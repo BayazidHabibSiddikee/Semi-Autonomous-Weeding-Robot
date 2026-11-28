@@ -176,6 +176,7 @@ export const Rover3DGame: React.FC<Props> = ({
   const [fieldEditorActive, setFieldEditorActive] = useState(false);
   const [editorHazard, setEditorHazard] = useState<FieldObstacleKind | 'paint'>('rock');
   const [soilMoisture, setSoilMoisture] = useState(32);
+  const soilMoistureRef = useRef(32);
   const [soilCompaction, setSoilCompaction] = useState(45);
   const [fieldWeather, setFieldWeather] = useState<'clear' | 'overcast' | 'rain'>('clear');
   const [hasSavedField, setHasSavedField] = useState(() => {
@@ -882,7 +883,7 @@ export const Rover3DGame: React.FC<Props> = ({
         raycaster.layers.set(1);
         if (groundHit) {
           if (editorHazardRef.current === 'paint') {
-            const patch = { x: groundHit.point.x, z: groundHit.point.z, moisture: soilMoisture };
+            const patch = { x: groundHit.point.x, z: groundHit.point.z, moisture: soilMoistureRef.current };
             soilPaintRef.current.push(patch);
             if (soilPaintRef.current.length > 48) soilPaintRef.current.shift();
             envHandle.paintSoilAt(patch.x, patch.z, patch.moisture);
@@ -1937,7 +1938,7 @@ export const Rover3DGame: React.FC<Props> = ({
   };
   const setEditorTool = (kind: FieldObstacleKind | 'paint') => { editorHazardRef.current = kind; setEditorHazard(kind); };
   const updateSoilProfile = (moisture: number, compaction: number) => {
-    setSoilMoisture(moisture); setSoilCompaction(compaction);
+    setSoilMoisture(moisture); soilMoistureRef.current = moisture; setSoilCompaction(compaction);
     engineRef.current.setSoilProperties(moisture, compaction);
     envHandleRef.current?.setSoilMoisture(moisture);
   };
