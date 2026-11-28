@@ -75,6 +75,13 @@ interface Props {
   onClearLog?: () => void;
 }
 
+const FIELD_SCENARIOS = [
+  { id: 'starter', label: 'Starter plot', fieldType: 'tomato' as CropFieldId, seed: 42, note: 'Balanced starter environment' },
+  { id: 'dense', label: 'Dense growth trial', fieldType: 'chili' as CropFieldId, seed: 93, note: 'Higher weed-density crop environment' },
+  { id: 'precision', label: 'Precision crop trial', fieldType: 'lettuce' as CropFieldId, seed: 217, note: 'Low-canopy crop recognition environment' },
+  { id: 'mixed', label: 'Mixed field trial', fieldType: 'corn' as CropFieldId, seed: 314, note: 'Variable obstacle placement and crop layout' },
+] as const;
+
 const DEFAULT_INSTALLED: PartId[] = ['chassis_deck'];
 const ALL_PART_IDS: PartId[] = ROVER_PARTS.map((p) => p.id);
 
@@ -139,6 +146,7 @@ export const Rover3DGame: React.FC<Props> = ({
   // Start directly in the 3D multi-field Bangladesh farmland with full rover assembled (Workshop remains 1 click away)
   const [phase, setPhase] = useState<GamePhase>('field');
   const [fieldType, setFieldType] = useState<CropFieldId>('tomato');
+  const [scenarioId, setScenarioId] = useState<string>('starter');
   const [installedSet, setInstalledSet] = useState<Set<PartId>>(
     () => new Set<PartId>(ALL_PART_IDS)
   );
@@ -367,6 +375,7 @@ export const Rover3DGame: React.FC<Props> = ({
 
   const handleSelectFieldType = useCallback((nextFieldType: CropFieldId) => {
     setFieldType(nextFieldType);
+    setScenarioId('custom');
     engineRef.current.setFieldType(nextFieldType);
     envHandleRef.current?.setFieldType(nextFieldType);
     const snap = engineRef.current.getFieldAnalyticsSnapshot();
@@ -391,6 +400,15 @@ export const Rover3DGame: React.FC<Props> = ({
     }
     onLogRef.current?.(`[Field] Switched crop environment to ${spec.name} (${spec.modelClass}).`);
   }, []);
+
+  const handleSelectScenario = useCallback((id: string) => {
+    const scenario = FIELD_SCENARIOS.find((item) => item.id === id);
+    if (!scenario) return;
+    handleSelectFieldType(scenario.fieldType);
+    engineRef.current.resetField(scenario.seed);
+    setScenarioId(scenario.id);
+    onLogRef.current?.(`[Field] Loaded ${scenario.label}: ${scenario.note} (seed ${scenario.seed}).`);
+  }, [handleSelectFieldType]);
 
   const handleSetObstaclePolicy = useCallback((policy: ObstaclePolicy) => {
     engineRef.current.setObstaclePolicy(policy);
@@ -2345,6 +2363,25 @@ export const Rover3DGame: React.FC<Props> = ({
                     <GitBranch className="w-3.5 h-3.5" />
                     <span>{hud.obstaclePolicy === 'reroute' ? 'Auto Reroute' : 'Collision Halt'}</span>
                   </button>
+
+                  {/* Curated field scenarios for learning and repeatable experiments */}
+                  <label className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/8 text-xs text-slate-200">
+                    <Compass className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span className="text-slate-400">Scenario</span>
+                    <select
+                      aria-label="Select field scenario"
+                      value={scenarioId}
+                      onChange={(e) => handleSelectScenario(e.target.value)}
+                      className="max-w-[132px] bg-transparent text-xs font-medium text-white outline-none cursor-pointer"
+                    >
+                      {FIELD_SCENARIOS.map((scenario) => (
+                        <option key={scenario.id} value={scenario.id} className="bg-slate-900 text-white">
+                          {scenario.label}
+                        </option>
+                      ))}
+                      <option value="custom" disabled className="bg-slate-900 text-slate-400">Custom field</option>
+                    </select>
+                  </label>
 
                   {/* 8-Crop Field Selector Dropdown */}
                   <label className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/8 text-xs text-slate-200">
