@@ -508,7 +508,7 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
               </section>
             )}
             <p className="rounded-lg border border-amber-400/20 bg-amber-500/5 p-3 text-[10px] leading-relaxed text-amber-100/80">
-              The Field Editor supports plot-click hazard placement, soil moisture and compaction profiles, clear / overcast / rain atmosphere presets, and browser-saved field environments. Full terrain height sculpting and rainfall / water-flow physics remain future work.
+              The Field Editor supports plot-click hazard placement, soil moisture painting, soil moisture and compaction profiles, clear / overcast / rain atmosphere presets, and browser-saved field environments. Full terrain height sculpting and rainfall / water-flow physics remain future work.
             </p>
           </div>
         ) : activeTab === 'camera' ? (
