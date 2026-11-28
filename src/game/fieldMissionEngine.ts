@@ -527,17 +527,47 @@ export class FieldMissionEngine {
   }
 
   /**
-   * 3D rigid-body bumper/chassis collision test against solid field obstacles (rocks & crates).
-   * Allows backing away when already in contact, while halting any motion into the obstacle.
+   * Swept 2D bumper/chassis collision test against solid field obstacles (rocks & crates).
+   * The rover's movement during one simulation step is treated as a segment, not just
+   * an endpoint. This prevents fast movement from tunnelling through small stones.
+   * Backing away from an existing overlap remains possible so an operator can recover.
    */
   private detectSolidObstacleCollision(nextX: number, nextZ: number): FieldObstacle3D | null {
     const roverCollisionRadius = 0.165;
+    const moveX = nextX - this.x;
+    const moveZ = nextZ - this.z;
+    const moveLengthSq = moveX * moveX + moveZ * moveZ;
+
     for (const obs of this.obstacles) {
       if (!obs.active || obs.kind === 'mud') continue;
-      const minClearance = roverCollisionRadius + obs.radius;
-      const curDist = Math.hypot(this.x - obs.x, this.z - obs.z);
-      const nextDist = Math.hypot(nextX - obs.x, nextZ - obs.z);
-      if (nextDist < minClearance && nextDist <= curDist + 0.002) {
+
+      const clearance = roverCollisionRadius + obs.radius;
+      const fromX = this.x - obs.x;
+      const fromZ = this.z - obs.z;
+      const toX = nextX - obs.x;
+      const toZ = nextZ - obs.z;
+      const startDistance = Math.hypot(fromX, fromZ);
+      const endDistance = Math.hypot(toX, toZ);
+
+      // If the rover is already overlapping, permit only motion that increases clearance.
+      if (startDistance < clearance) {
+        if (endDistance < startDistance - 0.001) return obs;
+        continue;
+      }
+
+      if (moveLengthSq < 1e-10) continue;
+
+      // Closest point on the complete movement segment to the obstacle centre.
+      const projection = Math.max(
+        0,
+        Math.min(1, -((fromX * moveX) + (fromZ * moveZ)) / moveLengthSq)
+      );
+      const closestX = fromX + moveX * projection;
+      const closestZ = fromZ + moveZ * projection;
+      const closestDistanceSq = closestX * closestX + closestZ * closestZ;
+
+      // Include a tiny numerical tolerance so exact tangencies are resolved consistently.
+      if (closestDistanceSq <= (clearance + 0.001) * (clearance + 0.001)) {
         return obs;
       }
     }
