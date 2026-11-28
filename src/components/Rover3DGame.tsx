@@ -522,6 +522,9 @@ export const Rover3DGame: React.FC<Props> = ({
     if (mode === 'manual') {
       engineRef.current.running = false;
       engineRef.current.statusNote = 'Manual drive active — use WASD/Arrows to steer & F to fire tool.';
+    } else if (mode === 'assisted') {
+      engineRef.current.running = false;
+      engineRef.current.statusNote = 'Assisted drive active — manual steering with an expanded 520 mm simulated ToF safety envelope.';
     } else {
       engineRef.current.statusNote = 'Autonomous Boustrophedon mode ready — click Start Mission.';
     }
@@ -2280,6 +2283,18 @@ export const Rover3DGame: React.FC<Props> = ({
                     </button>
                     <button
                       type="button"
+                      onClick={() => handleModeSwitch('assisted')}
+                      className={`px-2.5 py-1 rounded-md font-medium cursor-pointer whitespace-nowrap ${
+                        controlMode === 'assisted'
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                      title="Manual steering with earlier simulated obstacle stopping and route guidance."
+                    >
+                      Assisted
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => handleModeSwitch('manual')}
                       className={`px-2.5 py-1 rounded-md font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap ${
                         controlMode === 'manual'
@@ -2288,7 +2303,7 @@ export const Rover3DGame: React.FC<Props> = ({
                       }`}
                     >
                       <Gamepad2 className="w-3.5 h-3.5" />
-                      <span>Manual Drive</span>
+                      <span>Manual</span>
                     </button>
                   </div>
 
@@ -2518,7 +2533,7 @@ export const Rover3DGame: React.FC<Props> = ({
               </div>
 
               {/* Compact On-Screen Touch/Mouse Drive Pad (only when Manual Drive active) */}
-              {controlMode === 'manual' && (
+              {controlMode !== 'auto' && (
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10 text-xs">
                   <div className="flex items-center gap-1.5">
                     {(
