@@ -549,12 +549,6 @@ export class FieldMissionEngine {
       const startDistance = Math.hypot(fromX, fromZ);
       const endDistance = Math.hypot(toX, toZ);
 
-      // If the rover is already overlapping, permit only motion that increases clearance.
-      if (startDistance < clearance) {
-        if (endDistance < startDistance - 0.001) return obs;
-        continue;
-      }
-
       if (moveLengthSq < 1e-10) continue;
 
       // Closest point on the complete movement segment to the obstacle centre.
@@ -565,6 +559,15 @@ export class FieldMissionEngine {
       const closestX = fromX + moveX * projection;
       const closestZ = fromZ + moveZ * projection;
       const closestDistanceSq = closestX * closestX + closestZ * closestZ;
+
+      // If already touching/overlapping, allow only a monotonic move away from the obstacle.
+      // This also prevents a recovery movement from tunnelling through the obstacle centre.
+      if (startDistance <= clearance + 0.001) {
+        const movingOutward = endDistance > startDistance + 0.001;
+        const segmentInitiallyMovesAway = closestDistanceSq >= startDistance * startDistance - 1e-6;
+        if (!movingOutward || !segmentInitiallyMovesAway) return obs;
+        continue;
+      }
 
       // Include a tiny numerical tolerance so exact tangencies are resolved consistently.
       if (closestDistanceSq <= (clearance + 0.001) * (clearance + 0.001)) {
