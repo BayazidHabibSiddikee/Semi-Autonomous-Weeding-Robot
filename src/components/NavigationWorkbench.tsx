@@ -28,9 +28,26 @@ import {
 } from 'recharts';
 import { CropRowAlignmentGauge, VisionAlignmentData } from './CropRowAlignmentGauge';
 import { D3FieldGridMap } from './D3FieldGridMap';
+import {
+  FieldMissionQueueItem,
+  FieldMissionQueuePanel,
+  FieldNotesMap,
+} from './FieldMissionQueuePanel';
 import { FieldWeatherWidget } from './FieldWeatherWidget';
 import { MissionProgressTimeline } from './MissionProgressTimeline';
 import { RowEndDetectionPanel } from './RowEndDetectionPanel';
+import { SensorHealthCard } from './SensorHealthCard';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import { auth, googleProvider } from '../lib/firebase';
+import {
+  deleteFieldNoteCloud,
+  loadMissionQueueOrderCloud,
+  saveFieldNoteCloud,
+  saveMissionQueueOrderCloud,
+  subscribeFieldNotes,
+} from '../services/fieldNotesStore';
+import { CROP_FIELDS } from '../game/fieldTypesCatalog';
+import { CropFieldId } from '../game/types';
 import {
   DEFAULT_ROW_END_CONFIG,
   RowEndDetectionConfig,
@@ -189,6 +206,42 @@ function makePresetWaypoints(
     { id: baseId + 5, x: 1.6, y: y2, label: 'Row 3 · West Entry', treatWeed: false, visited: false },
     { id: baseId + 6, x: 5.8, y: y2, label: 'Row 3 · Broadleaf Clear', treatWeed: true, visited: false },
   ];
+}
+
+const FIELD_WEED_PRESSURE: Record<CropFieldId, 'Low' | 'Moderate' | 'High'> = {
+  tomato: 'Moderate',
+  chili: 'High',
+  flower: 'Low',
+  eggplant: 'High',
+  cabbage: 'Moderate',
+  corn: 'High',
+  strawberry: 'Low',
+  lettuce: 'Moderate',
+};
+
+const FIELD_EST_DURATION_SEC: Record<CropFieldId, number> = {
+  tomato: 94,
+  chili: 108,
+  flower: 86,
+  eggplant: 112,
+  cabbage: 92,
+  corn: 118,
+  strawberry: 84,
+  lettuce: 96,
+};
+
+function makeInitialFieldQueue(): FieldMissionQueueItem[] {
+  return CROP_FIELDS.map((f, idx) => ({
+    fieldId: f.id,
+    fieldCode: `F${f.index}`,
+    name: f.name,
+    shortName: f.shortName,
+    cropClass: f.modelClass,
+    rowSpacingCm: f.rowSpacingCm,
+    estDurationSec: FIELD_EST_DURATION_SEC[f.id] ?? 95,
+    weedPressure: FIELD_WEED_PRESSURE[f.id] ?? 'Moderate',
+    status: idx === 0 ? 'active' : 'pending',
+  }));
 }
 
 interface VisionTelemetrySource {
@@ -360,6 +413,24 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
     makePresetWaypoints('weed_cycle', 0.6)
   );
   const [activeWaypointIdx, setActiveWaypointIdx] = useState<number>(0);
+  const [fieldQueue, setFieldQueue] = useState<FieldMissionQueueItem[]>(() =>
+    makeInitialFieldQueue()
+  );
+  const [fieldNotes, setFieldNotes] = useState<FieldNotesMap>(() => {
+    try {
+      const raw = window.localStorage.getItem('agrirover_field_mission_notes_v1');
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? (parsed as FieldNotesMap) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [cloudAuthReady, setCloudAuthReady] = useState<boolean>(false);
+  const [cloudSyncBusy, setCloudSyncBusy] = useState<boolean>(false);
+  const cloudNoteIdsRef = useRef<Set<CropFieldId>>(new Set());
+  const cloudQueuePrefExistsRef = useRef<boolean>(false);
   const [maixDiagnostics, setMaixDiagnostics] = useState<MaixSenseThermalState | null>(null);
 
   const waypointsRef = useRef<FieldWaypoint[]>(waypoints);
@@ -1401,6 +1472,341 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
     );
   }, [estopActive, faultReason, sensorFaultInjected, onLogEvent]);
 
+  const handleMovePendingField = useCallback(
+    (fieldId: CropFieldId, delta: -1 | 1) => {
+      setFieldQueue((prev) => {
+        const activeAndDone = prev.filter((q) => q.status !== 'pending');
+        const pending = prev.filter((q) => q.status === 'pending');
+        const idx = pending.findIndex((q) => q.fieldId === fieldId);
+        const targetIdx = idx + delta;
+        if (idx < 0 || targetIdx < 0 || targetIdx >= pending.length) return prev;
+
+        const reordered = [...pending];
+        const [moved] = reordered.splice(idx, 1);
+        reordered.splice(targetIdx, 0, moved);
+
+        onLogEvent(
+          `[Mission Queue] Moved ${moved.fieldCode} ${moved.name} to Pending Priority #${
+            targetIdx + 1
+          }.`
+        );
+
+        const active = activeAndDone.filter((q) => q.status === 'active');
+        const completed = activeAndDone.filter((q) => q.status === 'completed');
+        return [...active, ...reordered, ...completed];
+      });
+    },
+    [onLogEvent]
+  );
+
+  const handlePromotePendingToNext = useCallback(
+    (fieldId: CropFieldId) => {
+      setFieldQueue((prev) => {
+        const pending = prev.filter((q) => q.status === 'pending');
+        const idx = pending.findIndex((q) => q.fieldId === fieldId);
+        if (idx <= 0) return prev;
+
+        const reordered = [...pending];
+        const [moved] = reordered.splice(idx, 1);
+        reordered.unshift(moved);
+
+        onLogEvent(
+          `[Mission Queue] Promoted ${moved.fieldCode} ${moved.name} to Priority #1 (Next Autonomous Operation).`
+        );
+
+        const active = prev.filter((q) => q.status === 'active');
+        const completed = prev.filter((q) => q.status === 'completed');
+        return [...active, ...reordered, ...completed];
+      });
+    },
+    [onLogEvent]
+  );
+
+  const handleReorderPendingFields = useCallback(
+    (sourceFieldId: CropFieldId, targetFieldId: CropFieldId) => {
+      if (sourceFieldId === targetFieldId) return;
+      setFieldQueue((prev) => {
+        const pending = prev.filter((q) => q.status === 'pending');
+        const srcIdx = pending.findIndex((q) => q.fieldId === sourceFieldId);
+        const dstIdx = pending.findIndex((q) => q.fieldId === targetFieldId);
+        if (srcIdx < 0 || dstIdx < 0) return prev;
+
+        const reordered = [...pending];
+        const [moved] = reordered.splice(srcIdx, 1);
+        reordered.splice(dstIdx, 0, moved);
+
+        onLogEvent(
+          `[Mission Queue] Reordered ${moved.fieldCode} ${moved.name} to Pending Priority #${
+            dstIdx + 1
+          }.`
+        );
+
+        const active = prev.filter((q) => q.status === 'active');
+        const completed = prev.filter((q) => q.status === 'completed');
+        return [...active, ...reordered, ...completed];
+      });
+    },
+    [onLogEvent]
+  );
+
+  const handleDispatchNextField = useCallback(() => {
+    if (estopActive || faultReason !== null || sensorFaultInjected) return;
+    const nextField = fieldQueue.find((q) => q.status === 'pending');
+    if (!nextField) return;
+
+    setFieldQueue((prev) => {
+      const pending = prev.filter((q) => q.status === 'pending');
+      if (pending.length === 0) return prev;
+      const [promoted, ...restPending] = pending;
+      const newlyCompleted = prev
+        .filter((q) => q.status === 'active')
+        .map((q) => ({ ...q, status: 'completed' as const }));
+      const alreadyCompleted = prev.filter((q) => q.status === 'completed');
+
+      return [
+        { ...promoted, status: 'active' as const },
+        ...restPending,
+        ...newlyCompleted,
+        ...alreadyCompleted,
+      ];
+    });
+
+    resetSimulation(nextField.rowSpacingCm);
+    setRowWidthCm(nextField.rowSpacingCm);
+    setNavRouteMode('rows');
+    setMissionStarted(true);
+    setRunning(true);
+    onLogEvent(
+      `[Mission Queue] Dispatched next autonomous field: ${nextField.fieldCode} ${nextField.name} (${nextField.rowSpacingCm} cm rows).`
+    );
+  }, [fieldQueue, estopActive, faultReason, sensorFaultInjected, onLogEvent, rowWidthCm]);
+
+  const handleResetFieldQueue = useCallback(() => {
+    setFieldQueue(makeInitialFieldQueue());
+    resetSimulation(60);
+    setRowWidthCm(60);
+    setMissionStarted(true);
+    setRunning(true);
+    onLogEvent('[Mission Queue] Reset field priority queue to default F1–F8 order.');
+  }, [onLogEvent, rowWidthCm]);
+
+  // Track Firebase Google Auth state for optional cloud persistence
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setCloudUser(user);
+      setCloudAuthReady(true);
+    });
+    return () => unsub();
+  }, []);
+
+  // Subscribe to real-time Firestore field notes & load saved queue order once signed in
+  useEffect(() => {
+    if (!cloudAuthReady || !cloudUser) {
+      cloudNoteIdsRef.current = new Set();
+      cloudQueuePrefExistsRef.current = false;
+      return;
+    }
+
+    const uid = cloudUser.uid;
+    const unsubNotes = subscribeFieldNotes(
+      uid,
+      (remoteNotes, existingIds) => {
+        cloudNoteIdsRef.current = existingIds;
+        setFieldNotes((prev) => {
+          const merged = Object.keys(remoteNotes).length > 0 ? remoteNotes : prev;
+          try {
+            window.localStorage.setItem('agrirover_field_mission_notes_v1', JSON.stringify(merged));
+          } catch {
+            // Ignore storage errors
+          }
+          return merged;
+        });
+      },
+      (err) => {
+        onLogEvent(`[Cloud Sync] Unable to read field notes: ${err.message}`);
+      }
+    );
+
+    void loadMissionQueueOrderCloud(uid)
+      .then(({ fieldOrder, exists }) => {
+        cloudQueuePrefExistsRef.current = exists;
+        if (fieldOrder.length > 0) {
+          setFieldQueue((prev) => {
+            const activeItem = prev.find((q) => q.status === 'active');
+            const completed = prev.filter((q) => q.status === 'completed');
+            const pendingById = new Map(
+              prev.filter((q) => q.status === 'pending').map((q) => [q.fieldId, q])
+            );
+            const orderedPending: FieldMissionQueueItem[] = [];
+            for (const fid of fieldOrder) {
+              const found = pendingById.get(fid);
+              if (found) {
+                orderedPending.push(found);
+                pendingById.delete(fid);
+              }
+            }
+            for (const remaining of pendingById.values()) {
+              orderedPending.push(remaining);
+            }
+            return [...completed, ...(activeItem ? [activeItem] : []), ...orderedPending];
+          });
+        }
+      })
+      .catch(() => {
+        // Keep local queue order if cloud read fails
+      });
+
+    return () => {
+      unsubNotes();
+    };
+  }, [cloudAuthReady, cloudUser, onLogEvent]);
+
+  // Persist pending field priority order to Firestore when signed in
+  useEffect(() => {
+    if (!cloudAuthReady || !cloudUser) return;
+    const pendingOrder = fieldQueue.filter((q) => q.status === 'pending').map((q) => q.fieldId);
+    if (pendingOrder.length === 0) return;
+    const uid = cloudUser.uid;
+    const timer = window.setTimeout(() => {
+      void saveMissionQueueOrderCloud(uid, pendingOrder, cloudQueuePrefExistsRef.current)
+        .then(() => {
+          cloudQueuePrefExistsRef.current = true;
+        })
+        .catch(() => {
+          // Non-blocking background sync
+        });
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [cloudAuthReady, cloudUser, fieldQueue]);
+
+  const handleSignInCloudSync = useCallback(async () => {
+    if (cloudSyncBusy) return;
+    setCloudSyncBusy(true);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      onLogEvent(
+        `[Cloud Sync] Signed in as ${cred.user.email || cred.user.displayName || 'Google account'} — field notes synced.`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Sign-in cancelled.';
+      onLogEvent(`[Cloud Sync] Sign-in not completed (${msg}). Notes remain saved locally.`);
+    } finally {
+      setCloudSyncBusy(false);
+    }
+  }, [cloudSyncBusy, onLogEvent]);
+
+  const handleSignOutCloudSync = useCallback(async () => {
+    if (cloudSyncBusy) return;
+    setCloudSyncBusy(true);
+    try {
+      await signOut(auth);
+      onLogEvent('[Cloud Sync] Signed out — field notes will save locally in this browser.');
+    } finally {
+      setCloudSyncBusy(false);
+    }
+  }, [cloudSyncBusy, onLogEvent]);
+
+  const handleSaveFieldNote = useCallback(
+    (fieldId: CropFieldId, text: string) => {
+      const trimmed = text.trim().slice(0, 240);
+      if (!trimmed) return;
+      const updatedAt = new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      setFieldNotes((prev) => {
+        const next: FieldNotesMap = {
+          ...prev,
+          [fieldId]: { text: trimmed, updatedAt },
+        };
+        try {
+          window.localStorage.setItem('agrirover_field_mission_notes_v1', JSON.stringify(next));
+        } catch {
+          // Ignore storage quota / sandbox errors
+        }
+        return next;
+      });
+      const fieldMeta = fieldQueue.find((q) => q.fieldId === fieldId);
+      const label = fieldMeta ? `${fieldMeta.fieldCode} ${fieldMeta.shortName}` : fieldId;
+
+      if (cloudUser) {
+        const existsInCloud = cloudNoteIdsRef.current.has(fieldId);
+        void saveFieldNoteCloud(cloudUser.uid, fieldId, trimmed, existsInCloud)
+          .then(() => {
+            cloudNoteIdsRef.current.add(fieldId);
+            onLogEvent(`[Field Note] Saved and synced annotation for ${label}.`);
+          })
+          .catch(() => {
+            onLogEvent(`[Field Note] Saved locally for ${label} (cloud sync retry needed).`);
+          });
+      } else {
+        onLogEvent(`[Field Note] Saved annotation for ${label}.`);
+      }
+    },
+    [cloudUser, fieldQueue, onLogEvent]
+  );
+
+  const handleDeleteFieldNote = useCallback(
+    (fieldId: CropFieldId) => {
+      setFieldNotes((prev) => {
+        const next: FieldNotesMap = { ...prev };
+        delete next[fieldId];
+        try {
+          window.localStorage.setItem('agrirover_field_mission_notes_v1', JSON.stringify(next));
+        } catch {
+          // Ignore storage quota / sandbox errors
+        }
+        return next;
+      });
+      const fieldMeta = fieldQueue.find((q) => q.fieldId === fieldId);
+      const label = fieldMeta ? `${fieldMeta.fieldCode} ${fieldMeta.shortName}` : fieldId;
+
+      if (cloudUser && cloudNoteIdsRef.current.has(fieldId)) {
+        void deleteFieldNoteCloud(cloudUser.uid, fieldId)
+          .then(() => {
+            cloudNoteIdsRef.current.delete(fieldId);
+            onLogEvent(`[Field Note] Removed synced annotation for ${label}.`);
+          })
+          .catch(() => {
+            onLogEvent(`[Field Note] Removed locally for ${label}.`);
+          });
+      } else {
+        onLogEvent(`[Field Note] Removed annotation for ${label}.`);
+      }
+    },
+    [cloudUser, fieldQueue, onLogEvent]
+  );
+
+  // Automatically dispatch Priority #1 pending field once the active field completes
+  useEffect(() => {
+    if (
+      telemetry.phase !== 'MISSION_COMPLETE' ||
+      navRouteMode !== 'rows' ||
+      !running ||
+      estopActive ||
+      sensorFaultInjected ||
+      faultReason !== null
+    ) {
+      return;
+    }
+    const nextPending = fieldQueue.find((q) => q.status === 'pending');
+    if (!nextPending) return;
+
+    const timerId = window.setTimeout(() => {
+      handleDispatchNextField();
+    }, 1800);
+    return () => window.clearTimeout(timerId);
+  }, [
+    telemetry.phase,
+    navRouteMode,
+    running,
+    estopActive,
+    sensorFaultInjected,
+    faultReason,
+    fieldQueue,
+    handleDispatchNextField,
+  ]);
+
   const handleFieldCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = fieldCanvasRef.current;
     if (!canvas) return;
@@ -2237,7 +2643,7 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
             type="button"
             onClick={() => void refreshPiStatus()}
             disabled={piStatusLoading}
-            title="Refresh Mission Status from /api/robot/status"
+            title="Refresh Mission Status"
             className="p-1.5 rounded-md border border-slate-200 bg-[#F8FBF9] hover:bg-emerald-50 text-slate-600 cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${piStatusLoading ? 'animate-spin' : ''}`} />
@@ -2246,48 +2652,62 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
       </section>
 
       {/* Active Field Task Mission Progress Timeline */}
-      <MissionProgressTimeline
-        navRouteMode={navRouteMode}
-        missionMode={missionMode}
-        phase={telemetry.phase}
-        running={running}
-        missionStarted={missionStarted}
-        estopActive={estopActive}
-        isFaulted={isFaulted}
-        faultReason={faultReason}
-        currentRow={telemetry.currentRow}
-        totalRows={NUM_ROWS}
-        rowProgress={telemetry.rowProgress}
-        rowLengthM={FIELD_LEN_M}
-        rowWidthM={rowWidthCm / 100}
-        speedLimitMps={speedLimit}
-        liveTurnProgressPct={liveTurnTelemetry.active ? liveTurnTelemetry.progressPct : 0}
-        elapsedWallSec={telemetry.elapsedWallSec}
-        hooksServiced={telemetry.hooksServiced}
-        totalHooks={telemetry.totalHooks}
-        waypoints={waypoints}
-        activeWaypointIdx={activeWaypointIdx}
-        roverX={telemetry.x}
-        roverY={telemetry.y}
-        rowEndTurnMode={rowEndConfig.turnDispatchMode}
-        onStartOrResume={() => {
-          if (!missionStarted || telemetry.phase === 'MISSION_COMPLETE') {
-            void handleMissionStart();
-          } else {
-            void handleMissionResume();
-          }
-        }}
-        onPause={() => void handleMissionPause()}
-        onReset={() => {
-          if (navRouteMode === 'waypoints') {
-            handleRunWaypointCycle();
-          } else {
-            resetSimulation();
-            setMissionStarted(true);
-            setRunning(true);
-          }
-        }}
-      />
+      {(() => {
+        const activeQ = fieldQueue.find((q) => q.status === 'active');
+        const nextQ = fieldQueue.find((q) => q.status === 'pending');
+        return (
+          <MissionProgressTimeline
+            navRouteMode={navRouteMode}
+            missionMode={missionMode}
+            phase={telemetry.phase}
+            running={running}
+            missionStarted={missionStarted}
+            estopActive={estopActive}
+            isFaulted={isFaulted}
+            faultReason={faultReason}
+            currentRow={telemetry.currentRow}
+            totalRows={NUM_ROWS}
+            rowProgress={telemetry.rowProgress}
+            rowLengthM={FIELD_LEN_M}
+            rowWidthM={rowWidthCm / 100}
+            speedLimitMps={speedLimit}
+            liveTurnProgressPct={liveTurnTelemetry.active ? liveTurnTelemetry.progressPct : 0}
+            elapsedWallSec={telemetry.elapsedWallSec}
+            hooksServiced={telemetry.hooksServiced}
+            totalHooks={telemetry.totalHooks}
+            waypoints={waypoints}
+            activeWaypointIdx={activeWaypointIdx}
+            roverX={telemetry.x}
+            roverY={telemetry.y}
+            rowEndTurnMode={rowEndConfig.turnDispatchMode}
+            activeFieldLabel={
+              activeQ ? `${activeQ.fieldCode} · ${activeQ.name}` : undefined
+            }
+            nextFieldLabel={
+              nextQ ? `${nextQ.fieldCode} ${nextQ.shortName}` : null
+            }
+            onStartOrResume={() => {
+              if (!missionStarted || telemetry.phase === 'MISSION_COMPLETE') {
+                void handleMissionStart();
+              } else {
+                void handleMissionResume();
+              }
+            }}
+            onPause={() => void handleMissionPause()}
+            onReset={() => {
+              if (navRouteMode === 'waypoints') {
+                handleRunWaypointCycle();
+              } else if (telemetry.phase === 'MISSION_COMPLETE' && nextQ) {
+                handleDispatchNextField();
+              } else {
+                resetSimulation();
+                setMissionStarted(true);
+                setRunning(true);
+              }
+            }}
+          />
+        );
+      })()}
 
       {/* Asymmetric Split Console with Right-Side Android Mobile App Preview */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
@@ -2303,6 +2723,23 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
                     `[Weather] Set closed-loop speed to ${nextSpeed.toFixed(2)} m/s for ${reason}.`
                   );
                 }}
+              />
+              <SensorHealthCard
+                ekfDriftCm={telemetry.ekfDriftCm}
+                rawOdomDriftCm={telemetry.rawOdomDriftCm}
+                slipResidualCm={telemetry.slipResidualCm}
+                yawDeg={telemetry.yawDeg}
+                cmdVx={telemetry.cmdVx}
+                imuGyroBiasDegS={liveTurnTelemetry.imuGyroBiasDegS}
+                collisionState={telemetry.collisionState}
+                obstacleCount={obstacles.length}
+                sensorFaultInjected={sensorFaultInjected}
+                faultReason={faultReason}
+                estopActive={estopActive}
+                visionTrackingLocked={visionAlignment.trackingLocked}
+                visionMissedFrames={visionAlignment.missedFrames}
+                onRecoverFault={() => void recoverFromFault()}
+                onLogEvent={onLogEvent}
               />
               <aside className="bg-white border border-emerald-900/10 rounded-lg p-5 flex flex-col justify-between gap-5 flex-1">
           <div className="space-y-5">
@@ -2554,8 +2991,8 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
               <div className="flex items-center justify-between gap-2 text-slate-600">
                 <span className="truncate">
                   {lastMissionCmd
-                    ? `POST ${lastMissionCmd.endpoint}`
-                    : 'POST /api/robot/mission/*'}
+                    ? lastMissionCmd.endpoint
+                    : 'local://mission/standby'}
                 </span>
                 {lastMissionCmd && (
                   <span
@@ -2608,6 +3045,32 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
             currentRow={telemetry.currentRow}
             totalRows={NUM_ROWS}
             coveragePct={telemetry.coveragePct}
+            fieldQueue={fieldQueue}
+          />
+
+          {/* Reorderable Pending Field Priority Queue / Mission List */}
+          <FieldMissionQueuePanel
+            queue={fieldQueue}
+            activeCoveragePct={telemetry.coveragePct}
+            activePhase={telemetry.phase}
+            estopActive={estopActive}
+            isFaulted={isFaulted}
+            fieldNotes={fieldNotes}
+            cloudSyncUser={
+              cloudUser
+                ? { displayName: cloudUser.displayName, email: cloudUser.email }
+                : null
+            }
+            cloudSyncBusy={cloudSyncBusy}
+            onSignInCloudSync={() => void handleSignInCloudSync()}
+            onSignOutCloudSync={() => void handleSignOutCloudSync()}
+            onSaveFieldNote={handleSaveFieldNote}
+            onDeleteFieldNote={handleDeleteFieldNote}
+            onMovePendingField={handleMovePendingField}
+            onPromotePendingToNext={handlePromotePendingToNext}
+            onReorderPendingFields={handleReorderPendingFields}
+            onDispatchNextField={handleDispatchNextField}
+            onResetQueue={handleResetFieldQueue}
           />
 
           {/* Interactive Weed-Clearing Waypoint Editor */}

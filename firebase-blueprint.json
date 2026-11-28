@@ -1,0 +1,78 @@
+{
+  "entities": {
+    "FieldNote": {
+      "title": "FieldNote",
+      "description": "Text annotation attached to an agricultural field in the user's mission list.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who owns this note.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fieldId": {
+          "type": "string",
+          "description": "Identifier of the agricultural field.",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "text": {
+          "type": "string",
+          "description": "User-entered note text for the field.",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the note was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the note was last updated."
+        }
+      },
+      "required": ["ownerId", "fieldId", "text", "createdAt", "updatedAt"]
+    },
+    "MissionPreference": {
+      "title": "MissionPreference",
+      "description": "Persisted field priority queue order for autonomous operations.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who owns this preference.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fieldOrder": {
+          "type": "array",
+          "description": "Ordered list of agricultural field IDs (max 12)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the preference was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the preference was last updated."
+        }
+      },
+      "required": ["ownerId", "fieldOrder", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/fieldNotes/{fieldId}": {
+      "schema": { "$ref": "#/entities/FieldNote" },
+      "description": "Per-user field annotations keyed by agricultural field ID."
+    },
+    "/users/{userId}/missionPrefs/{prefId}": {
+      "schema": { "$ref": "#/entities/MissionPreference" },
+      "description": "Per-user mission priority queue order."
+    }
+  }
+}

@@ -1,0 +1,145 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny all unmatched paths by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Global Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidFieldId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidFieldNote(data, pathFieldId) {
+      return data.keys().hasAll(['ownerId', 'fieldId', 'text', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'fieldId', 'text', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidFieldId(data.fieldId)
+        && data.fieldId == pathFieldId
+        && data.text is string
+        && data.text.size() >= 1
+        && data.text.size() <= 240
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMissionPref(data) {
+      return data.keys().hasAll(['ownerId', 'fieldOrder', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'fieldOrder', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.fieldOrder is list
+        && data.fieldOrder.size() >= 1
+        && data.fieldOrder.size() <= 12
+        && data.fieldOrder[0] is string
+        && isValidFieldId(data.fieldOrder[0])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection 1: Per-User Field Notes ---
+    match /users/{userId}/fieldNotes/{fieldId} {
+      allow get: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isValidFieldId(fieldId)
+        && isOwner(userId);
+
+      allow list: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isValidFieldId(fieldId)
+        && isOwner(userId)
+        && isValidFieldNote(incoming(), fieldId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isValidFieldId(fieldId)
+        && isOwner(userId)
+        && isValidFieldNote(incoming(), fieldId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().fieldId == existing().fieldId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'updatedAt']);
+
+      allow delete: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isValidFieldId(fieldId)
+        && isOwner(userId);
+    }
+
+    // --- Collection 2: Per-User Mission Queue Preferences ---
+    match /users/{userId}/missionPrefs/{prefId} {
+      allow get: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isValidId(prefId)
+        && isOwner(userId);
+
+      allow create: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isValidId(prefId)
+        && isOwner(userId)
+        && isValidMissionPref(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isValidId(prefId)
+        && isOwner(userId)
+        && isValidMissionPref(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['fieldOrder', 'updatedAt']);
+
+      allow delete: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isValidId(prefId)
+        && isOwner(userId);
+    }
+  }
+}

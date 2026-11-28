@@ -15,6 +15,7 @@ export default defineConfig({
         manualChunks: {
           three: ['three'],
           recharts: ['recharts'],
+          d3: ['d3'],
         },
       },
     },

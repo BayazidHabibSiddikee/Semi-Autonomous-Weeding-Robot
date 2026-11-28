@@ -7,6 +7,7 @@ import {
   SubfieldPolygon,
 } from '../game/bangladeshPlain';
 import { CROP_FIELDS, CropFieldSpec } from '../game/fieldTypesCatalog';
+import { FieldMissionQueueItem } from './FieldMissionQueuePanel';
 
 export interface D3FieldGridMapProps {
   /** Rover pose inside NavigationWorkbench local coordinates (meters) */
@@ -19,6 +20,7 @@ export interface D3FieldGridMapProps {
   currentRow: number;
   totalRows: number;
   coveragePct: number;
+  fieldQueue?: FieldMissionQueueItem[];
 }
 
 type MapExtentMode = 'sector' | 'focus' | 'plain';
@@ -29,7 +31,8 @@ interface AnnotatedField {
   cropSpec: CropFieldSpec | null;
   fieldCode: string;
   displayName: string;
-  status: 'Active Mission' | 'Active Field' | 'Adjacent Parcel';
+  status: 'Active Mission' | 'Active Field' | 'Completed Field' | 'Adjacent Parcel';
+  priorityRank: number | null;
 }
 
 const SVG_W = 760;
@@ -75,6 +78,7 @@ export const D3FieldGridMap: React.FC<D3FieldGridMapProps> = ({
   currentRow,
   totalRows,
   coveragePct,
+  fieldQueue,
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const zoomBehaviorRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
@@ -126,10 +130,28 @@ export const D3FieldGridMap: React.FC<D3FieldGridMapProps> = ({
       }
     }
 
+    const queueLookup = new Map<
+      string,
+      { status: FieldMissionQueueItem['status']; priorityRank: number | null }
+    >();
+    if (fieldQueue && fieldQueue.length > 0) {
+      let pendingRank = 1;
+      for (const item of fieldQueue) {
+        if (item.status === 'pending') {
+          queueLookup.set(item.fieldId, { status: 'pending', priorityRank: pendingRank++ });
+        } else {
+          queueLookup.set(item.fieldId, { status: item.status, priorityRank: null });
+        }
+      }
+    }
+
     const fields: AnnotatedField[] = layout.subfields.map((sf) => {
       const cropSpec = cropAssignMap.get(sf.id) ?? null;
       const areaM2 = computePolygonAreaM2(sf.points);
-      const isMission = sf.isActivePlot;
+      const qEntry = cropSpec ? queueLookup.get(cropSpec.id) : undefined;
+      const isMission = qEntry ? qEntry.status === 'active' : sf.isActivePlot;
+      const isDone = qEntry?.status === 'completed';
+
       return {
         polygon: sf,
         areaM2,
@@ -138,11 +160,26 @@ export const D3FieldGridMap: React.FC<D3FieldGridMapProps> = ({
         displayName: cropSpec ? cropSpec.name : KIND_STYLE[sf.kind].label,
         status: isMission
           ? 'Active Mission'
+          : isDone
+          ? 'Completed Field'
           : cropSpec
           ? 'Active Field'
           : 'Adjacent Parcel',
+        priorityRank: qEntry?.priorityRank ?? null,
       };
     });
+
+    const activeMissionField =
+      fields.find((f) => f.status === 'Active Mission') ??
+      fields.find((f) => f.polygon.isActivePlot) ??
+      fields[0];
+
+    if (activeMissionField) {
+      minX = Math.min(...activeMissionField.polygon.points.map((p) => p.x));
+      maxX = Math.max(...activeMissionField.polygon.points.map((p) => p.x));
+      minZ = Math.min(...activeMissionField.polygon.points.map((p) => p.z));
+      maxZ = Math.max(...activeMissionField.polygon.points.map((p) => p.z));
+    }
 
     const activeCrops = fields
       .filter((f) => f.cropSpec !== null)
@@ -153,7 +190,7 @@ export const D3FieldGridMap: React.FC<D3FieldGridMapProps> = ({
       activePlotBounds: { minX, maxX, minZ, maxZ },
       activeCropFields: activeCrops,
     };
-  }, []);
+  }, [fieldQueue]);
 
   // Map NavigationWorkbench rover coordinates into the active mission plot's plain grid coordinates
   const roverGridPose = useMemo(() => {
@@ -286,28 +323,32 @@ export const D3FieldGridMap: React.FC<D3FieldGridMapProps> = ({
       .attr('class', 'field-parcel')
       .attr('d', (d) => `${polyLine(d.polygon.points)}Z`)
       .attr('fill', (d) => {
-        if (d.polygon.isActivePlot) return '#D1FAE5';
+        if (d.status === 'Active Mission') return '#D1FAE5';
+        if (d.status === 'Completed Field') return '#E2F2E8';
         if (d.cropSpec) return d3.color(d.cropSpec.cropLeafCss)?.copy({ opacity: 0.24 })?.formatRgb() || '#D1FAE5';
         return KIND_STYLE[d.polygon.kind].fill;
       })
       .attr('fill-opacity', (d) => {
-        if (d.polygon.isActivePlot) return 0.92;
+        if (d.status === 'Active Mission') return 0.94;
+        if (d.status === 'Completed Field') return 0.72;
         if (d.cropSpec) return 0.95;
         return 0.62;
       })
       .attr('stroke', (d) => {
         if (selectedField?.polygon.id === d.polygon.id) return '#0F172A';
-        if (d.polygon.isActivePlot) return '#047857';
+        if (d.status === 'Active Mission') return '#047857';
+        if (d.priorityRank === 1) return '#D97706';
         if (d.cropSpec) return '#059669';
         return KIND_STYLE[d.polygon.kind].stroke;
       })
       .attr('stroke-width', (d) => {
         if (selectedField?.polygon.id === d.polygon.id) return 2.2;
-        if (d.polygon.isActivePlot) return 2.0;
+        if (d.status === 'Active Mission') return 2.1;
+        if (d.priorityRank === 1) return 1.85;
         if (d.cropSpec) return 1.35;
         return 0.75;
       })
-      .attr('stroke-dasharray', (d) => (d.cropSpec || d.polygon.isActivePlot ? null : 'none'))
+      .attr('stroke-dasharray', (d) => (d.priorityRank === 1 ? '4,2' : null))
       .style('cursor', 'pointer')
       .on('mouseenter', function (event, d) {
         d3.select(this).attr('fill-opacity', 1);
@@ -321,13 +362,47 @@ export const D3FieldGridMap: React.FC<D3FieldGridMapProps> = ({
       .on('mouseleave', function (_event, d) {
         d3.select(this).attr(
           'fill-opacity',
-          d.polygon.isActivePlot ? 0.92 : d.cropSpec ? 0.95 : 0.62
+          d.status === 'Active Mission'
+            ? 0.94
+            : d.status === 'Completed Field'
+            ? 0.72
+            : d.cropSpec
+            ? 0.95
+            : 0.62
         );
         setHoveredInfo(null);
       })
       .on('click', (_event, d) => {
         setSelectedFieldId(d.polygon.id);
       });
+
+    // Planned Autonomous Priority Queue Path (Active -> #1 -> #2 -> ...)
+    const orderedRouteNodes: AnnotatedField[] = [];
+    const activeNode = annotatedFields.find((f) => f.status === 'Active Mission');
+    if (activeNode) orderedRouteNodes.push(activeNode);
+    annotatedFields
+      .filter((f) => f.priorityRank !== null)
+      .sort((a, b) => (a.priorityRank ?? 99) - (b.priorityRank ?? 99))
+      .forEach((f) => orderedRouteNodes.push(f));
+
+    if (orderedRouteNodes.length > 1) {
+      const routeLine = d3
+        .line<AnnotatedField>()
+        .x((d) => xScale(d.polygon.center.x))
+        .y((d) => yScale(d.polygon.center.z));
+
+      zoomLayer
+        .append('path')
+        .datum(orderedRouteNodes)
+        .attr('class', 'priority-dispatch-route')
+        .attr('d', routeLine)
+        .attr('fill', 'none')
+        .attr('stroke', '#D97706')
+        .attr('stroke-width', 1.4)
+        .attr('stroke-dasharray', '5,4')
+        .attr('stroke-opacity', 0.78)
+        .style('pointer-events', 'none');
+    }
 
     // Draw internal crop rows inside the central Active Mission Plot
     const rowsG = zoomLayer.append('g').attr('class', 'active-plot-rows');
@@ -364,22 +439,44 @@ export const D3FieldGridMap: React.FC<D3FieldGridMapProps> = ({
 
     labelNodes
       .append('circle')
-      .attr('r', (d) => (d.polygon.isActivePlot ? 0 : extentMode === 'plain' ? 2.5 : 3.2))
+      .attr('r', (d) => (d.status === 'Active Mission' ? 0 : extentMode === 'plain' ? 2.5 : 3.2))
       .attr('cy', -9)
-      .attr('fill', (d) => d.cropSpec?.cropAccentCss || '#059669');
+      .attr('fill', (d) =>
+        d.priorityRank === 1
+          ? '#D97706'
+          : d.status === 'Completed Field'
+          ? '#059669'
+          : d.cropSpec?.cropAccentCss || '#059669'
+      );
 
     if (extentMode !== 'plain') {
       labelNodes
         .append('text')
         .attr('text-anchor', 'middle')
-        .attr('y', (d) => (d.polygon.isActivePlot ? -yScale(0) + yScale(activePlotBounds.minZ) - 5 : 2))
+        .attr('y', (d) =>
+          d.status === 'Active Mission'
+            ? yScale(activePlotBounds.minZ) - yScale(d.polygon.center.z) - 5
+            : 2
+        )
         .attr('font-family', 'IBM Plex Mono, monospace')
-        .attr('font-size', (d) => (d.polygon.isActivePlot ? '10px' : '9.5px'))
-        .attr('font-weight', (d) => (d.polygon.isActivePlot ? '700' : '600'))
-        .attr('fill', (d) => (d.polygon.isActivePlot ? '#065F46' : '#1E293B'))
+        .attr('font-size', (d) => (d.status === 'Active Mission' ? '10px' : '9.5px'))
+        .attr('font-weight', (d) =>
+          d.status === 'Active Mission' || d.priorityRank === 1 ? '700' : '600'
+        )
+        .attr('fill', (d) =>
+          d.status === 'Active Mission'
+            ? '#065F46'
+            : d.priorityRank === 1
+            ? '#B45309'
+            : '#1E293B'
+        )
         .text((d) =>
-          d.polygon.isActivePlot
+          d.status === 'Active Mission'
             ? `${d.fieldCode} ${d.cropSpec?.shortName} (ACTIVE)`
+            : d.priorityRank !== null
+            ? `#${d.priorityRank} ${d.fieldCode} ${d.cropSpec?.shortName}`
+            : d.status === 'Completed Field'
+            ? `${d.fieldCode} ${d.cropSpec?.shortName} ✓`
             : `${d.fieldCode} ${d.cropSpec?.shortName}`
         );
     }
@@ -633,7 +730,10 @@ export const D3FieldGridMap: React.FC<D3FieldGridMapProps> = ({
               {hoveredInfo.field.polygon.center.z.toFixed(1)}) m
             </div>
             <div className="font-mono tabular-nums text-slate-600">
-              {hoveredInfo.field.areaM2.toFixed(1)} m² · {hoveredInfo.field.status}
+              {hoveredInfo.field.areaM2.toFixed(1)} m² ·{' '}
+              {hoveredInfo.field.priorityRank !== null
+                ? `Queue #${hoveredInfo.field.priorityRank}`
+                : hoveredInfo.field.status}
             </div>
           </div>
         )}
@@ -644,15 +744,15 @@ export const D3FieldGridMap: React.FC<D3FieldGridMapProps> = ({
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <span className="inline-flex items-center gap-1.5 font-medium text-emerald-800">
             <span className="w-2.5 h-2.5 rounded-xs bg-[#D1FAE5] border border-emerald-700 inline-block" />
-            Active Mission Plot (F1)
+            Active Mission
+          </span>
+          <span className="inline-flex items-center gap-1.5 font-medium text-amber-800">
+            <span className="w-4 border-t-2 border-dashed border-amber-600 inline-block" />
+            Priority Queue Route (#1→)
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-xs bg-[#C8E6CE] border border-emerald-600 inline-block" />
-            Active Crop Fields (F2–F8)
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-xs bg-[#EFE4CC] border border-[#C2A87A] inline-block" />
-            Harvested / Neighboring
+            Active Crop Fields
           </span>
           <span className="inline-flex items-center gap-1.5 font-medium text-slate-800">
             <Crosshair className="w-3.5 h-3.5 text-emerald-700" />
@@ -685,15 +785,19 @@ export const D3FieldGridMap: React.FC<D3FieldGridMapProps> = ({
           <div>
             <div className="text-[11px] text-slate-500">Distance from Rover</div>
             <div className="font-mono tabular-nums text-emerald-800 font-semibold mt-0.5">
-              {selectedField.polygon.isActivePlot
+              {selectedField.status === 'Active Mission'
                 ? '0.0 m (Inside Plot)'
                 : `${distFromRoverM.toFixed(1)} m`}
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-slate-500">Crop Class / Status</div>
+            <div className="text-[11px] text-slate-500">Queue Status / Class</div>
             <div className="font-mono text-slate-700 mt-0.5 truncate">
-              {selectedField.cropSpec ? selectedField.cropSpec.modelClass : selectedField.status}
+              {selectedField.priorityRank !== null
+                ? `Pending #${selectedField.priorityRank} · ${selectedField.cropSpec?.shortName ?? ''}`
+                : selectedField.cropSpec
+                ? `${selectedField.status} · ${selectedField.cropSpec.modelClass}`
+                : selectedField.status}
             </div>
           </div>
         </div>

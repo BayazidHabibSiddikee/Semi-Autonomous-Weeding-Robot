@@ -37,6 +37,8 @@ export interface MissionProgressTimelineProps {
   roverX: number;
   roverY: number;
   rowEndTurnMode: 'alert_and_confirm' | 'auto_execute';
+  activeFieldLabel?: string;
+  nextFieldLabel?: string | null;
   onStartOrResume: () => void;
   onPause: () => void;
   onReset: () => void;
@@ -123,6 +125,8 @@ export const MissionProgressTimeline: React.FC<MissionProgressTimelineProps> = (
   roverX,
   roverY,
   rowEndTurnMode,
+  activeFieldLabel,
+  nextFieldLabel,
   onStartOrResume,
   onPause,
   onReset,
@@ -410,6 +414,12 @@ export const MissionProgressTimeline: React.FC<MissionProgressTimelineProps> = (
             </h3>
           </div>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+            {activeFieldLabel && (
+              <>
+                <span className="font-medium text-slate-800">{activeFieldLabel}</span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
             <span>
               {navRouteMode === 'waypoints'
                 ? `Custom Waypoint Cycle (${waypoints.length} points)`
@@ -421,6 +431,12 @@ export const MissionProgressTimeline: React.FC<MissionProgressTimelineProps> = (
             </span>
             <span aria-hidden="true">·</span>
             <span className={`font-medium ${statusTone.text}`}>{statusTone.label}</span>
+            {nextFieldLabel && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>Next Queue: {nextFieldLabel}</span>
+              </>
+            )}
           </div>
         </div>
 

@@ -1,0 +1,25 @@
+# Exclude non-web robotics, Android, CAD, and docs directories from Vercel uploads
+node_modules
+dist
+.git
+gradle-8.7
+gradle
+android_app
+app
+ros2_ws
+Architecture
+Navigation
+Weed_Detection
+case_study
+docs
+meshes
+simpla_bot
+urdf
+*.FCStd
+*.step
+*.kts
+gradlew
+gradle.properties
+generate_chassis_model.py
+help.txt
+bun.lock

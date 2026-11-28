@@ -5,7 +5,7 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/((?!assets/|media/|fonts/|SIMPLA_BOT_MANUAL\\.pdf).*)",
+      "source": "/((?!assets/).*)",
       "destination": "/index.html"
     }
   ]

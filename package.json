@@ -4,27 +4,26 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "tsx server.ts",
+    "dev": "vite --port 3000 --host 0.0.0.0",
     "build": "vite build",
-    "start": "node server.ts",
-    "preview": "vite preview --port 3000"
+    "start": "vite preview --port 3000 --host 0.0.0.0",
+    "preview": "vite preview --port 3000",
+    "lint": "eslint firestore.rules"
   },
   "dependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@tailwindcss/vite": "^4.3.5",
     "@types/d3": "^7.4.3",
-    "@types/express": "^5.0.6",
     "@types/three": "^0.187.0",
-    "@types/ws": "^8.18.2",
     "d3": "^7.9.2",
-    "express": "^5.3.0",
+    "eslint": "^10.16.0",
+    "firebase": "^13.4.0",
     "lucide-react": "^1.16.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "recharts": "^3.11.0",
     "tailwindcss": "^4.3.5",
-    "three": "^0.187.0",
-    "tsx": "^4.23.15",
-    "ws": "^8.23.0"
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.0",
