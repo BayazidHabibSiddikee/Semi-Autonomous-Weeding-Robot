@@ -558,6 +558,8 @@ export const Rover3DGame: React.FC<Props> = ({
           observerRidingRef.current = false;
           setObserverMode(false);
           setObserverRiding(false);
+          setCameraPreset('orbit');
+          camTransitionActiveRef.current = true;
         }
         setRightPanelOpen(false);
         return;
