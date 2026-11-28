@@ -171,6 +171,13 @@ export const Rover3DGame: React.FC<Props> = ({
   const [muted, setMuted] = useState<boolean>(false);
   const [servoTestActive, setServoTestActive] = useState<boolean>(false);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [observerMode, setObserverMode] = useState(false);
+  const [observerRiding, setObserverRiding] = useState(false);
+  const observerModeRef = useRef(false);
+  const observerRidingRef = useRef(false);
+  const observerPositionRef = useRef(new THREE.Vector3(-0.55, 0, -2.2));
+  const observerYawRef = useRef(0);
+  const observerKeysRef = useRef({ forward: false, backward: false, left: false, right: false });
 
   const gantryCamCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const maixCamCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -546,12 +553,31 @@ export const Rover3DGame: React.FC<Props> = ({
         return;
       }
       if (e.code === 'Escape') {
+        if (observerModeRef.current) {
+          observerModeRef.current = false;
+          observerRidingRef.current = false;
+          setObserverMode(false);
+          setObserverRiding(false);
+        }
         setRightPanelOpen(false);
+        return;
+      }
+      if (e.code === 'KeyE' && observerModeRef.current) {
+        observerRidingRef.current = !observerRidingRef.current;
+        setObserverRiding(observerRidingRef.current);
+        if (!observerRidingRef.current) observerPositionRef.current.set(engineRef.current.x - 0.28, 0, engineRef.current.z - 0.24);
         return;
       }
 
       if (phaseRef.current !== 'field') return;
-
+      if (observerModeRef.current) {
+        switch (e.code) {
+          case 'KeyW': case 'ArrowUp': observerKeysRef.current.forward = true; e.preventDefault(); return;
+          case 'KeyS': case 'ArrowDown': observerKeysRef.current.backward = true; e.preventDefault(); return;
+          case 'KeyA': case 'ArrowLeft': observerKeysRef.current.left = true; e.preventDefault(); return;
+          case 'KeyD': case 'ArrowRight': observerKeysRef.current.right = true; e.preventDefault(); return;
+        }
+      }
       switch (e.code) {
         case 'KeyW':
         case 'ArrowUp':
@@ -585,6 +611,14 @@ export const Rover3DGame: React.FC<Props> = ({
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
+      if (observerModeRef.current) {
+        switch (e.code) {
+          case 'KeyW': case 'ArrowUp': observerKeysRef.current.forward = false; return;
+          case 'KeyS': case 'ArrowDown': observerKeysRef.current.backward = false; return;
+          case 'KeyA': case 'ArrowLeft': observerKeysRef.current.left = false; return;
+          case 'KeyD': case 'ArrowRight': observerKeysRef.current.right = false; return;
+        }
+      }
       switch (e.code) {
         case 'KeyW':
         case 'ArrowUp':
@@ -724,6 +758,24 @@ export const Rover3DGame: React.FC<Props> = ({
     roverRig.setToolType(selectedToolRef.current);
     roverRigRef.current = roverRig;
     scene.add(roverRig.root);
+
+    // Miniature observer character; scale is intentionally matched to the rover's metre-based world.
+    const observer = new THREE.Group();
+    const observerSuit = new THREE.MeshStandardMaterial({ color: 0x2f855a, roughness: 0.82 });
+    const observerSkin = new THREE.MeshStandardMaterial({ color: 0xd9a77c, roughness: 0.9 });
+    const observerBoots = new THREE.MeshStandardMaterial({ color: 0x25332d, roughness: 0.95 });
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, 0.018, 3, 6), observerSuit);
+    torso.position.y = 0.034;
+    observer.add(torso);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.008, 10, 8), observerSkin);
+    head.position.y = 0.054;
+    observer.add(head);
+    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.018, 0.012), observerBoots);
+    legs.position.set(0, 0.014, 0);
+    observer.add(legs);
+    observer.position.copy(observerPositionRef.current);
+    observer.visible = false;
+    scene.add(observer);
 
     const envHandle = buildGameEnvironments(textures);
     envHandleRef.current = envHandle;
@@ -1311,7 +1363,38 @@ export const Rover3DGame: React.FC<Props> = ({
         }
       }
 
-      controls.update();
+      if (curPhase === 'field' && observerModeRef.current) {
+        if (observerRidingRef.current) {
+          const seatWorld = roverRig.root.localToWorld(new THREE.Vector3(-0.10, 0.285, 0.13));
+          observer.position.copy(seatWorld);
+          observer.rotation.y = engine.headingRad + observerYawRef.current;
+        } else {
+          const keys = observerKeysRef.current;
+          const turn = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+          observerYawRef.current -= turn * dt * 2.1;
+          const drive = (keys.forward ? 1 : 0) - (keys.backward ? 1 : 0);
+          const speed = 0.19;
+          observerPositionRef.current.x += Math.cos(observerYawRef.current) * drive * speed * dt;
+          observerPositionRef.current.z -= Math.sin(observerYawRef.current) * drive * speed * dt;
+          observerPositionRef.current.x = THREE.MathUtils.clamp(observerPositionRef.current.x, -1.42, 1.42);
+          observerPositionRef.current.z = THREE.MathUtils.clamp(observerPositionRef.current.z, -3.55, -0.35);
+          observer.position.copy(observerPositionRef.current);
+          observer.rotation.y = observerYawRef.current;
+        }
+        observer.visible = true;
+        controls.enabled = false;
+        const yaw = observerRidingRef.current ? engine.headingRad + observerYawRef.current : observerYawRef.current;
+        const eye = observer.position.clone().add(new THREE.Vector3(0, 0.061, 0));
+        const look = eye.clone().add(new THREE.Vector3(Math.cos(yaw) * 0.18, -0.012, -Math.sin(yaw) * 0.18));
+        const offset = new THREE.Vector3(-0.085, 0.045, 0.095).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+        camera.position.copy(eye).add(offset);
+        controls.target.copy(look);
+        camera.lookAt(look);
+      } else {
+        observer.visible = false;
+        controls.enabled = true;
+        controls.update();
+      }
       renderer.render(scene, camera);
 
       // Render BOTH real Three.js onboard cameras to the right-side dual monitor canvases
@@ -1718,6 +1801,11 @@ export const Rover3DGame: React.FC<Props> = ({
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       roverRig.dispose();
+      observerSuit.dispose();
+      observerSkin.dispose();
+      observerBoots.dispose();
+      observer.traverse((obj) => { if (obj instanceof THREE.Mesh) obj.geometry.dispose(); });
+      scene.remove(observer);
       envHandle.dispose();
       textures.dispose();
       onboardRT.dispose();
