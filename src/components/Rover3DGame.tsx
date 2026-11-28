@@ -2006,10 +2006,10 @@ export const Rover3DGame: React.FC<Props> = ({
       {phase === 'field' && (
         <>
           <div className="absolute top-4 right-[min(410px,4vw)] z-20 flex flex-wrap justify-end gap-2 pointer-events-auto">
-            <button type="button" onClick={toggleObserverMode} className={\`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer \${observerMode ? 'bg-emerald-500 text-[#102017] border-emerald-300' : 'bg-[#111917]/90 text-white border-white/20'}\`}>
+            <button type="button" onClick={toggleObserverMode} className={`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer ${observerMode ? 'bg-emerald-500 text-[#102017] border-emerald-300' : 'bg-[#111917]/90 text-white border-white/20'}`}>
               {observerMode ? 'Exit Field Explorer' : 'Become Tiny · Explore Field'}
             </button>
-            <button type="button" onClick={toggleFieldEditor} className={\`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer \${fieldEditorActive ? 'bg-amber-400 text-[#201b10]' : 'bg-[#111917]/90 text-white border-white/20'}\`}>
+            <button type="button" onClick={toggleFieldEditor} className={`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer ${fieldEditorActive ? 'bg-amber-400 text-[#201b10]' : 'bg-[#111917]/90 text-white border-white/20'}`}>
               {fieldEditorActive ? 'Finish Editing' : 'Edit Field'}
             </button>
             {observerMode && <button type="button" onClick={toggleObserverRide} className="rounded-lg border border-amber-300/40 bg-amber-400 text-[#201b10] px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer">
@@ -2036,7 +2036,7 @@ export const Rover3DGame: React.FC<Props> = ({
               <div className="flex items-center justify-between"><span className="text-xs font-semibold">Field Editor</span><span className="text-[10px] text-amber-300">Click plot to place</span></div>
               <div className="grid grid-cols-3 gap-1.5">
                 {(['rock', 'crate', 'mud', 'paint'] as Array<FieldObstacleKind | 'paint'>).map((kind) => (
-                  <button key={kind} type="button" onClick={() => setEditorTool(kind)} className={\`rounded-md border py-2 text-[11px] capitalize \${editorHazard === kind ? 'border-amber-300 bg-amber-400/20 text-amber-100' : 'border-white/10 bg-white/5 text-slate-300'}\`}>{kind}</button>
+                  <button key={kind} type="button" onClick={() => setEditorTool(kind)} className={`rounded-md border py-2 text-[11px] capitalize ${editorHazard === kind ? 'border-amber-300 bg-amber-400/20 text-amber-100' : 'border-white/10 bg-white/5 text-slate-300'}`}>{kind}</button>
                 ))}
               </div>
               <label className="block text-[10px] text-slate-300">Soil moisture · {soilMoisture}%
