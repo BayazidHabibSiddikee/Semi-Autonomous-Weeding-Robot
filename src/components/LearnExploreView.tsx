@@ -9,7 +9,6 @@ import {
   Gauge,
   Leaf,
   Mountain,
-  Route,
   ShieldCheck,
   Sprout,
   Target,
