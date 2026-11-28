@@ -794,42 +794,45 @@ export class FieldMissionEngine {
         Math.min(24, this.z - Math.sin(nextHeading) * this.linearVelMps * clampedDt)
       );
 
-      // Physical bumper/chassis collision check OR front ToF halt
-      const collidedObs =
-        this.detectSolidObstacleCollision(nextX, nextZ) ??
-        (tofNearObstacle ? this.findNearestBlockingObstacle(0.55, true) : null);
+      // Keep physical contact separate from a simulated ToF proximity stop.
+      const physicalCollision = this.detectSolidObstacleCollision(nextX, nextZ);
+      const proximityObstacle =
+        !physicalCollision && tofNearObstacle
+          ? this.findNearestBlockingObstacle(0.55, true)
+          : null;
+      const blockedObstacle = physicalCollision ?? proximityObstacle;
 
       this.headingRad = nextHeading;
 
-      if (collidedObs) {
+      if (blockedObstacle) {
         this.linearVelMps = 0;
         this.state = 'OBSTACLE_HOLD';
-        this.collisionHalted = true;
-        const obsLabel = this.formatObstacleLabel(collidedObs.kind);
-        this.lastCollisionLabel = obsLabel;
+        this.collisionHalted = Boolean(physicalCollision);
+        const obsLabel = this.formatObstacleLabel(blockedObstacle.kind);
         const distMm = Math.max(
           0,
-          Math.round((Math.hypot(this.x - collidedObs.x, this.z - collidedObs.z) - 0.15 - collidedObs.radius) * 1000)
+          Math.round((Math.hypot(this.x - blockedObstacle.x, this.z - blockedObstacle.z) - 0.15 - blockedObstacle.radius) * 1000)
         );
-        this.pathDecision = this.controlMode === 'assisted'
-          ? `Assisted hold: ${obsLabel} detected inside ${assistedClearanceMm} mm safety envelope.`
-          : `Path Blocked: collision with ${obsLabel} (${distMm} mm)`;
-        this.statusNote = this.controlMode === 'assisted'
-          ? `ASSISTED STOP — ${obsLabel} is close. Review the suggested clearance, then steer around or reverse.`
-          : `PATH BLOCKED — Rover halted at ${obsLabel} (${distMm} mm). Reverse (S) or clear obstacle.`;
+        this.lastCollisionLabel = physicalCollision ? obsLabel : `Proximity stop: ${obsLabel}`;
+        this.pathDecision = physicalCollision
+          ? `Path Blocked: physical collision with ${obsLabel} (${distMm} mm)`
+          : `${this.controlMode === 'assisted' ? 'Assisted' : 'Manual'} proximity stop: ${obsLabel} inside the ${assistedClearanceMm} mm sensor envelope.`;
+        this.statusNote = physicalCollision
+          ? `PHYSICAL COLLISION — Rover halted at ${obsLabel} (${distMm} mm). Reverse (S) or clear obstacle.`
+          : `PROXIMITY STOP — ${obsLabel} detected by simulated ToF. Review clearance, then steer around or reverse.`;
 
-        if (this.latchedCollisionObsId !== collidedObs.id) {
-          this.latchedCollisionObsId = collidedObs.id;
+        if (physicalCollision && this.latchedCollisionObsId !== blockedObstacle.id) {
+          this.latchedCollisionObsId = blockedObstacle.id;
           this.collisionCount += 1;
           events.obstacleTriggered = true;
           events.obstacleCollision = {
-            obstacleId: collidedObs.id,
-            kind: collidedObs.kind,
+            obstacleId: blockedObstacle.id,
+            kind: blockedObstacle.kind,
             label: obsLabel,
             distanceMm: distMm,
             mode: this.controlMode,
-            x: collidedObs.x,
-            z: collidedObs.z,
+            x: blockedObstacle.x,
+            z: blockedObstacle.z,
           };
         }
       } else {
