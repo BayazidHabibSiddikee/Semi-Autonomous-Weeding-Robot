@@ -1817,6 +1817,30 @@ export const Rover3DGame: React.FC<Props> = ({
   const activeInspectSpec = PART_BY_ID[hoveredPartId ?? selectedPartId] ?? ROVER_PARTS[0];
   const nextPart = getNextInstallablePart(installedSet);
 
+  const toggleObserverMode = () => {
+    if (phase !== 'field') return;
+    const next = !observerMode;
+    observerModeRef.current = next;
+    observerRidingRef.current = false;
+    setObserverMode(next);
+    setObserverRiding(false);
+    observerKeysRef.current = { forward: false, backward: false, left: false, right: false };
+    if (next) {
+      observerPositionRef.current.set(engineRef.current.x - 0.38, 0, engineRef.current.z - 0.32);
+      observerYawRef.current = engineRef.current.headingRad;
+      onLogRef.current?.('[Explorer] Miniature field observer entered — WASD to walk, E to ride the rover.');
+    } else onLogRef.current?.('[Explorer] Returned to engineering camera.');
+  };
+
+  const toggleObserverRide = () => {
+    if (!observerModeRef.current) return;
+    const next = !observerRidingRef.current;
+    observerRidingRef.current = next;
+    setObserverRiding(next);
+    if (!next) observerPositionRef.current.set(engineRef.current.x - 0.28, 0, engineRef.current.z - 0.24);
+    onLogRef.current?.(next ? '[Explorer] Mounted the rover observer perch.' : '[Explorer] Dismounted to the field.');
+  };
+
   const setManualKey = (key: keyof ManualInputState, active: boolean) => {
     manualInputRef.current[key] = active;
   };
@@ -1825,6 +1849,22 @@ export const Rover3DGame: React.FC<Props> = ({
     <div className="relative w-full h-[calc(100vh-56px)] min-h-[580px] overflow-hidden bg-[#18221e] select-none">
       {/* Dedicated isolated WebGL canvas container (zero React children) */}
       <div ref={canvasMountRef} className="absolute inset-0 w-full h-full touch-none" />
+
+      {phase === 'field' && (
+        <div className="absolute top-4 right-[min(410px,4vw)] z-20 flex flex-wrap justify-end gap-2 pointer-events-auto">
+          <button type="button" onClick={toggleObserverMode}
+            className={`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg transition-colors cursor-pointer ${observerMode ? 'bg-emerald-500 text-[#102017] border-emerald-300' : 'bg-[#111917]/90 text-white border-white/20 hover:bg-[#20372c]'}`}>
+            {observerMode ? 'Exit Field Explorer' : 'Become Tiny · Explore Field'}
+          </button>
+          {observerMode && <button type="button" onClick={toggleObserverRide}
+            className="rounded-lg border border-amber-300/40 bg-amber-400 text-[#201b10] px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer hover:bg-amber-300">
+            {observerRiding ? 'Dismount Rover' : 'Ride on Rover'}
+          </button>}
+          {observerMode && <span className="basis-full text-right text-[10px] text-white/80 drop-shadow">
+            {observerRiding ? 'Riding · WASD to look around · E to dismount' : 'WASD to walk · E to mount · Esc to exit'}
+          </span>}
+        </div>
+      )}
 
       {/* Graceful WebGL fallback if unavailable */}
       {webglError && (
