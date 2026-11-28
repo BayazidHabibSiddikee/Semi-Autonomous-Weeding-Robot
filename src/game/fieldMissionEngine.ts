@@ -686,7 +686,7 @@ export class FieldMissionEngine {
     const rate = this.toolFiring ? 3.2 : 0.85;
     this.nozzleTempC += (targetNozzle - this.nozzleTempC) * Math.min(1, dt * rate);
 
-    const targetPi = this.running || this.controlMode === 'manual' ? 58.4 : 52.5;
+    const targetPi = this.running || this.controlMode !== 'auto' ? 58.4 : 52.5;
     this.piTempC += (targetPi - this.piTempC) * Math.min(1, dt * 0.45);
 
     if (this.state === 'REROUTING') {
@@ -767,7 +767,7 @@ export class FieldMissionEngine {
     // =========================================================================
     // MANUAL OPERATOR DRIVE MODE
     // =========================================================================
-    if (this.controlMode === 'manual') {
+    if (this.controlMode !== 'auto') {
       this.missionTimeS += clampedDt;
       const throttle = (manualInput.forward ? 1 : 0) - (manualInput.backward ? 1 : 0);
       const steer = (manualInput.left ? 1 : 0) - (manualInput.right ? 1 : 0);
@@ -776,7 +776,8 @@ export class FieldMissionEngine {
       const maxSpeed = 0.58 * mudFactor;
       const maxTurn = 1.95;
 
-      const tofNearObstacle = hasImuTof && this.tofDistanceMm <= 240 && throttle > 0;
+      const assistedClearanceMm = this.controlMode === 'assisted' ? 520 : 240;
+      const tofNearObstacle = hasImuTof && this.tofDistanceMm <= assistedClearanceMm && throttle > 0;
       const targetLin = tofNearObstacle ? 0 : throttle * maxSpeed;
       const targetAng = steer * maxTurn;
 
@@ -810,8 +811,12 @@ export class FieldMissionEngine {
           0,
           Math.round((Math.hypot(this.x - collidedObs.x, this.z - collidedObs.z) - 0.15 - collidedObs.radius) * 1000)
         );
-        this.pathDecision = `Path Blocked: collision with ${obsLabel} (${distMm} mm)`;
-        this.statusNote = `PATH BLOCKED — Rover halted at ${obsLabel} (${distMm} mm). Reverse (S) or clear obstacle.`;
+        this.pathDecision = this.controlMode === 'assisted'
+          ? `Assisted hold: ${obsLabel} detected inside ${assistedClearanceMm} mm safety envelope.`
+          : `Path Blocked: collision with ${obsLabel} (${distMm} mm)`;
+        this.statusNote = this.controlMode === 'assisted'
+          ? `ASSISTED STOP — ${obsLabel} is close. Review the suggested clearance, then steer around or reverse.`
+          : `PATH BLOCKED — Rover halted at ${obsLabel} (${distMm} mm). Reverse (S) or clear obstacle.`;
 
         if (this.latchedCollisionObsId !== collidedObs.id) {
           this.latchedCollisionObsId = collidedObs.id;
@@ -822,7 +827,7 @@ export class FieldMissionEngine {
             kind: collidedObs.kind,
             label: obsLabel,
             distanceMm: distMm,
-            mode: 'manual',
+            mode: this.controlMode,
             x: collidedObs.x,
             z: collidedObs.z,
           };
