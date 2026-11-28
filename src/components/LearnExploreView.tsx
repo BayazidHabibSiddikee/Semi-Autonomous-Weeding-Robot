@@ -121,7 +121,7 @@ export const LearnExploreView: React.FC = () => {
   };
 
   return (
-    <main className="min-h-[calc(100vh-56px)] bg-[#F5F2E8] px-4 py-6 text-[#17211D] sm:px-6 lg:px-8">
+    <div className="min-h-[calc(100vh-56px)] bg-[#F5F2E8] px-4 py-6 text-[#17211D] sm:px-6 lg:px-8">
       <div className="mx-auto max-w-7xl space-y-6">
         <section className="relative overflow-hidden rounded-2xl bg-[#174D36] p-6 text-white shadow-sm sm:p-8">
           <div className="pointer-events-none absolute -right-12 -top-20 h-72 w-72 rounded-full border border-white/10" />
@@ -245,6 +245,6 @@ export const LearnExploreView: React.FC = () => {
           <div className="flex gap-3 rounded-xl border border-[#174D36]/10 bg-white/70 p-4"><Cpu className="h-5 w-5 shrink-0 text-[#4B8B53]" /><div><div className="text-sm font-semibold">Bridge software and hardware</div><p className="mt-1 text-xs leading-5 text-[#718071]">Build intuition for embedded controllers, sensors, and autonomy architecture.</p></div></div>
         </section>
       </div>
-    </main>
+    </div>
   );
 };
