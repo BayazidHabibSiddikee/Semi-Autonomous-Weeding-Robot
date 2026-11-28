@@ -1829,7 +1829,11 @@ export const Rover3DGame: React.FC<Props> = ({
       observerPositionRef.current.set(engineRef.current.x - 0.38, 0, engineRef.current.z - 0.32);
       observerYawRef.current = engineRef.current.headingRad;
       onLogRef.current?.('[Explorer] Miniature field observer entered — WASD to walk, E to ride the rover.');
-    } else onLogRef.current?.('[Explorer] Returned to engineering camera.');
+    } else {
+      setCameraPreset('orbit');
+      camTransitionActiveRef.current = true;
+      onLogRef.current?.('[Explorer] Returned to engineering camera.');
+    }
   };
 
   const toggleObserverRide = () => {
