@@ -8,7 +8,7 @@ Solid obstacles currently include rocks and harvest crates. Mud patches affect t
 
 ## Swept collision detection
 
-Manual driving now checks the complete rover movement segment for intersection with each solid obstacle's clearance circle. This replaces endpoint-only detection, which could miss a small obstacle when a rover moved from one side to the other in a single simulation step.
+Manual and assisted driving now check the complete rover movement segment for intersection with each solid obstacle's clearance circle. This replaces endpoint-only detection, which could miss a small obstacle when a rover moved from one side to the other in a single simulation step.
 
 The clearance envelope is:
 
@@ -20,8 +20,11 @@ Recovery behavior is intentional: if the rover is already overlapping an obstacl
 
 ## Safety and navigation distinction
 
-- **Physical collision:** the swept movement path intersects the obstacle clearance envelope. Manual movement is rejected and the rover enters `OBSTACLE_HOLD`.
-- **Proximity stop:** the simulated ToF sensor reports a configured near-field distance. This is a sensor response, not a physical collision.
+- **Physical collision:** the swept movement path intersects the obstacle clearance envelope. Manual or assisted movement is rejected and the rover enters `OBSTACLE_HOLD`.
+- **Proximity stop:** the simulated ToF sensor reports a configured near-field distance. This is a sensor response, not a physical collision, and it does not increment the physical collision counter.
+- **Manual mode:** uses a 240 mm simulated ToF stop threshold when the ToF module is installed.
+- **Assisted mode:** keeps operator steering but uses a 520 mm simulated ToF stop threshold when the ToF module is installed. If the module is absent, assisted mode falls back to physical collision checks and displays a missing-sensor notice.
+- **Autonomous mode:** runs the mission controller and its sensor/planner obstacle handling; it is not the same control path as manual or assisted driving.
 - **Autonomous obstacle handling:** the mission engine can hold or request a planned bypass according to the selected obstacle policy and available simulated sensors.
 
 Do not present simulated ToF or collision events as real hardware telemetry.
