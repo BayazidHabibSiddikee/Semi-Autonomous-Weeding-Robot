@@ -42,18 +42,19 @@ export default function App() {
     <ErrorBoundary>
     <div className="min-h-screen bg-[#F5F2E8] text-[#17211D] flex flex-col">
       {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-50 bg-[#F5F2E8]/95 backdrop-blur border-b border-[#174D36]/15 px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
+      <header className="sticky top-0 z-50 bg-[#F5F2E8]/95 backdrop-blur border-b border-[#174D36]/15 px-3 sm:px-6 h-14 flex items-center justify-between gap-3 sm:gap-6">
         {/* Zone 1: Single-line brand wordmark */}
         <button
           onClick={() => setActiveTab('game')}
-          className="text-base font-semibold tracking-tight text-[#174D36] whitespace-nowrap shrink-0 cursor-pointer"
+          aria-label="Weeding Rover home — open Simulation Lab"
+          className="text-sm sm:text-base font-semibold tracking-tight text-[#174D36] whitespace-nowrap shrink-0 cursor-pointer"
         >
           WEEDING ROVER
           <span className="block text-[9px] font-medium tracking-[0.16em] uppercase text-[#718071]">AgriTech Robotics Lab</span>
         </button>
 
         {/* Zone 2: Clean single-line navigation links */}
-        <nav className="flex items-center gap-6 overflow-x-auto">
+        <nav className="flex min-w-0 flex-1 items-center justify-center gap-3 overflow-x-auto sm:gap-5">
           {NAV_ITEMS.map((item) => {
             const active = activeTab === item.id;
             return (
