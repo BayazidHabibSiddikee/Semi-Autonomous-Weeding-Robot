@@ -178,7 +178,10 @@ export const Rover3DGame: React.FC<Props> = ({
   const [soilMoisture, setSoilMoisture] = useState(32);
   const [soilCompaction, setSoilCompaction] = useState(45);
   const [fieldWeather, setFieldWeather] = useState<'clear' | 'overcast' | 'rain'>('clear');
-  const [hasSavedField, setHasSavedField] = useState(false);
+  const [hasSavedField, setHasSavedField] = useState(() => {
+    try { return typeof window !== 'undefined' && Boolean(window.localStorage.getItem('weeding-rover-field-preset-v1')); }
+    catch { return false; }
+  });
   const fieldEditorRef = useRef(false);
   const editorHazardRef = useRef<FieldObstacleKind>('rock');
   const observerWalkTimeRef = useRef(0);
