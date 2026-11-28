@@ -380,9 +380,11 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
               <span className={`rounded-full px-2 py-1 text-[10px] font-semibold tracking-wide ${
                 hud.collisionHalted
                   ? 'bg-rose-500/15 text-rose-300 border border-rose-400/30'
-                  : 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/30'
+                  : hud.roverState === 'OBSTACLE_HOLD'
+                    ? 'bg-amber-500/15 text-amber-200 border border-amber-400/30'
+                    : 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/30'
               }`}>
-                {hud.collisionHalted ? 'HOLD' : 'CLEAR'}
+                {hud.collisionHalted ? 'COLLISION' : hud.roverState === 'OBSTACLE_HOLD' ? 'SENSOR HOLD' : 'CLEAR'}
               </span>
             </div>
 
@@ -416,11 +418,11 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
               <div className="text-xs font-semibold text-emerald-200">How collision handling works</div>
               {hud.controlMode === 'manual' ? (
                 <p className="text-[11px] leading-relaxed text-slate-300">
-                  Manual mode uses direct operator steering and swept movement checks against solid obstacle clearance circles.
+                  Manual mode uses direct operator steering, swept collision checks, and a close-range simulated ToF stop. Physical contacts are counted separately from sensor holds.
                 </p>
               ) : hud.controlMode === 'assisted' ? (
                 <p className="text-[11px] leading-relaxed text-slate-300">
-                  Assisted mode keeps operator steering but applies an earlier 520 mm simulated ToF stop envelope. The operator remains responsible for choosing the recovery direction.
+                  Assisted mode keeps operator steering but applies an earlier 520 mm simulated ToF stop envelope when the sensor module is installed. The operator remains responsible for choosing the recovery direction.
                 </p>
               ) : (
                 <p className="text-[11px] leading-relaxed text-slate-300">
