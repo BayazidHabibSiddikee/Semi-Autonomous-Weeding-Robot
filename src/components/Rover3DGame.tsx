@@ -814,6 +814,7 @@ export const Rover3DGame: React.FC<Props> = ({
 
     const envHandle = buildGameEnvironments(textures);
     envHandleRef.current = envHandle;
+    envHandle.setSoilMoisture(soilMoisture);
     scene.add(envHandle.workshopGroup);
     scene.add(envHandle.fieldGroup);
 
@@ -1895,6 +1896,8 @@ export const Rover3DGame: React.FC<Props> = ({
     const next = !observerMode;
     observerModeRef.current = next;
     observerRidingRef.current = false;
+    fieldEditorRef.current = false;
+    setFieldEditorActive(false);
     setObserverMode(next);
     setObserverRiding(false);
     observerKeysRef.current = { forward: false, backward: false, left: false, right: false };
