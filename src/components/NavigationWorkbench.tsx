@@ -14,9 +14,6 @@ import {
   BookmarkCheck,
   Unplug,
   Wrench,
-  Camera,
-  CameraOff,
-  Wifi,
   Server,
   RefreshCw,
 } from 'lucide-react';
@@ -30,8 +27,9 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import { CropRowAlignmentGauge, VisionAlignmentData } from './CropRowAlignmentGauge';
-import { RealTimeCameraStream, StreamTransportMode } from './RealTimeCameraStream';
-import { CameraFeedTrigger, RealTimeCameraFeed } from './RealTimeCameraFeed';
+import { D3FieldGridMap } from './D3FieldGridMap';
+import { FieldWeatherWidget } from './FieldWeatherWidget';
+import { MissionProgressTimeline } from './MissionProgressTimeline';
 import { RowEndDetectionPanel } from './RowEndDetectionPanel';
 import {
   DEFAULT_ROW_END_CONFIG,
@@ -356,15 +354,6 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
   const [sensorFaultInjected, setSensorFaultInjected] = useState<boolean>(false);
   const [faultReason, setFaultReason] = useState<string | null>(null);
   const [checkpoint, setCheckpoint] = useState<SavedCheckpoint | null>(null);
-  const [streamMode, setStreamMode] = useState<StreamTransportMode>('sim');
-  const [liveVisionState, setLiveVisionState] = useState<{
-    active: boolean;
-    alignment: VisionAlignmentData | null;
-  }>({ active: false, alignment: null });
-  const [streamAction, setStreamAction] = useState<{
-    type: 'start_local' | 'start_webrtc' | 'start_ws' | 'stop_to_sim';
-    seq: number;
-  } | null>(null);
   const [navRouteMode, setNavRouteMode] = useState<NavRouteMode>('rows');
   const [mapClickMode, setMapClickMode] = useState<MapClickMode>('waypoint');
   const [waypoints, setWaypoints] = useState<FieldWaypoint[]>(() =>
@@ -402,6 +391,8 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
     collisionState: 'CLEAR' as 'CLEAR' | 'SLOWDOWN' | 'STOP' | 'SENSOR_FAULT',
     coveragePct: 0,
     completedRows: 0,
+    rowProgress: [0, 0, 0, 0] as number[],
+    elapsedWallSec: 0,
     hooksServiced: 0,
     totalHooks: 12,
     cmdVx: 0.18,
@@ -480,7 +471,6 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
   });
 
   const fieldCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const camCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const simRef = useRef({
     x: ROW_START_X + 0.25,
@@ -501,6 +491,7 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
     targets: makeInitialHookTargets(0.6),
     activeTargetId: null as number | null,
     simSeconds: 0,
+    elapsedWallSec: 0,
     lastTelemetrySync: 0,
     lastChartSync: 0,
     latErrM: 0.05,
@@ -521,56 +512,12 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
     100
   );
 
-  const handleLiveAlignmentChange = useCallback(
-    (nextAlignment: VisionAlignmentData, isLive: boolean) => {
-      setLiveVisionState({ active: isLive, alignment: isLive ? nextAlignment : null });
-    },
-    []
-  );
-
-  const triggerStreamAction = (type: 'start_local' | 'start_webrtc' | 'start_ws' | 'stop_to_sim') => {
-    setStreamAction((prev) => ({ type, seq: (prev?.seq ?? 0) + 1 }));
-  };
-
-  const simAlignmentWithLabel: VisionAlignmentData = useMemo(
+  const visionAlignment: VisionAlignmentData = useMemo(
     () => ({
       ...simVisionAlignment,
       sourceLabel: `FIELD SIM · Row ${simVisionAlignment.currentRow} · /crop_row/alignment`,
     }),
     [simVisionAlignment]
-  );
-
-  const [cameraFeedState, setCameraFeedState] = useState<{
-    active: boolean;
-    alignment: VisionAlignmentData | null;
-  }>({ active: false, alignment: null });
-  const [cameraFeedTrigger, setCameraFeedTrigger] = useState<CameraFeedTrigger | null>(null);
-
-  const triggerCameraFeed = (action: 'start' | 'stop') => {
-    setCameraFeedTrigger((prev) => ({ action, seq: (prev?.seq ?? 0) + 1 }));
-  };
-
-  const handleCameraFeedAlignment = useCallback(
-    (nextAlignment: VisionAlignmentData, active: boolean) => {
-      setCameraFeedState({ active, alignment: active ? nextAlignment : null });
-    },
-    []
-  );
-
-  const visionAlignment: VisionAlignmentData = useMemo(
-    () =>
-      cameraFeedState.active && cameraFeedState.alignment
-        ? cameraFeedState.alignment
-        : liveVisionState.active && liveVisionState.alignment
-        ? liveVisionState.alignment
-        : simAlignmentWithLabel,
-    [
-      cameraFeedState.active,
-      cameraFeedState.alignment,
-      liveVisionState.active,
-      liveVisionState.alignment,
-      simAlignmentWithLabel,
-    ]
   );
 
   // Dedicated row_end_detection vision service instance
@@ -595,7 +542,6 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
     obstacles,
     sensorFaultInjected,
     faultReason,
-    visionSourceMode: streamMode,
     rowEndConfig,
   });
 
@@ -611,7 +557,6 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
       obstacles,
       sensorFaultInjected,
       faultReason,
-      visionSourceMode: streamMode,
       rowEndConfig,
     };
   }, [
@@ -625,35 +570,30 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
     obstacles,
     sensorFaultInjected,
     faultReason,
-    streamMode,
     rowEndConfig,
   ]);
 
-  const buildRowEndVisionInput = useCallback(
-    (align: VisionAlignmentData): RowEndVisionInput => {
-      const s = simRef.current;
-      const isLiveCamera = cameraFeedState.active || liveVisionState.active;
-      const fallbackDistM = Math.max(0.22, 1.8 * (1 - align.rowEndConfidence));
-      return {
-        rowEndConfidence: align.rowEndConfidence,
-        distanceToFurrowEndM: align.distanceToFurrowEndM ?? fallbackDistM,
-        furrowEndYPx: align.furrowEndYPx,
-        greenRatioFar:
-          align.greenRatioFar ?? Math.max(0.004, 0.2 * (1 - align.rowEndConfidence)),
-        greenRatioNear: align.greenRatioNear ?? 0.22,
-        roverSpeedMps: Math.abs(s.cmdVx),
-        trackingLocked: align.trackingLocked,
-        missedFrames: align.missedFrames,
-        currentRow: s.rowIdx + 1,
-        totalRows: NUM_ROWS,
-        direction: s.dir >= 0 ? 1 : -1,
-        sourceLabel: align.sourceLabel || 'Vision Node',
-        isLiveCamera,
-        timestampMs: performance.now(),
-      };
-    },
-    [cameraFeedState.active, liveVisionState.active]
-  );
+  const buildRowEndVisionInput = useCallback((align: VisionAlignmentData): RowEndVisionInput => {
+    const s = simRef.current;
+    const fallbackDistM = Math.max(0.22, 1.8 * (1 - align.rowEndConfidence));
+    return {
+      rowEndConfidence: align.rowEndConfidence,
+      distanceToFurrowEndM: align.distanceToFurrowEndM ?? fallbackDistM,
+      furrowEndYPx: align.furrowEndYPx,
+      greenRatioFar:
+        align.greenRatioFar ?? Math.max(0.004, 0.2 * (1 - align.rowEndConfidence)),
+      greenRatioNear: align.greenRatioNear ?? 0.22,
+      roverSpeedMps: Math.abs(s.cmdVx),
+      trackingLocked: align.trackingLocked,
+      missedFrames: align.missedFrames,
+      currentRow: s.rowIdx + 1,
+      totalRows: NUM_ROWS,
+      direction: s.dir >= 0 ? 1 : -1,
+      sourceLabel: align.sourceLabel || 'Vision Node',
+      isLiveCamera: false,
+      timestampMs: performance.now(),
+    };
+  }, []);
 
   const initTurnTracker = useCallback(
     (
@@ -773,11 +713,10 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
     [onLogEvent, initTurnTracker]
   );
 
-  // Continuously feed active vision frames (Live <video>, WebRTC/WS, or Field Sim) into row_end_detection
+  // Continuously feed simulated vision frames into row_end_detection
   useEffect(() => {
     const s = simRef.current;
-    const isLiveCamera = cameraFeedState.active || liveVisionState.active;
-    if (!isLiveCamera && (s.phase === 'MISSION_COMPLETE' || s.phase === 'NAV2_HEADLAND_TURN')) {
+    if (s.phase === 'MISSION_COMPLETE' || s.phase === 'NAV2_HEADLAND_TURN') {
       return;
     }
 
@@ -802,12 +741,7 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
         s.cmdWz = 0;
       }
     }
-  }, [
-    visionAlignment,
-    cameraFeedState.active,
-    liveVisionState.active,
-    buildRowEndVisionInput,
-  ]);
+  }, [visionAlignment, buildRowEndVisionInput]);
 
   const handleUpdateRowEndConfig = useCallback(
     (patch: Partial<RowEndDetectionConfig>) => {
@@ -920,6 +854,7 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
       targets: makeInitialHookTargets(rw),
       activeTargetId: null,
       simSeconds: 0,
+      elapsedWallSec: 0,
       lastTelemetrySync: 0,
       lastChartSync: 0,
       latErrM: 0.05,
@@ -1158,6 +1093,7 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
         simRef.current.rowIdx = 0;
         simRef.current.dir = 1;
         simRef.current.rowProgress = [0, 0, 0, 0];
+        simRef.current.elapsedWallSec = 0;
         simRef.current.phase = 'FOLLOW_CROP_ROW';
       }
       setMissionStarted(true);
@@ -1457,6 +1393,7 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
     setMissionMode('treatment_hook');
     simRef.current.phase = 'FOLLOW_CROP_ROW';
     simRef.current.phaseTimer = 0;
+    simRef.current.elapsedWallSec = 0;
     setMissionStarted(true);
     setRunning(true);
     onLogEvent(
@@ -1516,7 +1453,6 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
           activeWaypointIdx: activeWpIdxRef.current,
           navRouteMode: navRouteModeRef.current,
         });
-        drawForwardCamCanvas(camCanvasRef.current, s, { rowWidthM: p.rowWidthM });
         rafId = requestAnimationFrame(tick);
         return;
       }
@@ -1569,6 +1505,7 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
         }
 
         s.simSeconds += dt;
+        s.elapsedWallSec += dtReal;
         const targetRowY = rowCenterY(s.rowIdx, rw);
         const targetRowYaw = s.dir > 0 ? 0 : Math.PI;
 
@@ -1990,9 +1927,6 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
         activeWaypointIdx: activeWpIdxRef.current,
         navRouteMode: navRouteModeRef.current,
       });
-      if (p.visionSourceMode === 'sim') {
-        drawForwardCamCanvas(camCanvasRef.current, s, p);
-      }
 
       if (now - s.lastTelemetrySync > 125) {
         s.lastTelemetrySync = now;
@@ -2024,6 +1958,8 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
           collisionState: s.collisionState,
           coveragePct,
           completedRows,
+          rowProgress: [...s.rowProgress],
+          elapsedWallSec: s.elapsedWallSec,
           hooksServiced: s.targets.filter((t) => t.serviced).length,
           totalHooks: s.targets.length,
           cmdVx: s.cmdVx,
@@ -2084,37 +2020,6 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Quick Real-Time Video Stream Controls */}
-          {cameraFeedState.active || streamMode !== 'sim' ? (
-            <button
-              onClick={() => {
-                if (cameraFeedState.active) triggerCameraFeed('stop');
-                if (streamMode !== 'sim') triggerStreamAction('stop_to_sim');
-              }}
-              className="px-3.5 py-2 text-xs font-semibold rounded-md bg-rose-600 hover:bg-rose-700 text-white transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer"
-            >
-              <CameraOff className="w-3.5 h-3.5" />
-              <span>Stop Camera Feed</span>
-            </button>
-          ) : (
-            <>
-              <button
-                onClick={() => triggerCameraFeed('start')}
-                className="px-3.5 py-2 text-xs font-semibold rounded-md bg-emerald-600 hover:bg-emerald-700 text-white transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer"
-              >
-                <Camera className="w-3.5 h-3.5" />
-                <span>Live Camera Check</span>
-              </button>
-              <button
-                onClick={() => triggerStreamAction('start_webrtc')}
-                className="px-3 py-2 text-xs font-medium rounded-md bg-white hover:bg-emerald-50 border border-emerald-900/15 text-slate-700 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer"
-              >
-                <Wifi className="w-3.5 h-3.5 text-emerald-600" />
-                <span>WebRTC / CameraX WS</span>
-              </button>
-            </>
-          )}
-
           <div className="flex items-center p-1 bg-[#EDF5F0] border border-emerald-900/10 rounded-lg">
             <button
               onClick={() => {
@@ -2340,12 +2245,66 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
         </div>
       </section>
 
+      {/* Active Field Task Mission Progress Timeline */}
+      <MissionProgressTimeline
+        navRouteMode={navRouteMode}
+        missionMode={missionMode}
+        phase={telemetry.phase}
+        running={running}
+        missionStarted={missionStarted}
+        estopActive={estopActive}
+        isFaulted={isFaulted}
+        faultReason={faultReason}
+        currentRow={telemetry.currentRow}
+        totalRows={NUM_ROWS}
+        rowProgress={telemetry.rowProgress}
+        rowLengthM={FIELD_LEN_M}
+        rowWidthM={rowWidthCm / 100}
+        speedLimitMps={speedLimit}
+        liveTurnProgressPct={liveTurnTelemetry.active ? liveTurnTelemetry.progressPct : 0}
+        elapsedWallSec={telemetry.elapsedWallSec}
+        hooksServiced={telemetry.hooksServiced}
+        totalHooks={telemetry.totalHooks}
+        waypoints={waypoints}
+        activeWaypointIdx={activeWaypointIdx}
+        roverX={telemetry.x}
+        roverY={telemetry.y}
+        rowEndTurnMode={rowEndConfig.turnDispatchMode}
+        onStartOrResume={() => {
+          if (!missionStarted || telemetry.phase === 'MISSION_COMPLETE') {
+            void handleMissionStart();
+          } else {
+            void handleMissionResume();
+          }
+        }}
+        onPause={() => void handleMissionPause()}
+        onReset={() => {
+          if (navRouteMode === 'waypoints') {
+            handleRunWaypointCycle();
+          } else {
+            resetSimulation();
+            setMissionStarted(true);
+            setRunning(true);
+          }
+        }}
+      />
+
       {/* Asymmetric Split Console with Right-Side Android Mobile App Preview */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <div className="xl:col-span-9 space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-            {/* Left Control, Fault-Injection & Checkpoint Column */}
-            <aside className="lg:col-span-4 bg-white border border-emerald-900/10 rounded-lg p-5 flex flex-col justify-between gap-5">
+            {/* Left Weather, Tuning, Fault-Injection & Checkpoint Column */}
+            <div className="lg:col-span-4 flex flex-col gap-5">
+              <FieldWeatherWidget
+                currentSpeedMps={speedLimit}
+                onApplyRecommendedSpeed={(nextSpeed, reason) => {
+                  setSpeedLimit(nextSpeed);
+                  onLogEvent(
+                    `[Weather] Set closed-loop speed to ${nextSpeed.toFixed(2)} m/s for ${reason}.`
+                  );
+                }}
+              />
+              <aside className="bg-white border border-emerald-900/10 rounded-lg p-5 flex flex-col justify-between gap-5 flex-1">
           <div className="space-y-5">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">Navigation Tuning</h3>
@@ -2633,10 +2592,24 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
               )}
             </div>
           </div>
-        </aside>
+              </aside>
+            </div>
 
         {/* Main Viewport Stage */}
         <div className="lg:col-span-8 flex flex-col gap-5">
+          {/* Simplified 2D D3 Field Grid Map (Active Agricultural Fields + Live Rover Position) */}
+          <D3FieldGridMap
+            roverX={telemetry.x}
+            roverY={telemetry.y}
+            roverYawDeg={telemetry.yawDeg}
+            worldW={ROW_END_X + 1.2}
+            worldH={1.8 + (NUM_ROWS - 1) * (rowWidthCm / 100)}
+            phase={telemetry.phase}
+            currentRow={telemetry.currentRow}
+            totalRows={NUM_ROWS}
+            coveragePct={telemetry.coveragePct}
+          />
+
           {/* Interactive Weed-Clearing Waypoint Editor */}
           <WaypointEditorPanel
             waypoints={waypoints}
@@ -2682,19 +2655,8 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
             onJumpToRowEndTest={handleJumpToRowEndTest}
           />
 
-          {/* Live Device Camera Crop-Row Feed (<video> via getUserMedia) */}
-          <RealTimeCameraFeed
-            rowWidthM={rowWidthCm / 100}
-            stanleyGain={stanleyGain}
-            speedLimit={speedLimit}
-            externalTrigger={cameraFeedTrigger}
-            onAlignmentUpdate={handleCameraFeedAlignment}
-            onLogEvent={onLogEvent}
-          />
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            {/* Top-Down Field + Boundary Polygon + EKF + LiDAR Map */}
-            <div className="lg:col-span-8 bg-white border border-emerald-900/10 rounded-lg p-4 flex flex-col gap-3">
+          {/* Top-Down Field + Boundary Polygon + EKF + LiDAR Map */}
+          <div className="bg-white border border-emerald-900/10 rounded-lg p-4 flex flex-col gap-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <Compass className="w-4 h-4 text-emerald-600" />
@@ -2771,22 +2733,6 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
                   · /cmd_vel_safe: vx={telemetry.cmdVx.toFixed(2)} m/s
                 </span>
               </div>
-            </div>
-
-            {/* Real-Time Crop-Row Video Stream Component (Device Camera + WebRTC + CameraX WebSocket) */}
-            <RealTimeCameraStream
-              simCanvasRef={camCanvasRef}
-              rowWidthM={rowWidthCm / 100}
-              stanleyGain={stanleyGain}
-              speedLimit={speedLimit}
-              simRowEndConf={telemetry.rowEndConf}
-              simBoundaryOk={telemetry.boundaryOk}
-              simAlignment={simAlignmentWithLabel}
-              onAlignmentChange={handleLiveAlignmentChange}
-              onStreamModeChange={setStreamMode}
-              onLogEvent={onLogEvent}
-              externalAction={streamAction}
-            />
           </div>
 
           {/* 4-Column Tabular KPI Strip */}
@@ -3252,138 +3198,4 @@ function drawFieldCanvas(
   }
 
   ctx.restore();
-}
-
-function drawForwardCamCanvas(
-  canvas: HTMLCanvasElement | null,
-  s: any,
-  p: { rowWidthM: number }
-) {
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-
-  const W = canvas.width;
-  const H = canvas.height;
-  const horizonY = Math.round(H * 0.28);
-
-  // Clean daylight headland sky + natural field soil plane
-  ctx.fillStyle = '#E8F3EC';
-  ctx.fillRect(0, 0, W, horizonY);
-
-  ctx.fillStyle = '#2B251F';
-  ctx.fillRect(0, horizonY, W, H - horizonY);
-
-  const inRow = s.phase === 'FOLLOW_CROP_ROW' || s.phase === 'TREATMENT_HOOK_HOLD' || s.phase === 'OBSTACLE_HOLD';
-  const latPx = Math.max(-90, Math.min(90, s.latErrM * 360));
-  const yawPx = Math.max(-75, Math.min(75, -s.headErrRad * 180));
-
-  const vanishX = W / 2 + yawPx;
-  const botCenterX = W / 2 + latPx;
-  const halfSpanBot = 108 * (p.rowWidthM / 0.6);
-  const halfSpanTop = 18;
-  const farCutoffY = horizonY + Math.round(s.rowEndConf * (H - horizonY) * 0.72);
-
-  if (inRow && farCutoffY < H - 15) {
-    const drawCropBand = (side: -1 | 1) => {
-      const t = (farCutoffY - horizonY) / (H - horizonY);
-      const topX = vanishX + (botCenterX - vanishX) * t + side * (halfSpanTop + (halfSpanBot - halfSpanTop) * t);
-      const botX = botCenterX + side * halfSpanBot;
-
-      ctx.beginPath();
-      ctx.moveTo(topX - 10, farCutoffY);
-      ctx.lineTo(topX + 10, farCutoffY);
-      ctx.lineTo(botX + 26, H);
-      ctx.lineTo(botX - 26, H);
-      ctx.closePath();
-      ctx.fillStyle = 'rgba(34, 197, 94, 0.36)';
-      ctx.fill();
-      ctx.strokeStyle = '#22C55E';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
-      for (let i = 1; i <= 5; i++) {
-        const sf = i / 6;
-        const sy = farCutoffY + (H - farCutoffY) * sf;
-        const sx = topX + (botX - topX) * sf;
-        ctx.beginPath();
-        ctx.arc(sx, sy, 2.5, 0, Math.PI * 2);
-        ctx.fillStyle = '#4ADE80';
-        ctx.fill();
-      }
-    };
-
-    drawCropBand(-1);
-    drawCropBand(1);
-
-    const t = (farCutoffY - horizonY) / (H - horizonY);
-    const centerTopX = vanishX + (botCenterX - vanishX) * t;
-    ctx.strokeStyle = '#34D399';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(centerTopX, farCutoffY);
-    ctx.lineTo(botCenterX, H);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#F59E0B';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(W / 2, H - 22);
-    ctx.lineTo(botCenterX, H - 22);
-    ctx.stroke();
-
-    // Furrow-end distance horizon line & ground-projected distance label
-    if (typeof s.distToFurrowEndM === 'number' && s.distToFurrowEndM < 2.2) {
-      ctx.strokeStyle = s.distToFurrowEndM <= 0.6 ? '#F59E0B' : '#34D399';
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([5, 3]);
-      ctx.beginPath();
-      ctx.moveTo(0, farCutoffY);
-      ctx.lineTo(W, farCutoffY);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      ctx.fillStyle = s.distToFurrowEndM <= 0.6 ? 'rgba(217, 119, 6, 0.9)' : 'rgba(5, 150, 105, 0.85)';
-      ctx.fillRect(W - 122, farCutoffY - 14, 116, 13);
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = '600 9px "IBM Plex Mono", monospace';
-      ctx.fillText(`FURROW END ${s.distToFurrowEndM.toFixed(2)}m`, W - 118, farCutoffY - 5);
-    }
-  } else {
-    ctx.fillStyle = '#E2E8F0';
-    ctx.font = '11px "IBM Plex Mono", monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText(
-      s.phase === 'NAV2_HEADLAND_TURN'
-        ? 'HEADLAND U-TURN (NAV2 ACTIVE)'
-        : s.phase === 'FAULT'
-        ? 'FAULT HALT — AWAITING RECOVERY'
-        : 'ROW END — OPEN HEADLAND DETECTED',
-      W / 2,
-      H * 0.62
-    );
-    ctx.textAlign = 'left';
-  }
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-  ctx.setLineDash([3, 3]);
-  ctx.beginPath();
-  ctx.moveTo(0, horizonY);
-  ctx.lineTo(W, horizonY);
-  ctx.moveTo(0, horizonY + (H - horizonY) * 0.35);
-  ctx.lineTo(W, horizonY + (H - horizonY) * 0.35);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-  ctx.beginPath();
-  ctx.moveTo(W / 2, horizonY);
-  ctx.lineTo(W / 2, H);
-  ctx.stroke();
-
-  ctx.fillStyle = '#334155';
-  ctx.font = '10px "IBM Plex Mono", monospace';
-  ctx.fillText('/nav_camera/image_raw · 25° pitch', 8, 16);
-  ctx.fillStyle = '#E2E8F0';
-  ctx.fillText('FAR ROI (ROW-END)', 8, horizonY + 14);
 }

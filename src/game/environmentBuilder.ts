@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { isPointInsidePolygon } from './bangladeshPlain';
 import { CROP_FIELD_BY_ID } from './fieldTypesCatalog';
+import { PathVisualizationData } from './fieldMissionEngine';
 import { ProceduralTexturePack } from './textures';
 import {
   CropFieldId,
@@ -16,8 +18,9 @@ export interface FieldEnvironmentHandle {
   syncFieldEntities: (
     crops: FieldPlant3D[],
     weeds: FieldWeed3D[],
-    obstacle: FieldObstacle3D
+    obstacles: FieldObstacle3D[]
   ) => void;
+  syncPathVisualization: (pathData: PathVisualizationData) => void;
   spawnTreatmentParticles: (
     wx: number,
     wz: number,
@@ -37,9 +40,30 @@ interface ParticleSlot {
   scale: number;
 }
 
-export const FIELD_LENGTH_M = 3.6;
+export const FIELD_LENGTH_M = 3.0;
 export const FIELD_WIDTH_M = 2.4;
-export const FIELD_ROW_Z = [-0.9, -0.3, 0.3, 0.9];
+export const FIELD_ROW_Z = [-0.84, -0.28, 0.28, 0.84];
+
+function makeTrapezoidBedGeometry(length: number): THREE.ExtrudeGeometry {
+  // Real sculpted raised agricultural crop bed cross-section (wider base, sloped shoulders, flat crown)
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.105, 0);
+  shape.lineTo(-0.072, 0.032);
+  shape.lineTo(0.072, 0.032);
+  shape.lineTo(0.105, 0);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: length,
+    bevelEnabled: true,
+    bevelThickness: 0.015,
+    bevelSize: 0.008,
+    bevelSegments: 2,
+  });
+  geo.rotateY(Math.PI / 2);
+  geo.translate(-length / 2, 0, 0);
+  return geo;
+}
 
 export function buildGameEnvironments(
   textures: ProceduralTexturePack
@@ -62,7 +86,6 @@ export function buildGameEnvironments(
   const workshopGroup = new THREE.Group();
   workshopGroup.name = 'WorkshopBay';
 
-  // Solid oak workbench table below cutting mat (top at Y = -0.002)
   const benchTop = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(1.5, 0.06, 1.05)),
     trackMat(
@@ -77,7 +100,6 @@ export function buildGameEnvironments(
   benchTop.receiveShadow = true;
   workshopGroup.add(benchTop);
 
-  // Precision teal cutting mat flush at Y = 0
   const cuttingMat = new THREE.Mesh(
     trackGeo(new THREE.PlaneGeometry(0.92, 0.66)),
     trackMat(
@@ -93,7 +115,6 @@ export function buildGameEnvironments(
   cuttingMat.receiveShadow = true;
   workshopGroup.add(cuttingMat);
 
-  // Subtle workshop floor plane far underneath
   const studioFloor = new THREE.Mesh(
     trackGeo(new THREE.CircleGeometry(14, 40)),
     trackMat(
@@ -108,7 +129,6 @@ export function buildGameEnvironments(
   studioFloor.position.y = -0.78;
   workshopGroup.add(studioFloor);
 
-  // Steel workbench legs
   const legMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.4, metalness: 0.78 })
   );
@@ -121,7 +141,6 @@ export function buildGameEnvironments(
     }
   }
 
-  // Brushed aluminum parts tray + hex driver prop off to back-left corner (unobtrusive)
   const trayMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.3, metalness: 0.85 })
   );
@@ -150,185 +169,759 @@ export function buildGameEnvironments(
   workshopGroup.add(driverShaft);
 
   // =========================================================================
-  // 2. OUTDOOR AGRICULTURAL TOMATO FIELD (Natural Terrain, No Floating Walls)
+  // 2. ONE GIANT BANGLADESHI AGRICULTURAL PLAIN SUBDIVIDED INTO 260+ FIELDS
   // =========================================================================
   const fieldGroup = new THREE.Group();
-  fieldGroup.name = 'AgriculturalField';
+  fieldGroup.name = 'BangladeshAgriculturalEstate';
   fieldGroup.visible = false;
 
-  // Extended rolling countryside meadow ground extending smoothly into horizon fog
-  const outerTerrainGeo = trackGeo(new THREE.PlaneGeometry(58, 58, 36, 36));
-  outerTerrainGeo.rotateX(-Math.PI / 2);
-  const posAttr = outerTerrainGeo.attributes.position;
-  for (let i = 0; i < posAttr.count; i++) {
-    const vx = posAttr.getX(i);
-    const vz = posAttr.getZ(i);
-    const distFromPlot = Math.max(0, Math.hypot(vx * 0.7, vz) - 3.6);
-    const hill =
-      distFromPlot > 0
-        ? (Math.sin(vx * 0.22) * Math.cos(vz * 0.19) * 0.55 + Math.sin(vx * 0.09 + vz * 0.11) * 0.65) *
-            Math.min(1, distFromPlot / 6.0) +
-          distFromPlot * 0.045
-        : 0;
-    posAttr.setY(i, hill - 0.018);
-  }
-  outerTerrainGeo.computeVertexNormals();
+  const plainLayout = textures.bangladeshPlainLayout;
 
-  const meadowMat = trackMat(
+  // Vast outer horizon apron extending seamlessly beneath the 140m x 140m multi-field plain
+  const horizonApronMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x6c8a47,
+      color: 0x739c36,
+      roughness: 0.96,
+      metalness: 0.0,
+    })
+  );
+  const horizonApron = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(320, 320)),
+    horizonApronMat
+  );
+  horizonApron.rotation.x = -Math.PI / 2;
+  horizonApron.position.y = -0.055;
+  fieldGroup.add(horizonApron);
+
+  // Unified 140m x 140m Multi-Field Plain with 2048x2048 organic 260+ sub-field albedo + bump map
+  const plainGeo = trackGeo(
+    new THREE.PlaneGeometry(plainLayout.plainSizeM, plainLayout.plainSizeM, 1, 1)
+  );
+  plainGeo.rotateX(-Math.PI / 2);
+  const plainMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: textures.bangladeshPlainAlbedo,
+      bumpMap: textures.bangladeshPlainBump,
+      bumpScale: 0.045,
+      color: 0xffffff,
       roughness: 0.94,
       metalness: 0.0,
     })
   );
-  const outerTerrain = new THREE.Mesh(outerTerrainGeo, meadowMat);
-  outerTerrain.receiveShadow = true;
-  fieldGroup.add(outerTerrain);
+  const plainMesh = new THREE.Mesh(plainGeo, plainMat);
+  plainMesh.position.y = -0.012;
+  plainMesh.receiveShadow = true;
+  fieldGroup.add(plainMesh);
 
-  // Cultivated agricultural soil plot (4.4m x 3.2m including headland turning aprons)
+  // =========================================================================
+  // CORE ACTIVE ROVER PLOT (compact 3.65m x 2.75m alluvial plot + 4 short rows)
+  // =========================================================================
   const soilMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.soilAlbedo,
       bumpMap: textures.soilBump,
-      bumpScale: 0.015,
+      bumpScale: 0.018,
       roughness: 0.92,
       metalness: 0.02,
     })
   );
-  const plotMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(4.5, 3.3)), soilMat);
+  const plotMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(3.68, 2.78)), soilMat);
   plotMesh.rotation.x = -Math.PI / 2;
   plotMesh.position.y = 0.0;
   plotMesh.receiveShadow = true;
   fieldGroup.add(plotMesh);
 
-  // Raised tilled crop beds along the 4 crop rows (straddled by the rover's 110mm arch)
-  const ridgeGeo = trackGeo(new THREE.BoxGeometry(FIELD_LENGTH_M - 0.12, 0.024, 0.13));
+  // Subtle compacted headland turnaround strips at East & West ends of active plot
+  const headlandMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x5c4734,
+      roughness: 0.96,
+      metalness: 0.01,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+  );
+  const headlandGeo = trackGeo(new THREE.PlaneGeometry(0.46, 2.32));
+  headlandGeo.rotateX(-Math.PI / 2);
+  for (const hx of [-1.54, 1.54]) {
+    const strip = new THREE.Mesh(headlandGeo, headlandMat);
+    strip.position.set(hx, 0.002, 0);
+    strip.receiveShadow = true;
+    fieldGroup.add(strip);
+  }
+
+  // Sculpted trapezoidal raised crop beds (4 compact rows) + drip-irrigation lines & bamboo row stakes
+  const ridgeGeo = trackGeo(makeTrapezoidBedGeometry(FIELD_LENGTH_M - 0.36));
   const ridgeMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.soilAlbedo,
+      bumpMap: textures.soilBump,
+      bumpScale: 0.014,
       color: 0xb69579,
       roughness: 0.95,
       metalness: 0.01,
     })
   );
+  const dripTubeMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x1e2422, roughness: 0.48, metalness: 0.08 })
+  );
+  const brassMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xc2983b, roughness: 0.32, metalness: 0.78 })
+  );
+  const bambooMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xa68d53, roughness: 0.76, metalness: 0.02 })
+  );
+  const dripGeo = trackGeo(new THREE.CylinderGeometry(0.0055, 0.0055, FIELD_LENGTH_M - 0.24, 8));
+  dripGeo.rotateZ(Math.PI / 2);
+  const stakeGeo = trackGeo(new THREE.CylinderGeometry(0.011, 0.014, 0.26, 7));
+
   for (const rz of FIELD_ROW_Z) {
     const ridge = new THREE.Mesh(ridgeGeo, ridgeMat);
-    ridge.position.set(0, 0.011, rz);
+    ridge.position.set(0, 0.0, rz);
     ridge.receiveShadow = true;
+    ridge.castShadow = true;
     fieldGroup.add(ridge);
+
+    const dripLine = new THREE.Mesh(dripGeo, dripTubeMat);
+    dripLine.position.set(-0.04, 0.034, rz + 0.045);
+    fieldGroup.add(dripLine);
+
+    for (const sx of [-1.42, 1.38]) {
+      const stake = new THREE.Mesh(stakeGeo, bambooMat);
+      stake.position.set(sx, 0.12, rz + 0.085);
+      stake.castShadow = true;
+      fieldGroup.add(stake);
+    }
   }
 
-  // Serpentine Boustrophedon mission path guide line on the soil
-  const pathPoints: THREE.Vector3[] = [];
-  FIELD_ROW_Z.forEach((rz, idx) => {
-    const startX = idx % 2 === 0 ? -1.68 : 1.68;
-    const endX = idx % 2 === 0 ? 1.68 : -1.68;
-    pathPoints.push(new THREE.Vector3(startX, 0.026, rz));
-    pathPoints.push(new THREE.Vector3(endX, 0.026, rz));
-  });
-  const pathLineGeo = trackGeo(new THREE.BufferGeometry().setFromPoints(pathPoints));
-  const pathLine = new THREE.Line(
-    pathLineGeo,
+  // West-side irrigation manifold header pipe + red shutoff valve
+  const headerPipe = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.014, 0.014, 2.02, 10)),
+    dripTubeMat
+  );
+  headerPipe.rotation.x = Math.PI / 2;
+  headerPipe.position.set(-1.56, 0.018, 0.045);
+  fieldGroup.add(headerPipe);
+
+  const valveWheel = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.024, 0.005, 8, 16)),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.4, metalness: 0.35 }))
+  );
+  valveWheel.rotation.x = Math.PI / 2;
+  valveWheel.position.set(-1.56, 0.08, -0.98);
+  fieldGroup.add(valveWheel);
+
+  const valveStem = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.007, 0.009, 0.07, 8)),
+    brassMat
+  );
+  valveStem.position.set(-1.56, 0.045, -0.98);
+  fieldGroup.add(valveStem);
+
+  // Subtle topsoil clods & natural pebbles scattered across active plot furrows
+  const pebbleCount = 72;
+  const pebbleInst = new THREE.InstancedMesh(
+    trackGeo(new THREE.DodecahedronGeometry(0.014, 0)),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 })),
+    pebbleCount
+  );
+  const pInitDummy = new THREE.Object3D();
+  const pInitTint = new THREE.Color();
+  for (let i = 0; i < pebbleCount; i++) {
+    const px = -1.68 + (((i * 73) % 100) / 100) * 3.36;
+    const pz = -1.22 + (((i * 41) % 100) / 100) * 2.44;
+    const s = 0.55 + ((i * 29) % 100) / 140;
+    pInitDummy.position.set(px, 0.006, pz);
+    pInitDummy.scale.set(s * 1.3, s * 0.5, s);
+    pInitDummy.rotation.set(i * 0.4, i * 0.9, 0);
+    pInitDummy.updateMatrix();
+    pebbleInst.setMatrixAt(i, pInitDummy.matrix);
+    pInitTint.setHSL(0.07 + ((i * 11) % 10) * 0.004, 0.22, 0.24 + ((i * 17) % 10) * 0.018);
+    pebbleInst.setColorAt(i, pInitTint);
+  }
+  pebbleInst.computeBoundingSphere();
+  fieldGroup.add(pebbleInst);
+
+  // =========================================================================
+  // REAL 3D NARROW ORGANIC GRASSY EARTHEN BUNDS (AILS) + LUSH CROP CARPETS
+  // Aligned to the exact millimeter with the 260+ sub-fields painted below!
+  // =========================================================================
+  const nearBundEdges = plainLayout.bundEdges.filter(
+    (e) =>
+      Math.max(Math.abs(e.a.x), Math.abs(e.b.x)) <= 36 &&
+      Math.max(Math.abs(e.a.z), Math.abs(e.b.z)) <= 34
+  );
+
+  const nbDummy = new THREE.Object3D();
+  const nbColor = new THREE.Color();
+
+  if (nearBundEdges.length > 0) {
+    const ailGrassGeo = trackGeo(new THREE.BoxGeometry(1, 0.088, 0.34));
+    const ailGrassMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x567a24,
+        roughness: 0.95,
+        metalness: 0.0,
+      })
+    );
+    const ailDirtGeo = trackGeo(new THREE.BoxGeometry(1, 0.02, 0.14));
+    const ailDirtMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xa68c5c,
+        roughness: 0.96,
+        metalness: 0.0,
+      })
+    );
+
+    const ailGrassInst = new THREE.InstancedMesh(ailGrassGeo, ailGrassMat, nearBundEdges.length);
+    const ailDirtInst = new THREE.InstancedMesh(ailDirtGeo, ailDirtMat, nearBundEdges.length);
+
+    nearBundEdges.forEach((edge, i) => {
+      const mx = (edge.a.x + edge.b.x) * 0.5;
+      const mz = (edge.a.z + edge.b.z) * 0.5;
+      const dx = edge.b.x - edge.a.x;
+      const dz = edge.b.z - edge.a.z;
+      const len = Math.hypot(dx, dz) + 0.24;
+      const yaw = -Math.atan2(dz, dx);
+
+      nbDummy.position.set(mx, 0.032, mz);
+      nbDummy.rotation.set(0, yaw, 0);
+      nbDummy.scale.set(len, 1, 1);
+      nbDummy.updateMatrix();
+      ailGrassInst.setMatrixAt(i, nbDummy.matrix);
+
+      nbDummy.position.set(mx, 0.078, mz);
+      nbDummy.scale.set(len, 1, 1);
+      nbDummy.updateMatrix();
+      ailDirtInst.setMatrixAt(i, nbDummy.matrix);
+    });
+
+    ailGrassInst.instanceMatrix.needsUpdate = true;
+    ailGrassInst.frustumCulled = false;
+    ailGrassInst.receiveShadow = true;
+    ailGrassInst.computeBoundingSphere();
+
+    ailDirtInst.instanceMatrix.needsUpdate = true;
+    ailDirtInst.frustumCulled = false;
+    ailDirtInst.receiveShadow = true;
+    ailDirtInst.computeBoundingSphere();
+
+    fieldGroup.add(ailGrassInst, ailDirtInst);
+  }
+
+  // Natural Low-Profile 3D Foliage Tufts, Golden Straw Stubble, Wet Paddy Shoots & Mustard/Maize
+  // Populated inside every near & midground organic sub-field strictly inside its polygon boundary!
+  const tuftList: { x: number; y: number; z: number; sx: number; sy: number; sz: number; hex: number; rot: number }[] = [];
+  const stalkList: { x: number; y: number; z: number; sy: number; hex: number }[] = [];
+  const bloomList: { x: number; y: number; z: number; sx: number; sy: number; sz: number; hex: number }[] = [];
+  const paddySheenList: { x: number; z: number; sx: number; sz: number }[] = [];
+
+  for (const field of plainLayout.subfields) {
+    if (field.isActivePlot) continue;
+    if (Math.abs(field.center.x) > 22 || Math.abs(field.center.z) > 19) continue;
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const pt of field.points) {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.z < minZ) minZ = pt.z;
+      if (pt.z > maxZ) maxZ = pt.z;
+    }
+
+    if (field.kind === 'wet_paddy') {
+      paddySheenList.push({
+        x: field.center.x,
+        z: field.center.z,
+        sx: Math.max(1.2, (maxX - minX) * 0.72),
+        sz: Math.max(1.2, (maxZ - minZ) * 0.72),
+      });
+    }
+
+    const step =
+      field.kind === 'harvested_stubble'
+        ? 0.92
+        : field.kind === 'ploughed_loam'
+        ? 999
+        : Math.hypot(field.center.x, field.center.z) < 12
+        ? 0.62
+        : 0.96;
+
+    let idx = 0;
+    for (let gx = minX + 0.35; gx <= maxX - 0.35; gx += step) {
+      for (let gz = minZ + 0.35; gz <= maxZ - 0.35; gz += step) {
+        idx++;
+        const hash = (field.seed + idx * 73) % 1000;
+        const px = gx + ((hash % 23) - 11) * 0.022;
+        const pz = gz + (((hash * 7) % 23) - 11) * 0.022;
+        if (!isPointInsidePolygon(px, pz, field.points)) continue;
+
+        // Keep slightly clear of bund edge
+        const nearActive = Math.abs(px) < 2.15 && Math.abs(pz) < 1.68;
+        if (nearActive) continue;
+
+        const rot = (hash * 0.13) % 6.28;
+
+        if (field.kind === 'lush_crop_bright') {
+          const hex = hash % 3 === 0 ? 0x6ea81e : hash % 3 === 1 ? 0x82bd24 : 0x589117;
+          tuftList.push({
+            x: px,
+            y: 0.06,
+            z: pz,
+            sx: 0.34 + (hash % 5) * 0.03,
+            sy: 0.15 + (hash % 4) * 0.025,
+            sz: 0.34 + ((hash * 3) % 5) * 0.03,
+            hex,
+            rot,
+          });
+        } else if (field.kind === 'lush_crop_deep') {
+          const hex = hash % 3 === 0 ? 0x4b821a : hash % 3 === 1 ? 0x5c9620 : 0x3b6b13;
+          tuftList.push({
+            x: px,
+            y: 0.07,
+            z: pz,
+            sx: 0.36 + (hash % 5) * 0.03,
+            sy: 0.18 + (hash % 4) * 0.028,
+            sz: 0.36,
+            hex,
+            rot,
+          });
+        } else if (field.kind === 'ripening_yellow_green') {
+          const hex = hash % 3 === 0 ? 0x9ab824 : hash % 3 === 1 ? 0xb0c42a : 0x7da31d;
+          tuftList.push({
+            x: px,
+            y: 0.065,
+            z: pz,
+            sx: 0.34,
+            sy: 0.16 + (hash % 4) * 0.02,
+            sz: 0.34,
+            hex,
+            rot,
+          });
+        } else if (field.kind === 'harvested_stubble') {
+          const hex = hash % 2 === 0 ? 0xc2a46c : 0xd4bb88;
+          tuftList.push({
+            x: px,
+            y: 0.024,
+            z: pz,
+            sx: 0.36,
+            sy: 0.055,
+            sz: 0.24,
+            hex,
+            rot,
+          });
+        } else if (field.kind === 'wet_paddy') {
+          const hex = hash % 2 === 0 ? 0x5a8c28 : 0x6ea132;
+          tuftList.push({
+            x: px,
+            y: 0.075,
+            z: pz,
+            sx: 0.22,
+            sy: 0.22 + (hash % 4) * 0.02,
+            sz: 0.22,
+            hex,
+            rot,
+          });
+        } else if (field.kind === 'mustard_gold') {
+          tuftList.push({
+            x: px,
+            y: 0.08,
+            z: pz,
+            sx: 0.32,
+            sy: 0.22,
+            sz: 0.32,
+            hex: 0x548f22,
+            rot,
+          });
+          bloomList.push({
+            x: px,
+            y: 0.21 + (hash % 4) * 0.018,
+            z: pz,
+            sx: 0.3,
+            sy: 0.14,
+            sz: 0.3,
+            hex: hash % 2 === 0 ? 0xf5d636 : 0xe5be20,
+          });
+        } else if (field.kind === 'maize_tall') {
+          const h = 0.72 + (hash % 6) * 0.055;
+          stalkList.push({ x: px, y: h * 0.5, z: pz, sy: h, hex: 0x4d8724 });
+          tuftList.push({
+            x: px,
+            y: h * 0.56,
+            z: pz,
+            sx: 0.28,
+            sy: 0.26,
+            sz: 0.28,
+            hex: 0x65a31c,
+            rot,
+          });
+          bloomList.push({
+            x: px,
+            y: h + 0.02,
+            z: pz,
+            sx: 0.09,
+            sy: 0.12,
+            sz: 0.09,
+            hex: 0xeacb38,
+          });
+        }
+      }
+    }
+  }
+
+  if (paddySheenList.length > 0) {
+    const sheenGeo = trackGeo(new THREE.PlaneGeometry(1, 1));
+    sheenGeo.rotateX(-Math.PI / 2);
+    const sheenMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x5c969c,
+        roughness: 0.16,
+        metalness: 0.26,
+        transparent: true,
+        opacity: 0.34,
+      })
+    );
+    const sheenInst = new THREE.InstancedMesh(sheenGeo, sheenMat, paddySheenList.length);
+    paddySheenList.forEach((ps, i) => {
+      nbDummy.position.set(ps.x, 0.006, ps.z);
+      nbDummy.rotation.set(0, 0, 0);
+      nbDummy.scale.set(ps.sx, 1, ps.sz);
+      nbDummy.updateMatrix();
+      sheenInst.setMatrixAt(i, nbDummy.matrix);
+    });
+    sheenInst.instanceMatrix.needsUpdate = true;
+    sheenInst.frustumCulled = false;
+    sheenInst.computeBoundingSphere();
+    fieldGroup.add(sheenInst);
+  }
+
+  if (tuftList.length > 0) {
+    // Natural low-profile faceted foliage mound (not huge round balls!)
+    const tuftGeo = trackGeo(new THREE.ConeGeometry(0.58, 0.9, 5));
+    const tuftMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 }));
+    const tuftInst = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftList.length);
+    tuftList.forEach((t, i) => {
+      nbDummy.position.set(t.x, t.y, t.z);
+      nbDummy.scale.set(t.sx, t.sy, t.sz);
+      nbDummy.rotation.set(0, t.rot, 0);
+      nbDummy.updateMatrix();
+      tuftInst.setMatrixAt(i, nbDummy.matrix);
+      nbColor.setHex(t.hex);
+      tuftInst.setColorAt(i, nbColor);
+    });
+    tuftInst.instanceMatrix.needsUpdate = true;
+    if (tuftInst.instanceColor) tuftInst.instanceColor.needsUpdate = true;
+    tuftInst.frustumCulled = false;
+    tuftInst.computeBoundingSphere();
+    fieldGroup.add(tuftInst);
+  }
+
+  if (stalkList.length > 0) {
+    const nbStalkInst = new THREE.InstancedMesh(
+      trackGeo(new THREE.CylinderGeometry(0.018, 0.028, 1, 5)),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84 })),
+      stalkList.length
+    );
+    stalkList.forEach((s, i) => {
+      nbDummy.position.set(s.x, s.y, s.z);
+      nbDummy.scale.set(1, s.sy, 1);
+      nbDummy.rotation.set(0, 0, 0);
+      nbDummy.updateMatrix();
+      nbStalkInst.setMatrixAt(i, nbDummy.matrix);
+      nbColor.setHex(s.hex);
+      nbStalkInst.setColorAt(i, nbColor);
+    });
+    nbStalkInst.instanceMatrix.needsUpdate = true;
+    if (nbStalkInst.instanceColor) nbStalkInst.instanceColor.needsUpdate = true;
+    nbStalkInst.frustumCulled = false;
+    nbStalkInst.computeBoundingSphere();
+    fieldGroup.add(nbStalkInst);
+  }
+
+  if (bloomList.length > 0) {
+    const nbBloomInst = new THREE.InstancedMesh(
+      trackGeo(new THREE.DodecahedronGeometry(0.55, 0)),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.65 })),
+      bloomList.length
+    );
+    bloomList.forEach((bl, i) => {
+      nbDummy.position.set(bl.x, bl.y, bl.z);
+      nbDummy.scale.set(bl.sx, bl.sy, bl.sz);
+      nbDummy.rotation.set(0, i * 0.5, 0);
+      nbDummy.updateMatrix();
+      nbBloomInst.setMatrixAt(i, nbDummy.matrix);
+      nbColor.setHex(bl.hex);
+      nbBloomInst.setColorAt(i, nbColor);
+    });
+    nbBloomInst.instanceMatrix.needsUpdate = true;
+    if (nbBloomInst.instanceColor) nbBloomInst.instanceColor.needsUpdate = true;
+    nbBloomInst.frustumCulled = false;
+    nbBloomInst.computeBoundingSphere();
+    fieldGroup.add(nbBloomInst);
+  }
+
+  // =========================================================================
+  // LIVE 3D DYNAMIC PATH VISUALIZATION (Nominal Plan + Active Reroute + Trail)
+  // =========================================================================
+  const nominalLineGeo = trackGeo(new THREE.BufferGeometry());
+  const nominalLine = new THREE.Line(
+    nominalLineGeo,
     trackMat(
       new THREE.LineBasicMaterial({
         color: 0x34d399,
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.38,
       })
     )
   );
-  fieldGroup.add(pathLine);
+  fieldGroup.add(nominalLine);
 
-  // Natural wooden post-and-rail perimeter farm fence outside headland zone
-  const fenceWoodMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      map: textures.plywoodDark,
-      color: 0x8b6745,
-      roughness: 0.88,
-      metalness: 0.02,
+  const trailLineGeo = trackGeo(new THREE.BufferGeometry());
+  const trailLine = new THREE.Line(
+    trailLineGeo,
+    trackMat(
+      new THREE.LineBasicMaterial({
+        color: 0x10b981,
+        transparent: true,
+        opacity: 0.92,
+      })
+    )
+  );
+  fieldGroup.add(trailLine);
+
+  // Bright amber dynamic detour path ribbon + glowing waypoint beacons!
+  const detourLineGeo = trackGeo(new THREE.BufferGeometry());
+  const detourLine = new THREE.Line(
+    detourLineGeo,
+    trackMat(
+      new THREE.LineBasicMaterial({
+        color: 0xfbbf24,
+        transparent: true,
+        opacity: 0.98,
+      })
+    )
+  );
+  fieldGroup.add(detourLine);
+
+  const MAX_DETOUR_MARKERS = 8;
+  const detourMarkerGeo = trackGeo(new THREE.RingGeometry(0.022, 0.036, 16));
+  detourMarkerGeo.rotateX(-Math.PI / 2);
+  const detourMarkerMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
     })
   );
-  const postGeo = trackGeo(new THREE.CylinderGeometry(0.036, 0.042, 0.62, 8));
-  const railLongGeo = trackGeo(new THREE.BoxGeometry(5.6, 0.045, 0.03));
-  const railShortGeo = trackGeo(new THREE.BoxGeometry(0.03, 0.045, 4.4));
-
-  for (const fz of [-2.2, 2.2]) {
-    for (let fx = -2.8; fx <= 2.81; fx += 1.4) {
-      const post = new THREE.Mesh(postGeo, fenceWoodMat);
-      post.position.set(fx, 0.29, fz);
-      post.castShadow = true;
-      fieldGroup.add(post);
-    }
-    for (const ry of [0.22, 0.44]) {
-      const rail = new THREE.Mesh(railLongGeo, fenceWoodMat);
-      rail.position.set(0, ry, fz);
-      rail.castShadow = true;
-      fieldGroup.add(rail);
-    }
-  }
-  for (const fx of [-2.8, 2.8]) {
-    for (const fz of [-1.1, 0, 1.1]) {
-      const post = new THREE.Mesh(postGeo, fenceWoodMat);
-      post.position.set(fx, 0.29, fz);
-      post.castShadow = true;
-      fieldGroup.add(post);
-    }
-    for (const ry of [0.22, 0.44]) {
-      const rail = new THREE.Mesh(railShortGeo, fenceWoodMat);
-      rail.position.set(fx, ry, 0);
-      rail.castShadow = true;
-      fieldGroup.add(rail);
-    }
+  const detourMarkers: THREE.Mesh[] = [];
+  for (let i = 0; i < MAX_DETOUR_MARKERS; i++) {
+    const m = new THREE.Mesh(detourMarkerGeo, detourMarkerMat);
+    m.visible = false;
+    fieldGroup.add(m);
+    detourMarkers.push(m);
   }
 
-  // Distant natural tree grove around perimeter (InstancedMesh with subtle scale & color tint)
-  const treeCount = 26;
+  const syncPathVisualization = (pathData: PathVisualizationData) => {
+    const nomPts = pathData.nominalPath.map((p) => new THREE.Vector3(p.x, 0.036, p.z));
+    nominalLineGeo.setFromPoints(
+      nomPts.length >= 2 ? nomPts : [new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, -1, 0)]
+    );
+
+    const trPts = pathData.drivenTrail.map((p) => new THREE.Vector3(p.x, 0.04, p.z));
+    trailLineGeo.setFromPoints(
+      trPts.length >= 2 ? trPts : [new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, -1, 0)]
+    );
+
+    if (pathData.activeDetourPath.length >= 2) {
+      const detPts = pathData.activeDetourPath.map((p) => new THREE.Vector3(p.x, 0.048, p.z));
+      detourLineGeo.setFromPoints(detPts);
+      detourLine.visible = true;
+      for (let i = 0; i < MAX_DETOUR_MARKERS; i++) {
+        const pt = pathData.activeDetourPath[i + 1];
+        if (pt) {
+          detourMarkers[i].position.set(pt.x, 0.042, pt.z);
+          detourMarkers[i].visible = true;
+        } else {
+          detourMarkers[i].visible = false;
+        }
+      }
+    } else {
+      detourLine.visible = false;
+      for (const m of detourMarkers) m.visible = false;
+    }
+  };
+
+  // =========================================================================
+  // AUTHENTIC RURAL BANGLADESH HORIZON LANDMARKS (MATCHING REFERENCE PHOTO)
+  // (Village Pond, Tin-Roof Homesteads, Farmers, Transmission Pylons & Treeline)
+  // =========================================================================
+  // 1. Shimmering Distant Village Pond (পুকুর) in the far-right midground
+  const pondWaterMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b7d8c,
+      roughness: 0.12,
+      metalness: 0.3,
+    })
+  );
+  const pondWater = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(6.8, 3.8)), pondWaterMat);
+  pondWater.rotation.x = -Math.PI / 2;
+  pondWater.position.set(22.5, 0.008, -26.5);
+  fieldGroup.add(pondWater);
+
+  // 2. Two Distant Rural Farmers working out in neighboring fields (composite 3D figures)
+  const buildFarmer = (fx: number, fz: number, yaw: number, shirtHex: number) => {
+    const fg = new THREE.Group();
+    fg.position.set(fx, 0, fz);
+    fg.rotation.y = yaw;
+    const legMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x2f3b52, roughness: 0.9 }));
+    const shirtMat = trackMat(new THREE.MeshStandardMaterial({ color: shirtHex, roughness: 0.85 }));
+    const skinMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x7c4e32, roughness: 0.8 }));
+
+    const lungi = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.14, 0.18, 0.72, 7)), legMat);
+    lungi.position.y = 0.36;
+    fg.add(lungi);
+
+    const torso = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.46, 0.18)), shirtMat);
+    torso.position.set(0, 0.88, 0.08);
+    torso.rotation.x = 0.42; // leaning forward tending crops
+    fg.add(torso);
+
+    const head = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.11, 8, 8)), skinMat);
+    head.position.set(0, 1.18, 0.2);
+    fg.add(head);
+
+    return fg;
+  };
+  fieldGroup.add(buildFarmer(13.2, -9.6, -0.7, 0x3f2e26));
+  fieldGroup.add(buildFarmer(-13.8, -14.2, 0.9, 0x3b6e8c));
+
+  // 3. Rural Bangladeshi Village Tin-Roof Homestead Cluster nestled in far-left horizon trees
+  const tinRoofMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xa7bac9, roughness: 0.38, metalness: 0.62 })
+  );
+  const hutWallMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xb09f87, roughness: 0.9, metalness: 0.02 })
+  );
+  const hutCoords: [number, number, number][] = [
+    [-38, -32, 0.2],
+    [-33, -35, -0.15],
+    [-42, -26, 0.4],
+  ];
+  hutCoords.forEach(([hx, hz, rot]) => {
+    const hut = new THREE.Group();
+    hut.position.set(hx, 0, hz);
+    hut.rotation.y = rot;
+    const body = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.2, 2.2, 2.8)), hutWallMat);
+    body.position.y = 1.1;
+    const roof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(3.2, 1.35, 4)), tinRoofMat);
+    roof.position.y = 2.85;
+    roof.rotation.y = Math.PI / 4;
+    hut.add(body, roof);
+    fieldGroup.add(hut);
+  });
+
+  // 4. Iconic Distant High-Voltage Steel Lattice Electricity Transmission Towers (বিদ্যুতের টাওয়ার)
+  const pylonMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x8a9aa8, roughness: 0.55, metalness: 0.6 })
+  );
+  const buildTransmissionPylon = (px: number, pz: number, sc = 1) => {
+    const pg = new THREE.Group();
+    pg.position.set(px, 0, pz);
+    pg.scale.setScalar(sc);
+    const legGeo = trackGeo(new THREE.CylinderGeometry(0.06, 0.14, 17, 4));
+    const offsets: [number, number, number, number][] = [
+      [-1.1, -1.1, 0.055, -0.055],
+      [1.1, -1.1, 0.055, 0.055],
+      [-1.1, 1.1, -0.055, -0.055],
+      [1.1, 1.1, -0.055, 0.055],
+    ];
+    offsets.forEach(([ox, oz, rx, rz]) => {
+      const leg = new THREE.Mesh(legGeo, pylonMat);
+      leg.position.set(ox, 8.4, oz);
+      leg.rotation.set(rx, 0, rz);
+      pg.add(leg);
+    });
+    // Cross-arms
+    const armHeights = [10.5, 13.4, 15.8];
+    const armWidths = [5.4, 4.6, 3.2];
+    armHeights.forEach((ay, idx) => {
+      const arm = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(armWidths[idx], 0.18, 0.18)),
+        pylonMat
+      );
+      arm.position.y = ay;
+      pg.add(arm);
+    });
+    const spire = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.03, 0.14, 2.6, 4)), pylonMat);
+    spire.position.y = 17.6;
+    pg.add(spire);
+    return pg;
+  };
+  fieldGroup.add(buildTransmissionPylon(32, -44, 1.0));
+  fieldGroup.add(buildTransmissionPylon(46, -34, 0.92));
+  fieldGroup.add(buildTransmissionPylon(18, -56, 0.88));
+
+  // 5. Distant Village Mango, Rain-Tree & Banyan Horizon Groves (InstancedMesh, 42m–66m perimeter)
+  // Wide rounded rural Bengal village canopy framing the entire endless multi-field plain!
+  const treeCount = 96;
   const trunkInst = new THREE.InstancedMesh(
-    trackGeo(new THREE.CylinderGeometry(0.1, 0.16, 1.4, 7)),
-    trackMat(new THREE.MeshStandardMaterial({ color: 0x5c3d28, roughness: 0.92 })),
+    trackGeo(new THREE.CylinderGeometry(0.18, 0.3, 2.5, 7)),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0x573b27, roughness: 0.92 })),
     treeCount
   );
   const crownInst = new THREE.InstancedMesh(
-    trackGeo(new THREE.DodecahedronGeometry(0.9, 1)),
-    trackMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 })),
+    trackGeo(new THREE.DodecahedronGeometry(1.9, 1)),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 })),
     treeCount
   );
   const dummy = new THREE.Object3D();
   const tint = new THREE.Color();
   for (let i = 0; i < treeCount; i++) {
-    const ang = (i / treeCount) * Math.PI * 2 + (i % 3) * 0.08;
-    const rad = 8.5 + (i % 5) * 2.1;
+    const ang = (i / treeCount) * Math.PI * 2 + (i % 3) * 0.04;
+    const rad = 41 + (i % 6) * 4.4;
     const tx = Math.cos(ang) * rad;
     const tz = Math.sin(ang) * rad;
-    const sc = 0.85 + ((i * 37) % 100) / 250;
+    const sc = 1.15 + ((i * 37) % 100) / 110;
 
-    dummy.position.set(tx, 0.65 * sc, tz);
+    dummy.position.set(tx, 1.2 * sc, tz);
     dummy.scale.set(sc, sc, sc);
     dummy.rotation.y = ang;
     dummy.updateMatrix();
     trunkInst.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(tx, 1.65 * sc, tz);
-    dummy.scale.set(sc * 1.15, sc * 1.05, sc * 1.15);
+    dummy.position.set(tx, 3.0 * sc, tz);
+    dummy.scale.set(sc * 1.48, sc * 1.02, sc * 1.48);
     dummy.updateMatrix();
     crownInst.setMatrixAt(i, dummy.matrix);
 
-    tint.setHSL(0.28 + ((i * 19) % 10) * 0.008, 0.42, 0.28 + ((i * 13) % 10) * 0.012);
+    tint.setHSL(0.27 + ((i * 19) % 10) * 0.008, 0.42, 0.21 + ((i * 13) % 10) * 0.011);
     crownInst.setColorAt(i, tint);
   }
+  trunkInst.instanceMatrix.needsUpdate = true;
+  trunkInst.frustumCulled = false;
   trunkInst.computeBoundingSphere();
+  crownInst.instanceMatrix.needsUpdate = true;
+  if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
+  crownInst.frustumCulled = false;
   crownInst.computeBoundingSphere();
   fieldGroup.add(trunkInst, crownInst);
 
   // =========================================================================
-  // DYNAMIC ENTITIES: CROPS, WEEDS, OBSTACLE CRATE & PARTICLE BURSTS
+  // DYNAMIC ENTITIES: CROPS, WEEDS, MULTI-HAZARD OBSTACLES & PARTICLES
   // =========================================================================
   const dynamicCropsGroup = new THREE.Group();
   const dynamicWeedsGroup = new THREE.Group();
-  fieldGroup.add(dynamicCropsGroup, dynamicWeedsGroup);
+  const dynamicObstaclesGroup = new THREE.Group();
+  fieldGroup.add(dynamicCropsGroup, dynamicWeedsGroup, dynamicObstaclesGroup);
 
   const cropMeshes = new Map<number, THREE.Group>();
   const weedMeshes = new Map<number, { alive: THREE.Group; treated: THREE.Mesh }>();
+  const obstacleMeshes = new Map<number, THREE.Group>();
   let currentFieldType: CropFieldId = 'tomato';
 
   // Shared crop & weed geometries/materials across all 8 crop species
@@ -380,25 +973,116 @@ export function buildGameEnvironments(
     })
   );
 
-  // Interactive Wooden Harvest Crate Obstacle (tests VL53L0X ToF OBSTACLE_HOLD!)
-  const obstacleGroup = new THREE.Group();
+  // Shared hazard obstacle geometries/materials (crates, field rocks, wet mud patches)
   const crateMat = trackMat(
     new THREE.MeshStandardMaterial({ map: textures.plywood, color: 0xc2935b, roughness: 0.8 })
   );
-  const crateCore = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 0.16, 0.18)), crateMat);
-  crateCore.position.y = 0.08;
-  crateCore.castShadow = true;
-  crateCore.receiveShadow = true;
-  obstacleGroup.add(crateCore);
-
   const hazardMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45, metalness: 0.1 })
   );
-  const band = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.186, 0.025, 0.186)), hazardMat);
-  band.position.y = 0.12;
-  obstacleGroup.add(band);
-  obstacleGroup.visible = false;
-  fieldGroup.add(obstacleGroup);
+  const crateCoreGeo = trackGeo(new THREE.BoxGeometry(0.18, 0.16, 0.18));
+  const crateBandGeo = trackGeo(new THREE.BoxGeometry(0.186, 0.024, 0.186));
+  const rockMainGeo = trackGeo(new THREE.DodecahedronGeometry(0.092, 1));
+  const rockSubGeo = trackGeo(new THREE.DodecahedronGeometry(0.056, 0));
+  const rockMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.91, metalness: 0.04 })
+  );
+  const rockMossMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x4d7c0f, roughness: 0.88 })
+  );
+  const safetyRingGeo = trackGeo(new THREE.RingGeometry(0.17, 0.195, 24));
+  safetyRingGeo.rotateX(-Math.PI / 2);
+  const safetyRingMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.52,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  const mudGeo = trackGeo(new THREE.CircleGeometry(0.21, 20));
+  mudGeo.rotateX(-Math.PI / 2);
+  const mudMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x2c1e14,
+      roughness: 0.14,
+      metalness: 0.08,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    })
+  );
+  const mudRimGeo = trackGeo(new THREE.RingGeometry(0.19, 0.23, 20));
+  mudRimGeo.rotateX(-Math.PI / 2);
+  const mudRimMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b2a1d,
+      roughness: 0.45,
+      transparent: true,
+      opacity: 0.72,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+  );
+
+  const buildObstacleMesh = (obs: FieldObstacle3D): THREE.Group => {
+    const og = new THREE.Group();
+    if (obs.kind === 'mud') {
+      const puddle = new THREE.Mesh(mudGeo, mudMat);
+      puddle.position.y = 0.012;
+      puddle.scale.set(1.22, 1, 0.88);
+      puddle.receiveShadow = true;
+      og.add(puddle);
+
+      const rim = new THREE.Mesh(mudRimGeo, mudRimMat);
+      rim.position.y = 0.011;
+      rim.scale.set(1.22, 1, 0.88);
+      og.add(rim);
+    } else if (obs.kind === 'rock') {
+      // Composite multi-stone field boulder
+      const mainStone = new THREE.Mesh(rockMainGeo, rockMat);
+      mainStone.position.set(0, 0.056, 0);
+      mainStone.scale.set(1.15, 0.72, 0.96);
+      mainStone.rotation.set(0.3, obs.id * 0.9, 0.15);
+      mainStone.castShadow = true;
+      mainStone.receiveShadow = true;
+      og.add(mainStone);
+
+      const subStone = new THREE.Mesh(rockSubGeo, rockMat);
+      subStone.position.set(0.062, 0.036, 0.034);
+      subStone.scale.set(1.0, 0.68, 0.9);
+      subStone.castShadow = true;
+      og.add(subStone);
+
+      const moss = new THREE.Mesh(rockSubGeo, rockMossMat);
+      moss.position.set(-0.035, 0.09, -0.018);
+      moss.scale.set(0.55, 0.24, 0.5);
+      og.add(moss);
+
+      const ring = new THREE.Mesh(safetyRingGeo, safetyRingMat);
+      ring.position.y = 0.036;
+      og.add(ring);
+    } else {
+      // Wooden slatted harvest crate
+      const crateCore = new THREE.Mesh(crateCoreGeo, crateMat);
+      crateCore.position.y = 0.08;
+      crateCore.castShadow = true;
+      crateCore.receiveShadow = true;
+      og.add(crateCore);
+
+      const band = new THREE.Mesh(crateBandGeo, hazardMat);
+      band.position.y = 0.125;
+      og.add(band);
+
+      const ring = new THREE.Mesh(safetyRingGeo, safetyRingMat);
+      ring.position.y = 0.036;
+      og.add(ring);
+    }
+    og.position.set(obs.x, 0, obs.z);
+    return og;
+  };
 
   // Pooled Instanced Particle System for grinder sparks / flame embers / laser vapor
   const MAX_PARTICLES = 96;
@@ -487,7 +1171,7 @@ export function buildGameEnvironments(
 
   const buildCropMesh = (plant: FieldPlant3D): THREE.Group => {
     const cg = new THREE.Group();
-    cg.position.set(plant.x, 0.02, plant.z);
+    cg.position.set(plant.x, 0.028, plant.z);
 
     if (currentFieldType === 'tomato') {
       const stem = new THREE.Mesh(stemGeo, matStem);
@@ -530,7 +1214,6 @@ export function buildGameEnvironments(
         cg.add(leaf);
       }
 
-      // Hanging slender red & green chili pods
       const pods: [number, number, number, boolean][] = [
         [0.017, 0.052, 0.012, true],
         [-0.015, 0.056, 0.01, false],
@@ -560,7 +1243,11 @@ export function buildGameEnvironments(
           flowerBloomGeo,
           i % 2 === 0 ? matMarigoldOrange : matMarigoldGold
         );
-        bloom.position.set(Math.cos(ang) * 0.015, 0.078 + (i === 0 ? 0.012 : 0), Math.sin(ang) * 0.015);
+        bloom.position.set(
+          Math.cos(ang) * 0.015,
+          0.078 + (i === 0 ? 0.012 : 0),
+          Math.sin(ang) * 0.015
+        );
         bloom.castShadow = true;
         cg.add(bloom);
       }
@@ -587,7 +1274,6 @@ export function buildGameEnvironments(
       egg2.rotation.z = 0.2;
       cg.add(egg2);
     } else if (currentFieldType === 'cabbage') {
-      // Compact spherical pale-green heart surrounded by cupped blue-green outer leaves
       const head = new THREE.Mesh(cabbageHeadGeo, matCabbageCore);
       head.position.y = 0.032;
       head.scale.set(1.12, 0.92, 1.12);
@@ -647,7 +1333,6 @@ export function buildGameEnvironments(
       blossom.position.set(0, 0.046, 0.006);
       cg.add(blossom);
     } else {
-      // Crisphead Lettuce
       const center = new THREE.Mesh(cabbageHeadGeo, matLettuceHeart);
       center.position.y = 0.028;
       center.scale.set(1.05, 0.72, 1.05);
@@ -657,7 +1342,11 @@ export function buildGameEnvironments(
       for (let i = 0; i < 6; i++) {
         const ang = (i / 6) * Math.PI * 2 + plant.id * 0.2;
         const ruffle = new THREE.Mesh(leafClusterGeo, matCropLeafLight);
-        ruffle.position.set(Math.cos(ang) * 0.024, 0.024 + (i % 2) * 0.008, Math.sin(ang) * 0.024);
+        ruffle.position.set(
+          Math.cos(ang) * 0.024,
+          0.024 + (i % 2) * 0.008,
+          Math.sin(ang) * 0.024
+        );
         ruffle.scale.set(0.88, 0.52, 0.88);
         ruffle.userData.isLeaf = true;
         cg.add(ruffle);
@@ -669,7 +1358,7 @@ export function buildGameEnvironments(
 
   const buildWeedMesh = (weed: FieldWeed3D) => {
     const alive = new THREE.Group();
-    alive.position.set(weed.x, 0.004, weed.z);
+    alive.position.set(weed.x, 0.006, weed.z);
 
     if (weed.weedClass === 'weed_grass') {
       for (let i = 0; i < 6; i++) {
@@ -708,7 +1397,6 @@ export function buildGameEnvironments(
         alive.add(lobe);
       }
     } else {
-      // weed_amaranth / broadleaf rosette
       for (let i = 0; i < 5; i++) {
         const ang = (i / 5) * Math.PI * 2 + weed.id * 0.4;
         const blade = new THREE.Mesh(weedLeafGeo, i % 2 === 0 ? matWeedGreen : matWeedDark);
@@ -721,7 +1409,7 @@ export function buildGameEnvironments(
     }
 
     const treated = new THREE.Mesh(treatedSpotGeo, matTreatedSpot);
-    treated.position.set(weed.x, 0.006, weed.z);
+    treated.position.set(weed.x, 0.008, weed.z);
     treated.visible = false;
 
     dynamicWeedsGroup.add(alive, treated);
@@ -733,9 +1421,8 @@ export function buildGameEnvironments(
     const spec = CROP_FIELD_BY_ID[fieldType];
     soilMat.color.setHex(spec.soilTintHex);
     ridgeMat.color.setHex(spec.ridgeTintHex);
-    meadowMat.color.setHex(spec.meadowTintHex);
+    horizonApronMat.color.setHex(spec.meadowTintHex);
 
-    // Clear existing cached crop & weed meshes so the next sync builds the new crop species cleanly
     for (const group of cropMeshes.values()) {
       dynamicCropsGroup.remove(group);
     }
@@ -744,12 +1431,16 @@ export function buildGameEnvironments(
       dynamicWeedsGroup.remove(entry.alive, entry.treated);
     }
     weedMeshes.clear();
+    for (const group of obstacleMeshes.values()) {
+      dynamicObstaclesGroup.remove(group);
+    }
+    obstacleMeshes.clear();
   };
 
   const syncFieldEntities = (
     crops: FieldPlant3D[],
     weeds: FieldWeed3D[],
-    obstacle: FieldObstacle3D
+    obstacles: FieldObstacle3D[]
   ) => {
     // Sync crops
     const activeCropIds = new Set<number>();
@@ -807,10 +1498,25 @@ export function buildGameEnvironments(
       }
     }
 
-    // Sync obstacle crate
-    obstacleGroup.visible = obstacle.active;
-    if (obstacle.active) {
-      obstacleGroup.position.set(obstacle.x, 0, obstacle.z);
+    // Sync multiple field hazards (rocks, crates, mud slip patches)
+    const activeObsIds = new Set<number>();
+    for (const obs of obstacles) {
+      if (!obs.active) continue;
+      activeObsIds.add(obs.id);
+      let og = obstacleMeshes.get(obs.id);
+      if (!og) {
+        og = buildObstacleMesh(obs);
+        obstacleMeshes.set(obs.id, og);
+        dynamicObstaclesGroup.add(og);
+      }
+      og.position.set(obs.x, 0, obs.z);
+      og.visible = true;
+    }
+    for (const [id, group] of obstacleMeshes.entries()) {
+      if (!activeObsIds.has(id)) {
+        dynamicObstaclesGroup.remove(group);
+        obstacleMeshes.delete(id);
+      }
     }
   };
 
@@ -819,6 +1525,7 @@ export function buildGameEnvironments(
     fieldGroup,
     setFieldType,
     syncFieldEntities,
+    syncPathVisualization,
     spawnTreatmentParticles,
     updateParticles,
     dispose() {

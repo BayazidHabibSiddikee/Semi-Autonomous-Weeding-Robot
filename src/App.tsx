@@ -212,7 +212,14 @@ export default function App() {
       {/* Main Content */}
       {activeTab === 'game' ? (
         <main className="flex-1 w-full">
-          <Rover3DGame estopActive={estopActive} onLogEvent={appendLog} />
+          <Rover3DGame
+            estopActive={estopActive}
+            eventLog={eventLog}
+            onLogEvent={appendLog}
+            onClearLog={() =>
+              setEventLog([`[${new Date().toLocaleTimeString()}] [Log] Cleared.`])
+            }
+          />
         </main>
       ) : (
         <main className="flex-1 w-full max-w-[1440px] mx-auto px-6 py-6 space-y-6">

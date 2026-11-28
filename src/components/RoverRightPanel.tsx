@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  BarChart3,
   Camera,
   Check,
   ChevronLeft,
@@ -7,17 +8,54 @@ import {
   Compass,
   Crosshair,
   Eye,
+  GitBranch,
+  Maximize2,
+  Minimize2,
   ShieldAlert,
   Sprout,
   Wrench,
   X,
 } from 'lucide-react';
 import { CROP_FIELDS, CROP_FIELD_BY_ID } from '../game/fieldTypesCatalog';
-import { CameraViewEntity, FieldMissionEngine } from '../game/fieldMissionEngine';
+import { CameraViewEntity, FieldAnalyticsSnapshot } from '../game/fieldMissionEngine';
 import { canInstallPart, PART_BY_ID, ROVER_PARTS } from '../game/roverPartsCatalog';
-import { CropFieldId, GameHudSnapshot, GamePhase, PartId, RoverPartSpec } from '../game/types';
+import {
+  CropFieldId,
+  FieldObstacleKind,
+  GameHudSnapshot,
+  GamePhase,
+  ObstaclePolicy,
+  PartId,
+  PathPatternMode,
+  RoverPartSpec,
+} from '../game/types';
+import {
+  FieldDensitySummary,
+  LiveSensorSample,
+  RoverSensorDashboard,
+} from './RoverSensorDashboard';
 
-export type RightPanelTab = 'camera' | 'specs';
+export type RightPanelTab = 'camera' | 'specs' | 'analytics';
+
+export type SecondarySensorMode = 'ndvi' | 'nir_exg' | 'tof_depth';
+
+export interface CameraOverlayOptions {
+  showBoxes: boolean;
+  showExgMask: boolean;
+  showDepthPath: boolean;
+  sensor2Mode: SecondarySensorMode;
+}
+
+/** Deterministic agronomic NDVI estimate per detected entity for synchronized UI + canvas HUD */
+export function computeEntityNdvi(ent: CameraViewEntity): number {
+  if (ent.kind === 'obstacle') {
+    return Number((0.07 + ((ent.id * 5) % 8) * 0.01).toFixed(2));
+  }
+  if (ent.kind === 'weed') {
+    return Number((0.46 + ((ent.id * 11) % 13) * 0.01).toFixed(2));
+  }
+  return Number((0.78 + ((ent.id * 7) % 11) * 0.01).toFixed(2));
+}
 
 interface RoverRightPanelProps {
   open: boolean;
@@ -26,9 +64,17 @@ interface RoverRightPanelProps {
   onClose: () => void;
   phase: GamePhase;
   hud: GameHudSnapshot;
-  engineRef: React.MutableRefObject<FieldMissionEngine>;
+  gantryCamCanvasRef: React.RefObject<HTMLCanvasElement | null>;
+  maixCamCanvasRef: React.RefObject<HTMLCanvasElement | null>;
+  camOptions: CameraOverlayOptions;
+  onChangeCamOptions: (next: CameraOverlayOptions) => void;
+  liveDetections: CameraViewEntity[];
   fieldType: CropFieldId;
   onSelectFieldType: (fieldType: CropFieldId) => void;
+  onSetObstaclePolicy: (policy: ObstaclePolicy) => void;
+  onSetPathPattern: (pattern: PathPatternMode) => void;
+  onDropHazard: (kind: FieldObstacleKind) => void;
+  onClearHazards: () => void;
   selectedPartId: PartId;
   onSelectPart: (partId: PartId) => void;
   installedSet: Set<PartId>;
@@ -36,6 +82,11 @@ interface RoverRightPanelProps {
   onFocusPartIn3D: (partId: PartId) => void;
   servoTestActive: boolean;
   onToggleServoTest: () => void;
+  analytics: FieldAnalyticsSnapshot;
+  allFieldStats: Record<CropFieldId, FieldDensitySummary>;
+  sensorHistory: LiveSensorSample[];
+  expanded: boolean;
+  onToggleExpanded: () => void;
 }
 
 type CategoryFilter = 'All' | RoverPartSpec['category'];
@@ -56,9 +107,17 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
   onClose,
   phase,
   hud,
-  engineRef,
+  gantryCamCanvasRef,
+  maixCamCanvasRef,
+  camOptions,
+  onChangeCamOptions,
+  liveDetections,
   fieldType,
   onSelectFieldType,
+  onSetObstaclePolicy,
+  onSetPathPattern,
+  onDropHazard,
+  onClearHazards,
   selectedPartId,
   onSelectPart,
   installedSet,
@@ -66,13 +125,14 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
   onFocusPartIn3D,
   servoTestActive,
   onToggleServoTest,
+  analytics,
+  allFieldStats,
+  sensorHistory,
+  expanded,
+  onToggleExpanded,
 }) => {
-  const camCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [showExgMask, setShowExgMask] = useState(false);
-  const [showBoxes, setShowBoxes] = useState(true);
   const [specSubTab, setSpecSubTab] = useState<'specs' | 'assembly'>('specs');
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('All');
-  const [liveDetections, setLiveDetections] = useState<CameraViewEntity[]>([]);
 
   const fieldSpec = CROP_FIELD_BY_ID[fieldType];
   const partSpec = PART_BY_ID[selectedPartId] ?? ROVER_PARTS[0];
@@ -87,309 +147,91 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
     [categoryFilter]
   );
 
-  // Live 18 FPS onboard rover camera renderer (reads real 3D world pose & entities from engineRef)
-  useEffect(() => {
-    if (!open || activeTab !== 'camera') return;
+  // Compute unified real-time weed classification status from dual onboard sensors
+  const classificationStatus = useMemo(() => {
+    const lockedWeed = liveDetections.find((d) => d.kind === 'weed' && d.targeted);
+    const anyWeed = lockedWeed ?? liveDetections.find((d) => d.kind === 'weed');
+    const anyObstacle = liveDetections.find((d) => d.kind === 'obstacle');
+    const anyCrop = liveDetections.find((d) => d.kind === 'crop');
 
-    let rafId = 0;
-    let lastDraw = 0;
-
-    const renderCameraFrame = (now: number) => {
-      rafId = requestAnimationFrame(renderCameraFrame);
-      if (now - lastDraw < 55) return;
-      lastDraw = now;
-
-      const canvas = camCanvasRef.current;
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
-      const W = canvas.width;
-      const H = canvas.height;
-      const engine = engineRef.current;
-      const curField = CROP_FIELD_BY_ID[engine.fieldType];
-
-      ctx.clearRect(0, 0, W, H);
-
-      if (phase === 'workshop') {
-        // Workshop bench optical calibration view
-        ctx.fillStyle = '#0f2822';
-        ctx.fillRect(0, 0, W, H);
-
-        // Cutting mat perspective calibration grid
-        ctx.strokeStyle = 'rgba(52, 211, 153, 0.22)';
-        ctx.lineWidth = 1;
-        for (let i = -5; i <= 5; i++) {
-          ctx.beginPath();
-          ctx.moveTo(W * 0.5 + i * 18, 22);
-          ctx.lineTo(W * 0.5 + i * 52, H);
-          ctx.stroke();
-        }
-        for (let y = 32; y < H; y += 26) {
-          ctx.beginPath();
-          ctx.moveTo(0, y);
-          ctx.lineTo(W, y);
-          ctx.stroke();
-        }
-
-        // Nozzle calibration arc + live servo yaw indicator
-        const aimRad = (hud.turretYawDeg * Math.PI) / 180;
-        const tipX = W * 0.5 - Math.sin(aimRad) * 95;
-        const tipY = H - 30 - Math.cos(aimRad) * 95;
-
-        ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
-        ctx.setLineDash([4, 4]);
-        ctx.beginPath();
-        ctx.arc(W * 0.5, H - 14, 96, Math.PI * 1.15, Math.PI * 1.85);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        ctx.strokeStyle = '#fbbf24';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(W * 0.5, H - 14);
-        ctx.lineTo(tipX, tipY);
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(tipX, tipY, 8, 0, Math.PI * 2);
-        ctx.strokeStyle = '#34d399';
-        ctx.stroke();
-
-        ctx.fillStyle = 'rgba(15, 23, 21, 0.85)';
-        ctx.fillRect(8, 8, W - 16, 22);
-        ctx.fillStyle = '#d1fae5';
-        ctx.font = '600 10px monospace';
-        ctx.fillText(
-          installedSet.has('maixsense_cam')
-            ? 'WORKSHOP BENCH CAM · CALIBRATION RETICLE'
-            : 'CAMERA GANTRY NOT MOUNTED (PREVIEW)',
-          14,
-          22
-        );
-
-        ctx.fillStyle = '#cbd5e1';
-        ctx.font = '500 10px sans-serif';
-        ctx.fillText('Deploy to Field to stream live 8-crop weed detection', 16, H - 10);
-        setLiveDetections([]);
-        return;
-      }
-
-      // =====================================================================
-      // FIELD MODE: LIVE PERSPECTIVE ONBOARD CAMERA OUTPUT
-      // =====================================================================
-      const horizonY = 26;
-
-      // Upper sky & distant foliage strip
-      const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
-      skyGrad.addColorStop(0, '#6c97b3');
-      skyGrad.addColorStop(1, '#a9c7d4');
-      ctx.fillStyle = skyGrad;
-      ctx.fillRect(0, 0, W, horizonY);
-
-      // Soil ground plane with field-specific tint
-      const soilGrad = ctx.createLinearGradient(0, horizonY, 0, H);
-      soilGrad.addColorStop(0, showExgMask ? '#0b1411' : '#4a3829');
-      soilGrad.addColorStop(1, showExgMask ? '#101d18' : curField.soilCss);
-      ctx.fillStyle = soilGrad;
-      ctx.fillRect(0, horizonY, W, H - horizonY);
-
-      // Perspective helper: rover-local (localX forward 0..1.35m, localZ right + / left -) -> screen (sx, sy)
-      const project = (lx: number, lz: number) => {
-        const depth = Math.max(0.14, lx + 0.12);
-        const inv = 1 / depth;
-        const sy = horizonY + Math.min(H - horizonY + 10, (H - horizonY) * (0.28 * inv + 0.05));
-        const sx = W * 0.5 + lz * inv * 135;
-        const scale = Math.max(0.32, Math.min(2.2, 0.36 * inv));
-        return { sx, sy, scale };
+    if (phase === 'workshop') {
+      return {
+        verdict: 'BENCH STANDBY',
+        tone: 'slate' as const,
+        targetLabel: 'calibration_rig',
+        confidence: 0,
+        ndvi: 0.12,
+        flameGate: 'DISARMED',
+        detail: 'Optical RGB + Multispectral bench feed active. Deploy to Field for live classification.',
       };
+    }
 
-      // Draw central raised crop ridge in perspective
-      const ridgeTopL = project(1.3, -0.09);
-      const ridgeTopR = project(1.3, 0.09);
-      const ridgeBotL = project(0.05, -0.09);
-      const ridgeBotR = project(0.05, 0.09);
-      ctx.fillStyle = showExgMask ? 'rgba(16, 185, 129, 0.08)' : 'rgba(35, 22, 12, 0.28)';
-      ctx.beginPath();
-      ctx.moveTo(ridgeTopL.sx, ridgeTopL.sy);
-      ctx.lineTo(ridgeTopR.sx, ridgeTopR.sy);
-      ctx.lineTo(ridgeBotR.sx, ridgeBotR.sy);
-      ctx.lineTo(ridgeBotL.sx, ridgeBotL.sy);
-      ctx.closePath();
-      ctx.fill();
+    if (hud.roverState === 'STOP_SCAN' || hud.roverState === 'TREATMENT_HOOK') {
+      const target = lockedWeed ?? anyWeed;
+      const ndvi = target ? computeEntityNdvi(target) : 0.51;
+      return {
+        verdict:
+          hud.roverState === 'STOP_SCAN' ? 'WEED LOCKED — Igniting' : 'WEED LOCKED — Firing',
+        tone: 'orange' as const,
+        targetLabel: target?.label ?? 'weed_target',
+        confidence: target?.confidence ?? 96,
+        ndvi,
+        flameGate: 'ARMED · OPEN',
+        detail: `Dual-sensor consensus confirmed non-crop signature (NDVI ${ndvi.toFixed(2)}).`,
+      };
+    }
 
-      // Subtle motion furrow lines scrolling smoothly with rover wheel travel
-      const travelPhase = (engine.distanceTravelledM * 4.5) % 1;
-      ctx.strokeStyle = showExgMask ? 'rgba(52, 211, 153, 0.14)' : 'rgba(255, 245, 230, 0.09)';
-      ctx.lineWidth = 1;
-      for (let i = 0; i < 6; i++) {
-        const lx = 0.12 + ((i + (1 - travelPhase)) / 6) * 1.15;
-        const pL = project(lx, -0.55);
-        const pR = project(lx, 0.55);
-        ctx.beginPath();
-        ctx.moveTo(pL.sx, pL.sy);
-        ctx.lineTo(pR.sx, pR.sy);
-        ctx.stroke();
-      }
+    if (hud.roverState === 'REROUTING' || hud.roverState === 'OBSTACLE_HOLD') {
+      return {
+        verdict: hud.roverState === 'REROUTING' ? 'HAZARD BYPASS' : 'PATH BLOCKED · HALT',
+        tone: 'red' as const,
+        targetLabel: anyObstacle?.label ?? hud.lastCollisionLabel ?? 'corridor_hazard',
+        confidence: anyObstacle?.confidence ?? 99,
+        ndvi: anyObstacle ? computeEntityNdvi(anyObstacle) : 0.09,
+        flameGate: 'SAFE HOLD',
+        detail:
+          hud.roverState === 'OBSTACLE_HOLD'
+            ? 'Collision detected — rover halted and Path Blocked warning logged to Event Console.'
+            : 'Non-biological corridor obstruction detected; executing lateral furrow bypass.',
+      };
+    }
 
-      // Strike zone trapezoid (direct nozzle kill envelope)
-      const szTL = project(0.42, -0.18);
-      const szTR = project(0.42, 0.18);
-      const szBL = project(0.16, -0.18);
-      const szBR = project(0.16, 0.18);
-      ctx.strokeStyle = 'rgba(52, 211, 153, 0.45)';
-      ctx.lineWidth = 1;
-      ctx.setLineDash([4, 3]);
-      ctx.beginPath();
-      ctx.moveTo(szTL.sx, szTL.sy);
-      ctx.lineTo(szTR.sx, szTR.sy);
-      ctx.lineTo(szBR.sx, szBR.sy);
-      ctx.lineTo(szBL.sx, szBL.sy);
-      ctx.closePath();
-      ctx.stroke();
-      ctx.setLineDash([]);
+    if (anyWeed) {
+      const ndvi = anyWeed ? computeEntityNdvi(anyWeed) : 0.53;
+      return {
+        verdict: 'WEED DETECTED — Aiming',
+        tone: 'amber' as const,
+        targetLabel: anyWeed?.label ?? 'weed_broadleaf',
+        confidence: anyWeed?.confidence ?? 93,
+        ndvi,
+        flameGate: 'INTERLOCK READY',
+        detail: `Turret slewing to ${hud.turretYawDeg > 0 ? `+${hud.turretYawDeg}` : hud.turretYawDeg}°; verifying spectral threshold < 0.65.`,
+      };
+    }
 
-      // Project & render live crops, weeds, and obstacle crates from engineRef
-      const entities = engine.getCameraViewEntities();
-      for (const ent of entities) {
-        const { sx, sy, scale } = project(ent.localX, ent.localZ);
-        if (sx < -28 || sx > W + 28 || sy < horizonY - 8 || sy > H + 18) continue;
+    if (anyCrop) {
+      const ndvi = computeEntityNdvi(anyCrop);
+      return {
+        verdict: 'CROP SAFE — Straddling',
+        tone: 'emerald' as const,
+        targetLabel: anyCrop.label,
+        confidence: anyCrop.confidence,
+        ndvi,
+        flameGate: 'LOCKED · CROP SAFE',
+        detail: `High chlorophyll index (NDVI ${ndvi.toFixed(2)}) matches ${fieldSpec.shortName}; burner locked off.`,
+      };
+    }
 
-        if (ent.kind === 'obstacle') {
-          const bw = 44 * scale;
-          const bh = 38 * scale;
-          ctx.fillStyle = '#b4834b';
-          ctx.fillRect(sx - bw / 2, sy - bh, bw, bh);
-          ctx.fillStyle = '#f59e0b';
-          ctx.fillRect(sx - bw / 2, sy - bh * 0.72, bw, bh * 0.2);
-
-          if (showBoxes) {
-            ctx.strokeStyle = '#ef4444';
-            ctx.lineWidth = 1.6;
-            ctx.strokeRect(sx - bw / 2 - 2, sy - bh - 2, bw + 4, bh + 4);
-            ctx.fillStyle = 'rgba(127, 29, 29, 0.9)';
-            ctx.fillRect(sx - bw / 2 - 2, sy - bh - 15, 92, 13);
-            ctx.fillStyle = '#fecaca';
-            ctx.font = '600 9px monospace';
-            ctx.fillText(`obstacle ${ent.confidence}%`, sx - bw / 2 + 1, sy - bh - 5);
-          }
-          continue;
-        }
-
-        if (ent.kind === 'crop') {
-          const r = 13 * scale;
-          // Foliage blob (or bright ExG segmentation mask)
-          ctx.fillStyle = showExgMask ? '#10b981' : curField.cropLeafCss;
-          ctx.beginPath();
-          ctx.ellipse(sx, sy - r * 0.55, r * 1.15, r * 0.78, 0, 0, Math.PI * 2);
-          ctx.fill();
-
-          if (!showExgMask) {
-            // Fruit / blossom accent dots
-            ctx.fillStyle = curField.cropAccentCss;
-            ctx.beginPath();
-            ctx.arc(sx - r * 0.35, sy - r * 0.65, Math.max(2, r * 0.26), 0, Math.PI * 2);
-            ctx.arc(sx + r * 0.32, sy - r * 0.45, Math.max(2, r * 0.24), 0, Math.PI * 2);
-            ctx.fill();
-          }
-
-          if (showBoxes && ent.localX < 0.95) {
-            const bx = sx - r * 1.25;
-            const by = sy - r * 1.38;
-            const bw = r * 2.5;
-            const bh = r * 1.7;
-            ctx.strokeStyle = '#34d399';
-            ctx.lineWidth = 1.2;
-            ctx.strokeRect(bx, by, bw, bh);
-
-            const tag = `${ent.label} ${ent.confidence}%`;
-            ctx.font = '600 8.5px monospace';
-            const tw = ctx.measureText(tag).width + 6;
-            ctx.fillStyle = 'rgba(6, 78, 59, 0.88)';
-            ctx.fillRect(bx, Math.max(horizonY, by - 12), tw, 12);
-            ctx.fillStyle = '#a7f3d0';
-            ctx.fillText(tag, bx + 3, Math.max(horizonY + 9, by - 3));
-          }
-        } else {
-          // Weed rosette
-          const r = 10 * scale;
-          ctx.fillStyle = showExgMask ? '#facc15' : '#84cc16';
-          ctx.beginPath();
-          ctx.ellipse(sx, sy - r * 0.35, r * 1.05, r * 0.62, 0, 0, Math.PI * 2);
-          ctx.fill();
-
-          if (!showExgMask && ent.label === 'weed_dandelion') {
-            ctx.fillStyle = '#fde047';
-            ctx.beginPath();
-            ctx.arc(sx, sy - r * 0.72, Math.max(2, r * 0.32), 0, Math.PI * 2);
-            ctx.fill();
-          }
-
-          if (showBoxes && ent.localX < 0.95) {
-            const bx = sx - r * 1.2;
-            const by = sy - r * 1.15;
-            const bw = r * 2.4;
-            const bh = r * 1.45;
-            ctx.strokeStyle = ent.targeted ? '#f97316' : '#fbbf24';
-            ctx.lineWidth = ent.targeted ? 2 : 1.3;
-            ctx.strokeRect(bx, by, bw, bh);
-
-            const tag = ent.targeted
-              ? `${ent.label} LOCK`
-              : `${ent.label} ${ent.confidence}%`;
-            ctx.font = '600 8.5px monospace';
-            const tw = ctx.measureText(tag).width + 6;
-            ctx.fillStyle = ent.targeted ? 'rgba(154, 52, 18, 0.92)' : 'rgba(120, 53, 15, 0.88)';
-            ctx.fillRect(bx, Math.max(horizonY, by - 12), tw, 12);
-            ctx.fillStyle = '#fef3c7';
-            ctx.fillText(tag, bx + 3, Math.max(horizonY + 9, by - 3));
-          }
-        }
-      }
-
-      // Draw live steel flame barrel tip & servo aim vector from bottom-center of camera frame
-      const aimRad = (hud.turretYawDeg * Math.PI) / 180;
-      const aimEndX = W * 0.5 - Math.sin(aimRad) * 76;
-      const aimEndY = H - 8 - Math.cos(aimRad) * 62;
-
-      ctx.strokeStyle = hud.toolFiring ? '#f97316' : 'rgba(251, 191, 36, 0.75)';
-      ctx.lineWidth = hud.toolFiring ? 3.2 : 1.8;
-      ctx.beginPath();
-      ctx.moveTo(W * 0.5, H);
-      ctx.lineTo(aimEndX, aimEndY);
-      ctx.stroke();
-
-      if (hud.toolFiring) {
-        const flameGrad = ctx.createRadialGradient(aimEndX, aimEndY, 2, aimEndX, aimEndY, 22);
-        flameGrad.addColorStop(0, 'rgba(254, 240, 138, 0.95)');
-        flameGrad.addColorStop(0.5, 'rgba(249, 115, 22, 0.72)');
-        flameGrad.addColorStop(1, 'rgba(239, 68, 68, 0)');
-        ctx.fillStyle = flameGrad;
-        ctx.beginPath();
-        ctx.arc(aimEndX, aimEndY, 22, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Top camera telemetry HUD bar inside feed
-      ctx.fillStyle = 'rgba(11, 18, 16, 0.82)';
-      ctx.fillRect(0, 0, W, 20);
-      ctx.fillStyle = '#34d399';
-      ctx.font = '600 9.5px monospace';
-      ctx.fillText(
-        `CAM0 · ${curField.modelClass.toUpperCase()} · ${showExgMask ? 'ExG' : 'RGB+AI'}`,
-        7,
-        13
-      );
-      ctx.fillStyle = '#fde68a';
-      ctx.fillText(`ToF ${hud.tofDistanceMm}mm`, W - 78, 13);
-
-      // Update top visible detections summary (~every 3 frames)
-      setLiveDetections(entities.filter((e) => e.localX < 0.95).slice(0, 4));
+    return {
+      verdict: 'SCANNING CORRIDOR',
+      tone: 'cyan' as const,
+      targetLabel: 'bare_soil_bed',
+      confidence: 98,
+      ndvi: 0.19,
+      flameGate: 'STANDBY',
+      detail: `Monitoring ${fieldSpec.shortName} bed with RGB optical + Multispectral NDVI fusion.`,
     };
-
-    rafId = requestAnimationFrame(renderCameraFrame);
-    return () => cancelAnimationFrame(rafId);
-  }, [open, activeTab, phase, showExgMask, showBoxes, hud.turretYawDeg, hud.toolFiring, hud.tofDistanceMm, installedSet, engineRef]);
+  }, [phase, hud.roverState, hud.turretYawDeg, liveDetections, fieldSpec.shortName]);
 
   if (!open) return null;
 
@@ -403,81 +245,147 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
     onSelectPart(next.id);
   };
 
+  const verdictColorClass =
+    classificationStatus.tone === 'orange'
+      ? 'text-orange-300'
+      : classificationStatus.tone === 'amber'
+      ? 'text-amber-300'
+      : classificationStatus.tone === 'red'
+      ? 'text-red-300'
+      : classificationStatus.tone === 'emerald'
+      ? 'text-emerald-300'
+      : classificationStatus.tone === 'cyan'
+      ? 'text-cyan-300'
+      : 'text-slate-300';
+
+  const gateColorClass =
+    classificationStatus.tone === 'orange'
+      ? 'text-orange-300'
+      : classificationStatus.tone === 'emerald'
+      ? 'text-emerald-300'
+      : classificationStatus.tone === 'red'
+      ? 'text-red-300'
+      : 'text-slate-200';
+
   return (
     <aside
-      aria-label="Rover Camera and Part Inspector"
-      className="pointer-events-auto absolute top-4 right-4 z-20 w-[min(352px,92vw)] max-h-[calc(100vh-192px)] flex flex-col rounded-xl bg-[#111917]/95 border border-white/14 text-white shadow-2xl overflow-hidden"
+      aria-label="Rover Dual-Sensor Live Cameras, Part Inspector, and Analytics"
+      className={`pointer-events-auto absolute top-4 right-4 z-20 ${
+        expanded && activeTab === 'analytics' ? 'w-[min(560px,94vw)]' : 'w-[min(378px,92vw)]'
+      } max-h-[calc(100vh-192px)] flex flex-col rounded-xl bg-[#111917]/95 border border-white/14 text-white shadow-2xl overflow-hidden transition-[width] duration-200`}
     >
-      {/* Top Tab Switcher + Close Button */}
+      {/* Top Tab Switcher + Expand & Close Buttons */}
       <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-white/10 shrink-0">
         <div className="flex items-center gap-1 p-0.5 bg-white/8 rounded-lg">
           <button
             type="button"
             onClick={() => onChangeTab('camera')}
-            className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+            className={`px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
               activeTab === 'camera'
                 ? 'bg-emerald-600 text-white'
                 : 'text-slate-300 hover:text-white'
             }`}
           >
             <Camera className="w-3.5 h-3.5" />
-            <span>Live Camera</span>
+            <span>Dual Sensors</span>
           </button>
           <button
             type="button"
             onClick={() => onChangeTab('specs')}
-            className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+            className={`px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
               activeTab === 'specs'
                 ? 'bg-emerald-600 text-white'
                 : 'text-slate-300 hover:text-white'
             }`}
           >
             <Wrench className="w-3.5 h-3.5" />
-            <span>Part Specs</span>
+            <span>Specs</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeTab('analytics')}
+            className={`px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+              activeTab === 'analytics'
+                ? 'bg-emerald-600 text-white'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            <span>Charts</span>
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close right panel"
-          className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
-        >
-          <X className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          {activeTab === 'analytics' && (
+            <button
+              type="button"
+              onClick={onToggleExpanded}
+              aria-label={expanded ? 'Compact charts view' : 'Expand charts view'}
+              title={expanded ? 'Compact width' : 'Expand charts width'}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
+            >
+              {expanded ? (
+                <Minimize2 className="w-3.5 h-3.5" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close right panel"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       {/* Scrollable Body */}
       <div className="flex-1 overflow-y-auto p-3 space-y-3">
-        {activeTab === 'camera' ? (
+        {activeTab === 'analytics' ? (
+          <RoverSensorDashboard
+            fieldType={fieldType}
+            onSelectFieldType={onSelectFieldType}
+            hud={hud}
+            analytics={analytics}
+            allFieldStats={allFieldStats}
+            sensorHistory={sensorHistory}
+            expanded={expanded}
+          />
+        ) : activeTab === 'camera' ? (
           <>
-            {/* Live Onboard Rover Camera Canvas */}
+            {/* ============================================================== */}
+            {/* SENSOR 1: REAL 3D WEBGL RGB OPTICAL WEED AI CAMERA             */}
+            {/* ============================================================== */}
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[11px] text-slate-300">
-                <span className="font-medium text-white">Gantry Vision Output</span>
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-white">Sensor 1 · RGB Optical Weed AI</span>
                 <span className="font-mono tabular-nums text-slate-400">
-                  Aim {hud.turretYawDeg > 0 ? `+${hud.turretYawDeg}` : hud.turretYawDeg}° · {hud.nozzleTempC}°C
+                  Yaw {hud.turretYawDeg > 0 ? `+${hud.turretYawDeg}` : hud.turretYawDeg}° · {hud.nozzleTempC}°C
                 </span>
               </div>
 
               <div className="rounded-lg overflow-hidden border border-white/12 bg-black">
                 <canvas
-                  ref={camCanvasRef}
-                  width={324}
-                  height={196}
+                  ref={gantryCamCanvasRef}
+                  width={320}
+                  height={168}
                   className="w-full h-auto block"
                 />
               </div>
 
-              {/* Camera View Controls */}
-              <div className="flex items-center justify-between gap-2 pt-0.5">
+              <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setShowBoxes((v) => !v)}
-                    className={`px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer whitespace-nowrap ${
-                      showBoxes
-                        ? 'bg-emerald-700/80 text-white'
+                    onClick={() =>
+                      onChangeCamOptions({ ...camOptions, showBoxes: !camOptions.showBoxes })
+                    }
+                    className={`px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer whitespace-nowrap ${
+                      camOptions.showBoxes
+                        ? 'bg-emerald-700/85 text-white'
                         : 'bg-white/8 text-slate-300 hover:text-white'
                     }`}
                   >
@@ -485,63 +393,298 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setShowExgMask((v) => !v)}
-                    className={`px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer whitespace-nowrap ${
-                      showExgMask
-                        ? 'bg-emerald-700/80 text-white'
+                    onClick={() =>
+                      onChangeCamOptions({ ...camOptions, showExgMask: !camOptions.showExgMask })
+                    }
+                    className={`px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer whitespace-nowrap ${
+                      camOptions.showExgMask
+                        ? 'bg-emerald-700/85 text-white'
                         : 'bg-white/8 text-slate-300 hover:text-white'
                     }`}
                   >
                     ExG Mask
                   </button>
                 </div>
-                <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                  YOLOv8n + CLIP
+                <span className="text-[10px] font-mono tabular-nums text-slate-400">
+                  {installedSet.has('maixsense_cam') ? 'YOLOv8n + CLIP' : 'Bench Preview'}
                 </span>
               </div>
             </div>
 
-            {/* Active Vision Detections List */}
-            <div className="pt-2 border-t border-white/10 space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-white">Live 8-Class Detections</span>
-                <span className="font-mono tabular-nums text-[11px] text-slate-400">
-                  {liveDetections.length} in FOV
+            {/* ============================================================== */}
+            {/* SENSOR 2: REAL 3D WEBGL MULTISPECTRAL (NDVI / NIR) & ToF       */}
+            {/* ============================================================== */}
+            <div className="pt-2.5 border-t border-white/10 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-white">
+                  {camOptions.sensor2Mode === 'tof_depth'
+                    ? 'Sensor 2 · MaixSense-A075V ToF'
+                    : camOptions.sensor2Mode === 'nir_exg'
+                    ? 'Sensor 2 · Multispectral NIR / ExG'
+                    : 'Sensor 2 · Multispectral NDVI'}
+                </span>
+                <span className="font-mono tabular-nums text-cyan-300">
+                  {camOptions.sensor2Mode === 'tof_depth'
+                    ? `ToF ${hud.tofDistanceMm} mm`
+                    : `NDVI ${classificationStatus.ndvi.toFixed(2)}`}
                 </span>
               </div>
 
-              {liveDetections.length === 0 ? (
-                <p className="text-[11px] text-slate-400 leading-snug">
-                  {phase === 'workshop'
-                    ? 'Switch to Field mode to classify crops and weeds in real time.'
-                    : 'Scanning row corridor — move rover forward to lock nearby weeds.'}
-                </p>
-              ) : (
-                <div className="divide-y divide-white/8 text-xs font-mono tabular-nums">
-                  {liveDetections.map((d) => (
-                    <div
-                      key={`${d.kind}-${d.id}`}
-                      className="py-1 flex items-center justify-between gap-2"
+              <div className="rounded-lg overflow-hidden border border-white/12 bg-black">
+                <canvas
+                  ref={maixCamCanvasRef}
+                  width={320}
+                  height={168}
+                  className="w-full h-auto block"
+                />
+              </div>
+
+              {/* 3-Way Sensor 2 Spectral / ToF Mode Selector + Overlays Toggle */}
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1 p-0.5 bg-white/8 rounded-md">
+                  {(
+                    [
+                      { id: 'ndvi', label: 'NDVI' },
+                      { id: 'nir_exg', label: 'NIR / ExG' },
+                      { id: 'tof_depth', label: 'ToF Depth' },
+                    ] as const
+                  ).map((mode) => (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() =>
+                        onChangeCamOptions({ ...camOptions, sensor2Mode: mode.id })
+                      }
+                      className={`px-2 py-0.5 rounded text-[10.5px] font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                        camOptions.sensor2Mode === mode.id
+                          ? mode.id === 'tof_depth'
+                            ? 'bg-amber-600 text-white'
+                            : 'bg-cyan-600 text-white'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
                     >
-                      <span
-                        className={
-                          d.kind === 'weed'
-                            ? d.targeted
-                              ? 'text-orange-300 font-semibold'
-                              : 'text-amber-300'
-                            : d.kind === 'obstacle'
-                            ? 'text-red-300 font-semibold'
-                            : 'text-emerald-300'
-                        }
-                      >
-                        {d.label}
-                        {d.targeted ? ' · LOCK' : ''}
-                      </span>
-                      <span className="text-slate-400">
-                        {Math.round(d.localX * 100)} cm · {d.confidence}%
-                      </span>
-                    </div>
+                      {mode.label}
+                    </button>
                   ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeCamOptions({
+                      ...camOptions,
+                      showDepthPath: !camOptions.showDepthPath,
+                    })
+                  }
+                  className={`px-2 py-0.5 rounded text-[10.5px] font-medium cursor-pointer whitespace-nowrap ${
+                    camOptions.showDepthPath
+                      ? 'bg-white/18 text-white'
+                      : 'bg-white/6 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {camOptions.showDepthPath ? 'HUD On' : 'Raw'}
+                </button>
+              </div>
+
+              {/* Compact Spectral Index Color Scale Legend */}
+              {camOptions.sensor2Mode !== 'tof_depth' && (
+                <div className="space-y-0.5 pt-0.5">
+                  <div
+                    className="h-1.5 w-full rounded-full"
+                    style={{
+                      background:
+                        camOptions.sensor2Mode === 'ndvi'
+                          ? 'linear-gradient(90deg, #1e2458 0%, #335c81 28%, #f59e0b 52%, #84cc16 74%, #10b981 100%)'
+                          : 'linear-gradient(90deg, #0b1320 0%, #1e293b 32%, #f59e0b 58%, #22d3ee 82%, #34d399 100%)',
+                    }}
+                  />
+                  <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-400">
+                    <span>0.0 Soil</span>
+                    <span>0.5 Weed Band</span>
+                    <span>0.9 Crop Canopy</span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* ============================================================== */}
+            {/* REAL-TIME WEED CLASSIFICATION STATUS (DUAL-SENSOR FUSION)      */}
+            {/* ============================================================== */}
+            <div className="pt-2.5 border-t border-white/10 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-white">Weed Classification Status</span>
+                <span className={`font-mono tabular-nums text-[11px] font-semibold ${verdictColorClass}`}>
+                  {classificationStatus.verdict}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-lg bg-white/5 border border-white/10 px-2.5 py-2 text-[11px]">
+                <div className="flex items-baseline justify-between gap-1">
+                  <span className="text-slate-400">Class</span>
+                  <span className="font-mono tabular-nums text-white truncate max-w-[104px]">
+                    {classificationStatus.targetLabel}
+                  </span>
+                </div>
+                <div className="flex items-baseline justify-between gap-1">
+                  <span className="text-slate-400">NDVI</span>
+                  <span className="font-mono tabular-nums text-cyan-300">
+                    {classificationStatus.ndvi.toFixed(2)}
+                  </span>
+                </div>
+                <div className="flex items-baseline justify-between gap-1">
+                  <span className="text-slate-400">Conf</span>
+                  <span className="font-mono tabular-nums text-slate-100">
+                    {classificationStatus.confidence > 0 ? `${classificationStatus.confidence}%` : '—'}
+                  </span>
+                </div>
+                <div className="flex items-baseline justify-between gap-1">
+                  <span className="text-slate-400">Gate</span>
+                  <span className={`font-mono tabular-nums font-medium ${gateColorClass}`}>
+                    {classificationStatus.flameGate}
+                  </span>
+                </div>
+              </div>
+
+              <p className="text-[11px] text-slate-300 leading-snug">
+                {classificationStatus.detail}
+              </p>
+
+              {/* Live Dual-Sensor Detections Table */}
+              {liveDetections.length > 0 && (
+                <div className="divide-y divide-white/8 text-[10.5px] font-mono tabular-nums border-t border-white/8 pt-1">
+                  {liveDetections.slice(0, 4).map((d) => {
+                    const ndvi = computeEntityNdvi(d);
+                    return (
+                      <div
+                        key={`${d.kind}-${d.id}`}
+                        className="py-1 flex items-center justify-between gap-2"
+                      >
+                        <span
+                          className={`truncate ${
+                            d.kind === 'weed'
+                              ? d.targeted
+                                ? 'text-orange-300 font-semibold'
+                                : 'text-amber-300'
+                              : d.kind === 'obstacle'
+                              ? 'text-red-300 font-semibold'
+                              : 'text-emerald-300'
+                          }`}
+                        >
+                          {d.kind === 'weed'
+                            ? 'WEED'
+                            : d.kind === 'obstacle'
+                            ? 'HAZARD'
+                            : 'CROP'}{' '}
+                          · {d.label}
+                          {d.targeted ? ' ★' : ''}
+                        </span>
+                        <span className="text-slate-400 shrink-0">
+                          NDVI {ndvi.toFixed(2)} · {Math.round(d.distanceM * 100)}cm · {d.confidence}%
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* ============================================================== */}
+            {/* LIVE DYNAMIC PATH PLANNER & FIELD HAZARD SIMULATOR             */}
+            {/* ============================================================== */}
+            <div className="pt-2.5 border-t border-white/10 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-white flex items-center gap-1.5">
+                  <GitBranch className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Live Path Planner</span>
+                </span>
+                <span className="text-[11px] font-mono tabular-nums text-amber-300">
+                  {hud.replanCount} reroutes · {hud.roverState}
+                </span>
+              </div>
+
+              <p className="text-[11px] text-slate-300 leading-snug">{hud.pathDecision}</p>
+
+              {/* Obstacle Avoidance Policy Toggle */}
+              <div className="grid grid-cols-2 gap-1 p-0.5 bg-white/8 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => onSetObstaclePolicy('reroute')}
+                  className={`py-1 rounded-md text-[11px] font-medium cursor-pointer whitespace-nowrap ${
+                    hud.obstaclePolicy === 'reroute'
+                      ? 'bg-amber-500 text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Dynamic Reroute
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSetObstaclePolicy('hold')}
+                  className={`py-1 rounded-md text-[11px] font-medium cursor-pointer whitespace-nowrap ${
+                    hud.obstaclePolicy === 'hold'
+                      ? 'bg-rose-600 text-white font-semibold'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Collision Halt
+                </button>
+              </div>
+
+              {/* Field Route Pattern Selector */}
+              <div className="grid grid-cols-3 gap-1">
+                {(
+                  [
+                    { id: 'serpentine', label: 'Serpentine' },
+                    { id: 'skip_row', label: 'Skip-Row' },
+                    { id: 'perimeter', label: 'Perimeter' },
+                  ] as const
+                ).map((pat) => (
+                  <button
+                    key={pat.id}
+                    type="button"
+                    onClick={() => onSetPathPattern(pat.id)}
+                    className={`py-1 rounded-md text-[11px] font-medium cursor-pointer border whitespace-nowrap ${
+                      hud.pathPattern === pat.id
+                        ? 'bg-emerald-600/25 border-emerald-400/70 text-white'
+                        : 'bg-white/5 border-white/10 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {pat.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Drop Real Field Hazards Ahead */}
+              {phase === 'field' && (
+                <div className="flex items-center gap-1.5 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => onDropHazard('rock')}
+                    className="flex-1 py-1 rounded-md text-[11px] font-medium bg-white/8 hover:bg-white/15 text-slate-200 cursor-pointer whitespace-nowrap"
+                  >
+                    + Rock
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDropHazard('crate')}
+                    className="flex-1 py-1 rounded-md text-[11px] font-medium bg-white/8 hover:bg-white/15 text-slate-200 cursor-pointer whitespace-nowrap"
+                  >
+                    + Crate
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDropHazard('mud')}
+                    className="flex-1 py-1 rounded-md text-[11px] font-medium bg-white/8 hover:bg-white/15 text-slate-200 cursor-pointer whitespace-nowrap"
+                  >
+                    + Mud
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClearHazards}
+                    className="px-2 py-1 rounded-md text-[11px] font-medium bg-white/5 hover:bg-white/12 text-slate-400 hover:text-white cursor-pointer whitespace-nowrap"
+                  >
+                    Clear
+                  </button>
                 </div>
               )}
             </div>
@@ -551,7 +694,7 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-white flex items-center gap-1.5">
                   <Sprout className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>8 Crop Fields</span>
+                  <span>8 Real Crop Fields</span>
                 </span>
                 <span className="text-[11px] font-mono tabular-nums text-emerald-300">
                   {fieldSpec.modelClass}
@@ -585,10 +728,6 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
                   );
                 })}
               </div>
-
-              <p className="text-[11px] text-slate-400 leading-relaxed">
-                {fieldSpec.description}
-              </p>
             </div>
           </>
         ) : (
@@ -596,7 +735,6 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
              INTERACTIVE PART SPECIFICATIONS & ASSEMBLY INSTRUCTIONS TAB
           =================================================================== */
           <>
-            {/* Quick Category Filter */}
             <div className="flex items-center gap-1 overflow-x-auto pb-1">
               {CATEGORIES.map((cat) => (
                 <button
@@ -614,7 +752,6 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
               ))}
             </div>
 
-            {/* Quick Clickable Part List */}
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
               {filteredParts.map((p) => {
                 const isSelected = p.id === partSpec.id;
@@ -637,7 +774,6 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
               })}
             </div>
 
-            {/* Selected Part Header */}
             <div className="pt-2 border-t border-white/10 space-y-1">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
@@ -679,7 +815,6 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
               </p>
             </div>
 
-            {/* Sub-Tabs: Technical Specs vs Assembly Guide */}
             <div className="grid grid-cols-2 gap-1 p-0.5 bg-white/8 rounded-lg">
               <button
                 type="button"
@@ -779,7 +914,6 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
               </div>
             )}
 
-            {/* Interactive Part Actions */}
             <div className="pt-2.5 border-t border-white/10 flex flex-wrap items-center gap-2">
               <button
                 type="button"

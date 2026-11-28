@@ -4,12 +4,16 @@ import {
   ControlMode,
   CropFieldId,
   FieldObstacle3D,
+  FieldObstacleKind,
   FieldPlant3D,
   FieldRoverState,
   FieldWeed3D,
   GameHudSnapshot,
   GamePhase,
+  ObstaclePolicy,
   PartId,
+  PathPatternMode,
+  PathPoint2D,
   TreatmentToolType,
 } from './types';
 
@@ -18,10 +22,43 @@ export interface CameraViewEntity {
   kind: 'crop' | 'weed' | 'obstacle';
   label: string;
   confidence: number;
+  worldX: number;
+  worldY: number;
+  worldZ: number;
   localX: number;
   localZ: number;
+  distanceM: number;
   targeted: boolean;
   eliminated?: boolean;
+}
+
+export interface RowDensityMetric {
+  rowLabel: string;
+  remainingPerM2: number;
+  clearedPerM2: number;
+  totalWeeds: number;
+  eliminatedWeeds: number;
+}
+
+export interface FieldAnalyticsSnapshot {
+  fieldType: CropFieldId;
+  plotAreaM2: number;
+  totalWeeds: number;
+  eliminatedWeeds: number;
+  remainingWeeds: number;
+  totalDensityPerM2: number;
+  remainingDensityPerM2: number;
+  clearedDensityPerM2: number;
+  cropsSafePct: number;
+  rowMetrics: RowDensityMetric[];
+  speciesCounts: { species: string; remaining: number; cleared: number }[];
+}
+
+export interface PathVisualizationData {
+  nominalPath: PathPoint2D[];
+  activeDetourPath: PathPoint2D[];
+  drivenTrail: PathPoint2D[];
+  isRerouting: boolean;
 }
 
 function createRng(seed: number) {
@@ -54,6 +91,16 @@ export interface MissionStepEvents {
   weedEliminated?: { x: number; z: number; tool: TreatmentToolType };
   treatmentTick?: { x: number; z: number; tool: TreatmentToolType };
   obstacleTriggered?: boolean;
+  obstacleCollision?: {
+    obstacleId: number;
+    kind: FieldObstacleKind;
+    label: string;
+    distanceMm: number;
+    mode: ControlMode;
+    x: number;
+    z: number;
+  };
+  pathReplanned?: { reason: string };
   cropHit?: boolean;
   missionComplete?: boolean;
 }
@@ -61,10 +108,16 @@ export interface MissionStepEvents {
 const WHEEL_RADIUS_M = 0.035;
 const WHEEL_TRACK_M = 0.174;
 const TICKS_PER_REV = 17280;
-const ROW_START_X = -1.72;
-const ROW_END_X = 1.66;
+const ROW_START_X = -1.36;
+const ROW_END_X = 1.32;
 
 type TurnStage = 'ROTATE_1' | 'CROSS_GAP' | 'ROTATE_2';
+
+function getRowOrderForPattern(pattern: PathPatternMode): number[] {
+  if (pattern === 'skip_row') return [0, 2, 1, 3];
+  if (pattern === 'perimeter') return [0, 3];
+  return [0, 1, 2, 3];
+}
 
 export class FieldMissionEngine {
   x = ROW_START_X;
@@ -81,8 +134,12 @@ export class FieldMissionEngine {
   state: FieldRoverState = 'IDLE';
   fieldType: CropFieldId = 'tomato';
   controlMode: ControlMode = 'auto';
+  obstaclePolicy: ObstaclePolicy = 'hold';
+  pathPattern: PathPatternMode = 'serpentine';
   running = false;
 
+  rowSequence: number[] = [0, 1, 2, 3];
+  sequenceIdx = 0;
   currentRow = 0;
   turnStage: TurnStage = 'ROTATE_1';
   turnTargetHeading = 0;
@@ -90,7 +147,20 @@ export class FieldMissionEngine {
 
   crops: FieldPlant3D[] = [];
   weeds: FieldWeed3D[] = [];
-  obstacle: FieldObstacle3D = { active: false, x: 0.4, z: FIELD_ROW_Z[0], radius: 0.12 };
+  obstacles: FieldObstacle3D[] = [];
+
+  // Dynamic path planning, collision simulation & trail state
+  nominalPath: PathPoint2D[] = [];
+  activeDetourPath: PathPoint2D[] = [];
+  detourWaypoints: PathPoint2D[] = [];
+  detourWaypointIdx = 0;
+  drivenTrail: PathPoint2D[] = [];
+  replanCount = 0;
+  collisionCount = 0;
+  collisionHalted = false;
+  lastCollisionLabel: string | null = null;
+  inMudPatch = false;
+  pathDecision = 'Following nominal Boustrophedon row plan';
 
   activeWeedId: number | null = null;
   activeWeedLocal: { x: number; z: number } | null = null;
@@ -105,31 +175,77 @@ export class FieldMissionEngine {
   statusNote = 'Ready on Row 1 headland. Click Start Mission or switch to Manual Drive.';
 
   private seed = 42;
+  private nextObstacleId = 10;
   private toolFiring = false;
   private sparkPhase = false;
   private particleCooldown = 0;
+  private lastTrailX = ROW_START_X;
+  private lastTrailZ = FIELD_ROW_Z[0];
+  private bypassedObstacleIds = new Set<number>();
+  private latchedCollisionObsId: number | null = null;
 
   constructor(seed = 42) {
     this.resetField(seed);
+  }
+
+  private rebuildNominalPath() {
+    this.rowSequence = getRowOrderForPattern(this.pathPattern);
+    const pts: PathPoint2D[] = [];
+    this.rowSequence.forEach((rowIdx, seqIdx) => {
+      const rz = FIELD_ROW_Z[rowIdx];
+      const goingEast = seqIdx % 2 === 0;
+      const startX = goingEast ? ROW_START_X : ROW_END_X;
+      const endX = goingEast ? ROW_END_X : ROW_START_X;
+      pts.push({ x: startX, z: rz });
+      pts.push({ x: endX, z: rz });
+    });
+    this.nominalPath = pts;
+  }
+
+  private recordTrailPoint() {
+    if (Math.hypot(this.x - this.lastTrailX, this.z - this.lastTrailZ) >= 0.055) {
+      this.drivenTrail.push({ x: this.x, z: this.z });
+      if (this.drivenTrail.length > 420) {
+        this.drivenTrail.shift();
+      }
+      this.lastTrailX = this.x;
+      this.lastTrailZ = this.z;
+    }
   }
 
   resetField(seed = this.seed) {
     this.seed = seed;
     const rng = createRng(seed);
 
+    this.rebuildNominalPath();
+    this.sequenceIdx = 0;
+    this.currentRow = this.rowSequence[0];
     this.x = ROW_START_X;
-    this.z = FIELD_ROW_Z[0];
+    this.z = FIELD_ROW_Z[this.currentRow];
     this.headingRad = 0;
     this.linearVelMps = 0;
     this.angularVelRadS = 0;
     this.leftEncoderTicks = 0;
     this.rightEncoderTicks = 0;
-    this.currentRow = 0;
     this.turnStage = 'ROTATE_1';
     this.state = 'IDLE';
     this.running = false;
     this.activeWeedId = null;
     this.activeWeedLocal = null;
+    this.activeDetourPath = [];
+    this.detourWaypoints = [];
+    this.detourWaypointIdx = 0;
+    this.drivenTrail = [{ x: this.x, z: this.z }];
+    this.lastTrailX = this.x;
+    this.lastTrailZ = this.z;
+    this.replanCount = 0;
+    this.collisionCount = 0;
+    this.collisionHalted = false;
+    this.lastCollisionLabel = null;
+    this.latchedCollisionObsId = null;
+    this.inMudPatch = false;
+    this.bypassedObstacleIds.clear();
+    this.pathDecision = `Nominal ${this.pathPattern.replace('_', '-')} route ready`;
     this.stateTimer = 0;
     this.tofDistanceMm = 1850;
     this.nozzleTempC = 32;
@@ -140,18 +256,57 @@ export class FieldMissionEngine {
     this.score = 0;
     this.toolFiring = false;
     this.sparkPhase = false;
-    this.obstacle = { active: false, x: 0.35, z: FIELD_ROW_Z[0], radius: 0.11 };
+
     const fieldSpec = CROP_FIELD_BY_ID[this.fieldType];
-    this.statusNote = `Ready on Row 1 (${fieldSpec.name}). Click Start Mission for autonomous weeding.`;
+
+    // Spawn realistic agricultural field hazards across the 4 compact rows
+    const rockX = -0.32 + (rng() - 0.5) * 0.36;
+    const crateX = 0.24 + (rng() - 0.5) * 0.42;
+    const mudX = -0.1 + (rng() - 0.5) * 0.45;
+    this.obstacles = [
+      {
+        id: 1,
+        kind: 'rock',
+        active: true,
+        x: rockX,
+        z: FIELD_ROW_Z[0],
+        radius: 0.105,
+      },
+      {
+        id: 2,
+        kind: 'crate',
+        active: true,
+        x: crateX,
+        z: FIELD_ROW_Z[1],
+        radius: 0.115,
+      },
+      {
+        id: 3,
+        kind: 'mud',
+        active: true,
+        x: mudX,
+        z: FIELD_ROW_Z[2],
+        radius: 0.2,
+      },
+    ];
+    this.nextObstacleId = 10;
+
+    this.statusNote = `Ready on Row 1 (${fieldSpec.name}, 4 compact rows · 34 surrounding Bangladesh fields). Click Start Mission or drive freely.`;
 
     this.crops = [];
     let cropId = 1;
     FIELD_ROW_Z.forEach((rz, rowIndex) => {
-      for (let cx = -1.42; cx <= 1.44; cx += 0.34) {
+      for (let cx = -1.16; cx <= 1.18; cx += 0.34) {
+        const px = cx + (rng() - 0.5) * 0.035;
+        const pz = rz + (rng() - 0.5) * 0.012;
+        const blockedBySolid = this.obstacles.some(
+          (o) => o.active && o.kind !== 'mud' && Math.hypot(o.x - px, o.z - pz) < 0.22
+        );
+        if (blockedBySolid) continue;
         this.crops.push({
           id: cropId++,
-          x: cx + (rng() - 0.5) * 0.04,
-          z: rz + (rng() - 0.5) * 0.012,
+          x: px,
+          z: pz,
           rowIndex,
           radius: 0.036,
           damaged: false,
@@ -162,17 +317,20 @@ export class FieldMissionEngine {
     this.weeds = [];
     let weedId = 1;
     const weedPool = fieldSpec.dominantWeeds;
+    const densityBoost = [0, 1, -1, 1, 0, 2, -1, 1][fieldSpec.index - 1] ?? 0;
     FIELD_ROW_Z.forEach((rz, rowIndex) => {
-      const weedsPerRow = 4 + (rowIndex % 2);
+      const weedsPerRow = Math.max(3, 4 + (rowIndex % 2) + (rowIndex % 2 === 0 ? densityBoost : 0));
       for (let i = 0; i < weedsPerRow; i++) {
         for (let attempt = 0; attempt < 30; attempt++) {
-          const wx = -1.32 + ((i + 0.5 + (rng() - 0.5) * 0.62) / weedsPerRow) * 2.64;
+          const wx = -1.12 + ((i + 0.5 + (rng() - 0.5) * 0.6) / weedsPerRow) * 2.24;
           const lateralSign = rng() > 0.5 ? 1 : -1;
-          // Place weeds cleanly in the inter-row / nozzle zone where the flame barrel blasts them without hitting crops
-          const wz = rz + lateralSign * (0.045 + rng() * 0.085);
+          const wz = rz + lateralSign * (0.045 + rng() * 0.08);
           const nearCrop = this.crops.some((c) => Math.hypot(c.x - wx, c.z - wz) < 0.08);
-          const nearWeed = this.weeds.some((w) => Math.hypot(w.x - wx, w.z - wz) < 0.22);
-          if (!nearCrop && !nearWeed) {
+          const nearWeed = this.weeds.some((w) => Math.hypot(w.x - wx, w.z - wz) < 0.18);
+          const nearSolidObs = this.obstacles.some(
+            (o) => o.active && o.kind !== 'mud' && Math.hypot(o.x - wx, o.z - wz) < 0.24
+          );
+          if (!nearCrop && !nearWeed && !nearSolidObs) {
             const weedClass = weedPool[(weedId - 1) % weedPool.length];
             this.weeds.push({
               id: weedId++,
@@ -197,21 +355,95 @@ export class FieldMissionEngine {
     this.resetField(42 + seedOffset);
   }
 
-  toggleObstacleAhead() {
-    if (this.obstacle.active) {
-      this.obstacle.active = false;
-      this.statusNote = 'Field obstacle cleared — VL53L0X ToF path clear.';
-      return;
+  setObstaclePolicy(policy: ObstaclePolicy) {
+    this.obstaclePolicy = policy;
+    if (policy === 'reroute') {
+      this.pathDecision = 'Dynamic obstacle bypass planner armed';
+      if (this.state === 'OBSTACLE_HOLD') {
+        // Immediately replan around whichever obstacle caused the hold
+        const blocking = this.findNearestBlockingObstacle(0.85, true);
+        if (blocking) {
+          this.collisionHalted = false;
+          this.latchedCollisionObsId = null;
+          this.planBypassAroundObstacle(blocking);
+        }
+      }
+    } else {
+      this.pathDecision = 'Collision Halt policy active (stops & logs Path Blocked on contact)';
     }
+  }
+
+  setPathPattern(pattern: PathPatternMode) {
+    this.pathPattern = pattern;
+    this.rebuildNominalPath();
+    this.sequenceIdx = 0;
+    this.currentRow = this.rowSequence[0];
+    this.activeDetourPath = [];
+    this.detourWaypoints = [];
+    this.detourWaypointIdx = 0;
+    this.pathDecision = `Switched path plan to ${pattern.replace('_', '-')} (${this.rowSequence
+      .map((r) => `R${r + 1}`)
+      .join(' → ')})`;
+    this.statusNote = this.pathDecision;
+  }
+
+  dropObstacleAhead(kind: FieldObstacleKind = 'crate') {
     const dirX = Math.cos(this.headingRad);
     const dirZ = -Math.sin(this.headingRad);
-    this.obstacle = {
+    const dist = kind === 'mud' ? 0.56 : 0.64;
+    const ox = Math.max(-13.5, Math.min(13.5, this.x + dirX * dist));
+    const oz = Math.max(-10.5, Math.min(10.5, this.z + dirZ * dist));
+
+    const newObs: FieldObstacle3D = {
+      id: this.nextObstacleId++,
+      kind,
       active: true,
-      x: Math.max(-1.6, Math.min(1.6, this.x + dirX * 0.62)),
-      z: Math.max(-1.1, Math.min(1.1, this.z + dirZ * 0.62)),
-      radius: 0.11,
+      x: ox,
+      z: oz,
+      radius: kind === 'mud' ? 0.2 : kind === 'rock' ? 0.105 : 0.115,
     };
-    this.statusNote = 'Dropped wooden crate ahead on row — testing VL53L0X ToF obstacle hold.';
+    this.obstacles.push(newObs);
+    // Keep scene uncluttered (max 6 hazards)
+    if (this.obstacles.length > 6) {
+      this.obstacles.shift();
+    }
+
+    const label =
+      kind === 'mud' ? 'wet mud patch' : kind === 'rock' ? 'field boulder' : 'wooden harvest crate';
+    this.statusNote =
+      kind === 'mud'
+        ? `Added ${label} ahead — watch traction drop & IMU heading compensation.`
+        : `Dropped ${label} ahead — MaixSense ToF will ${
+            this.obstaclePolicy === 'reroute' ? 'replan a live bypass path' : 'halt safely'
+          }.`;
+  }
+
+  clearObstacles() {
+    this.obstacles = [];
+    this.activeDetourPath = [];
+    this.detourWaypoints = [];
+    this.detourWaypointIdx = 0;
+    this.inMudPatch = false;
+    this.collisionHalted = false;
+    this.lastCollisionLabel = null;
+    this.latchedCollisionObsId = null;
+    this.bypassedObstacleIds.clear();
+    if (this.state === 'OBSTACLE_HOLD' || this.state === 'REROUTING') {
+      this.state = 'NAVIGATING_ROW';
+    }
+    this.pathDecision = 'All field hazards cleared — returning to nominal row centerline';
+    this.statusNote = 'Field obstacles cleared — VL53L0X + MaixSense ToF corridor clear.';
+  }
+
+  // Backward-compatible toggle helper
+  toggleObstacleAhead() {
+    const solidAhead = this.findNearestBlockingObstacle(0.95);
+    if (solidAhead) {
+      this.obstacles = this.obstacles.filter((o) => o.id !== solidAhead.id);
+      this.statusNote = 'Cleared obstacle ahead — path clear.';
+      return;
+    }
+    this.dropObstacleAhead('crate');
   }
 
   triggerEstop() {
@@ -237,7 +469,7 @@ export class FieldMissionEngine {
       this.resetField(this.seed + 1);
       this.running = true;
       this.state = 'NAVIGATING_ROW';
-      this.statusNote = 'Executing fresh Boustrophedon crop-row mission.';
+      this.statusNote = 'Executing fresh autonomous field mission with dynamic rerouting.';
       return;
     }
     if (this.running) {
@@ -251,9 +483,9 @@ export class FieldMissionEngine {
     } else {
       this.running = true;
       if (this.state === 'IDLE' || this.state === 'PAUSED') {
-        this.state = 'NAVIGATING_ROW';
+        this.state = this.detourWaypoints.length > 0 ? 'REROUTING' : 'NAVIGATING_ROW';
       }
-      this.statusNote = 'Autonomous closed-loop row tracking active.';
+      this.statusNote = 'Autonomous closed-loop row tracking & obstacle bypass active.';
     }
   }
 
@@ -268,13 +500,111 @@ export class FieldMissionEngine {
     };
   }
 
-  private measureTofDistanceMm(): number {
-    if (!this.obstacle.active) return 1850;
-    const loc = this.worldToRoverLocal(this.obstacle.x, this.obstacle.z);
-    if (loc.x > 0.08 && Math.abs(loc.z) < 0.22) {
-      return Math.max(80, Math.round((loc.x - 0.14 - this.obstacle.radius) * 1000));
+  private formatObstacleLabel(kind: FieldObstacleKind): string {
+    if (kind === 'rock') return 'field boulder';
+    if (kind === 'crate') return 'harvest crate';
+    return 'wet mud patch';
+  }
+
+  private findNearestBlockingObstacle(
+    maxRangeM = 0.65,
+    includeBypassed = false
+  ): FieldObstacle3D | null {
+    let best: FieldObstacle3D | null = null;
+    let bestDist = Infinity;
+    for (const obs of this.obstacles) {
+      if (!obs.active || obs.kind === 'mud') continue;
+      if (!includeBypassed && this.bypassedObstacleIds.has(obs.id)) continue;
+      const loc = this.worldToRoverLocal(obs.x, obs.z);
+      if (loc.x > 0.04 && loc.x <= maxRangeM && Math.abs(loc.z) < 0.23) {
+        if (loc.x < bestDist) {
+          bestDist = loc.x;
+          best = obs;
+        }
+      }
     }
-    return 1850;
+    return best;
+  }
+
+  /**
+   * 3D rigid-body bumper/chassis collision test against solid field obstacles (rocks & crates).
+   * Allows backing away when already in contact, while halting any motion into the obstacle.
+   */
+  private detectSolidObstacleCollision(nextX: number, nextZ: number): FieldObstacle3D | null {
+    const roverCollisionRadius = 0.165;
+    for (const obs of this.obstacles) {
+      if (!obs.active || obs.kind === 'mud') continue;
+      const minClearance = roverCollisionRadius + obs.radius;
+      const curDist = Math.hypot(this.x - obs.x, this.z - obs.z);
+      const nextDist = Math.hypot(nextX - obs.x, nextZ - obs.z);
+      if (nextDist < minClearance && nextDist <= curDist + 0.002) {
+        return obs;
+      }
+    }
+    return null;
+  }
+
+  private measureTofDistanceMm(): number {
+    let minMm = 1850;
+    for (const obs of this.obstacles) {
+      if (!obs.active || obs.kind === 'mud') continue;
+      const loc = this.worldToRoverLocal(obs.x, obs.z);
+      if (loc.x > 0.06 && Math.abs(loc.z) < 0.23) {
+        const mm = Math.max(40, Math.round((loc.x - 0.14 - obs.radius) * 1000));
+        if (mm < minMm) minMm = mm;
+      }
+    }
+    return minMm;
+  }
+
+  private planBypassAroundObstacle(obs: FieldObstacle3D): string {
+    const goingEast = this.sequenceIdx % 2 === 0;
+    const dirX = goingEast ? 1 : -1;
+    const rowZ = FIELD_ROW_Z[this.currentRow];
+
+    // Pick the safer lateral furrow side (staying well inside 4-row plot Z bounds [-1.18, 1.18])
+    const canGoPlus = rowZ + 0.26 <= 1.15;
+    const canGoMinus = rowZ - 0.26 >= -1.15;
+    let sideSign = 1;
+    if (canGoPlus && canGoMinus) {
+      sideSign = rowZ >= 0 ? -1 : 1;
+    } else if (!canGoPlus) {
+      sideSign = -1;
+    } else {
+      sideSign = 1;
+    }
+
+    const offsetZ = sideSign * 0.26;
+    const clampX = (v: number) => Math.max(ROW_START_X + 0.04, Math.min(ROW_END_X - 0.04, v));
+    const clampZ = (v: number) => Math.max(-1.2, Math.min(1.2, v));
+
+    const pts: PathPoint2D[] = [
+      { x: this.x, z: this.z },
+      { x: clampX(obs.x - dirX * 0.28), z: clampZ(rowZ + offsetZ * 0.62) },
+      { x: clampX(obs.x - dirX * 0.08), z: clampZ(rowZ + offsetZ) },
+      { x: clampX(obs.x + dirX * 0.22), z: clampZ(rowZ + offsetZ) },
+      { x: clampX(obs.x + dirX * 0.42), z: clampZ(rowZ + offsetZ * 0.45) },
+      { x: clampX(obs.x + dirX * 0.58), z: rowZ },
+    ];
+
+    this.detourWaypoints = pts.slice(1);
+    this.detourWaypointIdx = 0;
+    this.activeDetourPath = pts;
+    this.bypassedObstacleIds.add(obs.id);
+    this.replanCount += 1;
+    this.state = 'REROUTING';
+    this.toolFiring = false;
+    this.sparkPhase = false;
+    this.activeWeedLocal = null;
+
+    const sideLabel = sideSign > 0 ? 'south' : 'north';
+    const obsLabel = obs.kind === 'rock' ? 'boulder' : 'crate';
+    const reason = `Path replanned (#${this.replanCount}): ${Math.round(
+      Math.abs(offsetZ) * 100
+    )} cm ${sideLabel} furrow bypass around ${obsLabel}`;
+    this.pathDecision = reason;
+    this.statusNote = `${reason} (MaixSense ToF ${this.tofDistanceMm} mm).`;
+    return reason;
   }
 
   private findLookaheadWeedLocal(
@@ -300,6 +630,16 @@ export class FieldMissionEngine {
     return bestLoc;
   }
 
+  private checkMudPatch(): boolean {
+    for (const obs of this.obstacles) {
+      if (!obs.active || obs.kind !== 'mud') continue;
+      if (Math.hypot(this.x - obs.x, this.z - obs.z) <= obs.radius + 0.08) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private updateThermalAndCorner(dt: number, selectedTool: TreatmentToolType) {
     const targetNozzle = this.toolFiring
       ? selectedTool === 'flame'
@@ -316,10 +656,14 @@ export class FieldMissionEngine {
     const targetPi = this.running || this.controlMode === 'manual' ? 58.4 : 52.5;
     this.piTempC += (targetPi - this.piTempC) * Math.min(1, dt * 0.45);
 
-    if (this.state === 'OBSTACLE_HOLD' || this.tofDistanceMm <= 350) {
+    if (this.state === 'REROUTING') {
+      this.cornerStatus = 'DYNAMIC_BYPASS';
+    } else if (this.state === 'OBSTACLE_HOLD' || this.tofDistanceMm <= 350) {
       this.cornerStatus = 'OBSTACLE_STOP';
     } else if (this.state === 'HEADLAND_TURN') {
       this.cornerStatus = 'HEADLAND_TURN';
+    } else if (this.inMudPatch) {
+      this.cornerStatus = 'MUD_SLIP_COMP';
     } else if (this.x > ROW_END_X - 0.28 || this.x < ROW_START_X + 0.28) {
       this.cornerStatus = 'ROW_END_CORNER';
     } else {
@@ -331,8 +675,9 @@ export class FieldMissionEngine {
     const vLeft = this.linearVelMps - (this.angularVelRadS * WHEEL_TRACK_M) / 2;
     const vRight = this.linearVelMps + (this.angularVelRadS * WHEEL_TRACK_M) / 2;
 
-    const dThetaLeft = (vLeft * dt) / WHEEL_RADIUS_M;
-    const dThetaRight = (vRight * dt) / WHEEL_RADIUS_M;
+    const slipBoost = this.inMudPatch ? 1.38 : 1.0;
+    const dThetaLeft = (vLeft * dt * slipBoost) / WHEEL_RADIUS_M;
+    const dThetaRight = (vRight * dt * slipBoost) / WHEEL_RADIUS_M;
 
     this.leftWheelAngle -= dThetaLeft;
     this.rightWheelAngle -= dThetaRight;
@@ -341,6 +686,7 @@ export class FieldMissionEngine {
     this.rightEncoderTicks += Math.round((dThetaRight / (Math.PI * 2)) * TICKS_PER_REV);
 
     this.distanceTravelledM += Math.abs(this.linearVelMps * dt);
+    this.recordTrailPoint();
   }
 
   private checkCropCollisions(): boolean {
@@ -374,6 +720,7 @@ export class FieldMissionEngine {
     const hasTool = installed.has('estop_tool');
 
     this.tofDistanceMm = hasImuTof ? this.measureTofDistanceMm() : 1999;
+    this.inMudPatch = this.checkMudPatch();
 
     if (this.state === 'ESTOP') {
       this.linearVelMps = 0;
@@ -392,29 +739,67 @@ export class FieldMissionEngine {
       const throttle = (manualInput.forward ? 1 : 0) - (manualInput.backward ? 1 : 0);
       const steer = (manualInput.left ? 1 : 0) - (manualInput.right ? 1 : 0);
 
-      const maxSpeed = 0.58;
+      const mudFactor = this.inMudPatch ? 0.56 : 1.0;
+      const maxSpeed = 0.58 * mudFactor;
       const maxTurn = 1.95;
 
-      const blockedByObstacle = hasImuTof && this.tofDistanceMm <= 350 && throttle > 0;
-      const targetLin = blockedByObstacle ? 0 : throttle * maxSpeed;
+      const tofNearObstacle = hasImuTof && this.tofDistanceMm <= 240 && throttle > 0;
+      const targetLin = tofNearObstacle ? 0 : throttle * maxSpeed;
       const targetAng = steer * maxTurn;
 
       this.linearVelMps += (targetLin - this.linearVelMps) * Math.min(1, clampedDt * 8);
       this.angularVelRadS += (targetAng - this.angularVelRadS) * Math.min(1, clampedDt * 10);
 
-      this.headingRad = normalizeAngleRad(this.headingRad + this.angularVelRadS * clampedDt);
-      this.x += Math.cos(this.headingRad) * this.linearVelMps * clampedDt;
-      this.z += -Math.sin(this.headingRad) * this.linearVelMps * clampedDt;
+      const nextHeading = normalizeAngleRad(this.headingRad + this.angularVelRadS * clampedDt);
+      const nextX = Math.max(
+        -28,
+        Math.min(28, this.x + Math.cos(nextHeading) * this.linearVelMps * clampedDt)
+      );
+      const nextZ = Math.max(
+        -24,
+        Math.min(24, this.z - Math.sin(nextHeading) * this.linearVelMps * clampedDt)
+      );
 
-      this.x = Math.max(-2.1, Math.min(2.1, this.x));
-      this.z = Math.max(-1.45, Math.min(1.45, this.z));
+      // Physical bumper/chassis collision check OR front ToF halt
+      const collidedObs =
+        this.detectSolidObstacleCollision(nextX, nextZ) ??
+        (tofNearObstacle ? this.findNearestBlockingObstacle(0.55, true) : null);
 
-      this.advanceWheelKinematics(clampedDt);
+      this.headingRad = nextHeading;
 
-      if (blockedByObstacle) {
+      if (collidedObs) {
+        this.linearVelMps = 0;
         this.state = 'OBSTACLE_HOLD';
-        this.statusNote = `VL53L0X ToF obstacle stop (${this.tofDistanceMm} mm). Reverse or clear obstacle.`;
+        this.collisionHalted = true;
+        const obsLabel = this.formatObstacleLabel(collidedObs.kind);
+        this.lastCollisionLabel = obsLabel;
+        const distMm = Math.max(
+          0,
+          Math.round((Math.hypot(this.x - collidedObs.x, this.z - collidedObs.z) - 0.15 - collidedObs.radius) * 1000)
+        );
+        this.pathDecision = `Path Blocked: collision with ${obsLabel} (${distMm} mm)`;
+        this.statusNote = `PATH BLOCKED — Rover halted at ${obsLabel} (${distMm} mm). Reverse (S) or clear obstacle.`;
+
+        if (this.latchedCollisionObsId !== collidedObs.id) {
+          this.latchedCollisionObsId = collidedObs.id;
+          this.collisionCount += 1;
+          events.obstacleTriggered = true;
+          events.obstacleCollision = {
+            obstacleId: collidedObs.id,
+            kind: collidedObs.kind,
+            label: obsLabel,
+            distanceMm: distMm,
+            mode: 'manual',
+            x: collidedObs.x,
+            z: collidedObs.z,
+          };
+        }
       } else {
+        this.x = nextX;
+        this.z = nextZ;
+        this.advanceWheelKinematics(clampedDt);
+        this.collisionHalted = false;
+        this.latchedCollisionObsId = null;
         this.state =
           Math.abs(this.linearVelMps) > 0.02 || Math.abs(this.angularVelRadS) > 0.05
             ? 'NAVIGATING_ROW'
@@ -423,17 +808,15 @@ export class FieldMissionEngine {
 
       if (this.checkCropCollisions()) {
         events.cropHit = true;
-        this.statusNote = 'Crop contact warning! Keep young tomato stems centered under the arch.';
+        this.statusNote = 'Crop contact warning! Keep crop stems centered under the arch.';
       }
 
       this.toolFiring = false;
       this.sparkPhase = false;
-      // Continuously track nearest upcoming weed so servo rotates butane tank & nozzle toward weed direction
       this.activeWeedLocal = this.findLookaheadWeedLocal(0.08, 0.7, 0.28);
 
       if (manualInput.fire && hasTool) {
         this.toolFiring = true;
-        // Flame blasts weeds right in front of the steel barrel (+X: 0.10..0.48m)!
         let closest: FieldWeed3D | null = null;
         let closestScore = 999;
         for (const w of this.weeds) {
@@ -483,7 +866,7 @@ export class FieldMissionEngine {
     }
 
     // =========================================================================
-    // AUTONOMOUS BOUSTROPHEDON STATE MACHINE
+    // AUTONOMOUS FIELD NAVIGATION + REAL-TIME DYNAMIC PATH REPLANNING
     // =========================================================================
     if (!this.running || this.state === 'IDLE' || this.state === 'PAUSED' || this.state === 'DONE') {
       this.linearVelMps = 0;
@@ -501,51 +884,216 @@ export class FieldMissionEngine {
       this.angularVelRadS = 0;
       this.toolFiring = false;
       this.sparkPhase = false;
-      if (!this.obstacle.active || this.tofDistanceMm > 400) {
+      const stillBlocking =
+        this.findNearestBlockingObstacle(0.42, true) ??
+        this.detectSolidObstacleCollision(
+          this.x + Math.cos(this.headingRad) * 0.05,
+          this.z - Math.sin(this.headingRad) * 0.05
+        );
+      if (!stillBlocking && this.tofDistanceMm > 380) {
         this.state = 'NAVIGATING_ROW';
+        this.collisionHalted = false;
+        this.latchedCollisionObsId = null;
+        this.pathDecision = `Resumed Row ${this.currentRow + 1} tracking`;
         this.statusNote = 'Obstacle cleared — resuming closed-loop row tracking.';
       }
       this.updateThermalAndCorner(clampedDt, selectedTool);
       return events;
     }
 
-    if (
-      hasImuTof &&
-      this.tofDistanceMm <= 350 &&
-      (this.state === 'NAVIGATING_ROW' || this.state === 'HEADLAND_TURN')
-    ) {
-      this.state = 'OBSTACLE_HOLD';
-      this.linearVelMps = 0;
-      this.angularVelRadS = 0;
+    // Check for blocking solid obstacles during NAVIGATING_ROW
+    if (this.state === 'NAVIGATING_ROW') {
+      const blocking = this.findNearestBlockingObstacle(
+        this.obstaclePolicy === 'reroute' ? 0.6 : 0.42
+      );
+      if (blocking) {
+        if (this.obstaclePolicy === 'reroute' && hasImuTof) {
+          const reason = this.planBypassAroundObstacle(blocking);
+          events.pathReplanned = { reason };
+          this.updateThermalAndCorner(clampedDt, selectedTool);
+          return events;
+        }
+        const bumperDistM = Math.hypot(this.x - blocking.x, this.z - blocking.z) - 0.165 - blocking.radius;
+        if (bumperDistM <= 0.08 || (hasImuTof && this.tofDistanceMm <= 260)) {
+          const obsLabel = this.formatObstacleLabel(blocking.kind);
+          const distMm = Math.max(0, Math.round(bumperDistM * 1000));
+          this.state = 'OBSTACLE_HOLD';
+          this.collisionHalted = true;
+          this.lastCollisionLabel = obsLabel;
+          this.linearVelMps = 0;
+          this.angularVelRadS = 0;
+          this.toolFiring = false;
+          this.sparkPhase = false;
+          this.pathDecision = `Path Blocked: halted at ${obsLabel} (${distMm} mm)`;
+          this.statusNote = `PATH BLOCKED — Rover halted at ${obsLabel} (${distMm} mm). Click Bypass (Reroute) or Clear Obstacle.`;
+          if (this.latchedCollisionObsId !== blocking.id) {
+            this.latchedCollisionObsId = blocking.id;
+            this.collisionCount += 1;
+            events.obstacleTriggered = true;
+            events.obstacleCollision = {
+              obstacleId: blocking.id,
+              kind: blocking.kind,
+              label: obsLabel,
+              distanceMm: distMm,
+              mode: 'auto',
+              x: blocking.x,
+              z: blocking.z,
+            };
+          }
+          this.updateThermalAndCorner(clampedDt, selectedTool);
+          return events;
+        }
+      }
+    }
+
+    // =========================================================================
+    // DYNAMIC BYPASS SPLINE FOLLOWING STATE ('REROUTING')
+    // =========================================================================
+    if (this.state === 'REROUTING') {
       this.toolFiring = false;
       this.sparkPhase = false;
-      this.statusNote = `OBSTACLE_HOLD (${this.tofDistanceMm} mm) — halted safely without blind-dodging crops.`;
-      events.obstacleTriggered = true;
+
+      if (this.detourWaypointIdx >= this.detourWaypoints.length) {
+        this.activeDetourPath = [];
+        this.detourWaypoints = [];
+        this.detourWaypointIdx = 0;
+        this.state = 'NAVIGATING_ROW';
+        this.pathDecision = `Rejoined Row ${this.currentRow + 1} centerline after bypass`;
+        this.statusNote = `Obstacle bypassed safely — rejoined Row ${this.currentRow + 1}.`;
+        this.updateThermalAndCorner(clampedDt, selectedTool);
+        return events;
+      }
+
+      const wp = this.detourWaypoints[this.detourWaypointIdx];
+      const dx = wp.x - this.x;
+      const dz = wp.z - this.z;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist < 0.065) {
+        this.detourWaypointIdx += 1;
+        this.updateThermalAndCorner(clampedDt, selectedTool);
+        return events;
+      }
+
+      // Compute pure-pursuit heading to current bypass waypoint (note: +Z is -sin(heading))
+      const desiredHeading = Math.atan2(-dz, dx);
+      const headingErr = normalizeAngleRad(desiredHeading - this.headingRad);
+
+      this.angularVelRadS = Math.max(-2.1, Math.min(2.1, headingErr * 4.8));
+      const turnSlowdown = Math.max(0.42, 1 - Math.abs(headingErr) * 0.6);
+      const mudFactor = this.inMudPatch ? 0.6 : 1.0;
+      this.linearVelMps = 0.36 * turnSlowdown * mudFactor;
+
+      const nextHeading = normalizeAngleRad(this.headingRad + this.angularVelRadS * clampedDt);
+      const nextX = this.x + Math.cos(nextHeading) * this.linearVelMps * clampedDt;
+      const nextZ = this.z - Math.sin(nextHeading) * this.linearVelMps * clampedDt;
+
+      // Rigid-body collision safety guard even during dynamic bypass!
+      const hitObs = this.detectSolidObstacleCollision(nextX, nextZ);
+      if (hitObs) {
+        const obsLabel = this.formatObstacleLabel(hitObs.kind);
+        this.state = 'OBSTACLE_HOLD';
+        this.collisionHalted = true;
+        this.lastCollisionLabel = obsLabel;
+        this.linearVelMps = 0;
+        this.angularVelRadS = 0;
+        this.pathDecision = `Path Blocked during bypass: collision with ${obsLabel}`;
+        this.statusNote = `PATH BLOCKED — Collision with ${obsLabel} during bypass. Clear obstacle to resume.`;
+        if (this.latchedCollisionObsId !== hitObs.id) {
+          this.latchedCollisionObsId = hitObs.id;
+          this.collisionCount += 1;
+          events.obstacleTriggered = true;
+          events.obstacleCollision = {
+            obstacleId: hitObs.id,
+            kind: hitObs.kind,
+            label: obsLabel,
+            distanceMm: 0,
+            mode: 'auto',
+            x: hitObs.x,
+            z: hitObs.z,
+          };
+        }
+        this.updateThermalAndCorner(clampedDt, selectedTool);
+        return events;
+      }
+
+      this.headingRad = nextHeading;
+      this.x = nextX;
+      this.z = nextZ;
+      this.advanceWheelKinematics(clampedDt);
+
+      // Keep remaining detour ribbon anchored cleanly from the live rover position
+      this.activeDetourPath = [
+        { x: this.x, z: this.z },
+        ...this.detourWaypoints.slice(this.detourWaypointIdx),
+      ];
+
+      this.updateThermalAndCorner(clampedDt, selectedTool);
       return events;
     }
 
     if (this.state === 'NAVIGATING_ROW') {
       this.toolFiring = false;
       this.sparkPhase = false;
-      const goingEast = this.currentRow % 2 === 0;
+      const goingEast = this.sequenceIdx % 2 === 0;
       const targetHeading = goingEast ? 0 : Math.PI;
       const targetZ = FIELD_ROW_Z[this.currentRow];
       const endX = goingEast ? ROW_END_X : ROW_START_X;
 
       const zErr = targetZ - this.z;
-      const lateralSteer = goingEast ? -zErr * 1.4 : zErr * 1.4;
+      const lateralSteer = goingEast ? -zErr * 1.65 : zErr * 1.65;
+      // Subtle mud-patch wheel-slip yaw perturbation corrected by BNO055 IMU feedback
+      const mudSlipYaw = this.inMudPatch ? Math.sin(this.missionTimeS * 7.5) * 0.14 : 0;
       const desiredHeading = normalizeAngleRad(
-        targetHeading + Math.max(-0.22, Math.min(0.22, lateralSteer))
+        targetHeading + Math.max(-0.28, Math.min(0.28, lateralSteer))
       );
       const headingErr = normalizeAngleRad(desiredHeading - this.headingRad);
 
-      this.angularVelRadS = Math.max(-1.6, Math.min(1.6, headingErr * (hasImuTof ? 4.2 : 2.2)));
-      this.linearVelMps = 0.42;
+      this.angularVelRadS =
+        Math.max(-1.7, Math.min(1.7, headingErr * (hasImuTof ? 4.4 : 2.2))) + mudSlipYaw;
+      this.linearVelMps = this.inMudPatch ? 0.25 : 0.43;
 
-      this.headingRad = normalizeAngleRad(this.headingRad + this.angularVelRadS * clampedDt);
-      this.x += Math.cos(this.headingRad) * this.linearVelMps * clampedDt;
-      this.z += -Math.sin(this.headingRad) * this.linearVelMps * clampedDt;
+      const nextHeading = normalizeAngleRad(this.headingRad + this.angularVelRadS * clampedDt);
+      const nextX = this.x + Math.cos(nextHeading) * this.linearVelMps * clampedDt;
+      const nextZ = this.z - Math.sin(nextHeading) * this.linearVelMps * clampedDt;
+
+      // Hard physical chassis collision guard
+      const hitObs = this.detectSolidObstacleCollision(nextX, nextZ);
+      if (hitObs) {
+        const obsLabel = this.formatObstacleLabel(hitObs.kind);
+        this.state = 'OBSTACLE_HOLD';
+        this.collisionHalted = true;
+        this.lastCollisionLabel = obsLabel;
+        this.linearVelMps = 0;
+        this.angularVelRadS = 0;
+        this.pathDecision = `Path Blocked: collision with ${obsLabel}`;
+        this.statusNote = `PATH BLOCKED — Rover halted after hitting ${obsLabel}. Click Bypass or Clear Obstacle.`;
+        if (this.latchedCollisionObsId !== hitObs.id) {
+          this.latchedCollisionObsId = hitObs.id;
+          this.collisionCount += 1;
+          events.obstacleTriggered = true;
+          events.obstacleCollision = {
+            obstacleId: hitObs.id,
+            kind: hitObs.kind,
+            label: obsLabel,
+            distanceMm: 0,
+            mode: 'auto',
+            x: hitObs.x,
+            z: hitObs.z,
+          };
+        }
+        this.updateThermalAndCorner(clampedDt, selectedTool);
+        return events;
+      }
+
+      this.headingRad = nextHeading;
+      this.x = nextX;
+      this.z = nextZ;
       this.advanceWheelKinematics(clampedDt);
+
+      if (this.inMudPatch) {
+        this.pathDecision = `Mud traction slip on Row ${this.currentRow + 1} — IMU yaw PID active`;
+      }
 
       // Pre-aim servo turret toward nearest upcoming weed in the current row
       this.activeWeedLocal = hasCamera
@@ -568,7 +1116,7 @@ export class FieldMissionEngine {
             this.stateTimer = 0.26;
             this.linearVelMps = 0;
             this.angularVelRadS = 0;
-            this.statusNote = `Vision camera locked Weed #${weed.id} — servo rotating tank & nozzle to target.`;
+            this.statusNote = `Gantry RGB cam locked Weed #${weed.id} — servo rotating tank & nozzle.`;
             if (selectedTool === 'flame') {
               events.arcIgnite = true;
             }
@@ -584,20 +1132,23 @@ export class FieldMissionEngine {
         this.linearVelMps = 0;
         this.angularVelRadS = 0;
         this.activeWeedLocal = null;
-        if (this.currentRow >= FIELD_ROW_Z.length - 1) {
+        if (this.sequenceIdx >= this.rowSequence.length - 1) {
           this.state = 'DONE';
           this.running = false;
           this.score += 250;
-          this.statusNote = 'Mission Complete! All 4 tomato rows weeded safely inside boundary margins.';
+          this.pathDecision = `Mission complete (${this.replanCount} dynamic path reroutes)`;
+          this.statusNote = `Mission Complete! Weeded ${CROP_FIELD_BY_ID[this.fieldType].name} with ${this.replanCount} live obstacle bypasses.`;
           events.missionComplete = true;
           this.updateThermalAndCorner(clampedDt, selectedTool);
           return events;
         }
+        const nextRowIdx = this.rowSequence[this.sequenceIdx + 1];
         this.turnStage = 'ROTATE_1';
-        this.turnTargetHeading = -Math.PI / 2;
-        this.turnTargetZ = FIELD_ROW_Z[this.currentRow + 1];
+        this.turnTargetZ = FIELD_ROW_Z[nextRowIdx];
+        this.turnTargetHeading = this.turnTargetZ > this.z ? -Math.PI / 2 : Math.PI / 2;
         this.state = 'HEADLAND_TURN';
-        this.statusNote = `Row ${this.currentRow + 1} complete — starting 3-stage IMU headland turn.`;
+        this.pathDecision = `Headland U-turn: Row ${this.currentRow + 1} → Row ${nextRowIdx + 1}`;
+        this.statusNote = `Row ${this.currentRow + 1} complete — starting 3-stage IMU headland turn to Row ${nextRowIdx + 1}.`;
       }
       this.updateThermalAndCorner(clampedDt, selectedTool);
       return events;
@@ -606,7 +1157,6 @@ export class FieldMissionEngine {
     if (this.state === 'STOP_SCAN') {
       this.linearVelMps = 0;
       this.angularVelRadS = 0;
-      // Show electric arc spark during the final 160ms of STOP_SCAN before butane jet ignites!
       this.toolFiring = selectedTool === 'flame';
       this.sparkPhase = selectedTool === 'flame';
       this.stateTimer -= clampedDt;
@@ -678,7 +1228,8 @@ export class FieldMissionEngine {
           this.headingRad = this.turnTargetHeading;
           this.angularVelRadS = 0;
           this.turnStage = 'CROSS_GAP';
-          this.statusNote = `Headland Stage 2/3: Crossing 60 cm furrow to Row ${this.currentRow + 2}.`;
+          const nextRowIdx = this.rowSequence[this.sequenceIdx + 1];
+          this.statusNote = `Headland Stage 2/3: Crossing headland apron to Row ${nextRowIdx + 1}.`;
         } else {
           this.angularVelRadS = Math.sign(err) * Math.min(turnRate, Math.abs(err) * 4.5 + 0.35);
           this.headingRad = normalizeAngleRad(this.headingRad + this.angularVelRadS * clampedDt);
@@ -687,17 +1238,19 @@ export class FieldMissionEngine {
         }
       } else if (this.turnStage === 'CROSS_GAP') {
         const dz = this.turnTargetZ - this.z;
-        if (dz <= 0.015) {
+        if (Math.abs(dz) <= 0.018) {
           this.z = this.turnTargetZ;
           this.linearVelMps = 0;
-          this.currentRow += 1;
-          this.turnTargetHeading = this.currentRow % 2 === 0 ? 0 : Math.PI;
+          this.sequenceIdx += 1;
+          this.currentRow = this.rowSequence[this.sequenceIdx];
+          this.turnTargetHeading = this.sequenceIdx % 2 === 0 ? 0 : Math.PI;
           this.turnStage = 'ROTATE_2';
           this.statusNote = `Headland Stage 3/3: Aligning 90° into Row ${this.currentRow + 1}.`;
         } else {
-          this.linearVelMps = 0.32;
+          const dirZ = Math.sign(dz);
+          this.linearVelMps = 0.34;
           this.angularVelRadS = 0;
-          this.z += this.linearVelMps * clampedDt;
+          this.z += dirZ * this.linearVelMps * clampedDt;
           this.advanceWheelKinematics(clampedDt);
         }
       } else {
@@ -706,6 +1259,9 @@ export class FieldMissionEngine {
           this.headingRad = this.turnTargetHeading;
           this.angularVelRadS = 0;
           this.state = 'NAVIGATING_ROW';
+          this.pathDecision = `Tracking Row ${this.currentRow + 1} (${
+            this.sequenceIdx % 2 === 0 ? 'East' : 'West'
+          } pass)`;
           this.statusNote = `Aligned on Row ${this.currentRow + 1} — tracking crop corridor.`;
         } else {
           this.angularVelRadS = Math.sign(err) * Math.min(turnRate, Math.abs(err) * 4.5 + 0.35);
@@ -730,21 +1286,34 @@ export class FieldMissionEngine {
     return this.sparkPhase;
   }
 
+  getPathVisualization(): PathVisualizationData {
+    return {
+      nominalPath: this.nominalPath,
+      activeDetourPath: this.activeDetourPath,
+      drivenTrail: this.drivenTrail,
+      isRerouting: this.state === 'REROUTING',
+    };
+  }
+
   getCameraViewEntities(): CameraViewEntity[] {
     const spec = CROP_FIELD_BY_ID[this.fieldType];
     const items: CameraViewEntity[] = [];
 
     for (const c of this.crops) {
       const loc = this.worldToRoverLocal(c.x, c.z);
-      if (loc.x >= -0.02 && loc.x <= 1.35 && Math.abs(loc.z) <= 0.62) {
+      if (loc.x >= 0.02 && loc.x <= 1.65 && Math.abs(loc.z) <= 0.8) {
         const conf = 91 + ((c.id * 7) % 8);
         items.push({
           id: c.id,
           kind: 'crop',
           label: spec.modelClass,
           confidence: conf,
+          worldX: c.x,
+          worldY: 0.075,
+          worldZ: c.z,
           localX: loc.x,
           localZ: loc.z,
+          distanceM: Math.hypot(loc.x, loc.z),
           targeted: false,
         });
       }
@@ -753,7 +1322,7 @@ export class FieldMissionEngine {
     for (const w of this.weeds) {
       if (w.eliminated) continue;
       const loc = this.worldToRoverLocal(w.x, w.z);
-      if (loc.x >= -0.02 && loc.x <= 1.35 && Math.abs(loc.z) <= 0.62) {
+      if (loc.x >= 0.02 && loc.x <= 1.55 && Math.abs(loc.z) <= 0.72) {
         const conf = 88 + ((w.id * 11) % 10);
         const isTargeted =
           this.activeWeedId === w.id ||
@@ -764,31 +1333,96 @@ export class FieldMissionEngine {
           kind: 'weed',
           label: w.weedClass,
           confidence: conf,
+          worldX: w.x,
+          worldY: 0.032,
+          worldZ: w.z,
           localX: loc.x,
           localZ: loc.z,
+          distanceM: Math.hypot(loc.x, loc.z),
           targeted: isTargeted,
         });
       }
     }
 
-    if (this.obstacle.active) {
-      const loc = this.worldToRoverLocal(this.obstacle.x, this.obstacle.z);
-      if (loc.x >= 0.05 && loc.x <= 1.4 && Math.abs(loc.z) <= 0.62) {
+    for (const obs of this.obstacles) {
+      if (!obs.active) continue;
+      const loc = this.worldToRoverLocal(obs.x, obs.z);
+      if (loc.x >= 0.05 && loc.x <= 1.9 && Math.abs(loc.z) <= 0.85) {
         items.push({
-          id: 999,
+          id: 900 + obs.id,
           kind: 'obstacle',
-          label: 'obstacle_crate',
-          confidence: 99,
+          label:
+            obs.kind === 'rock'
+              ? 'field_rock'
+              : obs.kind === 'mud'
+              ? 'mud_slip_zone'
+              : 'obstacle_crate',
+          confidence: obs.kind === 'mud' ? 92 : 99,
+          worldX: obs.x,
+          worldY: obs.kind === 'mud' ? 0.02 : 0.1,
+          worldZ: obs.z,
           localX: loc.x,
           localZ: loc.z,
+          distanceM: Math.hypot(loc.x, loc.z),
           targeted: false,
         });
       }
     }
 
-    // Painter's order: farthest first
     items.sort((a, b) => b.localX - a.localX);
     return items;
+  }
+
+  getFieldAnalyticsSnapshot(): FieldAnalyticsSnapshot {
+    const plotAreaM2 = 3.0 * 2.4;
+    const rowAreaM2 = plotAreaM2 / FIELD_ROW_Z.length;
+    const totalWeeds = this.weeds.length;
+    const eliminatedWeeds = this.weeds.filter((w) => w.eliminated).length;
+    const remainingWeeds = Math.max(0, totalWeeds - eliminatedWeeds);
+    const cropsSafe = this.crops.filter((c) => !c.damaged).length;
+    const cropsSafePct =
+      this.crops.length > 0 ? Math.round((cropsSafe / this.crops.length) * 100) : 100;
+
+    const rowMetrics: RowDensityMetric[] = FIELD_ROW_Z.map((_, idx) => {
+      const rowWeeds = this.weeds.filter((w) => w.rowIndex === idx);
+      const elim = rowWeeds.filter((w) => w.eliminated).length;
+      const rem = rowWeeds.length - elim;
+      return {
+        rowLabel: `Row ${idx + 1}`,
+        remainingPerM2: Math.round((rem / rowAreaM2) * 100) / 100,
+        clearedPerM2: Math.round((elim / rowAreaM2) * 100) / 100,
+        totalWeeds: rowWeeds.length,
+        eliminatedWeeds: elim,
+      };
+    });
+
+    const speciesMap = new Map<string, { remaining: number; cleared: number }>();
+    for (const w of this.weeds) {
+      const cur = speciesMap.get(w.weedClass) ?? { remaining: 0, cleared: 0 };
+      if (w.eliminated) cur.cleared += 1;
+      else cur.remaining += 1;
+      speciesMap.set(w.weedClass, cur);
+    }
+
+    const speciesCounts = Array.from(speciesMap.entries()).map(([species, counts]) => ({
+      species,
+      remaining: counts.remaining,
+      cleared: counts.cleared,
+    }));
+
+    return {
+      fieldType: this.fieldType,
+      plotAreaM2,
+      totalWeeds,
+      eliminatedWeeds,
+      remainingWeeds,
+      totalDensityPerM2: Math.round((totalWeeds / plotAreaM2) * 100) / 100,
+      remainingDensityPerM2: Math.round((remainingWeeds / plotAreaM2) * 100) / 100,
+      clearedDensityPerM2: Math.round((eliminatedWeeds / plotAreaM2) * 100) / 100,
+      cropsSafePct,
+      rowMetrics,
+      speciesCounts,
+    };
   }
 
   getHudSnapshot(
@@ -811,11 +1445,15 @@ export class FieldMissionEngine {
       }
     }
 
+    const activeSolidObstacles = this.obstacles.filter((o) => o.active && o.kind !== 'mud').length;
+
     return {
       phase,
       fieldType: this.fieldType,
       controlMode: this.controlMode,
       roverState: this.state,
+      obstaclePolicy: this.obstaclePolicy,
+      pathPattern: this.pathPattern,
       installedCount: installed.size,
       totalParts: 13,
       selectedTool,
@@ -844,7 +1482,14 @@ export class FieldMissionEngine {
       distanceTravelledM: this.distanceTravelledM,
       missionTimeS: this.missionTimeS,
       score: this.score,
-      obstacleActive: this.obstacle.active,
+      obstacleActive: activeSolidObstacles > 0,
+      activeObstacleCount: this.obstacles.filter((o) => o.active).length,
+      collisionHalted: this.collisionHalted || this.state === 'OBSTACLE_HOLD',
+      collisionCount: this.collisionCount,
+      lastCollisionLabel: this.lastCollisionLabel,
+      replanCount: this.replanCount,
+      inMudPatch: this.inMudPatch,
+      pathDecision: this.pathDecision,
       toolFiring: this.toolFiring,
       activeWeedDistCm,
       statusNote: this.statusNote,

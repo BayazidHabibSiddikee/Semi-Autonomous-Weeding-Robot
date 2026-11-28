@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  BangladeshPlainLayout,
+  createBangladeshPlainTextures,
+  generateBangladeshPlainLayout,
+} from './bangladeshPlain';
 
 function createSeededRng(seed: number) {
   let a = seed >>> 0;
@@ -15,6 +20,9 @@ export interface ProceduralTexturePack {
   plywoodDark: THREE.CanvasTexture;
   soilAlbedo: THREE.CanvasTexture;
   soilBump: THREE.CanvasTexture;
+  bangladeshPlainAlbedo: THREE.CanvasTexture;
+  bangladeshPlainBump: THREE.CanvasTexture;
+  bangladeshPlainLayout: BangladeshPlainLayout;
   pcbGreen: THREE.CanvasTexture;
   pcbRed: THREE.CanvasTexture;
   pcbBlack: THREE.CanvasTexture;
@@ -265,6 +273,9 @@ export function createProceduralTexturePack(renderer: THREE.WebGLRenderer): Proc
   const plywood = makeWoodTexture('#c78d56', '#8a572c', 101, maxAniso);
   const plywoodDark = makeWoodTexture('#a36c3d', '#69401d', 202, maxAniso);
   const { albedo: soilAlbedo, bump: soilBump } = makeSoilTextures(maxAniso);
+  const bangladeshPlainLayout = generateBangladeshPlainLayout();
+  const { albedo: bangladeshPlainAlbedo, bump: bangladeshPlainBump } =
+    createBangladeshPlainTextures(bangladeshPlainLayout, maxAniso);
   const pcbGreen = makePcbTexture('#155e34', '#2ea860', 303, maxAniso);
   const pcbRed = makePcbTexture('#991b1b', '#e04f4f', 404, maxAniso);
   const pcbBlack = makePcbTexture('#1e242b', '#475569', 505, maxAniso);
@@ -277,6 +288,9 @@ export function createProceduralTexturePack(renderer: THREE.WebGLRenderer): Proc
     plywoodDark,
     soilAlbedo,
     soilBump,
+    bangladeshPlainAlbedo,
+    bangladeshPlainBump,
+    bangladeshPlainLayout,
     pcbGreen,
     pcbRed,
     pcbBlack,
@@ -288,6 +302,8 @@ export function createProceduralTexturePack(renderer: THREE.WebGLRenderer): Proc
       plywoodDark.dispose();
       soilAlbedo.dispose();
       soilBump.dispose();
+      bangladeshPlainAlbedo.dispose();
+      bangladeshPlainBump.dispose();
       pcbGreen.dispose();
       pcbRed.dispose();
       pcbBlack.dispose();

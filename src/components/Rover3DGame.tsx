@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
+  AlertTriangle,
+  BarChart3,
   Box,
   Camera,
   Check,
@@ -11,6 +13,7 @@ import {
   Compass,
   Flame,
   Gamepad2,
+  GitBranch,
   Layers,
   PanelRight,
   Pause,
@@ -18,6 +21,7 @@ import {
   RotateCcw,
   Sparkles,
   Sprout,
+  Terminal,
   Volume2,
   VolumeX,
   Wrench,
@@ -28,7 +32,12 @@ import {
   FieldEnvironmentHandle,
 } from '../game/environmentBuilder';
 import { CROP_FIELDS, CROP_FIELD_BY_ID } from '../game/fieldTypesCatalog';
-import { FieldMissionEngine, ManualInputState } from '../game/fieldMissionEngine';
+import {
+  CameraViewEntity,
+  FieldAnalyticsSnapshot,
+  FieldMissionEngine,
+  ManualInputState,
+} from '../game/fieldMissionEngine';
 import { buildRoverRig, RoverRig } from '../game/roverModelBuilder';
 import {
   canInstallPart,
@@ -43,19 +52,31 @@ import {
   CameraPreset,
   ControlMode,
   CropFieldId,
+  FieldObstacleKind,
   GameHudSnapshot,
   GamePhase,
+  ObstaclePolicy,
   PartId,
+  PathPatternMode,
   TreatmentToolType,
 } from '../game/types';
-import { RightPanelTab, RoverRightPanel } from './RoverRightPanel';
+import {
+  CameraOverlayOptions,
+  computeEntityNdvi,
+  RightPanelTab,
+  RoverRightPanel,
+} from './RoverRightPanel';
+import { FieldDensitySummary, LiveSensorSample } from './RoverSensorDashboard';
 
 interface Props {
   estopActive: boolean;
+  eventLog?: string[];
   onLogEvent?: (msg: string) => void;
+  onClearLog?: () => void;
 }
 
 const DEFAULT_INSTALLED: PartId[] = ['chassis_deck'];
+const ALL_PART_IDS: PartId[] = ROVER_PARTS.map((p) => p.id);
 
 function detectSoftwareWebGL(): boolean {
   try {
@@ -71,43 +92,109 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
+function buildInitialAllFieldStats(): Record<CropFieldId, FieldDensitySummary> {
+  const probe = new FieldMissionEngine(42);
+  const out = {} as Record<CropFieldId, FieldDensitySummary>;
+  for (const cf of CROP_FIELDS) {
+    probe.setFieldType(cf.id);
+    const snap = probe.getFieldAnalyticsSnapshot();
+    out[cf.id] = {
+      fieldId: cf.id,
+      shortName: cf.shortName,
+      modelClass: cf.modelClass,
+      remainingPerM2: snap.remainingDensityPerM2,
+      clearedPerM2: snap.clearedDensityPerM2,
+      totalPerM2: snap.totalDensityPerM2,
+      cropsSafePct: snap.cropsSafePct,
+      accentHex: cf.cropAccentCss,
+      visited: cf.id === 'tomato',
+    };
+  }
+  return out;
+}
+
 // Reusable math scratch objects outside render loop (zero GC)
 const _camTargetPos = new THREE.Vector3();
 const _camLookAt = new THREE.Vector3();
 const _rayMouse = new THREE.Vector2();
+const _onboardEye = new THREE.Vector3();
+const _onboardLook = new THREE.Vector3();
+const _projVec = new THREE.Vector3();
 
-export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
+// Fast linear-to-sRGB LUT for crisp, naturally exposed WebGLRenderTarget camera frames
+const SRGB_LUT = new Uint8Array(256);
+for (let i = 0; i < 256; i++) {
+  const lin = Math.min(1, (i / 255) * 1.12);
+  SRGB_LUT[i] = Math.min(255, Math.round(Math.pow(lin, 1 / 2.2) * 255));
+}
+
+export const Rover3DGame: React.FC<Props> = ({
+  estopActive,
+  eventLog = [],
+  onLogEvent,
+  onClearLog,
+}) => {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
 
-  // React UI state
-  const [phase, setPhase] = useState<GamePhase>('workshop');
+  // Start directly in the 3D multi-field Bangladesh farmland with full rover assembled (Workshop remains 1 click away)
+  const [phase, setPhase] = useState<GamePhase>('field');
   const [fieldType, setFieldType] = useState<CropFieldId>('tomato');
   const [installedSet, setInstalledSet] = useState<Set<PartId>>(
-    () => new Set<PartId>(DEFAULT_INSTALLED)
+    () => new Set<PartId>(ALL_PART_IDS)
   );
-  const [selectedPartId, setSelectedPartId] = useState<PartId>('arch_legs');
+  const [selectedPartId, setSelectedPartId] = useState<PartId>('maixsense_cam');
   const [hoveredPartId, setHoveredPartId] = useState<PartId | null>(null);
   const [selectedTool, setSelectedTool] = useState<TreatmentToolType>('flame');
   const [explodeFactor, setExplodeFactor] = useState<number>(0);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('orbit');
   const [controlMode, setControlMode] = useState<ControlMode>('auto');
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
+  const [consoleOpen, setConsoleOpen] = useState<boolean>(false);
   const [rightPanelOpen, setRightPanelOpen] = useState<boolean>(true);
-  const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>('specs');
+  const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>('camera');
+  const [panelExpanded, setPanelExpanded] = useState<boolean>(false);
+  const [camOptions, setCamOptions] = useState<CameraOverlayOptions>({
+    showBoxes: true,
+    showExgMask: false,
+    showDepthPath: true,
+    sensor2Mode: 'ndvi',
+  });
+  const [liveDetections, setLiveDetections] = useState<CameraViewEntity[]>([]);
   const [muted, setMuted] = useState<boolean>(false);
   const [servoTestActive, setServoTestActive] = useState<boolean>(false);
   const [webglError, setWebglError] = useState<string | null>(null);
 
+  const gantryCamCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const maixCamCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const camOptionsRef = useRef<CameraOverlayOptions>(camOptions);
+  camOptionsRef.current = camOptions;
+
   const engineRef = useRef<FieldMissionEngine>(new FieldMissionEngine(42));
   const [hud, setHud] = useState<GameHudSnapshot>(() =>
     engineRef.current.getHudSnapshot(
-      'workshop',
-      new Set<PartId>(DEFAULT_INSTALLED),
+      'field',
+      new Set<PartId>(ALL_PART_IDS),
       'flame',
-      false,
+      true,
       0
     )
   );
+  const [analytics, setAnalytics] = useState<FieldAnalyticsSnapshot>(() =>
+    engineRef.current.getFieldAnalyticsSnapshot()
+  );
+  const [allFieldStats, setAllFieldStats] = useState<Record<CropFieldId, FieldDensitySummary>>(
+    buildInitialAllFieldStats
+  );
+  const [sensorHistory, setSensorHistory] = useState<LiveSensorSample[]>(() => [
+    {
+      t: '0s',
+      nozzleTempC: 32,
+      piTempC: 51,
+      tofCm: 185,
+      speedCmS: 0,
+      weedDensity: engineRef.current.getFieldAnalyticsSnapshot().remainingDensityPerM2,
+    },
+  ]);
 
   // Mutable refs read inside the stable WebGL loop so React updates never recreate the canvas
   const phaseRef = useRef<GamePhase>(phase);
@@ -139,9 +226,7 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
     fire: false,
   });
   const partAnimProgressRef = useRef<Record<PartId, number>>(
-    Object.fromEntries(
-      ROVER_PARTS.map((p) => [p.id, DEFAULT_INSTALLED.includes(p.id) ? 1 : 0])
-    ) as Record<PartId, number>
+    Object.fromEntries(ROVER_PARTS.map((p) => [p.id, 1])) as Record<PartId, number>
   );
   const camTransitionActiveRef = useRef<boolean>(true);
   const cameraObjRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -284,6 +369,19 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
     setFieldType(nextFieldType);
     engineRef.current.setFieldType(nextFieldType);
     envHandleRef.current?.setFieldType(nextFieldType);
+    const snap = engineRef.current.getFieldAnalyticsSnapshot();
+    setAnalytics(snap);
+    setAllFieldStats((prev) => ({
+      ...prev,
+      [nextFieldType]: {
+        ...prev[nextFieldType],
+        remainingPerM2: snap.remainingDensityPerM2,
+        clearedPerM2: snap.clearedDensityPerM2,
+        totalPerM2: snap.totalDensityPerM2,
+        cropsSafePct: snap.cropsSafePct,
+        visited: true,
+      },
+    }));
     const spec = CROP_FIELD_BY_ID[nextFieldType];
     if (phaseRef.current === 'field' && sceneObjRef.current) {
       (sceneObjRef.current.background as THREE.Color).setHex(spec.skyTintHex);
@@ -292,6 +390,32 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
       }
     }
     onLogRef.current?.(`[Field] Switched crop environment to ${spec.name} (${spec.modelClass}).`);
+  }, []);
+
+  const handleSetObstaclePolicy = useCallback((policy: ObstaclePolicy) => {
+    engineRef.current.setObstaclePolicy(policy);
+    onLogRef.current?.(
+      `[Planner] Obstacle avoidance policy set to ${
+        policy === 'reroute' ? 'Dynamic Furrow Bypass' : 'Strict Safety Hold'
+      }.`
+    );
+  }, []);
+
+  const handleSetPathPattern = useCallback((pattern: PathPatternMode) => {
+    engineRef.current.setPathPattern(pattern);
+    envHandleRef.current?.syncPathVisualization(engineRef.current.getPathVisualization());
+    onLogRef.current?.(`[Planner] Field path pattern updated to ${pattern.replace('_', '-')}.`);
+  }, []);
+
+  const handleDropHazard = useCallback((kind: FieldObstacleKind) => {
+    engineRef.current.dropObstacleAhead(kind);
+    onLogRef.current?.(`[Field] Placed ${kind} hazard ahead of rover.`);
+  }, []);
+
+  const handleClearHazards = useCallback(() => {
+    engineRef.current.clearObstacles();
+    envHandleRef.current?.syncPathVisualization(engineRef.current.getPathVisualization());
+    onLogRef.current?.('[Field] Cleared field hazards.');
   }, []);
 
   const handleFocusPartIn3D = useCallback((partId: PartId) => {
@@ -349,7 +473,7 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
     envHandleRef.current?.setFieldType(fieldTypeRef.current);
     engineRef.current.controlMode = controlMode;
     setPhase('field');
-    setCameraPreset('chase');
+    setCameraPreset('orbit');
     setRightPanelOpen(true);
     setRightPanelTab('camera');
     camTransitionActiveRef.current = true;
@@ -521,8 +645,8 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
     sunLight.castShadow = !isSoftwareGl;
     sunLight.shadow.mapSize.set(1024, 1024);
     sunLight.shadow.camera.near = 0.5;
-    sunLight.shadow.camera.far = 16;
-    const d = 3.2;
+    sunLight.shadow.camera.far = 26;
+    const d = 5.2;
     sunLight.shadow.camera.left = -d;
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
@@ -539,9 +663,9 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
       42,
       (mount.clientWidth || 1280) / (mount.clientHeight || 720),
       0.02,
-      90
+      180
     );
-    camera.position.set(0.46, 0.34, 0.44);
+    camera.position.set(2.6, 3.8, 5.6);
     cameraObjRef.current = camera;
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -553,10 +677,10 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.minDistance = 0.24;
-    controls.maxDistance = 8.5;
+    controls.maxDistance = 52;
     controls.minPolarAngle = 0.08;
     controls.maxPolarAngle = Math.PI * 0.495;
-    controls.target.set(0.03, 0.14, 0);
+    controls.target.set(-0.4, 0.25, -2.4);
     controls.update();
     controlsObjRef.current = controls;
 
@@ -664,12 +788,146 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
     const resizeObs = new ResizeObserver(handleResize);
     resizeObs.observe(mount);
 
+    // Dual Real Onboard Three.js PerspectiveCameras + Shared Compact RenderTarget
+    const RT_W = 240;
+    const RT_H = 126;
+    const gantryCam = new THREE.PerspectiveCamera(58, 320 / 168, 0.02, 45);
+    const maixCam = new THREE.PerspectiveCamera(66, 320 / 168, 0.02, 75);
+    const onboardRT = new THREE.WebGLRenderTarget(RT_W, RT_H, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+    });
+    const rtPixelBuf = new Uint8Array(RT_W * RT_H * 4);
+    const scratchCanvas = document.createElement('canvas');
+    scratchCanvas.width = RT_W;
+    scratchCanvas.height = RT_H;
+    const scratchCtx = scratchCanvas.getContext('2d')!;
+    const scratchImgData = scratchCtx.createImageData(RT_W, RT_H);
+
+    const blitCameraToCanvas = (
+      cam: THREE.PerspectiveCamera,
+      destCanvas: HTMLCanvasElement,
+      pixelMode: 'rgb' | 'ndvi' | 'nir_exg',
+      drawOverlay: (ctx: CanvasRenderingContext2D, w: number, h: number) => void
+    ) => {
+      const ctx = destCanvas.getContext('2d');
+      if (!ctx) return;
+
+      renderer.setRenderTarget(onboardRT);
+      renderer.clear();
+      renderer.render(scene, cam);
+      renderer.readRenderTargetPixels(onboardRT, 0, 0, RT_W, RT_H, rtPixelBuf);
+      renderer.setRenderTarget(null);
+
+      // Fast Y-flip + sRGB LUT / Real-Time Multispectral NDVI & NIR-ExG Pixel Synthesis
+      const dst = scratchImgData.data;
+      const rowBytes = RT_W * 4;
+
+      if (pixelMode === 'rgb') {
+        for (let y = 0; y < RT_H; y++) {
+          const srcOff = (RT_H - 1 - y) * rowBytes;
+          const dstOff = y * rowBytes;
+          for (let x = 0; x < rowBytes; x += 4) {
+            dst[dstOff + x] = SRGB_LUT[rtPixelBuf[srcOff + x]];
+            dst[dstOff + x + 1] = SRGB_LUT[rtPixelBuf[srcOff + x + 1]];
+            dst[dstOff + x + 2] = SRGB_LUT[rtPixelBuf[srcOff + x + 2]];
+            dst[dstOff + x + 3] = 255;
+          }
+        }
+      } else if (pixelMode === 'ndvi') {
+        for (let y = 0; y < RT_H; y++) {
+          const srcOff = (RT_H - 1 - y) * rowBytes;
+          const dstOff = y * rowBytes;
+          for (let x = 0; x < rowBytes; x += 4) {
+            const r = SRGB_LUT[rtPixelBuf[srcOff + x]];
+            const g = SRGB_LUT[rtPixelBuf[srcOff + x + 1]];
+            const b = SRGB_LUT[rtPixelBuf[srcOff + x + 2]];
+            const exg = (2 * g - r - b) / 255;
+            const grvi = (g - r) / (g + r + 24);
+            const rawIdx = 0.25 + grvi * 1.9 + exg * 0.72;
+            const idx = rawIdx < 0 ? 0 : rawIdx > 1 ? 1 : rawIdx;
+            const lum = 0.72 + ((r * 0.299 + g * 0.587 + b * 0.114) / 255) * 0.36;
+
+            let cr: number;
+            let cg: number;
+            let cb: number;
+            if (idx < 0.28) {
+              const t = idx / 0.28;
+              cr = 26 + t * 26;
+              cg = 32 + t * 58;
+              cb = 76 + t * 54;
+            } else if (idx < 0.52) {
+              const t = (idx - 0.28) / 0.24;
+              cr = 52 + t * 194;
+              cg = 90 + t * 72;
+              cb = 130 - t * 118;
+            } else if (idx < 0.74) {
+              const t = (idx - 0.52) / 0.22;
+              cr = 246 - t * 114;
+              cg = 162 + t * 44;
+              cb = 12 + t * 16;
+            } else {
+              const t = (idx - 0.74) / 0.26;
+              cr = 132 - t * 116;
+              cg = 206 + t * 8;
+              cb = 28 + t * 164;
+            }
+
+            const outR = cr * lum;
+            const outG = cg * lum;
+            const outB = cb * lum;
+            dst[dstOff + x] = outR > 255 ? 255 : outR;
+            dst[dstOff + x + 1] = outG > 255 ? 255 : outG;
+            dst[dstOff + x + 2] = outB > 255 ? 255 : outB;
+            dst[dstOff + x + 3] = 255;
+          }
+        }
+      } else {
+        // 'nir_exg': High-contrast NIR / Excess-Green chlorophyll isolation
+        for (let y = 0; y < RT_H; y++) {
+          const srcOff = (RT_H - 1 - y) * rowBytes;
+          const dstOff = y * rowBytes;
+          for (let x = 0; x < rowBytes; x += 4) {
+            const r = SRGB_LUT[rtPixelBuf[srcOff + x]];
+            const g = SRGB_LUT[rtPixelBuf[srcOff + x + 1]];
+            const b = SRGB_LUT[rtPixelBuf[srcOff + x + 2]];
+            const exg = (2 * g - r - b) / 255;
+            const lum = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
+
+            if (exg > 0.06) {
+              // Vegetation reflectance: strong green -> bright cyan-emerald; warm/yellowish weed -> amber-gold
+              const veg = Math.min(1, (exg - 0.06) * 3.4);
+              const warmth = Math.max(0, Math.min(1, (r - b) / 140));
+              dst[dstOff + x] = Math.min(255, Math.round(18 + warmth * 225 * veg));
+              dst[dstOff + x + 1] = Math.min(255, Math.round(70 + veg * 182));
+              dst[dstOff + x + 2] = Math.min(255, Math.round(45 + (1 - warmth * 0.85) * veg * 195));
+            } else {
+              // Non-chlorophyll soil / metal / sky suppressed to deep slate-navy
+              const base = 14 + lum * 42;
+              dst[dstOff + x] = base * 0.72;
+              dst[dstOff + x + 1] = base * 0.92;
+              dst[dstOff + x + 2] = base * 1.28;
+            }
+            dst[dstOff + x + 3] = 255;
+          }
+        }
+      }
+
+      scratchCtx.putImageData(scratchImgData, 0, 0);
+      ctx.drawImage(scratchCanvas, 0, 0, destCanvas.width, destCanvas.height);
+      drawOverlay(ctx, destCanvas.width, destCanvas.height);
+    };
+
     // Main continuous loop with Software-WebGL fenceSync pacing
     let frameId = 0;
     let disposed = false;
     let prevTime = performance.now();
     let elapsed = 0;
     let lastHudPush = 0;
+    let lastDualCamPush = 0;
+    let lastAnalyticsPush = 0;
+    let sampleClockSec = 0;
     let lastPhaseRendered: GamePhase | null = null;
     let prevRoverX = engineRef.current.x;
     let prevRoverZ = engineRef.current.z;
@@ -724,7 +982,7 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
           const fieldSpec = CROP_FIELD_BY_ID[fieldTypeRef.current];
           (scene.background as THREE.Color).setHex(fieldSpec.skyTintHex);
           (scene.fog as THREE.FogExp2).color.setHex(fieldSpec.skyTintHex);
-          (scene.fog as THREE.FogExp2).density = 0.036;
+          (scene.fog as THREE.FogExp2).density = 0.0085;
           envHandle.setFieldType(fieldTypeRef.current);
           prevRoverX = engine.x;
           prevRoverZ = engine.z;
@@ -864,8 +1122,29 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
           );
           soundEngine.playTreatment(events.weedEliminated.tool);
         }
-        if (events.obstacleTriggered || events.cropHit) {
+        if (events.obstacleCollision) {
           soundEngine.playAlert();
+          envHandle.spawnTreatmentParticles(
+            events.obstacleCollision.x,
+            events.obstacleCollision.z,
+            'flame',
+            16
+          );
+          onLogRef.current?.(
+            `[WARNING] Path Blocked — Rover halted after hitting ${events.obstacleCollision.label} (${events.obstacleCollision.distanceMm} mm, ${events.obstacleCollision.mode.toUpperCase()} mode).`
+          );
+          setConsoleOpen(true);
+        } else if (events.obstacleTriggered) {
+          soundEngine.playAlert();
+        }
+        if (events.cropHit) {
+          soundEngine.playAlert();
+          onLogRef.current?.(
+            '[WARNING] Crop contact detected — keep crop stems centered beneath the rover arch.'
+          );
+        }
+        if (events.pathReplanned) {
+          onLogRef.current?.(`[Planner] ${events.pathReplanned.reason}`);
         }
         if (events.missionComplete) {
           soundEngine.playMissionComplete();
@@ -892,8 +1171,9 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
           engine.isSparkPhase()
         );
 
-        // Sync 3D crops, weeds, obstacle crate, and particle bursts
-        envHandle.syncFieldEntities(engine.crops, engine.weeds, engine.obstacle);
+        // Sync 3D crops, weeds, multi-hazard obstacles, dynamic path lines, and particle bursts
+        envHandle.syncFieldEntities(engine.crops, engine.weeds, engine.obstacles);
+        envHandle.syncPathVisualization(engine.getPathVisualization());
         envHandle.updateParticles(dt);
 
         // Smooth camera presets in Field mode — always allow unrestricted 360° OrbitControls rotation!
@@ -951,8 +1231,8 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
           }
         } else if (preset === 'chase') {
           if (camTransitionActiveRef.current) {
-            _camTargetPos.set(engine.x - dirX * 0.88, 0.56, engine.z - dirZ * 0.88 + 0.14);
-            _camLookAt.set(engine.x + dirX * 0.18, 0.12, engine.z + dirZ * 0.18);
+            _camTargetPos.set(engine.x - dirX * 1.5, 0.95, engine.z - dirZ * 1.5 + 0.28);
+            _camLookAt.set(engine.x + dirX * 0.9, 0.16, engine.z + dirZ * 0.9);
             camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, 5.5, dt);
             camera.position.y = THREE.MathUtils.damp(camera.position.y, _camTargetPos.y, 5.5, dt);
             camera.position.z = THREE.MathUtils.damp(camera.position.z, _camTargetPos.z, 5.5, dt);
@@ -981,8 +1261,8 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
           controls.target.z = THREE.MathUtils.damp(controls.target.z, _camLookAt.z, 9, dt);
         } else if (preset === 'bev') {
           if (camTransitionActiveRef.current) {
-            _camTargetPos.set(0, 4.2, 0.55);
-            _camLookAt.set(0, 0, 0);
+            _camTargetPos.set(0, 22, 6.8);
+            _camLookAt.set(0, 0, -1.5);
             camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, 5, dt);
             camera.position.y = THREE.MathUtils.damp(camera.position.y, _camTargetPos.y, 5, dt);
             camera.position.z = THREE.MathUtils.damp(camera.position.z, _camTargetPos.z, 5, dt);
@@ -994,8 +1274,8 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
             }
           }
         } else if (preset === 'orbit' && camTransitionActiveRef.current) {
-          _camTargetPos.set(engine.x + 1.15, 0.95, engine.z + 1.35);
-          _camLookAt.set(engine.x, 0.14, engine.z);
+          _camTargetPos.set(engine.x + 3.6, 3.8, engine.z + 6.2);
+          _camLookAt.set(-0.4, 0.25, -2.4);
           camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, 5, dt);
           camera.position.y = THREE.MathUtils.damp(camera.position.y, _camTargetPos.y, 5, dt);
           camera.position.z = THREE.MathUtils.damp(camera.position.z, _camTargetPos.z, 5, dt);
@@ -1011,18 +1291,386 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
       controls.update();
       renderer.render(scene, camera);
 
+      // Render BOTH real Three.js onboard cameras to the right-side dual monitor canvases
+      const dualCamInterval = isSoftwareGl ? 420 : 110;
+      if (
+        rightPanelOpenRef.current &&
+        rightPanelTabRef.current === 'camera' &&
+        now - lastDualCamPush > dualCamInterval
+      ) {
+        lastDualCamPush = now;
+        const gCanvas = gantryCamCanvasRef.current;
+        const mCanvas = maixCamCanvasRef.current;
+
+        if (gCanvas || mCanvas) {
+          roverRig.root.updateMatrixWorld(true);
+          const prevFrustumVis = roverRig.cameraFrustum.visible;
+          const prevTofVis = roverRig.tofBeam.visible;
+          roverRig.cameraFrustum.visible = false;
+          roverRig.tofBeam.visible = false;
+
+          const opts = camOptionsRef.current;
+          const entities = curPhase === 'field' ? engine.getCameraViewEntities() : [];
+          const curFieldSpec = CROP_FIELD_BY_ID[engine.fieldType];
+
+          // SENSOR 1: Gantry RGB Optical Weed AI Camera (looking down-forward at nozzle zone)
+          if (gCanvas) {
+            _onboardEye.set(0.214, 0.285, 0).applyMatrix4(roverRig.root.matrixWorld);
+            _onboardLook.set(0.49, 0.018, 0).applyMatrix4(roverRig.root.matrixWorld);
+            gantryCam.position.copy(_onboardEye);
+            gantryCam.lookAt(_onboardLook);
+            gantryCam.updateMatrixWorld(true);
+
+            blitCameraToCanvas(gantryCam, gCanvas, 'rgb', (ctx, W, H) => {
+              if (curPhase === 'field') {
+                if (opts.showExgMask) {
+                  ctx.fillStyle = 'rgba(6, 24, 16, 0.42)';
+                  ctx.fillRect(0, 0, W, H);
+                }
+                for (const ent of entities) {
+                  if (ent.localX < 0.08 || ent.localX > 1.25) continue;
+                  _projVec.set(ent.worldX, ent.worldY, ent.worldZ).project(gantryCam);
+                  if (_projVec.z < -1 || _projVec.z > 1) continue;
+                  const sx = (_projVec.x * 0.5 + 0.5) * W;
+                  const sy = (-_projVec.y * 0.5 + 0.5) * H;
+                  if (sx < -20 || sx > W + 20 || sy < 16 || sy > H + 10) continue;
+
+                  const boxSize = Math.max(18, Math.min(54, 24 / Math.max(0.22, ent.distanceM)));
+                  const bw = ent.kind === 'obstacle' ? boxSize * 1.45 : boxSize * 1.15;
+                  const bh = ent.kind === 'obstacle' ? boxSize * 1.2 : boxSize * 0.9;
+
+                  if (opts.showExgMask && ent.kind !== 'obstacle') {
+                    ctx.fillStyle =
+                      ent.kind === 'weed'
+                        ? 'rgba(250, 204, 21, 0.34)'
+                        : 'rgba(16, 185, 129, 0.32)';
+                    ctx.fillRect(sx - bw / 2, sy - bh / 2, bw, bh);
+                  }
+                  if (opts.showBoxes) {
+                    ctx.strokeStyle =
+                      ent.kind === 'obstacle'
+                        ? '#ef4444'
+                        : ent.kind === 'weed'
+                        ? ent.targeted
+                          ? '#f97316'
+                          : '#fbbf24'
+                        : '#34d399';
+                    ctx.lineWidth = ent.targeted ? 2 : 1.3;
+                    ctx.strokeRect(sx - bw / 2, sy - bh / 2, bw, bh);
+
+                    const tag = ent.targeted
+                      ? `WEED LOCK · ${ent.confidence}%`
+                      : `${ent.label} ${ent.confidence}%`;
+                    ctx.font = '600 8.5px monospace';
+                    const tw = ctx.measureText(tag).width + 6;
+                    const ty = Math.max(20, sy - bh / 2 - 12);
+                    ctx.fillStyle =
+                      ent.kind === 'obstacle'
+                        ? 'rgba(127,29,29,0.9)'
+                        : ent.kind === 'weed'
+                        ? 'rgba(120,53,15,0.92)'
+                        : 'rgba(6,78,59,0.88)';
+                    ctx.fillRect(sx - bw / 2, ty, tw, 11);
+                    ctx.fillStyle = '#f8fafc';
+                    ctx.fillText(tag, sx - bw / 2 + 3, ty + 8.5);
+                  }
+                }
+              }
+
+              // Center nozzle aim reticle
+              ctx.strokeStyle = engine.isToolFiring()
+                ? 'rgba(249, 115, 22, 0.92)'
+                : 'rgba(52, 211, 153, 0.68)';
+              ctx.lineWidth = 1.2;
+              ctx.beginPath();
+              ctx.moveTo(W * 0.5 - 10, H * 0.62);
+              ctx.lineTo(W * 0.5 + 10, H * 0.62);
+              ctx.moveTo(W * 0.5, H * 0.62 - 10);
+              ctx.lineTo(W * 0.5, H * 0.62 + 10);
+              ctx.stroke();
+
+              // Crisp top camera HUD bar
+              ctx.fillStyle = 'rgba(11, 18, 16, 0.8)';
+              ctx.fillRect(0, 0, W, 18);
+              ctx.fillStyle = '#34d399';
+              ctx.font = '600 9px monospace';
+              ctx.fillText(
+                curPhase === 'workshop'
+                  ? 'S1 · RGB OPTICAL · BENCH CALIBRATION'
+                  : `S1 · RGB OPTICAL · ${curFieldSpec.modelClass.toUpperCase()}`,
+                6,
+                12
+              );
+            });
+          }
+
+          // SENSOR 2: Multispectral (NDVI / NIR-ExG) & MaixSense-A075V ToF Corridor Camera
+          if (mCanvas) {
+            const isSpectral = opts.sensor2Mode !== 'tof_depth';
+            _onboardEye.set(0.165, isSpectral ? 0.21 : 0.148, 0).applyMatrix4(roverRig.root.matrixWorld);
+            _onboardLook
+              .set(isSpectral ? 0.88 : 1.38, isSpectral ? 0.025 : 0.085, 0)
+              .applyMatrix4(roverRig.root.matrixWorld);
+            maixCam.position.copy(_onboardEye);
+            maixCam.lookAt(_onboardLook);
+            maixCam.updateMatrixWorld(true);
+
+            const pixelMode: 'rgb' | 'ndvi' | 'nir_exg' =
+              opts.sensor2Mode === 'tof_depth' ? 'rgb' : opts.sensor2Mode;
+
+            blitCameraToCanvas(maixCam, mCanvas, pixelMode, (ctx, W, H) => {
+              if (curPhase === 'field' && opts.showDepthPath) {
+                if (!isSpectral) {
+                  // Subtle depth-band vignette for ToF corridor telemetry
+                  const depthGrad = ctx.createLinearGradient(0, 18, 0, H);
+                  depthGrad.addColorStop(0, 'rgba(14, 116, 144, 0.10)');
+                  depthGrad.addColorStop(0.6, 'rgba(16, 185, 129, 0.08)');
+                  depthGrad.addColorStop(1, 'rgba(245, 158, 11, 0.14)');
+                  ctx.fillStyle = depthGrad;
+                  ctx.fillRect(0, 18, W, H - 18);
+                }
+
+                // Project live dynamic detour spline directly onto Sensor 2 feed in all modes
+                const pathViz = engine.getPathVisualization();
+                if (pathViz.activeDetourPath.length >= 2) {
+                  ctx.strokeStyle = '#fbbf24';
+                  ctx.lineWidth = 2.4;
+                  ctx.beginPath();
+                  let started = false;
+                  for (const pt of pathViz.activeDetourPath) {
+                    _projVec.set(pt.x, 0.04, pt.z).project(maixCam);
+                    if (_projVec.z < -1 || _projVec.z > 1) continue;
+                    const px = (_projVec.x * 0.5 + 0.5) * W;
+                    const py = (-_projVec.y * 0.5 + 0.5) * H;
+                    if (!started) {
+                      ctx.moveTo(px, py);
+                      started = true;
+                    } else {
+                      ctx.lineTo(px, py);
+                    }
+                  }
+                  ctx.stroke();
+
+                  ctx.fillStyle = '#fef08a';
+                  for (let i = 1; i < pathViz.activeDetourPath.length; i++) {
+                    const pt = pathViz.activeDetourPath[i];
+                    _projVec.set(pt.x, 0.04, pt.z).project(maixCam);
+                    if (_projVec.z < -1 || _projVec.z > 1) continue;
+                    const px = (_projVec.x * 0.5 + 0.5) * W;
+                    const py = (-_projVec.y * 0.5 + 0.5) * H;
+                    if (px > 0 && px < W && py > 18 && py < H) {
+                      ctx.beginPath();
+                      ctx.arc(px, py, 3.0, 0, Math.PI * 2);
+                      ctx.fill();
+                    }
+                  }
+                }
+
+                if (isSpectral) {
+                  // Multispectral Weed vs Crop NDVI Classification Overlay
+                  for (const ent of entities) {
+                    if (ent.localX < 0.08 || ent.localX > 1.45) continue;
+                    _projVec.set(ent.worldX, ent.worldY, ent.worldZ).project(maixCam);
+                    if (_projVec.z < -1 || _projVec.z > 1) continue;
+                    const sx = (_projVec.x * 0.5 + 0.5) * W;
+                    const sy = (-_projVec.y * 0.5 + 0.5) * H;
+                    if (sx < -18 || sx > W - 12 || sy < 20 || sy > H + 8) continue;
+
+                    const ndvi = computeEntityNdvi(ent);
+                    const boxSize = Math.max(16, Math.min(48, 22 / Math.max(0.24, ent.distanceM)));
+                    const bw = ent.kind === 'obstacle' ? boxSize * 1.35 : boxSize * 1.1;
+                    const bh = ent.kind === 'obstacle' ? boxSize * 1.05 : boxSize * 0.85;
+
+                    ctx.strokeStyle =
+                      ent.kind === 'weed'
+                        ? ent.targeted
+                          ? '#fb923c'
+                          : '#facc15'
+                        : ent.kind === 'obstacle'
+                        ? '#f87171'
+                        : '#22d3ee';
+                    ctx.lineWidth = ent.targeted ? 2 : 1.25;
+                    ctx.strokeRect(sx - bw / 2, sy - bh / 2, bw, bh);
+
+                    const tag =
+                      ent.kind === 'weed'
+                        ? `WEED ${ndvi.toFixed(2)}`
+                        : ent.kind === 'obstacle'
+                        ? `HAZ ${ndvi.toFixed(2)}`
+                        : `CROP ${ndvi.toFixed(2)}`;
+                    ctx.font = '600 8px monospace';
+                    const tw = ctx.measureText(tag).width + 5;
+                    const ty = Math.max(20, sy - bh / 2 - 11);
+                    ctx.fillStyle =
+                      ent.kind === 'weed'
+                        ? 'rgba(154, 52, 18, 0.92)'
+                        : ent.kind === 'obstacle'
+                        ? 'rgba(127, 29, 29, 0.9)'
+                        : 'rgba(8, 51, 68, 0.88)';
+                    ctx.fillRect(sx - bw / 2, ty, tw, 10.5);
+                    ctx.fillStyle = '#f8fafc';
+                    ctx.fillText(tag, sx - bw / 2 + 2.5, ty + 8);
+                  }
+
+                  // Right-edge NDVI 1.0 -> 0.0 Color Scale Bar
+                  const specGrad = ctx.createLinearGradient(0, 24, 0, H - 10);
+                  specGrad.addColorStop(0, '#10b981');
+                  specGrad.addColorStop(0.32, '#84cc16');
+                  specGrad.addColorStop(0.62, '#f59e0b');
+                  specGrad.addColorStop(1, '#1e2458');
+                  ctx.fillStyle = specGrad;
+                  ctx.fillRect(W - 8, 24, 4, H - 34);
+                } else {
+                  // MaixSense-A075V ToF Depth Callouts for Obstacles Ahead
+                  for (const ent of entities) {
+                    if (ent.kind !== 'obstacle') continue;
+                    _projVec.set(ent.worldX, ent.worldY, ent.worldZ).project(maixCam);
+                    if (_projVec.z < -1 || _projVec.z > 1) continue;
+                    const sx = (_projVec.x * 0.5 + 0.5) * W;
+                    const sy = (-_projVec.y * 0.5 + 0.5) * H;
+                    if (sx < -20 || sx > W + 20 || sy < 18 || sy > H + 10) continue;
+
+                    const distCm = Math.round(ent.distanceM * 100);
+                    const nearDanger = distCm < 65 && ent.label !== 'mud_slip_zone';
+                    const bw = Math.max(24, Math.min(72, 34 / Math.max(0.28, ent.distanceM)));
+                    const bh = ent.label === 'mud_slip_zone' ? bw * 0.42 : bw * 0.85;
+
+                    ctx.strokeStyle =
+                      ent.label === 'mud_slip_zone'
+                        ? '#38bdf8'
+                        : nearDanger
+                        ? '#f97316'
+                        : '#fbbf24';
+                    ctx.lineWidth = 1.6;
+                    ctx.strokeRect(sx - bw / 2, sy - bh / 2, bw, bh);
+
+                    const tag = `${ent.label} · ${distCm}cm`;
+                    ctx.font = '600 8.5px monospace';
+                    const tw = ctx.measureText(tag).width + 6;
+                    const ty = Math.max(20, sy - bh / 2 - 12);
+                    ctx.fillStyle = nearDanger
+                      ? 'rgba(154, 52, 18, 0.92)'
+                      : 'rgba(15, 23, 42, 0.86)';
+                    ctx.fillRect(sx - bw / 2, ty, tw, 11);
+                    ctx.fillStyle = '#fef3c7';
+                    ctx.fillText(tag, sx - bw / 2 + 3, ty + 8.5);
+                  }
+
+                  // Right-edge ToF Depth Legend Bar
+                  const barGrad = ctx.createLinearGradient(0, 24, 0, H - 10);
+                  barGrad.addColorStop(0, '#06b6d4');
+                  barGrad.addColorStop(0.5, '#10b981');
+                  barGrad.addColorStop(1, '#f97316');
+                  ctx.fillStyle = barGrad;
+                  ctx.fillRect(W - 8, 24, 4, H - 34);
+                }
+              }
+
+              // Crisp top camera HUD bar
+              ctx.fillStyle = 'rgba(11, 18, 16, 0.82)';
+              ctx.fillRect(0, 0, W, 18);
+              ctx.fillStyle =
+                engine.state === 'REROUTING'
+                  ? '#fbbf24'
+                  : opts.sensor2Mode === 'ndvi'
+                  ? '#22d3ee'
+                  : opts.sensor2Mode === 'nir_exg'
+                  ? '#34d399'
+                  : '#38bdf8';
+              ctx.font = '600 9px monospace';
+              const s2Header =
+                opts.sensor2Mode === 'ndvi'
+                  ? curPhase === 'workshop'
+                    ? 'S2 · MULTISPECTRAL NDVI · BENCH'
+                    : `S2 · MULTISPECTRAL NDVI · ${engine.state}`
+                  : opts.sensor2Mode === 'nir_exg'
+                  ? curPhase === 'workshop'
+                    ? 'S2 · NIR / ExG · BENCH'
+                    : `S2 · NIR / ExG CHLOROPHYLL · ${engine.state}`
+                  : curPhase === 'workshop'
+                  ? 'S2 · MAIXSENSE ToF · BENCH HORIZON'
+                  : `S2 · MAIXSENSE ToF · ${engine.state}${engine.inMudPatch ? ' · MUD' : ''}`;
+              ctx.fillText(s2Header, 6, 12);
+            });
+          }
+
+          roverRig.cameraFrustum.visible = prevFrustumVis;
+          roverRig.tofBeam.visible = prevTofVis;
+          const prioritized = entities
+            .filter((e) => e.localX < 1.35)
+            .sort((a, b) => {
+              const rank = (e: CameraViewEntity) =>
+                e.kind === 'weed' && e.targeted
+                  ? 0
+                  : e.kind === 'weed'
+                  ? 1
+                  : e.kind === 'obstacle'
+                  ? 2
+                  : 3;
+              const diff = rank(a) - rank(b);
+              return diff !== 0 ? diff : a.distanceM - b.distanceM;
+            })
+            .slice(0, 4);
+          setLiveDetections(prioritized);
+        }
+      }
+
       // Push throttled HUD snapshot to React (~10 Hz)
       if (now - lastHudPush > 100) {
         lastHudPush = now;
-        setHud(
-          engine.getHudSnapshot(
-            curPhase,
-            installed,
-            curTool,
-            canDeployRef.current,
-            roverRig.getTurretYawDeg()
-          )
+        const nextHud = engine.getHudSnapshot(
+          curPhase,
+          installed,
+          curTool,
+          canDeployRef.current,
+          roverRig.getTurretYawDeg()
         );
+        setHud(nextHud);
+
+        // Push Recharts analytics & rolling telemetry stream (~2 Hz)
+        if (now - lastAnalyticsPush > 480) {
+          lastAnalyticsPush = now;
+          sampleClockSec += 0.5;
+          const snap = engine.getFieldAnalyticsSnapshot();
+          setAnalytics(snap);
+          setAllFieldStats((prev) => {
+            const cur = prev[snap.fieldType];
+            if (
+              cur &&
+              cur.remainingPerM2 === snap.remainingDensityPerM2 &&
+              cur.clearedPerM2 === snap.clearedDensityPerM2 &&
+              cur.totalPerM2 === snap.totalDensityPerM2 &&
+              cur.cropsSafePct === snap.cropsSafePct &&
+              cur.visited
+            ) {
+              return prev;
+            }
+            return {
+              ...prev,
+              [snap.fieldType]: {
+                ...cur,
+                remainingPerM2: snap.remainingDensityPerM2,
+                clearedPerM2: snap.clearedDensityPerM2,
+                totalPerM2: snap.totalDensityPerM2,
+                cropsSafePct: snap.cropsSafePct,
+                visited: true,
+              },
+            };
+          });
+          setSensorHistory((prev) => {
+            const nextSample: LiveSensorSample = {
+              t: `${Math.round(sampleClockSec)}s`,
+              nozzleTempC: nextHud.nozzleTempC,
+              piTempC: nextHud.piTempC,
+              tofCm: Math.round(nextHud.tofDistanceMm / 10),
+              speedCmS: nextHud.speedCmS,
+              weedDensity: snap.remainingDensityPerM2,
+            };
+            const nextArr = prev.length >= 28 ? prev.slice(prev.length - 27) : prev.slice();
+            nextArr.push(nextSample);
+            return nextArr;
+          });
+        }
       }
 
       if (isSoftwareGl) {
@@ -1049,6 +1697,7 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
       roverRig.dispose();
       envHandle.dispose();
       textures.dispose();
+      onboardRT.dispose();
       envTarget.dispose();
       renderer.dispose();
     };
@@ -1076,13 +1725,17 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
         </div>
       )}
 
-      {/* Minimal Top-Left HUD Badge (Solid rgba surface, NO backdrop-filter over WebGL, zero pulsating dots) */}
+      {/* Top-Left HUD Stack: Telemetry Badge + Collision Halt Banner + Live Event Console */}
       <div
-        className={`pointer-events-none absolute top-4 left-4 z-10 ${
-          rightPanelOpen ? 'max-w-[min(560px,calc(100vw-396px))]' : 'max-w-[min(620px,92vw)]'
+        className={`pointer-events-none absolute top-4 left-4 z-10 flex flex-col gap-2 ${
+          rightPanelOpen
+            ? panelExpanded && rightPanelTab === 'analytics'
+              ? 'w-[min(450px,calc(100vw-600px))]'
+              : 'w-[min(520px,calc(100vw-418px))]'
+            : 'w-[min(560px,92vw)]'
         }`}
       >
-        <div className="pointer-events-auto rounded-lg bg-[#111917]/90 border border-white/12 px-4 py-2.5 text-white shadow-lg">
+        <div className="pointer-events-auto rounded-lg bg-[#111917]/92 border border-white/12 px-4 py-2.5 text-white shadow-lg">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
             <span className="font-semibold tracking-tight text-emerald-300">
               {phase === 'workshop' ? '3D Rover Workshop' : CROP_FIELD_BY_ID[fieldType].name}
@@ -1095,7 +1748,11 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
                 Assembly {installedSet.size}/{ROVER_PARTS.length}
               </span>
             ) : (
-              <span className="font-mono tabular-nums text-slate-200">
+              <span
+                className={`font-mono tabular-nums ${
+                  hud.collisionHalted ? 'text-rose-300 font-semibold' : 'text-slate-200'
+                }`}
+              >
                 State: {hud.roverState}
               </span>
             )}
@@ -1137,15 +1794,11 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
               <span className="text-white/25" aria-hidden="true">
                 ·
               </span>
-              <span>
-                Nozzle {hud.nozzleTempC}°C
-              </span>
+              <span>Nozzle {hud.nozzleTempC}°C</span>
               <span className="text-white/25" aria-hidden="true">
                 ·
               </span>
-              <span>
-                Pi {hud.piTempC}°C
-              </span>
+              <span>Pi {hud.piTempC}°C</span>
               <span className="text-white/25" aria-hidden="true">
                 ·
               </span>
@@ -1161,9 +1814,114 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
             <p className="mt-1 text-[11px] text-slate-300 truncate">{hud.statusNote}</p>
           )}
         </div>
+
+        {/* Active Collision Halt Alert Strip */}
+        {phase === 'field' && hud.collisionHalted && (
+          <div className="pointer-events-auto rounded-lg bg-[#2a1215]/95 border border-rose-500/70 px-3.5 py-2 text-white shadow-xl flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+              <div className="text-xs leading-tight min-w-0">
+                <div className="font-semibold text-rose-200">
+                  Path Blocked · Rover Halted
+                </div>
+                <div className="text-[11px] text-rose-200/80 font-mono tabular-nums truncate">
+                  Collision: {hud.lastCollisionLabel ?? 'solid obstacle'} · ToF {hud.tofDistanceMm} mm
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {controlMode === 'auto' && (
+                <button
+                  type="button"
+                  onClick={() => handleSetObstaclePolicy('reroute')}
+                  className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer whitespace-nowrap"
+                >
+                  Bypass (Reroute)
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleClearHazards}
+                className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-white/15 hover:bg-white/25 text-white cursor-pointer whitespace-nowrap"
+              >
+                Clear Obstacle
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Live In-Game Event Console (shows 'Path Blocked' warnings immediately) */}
+        <div className="pointer-events-auto w-[min(430px,100%)] rounded-lg bg-[#111917]/92 border border-white/12 text-white shadow-lg overflow-hidden">
+          <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-white/10">
+            <button
+              type="button"
+              onClick={() => setConsoleOpen((o) => !o)}
+              className="flex items-center gap-1.5 text-[11px] font-mono text-slate-200 hover:text-white cursor-pointer"
+            >
+              <Terminal className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span className="font-semibold">Event Console</span>
+              {hud.collisionCount > 0 && (
+                <span className="font-mono tabular-nums text-[10px] font-semibold text-rose-300 bg-rose-950/90 border border-rose-500/50 px-1.5 py-0.2 rounded">
+                  {hud.collisionCount} Blocked
+                </span>
+              )}
+            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {onClearLog && consoleOpen && (
+                <button
+                  type="button"
+                  onClick={onClearLog}
+                  className="text-[10.5px] text-slate-400 hover:text-white cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setConsoleOpen((o) => !o)}
+                aria-label={consoleOpen ? 'Collapse event console' : 'Expand event console'}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                {consoleOpen ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          {consoleOpen && (
+            <div className="max-h-[108px] overflow-y-auto px-2.5 py-1.5 font-mono text-[10.5px] leading-snug space-y-1">
+              {eventLog.length === 0 ? (
+                <div className="text-slate-400">No events logged yet.</div>
+              ) : (
+                eventLog.slice(0, 10).map((line, idx) => {
+                  const isPathBlocked =
+                    line.includes('Path Blocked') || line.includes('[WARNING]');
+                  const isPlanner = line.includes('[Planner]');
+                  return (
+                    <div
+                      key={idx}
+                      className={
+                        isPathBlocked
+                          ? 'text-rose-200 bg-rose-950/65 border-l-2 border-rose-500 pl-1.5 py-0.5 rounded-r'
+                          : isPlanner
+                          ? 'text-amber-200'
+                          : 'text-slate-300'
+                      }
+                    >
+                      {line}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Unified Right-Side Panel: Live Rover Camera Output + Interactive Part Specs & Assembly Guide */}
+      {/* Unified Right-Side Panel: Dual Real WebGL Cameras + Part Specs + Recharts Sensor Analytics */}
       <RoverRightPanel
         open={rightPanelOpen}
         activeTab={rightPanelTab}
@@ -1171,9 +1929,17 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
         onClose={() => setRightPanelOpen(false)}
         phase={phase}
         hud={hud}
-        engineRef={engineRef}
+        gantryCamCanvasRef={gantryCamCanvasRef}
+        maixCamCanvasRef={maixCamCanvasRef}
+        camOptions={camOptions}
+        onChangeCamOptions={setCamOptions}
+        liveDetections={liveDetections}
         fieldType={fieldType}
         onSelectFieldType={handleSelectFieldType}
+        onSetObstaclePolicy={handleSetObstaclePolicy}
+        onSetPathPattern={handleSetPathPattern}
+        onDropHazard={handleDropHazard}
+        onClearHazards={handleClearHazards}
         selectedPartId={selectedPartId}
         onSelectPart={(pid) => setSelectedPartId(pid)}
         installedSet={installedSet}
@@ -1181,6 +1947,11 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
         onFocusPartIn3D={handleFocusPartIn3D}
         servoTestActive={servoTestActive}
         onToggleServoTest={() => setServoTestActive((v) => !v)}
+        analytics={analytics}
+        allFieldStats={allFieldStats}
+        sensorHistory={sensorHistory}
+        expanded={panelExpanded}
+        onToggleExpanded={() => setPanelExpanded((v) => !v)}
       />
 
       {/* Mission Complete Summary Overlay (only when DONE) */}
@@ -1192,7 +1963,7 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
                 Field Mission Complete
               </h2>
               <p className="text-xs text-slate-300 mt-1">
-                Your custom-assembled agricultural rover finished all 4 serpentine rows in the{' '}
+                Your custom-assembled agricultural rover finished all {hud.totalRows} rows in the{' '}
                 {CROP_FIELD_BY_ID[fieldType].name}.
               </p>
             </div>
@@ -1412,9 +2183,30 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
 
                   <button
                     type="button"
+                    onClick={() => {
+                      if (rightPanelOpen && rightPanelTab === 'analytics') {
+                        setRightPanelOpen(false);
+                      } else {
+                        setRightPanelOpen(true);
+                        setRightPanelTab('analytics');
+                      }
+                    }}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                      rightPanelOpen && rightPanelTab === 'analytics'
+                        ? 'bg-emerald-600/30 border border-emerald-400/50 text-emerald-200'
+                        : 'bg-white/10 hover:bg-white/15 text-slate-200'
+                    }`}
+                    title="Open Recharts Sensor & 8-Field Weed Density Dashboard"
+                  >
+                    <BarChart3 className="w-3.5 h-3.5" />
+                    <span>Charts</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => setRightPanelOpen((o) => !o)}
                     className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                      rightPanelOpen
+                      rightPanelOpen && rightPanelTab !== 'analytics'
                         ? 'bg-emerald-600/30 border border-emerald-400/50 text-emerald-200'
                         : 'bg-white/10 hover:bg-white/15 text-slate-200'
                     }`}
@@ -1526,15 +2318,32 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
 
                   <button
                     type="button"
-                    onClick={() => engineRef.current.toggleObstacleAhead()}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                      hud.obstacleActive
-                        ? 'bg-amber-500 text-slate-950 font-semibold'
-                        : 'bg-white/10 hover:bg-white/15 text-slate-100'
-                    }`}
+                    onClick={() =>
+                      handleDropHazard(hud.activeObstacleCount % 2 === 0 ? 'rock' : 'crate')
+                    }
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer bg-white/10 hover:bg-white/15 text-slate-100 whitespace-nowrap"
+                    title="Drop a field rock or harvest crate ahead to watch live path replanning"
                   >
-                    <Box className="w-3.5 h-3.5" />
-                    <span>{hud.obstacleActive ? 'Clear Crate' : 'Drop Obstacle'}</span>
+                    <Box className="w-3.5 h-3.5 text-amber-300" />
+                    <span>+ Obstacle</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSetObstaclePolicy(
+                        hud.obstaclePolicy === 'reroute' ? 'hold' : 'reroute'
+                      )
+                    }
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                      hud.obstaclePolicy === 'reroute'
+                        ? 'bg-amber-500/25 border border-amber-400/60 text-amber-200'
+                        : 'bg-rose-500/25 border border-rose-400/60 text-rose-200'
+                    }`}
+                    title="Switch between Collision Halt (stops & logs Path Blocked) and Dynamic Auto Reroute"
+                  >
+                    <GitBranch className="w-3.5 h-3.5" />
+                    <span>{hud.obstaclePolicy === 'reroute' ? 'Auto Reroute' : 'Collision Halt'}</span>
                   </button>
 
                   {/* 8-Crop Field Selector Dropdown */}
@@ -1611,16 +2420,44 @@ export const Rover3DGame: React.FC<Props> = ({ estopActive, onLogEvent }) => {
 
                   <button
                     type="button"
-                    onClick={() => setRightPanelOpen((o) => !o)}
+                    onClick={() => {
+                      if (rightPanelOpen && rightPanelTab === 'analytics') {
+                        setRightPanelOpen(false);
+                      } else {
+                        setRightPanelOpen(true);
+                        setRightPanelTab('analytics');
+                      }
+                    }}
                     className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                      rightPanelOpen
+                      rightPanelOpen && rightPanelTab === 'analytics'
                         ? 'bg-emerald-600/30 border border-emerald-400/50 text-emerald-200'
                         : 'bg-white/10 hover:bg-white/15 text-slate-200'
                     }`}
-                    title="Toggle Live Camera Output & Part Specs panel (I)"
+                    title="Open Recharts Sensor & 8-Field Weed Density Dashboard"
+                  >
+                    <BarChart3 className="w-3.5 h-3.5" />
+                    <span>Charts</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (rightPanelOpen && rightPanelTab === 'camera') {
+                        setRightPanelOpen(false);
+                      } else {
+                        setRightPanelOpen(true);
+                        setRightPanelTab('camera');
+                      }
+                    }}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                      rightPanelOpen && rightPanelTab === 'camera'
+                        ? 'bg-emerald-600/30 border border-emerald-400/50 text-emerald-200'
+                        : 'bg-white/10 hover:bg-white/15 text-slate-200'
+                    }`}
+                    title="Toggle Dual Live Camera panel (I)"
                   >
                     <PanelRight className="w-3.5 h-3.5" />
-                    <span>Live Cam</span>
+                    <span>Dual Cam</span>
                   </button>
 
                   <button

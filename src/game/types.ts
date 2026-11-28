@@ -37,10 +37,17 @@ export type FieldRoverState =
   | 'STOP_SCAN'
   | 'TREATMENT_HOOK'
   | 'HEADLAND_TURN'
+  | 'REROUTING'
   | 'OBSTACLE_HOLD'
   | 'PAUSED'
   | 'ESTOP'
   | 'DONE';
+
+export type FieldObstacleKind = 'crate' | 'rock' | 'mud';
+
+export type ObstaclePolicy = 'reroute' | 'hold';
+
+export type PathPatternMode = 'serpentine' | 'skip_row' | 'perimeter';
 
 export interface PartSpecItem {
   label: string;
@@ -88,10 +95,17 @@ export interface FieldWeed3D {
 }
 
 export interface FieldObstacle3D {
+  id: number;
+  kind: FieldObstacleKind;
   active: boolean;
   x: number;
   z: number;
   radius: number;
+}
+
+export interface PathPoint2D {
+  x: number;
+  z: number;
 }
 
 export interface GameHudSnapshot {
@@ -99,6 +113,8 @@ export interface GameHudSnapshot {
   fieldType: CropFieldId;
   controlMode: ControlMode;
   roverState: FieldRoverState;
+  obstaclePolicy: ObstaclePolicy;
+  pathPattern: PathPatternMode;
   installedCount: number;
   totalParts: number;
   selectedTool: TreatmentToolType;
@@ -129,6 +145,13 @@ export interface GameHudSnapshot {
   missionTimeS: number;
   score: number;
   obstacleActive: boolean;
+  activeObstacleCount: number;
+  collisionHalted: boolean;
+  collisionCount: number;
+  lastCollisionLabel: string | null;
+  replanCount: number;
+  inMudPatch: boolean;
+  pathDecision: string;
   toolFiring: boolean;
   activeWeedDistCm: number | null;
   statusNote: string;
