@@ -4,12 +4,14 @@ import { NavigationWorkbench } from './components/NavigationWorkbench';
 import { WeedVisionView } from './components/WeedVisionView';
 import { Rover3DGame } from './components/Rover3DGame';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { LearnExploreView } from './components/LearnExploreView';
 
-type TabId = 'game' | 'navigation' | 'vision';
+type TabId = 'game' | 'learn' | 'navigation' | 'vision';
 
 const NAV_ITEMS: Array<{ id: TabId; label: string }> = [
   { id: 'game', label: 'Simulation Lab' },
-  { id: 'navigation', label: 'Navigation Lab' },
+  { id: 'learn', label: 'Learn & Explore' },
+  { id: 'navigation', label: 'Engineering Lab' },
   { id: 'vision', label: 'Vision Lab' },
 ];
 
@@ -111,6 +113,7 @@ export default function App() {
         </main>
       ) : (
         <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 py-6 space-y-6">
+          {activeTab === 'learn' && <LearnExploreView />}
           {activeTab === 'navigation' && (
             <NavigationWorkbench estopActive={estopActive} onLogEvent={appendLog} />
           )}
@@ -119,10 +122,10 @@ export default function App() {
           )}
 
           {/* Shared Event Console */}
-          <section className="bg-white border border-emerald-900/10 rounded-lg p-4 space-y-2.5">
+          <section className="bg-white border border-[#174D36]/10 rounded-lg p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 text-xs font-mono text-slate-700">
-                <Terminal className="w-4 h-4 text-emerald-600" />
+                <Terminal className="w-4 h-4 text-[#39834B]" />
                 <span>Mission Event Log</span>
               </div>
               <button
@@ -132,7 +135,7 @@ export default function App() {
                 Clear
               </button>
             </div>
-            <div className="bg-[#F4F8F5] border border-emerald-900/10 rounded p-3 h-28 overflow-y-auto font-mono text-xs text-slate-700 space-y-1">
+            <div className="bg-[#F7F8F2] border border-[#174D36]/10 rounded p-3 h-28 overflow-y-auto font-mono text-xs text-slate-700 space-y-1">
               {eventLog.map((line, i) => (
                 <div key={i} className="leading-relaxed">
                   {line}
