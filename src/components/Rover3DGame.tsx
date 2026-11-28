@@ -1939,7 +1939,7 @@ export const Rover3DGame: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Unified Right-Side Panel: Dual Real WebGL Cameras + Part Specs + Recharts Sensor Analytics */}
+      {/* Unified inspector: camera sensors, field configuration, collision diagnostics, specifications, and analytics */}
       <RoverRightPanel
         open={rightPanelOpen}
         activeTab={rightPanelTab}
@@ -2228,10 +2228,10 @@ export const Rover3DGame: React.FC<Props> = ({
                         ? 'bg-emerald-600/30 border border-emerald-400/50 text-emerald-200'
                         : 'bg-white/10 hover:bg-white/15 text-slate-200'
                     }`}
-                    title="Toggle Part Specs & Live Camera right panel (I)"
+                    title="Toggle the rover inspector and field configuration panel (I)"
                   >
                     <PanelRight className="w-3.5 h-3.5" />
-                    <span>Specs & Cam</span>
+                    <span>Inspector</span>
                   </button>
 
                   <button
