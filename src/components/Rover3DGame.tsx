@@ -1909,6 +1909,60 @@ export const Rover3DGame: React.FC<Props> = ({
     }
   };
 
+  const toggleFieldEditor = () => {
+    const next = !fieldEditorActive;
+    fieldEditorRef.current = next;
+    setFieldEditorActive(next);
+    if (next && observerModeRef.current) {
+      observerModeRef.current = false; observerRidingRef.current = false;
+      setObserverMode(false); setObserverRiding(false); setCameraPreset('orbit');
+    }
+    onLogRef.current?.(next ? '[Field Editor] Click the plot to place the selected hazard.' : '[Field Editor] Placement mode closed.');
+  };
+  const setEditorTool = (kind: FieldObstacleKind) => { editorHazardRef.current = kind; setEditorHazard(kind); };
+  const updateSoilProfile = (moisture: number, compaction: number) => {
+    setSoilMoisture(moisture); setSoilCompaction(compaction);
+    engineRef.current.setSoilProperties(moisture, compaction);
+    envHandleRef.current?.setSoilMoisture(moisture);
+  };
+  const setWeather = (weather: 'clear' | 'overcast' | 'rain') => {
+    setFieldWeather(weather);
+    const scene = sceneObjRef.current;
+    const sky = CROP_FIELD_BY_ID[fieldTypeRef.current].skyTintHex;
+    const palette = weather === 'rain' ? { sky: 0x697b7a, fog: 0x788b88, density: 0.014 }
+      : weather === 'overcast' ? { sky: 0xaab5ad, fog: 0xb1bcb3, density: 0.011 }
+      : { sky, fog: sky, density: 0.0085 };
+    if (scene) {
+      (scene.background as THREE.Color).setHex(palette.sky);
+      if (scene.fog instanceof THREE.FogExp2) { scene.fog.color.setHex(palette.fog); scene.fog.density = palette.density; }
+    }
+  };
+  const saveFieldPreset = () => {
+    const snapshot = { fieldType, soilMoisture, soilCompaction, fieldWeather,
+      hazards: engineRef.current.obstacles.filter((item) => item.active).map(({ kind, x, z }) => ({ kind, x, z })) };
+    try {
+      window.localStorage.setItem('weeding-rover-field-preset-v1', JSON.stringify(snapshot));
+      setHasSavedField(true); onLogRef.current?.('[Field Editor] Environment saved in this browser.');
+    } catch { onLogRef.current?.('[Field Editor] Browser storage unavailable; environment was not saved.'); }
+  };
+  const loadFieldPreset = () => {
+    try {
+      const raw = window.localStorage.getItem('weeding-rover-field-preset-v1');
+      if (!raw) return;
+      const saved = JSON.parse(raw) as { fieldType: CropFieldId; soilMoisture: number; soilCompaction: number;
+        fieldWeather: 'clear' | 'overcast' | 'rain'; hazards: Array<{ kind: FieldObstacleKind; x: number; z: number }> };
+      handleSelectFieldType(saved.fieldType);
+      engineRef.current.clearObstacles();
+      saved.hazards.forEach((item) => engineRef.current.addObstacleAt(item.kind, item.x, item.z));
+      updateSoilProfile(saved.soilMoisture, saved.soilCompaction); setWeather(saved.fieldWeather);
+      envHandleRef.current?.syncFieldEntities(engineRef.current.crops, engineRef.current.weeds, engineRef.current.obstacles);
+      setHasSavedField(true); onLogRef.current?.('[Field Editor] Saved environment restored.');
+    } catch { onLogRef.current?.('[Field Editor] Saved environment could not be loaded.'); }
+  };
+  const setObserverKey = (key: 'forward' | 'backward' | 'left' | 'right', active: boolean) => {
+    observerKeysRef.current[key] = active;
+  };
+
   const toggleObserverRide = () => {
     if (!observerModeRef.current) return;
     const next = !observerRidingRef.current;
