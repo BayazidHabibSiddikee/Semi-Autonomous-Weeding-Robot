@@ -27,7 +27,7 @@ export type CropFieldId =
 
 export type GamePhase = 'workshop' | 'field';
 
-export type ControlMode = 'auto' | 'manual';
+export type ControlMode = 'auto' | 'assisted' | 'manual';
 
 export type CameraPreset = 'orbit' | 'chase' | 'mast' | 'bev';
 

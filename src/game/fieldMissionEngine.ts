@@ -160,6 +160,8 @@ export class FieldMissionEngine {
   collisionHalted = false;
   lastCollisionLabel: string | null = null;
   inMudPatch = false;
+  soilMoisturePct = 32;
+  soilCompactionPct = 45;
   pathDecision = 'Following nominal Boustrophedon row plan';
 
   activeWeedId: number | null = null;
@@ -387,26 +389,32 @@ export class FieldMissionEngine {
     this.statusNote = this.pathDecision;
   }
 
+  setSoilProperties(moisturePct: number, compactionPct: number) {
+    this.soilMoisturePct = Math.max(0, Math.min(100, moisturePct));
+    this.soilCompactionPct = Math.max(0, Math.min(100, compactionPct));
+    this.statusNote = `Soil profile updated — moisture ${Math.round(this.soilMoisturePct)}%, compaction ${Math.round(this.soilCompactionPct)}%.`;
+  }
+
+  addObstacleAt(kind: FieldObstacleKind, x: number, z: number): boolean {
+    if (x < -1.62 || x > 1.62 || z < -1.28 || z > 1.28) return false;
+    const radius = kind === 'mud' ? 0.2 : kind === 'rock' ? 0.105 : 0.115;
+    if (this.obstacles.some((o) => o.active && Math.hypot(o.x - x, o.z - z) < o.radius + radius + 0.06)) {
+      this.statusNote = 'Placement rejected — another hazard occupies this location.';
+      return false;
+    }
+    this.obstacles.push({ id: this.nextObstacleId++, kind, active: true, x, z, radius });
+    if (this.obstacles.length > 12) this.obstacles.shift();
+    this.statusNote = `Placed ${kind} at field coordinate (${x.toFixed(2)}, ${z.toFixed(2)}).`;
+    return true;
+  }
+
   dropObstacleAhead(kind: FieldObstacleKind = 'crate') {
     const dirX = Math.cos(this.headingRad);
     const dirZ = -Math.sin(this.headingRad);
     const dist = kind === 'mud' ? 0.56 : 0.64;
-    const ox = Math.max(-13.5, Math.min(13.5, this.x + dirX * dist));
-    const oz = Math.max(-10.5, Math.min(10.5, this.z + dirZ * dist));
-
-    const newObs: FieldObstacle3D = {
-      id: this.nextObstacleId++,
-      kind,
-      active: true,
-      x: ox,
-      z: oz,
-      radius: kind === 'mud' ? 0.2 : kind === 'rock' ? 0.105 : 0.115,
-    };
-    this.obstacles.push(newObs);
-    // Keep scene uncluttered (max 6 hazards)
-    if (this.obstacles.length > 6) {
-      this.obstacles.shift();
-    }
+    const ox = Math.max(-1.55, Math.min(1.55, this.x + dirX * dist));
+    const oz = Math.max(-1.22, Math.min(1.22, this.z + dirZ * dist));
+    this.addObstacleAt(kind, ox, oz);
 
     const label =
       kind === 'mud' ? 'wet mud patch' : kind === 'rock' ? 'field boulder' : 'wooden harvest crate';
@@ -527,17 +535,50 @@ export class FieldMissionEngine {
   }
 
   /**
-   * 3D rigid-body bumper/chassis collision test against solid field obstacles (rocks & crates).
-   * Allows backing away when already in contact, while halting any motion into the obstacle.
+   * Swept 2D bumper/chassis collision test against solid field obstacles (rocks & crates).
+   * The rover's movement during one simulation step is treated as a segment, not just
+   * an endpoint. This prevents fast movement from tunnelling through small stones.
+   * Backing away from an existing overlap remains possible so an operator can recover.
    */
   private detectSolidObstacleCollision(nextX: number, nextZ: number): FieldObstacle3D | null {
     const roverCollisionRadius = 0.165;
+    const moveX = nextX - this.x;
+    const moveZ = nextZ - this.z;
+    const moveLengthSq = moveX * moveX + moveZ * moveZ;
+
     for (const obs of this.obstacles) {
       if (!obs.active || obs.kind === 'mud') continue;
-      const minClearance = roverCollisionRadius + obs.radius;
-      const curDist = Math.hypot(this.x - obs.x, this.z - obs.z);
-      const nextDist = Math.hypot(nextX - obs.x, nextZ - obs.z);
-      if (nextDist < minClearance && nextDist <= curDist + 0.002) {
+
+      const clearance = roverCollisionRadius + obs.radius;
+      const fromX = this.x - obs.x;
+      const fromZ = this.z - obs.z;
+      const toX = nextX - obs.x;
+      const toZ = nextZ - obs.z;
+      const startDistance = Math.hypot(fromX, fromZ);
+      const endDistance = Math.hypot(toX, toZ);
+
+      if (moveLengthSq < 1e-10) continue;
+
+      // Closest point on the complete movement segment to the obstacle centre.
+      const projection = Math.max(
+        0,
+        Math.min(1, -((fromX * moveX) + (fromZ * moveZ)) / moveLengthSq)
+      );
+      const closestX = fromX + moveX * projection;
+      const closestZ = fromZ + moveZ * projection;
+      const closestDistanceSq = closestX * closestX + closestZ * closestZ;
+
+      // If already touching/overlapping, allow only a monotonic move away from the obstacle.
+      // This also prevents a recovery movement from tunnelling through the obstacle centre.
+      if (startDistance <= clearance + 0.001) {
+        const movingOutward = endDistance > startDistance + 0.001;
+        const segmentInitiallyMovesAway = closestDistanceSq >= startDistance * startDistance - 1e-6;
+        if (!movingOutward || !segmentInitiallyMovesAway) return obs;
+        continue;
+      }
+
+      // Include a tiny numerical tolerance so exact tangencies are resolved consistently.
+      if (closestDistanceSq <= (clearance + 0.001) * (clearance + 0.001)) {
         return obs;
       }
     }
@@ -653,7 +694,7 @@ export class FieldMissionEngine {
     const rate = this.toolFiring ? 3.2 : 0.85;
     this.nozzleTempC += (targetNozzle - this.nozzleTempC) * Math.min(1, dt * rate);
 
-    const targetPi = this.running || this.controlMode === 'manual' ? 58.4 : 52.5;
+    const targetPi = this.running || this.controlMode !== 'auto' ? 58.4 : 52.5;
     this.piTempC += (targetPi - this.piTempC) * Math.min(1, dt * 0.45);
 
     if (this.state === 'REROUTING') {
@@ -734,16 +775,18 @@ export class FieldMissionEngine {
     // =========================================================================
     // MANUAL OPERATOR DRIVE MODE
     // =========================================================================
-    if (this.controlMode === 'manual') {
+    if (this.controlMode !== 'auto') {
       this.missionTimeS += clampedDt;
       const throttle = (manualInput.forward ? 1 : 0) - (manualInput.backward ? 1 : 0);
       const steer = (manualInput.left ? 1 : 0) - (manualInput.right ? 1 : 0);
 
       const mudFactor = this.inMudPatch ? 0.56 : 1.0;
-      const maxSpeed = 0.58 * mudFactor;
+      const soilFactor = Math.max(0.68, 1 - this.soilMoisturePct * 0.0024 + this.soilCompactionPct * 0.0007);
+      const maxSpeed = 0.58 * mudFactor * soilFactor;
       const maxTurn = 1.95;
 
-      const tofNearObstacle = hasImuTof && this.tofDistanceMm <= 240 && throttle > 0;
+      const assistedClearanceMm = this.controlMode === 'assisted' ? 520 : 240;
+      const tofNearObstacle = hasImuTof && this.tofDistanceMm <= assistedClearanceMm && throttle > 0;
       const targetLin = tofNearObstacle ? 0 : throttle * maxSpeed;
       const targetAng = steer * maxTurn;
 
@@ -760,38 +803,45 @@ export class FieldMissionEngine {
         Math.min(24, this.z - Math.sin(nextHeading) * this.linearVelMps * clampedDt)
       );
 
-      // Physical bumper/chassis collision check OR front ToF halt
-      const collidedObs =
-        this.detectSolidObstacleCollision(nextX, nextZ) ??
-        (tofNearObstacle ? this.findNearestBlockingObstacle(0.55, true) : null);
+      // Keep physical contact separate from a simulated ToF proximity stop.
+      const physicalCollision = this.detectSolidObstacleCollision(nextX, nextZ);
+      const proximityObstacle =
+        !physicalCollision && tofNearObstacle
+          ? this.findNearestBlockingObstacle(0.55, true)
+          : null;
+      const blockedObstacle = physicalCollision ?? proximityObstacle;
 
       this.headingRad = nextHeading;
 
-      if (collidedObs) {
+      if (blockedObstacle) {
         this.linearVelMps = 0;
         this.state = 'OBSTACLE_HOLD';
-        this.collisionHalted = true;
-        const obsLabel = this.formatObstacleLabel(collidedObs.kind);
-        this.lastCollisionLabel = obsLabel;
+        this.collisionHalted = Boolean(physicalCollision);
+        const obsLabel = this.formatObstacleLabel(blockedObstacle.kind);
         const distMm = Math.max(
           0,
-          Math.round((Math.hypot(this.x - collidedObs.x, this.z - collidedObs.z) - 0.15 - collidedObs.radius) * 1000)
+          Math.round((Math.hypot(this.x - blockedObstacle.x, this.z - blockedObstacle.z) - 0.15 - blockedObstacle.radius) * 1000)
         );
-        this.pathDecision = `Path Blocked: collision with ${obsLabel} (${distMm} mm)`;
-        this.statusNote = `PATH BLOCKED — Rover halted at ${obsLabel} (${distMm} mm). Reverse (S) or clear obstacle.`;
+        this.lastCollisionLabel = physicalCollision ? obsLabel : `Proximity stop: ${obsLabel}`;
+        this.pathDecision = physicalCollision
+          ? `Path Blocked: physical collision with ${obsLabel} (${distMm} mm)`
+          : `${this.controlMode === 'assisted' ? 'Assisted' : 'Manual'} proximity stop: ${obsLabel} inside the ${assistedClearanceMm} mm sensor envelope.`;
+        this.statusNote = physicalCollision
+          ? `PHYSICAL COLLISION — Rover halted at ${obsLabel} (${distMm} mm). Reverse (S) or clear obstacle.`
+          : `PROXIMITY STOP — ${obsLabel} detected by simulated ToF. Review clearance, then steer around or reverse.`;
 
-        if (this.latchedCollisionObsId !== collidedObs.id) {
-          this.latchedCollisionObsId = collidedObs.id;
+        if (physicalCollision && this.latchedCollisionObsId !== blockedObstacle.id) {
+          this.latchedCollisionObsId = blockedObstacle.id;
           this.collisionCount += 1;
           events.obstacleTriggered = true;
           events.obstacleCollision = {
-            obstacleId: collidedObs.id,
-            kind: collidedObs.kind,
+            obstacleId: blockedObstacle.id,
+            kind: blockedObstacle.kind,
             label: obsLabel,
             distanceMm: distMm,
-            mode: 'manual',
-            x: collidedObs.x,
-            z: collidedObs.z,
+            mode: this.controlMode,
+            x: blockedObstacle.x,
+            z: blockedObstacle.z,
           };
         }
       } else {
@@ -982,7 +1032,8 @@ export class FieldMissionEngine {
       this.angularVelRadS = Math.max(-2.1, Math.min(2.1, headingErr * 4.8));
       const turnSlowdown = Math.max(0.42, 1 - Math.abs(headingErr) * 0.6);
       const mudFactor = this.inMudPatch ? 0.6 : 1.0;
-      this.linearVelMps = 0.36 * turnSlowdown * mudFactor;
+      const soilFactor = Math.max(0.68, 1 - this.soilMoisturePct * 0.0024 + this.soilCompactionPct * 0.0007);
+      this.linearVelMps = 0.36 * turnSlowdown * mudFactor * soilFactor;
 
       const nextHeading = normalizeAngleRad(this.headingRad + this.angularVelRadS * clampedDt);
       const nextX = this.x + Math.cos(nextHeading) * this.linearVelMps * clampedDt;

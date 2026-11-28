@@ -75,6 +75,13 @@ interface Props {
   onClearLog?: () => void;
 }
 
+const FIELD_SCENARIOS = [
+  { id: 'starter', label: 'Starter plot', fieldType: 'tomato' as CropFieldId, seed: 42, note: 'Balanced starter environment' },
+  { id: 'dense', label: 'Dense growth trial', fieldType: 'chili' as CropFieldId, seed: 93, note: 'Higher weed-density crop environment' },
+  { id: 'precision', label: 'Precision crop trial', fieldType: 'lettuce' as CropFieldId, seed: 217, note: 'Low-canopy crop recognition environment' },
+  { id: 'mixed', label: 'Mixed field trial', fieldType: 'corn' as CropFieldId, seed: 314, note: 'Variable obstacle placement and crop layout' },
+] as const;
+
 const DEFAULT_INSTALLED: PartId[] = ['chassis_deck'];
 const ALL_PART_IDS: PartId[] = ROVER_PARTS.map((p) => p.id);
 
@@ -139,6 +146,7 @@ export const Rover3DGame: React.FC<Props> = ({
   // Start directly in the 3D multi-field Bangladesh farmland with full rover assembled (Workshop remains 1 click away)
   const [phase, setPhase] = useState<GamePhase>('field');
   const [fieldType, setFieldType] = useState<CropFieldId>('tomato');
+  const [scenarioId, setScenarioId] = useState<string>('starter');
   const [installedSet, setInstalledSet] = useState<Set<PartId>>(
     () => new Set<PartId>(ALL_PART_IDS)
   );
@@ -163,6 +171,28 @@ export const Rover3DGame: React.FC<Props> = ({
   const [muted, setMuted] = useState<boolean>(false);
   const [servoTestActive, setServoTestActive] = useState<boolean>(false);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [observerMode, setObserverMode] = useState(false);
+  const [observerRiding, setObserverRiding] = useState(false);
+  const [fieldEditorActive, setFieldEditorActive] = useState(false);
+  const [editorHazard, setEditorHazard] = useState<FieldObstacleKind | 'paint'>('rock');
+  const [soilMoisture, setSoilMoisture] = useState(32);
+  const soilMoistureRef = useRef(32);
+  const [soilCompaction, setSoilCompaction] = useState(45);
+  const [fieldWeather, setFieldWeather] = useState<'clear' | 'overcast' | 'rain'>('clear');
+  const [hasSavedField, setHasSavedField] = useState(() => {
+    try { return typeof window !== 'undefined' && Boolean(window.localStorage.getItem('weeding-rover-field-preset-v1')); }
+    catch { return false; }
+  });
+  const fieldEditorRef = useRef(false);
+  const editorHazardRef = useRef<FieldObstacleKind | 'paint'>('rock');
+  const soilPaintRef = useRef<Array<{ x: number; z: number; moisture: number }>>([]);
+  const observerWalkTimeRef = useRef(0);
+  const observerModeRef = useRef(false);
+  const observerRidingRef = useRef(false);
+  const observerPositionRef = useRef(new THREE.Vector3(-0.55, 0, -2.2));
+  const observerYawRef = useRef(0);
+  const observerKeysRef = useRef({ forward: false, backward: false, left: false, right: false });
+  const observerLimbsRef = useRef<{ leftLeg: THREE.Group; rightLeg: THREE.Group; leftArm: THREE.Group; rightArm: THREE.Group; body: THREE.Group } | null>(null);
 
   const gantryCamCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const maixCamCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -367,6 +397,7 @@ export const Rover3DGame: React.FC<Props> = ({
 
   const handleSelectFieldType = useCallback((nextFieldType: CropFieldId) => {
     setFieldType(nextFieldType);
+    setScenarioId('custom');
     engineRef.current.setFieldType(nextFieldType);
     envHandleRef.current?.setFieldType(nextFieldType);
     const snap = engineRef.current.getFieldAnalyticsSnapshot();
@@ -391,6 +422,15 @@ export const Rover3DGame: React.FC<Props> = ({
     }
     onLogRef.current?.(`[Field] Switched crop environment to ${spec.name} (${spec.modelClass}).`);
   }, []);
+
+  const handleSelectScenario = useCallback((id: string) => {
+    const scenario = FIELD_SCENARIOS.find((item) => item.id === id);
+    if (!scenario) return;
+    handleSelectFieldType(scenario.fieldType);
+    engineRef.current.resetField(scenario.seed);
+    setScenarioId(scenario.id);
+    onLogRef.current?.(`[Field] Loaded ${scenario.label}: ${scenario.note} (seed ${scenario.seed}).`);
+  }, [handleSelectFieldType]);
 
   const handleSetObstaclePolicy = useCallback((policy: ObstaclePolicy) => {
     engineRef.current.setObstaclePolicy(policy);
@@ -504,6 +544,11 @@ export const Rover3DGame: React.FC<Props> = ({
     if (mode === 'manual') {
       engineRef.current.running = false;
       engineRef.current.statusNote = 'Manual drive active — use WASD/Arrows to steer & F to fire tool.';
+    } else if (mode === 'assisted') {
+      engineRef.current.running = false;
+      engineRef.current.statusNote = installedRef.current.has('imu_tof')
+        ? 'Assisted drive active — manual steering with an expanded 520 mm simulated ToF safety envelope.'
+        : 'Assisted drive selected, but the ToF module is not installed. Install the sensor to enable early proximity stops.';
     } else {
       engineRef.current.statusNote = 'Autonomous Boustrophedon mode ready — click Start Mission.';
     }
@@ -523,12 +568,34 @@ export const Rover3DGame: React.FC<Props> = ({
         return;
       }
       if (e.code === 'Escape') {
+        if (observerModeRef.current) {
+          observerModeRef.current = false;
+          observerRidingRef.current = false;
+          setObserverMode(false);
+          setObserverRiding(false);
+          setCameraPreset('orbit');
+          camTransitionActiveRef.current = true;
+        }
         setRightPanelOpen(false);
+        return;
+      }
+      if (e.code === 'KeyE' && observerModeRef.current) {
+        observerRidingRef.current = !observerRidingRef.current;
+        observerYawRef.current = observerRidingRef.current ? 0 : engineRef.current.headingRad;
+        setObserverRiding(observerRidingRef.current);
+        if (!observerRidingRef.current) observerPositionRef.current.set(engineRef.current.x - 0.28, 0, engineRef.current.z - 0.24);
         return;
       }
 
       if (phaseRef.current !== 'field') return;
-
+      if (observerModeRef.current) {
+        switch (e.code) {
+          case 'KeyW': case 'ArrowUp': observerKeysRef.current.forward = true; e.preventDefault(); return;
+          case 'KeyS': case 'ArrowDown': observerKeysRef.current.backward = true; e.preventDefault(); return;
+          case 'KeyA': case 'ArrowLeft': observerKeysRef.current.left = true; e.preventDefault(); return;
+          case 'KeyD': case 'ArrowRight': observerKeysRef.current.right = true; e.preventDefault(); return;
+        }
+      }
       switch (e.code) {
         case 'KeyW':
         case 'ArrowUp':
@@ -562,6 +629,14 @@ export const Rover3DGame: React.FC<Props> = ({
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
+      if (observerModeRef.current) {
+        switch (e.code) {
+          case 'KeyW': case 'ArrowUp': observerKeysRef.current.forward = false; return;
+          case 'KeyS': case 'ArrowDown': observerKeysRef.current.backward = false; return;
+          case 'KeyA': case 'ArrowLeft': observerKeysRef.current.left = false; return;
+          case 'KeyD': case 'ArrowRight': observerKeysRef.current.right = false; return;
+        }
+      }
       switch (e.code) {
         case 'KeyW':
         case 'ArrowUp':
@@ -702,8 +777,50 @@ export const Rover3DGame: React.FC<Props> = ({
     roverRigRef.current = roverRig;
     scene.add(roverRig.root);
 
+    // Miniature observer character; scale is intentionally matched to the rover's metre-based world.
+    const observer = new THREE.Group();
+    const observerSuit = new THREE.MeshStandardMaterial({ color: 0x2f855a, roughness: 0.82 });
+    const observerSkin = new THREE.MeshStandardMaterial({ color: 0xd9a77c, roughness: 0.9 });
+    const observerBoots = new THREE.MeshStandardMaterial({ color: 0x25332d, roughness: 0.95 });
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, 0.018, 3, 6), observerSuit);
+    torso.position.y = 0;
+    observer.add(torso);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.008, 10, 8), observerSkin);
+    head.position.y = 0.02;
+    observer.add(head);
+    const body = new THREE.Group();
+    body.position.y = 0.034;
+    body.add(torso, head);
+    observer.add(body);
+    const makeLimb = (x: number, y: number, material: THREE.Material, length: number) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(x, y, 0);
+      const limb = new THREE.Mesh(new THREE.CapsuleGeometry(0.0045, length, 2, 5), material);
+      limb.position.y = -length * 0.48;
+      pivot.add(limb);
+      observer.add(pivot);
+      return pivot;
+    };
+    const leftLeg = makeLimb(-0.005, 0.023, observerBoots, 0.016);
+    const rightLeg = makeLimb(0.005, 0.023, observerBoots, 0.016);
+    const leftArm = makeLimb(-0.012, 0.043, observerSuit, 0.014);
+    const rightArm = makeLimb(0.012, 0.043, observerSuit, 0.014);
+    observerLimbsRef.current = { leftLeg, rightLeg, leftArm, rightArm, body };
+    observer.position.copy(observerPositionRef.current);
+    observer.visible = false;
+    scene.add(observer);
+
+    const editorGround = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.55, 2.55),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, colorWrite: false, depthWrite: false, side: THREE.DoubleSide })
+    );
+    editorGround.rotation.x = -Math.PI / 2;
+    editorGround.position.y = 0.006;
+    scene.add(editorGround);
+
     const envHandle = buildGameEnvironments(textures);
     envHandleRef.current = envHandle;
+    envHandle.setSoilMoisture(soilMoisture);
     scene.add(envHandle.workshopGroup);
     scene.add(envHandle.fieldGroup);
 
@@ -756,10 +873,34 @@ export const Rover3DGame: React.FC<Props> = ({
       const dist = Math.hypot(ev.clientX - pointerDownXY.x, ev.clientY - pointerDownXY.y);
       pointerDownXY = null;
       if (dist > 6) return; // Dragged camera, not a click
-      const pid = pickPartAtEvent(ev);
-      if (pid) {
-        handleClick3DPartRef.current(pid);
+      if (phaseRef.current === 'field' && fieldEditorRef.current) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        _rayMouse.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+        _rayMouse.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+        raycaster.layers.set(0);
+        raycaster.setFromCamera(_rayMouse, camera);
+        const groundHit = raycaster.intersectObject(editorGround, false)[0];
+        raycaster.layers.set(1);
+        if (groundHit) {
+          if (editorHazardRef.current === 'paint') {
+            const patch = { x: groundHit.point.x, z: groundHit.point.z, moisture: soilMoistureRef.current };
+            soilPaintRef.current.push(patch);
+            if (soilPaintRef.current.length > 48) soilPaintRef.current.shift();
+            envHandle.paintSoilAt(patch.x, patch.z, patch.moisture);
+            onLogRef.current?.('[Field Editor] Painted a soil moisture patch at (' + patch.x.toFixed(2) + ', ' + patch.z.toFixed(2) + ').');
+          } else {
+            const placed = engineRef.current.addObstacleAt(editorHazardRef.current, groundHit.point.x, groundHit.point.z);
+            if (placed) {
+              envHandle.syncFieldEntities(engineRef.current.crops, engineRef.current.weeds, engineRef.current.obstacles);
+              envHandle.syncPathVisualization(engineRef.current.getPathVisualization());
+              onLogRef.current?.('[Field Editor] Placed ' + editorHazardRef.current + ' at (' + groundHit.point.x.toFixed(2) + ', ' + groundHit.point.z.toFixed(2) + ').');
+            } else onLogRef.current?.('[Field Editor] ' + engineRef.current.statusNote);
+          }
+        }
+        return;
       }
+      const pid = pickPartAtEvent(ev);
+      if (pid) handleClick3DPartRef.current(pid);
     };
 
     renderer.domElement.addEventListener('pointermove', onPointerMove);
@@ -1288,7 +1429,57 @@ export const Rover3DGame: React.FC<Props> = ({
         }
       }
 
-      controls.update();
+      if (curPhase === 'field' && observerModeRef.current) {
+        if (observerRidingRef.current) {
+          const seatWorld = roverRig.root.localToWorld(new THREE.Vector3(-0.10, 0.285, 0.13));
+          observer.position.copy(seatWorld);
+          observer.rotation.y = engine.headingRad + observerYawRef.current;
+        } else {
+          const keys = observerKeysRef.current;
+          const turn = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+          observerYawRef.current -= turn * dt * 2.1;
+          const drive = (keys.forward ? 1 : 0) - (keys.backward ? 1 : 0);
+          const speed = 0.19;
+          const nextX = observerPositionRef.current.x + Math.cos(observerYawRef.current) * drive * speed * dt;
+          const nextZ = observerPositionRef.current.z - Math.sin(observerYawRef.current) * drive * speed * dt;
+          const blocked = (x: number, z: number) => engine.obstacles.some(
+            (obstacle) => obstacle.active && Math.hypot(obstacle.x - x, obstacle.z - z) < obstacle.radius + 0.055
+          );
+          const safeX = THREE.MathUtils.clamp(nextX, -1.48, 1.48);
+          const safeZ = THREE.MathUtils.clamp(nextZ, -1.18, 1.18);
+          if (!blocked(safeX, safeZ)) observerPositionRef.current.set(safeX, 0, safeZ);
+          else {
+            if (!blocked(safeX, observerPositionRef.current.z)) observerPositionRef.current.x = safeX;
+            if (!blocked(observerPositionRef.current.x, safeZ)) observerPositionRef.current.z = safeZ;
+          }
+          observer.position.copy(observerPositionRef.current);
+          if (Math.abs(drive) > 0.01) observerWalkTimeRef.current += dt * 10;
+          else observerWalkTimeRef.current = THREE.MathUtils.damp(observerWalkTimeRef.current, Math.round(observerWalkTimeRef.current / Math.PI) * Math.PI, 4, dt);
+          observer.rotation.y = observerYawRef.current;
+        }
+        observer.visible = true;
+        controls.enabled = false;
+        const yaw = observerRidingRef.current ? engine.headingRad + observerYawRef.current : observerYawRef.current;
+        const limbs = observerLimbsRef.current;
+        if (limbs) {
+          const gait = observerRidingRef.current ? 0 : Math.sin(observerWalkTimeRef.current) * 0.58;
+          limbs.leftLeg.rotation.x = gait;
+          limbs.rightLeg.rotation.x = -gait;
+          limbs.leftArm.rotation.x = -gait * 0.72;
+          limbs.rightArm.rotation.x = gait * 0.72;
+          limbs.body.position.y = 0.034 + (Math.abs(gait) > 0.04 ? Math.abs(Math.sin(observerWalkTimeRef.current * 2)) * 0.002 : 0);
+        }
+        const eye = observer.position.clone().add(new THREE.Vector3(0, 0.105, 0));
+        const look = eye.clone().add(new THREE.Vector3(Math.cos(yaw) * 0.19, -0.045, -Math.sin(yaw) * 0.19));
+        const offset = new THREE.Vector3(-Math.cos(yaw) * 0.145, 0.025, Math.sin(yaw) * 0.145);
+        camera.position.copy(eye).add(offset);
+        controls.target.copy(look);
+        camera.lookAt(look);
+      } else {
+        observer.visible = false;
+        controls.enabled = true;
+        controls.update();
+      }
       renderer.render(scene, camera);
 
       // Render BOTH real Three.js onboard cameras to the right-side dual monitor canvases
@@ -1695,6 +1886,14 @@ export const Rover3DGame: React.FC<Props> = ({
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       roverRig.dispose();
+      observerSuit.dispose();
+      observerSkin.dispose();
+      observerBoots.dispose();
+      observer.traverse((obj) => { if (obj instanceof THREE.Mesh) obj.geometry.dispose(); });
+      scene.remove(observer);
+      scene.remove(editorGround);
+      editorGround.geometry.dispose();
+      (editorGround.material as THREE.Material).dispose();
       envHandle.dispose();
       textures.dispose();
       onboardRT.dispose();
@@ -1706,6 +1905,96 @@ export const Rover3DGame: React.FC<Props> = ({
   const activeInspectSpec = PART_BY_ID[hoveredPartId ?? selectedPartId] ?? ROVER_PARTS[0];
   const nextPart = getNextInstallablePart(installedSet);
 
+  const toggleObserverMode = () => {
+    if (phase !== 'field') return;
+    const next = !observerMode;
+    observerModeRef.current = next;
+    observerRidingRef.current = false;
+    fieldEditorRef.current = false;
+    setFieldEditorActive(false);
+    setObserverMode(next);
+    setObserverRiding(false);
+    observerKeysRef.current = { forward: false, backward: false, left: false, right: false };
+    if (next) {
+      observerPositionRef.current.set(engineRef.current.x + 0.32, 0, engineRef.current.z - 0.28);
+      observerYawRef.current = engineRef.current.headingRad;
+      onLogRef.current?.('[Explorer] Miniature field observer entered — WASD to walk, E to ride the rover.');
+    } else {
+      setCameraPreset('orbit');
+      camTransitionActiveRef.current = true;
+      onLogRef.current?.('[Explorer] Returned to engineering camera.');
+    }
+  };
+
+  const toggleFieldEditor = () => {
+    const next = !fieldEditorActive;
+    fieldEditorRef.current = next;
+    setFieldEditorActive(next);
+    if (next && observerModeRef.current) {
+      observerModeRef.current = false; observerRidingRef.current = false;
+      setObserverMode(false); setObserverRiding(false); setCameraPreset('orbit');
+    }
+    onLogRef.current?.(next ? '[Field Editor] Click the plot to place the selected hazard.' : '[Field Editor] Placement mode closed.');
+  };
+  const setEditorTool = (kind: FieldObstacleKind | 'paint') => { editorHazardRef.current = kind; setEditorHazard(kind); };
+  const updateSoilProfile = (moisture: number, compaction: number) => {
+    setSoilMoisture(moisture); soilMoistureRef.current = moisture; setSoilCompaction(compaction);
+    engineRef.current.setSoilProperties(moisture, compaction);
+    envHandleRef.current?.setSoilMoisture(moisture);
+  };
+  const setWeather = (weather: 'clear' | 'overcast' | 'rain') => {
+    setFieldWeather(weather);
+    const scene = sceneObjRef.current;
+    const sky = CROP_FIELD_BY_ID[fieldTypeRef.current].skyTintHex;
+    const palette = weather === 'rain' ? { sky: 0x697b7a, fog: 0x788b88, density: 0.014 }
+      : weather === 'overcast' ? { sky: 0xaab5ad, fog: 0xb1bcb3, density: 0.011 }
+      : { sky, fog: sky, density: 0.0085 };
+    if (scene) {
+      (scene.background as THREE.Color).setHex(palette.sky);
+      if (scene.fog instanceof THREE.FogExp2) { scene.fog.color.setHex(palette.fog); scene.fog.density = palette.density; }
+    }
+  };
+  const saveFieldPreset = () => {
+    const snapshot = { fieldType, soilMoisture, soilCompaction, fieldWeather,
+      hazards: engineRef.current.obstacles.filter((item) => item.active).map(({ kind, x, z }) => ({ kind, x, z })),
+      soilPaint: soilPaintRef.current };
+    try {
+      window.localStorage.setItem('weeding-rover-field-preset-v1', JSON.stringify(snapshot));
+      setHasSavedField(true); onLogRef.current?.('[Field Editor] Environment saved in this browser.');
+    } catch { onLogRef.current?.('[Field Editor] Browser storage unavailable; environment was not saved.'); }
+  };
+  const loadFieldPreset = () => {
+    try {
+      const raw = window.localStorage.getItem('weeding-rover-field-preset-v1');
+      if (!raw) return;
+      const saved = JSON.parse(raw) as { fieldType: CropFieldId; soilMoisture: number; soilCompaction: number;
+        fieldWeather: 'clear' | 'overcast' | 'rain'; hazards: Array<{ kind: FieldObstacleKind; x: number; z: number }>;
+        soilPaint?: Array<{ x: number; z: number; moisture: number }> };
+      handleSelectFieldType(saved.fieldType);
+      engineRef.current.clearObstacles();
+      saved.hazards.forEach((item) => engineRef.current.addObstacleAt(item.kind, item.x, item.z));
+      envHandleRef.current?.clearSoilPaint();
+      soilPaintRef.current = saved.soilPaint ?? [];
+      soilPaintRef.current.forEach((patch) => envHandleRef.current?.paintSoilAt(patch.x, patch.z, patch.moisture));
+      updateSoilProfile(saved.soilMoisture, saved.soilCompaction); setWeather(saved.fieldWeather);
+      envHandleRef.current?.syncFieldEntities(engineRef.current.crops, engineRef.current.weeds, engineRef.current.obstacles);
+      setHasSavedField(true); onLogRef.current?.('[Field Editor] Saved environment restored.');
+    } catch { onLogRef.current?.('[Field Editor] Saved environment could not be loaded.'); }
+  };
+  const setObserverKey = (key: 'forward' | 'backward' | 'left' | 'right', active: boolean) => {
+    observerKeysRef.current[key] = active;
+  };
+
+  const toggleObserverRide = () => {
+    if (!observerModeRef.current) return;
+    const next = !observerRidingRef.current;
+    observerRidingRef.current = next;
+    observerYawRef.current = next ? 0 : engineRef.current.headingRad;
+    setObserverRiding(next);
+    if (!next) observerPositionRef.current.set(engineRef.current.x - 0.28, 0, engineRef.current.z - 0.24);
+    onLogRef.current?.(next ? '[Explorer] Mounted the rover observer perch.' : '[Explorer] Dismounted to the field.');
+  };
+
   const setManualKey = (key: keyof ManualInputState, active: boolean) => {
     manualInputRef.current[key] = active;
   };
@@ -1714,6 +2003,63 @@ export const Rover3DGame: React.FC<Props> = ({
     <div className="relative w-full h-[calc(100vh-56px)] min-h-[580px] overflow-hidden bg-[#18221e] select-none">
       {/* Dedicated isolated WebGL canvas container (zero React children) */}
       <div ref={canvasMountRef} className="absolute inset-0 w-full h-full touch-none" />
+
+      {phase === 'field' && (
+        <>
+          <div className="absolute top-4 right-[min(410px,4vw)] z-20 flex flex-wrap justify-end gap-2 pointer-events-auto">
+            <button type="button" onClick={toggleObserverMode} className={`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer ${observerMode ? 'bg-emerald-500 text-[#102017] border-emerald-300' : 'bg-[#111917]/90 text-white border-white/20'}`}>
+              {observerMode ? 'Exit Field Explorer' : 'Become Tiny · Explore Field'}
+            </button>
+            <button type="button" onClick={toggleFieldEditor} className={`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer ${fieldEditorActive ? 'bg-amber-400 text-[#201b10]' : 'bg-[#111917]/90 text-white border-white/20'}`}>
+              {fieldEditorActive ? 'Finish Editing' : 'Edit Field'}
+            </button>
+            {observerMode && <button type="button" onClick={toggleObserverRide} className="rounded-lg border border-amber-300/40 bg-amber-400 text-[#201b10] px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer">
+              {observerRiding ? 'Dismount Rover' : 'Ride on Rover'}
+            </button>}
+            {observerMode && <span className="basis-full text-right text-[10px] text-white/80 drop-shadow">
+              {observerRiding ? 'Riding · WASD to look · E to dismount' : 'WASD to walk · E to mount · Esc to exit'}
+            </span>}
+          </div>
+
+          {observerMode && !observerRiding && (
+            <div className="absolute bottom-24 left-4 z-20 grid grid-cols-3 gap-1 pointer-events-auto sm:hidden">
+              <span />
+              <button aria-label="Walk forward" onPointerDown={() => setObserverKey('forward', true)} onPointerUp={() => setObserverKey('forward', false)} onPointerCancel={() => setObserverKey('forward', false)} onPointerLeave={() => setObserverKey('forward', false)} className="h-12 w-12 rounded-lg border border-white/20 bg-[#111917]/90 text-white text-lg touch-none">▲</button>
+              <span />
+              <button aria-label="Turn left" onPointerDown={() => setObserverKey('left', true)} onPointerUp={() => setObserverKey('left', false)} onPointerCancel={() => setObserverKey('left', false)} onPointerLeave={() => setObserverKey('left', false)} className="h-12 w-12 rounded-lg border border-white/20 bg-[#111917]/90 text-white text-lg touch-none">◀</button>
+              <button aria-label="Walk backward" onPointerDown={() => setObserverKey('backward', true)} onPointerUp={() => setObserverKey('backward', false)} onPointerCancel={() => setObserverKey('backward', false)} onPointerLeave={() => setObserverKey('backward', false)} className="h-12 w-12 rounded-lg border border-white/20 bg-[#111917]/90 text-white text-lg touch-none">▼</button>
+              <button aria-label="Turn right" onPointerDown={() => setObserverKey('right', true)} onPointerUp={() => setObserverKey('right', false)} onPointerCancel={() => setObserverKey('right', false)} onPointerLeave={() => setObserverKey('right', false)} className="h-12 w-12 rounded-lg border border-white/20 bg-[#111917]/90 text-white text-lg touch-none">▶</button>
+            </div>
+          )}
+
+          {fieldEditorActive && (
+            <div className="absolute bottom-24 right-4 z-20 w-[min(300px,calc(100vw-2rem))] rounded-xl border border-white/15 bg-[#111917]/95 p-3 text-white shadow-2xl pointer-events-auto space-y-3">
+              <div className="flex items-center justify-between"><span className="text-xs font-semibold">Field Editor</span><span className="text-[10px] text-amber-300">Click plot to place</span></div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['rock', 'crate', 'mud', 'paint'] as Array<FieldObstacleKind | 'paint'>).map((kind) => (
+                  <button key={kind} type="button" onClick={() => setEditorTool(kind)} className={`rounded-md border py-2 text-[11px] capitalize ${editorHazard === kind ? 'border-amber-300 bg-amber-400/20 text-amber-100' : 'border-white/10 bg-white/5 text-slate-300'}`}>{kind}</button>
+                ))}
+              </div>
+              <label className="block text-[10px] text-slate-300">Soil moisture · {soilMoisture}%
+                <input aria-label="Soil moisture" type="range" min="0" max="100" value={soilMoisture} onChange={(e) => updateSoilProfile(Number(e.target.value), soilCompaction)} className="w-full accent-sky-400" />
+              </label>
+              <label className="block text-[10px] text-slate-300">Soil compaction · {soilCompaction}%
+                <input aria-label="Soil compaction" type="range" min="0" max="100" value={soilCompaction} onChange={(e) => updateSoilProfile(soilMoisture, Number(e.target.value))} className="w-full accent-amber-400" />
+              </label>
+              <label className="block text-[10px] text-slate-300">Weather
+                <select aria-label="Weather" value={fieldWeather} onChange={(e) => setWeather(e.target.value as 'clear' | 'overcast' | 'rain')} className="mt-1 w-full rounded-md border border-white/15 bg-[#26352f] px-2 py-1.5 text-xs text-white">
+                  <option value="clear">Clear</option><option value="overcast">Overcast</option><option value="rain">Rain / low visibility</option>
+                </select>
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={saveFieldPreset} className="rounded-md bg-emerald-600 py-2 text-[11px] font-semibold hover:bg-emerald-500">Save environment</button>
+                <button type="button" onClick={loadFieldPreset} disabled={!hasSavedField} className="rounded-md border border-white/15 py-2 text-[11px] font-semibold text-slate-200 disabled:opacity-40">Load saved</button>
+              </div>
+              <p className="text-[10px] leading-relaxed text-slate-400">Moisture changes soil appearance and traction. Compaction affects rolling resistance. Weather changes scene atmosphere; rain physics are not yet modeled.</p>
+            </div>
+          )}
+        </>
+      )}
 
       {/* Graceful WebGL fallback if unavailable */}
       {webglError && (
@@ -1816,16 +2162,16 @@ export const Rover3DGame: React.FC<Props> = ({
         </div>
 
         {/* Active Collision Halt Alert Strip */}
-        {phase === 'field' && hud.collisionHalted && (
+        {phase === 'field' && hud.roverState === 'OBSTACLE_HOLD' && (
           <div className="pointer-events-auto rounded-lg bg-[#2a1215]/95 border border-rose-500/70 px-3.5 py-2 text-white shadow-xl flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
               <div className="text-xs leading-tight min-w-0">
                 <div className="font-semibold text-rose-200">
-                  Path Blocked · Rover Halted
+                  {hud.collisionHalted ? 'Physical Collision · Rover Halted' : 'Proximity Stop · Rover Holding'}
                 </div>
                 <div className="text-[11px] text-rose-200/80 font-mono tabular-nums truncate">
-                  Collision: {hud.lastCollisionLabel ?? 'solid obstacle'} · ToF {hud.tofDistanceMm} mm
+                  {hud.collisionHalted ? 'Collision' : 'Sensor'}: {hud.lastCollisionLabel ?? 'solid obstacle'} · ToF {hud.tofDistanceMm} mm
                 </div>
               </div>
             </div>
@@ -1921,7 +2267,7 @@ export const Rover3DGame: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Unified Right-Side Panel: Dual Real WebGL Cameras + Part Specs + Recharts Sensor Analytics */}
+      {/* Unified inspector: camera sensors, field configuration, collision diagnostics, specifications, and analytics */}
       <RoverRightPanel
         open={rightPanelOpen}
         activeTab={rightPanelTab}
@@ -2210,10 +2556,10 @@ export const Rover3DGame: React.FC<Props> = ({
                         ? 'bg-emerald-600/30 border border-emerald-400/50 text-emerald-200'
                         : 'bg-white/10 hover:bg-white/15 text-slate-200'
                     }`}
-                    title="Toggle Part Specs & Live Camera right panel (I)"
+                    title="Toggle the rover inspector and field configuration panel (I)"
                   >
                     <PanelRight className="w-3.5 h-3.5" />
-                    <span>Specs & Cam</span>
+                    <span>Inspector</span>
                   </button>
 
                   <button
@@ -2262,6 +2608,18 @@ export const Rover3DGame: React.FC<Props> = ({
                     </button>
                     <button
                       type="button"
+                      onClick={() => handleModeSwitch('assisted')}
+                      className={`px-2.5 py-1 rounded-md font-medium cursor-pointer whitespace-nowrap ${
+                        controlMode === 'assisted'
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                      title="Manual steering with earlier simulated obstacle stopping and route guidance."
+                    >
+                      Assisted
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => handleModeSwitch('manual')}
                       className={`px-2.5 py-1 rounded-md font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap ${
                         controlMode === 'manual'
@@ -2270,7 +2628,7 @@ export const Rover3DGame: React.FC<Props> = ({
                       }`}
                     >
                       <Gamepad2 className="w-3.5 h-3.5" />
-                      <span>Manual Drive</span>
+                      <span>Manual</span>
                     </button>
                   </div>
 
@@ -2345,6 +2703,25 @@ export const Rover3DGame: React.FC<Props> = ({
                     <GitBranch className="w-3.5 h-3.5" />
                     <span>{hud.obstaclePolicy === 'reroute' ? 'Auto Reroute' : 'Collision Halt'}</span>
                   </button>
+
+                  {/* Curated field scenarios for learning and repeatable experiments */}
+                  <label className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/8 text-xs text-slate-200">
+                    <Compass className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span className="text-slate-400">Scenario</span>
+                    <select
+                      aria-label="Select field scenario"
+                      value={scenarioId}
+                      onChange={(e) => handleSelectScenario(e.target.value)}
+                      className="max-w-[132px] bg-transparent text-xs font-medium text-white outline-none cursor-pointer"
+                    >
+                      {FIELD_SCENARIOS.map((scenario) => (
+                        <option key={scenario.id} value={scenario.id} className="bg-slate-900 text-white">
+                          {scenario.label}
+                        </option>
+                      ))}
+                      <option value="custom" disabled className="bg-slate-900 text-slate-400">Custom field</option>
+                    </select>
+                  </label>
 
                   {/* 8-Crop Field Selector Dropdown */}
                   <label className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/8 text-xs text-slate-200">
@@ -2481,7 +2858,7 @@ export const Rover3DGame: React.FC<Props> = ({
               </div>
 
               {/* Compact On-Screen Touch/Mouse Drive Pad (only when Manual Drive active) */}
-              {controlMode === 'manual' && (
+              {controlMode !== 'auto' && (
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10 text-xs">
                   <div className="flex items-center gap-1.5">
                     {(
