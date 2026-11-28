@@ -15,6 +15,7 @@ export interface FieldEnvironmentHandle {
   workshopGroup: THREE.Group;
   fieldGroup: THREE.Group;
   setFieldType: (fieldType: CropFieldId) => void;
+  setSoilMoisture: (moisturePct: number) => void;
   syncFieldEntities: (
     crops: FieldPlant3D[],
     weeds: FieldWeed3D[],
@@ -1416,6 +1417,14 @@ export function buildGameEnvironments(
     return { alive, treated };
   };
 
+  const setSoilMoisture = (moisturePct: number) => {
+    const wetness = THREE.MathUtils.clamp(moisturePct / 100, 0, 1);
+    soilMat.color.lerpColors(new THREE.Color(0xffffff), new THREE.Color(0x9a806c), wetness * 0.72);
+    ridgeMat.color.lerpColors(new THREE.Color(0xb69579), new THREE.Color(0x80634f), wetness * 0.62);
+    soilMat.roughness = THREE.MathUtils.lerp(0.96, 0.72, wetness);
+    ridgeMat.roughness = THREE.MathUtils.lerp(0.96, 0.76, wetness);
+  };
+
   const setFieldType = (fieldType: CropFieldId) => {
     currentFieldType = fieldType;
     const spec = CROP_FIELD_BY_ID[fieldType];
@@ -1524,6 +1533,7 @@ export function buildGameEnvironments(
     workshopGroup,
     fieldGroup,
     setFieldType,
+    setSoilMoisture,
     syncFieldEntities,
     syncPathVisualization,
     spawnTreatmentParticles,
