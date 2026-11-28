@@ -310,7 +310,7 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
                 : 'text-slate-300 hover:text-white'
             }`}
           >
-            <AlertTriangle className="w-3.5 h-3.5" />
+            <ShieldAlert className="w-3.5 h-3.5" />
             <span>Collision</span>
           </button>
           <button
