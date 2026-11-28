@@ -16,6 +16,8 @@ export interface FieldEnvironmentHandle {
   fieldGroup: THREE.Group;
   setFieldType: (fieldType: CropFieldId) => void;
   setSoilMoisture: (moisturePct: number) => void;
+  paintSoilAt: (x: number, z: number, moisturePct: number) => void;
+  clearSoilPaint: () => void;
   syncFieldEntities: (
     crops: FieldPlant3D[],
     weeds: FieldWeed3D[],
@@ -1417,6 +1419,29 @@ export function buildGameEnvironments(
     return { alive, treated };
   };
 
+  const soilPaintGroup = new THREE.Group();
+  soilPaintGroup.name = 'UserPaintedSoilPatches';
+  fieldGroup.add(soilPaintGroup);
+  const paintSoilAt = (x: number, z: number, moisturePct: number) => {
+    const wetness = THREE.MathUtils.clamp(moisturePct / 100, 0, 1);
+    const material = trackMat(new THREE.MeshStandardMaterial({
+      color: new THREE.Color().lerpColors(new THREE.Color(0xb9a080), new THREE.Color(0x493b31), wetness),
+      roughness: THREE.MathUtils.lerp(0.98, 0.68, wetness),
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    }));
+    const patch = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.14, 24)), material);
+    patch.rotation.x = -Math.PI / 2;
+    patch.position.set(x, 0.018, z);
+    patch.renderOrder = 3;
+    soilPaintGroup.add(patch);
+    while (soilPaintGroup.children.length > 48) soilPaintGroup.remove(soilPaintGroup.children[0]);
+  };
+  const clearSoilPaint = () => {
+    while (soilPaintGroup.children.length) soilPaintGroup.remove(soilPaintGroup.children[0]);
+  };
+
   const setSoilMoisture = (moisturePct: number) => {
     const wetness = THREE.MathUtils.clamp(moisturePct / 100, 0, 1);
     soilMat.color.lerpColors(new THREE.Color(0xffffff), new THREE.Color(0x9a806c), wetness * 0.72);
@@ -1534,6 +1559,8 @@ export function buildGameEnvironments(
     fieldGroup,
     setFieldType,
     setSoilMoisture,
+    paintSoilAt,
+    clearSoilPaint,
     syncFieldEntities,
     syncPathVisualization,
     spawnTreatmentParticles,
