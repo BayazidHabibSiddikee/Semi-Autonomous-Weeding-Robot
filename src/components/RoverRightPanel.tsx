@@ -416,7 +416,11 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
               <div className="text-xs font-semibold text-emerald-200">How collision handling works</div>
               {hud.controlMode === 'manual' ? (
                 <p className="text-[11px] leading-relaxed text-slate-300">
-                  Manual mode checks the complete movement segment against each solid obstacle's clearance circle. This helps prevent the rover from skipping over small stones between simulation steps.
+                  Manual mode uses direct operator steering and swept movement checks against solid obstacle clearance circles.
+                </p>
+              ) : hud.controlMode === 'assisted' ? (
+                <p className="text-[11px] leading-relaxed text-slate-300">
+                  Assisted mode keeps operator steering but applies an earlier 520 mm simulated ToF stop envelope. The operator remains responsible for choosing the recovery direction.
                 </p>
               ) : (
                 <p className="text-[11px] leading-relaxed text-slate-300">
