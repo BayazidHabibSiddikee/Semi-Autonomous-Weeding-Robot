@@ -1982,19 +1982,60 @@ export const Rover3DGame: React.FC<Props> = ({
       <div ref={canvasMountRef} className="absolute inset-0 w-full h-full touch-none" />
 
       {phase === 'field' && (
-        <div className="absolute top-4 right-[min(410px,4vw)] z-20 flex flex-wrap justify-end gap-2 pointer-events-auto">
-          <button type="button" onClick={toggleObserverMode}
-            className={`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg transition-colors cursor-pointer ${observerMode ? 'bg-emerald-500 text-[#102017] border-emerald-300' : 'bg-[#111917]/90 text-white border-white/20 hover:bg-[#20372c]'}`}>
-            {observerMode ? 'Exit Field Explorer' : 'Become Tiny · Explore Field'}
-          </button>
-          {observerMode && <button type="button" onClick={toggleObserverRide}
-            className="rounded-lg border border-amber-300/40 bg-amber-400 text-[#201b10] px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer hover:bg-amber-300">
-            {observerRiding ? 'Dismount Rover' : 'Ride on Rover'}
-          </button>}
-          {observerMode && <span className="basis-full text-right text-[10px] text-white/80 drop-shadow">
-            {observerRiding ? 'Riding · WASD to look around · E to dismount' : 'WASD to walk · E to mount · Esc to exit'}
-          </span>}
-        </div>
+        <>
+          <div className="absolute top-4 right-[min(410px,4vw)] z-20 flex flex-wrap justify-end gap-2 pointer-events-auto">
+            <button type="button" onClick={toggleObserverMode} className={\`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer \${observerMode ? 'bg-emerald-500 text-[#102017] border-emerald-300' : 'bg-[#111917]/90 text-white border-white/20'}\`}>
+              {observerMode ? 'Exit Field Explorer' : 'Become Tiny · Explore Field'}
+            </button>
+            <button type="button" onClick={toggleFieldEditor} className={\`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer \${fieldEditorActive ? 'bg-amber-400 text-[#201b10]' : 'bg-[#111917]/90 text-white border-white/20'}\`}>
+              {fieldEditorActive ? 'Finish Editing' : 'Edit Field'}
+            </button>
+            {observerMode && <button type="button" onClick={toggleObserverRide} className="rounded-lg border border-amber-300/40 bg-amber-400 text-[#201b10] px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer">
+              {observerRiding ? 'Dismount Rover' : 'Ride on Rover'}
+            </button>}
+            {observerMode && <span className="basis-full text-right text-[10px] text-white/80 drop-shadow">
+              {observerRiding ? 'Riding · WASD to look · E to dismount' : 'WASD to walk · E to mount · Esc to exit'}
+            </span>}
+          </div>
+
+          {observerMode && !observerRiding && (
+            <div className="absolute bottom-24 left-4 z-20 grid grid-cols-3 gap-1 pointer-events-auto sm:hidden">
+              <span />
+              <button aria-label="Walk forward" onPointerDown={() => setObserverKey('forward', true)} onPointerUp={() => setObserverKey('forward', false)} onPointerCancel={() => setObserverKey('forward', false)} onPointerLeave={() => setObserverKey('forward', false)} className="h-12 w-12 rounded-lg border border-white/20 bg-[#111917]/90 text-white text-lg touch-none">▲</button>
+              <span />
+              <button aria-label="Turn left" onPointerDown={() => setObserverKey('left', true)} onPointerUp={() => setObserverKey('left', false)} onPointerCancel={() => setObserverKey('left', false)} onPointerLeave={() => setObserverKey('left', false)} className="h-12 w-12 rounded-lg border border-white/20 bg-[#111917]/90 text-white text-lg touch-none">◀</button>
+              <button aria-label="Walk backward" onPointerDown={() => setObserverKey('backward', true)} onPointerUp={() => setObserverKey('backward', false)} onPointerCancel={() => setObserverKey('backward', false)} onPointerLeave={() => setObserverKey('backward', false)} className="h-12 w-12 rounded-lg border border-white/20 bg-[#111917]/90 text-white text-lg touch-none">▼</button>
+              <button aria-label="Turn right" onPointerDown={() => setObserverKey('right', true)} onPointerUp={() => setObserverKey('right', false)} onPointerCancel={() => setObserverKey('right', false)} onPointerLeave={() => setObserverKey('right', false)} className="h-12 w-12 rounded-lg border border-white/20 bg-[#111917]/90 text-white text-lg touch-none">▶</button>
+            </div>
+          )}
+
+          {fieldEditorActive && (
+            <div className="absolute bottom-24 right-4 z-20 w-[min(300px,calc(100vw-2rem))] rounded-xl border border-white/15 bg-[#111917]/95 p-3 text-white shadow-2xl pointer-events-auto space-y-3">
+              <div className="flex items-center justify-between"><span className="text-xs font-semibold">Field Editor</span><span className="text-[10px] text-amber-300">Click plot to place</span></div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['rock', 'crate', 'mud'] as FieldObstacleKind[]).map((kind) => (
+                  <button key={kind} type="button" onClick={() => setEditorTool(kind)} className={\`rounded-md border py-2 text-[11px] capitalize \${editorHazard === kind ? 'border-amber-300 bg-amber-400/20 text-amber-100' : 'border-white/10 bg-white/5 text-slate-300'}\`}>{kind}</button>
+                ))}
+              </div>
+              <label className="block text-[10px] text-slate-300">Soil moisture · {soilMoisture}%
+                <input aria-label="Soil moisture" type="range" min="0" max="100" value={soilMoisture} onChange={(e) => updateSoilProfile(Number(e.target.value), soilCompaction)} className="w-full accent-sky-400" />
+              </label>
+              <label className="block text-[10px] text-slate-300">Soil compaction · {soilCompaction}%
+                <input aria-label="Soil compaction" type="range" min="0" max="100" value={soilCompaction} onChange={(e) => updateSoilProfile(soilMoisture, Number(e.target.value))} className="w-full accent-amber-400" />
+              </label>
+              <label className="block text-[10px] text-slate-300">Weather
+                <select aria-label="Weather" value={fieldWeather} onChange={(e) => setWeather(e.target.value as 'clear' | 'overcast' | 'rain')} className="mt-1 w-full rounded-md border border-white/15 bg-[#26352f] px-2 py-1.5 text-xs text-white">
+                  <option value="clear">Clear</option><option value="overcast">Overcast</option><option value="rain">Rain / low visibility</option>
+                </select>
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={saveFieldPreset} className="rounded-md bg-emerald-600 py-2 text-[11px] font-semibold hover:bg-emerald-500">Save environment</button>
+                <button type="button" onClick={loadFieldPreset} disabled={!hasSavedField} className="rounded-md border border-white/15 py-2 text-[11px] font-semibold text-slate-200 disabled:opacity-40">Load saved</button>
+              </div>
+              <p className="text-[10px] leading-relaxed text-slate-400">Moisture changes soil appearance and traction. Compaction affects rolling resistance. Weather changes scene atmosphere; rain physics are not yet modeled.</p>
+            </div>
+          )}
+        </>
       )}
 
       {/* Graceful WebGL fallback if unavailable */}
