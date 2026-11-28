@@ -1,10 +1,22 @@
-import React, { useCallback, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useState } from 'react';
 import { OctagonAlert, RotateCcw, Terminal } from 'lucide-react';
-import { NavigationWorkbench } from './components/NavigationWorkbench';
-import { WeedVisionView } from './components/WeedVisionView';
-import { Rover3DGame } from './components/Rover3DGame';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { LearnExploreView } from './components/LearnExploreView';
+
+const NavigationWorkbench = lazy(() => import('./components/NavigationWorkbench').then((module) => ({ default: module.NavigationWorkbench })));
+const WeedVisionView = lazy(() => import('./components/WeedVisionView').then((module) => ({ default: module.WeedVisionView })));
+const Rover3DGame = lazy(() => import('./components/Rover3DGame').then((module) => ({ default: module.Rover3DGame })));
+const LearnExploreView = lazy(() => import('./components/LearnExploreView').then((module) => ({ default: module.LearnExploreView })));
+
+function LabLoading() {
+  return (
+    <div className="flex min-h-[50vh] items-center justify-center" role="status" aria-live="polite">
+      <div className="flex items-center gap-3 rounded-lg border border-[#174D36]/10 bg-white px-4 py-3 text-sm text-[#526457] shadow-sm">
+        <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#5DAA57] border-t-transparent" />
+        Loading lab module…
+      </div>
+    </div>
+  );
+}
 
 type TabId = 'game' | 'learn' | 'navigation' | 'vision';
 
@@ -100,7 +112,8 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Content */}
+      {/* Main Content: load each lab only when it is first opened. */}
+      <Suspense fallback={<LabLoading />}>
       {activeTab === 'game' ? (
         <main className="flex-1 w-full">
           <Rover3DGame
@@ -146,6 +159,7 @@ export default function App() {
           </section>
         </main>
       )}
+      </Suspense>
     </div>
     </ErrorBoundary>
   );
