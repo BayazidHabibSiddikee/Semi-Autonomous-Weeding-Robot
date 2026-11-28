@@ -1839,16 +1839,16 @@ export const Rover3DGame: React.FC<Props> = ({
         </div>
 
         {/* Active Collision Halt Alert Strip */}
-        {phase === 'field' && hud.collisionHalted && (
+        {phase === 'field' && hud.roverState === 'OBSTACLE_HOLD' && (
           <div className="pointer-events-auto rounded-lg bg-[#2a1215]/95 border border-rose-500/70 px-3.5 py-2 text-white shadow-xl flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
               <div className="text-xs leading-tight min-w-0">
                 <div className="font-semibold text-rose-200">
-                  Path Blocked · Rover Halted
+                  {hud.collisionHalted ? 'Physical Collision · Rover Halted' : 'Proximity Stop · Rover Holding'}
                 </div>
                 <div className="text-[11px] text-rose-200/80 font-mono tabular-nums truncate">
-                  Collision: {hud.lastCollisionLabel ?? 'solid obstacle'} · ToF {hud.tofDistanceMm} mm
+                  {hud.collisionHalted ? 'Collision' : 'Sensor'}: {hud.lastCollisionLabel ?? 'solid obstacle'} · ToF {hud.tofDistanceMm} mm
                 </div>
               </div>
             </div>
