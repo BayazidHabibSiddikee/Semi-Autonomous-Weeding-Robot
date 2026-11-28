@@ -173,11 +173,21 @@ export const Rover3DGame: React.FC<Props> = ({
   const [webglError, setWebglError] = useState<string | null>(null);
   const [observerMode, setObserverMode] = useState(false);
   const [observerRiding, setObserverRiding] = useState(false);
+  const [fieldEditorActive, setFieldEditorActive] = useState(false);
+  const [editorHazard, setEditorHazard] = useState<FieldObstacleKind>('rock');
+  const [soilMoisture, setSoilMoisture] = useState(32);
+  const [soilCompaction, setSoilCompaction] = useState(45);
+  const [fieldWeather, setFieldWeather] = useState<'clear' | 'overcast' | 'rain'>('clear');
+  const [hasSavedField, setHasSavedField] = useState(false);
+  const fieldEditorRef = useRef(false);
+  const editorHazardRef = useRef<FieldObstacleKind>('rock');
+  const observerWalkTimeRef = useRef(0);
   const observerModeRef = useRef(false);
   const observerRidingRef = useRef(false);
   const observerPositionRef = useRef(new THREE.Vector3(-0.55, 0, -2.2));
   const observerYawRef = useRef(0);
   const observerKeysRef = useRef({ forward: false, backward: false, left: false, right: false });
+  const observerLimbsRef = useRef<{ leftLeg: THREE.Group; rightLeg: THREE.Group; leftArm: THREE.Group; rightArm: THREE.Group; body: THREE.Group } | null>(null);
 
   const gantryCamCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const maixCamCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -772,12 +782,35 @@ export const Rover3DGame: React.FC<Props> = ({
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.008, 10, 8), observerSkin);
     head.position.y = 0.054;
     observer.add(head);
-    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.018, 0.012), observerBoots);
-    legs.position.set(0, 0.014, 0);
-    observer.add(legs);
+    const body = new THREE.Group();
+    body.position.y = 0.034;
+    body.add(torso, head);
+    observer.add(body);
+    const makeLimb = (x: number, y: number, material: THREE.Material, length: number) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(x, y, 0);
+      const limb = new THREE.Mesh(new THREE.CapsuleGeometry(0.0045, length, 2, 5), material);
+      limb.position.y = -length * 0.48;
+      pivot.add(limb);
+      observer.add(pivot);
+      return pivot;
+    };
+    const leftLeg = makeLimb(-0.005, 0.023, observerBoots, 0.016);
+    const rightLeg = makeLimb(0.005, 0.023, observerBoots, 0.016);
+    const leftArm = makeLimb(-0.012, 0.043, observerSuit, 0.014);
+    const rightArm = makeLimb(0.012, 0.043, observerSuit, 0.014);
+    observerLimbsRef.current = { leftLeg, rightLeg, leftArm, rightArm, body };
     observer.position.copy(observerPositionRef.current);
     observer.visible = false;
     scene.add(observer);
+
+    const editorGround = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.55, 2.55),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, colorWrite: false, side: THREE.DoubleSide })
+    );
+    editorGround.rotation.x = -Math.PI / 2;
+    editorGround.position.y = 0.006;
+    scene.add(editorGround);
 
     const envHandle = buildGameEnvironments(textures);
     envHandleRef.current = envHandle;
@@ -833,10 +866,26 @@ export const Rover3DGame: React.FC<Props> = ({
       const dist = Math.hypot(ev.clientX - pointerDownXY.x, ev.clientY - pointerDownXY.y);
       pointerDownXY = null;
       if (dist > 6) return; // Dragged camera, not a click
-      const pid = pickPartAtEvent(ev);
-      if (pid) {
-        handleClick3DPartRef.current(pid);
+      if (phaseRef.current === 'field' && fieldEditorRef.current) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        _rayMouse.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+        _rayMouse.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+        raycaster.layers.set(0);
+        raycaster.setFromCamera(_rayMouse, camera);
+        const groundHit = raycaster.intersectObject(editorGround, false)[0];
+        raycaster.layers.set(1);
+        if (groundHit) {
+          const placed = engineRef.current.addObstacleAt(editorHazardRef.current, groundHit.point.x, groundHit.point.z);
+          if (placed) {
+            envHandle.syncFieldEntities(engineRef.current.crops, engineRef.current.weeds, engineRef.current.obstacles);
+            envHandle.syncPathVisualization(engineRef.current.getPathVisualization());
+            onLogRef.current?.('[Field Editor] Placed ' + editorHazardRef.current + ' at (' + groundHit.point.x.toFixed(2) + ', ' + groundHit.point.z.toFixed(2) + ').');
+          } else onLogRef.current?.('[Field Editor] ' + engineRef.current.statusNote);
+        }
+        return;
       }
+      const pid = pickPartAtEvent(ev);
+      if (pid) handleClick3DPartRef.current(pid);
     };
 
     renderer.domElement.addEventListener('pointermove', onPointerMove);
@@ -1376,19 +1425,38 @@ export const Rover3DGame: React.FC<Props> = ({
           observerYawRef.current -= turn * dt * 2.1;
           const drive = (keys.forward ? 1 : 0) - (keys.backward ? 1 : 0);
           const speed = 0.19;
-          observerPositionRef.current.x += Math.cos(observerYawRef.current) * drive * speed * dt;
-          observerPositionRef.current.z -= Math.sin(observerYawRef.current) * drive * speed * dt;
-          observerPositionRef.current.x = THREE.MathUtils.clamp(observerPositionRef.current.x, -1.42, 1.42);
-          observerPositionRef.current.z = THREE.MathUtils.clamp(observerPositionRef.current.z, -3.55, -0.35);
+          const nextX = observerPositionRef.current.x + Math.cos(observerYawRef.current) * drive * speed * dt;
+          const nextZ = observerPositionRef.current.z - Math.sin(observerYawRef.current) * drive * speed * dt;
+          const blocked = (x: number, z: number) => engine.obstacles.some(
+            (obstacle) => obstacle.active && Math.hypot(obstacle.x - x, obstacle.z - z) < obstacle.radius + 0.055
+          );
+          const safeX = THREE.MathUtils.clamp(nextX, -1.48, 1.48);
+          const safeZ = THREE.MathUtils.clamp(nextZ, -1.18, 1.18);
+          if (!blocked(safeX, safeZ)) observerPositionRef.current.set(safeX, 0, safeZ);
+          else {
+            if (!blocked(safeX, observerPositionRef.current.z)) observerPositionRef.current.x = safeX;
+            if (!blocked(observerPositionRef.current.x, safeZ)) observerPositionRef.current.z = safeZ;
+          }
           observer.position.copy(observerPositionRef.current);
+          if (Math.abs(drive) > 0.01) observerWalkTimeRef.current += dt * 10;
+          else observerWalkTimeRef.current = THREE.MathUtils.damp(observerWalkTimeRef.current, Math.round(observerWalkTimeRef.current / Math.PI) * Math.PI, 4, dt);
           observer.rotation.y = observerYawRef.current;
         }
         observer.visible = true;
         controls.enabled = false;
         const yaw = observerRidingRef.current ? engine.headingRad + observerYawRef.current : observerYawRef.current;
-        const eye = observer.position.clone().add(new THREE.Vector3(0, 0.061, 0));
-        const look = eye.clone().add(new THREE.Vector3(Math.cos(yaw) * 0.18, -0.012, -Math.sin(yaw) * 0.18));
-        const offset = new THREE.Vector3(-0.085, 0.045, 0.095).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+        const limbs = observerLimbsRef.current;
+        if (limbs) {
+          const gait = observerRidingRef.current ? 0 : Math.sin(observerWalkTimeRef.current) * 0.58;
+          limbs.leftLeg.rotation.x = gait;
+          limbs.rightLeg.rotation.x = -gait;
+          limbs.leftArm.rotation.x = -gait * 0.72;
+          limbs.rightArm.rotation.x = gait * 0.72;
+          limbs.body.position.y = 0.034 + (Math.abs(gait) > 0.04 ? Math.abs(Math.sin(observerWalkTimeRef.current * 2)) * 0.002 : 0);
+        }
+        const eye = observer.position.clone().add(new THREE.Vector3(0, 0.105, 0));
+        const look = eye.clone().add(new THREE.Vector3(Math.cos(yaw) * 0.19, -0.045, -Math.sin(yaw) * 0.19));
+        const offset = new THREE.Vector3(-Math.cos(yaw) * 0.145, 0.025, Math.sin(yaw) * 0.145);
         camera.position.copy(eye).add(offset);
         controls.target.copy(look);
         camera.lookAt(look);
@@ -1808,6 +1876,9 @@ export const Rover3DGame: React.FC<Props> = ({
       observerBoots.dispose();
       observer.traverse((obj) => { if (obj instanceof THREE.Mesh) obj.geometry.dispose(); });
       scene.remove(observer);
+      scene.remove(editorGround);
+      editorGround.geometry.dispose();
+      (editorGround.material as THREE.Material).dispose();
       envHandle.dispose();
       textures.dispose();
       onboardRT.dispose();
