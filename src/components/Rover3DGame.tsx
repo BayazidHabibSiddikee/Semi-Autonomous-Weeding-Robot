@@ -524,7 +524,9 @@ export const Rover3DGame: React.FC<Props> = ({
       engineRef.current.statusNote = 'Manual drive active — use WASD/Arrows to steer & F to fire tool.';
     } else if (mode === 'assisted') {
       engineRef.current.running = false;
-      engineRef.current.statusNote = 'Assisted drive active — manual steering with an expanded 520 mm simulated ToF safety envelope.';
+      engineRef.current.statusNote = installedRef.current.has('imu_tof')
+        ? 'Assisted drive active — manual steering with an expanded 520 mm simulated ToF safety envelope.'
+        : 'Assisted drive selected, but the ToF module is not installed. Install the sensor to enable early proximity stops.';
     } else {
       engineRef.current.statusNote = 'Autonomous Boustrophedon mode ready — click Start Mission.';
     }
