@@ -11,11 +11,12 @@ The observer uses a procedural miniature character with a basic gait cycle, a th
 
 ## Field editor
 - Select **Edit Field**, choose rock, crate, or mud, then click a location inside the active plot to place it.
+- Choose **paint** and click the plot to paint a moisture patch using the current soil-moisture setting. Up to 48 brush marks are retained in the active environment.
 - Hazard placement is bounded to the plot and rejects overlapping hazard footprints.
 - Soil moisture changes the soil material tint/roughness and reduces simulated rover traction as moisture rises.
 - Soil compaction contributes to the simplified rolling-traction factor.
 - Clear, overcast, and rain presets adjust scene sky/fog atmosphere. Rainfall, puddle formation, water flow, and weather-driven soil simulation are not implemented.
-- **Save environment** stores the current crop field, soil profile, weather preset, and placed hazards in browser local storage. **Load saved** restores that single browser-local preset.
+- **Save environment** stores the current crop field, soil profile, weather preset, placed hazards, and painted soil patches in browser local storage. **Load saved** restores that single browser-local preset.
 
 ## Simulation boundaries
 All values and behaviors are client-side simulation. Soil parameters are simplified educational inputs, not calibrated agronomic or terramechanics models. Saved environments are local to the browser and are not synced between devices or users.
