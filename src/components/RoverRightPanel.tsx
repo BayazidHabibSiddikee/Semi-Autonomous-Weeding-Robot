@@ -35,7 +35,7 @@ import {
   RoverSensorDashboard,
 } from './RoverSensorDashboard';
 
-export type RightPanelTab = 'camera' | 'specs' | 'analytics';
+export type RightPanelTab = 'camera' | 'specs' | 'analytics' | 'collision';
 
 export type SecondarySensorMode = 'ndvi' | 'nir_exg' | 'tof_depth';
 
@@ -303,6 +303,18 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => onChangeTab('collision')}
+            className={`px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+              activeTab === 'collision'
+                ? 'bg-emerald-600 text-white'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <AlertTriangle className="w-3.5 h-3.5" />
+            <span>Collision</span>
+          </button>
+          <button
+            type="button"
             onClick={() => onChangeTab('analytics')}
             className={`px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
               activeTab === 'analytics'
@@ -344,7 +356,67 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
 
       {/* Scrollable Body */}
       <div className="flex-1 overflow-y-auto p-3 space-y-3">
-        {activeTab === 'analytics' ? (
+        {activeTab === 'collision' ? (
+          <div className="space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-sm font-semibold text-white">Collision diagnostics</div>
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                  Ground-plane obstacle checks for the rover simulation.
+                </p>
+              </div>
+              <span className={`rounded-full px-2 py-1 text-[10px] font-semibold tracking-wide ${
+                hud.collisionHalted
+                  ? 'bg-rose-500/15 text-rose-300 border border-rose-400/30'
+                  : 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/30'
+              }`}>
+                {hud.collisionHalted ? 'HOLD' : 'CLEAR'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-lg border border-white/10 bg-white/5 p-3">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">Collision events</div>
+                <div className="mt-1 text-2xl font-semibold font-mono tabular-nums text-white">{hud.collisionCount}</div>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-white/5 p-3">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">Replans</div>
+                <div className="mt-1 text-2xl font-semibold font-mono tabular-nums text-white">{hud.replanCount}</div>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-white/5 p-3">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">Simulated ToF</div>
+                <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-white">{hud.tofDistanceMm} <span className="text-xs text-slate-400">mm</span></div>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-white/5 p-3">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">Active hazards</div>
+                <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-white">{hud.activeObstacleCount}</div>
+              </div>
+            </div>
+
+            <section className="rounded-lg border border-white/10 bg-black/20 p-3 space-y-2">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400">Latest obstacle event</div>
+              <div className="text-sm font-semibold text-white">{hud.lastCollisionLabel ?? 'No collision recorded'}</div>
+              <div className="text-[11px] text-slate-400">Rover state: <span className="font-mono text-slate-200">{hud.roverState}</span></div>
+              <div className="text-[11px] leading-relaxed text-slate-300">{hud.pathDecision}</div>
+            </section>
+
+            <section className="rounded-lg border border-emerald-400/20 bg-emerald-500/5 p-3 space-y-2">
+              <div className="text-xs font-semibold text-emerald-200">How collision handling works</div>
+              {hud.controlMode === 'manual' ? (
+                <p className="text-[11px] leading-relaxed text-slate-300">
+                  Manual mode checks the complete movement segment against each solid obstacle's clearance circle. This helps prevent the rover from skipping over small stones between simulation steps.
+                </p>
+              ) : (
+                <p className="text-[11px] leading-relaxed text-slate-300">
+                  Autonomous mode uses the simulated obstacle sensor and mission planner to hold or request a bypass. A proximity stop is not counted as a physical mesh collision.
+                </p>
+              )}
+              <p className="text-[10px] leading-relaxed text-slate-400">
+                Simulation model: 2D ground-plane footprint. This is not full 3D rigid-body or wheel-contact physics, and these readings are not live hardware telemetry.
+              </p>
+            </section>
+          </div>
+        ) : activeTab === 'analytics' ? (
           <RoverSensorDashboard
             fieldType={fieldType}
             onSelectFieldType={onSelectFieldType}
