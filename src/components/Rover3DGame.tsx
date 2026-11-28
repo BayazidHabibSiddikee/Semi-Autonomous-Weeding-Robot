@@ -174,7 +174,7 @@ export const Rover3DGame: React.FC<Props> = ({
   const [observerMode, setObserverMode] = useState(false);
   const [observerRiding, setObserverRiding] = useState(false);
   const [fieldEditorActive, setFieldEditorActive] = useState(false);
-  const [editorHazard, setEditorHazard] = useState<FieldObstacleKind>('rock');
+  const [editorHazard, setEditorHazard] = useState<FieldObstacleKind | 'paint'>('rock');
   const [soilMoisture, setSoilMoisture] = useState(32);
   const [soilCompaction, setSoilCompaction] = useState(45);
   const [fieldWeather, setFieldWeather] = useState<'clear' | 'overcast' | 'rain'>('clear');
@@ -183,7 +183,8 @@ export const Rover3DGame: React.FC<Props> = ({
     catch { return false; }
   });
   const fieldEditorRef = useRef(false);
-  const editorHazardRef = useRef<FieldObstacleKind>('rock');
+  const editorHazardRef = useRef<FieldObstacleKind | 'paint'>('rock');
+  const soilPaintRef = useRef<Array<{ x: number; z: number; moisture: number }>>([]);
   const observerWalkTimeRef = useRef(0);
   const observerModeRef = useRef(false);
   const observerRidingRef = useRef(false);
@@ -1926,7 +1927,7 @@ export const Rover3DGame: React.FC<Props> = ({
     }
     onLogRef.current?.(next ? '[Field Editor] Click the plot to place the selected hazard.' : '[Field Editor] Placement mode closed.');
   };
-  const setEditorTool = (kind: FieldObstacleKind) => { editorHazardRef.current = kind; setEditorHazard(kind); };
+  const setEditorTool = (kind: FieldObstacleKind | 'paint') => { editorHazardRef.current = kind; setEditorHazard(kind); };
   const updateSoilProfile = (moisture: number, compaction: number) => {
     setSoilMoisture(moisture); setSoilCompaction(compaction);
     engineRef.current.setSoilProperties(moisture, compaction);
@@ -2021,7 +2022,7 @@ export const Rover3DGame: React.FC<Props> = ({
             <div className="absolute bottom-24 right-4 z-20 w-[min(300px,calc(100vw-2rem))] rounded-xl border border-white/15 bg-[#111917]/95 p-3 text-white shadow-2xl pointer-events-auto space-y-3">
               <div className="flex items-center justify-between"><span className="text-xs font-semibold">Field Editor</span><span className="text-[10px] text-amber-300">Click plot to place</span></div>
               <div className="grid grid-cols-3 gap-1.5">
-                {(['rock', 'crate', 'mud'] as FieldObstacleKind[]).map((kind) => (
+                {(['rock', 'crate', 'mud', 'paint'] as Array<FieldObstacleKind | 'paint'>).map((kind) => (
                   <button key={kind} type="button" onClick={() => setEditorTool(kind)} className={\`rounded-md border py-2 text-[11px] capitalize \${editorHazard === kind ? 'border-amber-300 bg-amber-400/20 text-amber-100' : 'border-white/10 bg-white/5 text-slate-300'}\`}>{kind}</button>
                 ))}
               </div>
