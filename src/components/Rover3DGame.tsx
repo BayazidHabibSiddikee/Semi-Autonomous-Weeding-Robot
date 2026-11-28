@@ -881,12 +881,20 @@ export const Rover3DGame: React.FC<Props> = ({
         const groundHit = raycaster.intersectObject(editorGround, false)[0];
         raycaster.layers.set(1);
         if (groundHit) {
-          const placed = engineRef.current.addObstacleAt(editorHazardRef.current, groundHit.point.x, groundHit.point.z);
-          if (placed) {
-            envHandle.syncFieldEntities(engineRef.current.crops, engineRef.current.weeds, engineRef.current.obstacles);
-            envHandle.syncPathVisualization(engineRef.current.getPathVisualization());
-            onLogRef.current?.('[Field Editor] Placed ' + editorHazardRef.current + ' at (' + groundHit.point.x.toFixed(2) + ', ' + groundHit.point.z.toFixed(2) + ').');
-          } else onLogRef.current?.('[Field Editor] ' + engineRef.current.statusNote);
+          if (editorHazardRef.current === 'paint') {
+            const patch = { x: groundHit.point.x, z: groundHit.point.z, moisture: soilMoisture };
+            soilPaintRef.current.push(patch);
+            if (soilPaintRef.current.length > 48) soilPaintRef.current.shift();
+            envHandle.paintSoilAt(patch.x, patch.z, patch.moisture);
+            onLogRef.current?.('[Field Editor] Painted a soil moisture patch at (' + patch.x.toFixed(2) + ', ' + patch.z.toFixed(2) + ').');
+          } else {
+            const placed = engineRef.current.addObstacleAt(editorHazardRef.current, groundHit.point.x, groundHit.point.z);
+            if (placed) {
+              envHandle.syncFieldEntities(engineRef.current.crops, engineRef.current.weeds, engineRef.current.obstacles);
+              envHandle.syncPathVisualization(engineRef.current.getPathVisualization());
+              onLogRef.current?.('[Field Editor] Placed ' + editorHazardRef.current + ' at (' + groundHit.point.x.toFixed(2) + ', ' + groundHit.point.z.toFixed(2) + ').');
+            } else onLogRef.current?.('[Field Editor] ' + engineRef.current.statusNote);
+          }
         }
         return;
       }
