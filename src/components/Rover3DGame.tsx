@@ -1955,7 +1955,8 @@ export const Rover3DGame: React.FC<Props> = ({
   };
   const saveFieldPreset = () => {
     const snapshot = { fieldType, soilMoisture, soilCompaction, fieldWeather,
-      hazards: engineRef.current.obstacles.filter((item) => item.active).map(({ kind, x, z }) => ({ kind, x, z })) };
+      hazards: engineRef.current.obstacles.filter((item) => item.active).map(({ kind, x, z }) => ({ kind, x, z })),
+      soilPaint: soilPaintRef.current };
     try {
       window.localStorage.setItem('weeding-rover-field-preset-v1', JSON.stringify(snapshot));
       setHasSavedField(true); onLogRef.current?.('[Field Editor] Environment saved in this browser.');
@@ -1966,10 +1967,14 @@ export const Rover3DGame: React.FC<Props> = ({
       const raw = window.localStorage.getItem('weeding-rover-field-preset-v1');
       if (!raw) return;
       const saved = JSON.parse(raw) as { fieldType: CropFieldId; soilMoisture: number; soilCompaction: number;
-        fieldWeather: 'clear' | 'overcast' | 'rain'; hazards: Array<{ kind: FieldObstacleKind; x: number; z: number }> };
+        fieldWeather: 'clear' | 'overcast' | 'rain'; hazards: Array<{ kind: FieldObstacleKind; x: number; z: number }>;
+        soilPaint?: Array<{ x: number; z: number; moisture: number }> };
       handleSelectFieldType(saved.fieldType);
       engineRef.current.clearObstacles();
       saved.hazards.forEach((item) => engineRef.current.addObstacleAt(item.kind, item.x, item.z));
+      envHandleRef.current?.clearSoilPaint();
+      soilPaintRef.current = saved.soilPaint ?? [];
+      soilPaintRef.current.forEach((patch) => envHandleRef.current?.paintSoilAt(patch.x, patch.z, patch.moisture));
       updateSoilProfile(saved.soilMoisture, saved.soilCompaction); setWeather(saved.fieldWeather);
       envHandleRef.current?.syncFieldEntities(engineRef.current.crops, engineRef.current.weeds, engineRef.current.obstacles);
       setHasSavedField(true); onLogRef.current?.('[Field Editor] Saved environment restored.');
