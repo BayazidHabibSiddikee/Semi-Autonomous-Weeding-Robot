@@ -576,6 +576,7 @@ export const Rover3DGame: React.FC<Props> = ({
       }
       if (e.code === 'KeyE' && observerModeRef.current) {
         observerRidingRef.current = !observerRidingRef.current;
+        observerYawRef.current = observerRidingRef.current ? 0 : engineRef.current.headingRad;
         setObserverRiding(observerRidingRef.current);
         if (!observerRidingRef.current) observerPositionRef.current.set(engineRef.current.x - 0.28, 0, engineRef.current.z - 0.24);
         return;
@@ -777,10 +778,10 @@ export const Rover3DGame: React.FC<Props> = ({
     const observerSkin = new THREE.MeshStandardMaterial({ color: 0xd9a77c, roughness: 0.9 });
     const observerBoots = new THREE.MeshStandardMaterial({ color: 0x25332d, roughness: 0.95 });
     const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, 0.018, 3, 6), observerSuit);
-    torso.position.y = 0.034;
+    torso.position.y = 0;
     observer.add(torso);
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.008, 10, 8), observerSkin);
-    head.position.y = 0.054;
+    head.position.y = 0.02;
     observer.add(head);
     const body = new THREE.Group();
     body.position.y = 0.034;
@@ -806,7 +807,7 @@ export const Rover3DGame: React.FC<Props> = ({
 
     const editorGround = new THREE.Mesh(
       new THREE.PlaneGeometry(3.55, 2.55),
-      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, colorWrite: false, side: THREE.DoubleSide })
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, colorWrite: false, depthWrite: false, side: THREE.DoubleSide })
     );
     editorGround.rotation.x = -Math.PI / 2;
     editorGround.position.y = 0.006;
@@ -1902,7 +1903,7 @@ export const Rover3DGame: React.FC<Props> = ({
     setObserverRiding(false);
     observerKeysRef.current = { forward: false, backward: false, left: false, right: false };
     if (next) {
-      observerPositionRef.current.set(engineRef.current.x - 0.38, 0, engineRef.current.z - 0.32);
+      observerPositionRef.current.set(engineRef.current.x + 0.32, 0, engineRef.current.z - 0.28);
       observerYawRef.current = engineRef.current.headingRad;
       onLogRef.current?.('[Explorer] Miniature field observer entered — WASD to walk, E to ride the rover.');
     } else {
@@ -1970,6 +1971,7 @@ export const Rover3DGame: React.FC<Props> = ({
     if (!observerModeRef.current) return;
     const next = !observerRidingRef.current;
     observerRidingRef.current = next;
+    observerYawRef.current = next ? 0 : engineRef.current.headingRad;
     setObserverRiding(next);
     if (!next) observerPositionRef.current.set(engineRef.current.x - 0.28, 0, engineRef.current.z - 0.24);
     onLogRef.current?.(next ? '[Explorer] Mounted the rover observer perch.' : '[Explorer] Dismounted to the field.');
