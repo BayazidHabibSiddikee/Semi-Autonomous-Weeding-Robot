@@ -160,6 +160,8 @@ export class FieldMissionEngine {
   collisionHalted = false;
   lastCollisionLabel: string | null = null;
   inMudPatch = false;
+  soilMoisturePct = 32;
+  soilCompactionPct = 45;
   pathDecision = 'Following nominal Boustrophedon row plan';
 
   activeWeedId: number | null = null;
@@ -387,26 +389,32 @@ export class FieldMissionEngine {
     this.statusNote = this.pathDecision;
   }
 
+  setSoilProperties(moisturePct: number, compactionPct: number) {
+    this.soilMoisturePct = Math.max(0, Math.min(100, moisturePct));
+    this.soilCompactionPct = Math.max(0, Math.min(100, compactionPct));
+    this.statusNote = `Soil profile updated — moisture ${Math.round(this.soilMoisturePct)}%, compaction ${Math.round(this.soilCompactionPct)}%.`;
+  }
+
+  addObstacleAt(kind: FieldObstacleKind, x: number, z: number): boolean {
+    if (x < -1.62 || x > 1.62 || z < -1.28 || z > 1.28) return false;
+    const radius = kind === 'mud' ? 0.2 : kind === 'rock' ? 0.105 : 0.115;
+    if (this.obstacles.some((o) => o.active && Math.hypot(o.x - x, o.z - z) < o.radius + radius + 0.06)) {
+      this.statusNote = 'Placement rejected — another hazard occupies this location.';
+      return false;
+    }
+    this.obstacles.push({ id: this.nextObstacleId++, kind, active: true, x, z, radius });
+    if (this.obstacles.length > 12) this.obstacles.shift();
+    this.statusNote = `Placed ${kind} at field coordinate (${x.toFixed(2)}, ${z.toFixed(2)}).`;
+    return true;
+  }
+
   dropObstacleAhead(kind: FieldObstacleKind = 'crate') {
     const dirX = Math.cos(this.headingRad);
     const dirZ = -Math.sin(this.headingRad);
     const dist = kind === 'mud' ? 0.56 : 0.64;
-    const ox = Math.max(-13.5, Math.min(13.5, this.x + dirX * dist));
-    const oz = Math.max(-10.5, Math.min(10.5, this.z + dirZ * dist));
-
-    const newObs: FieldObstacle3D = {
-      id: this.nextObstacleId++,
-      kind,
-      active: true,
-      x: ox,
-      z: oz,
-      radius: kind === 'mud' ? 0.2 : kind === 'rock' ? 0.105 : 0.115,
-    };
-    this.obstacles.push(newObs);
-    // Keep scene uncluttered (max 6 hazards)
-    if (this.obstacles.length > 6) {
-      this.obstacles.shift();
-    }
+    const ox = Math.max(-1.55, Math.min(1.55, this.x + dirX * dist));
+    const oz = Math.max(-1.22, Math.min(1.22, this.z + dirZ * dist));
+    this.addObstacleAt(kind, ox, oz);
 
     const label =
       kind === 'mud' ? 'wet mud patch' : kind === 'rock' ? 'field boulder' : 'wooden harvest crate';
@@ -773,7 +781,8 @@ export class FieldMissionEngine {
       const steer = (manualInput.left ? 1 : 0) - (manualInput.right ? 1 : 0);
 
       const mudFactor = this.inMudPatch ? 0.56 : 1.0;
-      const maxSpeed = 0.58 * mudFactor;
+      const soilFactor = Math.max(0.68, 1 - this.soilMoisturePct * 0.0024 + this.soilCompactionPct * 0.0007);
+      const maxSpeed = 0.58 * mudFactor * soilFactor;
       const maxTurn = 1.95;
 
       const assistedClearanceMm = this.controlMode === 'assisted' ? 520 : 240;
@@ -1023,7 +1032,8 @@ export class FieldMissionEngine {
       this.angularVelRadS = Math.max(-2.1, Math.min(2.1, headingErr * 4.8));
       const turnSlowdown = Math.max(0.42, 1 - Math.abs(headingErr) * 0.6);
       const mudFactor = this.inMudPatch ? 0.6 : 1.0;
-      this.linearVelMps = 0.36 * turnSlowdown * mudFactor;
+      const soilFactor = Math.max(0.68, 1 - this.soilMoisturePct * 0.0024 + this.soilCompactionPct * 0.0007);
+      this.linearVelMps = 0.36 * turnSlowdown * mudFactor * soilFactor;
 
       const nextHeading = normalizeAngleRad(this.headingRad + this.angularVelRadS * clampedDt);
       const nextX = this.x + Math.cos(nextHeading) * this.linearVelMps * clampedDt;
