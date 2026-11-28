@@ -35,7 +35,7 @@ import {
   RoverSensorDashboard,
 } from './RoverSensorDashboard';
 
-export type RightPanelTab = 'camera' | 'specs' | 'analytics' | 'collision';
+export type RightPanelTab = 'camera' | 'field' | 'specs' | 'analytics' | 'collision';
 
 export type SecondarySensorMode = 'ndvi' | 'nir_exg' | 'tof_depth';
 
@@ -291,6 +291,18 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => onChangeTab('field')}
+            className={`px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+              activeTab === 'field'
+                ? 'bg-emerald-600 text-white'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Sprout className="w-3.5 h-3.5" />
+            <span>Field</span>
+          </button>
+          <button
+            type="button"
             onClick={() => onChangeTab('specs')}
             className={`px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
               activeTab === 'specs'
@@ -426,6 +438,73 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
             sensorHistory={sensorHistory}
             expanded={expanded}
           />
+        ) : activeTab === 'field' ? (
+          <div className="space-y-4">
+            <section className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-sm font-semibold text-white">Field environment</div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{fieldSpec.description}</p>
+                </div>
+                <span className="rounded-md bg-emerald-500/10 px-2 py-1 text-[10px] font-mono text-emerald-300">{fieldSpec.modelClass}</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-[11px]">
+                <div className="rounded-lg border border-white/10 bg-white/5 p-2.5"><span className="text-slate-400">Row spacing</span><div className="mt-1 text-sm font-semibold text-white">{fieldSpec.rowSpacingCm} cm</div></div>
+                <div className="rounded-lg border border-white/10 bg-white/5 p-2.5"><span className="text-slate-400">Canopy height</span><div className="mt-1 text-sm font-semibold text-white">{fieldSpec.canopyHeightCm} cm</div></div>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {CROP_FIELDS.map((cf) => {
+                  const active = cf.id === fieldType;
+                  return (
+                    <button
+                      key={cf.id}
+                      type="button"
+                      onClick={() => onSelectFieldType(cf.id)}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
+                        active ? 'border-emerald-400/70 bg-emerald-600/25 text-white' : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      <span className="truncate font-medium">{cf.index}. {cf.shortName}</span>
+                      <span className="h-2.5 w-2.5 shrink-0 rounded-sm border border-white/25" style={{ backgroundColor: cf.cropAccentCss }} />
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="space-y-2 border-t border-white/10 pt-3">
+              <div className="text-xs font-semibold text-white">Navigation experiment</div>
+              <p className="text-[11px] leading-relaxed text-slate-400">{hud.pathDecision}</p>
+              <div className="grid grid-cols-2 gap-1 rounded-lg bg-white/8 p-0.5">
+                <button type="button" onClick={() => onSetObstaclePolicy('reroute')} className={`rounded-md py-1.5 text-[11px] font-medium ${hud.obstaclePolicy === 'reroute' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}>Dynamic reroute</button>
+                <button type="button" onClick={() => onSetObstaclePolicy('hold')} className={`rounded-md py-1.5 text-[11px] font-medium ${hud.obstaclePolicy === 'hold' ? 'bg-rose-600 text-white' : 'text-slate-300 hover:text-white'}`}>Safety hold</button>
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {([
+                  { id: 'serpentine', label: 'Serpentine' },
+                  { id: 'skip_row', label: 'Skip-row' },
+                  { id: 'perimeter', label: 'Perimeter' },
+                ] as const).map((pattern) => (
+                  <button key={pattern.id} type="button" onClick={() => onSetPathPattern(pattern.id)} className={`rounded-md border py-1.5 text-[10px] font-medium ${hud.pathPattern === pattern.id ? 'border-emerald-400/70 bg-emerald-600/25 text-white' : 'border-white/10 bg-white/5 text-slate-300 hover:text-white'}`}>{pattern.label}</button>
+                ))}
+              </div>
+            </section>
+
+            {phase === 'field' && (
+              <section className="space-y-2 border-t border-white/10 pt-3">
+                <div className="flex items-center justify-between"><div className="text-xs font-semibold text-white">Place field hazards</div><span className="text-[10px] text-slate-400">Ahead of rover</span></div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button type="button" onClick={() => onDropHazard('rock')} className="rounded-md bg-white/8 py-2 text-[11px] font-medium text-slate-200 hover:bg-white/15">+ Rock</button>
+                  <button type="button" onClick={() => onDropHazard('crate')} className="rounded-md bg-white/8 py-2 text-[11px] font-medium text-slate-200 hover:bg-white/15">+ Crate</button>
+                  <button type="button" onClick={() => onDropHazard('mud')} className="rounded-md bg-white/8 py-2 text-[11px] font-medium text-slate-200 hover:bg-white/15">+ Mud</button>
+                </div>
+                <button type="button" onClick={onClearHazards} className="w-full rounded-md border border-white/10 py-1.5 text-[11px] text-slate-300 hover:bg-white/8">Clear all hazards</button>
+              </section>
+            )}
+            <p className="rounded-lg border border-amber-400/20 bg-amber-500/5 p-3 text-[10px] leading-relaxed text-amber-100/80">
+              Current editor controls select crop environments and place test hazards ahead of the rover. Terrain sculpting, arbitrary object placement, soil physics, and weather editing are not implemented yet.
+            </p>
+          </div>
         ) : activeTab === 'camera' ? (
           <>
             {/* ============================================================== */}
@@ -660,147 +739,6 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
               )}
             </div>
 
-            {/* ============================================================== */}
-            {/* LIVE DYNAMIC PATH PLANNER & FIELD HAZARD SIMULATOR             */}
-            {/* ============================================================== */}
-            <div className="pt-2.5 border-t border-white/10 space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-white flex items-center gap-1.5">
-                  <GitBranch className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Live Path Planner</span>
-                </span>
-                <span className="text-[11px] font-mono tabular-nums text-amber-300">
-                  {hud.replanCount} reroutes · {hud.roverState}
-                </span>
-              </div>
-
-              <p className="text-[11px] text-slate-300 leading-snug">{hud.pathDecision}</p>
-
-              {/* Obstacle Avoidance Policy Toggle */}
-              <div className="grid grid-cols-2 gap-1 p-0.5 bg-white/8 rounded-lg">
-                <button
-                  type="button"
-                  onClick={() => onSetObstaclePolicy('reroute')}
-                  className={`py-1 rounded-md text-[11px] font-medium cursor-pointer whitespace-nowrap ${
-                    hud.obstaclePolicy === 'reroute'
-                      ? 'bg-amber-500 text-slate-950 font-semibold'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  Dynamic Reroute
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSetObstaclePolicy('hold')}
-                  className={`py-1 rounded-md text-[11px] font-medium cursor-pointer whitespace-nowrap ${
-                    hud.obstaclePolicy === 'hold'
-                      ? 'bg-rose-600 text-white font-semibold'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  Collision Halt
-                </button>
-              </div>
-
-              {/* Field Route Pattern Selector */}
-              <div className="grid grid-cols-3 gap-1">
-                {(
-                  [
-                    { id: 'serpentine', label: 'Serpentine' },
-                    { id: 'skip_row', label: 'Skip-Row' },
-                    { id: 'perimeter', label: 'Perimeter' },
-                  ] as const
-                ).map((pat) => (
-                  <button
-                    key={pat.id}
-                    type="button"
-                    onClick={() => onSetPathPattern(pat.id)}
-                    className={`py-1 rounded-md text-[11px] font-medium cursor-pointer border whitespace-nowrap ${
-                      hud.pathPattern === pat.id
-                        ? 'bg-emerald-600/25 border-emerald-400/70 text-white'
-                        : 'bg-white/5 border-white/10 text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    {pat.label}
-                  </button>
-                ))}
-              </div>
-
-              {/* Drop Real Field Hazards Ahead */}
-              {phase === 'field' && (
-                <div className="flex items-center gap-1.5 pt-0.5">
-                  <button
-                    type="button"
-                    onClick={() => onDropHazard('rock')}
-                    className="flex-1 py-1 rounded-md text-[11px] font-medium bg-white/8 hover:bg-white/15 text-slate-200 cursor-pointer whitespace-nowrap"
-                  >
-                    + Rock
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDropHazard('crate')}
-                    className="flex-1 py-1 rounded-md text-[11px] font-medium bg-white/8 hover:bg-white/15 text-slate-200 cursor-pointer whitespace-nowrap"
-                  >
-                    + Crate
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDropHazard('mud')}
-                    className="flex-1 py-1 rounded-md text-[11px] font-medium bg-white/8 hover:bg-white/15 text-slate-200 cursor-pointer whitespace-nowrap"
-                  >
-                    + Mud
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onClearHazards}
-                    className="px-2 py-1 rounded-md text-[11px] font-medium bg-white/5 hover:bg-white/12 text-slate-400 hover:text-white cursor-pointer whitespace-nowrap"
-                  >
-                    Clear
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* 8 Crop Field Selector Grid */}
-            <div className="pt-2.5 border-t border-white/10 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-white flex items-center gap-1.5">
-                  <Sprout className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>8 Real Crop Fields</span>
-                </span>
-                <span className="text-[11px] font-mono tabular-nums text-emerald-300">
-                  {fieldSpec.modelClass}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-1.5">
-                {CROP_FIELDS.map((cf) => {
-                  const active = cf.id === fieldType;
-                  return (
-                    <button
-                      key={cf.id}
-                      type="button"
-                      onClick={() => onSelectFieldType(cf.id)}
-                      className={`px-2.5 py-1.5 rounded-lg text-left text-xs transition-colors cursor-pointer border ${
-                        active
-                          ? 'bg-emerald-600/25 border-emerald-400/70 text-white'
-                          : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10 hover:text-white'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="font-medium truncate">
-                          {cf.index}. {cf.shortName}
-                        </span>
-                        <span
-                          className="w-2.5 h-2.5 rounded-sm shrink-0 border border-white/25"
-                          style={{ backgroundColor: cf.cropAccentCss }}
-                        />
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
           </>
         ) : (
           /* ===================================================================
