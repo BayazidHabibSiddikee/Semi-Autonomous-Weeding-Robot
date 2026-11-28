@@ -8,8 +8,8 @@
 @layer base {
   html, body {
     font-family: var(--font-sans);
-    background-color: #F7FAF8;
-    color: #0F172A;
+    background-color: #F5F2E8;
+    color: #17211D;
   }
 }
 
