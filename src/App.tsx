@@ -8,9 +8,9 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 type TabId = 'game' | 'navigation' | 'vision';
 
 const NAV_ITEMS: Array<{ id: TabId; label: string }> = [
-  { id: 'game', label: '3D Rover Game' },
-  { id: 'navigation', label: 'Navigation' },
-  { id: 'vision', label: 'Weed Vision' },
+  { id: 'game', label: 'Simulation Lab' },
+  { id: 'navigation', label: 'Navigation Lab' },
+  { id: 'vision', label: 'Vision Lab' },
 ];
 
 export default function App() {
@@ -38,15 +38,16 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-    <div className="min-h-screen bg-[#F7FAF8] text-slate-900 flex flex-col">
+    <div className="min-h-screen bg-[#F5F2E8] text-[#17211D] flex flex-col">
       {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-50 bg-white border-b border-emerald-900/10 px-6 h-14 flex items-center justify-between gap-8">
+      <header className="sticky top-0 z-50 bg-[#F5F2E8]/95 backdrop-blur border-b border-[#174D36]/15 px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
         {/* Zone 1: Single-line brand wordmark */}
         <button
           onClick={() => setActiveTab('game')}
-          className="text-base font-semibold tracking-tight text-emerald-950 whitespace-nowrap shrink-0 cursor-pointer"
+          className="text-base font-semibold tracking-tight text-[#174D36] whitespace-nowrap shrink-0 cursor-pointer"
         >
-          AgriRover 3D
+          WEEDING ROVER
+          <span className="block text-[9px] font-medium tracking-[0.16em] uppercase text-[#718071]">AgriTech Robotics Lab</span>
         </button>
 
         {/* Zone 2: Clean single-line navigation links */}
@@ -59,9 +60,10 @@ export default function App() {
                 onClick={() => setActiveTab(item.id)}
                 className={`text-sm font-medium transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 cursor-pointer ${
                   active
-                    ? 'text-emerald-700 border-emerald-600'
-                    : 'text-slate-600 border-transparent hover:text-emerald-800'
+                    ? 'text-[#174D36] border-[#5DAA57]'
+                    : 'text-[#667368] border-transparent hover:text-[#174D36]'
                 }`}
+                aria-current={active ? 'page' : undefined}
               >
                 {item.label}
               </button>
@@ -77,7 +79,7 @@ export default function App() {
             className={`px-4 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
               estopActive
                 ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                : 'bg-rose-600 hover:bg-rose-700 text-white'
+                : 'bg-[#B9473F] hover:bg-[#9F3933] text-white'
             }`}
           >
             {estopActive ? (
@@ -108,7 +110,7 @@ export default function App() {
           />
         </main>
       ) : (
-        <main className="flex-1 w-full max-w-[1440px] mx-auto px-6 py-6 space-y-6">
+        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 py-6 space-y-6">
           {activeTab === 'navigation' && (
             <NavigationWorkbench estopActive={estopActive} onLogEvent={appendLog} />
           )}
