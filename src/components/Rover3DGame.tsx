@@ -550,7 +550,7 @@ export const Rover3DGame: React.FC<Props> = ({
         ? 'Assisted drive active — manual steering with an expanded 520 mm simulated ToF safety envelope.'
         : 'Assisted drive selected, but the ToF module is not installed. Install the sensor to enable early proximity stops.';
     } else {
-      engineRef.current.statusNote = 'Autonomous Boustrophedon mode ready — click Start Mission.';
+      engineRef.current.statusNote = 'Autonomous Boustrophedon mode ready — click Start.';
     }
   }, []);
 
@@ -2017,13 +2017,13 @@ export const Rover3DGame: React.FC<Props> = ({
         <>
           <div className="absolute top-4 right-[min(410px,4vw)] z-20 flex flex-wrap justify-end gap-2 pointer-events-auto">
             <button type="button" onClick={toggleObserverMode} className={`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer ${observerMode ? 'bg-emerald-500 text-[#102017] border-emerald-300' : 'bg-[#111917]/90 text-white border-white/20'}`}>
-              {observerMode ? 'Exit Field Explorer' : 'Become Tiny · Explore Field'}
+              {observerMode ? 'Exit Explorer' : 'Explore Field'}
             </button>
             <button type="button" onClick={toggleFieldEditor} className={`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer ${fieldEditorActive ? 'bg-amber-400 text-[#201b10]' : 'bg-[#111917]/90 text-white border-white/20'}`}>
               {fieldEditorActive ? 'Finish Editing' : 'Edit Field'}
             </button>
             {observerMode && <button type="button" onClick={toggleObserverRide} className="rounded-lg border border-amber-300/40 bg-amber-400 text-[#201b10] px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer">
-              {observerRiding ? 'Dismount Rover' : 'Ride on Rover'}
+              {observerRiding ? 'Dismount' : 'Ride Rover'}
             </button>}
             {observerMode && <span className="basis-full text-right text-[10px] text-white/80 drop-shadow">
               {observerRiding ? 'Riding · WASD to look · E to dismount' : 'WASD to walk · E to mount · Esc to exit'}
@@ -2361,7 +2361,7 @@ export const Rover3DGame: React.FC<Props> = ({
                 onClick={() => engineRef.current.startOrPause()}
                 className="px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer transition-colors whitespace-nowrap"
               >
-                Run New Field
+                Run Reset Field
               </button>
             </div>
           </div>
@@ -2568,7 +2568,7 @@ export const Rover3DGame: React.FC<Props> = ({
                     title="Toggle the rover inspector and field configuration panel (I)"
                   >
                     <PanelRight className="w-3.5 h-3.5" />
-                    <span>Inspector</span>
+                    <span>Panels</span>
                   </button>
 
                   <button
@@ -2592,7 +2592,7 @@ export const Rover3DGame: React.FC<Props> = ({
                     className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
                   >
                     <Play className="w-3.5 h-3.5" />
-                    <span>Deploy to Field</span>
+                    <span>Deploy</span>
                   </button>
                 </div>
               </div>
@@ -2613,7 +2613,7 @@ export const Rover3DGame: React.FC<Props> = ({
                           : 'text-slate-300 hover:text-white'
                       }`}
                     >
-                      Auto Mission
+                      Auto
                     </button>
                     <button
                       type="button"
@@ -2666,7 +2666,7 @@ export const Rover3DGame: React.FC<Props> = ({
                       ) : (
                         <>
                           <Play className="w-3.5 h-3.5" />
-                          <span>{hud.roverState === 'DONE' ? 'Replay Field' : 'Start Mission'}</span>
+                          <span>{hud.roverState === 'DONE' ? 'Replay' : 'Start'}</span>
                         </>
                       )}
                     </button>
@@ -2761,7 +2761,7 @@ export const Rover3DGame: React.FC<Props> = ({
                     className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white/8 hover:bg-white/15 text-slate-200 flex items-center gap-1 cursor-pointer whitespace-nowrap"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    <span>New Field</span>
+                    <span>Reset Field</span>
                   </button>
                     </div>
                   </details>
@@ -2855,7 +2855,7 @@ export const Rover3DGame: React.FC<Props> = ({
                     title="Toggle Dual Live Camera panel (I)"
                   >
                     <PanelRight className="w-3.5 h-3.5" />
-                    <span>Dual Cam</span>
+                    <span>Cameras</span>
                   </button>
 
                   <button
