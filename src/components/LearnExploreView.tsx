@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -16,7 +16,7 @@ import {
 
 type Lesson = {
   id: string;
-  track: 'Foundations' | 'Simulation' | 'Autonomy';
+  track: 'Foundations' | 'Simulation' | 'Autonomy' | 'Embedded' | 'Perception' | 'Control';
   title: string;
   duration: string;
   level: string;
@@ -93,6 +93,172 @@ const LESSONS: Lesson[] = [
     concepts: ['ROS 2 nodes', 'Motor drivers', 'Encoder feedback', 'Watchdogs and E-stop'],
     experiment: 'Sketch the data flow from a navigation command to a motor driver, then identify where a watchdog belongs.',
   },
+
+  {
+    id: 'drive-kinematics',
+    track: 'Foundations',
+    title: 'Understand differential-drive kinematics',
+    duration: '12 min',
+    level: 'Beginner',
+    summary: 'Relate left and right wheel motion to rover speed, turning rate, and curved paths.',
+    objective: 'Predict the rover motion produced by equal, opposite, and unequal wheel velocities.',
+    concepts: ['Wheel radius and track width', 'Linear velocity', 'Angular velocity', 'Instantaneous centre of rotation'],
+    experiment: 'In manual mode, drive both wheels equally, then vary one side and compare the resulting path.',
+  },
+  {
+    id: 'motor-drivers',
+    track: 'Embedded',
+    title: 'Motors, H-bridges, and PWM',
+    duration: '14 min',
+    level: 'Beginner',
+    summary: 'See how a microcontroller command becomes controlled motor voltage and direction.',
+    objective: 'Explain how an H-bridge changes motor direction and how PWM controls average motor drive.',
+    concepts: ['Brushed DC motors', 'H-bridge switching', 'PWM duty cycle', 'Current and thermal limits'],
+    experiment: 'Sketch a two-motor driver connection and identify the supply, logic, enable, and direction pins.',
+  },
+  {
+    id: 'encoders-odometry',
+    track: 'Embedded',
+    title: 'Wheel encoders and odometry',
+    duration: '16 min',
+    level: 'Intermediate',
+    summary: 'Convert encoder pulses into wheel travel and estimate the rover pose over time.',
+    objective: 'Calculate wheel displacement from encoder counts and identify why odometry drifts.',
+    concepts: ['Quadrature encoding', 'Counts per revolution', 'Distance per tick', 'Cumulative pose error'],
+    experiment: 'Work through a wheel-count example, then compare the estimated path with a measured ground-truth path.',
+  },
+  {
+    id: 'pid-motion',
+    track: 'Control',
+    title: 'Tune a PID speed controller',
+    duration: '18 min',
+    level: 'Intermediate',
+    summary: 'Understand feedback control and the practical effect of proportional, integral, and derivative terms.',
+    objective: 'Predict how P, I, and D gains affect rise time, steady-state error, overshoot, and noise sensitivity.',
+    concepts: ['Setpoint and feedback', 'P / I / D terms', 'Saturation and windup', 'Sampling interval'],
+    experiment: 'Change one gain at a time in a paper tuning exercise and record the expected response trade-offs.',
+  },
+  {
+    id: 'imu-basics',
+    track: 'Perception',
+    title: 'Read an IMU: gyro and accelerometer',
+    duration: '13 min',
+    level: 'Intermediate',
+    summary: 'Learn what inertial sensors measure and why raw readings are noisy and biased.',
+    objective: 'Distinguish angular rate from linear acceleration and explain gravity’s effect on accelerometer data.',
+    concepts: ['Gyroscope bias', 'Specific force', 'Sensor axes', 'Noise and calibration'],
+    experiment: 'Design a stationary calibration routine and list which readings should average toward zero.',
+  },
+  {
+    id: 'sensor-fusion',
+    track: 'Perception',
+    title: 'Fuse sensors for a better pose estimate',
+    duration: '18 min',
+    level: 'Advanced',
+    summary: 'Combine wheel odometry and IMU measurements to reduce the weaknesses of either source alone.',
+    objective: 'Explain complementary filtering and the role of prediction and correction in a Kalman filter.',
+    concepts: ['Complementary filter', 'State estimate', 'Process and measurement noise', 'EKF intuition'],
+    experiment: 'Draw a data-flow diagram showing wheel odometry prediction and IMU-based heading correction.',
+  },
+  {
+    id: 'camera-vision',
+    track: 'Perception',
+    title: 'How crop and weed vision works',
+    duration: '16 min',
+    level: 'Intermediate',
+    summary: 'Follow an image from camera capture through preprocessing, detection, and a field decision.',
+    objective: 'Separate image classification, object detection, and segmentation by their outputs.',
+    concepts: ['Image resolution', 'Bounding boxes', 'Segmentation masks', 'Lighting and occlusion'],
+    experiment: 'Open Vision Lab and compare a detection result with the original scene; note one likely failure case.',
+  },
+  {
+    id: 'dataset-training',
+    track: 'Perception',
+    title: 'Build a responsible vision dataset',
+    duration: '15 min',
+    level: 'Intermediate',
+    summary: 'Learn annotation quality, data splits, class balance, and leakage in agricultural datasets.',
+    objective: 'Design a train/validation/test split that avoids near-duplicate images leaking across sets.',
+    concepts: ['Bounding-box annotation', 'Class imbalance', 'Data augmentation', 'Precision and recall'],
+    experiment: 'Draft an annotation checklist for crop and weed images captured across different lighting and growth stages.',
+  },
+  {
+    id: 'ros2-communication',
+    track: 'Autonomy',
+    title: 'ROS 2 nodes, topics, and messages',
+    duration: '17 min',
+    level: 'Intermediate',
+    summary: 'Understand how modular robot software exchanges sensor data and motion commands.',
+    objective: 'Map publishers, subscribers, topics, and message types in a small rover architecture.',
+    concepts: ['Nodes', 'Topics and messages', 'QoS basics', 'Launch files'],
+    experiment: 'Draw a ROS 2 graph connecting camera, localization, planner, controller, and motor interface nodes.',
+  },
+  {
+    id: 'localization-mapping',
+    track: 'Autonomy',
+    title: 'Localization, mapping, and SLAM',
+    duration: '19 min',
+    level: 'Advanced',
+    summary: 'Explore how a mobile robot estimates where it is and builds a representation of its surroundings.',
+    objective: 'Distinguish localization, mapping, and simultaneous localization and mapping.',
+    concepts: ['Coordinate frames', 'Landmarks', 'Occupancy grids', 'SLAM uncertainty'],
+    experiment: 'Create a small occupancy-grid sketch and mark how a new obstacle observation changes the map.',
+  },
+  {
+    id: 'navigation-algorithms',
+    track: 'Autonomy',
+    title: 'Compare A*, Dijkstra, and coverage planning',
+    duration: '18 min',
+    level: 'Advanced',
+    summary: 'Compare shortest-path search with the row-by-row coverage patterns used in farming.',
+    objective: 'Choose an appropriate planner for point-to-point travel versus complete field coverage.',
+    concepts: ['Graph search', 'Heuristics', 'Cost maps', 'Boustrophedon coverage'],
+    experiment: 'Plan a route between two field points, then design a separate pattern that covers every crop row.',
+  },
+  {
+    id: 'embedded-architecture',
+    track: 'Embedded',
+    title: 'Design the rover microcontroller architecture',
+    duration: '17 min',
+    level: 'Advanced',
+    summary: 'Separate time-critical firmware tasks from high-level navigation and user-interface work.',
+    objective: 'Allocate motor control, encoder capture, sensor polling, and communications to suitable tasks.',
+    concepts: ['ESP32 task scheduling', 'Interrupts', 'UART / I2C / SPI', 'Watchdog timers'],
+    experiment: 'Draft a firmware task table with each task’s trigger, frequency, priority, and failure response.',
+  },
+  {
+    id: 'power-budget',
+    track: 'Embedded',
+    title: 'Power systems and runtime budgeting',
+    duration: '13 min',
+    level: 'Intermediate',
+    summary: 'Estimate energy demand from motors, compute, sensors, and conversion losses.',
+    objective: 'Calculate a first-pass battery capacity estimate and identify peak-current constraints.',
+    concepts: ['Voltage and current', 'Watt-hours', 'DC-DC conversion', 'Battery protection'],
+    experiment: 'Build a load table for the rover and estimate mission runtime using average power and usable battery energy.',
+  },
+  {
+    id: 'safety-engineering',
+    track: 'Control',
+    title: 'Engineer fail-safe rover behavior',
+    duration: '14 min',
+    level: 'Intermediate',
+    summary: 'Design layered safety responses for lost communication, sensor faults, and physical hazards.',
+    objective: 'Distinguish a warning, controlled stop, emergency stop, and fault recovery procedure.',
+    concepts: ['Fail-safe states', 'E-stop latching', 'Watchdogs', 'Fault detection and recovery'],
+    experiment: 'Create a fault-response matrix for blocked wheels, stale sensor data, low battery, and lost command link.',
+  },
+  {
+    id: 'field-validation',
+    track: 'Control',
+    title: 'Validate a robot beyond the simulator',
+    duration: '16 min',
+    level: 'Advanced',
+    summary: 'Plan repeatable tests that compare simulation assumptions with measurements from a physical rover.',
+    objective: 'Define measurable acceptance criteria and explain sim-to-real gaps.',
+    concepts: ['Test cases', 'Ground truth', 'Repeatability', 'Model limitations'],
+    experiment: 'Write a short test protocol for straight-line travel, turning radius, obstacle stopping distance, and emergency stop.',
+  },
 ];
 
 const TRACKS = [
@@ -105,7 +271,23 @@ const TRACKS = [
 export const LearnExploreView: React.FC = () => {
   const [track, setTrack] = useState<(typeof TRACKS)[number]['id']>('All');
   const [selectedId, setSelectedId] = useState('rover-anatomy');
-  const [completed, setCompleted] = useState<string[]>([]);
+  const [completed, setCompleted] = useState<string[]>(() => {
+    try {
+      const saved = window.localStorage.getItem('weeding-rover-learning-progress-v1');
+      const parsed: unknown = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string' && LESSONS.some((lesson) => lesson.id === id)) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('weeding-rover-learning-progress-v1', JSON.stringify(completed));
+    } catch (error) {
+      console.warn('[Weeding Rover] Could not save learning progress:', error);
+    }
+  }, [completed]);
 
   const visibleLessons = useMemo(
     () => track === 'All' ? LESSONS : LESSONS.filter((lesson) => lesson.track === track),
@@ -148,7 +330,7 @@ export const LearnExploreView: React.FC = () => {
           </div>
         </section>
 
-        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {TRACKS.map(({ id, label, description, icon: Icon }) => (
             <button
               key={id}
@@ -226,7 +408,7 @@ export const LearnExploreView: React.FC = () => {
               </div>
 
               <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[#174D36]/10 pt-4">
-                <p className="text-[11px] text-[#829083]">Progress is stored for this session only.</p>
+                <p className="text-[11px] text-[#829083]">Progress is saved in this browser on this device.</p>
                 <button
                   type="button"
                   onClick={() => setCompleted((prev) => prev.includes(selected.id) ? prev.filter((id) => id !== selected.id) : [...prev, selected.id])}
@@ -237,6 +419,28 @@ export const LearnExploreView: React.FC = () => {
               </div>
             </article>
           )}
+        </section>
+
+
+        <section className="rounded-xl border border-[#174D36]/10 bg-white p-5 sm:p-6">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="text-xs font-semibold uppercase tracking-[0.16em] text-[#5B805E]">Keep exploring</div>
+              <h2 className="mt-1 text-lg font-semibold text-[#1B3425]">Learn from the real project</h2>
+              <p className="mt-1 max-w-xl text-sm leading-6 text-[#718071]">Explore the source code, inspect the robotics model resources, and follow the engineering work behind this learning lab.</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <a href="https://github.com/BayazidHabibSiddikee" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#174D36] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#216343] focus:outline-none focus:ring-2 focus:ring-[#5DAA57] focus:ring-offset-2">
+                <Bot className="h-4 w-4" /> GitHub profile
+              </a>
+              <a href="https://huggingface.co/bayazidhs04" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[#174D36]/15 bg-[#F6F7F1] px-4 py-2 text-sm font-semibold text-[#315E3A] transition-colors hover:bg-[#E8F0E4] focus:outline-none focus:ring-2 focus:ring-[#5DAA57] focus:ring-offset-2">
+                <Cpu className="h-4 w-4" /> Hugging Face
+              </a>
+            </div>
+          </div>
+          <div className="mt-4 border-t border-[#174D36]/10 pt-3">
+            <a href="https://github.com/BayazidHabibSiddikee/Semi-Autonomous-Weeding-Robot" target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-[#4B8052] underline-offset-4 hover:underline">View this rover's source repository →</a>
+          </div>
         </section>
 
         <section className="grid gap-3 md:grid-cols-3">
