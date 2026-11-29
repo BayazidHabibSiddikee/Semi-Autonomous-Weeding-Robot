@@ -676,11 +676,13 @@ export const Rover3DGame: React.FC<Props> = ({
     if (!mount) return;
 
     const isSoftwareGl = detectSoftwareWebGL();
+    // Keep the simulator usable on phones and low-power integrated GPUs.
+    const reducedQuality = isSoftwareGl || window.matchMedia('(max-width: 768px)').matches;
 
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl,
+        antialias: !reducedQuality,
         powerPreference: 'high-performance',
       });
     } catch {
@@ -691,8 +693,8 @@ export const Rover3DGame: React.FC<Props> = ({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.setPixelRatio(reducedQuality ? 1 : Math.min(window.devicePixelRatio, 1.5));
+    renderer.shadowMap.enabled = !reducedQuality;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.setSize(mount.clientWidth || 1280, mount.clientHeight || 720);
     renderer.domElement.style.touchAction = 'none';
@@ -705,11 +707,18 @@ export const Rover3DGame: React.FC<Props> = ({
     scene.fog = new THREE.FogExp2(0xe3ebe8, 0.045);
     sceneObjRef.current = scene;
 
-    // Mandatory studio environment map for crisp metallic & lens PBR reflections
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
-    scene.environment = envTarget.texture;
-    pmremGenerator.dispose();
+    // Optional studio environment map. If a constrained GPU cannot build it,
+    // continue with the scene lights instead of aborting the entire simulator.
+    let envTarget: THREE.WebGLRenderTarget | null = null;
+    try {
+      const pmremGenerator = new THREE.PMREMGenerator(renderer);
+      envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+      scene.environment = envTarget.texture;
+      pmremGenerator.dispose();
+    } catch (error) {
+      console.warn('[Weeding Rover] Environment map disabled:', error);
+      scene.environment = null;
+    }
 
     // Balanced 3-point warm/cool lighting rig
     const hemiLight = new THREE.HemisphereLight(0xdff0fa, 0x6b563e, 0.85);
@@ -717,8 +726,8 @@ export const Rover3DGame: React.FC<Props> = ({
 
     const sunLight = new THREE.DirectionalLight(0xfff4e0, 2.2);
     sunLight.position.set(3.2, 5.2, 2.6);
-    sunLight.castShadow = !isSoftwareGl;
-    sunLight.shadow.mapSize.set(1024, 1024);
+    sunLight.castShadow = !reducedQuality;
+    sunLight.shadow.mapSize.set(reducedQuality ? 512 : 1024, reducedQuality ? 512 : 1024);
     sunLight.shadow.camera.near = 0.5;
     sunLight.shadow.camera.far = 26;
     const d = 5.2;
@@ -1897,7 +1906,7 @@ export const Rover3DGame: React.FC<Props> = ({
       envHandle.dispose();
       textures.dispose();
       onboardRT.dispose();
-      envTarget.dispose();
+      envTarget?.dispose();
       renderer.dispose();
     };
   }, []);
