@@ -2683,6 +2683,12 @@ export const Rover3DGame: React.FC<Props> = ({
                     </button>
                   )}
 
+                  <details className="basis-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2">
+                    <summary className="cursor-pointer list-none text-xs font-semibold text-slate-200 flex items-center justify-between">
+                      <span>Advanced field controls</span>
+                      <span className="text-[10px] font-normal text-slate-400">Scenarios · hazards · camera · sensors</span>
+                    </summary>
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() =>
@@ -2757,9 +2763,15 @@ export const Rover3DGame: React.FC<Props> = ({
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>New Field</span>
                   </button>
+                    </div>
+                  </details>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <details className="min-w-[180px] rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2">
+                  <summary className="cursor-pointer list-none text-xs font-semibold text-slate-200">
+                    View & tools
+                  </summary>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
                   {/* Camera Presets */}
                   <div className="flex items-center bg-white/8 rounded-lg p-0.5 text-xs">
                     <Camera className="w-3.5 h-3.5 text-slate-400 mx-1.5 shrink-0" />
@@ -2863,7 +2875,8 @@ export const Rover3DGame: React.FC<Props> = ({
                     <Wrench className="w-3.5 h-3.5" />
                     <span>Workshop</span>
                   </button>
-                </div>
+                  </div>
+                </details>
               </div>
 
               {/* Compact On-Screen Touch/Mouse Drive Pad (only when Manual Drive active) */}
