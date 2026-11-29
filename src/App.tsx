@@ -21,10 +21,10 @@ function LabLoading() {
 type TabId = 'game' | 'learn' | 'navigation' | 'vision';
 
 const NAV_ITEMS: Array<{ id: TabId; label: string }> = [
-  { id: 'game', label: 'Simulation Lab' },
-  { id: 'learn', label: 'Learn & Explore' },
-  { id: 'navigation', label: 'Engineering Lab' },
-  { id: 'vision', label: 'Vision Lab' },
+  { id: 'game', label: 'Drive' },
+  { id: 'learn', label: 'Learn' },
+  { id: 'navigation', label: 'Engineering' },
+  { id: 'vision', label: 'Vision' },
 ];
 
 export default function App() {
