@@ -266,6 +266,9 @@ const TRACKS = [
   { id: 'Foundations', label: 'Foundations', description: 'Learn the rover, sensors, and agricultural robotics vocabulary.', icon: Sprout },
   { id: 'Simulation', label: 'Simulation', description: 'Experiment with collisions, field conditions, and navigation.', icon: Mountain },
   { id: 'Autonomy', label: 'Autonomy', description: 'Understand perception, planning, embedded control, and safety.', icon: Bot },
+  { id: 'Embedded', label: 'Embedded', description: 'Connect microcontrollers, motor drivers, firmware, and power systems.', icon: Cpu },
+  { id: 'Perception', label: 'Perception', description: 'Work with IMUs, sensor fusion, camera vision, and datasets.', icon: Compass },
+  { id: 'Control', label: 'Control & Safety', description: 'Learn feedback control, fail-safe behavior, and real-world validation.', icon: ShieldCheck },
 ] as const;
 
 export const LearnExploreView: React.FC = () => {
