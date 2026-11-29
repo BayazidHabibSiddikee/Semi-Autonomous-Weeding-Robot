@@ -5,6 +5,23 @@ A weed-detection and precision-elimination agricultural robot. Two operational g
 1. **Project-RIPRA / Weed_Detection** — original gantry on rails: camera detects weeds, gantry moves in X/Y, laser fires at fixed Z.
 2. **Navigation/ & weed_detection_bot/** — current design: an autonomous wheeled **rover** that navigates crop furrows using edge vision (YOLOv8 + MaixSense-A075V 3D Depth camera), executes Boustrophedon serpentine field coverage, and eliminates weeds with a co-axial rotating turret (mechanical grinder / thermal flame).
 
+- **Live Web Dashboard / Demo**: [https://semi-autonomous-weeding-robot.vercel.app/](https://semi-autonomous-weeding-robot.vercel.app/)
+- **Hugging Face Models & Benchmarks**: [bayazidhs04/semi-autonomous-weeding-robot-models](https://huggingface.co/bayazidhs04/semi-autonomous-weeding-robot-models)
+
+---
+
+## 🎥 Live System & Field Demo Videos
+
+- **Hardware & Field Demo (2026-11-28)**: [hardware_field_demo_2026_11_28.mp4](https://huggingface.co/bayazidhs04/semi-autonomous-weeding-robot-models/resolve/main/proof_videos/hardware_field_demo_2026_11_28.mp4)
+- **System Screen Recording (2026-11-29)**: [system_screen_recording_2026_11_29.mp4](https://huggingface.co/bayazidhs04/semi-autonomous-weeding-robot-models/resolve/main/proof_videos/system_screen_recording_2026_11_29.mp4)
+- **Field Video Evaluation (`yolo26n` vs `yolo26s`, side-by-side)**: [comparison_yolo26n_vs_yolo26s.mp4](https://huggingface.co/bayazidhs04/semi-autonomous-weeding-robot-models/resolve/main/proof_videos/comparison_yolo26n_vs_yolo26s.mp4)
+
+### Model Benchmarks & Evaluation Graphs
+
+![Unseen Test Set Accuracy](https://huggingface.co/bayazidhs04/semi-autonomous-weeding-robot-models/resolve/main/charts/accuracy_comparison.png)
+![Runtime Benchmark](https://huggingface.co/bayazidhs04/semi-autonomous-weeding-robot-models/resolve/main/charts/runtime_benchmark.png)
+![Field Video Evaluation](https://huggingface.co/bayazidhs04/semi-autonomous-weeding-robot-models/resolve/main/charts/field_video_eval.png)
+
 ---
 
 ## 📱 End-to-End Workflow: Zero-Effort Phone Photo to Autonomous Execution
