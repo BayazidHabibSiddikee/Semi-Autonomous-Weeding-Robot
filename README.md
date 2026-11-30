@@ -9,11 +9,11 @@ A hardened, fail-closed agricultural weeding rover engineered to run **all-in-on
 
 ## Experimental Fleet Radio Gateway
 
-An initial LoRa fleet telemetry prototype is available on the `feat/fleet-radio-network` branch. It includes per-device AES-256-GCM packet authentication/encryption, directional key derivation, persistent replay protection, a UART modem adapter, a robot-side telemetry service, authenticated fleet API endpoints, and a live fleet monitor panel inside the Three.js field world.
+An experimental fleet radio network is available on the `feat/fleet-radio-network` branch. It includes per-device AES-256-GCM packet authentication/encryption, directional key derivation, persistent replay protection, a software-in-the-loop radio simulator, an optional UART modem adapter, robot-side telemetry, authenticated fleet API endpoints, and a fleet monitor panel inside the Three.js field world.
 
-The reference radio is the EBYTE E22-900T22S, operated in a gateway/star telemetry topology. Start with two radios for a bench/range test before scaling to the full fleet. The robot service publishes compact navigation and safety telemetry; only harmless status requests are accepted over radio. Remote motion control, adaptive mesh routing, modem-specific RF configuration, and hardware validation are not claimed as complete. The ESP32 motor safety loop remains separate.
+**Simulation-first:** set `WEED_ROVER_SIMULATE=true` and provide virtual robot keys to run a fleet without physical radios. The simulator models configurable latency, jitter, packet loss and range while using the production packet format. The EBYTE E22-900T22S remains the reference hardware option for a later bench test. Only safe status requests are accepted over radio; motion control stays local to the robot safety controller. Dynamic mesh routing and physical RF validation are not claimed as complete.
 
-See [Fleet Radio Network Setup](docs/FLEET_RADIO_NETWORK.md) for hardware, wiring, regulatory checks, and startup instructions.
+See [Fleet Radio Network Setup](docs/FLEET_RADIO_NETWORK.md) for simulation startup, transport configuration, and later hardware wiring.
 
 
 ## Contributors & Acknowledgements
