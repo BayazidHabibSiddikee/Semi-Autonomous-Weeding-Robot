@@ -24,10 +24,10 @@ from typing import Any
 VERSION = 1
 DEVICE_ID_BYTES = 16
 HEADER_BYTES = 1 + DEVICE_ID_BYTES + 8
-MAX_FRAME_BYTES = 180
+MAX_FRAME_BYTES = 176  # Base64 + newline fits E22's 240-byte RF packet
 MAX_PAYLOAD_BYTES = MAX_FRAME_BYTES - HEADER_BYTES - 16  # AES-GCM tag
 MAX_COMMAND_LEASE_MS = 250
-OFFLINE_AFTER_S = 5.0
+OFFLINE_AFTER_S = 30.0  # fleet nodes publish at a randomized 10-second interval
 
 
 class FleetPacketError(ValueError):
@@ -194,8 +194,8 @@ class FleetNetwork:
     def issue_command(self, device_id: str, command: dict[str, Any], lease_ms: int = MAX_COMMAND_LEASE_MS) -> bytes:
         if device_id not in self.keys:
             raise FleetPacketError("unknown target device")
-        if not isinstance(command, dict) or not command:
-            raise FleetPacketError("command must be a non-empty object")
+        if not isinstance(command, dict) or command.get("kind") not in {"status_request", "ping"}:
+            raise FleetPacketError("only status_request and ping commands are enabled; motion commands are forbidden")
         if not 1 <= int(lease_ms) <= MAX_COMMAND_LEASE_MS:
             raise FleetPacketError(f"command lease must be 1-{MAX_COMMAND_LEASE_MS} ms")
         envelope = {
