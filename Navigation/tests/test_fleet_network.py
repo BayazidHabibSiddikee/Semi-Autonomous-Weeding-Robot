@@ -1,6 +1,7 @@
 """Tests for authenticated fleet radio packets and gateway replay protection."""
 import tempfile
 import unittest
+from unittest.mock import Mock
 from pathlib import Path
 
 from Navigation.src.fleet_network import (
@@ -8,7 +9,8 @@ from Navigation.src.fleet_network import (
     FleetPacketCodec,
     FleetPacketError,
 )
-from Navigation.src.fleet_radio_node import _compact_status
+from Navigation.src.fleet_radio_node import FleetRadioNode, _compact_status
+import Navigation.src.fleet_radio_node as fleet_node_module
 
 
 class FleetNetworkTests(unittest.TestCase):
@@ -96,6 +98,25 @@ class FleetNetworkTests(unittest.TestCase):
             FleetNetwork._directional_key(self.root_key, b"device-to-gateway"),
         )
         self.assertLessEqual(len(frame), 176)
+
+    def test_robot_node_accepts_authenticated_status_request_envelope(self):
+        previous_db = fleet_node_module.SEQUENCE_DB
+        fleet_node_module.SEQUENCE_DB = self.db
+        try:
+            node = FleetRadioNode("rover-01", self.root_key, "/dev/null", 9600)
+            node.publish = Mock()
+            command = {
+                "kind": "command",
+                "issued_at_ms": 123456,
+                "lease_ms": 200,
+                "command": {"kind": "status_request"},
+            }
+            frame = FleetPacketCodec.encode("rover-01", 1, command, self.tx_key)
+            node._on_frame(frame)
+            self.assertEqual(node.rx_count, 1)
+            node.publish.assert_called_once()
+        finally:
+            fleet_node_module.SEQUENCE_DB = previous_db
 
 
 if __name__ == "__main__":
