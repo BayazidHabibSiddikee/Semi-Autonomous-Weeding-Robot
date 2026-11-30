@@ -142,7 +142,6 @@ class FleetNetworkTests(unittest.TestCase):
 
 
     def test_simulator_emits_authenticated_robot_telemetry(self):
-        received = []
         network = FleetNetwork({"rover-01": self.root_key}, self.db)
         simulator = FleetSimulationTransport(
             {"rover-01": self.root_key}, network.ingest,
@@ -169,8 +168,10 @@ class FleetNetworkTests(unittest.TestCase):
         )
         try:
             simulator.start()
-            # Allow the initial periodic packet to drain before checking the command response.
-            time.sleep(0.08)
+            # Wait for the first periodic packet before checking the command response.
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline and not network.snapshot()["nodes"]:
+                time.sleep(0.02)
             before = network.snapshot()["nodes"][0]["sequence"]
             frame = network.issue_command("rover-01", {"kind": "status_request"})
             simulator.send(frame)
