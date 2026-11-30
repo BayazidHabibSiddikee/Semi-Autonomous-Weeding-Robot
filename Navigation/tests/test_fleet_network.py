@@ -8,6 +8,7 @@ from Navigation.src.fleet_network import (
     FleetPacketCodec,
     FleetPacketError,
 )
+from Navigation.src.fleet_radio_node import _compact_status
 
 
 class FleetNetworkTests(unittest.TestCase):
@@ -75,6 +76,26 @@ class FleetNetworkTests(unittest.TestCase):
         frame = restarted.issue_command("rover-01", {"kind": "status_request"})
         _, seq, _ = FleetPacketCodec.decode(frame, {"rover-01": self.tx_key})
         self.assertEqual(seq, 2)
+
+    def test_motion_commands_are_rejected(self):
+        with self.assertRaises(FleetPacketError):
+            self.network.issue_command("rover-01", {"kind": "drive", "left": 1, "right": 1}, lease_ms=100)
+
+    def test_compact_robot_telemetry_fits_radio_packet_budget(self):
+        document = {
+            "status": {
+                "state": "NAVIGATING",
+                "mission_active": True,
+                "pose_measured": {"x_cm": -1234.5, "y_cm": 9999.9, "heading_deg": 270.5, "localized": True},
+                "hardware": {"estop_ok": True, "watchdog_ok": True, "esp32_connected": True},
+            }
+        }
+        payload = _compact_status(document)
+        frame = FleetPacketCodec.encode(
+            "rover-01", 1, payload,
+            FleetNetwork._directional_key(self.root_key, b"device-to-gateway"),
+        )
+        self.assertLessEqual(len(frame), 176)
 
 
 if __name__ == "__main__":
