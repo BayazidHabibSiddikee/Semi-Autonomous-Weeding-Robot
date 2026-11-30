@@ -73,7 +73,7 @@ class FleetNetworkTests(unittest.TestCase):
         self.assertEqual(seq, 1)
         self.assertEqual(payload["lease_ms"], 200)
         with self.assertRaises(FleetPacketError):
-            self.network.issue_command("rover-01", {"kind": "drive"}, lease_ms=251)
+            self.network.issue_command("rover-01", {"kind": "status_request"}, lease_ms=251)
 
     def test_outbound_sequence_is_persistent(self):
         self.network.issue_command("rover-01", {"kind": "status_request"})
@@ -101,6 +101,22 @@ class FleetNetworkTests(unittest.TestCase):
             FleetNetwork._directional_key(self.root_key, b"device-to-gateway"),
         )
         self.assertLessEqual(len(frame), 176)
+
+    def test_gateway_expands_compact_telemetry_for_dashboard(self):
+        payload = _compact_status({
+            "status": {
+                "state": "NAVIGATING",
+                "mission_active": True,
+                "pose_measured": {"x_cm": 12, "y_cm": 34, "heading_deg": 90, "localized": True},
+                "hardware": {"estop_ok": True, "watchdog_ok": True, "esp32_connected": True},
+            }
+        })
+        frame = FleetPacketCodec.encode("rover-01", 1, payload, self.rx_key)
+        self.network.ingest(frame)
+        node = self.network.snapshot()["nodes"][0]
+        self.assertEqual(node["payload"]["state"], "NAVIGATING")
+        self.assertTrue(node["payload"]["estop_ok"])
+        self.assertEqual(node["payload"]["pose_measured"]["x_cm"], 12)
 
     def test_robot_node_accepts_authenticated_status_request_envelope(self):
         previous_db = fleet_node_module.SEQUENCE_DB
