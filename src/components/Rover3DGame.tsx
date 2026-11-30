@@ -1594,6 +1594,9 @@ export const Rover3DGame: React.FC<Props> = ({
           (visual.link.material as THREE.LineBasicMaterial).color.setHex(linkColor);
           (visual.link.material as THREE.LineBasicMaterial).opacity = node.online ? 0.48 : 0.18;
           visual.beacon.visible = node.online;
+          (visual.beacon.material as THREE.MeshBasicMaterial).color.setHex(
+            node.online && safetyOk ? fleetPalette[index % fleetPalette.length] : 0xef4444
+          );
           visual.link.visible = true;
         });
 
