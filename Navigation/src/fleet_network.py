@@ -178,6 +178,21 @@ class FleetNetwork:
             device_id, sequence, payload = FleetPacketCodec.decode(frame, rx_keys)
             if not self.sequences.accept_rx(device_id, sequence):
                 raise FleetPacketError("replayed or out-of-order sequence")
+            if payload.get("k") == "t":
+                payload = {
+                    "kind": "telemetry",
+                    "state": str(payload.get("s", "UNKNOWN")),
+                    "mission_active": bool(payload.get("m", 0)),
+                    "pose_measured": {
+                        "x_cm": payload.get("x", 0),
+                        "y_cm": payload.get("y", 0),
+                        "heading_deg": payload.get("h", 0),
+                        "localized": bool(payload.get("l", 0)),
+                    },
+                    "estop_ok": bool(payload.get("e", 0)),
+                    "watchdog_ok": bool(payload.get("w", 0)),
+                    "esp32_connected": bool(payload.get("p", 0)),
+                }
             with self._lock:
                 node = FleetNode(device_id, sequence, payload, time.monotonic() if now is None else now)
                 self.nodes[device_id] = node
