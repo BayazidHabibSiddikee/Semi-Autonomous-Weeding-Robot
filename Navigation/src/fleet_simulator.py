@@ -77,16 +77,17 @@ class FleetSimulationTransport:
         return True
 
     def _queue(self, frame: bytes, distance_m: float = 0.0):
-        if len(frame) > MAX_FRAME_BYTES:
-            self.last_error = "simulated frame exceeded packet budget"
-            self.dropped_frames += 1
-            return
-        if distance_m > self.range_m or self._rng.random() < self.packet_loss:
-            self.dropped_frames += 1
-            return
-        delay_ms = max(0.0, self.latency_ms + self._rng.uniform(-self.jitter_ms, self.jitter_ms))
-        self._pending.append((time.monotonic() + delay_ms / 1000.0, frame))
-        self._pending.sort(key=lambda item: item[0])
+        with self._lock:
+            if len(frame) > MAX_FRAME_BYTES:
+                self.last_error = "simulated frame exceeded packet budget"
+                self.dropped_frames += 1
+                return
+            if distance_m > self.range_m or self._rng.random() < self.packet_loss:
+                self.dropped_frames += 1
+                return
+            delay_ms = max(0.0, self.latency_ms + self._rng.uniform(-self.jitter_ms, self.jitter_ms))
+            self._pending.append((time.monotonic() + delay_ms / 1000.0, frame))
+            self._pending.sort(key=lambda item: item[0])
 
     def _make_telemetry(self, device_id: str) -> bytes:
         self._tx_seq[device_id] += 1
@@ -104,6 +105,7 @@ class FleetSimulationTransport:
             "e": 1,
             "w": 1,
             "p": 1,
+            "b": int(self._battery[device_id]),
         }
         key = FleetNetwork._directional_key(self.keys[device_id], b"device-to-gateway")
         return FleetPacketCodec.encode(device_id, self._tx_seq[device_id], payload, key)
@@ -128,9 +130,10 @@ class FleetSimulationTransport:
             raise FleetPacketError("unknown simulated target")
         rx_key = FleetNetwork._directional_key(self.keys[device_id], b"gateway-to-device")
         decoded_id, sequence, envelope = FleetPacketCodec.decode(frame, {device_id: rx_key})
-        if sequence <= self._command_seq[decoded_id]:
-            raise FleetPacketError("replayed simulated gateway command")
-        self._command_seq[decoded_id] = sequence
+        with self._lock:
+            if sequence <= self._command_seq[decoded_id]:
+                raise FleetPacketError("replayed simulated gateway command")
+            self._command_seq[decoded_id] = sequence
         command = envelope.get("command")
         if envelope.get("kind") != "command" or not isinstance(command, dict):
             raise FleetPacketError("invalid simulated command envelope")
