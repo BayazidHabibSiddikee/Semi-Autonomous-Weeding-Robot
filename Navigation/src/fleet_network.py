@@ -280,7 +280,7 @@ class FleetSerialTransport:
                 line = self._serial.readline(self.max_line_bytes + 1)
                 if not line:
                     continue
-                if len(line) > self.max_line_bytes or not line.endswith(b"\\n"):
+                if len(line) > self.max_line_bytes or not line.endswith(b"\n"):
                     self.last_error = "oversized or unterminated UART frame discarded"
                     continue
                 frame = base64.b64decode(line.strip(), validate=True)
@@ -300,7 +300,7 @@ class FleetSerialTransport:
             raise RuntimeError("fleet radio UART is not connected")
         if len(frame) > MAX_FRAME_BYTES:
             raise FleetPacketError("radio frame exceeds configured maximum")
-        line = base64.b64encode(frame) + b"\\n"
+        line = base64.b64encode(frame) + b"\n"
         if len(line) > self.max_line_bytes:
             raise FleetPacketError("encoded UART line exceeds configured maximum")
         with self._write_lock:
