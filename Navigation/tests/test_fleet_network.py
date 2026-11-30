@@ -1,0 +1,81 @@
+"""Tests for authenticated fleet radio packets and gateway replay protection."""
+import tempfile
+import unittest
+from pathlib import Path
+
+from Navigation.src.fleet_network import (
+    FleetNetwork,
+    FleetPacketCodec,
+    FleetPacketError,
+)
+
+
+class FleetNetworkTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "fleet.sqlite3")
+        self.root_key = bytes.fromhex("11" * 32)
+        self.network = FleetNetwork({"rover-01": self.root_key}, self.db)
+        self.rx_key = FleetNetwork._directional_key(self.root_key, b"device-to-gateway")
+        self.tx_key = FleetNetwork._directional_key(self.root_key, b"gateway-to-device")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def telemetry_frame(self, seq=1):
+        return FleetPacketCodec.encode(
+            "rover-01", seq,
+            {"kind": "telemetry", "battery_pct": 82, "state": "AUTO", "x_m": 12.4},
+            self.rx_key,
+        )
+
+    def test_authenticated_telemetry_is_registered(self):
+        result = self.network.ingest(self.telemetry_frame(), now=10.0)
+        self.assertTrue(result["accepted"])
+        snapshot = self.network.snapshot(now=10.5)
+        self.assertEqual(snapshot["online_devices"], 1)
+        self.assertEqual(snapshot["nodes"][0]["payload"]["battery_pct"], 82)
+
+    def test_duplicate_packet_is_rejected(self):
+        frame = self.telemetry_frame()
+        self.network.ingest(frame)
+        with self.assertRaises(FleetPacketError):
+            self.network.ingest(frame)
+
+    def test_replay_guard_survives_gateway_restart(self):
+        frame = self.telemetry_frame(seq=7)
+        self.network.ingest(frame)
+        restarted = FleetNetwork({"rover-01": self.root_key}, self.db)
+        with self.assertRaises(FleetPacketError):
+            restarted.ingest(frame)
+
+    def test_tampered_ciphertext_is_rejected(self):
+        frame = bytearray(self.telemetry_frame())
+        frame[-1] ^= 0x01
+        with self.assertRaises(FleetPacketError):
+            self.network.ingest(bytes(frame))
+
+    def test_wrong_direction_key_is_rejected(self):
+        frame = FleetPacketCodec.encode("rover-01", 1, {"kind": "telemetry"}, self.root_key)
+        with self.assertRaises(FleetPacketError):
+            self.network.ingest(frame)
+
+    def test_command_uses_distinct_direction_key_and_short_lease(self):
+        frame = self.network.issue_command("rover-01", {"kind": "status_request"}, lease_ms=200)
+        device_id, seq, payload = FleetPacketCodec.decode(frame, {"rover-01": self.tx_key})
+        self.assertEqual(device_id, "rover-01")
+        self.assertEqual(seq, 1)
+        self.assertEqual(payload["lease_ms"], 200)
+        with self.assertRaises(FleetPacketError):
+            self.network.issue_command("rover-01", {"kind": "drive"}, lease_ms=251)
+
+    def test_outbound_sequence_is_persistent(self):
+        self.network.issue_command("rover-01", {"kind": "status_request"})
+        restarted = FleetNetwork({"rover-01": self.root_key}, self.db)
+        frame = restarted.issue_command("rover-01", {"kind": "status_request"})
+        _, seq, _ = FleetPacketCodec.decode(frame, {"rover-01": self.tx_key})
+        self.assertEqual(seq, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
