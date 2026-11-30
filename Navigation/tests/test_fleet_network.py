@@ -185,6 +185,23 @@ class FleetNetworkTests(unittest.TestCase):
         finally:
             simulator.stop()
 
+
+    def test_simulator_patrol_positions_advance_over_time(self):
+        simulator = FleetSimulationTransport(
+            {"rover-01": self.root_key, "rover-02": bytes([7]) * 32},
+            lambda frame: None,
+            latency_ms=0, jitter_ms=0, packet_loss=0,
+        )
+        before = dict(simulator._positions)
+        simulator._advance_positions(simulator._motion_started + 8.0)
+        after = dict(simulator._positions)
+        self.assertNotEqual(before, after)
+        for x, y in after.values():
+            self.assertGreaterEqual(x, 0.2)
+            self.assertLessEqual(x, 2.2)
+            self.assertGreaterEqual(y, 0.2)
+            self.assertLessEqual(y, 1.4)
+
     def test_simulator_rejects_motion_command(self):
         simulator = FleetSimulationTransport(
             {"rover-01": self.root_key}, lambda frame: None,
