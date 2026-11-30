@@ -48,7 +48,7 @@ export const FleetNetworkPanel: React.FC<Props> = ({ open, onClose }) => {
     const poll = async () => {
       try {
         setLoading(true);
-        const response = await fetch(`${baseUrl.trim().replace(/\\/+$/, '')}/fleet/status`, {
+        const response = await fetch(`${baseUrl.trim().replace(/\/+$/, '')}/fleet/status`, {
           headers: { Authorization: `Bearer ${token.trim()}` },
         });
         if (!response.ok) {
