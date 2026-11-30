@@ -47,6 +47,8 @@ from rover_main import build_navigation_stack
 from state_machine import RoverState
 from target_lifecycle import TargetExecutionManager
 from ultrasonic import ObstacleStatus
+from fleet_network import FleetNetwork, FleetPacketError, FleetSerialTransport, decode_base64_frame, encode_base64_frame
+from fleet_simulator import FleetSimulationTransport
 
 
 SAMPLE_IMAGE_MARKERS = (
@@ -1433,9 +1435,39 @@ def create_fastapi_app(
 
     controller = HardenedNavigationController(config=config, simulate=simulate)
     worker = AsyncControlLoopWorker(controller, hz=worker_hz)
+    fleet_network = FleetNetwork.from_environment()
+    fleet_radio = None
+    fleet_transport_mode = os.environ.get(
+        "FLEET_RADIO_TRANSPORT", "simulated" if simulate else "uart"
+    ).strip().lower()
+    if fleet_transport_mode == "simulated":
+        fleet_radio = FleetSimulationTransport(
+            keys=fleet_network.keys,
+            on_frame=fleet_network.ingest,
+            latency_ms=float(os.environ.get("FLEET_SIM_LATENCY_MS", "45")),
+            jitter_ms=float(os.environ.get("FLEET_SIM_JITTER_MS", "12")),
+            packet_loss=float(os.environ.get("FLEET_SIM_PACKET_LOSS", "0.02")),
+            range_m=float(os.environ.get("FLEET_SIM_RANGE_M", "2000")),
+            telemetry_period_s=float(os.environ.get("FLEET_SIM_TELEMETRY_PERIOD_S", "5")),
+            seed=int(os.environ.get("FLEET_SIM_SEED", "7")),
+        )
+    elif fleet_transport_mode == "uart":
+        fleet_radio_port = os.environ.get("FLEET_RADIO_PORT", "").strip()
+        if fleet_radio_port:
+            if fleet_radio_port == getattr(controller.esp32, "port", None):
+                raise RuntimeError("FLEET_RADIO_PORT must be different from the ESP32 motor-controller UART")
+            fleet_radio = FleetSerialTransport(
+                port=fleet_radio_port,
+                baudrate=int(os.environ.get("FLEET_RADIO_BAUD", "9600")),
+                on_frame=fleet_network.ingest,
+            )
+    else:
+        raise ValueError("FLEET_RADIO_TRANSPORT must be 'simulated' or 'uart'")
 
     @asynccontextmanager
     async def lifespan(fastapi_app: FastAPI):
+        if fleet_radio is not None and not fleet_radio.start():
+            print(f"[FleetRadio] UART unavailable on {fleet_radio.port}: {fleet_radio.last_error}")
         if start_worker:
             fastapi_app.state.control_loop_task = worker.start()
         else:
@@ -1443,6 +1475,8 @@ def create_fastapi_app(
         try:
             yield
         finally:
+            if fleet_radio is not None:
+                fleet_radio.stop()
             await worker.stop()
             fastapi_app.state.control_loop_task = None
             try:
@@ -1453,6 +1487,8 @@ def create_fastapi_app(
     app = FastAPI(title="Weeding Rover Hardened Navigation Server", lifespan=lifespan)
     app.state.controller = controller
     app.state.worker = worker
+    app.state.fleet_network = fleet_network
+    app.state.fleet_radio = fleet_radio
     app.state.control_loop_task = None
     app.state.auth_enabled = bool(expected_token)
     app.state.auth_enforced = auth_enforced
@@ -1491,6 +1527,57 @@ def create_fastapi_app(
     @app.get("/cut_plan")
     def get_cut_plan():
         return controller.get_status()
+
+    @app.get("/fleet/status", dependencies=[Depends(require_bearer_auth)])
+    def get_fleet_status():
+        snapshot = fleet_network.snapshot()
+        if isinstance(fleet_radio, FleetSimulationTransport):
+            snapshot["radio"] = fleet_radio.status()
+            snapshot["radio"]["configured"] = True
+        elif fleet_radio is not None:
+            snapshot["radio"] = {
+                "transport": "uart",
+                "configured": True,
+                "connected": bool(fleet_radio._serial and fleet_radio._serial.is_open),
+                "port": fleet_radio.port,
+                "baudrate": fleet_radio.baudrate,
+                "rx_frames": fleet_radio.rx_frames,
+                "tx_frames": fleet_radio.tx_frames,
+                "last_error": fleet_radio.last_error,
+            }
+        else:
+            snapshot["radio"] = {"configured": False, "connected": False}
+        return snapshot
+
+    @app.post("/fleet/ingest", dependencies=[Depends(require_bearer_auth)])
+    def post_fleet_ingest(payload: dict[str, Any]):
+        try:
+            frame = decode_base64_frame(payload.get("frame_b64", ""))
+            return fleet_network.ingest(frame)
+        except FleetPacketError as exc:
+            return JSONResponse(status_code=400, content={"accepted": False, "error": str(exc)})
+
+    @app.post("/fleet/command", dependencies=[Depends(require_bearer_auth)])
+    def post_fleet_command(payload: dict[str, Any]):
+        radio_connected = (
+            fleet_radio.connected if isinstance(fleet_radio, FleetSimulationTransport)
+            else bool(fleet_radio and fleet_radio._serial and fleet_radio._serial.is_open)
+        )
+        if not radio_connected:
+            return JSONResponse(
+                status_code=503,
+                content={"sent": False, "error": "FLEET_RADIO_NOT_CONNECTED"},
+            )
+        try:
+            frame = fleet_network.issue_command(
+                str(payload.get("device_id", "")),
+                payload.get("command"),
+                lease_ms=payload.get("lease_ms", 250),
+            )
+            fleet_radio.send(frame)
+            return {"sent": True, "device_id": payload["device_id"], "frame_bytes": len(frame)}
+        except (FleetPacketError, KeyError, TypeError, ValueError) as exc:
+            return JSONResponse(status_code=400, content={"sent": False, "error": str(exc)})
 
     @app.post("/start_mission", dependencies=[Depends(require_bearer_auth)])
     def post_start_mission(payload: dict[str, Any] | None = None):

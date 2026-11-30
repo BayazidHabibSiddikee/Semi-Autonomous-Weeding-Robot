@@ -3,3 +3,4 @@ uvicorn[standard]>=0.30.0
 pyserial>=3.5
 PyYAML>=6.0.1
 smbus2>=0.4.3
+cryptography>=42.0.0

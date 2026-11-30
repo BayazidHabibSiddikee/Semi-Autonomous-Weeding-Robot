@@ -7,6 +7,15 @@ A hardened, fail-closed agricultural weeding rover engineered to run **all-in-on
 > 2. **Project-RIPRA / Weed_Detection** — Earlier gantry-on-rails vision and laser prototype.
 
 
+## Experimental Fleet Radio Gateway
+
+An experimental fleet radio network is available on the `feat/fleet-radio-network` branch. It includes per-device AES-256-GCM packet authentication/encryption, directional key derivation, persistent replay protection, a software-in-the-loop radio simulator, an optional UART modem adapter, robot-side telemetry, authenticated fleet API endpoints, and a fleet monitor panel inside the Three.js field world.
+
+**Simulation-first:** set `WEED_ROVER_SIMULATE=true` and provide virtual robot keys to run a fleet without physical radios. The simulator models configurable latency, jitter, packet loss and range while using the production packet format. Virtual patrol telemetry drives cloned rover models and animated gateway-to-robot radio links in the Three.js field. The EBYTE E22-900T22S remains the reference hardware option for a later bench test. Only safe status requests are accepted over radio; motion control stays local to the robot safety controller. Dynamic mesh routing and physical RF validation are not claimed as complete.
+
+See [Fleet Radio Network Setup](docs/FLEET_RADIO_NETWORK.md) for simulation startup, transport configuration, and later hardware wiring.
+
+
 ## Contributors & Acknowledgements
 
 ### Special Thanks — AI Model Development & Electrical Systems

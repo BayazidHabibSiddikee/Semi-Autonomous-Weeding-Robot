@@ -19,6 +19,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  RadioTower,
   Sparkles,
   Sprout,
   Terminal,
@@ -67,6 +68,7 @@ import {
   RoverRightPanel,
 } from './RoverRightPanel';
 import { FieldDensitySummary, LiveSensorSample } from './RoverSensorDashboard';
+import { FleetNetworkPanel, type FleetSnapshot } from './FleetNetworkPanel';
 
 interface Props {
   estopActive: boolean;
@@ -172,6 +174,11 @@ export const Rover3DGame: React.FC<Props> = ({
   const [servoTestActive, setServoTestActive] = useState<boolean>(false);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [observerMode, setObserverMode] = useState(false);
+  const [fleetPanelOpen, setFleetPanelOpen] = useState(false);
+  const fleetSnapshotRef = useRef<FleetSnapshot | null>(null);
+  const handleFleetSnapshot = useCallback((snapshot: FleetSnapshot | null) => {
+    fleetSnapshotRef.current = snapshot;
+  }, []);
   const [observerRiding, setObserverRiding] = useState(false);
   const [fieldEditorActive, setFieldEditorActive] = useState(false);
   const [editorHazard, setEditorHazard] = useState<FieldObstacleKind | 'paint'>('rock');
@@ -776,6 +783,49 @@ export const Rover3DGame: React.FC<Props> = ({
     roverRig.setToolType(selectedToolRef.current);
     roverRigRef.current = roverRig;
     scene.add(roverRig.root);
+
+    // Fleet overlays share the field's metre-based coordinates: telemetry centimetres map
+    // onto the 2.4 m x 1.6 m patrol area. The gateway is shown at the field centre.
+    const fleetScene = new THREE.Group();
+    fleetScene.name = 'fleet-network-overlay';
+    scene.add(fleetScene);
+    const fleetGateway = new THREE.Group();
+    fleetGateway.position.set(0, 0.012, 0);
+    const gatewayBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.045, 0.055, 0.018, 16),
+      new THREE.MeshStandardMaterial({ color: 0x183a31, metalness: 0.55, roughness: 0.42 })
+    );
+    gatewayBase.position.y = 0.009;
+    const gatewayMast = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.004, 0.006, 0.16, 8),
+      new THREE.MeshStandardMaterial({ color: 0xb8d7cb, metalness: 0.35, roughness: 0.4 })
+    );
+    gatewayMast.position.y = 0.095;
+    const gatewayBeacon = new THREE.Mesh(
+      new THREE.SphereGeometry(0.018, 12, 10),
+      new THREE.MeshBasicMaterial({ color: 0x42f5b0 })
+    );
+    gatewayBeacon.position.y = 0.19;
+    const gatewayRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.085, 0.0025, 5, 36),
+      new THREE.MeshBasicMaterial({ color: 0x37e5a5, transparent: true, opacity: 0.72 })
+    );
+    gatewayRing.rotation.x = -Math.PI / 2;
+    gatewayRing.position.y = 0.008;
+    fleetGateway.add(gatewayBase, gatewayMast, gatewayBeacon, gatewayRing);
+    fleetScene.add(fleetGateway);
+
+    type FleetVisualNode = {
+      root: THREE.Group;
+      link: THREE.Line;
+      beacon: THREE.Mesh;
+      materials: THREE.Material[];
+      targetX: number;
+      targetZ: number;
+      targetHeading: number;
+    };
+    const fleetVisualNodes = new Map<string, FleetVisualNode>();
+    const fleetPalette = [0x46d9a2, 0x60a5fa, 0xfbbf24, 0xc084fc, 0xfb7185, 0x2dd4bf, 0xa3e635, 0xf97316, 0x818cf8, 0xe879f9, 0x38bdf8, 0xfacc15];
 
     // Miniature observer character; scale is intentionally matched to the rover's metre-based world.
     const observer = new THREE.Group();
@@ -1480,6 +1530,98 @@ export const Rover3DGame: React.FC<Props> = ({
         controls.enabled = true;
         controls.update();
       }
+      // Render the authenticated fleet snapshot as moving rover clones and live gateway links.
+      const fleetSnapshot = fleetSnapshotRef.current;
+      const fleetActive = curPhase === 'field' && Boolean(fleetSnapshot);
+      fleetScene.visible = fleetActive;
+      if (fleetActive && fleetSnapshot) {
+        const seenFleetIds = new Set<string>();
+        fleetSnapshot.nodes.forEach((node, index) => {
+          const pose = node.payload.pose_measured as Record<string, unknown> | undefined;
+          if (!pose) return;
+          const xCm = Number(pose.x_cm);
+          const yCm = Number(pose.y_cm);
+          const headingDeg = Number(pose.heading_deg ?? 0);
+          if (!Number.isFinite(xCm) || !Number.isFinite(yCm)) return;
+          seenFleetIds.add(node.device_id);
+
+          let visual = fleetVisualNodes.get(node.device_id);
+          if (!visual) {
+            const root = roverRig.root.clone(true);
+            root.name = `fleet-rover-${node.device_id}`;
+            root.scale.multiplyScalar(0.72);
+            root.traverse((object) => {
+              if (object instanceof THREE.Mesh) {
+                object.castShadow = false;
+                object.receiveShadow = false;
+              }
+            });
+            const beaconMaterial = new THREE.MeshBasicMaterial({ color: fleetPalette[index % fleetPalette.length] });
+            const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 8), beaconMaterial);
+            beacon.position.set(0, 0.235, 0);
+            root.add(beacon);
+            const linkMaterial = new THREE.LineBasicMaterial({
+              color: node.online ? 0x35d99a : 0xf87171,
+              transparent: true,
+              opacity: 0.48,
+            });
+            const linkGeometry = new THREE.BufferGeometry();
+            linkGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+            const link = new THREE.Line(linkGeometry, linkMaterial);
+            link.frustumCulled = false;
+            fleetScene.add(link, root);
+            visual = {
+              root,
+              link,
+              beacon,
+              materials: [beaconMaterial, linkMaterial],
+              targetX: 0,
+              targetZ: 0,
+              targetHeading: 0,
+            };
+            fleetVisualNodes.set(node.device_id, visual);
+          }
+
+          // Robot telemetry is field-origin centimetres; centre it on the Three.js field.
+          const worldX = THREE.MathUtils.clamp(xCm / 100 - 1.2, -1.34, 1.34);
+          const worldZ = THREE.MathUtils.clamp(yCm / 100 - 0.8, -1.08, 1.08);
+          visual.targetX = worldX;
+          visual.targetZ = worldZ;
+          visual.targetHeading = THREE.MathUtils.degToRad(headingDeg);
+          visual.root.visible = true;
+          const safetyOk = Boolean(node.payload.estop_ok) && Boolean(node.payload.watchdog_ok);
+          const linkColor = node.online && safetyOk ? 0x35d99a : 0xf87171;
+          (visual.link.material as THREE.LineBasicMaterial).color.setHex(linkColor);
+          (visual.link.material as THREE.LineBasicMaterial).opacity = node.online ? 0.48 : 0.18;
+          visual.beacon.visible = node.online;
+          (visual.beacon.material as THREE.MeshBasicMaterial).color.setHex(
+            node.online && safetyOk ? fleetPalette[index % fleetPalette.length] : 0xef4444
+          );
+          visual.link.visible = true;
+        });
+
+        const fleetLerp = 1 - Math.exp(-4.5 * dt);
+        fleetVisualNodes.forEach((visual, deviceId) => {
+          if (!seenFleetIds.has(deviceId)) {
+            visual.root.visible = false;
+            visual.link.visible = false;
+            return;
+          }
+          visual.root.position.x += (visual.targetX - visual.root.position.x) * fleetLerp;
+          visual.root.position.z += (visual.targetZ - visual.root.position.z) * fleetLerp;
+          const headingDelta = THREE.MathUtils.euclideanModulo(
+            visual.targetHeading - visual.root.rotation.y + Math.PI,
+            Math.PI * 2
+          ) - Math.PI;
+          visual.root.rotation.y += headingDelta * fleetLerp;
+          const positions = visual.link.geometry.attributes.position as THREE.BufferAttribute;
+          positions.setXYZ(0, fleetGateway.position.x, 0.045, fleetGateway.position.z);
+          positions.setXYZ(1, visual.root.position.x, 0.055, visual.root.position.z);
+          positions.needsUpdate = true;
+          visual.link.geometry.computeBoundingSphere();
+        });
+      }
+
       renderer.render(scene, camera);
 
       // Render BOTH real Three.js onboard cameras to the right-side dual monitor canvases
@@ -1886,6 +2028,18 @@ export const Rover3DGame: React.FC<Props> = ({
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       roverRig.dispose();
+      fleetVisualNodes.forEach((visual) => {
+        visual.materials.forEach((material) => material.dispose());
+        visual.beacon.geometry.dispose();
+        visual.link.geometry.dispose();
+      });
+      fleetGateway.traverse((object) => {
+        if (object instanceof THREE.Mesh) {
+          object.geometry.dispose();
+          const materials = Array.isArray(object.material) ? object.material : [object.material];
+          materials.forEach((material) => material.dispose());
+        }
+      });
       observerSuit.dispose();
       observerSkin.dispose();
       observerBoots.dispose();
@@ -2013,6 +2167,9 @@ export const Rover3DGame: React.FC<Props> = ({
             <button type="button" onClick={toggleFieldEditor} className={`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer ${fieldEditorActive ? 'bg-amber-400 text-[#201b10]' : 'bg-[#111917]/90 text-white border-white/20'}`}>
               {fieldEditorActive ? 'Finish Editing' : 'Edit Field'}
             </button>
+            <button type="button" onClick={() => setFleetPanelOpen((v) => !v)} aria-expanded={fleetPanelOpen} className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer ${fleetPanelOpen ? 'border-emerald-300 bg-emerald-500 text-[#102017]' : 'border-white/20 bg-[#111917]/90 text-white hover:border-emerald-300/60'}`}>
+              <RadioTower className="h-3.5 w-3.5" /> Fleet Network
+            </button>
             {observerMode && <button type="button" onClick={toggleObserverRide} className="rounded-lg border border-amber-300/40 bg-amber-400 text-[#201b10] px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer">
               {observerRiding ? 'Dismount Rover' : 'Ride on Rover'}
             </button>}
@@ -2058,6 +2215,7 @@ export const Rover3DGame: React.FC<Props> = ({
               <p className="text-[10px] leading-relaxed text-slate-400">Moisture changes soil appearance and traction. Compaction affects rolling resistance. Weather changes scene atmosphere; rain physics are not yet modeled.</p>
             </div>
           )}
+          <FleetNetworkPanel open={fleetPanelOpen} onClose={() => setFleetPanelOpen(false)} onSnapshot={handleFleetSnapshot} />
         </>
       )}
 
