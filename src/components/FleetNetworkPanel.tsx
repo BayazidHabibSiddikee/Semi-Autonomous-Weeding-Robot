@@ -9,7 +9,7 @@ type FleetNode = {
   payload: Record<string, unknown>;
 };
 
-type FleetSnapshot = {
+export type FleetSnapshot = {
   ok: boolean;
   security: string;
   configured_devices: string[];
@@ -36,9 +36,10 @@ type FleetSnapshot = {
 interface Props {
   open: boolean;
   onClose: () => void;
+  onSnapshot?: (snapshot: FleetSnapshot | null) => void;
 }
 
-export const FleetNetworkPanel: React.FC<Props> = ({ open, onClose }) => {
+export const FleetNetworkPanel: React.FC<Props> = ({ open, onClose, onSnapshot }) => {
   const [baseUrl, setBaseUrl] = useState('http://192.168.4.1:8000');
   const [token, setToken] = useState('');
   const [connected, setConnected] = useState(false);
@@ -64,6 +65,7 @@ export const FleetNetworkPanel: React.FC<Props> = ({ open, onClose }) => {
         const data = await response.json() as FleetSnapshot;
         if (!alive) return;
         setSnapshot(data);
+        onSnapshot?.(data);
         setError('');
       } catch (err) {
         if (!alive) return;
@@ -79,7 +81,7 @@ export const FleetNetworkPanel: React.FC<Props> = ({ open, onClose }) => {
       alive = false;
       if (timer) clearInterval(timer);
     };
-  }, [open, connected, baseUrl, token]);
+  }, [open, connected, baseUrl, token, onSnapshot]);
 
   if (!open) return null;
 
@@ -108,7 +110,7 @@ export const FleetNetworkPanel: React.FC<Props> = ({ open, onClose }) => {
           Pi API bearer token
           <input value={token} onChange={(e) => setToken(e.target.value)} type="password" autoComplete="off" className="mt-1 w-full rounded-md border border-white/15 bg-[#1c2923] px-2.5 py-2 text-xs text-white outline-none focus:border-emerald-400" placeholder="PI_API_TOKEN" />
         </label>
-        <button type="button" onClick={() => { setConnected((v) => !v); setError(''); }} disabled={!token.trim() || !baseUrl.trim()} className="flex w-full items-center justify-center gap-2 rounded-md bg-emerald-600 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40">
+        <button type="button" onClick={() => { setConnected((v) => !v); setError(''); if (connected) { setSnapshot(null); onSnapshot?.(null); } }} disabled={!token.trim() || !baseUrl.trim()} className="flex w-full items-center justify-center gap-2 rounded-md bg-emerald-600 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40">
           {connected ? 'Disconnect gateway' : 'Connect gateway'}
           <LockKeyhole className="h-3.5 w-3.5" />
         </button>
