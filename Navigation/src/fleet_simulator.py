@@ -62,6 +62,15 @@ class FleetSimulationTransport:
             for index, device_id in enumerate(sorted(self.keys))
         }
         self._motion_started = time.monotonic()
+        self._motion_last_update = self._motion_started
+        self._next_direction_change = {
+            device_id: self._motion_started + self._rng.uniform(1.5, 4.5)
+            for device_id in self.keys
+        }
+        self._speed_mps = {
+            device_id: self._rng.uniform(0.08, 0.22)
+            for device_id in self.keys
+        }
         self.rx_frames = 0
         self.tx_frames = 0
         self.dropped_frames = 0
@@ -115,16 +124,44 @@ class FleetSimulationTransport:
         return FleetPacketCodec.encode(device_id, self._tx_seq[device_id], payload, key)
 
     def _advance_positions(self, now: float):
-        elapsed = max(0.0, now - self._motion_started)
-        for device_id, phase in self._motion_phase.items():
-            # Smooth overlapping patrol ellipses, constrained to the 2.4 m x 1.6 m field.
-            angle = elapsed * 0.16 + phase
-            x = 1.2 + 0.92 * math.sin(angle)
-            y = 0.8 + 0.58 * math.sin(angle * 0.63 + phase * 0.35)
-            dx = 0.92 * 0.16 * math.cos(angle)
-            dy = 0.58 * 0.16 * 0.63 * math.cos(angle * 0.63 + phase * 0.35)
-            self._positions[device_id] = (x, y)
-            self._heading[device_id] = math.degrees(math.atan2(dy, dx)) % 360.0
+        """Advance independent random walks, reflecting at the field edges.
+
+        The field boundary constrains physical position; radio range is checked
+        separately when packets are queued, so a rover can leave gateway coverage.
+        """
+        dt = max(0.0, now - self._motion_last_update)
+        if dt == 0.0:
+            return
+
+        # Small substeps keep boundary reflections stable after delayed simulator ticks.
+        steps = max(1, math.ceil(dt / 0.1))
+        step_s = dt / steps
+        for step in range(steps):
+            step_time = self._motion_last_update + (step + 1) * step_s
+            for device_id in self.keys:
+                if step_time >= self._next_direction_change[device_id]:
+                    self._heading[device_id] = self._rng.uniform(0.0, 360.0)
+                    self._speed_mps[device_id] = self._rng.uniform(0.08, 0.22)
+                    self._next_direction_change[device_id] = (
+                        step_time + self._rng.uniform(1.5, 4.5)
+                    )
+
+                x, y = self._positions[device_id]
+                angle = math.radians(self._heading[device_id])
+                x += math.cos(angle) * self._speed_mps[device_id] * step_s
+                y += math.sin(angle) * self._speed_mps[device_id] * step_s
+
+                # Reflect from the physical field boundary instead of wrapping around.
+                if x < 0.08 or x > 2.32:
+                    x = min(2.32, max(0.08, x))
+                    self._heading[device_id] = (180.0 - self._heading[device_id]) % 360.0
+                if y < 0.08 or y > 1.52:
+                    y = min(1.52, max(0.08, y))
+                    self._heading[device_id] = (-self._heading[device_id]) % 360.0
+
+                self._positions[device_id] = (x, y)
+
+        self._motion_last_update = now
 
     def _publish_all(self):
         for device_id in self.keys:
