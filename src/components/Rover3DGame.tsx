@@ -68,7 +68,7 @@ import {
   RoverRightPanel,
 } from './RoverRightPanel';
 import { FieldDensitySummary, LiveSensorSample } from './RoverSensorDashboard';
-import { FleetNetworkPanel, FleetSnapshot } from './FleetNetworkPanel';
+import { FleetNetworkPanel, type FleetSnapshot } from './FleetNetworkPanel';
 
 interface Props {
   estopActive: boolean;
@@ -820,6 +820,9 @@ export const Rover3DGame: React.FC<Props> = ({
       link: THREE.Line;
       beacon: THREE.Mesh;
       materials: THREE.Material[];
+      targetX: number;
+      targetZ: number;
+      targetHeading: number;
     };
     const fleetVisualNodes = new Map<string, FleetVisualNode>();
     const fleetPalette = [0x46d9a2, 0x60a5fa, 0xfbbf24, 0xc084fc, 0xfb7185, 0x2dd4bf, 0xa3e635, 0xf97316, 0x818cf8, 0xe879f9, 0x38bdf8, 0xfacc15];
@@ -1547,7 +1550,6 @@ export const Rover3DGame: React.FC<Props> = ({
             const root = roverRig.root.clone(true);
             root.name = `fleet-rover-${node.device_id}`;
             root.scale.multiplyScalar(0.72);
-            root.position.set(0, 0, 0);
             root.traverse((object) => {
               if (object instanceof THREE.Mesh) {
                 object.castShadow = false;
@@ -1568,34 +1570,52 @@ export const Rover3DGame: React.FC<Props> = ({
             const link = new THREE.Line(linkGeometry, linkMaterial);
             link.frustumCulled = false;
             fleetScene.add(link, root);
-            visual = { root, link, beacon, materials: [beaconMaterial, linkMaterial] };
+            visual = {
+              root,
+              link,
+              beacon,
+              materials: [beaconMaterial, linkMaterial],
+              targetX: 0,
+              targetZ: 0,
+              targetHeading: 0,
+            };
             fleetVisualNodes.set(node.device_id, visual);
           }
 
           // Robot telemetry is field-origin centimetres; centre it on the Three.js field.
           const worldX = THREE.MathUtils.clamp(xCm / 100 - 1.2, -1.34, 1.34);
           const worldZ = THREE.MathUtils.clamp(yCm / 100 - 0.8, -1.08, 1.08);
-          visual.root.position.set(worldX, 0, worldZ);
-          visual.root.rotation.set(0, THREE.MathUtils.degToRad(headingDeg), 0);
+          visual.targetX = worldX;
+          visual.targetZ = worldZ;
+          visual.targetHeading = THREE.MathUtils.degToRad(headingDeg);
           visual.root.visible = true;
           const safetyOk = Boolean(node.payload.estop_ok) && Boolean(node.payload.watchdog_ok);
           const linkColor = node.online && safetyOk ? 0x35d99a : 0xf87171;
           (visual.link.material as THREE.LineBasicMaterial).color.setHex(linkColor);
           (visual.link.material as THREE.LineBasicMaterial).opacity = node.online ? 0.48 : 0.18;
           visual.beacon.visible = node.online;
-          const positions = visual.link.geometry.attributes.position as THREE.BufferAttribute;
-          positions.setXYZ(0, fleetGateway.position.x, 0.045, fleetGateway.position.z);
-          positions.setXYZ(1, worldX, 0.055, worldZ);
-          positions.needsUpdate = true;
-          visual.link.geometry.computeBoundingSphere();
           visual.link.visible = true;
         });
 
+        const fleetLerp = 1 - Math.exp(-4.5 * dt);
         fleetVisualNodes.forEach((visual, deviceId) => {
           if (!seenFleetIds.has(deviceId)) {
             visual.root.visible = false;
             visual.link.visible = false;
+            return;
           }
+          visual.root.position.x += (visual.targetX - visual.root.position.x) * fleetLerp;
+          visual.root.position.z += (visual.targetZ - visual.root.position.z) * fleetLerp;
+          const headingDelta = THREE.MathUtils.euclideanModulo(
+            visual.targetHeading - visual.root.rotation.y + Math.PI,
+            Math.PI * 2
+          ) - Math.PI;
+          visual.root.rotation.y += headingDelta * fleetLerp;
+          const positions = visual.link.geometry.attributes.position as THREE.BufferAttribute;
+          positions.setXYZ(0, fleetGateway.position.x, 0.045, fleetGateway.position.z);
+          positions.setXYZ(1, visual.root.position.x, 0.055, visual.root.position.z);
+          positions.needsUpdate = true;
+          visual.link.geometry.computeBoundingSphere();
         });
       }
 
