@@ -1,16 +1,19 @@
 """Tests for authenticated fleet radio packets and gateway replay protection."""
 import tempfile
 import unittest
+import sys
 from unittest.mock import Mock
 from pathlib import Path
 
-from Navigation.src.fleet_network import (
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from fleet_network import (
     FleetNetwork,
     FleetPacketCodec,
     FleetPacketError,
 )
-from Navigation.src.fleet_radio_node import FleetRadioNode, _compact_status
-import Navigation.src.fleet_radio_node as fleet_node_module
+from fleet_radio_node import FleetRadioNode, _compact_status
+import fleet_radio_node as fleet_node_module
 
 
 class FleetNetworkTests(unittest.TestCase):
