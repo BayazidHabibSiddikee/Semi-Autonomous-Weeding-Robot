@@ -13,13 +13,14 @@ import time
 import urllib.request
 from typing import Any
 
-from fleet_network import (
-    FleetNetwork,
-    FleetPacketCodec,
-    FleetPacketError,
-    FleetSerialTransport,
-    SequenceStore,
-)
+try:
+    from .fleet_network import (
+        FleetNetwork, FleetPacketCodec, FleetPacketError, FleetSerialTransport, SequenceStore
+    )
+except ImportError:  # direct execution: python Navigation/src/fleet_radio_node.py
+    from fleet_network import (
+        FleetNetwork, FleetPacketCodec, FleetPacketError, FleetSerialTransport, SequenceStore
+    )
 
 DEVICE_ID = os.environ.get("FLEET_DEVICE_ID", "").strip()
 ROOT_KEY_HEX = os.environ.get("FLEET_DEVICE_KEY", "").strip()
