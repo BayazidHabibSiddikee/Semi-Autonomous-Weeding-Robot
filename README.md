@@ -9,9 +9,11 @@ A hardened, fail-closed agricultural weeding rover engineered to run **all-in-on
 
 ## Experimental Fleet Radio Gateway
 
-An initial gateway-side communications layer is available on the `feat/fleet-radio-network` branch. It adds per-device AES-256-GCM packet authentication/encryption, directional key derivation, persistent replay protection, an optional UART LoRa transparent-mode adapter, authenticated fleet API endpoints, and a live fleet monitor panel inside the Three.js field world.
+An initial LoRa fleet telemetry prototype is available on the `feat/fleet-radio-network` branch. It includes per-device AES-256-GCM packet authentication/encryption, directional key derivation, persistent replay protection, a UART modem adapter, a robot-side telemetry service, authenticated fleet API endpoints, and a live fleet monitor panel inside the Three.js field world.
 
-See [Fleet Radio Network Setup](docs/FLEET_RADIO_NETWORK.md) for configuration and hardware boundaries. The Pi gateway and dashboard monitor are implemented; robot-side packet decoding, mesh routing, modem-specific configuration, and hardware validation remain follow-up work. The existing ESP32 motor safety loop is kept separate.
+The reference radio is the EBYTE E22-900T22S, operated in a gateway/star telemetry topology. Start with two radios for a bench/range test before scaling to the full fleet. The robot service publishes compact navigation and safety telemetry; only harmless status requests are accepted over radio. Remote motion control, adaptive mesh routing, modem-specific RF configuration, and hardware validation are not claimed as complete. The ESP32 motor safety loop remains separate.
+
+See [Fleet Radio Network Setup](docs/FLEET_RADIO_NETWORK.md) for hardware, wiring, regulatory checks, and startup instructions.
 
 
 ## Contributors & Acknowledgements
