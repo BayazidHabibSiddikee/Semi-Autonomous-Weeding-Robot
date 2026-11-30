@@ -76,7 +76,7 @@ Set the normal Pi API token and a unique key for each robot. Generate each 32-by
 ```bash
 export PI_API_TOKEN='replace-with-a-long-random-api-token'
 export FLEET_DEVICE_KEYS='rover-01:<64-hex-characters>,rover-02:<64-hex-characters>'
-export FLEET_RADIO_PORT='/dev/ttyUSB1'
+export FLEET_RADIO_PORT='/dev/serial0'
 export FLEET_RADIO_BAUD='9600'
 export FLEET_SEQUENCE_DB='/home/pi/.local/state/weeding-rover/fleet-sequences.sqlite3'
 ```
