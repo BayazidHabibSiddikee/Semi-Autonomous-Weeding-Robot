@@ -35,7 +35,10 @@ class FleetPacketError(ValueError):
 
 
 def _device_id_bytes(device_id: str) -> bytes:
-    raw = device_id.encode("ascii", errors="strict")
+    try:
+        raw = device_id.encode("ascii", errors="strict")
+    except (AttributeError, UnicodeEncodeError) as exc:
+        raise FleetPacketError("device_id must be printable ASCII") from exc
     if not raw or len(raw) > DEVICE_ID_BYTES or any(c < 0x21 or c > 0x7E for c in raw):
         raise FleetPacketError("device_id must be 1-16 printable ASCII bytes")
     return raw.ljust(DEVICE_ID_BYTES, b"\x00")
@@ -62,6 +65,8 @@ class FleetPacketCodec:
     def encode(device_id: str, sequence: int, payload: dict[str, Any], key: bytes) -> bytes:
         if len(key) != 32:
             raise FleetPacketError("device key must be exactly 32 bytes (AES-256)")
+        if not isinstance(sequence, int) or not 0 <= sequence <= 0xFFFFFFFFFFFFFFFF:
+            raise FleetPacketError("sequence outside uint64 range")
         header = bytes([VERSION]) + _device_id_bytes(device_id) + sequence.to_bytes(8, "big")
         plain = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode("utf-8")
         if len(plain) > MAX_PAYLOAD_BYTES:
@@ -161,6 +166,8 @@ class FleetNetwork:
             _device_id_bytes(device_id)
             if len(key) != 32:
                 raise ValueError(f"FLEET_DEVICE_KEYS key for {device_id} must be 32 bytes")
+            if device_id in keys:
+                raise ValueError(f"duplicate FLEET_DEVICE_KEYS entry for {device_id}")
             keys[device_id] = key
         db_path = os.environ.get("FLEET_SEQUENCE_DB", "~/.local/state/weeding-rover/fleet-sequences.sqlite3")
         return cls(keys, db_path)
@@ -215,13 +222,11 @@ class FleetNetwork:
                 })
             return {
                 "ok": True,
-                "security": "AES-256-GCM + per-device key + monotonic replay guard",
+                "security": "AES-256-GCM + HMAC-derived directional keys + persistent replay guard",
                 "configured_devices": sorted(self.keys),
                 "online_devices": sum(1 for n in nodes if n["online"]),
                 "nodes": sorted(nodes, key=lambda n: n["device_id"]),
                 "rejected_packets": self.rejected_packets,
-                "radio_attached": False,
-                "radio_note": "No UART modem configured; packet API is ready for a radio transport adapter.",
             }
 
 
