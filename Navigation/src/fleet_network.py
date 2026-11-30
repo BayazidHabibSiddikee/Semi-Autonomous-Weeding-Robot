@@ -1,7 +1,9 @@
 """Authenticated, replay-protected fleet radio packet layer.
 
 Radio-independent framing for a UART-connected LoRa modem in transparent mode.
-This module deliberately does not issue motor commands: decoded packets are
+Each device has a unique 32-byte root key. Directional subkeys are derived with
+HMAC-SHA256 (device-to-gateway and gateway-to-device) to prevent nonce reuse
+across opposite traffic directions. This module deliberately does not issue motor commands: decoded packets are
 telemetry/events only, and outbound commands are short-lived signed/encrypted
 intents that a robot-side safety controller must independently validate.
 """
@@ -9,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 import sqlite3
@@ -104,6 +107,7 @@ class SequenceStore:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.execute("CREATE TABLE IF NOT EXISTS counters (device_id TEXT PRIMARY KEY, seq INTEGER NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS rx_sequences (device_id TEXT PRIMARY KEY, seq INTEGER NOT NULL)")
 
     def _connect(self):
         return sqlite3.connect(self.path, timeout=5)
@@ -114,6 +118,15 @@ class SequenceStore:
             db.execute("UPDATE counters SET seq = seq + 1 WHERE device_id = ?", (device_id,))
             value = db.execute("SELECT seq FROM counters WHERE device_id = ?", (device_id,)).fetchone()[0]
             return int(value)
+    def accept_rx(self, device_id: str, sequence: int) -> bool:
+        """Persist replay state so restarting the gateway does not reopen old packets."""
+        with self._lock, self._connect() as db:
+            db.execute("INSERT OR IGNORE INTO rx_sequences(device_id, seq) VALUES(?, -1)", (device_id,))
+            current = int(db.execute("SELECT seq FROM rx_sequences WHERE device_id = ?", (device_id,)).fetchone()[0])
+            if sequence <= current:
+                return False
+            db.execute("UPDATE rx_sequences SET seq = ? WHERE device_id = ?", (sequence, device_id))
+            return True
 
 
 @dataclass
@@ -131,7 +144,6 @@ class FleetNetwork:
         self.keys = dict(keys)
         self.sequences = SequenceStore(sequence_db)
         self.nodes: dict[str, FleetNode] = {}
-        self._last_rx_seq: dict[str, int] = {}
         self._lock = threading.RLock()
         self.rejected_packets = 0
 
@@ -155,12 +167,11 @@ class FleetNetwork:
 
     def ingest(self, frame: bytes, now: float | None = None) -> dict[str, Any]:
         try:
-            device_id, sequence, payload = FleetPacketCodec.decode(frame, self.keys)
+            rx_keys = {device_id: self._directional_key(key, b"device-to-gateway") for device_id, key in self.keys.items()}
+            device_id, sequence, payload = FleetPacketCodec.decode(frame, rx_keys)
+            if not self.sequences.accept_rx(device_id, sequence):
+                raise FleetPacketError("replayed or out-of-order sequence")
             with self._lock:
-                previous = self._last_rx_seq.get(device_id, -1)
-                if sequence <= previous:
-                    raise FleetPacketError("replayed or out-of-order sequence")
-                self._last_rx_seq[device_id] = sequence
                 node = FleetNode(device_id, sequence, payload, time.monotonic() if now is None else now)
                 self.nodes[device_id] = node
             return {"accepted": True, "device_id": device_id, "sequence": sequence}
@@ -168,6 +179,10 @@ class FleetNetwork:
             with self._lock:
                 self.rejected_packets += 1
             raise
+
+    @staticmethod
+    def _directional_key(base_key: bytes, direction: bytes) -> bytes:
+        return hmac.new(base_key, b"weeding-rover/fleet/v1/" + direction, hashlib.sha256).digest()
 
     def issue_command(self, device_id: str, command: dict[str, Any], lease_ms: int = MAX_COMMAND_LEASE_MS) -> bytes:
         if device_id not in self.keys:
@@ -183,7 +198,7 @@ class FleetNetwork:
             "command": command,
         }
         seq = self.sequences.next(device_id)
-        return FleetPacketCodec.encode(device_id, seq, envelope, self.keys[device_id])
+        return FleetPacketCodec.encode(device_id, seq, envelope, self._directional_key(self.keys[device_id], b"gateway-to-device"))
 
     def snapshot(self, now: float | None = None) -> dict[str, Any]:
         ts = time.monotonic() if now is None else now
