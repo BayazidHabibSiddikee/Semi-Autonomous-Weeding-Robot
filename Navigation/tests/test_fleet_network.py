@@ -186,21 +186,34 @@ class FleetNetworkTests(unittest.TestCase):
             simulator.stop()
 
 
-    def test_simulator_patrol_positions_advance_over_time(self):
+    def test_simulator_random_walk_stays_inside_field(self):
         simulator = FleetSimulationTransport(
             {"rover-01": self.root_key, "rover-02": bytes([7]) * 32},
             lambda frame: None,
             latency_ms=0, jitter_ms=0, packet_loss=0,
         )
         before = dict(simulator._positions)
-        simulator._advance_positions(simulator._motion_started + 8.0)
+        # Advance in repeated intervals so direction changes are exercised.
+        for tick in range(1, 121):
+            simulator._advance_positions(simulator._motion_started + tick * 0.25)
         after = dict(simulator._positions)
         self.assertNotEqual(before, after)
+        self.assertNotEqual(after["rover-01"], after["rover-02"])
         for x, y in after.values():
-            self.assertGreaterEqual(x, 0.2)
-            self.assertLessEqual(x, 2.2)
-            self.assertGreaterEqual(y, 0.2)
-            self.assertLessEqual(y, 1.4)
+            self.assertGreaterEqual(x, 0.08)
+            self.assertLessEqual(x, 2.32)
+            self.assertGreaterEqual(y, 0.08)
+            self.assertLessEqual(y, 1.52)
+
+    def test_simulator_drops_packets_outside_gateway_radio_range(self):
+        simulator = FleetSimulationTransport(
+            {"rover-01": self.root_key}, lambda frame: None,
+            latency_ms=0, jitter_ms=0, packet_loss=0, range_m=0.1,
+        )
+        simulator._positions["rover-01"] = (2.2, 1.4)
+        simulator._publish_all()
+        self.assertEqual(simulator.dropped_frames, 1)
+        self.assertEqual(simulator._pending, [])
 
     def test_simulator_rejects_motion_command(self):
         simulator = FleetSimulationTransport(
