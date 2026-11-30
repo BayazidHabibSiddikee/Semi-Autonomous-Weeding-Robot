@@ -192,7 +192,10 @@ class FleetNetwork:
                     "estop_ok": bool(payload.get("e", 0)),
                     "watchdog_ok": bool(payload.get("w", 0)),
                     "esp32_connected": bool(payload.get("p", 0)),
+                    "battery_pct": payload.get("b"),
                 }
+                if payload.get("b") is None:
+                    payload.pop("battery_pct", None)
             with self._lock:
                 node = FleetNode(device_id, sequence, payload, time.monotonic() if now is None else now)
                 self.nodes[device_id] = node
