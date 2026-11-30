@@ -27,7 +27,7 @@ export FLEET_SIM_TELEMETRY_PERIOD_S=5
 uvicorn Navigation.src.pi_server:app --host 127.0.0.1 --port 8000
 ```
 
-Open the Three.js Fleet Network panel and connect to `http://127.0.0.1:8000` with the local bearer token. The panel reports simulated link parameters, received/transmitted frames, dropped packets and robot telemetry. The simulated nodes use the same authenticated packet format as the UART transport; they are not physical radios and do not model RF propagation, interference, antenna patterns or regulatory compliance.
+Open the Three.js Fleet Network panel and connect to `http://127.0.0.1:8000` with the local bearer token. The panel reports simulated link parameters, received/transmitted frames, dropped packets and robot telemetry. In the Three.js field, each authenticated node is rendered as a rover model with a live gateway link; simulated patrol trajectories move continuously within the field and telemetry updates smoothly interpolate the models. The simulated nodes use the same authenticated packet format as the UART transport; they are not physical radios and do not model RF propagation, interference, antenna patterns or regulatory compliance.
 
 Useful controls:
 - Set packet loss to `0` for deterministic functional checks, then increase it to test degraded links.
