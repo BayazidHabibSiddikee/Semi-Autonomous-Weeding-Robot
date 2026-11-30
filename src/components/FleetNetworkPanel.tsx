@@ -19,6 +19,12 @@ type FleetSnapshot = {
   radio?: {
     configured: boolean;
     connected: boolean;
+    transport?: string;
+    latency_ms?: number;
+    jitter_ms?: number;
+    packet_loss?: number;
+    range_m?: number;
+    dropped_frames?: number;
     port?: string;
     baudrate?: number;
     rx_frames?: number;
@@ -121,10 +127,11 @@ export const FleetNetworkPanel: React.FC<Props> = ({ open, onClose }) => {
 
           <div className="mt-3 rounded-lg border border-white/10 p-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-[11px] font-semibold"><Activity className="h-3.5 w-3.5 text-emerald-300" /> Radio UART</span>
+              <span className="flex items-center gap-1.5 text-[11px] font-semibold"><Activity className="h-3.5 w-3.5 text-emerald-300" /> Radio transport</span>
               <span className={`rounded-full px-2 py-0.5 text-[9px] font-semibold ${radio?.connected ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-200'}`}>{radio?.connected ? 'CONNECTED' : 'NOT CONNECTED'}</span>
             </div>
-            <p className="mt-1 text-[10px] text-slate-400">{radio?.configured ? `${radio.port} · ${radio.baudrate} baud · RX ${radio.rx_frames ?? 0} / TX ${radio.tx_frames ?? 0}` : 'No FLEET_RADIO_PORT configured on the Pi.'}</p>
+            <p className="mt-1 text-[10px] text-slate-400">{radio?.transport === 'simulated' ? `SIM · ${radio.latency_ms} ms ± ${radio.jitter_ms} ms · loss ${Math.round((radio.packet_loss ?? 0) * 100)}% · range ${radio.range_m} m` : radio?.configured ? `${radio.port} · ${radio.baudrate} baud` : 'No fleet radio transport configured on the Pi.'}</p>
+            <p className="mt-1 text-[10px] text-slate-400">RX {radio?.rx_frames ?? 0} / TX {radio?.tx_frames ?? 0} · dropped {radio?.dropped_frames ?? 0}</p>
             {radio?.last_error && <p className="mt-1 break-words text-[9px] text-rose-300">{radio.last_error}</p>}
           </div>
 
