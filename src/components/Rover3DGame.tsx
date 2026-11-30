@@ -2027,6 +2027,7 @@ export const Rover3DGame: React.FC<Props> = ({
       roverRig.dispose();
       fleetVisualNodes.forEach((visual) => {
         visual.materials.forEach((material) => material.dispose());
+        visual.beacon.geometry.dispose();
         visual.link.geometry.dispose();
       });
       fleetGateway.traverse((object) => {
