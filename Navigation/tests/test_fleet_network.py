@@ -109,6 +109,7 @@ class FleetNetworkTests(unittest.TestCase):
             "status": {
                 "state": "NAVIGATING",
                 "mission_active": True,
+                "battery_pct": 73,
                 "pose_measured": {"x_cm": 12, "y_cm": 34, "heading_deg": 90, "localized": True},
                 "hardware": {"estop_ok": True, "watchdog_ok": True, "esp32_connected": True},
             }
@@ -119,6 +120,7 @@ class FleetNetworkTests(unittest.TestCase):
         self.assertEqual(node["payload"]["state"], "NAVIGATING")
         self.assertTrue(node["payload"]["estop_ok"])
         self.assertEqual(node["payload"]["pose_measured"]["x_cm"], 12)
+        self.assertEqual(node["payload"]["battery_pct"], 73)
 
     def test_robot_node_accepts_authenticated_status_request_envelope(self):
         previous_db = fleet_node_module.SEQUENCE_DB
