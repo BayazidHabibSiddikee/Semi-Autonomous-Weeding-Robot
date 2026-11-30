@@ -54,9 +54,14 @@ class FleetSimulationTransport:
         self._battery = {device_id: self._rng.uniform(72.0, 99.0) for device_id in self.keys}
         self._heading = {device_id: self._rng.uniform(0.0, 360.0) for device_id in self.keys}
         self._positions = {
-            device_id: ((index % 4) * 35.0, (index // 4) * 35.0)
+            device_id: (0.25 + (index % 4) * 0.55, 0.25 + (index // 4) * 0.55)
             for index, device_id in enumerate(sorted(self.keys))
         }
+        self._motion_phase = {
+            device_id: index * (2.0 * math.pi / max(1, len(self.keys)))
+            for index, device_id in enumerate(sorted(self.keys))
+        }
+        self._motion_started = time.monotonic()
         self.rx_frames = 0
         self.tx_frames = 0
         self.dropped_frames = 0
@@ -92,7 +97,6 @@ class FleetSimulationTransport:
     def _make_telemetry(self, device_id: str) -> bytes:
         self._tx_seq[device_id] += 1
         x, y = self._positions[device_id]
-        self._heading[device_id] = (self._heading[device_id] + self._rng.uniform(-8.0, 8.0)) % 360.0
         self._battery[device_id] = max(0.0, self._battery[device_id] - self._rng.uniform(0.001, 0.015))
         payload = {
             "k": "t",
@@ -110,11 +114,23 @@ class FleetSimulationTransport:
         key = FleetNetwork._directional_key(self.keys[device_id], b"device-to-gateway")
         return FleetPacketCodec.encode(device_id, self._tx_seq[device_id], payload, key)
 
+    def _advance_positions(self, now: float):
+        elapsed = max(0.0, now - self._motion_started)
+        for device_id, phase in self._motion_phase.items():
+            # Smooth overlapping patrol ellipses, constrained to the 2.4 m x 1.6 m field.
+            angle = elapsed * 0.16 + phase
+            x = 1.2 + 0.92 * math.sin(angle)
+            y = 0.8 + 0.58 * math.sin(angle * 0.63 + phase * 0.35)
+            dx = 0.92 * 0.16 * math.cos(angle)
+            dy = 0.58 * 0.16 * 0.63 * math.cos(angle * 0.63 + phase * 0.35)
+            self._positions[device_id] = (x, y)
+            self._heading[device_id] = math.degrees(math.atan2(dy, dx)) % 360.0
+
     def _publish_all(self):
         for device_id in self.keys:
             frame = self._make_telemetry(device_id)
             x, y = self._positions[device_id]
-            self._queue(frame, math.hypot(x, y))
+            self._queue(frame, math.hypot(x - 1.2, y - 0.8))
 
     def send(self, frame: bytes):
         """Accept an authenticated gateway command and schedule its robot response."""
@@ -149,6 +165,7 @@ class FleetSimulationTransport:
         while not self._stop.is_set():
             now = time.monotonic()
             with self._lock:
+                self._advance_positions(now)
                 if now >= self._next_telemetry:
                     self._publish_all()
                     self._next_telemetry = now + self.telemetry_period_s
