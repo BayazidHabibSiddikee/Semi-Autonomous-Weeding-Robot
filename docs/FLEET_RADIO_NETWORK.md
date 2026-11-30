@@ -1,13 +1,39 @@
 # Fleet Radio Network (Gateway + Robot Node Prototype)
 
-This adds the first real software slice of the multi-robot communications system:
-- AES-256-GCM authenticated encryption for radio packets.
-- A unique 32-byte root key per robot, with HMAC-SHA256-derived directional keys.
-- Persistent transmit counters and persistent receive replay protection (SQLite).
-- A UART adapter for a transparent-mode LoRa modem, isolated from the ESP32 motor-control UART.
-- Authenticated Pi API endpoints for fleet status, packet ingestion, and short-lease command packet transmission.
+This implementation provides a simulation-first fleet communications layer:
+- AES-256-GCM authenticated packets with per-robot directional keys.
+- Persistent gateway sequence counters and replay protection.
+- A software-in-the-loop radio medium with configurable latency, jitter, packet loss and range.
+- Simulated robot endpoints that publish telemetry and answer safe status requests.
+- An optional UART adapter for a transparent-mode LoRa modem, isolated from the ESP32 motor-control UART.
+- Authenticated Pi API endpoints and a Three.js fleet monitor.
 
-**Hardware limitation:** the Pi gateway side is implemented. The existing ESP32 firmware still owns motor control and its 250 ms watchdog; it does not yet decode this fleet packet protocol. A robot-side radio receiver/validator and the actual modem wiring/configuration must be added after the modem model and MCU connection are confirmed. The gateway will not claim that a command was delivered unless the UART adapter actually accepted the frame, and it never drives motors directly.
+The simulated and UART transports use the same packet codec. Simulation does not require a serial port or physical LoRa modules. The existing ESP32 firmware still owns motor control and its watchdog; fleet radio commands never drive motors.
+
+## Simulation-first setup (no radio hardware)
+
+The Pi server automatically selects the simulated transport when `WEED_ROVER_SIMULATE=true`, unless `FLEET_RADIO_TRANSPORT` is explicitly set. Provide one unique 32-byte key per virtual robot:
+
+```bash
+export WEED_ROVER_SIMULATE=true
+export PI_API_TOKEN='local-development-token'
+export FLEET_DEVICE_KEYS='rover-01:<64-hex-characters>,rover-02:<64-hex-characters>,rover-03:<64-hex-characters>'
+export FLEET_RADIO_TRANSPORT=simulated
+export FLEET_SIM_LATENCY_MS=45
+export FLEET_SIM_JITTER_MS=12
+export FLEET_SIM_PACKET_LOSS=0.02
+export FLEET_SIM_RANGE_M=2000
+export FLEET_SIM_TELEMETRY_PERIOD_S=5
+uvicorn Navigation.src.pi_server:app --host 127.0.0.1 --port 8000
+```
+
+Open the Three.js Fleet Network panel and connect to `http://127.0.0.1:8000` with the local bearer token. The panel reports simulated link parameters, received/transmitted frames, dropped packets and robot telemetry. The simulated nodes use the same authenticated packet format as the UART transport; they are not physical radios and do not model RF propagation, interference, antenna patterns or regulatory compliance.
+
+Useful controls:
+- Set packet loss to `0` for deterministic functional checks, then increase it to test degraded links.
+- Increase latency/jitter to observe stale telemetry and delayed status responses.
+- Reduce range to test out-of-range nodes.
+- Set `FLEET_RADIO_TRANSPORT=uart` when moving to a physical modem. In UART mode, configure `FLEET_RADIO_PORT` and `FLEET_RADIO_BAUD` as described below.
 
 ## 0. Recommended reference radio
 
@@ -126,7 +152,7 @@ Binary frame:
 - 8 bytes unsigned big-endian sequence number.
 - AES-256-GCM ciphertext plus 16-byte authentication tag.
 
-The complete binary frame is capped at 180 bytes to leave room for the UART Base64 envelope inside a typical 255-byte LoRa packet. The JSON plaintext budget is therefore intentionally small.
+The complete binary frame is capped at 176 bytes to leave room for the UART Base64 envelope inside the selected modem's 240-byte packet budget. The JSON plaintext budget is therefore intentionally small.
 
 The per-device root key is never used directly as an AES key. HMAC-SHA256 derives independent keys for `device-to-gateway` and `gateway-to-device`, preventing nonce reuse between directions. The 12-byte GCM nonce is a 4-byte device-ID hash prefix plus the 8-byte sequence number. The sequence counter is persisted in SQLite so a gateway restart does not reset outbound nonces. Received sequence numbers are also persisted so replayed packets remain rejected after restart.
 
@@ -135,13 +161,11 @@ SHA-256 alone is not authentication or encryption. AES-GCM already provides conf
 ## 6. Not yet implemented / bench acceptance
 
 Before this can be called a complete physical multi-robot network:
-1. Select and document the exact LoRa modem and legal radio settings.
-2. Implement the matching robot-side packet codec and persistent sequence counter.
-3. Add robot-side command lease enforcement and explicit ACK packets.
-4. Add mesh forwarding/routing and gateway failover (the current adapter is a single UART gateway link, not a mesh router).
-5. Add link-quality metrics (RSSI/SNR) from the selected modem's documented response format.
-6. Bench-test with motors disabled: valid packet, wrong key, modified ciphertext, duplicate sequence, gateway restart, UART unplug, radio loss, and command lease expiry.
-7. Verify the 150 ms teleoperation path separately over the Wi-Fi/IP link. Do not route teleoperation video or the high-rate control loop over LoRa.
+1. Add explicit robot ACK packets and command lease enforcement before any future remote-control feature.
+2. Add mesh forwarding/routing and gateway failover (the current physical adapter is a single UART gateway link, not a mesh router).
+3. Add link-quality metrics (RSSI/SNR) from the selected modem's documented response format.
+4. Bench-test with motors disabled: valid packet, wrong key, modified ciphertext, duplicate sequence, gateway restart, UART unplug, radio loss, and command lease expiry.
+5. Verify the 150 ms teleoperation path separately over the Wi-Fi/IP link. Do not route teleoperation video or the high-rate control loop over LoRa.
 
 
 ## Manufacturer and regulatory references
