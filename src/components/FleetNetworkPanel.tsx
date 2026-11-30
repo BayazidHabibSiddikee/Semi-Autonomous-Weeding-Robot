@@ -146,6 +146,10 @@ export const FleetNetworkPanel: React.FC<Props> = ({ open, onClose }) => {
                   <span>{String(node.payload.state ?? 'UNKNOWN')}</span>
                 </div>
                 <div className="mt-2 flex flex-wrap gap-2 text-[10px] text-slate-200">
+                  <span>Mission {node.payload.mission_active ? 'ACTIVE' : 'IDLE'}</span>
+                  <span>E-stop {node.payload.estop_ok ? 'OK' : 'CHECK'}</span>
+                  <span>Watchdog {node.payload.watchdog_ok ? 'OK' : 'CHECK'}</span>
+                  {node.payload.pose_measured && <span>Pose {String((node.payload.pose_measured as Record<string, unknown>).x_cm)}, {String((node.payload.pose_measured as Record<string, unknown>).y_cm)} cm</span>}
                   {node.payload.battery_pct !== undefined && <span>Battery {String(node.payload.battery_pct)}%</span>}
                   {node.payload.rssi_dbm !== undefined && <span>RSSI {String(node.payload.rssi_dbm)} dBm</span>}
                   {node.payload.snr_db !== undefined && <span>SNR {String(node.payload.snr_db)} dB</span>}
