@@ -98,7 +98,7 @@ class SequenceStore:
     """Persistent monotonic transmit counters; prevents AES-GCM nonce reuse on reboot."""
 
     def __init__(self, path: str):
-        self.path = path
+        self.path = os.path.expanduser(path)
         self._lock = threading.Lock()
         if path != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -127,7 +127,7 @@ class FleetNode:
 class FleetNetwork:
     """Thread-safe fleet registry and authenticated command packet factory."""
 
-    def __init__(self, keys: dict[str, bytes], sequence_db: str = "/var/lib/weeding-rover/fleet-sequences.sqlite3"):
+    def __init__(self, keys: dict[str, bytes], sequence_db: str = "~/.local/state/weeding-rover/fleet-sequences.sqlite3"):
         self.keys = dict(keys)
         self.sequences = SequenceStore(sequence_db)
         self.nodes: dict[str, FleetNode] = {}
@@ -150,7 +150,7 @@ class FleetNetwork:
             if len(key) != 32:
                 raise ValueError(f"FLEET_DEVICE_KEYS key for {device_id} must be 32 bytes")
             keys[device_id] = key
-        db_path = os.environ.get("FLEET_SEQUENCE_DB", "/var/lib/weeding-rover/fleet-sequences.sqlite3")
+        db_path = os.environ.get("FLEET_SEQUENCE_DB", "~/.local/state/weeding-rover/fleet-sequences.sqlite3")
         return cls(keys, db_path)
 
     def ingest(self, frame: bytes, now: float | None = None) -> dict[str, Any]:
@@ -224,3 +224,81 @@ def decode_base64_frame(value: str) -> bytes:
 
 def encode_base64_frame(frame: bytes) -> str:
     return base64.b64encode(frame).decode("ascii")
+
+
+class FleetSerialTransport:
+    """Optional newline/base64 UART adapter for a LoRa modem in transparent mode.
+
+    The modem must be configured for transparent UART operation. Keep this UART
+    separate from the ESP32 motor-controller UART. This transport only moves
+    encrypted fleet packets; it never touches motor-control serial commands.
+    """
+
+    def __init__(self, port: str, baudrate: int, on_frame, max_line_bytes: int = 512):
+        self.port = port
+        self.baudrate = baudrate
+        self.on_frame = on_frame
+        self.max_line_bytes = max_line_bytes
+        self._serial = None
+        self._thread = None
+        self._stop = threading.Event()
+        self._write_lock = threading.Lock()
+        self.last_error: str | None = None
+        self.rx_frames = 0
+        self.tx_frames = 0
+
+    def start(self) -> bool:
+        try:
+            import serial
+            self._serial = serial.Serial(self.port, self.baudrate, timeout=0.2, write_timeout=1.0)
+        except Exception as exc:
+            self.last_error = str(exc)
+            return False
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._read_loop, name="fleet-radio-uart", daemon=True)
+        self._thread.start()
+        return True
+
+    def _read_loop(self):
+        while not self._stop.is_set():
+            try:
+                line = self._serial.readline(self.max_line_bytes + 1)
+                if not line:
+                    continue
+                if len(line) > self.max_line_bytes or not line.endswith(b"\\n"):
+                    self.last_error = "oversized or unterminated UART frame discarded"
+                    continue
+                frame = base64.b64decode(line.strip(), validate=True)
+                if len(frame) > MAX_FRAME_BYTES:
+                    raise FleetPacketError("UART frame exceeds radio payload limit")
+                self.on_frame(frame)
+                self.rx_frames += 1
+            except FleetPacketError as exc:
+                self.last_error = str(exc)
+            except Exception as exc:
+                if not self._stop.is_set():
+                    self.last_error = str(exc)
+                    time.sleep(0.1)
+
+    def send(self, frame: bytes):
+        if self._serial is None or not self._serial.is_open:
+            raise RuntimeError("fleet radio UART is not connected")
+        if len(frame) > MAX_FRAME_BYTES:
+            raise FleetPacketError("radio frame exceeds configured maximum")
+        line = base64.b64encode(frame) + b"\\n"
+        if len(line) > self.max_line_bytes:
+            raise FleetPacketError("encoded UART line exceeds configured maximum")
+        with self._write_lock:
+            self._serial.write(line)
+            self._serial.flush()
+        self.tx_frames += 1
+
+    def stop(self):
+        self._stop.set()
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=1.0)
+        if self._serial is not None:
+            try:
+                self._serial.close()
+            finally:
+                self._serial = None
