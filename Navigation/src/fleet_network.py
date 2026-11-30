@@ -270,7 +270,7 @@ class FleetSerialTransport:
     def start(self) -> bool:
         try:
             import serial
-            self._serial = serial.Serial(self.port, self.baudrate, timeout=0.2, write_timeout=1.0)
+            self._serial = serial.Serial(self.port, self.baudrate, timeout=1.0, write_timeout=1.0)
         except Exception as exc:
             self.last_error = str(exc)
             return False
