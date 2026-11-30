@@ -40,7 +40,7 @@ def _compact_status(document: dict[str, Any]) -> dict[str, Any]:
     pose = status.get("pose_measured") or {}
     # Compact, bounded telemetry: no camera frames, map data, or personally
     # identifying information are ever sent over the radio.
-    return {
+    payload = {
         # Compact keys keep the authenticated JSON body below the 135-byte
         # payload budget even when the robot is reporting a fault state.
         "k": "t",
@@ -53,8 +53,11 @@ def _compact_status(document: dict[str, Any]) -> dict[str, Any]:
         "e": int(bool(hardware.get("estop_ok", False))),
         "w": int(bool(hardware.get("watchdog_ok", False))),
         "p": int(bool(hardware.get("esp32_connected", False))),
-        "b": max(0, min(100, int(float(status.get("battery_pct", 0))))),
     }
+    battery_pct = status.get("battery_pct")
+    if battery_pct is not None:
+        payload["b"] = max(0, min(100, int(float(battery_pct))))
+    return payload
 
 
 class FleetRadioNode:
