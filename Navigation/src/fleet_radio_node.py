@@ -41,16 +41,18 @@ def _compact_status(document: dict[str, Any]) -> dict[str, Any]:
     # Compact, bounded telemetry: no camera frames, map data, or personally
     # identifying information are ever sent over the radio.
     return {
-        "kind": "telemetry",
-        "state": str(status.get("state", "UNKNOWN"))[:12],
-        "mission": bool(status.get("mission_active", False)),
-        "x_cm": int(float(pose.get("x_cm", 0))),
-        "y_cm": int(float(pose.get("y_cm", 0))),
-        "hdg": int(float(pose.get("heading_deg", 0))),
-        "localized": bool(pose.get("localized", False)),
-        "estop_ok": bool(hardware.get("estop_ok", False)),
-        "watchdog_ok": bool(hardware.get("watchdog_ok", False)),
-        "esp32": bool(hardware.get("esp32_connected", False)),
+        # Compact keys keep the authenticated JSON body below the 135-byte
+        # payload budget even when the robot is reporting a fault state.
+        "k": "t",
+        "s": str(status.get("state", "UNKNOWN"))[:10],
+        "m": int(bool(status.get("mission_active", False))),
+        "x": int(float(pose.get("x_cm", 0))),
+        "y": int(float(pose.get("y_cm", 0))),
+        "h": int(float(pose.get("heading_deg", 0))),
+        "l": int(bool(pose.get("localized", False))),
+        "e": int(bool(hardware.get("estop_ok", False))),
+        "w": int(bool(hardware.get("watchdog_ok", False))),
+        "p": int(bool(hardware.get("esp32_connected", False))),
     }
 
 
