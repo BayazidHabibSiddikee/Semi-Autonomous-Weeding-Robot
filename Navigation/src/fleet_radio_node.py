@@ -77,12 +77,23 @@ class FleetRadioNode:
         self.last_error: str | None = None
 
     def _on_frame(self, frame: bytes):
+        # Transparent/broadcast RF means every node may hear every packet.
+        # Read the unauthenticated destination header only to filter traffic;
+        # authenticate the complete frame before acting on it.
+        if len(frame) < 17:
+            self.rejected_count += 1
+            return
+        try:
+            header_target = frame[1:17].split(b"\\x00", 1)[0].decode("ascii")
+        except UnicodeDecodeError:
+            self.rejected_count += 1
+            return
+        if header_target != self.device_id:
+            return
         try:
             target, sequence, payload = FleetPacketCodec.decode(
                 frame, {self.device_id: self.rx_key}
             )
-            if target != self.device_id:
-                return
             if not self.sequences.accept_rx(self.device_id, sequence):
                 raise FleetPacketError("replayed gateway packet")
             if payload.get("kind") != "command" or not isinstance(payload.get("command"), dict):
