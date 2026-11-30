@@ -48,6 +48,7 @@ from state_machine import RoverState
 from target_lifecycle import TargetExecutionManager
 from ultrasonic import ObstacleStatus
 from fleet_network import FleetNetwork, FleetPacketError, FleetSerialTransport, decode_base64_frame, encode_base64_frame
+from fleet_simulator import FleetSimulationTransport
 
 
 SAMPLE_IMAGE_MARKERS = (
@@ -1436,15 +1437,32 @@ def create_fastapi_app(
     worker = AsyncControlLoopWorker(controller, hz=worker_hz)
     fleet_network = FleetNetwork.from_environment()
     fleet_radio = None
-    fleet_radio_port = os.environ.get("FLEET_RADIO_PORT", "").strip()
-    if fleet_radio_port:
-        if fleet_radio_port == getattr(controller.esp32, "port", None):
-            raise RuntimeError("FLEET_RADIO_PORT must be different from the ESP32 motor-controller UART")
-        fleet_radio = FleetSerialTransport(
-            port=fleet_radio_port,
-            baudrate=int(os.environ.get("FLEET_RADIO_BAUD", "9600")),
+    fleet_transport_mode = os.environ.get(
+        "FLEET_RADIO_TRANSPORT", "simulated" if simulate else "uart"
+    ).strip().lower()
+    if fleet_transport_mode == "simulated":
+        fleet_radio = FleetSimulationTransport(
+            keys=fleet_network.keys,
             on_frame=fleet_network.ingest,
+            latency_ms=float(os.environ.get("FLEET_SIM_LATENCY_MS", "45")),
+            jitter_ms=float(os.environ.get("FLEET_SIM_JITTER_MS", "12")),
+            packet_loss=float(os.environ.get("FLEET_SIM_PACKET_LOSS", "0.02")),
+            range_m=float(os.environ.get("FLEET_SIM_RANGE_M", "2000")),
+            telemetry_period_s=float(os.environ.get("FLEET_SIM_TELEMETRY_PERIOD_S", "5")),
+            seed=int(os.environ.get("FLEET_SIM_SEED", "7")),
         )
+    elif fleet_transport_mode == "uart":
+        fleet_radio_port = os.environ.get("FLEET_RADIO_PORT", "").strip()
+        if fleet_radio_port:
+            if fleet_radio_port == getattr(controller.esp32, "port", None):
+                raise RuntimeError("FLEET_RADIO_PORT must be different from the ESP32 motor-controller UART")
+            fleet_radio = FleetSerialTransport(
+                port=fleet_radio_port,
+                baudrate=int(os.environ.get("FLEET_RADIO_BAUD", "9600")),
+                on_frame=fleet_network.ingest,
+            )
+    else:
+        raise ValueError("FLEET_RADIO_TRANSPORT must be 'simulated' or 'uart'")
 
     @asynccontextmanager
     async def lifespan(fastapi_app: FastAPI):
@@ -1513,8 +1531,12 @@ def create_fastapi_app(
     @app.get("/fleet/status", dependencies=[Depends(require_bearer_auth)])
     def get_fleet_status():
         snapshot = fleet_network.snapshot()
-        if fleet_radio is not None:
+        if isinstance(fleet_radio, FleetSimulationTransport):
+            snapshot["radio"] = fleet_radio.status()
+            snapshot["radio"]["configured"] = True
+        elif fleet_radio is not None:
             snapshot["radio"] = {
+                "transport": "uart",
                 "configured": True,
                 "connected": bool(fleet_radio._serial and fleet_radio._serial.is_open),
                 "port": fleet_radio.port,
@@ -1537,7 +1559,11 @@ def create_fastapi_app(
 
     @app.post("/fleet/command", dependencies=[Depends(require_bearer_auth)])
     def post_fleet_command(payload: dict[str, Any]):
-        if fleet_radio is None or fleet_radio._serial is None or not fleet_radio._serial.is_open:
+        radio_connected = (
+            fleet_radio.connected if isinstance(fleet_radio, FleetSimulationTransport)
+            else bool(fleet_radio and fleet_radio._serial and fleet_radio._serial.is_open)
+        )
+        if not radio_connected:
             return JSONResponse(
                 status_code=503,
                 content={"sent": False, "error": "FLEET_RADIO_NOT_CONNECTED"},
