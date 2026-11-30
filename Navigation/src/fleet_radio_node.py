@@ -84,7 +84,7 @@ class FleetRadioNode:
             self.rejected_count += 1
             return
         try:
-            header_target = frame[1:17].split(b"\\x00", 1)[0].decode("ascii")
+            header_target = frame[1:17].split(b"\x00", 1)[0].decode("ascii")
         except UnicodeDecodeError:
             self.rejected_count += 1
             return
