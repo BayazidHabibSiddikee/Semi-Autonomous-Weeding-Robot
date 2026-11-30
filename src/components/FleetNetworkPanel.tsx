@@ -40,7 +40,7 @@ interface Props {
 }
 
 export const FleetNetworkPanel: React.FC<Props> = ({ open, onClose, onSnapshot }) => {
-  const [baseUrl, setBaseUrl] = useState('http://192.168.4.1:8000');
+  const [baseUrl, setBaseUrl] = useState('http://127.0.0.1:8000');
   const [token, setToken] = useState('');
   const [connected, setConnected] = useState(false);
   const [snapshot, setSnapshot] = useState<FleetSnapshot | null>(null);
@@ -93,7 +93,7 @@ export const FleetNetworkPanel: React.FC<Props> = ({ open, onClose, onSnapshot }
           <RadioTower className="h-4 w-4 text-emerald-300" />
           <div>
             <h2 className="text-sm font-semibold">Fleet Network</h2>
-            <p className="text-[10px] text-slate-400">Pi gateway · authenticated status</p>
+            <p className="text-[10px] text-slate-400">Gateway · authenticated telemetry</p>
           </div>
         </div>
         <button type="button" onClick={onClose} aria-label="Close fleet network panel" className="rounded-md p-1.5 text-slate-400 hover:bg-white/10 hover:text-white">
