@@ -1,4 +1,4 @@
-# Fleet Radio Network (Gateway-Side Implementation)
+# Fleet Radio Network (Gateway + Robot Node Prototype)
 
 This adds the first real software slice of the multi-robot communications system:
 - AES-256-GCM authenticated encryption for radio packets.
@@ -24,6 +24,8 @@ Manufacturer documentation lists:
 The module's factory/default frequency may be 868.125 MHz. **Do not power it up and transmit with factory settings.** Configure every unit to a frequency inside the locally permitted 915–925 MHz allocation, using the channel-to-frequency table for the exact module revision. Start at a lower power setting (e.g. 14 or 17 dBm) and increase only after checking the legal EIRP, antenna gain, module approval and field link. The BTRC IoT directive lists 915–925 MHz among the identified non-SIM IoT bands; it does not remove the need to comply with applicable equipment approval and other current BTRC rules.
 
 The current software caps encrypted frames at 176 bytes. Base64 encoding plus its newline delimiter is 237 UART/RF bytes, within the module's documented 240-byte packet size.
+
+**Prototype purchasing plan:** buy only two modules first (one gateway and one robot) for a range/packet test. If that works, scale to one module per robot plus the gateway (13 total for 12 robots). Add dedicated repeater-only units only if the site survey shows coverage gaps. Each repeater consumes a radio node and cannot operate as an ordinary telemetry endpoint while repeating.
 
 **Topology for this implementation:** one gateway and up to 12 robot nodes in a broadcast/star telemetry network. The E22 family documents a hardware repeater mode, but a repeater-only module cannot act as a normal endpoint while repeating. Treat repeaters as separately planned infrastructure nodes, not as an automatically self-healing mesh. The first software release does not claim dynamic mesh routing.
 
@@ -58,7 +60,7 @@ Use the Pi's primary UART (commonly `/dev/serial0`) and disable the Linux serial
 
 The E22 UART logic is 3.3 V. Connect common ground. Do not power the radio from the Pi's 3.3 V rail; use a separate regulated supply with adequate TX current and connect its ground to the Pi ground. Never connect 5 V logic to Pi GPIO. Attach the antenna before enabling the transmitter.
 
-The E22-900T22S is an SMD module with 1.27 mm pads: use a breakout/carrier board with correctly labelled pins, not loose jumper wires directly on the module. Verify the carrier pinout before applying power.
+The E22-900T22S is an SMD module with 1.27 mm pads: use a breakout/carrier board with correctly labelled pins, not loose jumper wires directly on the module. Check the exact manufacturer's revision and local equipment approval before ordering. Verify the carrier pinout before applying power.
 
 Set the module UART to 9600 baud, 8N1, transparent mode, packet length 240 bytes, and a consistent network ID/channel on every node. Enable Listen-Before-Talk if supported by the exact firmware revision. Enable data RSSI only after checking its framing effect; the current packet reader expects newline-delimited Base64 and does not parse appended RSSI bytes.
 
@@ -140,3 +142,11 @@ Before this can be called a complete physical multi-robot network:
 5. Add link-quality metrics (RSSI/SNR) from the selected modem's documented response format.
 6. Bench-test with motors disabled: valid packet, wrong key, modified ciphertext, duplicate sequence, gateway restart, UART unplug, radio loss, and command lease expiry.
 7. Verify the 150 ms teleoperation path separately over the Wi-Fi/IP link. Do not route teleoperation video or the high-rate control loop over LoRa.
+
+
+## Manufacturer and regulatory references
+
+- [EBYTE E22-xxxT22S User Manual (V1.4)](https://robu-prod-media.s3.ap-south-1.amazonaws.com/uploads/2024/10/E22-xxxT22S_UserManual_EN_V1.4.pdf)
+- [EBYTE E22-900T22S product page](https://www.ebyte.com/product/1587.html)
+- [BTRC Directives for IoT Service in Bangladesh (November 2024)](https://btrc.gov.bd/sites/default/files/files/btrc.portal.gov.bd/notices/39c43add_dbec_488a_b3c9_20db1d2fadd6/2024-12-29-04-10-e2c409d438e43ab28f12135290cfba3b.pdf)
+
