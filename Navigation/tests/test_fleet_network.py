@@ -1,6 +1,7 @@
 """Tests for authenticated fleet radio packets and gateway replay protection."""
 import tempfile
 import unittest
+import time
 import sys
 from unittest.mock import Mock
 from pathlib import Path
@@ -13,6 +14,7 @@ from fleet_network import (
     FleetPacketError,
 )
 from fleet_radio_node import FleetRadioNode, _compact_status
+from fleet_simulator import FleetSimulationTransport
 import fleet_radio_node as fleet_node_module
 
 
@@ -136,6 +138,70 @@ class FleetNetworkTests(unittest.TestCase):
             node.publish.assert_called_once()
         finally:
             fleet_node_module.SEQUENCE_DB = previous_db
+
+
+
+    def test_simulator_emits_authenticated_robot_telemetry(self):
+        received = []
+        network = FleetNetwork({"rover-01": self.root_key}, self.db)
+        simulator = FleetSimulationTransport(
+            {"rover-01": self.root_key}, network.ingest,
+            latency_ms=0, jitter_ms=0, packet_loss=0, telemetry_period_s=60,
+        )
+        try:
+            simulator.start()
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline and network.snapshot()["online_devices"] == 0:
+                time.sleep(0.02)
+            snapshot = network.snapshot()
+            self.assertEqual(snapshot["online_devices"], 1)
+            self.assertTrue(snapshot["nodes"][0]["payload"]["estop_ok"])
+            self.assertIn("battery_pct", snapshot["nodes"][0]["payload"])
+            self.assertEqual(simulator.status()["transport"], "simulated")
+        finally:
+            simulator.stop()
+
+    def test_simulator_answers_authenticated_status_request(self):
+        network = FleetNetwork({"rover-01": self.root_key}, self.db)
+        simulator = FleetSimulationTransport(
+            {"rover-01": self.root_key}, network.ingest,
+            latency_ms=0, jitter_ms=0, packet_loss=0, telemetry_period_s=60,
+        )
+        try:
+            simulator.start()
+            # Allow the initial periodic packet to drain before checking the command response.
+            time.sleep(0.08)
+            before = network.snapshot()["nodes"][0]["sequence"]
+            frame = network.issue_command("rover-01", {"kind": "status_request"})
+            simulator.send(frame)
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                nodes = network.snapshot()["nodes"]
+                if nodes and nodes[0]["sequence"] > before:
+                    break
+                time.sleep(0.02)
+            self.assertGreater(network.snapshot()["nodes"][0]["sequence"], before)
+        finally:
+            simulator.stop()
+
+    def test_simulator_rejects_motion_command(self):
+        simulator = FleetSimulationTransport(
+            {"rover-01": self.root_key}, lambda frame: None,
+            latency_ms=0, jitter_ms=0, packet_loss=0,
+        )
+        simulator.start()
+        try:
+            # Build a valid authenticated envelope to test the simulator boundary itself.
+            key = FleetNetwork._directional_key(self.root_key, b"gateway-to-device")
+            frame = FleetPacketCodec.encode(
+                "rover-01", 1,
+                {"kind": "command", "lease_ms": 100, "command": {"kind": "drive"}},
+                key,
+            )
+            with self.assertRaises(FleetPacketError):
+                simulator.send(frame)
+        finally:
+            simulator.stop()
 
 
 if __name__ == "__main__":
