@@ -85,7 +85,10 @@ class FleetRadioNode:
                 return
             if not self.sequences.accept_rx(self.device_id, sequence):
                 raise FleetPacketError("replayed gateway packet")
-            kind = payload.get("kind")
+            if payload.get("kind") != "command" or not isinstance(payload.get("command"), dict):
+                raise FleetPacketError("invalid gateway command envelope")
+            command = payload["command"]
+            kind = command.get("kind")
             if kind not in {"status_request", "ping"}:
                 raise FleetPacketError("unsupported radio command; motion commands are disabled")
             self.rx_count += 1
