@@ -53,6 +53,7 @@ def _compact_status(document: dict[str, Any]) -> dict[str, Any]:
         "e": int(bool(hardware.get("estop_ok", False))),
         "w": int(bool(hardware.get("watchdog_ok", False))),
         "p": int(bool(hardware.get("esp32_connected", False))),
+        "b": max(0, min(100, int(float(status.get("battery_pct", 0))))),
     }
 
 
