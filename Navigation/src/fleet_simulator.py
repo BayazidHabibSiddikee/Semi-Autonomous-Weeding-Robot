@@ -157,9 +157,10 @@ class FleetSimulationTransport:
             raise FleetPacketError("simulated motion commands are disabled")
         self.tx_frames += 1
         if command["kind"] == "status_request":
-            response = self._make_telemetry(device_id)
-            x, y = self._positions[device_id]
-            self._queue(response, math.hypot(x, y))
+            with self._lock:
+                response = self._make_telemetry(device_id)
+                x, y = self._positions[device_id]
+                self._queue(response, math.hypot(x - 1.2, y - 0.8))
 
     def _run(self):
         while not self._stop.is_set():
