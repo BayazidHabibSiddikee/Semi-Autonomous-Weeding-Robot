@@ -27,12 +27,12 @@ export FLEET_SIM_TELEMETRY_PERIOD_S=5
 uvicorn Navigation.src.pi_server:app --host 127.0.0.1 --port 8000
 ```
 
-Open the Three.js Fleet Network panel and connect to `http://127.0.0.1:8000` with the local bearer token. The panel reports simulated link parameters, received/transmitted frames, dropped packets and robot telemetry. In the Three.js field, each authenticated node is rendered as a rover model with a live gateway link; simulated patrol trajectories move continuously within the field and telemetry updates smoothly interpolate the models. The simulated nodes use the same authenticated packet format as the UART transport; they are not physical radios and do not model RF propagation, interference, antenna patterns or regulatory compliance.
+Open the Three.js Fleet Network panel and connect to `http://127.0.0.1:8000` with the local bearer token. The panel reports simulated link parameters, received/transmitted frames, dropped packets and robot telemetry. In the Three.js field, each authenticated node is rendered as a rover model with a live gateway link; independent random-walk trajectories move within the physical field boundary, reflecting at its edges, and telemetry updates smoothly interpolate the models. Gateway radio coverage is a separate boundary: a rover can move outside coverage, in which case its packets are dropped until it returns. The simulated nodes use the same authenticated packet format as the UART transport; they are not physical radios and do not model RF propagation, interference, antenna patterns or regulatory compliance.
 
 Useful controls:
 - Set packet loss to `0` for deterministic functional checks, then increase it to test degraded links.
 - Increase latency/jitter to observe stale telemetry and delayed status responses.
-- Reduce range to test out-of-range nodes.
+- Reduce range to test out-of-range nodes. Rovers continue moving inside the physical field even when they are outside gateway coverage; the simulator drops their radio packets rather than pulling them back into range.
 - Set `FLEET_RADIO_TRANSPORT=uart` when moving to a physical modem. In UART mode, configure `FLEET_RADIO_PORT` and `FLEET_RADIO_BAUD` as described below.
 
 ## 0. Recommended reference radio
