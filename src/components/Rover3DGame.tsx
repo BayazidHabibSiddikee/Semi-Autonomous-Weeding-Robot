@@ -19,6 +19,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  RadioTower,
   Sparkles,
   Sprout,
   Terminal,
@@ -67,6 +68,7 @@ import {
   RoverRightPanel,
 } from './RoverRightPanel';
 import { FieldDensitySummary, LiveSensorSample } from './RoverSensorDashboard';
+import { FleetNetworkPanel } from './FleetNetworkPanel';
 
 interface Props {
   estopActive: boolean;
@@ -172,6 +174,7 @@ export const Rover3DGame: React.FC<Props> = ({
   const [servoTestActive, setServoTestActive] = useState<boolean>(false);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [observerMode, setObserverMode] = useState(false);
+  const [fleetPanelOpen, setFleetPanelOpen] = useState(false);
   const [observerRiding, setObserverRiding] = useState(false);
   const [fieldEditorActive, setFieldEditorActive] = useState(false);
   const [editorHazard, setEditorHazard] = useState<FieldObstacleKind | 'paint'>('rock');
@@ -2013,6 +2016,9 @@ export const Rover3DGame: React.FC<Props> = ({
             <button type="button" onClick={toggleFieldEditor} className={`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer ${fieldEditorActive ? 'bg-amber-400 text-[#201b10]' : 'bg-[#111917]/90 text-white border-white/20'}`}>
               {fieldEditorActive ? 'Finish Editing' : 'Edit Field'}
             </button>
+            <button type="button" onClick={() => setFleetPanelOpen((v) => !v)} aria-expanded={fleetPanelOpen} className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer ${fleetPanelOpen ? 'border-emerald-300 bg-emerald-500 text-[#102017]' : 'border-white/20 bg-[#111917]/90 text-white hover:border-emerald-300/60'}`}>
+              <RadioTower className="h-3.5 w-3.5" /> Fleet Network
+            </button>
             {observerMode && <button type="button" onClick={toggleObserverRide} className="rounded-lg border border-amber-300/40 bg-amber-400 text-[#201b10] px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer">
               {observerRiding ? 'Dismount Rover' : 'Ride on Rover'}
             </button>}
@@ -2058,6 +2064,7 @@ export const Rover3DGame: React.FC<Props> = ({
               <p className="text-[10px] leading-relaxed text-slate-400">Moisture changes soil appearance and traction. Compaction affects rolling resistance. Weather changes scene atmosphere; rain physics are not yet modeled.</p>
             </div>
           )}
+          <FleetNetworkPanel open={fleetPanelOpen} onClose={() => setFleetPanelOpen(false)} />
         </>
       )}
 
