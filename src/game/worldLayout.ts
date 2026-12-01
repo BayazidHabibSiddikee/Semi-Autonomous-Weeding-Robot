@@ -282,6 +282,42 @@ export const FARM_ROAD_SEGMENTS: FarmRoadSegment[] = [
   { id: 'spur-cnw', x1: -19.2, z1: -17.5, x2: -20.0, z2: -17.5, width: 0.95 },
 ];
 
+export interface FarmSubZoneSpec {
+  id: 'zone_a' | 'zone_b' | 'zone_c';
+  label: string;
+  shortCode: string;
+  description: string;
+  assignedBotIds: string[];
+  fieldIds: EstateFieldId[];
+}
+
+export const FARM_SUB_ZONES: FarmSubZoneSpec[] = [
+  {
+    id: 'zone_a',
+    label: 'Zone A: Wheat & Grain',
+    shortCode: 'ZA',
+    description: 'Cereal grains & sweet corn production',
+    assignedBotIds: ['rover-01', 'rover-07', 'rover-09'],
+    fieldIds: ['north', 'west', 'far_north'],
+  },
+  {
+    id: 'zone_b',
+    label: 'Zone B: Vegetable Crops',
+    shortCode: 'ZB',
+    description: 'Precision vegetable plots (Tomatoes, Cabbage, Lettuce, Chili, Eggplant)',
+    assignedBotIds: ['rover-03', 'rover-04', 'rover-05', 'rover-08', 'rover-10', 'rover-12'],
+    fieldIds: ['east', 'southeast', 'south', 'northwest', 'far_east', 'far_west'],
+  },
+  {
+    id: 'zone_c',
+    label: 'Zone C: Floral Garden',
+    shortCode: 'ZC',
+    description: 'Vibrant marigold & specialty floral garden sanctuary',
+    assignedBotIds: ['rover-02', 'rover-06', 'rover-11'],
+    fieldIds: ['northeast', 'southwest', 'far_south'],
+  },
+];
+
 export const ESTATE_FIELD_BY_ID: Record<EstateFieldId, EstateFieldSpec> = Object.fromEntries(
   ESTATE_FIELDS.map((f) => [f.id, f])
 ) as Record<EstateFieldId, EstateFieldSpec>;

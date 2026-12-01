@@ -986,6 +986,12 @@ export class FleetDigitalTwinSimulator {
         const xCm = Math.round(((r.xM + ESTATE_HALF_X) / (ESTATE_HALF_X * 2)) * 240);
         const yCm = Math.round(((r.zM + ESTATE_HALF_Z) / (ESTATE_HALF_Z * 2)) * 160);
         const headingDeg = Math.round(((r.headingRad * 180) / Math.PI + 360) % 360);
+
+        const boundaryExceeded = Math.abs(r.xM) >= ESTATE_HALF_X - 1.15 || Math.abs(r.zM) >= ESTATE_HALF_Z - 1.15;
+        const zoneSensors = this.sensors.filter((s) => s.fieldId === r.fieldId);
+        const sensorCritical = zoneSensors.some((s) => s.moisturePct < 16 || s.soilTempC > 40 || !s.online);
+        const alertRed = boundaryExceeded || sensorCritical || r.batteryPct < 22 || !r.watchdogOk;
+
         return {
           device_id: r.deviceId,
           field_id: r.fieldId,
@@ -1001,6 +1007,9 @@ export class FleetDigitalTwinSimulator {
           firing: r.firing,
           weeds_cleared: r.weedsCleared,
           activity: r.activityText,
+          boundary_exceeded: boundaryExceeded,
+          sensor_critical: sensorCritical,
+          alert_red: alertRed,
           payload: {
             state: r.state,
             mission_active: r.commandMode !== 'hold',

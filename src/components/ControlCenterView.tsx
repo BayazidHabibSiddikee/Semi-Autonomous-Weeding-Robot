@@ -37,6 +37,7 @@ import {
   ESTATE_HALF_Z,
   EstateFieldId,
   FARM_ROAD_SEGMENTS,
+  FARM_SUB_ZONES,
 } from '../game/worldLayout';
 
 interface Props {
@@ -67,6 +68,9 @@ interface SignalNodeDatum {
   snr: number;
   batteryPct: number;
   distGwM: number;
+  alertRed: boolean;
+  boundaryExceeded: boolean;
+  sensorCritical: boolean;
   matchesFilter: boolean;
   x: number;
   y: number;
@@ -137,6 +141,7 @@ export const ControlCenterView: React.FC<Props> = ({
   const [snap, setSnap] = useState<FleetDigitalTwinSnapshot>(() => sim.getSnapshot());
   const [simRunning, setSimRunning] = useState<boolean>(true);
   const [sectorFilter, setSectorFilter] = useState<SectorFilter>('all');
+  const [subZoneFilter, setSubZoneFilter] = useState<string>('all');
   const [linkFilter, setLinkFilter] = useState<LinkFilter>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedBotId, setSelectedBotId] = useState<string>('rover-01');
@@ -283,6 +288,10 @@ export const ControlCenterView: React.FC<Props> = ({
     const q = searchQuery.trim().toLowerCase();
     return snap.nodes.filter((node) => {
       if (sectorFilter !== 'all' && node.field_id !== sectorFilter) return false;
+      if (subZoneFilter !== 'all') {
+        const zoneSpec = FARM_SUB_ZONES.find((z) => z.id === subZoneFilter);
+        if (zoneSpec && !zoneSpec.fieldIds.includes(node.field_id)) return false;
+      }
       if (linkFilter !== 'all' && node.link_mode !== linkFilter) return false;
       if (q) {
         const hay = `${node.device_id} ${node.field_id} ${node.payload.state} ${node.tool}`.toLowerCase();
@@ -290,7 +299,7 @@ export const ControlCenterView: React.FC<Props> = ({
       }
       return true;
     });
-  }, [snap.nodes, sectorFilter, linkFilter, searchQuery]);
+  }, [snap.nodes, sectorFilter, subZoneFilter, linkFilter, searchQuery]);
 
   const selectedBot =
     snap.nodes.find((n) => n.device_id === selectedBotId) ?? snap.nodes[0];
@@ -404,6 +413,9 @@ export const ControlCenterView: React.FC<Props> = ({
         snr,
         batteryPct: node.payload.battery_pct,
         distGwM,
+        alertRed: (node as any).alert_red ?? false,
+        boundaryExceeded: (node as any).boundary_exceeded ?? false,
+        sensorCritical: (node as any).sensor_critical ?? false,
         matchesFilter: filteredIds.has(node.device_id),
         x: nx,
         y: ny,
@@ -921,18 +933,20 @@ export const ControlCenterView: React.FC<Props> = ({
       .attr('r', (d) => (d.isGateway ? 14.5 : 10.5))
       .attr('fill', (d) => {
         if (d.isGateway) return d.online ? '#064e3b' : '#450a0a';
+        if (d.alertRed) return '#7f1d1d';
         if (!d.online) return '#450a0a';
         if (d.isSupervisory) return '#78350f';
         if (d.linkMode === 'mesh') return '#083344';
         return '#0b3b2c';
       })
       .attr('stroke', (d) => {
+        if (d.alertRed) return '#f87171';
         if (d.isGateway) return d.online ? '#34d399' : '#f87171';
         if (!d.online) return '#f87171';
         if (d.linkMode === 'mesh') return '#22d3ee';
         return computeSignalHealthLabel(d.online, d.rssi, d.snr).strokeColor;
       })
-      .attr('stroke-width', (d) => (d.isGateway ? 2.4 : d.id === activeFocusId ? 2.2 : 1.7));
+      .attr('stroke-width', (d) => (d.isGateway ? 2.4 : d.alertRed ? 2.8 : d.id === activeFocusId ? 2.2 : 1.7));
 
     nodeSel
       .select<SVGCircleElement>('circle.node-firing-dot')
@@ -1083,6 +1097,26 @@ export const ControlCenterView: React.FC<Props> = ({
               Restore Gateway
             </button>
           )}
+        </div>
+      )}
+
+      {/* Real-Time Robot Boundary & Sensor Alerts System */}
+      {snap.nodes.some((n: any) => n.alert_red) && (
+        <div
+          role="alert"
+          className="rounded-lg border border-rose-400 bg-rose-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm text-rose-900 animate-pulse shadow-md"
+        >
+          <div className="flex items-center gap-2.5">
+            <ShieldAlert className="w-5 h-5 text-rose-700 shrink-0" />
+            <span>
+              <strong>REAL-TIME FLEET ALERT:</strong>{' '}
+              {snap.nodes.filter((n: any) => n.alert_red).map((n: any) => n.device_id).join(', ')}{' '}
+              exceeded field boundaries or reported critical sensor errors in assigned zone!
+            </span>
+          </div>
+          <span className="text-xs font-mono font-semibold bg-rose-700 text-white px-2.5 py-1 rounded">
+            {snap.nodes.filter((n: any) => n.alert_red).length} ACTIVE ALERTS
+          </span>
         </div>
       )}
 
@@ -1403,6 +1437,39 @@ export const ControlCenterView: React.FC<Props> = ({
         {/* Right: Sector Summary + 12-Robot Mission Roster & Selected Rover Deck */}
         <div className="lg:col-span-7 bg-white border border-[#174D36]/12 rounded-lg p-4 flex flex-col justify-between gap-4">
           <div className="space-y-3">
+            {/* Sub-Zone Cluster Filter Bar */}
+            <div className="flex items-center gap-1 bg-[#174D36]/10 p-1 rounded-lg max-w-full overflow-x-auto text-xs">
+              <button
+                type="button"
+                onClick={() => setSubZoneFilter('all')}
+                className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                  subZoneFilter === 'all'
+                    ? 'bg-[#174D36] text-white'
+                    : 'text-[#174D36] hover:bg-[#174D36]/20'
+                }`}
+              >
+                All Farm Zones
+              </button>
+              {FARM_SUB_ZONES.map((zone) => (
+                <button
+                  key={zone.id}
+                  type="button"
+                  onClick={() => {
+                    setSubZoneFilter(zone.id);
+                    setSectorFilter('all');
+                  }}
+                  className={`px-2.5 py-1 rounded-md font-medium cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                    subZoneFilter === zone.id
+                      ? 'bg-[#174D36] text-white'
+                      : 'text-[#526457] hover:text-[#17211D]'
+                  }`}
+                  title={zone.description}
+                >
+                  {zone.label}
+                </button>
+              ))}
+            </div>
+
             {/* Sector Tabs & Search Filter */}
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex items-center gap-1 bg-[#F5F2E8] p-1 rounded-lg max-w-full overflow-x-auto">
@@ -1501,11 +1568,20 @@ export const ControlCenterView: React.FC<Props> = ({
                           key={node.device_id}
                           onClick={() => setSelectedBotId(node.device_id)}
                           className={`h-10 cursor-pointer transition-colors ${
-                            selected ? 'bg-[#EFECE2]' : 'hover:bg-[#F9F7F0]'
+                            (node as any).alert_red
+                              ? 'bg-rose-50/90 border border-rose-300 text-rose-950 font-semibold animate-pulse'
+                              : selected
+                              ? 'bg-[#EFECE2]'
+                              : 'hover:bg-[#F9F7F0]'
                           }`}
                         >
                           <td className="py-1.5 pr-3 font-mono font-semibold text-[#17211D] whitespace-nowrap">
                             {node.device_id}
+                            {(node as any).alert_red && (
+                              <span className="ml-1.5 px-1.5 py-0.5 rounded bg-rose-700 text-white font-mono text-[9px] font-bold">
+                                {(node as any).boundary_exceeded ? 'BOUNDARY' : 'SENSOR ERR'}
+                              </span>
+                            )}
                             {node.is_supervisory && (
                               <span className="ml-1.5 font-sans font-normal text-[#526457]">
                                 · Sup
