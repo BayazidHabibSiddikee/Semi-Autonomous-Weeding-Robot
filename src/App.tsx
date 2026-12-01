@@ -1,10 +1,12 @@
-import React, { Suspense, lazy, useCallback, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useRef, useState } from 'react';
 import { OctagonAlert, RotateCcw, Terminal } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { FleetDigitalTwinSimulator } from './game/fleetNetworkSimulator';
 
 const NavigationWorkbench = lazy(() => import('./components/NavigationWorkbench').then((module) => ({ default: module.NavigationWorkbench })));
 const WeedVisionView = lazy(() => import('./components/WeedVisionView').then((module) => ({ default: module.WeedVisionView })));
 const Rover3DGame = lazy(() => import('./components/Rover3DGame').then((module) => ({ default: module.Rover3DGame })));
+const ControlCenterView = lazy(() => import('./components/ControlCenterView').then((module) => ({ default: module.ControlCenterView })));
 const LearnExploreView = lazy(() => import('./components/LearnExploreView').then((module) => ({ default: module.LearnExploreView })));
 
 function LabLoading() {
@@ -18,10 +20,11 @@ function LabLoading() {
   );
 }
 
-type TabId = 'game' | 'learn' | 'navigation' | 'vision';
+type TabId = 'game' | 'control-center' | 'learn' | 'navigation' | 'vision';
 
 const NAV_ITEMS: Array<{ id: TabId; label: string }> = [
   { id: 'game', label: 'Simulation Lab' },
+  { id: 'control-center', label: 'Control Center' },
   { id: 'learn', label: 'Learn & Explore' },
   { id: 'navigation', label: 'Engineering Lab' },
   { id: 'vision', label: 'Vision Lab' },
@@ -30,6 +33,7 @@ const NAV_ITEMS: Array<{ id: TabId; label: string }> = [
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('game');
   const [estopActive, setEstopActive] = useState<boolean>(false);
+  const sharedFleetSimRef = useRef<FleetDigitalTwinSimulator>(new FleetDigitalTwinSimulator());
   const [eventLog, setEventLog] = useState<string[]>([
     '[3D Game] Interactive agricultural rover assembly & field mission ready.',
     '[Navigation] Client-side autonomous weeding simulator, 2D D3 field map, weather & sensor diagnostics active.',
@@ -123,10 +127,19 @@ export default function App() {
             onClearLog={() =>
               setEventLog([`[${new Date().toLocaleTimeString()}] [Log] Cleared.`])
             }
+            sharedFleetSimulator={sharedFleetSimRef.current}
           />
         </main>
       ) : (
         <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 py-6 space-y-6">
+          {activeTab === 'control-center' && (
+            <ControlCenterView
+              estopActive={estopActive}
+              sharedFleetSimulator={sharedFleetSimRef.current}
+              onLogEvent={appendLog}
+              onOpenSimulationLab={() => setActiveTab('game')}
+            />
+          )}
           {activeTab === 'learn' && <LearnExploreView />}
           {activeTab === 'navigation' && (
             <NavigationWorkbench estopActive={estopActive} onLogEvent={appendLog} />

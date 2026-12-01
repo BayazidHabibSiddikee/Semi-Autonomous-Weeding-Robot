@@ -261,19 +261,10 @@ export class FieldMissionEngine {
 
     const fieldSpec = CROP_FIELD_BY_ID[this.fieldType];
 
-    // Spawn realistic agricultural field hazards across the 4 compact rows
-    const rockX = -0.32 + (rng() - 0.5) * 0.36;
+    // Spawn realistic agricultural field hazards across the rows (no stones in the road)
     const crateX = 0.24 + (rng() - 0.5) * 0.42;
     const mudX = -0.1 + (rng() - 0.5) * 0.45;
     this.obstacles = [
-      {
-        id: 1,
-        kind: 'rock',
-        active: true,
-        x: rockX,
-        z: FIELD_ROW_Z[0],
-        radius: 0.105,
-      },
       {
         id: 2,
         kind: 'crate',
@@ -489,6 +480,9 @@ export class FieldMissionEngine {
       this.sparkPhase = false;
       this.statusNote = 'Mission paused with checkpoint saved.';
     } else {
+      if (this.state === 'IDLE' && (Math.abs(this.x) > 2.2 || Math.abs(this.z) > 1.8)) {
+        this.resetField(this.seed);
+      }
       this.running = true;
       if (this.state === 'IDLE' || this.state === 'PAUSED') {
         this.state = this.detourWaypoints.length > 0 ? 'REROUTING' : 'NAVIGATING_ROW';
@@ -795,12 +789,12 @@ export class FieldMissionEngine {
 
       const nextHeading = normalizeAngleRad(this.headingRad + this.angularVelRadS * clampedDt);
       const nextX = Math.max(
-        -28,
-        Math.min(28, this.x + Math.cos(nextHeading) * this.linearVelMps * clampedDt)
+        -33,
+        Math.min(33, this.x + Math.cos(nextHeading) * this.linearVelMps * clampedDt)
       );
       const nextZ = Math.max(
-        -24,
-        Math.min(24, this.z - Math.sin(nextHeading) * this.linearVelMps * clampedDt)
+        -18,
+        Math.min(39, this.z - Math.sin(nextHeading) * this.linearVelMps * clampedDt)
       );
 
       // Keep physical contact separate from a simulated ToF proximity stop.

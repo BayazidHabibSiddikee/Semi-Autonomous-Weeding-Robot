@@ -133,6 +133,7 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
 }) => {
   const [specSubTab, setSpecSubTab] = useState<'specs' | 'assembly'>('specs');
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('All');
+  const [activeCameraFeed, setActiveCameraFeed] = useState<'rgb' | 'multispectral'>('rgb');
 
   const fieldSpec = CROP_FIELD_BY_ID[fieldType];
   const partSpec = PART_BY_ID[selectedPartId] ?? ROVER_PARTS[0];
@@ -512,157 +513,154 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
             </p>
           </div>
         ) : activeTab === 'camera' ? (
-          <>
-            {/* ============================================================== */}
-            {/* SENSOR 1: REAL 3D WEBGL RGB OPTICAL WEED AI CAMERA             */}
-            {/* ============================================================== */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="font-semibold text-white">Sensor 1 · RGB Optical Weed AI</span>
-                <span className="font-mono tabular-nums text-slate-400">
-                  Yaw {hud.turretYawDeg > 0 ? `+${hud.turretYawDeg}` : hud.turretYawDeg}° · {hud.nozzleTempC}°C
-                </span>
-              </div>
-
-              <div className="rounded-lg overflow-hidden border border-white/12 bg-black">
-                <canvas
-                  ref={gantryCamCanvasRef}
-                  width={320}
-                  height={168}
-                  className="w-full h-auto block"
-                />
-              </div>
-
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onChangeCamOptions({ ...camOptions, showBoxes: !camOptions.showBoxes })
-                    }
-                    className={`px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer whitespace-nowrap ${
-                      camOptions.showBoxes
-                        ? 'bg-emerald-700/85 text-white'
-                        : 'bg-white/8 text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    AI Boxes
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onChangeCamOptions({ ...camOptions, showExgMask: !camOptions.showExgMask })
-                    }
-                    className={`px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer whitespace-nowrap ${
-                      camOptions.showExgMask
-                        ? 'bg-emerald-700/85 text-white'
-                        : 'bg-white/8 text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    ExG Mask
-                  </button>
-                </div>
-                <span className="text-[10px] font-mono tabular-nums text-slate-400">
-                  {installedSet.has('maixsense_cam') ? 'YOLOv8n + CLIP' : 'Bench Preview'}
-                </span>
-              </div>
+          <div className="space-y-3">
+            {/* Single Screen Camera Switcher (No Dual Screen) */}
+            <div className="flex items-center justify-between gap-2 bg-white/5 p-1 rounded-lg border border-white/10">
+              <button
+                type="button"
+                onClick={() => setActiveCameraFeed('rgb')}
+                className={`flex-1 py-1.5 rounded text-xs font-semibold transition-colors cursor-pointer ${
+                  activeCameraFeed === 'rgb' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                RGB Optical AI
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveCameraFeed('multispectral')}
+                className={`flex-1 py-1.5 rounded text-xs font-semibold transition-colors cursor-pointer ${
+                  activeCameraFeed === 'multispectral' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Multispectral & ToF
+              </button>
             </div>
 
-            {/* ============================================================== */}
-            {/* SENSOR 2: REAL 3D WEBGL MULTISPECTRAL (NDVI / NIR) & ToF       */}
-            {/* ============================================================== */}
-            <div className="pt-2.5 border-t border-white/10 space-y-1.5">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="font-semibold text-white">
-                  {camOptions.sensor2Mode === 'tof_depth'
-                    ? 'Sensor 2 · MaixSense-A075V ToF'
-                    : camOptions.sensor2Mode === 'nir_exg'
-                    ? 'Sensor 2 · Multispectral NIR / ExG'
-                    : 'Sensor 2 · Multispectral NDVI'}
-                </span>
-                <span className="font-mono tabular-nums text-cyan-300">
-                  {camOptions.sensor2Mode === 'tof_depth'
-                    ? `ToF ${hud.tofDistanceMm} mm`
-                    : `NDVI ${classificationStatus.ndvi.toFixed(2)}`}
-                </span>
-              </div>
+            {activeCameraFeed === 'rgb' ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-white">Sensor 1 · RGB Optical Weed AI</span>
+                  <span className="font-mono tabular-nums text-slate-400">
+                    Yaw {hud.turretYawDeg > 0 ? `+${hud.turretYawDeg}` : hud.turretYawDeg}° · {hud.nozzleTempC}°C
+                  </span>
+                </div>
 
-              <div className="rounded-lg overflow-hidden border border-white/12 bg-black">
-                <canvas
-                  ref={maixCamCanvasRef}
-                  width={320}
-                  height={168}
-                  className="w-full h-auto block"
-                />
-              </div>
+                <div className="rounded-lg overflow-hidden border border-white/12 bg-black">
+                  <canvas
+                    ref={gantryCamCanvasRef}
+                    width={320}
+                    height={180}
+                    className="w-full h-auto block"
+                  />
+                </div>
 
-              {/* 3-Way Sensor 2 Spectral / ToF Mode Selector + Overlays Toggle */}
-              <div className="flex items-center justify-between gap-1.5">
-                <div className="flex items-center gap-1 p-0.5 bg-white/8 rounded-md">
-                  {(
-                    [
-                      { id: 'ndvi', label: 'NDVI' },
-                      { id: 'nir_exg', label: 'NIR / ExG' },
-                      { id: 'tof_depth', label: 'ToF Depth' },
-                    ] as const
-                  ).map((mode) => (
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
                     <button
-                      key={mode.id}
                       type="button"
                       onClick={() =>
-                        onChangeCamOptions({ ...camOptions, sensor2Mode: mode.id })
+                        onChangeCamOptions({ ...camOptions, showBoxes: !camOptions.showBoxes })
                       }
-                      className={`px-2 py-0.5 rounded text-[10.5px] font-medium cursor-pointer whitespace-nowrap transition-colors ${
-                        camOptions.sensor2Mode === mode.id
-                          ? mode.id === 'tof_depth'
-                            ? 'bg-amber-600 text-white'
-                            : 'bg-cyan-600 text-white'
-                          : 'text-slate-300 hover:text-white'
+                      className={`px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer whitespace-nowrap ${
+                        camOptions.showBoxes
+                          ? 'bg-emerald-700/85 text-white'
+                          : 'bg-white/8 text-slate-300 hover:text-white'
                       }`}
                     >
-                      {mode.label}
+                      AI Boxes
                     </button>
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    onChangeCamOptions({
-                      ...camOptions,
-                      showDepthPath: !camOptions.showDepthPath,
-                    })
-                  }
-                  className={`px-2 py-0.5 rounded text-[10.5px] font-medium cursor-pointer whitespace-nowrap ${
-                    camOptions.showDepthPath
-                      ? 'bg-white/18 text-white'
-                      : 'bg-white/6 text-slate-400 hover:text-white'
-                  }`}
-                >
-                  {camOptions.showDepthPath ? 'HUD On' : 'Raw'}
-                </button>
-              </div>
-
-              {/* Compact Spectral Index Color Scale Legend */}
-              {camOptions.sensor2Mode !== 'tof_depth' && (
-                <div className="space-y-0.5 pt-0.5">
-                  <div
-                    className="h-1.5 w-full rounded-full"
-                    style={{
-                      background:
-                        camOptions.sensor2Mode === 'ndvi'
-                          ? 'linear-gradient(90deg, #1e2458 0%, #335c81 28%, #f59e0b 52%, #84cc16 74%, #10b981 100%)'
-                          : 'linear-gradient(90deg, #0b1320 0%, #1e293b 32%, #f59e0b 58%, #22d3ee 82%, #34d399 100%)',
-                    }}
-                  />
-                  <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-400">
-                    <span>0.0 Soil</span>
-                    <span>0.5 Weed Band</span>
-                    <span>0.9 Crop Canopy</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChangeCamOptions({ ...camOptions, showExgMask: !camOptions.showExgMask })
+                      }
+                      className={`px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer whitespace-nowrap ${
+                        camOptions.showExgMask
+                          ? 'bg-emerald-700/85 text-white'
+                          : 'bg-white/8 text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      ExG Mask
+                    </button>
                   </div>
+                  <span className="text-[10px] font-mono tabular-nums text-slate-400">
+                    {installedSet.has('maixsense_cam') ? 'YOLOv8n + CLIP' : 'Bench Preview'}
+                  </span>
                 </div>
-              )}
-            </div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-white">
+                    {camOptions.sensor2Mode === 'tof_depth'
+                      ? 'Sensor 2 · MaixSense-A075V ToF'
+                      : camOptions.sensor2Mode === 'nir_exg'
+                      ? 'Sensor 2 · Multispectral NIR / ExG'
+                      : 'Sensor 2 · Multispectral NDVI'}
+                  </span>
+                  <span className="font-mono tabular-nums text-cyan-300">
+                    {camOptions.sensor2Mode === 'tof_depth'
+                      ? `ToF ${hud.tofDistanceMm} mm`
+                      : `NDVI ${classificationStatus.ndvi.toFixed(2)}`}
+                  </span>
+                </div>
+
+                <div className="rounded-lg overflow-hidden border border-white/12 bg-black">
+                  <canvas
+                    ref={maixCamCanvasRef}
+                    width={320}
+                    height={180}
+                    className="w-full h-auto block"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1 p-0.5 bg-white/8 rounded-md">
+                    {(
+                      [
+                        { id: 'ndvi', label: 'NDVI' },
+                        { id: 'nir_exg', label: 'NIR / ExG' },
+                        { id: 'tof_depth', label: 'ToF Depth' },
+                      ] as const
+                    ).map((mode) => (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() =>
+                          onChangeCamOptions({ ...camOptions, sensor2Mode: mode.id })
+                        }
+                        className={`px-2 py-0.5 rounded text-[10.5px] font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                          camOptions.sensor2Mode === mode.id
+                            ? mode.id === 'tof_depth'
+                              ? 'bg-amber-600 text-white'
+                              : 'bg-cyan-600 text-white'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {mode.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeCamOptions({
+                        ...camOptions,
+                        showDepthPath: !camOptions.showDepthPath,
+                      })
+                    }
+                    className={`px-2 py-0.5 rounded text-[10.5px] font-medium cursor-pointer whitespace-nowrap ${
+                      camOptions.showDepthPath
+                        ? 'bg-white/18 text-white'
+                        : 'bg-white/6 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {camOptions.showDepthPath ? 'HUD On' : 'Raw'}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* ============================================================== */}
             {/* REAL-TIME WEED CLASSIFICATION STATUS (DUAL-SENSOR FUSION)      */}
@@ -745,7 +743,7 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
               )}
             </div>
 
-          </>
+          </div>
         ) : (
           /* ===================================================================
              INTERACTIVE PART SPECIFICATIONS & ASSEMBLY INSTRUCTIONS TAB

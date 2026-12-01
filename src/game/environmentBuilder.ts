@@ -10,6 +10,11 @@ import {
   FieldWeed3D,
   TreatmentToolType,
 } from './types';
+import {
+  ALL_CULTIVATED_FIELDS,
+  HERO_FIELD_OFFSET,
+  isInsideExclusionZone,
+} from './worldLayout';
 
 export interface FieldEnvironmentHandle {
   workshopGroup: THREE.Group;
@@ -205,7 +210,7 @@ export function buildGameEnvironments(
     new THREE.MeshStandardMaterial({
       map: textures.bangladeshPlainAlbedo,
       bumpMap: textures.bangladeshPlainBump,
-      bumpScale: 0.045,
+      bumpScale: 0.012,
       color: 0xffffff,
       roughness: 0.94,
       metalness: 0.0,
@@ -217,8 +222,13 @@ export function buildGameEnvironments(
   fieldGroup.add(plainMesh);
 
   // =========================================================================
-  // CORE ACTIVE ROVER PLOT (compact 3.65m x 2.75m alluvial plot + 4 short rows)
+  // CORE ACTIVE ROVER ZONE (North Tomato Zone, centered at HERO_FIELD_OFFSET)
   // =========================================================================
+  const heroPlotGroup = new THREE.Group();
+  heroPlotGroup.name = 'HeroActivePlotGroup';
+  heroPlotGroup.position.set(HERO_FIELD_OFFSET.x, 0, HERO_FIELD_OFFSET.z);
+  fieldGroup.add(heroPlotGroup);
+
   const soilMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.soilAlbedo,
@@ -228,13 +238,13 @@ export function buildGameEnvironments(
       metalness: 0.02,
     })
   );
-  const plotMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(3.68, 2.78)), soilMat);
+  const plotMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(8.8, 6.4)), soilMat);
   plotMesh.rotation.x = -Math.PI / 2;
   plotMesh.position.y = 0.0;
   plotMesh.receiveShadow = true;
-  fieldGroup.add(plotMesh);
+  heroPlotGroup.add(plotMesh);
 
-  // Subtle compacted headland turnaround strips at East & West ends of active plot
+  // Compacted headland turnaround strips at East & West ends of North active zone
   const headlandMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x5c4734,
@@ -245,16 +255,16 @@ export function buildGameEnvironments(
       polygonOffsetUnits: -1,
     })
   );
-  const headlandGeo = trackGeo(new THREE.PlaneGeometry(0.46, 2.32));
+  const headlandGeo = trackGeo(new THREE.PlaneGeometry(0.62, 5.8));
   headlandGeo.rotateX(-Math.PI / 2);
-  for (const hx of [-1.54, 1.54]) {
+  for (const hx of [-3.95, 3.95]) {
     const strip = new THREE.Mesh(headlandGeo, headlandMat);
     strip.position.set(hx, 0.002, 0);
     strip.receiveShadow = true;
-    fieldGroup.add(strip);
+    heroPlotGroup.add(strip);
   }
 
-  // Sculpted trapezoidal raised crop beds (4 compact rows) + drip-irrigation lines & bamboo row stakes
+  // Sculpted trapezoidal raised crop beds (4 compact mission rows) + drip-irrigation lines & bamboo row stakes
   const ridgeGeo = trackGeo(makeTrapezoidBedGeometry(FIELD_LENGTH_M - 0.36));
   const ridgeMat = trackMat(
     new THREE.MeshStandardMaterial({
@@ -284,17 +294,17 @@ export function buildGameEnvironments(
     ridge.position.set(0, 0.0, rz);
     ridge.receiveShadow = true;
     ridge.castShadow = true;
-    fieldGroup.add(ridge);
+    heroPlotGroup.add(ridge);
 
     const dripLine = new THREE.Mesh(dripGeo, dripTubeMat);
     dripLine.position.set(-0.04, 0.034, rz + 0.045);
-    fieldGroup.add(dripLine);
+    heroPlotGroup.add(dripLine);
 
     for (const sx of [-1.42, 1.38]) {
       const stake = new THREE.Mesh(stakeGeo, bambooMat);
       stake.position.set(sx, 0.12, rz + 0.085);
       stake.castShadow = true;
-      fieldGroup.add(stake);
+      heroPlotGroup.add(stake);
     }
   }
 
@@ -305,7 +315,7 @@ export function buildGameEnvironments(
   );
   headerPipe.rotation.x = Math.PI / 2;
   headerPipe.position.set(-1.56, 0.018, 0.045);
-  fieldGroup.add(headerPipe);
+  heroPlotGroup.add(headerPipe);
 
   const valveWheel = new THREE.Mesh(
     trackGeo(new THREE.TorusGeometry(0.024, 0.005, 8, 16)),
@@ -313,48 +323,255 @@ export function buildGameEnvironments(
   );
   valveWheel.rotation.x = Math.PI / 2;
   valveWheel.position.set(-1.56, 0.08, -0.98);
-  fieldGroup.add(valveWheel);
+  heroPlotGroup.add(valveWheel);
 
   const valveStem = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.007, 0.009, 0.07, 8)),
     brassMat
   );
   valveStem.position.set(-1.56, 0.045, -0.98);
-  fieldGroup.add(valveStem);
+  heroPlotGroup.add(valveStem);
 
-  // Subtle topsoil clods & natural pebbles scattered across active plot furrows
-  const pebbleCount = 72;
-  const pebbleInst = new THREE.InstancedMesh(
-    trackGeo(new THREE.DodecahedronGeometry(0.014, 0)),
-    trackMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 })),
-    pebbleCount
-  );
-  const pInitDummy = new THREE.Object3D();
-  const pInitTint = new THREE.Color();
-  for (let i = 0; i < pebbleCount; i++) {
-    const px = -1.68 + (((i * 73) % 100) / 100) * 3.36;
-    const pz = -1.22 + (((i * 41) % 100) / 100) * 2.44;
-    const s = 0.55 + ((i * 29) % 100) / 140;
-    pInitDummy.position.set(px, 0.006, pz);
-    pInitDummy.scale.set(s * 1.3, s * 0.5, s);
-    pInitDummy.rotation.set(i * 0.4, i * 0.9, 0);
-    pInitDummy.updateMatrix();
-    pebbleInst.setMatrixAt(i, pInitDummy.matrix);
-    pInitTint.setHSL(0.07 + ((i * 11) % 10) * 0.004, 0.22, 0.24 + ((i * 17) % 10) * 0.018);
-    pebbleInst.setColorAt(i, pInitTint);
+  // Outer flanking tomato beds on the 8.8m x 6.4m North zone for rover-02 & multi-row coverage
+  const outerNorthRidgeGeo = trackGeo(makeTrapezoidBedGeometry(7.2));
+  for (const orz of [-2.34, -1.56, 1.56, 2.34]) {
+    const outerRidge = new THREE.Mesh(outerNorthRidgeGeo, ridgeMat);
+    outerRidge.position.set(0, 0.0, orz);
+    outerRidge.receiveShadow = true;
+    heroPlotGroup.add(outerRidge);
   }
-  pebbleInst.computeBoundingSphere();
-  fieldGroup.add(pebbleInst);
+
+  // Clean crop fields without marker lights
+
+
+  // =========================================================================
+  // 15 SURROUNDING DISTINCT CULTIVATED FIELDS BLANKETING THE ENTIRE ESTATE
+  // =========================================================================
+  const satPlotGeo = trackGeo(new THREE.PlaneGeometry(8.8, 6.4));
+  satPlotGeo.rotateX(-Math.PI / 2);
+  const satRowZ = [-2.42, -1.73, -1.04, -0.35, 0.35, 1.04, 1.73, 2.42];
+  const satRidgeGeo = trackGeo(makeTrapezoidBedGeometry(7.2));
+  const satDripGeo = trackGeo(new THREE.CylinderGeometry(0.0055, 0.0055, 7.3, 8));
+  satDripGeo.rotateZ(Math.PI / 2);
+  const satCanopyGeo = trackGeo(new THREE.DodecahedronGeometry(0.052, 0));
+  const satCornStalkGeo = trackGeo(new THREE.CylinderGeometry(0.011, 0.016, 0.36, 6));
+  const satAccentGeo = trackGeo(new THREE.SphereGeometry(0.019, 7, 6));
+  const satEggplantAccentGeo = trackGeo(new THREE.CapsuleGeometry(0.014, 0.028, 4, 7));
+  const satWeedGeo = trackGeo(new THREE.ConeGeometry(0.026, 0.055, 5));
+  const satWeedMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x76b82a, roughness: 0.78 }));
+  const hoopArchGeo = trackGeo(new THREE.TorusGeometry(0.32, 0.012, 6, 18, Math.PI));
+  const hoopMetalMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.35, metalness: 0.78 })
+  );
+  const sprinklerStandGeo = trackGeo(new THREE.CylinderGeometry(0.009, 0.011, 0.34, 6));
+  const sprinklerHeadGeo = trackGeo(new THREE.CylinderGeometry(0.022, 0.012, 0.025, 8));
+
+  for (const fieldSpec of ALL_CULTIVATED_FIELDS) {
+    if (fieldSpec.id === 'north') continue;
+    const cropSpec = CROP_FIELD_BY_ID[fieldSpec.defaultCrop];
+    const satGroup = new THREE.Group();
+    satGroup.name = `FarmZone_${fieldSpec.id}`;
+    satGroup.position.set(fieldSpec.centerX, 0, fieldSpec.centerZ);
+
+    const satSoilMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: textures.soilAlbedo,
+        bumpMap: textures.soilBump,
+        bumpScale: 0.016,
+        color: cropSpec.soilTintHex,
+        roughness: 0.93,
+        metalness: 0.01,
+      })
+    );
+    const satPlot = new THREE.Mesh(satPlotGeo, satSoilMat);
+    satPlot.position.y = 0.002;
+    satPlot.receiveShadow = true;
+    satGroup.add(satPlot);
+
+    for (const hx of [-3.95, 3.95]) {
+      const strip = new THREE.Mesh(headlandGeo, headlandMat);
+      strip.position.set(hx, 0.004, 0);
+      satGroup.add(strip);
+    }
+
+    const satRidgeMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: textures.soilAlbedo,
+        color: cropSpec.ridgeTintHex,
+        roughness: fieldSpec.defaultCrop === 'strawberry' ? 0.58 : 0.95,
+      })
+    );
+    for (const rz of satRowZ) {
+      const ridge = new THREE.Mesh(satRidgeGeo, satRidgeMat);
+      ridge.position.set(0, 0.002, rz);
+      ridge.receiveShadow = true;
+      satGroup.add(ridge);
+
+      const dripLine = new THREE.Mesh(satDripGeo, dripTubeMat);
+      dripLine.position.set(-0.04, 0.036, rz + 0.045);
+      satGroup.add(dripLine);
+
+      for (const sx of [-3.65, 3.62]) {
+        const stake = new THREE.Mesh(stakeGeo, bambooMat);
+        stake.position.set(sx, 0.12, rz + 0.085);
+        satGroup.add(stake);
+      }
+    }
+
+    // Zone-specific architectural equipment (polytunnel hoops, sprinkler risers, manifold)
+    if (fieldSpec.defaultCrop === 'strawberry' || fieldSpec.defaultCrop === 'flower') {
+      for (const rz of [-1.73, 0.35, 2.42]) {
+        for (const hx of [-2.8, 0, 2.8]) {
+          const hoop = new THREE.Mesh(hoopArchGeo, hoopMetalMat);
+          hoop.position.set(hx, 0.02, rz);
+          hoop.rotation.y = Math.PI / 2;
+          satGroup.add(hoop);
+        }
+      }
+    } else if (fieldSpec.defaultCrop === 'cabbage' || fieldSpec.defaultCrop === 'lettuce') {
+      for (const sx of [-2.4, 2.4]) {
+        for (const sz of [-1.4, 1.4]) {
+          const riser = new THREE.Mesh(sprinklerStandGeo, hoopMetalMat);
+          riser.position.set(sx, 0.17, sz);
+          const nozzle = new THREE.Mesh(sprinklerHeadGeo, brassMat);
+          nozzle.position.set(sx, 0.35, sz);
+          satGroup.add(riser, nozzle);
+        }
+      }
+    } else if (fieldSpec.defaultCrop === 'chili' || fieldSpec.defaultCrop === 'eggplant') {
+      const zoneHeader = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.016, 0.016, 5.2, 8)),
+        dripTubeMat
+      );
+      zoneHeader.rotation.x = Math.PI / 2;
+      zoneHeader.position.set(-3.75, 0.022, 0);
+      satGroup.add(zoneHeader);
+    }
+
+    // Instanced crop foliage & zone-specific species accents along the 8 raised beds
+    const plantsPerRow = 20;
+    const totalSatPlants = satRowZ.length * plantsPerRow;
+    const canopyMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: cropSpec.cropLeafHex, roughness: 0.76 })
+    );
+    const accentMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: cropSpec.cropAccentHex, roughness: 0.42 })
+    );
+    const isCorn = fieldSpec.defaultCrop === 'corn';
+    const isEggplant = fieldSpec.defaultCrop === 'eggplant';
+    const canopyInst = new THREE.InstancedMesh(
+      isCorn ? satCornStalkGeo : satCanopyGeo,
+      canopyMat,
+      totalSatPlants
+    );
+    const accentInst = new THREE.InstancedMesh(
+      isEggplant ? satEggplantAccentGeo : satAccentGeo,
+      accentMat,
+      totalSatPlants
+    );
+    const satDummy = new THREE.Object3D();
+    let pIdx = 0;
+    for (let r = 0; r < satRowZ.length; r++) {
+      const rz = satRowZ[r];
+      for (let c = 0; c < plantsPerRow; c++) {
+        const px = -3.35 + c * 0.35;
+        if (isCorn) {
+          satDummy.position.set(px, 0.2, rz);
+          satDummy.rotation.set(0, (r * 7 + c) * 0.5, 0);
+          satDummy.scale.set(1.0, 1.0 + (c % 3) * 0.14, 1.0);
+          satDummy.updateMatrix();
+          canopyInst.setMatrixAt(pIdx, satDummy.matrix);
+
+          satDummy.position.set(px, 0.41 + (c % 3) * 0.03, rz);
+          satDummy.scale.set(0.85, 1.5, 0.85);
+          satDummy.updateMatrix();
+          accentInst.setMatrixAt(pIdx, satDummy.matrix);
+        } else {
+          const heightScale =
+            fieldSpec.defaultCrop === 'strawberry'
+              ? 0.72
+              : fieldSpec.defaultCrop === 'lettuce'
+              ? 0.78
+              : fieldSpec.defaultCrop === 'cabbage'
+              ? 0.88
+              : fieldSpec.defaultCrop === 'eggplant'
+              ? 1.24
+              : 1.15;
+          satDummy.position.set(px, 0.072 * heightScale, rz);
+          satDummy.rotation.set(0, (r * 7 + c) * 0.6, 0);
+          satDummy.scale.set(
+            fieldSpec.defaultCrop === 'lettuce' ? 1.25 : 1.12,
+            0.9 * heightScale,
+            fieldSpec.defaultCrop === 'lettuce' ? 1.25 : 1.12
+          );
+          satDummy.updateMatrix();
+          canopyInst.setMatrixAt(pIdx, satDummy.matrix);
+
+          satDummy.position.set(px + 0.016, 0.095 * heightScale, rz + 0.012);
+          satDummy.rotation.set(isEggplant ? 0.22 : 0, (r + c) * 0.4, 0);
+          satDummy.scale.setScalar(
+            fieldSpec.defaultCrop === 'cabbage'
+              ? 1.85
+              : fieldSpec.defaultCrop === 'lettuce'
+              ? 1.45
+              : fieldSpec.defaultCrop === 'flower'
+              ? 1.55
+              : isEggplant
+              ? 1.3
+              : 1.05
+          );
+          satDummy.updateMatrix();
+          accentInst.setMatrixAt(pIdx, satDummy.matrix);
+        }
+        pIdx++;
+      }
+    }
+    canopyInst.instanceMatrix.needsUpdate = true;
+    canopyInst.frustumCulled = false;
+    canopyInst.computeBoundingSphere();
+    accentInst.instanceMatrix.needsUpdate = true;
+    accentInst.frustumCulled = false;
+    accentInst.computeBoundingSphere();
+    satGroup.add(canopyInst, accentInst);
+
+    // Inter-row furrow weeds across the 8.8m x 6.4m zone
+    const weedCount = 44;
+    const satWeedInst = new THREE.InstancedMesh(satWeedGeo, satWeedMat, weedCount);
+    const furrowBands = [-2.07, -1.38, -0.69, 0, 0.69, 1.38, 2.07];
+    for (let wi = 0; wi < weedCount; wi++) {
+      const wx = -3.3 + ((wi * 37) % 100) / 100 * 6.6;
+      const wz = furrowBands[wi % furrowBands.length] + (((wi * 13) % 7) - 3) * 0.03;
+      satDummy.position.set(wx, 0.028, wz);
+      satDummy.rotation.set(0, wi * 0.9, 0);
+      satDummy.scale.setScalar(0.9 + (wi % 4) * 0.14);
+      satDummy.updateMatrix();
+      satWeedInst.setMatrixAt(wi, satDummy.matrix);
+    }
+    satWeedInst.instanceMatrix.needsUpdate = true;
+    satWeedInst.frustumCulled = false;
+    satWeedInst.computeBoundingSphere();
+    satGroup.add(satWeedInst);
+
+    fieldGroup.add(satGroup);
+  }
+
+  // Clean soil furrows without scattered stones/pebbles
 
   // =========================================================================
   // REAL 3D NARROW ORGANIC GRASSY EARTHEN BUNDS (AILS) + LUSH CROP CARPETS
   // Aligned to the exact millimeter with the 260+ sub-fields painted below!
   // =========================================================================
-  const nearBundEdges = plainLayout.bundEdges.filter(
-    (e) =>
-      Math.max(Math.abs(e.a.x), Math.abs(e.b.x)) <= 36 &&
-      Math.max(Math.abs(e.a.z), Math.abs(e.b.z)) <= 34
-  );
+  const nearBundEdges = plainLayout.bundEdges.filter((e) => {
+    if (
+      Math.max(Math.abs(e.a.x), Math.abs(e.b.x)) > 92 ||
+      Math.max(Math.abs(e.a.z), Math.abs(e.b.z)) > 82
+    ) {
+      return false;
+    }
+    const mx = (e.a.x + e.b.x) * 0.5;
+    const mz = (e.a.z + e.b.z) * 0.5;
+    return !isInsideExclusionZone(mx, mz, 0.15);
+  });
 
   const nbDummy = new THREE.Object3D();
   const nbColor = new THREE.Color();
@@ -422,7 +639,7 @@ export function buildGameEnvironments(
 
   for (const field of plainLayout.subfields) {
     if (field.isActivePlot) continue;
-    if (Math.abs(field.center.x) > 22 || Math.abs(field.center.z) > 19) continue;
+    if (Math.abs(field.center.x) > 54 || Math.abs(field.center.z) > 46) continue;
 
     let minX = Infinity;
     let maxX = -Infinity;
@@ -462,9 +679,8 @@ export function buildGameEnvironments(
         const pz = gz + (((hash * 7) % 23) - 11) * 0.022;
         if (!isPointInsidePolygon(px, pz, field.points)) continue;
 
-        // Keep slightly clear of bund edge
-        const nearActive = Math.abs(px) < 2.15 && Math.abs(pz) < 1.68;
-        if (nearActive) continue;
+        // Keep clear of Control Center courtyard & all 4 cultivated fields
+        if (isInsideExclusionZone(px, pz, 0.22)) continue;
 
         const rot = (hash * 0.13) % 6.28;
 
@@ -680,7 +896,7 @@ export function buildGameEnvironments(
       })
     )
   );
-  fieldGroup.add(nominalLine);
+  heroPlotGroup.add(nominalLine);
 
   const trailLineGeo = trackGeo(new THREE.BufferGeometry());
   const trailLine = new THREE.Line(
@@ -693,7 +909,7 @@ export function buildGameEnvironments(
       })
     )
   );
-  fieldGroup.add(trailLine);
+  heroPlotGroup.add(trailLine);
 
   // Bright amber dynamic detour path ribbon + glowing waypoint beacons!
   const detourLineGeo = trackGeo(new THREE.BufferGeometry());
@@ -707,7 +923,7 @@ export function buildGameEnvironments(
       })
     )
   );
-  fieldGroup.add(detourLine);
+  heroPlotGroup.add(detourLine);
 
   const MAX_DETOUR_MARKERS = 8;
   const detourMarkerGeo = trackGeo(new THREE.RingGeometry(0.022, 0.036, 16));
@@ -725,7 +941,7 @@ export function buildGameEnvironments(
   for (let i = 0; i < MAX_DETOUR_MARKERS; i++) {
     const m = new THREE.Mesh(detourMarkerGeo, detourMarkerMat);
     m.visible = false;
-    fieldGroup.add(m);
+    heroPlotGroup.add(m);
     detourMarkers.push(m);
   }
 
@@ -771,10 +987,73 @@ export function buildGameEnvironments(
       metalness: 0.3,
     })
   );
-  const pondWater = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(6.8, 3.8)), pondWaterMat);
+  const pondWater = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(8.2, 4.4)), pondWaterMat);
   pondWater.rotation.x = -Math.PI / 2;
-  pondWater.position.set(22.5, 0.008, -26.5);
+  pondWater.position.set(39.0, 0.008, -39.5);
   fieldGroup.add(pondWater);
+
+  // 1.5 Radiant Multi-Colored Flower Gardens (Marigold, Zinnia, Sunflower & Cosmos Beds)
+  const flowerGardenGroup = new THREE.Group();
+  flowerGardenGroup.name = 'RadiantFlowerGardens';
+  const flowerSoilMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x5c4232, roughness: 0.94 })
+  );
+  const flowerBedGeo = trackGeo(new THREE.BoxGeometry(6.2, 0.04, 2.8));
+  const flowerBlossomGeo = trackGeo(new THREE.DodecahedronGeometry(0.08, 1));
+  const flowerStemGeo = trackGeo(new THREE.CylinderGeometry(0.006, 0.008, 0.22, 5));
+  
+  const gardenCoords: [number, number][] = [
+    [0, -17.5],
+    [16.5, -4.5],
+    [-16.5, -4.5],
+    [16.5, 14.5],
+    [-16.5, 14.5],
+  ];
+
+  gardenCoords.forEach(([gx, gz]) => {
+    const bed = new THREE.Mesh(flowerBedGeo, flowerSoilMat);
+    bed.position.set(gx, 0.02, gz);
+    bed.receiveShadow = true;
+    flowerGardenGroup.add(bed);
+
+    const numFlowers = 48;
+    const flowerInst = new THREE.InstancedMesh(
+      flowerBlossomGeo,
+      trackMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 })),
+      numFlowers
+    );
+    const stemInst = new THREE.InstancedMesh(
+      flowerStemGeo,
+      trackMat(new THREE.MeshStandardMaterial({ color: 0x3f6212, roughness: 0.8 })),
+      numFlowers
+    );
+    const fdum = new THREE.Object3D();
+    const fcol = new THREE.Color();
+    const palette = [0xf59e0b, 0xec4899, 0xeab308, 0xa855f7, 0xf43f5e, 0x38bdf8];
+
+    for (let f = 0; f < numFlowers; f++) {
+      const fx = gx - 2.8 + ((f * 17) % 560) / 100;
+      const fz = gz - 1.1 + (((f * 23) % 7) / 7) * 2.2;
+      const colHex = palette[f % palette.length];
+
+      fdum.position.set(fx, 0.13, fz);
+      fdum.scale.set(1, 1, 1);
+      fdum.updateMatrix();
+      flowerInst.setMatrixAt(f, fdum.matrix);
+      fcol.setHex(colHex);
+      flowerInst.setColorAt(f, fcol);
+
+      fdum.position.set(fx, 0.07, fz);
+      fdum.scale.set(1, 1, 1);
+      fdum.updateMatrix();
+      stemInst.setMatrixAt(f, fdum.matrix);
+    }
+    flowerInst.instanceMatrix.needsUpdate = true;
+    if (flowerInst.instanceColor) flowerInst.instanceColor.needsUpdate = true;
+    stemInst.instanceMatrix.needsUpdate = true;
+    flowerGardenGroup.add(flowerInst, stemInst);
+  });
+  fieldGroup.add(flowerGardenGroup);
 
   // 2. Two Distant Rural Farmers working out in neighboring fields (composite 3D figures)
   const buildFarmer = (fx: number, fz: number, yaw: number, shirtHex: number) => {
@@ -800,8 +1079,8 @@ export function buildGameEnvironments(
 
     return fg;
   };
-  fieldGroup.add(buildFarmer(13.2, -9.6, -0.7, 0x3f2e26));
-  fieldGroup.add(buildFarmer(-13.8, -14.2, 0.9, 0x3b6e8c));
+  fieldGroup.add(buildFarmer(38.0, -26.5, -0.7, 0x3f2e26));
+  fieldGroup.add(buildFarmer(-39.0, -26.0, 0.9, 0x3b6e8c));
 
   // 3. Rural Bangladeshi Village Tin-Roof Homestead Cluster nestled in far-left horizon trees
   const tinRoofMat = trackMat(
@@ -811,9 +1090,9 @@ export function buildGameEnvironments(
     new THREE.MeshStandardMaterial({ color: 0xb09f87, roughness: 0.9, metalness: 0.02 })
   );
   const hutCoords: [number, number, number][] = [
-    [-38, -32, 0.2],
-    [-33, -35, -0.15],
-    [-42, -26, 0.4],
+    [-51, -40, 0.2],
+    [-45, -43, -0.15],
+    [-55, -34, 0.4],
   ];
   hutCoords.forEach(([hx, hz, rot]) => {
     const hut = new THREE.Group();
@@ -865,13 +1144,12 @@ export function buildGameEnvironments(
     pg.add(spire);
     return pg;
   };
-  fieldGroup.add(buildTransmissionPylon(32, -44, 1.0));
-  fieldGroup.add(buildTransmissionPylon(46, -34, 0.92));
-  fieldGroup.add(buildTransmissionPylon(18, -56, 0.88));
+  fieldGroup.add(buildTransmissionPylon(46, -54, 1.0));
+  fieldGroup.add(buildTransmissionPylon(60, -42, 0.92));
+  fieldGroup.add(buildTransmissionPylon(28, -64, 0.88));
 
-  // 5. Distant Village Mango, Rain-Tree & Banyan Horizon Groves (InstancedMesh, 42m–66m perimeter)
-  // Wide rounded rural Bengal village canopy framing the entire endless multi-field plain!
-  const treeCount = 96;
+  // 5. Distant Village Mango, Rain-Tree & Banyan Horizon Groves (InstancedMesh, 56m–78m perimeter)
+  const treeCount = 128;
   const trunkInst = new THREE.InstancedMesh(
     trackGeo(new THREE.CylinderGeometry(0.18, 0.3, 2.5, 7)),
     trackMat(new THREE.MeshStandardMaterial({ color: 0x573b27, roughness: 0.92 })),
@@ -886,10 +1164,10 @@ export function buildGameEnvironments(
   const tint = new THREE.Color();
   for (let i = 0; i < treeCount; i++) {
     const ang = (i / treeCount) * Math.PI * 2 + (i % 3) * 0.04;
-    const rad = 41 + (i % 6) * 4.4;
+    const rad = 56 + (i % 6) * 4.5;
     const tx = Math.cos(ang) * rad;
     const tz = Math.sin(ang) * rad;
-    const sc = 1.15 + ((i * 37) % 100) / 110;
+    const sc = 1.2 + ((i * 37) % 100) / 105;
 
     dummy.position.set(tx, 1.2 * sc, tz);
     dummy.scale.set(sc, sc, sc);
@@ -920,7 +1198,7 @@ export function buildGameEnvironments(
   const dynamicCropsGroup = new THREE.Group();
   const dynamicWeedsGroup = new THREE.Group();
   const dynamicObstaclesGroup = new THREE.Group();
-  fieldGroup.add(dynamicCropsGroup, dynamicWeedsGroup, dynamicObstaclesGroup);
+  heroPlotGroup.add(dynamicCropsGroup, dynamicWeedsGroup, dynamicObstaclesGroup);
 
   const cropMeshes = new Map<number, THREE.Group>();
   const weedMeshes = new Map<number, { alive: THREE.Group; treated: THREE.Mesh }>();
@@ -1110,7 +1388,7 @@ export function buildGameEnvironments(
     particleInst.setMatrixAt(i, zeroMat);
   }
   particleInst.instanceMatrix.needsUpdate = true;
-  fieldGroup.add(particleInst);
+  heroPlotGroup.add(particleInst);
 
   const pDummy = new THREE.Object3D();
   const pColor = new THREE.Color();
@@ -1421,7 +1699,7 @@ export function buildGameEnvironments(
 
   const soilPaintGroup = new THREE.Group();
   soilPaintGroup.name = 'UserPaintedSoilPatches';
-  fieldGroup.add(soilPaintGroup);
+  heroPlotGroup.add(soilPaintGroup);
   const paintSoilAt = (x: number, z: number, moisturePct: number) => {
     const wetness = THREE.MathUtils.clamp(moisturePct / 100, 0, 1);
     const material = trackMat(new THREE.MeshStandardMaterial({

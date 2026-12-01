@@ -6,11 +6,13 @@ import {
   AlertTriangle,
   BarChart3,
   Box,
+  Building2,
   Camera,
   Check,
   ChevronDown,
   ChevronUp,
   Compass,
+  DoorOpen,
   Flame,
   Gamepad2,
   GitBranch,
@@ -22,12 +24,15 @@ import {
   RadioTower,
   Sparkles,
   Sprout,
-  Terminal,
   Volume2,
   VolumeX,
   Wrench,
   Zap,
 } from 'lucide-react';
+import {
+  buildControlCenter,
+  ControlCenterHandle,
+} from '../game/controlCenterBuilder';
 import {
   buildGameEnvironments,
   FieldEnvironmentHandle,
@@ -39,6 +44,12 @@ import {
   FieldMissionEngine,
   ManualInputState,
 } from '../game/fieldMissionEngine';
+import {
+  BotCommandMode,
+  BotManualInput,
+  FleetDigitalTwinSimulator,
+  FleetDigitalTwinSnapshot,
+} from '../game/fleetNetworkSimulator';
 import { buildRoverRig, RoverRig } from '../game/roverModelBuilder';
 import {
   canInstallPart,
@@ -62,6 +73,15 @@ import {
   TreatmentToolType,
 } from '../game/types';
 import {
+  CONTROL_CENTER_BOUNDS,
+  ESTATE_FIELD_BY_ID,
+  ESTATE_HALF_X,
+  ESTATE_HALF_Z,
+  EstateFieldId,
+  HERO_FIELD_OFFSET,
+} from '../game/worldLayout';
+import { ControlRoomConsole, RoomViewMode } from './ControlRoomConsole';
+import {
   CameraOverlayOptions,
   computeEntityNdvi,
   RightPanelTab,
@@ -75,6 +95,7 @@ interface Props {
   eventLog?: string[];
   onLogEvent?: (msg: string) => void;
   onClearLog?: () => void;
+  sharedFleetSimulator?: FleetDigitalTwinSimulator;
 }
 
 const FIELD_SCENARIOS = [
@@ -129,6 +150,11 @@ const _rayMouse = new THREE.Vector2();
 const _onboardEye = new THREE.Vector3();
 const _onboardLook = new THREE.Vector3();
 const _projVec = new THREE.Vector3();
+const _observerEye = new THREE.Vector3();
+const _observerLook = new THREE.Vector3();
+const _observerOffset = new THREE.Vector3();
+const _seatLocal = new THREE.Vector3(-0.10, 0.285, 0.13);
+const _seatWorld = new THREE.Vector3();
 
 // Fast linear-to-sRGB LUT for crisp, naturally exposed WebGLRenderTarget camera frames
 const SRGB_LUT = new Uint8Array(256);
@@ -142,6 +168,7 @@ export const Rover3DGame: React.FC<Props> = ({
   eventLog = [],
   onLogEvent,
   onClearLog,
+  sharedFleetSimulator,
 }) => {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
 
@@ -159,8 +186,7 @@ export const Rover3DGame: React.FC<Props> = ({
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('orbit');
   const [controlMode, setControlMode] = useState<ControlMode>('auto');
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
-  const [consoleOpen, setConsoleOpen] = useState<boolean>(false);
-  const [rightPanelOpen, setRightPanelOpen] = useState<boolean>(true);
+  const [rightPanelOpen, setRightPanelOpen] = useState<boolean>(false);
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>('camera');
   const [panelExpanded, setPanelExpanded] = useState<boolean>(false);
   const [camOptions, setCamOptions] = useState<CameraOverlayOptions>({
@@ -175,10 +201,63 @@ export const Rover3DGame: React.FC<Props> = ({
   const [webglError, setWebglError] = useState<string | null>(null);
   const [observerMode, setObserverMode] = useState(false);
   const [fleetPanelOpen, setFleetPanelOpen] = useState(false);
-  const fleetSnapshotRef = useRef<FleetSnapshot | null>(null);
+  const fleetPanelOpenRef = useRef(false);
+  fleetPanelOpenRef.current = fleetPanelOpen;
+  const [show3DTopologyLabels, setShow3DTopologyLabels] = useState(true);
+  const show3DTopologyLabelsRef = useRef(true);
+  show3DTopologyLabelsRef.current = show3DTopologyLabels;
+  const [fleetScreenTags, setFleetScreenTags] = useState<
+    Array<{
+      id: string;
+      x: number;
+      y: number;
+      rssi?: number;
+      snr?: number;
+      online: boolean;
+      linkMode: 'direct' | 'mesh' | 'offline';
+      nextHop: string | null;
+      isSupervisory: boolean;
+    }>
+  >([]);
+  const fleetSimRef = useRef<FleetDigitalTwinSimulator>(
+    sharedFleetSimulator ?? new FleetDigitalTwinSimulator()
+  );
+  if (sharedFleetSimulator) {
+    fleetSimRef.current = sharedFleetSimulator;
+  }
+  const [fleetLiveSnap, setFleetLiveSnap] = useState<FleetDigitalTwinSnapshot>(() =>
+    fleetSimRef.current.getSnapshot()
+  );
+  const gatewayOverrideSnapRef = useRef<FleetSnapshot | null>(null);
   const handleFleetSnapshot = useCallback((snapshot: FleetSnapshot | null) => {
-    fleetSnapshotRef.current = snapshot;
+    gatewayOverrideSnapRef.current = snapshot;
+    if (!snapshot) {
+      setFleetScreenTags([]);
+    }
   }, []);
+
+  // Control Center walk-in & desk console state
+  const [inControlRoom, setInControlRoom] = useState(false);
+  const inControlRoomRef = useRef(false);
+  inControlRoomRef.current = inControlRoom;
+  const [roomViewMode, setRoomViewMode] = useState<RoomViewMode>('console');
+  const roomViewModeRef = useRef<RoomViewMode>('console');
+  roomViewModeRef.current = roomViewMode;
+  const [selectedRoomField, setSelectedRoomField] = useState<EstateFieldId | 'all'>('all');
+  const selectedRoomFieldRef = useRef<EstateFieldId | 'all'>('all');
+  selectedRoomFieldRef.current = selectedRoomField;
+  const [selectedRoomBotId, setSelectedRoomBotId] = useState<string>('rover-01');
+  const selectedRoomBotRef = useRef<string>('rover-01');
+  selectedRoomBotRef.current = selectedRoomBotId;
+  const controlCenterRef = useRef<ControlCenterHandle | null>(null);
+  const fleetManualInputRef = useRef<BotManualInput>({
+    forward: false,
+    backward: false,
+    left: false,
+    right: false,
+    fire: false,
+  });
+
   const [observerRiding, setObserverRiding] = useState(false);
   const [fieldEditorActive, setFieldEditorActive] = useState(false);
   const [editorHazard, setEditorHazard] = useState<FieldObstacleKind | 'paint'>('rock');
@@ -196,8 +275,8 @@ export const Rover3DGame: React.FC<Props> = ({
   const observerWalkTimeRef = useRef(0);
   const observerModeRef = useRef(false);
   const observerRidingRef = useRef(false);
-  const observerPositionRef = useRef(new THREE.Vector3(-0.55, 0, -2.2));
-  const observerYawRef = useRef(0);
+  const observerPositionRef = useRef(new THREE.Vector3(0, 0, 2.35));
+  const observerYawRef = useRef(Math.PI / 2);
   const observerKeysRef = useRef({ forward: false, backward: false, left: false, right: false });
   const observerLimbsRef = useRef<{ leftLeg: THREE.Group; rightLeg: THREE.Group; leftArm: THREE.Group; rightArm: THREE.Group; body: THREE.Group } | null>(null);
 
@@ -531,10 +610,133 @@ export const Rover3DGame: React.FC<Props> = ({
   const enterWorkshopMode = useCallback(() => {
     engineRef.current.running = false;
     partFocusRef.current.active = false;
+    inControlRoomRef.current = false;
+    setInControlRoom(false);
+    observerModeRef.current = false;
+    setObserverMode(false);
     setPhase('workshop');
     setCameraPreset('orbit');
     setRightPanelTab('specs');
     camTransitionActiveRef.current = true;
+  }, []);
+
+  const enterControlRoom = useCallback(() => {
+    if (phaseRef.current !== 'field') return;
+    observerModeRef.current = false;
+    observerRidingRef.current = false;
+    fieldEditorRef.current = false;
+    setObserverMode(false);
+    setObserverRiding(false);
+    setFieldEditorActive(false);
+    partFocusRef.current.active = false;
+    inControlRoomRef.current = true;
+    setInControlRoom(true);
+    roomViewModeRef.current = 'console';
+    setRoomViewMode('console');
+    camTransitionActiveRef.current = true;
+    setFleetLiveSnap(fleetSimRef.current.getSnapshot());
+    onLogRef.current?.('[Control Center] Entered Control Room desk — commanding 12 free-roaming rovers across 16 crop fields.');
+  }, []);
+
+  const exitControlRoom = useCallback(() => {
+    fleetSimRef.current.setManualControl(null);
+    fleetManualInputRef.current = { forward: false, backward: false, left: false, right: false, fire: false };
+    manualInputRef.current = { forward: false, backward: false, left: false, right: false, fire: false };
+    inControlRoomRef.current = false;
+    setInControlRoom(false);
+    roomViewModeRef.current = 'console';
+    setRoomViewMode('console');
+    if (controlsObjRef.current) {
+      controlsObjRef.current.maxDistance = 135;
+    }
+    setCameraPreset('orbit');
+    camTransitionActiveRef.current = true;
+    onLogRef.current?.('[Control Center] Exited Control Room to estate overview.');
+  }, []);
+
+  const enterControlRoomRef = useRef(enterControlRoom);
+  enterControlRoomRef.current = enterControlRoom;
+  const exitControlRoomRef = useRef(exitControlRoom);
+  exitControlRoomRef.current = exitControlRoom;
+
+  const handleRoomSelectField = useCallback((fid: EstateFieldId | 'all') => {
+    setSelectedRoomField(fid);
+    selectedRoomFieldRef.current = fid;
+    if (fid !== 'all') {
+      const firstBot = ESTATE_FIELD_BY_ID[fid].botIds[0];
+      setSelectedRoomBotId(firstBot);
+      selectedRoomBotRef.current = firstBot;
+    }
+    if (inControlRoomRef.current && roomViewModeRef.current === 'console') {
+      camTransitionActiveRef.current = true;
+    }
+  }, []);
+
+  const handleRoomSelectBot = useCallback((deviceId: string) => {
+    setSelectedRoomBotId(deviceId);
+    selectedRoomBotRef.current = deviceId;
+    if (roomViewModeRef.current === 'spectate') {
+      camTransitionActiveRef.current = true;
+    }
+  }, []);
+
+  const handleRoomChangeViewMode = useCallback((mode: RoomViewMode) => {
+    setRoomViewMode(mode);
+    roomViewModeRef.current = mode;
+    camTransitionActiveRef.current = true;
+    if (controlsObjRef.current) {
+      controlsObjRef.current.maxDistance = mode === 'console' ? 1.55 : 135;
+    }
+  }, []);
+
+  const handleRoomCommandBot = useCallback(
+    (target: string | 'all' | EstateFieldId, mode: BotCommandMode) => {
+      fleetSimRef.current.setBotCommand(target, mode);
+      if (mode !== 'manual') {
+        fleetManualInputRef.current = { forward: false, backward: false, left: false, right: false, fire: false };
+        fleetSimRef.current.updateManualInput(fleetManualInputRef.current);
+      }
+      const affectsHero = target === 'all' || target === 'north' || target === 'rover-01';
+      if (affectsHero) {
+        if (mode === 'auto' || mode === 'patrol') {
+          setControlMode('auto');
+          engineRef.current.controlMode = 'auto';
+          engineRef.current.running = true;
+          manualInputRef.current = { forward: false, backward: false, left: false, right: false, fire: false };
+        } else if (mode === 'hold' || mode === 'return') {
+          engineRef.current.running = false;
+          manualInputRef.current = { forward: false, backward: false, left: false, right: false, fire: false };
+        } else if (mode === 'manual') {
+          setControlMode('manual');
+          engineRef.current.controlMode = 'manual';
+          engineRef.current.running = false;
+        }
+      } else if (mode === 'manual' && engineRef.current.controlMode === 'manual') {
+        // Isolate manual steering strictly to the newly driven bot
+        setControlMode('auto');
+        engineRef.current.controlMode = 'auto';
+        manualInputRef.current = { forward: false, backward: false, left: false, right: false, fire: false };
+      }
+      setFleetLiveSnap(fleetSimRef.current.getSnapshot());
+    },
+    []
+  );
+
+  const handleRoomSetTool = useCallback(
+    (target: string | 'all' | EstateFieldId, tool: TreatmentToolType) => {
+      fleetSimRef.current.setBotTool(target, tool);
+      if (target === 'all' || target === 'north' || target === 'rover-01') {
+        setSelectedTool(tool);
+      }
+      setFleetLiveSnap(fleetSimRef.current.getSnapshot());
+    },
+    []
+  );
+
+  const handleRoomManualInput = useCallback((key: keyof BotManualInput, active: boolean) => {
+    fleetManualInputRef.current[key] = active;
+    fleetSimRef.current.updateManualInput(fleetManualInputRef.current);
+    manualInputRef.current[key] = false;
   }, []);
 
   const toggleMute = useCallback(() => {
@@ -575,6 +777,9 @@ export const Rover3DGame: React.FC<Props> = ({
         return;
       }
       if (e.code === 'Escape') {
+        if (inControlRoomRef.current) {
+          exitControlRoomRef.current();
+        }
         if (observerModeRef.current) {
           observerModeRef.current = false;
           observerRidingRef.current = false;
@@ -590,7 +795,13 @@ export const Rover3DGame: React.FC<Props> = ({
         observerRidingRef.current = !observerRidingRef.current;
         observerYawRef.current = observerRidingRef.current ? 0 : engineRef.current.headingRad;
         setObserverRiding(observerRidingRef.current);
-        if (!observerRidingRef.current) observerPositionRef.current.set(engineRef.current.x - 0.28, 0, engineRef.current.z - 0.24);
+        if (!observerRidingRef.current) {
+          observerPositionRef.current.set(
+            HERO_FIELD_OFFSET.x + engineRef.current.x - 0.35,
+            0,
+            HERO_FIELD_OFFSET.z + engineRef.current.z - 0.35
+          );
+        }
         return;
       }
 
@@ -603,25 +814,36 @@ export const Rover3DGame: React.FC<Props> = ({
           case 'KeyD': case 'ArrowRight': observerKeysRef.current.right = true; e.preventDefault(); return;
         }
       }
+      const applyDriveKey = (key: keyof ManualInputState, active: boolean, ev?: KeyboardEvent) => {
+        if (inControlRoomRef.current) {
+          fleetManualInputRef.current[key] = active;
+          fleetSimRef.current.updateManualInput(fleetManualInputRef.current);
+          manualInputRef.current[key] = false;
+          if (active && ev) ev.preventDefault();
+        } else {
+          manualInputRef.current[key] = active;
+        }
+      };
+
       switch (e.code) {
         case 'KeyW':
         case 'ArrowUp':
-          manualInputRef.current.forward = true;
+          applyDriveKey('forward', true, e);
           break;
         case 'KeyS':
         case 'ArrowDown':
-          manualInputRef.current.backward = true;
+          applyDriveKey('backward', true, e);
           break;
         case 'KeyA':
         case 'ArrowLeft':
-          manualInputRef.current.left = true;
+          applyDriveKey('left', true, e);
           break;
         case 'KeyD':
         case 'ArrowRight':
-          manualInputRef.current.right = true;
+          applyDriveKey('right', true, e);
           break;
         case 'KeyF':
-          manualInputRef.current.fire = true;
+          applyDriveKey('fire', true);
           break;
         case 'Space':
           e.preventDefault();
@@ -644,25 +866,30 @@ export const Rover3DGame: React.FC<Props> = ({
           case 'KeyD': case 'ArrowRight': observerKeysRef.current.right = false; return;
         }
       }
+      const releaseDriveKey = (key: keyof ManualInputState) => {
+        manualInputRef.current[key] = false;
+        fleetManualInputRef.current[key] = false;
+        fleetSimRef.current.updateManualInput(fleetManualInputRef.current);
+      };
       switch (e.code) {
         case 'KeyW':
         case 'ArrowUp':
-          manualInputRef.current.forward = false;
+          releaseDriveKey('forward');
           break;
         case 'KeyS':
         case 'ArrowDown':
-          manualInputRef.current.backward = false;
+          releaseDriveKey('backward');
           break;
         case 'KeyA':
         case 'ArrowLeft':
-          manualInputRef.current.left = false;
+          releaseDriveKey('left');
           break;
         case 'KeyD':
         case 'ArrowRight':
-          manualInputRef.current.right = false;
+          releaseDriveKey('right');
           break;
         case 'KeyF':
-          manualInputRef.current.fire = false;
+          releaseDriveKey('fire');
           break;
       }
     };
@@ -723,12 +950,12 @@ export const Rover3DGame: React.FC<Props> = ({
     scene.add(hemiLight);
 
     const sunLight = new THREE.DirectionalLight(0xfff4e0, 2.2);
-    sunLight.position.set(3.2, 5.2, 2.6);
+    sunLight.position.set(18, 28, 16);
     sunLight.castShadow = !isSoftwareGl;
-    sunLight.shadow.mapSize.set(1024, 1024);
+    sunLight.shadow.mapSize.set(isSoftwareGl ? 1024 : 2048, isSoftwareGl ? 1024 : 2048);
     sunLight.shadow.camera.near = 0.5;
-    sunLight.shadow.camera.far = 26;
-    const d = 5.2;
+    sunLight.shadow.camera.far = 96;
+    const d = 36.0;
     sunLight.shadow.camera.left = -d;
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
@@ -738,16 +965,16 @@ export const Rover3DGame: React.FC<Props> = ({
     scene.add(sunLight);
 
     const rimLight = new THREE.DirectionalLight(0xbbe0f8, 0.72);
-    rimLight.position.set(-3.4, 2.6, -2.8);
+    rimLight.position.set(-14, 10, -12);
     scene.add(rimLight);
 
     const camera = new THREE.PerspectiveCamera(
-      42,
+      44,
       (mount.clientWidth || 1280) / (mount.clientHeight || 720),
       0.02,
-      180
+      320
     );
-    camera.position.set(2.6, 3.8, 5.6);
+    camera.position.set(26.0, 22.0, 34.0);
     cameraObjRef.current = camera;
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -759,10 +986,10 @@ export const Rover3DGame: React.FC<Props> = ({
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.minDistance = 0.24;
-    controls.maxDistance = 52;
+    controls.maxDistance = 135;
     controls.minPolarAngle = 0.08;
     controls.maxPolarAngle = Math.PI * 0.495;
-    controls.target.set(-0.4, 0.25, -2.4);
+    controls.target.set(0, 0.4, 0);
     controls.update();
     controlsObjRef.current = controls;
 
@@ -777,67 +1004,73 @@ export const Rover3DGame: React.FC<Props> = ({
     };
     controls.addEventListener('start', onControlStart);
 
-    // Build procedural textures, rover rig, and environments
+    // Build procedural textures, rover rig, Control Center, and environments
     const textures = createProceduralTexturePack(renderer);
     const roverRig = buildRoverRig(textures);
     roverRig.setToolType(selectedToolRef.current);
     roverRigRef.current = roverRig;
     scene.add(roverRig.root);
 
-    // Fleet overlays share the field's metre-based coordinates: telemetry centimetres map
-    // onto the 2.4 m x 1.6 m patrol area. The gateway is shown at the field centre.
+    const controlCenter = buildControlCenter(renderer);
+    controlCenterRef.current = controlCenter;
+    scene.add(controlCenter.group);
+
+    // Fleet network overlay: 12 active bots across the 6 crop zones + rooftop LoRa gateway links & 50 IoT sensors.
     const fleetScene = new THREE.Group();
     fleetScene.name = 'fleet-network-overlay';
     scene.add(fleetScene);
-    const fleetGateway = new THREE.Group();
-    fleetGateway.position.set(0, 0.012, 0);
-    const gatewayBase = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.045, 0.055, 0.018, 16),
-      new THREE.MeshStandardMaterial({ color: 0x183a31, metalness: 0.55, roughness: 0.42 })
-    );
-    gatewayBase.position.y = 0.009;
-    const gatewayMast = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.004, 0.006, 0.16, 8),
-      new THREE.MeshStandardMaterial({ color: 0xb8d7cb, metalness: 0.35, roughness: 0.4 })
-    );
-    gatewayMast.position.y = 0.095;
-    const gatewayBeacon = new THREE.Mesh(
-      new THREE.SphereGeometry(0.018, 12, 10),
-      new THREE.MeshBasicMaterial({ color: 0x42f5b0 })
-    );
-    gatewayBeacon.position.y = 0.19;
+
     const gatewayRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.085, 0.0025, 5, 36),
-      new THREE.MeshBasicMaterial({ color: 0x37e5a5, transparent: true, opacity: 0.72 })
+      new THREE.TorusGeometry(0.18, 0.004, 6, 48),
+      new THREE.MeshBasicMaterial({ color: 0x37e5a5, transparent: true, opacity: 0.65 })
     );
     gatewayRing.rotation.x = -Math.PI / 2;
-    gatewayRing.position.y = 0.008;
-    fleetGateway.add(gatewayBase, gatewayMast, gatewayBeacon, gatewayRing);
-    fleetScene.add(fleetGateway);
+    gatewayRing.position.set(0, 0.05, 0);
+    gatewayRing.visible = false;
+    fleetScene.add(gatewayRing);
 
     type FleetVisualNode = {
       root: THREE.Group;
       link: THREE.Line;
       beacon: THREE.Mesh;
+      fireMesh: THREE.Mesh;
+      leftWheels: THREE.Object3D[];
+      rightWheels: THREE.Object3D[];
+      hitbox: THREE.Mesh;
       materials: THREE.Material[];
       targetX: number;
       targetZ: number;
       targetHeading: number;
+      linkMode: 'direct' | 'mesh' | 'offline';
+      nextHop: string | null;
+      isSupervisory: boolean;
+      isHero: boolean;
+      firing: boolean;
+      wheelAngle: number;
     };
     const fleetVisualNodes = new Map<string, FleetVisualNode>();
-    const fleetPalette = [0x46d9a2, 0x60a5fa, 0xfbbf24, 0xc084fc, 0xfb7185, 0x2dd4bf, 0xa3e635, 0xf97316, 0x818cf8, 0xe879f9, 0x38bdf8, 0xfacc15];
+    const fleetHitboxes: THREE.Mesh[] = [];
+    const fleetPalette = [0xfbbf24, 0x46d9a2, 0x60a5fa, 0xc084fc, 0xfb7185, 0x2dd4bf, 0xa3e635, 0xf97316, 0x818cf8, 0xe879f9, 0x38bdf8, 0xfacc15];
 
-    // Miniature observer character; scale is intentionally matched to the rover's metre-based world.
+    // 50 Soil & Climate IoT sensor stakes rendered when Fleet Network is active
+    const sensorPinGeo = new THREE.CylinderGeometry(0.008, 0.01, 0.06, 6);
+    const sensorPinMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const sensorNodesMesh = new THREE.InstancedMesh(sensorPinGeo, sensorPinMat, 50);
+    sensorNodesMesh.frustumCulled = false;
+    sensorNodesMesh.visible = false;
+    const _sensorDummy = new THREE.Object3D();
+    const _sensorColor = new THREE.Color();
+    fleetScene.add(sensorNodesMesh);
+
+    // Game-scale walk-in observer character (~0.92m tall, fits cleanly through the 1.9m Control Center doorway)
     const observer = new THREE.Group();
     const observerSuit = new THREE.MeshStandardMaterial({ color: 0x2f855a, roughness: 0.82 });
     const observerSkin = new THREE.MeshStandardMaterial({ color: 0xd9a77c, roughness: 0.9 });
     const observerBoots = new THREE.MeshStandardMaterial({ color: 0x25332d, roughness: 0.95 });
     const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, 0.018, 3, 6), observerSuit);
     torso.position.y = 0;
-    observer.add(torso);
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.008, 10, 8), observerSkin);
     head.position.y = 0.02;
-    observer.add(head);
     const body = new THREE.Group();
     body.position.y = 0.034;
     body.add(torso, head);
@@ -856,16 +1089,17 @@ export const Rover3DGame: React.FC<Props> = ({
     const leftArm = makeLimb(-0.012, 0.043, observerSuit, 0.014);
     const rightArm = makeLimb(0.012, 0.043, observerSuit, 0.014);
     observerLimbsRef.current = { leftLeg, rightLeg, leftArm, rightArm, body };
+    observer.scale.setScalar(12);
     observer.position.copy(observerPositionRef.current);
     observer.visible = false;
     scene.add(observer);
 
     const editorGround = new THREE.Mesh(
-      new THREE.PlaneGeometry(3.55, 2.55),
+      new THREE.PlaneGeometry(8.6, 6.2),
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, colorWrite: false, depthWrite: false, side: THREE.DoubleSide })
     );
     editorGround.rotation.x = -Math.PI / 2;
-    editorGround.position.y = 0.006;
+    editorGround.position.set(HERO_FIELD_OFFSET.x, 0.006, HERO_FIELD_OFFSET.z);
     scene.add(editorGround);
 
     const envHandle = buildGameEnvironments(textures);
@@ -905,13 +1139,42 @@ export const Rover3DGame: React.FC<Props> = ({
       return null;
     };
 
+    const pickControlCenterOrBot = (
+      ev: PointerEvent
+    ): { kind: 'controlCenter' } | { kind: 'bot'; deviceId: string } | null => {
+      if (phaseRef.current !== 'field') return null;
+      const rect = renderer.domElement.getBoundingClientRect();
+      _rayMouse.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+      _rayMouse.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.layers.set(0);
+      raycaster.setFromCamera(_rayMouse, camera);
+      const botHits = raycaster.intersectObjects(fleetHitboxes, false);
+      if (botHits.length > 0 && inControlRoomRef.current) {
+        const did = botHits[0].object.userData.fleetDeviceId as string | undefined;
+        raycaster.layers.set(1);
+        if (did) return { kind: 'bot', deviceId: did };
+      }
+      if (!inControlRoomRef.current) {
+        const ccHits = raycaster.intersectObjects(controlCenter.hitboxes, false);
+        raycaster.layers.set(1);
+        if (ccHits.length > 0) return { kind: 'controlCenter' };
+      }
+      raycaster.layers.set(1);
+      return null;
+    };
+
     const onPointerMove = (ev: PointerEvent) => {
       const now = performance.now();
       if (now - lastHoverCheck < 50) return;
       lastHoverCheck = now;
       const pid = pickPartAtEvent(ev);
       setHoveredPartId(pid);
-      renderer.domElement.style.cursor = pid ? 'pointer' : 'grab';
+      if (pid) {
+        renderer.domElement.style.cursor = 'pointer';
+        return;
+      }
+      const worldHit = pickControlCenterOrBot(ev);
+      renderer.domElement.style.cursor = worldHit ? 'pointer' : 'grab';
     };
 
     const onPointerDown = (ev: PointerEvent) => {
@@ -932,25 +1195,38 @@ export const Rover3DGame: React.FC<Props> = ({
         const groundHit = raycaster.intersectObject(editorGround, false)[0];
         raycaster.layers.set(1);
         if (groundHit) {
+          const localX = groundHit.point.x - HERO_FIELD_OFFSET.x;
+          const localZ = groundHit.point.z - HERO_FIELD_OFFSET.z;
           if (editorHazardRef.current === 'paint') {
-            const patch = { x: groundHit.point.x, z: groundHit.point.z, moisture: soilMoistureRef.current };
+            const patch = { x: localX, z: localZ, moisture: soilMoistureRef.current };
             soilPaintRef.current.push(patch);
             if (soilPaintRef.current.length > 48) soilPaintRef.current.shift();
             envHandle.paintSoilAt(patch.x, patch.z, patch.moisture);
             onLogRef.current?.('[Field Editor] Painted a soil moisture patch at (' + patch.x.toFixed(2) + ', ' + patch.z.toFixed(2) + ').');
           } else {
-            const placed = engineRef.current.addObstacleAt(editorHazardRef.current, groundHit.point.x, groundHit.point.z);
+            const placed = engineRef.current.addObstacleAt(editorHazardRef.current, localX, localZ);
             if (placed) {
               envHandle.syncFieldEntities(engineRef.current.crops, engineRef.current.weeds, engineRef.current.obstacles);
               envHandle.syncPathVisualization(engineRef.current.getPathVisualization());
-              onLogRef.current?.('[Field Editor] Placed ' + editorHazardRef.current + ' at (' + groundHit.point.x.toFixed(2) + ', ' + groundHit.point.z.toFixed(2) + ').');
+              onLogRef.current?.('[Field Editor] Placed ' + editorHazardRef.current + ' at (' + localX.toFixed(2) + ', ' + localZ.toFixed(2) + ').');
             } else onLogRef.current?.('[Field Editor] ' + engineRef.current.statusNote);
           }
         }
         return;
       }
       const pid = pickPartAtEvent(ev);
-      if (pid) handleClick3DPartRef.current(pid);
+      if (pid) {
+        handleClick3DPartRef.current(pid);
+        return;
+      }
+      const worldHit = pickControlCenterOrBot(ev);
+      if (worldHit?.kind === 'controlCenter') {
+        enterControlRoomRef.current();
+      } else if (worldHit?.kind === 'bot') {
+        setSelectedRoomBotId(worldHit.deviceId);
+        selectedRoomBotRef.current = worldHit.deviceId;
+        if (roomViewModeRef.current === 'spectate') camTransitionActiveRef.current = true;
+      }
     };
 
     renderer.domElement.addEventListener('pointermove', onPointerMove);
@@ -1117,11 +1393,16 @@ export const Rover3DGame: React.FC<Props> = ({
     let elapsed = 0;
     let lastHudPush = 0;
     let lastDualCamPush = 0;
+    let lastFleetTagPush = 0;
+    let lastFleetRoomPush = 0;
     let lastAnalyticsPush = 0;
     let sampleClockSec = 0;
     let lastPhaseRendered: GamePhase | null = null;
-    let prevRoverX = engineRef.current.x;
-    let prevRoverZ = engineRef.current.z;
+    let prevRoverX = HERO_FIELD_OFFSET.x + engineRef.current.x;
+    let prevRoverZ = HERO_FIELD_OFFSET.z + engineRef.current.z;
+    let prevSpectateX = prevRoverX;
+    let prevSpectateZ = prevRoverZ;
+    let prevSpectateBotId = '';
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -1161,6 +1442,7 @@ export const Rover3DGame: React.FC<Props> = ({
         lastPhaseRendered = curPhase;
         envHandle.workshopGroup.visible = curPhase === 'workshop';
         envHandle.fieldGroup.visible = curPhase === 'field';
+        controlCenter.group.visible = curPhase === 'field';
         if (curPhase === 'workshop') {
           (scene.background as THREE.Color).setHex(0xe3ebe8);
           (scene.fog as THREE.FogExp2).color.setHex(0xe3ebe8);
@@ -1173,10 +1455,10 @@ export const Rover3DGame: React.FC<Props> = ({
           const fieldSpec = CROP_FIELD_BY_ID[fieldTypeRef.current];
           (scene.background as THREE.Color).setHex(fieldSpec.skyTintHex);
           (scene.fog as THREE.FogExp2).color.setHex(fieldSpec.skyTintHex);
-          (scene.fog as THREE.FogExp2).density = 0.0085;
+          (scene.fog as THREE.FogExp2).density = 0.0028;
           envHandle.setFieldType(fieldTypeRef.current);
-          prevRoverX = engine.x;
-          prevRoverZ = engine.z;
+          prevRoverX = HERO_FIELD_OFFSET.x + engine.x;
+          prevRoverZ = HERO_FIELD_OFFSET.z + engine.z;
         }
       }
 
@@ -1324,7 +1606,6 @@ export const Rover3DGame: React.FC<Props> = ({
           onLogRef.current?.(
             `[WARNING] Path Blocked — Rover halted after hitting ${events.obstacleCollision.label} (${events.obstacleCollision.distanceMm} mm, ${events.obstacleCollision.mode.toUpperCase()} mode).`
           );
-          setConsoleOpen(true);
         } else if (events.obstacleTriggered) {
           soundEngine.playAlert();
         }
@@ -1341,8 +1622,59 @@ export const Rover3DGame: React.FC<Props> = ({
           soundEngine.playMissionComplete();
         }
 
-        // Sync 3D rover pose, wheel spin, sensor overlays, and firing visuals
-        roverRig.root.position.set(engine.x, 0, engine.z);
+        // Step the 12-bot multi-field digital twin + synchronize rover-01 seamlessly
+        const fleetSim = fleetSimRef.current;
+        const heroMode = fleetSim.getRobotCommandMode('rover-01');
+        const heroFreeRoaming =
+          !engine.running &&
+          engine.state === 'IDLE' &&
+          engine.controlMode === 'auto';
+        const heroControlledByFleetSim =
+          heroFreeRoaming ||
+          heroMode === 'return' ||
+          heroMode === 'patrol' ||
+          heroMode === 'hold' ||
+          (inControlRoomRef.current && heroMode === 'manual');
+
+        if (heroControlledByFleetSim) {
+          fleetSim.step(dt);
+          const heroNode = fleetSim.getSnapshot().nodes[0];
+          if (heroNode) {
+            const nextWX = heroNode.payload.world_pose.x_m;
+            const nextWZ = heroNode.payload.world_pose.z_m;
+            const movedDist = Math.hypot(
+              nextWX - (HERO_FIELD_OFFSET.x + engine.x),
+              nextWZ - (HERO_FIELD_OFFSET.z + engine.z)
+            );
+            engine.x = nextWX - HERO_FIELD_OFFSET.x;
+            engine.z = nextWZ - HERO_FIELD_OFFSET.z;
+            engine.headingRad = heroNode.payload.world_pose.heading_rad;
+            engine.leftWheelAngle -= movedDist * 14;
+            engine.rightWheelAngle -= movedDist * 14;
+            roverRig.setFiringVisual(
+              heroNode.firing && installed.has('estop_tool'),
+              heroNode.tool,
+              elapsed,
+              null,
+              false
+            );
+          }
+        } else {
+          const clearedHeroWeeds = engine.weeds.reduce((acc, w) => acc + (w.eliminated ? 1 : 0), 0);
+          fleetSim.syncHeroRobotPose(
+            HERO_FIELD_OFFSET.x + engine.x,
+            HERO_FIELD_OFFSET.z + engine.z,
+            engine.headingRad,
+            engine.isToolFiring(),
+            clearedHeroWeeds
+          );
+          fleetSim.step(dt);
+        }
+
+        // Sync 3D rover pose (offset onto North Tomato field or wider estate when recalled/manual)
+        const heroWX = HERO_FIELD_OFFSET.x + engine.x;
+        const heroWZ = HERO_FIELD_OFFSET.z + engine.z;
+        roverRig.root.position.set(heroWX, 0, heroWZ);
         roverRig.root.rotation.set(0, engine.headingRad, 0);
 
         roverRig.leftWheels.forEach((w) => {
@@ -1354,106 +1686,190 @@ export const Rover3DGame: React.FC<Props> = ({
 
         roverRig.cameraFrustum.visible = installed.has('maixsense_cam');
         roverRig.tofBeam.visible = installed.has('imu_tof');
-        roverRig.setFiringVisual(
-          engine.isToolFiring() && installed.has('estop_tool'),
-          curTool,
-          elapsed,
-          engine.activeWeedLocal,
-          engine.isSparkPhase()
-        );
+        if (!heroControlledByFleetSim) {
+          roverRig.setFiringVisual(
+            engine.isToolFiring() && installed.has('estop_tool'),
+            curTool,
+            elapsed,
+            engine.activeWeedLocal,
+            engine.isSparkPhase()
+          );
+        }
+
+        if (inControlRoomRef.current && now - lastFleetRoomPush > 200) {
+          lastFleetRoomPush = now;
+          setFleetLiveSnap(fleetSim.getSnapshot());
+        }
 
         // Sync 3D crops, weeds, multi-hazard obstacles, dynamic path lines, and particle bursts
         envHandle.syncFieldEntities(engine.crops, engine.weeds, engine.obstacles);
         envHandle.syncPathVisualization(engine.getPathVisualization());
         envHandle.updateParticles(dt);
 
-        // Smooth camera presets in Field mode — always allow unrestricted 360° OrbitControls rotation!
+        // Smooth camera presets in Field mode — Control Room interior, Spectate Bot, or Estate Orbit
         const preset = cameraPresetRef.current;
         const dirX = Math.cos(engine.headingRad);
         const dirZ = -Math.sin(engine.headingRad);
-        const dxRover = engine.x - prevRoverX;
-        const dzRover = engine.z - prevRoverZ;
-        prevRoverX = engine.x;
-        prevRoverZ = engine.z;
+        const dxRover = heroWX - prevRoverX;
+        const dzRover = heroWZ - prevRoverZ;
+        prevRoverX = heroWX;
+        prevRoverZ = heroWZ;
 
-        if (partFocusRef.current.active) {
-          partFocusRef.current.camPos.x += dxRover;
-          partFocusRef.current.camPos.z += dzRover;
-          partFocusRef.current.lookAt.x += dxRover;
-          partFocusRef.current.lookAt.z += dzRover;
-          camera.position.x = THREE.MathUtils.damp(
-            camera.position.x,
-            partFocusRef.current.camPos.x,
-            6.5,
-            dt
-          );
-          camera.position.y = THREE.MathUtils.damp(
-            camera.position.y,
-            partFocusRef.current.camPos.y,
-            6.5,
-            dt
-          );
-          camera.position.z = THREE.MathUtils.damp(
-            camera.position.z,
-            partFocusRef.current.camPos.z,
-            6.5,
-            dt
-          );
-          controls.target.x = THREE.MathUtils.damp(
-            controls.target.x,
-            partFocusRef.current.lookAt.x,
-            7.5,
-            dt
-          );
-          controls.target.y = THREE.MathUtils.damp(
-            controls.target.y,
-            partFocusRef.current.lookAt.y,
-            7.5,
-            dt
-          );
-          controls.target.z = THREE.MathUtils.damp(
-            controls.target.z,
-            partFocusRef.current.lookAt.z,
-            7.5,
-            dt
-          );
-          if (camera.position.distanceTo(partFocusRef.current.camPos) < 0.02) {
-            partFocusRef.current.active = false;
-          }
-        } else if (preset === 'chase') {
-          if (camTransitionActiveRef.current) {
-            _camTargetPos.set(engine.x - dirX * 1.5, 0.95, engine.z - dirZ * 1.5 + 0.28);
-            _camLookAt.set(engine.x + dirX * 0.9, 0.16, engine.z + dirZ * 0.9);
-            camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, 5.5, dt);
-            camera.position.y = THREE.MathUtils.damp(camera.position.y, _camTargetPos.y, 5.5, dt);
-            camera.position.z = THREE.MathUtils.damp(camera.position.z, _camTargetPos.z, 5.5, dt);
-            controls.target.x = THREE.MathUtils.damp(controls.target.x, _camLookAt.x, 6.5, dt);
-            controls.target.y = THREE.MathUtils.damp(controls.target.y, _camLookAt.y, 6.5, dt);
-            controls.target.z = THREE.MathUtils.damp(controls.target.z, _camLookAt.z, 6.5, dt);
-            if (camera.position.distanceTo(_camTargetPos) < 0.04) {
-              camTransitionActiveRef.current = false;
+        const simSnap = fleetSim.getSnapshot();
+
+        if (inControlRoomRef.current && !observerModeRef.current) {
+          if (roomViewModeRef.current === 'console') {
+            controls.maxDistance = 1.55;
+            if (camTransitionActiveRef.current) {
+              _camTargetPos.set(0, 1.44, 0.72);
+              const rf = selectedRoomFieldRef.current;
+              if (rf === 'northeast' || rf === 'far_north') _camLookAt.set(0.85, 1.02, -0.52);
+              else if (rf === 'east' || rf === 'far_east') _camLookAt.set(1.15, 1.02, 0.08);
+              else if (rf === 'southeast') _camLookAt.set(0.95, 1.02, 0.4);
+              else if (rf === 'south' || rf === 'far_south') _camLookAt.set(0, 1.02, 0.45);
+              else if (rf === 'southwest') _camLookAt.set(-0.95, 1.02, 0.4);
+              else if (rf === 'west' || rf === 'far_west') _camLookAt.set(-1.15, 1.02, 0.08);
+              else if (rf === 'northwest') _camLookAt.set(-0.85, 1.02, -0.52);
+              else _camLookAt.set(0, 1.0, -0.56);
+              camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, 5.5, dt);
+              camera.position.y = THREE.MathUtils.damp(camera.position.y, _camTargetPos.y, 5.5, dt);
+              camera.position.z = THREE.MathUtils.damp(camera.position.z, _camTargetPos.z, 5.5, dt);
+              controls.target.x = THREE.MathUtils.damp(controls.target.x, _camLookAt.x, 6.5, dt);
+              controls.target.y = THREE.MathUtils.damp(controls.target.y, _camLookAt.y, 6.5, dt);
+              controls.target.z = THREE.MathUtils.damp(controls.target.z, _camLookAt.z, 6.5, dt);
+              if (camera.position.distanceTo(_camTargetPos) < 0.03) {
+                camTransitionActiveRef.current = false;
+              }
             }
           } else {
-            // Follow the rover's translation delta while 100% preserving whatever 360° angle the user rotated to
-            camera.position.x += dxRover;
-            camera.position.z += dzRover;
-            controls.target.x += dxRover;
-            controls.target.z += dzRover;
+            controls.maxDistance = 135;
+            const targetId = selectedRoomBotRef.current;
+            const targetNode = simSnap.nodes.find((n) => n.device_id === targetId);
+            const bx = targetId === 'rover-01' ? heroWX : (targetNode?.payload.world_pose.x_m ?? heroWX);
+            const bz = targetId === 'rover-01' ? heroWZ : (targetNode?.payload.world_pose.z_m ?? heroWZ);
+            const bh = targetId === 'rover-01' ? engine.headingRad : (targetNode?.payload.world_pose.heading_rad ?? 0);
+            if (prevSpectateBotId !== targetId) {
+              prevSpectateBotId = targetId;
+              prevSpectateX = bx;
+              prevSpectateZ = bz;
+              camTransitionActiveRef.current = true;
+            }
+            const dxBot = bx - prevSpectateX;
+            const dzBot = bz - prevSpectateZ;
+            prevSpectateX = bx;
+            prevSpectateZ = bz;
+            if (camTransitionActiveRef.current) {
+              const bdx = Math.cos(bh);
+              const bdz = -Math.sin(bh);
+              _camTargetPos.set(bx - bdx * 1.65, 1.05, bz - bdz * 1.65 + 0.3);
+              _camLookAt.set(bx + bdx * 0.5, 0.16, bz + bdz * 0.5);
+              camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, 5.5, dt);
+              camera.position.y = THREE.MathUtils.damp(camera.position.y, _camTargetPos.y, 5.5, dt);
+              camera.position.z = THREE.MathUtils.damp(camera.position.z, _camTargetPos.z, 5.5, dt);
+              controls.target.x = THREE.MathUtils.damp(controls.target.x, _camLookAt.x, 6.5, dt);
+              controls.target.y = THREE.MathUtils.damp(controls.target.y, _camLookAt.y, 6.5, dt);
+              controls.target.z = THREE.MathUtils.damp(controls.target.z, _camLookAt.z, 6.5, dt);
+              if (camera.position.distanceTo(_camTargetPos) < 0.04) {
+                camTransitionActiveRef.current = false;
+              }
+            } else {
+              camera.position.x += dxBot;
+              camera.position.z += dzBot;
+              controls.target.x += dxBot;
+              controls.target.z += dzBot;
+            }
           }
-        } else if (preset === 'mast') {
-          // Camera POV right behind the white cantilever camera gantry looking at the flame target zone!
-          _camTargetPos.set(engine.x - dirX * 0.04, 0.42, engine.z - dirZ * 0.04);
-          _camLookAt.set(engine.x + dirX * 0.52, 0.04, engine.z + dirZ * 0.52);
-          camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, 9, dt);
-          camera.position.y = THREE.MathUtils.damp(camera.position.y, _camTargetPos.y, 9, dt);
-          camera.position.z = THREE.MathUtils.damp(camera.position.z, _camTargetPos.z, 9, dt);
-          controls.target.x = THREE.MathUtils.damp(controls.target.x, _camLookAt.x, 9, dt);
-          controls.target.y = THREE.MathUtils.damp(controls.target.y, _camLookAt.y, 9, dt);
-          controls.target.z = THREE.MathUtils.damp(controls.target.z, _camLookAt.z, 9, dt);
-        } else if (preset === 'bev') {
-          if (camTransitionActiveRef.current) {
-            _camTargetPos.set(0, 22, 6.8);
-            _camLookAt.set(0, 0, -1.5);
+        } else {
+          controls.maxDistance = 135;
+          if (partFocusRef.current.active) {
+            partFocusRef.current.camPos.x += dxRover;
+            partFocusRef.current.camPos.z += dzRover;
+            partFocusRef.current.lookAt.x += dxRover;
+            partFocusRef.current.lookAt.z += dzRover;
+            camera.position.x = THREE.MathUtils.damp(
+              camera.position.x,
+              partFocusRef.current.camPos.x,
+              6.5,
+              dt
+            );
+            camera.position.y = THREE.MathUtils.damp(
+              camera.position.y,
+              partFocusRef.current.camPos.y,
+              6.5,
+              dt
+            );
+            camera.position.z = THREE.MathUtils.damp(
+              camera.position.z,
+              partFocusRef.current.camPos.z,
+              6.5,
+              dt
+            );
+            controls.target.x = THREE.MathUtils.damp(
+              controls.target.x,
+              partFocusRef.current.lookAt.x,
+              7.5,
+              dt
+            );
+            controls.target.y = THREE.MathUtils.damp(
+              controls.target.y,
+              partFocusRef.current.lookAt.y,
+              7.5,
+              dt
+            );
+            controls.target.z = THREE.MathUtils.damp(
+              controls.target.z,
+              partFocusRef.current.lookAt.z,
+              7.5,
+              dt
+            );
+            if (camera.position.distanceTo(partFocusRef.current.camPos) < 0.02) {
+              partFocusRef.current.active = false;
+            }
+          } else if (preset === 'chase') {
+            if (camTransitionActiveRef.current) {
+              _camTargetPos.set(heroWX - dirX * 1.5, 0.95, heroWZ - dirZ * 1.5 + 0.28);
+              _camLookAt.set(heroWX + dirX * 0.9, 0.16, heroWZ + dirZ * 0.9);
+              camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, 5.5, dt);
+              camera.position.y = THREE.MathUtils.damp(camera.position.y, _camTargetPos.y, 5.5, dt);
+              camera.position.z = THREE.MathUtils.damp(camera.position.z, _camTargetPos.z, 5.5, dt);
+              controls.target.x = THREE.MathUtils.damp(controls.target.x, _camLookAt.x, 6.5, dt);
+              controls.target.y = THREE.MathUtils.damp(controls.target.y, _camLookAt.y, 6.5, dt);
+              controls.target.z = THREE.MathUtils.damp(controls.target.z, _camLookAt.z, 6.5, dt);
+              if (camera.position.distanceTo(_camTargetPos) < 0.04) {
+                camTransitionActiveRef.current = false;
+              }
+            } else {
+              camera.position.x += dxRover;
+              camera.position.z += dzRover;
+              controls.target.x += dxRover;
+              controls.target.z += dzRover;
+            }
+          } else if (preset === 'mast') {
+            _camTargetPos.set(heroWX - dirX * 0.04, 0.42, heroWZ - dirZ * 0.04);
+            _camLookAt.set(heroWX + dirX * 0.52, 0.04, heroWZ + dirZ * 0.52);
+            camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, 9, dt);
+            camera.position.y = THREE.MathUtils.damp(camera.position.y, _camTargetPos.y, 9, dt);
+            camera.position.z = THREE.MathUtils.damp(camera.position.z, _camTargetPos.z, 9, dt);
+            controls.target.x = THREE.MathUtils.damp(controls.target.x, _camLookAt.x, 9, dt);
+            controls.target.y = THREE.MathUtils.damp(controls.target.y, _camLookAt.y, 9, dt);
+            controls.target.z = THREE.MathUtils.damp(controls.target.z, _camLookAt.z, 9, dt);
+          } else if (preset === 'bev') {
+            if (camTransitionActiveRef.current) {
+              _camTargetPos.set(0, 68, 20);
+              _camLookAt.set(0, 0, 0);
+              camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, 5, dt);
+              camera.position.y = THREE.MathUtils.damp(camera.position.y, _camTargetPos.y, 5, dt);
+              camera.position.z = THREE.MathUtils.damp(camera.position.z, _camTargetPos.z, 5, dt);
+              controls.target.x = THREE.MathUtils.damp(controls.target.x, _camLookAt.x, 6, dt);
+              controls.target.y = THREE.MathUtils.damp(controls.target.y, _camLookAt.y, 6, dt);
+              controls.target.z = THREE.MathUtils.damp(controls.target.z, _camLookAt.z, 6, dt);
+              if (camera.position.distanceTo(_camTargetPos) < 0.04) {
+                camTransitionActiveRef.current = false;
+              }
+            }
+          } else if (preset === 'orbit' && camTransitionActiveRef.current) {
+            _camTargetPos.set(26.0, 22.0, 34.0);
+            _camLookAt.set(0, 0.4, 0);
             camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, 5, dt);
             camera.position.y = THREE.MathUtils.damp(camera.position.y, _camTargetPos.y, 5, dt);
             camera.position.z = THREE.MathUtils.damp(camera.position.z, _camTargetPos.z, 5, dt);
@@ -1464,48 +1880,87 @@ export const Rover3DGame: React.FC<Props> = ({
               camTransitionActiveRef.current = false;
             }
           }
-        } else if (preset === 'orbit' && camTransitionActiveRef.current) {
-          _camTargetPos.set(engine.x + 3.6, 3.8, engine.z + 6.2);
-          _camLookAt.set(-0.4, 0.25, -2.4);
-          camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, 5, dt);
-          camera.position.y = THREE.MathUtils.damp(camera.position.y, _camTargetPos.y, 5, dt);
-          camera.position.z = THREE.MathUtils.damp(camera.position.z, _camTargetPos.z, 5, dt);
-          controls.target.x = THREE.MathUtils.damp(controls.target.x, _camLookAt.x, 6, dt);
-          controls.target.y = THREE.MathUtils.damp(controls.target.y, _camLookAt.y, 6, dt);
-          controls.target.z = THREE.MathUtils.damp(controls.target.z, _camLookAt.z, 6, dt);
-          if (camera.position.distanceTo(_camTargetPos) < 0.04) {
-            camTransitionActiveRef.current = false;
-          }
         }
       }
 
       if (curPhase === 'field' && observerModeRef.current) {
         if (observerRidingRef.current) {
-          const seatWorld = roverRig.root.localToWorld(new THREE.Vector3(-0.10, 0.285, 0.13));
-          observer.position.copy(seatWorld);
-          observer.rotation.y = engine.headingRad + observerYawRef.current;
+          _seatWorld.copy(_seatLocal).applyMatrix4(roverRig.root.matrixWorld);
+          observer.position.copy(_seatWorld);
+          observer.rotation.y = engine.headingRad + observerYawRef.current + Math.PI / 2;
         } else {
           const keys = observerKeysRef.current;
           const turn = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
-          observerYawRef.current -= turn * dt * 2.1;
+          observerYawRef.current -= turn * dt * 2.3;
           const drive = (keys.forward ? 1 : 0) - (keys.backward ? 1 : 0);
-          const speed = 0.19;
+          const speed = 2.0;
           const nextX = observerPositionRef.current.x + Math.cos(observerYawRef.current) * drive * speed * dt;
           const nextZ = observerPositionRef.current.z - Math.sin(observerYawRef.current) * drive * speed * dt;
-          const blocked = (x: number, z: number) => engine.obstacles.some(
-            (obstacle) => obstacle.active && Math.hypot(obstacle.x - x, obstacle.z - z) < obstacle.radius + 0.055
-          );
-          const safeX = THREE.MathUtils.clamp(nextX, -1.48, 1.48);
-          const safeZ = THREE.MathUtils.clamp(nextZ, -1.18, 1.18);
-          if (!blocked(safeX, safeZ)) observerPositionRef.current.set(safeX, 0, safeZ);
-          else {
+
+          const wallPad = 0.16;
+          const ccHalfW = CONTROL_CENTER_BOUNDS.halfW;
+          const ccHalfD = CONTROL_CENTER_BOUNDS.halfD;
+          const inDoorChannel = Math.abs(nextX) < CONTROL_CENTER_BOUNDS.doorHalfW - 0.14;
+          const blocked = (x: number, z: number) => {
+            // Hero plot obstacle collision
+            if (
+              engine.obstacles.some(
+                (obstacle) =>
+                  obstacle.active &&
+                  Math.hypot(HERO_FIELD_OFFSET.x + obstacle.x - x, HERO_FIELD_OFFSET.z + obstacle.z - z) <
+                    obstacle.radius + 0.14
+              )
+            ) {
+              return true;
+            }
+            // Control Center perimeter walls (open only at South doorway)
+            const nearWestWall = Math.abs(x + ccHalfW) < wallPad && Math.abs(z) < ccHalfD + wallPad;
+            const nearEastWall = Math.abs(x - ccHalfW) < wallPad && Math.abs(z) < ccHalfD + wallPad;
+            const nearNorthWall = Math.abs(z + ccHalfD) < wallPad && Math.abs(x) < ccHalfW + wallPad;
+            const nearSouthWall =
+              Math.abs(z - ccHalfD) < wallPad &&
+              Math.abs(x) < ccHalfW + wallPad &&
+              Math.abs(x) >= CONTROL_CENTER_BOUNDS.doorHalfW - 0.14;
+            // Desk interior collision
+            const hitDesk = Math.abs(x) < 1.12 && z > -1.0 && z < -0.24;
+            return nearWestWall || nearEastWall || nearNorthWall || nearSouthWall || hitDesk;
+          };
+
+          const safeX = THREE.MathUtils.clamp(nextX, -(ESTATE_HALF_X + 1.5), ESTATE_HALF_X + 1.5);
+          const safeZ = THREE.MathUtils.clamp(nextZ, -(ESTATE_HALF_Z + 1.5), ESTATE_HALF_Z + 1.5);
+          if (!blocked(safeX, safeZ)) {
+            observerPositionRef.current.set(safeX, 0, safeZ);
+          } else {
             if (!blocked(safeX, observerPositionRef.current.z)) observerPositionRef.current.x = safeX;
-            if (!blocked(observerPositionRef.current.x, safeZ)) observerPositionRef.current.z = safeZ;
+            if (!blocked(observerPositionRef.current.x, safeZ) || (inDoorChannel && !blocked(observerPositionRef.current.x, safeZ))) {
+              observerPositionRef.current.z = safeZ;
+            }
           }
+
+          // Automatically open/close Control Room Console when walking in/out through the sliding glass doors
+          const insideRoomNow =
+            Math.abs(observerPositionRef.current.x) < ccHalfW - 0.22 &&
+            Math.abs(observerPositionRef.current.z) < ccHalfD - 0.22;
+          if (insideRoomNow && !inControlRoomRef.current) {
+            inControlRoomRef.current = true;
+            setInControlRoom(true);
+            setFleetLiveSnap(fleetSimRef.current.getSnapshot());
+            onLogRef.current?.('[Control Center] Walked inside the Control Room.');
+          } else if (
+            !insideRoomNow &&
+            inControlRoomRef.current &&
+            (observerPositionRef.current.z > ccHalfD + 0.35 ||
+              Math.abs(observerPositionRef.current.x) > ccHalfW + 0.35)
+          ) {
+            inControlRoomRef.current = false;
+            setInControlRoom(false);
+          }
+
           observer.position.copy(observerPositionRef.current);
+          observer.position.y = insideRoomNow ? 0.065 : 0;
           if (Math.abs(drive) > 0.01) observerWalkTimeRef.current += dt * 10;
           else observerWalkTimeRef.current = THREE.MathUtils.damp(observerWalkTimeRef.current, Math.round(observerWalkTimeRef.current / Math.PI) * Math.PI, 4, dt);
-          observer.rotation.y = observerYawRef.current;
+          observer.rotation.y = observerYawRef.current + Math.PI / 2;
         }
         observer.visible = true;
         controls.enabled = false;
@@ -1519,107 +1974,299 @@ export const Rover3DGame: React.FC<Props> = ({
           limbs.rightArm.rotation.x = gait * 0.72;
           limbs.body.position.y = 0.034 + (Math.abs(gait) > 0.04 ? Math.abs(Math.sin(observerWalkTimeRef.current * 2)) * 0.002 : 0);
         }
-        const eye = observer.position.clone().add(new THREE.Vector3(0, 0.105, 0));
-        const look = eye.clone().add(new THREE.Vector3(Math.cos(yaw) * 0.19, -0.045, -Math.sin(yaw) * 0.19));
-        const offset = new THREE.Vector3(-Math.cos(yaw) * 0.145, 0.025, Math.sin(yaw) * 0.145);
-        camera.position.copy(eye).add(offset);
-        controls.target.copy(look);
-        camera.lookAt(look);
+        _observerEye.copy(observer.position).setY(observer.position.y + 1.05);
+        _observerLook.set(
+          _observerEye.x + Math.cos(yaw) * 1.6,
+          _observerEye.y - 0.16,
+          _observerEye.z - Math.sin(yaw) * 1.6
+        );
+        _observerOffset.set(-Math.cos(yaw) * 1.15, 0.22, Math.sin(yaw) * 1.15);
+        camera.position.copy(_observerEye).add(_observerOffset);
+        controls.target.copy(_observerLook);
+        camera.lookAt(_observerLook);
       } else {
         observer.visible = false;
         controls.enabled = true;
         controls.update();
       }
-      // Render the authenticated fleet snapshot as moving rover clones and live gateway links.
-      const fleetSnapshot = fleetSnapshotRef.current;
-      const fleetActive = curPhase === 'field' && Boolean(fleetSnapshot);
+
+      // Render Control Center animated sliding glass doors & rooftop LoRa beacon
+      const activeFleetSnap =
+        fleetPanelOpenRef.current && gatewayOverrideSnapRef.current
+          ? gatewayOverrideSnapRef.current
+          : fleetSimRef.current.getSnapshot();
+
+      if (curPhase === 'field') {
+        controlCenter.update(
+          dt,
+          elapsed,
+          observerModeRef.current ? observer.position : null,
+          inControlRoomRef.current,
+          !activeFleetSnap.gateway_failed,
+          activeFleetSnap as FleetDigitalTwinSnapshot,
+          inControlRoomRef.current ? selectedRoomBotRef.current : null
+        );
+      }
+
+      // Render all 12 free-roaming robots continuously across the 16 crop fields; show LoRa lines/sensors/labels when Fleet Network is open.
+      const fleetActive = curPhase === 'field';
+      const showRadioOverlay = fleetPanelOpenRef.current;
       fleetScene.visible = fleetActive;
-      if (fleetActive && fleetSnapshot) {
+      if (fleetActive) {
+        const gwFailed = Boolean(activeFleetSnap.gateway_failed);
+        gatewayRing.visible = showRadioOverlay;
+        (gatewayRing.material as THREE.MeshBasicMaterial).color.setHex(gwFailed ? 0xef4444 : 0x37e5a5);
+        const rangeScale = THREE.MathUtils.clamp(((activeFleetSnap.radio?.range_m ?? 1200) / 1200) * 48.0, 12.0, 92.0);
+        gatewayRing.scale.set(rangeScale, rangeScale, 1);
+
         const seenFleetIds = new Set<string>();
-        fleetSnapshot.nodes.forEach((node, index) => {
+        activeFleetSnap.nodes.forEach((node, index) => {
+          const worldPose = (node.payload as Record<string, unknown>).world_pose as
+            | { x_m?: number; z_m?: number; heading_rad?: number }
+            | undefined;
           const pose = node.payload.pose_measured as Record<string, unknown> | undefined;
-          if (!pose) return;
-          const xCm = Number(pose.x_cm);
-          const yCm = Number(pose.y_cm);
-          const headingDeg = Number(pose.heading_deg ?? 0);
-          if (!Number.isFinite(xCm) || !Number.isFinite(yCm)) return;
+          let worldX: number;
+          let worldZ: number;
+          let headingRad: number;
+          if (worldPose && typeof worldPose.x_m === 'number' && typeof worldPose.z_m === 'number') {
+            worldX = worldPose.x_m;
+            worldZ = worldPose.z_m;
+            headingRad = Number(worldPose.heading_rad ?? 0);
+          } else if (pose) {
+            const xCm = Number(pose.x_cm);
+            const yCm = Number(pose.y_cm);
+            if (!Number.isFinite(xCm) || !Number.isFinite(yCm)) return;
+            worldX = (xCm / 240) * (ESTATE_HALF_X * 2) - ESTATE_HALF_X;
+            worldZ = (yCm / 160) * (ESTATE_HALF_Z * 2) - ESTATE_HALF_Z;
+            headingRad = THREE.MathUtils.degToRad(Number(pose.heading_deg ?? 0));
+          } else {
+            return;
+          }
           seenFleetIds.add(node.device_id);
 
           let visual = fleetVisualNodes.get(node.device_id);
           if (!visual) {
+            const isHero = node.device_id === 'rover-01';
             const root = roverRig.root.clone(true);
             root.name = `fleet-rover-${node.device_id}`;
-            root.scale.multiplyScalar(0.72);
+            root.scale.multiplyScalar(0.92);
+            const leftWheels: THREE.Object3D[] = [];
+            const rightWheels: THREE.Object3D[] = [];
             root.traverse((object) => {
               if (object instanceof THREE.Mesh) {
                 object.castShadow = false;
                 object.receiveShadow = false;
               }
+              if (object.name.includes('wheel_L')) leftWheels.push(object);
+              if (object.name.includes('wheel_R')) rightWheels.push(object);
             });
             const beaconMaterial = new THREE.MeshBasicMaterial({ color: fleetPalette[index % fleetPalette.length] });
-            const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 8), beaconMaterial);
-            beacon.position.set(0, 0.235, 0);
-            root.add(beacon);
-            const linkMaterial = new THREE.LineBasicMaterial({
-              color: node.online ? 0x35d99a : 0xf87171,
+            const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), beaconMaterial);
+            beacon.position.set(0, 0.36, 0);
+            const fireMat = new THREE.MeshBasicMaterial({
+              color: 0xf97316,
               transparent: true,
-              opacity: 0.48,
+              opacity: 0.85,
+            });
+            const fireMesh = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.12, 8), fireMat);
+            fireMesh.position.set(0.24, 0.08, 0);
+            fireMesh.rotation.x = Math.PI;
+            fireMesh.visible = false;
+            const hitboxMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
+            const hitbox = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.45, 0.55), hitboxMat);
+            hitbox.position.set(0, 0.22, 0);
+            hitbox.userData.fleetDeviceId = node.device_id;
+            root.add(beacon, fireMesh, hitbox);
+            if (!isHero) {
+              fleetHitboxes.push(hitbox);
+            }
+            const linkMaterial = new THREE.LineBasicMaterial({
+              color: 0x35d99a,
+              transparent: true,
+              opacity: 0.58,
             });
             const linkGeometry = new THREE.BufferGeometry();
             linkGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
             const link = new THREE.Line(linkGeometry, linkMaterial);
             link.frustumCulled = false;
+            root.position.set(worldX, 0, worldZ);
+            root.rotation.y = headingRad;
             fleetScene.add(link, root);
             visual = {
               root,
               link,
               beacon,
-              materials: [beaconMaterial, linkMaterial],
-              targetX: 0,
-              targetZ: 0,
-              targetHeading: 0,
+              fireMesh,
+              leftWheels,
+              rightWheels,
+              hitbox,
+              materials: [beaconMaterial, fireMat, hitboxMat, linkMaterial],
+              targetX: worldX,
+              targetZ: worldZ,
+              targetHeading: headingRad,
+              linkMode: 'direct',
+              nextHop: null,
+              isSupervisory: Boolean(node.is_supervisory),
+              isHero,
+              firing: false,
+              wheelAngle: 0,
             };
             fleetVisualNodes.set(node.device_id, visual);
           }
 
-          // Robot telemetry is field-origin centimetres; centre it on the Three.js field.
-          const worldX = THREE.MathUtils.clamp(xCm / 100 - 1.2, -1.34, 1.34);
-          const worldZ = THREE.MathUtils.clamp(yCm / 100 - 0.8, -1.08, 1.08);
           visual.targetX = worldX;
           visual.targetZ = worldZ;
-          visual.targetHeading = THREE.MathUtils.degToRad(headingDeg);
-          visual.root.visible = true;
+          visual.targetHeading = headingRad;
+          visual.linkMode = node.link_mode ?? (node.online ? 'direct' : 'offline');
+          visual.nextHop = node.next_hop ?? null;
+          visual.isSupervisory = Boolean(node.is_supervisory);
+          visual.firing = Boolean((node as { firing?: boolean }).firing);
+          visual.root.visible = !visual.isHero;
+
           const safetyOk = Boolean(node.payload.estop_ok) && Boolean(node.payload.watchdog_ok);
-          const linkColor = node.online && safetyOk ? 0x35d99a : 0xf87171;
+          const rssiVal = typeof node.payload.rssi_dbm === 'number' ? node.payload.rssi_dbm : -70;
+          const snrVal = typeof node.payload.snr_db === 'number' ? node.payload.snr_db : 10;
+          const isDegraded = rssiVal < -75 || snrVal < 8;
+          const linkColor = !node.online || !safetyOk
+            ? 0xef4444
+            : visual.linkMode === 'mesh'
+            ? 0x22d3ee
+            : isDegraded
+            ? 0xfbbf24
+            : 0x35d99a;
           (visual.link.material as THREE.LineBasicMaterial).color.setHex(linkColor);
-          (visual.link.material as THREE.LineBasicMaterial).opacity = node.online ? 0.48 : 0.18;
-          visual.beacon.visible = node.online;
+          (visual.link.material as THREE.LineBasicMaterial).opacity = node.online ? 0.72 : 0.16;
+          visual.beacon.visible = true;
+          const isSelectedInRoom = inControlRoomRef.current && selectedRoomBotRef.current === node.device_id;
+          visual.beacon.scale.setScalar(isSelectedInRoom ? 1.55 + Math.sin(elapsed * 5) * 0.25 : 1);
           (visual.beacon.material as THREE.MeshBasicMaterial).color.setHex(
-            node.online && safetyOk ? fleetPalette[index % fleetPalette.length] : 0xef4444
+            isSelectedInRoom
+              ? 0x38bdf8
+              : !node.online || !safetyOk
+              ? 0xef4444
+              : visual.isSupervisory
+              ? 0xfbbf24
+              : visual.linkMode === 'mesh'
+              ? 0x22d3ee
+              : isDegraded
+              ? 0xfbbf24
+              : fleetPalette[index % fleetPalette.length]
           );
-          visual.link.visible = true;
+          visual.fireMesh.visible = visual.firing;
+          if (visual.firing) {
+            const toolVal = (node as { tool?: TreatmentToolType }).tool ?? 'flame';
+            (visual.fireMesh.material as THREE.MeshBasicMaterial).color.setHex(
+              toolVal === 'laser' ? 0x38bdf8 : toolVal === 'grinder' ? 0xfacc15 : 0xf97316
+            );
+          }
+          visual.link.visible = showRadioOverlay;
         });
 
-        const fleetLerp = 1 - Math.exp(-4.5 * dt);
+        const fleetLerp = 1 - Math.exp(-8.5 * dt);
+        const gwTopY = controlCenter.gatewayBeaconWorldPos.y - 0.12;
         fleetVisualNodes.forEach((visual, deviceId) => {
           if (!seenFleetIds.has(deviceId)) {
             visual.root.visible = false;
             visual.link.visible = false;
             return;
           }
-          visual.root.position.x += (visual.targetX - visual.root.position.x) * fleetLerp;
-          visual.root.position.z += (visual.targetZ - visual.root.position.z) * fleetLerp;
-          const headingDelta = THREE.MathUtils.euclideanModulo(
-            visual.targetHeading - visual.root.rotation.y + Math.PI,
-            Math.PI * 2
-          ) - Math.PI;
-          visual.root.rotation.y += headingDelta * fleetLerp;
-          const positions = visual.link.geometry.attributes.position as THREE.BufferAttribute;
-          positions.setXYZ(0, fleetGateway.position.x, 0.045, fleetGateway.position.z);
-          positions.setXYZ(1, visual.root.position.x, 0.055, visual.root.position.z);
-          positions.needsUpdate = true;
-          visual.link.geometry.computeBoundingSphere();
+          if (visual.isHero) {
+            visual.root.position.set(HERO_FIELD_OFFSET.x + engine.x, 0, HERO_FIELD_OFFSET.z + engine.z);
+          } else {
+            const prevX = visual.root.position.x;
+            const prevZ = visual.root.position.z;
+            visual.root.position.x += (visual.targetX - visual.root.position.x) * fleetLerp;
+            visual.root.position.z += (visual.targetZ - visual.root.position.z) * fleetLerp;
+            const moved = Math.hypot(visual.root.position.x - prevX, visual.root.position.z - prevZ);
+            if (moved > 0.0005) {
+              visual.wheelAngle -= moved * 12;
+              visual.leftWheels.forEach((w) => { w.rotation.z = visual.wheelAngle; });
+              visual.rightWheels.forEach((w) => { w.rotation.z = visual.wheelAngle; });
+            }
+            const headingDelta = THREE.MathUtils.euclideanModulo(
+              visual.targetHeading - visual.root.rotation.y + Math.PI,
+              Math.PI * 2
+            ) - Math.PI;
+            visual.root.rotation.y += headingDelta * fleetLerp;
+          }
+
+          if (showRadioOverlay) {
+            const positions = visual.link.geometry.attributes.position as THREE.BufferAttribute;
+            const relayTarget = visual.linkMode === 'mesh' && visual.nextHop ? fleetVisualNodes.get(visual.nextHop) : null;
+            if (relayTarget) {
+              positions.setXYZ(0, relayTarget.root.position.x, 0.28, relayTarget.root.position.z);
+            } else {
+              positions.setXYZ(0, 0, gwTopY, 0);
+            }
+            positions.setXYZ(1, visual.root.position.x, 0.28, visual.root.position.z);
+            positions.needsUpdate = true;
+            visual.link.geometry.computeBoundingSphere();
+          }
         });
+
+        // Update 50 soil & climate sensor pins (only visible when Fleet Network is open)
+        const sensorItems = activeFleetSnap.sensors?.items;
+        if (showRadioOverlay && sensorItems && sensorItems.length > 0) {
+          sensorNodesMesh.visible = true;
+          const count = Math.min(50, sensorItems.length);
+          sensorNodesMesh.count = count;
+          for (let i = 0; i < count; i++) {
+            const s = sensorItems[i];
+            _sensorDummy.position.set(s.xM, 0.03, s.zM);
+            _sensorDummy.rotation.set(0, 0, 0);
+            _sensorDummy.scale.set(1, 1, 1);
+            _sensorDummy.updateMatrix();
+            sensorNodesMesh.setMatrixAt(i, _sensorDummy.matrix);
+            _sensorColor.setHex(!s.online ? 0xef4444 : s.relayedVia ? 0x22d3ee : 0x10b981);
+            sensorNodesMesh.setColorAt(i, _sensorColor);
+          }
+          sensorNodesMesh.instanceMatrix.needsUpdate = true;
+          if (sensorNodesMesh.instanceColor) sensorNodesMesh.instanceColor.needsUpdate = true;
+        } else {
+          sensorNodesMesh.visible = false;
+        }
+
+        // Project 3D fleet positions onto screen coordinates for floating RSSI/SNR badges (~6 Hz)
+        if (showRadioOverlay && show3DTopologyLabelsRef.current && now - lastFleetTagPush > 160) {
+          lastFleetTagPush = now;
+          const w = mount.clientWidth || 1;
+          const h = mount.clientHeight || 1;
+          const nextTags: Array<{
+            id: string;
+            x: number;
+            y: number;
+            rssi?: number;
+            snr?: number;
+            online: boolean;
+            linkMode: 'direct' | 'mesh' | 'offline';
+            nextHop: string | null;
+            isSupervisory: boolean;
+          }> = [];
+          activeFleetSnap.nodes.forEach((node) => {
+            const visual = fleetVisualNodes.get(node.device_id);
+            if (!visual) return;
+            _projVec.set(visual.root.position.x, 0.42, visual.root.position.z);
+            _projVec.project(camera);
+            if (_projVec.z > 1) return;
+            const sx = (_projVec.x * 0.5 + 0.5) * w;
+            const sy = (-_projVec.y * 0.5 + 0.5) * h;
+            if (sx < 10 || sx > w - 10 || sy < 10 || sy > h - 10) return;
+            nextTags.push({
+              id: node.device_id,
+              x: Math.round(sx),
+              y: Math.round(sy),
+              rssi: typeof node.payload.rssi_dbm === 'number' ? node.payload.rssi_dbm : undefined,
+              snr: typeof node.payload.snr_db === 'number' ? node.payload.snr_db : undefined,
+              online: node.online,
+              linkMode: node.link_mode ?? (node.online ? 'direct' : 'offline'),
+              nextHop: node.next_hop ?? null,
+              isSupervisory: Boolean(node.is_supervisory),
+            });
+          });
+          setFleetScreenTags(nextTags);
+        } else if ((!showRadioOverlay || !show3DTopologyLabelsRef.current)) {
+          setFleetScreenTags((prev) => (prev.length > 0 ? [] : prev));
+        }
       }
 
       renderer.render(scene, camera);
@@ -1662,7 +2309,7 @@ export const Rover3DGame: React.FC<Props> = ({
                 }
                 for (const ent of entities) {
                   if (ent.localX < 0.08 || ent.localX > 1.25) continue;
-                  _projVec.set(ent.worldX, ent.worldY, ent.worldZ).project(gantryCam);
+                  _projVec.set(ent.worldX + HERO_FIELD_OFFSET.x, ent.worldY, ent.worldZ + HERO_FIELD_OFFSET.z).project(gantryCam);
                   if (_projVec.z < -1 || _projVec.z > 1) continue;
                   const sx = (_projVec.x * 0.5 + 0.5) * W;
                   const sy = (-_projVec.y * 0.5 + 0.5) * H;
@@ -1771,7 +2418,7 @@ export const Rover3DGame: React.FC<Props> = ({
                   ctx.beginPath();
                   let started = false;
                   for (const pt of pathViz.activeDetourPath) {
-                    _projVec.set(pt.x, 0.04, pt.z).project(maixCam);
+                    _projVec.set(pt.x + HERO_FIELD_OFFSET.x, 0.04, pt.z + HERO_FIELD_OFFSET.z).project(maixCam);
                     if (_projVec.z < -1 || _projVec.z > 1) continue;
                     const px = (_projVec.x * 0.5 + 0.5) * W;
                     const py = (-_projVec.y * 0.5 + 0.5) * H;
@@ -1787,7 +2434,7 @@ export const Rover3DGame: React.FC<Props> = ({
                   ctx.fillStyle = '#fef08a';
                   for (let i = 1; i < pathViz.activeDetourPath.length; i++) {
                     const pt = pathViz.activeDetourPath[i];
-                    _projVec.set(pt.x, 0.04, pt.z).project(maixCam);
+                    _projVec.set(pt.x + HERO_FIELD_OFFSET.x, 0.04, pt.z + HERO_FIELD_OFFSET.z).project(maixCam);
                     if (_projVec.z < -1 || _projVec.z > 1) continue;
                     const px = (_projVec.x * 0.5 + 0.5) * W;
                     const py = (-_projVec.y * 0.5 + 0.5) * H;
@@ -1803,7 +2450,7 @@ export const Rover3DGame: React.FC<Props> = ({
                   // Multispectral Weed vs Crop NDVI Classification Overlay
                   for (const ent of entities) {
                     if (ent.localX < 0.08 || ent.localX > 1.45) continue;
-                    _projVec.set(ent.worldX, ent.worldY, ent.worldZ).project(maixCam);
+                    _projVec.set(ent.worldX + HERO_FIELD_OFFSET.x, ent.worldY, ent.worldZ + HERO_FIELD_OFFSET.z).project(maixCam);
                     if (_projVec.z < -1 || _projVec.z > 1) continue;
                     const sx = (_projVec.x * 0.5 + 0.5) * W;
                     const sy = (-_projVec.y * 0.5 + 0.5) * H;
@@ -1857,7 +2504,7 @@ export const Rover3DGame: React.FC<Props> = ({
                   // MaixSense-A075V ToF Depth Callouts for Obstacles Ahead
                   for (const ent of entities) {
                     if (ent.kind !== 'obstacle') continue;
-                    _projVec.set(ent.worldX, ent.worldY, ent.worldZ).project(maixCam);
+                    _projVec.set(ent.worldX + HERO_FIELD_OFFSET.x, ent.worldY, ent.worldZ + HERO_FIELD_OFFSET.z).project(maixCam);
                     if (_projVec.z < -1 || _projVec.z > 1) continue;
                     const sx = (_projVec.x * 0.5 + 0.5) * W;
                     const sy = (-_projVec.y * 0.5 + 0.5) * H;
@@ -2028,18 +2675,18 @@ export const Rover3DGame: React.FC<Props> = ({
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       roverRig.dispose();
+      controlCenter.dispose();
       fleetVisualNodes.forEach((visual) => {
         visual.materials.forEach((material) => material.dispose());
         visual.beacon.geometry.dispose();
+        visual.fireMesh.geometry.dispose();
+        visual.hitbox.geometry.dispose();
         visual.link.geometry.dispose();
       });
-      fleetGateway.traverse((object) => {
-        if (object instanceof THREE.Mesh) {
-          object.geometry.dispose();
-          const materials = Array.isArray(object.material) ? object.material : [object.material];
-          materials.forEach((material) => material.dispose());
-        }
-      });
+      gatewayRing.geometry.dispose();
+      (gatewayRing.material as THREE.Material).dispose();
+      sensorPinGeo.dispose();
+      sensorPinMat.dispose();
       observerSuit.dispose();
       observerSkin.dispose();
       observerBoots.dispose();
@@ -2056,7 +2703,6 @@ export const Rover3DGame: React.FC<Props> = ({
     };
   }, []);
 
-  const activeInspectSpec = PART_BY_ID[hoveredPartId ?? selectedPartId] ?? ROVER_PARTS[0];
   const nextPart = getNextInstallablePart(installedSet);
 
   const toggleObserverMode = () => {
@@ -2070,13 +2716,15 @@ export const Rover3DGame: React.FC<Props> = ({
     setObserverRiding(false);
     observerKeysRef.current = { forward: false, backward: false, left: false, right: false };
     if (next) {
-      observerPositionRef.current.set(engineRef.current.x + 0.32, 0, engineRef.current.z - 0.28);
-      observerYawRef.current = engineRef.current.headingRad;
-      onLogRef.current?.('[Explorer] Miniature field observer entered — WASD to walk, E to ride the rover.');
+      inControlRoomRef.current = false;
+      setInControlRoom(false);
+      observerPositionRef.current.set(0, 0, 2.35);
+      observerYawRef.current = Math.PI / 2;
+      onLogRef.current?.('[Walk Mode] Spawned outside Control Center South door — walk straight in with W, or E to ride a rover.');
     } else {
       setCameraPreset('orbit');
       camTransitionActiveRef.current = true;
-      onLogRef.current?.('[Explorer] Returned to engineering camera.');
+      onLogRef.current?.('[Walk Mode] Returned to overview camera.');
     }
   };
 
@@ -2100,9 +2748,9 @@ export const Rover3DGame: React.FC<Props> = ({
     setFieldWeather(weather);
     const scene = sceneObjRef.current;
     const sky = CROP_FIELD_BY_ID[fieldTypeRef.current].skyTintHex;
-    const palette = weather === 'rain' ? { sky: 0x697b7a, fog: 0x788b88, density: 0.014 }
-      : weather === 'overcast' ? { sky: 0xaab5ad, fog: 0xb1bcb3, density: 0.011 }
-      : { sky, fog: sky, density: 0.0085 };
+    const palette = weather === 'rain' ? { sky: 0x697b7a, fog: 0x788b88, density: 0.0068 }
+      : weather === 'overcast' ? { sky: 0xaab5ad, fog: 0xb1bcb3, density: 0.0048 }
+      : { sky, fog: sky, density: 0.0028 };
     if (scene) {
       (scene.background as THREE.Color).setHex(palette.sky);
       if (scene.fog instanceof THREE.FogExp2) { scene.fog.color.setHex(palette.fog); scene.fog.density = palette.density; }
@@ -2145,8 +2793,14 @@ export const Rover3DGame: React.FC<Props> = ({
     observerRidingRef.current = next;
     observerYawRef.current = next ? 0 : engineRef.current.headingRad;
     setObserverRiding(next);
-    if (!next) observerPositionRef.current.set(engineRef.current.x - 0.28, 0, engineRef.current.z - 0.24);
-    onLogRef.current?.(next ? '[Explorer] Mounted the rover observer perch.' : '[Explorer] Dismounted to the field.');
+    if (!next) {
+      observerPositionRef.current.set(
+        HERO_FIELD_OFFSET.x + engineRef.current.x - 0.35,
+        0,
+        HERO_FIELD_OFFSET.z + engineRef.current.z - 0.35
+      );
+    }
+    onLogRef.current?.(next ? '[Walk Mode] Mounted the rover observer perch.' : '[Walk Mode] Dismounted to the field.');
   };
 
   const setManualKey = (key: keyof ManualInputState, active: boolean) => {
@@ -2160,21 +2814,33 @@ export const Rover3DGame: React.FC<Props> = ({
 
       {phase === 'field' && (
         <>
-          <div className="absolute top-4 right-[min(410px,4vw)] z-20 flex flex-wrap justify-end gap-2 pointer-events-auto">
-            <button type="button" onClick={toggleObserverMode} className={`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer ${observerMode ? 'bg-emerald-500 text-[#102017] border-emerald-300' : 'bg-[#111917]/90 text-white border-white/20'}`}>
-              {observerMode ? 'Exit Field Explorer' : 'Become Tiny · Explore Field'}
+          <div className={`absolute top-4 z-20 flex flex-wrap justify-end gap-2 pointer-events-auto ${rightPanelOpen ? 'right-[min(410px,4vw)]' : 'right-4'}`}>
+            <button
+              type="button"
+              onClick={inControlRoom ? exitControlRoom : enterControlRoom}
+              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap ${
+                inControlRoom
+                  ? 'bg-emerald-500 text-[#0c1d15] border-emerald-300'
+                  : 'bg-[#111917]/92 text-white border-emerald-400/40 hover:border-emerald-300'
+              }`}
+            >
+              {inControlRoom ? <DoorOpen className="h-3.5 w-3.5" /> : <Building2 className="h-3.5 w-3.5 text-emerald-300" />}
+              <span>{inControlRoom ? 'Exit Control Room' : 'Enter Control Room'}</span>
             </button>
-            <button type="button" onClick={toggleFieldEditor} className={`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer ${fieldEditorActive ? 'bg-amber-400 text-[#201b10]' : 'bg-[#111917]/90 text-white border-white/20'}`}>
+            <button type="button" onClick={toggleObserverMode} className={`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap ${observerMode ? 'bg-emerald-500 text-[#102017] border-emerald-300' : 'bg-[#111917]/90 text-white border-white/20'}`}>
+              {observerMode ? 'Exit Walk Mode' : 'Walk World'}
+            </button>
+            <button type="button" onClick={toggleFieldEditor} className={`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap ${fieldEditorActive ? 'bg-amber-400 text-[#201b10]' : 'bg-[#111917]/90 text-white border-white/20'}`}>
               {fieldEditorActive ? 'Finish Editing' : 'Edit Field'}
             </button>
-            <button type="button" onClick={() => setFleetPanelOpen((v) => !v)} aria-expanded={fleetPanelOpen} className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer ${fleetPanelOpen ? 'border-emerald-300 bg-emerald-500 text-[#102017]' : 'border-white/20 bg-[#111917]/90 text-white hover:border-emerald-300/60'}`}>
+            <button type="button" onClick={() => setFleetPanelOpen((v) => !v)} aria-expanded={fleetPanelOpen} className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap ${fleetPanelOpen ? 'border-emerald-300 bg-emerald-500 text-[#102017]' : 'border-white/20 bg-[#111917]/90 text-white hover:border-emerald-300/60'}`}>
               <RadioTower className="h-3.5 w-3.5" /> Fleet Network
             </button>
-            {observerMode && <button type="button" onClick={toggleObserverRide} className="rounded-lg border border-amber-300/40 bg-amber-400 text-[#201b10] px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer">
+            {observerMode && <button type="button" onClick={toggleObserverRide} className="rounded-lg border border-amber-300/40 bg-amber-400 text-[#201b10] px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap">
               {observerRiding ? 'Dismount Rover' : 'Ride on Rover'}
             </button>}
-            {observerMode && <span className="basis-full text-right text-[10px] text-white/80 drop-shadow">
-              {observerRiding ? 'Riding · WASD to look · E to dismount' : 'WASD to walk · E to mount · Esc to exit'}
+            {observerMode && <span className="basis-full text-right text-[10px] text-white/85 drop-shadow">
+              {observerRiding ? 'Riding · WASD to look · E to dismount' : 'WASD to walk · Walk through glass doors into Control Room · E to ride'}
             </span>}
           </div>
 
@@ -2215,7 +2881,68 @@ export const Rover3DGame: React.FC<Props> = ({
               <p className="text-[10px] leading-relaxed text-slate-400">Moisture changes soil appearance and traction. Compaction affects rolling resistance. Weather changes scene atmosphere; rain physics are not yet modeled.</p>
             </div>
           )}
-          <FleetNetworkPanel open={fleetPanelOpen} onClose={() => setFleetPanelOpen(false)} onSnapshot={handleFleetSnapshot} />
+          {/* Projected 3D Signal Strength (RSSI / SNR) & Connectivity Tags */}
+          {fleetPanelOpen && show3DTopologyLabels && fleetScreenTags.length > 0 && (
+            <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+              {fleetScreenTags.map((tag) => {
+                const isWeak = tag.online && ((tag.rssi ?? -70) < -75 || (tag.snr ?? 10) < 8);
+                const borderColor = !tag.online
+                  ? 'border-rose-400/70 bg-[#2a1014]/90 text-rose-200'
+                  : tag.linkMode === 'mesh'
+                  ? 'border-cyan-400/75 bg-[#09232a]/90 text-cyan-100'
+                  : isWeak
+                  ? 'border-amber-400/75 bg-[#291e09]/90 text-amber-100'
+                  : 'border-emerald-400/70 bg-[#0b231b]/90 text-emerald-100';
+                return (
+                  <div
+                    key={tag.id}
+                    style={{ left: `${tag.x}px`, top: `${tag.y}px` }}
+                    className={`absolute -translate-x-1/2 -translate-y-full rounded border px-1.5 py-0.5 text-[9px] font-mono tabular-nums shadow-md whitespace-nowrap ${borderColor}`}
+                  >
+                    <span className="font-semibold">
+                      {tag.id.replace('rover-', 'R')}
+                      {tag.isSupervisory ? '★' : ''}
+                    </span>{' '}
+                    {tag.online ? (
+                      <span>
+                        {tag.rssi !== undefined ? `${tag.rssi}dBm` : 'OK'}
+                        {tag.snr !== undefined ? ` · ${tag.snr}dB` : ''}
+                        {tag.linkMode === 'mesh' && tag.nextHop
+                          ? ` ↳${tag.nextHop.replace('rover-', 'R')}`
+                          : ''}
+                      </span>
+                    ) : (
+                      <span>OFFLINE</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <FleetNetworkPanel
+            open={fleetPanelOpen}
+            onClose={() => setFleetPanelOpen(false)}
+            onSnapshot={handleFleetSnapshot}
+            show3DLabels={show3DTopologyLabels}
+            onToggle3DLabels={() => setShow3DTopologyLabels((v) => !v)}
+            externalSimulator={fleetSimRef.current}
+          />
+
+          <ControlRoomConsole
+            open={inControlRoom}
+            snapshot={fleetLiveSnap}
+            selectedField={selectedRoomField}
+            onSelectField={handleRoomSelectField}
+            selectedBotId={selectedRoomBotId}
+            onSelectBot={handleRoomSelectBot}
+            roomViewMode={roomViewMode}
+            onChangeRoomViewMode={handleRoomChangeViewMode}
+            onCommandBot={handleRoomCommandBot}
+            onSetTool={handleRoomSetTool}
+            onManualInput={handleRoomManualInput}
+            onExitRoom={exitControlRoom}
+          />
         </>
       )}
 
@@ -2229,98 +2956,9 @@ export const Rover3DGame: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Top-Left HUD Stack: Telemetry Badge + Collision Halt Banner + Live Event Console */}
-      <div
-        className={`pointer-events-none absolute top-4 left-4 z-10 flex flex-col gap-2 ${
-          rightPanelOpen
-            ? panelExpanded && rightPanelTab === 'analytics'
-              ? 'w-[min(450px,calc(100vw-600px))]'
-              : 'w-[min(520px,calc(100vw-418px))]'
-            : 'w-[min(560px,92vw)]'
-        }`}
-      >
-        <div className="pointer-events-auto rounded-lg bg-[#111917]/92 border border-white/12 px-4 py-2.5 text-white shadow-lg">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-            <span className="font-semibold tracking-tight text-emerald-300">
-              {phase === 'workshop' ? '3D Rover Workshop' : CROP_FIELD_BY_ID[fieldType].name}
-            </span>
-            <span className="text-white/30" aria-hidden="true">
-              ·
-            </span>
-            {phase === 'workshop' ? (
-              <span className="font-mono tabular-nums text-slate-200">
-                Assembly {installedSet.size}/{ROVER_PARTS.length}
-              </span>
-            ) : (
-              <span
-                className={`font-mono tabular-nums ${
-                  hud.collisionHalted ? 'text-rose-300 font-semibold' : 'text-slate-200'
-                }`}
-              >
-                State: {hud.roverState}
-              </span>
-            )}
-            <span className="text-white/30" aria-hidden="true">
-              ·
-            </span>
-            <span className="font-mono tabular-nums text-amber-300">
-              Servo Aim {hud.turretYawDeg > 0 ? `+${hud.turretYawDeg}` : hud.turretYawDeg}°
-            </span>
-            <span className="text-white/30" aria-hidden="true">
-              ·
-            </span>
-            <span className="text-[11px] text-slate-400">
-              Click any part to inspect · Drag 360°
-            </span>
-          </div>
-
-          {phase === 'workshop' ? (
-            <p className="mt-1 text-xs text-slate-300 leading-snug">
-              <span className="font-semibold text-white">
-                {activeInspectSpec.step}. {activeInspectSpec.name}
-              </span>
-              <span className="text-white/35 mx-1.5" aria-hidden="true">
-                —
-              </span>
-              <span>{activeInspectSpec.specLine}</span>
-            </p>
-          ) : (
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono tabular-nums text-slate-200">
-              <span>
-                Weeds {hud.weedsEliminated}/{hud.totalWeeds}
-              </span>
-              <span className="text-white/25" aria-hidden="true">
-                ·
-              </span>
-              <span>
-                Crops {hud.cropsSafe}/{hud.totalCrops}
-              </span>
-              <span className="text-white/25" aria-hidden="true">
-                ·
-              </span>
-              <span>Nozzle {hud.nozzleTempC}°C</span>
-              <span className="text-white/25" aria-hidden="true">
-                ·
-              </span>
-              <span>Pi {hud.piTempC}°C</span>
-              <span className="text-white/25" aria-hidden="true">
-                ·
-              </span>
-              <span>{hud.cornerStatus.replace(/_/g, ' ')}</span>
-              <span className="text-white/25" aria-hidden="true">
-                ·
-              </span>
-              <span className="text-emerald-300">Score {hud.score}</span>
-            </div>
-          )}
-
-          {phase === 'field' && (
-            <p className="mt-1 text-[11px] text-slate-300 truncate">{hud.statusNote}</p>
-          )}
-        </div>
-
-        {/* Active Collision Halt Alert Strip */}
-        {phase === 'field' && hud.roverState === 'OBSTACLE_HOLD' && (
+      {/* Active Collision Halt Alert Strip (only shown when halted at an obstacle) */}
+      {phase === 'field' && hud.roverState === 'OBSTACLE_HOLD' && (
+        <div className="pointer-events-none absolute top-4 left-4 z-10 flex flex-col gap-2 w-[min(520px,92vw)]">
           <div className="pointer-events-auto rounded-lg bg-[#2a1215]/95 border border-rose-500/70 px-3.5 py-2 text-white shadow-xl flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
@@ -2352,78 +2990,8 @@ export const Rover3DGame: React.FC<Props> = ({
               </button>
             </div>
           </div>
-        )}
-
-        {/* Live In-Game Event Console (shows 'Path Blocked' warnings immediately) */}
-        <div className="pointer-events-auto w-[min(430px,100%)] rounded-lg bg-[#111917]/92 border border-white/12 text-white shadow-lg overflow-hidden">
-          <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-white/10">
-            <button
-              type="button"
-              onClick={() => setConsoleOpen((o) => !o)}
-              className="flex items-center gap-1.5 text-[11px] font-mono text-slate-200 hover:text-white cursor-pointer"
-            >
-              <Terminal className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <span className="font-semibold">Event Console</span>
-              {hud.collisionCount > 0 && (
-                <span className="font-mono tabular-nums text-[10px] font-semibold text-rose-300 bg-rose-950/90 border border-rose-500/50 px-1.5 py-0.2 rounded">
-                  {hud.collisionCount} Blocked
-                </span>
-              )}
-            </button>
-            <div className="flex items-center gap-2 shrink-0">
-              {onClearLog && consoleOpen && (
-                <button
-                  type="button"
-                  onClick={onClearLog}
-                  className="text-[10.5px] text-slate-400 hover:text-white cursor-pointer"
-                >
-                  Clear
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setConsoleOpen((o) => !o)}
-                aria-label={consoleOpen ? 'Collapse event console' : 'Expand event console'}
-                className="text-slate-400 hover:text-white cursor-pointer"
-              >
-                {consoleOpen ? (
-                  <ChevronUp className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                )}
-              </button>
-            </div>
-          </div>
-
-          {consoleOpen && (
-            <div className="max-h-[108px] overflow-y-auto px-2.5 py-1.5 font-mono text-[10.5px] leading-snug space-y-1">
-              {eventLog.length === 0 ? (
-                <div className="text-slate-400">No events logged yet.</div>
-              ) : (
-                eventLog.slice(0, 10).map((line, idx) => {
-                  const isPathBlocked =
-                    line.includes('Path Blocked') || line.includes('[WARNING]');
-                  const isPlanner = line.includes('[Planner]');
-                  return (
-                    <div
-                      key={idx}
-                      className={
-                        isPathBlocked
-                          ? 'text-rose-200 bg-rose-950/65 border-l-2 border-rose-500 pl-1.5 py-0.5 rounded-r'
-                          : isPlanner
-                          ? 'text-amber-200'
-                          : 'text-slate-300'
-                      }
-                    >
-                      {line}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          )}
         </div>
-      </div>
+      )}
 
       {/* Unified inspector: camera sensors, field configuration, collision diagnostics, specifications, and analytics */}
       <RoverRightPanel
@@ -2989,10 +3557,10 @@ export const Rover3DGame: React.FC<Props> = ({
                         ? 'bg-emerald-600/30 border border-emerald-400/50 text-emerald-200'
                         : 'bg-white/10 hover:bg-white/15 text-slate-200'
                     }`}
-                    title="Toggle Dual Live Camera panel (I)"
+                    title="Toggle Live Camera panel (I)"
                   >
                     <PanelRight className="w-3.5 h-3.5" />
-                    <span>Dual Cam</span>
+                    <span>Camera</span>
                   </button>
 
                   <button

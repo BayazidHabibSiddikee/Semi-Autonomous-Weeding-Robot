@@ -1,0 +1,1775 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import * as d3 from 'd3';
+import {
+  Activity,
+  AlertTriangle,
+  ArrowUpRight,
+  Battery,
+  Compass,
+  Flame,
+  Home,
+  LockKeyhole,
+  Pause,
+  Play,
+  RadioTower,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+  Sprout,
+  WifiOff,
+  Wrench,
+  Zap,
+} from 'lucide-react';
+import {
+  BotCommandMode,
+  FleetDigitalTwinSimulator,
+  FleetDigitalTwinSnapshot,
+} from '../game/fleetNetworkSimulator';
+import { TreatmentToolType } from '../game/types';
+import {
+  ALL_CULTIVATED_FIELDS,
+  CONTROL_CENTER_BOUNDS,
+  CultivatedPlotSpec,
+  ESTATE_FIELDS,
+  ESTATE_HALF_X,
+  ESTATE_HALF_Z,
+  EstateFieldId,
+  FARM_ROAD_SEGMENTS,
+} from '../game/worldLayout';
+
+interface Props {
+  estopActive: boolean;
+  sharedFleetSimulator?: FleetDigitalTwinSimulator;
+  onLogEvent?: (msg: string) => void;
+  onOpenSimulationLab?: () => void;
+}
+
+type SectorFilter = 'all' | EstateFieldId;
+type LinkFilter = 'all' | 'direct' | 'mesh' | 'offline';
+type TopoLayoutMode = 'estate' | 'force';
+
+interface SignalNodeDatum {
+  id: string;
+  label: string;
+  fieldId: EstateFieldId | 'hub';
+  isGateway: boolean;
+  isSupervisory: boolean;
+  online: boolean;
+  activeMission: boolean;
+  firing: boolean;
+  stateLabel: string;
+  linkMode: 'direct' | 'mesh' | 'offline';
+  nextHop: string | null;
+  hopCount: number;
+  rssi: number;
+  snr: number;
+  batteryPct: number;
+  distGwM: number;
+  matchesFilter: boolean;
+  x: number;
+  y: number;
+  fx?: number | null;
+  fy?: number | null;
+}
+
+interface SignalLinkDatum {
+  id: string;
+  sourceId: string;
+  targetId: string;
+  kind: 'gateway' | 'mesh-hop';
+  sourceX: number;
+  sourceY: number;
+  targetX: number;
+  targetY: number;
+  online: boolean;
+  linkMode: 'direct' | 'mesh' | 'offline';
+  rssi: number;
+  snr: number;
+  color: string;
+  width: number;
+  opacity: number;
+  qualityLabel: string;
+  matchesFilter: boolean;
+  labelT: number;
+}
+
+const D3_SVG_W = 520;
+const D3_SVG_H = 390;
+const D3_PAD_X = 34;
+const D3_PAD_Y = 28;
+
+function clampVal(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
+
+function computeSignalHealthLabel(
+  online: boolean,
+  rssi: number,
+  snr: number
+): { label: string; textClass: string; strokeColor: string } {
+  if (!online) return { label: 'Offline', textClass: 'text-rose-700', strokeColor: '#f87171' };
+  if (rssi >= -75 && snr >= 8) {
+    return { label: 'Strong', textClass: 'text-emerald-700', strokeColor: '#34d399' };
+  }
+  if (rssi >= -92 && snr >= 3) {
+    return { label: 'Degraded', textClass: 'text-amber-700', strokeColor: '#fbbf24' };
+  }
+  return { label: 'Marginal', textClass: 'text-orange-700', strokeColor: '#fb923c' };
+}
+
+export const ControlCenterView: React.FC<Props> = ({
+  estopActive,
+  sharedFleetSimulator,
+  onLogEvent,
+  onOpenSimulationLab,
+}) => {
+  const localSimRef = useRef<FleetDigitalTwinSimulator | null>(null);
+  const sim = useMemo(() => {
+    if (sharedFleetSimulator) return sharedFleetSimulator;
+    if (!localSimRef.current) {
+      localSimRef.current = new FleetDigitalTwinSimulator();
+    }
+    return localSimRef.current;
+  }, [sharedFleetSimulator]);
+
+  const [snap, setSnap] = useState<FleetDigitalTwinSnapshot>(() => sim.getSnapshot());
+  const [simRunning, setSimRunning] = useState<boolean>(true);
+  const [sectorFilter, setSectorFilter] = useState<SectorFilter>('all');
+  const [linkFilter, setLinkFilter] = useState<LinkFilter>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [selectedBotId, setSelectedBotId] = useState<string>('rover-01');
+  const [hoveredBotId, setHoveredBotId] = useState<string | null>(null);
+  const [topoLayout, setTopoLayout] = useState<TopoLayoutMode>('estate');
+  const [showOfflineLinks, setShowOfflineLinks] = useState<boolean>(true);
+
+  const d3SvgRef = useRef<SVGSVGElement | null>(null);
+  const d3ZoomRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
+  const d3ForcePosRef = useRef<Map<string, { x: number; y: number }>>(new Map());
+
+  // Radio environment configuration mirrored with the simulator
+  const [rangeM, setRangeM] = useState<number>(() => sim.config.rangeM);
+  const [latencyMs, setLatencyMs] = useState<number>(() => sim.config.latencyMs);
+  const [packetLossPct, setPacketLossPct] = useState<number>(() =>
+    Math.round(sim.config.packetLoss * 100)
+  );
+  const [interferenceDb, setInterferenceDb] = useState<number>(() => sim.config.interferenceDb);
+  const [meshEnabled, setMeshEnabled] = useState<boolean>(() => sim.config.meshEnabled);
+  const [gatewayFailed, setGatewayFailed] = useState<boolean>(() => sim.config.gatewayFailed);
+
+  // Sync radio parameters to simulator
+  useEffect(() => {
+    sim.config.rangeM = rangeM;
+    sim.config.latencyMs = latencyMs;
+    sim.config.packetLoss = packetLossPct / 100;
+    sim.config.interferenceDb = interferenceDb;
+    sim.config.meshEnabled = meshEnabled;
+    sim.config.gatewayFailed = gatewayFailed;
+  }, [sim, rangeM, latencyMs, packetLossPct, interferenceDb, meshEnabled, gatewayFailed]);
+
+  // Step simulation at steady 4 Hz when active
+  useEffect(() => {
+    setSnap(sim.getSnapshot());
+    if (!simRunning) return;
+    let lastTs = performance.now();
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      const dt = (now - lastTs) / 1000;
+      lastTs = now;
+      if (!estopActive) {
+        sim.step(dt);
+      }
+      setSnap(sim.getSnapshot());
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [sim, simRunning, estopActive]);
+
+  const refreshNow = () => {
+    setSnap(sim.getSnapshot());
+  };
+
+  const handleDispatchCommand = (
+    target: string | 'all' | EstateFieldId,
+    mode: BotCommandMode
+  ) => {
+    if (estopActive && mode !== 'hold') {
+      onLogEvent?.('[Control Center] Motion command blocked while Software E-Stop is active.');
+      return;
+    }
+    sim.setBotCommand(target, mode);
+    refreshNow();
+    onLogEvent?.(`[Control Center] Command "${mode}" dispatched to ${target}.`);
+  };
+
+  const handleChangeTool = (target: string, tool: TreatmentToolType) => {
+    sim.setBotTool(target, tool);
+    refreshNow();
+    onLogEvent?.(`[Control Center] Switched ${target} attachment tool to ${tool}.`);
+  };
+
+  const handleResetFleet = () => {
+    sim.reset();
+    setRangeM(sim.config.rangeM);
+    setLatencyMs(sim.config.latencyMs);
+    setPacketLossPct(Math.round(sim.config.packetLoss * 100));
+    setInterferenceDb(sim.config.interferenceDb);
+    setMeshEnabled(sim.config.meshEnabled);
+    setGatewayFailed(sim.config.gatewayFailed);
+    refreshNow();
+    onLogEvent?.('[Control Center] Reset 12-robot fleet and 50 environmental sensors.');
+  };
+
+  // Aggregated fleet & sector health metrics
+  const {
+    totalWeedsCleared,
+    avgBatteryPct,
+    avgRssiDbm,
+    lowBatteryCount,
+    sectorSummaries,
+    sensorBySector,
+  } = useMemo(() => {
+    const weedsSum = snap.nodes.reduce((acc, n) => acc + n.weeds_cleared, 0);
+    const battSum = snap.nodes.reduce((acc, n) => acc + n.payload.battery_pct, 0);
+    const onlineNodes = snap.nodes.filter((n) => n.online);
+    const rssiSum = onlineNodes.reduce((acc, n) => acc + n.payload.rssi_dbm, 0);
+    const lowBatt = snap.nodes.filter((n) => n.payload.battery_pct < 35).length;
+
+    const sectors = ESTATE_FIELDS.map((field) => {
+      const bots = snap.nodes.filter((n) => n.field_id === field.id);
+      const online = bots.filter((b) => b.online).length;
+      const weeds = bots.reduce((acc, b) => acc + b.weeds_cleared, 0);
+      const avgBatt = Math.round(
+        bots.reduce((acc, b) => acc + b.payload.battery_pct, 0) / Math.max(1, bots.length)
+      );
+      return {
+        ...field,
+        total: bots.length,
+        online,
+        weeds,
+        avgBatt,
+      };
+    });
+
+    const sensorMap = ESTATE_FIELDS.map((field) => {
+      const items = snap.sensors.items.filter((s) => s.fieldId === field.id);
+      const online = items.filter((s) => s.online).length;
+      const moisture =
+        items.reduce((acc, s) => acc + s.moisturePct, 0) / Math.max(1, items.length);
+      const temp = items.reduce((acc, s) => acc + s.soilTempC, 0) / Math.max(1, items.length);
+      return {
+        id: field.id,
+        label: field.shortLabel,
+        crop: field.defaultCrop,
+        total: items.length,
+        online,
+        moisture: moisture.toFixed(1),
+        temp: temp.toFixed(1),
+      };
+    });
+
+    return {
+      totalWeedsCleared: weedsSum,
+      avgBatteryPct: Math.round(battSum / Math.max(1, snap.nodes.length)),
+      avgRssiDbm:
+        onlineNodes.length > 0 ? Math.round(rssiSum / onlineNodes.length) : null,
+      lowBatteryCount: lowBatt,
+      sectorSummaries: sectors,
+      sensorBySector: sensorMap,
+    };
+  }, [snap]);
+
+  const filteredNodes = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return snap.nodes.filter((node) => {
+      if (sectorFilter !== 'all' && node.field_id !== sectorFilter) return false;
+      if (linkFilter !== 'all' && node.link_mode !== linkFilter) return false;
+      if (q) {
+        const hay = `${node.device_id} ${node.field_id} ${node.payload.state} ${node.tool}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [snap.nodes, sectorFilter, linkFilter, searchQuery]);
+
+  const selectedBot =
+    snap.nodes.find((n) => n.device_id === selectedBotId) ?? snap.nodes[0];
+
+  const inspectedBot =
+    (hoveredBotId ? snap.nodes.find((n) => n.device_id === hoveredBotId) : undefined) ??
+    selectedBot;
+
+  // D3 linear scales mapping 3D estate coordinates & signal telemetry (RSSI / SNR)
+  const { xScale, yScale, rssiWidthScale, snrOpacityScale } = useMemo(
+    () => ({
+      xScale: d3
+        .scaleLinear()
+        .domain([-ESTATE_HALF_X, ESTATE_HALF_X])
+        .range([D3_PAD_X, D3_SVG_W - D3_PAD_X])
+        .clamp(true),
+      yScale: d3
+        .scaleLinear()
+        .domain([-ESTATE_HALF_Z, ESTATE_HALF_Z])
+        .range([D3_PAD_Y, D3_SVG_H - D3_PAD_Y])
+        .clamp(true),
+      rssiWidthScale: d3.scaleLinear().domain([-112, -48]).range([1.2, 4.4]).clamp(true),
+      snrOpacityScale: d3.scaleLinear().domain([-2, 16]).range([0.42, 0.96]).clamp(true),
+    }),
+    []
+  );
+
+  // Build D3 node & RSSI/SNR signal link datasets from live telemetry
+  const d3Graph = useMemo(() => {
+    const gwX = xScale(0);
+    const gwY = yScale(0);
+    const filteredIds = new Set(filteredNodes.map((n) => n.device_id));
+
+    const gatewayNode: SignalNodeDatum = {
+      id: 'GW-HUB',
+      label: snap.gateway_failed ? 'DOWN' : 'GW',
+      fieldId: 'hub',
+      isGateway: true,
+      isSupervisory: false,
+      online: !snap.gateway_failed,
+      activeMission: !snap.gateway_failed,
+      firing: false,
+      stateLabel: snap.gateway_failed ? 'GW DOWN' : 'CENTRAL GW',
+      linkMode: 'direct',
+      nextHop: null,
+      hopCount: 0,
+      rssi: 0,
+      snr: 20,
+      batteryPct: 100,
+      distGwM: 0,
+      matchesFilter: true,
+      x: gwX,
+      y: gwY,
+      fx: gwX,
+      fy: gwY,
+    };
+
+    const robotNodes: SignalNodeDatum[] = snap.nodes.map((node, idx) => {
+      const wx = node.payload.world_pose.x_m;
+      const wz = node.payload.world_pose.z_m;
+      const rssi = node.payload.rssi_dbm;
+      const snr = node.payload.snr_db;
+      const fxM = node.payload.farm_coords_m.x - 1000;
+      const fyM = node.payload.farm_coords_m.y - 750;
+      const distGwM = Math.round(Math.hypot(fxM, fyM));
+
+      let nx = xScale(wx);
+      let ny = yScale(wz);
+
+      if (topoLayout === 'force') {
+        const cached = d3ForcePosRef.current.get(node.device_id);
+        if (cached) {
+          nx = cached.x;
+          ny = cached.y;
+        } else {
+          const angle = (idx / Math.max(1, snap.nodes.length)) * Math.PI * 2;
+          const norm = node.online ? clampVal((-rssi - 46) / 62, 0.25, 1) : 1.05;
+          nx = gwX + Math.cos(angle) * (54 + norm * 125);
+          ny = gwY + Math.sin(angle) * (42 + norm * 96);
+        }
+      }
+
+      return {
+        id: node.device_id,
+        label: node.device_id.replace('rover-', 'R'),
+        fieldId: node.field_id,
+        isGateway: false,
+        isSupervisory: node.is_supervisory,
+        online: node.online,
+        activeMission: node.online && node.payload.mission_active,
+        firing: node.firing,
+        stateLabel: !node.online
+          ? 'OFF'
+          : node.link_mode === 'mesh'
+          ? `M${node.hop_count}`
+          : node.payload.state === 'WEEDING'
+          ? 'WEED'
+          : node.payload.state === 'PATROL'
+          ? 'PTRL'
+          : node.payload.state === 'HOLD'
+          ? 'HOLD'
+          : node.payload.state === 'MANUAL'
+          ? 'MAN'
+          : node.payload.state === 'RETURNING'
+          ? 'RET'
+          : 'AUTO',
+        linkMode: node.link_mode,
+        nextHop: node.next_hop,
+        hopCount: node.hop_count,
+        rssi,
+        snr,
+        batteryPct: node.payload.battery_pct,
+        distGwM,
+        matchesFilter: filteredIds.has(node.device_id),
+        x: nx,
+        y: ny,
+      };
+    });
+
+    if (topoLayout === 'force') {
+      const simNodes: SignalNodeDatum[] = [gatewayNode, ...robotNodes];
+      const forceLinks = robotNodes.map((r) => {
+        const targetId =
+          r.linkMode === 'mesh' && r.nextHop && robotNodes.some((n) => n.id === r.nextHop)
+            ? r.nextHop
+            : 'GW-HUB';
+        const atten = clampVal((-r.rssi - 46) / 62, 0.2, 1.05);
+        return {
+          source: r.id,
+          target: targetId,
+          distance: r.online ? 54 + atten * 110 : 162,
+        };
+      });
+
+      const forceSim = d3
+        .forceSimulation<SignalNodeDatum>(simNodes)
+        .force(
+          'link',
+          d3
+            .forceLink<SignalNodeDatum, { source: string; target: string; distance: number }>(
+              forceLinks
+            )
+            .id((d) => d.id)
+            .distance((l) => l.distance)
+            .strength(0.72)
+        )
+        .force('charge', d3.forceManyBody<SignalNodeDatum>().strength(-120))
+        .force('collide', d3.forceCollide<SignalNodeDatum>(23))
+        .stop();
+
+      for (let i = 0; i < 42; i++) forceSim.tick();
+
+      robotNodes.forEach((n) => {
+        n.x = clampVal(n.x, D3_PAD_X, D3_SVG_W - D3_PAD_X);
+        n.y = clampVal(n.y, D3_PAD_Y, D3_SVG_H - D3_PAD_Y);
+        d3ForcePosRef.current.set(n.id, { x: n.x, y: n.y });
+      });
+    }
+
+    const nodeById = new Map<string, SignalNodeDatum>();
+    nodeById.set(gatewayNode.id, gatewayNode);
+    robotNodes.forEach((n) => nodeById.set(n.id, n));
+
+    const links: SignalLinkDatum[] = [];
+
+    robotNodes.forEach((n, idx) => {
+      const sig = computeSignalHealthLabel(n.online, n.rssi, n.snr);
+      const isMesh = n.online && n.linkMode === 'mesh';
+      const labelT = 0.52 + (idx % 3) * 0.08;
+
+      if (!n.online && !showOfflineLinks) {
+        return;
+      }
+
+      // Primary signal strength line between each active robot and the central gateway
+      const gwColor = !n.online ? '#f87171' : isMesh ? '#22d3ee' : sig.strokeColor;
+      links.push({
+        id: `gw-${n.id}`,
+        sourceId: n.id,
+        targetId: gatewayNode.id,
+        kind: 'gateway',
+        sourceX: n.x,
+        sourceY: n.y,
+        targetX: gatewayNode.x,
+        targetY: gatewayNode.y,
+        online: n.online,
+        linkMode: n.linkMode,
+        rssi: n.rssi,
+        snr: n.snr,
+        color: gwColor,
+        width: n.online ? rssiWidthScale(n.rssi) : 1.1,
+        opacity: n.online ? (isMesh ? 0.52 : snrOpacityScale(n.snr)) : 0.22,
+        qualityLabel: isMesh ? 'Mesh Link' : sig.label,
+        matchesFilter: n.matchesFilter,
+        labelT,
+      });
+
+      // Secondary hop trace when routing through a peer relay robot
+      if (isMesh && n.nextHop && nodeById.has(n.nextHop)) {
+        const relay = nodeById.get(n.nextHop)!;
+        links.push({
+          id: `hop-${n.id}->${relay.id}`,
+          sourceId: n.id,
+          targetId: relay.id,
+          kind: 'mesh-hop',
+          sourceX: n.x,
+          sourceY: n.y,
+          targetX: relay.x,
+          targetY: relay.y,
+          online: true,
+          linkMode: 'mesh',
+          rssi: n.rssi,
+          snr: n.snr,
+          color: '#22d3ee',
+          width: Math.max(1.5, rssiWidthScale(n.rssi) * 0.9),
+          opacity: 0.85,
+          qualityLabel: 'Mesh Relay',
+          matchesFilter: n.matchesFilter,
+          labelT: 0.5,
+        });
+      }
+    });
+
+    return {
+      gatewayNode,
+      nodes: [gatewayNode, ...robotNodes],
+      links,
+    };
+  }, [
+    snap,
+    filteredNodes,
+    topoLayout,
+    showOfflineLinks,
+    xScale,
+    yScale,
+    rssiWidthScale,
+    snrOpacityScale,
+  ]);
+
+  // Initialize D3 SVG structural layers & zoom/pan behavior once
+  useEffect(() => {
+    const svgEl = d3SvgRef.current;
+    if (!svgEl) return;
+    const svg = d3.select(svgEl);
+    svg.selectAll('*').remove();
+
+    const defs = svg.append('defs');
+
+    const gridPattern = defs
+      .append('pattern')
+      .attr('id', 'cc-d3-grid')
+      .attr('width', 32)
+      .attr('height', 24)
+      .attr('patternUnits', 'userSpaceOnUse');
+    gridPattern
+      .append('path')
+      .attr('d', 'M 32 0 L 0 0 0 24')
+      .attr('fill', 'none')
+      .attr('stroke', 'rgba(255,255,255,0.045)')
+      .attr('stroke-width', 0.75);
+
+    const gwGlow = defs.append('radialGradient').attr('id', 'cc-gw-glow');
+    gwGlow.append('stop').attr('offset', '0%').attr('stop-color', 'rgba(52,211,153,0.24)');
+    gwGlow.append('stop').attr('offset', '100%').attr('stop-color', 'rgba(52,211,153,0)');
+
+    svg
+      .append('rect')
+      .attr('width', D3_SVG_W)
+      .attr('height', D3_SVG_H)
+      .attr('fill', 'url(#cc-d3-grid)');
+
+    const viewport = svg.append('g').attr('class', 'cc-d3-viewport');
+    viewport.append('g').attr('class', 'cc-d3-estate-layer');
+    viewport.append('g').attr('class', 'cc-d3-rings-layer');
+    viewport.append('g').attr('class', 'cc-d3-links-layer');
+    viewport.append('g').attr('class', 'cc-d3-link-labels-layer');
+    viewport.append('g').attr('class', 'cc-d3-nodes-layer');
+
+    const zoom = d3
+      .zoom<SVGSVGElement, unknown>()
+      .scaleExtent([0.75, 3.0])
+      .on('zoom', (event) => {
+        viewport.attr('transform', event.transform.toString());
+      });
+
+    svg.call(zoom);
+    d3ZoomRef.current = zoom;
+
+    return () => {
+      svg.on('.zoom', null);
+    };
+  }, []);
+
+  // Bind and smoothly update D3 estate geometry, range rings, active RSSI/SNR lines, and nodes
+  useEffect(() => {
+    const svgEl = d3SvgRef.current;
+    if (!svgEl) return;
+    const svg = d3.select(svgEl);
+    const viewport = svg.select<SVGGElement>('g.cc-d3-viewport');
+    if (viewport.empty()) return;
+
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const txDuration = reduceMotion ? 0 : 180;
+
+    const gwX = d3Graph.gatewayNode.x;
+    const gwY = d3Graph.gatewayNode.y;
+
+    // 1. Estate 16 Crop Fields, Structured Farm Tracks & Control Hub Footprint (visible in Estate Map mode)
+    const estateLayer = viewport.select<SVGGElement>('g.cc-d3-estate-layer');
+    estateLayer.attr('opacity', topoLayout === 'estate' ? 1 : 0.14);
+
+    // Structured agricultural access tracks connecting the Control Center, inner ring & outer terraces
+    const walkwayLines = FARM_ROAD_SEGMENTS.map((seg) => ({
+      id: seg.id,
+      x1: xScale(seg.x1),
+      y1: yScale(seg.z1),
+      x2: xScale(seg.x2),
+      y2: yScale(seg.z2),
+      width: Math.max(2.6, seg.width * 3.4),
+    }));
+    estateLayer
+      .selectAll<SVGLineElement, (typeof walkwayLines)[number]>('line.estate-walkway')
+      .data(walkwayLines, (d) => d.id)
+      .join('line')
+      .attr('class', 'estate-walkway')
+      .attr('x1', (d) => d.x1)
+      .attr('y1', (d) => d.y1)
+      .attr('x2', (d) => d.x2)
+      .attr('y2', (d) => d.y2)
+      .attr('stroke', 'rgba(148,163,184,0.18)')
+      .attr('stroke-width', (d) => d.width)
+      .attr('stroke-linecap', 'round');
+
+    // 16 Cultivated Crop Field Plots (12 primary sectors + 4 outer corner terraces)
+    const fieldGroups = estateLayer
+      .selectAll<SVGGElement, CultivatedPlotSpec>('g.estate-field')
+      .data<CultivatedPlotSpec>(ALL_CULTIVATED_FIELDS, (d) => d.id)
+      .join((enter) => {
+        const g = enter.append('g').attr('class', 'estate-field');
+        g.append('rect').attr('class', 'field-rect').attr('rx', 4);
+        g.append('text')
+          .attr('class', 'field-title')
+          .attr('font-family', 'monospace')
+          .attr('font-size', '7px')
+          .attr('font-weight', '600');
+        return g;
+      });
+
+    fieldGroups
+      .select<SVGRectElement>('rect.field-rect')
+      .attr('x', (f) => xScale(f.centerX - f.plotHalfW))
+      .attr('y', (f) => yScale(f.centerZ - f.plotHalfD))
+      .attr('width', (f) => Math.max(8, xScale(f.centerX + f.plotHalfW) - xScale(f.centerX - f.plotHalfW)))
+      .attr('height', (f) => Math.max(8, yScale(f.centerZ + f.plotHalfD) - yScale(f.centerZ - f.plotHalfD)))
+      .attr('fill', (f) =>
+        sectorFilter === 'all' || sectorFilter === f.id
+          ? 'rgba(57,131,75,0.13)'
+          : 'rgba(15,23,42,0.22)'
+      )
+      .attr('stroke', (f) =>
+        sectorFilter === f.id ? 'rgba(110,231,183,0.58)' : 'rgba(93,170,87,0.34)'
+      )
+      .attr('stroke-width', (f) => (sectorFilter === f.id ? 1.4 : 0.9));
+
+    fieldGroups
+      .select<SVGTextElement>('text.field-title')
+      .attr('x', (f) => xScale(f.centerX - f.plotHalfW) + 4)
+      .attr('y', (f) => yScale(f.centerZ - f.plotHalfD) + 9)
+      .attr('fill', (f) =>
+        sectorFilter === 'all' || sectorFilter === f.id
+          ? 'rgba(167,243,208,0.72)'
+          : 'rgba(148,163,184,0.35)'
+      )
+      .text((f) => `${f.shortLabel.toUpperCase()} · ${f.defaultCrop.toUpperCase()}`);
+
+    // Central Control Room Building Footprint
+    const ccW = xScale(CONTROL_CENTER_BOUNDS.courtyardHalfW) - xScale(-CONTROL_CENTER_BOUNDS.courtyardHalfW);
+    const ccH = yScale(CONTROL_CENTER_BOUNDS.courtyardHalfD) - yScale(-CONTROL_CENTER_BOUNDS.courtyardHalfD);
+    estateLayer
+      .selectAll<SVGRectElement, number>('rect.control-hub-pad')
+      .data([1])
+      .join('rect')
+      .attr('class', 'control-hub-pad')
+      .attr('x', gwX - ccW / 2)
+      .attr('y', gwY - ccH / 2)
+      .attr('width', ccW)
+      .attr('height', ccH)
+      .attr('rx', 5)
+      .attr('fill', 'rgba(15, 29, 23, 0.72)')
+      .attr('stroke', 'rgba(148, 163, 184, 0.28)')
+      .attr('stroke-width', 1);
+
+    // 2. Dynamic LoRa Range Concentric Rings
+    const ringsLayer = viewport.select<SVGGElement>('g.cc-d3-rings-layer');
+    const maxRx = D3_SVG_W / 2 - 12;
+    const maxRy = D3_SVG_H / 2 - 12;
+    const rangeNorm = clampVal(rangeM / 2000, 0.14, 1.0);
+    const ringSpecs = [
+      { id: 'glow', factor: 0.42, isGlow: true },
+      { id: 'inner', factor: 0.55 * rangeNorm, isGlow: false },
+      { id: 'outer', factor: rangeNorm, isGlow: false },
+    ];
+
+    ringsLayer
+      .selectAll<SVGEllipseElement, (typeof ringSpecs)[number]>('ellipse.rf-ring')
+      .data(ringSpecs, (d) => d.id)
+      .join('ellipse')
+      .attr('class', 'rf-ring')
+      .attr('cx', gwX)
+      .attr('cy', gwY)
+      .attr('rx', (d) => Math.max(24, maxRx * d.factor))
+      .attr('ry', (d) => Math.max(18, maxRy * d.factor))
+      .attr('fill', (d) =>
+        d.isGlow
+          ? snap.gateway_failed
+            ? 'rgba(239,68,68,0.06)'
+            : 'url(#cc-gw-glow)'
+          : 'none'
+      )
+      .attr('stroke', (d) =>
+        d.isGlow
+          ? 'none'
+          : snap.gateway_failed
+          ? 'rgba(248,113,113,0.38)'
+          : d.id === 'outer'
+          ? 'rgba(52,211,153,0.34)'
+          : 'rgba(52,211,153,0.16)'
+      )
+      .attr('stroke-width', (d) => (d.id === 'outer' ? 1.2 : 0.9))
+      .attr('stroke-dasharray', (d) => (d.id === 'outer' ? '5 4' : '2 4'));
+
+    // 3. RSSI / SNR Signal Strength Lines Between Each Active Robot & Central Gateway
+    const linksLayer = viewport.select<SVGGElement>('g.cc-d3-links-layer');
+    const activeFocusId = hoveredBotId ?? selectedBotId;
+
+    const linkGroups = linksLayer
+      .selectAll<SVGGElement, SignalLinkDatum>('g.signal-link-group')
+      .data<SignalLinkDatum>(d3Graph.links, (d) => d.id)
+      .join(
+        (enter) => {
+          const g = enter.append('g').attr('class', 'signal-link-group').style('cursor', 'pointer');
+          g.append('line')
+            .attr('class', 'signal-halo')
+            .attr('fill', 'none')
+            .attr('stroke-linecap', 'round')
+            .attr('x1', (d) => d.targetX)
+            .attr('y1', (d) => d.targetY)
+            .attr('x2', (d) => d.sourceX)
+            .attr('y2', (d) => d.sourceY);
+          g.append('line')
+            .attr('class', 'signal-line')
+            .attr('fill', 'none')
+            .attr('stroke-linecap', 'round')
+            .attr('x1', (d) => d.targetX)
+            .attr('y1', (d) => d.targetY)
+            .attr('x2', (d) => d.sourceX)
+            .attr('y2', (d) => d.sourceY);
+          g.append('line')
+            .attr('class', 'signal-hit')
+            .attr('stroke', 'transparent')
+            .attr('stroke-width', 12)
+            .attr('x1', (d) => d.targetX)
+            .attr('y1', (d) => d.targetY)
+            .attr('x2', (d) => d.sourceX)
+            .attr('y2', (d) => d.sourceY);
+          return g;
+        },
+        (update) => update,
+        (exit) => exit.remove()
+      )
+      .on('mouseenter', (_event, d) => setHoveredBotId(d.sourceId))
+      .on('mouseleave', () => setHoveredBotId(null))
+      .on('click', (_event, d) => setSelectedBotId(d.sourceId));
+
+    linkGroups
+      .select<SVGLineElement>('line.signal-halo')
+      .attr('stroke', (d) => d.color)
+      .attr('stroke-width', (d) => d.width + 5)
+      .attr('stroke-opacity', (d) =>
+        d.online && d.sourceId === activeFocusId ? 0.24 : 0
+      )
+      .transition()
+      .duration(txDuration)
+      .ease(d3.easeLinear)
+      .attr('x1', (d) => d.targetX)
+      .attr('y1', (d) => d.targetY)
+      .attr('x2', (d) => d.sourceX)
+      .attr('y2', (d) => d.sourceY);
+
+    linkGroups
+      .select<SVGLineElement>('line.signal-line')
+      .attr('stroke', (d) => d.color)
+      .attr('stroke-width', (d) =>
+        d.sourceId === activeFocusId ? d.width + 1.15 : d.width
+      )
+      .attr('stroke-opacity', (d) => {
+        if (!d.matchesFilter) return 0.14;
+        if (d.sourceId === activeFocusId && d.online) return 1;
+        return d.opacity;
+      })
+      .attr('stroke-dasharray', (d) => {
+        if (!d.online) return '2 5';
+        if (d.kind === 'gateway' && d.linkMode === 'mesh') return '4 3';
+        if (d.kind === 'gateway' && (d.rssi < -80 || d.snr < 6)) return '7 3';
+        return null;
+      })
+      .transition()
+      .duration(txDuration)
+      .ease(d3.easeLinear)
+      .attr('x1', (d) => d.targetX)
+      .attr('y1', (d) => d.targetY)
+      .attr('x2', (d) => d.sourceX)
+      .attr('y2', (d) => d.sourceY);
+
+    linkGroups
+      .select<SVGLineElement>('line.signal-hit')
+      .attr('x1', (d) => d.targetX)
+      .attr('y1', (d) => d.targetY)
+      .attr('x2', (d) => d.sourceX)
+      .attr('y2', (d) => d.sourceY);
+
+    // 4. Unboxed RSSI / SNR Signal Readouts Positioned Radially Along Active Gateway Links
+    const labelsLayer = viewport.select<SVGGElement>('g.cc-d3-link-labels-layer');
+    const activeGatewayLinks = d3Graph.links.filter(
+      (l) => l.kind === 'gateway' && l.online
+    );
+
+    const labelSel = labelsLayer
+      .selectAll<SVGTextElement, SignalLinkDatum>('text.signal-readout')
+      .data<SignalLinkDatum>(activeGatewayLinks, (d) => d.id)
+      .join(
+        (enter) =>
+          enter
+            .append('text')
+            .attr('class', 'signal-readout')
+            .attr('text-anchor', 'middle')
+            .attr('font-family', 'monospace')
+            .style('pointer-events', 'none')
+            .style('paint-order', 'stroke')
+            .style('stroke', '#0B1410')
+            .style('stroke-width', '3.2px')
+            .style('stroke-linejoin', 'round'),
+        (update) => update,
+        (exit) => exit.remove()
+      );
+
+    labelSel
+      .attr('font-size', (d) => (d.sourceId === activeFocusId ? '8.5px' : '7.2px'))
+      .attr('font-weight', (d) => (d.sourceId === activeFocusId ? '700' : '600'))
+      .attr('fill', (d) => (d.sourceId === activeFocusId ? '#ffffff' : d.color))
+      .attr('opacity', (d) =>
+        !d.matchesFilter ? 0.25 : d.sourceId === activeFocusId ? 1 : 0.88
+      )
+      .text((d) =>
+        d.sourceId === activeFocusId
+          ? `${d.rssi}dBm · ${d.snr}dB`
+          : `${d.rssi}/${d.snr}`
+      )
+      .transition()
+      .duration(txDuration)
+      .ease(d3.easeLinear)
+      .attr('x', (d) => d.targetX + (d.sourceX - d.targetX) * d.labelT)
+      .attr('y', (d) => d.targetY + (d.sourceY - d.targetY) * d.labelT - 2);
+
+    // 5. Central Gateway Anchor & 12 Robot Nodes
+    const nodesLayer = viewport.select<SVGGElement>('g.cc-d3-nodes-layer');
+    const nodeSel = nodesLayer
+      .selectAll<SVGGElement, SignalNodeDatum>('g.signal-node')
+      .data<SignalNodeDatum>(d3Graph.nodes, (d) => d.id)
+      .join(
+        (enter) => {
+          const g = enter
+            .append('g')
+            .attr('class', 'signal-node')
+            .style('cursor', (d) => (d.isGateway ? 'default' : 'pointer'))
+            .attr('transform', (d) => `translate(${d.x}, ${d.y})`)
+            .on('mouseenter', (_event, d) => {
+              if (!d.isGateway) setHoveredBotId(d.id);
+            })
+            .on('mouseleave', () => setHoveredBotId(null))
+            .on('click', (_event, d) => {
+              if (!d.isGateway) setSelectedBotId(d.id);
+            });
+
+          g.append('circle')
+            .attr('class', 'node-focus-ring')
+            .attr('fill', 'none')
+            .attr('stroke-dasharray', '2.5 2');
+          g.append('circle').attr('class', 'node-body');
+          g.append('circle').attr('class', 'node-firing-dot');
+          g.append('text')
+            .attr('class', 'node-code')
+            .attr('text-anchor', 'middle')
+            .attr('y', 2.8)
+            .attr('fill', '#ffffff')
+            .attr('font-family', 'monospace')
+            .attr('font-weight', '700');
+          g.append('text')
+            .attr('class', 'node-meta')
+            .attr('text-anchor', 'middle')
+            .attr('font-family', 'monospace')
+            .style('paint-order', 'stroke')
+            .style('stroke', '#0B1410')
+            .style('stroke-width', '2.5px');
+          return g;
+        },
+        (update) => update,
+        (exit) => exit.remove()
+      );
+
+    nodeSel
+      .attr('opacity', (d) => (d.isGateway || d.matchesFilter ? 1 : 0.32))
+      .transition()
+      .duration(txDuration)
+      .ease(d3.easeLinear)
+      .attr('transform', (d) => `translate(${d.x}, ${d.y})`);
+
+    nodeSel
+      .select<SVGCircleElement>('circle.node-focus-ring')
+      .attr('r', (d) => (d.isGateway ? 19 : 15))
+      .attr('stroke', (d) => (d.id === hoveredBotId ? '#6ee7b7' : '#ffffff'))
+      .attr('stroke-width', (d) => (!d.isGateway && d.id === activeFocusId ? 1.5 : 0));
+
+    nodeSel
+      .select<SVGCircleElement>('circle.node-body')
+      .attr('r', (d) => (d.isGateway ? 14.5 : 10.5))
+      .attr('fill', (d) => {
+        if (d.isGateway) return d.online ? '#064e3b' : '#450a0a';
+        if (!d.online) return '#450a0a';
+        if (d.isSupervisory) return '#78350f';
+        if (d.linkMode === 'mesh') return '#083344';
+        return '#0b3b2c';
+      })
+      .attr('stroke', (d) => {
+        if (d.isGateway) return d.online ? '#34d399' : '#f87171';
+        if (!d.online) return '#f87171';
+        if (d.linkMode === 'mesh') return '#22d3ee';
+        return computeSignalHealthLabel(d.online, d.rssi, d.snr).strokeColor;
+      })
+      .attr('stroke-width', (d) => (d.isGateway ? 2.4 : d.id === activeFocusId ? 2.2 : 1.7));
+
+    nodeSel
+      .select<SVGCircleElement>('circle.node-firing-dot')
+      .attr('cx', 8)
+      .attr('cy', -8)
+      .attr('r', (d) => (!d.isGateway && d.firing && d.online ? 2.6 : 0))
+      .attr('fill', '#fb923c');
+
+    nodeSel
+      .select<SVGTextElement>('text.node-code')
+      .attr('font-size', (d) => (d.isGateway ? '8.5px' : '7.4px'))
+      .text((d) => (d.isGateway ? (d.online ? 'GW' : 'OFF') : d.label));
+
+    nodeSel
+      .select<SVGTextElement>('text.node-meta')
+      .attr('y', (d) => (d.isGateway ? 24 : 18.5))
+      .attr('font-size', '6.8px')
+      .attr('fill', (d) => {
+        if (d.isGateway) return d.online ? '#6ee7b7' : '#fca5a5';
+        return d.online ? '#cbd5e1' : '#fca5a5';
+      })
+      .text((d) => d.stateLabel);
+  }, [
+    d3Graph,
+    topoLayout,
+    sectorFilter,
+    rangeM,
+    snap.gateway_failed,
+    selectedBotId,
+    hoveredBotId,
+    xScale,
+    yScale,
+  ]);
+
+  const handleResetD3Zoom = () => {
+    const svgEl = d3SvgRef.current;
+    if (!svgEl || !d3ZoomRef.current) return;
+    d3.select(svgEl).transition().duration(220).call(d3ZoomRef.current.transform, d3.zoomIdentity);
+  };
+
+  const resetFilters = () => {
+    setSectorFilter('all');
+    setLinkFilter('all');
+    setSearchQuery('');
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Top Hub Header */}
+      <section className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-4 border-b border-[#174D36]/12">
+        <div className="space-y-1">
+          <h1 className="text-2xl font-semibold tracking-tight text-[#17211D]">
+            Fleet Control Center
+          </h1>
+          <p className="text-sm text-[#526457]">
+            <span>{snap.farm_dimensions}</span>
+            <span aria-hidden="true" className="mx-2 text-[#174D36]/30">·</span>
+            <span>12 autonomous ground rovers</span>
+            <span aria-hidden="true" className="mx-2 text-[#174D36]/30">·</span>
+            <span>50 environmental IoT sensors</span>
+            <span aria-hidden="true" className="mx-2 text-[#174D36]/30">·</span>
+            <span>AES-256-GCM authenticated telemetry</span>
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setSimRunning((r) => !r)}
+            className="px-3.5 py-2 rounded-md text-xs font-medium bg-white border border-[#174D36]/15 text-[#17211D] hover:bg-[#EFECE2] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            {simRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+            <span>{simRunning ? 'Pause Telemetry' : 'Resume Telemetry'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleDispatchCommand(sectorFilter, 'auto')}
+            disabled={estopActive}
+            className="px-3.5 py-2 rounded-md text-xs font-semibold bg-[#174D36] hover:bg-[#1E6044] disabled:opacity-45 text-white transition-colors flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+          >
+            <Play className="w-3.5 h-3.5" />
+            <span>{sectorFilter === 'all' ? 'Run All 12' : `Run ${sectorFilter}`}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleDispatchCommand(sectorFilter, 'hold')}
+            className="px-3.5 py-2 rounded-md text-xs font-medium bg-white border border-[#174D36]/15 text-[#17211D] hover:bg-[#EFECE2] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Pause className="w-3.5 h-3.5" />
+            <span>Hold</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleDispatchCommand(sectorFilter, 'return')}
+            disabled={estopActive}
+            className="px-3.5 py-2 rounded-md text-xs font-medium bg-white border border-[#174D36]/15 text-[#17211D] hover:bg-[#EFECE2] disabled:opacity-45 transition-colors flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+          >
+            <Home className="w-3.5 h-3.5" />
+            <span>Recall</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleResetFleet}
+            title="Reset fleet simulation state"
+            className="px-3 py-2 rounded-md text-xs font-medium bg-white border border-[#174D36]/15 text-[#526457] hover:text-[#17211D] hover:bg-[#EFECE2] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Reset</span>
+          </button>
+
+          {onOpenSimulationLab && (
+            <button
+              type="button"
+              onClick={onOpenSimulationLab}
+              className="px-3.5 py-2 rounded-md text-xs font-semibold bg-[#5DAA57] hover:bg-[#4F984A] text-white transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <span>Open 3D Estate</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* Active Safety / Gateway Alerts */}
+      {(estopActive || snap.gateway_failed) && (
+        <div
+          role="alert"
+          className="rounded-lg border border-rose-300 bg-rose-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm text-rose-900"
+        >
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0" />
+            <span>
+              {estopActive
+                ? 'Software E-Stop is latched. Clear the global E-Stop in the top bar before resuming autonomous motion.'
+                : 'Central LoRa Gateway outage simulated. Rovers have transitioned to LOCAL_FALLBACK autonomous safety mode.'}
+            </span>
+          </div>
+          {snap.gateway_failed && !estopActive && (
+            <button
+              type="button"
+              onClick={() => setGatewayFailed(false)}
+              className="px-3 py-1.5 rounded-md text-xs font-semibold bg-rose-700 hover:bg-rose-800 text-white cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Restore Gateway
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Row 1: 4-Column Fleet & Communication KPI Strip */}
+      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white border border-[#174D36]/12 rounded-lg p-4 space-y-1.5">
+          <div className="flex items-center justify-between text-xs font-medium text-[#526457]">
+            <span>Fleet Connectivity</span>
+            <RadioTower className="w-4 h-4 text-[#174D36]" />
+          </div>
+          <div className="text-2xl font-semibold text-[#17211D] font-mono tabular-nums">
+            {snap.online_devices} / 12
+          </div>
+          <div className="text-xs text-[#526457] tabular-nums">
+            {snap.direct_devices} direct · {snap.mesh_devices} mesh · {snap.offline_devices} offline
+          </div>
+        </div>
+
+        <div className="bg-white border border-[#174D36]/12 rounded-lg p-4 space-y-1.5">
+          <div className="flex items-center justify-between text-xs font-medium text-[#526457]">
+            <span>Mission Health</span>
+            <Sprout className="w-4 h-4 text-[#39834B]" />
+          </div>
+          <div className="text-2xl font-semibold text-[#17211D] font-mono tabular-nums">
+            {totalWeedsCleared} weeds
+          </div>
+          <div className="text-xs text-[#526457] tabular-nums">
+            Avg battery {avgBatteryPct}% · {lowBatteryCount === 0 ? 'All packs nominal' : `${lowBatteryCount} low pack`}
+          </div>
+        </div>
+
+        <div className="bg-white border border-[#174D36]/12 rounded-lg p-4 space-y-1.5">
+          <div className="flex items-center justify-between text-xs font-medium text-[#526457]">
+            <span>Teleop Link Latency</span>
+            <Activity className="w-4 h-4 text-[#174D36]" />
+          </div>
+          <div
+            className={`text-2xl font-semibold font-mono tabular-nums ${
+              snap.teleop.within_target ? 'text-[#174D36]' : 'text-amber-700'
+            }`}
+          >
+            {snap.teleop.last_rtt_ms} ms
+          </div>
+          <div className="text-xs text-[#526457] tabular-nums">
+            Target ≤ {snap.teleop.target_limit_ms} ms ·{' '}
+            {snap.teleop.within_target ? 'Within budget' : 'Above target'}
+          </div>
+        </div>
+
+        <div className="bg-white border border-[#174D36]/12 rounded-lg p-4 space-y-1.5">
+          <div className="flex items-center justify-between text-xs font-medium text-[#526457]">
+            <span>Radio & Sensor Health</span>
+            <ShieldCheck className="w-4 h-4 text-[#174D36]" />
+          </div>
+          <div className="text-2xl font-semibold text-[#17211D] font-mono tabular-nums">
+            {snap.sensors.online} / {snap.sensors.total}
+          </div>
+          <div className="text-xs text-[#526457] tabular-nums">
+            {avgRssiDbm !== null ? `Avg ${avgRssiDbm} dBm` : 'No gateway signal'} · {snap.radio.rx_frames} RX · {snap.rejected_packets} blocked
+          </div>
+        </div>
+      </section>
+
+      {/* Row 2: Main 2-Column Command Split */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        {/* Left: Live D3 Signal Strength Topology & LoRa Radio Link Controls */}
+        <div className="lg:col-span-5 bg-white border border-[#174D36]/12 rounded-lg p-4 flex flex-col justify-between gap-4">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold text-[#17211D]">
+                  Gateway Signal Topology (D3)
+                </h2>
+                <p className="text-xs text-[#526457] tabular-nums">
+                  <span>{snap.online_devices}/12 active links</span>
+                  <span aria-hidden="true" className="mx-1.5 text-[#174D36]/30">·</span>
+                  <span>{snap.radio.transport === 'simulated_lora_mesh' ? 'Mesh + Direct' : 'Direct Star'}</span>
+                  <span aria-hidden="true" className="mx-1.5 text-[#174D36]/30">·</span>
+                  <span>{snap.radio.mesh_forwarded_frames} relayed</span>
+                </p>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center rounded-md bg-[#F5F2E8] p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setTopoLayout('estate')}
+                    className={`px-2 py-1 rounded font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                      topoLayout === 'estate'
+                        ? 'bg-white text-[#17211D] shadow-xs'
+                        : 'text-[#526457] hover:text-[#17211D]'
+                    }`}
+                  >
+                    Estate XY
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTopoLayout('force')}
+                    className={`px-2 py-1 rounded font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                      topoLayout === 'force'
+                        ? 'bg-white text-[#17211D] shadow-xs'
+                        : 'text-[#526457] hover:text-[#17211D]'
+                    }`}
+                  >
+                    D3 Force
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowOfflineLinks((v) => !v)}
+                  className={`px-2 py-1 rounded text-[11px] font-medium border cursor-pointer whitespace-nowrap ${
+                    showOfflineLinks
+                      ? 'bg-white border-[#174D36]/15 text-[#526457] hover:text-[#17211D]'
+                      : 'bg-[#174D36] border-[#174D36] text-white'
+                  }`}
+                >
+                  {showOfflineLinks ? 'All Nodes' : 'Active Only'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleResetD3Zoom}
+                  title="Reset D3 map zoom and pan"
+                  aria-label="Reset D3 map zoom"
+                  className="p-1.5 rounded bg-[#F5F2E8] hover:bg-[#EAE5D5] text-[#526457] hover:text-[#17211D] cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-lg bg-[#0B1410] border border-[#174D36]/20 p-2 space-y-2">
+              <svg
+                ref={d3SvgRef}
+                viewBox={`0 0 ${D3_SVG_W} ${D3_SVG_H}`}
+                className="w-full h-auto rounded bg-[#0B1410] cursor-grab active:cursor-grabbing select-none"
+                role="img"
+                aria-label="D3 signal strength topology showing RSSI and SNR lines from active robots to the central gateway"
+              />
+
+              {/* Live Hovered / Selected Signal Vector Readout & Line Legend */}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-1 border-t border-white/10 text-[11px] text-slate-300 font-mono tabular-nums">
+                {inspectedBot ? (
+                  <div className="truncate">
+                    <span className="font-semibold text-white">{inspectedBot.device_id}</span>
+                    <span aria-hidden="true" className="mx-1.5 text-slate-500">·</span>
+                    <span>
+                      {inspectedBot.online
+                        ? `${inspectedBot.payload.rssi_dbm} dBm / SNR ${inspectedBot.payload.snr_db} dB`
+                        : 'No gateway link'}
+                    </span>
+                    <span aria-hidden="true" className="mx-1.5 text-slate-500">·</span>
+                    <span className="text-slate-400">
+                      {inspectedBot.link_mode === 'mesh' && inspectedBot.next_hop
+                        ? `via ${inspectedBot.next_hop.replace('rover-', 'R')}`
+                        : inspectedBot.online
+                        ? 'Direct GW'
+                        : 'Fallback'}
+                    </span>
+                  </div>
+                ) : (
+                  <span className="text-slate-400">Hover or click any signal line</span>
+                )}
+
+                <div className="flex items-center gap-3 text-[10px] font-sans text-slate-400 shrink-0">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="inline-block w-3 h-0.5 bg-emerald-400" />
+                    Strong
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="inline-block w-3 h-0.5 bg-amber-400" />
+                    Degraded
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="inline-block w-3 h-0.5 bg-cyan-400" />
+                    Mesh
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="inline-block w-3 h-0.5 border-t border-dashed border-rose-400" />
+                    Offline
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Radio Propagation & Security Drill Controls (Hairline separated, no nested boxes) */}
+          <div className="pt-3 border-t border-[#174D36]/10 space-y-3">
+            <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-xs">
+              <label className="space-y-1 text-[#526457]">
+                <span className="flex justify-between font-mono tabular-nums">
+                  <span>LoRa Range</span>
+                  <span className="text-[#17211D] font-semibold">{rangeM} m</span>
+                </span>
+                <input
+                  type="range"
+                  min={250}
+                  max={2200}
+                  step={50}
+                  value={rangeM}
+                  onChange={(e) => setRangeM(Number(e.target.value))}
+                  className="w-full accent-[#174D36] cursor-pointer"
+                />
+              </label>
+
+              <label className="space-y-1 text-[#526457]">
+                <span className="flex justify-between font-mono tabular-nums">
+                  <span>Base Latency</span>
+                  <span className="text-[#17211D] font-semibold">{latencyMs} ms</span>
+                </span>
+                <input
+                  type="range"
+                  min={15}
+                  max={220}
+                  step={5}
+                  value={latencyMs}
+                  onChange={(e) => setLatencyMs(Number(e.target.value))}
+                  className="w-full accent-[#174D36] cursor-pointer"
+                />
+              </label>
+
+              <label className="space-y-1 text-[#526457]">
+                <span className="flex justify-between font-mono tabular-nums">
+                  <span>Packet Loss</span>
+                  <span className="text-[#17211D] font-semibold">{packetLossPct}%</span>
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={45}
+                  step={1}
+                  value={packetLossPct}
+                  onChange={(e) => setPacketLossPct(Number(e.target.value))}
+                  className="w-full accent-[#174D36] cursor-pointer"
+                />
+              </label>
+
+              <label className="space-y-1 text-[#526457]">
+                <span className="flex justify-between font-mono tabular-nums">
+                  <span>RF Interference</span>
+                  <span className="text-[#17211D] font-semibold">{interferenceDb} dB</span>
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={18}
+                  step={1}
+                  value={interferenceDb}
+                  onChange={(e) => setInterferenceDb(Number(e.target.value))}
+                  className="w-full accent-[#174D36] cursor-pointer"
+                />
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#174D36]/10">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setMeshEnabled((v) => !v)}
+                  className={`px-2.5 py-1.5 rounded text-xs font-medium cursor-pointer whitespace-nowrap ${
+                    meshEnabled
+                      ? 'bg-[#174D36] text-white'
+                      : 'bg-[#F5F2E8] text-[#526457] hover:text-[#17211D]'
+                  }`}
+                >
+                  {meshEnabled ? 'Mesh Relay On' : 'Mesh Relay Off'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGatewayFailed((v) => !v)}
+                  className={`px-2.5 py-1.5 rounded text-xs font-medium cursor-pointer whitespace-nowrap ${
+                    gatewayFailed
+                      ? 'bg-rose-700 text-white'
+                      : 'bg-[#F5F2E8] text-[#526457] hover:text-[#17211D]'
+                  }`}
+                >
+                  {gatewayFailed ? 'Gateway Down' : 'Simulate Outage'}
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    sim.sendSupervisoryTeleop('HEARTBEAT_PING');
+                    refreshNow();
+                  }}
+                  className="px-2.5 py-1.5 rounded text-xs font-medium bg-[#F5F2E8] hover:bg-[#EAE5D5] text-[#17211D] cursor-pointer whitespace-nowrap"
+                >
+                  Ping Rover-01
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sim.triggerReplayAttack();
+                    refreshNow();
+                  }}
+                  className="px-2.5 py-1.5 rounded text-xs font-medium bg-[#F5F2E8] hover:bg-[#EAE5D5] text-[#17211D] cursor-pointer whitespace-nowrap"
+                >
+                  Replay Drill
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sim.triggerAuthFailure();
+                    refreshNow();
+                  }}
+                  className="px-2.5 py-1.5 rounded text-xs font-medium bg-[#F5F2E8] hover:bg-[#EAE5D5] text-[#17211D] cursor-pointer whitespace-nowrap"
+                >
+                  Spoof Drill
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Sector Summary + 12-Robot Mission Roster & Selected Rover Deck */}
+        <div className="lg:col-span-7 bg-white border border-[#174D36]/12 rounded-lg p-4 flex flex-col justify-between gap-4">
+          <div className="space-y-3">
+            {/* Sector Tabs & Search Filter */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-1 bg-[#F5F2E8] p-1 rounded-lg max-w-full overflow-x-auto">
+                <button
+                  type="button"
+                  onClick={() => setSectorFilter('all')}
+                  className={`px-2.5 py-1.5 rounded-md text-xs font-medium cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                    sectorFilter === 'all'
+                      ? 'bg-white text-[#17211D] shadow-xs'
+                      : 'text-[#526457] hover:text-[#17211D]'
+                  }`}
+                >
+                  All Sectors (12)
+                </button>
+                {sectorSummaries.map((sec) => (
+                  <button
+                    key={sec.id}
+                    type="button"
+                    onClick={() => setSectorFilter(sec.id)}
+                    className={`px-2.5 py-1.5 rounded-md text-xs font-medium cursor-pointer whitespace-nowrap shrink-0 transition-colors tabular-nums ${
+                      sectorFilter === sec.id
+                        ? 'bg-white text-[#17211D] shadow-xs'
+                        : 'text-[#526457] hover:text-[#17211D]'
+                    }`}
+                  >
+                    {sec.shortLabel} ({sec.online}/{sec.total})
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[#718071] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Filter rover or state..."
+                    aria-label="Filter rovers"
+                    className="pl-8 pr-3 py-1.5 w-44 rounded-md border border-[#174D36]/15 bg-[#FBF9F4] text-xs text-[#17211D] placeholder:text-[#718071] focus:outline-none focus:border-[#174D36]"
+                  />
+                </div>
+                <select
+                  aria-label="Filter by link mode"
+                  value={linkFilter}
+                  onChange={(e) => setLinkFilter(e.target.value as LinkFilter)}
+                  className="px-2.5 py-1.5 rounded-md border border-[#174D36]/15 bg-[#FBF9F4] text-xs text-[#17211D] focus:outline-none focus:border-[#174D36]"
+                >
+                  <option value="all">All Links</option>
+                  <option value="direct">Direct GW</option>
+                  <option value="mesh">Mesh Relay</option>
+                  <option value="offline">Offline / Fallback</option>
+                </select>
+              </div>
+            </div>
+
+            {/* 12-Robot High-Density Fleet Telemetry Table */}
+            {filteredNodes.length === 0 ? (
+              <div className="py-10 text-center space-y-2 border-y border-[#174D36]/10">
+                <p className="text-sm text-[#526457]">
+                  No rovers match the active sector or link filter.
+                </p>
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="px-3 py-1.5 rounded-md text-xs font-medium bg-[#174D36] text-white cursor-pointer"
+                >
+                  Reset Filters
+                </button>
+              </div>
+            ) : (
+              <div className="overflow-x-auto border-y border-[#174D36]/10">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-[#174D36]/10 text-[#526457] font-medium">
+                      <th className="py-2 pr-3">Rover</th>
+                      <th className="py-2 px-2">Sector</th>
+                      <th className="py-2 px-2">Mission State</th>
+                      <th className="py-2 px-2">Tool</th>
+                      <th className="py-2 px-2 text-right">Weeds</th>
+                      <th className="py-2 px-2 text-right">Battery</th>
+                      <th className="py-2 px-2 text-right">RSSI / SNR</th>
+                      <th className="py-2 pl-2 text-right">Command</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#174D36]/8">
+                    {filteredNodes.map((node) => {
+                      const selected = node.device_id === selectedBot?.device_id;
+                      const sig = computeSignalHealthLabel(
+                        node.online,
+                        node.payload.rssi_dbm,
+                        node.payload.snr_db
+                      );
+                      return (
+                        <tr
+                          key={node.device_id}
+                          onClick={() => setSelectedBotId(node.device_id)}
+                          className={`h-10 cursor-pointer transition-colors ${
+                            selected ? 'bg-[#EFECE2]' : 'hover:bg-[#F9F7F0]'
+                          }`}
+                        >
+                          <td className="py-1.5 pr-3 font-mono font-semibold text-[#17211D] whitespace-nowrap">
+                            {node.device_id}
+                            {node.is_supervisory && (
+                              <span className="ml-1.5 font-sans font-normal text-[#526457]">
+                                · Sup
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-1.5 px-2 text-[#526457] capitalize whitespace-nowrap">
+                            {node.field_id}
+                          </td>
+                          <td className="py-1.5 px-2 whitespace-nowrap">
+                            <span
+                              className={`font-mono font-medium ${
+                                node.payload.state === 'LOCAL_FALLBACK'
+                                  ? 'text-rose-700'
+                                  : node.payload.state === 'HOLD'
+                                  ? 'text-slate-600'
+                                  : node.payload.state === 'MANUAL'
+                                  ? 'text-amber-700'
+                                  : 'text-[#174D36]'
+                              }`}
+                            >
+                              {node.payload.state}
+                            </span>
+                          </td>
+                          <td className="py-1.5 px-2 text-[#526457] capitalize whitespace-nowrap">
+                            {node.tool}
+                          </td>
+                          <td className="py-1.5 px-2 text-right font-mono tabular-nums text-[#17211D]">
+                            {node.weeds_cleared}
+                          </td>
+                          <td className="py-1.5 px-2 text-right font-mono tabular-nums">
+                            <span
+                              className={
+                                node.payload.battery_pct < 35
+                                  ? 'text-amber-700 font-semibold'
+                                  : 'text-[#17211D]'
+                              }
+                            >
+                              {node.payload.battery_pct}%
+                            </span>
+                          </td>
+                          <td className="py-1.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                            {node.online ? (
+                              <span className={sig.textClass}>
+                                {node.payload.rssi_dbm} dBm · {node.payload.snr_db} dB
+                                {node.link_mode === 'mesh' && node.next_hop
+                                  ? ` · via ${node.next_hop.replace('rover-', 'R')}`
+                                  : ''}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-rose-700">
+                                <WifiOff className="w-3 h-3" />
+                                Offline
+                              </span>
+                            )}
+                          </td>
+                          <td
+                            className="py-1.5 pl-2 text-right whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleDispatchCommand(node.device_id, 'auto')}
+                                disabled={estopActive}
+                                className="px-2 py-1 rounded text-[11px] font-medium bg-[#174D36]/10 hover:bg-[#174D36] hover:text-white text-[#174D36] disabled:opacity-40 cursor-pointer"
+                              >
+                                Run
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDispatchCommand(node.device_id, 'hold')}
+                                className="px-2 py-1 rounded text-[11px] font-medium bg-[#174D36]/8 hover:bg-[#174D36]/20 text-[#17211D] cursor-pointer"
+                              >
+                                Hold
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Selected Rover Command & Diagnostics Inspector (Flat hairline footer section) */}
+          {selectedBot && (
+            <div className="pt-3 border-t border-[#174D36]/10 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs text-[#526457] tabular-nums">
+                  <span className="font-mono font-semibold text-sm text-[#17211D]">
+                    {selectedBot.device_id}
+                  </span>
+                  <span aria-hidden="true" className="mx-2">·</span>
+                  <span className="capitalize">{selectedBot.field_id} sector</span>
+                  <span aria-hidden="true" className="mx-2">·</span>
+                  <span className="font-mono">
+                    Farm ({selectedBot.payload.farm_coords_m.x}m, {selectedBot.payload.farm_coords_m.y}m)
+                  </span>
+                  <span aria-hidden="true" className="mx-2">·</span>
+                  <span className="font-mono">Seq #{selectedBot.sequence}</span>
+                </div>
+
+                <div className="flex items-center gap-1 bg-[#F5F2E8] p-0.5 rounded-md text-xs">
+                  {(
+                    [
+                      { id: 'flame', label: 'Flame', Icon: Flame },
+                      { id: 'grinder', label: 'Grinder', Icon: Wrench },
+                      { id: 'laser', label: 'Laser', Icon: Zap },
+                    ] as const
+                  ).map(({ id, label, Icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => handleChangeTool(selectedBot.device_id, id)}
+                      className={`px-2.5 py-1 rounded font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                        selectedBot.tool === id
+                          ? 'bg-[#174D36] text-white'
+                          : 'text-[#526457] hover:text-[#17211D]'
+                      }`}
+                    >
+                      <Icon className="w-3 h-3" />
+                      <span>{label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums text-[#526457]">
+                  <span className="inline-flex items-center gap-1">
+                    <Battery className="w-3.5 h-3.5 text-[#39834B]" />
+                    {selectedBot.payload.battery_pct}%
+                  </span>
+                  <span>Watchdog: {selectedBot.payload.watchdog_ok ? 'OK' : 'FAULT'}</span>
+                  <span>E-Stop: {selectedBot.payload.estop_ok && !estopActive ? 'CLEAR' : 'LATCHED'}</span>
+                  <span>Hops: {selectedBot.hop_count}</span>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleDispatchCommand(selectedBot.device_id, 'patrol')}
+                    disabled={estopActive}
+                    className="px-2.5 py-1.5 rounded text-xs font-medium bg-[#F5F2E8] hover:bg-[#EAE5D5] text-[#17211D] disabled:opacity-45 flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  >
+                    <Compass className="w-3 h-3" />
+                    <span>Patrol Rows</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDispatchCommand(selectedBot.device_id, 'return')}
+                    disabled={estopActive}
+                    className="px-2.5 py-1.5 rounded text-xs font-medium bg-[#F5F2E8] hover:bg-[#EAE5D5] text-[#17211D] disabled:opacity-45 flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  >
+                    <Home className="w-3 h-3" />
+                    <span>Recall to Hub</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Row 3: 12-Sector Environmental Sensor Health & Security Audit Stream */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        {/* Sector Soil & Climate Sensor Matrix */}
+        <div className="lg:col-span-6 bg-white border border-[#174D36]/12 rounded-lg p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold text-[#17211D]">
+                Field Environmental Sensor Network
+              </h2>
+              <p className="text-xs text-[#526457] tabular-nums">
+                50 soil moisture, temperature & humidity nodes · Avg moisture {snap.sensors.avg_moisture_pct}% · {snap.sensors.avg_soil_temp_c}°C
+              </p>
+            </div>
+          </div>
+
+          <div className="max-h-56 overflow-auto border-t border-[#174D36]/10">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-[#174D36]/10 text-[#526457] font-medium">
+                  <th className="py-2 pr-3">Sector</th>
+                  <th className="py-2 px-2">Crop</th>
+                  <th className="py-2 px-2 text-right">Sensors Online</th>
+                  <th className="py-2 px-2 text-right">Soil Moisture</th>
+                  <th className="py-2 pl-2 text-right">Soil Temp</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#174D36]/8">
+                {sensorBySector.map((sec) => (
+                  <tr key={sec.id} className="h-9">
+                    <td className="py-1.5 pr-3 font-medium text-[#17211D]">{sec.label}</td>
+                    <td className="py-1.5 px-2 text-[#526457] capitalize">{sec.crop}</td>
+                    <td className="py-1.5 px-2 text-right font-mono tabular-nums text-[#17211D]">
+                      {sec.online} / {sec.total}
+                    </td>
+                    <td className="py-1.5 px-2 text-right font-mono tabular-nums text-[#174D36]">
+                      {sec.moisture}%
+                    </td>
+                    <td className="py-1.5 pl-2 text-right font-mono tabular-nums text-[#17211D]">
+                      {sec.temp}°C
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Cryptographic Radio & Command Audit Log */}
+        <div className="lg:col-span-6 bg-white border border-[#174D36]/12 rounded-lg p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <LockKeyhole className="w-4 h-4 text-[#174D36]" />
+              <div>
+                <h2 className="text-base font-semibold text-[#17211D]">
+                  Security & Radio Telemetry Audit
+                </h2>
+                <p className="text-xs text-[#526457] tabular-nums">
+                  {snap.replay_rejections} replay drops · {snap.auth_failures} auth failures · {snap.blocked_commands} blocked commands
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                sim.triggerBlockedMotionCommand();
+                refreshNow();
+              }}
+              className="px-2.5 py-1.5 rounded text-xs font-medium bg-[#F5F2E8] hover:bg-[#EAE5D5] text-[#17211D] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <ShieldAlert className="w-3.5 h-3.5 text-amber-700" />
+              <span>Test Gate Guard</span>
+            </button>
+          </div>
+
+          <div className="bg-[#F7F8F2] border border-[#174D36]/10 rounded p-3 h-56 overflow-y-auto font-mono text-xs space-y-1.5">
+            {snap.audit_log.length === 0 ? (
+              <div className="text-[#526457]">No security or teleop events recorded yet.</div>
+            ) : (
+              snap.audit_log.map((ev) => {
+                const badgeClass =
+                  ev.kind === 'AUTH_FAILED' || ev.kind === 'REPLAY_REJECTED'
+                    ? 'text-rose-700'
+                    : ev.kind === 'CMD_BLOCKED' || ev.kind === 'MESH_REROUTE'
+                    ? 'text-amber-700'
+                    : 'text-[#174D36]';
+                return (
+                  <div key={ev.id} className="leading-relaxed text-[#17211D]">
+                    <span className="text-[#718071] tabular-nums">[{ev.time}]</span>{' '}
+                    <span className={`font-semibold ${badgeClass}`}>{ev.kind}</span>{' '}
+                    <span>{ev.message}</span>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+};
