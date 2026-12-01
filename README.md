@@ -7,6 +7,10 @@ A hardened, fail-closed agricultural weeding rover engineered to run **all-in-on
 > 2. **Project-RIPRA / Weed_Detection** — Earlier gantry-on-rails vision and laser prototype.
 
 
+## Agricultural Robotics Game Roadmap
+
+The existing field prototype is also being explored as an educational agricultural robotics game: players assemble and program robots, validate externally trained AI models, plan field coverage, and supervise a fleet. The phased product, path-planning, AI evaluation, workshop, fleet, performance and release roadmap is documented in [Agricultural Robotics Game Roadmap](docs/AGRICULTURAL_ROBOTICS_GAME_ROADMAP.md). This is a planning document; it does not imply those game features are already implemented.
+
 ## Experimental Fleet Radio Gateway
 
 An experimental fleet radio network is available on the `feat/fleet-radio-network` branch. It includes per-device AES-256-GCM packet authentication/encryption, directional key derivation, persistent replay protection, a software-in-the-loop radio simulator, an optional UART modem adapter, robot-side telemetry, authenticated fleet API endpoints, and a fleet monitor panel inside the Three.js field world.
