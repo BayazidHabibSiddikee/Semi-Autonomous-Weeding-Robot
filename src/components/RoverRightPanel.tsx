@@ -277,23 +277,23 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
     >
       {/* Top Tab Switcher + Expand & Close Buttons */}
       <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-white/10 shrink-0">
-        <div className="flex items-center gap-1 p-0.5 bg-white/8 rounded-lg">
+        <div className="min-w-0 flex-1 overflow-x-auto flex items-center gap-1 p-0.5 bg-white/8 rounded-lg">
           <button
             type="button"
             onClick={() => onChangeTab('camera')}
-            className={`px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+            className={`px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
               activeTab === 'camera'
                 ? 'bg-emerald-600 text-white'
                 : 'text-slate-300 hover:text-white'
             }`}
           >
             <Camera className="w-3.5 h-3.5" />
-            <span>Dual Sensors</span>
+            <span>Sensors</span>
           </button>
           <button
             type="button"
             onClick={() => onChangeTab('field')}
-            className={`px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+            className={`px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
               activeTab === 'field'
                 ? 'bg-emerald-600 text-white'
                 : 'text-slate-300 hover:text-white'
@@ -305,31 +305,31 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
           <button
             type="button"
             onClick={() => onChangeTab('specs')}
-            className={`px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+            className={`px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
               activeTab === 'specs'
                 ? 'bg-emerald-600 text-white'
                 : 'text-slate-300 hover:text-white'
             }`}
           >
             <Wrench className="w-3.5 h-3.5" />
-            <span>Specs</span>
+            <span>Parts</span>
           </button>
           <button
             type="button"
             onClick={() => onChangeTab('collision')}
-            className={`px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+            className={`px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
               activeTab === 'collision'
                 ? 'bg-emerald-600 text-white'
                 : 'text-slate-300 hover:text-white'
             }`}
           >
             <ShieldAlert className="w-3.5 h-3.5" />
-            <span>Collision</span>
+            <span>Safety</span>
           </button>
           <button
             type="button"
             onClick={() => onChangeTab('analytics')}
-            className={`px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+            className={`px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
               activeTab === 'analytics'
                 ? 'bg-emerald-600 text-white'
                 : 'text-slate-300 hover:text-white'
@@ -447,31 +447,50 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
           />
         ) : activeTab === 'field' ? (
           <div className="space-y-4">
-            <section className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-sm font-semibold text-white">Field environment</div>
+            <section className="space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-white truncate">{fieldSpec.name}</div>
                   <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{fieldSpec.description}</p>
                 </div>
-                <span className="rounded-md bg-emerald-500/10 px-2 py-1 text-[10px] font-mono text-emerald-300">{fieldSpec.modelClass}</span>
+                <span className="shrink-0 rounded-md bg-emerald-500/15 border border-emerald-400/25 px-2 py-0.5 text-[10px] font-mono text-emerald-300">{fieldSpec.modelClass}</span>
               </div>
-              <div className="grid grid-cols-2 gap-2 text-[11px]">
-                <div className="rounded-lg border border-white/10 bg-white/5 p-2.5"><span className="text-slate-400">Row spacing</span><div className="mt-1 text-sm font-semibold text-white">{fieldSpec.rowSpacingCm} cm</div></div>
-                <div className="rounded-lg border border-white/10 bg-white/5 p-2.5"><span className="text-slate-400">Canopy height</span><div className="mt-1 text-sm font-semibold text-white">{fieldSpec.canopyHeightCm} cm</div></div>
+              <div className="grid grid-cols-3 gap-2 text-[11px]">
+                <div className="rounded-lg border border-white/10 bg-white/5 p-2">
+                  <span className="text-[10px] text-slate-400">Row Spacing</span>
+                  <div className="mt-0.5 text-xs font-mono font-semibold tabular-nums text-white">{fieldSpec.rowSpacingCm} cm</div>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-white/5 p-2">
+                  <span className="text-[10px] text-slate-400">Canopy Height</span>
+                  <div className="mt-0.5 text-xs font-mono font-semibold tabular-nums text-white">{fieldSpec.canopyHeightCm} cm</div>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-white/5 p-2">
+                  <span className="text-[10px] text-slate-400">Weed Pressure</span>
+                  <div className="mt-0.5 text-xs font-mono font-semibold tabular-nums text-amber-300">
+                    {(allFieldStats[fieldSpec.id]?.remainingPerM2 ?? fieldSpec.weedDensityPerM2).toFixed(1)}/m²
+                  </div>
+                </div>
+              </div>
+              <div className="text-[10px] text-slate-400">
+                Dominant species: <span className="text-slate-200">{fieldSpec.dominantWeeds}</span>
               </div>
               <div className="grid grid-cols-2 gap-1.5">
                 {CROP_FIELDS.map((cf) => {
                   const active = cf.id === fieldType;
+                  const density = allFieldStats[cf.id]?.remainingPerM2 ?? cf.weedDensityPerM2;
                   return (
                     <button
                       key={cf.id}
                       type="button"
                       onClick={() => onSelectFieldType(cf.id)}
-                      className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
-                        active ? 'border-emerald-400/70 bg-emerald-600/25 text-white' : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-xs cursor-pointer transition-colors ${
+                        active ? 'border-emerald-400/70 bg-emerald-600/25 text-white' : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
                       }`}
                     >
-                      <span className="truncate font-medium">{cf.index}. {cf.shortName}</span>
+                      <div className="min-w-0">
+                        <div className="truncate font-medium">{cf.index}. {cf.shortName}</div>
+                        <div className="text-[10px] font-mono tabular-nums text-slate-400">{density.toFixed(1)} /m²</div>
+                      </div>
                       <span className="h-2.5 w-2.5 shrink-0 rounded-sm border border-white/25" style={{ backgroundColor: cf.cropAccentCss }} />
                     </button>
                   );
@@ -480,11 +499,11 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
             </section>
 
             <section className="space-y-2 border-t border-white/10 pt-3">
-              <div className="text-xs font-semibold text-white">Navigation experiment</div>
+              <div className="text-xs font-semibold text-white">Navigation &amp; Path Policy</div>
               <p className="text-[11px] leading-relaxed text-slate-400">{hud.pathDecision}</p>
               <div className="grid grid-cols-2 gap-1 rounded-lg bg-white/8 p-0.5">
-                <button type="button" onClick={() => onSetObstaclePolicy('reroute')} className={`rounded-md py-1.5 text-[11px] font-medium ${hud.obstaclePolicy === 'reroute' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}>Dynamic reroute</button>
-                <button type="button" onClick={() => onSetObstaclePolicy('hold')} className={`rounded-md py-1.5 text-[11px] font-medium ${hud.obstaclePolicy === 'hold' ? 'bg-rose-600 text-white' : 'text-slate-300 hover:text-white'}`}>Safety hold</button>
+                <button type="button" onClick={() => onSetObstaclePolicy('reroute')} className={`rounded-md py-1.5 text-[11px] font-medium cursor-pointer transition-colors ${hud.obstaclePolicy === 'reroute' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}>Dynamic reroute</button>
+                <button type="button" onClick={() => onSetObstaclePolicy('hold')} className={`rounded-md py-1.5 text-[11px] font-medium cursor-pointer transition-colors ${hud.obstaclePolicy === 'hold' ? 'bg-rose-600 text-white' : 'text-slate-300 hover:text-white'}`}>Safety hold</button>
               </div>
               <div className="grid grid-cols-3 gap-1">
                 {([
@@ -492,7 +511,7 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
                   { id: 'skip_row', label: 'Skip-row' },
                   { id: 'perimeter', label: 'Perimeter' },
                 ] as const).map((pattern) => (
-                  <button key={pattern.id} type="button" onClick={() => onSetPathPattern(pattern.id)} className={`rounded-md border py-1.5 text-[10px] font-medium ${hud.pathPattern === pattern.id ? 'border-emerald-400/70 bg-emerald-600/25 text-white' : 'border-white/10 bg-white/5 text-slate-300 hover:text-white'}`}>{pattern.label}</button>
+                  <button key={pattern.id} type="button" onClick={() => onSetPathPattern(pattern.id)} className={`rounded-md border py-1.5 text-[10px] font-medium cursor-pointer transition-colors ${hud.pathPattern === pattern.id ? 'border-emerald-400/70 bg-emerald-600/25 text-white' : 'border-white/10 bg-white/5 text-slate-300 hover:text-white'}`}>{pattern.label}</button>
                 ))}
               </div>
             </section>
@@ -501,15 +520,15 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
               <section className="space-y-2 border-t border-white/10 pt-3">
                 <div className="flex items-center justify-between"><div className="text-xs font-semibold text-white">Place field hazards</div><span className="text-[10px] text-slate-400">Ahead of rover</span></div>
                 <div className="grid grid-cols-3 gap-1.5">
-                  <button type="button" onClick={() => onDropHazard('rock')} className="rounded-md bg-white/8 py-2 text-[11px] font-medium text-slate-200 hover:bg-white/15">+ Rock</button>
-                  <button type="button" onClick={() => onDropHazard('crate')} className="rounded-md bg-white/8 py-2 text-[11px] font-medium text-slate-200 hover:bg-white/15">+ Crate</button>
-                  <button type="button" onClick={() => onDropHazard('mud')} className="rounded-md bg-white/8 py-2 text-[11px] font-medium text-slate-200 hover:bg-white/15">+ Mud</button>
+                  <button type="button" onClick={() => onDropHazard('rock')} className="rounded-md bg-white/8 py-2 text-[11px] font-medium text-slate-200 hover:bg-white/15 cursor-pointer transition-colors">+ Rock</button>
+                  <button type="button" onClick={() => onDropHazard('crate')} className="rounded-md bg-white/8 py-2 text-[11px] font-medium text-slate-200 hover:bg-white/15 cursor-pointer transition-colors">+ Crate</button>
+                  <button type="button" onClick={() => onDropHazard('mud')} className="rounded-md bg-white/8 py-2 text-[11px] font-medium text-slate-200 hover:bg-white/15 cursor-pointer transition-colors">+ Mud</button>
                 </div>
-                <button type="button" onClick={onClearHazards} className="w-full rounded-md border border-white/10 py-1.5 text-[11px] text-slate-300 hover:bg-white/8">Clear all hazards</button>
+                <button type="button" onClick={onClearHazards} className="w-full rounded-md border border-white/10 py-1.5 text-[11px] text-slate-300 hover:bg-white/8 cursor-pointer transition-colors">Clear all hazards</button>
               </section>
             )}
-            <p className="rounded-lg border border-amber-400/20 bg-amber-500/5 p-3 text-[10px] leading-relaxed text-amber-100/80">
-              The Field Editor supports plot-click hazard placement, soil moisture painting, soil moisture and compaction profiles, clear / overcast / rain atmosphere presets, and browser-saved field environments. Full terrain height sculpting and rainfall / water-flow physics remain future work.
+            <p className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-[10px] leading-relaxed text-slate-400">
+              Soil &amp; canopy parameters apply live to the 3D field plot. Use Edit Field on the viewport to paint localized moisture patches.
             </p>
           </div>
         ) : activeTab === 'camera' ? (

@@ -220,19 +220,27 @@ export const MobileAppPreview: React.FC<MobileAppPreviewProps> = ({
                   {/* Live SVG Mini-Map */}
                   <div className="rounded-lg bg-[#EEF5F0] border border-emerald-900/10 p-1">
                     <svg viewBox="0 0 240 120" className="w-full h-auto block">
-                      {/* Crop ridges */}
-                      {[0.2, 0.4, 0.6, 0.8].map((frac, idx) => (
-                        <line
-                          key={idx}
-                          x1="22"
-                          y1={frac * 120}
-                          x2="218"
-                          y2={frac * 120}
-                          stroke="#86EFAC"
-                          strokeWidth="3"
-                          strokeLinecap="round"
-                        />
-                      ))}
+                      {/* Headland boundaries */}
+                      <line x1="22" y1="8" x2="22" y2="112" stroke="#CBD5E1" strokeWidth="1" strokeDasharray="3 2" />
+                      <line x1="218" y1="8" x2="218" y2="112" stroke="#CBD5E1" strokeWidth="1" strokeDasharray="3 2" />
+                      {/* Crop ridges synced to active row count */}
+                      {Array.from({ length: Math.max(1, totalRows) }).map((_, idx) => {
+                        const frac = (idx + 1) / (Math.max(1, totalRows) + 1);
+                        const yPos = Number((frac * 120).toFixed(1));
+                        const isActiveRow = idx + 1 === currentRow;
+                        return (
+                          <line
+                            key={idx}
+                            x1="24"
+                            y1={yPos}
+                            x2="216"
+                            y2={yPos}
+                            stroke={isActiveRow ? '#10B981' : '#86EFAC'}
+                            strokeWidth={isActiveRow ? '3.5' : '2.8'}
+                            strokeLinecap="round"
+                          />
+                        );
+                      })}
 
                       {/* Waypoint polyline */}
                       {waypoints.length > 1 && (

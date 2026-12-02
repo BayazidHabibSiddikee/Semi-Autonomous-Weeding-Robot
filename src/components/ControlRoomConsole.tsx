@@ -74,11 +74,13 @@ export const ControlRoomConsole: React.FC<Props> = ({
         <div className="min-w-0">
           <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
             <RadioTower className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Control Center Desk · 12-Bot Live Ops</span>
+            <span className="truncate">
+              Control Center Desk · {snapshot.total_devices}-Bot Live Ops
+            </span>
           </div>
           <p className="text-[11px] text-slate-400 tabular-nums truncate">
-            {snapshot.online_devices}/12 bots online · {snapshot.nodes.filter((n) => n.firing).length} treating ·{' '}
-            {snapshot.teleop.last_rtt_ms} ms link
+            {snapshot.online_devices}/{snapshot.total_devices} online · {snapshot.nodes.filter((n) => n.firing).length} treating ·{' '}
+            {snapshot.surveillance_devices} scouts · {snapshot.teleop.last_rtt_ms} ms link
           </p>
         </div>
 
@@ -112,24 +114,24 @@ export const ControlRoomConsole: React.FC<Props> = ({
       </div>
 
       {/* Field Selector Tabs */}
-      <div className="flex items-center gap-1 rounded-lg bg-white/[0.06] p-1 overflow-x-auto text-[11px]">
+      <div className="flex flex-wrap items-center gap-1 rounded-lg bg-white/[0.06] p-1 text-[11px]">
         <button
           type="button"
           onClick={() => onSelectField('all')}
-          className={`px-2.5 py-1 rounded-md font-medium cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+          className={`px-2 py-1 rounded-md font-medium cursor-pointer whitespace-nowrap transition-colors ${
             selectedField === 'all'
               ? 'bg-emerald-600 text-white'
               : 'text-slate-300 hover:text-white'
           }`}
         >
-          All 12 Bots
+          All ({snapshot.total_devices})
         </button>
         {ESTATE_FIELDS.map((f) => (
           <button
             key={f.id}
             type="button"
             onClick={() => onSelectField(f.id)}
-            className={`px-2.5 py-1 rounded-md font-medium cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+            className={`px-2 py-1 rounded-md font-medium cursor-pointer whitespace-nowrap transition-colors ${
               selectedField === f.id
                 ? 'bg-emerald-600 text-white'
                 : 'text-slate-300 hover:text-white'
@@ -146,7 +148,7 @@ export const ControlRoomConsole: React.FC<Props> = ({
           <Sprout className="h-3.5 w-3.5 text-emerald-400" />
           <span>
             {selectedField === 'all'
-              ? 'All 12 Crop Sectors (16 Fields)'
+              ? `All 12 Crop Sectors (${snapshot.weeding_devices} Weed + ${snapshot.surveillance_devices} Scout)`
               : ESTATE_FIELDS.find((f) => f.id === selectedField)?.label}
           </span>
         </span>
@@ -156,7 +158,7 @@ export const ControlRoomConsole: React.FC<Props> = ({
             onClick={() => onCommandBot(selectedField, 'auto')}
             className="px-2.5 py-1 rounded-md bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/35 text-emerald-200 font-medium cursor-pointer whitespace-nowrap"
           >
-            Run {selectedField === 'all' ? 'All 12' : 'Field'}
+            Run {selectedField === 'all' ? `All ${snapshot.total_devices}` : 'Field'}
           </button>
           <button
             type="button"
@@ -175,11 +177,13 @@ export const ControlRoomConsole: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Live 12-Bot Activity Grid */}
+      {/* Live Fleet Activity Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-48 overflow-y-auto pr-0.5">
         {visibleBots.map((bot: FleetDigitalTwinSnapshot['nodes'][number]) => {
           const active = bot.device_id === selectedBot?.device_id;
-          const shortId = bot.device_id.replace('rover-', 'Bot ');
+          const shortId = bot.device_id.startsWith('scout-')
+            ? bot.device_id.replace('scout-', 'Scout ')
+            : bot.device_id.replace('rover-', 'Bot ');
           const stateCol =
             bot.command_mode === 'manual'
               ? 'text-amber-300'
@@ -187,6 +191,8 @@ export const ControlRoomConsole: React.FC<Props> = ({
               ? 'text-slate-400'
               : bot.command_mode === 'return'
               ? 'text-sky-300'
+              : bot.role === 'surveillance'
+              ? 'text-cyan-300'
               : bot.firing
               ? 'text-orange-300'
               : !bot.online
@@ -204,14 +210,15 @@ export const ControlRoomConsole: React.FC<Props> = ({
               }`}
             >
               <div className="flex items-center justify-between text-[11px] font-semibold">
-                <span className="text-white">
+                <span className={bot.role === 'surveillance' ? 'text-cyan-200' : 'text-white'}>
                   {shortId}{' '}
                   <span className="text-[9.5px] font-normal text-slate-400 uppercase">
                     {ESTATE_FIELD_BY_ID[bot.field_id as EstateFieldId]?.shortLabel ?? bot.field_id}
                   </span>
                 </span>
                 <span className="font-mono text-[10px] text-slate-300 tabular-nums">
-                  {bot.payload.battery_pct}% · {bot.weeds_cleared}w
+                  {bot.payload.battery_pct}% ·{' '}
+                  {bot.role === 'surveillance' ? `${bot.anomalies_detected}f` : `${bot.weeds_cleared}w`}
                 </span>
               </div>
               <div className={`text-[10px] font-mono truncate ${stateCol}`}>

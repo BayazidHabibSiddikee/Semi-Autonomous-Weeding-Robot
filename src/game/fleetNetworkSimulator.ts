@@ -10,6 +10,31 @@ import {
   findNearestEstateField,
   getFieldForBotIndex,
 } from './worldLayout';
+import {
+  OBSTACLE_GRID_COLS,
+  OBSTACLE_GRID_ROWS,
+  StaticBarrierCell,
+  StaticBarrierKind,
+  WorldPoint2D,
+  cellKey,
+  computeAStarPath,
+  findNearestWalkableCell,
+  getCellWorldBounds,
+  gridCellToWorld,
+  isControlCenterCell,
+  makeBarrierPreset,
+  worldToGridCell,
+} from './gridPathfinder';
+import {
+  DEFAULT_WEATHER_OVERLAY_CONFIG,
+  WEATHER_OVERLAY_STORAGE_KEY,
+  WeatherOverlayConfig,
+  computeBotWeatherEfficiency,
+  computeWeatherPathfindingImpact,
+  normalizeWeatherConfig,
+} from './weatherPhysics';
+
+export type { StaticBarrierCell, StaticBarrierKind, WeatherOverlayConfig };
 
 export type BotCommandMode = 'auto' | 'patrol' | 'hold' | 'manual' | 'return';
 
@@ -31,8 +56,44 @@ export interface RadioSimConfig {
   gatewayFailed: boolean;
 }
 
+export type BotRole = 'weeding' | 'surveillance';
+
+export type CollaborativePathMode = 'sector_split' | 'row_sync' | 'adaptive_swarm';
+
+export type SpawnLocationPreset = 'hub' | 'active_plot' | 'distributed';
+
+export interface CollaborativeLinkRecord {
+  from_id: string;
+  to_id: string;
+  link_kind: 'sector_handoff' | 'row_formation' | 'deconfliction';
+  distance_m: number;
+}
+
+export type LidarProfile = 'off' | 'standard_180' | 'hd_360' | 'long_range';
+
+export interface LidarConfig {
+  enabled: boolean;
+  profile: LidarProfile;
+  rangeM: number;
+  scanHz: number;
+  fovDeg: 180 | 270 | 360;
+}
+
+export interface MissionHistoryRecord {
+  id: string;
+  cycleLabel: string;
+  timestampLabel: string;
+  successRatePct: number;
+  areaCoveragePct: number;
+  weedsCleared: number;
+  anomaliesFlagged: number;
+  lidarActivePct: number;
+  isLive?: boolean;
+}
+
 export interface SimRobotNode {
   deviceId: string;
+  role: BotRole;
   fieldId: EstateFieldId;
   isSupervisory: boolean;
   xM: number; // World 3D scene meters around (0, 0) Control Center
@@ -48,10 +109,22 @@ export interface SimRobotNode {
   phaseUntilS: number;
   tool: TreatmentToolType;
   firing: boolean;
+  lidarEnabled: boolean;
   weedsCleared: number;
+  anomaliesDetected: number;
+  recharging: boolean;
   batteryPct: number;
   sequence: number;
-  state: 'AUTO' | 'WEEDING' | 'PATROL' | 'SUPERVISORY' | 'HOLD' | 'MANUAL' | 'RETURNING' | 'LOCAL_FALLBACK';
+  state:
+    | 'AUTO'
+    | 'WEEDING'
+    | 'PATROL'
+    | 'SUPERVISORY'
+    | 'SURVEILLANCE'
+    | 'HOLD'
+    | 'MANUAL'
+    | 'RETURNING'
+    | 'LOCAL_FALLBACK';
   activityText: string;
   estopOk: boolean;
   watchdogOk: boolean;
@@ -63,6 +136,10 @@ export interface SimRobotNode {
   snrDb: number;
   lastRxTime: number;
   ageS: number;
+  pathWaypoints: WorldPoint2D[];
+  rerouteCount: number;
+  userSpawned?: boolean;
+  coordinationPartnerId: string | null;
 }
 
 export interface EnvSensorNode {
@@ -85,14 +162,53 @@ export interface SecurityAuditEvent {
   message: string;
 }
 
+export type ScheduleRecurrence = 'daily' | 'weekdays' | 'once';
+
+export type ScheduleStatus = 'armed' | 'paused' | 'triggered' | 'blocked_estop';
+
+export interface WeedingCycleSchedule {
+  id: string;
+  label: string;
+  startTime: string; // 24h HH:MM
+  startDate: string; // YYYY-MM-DD (used for 'once')
+  recurrence: ScheduleRecurrence;
+  targetSector: 'all' | EstateFieldId;
+  mode: 'auto' | 'patrol';
+  tool: TreatmentToolType;
+  enabled: boolean;
+  status: ScheduleStatus;
+  lastTriggeredDate: string | null;
+  lastTriggeredAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateScheduleInput {
+  label?: string;
+  startTime: string;
+  startDate?: string;
+  recurrence: ScheduleRecurrence;
+  targetSector: 'all' | EstateFieldId;
+  mode: 'auto' | 'patrol';
+  tool: TreatmentToolType;
+  enabled?: boolean;
+}
+
 export interface FleetDigitalTwinSnapshot {
   ok: boolean;
   security: string;
   configured_devices: string[];
+  total_devices: number;
+  weeding_devices: number;
+  surveillance_devices: number;
   online_devices: number;
   direct_devices: number;
   mesh_devices: number;
   offline_devices: number;
+  autonomous_mode: boolean;
+  lidar: LidarConfig & {
+    active_scanners: number;
+  };
   rejected_packets: number;
   replay_rejections: number;
   auth_failures: number;
@@ -132,6 +248,7 @@ export interface FleetDigitalTwinSnapshot {
   };
   nodes: Array<{
     device_id: string;
+    role: BotRole;
     field_id: EstateFieldId;
     sequence: number;
     online: boolean;
@@ -143,7 +260,9 @@ export interface FleetDigitalTwinSnapshot {
     command_mode: BotCommandMode;
     tool: TreatmentToolType;
     firing: boolean;
+    lidar_enabled: boolean;
     weeds_cleared: number;
+    anomalies_detected: number;
     activity: string;
     payload: {
       state: string;
@@ -167,9 +286,47 @@ export interface FleetDigitalTwinSnapshot {
         x: number;
         y: number;
       };
+      path_waypoints: Array<{ x_m: number; z_m: number }>;
+      reroute_count: number;
+      efficiency_pct: number;
+      target_coords: { x_m: number; z_m: number };
+      target_field_label: string;
+      coordination_partner_id: string | null;
+      user_spawned: boolean;
     };
   }>;
   audit_log: SecurityAuditEvent[];
+  schedules: WeedingCycleSchedule[];
+  scheduler_meta: {
+    backend_name: string;
+    revision: number;
+    last_persisted_at: string;
+    armed_count: number;
+  };
+  mission_history: MissionHistoryRecord[];
+  live_metrics: {
+    mission_success_pct: number;
+    area_coverage_pct: number;
+    avg_success_pct: number;
+    avg_coverage_pct: number;
+    total_anomalies: number;
+    total_weeds_cleared: number;
+    pathfinding_efficiency_pct: number;
+  };
+  static_barriers: StaticBarrierCell[];
+  obstacle_grid: {
+    cols: number;
+    rows: number;
+    total_reroutes: number;
+  };
+  weather: WeatherOverlayConfig & {
+    pathfinding_efficiency_pct: number;
+    speed_multiplier: number;
+    lidar_range_factor: number;
+    condition_label: string;
+  };
+  coordination_mode: CollaborativePathMode;
+  collaborative_links: CollaborativeLinkRecord[];
 }
 
 const FURROW_Z_LANES = [-1.92, 0, 1.92];
@@ -221,6 +378,29 @@ export class FleetDigitalTwinSimulator {
     fire: false,
   };
   private heroSyncActive = false;
+  private lastHeroSyncAtMs = 0;
+  private schedules: WeedingCycleSchedule[] = [];
+  private scheduleRevision = 1;
+  private lastSchedulePersistedAt = new Date().toLocaleTimeString();
+  private lastScheduleCheckMs = 0;
+
+  private autonomousMode = true;
+  private lidarConfig: LidarConfig = {
+    enabled: true,
+    profile: 'hd_360',
+    rangeM: 24,
+    scanHz: 12,
+    fovDeg: 360,
+  };
+  private missionHistory: MissionHistoryRecord[] = [];
+  private coveredFieldIds: Set<string> = new Set();
+  private coverageSweepBoost = 0;
+  private lastHistoryCheckpointS = 0;
+  private staticBarriers: Map<string, StaticBarrierCell> = new Map();
+  private blockedCellSet: Set<string> = new Set();
+  private totalPathReroutes = 0;
+  private weatherConfig: WeatherOverlayConfig = { ...DEFAULT_WEATHER_OVERLAY_CONFIG };
+  private coordinationMode: CollaborativePathMode = 'sector_split';
 
   public config: RadioSimConfig = {
     latencyMs: 45,
@@ -233,6 +413,11 @@ export class FleetDigitalTwinSimulator {
   };
 
   constructor() {
+    this.loadFleetConfigFromBackend();
+    this.loadMissionHistoryFromBackend();
+    this.loadSchedulesFromBackend();
+    this.loadStaticBarriersFromBackend();
+    this.loadWeatherFromBackend();
     this.reset();
   }
 
@@ -255,12 +440,16 @@ export class FleetDigitalTwinSimulator {
     this.sensors = [];
     this.auditLog = [];
     this.manualBotId = null;
+    this.coveredFieldIds = new Set();
+    this.coverageSweepBoost = 0.24;
+    this.lastHistoryCheckpointS = 0;
 
     const tools: TreatmentToolType[] = ['flame', 'grinder', 'laser'];
 
-    // Initialize 12 autonomous bots distributed across all 12 primary zones, ready to roam all fields
+    // Initialize 12 autonomous weeding rovers distributed across all 12 primary zones
     for (let i = 0; i < 12; i++) {
       const field = getFieldForBotIndex(i);
+      this.coveredFieldIds.add(field.id);
       const nextTargetIdx = (i + 3) % ALL_CULTIVATED_FIELDS.length;
       const nextField = ALL_CULTIVATED_FIELDS[nextTargetIdx];
       const id = `rover-${String(i + 1).padStart(2, '0')}`;
@@ -268,6 +457,7 @@ export class FleetDigitalTwinSimulator {
       const startPhase: 'work' | 'transit' = i === 0 ? 'work' : i % 2 === 1 ? 'transit' : 'work';
       this.robots.push({
         deviceId: id,
+        role: 'weeding',
         fieldId: field.id,
         isSupervisory: i === 0,
         xM: field.centerX + (this.rand() - 0.5) * 3.4,
@@ -287,7 +477,10 @@ export class FleetDigitalTwinSimulator {
         phaseUntilS: 4.0 + this.rand() * 5.0,
         tool,
         firing: false,
+        lidarEnabled: this.lidarConfig.enabled,
         weedsCleared: 4 + (i % 5) * 2,
+        anomaliesDetected: 0,
+        recharging: false,
         batteryPct: Math.round(78 + this.rand() * 21),
         sequence: 100 + i * 7,
         state: i === 0 ? 'SUPERVISORY' : i % 2 === 0 ? 'WEEDING' : 'AUTO',
@@ -305,6 +498,61 @@ export class FleetDigitalTwinSimulator {
         snrDb: 12.4,
         lastRxTime: 0,
         ageS: 0,
+        pathWaypoints: [],
+        rerouteCount: 0,
+        userSpawned: false,
+        coordinationPartnerId: null,
+      });
+    }
+
+    // Initialize 4 autonomous surveillance scout bots patrolling perimeter terraces & canopy lanes
+    const scoutPlots = ALL_CULTIVATED_FIELDS.slice(12, 16);
+    for (let sIdx = 0; sIdx < 4; sIdx++) {
+      const outerPlot = scoutPlots[sIdx] ?? ALL_CULTIVATED_FIELDS[sIdx * 3];
+      const nearestPrimary = findNearestEstateField(outerPlot.centerX, outerPlot.centerZ);
+      const targetIdx = ALL_CULTIVATED_FIELDS.findIndex((f) => f.id === outerPlot.id);
+      const id = `scout-${String(sIdx + 1).padStart(2, '0')}`;
+      this.coveredFieldIds.add(outerPlot.id);
+      this.robots.push({
+        deviceId: id,
+        role: 'surveillance',
+        fieldId: nearestPrimary.id,
+        isSupervisory: false,
+        xM: outerPlot.centerX + (this.rand() - 0.5) * 3.0,
+        zM: outerPlot.centerZ + (this.rand() - 0.5) * 2.4,
+        headingRad: (sIdx * 1.57 + 0.4) % (Math.PI * 2),
+        speedMps: 1.48,
+        nextTurnAt: 1.5 + this.rand() * 1.5,
+        commandMode: 'patrol',
+        roamPhase: 'transit',
+        targetFieldIdx: targetIdx >= 0 ? targetIdx : (sIdx * 4) % ALL_CULTIVATED_FIELDS.length,
+        targetX: outerPlot.centerX,
+        targetZ: outerPlot.centerZ,
+        phaseUntilS: 6.0 + this.rand() * 4.0,
+        tool: 'laser',
+        firing: false,
+        lidarEnabled: true,
+        weedsCleared: 0,
+        anomaliesDetected: 1 + sIdx,
+        recharging: false,
+        batteryPct: Math.round(82 + this.rand() * 16),
+        sequence: 200 + sIdx * 9,
+        state: 'SURVEILLANCE',
+        activityText: `Surveying ${outerPlot.shortLabel} perimeter`,
+        estopOk: true,
+        watchdogOk: true,
+        online: true,
+        linkMode: 'direct',
+        nextHopId: null,
+        hopCount: 1,
+        rssiDbm: -68,
+        snrDb: 11.2,
+        lastRxTime: 0,
+        ageS: 0,
+        pathWaypoints: [],
+        rerouteCount: 0,
+        userSpawned: false,
+        coordinationPartnerId: null,
       });
     }
 
@@ -336,9 +584,11 @@ export class FleetDigitalTwinSimulator {
       });
     }
 
+    this.recomputeAllBotPaths(false);
+    this.updateCollaborativePartners();
     this.pushAudit(
       'OK',
-      'Control Center LoRa Gateway online across 16 crop fields (12 free-roaming rovers & 50 IoT sensors).'
+      `Control Center LoRa Gateway online across 16 crop fields (12 weeding rovers, 4 surveillance bots & 50 IoT sensors).`
     );
   }
 
@@ -369,7 +619,14 @@ export class FleetDigitalTwinSimulator {
     const curField = ESTATE_FIELD_BY_ID[r.fieldId];
     if (r.commandMode === 'return') {
       const distHub = Math.hypot(r.xM, r.zM);
-      return distHub <= 4.6 ? 'Docked near Control Hub' : `Recalling from ${curField.shortLabel}`;
+      if (r.recharging && distHub <= 5.4) {
+        return `Recharging at Hub (${Math.round(r.batteryPct)}%)`;
+      }
+      return distHub <= 5.2 ? 'Docked near Control Hub' : `Recalling from ${curField.shortLabel}`;
+    }
+    if (r.role === 'surveillance') {
+      const lidarTag = this.lidarConfig.enabled && r.lidarEnabled ? 'LiDAR' : 'Optical';
+      return `Surveying ${targetPlot.shortLabel} (${lidarTag} · ${r.anomaliesDetected} flags)`;
     }
     if (r.commandMode === 'patrol') {
       return `Roaming -> ${targetPlot.shortLabel} (${targetPlot.defaultCrop})`;
@@ -393,6 +650,7 @@ export class FleetDigitalTwinSimulator {
     weedsCleared: number
   ): void {
     this.heroSyncActive = true;
+    this.lastHeroSyncAtMs = Date.now();
     const hero = this.robots[0];
     if (!hero || hero.commandMode === 'manual' || hero.commandMode === 'return') return;
     hero.xM = worldXM;
@@ -465,19 +723,25 @@ export class FleetDigitalTwinSimulator {
         r.state = 'RETURNING';
       } else if (mode === 'patrol') {
         r.firing = false;
-        r.state = 'PATROL';
+        r.state = r.role === 'surveillance' ? 'SURVEILLANCE' : 'PATROL';
       } else if (mode === 'manual') {
         this.manualBotId = r.deviceId;
         r.state = 'MANUAL';
       } else {
-        r.state = r.isSupervisory ? 'SUPERVISORY' : 'AUTO';
+        if (r.role === 'surveillance') {
+          r.commandMode = 'patrol';
+          r.firing = false;
+          r.state = 'SURVEILLANCE';
+        } else {
+          r.state = r.isSupervisory ? 'SUPERVISORY' : 'AUTO';
+        }
       }
       r.activityText = this.computeActivityText(r);
       count++;
     }
     this.txFrames += 1;
     this.lastTeleopCommand = `${mode.toUpperCase()} -> ${target}`;
-    this.pushAudit('TELEOP', `Control Room dispatched [${mode.toUpperCase()}] to ${count} rover(s) (${target}).`);
+    this.pushAudit('TELEOP', `Control Room dispatched [${mode.toUpperCase()}] to ${count} bot(s) (${target}).`);
   }
 
   public setBotTool(target: string | 'all' | EstateFieldId, tool: TreatmentToolType): void {
@@ -539,25 +803,1198 @@ export class FleetDigitalTwinSimulator {
     }
   }
 
+  // ─── Autonomous Supervisor, LiDAR Config & Mission History Persistence ──
+
+  private static readonly SCHEDULE_STORAGE_KEY = 'agrirover_fleet_schedules_v1';
+  private static readonly FLEET_CONFIG_STORAGE_KEY = 'agrirover_fleet_config_v1';
+  private static readonly MISSION_HISTORY_STORAGE_KEY = 'agrirover_fleet_history_v1';
+  private static readonly STATIC_BARRIERS_STORAGE_KEY = 'agrirover_fleet_static_barriers_v1';
+
+  private loadStaticBarriersFromBackend(): void {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const raw = window.localStorage.getItem(
+          FleetDigitalTwinSimulator.STATIC_BARRIERS_STORAGE_KEY
+        );
+        if (raw) {
+          const parsed = JSON.parse(raw) as StaticBarrierCell[];
+          if (Array.isArray(parsed)) {
+            this.staticBarriers.clear();
+            this.blockedCellSet.clear();
+            for (const b of parsed) {
+              if (
+                typeof b.col === 'number' &&
+                typeof b.row === 'number' &&
+                b.col >= 0 &&
+                b.col < OBSTACLE_GRID_COLS &&
+                b.row >= 0 &&
+                b.row < OBSTACLE_GRID_ROWS &&
+                !isControlCenterCell(b.col, b.row)
+              ) {
+                const key = cellKey(b.col, b.row);
+                const kind: StaticBarrierKind =
+                  b.kind === 'trench' || b.kind === 'fence' ? b.kind : 'barrier';
+                this.staticBarriers.set(key, { col: b.col, row: b.row, kind });
+                this.blockedCellSet.add(key);
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore invalid persisted barriers
+    }
+  }
+
+  private persistStaticBarriersToBackend(): void {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(
+          FleetDigitalTwinSimulator.STATIC_BARRIERS_STORAGE_KEY,
+          JSON.stringify(Array.from(this.staticBarriers.values()))
+        );
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  private ensureWalkableTarget(xM: number, zM: number): WorldPoint2D {
+    const cell = worldToGridCell(xM, zM);
+    if (!this.blockedCellSet.has(cellKey(cell.col, cell.row)) && !isControlCenterCell(cell.col, cell.row)) {
+      return { xM, zM };
+    }
+    const walkable = findNearestWalkableCell(cell.col, cell.row, this.blockedCellSet);
+    return walkable ? gridCellToWorld(walkable.col, walkable.row) : { xM, zM };
+  }
+
+  private updateBotPath(r: SimRobotNode, idx: number, countReroute = true): void {
+    let goal: WorldPoint2D;
+    if (r.commandMode === 'return') {
+      const dockAngle = (idx / Math.max(1, this.robots.length)) * Math.PI * 2;
+      const dockRadius = 4.65;
+      goal = this.ensureWalkableTarget(
+        Math.cos(dockAngle) * dockRadius,
+        Math.sin(dockAngle) * dockRadius
+      );
+    } else {
+      const safeGoal = this.ensureWalkableTarget(r.targetX, r.targetZ);
+      r.targetX = safeGoal.xM;
+      r.targetZ = safeGoal.zM;
+      goal = safeGoal;
+    }
+
+    r.pathWaypoints = computeAStarPath(
+      { xM: r.xM, zM: r.zM },
+      goal,
+      this.blockedCellSet
+    );
+    if (countReroute) {
+      r.rerouteCount += 1;
+      this.totalPathReroutes += 1;
+    }
+  }
+
+  private recomputeAllBotPaths(countReroute = true): void {
+    for (let i = 0; i < this.robots.length; i++) {
+      const r = this.robots[i];
+      // Push robot gently out if user dropped a barrier directly onto its current cell
+      const curCell = worldToGridCell(r.xM, r.zM);
+      if (this.blockedCellSet.has(cellKey(curCell.col, curCell.row))) {
+        const nearest = findNearestWalkableCell(curCell.col, curCell.row, this.blockedCellSet);
+        if (nearest) {
+          const w = gridCellToWorld(nearest.col, nearest.row);
+          r.xM = w.xM;
+          r.zM = w.zM;
+        }
+      }
+      this.updateBotPath(r, i, countReroute);
+    }
+  }
+
+  public getStaticBarriers(): StaticBarrierCell[] {
+    return Array.from(this.staticBarriers.values());
+  }
+
+  public setStaticBarrier(
+    col: number,
+    row: number,
+    blocked: boolean,
+    kind: StaticBarrierKind = 'barrier'
+  ): boolean {
+    if (col < 0 || col >= OBSTACLE_GRID_COLS || row < 0 || row >= OBSTACLE_GRID_ROWS) {
+      return false;
+    }
+    if (blocked && isControlCenterCell(col, row)) {
+      return false;
+    }
+    const key = cellKey(col, row);
+    const alreadyBlocked = this.staticBarriers.has(key);
+    if (blocked) {
+      if (alreadyBlocked && this.staticBarriers.get(key)?.kind === kind) return false;
+      this.staticBarriers.set(key, { col, row, kind });
+      this.blockedCellSet.add(key);
+    } else {
+      if (!alreadyBlocked) return false;
+      this.staticBarriers.delete(key);
+      this.blockedCellSet.delete(key);
+    }
+    this.persistStaticBarriersToBackend();
+    this.recomputeAllBotPaths(true);
+    return true;
+  }
+
+  public setStaticBarriers(cells: StaticBarrierCell[]): void {
+    this.staticBarriers.clear();
+    this.blockedCellSet.clear();
+    for (const b of cells) {
+      if (
+        b.col >= 0 &&
+        b.col < OBSTACLE_GRID_COLS &&
+        b.row >= 0 &&
+        b.row < OBSTACLE_GRID_ROWS &&
+        !isControlCenterCell(b.col, b.row)
+      ) {
+        const key = cellKey(b.col, b.row);
+        this.staticBarriers.set(key, { col: b.col, row: b.row, kind: b.kind });
+        this.blockedCellSet.add(key);
+      }
+    }
+    this.persistStaticBarriersToBackend();
+    this.recomputeAllBotPaths(true);
+  }
+
+  public clearStaticBarriers(): void {
+    if (this.staticBarriers.size === 0) return;
+    this.staticBarriers.clear();
+    this.blockedCellSet.clear();
+    this.persistStaticBarriersToBackend();
+    this.recomputeAllBotPaths(true);
+    this.pushAudit('TELEOP', 'Obstacle Map cleared: all fleet A* routes restored to direct corridors.');
+  }
+
+  public loadBarrierPreset(preset: 'chicane' | 'wall_gap' | 'double_berm' | 'clear'): void {
+    const cells = makeBarrierPreset(preset);
+    this.setStaticBarriers(cells);
+    this.pushAudit(
+      'TELEOP',
+      preset === 'clear'
+        ? 'Obstacle Map cleared via preset.'
+        : `Obstacle Map loaded "${preset}" (${cells.length} barriers) — fleet replanned A* routes.`
+    );
+  }
+
+  private loadWeatherFromBackend(): void {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const raw = window.localStorage.getItem(WEATHER_OVERLAY_STORAGE_KEY);
+        if (raw) {
+          this.weatherConfig = normalizeWeatherConfig(
+            JSON.parse(raw) as Partial<WeatherOverlayConfig>
+          );
+        }
+      }
+    } catch {
+      this.weatherConfig = { ...DEFAULT_WEATHER_OVERLAY_CONFIG };
+    }
+  }
+
+  public getWeatherConditions(): WeatherOverlayConfig {
+    return { ...this.weatherConfig };
+  }
+
+  public setWeatherConditions(cfg: Partial<WeatherOverlayConfig>): void {
+    this.weatherConfig = normalizeWeatherConfig({
+      ...this.weatherConfig,
+      ...cfg,
+    });
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(
+          WEATHER_OVERLAY_STORAGE_KEY,
+          JSON.stringify(this.weatherConfig)
+        );
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  public getCoordinationMode(): CollaborativePathMode {
+    return this.coordinationMode;
+  }
+
+  public setCoordinationMode(mode: CollaborativePathMode): void {
+    if (this.coordinationMode === mode) return;
+    this.coordinationMode = mode;
+    const weedingBots = this.robots.filter((r) => r.role === 'weeding');
+    for (let i = 0; i < weedingBots.length; i++) {
+      const bot = weedingBots[i];
+      const robotIdx = this.robots.indexOf(bot);
+      if (bot.commandMode !== 'hold' && bot.commandMode !== 'manual' && bot.commandMode !== 'return') {
+        this.pickNextRoamTarget(bot, robotIdx);
+      }
+    }
+    this.updateCollaborativePartners();
+    this.pushAudit(
+      'TELEOP',
+      `Collaborative pathing mode set to ${mode.toUpperCase()} across ${weedingBots.length} weeding robots.`
+    );
+  }
+
+  private getNextWeedingBotId(): string {
+    const used = new Set(this.robots.map((r) => r.deviceId));
+    for (let i = 1; i <= 99; i++) {
+      const candidate = `rover-${String(i).padStart(2, '0')}`;
+      if (!used.has(candidate)) return candidate;
+    }
+    return `rover-${Date.now().toString().slice(-3)}`;
+  }
+
+  private updateCollaborativePartners(): CollaborativeLinkRecord[] {
+    const weeding = this.robots.filter(
+      (r) => r.role === 'weeding' && r.commandMode !== 'hold'
+    );
+    for (const r of this.robots) {
+      r.coordinationPartnerId = null;
+    }
+    if (weeding.length < 2) return [];
+
+    const links: CollaborativeLinkRecord[] = [];
+    const seenPairs = new Set<string>();
+
+    for (let i = 0; i < weeding.length; i++) {
+      const a = weeding[i];
+      let bestPartner: SimRobotNode | null = null;
+      let bestScore = Infinity;
+
+      for (let j = 0; j < weeding.length; j++) {
+        if (i === j) continue;
+        const b = weeding[j];
+        const dist = Math.hypot(a.xM - b.xM, a.zM - b.zM);
+        const samePlotBonus = a.targetFieldIdx === b.targetFieldIdx ? -8 : 0;
+        const score = dist + (this.coordinationMode === 'row_sync' ? samePlotBonus : 0);
+        if (score < bestScore) {
+          bestScore = score;
+          bestPartner = b;
+        }
+      }
+
+      if (bestPartner) {
+        a.coordinationPartnerId = bestPartner.deviceId;
+        const pairKey =
+          a.deviceId < bestPartner.deviceId
+            ? `${a.deviceId}::${bestPartner.deviceId}`
+            : `${bestPartner.deviceId}::${a.deviceId}`;
+        if (!seenPairs.has(pairKey)) {
+          seenPairs.add(pairKey);
+          const distM = Number(Math.hypot(a.xM - bestPartner.xM, a.zM - bestPartner.zM).toFixed(1));
+          const linkKind: CollaborativeLinkRecord['link_kind'] =
+            this.coordinationMode === 'row_sync' && a.targetFieldIdx === bestPartner.targetFieldIdx
+              ? 'row_formation'
+              : distM < 10.5
+              ? 'deconfliction'
+              : 'sector_handoff';
+          links.push({
+            from_id: a.deviceId,
+            to_id: bestPartner.deviceId,
+            link_kind: linkKind,
+            distance_m: distM,
+          });
+        }
+      }
+    }
+
+    return links;
+  }
+
+  public spawnWeedingRobot(options?: {
+    xM?: number;
+    zM?: number;
+    tool?: TreatmentToolType;
+    spawnLocation?: SpawnLocationPreset;
+  }): string | null {
+    const currentWeeding = this.robots.filter((r) => r.role === 'weeding');
+    if (currentWeeding.length >= 20) return null;
+
+    const id = this.getNextWeedingBotId();
+    const tools: TreatmentToolType[] = ['flame', 'grinder', 'laser'];
+    const tool = options?.tool ?? tools[currentWeeding.length % tools.length];
+    const loc = options?.spawnLocation ?? 'distributed';
+
+    let rawX = 0;
+    let rawZ = 0;
+    if (typeof options?.xM === 'number' && typeof options?.zM === 'number') {
+      rawX = Math.max(-(ESTATE_HALF_X - 1.5), Math.min(ESTATE_HALF_X - 1.5, options.xM));
+      rawZ = Math.max(-(ESTATE_HALF_Z - 1.5), Math.min(ESTATE_HALF_Z - 1.5, options.zM));
+    } else if (loc === 'active_plot') {
+      const heroPlot = ESTATE_FIELDS[0];
+      const angle = (currentWeeding.length * 1.37) % (Math.PI * 2);
+      rawX = heroPlot.centerX + Math.cos(angle) * 3.1;
+      rawZ = heroPlot.centerZ + Math.sin(angle) * 2.1;
+    } else if (loc === 'hub') {
+      const angle = (currentWeeding.length * 0.85) % (Math.PI * 2);
+      rawX = Math.cos(angle) * 4.8;
+      rawZ = Math.sin(angle) * 4.8;
+    } else {
+      // Pick least-populated cultivated plot for instant distributed collaboration
+      const counts = new Map<number, number>();
+      for (const b of currentWeeding) {
+        counts.set(b.targetFieldIdx, (counts.get(b.targetFieldIdx) ?? 0) + 1);
+      }
+      let bestPlotIdx = currentWeeding.length % ALL_CULTIVATED_FIELDS.length;
+      let minCount = Infinity;
+      for (let i = 0; i < ALL_CULTIVATED_FIELDS.length; i++) {
+        const c = counts.get(i) ?? 0;
+        if (c < minCount) {
+          minCount = c;
+          bestPlotIdx = i;
+        }
+      }
+      const plot = ALL_CULTIVATED_FIELDS[bestPlotIdx];
+      rawX = plot.centerX + (this.rand() - 0.5) * 3.2;
+      rawZ = plot.centerZ + (this.rand() - 0.5) * 2.2;
+    }
+
+    const safeStart = this.ensureWalkableTarget(rawX, rawZ);
+    const nearest = findNearestEstateField(safeStart.xM, safeStart.zM);
+
+    const newBot: SimRobotNode = {
+      deviceId: id,
+      role: 'weeding',
+      fieldId: nearest.id,
+      isSupervisory: false,
+      xM: safeStart.xM,
+      zM: safeStart.zM,
+      headingRad: (currentWeeding.length * 0.9) % (Math.PI * 2),
+      speedMps: 1.15,
+      nextTurnAt: this.simTimeS + 1.1,
+      commandMode: 'auto',
+      roamPhase: 'transit',
+      targetFieldIdx: currentWeeding.length % ALL_CULTIVATED_FIELDS.length,
+      targetX: safeStart.xM,
+      targetZ: safeStart.zM,
+      phaseUntilS: this.simTimeS + 8.5,
+      tool,
+      firing: false,
+      lidarEnabled: this.lidarConfig.enabled,
+      weedsCleared: 0,
+      anomaliesDetected: 0,
+      recharging: false,
+      batteryPct: 96,
+      sequence: 100 + currentWeeding.length * 7,
+      state: 'AUTO',
+      activityText: `Spawning at ${nearest.shortLabel} (${tool})`,
+      estopOk: true,
+      watchdogOk: true,
+      online: true,
+      linkMode: 'direct',
+      nextHopId: null,
+      hopCount: 1,
+      rssiDbm: -62,
+      snrDb: 13.0,
+      lastRxTime: this.simTimeS,
+      ageS: 0,
+      pathWaypoints: [],
+      rerouteCount: 0,
+      userSpawned: true,
+      coordinationPartnerId: null,
+    };
+
+    // Insert before surveillance scout bots so robots[0] remains rover-01 and scouts stay grouped
+    const firstScoutIdx = this.robots.findIndex((r) => r.role === 'surveillance');
+    const insertIdx = firstScoutIdx >= 0 ? firstScoutIdx : this.robots.length;
+    this.robots.splice(insertIdx, 0, newBot);
+
+    this.pickNextRoamTarget(newBot, insertIdx);
+    newBot.activityText = this.computeActivityText(newBot);
+    this.updateCollaborativePartners();
+
+    this.pushAudit(
+      'OK',
+      `Spawned weeding robot ${id} (${tool}) at (${safeStart.xM.toFixed(1)}m, ${safeStart.zM.toFixed(1)}m) in ${this.coordinationMode.toUpperCase()} coordination.`
+    );
+    return id;
+  }
+
+  public removeWeedingRobot(deviceId: string): boolean {
+    const idx = this.robots.findIndex((r) => r.deviceId === deviceId && r.role === 'weeding');
+    if (idx <= 0) return false; // Never remove rover-01
+    if (this.manualBotId === deviceId) {
+      this.manualBotId = null;
+    }
+    this.robots.splice(idx, 1);
+    this.updateCollaborativePartners();
+    this.pushAudit('TELEOP', `Decommissioned weeding robot ${deviceId} from active D3 grid fleet.`);
+    return true;
+  }
+
+  public setWeedingRobotCount(
+    targetCount: number,
+    tool?: TreatmentToolType,
+    spawnLocation?: SpawnLocationPreset
+  ): void {
+    const clamped = Math.max(1, Math.min(20, Math.round(targetCount)));
+    let weeding = this.robots.filter((r) => r.role === 'weeding');
+    while (weeding.length < clamped) {
+      const spawned = this.spawnWeedingRobot({ tool, spawnLocation });
+      if (!spawned) break;
+      weeding = this.robots.filter((r) => r.role === 'weeding');
+    }
+    while (weeding.length > clamped && weeding.length > 1) {
+      const last = weeding[weeding.length - 1];
+      if (!this.removeWeedingRobot(last.deviceId)) break;
+      weeding = this.robots.filter((r) => r.role === 'weeding');
+    }
+    this.updateCollaborativePartners();
+  }
+
+  public resetWeedingFleetDefault(count = 12): void {
+    this.setWeedingRobotCount(Math.max(1, Math.min(12, count)));
+    const weedingBots = this.robots.filter((r) => r.role === 'weeding');
+    for (let i = 0; i < weedingBots.length; i++) {
+      this.pickNextRoamTarget(weedingBots[i], this.robots.indexOf(weedingBots[i]));
+    }
+    this.updateCollaborativePartners();
+  }
+
+  private loadFleetConfigFromBackend(): void {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const raw = window.localStorage.getItem(FleetDigitalTwinSimulator.FLEET_CONFIG_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as {
+            autonomousMode?: boolean;
+            lidarConfig?: Partial<LidarConfig>;
+          };
+          if (typeof parsed.autonomousMode === 'boolean') {
+            this.autonomousMode = parsed.autonomousMode;
+          }
+          if (parsed.lidarConfig) {
+            this.lidarConfig = {
+              enabled:
+                typeof parsed.lidarConfig.enabled === 'boolean'
+                  ? parsed.lidarConfig.enabled
+                  : this.lidarConfig.enabled,
+              profile: parsed.lidarConfig.profile ?? this.lidarConfig.profile,
+              rangeM:
+                typeof parsed.lidarConfig.rangeM === 'number'
+                  ? Math.max(4, Math.min(40, parsed.lidarConfig.rangeM))
+                  : this.lidarConfig.rangeM,
+              scanHz:
+                typeof parsed.lidarConfig.scanHz === 'number'
+                  ? Math.max(5, Math.min(20, parsed.lidarConfig.scanHz))
+                  : this.lidarConfig.scanHz,
+              fovDeg:
+                parsed.lidarConfig.fovDeg === 180 ||
+                parsed.lidarConfig.fovDeg === 270 ||
+                parsed.lidarConfig.fovDeg === 360
+                  ? parsed.lidarConfig.fovDeg
+                  : this.lidarConfig.fovDeg,
+            };
+          }
+        }
+      }
+    } catch {
+      // Ignore invalid stored config
+    }
+  }
+
+  private persistFleetConfigToBackend(): void {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(
+          FleetDigitalTwinSimulator.FLEET_CONFIG_STORAGE_KEY,
+          JSON.stringify({
+            autonomousMode: this.autonomousMode,
+            lidarConfig: this.lidarConfig,
+          })
+        );
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  private buildDefaultMissionHistory(): MissionHistoryRecord[] {
+    return [
+      {
+        id: 'hist-c1',
+        cycleLabel: 'Cycle 01',
+        timestampLabel: '06:00',
+        successRatePct: 86,
+        areaCoveragePct: 74,
+        weedsCleared: 92,
+        anomaliesFlagged: 5,
+        lidarActivePct: 60,
+      },
+      {
+        id: 'hist-c2',
+        cycleLabel: 'Cycle 02',
+        timestampLabel: '08:30',
+        successRatePct: 89,
+        areaCoveragePct: 81,
+        weedsCleared: 114,
+        anomaliesFlagged: 7,
+        lidarActivePct: 75,
+      },
+      {
+        id: 'hist-c3',
+        cycleLabel: 'Cycle 03',
+        timestampLabel: '11:00',
+        successRatePct: 91,
+        areaCoveragePct: 85,
+        weedsCleared: 126,
+        anomaliesFlagged: 6,
+        lidarActivePct: 85,
+      },
+      {
+        id: 'hist-c4',
+        cycleLabel: 'Cycle 04',
+        timestampLabel: '13:30',
+        successRatePct: 88,
+        areaCoveragePct: 83,
+        weedsCleared: 119,
+        anomaliesFlagged: 8,
+        lidarActivePct: 80,
+      },
+      {
+        id: 'hist-c5',
+        cycleLabel: 'Cycle 05',
+        timestampLabel: '16:00',
+        successRatePct: 93,
+        areaCoveragePct: 89,
+        weedsCleared: 138,
+        anomaliesFlagged: 9,
+        lidarActivePct: 92,
+      },
+      {
+        id: 'hist-c6',
+        cycleLabel: 'Cycle 06',
+        timestampLabel: '18:30',
+        successRatePct: 95,
+        areaCoveragePct: 92,
+        weedsCleared: 148,
+        anomaliesFlagged: 11,
+        lidarActivePct: 95,
+      },
+      {
+        id: 'hist-c7',
+        cycleLabel: 'Cycle 07',
+        timestampLabel: '21:00',
+        successRatePct: 96,
+        areaCoveragePct: 94,
+        weedsCleared: 154,
+        anomaliesFlagged: 10,
+        lidarActivePct: 100,
+      },
+    ];
+  }
+
+  private loadMissionHistoryFromBackend(): void {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const raw = window.localStorage.getItem(FleetDigitalTwinSimulator.MISSION_HISTORY_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as MissionHistoryRecord[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            this.missionHistory = parsed.slice(-14);
+            return;
+          }
+        }
+      }
+    } catch {
+      // Fall back to default seeded history
+    }
+    this.missionHistory = this.buildDefaultMissionHistory();
+    this.persistMissionHistoryToBackend();
+  }
+
+  private persistMissionHistoryToBackend(): void {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(
+          FleetDigitalTwinSimulator.MISSION_HISTORY_STORAGE_KEY,
+          JSON.stringify(this.missionHistory.slice(-14))
+        );
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  private computeLiveCycleStats(): {
+    successRatePct: number;
+    areaCoveragePct: number;
+    weedsCleared: number;
+    anomaliesFlagged: number;
+    lidarActivePct: number;
+  } {
+    const totalBots = Math.max(1, this.robots.length);
+    const onlineCount = this.robots.filter((r) => r.online).length;
+    const onlineRatio = onlineCount / totalBots;
+    const lidarActiveCount = this.lidarConfig.enabled
+      ? this.robots.filter((r) => r.lidarEnabled).length
+      : 0;
+    const lidarActivePct = Math.round((lidarActiveCount / totalBots) * 100);
+    const lidarBonus = this.lidarConfig.enabled
+      ? Math.min(8, (this.lidarConfig.rangeM / 40) * 5 + (this.lidarConfig.fovDeg === 360 ? 3 : 1.5))
+      : -6;
+    const faultCount = this.robots.filter(
+      (r) => !r.watchdogOk || Math.abs(r.xM) >= ESTATE_HALF_X - 1.15 || Math.abs(r.zM) >= ESTATE_HALF_Z - 1.15
+    ).length;
+
+    const baseCoverage =
+      (this.coveredFieldIds.size / ALL_CULTIVATED_FIELDS.length) * 86 +
+      this.coverageSweepBoost * 14 +
+      (lidarBonus > 0 ? 3 : 0);
+    const areaCoveragePct = Math.round(Math.max(12, Math.min(100, baseCoverage)));
+
+    const activeWorkRatio =
+      this.robots.filter((r) => r.commandMode === 'auto' || r.commandMode === 'patrol').length / totalBots;
+    const rawSuccess =
+      74 +
+      onlineRatio * 14 +
+      activeWorkRatio * 6 +
+      lidarBonus -
+      faultCount * 3.5 -
+      (this.config.gatewayFailed ? 10 : 0);
+    const successRatePct = Math.round(Math.max(35, Math.min(99, rawSuccess)));
+
+    const weedsCleared = this.robots.reduce((acc, r) => acc + r.weedsCleared, 0);
+    const anomaliesFlagged = this.robots.reduce((acc, r) => acc + r.anomaliesDetected, 0);
+
+    return {
+      successRatePct,
+      areaCoveragePct,
+      weedsCleared,
+      anomaliesFlagged,
+      lidarActivePct,
+    };
+  }
+
+  public recordMissionCheckpoint(label?: string): MissionHistoryRecord {
+    const stats = this.computeLiveCycleStats();
+    const nextIdx = this.missionHistory.length + 1;
+    const now = new Date();
+    const record: MissionHistoryRecord = {
+      id: `hist-${Date.now().toString(36)}`,
+      cycleLabel: label?.trim() || `Cycle ${String(nextIdx).padStart(2, '0')}`,
+      timestampLabel: this.formatLocalHHMM(now),
+      successRatePct: stats.successRatePct,
+      areaCoveragePct: stats.areaCoveragePct,
+      weedsCleared: stats.weedsCleared,
+      anomaliesFlagged: stats.anomaliesFlagged,
+      lidarActivePct: stats.lidarActivePct,
+    };
+    this.missionHistory = [...this.missionHistory.slice(-13), record];
+    this.persistMissionHistoryToBackend();
+    this.pushAudit(
+      'OK',
+      `Archived ${record.cycleLabel}: ${record.successRatePct}% mission success, ${record.areaCoveragePct}% area coverage (${record.anomaliesFlagged} anomalies).`
+    );
+    return { ...record };
+  }
+
+  public setAutonomousMode(enabled: boolean): void {
+    this.autonomousMode = enabled;
+    this.persistFleetConfigToBackend();
+    if (enabled) {
+      for (const r of this.robots) {
+        if (r.commandMode === 'hold') {
+          r.commandMode = r.role === 'surveillance' ? 'patrol' : 'auto';
+          r.state = r.role === 'surveillance' ? 'SURVEILLANCE' : r.isSupervisory ? 'SUPERVISORY' : 'AUTO';
+          r.activityText = this.computeActivityText(r);
+        }
+      }
+      this.pushAudit(
+        'OK',
+        'Autonomous Fleet Supervisor enabled: auto-dispatch, battery recall/resume, and LiDAR perimeter guidance active.'
+      );
+    } else {
+      this.pushAudit(
+        'TELEOP',
+        'Autonomous Fleet Supervisor paused: manual operator dispatch and recall rules active.'
+      );
+    }
+  }
+
+  public setLidarProfile(profile: LidarProfile): void {
+    const presets: Record<LidarProfile, LidarConfig> = {
+      off: { enabled: false, profile: 'off', rangeM: 0, scanHz: 5, fovDeg: 180 },
+      standard_180: { enabled: true, profile: 'standard_180', rangeM: 12, scanHz: 8, fovDeg: 180 },
+      hd_360: { enabled: true, profile: 'hd_360', rangeM: 24, scanHz: 12, fovDeg: 360 },
+      long_range: { enabled: true, profile: 'long_range', rangeM: 38, scanHz: 18, fovDeg: 360 },
+    };
+    this.lidarConfig = { ...presets[profile] };
+    for (const r of this.robots) {
+      r.lidarEnabled = this.lidarConfig.enabled;
+    }
+    this.persistFleetConfigToBackend();
+    this.pushAudit(
+      'TELEOP',
+      this.lidarConfig.enabled
+        ? `Fleet LiDAR profile set to ${profile.toUpperCase()} (${this.lidarConfig.rangeM}m · ${this.lidarConfig.fovDeg}° · ${this.lidarConfig.scanHz}Hz).`
+        : 'Fleet LiDAR disabled across ground units (optical row guidance fallback).'
+    );
+  }
+
+  public setLidarConfig(patch: Partial<LidarConfig>): void {
+    const nextRange =
+      typeof patch.rangeM === 'number'
+        ? Math.max(4, Math.min(40, Math.round(patch.rangeM)))
+        : this.lidarConfig.rangeM;
+    const nextHz =
+      typeof patch.scanHz === 'number'
+        ? Math.max(5, Math.min(20, Math.round(patch.scanHz)))
+        : this.lidarConfig.scanHz;
+    const nextFov = patch.fovDeg ?? this.lidarConfig.fovDeg;
+    const nextEnabled = patch.enabled ?? this.lidarConfig.enabled;
+
+    this.lidarConfig = {
+      enabled: nextEnabled,
+      profile: patch.profile ?? (nextEnabled ? this.lidarConfig.profile === 'off' ? 'hd_360' : this.lidarConfig.profile : 'off'),
+      rangeM: nextEnabled ? Math.max(4, nextRange) : 0,
+      scanHz: nextHz,
+      fovDeg: nextFov,
+    };
+    if (patch.enabled !== undefined) {
+      for (const r of this.robots) {
+        r.lidarEnabled = patch.enabled;
+      }
+    }
+    this.persistFleetConfigToBackend();
+  }
+
+  public setBotLidar(target: string | 'all' | EstateFieldId, enabled: boolean): void {
+    let count = 0;
+    for (const r of this.robots) {
+      if (target === 'all' || r.deviceId === target || r.fieldId === target) {
+        r.lidarEnabled = enabled;
+        r.activityText = this.computeActivityText(r);
+        count++;
+      }
+    }
+    if (enabled && !this.lidarConfig.enabled) {
+      this.lidarConfig = {
+        ...this.lidarConfig,
+        enabled: true,
+        profile: 'standard_180',
+        rangeM: Math.max(12, this.lidarConfig.rangeM),
+      };
+      this.persistFleetConfigToBackend();
+    }
+    this.pushAudit(
+      'TELEOP',
+      `${enabled ? 'Enabled' : 'Disabled'} onboard LiDAR scanner on ${count} bot(s) (${target}).`
+    );
+  }
+
+
+  private formatLocalDate(d: Date): string {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  private formatLocalHHMM(d: Date): string {
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  private buildDefaultSchedules(): WeedingCycleSchedule[] {
+    const today = this.formatLocalDate(new Date());
+    const nowIso = new Date().toISOString();
+    return [
+      {
+        id: 'sched-dawn-sweep',
+        label: 'Dawn Autonomous Weeding Cycle',
+        startTime: '06:00',
+        startDate: today,
+        recurrence: 'daily',
+        targetSector: 'all',
+        mode: 'auto',
+        tool: 'flame',
+        enabled: true,
+        status: 'armed',
+        lastTriggeredDate: null,
+        lastTriggeredAt: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+      {
+        id: 'sched-evening-north',
+        label: 'Evening North Chili Verification',
+        startTime: '18:30',
+        startDate: today,
+        recurrence: 'weekdays',
+        targetSector: 'north',
+        mode: 'patrol',
+        tool: 'laser',
+        enabled: false,
+        status: 'paused',
+        lastTriggeredDate: null,
+        lastTriggeredAt: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+    ];
+  }
+
+  private loadSchedulesFromBackend(): void {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const raw = window.localStorage.getItem(FleetDigitalTwinSimulator.SCHEDULE_STORAGE_KEY);
+        if (raw !== null) {
+          const parsed = JSON.parse(raw) as {
+            revision?: number;
+            lastPersistedAt?: string;
+            schedules?: WeedingCycleSchedule[];
+          };
+          if (Array.isArray(parsed.schedules)) {
+            this.schedules = parsed.schedules;
+            this.scheduleRevision = typeof parsed.revision === 'number' ? parsed.revision : 1;
+            this.lastSchedulePersistedAt =
+              typeof parsed.lastPersistedAt === 'string'
+                ? parsed.lastPersistedAt
+                : new Date().toLocaleTimeString();
+            return;
+          }
+        }
+      }
+    } catch {
+      // Fall back to default seeded simulated backend schedules
+    }
+    this.schedules = this.buildDefaultSchedules();
+    this.persistSchedulesToBackend();
+  }
+
+  private persistSchedulesToBackend(): void {
+    this.scheduleRevision += 1;
+    this.lastSchedulePersistedAt = new Date().toLocaleTimeString();
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(
+          FleetDigitalTwinSimulator.SCHEDULE_STORAGE_KEY,
+          JSON.stringify({
+            backend: 'fleet-scheduler-sim',
+            revision: this.scheduleRevision,
+            lastPersistedAt: this.lastSchedulePersistedAt,
+            schedules: this.schedules,
+          })
+        );
+      }
+    } catch {
+      // Ignore storage quota errors in restricted sandboxes
+    }
+  }
+
+  public getSchedules(): WeedingCycleSchedule[] {
+    return this.schedules.map((s) => ({ ...s }));
+  }
+
+  public addSchedule(input: CreateScheduleInput): WeedingCycleSchedule {
+    const now = new Date();
+    const today = this.formatLocalDate(now);
+    const cleanTime = /^\d{2}:\d{2}$/.test(input.startTime) ? input.startTime : '06:00';
+    const sectorLabel =
+      input.targetSector === 'all'
+        ? `All ${this.robots.length} Fleet Bots`
+        : ESTATE_FIELD_BY_ID[input.targetSector]?.shortLabel ?? input.targetSector;
+    const defaultLabel = `${input.mode === 'patrol' ? 'Row Patrol' : 'Weeding Cycle'} · ${sectorLabel}`;
+    const enabled = input.enabled ?? true;
+    const created: WeedingCycleSchedule = {
+      id: `sched-${Date.now().toString(36)}-${Math.floor(this.rand() * 1000)}`,
+      label: input.label?.trim() || defaultLabel,
+      startTime: cleanTime,
+      startDate: input.startDate || today,
+      recurrence: input.recurrence,
+      targetSector: input.targetSector,
+      mode: input.mode,
+      tool: input.tool,
+      enabled,
+      status: enabled ? 'armed' : 'paused',
+      lastTriggeredDate: null,
+      lastTriggeredAt: null,
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+    };
+    this.schedules = [created, ...this.schedules];
+    this.persistSchedulesToBackend();
+    this.pushAudit(
+      'OK',
+      `Scheduled cycle "${created.label}" at ${created.startTime} (${created.recurrence} · ${sectorLabel} · ${created.tool}).`
+    );
+    return { ...created };
+  }
+
+  public updateSchedule(
+    id: string,
+    patch: Partial<
+      Pick<
+        WeedingCycleSchedule,
+        'label' | 'startTime' | 'startDate' | 'recurrence' | 'targetSector' | 'mode' | 'tool' | 'enabled'
+      >
+    >
+  ): WeedingCycleSchedule | null {
+    const idx = this.schedules.findIndex((s) => s.id === id);
+    if (idx === -1) return null;
+    const existing = this.schedules[idx];
+    const nextEnabled = patch.enabled ?? existing.enabled;
+    const resetTrigger =
+      patch.startTime !== undefined && patch.startTime !== existing.startTime;
+    const updated: WeedingCycleSchedule = {
+      ...existing,
+      ...patch,
+      enabled: nextEnabled,
+      status: nextEnabled ? 'armed' : 'paused',
+      lastTriggeredDate: resetTrigger ? null : existing.lastTriggeredDate,
+      updatedAt: new Date().toISOString(),
+    };
+    this.schedules = [
+      ...this.schedules.slice(0, idx),
+      updated,
+      ...this.schedules.slice(idx + 1),
+    ];
+    this.persistSchedulesToBackend();
+    return { ...updated };
+  }
+
+  public toggleSchedule(id: string): WeedingCycleSchedule | null {
+    const existing = this.schedules.find((s) => s.id === id);
+    if (!existing) return null;
+    const nextEnabled = !existing.enabled;
+    const updated = this.updateSchedule(id, { enabled: nextEnabled });
+    if (updated) {
+      this.pushAudit(
+        'OK',
+        `Schedule "${updated.label}" (${updated.startTime}) ${nextEnabled ? 'armed' : 'paused'} in simulated backend.`
+      );
+    }
+    return updated;
+  }
+
+  public deleteSchedule(id: string): boolean {
+    const existing = this.schedules.find((s) => s.id === id);
+    if (!existing) return false;
+    this.schedules = this.schedules.filter((s) => s.id !== id);
+    this.persistSchedulesToBackend();
+    this.pushAudit('OK', `Removed scheduled cycle "${existing.label}" (${existing.startTime}).`);
+    return true;
+  }
+
+  public triggerScheduleNow(id: string, estopActive = false): WeedingCycleSchedule | null {
+    const idx = this.schedules.findIndex((s) => s.id === id);
+    if (idx === -1) return null;
+    const sched = this.schedules[idx];
+    const now = new Date();
+    const today = this.formatLocalDate(now);
+    const nowTime = now.toLocaleTimeString();
+
+    if (estopActive) {
+      const blocked: WeedingCycleSchedule = {
+        ...sched,
+        status: 'blocked_estop',
+        lastTriggeredDate: today,
+        lastTriggeredAt: nowTime,
+        updatedAt: now.toISOString(),
+      };
+      this.schedules[idx] = blocked;
+      this.persistSchedulesToBackend();
+      this.pushAudit(
+        'CMD_BLOCKED',
+        `Scheduled cycle "${sched.label}" blocked: Software E-Stop is active.`
+      );
+      return { ...blocked };
+    }
+
+    this.setBotTool(sched.targetSector, sched.tool);
+    this.setBotCommand(sched.targetSector, sched.mode);
+
+    const nextEnabled = sched.recurrence === 'once' ? false : sched.enabled;
+    const nextStatus: ScheduleStatus = sched.recurrence === 'once' ? 'triggered' : 'armed';
+    const updated: WeedingCycleSchedule = {
+      ...sched,
+      enabled: nextEnabled,
+      status: nextStatus,
+      lastTriggeredDate: today,
+      lastTriggeredAt: nowTime,
+      updatedAt: now.toISOString(),
+    };
+    this.schedules[idx] = updated;
+    this.persistSchedulesToBackend();
+    this.pushAudit(
+      'OK',
+      `Triggered autonomous schedule "${sched.label}" (${sched.targetSector} · ${sched.mode.toUpperCase()} · ${sched.tool}).`
+    );
+    return { ...updated };
+  }
+
+  public evaluateDueSchedules(estopActive = false, now: Date = new Date()): void {
+    const nowMs = now.getTime();
+    if (nowMs - this.lastScheduleCheckMs < 1000) return;
+    this.lastScheduleCheckMs = nowMs;
+
+    const today = this.formatLocalDate(now);
+    const hhmm = this.formatLocalHHMM(now);
+    const dayOfWeek = now.getDay(); // 0 Sun .. 6 Sat
+    const isWeekday = dayOfWeek >= 1 && dayOfWeek <= 5;
+
+    for (const sched of this.schedules) {
+      if (!sched.enabled) continue;
+      if (sched.lastTriggeredDate === today) continue;
+      if (sched.startTime !== hhmm) continue;
+      if (sched.recurrence === 'once' && sched.startDate !== today) continue;
+      if (sched.recurrence === 'weekdays' && !isWeekday) continue;
+      this.triggerScheduleNow(sched.id, estopActive);
+    }
+  }
+
   private pickNextRoamTarget(r: SimRobotNode, idx: number): void {
     const count = ALL_CULTIVATED_FIELDS.length;
-    let nextIdx = Math.floor(this.rand() * count);
+    const peerWeeding = this.robots.filter(
+      (other) => other.role === 'weeding' && other.deviceId !== r.deviceId && other.commandMode !== 'hold'
+    );
+
+    // Collaborative target partitioning for weeding robots
+    if (r.role === 'weeding' && this.coordinationMode === 'row_sync') {
+      // Cluster active weeding bots in staggered pairs across active crop rows
+      const sharedPlotIdx = Math.floor((idx % Math.max(2, this.robots.length)) / 2) % Math.min(8, count);
+      const chosenPlot = ALL_CULTIVATED_FIELDS[sharedPlotIdx];
+      const laneIdx = idx % 4;
+      const laneZOffsets = [-2.05, -0.7, 0.7, 2.05];
+      const xPass = idx % 2 === 0 ? -1 : 1;
+      r.targetFieldIdx = sharedPlotIdx;
+      const safePt = this.ensureWalkableTarget(
+        chosenPlot.centerX + xPass * chosenPlot.plotHalfW * 0.72,
+        chosenPlot.centerZ + laneZOffsets[laneIdx]
+      );
+      r.targetX = safePt.xM;
+      r.targetZ = safePt.zM;
+      this.updateBotPath(r, idx, false);
+      return;
+    }
+
+    if (r.role === 'weeding' && this.coordinationMode === 'adaptive_swarm') {
+      const claimed = new Set(peerWeeding.map((p) => p.targetFieldIdx));
+      let bestIdx = -1;
+      let bestScore = Infinity;
+      for (let i = 0; i < count; i++) {
+        const plot = ALL_CULTIVATED_FIELDS[i];
+        const d = Math.hypot(plot.centerX - r.xM, plot.centerZ - r.zM);
+        const overlapPenalty = claimed.has(i) ? 26 : 0;
+        const visitedPenalty = this.coveredFieldIds.has(plot.id) ? 8 : 0;
+        const score = d + overlapPenalty + visitedPenalty;
+        if (score < bestScore && i !== r.targetFieldIdx) {
+          bestScore = score;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx >= 0) {
+        const chosenPlot = ALL_CULTIVATED_FIELDS[bestIdx];
+        r.targetFieldIdx = bestIdx;
+        const safePt = this.ensureWalkableTarget(
+          chosenPlot.centerX + (this.rand() - 0.5) * (chosenPlot.plotHalfW * 1.25),
+          chosenPlot.centerZ + (this.rand() - 0.5) * (chosenPlot.plotHalfD * 1.2)
+        );
+        r.targetX = safePt.xM;
+        r.targetZ = safePt.zM;
+        this.updateBotPath(r, idx, false);
+        return;
+      }
+    }
+
+    // Default ('sector_split') & autonomous coverage sweep: prioritize unvisited and unclaimed plots
+    const claimedTargets = new Set(peerWeeding.map((p) => p.targetFieldIdx));
+    if (this.autonomousMode) {
+      const unvisitedUnclaimed: number[] = [];
+      const unvisitedAny: number[] = [];
+      for (let i = 0; i < count; i++) {
+        if (!this.coveredFieldIds.has(ALL_CULTIVATED_FIELDS[i].id)) {
+          unvisitedAny.push(i);
+          if (!claimedTargets.has(i)) unvisitedUnclaimed.push(i);
+        }
+      }
+      const pool = unvisitedUnclaimed.length > 0 ? unvisitedUnclaimed : unvisitedAny;
+      if (pool.length > 0) {
+        const chosenIdx = pool[idx % pool.length];
+        const chosenPlot = ALL_CULTIVATED_FIELDS[chosenIdx];
+        r.targetFieldIdx = chosenIdx;
+        const safePt = this.ensureWalkableTarget(
+          chosenPlot.centerX + (this.rand() - 0.5) * (chosenPlot.plotHalfW * 1.25),
+          chosenPlot.centerZ + (this.rand() - 0.5) * (chosenPlot.plotHalfD * 1.2)
+        );
+        r.targetX = safePt.xM;
+        r.targetZ = safePt.zM;
+        this.updateBotPath(r, idx, false);
+        return;
+      }
+    }
+
+    const unclaimedIndices: number[] = [];
+    for (let i = 0; i < count; i++) {
+      if (!claimedTargets.has(i) && i !== r.targetFieldIdx) unclaimedIndices.push(i);
+    }
+    let nextIdx =
+      unclaimedIndices.length > 0
+        ? unclaimedIndices[Math.floor(this.rand() * unclaimedIndices.length)]
+        : Math.floor(this.rand() * count);
     if (nextIdx === r.targetFieldIdx) {
       nextIdx = (nextIdx + 1 + (idx % 3)) % count;
     }
     const targetPlot = ALL_CULTIVATED_FIELDS[nextIdx];
     r.targetFieldIdx = nextIdx;
-    r.targetX = targetPlot.centerX + (this.rand() - 0.5) * (targetPlot.plotHalfW * 1.45);
-    r.targetZ = targetPlot.centerZ + (this.rand() - 0.5) * (targetPlot.plotHalfD * 1.4);
+    const safePt = this.ensureWalkableTarget(
+      targetPlot.centerX + (this.rand() - 0.5) * (targetPlot.plotHalfW * 1.45),
+      targetPlot.centerZ + (this.rand() - 0.5) * (targetPlot.plotHalfD * 1.4)
+    );
+    r.targetX = safePt.xM;
+    r.targetZ = safePt.zM;
+    this.updateBotPath(r, idx, false);
   }
 
-  public step(dt: number): void {
+  public step(dt: number, estopActive = false): void {
+    this.evaluateDueSchedules(estopActive);
+    if (this.heroSyncActive && Date.now() - this.lastHeroSyncAtMs > 1500) {
+      this.heroSyncActive = false;
+    }
     const clampedDt = Math.min(0.1, Math.max(0.001, dt));
     this.simTimeS += clampedDt;
+    const weatherImpact = computeWeatherPathfindingImpact(this.weatherConfig);
+    const windScreenAngle = ((90 - this.weatherConfig.windDirectionDeg) * Math.PI) / 180;
+    this.coverageSweepBoost = Math.min(
+      1,
+      this.coverageSweepBoost + clampedDt * 0.0085 * weatherImpact.speedMultiplier
+    );
 
-    // 1. Advance all 12 robots roaming freely across all 16 crop fields & open farm paths
+    const hasFleetLidar = this.lidarConfig.enabled;
+    const lidarEffBonus = hasFleetLidar
+      ? 1 + (this.lidarConfig.rangeM * weatherImpact.lidarRangeFactor) / 65
+      : 1;
+
+    // 1. Advance all weeding rovers & surveillance scout bots across all 16 crop fields
     for (let idx = 0; idx < this.robots.length; idx++) {
       const r = this.robots[idx];
+      const botHasLidar = hasFleetLidar && r.lidarEnabled;
+
+      // Autonomous low-battery recall & recharge supervisor
+      if (
+        this.autonomousMode &&
+        !estopActive &&
+        r.commandMode !== 'manual' &&
+        r.commandMode !== 'return' &&
+        r.batteryPct < 24
+      ) {
+        r.recharging = true;
+        r.commandMode = 'return';
+        r.firing = false;
+        r.state = 'RETURNING';
+        r.activityText = this.computeActivityText(r);
+        this.pushAudit(
+          'OK',
+          `Autonomous supervisor recalled ${r.deviceId} to hub dock (${Math.round(r.batteryPct)}% battery).`
+        );
+      }
 
       // Skip rover-01 movement only when controlled locally by FieldMissionEngine
       if (
@@ -565,7 +2002,9 @@ export class FleetDigitalTwinSimulator {
         this.heroSyncActive &&
         r.commandMode === 'auto'
       ) {
-        r.fieldId = findNearestEstateField(r.xM, r.zM).id;
+        const nearestField = findNearestEstateField(r.xM, r.zM);
+        r.fieldId = nearestField.id;
+        this.coveredFieldIds.add(nearestField.id);
         r.batteryPct = Math.max(12, Number((r.batteryPct - clampedDt * 0.012).toFixed(1)));
         r.activityText = this.computeActivityText(r);
         continue;
@@ -584,69 +2023,126 @@ export class FleetDigitalTwinSimulator {
         const manualSpeed = 1.05;
         r.xM += Math.cos(r.headingRad) * drive * manualSpeed * clampedDt;
         r.zM -= Math.sin(r.headingRad) * drive * manualSpeed * clampedDt;
-        r.firing = this.manualInput.fire;
+        r.firing = r.role === 'weeding' && this.manualInput.fire;
         if (r.firing && this.rand() < clampedDt * 1.4) {
           r.weedsCleared += 1;
         }
         r.xM = Math.max(-(ESTATE_HALF_X - 0.8), Math.min(ESTATE_HALF_X - 0.8, r.xM));
         r.zM = Math.max(-(ESTATE_HALF_Z - 0.8), Math.min(ESTATE_HALF_Z - 0.8, r.zM));
-        r.fieldId = findNearestEstateField(r.xM, r.zM).id;
+        const nearestField = findNearestEstateField(r.xM, r.zM);
+        r.fieldId = nearestField.id;
+        this.coveredFieldIds.add(nearestField.id);
         r.batteryPct = Math.max(12, Number((r.batteryPct - clampedDt * 0.02).toFixed(1)));
         r.activityText = this.computeActivityText(r);
         continue;
       }
 
       if (r.commandMode === 'return') {
-        // Steer back toward spaced docking ring around the central Control Center
-        const dockAngle = (idx / 12) * Math.PI * 2;
-        const dockRadius = 4.55;
-        const dirX = Math.cos(dockAngle) * dockRadius;
-        const dirZ = Math.sin(dockAngle) * dockRadius;
-        const dx = dirX - r.xM;
-        const dz = dirZ - r.zM;
-        const dist = Math.hypot(dx, dz);
-        if (dist > 0.24) {
-          r.headingRad = Math.atan2(-dz, dx);
-          r.xM += (dx / dist) * 1.35 * clampedDt;
-          r.zM += (dz / dist) * 1.35 * clampedDt;
+        // Steer along A* path back toward spaced docking ring around the central Control Center
+        const dockAngle = (idx / Math.max(1, this.robots.length)) * Math.PI * 2;
+        const dockRadius = 4.65;
+        const dockGoal = this.ensureWalkableTarget(
+          Math.cos(dockAngle) * dockRadius,
+          Math.sin(dockAngle) * dockRadius
+        );
+        const distToDock = Math.hypot(dockGoal.xM - r.xM, dockGoal.zM - r.zM);
+        if (distToDock > 0.32) {
+          if (r.pathWaypoints.length === 0) {
+            r.pathWaypoints = computeAStarPath({ xM: r.xM, zM: r.zM }, dockGoal, this.blockedCellSet);
+          }
+          while (
+            r.pathWaypoints.length > 1 &&
+            Math.hypot(r.pathWaypoints[0].xM - r.xM, r.pathWaypoints[0].zM - r.zM) < 1.05
+          ) {
+            r.pathWaypoints.shift();
+          }
+          const wp = r.pathWaypoints[0] ?? dockGoal;
+          const dx = wp.xM - r.xM;
+          const dz = wp.zM - r.zM;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 0.05) {
+            r.headingRad = Math.atan2(-dz, dx);
+            r.xM += (dx / dist) * 1.45 * clampedDt;
+            r.zM += (dz / dist) * 1.45 * clampedDt;
+          }
         } else {
           r.firing = false;
+          r.pathWaypoints = [];
+          if (this.autonomousMode) {
+            r.batteryPct = Math.min(100, Number((r.batteryPct + clampedDt * 14).toFixed(1)));
+            if (r.recharging && r.batteryPct >= 96) {
+              r.recharging = false;
+              r.commandMode = r.role === 'surveillance' ? 'patrol' : 'auto';
+              r.state =
+                r.role === 'surveillance'
+                  ? 'SURVEILLANCE'
+                  : r.isSupervisory
+                  ? 'SUPERVISORY'
+                  : 'AUTO';
+              this.pickNextRoamTarget(r, idx);
+              this.pushAudit(
+                'OK',
+                `${r.deviceId} reached ${Math.round(r.batteryPct)}% charge; autonomous supervisor resumed field duty.`
+              );
+            }
+          }
         }
         r.fieldId = findNearestEstateField(r.xM, r.zM).id;
         r.activityText = this.computeActivityText(r);
         continue;
       }
 
-      // Free-roaming state machine: travel across the estate between fields, weave & weed inside fields
+      // Free-roaming state machine: surveillance scouts continuously scan perimeters/rows; weeding rovers transit & treat
       const curTargetPlot = ALL_CULTIVATED_FIELDS[r.targetFieldIdx % ALL_CULTIVATED_FIELDS.length];
       const distToTarget = Math.hypot(r.targetX - r.xM, r.targetZ - r.zM);
 
-      if (r.commandMode === 'patrol') {
+      if (r.role === 'surveillance') {
+        r.roamPhase = 'transit';
+        r.firing = false;
+        if (distToTarget < 1.85 || this.simTimeS >= r.phaseUntilS) {
+          this.coveredFieldIds.add(curTargetPlot.id);
+          this.pickNextRoamTarget(r, idx);
+          r.phaseUntilS = this.simTimeS + 10.0 + this.rand() * 5.0;
+        }
+        const scanRate = botHasLidar ? 0.24 * lidarEffBonus : 0.11;
+        if (this.rand() < clampedDt * scanRate) {
+          r.anomaliesDetected += 1;
+        }
+      } else if (r.commandMode === 'patrol') {
         r.roamPhase = 'transit';
         r.firing = false;
         if (distToTarget < 1.35 || this.simTimeS >= r.phaseUntilS) {
+          this.coveredFieldIds.add(curTargetPlot.id);
           this.pickNextRoamTarget(r, idx);
           r.phaseUntilS = this.simTimeS + 14.0 + this.rand() * 8.0;
         }
       } else if (r.roamPhase === 'transit') {
         r.firing = false;
         if (distToTarget < 1.15 || this.simTimeS >= r.phaseUntilS) {
+          this.coveredFieldIds.add(curTargetPlot.id);
           r.roamPhase = 'work';
           r.phaseUntilS = this.simTimeS + 5.0 + this.rand() * 4.5;
           r.nextTurnAt = this.simTimeS + 0.4;
         }
       } else {
-        // Working inside current crop field for a few seconds before wandering off to another field
+        // Working inside current crop field before autonomously moving to next sector
+        this.coveredFieldIds.add(curTargetPlot.id);
         if (this.simTimeS >= r.phaseUntilS) {
           r.roamPhase = 'transit';
           this.pickNextRoamTarget(r, idx);
           r.phaseUntilS = this.simTimeS + 18.0 + this.rand() * 10.0;
         } else if (this.simTimeS >= r.nextTurnAt) {
           const laneZ = curTargetPlot.centerZ + FURROW_Z_LANES[Math.floor(this.rand() * FURROW_Z_LANES.length)];
-          r.targetX = curTargetPlot.centerX + (this.rand() - 0.5) * 6.4;
-          r.targetZ = laneZ + (this.rand() - 0.5) * 0.45;
-          r.nextTurnAt = this.simTimeS + 1.8 + this.rand() * 2.0;
-          if (this.rand() < 0.58) {
+          const safeWorkGoal = this.ensureWalkableTarget(
+            curTargetPlot.centerX + (this.rand() - 0.5) * 6.4,
+            laneZ + (this.rand() - 0.5) * 0.45
+          );
+          r.targetX = safeWorkGoal.xM;
+          r.targetZ = safeWorkGoal.zM;
+          this.updateBotPath(r, idx, false);
+          r.nextTurnAt = this.simTimeS + (botHasLidar ? 1.45 : 1.95) + this.rand() * 1.8;
+          const weedProb = botHasLidar ? 0.68 : 0.52;
+          if (this.rand() < weedProb) {
             r.firing = true;
             r.weedsCleared += 1;
           } else {
@@ -655,8 +2151,20 @@ export class FleetDigitalTwinSimulator {
         }
       }
 
-      // Steer smoothly toward target waypoint while curving around central Control Center building
-      let desiredHeading = Math.atan2(-(r.targetZ - r.zM), r.targetX - r.xM);
+      // Advance along computed A* path waypoints around static barriers and Control Center
+      if (r.pathWaypoints.length === 0) {
+        this.updateBotPath(r, idx, false);
+      }
+      while (
+        r.pathWaypoints.length > 1 &&
+        Math.hypot(r.pathWaypoints[0].xM - r.xM, r.pathWaypoints[0].zM - r.zM) < 1.1
+      ) {
+        r.pathWaypoints.shift();
+      }
+      const nextWp = r.pathWaypoints[0] ?? { xM: r.targetX, zM: r.targetZ };
+
+      // Steer smoothly toward next A* waypoint while curving around central Control Center building
+      let desiredHeading = Math.atan2(-(nextWp.zM - r.zM), nextWp.xM - r.xM);
       const distHub = Math.hypot(r.xM, r.zM);
       if (distHub < 4.8) {
         const awayFromHub = Math.atan2(-r.zM, r.xM);
@@ -671,41 +2179,51 @@ export class FleetDigitalTwinSimulator {
         Math.sin(desiredHeading - r.headingRad),
         Math.cos(desiredHeading - r.headingRad)
       );
-      r.headingRad += turnDelta * Math.min(1, clampedDt * 3.4);
+      r.headingRad += turnDelta * Math.min(1, clampedDt * (botHasLidar ? 4.4 : 3.4));
 
       const targetSpeed =
-        r.commandMode === 'patrol'
+        r.role === 'surveillance'
+          ? 1.56 + (idx % 2) * 0.14
+          : r.commandMode === 'patrol'
           ? 1.45
           : r.roamPhase === 'transit'
-          ? 1.15 + (idx % 3) * 0.14
+          ? 1.18 + (idx % 3) * 0.14
           : r.firing
           ? 0.28
-          : 0.62 + (idx % 2) * 0.1;
-      r.speedMps = targetSpeed;
+          : 0.64 + (idx % 2) * 0.1;
+      r.speedMps = Number((targetSpeed * weatherImpact.speedMultiplier).toFixed(2));
 
-      // Soft repulsion steering so bots curve cleanly past neighboring bots
+      if (this.weatherConfig.enabled && weatherImpact.windDriftDegPerSec > 0) {
+        const crosswindSin = Math.sin(windScreenAngle - r.headingRad);
+        const driftRadPerS = (weatherImpact.windDriftDegPerSec * Math.PI) / 180;
+        r.headingRad += crosswindSin * driftRadPerS * clampedDt * 0.35;
+      }
+
+      // Soft repulsion steering aided by onboard LiDAR proximity radius
+      const sepScale = botHasLidar ? 1.85 : 1.45;
       for (let j = 0; j < this.robots.length; j++) {
         if (j === idx) continue;
         const other = this.robots[j];
         const dx = r.xM - other.xM;
         const dz = r.zM - other.zM;
         const d = Math.hypot(dx, dz);
-        if (d > 0.001 && d < MIN_BOT_SEPARATION_M * 1.6) {
+        if (d > 0.001 && d < MIN_BOT_SEPARATION_M * sepScale) {
           const awayHeading = Math.atan2(-dz, dx);
           const diff = Math.atan2(
             Math.sin(awayHeading - r.headingRad),
             Math.cos(awayHeading - r.headingRad)
           );
-          r.headingRad += diff * Math.min(1, clampedDt * 3.2);
+          r.headingRad += diff * Math.min(1, clampedDt * 3.4);
         }
       }
 
       r.xM += Math.cos(r.headingRad) * r.speedMps * clampedDt;
       r.zM -= Math.sin(r.headingRad) * r.speedMps * clampedDt;
 
-      // Keep bots roaming freely anywhere inside the wide 68m x 58m agricultural estate
-      const outerMaxX = ESTATE_HALF_X - 1.2;
-      const outerMaxZ = ESTATE_HALF_Z - 1.2;
+      // Keep bots inside the 68m x 58m agricultural estate (LiDAR enforces wider perimeter safety margin)
+      const boundaryMargin = botHasLidar ? 1.75 : 1.05;
+      const outerMaxX = ESTATE_HALF_X - boundaryMargin;
+      const outerMaxZ = ESTATE_HALF_Z - boundaryMargin;
       if (r.xM < -outerMaxX || r.xM > outerMaxX) {
         r.xM = Math.max(-outerMaxX, Math.min(outerMaxX, r.xM));
         r.headingRad = Math.PI - r.headingRad;
@@ -715,9 +2233,25 @@ export class FleetDigitalTwinSimulator {
         r.headingRad = -r.headingRad;
       }
 
+      for (const plot of ALL_CULTIVATED_FIELDS) {
+        if (
+          Math.abs(r.xM - plot.centerX) <= plot.plotHalfW + 0.5 &&
+          Math.abs(r.zM - plot.centerZ) <= plot.plotHalfD + 0.5
+        ) {
+          this.coveredFieldIds.add(plot.id);
+          break;
+        }
+      }
+
       r.fieldId = findNearestEstateField(r.xM, r.zM).id;
-      r.batteryPct = Math.max(12, Number((r.batteryPct - clampedDt * 0.012).toFixed(1)));
+      r.batteryPct = Math.max(12, Number((r.batteryPct - clampedDt * 0.014).toFixed(1)));
       r.activityText = this.computeActivityText(r);
+    }
+
+    // Periodically log a completed mission cycle record to simulated backend history
+    if (this.simTimeS - this.lastHistoryCheckpointS >= 75) {
+      this.lastHistoryCheckpointS = this.simTimeS;
+      this.recordMissionCheckpoint();
     }
 
     // 1b. Enforce hard pairwise bot-to-bot distancing (MIN_BOT_SEPARATION_M) + keep clear of Control Center building
@@ -750,6 +2284,29 @@ export class FleetDigitalTwinSimulator {
               a.zM -= nz * overlap * 0.5;
               b.xM += nx * overlap * 0.5;
               b.zM += nz * overlap * 0.5;
+            }
+          }
+        }
+
+        // Keep robots out of static barrier cells placed on the Obstacle Map grid
+        if (this.staticBarriers.size > 0 && !(i === 0 && this.heroSyncActive && a.commandMode === 'auto')) {
+          const padM = 0.55;
+          for (const barrier of this.staticBarriers.values()) {
+            const b = getCellWorldBounds(barrier.col, barrier.row);
+            const minX = b.minX - padM;
+            const maxX = b.maxX + padM;
+            const minZ = b.minZ - padM;
+            const maxZ = b.maxZ + padM;
+            if (a.xM > minX && a.xM < maxX && a.zM > minZ && a.zM < maxZ) {
+              const dLeft = Math.abs(a.xM - minX);
+              const dRight = Math.abs(maxX - a.xM);
+              const dTop = Math.abs(a.zM - minZ);
+              const dBottom = Math.abs(maxZ - a.zM);
+              const minPen = Math.min(dLeft, dRight, dTop, dBottom);
+              if (minPen === dLeft) a.xM = minX;
+              else if (minPen === dRight) a.xM = maxX;
+              else if (minPen === dTop) a.zM = minZ;
+              else a.zM = maxZ;
             }
           }
         }
@@ -811,6 +2368,8 @@ export class FleetDigitalTwinSimulator {
                 ? 'MANUAL'
                 : r.commandMode === 'return'
                 ? 'RETURNING'
+                : r.role === 'surveillance'
+                ? 'SURVEILLANCE'
                 : r.commandMode === 'patrol'
                 ? 'PATROL'
                 : r.isSupervisory
@@ -860,6 +2419,8 @@ export class FleetDigitalTwinSimulator {
                     ? 'MANUAL'
                     : r.commandMode === 'return'
                     ? 'RETURNING'
+                    : r.role === 'surveillance'
+                    ? 'SURVEILLANCE'
                     : r.commandMode === 'patrol'
                     ? 'PATROL'
                     : r.isSupervisory
@@ -926,6 +2487,11 @@ export class FleetDigitalTwinSimulator {
     const directCount = this.robots.filter((r) => r.linkMode === 'direct').length;
     const meshCount = this.robots.filter((r) => r.linkMode === 'mesh').length;
     const offlineCount = this.robots.length - onlineRobots.length;
+    const weedingCount = this.robots.filter((r) => r.role === 'weeding').length;
+    const surveillanceCount = this.robots.filter((r) => r.role === 'surveillance').length;
+    const activeScanners = this.lidarConfig.enabled
+      ? this.robots.filter((r) => r.lidarEnabled && r.online).length
+      : 0;
     const onlineSensors = this.sensors.filter((s) => s.online);
 
     const avgMoisture =
@@ -935,22 +2501,54 @@ export class FleetDigitalTwinSimulator {
     const avgHumidity =
       this.sensors.reduce((acc, s) => acc + s.humidityPct, 0) / Math.max(1, this.sensors.length);
 
+    const liveStats = this.computeLiveCycleStats();
+    const livePoint: MissionHistoryRecord = {
+      id: 'hist-live',
+      cycleLabel: 'Live',
+      timestampLabel: 'Now',
+      successRatePct: liveStats.successRatePct,
+      areaCoveragePct: liveStats.areaCoveragePct,
+      weedsCleared: liveStats.weedsCleared,
+      anomaliesFlagged: liveStats.anomaliesFlagged,
+      lidarActivePct: liveStats.lidarActivePct,
+      isLive: true,
+    };
+    const combinedHistory = [...this.missionHistory, livePoint];
+    const avgHistSuccess = Math.round(
+      this.missionHistory.reduce((acc, h) => acc + h.successRatePct, 0) /
+        Math.max(1, this.missionHistory.length)
+    );
+    const avgHistCoverage = Math.round(
+      this.missionHistory.reduce((acc, h) => acc + h.areaCoveragePct, 0) /
+        Math.max(1, this.missionHistory.length)
+    );
+    const weatherImpact = computeWeatherPathfindingImpact(this.weatherConfig);
+    const collaborativeLinks = this.updateCollaborativePartners();
+
     return {
       ok: !this.config.gatewayFailed,
       security:
         'AES-256-GCM + HMAC-SHA256 directional keys · Central Control Room Gateway · 16 Crop Fields',
       configured_devices: this.robots.map((r) => r.deviceId),
+      total_devices: this.robots.length,
+      weeding_devices: weedingCount,
+      surveillance_devices: surveillanceCount,
       online_devices: onlineRobots.length,
       direct_devices: directCount,
       mesh_devices: meshCount,
       offline_devices: offlineCount,
+      autonomous_mode: this.autonomousMode,
+      lidar: {
+        ...this.lidarConfig,
+        active_scanners: activeScanners,
+      },
       rejected_packets: this.replayRejections + this.authFailures + this.blockedCommands,
       replay_rejections: this.replayRejections,
       auth_failures: this.authFailures,
       blocked_commands: this.blockedCommands,
       gateway_failed: this.config.gatewayFailed,
       mesh_enabled: this.config.meshEnabled,
-      farm_dimensions: '2.0 × 1.5 km (16 Crop Fields · Free-Roaming Fleet)',
+      farm_dimensions: `2.0 × 1.5 km (16 Crop Fields · ${weedingCount} Weeding + ${surveillanceCount} Surveillance)`,
       radio: {
         configured: true,
         connected: !this.config.gatewayFailed,
@@ -991,9 +2589,11 @@ export class FleetDigitalTwinSimulator {
         const zoneSensors = this.sensors.filter((s) => s.fieldId === r.fieldId);
         const sensorCritical = zoneSensors.some((s) => s.moisturePct < 16 || s.soilTempC > 40 || !s.online);
         const alertRed = boundaryExceeded || sensorCritical || r.batteryPct < 22 || !r.watchdogOk;
+        const targetPlot = ALL_CULTIVATED_FIELDS[r.targetFieldIdx % ALL_CULTIVATED_FIELDS.length];
 
         return {
           device_id: r.deviceId,
+          role: r.role,
           field_id: r.fieldId,
           sequence: r.sequence,
           online: r.online,
@@ -1005,7 +2605,9 @@ export class FleetDigitalTwinSimulator {
           command_mode: r.commandMode,
           tool: r.tool,
           firing: r.firing,
+          lidar_enabled: this.lidarConfig.enabled && r.lidarEnabled,
           weeds_cleared: r.weedsCleared,
+          anomalies_detected: r.anomaliesDetected,
           activity: r.activityText,
           boundary_exceeded: boundaryExceeded,
           sensor_critical: sensorCritical,
@@ -1029,10 +2631,60 @@ export class FleetDigitalTwinSimulator {
               heading_rad: r.headingRad,
             },
             farm_coords_m: sceneToFarmCoords(r.xM, r.zM),
+            path_waypoints: r.pathWaypoints.map((wp) => ({
+              x_m: Number(wp.xM.toFixed(2)),
+              z_m: Number(wp.zM.toFixed(2)),
+            })),
+            reroute_count: r.rerouteCount,
+            efficiency_pct: computeBotWeatherEfficiency(
+              this.weatherConfig,
+              r.headingRad,
+              this.lidarConfig.enabled && r.lidarEnabled,
+              r.rerouteCount
+            ),
+            target_coords: {
+              x_m: Number(r.targetX.toFixed(2)),
+              z_m: Number(r.targetZ.toFixed(2)),
+            },
+            target_field_label: targetPlot.shortLabel,
+            coordination_partner_id: r.coordinationPartnerId,
+            user_spawned: Boolean(r.userSpawned),
           },
         };
       }),
       audit_log: this.auditLog,
+      schedules: this.schedules.map((s) => ({ ...s })),
+      scheduler_meta: {
+        backend_name: 'fleet-scheduler-sim',
+        revision: this.scheduleRevision,
+        last_persisted_at: this.lastSchedulePersistedAt,
+        armed_count: this.schedules.filter((s) => s.enabled).length,
+      },
+      mission_history: combinedHistory,
+      live_metrics: {
+        mission_success_pct: liveStats.successRatePct,
+        area_coverage_pct: liveStats.areaCoveragePct,
+        avg_success_pct: avgHistSuccess,
+        avg_coverage_pct: avgHistCoverage,
+        total_anomalies: liveStats.anomaliesFlagged,
+        total_weeds_cleared: liveStats.weedsCleared,
+        pathfinding_efficiency_pct: weatherImpact.pathfindingEfficiencyPct,
+      },
+      static_barriers: this.getStaticBarriers(),
+      obstacle_grid: {
+        cols: OBSTACLE_GRID_COLS,
+        rows: OBSTACLE_GRID_ROWS,
+        total_reroutes: this.totalPathReroutes,
+      },
+      weather: {
+        ...this.weatherConfig,
+        pathfinding_efficiency_pct: weatherImpact.pathfindingEfficiencyPct,
+        speed_multiplier: weatherImpact.speedMultiplier,
+        lidar_range_factor: weatherImpact.lidarRangeFactor,
+        condition_label: weatherImpact.conditionLabel,
+      },
+      coordination_mode: this.coordinationMode,
+      collaborative_links: collaborativeLinks,
     };
   }
 }

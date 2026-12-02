@@ -1044,6 +1044,7 @@ export const Rover3DGame: React.FC<Props> = ({
       linkMode: 'direct' | 'mesh' | 'offline';
       nextHop: string | null;
       isSupervisory: boolean;
+      isSurveillance: boolean;
       isHero: boolean;
       firing: boolean;
       wheelAngle: number;
@@ -2107,6 +2108,7 @@ export const Rover3DGame: React.FC<Props> = ({
               linkMode: 'direct',
               nextHop: null,
               isSupervisory: Boolean(node.is_supervisory),
+              isSurveillance: (node as { role?: string }).role === 'surveillance',
               isHero,
               firing: false,
               wheelAngle: 0,
@@ -2120,6 +2122,7 @@ export const Rover3DGame: React.FC<Props> = ({
           visual.linkMode = node.link_mode ?? (node.online ? 'direct' : 'offline');
           visual.nextHop = node.next_hop ?? null;
           visual.isSupervisory = Boolean(node.is_supervisory);
+          visual.isSurveillance = (node as { role?: string }).role === 'surveillance';
           visual.firing = Boolean((node as { firing?: boolean }).firing);
           visual.root.visible = !visual.isHero;
 
@@ -2144,6 +2147,8 @@ export const Rover3DGame: React.FC<Props> = ({
               ? 0x38bdf8
               : !node.online || !safetyOk
               ? 0xef4444
+              : visual.isSurveillance
+              ? 0x06b6d4
               : visual.isSupervisory
               ? 0xfbbf24
               : visual.linkMode === 'mesh'
@@ -2814,11 +2819,11 @@ export const Rover3DGame: React.FC<Props> = ({
 
       {phase === 'field' && (
         <>
-          <div className={`absolute top-4 z-20 flex flex-wrap justify-end gap-2 pointer-events-auto ${rightPanelOpen ? 'right-[min(410px,4vw)]' : 'right-4'}`}>
+          <div className="absolute top-4 left-4 z-20 flex max-w-[calc(100vw-2rem)] flex-wrap justify-start gap-2 pointer-events-auto">
             <button
               type="button"
               onClick={inControlRoom ? exitControlRoom : enterControlRoom}
-              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap ${
+              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
                 inControlRoom
                   ? 'bg-emerald-500 text-[#0c1d15] border-emerald-300'
                   : 'bg-[#111917]/92 text-white border-emerald-400/40 hover:border-emerald-300'
@@ -2827,19 +2832,19 @@ export const Rover3DGame: React.FC<Props> = ({
               {inControlRoom ? <DoorOpen className="h-3.5 w-3.5" /> : <Building2 className="h-3.5 w-3.5 text-emerald-300" />}
               <span>{inControlRoom ? 'Exit Control Room' : 'Enter Control Room'}</span>
             </button>
-            <button type="button" onClick={toggleObserverMode} className={`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap ${observerMode ? 'bg-emerald-500 text-[#102017] border-emerald-300' : 'bg-[#111917]/90 text-white border-white/20'}`}>
+            <button type="button" onClick={toggleObserverMode} className={`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${observerMode ? 'bg-emerald-500 text-[#102017] border-emerald-300' : 'bg-[#111917]/90 text-white border-white/20 hover:border-white/40'}`}>
               {observerMode ? 'Exit Walk Mode' : 'Walk World'}
             </button>
-            <button type="button" onClick={toggleFieldEditor} className={`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap ${fieldEditorActive ? 'bg-amber-400 text-[#201b10]' : 'bg-[#111917]/90 text-white border-white/20'}`}>
+            <button type="button" onClick={toggleFieldEditor} className={`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${fieldEditorActive ? 'bg-amber-400 text-[#201b10] border-amber-300' : 'bg-[#111917]/90 text-white border-white/20 hover:border-white/40'}`}>
               {fieldEditorActive ? 'Finish Editing' : 'Edit Field'}
             </button>
-            <button type="button" onClick={() => setFleetPanelOpen((v) => !v)} aria-expanded={fleetPanelOpen} className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap ${fleetPanelOpen ? 'border-emerald-300 bg-emerald-500 text-[#102017]' : 'border-white/20 bg-[#111917]/90 text-white hover:border-emerald-300/60'}`}>
+            <button type="button" onClick={() => setFleetPanelOpen((v) => !v)} aria-expanded={fleetPanelOpen} className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${fleetPanelOpen ? 'border-emerald-300 bg-emerald-500 text-[#102017]' : 'border-white/20 bg-[#111917]/90 text-white hover:border-emerald-300/60'}`}>
               <RadioTower className="h-3.5 w-3.5" /> Fleet Network
             </button>
             {observerMode && <button type="button" onClick={toggleObserverRide} className="rounded-lg border border-amber-300/40 bg-amber-400 text-[#201b10] px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap">
               {observerRiding ? 'Dismount Rover' : 'Ride on Rover'}
             </button>}
-            {observerMode && <span className="basis-full text-right text-[10px] text-white/85 drop-shadow">
+            {observerMode && <span className="basis-full text-left text-[10px] text-white/85 drop-shadow">
               {observerRiding ? 'Riding · WASD to look · E to dismount' : 'WASD to walk · Walk through glass doors into Control Room · E to ride'}
             </span>}
           </div>
@@ -2856,29 +2861,67 @@ export const Rover3DGame: React.FC<Props> = ({
           )}
 
           {fieldEditorActive && (
-            <div className="absolute bottom-24 right-4 z-20 w-[min(300px,calc(100vw-2rem))] rounded-xl border border-white/15 bg-[#111917]/95 p-3 text-white shadow-2xl pointer-events-auto space-y-3">
-              <div className="flex items-center justify-between"><span className="text-xs font-semibold">Field Editor</span><span className="text-[10px] text-amber-300">Click plot to place</span></div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {(['rock', 'crate', 'mud', 'paint'] as Array<FieldObstacleKind | 'paint'>).map((kind) => (
-                  <button key={kind} type="button" onClick={() => setEditorTool(kind)} className={`rounded-md border py-2 text-[11px] capitalize ${editorHazard === kind ? 'border-amber-300 bg-amber-400/20 text-amber-100' : 'border-white/10 bg-white/5 text-slate-300'}`}>{kind}</button>
+            <div className="absolute bottom-24 left-4 z-20 w-[min(324px,calc(100vw-2rem))] rounded-xl border border-white/15 bg-[#111917]/95 p-3.5 text-white shadow-2xl pointer-events-auto space-y-3">
+              <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+                <div>
+                  <div className="text-xs font-semibold text-white">Field Surface &amp; Hazard Editor</div>
+                  <div className="text-[10px] text-amber-300">Click anywhere on the active plot to apply</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={toggleFieldEditor}
+                  aria-label="Close field editor"
+                  className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {([
+                  { id: 'rock', label: 'Rock' },
+                  { id: 'crate', label: 'Crate' },
+                  { id: 'mud', label: 'Mud' },
+                  { id: 'paint', label: 'Moisture' },
+                ] as Array<{ id: FieldObstacleKind | 'paint'; label: string }>).map((tool) => (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    onClick={() => setEditorTool(tool.id)}
+                    className={`rounded-md border py-2 px-1.5 text-[11px] font-medium cursor-pointer transition-colors ${
+                      editorHazard === tool.id
+                        ? 'border-amber-300 bg-amber-400/20 text-amber-100 ring-1 ring-amber-300/40'
+                        : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    {tool.label}
+                  </button>
                 ))}
               </div>
-              <label className="block text-[10px] text-slate-300">Soil moisture · {soilMoisture}%
-                <input aria-label="Soil moisture" type="range" min="0" max="100" value={soilMoisture} onChange={(e) => updateSoilProfile(Number(e.target.value), soilCompaction)} className="w-full accent-sky-400" />
+              <label className="block text-[10px] text-slate-300">
+                <div className="flex items-center justify-between mb-1">
+                  <span>Soil moisture</span>
+                  <span className="font-mono tabular-nums text-sky-300">{soilMoisture}%</span>
+                </div>
+                <input aria-label="Soil moisture" type="range" min="0" max="100" value={soilMoisture} onChange={(e) => updateSoilProfile(Number(e.target.value), soilCompaction)} className="w-full accent-sky-400 cursor-pointer" />
               </label>
-              <label className="block text-[10px] text-slate-300">Soil compaction · {soilCompaction}%
-                <input aria-label="Soil compaction" type="range" min="0" max="100" value={soilCompaction} onChange={(e) => updateSoilProfile(soilMoisture, Number(e.target.value))} className="w-full accent-amber-400" />
+              <label className="block text-[10px] text-slate-300">
+                <div className="flex items-center justify-between mb-1">
+                  <span>Soil compaction</span>
+                  <span className="font-mono tabular-nums text-amber-300">{soilCompaction}%</span>
+                </div>
+                <input aria-label="Soil compaction" type="range" min="0" max="100" value={soilCompaction} onChange={(e) => updateSoilProfile(soilMoisture, Number(e.target.value))} className="w-full accent-amber-400 cursor-pointer" />
               </label>
-              <label className="block text-[10px] text-slate-300">Weather
-                <select aria-label="Weather" value={fieldWeather} onChange={(e) => setWeather(e.target.value as 'clear' | 'overcast' | 'rain')} className="mt-1 w-full rounded-md border border-white/15 bg-[#26352f] px-2 py-1.5 text-xs text-white">
+              <label className="block text-[10px] text-slate-300">Weather atmosphere
+                <select aria-label="Weather" value={fieldWeather} onChange={(e) => setWeather(e.target.value as 'clear' | 'overcast' | 'rain')} className="mt-1 w-full rounded-md border border-white/15 bg-[#26352f] px-2 py-1.5 text-xs text-white cursor-pointer">
                   <option value="clear">Clear</option><option value="overcast">Overcast</option><option value="rain">Rain / low visibility</option>
                 </select>
               </label>
-              <div className="grid grid-cols-2 gap-2">
-                <button type="button" onClick={saveFieldPreset} className="rounded-md bg-emerald-600 py-2 text-[11px] font-semibold hover:bg-emerald-500">Save environment</button>
-                <button type="button" onClick={loadFieldPreset} disabled={!hasSavedField} className="rounded-md border border-white/15 py-2 text-[11px] font-semibold text-slate-200 disabled:opacity-40">Load saved</button>
+              <div className="grid grid-cols-3 gap-1.5">
+                <button type="button" onClick={saveFieldPreset} className="rounded-md bg-emerald-600 py-2 text-[11px] font-semibold hover:bg-emerald-500 cursor-pointer transition-colors">Save Preset</button>
+                <button type="button" onClick={loadFieldPreset} disabled={!hasSavedField} className="rounded-md border border-white/15 py-2 text-[11px] font-semibold text-slate-200 hover:bg-white/10 disabled:opacity-40 cursor-pointer transition-colors">Load Saved</button>
+                <button type="button" onClick={handleClearHazards} className="rounded-md border border-white/15 py-2 text-[11px] font-medium text-slate-200 hover:bg-white/10 cursor-pointer transition-colors">Clear Plots</button>
               </div>
-              <p className="text-[10px] leading-relaxed text-slate-400">Moisture changes soil appearance and traction. Compaction affects rolling resistance. Weather changes scene atmosphere; rain physics are not yet modeled.</p>
+              <p className="text-[10px] leading-relaxed text-slate-400">Moisture updates soil traction and appearance; compaction adjusts rolling resistance.</p>
             </div>
           )}
           {/* Projected 3D Signal Strength (RSSI / SNR) & Connectivity Tags */}
@@ -2900,7 +2943,7 @@ export const Rover3DGame: React.FC<Props> = ({
                     className={`absolute -translate-x-1/2 -translate-y-full rounded border px-1.5 py-0.5 text-[9px] font-mono tabular-nums shadow-md whitespace-nowrap ${borderColor}`}
                   >
                     <span className="font-semibold">
-                      {tag.id.replace('rover-', 'R')}
+                      {tag.id.replace('rover-', 'R').replace('scout-', 'S')}
                       {tag.isSupervisory ? '★' : ''}
                     </span>{' '}
                     {tag.online ? (
@@ -2908,7 +2951,7 @@ export const Rover3DGame: React.FC<Props> = ({
                         {tag.rssi !== undefined ? `${tag.rssi}dBm` : 'OK'}
                         {tag.snr !== undefined ? ` · ${tag.snr}dB` : ''}
                         {tag.linkMode === 'mesh' && tag.nextHop
-                          ? ` ↳${tag.nextHop.replace('rover-', 'R')}`
+                          ? ` ↳${tag.nextHop.replace('rover-', 'R').replace('scout-', 'S')}`
                           : ''}
                       </span>
                     ) : (
@@ -2958,7 +3001,7 @@ export const Rover3DGame: React.FC<Props> = ({
 
       {/* Active Collision Halt Alert Strip (only shown when halted at an obstacle) */}
       {phase === 'field' && hud.roverState === 'OBSTACLE_HOLD' && (
-        <div className="pointer-events-none absolute top-4 left-4 z-10 flex flex-col gap-2 w-[min(520px,92vw)]">
+        <div className="pointer-events-none absolute top-16 left-4 z-10 flex flex-col gap-2 w-[min(520px,92vw)]">
           <div className="pointer-events-auto rounded-lg bg-[#2a1215]/95 border border-rose-500/70 px-3.5 py-2 text-white shadow-xl flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
@@ -3456,7 +3499,7 @@ export const Rover3DGame: React.FC<Props> = ({
                       aria-label="Select crop field type"
                       value={fieldType}
                       onChange={(e) => handleSelectFieldType(e.target.value as CropFieldId)}
-                      className="bg-transparent text-xs font-medium text-white outline-none cursor-pointer"
+                      className="max-w-[165px] bg-transparent text-xs font-medium text-white outline-none cursor-pointer truncate"
                     >
                       {CROP_FIELDS.map((cf) => (
                         <option key={cf.id} value={cf.id} className="bg-slate-900 text-white">

@@ -66,7 +66,6 @@ export default function App() {
           className="text-sm sm:text-base font-semibold tracking-tight text-[#174D36] whitespace-nowrap shrink-0 cursor-pointer"
         >
           WEEDING ROVER
-          <span className="block text-[9px] font-medium tracking-[0.16em] uppercase text-[#718071]">AgriTech Robotics Lab</span>
         </button>
 
         {/* Zone 2: Clean single-line navigation links */}
@@ -142,7 +141,11 @@ export default function App() {
           )}
           {activeTab === 'learn' && <LearnExploreView />}
           {activeTab === 'navigation' && (
-            <NavigationWorkbench estopActive={estopActive} onLogEvent={appendLog} />
+            <NavigationWorkbench
+              estopActive={estopActive}
+              sharedFleetSimulator={sharedFleetSimRef.current}
+              onLogEvent={appendLog}
+            />
           )}
           {activeTab === 'vision' && (
             <WeedVisionView mode="vision" estopActive={estopActive} onLogEvent={appendLog} />

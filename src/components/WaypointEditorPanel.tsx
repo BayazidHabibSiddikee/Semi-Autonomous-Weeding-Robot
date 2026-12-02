@@ -90,12 +90,12 @@ export const WaypointEditorPanel: React.FC<WaypointEditorPanelProps> = ({
   };
 
   return (
-    <section className="bg-white border border-emerald-900/10 rounded-lg p-4 space-y-4">
+    <section className="bg-white border border-[#174D36]/12 rounded-lg p-4 space-y-4">
       {/* Header + Route Execution Mode Toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-emerald-900/10 pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#174D36]/12 pb-3">
         <div>
           <div className="flex items-center gap-2">
-            <Route className="w-4 h-4 text-emerald-700" />
+            <Route className="w-4 h-4 text-[#174D36]" />
             <h3 className="text-sm font-semibold text-slate-900">
               Weed-Clearing Waypoint Editor
             </h3>
@@ -110,7 +110,7 @@ export const WaypointEditorPanel: React.FC<WaypointEditorPanelProps> = ({
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Map Click Action Mode */}
-          <div className="inline-flex items-center p-0.5 rounded-md bg-[#F3F8F5] border border-emerald-900/10 text-xs">
+          <div className="inline-flex items-center p-0.5 rounded-md bg-[#F7F8F2] border border-[#174D36]/12 text-xs">
             <button
               type="button"
               onClick={() => onChangeMapClickMode('waypoint')}
@@ -138,7 +138,7 @@ export const WaypointEditorPanel: React.FC<WaypointEditorPanelProps> = ({
           </div>
 
           {/* Route Mode Switch */}
-          <div className="inline-flex items-center p-0.5 rounded-md bg-[#F3F8F5] border border-emerald-900/10 text-xs">
+          <div className="inline-flex items-center p-0.5 rounded-md bg-[#F7F8F2] border border-[#174D36]/12 text-xs">
             <button
               type="button"
               onClick={() => onChangeNavRouteMode('rows')}
@@ -217,7 +217,7 @@ export const WaypointEditorPanel: React.FC<WaypointEditorPanelProps> = ({
       {/* Add Coordinate Form */}
       <form
         onSubmit={handleManualAdd}
-        className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-end bg-[#F7FAF8] border border-emerald-900/10 rounded-lg p-3"
+        className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-end bg-[#F7F8F2] border border-[#174D36]/12 rounded-lg p-3"
       >
         <label className="sm:col-span-2 space-y-1 text-xs">
           <span className="text-slate-600 font-medium block">X (m)</span>
@@ -228,7 +228,7 @@ export const WaypointEditorPanel: React.FC<WaypointEditorPanelProps> = ({
             max={(maxX - 0.35).toFixed(2)}
             value={inputX}
             onChange={(e) => setInputX(e.target.value)}
-            className="w-full px-2 py-1.5 rounded border border-slate-200 bg-white font-mono text-xs text-slate-900"
+            className="w-full px-2 py-1.5 rounded border border-slate-200 bg-white font-mono text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/25 focus:border-emerald-600"
           />
         </label>
         <label className="sm:col-span-2 space-y-1 text-xs">
@@ -240,7 +240,7 @@ export const WaypointEditorPanel: React.FC<WaypointEditorPanelProps> = ({
             max={(maxY - 0.35).toFixed(2)}
             value={inputY}
             onChange={(e) => setInputY(e.target.value)}
-            className="w-full px-2 py-1.5 rounded border border-slate-200 bg-white font-mono text-xs text-slate-900"
+            className="w-full px-2 py-1.5 rounded border border-slate-200 bg-white font-mono text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/25 focus:border-emerald-600"
           />
         </label>
         <label className="col-span-2 sm:col-span-4 space-y-1 text-xs">
@@ -250,7 +250,7 @@ export const WaypointEditorPanel: React.FC<WaypointEditorPanelProps> = ({
             placeholder="e.g. Row 2 Weed Patch"
             value={inputLabel}
             onChange={(e) => setInputLabel(e.target.value)}
-            className="w-full px-2.5 py-1.5 rounded border border-slate-200 bg-white text-xs text-slate-900"
+            className="w-full px-2.5 py-1.5 rounded border border-slate-200 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/25 focus:border-emerald-600"
           />
         </label>
         <label className="sm:col-span-2 flex items-center gap-1.5 text-xs text-slate-700 py-1.5 cursor-pointer select-none">
@@ -332,7 +332,7 @@ export const WaypointEditorPanel: React.FC<WaypointEditorPanelProps> = ({
                           });
                         }
                       }}
-                      className="w-16 px-1.5 py-0.5 rounded border border-slate-200 bg-white text-slate-900 font-mono text-xs"
+                      className="w-16 px-1.5 py-0.5 rounded border border-slate-200 bg-white text-slate-900 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-emerald-600/25 focus:border-emerald-600"
                     />
                   </label>
                   <label className="flex items-center gap-1 font-mono text-[11px] text-slate-600">
@@ -351,7 +351,7 @@ export const WaypointEditorPanel: React.FC<WaypointEditorPanelProps> = ({
                           });
                         }
                       }}
-                      className="w-16 px-1.5 py-0.5 rounded border border-slate-200 bg-white text-slate-900 font-mono text-xs"
+                      className="w-16 px-1.5 py-0.5 rounded border border-slate-200 bg-white text-slate-900 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-emerald-600/25 focus:border-emerald-600"
                     />
                   </label>
 

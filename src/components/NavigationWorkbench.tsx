@@ -16,6 +16,7 @@ import {
   Wrench,
   Server,
   RefreshCw,
+  Radar,
 } from 'lucide-react';
 import {
   LineChart,
@@ -27,7 +28,14 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import { CropRowAlignmentGauge, VisionAlignmentData } from './CropRowAlignmentGauge';
-import { D3FieldGridMap } from './D3FieldGridMap';
+import {
+  D3FieldGridMap,
+  DEFAULT_WORKBENCH_LIDAR_CONFIG,
+  FleetWeedingBotOverlay,
+  LidarScanMode,
+  WorkbenchLidarConfig,
+  computeLidarScanMetrics,
+} from './D3FieldGridMap';
 import {
   FieldMissionQueueItem,
   FieldMissionQueuePanel,
@@ -47,7 +55,7 @@ import {
   subscribeFieldNotes,
 } from '../services/fieldNotesStore';
 import { CROP_FIELDS } from '../game/fieldTypesCatalog';
-import { CropFieldId } from '../game/types';
+import { CropFieldId, TreatmentToolType } from '../game/types';
 import {
   DEFAULT_ROW_END_CONFIG,
   RowEndDetectionConfig,
@@ -82,9 +90,28 @@ import {
   MaixSenseThermalState,
 } from './MaixSenseThermalCornerPanel';
 import { MobileAppPreview } from './MobileAppPreview';
+import { ObstacleMapEditor } from './ObstacleMapEditor';
+import { WeatherOverlayPanel } from './WeatherOverlayPanel';
+import {
+  DEFAULT_MULTI_WEEDING_VIZ_CONFIG,
+  MultiRobotSpawnConfig,
+  MultiWeedingVisualizationConfig,
+} from './MultiRobotSpawnConfig';
+import {
+  CollaborativeLinkRecord,
+  CollaborativePathMode,
+  FleetDigitalTwinSimulator,
+  FleetDigitalTwinSnapshot,
+  SpawnLocationPreset,
+} from '../game/fleetNetworkSimulator';
+import {
+  WeatherOverlayConfig,
+  computeWeatherPathfindingImpact,
+} from '../game/weatherPhysics';
 
 interface Props {
   estopActive: boolean;
+  sharedFleetSimulator?: FleetDigitalTwinSimulator;
   onLogEvent: (msg: string) => void;
 }
 
@@ -392,7 +419,19 @@ function useVisionNodeTelemetry(
   return { alignment, syncTracker };
 }
 
-export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }) => {
+export const NavigationWorkbench: React.FC<Props> = ({
+  estopActive,
+  sharedFleetSimulator,
+  onLogEvent,
+}) => {
+  const localFleetSimRef = useRef<FleetDigitalTwinSimulator | null>(null);
+  const fleetSim = useMemo(() => {
+    if (sharedFleetSimulator) return sharedFleetSimulator;
+    if (!localFleetSimRef.current) {
+      localFleetSimRef.current = new FleetDigitalTwinSimulator();
+    }
+    return localFleetSimRef.current;
+  }, [sharedFleetSimulator]);
   const [missionMode, setMissionMode] = useState<'nav_only' | 'treatment_hook'>('nav_only');
   const [running, setRunning] = useState<boolean>(true);
   const [missionStarted, setMissionStarted] = useState<boolean>(true);
@@ -432,6 +471,232 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
   const cloudNoteIdsRef = useRef<Set<CropFieldId>>(new Set());
   const cloudQueuePrefExistsRef = useRef<boolean>(false);
   const [maixDiagnostics, setMaixDiagnostics] = useState<MaixSenseThermalState | null>(null);
+  const [lidarConfig, setLidarConfig] = useState<WorkbenchLidarConfig>(() => {
+    try {
+      const raw = window.localStorage.getItem('agrirover_nav_lidar_v1');
+      if (!raw) return DEFAULT_WORKBENCH_LIDAR_CONFIG;
+      const parsed = JSON.parse(raw) as Partial<WorkbenchLidarConfig>;
+      const validMode: LidarScanMode =
+        parsed.mode === 'forward' || parsed.mode === 'sector_240' || parsed.mode === '360'
+          ? parsed.mode
+          : '360';
+      return {
+        enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
+        mode: validMode,
+        rangeM:
+          typeof parsed.rangeM === 'number'
+            ? Math.max(4, Math.min(16, parsed.rangeM))
+            : DEFAULT_WORKBENCH_LIDAR_CONFIG.rangeM,
+        densityPct:
+          typeof parsed.densityPct === 'number'
+            ? Math.max(25, Math.min(100, parsed.densityPct))
+            : DEFAULT_WORKBENCH_LIDAR_CONFIG.densityPct,
+      };
+    } catch {
+      return DEFAULT_WORKBENCH_LIDAR_CONFIG;
+    }
+  });
+
+  const handleLidarConfigChange = useCallback(
+    (next: WorkbenchLidarConfig, logMessage?: string) => {
+      setLidarConfig(next);
+      try {
+        window.localStorage.setItem('agrirover_nav_lidar_v1', JSON.stringify(next));
+      } catch {
+        // Ignore storage quota restrictions
+      }
+      if (logMessage) {
+        onLogEvent(logMessage);
+      }
+    },
+    [onLogEvent]
+  );
+
+  const lidarMetrics = useMemo(() => computeLidarScanMetrics(lidarConfig), [lidarConfig]);
+
+  const mapSnapshotToWeedingBots = useCallback(
+    (snap: FleetDigitalTwinSnapshot): FleetWeedingBotOverlay[] =>
+      snap.nodes
+        .filter((n) => n.role === 'weeding')
+        .map((n) => ({
+          deviceId: n.device_id,
+          xM: n.payload.world_pose.x_m,
+          zM: n.payload.world_pose.z_m,
+          headingRad: n.payload.world_pose.heading_rad,
+          pathWaypoints: n.payload.path_waypoints,
+          efficiencyPct: n.payload.efficiency_pct,
+          firing: n.firing,
+          targetCoords: n.payload.target_coords,
+          targetFieldLabel: n.payload.target_field_label,
+          coordinationPartnerId: n.payload.coordination_partner_id,
+          userSpawned: n.payload.user_spawned,
+        })),
+    []
+  );
+
+  const [weatherConfig, setWeatherConfig] = useState<WeatherOverlayConfig>(() =>
+    fleetSim.getWeatherConditions()
+  );
+  const [fleetWeedingBots, setFleetWeedingBots] = useState<FleetWeedingBotOverlay[]>(() =>
+    mapSnapshotToWeedingBots(fleetSim.getSnapshot())
+  );
+  const [collaborativeLinks, setCollaborativeLinks] = useState<CollaborativeLinkRecord[]>(
+    () => fleetSim.getSnapshot().collaborative_links
+  );
+  const [coordinationMode, setCoordinationMode] = useState<CollaborativePathMode>(() =>
+    fleetSim.getCoordinationMode()
+  );
+  const [multiVizConfig, setMultiVizConfig] = useState<MultiWeedingVisualizationConfig>(() => {
+    try {
+      const raw = window.localStorage.getItem('agrirover_multi_weeding_viz_v1');
+      if (!raw) return DEFAULT_MULTI_WEEDING_VIZ_CONFIG;
+      const parsed = JSON.parse(raw) as Partial<MultiWeedingVisualizationConfig>;
+      return {
+        showCollaborativeRoutes:
+          typeof parsed.showCollaborativeRoutes === 'boolean'
+            ? parsed.showCollaborativeRoutes
+            : DEFAULT_MULTI_WEEDING_VIZ_CONFIG.showCollaborativeRoutes,
+        showCoordinationLinks:
+          typeof parsed.showCoordinationLinks === 'boolean'
+            ? parsed.showCoordinationLinks
+            : DEFAULT_MULTI_WEEDING_VIZ_CONFIG.showCoordinationLinks,
+        spawnOnMapClick: false,
+        spawnLocation:
+          parsed.spawnLocation === 'hub' ||
+          parsed.spawnLocation === 'active_plot' ||
+          parsed.spawnLocation === 'distributed'
+            ? parsed.spawnLocation
+            : DEFAULT_MULTI_WEEDING_VIZ_CONFIG.spawnLocation,
+        spawnTool:
+          parsed.spawnTool === 'laser' ||
+          parsed.spawnTool === 'flame' ||
+          parsed.spawnTool === 'grinder'
+            ? parsed.spawnTool
+            : DEFAULT_MULTI_WEEDING_VIZ_CONFIG.spawnTool,
+      };
+    } catch {
+      return DEFAULT_MULTI_WEEDING_VIZ_CONFIG;
+    }
+  });
+
+  const handleFleetSnapshotUpdate = useCallback(
+    (snap: FleetDigitalTwinSnapshot) => {
+      setFleetWeedingBots(mapSnapshotToWeedingBots(snap));
+      setCollaborativeLinks(snap.collaborative_links);
+      setCoordinationMode(snap.coordination_mode);
+    },
+    [mapSnapshotToWeedingBots]
+  );
+
+  const handleWeatherConfigChange = useCallback(
+    (next: WeatherOverlayConfig, logMessage?: string) => {
+      setWeatherConfig(next);
+      fleetSim.setWeatherConditions(next);
+      handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+      if (logMessage) {
+        onLogEvent(logMessage);
+      }
+    },
+    [fleetSim, handleFleetSnapshotUpdate, onLogEvent]
+  );
+
+  const handleChangeMultiVizConfig = useCallback(
+    (next: MultiWeedingVisualizationConfig) => {
+      setMultiVizConfig(next);
+      try {
+        window.localStorage.setItem('agrirover_multi_weeding_viz_v1', JSON.stringify(next));
+      } catch {
+        // Ignore storage quota restrictions
+      }
+    },
+    []
+  );
+
+  const handleChangeCoordinationMode = useCallback(
+    (mode: CollaborativePathMode) => {
+      fleetSim.setCoordinationMode(mode);
+      handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+      onLogEvent(`[Swarm] Collaborative pathing mode switched to ${mode.toUpperCase()}.`);
+    },
+    [fleetSim, handleFleetSnapshotUpdate, onLogEvent]
+  );
+
+  const handleSpawnWeedingRobot = useCallback(
+    (options?: { spawnLocation?: SpawnLocationPreset; tool?: TreatmentToolType }) => {
+      const id = fleetSim.spawnWeedingRobot({
+        spawnLocation: options?.spawnLocation ?? multiVizConfig.spawnLocation,
+        tool: options?.tool ?? multiVizConfig.spawnTool,
+      });
+      handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+      if (id) {
+        onLogEvent(
+          `[Swarm] Spawned ${id} (${options?.tool ?? multiVizConfig.spawnTool}) in ${coordinationMode.toUpperCase()} mode.`
+        );
+      }
+    },
+    [
+      coordinationMode,
+      fleetSim,
+      handleFleetSnapshotUpdate,
+      multiVizConfig.spawnLocation,
+      multiVizConfig.spawnTool,
+      onLogEvent,
+    ]
+  );
+
+  const handleSetWeedingRobotCount = useCallback(
+    (count: number) => {
+      fleetSim.setWeedingRobotCount(
+        count,
+        multiVizConfig.spawnTool,
+        multiVizConfig.spawnLocation
+      );
+      handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+      onLogEvent(
+        `[Swarm] Resized weeding fleet to ${Math.max(1, Math.min(20, count))} active robots.`
+      );
+    },
+    [
+      fleetSim,
+      handleFleetSnapshotUpdate,
+      multiVizConfig.spawnLocation,
+      multiVizConfig.spawnTool,
+      onLogEvent,
+    ]
+  );
+
+  const handleRemoveWeedingRobot = useCallback(
+    (deviceId: string) => {
+      if (fleetSim.removeWeedingRobot(deviceId)) {
+        handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+        onLogEvent(`[Swarm] Decommissioned ${deviceId} from active D3 grid.`);
+      }
+    },
+    [fleetSim, handleFleetSnapshotUpdate, onLogEvent]
+  );
+
+  const handleResetDefaultWeedingFleet = useCallback(() => {
+    fleetSim.resetWeedingFleetDefault(12);
+    handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+    onLogEvent('[Swarm] Reset weeding fleet to default 12-unit sector formation.');
+  }, [fleetSim, handleFleetSnapshotUpdate, onLogEvent]);
+
+  const handleSpawnBotAtD3Grid = useCallback(
+    (xM: number, zM: number) => {
+      const id = fleetSim.spawnWeedingRobot({
+        xM,
+        zM,
+        tool: multiVizConfig.spawnTool,
+      });
+      handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+      if (id) {
+        onLogEvent(
+          `[Swarm] Deployed ${id} via D3 map click at (${xM.toFixed(1)}m, ${zM.toFixed(1)}m).`
+        );
+      }
+    },
+    [fleetSim, handleFleetSnapshotUpdate, multiVizConfig.spawnTool, onLogEvent]
+  );
 
   const waypointsRef = useRef<FieldWaypoint[]>(waypoints);
   const activeWpIdxRef = useRef<number>(activeWaypointIdx);
@@ -614,6 +879,7 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
     sensorFaultInjected,
     faultReason,
     rowEndConfig,
+    weatherConfig,
   });
 
   useEffect(() => {
@@ -629,6 +895,7 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
       sensorFaultInjected,
       faultReason,
       rowEndConfig,
+      weatherConfig,
     };
   }, [
     running,
@@ -642,6 +909,7 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
     sensorFaultInjected,
     faultReason,
     rowEndConfig,
+    weatherConfig,
   ]);
 
   const buildRowEndVisionInput = useCallback((align: VisionAlignmentData): RowEndVisionInput => {
@@ -2197,6 +2465,11 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
           }
         }
 
+        const weatherImpact = computeWeatherPathfindingImpact(p.weatherConfig);
+        if (vx > 0) {
+          vx *= weatherImpact.speedMultiplier;
+        }
+
         const nextX = s.x + vx * Math.cos(s.yaw) * dt;
         const nextY = s.y + vx * Math.sin(s.yaw) * dt;
         if (nextX < marginM || nextX > worldW - marginM || nextY < marginM || nextY > worldH - marginM) {
@@ -2206,12 +2479,26 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
         s.cmdVx = vx;
         s.cmdWz = wz;
 
+        const windHeadingRad = ((90 - p.weatherConfig.windDirectionDeg) * Math.PI) / 180;
+        const crosswindYaw =
+          p.weatherConfig.enabled && Math.abs(vx) > 0.01
+            ? Math.sin(windHeadingRad - s.yaw) *
+              ((weatherImpact.windDriftDegPerSec * Math.PI) / 180) *
+              dt *
+              0.22
+            : 0;
         const microNoiseYaw = Math.abs(vx) > 0.01 ? Math.sin(s.simSeconds * 1.7) * 0.008 * dt : 0;
-        s.yaw = wrapAngle(s.yaw + wz * dt + microNoiseYaw);
+        s.yaw = wrapAngle(s.yaw + wz * dt + microNoiseYaw + crosswindYaw);
         s.x += vx * Math.cos(s.yaw) * dt;
         s.y += vx * Math.sin(s.yaw) * dt;
 
-        s.slipResidualCm = Math.max(0.4, s.slipResidualCm * 0.992);
+        const weatherSlipFloor = p.weatherConfig.enabled
+          ? Math.max(0.4, weatherImpact.lateralSlipCm * 0.42)
+          : 0.4;
+        s.slipResidualCm = Math.max(
+          weatherSlipFloor,
+          s.slipResidualCm * 0.992 + (p.weatherConfig.enabled ? weatherImpact.lateralSlipCm * 0.005 : 0)
+        );
 
         const rawSlipBias = Math.abs(wz) > 0.12 ? 0.16 * wz * dt : 0.012 * vx * dt;
         s.rawYaw = wrapAngle(s.rawYaw + wz * dt + rawSlipBias);
@@ -2479,9 +2766,6 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
         <div className="flex flex-wrap items-center gap-3 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
             <span className="relative flex h-2.5 w-2.5">
-              {missionLifecycle.state === 'ACTIVE' && (
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-              )}
               <span
                 className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
                   missionLifecycle.state === 'ACTIVE'
@@ -2724,6 +3008,22 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
                   );
                 }}
               />
+              <WeatherOverlayPanel
+                weatherConfig={weatherConfig}
+                onChange={handleWeatherConfigChange}
+              />
+              <MultiRobotSpawnConfig
+                bots={fleetWeedingBots}
+                collaborativeLinks={collaborativeLinks}
+                coordinationMode={coordinationMode}
+                vizConfig={multiVizConfig}
+                onChangeCoordinationMode={handleChangeCoordinationMode}
+                onChangeVizConfig={handleChangeMultiVizConfig}
+                onSpawnRobot={handleSpawnWeedingRobot}
+                onSetRobotCount={handleSetWeedingRobotCount}
+                onRemoveRobot={handleRemoveWeedingRobot}
+                onResetDefaultFleet={handleResetDefaultWeedingFleet}
+              />
               <SensorHealthCard
                 ekfDriftCm={telemetry.ekfDriftCm}
                 rawOdomDriftCm={telemetry.rawOdomDriftCm}
@@ -2808,6 +3108,136 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
                   </button>
                 ))}
               </div>
+            </div>
+
+            {/* Lidar Configuration Toggle & Scanning Modes */}
+            <div className="pt-4 border-t border-emerald-900/10 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Radar className="w-3.5 h-3.5 text-cyan-700" />
+                  <span className="text-xs font-semibold text-slate-800">Lidar Configuration</span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={lidarConfig.enabled}
+                  onClick={() => {
+                    const nextEnabled = !lidarConfig.enabled;
+                    const nextCfg = { ...lidarConfig, enabled: nextEnabled };
+                    const metrics = computeLidarScanMetrics(nextCfg);
+                    handleLidarConfigChange(
+                      nextCfg,
+                      `[LiDAR] Scanner ${nextEnabled ? `ENABLED (${metrics.modeLabel}, ${metrics.fovDeg}° FOV, ${nextCfg.densityPct}% density)` : 'DISABLED'} on D3 field map.`
+                    );
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold border transition-colors cursor-pointer ${
+                    lidarConfig.enabled
+                      ? 'bg-cyan-50 border-cyan-400 text-cyan-900'
+                      : 'bg-slate-100 border-slate-300 text-slate-500'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      lidarConfig.enabled ? 'bg-cyan-600' : 'bg-slate-400'
+                    }`}
+                  />
+                  <span>{lidarConfig.enabled ? 'ON' : 'OFF'}</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: '360', label: '360-Deg', sub: 'Omni' },
+                    { id: 'forward', label: 'Forward', sub: '90° Cone' },
+                    { id: 'sector_240', label: '240°', sub: 'Sector' },
+                  ] as Array<{ id: LidarScanMode; label: string; sub: string }>
+                ).map((m) => {
+                  const isActive = lidarConfig.mode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        const nextCfg: WorkbenchLidarConfig = {
+                          ...lidarConfig,
+                          enabled: true,
+                          mode: m.id,
+                        };
+                        const metrics = computeLidarScanMetrics(nextCfg);
+                        handleLidarConfigChange(
+                          nextCfg,
+                          `[LiDAR] Scanning mode switched to ${metrics.modeLabel} (${metrics.fovDeg}° FOV · ${metrics.angularStepDeg}° step · ${metrics.pointsPerSec.toLocaleString()} pts/s).`
+                        );
+                      }}
+                      className={`py-1.5 px-1.5 rounded border text-center transition-colors cursor-pointer ${
+                        isActive && lidarConfig.enabled
+                          ? 'bg-cyan-50 border-cyan-500 text-cyan-900 font-semibold'
+                          : isActive
+                          ? 'bg-slate-100 border-slate-300 text-slate-700 font-medium'
+                          : 'bg-[#F8FBF9] border-slate-200 text-slate-600 hover:border-cyan-300 hover:text-cyan-900'
+                      }`}
+                    >
+                      <div className="text-[11px] font-mono leading-tight">{m.label}</div>
+                      <div className="text-[10px] text-slate-500 leading-tight">{m.sub}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {lidarConfig.enabled ? (
+                <div className="space-y-2.5 pt-0.5">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-600">Scan Density</span>
+                      <span className="font-mono tabular-nums text-cyan-800 font-semibold">
+                        {lidarConfig.densityPct}% · {lidarMetrics.pointsPerSec.toLocaleString()} pts/s
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={25}
+                      max={100}
+                      step={5}
+                      value={lidarConfig.densityPct}
+                      onChange={(e) =>
+                        handleLidarConfigChange({
+                          ...lidarConfig,
+                          densityPct: parseInt(e.target.value, 10),
+                        })
+                      }
+                      className="w-full accent-cyan-600 cursor-pointer"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-600">Scan Range</span>
+                      <span className="font-mono tabular-nums text-slate-800 font-semibold">
+                        {lidarConfig.rangeM.toFixed(1)} m · {lidarMetrics.angularStepDeg}° step
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={4}
+                      max={16}
+                      step={0.5}
+                      value={lidarConfig.rangeM}
+                      onChange={(e) =>
+                        handleLidarConfigChange({
+                          ...lidarConfig,
+                          rangeM: parseFloat(e.target.value),
+                        })
+                      }
+                      className="w-full accent-cyan-600 cursor-pointer"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-500 leading-snug">
+                  Toggle ON or pick a mode above to project LiDAR scan density rays onto the D3 map.
+                </p>
+              )}
             </div>
 
             {/* Audit Fault-Injection Tests (Simulation-Only — disabled in Pi Live Mode) */}
@@ -3034,6 +3464,86 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
 
         {/* Main Viewport Stage */}
         <div className="lg:col-span-8 flex flex-col gap-5">
+          {/* Top-Down Field + Boundary Polygon + EKF + LiDAR Map */}
+          <div className="bg-white border border-[#174D36]/12 rounded-lg p-4 flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Compass className="w-4 h-4 text-[#174D36]" />
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Field Map, Boundary Guard (NAV-08) &amp; Fused Pose
+                  </h3>
+                  <span
+                    className={`px-2 py-0.5 text-[10px] font-mono font-semibold rounded border ${
+                      isPiLive
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                        : 'bg-amber-50 text-amber-800 border-amber-300'
+                    }`}
+                  >
+                    {isPiLive
+                      ? 'PI LIVE POSE (MEASURED ENCODER + IMU)'
+                      : 'LOCAL SIMULATION ONLY (NO PHYSICAL MOTION)'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-500">
+                  <span className="text-emerald-700 font-medium">— Fused Pose</span>
+                  <span className="text-amber-600">-- Raw Odom</span>
+                  <span className="text-emerald-600">□ Boundary</span>
+                  <span className="text-rose-600">■ Hold Zone</span>
+                </div>
+              </div>
+
+              <div className="relative rounded border border-[#174D36]/12 bg-[#F8FBF9] overflow-hidden">
+                <canvas
+                  ref={fieldCanvasRef}
+                  width={760}
+                  height={370}
+                  onClick={handleFieldCanvasClick}
+                  className="w-full h-auto block cursor-crosshair"
+                />
+                {estopActive && (
+                  <div className="absolute inset-0 bg-rose-900/25 backdrop-blur-[1px] flex items-center justify-center p-4">
+                    <div className="bg-white border border-rose-400 px-5 py-3 rounded-md flex items-center gap-2.5 text-rose-800 font-mono text-xs sm:text-sm shadow-sm">
+                      <AlertOctagon className="w-5 h-5 text-rose-600 shrink-0" />
+                      <span>
+                        {piStatus?.mode === 'pi_live'
+                          ? 'SOFTWARE STOP ENGAGED — VERIFY PHYSICAL GPIO 13 CUTOFF'
+                          : 'SIMULATION STOP ACTIVE (PI UNLINKED) — VERIFY PHYSICAL GPIO 13 CUTOFF'}
+                      </span>
+                    </div>
+                  </div>
+                )}
+                {!estopActive && isFaulted && (
+                  <div className="absolute inset-0 bg-amber-900/20 backdrop-blur-[1px] flex items-center justify-center p-4">
+                    <div className="bg-white border border-amber-400 px-5 py-3.5 rounded-md flex flex-col sm:flex-row items-center gap-3 text-amber-900 font-mono text-xs shadow-sm">
+                      <div className="flex items-center gap-2">
+                        <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0" />
+                        <span>FAULT HALT: {faultReason}</span>
+                      </div>
+                      <button
+                        onClick={recoverFromFault}
+                        className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold whitespace-nowrap cursor-pointer"
+                      >
+                        Validate &amp; Recover
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums text-slate-600">
+                <span>
+                  Pose: X={telemetry.x.toFixed(2)} m · Y={telemetry.y.toFixed(2)} m · Yaw={telemetry.yawDeg.toFixed(1)}°
+                </span>
+                <span>
+                  Slip Residual:{' '}
+                  <span className={telemetry.slipResidualCm > 8 ? 'text-amber-700 font-semibold' : 'text-emerald-700 font-semibold'}>
+                    {telemetry.slipResidualCm.toFixed(1)} cm
+                  </span>{' '}
+                  · /cmd_vel_safe: vx={telemetry.cmdVx.toFixed(2)} m/s
+                </span>
+              </div>
+          </div>
+
           {/* Simplified 2D D3 Field Grid Map (Active Agricultural Fields + Live Rover Position) */}
           <D3FieldGridMap
             roverX={telemetry.x}
@@ -3046,7 +3556,127 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
             totalRows={NUM_ROWS}
             coveragePct={telemetry.coveragePct}
             fieldQueue={fieldQueue}
+            lidarConfig={lidarConfig}
+            onChangeLidarConfig={(next) => {
+              const metrics = computeLidarScanMetrics(next);
+              handleLidarConfigChange(
+                next,
+                `[LiDAR] Mode updated from D3 map to ${metrics.modeLabel} (${metrics.fovDeg}° FOV, ${next.densityPct}% density).`
+              );
+            }}
+            weatherConfig={weatherConfig}
+            onChangeWeatherConfig={(next) => {
+              const wImpact = computeWeatherPathfindingImpact(next);
+              handleWeatherConfigChange(
+                next,
+                `[Weather Overlay] ${
+                  next.enabled
+                    ? `Enabled (${next.windSpeedKmh} km/h ${wImpact.compassLabel}, ${next.rainIntensityPct}% rain → ${wImpact.pathfindingEfficiencyPct}% efficiency)`
+                    : 'Disabled from D3 map header'
+                }.`
+              );
+            }}
+            fleetWeedingBots={fleetWeedingBots}
+            collaborativeLinks={collaborativeLinks}
+            coordinationMode={coordinationMode}
+            showCollaborativeRoutes={multiVizConfig.showCollaborativeRoutes}
+            showCoordinationLinks={multiVizConfig.showCoordinationLinks}
+            spawnOnMapClick={multiVizConfig.spawnOnMapClick}
+            onToggleSpawnOnMapClick={() =>
+              handleChangeMultiVizConfig({
+                ...multiVizConfig,
+                spawnOnMapClick: !multiVizConfig.spawnOnMapClick,
+              })
+            }
+            onSpawnBotAtGrid={handleSpawnBotAtD3Grid}
           />
+
+          {/* Interactive Obstacle Map Editor & Fleet A* Pathfinding Grid */}
+          <ObstacleMapEditor
+            fleetSimulator={fleetSim}
+            estopActive={estopActive}
+            onLogEvent={onLogEvent}
+            onSnapshotChange={handleFleetSnapshotUpdate}
+          />
+
+          {/* Dedicated Vision Node Crop-Row Alignment Visualization Block */}
+          <CropRowAlignmentGauge alignment={visionAlignment} />
+        </div>
+          </div>
+
+          {/* Full-Width Telemetry Strip, Mission Queues & Turn Analytics */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white border border-[#174D36]/12 rounded-lg p-4">
+              <div className="text-xs text-slate-500">Navigation State Machine</div>
+              <div
+                className={`text-base font-mono font-semibold mt-1 truncate ${
+                  telemetry.phase === 'FAULT' || telemetry.phase === 'ESTOP_HALTED'
+                    ? 'text-rose-700'
+                    : telemetry.phase === 'OBSTACLE_HOLD'
+                    ? 'text-amber-700'
+                    : 'text-emerald-700'
+                }`}
+              >
+                {telemetry.phase}
+              </div>
+              <div className="text-xs font-mono text-slate-500 mt-1 tabular-nums">
+                Row {telemetry.currentRow} of {NUM_ROWS} · Single ESP32 Bus
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#174D36]/12 rounded-lg p-4">
+              <div className="text-xs text-slate-500">Fused vs Raw Odom Drift</div>
+              <div className="flex items-baseline gap-1.5 mt-1">
+                <span className="text-2xl font-mono font-semibold tabular-nums text-emerald-700">
+                  {telemetry.ekfDriftCm.toFixed(1)}
+                </span>
+                <span className="text-xs font-mono text-slate-500">cm</span>
+              </div>
+              <div className="text-xs font-mono tabular-nums text-amber-700 mt-1">
+                Raw Wheel Odom: {telemetry.rawOdomDriftCm.toFixed(1)} cm
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#174D36]/12 rounded-lg p-4">
+              <div className="text-xs text-slate-500">Obstacle Sensor (NAV-05/09)</div>
+              <div
+                className={`text-base font-mono font-semibold mt-1 ${
+                  telemetry.collisionState === 'SENSOR_FAULT' || telemetry.collisionState === 'STOP'
+                    ? 'text-rose-700'
+                    : telemetry.collisionState === 'SLOWDOWN'
+                    ? 'text-amber-700'
+                    : 'text-emerald-700'
+                }`}
+              >
+                {telemetry.collisionState === 'SENSOR_FAULT'
+                  ? '✖ SENSOR_FAULT (-1)'
+                  : telemetry.collisionState === 'STOP'
+                  ? '■ OBSTACLE_HOLD'
+                  : telemetry.collisionState === 'SLOWDOWN'
+                  ? '▲ SLOWDOWN (45%)'
+                  : '● CLEAR'}
+              </div>
+              <div className="text-xs font-mono text-slate-500 mt-1">
+                VL53L0X + LiDAR · Zero Auto-Dodge
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#174D36]/12 rounded-lg p-4">
+              <div className="text-xs text-slate-500">Verified Coverage (NAV-11)</div>
+              <div className="flex items-baseline gap-1.5 mt-1">
+                <span className="text-2xl font-mono font-semibold tabular-nums text-slate-900">
+                  {telemetry.coveragePct.toFixed(1)}
+                </span>
+                <span className="text-xs font-mono text-slate-500">%</span>
+              </div>
+              <div className="text-xs font-mono text-slate-500 mt-1 tabular-nums">
+                Rows Complete: {telemetry.completedRows}/{NUM_ROWS} ·{' '}
+                {missionMode === 'nav_only'
+                  ? 'Treatment Off'
+                  : `Hook ${telemetry.hooksServiced}/${telemetry.totalHooks}`}
+              </div>
+            </div>
+          </div>
 
           {/* Reorderable Pending Field Priority Queue / Mission List */}
           <FieldMissionQueuePanel
@@ -3101,179 +3731,8 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
             onRunWaypointCycle={handleRunWaypointCycle}
           />
 
-          {/* Dedicated Vision Node Crop-Row Alignment Visualization Block (Prominent Top Band) */}
-          <CropRowAlignmentGauge alignment={visionAlignment} />
-
-          {/* Vision-Based row_end_detection Service & Turn Execution Alert Console */}
-          <RowEndDetectionPanel
-            snapshot={rowEndSnapshot}
-            config={rowEndConfig}
-            currentMissionPhase={telemetry.phase}
-            estopActive={estopActive}
-            isFaulted={isFaulted}
-            onUpdateConfig={handleUpdateRowEndConfig}
-            onExecuteTurn={() => dispatchHeadlandTurn('operator')}
-            onDismissAlert={handleDismissRowEndAlert}
-            onInvokeServiceCheck={handleInvokeRowEndCheck}
-            onJumpToRowEndTest={handleJumpToRowEndTest}
-          />
-
-          {/* Top-Down Field + Boundary Polygon + EKF + LiDAR Map */}
-          <div className="bg-white border border-emerald-900/10 rounded-lg p-4 flex flex-col gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Compass className="w-4 h-4 text-emerald-600" />
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    Field Map, Boundary Guard (NAV-08) &amp; Fused Pose
-                  </h3>
-                  <span
-                    className={`px-2 py-0.5 text-[10px] font-mono font-semibold rounded border ${
-                      isPiLive
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                        : 'bg-amber-50 text-amber-800 border-amber-300'
-                    }`}
-                  >
-                    {isPiLive
-                      ? 'PI LIVE POSE (MEASURED ENCODER + IMU)'
-                      : 'LOCAL SIMULATION ONLY (NO PHYSICAL MOTION)'}
-                  </span>
-                </div>
-                <div className="flex items-center gap-3 text-[11px] font-mono text-slate-500">
-                  <span className="text-emerald-700 font-medium">— Fused Pose</span>
-                  <span className="text-amber-600">-- Raw Odom</span>
-                  <span className="text-emerald-600">□ Boundary</span>
-                  <span className="text-rose-600">■ Hold Zone</span>
-                </div>
-              </div>
-
-              <div className="relative rounded border border-emerald-900/10 bg-[#F8FBF9] overflow-hidden">
-                <canvas
-                  ref={fieldCanvasRef}
-                  width={760}
-                  height={370}
-                  onClick={handleFieldCanvasClick}
-                  className="w-full h-auto block cursor-crosshair"
-                />
-                {estopActive && (
-                  <div className="absolute inset-0 bg-rose-900/25 backdrop-blur-[1px] flex items-center justify-center p-4">
-                    <div className="bg-white border border-rose-400 px-5 py-3 rounded-md flex items-center gap-2.5 text-rose-800 font-mono text-xs sm:text-sm shadow-sm">
-                      <AlertOctagon className="w-5 h-5 text-rose-600 shrink-0" />
-                      <span>
-                        {piStatus?.mode === 'pi_live'
-                          ? 'SOFTWARE STOP ENGAGED — VERIFY PHYSICAL GPIO 13 CUTOFF'
-                          : 'SIMULATION STOP ACTIVE (PI UNLINKED) — VERIFY PHYSICAL GPIO 13 CUTOFF'}
-                      </span>
-                    </div>
-                  </div>
-                )}
-                {!estopActive && isFaulted && (
-                  <div className="absolute inset-0 bg-amber-900/20 backdrop-blur-[1px] flex items-center justify-center p-4">
-                    <div className="bg-white border border-amber-400 px-5 py-3.5 rounded-md flex flex-col sm:flex-row items-center gap-3 text-amber-900 font-mono text-xs shadow-sm">
-                      <div className="flex items-center gap-2">
-                        <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0" />
-                        <span>FAULT HALT: {faultReason}</span>
-                      </div>
-                      <button
-                        onClick={recoverFromFault}
-                        className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold whitespace-nowrap cursor-pointer"
-                      >
-                        Validate &amp; Recover
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums text-slate-600">
-                <span>
-                  Pose: X={telemetry.x.toFixed(2)} m · Y={telemetry.y.toFixed(2)} m · Yaw={telemetry.yawDeg.toFixed(1)}°
-                </span>
-                <span>
-                  Slip Residual:{' '}
-                  <span className={telemetry.slipResidualCm > 8 ? 'text-amber-700 font-semibold' : 'text-emerald-700 font-semibold'}>
-                    {telemetry.slipResidualCm.toFixed(1)} cm
-                  </span>{' '}
-                  · /cmd_vel_safe: vx={telemetry.cmdVx.toFixed(2)} m/s
-                </span>
-              </div>
-          </div>
-
-          {/* 4-Column Tabular KPI Strip */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white border border-emerald-900/10 rounded-lg p-4">
-              <div className="text-xs text-slate-500">Navigation State Machine</div>
-              <div
-                className={`text-base font-mono font-semibold mt-1 truncate ${
-                  telemetry.phase === 'FAULT' || telemetry.phase === 'ESTOP_HALTED'
-                    ? 'text-rose-700'
-                    : telemetry.phase === 'OBSTACLE_HOLD'
-                    ? 'text-amber-700'
-                    : 'text-emerald-700'
-                }`}
-              >
-                {telemetry.phase}
-              </div>
-              <div className="text-xs font-mono text-slate-500 mt-1 tabular-nums">
-                Row {telemetry.currentRow} of {NUM_ROWS} · Single ESP32 Bus
-              </div>
-            </div>
-
-            <div className="bg-white border border-emerald-900/10 rounded-lg p-4">
-              <div className="text-xs text-slate-500">Fused vs Raw Odom Drift</div>
-              <div className="flex items-baseline gap-1.5 mt-1">
-                <span className="text-2xl font-mono font-semibold tabular-nums text-emerald-700">
-                  {telemetry.ekfDriftCm.toFixed(1)}
-                </span>
-                <span className="text-xs font-mono text-slate-500">cm</span>
-              </div>
-              <div className="text-xs font-mono tabular-nums text-amber-700 mt-1">
-                Raw Wheel Odom: {telemetry.rawOdomDriftCm.toFixed(1)} cm
-              </div>
-            </div>
-
-            <div className="bg-white border border-emerald-900/10 rounded-lg p-4">
-              <div className="text-xs text-slate-500">Obstacle Sensor (NAV-05/09)</div>
-              <div
-                className={`text-base font-mono font-semibold mt-1 ${
-                  telemetry.collisionState === 'SENSOR_FAULT' || telemetry.collisionState === 'STOP'
-                    ? 'text-rose-700'
-                    : telemetry.collisionState === 'SLOWDOWN'
-                    ? 'text-amber-700'
-                    : 'text-emerald-700'
-                }`}
-              >
-                {telemetry.collisionState === 'SENSOR_FAULT'
-                  ? '✖ SENSOR_FAULT (-1)'
-                  : telemetry.collisionState === 'STOP'
-                  ? '■ OBSTACLE_HOLD'
-                  : telemetry.collisionState === 'SLOWDOWN'
-                  ? '▲ SLOWDOWN (45%)'
-                  : '● CLEAR'}
-              </div>
-              <div className="text-xs font-mono text-slate-500 mt-1">
-                VL53L0X + LiDAR · Zero Auto-Dodge
-              </div>
-            </div>
-
-            <div className="bg-white border border-emerald-900/10 rounded-lg p-4">
-              <div className="text-xs text-slate-500">Verified Coverage (NAV-11)</div>
-              <div className="flex items-baseline gap-1.5 mt-1">
-                <span className="text-2xl font-mono font-semibold tabular-nums text-slate-900">
-                  {telemetry.coveragePct.toFixed(1)}
-                </span>
-                <span className="text-xs font-mono text-slate-500">%</span>
-              </div>
-              <div className="text-xs font-mono text-slate-500 mt-1 tabular-nums">
-                Rows Complete: {telemetry.completedRows}/{NUM_ROWS} ·{' '}
-                {missionMode === 'nav_only'
-                  ? 'Treatment Off'
-                  : `Hook ${telemetry.hooksServiced}/${telemetry.totalHooks}`}
-              </div>
-            </div>
-          </div>
-
-          {/* Bottom Time-Series Telemetry Chart */}
-          <div className="bg-white border border-emerald-900/10 rounded-lg p-4">
+          {/* Time-Series Telemetry Chart */}
+          <div className="bg-white border border-[#174D36]/12 rounded-lg p-4">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">
@@ -3304,6 +3763,20 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
             </div>
           </div>
 
+          {/* Vision-Based row_end_detection Service & Turn Execution Alert Console */}
+          <RowEndDetectionPanel
+            snapshot={rowEndSnapshot}
+            config={rowEndConfig}
+            currentMissionPhase={telemetry.phase}
+            estopActive={estopActive}
+            isFaulted={isFaulted}
+            onUpdateConfig={handleUpdateRowEndConfig}
+            onExecuteTurn={() => dispatchHeadlandTurn('operator')}
+            onDismissAlert={handleDismissRowEndAlert}
+            onInvokeServiceCheck={handleInvokeRowEndCheck}
+            onJumpToRowEndTest={handleJumpToRowEndTest}
+          />
+
           {/* Headland Turn-Completion Accuracy Telemetry Dashboard (IMU vs. Calculated Trajectory) */}
           <TurnAccuracyDashboard
             liveTurn={liveTurnTelemetry}
@@ -3312,8 +3785,6 @@ export const NavigationWorkbench: React.FC<Props> = ({ estopActive, onLogEvent }
             onTestHeadlandTurn={handleJumpToRowEndTest}
             disabled={estopActive || isFaulted}
           />
-        </div>
-          </div>
 
           {/* MaixSense-A075V Corner Verification, IR Thermal Safety & Hugging Face Model Cards */}
           <MaixSenseThermalCornerPanel
@@ -3436,11 +3907,20 @@ function drawFieldCanvas(
   ctx.stroke();
   ctx.setLineDash([]);
 
-  ctx.fillStyle = '#64748B';
+  const labelY = Math.max(15, toY(marginM) - 7);
   ctx.font = '10px "IBM Plex Mono", monospace';
-  ctx.fillText('WEST HEADLAND', toX(marginM) + 6, toY(marginM) + 12);
-  ctx.fillText('BOUNDARY GUARD MARGIN (NAV-08)', toX(ROW_START_X) + 8, toY(marginM) + 12);
-  ctx.fillText('EAST HEADLAND', toX(ROW_END_X) + 8, toY(marginM) + 12);
+  const headerLabels: Array<[string, number]> = [
+    ['WEST HEADLAND', toX(marginM) + 6],
+    ['BOUNDARY GUARD MARGIN (NAV-08)', toX(ROW_START_X) + 8],
+    ['EAST HEADLAND', toX(ROW_END_X) + 8],
+  ];
+  for (const [text, lx] of headerLabels) {
+    const tw = ctx.measureText(text).width;
+    ctx.fillStyle = 'rgba(248, 251, 249, 0.92)';
+    ctx.fillRect(lx - 3, labelY - 10, tw + 6, 13);
+    ctx.fillStyle = '#475569';
+    ctx.fillText(text, lx, labelY);
+  }
 
   // Crop ridges
   for (let r = 0; r <= NUM_ROWS; r++) {

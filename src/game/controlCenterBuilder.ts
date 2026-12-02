@@ -71,10 +71,11 @@ function drawMonitorFrame(
 
   ctx.fillStyle = '#6ee7b7';
   ctx.font = 'bold 17px monospace';
-  const onlineCount = snap ? snap.online_devices : 12;
+  const totalCount = snap ? snap.total_devices : 16;
+  const onlineCount = snap ? snap.online_devices : totalCount;
   const title =
     kind === 'fields'
-      ? `12-BOT ROAMING BOARD · ${onlineCount}/12 ONLINE`
+      ? `FLEET ROAMING BOARD · ${onlineCount}/${totalCount} ONLINE`
       : kind === 'fleet'
       ? 'ESTATE LIVE RADAR · 16 FIELDS'
       : `BOT LINK · ${(selectedBotId ?? 'rover-01').toUpperCase()}`;
@@ -87,45 +88,59 @@ function drawMonitorFrame(
   };
 
   if (kind === 'fields') {
-    // Live 12-bot activity roster (2 columns x 6 rows)
+    // Live 16-bot activity roster (2 columns x 8 rows)
     const colW = 236;
-    const rowH = 40;
-    for (let i = 0; i < 12; i++) {
-      const col = Math.floor(i / 6);
-      const row = i % 6;
+    const rowH = 29;
+    const slotCount = Math.min(16, Math.max(12, nodes.length || 16));
+    for (let i = 0; i < slotCount; i++) {
+      const col = Math.floor(i / 8);
+      const row = i % 8;
       const x = 18 + col * (colW + 8);
-      const y = 56 + row * (rowH + 4);
+      const y = 52 + row * (rowH + 3);
       const node = nodes[i];
+      const isScout = node ? node.role === 'surveillance' : i >= 12;
       const isSelected = node ? node.device_id === selectedBotId : i === 0;
       const sector = node
         ? shortZoneCode(node.field_id)
         : ESTATE_FIELDS[i % ESTATE_FIELDS.length].shortLabel;
-      const stateLabel = node ? node.payload.state : 'AUTO';
+      const stateLabel = node ? node.payload.state : isScout ? 'SURV' : 'AUTO';
       const firing = node?.firing ?? false;
       const batt = node?.payload.battery_pct ?? 92;
-      const weeds = node?.weeds_cleared ?? 4;
+      const workLabel = isScout ? `${node?.anomalies_detected ?? 1}f` : `${node?.weeds_cleared ?? 4}w`;
+      const unitCode = isScout
+        ? `S${String(i - 11).padStart(2, '0')}`
+        : `R${String(i + 1).padStart(2, '0')}`;
 
-      ctx.fillStyle = isSelected ? '#12362a' : '#0b1c15';
+      ctx.fillStyle = isSelected ? '#12362a' : isScout ? '#0a222b' : '#0b1c15';
       ctx.fillRect(x, y, colW, rowH);
-      ctx.strokeStyle = isSelected ? '#38bdf8' : firing ? '#f97316' : '#1b4737';
+      ctx.strokeStyle = isSelected ? '#38bdf8' : isScout ? '#0891b2' : firing ? '#f97316' : '#1b4737';
       ctx.lineWidth = isSelected ? 2 : 1;
       ctx.strokeRect(x, y, colW, rowH);
 
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = 'bold 13px monospace';
-      ctx.fillText(`R${String(i + 1).padStart(2, '0')} [${sector}]`, x + 8, y + 16);
-
-      ctx.fillStyle = !node || node.online ? (firing ? '#fb923c' : node?.command_mode === 'manual' ? '#fbbf24' : '#34d399') : '#f87171';
+      ctx.fillStyle = isScout ? '#67e8f9' : '#f8fafc';
       ctx.font = 'bold 11px monospace';
-      ctx.fillText(`${stateLabel}${firing ? '*' : ''}`, x + 94, y + 16);
+      ctx.fillText(`${unitCode} [${sector}]`, x + 6, y + 12);
+
+      ctx.fillStyle =
+        !node || node.online
+          ? isScout
+            ? '#22d3ee'
+            : firing
+            ? '#fb923c'
+            : node?.command_mode === 'manual'
+            ? '#fbbf24'
+            : '#34d399'
+          : '#f87171';
+      ctx.font = 'bold 10px monospace';
+      ctx.fillText(`${stateLabel.slice(0, 7)}${firing ? '*' : ''}`, x + 90, y + 12);
 
       ctx.fillStyle = '#94a3b8';
-      ctx.font = '11px monospace';
-      const act = node?.activity ?? 'Auto weeding';
-      ctx.fillText(act.slice(0, 22), x + 8, y + 32);
+      ctx.font = '10px monospace';
+      const act = node?.activity ?? (isScout ? 'Surveying zone' : 'Auto weeding');
+      ctx.fillText(act.slice(0, 22), x + 6, y + 24);
 
       ctx.fillStyle = '#cbd5e1';
-      ctx.fillText(`${weeds}w ${batt}%`, x + 174, y + 32);
+      ctx.fillText(`${workLabel} ${batt}%`, x + 174, y + 24);
     }
   } else if (kind === 'fleet') {
     // Live scaled estate map showing all 16 cultivated crop fields, central hub, and 12 roaming bots
@@ -173,12 +188,14 @@ function drawMonitorFrame(
     ctx.font = 'bold 9px monospace';
     ctx.fillText('HUB', cx - 8, cy + 3);
 
-    // Live 12 bot positions & LoRa link lines
+    // Live bot positions & LoRa link lines
     nodes.forEach((node, idx) => {
       const wp = node.payload.world_pose;
       const p = toScreen(wp.x_m, wp.z_m);
       const col = !node.online
         ? '#ef4444'
+        : node.role === 'surveillance'
+        ? '#22d3ee'
         : node.command_mode === 'manual'
         ? '#fbbf24'
         : node.firing
@@ -207,7 +224,8 @@ function drawMonitorFrame(
 
       ctx.fillStyle = '#f8fafc';
       ctx.font = 'bold 10px monospace';
-      ctx.fillText(`${idx + 1}`, p.sx + 6, p.sy + 3);
+      const tag = node.role === 'surveillance' ? `S${idx - 11}` : `${idx + 1}`;
+      ctx.fillText(tag, p.sx + 6, p.sy + 3);
     });
   } else {
     // Detailed live telemetry card for whichever bot is currently selected

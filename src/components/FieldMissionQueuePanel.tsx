@@ -262,13 +262,13 @@ export const FieldMissionQueuePanel: React.FC<FieldMissionQueuePanelProps> = ({
   return (
     <section
       aria-label="Field Mission Priority Queue"
-      className="bg-white border border-emerald-900/10 rounded-lg p-4 space-y-3.5"
+      className="bg-white border border-[#174D36]/12 rounded-lg p-4 space-y-3.5"
     >
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-emerald-900/10 pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#174D36]/12 pb-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <ListOrdered className="w-4 h-4 text-emerald-700 shrink-0" />
+            <ListOrdered className="w-4 h-4 text-[#174D36] shrink-0" />
             <h3 className="text-sm font-semibold text-slate-900">
               Field Mission List &amp; Priority Queue
             </h3>
@@ -352,7 +352,7 @@ export const FieldMissionQueuePanel: React.FC<FieldMissionQueuePanelProps> = ({
       </div>
 
       {/* Mission Rows: Active -> Pending (Reorderable) -> Completed */}
-      <div className="divide-y divide-emerald-900/10 border border-emerald-900/10 rounded-md overflow-hidden">
+      <div className="divide-y divide-[#174D36]/10 border border-[#174D36]/12 rounded-md overflow-hidden">
         {/* Currently Active Field */}
         {activeItem && (
           <div className="px-3 py-2.5 bg-[#F3FAF6]">

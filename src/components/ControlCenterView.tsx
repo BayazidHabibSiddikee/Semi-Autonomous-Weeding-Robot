@@ -5,12 +5,15 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Battery,
+  Bot,
   Compass,
+  Eye,
   Flame,
   Home,
   LockKeyhole,
   Pause,
   Play,
+  Radar,
   RadioTower,
   RefreshCw,
   RotateCcw,
@@ -24,9 +27,14 @@ import {
 } from 'lucide-react';
 import {
   BotCommandMode,
+  BotRole,
+  CreateScheduleInput,
   FleetDigitalTwinSimulator,
   FleetDigitalTwinSnapshot,
+  LidarProfile,
+  StaticBarrierCell,
 } from '../game/fleetNetworkSimulator';
+import { getCellWorldBounds } from '../game/gridPathfinder';
 import { TreatmentToolType } from '../game/types';
 import {
   ALL_CULTIVATED_FIELDS,
@@ -39,6 +47,8 @@ import {
   FARM_ROAD_SEGMENTS,
   FARM_SUB_ZONES,
 } from '../game/worldLayout';
+import { MissionAnalyticsChartPanel } from './MissionAnalyticsChartPanel';
+import { MissionSchedulerPanel } from './MissionSchedulerPanel';
 
 interface Props {
   estopActive: boolean;
@@ -48,18 +58,23 @@ interface Props {
 }
 
 type SectorFilter = 'all' | EstateFieldId;
+type RoleFilter = 'all' | BotRole;
 type LinkFilter = 'all' | 'direct' | 'mesh' | 'offline';
 type TopoLayoutMode = 'estate' | 'force';
 
 interface SignalNodeDatum {
   id: string;
   label: string;
+  role: BotRole;
   fieldId: EstateFieldId | 'hub';
   isGateway: boolean;
   isSupervisory: boolean;
+  lidarEnabled: boolean;
+  headingRad: number;
   online: boolean;
   activeMission: boolean;
   firing: boolean;
+  anomaliesDetected: number;
   stateLabel: string;
   linkMode: 'direct' | 'mesh' | 'offline';
   nextHop: string | null;
@@ -142,6 +157,7 @@ export const ControlCenterView: React.FC<Props> = ({
   const [simRunning, setSimRunning] = useState<boolean>(true);
   const [sectorFilter, setSectorFilter] = useState<SectorFilter>('all');
   const [subZoneFilter, setSubZoneFilter] = useState<string>('all');
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
   const [linkFilter, setLinkFilter] = useState<LinkFilter>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedBotId, setSelectedBotId] = useState<string>('rover-01');
@@ -173,17 +189,18 @@ export const ControlCenterView: React.FC<Props> = ({
     sim.config.gatewayFailed = gatewayFailed;
   }, [sim, rangeM, latencyMs, packetLossPct, interferenceDb, meshEnabled, gatewayFailed]);
 
-  // Step simulation at steady 4 Hz when active
+  // Step simulation & evaluate scheduled cycles at steady 4 Hz
   useEffect(() => {
     setSnap(sim.getSnapshot());
-    if (!simRunning) return;
     let lastTs = performance.now();
     const timer = window.setInterval(() => {
       const now = performance.now();
       const dt = (now - lastTs) / 1000;
       lastTs = now;
-      if (!estopActive) {
-        sim.step(dt);
+      if (simRunning && !estopActive) {
+        sim.step(dt, estopActive);
+      } else {
+        sim.evaluateDueSchedules(estopActive);
       }
       setSnap(sim.getSnapshot());
     }, 250);
@@ -222,7 +239,95 @@ export const ControlCenterView: React.FC<Props> = ({
     setMeshEnabled(sim.config.meshEnabled);
     setGatewayFailed(sim.config.gatewayFailed);
     refreshNow();
-    onLogEvent?.('[Control Center] Reset 12-robot fleet and 50 environmental sensors.');
+    onLogEvent?.('[Control Center] Reset 16-bot mixed fleet (12 weeding + 4 surveillance) and 50 IoT sensors.');
+  };
+
+  const handleToggleAutonomous = () => {
+    const next = !snap.autonomous_mode;
+    sim.setAutonomousMode(next);
+    refreshNow();
+    onLogEvent?.(
+      `[Control Center] Autonomous Fleet Supervisor ${next ? 'enabled' : 'paused'}.`
+    );
+  };
+
+  const handleLidarProfileChange = (profile: LidarProfile) => {
+    sim.setLidarProfile(profile);
+    refreshNow();
+    onLogEvent?.(`[LiDAR] Updated fleet LiDAR preset to ${profile}.`);
+  };
+
+  const handleLidarRangeChange = (nextRangeM: number) => {
+    sim.setLidarConfig({ enabled: true, rangeM: nextRangeM });
+    refreshNow();
+  };
+
+  const handleLidarHzChange = (nextHz: number) => {
+    sim.setLidarConfig({ scanHz: nextHz });
+    refreshNow();
+  };
+
+  const handleLidarFovChange = (fovDeg: 180 | 270 | 360) => {
+    sim.setLidarConfig({ enabled: true, fovDeg });
+    refreshNow();
+    onLogEvent?.(`[LiDAR] Updated scanner FOV to ${fovDeg}°.`);
+  };
+
+  const handleToggleBotLidar = (deviceId: string, currentEnabled: boolean) => {
+    sim.setBotLidar(deviceId, !currentEnabled);
+    refreshNow();
+  };
+
+  const handleRecordMissionCheckpoint = () => {
+    const rec = sim.recordMissionCheckpoint();
+    refreshNow();
+    onLogEvent?.(
+      `[Analytics] Logged ${rec.cycleLabel}: ${rec.successRatePct}% success, ${rec.areaCoveragePct}% coverage.`
+    );
+  };
+
+  const handleCreateSchedule = (input: CreateScheduleInput) => {
+    const created = sim.addSchedule(input);
+    refreshNow();
+    onLogEvent?.(
+      `[Scheduler] Saved "${created.label}" at ${created.startTime} (${created.recurrence}).`
+    );
+  };
+
+  const handleUpdateScheduleTime = (id: string, nextTime: string) => {
+    const updated = sim.updateSchedule(id, { startTime: nextTime });
+    refreshNow();
+    if (updated) {
+      onLogEvent?.(`[Scheduler] Updated "${updated.label}" start time to ${updated.startTime}.`);
+    }
+  };
+
+  const handleToggleSchedule = (id: string) => {
+    const updated = sim.toggleSchedule(id);
+    refreshNow();
+    if (updated) {
+      onLogEvent?.(
+        `[Scheduler] ${updated.enabled ? 'Armed' : 'Paused'} "${updated.label}" (${updated.startTime}).`
+      );
+    }
+  };
+
+  const handleTriggerScheduleNow = (id: string) => {
+    const updated = sim.triggerScheduleNow(id, estopActive);
+    refreshNow();
+    if (updated) {
+      onLogEvent?.(
+        estopActive
+          ? `[Scheduler] Blocked "${updated.label}" because Software E-Stop is latched.`
+          : `[Scheduler] Triggered "${updated.label}" (${updated.targetSector} · ${updated.tool}).`
+      );
+    }
+  };
+
+  const handleDeleteSchedule = (id: string) => {
+    sim.deleteSchedule(id);
+    refreshNow();
+    onLogEvent?.('[Scheduler] Removed schedule from simulated backend state.');
   };
 
   // Aggregated fleet & sector health metrics
@@ -287,6 +392,7 @@ export const ControlCenterView: React.FC<Props> = ({
   const filteredNodes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return snap.nodes.filter((node) => {
+      if (roleFilter !== 'all' && node.role !== roleFilter) return false;
       if (sectorFilter !== 'all' && node.field_id !== sectorFilter) return false;
       if (subZoneFilter !== 'all') {
         const zoneSpec = FARM_SUB_ZONES.find((z) => z.id === subZoneFilter);
@@ -294,12 +400,12 @@ export const ControlCenterView: React.FC<Props> = ({
       }
       if (linkFilter !== 'all' && node.link_mode !== linkFilter) return false;
       if (q) {
-        const hay = `${node.device_id} ${node.field_id} ${node.payload.state} ${node.tool}`.toLowerCase();
+        const hay = `${node.device_id} ${node.role} ${node.field_id} ${node.payload.state} ${node.tool}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [snap.nodes, sectorFilter, subZoneFilter, linkFilter, searchQuery]);
+  }, [snap.nodes, roleFilter, sectorFilter, subZoneFilter, linkFilter, searchQuery]);
 
   const selectedBot =
     snap.nodes.find((n) => n.device_id === selectedBotId) ?? snap.nodes[0];
@@ -336,12 +442,16 @@ export const ControlCenterView: React.FC<Props> = ({
     const gatewayNode: SignalNodeDatum = {
       id: 'GW-HUB',
       label: snap.gateway_failed ? 'DOWN' : 'GW',
+      role: 'weeding',
       fieldId: 'hub',
       isGateway: true,
       isSupervisory: false,
+      lidarEnabled: false,
+      headingRad: 0,
       online: !snap.gateway_failed,
       activeMission: !snap.gateway_failed,
       firing: false,
+      anomaliesDetected: 0,
       stateLabel: snap.gateway_failed ? 'GW DOWN' : 'CENTRAL GW',
       linkMode: 'direct',
       nextHop: null,
@@ -350,6 +460,9 @@ export const ControlCenterView: React.FC<Props> = ({
       snr: 20,
       batteryPct: 100,
       distGwM: 0,
+      alertRed: false,
+      boundaryExceeded: false,
+      sensorCritical: false,
       matchesFilter: true,
       x: gwX,
       y: gwY,
@@ -382,19 +495,29 @@ export const ControlCenterView: React.FC<Props> = ({
         }
       }
 
+      const shortCode = node.device_id.startsWith('scout-')
+        ? node.device_id.replace('scout-', 'S')
+        : node.device_id.replace('rover-', 'R');
+
       return {
         id: node.device_id,
-        label: node.device_id.replace('rover-', 'R'),
+        label: shortCode,
+        role: node.role,
         fieldId: node.field_id,
         isGateway: false,
         isSupervisory: node.is_supervisory,
+        lidarEnabled: node.lidar_enabled,
+        headingRad: node.payload.world_pose.heading_rad,
         online: node.online,
         activeMission: node.online && node.payload.mission_active,
         firing: node.firing,
+        anomaliesDetected: node.anomalies_detected,
         stateLabel: !node.online
           ? 'OFF'
           : node.link_mode === 'mesh'
           ? `M${node.hop_count}`
+          : node.payload.state === 'SURVEILLANCE'
+          ? 'SURV'
           : node.payload.state === 'WEEDING'
           ? 'WEED'
           : node.payload.state === 'PATROL'
@@ -577,6 +700,7 @@ export const ControlCenterView: React.FC<Props> = ({
     const viewport = svg.append('g').attr('class', 'cc-d3-viewport');
     viewport.append('g').attr('class', 'cc-d3-estate-layer');
     viewport.append('g').attr('class', 'cc-d3-rings-layer');
+    viewport.append('g').attr('class', 'cc-d3-lidar-layer');
     viewport.append('g').attr('class', 'cc-d3-links-layer');
     viewport.append('g').attr('class', 'cc-d3-link-labels-layer');
     viewport.append('g').attr('class', 'cc-d3-nodes-layer');
@@ -645,12 +769,20 @@ export const ControlCenterView: React.FC<Props> = ({
       .join((enter) => {
         const g = enter.append('g').attr('class', 'estate-field');
         g.append('rect').attr('class', 'field-rect').attr('rx', 4);
-        g.append('text')
+        const title = g
+          .append('text')
           .attr('class', 'field-title')
-          .attr('font-family', 'monospace')
-          .attr('font-size', '7px')
-          .attr('font-weight', '600');
+          .attr('text-anchor', 'middle')
+          .attr('font-family', 'monospace');
+        title.append('tspan').attr('class', 'field-code-line').attr('font-size', '7.5px').attr('font-weight', '700');
+        title.append('tspan').attr('class', 'field-crop-line').attr('font-size', '6px').attr('font-weight', '500');
         return g;
+      })
+      .style('cursor', (f) => (ESTATE_FIELDS.some((ef) => ef.id === f.id) ? 'pointer' : 'default'))
+      .on('click', (_event, f) => {
+        if (!ESTATE_FIELDS.some((ef) => ef.id === f.id)) return;
+        setSubZoneFilter('all');
+        setSectorFilter((prev) => (prev === f.id ? 'all' : (f.id as EstateFieldId)));
       });
 
     fieldGroups
@@ -661,24 +793,35 @@ export const ControlCenterView: React.FC<Props> = ({
       .attr('height', (f) => Math.max(8, yScale(f.centerZ + f.plotHalfD) - yScale(f.centerZ - f.plotHalfD)))
       .attr('fill', (f) =>
         sectorFilter === 'all' || sectorFilter === f.id
-          ? 'rgba(57,131,75,0.13)'
+          ? 'rgba(57,131,75,0.14)'
           : 'rgba(15,23,42,0.22)'
       )
       .attr('stroke', (f) =>
-        sectorFilter === f.id ? 'rgba(110,231,183,0.58)' : 'rgba(93,170,87,0.34)'
+        sectorFilter === f.id ? 'rgba(110,231,183,0.72)' : 'rgba(93,170,87,0.36)'
       )
-      .attr('stroke-width', (f) => (sectorFilter === f.id ? 1.4 : 0.9));
+      .attr('stroke-width', (f) => (sectorFilter === f.id ? 1.5 : 0.9));
 
-    fieldGroups
+    const titleNodes = fieldGroups
       .select<SVGTextElement>('text.field-title')
-      .attr('x', (f) => xScale(f.centerX - f.plotHalfW) + 4)
-      .attr('y', (f) => yScale(f.centerZ - f.plotHalfD) + 9)
+      .attr('x', (f) => xScale(f.centerX))
+      .attr('y', (f) => yScale(f.centerZ) - 2)
       .attr('fill', (f) =>
         sectorFilter === 'all' || sectorFilter === f.id
-          ? 'rgba(167,243,208,0.72)'
-          : 'rgba(148,163,184,0.35)'
-      )
-      .text((f) => `${f.shortLabel.toUpperCase()} · ${f.defaultCrop.toUpperCase()}`);
+          ? 'rgba(167,243,208,0.84)'
+          : 'rgba(148,163,184,0.38)'
+      );
+
+    titleNodes
+      .select<SVGTSpanElement>('tspan.field-code-line')
+      .attr('x', (f) => xScale(f.centerX))
+      .attr('dy', '0')
+      .text((f) => f.shortLabel.toUpperCase());
+
+    titleNodes
+      .select<SVGTSpanElement>('tspan.field-crop-line')
+      .attr('x', (f) => xScale(f.centerX))
+      .attr('dy', '8')
+      .text((f) => f.defaultCrop.toUpperCase());
 
     // Central Control Room Building Footprint
     const ccW = xScale(CONTROL_CENTER_BOUNDS.courtyardHalfW) - xScale(-CONTROL_CENTER_BOUNDS.courtyardHalfW);
@@ -695,6 +838,35 @@ export const ControlCenterView: React.FC<Props> = ({
       .attr('rx', 5)
       .attr('fill', 'rgba(15, 29, 23, 0.72)')
       .attr('stroke', 'rgba(148, 163, 184, 0.28)')
+      .attr('stroke-width', 1);
+
+    // Static Barriers synced from NavigationWorkbench Obstacle Map Editor
+    estateLayer
+      .selectAll<SVGRectElement, StaticBarrierCell>('rect.estate-static-barrier')
+      .data<StaticBarrierCell>(snap.static_barriers, (d) => `${d.col},${d.row}`)
+      .join('rect')
+      .attr('class', 'estate-static-barrier')
+      .attr('x', (b) => xScale(getCellWorldBounds(b.col, b.row).minX) + 0.5)
+      .attr('y', (b) => yScale(getCellWorldBounds(b.col, b.row).minZ) + 0.5)
+      .attr('width', (b) => {
+        const bounds = getCellWorldBounds(b.col, b.row);
+        return Math.max(4, xScale(bounds.maxX) - xScale(bounds.minX) - 1);
+      })
+      .attr('height', (b) => {
+        const bounds = getCellWorldBounds(b.col, b.row);
+        return Math.max(4, yScale(bounds.maxZ) - yScale(bounds.minZ) - 1);
+      })
+      .attr('rx', 2)
+      .attr('fill', (b) =>
+        b.kind === 'fence'
+          ? 'rgba(245, 158, 11, 0.45)'
+          : b.kind === 'trench'
+          ? 'rgba(100, 116, 139, 0.52)'
+          : 'rgba(225, 29, 72, 0.45)'
+      )
+      .attr('stroke', (b) =>
+        b.kind === 'fence' ? '#fbbf24' : b.kind === 'trench' ? '#94a3b8' : '#fb7185'
+      )
       .attr('stroke-width', 1);
 
     // 2. Dynamic LoRa Range Concentric Rings
@@ -735,6 +907,52 @@ export const ControlCenterView: React.FC<Props> = ({
       )
       .attr('stroke-width', (d) => (d.id === 'outer' ? 1.2 : 0.9))
       .attr('stroke-dasharray', (d) => (d.id === 'outer' ? '5 4' : '2 4'));
+
+    // 2b. Live LiDAR Sweep Cones Around Active Robots
+    const lidarLayer = viewport.select<SVGGElement>('g.cc-d3-lidar-layer');
+    const lidarBots = snap.lidar.enabled
+      ? d3Graph.nodes.filter((n) => !n.isGateway && n.lidarEnabled && n.online && n.matchesFilter)
+      : [];
+    const lidarPxR = 13 + clampVal(snap.lidar.rangeM / 40, 0.1, 1) * 24;
+    const fovRad = (snap.lidar.fovDeg * Math.PI) / 180;
+    const buildLidarArc = (d: SignalNodeDatum): string => {
+      if (snap.lidar.fovDeg >= 360) {
+        return d3
+          .arc<unknown>()
+          .innerRadius(10)
+          .outerRadius(lidarPxR)
+          .startAngle(0)
+          .endAngle(Math.PI * 2)({}) ?? '';
+      }
+      // SVG angle 0 is 12 o'clock (-Y); convert headingRad (0 = +X, ccw)
+      const svgCenterAngle = Math.PI / 2 - d.headingRad;
+      return d3
+        .arc<unknown>()
+        .innerRadius(8)
+        .outerRadius(lidarPxR)
+        .startAngle(svgCenterAngle - fovRad / 2)
+        .endAngle(svgCenterAngle + fovRad / 2)({}) ?? '';
+    };
+
+    lidarLayer
+      .selectAll<SVGPathElement, SignalNodeDatum>('path.lidar-sweep')
+      .data<SignalNodeDatum>(lidarBots, (d) => d.id)
+      .join('path')
+      .attr('class', 'lidar-sweep')
+      .style('pointer-events', 'none')
+      .attr('d', (d) => buildLidarArc(d))
+      .attr('fill', (d) =>
+        d.role === 'surveillance' ? 'rgba(34,211,238,0.12)' : 'rgba(110,231,183,0.08)'
+      )
+      .attr('stroke', (d) =>
+        d.role === 'surveillance' ? 'rgba(34,211,238,0.42)' : 'rgba(52,211,153,0.3)'
+      )
+      .attr('stroke-width', 0.85)
+      .attr('stroke-dasharray', '2 2')
+      .transition()
+      .duration(txDuration)
+      .ease(d3.easeLinear)
+      .attr('transform', (d) => `translate(${d.x}, ${d.y})`);
 
     // 3. RSSI / SNR Signal Strength Lines Between Each Active Robot & Central Gateway
     const linksLayer = viewport.select<SVGGElement>('g.cc-d3-links-layer');
@@ -930,11 +1148,12 @@ export const ControlCenterView: React.FC<Props> = ({
 
     nodeSel
       .select<SVGCircleElement>('circle.node-body')
-      .attr('r', (d) => (d.isGateway ? 14.5 : 10.5))
+      .attr('r', (d) => (d.isGateway ? 14.5 : d.role === 'surveillance' ? 11.2 : 10.2))
       .attr('fill', (d) => {
         if (d.isGateway) return d.online ? '#064e3b' : '#450a0a';
         if (d.alertRed) return '#7f1d1d';
         if (!d.online) return '#450a0a';
+        if (d.role === 'surveillance') return '#0e7490';
         if (d.isSupervisory) return '#78350f';
         if (d.linkMode === 'mesh') return '#083344';
         return '#0b3b2c';
@@ -943,6 +1162,7 @@ export const ControlCenterView: React.FC<Props> = ({
         if (d.alertRed) return '#f87171';
         if (d.isGateway) return d.online ? '#34d399' : '#f87171';
         if (!d.online) return '#f87171';
+        if (d.role === 'surveillance') return '#67e8f9';
         if (d.linkMode === 'mesh') return '#22d3ee';
         return computeSignalHealthLabel(d.online, d.rssi, d.snr).strokeColor;
       })
@@ -966,6 +1186,7 @@ export const ControlCenterView: React.FC<Props> = ({
       .attr('font-size', '6.8px')
       .attr('fill', (d) => {
         if (d.isGateway) return d.online ? '#6ee7b7' : '#fca5a5';
+        if (d.role === 'surveillance') return d.online ? '#67e8f9' : '#fca5a5';
         return d.online ? '#cbd5e1' : '#fca5a5';
       })
       .text((d) => d.stateLabel);
@@ -975,6 +1196,10 @@ export const ControlCenterView: React.FC<Props> = ({
     sectorFilter,
     rangeM,
     snap.gateway_failed,
+    snap.lidar.enabled,
+    snap.lidar.rangeM,
+    snap.lidar.fovDeg,
+    snap.static_barriers,
     selectedBotId,
     hoveredBotId,
     xScale,
@@ -989,6 +1214,8 @@ export const ControlCenterView: React.FC<Props> = ({
 
   const resetFilters = () => {
     setSectorFilter('all');
+    setSubZoneFilter('all');
+    setRoleFilter('all');
     setLinkFilter('all');
     setSearchQuery('');
   };
@@ -1004,15 +1231,27 @@ export const ControlCenterView: React.FC<Props> = ({
           <p className="text-sm text-[#526457]">
             <span>{snap.farm_dimensions}</span>
             <span aria-hidden="true" className="mx-2 text-[#174D36]/30">·</span>
-            <span>12 autonomous ground rovers</span>
-            <span aria-hidden="true" className="mx-2 text-[#174D36]/30">·</span>
             <span>50 environmental IoT sensors</span>
             <span aria-hidden="true" className="mx-2 text-[#174D36]/30">·</span>
-            <span>AES-256-GCM authenticated telemetry</span>
+            <span>LiDAR {snap.lidar.enabled ? `${snap.lidar.rangeM}m / ${snap.lidar.fovDeg}°` : 'OFF'}</span>
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleToggleAutonomous}
+            className={`px-3.5 py-2 rounded-md text-xs font-semibold border transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+              snap.autonomous_mode
+                ? 'bg-[#174D36]/10 border-[#174D36]/35 text-[#174D36] hover:bg-[#174D36]/15'
+                : 'bg-white border-[#174D36]/15 text-[#526457] hover:text-[#17211D]'
+            }`}
+            title="Toggle automatic low-battery dock recall, recharge resume, and plot coverage dispatch"
+          >
+            <Bot className="w-3.5 h-3.5" />
+            <span>Autonomous: {snap.autonomous_mode ? 'ON' : 'OFF'}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setSimRunning((r) => !r)}
@@ -1029,7 +1268,7 @@ export const ControlCenterView: React.FC<Props> = ({
             className="px-3.5 py-2 rounded-md text-xs font-semibold bg-[#174D36] hover:bg-[#1E6044] disabled:opacity-45 text-white transition-colors flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
           >
             <Play className="w-3.5 h-3.5" />
-            <span>{sectorFilter === 'all' ? 'Run All 12' : `Run ${sectorFilter}`}</span>
+            <span>{sectorFilter === 'all' ? `Run All ${snap.total_devices}` : `Run ${sectorFilter}`}</span>
           </button>
 
           <button
@@ -1104,7 +1343,7 @@ export const ControlCenterView: React.FC<Props> = ({
       {snap.nodes.some((n: any) => n.alert_red) && (
         <div
           role="alert"
-          className="rounded-lg border border-rose-400 bg-rose-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm text-rose-900 animate-pulse shadow-md"
+          className="rounded-lg border border-rose-400 bg-rose-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm text-rose-900 shadow-xs"
         >
           <div className="flex items-center gap-2.5">
             <ShieldAlert className="w-5 h-5 text-rose-700 shrink-0" />
@@ -1128,23 +1367,23 @@ export const ControlCenterView: React.FC<Props> = ({
             <RadioTower className="w-4 h-4 text-[#174D36]" />
           </div>
           <div className="text-2xl font-semibold text-[#17211D] font-mono tabular-nums">
-            {snap.online_devices} / 12
+            {snap.online_devices} / {snap.total_devices}
           </div>
           <div className="text-xs text-[#526457] tabular-nums">
-            {snap.direct_devices} direct · {snap.mesh_devices} mesh · {snap.offline_devices} offline
+            {snap.weeding_devices} weed · {snap.surveillance_devices} scout · {snap.mesh_devices} mesh
           </div>
         </div>
 
         <div className="bg-white border border-[#174D36]/12 rounded-lg p-4 space-y-1.5">
           <div className="flex items-center justify-between text-xs font-medium text-[#526457]">
-            <span>Mission Health</span>
+            <span>Mission Health &amp; Coverage</span>
             <Sprout className="w-4 h-4 text-[#39834B]" />
           </div>
           <div className="text-2xl font-semibold text-[#17211D] font-mono tabular-nums">
-            {totalWeedsCleared} weeds
+            {totalWeedsCleared}w · {snap.live_metrics.area_coverage_pct}%
           </div>
           <div className="text-xs text-[#526457] tabular-nums">
-            Avg battery {avgBatteryPct}% · {lowBatteryCount === 0 ? 'All packs nominal' : `${lowBatteryCount} low pack`}
+            Avg batt {avgBatteryPct}% · {snap.live_metrics.total_anomalies} scout flags · {lowBatteryCount === 0 ? 'Packs nominal' : `${lowBatteryCount} low`}
           </div>
         </div>
 
@@ -1168,17 +1407,28 @@ export const ControlCenterView: React.FC<Props> = ({
 
         <div className="bg-white border border-[#174D36]/12 rounded-lg p-4 space-y-1.5">
           <div className="flex items-center justify-between text-xs font-medium text-[#526457]">
-            <span>Radio & Sensor Health</span>
+            <span>Radio &amp; LiDAR Health</span>
             <ShieldCheck className="w-4 h-4 text-[#174D36]" />
           </div>
           <div className="text-2xl font-semibold text-[#17211D] font-mono tabular-nums">
             {snap.sensors.online} / {snap.sensors.total}
           </div>
           <div className="text-xs text-[#526457] tabular-nums">
-            {avgRssiDbm !== null ? `Avg ${avgRssiDbm} dBm` : 'No gateway signal'} · {snap.radio.rx_frames} RX · {snap.rejected_packets} blocked
+            {avgRssiDbm !== null ? `${avgRssiDbm} dBm` : 'No gateway'} · LiDAR {snap.lidar.active_scanners}/{snap.total_devices} · {snap.rejected_packets} blocked
           </div>
         </div>
       </section>
+
+      {/* Row 1b: Historical Mission Success & Area Coverage Summary Chart */}
+      <MissionAnalyticsChartPanel
+        history={snap.mission_history}
+        liveMetrics={snap.live_metrics}
+        lidarEnabled={snap.lidar.enabled}
+        lidarRangeM={snap.lidar.rangeM}
+        activeScanners={snap.lidar.active_scanners}
+        totalBots={snap.total_devices}
+        onRecordCheckpoint={handleRecordMissionCheckpoint}
+      />
 
       {/* Row 2: Main 2-Column Command Split */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
@@ -1188,14 +1438,14 @@ export const ControlCenterView: React.FC<Props> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-base font-semibold text-[#17211D]">
-                  Gateway Signal Topology (D3)
+                  Gateway Signal &amp; LiDAR Topology (D3)
                 </h2>
                 <p className="text-xs text-[#526457] tabular-nums">
-                  <span>{snap.online_devices}/12 active links</span>
+                  <span>{snap.online_devices}/{snap.total_devices} active links</span>
                   <span aria-hidden="true" className="mx-1.5 text-[#174D36]/30">·</span>
                   <span>{snap.radio.transport === 'simulated_lora_mesh' ? 'Mesh + Direct' : 'Direct Star'}</span>
                   <span aria-hidden="true" className="mx-1.5 text-[#174D36]/30">·</span>
-                  <span>{snap.radio.mesh_forwarded_frames} relayed</span>
+                  <span>{snap.lidar.enabled ? `LiDAR ${snap.lidar.rangeM}m` : 'LiDAR Off'}</span>
                 </p>
               </div>
 
@@ -1282,14 +1532,14 @@ export const ControlCenterView: React.FC<Props> = ({
                   <span className="text-slate-400">Hover or click any signal line</span>
                 )}
 
-                <div className="flex items-center gap-3 text-[10px] font-sans text-slate-400 shrink-0">
+                <div className="flex items-center gap-2.5 text-[10px] font-sans text-slate-400 shrink-0">
                   <span className="inline-flex items-center gap-1">
                     <span className="inline-block w-3 h-0.5 bg-emerald-400" />
-                    Strong
+                    Direct
                   </span>
                   <span className="inline-flex items-center gap-1">
-                    <span className="inline-block w-3 h-0.5 bg-amber-400" />
-                    Degraded
+                    <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#0e7490] border border-cyan-300" />
+                    Scout
                   </span>
                   <span className="inline-flex items-center gap-1">
                     <span className="inline-block w-3 h-0.5 bg-cyan-400" />
@@ -1431,6 +1681,106 @@ export const ControlCenterView: React.FC<Props> = ({
                 </button>
               </div>
             </div>
+
+            {/* Autonomous Fleet & LiDAR Sensor Configuration */}
+            <div className="pt-3 border-t border-[#174D36]/10 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#17211D]">
+                  <Radar className="w-3.5 h-3.5 text-[#174D36]" />
+                  <span>LiDAR Perception &amp; Fleet Autonomy</span>
+                </div>
+                <span className="font-mono text-[11px] text-[#526457] tabular-nums">
+                  {snap.lidar.enabled
+                    ? `${snap.lidar.rangeM}m · ${snap.lidar.fovDeg}° · ${snap.lidar.scanHz}Hz`
+                    : 'Optical Fallback'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-4 gap-1 bg-[#F5F2E8] p-1 rounded-md text-[11px]">
+                {(
+                  [
+                    { id: 'off', label: 'Off' },
+                    { id: 'standard_180', label: '180° · 12m' },
+                    { id: 'hd_360', label: '360° HD' },
+                    { id: 'long_range', label: 'Long 38m' },
+                  ] as const
+                ).map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => handleLidarProfileChange(preset.id)}
+                    className={`px-2 py-1 rounded font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                      snap.lidar.profile === preset.id &&
+                      ((preset.id === 'off' && !snap.lidar.enabled) ||
+                        (preset.id !== 'off' && snap.lidar.enabled))
+                        ? 'bg-[#174D36] text-white'
+                        : 'text-[#526457] hover:text-[#17211D]'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
+                <label className="space-y-1 text-[#526457]">
+                  <span className="flex justify-between font-mono tabular-nums">
+                    <span>LiDAR Range</span>
+                    <span className="text-[#17211D] font-semibold">
+                      {snap.lidar.enabled ? `${snap.lidar.rangeM} m` : 'Off'}
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    min={4}
+                    max={40}
+                    step={2}
+                    value={snap.lidar.enabled ? snap.lidar.rangeM : 4}
+                    onChange={(e) => handleLidarRangeChange(Number(e.target.value))}
+                    className="w-full accent-[#174D36] cursor-pointer"
+                  />
+                </label>
+
+                <label className="space-y-1 text-[#526457]">
+                  <span className="flex justify-between font-mono tabular-nums">
+                    <span>Scan Rate</span>
+                    <span className="text-[#17211D] font-semibold">{snap.lidar.scanHz} Hz</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={5}
+                    max={20}
+                    step={1}
+                    value={snap.lidar.scanHz}
+                    onChange={(e) => handleLidarHzChange(Number(e.target.value))}
+                    className="w-full accent-[#174D36] cursor-pointer"
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center gap-1">
+                  <span className="text-[#526457] mr-1">FOV:</span>
+                  {([180, 270, 360] as const).map((fov) => (
+                    <button
+                      key={fov}
+                      type="button"
+                      onClick={() => handleLidarFovChange(fov)}
+                      className={`px-2 py-0.5 rounded font-mono cursor-pointer ${
+                        snap.lidar.enabled && snap.lidar.fovDeg === fov
+                          ? 'bg-[#174D36] text-white'
+                          : 'bg-[#F5F2E8] text-[#526457] hover:text-[#17211D]'
+                      }`}
+                    >
+                      {fov}°
+                    </button>
+                  ))}
+                </div>
+                <span className="text-[#526457] font-mono tabular-nums">
+                  Scanners: {snap.lidar.active_scanners}/{snap.total_devices}
+                </span>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1470,34 +1820,73 @@ export const ControlCenterView: React.FC<Props> = ({
               ))}
             </div>
 
-            {/* Sector Tabs & Search Filter */}
+            {/* Role & Link Filter + Search */}
             <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-1 bg-[#F5F2E8] p-1 rounded-lg max-w-full overflow-x-auto">
-                <button
-                  type="button"
-                  onClick={() => setSectorFilter('all')}
-                  className={`px-2.5 py-1.5 rounded-md text-xs font-medium cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                    sectorFilter === 'all'
-                      ? 'bg-white text-[#17211D] shadow-xs'
-                      : 'text-[#526457] hover:text-[#17211D]'
-                  }`}
-                >
-                  All Sectors (12)
-                </button>
-                {sectorSummaries.map((sec) => (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex items-center gap-1 bg-[#F5F2E8] p-1 rounded-lg text-xs">
                   <button
-                    key={sec.id}
                     type="button"
-                    onClick={() => setSectorFilter(sec.id)}
-                    className={`px-2.5 py-1.5 rounded-md text-xs font-medium cursor-pointer whitespace-nowrap shrink-0 transition-colors tabular-nums ${
-                      sectorFilter === sec.id
-                        ? 'bg-white text-[#17211D] shadow-xs'
+                    onClick={() => setRoleFilter('all')}
+                    className={`px-2.5 py-1 rounded-md font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                      roleFilter === 'all'
+                        ? 'bg-white text-[#17211D] shadow-xs font-semibold'
                         : 'text-[#526457] hover:text-[#17211D]'
                     }`}
                   >
-                    {sec.shortLabel} ({sec.online}/{sec.total})
+                    All ({snap.total_devices})
                   </button>
-                ))}
+                  <button
+                    type="button"
+                    onClick={() => setRoleFilter('weeding')}
+                    className={`px-2.5 py-1 rounded-md font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                      roleFilter === 'weeding'
+                        ? 'bg-white text-[#17211D] shadow-xs font-semibold'
+                        : 'text-[#526457] hover:text-[#17211D]'
+                    }`}
+                  >
+                    Weeding ({snap.weeding_devices})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRoleFilter('surveillance')}
+                    className={`px-2.5 py-1 rounded-md font-medium cursor-pointer whitespace-nowrap transition-colors inline-flex items-center gap-1 ${
+                      roleFilter === 'surveillance'
+                        ? 'bg-cyan-700 text-white shadow-xs font-semibold'
+                        : 'text-[#526457] hover:text-[#17211D]'
+                    }`}
+                  >
+                    <Eye className="w-3 h-3" />
+                    <span>Surveillance ({snap.surveillance_devices})</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1 bg-[#F5F2E8] p-1 rounded-lg max-w-full">
+                  <button
+                    type="button"
+                    onClick={() => setSectorFilter('all')}
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                      sectorFilter === 'all'
+                        ? 'bg-white text-[#17211D] shadow-xs font-semibold'
+                        : 'text-[#526457] hover:text-[#17211D]'
+                    }`}
+                  >
+                    All Sectors
+                  </button>
+                  {sectorSummaries.map((sec) => (
+                    <button
+                      key={sec.id}
+                      type="button"
+                      onClick={() => setSectorFilter(sec.id)}
+                      className={`px-2 py-1 rounded-md text-xs font-medium cursor-pointer whitespace-nowrap transition-colors font-mono tabular-nums ${
+                        sectorFilter === sec.id
+                          ? 'bg-white text-[#17211D] shadow-xs font-semibold'
+                          : 'text-[#526457] hover:text-[#17211D]'
+                      }`}
+                    >
+                      {sec.shortLabel} ({sec.online}/{sec.total})
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div className="flex items-center gap-2">
@@ -1507,8 +1896,8 @@ export const ControlCenterView: React.FC<Props> = ({
                     type="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Filter rover or state..."
-                    aria-label="Filter rovers"
+                    placeholder="Filter unit, role, state..."
+                    aria-label="Filter rovers and surveillance bots"
                     className="pl-8 pr-3 py-1.5 w-44 rounded-md border border-[#174D36]/15 bg-[#FBF9F4] text-xs text-[#17211D] placeholder:text-[#718071] focus:outline-none focus:border-[#174D36]"
                   />
                 </div>
@@ -1526,11 +1915,11 @@ export const ControlCenterView: React.FC<Props> = ({
               </div>
             </div>
 
-            {/* 12-Robot High-Density Fleet Telemetry Table */}
+            {/* Mixed Fleet Telemetry Table */}
             {filteredNodes.length === 0 ? (
               <div className="py-10 text-center space-y-2 border-y border-[#174D36]/10">
                 <p className="text-sm text-[#526457]">
-                  No rovers match the active sector or link filter.
+                  No bots match the active role, sector, or link filter.
                 </p>
                 <button
                   type="button"
@@ -1541,15 +1930,16 @@ export const ControlCenterView: React.FC<Props> = ({
                 </button>
               </div>
             ) : (
-              <div className="overflow-x-auto border-y border-[#174D36]/10">
+              <div className="max-h-72 overflow-auto border-y border-[#174D36]/10">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="border-b border-[#174D36]/10 text-[#526457] font-medium">
-                      <th className="py-2 pr-3">Rover</th>
+                    <tr className="border-b border-[#174D36]/10 text-[#526457] font-medium sticky top-0 bg-white">
+                      <th className="py-2 pr-3">Unit</th>
+                      <th className="py-2 px-2">Role</th>
                       <th className="py-2 px-2">Sector</th>
-                      <th className="py-2 px-2">Mission State</th>
-                      <th className="py-2 px-2">Tool</th>
-                      <th className="py-2 px-2 text-right">Weeds</th>
+                      <th className="py-2 px-2">State</th>
+                      <th className="py-2 px-2">Payload / LiDAR</th>
+                      <th className="py-2 px-2 text-right">Work</th>
                       <th className="py-2 px-2 text-right">Battery</th>
                       <th className="py-2 px-2 text-right">RSSI / SNR</th>
                       <th className="py-2 pl-2 text-right">Command</th>
@@ -1569,7 +1959,7 @@ export const ControlCenterView: React.FC<Props> = ({
                           onClick={() => setSelectedBotId(node.device_id)}
                           className={`h-10 cursor-pointer transition-colors ${
                             (node as any).alert_red
-                              ? 'bg-rose-50/90 border border-rose-300 text-rose-950 font-semibold animate-pulse'
+                              ? 'bg-rose-50/95 text-rose-950 font-semibold'
                               : selected
                               ? 'bg-[#EFECE2]'
                               : 'hover:bg-[#F9F7F0]'
@@ -1588,6 +1978,18 @@ export const ControlCenterView: React.FC<Props> = ({
                               </span>
                             )}
                           </td>
+                          <td className="py-1.5 px-2 whitespace-nowrap">
+                            {node.role === 'surveillance' ? (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-50 border border-cyan-200 text-cyan-800 text-[10px] font-medium">
+                                <Eye className="w-2.5 h-2.5" />
+                                Scout
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#F5F2E8] border border-[#174D36]/15 text-[#174D36] text-[10px] font-medium">
+                                Weed
+                              </span>
+                            )}
+                          </td>
                           <td className="py-1.5 px-2 text-[#526457] capitalize whitespace-nowrap">
                             {node.field_id}
                           </td>
@@ -1596,6 +1998,8 @@ export const ControlCenterView: React.FC<Props> = ({
                               className={`font-mono font-medium ${
                                 node.payload.state === 'LOCAL_FALLBACK'
                                   ? 'text-rose-700'
+                                  : node.payload.state === 'SURVEILLANCE'
+                                  ? 'text-cyan-700'
                                   : node.payload.state === 'HOLD'
                                   ? 'text-slate-600'
                                   : node.payload.state === 'MANUAL'
@@ -1607,10 +2011,13 @@ export const ControlCenterView: React.FC<Props> = ({
                             </span>
                           </td>
                           <td className="py-1.5 px-2 text-[#526457] capitalize whitespace-nowrap">
-                            {node.tool}
+                            {node.role === 'surveillance' ? 'Optics' : node.tool}
+                            {node.lidar_enabled ? ' · LiDAR' : ''}
                           </td>
-                          <td className="py-1.5 px-2 text-right font-mono tabular-nums text-[#17211D]">
-                            {node.weeds_cleared}
+                          <td className="py-1.5 px-2 text-right font-mono tabular-nums text-[#17211D] whitespace-nowrap">
+                            {node.role === 'surveillance'
+                              ? `${node.anomalies_detected}f`
+                              : `${node.weeds_cleared}w`}
                           </td>
                           <td className="py-1.5 px-2 text-right font-mono tabular-nums">
                             <span
@@ -1628,7 +2035,7 @@ export const ControlCenterView: React.FC<Props> = ({
                               <span className={sig.textClass}>
                                 {node.payload.rssi_dbm} dBm · {node.payload.snr_db} dB
                                 {node.link_mode === 'mesh' && node.next_hop
-                                  ? ` · via ${node.next_hop.replace('rover-', 'R')}`
+                                  ? ` · via ${node.next_hop.replace('rover-', 'R').replace('scout-', 'S')}`
                                   : ''}
                               </span>
                             ) : (
@@ -1645,7 +2052,12 @@ export const ControlCenterView: React.FC<Props> = ({
                             <div className="inline-flex items-center gap-1">
                               <button
                                 type="button"
-                                onClick={() => handleDispatchCommand(node.device_id, 'auto')}
+                                onClick={() =>
+                                  handleDispatchCommand(
+                                    node.device_id,
+                                    node.role === 'surveillance' ? 'patrol' : 'auto'
+                                  )
+                                }
                                 disabled={estopActive}
                                 className="px-2 py-1 rounded text-[11px] font-medium bg-[#174D36]/10 hover:bg-[#174D36] hover:text-white text-[#174D36] disabled:opacity-40 cursor-pointer"
                               >
@@ -1669,7 +2081,7 @@ export const ControlCenterView: React.FC<Props> = ({
             )}
           </div>
 
-          {/* Selected Rover Command & Diagnostics Inspector (Flat hairline footer section) */}
+          {/* Selected Unit Command & Diagnostics Inspector (Flat hairline footer section) */}
           {selectedBot && (
             <div className="pt-3 border-t border-[#174D36]/10 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1677,6 +2089,8 @@ export const ControlCenterView: React.FC<Props> = ({
                   <span className="font-mono font-semibold text-sm text-[#17211D]">
                     {selectedBot.device_id}
                   </span>
+                  <span aria-hidden="true" className="mx-2">·</span>
+                  <span className="capitalize">{selectedBot.role}</span>
                   <span aria-hidden="true" className="mx-2">·</span>
                   <span className="capitalize">{selectedBot.field_id} sector</span>
                   <span aria-hidden="true" className="mx-2">·</span>
@@ -1687,28 +2101,48 @@ export const ControlCenterView: React.FC<Props> = ({
                   <span className="font-mono">Seq #{selectedBot.sequence}</span>
                 </div>
 
-                <div className="flex items-center gap-1 bg-[#F5F2E8] p-0.5 rounded-md text-xs">
-                  {(
-                    [
-                      { id: 'flame', label: 'Flame', Icon: Flame },
-                      { id: 'grinder', label: 'Grinder', Icon: Wrench },
-                      { id: 'laser', label: 'Laser', Icon: Zap },
-                    ] as const
-                  ).map(({ id, label, Icon }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => handleChangeTool(selectedBot.device_id, id)}
-                      className={`px-2.5 py-1 rounded font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap ${
-                        selectedBot.tool === id
-                          ? 'bg-[#174D36] text-white'
-                          : 'text-[#526457] hover:text-[#17211D]'
-                      }`}
-                    >
-                      <Icon className="w-3 h-3" />
-                      <span>{label}</span>
-                    </button>
-                  ))}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleToggleBotLidar(selectedBot.device_id, selectedBot.lidar_enabled)
+                    }
+                    className={`px-2.5 py-1 rounded text-xs font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                      selectedBot.lidar_enabled
+                        ? 'bg-cyan-700 text-white'
+                        : 'bg-[#F5F2E8] text-[#526457] hover:text-[#17211D]'
+                    }`}
+                    title="Toggle onboard LiDAR scanner for this unit"
+                  >
+                    <Radar className="w-3 h-3" />
+                    <span>LiDAR: {selectedBot.lidar_enabled ? 'ON' : 'OFF'}</span>
+                  </button>
+
+                  {selectedBot.role === 'weeding' && (
+                    <div className="flex items-center gap-1 bg-[#F5F2E8] p-0.5 rounded-md text-xs">
+                      {(
+                        [
+                          { id: 'flame', label: 'Flame', Icon: Flame },
+                          { id: 'grinder', label: 'Grinder', Icon: Wrench },
+                          { id: 'laser', label: 'Laser', Icon: Zap },
+                        ] as const
+                      ).map(({ id, label, Icon }) => (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => handleChangeTool(selectedBot.device_id, id)}
+                          className={`px-2.5 py-1 rounded font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                            selectedBot.tool === id
+                              ? 'bg-[#174D36] text-white'
+                              : 'text-[#526457] hover:text-[#17211D]'
+                          }`}
+                        >
+                          <Icon className="w-3 h-3" />
+                          <span>{label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1717,6 +2151,11 @@ export const ControlCenterView: React.FC<Props> = ({
                   <span className="inline-flex items-center gap-1">
                     <Battery className="w-3.5 h-3.5 text-[#39834B]" />
                     {selectedBot.payload.battery_pct}%
+                  </span>
+                  <span>
+                    {selectedBot.role === 'surveillance'
+                      ? `Flags: ${selectedBot.anomalies_detected}`
+                      : `Weeds: ${selectedBot.weeds_cleared}`}
                   </span>
                   <span>Watchdog: {selectedBot.payload.watchdog_ok ? 'OK' : 'FAULT'}</span>
                   <span>E-Stop: {selectedBot.payload.estop_ok && !estopActive ? 'CLEAR' : 'LATCHED'}</span>
@@ -1731,7 +2170,7 @@ export const ControlCenterView: React.FC<Props> = ({
                     className="px-2.5 py-1.5 rounded text-xs font-medium bg-[#F5F2E8] hover:bg-[#EAE5D5] text-[#17211D] disabled:opacity-45 flex items-center gap-1 cursor-pointer whitespace-nowrap"
                   >
                     <Compass className="w-3 h-3" />
-                    <span>Patrol Rows</span>
+                    <span>{selectedBot.role === 'surveillance' ? 'Surveillance Sweep' : 'Patrol Rows'}</span>
                   </button>
                   <button
                     type="button"
@@ -1748,6 +2187,19 @@ export const ControlCenterView: React.FC<Props> = ({
           )}
         </div>
       </section>
+
+      {/* Autonomous Weeding Cycle Scheduler (Simulated Backend Persistence) */}
+      <MissionSchedulerPanel
+        schedules={snap.schedules}
+        schedulerMeta={snap.scheduler_meta}
+        estopActive={estopActive}
+        defaultSector={sectorFilter}
+        onCreateSchedule={handleCreateSchedule}
+        onUpdateStartTime={handleUpdateScheduleTime}
+        onToggleSchedule={handleToggleSchedule}
+        onTriggerNow={handleTriggerScheduleNow}
+        onDeleteSchedule={handleDeleteSchedule}
+      />
 
       {/* Row 3: 12-Sector Environmental Sensor Health & Security Audit Stream */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
