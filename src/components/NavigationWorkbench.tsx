@@ -17,6 +17,9 @@ import {
   Server,
   RefreshCw,
   Radar,
+  Gauge,
+  Activity,
+  Flag,
 } from 'lucide-react';
 import {
   LineChart,
@@ -42,6 +45,14 @@ import {
   FieldNotesMap,
 } from './FieldMissionQueuePanel';
 import { FieldWeatherWidget } from './FieldWeatherWidget';
+import {
+  DEFAULT_MISSION_BRIEFING,
+  MISSION_BRIEFING_STORAGE_KEY,
+  MissionBriefingModal,
+  MissionBriefingObjectives,
+  MissionBriefingOutcome,
+  formatBriefingDuration,
+} from './MissionBriefingModal';
 import { MissionProgressTimeline } from './MissionProgressTimeline';
 import { RowEndDetectionPanel } from './RowEndDetectionPanel';
 import { SensorHealthCard } from './SensorHealthCard';
@@ -100,10 +111,24 @@ import {
 import {
   CollaborativeLinkRecord,
   CollaborativePathMode,
+  CoverageHeatmapSnapshot,
   FleetDigitalTwinSimulator,
   FleetDigitalTwinSnapshot,
+  FleetEfficiencyMetricSnapshot,
+  ScenarioRobotPoseRecord,
   SpawnLocationPreset,
 } from '../game/fleetNetworkSimulator';
+import { FleetEfficiencyMetricPanel } from './FleetEfficiencyMetricPanel';
+import { FleetTelemetryView } from './FleetTelemetryView';
+import { D3MissionSuccessRateChart, MissionSuccessTimeSeriesPoint } from './D3MissionSuccessRateChart';
+import { D3MissionCompletionETAChart } from './D3MissionCompletionETAChart';
+import { FleetReplayPanel, FleetReplayFrame, FleetReplayRobotPose } from './FleetReplayPanel';
+import {
+  BUILT_IN_SCENARIO_PRESETS,
+  SCENARIO_PRESETS_STORAGE_KEY,
+  ScenarioPreset,
+  ScenarioPresetsPanel,
+} from './ScenarioPresetsPanel';
 import {
   WeatherOverlayConfig,
   computeWeatherPathfindingImpact,
@@ -178,16 +203,39 @@ function rowCenterY(rowIdx: number, rowWidthM: number) {
   return 0.9 + rowIdx * rowWidthM;
 }
 
-function makeInitialHookTargets(rowWidthM: number): HookTarget[] {
+function makeInitialHookTargets(rowWidthM: number, totalCount = 12): HookTarget[] {
   const spots: HookTarget[] = [];
+  const count = Math.max(1, Math.min(40, Math.round(totalCount)));
+  if (count === 12) {
+    let id = 1;
+    for (let r = 0; r < NUM_ROWS; r++) {
+      const cy = rowCenterY(r, rowWidthM);
+      for (const frac of [0.24, 0.56, 0.82]) {
+        spots.push({
+          id: id++,
+          x: ROW_START_X + frac * FIELD_LEN_M,
+          y: cy + ((id % 3) - 1) * 0.06,
+          row: r + 1,
+          serviced: false,
+        });
+      }
+    }
+    return spots;
+  }
+
+  const basePerRow = Math.floor(count / NUM_ROWS);
+  const remainder = count % NUM_ROWS;
   let id = 1;
   for (let r = 0; r < NUM_ROWS; r++) {
+    const rowCount = basePerRow + (r < remainder ? 1 : 0);
+    if (rowCount === 0) continue;
     const cy = rowCenterY(r, rowWidthM);
-    for (const frac of [0.24, 0.56, 0.82]) {
+    for (let j = 0; j < rowCount; j++) {
+      const frac = rowCount === 1 ? 0.5 : 0.14 + (j / (rowCount - 1)) * 0.74;
       spots.push({
         id: id++,
         x: ROW_START_X + frac * FIELD_LEN_M,
-        y: cy + ((id % 3) - 1) * 0.06,
+        y: cy + ((id % 3) - 1) * 0.05,
         row: r + 1,
         serviced: false,
       });
@@ -435,6 +483,63 @@ export const NavigationWorkbench: React.FC<Props> = ({
   const [missionMode, setMissionMode] = useState<'nav_only' | 'treatment_hook'>('nav_only');
   const [running, setRunning] = useState<boolean>(true);
   const [missionStarted, setMissionStarted] = useState<boolean>(true);
+  const [missionBriefing, setMissionBriefing] = useState<MissionBriefingObjectives>(() => {
+    try {
+      const raw = window.localStorage.getItem(MISSION_BRIEFING_STORAGE_KEY);
+      if (!raw) return DEFAULT_MISSION_BRIEFING;
+      const parsed = JSON.parse(raw) as Partial<MissionBriefingObjectives>;
+      return {
+        missionTitle:
+          typeof parsed.missionTitle === 'string' && parsed.missionTitle.trim()
+            ? parsed.missionTitle
+            : DEFAULT_MISSION_BRIEFING.missionTitle,
+        targetAreaEnabled:
+          typeof parsed.targetAreaEnabled === 'boolean'
+            ? parsed.targetAreaEnabled
+            : DEFAULT_MISSION_BRIEFING.targetAreaEnabled,
+        targetAreaPct:
+          typeof parsed.targetAreaPct === 'number'
+            ? Math.max(10, Math.min(100, parsed.targetAreaPct))
+            : DEFAULT_MISSION_BRIEFING.targetAreaPct,
+        maxDurationEnabled:
+          typeof parsed.maxDurationEnabled === 'boolean'
+            ? parsed.maxDurationEnabled
+            : DEFAULT_MISSION_BRIEFING.maxDurationEnabled,
+        maxDurationSec:
+          typeof parsed.maxDurationSec === 'number'
+            ? Math.max(15, Math.min(600, parsed.maxDurationSec))
+            : DEFAULT_MISSION_BRIEFING.maxDurationSec,
+        targetWeedEnabled:
+          typeof parsed.targetWeedEnabled === 'boolean'
+            ? parsed.targetWeedEnabled
+            : DEFAULT_MISSION_BRIEFING.targetWeedEnabled,
+        targetWeedCount:
+          typeof parsed.targetWeedCount === 'number'
+            ? Math.max(1, Math.min(40, parsed.targetWeedCount))
+            : DEFAULT_MISSION_BRIEFING.targetWeedCount,
+        autoCompleteOnMet:
+          typeof parsed.autoCompleteOnMet === 'boolean'
+            ? parsed.autoCompleteOnMet
+            : DEFAULT_MISSION_BRIEFING.autoCompleteOnMet,
+        haltOnTimeout:
+          typeof parsed.haltOnTimeout === 'boolean'
+            ? parsed.haltOnTimeout
+            : DEFAULT_MISSION_BRIEFING.haltOnTimeout,
+        requireBriefingBeforeStart:
+          typeof parsed.requireBriefingBeforeStart === 'boolean'
+            ? parsed.requireBriefingBeforeStart
+            : DEFAULT_MISSION_BRIEFING.requireBriefingBeforeStart,
+      };
+    } catch {
+      return DEFAULT_MISSION_BRIEFING;
+    }
+  });
+  const [briefingModalOpen, setBriefingModalOpen] = useState<boolean>(false);
+  const [briefingLaunchIntent, setBriefingLaunchIntent] = useState<'configure' | 'start_mission'>('configure');
+  const [briefingConfirmedForRun, setBriefingConfirmedForRun] = useState<boolean>(false);
+  const [briefingOutcome, setBriefingOutcome] = useState<MissionBriefingOutcome>('active');
+  const missionBriefingRef = useRef<MissionBriefingObjectives>(missionBriefing);
+  const briefingOutcomeRef = useRef<MissionBriefingOutcome>('active');
   const [piStatus, setPiStatus] = useState<MissionControlStatus | null>(null);
   const [piStatusLoading, setPiStatusLoading] = useState<boolean>(false);
   const [lastMissionCmd, setLastMissionCmd] = useState<MissionCommandResult | null>(null);
@@ -530,6 +635,8 @@ export const NavigationWorkbench: React.FC<Props> = ({
           targetFieldLabel: n.payload.target_field_label,
           coordinationPartnerId: n.payload.coordination_partner_id,
           userSpawned: n.payload.user_spawned,
+          speedMps: n.payload.speed_mps,
+          roamPhase: n.payload.roam_phase,
         })),
     []
   );
@@ -546,6 +653,104 @@ export const NavigationWorkbench: React.FC<Props> = ({
   const [coordinationMode, setCoordinationMode] = useState<CollaborativePathMode>(() =>
     fleetSim.getCoordinationMode()
   );
+  const [coverageHeatmap, setCoverageHeatmap] = useState<CoverageHeatmapSnapshot>(
+    () => fleetSim.getSnapshot().coverage_heatmap
+  );
+  const [fleetSnapshot, setFleetSnapshot] = useState<FleetDigitalTwinSnapshot>(
+    () => fleetSim.getSnapshot()
+  );
+  const [fleetEfficiencyTelemetry, setFleetEfficiencyTelemetry] =
+    useState<FleetEfficiencyMetricSnapshot>(
+      () => fleetSim.getSnapshot().fleet_efficiency_telemetry
+    );
+  const [showEfficiencyMetric, setShowEfficiencyMetric] = useState<boolean>(() => {
+    try {
+      const raw = window.localStorage.getItem('agrirover_efficiency_metric_v1');
+      return raw === null ? true : raw === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [showFleetTelemetry, setShowFleetTelemetry] = useState<boolean>(() => {
+    try {
+      const raw = window.localStorage.getItem('agrirover_fleet_telemetry_v1');
+      return raw === null ? true : raw === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [successRateHistory, setSuccessRateHistory] = useState<MissionSuccessTimeSeriesPoint[]>(() => [
+    { timeSec: 0, timeLabel: '0s', identifiedPct: 0, eradicatedPct: 0, identifiedCount: 0, eradicatedCount: 0, totalWeeds: 12 },
+  ]);
+  const [fleetReplayFrames, setFleetReplayFrames] = useState<FleetReplayFrame[]>([]);
+  const [isReplayPlaying, setIsReplayPlaying] = useState<boolean>(false);
+  const [fleetReplayIndex, setFleetReplayIndex] = useState<number>(0);
+  const [fleetReplaySpeed, setFleetReplaySpeed] = useState<number>(1);
+
+  useEffect(() => {
+    if (!isReplayPlaying || fleetReplayFrames.length === 0) return;
+    const intervalMs = Math.max(100, Math.round(1000 / fleetReplaySpeed));
+    const timer = window.setInterval(() => {
+      setFleetReplayIndex((prev) => {
+        if (prev >= fleetReplayFrames.length - 1) {
+          setIsReplayPlaying(false);
+          return prev;
+        }
+        return prev + 1;
+      });
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [isReplayPlaying, fleetReplayFrames.length, fleetReplaySpeed]);
+
+  const activeWeedingBotsForMap = useMemo(() => {
+    if (isReplayPlaying || fleetReplayIndex > 0) {
+      const frame = fleetReplayFrames[fleetReplayIndex];
+      if (frame && frame.robots.length > 0) {
+        return frame.robots.map((r) => ({
+          deviceId: r.deviceId,
+          xM: r.xM,
+          zM: r.zM,
+          headingRad: r.headingRad,
+          pathWaypoints: [],
+          efficiencyPct: 95,
+          firing: r.firing,
+          speedMps: r.speedMps,
+          userSpawned: false,
+        }));
+      }
+    }
+    return fleetWeedingBots;
+  }, [isReplayPlaying, fleetReplayIndex, fleetReplayFrames, fleetWeedingBots]);
+
+  const [lowBatteryThreshold, setLowBatteryThreshold] = useState<number>(() => {
+    try {
+      const raw = window.localStorage.getItem('agrirover_low_battery_threshold_v1');
+      return raw ? Math.max(10, Math.min(50, Number(raw))) : 25;
+    } catch {
+      return 25;
+    }
+  });
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      try {
+        const raw = window.localStorage.getItem('agrirover_low_battery_threshold_v1');
+        if (raw) {
+          const val = Number(raw);
+          if (!isNaN(val)) setLowBatteryThreshold(val);
+        }
+      } catch {
+        // ignore
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const lowBatteryRobots = useMemo(() => {
+    return fleetSnapshot.nodes.filter(
+      (n) => n.role === 'weeding' && (n.payload.battery_pct ?? 100) <= lowBatteryThreshold
+    );
+  }, [fleetSnapshot.nodes, lowBatteryThreshold]);
   const [multiVizConfig, setMultiVizConfig] = useState<MultiWeedingVisualizationConfig>(() => {
     try {
       const raw = window.localStorage.getItem('agrirover_multi_weeding_viz_v1');
@@ -556,6 +761,14 @@ export const NavigationWorkbench: React.FC<Props> = ({
           typeof parsed.showCollaborativeRoutes === 'boolean'
             ? parsed.showCollaborativeRoutes
             : DEFAULT_MULTI_WEEDING_VIZ_CONFIG.showCollaborativeRoutes,
+        showFuturePaths:
+          typeof parsed.showFuturePaths === 'boolean'
+            ? parsed.showFuturePaths
+            : DEFAULT_MULTI_WEEDING_VIZ_CONFIG.showFuturePaths,
+        showCoverageHeatmap:
+          typeof parsed.showCoverageHeatmap === 'boolean'
+            ? parsed.showCoverageHeatmap
+            : DEFAULT_MULTI_WEEDING_VIZ_CONFIG.showCoverageHeatmap,
         showCoordinationLinks:
           typeof parsed.showCoordinationLinks === 'boolean'
             ? parsed.showCoordinationLinks
@@ -581,9 +794,12 @@ export const NavigationWorkbench: React.FC<Props> = ({
 
   const handleFleetSnapshotUpdate = useCallback(
     (snap: FleetDigitalTwinSnapshot) => {
+      setFleetSnapshot(snap);
       setFleetWeedingBots(mapSnapshotToWeedingBots(snap));
       setCollaborativeLinks(snap.collaborative_links);
       setCoordinationMode(snap.coordination_mode);
+      setCoverageHeatmap(snap.coverage_heatmap);
+      setFleetEfficiencyTelemetry(snap.fleet_efficiency_telemetry);
     },
     [mapSnapshotToWeedingBots]
   );
@@ -620,6 +836,27 @@ export const NavigationWorkbench: React.FC<Props> = ({
     },
     [fleetSim, handleFleetSnapshotUpdate, onLogEvent]
   );
+
+  const handleToggleDynamicObstacles = useCallback(() => {
+    const nextEnabled = !fleetSim.getDynamicObstaclesEnabled();
+    fleetSim.setDynamicObstaclesEnabled(nextEnabled);
+    const nextSnap = fleetSim.getSnapshot();
+    handleFleetSnapshotUpdate(nextSnap);
+    onLogEvent(
+      nextEnabled
+        ? `[Dynamic Obstacles] ENABLED — spawned ${nextSnap.dynamic_obstacles.length} transient D3 grid hazards (${nextSnap.obstacle_grid.total_reroutes} cumulative A* reroutes).`
+        : '[Dynamic Obstacles] DISABLED — cleared non-static hazards and restored static A* routes.'
+    );
+  }, [fleetSim, handleFleetSnapshotUpdate, onLogEvent]);
+
+  const handleSpawnDynamicObstacles = useCallback(() => {
+    const added = fleetSim.spawnRandomDynamicObstacles(3);
+    const nextSnap = fleetSim.getSnapshot();
+    handleFleetSnapshotUpdate(nextSnap);
+    onLogEvent(
+      `[Dynamic Obstacles] Spawned ${added.length} new grid hazard(s) (${nextSnap.dynamic_obstacles.length} active, ${nextSnap.obstacle_grid.total_reroutes} A* reroutes).`
+    );
+  }, [fleetSim, handleFleetSnapshotUpdate, onLogEvent]);
 
   const handleSpawnWeedingRobot = useCallback(
     (options?: { spawnLocation?: SpawnLocationPreset; tool?: TreatmentToolType }) => {
@@ -697,6 +934,56 @@ export const NavigationWorkbench: React.FC<Props> = ({
     },
     [fleetSim, handleFleetSnapshotUpdate, multiVizConfig.spawnTool, onLogEvent]
   );
+
+  const handleResetCoverageHeatmap = useCallback(() => {
+    fleetSim.resetCoverageHeatmap();
+    handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+    onLogEvent('[Heatmap] Cleared D3 fleet weeding coverage heatmap accumulator.');
+  }, [fleetSim, handleFleetSnapshotUpdate, onLogEvent]);
+
+  const handleToggleEfficiencyMetric = useCallback(() => {
+    setShowEfficiencyMetric((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('agrirover_efficiency_metric_v1', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      onLogEvent(
+        `[Efficiency Metric] ${
+          next
+            ? `Enabled (${fleetEfficiencyTelemetry.coverage_energy_ratio.toFixed(2)} m²/Wh ratio).`
+            : 'Hidden from workbench.'
+        }`
+      );
+      return next;
+    });
+  }, [fleetEfficiencyTelemetry.coverage_energy_ratio, onLogEvent]);
+
+  const handleResetEfficiencyBaseline = useCallback(() => {
+    fleetSim.resetEfficiencyTelemetry();
+    handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+    onLogEvent('[Efficiency Metric] Reset fleet coverage and energy expenditure baseline.');
+  }, [fleetSim, handleFleetSnapshotUpdate, onLogEvent]);
+
+  const handleToggleFleetTelemetry = useCallback(() => {
+    setShowFleetTelemetry((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('agrirover_fleet_telemetry_v1', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      onLogEvent(
+        `[Fleet Telemetry] ${
+          next
+            ? `Enabled live Recharts stream (${fleetSnapshot.nodes.length} active robots).`
+            : 'Hidden from workbench.'
+        }`
+      );
+      return next;
+    });
+  }, [fleetSnapshot.nodes.length, onLogEvent]);
 
   const waypointsRef = useRef<FieldWaypoint[]>(waypoints);
   const activeWpIdxRef = useRef<number>(activeWaypointIdx);
@@ -911,6 +1198,10 @@ export const NavigationWorkbench: React.FC<Props> = ({
     rowEndConfig,
     weatherConfig,
   ]);
+
+  useEffect(() => {
+    missionBriefingRef.current = missionBriefing;
+  }, [missionBriefing]);
 
   const buildRowEndVisionInput = useCallback((align: VisionAlignmentData): RowEndVisionInput => {
     const s = simRef.current;
@@ -1166,14 +1457,24 @@ export const NavigationWorkbench: React.FC<Props> = ({
     );
   }, [estopActive, faultReason, sensorFaultInjected, rowWidthCm, onLogEvent]);
 
-  const resetSimulation = (newRowWidthCm = rowWidthCm) => {
+  const resetSimulation = (
+    newRowWidthCm = rowWidthCm,
+    weedTargetCount = missionBriefing.targetWeedEnabled ? missionBriefing.targetWeedCount : 12,
+    keepBriefingConfirmed = false
+  ) => {
     const rw = newRowWidthCm / 100;
     const startY = rowCenterY(0, rw) + 0.05;
+    const nextTargets = makeInitialHookTargets(rw, weedTargetCount);
     setSensorFaultInjected(false);
     setFaultReason(null);
     setObstacles([]);
     setMissionStarted(false);
     setRunning(false);
+    if (!keepBriefingConfirmed) {
+      setBriefingConfirmedForRun(false);
+      briefingOutcomeRef.current = 'idle';
+      setBriefingOutcome('idle');
+    }
     simRef.current = {
       x: ROW_START_X + 0.25,
       y: startY,
@@ -1190,7 +1491,7 @@ export const NavigationWorkbench: React.FC<Props> = ({
       phaseTimer: 0,
       turnWaypoints: [],
       turnWpIdx: 0,
-      targets: makeInitialHookTargets(rw),
+      targets: nextTargets,
       activeTargetId: null,
       simSeconds: 0,
       elapsedWallSec: 0,
@@ -1206,6 +1507,20 @@ export const NavigationWorkbench: React.FC<Props> = ({
       cmdWz: 0,
       boundaryOk: true,
     };
+    setTelemetry((prev) => ({
+      ...prev,
+      phase: 'PAUSED',
+      currentRow: 1,
+      x: ROW_START_X + 0.25,
+      y: startY,
+      yawDeg: Number(((0.06 * 180) / Math.PI).toFixed(1)),
+      coveragePct: 0,
+      completedRows: 0,
+      rowProgress: [0, 0, 0, 0],
+      elapsedWallSec: 0,
+      hooksServiced: 0,
+      totalHooks: nextTargets.length,
+    }));
     syncVisionTracker(0.05, 0.06);
     setRowEndSnapshot(rowEndServiceRef.current.reset());
     turnTrackerRef.current.active = false;
@@ -1225,6 +1540,285 @@ export const NavigationWorkbench: React.FC<Props> = ({
     );
     onLogEvent('[Navigation] Workbench reset to Row 1 start pose inside FieldBoundaryGuard margin.');
   };
+
+  const [customScenarioPresets, setCustomScenarioPresets] = useState<ScenarioPreset[]>(() => {
+    try {
+      const raw = window.localStorage.getItem(SCENARIO_PRESETS_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter(
+        (item): item is ScenarioPreset =>
+          Boolean(
+            item &&
+              typeof item.id === 'string' &&
+              typeof item.name === 'string' &&
+              Array.isArray(item.obstacles2D) &&
+              Array.isArray(item.staticBarriers) &&
+              Array.isArray(item.fleetRobots) &&
+              item.heroPose &&
+              item.weather
+          )
+      );
+    } catch {
+      return [];
+    }
+  });
+  const [activeScenarioPresetId, setActiveScenarioPresetId] = useState<string | null>(null);
+
+  const persistCustomScenarioPresets = useCallback((next: ScenarioPreset[]) => {
+    try {
+      window.localStorage.setItem(SCENARIO_PRESETS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota restrictions
+    }
+  }, []);
+
+  const allScenarioPresets = useMemo(
+    () => [...customScenarioPresets, ...BUILT_IN_SCENARIO_PRESETS],
+    [customScenarioPresets]
+  );
+
+  const captureLiveScenarioPayload = useCallback((): Omit<
+    ScenarioPreset,
+    'id' | 'name' | 'description' | 'builtIn' | 'updatedAt'
+  > => {
+    const s = simRef.current;
+    const snap = fleetSim.getSnapshot();
+    const fleetRobots: ScenarioRobotPoseRecord[] = snap.nodes.map((n) => ({
+      deviceId: n.device_id,
+      role: n.role,
+      xM: Number(n.payload.world_pose.x_m.toFixed(2)),
+      zM: Number(n.payload.world_pose.z_m.toFixed(2)),
+      headingRad: Number(n.payload.world_pose.heading_rad.toFixed(2)),
+      tool: n.tool,
+      commandMode: n.command_mode,
+      userSpawned: n.payload.user_spawned,
+    }));
+
+    return {
+      obstacles2D: obstacles.map((obs) => ({
+        id: obs.id,
+        x: Number(obs.x.toFixed(2)),
+        y: Number(obs.y.toFixed(2)),
+        r: Number(obs.r.toFixed(2)),
+      })),
+      staticBarriers: fleetSim.getStaticBarriers(),
+      heroPose: {
+        x: Number(s.x.toFixed(2)),
+        y: Number(s.y.toFixed(2)),
+        yaw: Number(s.yaw.toFixed(3)),
+        rowIdx: s.rowIdx,
+        dir: s.dir >= 0 ? 1 : -1,
+        speedLimit,
+        stanleyGain,
+        rowWidthCm,
+      },
+      fleetRobots,
+      coordinationMode,
+      weather: { ...weatherConfig },
+      dynamicObstaclesEnabled: snap.dynamic_obstacles_enabled,
+    };
+  }, [coordinationMode, fleetSim, obstacles, rowWidthCm, speedLimit, stanleyGain, weatherConfig]);
+
+  const handleSaveNewScenarioPreset = useCallback(
+    (name: string, description: string) => {
+      const payload = captureLiveScenarioPayload();
+      const nowLabel = new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      const created: ScenarioPreset = {
+        id: `scenario_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name,
+        description,
+        builtIn: false,
+        updatedAt: nowLabel,
+        ...payload,
+      };
+      setCustomScenarioPresets((prev) => {
+        const next = [created, ...prev];
+        persistCustomScenarioPresets(next);
+        return next;
+      });
+      setActiveScenarioPresetId(created.id);
+      onLogEvent(
+        `[Scenario Preset] Saved "${name}" (${payload.obstacles2D.length} 2D obs, ${payload.staticBarriers.length} barriers, ${payload.fleetRobots.filter((r) => r.role === 'weeding').length} weeding bots).`
+      );
+    },
+    [captureLiveScenarioPayload, onLogEvent, persistCustomScenarioPresets]
+  );
+
+  const handleOverwriteScenarioPreset = useCallback(
+    (presetId: string) => {
+      const payload = captureLiveScenarioPayload();
+      const nowLabel = new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      let targetName = '';
+      setCustomScenarioPresets((prev) => {
+        const next = prev.map((p) => {
+          if (p.id !== presetId) return p;
+          targetName = p.name;
+          return {
+            ...p,
+            updatedAt: nowLabel,
+            ...payload,
+          };
+        });
+        persistCustomScenarioPresets(next);
+        return next;
+      });
+      setActiveScenarioPresetId(presetId);
+      if (targetName) {
+        onLogEvent(`[Scenario Preset] Updated "${targetName}" from live workbench state.`);
+      }
+    },
+    [captureLiveScenarioPayload, onLogEvent, persistCustomScenarioPresets]
+  );
+
+  const handleDeleteScenarioPreset = useCallback(
+    (presetId: string) => {
+      let deletedName = '';
+      setCustomScenarioPresets((prev) => {
+        const target = prev.find((p) => p.id === presetId);
+        if (target) deletedName = target.name;
+        const next = prev.filter((p) => p.id !== presetId);
+        persistCustomScenarioPresets(next);
+        return next;
+      });
+      setActiveScenarioPresetId((prev) => (prev === presetId ? null : prev));
+      if (deletedName) {
+        onLogEvent(`[Scenario Preset] Deleted saved preset "${deletedName}".`);
+      }
+    },
+    [onLogEvent, persistCustomScenarioPresets]
+  );
+
+  const handleLoadScenarioPreset = useCallback(
+    (preset: ScenarioPreset) => {
+      const rw = preset.heroPose.rowWidthCm / 100;
+      const clampedRowIdx = Math.max(0, Math.min(NUM_ROWS - 1, preset.heroPose.rowIdx));
+      const dir: 1 | -1 = preset.heroPose.dir >= 0 ? 1 : -1;
+      const clampedX = Math.max(ROW_START_X, Math.min(ROW_END_X, preset.heroPose.x));
+      const centerY = rowCenterY(clampedRowIdx, rw);
+      const latErrM = preset.heroPose.y - centerY;
+      const targetHeading = dir > 0 ? 0 : Math.PI;
+      const headErrRad = Math.atan2(
+        Math.sin(preset.heroPose.yaw - targetHeading),
+        Math.cos(preset.heroPose.yaw - targetHeading)
+      );
+      const distToFurrowEndM = Math.max(
+        0,
+        dir > 0 ? ROW_END_X - clampedX : clampedX - ROW_START_X
+      );
+
+      setSensorFaultInjected(false);
+      setFaultReason(null);
+      setRunning(false);
+      setMissionStarted(false);
+      setSpeedLimit(preset.heroPose.speedLimit);
+      setStanleyGain(preset.heroPose.stanleyGain);
+      setRowWidthCm(preset.heroPose.rowWidthCm);
+      setObstacles(preset.obstacles2D.map((o) => ({ ...o })));
+
+      const newTargets = makeInitialHookTargets(rw);
+      simRef.current = {
+        x: clampedX,
+        y: preset.heroPose.y,
+        yaw: preset.heroPose.yaw,
+        rawX: clampedX,
+        rawY: preset.heroPose.y,
+        rawYaw: preset.heroPose.yaw,
+        ekfPath: [{ x: clampedX, y: preset.heroPose.y }],
+        rawPath: [{ x: clampedX, y: preset.heroPose.y }],
+        rowIdx: clampedRowIdx,
+        dir,
+        rowProgress: Array.from({ length: NUM_ROWS }, () => 0),
+        phase: 'FOLLOW_CROP_ROW',
+        phaseTimer: 0,
+        turnWaypoints: [],
+        turnWpIdx: 0,
+        targets: newTargets,
+        activeTargetId: null,
+        simSeconds: 0,
+        elapsedWallSec: 0,
+        lastTelemetrySync: 0,
+        lastChartSync: 0,
+        latErrM,
+        headErrRad,
+        rowEndConf: 0,
+        distToFurrowEndM,
+        slipResidualCm: 0.6,
+        collisionState: 'CLEAR',
+        cmdVx: preset.heroPose.speedLimit,
+        cmdWz: 0,
+        boundaryOk: true,
+      };
+
+      syncVisionTracker(latErrM, headErrRad);
+      setRowEndSnapshot(rowEndServiceRef.current.reset());
+      turnTrackerRef.current.active = false;
+      turnTrackerRef.current.turnCounter = 0;
+      turnTrackerRef.current.samples = [];
+      turnTrackerRef.current.latestTelemetry = INITIAL_LIVE_TURN_TELEMETRY;
+      setLiveTurnTelemetry(INITIAL_LIVE_TURN_TELEMETRY);
+      setTurnSamples([]);
+      setCompletedTurns([]);
+
+      setTelemetry({
+        phase: 'FOLLOW_CROP_ROW',
+        currentRow: clampedRowIdx + 1,
+        x: clampedX,
+        y: preset.heroPose.y,
+        yawDeg: Number((((preset.heroPose.yaw * 180) / Math.PI) % 360).toFixed(1)),
+        rowEndConf: 0,
+        ekfDriftCm: 0.8,
+        rawOdomDriftCm: 1.2,
+        slipResidualCm: 0.6,
+        collisionState: 'CLEAR',
+        coveragePct: 0,
+        completedRows: 0,
+        rowProgress: Array.from({ length: NUM_ROWS }, () => 0),
+        elapsedWallSec: 0,
+        hooksServiced: 0,
+        totalHooks: newTargets.length,
+        cmdVx: preset.heroPose.speedLimit,
+        cmdWz: 0,
+        boundaryOk: true,
+      });
+
+      setHistory(
+        Array.from({ length: 24 }, (_, idx) => ({
+          t: `-${24 - idx}s`,
+          latErrorCm: Number((Math.abs(latErrM) * 100).toFixed(1)),
+          ekfDriftCm: 0.5,
+          rawOdomDriftCm: 0.5,
+        }))
+      );
+
+      fleetSim.applyScenarioState(
+        {
+          barriers: preset.staticBarriers,
+          robots: preset.fleetRobots,
+          coordinationMode: preset.coordinationMode,
+          weather: preset.weather,
+          dynamicObstaclesEnabled: Boolean(preset.dynamicObstaclesEnabled),
+        },
+        preset.name
+      );
+      setWeatherConfig(fleetSim.getWeatherConditions());
+      handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+      setActiveScenarioPresetId(preset.id);
+
+      const impact = computeWeatherPathfindingImpact(preset.weather);
+      onLogEvent(
+        `[Scenario Preset] Loaded "${preset.name}" — ${preset.obstacles2D.length} 2D obstacles, ${preset.staticBarriers.length} grid barriers, ${preset.fleetRobots.filter((r) => r.role === 'weeding').length} weeding bots (${preset.coordinationMode.toUpperCase()}), dyn obstacles ${preset.dynamicObstaclesEnabled ? 'ON' : 'OFF'}, ${preset.weather.enabled ? `${preset.weather.windSpeedKmh} km/h wind & ${preset.weather.rainIntensityPct}% rain (${impact.pathfindingEfficiencyPct}% eff)` : 'weather disabled'}.`
+      );
+    },
+    [fleetSim, handleFleetSnapshotUpdate, onLogEvent, syncVisionTracker]
+  );
 
   const injectSensorMinusOneFault = () => {
     setSensorFaultInjected(true);
@@ -1392,65 +1986,184 @@ export const NavigationWorkbench: React.FC<Props> = ({
     };
   }, [isPiLive, hydrateFromPiStatus]);
 
+  const persistMissionBriefing = useCallback((next: MissionBriefingObjectives) => {
+    setMissionBriefing(next);
+    missionBriefingRef.current = next;
+    try {
+      window.localStorage.setItem(MISSION_BRIEFING_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota restrictions
+    }
+  }, []);
+
+  const executeMissionStart = useCallback(
+    async (briefingOverride?: MissionBriefingObjectives) => {
+      if (estopActive || faultReason !== null || sensorFaultInjected || missionCmdBusy) return;
+      const activeBriefing = briefingOverride ?? missionBriefingRef.current;
+      const effectiveNavOnly =
+        activeBriefing.targetWeedEnabled ? false : missionMode === 'nav_only';
+
+      setMissionCmdBusy(true);
+      const result = await missionControlService.startMission({
+        source_type: 'live_capture',
+        nav_only: effectiveNavOnly,
+        operator_confirmed: true,
+        start_row: 1,
+        end_row: NUM_ROWS,
+        speed_limit_mps: speedLimit,
+      });
+      setLastMissionCmd(result);
+      setMissionCmdBusy(false);
+
+      if (result.piExecuted && !result.ok) {
+        setRunning(false);
+        onLogEvent(
+          `[Pi Mission API] POST ${MISSION_CONTROL_ENDPOINTS.start} rejected (HTTP ${result.httpStatus}): ${
+            result.blockers.length > 0 ? result.blockers.join(', ') : result.detail
+          }`
+        );
+        void refreshPiStatus();
+        return;
+      }
+
+      briefingOutcomeRef.current = 'active';
+      setBriefingOutcome('active');
+
+      if (result.piExecuted && result.ok) {
+        // Pi Live Mode: DO NOT start local physics simulation — let live Pi encoder/IMU telemetry drive the map!
+        setMissionStarted(true);
+        setRunning(true);
+        onLogEvent(
+          `[Pi Mission API] POST ${MISSION_CONTROL_ENDPOINTS.start} accepted (HTTP ${result.httpStatus}, nav_only=${effectiveNavOnly}, state=${
+            result.state ?? 'NAVIGATING_ROW'
+          }) — tracking measured Pi pose.`
+        );
+        void refreshPiStatus();
+      } else {
+        if (simRef.current.phase === 'MISSION_COMPLETE') {
+          simRef.current.rowIdx = 0;
+          simRef.current.dir = 1;
+          simRef.current.rowProgress = [0, 0, 0, 0];
+          simRef.current.elapsedWallSec = 0;
+          simRef.current.phase = 'FOLLOW_CROP_ROW';
+        }
+        setMissionStarted(true);
+        setRunning(true);
+        onLogEvent(
+          `[Mission Briefing] "${activeBriefing.missionTitle}" started (Target Area: ${
+            activeBriefing.targetAreaEnabled ? `${activeBriefing.targetAreaPct}%` : 'Off'
+          }, Max Time: ${
+            activeBriefing.maxDurationEnabled
+              ? formatBriefingDuration(activeBriefing.maxDurationSec)
+              : 'Off'
+          }, Weed Target: ${
+            activeBriefing.targetWeedEnabled ? activeBriefing.targetWeedCount : 'Off'
+          }).`
+        );
+      }
+    },
+    [
+      estopActive,
+      faultReason,
+      sensorFaultInjected,
+      missionCmdBusy,
+      missionMode,
+      speedLimit,
+      onLogEvent,
+      refreshPiStatus,
+    ]
+  );
+
+  const handleOpenBriefingModal = useCallback(
+    (intent: 'configure' | 'start_mission' = 'configure') => {
+      setBriefingLaunchIntent(intent);
+      setBriefingModalOpen(true);
+    },
+    []
+  );
+
   const handleMissionStart = useCallback(async () => {
     if (estopActive || faultReason !== null || sensorFaultInjected || missionCmdBusy) return;
-    setMissionCmdBusy(true);
-    const result = await missionControlService.startMission({
-      source_type: 'live_capture',
-      nav_only: missionMode === 'nav_only',
-      operator_confirmed: true,
-      start_row: 1,
-      end_row: NUM_ROWS,
-      speed_limit_mps: speedLimit,
-    });
-    setLastMissionCmd(result);
-    setMissionCmdBusy(false);
-
-    if (result.piExecuted && !result.ok) {
-      setRunning(false);
+    if (missionBriefingRef.current.requireBriefingBeforeStart && !briefingConfirmedForRun) {
+      setBriefingLaunchIntent('start_mission');
+      setBriefingModalOpen(true);
       onLogEvent(
-        `[Pi Mission API] POST ${MISSION_CONTROL_ENDPOINTS.start} rejected (HTTP ${result.httpStatus}): ${
-          result.blockers.length > 0 ? result.blockers.join(', ') : result.detail
-        }`
+        `[Mission Briefing] Opened pre-start briefing for "${missionBriefingRef.current.missionTitle}" — confirm objectives to launch.`
       );
-      void refreshPiStatus();
       return;
     }
-
-    if (result.piExecuted && result.ok) {
-      // Pi Live Mode: DO NOT start local physics simulation — let live Pi encoder/IMU telemetry drive the map!
-      setMissionStarted(true);
-      setRunning(true);
-      onLogEvent(
-        `[Pi Mission API] POST ${MISSION_CONTROL_ENDPOINTS.start} accepted (HTTP ${result.httpStatus}, nav_only=${
-          missionMode === 'nav_only'
-        }, state=${result.state ?? 'NAVIGATING_ROW'}) — tracking measured Pi pose.`
-      );
-      void refreshPiStatus();
-    } else {
-      if (simRef.current.phase === 'MISSION_COMPLETE') {
-        simRef.current.rowIdx = 0;
-        simRef.current.dir = 1;
-        simRef.current.rowProgress = [0, 0, 0, 0];
-        simRef.current.elapsedWallSec = 0;
-        simRef.current.phase = 'FOLLOW_CROP_ROW';
-      }
-      setMissionStarted(true);
-      setRunning(true);
-      onLogEvent(
-        `[Sim Only] POST ${MISSION_CONTROL_ENDPOINTS.start} returned HTTP ${result.httpStatus} (PI_ROBOT_URL unset) — local workbench simulation started.`
-      );
-    }
+    await executeMissionStart();
   }, [
+    briefingConfirmedForRun,
     estopActive,
+    executeMissionStart,
     faultReason,
-    sensorFaultInjected,
     missionCmdBusy,
-    missionMode,
-    speedLimit,
     onLogEvent,
-    refreshPiStatus,
+    sensorFaultInjected,
   ]);
+
+  const handleSaveBriefingOnly = useCallback(
+    (next: MissionBriefingObjectives) => {
+      persistMissionBriefing(next);
+      setBriefingConfirmedForRun(true);
+      setBriefingModalOpen(false);
+      if (next.targetWeedEnabled && missionMode === 'nav_only') {
+        setMissionMode('treatment_hook');
+      }
+      if (!running || simRef.current.targets.every((t) => !t.serviced)) {
+        const nextTargets = makeInitialHookTargets(
+          rowWidthCm / 100,
+          next.targetWeedEnabled ? next.targetWeedCount : 12
+        );
+        simRef.current.targets = nextTargets;
+        setTelemetry((prev) => ({
+          ...prev,
+          hooksServiced: 0,
+          totalHooks: nextTargets.length,
+        }));
+      }
+      onLogEvent(
+        `[Mission Briefing] Saved "${next.missionTitle}" (${
+          next.targetAreaEnabled ? `${next.targetAreaPct}% area` : 'Area off'
+        } · ${
+          next.maxDurationEnabled ? `${formatBriefingDuration(next.maxDurationSec)} max` : 'No time limit'
+        } · ${next.targetWeedEnabled ? `${next.targetWeedCount} weeds` : 'Weeds off'}).`
+      );
+    },
+    [missionMode, onLogEvent, persistMissionBriefing, rowWidthCm, running]
+  );
+
+  const handleConfirmBriefingAndStart = useCallback(
+    (next: MissionBriefingObjectives, options: { resetRun: boolean }) => {
+      persistMissionBriefing(next);
+      setBriefingConfirmedForRun(true);
+      setBriefingModalOpen(false);
+
+      if (next.targetWeedEnabled && missionMode === 'nav_only') {
+        setMissionMode('treatment_hook');
+        onLogEvent(
+          `[Mission Briefing] Switched to Treatment Hook mode so ${next.targetWeedCount} weed targets are serviced during the run.`
+        );
+      }
+
+      const desiredCount = next.targetWeedEnabled ? next.targetWeedCount : 12;
+      if (options.resetRun) {
+        resetSimulation(rowWidthCm, desiredCount, true);
+      } else if (simRef.current.targets.every((t) => !t.serviced)) {
+        const nextTargets = makeInitialHookTargets(rowWidthCm / 100, desiredCount);
+        simRef.current.targets = nextTargets;
+        setTelemetry((prev) => ({
+          ...prev,
+          hooksServiced: 0,
+          totalHooks: nextTargets.length,
+        }));
+      }
+
+      void executeMissionStart(next);
+    },
+    [executeMissionStart, missionMode, onLogEvent, persistMissionBriefing, resetSimulation, rowWidthCm]
+  );
 
   const handleMissionPause = useCallback(async () => {
     if (missionCmdBusy) return;
@@ -1531,6 +2244,9 @@ export const NavigationWorkbench: React.FC<Props> = ({
 
     setRunning(false);
     setMissionStarted(false);
+    setBriefingConfirmedForRun(false);
+    briefingOutcomeRef.current = 'idle';
+    setBriefingOutcome('idle');
     simRef.current.cmdVx = 0;
     simRef.current.cmdWz = 0;
 
@@ -2627,13 +3343,60 @@ export const NavigationWorkbench: React.FC<Props> = ({
         const ekfDriftCm = 0.7 + Math.abs(Math.sin(s.simSeconds * 0.8)) * 0.6;
         const coveragePct = (s.rowProgress.reduce((a, b) => a + b, 0) / NUM_ROWS) * 100;
         const completedRows = s.rowProgress.filter((v) => v >= 0.95).length;
+        const hooksServicedCount = s.targets.filter((t: HookTarget) => t.serviced).length;
+
+        // Evaluate active Mission Briefing objectives once per transition
+        const activeBrief = missionBriefingRef.current;
+        if (
+          p.running &&
+          s.phase !== 'MISSION_COMPLETE' &&
+          briefingOutcomeRef.current === 'active'
+        ) {
+          const areaMet =
+            !activeBrief.targetAreaEnabled || coveragePct >= activeBrief.targetAreaPct;
+          const weedsMet =
+            !activeBrief.targetWeedEnabled ||
+            hooksServicedCount >= activeBrief.targetWeedCount;
+          const hasTargetGoal =
+            activeBrief.targetAreaEnabled || activeBrief.targetWeedEnabled;
+
+          if (hasTargetGoal && areaMet && weedsMet) {
+            briefingOutcomeRef.current = 'achieved';
+            setBriefingOutcome('achieved');
+            onLogEventRef.current(
+              `[Mission Briefing] Objectives achieved for "${activeBrief.missionTitle}" (${coveragePct.toFixed(1)}% area, ${hooksServicedCount}/${activeBrief.targetWeedCount} weeds in ${formatBriefingDuration(s.elapsedWallSec)}).`
+            );
+            if (activeBrief.autoCompleteOnMet) {
+              s.phase = 'MISSION_COMPLETE';
+              s.cmdVx = 0;
+              s.cmdWz = 0;
+              setRunning(false);
+            }
+          } else if (
+            activeBrief.maxDurationEnabled &&
+            s.elapsedWallSec >= activeBrief.maxDurationSec
+          ) {
+            briefingOutcomeRef.current = 'timed_out';
+            setBriefingOutcome('timed_out');
+            onLogEventRef.current(
+              `[Mission Briefing] Maximum time budget (${formatBriefingDuration(activeBrief.maxDurationSec)}) reached — ${coveragePct.toFixed(1)}% area, ${hooksServicedCount}/${activeBrief.targetWeedCount} weeds cleared.`
+            );
+            if (activeBrief.haltOnTimeout) {
+              s.cmdVx = 0;
+              s.cmdWz = 0;
+              setRunning(false);
+            }
+          }
+        }
 
         const displayPhase: MissionPhase = p.estopActive
           ? 'ESTOP_HALTED'
           : p.faultReason !== null || p.sensorFaultInjected
           ? 'FAULT'
           : !p.running
-          ? 'PAUSED'
+          ? s.phase === 'MISSION_COMPLETE'
+            ? 'MISSION_COMPLETE'
+            : 'PAUSED'
           : s.collisionState === 'STOP'
           ? 'OBSTACLE_HOLD'
           : s.phase;
@@ -2653,7 +3416,7 @@ export const NavigationWorkbench: React.FC<Props> = ({
           completedRows,
           rowProgress: [...s.rowProgress],
           elapsedWallSec: s.elapsedWallSec,
-          hooksServiced: s.targets.filter((t) => t.serviced).length,
+          hooksServiced: hooksServicedCount,
           totalHooks: s.targets.length,
           cmdVx: s.cmdVx,
           cmdWz: s.cmdWz,
@@ -2676,6 +3439,54 @@ export const NavigationWorkbench: React.FC<Props> = ({
               rawOdomDriftCm: Number(Math.min(45, rawDriftCm).toFixed(1)),
             },
           ]);
+
+          const simSec = Math.round(s.simSeconds);
+          const totalW = Math.max(1, s.targets.length);
+          const clearedW = s.targets.filter((t) => t.serviced).length;
+          const identPct = Math.min(100, Math.round(Math.min(100, (simSec / 35) * 100)));
+          const eradPct = Math.min(100, Math.round((clearedW / totalW) * 100));
+          const identCount = Math.round((identPct / 100) * totalW);
+
+          setSuccessRateHistory((prev) => {
+            const nextPt: MissionSuccessTimeSeriesPoint = {
+              timeSec: simSec,
+              timeLabel: `${simSec}s`,
+              identifiedPct: identPct,
+              eradicatedPct: eradPct,
+              identifiedCount: identCount,
+              eradicatedCount: clearedW,
+              totalWeeds: totalW,
+            };
+            const updated = [...prev, nextPt];
+            if (updated.length > 50) updated.shift();
+            return updated;
+          });
+
+          const robotsPose: FleetReplayRobotPose[] = fleetSnapshot.nodes
+            .filter((n) => n.role === 'weeding')
+            .map((n) => ({
+              deviceId: n.device_id,
+              xM: n.payload.world_pose.x_m,
+              zM: n.payload.world_pose.z_m,
+              headingRad: n.payload.world_pose.heading_rad,
+              firing: n.firing,
+              tool: n.tool,
+              speedMps: n.payload.speed_mps,
+              batteryPct: n.payload.battery_pct,
+            }));
+
+          if (robotsPose.length > 0 && !isReplayPlaying) {
+            setFleetReplayFrames((prev) => {
+              const newFrame: FleetReplayFrame = {
+                timestampSec: simSec,
+                timeLabel: `${simSec}s`,
+                robots: robotsPose,
+              };
+              const updated = [...prev, newFrame];
+              if (updated.length > 60) updated.shift();
+              return updated;
+            });
+          }
         }
       }
 
@@ -2701,6 +3512,20 @@ export const NavigationWorkbench: React.FC<Props> = ({
 
   return (
     <div className="space-y-6">
+      {lowBatteryRobots.length > 0 && (
+        <div className="rounded-lg border border-amber-400 bg-amber-50 px-4 py-3 flex items-center justify-between text-amber-900 text-xs font-mono shadow-xs">
+          <div className="flex items-center gap-2.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-600 animate-ping shrink-0" />
+            <span className="font-semibold">
+              LOW BATTERY ALERT ({lowBatteryThreshold}% threshold): {lowBatteryRobots.map((r) => `${r.device_id.replace('rover-', 'R')} (${Math.round(r.payload.battery_pct)}%)`).join(', ')} reached low SoC limit!
+            </span>
+          </div>
+          <span className="text-amber-800 text-[11px]">
+            Return units to Central Hub dock for recharging
+          </span>
+        </div>
+      )}
+
       {/* Top Telemetry Ribbon */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-emerald-900/10 pb-4">
         <div>
@@ -2747,6 +3572,46 @@ export const NavigationWorkbench: React.FC<Props> = ({
               <span>Treatment Hook (Flame/Grinder)</span>
             </button>
           </div>
+
+          <button
+            type="button"
+            aria-pressed={showEfficiencyMetric}
+            onClick={handleToggleEfficiencyMetric}
+            title="Toggle Fleet Path Coverage vs Energy Expenditure Efficiency Metric"
+            className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
+              showEfficiencyMetric
+                ? 'bg-emerald-50 border-emerald-400 text-emerald-900 font-semibold'
+                : 'bg-white border-[#174D36]/15 text-slate-600 hover:border-emerald-300 hover:text-emerald-800'
+            }`}
+          >
+            <Gauge className="w-3.5 h-3.5 text-emerald-700" />
+            <span>Efficiency Metric</span>
+            {showEfficiencyMetric && (
+              <span className="font-mono tabular-nums text-[11px] text-emerald-800">
+                · {fleetEfficiencyTelemetry.coverage_energy_ratio.toFixed(2)} m²/Wh
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={showFleetTelemetry}
+            onClick={handleToggleFleetTelemetry}
+            title="Toggle Live Fleet Telemetry Recharts View (Voltage, Current, Signal Strength)"
+            className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
+              showFleetTelemetry
+                ? 'bg-emerald-50 border-emerald-400 text-emerald-900 font-semibold'
+                : 'bg-white border-[#174D36]/15 text-slate-600 hover:border-emerald-300 hover:text-emerald-800'
+            }`}
+          >
+            <Activity className="w-3.5 h-3.5 text-emerald-700" />
+            <span>Fleet Telemetry</span>
+            {showFleetTelemetry && (
+              <span className="font-mono tabular-nums text-[11px] text-emerald-800">
+                · {fleetSnapshot.nodes.length} units
+              </span>
+            )}
+          </button>
         </div>
       </div>
 
@@ -2925,6 +3790,18 @@ export const NavigationWorkbench: React.FC<Props> = ({
 
           <button
             type="button"
+            onClick={() =>
+              handleOpenBriefingModal(missionLifecycle.state === 'IDLE' ? 'start_mission' : 'configure')
+            }
+            title="Configure Mission Briefing objectives (target area %, max time, weed count)"
+            className="px-2.5 py-1.5 text-xs font-semibold rounded-md border border-[#174D36]/30 bg-[#F8FBF9] hover:bg-emerald-50 text-[#174D36] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Flag className="w-3.5 h-3.5" />
+            <span>Mission Briefing</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => void refreshPiStatus()}
             disabled={piStatusLoading}
             title="Refresh Mission Status"
@@ -2933,6 +3810,135 @@ export const NavigationWorkbench: React.FC<Props> = ({
             <RefreshCw className={`w-3.5 h-3.5 ${piStatusLoading ? 'animate-spin' : ''}`} />
           </button>
         </div>
+
+        {/* Active Mission Briefing Objectives Bar */}
+        {(() => {
+          const areaRatio = missionBriefing.targetAreaEnabled
+            ? Math.min(100, (telemetry.coveragePct / Math.max(1, missionBriefing.targetAreaPct)) * 100)
+            : 0;
+          const weedRatio = missionBriefing.targetWeedEnabled
+            ? Math.min(100, (telemetry.hooksServiced / Math.max(1, missionBriefing.targetWeedCount)) * 100)
+            : 0;
+          const timeRatio = missionBriefing.maxDurationEnabled
+            ? Math.min(100, (telemetry.elapsedWallSec / Math.max(1, missionBriefing.maxDurationSec)) * 100)
+            : 0;
+
+          const outcomeLabel =
+            briefingOutcome === 'achieved'
+              ? 'Objectives Met'
+              : briefingOutcome === 'timed_out'
+              ? 'Time Limit Reached'
+              : running && missionStarted
+              ? 'Tracking Objectives'
+              : 'Standby';
+
+          const outcomeClass =
+            briefingOutcome === 'achieved'
+              ? 'text-emerald-700 font-semibold'
+              : briefingOutcome === 'timed_out'
+              ? 'text-rose-700 font-semibold'
+              : running && missionStarted
+              ? 'text-slate-700 font-medium'
+              : 'text-slate-500';
+
+          return (
+            <div className="w-full pt-3 mt-1 border-t border-slate-100 grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
+              <div className="lg:col-span-3 min-w-0">
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="font-semibold text-slate-900 truncate">
+                    {missionBriefing.missionTitle}
+                  </span>
+                  <span className="text-slate-300" aria-hidden="true">·</span>
+                  <span className={`whitespace-nowrap shrink-0 ${outcomeClass}`}>
+                    {outcomeLabel}
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  Briefed pre-start objectives
+                </div>
+              </div>
+
+              <div className="lg:col-span-9 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {/* Target Area Progress */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-600">Target Area</span>
+                    <span className="font-mono tabular-nums font-medium text-slate-900">
+                      {missionBriefing.targetAreaEnabled
+                        ? `${telemetry.coveragePct.toFixed(1)}% / ${missionBriefing.targetAreaPct}%`
+                        : 'Disabled'}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                    <div
+                      className={`h-full transition-all ${
+                        telemetry.coveragePct >= missionBriefing.targetAreaPct
+                          ? 'bg-emerald-600'
+                          : 'bg-[#174D36]'
+                      }`}
+                      style={{ width: `${missionBriefing.targetAreaEnabled ? areaRatio : 0}%` }}
+                    />
+                  </div>
+                </div>
+
+                {/* Maximum Time Budget Progress */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-600">Time Budget</span>
+                    <span
+                      className={`font-mono tabular-nums font-medium ${
+                        missionBriefing.maxDurationEnabled &&
+                        telemetry.elapsedWallSec >= missionBriefing.maxDurationSec
+                          ? 'text-rose-700'
+                          : missionBriefing.maxDurationEnabled && timeRatio >= 80
+                          ? 'text-amber-700'
+                          : 'text-slate-900'
+                      }`}
+                    >
+                      {missionBriefing.maxDurationEnabled
+                        ? `${formatBriefingDuration(telemetry.elapsedWallSec)} / ${formatBriefingDuration(missionBriefing.maxDurationSec)}`
+                        : `${formatBriefingDuration(telemetry.elapsedWallSec)} · No cap`}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                    <div
+                      className={`h-full transition-all ${
+                        timeRatio >= 100
+                          ? 'bg-rose-600'
+                          : timeRatio >= 80
+                          ? 'bg-amber-500'
+                          : 'bg-sky-600'
+                      }`}
+                      style={{ width: `${missionBriefing.maxDurationEnabled ? timeRatio : 0}%` }}
+                    />
+                  </div>
+                </div>
+
+                {/* Total Weed Count Progress */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-600">Weed Targets</span>
+                    <span className="font-mono tabular-nums font-medium text-slate-900">
+                      {missionBriefing.targetWeedEnabled
+                        ? `${telemetry.hooksServiced} / ${missionBriefing.targetWeedCount} cleared`
+                        : 'Disabled'}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                    <div
+                      className={`h-full transition-all ${
+                        telemetry.hooksServiced >= missionBriefing.targetWeedCount
+                          ? 'bg-emerald-600'
+                          : 'bg-amber-500'
+                      }`}
+                      style={{ width: `${missionBriefing.targetWeedEnabled ? weedRatio : 0}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </section>
 
       {/* Active Field Task Mission Progress Timeline */}
@@ -3017,12 +4023,14 @@ export const NavigationWorkbench: React.FC<Props> = ({
                 collaborativeLinks={collaborativeLinks}
                 coordinationMode={coordinationMode}
                 vizConfig={multiVizConfig}
+                coverageAreaPct={coverageHeatmap.covered_area_pct}
                 onChangeCoordinationMode={handleChangeCoordinationMode}
                 onChangeVizConfig={handleChangeMultiVizConfig}
                 onSpawnRobot={handleSpawnWeedingRobot}
                 onSetRobotCount={handleSetWeedingRobotCount}
                 onRemoveRobot={handleRemoveWeedingRobot}
                 onResetDefaultFleet={handleResetDefaultWeedingFleet}
+                onResetCoverageHeatmap={handleResetCoverageHeatmap}
               />
               <SensorHealthCard
                 ekfDriftCm={telemetry.ekfDriftCm}
@@ -3576,10 +4584,25 @@ export const NavigationWorkbench: React.FC<Props> = ({
                 }.`
               );
             }}
-            fleetWeedingBots={fleetWeedingBots}
+            fleetWeedingBots={activeWeedingBotsForMap}
             collaborativeLinks={collaborativeLinks}
             coordinationMode={coordinationMode}
+            coverageHeatmap={coverageHeatmap}
             showCollaborativeRoutes={multiVizConfig.showCollaborativeRoutes}
+            showFuturePaths={multiVizConfig.showFuturePaths}
+            onToggleFuturePaths={() =>
+              handleChangeMultiVizConfig({
+                ...multiVizConfig,
+                showFuturePaths: !multiVizConfig.showFuturePaths,
+              })
+            }
+            showCoverageHeatmap={multiVizConfig.showCoverageHeatmap}
+            onToggleCoverageHeatmap={() =>
+              handleChangeMultiVizConfig({
+                ...multiVizConfig,
+                showCoverageHeatmap: !multiVizConfig.showCoverageHeatmap,
+              })
+            }
             showCoordinationLinks={multiVizConfig.showCoordinationLinks}
             spawnOnMapClick={multiVizConfig.spawnOnMapClick}
             onToggleSpawnOnMapClick={() =>
@@ -3589,7 +4612,18 @@ export const NavigationWorkbench: React.FC<Props> = ({
               })
             }
             onSpawnBotAtGrid={handleSpawnBotAtD3Grid}
+            dynamicObstacles={fleetSnapshot.dynamic_obstacles}
+            dynamicObstaclesEnabled={fleetSnapshot.dynamic_obstacles_enabled}
+            onToggleDynamicObstacles={handleToggleDynamicObstacles}
           />
+
+          {showEfficiencyMetric && (
+            <FleetEfficiencyMetricPanel
+              telemetry={fleetEfficiencyTelemetry}
+              onResetBaseline={handleResetEfficiencyBaseline}
+              onHide={handleToggleEfficiencyMetric}
+            />
+          )}
 
           {/* Interactive Obstacle Map Editor & Fleet A* Pathfinding Grid */}
           <ObstacleMapEditor
@@ -3599,10 +4633,90 @@ export const NavigationWorkbench: React.FC<Props> = ({
             onSnapshotChange={handleFleetSnapshotUpdate}
           />
 
+          {/* Scenario Presets Manager (Obstacles, Robot Positions & Weather Conditions) */}
+          <ScenarioPresetsPanel
+            presets={allScenarioPresets}
+            activePresetId={activeScenarioPresetId}
+            currentObstacles2DCount={obstacles.length}
+            currentStaticBarriersCount={fleetSnapshot.static_barriers.length}
+            currentRobotCount={fleetWeedingBots.length}
+            currentCoordinationMode={coordinationMode}
+            currentWeather={weatherConfig}
+            dynamicObstaclesEnabled={fleetSnapshot.dynamic_obstacles_enabled}
+            dynamicObstacleCount={fleetSnapshot.dynamic_obstacles.length}
+            totalPathReroutes={fleetSnapshot.obstacle_grid.total_reroutes}
+            onToggleDynamicObstacles={handleToggleDynamicObstacles}
+            onSpawnDynamicObstacles={handleSpawnDynamicObstacles}
+            onSaveNewPreset={handleSaveNewScenarioPreset}
+            onLoadPreset={handleLoadScenarioPreset}
+            onOverwritePreset={handleOverwriteScenarioPreset}
+            onDeletePreset={handleDeleteScenarioPreset}
+          />
+
           {/* Dedicated Vision Node Crop-Row Alignment Visualization Block */}
           <CropRowAlignmentGauge alignment={visionAlignment} />
         </div>
           </div>
+
+          {/* Live Fleet Telemetry Recharts Dashboard (Battery Voltage, Motor Current, Signal Strength) */}
+          {showFleetTelemetry && (
+            <FleetTelemetryView
+              snapshot={fleetSnapshot}
+              estopActive={estopActive}
+              onHide={handleToggleFleetTelemetry}
+            />
+          )}
+
+          {/* D3-Based Mission Success Rate Chart (Identified vs Eradicated Weeds) */}
+          <D3MissionSuccessRateChart
+            data={successRateHistory}
+            scenarioTitle={missionBriefing.missionTitle}
+            elapsedSec={Math.round(telemetry.elapsedWallSec || 0)}
+            onReset={() => {
+              setSuccessRateHistory([
+                { timeSec: 0, timeLabel: '0s', identifiedPct: 0, eradicatedPct: 0, identifiedCount: 0, eradicatedCount: 0, totalWeeds: simRef.current.targets.length },
+              ]);
+              onLogEvent('[Mission Success] Reset identified vs eradicated weeds timeline.');
+            }}
+          />
+
+          {/* D3-Based Predicted Time to Completion (ETA) Chart */}
+          <D3MissionCompletionETAChart
+            elapsedSec={Math.round(telemetry.elapsedWallSec || 0)}
+            totalEstimatedSec={95}
+            weatherEfficiencyPct={fleetSnapshot.weather.pathfinding_efficiency_pct ?? 100}
+            obstacleReroutes={fleetSnapshot.obstacle_grid.total_reroutes ?? 0}
+            activeRobotsCount={fleetSnapshot.nodes.filter((n) => n.role === 'weeding').length}
+            coveragePct={telemetry.coveragePct}
+          />
+
+          {/* 60-Second Fleet Movement Replay & Analysis Panel */}
+          <FleetReplayPanel
+            frames={fleetReplayFrames}
+            isPlaying={isReplayPlaying}
+            playbackIndex={fleetReplayIndex}
+            playbackSpeed={fleetReplaySpeed}
+            isRecording={!isReplayPlaying}
+            onTogglePlay={() => {
+              if (fleetReplayFrames.length === 0) return;
+              setIsReplayPlaying((prev) => !prev);
+              onLogEvent(!isReplayPlaying ? '[Replay] Started fleet movement replay playback.' : '[Replay] Paused fleet movement replay playback.');
+            }}
+            onSetSpeed={(spd) => {
+              setFleetReplaySpeed(spd);
+              onLogEvent(`[Replay] Playback speed set to ${spd}x.`);
+            }}
+            onSeek={(idx) => {
+              setFleetReplayIndex(idx);
+              setIsReplayPlaying(false);
+            }}
+            onReset={() => {
+              setFleetReplayFrames([]);
+              setFleetReplayIndex(0);
+              setIsReplayPlaying(false);
+              onLogEvent('[Replay] Cleared 60s fleet movement replay buffer.');
+            }}
+          />
 
           {/* Full-Width Telemetry Strip, Mission Queues & Turn Analytics */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -3831,6 +4945,24 @@ export const NavigationWorkbench: React.FC<Props> = ({
           />
         </div>
       </div>
+
+      {/* Pre-Start Mission Briefing Modal */}
+      <MissionBriefingModal
+        open={briefingModalOpen}
+        initialObjectives={missionBriefing}
+        activeFieldLabel={(() => {
+          const activeQ = fieldQueue.find((q: FieldMissionQueueItem) => q.status === 'active');
+          return activeQ ? `${activeQ.fieldCode} · ${activeQ.name}` : undefined;
+        })()}
+        isSimulationRunning={running}
+        missionStarted={missionStarted}
+        launchIntent={briefingLaunchIntent}
+        speedLimitMps={speedLimit}
+        rowCount={NUM_ROWS}
+        onClose={() => setBriefingModalOpen(false)}
+        onSaveOnly={handleSaveBriefingOnly}
+        onConfirmAndStart={handleConfirmBriefingAndStart}
+      />
     </div>
   );
 };

@@ -47,6 +47,7 @@ import {
   FARM_ROAD_SEGMENTS,
   FARM_SUB_ZONES,
 } from '../game/worldLayout';
+import { FleetBatteryDischargePanel } from './FleetBatteryDischargePanel';
 import { MissionAnalyticsChartPanel } from './MissionAnalyticsChartPanel';
 import { MissionSchedulerPanel } from './MissionSchedulerPanel';
 
@@ -1428,6 +1429,16 @@ export const ControlCenterView: React.FC<Props> = ({
         activeScanners={snap.lidar.active_scanners}
         totalBots={snap.total_devices}
         onRecordCheckpoint={handleRecordMissionCheckpoint}
+      />
+
+      {/* Row 1c: Fleet Average Battery Discharge Rate & Endurance Planning Dashboard */}
+      <FleetBatteryDischargePanel
+        history={snap.battery_discharge_history}
+        summary={snap.battery_discharge_summary}
+        totalDevices={snap.total_devices}
+        weedingDevices={snap.weeding_devices}
+        surveillanceDevices={snap.surveillance_devices}
+        estopActive={estopActive}
       />
 
       {/* Row 2: Main 2-Column Command Split */}

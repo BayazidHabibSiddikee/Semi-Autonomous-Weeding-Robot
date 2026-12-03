@@ -10,6 +10,8 @@ import { FleetWeedingBotOverlay } from './D3FieldGridMap';
 
 export interface MultiWeedingVisualizationConfig {
   showCollaborativeRoutes: boolean;
+  showFuturePaths: boolean;
+  showCoverageHeatmap: boolean;
   showCoordinationLinks: boolean;
   spawnOnMapClick: boolean;
   spawnLocation: SpawnLocationPreset;
@@ -18,6 +20,8 @@ export interface MultiWeedingVisualizationConfig {
 
 export const DEFAULT_MULTI_WEEDING_VIZ_CONFIG: MultiWeedingVisualizationConfig = {
   showCollaborativeRoutes: true,
+  showFuturePaths: true,
+  showCoverageHeatmap: true,
   showCoordinationLinks: true,
   spawnOnMapClick: false,
   spawnLocation: 'distributed',
@@ -29,6 +33,7 @@ interface MultiRobotSpawnConfigProps {
   collaborativeLinks: CollaborativeLinkRecord[];
   coordinationMode: CollaborativePathMode;
   vizConfig: MultiWeedingVisualizationConfig;
+  coverageAreaPct?: number;
   onChangeCoordinationMode: (mode: CollaborativePathMode) => void;
   onChangeVizConfig: (next: MultiWeedingVisualizationConfig) => void;
   onSpawnRobot: (options?: {
@@ -38,6 +43,7 @@ interface MultiRobotSpawnConfigProps {
   onSetRobotCount: (count: number) => void;
   onRemoveRobot: (deviceId: string) => void;
   onResetDefaultFleet: () => void;
+  onResetCoverageHeatmap?: () => void;
 }
 
 const COORDINATION_MODES: Array<{
@@ -67,12 +73,14 @@ export const MultiRobotSpawnConfig = ({
   collaborativeLinks,
   coordinationMode,
   vizConfig,
+  coverageAreaPct = 0,
   onChangeCoordinationMode,
   onChangeVizConfig,
   onSpawnRobot,
   onSetRobotCount,
   onRemoveRobot,
   onResetDefaultFleet,
+  onResetCoverageHeatmap,
 }: MultiRobotSpawnConfigProps) => {
   const avgEffPct =
     bots.length > 0
@@ -279,16 +287,48 @@ export const MultiRobotSpawnConfig = ({
             onClick={() =>
               onChangeVizConfig({
                 ...vizConfig,
-                showCollaborativeRoutes: !vizConfig.showCollaborativeRoutes,
+                showFuturePaths: !vizConfig.showFuturePaths,
               })
             }
-            className={`px-2 py-1.5 rounded border text-[11px] font-medium transition-colors cursor-pointer ${
-              vizConfig.showCollaborativeRoutes
+            className={`px-2 py-1.5 rounded border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              vizConfig.showFuturePaths
                 ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
                 : 'bg-[#F8FBF9] border-slate-200 text-slate-500'
             }`}
           >
-            A* Routes: {vizConfig.showCollaborativeRoutes ? 'Shown' : 'Hidden'}
+            Future Paths: {vizConfig.showFuturePaths ? 'Shown' : 'Hidden'}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onChangeVizConfig({
+                ...vizConfig,
+                showCoverageHeatmap: !vizConfig.showCoverageHeatmap,
+              })
+            }
+            className={`px-2 py-1.5 rounded border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              vizConfig.showCoverageHeatmap
+                ? 'bg-amber-50 border-amber-400 text-amber-900'
+                : 'bg-[#F8FBF9] border-slate-200 text-slate-500'
+            }`}
+          >
+            Heatmap ({coverageAreaPct.toFixed(0)}%): {vizConfig.showCoverageHeatmap ? 'On' : 'Off'}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onChangeVizConfig({
+                ...vizConfig,
+                showCollaborativeRoutes: !vizConfig.showCollaborativeRoutes,
+              })
+            }
+            className={`px-2 py-1.5 rounded border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              vizConfig.showCollaborativeRoutes
+                ? 'bg-teal-50 border-teal-400 text-teal-900'
+                : 'bg-[#F8FBF9] border-slate-200 text-slate-500'
+            }`}
+          >
+            Motion Trails: {vizConfig.showCollaborativeRoutes ? 'Shown' : 'Hidden'}
           </button>
           <button
             type="button"
@@ -298,7 +338,7 @@ export const MultiRobotSpawnConfig = ({
                 showCoordinationLinks: !vizConfig.showCoordinationLinks,
               })
             }
-            className={`px-2 py-1.5 rounded border text-[11px] font-medium transition-colors cursor-pointer ${
+            className={`px-2 py-1.5 rounded border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
               vizConfig.showCoordinationLinks
                 ? 'bg-sky-50 border-sky-400 text-sky-900'
                 : 'bg-[#F8FBF9] border-slate-200 text-slate-500'
@@ -307,6 +347,22 @@ export const MultiRobotSpawnConfig = ({
             Peer Links: {vizConfig.showCoordinationLinks ? 'Shown' : 'Hidden'}
           </button>
         </div>
+
+        {onResetCoverageHeatmap && (
+          <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5">
+            <span className="font-mono tabular-nums">
+              Fleet swept area: {coverageAreaPct.toFixed(1)}%
+            </span>
+            <button
+              type="button"
+              onClick={onResetCoverageHeatmap}
+              className="text-[11px] font-medium text-slate-600 hover:text-amber-800 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Clear Heatmap</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Active Spawned Robots Roster */}

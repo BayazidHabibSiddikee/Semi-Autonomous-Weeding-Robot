@@ -10,6 +10,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  DynamicObstacleCell,
+  DynamicObstacleKind,
   FleetDigitalTwinSimulator,
   FleetDigitalTwinSnapshot,
 } from '../game/fleetNetworkSimulator';
@@ -512,6 +514,77 @@ export const ObstacleMapEditor: React.FC<ObstacleMapEditorProps> = ({
             })}
           </g>
 
+          {/* Real-time Dynamic Obstacles Layer */}
+          {snapshot.dynamic_obstacles.length > 0 && (
+            <g pointerEvents="none">
+              {snapshot.dynamic_obstacles.map((dyn: DynamicObstacleCell) => {
+                const dx = PAD_X + dyn.col * CELL_PX_W + 1.5;
+                const dy = PAD_Y + dyn.row * CELL_PX_H + 1.5;
+                const dw = CELL_PX_W - 3;
+                const dh = CELL_PX_H - 3;
+                const dynColorMap: Record<
+                  DynamicObstacleKind,
+                  { fill: string; stroke: string }
+                > = {
+                  vehicle: { fill: '#EF4444', stroke: '#B91C1C' },
+                  equipment: { fill: '#F59E0B', stroke: '#B45309' },
+                  wildlife: { fill: '#8B5CF6', stroke: '#6D28D9' },
+                };
+                const style = dynColorMap[dyn.kind] ?? dynColorMap.equipment;
+                return (
+                  <g key={dyn.id}>
+                    <rect
+                      x={dx}
+                      y={dy}
+                      width={dw}
+                      height={dh}
+                      rx={2.5}
+                      fill={style.fill}
+                      fillOpacity={0.28}
+                      stroke={style.stroke}
+                      strokeWidth={1.5}
+                      strokeDasharray="3.5,2"
+                    />
+                    <line
+                      x1={dx + 3}
+                      y1={dy + 3}
+                      x2={dx + dw - 3}
+                      y2={dy + dh - 3}
+                      stroke={style.stroke}
+                      strokeWidth={1.2}
+                      strokeOpacity={0.78}
+                    />
+                    <line
+                      x1={dx + dw - 3}
+                      y1={dy + 3}
+                      x2={dx + 3}
+                      y2={dy + dh - 3}
+                      stroke={style.stroke}
+                      strokeWidth={1.2}
+                      strokeOpacity={0.78}
+                    />
+                    <text
+                      x={dx + dw / 2}
+                      y={dy + dh / 2 + 2.6}
+                      textAnchor="middle"
+                      fontSize="7"
+                      fontFamily="IBM Plex Mono, monospace"
+                      fontWeight="700"
+                      fill={style.stroke}
+                      style={{
+                        paintOrder: 'stroke',
+                        stroke: 'rgba(255,255,255,0.9)',
+                        strokeWidth: '2px',
+                      }}
+                    >
+                      DYN
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          )}
+
           {/* Hovered Grid Cell Highlight */}
           {hoveredCell && (
             <rect
@@ -663,6 +736,12 @@ export const ObstacleMapEditor: React.FC<ObstacleMapEditorProps> = ({
             <span className="w-2.5 h-2.5 rounded-xs bg-rose-600 border border-rose-800 inline-block" />
             Static Barrier Cell
           </span>
+          {(snapshot.dynamic_obstacles_enabled || snapshot.dynamic_obstacles.length > 0) && (
+            <span className="inline-flex items-center gap-1.5 font-medium text-amber-800">
+              <span className="w-2.5 h-2.5 rounded-xs bg-amber-500/35 border border-dashed border-amber-700 inline-block" />
+              Dynamic Obstacles ({snapshot.dynamic_obstacles.length})
+            </span>
+          )}
           <span className="inline-flex items-center gap-1.5 font-medium text-emerald-800">
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block" />
             Weeding Rover + A* Path ({snapshot.weeding_devices})

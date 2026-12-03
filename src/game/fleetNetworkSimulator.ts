@@ -11,6 +11,8 @@ import {
   getFieldForBotIndex,
 } from './worldLayout';
 import {
+  FleetPathingMode,
+  GridCoord,
   OBSTACLE_GRID_COLS,
   OBSTACLE_GRID_ROWS,
   StaticBarrierCell,
@@ -20,6 +22,7 @@ import {
   computeAStarPath,
   findNearestWalkableCell,
   getCellWorldBounds,
+  getTerrainEnergyMultiplierAtWorld,
   gridCellToWorld,
   isControlCenterCell,
   makeBarrierPreset,
@@ -34,7 +37,7 @@ import {
   normalizeWeatherConfig,
 } from './weatherPhysics';
 
-export type { StaticBarrierCell, StaticBarrierKind, WeatherOverlayConfig };
+export type { FleetPathingMode, StaticBarrierCell, StaticBarrierKind, WeatherOverlayConfig };
 
 export type BotCommandMode = 'auto' | 'patrol' | 'hold' | 'manual' | 'return';
 
@@ -69,6 +72,84 @@ export interface CollaborativeLinkRecord {
   distance_m: number;
 }
 
+export const COVERAGE_HEATMAP_COLS = 36;
+export const COVERAGE_HEATMAP_ROWS = 22;
+
+export interface CoverageHeatmapCellRecord {
+  col: number;
+  row: number;
+  intensity: number;
+  passes: number;
+}
+
+export interface CoverageHeatmapSnapshot {
+  cols: number;
+  rows: number;
+  cells: CoverageHeatmapCellRecord[];
+  covered_cell_count: number;
+  total_walkable_cells: number;
+  covered_area_pct: number;
+}
+
+export interface BotEnergyEfficiencyRecord {
+  device_id: string;
+  distance_m: number;
+  energy_wh: number;
+  power_w: number;
+  efficiency_m2_per_wh: number;
+  path_efficiency_pct: number;
+  tool: TreatmentToolType;
+}
+
+export interface FleetEfficiencyMetricSnapshot {
+  covered_area_m2: number;
+  covered_area_pct: number;
+  total_path_distance_m: number;
+  total_energy_wh: number;
+  coverage_energy_ratio: number;
+  coverage_pct_per_kwh: number;
+  distance_per_wh_m: number;
+  wh_per_100m2: number;
+  fleet_power_w: number;
+  active_weeding_bots: number;
+  coordination_mode: CollaborativePathMode;
+  pathing_mode: FleetPathingMode;
+  per_bot: BotEnergyEfficiencyRecord[];
+}
+
+export interface ScenarioRobotPoseRecord {
+  deviceId: string;
+  role: BotRole;
+  xM: number;
+  zM: number;
+  headingRad: number;
+  tool: TreatmentToolType;
+  commandMode: BotCommandMode;
+  userSpawned?: boolean;
+}
+
+export interface FleetScenarioState {
+  barriers: StaticBarrierCell[];
+  robots: ScenarioRobotPoseRecord[];
+  coordinationMode: CollaborativePathMode;
+  pathingMode?: FleetPathingMode;
+  weather: WeatherOverlayConfig;
+  dynamicObstaclesEnabled?: boolean;
+}
+
+export type DynamicObstacleKind = 'vehicle' | 'wildlife' | 'equipment';
+
+export interface DynamicObstacleCell {
+  id: string;
+  col: number;
+  row: number;
+  xM: number;
+  zM: number;
+  kind: DynamicObstacleKind;
+  spawnedAtSimS: number;
+  expiresAtSimS: number;
+}
+
 export type LidarProfile = 'off' | 'standard_180' | 'hd_360' | 'long_range';
 
 export interface LidarConfig {
@@ -89,6 +170,32 @@ export interface MissionHistoryRecord {
   anomaliesFlagged: number;
   lidarActivePct: number;
   isLive?: boolean;
+}
+
+export interface FleetBatteryDischargeSample {
+  id: string;
+  timeLabel: string;
+  simSeconds: number;
+  avgDischargeRatePctPerHr: number;
+  weedingDischargeRatePctPerHr: number;
+  surveillanceDischargeRatePctPerHr: number;
+  avgBatteryPct: number;
+  avgPowerW: number;
+  dischargingUnits: number;
+  rechargingUnits: number;
+  isLive?: boolean;
+}
+
+export interface FleetBatteryDischargeSummary {
+  avg_discharge_rate_pct_hr: number;
+  weeding_discharge_rate_pct_hr: number;
+  surveillance_discharge_rate_pct_hr: number;
+  avg_battery_pct: number;
+  avg_power_w: number;
+  estimated_endurance_min: number;
+  recharging_units: number;
+  discharging_units: number;
+  pack_capacity_wh: number;
 }
 
 export interface SimRobotNode {
@@ -140,6 +247,11 @@ export interface SimRobotNode {
   rerouteCount: number;
   userSpawned?: boolean;
   coordinationPartnerId: string | null;
+  distanceTraveledM: number;
+  energyConsumedWh: number;
+  instantPowerW: number;
+  batteryVoltageV: number;
+  motorCurrentA: number;
 }
 
 export interface EnvSensorNode {
@@ -270,6 +382,9 @@ export interface FleetDigitalTwinSnapshot {
       estop_ok: boolean;
       watchdog_ok: boolean;
       battery_pct: number;
+      battery_voltage_v: number;
+      motor_current_a: number;
+      power_w: number;
       rssi_dbm: number;
       snr_db: number;
       pose_measured: {
@@ -293,6 +408,8 @@ export interface FleetDigitalTwinSnapshot {
       target_field_label: string;
       coordination_partner_id: string | null;
       user_spawned: boolean;
+      speed_mps: number;
+      roam_phase: 'work' | 'transit';
     };
   }>;
   audit_log: SecurityAuditEvent[];
@@ -314,6 +431,8 @@ export interface FleetDigitalTwinSnapshot {
     pathfinding_efficiency_pct: number;
   };
   static_barriers: StaticBarrierCell[];
+  dynamic_obstacles_enabled: boolean;
+  dynamic_obstacles: DynamicObstacleCell[];
   obstacle_grid: {
     cols: number;
     rows: number;
@@ -326,9 +445,15 @@ export interface FleetDigitalTwinSnapshot {
     condition_label: string;
   };
   coordination_mode: CollaborativePathMode;
+  pathing_mode: FleetPathingMode;
   collaborative_links: CollaborativeLinkRecord[];
+  coverage_heatmap: CoverageHeatmapSnapshot;
+  fleet_efficiency_telemetry: FleetEfficiencyMetricSnapshot;
+  battery_discharge_history: FleetBatteryDischargeSample[];
+  battery_discharge_summary: FleetBatteryDischargeSummary;
 }
 
+const ROVER_PACK_CAPACITY_WH = 115.4;
 const FURROW_Z_LANES = [-1.92, 0, 1.92];
 const MIN_BOT_SEPARATION_M = 1.65;
 
@@ -393,14 +518,30 @@ export class FleetDigitalTwinSimulator {
     fovDeg: 360,
   };
   private missionHistory: MissionHistoryRecord[] = [];
+  private batteryDischargeHistory: FleetBatteryDischargeSample[] = [];
+  private lastDischargeSampleS = 0;
   private coveredFieldIds: Set<string> = new Set();
   private coverageSweepBoost = 0;
   private lastHistoryCheckpointS = 0;
   private staticBarriers: Map<string, StaticBarrierCell> = new Map();
   private blockedCellSet: Set<string> = new Set();
+  private dynamicObstaclesEnabled = false;
+  private dynamicObstacles: DynamicObstacleCell[] = [];
+  private dynamicCellSet: Set<string> = new Set();
+  private nextDynamicSpawnAtS = 0;
+  private lastDynamicAuditS = -10;
+  private dynamicObstacleSeq = 1;
   private totalPathReroutes = 0;
   private weatherConfig: WeatherOverlayConfig = { ...DEFAULT_WEATHER_OVERLAY_CONFIG };
   private coordinationMode: CollaborativePathMode = 'sector_split';
+  private pathingMode: FleetPathingMode = 'shortest';
+  private coverageHeatGrid: Float32Array = new Float32Array(
+    COVERAGE_HEATMAP_COLS * COVERAGE_HEATMAP_ROWS
+  );
+  private coveragePassGrid: Uint16Array = new Uint16Array(
+    COVERAGE_HEATMAP_COLS * COVERAGE_HEATMAP_ROWS
+  );
+  private lastStampCellByBot: Map<string, number> = new Map();
 
   public config: RadioSimConfig = {
     latencyMs: 45,
@@ -417,6 +558,8 @@ export class FleetDigitalTwinSimulator {
     this.loadMissionHistoryFromBackend();
     this.loadSchedulesFromBackend();
     this.loadStaticBarriersFromBackend();
+    this.loadDynamicObstaclesSettingFromBackend();
+    this.loadPathingModeFromBackend();
     this.loadWeatherFromBackend();
     this.reset();
   }
@@ -440,9 +583,18 @@ export class FleetDigitalTwinSimulator {
     this.sensors = [];
     this.auditLog = [];
     this.manualBotId = null;
+    this.dynamicObstacles = [];
+    this.dynamicCellSet.clear();
+    this.nextDynamicSpawnAtS = 2.5;
+    this.lastDynamicAuditS = -10;
     this.coveredFieldIds = new Set();
     this.coverageSweepBoost = 0.24;
     this.lastHistoryCheckpointS = 0;
+    this.lastDischargeSampleS = 0;
+    this.batteryDischargeHistory = [];
+    this.coverageHeatGrid.fill(0);
+    this.coveragePassGrid.fill(0);
+    this.lastStampCellByBot.clear();
 
     const tools: TreatmentToolType[] = ['flame', 'grinder', 'laser'];
 
@@ -502,6 +654,11 @@ export class FleetDigitalTwinSimulator {
         rerouteCount: 0,
         userSpawned: false,
         coordinationPartnerId: null,
+        distanceTraveledM: Number((24 + (i % 4) * 5.5).toFixed(1)),
+        energyConsumedWh: Number((2.9 + (i % 3) * 0.75 + (tool === 'laser' ? 0.55 : tool === 'grinder' ? 0.35 : 0.15)).toFixed(2)),
+        instantPowerW: tool === 'laser' ? 46 : tool === 'grinder' ? 42 : 38,
+        batteryVoltageV: 24.3,
+        motorCurrentA: 1.52,
       });
     }
 
@@ -553,6 +710,11 @@ export class FleetDigitalTwinSimulator {
         rerouteCount: 0,
         userSpawned: false,
         coordinationPartnerId: null,
+        distanceTraveledM: Number((31 + sIdx * 4.5).toFixed(1)),
+        energyConsumedWh: Number((2.6 + sIdx * 0.3).toFixed(2)),
+        instantPowerW: 36,
+        batteryVoltageV: 24.5,
+        motorCurrentA: 2.15,
       });
     }
 
@@ -584,12 +746,224 @@ export class FleetDigitalTwinSimulator {
       });
     }
 
+    for (const bot of this.robots) {
+      this.updateElectricalTelemetry(bot, bot.speedMps, 1);
+      const distGw = sceneToVirtualDistanceM(0, 0, bot.xM, bot.zM);
+      bot.rssiDbm = Math.round(-48 - (distGw / Math.max(200, this.config.rangeM)) * 46);
+      bot.snrDb = Number((15.2 - (distGw / Math.max(200, this.config.rangeM)) * 7.5).toFixed(1));
+    }
+
+    if (this.dynamicObstaclesEnabled) {
+      this.spawnDynamicObstaclesWave(5, false);
+    }
+
     this.recomputeAllBotPaths(false);
     this.updateCollaborativePartners();
+    this.seedInitialCoverageHeatmap();
+    this.seedInitialDischargeHistory();
     this.pushAudit(
       'OK',
       `Control Center LoRa Gateway online across 16 crop fields (12 weeding rovers, 4 surveillance bots & 50 IoT sensors).`
     );
+  }
+
+  private computeLiveDischargeSample(
+    id: string,
+    timeLabel: string,
+    isLive: boolean
+  ): FleetBatteryDischargeSample {
+    const bots = this.robots;
+    const weeding = bots.filter((b) => b.role === 'weeding');
+    const scouts = bots.filter((b) => b.role === 'surveillance');
+
+    const rateForGroup = (group: SimRobotNode[]): number => {
+      if (group.length === 0) return 0;
+      const sum = group.reduce((acc, b) => {
+        if (b.recharging) return acc;
+        return acc + (b.instantPowerW / ROVER_PACK_CAPACITY_WH) * 100;
+      }, 0);
+      return Number((sum / group.length).toFixed(1));
+    };
+
+    const avgBatteryPct =
+      bots.length > 0
+        ? Number((bots.reduce((acc, b) => acc + b.batteryPct, 0) / bots.length).toFixed(1))
+        : 0;
+    const avgPowerW =
+      bots.length > 0
+        ? Number((bots.reduce((acc, b) => acc + b.instantPowerW, 0) / bots.length).toFixed(1))
+        : 0;
+    const rechargingUnits = bots.filter((b) => b.recharging).length;
+    const dischargingUnits = Math.max(0, bots.length - rechargingUnits);
+
+    return {
+      id,
+      timeLabel,
+      simSeconds: Number(this.simTimeS.toFixed(1)),
+      avgDischargeRatePctPerHr: rateForGroup(bots),
+      weedingDischargeRatePctPerHr: rateForGroup(weeding),
+      surveillanceDischargeRatePctPerHr: rateForGroup(scouts),
+      avgBatteryPct,
+      avgPowerW,
+      dischargingUnits,
+      rechargingUnits,
+      isLive,
+    };
+  }
+
+  private seedInitialDischargeHistory(): void {
+    const base = this.computeLiveDischargeSample('disch-init', 'Now', false);
+    const now = new Date();
+    const offsets = [
+      { minsAgo: 22, rateScale: 0.72, weedScale: 0.68, socDelta: 11.4 },
+      { minsAgo: 20, rateScale: 0.84, weedScale: 0.82, socDelta: 10.3 },
+      { minsAgo: 18, rateScale: 0.96, weedScale: 0.98, socDelta: 9.1 },
+      { minsAgo: 16, rateScale: 1.08, weedScale: 1.12, socDelta: 8.0 },
+      { minsAgo: 14, rateScale: 1.14, weedScale: 1.19, socDelta: 6.8 },
+      { minsAgo: 12, rateScale: 1.05, weedScale: 1.07, socDelta: 5.7 },
+      { minsAgo: 10, rateScale: 0.94, weedScale: 0.95, socDelta: 4.8 },
+      { minsAgo: 8, rateScale: 1.11, weedScale: 1.15, socDelta: 3.7 },
+      { minsAgo: 6, rateScale: 1.18, weedScale: 1.22, socDelta: 2.6 },
+      { minsAgo: 4, rateScale: 1.04, weedScale: 1.06, socDelta: 1.6 },
+      { minsAgo: 2, rateScale: 0.98, weedScale: 0.99, socDelta: 0.7 },
+    ];
+    this.batteryDischargeHistory = offsets.map((o, idx) => {
+      const ts = new Date(now.getTime() - o.minsAgo * 60_000);
+      const avgRate = Number((Math.max(8, base.avgDischargeRatePctPerHr * o.rateScale)).toFixed(1));
+      const weedRate = Number((Math.max(8, base.weedingDischargeRatePctPerHr * o.weedScale)).toFixed(1));
+      const scoutRate = Number(
+        (Math.max(6, base.surveillanceDischargeRatePctPerHr * (0.9 + (idx % 3) * 0.06))).toFixed(1)
+      );
+      return {
+        id: `disch-seed-${idx + 1}`,
+        timeLabel: this.formatLocalHHMM(ts),
+        simSeconds: -o.minsAgo * 60,
+        avgDischargeRatePctPerHr: avgRate,
+        weedingDischargeRatePctPerHr: weedRate,
+        surveillanceDischargeRatePctPerHr: scoutRate,
+        avgBatteryPct: Number(Math.min(99.5, base.avgBatteryPct + o.socDelta).toFixed(1)),
+        avgPowerW: Number(((avgRate / 100) * ROVER_PACK_CAPACITY_WH).toFixed(1)),
+        dischargingUnits: base.dischargingUnits,
+        rechargingUnits: base.rechargingUnits,
+        isLive: false,
+      };
+    });
+  }
+
+  private worldToHeatmapCell(xM: number, zM: number): { col: number; row: number } {
+    const normX = (xM + ESTATE_HALF_X) / (ESTATE_HALF_X * 2);
+    const normZ = (zM + ESTATE_HALF_Z) / (ESTATE_HALF_Z * 2);
+    return {
+      col: Math.max(0, Math.min(COVERAGE_HEATMAP_COLS - 1, Math.floor(normX * COVERAGE_HEATMAP_COLS))),
+      row: Math.max(0, Math.min(COVERAGE_HEATMAP_ROWS - 1, Math.floor(normZ * COVERAGE_HEATMAP_ROWS))),
+    };
+  }
+
+  private isHeatmapCellInHub(col: number, row: number): boolean {
+    const cellW = (ESTATE_HALF_X * 2) / COVERAGE_HEATMAP_COLS;
+    const cellH = (ESTATE_HALF_Z * 2) / COVERAGE_HEATMAP_ROWS;
+    const cx = -ESTATE_HALF_X + (col + 0.5) * cellW;
+    const cz = -ESTATE_HALF_Z + (row + 0.5) * cellH;
+    return (
+      Math.abs(cx) < CONTROL_CENTER_BOUNDS.halfW + 0.5 &&
+      Math.abs(cz) < CONTROL_CENTER_BOUNDS.halfD + 0.5
+    );
+  }
+
+  private stampCoverageAtWorld(
+    botId: string,
+    xM: number,
+    zM: number,
+    weight: number,
+    isWorking: boolean
+  ): void {
+    const center = this.worldToHeatmapCell(xM, zM);
+    const centerIdx = center.row * COVERAGE_HEATMAP_COLS + center.col;
+    const prevIdx = this.lastStampCellByBot.get(botId);
+
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        const nc = center.col + dc;
+        const nr = center.row + dr;
+        if (nc < 0 || nc >= COVERAGE_HEATMAP_COLS || nr < 0 || nr >= COVERAGE_HEATMAP_ROWS) {
+          continue;
+        }
+        if (this.isHeatmapCellInHub(nc, nr)) continue;
+        const idx = nr * COVERAGE_HEATMAP_COLS + nc;
+        const kernel = dc === 0 && dr === 0 ? 1.0 : Math.abs(dc) + Math.abs(dr) === 1 ? 0.34 : 0.14;
+        this.coverageHeatGrid[idx] = Math.min(1, this.coverageHeatGrid[idx] + weight * kernel);
+      }
+    }
+
+    if (prevIdx !== centerIdx && !this.isHeatmapCellInHub(center.col, center.row)) {
+      this.coveragePassGrid[centerIdx] = Math.min(999, this.coveragePassGrid[centerIdx] + 1);
+      this.lastStampCellByBot.set(botId, centerIdx);
+    } else if (isWorking && this.coveragePassGrid[centerIdx] === 0 && !this.isHeatmapCellInHub(center.col, center.row)) {
+      this.coveragePassGrid[centerIdx] = 1;
+    }
+  }
+
+  private seedInitialCoverageHeatmap(): void {
+    const weeding = this.robots.filter((r) => r.role === 'weeding');
+    for (let i = 0; i < weeding.length; i++) {
+      const bot = weeding[i];
+      const plot = ALL_CULTIVATED_FIELDS[i % ALL_CULTIVATED_FIELDS.length];
+      const passCount = i < 6 ? 4 : 3;
+      for (let s = 0; s < passCount; s++) {
+        const frac = s / Math.max(1, passCount - 1) - 0.5;
+        const sx = plot.centerX + frac * plot.plotHalfW * 1.1;
+        const sz = plot.centerZ + (((i + s) % 3) - 1) * 1.45;
+        this.stampCoverageAtWorld(bot.deviceId, sx, sz, 0.24 + (i % 3) * 0.08, true);
+      }
+      this.stampCoverageAtWorld(bot.deviceId, bot.xM, bot.zM, 0.3, true);
+    }
+  }
+
+  public resetCoverageHeatmap(): void {
+    this.coverageHeatGrid.fill(0);
+    this.coveragePassGrid.fill(0);
+    this.lastStampCellByBot.clear();
+    for (const bot of this.robots) {
+      if (bot.role === 'weeding' && bot.commandMode !== 'hold') {
+        this.stampCoverageAtWorld(bot.deviceId, bot.xM, bot.zM, 0.22, bot.roamPhase === 'work');
+      }
+    }
+    this.pushAudit('TELEOP', 'Cleared D3 fleet coverage heatmap accumulator for fresh sweep tracking.');
+  }
+
+  private buildCoverageHeatmapSnapshot(): CoverageHeatmapSnapshot {
+    const cells: CoverageHeatmapCellRecord[] = [];
+    let walkableCount = 0;
+
+    for (let row = 0; row < COVERAGE_HEATMAP_ROWS; row++) {
+      for (let col = 0; col < COVERAGE_HEATMAP_COLS; col++) {
+        if (this.isHeatmapCellInHub(col, row)) continue;
+        walkableCount++;
+        const idx = row * COVERAGE_HEATMAP_COLS + col;
+        const intensity = this.coverageHeatGrid[idx];
+        if (intensity > 0.025) {
+          cells.push({
+            col,
+            row,
+            intensity: Number(Math.min(1, intensity).toFixed(3)),
+            passes: Math.max(1, this.coveragePassGrid[idx]),
+          });
+        }
+      }
+    }
+
+    const coveredAreaPct = Number(
+      ((cells.length / Math.max(1, walkableCount)) * 100).toFixed(1)
+    );
+
+    return {
+      cols: COVERAGE_HEATMAP_COLS,
+      rows: COVERAGE_HEATMAP_ROWS,
+      cells,
+      covered_cell_count: cells.length,
+      total_walkable_cells: walkableCount,
+      covered_area_pct: coveredAreaPct,
+    };
   }
 
   private pushAudit(kind: SecurityAuditEvent['kind'], message: string): void {
@@ -642,6 +1016,142 @@ export class FleetDigitalTwinSimulator {
       : `Roaming ${curField.shortLabel} (${r.tool})`;
   }
 
+  public resetEfficiencyTelemetry(): void {
+    this.resetCoverageHeatmap();
+    for (const r of this.robots) {
+      r.distanceTraveledM = 0;
+      r.energyConsumedWh = 0.05;
+    }
+    this.pushAudit('TELEOP', 'Reset fleet coverage-vs-energy efficiency baseline counters.');
+  }
+
+  private computeBotPowerWatts(
+    r: SimRobotNode,
+    speedMps: number,
+    weatherSpeedMult: number
+  ): number {
+    if (r.commandMode === 'hold') return 4.5;
+    const baseAvionicsW = 11.5 + (this.lidarConfig.enabled && r.lidarEnabled ? 6.5 : 0);
+    const dragPenalty = 1 / Math.max(0.42, weatherSpeedMult);
+    const terrainDrag = getTerrainEnergyMultiplierAtWorld(r.xM, r.zM);
+    const ecoDriveFactor = this.pathingMode === 'energy_efficient' ? 0.91 : 1.0;
+    const tractionW = speedMps * 36 * dragPenalty * terrainDrag * ecoDriveFactor;
+    const toolW =
+      r.firing && r.role === 'weeding'
+        ? r.tool === 'laser'
+          ? 78
+          : r.tool === 'grinder'
+          ? 58
+          : 42
+        : 0;
+    return Number((baseAvionicsW + tractionW + toolW).toFixed(1));
+  }
+
+  private updateElectricalTelemetry(
+    r: SimRobotNode,
+    speedMps: number,
+    weatherSpeedMult: number
+  ): void {
+    const botPowerW = this.computeBotPowerWatts(r, speedMps, weatherSpeedMult);
+    r.instantPowerW = botPowerW;
+
+    const ocvV = 20.2 + (Math.max(0, Math.min(100, r.batteryPct)) / 100) * 5.0;
+    const busCurrentA = botPowerW / Math.max(19.5, ocvV);
+    const packVoltageV = r.recharging
+      ? Math.min(25.4, ocvV + 0.55)
+      : Math.max(19.6, ocvV - busCurrentA * 0.048);
+
+    const dragPenalty = 1 / Math.max(0.42, weatherSpeedMult);
+    const terrainDrag = getTerrainEnergyMultiplierAtWorld(r.xM, r.zM);
+    const ecoDriveFactor = this.pathingMode === 'energy_efficient' ? 0.91 : 1.0;
+    const activeDriveSpeed = r.commandMode === 'hold' || r.recharging ? 0 : speedMps;
+    const terrainRippleW =
+      activeDriveSpeed > 0.02
+        ? (0.5 + 0.5 * Math.sin(this.simTimeS * 2.4 + r.xM * 0.8 + r.zM * 0.6)) *
+          5.8 *
+          terrainDrag *
+          ecoDriveFactor
+        : 0;
+    const motorPowerW =
+      r.commandMode === 'hold' || r.recharging
+        ? 0.25
+        : activeDriveSpeed * 38 * dragPenalty * terrainDrag * ecoDriveFactor + terrainRippleW;
+
+    r.batteryVoltageV = Number(packVoltageV.toFixed(2));
+    r.motorCurrentA = Number((motorPowerW / Math.max(19.5, packVoltageV)).toFixed(2));
+  }
+
+  private buildFleetEfficiencyMetricSnapshot(
+    heatmap: CoverageHeatmapSnapshot
+  ): FleetEfficiencyMetricSnapshot {
+    const cellAreaM2 =
+      ((ESTATE_HALF_X * 2) / Math.max(1, heatmap.cols)) *
+      ((ESTATE_HALF_Z * 2) / Math.max(1, heatmap.rows));
+    const coveredAreaM2 = Number((heatmap.covered_cell_count * cellAreaM2).toFixed(1));
+
+    const weedingBots = this.robots.filter((r) => r.role === 'weeding');
+    const totalPathDistanceM = Number(
+      weedingBots.reduce((acc, b) => acc + b.distanceTraveledM, 0).toFixed(1)
+    );
+    const totalEnergyWh = Number(
+      Math.max(
+        0.1,
+        weedingBots.reduce((acc, b) => acc + b.energyConsumedWh, 0)
+      ).toFixed(2)
+    );
+    const fleetPowerW = Number(
+      weedingBots.reduce((acc, b) => acc + b.instantPowerW, 0).toFixed(1)
+    );
+
+    const coverageEnergyRatio = Number((coveredAreaM2 / totalEnergyWh).toFixed(2));
+    const coveragePctPerKwh = Number(
+      ((heatmap.covered_area_pct / totalEnergyWh) * 1000).toFixed(1)
+    );
+    const distancePerWhM = Number((totalPathDistanceM / totalEnergyWh).toFixed(2));
+    const whPer100m2 =
+      coveredAreaM2 > 0.5
+        ? Number(((totalEnergyWh / coveredAreaM2) * 100).toFixed(2))
+        : 0;
+
+    const perBot: BotEnergyEfficiencyRecord[] = weedingBots.map((b) => {
+      const shareAreaM2 =
+        totalPathDistanceM > 0.5
+          ? coveredAreaM2 * (b.distanceTraveledM / totalPathDistanceM)
+          : coveredAreaM2 / Math.max(1, weedingBots.length);
+      const safeWh = Math.max(0.05, b.energyConsumedWh);
+      return {
+        device_id: b.deviceId,
+        distance_m: Number(b.distanceTraveledM.toFixed(1)),
+        energy_wh: Number(b.energyConsumedWh.toFixed(2)),
+        power_w: b.instantPowerW,
+        efficiency_m2_per_wh: Number((shareAreaM2 / safeWh).toFixed(2)),
+        path_efficiency_pct: computeBotWeatherEfficiency(
+          this.weatherConfig,
+          b.headingRad,
+          this.lidarConfig.enabled && b.lidarEnabled,
+          b.rerouteCount
+        ),
+        tool: b.tool,
+      };
+    });
+
+    return {
+      covered_area_m2: coveredAreaM2,
+      covered_area_pct: heatmap.covered_area_pct,
+      total_path_distance_m: totalPathDistanceM,
+      total_energy_wh: totalEnergyWh,
+      coverage_energy_ratio: coverageEnergyRatio,
+      coverage_pct_per_kwh: coveragePctPerKwh,
+      distance_per_wh_m: distancePerWhM,
+      wh_per_100m2: whPer100m2,
+      fleet_power_w: fleetPowerW,
+      active_weeding_bots: weedingBots.length,
+      coordination_mode: this.coordinationMode,
+      pathing_mode: this.pathingMode,
+      per_bot: perBot,
+    };
+  }
+
   public syncHeroRobotPose(
     worldXM: number,
     worldZM: number,
@@ -653,12 +1163,20 @@ export class FleetDigitalTwinSimulator {
     this.lastHeroSyncAtMs = Date.now();
     const hero = this.robots[0];
     if (!hero || hero.commandMode === 'manual' || hero.commandMode === 'return') return;
+    const stepDist = Math.hypot(worldXM - hero.xM, worldZM - hero.zM);
+    if (stepDist > 0.001 && stepDist < 3.0) {
+      hero.distanceTraveledM += stepDist;
+      const pW = this.computeBotPowerWatts(hero, 0.25, 1);
+      hero.instantPowerW = pW;
+      hero.energyConsumedWh += pW * (0.09 / 3600);
+    }
     hero.xM = worldXM;
     hero.zM = worldZM;
     hero.headingRad = headingRad;
     hero.firing = firing;
     hero.weedsCleared = weedsCleared;
     hero.activityText = this.computeActivityText(hero);
+    this.stampCoverageAtWorld(hero.deviceId, worldXM, worldZM, firing ? 0.065 : 0.028, firing);
   }
 
   public setManualControl(deviceId: string | null, input?: BotManualInput): void {
@@ -859,16 +1377,92 @@ export class FleetDigitalTwinSimulator {
     }
   }
 
+  private static readonly DYNAMIC_OBSTACLES_STORAGE_KEY =
+    'agrirover_fleet_dynamic_obstacles_v1';
+  private static readonly PATHING_MODE_STORAGE_KEY = 'agrirover_fleet_pathing_mode_v1';
+
+  private loadPathingModeFromBackend(): void {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const raw = window.localStorage.getItem(
+          FleetDigitalTwinSimulator.PATHING_MODE_STORAGE_KEY
+        );
+        if (raw === 'shortest' || raw === 'energy_efficient') {
+          this.pathingMode = raw;
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private persistPathingModeToBackend(): void {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(
+          FleetDigitalTwinSimulator.PATHING_MODE_STORAGE_KEY,
+          this.pathingMode
+        );
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private loadDynamicObstaclesSettingFromBackend(): void {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const raw = window.localStorage.getItem(
+          FleetDigitalTwinSimulator.DYNAMIC_OBSTACLES_STORAGE_KEY
+        );
+        if (raw === 'true' || raw === 'false') {
+          this.dynamicObstaclesEnabled = raw === 'true';
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private persistDynamicObstaclesSettingToBackend(): void {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(
+          FleetDigitalTwinSimulator.DYNAMIC_OBSTACLES_STORAGE_KEY,
+          String(this.dynamicObstaclesEnabled)
+        );
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private getCombinedBlockedSet(): Set<string> {
+    if (this.dynamicCellSet.size === 0) return this.blockedCellSet;
+    const merged = new Set<string>(this.blockedCellSet);
+    for (const k of this.dynamicCellSet) {
+      merged.add(k);
+    }
+    return merged;
+  }
+
   private ensureWalkableTarget(xM: number, zM: number): WorldPoint2D {
+    const blocked = this.getCombinedBlockedSet();
     const cell = worldToGridCell(xM, zM);
-    if (!this.blockedCellSet.has(cellKey(cell.col, cell.row)) && !isControlCenterCell(cell.col, cell.row)) {
+    if (!blocked.has(cellKey(cell.col, cell.row)) && !isControlCenterCell(cell.col, cell.row)) {
       return { xM, zM };
     }
-    const walkable = findNearestWalkableCell(cell.col, cell.row, this.blockedCellSet);
+    const walkable = findNearestWalkableCell(cell.col, cell.row, blocked);
     return walkable ? gridCellToWorld(walkable.col, walkable.row) : { xM, zM };
   }
 
-  private updateBotPath(r: SimRobotNode, idx: number, countReroute = true): void {
+  private updateBotPath(
+    r: SimRobotNode,
+    idx: number,
+    countReroute = true,
+    blockedSet?: Set<string>
+  ): void {
+    const activeBlocked = blockedSet ?? this.getCombinedBlockedSet();
     let goal: WorldPoint2D;
     if (r.commandMode === 'return') {
       const dockAngle = (idx / Math.max(1, this.robots.length)) * Math.PI * 2;
@@ -887,7 +1481,8 @@ export class FleetDigitalTwinSimulator {
     r.pathWaypoints = computeAStarPath(
       { xM: r.xM, zM: r.zM },
       goal,
-      this.blockedCellSet
+      activeBlocked,
+      this.pathingMode
     );
     if (countReroute) {
       r.rerouteCount += 1;
@@ -895,21 +1490,214 @@ export class FleetDigitalTwinSimulator {
     }
   }
 
-  private recomputeAllBotPaths(countReroute = true): void {
+  private doesRouteIntersectSet(r: SimRobotNode, hazardCells: ReadonlySet<string>): boolean {
+    if (hazardCells.size === 0) return false;
+    const curCell = worldToGridCell(r.xM, r.zM);
+    if (hazardCells.has(cellKey(curCell.col, curCell.row))) return true;
+    const goalCell = worldToGridCell(r.targetX, r.targetZ);
+    if (hazardCells.has(cellKey(goalCell.col, goalCell.row))) return true;
+
+    const pts: WorldPoint2D[] = [
+      { xM: r.xM, zM: r.zM },
+      ...r.pathWaypoints.map((w) => ({ xM: w.xM, zM: w.zM })),
+    ];
+    if (
+      pts.length === 1 ||
+      Math.hypot(
+        pts[pts.length - 1].xM - r.targetX,
+        pts[pts.length - 1].zM - r.targetZ
+      ) > 0.25
+    ) {
+      pts.push({ xM: r.targetX, zM: r.targetZ });
+    }
+
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const dist = Math.hypot(b.xM - a.xM, b.zM - a.zM);
+      const samples = Math.max(2, Math.ceil(dist / 1.1));
+      for (let s = 0; s <= samples; s++) {
+        const t = s / samples;
+        const c = worldToGridCell(a.xM + (b.xM - a.xM) * t, a.zM + (b.zM - a.zM) * t);
+        if (hazardCells.has(cellKey(c.col, c.row))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private recomputeAffectedBotPaths(countReroute = true): number {
+    const combined = this.getCombinedBlockedSet();
+    let rerouted = 0;
     for (let i = 0; i < this.robots.length; i++) {
       const r = this.robots[i];
-      // Push robot gently out if user dropped a barrier directly onto its current cell
+      if (r.commandMode === 'hold' || r.commandMode === 'manual') continue;
       const curCell = worldToGridCell(r.xM, r.zM);
-      if (this.blockedCellSet.has(cellKey(curCell.col, curCell.row))) {
-        const nearest = findNearestWalkableCell(curCell.col, curCell.row, this.blockedCellSet);
+      const curBlocked = combined.has(cellKey(curCell.col, curCell.row));
+      if (curBlocked) {
+        const nearest = findNearestWalkableCell(curCell.col, curCell.row, combined);
         if (nearest) {
           const w = gridCellToWorld(nearest.col, nearest.row);
           r.xM = w.xM;
           r.zM = w.zM;
         }
       }
-      this.updateBotPath(r, i, countReroute);
+      if (
+        curBlocked ||
+        this.doesRouteIntersectSet(r, this.dynamicCellSet) ||
+        r.pathWaypoints.length === 0
+      ) {
+        this.updateBotPath(r, i, countReroute, combined);
+        rerouted += 1;
+      }
     }
+    return rerouted;
+  }
+
+  private recomputeAllBotPaths(countReroute = true): void {
+    const combined = this.getCombinedBlockedSet();
+    for (let i = 0; i < this.robots.length; i++) {
+      const r = this.robots[i];
+      // Push robot gently out if user dropped a barrier directly onto its current cell
+      const curCell = worldToGridCell(r.xM, r.zM);
+      if (combined.has(cellKey(curCell.col, curCell.row))) {
+        const nearest = findNearestWalkableCell(curCell.col, curCell.row, combined);
+        if (nearest) {
+          const w = gridCellToWorld(nearest.col, nearest.row);
+          r.xM = w.xM;
+          r.zM = w.zM;
+        }
+      }
+      this.updateBotPath(r, i, countReroute, combined);
+    }
+  }
+
+  private spawnDynamicObstaclesWave(count: number, preferCorridors = true): number {
+    const occupiedRobotCells = new Set<string>();
+    const corridorCells: GridCoord[] = [];
+    for (const r of this.robots) {
+      const rc = worldToGridCell(r.xM, r.zM);
+      for (let dc = -1; dc <= 1; dc++) {
+        for (let dr = -1; dr <= 1; dr++) {
+          occupiedRobotCells.add(cellKey(rc.col + dc, rc.row + dr));
+        }
+      }
+      if (preferCorridors && r.role === 'weeding' && r.commandMode !== 'hold') {
+        const midX = r.xM + (r.targetX - r.xM) * (0.35 + this.rand() * 0.35);
+        const midZ = r.zM + (r.targetZ - r.zM) * (0.35 + this.rand() * 0.35);
+        corridorCells.push(worldToGridCell(midX, midZ));
+        for (const wp of r.pathWaypoints.slice(0, 3)) {
+          corridorCells.push(worldToGridCell(wp.xM, wp.zM));
+        }
+      }
+    }
+
+    const kinds: DynamicObstacleKind[] = ['vehicle', 'equipment', 'wildlife'];
+    let spawned = 0;
+    let attempts = 0;
+    while (spawned < count && attempts < count * 18) {
+      attempts += 1;
+      let col: number;
+      let row: number;
+      if (corridorCells.length > 0 && this.rand() < 0.65) {
+        const pick = corridorCells[Math.floor(this.rand() * corridorCells.length)];
+        col = pick.col;
+        row = pick.row;
+      } else {
+        col = Math.floor(this.rand() * OBSTACLE_GRID_COLS);
+        row = Math.floor(this.rand() * OBSTACLE_GRID_ROWS);
+      }
+
+      if (col < 0 || col >= OBSTACLE_GRID_COLS || row < 0 || row >= OBSTACLE_GRID_ROWS) {
+        continue;
+      }
+      const key = cellKey(col, row);
+      if (
+        isControlCenterCell(col, row) ||
+        this.blockedCellSet.has(key) ||
+        this.dynamicCellSet.has(key) ||
+        occupiedRobotCells.has(key)
+      ) {
+        continue;
+      }
+
+      const worldPt = gridCellToWorld(col, row);
+      const kind = kinds[(this.dynamicObstacleSeq + spawned) % kinds.length];
+      const obs: DynamicObstacleCell = {
+        id: `dyn-${this.dynamicObstacleSeq++}`,
+        col,
+        row,
+        xM: Number(worldPt.xM.toFixed(2)),
+        zM: Number(worldPt.zM.toFixed(2)),
+        kind,
+        spawnedAtSimS: Number(this.simTimeS.toFixed(1)),
+        expiresAtSimS: Number((this.simTimeS + 7.5 + this.rand() * 7.5).toFixed(1)),
+      };
+      this.dynamicObstacles.push(obs);
+      this.dynamicCellSet.add(key);
+      spawned += 1;
+    }
+
+    return spawned;
+  }
+
+  public getDynamicObstaclesEnabled(): boolean {
+    return this.dynamicObstaclesEnabled;
+  }
+
+  public getDynamicObstacles(): DynamicObstacleCell[] {
+    return this.dynamicObstacles.map((o) => ({ ...o }));
+  }
+
+  public setDynamicObstaclesEnabled(enabled: boolean): void {
+    if (this.dynamicObstaclesEnabled === enabled) return;
+    this.dynamicObstaclesEnabled = enabled;
+    this.persistDynamicObstaclesSettingToBackend();
+
+    if (enabled) {
+      const needed = Math.max(0, 5 - this.dynamicObstacles.length);
+      if (needed > 0) {
+        this.spawnDynamicObstaclesWave(needed, true);
+      }
+      this.nextDynamicSpawnAtS = this.simTimeS + 3.2;
+      const rerouted = this.recomputeAffectedBotPaths(true);
+      this.pushAudit(
+        'TELEOP',
+        `Dynamic Obstacles enabled: spawned ${this.dynamicObstacles.length} transient D3 grid hazards; A* recalculated ${rerouted} active route(s).`
+      );
+    } else {
+      const clearedCount = this.dynamicObstacles.length;
+      this.dynamicObstacles = [];
+      this.dynamicCellSet.clear();
+      this.recomputeAllBotPaths(true);
+      this.pushAudit(
+        'TELEOP',
+        `Dynamic Obstacles disabled: cleared ${clearedCount} transient hazards and restored baseline A* routes.`
+      );
+    }
+  }
+
+  public spawnRandomDynamicObstacles(count = 3): number {
+    if (!this.dynamicObstaclesEnabled) {
+      this.dynamicObstaclesEnabled = true;
+      this.persistDynamicObstaclesSettingToBackend();
+    }
+    const spawned = this.spawnDynamicObstaclesWave(Math.max(1, Math.min(6, count)), true);
+    while (this.dynamicObstacles.length > 10) {
+      const oldest = this.dynamicObstacles.shift();
+      if (oldest) {
+        this.dynamicCellSet.delete(cellKey(oldest.col, oldest.row));
+      }
+    }
+    const rerouted = this.recomputeAffectedBotPaths(true);
+    if (spawned > 0) {
+      this.pushAudit(
+        'TELEOP',
+        `Spawned ${spawned} dynamic obstacle(s) on D3 grid — recalculated ${rerouted} A* route(s).`
+      );
+    }
+    return spawned;
   }
 
   public getStaticBarriers(): StaticBarrierCell[] {
@@ -1039,6 +1827,196 @@ export class FleetDigitalTwinSimulator {
     this.pushAudit(
       'TELEOP',
       `Collaborative pathing mode set to ${mode.toUpperCase()} across ${weedingBots.length} weeding robots.`
+    );
+  }
+
+  public getPathingMode(): FleetPathingMode {
+    return this.pathingMode;
+  }
+
+  public setPathingMode(mode: FleetPathingMode): void {
+    if (this.pathingMode === mode) return;
+    this.pathingMode = mode;
+    this.persistPathingModeToBackend();
+    this.recomputeAllBotPaths(true);
+    const weatherImpact = computeWeatherPathfindingImpact(this.weatherConfig);
+    for (const r of this.robots) {
+      this.updateElectricalTelemetry(r, r.speedMps, weatherImpact.speedMultiplier);
+    }
+    this.pushAudit(
+      'TELEOP',
+      mode === 'energy_efficient'
+        ? 'Pathing Mode switched to ENERGY-EFFICIENT (Terrain-Aware A* routing & eco torque profile).'
+        : 'Pathing Mode switched to SHORTEST PATH (Euclidean A* direct routing).'
+    );
+  }
+
+  public applyScenarioState(state: FleetScenarioState, scenarioLabel?: string): void {
+    // 1. Apply weather overlay conditions first so electrical/pathing metrics align immediately
+    this.setWeatherConditions(state.weather);
+    const weatherImpact = computeWeatherPathfindingImpact(this.weatherConfig);
+
+    // 2. Replace static obstacle barriers before resolving walkable robot spawns & A* routes
+    this.staticBarriers.clear();
+    this.blockedCellSet.clear();
+    for (const b of state.barriers) {
+      if (
+        b.col >= 0 &&
+        b.col < OBSTACLE_GRID_COLS &&
+        b.row >= 0 &&
+        b.row < OBSTACLE_GRID_ROWS &&
+        !isControlCenterCell(b.col, b.row)
+      ) {
+        const key = cellKey(b.col, b.row);
+        this.staticBarriers.set(key, { col: b.col, row: b.row, kind: b.kind });
+        this.blockedCellSet.add(key);
+      }
+    }
+    this.persistStaticBarriersToBackend();
+
+    // 3. Apply collaborative pathing mode
+    this.coordinationMode = state.coordinationMode;
+
+    // 4. Restore robot positions, headings, tools, and roles deterministically
+    const existingById = new Map<string, SimRobotNode>();
+    for (const r of this.robots) {
+      existingById.set(r.deviceId, r);
+    }
+    const existingScouts = this.robots.filter((r) => r.role === 'surveillance');
+
+    const incomingWeeding = state.robots.filter((r) => r.role === 'weeding');
+    const incomingScouts = state.robots.filter((r) => r.role === 'surveillance');
+    const finalRecords: ScenarioRobotPoseRecord[] = [
+      ...incomingWeeding,
+      ...(incomingScouts.length > 0
+        ? incomingScouts
+        : existingScouts.map((s) => ({
+            deviceId: s.deviceId,
+            role: 'surveillance' as const,
+            xM: s.xM,
+            zM: s.zM,
+            headingRad: s.headingRad,
+            tool: s.tool,
+            commandMode: s.commandMode,
+            userSpawned: s.userSpawned,
+          }))),
+    ];
+
+    const restoredRobots: SimRobotNode[] = [];
+    for (let i = 0; i < finalRecords.length; i++) {
+      const rec = finalRecords[i];
+      const clampedX = Math.max(-(ESTATE_HALF_X - 1.5), Math.min(ESTATE_HALF_X - 1.5, rec.xM));
+      const clampedZ = Math.max(-(ESTATE_HALF_Z - 1.5), Math.min(ESTATE_HALF_Z - 1.5, rec.zM));
+      const safePos = this.ensureWalkableTarget(clampedX, clampedZ);
+      const nearestField = findNearestEstateField(safePos.xM, safePos.zM);
+      const prev = existingById.get(rec.deviceId);
+      const isWeeding = rec.role === 'weeding';
+      const defaultSpeed = isWeeding ? 1.05 : 1.48;
+      const distGw = sceneToVirtualDistanceM(0, 0, safePos.xM, safePos.zM);
+
+      const bot: SimRobotNode = {
+        deviceId: rec.deviceId,
+        role: rec.role,
+        fieldId: nearestField.id,
+        isSupervisory: isWeeding && (rec.deviceId === 'rover-01' || i === 0),
+        xM: safePos.xM,
+        zM: safePos.zM,
+        headingRad: rec.headingRad,
+        speedMps: rec.commandMode === 'hold' ? 0 : defaultSpeed,
+        nextTurnAt: this.simTimeS + 1.6,
+        commandMode: rec.commandMode,
+        roamPhase: isWeeding ? 'work' : 'transit',
+        targetFieldIdx: Math.max(
+          0,
+          ALL_CULTIVATED_FIELDS.findIndex((f) => f.id === nearestField.id)
+        ),
+        targetX: safePos.xM,
+        targetZ: safePos.zM,
+        phaseUntilS: this.simTimeS + 6.5,
+        tool: rec.tool,
+        firing: false,
+        lidarEnabled: prev ? prev.lidarEnabled : isWeeding ? this.lidarConfig.enabled : true,
+        weedsCleared: prev?.weedsCleared ?? (isWeeding ? 4 : 0),
+        anomaliesDetected: prev?.anomaliesDetected ?? (isWeeding ? 0 : 1),
+        recharging: false,
+        batteryPct: Math.max(82, Math.min(100, Math.round(prev?.batteryPct ?? 94))),
+        sequence: (prev?.sequence ?? 100 + i * 7) + 1,
+        state:
+          rec.commandMode === 'hold'
+            ? 'HOLD'
+            : rec.commandMode === 'manual'
+            ? 'MANUAL'
+            : rec.commandMode === 'return'
+            ? 'RETURNING'
+            : isWeeding && rec.deviceId === 'rover-01'
+            ? 'SUPERVISORY'
+            : isWeeding
+            ? 'WEEDING'
+            : 'PATROL',
+        activityText: `Loaded scenario pose in ${nearestField.shortLabel}`,
+        estopOk: true,
+        watchdogOk: true,
+        online: true,
+        linkMode: 'direct',
+        nextHopId: null,
+        hopCount: 1,
+        rssiDbm: Math.round(-48 - (distGw / Math.max(200, this.config.rangeM)) * 46),
+        snrDb: Number((15.2 - (distGw / Math.max(200, this.config.rangeM)) * 7.5).toFixed(1)),
+        lastRxTime: this.simTimeS,
+        ageS: 0,
+        pathWaypoints: [],
+        rerouteCount: 0,
+        userSpawned: rec.userSpawned,
+        coordinationPartnerId: null,
+        distanceTraveledM: 0,
+        energyConsumedWh: 0.05,
+        instantPowerW: rec.tool === 'laser' ? 46 : rec.tool === 'grinder' ? 42 : 38,
+        batteryVoltageV: 24.75,
+        motorCurrentA: 1.5,
+      };
+      this.updateElectricalTelemetry(bot, bot.speedMps, weatherImpact.speedMultiplier);
+      restoredRobots.push(bot);
+    }
+
+    if (restoredRobots.length > 0) {
+      this.robots = restoredRobots;
+    }
+
+    if (this.manualBotId && !this.robots.some((r) => r.deviceId === this.manualBotId)) {
+      this.manualBotId = null;
+    }
+
+    this.coveredFieldIds = new Set();
+    for (let i = 0; i < this.robots.length; i++) {
+      const bot = this.robots[i];
+      this.coveredFieldIds.add(bot.fieldId);
+      if (bot.commandMode !== 'hold' && bot.commandMode !== 'manual' && bot.commandMode !== 'return') {
+        this.pickNextRoamTarget(bot, i);
+      }
+      bot.activityText = this.computeActivityText(bot);
+    }
+
+    this.resetCoverageHeatmap();
+    if (state.pathingMode === 'shortest' || state.pathingMode === 'energy_efficient') {
+      this.pathingMode = state.pathingMode;
+      this.persistPathingModeToBackend();
+    }
+    if (typeof state.dynamicObstaclesEnabled === 'boolean') {
+      this.dynamicObstaclesEnabled = state.dynamicObstaclesEnabled;
+      this.persistDynamicObstaclesSettingToBackend();
+    }
+    this.dynamicObstacles = [];
+    this.dynamicCellSet.clear();
+    if (this.dynamicObstaclesEnabled) {
+      this.spawnDynamicObstaclesWave(5, true);
+      this.nextDynamicSpawnAtS = this.simTimeS + 3.2;
+    }
+    this.recomputeAllBotPaths(true);
+    this.updateCollaborativePartners();
+
+    this.pushAudit(
+      'OK',
+      `Scenario${scenarioLabel ? ` "${scenarioLabel}"` : ''} loaded (${this.staticBarriers.size} grid barriers, ${incomingWeeding.length} weeding robots, ${this.dynamicObstaclesEnabled ? `${this.dynamicObstacles.length} dynamic obstacles, ` : ''}${this.weatherConfig.enabled ? `${this.weatherConfig.windSpeedKmh} km/h wind / ${this.weatherConfig.rainIntensityPct}% rain` : 'weather off'}).`
     );
   }
 
@@ -1199,6 +2177,11 @@ export class FleetDigitalTwinSimulator {
       rerouteCount: 0,
       userSpawned: true,
       coordinationPartnerId: null,
+      distanceTraveledM: 0.5,
+      energyConsumedWh: 0.08,
+      instantPowerW: tool === 'laser' ? 46 : tool === 'grinder' ? 42 : 38,
+      batteryVoltageV: 24.92,
+      motorCurrentA: 1.56,
     };
 
     // Insert before surveillance scout bots so robots[0] remains rover-01 and scouts stay grouped
@@ -1972,6 +2955,52 @@ export class FleetDigitalTwinSimulator {
       ? 1 + (this.lidarConfig.rangeM * weatherImpact.lidarRangeFactor) / 65
       : 1;
 
+    // 0. Dynamic non-static obstacle lifecycle & real-time A* path recalculation
+    if (this.dynamicObstaclesEnabled && !estopActive) {
+      let dynamicChanged = false;
+      const kept: DynamicObstacleCell[] = [];
+      for (const obs of this.dynamicObstacles) {
+        if (obs.expiresAtSimS > this.simTimeS) {
+          kept.push(obs);
+        } else {
+          dynamicChanged = true;
+        }
+      }
+      if (dynamicChanged) {
+        this.dynamicObstacles = kept;
+        this.dynamicCellSet.clear();
+        for (const obs of kept) {
+          this.dynamicCellSet.add(cellKey(obs.col, obs.row));
+        }
+      }
+
+      if (this.simTimeS >= this.nextDynamicSpawnAtS || this.dynamicObstacles.length < 4) {
+        if (this.dynamicObstacles.length >= 8) {
+          const removed = this.dynamicObstacles.shift();
+          if (removed) {
+            this.dynamicCellSet.delete(cellKey(removed.col, removed.row));
+            dynamicChanged = true;
+          }
+        }
+        const batchCount = this.dynamicObstacles.length < 4 ? 2 : 1;
+        if (this.spawnDynamicObstaclesWave(batchCount, true) > 0) {
+          dynamicChanged = true;
+        }
+        this.nextDynamicSpawnAtS = this.simTimeS + 2.8 + this.rand() * 2.2;
+      }
+
+      if (dynamicChanged) {
+        const rerouted = this.recomputeAffectedBotPaths(true);
+        if (rerouted > 0 && this.simTimeS - this.lastDynamicAuditS >= 5.5) {
+          this.lastDynamicAuditS = this.simTimeS;
+          this.pushAudit(
+            'MESH_REROUTE',
+            `Dynamic grid obstacle update: A* recalculated ${rerouted} active robot path(s) in real time.`
+          );
+        }
+      }
+    }
+
     // 1. Advance all weeding rovers & surveillance scout bots across all 16 crop fields
     for (let idx = 0; idx < this.robots.length; idx++) {
       const r = this.robots[idx];
@@ -2006,12 +3035,14 @@ export class FleetDigitalTwinSimulator {
         r.fieldId = nearestField.id;
         this.coveredFieldIds.add(nearestField.id);
         r.batteryPct = Math.max(12, Number((r.batteryPct - clampedDt * 0.012).toFixed(1)));
+        this.updateElectricalTelemetry(r, r.speedMps, weatherImpact.speedMultiplier);
         r.activityText = this.computeActivityText(r);
         continue;
       }
 
       if (r.commandMode === 'hold') {
         r.firing = false;
+        this.updateElectricalTelemetry(r, 0, weatherImpact.speedMultiplier);
         r.activityText = this.computeActivityText(r);
         continue;
       }
@@ -2033,6 +3064,11 @@ export class FleetDigitalTwinSimulator {
         r.fieldId = nearestField.id;
         this.coveredFieldIds.add(nearestField.id);
         r.batteryPct = Math.max(12, Number((r.batteryPct - clampedDt * 0.02).toFixed(1)));
+        this.updateElectricalTelemetry(
+          r,
+          Math.abs(drive) * manualSpeed + Math.abs(turn) * 0.35,
+          weatherImpact.speedMultiplier
+        );
         r.activityText = this.computeActivityText(r);
         continue;
       }
@@ -2048,7 +3084,12 @@ export class FleetDigitalTwinSimulator {
         const distToDock = Math.hypot(dockGoal.xM - r.xM, dockGoal.zM - r.zM);
         if (distToDock > 0.32) {
           if (r.pathWaypoints.length === 0) {
-            r.pathWaypoints = computeAStarPath({ xM: r.xM, zM: r.zM }, dockGoal, this.blockedCellSet);
+            r.pathWaypoints = computeAStarPath(
+              { xM: r.xM, zM: r.zM },
+              dockGoal,
+              this.getCombinedBlockedSet(),
+              this.pathingMode
+            );
           }
           while (
             r.pathWaypoints.length > 1 &&
@@ -2088,6 +3129,11 @@ export class FleetDigitalTwinSimulator {
           }
         }
         r.fieldId = findNearestEstateField(r.xM, r.zM).id;
+        this.updateElectricalTelemetry(
+          r,
+          distToDock > 0.32 ? 1.45 : 0,
+          weatherImpact.speedMultiplier
+        );
         r.activityText = this.computeActivityText(r);
         continue;
       }
@@ -2244,6 +3290,25 @@ export class FleetDigitalTwinSimulator {
       }
 
       r.fieldId = findNearestEstateField(r.xM, r.zM).id;
+      const stepDistM = r.speedMps * clampedDt;
+      r.distanceTraveledM += stepDistM;
+      this.updateElectricalTelemetry(r, r.speedMps, weatherImpact.speedMultiplier);
+      r.energyConsumedWh += r.instantPowerW * (clampedDt / 3600);
+
+      if (r.role === 'weeding') {
+        const heatWeight = r.firing
+          ? clampedDt * 0.72
+          : r.roamPhase === 'work'
+          ? clampedDt * 0.42
+          : clampedDt * 0.16;
+        this.stampCoverageAtWorld(
+          r.deviceId,
+          r.xM,
+          r.zM,
+          heatWeight,
+          r.roamPhase === 'work' || r.firing
+        );
+      }
       r.batteryPct = Math.max(12, Number((r.batteryPct - clampedDt * 0.014).toFixed(1)));
       r.activityText = this.computeActivityText(r);
     }
@@ -2252,6 +3317,19 @@ export class FleetDigitalTwinSimulator {
     if (this.simTimeS - this.lastHistoryCheckpointS >= 75) {
       this.lastHistoryCheckpointS = this.simTimeS;
       this.recordMissionCheckpoint();
+    }
+
+    // Sample fleet average battery discharge rate every 2.5s for mission planning telemetry
+    if (this.simTimeS - this.lastDischargeSampleS >= 2.5) {
+      this.lastDischargeSampleS = this.simTimeS;
+      const now = new Date();
+      const timeLabel = `${this.formatLocalHHMM(now)}:${String(now.getSeconds()).padStart(2, '0')}`;
+      const sample = this.computeLiveDischargeSample(
+        `disch-${Math.round(this.simTimeS * 10)}`,
+        timeLabel,
+        false
+      );
+      this.batteryDischargeHistory = [...this.batteryDischargeHistory.slice(-23), sample];
     }
 
     // 1b. Enforce hard pairwise bot-to-bot distancing (MIN_BOT_SEPARATION_M) + keep clear of Control Center building
@@ -2524,6 +3602,18 @@ export class FleetDigitalTwinSimulator {
     );
     const weatherImpact = computeWeatherPathfindingImpact(this.weatherConfig);
     const collaborativeLinks = this.updateCollaborativePartners();
+    const coverageHeatmap = this.buildCoverageHeatmapSnapshot();
+    const efficiencyTelemetry = this.buildFleetEfficiencyMetricSnapshot(coverageHeatmap);
+    const liveDischargeSample = this.computeLiveDischargeSample('disch-live', 'Live', true);
+    const combinedDischargeHistory = [...this.batteryDischargeHistory, liveDischargeSample];
+    const estimatedEnduranceMin = Math.max(
+      0,
+      Math.round(
+        ((liveDischargeSample.avgBatteryPct - 22) /
+          Math.max(1, liveDischargeSample.avgDischargeRatePctPerHr)) *
+          60
+      )
+    );
 
     return {
       ok: !this.config.gatewayFailed,
@@ -2618,6 +3708,9 @@ export class FleetDigitalTwinSimulator {
             estop_ok: r.estopOk,
             watchdog_ok: r.watchdogOk,
             battery_pct: Math.round(r.batteryPct),
+            battery_voltage_v: r.batteryVoltageV,
+            motor_current_a: r.motorCurrentA,
+            power_w: r.instantPowerW,
             rssi_dbm: r.rssiDbm,
             snr_db: r.snrDb,
             pose_measured: {
@@ -2649,6 +3742,8 @@ export class FleetDigitalTwinSimulator {
             target_field_label: targetPlot.shortLabel,
             coordination_partner_id: r.coordinationPartnerId,
             user_spawned: Boolean(r.userSpawned),
+            speed_mps: r.speedMps,
+            roam_phase: r.roamPhase,
           },
         };
       }),
@@ -2671,6 +3766,8 @@ export class FleetDigitalTwinSimulator {
         pathfinding_efficiency_pct: weatherImpact.pathfindingEfficiencyPct,
       },
       static_barriers: this.getStaticBarriers(),
+      dynamic_obstacles_enabled: this.dynamicObstaclesEnabled,
+      dynamic_obstacles: this.getDynamicObstacles(),
       obstacle_grid: {
         cols: OBSTACLE_GRID_COLS,
         rows: OBSTACLE_GRID_ROWS,
@@ -2684,7 +3781,22 @@ export class FleetDigitalTwinSimulator {
         condition_label: weatherImpact.conditionLabel,
       },
       coordination_mode: this.coordinationMode,
+      pathing_mode: this.pathingMode,
       collaborative_links: collaborativeLinks,
+      coverage_heatmap: coverageHeatmap,
+      fleet_efficiency_telemetry: efficiencyTelemetry,
+      battery_discharge_history: combinedDischargeHistory,
+      battery_discharge_summary: {
+        avg_discharge_rate_pct_hr: liveDischargeSample.avgDischargeRatePctPerHr,
+        weeding_discharge_rate_pct_hr: liveDischargeSample.weedingDischargeRatePctPerHr,
+        surveillance_discharge_rate_pct_hr: liveDischargeSample.surveillanceDischargeRatePctPerHr,
+        avg_battery_pct: liveDischargeSample.avgBatteryPct,
+        avg_power_w: liveDischargeSample.avgPowerW,
+        estimated_endurance_min: estimatedEnduranceMin,
+        recharging_units: liveDischargeSample.rechargingUnits,
+        discharging_units: liveDischargeSample.dischargingUnits,
+        pack_capacity_wh: ROVER_PACK_CAPACITY_WH,
+      },
     };
   }
 }

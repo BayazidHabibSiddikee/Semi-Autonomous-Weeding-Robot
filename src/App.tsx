@@ -127,6 +127,8 @@ export default function App() {
               setEventLog([`[${new Date().toLocaleTimeString()}] [Log] Cleared.`])
             }
             sharedFleetSimulator={sharedFleetSimRef.current}
+            onOpenNavigation={() => setActiveTab('navigation')}
+            onOpenControlCenter={() => setActiveTab('control-center')}
           />
         </main>
       ) : (

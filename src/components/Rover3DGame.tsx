@@ -27,6 +27,7 @@ import {
   Volume2,
   VolumeX,
   Wrench,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -96,6 +97,8 @@ interface Props {
   onLogEvent?: (msg: string) => void;
   onClearLog?: () => void;
   sharedFleetSimulator?: FleetDigitalTwinSimulator;
+  onOpenNavigation?: () => void;
+  onOpenControlCenter?: () => void;
 }
 
 const FIELD_SCENARIOS = [
@@ -108,17 +111,87 @@ const FIELD_SCENARIOS = [
 const DEFAULT_INSTALLED: PartId[] = ['chassis_deck'];
 const ALL_PART_IDS: PartId[] = ROVER_PARTS.map((p) => p.id);
 
-function detectSoftwareWebGL(): boolean {
+interface SafeWebGL2Init {
+  canvas: HTMLCanvasElement;
+  context: WebGL2RenderingContext;
+  isSoftwareGl: boolean;
+  antialias: boolean;
+  powerPreference: WebGLPowerPreference;
+}
+
+function tryAcquireWebGL2(
+  antialias: boolean,
+  powerPreference: WebGLPowerPreference
+): { canvas: HTMLCanvasElement; context: WebGL2RenderingContext } | null {
+  const canvas = document.createElement('canvas');
+  const suppressCreationError = (event: Event) => {
+    event.preventDefault();
+  };
+  canvas.addEventListener('webglcontextcreationerror', suppressCreationError, false);
+  let context: WebGL2RenderingContext | null = null;
   try {
-    const gl = document.createElement('canvas').getContext('webgl2');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param));
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    context = canvas.getContext('webgl2', {
+      alpha: true,
+      depth: true,
+      stencil: false,
+      antialias,
+      premultipliedAlpha: true,
+      preserveDrawingBuffer: false,
+      powerPreference,
+      failIfMajorPerformanceCaveat: false,
+    }) as WebGL2RenderingContext | null;
   } catch {
-    return true;
+    context = null;
+  } finally {
+    canvas.removeEventListener('webglcontextcreationerror', suppressCreationError, false);
+  }
+  if (!context) return null;
+  return { canvas, context };
+}
+
+function createSafeWebGL2Context(): SafeWebGL2Init | null {
+  if (typeof document === 'undefined') return null;
+  try {
+    let powerPreference: WebGLPowerPreference = 'high-performance';
+    let antialias = true;
+    let acquired = tryAcquireWebGL2(true, 'high-performance');
+
+    if (!acquired) {
+      powerPreference = 'default';
+      antialias = false;
+      acquired = tryAcquireWebGL2(false, 'default');
+    }
+
+    if (!acquired) return null;
+
+    const ext = acquired.context.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : acquired.context.RENDERER;
+    const gpu = String(acquired.context.getParameter(param) ?? '');
+    const isSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+
+    // On software renderers, disable MSAA for smoother frame pacing
+    if (isSoftwareGl && antialias) {
+      acquired.context.getExtension('WEBGL_lose_context')?.loseContext();
+      const nonMsaa = tryAcquireWebGL2(false, powerPreference) ?? tryAcquireWebGL2(false, 'default');
+      if (!nonMsaa) return null;
+      return {
+        canvas: nonMsaa.canvas,
+        context: nonMsaa.context,
+        isSoftwareGl,
+        antialias: false,
+        powerPreference,
+      };
+    }
+
+    return {
+      canvas: acquired.canvas,
+      context: acquired.context,
+      isSoftwareGl,
+      antialias,
+      powerPreference,
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -169,6 +242,8 @@ export const Rover3DGame: React.FC<Props> = ({
   onLogEvent,
   onClearLog,
   sharedFleetSimulator,
+  onOpenNavigation,
+  onOpenControlCenter,
 }) => {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
 
@@ -909,16 +984,29 @@ export const Rover3DGame: React.FC<Props> = ({
     const mount = canvasMountRef.current;
     if (!mount) return;
 
-    const isSoftwareGl = detectSoftwareWebGL();
+    const glInit = createSafeWebGL2Context();
+    if (!glInit) {
+      setWebglError(
+        'WebGL2 hardware or software rendering is disabled in this browser context. You can use Engineering Lab and Control Center for full 2D fleet simulation.'
+      );
+      return;
+    }
+
+    const { isSoftwareGl } = glInit;
 
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl,
-        powerPreference: 'high-performance',
+        canvas: glInit.canvas,
+        context: glInit.context,
+        antialias: glInit.antialias,
+        powerPreference: glInit.powerPreference,
       });
     } catch {
-      setWebglError('WebGL2 is unavailable in this browser context.');
+      glInit.context.getExtension('WEBGL_lose_context')?.loseContext();
+      setWebglError(
+        'WebGL2 hardware or software rendering is unavailable in this browser context. You can use Engineering Lab and Control Center for full 2D fleet simulation.'
+      );
       return;
     }
 
@@ -2817,7 +2905,7 @@ export const Rover3DGame: React.FC<Props> = ({
       {/* Dedicated isolated WebGL canvas container (zero React children) */}
       <div ref={canvasMountRef} className="absolute inset-0 w-full h-full touch-none" />
 
-      {phase === 'field' && (
+      {!webglError && phase === 'field' && (
         <>
           <div className="absolute top-4 left-4 z-20 flex max-w-[calc(100vw-2rem)] flex-wrap justify-start gap-2 pointer-events-auto">
             <button
@@ -2991,10 +3079,37 @@ export const Rover3DGame: React.FC<Props> = ({
 
       {/* Graceful WebGL fallback if unavailable */}
       {webglError && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-900/90 text-white p-6">
-          <div className="max-w-md text-center space-y-2">
-            <h2 className="text-lg font-semibold">3D Viewport Unavailable</h2>
-            <p className="text-sm text-slate-300">{webglError}</p>
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#111917] text-white p-6">
+          <div className="max-w-md rounded-xl border border-white/15 bg-[#18221e] p-6 text-center shadow-2xl space-y-4">
+            <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-amber-500/15 border border-amber-400/30 text-amber-300">
+              <Box className="w-5 h-5" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="text-lg font-semibold text-white">3D Viewport Unavailable</h2>
+              <p className="text-sm text-slate-300 leading-relaxed">{webglError}</p>
+            </div>
+            {(onOpenNavigation || onOpenControlCenter) && (
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                {onOpenNavigation && (
+                  <button
+                    type="button"
+                    onClick={onOpenNavigation}
+                    className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-white transition-colors cursor-pointer"
+                  >
+                    Open Engineering Lab
+                  </button>
+                )}
+                {onOpenControlCenter && (
+                  <button
+                    type="button"
+                    onClick={onOpenControlCenter}
+                    className="rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 px-3.5 py-2 text-xs font-semibold text-slate-100 transition-colors cursor-pointer"
+                  >
+                    Open Control Center
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -3037,6 +3152,7 @@ export const Rover3DGame: React.FC<Props> = ({
       )}
 
       {/* Unified inspector: camera sensors, field configuration, collision diagnostics, specifications, and analytics */}
+      {!webglError && (
       <RoverRightPanel
         open={rightPanelOpen}
         activeTab={rightPanelTab}
@@ -3068,9 +3184,10 @@ export const Rover3DGame: React.FC<Props> = ({
         expanded={panelExpanded}
         onToggleExpanded={() => setPanelExpanded((v) => !v)}
       />
+      )}
 
       {/* Mission Complete Summary Overlay (only when DONE) */}
-      {phase === 'field' && hud.roverState === 'DONE' && (
+      {!webglError && phase === 'field' && hud.roverState === 'DONE' && (
         <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/45 p-4">
           <div className="w-full max-w-md rounded-xl bg-[#111917]/95 border border-emerald-400/30 p-6 text-white shadow-2xl space-y-4">
             <div>
@@ -3129,6 +3246,7 @@ export const Rover3DGame: React.FC<Props> = ({
       )}
 
       {/* Unified Collapsible Bottom Control Dock (Zero Viewport Occlusion) */}
+      {!webglError && (
       <div
         className={`absolute left-1/2 -translate-x-1/2 z-20 w-[min(980px,95vw)] transition-transform duration-200 ease-out ${
           dockCollapsed ? 'bottom-0 translate-y-[calc(100%-34px)]' : 'bottom-4 translate-y-0'
@@ -3659,6 +3777,7 @@ export const Rover3DGame: React.FC<Props> = ({
           )}
         </div>
       </div>
+      )}
     </div>
   );
 };

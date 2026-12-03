@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as d3 from 'd3';
 import {
+  AlertTriangle,
   CloudRain,
   Compass,
   Crosshair,
+  Flame,
   Layers,
   LocateFixed,
   Maximize2,
+  Navigation,
   Radar,
   RotateCcw,
   Users,
@@ -18,9 +21,14 @@ import {
 } from '../game/bangladeshPlain';
 import { CROP_FIELDS, CropFieldSpec } from '../game/fieldTypesCatalog';
 import { ESTATE_HALF_X, ESTATE_HALF_Z } from '../game/worldLayout';
+import { OBSTACLE_GRID_COLS, OBSTACLE_GRID_ROWS } from '../game/gridPathfinder';
 import {
   CollaborativeLinkRecord,
   CollaborativePathMode,
+  CoverageHeatmapCellRecord,
+  CoverageHeatmapSnapshot,
+  DynamicObstacleCell,
+  DynamicObstacleKind,
 } from '../game/fleetNetworkSimulator';
 import {
   DEFAULT_WEATHER_OVERLAY_CONFIG,
@@ -123,6 +131,8 @@ export interface FleetWeedingBotOverlay {
   targetFieldLabel?: string;
   coordinationPartnerId?: string | null;
   userSpawned?: boolean;
+  speedMps?: number;
+  roamPhase?: 'work' | 'transit';
 }
 
 export interface D3FieldGridMapProps {
@@ -144,11 +154,19 @@ export interface D3FieldGridMapProps {
   fleetWeedingBots?: FleetWeedingBotOverlay[];
   collaborativeLinks?: CollaborativeLinkRecord[];
   coordinationMode?: CollaborativePathMode;
+  coverageHeatmap?: CoverageHeatmapSnapshot;
   showCollaborativeRoutes?: boolean;
+  showFuturePaths?: boolean;
+  onToggleFuturePaths?: () => void;
+  showCoverageHeatmap?: boolean;
+  onToggleCoverageHeatmap?: () => void;
   showCoordinationLinks?: boolean;
   spawnOnMapClick?: boolean;
   onToggleSpawnOnMapClick?: () => void;
   onSpawnBotAtGrid?: (xM: number, zM: number) => void;
+  dynamicObstacles?: DynamicObstacleCell[];
+  dynamicObstaclesEnabled?: boolean;
+  onToggleDynamicObstacles?: () => void;
 }
 
 type MapExtentMode = 'sector' | 'focus' | 'plain';
@@ -214,11 +232,19 @@ export const D3FieldGridMap = ({
   fleetWeedingBots = [] as FleetWeedingBotOverlay[],
   collaborativeLinks = [] as CollaborativeLinkRecord[],
   coordinationMode = 'sector_split',
+  coverageHeatmap,
   showCollaborativeRoutes = true,
+  showFuturePaths = true,
+  onToggleFuturePaths,
+  showCoverageHeatmap = true,
+  onToggleCoverageHeatmap,
   showCoordinationLinks = true,
   spawnOnMapClick = false,
   onToggleSpawnOnMapClick,
   onSpawnBotAtGrid,
+  dynamicObstacles = [] as DynamicObstacleCell[],
+  dynamicObstaclesEnabled = false,
+  onToggleDynamicObstacles,
 }: D3FieldGridMapProps) => {
   const lidarMetrics = useMemo(() => computeLidarScanMetrics(lidarConfig), [lidarConfig]);
   const weatherImpact = useMemo(
@@ -391,6 +417,28 @@ export const D3FieldGridMap = ({
       .attr('width', INNER_W)
       .attr('height', INNER_H);
 
+    // Directional SVG arrowhead markers for weeding robot future trajectory paths
+    const arrowSpecs: Array<{ id: string; color: string }> = [
+      { id: 'future-arrow-emerald', color: '#059669' },
+      { id: 'future-arrow-amber', color: '#D97706' },
+      { id: 'future-arrow-rose', color: '#DC2626' },
+      { id: 'future-arrow-violet', color: '#7C3AED' },
+    ];
+    arrowSpecs.forEach((spec) => {
+      defs
+        .append('marker')
+        .attr('id', spec.id)
+        .attr('viewBox', '0 0 8 8')
+        .attr('refX', 6.2)
+        .attr('refY', 4)
+        .attr('markerWidth', 6.5)
+        .attr('markerHeight', 6.5)
+        .attr('orient', 'auto-start-reverse')
+        .append('path')
+        .attr('d', 'M 1 1.4 L 7 4 L 1 6.6 L 2.4 4 Z')
+        .attr('fill', spec.color);
+    });
+
     // Subtle canvas background
     svg
       .append('rect')
@@ -550,6 +598,9 @@ export const D3FieldGridMap = ({
         .style('pointer-events', 'none');
     }
 
+    // Fleet Coverage Heatmap Layer (renders swept area intensity over field parcels)
+    zoomLayer.append('g').attr('class', 'coverage-heatmap-layer').style('pointer-events', 'none');
+
     // Draw internal crop rows inside the central Active Mission Plot
     const rowsG = zoomLayer.append('g').attr('class', 'active-plot-rows');
     const rowSpanZ = activePlotBounds.maxZ - activePlotBounds.minZ - 0.42;
@@ -633,6 +684,9 @@ export const D3FieldGridMap = ({
 
     // Dynamic LiDAR Scan Density Visualization Layer (sits below fleet & rover markers, zooms/pans with grid)
     zoomLayer.append('g').attr('class', 'lidar-scan-layer').style('pointer-events', 'none');
+
+    // Real-time Dynamic Obstacles Layer (non-static hazards forcing live A* recalculation)
+    zoomLayer.append('g').attr('class', 'dynamic-obstacles-layer').style('pointer-events', 'none');
 
     // Autonomous Weeding Robot Fleet Layer (shows bots + weather-affected A* path efficiency)
     zoomLayer.append('g').attr('class', 'fleet-weeding-bots-layer').style('pointer-events', 'none');
@@ -957,7 +1011,7 @@ export const D3FieldGridMap = ({
     worldW,
   ]);
 
-  // Update autonomous weeding robots + weather overlay layers smoothly without rebuilding SVG geometry
+  // Update coverage heatmap, autonomous weeding robots, future paths + weather overlay layers smoothly
   useEffect(() => {
     const svgEl = svgRef.current;
     if (!svgEl) return;
@@ -967,14 +1021,175 @@ export const D3FieldGridMap = ({
     const yScale = d3.scaleLinear().domain([-zHalf, zHalf]).range([0, INNER_H]);
     const svg = d3.select(svgEl);
 
+    const toD3X = (wxM: number) => (wxM / ESTATE_HALF_X) * 20;
+    const toD3Z = (wzM: number) => (wzM / ESTATE_HALF_Z) * 11;
+
+    // 0. Fleet Weeding Coverage Heatmap Layer (discrete spatial grid with calibrated telemetry ramp)
+    const heatmapG = svg.select<SVGGElement>('g.coverage-heatmap-layer');
+    heatmapG.selectAll('*').remove();
+
+    if (showCoverageHeatmap && coverageHeatmap && coverageHeatmap.cells.length > 0) {
+      const cols = Math.max(1, coverageHeatmap.cols);
+      const rows = Math.max(1, coverageHeatmap.rows);
+      const d3SpanW = 40 / cols;
+      const d3SpanH = 22 / rows;
+      const cellPxW = Math.abs(xScale(d3SpanW) - xScale(0));
+      const cellPxH = Math.abs(yScale(d3SpanH) - yScale(0));
+      const padPx = cellPxW > 5 && cellPxH > 5 ? 0.9 : 0.35;
+
+      const heatColorScale = d3
+        .scaleSequential((t: number) =>
+          d3.interpolateRgbBasis(['#38BDF8', '#14B8A6', '#10B981', '#F59E0B', '#EA580C'])(
+            Math.max(0, Math.min(1, t))
+          )
+        )
+        .domain([0, 1]);
+
+      const cellData = coverageHeatmap.cells.map((cell: CoverageHeatmapCellRecord) => {
+        const d3x = -20 + cell.col * d3SpanW;
+        const d3z = -11 + cell.row * d3SpanH;
+        return {
+          ...cell,
+          px: xScale(d3x) + padPx * 0.5,
+          py: yScale(d3z) + padPx * 0.5,
+          w: Math.max(1.2, cellPxW - padPx),
+          h: Math.max(1.2, cellPxH - padPx),
+          fill: heatColorScale(cell.intensity),
+          opacity: Number((0.22 + cell.intensity * 0.52).toFixed(3)),
+        };
+      });
+
+      heatmapG
+        .selectAll<SVGRectElement, (typeof cellData)[number]>('rect.heatmap-cell')
+        .data(cellData)
+        .join('rect')
+        .attr('class', 'heatmap-cell')
+        .attr('x', (d) => d.px.toFixed(1))
+        .attr('y', (d) => d.py.toFixed(1))
+        .attr('width', (d) => d.w.toFixed(1))
+        .attr('height', (d) => d.h.toFixed(1))
+        .attr('rx', 1.4)
+        .attr('fill', (d) => d.fill)
+        .attr('fill-opacity', (d) => d.opacity);
+
+      // Subtle peak-pass contour highlight for multi-pass treated zones (>= 3 passes)
+      heatmapG
+        .selectAll<SVGRectElement, (typeof cellData)[number]>('rect.heatmap-hotspot-border')
+        .data(cellData.filter((d) => d.passes >= 3 || d.intensity >= 0.72))
+        .join('rect')
+        .attr('class', 'heatmap-hotspot-border')
+        .attr('x', (d) => (d.px + 0.4).toFixed(1))
+        .attr('y', (d) => (d.py + 0.4).toFixed(1))
+        .attr('width', (d) => Math.max(1, d.w - 0.8).toFixed(1))
+        .attr('height', (d) => Math.max(1, d.h - 0.8).toFixed(1))
+        .attr('rx', 1.2)
+        .attr('fill', 'none')
+        .attr('stroke', '#9A3412')
+        .attr('stroke-width', 0.55)
+        .attr('stroke-opacity', 0.42);
+    }
+
+    // 0b. Real-time Dynamic Obstacles Layer (spawns transient hazards that trigger live A* rerouting)
+    const dynObsG = svg.select<SVGGElement>('g.dynamic-obstacles-layer');
+    dynObsG.selectAll('*').remove();
+
+    if (dynamicObstacles.length > 0) {
+      const obsSpanW = 40 / OBSTACLE_GRID_COLS;
+      const obsSpanH = 22 / OBSTACLE_GRID_ROWS;
+      const obsPxW = Math.abs(xScale(obsSpanW) - xScale(0));
+      const obsPxH = Math.abs(yScale(obsSpanH) - yScale(0));
+      const obsPad = obsPxW > 8 && obsPxH > 8 ? 2 : 0.8;
+
+      const kindStyle: Record<
+        DynamicObstacleKind,
+        { fill: string; stroke: string; badge: string }
+      > = {
+        vehicle: { fill: '#EF4444', stroke: '#B91C1C', badge: 'VEH' },
+        equipment: { fill: '#F59E0B', stroke: '#B45309', badge: 'EQP' },
+        wildlife: { fill: '#8B5CF6', stroke: '#6D28D9', badge: 'BIO' },
+      };
+
+      const obsData = dynamicObstacles.map((obs: DynamicObstacleCell) => {
+        const d3x = -20 + obs.col * obsSpanW;
+        const d3z = -11 + obs.row * obsSpanH;
+        const px = xScale(d3x) + obsPad * 0.5;
+        const py = yScale(d3z) + obsPad * 0.5;
+        const w = Math.max(4, obsPxW - obsPad);
+        const h = Math.max(4, obsPxH - obsPad);
+        const style = kindStyle[obs.kind] ?? kindStyle.equipment;
+        return {
+          ...obs,
+          px,
+          py,
+          w,
+          h,
+          cx: px + w / 2,
+          cy: py + h / 2,
+          ...style,
+        };
+      });
+
+      const obsNodes = dynObsG
+        .selectAll<SVGGElement, (typeof obsData)[number]>('g.dynamic-obstacle-node')
+        .data(obsData, (d) => d.id)
+        .join('g')
+        .attr('class', 'dynamic-obstacle-node');
+
+      obsNodes
+        .append('rect')
+        .attr('x', (d) => d.px.toFixed(1))
+        .attr('y', (d) => d.py.toFixed(1))
+        .attr('width', (d) => d.w.toFixed(1))
+        .attr('height', (d) => d.h.toFixed(1))
+        .attr('rx', 2.4)
+        .attr('fill', (d) => d.fill)
+        .attr('fill-opacity', 0.28)
+        .attr('stroke', (d) => d.stroke)
+        .attr('stroke-width', 1.45)
+        .attr('stroke-dasharray', '3.5,2');
+
+      obsNodes
+        .append('line')
+        .attr('x1', (d) => (d.px + 2.5).toFixed(1))
+        .attr('y1', (d) => (d.py + 2.5).toFixed(1))
+        .attr('x2', (d) => (d.px + d.w - 2.5).toFixed(1))
+        .attr('y2', (d) => (d.py + d.h - 2.5).toFixed(1))
+        .attr('stroke', (d) => d.stroke)
+        .attr('stroke-width', 1.1)
+        .attr('stroke-opacity', 0.72);
+
+      obsNodes
+        .append('line')
+        .attr('x1', (d) => (d.px + d.w - 2.5).toFixed(1))
+        .attr('y1', (d) => (d.py + 2.5).toFixed(1))
+        .attr('x2', (d) => (d.px + 2.5).toFixed(1))
+        .attr('y2', (d) => (d.py + d.h - 2.5).toFixed(1))
+        .attr('stroke', (d) => d.stroke)
+        .attr('stroke-width', 1.1)
+        .attr('stroke-opacity', 0.72);
+
+      if (obsPxW >= 16) {
+        obsNodes
+          .append('text')
+          .attr('x', (d) => d.cx.toFixed(1))
+          .attr('y', (d) => (d.cy + 2.8).toFixed(1))
+          .attr('text-anchor', 'middle')
+          .attr('font-family', 'IBM Plex Mono, monospace')
+          .attr('font-size', '7.5px')
+          .attr('font-weight', '700')
+          .attr('fill', (d) => d.stroke)
+          .style('paint-order', 'stroke')
+          .style('stroke', 'rgba(255,255,255,0.92)')
+          .style('stroke-width', '2.5px')
+          .text((d) => d.badge);
+      }
+    }
+
     // 1. Collaborative Weeding Robot Fleet Layer (projected onto D3 crop sector space)
     const fleetG = svg.select<SVGGElement>('g.fleet-weeding-bots-layer');
     fleetG.selectAll('*').remove();
 
     if (fleetWeedingBots.length > 0) {
-      const toD3X = (wxM: number) => (wxM / ESTATE_HALF_X) * 20;
-      const toD3Z = (wzM: number) => (wzM / ESTATE_HALF_Z) * 11;
-
       const activeBotIds = new Set(fleetWeedingBots.map((b: FleetWeedingBotOverlay) => b.deviceId));
       for (const existingId of Array.from(fleetTrailsRef.current.keys())) {
         if (!activeBotIds.has(existingId)) {
@@ -991,6 +1206,13 @@ export const D3FieldGridMap = ({
             : bot.efficiencyPct >= 65
             ? '#D97706'
             : '#DC2626';
+        const arrowId = bot.userSpawned
+          ? 'future-arrow-violet'
+          : bot.efficiencyPct >= 85
+          ? 'future-arrow-emerald'
+          : bot.efficiencyPct >= 65
+          ? 'future-arrow-amber'
+          : 'future-arrow-rose';
         const d3x = toD3X(bot.xM);
         const d3z = toD3Z(bot.zM);
         const px = xScale(d3x);
@@ -1019,13 +1241,46 @@ export const D3FieldGridMap = ({
             : '';
 
         const deg = -(bot.headingRad * 180) / Math.PI;
-        const pts: Array<[number, number]> = [
-          [px, py],
-          ...bot.pathWaypoints.slice(0, 8).map((wp): [number, number] => [
-            xScale(toD3X(wp.x_m)),
-            yScale(toD3Z(wp.z_m)),
-          ]),
-        ];
+        const headingUnitX = Math.cos(bot.headingRad);
+        const headingUnitY = -Math.sin(bot.headingRad);
+
+        // Assemble full projected trajectory from current pose -> A* waypoints -> task destination
+        const worldNodes: Array<{ xM: number; zM: number }> = [{ xM: bot.xM, zM: bot.zM }];
+        for (const wp of bot.pathWaypoints.slice(0, 10)) {
+          const prevW = worldNodes[worldNodes.length - 1];
+          if (Math.hypot(wp.x_m - prevW.xM, wp.z_m - prevW.zM) > 0.35) {
+            worldNodes.push({ xM: wp.x_m, zM: wp.z_m });
+          }
+        }
+        if (bot.targetCoords) {
+          const prevW = worldNodes[worldNodes.length - 1];
+          if (Math.hypot(bot.targetCoords.x_m - prevW.xM, bot.targetCoords.z_m - prevW.zM) > 0.35) {
+            worldNodes.push({ xM: bot.targetCoords.x_m, zM: bot.targetCoords.z_m });
+          }
+        }
+
+        // Compute total upcoming trajectory length (meters) & projected ETA
+        let remainingDistM = 0;
+        for (let wi = 1; wi < worldNodes.length; wi++) {
+          remainingDistM += Math.hypot(
+            worldNodes[wi].xM - worldNodes[wi - 1].xM,
+            worldNodes[wi].zM - worldNodes[wi - 1].zM
+          );
+        }
+        const etaSec = Math.max(1, Math.round(remainingDistM / Math.max(0.28, bot.speedMps ?? 0.9)));
+
+        const pts: Array<[number, number]> = worldNodes.map((w) => [
+          xScale(toD3X(w.xM)),
+          yScale(toD3Z(w.zM)),
+        ]);
+
+        // Add subtle short forward projection tick when bot is actively working right at its destination
+        if (pts.length === 1) {
+          pts.push([px + headingUnitX * 14, py + headingUnitY * 14]);
+        }
+
+        const intermediateWaypoints = pts.slice(1, Math.max(1, pts.length - 1));
+
         const targetPx = bot.targetCoords
           ? {
               x: xScale(toD3X(bot.targetCoords.x_m)),
@@ -1036,19 +1291,30 @@ export const D3FieldGridMap = ({
           : null;
 
         const shortTag = bot.deviceId.replace('rover-', 'R');
+        const etaLabel =
+          bot.targetFieldLabel && remainingDistM >= 1.2
+            ? `${bot.targetFieldLabel} · ${etaSec}s`
+            : bot.targetFieldLabel || '';
+
         return {
           bot,
           effColor,
+          arrowId,
           px,
           py,
           deg,
+          headingLookaheadX: px + headingUnitX * 11,
+          headingLookaheadY: py + headingUnitY * 11,
           trailStr,
           pathStr:
             pts.length > 1
               ? pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' ')
               : '',
+          intermediateWaypoints,
           targetPx,
           shortTag,
+          etaLabel,
+          remainingDistM,
         };
       });
 
@@ -1086,7 +1352,7 @@ export const D3FieldGridMap = ({
               : '#10B981'
           )
           .attr('stroke-width', 1.15)
-          .attr('stroke-opacity', 0.48)
+          .attr('stroke-opacity', 0.44)
           .attr('stroke-dasharray', (d) => (d.link_kind === 'row_formation' ? '2,2' : '4,3'));
 
         fleetG
@@ -1107,7 +1373,7 @@ export const D3FieldGridMap = ({
           .attr('fill-opacity', 0.72);
       }
 
-      // 1b. Collaborative A* trajectories, swarm trails, and reserved target rings
+      // 1b. Past Motion Breadcrumb Trails
       if (showCollaborativeRoutes) {
         fleetG
           .selectAll<SVGPathElement, (typeof botData)[number]>('path.fleet-bot-trail')
@@ -1117,45 +1383,122 @@ export const D3FieldGridMap = ({
           .attr('d', (d) => d.trailStr)
           .attr('fill', 'none')
           .attr('stroke', (d) => (d.bot.userSpawned ? '#7C3AED' : d.effColor))
-          .attr('stroke-width', 1.4)
+          .attr('stroke-width', 1.45)
           .attr('stroke-opacity', 0.28)
           .attr('stroke-linecap', 'round');
+      }
 
+      // 1c. Projected Future Path Indicators (swath envelope, directional trajectory + arrowheads, waypoint ticks & destination pins)
+      if (showFuturePaths) {
+        // Soft projected swath corridor underneath future trajectory
         fleetG
-          .selectAll<SVGPathElement, (typeof botData)[number]>('path.fleet-bot-path')
+          .selectAll<SVGPathElement, (typeof botData)[number]>('path.fleet-future-corridor')
           .data(botData.filter((d) => d.pathStr.length > 0))
           .join('path')
-          .attr('class', 'fleet-bot-path')
+          .attr('class', 'fleet-future-corridor')
           .attr('d', (d) => d.pathStr)
           .attr('fill', 'none')
           .attr('stroke', (d) => (d.bot.userSpawned ? '#7C3AED' : d.effColor))
-          .attr('stroke-width', (d) => (d.bot.userSpawned ? 1.55 : 1.15))
-          .attr('stroke-opacity', (d) => (d.bot.userSpawned ? 0.75 : 0.54))
-          .attr('stroke-dasharray', '4,3');
+          .attr('stroke-width', 6.5)
+          .attr('stroke-opacity', 0.11)
+          .attr('stroke-linecap', 'round')
+          .attr('stroke-linejoin', 'round');
 
-        const targetNodes = fleetG
-          .selectAll<SVGGElement, (typeof botData)[number]>('g.collab-target-marker')
+        // Primary projected trajectory curve terminating with directional arrowhead at task destination
+        fleetG
+          .selectAll<SVGPathElement, (typeof botData)[number]>('path.fleet-future-path')
+          .data(botData.filter((d) => d.pathStr.length > 0))
+          .join('path')
+          .attr('class', 'fleet-future-path')
+          .attr('d', (d) => d.pathStr)
+          .attr('fill', 'none')
+          .attr('stroke', (d) => (d.bot.userSpawned ? '#7C3AED' : d.effColor))
+          .attr('stroke-width', (d) => (d.bot.userSpawned ? 1.85 : 1.45))
+          .attr('stroke-opacity', (d) => (d.bot.userSpawned ? 0.88 : 0.72))
+          .attr('stroke-dasharray', (d) =>
+            d.bot.roamPhase === 'work' ? '3,2.5' : '6,3.5'
+          )
+          .attr('stroke-linecap', 'round')
+          .attr('stroke-linejoin', 'round')
+          .attr('marker-end', (d) => `url(#${d.arrowId})`);
+
+        // Forward velocity lookahead vector directly ahead of robot heading
+        fleetG
+          .selectAll<SVGLineElement, (typeof botData)[number]>('line.future-heading-vec')
+          .data(botData)
+          .join('line')
+          .attr('class', 'future-heading-vec')
+          .attr('x1', (d) => d.px.toFixed(1))
+          .attr('y1', (d) => d.py.toFixed(1))
+          .attr('x2', (d) => d.headingLookaheadX.toFixed(1))
+          .attr('y2', (d) => d.headingLookaheadY.toFixed(1))
+          .attr('stroke', (d) => (d.bot.userSpawned ? '#7C3AED' : d.effColor))
+          .attr('stroke-width', 1.35)
+          .attr('stroke-opacity', 0.85)
+          .attr('stroke-linecap', 'round');
+
+        // Intermediate A* waypoint turn nodes along projected future paths
+        const waypointDots = botData.flatMap((d) =>
+          d.intermediateWaypoints.map((pt) => ({
+            x: pt[0],
+            y: pt[1],
+            color: d.bot.userSpawned ? '#7C3AED' : d.effColor,
+          }))
+        );
+        fleetG
+          .selectAll<SVGCircleElement, (typeof waypointDots)[number]>('circle.future-waypoint-tick')
+          .data(waypointDots)
+          .join('circle')
+          .attr('class', 'future-waypoint-tick')
+          .attr('cx', (d) => d.x.toFixed(1))
+          .attr('cy', (d) => d.y.toFixed(1))
+          .attr('r', 1.8)
+          .attr('fill', '#FFFFFF')
+          .attr('stroke', (d) => d.color)
+          .attr('stroke-width', 1.05)
+          .attr('stroke-opacity', 0.85);
+
+        // Task Destination Diamond Pin + Projected ETA Label
+        const destNodes = fleetG
+          .selectAll<SVGGElement, (typeof botData)[number]>('g.future-dest-marker')
           .data(botData.filter((d) => d.targetPx !== null))
           .join('g')
-          .attr('class', 'collab-target-marker')
+          .attr('class', 'future-dest-marker')
           .attr(
             'transform',
             (d) => `translate(${d.targetPx!.x.toFixed(1)},${d.targetPx!.y.toFixed(1)})`
           );
 
-        targetNodes
+        destNodes
           .append('circle')
-          .attr('r', 3.4)
+          .attr('r', 4.3)
           .attr('fill', 'none')
           .attr('stroke', (d) => (d.bot.userSpawned ? '#7C3AED' : d.effColor))
-          .attr('stroke-width', 1.0)
-          .attr('stroke-opacity', 0.7);
+          .attr('stroke-width', 0.95)
+          .attr('stroke-opacity', 0.58)
+          .attr('stroke-dasharray', '2,1.5');
 
-        targetNodes
-          .append('circle')
-          .attr('r', 1.2)
+        destNodes
+          .append('path')
+          .attr('d', 'M 0 -2.6 L 2.6 0 L 0 2.6 L -2.6 0 Z')
           .attr('fill', (d) => (d.bot.userSpawned ? '#7C3AED' : d.effColor))
-          .attr('fill-opacity', 0.8);
+          .attr('fill-opacity', 0.88)
+          .attr('stroke', '#FFFFFF')
+          .attr('stroke-width', 0.65);
+
+        destNodes
+          .filter((d) => d.remainingDistM >= 2.2 && d.etaLabel.length > 0)
+          .append('text')
+          .attr('y', 10.5)
+          .attr('text-anchor', 'middle')
+          .attr('font-family', 'IBM Plex Mono, monospace')
+          .attr('font-size', '7.2px')
+          .attr('font-weight', '600')
+          .attr('fill', (d) => (d.bot.userSpawned ? '#5B21B6' : '#334155'))
+          .style('paint-order', 'stroke')
+          .style('stroke', 'rgba(255,255,255,0.92)')
+          .style('stroke-width', '2.2px')
+          .text((d) => d.etaLabel);
       }
 
       const botNodes = fleetG
@@ -1369,8 +1712,13 @@ export const D3FieldGridMap = ({
     fleetWeedingBots,
     collaborativeLinks,
     coordinationMode,
+    coverageHeatmap,
     showCollaborativeRoutes,
+    showFuturePaths,
+    showCoverageHeatmap,
     showCoordinationLinks,
+    dynamicObstacles,
+    dynamicObstaclesEnabled,
   ]);
 
   const handleSvgClick = (e: { clientX: number; clientY: number }) => {
@@ -1554,6 +1902,62 @@ export const D3FieldGridMap = ({
             </span>
           </button>
 
+          {onToggleFuturePaths && (
+            <button
+              type="button"
+              onClick={onToggleFuturePaths}
+              title="Toggle projected future trajectory indicators for weeding robots"
+              className={`px-2.5 py-1.5 text-xs font-mono font-medium rounded-md border transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                showFuturePaths
+                  ? 'bg-emerald-50 border-emerald-400 text-emerald-900 hover:bg-emerald-100/70'
+                  : 'bg-[#F7F8F2] border-[#174D36]/12 text-slate-500'
+              }`}
+            >
+              <Navigation className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Future Paths</span>
+            </button>
+          )}
+
+          {onToggleCoverageHeatmap && (
+            <button
+              type="button"
+              onClick={onToggleCoverageHeatmap}
+              title="Toggle D3 fleet coverage heatmap layer"
+              className={`px-2.5 py-1.5 text-xs font-mono font-medium rounded-md border transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                showCoverageHeatmap
+                  ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100/70'
+                  : 'bg-[#F7F8F2] border-[#174D36]/12 text-slate-500'
+              }`}
+            >
+              <Flame className="w-3.5 h-3.5 text-amber-700" />
+              <span>
+                {showCoverageHeatmap && coverageHeatmap
+                  ? `Heatmap · ${coverageHeatmap.covered_area_pct.toFixed(0)}%`
+                  : 'Heatmap Off'}
+              </span>
+            </button>
+          )}
+
+          {onToggleDynamicObstacles && (
+            <button
+              type="button"
+              onClick={onToggleDynamicObstacles}
+              title="Toggle random non-static dynamic obstacles with real-time A* path recalculation"
+              className={`px-2.5 py-1.5 text-xs font-mono font-medium rounded-md border transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                dynamicObstaclesEnabled
+                  ? 'bg-rose-50 border-rose-300 text-rose-800 hover:bg-rose-100/70'
+                  : 'bg-[#F7F8F2] border-[#174D36]/12 text-slate-500 hover:border-rose-300'
+              }`}
+            >
+              <AlertTriangle className="w-3.5 h-3.5 text-rose-700" />
+              <span>
+                {dynamicObstaclesEnabled
+                  ? `Dyn Obstacles (${dynamicObstacles.length})`
+                  : 'Dyn Obstacles Off'}
+              </span>
+            </button>
+          )}
+
           {onToggleSpawnOnMapClick && (
             <button
               type="button"
@@ -1682,6 +2086,34 @@ export const D3FieldGridMap = ({
             <span className="inline-flex items-center gap-1.5 font-medium text-violet-800">
               <span className="w-2.5 h-2.5 rounded-full bg-violet-600 border border-white inline-block" />
               User-Spawned Robots
+            </span>
+          )}
+          {showFuturePaths && fleetWeedingBots.length > 0 && (
+            <span className="inline-flex items-center gap-1.5 font-medium text-emerald-800">
+              <span className="w-4 border-t-2 border-dashed border-emerald-600 inline-block" />
+              Projected Future Path &amp; Target ETA
+            </span>
+          )}
+          {showCoverageHeatmap && coverageHeatmap && (
+            <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
+              <span>Coverage Heat:</span>
+              <span className="font-mono text-[10px] text-slate-500">1x</span>
+              <span
+                className="inline-block w-14 h-2.5 rounded-xs border border-slate-300"
+                style={{
+                  background:
+                    'linear-gradient(90deg, #38BDF8 0%, #14B8A6 30%, #10B981 55%, #F59E0B 80%, #EA580C 100%)',
+                }}
+              />
+              <span className="font-mono text-[10px] text-amber-800 font-semibold">
+                Peak ({coverageHeatmap.covered_area_pct.toFixed(1)}% swept)
+              </span>
+            </span>
+          )}
+          {(dynamicObstaclesEnabled || dynamicObstacles.length > 0) && (
+            <span className="inline-flex items-center gap-1.5 font-medium text-rose-800">
+              <span className="w-2.5 h-2.5 rounded-xs bg-rose-500/30 border border-dashed border-rose-700 inline-block" />
+              Dynamic Obstacles ({dynamicObstacles.length} active · live A* reroute)
             </span>
           )}
           <span className="inline-flex items-center gap-1.5 font-medium text-slate-800">
