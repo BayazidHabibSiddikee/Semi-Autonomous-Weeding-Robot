@@ -54,6 +54,7 @@ import {
   formatBriefingDuration,
 } from './MissionBriefingModal';
 import { MissionProgressTimeline } from './MissionProgressTimeline';
+import { RoverEngineeringShop } from './RoverEngineeringShop';
 import { RowEndDetectionPanel } from './RowEndDetectionPanel';
 import { SensorHealthCard } from './SensorHealthCard';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
@@ -109,15 +110,20 @@ import {
   MultiWeedingVisualizationConfig,
 } from './MultiRobotSpawnConfig';
 import {
+  ClusterMissionTask,
   CollaborativeLinkRecord,
   CollaborativePathMode,
   CoverageHeatmapSnapshot,
   FleetDigitalTwinSimulator,
   FleetDigitalTwinSnapshot,
   FleetEfficiencyMetricSnapshot,
+  HeatmapOverlayMode,
+  RobotClusterId,
   ScenarioRobotPoseRecord,
   SpawnLocationPreset,
+  TaskWaypointAction,
 } from '../game/fleetNetworkSimulator';
+import { MissionTaskListPanel } from './MissionTaskListPanel';
 import { FleetEfficiencyMetricPanel } from './FleetEfficiencyMetricPanel';
 import { FleetTelemetryView } from './FleetTelemetryView';
 import { D3MissionSuccessRateChart, MissionSuccessTimeSeriesPoint } from './D3MissionSuccessRateChart';
@@ -659,6 +665,21 @@ export const NavigationWorkbench: React.FC<Props> = ({
   const [fleetSnapshot, setFleetSnapshot] = useState<FleetDigitalTwinSnapshot>(
     () => fleetSim.getSnapshot()
   );
+  const [selectedMissionTaskId, setSelectedMissionTaskId] = useState<string | null>(
+    () => fleetSim.getSnapshot().mission_tasks[0]?.id ?? null
+  );
+  const [plotTaskWaypointOnMap, setPlotTaskWaypointOnMap] = useState<boolean>(false);
+  const [heatmapLayerMode, setHeatmapLayerMode] = useState<HeatmapOverlayMode>(() => {
+    try {
+      const saved = window.localStorage.getItem('agrirover_d3_heatmap_mode_v1');
+      if (saved === 'weed_density' || saved === 'coverage' || saved === 'off') {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'weed_density';
+  });
   const [fleetEfficiencyTelemetry, setFleetEfficiencyTelemetry] =
     useState<FleetEfficiencyMetricSnapshot>(
       () => fleetSim.getSnapshot().fleet_efficiency_telemetry
@@ -818,14 +839,52 @@ export const NavigationWorkbench: React.FC<Props> = ({
 
   const handleChangeMultiVizConfig = useCallback(
     (next: MultiWeedingVisualizationConfig) => {
+      if (next.spawnOnMapClick) {
+        setPlotTaskWaypointOnMap(false);
+      }
       setMultiVizConfig(next);
+      if (!next.showCoverageHeatmap) {
+        setHeatmapLayerMode('off');
+      } else if (heatmapLayerMode === 'off') {
+        setHeatmapLayerMode('weed_density');
+      }
       try {
         window.localStorage.setItem('agrirover_multi_weeding_viz_v1', JSON.stringify(next));
       } catch {
         // Ignore storage quota restrictions
       }
     },
-    []
+    [heatmapLayerMode]
+  );
+
+  const handleChangeHeatmapLayerMode = useCallback(
+    (nextMode: HeatmapOverlayMode) => {
+      setHeatmapLayerMode(nextMode);
+      try {
+        window.localStorage.setItem('agrirover_d3_heatmap_mode_v1', nextMode);
+      } catch {
+        // ignore storage quota errors
+      }
+      const shouldShow = nextMode !== 'off';
+      setMultiVizConfig((prev) => {
+        if (prev.showCoverageHeatmap === shouldShow) return prev;
+        const updated = { ...prev, showCoverageHeatmap: shouldShow };
+        try {
+          window.localStorage.setItem('agrirover_multi_weeding_viz_v1', JSON.stringify(updated));
+        } catch {
+          // ignore
+        }
+        return updated;
+      });
+      onLogEvent(
+        nextMode === 'weed_density'
+          ? '[D3 Heatmap] Switched to Historical Weed Density vs. Cleared Zones overlay.'
+          : nextMode === 'coverage'
+          ? '[D3 Heatmap] Switched to Live Fleet Sweep Coverage passes overlay.'
+          : '[D3 Heatmap] Heatmap overlay hidden.'
+      );
+    },
+    [onLogEvent]
   );
 
   const handleChangeCoordinationMode = useCallback(
@@ -933,6 +992,178 @@ export const NavigationWorkbench: React.FC<Props> = ({
       }
     },
     [fleetSim, handleFleetSnapshotUpdate, multiVizConfig.spawnTool, onLogEvent]
+  );
+
+  const handleTogglePlotTaskWaypoint = useCallback(() => {
+    setPlotTaskWaypointOnMap((prev) => {
+      const next = !prev;
+      if (next) {
+        setMultiVizConfig((cfg) => ({ ...cfg, spawnOnMapClick: false }));
+      }
+      return next;
+    });
+  }, []);
+
+  const handleCreateMissionTask = useCallback(
+    (input: { title: string; clusterId: RobotClusterId; loop: boolean }) => {
+      const created = fleetSim.createMissionTask(input);
+      setSelectedMissionTaskId(created.id);
+      handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+      onLogEvent(
+        `[Mission Tasks] Created "${created.title}" for cluster ${created.clusterId.toUpperCase()}.`
+      );
+    },
+    [fleetSim, handleFleetSnapshotUpdate, onLogEvent]
+  );
+
+  const handleUpdateMissionTask = useCallback(
+    (
+      taskId: string,
+      patch: Partial<Pick<ClusterMissionTask, 'title' | 'clusterId' | 'loop'>>
+    ) => {
+      fleetSim.updateMissionTask(taskId, patch);
+      handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+    },
+    [fleetSim, handleFleetSnapshotUpdate]
+  );
+
+  const handleMoveMissionTask = useCallback(
+    (taskId: string, delta: -1 | 1) => {
+      if (fleetSim.moveMissionTask(taskId, delta)) {
+        handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+      }
+    },
+    [fleetSim, handleFleetSnapshotUpdate]
+  );
+
+  const handleDeleteMissionTask = useCallback(
+    (taskId: string) => {
+      if (fleetSim.deleteMissionTask(taskId)) {
+        const snap = fleetSim.getSnapshot();
+        handleFleetSnapshotUpdate(snap);
+        setSelectedMissionTaskId((cur) =>
+          cur === taskId ? snap.mission_tasks[0]?.id ?? null : cur
+        );
+        onLogEvent('[Mission Tasks] Deleted cluster patrol task.');
+      }
+    },
+    [fleetSim, handleFleetSnapshotUpdate, onLogEvent]
+  );
+
+  const handleStartMissionTask = useCallback(
+    (taskId: string) => {
+      if (estopActive) return;
+      const started = fleetSim.startMissionTask(taskId);
+      handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+      if (started) {
+        onLogEvent(
+          `[Mission Tasks] Dispatched "${started.title}" (${started.waypoints.length} waypoints) to cluster ${started.clusterId.toUpperCase()}.`
+        );
+      }
+    },
+    [estopActive, fleetSim, handleFleetSnapshotUpdate, onLogEvent]
+  );
+
+  const handlePauseMissionTask = useCallback(
+    (taskId: string) => {
+      const paused = fleetSim.pauseMissionTask(taskId);
+      handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+      if (paused) {
+        onLogEvent(`[Mission Tasks] Paused "${paused.title}".`);
+      }
+    },
+    [fleetSim, handleFleetSnapshotUpdate, onLogEvent]
+  );
+
+  const handleStopMissionTask = useCallback(
+    (taskId: string) => {
+      const stopped = fleetSim.stopMissionTask(taskId);
+      handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+      if (stopped) {
+        onLogEvent(
+          `[Mission Tasks] Stopped "${stopped.title}" and returned cluster units to autonomous duty.`
+        );
+      }
+    },
+    [fleetSim, handleFleetSnapshotUpdate, onLogEvent]
+  );
+
+  const handleAddMissionTaskWaypoint = useCallback(
+    (
+      taskId: string,
+      wp: { xM: number; zM: number; label: string; action: TaskWaypointAction }
+    ) => {
+      const added = fleetSim.addTaskWaypoint(taskId, wp);
+      handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+      if (added) {
+        onLogEvent(
+          `[Mission Tasks] Added waypoint "${added.label}" (${added.xM.toFixed(1)}, ${added.zM.toFixed(1)} m).`
+        );
+      }
+    },
+    [fleetSim, handleFleetSnapshotUpdate, onLogEvent]
+  );
+
+  const handlePlotMissionTaskWaypointAtD3Grid = useCallback(
+    (xM: number, zM: number) => {
+      const activeId = selectedMissionTaskId ?? fleetSnapshot.mission_tasks[0]?.id;
+      if (!activeId) return;
+      const targetTask = fleetSnapshot.mission_tasks.find((t) => t.id === activeId);
+      const nextNum = (targetTask?.waypoints.length ?? 0) + 1;
+      const added = fleetSim.addTaskWaypoint(activeId, {
+        xM,
+        zM,
+        label: `Map WP ${nextNum}`,
+        action: 'weed_sweep',
+      });
+      handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+      if (added) {
+        onLogEvent(
+          `[Mission Tasks] Plotted "${added.label}" at (${added.xM.toFixed(1)}, ${added.zM.toFixed(1)} m) from D3 Estate Map.`
+        );
+      }
+    },
+    [fleetSim, fleetSnapshot.mission_tasks, handleFleetSnapshotUpdate, onLogEvent, selectedMissionTaskId]
+  );
+
+  const handleUpdateMissionTaskWaypoint = useCallback(
+    (
+      taskId: string,
+      wpId: string,
+      patch: { xM?: number; zM?: number; label?: string; action?: TaskWaypointAction }
+    ) => {
+      fleetSim.updateTaskWaypoint(taskId, wpId, patch);
+      handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+    },
+    [fleetSim, handleFleetSnapshotUpdate]
+  );
+
+  const handleRemoveMissionTaskWaypoint = useCallback(
+    (taskId: string, wpId: string) => {
+      fleetSim.removeTaskWaypoint(taskId, wpId);
+      handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+    },
+    [fleetSim, handleFleetSnapshotUpdate]
+  );
+
+  const handleMoveMissionTaskWaypoint = useCallback(
+    (taskId: string, wpId: string, delta: -1 | 1) => {
+      fleetSim.moveTaskWaypoint(taskId, wpId, delta);
+      handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+    },
+    [fleetSim, handleFleetSnapshotUpdate]
+  );
+
+  const handleReplaceMissionTaskWaypoints = useCallback(
+    (
+      taskId: string,
+      wps: Array<{ xM: number; zM: number; label: string; action: TaskWaypointAction }>
+    ) => {
+      fleetSim.replaceTaskWaypoints(taskId, wps);
+      handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+      onLogEvent(`[Mission Tasks] Updated waypoint sequence (${wps.length} waypoints).`);
+    },
+    [fleetSim, handleFleetSnapshotUpdate, onLogEvent]
   );
 
   const handleResetCoverageHeatmap = useCallback(() => {
@@ -3526,6 +3757,9 @@ export const NavigationWorkbench: React.FC<Props> = ({
         </div>
       )}
 
+      {/* Interactive 3D Engineering Shop — Part-by-Part Rover Builder & Hardware Modification Studio */}
+      <RoverEngineeringShop onLogEvent={onLogEvent} />
+
       {/* Top Telemetry Ribbon */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-emerald-900/10 pb-4">
         <div>
@@ -4588,6 +4822,10 @@ export const NavigationWorkbench: React.FC<Props> = ({
             collaborativeLinks={collaborativeLinks}
             coordinationMode={coordinationMode}
             coverageHeatmap={coverageHeatmap}
+            weedDensityHeatmap={fleetSnapshot.weed_density_heatmap}
+            missionHistory={fleetSnapshot.mission_history}
+            heatmapLayerMode={heatmapLayerMode}
+            onChangeHeatmapLayerMode={handleChangeHeatmapLayerMode}
             showCollaborativeRoutes={multiVizConfig.showCollaborativeRoutes}
             showFuturePaths={multiVizConfig.showFuturePaths}
             onToggleFuturePaths={() =>
@@ -4598,10 +4836,7 @@ export const NavigationWorkbench: React.FC<Props> = ({
             }
             showCoverageHeatmap={multiVizConfig.showCoverageHeatmap}
             onToggleCoverageHeatmap={() =>
-              handleChangeMultiVizConfig({
-                ...multiVizConfig,
-                showCoverageHeatmap: !multiVizConfig.showCoverageHeatmap,
-              })
+              handleChangeHeatmapLayerMode(heatmapLayerMode === 'off' ? 'weed_density' : 'off')
             }
             showCoordinationLinks={multiVizConfig.showCoordinationLinks}
             spawnOnMapClick={multiVizConfig.spawnOnMapClick}
@@ -4615,6 +4850,34 @@ export const NavigationWorkbench: React.FC<Props> = ({
             dynamicObstacles={fleetSnapshot.dynamic_obstacles}
             dynamicObstaclesEnabled={fleetSnapshot.dynamic_obstacles_enabled}
             onToggleDynamicObstacles={handleToggleDynamicObstacles}
+            missionTasks={fleetSnapshot.mission_tasks}
+            selectedMissionTaskId={selectedMissionTaskId}
+            plotTaskWaypointOnMap={plotTaskWaypointOnMap}
+            onTogglePlotTaskWaypoint={handleTogglePlotTaskWaypoint}
+            onPlotTaskWaypointAtGrid={handlePlotMissionTaskWaypointAtD3Grid}
+          />
+
+          {/* Cluster Patrol Mission Task List & Waypoint Sequencer */}
+          <MissionTaskListPanel
+            tasks={fleetSnapshot.mission_tasks}
+            selectedTaskId={selectedMissionTaskId}
+            plotOnMapActive={plotTaskWaypointOnMap}
+            estopActive={estopActive}
+            getClusterBotIds={(cid) => fleetSim.getClusterBotIds(cid)}
+            onSelectTask={setSelectedMissionTaskId}
+            onTogglePlotOnMap={handleTogglePlotTaskWaypoint}
+            onCreateTask={handleCreateMissionTask}
+            onUpdateTask={handleUpdateMissionTask}
+            onMoveTask={handleMoveMissionTask}
+            onDeleteTask={handleDeleteMissionTask}
+            onStartTask={handleStartMissionTask}
+            onPauseTask={handlePauseMissionTask}
+            onStopTask={handleStopMissionTask}
+            onAddWaypoint={handleAddMissionTaskWaypoint}
+            onUpdateWaypoint={handleUpdateMissionTaskWaypoint}
+            onRemoveWaypoint={handleRemoveMissionTaskWaypoint}
+            onMoveWaypoint={handleMoveMissionTaskWaypoint}
+            onReplaceWaypoints={handleReplaceMissionTaskWaypoints}
           />
 
           {showEfficiencyMetric && (

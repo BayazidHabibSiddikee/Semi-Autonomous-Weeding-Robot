@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  BatteryCharging,
   Compass,
   DoorOpen,
   Eye,
@@ -80,7 +81,7 @@ export const ControlRoomConsole: React.FC<Props> = ({
           </div>
           <p className="text-[11px] text-slate-400 tabular-nums truncate">
             {snapshot.online_devices}/{snapshot.total_devices} online · {snapshot.nodes.filter((n) => n.firing).length} treating ·{' '}
-            {snapshot.surveillance_devices} scouts · {snapshot.teleop.last_rtt_ms} ms link
+            {snapshot.charging_devices} charging · {snapshot.pests_cleared} mice caught · {snapshot.teleop.last_rtt_ms} ms link
           </p>
         </div>
 
@@ -174,6 +175,14 @@ export const ControlRoomConsole: React.FC<Props> = ({
           >
             Recall
           </button>
+          <button
+            type="button"
+            onClick={() => onCommandBot(selectedField, 'charge')}
+            className="px-2.5 py-1 rounded-md bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/35 text-emerald-200 font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap"
+          >
+            <BatteryCharging className="h-3 w-3" />
+            <span>Charge</span>
+          </button>
         </div>
       </div>
 
@@ -183,16 +192,22 @@ export const ControlRoomConsole: React.FC<Props> = ({
           const active = bot.device_id === selectedBot?.device_id;
           const shortId = bot.device_id.startsWith('scout-')
             ? bot.device_id.replace('scout-', 'Scout ')
+            : bot.role === 'pest_control'
+            ? bot.device_id.replace('pest-', 'Guard ')
             : bot.device_id.replace('rover-', 'Bot ');
           const stateCol =
             bot.command_mode === 'manual'
               ? 'text-amber-300'
               : bot.command_mode === 'hold'
               ? 'text-slate-400'
+              : bot.command_mode === 'charge'
+              ? 'text-emerald-300 font-semibold'
               : bot.command_mode === 'return'
               ? 'text-sky-300'
               : bot.role === 'surveillance'
               ? 'text-cyan-300'
+              : bot.role === 'pest_control'
+              ? 'text-lime-300'
               : bot.firing
               ? 'text-orange-300'
               : !bot.online
@@ -210,7 +225,15 @@ export const ControlRoomConsole: React.FC<Props> = ({
               }`}
             >
               <div className="flex items-center justify-between text-[11px] font-semibold">
-                <span className={bot.role === 'surveillance' ? 'text-cyan-200' : 'text-white'}>
+                <span
+                  className={
+                    bot.role === 'surveillance'
+                      ? 'text-cyan-200'
+                      : bot.role === 'pest_control'
+                      ? 'text-lime-200'
+                      : 'text-white'
+                  }
+                >
                   {shortId}{' '}
                   <span className="text-[9.5px] font-normal text-slate-400 uppercase">
                     {ESTATE_FIELD_BY_ID[bot.field_id as EstateFieldId]?.shortLabel ?? bot.field_id}
@@ -218,7 +241,11 @@ export const ControlRoomConsole: React.FC<Props> = ({
                 </span>
                 <span className="font-mono text-[10px] text-slate-300 tabular-nums">
                   {bot.payload.battery_pct}% ·{' '}
-                  {bot.role === 'surveillance' ? `${bot.anomalies_detected}f` : `${bot.weeds_cleared}w`}
+                  {bot.role === 'surveillance'
+                    ? `${bot.anomalies_detected}f`
+                    : bot.role === 'pest_control'
+                    ? `${bot.weeds_cleared}p`
+                    : `${bot.weeds_cleared}w`}
                 </span>
               </div>
               <div className={`text-[10px] font-mono truncate ${stateCol}`}>
@@ -301,6 +328,18 @@ export const ControlRoomConsole: React.FC<Props> = ({
               }`}
             >
               <Home className="h-3 w-3" /> Recall
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onCommandBot(selectedBot.device_id, 'charge')}
+              className={`px-2.5 py-1.5 rounded-md font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                selectedBot.command_mode === 'charge'
+                  ? 'bg-emerald-500 text-slate-950 font-semibold'
+                  : 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30'
+              }`}
+            >
+              <BatteryCharging className="h-3.5 w-3.5" /> Charge
             </button>
 
             <button

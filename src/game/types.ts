@@ -15,6 +15,25 @@ export type PartId =
 
 export type TreatmentToolType = 'flame' | 'grinder' | 'laser';
 
+export type ChassisFinishId = 'walnut' | 'aluminum' | 'carbon' | 'forest_alloy';
+export type WheelKitId = 'ag_lug_70' | 'mud_wide_85' | 'speed_tread_65';
+export type BatteryPackId = '5ah_2s' | '10ah_3s' | '15ah_4s';
+export type ShopToolModuleId = TreatmentToolType | 'pest_scoop';
+
+export interface CustomRoverHardwareConfig {
+  chassisFinish: ChassisFinishId;
+  wheelKit: WheelKitId;
+  batteryPack: BatteryPackId;
+  toolModule: ShopToolModuleId;
+  archClearanceMm: number; // 95..135
+  gantryReachMm: number; // 150..215
+  trackWidthMm: number; // 156..204
+  enabledParts: PartId[];
+  updatedAt: string;
+}
+
+export const CUSTOM_ROVER_HW_STORAGE_KEY = 'agrirover_custom_hardware_build_v1';
+
 export type CropFieldId =
   | 'tomato'
   | 'chili'

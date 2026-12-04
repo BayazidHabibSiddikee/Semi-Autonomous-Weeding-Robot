@@ -13,7 +13,7 @@ import {
   YAxis,
 } from 'recharts';
 import { Activity, Pause, Play, Radio, X } from 'lucide-react';
-import { FleetDigitalTwinSnapshot } from '../game/fleetNetworkSimulator';
+import { BotRole, FleetDigitalTwinSnapshot } from '../game/fleetNetworkSimulator';
 
 interface FleetTelemetryViewProps {
   snapshot: FleetDigitalTwinSnapshot;
@@ -21,12 +21,12 @@ interface FleetTelemetryViewProps {
   onHide?: () => void;
 }
 
-type RoleFilter = 'all' | 'weeding' | 'surveillance';
+type RoleFilter = 'all' | BotRole;
 
 interface RobotTelemetryDatum {
   deviceId: string;
   shortId: string;
-  role: 'weeding' | 'surveillance';
+  role: BotRole;
   state: string;
   online: boolean;
   linkMode: 'direct' | 'mesh' | 'offline';
@@ -52,10 +52,17 @@ const RSSI_FLOOR_DBM = -115;
 const MAX_HISTORY_POINTS = 24;
 
 function formatShortBotId(deviceId: string): string {
-  return deviceId.replace('rover-0', 'R').replace('rover-', 'R').replace('scout-0', 'S').replace('scout-', 'S');
+  return deviceId
+    .replace('rover-0', 'R')
+    .replace('rover-', 'R')
+    .replace('scout-0', 'S')
+    .replace('scout-', 'S')
+    .replace('pest-0', 'P')
+    .replace('pest-', 'P');
 }
 
 function getVoltageColor(v: number, state: string): string {
+  if (state === 'CHARGING') return '#10B981';
   if (state === 'RETURNING') return '#0284C7';
   if (v >= 22.8) return '#059669';
   if (v >= 21.4) return '#D97706';
@@ -308,6 +315,10 @@ export const FleetTelemetryView: React.FC<FleetTelemetryViewProps> = ({
     () => allRobots.filter((b) => b.role === 'surveillance').length,
     [allRobots]
   );
+  const pestGuardCount = useMemo(
+    () => allRobots.filter((b) => b.role === 'pest_control').length,
+    [allRobots]
+  );
 
   const handleTogglePause = () => {
     setStreamPaused((prev) => {
@@ -324,7 +335,7 @@ export const FleetTelemetryView: React.FC<FleetTelemetryViewProps> = ({
     effectiveTargetId === 'fleet-avg'
       ? roleFilter === 'all'
         ? 'Fleet Average'
-        : `${roleFilter === 'weeding' ? 'Weeding' : 'Surveillance'} Mean`
+        : `${roleFilter === 'weeding' ? 'Weeding' : roleFilter === 'surveillance' ? 'Surveillance' : 'Pest Guard'} Mean`
       : effectiveTargetId;
 
   const angleLabels = filteredRobots.length > 14;
@@ -365,6 +376,7 @@ export const FleetTelemetryView: React.FC<FleetTelemetryViewProps> = ({
                 { id: 'all', label: `All (${allRobots.length})` },
                 { id: 'weeding', label: `Weeding (${weedingCount})` },
                 { id: 'surveillance', label: `Surveillance (${scoutCount})` },
+                { id: 'pest_control', label: `Pest Guards (${pestGuardCount})` },
               ] as const
             ).map((opt) => {
               const active = roleFilter === opt.id;

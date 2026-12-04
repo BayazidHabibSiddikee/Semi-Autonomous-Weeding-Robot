@@ -321,14 +321,14 @@ export const FleetBatteryDischargePanel: React.FC<FleetBatteryDischargePanelProp
         </div>
 
         <div>
-          <div className="text-[11px] text-[#526457]">Active vs Hub Docked</div>
+          <div className="text-[11px] text-[#526457]">Active vs Charging Bays</div>
           <div className="text-2xl font-mono font-semibold tabular-nums text-[#17211D] mt-0.5">
             {summary.discharging_units}
             <span className="text-xs font-normal text-[#526457] mx-1">/</span>
             {totalDevices}
           </div>
           <div className="text-[11px] font-mono tabular-nums text-sky-700 mt-0.5">
-            {summary.recharging_units} recharging at hub
+            {summary.recharging_units} recharging at station
           </div>
         </div>
       </div>

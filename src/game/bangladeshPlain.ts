@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getClearBundSubSegments } from './worldLayout';
 
 export type SubfieldKind =
   | 'lush_crop_bright'
@@ -153,7 +154,7 @@ export function generateBangladeshPlainLayout(): BangladeshPlainLayout {
     }
     const center = { x: sx / pts.length, z: sz / pts.length };
     const rVal = rng();
-    const kind = isActivePlot ? 'ploughed_loam' : pickFieldKind(center.x, center.z, rVal);
+    const kind = pickFieldKind(center.x, center.z, rVal);
     subfields.push({
       id: nextId++,
       points: pts,
@@ -430,8 +431,16 @@ export function createBangladeshPlainTextures(
     bctx.restore();
   }
 
-  // 2. Paint narrow, slightly organic grassy-earthen bunds (ails / আইল) along EVERY sub-field border
-  // Outer soft dark-grass shadow -> mossy green bund shoulder -> narrow worn tan footpath center
+  // 2. Paint narrow, slightly organic grassy-earthen bunds (ails / আইল) along clear sub-field borders
+  // Clipped cleanly around all 16 crop fields, farm roads, Control Center courtyard, flower gardens, and Charging Station.
+  const filteredBundEdges: BundEdge[] = [];
+  for (const edge of layout.bundEdges) {
+    const subs = getClearBundSubSegments(edge.a.x, edge.a.z, edge.b.x, edge.b.z, 0.28, 0.45);
+    for (const s of subs) {
+      filteredBundEdges.push(s);
+    }
+  }
+
   const drawBundLayer = (
     targetCtx: CanvasRenderingContext2D,
     canvasSize: number,
@@ -446,7 +455,7 @@ export function createBangladeshPlainTextures(
     targetCtx.lineJoin = 'round';
     targetCtx.globalAlpha = alpha;
     targetCtx.beginPath();
-    for (const edge of layout.bundEdges) {
+    for (const edge of filteredBundEdges) {
       const [ax, ay] = worldToPx(edge.a.x, edge.a.z, canvasSize);
       const [bx, by] = worldToPx(edge.b.x, edge.b.z, canvasSize);
       targetCtx.moveTo(ax, ay);

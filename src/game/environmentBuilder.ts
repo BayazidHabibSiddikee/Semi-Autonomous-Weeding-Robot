@@ -12,9 +12,27 @@ import {
 } from './types';
 import {
   ALL_CULTIVATED_FIELDS,
+  CHARGING_STATION_BOUNDS,
+  FLOWER_GARDENS,
   HERO_FIELD_OFFSET,
+  getClearBundSubSegments,
   isInsideExclusionZone,
 } from './worldLayout';
+
+export interface EstateWeedTarget {
+  id: number;
+  fieldId: string;
+  wx: number;
+  wz: number;
+  dist: number;
+}
+
+export interface ChargingDockVisualState {
+  bayId: number;
+  botX: number;
+  botZ: number;
+  batteryPct: number;
+}
 
 export interface FieldEnvironmentHandle {
   workshopGroup: THREE.Group;
@@ -29,10 +47,23 @@ export interface FieldEnvironmentHandle {
     obstacles: FieldObstacle3D[]
   ) => void;
   syncPathVisualization: (pathData: PathVisualizationData) => void;
+  findNearestEstateWeed: (wx: number, wz: number, maxRadius?: number) => EstateWeedTarget | null;
+  treatEstateWeed: (
+    weedId: number,
+    tool: TreatmentToolType,
+    amount?: number
+  ) => { eliminated: boolean; wx: number; wz: number } | null;
+  syncChargingTethers: (docked: ChargingDockVisualState[], elapsed: number) => void;
   spawnTreatmentParticles: (
     wx: number,
     wz: number,
     tool: TreatmentToolType,
+    count?: number
+  ) => void;
+  spawnWorldParticles: (
+    wx: number,
+    wz: number,
+    kind: TreatmentToolType | 'pest',
     count?: number
   ) => void;
   updateParticles: (dt: number) => void;
@@ -78,6 +109,7 @@ export function buildGameEnvironments(
 ): FieldEnvironmentHandle {
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
+  const localTextures: THREE.Texture[] = [];
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geometries.push(g);
@@ -86,6 +118,10 @@ export function buildGameEnvironments(
   const trackMat = <T extends THREE.Material>(m: T): T => {
     materials.push(m);
     return m;
+  };
+  const trackTex = <T extends THREE.Texture>(t: T): T => {
+    localTextures.push(t);
+    return t;
   };
 
   // =========================================================================
@@ -366,6 +402,29 @@ export function buildGameEnvironments(
   const sprinklerStandGeo = trackGeo(new THREE.CylinderGeometry(0.009, 0.011, 0.34, 6));
   const sprinklerHeadGeo = trackGeo(new THREE.CylinderGeometry(0.022, 0.012, 0.025, 8));
 
+  const timberBorderMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x6b4c30, roughness: 0.9, metalness: 0.02 })
+  );
+  const cornerPostGeo = trackGeo(new THREE.CylinderGeometry(0.036, 0.044, 0.34, 7));
+  const fieldRailHGeo = trackGeo(new THREE.BoxGeometry(8.92, 0.045, 0.055));
+  const fieldRailVGeo = trackGeo(new THREE.BoxGeometry(0.055, 0.045, 6.52));
+
+  // Global interactive estate weeds across all 15 surrounding fields so every weeding bot cuts real 3D weeds!
+  interface EstateWeedSlot {
+    id: number;
+    fieldId: string;
+    wx: number;
+    wz: number;
+    yaw: number;
+    baseScale: number;
+    kind: number;
+    progress: number; // 0 = fresh weed, >=1 = cut/scorched
+    alive: boolean;
+    regrowTimer: number;
+  }
+  const estateWeeds: EstateWeedSlot[] = [];
+  const furrowBands = [-2.07, -1.38, -0.69, 0, 0.69, 1.38, 2.07];
+
   for (const fieldSpec of ALL_CULTIVATED_FIELDS) {
     if (fieldSpec.id === 'north') continue;
     const cropSpec = CROP_FIELD_BY_ID[fieldSpec.defaultCrop];
@@ -377,7 +436,7 @@ export function buildGameEnvironments(
       new THREE.MeshStandardMaterial({
         map: textures.soilAlbedo,
         bumpMap: textures.soilBump,
-        bumpScale: 0.016,
+        bumpScale: 0.018,
         color: cropSpec.soilTintHex,
         roughness: 0.93,
         metalness: 0.01,
@@ -387,6 +446,22 @@ export function buildGameEnvironments(
     satPlot.position.y = 0.002;
     satPlot.receiveShadow = true;
     satGroup.add(satPlot);
+
+    // Subtle timber plot framing curbs & corner stakes for realistic farm plot definition
+    const railN = new THREE.Mesh(fieldRailHGeo, timberBorderMat);
+    railN.position.set(0, 0.022, -3.23);
+    const railS = new THREE.Mesh(fieldRailHGeo, timberBorderMat);
+    railS.position.set(0, 0.022, 3.23);
+    const railW = new THREE.Mesh(fieldRailVGeo, timberBorderMat);
+    railW.position.set(-4.43, 0.022, 0);
+    const railE = new THREE.Mesh(fieldRailVGeo, timberBorderMat);
+    railE.position.set(4.43, 0.022, 0);
+    satGroup.add(railN, railS, railW, railE);
+    for (const [cx, cz] of [[-4.43, -3.23], [4.43, -3.23], [-4.43, 3.23], [4.43, 3.23]]) {
+      const post = new THREE.Mesh(cornerPostGeo, timberBorderMat);
+      post.position.set(cx, 0.16, cz);
+      satGroup.add(post);
+    }
 
     for (const hx of [-3.95, 3.95]) {
       const strip = new THREE.Mesh(headlandGeo, headlandMat);
@@ -449,10 +524,10 @@ export function buildGameEnvironments(
     }
 
     // Instanced crop foliage & zone-specific species accents along the 8 raised beds
-    const plantsPerRow = 20;
+    const plantsPerRow = 22;
     const totalSatPlants = satRowZ.length * plantsPerRow;
     const canopyMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: cropSpec.cropLeafHex, roughness: 0.76 })
+      new THREE.MeshStandardMaterial({ color: cropSpec.cropLeafHex, roughness: 0.74 })
     );
     const accentMat = trackMat(
       new THREE.MeshStandardMaterial({ color: cropSpec.cropAccentHex, roughness: 0.42 })
@@ -470,63 +545,71 @@ export function buildGameEnvironments(
       totalSatPlants
     );
     const satDummy = new THREE.Object3D();
+    const plantTint = new THREE.Color();
     let pIdx = 0;
     for (let r = 0; r < satRowZ.length; r++) {
       const rz = satRowZ[r];
       for (let c = 0; c < plantsPerRow; c++) {
-        const px = -3.35 + c * 0.35;
+        const px = -3.4 + c * 0.32;
         if (isCorn) {
           satDummy.position.set(px, 0.2, rz);
           satDummy.rotation.set(0, (r * 7 + c) * 0.5, 0);
-          satDummy.scale.set(1.0, 1.0 + (c % 3) * 0.14, 1.0);
+          satDummy.scale.set(1.05, 1.05 + (c % 3) * 0.14, 1.05);
           satDummy.updateMatrix();
           canopyInst.setMatrixAt(pIdx, satDummy.matrix);
 
-          satDummy.position.set(px, 0.41 + (c % 3) * 0.03, rz);
-          satDummy.scale.set(0.85, 1.5, 0.85);
+          satDummy.position.set(px, 0.42 + (c % 3) * 0.03, rz);
+          satDummy.scale.set(0.9, 1.55, 0.9);
           satDummy.updateMatrix();
           accentInst.setMatrixAt(pIdx, satDummy.matrix);
         } else {
           const heightScale =
             fieldSpec.defaultCrop === 'strawberry'
-              ? 0.72
+              ? 0.76
               : fieldSpec.defaultCrop === 'lettuce'
-              ? 0.78
+              ? 0.82
               : fieldSpec.defaultCrop === 'cabbage'
-              ? 0.88
+              ? 0.92
               : fieldSpec.defaultCrop === 'eggplant'
-              ? 1.24
-              : 1.15;
-          satDummy.position.set(px, 0.072 * heightScale, rz);
+              ? 1.28
+              : 1.18;
+          satDummy.position.set(px, 0.075 * heightScale, rz);
           satDummy.rotation.set(0, (r * 7 + c) * 0.6, 0);
           satDummy.scale.set(
-            fieldSpec.defaultCrop === 'lettuce' ? 1.25 : 1.12,
-            0.9 * heightScale,
-            fieldSpec.defaultCrop === 'lettuce' ? 1.25 : 1.12
+            fieldSpec.defaultCrop === 'lettuce' ? 1.32 : 1.16,
+            0.94 * heightScale,
+            fieldSpec.defaultCrop === 'lettuce' ? 1.32 : 1.16
           );
           satDummy.updateMatrix();
           canopyInst.setMatrixAt(pIdx, satDummy.matrix);
 
-          satDummy.position.set(px + 0.016, 0.095 * heightScale, rz + 0.012);
+          satDummy.position.set(px + 0.016, 0.098 * heightScale, rz + 0.012);
           satDummy.rotation.set(isEggplant ? 0.22 : 0, (r + c) * 0.4, 0);
           satDummy.scale.setScalar(
             fieldSpec.defaultCrop === 'cabbage'
-              ? 1.85
+              ? 1.9
               : fieldSpec.defaultCrop === 'lettuce'
-              ? 1.45
+              ? 1.5
               : fieldSpec.defaultCrop === 'flower'
-              ? 1.55
+              ? 1.65
               : isEggplant
-              ? 1.3
-              : 1.05
+              ? 1.35
+              : 1.12
           );
           satDummy.updateMatrix();
           accentInst.setMatrixAt(pIdx, satDummy.matrix);
         }
+        plantTint.setRGB(
+          0.9 + ((pIdx * 17) % 7) * 0.025,
+          0.92 + ((pIdx * 13) % 7) * 0.02,
+          0.88 + ((pIdx * 11) % 7) * 0.02
+        );
+        canopyInst.setColorAt(pIdx, plantTint);
         pIdx++;
       }
     }
     canopyInst.instanceMatrix.needsUpdate = true;
+    if (canopyInst.instanceColor) canopyInst.instanceColor.needsUpdate = true;
     canopyInst.frustumCulled = false;
     canopyInst.computeBoundingSphere();
     accentInst.instanceMatrix.needsUpdate = true;
@@ -534,26 +617,81 @@ export function buildGameEnvironments(
     accentInst.computeBoundingSphere();
     satGroup.add(canopyInst, accentInst);
 
-    // Inter-row furrow weeds across the 8.8m x 6.4m zone
-    const weedCount = 44;
-    const satWeedInst = new THREE.InstancedMesh(satWeedGeo, satWeedMat, weedCount);
-    const furrowBands = [-2.07, -1.38, -0.69, 0, 0.69, 1.38, 2.07];
-    for (let wi = 0; wi < weedCount; wi++) {
-      const wx = -3.3 + ((wi * 37) % 100) / 100 * 6.6;
-      const wz = furrowBands[wi % furrowBands.length] + (((wi * 13) % 7) - 3) * 0.03;
-      satDummy.position.set(wx, 0.028, wz);
-      satDummy.rotation.set(0, wi * 0.9, 0);
-      satDummy.scale.setScalar(0.9 + (wi % 4) * 0.14);
-      satDummy.updateMatrix();
-      satWeedInst.setMatrixAt(wi, satDummy.matrix);
+    // Seed 22 real interactive weeds along the inter-row furrows of each crop field
+    for (let wi = 0; wi < 22; wi++) {
+      const lx = -3.35 + ((wi * 41 + fieldSpec.centerX * 7) % 100) / 100 * 6.7;
+      const lz = furrowBands[wi % furrowBands.length] + (((wi * 13) % 7) - 3) * 0.035;
+      estateWeeds.push({
+        id: estateWeeds.length,
+        fieldId: fieldSpec.id,
+        wx: fieldSpec.centerX + lx,
+        wz: fieldSpec.centerZ + lz,
+        yaw: wi * 0.9,
+        baseScale: 0.95 + (wi % 4) * 0.16,
+        kind: wi % 3,
+        progress: 0,
+        alive: true,
+        regrowTimer: 0,
+      });
     }
-    satWeedInst.instanceMatrix.needsUpdate = true;
-    satWeedInst.frustumCulled = false;
-    satWeedInst.computeBoundingSphere();
-    satGroup.add(satWeedInst);
 
     fieldGroup.add(satGroup);
   }
+
+  // Global InstancedMesh for ALL interactive estate weeds (live weeds + charred/cut stumps)
+  const estateWeedLiveInst = new THREE.InstancedMesh(satWeedGeo, satWeedMat, Math.max(1, estateWeeds.length));
+  const estateWeedCutGeo = trackGeo(new THREE.CircleGeometry(0.048, 10));
+  estateWeedCutGeo.rotateX(-Math.PI / 2);
+  const estateWeedCutMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b2615,
+      roughness: 0.96,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+  );
+  const estateWeedCutInst = new THREE.InstancedMesh(estateWeedCutGeo, estateWeedCutMat, Math.max(1, estateWeeds.length));
+  estateWeedLiveInst.frustumCulled = false;
+  estateWeedCutInst.frustumCulled = false;
+
+  const wDummy = new THREE.Object3D();
+  const wColor = new THREE.Color();
+  const updateEstateWeedInstance = (slot: EstateWeedSlot) => {
+    if (slot.alive) {
+      const shrink = Math.max(0.28, 1 - slot.progress * 0.72) * slot.baseScale;
+      wDummy.position.set(slot.wx, 0.03 * shrink, slot.wz);
+      wDummy.rotation.set(0, slot.yaw, 0);
+      wDummy.scale.set(shrink * 1.15, shrink * 1.1, shrink * 1.15);
+      wDummy.updateMatrix();
+      estateWeedLiveInst.setMatrixAt(slot.id, wDummy.matrix);
+      wColor.setHex(slot.kind === 0 ? 0x84cc16 : slot.kind === 1 ? 0x65a30d : 0xa3e635);
+      estateWeedLiveInst.setColorAt(slot.id, wColor);
+
+      wDummy.position.set(slot.wx, -1, slot.wz);
+      wDummy.scale.setScalar(0);
+      wDummy.updateMatrix();
+      estateWeedCutInst.setMatrixAt(slot.id, wDummy.matrix);
+    } else {
+      wDummy.position.set(slot.wx, -1, slot.wz);
+      wDummy.scale.setScalar(0);
+      wDummy.updateMatrix();
+      estateWeedLiveInst.setMatrixAt(slot.id, wDummy.matrix);
+
+      wDummy.position.set(slot.wx, 0.011, slot.wz);
+      wDummy.rotation.set(0, slot.yaw, 0);
+      wDummy.scale.setScalar(slot.baseScale);
+      wDummy.updateMatrix();
+      estateWeedCutInst.setMatrixAt(slot.id, wDummy.matrix);
+    }
+  };
+  for (const w of estateWeeds) {
+    updateEstateWeedInstance(w);
+  }
+  estateWeedLiveInst.instanceMatrix.needsUpdate = true;
+  if (estateWeedLiveInst.instanceColor) estateWeedLiveInst.instanceColor.needsUpdate = true;
+  estateWeedCutInst.instanceMatrix.needsUpdate = true;
+  fieldGroup.add(estateWeedLiveInst, estateWeedCutInst);
 
   // Clean soil furrows without scattered stones/pebbles
 
@@ -561,17 +699,19 @@ export function buildGameEnvironments(
   // REAL 3D NARROW ORGANIC GRASSY EARTHEN BUNDS (AILS) + LUSH CROP CARPETS
   // Aligned to the exact millimeter with the 260+ sub-fields painted below!
   // =========================================================================
-  const nearBundEdges = plainLayout.bundEdges.filter((e) => {
+  const nearBundEdges: Array<{ a: { x: number; z: number }; b: { x: number; z: number } }> = [];
+  for (const e of plainLayout.bundEdges) {
     if (
       Math.max(Math.abs(e.a.x), Math.abs(e.b.x)) > 92 ||
       Math.max(Math.abs(e.a.z), Math.abs(e.b.z)) > 82
     ) {
-      return false;
+      continue;
     }
-    const mx = (e.a.x + e.b.x) * 0.5;
-    const mz = (e.a.z + e.b.z) * 0.5;
-    return !isInsideExclusionZone(mx, mz, 0.15);
-  });
+    const subs = getClearBundSubSegments(e.a.x, e.a.z, e.b.x, e.b.z, 0.26, 0.45);
+    for (const s of subs) {
+      nearBundEdges.push(s);
+    }
+  }
 
   const nbDummy = new THREE.Object3D();
   const nbColor = new THREE.Color();
@@ -992,31 +1132,34 @@ export function buildGameEnvironments(
   pondWater.position.set(39.0, 0.008, -39.5);
   fieldGroup.add(pondWater);
 
-  // 1.5 Radiant Multi-Colored Flower Gardens (Marigold, Zinnia, Sunflower & Cosmos Beds)
+  // 1.5 Radiant Multi-Colored Flower Gardens positioned in open pockets around the estate
   const flowerGardenGroup = new THREE.Group();
   flowerGardenGroup.name = 'RadiantFlowerGardens';
   const flowerSoilMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0x5c4232, roughness: 0.94 })
   );
-  const flowerBedGeo = trackGeo(new THREE.BoxGeometry(6.2, 0.04, 2.8));
+  const flowerCurbMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x8a7558, roughness: 0.88 })
+  );
   const flowerBlossomGeo = trackGeo(new THREE.DodecahedronGeometry(0.08, 1));
   const flowerStemGeo = trackGeo(new THREE.CylinderGeometry(0.006, 0.008, 0.22, 5));
-  
-  const gardenCoords: [number, number][] = [
-    [0, -17.5],
-    [16.5, -4.5],
-    [-16.5, -4.5],
-    [16.5, 14.5],
-    [-16.5, 14.5],
-  ];
 
-  gardenCoords.forEach(([gx, gz]) => {
-    const bed = new THREE.Mesh(flowerBedGeo, flowerSoilMat);
-    bed.position.set(gx, 0.02, gz);
+  FLOWER_GARDENS.forEach((garden, gIdx) => {
+    const bedW = garden.halfW * 2;
+    const bedD = garden.halfD * 2;
+    const bed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(bedW, 0.045, bedD)), flowerSoilMat);
+    bed.position.set(garden.centerX, 0.022, garden.centerZ);
     bed.receiveShadow = true;
-    flowerGardenGroup.add(bed);
 
-    const numFlowers = 48;
+    const curbOuter = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(bedW + 0.16, 0.055, bedD + 0.16)),
+      flowerCurbMat
+    );
+    curbOuter.position.set(garden.centerX, 0.014, garden.centerZ);
+    curbOuter.receiveShadow = true;
+    flowerGardenGroup.add(curbOuter, bed);
+
+    const numFlowers = Math.round(bedW * 8);
     const flowerInst = new THREE.InstancedMesh(
       flowerBlossomGeo,
       trackMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 })),
@@ -1030,30 +1173,277 @@ export function buildGameEnvironments(
     const fdum = new THREE.Object3D();
     const fcol = new THREE.Color();
     const palette = [0xf59e0b, 0xec4899, 0xeab308, 0xa855f7, 0xf43f5e, 0x38bdf8];
+    const spanX = Math.max(1.2, bedW - 0.55);
+    const spanZ = Math.max(0.8, bedD - 0.55);
 
     for (let f = 0; f < numFlowers; f++) {
-      const fx = gx - 2.8 + ((f * 17) % 560) / 100;
-      const fz = gz - 1.1 + (((f * 23) % 7) / 7) * 2.2;
-      const colHex = palette[f % palette.length];
+      const fx = garden.centerX - spanX * 0.5 + (((f * 17 + gIdx * 7) % 100) / 100) * spanX;
+      const fz = garden.centerZ - spanZ * 0.5 + (((f * 23 + gIdx * 11) % 7) / 6) * spanZ;
+      const colHex = palette[(f + gIdx) % palette.length];
 
-      fdum.position.set(fx, 0.13, fz);
+      fdum.position.set(fx, 0.145, fz);
       fdum.scale.set(1, 1, 1);
       fdum.updateMatrix();
       flowerInst.setMatrixAt(f, fdum.matrix);
       fcol.setHex(colHex);
       flowerInst.setColorAt(f, fcol);
 
-      fdum.position.set(fx, 0.07, fz);
+      fdum.position.set(fx, 0.08, fz);
       fdum.scale.set(1, 1, 1);
       fdum.updateMatrix();
       stemInst.setMatrixAt(f, fdum.matrix);
     }
     flowerInst.instanceMatrix.needsUpdate = true;
     if (flowerInst.instanceColor) flowerInst.instanceColor.needsUpdate = true;
+    flowerInst.frustumCulled = false;
+    flowerInst.computeBoundingSphere();
     stemInst.instanceMatrix.needsUpdate = true;
+    stemInst.frustumCulled = false;
+    stemInst.computeBoundingSphere();
     flowerGardenGroup.add(flowerInst, stemInst);
   });
   fieldGroup.add(flowerGardenGroup);
+
+  // 1.6 Dedicated Solar EV Bot Charging Station (12 Bays, Canopy, Solar Array & Pedestals)
+  const chargingStationGroup = new THREE.Group();
+  chargingStationGroup.name = 'BotChargingStation';
+  chargingStationGroup.position.set(CHARGING_STATION_BOUNDS.centerX, 0, CHARGING_STATION_BOUNDS.centerZ);
+
+  const chgPadMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x5c6773, roughness: 0.88, metalness: 0.06 })
+  );
+  const chgApronMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x737d87,
+      roughness: 0.9,
+      metalness: 0.04,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+  );
+  const chgSteelMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.38, metalness: 0.72 })
+  );
+  const chgYellowTrimMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      roughness: 0.45,
+      metalness: 0.1,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    })
+  );
+  const chgCoilGlowMat = trackMat(
+    new THREE.MeshBasicMaterial({ color: 0x34d399 })
+  );
+  const chgSolarMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x0f2544, roughness: 0.22, metalness: 0.65 })
+  );
+
+  // Main concrete pad under canopy + south & east overflow bay aprons
+  const mainPad = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(CHARGING_STATION_BOUNDS.halfW * 2, 0.036, CHARGING_STATION_BOUNDS.halfD * 2)),
+    chgPadMat
+  );
+  mainPad.position.set(0, 0.018, 0);
+  mainPad.receiveShadow = true;
+  chargingStationGroup.add(mainPad);
+
+  const southApron = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(4.2, 0.022, 1.05)),
+    chgApronMat
+  );
+  southApron.position.set(-0.15, 0.011, 1.98);
+  southApron.receiveShadow = true;
+  chargingStationGroup.add(southApron);
+
+  const eastApron = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.08, 0.022, 3.25)),
+    chgApronMat
+  );
+  eastApron.position.set(2.75, 0.011, 0.15);
+  eastApron.receiveShadow = true;
+  chargingStationGroup.add(eastApron);
+
+  // Perimeter safety stripe around canopy pad
+  const curbN = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(4.15, 0.08)), chgYellowTrimMat);
+  curbN.rotation.x = -Math.PI / 2;
+  curbN.position.set(0, 0.038, -CHARGING_STATION_BOUNDS.halfD + 0.05);
+  const curbS = curbN.clone();
+  curbS.position.set(0, 0.038, CHARGING_STATION_BOUNDS.halfD - 0.05);
+  chargingStationGroup.add(curbN, curbS);
+
+  // 12 Charging bay pads + glowing inductive coils (6 covered + 6 overflow apron slots)
+  const bayFloorMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.72,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+  );
+  const bayPadGeo = trackGeo(new THREE.PlaneGeometry(0.92, 0.7));
+  bayPadGeo.rotateX(-Math.PI / 2);
+  const coilGeo = trackGeo(new THREE.RingGeometry(0.13, 0.185, 20));
+  coilGeo.rotateX(-Math.PI / 2);
+  const pedestalGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.86, 0.14));
+  const ledStripGeo = trackGeo(new THREE.BoxGeometry(0.11, 0.24, 0.03));
+
+  const overflowPostGeo = trackGeo(new THREE.BoxGeometry(0.11, 0.56, 0.11));
+  const tetherCordGeo = trackGeo(new THREE.CylinderGeometry(0.013, 0.013, 1.0, 8));
+  tetherCordGeo.rotateX(Math.PI / 2);
+  const tetherMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x10b981,
+      emissive: 0x059669,
+      emissiveIntensity: 0.75,
+      roughness: 0.35,
+    })
+  );
+  const plugOrbGeo = trackGeo(new THREE.SphereGeometry(0.032, 8, 8));
+  const plugOrbMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x34d399,
+      emissive: 0x10b981,
+      emissiveIntensity: 1.4,
+      roughness: 0.25,
+    })
+  );
+
+  const bayVisuals = new Map<
+    number,
+    {
+      pedX: number;
+      pedY: number;
+      pedZ: number;
+      cableMesh: THREE.Mesh;
+      plugMesh: THREE.Mesh;
+      coilMesh: THREE.Mesh;
+    }
+  >();
+
+  for (const slot of CHARGING_STATION_BOUNDS.dockSlots) {
+    const lx = slot.dockX - CHARGING_STATION_BOUNDS.centerX;
+    const lz = slot.dockZ - CHARGING_STATION_BOUNDS.centerZ;
+    const padY = slot.covered ? 0.038 : 0.024;
+
+    const bayFloor = new THREE.Mesh(bayPadGeo, bayFloorMat);
+    bayFloor.position.set(lx, padY, lz);
+    chargingStationGroup.add(bayFloor);
+
+    const coilMatClone = trackMat(chgCoilGlowMat.clone());
+    const coil = new THREE.Mesh(coilGeo, coilMatClone);
+    coil.position.set(lx, padY + 0.002, lz);
+    chargingStationGroup.add(coil);
+
+    let pedX = lx;
+    let pedY = 0.52;
+    let pedZ = lz;
+
+    if (slot.covered) {
+      pedZ = lz < 0 ? -1.16 : 1.16;
+      pedY = 0.58;
+      const ped = new THREE.Mesh(pedestalGeo, chgSteelMat);
+      ped.position.set(lx, 0.43, pedZ);
+      ped.castShadow = true;
+      const led = new THREE.Mesh(ledStripGeo, coilMatClone);
+      led.position.set(lx, 0.68, pedZ + (lz < 0 ? 0.07 : -0.07));
+      chargingStationGroup.add(ped, led);
+    } else {
+      pedX = slot.bayId >= 10 ? lx + 0.54 : lx;
+      pedZ = slot.bayId >= 10 ? lz : lz + 0.46;
+      pedY = 0.36;
+      const bollard = new THREE.Mesh(overflowPostGeo, chgSteelMat);
+      bollard.position.set(pedX, 0.28, pedZ);
+      bollard.castShadow = true;
+      chargingStationGroup.add(bollard);
+    }
+
+    const cableMesh = new THREE.Mesh(tetherCordGeo, tetherMat);
+    cableMesh.visible = false;
+    const plugMesh = new THREE.Mesh(plugOrbGeo, plugOrbMat);
+    plugMesh.visible = false;
+    chargingStationGroup.add(cableMesh, plugMesh);
+    bayVisuals.set(slot.bayId, {
+      pedX,
+      pedY,
+      pedZ,
+      cableMesh,
+      plugMesh,
+      coilMesh: coil,
+    });
+  }
+
+  // Power Inverter & Battery Bank Cabinet on East edge of canopy pad
+  const cabinet = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.26, 1.24, 0.78)), chgSteelMat);
+  cabinet.position.set(1.94, 0.62, 0);
+  cabinet.castShadow = true;
+  const cabinetMeter = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.03, 0.36, 0.16)), chgCoilGlowMat);
+  cabinetMeter.position.set(1.8, 0.86, 0);
+  chargingStationGroup.add(cabinet, cabinetMeter);
+
+  // 4 Steel Canopy Pillars supporting angled Solar Roof Deck
+  const pillarGeo = trackGeo(
+    new THREE.CylinderGeometry(0.055, 0.068, CHARGING_STATION_BOUNDS.canopyHeight, 10)
+  );
+  for (const [px, pz] of CHARGING_STATION_BOUNDS.pillarOffsets) {
+    const post = new THREE.Mesh(pillarGeo, chgSteelMat);
+    post.position.set(px, CHARGING_STATION_BOUNDS.canopyHeight * 0.5, pz);
+    post.castShadow = true;
+    chargingStationGroup.add(post);
+  }
+
+  const roofFrame = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(4.32, 0.11, 2.82)),
+    chgSteelMat
+  );
+  roofFrame.position.set(0, CHARGING_STATION_BOUNDS.canopyHeight + 0.055, 0);
+  roofFrame.castShadow = true;
+  chargingStationGroup.add(roofFrame);
+
+  const solarPanelGeo = trackGeo(new THREE.BoxGeometry(1.22, 0.035, 1.12));
+  for (const sx of [-1.35, 0, 1.35]) {
+    for (const sz of [-0.62, 0.62]) {
+      const panel = new THREE.Mesh(solarPanelGeo, chgSolarMat);
+      panel.position.set(sx, CHARGING_STATION_BOUNDS.canopyHeight + 0.19, sz);
+      panel.rotation.x = 0.16;
+      chargingStationGroup.add(panel);
+    }
+  }
+
+  // Crisp Station Fascia Sign Texture
+  const makeStationSignTex = (text: string) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 112;
+    const cctx = canvas.getContext('2d')!;
+    cctx.fillStyle = '#0c1f17';
+    cctx.fillRect(0, 0, 512, 112);
+    cctx.strokeStyle = '#34d399';
+    cctx.lineWidth = 6;
+    cctx.strokeRect(5, 5, 502, 102);
+    cctx.fillStyle = '#34d399';
+    cctx.font = 'bold 28px sans-serif';
+    cctx.textAlign = 'center';
+    cctx.textBaseline = 'middle';
+    cctx.fillText(text, 256, 56);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return trackTex(tex);
+  };
+  const chgSignTex = makeStationSignTex('SOLAR BOT CHARGING STATION');
+  const chgSignMat = trackMat(new THREE.MeshBasicMaterial({ map: chgSignTex }));
+  const westSign = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(2.2, 0.34)), chgSignMat);
+  westSign.position.set(-2.18, CHARGING_STATION_BOUNDS.canopyHeight + 0.06, 0);
+  westSign.rotation.y = -Math.PI / 2;
+  const southSign = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(2.2, 0.34)), chgSignMat);
+  southSign.position.set(0, CHARGING_STATION_BOUNDS.canopyHeight + 0.06, 1.43);
+  chargingStationGroup.add(westSign, southSign);
+
+  fieldGroup.add(chargingStationGroup);
 
   // 2. Two Distant Rural Farmers working out in neighboring fields (composite 3D figures)
   const buildFarmer = (fx: number, fz: number, yaw: number, shirtHex: number) => {
@@ -1365,8 +1755,8 @@ export function buildGameEnvironments(
     return og;
   };
 
-  // Pooled Instanced Particle System for grinder sparks / flame embers / laser vapor
-  const MAX_PARTICLES = 96;
+  // Pooled Instanced Particle System across entire estate (flames sparks, laser vapor, clippings, pest capture bursts)
+  const MAX_PARTICLES = 192;
   const particleSlots: ParticleSlot[] = Array.from({ length: MAX_PARTICLES }, () => ({
     active: false,
     age: 0,
@@ -1378,7 +1768,7 @@ export function buildGameEnvironments(
   let particleCursor = 0;
 
   const particleInst = new THREE.InstancedMesh(
-    trackGeo(new THREE.OctahedronGeometry(0.011, 0)),
+    trackGeo(new THREE.OctahedronGeometry(0.014, 0)),
     trackMat(new THREE.MeshBasicMaterial({ color: 0xffffff })),
     MAX_PARTICLES
   );
@@ -1388,42 +1778,155 @@ export function buildGameEnvironments(
     particleInst.setMatrixAt(i, zeroMat);
   }
   particleInst.instanceMatrix.needsUpdate = true;
-  heroPlotGroup.add(particleInst);
+  fieldGroup.add(particleInst);
 
   const pDummy = new THREE.Object3D();
   const pColor = new THREE.Color();
 
-  const spawnTreatmentParticles = (
+  const spawnWorldParticles = (
     wx: number,
     wz: number,
-    tool: TreatmentToolType,
+    kind: TreatmentToolType | 'pest',
     count = 10
   ) => {
     for (let i = 0; i < count; i++) {
       const slot = particleSlots[particleCursor];
+      const colorSlot = particleCursor;
       particleCursor = (particleCursor + 1) % MAX_PARTICLES;
       slot.active = true;
       slot.age = 0;
-      slot.life = 0.28 + Math.random() * 0.34;
-      slot.pos.set(wx + (Math.random() - 0.5) * 0.04, 0.03, wz + (Math.random() - 0.5) * 0.04);
+      slot.life = 0.28 + Math.random() * 0.36;
+      slot.pos.set(wx + (Math.random() - 0.5) * 0.05, 0.04, wz + (Math.random() - 0.5) * 0.05);
       const ang = Math.random() * Math.PI * 2;
-      const spd = 0.25 + Math.random() * 0.55;
-      slot.vel.set(Math.cos(ang) * spd, 0.45 + Math.random() * 0.65, Math.sin(ang) * spd);
-      slot.scale = 0.7 + Math.random() * 0.9;
+      const spd = 0.3 + Math.random() * 0.65;
+      slot.vel.set(Math.cos(ang) * spd, 0.5 + Math.random() * 0.72, Math.sin(ang) * spd);
+      slot.scale = 0.8 + Math.random() * 0.95;
 
-      if (tool === 'flame') {
+      if (kind === 'flame') {
         pColor.setHex(Math.random() > 0.35 ? 0xf97316 : 0xfef08a);
-      } else if (tool === 'laser') {
+      } else if (kind === 'laser') {
         pColor.setHex(Math.random() > 0.4 ? 0x38bdf8 : 0xe0f2fe);
+      } else if (kind === 'pest') {
+        pColor.setHex(Math.random() > 0.4 ? 0x10b981 : 0x38bdf8);
       } else {
         pColor.setHex(Math.random() > 0.45 ? 0x78502d : 0x84cc16);
       }
-      particleInst.setColorAt(particleCursor === 0 ? MAX_PARTICLES - 1 : particleCursor - 1, pColor);
+      particleInst.setColorAt(colorSlot, pColor);
     }
     if (particleInst.instanceColor) particleInst.instanceColor.needsUpdate = true;
   };
 
+  const spawnTreatmentParticles = (
+    hx: number,
+    hz: number,
+    tool: TreatmentToolType,
+    count = 10
+  ) => {
+    spawnWorldParticles(HERO_FIELD_OFFSET.x + hx, HERO_FIELD_OFFSET.z + hz, tool, count);
+  };
+
+  const findNearestEstateWeed = (
+    wx: number,
+    wz: number,
+    maxRadius = 0.88
+  ): EstateWeedTarget | null => {
+    let best: EstateWeedSlot | null = null;
+    let bestDistSq = maxRadius * maxRadius;
+    for (let i = 0; i < estateWeeds.length; i++) {
+      const w = estateWeeds[i];
+      if (!w.alive) continue;
+      const dx = w.wx - wx;
+      const dz = w.wz - wz;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = w;
+      }
+    }
+    if (!best) return null;
+    return {
+      id: best.id,
+      fieldId: best.fieldId,
+      wx: best.wx,
+      wz: best.wz,
+      dist: Math.sqrt(bestDistSq),
+    };
+  };
+
+  const treatEstateWeed = (
+    weedId: number,
+    tool: TreatmentToolType,
+    amount = 0.9
+  ): { eliminated: boolean; wx: number; wz: number } | null => {
+    const slot = estateWeeds[weedId];
+    if (!slot || !slot.alive) return null;
+    slot.progress = Math.min(1, slot.progress + amount);
+    let eliminated = false;
+    if (slot.progress >= 1) {
+      slot.alive = false;
+      slot.regrowTimer = 36 + (slot.id % 12);
+      eliminated = true;
+      spawnWorldParticles(slot.wx, slot.wz, tool, 14);
+    } else if (Math.random() < 0.65) {
+      spawnWorldParticles(slot.wx, slot.wz, tool, 5);
+    }
+    updateEstateWeedInstance(slot);
+    estateWeedLiveInst.instanceMatrix.needsUpdate = true;
+    estateWeedCutInst.instanceMatrix.needsUpdate = true;
+    return { eliminated, wx: slot.wx, wz: slot.wz };
+  };
+
+  const _tetherFrom = new THREE.Vector3();
+  const _tetherTo = new THREE.Vector3();
+  const syncChargingTethers = (docked: ChargingDockVisualState[], elapsed: number) => {
+    const dockedByBay = new Map<number, ChargingDockVisualState>();
+    for (const d of docked) {
+      dockedByBay.set(d.bayId, d);
+    }
+    for (const [bayId, bv] of bayVisuals.entries()) {
+      const active = dockedByBay.get(bayId);
+      const coilMat = bv.coilMesh.material as THREE.MeshStandardMaterial;
+      if (active) {
+        const lx = active.botX - CHARGING_STATION_BOUNDS.centerX;
+        const lz = active.botZ - CHARGING_STATION_BOUNDS.centerZ;
+        _tetherFrom.set(bv.pedX, bv.pedY, bv.pedZ);
+        _tetherTo.set(lx, 0.16, lz);
+        const dist = _tetherFrom.distanceTo(_tetherTo);
+        bv.cableMesh.position.lerpVectors(_tetherFrom, _tetherTo, 0.5);
+        bv.cableMesh.lookAt(_tetherTo);
+        bv.cableMesh.scale.set(1, 1, Math.max(0.05, dist));
+        bv.cableMesh.visible = true;
+        bv.plugMesh.position.copy(_tetherTo);
+        bv.plugMesh.scale.setScalar(0.9 + Math.sin(elapsed * 6 + bayId) * 0.25);
+        bv.plugMesh.visible = true;
+        coilMat.emissiveIntensity = 1.1 + Math.sin(elapsed * 5 + bayId) * 0.45;
+      } else {
+        bv.cableMesh.visible = false;
+        bv.plugMesh.visible = false;
+        coilMat.emissiveIntensity = 0.45;
+      }
+    }
+  };
+
   const updateParticles = (dt: number) => {
+    let regrewAny = false;
+    for (let i = 0; i < estateWeeds.length; i++) {
+      const w = estateWeeds[i];
+      if (!w.alive) {
+        w.regrowTimer -= dt;
+        if (w.regrowTimer <= 0) {
+          w.alive = true;
+          w.progress = 0;
+          updateEstateWeedInstance(w);
+          regrewAny = true;
+        }
+      }
+    }
+    if (regrewAny) {
+      estateWeedLiveInst.instanceMatrix.needsUpdate = true;
+      estateWeedCutInst.instanceMatrix.needsUpdate = true;
+    }
+
     let anyChanged = false;
     for (let i = 0; i < MAX_PARTICLES; i++) {
       const slot = particleSlots[i];
@@ -1841,11 +2344,16 @@ export function buildGameEnvironments(
     clearSoilPaint,
     syncFieldEntities,
     syncPathVisualization,
+    findNearestEstateWeed,
+    treatEstateWeed,
+    syncChargingTethers,
     spawnTreatmentParticles,
+    spawnWorldParticles,
     updateParticles,
     dispose() {
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
+      localTextures.forEach((t) => t.dispose());
     },
   };
 }

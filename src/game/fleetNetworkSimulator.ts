@@ -1,12 +1,16 @@
 import { TreatmentToolType } from './types';
 import {
   ALL_CULTIVATED_FIELDS,
+  CHARGING_STATION_BOUNDS,
   CONTROL_CENTER_BOUNDS,
+  ChargingDockSlot,
+  CultivatedPlotSpec,
   ESTATE_FIELD_BY_ID,
   ESTATE_FIELDS,
   ESTATE_HALF_X,
   ESTATE_HALF_Z,
   EstateFieldId,
+  FARM_SUB_ZONES,
   findNearestEstateField,
   getFieldForBotIndex,
 } from './worldLayout';
@@ -24,6 +28,7 @@ import {
   getCellWorldBounds,
   getTerrainEnergyMultiplierAtWorld,
   gridCellToWorld,
+  isChargingStationCell,
   isControlCenterCell,
   makeBarrierPreset,
   worldToGridCell,
@@ -39,7 +44,7 @@ import {
 
 export type { FleetPathingMode, StaticBarrierCell, StaticBarrierKind, WeatherOverlayConfig };
 
-export type BotCommandMode = 'auto' | 'patrol' | 'hold' | 'manual' | 'return';
+export type BotCommandMode = 'auto' | 'patrol' | 'hold' | 'manual' | 'return' | 'charge';
 
 export interface BotManualInput {
   forward: boolean;
@@ -59,7 +64,114 @@ export interface RadioSimConfig {
   gatewayFailed: boolean;
 }
 
-export type BotRole = 'weeding' | 'surveillance';
+export type BotRole = 'weeding' | 'surveillance' | 'pest_control';
+
+export type RobotClusterId =
+  | 'zone_a'
+  | 'zone_b'
+  | 'zone_c'
+  | 'scouts'
+  | 'pest_guards'
+  | 'all_weeding';
+
+export type TaskWaypointAction = 'transit' | 'inspect' | 'weed_sweep';
+
+export type MissionTaskStatus = 'idle' | 'active' | 'paused' | 'completed';
+
+export interface MissionTaskWaypoint {
+  id: string;
+  xM: number;
+  zM: number;
+  label: string;
+  action: TaskWaypointAction;
+  dwellSec?: number;
+}
+
+export interface ClusterMissionTask {
+  id: string;
+  title: string;
+  clusterId: RobotClusterId;
+  waypoints: MissionTaskWaypoint[];
+  loop: boolean;
+  status: MissionTaskStatus;
+  activeWaypointIdx: number;
+  completedLoops: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RobotClusterDescriptor {
+  id: RobotClusterId;
+  label: string;
+  shortCode: string;
+  description: string;
+  colorHex: string;
+  botIds: string[];
+}
+
+export const ROBOT_CLUSTERS: RobotClusterDescriptor[] = [
+  {
+    id: 'zone_a',
+    label: FARM_SUB_ZONES[0]?.label ?? 'Zone A: Wheat & Grain',
+    shortCode: FARM_SUB_ZONES[0]?.shortCode ?? 'ZA',
+    description: FARM_SUB_ZONES[0]?.description ?? 'Cereal grains & sweet corn production',
+    colorHex: '#059669',
+    botIds: [...(FARM_SUB_ZONES[0]?.assignedBotIds ?? ['rover-01', 'rover-07', 'rover-09'])],
+  },
+  {
+    id: 'zone_b',
+    label: FARM_SUB_ZONES[1]?.label ?? 'Zone B: Vegetable Crops',
+    shortCode: FARM_SUB_ZONES[1]?.shortCode ?? 'ZB',
+    description: FARM_SUB_ZONES[1]?.description ?? 'Precision vegetable plots',
+    colorHex: '#0284C7',
+    botIds: [
+      ...(FARM_SUB_ZONES[1]?.assignedBotIds ?? [
+        'rover-03',
+        'rover-04',
+        'rover-05',
+        'rover-08',
+        'rover-10',
+        'rover-12',
+      ]),
+    ],
+  },
+  {
+    id: 'zone_c',
+    label: FARM_SUB_ZONES[2]?.label ?? 'Zone C: Floral Garden',
+    shortCode: FARM_SUB_ZONES[2]?.shortCode ?? 'ZC',
+    description: FARM_SUB_ZONES[2]?.description ?? 'Specialty floral beds & marigold sanctuary',
+    colorHex: '#D97706',
+    botIds: [...(FARM_SUB_ZONES[2]?.assignedBotIds ?? ['rover-02', 'rover-06', 'rover-11'])],
+  },
+  {
+    id: 'scouts',
+    label: 'Perimeter Scouts',
+    shortCode: 'SCT',
+    description: 'High-speed surveillance units sweeping estate perimeters & lanes',
+    colorHex: '#7C3AED',
+    botIds: ['scout-01', 'scout-02', 'scout-03', 'scout-04'],
+  },
+  {
+    id: 'pest_guards',
+    label: 'Pest Guardian Bots',
+    shortCode: 'PST',
+    description: 'Ultrasonic & scoop interceptor rovers protecting crops from field mice',
+    colorHex: '#0EA5E9',
+    botIds: ['pest-01', 'pest-02'],
+  },
+  {
+    id: 'all_weeding',
+    label: 'All Weeding Fleet',
+    shortCode: 'ALL',
+    description: 'Coordinated estate-wide patrol across all weeding rovers',
+    colorHex: '#174D36',
+    botIds: Array.from({ length: 12 }, (_, i) => `rover-${String(i + 1).padStart(2, '0')}`),
+  },
+];
+
+export function getRobotClusterDescriptor(clusterId: RobotClusterId): RobotClusterDescriptor {
+  return ROBOT_CLUSTERS.find((c) => c.id === clusterId) ?? ROBOT_CLUSTERS[0];
+}
 
 export type CollaborativePathMode = 'sector_split' | 'row_sync' | 'adaptive_swarm';
 
@@ -89,6 +201,42 @@ export interface CoverageHeatmapSnapshot {
   covered_cell_count: number;
   total_walkable_cells: number;
   covered_area_pct: number;
+}
+
+export type HeatmapOverlayMode = 'weed_density' | 'coverage' | 'off';
+
+export type WeedDensityZoneStatus = 'high_weed' | 'moderate_weed' | 'cleared';
+
+export interface WeedDensityHeatmapCellRecord {
+  col: number;
+  row: number;
+  xM: number;
+  zM: number;
+  fieldId: string;
+  fieldLabel: string;
+  cropName: string;
+  zoneLabel: string;
+  initialWeedDensity: number; // baseline weeds per m² before historical missions
+  residualWeedDensity: number; // normalized 0..1 (0 = cleared, 1 = peak weed density)
+  residualWeedsPerM2: number; // remaining weeds per m²
+  clearedWeeds: number; // historical + live weeds eradicated in cell
+  clearancePct: number; // 0..100
+  historicalSweeps: number; // historical mission cycles covering cell
+  zoneStatus: WeedDensityZoneStatus;
+}
+
+export interface WeedDensityHeatmapSnapshot {
+  cols: number;
+  rows: number;
+  cells: WeedDensityHeatmapCellRecord[];
+  total_crop_cells: number;
+  cleared_cells: number;
+  moderate_cells: number;
+  high_weed_cells: number;
+  avg_clearance_pct: number;
+  avg_residual_weeds_m2: number;
+  total_historical_weeds_cleared: number;
+  historical_cycles_count: number;
 }
 
 export interface BotEnergyEfficiencyRecord {
@@ -231,6 +379,7 @@ export interface SimRobotNode {
     | 'HOLD'
     | 'MANUAL'
     | 'RETURNING'
+    | 'CHARGING'
     | 'LOCAL_FALLBACK';
   activityText: string;
   estopOk: boolean;
@@ -252,6 +401,8 @@ export interface SimRobotNode {
   instantPowerW: number;
   batteryVoltageV: number;
   motorCurrentA: number;
+  activeMissionTaskId: string | null;
+  taskDwellUntilS: number;
 }
 
 export interface EnvSensorNode {
@@ -313,6 +464,9 @@ export interface FleetDigitalTwinSnapshot {
   total_devices: number;
   weeding_devices: number;
   surveillance_devices: number;
+  pest_control_devices: number;
+  charging_devices: number;
+  pests_cleared: number;
   online_devices: number;
   direct_devices: number;
   mesh_devices: number;
@@ -370,6 +524,7 @@ export interface FleetDigitalTwinSnapshot {
     hop_count: number;
     is_supervisory: boolean;
     command_mode: BotCommandMode;
+    active_task_id: string | null;
     tool: TreatmentToolType;
     firing: boolean;
     lidar_enabled: boolean;
@@ -414,6 +569,7 @@ export interface FleetDigitalTwinSnapshot {
   }>;
   audit_log: SecurityAuditEvent[];
   schedules: WeedingCycleSchedule[];
+  mission_tasks: ClusterMissionTask[];
   scheduler_meta: {
     backend_name: string;
     revision: number;
@@ -448,6 +604,7 @@ export interface FleetDigitalTwinSnapshot {
   pathing_mode: FleetPathingMode;
   collaborative_links: CollaborativeLinkRecord[];
   coverage_heatmap: CoverageHeatmapSnapshot;
+  weed_density_heatmap: WeedDensityHeatmapSnapshot;
   fleet_efficiency_telemetry: FleetEfficiencyMetricSnapshot;
   battery_discharge_history: FleetBatteryDischargeSample[];
   battery_discharge_summary: FleetBatteryDischargeSummary;
@@ -541,7 +698,26 @@ export class FleetDigitalTwinSimulator {
   private coveragePassGrid: Uint16Array = new Uint16Array(
     COVERAGE_HEATMAP_COLS * COVERAGE_HEATMAP_ROWS
   );
+  private weedPlotLookup: Array<CultivatedPlotSpec | null> = new Array(
+    COVERAGE_HEATMAP_COLS * COVERAGE_HEATMAP_ROWS
+  ).fill(null);
+  private weedInitialDensityGrid: Float32Array = new Float32Array(
+    COVERAGE_HEATMAP_COLS * COVERAGE_HEATMAP_ROWS
+  );
+  private weedHistClearanceGrid: Float32Array = new Float32Array(
+    COVERAGE_HEATMAP_COLS * COVERAGE_HEATMAP_ROWS
+  );
+  private weedLiveClearedCountGrid: Float32Array = new Float32Array(
+    COVERAGE_HEATMAP_COLS * COVERAGE_HEATMAP_ROWS
+  );
+  private weedHistSweepsGrid: Uint16Array = new Uint16Array(
+    COVERAGE_HEATMAP_COLS * COVERAGE_HEATMAP_ROWS
+  );
   private lastStampCellByBot: Map<string, number> = new Map();
+  private autoDispatchedChargeIds: Set<string> = new Set();
+  private missionTasks: ClusterMissionTask[] = [];
+  private pestsCleared = 0;
+  private liveMiceTargets: Array<{ id: number; xM: number; zM: number; active: boolean }> = [];
 
   public config: RadioSimConfig = {
     latencyMs: 45,
@@ -557,6 +733,7 @@ export class FleetDigitalTwinSimulator {
     this.loadFleetConfigFromBackend();
     this.loadMissionHistoryFromBackend();
     this.loadSchedulesFromBackend();
+    this.loadMissionTasksFromBackend();
     this.loadStaticBarriersFromBackend();
     this.loadDynamicObstaclesSettingFromBackend();
     this.loadPathingModeFromBackend();
@@ -595,10 +772,14 @@ export class FleetDigitalTwinSimulator {
     this.coverageHeatGrid.fill(0);
     this.coveragePassGrid.fill(0);
     this.lastStampCellByBot.clear();
+    this.autoDispatchedChargeIds.clear();
 
+    this.pestsCleared = 0;
+    this.liveMiceTargets = [];
     const tools: TreatmentToolType[] = ['flame', 'grinder', 'laser'];
 
-    // Initialize 12 autonomous weeding rovers distributed across all 12 primary zones
+    // Initialize 12 autonomous weeding rovers distributed across primary zones,
+    // with 2 units (rover-11, rover-12) physically docked and charging inside Bays #1 & #2.
     for (let i = 0; i < 12; i++) {
       const field = getFieldForBotIndex(i);
       this.coveredFieldIds.add(field.id);
@@ -606,40 +787,72 @@ export class FleetDigitalTwinSimulator {
       const nextField = ALL_CULTIVATED_FIELDS[nextTargetIdx];
       const id = `rover-${String(i + 1).padStart(2, '0')}`;
       const tool = tools[i % tools.length];
-      const startPhase: 'work' | 'transit' = i === 0 ? 'work' : i % 2 === 1 ? 'transit' : 'work';
+      const startsDockedCharging = i === 10 || i === 11;
+      const dockSlot = CHARGING_STATION_BOUNDS.dockSlots[i === 10 ? 0 : 1];
+      const startPhase: 'work' | 'transit' = i === 0 || (!startsDockedCharging && i % 4 !== 3) ? 'work' : 'transit';
+
+      if (startsDockedCharging) {
+        this.autoDispatchedChargeIds.add(id);
+      }
+
+      const startX = startsDockedCharging
+        ? dockSlot.dockX
+        : field.centerX + (this.rand() - 0.5) * 3.4;
+      const startZ = startsDockedCharging
+        ? dockSlot.dockZ
+        : field.centerZ + (this.rand() - 0.5) * 2.2;
+      const initialBattery = startsDockedCharging
+        ? i === 10
+          ? 34
+          : 46
+        : i === 8
+        ? 31
+        : i === 9
+        ? 39
+        : Math.round(74 + this.rand() * 24);
+
       this.robots.push({
         deviceId: id,
         role: 'weeding',
-        fieldId: field.id,
+        fieldId: startsDockedCharging ? findNearestEstateField(startX, startZ).id : field.id,
         isSupervisory: i === 0,
-        xM: field.centerX + (this.rand() - 0.5) * 3.4,
-        zM: field.centerZ + (this.rand() - 0.5) * 2.2,
-        headingRad: (i * 1.1) % (Math.PI * 2),
-        speedMps: startPhase === 'transit' ? 1.15 : 0.52 + this.rand() * 0.16,
-        nextTurnAt: 1.4 + this.rand() * 2.4,
-        commandMode: 'auto',
+        xM: startX,
+        zM: startZ,
+        headingRad: startsDockedCharging ? dockSlot.facingRad : (i * 1.1) % (Math.PI * 2),
+        speedMps: startsDockedCharging ? 0 : startPhase === 'transit' ? 1.15 : 0.52 + this.rand() * 0.16,
+        nextTurnAt: 0.9 + this.rand() * 1.8,
+        commandMode: startsDockedCharging ? 'charge' : 'auto',
         roamPhase: startPhase,
         targetFieldIdx: startPhase === 'transit' ? nextTargetIdx : i,
-        targetX:
-          (startPhase === 'transit' ? nextField.centerX : field.centerX) +
-          (this.rand() - 0.5) * 4.4,
-        targetZ:
-          (startPhase === 'transit' ? nextField.centerZ : field.centerZ) +
-          (this.rand() - 0.5) * 3.0,
-        phaseUntilS: 4.0 + this.rand() * 5.0,
+        targetX: startsDockedCharging
+          ? dockSlot.dockX
+          : (startPhase === 'transit' ? nextField.centerX : field.centerX) +
+            (this.rand() - 0.5) * 4.4,
+        targetZ: startsDockedCharging
+          ? dockSlot.dockZ
+          : (startPhase === 'transit' ? nextField.centerZ : field.centerZ) +
+            (this.rand() - 0.5) * 3.0,
+        phaseUntilS: 6.5 + this.rand() * 6.0,
         tool,
         firing: false,
         lidarEnabled: this.lidarConfig.enabled,
         weedsCleared: 4 + (i % 5) * 2,
         anomaliesDetected: 0,
-        recharging: false,
-        batteryPct: Math.round(78 + this.rand() * 21),
+        recharging: startsDockedCharging,
+        batteryPct: initialBattery,
         sequence: 100 + i * 7,
-        state: i === 0 ? 'SUPERVISORY' : i % 2 === 0 ? 'WEEDING' : 'AUTO',
-        activityText:
-          startPhase === 'transit'
-            ? `Roaming to ${nextField.shortLabel} (${nextField.defaultCrop})`
-            : `Weeding ${field.shortLabel} (${tool})`,
+        state: startsDockedCharging
+          ? 'CHARGING'
+          : i === 0
+          ? 'SUPERVISORY'
+          : startPhase === 'work'
+          ? 'WEEDING'
+          : 'AUTO',
+        activityText: startsDockedCharging
+          ? `Charging Bay #${dockSlot.bayId} (${initialBattery}%)`
+          : startPhase === 'transit'
+          ? `Roaming to ${nextField.shortLabel} (${nextField.defaultCrop})`
+          : `Weeding ${field.shortLabel} (${tool})`,
         estopOk: true,
         watchdogOk: true,
         online: true,
@@ -656,9 +869,11 @@ export class FleetDigitalTwinSimulator {
         coordinationPartnerId: null,
         distanceTraveledM: Number((24 + (i % 4) * 5.5).toFixed(1)),
         energyConsumedWh: Number((2.9 + (i % 3) * 0.75 + (tool === 'laser' ? 0.55 : tool === 'grinder' ? 0.35 : 0.15)).toFixed(2)),
-        instantPowerW: tool === 'laser' ? 46 : tool === 'grinder' ? 42 : 38,
+        instantPowerW: startsDockedCharging ? 11.5 : tool === 'laser' ? 46 : tool === 'grinder' ? 42 : 38,
         batteryVoltageV: 24.3,
-        motorCurrentA: 1.52,
+        motorCurrentA: startsDockedCharging ? 0.05 : 1.52,
+        activeMissionTaskId: null,
+        taskDwellUntilS: 0,
       });
     }
 
@@ -715,6 +930,66 @@ export class FleetDigitalTwinSimulator {
         instantPowerW: 36,
         batteryVoltageV: 24.5,
         motorCurrentA: 2.15,
+        activeMissionTaskId: null,
+        taskDwellUntilS: 0,
+      });
+    }
+
+    // Initialize 2 dedicated Pest-Guardian Mouse Interceptor Bots patrolling field beds & edges
+    const pestStarts = [
+      { id: 'pest-01', x: 9.2, z: -6.8, targetFieldIdx: 1, heading: 0.4 },
+      { id: 'pest-02', x: -9.8, z: 7.4, targetFieldIdx: 5, heading: 2.4 },
+    ];
+    for (let pIdx = 0; pIdx < pestStarts.length; pIdx++) {
+      const ps = pestStarts[pIdx];
+      const field = findNearestEstateField(ps.x, ps.z);
+      this.robots.push({
+        deviceId: ps.id,
+        role: 'pest_control',
+        fieldId: field.id,
+        isSupervisory: false,
+        xM: ps.x,
+        zM: ps.z,
+        headingRad: ps.heading,
+        speedMps: 1.56,
+        nextTurnAt: 1.0,
+        commandMode: 'auto',
+        roamPhase: 'transit',
+        targetFieldIdx: ps.targetFieldIdx,
+        targetX: ESTATE_FIELDS[ps.targetFieldIdx].centerX,
+        targetZ: ESTATE_FIELDS[ps.targetFieldIdx].centerZ,
+        phaseUntilS: 4.5 + pIdx * 1.5,
+        tool: 'laser',
+        firing: false,
+        lidarEnabled: true,
+        weedsCleared: 0,
+        anomaliesDetected: 2 + pIdx,
+        recharging: false,
+        batteryPct: 88 - pIdx * 6,
+        sequence: 300 + pIdx * 11,
+        state: 'PATROL',
+        activityText: `Pest Guard · Scanning ${field.shortLabel} for mice`,
+        estopOk: true,
+        watchdogOk: true,
+        online: true,
+        linkMode: 'direct',
+        nextHopId: null,
+        hopCount: 1,
+        rssiDbm: -63,
+        snrDb: 13.1,
+        lastRxTime: 0,
+        ageS: 0,
+        pathWaypoints: [],
+        rerouteCount: 0,
+        userSpawned: false,
+        coordinationPartnerId: null,
+        distanceTraveledM: Number((28 + pIdx * 6.2).toFixed(1)),
+        energyConsumedWh: Number((2.4 + pIdx * 0.4).toFixed(2)),
+        instantPowerW: 41,
+        batteryVoltageV: 24.4,
+        motorCurrentA: 1.85,
+        activeMissionTaskId: null,
+        taskDwellUntilS: 0,
       });
     }
 
@@ -760,6 +1035,7 @@ export class FleetDigitalTwinSimulator {
     this.recomputeAllBotPaths(false);
     this.updateCollaborativePartners();
     this.seedInitialCoverageHeatmap();
+    this.seedHistoricalWeedDensityGrid();
     this.seedInitialDischargeHistory();
     this.pushAudit(
       'OK',
@@ -892,6 +1168,12 @@ export class FleetDigitalTwinSimulator {
         const idx = nr * COVERAGE_HEATMAP_COLS + nc;
         const kernel = dc === 0 && dr === 0 ? 1.0 : Math.abs(dc) + Math.abs(dr) === 1 ? 0.34 : 0.14;
         this.coverageHeatGrid[idx] = Math.min(1, this.coverageHeatGrid[idx] + weight * kernel);
+        if (isWorking && this.weedPlotLookup[idx] !== null) {
+          this.weedLiveClearedCountGrid[idx] = Math.min(
+            60,
+            this.weedLiveClearedCountGrid[idx] + weight * kernel * 2.1
+          );
+        }
       }
     }
 
@@ -901,6 +1183,224 @@ export class FleetDigitalTwinSimulator {
     } else if (isWorking && this.coveragePassGrid[centerIdx] === 0 && !this.isHeatmapCellInHub(center.col, center.row)) {
       this.coveragePassGrid[centerIdx] = 1;
     }
+  }
+
+  private getZoneLabelForPlot(plotId: string): string {
+    const zone = FARM_SUB_ZONES.find((z) => z.fieldIds.includes(plotId as EstateFieldId));
+    if (zone) return zone.label;
+    if (plotId.includes('ne') || plotId.includes('nw')) return 'Outer Terrace · Zone A/C';
+    return 'Outer Terrace · Zone B';
+  }
+
+  private seedHistoricalWeedDensityGrid(): void {
+    this.weedPlotLookup.fill(null);
+    this.weedInitialDensityGrid.fill(0);
+    this.weedHistClearanceGrid.fill(0);
+    this.weedLiveClearedCountGrid.fill(0);
+    this.weedHistSweepsGrid.fill(0);
+
+    const cellW = (ESTATE_HALF_X * 2) / COVERAGE_HEATMAP_COLS;
+    const cellH = (ESTATE_HALF_Z * 2) / COVERAGE_HEATMAP_ROWS;
+
+    // Historical mission coverage & intensity calibration from persisted missionHistory
+    const cycles = this.missionHistory.length > 0 ? this.missionHistory : this.buildDefaultMissionHistory();
+    const cycleCount = cycles.length;
+    const avgHistCov =
+      cycles.reduce((acc, h) => acc + h.areaCoveragePct, 0) / Math.max(1, cycleCount) / 100;
+
+    // Assign each grid cell to any cultivated plot it overlaps, and seed realistic agronomic
+    // spatial weed pressure vs historical mission clearance zones.
+    for (let row = 0; row < COVERAGE_HEATMAP_ROWS; row++) {
+      for (let col = 0; col < COVERAGE_HEATMAP_COLS; col++) {
+        if (this.isHeatmapCellInHub(col, row)) continue;
+        const cx = -ESTATE_HALF_X + (col + 0.5) * cellW;
+        const cz = -ESTATE_HALF_Z + (row + 0.5) * cellH;
+
+        let matchedPlot: CultivatedPlotSpec | null = null;
+        for (const plot of ALL_CULTIVATED_FIELDS) {
+          const halfOverlapX = plot.plotHalfW + cellW * 0.42;
+          const halfOverlapZ = plot.plotHalfD + cellH * 0.42;
+          if (
+            Math.abs(cx - plot.centerX) <= halfOverlapX &&
+            Math.abs(cz - plot.centerZ) <= halfOverlapZ
+          ) {
+            matchedPlot = plot;
+            break;
+          }
+        }
+        if (!matchedPlot) continue;
+
+        const idx = row * COVERAGE_HEATMAP_COLS + col;
+        this.weedPlotLookup[idx] = matchedPlot;
+
+        const localXNorm = (cx - matchedPlot.centerX) / Math.max(1, matchedPlot.plotHalfW);
+        const localZNorm = (cz - matchedPlot.centerZ) / Math.max(1, matchedPlot.plotHalfD);
+        const edgeDist = Math.min(1.25, Math.hypot(localXNorm * 0.8, localZNorm * 0.95));
+
+        // Deterministic organic weed patch wave + perimeter moisture/edge pressure
+        const wave =
+          0.5 +
+          0.3 * Math.sin(cx * 0.37 + cz * 0.29) +
+          0.2 * Math.cos(cx * 0.61 - cz * 0.47);
+        const cropPressureBias =
+          matchedPlot.defaultCrop === 'chili' || matchedPlot.defaultCrop === 'flower'
+            ? 1.16
+            : matchedPlot.defaultCrop === 'strawberry' || matchedPlot.defaultCrop === 'eggplant'
+            ? 1.08
+            : matchedPlot.defaultCrop === 'corn'
+            ? 0.96
+            : 0.92;
+
+        // Specific high-weed pockets on outer corners & neglected eastern/western perimeter strips
+        const isHighWeedPocket =
+          matchedPlot.id === 'far_east' ||
+          matchedPlot.id === 'far_west' ||
+          matchedPlot.id === 'corner_ne' ||
+          matchedPlot.id === 'corner_sw' ||
+          (matchedPlot.id === 'east' && localXNorm > 0.15) ||
+          (matchedPlot.id === 'southeast' && localZNorm > 0.1) ||
+          (matchedPlot.id === 'northwest' && localXNorm < -0.15) ||
+          (matchedPlot.id === 'corner_nw' && localZNorm < 0.05) ||
+          (matchedPlot.id === 'corner_se' && localXNorm > 0.05);
+
+        // Cleared-zone priority plots around central hub & interior rows covered in Cycles 01..07
+        const isClearedCorePlot =
+          matchedPlot.id === 'north' ||
+          matchedPlot.id === 'south' ||
+          matchedPlot.id === 'west' ||
+          matchedPlot.id === 'northeast' ||
+          matchedPlot.id === 'far_north' ||
+          matchedPlot.id === 'far_south' ||
+          matchedPlot.id === 'southwest';
+
+        const initialWeedsPerM2 = Math.max(
+          4.2,
+          Math.min(
+            18.5,
+            (7.2 + wave * 6.4 + edgeDist * 2.1) * cropPressureBias +
+              (isHighWeedPocket ? 2.8 : 0)
+          )
+        );
+
+        // Compute historical clearance fraction (0.08..0.95) across prior cycles
+        let histClearFrac: number;
+        let sweeps: number;
+        if (isClearedCorePlot && edgeDist < 0.85) {
+          histClearFrac = Math.min(0.95, 0.72 + (1 - edgeDist) * 0.19 + (avgHistCov - 0.8) * 0.3);
+          sweeps = Math.max(3, Math.round(cycleCount * (0.68 + (1 - edgeDist) * 0.25)));
+        } else if (isHighWeedPocket) {
+          histClearFrac = Math.max(0.08, Math.min(0.36, 0.28 - edgeDist * 0.14 + (1 - wave) * 0.1));
+          sweeps = Math.max(1, Math.round(cycleCount * 0.22));
+        } else {
+          histClearFrac = Math.max(
+            0.22,
+            Math.min(0.84, 0.52 + (0.6 - edgeDist) * 0.24 + (1 - wave) * 0.14)
+          );
+          sweeps = Math.max(1, Math.round(cycleCount * (0.45 + (1 - edgeDist) * 0.22)));
+        }
+
+        // Factor in initial seed coverage heatmap passes so actively swept cells align
+        const initCov = this.coverageHeatGrid[idx];
+        if (initCov > 0.25) {
+          histClearFrac = Math.min(0.96, histClearFrac + initCov * 0.14);
+          sweeps = Math.max(sweeps, Math.min(cycleCount, sweeps + 1));
+        }
+
+        this.weedInitialDensityGrid[idx] = Number(initialWeedsPerM2.toFixed(2));
+        this.weedHistClearanceGrid[idx] = Number(Math.max(0.05, Math.min(0.96, histClearFrac)).toFixed(3));
+        this.weedHistSweepsGrid[idx] = sweeps;
+      }
+    }
+  }
+
+  private buildWeedDensityHeatmapSnapshot(): WeedDensityHeatmapSnapshot {
+    const cells: WeedDensityHeatmapCellRecord[] = [];
+    const cellW = (ESTATE_HALF_X * 2) / COVERAGE_HEATMAP_COLS;
+    const cellH = (ESTATE_HALF_Z * 2) / COVERAGE_HEATMAP_ROWS;
+    const cellAreaM2 = cellW * cellH;
+
+    let clearedCells = 0;
+    let moderateCells = 0;
+    let highWeedCells = 0;
+    let sumClearancePct = 0;
+    let sumResidualWeedsM2 = 0;
+    let totalHistCleared = 0;
+
+    for (let row = 0; row < COVERAGE_HEATMAP_ROWS; row++) {
+      for (let col = 0; col < COVERAGE_HEATMAP_COLS; col++) {
+        const idx = row * COVERAGE_HEATMAP_COLS + col;
+        const plot = this.weedPlotLookup[idx];
+        if (!plot) continue;
+
+        const cx = -ESTATE_HALF_X + (col + 0.5) * cellW;
+        const cz = -ESTATE_HALF_Z + (row + 0.5) * cellH;
+        const initialDensity = this.weedInitialDensityGrid[idx];
+        const initialTotalWeeds = initialDensity * cellAreaM2;
+        const histCleared = initialTotalWeeds * this.weedHistClearanceGrid[idx];
+        const liveCleared = this.weedLiveClearedCountGrid[idx];
+        const totalClearedInCell = Math.min(initialTotalWeeds * 0.98, histCleared + liveCleared);
+        const clearanceRatio = Math.max(
+          0.02,
+          Math.min(0.98, totalClearedInCell / Math.max(0.1, initialTotalWeeds))
+        );
+        const clearancePct = Number((clearanceRatio * 100).toFixed(1));
+        const residualWeedsPerM2 = Number(
+          Math.max(0.2, initialDensity * (1 - clearanceRatio)).toFixed(1)
+        );
+        // Normalized 0..1 pressure scale (16 weeds/m² saturates to 1.0 high hotspot)
+        const residualWeedDensity = Number(
+          Math.max(0, Math.min(1, residualWeedsPerM2 / 12.5)).toFixed(3)
+        );
+
+        let zoneStatus: WeedDensityZoneStatus = 'moderate_weed';
+        if (residualWeedDensity >= 0.55 || clearancePct < 42) {
+          zoneStatus = 'high_weed';
+          highWeedCells++;
+        } else if (residualWeedDensity <= 0.27 || clearancePct >= 72) {
+          zoneStatus = 'cleared';
+          clearedCells++;
+        } else {
+          moderateCells++;
+        }
+
+        sumClearancePct += clearancePct;
+        sumResidualWeedsM2 += residualWeedsPerM2;
+        totalHistCleared += totalClearedInCell;
+
+        cells.push({
+          col,
+          row,
+          xM: Number(cx.toFixed(2)),
+          zM: Number(cz.toFixed(2)),
+          fieldId: plot.id,
+          fieldLabel: plot.label,
+          cropName: plot.defaultCrop,
+          zoneLabel: this.getZoneLabelForPlot(plot.id),
+          initialWeedDensity: Number(initialDensity.toFixed(1)),
+          residualWeedDensity,
+          residualWeedsPerM2,
+          clearedWeeds: Math.round(totalClearedInCell),
+          clearancePct,
+          historicalSweeps: this.weedHistSweepsGrid[idx] + (this.coveragePassGrid[idx] > 0 ? 1 : 0),
+          zoneStatus,
+        });
+      }
+    }
+
+    const totalCropCells = Math.max(1, cells.length);
+    return {
+      cols: COVERAGE_HEATMAP_COLS,
+      rows: COVERAGE_HEATMAP_ROWS,
+      cells,
+      total_crop_cells: cells.length,
+      cleared_cells: clearedCells,
+      moderate_cells: moderateCells,
+      high_weed_cells: highWeedCells,
+      avg_clearance_pct: Number((sumClearancePct / totalCropCells).toFixed(1)),
+      avg_residual_weeds_m2: Number((sumResidualWeedsM2 / totalCropCells).toFixed(1)),
+      total_historical_weeds_cleared: Math.round(totalHistCleared),
+      historical_cycles_count: this.missionHistory.length,
+    };
   }
 
   private seedInitialCoverageHeatmap(): void {
@@ -979,6 +1479,18 @@ export class FleetDigitalTwinSimulator {
     return this.robots.find((r) => r.deviceId === deviceId)?.commandMode ?? null;
   }
 
+  private getChargingDockSlot(idx: number): ChargingDockSlot {
+    const slots = CHARGING_STATION_BOUNDS.dockSlots;
+    const robot = this.robots[idx];
+    if (robot) {
+      const num = parseInt(robot.deviceId.replace(/\D/g, ''), 10);
+      if (Number.isFinite(num) && num > 0) {
+        return slots[(num + 1) % slots.length];
+      }
+    }
+    return slots[Math.max(0, idx) % slots.length];
+  }
+
   private computeActivityText(r: SimRobotNode): string {
     if (!r.online && r.commandMode !== 'manual' && r.commandMode !== 'hold') {
       return 'Local fallback (no radio)';
@@ -989,6 +1501,33 @@ export class FleetDigitalTwinSimulator {
     if (r.commandMode === 'hold') {
       return 'Holding position (standby)';
     }
+    if (r.commandMode === 'charge') {
+      const idx = Math.max(0, this.robots.indexOf(r));
+      const dock = this.getChargingDockSlot(idx);
+      const distDock = Math.hypot(dock.dockX - r.xM, dock.dockZ - r.zM);
+      if (r.recharging && distDock <= 0.65) {
+        return r.batteryPct >= 99
+          ? `Charged 100% · Bay #${dock.bayId}`
+          : `Charging Bay #${dock.bayId} (${Math.round(r.batteryPct)}%)`;
+      }
+      return `Heading to Charge Bay #${dock.bayId}`;
+    }
+    if (r.activeMissionTaskId) {
+      const task = this.missionTasks.find((t) => t.id === r.activeMissionTaskId);
+      if (task && task.status === 'active' && task.waypoints.length > 0) {
+        const wpIdx = Math.min(task.activeWaypointIdx, task.waypoints.length - 1);
+        const wp = task.waypoints[wpIdx];
+        const verb =
+          wp?.action === 'weed_sweep'
+            ? r.firing
+              ? 'Weeding'
+              : 'Sweep'
+            : wp?.action === 'inspect'
+            ? 'Inspect'
+            : 'Patrol';
+        return `${verb} WP ${wpIdx + 1}/${task.waypoints.length} · ${wp?.label || task.title}`;
+      }
+    }
     const targetPlot = ALL_CULTIVATED_FIELDS[r.targetFieldIdx % ALL_CULTIVATED_FIELDS.length];
     const curField = ESTATE_FIELD_BY_ID[r.fieldId];
     if (r.commandMode === 'return') {
@@ -997,6 +1536,11 @@ export class FleetDigitalTwinSimulator {
         return `Recharging at Hub (${Math.round(r.batteryPct)}%)`;
       }
       return distHub <= 5.2 ? 'Docked near Control Hub' : `Recalling from ${curField.shortLabel}`;
+    }
+    if (r.role === 'pest_control') {
+      return r.firing
+        ? `Pursuing field mouse near ${curField.shortLabel}`
+        : `Pest Guard · Patrolling ${curField.shortLabel}`;
     }
     if (r.role === 'surveillance') {
       const lidarTag = this.lidarConfig.enabled && r.lidarEnabled ? 'LiDAR' : 'Optical';
@@ -1009,11 +1553,11 @@ export class FleetDigitalTwinSimulator {
       return `Crossing to ${targetPlot.shortLabel} (${targetPlot.defaultCrop})`;
     }
     if (r.firing) {
-      return `Firing ${r.tool} in ${curField.shortLabel}`;
+      return `Cutting weed (${r.tool}) in ${curField.shortLabel}`;
     }
     return r.isSupervisory
       ? `Weeding ${curField.shortLabel} (${r.tool})`
-      : `Roaming ${curField.shortLabel} (${r.tool})`;
+      : `Scanning rows · ${curField.shortLabel} (${r.tool})`;
   }
 
   public resetEfficiencyTelemetry(): void {
@@ -1162,7 +1706,15 @@ export class FleetDigitalTwinSimulator {
     this.heroSyncActive = true;
     this.lastHeroSyncAtMs = Date.now();
     const hero = this.robots[0];
-    if (!hero || hero.commandMode === 'manual' || hero.commandMode === 'return') return;
+    if (
+      !hero ||
+      hero.activeMissionTaskId !== null ||
+      hero.commandMode === 'manual' ||
+      hero.commandMode === 'return' ||
+      hero.commandMode === 'charge'
+    ) {
+      return;
+    }
     const stepDist = Math.hypot(worldXM - hero.xM, worldZM - hero.zM);
     if (stepDist > 0.001 && stepDist < 3.0) {
       hero.distanceTraveledM += stepDist;
@@ -1177,6 +1729,56 @@ export class FleetDigitalTwinSimulator {
     hero.weedsCleared = weedsCleared;
     hero.activityText = this.computeActivityText(hero);
     this.stampCoverageAtWorld(hero.deviceId, worldXM, worldZM, firing ? 0.065 : 0.028, firing);
+  }
+
+  public notifyBotWeedCut(botId: string, wx: number, wz: number): void {
+    const bot = this.robots.find((r) => r.deviceId === botId);
+    if (!bot || bot.role !== 'weeding') return;
+    bot.weedsCleared += 1;
+    bot.firing = true;
+    const cell = this.worldToHeatmapCell(wx, wz);
+    const idx = cell.row * COVERAGE_HEATMAP_COLS + cell.col;
+    if (this.weedPlotLookup[idx] !== null) {
+      this.weedLiveClearedCountGrid[idx] = Math.min(60, this.weedLiveClearedCountGrid[idx] + 1.0);
+    }
+    this.stampCoverageAtWorld(bot.deviceId, wx, wz, 0.08, true);
+    bot.activityText = this.computeActivityText(bot);
+  }
+
+  public setBotLiveWeedEngage(
+    botId: string,
+    engaged: boolean,
+    aimHeadingRad?: number
+  ): void {
+    const bot = this.robots.find((r) => r.deviceId === botId);
+    if (!bot || bot.role !== 'weeding' || bot.commandMode === 'hold' || bot.commandMode === 'charge') return;
+    bot.firing = engaged;
+    if (engaged && typeof aimHeadingRad === 'number' && Number.isFinite(aimHeadingRad)) {
+      const diff = Math.atan2(Math.sin(aimHeadingRad - bot.headingRad), Math.cos(aimHeadingRad - bot.headingRad));
+      bot.headingRad += diff * 0.25;
+    }
+    bot.activityText = this.computeActivityText(bot);
+  }
+
+  public syncLiveMiceTargets(
+    mice: Array<{ id: number; xM: number; zM: number; active: boolean }>
+  ): void {
+    this.liveMiceTargets = mice;
+  }
+
+  public notifyPestCaptured(botId: string, xM: number, zM: number): void {
+    this.pestsCleared += 1;
+    const bot = this.robots.find((r) => r.deviceId === botId);
+    if (bot) {
+      bot.anomaliesDetected += 1;
+      bot.firing = false;
+      bot.activityText = `Captured crop mouse (${bot.anomaliesDetected} caught)`;
+    }
+    const field = findNearestEstateField(xM, zM);
+    this.pushAudit(
+      'OK',
+      `${botId} ultrasonic scoop intercepted crop-eating mouse in ${field.shortLabel} (total caught: ${this.pestsCleared}).`
+    );
   }
 
   public setManualControl(deviceId: string | null, input?: BotManualInput): void {
@@ -1224,28 +1826,39 @@ export class FleetDigitalTwinSimulator {
     }
 
     let count = 0;
-    for (const r of this.robots) {
+    for (let idx = 0; idx < this.robots.length; idx++) {
+      const r = this.robots[idx];
       const matches =
         target === 'all' || r.deviceId === target || r.fieldId === target;
       if (!matches) continue;
       if (mode === 'manual' && target === 'all') continue;
       r.commandMode = mode;
+      this.autoDispatchedChargeIds.delete(r.deviceId);
+      r.recharging = false;
       if (mode !== 'manual' && this.manualBotId === r.deviceId) {
         this.manualBotId = null;
       }
       if (mode === 'hold') {
         r.firing = false;
         r.state = 'HOLD';
+      } else if (mode === 'charge') {
+        r.firing = false;
+        r.state = 'CHARGING';
+        this.updateBotPath(r, idx, false);
       } else if (mode === 'return') {
+        r.activeMissionTaskId = null;
         r.firing = false;
         r.state = 'RETURNING';
+        this.updateBotPath(r, idx, false);
       } else if (mode === 'patrol') {
         r.firing = false;
         r.state = r.role === 'surveillance' ? 'SURVEILLANCE' : 'PATROL';
       } else if (mode === 'manual') {
+        r.activeMissionTaskId = null;
         this.manualBotId = r.deviceId;
         r.state = 'MANUAL';
       } else {
+        r.activeMissionTaskId = null;
         if (r.role === 'surveillance') {
           r.commandMode = 'patrol';
           r.firing = false;
@@ -1464,7 +2077,13 @@ export class FleetDigitalTwinSimulator {
   ): void {
     const activeBlocked = blockedSet ?? this.getCombinedBlockedSet();
     let goal: WorldPoint2D;
-    if (r.commandMode === 'return') {
+    if (r.commandMode === 'charge') {
+      const dock = this.getChargingDockSlot(idx);
+      const safeDock = this.ensureWalkableTarget(dock.dockX, dock.dockZ);
+      r.targetX = safeDock.xM;
+      r.targetZ = safeDock.zM;
+      goal = safeDock;
+    } else if (r.commandMode === 'return') {
       const dockAngle = (idx / Math.max(1, this.robots.length)) * Math.PI * 2;
       const dockRadius = 4.65;
       goal = this.ensureWalkableTarget(
@@ -1615,6 +2234,7 @@ export class FleetDigitalTwinSimulator {
       const key = cellKey(col, row);
       if (
         isControlCenterCell(col, row) ||
+        isChargingStationCell(col, row) ||
         this.blockedCellSet.has(key) ||
         this.dynamicCellSet.has(key) ||
         occupiedRobotCells.has(key)
@@ -1713,7 +2333,7 @@ export class FleetDigitalTwinSimulator {
     if (col < 0 || col >= OBSTACLE_GRID_COLS || row < 0 || row >= OBSTACLE_GRID_ROWS) {
       return false;
     }
-    if (blocked && isControlCenterCell(col, row)) {
+    if (blocked && (isControlCenterCell(col, row) || isChargingStationCell(col, row))) {
       return false;
     }
     const key = cellKey(col, row);
@@ -1741,7 +2361,8 @@ export class FleetDigitalTwinSimulator {
         b.col < OBSTACLE_GRID_COLS &&
         b.row >= 0 &&
         b.row < OBSTACLE_GRID_ROWS &&
-        !isControlCenterCell(b.col, b.row)
+        !isControlCenterCell(b.col, b.row) &&
+        !isChargingStationCell(b.col, b.row)
       ) {
         const key = cellKey(b.col, b.row);
         this.staticBarriers.set(key, { col: b.col, row: b.row, kind: b.kind });
@@ -1819,7 +2440,7 @@ export class FleetDigitalTwinSimulator {
     for (let i = 0; i < weedingBots.length; i++) {
       const bot = weedingBots[i];
       const robotIdx = this.robots.indexOf(bot);
-      if (bot.commandMode !== 'hold' && bot.commandMode !== 'manual' && bot.commandMode !== 'return') {
+      if (bot.commandMode !== 'hold' && bot.commandMode !== 'manual' && bot.commandMode !== 'return' && bot.commandMode !== 'charge') {
         this.pickNextRoamTarget(bot, robotIdx);
       }
     }
@@ -1865,7 +2486,8 @@ export class FleetDigitalTwinSimulator {
         b.col < OBSTACLE_GRID_COLS &&
         b.row >= 0 &&
         b.row < OBSTACLE_GRID_ROWS &&
-        !isControlCenterCell(b.col, b.row)
+        !isControlCenterCell(b.col, b.row) &&
+        !isChargingStationCell(b.col, b.row)
       ) {
         const key = cellKey(b.col, b.row);
         this.staticBarriers.set(key, { col: b.col, row: b.row, kind: b.kind });
@@ -1946,6 +2568,8 @@ export class FleetDigitalTwinSimulator {
             ? 'HOLD'
             : rec.commandMode === 'manual'
             ? 'MANUAL'
+            : rec.commandMode === 'charge'
+            ? 'CHARGING'
             : rec.commandMode === 'return'
             ? 'RETURNING'
             : isWeeding && rec.deviceId === 'rover-01'
@@ -1973,6 +2597,8 @@ export class FleetDigitalTwinSimulator {
         instantPowerW: rec.tool === 'laser' ? 46 : rec.tool === 'grinder' ? 42 : 38,
         batteryVoltageV: 24.75,
         motorCurrentA: 1.5,
+        activeMissionTaskId: null,
+        taskDwellUntilS: 0,
       };
       this.updateElectricalTelemetry(bot, bot.speedMps, weatherImpact.speedMultiplier);
       restoredRobots.push(bot);
@@ -1990,7 +2616,7 @@ export class FleetDigitalTwinSimulator {
     for (let i = 0; i < this.robots.length; i++) {
       const bot = this.robots[i];
       this.coveredFieldIds.add(bot.fieldId);
-      if (bot.commandMode !== 'hold' && bot.commandMode !== 'manual' && bot.commandMode !== 'return') {
+      if (bot.commandMode !== 'hold' && bot.commandMode !== 'manual' && bot.commandMode !== 'return' && bot.commandMode !== 'charge') {
         this.pickNextRoamTarget(bot, i);
       }
       bot.activityText = this.computeActivityText(bot);
@@ -2182,6 +2808,8 @@ export class FleetDigitalTwinSimulator {
       instantPowerW: tool === 'laser' ? 46 : tool === 'grinder' ? 42 : 38,
       batteryVoltageV: 24.92,
       motorCurrentA: 1.56,
+      activeMissionTaskId: null,
+      taskDwellUntilS: 0,
     };
 
     // Insert before surveillance scout bots so robots[0] remains rover-01 and scouts stay grouped
@@ -2472,6 +3100,20 @@ export class FleetDigitalTwinSimulator {
     };
     this.missionHistory = [...this.missionHistory.slice(-13), record];
     this.persistMissionHistoryToBackend();
+    // Fold newly cleared live weeds into archived historical baseline
+    const cellW = (ESTATE_HALF_X * 2) / COVERAGE_HEATMAP_COLS;
+    const cellH = (ESTATE_HALF_Z * 2) / COVERAGE_HEATMAP_ROWS;
+    const cellAreaM2 = cellW * cellH;
+    for (let i = 0; i < this.weedPlotLookup.length; i++) {
+      if (!this.weedPlotLookup[i]) continue;
+      const cap = Math.max(0.5, this.weedInitialDensityGrid[i] * cellAreaM2);
+      const liveFrac = this.weedLiveClearedCountGrid[i] / cap;
+      if (liveFrac > 0.01) {
+        this.weedHistClearanceGrid[i] = Math.min(0.96, this.weedHistClearanceGrid[i] + liveFrac * 0.45);
+        this.weedLiveClearedCountGrid[i] *= 0.55;
+        this.weedHistSweepsGrid[i] = Math.min(99, this.weedHistSweepsGrid[i] + 1);
+      }
+    }
     this.pushAudit(
       'OK',
       `Archived ${record.cycleLabel}: ${record.successRatePct}% mission success, ${record.areaCoveragePct}% area coverage (${record.anomaliesFlagged} anomalies).`
@@ -2833,6 +3475,517 @@ export class FleetDigitalTwinSimulator {
     }
   }
 
+  // ─── Cluster Mission Task Sequencing & Execution ────────────────────────
+
+  private static readonly MISSION_TASKS_STORAGE_KEY = 'agrirover_cluster_mission_tasks_v1';
+
+  private buildDefaultMissionTasks(): ClusterMissionTask[] {
+    const nowIso = new Date().toISOString();
+    return [
+      {
+        id: 'mtask-zone-a-grain',
+        title: 'Wheat & Grain Perimeter Sweep',
+        clusterId: 'zone_a',
+        loop: true,
+        status: 'idle',
+        activeWaypointIdx: 0,
+        completedLoops: 0,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        waypoints: [
+          { id: 'wp-za-1', xM: -12.0, zM: -10.5, label: 'West Wheat Corridor', action: 'weed_sweep', dwellSec: 1.4 },
+          { id: 'wp-za-2', xM: 0, zM: -10.5, label: 'North Tomato Hub', action: 'inspect', dwellSec: 1.0 },
+          { id: 'wp-za-3', xM: 0, zM: -22.5, label: 'Far North Corn Ridge', action: 'weed_sweep', dwellSec: 1.4 },
+          { id: 'wp-za-4', xM: -12.6, zM: -22.5, label: 'NW Grain Headland', action: 'transit', dwellSec: 0.4 },
+        ],
+      },
+      {
+        id: 'mtask-zone-c-floral',
+        title: 'Floral Sanctuary & Marigold Audit',
+        clusterId: 'zone_c',
+        loop: true,
+        status: 'idle',
+        activeWaypointIdx: 0,
+        completedLoops: 0,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        waypoints: [
+          { id: 'wp-zc-1', xM: 13.5, zM: -12.5, label: 'NE Marigold Terrace', action: 'inspect', dwellSec: 1.2 },
+          { id: 'wp-zc-2', xM: 15.2, zM: 6.2, label: 'East Floral Sanctuary', action: 'inspect', dwellSec: 1.2 },
+          { id: 'wp-zc-3', xM: 0, zM: 22.5, label: 'Far South Marigold', action: 'weed_sweep', dwellSec: 1.4 },
+          { id: 'wp-zc-4', xM: -12.0, zM: 12.5, label: 'SW Meadow Strip', action: 'weed_sweep', dwellSec: 1.4 },
+        ],
+      },
+      {
+        id: 'mtask-zone-b-veg',
+        title: 'Vegetable Plots & Charge Apron Check',
+        clusterId: 'zone_b',
+        loop: false,
+        status: 'idle',
+        activeWaypointIdx: 0,
+        completedLoops: 0,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        waypoints: [
+          { id: 'wp-zb-1', xM: 12.0, zM: 0, label: 'East Chili Rows', action: 'weed_sweep', dwellSec: 1.5 },
+          { id: 'wp-zb-2', xM: 12.0, zM: 12.5, label: 'SE Cabbage Terrace', action: 'weed_sweep', dwellSec: 1.5 },
+          { id: 'wp-zb-3', xM: 6.2, zM: 6.2, label: 'Charging Canopy Approach', action: 'inspect', dwellSec: 1.0 },
+          { id: 'wp-zb-4', xM: -25.5, zM: 0, label: 'Far West Chili Check', action: 'inspect', dwellSec: 1.0 },
+        ],
+      },
+    ];
+  }
+
+  private loadMissionTasksFromBackend(): void {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const raw = window.localStorage.getItem(
+          FleetDigitalTwinSimulator.MISSION_TASKS_STORAGE_KEY
+        );
+        if (raw) {
+          const parsed = JSON.parse(raw) as ClusterMissionTask[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            this.missionTasks = parsed.map((t) => ({
+              ...t,
+              // Always start idle cleanly on fresh simulator instance until operator dispatches
+              status: t.status === 'active' ? 'paused' : t.status,
+              waypoints: Array.isArray(t.waypoints) ? t.waypoints : [],
+            }));
+            return;
+          }
+        }
+      }
+    } catch {
+      // Fall back to default seeded cluster mission tasks
+    }
+    this.missionTasks = this.buildDefaultMissionTasks();
+    this.persistMissionTasksToBackend();
+  }
+
+  private persistMissionTasksToBackend(): void {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(
+          FleetDigitalTwinSimulator.MISSION_TASKS_STORAGE_KEY,
+          JSON.stringify(this.missionTasks)
+        );
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  public getClusterBotIds(clusterId: RobotClusterId): string[] {
+    if (clusterId === 'all_weeding') {
+      return this.robots.filter((r) => r.role === 'weeding').map((r) => r.deviceId);
+    }
+    if (clusterId === 'scouts') {
+      return this.robots.filter((r) => r.role === 'surveillance').map((r) => r.deviceId);
+    }
+    if (clusterId === 'pest_guards') {
+      return this.robots.filter((r) => r.role === 'pest_control').map((r) => r.deviceId);
+    }
+    const desc = getRobotClusterDescriptor(clusterId);
+    const existingSet = new Set(this.robots.map((r) => r.deviceId));
+    return desc.botIds.filter((id) => existingSet.has(id));
+  }
+
+  public getMissionTasks(): ClusterMissionTask[] {
+    return this.missionTasks.map((t) => ({
+      ...t,
+      waypoints: t.waypoints.map((w) => ({ ...w })),
+    }));
+  }
+
+  public createMissionTask(input: {
+    title?: string;
+    clusterId: RobotClusterId;
+    waypoints?: Array<{
+      xM: number;
+      zM: number;
+      label?: string;
+      action?: TaskWaypointAction;
+      dwellSec?: number;
+    }>;
+    loop?: boolean;
+  }): ClusterMissionTask {
+    const desc = getRobotClusterDescriptor(input.clusterId);
+    const nowIso = new Date().toISOString();
+    const wps: MissionTaskWaypoint[] = (input.waypoints ?? []).map((w, idx) => ({
+      id: `wp-${Date.now().toString(36)}-${idx}-${Math.floor(this.rand() * 1000)}`,
+      xM: Number(Math.max(-(ESTATE_HALF_X - 1.5), Math.min(ESTATE_HALF_X - 1.5, w.xM)).toFixed(2)),
+      zM: Number(Math.max(-(ESTATE_HALF_Z - 1.5), Math.min(ESTATE_HALF_Z - 1.5, w.zM)).toFixed(2)),
+      label: w.label?.trim() || `WP ${idx + 1}`,
+      action: w.action ?? 'transit',
+      dwellSec: w.dwellSec ?? (w.action === 'weed_sweep' ? 1.4 : w.action === 'inspect' ? 1.0 : 0.3),
+    }));
+    const task: ClusterMissionTask = {
+      id: `mtask-${Date.now().toString(36)}-${Math.floor(this.rand() * 1000)}`,
+      title: input.title?.trim() || `${desc.shortCode} Patrol Mission`,
+      clusterId: input.clusterId,
+      waypoints: wps,
+      loop: input.loop ?? true,
+      status: 'idle',
+      activeWaypointIdx: 0,
+      completedLoops: 0,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    this.missionTasks = [task, ...this.missionTasks];
+    this.persistMissionTasksToBackend();
+    this.pushAudit(
+      'OK',
+      `Created Mission Task "${task.title}" for ${desc.label} (${wps.length} waypoints).`
+    );
+    return {
+      ...task,
+      waypoints: task.waypoints.map((w) => ({ ...w })),
+    };
+  }
+
+  public updateMissionTask(
+    taskId: string,
+    patch: Partial<Pick<ClusterMissionTask, 'title' | 'clusterId' | 'loop'>>
+  ): ClusterMissionTask | null {
+    const idx = this.missionTasks.findIndex((t) => t.id === taskId);
+    if (idx < 0) return null;
+    const prev = this.missionTasks[idx];
+    const nextCluster = patch.clusterId ?? prev.clusterId;
+    const clusterChanged = nextCluster !== prev.clusterId;
+    const next: ClusterMissionTask = {
+      ...prev,
+      title: patch.title !== undefined ? patch.title : prev.title,
+      clusterId: nextCluster,
+      loop: patch.loop !== undefined ? patch.loop : prev.loop,
+      updatedAt: new Date().toISOString(),
+    };
+    this.missionTasks[idx] = next;
+    if (clusterChanged && prev.status === 'active') {
+      this.releaseBotsFromTask(taskId);
+      this.assignClusterBotsToWaypoint(next, next.activeWaypointIdx);
+    }
+    this.persistMissionTasksToBackend();
+    return { ...next, waypoints: next.waypoints.map((w) => ({ ...w })) };
+  }
+
+  public moveMissionTask(taskId: string, delta: -1 | 1): boolean {
+    const idx = this.missionTasks.findIndex((t) => t.id === taskId);
+    const target = idx + delta;
+    if (idx < 0 || target < 0 || target >= this.missionTasks.length) return false;
+    const copy = [...this.missionTasks];
+    const [item] = copy.splice(idx, 1);
+    copy.splice(target, 0, item);
+    this.missionTasks = copy;
+    this.persistMissionTasksToBackend();
+    return true;
+  }
+
+  public deleteMissionTask(taskId: string): boolean {
+    const existing = this.missionTasks.find((t) => t.id === taskId);
+    if (!existing) return false;
+    if (existing.status === 'active') {
+      this.releaseBotsFromTask(taskId);
+    }
+    this.missionTasks = this.missionTasks.filter((t) => t.id !== taskId);
+    this.persistMissionTasksToBackend();
+    this.pushAudit('OK', `Deleted Mission Task "${existing.title}".`);
+    return true;
+  }
+
+  public addTaskWaypoint(
+    taskId: string,
+    input: {
+      xM: number;
+      zM: number;
+      label?: string;
+      action?: TaskWaypointAction;
+      dwellSec?: number;
+    }
+  ): MissionTaskWaypoint | null {
+    const task = this.missionTasks.find((t) => t.id === taskId);
+    if (!task) return null;
+    const action = input.action ?? 'transit';
+    const wp: MissionTaskWaypoint = {
+      id: `wp-${Date.now().toString(36)}-${Math.floor(this.rand() * 10000)}`,
+      xM: Number(Math.max(-(ESTATE_HALF_X - 1.5), Math.min(ESTATE_HALF_X - 1.5, input.xM)).toFixed(2)),
+      zM: Number(Math.max(-(ESTATE_HALF_Z - 1.5), Math.min(ESTATE_HALF_Z - 1.5, input.zM)).toFixed(2)),
+      label: input.label?.trim() || `WP ${task.waypoints.length + 1}`,
+      action,
+      dwellSec: input.dwellSec ?? (action === 'weed_sweep' ? 1.4 : action === 'inspect' ? 1.0 : 0.3),
+    };
+    task.waypoints.push(wp);
+    task.updatedAt = new Date().toISOString();
+    if (task.status === 'completed') {
+      task.status = 'idle';
+    }
+    if (task.status === 'active' && task.waypoints.length === 1) {
+      task.activeWaypointIdx = 0;
+      this.assignClusterBotsToWaypoint(task, 0);
+    }
+    this.persistMissionTasksToBackend();
+    return { ...wp };
+  }
+
+  public updateTaskWaypoint(
+    taskId: string,
+    wpId: string,
+    patch: Partial<Omit<MissionTaskWaypoint, 'id'>>
+  ): MissionTaskWaypoint | null {
+    const task = this.missionTasks.find((t) => t.id === taskId);
+    if (!task) return null;
+    const wpIdx = task.waypoints.findIndex((w) => w.id === wpId);
+    if (wpIdx < 0) return null;
+    const prev = task.waypoints[wpIdx];
+    const nextAction = patch.action ?? prev.action;
+    const updated: MissionTaskWaypoint = {
+      ...prev,
+      ...patch,
+      xM:
+        patch.xM !== undefined
+          ? Number(Math.max(-(ESTATE_HALF_X - 1.5), Math.min(ESTATE_HALF_X - 1.5, patch.xM)).toFixed(2))
+          : prev.xM,
+      zM:
+        patch.zM !== undefined
+          ? Number(Math.max(-(ESTATE_HALF_Z - 1.5), Math.min(ESTATE_HALF_Z - 1.5, patch.zM)).toFixed(2))
+          : prev.zM,
+      action: nextAction,
+      dwellSec:
+        patch.dwellSec ??
+        (patch.action !== undefined
+          ? nextAction === 'weed_sweep'
+            ? 1.4
+            : nextAction === 'inspect'
+            ? 1.0
+            : 0.3
+          : prev.dwellSec),
+    };
+    task.waypoints[wpIdx] = updated;
+    task.updatedAt = new Date().toISOString();
+    if (task.status === 'active' && wpIdx === task.activeWaypointIdx) {
+      this.assignClusterBotsToWaypoint(task, wpIdx);
+    }
+    this.persistMissionTasksToBackend();
+    return { ...updated };
+  }
+
+  public removeTaskWaypoint(taskId: string, wpId: string): boolean {
+    const task = this.missionTasks.find((t) => t.id === taskId);
+    if (!task) return false;
+    const wpIdx = task.waypoints.findIndex((w) => w.id === wpId);
+    if (wpIdx < 0) return false;
+    task.waypoints.splice(wpIdx, 1);
+    if (task.waypoints.length === 0) {
+      task.activeWaypointIdx = 0;
+      if (task.status === 'active') {
+        task.status = 'idle';
+        this.releaseBotsFromTask(taskId);
+      }
+    } else if (task.activeWaypointIdx >= task.waypoints.length) {
+      task.activeWaypointIdx = task.waypoints.length - 1;
+      if (task.status === 'active') {
+        this.assignClusterBotsToWaypoint(task, task.activeWaypointIdx);
+      }
+    } else if (task.status === 'active' && wpIdx === task.activeWaypointIdx) {
+      this.assignClusterBotsToWaypoint(task, task.activeWaypointIdx);
+    }
+    task.updatedAt = new Date().toISOString();
+    this.persistMissionTasksToBackend();
+    return true;
+  }
+
+  public moveTaskWaypoint(taskId: string, wpId: string, delta: -1 | 1): boolean {
+    const task = this.missionTasks.find((t) => t.id === taskId);
+    if (!task) return false;
+    const idx = task.waypoints.findIndex((w) => w.id === wpId);
+    const target = idx + delta;
+    if (idx < 0 || target < 0 || target >= task.waypoints.length) return false;
+    const [item] = task.waypoints.splice(idx, 1);
+    task.waypoints.splice(target, 0, item);
+    if (task.activeWaypointIdx === idx) {
+      task.activeWaypointIdx = target;
+    } else if (task.activeWaypointIdx === target) {
+      task.activeWaypointIdx = idx;
+    }
+    task.updatedAt = new Date().toISOString();
+    if (task.status === 'active') {
+      this.assignClusterBotsToWaypoint(task, task.activeWaypointIdx);
+    }
+    this.persistMissionTasksToBackend();
+    return true;
+  }
+
+  public replaceTaskWaypoints(
+    taskId: string,
+    wps: Array<{
+      xM: number;
+      zM: number;
+      label: string;
+      action: TaskWaypointAction;
+      dwellSec?: number;
+    }>
+  ): ClusterMissionTask | null {
+    const task = this.missionTasks.find((t) => t.id === taskId);
+    if (!task) return null;
+    task.waypoints = wps.map((w, idx) => ({
+      id: `wp-${Date.now().toString(36)}-${idx}-${Math.floor(this.rand() * 1000)}`,
+      xM: Number(Math.max(-(ESTATE_HALF_X - 1.5), Math.min(ESTATE_HALF_X - 1.5, w.xM)).toFixed(2)),
+      zM: Number(Math.max(-(ESTATE_HALF_Z - 1.5), Math.min(ESTATE_HALF_Z - 1.5, w.zM)).toFixed(2)),
+      label: w.label,
+      action: w.action,
+      dwellSec: w.dwellSec ?? (w.action === 'weed_sweep' ? 1.4 : w.action === 'inspect' ? 1.0 : 0.3),
+    }));
+    task.activeWaypointIdx = 0;
+    task.updatedAt = new Date().toISOString();
+    if (task.status === 'completed') {
+      task.status = 'idle';
+    }
+    if (task.status === 'active') {
+      if (task.waypoints.length === 0) {
+        task.status = 'idle';
+        this.releaseBotsFromTask(taskId);
+      } else {
+        this.assignClusterBotsToWaypoint(task, 0);
+      }
+    }
+    this.persistMissionTasksToBackend();
+    return { ...task, waypoints: task.waypoints.map((w) => ({ ...w })) };
+  }
+
+  private releaseBotsFromTask(taskId: string): void {
+    for (let i = 0; i < this.robots.length; i++) {
+      const r = this.robots[i];
+      if (r.activeMissionTaskId === taskId) {
+        r.activeMissionTaskId = null;
+        r.taskDwellUntilS = 0;
+        r.firing = false;
+        if (r.commandMode !== 'hold' && r.commandMode !== 'manual' && r.commandMode !== 'charge' && r.commandMode !== 'return') {
+          r.commandMode = r.role === 'surveillance' ? 'patrol' : 'auto';
+          r.state = r.role === 'surveillance' ? 'SURVEILLANCE' : r.isSupervisory ? 'SUPERVISORY' : 'AUTO';
+          this.pickNextRoamTarget(r, i);
+        }
+        r.activityText = this.computeActivityText(r);
+      }
+    }
+  }
+
+  private getStaggeredWaypointTarget(
+    wp: MissionTaskWaypoint,
+    memberIdx: number,
+    totalMembers: number
+  ): WorldPoint2D {
+    if (totalMembers <= 1) {
+      return this.ensureWalkableTarget(wp.xM, wp.zM);
+    }
+    const ringRadius = totalMembers > 4 ? 1.55 : 1.05;
+    const angle = (memberIdx / totalMembers) * Math.PI * 2;
+    const rawX = Math.max(
+      -(ESTATE_HALF_X - 1.5),
+      Math.min(ESTATE_HALF_X - 1.5, wp.xM + Math.cos(angle) * ringRadius)
+    );
+    const rawZ = Math.max(
+      -(ESTATE_HALF_Z - 1.5),
+      Math.min(ESTATE_HALF_Z - 1.5, wp.zM + Math.sin(angle) * ringRadius)
+    );
+    return this.ensureWalkableTarget(rawX, rawZ);
+  }
+
+  private assignClusterBotsToWaypoint(task: ClusterMissionTask, wpIdx: number): void {
+    if (task.waypoints.length === 0) return;
+    const safeIdx = Math.max(0, Math.min(task.waypoints.length - 1, wpIdx));
+    task.activeWaypointIdx = safeIdx;
+    const wp = task.waypoints[safeIdx];
+    const clusterIds = this.getClusterBotIds(task.clusterId);
+    const total = clusterIds.length;
+
+    clusterIds.forEach((botId, memberIdx) => {
+      const rIdx = this.robots.findIndex((r) => r.deviceId === botId);
+      if (rIdx < 0) return;
+      const r = this.robots[rIdx];
+      r.activeMissionTaskId = task.id;
+      r.taskDwellUntilS = 0;
+      if (r.commandMode === 'manual' || r.commandMode === 'charge' || r.commandMode === 'return') {
+        return;
+      }
+      r.commandMode = 'patrol';
+      r.roamPhase = 'transit';
+      r.firing = false;
+      r.state = r.role === 'surveillance' ? 'SURVEILLANCE' : 'PATROL';
+      const safeGoal = this.getStaggeredWaypointTarget(wp, memberIdx, total);
+      r.targetX = safeGoal.xM;
+      r.targetZ = safeGoal.zM;
+      r.targetFieldIdx = Math.max(
+        0,
+        ALL_CULTIVATED_FIELDS.findIndex((f) => f.id === findNearestEstateField(safeGoal.xM, safeGoal.zM).id)
+      );
+      this.updateBotPath(r, rIdx, false);
+      r.activityText = this.computeActivityText(r);
+    });
+  }
+
+  public startMissionTask(taskId: string): ClusterMissionTask | null {
+    const task = this.missionTasks.find((t) => t.id === taskId);
+    if (!task || task.waypoints.length === 0) return null;
+
+    const targetBotSet = new Set(this.getClusterBotIds(task.clusterId));
+    // Pause any other active task whose cluster overlaps with these robots
+    for (const other of this.missionTasks) {
+      if (other.id !== task.id && other.status === 'active') {
+        const otherBots = this.getClusterBotIds(other.clusterId);
+        if (otherBots.some((id) => targetBotSet.has(id))) {
+          other.status = 'paused';
+          other.updatedAt = new Date().toISOString();
+          this.releaseBotsFromTask(other.id);
+        }
+      }
+    }
+
+    if (task.status === 'completed' || task.activeWaypointIdx >= task.waypoints.length) {
+      task.activeWaypointIdx = 0;
+    }
+    task.status = 'active';
+    task.updatedAt = new Date().toISOString();
+    this.assignClusterBotsToWaypoint(task, task.activeWaypointIdx);
+    this.persistMissionTasksToBackend();
+    const desc = getRobotClusterDescriptor(task.clusterId);
+    this.pushAudit(
+      'OK',
+      `Dispatched Mission Task "${task.title}" to ${desc.label} (${targetBotSet.size} bots · ${task.waypoints.length} waypoints).`
+    );
+    return { ...task, waypoints: task.waypoints.map((w) => ({ ...w })) };
+  }
+
+  public pauseMissionTask(taskId: string): ClusterMissionTask | null {
+    const task = this.missionTasks.find((t) => t.id === taskId);
+    if (!task) return null;
+    task.status = 'paused';
+    task.updatedAt = new Date().toISOString();
+    for (const r of this.robots) {
+      if (r.activeMissionTaskId === taskId) {
+        r.firing = false;
+        if (r.commandMode !== 'charge' && r.commandMode !== 'manual' && r.commandMode !== 'return') {
+          r.commandMode = 'hold';
+          r.state = 'HOLD';
+        }
+        r.activityText = this.computeActivityText(r);
+      }
+    }
+    this.persistMissionTasksToBackend();
+    this.pushAudit('OK', `Paused Mission Task "${task.title}" at WP ${task.activeWaypointIdx + 1}/${task.waypoints.length}.`);
+    return { ...task, waypoints: task.waypoints.map((w) => ({ ...w })) };
+  }
+
+  public stopMissionTask(taskId: string): ClusterMissionTask | null {
+    const task = this.missionTasks.find((t) => t.id === taskId);
+    if (!task) return null;
+    task.status = 'idle';
+    task.activeWaypointIdx = 0;
+    task.updatedAt = new Date().toISOString();
+    this.releaseBotsFromTask(taskId);
+    this.persistMissionTasksToBackend();
+    this.pushAudit('OK', `Stopped Mission Task "${task.title}" and returned cluster robots to autonomous duty.`);
+    return { ...task, waypoints: task.waypoints.map((w) => ({ ...w })) };
+  }
+
   private pickNextRoamTarget(r: SimRobotNode, idx: number): void {
     const count = ALL_CULTIVATED_FIELDS.length;
     const peerWeeding = this.robots.filter(
@@ -3006,22 +4159,26 @@ export class FleetDigitalTwinSimulator {
       const r = this.robots[idx];
       const botHasLidar = hasFleetLidar && r.lidarEnabled;
 
-      // Autonomous low-battery recall & recharge supervisor
+      // Autonomous low-battery Charging Station supervisor
       if (
         this.autonomousMode &&
         !estopActive &&
         r.commandMode !== 'manual' &&
         r.commandMode !== 'return' &&
+        r.commandMode !== 'charge' &&
         r.batteryPct < 24
       ) {
-        r.recharging = true;
-        r.commandMode = 'return';
+        const dock = this.getChargingDockSlot(idx);
+        r.recharging = false;
+        r.commandMode = 'charge';
         r.firing = false;
-        r.state = 'RETURNING';
+        r.state = 'CHARGING';
+        this.autoDispatchedChargeIds.add(r.deviceId);
+        this.updateBotPath(r, idx, false);
         r.activityText = this.computeActivityText(r);
         this.pushAudit(
           'OK',
-          `Autonomous supervisor recalled ${r.deviceId} to hub dock (${Math.round(r.batteryPct)}% battery).`
+          `Autonomous supervisor routed ${r.deviceId} to Charging Station Bay #${dock.bayId} (${Math.round(r.batteryPct)}% battery).`
         );
       }
 
@@ -3069,6 +4226,97 @@ export class FleetDigitalTwinSimulator {
           Math.abs(drive) * manualSpeed + Math.abs(turn) * 0.35,
           weatherImpact.speedMultiplier
         );
+        r.activityText = this.computeActivityText(r);
+        continue;
+      }
+
+      if (r.commandMode === 'charge') {
+        const dock = this.getChargingDockSlot(idx);
+        const dockGoal = this.ensureWalkableTarget(dock.dockX, dock.dockZ);
+        const distToDock = Math.hypot(dockGoal.xM - r.xM, dockGoal.zM - r.zM);
+        const travelSpeed = Number((1.45 * weatherImpact.speedMultiplier).toFixed(2));
+        if (distToDock > 0.45) {
+          r.recharging = false;
+          if (r.pathWaypoints.length === 0) {
+            r.pathWaypoints = computeAStarPath(
+              { xM: r.xM, zM: r.zM },
+              dockGoal,
+              this.getCombinedBlockedSet(),
+              this.pathingMode
+            );
+          }
+          while (
+            r.pathWaypoints.length > 1 &&
+            Math.hypot(r.pathWaypoints[0].xM - r.xM, r.pathWaypoints[0].zM - r.zM) < 1.05
+          ) {
+            r.pathWaypoints.shift();
+          }
+          const wp = r.pathWaypoints[0] ?? dockGoal;
+          const dx = wp.xM - r.xM;
+          const dz = wp.zM - r.zM;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 0.05) {
+            const desiredH = Math.atan2(-dz, dx);
+            const turnD = Math.atan2(
+              Math.sin(desiredH - r.headingRad),
+              Math.cos(desiredH - r.headingRad)
+            );
+            r.headingRad += turnD * Math.min(1, clampedDt * 5.0);
+            const moveStep = Math.min(dist, travelSpeed * clampedDt);
+            r.xM += (dx / dist) * moveStep;
+            r.zM += (dz / dist) * moveStep;
+            r.distanceTraveledM += moveStep;
+          }
+          r.speedMps = travelSpeed;
+          r.firing = false;
+          r.state = 'CHARGING';
+        } else {
+          r.xM += (dock.dockX - r.xM) * Math.min(1, clampedDt * 6);
+          r.zM += (dock.dockZ - r.zM) * Math.min(1, clampedDt * 6);
+          const turnD = Math.atan2(
+            Math.sin(dock.facingRad - r.headingRad),
+            Math.cos(dock.facingRad - r.headingRad)
+          );
+          r.headingRad += turnD * Math.min(1, clampedDt * 5.0);
+          r.firing = false;
+          r.recharging = true;
+          r.state = 'CHARGING';
+          r.speedMps = 0;
+          r.pathWaypoints = [];
+          r.batteryPct = Math.min(100, Number((r.batteryPct + clampedDt * 3.6).toFixed(1)));
+          if (
+            this.autonomousMode &&
+            this.autoDispatchedChargeIds.has(r.deviceId) &&
+            r.batteryPct >= 98
+          ) {
+            this.autoDispatchedChargeIds.delete(r.deviceId);
+            r.recharging = false;
+            const activeTask = r.activeMissionTaskId
+              ? this.missionTasks.find((t) => t.id === r.activeMissionTaskId && t.status === 'active')
+              : undefined;
+            if (activeTask) {
+              r.commandMode = 'patrol';
+              r.state = r.role === 'surveillance' ? 'SURVEILLANCE' : 'PATROL';
+              this.assignClusterBotsToWaypoint(activeTask, activeTask.activeWaypointIdx);
+            } else {
+              r.commandMode = r.role === 'surveillance' ? 'patrol' : 'auto';
+              r.state =
+                r.role === 'surveillance'
+                  ? 'SURVEILLANCE'
+                  : r.isSupervisory
+                  ? 'SUPERVISORY'
+                  : 'AUTO';
+              this.pickNextRoamTarget(r, idx);
+            }
+            this.pushAudit(
+              'OK',
+              `${r.deviceId} reached ${Math.round(r.batteryPct)}% at Charging Station Bay #${dock.bayId}; autonomous supervisor resumed field duty.`
+            );
+          }
+        }
+        r.fieldId = findNearestEstateField(r.xM, r.zM).id;
+        this.updateElectricalTelemetry(r, r.speedMps, weatherImpact.speedMultiplier);
+        r.energyConsumedWh += r.instantPowerW * (clampedDt / 3600);
         r.activityText = this.computeActivityText(r);
         continue;
       }
@@ -3138,11 +4386,67 @@ export class FleetDigitalTwinSimulator {
         continue;
       }
 
-      // Free-roaming state machine: surveillance scouts continuously scan perimeters/rows; weeding rovers transit & treat
+      // Free-roaming or active Cluster Mission Task navigation
+      const activeTask = r.activeMissionTaskId
+        ? this.missionTasks.find((t) => t.id === r.activeMissionTaskId && t.status === 'active')
+        : undefined;
       const curTargetPlot = ALL_CULTIVATED_FIELDS[r.targetFieldIdx % ALL_CULTIVATED_FIELDS.length];
       const distToTarget = Math.hypot(r.targetX - r.xM, r.targetZ - r.zM);
 
-      if (r.role === 'surveillance') {
+      if (activeTask && activeTask.waypoints.length > 0) {
+        const wpIdx = Math.min(activeTask.activeWaypointIdx, activeTask.waypoints.length - 1);
+        const wp = activeTask.waypoints[wpIdx];
+        if (distToTarget < 1.55) {
+          if (r.taskDwellUntilS <= 0) {
+            r.taskDwellUntilS = this.simTimeS + (wp.dwellSec ?? 0.4);
+          }
+          if (wp.action === 'weed_sweep' && r.role === 'weeding') {
+            r.roamPhase = 'work';
+            r.firing = true;
+            if (this.rand() < clampedDt * 1.6) {
+              r.weedsCleared += 1;
+            }
+          } else if (wp.action === 'inspect') {
+            r.roamPhase = 'work';
+            r.firing = false;
+            if (this.rand() < clampedDt * 0.45) {
+              r.anomaliesDetected += 1;
+            }
+          } else {
+            r.roamPhase = 'transit';
+            r.firing = false;
+          }
+        } else {
+          r.roamPhase = 'transit';
+          r.firing = false;
+        }
+      } else if (r.role === 'pest_control') {
+        r.roamPhase = 'transit';
+        // Track nearest active 3D mouse if present; otherwise sweep field bed perimeters
+        let bestMouse: { xM: number; zM: number; dist: number } | null = null;
+        for (const m of this.liveMiceTargets) {
+          if (!m.active) continue;
+          const d = Math.hypot(m.xM - r.xM, m.zM - r.zM);
+          if (!bestMouse || d < bestMouse.dist) {
+            bestMouse = { xM: m.xM, zM: m.zM, dist: d };
+          }
+        }
+        if (bestMouse && bestMouse.dist < 22.0) {
+          r.targetX = bestMouse.xM;
+          r.targetZ = bestMouse.zM;
+          r.firing = bestMouse.dist < 4.5;
+          if (this.simTimeS >= r.nextTurnAt) {
+            this.updateBotPath(r, idx, false);
+            r.nextTurnAt = this.simTimeS + 0.85;
+          }
+        } else {
+          r.firing = false;
+          if (distToTarget < 1.65 || this.simTimeS >= r.phaseUntilS) {
+            this.pickNextRoamTarget(r, idx);
+            r.phaseUntilS = this.simTimeS + 7.5 + this.rand() * 4.5;
+          }
+        }
+      } else if (r.role === 'surveillance') {
         r.roamPhase = 'transit';
         r.firing = false;
         if (distToTarget < 1.85 || this.simTimeS >= r.phaseUntilS) {
@@ -3167,11 +4471,11 @@ export class FleetDigitalTwinSimulator {
         if (distToTarget < 1.15 || this.simTimeS >= r.phaseUntilS) {
           this.coveredFieldIds.add(curTargetPlot.id);
           r.roamPhase = 'work';
-          r.phaseUntilS = this.simTimeS + 5.0 + this.rand() * 4.5;
+          r.phaseUntilS = this.simTimeS + 8.0 + this.rand() * 5.0;
           r.nextTurnAt = this.simTimeS + 0.4;
         }
       } else {
-        // Working inside current crop field before autonomously moving to next sector
+        // Working systematically inside current crop field furrows (3D weed system will lock & trigger exact cuts!)
         this.coveredFieldIds.add(curTargetPlot.id);
         if (this.simTimeS >= r.phaseUntilS) {
           r.roamPhase = 'transit';
@@ -3186,14 +4490,7 @@ export class FleetDigitalTwinSimulator {
           r.targetX = safeWorkGoal.xM;
           r.targetZ = safeWorkGoal.zM;
           this.updateBotPath(r, idx, false);
-          r.nextTurnAt = this.simTimeS + (botHasLidar ? 1.45 : 1.95) + this.rand() * 1.8;
-          const weedProb = botHasLidar ? 0.68 : 0.52;
-          if (this.rand() < weedProb) {
-            r.firing = true;
-            r.weedsCleared += 1;
-          } else {
-            r.firing = false;
-          }
+          r.nextTurnAt = this.simTimeS + (botHasLidar ? 1.55 : 2.1) + this.rand() * 1.4;
         }
       }
 
@@ -3228,15 +4525,19 @@ export class FleetDigitalTwinSimulator {
       r.headingRad += turnDelta * Math.min(1, clampedDt * (botHasLidar ? 4.4 : 3.4));
 
       const targetSpeed =
-        r.role === 'surveillance'
+        r.role === 'pest_control'
+          ? r.firing
+            ? 1.72
+            : 1.42
+          : r.role === 'surveillance'
           ? 1.56 + (idx % 2) * 0.14
           : r.commandMode === 'patrol'
           ? 1.45
           : r.roamPhase === 'transit'
           ? 1.18 + (idx % 3) * 0.14
           : r.firing
-          ? 0.28
-          : 0.64 + (idx % 2) * 0.1;
+          ? 0.22
+          : 0.68 + (idx % 2) * 0.1;
       r.speedMps = Number((targetSpeed * weatherImpact.speedMultiplier).toFixed(2));
 
       if (this.weatherConfig.enabled && weatherImpact.windDriftDegPerSec > 0) {
@@ -3313,6 +4614,59 @@ export class FleetDigitalTwinSimulator {
       r.activityText = this.computeActivityText(r);
     }
 
+    // 1b. Evaluate sequential waypoint completion for active Cluster Mission Tasks
+    let tasksChanged = false;
+    for (const task of this.missionTasks) {
+      if (task.status !== 'active' || task.waypoints.length === 0) continue;
+      const clusterBots = this.robots.filter(
+        (r) =>
+          r.activeMissionTaskId === task.id &&
+          r.commandMode !== 'hold' &&
+          r.commandMode !== 'manual' &&
+          r.commandMode !== 'charge' &&
+          r.commandMode !== 'return'
+      );
+      if (clusterBots.length === 0) continue;
+
+      const allArrivedAndDwelled = clusterBots.every((r) => {
+        const d = Math.hypot(r.targetX - r.xM, r.targetZ - r.zM);
+        return d < 1.65 && r.taskDwellUntilS > 0 && this.simTimeS >= r.taskDwellUntilS;
+      });
+
+      if (allArrivedAndDwelled) {
+        const nextIdx = task.activeWaypointIdx + 1;
+        if (nextIdx < task.waypoints.length) {
+          task.activeWaypointIdx = nextIdx;
+          task.updatedAt = new Date().toISOString();
+          this.assignClusterBotsToWaypoint(task, nextIdx);
+          tasksChanged = true;
+        } else {
+          task.completedLoops += 1;
+          task.updatedAt = new Date().toISOString();
+          if (task.loop) {
+            task.activeWaypointIdx = 0;
+            this.assignClusterBotsToWaypoint(task, 0);
+            this.pushAudit(
+              'OK',
+              `Mission Task "${task.title}" completed loop #${task.completedLoops}; restarting sequence.`
+            );
+          } else {
+            task.status = 'completed';
+            task.activeWaypointIdx = task.waypoints.length - 1;
+            this.releaseBotsFromTask(task.id);
+            this.pushAudit(
+              'OK',
+              `Mission Task "${task.title}" completed all ${task.waypoints.length} waypoints.`
+            );
+          }
+          tasksChanged = true;
+        }
+      }
+    }
+    if (tasksChanged) {
+      this.persistMissionTasksToBackend();
+    }
+
     // Periodically log a completed mission cycle record to simulated backend history
     if (this.simTimeS - this.lastHistoryCheckpointS >= 75) {
       this.lastHistoryCheckpointS = this.simTimeS;
@@ -3340,10 +4694,11 @@ export class FleetDigitalTwinSimulator {
         const a = this.robots[i];
         const aPinned =
           (i === 0 && this.heroSyncActive && a.commandMode === 'auto') ||
-          a.commandMode === 'hold';
+          a.commandMode === 'hold' ||
+          (a.commandMode === 'charge' && a.recharging);
         for (let j = i + 1; j < this.robots.length; j++) {
           const b = this.robots[j];
-          const bPinned = b.commandMode === 'hold';
+          const bPinned = b.commandMode === 'hold' || (b.commandMode === 'charge' && b.recharging);
           const dx = b.xM - a.xM;
           const dz = b.zM - a.zM;
           const dist = Math.hypot(dx, dz);
@@ -3399,6 +4754,22 @@ export class FleetDigitalTwinSimulator {
             a.zM = (a.zM >= 0 ? 1 : -1) * ccClearHalfD;
           }
         }
+
+        // Keep robots from clipping through Charging Station steel canopy columns
+        for (const [pxOff, pzOff] of CHARGING_STATION_BOUNDS.pillarOffsets) {
+          const px = CHARGING_STATION_BOUNDS.centerX + pxOff;
+          const pz = CHARGING_STATION_BOUNDS.centerZ + pzOff;
+          const dx = a.xM - px;
+          const dz = a.zM - pz;
+          const distP = Math.hypot(dx, dz);
+          const minR = 0.24;
+          if (distP < minR) {
+            const nx = distP > 1e-4 ? dx / distP : 1;
+            const nz = distP > 1e-4 ? dz / distP : 0;
+            a.xM = px + nx * minR;
+            a.zM = pz + nz * minR;
+          }
+        }
       }
     }
 
@@ -3444,6 +4815,8 @@ export class FleetDigitalTwinSimulator {
                 ? 'HOLD'
                 : r.commandMode === 'manual'
                 ? 'MANUAL'
+                : r.commandMode === 'charge'
+                ? 'CHARGING'
                 : r.commandMode === 'return'
                 ? 'RETURNING'
                 : r.role === 'surveillance'
@@ -3495,6 +4868,8 @@ export class FleetDigitalTwinSimulator {
                     ? 'HOLD'
                     : r.commandMode === 'manual'
                     ? 'MANUAL'
+                    : r.commandMode === 'charge'
+                    ? 'CHARGING'
                     : r.commandMode === 'return'
                     ? 'RETURNING'
                     : r.role === 'surveillance'
@@ -3567,6 +4942,8 @@ export class FleetDigitalTwinSimulator {
     const offlineCount = this.robots.length - onlineRobots.length;
     const weedingCount = this.robots.filter((r) => r.role === 'weeding').length;
     const surveillanceCount = this.robots.filter((r) => r.role === 'surveillance').length;
+    const pestControlCount = this.robots.filter((r) => r.role === 'pest_control').length;
+    const chargingCount = this.robots.filter((r) => r.commandMode === 'charge').length;
     const activeScanners = this.lidarConfig.enabled
       ? this.robots.filter((r) => r.lidarEnabled && r.online).length
       : 0;
@@ -3603,6 +4980,7 @@ export class FleetDigitalTwinSimulator {
     const weatherImpact = computeWeatherPathfindingImpact(this.weatherConfig);
     const collaborativeLinks = this.updateCollaborativePartners();
     const coverageHeatmap = this.buildCoverageHeatmapSnapshot();
+    const weedDensityHeatmap = this.buildWeedDensityHeatmapSnapshot();
     const efficiencyTelemetry = this.buildFleetEfficiencyMetricSnapshot(coverageHeatmap);
     const liveDischargeSample = this.computeLiveDischargeSample('disch-live', 'Live', true);
     const combinedDischargeHistory = [...this.batteryDischargeHistory, liveDischargeSample];
@@ -3623,6 +5001,9 @@ export class FleetDigitalTwinSimulator {
       total_devices: this.robots.length,
       weeding_devices: weedingCount,
       surveillance_devices: surveillanceCount,
+      pest_control_devices: pestControlCount,
+      charging_devices: chargingCount,
+      pests_cleared: this.pestsCleared,
       online_devices: onlineRobots.length,
       direct_devices: directCount,
       mesh_devices: meshCount,
@@ -3638,7 +5019,7 @@ export class FleetDigitalTwinSimulator {
       blocked_commands: this.blockedCommands,
       gateway_failed: this.config.gatewayFailed,
       mesh_enabled: this.config.meshEnabled,
-      farm_dimensions: `2.0 × 1.5 km (16 Crop Fields · ${weedingCount} Weeding + ${surveillanceCount} Surveillance)`,
+      farm_dimensions: `2.0 × 1.5 km (16 Crop Fields · ${weedingCount} Weeding + ${surveillanceCount} Scout + ${pestControlCount} Pest Guard)`,
       radio: {
         configured: true,
         connected: !this.config.gatewayFailed,
@@ -3693,6 +5074,7 @@ export class FleetDigitalTwinSimulator {
           hop_count: r.hopCount,
           is_supervisory: r.isSupervisory,
           command_mode: r.commandMode,
+          active_task_id: r.activeMissionTaskId,
           tool: r.tool,
           firing: r.firing,
           lidar_enabled: this.lidarConfig.enabled && r.lidarEnabled,
@@ -3749,6 +5131,7 @@ export class FleetDigitalTwinSimulator {
       }),
       audit_log: this.auditLog,
       schedules: this.schedules.map((s) => ({ ...s })),
+      mission_tasks: this.getMissionTasks(),
       scheduler_meta: {
         backend_name: 'fleet-scheduler-sim',
         revision: this.scheduleRevision,
@@ -3784,6 +5167,7 @@ export class FleetDigitalTwinSimulator {
       pathing_mode: this.pathingMode,
       collaborative_links: collaborativeLinks,
       coverage_heatmap: coverageHeatmap,
+      weed_density_heatmap: weedDensityHeatmap,
       fleet_efficiency_telemetry: efficiencyTelemetry,
       battery_discharge_history: combinedDischargeHistory,
       battery_discharge_summary: {

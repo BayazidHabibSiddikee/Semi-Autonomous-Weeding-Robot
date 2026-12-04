@@ -36,8 +36,13 @@ import {
 } from '../game/controlCenterBuilder';
 import {
   buildGameEnvironments,
+  ChargingDockVisualState,
   FieldEnvironmentHandle,
 } from '../game/environmentBuilder';
+import {
+  buildFarmAnimalsSystem,
+  RoverAnimalContext,
+} from '../game/farmAnimalsSystem';
 import { CROP_FIELDS, CROP_FIELD_BY_ID } from '../game/fieldTypesCatalog';
 import {
   CameraViewEntity,
@@ -65,6 +70,8 @@ import {
   CameraPreset,
   ControlMode,
   CropFieldId,
+  CUSTOM_ROVER_HW_STORAGE_KEY,
+  CustomRoverHardwareConfig,
   FieldObstacleKind,
   GameHudSnapshot,
   GamePhase,
@@ -74,6 +81,7 @@ import {
   TreatmentToolType,
 } from '../game/types';
 import {
+  CHARGING_STATION_BOUNDS,
   CONTROL_CENTER_BOUNDS,
   ESTATE_FIELD_BY_ID,
   ESTATE_HALF_X,
@@ -778,7 +786,7 @@ export const Rover3DGame: React.FC<Props> = ({
           engineRef.current.controlMode = 'auto';
           engineRef.current.running = true;
           manualInputRef.current = { forward: false, backward: false, left: false, right: false, fire: false };
-        } else if (mode === 'hold' || mode === 'return') {
+        } else if (mode === 'hold' || mode === 'return' || mode === 'charge') {
           engineRef.current.running = false;
           manualInputRef.current = { forward: false, backward: false, left: false, right: false, fire: false };
         } else if (mode === 'manual') {
@@ -1096,6 +1104,26 @@ export const Rover3DGame: React.FC<Props> = ({
     const textures = createProceduralTexturePack(renderer);
     const roverRig = buildRoverRig(textures);
     roverRig.setToolType(selectedToolRef.current);
+    const syncSavedCustomBuild = () => {
+      try {
+        const raw = window.localStorage.getItem(CUSTOM_ROVER_HW_STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as CustomRoverHardwareConfig;
+        if (!parsed || typeof parsed !== 'object') return;
+        roverRig.applyCustomHardwareConfig(parsed);
+        if (parsed.toolModule === 'flame' || parsed.toolModule === 'grinder' || parsed.toolModule === 'laser') {
+          setSelectedTool(parsed.toolModule);
+        }
+        if (Array.isArray(parsed.enabledParts) && parsed.enabledParts.length > 0) {
+          setInstalledSet(new Set<PartId>(parsed.enabledParts));
+        }
+      } catch {
+        // ignore invalid saved engineering build
+      }
+    };
+    syncSavedCustomBuild();
+    const onCustomBuildUpdated = () => syncSavedCustomBuild();
+    window.addEventListener('agrirover-custom-build', onCustomBuildUpdated);
     roverRigRef.current = roverRig;
     scene.add(roverRig.root);
 
@@ -1122,9 +1150,14 @@ export const Rover3DGame: React.FC<Props> = ({
       link: THREE.Line;
       beacon: THREE.Mesh;
       fireMesh: THREE.Mesh;
+      beamMesh: THREE.Mesh;
+      targetRing: THREE.Mesh;
+      pestDome: THREE.Mesh | null;
+      pestScoop: THREE.Group | null;
       leftWheels: THREE.Object3D[];
       rightWheels: THREE.Object3D[];
       hitbox: THREE.Mesh;
+      geometries: THREE.BufferGeometry[];
       materials: THREE.Material[];
       targetX: number;
       targetZ: number;
@@ -1133,9 +1166,12 @@ export const Rover3DGame: React.FC<Props> = ({
       nextHop: string | null;
       isSupervisory: boolean;
       isSurveillance: boolean;
+      isPestControl: boolean;
       isHero: boolean;
       firing: boolean;
       wheelAngle: number;
+      weedTargetWX: number | null;
+      weedTargetWZ: number | null;
     };
     const fleetVisualNodes = new Map<string, FleetVisualNode>();
     const fleetHitboxes: THREE.Mesh[] = [];
@@ -1196,6 +1232,11 @@ export const Rover3DGame: React.FC<Props> = ({
     envHandle.setSoilMoisture(soilMoisture);
     scene.add(envHandle.workshopGroup);
     scene.add(envHandle.fieldGroup);
+
+    const farmAnimals = buildFarmAnimalsSystem();
+    scene.add(farmAnimals.group);
+    const animalRoverContexts: RoverAnimalContext[] = [];
+    const dockedChargingVisuals: ChargingDockVisualState[] = [];
 
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
@@ -1568,9 +1609,10 @@ export const Rover3DGame: React.FC<Props> = ({
           partAnimProgressRef.current[spec.id] = Math.abs(1 - nextAnim) < 0.002 ? 1 : nextAnim;
           const dropT = 1 - partAnimProgressRef.current[spec.id];
 
-          const targetX = spec.explodeOffset[0] * explodeVal + spec.dropOffset[0] * dropT;
-          const targetY = spec.explodeOffset[1] * explodeVal + spec.dropOffset[1] * dropT;
-          const targetZ = spec.explodeOffset[2] * explodeVal + spec.dropOffset[2] * dropT;
+          const baseOffset = roverRig.basePartOffsets[spec.id] ?? [0, 0, 0];
+          const targetX = baseOffset[0] + spec.explodeOffset[0] * explodeVal + spec.dropOffset[0] * dropT;
+          const targetY = baseOffset[1] + spec.explodeOffset[1] * explodeVal + spec.dropOffset[1] * dropT;
+          const targetZ = baseOffset[2] + spec.explodeOffset[2] * explodeVal + spec.dropOffset[2] * dropT;
 
           pg.position.x = THREE.MathUtils.damp(pg.position.x, targetX, 11, dt);
           pg.position.y = THREE.MathUtils.damp(pg.position.y, targetY, 11, dt);
@@ -1721,6 +1763,7 @@ export const Rover3DGame: React.FC<Props> = ({
         const heroControlledByFleetSim =
           heroFreeRoaming ||
           heroMode === 'return' ||
+          heroMode === 'charge' ||
           heroMode === 'patrol' ||
           heroMode === 'hold' ||
           (inControlRoomRef.current && heroMode === 'manual');
@@ -2109,6 +2152,9 @@ export const Rover3DGame: React.FC<Props> = ({
         gatewayRing.scale.set(rangeScale, rangeScale, 1);
 
         const seenFleetIds = new Set<string>();
+        dockedChargingVisuals.length = 0;
+        animalRoverContexts.length = 0;
+
         activeFleetSnap.nodes.forEach((node, index) => {
           const worldPose = (node.payload as Record<string, unknown>).world_pose as
             | { x_m?: number; z_m?: number; heading_rad?: number }
@@ -2132,10 +2178,18 @@ export const Rover3DGame: React.FC<Props> = ({
             return;
           }
           seenFleetIds.add(node.device_id);
+          const roleVal = (node as { role?: string }).role ?? 'weeding';
+          animalRoverContexts.push({
+            deviceId: node.device_id,
+            role: roleVal,
+            xM: worldX,
+            zM: worldZ,
+          });
 
           let visual = fleetVisualNodes.get(node.device_id);
           if (!visual) {
             const isHero = node.device_id === 'rover-01';
+            const isPest = roleVal === 'pest_control';
             const root = roverRig.root.clone(true);
             root.name = `fleet-rover-${node.device_id}`;
             root.scale.multiplyScalar(0.92);
@@ -2149,23 +2203,96 @@ export const Rover3DGame: React.FC<Props> = ({
               if (object.name.includes('wheel_L')) leftWheels.push(object);
               if (object.name.includes('wheel_R')) rightWheels.push(object);
             });
+            const localGeos: THREE.BufferGeometry[] = [];
+            const localMats: THREE.Material[] = [];
+
+            const beaconGeo = new THREE.SphereGeometry(0.026, 10, 8);
             const beaconMaterial = new THREE.MeshBasicMaterial({ color: fleetPalette[index % fleetPalette.length] });
-            const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), beaconMaterial);
+            const beacon = new THREE.Mesh(beaconGeo, beaconMaterial);
             beacon.position.set(0, 0.36, 0);
+
+            const fireGeo = new THREE.ConeGeometry(0.044, 0.14, 8);
             const fireMat = new THREE.MeshBasicMaterial({
               color: 0xf97316,
               transparent: true,
-              opacity: 0.85,
+              opacity: 0.88,
             });
-            const fireMesh = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.12, 8), fireMat);
+            const fireMesh = new THREE.Mesh(fireGeo, fireMat);
             fireMesh.position.set(0.24, 0.08, 0);
-            fireMesh.rotation.x = Math.PI;
+            fireMesh.rotation.z = -Math.PI * 0.42;
             fireMesh.visible = false;
+
+            const beamGeo = new THREE.CylinderGeometry(0.008, 0.016, 1, 8);
+            beamGeo.translate(0, -0.5, 0);
+            const beamMat = new THREE.MeshBasicMaterial({
+              color: isPest ? 0x22d3ee : 0xf97316,
+              transparent: true,
+              opacity: 0.82,
+            });
+            const beamMesh = new THREE.Mesh(beamGeo, beamMat);
+            beamMesh.position.set(0.21, 0.14, 0);
+            beamMesh.visible = false;
+
+            const ringGeo = new THREE.RingGeometry(0.06, 0.088, 18);
+            ringGeo.rotateX(-Math.PI / 2);
+            const ringMat = new THREE.MeshBasicMaterial({
+              color: isPest ? 0x10b981 : 0xfacc15,
+              transparent: true,
+              opacity: 0.85,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+            });
+            const targetRing = new THREE.Mesh(ringGeo, ringMat);
+            targetRing.position.set(0.28, 0.022, 0);
+            targetRing.visible = false;
+
+            let pestDome: THREE.Mesh | null = null;
+            let pestScoop: THREE.Group | null = null;
+            if (isPest) {
+              const domeGeo = new THREE.CylinderGeometry(0.048, 0.056, 0.042, 12);
+              const domeMat = new THREE.MeshStandardMaterial({
+                color: 0x0ea5e9,
+                emissive: 0x0284c7,
+                emissiveIntensity: 0.9,
+                roughness: 0.25,
+                metalness: 0.4,
+              });
+              pestDome = new THREE.Mesh(domeGeo, domeMat);
+              pestDome.position.set(-0.02, 0.24, 0);
+
+              pestScoop = new THREE.Group();
+              pestScoop.position.set(0.22, 0.042, 0);
+              const scoopMat = new THREE.MeshStandardMaterial({
+                color: 0x0f766e,
+                roughness: 0.35,
+                metalness: 0.65,
+              });
+              const bladeGeo = new THREE.BoxGeometry(0.075, 0.014, 0.24);
+              const armGeo = new THREE.BoxGeometry(0.095, 0.026, 0.016);
+              const barGeo = new THREE.BoxGeometry(0.014, 0.055, 0.24);
+              const blade = new THREE.Mesh(bladeGeo, scoopMat);
+              const armL = new THREE.Mesh(armGeo, scoopMat);
+              armL.position.set(-0.02, 0.02, 0.115);
+              const armR = new THREE.Mesh(armGeo, scoopMat);
+              armR.position.set(-0.02, 0.02, -0.115);
+              const topBar = new THREE.Mesh(barGeo, scoopMat);
+              topBar.position.set(0.02, 0.032, 0);
+              pestScoop.add(blade, armL, armR, topBar);
+              root.add(pestDome, pestScoop);
+              localGeos.push(domeGeo, bladeGeo, armGeo, barGeo);
+              localMats.push(domeMat, scoopMat);
+            }
+
+            const hitboxGeo = new THREE.BoxGeometry(0.55, 0.45, 0.55);
             const hitboxMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
-            const hitbox = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.45, 0.55), hitboxMat);
+            const hitbox = new THREE.Mesh(hitboxGeo, hitboxMat);
             hitbox.position.set(0, 0.22, 0);
             hitbox.userData.fleetDeviceId = node.device_id;
-            root.add(beacon, fireMesh, hitbox);
+
+            localGeos.push(beaconGeo, fireGeo, beamGeo, ringGeo, hitboxGeo);
+            localMats.push(beaconMaterial, fireMat, beamMat, ringMat, hitboxMat);
+
+            root.add(beacon, fireMesh, beamMesh, targetRing, hitbox);
             if (!isHero) {
               fleetHitboxes.push(hitbox);
             }
@@ -2178,6 +2305,8 @@ export const Rover3DGame: React.FC<Props> = ({
             linkGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
             const link = new THREE.Line(linkGeometry, linkMaterial);
             link.frustumCulled = false;
+            localMats.push(linkMaterial);
+
             root.position.set(worldX, 0, worldZ);
             root.rotation.y = headingRad;
             fleetScene.add(link, root);
@@ -2186,20 +2315,28 @@ export const Rover3DGame: React.FC<Props> = ({
               link,
               beacon,
               fireMesh,
+              beamMesh,
+              targetRing,
+              pestDome,
+              pestScoop,
               leftWheels,
               rightWheels,
               hitbox,
-              materials: [beaconMaterial, fireMat, hitboxMat, linkMaterial],
+              geometries: localGeos,
+              materials: localMats,
               targetX: worldX,
               targetZ: worldZ,
               targetHeading: headingRad,
               linkMode: 'direct',
               nextHop: null,
               isSupervisory: Boolean(node.is_supervisory),
-              isSurveillance: (node as { role?: string }).role === 'surveillance',
+              isSurveillance: roleVal === 'surveillance',
+              isPestControl: isPest,
               isHero,
               firing: false,
               wheelAngle: 0,
+              weedTargetWX: null,
+              weedTargetWZ: null,
             };
             fleetVisualNodes.set(node.device_id, visual);
           }
@@ -2210,9 +2347,55 @@ export const Rover3DGame: React.FC<Props> = ({
           visual.linkMode = node.link_mode ?? (node.online ? 'direct' : 'offline');
           visual.nextHop = node.next_hop ?? null;
           visual.isSupervisory = Boolean(node.is_supervisory);
-          visual.isSurveillance = (node as { role?: string }).role === 'surveillance';
-          visual.firing = Boolean((node as { firing?: boolean }).firing);
+          visual.isSurveillance = roleVal === 'surveillance';
+          visual.isPestControl = roleVal === 'pest_control';
           visual.root.visible = !visual.isHero;
+
+          // Real 3D Weed Detection & Cutting Loop for fleet weeding rovers (non-hero)
+          const toolVal = (node as { tool?: TreatmentToolType }).tool ?? 'flame';
+          const isChargingState = node.command_mode === 'charge' || node.payload.state === 'CHARGING';
+          const isHoldState = node.command_mode === 'hold';
+          visual.weedTargetWX = null;
+          visual.weedTargetWZ = null;
+
+          if (!visual.isHero && roleVal === 'weeding' && !isChargingState && !isHoldState) {
+            const strikeX = worldX + Math.cos(headingRad) * 0.24;
+            const strikeZ = worldZ - Math.sin(headingRad) * 0.24;
+            const nearWeed = envHandle.findNearestEstateWeed(strikeX, strikeZ, 0.88);
+            if (nearWeed) {
+              visual.weedTargetWX = nearWeed.wx;
+              visual.weedTargetWZ = nearWeed.wz;
+              visual.firing = true;
+              const aimYaw = Math.atan2(-(nearWeed.wz - worldZ), nearWeed.wx - worldX);
+              fleetSimRef.current.setBotLiveWeedEngage(node.device_id, true, aimYaw);
+              const treatRes = envHandle.treatEstateWeed(nearWeed.id, toolVal, dt * 1.4);
+              if (treatRes?.eliminated) {
+                fleetSimRef.current.notifyBotWeedCut(node.device_id, treatRes.wx, treatRes.wz);
+              }
+            } else {
+              visual.firing = false;
+              fleetSimRef.current.setBotLiveWeedEngage(node.device_id, false);
+            }
+          } else {
+            visual.firing = Boolean((node as { firing?: boolean }).firing);
+          }
+
+          // Collect actively docked & charging rovers to attach 3D cable tethers
+          if (node.command_mode === 'charge' && node.payload.state === 'CHARGING') {
+            const num = parseInt(node.device_id.replace(/\D/g, ''), 10);
+            const slots = CHARGING_STATION_BOUNDS.dockSlots;
+            const dockSlot = Number.isFinite(num) && num > 0
+              ? slots[(num + 1) % slots.length]
+              : slots[index % slots.length];
+            if (Math.hypot(dockSlot.dockX - worldX, dockSlot.dockZ - worldZ) < 0.9) {
+              dockedChargingVisuals.push({
+                bayId: dockSlot.bayId,
+                botX: worldX,
+                botZ: worldZ,
+                batteryPct: Number(node.payload.battery_pct ?? 50),
+              });
+            }
+          }
 
           const safetyOk = Boolean(node.payload.estop_ok) && Boolean(node.payload.watchdog_ok);
           const rssiVal = typeof node.payload.rssi_dbm === 'number' ? node.payload.rssi_dbm : -70;
@@ -2229,12 +2412,22 @@ export const Rover3DGame: React.FC<Props> = ({
           (visual.link.material as THREE.LineBasicMaterial).opacity = node.online ? 0.72 : 0.16;
           visual.beacon.visible = true;
           const isSelectedInRoom = inControlRoomRef.current && selectedRoomBotRef.current === node.device_id;
-          visual.beacon.scale.setScalar(isSelectedInRoom ? 1.55 + Math.sin(elapsed * 5) * 0.25 : 1);
+          visual.beacon.scale.setScalar(
+            isSelectedInRoom
+              ? 1.55 + Math.sin(elapsed * 5) * 0.25
+              : isChargingState
+              ? 1.25 + Math.sin(elapsed * 4) * 0.2
+              : 1
+          );
           (visual.beacon.material as THREE.MeshBasicMaterial).color.setHex(
             isSelectedInRoom
               ? 0x38bdf8
               : !node.online || !safetyOk
               ? 0xef4444
+              : isChargingState
+              ? 0x10b981
+              : visual.isPestControl
+              ? 0x0ea5e9
               : visual.isSurveillance
               ? 0x06b6d4
               : visual.isSupervisory
@@ -2245,15 +2438,50 @@ export const Rover3DGame: React.FC<Props> = ({
               ? 0xfbbf24
               : fleetPalette[index % fleetPalette.length]
           );
-          visual.fireMesh.visible = visual.firing;
-          if (visual.firing) {
-            const toolVal = (node as { tool?: TreatmentToolType }).tool ?? 'flame';
-            (visual.fireMesh.material as THREE.MeshBasicMaterial).color.setHex(
-              toolVal === 'laser' ? 0x38bdf8 : toolVal === 'grinder' ? 0xfacc15 : 0xf97316
-            );
+
+          // Animate active cutter/flame/laser beam & Pest-Guardian scanner dome
+          if (visual.pestDome) {
+            visual.pestDome.rotation.y = elapsed * 4.5;
+          }
+          if (visual.pestScoop) {
+            visual.pestScoop.rotation.z = visual.firing ? Math.sin(elapsed * 18) * 0.16 : 0;
+          }
+
+          const showBeam = visual.firing && !visual.isHero;
+          visual.fireMesh.visible = showBeam && !visual.isPestControl && toolVal === 'flame';
+          visual.beamMesh.visible = showBeam && (toolVal !== 'flame' || visual.isPestControl);
+          visual.targetRing.visible = showBeam;
+
+          if (showBeam) {
+            const fxColor = visual.isPestControl
+              ? 0x22d3ee
+              : toolVal === 'laser'
+              ? 0x38bdf8
+              : toolVal === 'grinder'
+              ? 0xfacc15
+              : 0xf97316;
+            (visual.fireMesh.material as THREE.MeshBasicMaterial).color.setHex(fxColor);
+            (visual.beamMesh.material as THREE.MeshBasicMaterial).color.setHex(fxColor);
+            (visual.targetRing.material as THREE.MeshBasicMaterial).color.setHex(fxColor);
+            visual.fireMesh.scale.setScalar(0.85 + Math.sin(elapsed * 28) * 0.22);
+            visual.targetRing.scale.setScalar(0.9 + Math.sin(elapsed * 16) * 0.18);
+            visual.beamMesh.scale.set(1, 0.22, 1);
+            visual.beamMesh.rotation.z = -0.82;
           }
           visual.link.visible = showRadioOverlay;
         });
+
+        // Update 3D Charging Station cable tethers + 3D Farm Mice/Wildlife & Pest Interceptions
+        envHandle.syncChargingTethers(dockedChargingVisuals, elapsed);
+        const animalStep = farmAnimals.update(dt, elapsed, animalRoverContexts);
+        fleetSimRef.current.syncLiveMiceTargets(animalStep.activeMice);
+        for (const capEv of animalStep.capturedEvents) {
+          envHandle.spawnWorldParticles(capEv.xM, capEv.zM, 'pest', 18);
+          fleetSimRef.current.notifyPestCaptured(capEv.catcherBotId, capEv.xM, capEv.zM);
+          onLogRef.current?.(
+            `[Pest Guard] ${capEv.catcherBotId} intercepted & removed crop-eating mouse at (${capEv.xM.toFixed(1)}m, ${capEv.zM.toFixed(1)}m).`
+          );
+        }
 
         const fleetLerp = 1 - Math.exp(-8.5 * dt);
         const gwTopY = controlCenter.gatewayBeaconWorldPos.y - 0.12;
@@ -2771,9 +2999,7 @@ export const Rover3DGame: React.FC<Props> = ({
       controlCenter.dispose();
       fleetVisualNodes.forEach((visual) => {
         visual.materials.forEach((material) => material.dispose());
-        visual.beacon.geometry.dispose();
-        visual.fireMesh.geometry.dispose();
-        visual.hitbox.geometry.dispose();
+        visual.geometries.forEach((geometry) => geometry.dispose());
         visual.link.geometry.dispose();
       });
       gatewayRing.geometry.dispose();
@@ -2788,6 +3014,8 @@ export const Rover3DGame: React.FC<Props> = ({
       scene.remove(editorGround);
       editorGround.geometry.dispose();
       (editorGround.material as THREE.Material).dispose();
+      window.removeEventListener('agrirover-custom-build', onCustomBuildUpdated);
+      farmAnimals.dispose();
       envHandle.dispose();
       textures.dispose();
       onboardRT.dispose();
@@ -2927,7 +3155,7 @@ export const Rover3DGame: React.FC<Props> = ({
               {fieldEditorActive ? 'Finish Editing' : 'Edit Field'}
             </button>
             <button type="button" onClick={() => setFleetPanelOpen((v) => !v)} aria-expanded={fleetPanelOpen} className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${fleetPanelOpen ? 'border-emerald-300 bg-emerald-500 text-[#102017]' : 'border-white/20 bg-[#111917]/90 text-white hover:border-emerald-300/60'}`}>
-              <RadioTower className="h-3.5 w-3.5" /> Fleet Network
+              <RadioTower className="h-3.5 w-3.5" /> Fleet ({fleetLiveSnap.charging_devices} Charging · {fleetLiveSnap.pests_cleared} Mice Caught)
             </button>
             {observerMode && <button type="button" onClick={toggleObserverRide} className="rounded-lg border border-amber-300/40 bg-amber-400 text-[#201b10] px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap">
               {observerRiding ? 'Dismount Rover' : 'Ride on Rover'}

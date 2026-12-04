@@ -63,6 +63,65 @@ export const CONTROL_CENTER_BOUNDS = {
   courtyardHalfD: 2.5,
 } as const;
 
+export interface FlowerGardenSpec {
+  id: string;
+  label: string;
+  centerX: number;
+  centerZ: number;
+  halfW: number;
+  halfD: number;
+}
+
+// 6 flower garden pockets positioned cleanly in open estate meadows away from roads & crop fields
+export const FLOWER_GARDENS: FlowerGardenSpec[] = [
+  { id: 'garden_ne_annex', label: 'NE Floral Bed', centerX: 12.6, centerZ: -22.5, halfW: 3.1, halfD: 1.4 },
+  { id: 'garden_nw_annex', label: 'NW Floral Bed', centerX: -12.6, centerZ: -22.5, halfW: 3.1, halfD: 1.4 },
+  { id: 'garden_se_annex', label: 'SE Floral Bed', centerX: 12.6, centerZ: 22.5, halfW: 3.1, halfD: 1.4 },
+  { id: 'garden_sw_annex', label: 'SW Floral Bed', centerX: -12.6, centerZ: 22.5, halfW: 3.1, halfD: 1.4 },
+  { id: 'garden_w_meadow', label: 'West Floral Sanctuary', centerX: -12.8, centerZ: -6.2, halfW: 3.1, halfD: 1.4 },
+  { id: 'garden_e_meadow', label: 'East Floral Sanctuary', centerX: 15.2, centerZ: 6.2, halfW: 2.4, halfD: 1.4 },
+];
+
+export interface ChargingDockSlot {
+  bayId: number;
+  dockX: number;
+  dockZ: number;
+  facingRad: number;
+  covered: boolean;
+}
+
+export const CHARGING_DOCK_SLOTS: ChargingDockSlot[] = [
+  // 6 covered inductive charging bays under the solar canopy
+  { bayId: 1, dockX: 7.65, dockZ: 5.52, facingRad: -Math.PI / 2, covered: true },
+  { bayId: 2, dockX: 9.0, dockZ: 5.52, facingRad: -Math.PI / 2, covered: true },
+  { bayId: 3, dockX: 10.35, dockZ: 5.52, facingRad: -Math.PI / 2, covered: true },
+  { bayId: 4, dockX: 7.65, dockZ: 6.88, facingRad: Math.PI / 2, covered: true },
+  { bayId: 5, dockX: 9.0, dockZ: 6.88, facingRad: Math.PI / 2, covered: true },
+  { bayId: 6, dockX: 10.35, dockZ: 6.88, facingRad: Math.PI / 2, covered: true },
+  // 6 overflow rapid-staging charging pads along the adjacent concrete apron
+  { bayId: 7, dockX: 7.4, dockZ: 8.18, facingRad: Math.PI / 2, covered: false },
+  { bayId: 8, dockX: 8.85, dockZ: 8.18, facingRad: Math.PI / 2, covered: false },
+  { bayId: 9, dockX: 10.3, dockZ: 8.18, facingRad: Math.PI / 2, covered: false },
+  { bayId: 10, dockX: 11.75, dockZ: 5.2, facingRad: Math.PI, covered: false },
+  { bayId: 11, dockX: 11.75, dockZ: 6.35, facingRad: Math.PI, covered: false },
+  { bayId: 12, dockX: 11.75, dockZ: 7.5, facingRad: Math.PI, covered: false },
+];
+
+export const CHARGING_STATION_BOUNDS = {
+  centerX: 9.0,
+  centerZ: 6.2,
+  halfW: 2.1,
+  halfD: 1.35,
+  canopyHeight: 2.25,
+  pillarOffsets: [
+    [-1.92, -1.2],
+    [1.92, -1.2],
+    [-1.92, 1.2],
+    [1.92, 1.2],
+  ] as ReadonlyArray<readonly [number, number]>,
+  dockSlots: CHARGING_DOCK_SLOTS,
+} as const;
+
 // 12 primary agricultural zones blanketing the central, diagonal, and outer estate
 export const ESTATE_FIELDS: EstateFieldSpec[] = [
   {
@@ -260,6 +319,7 @@ export const FARM_ROAD_SEGMENTS: FarmRoadSegment[] = [
   { id: 'ring-s', x1: -6.0, z1: 5.2, x2: 6.0, z2: 5.2, width: 1.05 },
   { id: 'ring-w', x1: -6.0, z1: -17.5, x2: -6.0, z2: 17.5, width: 1.05 },
   { id: 'ring-e', x1: 6.0, z1: -17.5, x2: 6.0, z2: 17.5, width: 1.05 },
+  { id: 'spur-charge', x1: 6.0, z1: 6.2, x2: 7.0, z2: 6.2, width: 1.25 },
   // Spurs to diagonal fields (NE, SE, SW, NW) & far North/South annexes
   { id: 'spur-ne', x1: 6.0, z1: -12.5, x2: 9.0, z2: -12.5, width: 0.95 },
   { id: 'spur-se', x1: 6.0, z1: 12.5, x2: 9.0, z2: 12.5, width: 0.95 },
@@ -367,6 +427,22 @@ export function isInsideExclusionZone(x: number, z: number, margin = 0.25): bool
   ) {
     return true;
   }
+  // Solar EV Charging Station pad & apron
+  if (
+    Math.abs(x - CHARGING_STATION_BOUNDS.centerX) < CHARGING_STATION_BOUNDS.halfW + 0.35 + margin &&
+    Math.abs(z - CHARGING_STATION_BOUNDS.centerZ) < CHARGING_STATION_BOUNDS.halfD + 0.35 + margin
+  ) {
+    return true;
+  }
+  // 6 Dedicated Flower Gardens
+  for (const g of FLOWER_GARDENS) {
+    if (
+      Math.abs(x - g.centerX) < g.halfW + 0.22 + margin &&
+      Math.abs(z - g.centerZ) < g.halfD + 0.22 + margin
+    ) {
+      return true;
+    }
+  }
   // All 16 cultivated crop fields (12 primary zones + 4 outer corner terraces)
   for (const f of ALL_CULTIVATED_FIELDS) {
     if (
@@ -384,4 +460,58 @@ export function isInsideExclusionZone(x: number, z: number, margin = 0.25): bool
     }
   }
   return false;
+}
+
+/**
+ * Splits a bund ("ail") line segment into clean sub-segments that stay strictly outside
+ * crop fields, farm roads, flower gardens, the Control Center, and the Charging Station.
+ */
+export function getClearBundSubSegments(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  margin = 0.24,
+  stepM = 0.45
+): Array<{ a: { x: number; z: number }; b: { x: number; z: number } }> {
+  const totalLen = Math.hypot(bx - ax, bz - az);
+  if (totalLen < 0.05) return [];
+  const steps = Math.max(1, Math.ceil(totalLen / Math.max(0.15, stepM)));
+  const out: Array<{ a: { x: number; z: number }; b: { x: number; z: number } }> = [];
+  let runStart: { x: number; z: number } | null = null;
+  let runEnd: { x: number; z: number } | null = null;
+
+  for (let i = 0; i < steps; i++) {
+    const t0 = i / steps;
+    const t1 = (i + 1) / steps;
+    const x0 = ax + (bx - ax) * t0;
+    const z0 = az + (bz - az) * t0;
+    const x1 = ax + (bx - ax) * t1;
+    const z1 = az + (bz - az) * t1;
+    const xm = (x0 + x1) * 0.5;
+    const zm = (z0 + z1) * 0.5;
+
+    const clear =
+      !isInsideExclusionZone(xm, zm, margin) &&
+      !isInsideExclusionZone(x0, z0, margin * 0.8) &&
+      !isInsideExclusionZone(x1, z1, margin * 0.8);
+
+    if (clear) {
+      if (!runStart) {
+        runStart = { x: x0, z: z0 };
+      }
+      runEnd = { x: x1, z: z1 };
+    } else if (runStart && runEnd) {
+      if (Math.hypot(runEnd.x - runStart.x, runEnd.z - runStart.z) >= 0.22) {
+        out.push({ a: runStart, b: runEnd });
+      }
+      runStart = null;
+      runEnd = null;
+    }
+  }
+
+  if (runStart && runEnd && Math.hypot(runEnd.x - runStart.x, runEnd.z - runStart.z) >= 0.22) {
+    out.push({ a: runStart, b: runEnd });
+  }
+  return out;
 }

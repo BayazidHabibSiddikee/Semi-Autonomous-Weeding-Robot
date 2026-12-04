@@ -1,17 +1,19 @@
 import * as THREE from 'three';
 import { ROVER_PARTS } from './roverPartsCatalog';
 import { ProceduralTexturePack } from './textures';
-import { PartId, TreatmentToolType } from './types';
+import { CustomRoverHardwareConfig, PartId, TreatmentToolType } from './types';
 
 export interface RoverRig {
   root: THREE.Group;
   partGroups: Record<PartId, THREE.Group>;
   ghostGroups: Record<PartId, THREE.Group>;
+  basePartOffsets: Record<PartId, [number, number, number]>;
   hitboxes: THREE.Mesh[];
   leftWheels: THREE.Group[];
   rightWheels: THREE.Group[];
   // Dynamic tool references
   toolVariants: Record<TreatmentToolType, THREE.Group>;
+  pestScoopGroup: THREE.Group;
   grinderDisc: THREE.Group;
   flameConeGroup: THREE.Group;
   sparkArcMesh: THREE.Mesh;
@@ -29,6 +31,7 @@ export interface RoverRig {
   contactShadow: THREE.Mesh;
   // Runtime helpers
   setToolType: (tool: TreatmentToolType) => void;
+  applyCustomHardwareConfig: (cfg: CustomRoverHardwareConfig) => void;
   setFiringVisual: (
     firing: boolean,
     tool: TreatmentToolType,
@@ -500,12 +503,14 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
 
   const partGroups = {} as Record<PartId, THREE.Group>;
   const ghostGroups = {} as Record<PartId, THREE.Group>;
+  const basePartOffsets = {} as Record<PartId, [number, number, number]>;
   const hitboxes: THREE.Mesh[] = [];
 
   for (const spec of ROVER_PARTS) {
     const g = new THREE.Group();
     g.name = `Part_${spec.id}`;
     partGroups[spec.id] = g;
+    basePartOffsets[spec.id] = [0, 0, 0];
     root.add(g);
 
     const gg = new THREE.Group();
@@ -699,23 +704,26 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
   // =========================================================================
   // 5. REAR SLATE POWER BANK + L298N MOTOR DRIVER (Cleanly organized!)
   // =========================================================================
+  let powerBankCluster: THREE.Group;
   {
     const g = partGroups.power_driver;
+
+    powerBankCluster = new THREE.Group();
+    powerBankCluster.position.set(-0.064, 0.15, 0.002);
 
     // Signature rear slate-grey high-capacity power bank (seen in top & side photos)
     const pbBody = makeShadowed(
       new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.118, 0.024, 0.068)), matPowerBank)
     );
-    pbBody.position.set(-0.064, 0.15, 0.002);
-    g.add(pbBody);
+    powerBankCluster.add(pbBody);
 
     // Dual Velcro retention straps (cleanly mounted!)
-    for (const sx of [-0.095, -0.032]) {
+    for (const sx of [-0.031, 0.032]) {
       const strap = makeShadowed(
         new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.012, 0.026, 0.072)), matDarkAnodized)
       );
-      strap.position.set(sx, 0.15, 0.002);
-      g.add(strap);
+      strap.position.set(sx, 0, 0);
+      powerBankCluster.add(strap);
     }
 
     // Tidy white & black USB-A power connectors plugging cleanly into rear of power bank
@@ -723,9 +731,10 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
       const plug = makeShadowed(
         new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.016, 0.009, 0.012)), matWhitePlastic)
       );
-      plug.position.set(-0.128, 0.15, sz);
-      g.add(plug);
+      plug.position.set(-0.064, 0, sz - 0.002);
+      powerBankCluster.add(plug);
     }
+    g.add(powerBankCluster);
 
     // L298N Red PCB Driver tucked cleanly under the rear deck bay
     const l298Board = makeShadowed(
@@ -1227,6 +1236,44 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
     g.add(laserGroup);
   }
 
+  // --- Variant D (Pest-Guard Hardware Package): Ultrasonic Mouse Interceptor Dome & Spring Capture Scoop ---
+  const pestScoopGroup = new THREE.Group();
+  {
+    const g = partGroups.estop_tool;
+    const domePedestal = makeShadowed(
+      new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.022, 0.028, 0.026, 16)), matDarkAnodized)
+    );
+    domePedestal.position.set(0.056, 0.142, 0);
+    pestScoopGroup.add(domePedestal);
+
+    const emitterRing = makeShadowed(
+      new THREE.Mesh(
+        trackGeo(new THREE.SphereGeometry(0.021, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.6)),
+        trackMat(new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0369a1, emissiveIntensity: 0.45, roughness: 0.2, metalness: 0.35 }))
+      )
+    );
+    emitterRing.position.set(0.056, 0.154, 0);
+    pestScoopGroup.add(emitterRing);
+
+    const scoopCrossbar = makeShadowed(
+      new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.014, 0.014, 0.16)), matBrushedSteel)
+    );
+    scoopCrossbar.position.set(0.148, 0.038, 0);
+    pestScoopGroup.add(scoopCrossbar);
+
+    for (const sz of [-0.068, -0.024, 0.024, 0.068]) {
+      const tine = makeShadowed(
+        new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.056, 0.007, 0.012)), matSafetyYellow)
+      );
+      tine.position.set(0.178, 0.026, sz);
+      tine.rotation.z = -0.14;
+      pestScoopGroup.add(tine);
+    }
+
+    pestScoopGroup.visible = false;
+    g.add(pestScoopGroup);
+  }
+
   // =========================================================================
   // 10. SIPEED MAIXSENSE-A075V 3D ToF + RGB DEPTH MODULE (Front Corner Sensor)
   // =========================================================================
@@ -1656,6 +1703,7 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
     toolVariants.flame.visible = tool === 'flame';
     toolVariants.grinder.visible = tool === 'grinder';
     toolVariants.laser.visible = tool === 'laser';
+    pestScoopGroup.visible = false;
     if (tool !== 'laser') {
       laserBeamMesh.visible = false;
       laserImpactDot.visible = false;
@@ -1666,6 +1714,100 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
     }
   };
   setToolType('flame');
+
+  const applyCustomHardwareConfig = (cfg: CustomRoverHardwareConfig) => {
+    // 1. Frame finish material update
+    if (cfg.chassisFinish === 'aluminum') {
+      matWoodTop.color.setHex(0xd8e0ea);
+      matWoodTop.roughness = 0.26;
+      matWoodTop.metalness = 0.85;
+      matWoodLeg.color.setHex(0xb4c0ce);
+      matWoodLeg.roughness = 0.3;
+      matWoodLeg.metalness = 0.82;
+    } else if (cfg.chassisFinish === 'carbon') {
+      matWoodTop.color.setHex(0x28303b);
+      matWoodTop.roughness = 0.34;
+      matWoodTop.metalness = 0.42;
+      matWoodLeg.color.setHex(0x1b2129);
+      matWoodLeg.roughness = 0.38;
+      matWoodLeg.metalness = 0.38;
+    } else if (cfg.chassisFinish === 'forest_alloy') {
+      matWoodTop.color.setHex(0x2d7a47);
+      matWoodTop.roughness = 0.34;
+      matWoodTop.metalness = 0.62;
+      matWoodLeg.color.setHex(0x1f5c35);
+      matWoodLeg.roughness = 0.38;
+      matWoodLeg.metalness = 0.58;
+    } else {
+      matWoodTop.color.setHex(0x9c5e34);
+      matWoodTop.roughness = 0.62;
+      matWoodTop.metalness = 0.04;
+      matWoodLeg.color.setHex(0x804623);
+      matWoodLeg.roughness = 0.68;
+      matWoodLeg.metalness = 0.04;
+    }
+
+    // 2. Wheel kit scale + Track Width stance (156..204 mm)
+    const wheelScaleXY =
+      cfg.wheelKit === 'mud_wide_85' ? 1.18 : cfg.wheelKit === 'speed_tread_65' ? 0.92 : 1.0;
+    const wheelScaleZ =
+      cfg.wheelKit === 'mud_wide_85' ? 1.32 : cfg.wheelKit === 'speed_tread_65' ? 0.85 : 1.0;
+    const zStance = (cfg.trackWidthMm / 174) * 0.087;
+    leftWheels.forEach((w) => {
+      w.scale.set(wheelScaleXY, wheelScaleXY, wheelScaleZ);
+      w.position.z = -zStance;
+      w.position.y = 0.035 * wheelScaleXY;
+    });
+    rightWheels.forEach((w) => {
+      w.scale.set(wheelScaleXY, wheelScaleXY, wheelScaleZ);
+      w.position.z = zStance;
+      w.position.y = 0.035 * wheelScaleXY;
+    });
+
+    // 3. Battery pack size
+    if (cfg.batteryPack === '5ah_2s') {
+      powerBankCluster.scale.set(0.76, 0.82, 0.84);
+    } else if (cfg.batteryPack === '15ah_4s') {
+      powerBankCluster.scale.set(1.18, 1.24, 1.12);
+    } else {
+      powerBankCluster.scale.set(1, 1, 1);
+    }
+
+    // 4. Arch clearance (95..135 mm) & Camera gantry forward overhang (150..215 mm)
+    const archScaleY = THREE.MathUtils.clamp(cfg.archClearanceMm / 110, 0.86, 1.24);
+    const deltaDeckY = (archScaleY - 1) * 0.105;
+    partGroups.arch_legs.scale.set(1, archScaleY, THREE.MathUtils.clamp(cfg.trackWidthMm / 174, 0.88, 1.18));
+    basePartOffsets.chassis_deck = [0, deltaDeckY, 0];
+    basePartOffsets.power_driver = [0, deltaDeckY, 0];
+    basePartOffsets.esp32_mcu = [0, deltaDeckY, 0];
+    basePartOffsets.raspberry_pi = [0, deltaDeckY, 0];
+    basePartOffsets.imu_tof = [0, deltaDeckY, 0];
+    basePartOffsets.estop_tool = [0, deltaDeckY, 0];
+    basePartOffsets.maixsense_a075v = [0, deltaDeckY, 0];
+    basePartOffsets.thermal_sensor = [0, deltaDeckY, 0];
+    basePartOffsets.corner_guard = [0, deltaDeckY, 0];
+    const gantryShiftX = (THREE.MathUtils.clamp(cfg.gantryReachMm, 150, 215) - 184) * 0.001;
+    basePartOffsets.maixsense_cam = [gantryShiftX, deltaDeckY, 0];
+
+    for (const spec of ROVER_PARTS) {
+      const [bx, by, bz] = basePartOffsets[spec.id];
+      partGroups[spec.id].position.set(bx, by, bz);
+    }
+
+    // 5. Front payload tool selection
+    if (cfg.toolModule === 'pest_scoop') {
+      toolVariants.flame.visible = false;
+      toolVariants.grinder.visible = false;
+      toolVariants.laser.visible = false;
+      pestScoopGroup.visible = true;
+      flameConeGroup.visible = false;
+      sparkArcMesh.visible = false;
+      laserBeamMesh.visible = false;
+      laserImpactDot.visible = false;
+    } else {
+      setToolType(cfg.toolModule);
+    }
+  };
 
   const _origin = new THREE.Vector3(0.056, 0.08, 0);
   const _target = new THREE.Vector3();
@@ -1760,10 +1902,12 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
     root,
     partGroups,
     ghostGroups,
+    basePartOffsets,
     hitboxes,
     leftWheels,
     rightWheels,
     toolVariants,
+    pestScoopGroup,
     grinderDisc,
     flameConeGroup,
     sparkArcMesh,
@@ -1779,6 +1923,7 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
     estopCap,
     contactShadow,
     setToolType,
+    applyCustomHardwareConfig,
     setFiringVisual,
     getTurretYawDeg,
     setEstopPressed,

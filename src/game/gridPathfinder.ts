@@ -1,5 +1,6 @@
 import {
   ALL_CULTIVATED_FIELDS,
+  CHARGING_STATION_BOUNDS,
   CONTROL_CENTER_BOUNDS,
   ESTATE_HALF_X,
   ESTATE_HALF_Z,
@@ -88,6 +89,14 @@ export function isControlCenterCell(col: number, row: number): boolean {
   return (
     Math.abs(xM) < CONTROL_CENTER_BOUNDS.halfW + 0.9 &&
     Math.abs(zM) < CONTROL_CENTER_BOUNDS.halfD + 0.9
+  );
+}
+
+export function isChargingStationCell(col: number, row: number): boolean {
+  const { xM, zM } = gridCellToWorld(col, row);
+  return (
+    Math.abs(xM - CHARGING_STATION_BOUNDS.centerX) < CHARGING_STATION_BOUNDS.halfW + 0.9 &&
+    Math.abs(zM - CHARGING_STATION_BOUNDS.centerZ) < CHARGING_STATION_BOUNDS.halfD + 0.9
   );
 }
 
@@ -197,10 +206,14 @@ function buildTerrainGrid(): TerrainCellProfile[] {
         }
       }
 
+      const onChargingPad =
+        Math.abs(xM - CHARGING_STATION_BOUNDS.centerX) <= CHARGING_STATION_BOUNDS.halfW + 1.1 &&
+        Math.abs(zM - CHARGING_STATION_BOUNDS.centerZ) <= CHARGING_STATION_BOUNDS.halfD + 1.1;
+
       let kind: TerrainKind = 'firm_loam';
       let baseMult = 1.0;
 
-      if (onRoad) {
+      if (onRoad || onChargingPad) {
         kind = 'road';
         baseMult = 0.76;
       } else if (inWetPocket) {
@@ -492,7 +505,8 @@ export function makeBarrierPreset(
       col < OBSTACLE_GRID_COLS &&
       row >= 0 &&
       row < OBSTACLE_GRID_ROWS &&
-      !isControlCenterCell(col, row)
+      !isControlCenterCell(col, row) &&
+      !isChargingStationCell(col, row)
     ) {
       raw.push({ col, row, kind });
     }

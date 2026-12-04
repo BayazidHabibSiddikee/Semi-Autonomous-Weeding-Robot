@@ -22,13 +22,16 @@ import {
   StaticBarrierKind,
   cellKey,
   gridCellToWorld,
+  isChargingStationCell,
   isControlCenterCell,
 } from '../game/gridPathfinder';
 import {
   ALL_CULTIVATED_FIELDS,
+  CHARGING_STATION_BOUNDS,
   CONTROL_CENTER_BOUNDS,
   ESTATE_HALF_X,
   ESTATE_HALF_Z,
+  FLOWER_GARDENS,
 } from '../game/worldLayout';
 
 interface ObstacleMapEditorProps {
@@ -129,7 +132,7 @@ export const ObstacleMapEditor: React.FC<ObstacleMapEditorProps> = ({
 
   const applyCellEdit = useCallback(
     (col: number, row: number, blocked: boolean, logChange = false) => {
-      if (blocked && isControlCenterCell(col, row)) return;
+      if (blocked && (isControlCenterCell(col, row) || isChargingStationCell(col, row))) return;
       const changed = fleetSimulator.setStaticBarrier(col, row, blocked, barrierKind);
       if (changed) {
         const nextSnap = fleetSimulator.getSnapshot();
@@ -166,7 +169,7 @@ export const ObstacleMapEditor: React.FC<ObstacleMapEditorProps> = ({
   const handleSvgPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     const cell = clientPointToCell(e.clientX, e.clientY);
     if (!cell) return;
-    if (isControlCenterCell(cell.col, cell.row)) return;
+    if (isControlCenterCell(cell.col, cell.row) || isChargingStationCell(cell.col, cell.row)) return;
 
     const existing = barrierMap.has(cellKey(cell.col, cell.row));
     const targetBlocked =
@@ -434,6 +437,29 @@ export const ObstacleMapEditor: React.FC<ObstacleMapEditorProps> = ({
             );
           })}
 
+          {/* Flower Gardens */}
+          {FLOWER_GARDENS.map((garden) => {
+            const gx = worldXToPx(garden.centerX - garden.halfW);
+            const gy = worldZToPx(garden.centerZ - garden.halfD);
+            const gw = worldXToPx(garden.centerX + garden.halfW) - gx;
+            const gh = worldZToPx(garden.centerZ + garden.halfD) - gy;
+            return (
+              <rect
+                key={garden.id}
+                x={gx}
+                y={gy}
+                width={gw}
+                height={gh}
+                rx={2.5}
+                fill="#FCE7F3"
+                fillOpacity={0.65}
+                stroke="#F472B6"
+                strokeWidth={0.8}
+                pointerEvents="none"
+              />
+            );
+          })}
+
           {/* Control Center Protected Hub Zone */}
           {(() => {
             const hx = worldXToPx(-CONTROL_CENTER_BOUNDS.halfW);
@@ -462,6 +488,39 @@ export const ObstacleMapEditor: React.FC<ObstacleMapEditorProps> = ({
                   fill="#F8FAFC"
                 >
                   HUB
+                </text>
+              </g>
+            );
+          })()}
+
+          {/* Solar EV Charging Station Protected Zone */}
+          {(() => {
+            const cx = worldXToPx(CHARGING_STATION_BOUNDS.centerX - CHARGING_STATION_BOUNDS.halfW);
+            const cy = worldZToPx(CHARGING_STATION_BOUNDS.centerZ - CHARGING_STATION_BOUNDS.halfD);
+            const cw = worldXToPx(CHARGING_STATION_BOUNDS.centerX + CHARGING_STATION_BOUNDS.halfW) - cx;
+            const ch = worldZToPx(CHARGING_STATION_BOUNDS.centerZ + CHARGING_STATION_BOUNDS.halfD) - cy;
+            return (
+              <g pointerEvents="none">
+                <rect
+                  x={cx}
+                  y={cy}
+                  width={cw}
+                  height={ch}
+                  rx={3.5}
+                  fill="#ECFDF5"
+                  stroke="#059669"
+                  strokeWidth={1.3}
+                />
+                <text
+                  x={cx + cw / 2}
+                  y={cy + ch / 2 + 3}
+                  textAnchor="middle"
+                  fontSize="8"
+                  fontFamily="IBM Plex Mono, monospace"
+                  fontWeight="700"
+                  fill="#065F46"
+                >
+                  CHG
                 </text>
               </g>
             );
@@ -595,14 +654,16 @@ export const ObstacleMapEditor: React.FC<ObstacleMapEditorProps> = ({
               height={CELL_PX_H - 1}
               rx={2}
               fill={
-                isControlCenterCell(hoveredCell.col, hoveredCell.row)
+                isControlCenterCell(hoveredCell.col, hoveredCell.row) ||
+                isChargingStationCell(hoveredCell.col, hoveredCell.row)
                   ? 'rgba(100, 116, 139, 0.22)'
                   : brushTool === 'erase'
                   ? 'rgba(15, 23, 42, 0.14)'
                   : 'rgba(225, 29, 72, 0.22)'
               }
               stroke={
-                isControlCenterCell(hoveredCell.col, hoveredCell.row)
+                isControlCenterCell(hoveredCell.col, hoveredCell.row) ||
+                isChargingStationCell(hoveredCell.col, hoveredCell.row)
                   ? '#64748B'
                   : brushTool === 'erase'
                   ? '#0F172A'

@@ -7,6 +7,7 @@ import {
   Crosshair,
   Flame,
   Layers,
+  ListChecks,
   LocateFixed,
   Maximize2,
   Navigation,
@@ -20,15 +21,31 @@ import {
   SubfieldPolygon,
 } from '../game/bangladeshPlain';
 import { CROP_FIELDS, CropFieldSpec } from '../game/fieldTypesCatalog';
-import { ESTATE_HALF_X, ESTATE_HALF_Z } from '../game/worldLayout';
+import {
+  ALL_CULTIVATED_FIELDS,
+  CHARGING_STATION_BOUNDS,
+  CONTROL_CENTER_BOUNDS,
+  ESTATE_HALF_X,
+  ESTATE_HALF_Z,
+  FARM_ROAD_SEGMENTS,
+  FLOWER_GARDENS,
+  HERO_FIELD_OFFSET,
+  getClearBundSubSegments,
+} from '../game/worldLayout';
 import { OBSTACLE_GRID_COLS, OBSTACLE_GRID_ROWS } from '../game/gridPathfinder';
 import {
+  ClusterMissionTask,
   CollaborativeLinkRecord,
   CollaborativePathMode,
   CoverageHeatmapCellRecord,
   CoverageHeatmapSnapshot,
   DynamicObstacleCell,
   DynamicObstacleKind,
+  HeatmapOverlayMode,
+  MissionHistoryRecord,
+  WeedDensityHeatmapCellRecord,
+  WeedDensityHeatmapSnapshot,
+  getRobotClusterDescriptor,
 } from '../game/fleetNetworkSimulator';
 import {
   DEFAULT_WEATHER_OVERLAY_CONFIG,
@@ -155,6 +172,10 @@ export interface D3FieldGridMapProps {
   collaborativeLinks?: CollaborativeLinkRecord[];
   coordinationMode?: CollaborativePathMode;
   coverageHeatmap?: CoverageHeatmapSnapshot;
+  weedDensityHeatmap?: WeedDensityHeatmapSnapshot;
+  missionHistory?: MissionHistoryRecord[];
+  heatmapLayerMode?: HeatmapOverlayMode;
+  onChangeHeatmapLayerMode?: (mode: HeatmapOverlayMode) => void;
   showCollaborativeRoutes?: boolean;
   showFuturePaths?: boolean;
   onToggleFuturePaths?: () => void;
@@ -167,6 +188,11 @@ export interface D3FieldGridMapProps {
   dynamicObstacles?: DynamicObstacleCell[];
   dynamicObstaclesEnabled?: boolean;
   onToggleDynamicObstacles?: () => void;
+  missionTasks?: ClusterMissionTask[];
+  selectedMissionTaskId?: string | null;
+  plotTaskWaypointOnMap?: boolean;
+  onTogglePlotTaskWaypoint?: () => void;
+  onPlotTaskWaypointAtGrid?: (xM: number, zM: number) => void;
 }
 
 type MapExtentMode = 'sector' | 'focus' | 'plain';
@@ -208,10 +234,12 @@ function computePolygonAreaM2(pts: Array<{ x: number; z: number }>): number {
   return Math.abs(sum) * 0.5;
 }
 
-function extentForMode(mode: MapExtentMode): { xHalf: number; zHalf: number } {
-  if (mode === 'focus') return { xHalf: 9.5, zHalf: 5.2 };
-  if (mode === 'plain') return { xHalf: 70, zHalf: 36 };
-  return { xHalf: 24, zHalf: 13 };
+function extentForMode(mode: MapExtentMode): { cx: number; cz: number; xHalf: number; zHalf: number } {
+  if (mode === 'focus') {
+    return { cx: HERO_FIELD_OFFSET.x, cz: HERO_FIELD_OFFSET.z, xHalf: 11, zHalf: 7.2 };
+  }
+  if (mode === 'plain') return { cx: 0, cz: 0, xHalf: 68, zHalf: 42 };
+  return { cx: 0, cz: 0, xHalf: 35.5, zHalf: 30 };
 }
 
 export const D3FieldGridMap = ({
@@ -233,6 +261,10 @@ export const D3FieldGridMap = ({
   collaborativeLinks = [] as CollaborativeLinkRecord[],
   coordinationMode = 'sector_split',
   coverageHeatmap,
+  weedDensityHeatmap,
+  missionHistory = [] as MissionHistoryRecord[],
+  heatmapLayerMode,
+  onChangeHeatmapLayerMode,
   showCollaborativeRoutes = true,
   showFuturePaths = true,
   onToggleFuturePaths,
@@ -245,6 +277,11 @@ export const D3FieldGridMap = ({
   dynamicObstacles = [] as DynamicObstacleCell[],
   dynamicObstaclesEnabled = false,
   onToggleDynamicObstacles,
+  missionTasks = [] as ClusterMissionTask[],
+  selectedMissionTaskId = null,
+  plotTaskWaypointOnMap = false,
+  onTogglePlotTaskWaypoint,
+  onPlotTaskWaypointAtGrid,
 }: D3FieldGridMapProps) => {
   const lidarMetrics = useMemo(() => computeLidarScanMetrics(lidarConfig), [lidarConfig]);
   const weatherImpact = useMemo(
@@ -259,48 +296,161 @@ export const D3FieldGridMap = ({
   const [extentMode, setExtentMode] = useState<MapExtentMode>('sector');
   const [showOnlyActive, setShowOnlyActive] = useState<boolean>(false);
   const [selectedFieldId, setSelectedFieldId] = useState<number | null>(null);
+  const [localHeatmapMode, setLocalHeatmapMode] = useState<HeatmapOverlayMode>('weed_density');
+  const [selectedHistoryCycleId, setSelectedHistoryCycleId] = useState<string>('all');
   const [hoveredInfo, setHoveredInfo] = useState<{
     field: AnnotatedField;
     px: number;
     py: number;
   } | null>(null);
+  const [hoveredHeatCell, setHoveredHeatCell] = useState<{
+    cell: WeedDensityHeatmapCellRecord;
+    px: number;
+    py: number;
+  } | null>(null);
 
-  // Build deterministic field layout once and assign the 8 active crop fields
-  // to the central mission plot + 7 nearest surrounding agricultural plots.
-  const { annotatedFields, activePlotBounds, activeCropFields } = useMemo(() => {
-    const layout = generateBangladeshPlainLayout();
-    const activePoly = layout.subfields.find((sf) => sf.isActivePlot) ?? layout.subfields[0];
+  const effectiveHeatmapMode: HeatmapOverlayMode = useMemo(() => {
+    if (!showCoverageHeatmap) return 'off';
+    return heatmapLayerMode ?? localHeatmapMode;
+  }, [heatmapLayerMode, localHeatmapMode, showCoverageHeatmap]);
 
-    let minX = -1.96;
-    let maxX = 1.96;
-    let minZ = -1.48;
-    let maxZ = 1.48;
-    if (activePoly) {
-      minX = Math.min(...activePoly.points.map((p) => p.x));
-      maxX = Math.max(...activePoly.points.map((p) => p.x));
-      minZ = Math.min(...activePoly.points.map((p) => p.z));
-      maxZ = Math.max(...activePoly.points.map((p) => p.z));
+  const handleSelectHeatmapMode = (nextMode: HeatmapOverlayMode) => {
+    setHoveredHeatCell(null);
+    if (onChangeHeatmapLayerMode) {
+      onChangeHeatmapLayerMode(nextMode);
+      return;
+    }
+    setLocalHeatmapMode(nextMode);
+    if (nextMode === 'off' && showCoverageHeatmap && onToggleCoverageHeatmap) {
+      onToggleCoverageHeatmap();
+    } else if (nextMode !== 'off' && !showCoverageHeatmap && onToggleCoverageHeatmap) {
+      onToggleCoverageHeatmap();
+    }
+  };
+
+  const historicalArchivedCycles = useMemo(
+    () => missionHistory.filter((c) => !c.isLive),
+    [missionHistory]
+  );
+
+  // Project cumulative vs. selected historical mission cycle weed density across cells
+  const projectedWeedHeatmap = useMemo(() => {
+    if (!weedDensityHeatmap) return null;
+    if (selectedHistoryCycleId === 'all' || historicalArchivedCycles.length === 0) {
+      return {
+        snapshot: weedDensityHeatmap,
+        cycleTitle: `All ${Math.max(1, historicalArchivedCycles.length)} Missions + Live`,
+      };
     }
 
-    // Pick 7 nearest distinct neighboring parcels around the central plot for F2..F8
-    const neighborsByDist = layout.subfields
-      .filter((sf) => !sf.isActivePlot)
-      .map((sf) => ({
-        sf,
-        dist: Math.hypot(sf.center.x, sf.center.z),
-      }))
-      .sort((a, b) => a.dist - b.dist);
-
-    const cropAssignMap = new Map<number, CropFieldSpec>();
-    if (activePoly) {
-      cropAssignMap.set(activePoly.id, CROP_FIELDS[0]); // F1: Tomato (Active Mission Plot)
+    const cycleIdx = historicalArchivedCycles.findIndex((c) => c.id === selectedHistoryCycleId);
+    if (cycleIdx < 0) {
+      return {
+        snapshot: weedDensityHeatmap,
+        cycleTitle: `All ${Math.max(1, historicalArchivedCycles.length)} Missions + Live`,
+      };
     }
-    for (let i = 1; i < CROP_FIELDS.length; i++) {
-      const candidate = neighborsByDist[i - 1]?.sf;
-      if (candidate) {
-        cropAssignMap.set(candidate.id, CROP_FIELDS[i]);
+
+    const chosenCycle = historicalArchivedCycles[cycleIdx];
+    const latestCycle = historicalArchivedCycles[historicalArchivedCycles.length - 1];
+    const stepRatio = (cycleIdx + 1) / Math.max(1, historicalArchivedCycles.length);
+    const covRatio =
+      chosenCycle.areaCoveragePct / Math.max(45, latestCycle?.areaCoveragePct || 94);
+    const progressFactor = Math.max(0.2, Math.min(1, stepRatio * 0.65 + covRatio * 0.35));
+
+    const cellSpanW = (ESTATE_HALF_X * 2) / Math.max(1, weedDensityHeatmap.cols);
+    const cellSpanH = (ESTATE_HALF_Z * 2) / Math.max(1, weedDensityHeatmap.rows);
+    const cellAreaM2 = cellSpanW * cellSpanH;
+
+    let clearedCells = 0;
+    let moderateCells = 0;
+    let highWeedCells = 0;
+    let sumClearancePct = 0;
+    let sumResidualWeedsM2 = 0;
+    let totalHistCleared = 0;
+
+    const projectedCells: WeedDensityHeatmapCellRecord[] = weedDensityHeatmap.cells.map((cell) => {
+      const clearanceRatio = Math.max(
+        0.04,
+        Math.min(0.96, (cell.clearancePct / 100) * progressFactor)
+      );
+      const clearancePct = Number((clearanceRatio * 100).toFixed(1));
+      const residualWeedsPerM2 = Number(
+        Math.max(0.3, cell.initialWeedDensity * (1 - clearanceRatio)).toFixed(1)
+      );
+      const residualWeedDensity = Number(
+        Math.max(0, Math.min(1, residualWeedsPerM2 / 12.5)).toFixed(3)
+      );
+      const clearedWeeds = Math.round(cell.initialWeedDensity * cellAreaM2 * clearanceRatio);
+      const historicalSweeps = Math.max(
+        1,
+        Math.round(cell.historicalSweeps * progressFactor)
+      );
+
+      let zoneStatus: WeedDensityHeatmapCellRecord['zoneStatus'] = 'moderate_weed';
+      if (residualWeedDensity >= 0.55 || clearancePct < 42) {
+        zoneStatus = 'high_weed';
+        highWeedCells++;
+      } else if (residualWeedDensity <= 0.27 || clearancePct >= 72) {
+        zoneStatus = 'cleared';
+        clearedCells++;
+      } else {
+        moderateCells++;
       }
-    }
+
+      sumClearancePct += clearancePct;
+      sumResidualWeedsM2 += residualWeedsPerM2;
+      totalHistCleared += clearedWeeds;
+
+      return {
+        ...cell,
+        residualWeedDensity,
+        residualWeedsPerM2,
+        clearedWeeds,
+        clearancePct,
+        historicalSweeps,
+        zoneStatus,
+      };
+    });
+
+    const totalCount = Math.max(1, projectedCells.length);
+    return {
+      cycleTitle: `${chosenCycle.cycleLabel} (${chosenCycle.timestampLabel})`,
+      snapshot: {
+        ...weedDensityHeatmap,
+        cells: projectedCells,
+        cleared_cells: clearedCells,
+        moderate_cells: moderateCells,
+        high_weed_cells: highWeedCells,
+        avg_clearance_pct: Number((sumClearancePct / totalCount).toFixed(1)),
+        avg_residual_weeds_m2: Number((sumResidualWeedsM2 / totalCount).toFixed(1)),
+        total_historical_weeds_cleared: totalHistCleared,
+        historical_cycles_count: cycleIdx + 1,
+      },
+    };
+  }, [weedDensityHeatmap, selectedHistoryCycleId, historicalArchivedCycles]);
+
+  // Build deterministic 1:1 world-meter field layout aligned directly with 3D ALL_CULTIVATED_FIELDS,
+  // flower gardens, farm roads, Control Hub, and Solar Bot Charging Station.
+  const {
+    annotatedFields,
+    plainParcels,
+    clearBundSegments,
+    activePlotBounds,
+    activeCropFields,
+  } = useMemo(() => {
+    const layout = generateBangladeshPlainLayout();
+
+    const cropByEstateId: Record<string, CropFieldSpec> = {
+      north: CROP_FIELDS[0], // F1 Tomato
+      east: CROP_FIELDS[1], // F2 Chili
+      northeast: CROP_FIELDS[2], // F3 Marigold
+      southeast: CROP_FIELDS[3], // F4 Eggplant
+      south: CROP_FIELDS[4], // F5 Cabbage
+      west: CROP_FIELDS[5], // F6 Corn
+      southwest: CROP_FIELDS[6], // F7 Strawberry
+      northwest: CROP_FIELDS[7], // F8 Lettuce
+    };
 
     const queueLookup = new Map<
       string,
@@ -317,19 +467,48 @@ export const D3FieldGridMap = ({
       }
     }
 
-    const fields: AnnotatedField[] = layout.subfields.map((sf) => {
-      const cropSpec = cropAssignMap.get(sf.id) ?? null;
-      const areaM2 = computePolygonAreaM2(sf.points);
+    const kindByCrop: Record<string, SubfieldKind> = {
+      tomato: 'lush_crop_bright',
+      chili: 'lush_crop_deep',
+      flower: 'mustard_gold',
+      eggplant: 'lush_crop_deep',
+      cabbage: 'lush_crop_bright',
+      corn: 'maize_tall',
+      strawberry: 'ripening_yellow_green',
+      lettuce: 'lush_crop_bright',
+    };
+
+    const fields: AnnotatedField[] = ALL_CULTIVATED_FIELDS.map((plot, idx) => {
+      const cropSpec = cropByEstateId[plot.id] ?? null;
+      const isNorthActive = plot.id === 'north';
+      const minX = plot.centerX - plot.plotHalfW;
+      const maxX = plot.centerX + plot.plotHalfW;
+      const minZ = plot.centerZ - plot.plotHalfD;
+      const maxZ = plot.centerZ + plot.plotHalfD;
+      const poly: SubfieldPolygon = {
+        id: 1000 + idx,
+        points: [
+          { x: minX, z: minZ },
+          { x: maxX, z: minZ },
+          { x: maxX, z: maxZ },
+          { x: minX, z: maxZ },
+        ],
+        center: { x: plot.centerX, z: plot.centerZ },
+        kind: kindByCrop[plot.defaultCrop] ?? 'lush_crop_bright',
+        isActivePlot: isNorthActive,
+        seed: 400 + idx,
+      };
+      const areaM2 = computePolygonAreaM2(poly.points);
       const qEntry = cropSpec ? queueLookup.get(cropSpec.id) : undefined;
-      const isMission = qEntry ? qEntry.status === 'active' : sf.isActivePlot;
+      const isMission = qEntry ? qEntry.status === 'active' : isNorthActive;
       const isDone = qEntry?.status === 'completed';
 
       return {
-        polygon: sf,
+        polygon: poly,
         areaM2,
         cropSpec,
-        fieldCode: cropSpec ? `F${cropSpec.index}` : `P-${sf.id}`,
-        displayName: cropSpec ? cropSpec.name : KIND_STYLE[sf.kind].label,
+        fieldCode: cropSpec ? `F${cropSpec.index}` : plot.shortLabel,
+        displayName: cropSpec ? cropSpec.name : plot.label,
         status: isMission
           ? 'Active Mission'
           : isDone
@@ -346,20 +525,33 @@ export const D3FieldGridMap = ({
       fields.find((f) => f.polygon.isActivePlot) ??
       fields[0];
 
-    if (activeMissionField) {
-      minX = Math.min(...activeMissionField.polygon.points.map((p) => p.x));
-      maxX = Math.max(...activeMissionField.polygon.points.map((p) => p.x));
-      minZ = Math.min(...activeMissionField.polygon.points.map((p) => p.z));
-      maxZ = Math.max(...activeMissionField.polygon.points.map((p) => p.z));
-    }
+    const bounds = activeMissionField
+      ? {
+          minX: Math.min(...activeMissionField.polygon.points.map((p) => p.x)),
+          maxX: Math.max(...activeMissionField.polygon.points.map((p) => p.x)),
+          minZ: Math.min(...activeMissionField.polygon.points.map((p) => p.z)),
+          maxZ: Math.max(...activeMissionField.polygon.points.map((p) => p.z)),
+        }
+      : {
+          minX: HERO_FIELD_OFFSET.x - 4.4,
+          maxX: HERO_FIELD_OFFSET.x + 4.4,
+          minZ: HERO_FIELD_OFFSET.z - 3.2,
+          maxZ: HERO_FIELD_OFFSET.z + 3.2,
+        };
 
     const activeCrops = fields
       .filter((f) => f.cropSpec !== null)
       .sort((a, b) => (a.cropSpec?.index ?? 99) - (b.cropSpec?.index ?? 99));
 
+    const bundSegs = layout.bundEdges.flatMap((edge) =>
+      getClearBundSubSegments(edge.a.x, edge.a.z, edge.b.x, edge.b.z, 0.28, 0.45)
+    );
+
     return {
       annotatedFields: fields,
-      activePlotBounds: { minX, maxX, minZ, maxZ },
+      plainParcels: layout.subfields,
+      clearBundSegments: bundSegs,
+      activePlotBounds: bounds,
       activeCropFields: activeCrops,
     };
   }, [fieldQueue]);
@@ -405,9 +597,9 @@ export const D3FieldGridMap = ({
     const svg = d3.select(svgEl);
     svg.selectAll('*').remove();
 
-    const { xHalf, zHalf } = extentForMode(extentMode);
-    const xScale = d3.scaleLinear().domain([-xHalf, xHalf]).range([0, INNER_W]);
-    const yScale = d3.scaleLinear().domain([-zHalf, zHalf]).range([0, INNER_H]);
+    const { cx, cz, xHalf, zHalf } = extentForMode(extentMode);
+    const xScale = d3.scaleLinear().domain([cx - xHalf, cx + xHalf]).range([0, INNER_W]);
+    const yScale = d3.scaleLinear().domain([cz - zHalf, cz + zHalf]).range([0, INNER_H]);
 
     const defs = svg.append('defs');
     defs
@@ -462,13 +654,13 @@ export const D3FieldGridMap = ({
 
     // Metric gridlines group
     const gridG = zoomLayer.append('g').attr('class', 'grid-lines');
-    const xStep = extentMode === 'focus' ? 2 : extentMode === 'plain' ? 10 : 4;
-    const zStep = extentMode === 'focus' ? 2 : extentMode === 'plain' ? 10 : 4;
+    const xStep = extentMode === 'focus' ? 2 : extentMode === 'plain' ? 10 : 5;
+    const zStep = extentMode === 'focus' ? 2 : extentMode === 'plain' ? 10 : 5;
 
     const xTicks: number[] = [];
-    for (let x = -Math.ceil(xHalf / xStep) * xStep; x <= xHalf; x += xStep) xTicks.push(x);
+    for (let x = Math.ceil((cx - xHalf) / xStep) * xStep; x <= cx + xHalf; x += xStep) xTicks.push(x);
     const zTicks: number[] = [];
-    for (let z = -Math.ceil(zHalf / zStep) * zStep; z <= zHalf; z += zStep) zTicks.push(z);
+    for (let z = Math.ceil((cz - zHalf) / zStep) * zStep; z <= cz + zHalf; z += zStep) zTicks.push(z);
 
     gridG
       .selectAll('line.v-grid')
@@ -494,19 +686,182 @@ export const D3FieldGridMap = ({
       .attr('stroke', (d) => (d === 0 ? '#CBDCD2' : '#E6F0EA'))
       .attr('stroke-width', (d) => (d === 0 ? 1.1 : 0.75));
 
-    // Filter fields that intersect visible bounds (or only active crop fields)
-    const visibleFields = annotatedFields.filter((f) => {
-      if (showOnlyActive && !f.cropSpec) return false;
-      const pts = f.polygon.points;
-      const maxAbsX = Math.max(...pts.map((p) => Math.abs(p.x)));
-      const maxAbsZ = Math.max(...pts.map((p) => Math.abs(p.z)));
-      return maxAbsX <= xHalf + 18 && maxAbsZ <= zHalf + 18;
-    });
-
     const polyLine = d3
       .line<{ x: number; z: number }>()
       .x((d) => xScale(d.x))
       .y((d) => yScale(d.z));
+
+    // Surrounding alluvial plain parcels & exclusion-filtered earth bunds underlay
+    if (!showOnlyActive) {
+      const visibleUnderlay = plainParcels.filter((sf) =>
+        sf.points.some(
+          (p) =>
+            p.x >= cx - xHalf - 20 &&
+            p.x <= cx + xHalf + 20 &&
+            p.z >= cz - zHalf - 20 &&
+            p.z <= cz + zHalf + 20
+        )
+      );
+      const underlayG = zoomLayer.append('g').attr('class', 'plain-underlay-layer');
+      underlayG
+        .selectAll('path.plain-parcel')
+        .data(visibleUnderlay, (d: any) => d.id)
+        .join('path')
+        .attr('class', 'plain-parcel')
+        .attr('d', (d) => `${polyLine(d.points)}Z`)
+        .attr('fill', (d) => KIND_STYLE[d.kind].fill)
+        .attr('fill-opacity', 0.34)
+        .attr('stroke', 'none');
+
+      const visibleBunds = clearBundSegments.filter(
+        (seg) =>
+          Math.max(seg.ax, seg.bx) >= cx - xHalf - 8 &&
+          Math.min(seg.ax, seg.bx) <= cx + xHalf + 8 &&
+          Math.max(seg.az, seg.bz) >= cz - zHalf - 8 &&
+          Math.min(seg.az, seg.bz) <= cz + zHalf + 8
+      );
+      underlayG
+        .selectAll('line.clear-bund')
+        .data(visibleBunds)
+        .join('line')
+        .attr('class', 'clear-bund')
+        .attr('x1', (d) => xScale(d.ax))
+        .attr('y1', (d) => yScale(d.az))
+        .attr('x2', (d) => xScale(d.bx))
+        .attr('y2', (d) => yScale(d.bz))
+        .attr('stroke', '#B89E7A')
+        .attr('stroke-width', 0.9)
+        .attr('stroke-opacity', 0.45);
+    }
+
+    // Estate Farm Roads (aligned 1:1 with 3D worldLayout)
+    const roadsG = zoomLayer.append('g').attr('class', 'farm-roads-layer').style('pointer-events', 'none');
+    const pxPerM = Math.abs(xScale(1) - xScale(0));
+    roadsG
+      .selectAll('line.farm-road')
+      .data(FARM_ROAD_SEGMENTS, (d: any) => d.id)
+      .join('line')
+      .attr('class', 'farm-road')
+      .attr('x1', (d) => xScale(d.x1))
+      .attr('y1', (d) => yScale(d.z1))
+      .attr('x2', (d) => xScale(d.x2))
+      .attr('y2', (d) => yScale(d.z2))
+      .attr('stroke', '#D6CEBE')
+      .attr('stroke-width', (d) => Math.max(2.5, d.width * pxPerM))
+      .attr('stroke-linecap', 'round');
+
+    // Flower Garden Sanctuaries
+    const gardensG = zoomLayer.append('g').attr('class', 'flower-gardens-layer').style('pointer-events', 'none');
+    gardensG
+      .selectAll('rect.flower-garden-bed')
+      .data(FLOWER_GARDENS, (d: any) => d.id)
+      .join('rect')
+      .attr('class', 'flower-garden-bed')
+      .attr('x', (d) => xScale(d.centerX - d.halfW))
+      .attr('y', (d) => yScale(d.centerZ - d.halfD))
+      .attr('width', (d) => Math.max(4, xScale(d.centerX + d.halfW) - xScale(d.centerX - d.halfW)))
+      .attr('height', (d) => Math.max(4, yScale(d.centerZ + d.halfD) - yScale(d.centerZ - d.halfD)))
+      .attr('rx', 3)
+      .attr('fill', '#FCE7F3')
+      .attr('fill-opacity', 0.85)
+      .attr('stroke', '#EC4899')
+      .attr('stroke-width', 1);
+
+    // Central Control Center Hub Pad & Building Footprint
+    const hubG = zoomLayer.append('g').attr('class', 'control-hub-layer').style('pointer-events', 'none');
+    hubG
+      .append('rect')
+      .attr('x', xScale(-CONTROL_CENTER_BOUNDS.courtyardHalfW))
+      .attr('y', yScale(-CONTROL_CENTER_BOUNDS.courtyardHalfD))
+      .attr('width', xScale(CONTROL_CENTER_BOUNDS.courtyardHalfW) - xScale(-CONTROL_CENTER_BOUNDS.courtyardHalfW))
+      .attr('height', yScale(CONTROL_CENTER_BOUNDS.courtyardHalfD) - yScale(-CONTROL_CENTER_BOUNDS.courtyardHalfD))
+      .attr('rx', 4)
+      .attr('fill', '#E2E8F0')
+      .attr('stroke', '#64748B')
+      .attr('stroke-width', 1);
+    hubG
+      .append('rect')
+      .attr('x', xScale(-CONTROL_CENTER_BOUNDS.halfW))
+      .attr('y', yScale(-CONTROL_CENTER_BOUNDS.halfD))
+      .attr('width', xScale(CONTROL_CENTER_BOUNDS.halfW) - xScale(-CONTROL_CENTER_BOUNDS.halfW))
+      .attr('height', yScale(CONTROL_CENTER_BOUNDS.halfD) - yScale(-CONTROL_CENTER_BOUNDS.halfD))
+      .attr('rx', 3)
+      .attr('fill', '#0F291E')
+      .attr('stroke', '#10B981')
+      .attr('stroke-width', 1.2);
+    if (extentMode !== 'plain') {
+      hubG
+        .append('text')
+        .attr('x', xScale(0))
+        .attr('y', yScale(0) + 3)
+        .attr('text-anchor', 'middle')
+        .attr('font-family', 'IBM Plex Mono, monospace')
+        .attr('font-size', '8px')
+        .attr('font-weight', '700')
+        .attr('fill', '#ECFDF5')
+        .text('HUB');
+    }
+
+    // Solar EV Bot Charging Station & 12 Inductive Bays
+    const chargeG = zoomLayer.append('g').attr('class', 'charging-station-layer').style('pointer-events', 'none');
+    chargeG
+      .append('rect')
+      .attr('x', xScale(CHARGING_STATION_BOUNDS.centerX - CHARGING_STATION_BOUNDS.halfW))
+      .attr('y', yScale(CHARGING_STATION_BOUNDS.centerZ - CHARGING_STATION_BOUNDS.halfD))
+      .attr(
+        'width',
+        xScale(CHARGING_STATION_BOUNDS.centerX + CHARGING_STATION_BOUNDS.halfW) -
+          xScale(CHARGING_STATION_BOUNDS.centerX - CHARGING_STATION_BOUNDS.halfW)
+      )
+      .attr(
+        'height',
+        yScale(CHARGING_STATION_BOUNDS.centerZ + CHARGING_STATION_BOUNDS.halfD) -
+          yScale(CHARGING_STATION_BOUNDS.centerZ - CHARGING_STATION_BOUNDS.halfD)
+      )
+      .attr('rx', 3)
+      .attr('fill', '#D1FAE5')
+      .attr('stroke', '#047857')
+      .attr('stroke-width', 1.4);
+    chargeG
+      .selectAll('circle.charging-bay-dot')
+      .data(CHARGING_STATION_BOUNDS.dockSlots)
+      .join('circle')
+      .attr('class', 'charging-bay-dot')
+      .attr('cx', (d) => xScale(d.dockX))
+      .attr('cy', (d) => yScale(d.dockZ))
+      .attr('r', 1.8)
+      .attr('fill', (d) => (d.covered ? '#059669' : '#0284C7'));
+    if (extentMode !== 'plain') {
+      chargeG
+        .append('text')
+        .attr('x', xScale(CHARGING_STATION_BOUNDS.centerX))
+        .attr('y', yScale(CHARGING_STATION_BOUNDS.centerZ - CHARGING_STATION_BOUNDS.halfD) - 3.5)
+        .attr('text-anchor', 'middle')
+        .attr('font-family', 'IBM Plex Mono, monospace')
+        .attr('font-size', '7.5px')
+        .attr('font-weight', '700')
+        .attr('fill', '#065F46')
+        .style('paint-order', 'stroke')
+        .style('stroke', 'rgba(255,255,255,0.9)')
+        .style('stroke-width', '2.4px')
+        .text('CHG · 12B');
+    }
+
+    // Filter cultivated crop fields intersecting visible bounds (or only F1..F8 active crop fields)
+    const visibleFields = annotatedFields.filter((f) => {
+      if (showOnlyActive && !f.cropSpec) return false;
+      const pts = f.polygon.points;
+      const minPX = Math.min(...pts.map((p) => p.x));
+      const maxPX = Math.max(...pts.map((p) => p.x));
+      const minPZ = Math.min(...pts.map((p) => p.z));
+      const maxPZ = Math.max(...pts.map((p) => p.z));
+      return (
+        maxPX >= cx - xHalf - 10 &&
+        minPX <= cx + xHalf + 10 &&
+        maxPZ >= cz - zHalf - 10 &&
+        minPZ <= cz + zHalf + 10
+      );
+    });
 
     const fieldsG = zoomLayer.append('g').attr('class', 'fields-layer');
 
@@ -519,14 +874,14 @@ export const D3FieldGridMap = ({
       .attr('fill', (d) => {
         if (d.status === 'Active Mission') return '#D1FAE5';
         if (d.status === 'Completed Field') return '#E2F2E8';
-        if (d.cropSpec) return d3.color(d.cropSpec.cropLeafCss)?.copy({ opacity: 0.24 })?.formatRgb() || '#D1FAE5';
+        if (d.cropSpec) return d3.color(d.cropSpec.cropLeafCss)?.copy({ opacity: 0.28 })?.formatRgb() || '#D1FAE5';
         return KIND_STYLE[d.polygon.kind].fill;
       })
       .attr('fill-opacity', (d) => {
         if (d.status === 'Active Mission') return 0.94;
-        if (d.status === 'Completed Field') return 0.72;
-        if (d.cropSpec) return 0.95;
-        return 0.62;
+        if (d.status === 'Completed Field') return 0.78;
+        if (d.cropSpec) return 0.92;
+        return 0.8;
       })
       .attr('stroke', (d) => {
         if (selectedField?.polygon.id === d.polygon.id) return '#0F172A';
@@ -539,8 +894,8 @@ export const D3FieldGridMap = ({
         if (selectedField?.polygon.id === d.polygon.id) return 2.2;
         if (d.status === 'Active Mission') return 2.1;
         if (d.priorityRank === 1) return 1.85;
-        if (d.cropSpec) return 1.35;
-        return 0.75;
+        if (d.cropSpec) return 1.45;
+        return 1.05;
       })
       .attr('stroke-dasharray', (d) => (d.priorityRank === 1 ? '4,2' : null))
       .style('cursor', 'pointer')
@@ -559,10 +914,10 @@ export const D3FieldGridMap = ({
           d.status === 'Active Mission'
             ? 0.94
             : d.status === 'Completed Field'
-            ? 0.72
+            ? 0.78
             : d.cropSpec
-            ? 0.95
-            : 0.62
+            ? 0.92
+            : 0.8
         );
         setHoveredInfo(null);
       })
@@ -598,8 +953,8 @@ export const D3FieldGridMap = ({
         .style('pointer-events', 'none');
     }
 
-    // Fleet Coverage Heatmap Layer (renders swept area intensity over field parcels)
-    zoomLayer.append('g').attr('class', 'coverage-heatmap-layer').style('pointer-events', 'none');
+    // Fleet Coverage / Weed Density Heatmap Layer (renders over field parcels)
+    zoomLayer.append('g').attr('class', 'coverage-heatmap-layer');
 
     // Draw internal crop rows inside the central Active Mission Plot
     const rowsG = zoomLayer.append('g').attr('class', 'active-plot-rows');
@@ -688,6 +1043,9 @@ export const D3FieldGridMap = ({
     // Real-time Dynamic Obstacles Layer (non-static hazards forcing live A* recalculation)
     zoomLayer.append('g').attr('class', 'dynamic-obstacles-layer').style('pointer-events', 'none');
 
+    // Cluster Mission Task Sequenced Patrol Routes Layer
+    zoomLayer.append('g').attr('class', 'mission-tasks-layer').style('pointer-events', 'none');
+
     // Autonomous Weeding Robot Fleet Layer (shows bots + weather-affected A* path efficiency)
     zoomLayer.append('g').attr('class', 'fleet-weeding-bots-layer').style('pointer-events', 'none');
 
@@ -775,16 +1133,26 @@ export const D3FieldGridMap = ({
 
     zoomBehaviorRef.current = zoom;
     svg.call(zoom);
-  }, [annotatedFields, extentMode, showOnlyActive, selectedField, activePlotBounds, totalRows, currentRow]);
+  }, [
+    annotatedFields,
+    plainParcels,
+    clearBundSegments,
+    extentMode,
+    showOnlyActive,
+    selectedField,
+    activePlotBounds,
+    totalRows,
+    currentRow,
+  ]);
 
   // Fast pose-only update effect (updates rover marker & breadcrumb trail smoothly without re-creating the SVG)
   useEffect(() => {
     const svgEl = svgRef.current;
     if (!svgEl) return;
 
-    const { xHalf, zHalf } = extentForMode(extentMode);
-    const xScale = d3.scaleLinear().domain([-xHalf, xHalf]).range([0, INNER_W]);
-    const yScale = d3.scaleLinear().domain([-zHalf, zHalf]).range([0, INNER_H]);
+    const { cx, cz, xHalf, zHalf } = extentForMode(extentMode);
+    const xScale = d3.scaleLinear().domain([cx - xHalf, cx + xHalf]).range([0, INNER_W]);
+    const yScale = d3.scaleLinear().domain([cz - zHalf, cz + zHalf]).range([0, INNER_H]);
 
     const svg = d3.select(svgEl);
     const rx = xScale(roverGridPose.x);
@@ -1016,25 +1384,140 @@ export const D3FieldGridMap = ({
     const svgEl = svgRef.current;
     if (!svgEl) return;
 
-    const { xHalf, zHalf } = extentForMode(extentMode);
-    const xScale = d3.scaleLinear().domain([-xHalf, xHalf]).range([0, INNER_W]);
-    const yScale = d3.scaleLinear().domain([-zHalf, zHalf]).range([0, INNER_H]);
+    const { cx, cz, xHalf, zHalf } = extentForMode(extentMode);
+    const xScale = d3.scaleLinear().domain([cx - xHalf, cx + xHalf]).range([0, INNER_W]);
+    const yScale = d3.scaleLinear().domain([cz - zHalf, cz + zHalf]).range([0, INNER_H]);
     const svg = d3.select(svgEl);
 
-    const toD3X = (wxM: number) => (wxM / ESTATE_HALF_X) * 20;
-    const toD3Z = (wzM: number) => (wzM / ESTATE_HALF_Z) * 11;
-
-    // 0. Fleet Weeding Coverage Heatmap Layer (discrete spatial grid with calibrated telemetry ramp)
+    // 0. D3 Historical Weed Density vs. Cleared Zones OR Fleet Sweep Coverage Heatmap Layer
     const heatmapG = svg.select<SVGGElement>('g.coverage-heatmap-layer');
     heatmapG.selectAll('*').remove();
 
-    if (showCoverageHeatmap && coverageHeatmap && coverageHeatmap.cells.length > 0) {
+    const interactiveHeatMode =
+      effectiveHeatmapMode === 'weed_density' && !plotTaskWaypointOnMap && !spawnOnMapClick;
+    heatmapG.style('pointer-events', interactiveHeatMode ? 'auto' : 'none');
+
+    if (
+      effectiveHeatmapMode === 'weed_density' &&
+      projectedWeedHeatmap &&
+      projectedWeedHeatmap.snapshot.cells.length > 0
+    ) {
+      const wdSnap = projectedWeedHeatmap.snapshot;
+      const cols = Math.max(1, wdSnap.cols);
+      const rows = Math.max(1, wdSnap.rows);
+      const cellSpanW = (ESTATE_HALF_X * 2) / cols;
+      const cellSpanH = (ESTATE_HALF_Z * 2) / rows;
+      const cellPxW = Math.abs(xScale(cellSpanW) - xScale(0));
+      const cellPxH = Math.abs(yScale(cellSpanH) - yScale(0));
+      const padPx = cellPxW > 5 && cellPxH > 5 ? 0.85 : 0.3;
+
+      // D3 diverging agronomic weed-pressure scale:
+      // Cleared emerald (#059669 -> #34D399) -> Moderate amber (#F59E0B) -> High weed crimson (#DC2626)
+      const weedColorScale = d3
+        .scaleLinear<string>()
+        .domain([0, 0.27, 0.54, 0.8, 1.0])
+        .range(['#059669', '#34D399', '#F59E0B', '#EA580C', '#DC2626'])
+        .clamp(true);
+
+      const weedCellData = wdSnap.cells.map((cell) => {
+        const d3x = -ESTATE_HALF_X + cell.col * cellSpanW;
+        const d3z = -ESTATE_HALF_Z + cell.row * cellSpanH;
+        const opacity =
+          cell.zoneStatus === 'high_weed'
+            ? 0.58 + cell.residualWeedDensity * 0.22
+            : cell.zoneStatus === 'moderate_weed'
+            ? 0.5
+            : 0.44;
+        return {
+          ...cell,
+          px: xScale(d3x) + padPx * 0.5,
+          py: yScale(d3z) + padPx * 0.5,
+          w: Math.max(1.4, cellPxW - padPx),
+          h: Math.max(1.4, cellPxH - padPx),
+          fill: weedColorScale(cell.residualWeedDensity),
+          opacity: Number(opacity.toFixed(3)),
+        };
+      });
+
+      const heatRects = heatmapG
+        .selectAll<SVGRectElement, (typeof weedCellData)[number]>('rect.heatmap-cell')
+        .data(weedCellData)
+        .join('rect')
+        .attr('class', 'heatmap-cell')
+        .attr('x', (d) => d.px.toFixed(1))
+        .attr('y', (d) => d.py.toFixed(1))
+        .attr('width', (d) => d.w.toFixed(1))
+        .attr('height', (d) => d.h.toFixed(1))
+        .attr('rx', 1.4)
+        .attr('fill', (d) => d.fill)
+        .attr('fill-opacity', (d) => d.opacity)
+        .attr('stroke', (d) =>
+          d.zoneStatus === 'high_weed'
+            ? '#991B1B'
+            : d.zoneStatus === 'cleared'
+            ? '#047857'
+            : 'none'
+        )
+        .attr('stroke-width', (d) => (d.zoneStatus === 'high_weed' ? 0.65 : 0.4))
+        .attr('stroke-opacity', (d) => (d.zoneStatus === 'high_weed' ? 0.55 : 0.35));
+
+      if (interactiveHeatMode) {
+        heatRects
+          .style('cursor', 'pointer')
+          .on('mouseenter', function (event, d) {
+            d3.select(this).attr('fill-opacity', Math.min(0.95, d.opacity + 0.24));
+            const [mx, my] = d3.pointer(event, svgEl);
+            setHoveredInfo(null);
+            setHoveredHeatCell({ cell: d, px: mx, py: my });
+          })
+          .on('mousemove', function (event, d) {
+            const [mx, my] = d3.pointer(event, svgEl);
+            setHoveredHeatCell({ cell: d, px: mx, py: my });
+          })
+          .on('mouseleave', function (_event, d) {
+            d3.select(this).attr('fill-opacity', d.opacity);
+            setHoveredHeatCell(null);
+          })
+          .on('click', (_event, d) => {
+            const matched = annotatedFields.find(
+              (f) =>
+                Math.hypot(f.polygon.center.x - d.xM, f.polygon.center.z - d.zM) < 6.0 &&
+                f.cropSpec !== null
+            );
+            if (matched) {
+              setSelectedFieldId(matched.polygon.id);
+            }
+          });
+      }
+
+      // Highlight contour outline around high weed density hotspot pockets (>= 55% residual pressure)
+      heatmapG
+        .selectAll<SVGRectElement, (typeof weedCellData)[number]>('rect.heatmap-hotspot-border')
+        .data(weedCellData.filter((d) => d.zoneStatus === 'high_weed'))
+        .join('rect')
+        .attr('class', 'heatmap-hotspot-border')
+        .attr('x', (d) => (d.px + 0.45).toFixed(1))
+        .attr('y', (d) => (d.py + 0.45).toFixed(1))
+        .attr('width', (d) => Math.max(1, d.w - 0.9).toFixed(1))
+        .attr('height', (d) => Math.max(1, d.h - 0.9).toFixed(1))
+        .attr('rx', 1.2)
+        .attr('fill', 'none')
+        .attr('stroke', '#7F1D1D')
+        .attr('stroke-width', 0.85)
+        .attr('stroke-dasharray', '2.4,1.4')
+        .attr('stroke-opacity', 0.68)
+        .style('pointer-events', 'none');
+    } else if (
+      effectiveHeatmapMode === 'coverage' &&
+      coverageHeatmap &&
+      coverageHeatmap.cells.length > 0
+    ) {
       const cols = Math.max(1, coverageHeatmap.cols);
       const rows = Math.max(1, coverageHeatmap.rows);
-      const d3SpanW = 40 / cols;
-      const d3SpanH = 22 / rows;
-      const cellPxW = Math.abs(xScale(d3SpanW) - xScale(0));
-      const cellPxH = Math.abs(yScale(d3SpanH) - yScale(0));
+      const cellSpanW = (ESTATE_HALF_X * 2) / cols;
+      const cellSpanH = (ESTATE_HALF_Z * 2) / rows;
+      const cellPxW = Math.abs(xScale(cellSpanW) - xScale(0));
+      const cellPxH = Math.abs(yScale(cellSpanH) - yScale(0));
       const padPx = cellPxW > 5 && cellPxH > 5 ? 0.9 : 0.35;
 
       const heatColorScale = d3
@@ -1046,8 +1529,8 @@ export const D3FieldGridMap = ({
         .domain([0, 1]);
 
       const cellData = coverageHeatmap.cells.map((cell: CoverageHeatmapCellRecord) => {
-        const d3x = -20 + cell.col * d3SpanW;
-        const d3z = -11 + cell.row * d3SpanH;
+        const d3x = -ESTATE_HALF_X + cell.col * cellSpanW;
+        const d3z = -ESTATE_HALF_Z + cell.row * cellSpanH;
         return {
           ...cell,
           px: xScale(d3x) + padPx * 0.5,
@@ -1094,8 +1577,8 @@ export const D3FieldGridMap = ({
     dynObsG.selectAll('*').remove();
 
     if (dynamicObstacles.length > 0) {
-      const obsSpanW = 40 / OBSTACLE_GRID_COLS;
-      const obsSpanH = 22 / OBSTACLE_GRID_ROWS;
+      const obsSpanW = (ESTATE_HALF_X * 2) / OBSTACLE_GRID_COLS;
+      const obsSpanH = (ESTATE_HALF_Z * 2) / OBSTACLE_GRID_ROWS;
       const obsPxW = Math.abs(xScale(obsSpanW) - xScale(0));
       const obsPxH = Math.abs(yScale(obsSpanH) - yScale(0));
       const obsPad = obsPxW > 8 && obsPxH > 8 ? 2 : 0.8;
@@ -1110,8 +1593,8 @@ export const D3FieldGridMap = ({
       };
 
       const obsData = dynamicObstacles.map((obs: DynamicObstacleCell) => {
-        const d3x = -20 + obs.col * obsSpanW;
-        const d3z = -11 + obs.row * obsSpanH;
+        const d3x = -ESTATE_HALF_X + obs.col * obsSpanW;
+        const d3z = -ESTATE_HALF_Z + obs.row * obsSpanH;
         const px = xScale(d3x) + obsPad * 0.5;
         const py = yScale(d3z) + obsPad * 0.5;
         const w = Math.max(4, obsPxW - obsPad);
@@ -1185,6 +1668,90 @@ export const D3FieldGridMap = ({
       }
     }
 
+    // 0c. Cluster Mission Task Sequenced Waypoint Paths & Pins
+    const taskLayerG = svg.select<SVGGElement>('g.mission-tasks-layer');
+    taskLayerG.selectAll('*').remove();
+
+    const visibleTasks = missionTasks.filter(
+      (t) =>
+        t.waypoints.length > 0 &&
+        (t.status === 'active' || t.status === 'paused' || t.id === selectedMissionTaskId)
+    );
+    visibleTasks.forEach((task) => {
+      const desc = getRobotClusterDescriptor(task.clusterId);
+      const isSelected = task.id === selectedMissionTaskId;
+      const isActive = task.status === 'active';
+      const pts = task.waypoints.map((w) => ({
+        wp: w,
+        px: xScale(w.xM),
+        py: yScale(w.zM),
+      }));
+
+      if (pts.length >= 2) {
+        const pathPts = task.loop ? [...pts, pts[0]] : pts;
+        const dStr = pathPts
+          .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.px.toFixed(1)} ${p.py.toFixed(1)}`)
+          .join(' ');
+        taskLayerG
+          .append('path')
+          .attr('d', dStr)
+          .attr('fill', 'none')
+          .attr('stroke', desc.colorHex)
+          .attr('stroke-width', isActive || isSelected ? 2.1 : 1.35)
+          .attr('stroke-opacity', isActive ? 0.85 : isSelected ? 0.72 : 0.42)
+          .attr('stroke-dasharray', task.status === 'paused' ? '3,3' : '6,3.5')
+          .attr('stroke-linecap', 'round')
+          .attr('stroke-linejoin', 'round');
+      }
+
+      pts.forEach((p, idx) => {
+        const isCurrentActiveWp = isActive && idx === task.activeWaypointIdx;
+        const g = taskLayerG
+          .append('g')
+          .attr('transform', `translate(${p.px.toFixed(1)},${p.py.toFixed(1)})`);
+
+        if (isCurrentActiveWp) {
+          g.append('circle')
+            .attr('r', 10.5)
+            .attr('fill', desc.colorHex)
+            .attr('fill-opacity', 0.18)
+            .attr('stroke', desc.colorHex)
+            .attr('stroke-width', 1.2)
+            .attr('stroke-dasharray', '2,1.5');
+        }
+
+        g.append('circle')
+          .attr('r', isSelected || isActive ? 6.6 : 5.2)
+          .attr('fill', desc.colorHex)
+          .attr('fill-opacity', isActive || isSelected ? 0.94 : 0.65)
+          .attr('stroke', '#FFFFFF')
+          .attr('stroke-width', 1.3);
+
+        g.append('text')
+          .attr('y', 2.6)
+          .attr('text-anchor', 'middle')
+          .attr('font-family', 'IBM Plex Mono, monospace')
+          .attr('font-size', isSelected || isActive ? '7.6px' : '6.8px')
+          .attr('font-weight', '700')
+          .attr('fill', '#FFFFFF')
+          .text(String(idx + 1));
+
+        if (isSelected || isActive) {
+          g.append('text')
+            .attr('y', -9.2)
+            .attr('text-anchor', 'middle')
+            .attr('font-family', 'IBM Plex Mono, monospace')
+            .attr('font-size', '7.3px')
+            .attr('font-weight', '600')
+            .attr('fill', '#0F172A')
+            .style('paint-order', 'stroke')
+            .style('stroke', 'rgba(255,255,255,0.92)')
+            .style('stroke-width', '2.5px')
+            .text(`${desc.shortCode}#${idx + 1} ${p.wp.label.slice(0, 14)}`);
+        }
+      });
+    });
+
     // 1. Collaborative Weeding Robot Fleet Layer (projected onto D3 crop sector space)
     const fleetG = svg.select<SVGGElement>('g.fleet-weeding-bots-layer');
     fleetG.selectAll('*').remove();
@@ -1213,8 +1780,8 @@ export const D3FieldGridMap = ({
           : bot.efficiencyPct >= 65
           ? 'future-arrow-amber'
           : 'future-arrow-rose';
-        const d3x = toD3X(bot.xM);
-        const d3z = toD3Z(bot.zM);
+        const d3x = bot.xM;
+        const d3z = bot.zM;
         const px = xScale(d3x);
         const py = yScale(d3z);
         botLookup.set(bot.deviceId, { px, py });
@@ -1270,8 +1837,8 @@ export const D3FieldGridMap = ({
         const etaSec = Math.max(1, Math.round(remainingDistM / Math.max(0.28, bot.speedMps ?? 0.9)));
 
         const pts: Array<[number, number]> = worldNodes.map((w) => [
-          xScale(toD3X(w.xM)),
-          yScale(toD3Z(w.zM)),
+          xScale(w.xM),
+          yScale(w.zM),
         ]);
 
         // Add subtle short forward projection tick when bot is actively working right at its destination
@@ -1283,8 +1850,8 @@ export const D3FieldGridMap = ({
 
         const targetPx = bot.targetCoords
           ? {
-              x: xScale(toD3X(bot.targetCoords.x_m)),
-              y: yScale(toD3Z(bot.targetCoords.z_m)),
+              x: xScale(bot.targetCoords.x_m),
+              y: yScale(bot.targetCoords.z_m),
             }
           : pts.length > 1
           ? { x: pts[pts.length - 1][0], y: pts[pts.length - 1][1] }
@@ -1713,16 +2280,26 @@ export const D3FieldGridMap = ({
     collaborativeLinks,
     coordinationMode,
     coverageHeatmap,
+    projectedWeedHeatmap,
+    effectiveHeatmapMode,
+    annotatedFields,
+    plotTaskWaypointOnMap,
+    spawnOnMapClick,
     showCollaborativeRoutes,
     showFuturePaths,
     showCoverageHeatmap,
     showCoordinationLinks,
     dynamicObstacles,
     dynamicObstaclesEnabled,
+    missionTasks,
+    selectedMissionTaskId,
   ]);
 
-  const handleSvgClick = (e: { clientX: number; clientY: number }) => {
-    if (!spawnOnMapClick || !onSpawnBotAtGrid || !svgRef.current) return;
+  const handleSvgClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (e.defaultPrevented) return;
+    const plottingTaskWp = Boolean(plotTaskWaypointOnMap && onPlotTaskWaypointAtGrid);
+    const spawningBot = Boolean(spawnOnMapClick && onSpawnBotAtGrid);
+    if ((!plottingTaskWp && !spawningBot) || !svgRef.current) return;
     const svgEl = svgRef.current;
     const rect = svgEl.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
@@ -1734,16 +2311,20 @@ export const D3FieldGridMap = ({
     const transform = d3.zoomTransform(svgEl);
     const [unzoomX, unzoomY] = transform.invert([svgX, svgY]);
 
-    const { xHalf, zHalf } = extentForMode(extentMode);
-    const xScale = d3.scaleLinear().domain([-xHalf, xHalf]).range([0, INNER_W]);
-    const yScale = d3.scaleLinear().domain([-zHalf, zHalf]).range([0, INNER_H]);
+    const { cx, cz, xHalf, zHalf } = extentForMode(extentMode);
+    const xScale = d3.scaleLinear().domain([cx - xHalf, cx + xHalf]).range([0, INNER_W]);
+    const yScale = d3.scaleLinear().domain([cz - zHalf, cz + zHalf]).range([0, INNER_H]);
 
     const d3x = xScale.invert(unzoomX);
     const d3z = yScale.invert(unzoomY);
 
-    const worldXM = Math.max(-(ESTATE_HALF_X - 1.5), Math.min(ESTATE_HALF_X - 1.5, (d3x / 20) * ESTATE_HALF_X));
-    const worldZM = Math.max(-(ESTATE_HALF_Z - 1.5), Math.min(ESTATE_HALF_Z - 1.5, (d3z / 11) * ESTATE_HALF_Z));
-    onSpawnBotAtGrid(worldXM, worldZM);
+    const worldXM = Math.max(-(ESTATE_HALF_X - 1.5), Math.min(ESTATE_HALF_X - 1.5, d3x));
+    const worldZM = Math.max(-(ESTATE_HALF_Z - 1.5), Math.min(ESTATE_HALF_Z - 1.5, d3z));
+    if (plottingTaskWp && onPlotTaskWaypointAtGrid) {
+      onPlotTaskWaypointAtGrid(worldXM, worldZM);
+    } else if (spawningBot && onSpawnBotAtGrid) {
+      onSpawnBotAtGrid(worldXM, worldZM);
+    }
   };
 
   const handleResetZoom = () => {
@@ -1918,24 +2499,63 @@ export const D3FieldGridMap = ({
             </button>
           )}
 
-          {onToggleCoverageHeatmap && (
+          {/* Heatmap Overlay Segmented Mode Switch + Historical Mission Filter */}
+          <div className="inline-flex items-center p-0.5 rounded-md bg-[#F7F8F2] border border-[#174D36]/12 text-xs">
             <button
               type="button"
-              onClick={onToggleCoverageHeatmap}
-              title="Toggle D3 fleet coverage heatmap layer"
-              className={`px-2.5 py-1.5 text-xs font-mono font-medium rounded-md border transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
-                showCoverageHeatmap
-                  ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100/70'
-                  : 'bg-[#F7F8F2] border-[#174D36]/12 text-slate-500'
+              onClick={() => handleSelectHeatmapMode('weed_density')}
+              title="D3 historical weed density vs. cleared zones heatmap"
+              className={`px-2.5 py-1 rounded font-medium transition-colors whitespace-nowrap flex items-center gap-1 cursor-pointer ${
+                effectiveHeatmapMode === 'weed_density'
+                  ? 'bg-white text-rose-800 border border-rose-200 font-semibold'
+                  : 'text-slate-600 hover:text-slate-900 border border-transparent'
               }`}
             >
-              <Flame className="w-3.5 h-3.5 text-amber-700" />
-              <span>
-                {showCoverageHeatmap && coverageHeatmap
-                  ? `Heatmap · ${coverageHeatmap.covered_area_pct.toFixed(0)}%`
-                  : 'Heatmap Off'}
-              </span>
+              <Flame className="w-3 h-3 text-rose-600" />
+              <span>Weed Density</span>
             </button>
+            <button
+              type="button"
+              onClick={() => handleSelectHeatmapMode('coverage')}
+              title="Live fleet pass coverage intensity heatmap"
+              className={`px-2.5 py-1 rounded font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                effectiveHeatmapMode === 'coverage'
+                  ? 'bg-white text-amber-800 border border-amber-200 font-semibold'
+                  : 'text-slate-600 hover:text-slate-900 border border-transparent'
+              }`}
+            >
+              Sweep Passes
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectHeatmapMode('off')}
+              title="Hide heatmap overlay"
+              className={`px-2 py-1 rounded font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                effectiveHeatmapMode === 'off'
+                  ? 'bg-white text-slate-800 border border-slate-200 font-semibold'
+                  : 'text-slate-500 hover:text-slate-900 border border-transparent'
+              }`}
+            >
+              Off
+            </button>
+          </div>
+
+          {effectiveHeatmapMode === 'weed_density' && historicalArchivedCycles.length > 0 && (
+            <select
+              aria-label="Historical Mission Heatmap Snapshot"
+              value={selectedHistoryCycleId}
+              onChange={(e) => setSelectedHistoryCycleId(e.target.value)}
+              className="px-2 py-1.5 text-xs font-mono bg-[#F7F8F2] border border-[#174D36]/15 rounded-md text-slate-800 cursor-pointer focus:outline-none focus:border-[#174D36]"
+            >
+              <option value="all">
+                History: All ({historicalArchivedCycles.length}) + Live
+              </option>
+              {historicalArchivedCycles.map((cycle) => (
+                <option key={cycle.id} value={cycle.id}>
+                  {cycle.cycleLabel} · {cycle.timestampLabel} ({cycle.weedsCleared} cleared)
+                </option>
+              ))}
+            </select>
           )}
 
           {onToggleDynamicObstacles && (
@@ -1958,20 +2578,36 @@ export const D3FieldGridMap = ({
             </button>
           )}
 
+          {onTogglePlotTaskWaypoint && (
+            <button
+              type="button"
+              onClick={onTogglePlotTaskWaypoint}
+              title="Toggle click-to-plot waypoint mode for the selected cluster Mission Task"
+              className={`px-2.5 py-1.5 text-xs font-mono font-medium rounded-md border transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                plotTaskWaypointOnMap
+                  ? 'bg-[#174D36] border-[#174D36] text-white font-semibold'
+                  : 'bg-[#F7F8F2] border-[#174D36]/12 text-slate-700 hover:border-emerald-500'
+              }`}
+            >
+              <ListChecks className="w-3.5 h-3.5" />
+              <span>{plotTaskWaypointOnMap ? 'Click Map: Add WP' : 'Plot Task WPs'}</span>
+            </button>
+          )}
+
           {onToggleSpawnOnMapClick && (
             <button
               type="button"
               onClick={onToggleSpawnOnMapClick}
               title="Toggle Click-to-Spawn weeding robot mode on the D3 map"
               className={`px-2.5 py-1.5 text-xs font-mono font-medium rounded-md border transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
-                spawnOnMapClick
+                spawnOnMapClick && !plotTaskWaypointOnMap
                   ? 'bg-emerald-600 border-emerald-700 text-white'
                   : 'bg-[#F7F8F2] border-[#174D36]/12 text-slate-700 hover:border-emerald-400'
               }`}
             >
               <Users className="w-3.5 h-3.5" />
               <span>
-                {spawnOnMapClick ? 'Click Grid to Spawn' : `Fleet (${fleetWeedingBots.length})`}
+                {spawnOnMapClick && !plotTaskWaypointOnMap ? 'Click Grid to Spawn' : `Fleet (${fleetWeedingBots.length})`}
               </span>
             </button>
           )}
@@ -1994,40 +2630,95 @@ export const D3FieldGridMap = ({
           viewBox={`0 0 ${SVG_W} ${SVG_H}`}
           onClick={handleSvgClick}
           className={`w-full h-auto block select-none ${
-            spawnOnMapClick ? 'cursor-crosshair' : ''
+            spawnOnMapClick || plotTaskWaypointOnMap ? 'cursor-crosshair' : ''
           }`}
           role="img"
           aria-label="Interactive D3 2D spatial map showing active agricultural fields and live rover grid coordinates"
         />
-        {spawnOnMapClick && (
+        {plotTaskWaypointOnMap && (
+          <div className="pointer-events-none absolute top-2 left-2 z-10 bg-[#174D36]/92 text-white px-2.5 py-1 rounded text-[11px] font-medium">
+            Click anywhere on the estate grid to append a waypoint to the selected Mission Task
+          </div>
+        )}
+        {!plotTaskWaypointOnMap && spawnOnMapClick && (
           <div className="pointer-events-none absolute top-2 left-2 z-10 bg-emerald-700/92 text-white px-2.5 py-1 rounded text-[11px] font-medium">
             Click anywhere inside the D3 field grid to spawn a collaborative weeding robot
           </div>
         )}
 
-        {/* Hover Inspection Tooltip (smart edge clamping) */}
-        {hoveredInfo && (
+        {/* Hover Inspection Tooltip (Field OR Weed-Density Heatmap Cell, smart edge clamping) */}
+        {hoveredHeatCell ? (
           <div
-            className="pointer-events-none absolute z-10 bg-white border border-[#174D36]/15 rounded-md px-2.5 py-2 shadow-sm text-[11px] max-w-[220px]"
+            className="pointer-events-none absolute z-10 bg-white border border-[#174D36]/18 rounded-md px-2.5 py-2 shadow-sm text-[11px] max-w-[245px]"
             style={{
-              left: `${Math.min(72, Math.max(3, (hoveredInfo.px / SVG_W) * 100 + (hoveredInfo.px > SVG_W * 0.62 ? -24 : 2)))}%`,
-              top: `${Math.min(68, Math.max(4, (hoveredInfo.py / SVG_H) * 100 + (hoveredInfo.py > SVG_H * 0.68 ? -20 : 2)))}%`,
+              left: `${Math.min(70, Math.max(3, (hoveredHeatCell.px / SVG_W) * 100 + (hoveredHeatCell.px > SVG_W * 0.62 ? -28 : 2)))}%`,
+              top: `${Math.min(64, Math.max(4, (hoveredHeatCell.py / SVG_H) * 100 + (hoveredHeatCell.py > SVG_H * 0.68 ? -24 : 2)))}%`,
             }}
           >
-            <div className="font-semibold text-slate-900 truncate">
-              {hoveredInfo.field.fieldCode} · {hoveredInfo.field.displayName}
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-slate-900 truncate">
+                {hoveredHeatCell.cell.fieldLabel}
+              </span>
+              <span
+                className={`font-semibold shrink-0 ${
+                  hoveredHeatCell.cell.zoneStatus === 'high_weed'
+                    ? 'text-rose-700'
+                    : hoveredHeatCell.cell.zoneStatus === 'cleared'
+                    ? 'text-emerald-700'
+                    : 'text-amber-700'
+                }`}
+              >
+                {hoveredHeatCell.cell.zoneStatus === 'high_weed'
+                  ? 'High Weed Density'
+                  : hoveredHeatCell.cell.zoneStatus === 'cleared'
+                  ? 'Cleared Zone'
+                  : 'Moderate Weeds'}
+              </span>
             </div>
-            <div className="font-mono tabular-nums text-slate-500 mt-0.5">
-              Center ({hoveredInfo.field.polygon.center.x.toFixed(1)},{' '}
-              {hoveredInfo.field.polygon.center.z.toFixed(1)}) m
+            <div className="text-[10px] text-slate-500 mt-0.5 truncate">
+              {hoveredHeatCell.cell.zoneLabel} · Grid ({hoveredHeatCell.cell.xM.toFixed(1)},{' '}
+              {hoveredHeatCell.cell.zM.toFixed(1)}) m
             </div>
-            <div className="font-mono tabular-nums text-slate-600">
-              {hoveredInfo.field.areaM2.toFixed(1)} m² ·{' '}
-              {hoveredInfo.field.priorityRank !== null
-                ? `Queue #${hoveredInfo.field.priorityRank}`
-                : hoveredInfo.field.status}
+            <div className="font-mono tabular-nums text-slate-700 mt-1 space-y-0.5">
+              <div>
+                Cleared: <span className="font-semibold text-emerald-700">{hoveredHeatCell.cell.clearancePct.toFixed(1)}%</span> ·{' '}
+                {hoveredHeatCell.cell.clearedWeeds} weeds ({hoveredHeatCell.cell.historicalSweeps} sweeps)
+              </div>
+              <div>
+                Residual:{' '}
+                <span className="font-semibold text-slate-900">
+                  {hoveredHeatCell.cell.residualWeedsPerM2.toFixed(1)}/m²
+                </span>{' '}
+                <span className="text-slate-500">
+                  (Initial {hoveredHeatCell.cell.initialWeedDensity.toFixed(1)}/m²)
+                </span>
+              </div>
             </div>
           </div>
+        ) : (
+          hoveredInfo && (
+            <div
+              className="pointer-events-none absolute z-10 bg-white border border-[#174D36]/15 rounded-md px-2.5 py-2 shadow-sm text-[11px] max-w-[220px]"
+              style={{
+                left: `${Math.min(72, Math.max(3, (hoveredInfo.px / SVG_W) * 100 + (hoveredInfo.px > SVG_W * 0.62 ? -24 : 2)))}%`,
+                top: `${Math.min(68, Math.max(4, (hoveredInfo.py / SVG_H) * 100 + (hoveredInfo.py > SVG_H * 0.68 ? -20 : 2)))}%`,
+              }}
+            >
+              <div className="font-semibold text-slate-900 truncate">
+                {hoveredInfo.field.fieldCode} · {hoveredInfo.field.displayName}
+              </div>
+              <div className="font-mono tabular-nums text-slate-500 mt-0.5">
+                Center ({hoveredInfo.field.polygon.center.x.toFixed(1)},{' '}
+                {hoveredInfo.field.polygon.center.z.toFixed(1)}) m
+              </div>
+              <div className="font-mono tabular-nums text-slate-600">
+                {hoveredInfo.field.areaM2.toFixed(1)} m² ·{' '}
+                {hoveredInfo.field.priorityRank !== null
+                  ? `Queue #${hoveredInfo.field.priorityRank}`
+                  : hoveredInfo.field.status}
+              </div>
+            </div>
+          )
         )}
       </div>
 
@@ -2094,7 +2785,37 @@ export const D3FieldGridMap = ({
               Projected Future Path &amp; Target ETA
             </span>
           )}
-          {showCoverageHeatmap && coverageHeatmap && (
+          {missionTasks.some((t) => t.status === 'active' || t.id === selectedMissionTaskId) && (
+            <span className="inline-flex items-center gap-1.5 font-medium text-[#174D36]">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#174D36] border border-white inline-block" />
+              Cluster Mission Waypoints (#1→)
+            </span>
+          )}
+          {effectiveHeatmapMode === 'weed_density' && projectedWeedHeatmap && (
+            <span className="inline-flex flex-wrap items-center gap-2 font-medium text-slate-700">
+              <span className="text-slate-900 font-semibold">
+                Weed Pressure ({projectedWeedHeatmap.cycleTitle}):
+              </span>
+              <span className="font-mono text-[10px] text-emerald-700 font-semibold">
+                Cleared ({projectedWeedHeatmap.snapshot.cleared_cells})
+              </span>
+              <span
+                className="inline-block w-16 h-2.5 rounded-xs border border-slate-300"
+                style={{
+                  background:
+                    'linear-gradient(90deg, #059669 0%, #34D399 28%, #F59E0B 56%, #EA580C 80%, #DC2626 100%)',
+                }}
+              />
+              <span className="font-mono text-[10px] text-rose-700 font-semibold">
+                High Density ({projectedWeedHeatmap.snapshot.high_weed_cells} hotspots)
+              </span>
+              <span className="font-mono tabular-nums text-[10px] text-slate-500">
+                · {projectedWeedHeatmap.snapshot.avg_clearance_pct.toFixed(1)}% cleared ·{' '}
+                {projectedWeedHeatmap.snapshot.avg_residual_weeds_m2.toFixed(1)} weeds/m² avg
+              </span>
+            </span>
+          )}
+          {effectiveHeatmapMode === 'coverage' && coverageHeatmap && (
             <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
               <span>Coverage Heat:</span>
               <span className="font-mono text-[10px] text-slate-500">1x</span>

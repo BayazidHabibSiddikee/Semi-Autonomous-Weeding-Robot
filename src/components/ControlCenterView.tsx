@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Battery,
+  BatteryCharging,
   Bot,
   Compass,
   Eye,
@@ -38,6 +39,7 @@ import { getCellWorldBounds } from '../game/gridPathfinder';
 import { TreatmentToolType } from '../game/types';
 import {
   ALL_CULTIVATED_FIELDS,
+  CHARGING_STATION_BOUNDS,
   CONTROL_CENTER_BOUNDS,
   CultivatedPlotSpec,
   ESTATE_FIELDS,
@@ -46,6 +48,7 @@ import {
   EstateFieldId,
   FARM_ROAD_SEGMENTS,
   FARM_SUB_ZONES,
+  FLOWER_GARDENS,
 } from '../game/worldLayout';
 import { FleetBatteryDischargePanel } from './FleetBatteryDischargePanel';
 import { MissionAnalyticsChartPanel } from './MissionAnalyticsChartPanel';
@@ -527,6 +530,8 @@ export const ControlCenterView: React.FC<Props> = ({
           ? 'HOLD'
           : node.payload.state === 'MANUAL'
           ? 'MAN'
+          : node.payload.state === 'CHARGING'
+          ? 'CHG'
           : node.payload.state === 'RETURNING'
           ? 'RET'
           : 'AUTO',
@@ -840,6 +845,71 @@ export const ControlCenterView: React.FC<Props> = ({
       .attr('fill', 'rgba(15, 29, 23, 0.72)')
       .attr('stroke', 'rgba(148, 163, 184, 0.28)')
       .attr('stroke-width', 1);
+
+    // Flower Garden Sanctuaries
+    estateLayer
+      .selectAll<SVGRectElement, (typeof FLOWER_GARDENS)[number]>('rect.estate-flower-garden')
+      .data(FLOWER_GARDENS, (d) => d.id)
+      .join('rect')
+      .attr('class', 'estate-flower-garden')
+      .attr('x', (g) => xScale(g.centerX - g.halfW))
+      .attr('y', (g) => yScale(g.centerZ - g.halfD))
+      .attr('width', (g) => Math.max(6, xScale(g.centerX + g.halfW) - xScale(g.centerX - g.halfW)))
+      .attr('height', (g) => Math.max(4, yScale(g.centerZ + g.halfD) - yScale(g.centerZ - g.halfD)))
+      .attr('rx', 3)
+      .attr('fill', 'rgba(236, 72, 153, 0.16)')
+      .attr('stroke', 'rgba(244, 114, 182, 0.55)')
+      .attr('stroke-width', 1);
+
+    // Solar Bot Charging Station & 12 Inductive Bays
+    const chgX1 = xScale(CHARGING_STATION_BOUNDS.centerX - CHARGING_STATION_BOUNDS.halfW);
+    const chgY1 = yScale(CHARGING_STATION_BOUNDS.centerZ - CHARGING_STATION_BOUNDS.halfD);
+    const chgW = Math.max(
+      14,
+      xScale(CHARGING_STATION_BOUNDS.centerX + CHARGING_STATION_BOUNDS.halfW) - chgX1
+    );
+    const chgH = Math.max(
+      10,
+      yScale(CHARGING_STATION_BOUNDS.centerZ + CHARGING_STATION_BOUNDS.halfD) - chgY1
+    );
+    estateLayer
+      .selectAll<SVGRectElement, number>('rect.charging-station-pad')
+      .data([1])
+      .join('rect')
+      .attr('class', 'charging-station-pad')
+      .attr('x', chgX1)
+      .attr('y', chgY1)
+      .attr('width', chgW)
+      .attr('height', chgH)
+      .attr('rx', 4)
+      .attr('fill', 'rgba(16, 185, 129, 0.22)')
+      .attr('stroke', '#34d399')
+      .attr('stroke-width', 1.4);
+
+    estateLayer
+      .selectAll<SVGCircleElement, (typeof CHARGING_STATION_BOUNDS.dockSlots)[number]>('circle.charging-bay-dot')
+      .data(CHARGING_STATION_BOUNDS.dockSlots, (d) => d.bayId)
+      .join('circle')
+      .attr('class', 'charging-bay-dot')
+      .attr('cx', (d) => xScale(d.dockX))
+      .attr('cy', (d) => yScale(d.dockZ))
+      .attr('r', 1.7)
+      .attr('fill', (d) => (d.covered ? '#34d399' : '#38bdf8'))
+      .attr('fill-opacity', 0.85);
+
+    estateLayer
+      .selectAll<SVGTextElement, number>('text.charging-station-label')
+      .data([1])
+      .join('text')
+      .attr('class', 'charging-station-label')
+      .attr('x', xScale(CHARGING_STATION_BOUNDS.centerX))
+      .attr('y', chgY1 - 4)
+      .attr('text-anchor', 'middle')
+      .attr('font-family', 'monospace')
+      .attr('font-size', '7.2px')
+      .attr('font-weight', '700')
+      .attr('fill', '#6ee7b7')
+      .text('CHG · 12B');
 
     // Static Barriers synced from NavigationWorkbench Obstacle Map Editor
     estateLayer
@@ -1293,6 +1363,17 @@ export const ControlCenterView: React.FC<Props> = ({
 
           <button
             type="button"
+            onClick={() => handleDispatchCommand(sectorFilter, 'charge')}
+            disabled={estopActive}
+            className="px-3.5 py-2 rounded-md text-xs font-semibold bg-emerald-50 border border-emerald-300 text-emerald-900 hover:bg-emerald-100 disabled:opacity-45 transition-colors flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+            title="Dispatch selected bots to the Solar Charging Station bays"
+          >
+            <BatteryCharging className="w-3.5 h-3.5 text-emerald-700" />
+            <span>Charge</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleResetFleet}
             title="Reset fleet simulation state"
             className="px-3 py-2 rounded-md text-xs font-medium bg-white border border-[#174D36]/15 text-[#526457] hover:text-[#17211D] hover:bg-[#EFECE2] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
@@ -1371,7 +1452,7 @@ export const ControlCenterView: React.FC<Props> = ({
             {snap.online_devices} / {snap.total_devices}
           </div>
           <div className="text-xs text-[#526457] tabular-nums">
-            {snap.weeding_devices} weed · {snap.surveillance_devices} scout · {snap.mesh_devices} mesh
+            {snap.weeding_devices} weed · {snap.surveillance_devices} scout · {snap.pest_control_devices} guard · {snap.mesh_devices} mesh
           </div>
         </div>
 
@@ -1381,10 +1462,10 @@ export const ControlCenterView: React.FC<Props> = ({
             <Sprout className="w-4 h-4 text-[#39834B]" />
           </div>
           <div className="text-2xl font-semibold text-[#17211D] font-mono tabular-nums">
-            {totalWeedsCleared}w · {snap.live_metrics.area_coverage_pct}%
+            {totalWeedsCleared}w · {snap.pests_cleared}p · {snap.live_metrics.area_coverage_pct}%
           </div>
           <div className="text-xs text-[#526457] tabular-nums">
-            Avg batt {avgBatteryPct}% · {snap.live_metrics.total_anomalies} scout flags · {lowBatteryCount === 0 ? 'Packs nominal' : `${lowBatteryCount} low`}
+            Avg batt {avgBatteryPct}% · {snap.charging_devices} docked charging · {snap.live_metrics.total_anomalies} scout flags · {lowBatteryCount === 0 ? 'Packs nominal' : `${lowBatteryCount} low`}
           </div>
         </div>
 
@@ -1869,6 +1950,17 @@ export const ControlCenterView: React.FC<Props> = ({
                     <Eye className="w-3 h-3" />
                     <span>Surveillance ({snap.surveillance_devices})</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setRoleFilter('pest_control')}
+                    className={`px-2.5 py-1 rounded-md font-medium cursor-pointer whitespace-nowrap transition-colors inline-flex items-center gap-1 ${
+                      roleFilter === 'pest_control'
+                        ? 'bg-lime-700 text-white shadow-xs font-semibold'
+                        : 'text-[#526457] hover:text-[#17211D]'
+                    }`}
+                  >
+                    <span>Pest Guards ({snap.pest_control_devices})</span>
+                  </button>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1 bg-[#F5F2E8] p-1 rounded-lg max-w-full">
@@ -1995,6 +2087,10 @@ export const ControlCenterView: React.FC<Props> = ({
                                 <Eye className="w-2.5 h-2.5" />
                                 Scout
                               </span>
+                            ) : node.role === 'pest_control' ? (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-lime-50 border border-lime-300 text-lime-800 text-[10px] font-medium">
+                                Guard
+                              </span>
                             ) : (
                               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#F5F2E8] border border-[#174D36]/15 text-[#174D36] text-[10px] font-medium">
                                 Weed
@@ -2009,6 +2105,10 @@ export const ControlCenterView: React.FC<Props> = ({
                               className={`font-mono font-medium ${
                                 node.payload.state === 'LOCAL_FALLBACK'
                                   ? 'text-rose-700'
+                                  : node.payload.state === 'CHARGING'
+                                  ? 'text-emerald-700 font-semibold'
+                                  : node.payload.state === 'RETURNING'
+                                  ? 'text-sky-700'
                                   : node.payload.state === 'SURVEILLANCE'
                                   ? 'text-cyan-700'
                                   : node.payload.state === 'HOLD'
@@ -2022,12 +2122,18 @@ export const ControlCenterView: React.FC<Props> = ({
                             </span>
                           </td>
                           <td className="py-1.5 px-2 text-[#526457] capitalize whitespace-nowrap">
-                            {node.role === 'surveillance' ? 'Optics' : node.tool}
+                            {node.role === 'surveillance'
+                              ? 'Optics'
+                              : node.role === 'pest_control'
+                              ? 'Scoop + Sonar'
+                              : node.tool}
                             {node.lidar_enabled ? ' · LiDAR' : ''}
                           </td>
                           <td className="py-1.5 px-2 text-right font-mono tabular-nums text-[#17211D] whitespace-nowrap">
                             {node.role === 'surveillance'
                               ? `${node.anomalies_detected}f`
+                              : node.role === 'pest_control'
+                              ? `${node.weeds_cleared}p`
                               : `${node.weeds_cleared}w`}
                           </td>
                           <td className="py-1.5 px-2 text-right font-mono tabular-nums">
@@ -2080,6 +2186,15 @@ export const ControlCenterView: React.FC<Props> = ({
                                 className="px-2 py-1 rounded text-[11px] font-medium bg-[#174D36]/8 hover:bg-[#174D36]/20 text-[#17211D] cursor-pointer"
                               >
                                 Hold
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDispatchCommand(node.device_id, 'charge')}
+                                disabled={estopActive}
+                                title="Send bot to Charging Station"
+                                className="px-2 py-1 rounded text-[11px] font-medium bg-emerald-50 border border-emerald-200 hover:bg-emerald-600 hover:text-white text-emerald-800 disabled:opacity-40 cursor-pointer"
+                              >
+                                Charge
                               </button>
                             </div>
                           </td>
@@ -2166,6 +2281,8 @@ export const ControlCenterView: React.FC<Props> = ({
                   <span>
                     {selectedBot.role === 'surveillance'
                       ? `Flags: ${selectedBot.anomalies_detected}`
+                      : selectedBot.role === 'pest_control'
+                      ? `Mice Caught: ${selectedBot.weeds_cleared}`
                       : `Weeds: ${selectedBot.weeds_cleared}`}
                   </span>
                   <span>Watchdog: {selectedBot.payload.watchdog_ok ? 'OK' : 'FAULT'}</span>
@@ -2181,7 +2298,13 @@ export const ControlCenterView: React.FC<Props> = ({
                     className="px-2.5 py-1.5 rounded text-xs font-medium bg-[#F5F2E8] hover:bg-[#EAE5D5] text-[#17211D] disabled:opacity-45 flex items-center gap-1 cursor-pointer whitespace-nowrap"
                   >
                     <Compass className="w-3 h-3" />
-                    <span>{selectedBot.role === 'surveillance' ? 'Surveillance Sweep' : 'Patrol Rows'}</span>
+                    <span>
+                      {selectedBot.role === 'surveillance'
+                        ? 'Surveillance Sweep'
+                        : selectedBot.role === 'pest_control'
+                        ? 'Intercept Mice'
+                        : 'Patrol Rows'}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -2191,6 +2314,19 @@ export const ControlCenterView: React.FC<Props> = ({
                   >
                     <Home className="w-3 h-3" />
                     <span>Recall to Hub</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDispatchCommand(selectedBot.device_id, 'charge')}
+                    disabled={estopActive}
+                    className={`px-2.5 py-1.5 rounded text-xs font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-45 ${
+                      selectedBot.command_mode === 'charge'
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-emerald-50 border border-emerald-300 text-emerald-900 hover:bg-emerald-100'
+                    }`}
+                  >
+                    <BatteryCharging className="w-3.5 h-3.5" />
+                    <span>Charge Station</span>
                   </button>
                 </div>
               </div>

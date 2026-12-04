@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { FleetDigitalTwinSnapshot } from './fleetNetworkSimulator';
 import {
   ALL_CULTIVATED_FIELDS,
+  CHARGING_STATION_BOUNDS,
   CONTROL_CENTER_BOUNDS,
   ESTATE_FIELD_BY_ID,
   ESTATE_FIELDS,
@@ -9,6 +10,7 @@ import {
   ESTATE_HALF_Z,
   EstateFieldId,
   FARM_ROAD_SEGMENTS,
+  FLOWER_GARDENS,
 } from './worldLayout';
 
 export interface ControlCenterHandle {
@@ -167,6 +169,31 @@ function drawMonitorFrame(
       far_south: '#fbbf24',
       far_west: '#f97316',
     };
+    // Farm access roads
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+    ctx.lineCap = 'round';
+    for (const seg of FARM_ROAD_SEGMENTS) {
+      const p1 = toScreen(seg.x1, seg.z1);
+      const p2 = toScreen(seg.x2, seg.z2);
+      ctx.lineWidth = Math.max(2, (seg.width / ESTATE_HALF_X) * mapHalfW);
+      ctx.beginPath();
+      ctx.moveTo(p1.sx, p1.sy);
+      ctx.lineTo(p2.sx, p2.sy);
+      ctx.stroke();
+    }
+
+    // Flower gardens
+    for (const g of FLOWER_GARDENS) {
+      const tl = toScreen(g.centerX - g.halfW, g.centerZ - g.halfD);
+      const br = toScreen(g.centerX + g.halfW, g.centerZ + g.halfD);
+      ctx.fillStyle = 'rgba(236, 72, 153, 0.28)';
+      ctx.fillRect(tl.sx, tl.sy, br.sx - tl.sx, br.sy - tl.sy);
+      ctx.strokeStyle = '#f472b6';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(tl.sx, tl.sy, br.sx - tl.sx, br.sy - tl.sy);
+    }
+
+    // Cultivated crop fields
     for (const f of ALL_CULTIVATED_FIELDS) {
       const tl = toScreen(f.centerX - f.plotHalfW, f.centerZ - f.plotHalfD);
       const br = toScreen(f.centerX + f.plotHalfW, f.centerZ + f.plotHalfD);
@@ -181,6 +208,24 @@ function drawMonitorFrame(
       ctx.fillText(f.shortLabel.toUpperCase(), tl.sx + 3, tl.sy + 10);
     }
 
+    // Solar Bot Charging Station pad
+    const chgTl = toScreen(
+      CHARGING_STATION_BOUNDS.centerX - CHARGING_STATION_BOUNDS.halfW,
+      CHARGING_STATION_BOUNDS.centerZ - CHARGING_STATION_BOUNDS.halfD
+    );
+    const chgBr = toScreen(
+      CHARGING_STATION_BOUNDS.centerX + CHARGING_STATION_BOUNDS.halfW,
+      CHARGING_STATION_BOUNDS.centerZ + CHARGING_STATION_BOUNDS.halfD
+    );
+    ctx.fillStyle = 'rgba(16, 185, 129, 0.35)';
+    ctx.fillRect(chgTl.sx, chgTl.sy, chgBr.sx - chgTl.sx, chgBr.sy - chgTl.sy);
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(chgTl.sx, chgTl.sy, chgBr.sx - chgTl.sx, chgBr.sy - chgTl.sy);
+    ctx.fillStyle = '#a7f3d0';
+    ctx.font = 'bold 8px monospace';
+    ctx.fillText('CHG', chgTl.sx + 4, chgTl.sy + 10);
+
     // Central Control Center square
     ctx.fillStyle = '#10b981';
     ctx.fillRect(cx - 10, cy - 8, 20, 16);
@@ -194,6 +239,8 @@ function drawMonitorFrame(
       const p = toScreen(wp.x_m, wp.z_m);
       const col = !node.online
         ? '#ef4444'
+        : node.payload.state === 'CHARGING'
+        ? '#10b981'
         : node.role === 'surveillance'
         ? '#22d3ee'
         : node.command_mode === 'manual'
