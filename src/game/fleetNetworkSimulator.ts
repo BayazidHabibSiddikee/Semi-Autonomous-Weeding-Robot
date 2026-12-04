@@ -1491,6 +1491,20 @@ export class FleetDigitalTwinSimulator {
     return slots[Math.max(0, idx) % slots.length];
   }
 
+  private getNearestChargingDockSlot(r: SimRobotNode): ChargingDockSlot {
+    const slots = CHARGING_STATION_BOUNDS.dockSlots;
+    let bestSlot = slots[0];
+    let bestDist = Infinity;
+    for (const slot of slots) {
+      const d = Math.hypot(slot.dockX - r.xM, slot.dockZ - r.zM);
+      if (d < bestDist) {
+        bestDist = d;
+        bestSlot = slot;
+      }
+    }
+    return bestSlot;
+  }
+
   private computeActivityText(r: SimRobotNode): string {
     if (!r.online && r.commandMode !== 'manual' && r.commandMode !== 'hold') {
       return 'Local fallback (no radio)';
@@ -1883,6 +1897,31 @@ export class FleetDigitalTwinSimulator {
       }
     }
     this.pushAudit('TELEOP', `Control Room switched attachment tool to ${tool.toUpperCase()} (${target}).`);
+  }
+
+  public triggerLaserExcisionSweep(): number {
+    let clearedCount = 0;
+    for (const r of this.robots) {
+      if (r.role === 'weeding') {
+        r.tool = 'laser';
+        r.firing = true;
+        r.weedsCleared += 6;
+        clearedCount += 6;
+      }
+    }
+    for (let i = 0; i < this.weedLiveClearedCountGrid.length; i++) {
+      if (this.weedPlotLookup[i] !== null) {
+        this.weedLiveClearedCountGrid[i] = Math.max(
+          this.weedLiveClearedCountGrid[i],
+          this.weedInitialDensityGrid[i] * 0.92
+        );
+      }
+    }
+    this.pushAudit(
+      'LASER_EXCISION',
+      `Triggered fleet-wide Weed Detection & Laser Excision sweep — vaporized ${clearedCount} weeds and updated all estate heatmaps to cleared status.`
+    );
+    return clearedCount;
   }
 
   public triggerReplayAttack(): void {
@@ -4166,9 +4205,9 @@ export class FleetDigitalTwinSimulator {
         r.commandMode !== 'manual' &&
         r.commandMode !== 'return' &&
         r.commandMode !== 'charge' &&
-        r.batteryPct < 24
+        r.batteryPct < 15
       ) {
-        const dock = this.getChargingDockSlot(idx);
+        const dock = this.getNearestChargingDockSlot(r);
         r.recharging = false;
         r.commandMode = 'charge';
         r.firing = false;
@@ -4178,7 +4217,7 @@ export class FleetDigitalTwinSimulator {
         r.activityText = this.computeActivityText(r);
         this.pushAudit(
           'OK',
-          `Autonomous supervisor routed ${r.deviceId} to Charging Station Bay #${dock.bayId} (${Math.round(r.batteryPct)}% battery).`
+          `Autonomous supervisor routed ${r.deviceId} to nearest Charging Station Bay #${dock.bayId} (${Math.round(r.batteryPct)}% battery < 15%).`
         );
       }
 

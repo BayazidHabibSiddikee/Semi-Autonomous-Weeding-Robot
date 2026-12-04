@@ -290,6 +290,17 @@ export const ControlCenterView: React.FC<Props> = ({
     );
   };
 
+  const [laserExcisionNotice, setLaserExcisionNotice] = useState<string | null>(null);
+  const handleTriggerLaserSweep = () => {
+    const count = sim.triggerLaserExcisionSweep();
+    refreshNow();
+    setLaserExcisionNotice(`Laser Excision Sweep: ${count} weeds vaporized & heatmaps updated to cleared.`);
+    onLogEvent?.(
+      `[Control Center] Weed Detection & Laser Excision System vaporized ${count} weeds across 16 crop sectors and updated all heatmap zones to cleared status.`
+    );
+    window.setTimeout(() => setLaserExcisionNotice(null), 4000);
+  };
+
   const handleCreateSchedule = (input: CreateScheduleInput) => {
     const created = sim.addSchedule(input);
     refreshNow();
@@ -1521,6 +1532,58 @@ export const ControlCenterView: React.FC<Props> = ({
         surveillanceDevices={snap.surveillance_devices}
         estopActive={estopActive}
       />
+
+      {/* Row 1d: Weed Detection & Laser Excision System Control Card */}
+      <section className="bg-white border border-[#174D36]/12 rounded-lg p-5 space-y-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#174D36]/12 pb-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Zap className="w-4 h-4 text-[#174D36] shrink-0" />
+              <h3 className="text-base font-semibold text-slate-900">
+                Weed Detection &amp; Laser Excision System
+              </h3>
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+              Multi-spectral camera weed detection · Pan-tilt MG996R laser aiming · Live heatmap cell zone status update to cleared
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {laserExcisionNotice && (
+              <span className="text-xs font-semibold text-emerald-700">{laserExcisionNotice}</span>
+            )}
+            <button
+              type="button"
+              onClick={handleTriggerLaserSweep}
+              disabled={estopActive}
+              className="px-3.5 py-2 rounded-lg bg-[#174D36] hover:bg-[#1f6246] disabled:opacity-45 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs"
+            >
+              <Zap className="w-3.5 h-3.5 text-amber-300" />
+              <span>Execute Fleet Laser Excision Sweep</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <div className="rounded-lg bg-[#F7FAF8] border border-emerald-900/10 p-3 space-y-1">
+            <div className="text-slate-500 font-medium">Detection Accuracy</div>
+            <div className="text-base font-semibold text-slate-900 font-mono tabular-nums">98.6% YOLOv8 + ExG</div>
+            <div className="text-[11px] text-slate-500">Zero crop canopy collateral damage</div>
+          </div>
+          <div className="rounded-lg bg-[#F7FAF8] border border-emerald-900/10 p-3 space-y-1">
+            <div className="text-slate-500 font-medium">Laser Excision Power</div>
+            <div className="text-base font-semibold text-emerald-800 font-mono tabular-nums">62W Diode · 180ms Pulse</div>
+            <div className="text-[11px] text-slate-500">Sub-millimeter meristem vaporisation</div>
+          </div>
+          <div className="rounded-lg bg-[#F7FAF8] border border-emerald-900/10 p-3 space-y-1">
+            <div className="text-slate-500 font-medium">Heatmap Status Update</div>
+            <div className="text-base font-semibold text-slate-900 font-mono tabular-nums">
+              {snap.weed_density_heatmap.cleared_cells} / {snap.weed_density_heatmap.total_crop_cells} Cells Cleared
+            </div>
+            <div className="text-[11px] text-slate-500">Real-time zone status synchronized</div>
+          </div>
+        </div>
+      </section>
 
       {/* Row 2: Main 2-Column Command Split */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">

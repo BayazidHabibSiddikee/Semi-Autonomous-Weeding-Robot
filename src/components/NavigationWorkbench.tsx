@@ -124,6 +124,7 @@ import {
   TaskWaypointAction,
 } from '../game/fleetNetworkSimulator';
 import { MissionTaskListPanel } from './MissionTaskListPanel';
+import { BiodiversityManagerPanel } from './BiodiversityManagerPanel';
 import { FleetEfficiencyMetricPanel } from './FleetEfficiencyMetricPanel';
 import { FleetTelemetryView } from './FleetTelemetryView';
 import { D3MissionSuccessRateChart, MissionSuccessTimeSeriesPoint } from './D3MissionSuccessRateChart';
@@ -553,6 +554,19 @@ export const NavigationWorkbench: React.FC<Props> = ({
   const [speedLimit, setSpeedLimit] = useState<number>(0.18);
   const [stanleyGain, setStanleyGain] = useState<number>(1.8);
   const [rowWidthCm, setRowWidthCm] = useState<number>(60);
+  const [pollinatorCorridorsActive, setPollinatorCorridorsActive] = useState<boolean>(true);
+  const [ecoIndex, setEcoIndex] = useState<number>(96.5);
+  const handleTogglePollinatorCorridors = () => {
+    setPollinatorCorridorsActive(!pollinatorCorridorsActive);
+    onLogEvent(`Toggled pollinator corridors: ${!pollinatorCorridorsActive ? 'ACTIVE' : 'STANDBY'}`);
+  };
+  const handleDispatchPestSquad = () => {
+    onLogEvent('Dispatched pest-control guardian squadron to weed density hotspots.');
+  };
+  const handleTriggerEcoSweep = () => {
+    setEcoIndex((prev) => Math.min(100, Number((prev + 1.8).toFixed(1))));
+    onLogEvent('Initiated ecosystem restoration sweep & soil microbiome recalibration.');
+  };
   const [obstacles, setObstacles] = useState<Obstacle[]>([]);
   const [sensorFaultInjected, setSensorFaultInjected] = useState<boolean>(false);
   const [faultReason, setFaultReason] = useState<string | null>(null);
@@ -4878,6 +4892,17 @@ export const NavigationWorkbench: React.FC<Props> = ({
             onRemoveWaypoint={handleRemoveMissionTaskWaypoint}
             onMoveWaypoint={handleMoveMissionTaskWaypoint}
             onReplaceWaypoints={handleReplaceMissionTaskWaypoints}
+          />
+
+          {/* Biodiversity & Agroecology Manager */}
+          <BiodiversityManagerPanel
+            activeMouseCount={fleetSnapshot.mice.filter((m) => m.active).length}
+            capturedMiceTotal={fleetSnapshot.pests_cleared}
+            ecoIndex={ecoIndex}
+            pollinatorCorridorsActive={pollinatorCorridorsActive}
+            onTogglePollinatorCorridors={handleTogglePollinatorCorridors}
+            onDispatchPestSquad={handleDispatchPestSquad}
+            onTriggerEcoSweep={handleTriggerEcoSweep}
           />
 
           {showEfficiencyMetric && (

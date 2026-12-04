@@ -44,7 +44,7 @@ interface Props {
   onLogEvent?: (msg: string) => void;
 }
 
-type InspectorTab = 'assemble' | 'modify';
+type InspectorTab = 'assemble' | 'modify' | 'builder';
 type ShopCameraPreset = 'workbench' | 'top' | 'side' | 'front';
 
 const ALL_PART_IDS: PartId[] = ROVER_PARTS.map((p) => p.id);
@@ -1125,6 +1125,18 @@ export const RoverEngineeringShop: React.FC<Props> = ({ onLogEvent }) => {
                 <Sliders className="w-3.5 h-3.5" />
                 <span>Modify Hardware</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setInspectorTab('builder')}
+                className={`px-3 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                  inspectorTab === 'builder'
+                    ? 'bg-white text-emerald-900 shadow-xs font-semibold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Wrench className="w-3.5 h-3.5" />
+                <span>3D Part-Builder</span>
+              </button>
             </div>
 
             <button
@@ -1267,7 +1279,7 @@ export const RoverEngineeringShop: React.FC<Props> = ({ onLogEvent }) => {
                 </div>
               </div>
             </div>
-          ) : (
+          ) : inspectorTab === 'modify' ? (
             <div className="p-4 space-y-3.5 max-h-[505px] overflow-y-auto">
               {/* 1. Chassis Material & Finish */}
               <div className="space-y-1.5">
@@ -1457,6 +1469,118 @@ export const RoverEngineeringShop: React.FC<Props> = ({ onLogEvent }) => {
                     className="w-full accent-[#174D36] cursor-pointer"
                   />
                 </label>
+              </div>
+            </div>
+          ) : (
+            <div className="p-4 space-y-3.5 max-h-[505px] overflow-y-auto">
+              <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-900 flex items-center justify-between">
+                <div>
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <Wrench className="w-4 h-4 text-emerald-700" />
+                    Interactive 3D Part-Builder Tray
+                  </div>
+                  <div className="text-[11px] text-slate-600 mt-0.5">
+                    Click or drag modules to snap them onto your custom weeding robot chassis in real-time.
+                  </div>
+                </div>
+                <div className="text-right font-mono font-bold text-emerald-800 bg-white px-2.5 py-1 rounded border border-emerald-200">
+                  {cadStats.totalMassG}g Total
+                </div>
+              </div>
+
+              {/* Category 1: Chassis Frame Finish */}
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-slate-800">1. Chassis Plate Module</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {FINISH_OPTIONS.map((f) => (
+                    <div
+                      key={f.id}
+                      onClick={() => setHwConfig((prev) => ({ ...prev, chassisFinish: f.id }))}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={() => setHwConfig((prev) => ({ ...prev, chassisFinish: f.id }))}
+                      className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer flex flex-col justify-between ${
+                        hwConfig.chassisFinish === f.id
+                          ? 'border-emerald-600 bg-emerald-50/80 shadow-xs'
+                          : 'border-slate-200 hover:border-emerald-300 bg-white'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 text-xs font-medium text-slate-900">
+                        <span className="w-3 h-3 rounded-sm border border-black/15 shrink-0" style={{ backgroundColor: f.swatch }} />
+                        <span className="truncate">{f.label}</span>
+                      </div>
+                      <div className="text-[10px] text-slate-500 mt-1">{f.spec} · {f.massG}g</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Category 2: Motor Drivetrain & Wheels */}
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-slate-800">2. Motor &amp; Wheel Drivetrain Module</div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {WHEEL_OPTIONS.map((w) => (
+                    <div
+                      key={w.id}
+                      onClick={() => setHwConfig((prev) => ({ ...prev, wheelKit: w.id }))}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={() => setHwConfig((prev) => ({ ...prev, wheelKit: w.id }))}
+                      className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
+                        hwConfig.wheelKit === w.id
+                          ? 'border-emerald-600 bg-emerald-50/80 shadow-xs'
+                          : 'border-slate-200 hover:border-emerald-300 bg-white'
+                      }`}
+                    >
+                      <div className="text-xs font-medium text-slate-900 truncate">{w.label}</div>
+                      <div className="text-[10px] text-slate-500 truncate mt-0.5">{w.massG}g</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Category 3: Tool Payloads */}
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-slate-800">3. Front Tool Payload Module</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {TOOL_OPTIONS.map((t) => (
+                    <div
+                      key={t.id}
+                      onClick={() => setHwConfig((prev) => ({ ...prev, toolModule: t.id }))}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={() => setHwConfig((prev) => ({ ...prev, toolModule: t.id }))}
+                      className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                        hwConfig.toolModule === t.id
+                          ? 'border-emerald-600 bg-emerald-50/80 shadow-xs'
+                          : 'border-slate-200 hover:border-emerald-300 bg-white'
+                      }`}
+                    >
+                      <div className="text-xs font-medium text-slate-900 truncate">{t.label}</div>
+                      <div className="text-[10px] text-slate-500 truncate mt-0.5">{t.powerW}W · {t.massG}g</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Category 4: Battery Sizing Pack */}
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-slate-800">4. Battery Power Pack Module</div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {BATTERY_OPTIONS.map((b) => (
+                    <div
+                      key={b.id}
+                      onClick={() => setHwConfig((prev) => ({ ...prev, batteryPack: b.id }))}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={() => setHwConfig((prev) => ({ ...prev, batteryPack: b.id }))}
+                      className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
+                        hwConfig.batteryPack === b.id
+                          ? 'border-emerald-600 bg-emerald-50/80 shadow-xs'
+                          : 'border-slate-200 hover:border-emerald-300 bg-white'
+                      }`}
+                    >
+                      <div className="text-xs font-medium text-slate-900 truncate">{b.label}</div>
+                      <div className="text-[10px] text-slate-500 truncate mt-0.5">{b.capacityMah}mAh</div>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
           )}
