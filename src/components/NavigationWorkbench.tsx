@@ -645,7 +645,13 @@ export const NavigationWorkbench: React.FC<Props> = ({
   const mapSnapshotToWeedingBots = useCallback(
     (snap: FleetDigitalTwinSnapshot): FleetWeedingBotOverlay[] =>
       snap.nodes
-        .filter((n) => n.role === 'weeding' || n.role === 'water_feeder' || n.role === 'transport')
+        .filter(
+          (n) =>
+            n.role === 'weeding' ||
+            n.role === 'water_feeder' ||
+            n.role === 'transport' ||
+            Boolean(n.payload.recharging)
+        )
         .map((n) => ({
           deviceId: n.device_id,
           role: n.role,
@@ -655,6 +661,9 @@ export const NavigationWorkbench: React.FC<Props> = ({
           pathWaypoints: n.payload.path_waypoints,
           efficiencyPct: n.payload.efficiency_pct,
           firing: n.firing,
+          recharging: Boolean(n.payload.recharging),
+          state: n.payload.state,
+          batteryPct: n.payload.battery_pct,
           targetCoords: n.payload.target_coords,
           targetFieldLabel: n.payload.target_field_label,
           coordinationPartnerId: n.payload.coordination_partner_id,
@@ -758,6 +767,8 @@ export const NavigationWorkbench: React.FC<Props> = ({
           pathWaypoints: [],
           efficiencyPct: 95,
           firing: r.firing,
+          recharging: Boolean(r.recharging),
+          batteryPct: r.batteryPct,
           speedMps: r.speedMps,
           userSpawned: false,
         }));
@@ -3801,7 +3812,7 @@ export const NavigationWorkbench: React.FC<Props> = ({
           });
 
           const robotsPose: FleetReplayRobotPose[] = fleetSnapshot.nodes
-            .filter((n) => n.role === 'weeding')
+            .filter((n) => n.role === 'weeding' || Boolean(n.payload.recharging))
             .map((n) => ({
               deviceId: n.device_id,
               xM: n.payload.world_pose.x_m,
@@ -3811,6 +3822,7 @@ export const NavigationWorkbench: React.FC<Props> = ({
               tool: n.tool,
               speedMps: n.payload.speed_mps,
               batteryPct: n.payload.battery_pct,
+              recharging: Boolean(n.payload.recharging),
             }));
 
           if (robotsPose.length > 0 && !isReplayPlaying) {

@@ -4,26 +4,122 @@ import {
   CartesianGrid,
   ComposedChart,
   Line,
+  LineChart,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
-import { BatteryCharging, Clock, Gauge } from 'lucide-react';
+import { BatteryCharging, Clock, Gauge, Zap } from 'lucide-react';
 import {
+  BotRole,
   FleetBatteryDischargeSample,
   FleetBatteryDischargeSummary,
+  FleetDigitalTwinSnapshot,
+  PerRobotDischargeHistoryPoint,
 } from '../game/fleetNetworkSimulator';
 
 interface FleetBatteryDischargePanelProps {
   history: FleetBatteryDischargeSample[];
+  perRobotHistory15m?: PerRobotDischargeHistoryPoint[];
+  nodes?: FleetDigitalTwinSnapshot['nodes'];
   summary: FleetBatteryDischargeSummary;
   totalDevices: number;
   weedingDevices: number;
   surveillanceDevices: number;
   estopActive: boolean;
 }
+
+type RoleFilter15m = 'all' | BotRole;
+
+const ROBOT_LINE_PALETTE = [
+  '#174D36',
+  '#0284C7',
+  '#D97706',
+  '#7C3AED',
+  '#DC2626',
+  '#059669',
+  '#0EA5E9',
+  '#EA580C',
+  '#0D9488',
+  '#65A30D',
+  '#DB2777',
+  '#4F46E5',
+];
+
+interface PerRobotChartRow {
+  id: string;
+  timeLabel: string;
+  minutesAgo: number;
+  isLive?: boolean;
+  socByBotId: Record<string, number>;
+  [deviceId: string]: string | number | boolean | Record<string, number> | undefined;
+}
+
+interface PerRobotTooltipProps {
+  active?: boolean;
+  payload?: Array<{ payload?: PerRobotChartRow }>;
+  bots: Array<{ deviceId: string; color: string }>;
+  focusedBotId: string | null;
+}
+
+const PerRobot15mTooltip: React.FC<PerRobotTooltipProps> = ({
+  active,
+  payload,
+  bots,
+  focusedBotId,
+}) => {
+  if (!active || !payload || payload.length === 0) return null;
+  const row = payload[0]?.payload;
+  if (!row) return null;
+
+  const ranked = bots
+    .map((b) => ({
+      deviceId: b.deviceId,
+      color: b.color,
+      rate: Number(row[b.deviceId] ?? 0),
+      soc: row.socByBotId?.[b.deviceId] ?? 0,
+    }))
+    .sort((a, b) => {
+      if (focusedBotId && a.deviceId === focusedBotId) return -1;
+      if (focusedBotId && b.deviceId === focusedBotId) return 1;
+      return b.rate - a.rate;
+    })
+    .slice(0, 7);
+
+  return (
+    <div className="rounded-lg border border-[#174D36]/20 bg-[#0B1410] px-3 py-2 text-[11px] text-white shadow-lg space-y-1.5 min-w-[215px]">
+      <div className="flex items-center justify-between gap-4 border-b border-white/10 pb-1">
+        <span className="font-semibold text-emerald-300">
+          {row.isLive ? 'Live Discharge Snapshot' : `${row.minutesAgo}m Ago Sample`}
+        </span>
+        <span className="font-mono text-slate-400 tabular-nums">{row.timeLabel}</span>
+      </div>
+      <div className="space-y-0.5 font-mono tabular-nums">
+        {ranked.map((entry) => (
+          <div key={entry.deviceId} className="flex items-center justify-between gap-3">
+            <span className="inline-flex items-center gap-1.5 text-slate-200">
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: entry.color }}
+              />
+              <span className={focusedBotId === entry.deviceId ? 'font-semibold text-white' : ''}>
+                {entry.deviceId}
+              </span>
+            </span>
+            <span className="text-right">
+              <span className={entry.rate === 0 ? 'text-amber-300' : 'text-emerald-300 font-semibold'}>
+                {entry.rate === 0 ? 'CHG 0.0' : entry.rate.toFixed(1)} %/h
+              </span>
+              <span className="text-slate-400 ml-1.5">({Math.round(entry.soc)}%)</span>
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
 
 type FleetScope = 'all' | 'weeding' | 'surveillance';
 type PlannedMissionMinutes = 60 | 90 | 120;
@@ -80,6 +176,8 @@ const DischargeChartTooltip: React.FC<{
 
 export const FleetBatteryDischargePanel: React.FC<FleetBatteryDischargePanelProps> = ({
   history,
+  perRobotHistory15m = [],
+  nodes = [],
   summary,
   totalDevices,
   weedingDevices,
@@ -87,6 +185,8 @@ export const FleetBatteryDischargePanel: React.FC<FleetBatteryDischargePanelProp
   estopActive,
 }) => {
   const [scope, setScope] = useState<FleetScope>('all');
+  const [roleFilter15m, setRoleFilter15m] = useState<RoleFilter15m>('all');
+  const [focusedBotId, setFocusedBotId] = useState<string | null>(null);
   const [plannedMinutes, setPlannedMinutes] = useState<PlannedMissionMinutes>(90);
   const [showSocOverlay, setShowSocOverlay] = useState<boolean>(true);
   const [lowBatteryThreshold, setLowBatteryThreshold] = useState<number>(() => {
@@ -154,6 +254,86 @@ export const FleetBatteryDischargePanel: React.FC<FleetBatteryDischargePanelProp
       : scope === 'surveillance'
       ? surveillanceDevices
       : totalDevices;
+
+  const filteredPerRobotMeta = useMemo(() => {
+    const matched =
+      roleFilter15m === 'all' ? nodes : nodes.filter((n) => n.role === roleFilter15m);
+    return matched.map((n, idx) => {
+      const isCharging = Boolean(
+        !estopActive && (n.payload.recharging || n.payload.state === 'CHARGING')
+      );
+      const samples = perRobotHistory15m
+        .map((pt) => pt.ratesByBotId[n.device_id])
+        .filter((v): v is number => typeof v === 'number');
+      const activeSamples = samples.filter((v) => v > 0.1);
+      const meanRate15m =
+        activeSamples.length > 0
+          ? Number((activeSamples.reduce((a, b) => a + b, 0) / activeSamples.length).toFixed(1))
+          : 0;
+      const currentRate =
+        perRobotHistory15m.length > 0
+          ? Number(
+              (perRobotHistory15m[perRobotHistory15m.length - 1].ratesByBotId[n.device_id] ?? 0).toFixed(
+                1
+              )
+            )
+          : 0;
+      const socPct = n.payload.battery_pct;
+      const usableToAlert = Math.max(0, socPct - lowBatteryThreshold);
+      const estMinToAlert = isCharging
+        ? Number.POSITIVE_INFINITY
+        : socPct <= lowBatteryThreshold
+        ? 0
+        : meanRate15m > 0.5
+        ? Math.round((usableToAlert / meanRate15m) * 60)
+        : 999;
+
+      return {
+        deviceId: n.device_id,
+        role: n.role,
+        color: ROBOT_LINE_PALETTE[idx % ROBOT_LINE_PALETTE.length],
+        socPct,
+        isCharging,
+        meanRate15m,
+        currentRate,
+        estMinToAlert,
+      };
+    });
+  }, [estopActive, lowBatteryThreshold, nodes, perRobotHistory15m, roleFilter15m]);
+
+  const sortedForecastBots = useMemo(() => {
+    return [...filteredPerRobotMeta].sort((a, b) => {
+      if (a.isCharging !== b.isCharging) return a.isCharging ? 1 : -1;
+      return a.estMinToAlert - b.estMinToAlert;
+    });
+  }, [filteredPerRobotMeta]);
+
+  const perRobotChartData = useMemo<PerRobotChartRow[]>(() => {
+    return perRobotHistory15m.map((pt) => {
+      const row: PerRobotChartRow = {
+        id: pt.id,
+        timeLabel: pt.timeLabel,
+        minutesAgo: pt.minutesAgo,
+        isLive: pt.isLive,
+        socByBotId: pt.socByBotId,
+      };
+      for (const bot of filteredPerRobotMeta) {
+        row[bot.deviceId] = pt.ratesByBotId[bot.deviceId] ?? 0;
+      }
+      return row;
+    });
+  }, [filteredPerRobotMeta, perRobotHistory15m]);
+
+  const maxPerRobotRate = useMemo(() => {
+    let maxVal = 40;
+    for (const row of perRobotChartData) {
+      for (const bot of filteredPerRobotMeta) {
+        const val = Number(row[bot.deviceId] ?? 0);
+        if (val > maxVal) maxVal = val;
+      }
+    }
+    return Math.ceil((maxVal + 6) / 10) * 10;
+  }, [filteredPerRobotMeta, perRobotChartData]);
 
   return (
     <section
@@ -443,6 +623,216 @@ export const FleetBatteryDischargePanel: React.FC<FleetBatteryDischargePanelProp
                 <Clock className="w-3.5 h-3.5 text-sky-700" />
                 Scouts {summary.surveillance_discharge_rate_pct_hr.toFixed(1)}%/hr
               </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Per-Robot 15-Minute Historical Discharge Rate Recharts LineChart & Charging Forecast */}
+      {perRobotChartData.length > 0 && filteredPerRobotMeta.length > 0 && (
+        <div className="pt-4 border-t border-[#174D36]/12 space-y-3">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+            <div>
+              <h3 className="text-sm font-semibold text-[#17211D]">
+                Per-Robot Historical Discharge Rate (Last 15 Minutes)
+              </h3>
+              <p className="text-[11px] text-[#526457] tabular-nums">
+                Individual unit drain trajectories (%/hr) over 15 min ·{' '}
+                {focusedBotId
+                  ? `Isolating ${focusedBotId} (click again to reset)`
+                  : `Showing ${filteredPerRobotMeta.length} robots · click a unit row to highlight its curve`}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div
+                role="group"
+                aria-label="Filter 15-minute per-robot discharge chart by role"
+                className="flex items-center rounded-md bg-[#F5F2E8] p-0.5 text-[11px]"
+              >
+                {(
+                  [
+                    { id: 'all', label: `All (${nodes.length})` },
+                    { id: 'weeding', label: 'Weeding' },
+                    { id: 'surveillance', label: 'Scouts' },
+                    { id: 'pest_control', label: 'Pest' },
+                    { id: 'water_feeder', label: 'Water' },
+                    { id: 'transport', label: 'Cargo' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setRoleFilter15m(opt.id);
+                      setFocusedBotId(null);
+                    }}
+                    className={`px-2 py-1 rounded font-medium cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                      roleFilter15m === opt.id
+                        ? 'bg-white text-[#17211D] shadow-xs'
+                        : 'text-[#526457] hover:text-[#17211D]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              {focusedBotId && (
+                <button
+                  type="button"
+                  onClick={() => setFocusedBotId(null)}
+                  className="px-2 py-1 rounded border border-[#174D36]/15 bg-[#FAFDFB] text-[11px] font-medium text-[#174D36] hover:bg-emerald-50 cursor-pointer"
+                >
+                  Show All Lines
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+            <div className="lg:col-span-7 h-64 rounded-md border border-[#174D36]/10 bg-[#FBF9F4] p-2.5">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart
+                  data={perRobotChartData}
+                  margin={{ top: 10, right: 12, left: -12, bottom: 0 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(23,77,54,0.12)" vertical={false} />
+                  <XAxis
+                    dataKey="timeLabel"
+                    tick={{ fontSize: 10, fill: '#526457', fontFamily: 'IBM Plex Mono, monospace' }}
+                    axisLine={{ stroke: 'rgba(23,77,54,0.18)' }}
+                    tickLine={false}
+                    minTickGap={22}
+                  />
+                  <YAxis
+                    domain={[0, maxPerRobotRate]}
+                    tick={{ fontSize: 10, fill: '#174D36', fontFamily: 'IBM Plex Mono, monospace' }}
+                    axisLine={false}
+                    tickLine={false}
+                    tickFormatter={(v) => `${Number(v).toFixed(0)}%/h`}
+                  />
+                  <Tooltip
+                    content={
+                      <PerRobot15mTooltip
+                        bots={filteredPerRobotMeta}
+                        focusedBotId={focusedBotId}
+                      />
+                    }
+                  />
+                  {filteredPerRobotMeta.map((bot) => {
+                    const isFocused = focusedBotId === bot.deviceId;
+                    const dimmed = focusedBotId !== null && !isFocused;
+                    return (
+                      <Line
+                        key={bot.deviceId}
+                        type="monotone"
+                        dataKey={bot.deviceId}
+                        name={bot.deviceId}
+                        stroke={bot.color}
+                        strokeWidth={isFocused ? 2.6 : dimmed ? 1.0 : 1.65}
+                        strokeOpacity={dimmed ? 0.16 : 0.9}
+                        dot={false}
+                        activeDot={{ r: 3.5, stroke: '#FFFFFF', strokeWidth: 1 }}
+                        isAnimationActive={false}
+                      />
+                    );
+                  })}
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+
+            {/* Per-Robot Charging Needs Forecast Ledger */}
+            <div className="lg:col-span-5 rounded-md border border-[#174D36]/12 bg-[#FAFDFB] overflow-hidden flex flex-col">
+              <div className="px-3 py-2 border-b border-[#174D36]/10 bg-[#F2F6F3] flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-[#17211D]">
+                  Charging Needs Forecast ({lowBatteryThreshold}% threshold)
+                </span>
+                <span className="text-[#526457]">Sorted soonest</span>
+              </div>
+              <div className="max-h-56 overflow-y-auto flex-1">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="sticky top-0 bg-[#FAFDFB] border-b border-[#174D36]/10 text-[10.5px] text-[#526457]">
+                    <tr>
+                      <th className="py-1.5 px-2.5 font-semibold">Robot</th>
+                      <th className="py-1.5 px-2 font-semibold">Status</th>
+                      <th className="py-1.5 px-2 font-semibold text-right">SoC</th>
+                      <th className="py-1.5 px-2 font-semibold text-right">15m Avg</th>
+                      <th className="py-1.5 px-2.5 font-semibold text-right">To Alert</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#174D36]/8 font-mono tabular-nums">
+                    {sortedForecastBots.map((bot) => {
+                      const isFocused = focusedBotId === bot.deviceId;
+                      return (
+                        <tr
+                          key={bot.deviceId}
+                          onClick={() =>
+                            setFocusedBotId((prev) =>
+                              prev === bot.deviceId ? null : bot.deviceId
+                            )
+                          }
+                          className={`cursor-pointer transition-colors ${
+                            isFocused ? 'bg-emerald-50 text-slate-900' : 'hover:bg-white text-slate-700'
+                          }`}
+                        >
+                          <td className="py-1.5 px-2.5 font-semibold text-slate-900">
+                            <span className="inline-flex items-center gap-1.5">
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: bot.color }}
+                              />
+                              {bot.deviceId}
+                            </span>
+                          </td>
+                          <td className="py-1.5 px-2 font-sans text-[11px]">
+                            {bot.isCharging ? (
+                              <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
+                                <Zap className="w-3 h-3 text-amber-500 fill-amber-400 shrink-0" />
+                                Charging
+                              </span>
+                            ) : (
+                              <span className="font-medium text-emerald-700">Active</span>
+                            )}
+                          </td>
+                          <td
+                            className={`py-1.5 px-2 text-right font-medium ${
+                              bot.socPct <= lowBatteryThreshold
+                                ? 'text-rose-700'
+                                : bot.socPct <= lowBatteryThreshold + 15
+                                ? 'text-amber-700'
+                                : 'text-slate-800'
+                            }`}
+                          >
+                            {Math.round(bot.socPct)}%
+                          </td>
+                          <td className="py-1.5 px-2 text-right text-slate-700">
+                            {bot.meanRate15m.toFixed(1)}%/h
+                          </td>
+                          <td
+                            className={`py-1.5 px-2.5 text-right font-semibold ${
+                              bot.isCharging
+                                ? 'text-amber-700'
+                                : bot.estMinToAlert <= 20
+                                ? 'text-rose-700'
+                                : bot.estMinToAlert <= 45
+                                ? 'text-amber-700'
+                                : 'text-emerald-700'
+                            }`}
+                          >
+                            {bot.isCharging
+                              ? 'Docked'
+                              : bot.estMinToAlert === 0
+                              ? 'Alerting'
+                              : bot.estMinToAlert >= 999
+                              ? '—'
+                              : `${bot.estMinToAlert}m`}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>

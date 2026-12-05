@@ -391,6 +391,16 @@ export interface FleetBatteryDischargeSample {
   isLive?: boolean;
 }
 
+export interface PerRobotDischargeHistoryPoint {
+  id: string;
+  timeLabel: string;
+  simSeconds: number;
+  minutesAgo: number;
+  ratesByBotId: Record<string, number>;
+  socByBotId: Record<string, number>;
+  isLive?: boolean;
+}
+
 export interface FleetBatteryDischargeSummary {
   avg_discharge_rate_pct_hr: number;
   weeding_discharge_rate_pct_hr: number;
@@ -641,6 +651,7 @@ export interface FleetDigitalTwinSnapshot {
     activity: string;
     payload: {
       state: string;
+      recharging: boolean;
       mission_active: boolean;
       estop_ok: boolean;
       watchdog_ok: boolean;
@@ -732,6 +743,7 @@ export interface FleetDigitalTwinSnapshot {
   weed_density_heatmap: WeedDensityHeatmapSnapshot;
   fleet_efficiency_telemetry: FleetEfficiencyMetricSnapshot;
   battery_discharge_history: FleetBatteryDischargeSample[];
+  per_robot_discharge_history_15m: PerRobotDischargeHistoryPoint[];
   battery_discharge_summary: FleetBatteryDischargeSummary;
   logistics_manager: LogisticsManagerSnapshot;
 }
@@ -802,7 +814,9 @@ export class FleetDigitalTwinSimulator {
   };
   private missionHistory: MissionHistoryRecord[] = [];
   private batteryDischargeHistory: FleetBatteryDischargeSample[] = [];
+  private perRobotDischargeHistory15m: PerRobotDischargeHistoryPoint[] = [];
   private lastDischargeSampleS = 0;
+  private lastPerRobotHistoryS = 0;
   private coveredFieldIds: Set<string> = new Set();
   private coverageSweepBoost = 0;
   private lastHistoryCheckpointS = 0;
@@ -911,7 +925,9 @@ export class FleetDigitalTwinSimulator {
     this.coverageSweepBoost = 0.24;
     this.lastHistoryCheckpointS = 0;
     this.lastDischargeSampleS = 0;
+    this.lastPerRobotHistoryS = 0;
     this.batteryDischargeHistory = [];
+    this.perRobotDischargeHistory15m = [];
     this.coverageHeatGrid.fill(0);
     this.coveragePassGrid.fill(0);
     this.lastStampCellByBot.clear();
@@ -1439,6 +1455,33 @@ export class FleetDigitalTwinSimulator {
     };
   }
 
+  private computeLivePerRobotDischargePoint(
+    id: string,
+    timeLabel: string,
+    minutesAgo: number,
+    isLive: boolean
+  ): PerRobotDischargeHistoryPoint {
+    const ratesByBotId: Record<string, number> = {};
+    const socByBotId: Record<string, number> = {};
+    for (const r of this.robots) {
+      const ratePctHr =
+        r.recharging || !r.online
+          ? 0
+          : Number(((r.instantPowerW / ROVER_PACK_CAPACITY_WH) * 100).toFixed(1));
+      ratesByBotId[r.deviceId] = ratePctHr;
+      socByBotId[r.deviceId] = Number(r.batteryPct.toFixed(1));
+    }
+    return {
+      id,
+      timeLabel,
+      simSeconds: Number(this.simTimeS.toFixed(1)),
+      minutesAgo,
+      ratesByBotId,
+      socByBotId,
+      isLive,
+    };
+  }
+
   private seedInitialDischargeHistory(): void {
     const base = this.computeLiveDischargeSample('disch-init', 'Now', false);
     const now = new Date();
@@ -1476,6 +1519,56 @@ export class FleetDigitalTwinSimulator {
         isLive: false,
       };
     });
+
+    // Seed 15-minute per-robot discharge history at 1-minute intervals (-15m .. -1m)
+    const seededPerRobot: PerRobotDischargeHistoryPoint[] = [];
+    for (let minsAgo = 15; minsAgo >= 1; minsAgo--) {
+      const ts = new Date(now.getTime() - minsAgo * 60_000);
+      const ratesByBotId: Record<string, number> = {};
+      const socByBotId: Record<string, number> = {};
+      this.robots.forEach((r, rIdx) => {
+        const basePowerW =
+          r.role === 'weeding'
+            ? r.tool === 'laser'
+              ? 46
+              : r.tool === 'grinder'
+              ? 42
+              : 38
+            : r.role === 'pest_control'
+            ? 41
+            : r.role === 'surveillance'
+            ? 36
+            : r.role === 'transport'
+            ? 39
+            : 34;
+        const baseRatePctHr = (basePowerW / ROVER_PACK_CAPACITY_WH) * 100;
+        const phaseWave =
+          1 +
+          0.16 * Math.sin((15 - minsAgo) * 0.55 + rIdx * 0.9) +
+          0.08 * Math.cos((15 - minsAgo) * 0.9 + rIdx * 1.3);
+        const dockedNow = r.recharging;
+        // Robots docked at t=0 drained earlier in the 15-min window, then docked in the last 2-3 mins
+        const rate =
+          dockedNow && minsAgo <= (rIdx % 2 === 0 ? 3 : 2)
+            ? 0
+            : Number(Math.max(12, baseRatePctHr * phaseWave).toFixed(1));
+        ratesByBotId[r.deviceId] = rate;
+        const estimatedPastSoc = dockedNow
+          ? Math.max(14, r.batteryPct - (minsAgo <= 3 ? (4 - minsAgo) * 3.5 : -(minsAgo - 3) * 0.55))
+          : Math.min(100, r.batteryPct + (minsAgo / 60) * rate * 0.92);
+        socByBotId[r.deviceId] = Number(estimatedPastSoc.toFixed(1));
+      });
+      seededPerRobot.push({
+        id: `bot-disch-seed-${minsAgo}m`,
+        timeLabel: this.formatLocalHHMM(ts),
+        simSeconds: -minsAgo * 60,
+        minutesAgo: minsAgo,
+        ratesByBotId,
+        socByBotId,
+        isLive: false,
+      });
+    }
+    this.perRobotDischargeHistory15m = seededPerRobot;
   }
 
   private worldToHeatmapCell(xM: number, zM: number): { col: number; row: number } {
@@ -6167,6 +6260,24 @@ export class FleetDigitalTwinSimulator {
       this.batteryDischargeHistory = [...this.batteryDischargeHistory.slice(-23), sample];
     }
 
+    // Record per-robot 15-minute rolling historical discharge samples every 20s
+    if (this.simTimeS - this.lastPerRobotHistoryS >= 20) {
+      this.lastPerRobotHistoryS = this.simTimeS;
+      const now = new Date();
+      const timeLabel = `${this.formatLocalHHMM(now)}:${String(now.getSeconds()).padStart(2, '0')}`;
+      const botPt = this.computeLivePerRobotDischargePoint(
+        `bot-disch-${Math.round(this.simTimeS)}`,
+        timeLabel,
+        0,
+        false
+      );
+      const cutoffSec = this.simTimeS - 900;
+      this.perRobotDischargeHistory15m = [
+        ...this.perRobotDischargeHistory15m.filter((pt) => pt.simSeconds >= cutoffSec),
+        botPt,
+      ].slice(-45);
+    }
+
     // 1b. Enforce hard pairwise bot-to-bot distancing (MIN_BOT_SEPARATION_M) + keep clear of Control Center building
     const ccClearHalfW = CONTROL_CENTER_BOUNDS.halfW + 0.52;
     const ccClearHalfD = CONTROL_CENTER_BOUNDS.halfD + 0.52;
@@ -6474,6 +6585,22 @@ export class FleetDigitalTwinSimulator {
     const efficiencyTelemetry = this.buildFleetEfficiencyMetricSnapshot(coverageHeatmap);
     const liveDischargeSample = this.computeLiveDischargeSample('disch-live', 'Live', true);
     const combinedDischargeHistory = [...this.batteryDischargeHistory, liveDischargeSample];
+    const livePerRobotPoint = this.computeLivePerRobotDischargePoint(
+      'bot-disch-live',
+      'Now',
+      0,
+      true
+    );
+    const cutoff15mSec = this.simTimeS - 900;
+    const perRobotDischarge15m = [
+      ...this.perRobotDischargeHistory15m
+        .filter((pt) => pt.simSeconds >= cutoff15mSec)
+        .map((pt) => ({
+          ...pt,
+          minutesAgo: Number(Math.max(0, (this.simTimeS - pt.simSeconds) / 60).toFixed(1)),
+        })),
+      livePerRobotPoint,
+    ];
     const estimatedEnduranceMin = Math.max(
       0,
       Math.round(
@@ -6627,6 +6754,7 @@ export class FleetDigitalTwinSimulator {
           alert_red: alertRed,
           payload: {
             state: r.state,
+            recharging: r.recharging,
             mission_active: r.commandMode !== 'hold',
             estop_ok: r.estopOk,
             watchdog_ok: r.watchdogOk,
@@ -6730,6 +6858,7 @@ export class FleetDigitalTwinSimulator {
       weed_density_heatmap: weedDensityHeatmap,
       fleet_efficiency_telemetry: efficiencyTelemetry,
       battery_discharge_history: combinedDischargeHistory,
+      per_robot_discharge_history_15m: perRobotDischarge15m,
       battery_discharge_summary: {
         avg_discharge_rate_pct_hr: liveDischargeSample.avgDischargeRatePctPerHr,
         weeding_discharge_rate_pct_hr: liveDischargeSample.weedingDischargeRatePctPerHr,

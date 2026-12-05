@@ -11,6 +11,7 @@ export interface FleetReplayRobotPose {
   tool: string;
   speedMps: number;
   batteryPct: number;
+  recharging?: boolean;
 }
 
 export interface FleetReplayFrame {

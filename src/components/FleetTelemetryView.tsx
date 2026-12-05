@@ -12,7 +12,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Activity, Pause, Play, Radio, X } from 'lucide-react';
+import { Activity, Pause, Play, Radio, X, Zap } from 'lucide-react';
 import { BotRole, FleetDigitalTwinSnapshot } from '../game/fleetNetworkSimulator';
 
 interface FleetTelemetryViewProps {
@@ -28,6 +28,8 @@ interface RobotTelemetryDatum {
   shortId: string;
   role: BotRole;
   state: string;
+  isCharging: boolean;
+  operationalStatus: 'Charging' | 'Active';
   online: boolean;
   linkMode: 'direct' | 'mesh' | 'offline';
   batteryPct: number;
@@ -101,7 +103,11 @@ const RobotBarTooltip: React.FC<BarTooltipProps> = ({ active, payload, metric })
       <div className="flex items-center justify-between gap-4 border-b border-white/10 pb-1">
         <span className="font-mono font-semibold text-emerald-300">{row.deviceId}</span>
         <span className="text-slate-300 capitalize">
-          {row.role} · {row.state}
+          {row.role} ·{' '}
+          <span className={row.isCharging ? 'text-amber-300 font-semibold' : 'text-emerald-300 font-semibold'}>
+            {row.operationalStatus}
+          </span>{' '}
+          ({row.state})
         </span>
       </div>
       <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 font-mono tabular-nums">
@@ -183,11 +189,16 @@ export const FleetTelemetryView: React.FC<FleetTelemetryViewProps> = ({
             : Number((node.payload.speed_mps * 1.45).toFixed(2));
         const powerW = typeof node.payload.power_w === 'number' ? node.payload.power_w : 38;
         const rssi = node.online ? node.payload.rssi_dbm : RSSI_FLOOR_DBM;
+        const isCharging = Boolean(
+          !estopActive && (node.payload.recharging || node.payload.state === 'CHARGING')
+        );
         return {
           deviceId: node.device_id,
           shortId: formatShortBotId(node.device_id),
           role: node.role,
           state: estopActive ? 'ESTOP' : node.payload.state,
+          isCharging,
+          operationalStatus: isCharging ? 'Charging' : 'Active',
           online: node.online,
           linkMode: node.link_mode,
           batteryPct: node.payload.battery_pct,
@@ -276,6 +287,8 @@ export const FleetTelemetryView: React.FC<FleetTelemetryViewProps> = ({
     if (filteredRobots.length === 0) {
       return {
         onlineCount: 0,
+        chargingCount: 0,
+        activeCount: 0,
         meshCount: 0,
         avgVoltage: 0,
         minVoltage: 0,
@@ -287,6 +300,8 @@ export const FleetTelemetryView: React.FC<FleetTelemetryViewProps> = ({
       };
     }
     const online = filteredRobots.filter((b) => b.online);
+    const chargingCount = filteredRobots.filter((b) => b.isCharging).length;
+    const activeCount = filteredRobots.length - chargingCount;
     const meshCount = filteredRobots.filter((b) => b.linkMode === 'mesh').length;
     const voltages = filteredRobots.map((b) => b.batteryVoltageV);
     const totalCurrent = filteredRobots.reduce((acc, b) => acc + b.motorCurrentA, 0);
@@ -300,6 +315,8 @@ export const FleetTelemetryView: React.FC<FleetTelemetryViewProps> = ({
 
     return {
       onlineCount: online.length,
+      chargingCount,
+      activeCount,
       meshCount,
       avgVoltage,
       minVoltage: Math.min(...voltages),
@@ -375,7 +392,11 @@ export const FleetTelemetryView: React.FC<FleetTelemetryViewProps> = ({
             <h3 className="text-base font-semibold text-slate-900">Fleet Telemetry</h3>
           </div>
           <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2 tabular-nums">
-            <span>{filteredRobots.length} active robots</span>
+            <span>{summary.activeCount} active</span>
+            <span aria-hidden="true">·</span>
+            <span className={summary.chargingCount > 0 ? 'text-amber-700 font-medium' : ''}>
+              {summary.chargingCount} charging
+            </span>
             <span aria-hidden="true">·</span>
             <span>{summary.onlineCount} online</span>
             <span aria-hidden="true">·</span>
@@ -472,13 +493,14 @@ export const FleetTelemetryView: React.FC<FleetTelemetryViewProps> = ({
           {/* 4-Column Summary KPI Strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 pb-1">
             <div>
-              <div className="text-[11px] text-slate-500">Active Telemetry Nodes</div>
+              <div className="text-[11px] text-slate-500">Active vs Charging Fleet</div>
               <div className="text-2xl font-mono font-semibold tabular-nums text-slate-900 mt-0.5">
-                {filteredRobots.length}
-                <span className="text-xs font-normal text-slate-500 ml-1">units</span>
+                {summary.activeCount}
+                <span className="text-xs font-normal text-slate-500 mx-1">active</span>
+                <span className="text-amber-700 text-lg font-semibold">· {summary.chargingCount} chg</span>
               </div>
               <div className="text-[11px] font-mono tabular-nums text-emerald-700 mt-0.5">
-                {summary.onlineCount} online · {summary.meshCount} mesh hop
+                {summary.onlineCount}/{filteredRobots.length} online · {summary.meshCount} mesh hop
               </div>
             </div>
 
@@ -869,7 +891,7 @@ export const FleetTelemetryView: React.FC<FleetTelemetryViewProps> = ({
                     <thead className="sticky top-0 bg-[#F2F6F3] border-b border-[#174D36]/12 text-[11px] text-slate-600">
                       <tr>
                         <th className="py-2 px-2.5 font-semibold">Robot</th>
-                        <th className="py-2 px-2 font-semibold">State</th>
+                        <th className="py-2 px-2 font-semibold">Status</th>
                         <th className="py-2 px-2 font-semibold text-right">Voltage</th>
                         <th className="py-2 px-2 font-semibold text-right">Motor</th>
                         <th className="py-2 px-2.5 font-semibold text-right">Signal</th>
@@ -895,8 +917,15 @@ export const FleetTelemetryView: React.FC<FleetTelemetryViewProps> = ({
                             <td className="py-1.5 px-2.5 font-semibold text-slate-900">
                               {bot.deviceId}
                             </td>
-                            <td className="py-1.5 px-2 font-sans text-[11px] text-slate-600">
-                              {bot.state}
+                            <td className="py-1.5 px-2 font-sans text-[11px]">
+                              {bot.isCharging ? (
+                                <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
+                                  <Zap className="w-3 h-3 text-amber-500 fill-amber-400 shrink-0" />
+                                  Charging
+                                </span>
+                              ) : (
+                                <span className="font-medium text-emerald-700">Active</span>
+                              )}
                             </td>
                             <td
                               className={`py-1.5 px-2 text-right font-medium ${

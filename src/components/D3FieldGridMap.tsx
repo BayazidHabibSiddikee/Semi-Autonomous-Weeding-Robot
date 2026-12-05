@@ -14,6 +14,7 @@ import {
   Radar,
   RotateCcw,
   Users,
+  Zap,
 } from 'lucide-react';
 import {
   generateBangladeshPlainLayout,
@@ -148,6 +149,9 @@ export interface FleetWeedingBotOverlay {
   pathWaypoints: Array<{ x_m: number; z_m: number }>;
   efficiencyPct: number;
   firing: boolean;
+  recharging?: boolean;
+  state?: string;
+  batteryPct?: number;
   targetCoords?: { x_m: number; z_m: number };
   targetFieldLabel?: string;
   coordinationPartnerId?: string | null;
@@ -843,8 +847,25 @@ export const D3FieldGridMap = ({
       .attr('class', 'charging-bay-dot')
       .attr('cx', (d) => xScale(d.dockX))
       .attr('cy', (d) => yScale(d.dockZ))
-      .attr('r', 1.8)
-      .attr('fill', (d) => (d.covered ? '#059669' : '#0284C7'));
+      .attr('r', (d) => {
+        const occupied = fleetWeedingBots.some(
+          (b) => Boolean(b.recharging) && Math.hypot(b.xM - d.dockX, b.zM - d.dockZ) <= 0.75
+        );
+        return occupied ? 2.8 : 1.8;
+      })
+      .attr('fill', (d) => {
+        const occupied = fleetWeedingBots.some(
+          (b) => Boolean(b.recharging) && Math.hypot(b.xM - d.dockX, b.zM - d.dockZ) <= 0.75
+        );
+        return occupied ? '#F59E0B' : d.covered ? '#059669' : '#0284C7';
+      })
+      .attr('stroke', (d) => {
+        const occupied = fleetWeedingBots.some(
+          (b) => Boolean(b.recharging) && Math.hypot(b.xM - d.dockX, b.zM - d.dockZ) <= 0.75
+        );
+        return occupied ? '#FFFFFF' : 'none';
+      })
+      .attr('stroke-width', 0.8);
     if (extentMode !== 'plain') {
       chargeG
         .append('text')
@@ -1061,6 +1082,29 @@ export const D3FieldGridMap = ({
         .attr('stroke-width', r + 1 === currentRow ? 1.4 : 0.9)
         .attr('stroke-dasharray', '3,2');
     }
+
+    // Central Hub Charging Stations / Docks (outside control system at courtyard origin 0,0)
+    const hubDockG = zoomLayer.append('g').attr('class', 'hub-charging-station');
+    hubDockG
+      .append('circle')
+      .attr('cx', xScale(0))
+      .attr('cy', yScale(0))
+      .attr('r', 18)
+      .attr('fill', '#FEF3C7')
+      .attr('stroke', '#D97706')
+      .attr('stroke-width', 2)
+      .attr('stroke-dasharray', '3,3');
+
+    hubDockG
+      .append('text')
+      .attr('x', xScale(0))
+      .attr('y', yScale(0) - 22)
+      .attr('text-anchor', 'middle')
+      .attr('fill', '#92400E')
+      .attr('font-size', '10px')
+      .attr('font-family', 'monospace')
+      .attr('font-weight', 'bold')
+      .text('⚡ Central Hub Charging Docks');
 
     // Labels for the 8 active crop fields
     const labelsG = zoomLayer.append('g').attr('class', 'field-labels').style('pointer-events', 'none');
@@ -2314,35 +2358,73 @@ export const D3FieldGridMap = ({
         .attr('stroke-dasharray', '2,2');
 
       botNodes
+        .filter((d) => Boolean(d.bot.recharging))
         .append('circle')
-        .attr('r', 4.6)
-        .attr('fill', (d) => (d.bot.userSpawned ? '#7C3AED' : d.effColor))
-        .attr('fill-opacity', 0.92)
-        .attr('stroke', '#FFFFFF')
-        .attr('stroke-width', 1.15);
+        .attr('class', 'charging-bot-halo')
+        .attr('r', 8.4)
+        .attr('fill', 'rgba(245, 158, 11, 0.16)')
+        .attr('stroke', '#F59E0B')
+        .attr('stroke-width', 1.35)
+        .attr('stroke-dasharray', '2.5,1.5');
 
       botNodes
+        .append('circle')
+        .attr('r', 4.6)
+        .attr('fill', (d) =>
+          d.bot.recharging ? '#059669' : d.bot.userSpawned ? '#7C3AED' : d.effColor
+        )
+        .attr('fill-opacity', 0.94)
+        .attr('stroke', (d) => (d.bot.recharging ? '#FDE68A' : '#FFFFFF'))
+        .attr('stroke-width', (d) => (d.bot.recharging ? 1.35 : 1.15));
+
+      botNodes
+        .filter((d) => !d.bot.recharging)
         .append('path')
         .attr('transform', (d) => `rotate(${d.deg.toFixed(1)})`)
         .attr('d', 'M 6.2 0 L 1.7 -2.2 L 1.7 2.2 Z')
         .attr('fill', (d) => (d.bot.userSpawned ? '#7C3AED' : d.effColor));
 
+      const chargingBadges = botNodes
+        .filter((d) => Boolean(d.bot.recharging))
+        .append('g')
+        .attr('class', 'charging-icon-badge')
+        .attr('transform', 'translate(5.6, -5.2)');
+
+      chargingBadges
+        .append('circle')
+        .attr('r', 4.1)
+        .attr('fill', '#F59E0B')
+        .attr('stroke', '#FFFFFF')
+        .attr('stroke-width', 0.95);
+
+      chargingBadges
+        .append('path')
+        .attr('d', 'M 0.9 -2.5 L -1.5 0.3 L 0.2 0.3 L -0.9 2.5 L 1.6 -0.3 L -0.1 -0.3 Z')
+        .attr('fill', '#FFFFFF');
+
       botNodes
         .append('text')
-        .attr('y', -8.2)
+        .attr('y', (d) => (d.bot.recharging ? -10.5 : -8.2))
         .attr('text-anchor', 'middle')
         .attr('font-family', 'IBM Plex Mono, monospace')
         .attr('font-size', '8px')
         .attr('font-weight', '600')
-        .attr('fill', (d) => (d.bot.userSpawned ? '#5B21B6' : '#0F172A'))
+        .attr('fill', (d) =>
+          d.bot.recharging ? '#92400E' : d.bot.userSpawned ? '#5B21B6' : '#0F172A'
+        )
         .style('paint-order', 'stroke')
         .style('stroke', 'rgba(255,255,255,0.94)')
         .style('stroke-width', '2.6px')
-        .text((d) =>
-          d.bot.targetFieldLabel
+        .text((d) => {
+          if (d.bot.recharging) {
+            const socTxt =
+              typeof d.bot.batteryPct === 'number' ? ` ${Math.round(d.bot.batteryPct)}%` : '';
+            return `${d.shortTag} · CHG${socTxt}`;
+          }
+          return d.bot.targetFieldLabel
             ? `${d.shortTag}→${d.bot.targetFieldLabel} · ${d.bot.efficiencyPct}%`
-            : `${d.shortTag} · ${d.bot.efficiencyPct}%`
-        );
+            : `${d.shortTag} · ${d.bot.efficiencyPct}%`;
+        });
     }
 
     // 2. Simulated Wind & Rain Weather Overlay Layer
@@ -3000,6 +3082,13 @@ export const D3FieldGridMap = ({
             <span className="inline-flex items-center gap-1.5 font-medium text-emerald-800">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 border border-white inline-block" />
               Collaborative Fleet ({fleetWeedingBots.length} bots · {coordinationMode.replace('_', ' ')} · {collaborativeLinks.length} links)
+            </span>
+          )}
+          {fleetWeedingBots.some((b: FleetWeedingBotOverlay) => Boolean(b.recharging)) && (
+            <span className="inline-flex items-center gap-1.5 font-medium text-amber-800">
+              <Zap className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />
+              Charging at Station (
+              {fleetWeedingBots.filter((b: FleetWeedingBotOverlay) => Boolean(b.recharging)).length})
             </span>
           )}
           {fleetWeedingBots.some((b: FleetWeedingBotOverlay) => Boolean(b.userSpawned)) && (

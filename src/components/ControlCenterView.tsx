@@ -1690,6 +1690,8 @@ export const ControlCenterView: React.FC<Props> = ({
       {/* Row 1c: Fleet Average Battery Discharge Rate & Endurance Planning Dashboard */}
       <FleetBatteryDischargePanel
         history={snap.battery_discharge_history}
+        perRobotHistory15m={snap.per_robot_discharge_history_15m}
+        nodes={snap.nodes}
         summary={snap.battery_discharge_summary}
         totalDevices={snap.total_devices}
         weedingDevices={snap.weeding_devices}
