@@ -56,6 +56,7 @@ import { FleetBatteryDischargePanel } from './FleetBatteryDischargePanel';
 import { LogisticsManagerPanel } from './LogisticsManagerPanel';
 import { MissionAnalyticsChartPanel } from './MissionAnalyticsChartPanel';
 import { MissionSchedulerPanel } from './MissionSchedulerPanel';
+import { SensorHealthPanel } from './SensorHealthPanel';
 
 interface Props {
   estopActive: boolean;
@@ -1697,6 +1698,15 @@ export const ControlCenterView: React.FC<Props> = ({
         weedingDevices={snap.weeding_devices}
         surveillanceDevices={snap.surveillance_devices}
         estopActive={estopActive}
+      />
+
+      {/* Row 1c-2: Sensor Health & Per-Robot Packet Loss Monitor */}
+      <SensorHealthPanel
+        nodes={snap.nodes}
+        gatewayFailed={snap.gateway_failed}
+        configuredPacketLossPct={packetLossPct}
+        selectedBotId={selectedBotId}
+        onSelectBot={setSelectedBotId}
       />
 
       {/* Row 1d: Weed Detection & Laser Excision System Control Card */}

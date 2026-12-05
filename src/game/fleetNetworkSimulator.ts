@@ -469,6 +469,10 @@ export interface SimRobotNode {
   batteryVoltageV: number;
   motorCurrentA: number;
   activeMissionTaskId: string | null;
+  sensorTxPackets: number;
+  sensorRxPackets: number;
+  sensorDroppedPackets: number;
+  sensorPacketHistory: boolean[];
   taskDwellUntilS: number;
   assignedZoneId: 'zone_a' | 'zone_b' | 'zone_c' | 'estate';
   adaptiveQueue: AdaptiveZoneStop[];
@@ -661,6 +665,12 @@ export interface FleetDigitalTwinSnapshot {
       power_w: number;
       rssi_dbm: number;
       snr_db: number;
+      sensor_tx_packets: number;
+      sensor_rx_packets: number;
+      sensor_dropped_packets: number;
+      sensor_packet_loss_pct: number;
+      sensor_connectivity_pct: number;
+      sensor_health_status: 'Healthy' | 'Warning';
       pose_measured: {
         x_cm: number;
         y_cm: number;
@@ -1037,6 +1047,7 @@ export class FleetDigitalTwinSimulator {
         taskDwellUntilS: 0,
         assignedZoneId: this.getAssignedZoneForBot(id, i),
         adaptiveQueue: [],
+        ...this.createInitialSensorPacketWindow(i === 8 ? 3 : i % 4 === 0 ? 1 : 0),
       });
     }
 
@@ -1097,6 +1108,7 @@ export class FleetDigitalTwinSimulator {
         taskDwellUntilS: 0,
         assignedZoneId: 'estate',
         adaptiveQueue: [],
+        ...this.createInitialSensorPacketWindow(sIdx === 3 ? 5 : sIdx === 2 ? 2 : 0),
       });
     }
 
@@ -1157,6 +1169,7 @@ export class FleetDigitalTwinSimulator {
         taskDwellUntilS: 0,
         assignedZoneId: 'estate',
         adaptiveQueue: [],
+        ...this.createInitialSensorPacketWindow(pIdx === 1 ? 2 : 0),
       });
     }
 
@@ -1245,6 +1258,7 @@ export class FleetDigitalTwinSimulator {
         maxCargoFeedKg: 20,
         transportPhase: 'deliver_pond',
         feedCyclesCompleted: 3 + pIdx,
+        ...this.createInitialSensorPacketWindow(pIdx === 2 ? 1 : 0),
       });
     }
 
@@ -1354,6 +1368,7 @@ export class FleetDigitalTwinSimulator {
         maxCargoFeedKg: 50,
         transportPhase: ts.phase,
         feedCyclesCompleted: 4 + tIdx,
+        ...this.createInitialSensorPacketWindow(tIdx === 1 ? 1 : 0),
       });
     }
 
@@ -1453,6 +1468,41 @@ export class FleetDigitalTwinSimulator {
       rechargingUnits,
       isLive,
     };
+  }
+
+  private createInitialSensorPacketWindow(
+    dropCount: number,
+    windowSize = 20
+  ): {
+    sensorTxPackets: number;
+    sensorRxPackets: number;
+    sensorDroppedPackets: number;
+    sensorPacketHistory: boolean[];
+  } {
+    const clampedDrops = Math.max(0, Math.min(windowSize, dropCount));
+    const history: boolean[] = [];
+    for (let i = 0; i < windowSize; i++) {
+      history.push(i < windowSize - clampedDrops);
+    }
+    return {
+      sensorTxPackets: windowSize,
+      sensorRxPackets: windowSize - clampedDrops,
+      sensorDroppedPackets: clampedDrops,
+      sensorPacketHistory: history,
+    };
+  }
+
+  private recordRobotSensorPacket(r: SimRobotNode, received: boolean): void {
+    r.sensorTxPackets += 1;
+    if (received) {
+      r.sensorRxPackets += 1;
+    } else {
+      r.sensorDroppedPackets += 1;
+    }
+    r.sensorPacketHistory.push(received);
+    if (r.sensorPacketHistory.length > 20) {
+      r.sensorPacketHistory.shift();
+    }
   }
 
   private computeLivePerRobotDischargePoint(
@@ -3783,6 +3833,7 @@ export class FleetDigitalTwinSimulator {
         taskDwellUntilS: 0,
         assignedZoneId: this.getAssignedZoneForBot(rec.deviceId, i),
         adaptiveQueue: [],
+        ...this.createInitialSensorPacketWindow(0),
       };
       this.updateElectricalTelemetry(bot, bot.speedMps, weatherImpact.speedMultiplier);
       restoredRobots.push(bot);
@@ -3996,6 +4047,7 @@ export class FleetDigitalTwinSimulator {
       taskDwellUntilS: 0,
       assignedZoneId: this.getAssignedZoneForBot(id, currentWeeding.length),
       adaptiveQueue: [],
+      ...this.createInitialSensorPacketWindow(0),
     };
 
     // Insert before surveillance scout bots so robots[0] remains rover-01 and scouts stay grouped
@@ -6380,6 +6432,7 @@ export class FleetDigitalTwinSimulator {
           r.activityText = this.computeActivityText(r);
           r.ageS = Number((this.simTimeS - r.lastRxTime).toFixed(1));
           this.droppedFrames += 1;
+          this.recordRobotSensorPacket(r, false);
         }
         for (const s of this.sensors) {
           s.online = false;
@@ -6488,6 +6541,7 @@ export class FleetDigitalTwinSimulator {
             r.ageS = Number((this.simTimeS - r.lastRxTime).toFixed(1));
             this.droppedFrames += 1;
           }
+          this.recordRobotSensorPacket(r, r.online);
         }
 
         for (const s of this.sensors) {
@@ -6764,6 +6818,27 @@ export class FleetDigitalTwinSimulator {
             power_w: r.instantPowerW,
             rssi_dbm: r.rssiDbm,
             snr_db: r.snrDb,
+            sensor_tx_packets: r.sensorTxPackets,
+            sensor_rx_packets: r.sensorRxPackets,
+            sensor_dropped_packets: r.sensorDroppedPackets,
+            sensor_packet_loss_pct: (() => {
+              const total = Math.max(1, r.sensorPacketHistory.length);
+              const rx = r.sensorPacketHistory.filter(Boolean).length;
+              const conn = Number(((rx / total) * 100).toFixed(1));
+              return Number((100 - conn).toFixed(1));
+            })(),
+            sensor_connectivity_pct: (() => {
+              const total = Math.max(1, r.sensorPacketHistory.length);
+              const rx = r.sensorPacketHistory.filter(Boolean).length;
+              return Number(((rx / total) * 100).toFixed(1));
+            })(),
+            sensor_health_status:
+              (r.sensorPacketHistory.filter(Boolean).length /
+                Math.max(1, r.sensorPacketHistory.length)) *
+                100 <
+              80
+                ? 'Warning'
+                : 'Healthy',
             pose_measured: {
               x_cm: xCm,
               y_cm: yCm,
