@@ -23,6 +23,8 @@ import {
 import { CROP_FIELDS, CropFieldSpec } from '../game/fieldTypesCatalog';
 import {
   ALL_CULTIVATED_FIELDS,
+  AQUACULTURE_FEED_SILO,
+  AQUACULTURE_PONDS,
   CHARGING_STATION_BOUNDS,
   CONTROL_CENTER_BOUNDS,
   ESTATE_HALF_X,
@@ -34,6 +36,7 @@ import {
 } from '../game/worldLayout';
 import { OBSTACLE_GRID_COLS, OBSTACLE_GRID_ROWS } from '../game/gridPathfinder';
 import {
+  AdaptiveZoneStop,
   ClusterMissionTask,
   CollaborativeLinkRecord,
   CollaborativePathMode,
@@ -138,6 +141,7 @@ function rayIntersectSegmentDist(
 
 export interface FleetWeedingBotOverlay {
   deviceId: string;
+  role?: string;
   xM: number;
   zM: number;
   headingRad: number;
@@ -150,6 +154,16 @@ export interface FleetWeedingBotOverlay {
   userSpawned?: boolean;
   speedMps?: number;
   roamPhase?: 'work' | 'transit';
+  assignedZoneId?: 'zone_a' | 'zone_b' | 'zone_c' | 'estate';
+  adaptiveQueue?: AdaptiveZoneStop[];
+  cargoFeedKg?: number;
+  maxCargoFeedKg?: number;
+  logisticsRouteStops?: Array<{
+    label: string;
+    kind: 'silo_depot' | 'field_rover' | 'aquatic_station';
+    x_m: number;
+    z_m: number;
+  }>;
 }
 
 export interface D3FieldGridMapProps {
@@ -238,8 +252,8 @@ function extentForMode(mode: MapExtentMode): { cx: number; cz: number; xHalf: nu
   if (mode === 'focus') {
     return { cx: HERO_FIELD_OFFSET.x, cz: HERO_FIELD_OFFSET.z, xHalf: 11, zHalf: 7.2 };
   }
-  if (mode === 'plain') return { cx: 0, cz: 0, xHalf: 68, zHalf: 42 };
-  return { cx: 0, cz: 0, xHalf: 35.5, zHalf: 30 };
+  if (mode === 'plain') return { cx: 0, cz: 0, xHalf: 68, zHalf: 44 };
+  return { cx: 0, cz: 2.0, xHalf: 46.5, zHalf: 40.5 };
 }
 
 export const D3FieldGridMap = ({
@@ -845,6 +859,79 @@ export const D3FieldGridMap = ({
         .style('stroke', 'rgba(255,255,255,0.9)')
         .style('stroke-width', '2.4px')
         .text('CHG · 12B');
+    }
+
+    // Aquaculture Fish Ponds & Feeder Pier Hoppers (beyond East, South, West outer fields)
+    const pondsG = zoomLayer.append('g').attr('class', 'aquaculture-ponds-layer').style('pointer-events', 'none');
+    const pondGroups = pondsG
+      .selectAll<SVGGElement, (typeof AQUACULTURE_PONDS)[number]>('g.aquaculture-pond')
+      .data(AQUACULTURE_PONDS, (d) => d.id)
+      .join('g')
+      .attr('class', 'aquaculture-pond');
+
+    pondGroups
+      .append('rect')
+      .attr('x', (d) => xScale(d.centerX - d.halfW))
+      .attr('y', (d) => yScale(d.centerZ - d.halfD))
+      .attr('width', (d) => Math.max(8, xScale(d.centerX + d.halfW) - xScale(d.centerX - d.halfW)))
+      .attr('height', (d) => Math.max(8, yScale(d.centerZ + d.halfD) - yScale(d.centerZ - d.halfD)))
+      .attr('rx', 5)
+      .attr('fill', '#CCFBF1')
+      .attr('fill-opacity', 0.92)
+      .attr('stroke', '#0891B2')
+      .attr('stroke-width', 1.6);
+
+    pondGroups
+      .append('rect')
+      .attr('x', (d) => xScale(d.hopperX) - 4)
+      .attr('y', (d) => yScale(d.hopperZ) - 4)
+      .attr('width', 8)
+      .attr('height', 8)
+      .attr('rx', 1.5)
+      .attr('fill', '#FEF3C7')
+      .attr('stroke', '#D97706')
+      .attr('stroke-width', 1.2);
+
+    if (extentMode !== 'plain') {
+      pondGroups
+        .append('text')
+        .attr('x', (d) => xScale(d.centerX))
+        .attr('y', (d) => yScale(d.centerZ) + 2)
+        .attr('text-anchor', 'middle')
+        .attr('font-family', 'IBM Plex Mono, monospace')
+        .attr('font-size', '7.5px')
+        .attr('font-weight', '700')
+        .attr('fill', '#0E7490')
+        .style('paint-order', 'stroke')
+        .style('stroke', 'rgba(255,255,255,0.92)')
+        .style('stroke-width', '2.5px')
+        .text((d) => `${d.shortLabel.toUpperCase()} · ${d.fishSpecies.split(' ')[0].toUpperCase()}`);
+    }
+
+    // Central Aquaculture Feed Silo & Bulk Loading Depot
+    const siloG = zoomLayer.append('g').attr('class', 'feed-silo-layer').style('pointer-events', 'none');
+    siloG
+      .append('circle')
+      .attr('cx', xScale(AQUACULTURE_FEED_SILO.centerX))
+      .attr('cy', yScale(AQUACULTURE_FEED_SILO.centerZ))
+      .attr('r', Math.max(5.5, pxPerM * 1.05))
+      .attr('fill', '#FEF3C7')
+      .attr('stroke', '#D97706')
+      .attr('stroke-width', 1.4);
+    if (extentMode !== 'plain') {
+      siloG
+        .append('text')
+        .attr('x', xScale(AQUACULTURE_FEED_SILO.centerX))
+        .attr('y', yScale(AQUACULTURE_FEED_SILO.centerZ) - 8)
+        .attr('text-anchor', 'middle')
+        .attr('font-family', 'IBM Plex Mono, monospace')
+        .attr('font-size', '7px')
+        .attr('font-weight', '700')
+        .attr('fill', '#B45309')
+        .style('paint-order', 'stroke')
+        .style('stroke', 'rgba(255,255,255,0.92)')
+        .style('stroke-width', '2.2px')
+        .text('FEED SILO');
     }
 
     // Filter cultivated crop fields intersecting visible bounds (or only F1..F8 active crop fields)
@@ -1857,7 +1944,20 @@ export const D3FieldGridMap = ({
           ? { x: pts[pts.length - 1][0], y: pts[pts.length - 1][1] }
           : null;
 
-        const shortTag = bot.deviceId.replace('rover-', 'R');
+        const botColor =
+          bot.role === 'water_feeder'
+            ? '#0891B2'
+            : bot.role === 'transport'
+            ? '#D97706'
+            : bot.userSpawned
+            ? '#7C3AED'
+            : effColor;
+        const shortTag = bot.deviceId
+          .replace('rover-', 'R')
+          .replace('scout-', 'S')
+          .replace('pest-', 'P')
+          .replace('aqua-', 'AQ')
+          .replace('cargo-', 'CG');
         const etaLabel =
           bot.targetFieldLabel && remainingDistM >= 1.2
             ? `${bot.targetFieldLabel} · ${etaSec}s`
@@ -1865,7 +1965,7 @@ export const D3FieldGridMap = ({
 
         return {
           bot,
-          effColor,
+          effColor: botColor,
           arrowId,
           px,
           py,
@@ -1989,6 +2089,67 @@ export const D3FieldGridMap = ({
           .attr('stroke-linejoin', 'round')
           .attr('marker-end', (d) => `url(#${d.arrowId})`);
 
+        // Logistics Manager Multi-Stop Feed Chain (Bot -> Field Rover Relay -> Aquatic Pond Station)
+        const logisticsChains = botData
+          .filter(
+            (d) =>
+              d.bot.role === 'transport' &&
+              Array.isArray(d.bot.logisticsRouteStops) &&
+              d.bot.logisticsRouteStops.length > 0
+          )
+          .map((d) => {
+            const chainPts = [
+              [d.px, d.py],
+              ...(d.bot.logisticsRouteStops ?? []).map((st) => [
+                xScale(st.x_m),
+                yScale(st.z_m),
+              ]),
+            ];
+            return {
+              id: d.bot.deviceId,
+              dStr: chainPts
+                .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p[0].toFixed(1)} ${p[1].toFixed(1)}`)
+                .join(' '),
+              stops: (d.bot.logisticsRouteStops ?? []).map((st) => ({
+                sx: xScale(st.x_m),
+                sy: yScale(st.z_m),
+                kind: st.kind,
+              })),
+            };
+          });
+
+        fleetG
+          .selectAll<SVGPathElement, (typeof logisticsChains)[number]>('path.logistics-chain-path')
+          .data(logisticsChains)
+          .join('path')
+          .attr('class', 'logistics-chain-path')
+          .attr('d', (d) => d.dStr)
+          .attr('fill', 'none')
+          .attr('stroke', '#f59e0b')
+          .attr('stroke-width', 1.4)
+          .attr('stroke-opacity', 0.55)
+          .attr('stroke-dasharray', '2.5,3')
+          .attr('stroke-linecap', 'round');
+
+        const stopNodes = logisticsChains.flatMap((c) => c.stops);
+        fleetG
+          .selectAll<SVGCircleElement, (typeof stopNodes)[number]>('circle.logistics-chain-stop')
+          .data(stopNodes)
+          .join('circle')
+          .attr('class', 'logistics-chain-stop')
+          .attr('cx', (d) => d.sx.toFixed(1))
+          .attr('cy', (d) => d.sy.toFixed(1))
+          .attr('r', 2.8)
+          .attr('fill', (d) =>
+            d.kind === 'field_rover'
+              ? '#10b981'
+              : d.kind === 'aquatic_station'
+              ? '#06b6d4'
+              : '#f59e0b'
+          )
+          .attr('stroke', '#ffffff')
+          .attr('stroke-width', 0.9);
+
         // Forward velocity lookahead vector directly ahead of robot heading
         fleetG
           .selectAll<SVGLineElement, (typeof botData)[number]>('line.future-heading-vec')
@@ -2066,6 +2227,74 @@ export const D3FieldGridMap = ({
           .style('stroke', 'rgba(255,255,255,0.92)')
           .style('stroke-width', '2.2px')
           .text((d) => d.etaLabel);
+
+        // Adaptive Zone Tour queued next weed-hotspot stops (2nd & 3rd stops in assigned zone)
+        const adaptiveTourSegments: Array<{ pathStr: string; color: string }> = [];
+        const adaptiveStopBadges: Array<{ x: number; y: number; rank: number; color: string }> = [];
+        for (const d of botData) {
+          const q = d.bot.adaptiveQueue;
+          if (!q || q.length < 2) continue;
+          const color =
+            d.bot.assignedZoneId === 'zone_a'
+              ? '#059669'
+              : d.bot.assignedZoneId === 'zone_b'
+              ? '#0284C7'
+              : '#D97706';
+          const segPts = q.slice(0, 3).map((stop) => [xScale(stop.hotspotX), yScale(stop.hotspotZ)]);
+          adaptiveTourSegments.push({
+            pathStr: segPts
+              .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt[0].toFixed(1)} ${pt[1].toFixed(1)}`)
+              .join(' '),
+            color,
+          });
+          for (let qi = 1; qi < Math.min(3, q.length); qi++) {
+            adaptiveStopBadges.push({
+              x: xScale(q[qi].hotspotX),
+              y: yScale(q[qi].hotspotZ),
+              rank: qi + 1,
+              color,
+            });
+          }
+        }
+
+        if (adaptiveTourSegments.length > 0) {
+          fleetG
+            .selectAll<SVGPathElement, (typeof adaptiveTourSegments)[number]>('path.adaptive-tour-queue')
+            .data(adaptiveTourSegments)
+            .join('path')
+            .attr('class', 'adaptive-tour-queue')
+            .attr('d', (d) => d.pathStr)
+            .attr('fill', 'none')
+            .attr('stroke', (d) => d.color)
+            .attr('stroke-width', 1.05)
+            .attr('stroke-opacity', 0.36)
+            .attr('stroke-dasharray', '2,3');
+
+          const qNodes = fleetG
+            .selectAll<SVGGElement, (typeof adaptiveStopBadges)[number]>('g.adaptive-stop-badge')
+            .data(adaptiveStopBadges)
+            .join('g')
+            .attr('class', 'adaptive-stop-badge')
+            .attr('transform', (d) => `translate(${d.x.toFixed(1)},${d.y.toFixed(1)})`);
+
+          qNodes
+            .append('circle')
+            .attr('r', 4.6)
+            .attr('fill', '#FFFFFF')
+            .attr('fill-opacity', 0.88)
+            .attr('stroke', (d) => d.color)
+            .attr('stroke-width', 1);
+
+          qNodes
+            .append('text')
+            .attr('y', 2.4)
+            .attr('text-anchor', 'middle')
+            .attr('font-family', 'IBM Plex Mono, monospace')
+            .attr('font-size', '6.8px')
+            .attr('font-weight', '700')
+            .attr('fill', (d) => d.color)
+            .text((d) => String(d.rank));
+        }
       }
 
       const botNodes = fleetG

@@ -174,4 +174,10 @@ export interface GameHudSnapshot {
   toolFiring: boolean;
   activeWeedDistCm: number | null;
   statusNote: string;
+  batteryPct: number;
+  batteryVoltageV: number;
+  batteryPowerW: number;
+  batteryDrainPerMin: number;
+  batteryCharging: boolean;
+  lowBatteryAlert: boolean;
 }

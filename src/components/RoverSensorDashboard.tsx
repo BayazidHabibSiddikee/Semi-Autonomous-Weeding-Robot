@@ -88,7 +88,7 @@ export const RoverSensorDashboard: React.FC<RoverSensorDashboardProps> = ({
   return (
     <div className="space-y-3.5 text-xs">
       {/* Compact Top Summary Strip (flat hairline grid, tabular figures) */}
-      <div className="grid grid-cols-3 gap-2 border-b border-white/10 pb-3">
+      <div className="grid grid-cols-4 gap-2 border-b border-white/10 pb-3">
         <div>
           <div className="text-[11px] text-slate-400">Weed Density</div>
           <div className="mt-0.5 font-mono tabular-nums text-sm font-semibold text-amber-300">
@@ -104,6 +104,13 @@ export const RoverSensorDashboard: React.FC<RoverSensorDashboardProps> = ({
               {' '}
               ({analytics.eliminatedWeeds}/{analytics.totalWeeds})
             </span>
+          </div>
+        </div>
+        <div>
+          <div className="text-[11px] text-slate-400">Battery</div>
+          <div className={`mt-0.5 font-mono tabular-nums text-sm font-semibold ${hud.lowBatteryAlert ? 'text-rose-400' : 'text-sky-300'}`}>
+            {hud.batteryPct.toFixed(0)}%
+            <span className="text-[10px] font-normal text-slate-400"> {hud.batteryPowerW.toFixed(0)}W</span>
           </div>
         </div>
         <div>

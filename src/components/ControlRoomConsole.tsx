@@ -149,7 +149,7 @@ export const ControlRoomConsole: React.FC<Props> = ({
           <Sprout className="h-3.5 w-3.5 text-emerald-400" />
           <span>
             {selectedField === 'all'
-              ? `All 12 Crop Sectors (${snapshot.weeding_devices} Weed + ${snapshot.surveillance_devices} Scout)`
+              ? `All Estate (${snapshot.weeding_devices}W · ${snapshot.surveillance_devices}S · ${snapshot.water_feeder_devices}AQ · ${snapshot.transport_devices}CG)`
               : ESTATE_FIELDS.find((f) => f.id === selectedField)?.label}
           </span>
         </span>
@@ -194,6 +194,10 @@ export const ControlRoomConsole: React.FC<Props> = ({
             ? bot.device_id.replace('scout-', 'Scout ')
             : bot.role === 'pest_control'
             ? bot.device_id.replace('pest-', 'Guard ')
+            : bot.role === 'water_feeder'
+            ? bot.device_id.replace('aqua-', 'Aqua ')
+            : bot.role === 'transport'
+            ? bot.device_id.replace('cargo-', 'Cargo ')
             : bot.device_id.replace('rover-', 'Bot ');
           const stateCol =
             bot.command_mode === 'manual'
@@ -204,6 +208,10 @@ export const ControlRoomConsole: React.FC<Props> = ({
               ? 'text-emerald-300 font-semibold'
               : bot.command_mode === 'return'
               ? 'text-sky-300'
+              : bot.role === 'water_feeder'
+              ? 'text-teal-300'
+              : bot.role === 'transport'
+              ? 'text-amber-300'
               : bot.role === 'surveillance'
               ? 'text-cyan-300'
               : bot.role === 'pest_control'
@@ -227,7 +235,11 @@ export const ControlRoomConsole: React.FC<Props> = ({
               <div className="flex items-center justify-between text-[11px] font-semibold">
                 <span
                   className={
-                    bot.role === 'surveillance'
+                    bot.role === 'water_feeder'
+                      ? 'text-teal-200'
+                      : bot.role === 'transport'
+                      ? 'text-amber-200'
+                      : bot.role === 'surveillance'
                       ? 'text-cyan-200'
                       : bot.role === 'pest_control'
                       ? 'text-lime-200'
@@ -236,12 +248,18 @@ export const ControlRoomConsole: React.FC<Props> = ({
                 >
                   {shortId}{' '}
                   <span className="text-[9.5px] font-normal text-slate-400 uppercase">
-                    {ESTATE_FIELD_BY_ID[bot.field_id as EstateFieldId]?.shortLabel ?? bot.field_id}
+                    {bot.role === 'water_feeder'
+                      ? bot.payload.target_field_label
+                      : ESTATE_FIELD_BY_ID[bot.field_id as EstateFieldId]?.shortLabel ?? bot.field_id}
                   </span>
                 </span>
                 <span className="font-mono text-[10px] text-slate-300 tabular-nums">
                   {bot.payload.battery_pct}% ·{' '}
-                  {bot.role === 'surveillance'
+                  {bot.role === 'water_feeder'
+                    ? `${bot.anomalies_detected}f`
+                    : bot.role === 'transport'
+                    ? `${Math.round(bot.payload.cargo_feed_kg ?? 0)}kg`
+                    : bot.role === 'surveillance'
                     ? `${bot.anomalies_detected}f`
                     : bot.role === 'pest_control'
                     ? `${bot.weeds_cleared}p`
@@ -250,7 +268,7 @@ export const ControlRoomConsole: React.FC<Props> = ({
               </div>
               <div className={`text-[10px] font-mono truncate ${stateCol}`}>
                 {bot.payload.state}
-                {bot.firing ? ' · FIRING' : ''}
+                {bot.firing ? (bot.role === 'water_feeder' ? ' · FEEDING' : bot.role === 'transport' ? ' · UNLOADING' : ' · FIRING') : ''}
               </div>
               <div className="text-[10px] text-slate-300 truncate" title={bot.activity}>
                 {bot.activity}

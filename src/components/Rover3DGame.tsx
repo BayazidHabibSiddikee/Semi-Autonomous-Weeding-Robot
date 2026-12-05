@@ -5,6 +5,11 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   AlertTriangle,
   BarChart3,
+  BatteryCharging,
+  BatteryFull,
+  BatteryLow,
+  BatteryMedium,
+  BatteryWarning,
   Box,
   Building2,
   Camera,
@@ -24,12 +29,23 @@ import {
   RadioTower,
   Sparkles,
   Sprout,
+  Terminal,
+  Trash2,
   Volume2,
   VolumeX,
   Wrench,
   X,
   Zap,
 } from 'lucide-react';
+import {
+  ActiveWaterBotFeedState,
+  buildAquacultureSystem,
+  buildTransportBotRig,
+  buildWaterFeederBotRig,
+  PondRuntimeState,
+  TransportBotRig,
+  WaterFeederBotRig,
+} from '../game/aquacultureSystem';
 import {
   buildControlCenter,
   ControlCenterHandle,
@@ -81,12 +97,14 @@ import {
   TreatmentToolType,
 } from '../game/types';
 import {
+  AQUACULTURE_PONDS,
   CHARGING_STATION_BOUNDS,
   CONTROL_CENTER_BOUNDS,
   ESTATE_FIELD_BY_ID,
   ESTATE_HALF_X,
   ESTATE_HALF_Z,
   EstateFieldId,
+  FishPondSpec,
   HERO_FIELD_OFFSET,
 } from '../game/worldLayout';
 import { ControlRoomConsole, RoomViewMode } from './ControlRoomConsole';
@@ -284,6 +302,7 @@ export const Rover3DGame: React.FC<Props> = ({
   const [webglError, setWebglError] = useState<string | null>(null);
   const [observerMode, setObserverMode] = useState(false);
   const [fleetPanelOpen, setFleetPanelOpen] = useState(false);
+  const [eventConsoleOpen, setEventConsoleOpen] = useState(false);
   const fleetPanelOpenRef = useRef(false);
   fleetPanelOpenRef.current = fleetPanelOpen;
   const [show3DTopologyLabels, setShow3DTopologyLabels] = useState(true);
@@ -1154,6 +1173,8 @@ export const Rover3DGame: React.FC<Props> = ({
       targetRing: THREE.Mesh;
       pestDome: THREE.Mesh | null;
       pestScoop: THREE.Group | null;
+      waterRig: WaterFeederBotRig | null;
+      transportRig: TransportBotRig | null;
       leftWheels: THREE.Object3D[];
       rightWheels: THREE.Object3D[];
       hitbox: THREE.Mesh;
@@ -1167,8 +1188,12 @@ export const Rover3DGame: React.FC<Props> = ({
       isSupervisory: boolean;
       isSurveillance: boolean;
       isPestControl: boolean;
+      isWaterFeeder: boolean;
+      isTransport: boolean;
       isHero: boolean;
       firing: boolean;
+      speedMps: number;
+      cargoRatio: number;
       wheelAngle: number;
       weedTargetWX: number | null;
       weedTargetWZ: number | null;
@@ -1235,8 +1260,12 @@ export const Rover3DGame: React.FC<Props> = ({
 
     const farmAnimals = buildFarmAnimalsSystem();
     scene.add(farmAnimals.group);
+    const aquaculture = buildAquacultureSystem();
+    aquaculture.group.visible = phaseRef.current === 'field';
+    scene.add(aquaculture.group);
     const animalRoverContexts: RoverAnimalContext[] = [];
     const dockedChargingVisuals: ChargingDockVisualState[] = [];
+    const activeWaterBots: ActiveWaterBotFeedState[] = [];
 
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
@@ -1573,6 +1602,8 @@ export const Rover3DGame: React.FC<Props> = ({
         envHandle.workshopGroup.visible = curPhase === 'workshop';
         envHandle.fieldGroup.visible = curPhase === 'field';
         controlCenter.group.visible = curPhase === 'field';
+        aquaculture.group.visible = curPhase === 'field';
+        farmAnimals.group.visible = curPhase === 'field';
         if (curPhase === 'workshop') {
           (scene.background as THREE.Color).setHex(0xe3ebe8);
           (scene.fog as THREE.FogExp2).color.setHex(0xe3ebe8);
@@ -1752,6 +1783,12 @@ export const Rover3DGame: React.FC<Props> = ({
         if (events.missionComplete) {
           soundEngine.playMissionComplete();
         }
+        if (events.lowBatteryAlert) {
+          soundEngine.playAlert();
+          onLogRef.current?.(
+            `[ALERT] Low Battery Alert — Active rover at ${events.lowBatteryAlert.batteryPct}% (≤20%, speed ${events.lowBatteryAlert.speedCmS} cm/s, draw ${events.lowBatteryAlert.powerW} W).`
+          );
+        }
 
         // Step the 12-bot multi-field digital twin + synchronize rover-01 seamlessly
         const fleetSim = fleetSimRef.current;
@@ -1783,6 +1820,24 @@ export const Rover3DGame: React.FC<Props> = ({
             engine.headingRad = heroNode.payload.world_pose.heading_rad;
             engine.leftWheelAngle -= movedDist * 14;
             engine.rightWheelAngle -= movedDist * 14;
+            const isHeroCharging =
+              heroNode.command_mode === 'charge' && heroNode.payload.state === 'CHARGING';
+            const extSpeedMps = isHeroCharging
+              ? 0
+              : Math.max(movedDist / Math.max(0.001, dt), heroNode.payload.speed_mps ?? 0);
+            const extBatteryEvents = engine.syncExternalMotionBattery(
+              dt,
+              extSpeedMps,
+              Boolean(heroNode.firing && installed.has('estop_tool')),
+              isHeroCharging,
+              heroNode.tool
+            );
+            if (extBatteryEvents.lowBatteryAlert) {
+              soundEngine.playAlert();
+              onLogRef.current?.(
+                `[ALERT] Low Battery Alert — Active rover at ${extBatteryEvents.lowBatteryAlert.batteryPct}% (≤20%, speed ${extBatteryEvents.lowBatteryAlert.speedCmS} cm/s, draw ${extBatteryEvents.lowBatteryAlert.powerW} W).`
+              );
+            }
             roverRig.setFiringVisual(
               heroNode.firing && installed.has('estop_tool'),
               heroNode.tool,
@@ -2154,6 +2209,7 @@ export const Rover3DGame: React.FC<Props> = ({
         const seenFleetIds = new Set<string>();
         dockedChargingVisuals.length = 0;
         animalRoverContexts.length = 0;
+        activeWaterBots.length = 0;
 
         activeFleetSnap.nodes.forEach((node, index) => {
           const worldPose = (node.payload as Record<string, unknown>).world_pose as
@@ -2179,37 +2235,40 @@ export const Rover3DGame: React.FC<Props> = ({
           }
           seenFleetIds.add(node.device_id);
           const roleVal = (node as { role?: string }).role ?? 'weeding';
-          animalRoverContexts.push({
-            deviceId: node.device_id,
-            role: roleVal,
-            xM: worldX,
-            zM: worldZ,
-          });
+          const isWaterFeeder = roleVal === 'water_feeder';
+          const isTransport = roleVal === 'transport';
+          const payloadObj = node.payload as Record<string, unknown>;
+          const speedVal = Number(payloadObj.speed_mps ?? 0);
+          const cargoKg = Number(payloadObj.cargo_feed_kg ?? 0);
+          const maxCargoKg = Math.max(1, Number(payloadObj.max_cargo_feed_kg ?? (isWaterFeeder ? 20 : 50)));
+          const cargoRatio = THREE.MathUtils.clamp(cargoKg / maxCargoKg, 0, 1);
+
+          if (!isWaterFeeder) {
+            animalRoverContexts.push({
+              deviceId: node.device_id,
+              role: roleVal,
+              xM: worldX,
+              zM: worldZ,
+            });
+          } else {
+            const pondId = (payloadObj.assigned_pond_id as FishPondSpec['id']) ?? 'pond_east';
+            activeWaterBots.push({
+              deviceId: node.device_id,
+              pondId,
+              xM: worldX,
+              zM: worldZ,
+              headingRad,
+              firing: Boolean((node as { firing?: boolean }).firing),
+              speedMps: speedVal,
+            });
+          }
 
           let visual = fleetVisualNodes.get(node.device_id);
           if (!visual) {
             const isHero = node.device_id === 'rover-01';
             const isPest = roleVal === 'pest_control';
-            const root = roverRig.root.clone(true);
-            root.name = `fleet-rover-${node.device_id}`;
-            root.scale.multiplyScalar(0.92);
-            const leftWheels: THREE.Object3D[] = [];
-            const rightWheels: THREE.Object3D[] = [];
-            root.traverse((object) => {
-              if (object instanceof THREE.Mesh) {
-                object.castShadow = false;
-                object.receiveShadow = false;
-              }
-              if (object.name.includes('wheel_L')) leftWheels.push(object);
-              if (object.name.includes('wheel_R')) rightWheels.push(object);
-            });
             const localGeos: THREE.BufferGeometry[] = [];
             const localMats: THREE.Material[] = [];
-
-            const beaconGeo = new THREE.SphereGeometry(0.026, 10, 8);
-            const beaconMaterial = new THREE.MeshBasicMaterial({ color: fleetPalette[index % fleetPalette.length] });
-            const beacon = new THREE.Mesh(beaconGeo, beaconMaterial);
-            beacon.position.set(0, 0.36, 0);
 
             const fireGeo = new THREE.ConeGeometry(0.044, 0.14, 8);
             const fireMat = new THREE.MeshBasicMaterial({
@@ -2246,53 +2305,100 @@ export const Rover3DGame: React.FC<Props> = ({
             targetRing.position.set(0.28, 0.022, 0);
             targetRing.visible = false;
 
+            let root: THREE.Group;
+            let beacon: THREE.Mesh;
+            let hitbox: THREE.Mesh;
             let pestDome: THREE.Mesh | null = null;
             let pestScoop: THREE.Group | null = null;
-            if (isPest) {
-              const domeGeo = new THREE.CylinderGeometry(0.048, 0.056, 0.042, 12);
-              const domeMat = new THREE.MeshStandardMaterial({
-                color: 0x0ea5e9,
-                emissive: 0x0284c7,
-                emissiveIntensity: 0.9,
-                roughness: 0.25,
-                metalness: 0.4,
-              });
-              pestDome = new THREE.Mesh(domeGeo, domeMat);
-              pestDome.position.set(-0.02, 0.24, 0);
+            let waterRig: WaterFeederBotRig | null = null;
+            let transportRig: TransportBotRig | null = null;
+            let leftWheels: THREE.Object3D[] = [];
+            let rightWheels: THREE.Object3D[] = [];
 
-              pestScoop = new THREE.Group();
-              pestScoop.position.set(0.22, 0.042, 0);
-              const scoopMat = new THREE.MeshStandardMaterial({
-                color: 0x0f766e,
-                roughness: 0.35,
-                metalness: 0.65,
+            if (isWaterFeeder) {
+              waterRig = buildWaterFeederBotRig(0x06b6d4);
+              root = waterRig.root;
+              root.name = `fleet-aqua-${node.device_id}`;
+              beacon = waterRig.beacon;
+              hitbox = waterRig.hitbox;
+              hitbox.userData.fleetDeviceId = node.device_id;
+              localGeos.push(...waterRig.geometries, fireGeo, beamGeo, ringGeo);
+              localMats.push(...waterRig.materials, fireMat, beamMat, ringMat);
+            } else if (isTransport) {
+              transportRig = buildTransportBotRig(0xf59e0b);
+              root = transportRig.root;
+              root.name = `fleet-transport-${node.device_id}`;
+              beacon = transportRig.beacon;
+              hitbox = transportRig.hitbox;
+              hitbox.userData.fleetDeviceId = node.device_id;
+              leftWheels = transportRig.leftWheels;
+              rightWheels = transportRig.rightWheels;
+              localGeos.push(...transportRig.geometries, fireGeo, beamGeo, ringGeo);
+              localMats.push(...transportRig.materials, fireMat, beamMat, ringMat);
+            } else {
+              root = roverRig.root.clone(true);
+              root.name = `fleet-rover-${node.device_id}`;
+              root.scale.multiplyScalar(0.92);
+              root.traverse((object) => {
+                if (object instanceof THREE.Mesh) {
+                  object.castShadow = false;
+                  object.receiveShadow = false;
+                }
+                if (object.name.includes('wheel_L')) leftWheels.push(object);
+                if (object.name.includes('wheel_R')) rightWheels.push(object);
               });
-              const bladeGeo = new THREE.BoxGeometry(0.075, 0.014, 0.24);
-              const armGeo = new THREE.BoxGeometry(0.095, 0.026, 0.016);
-              const barGeo = new THREE.BoxGeometry(0.014, 0.055, 0.24);
-              const blade = new THREE.Mesh(bladeGeo, scoopMat);
-              const armL = new THREE.Mesh(armGeo, scoopMat);
-              armL.position.set(-0.02, 0.02, 0.115);
-              const armR = new THREE.Mesh(armGeo, scoopMat);
-              armR.position.set(-0.02, 0.02, -0.115);
-              const topBar = new THREE.Mesh(barGeo, scoopMat);
-              topBar.position.set(0.02, 0.032, 0);
-              pestScoop.add(blade, armL, armR, topBar);
-              root.add(pestDome, pestScoop);
-              localGeos.push(domeGeo, bladeGeo, armGeo, barGeo);
-              localMats.push(domeMat, scoopMat);
+
+              const beaconGeo = new THREE.SphereGeometry(0.026, 10, 8);
+              const beaconMaterial = new THREE.MeshBasicMaterial({ color: fleetPalette[index % fleetPalette.length] });
+              beacon = new THREE.Mesh(beaconGeo, beaconMaterial);
+              beacon.position.set(0, 0.36, 0);
+
+              if (isPest) {
+                const domeGeo = new THREE.CylinderGeometry(0.048, 0.056, 0.042, 12);
+                const domeMat = new THREE.MeshStandardMaterial({
+                  color: 0x0ea5e9,
+                  emissive: 0x0284c7,
+                  emissiveIntensity: 0.9,
+                  roughness: 0.25,
+                  metalness: 0.4,
+                });
+                pestDome = new THREE.Mesh(domeGeo, domeMat);
+                pestDome.position.set(-0.02, 0.24, 0);
+
+                pestScoop = new THREE.Group();
+                pestScoop.position.set(0.22, 0.042, 0);
+                const scoopMat = new THREE.MeshStandardMaterial({
+                  color: 0x0f766e,
+                  roughness: 0.35,
+                  metalness: 0.65,
+                });
+                const bladeGeo = new THREE.BoxGeometry(0.075, 0.014, 0.24);
+                const armGeo = new THREE.BoxGeometry(0.095, 0.026, 0.016);
+                const barGeo = new THREE.BoxGeometry(0.014, 0.055, 0.24);
+                const blade = new THREE.Mesh(bladeGeo, scoopMat);
+                const armL = new THREE.Mesh(armGeo, scoopMat);
+                armL.position.set(-0.02, 0.02, 0.115);
+                const armR = new THREE.Mesh(armGeo, scoopMat);
+                armR.position.set(-0.02, 0.02, -0.115);
+                const topBar = new THREE.Mesh(barGeo, scoopMat);
+                topBar.position.set(0.02, 0.032, 0);
+                pestScoop.add(blade, armL, armR, topBar);
+                root.add(pestDome, pestScoop);
+                localGeos.push(domeGeo, bladeGeo, armGeo, barGeo);
+                localMats.push(domeMat, scoopMat);
+              }
+
+              const hitboxGeo = new THREE.BoxGeometry(0.55, 0.45, 0.55);
+              const hitboxMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
+              hitbox = new THREE.Mesh(hitboxGeo, hitboxMat);
+              hitbox.position.set(0, 0.22, 0);
+              hitbox.userData.fleetDeviceId = node.device_id;
+
+              localGeos.push(beaconGeo, fireGeo, beamGeo, ringGeo, hitboxGeo);
+              localMats.push(beaconMaterial, fireMat, beamMat, ringMat, hitboxMat);
+              root.add(beacon, fireMesh, beamMesh, targetRing, hitbox);
             }
 
-            const hitboxGeo = new THREE.BoxGeometry(0.55, 0.45, 0.55);
-            const hitboxMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
-            const hitbox = new THREE.Mesh(hitboxGeo, hitboxMat);
-            hitbox.position.set(0, 0.22, 0);
-            hitbox.userData.fleetDeviceId = node.device_id;
-
-            localGeos.push(beaconGeo, fireGeo, beamGeo, ringGeo, hitboxGeo);
-            localMats.push(beaconMaterial, fireMat, beamMat, ringMat, hitboxMat);
-
-            root.add(beacon, fireMesh, beamMesh, targetRing, hitbox);
             if (!isHero) {
               fleetHitboxes.push(hitbox);
             }
@@ -2307,7 +2413,7 @@ export const Rover3DGame: React.FC<Props> = ({
             link.frustumCulled = false;
             localMats.push(linkMaterial);
 
-            root.position.set(worldX, 0, worldZ);
+            root.position.set(worldX, isWaterFeeder ? 0.125 : 0, worldZ);
             root.rotation.y = headingRad;
             fleetScene.add(link, root);
             visual = {
@@ -2319,6 +2425,8 @@ export const Rover3DGame: React.FC<Props> = ({
               targetRing,
               pestDome,
               pestScoop,
+              waterRig,
+              transportRig,
               leftWheels,
               rightWheels,
               hitbox,
@@ -2332,8 +2440,12 @@ export const Rover3DGame: React.FC<Props> = ({
               isSupervisory: Boolean(node.is_supervisory),
               isSurveillance: roleVal === 'surveillance',
               isPestControl: isPest,
+              isWaterFeeder,
+              isTransport,
               isHero,
               firing: false,
+              speedMps: speedVal,
+              cargoRatio,
               wheelAngle: 0,
               weedTargetWX: null,
               weedTargetWZ: null,
@@ -2349,6 +2461,10 @@ export const Rover3DGame: React.FC<Props> = ({
           visual.isSupervisory = Boolean(node.is_supervisory);
           visual.isSurveillance = roleVal === 'surveillance';
           visual.isPestControl = roleVal === 'pest_control';
+          visual.isWaterFeeder = isWaterFeeder;
+          visual.isTransport = isTransport;
+          visual.speedMps = speedVal;
+          visual.cargoRatio = cargoRatio;
           visual.root.visible = !visual.isHero;
 
           // Real 3D Weed Detection & Cutting Loop for fleet weeding rovers (non-hero)
@@ -2426,6 +2542,10 @@ export const Rover3DGame: React.FC<Props> = ({
               ? 0xef4444
               : isChargingState
               ? 0x10b981
+              : visual.isWaterFeeder
+              ? 0x06b6d4
+              : visual.isTransport
+              ? 0xf59e0b
               : visual.isPestControl
               ? 0x0ea5e9
               : visual.isSurveillance
@@ -2439,15 +2559,41 @@ export const Rover3DGame: React.FC<Props> = ({
               : fleetPalette[index % fleetPalette.length]
           );
 
-          // Animate active cutter/flame/laser beam & Pest-Guardian scanner dome
+          // Animate active cutter/flame/laser beam, Pest-Guardian dome, Water Feeder Boat & Transport Rig
           if (visual.pestDome) {
             visual.pestDome.rotation.y = elapsed * 4.5;
           }
           if (visual.pestScoop) {
             visual.pestScoop.rotation.z = visual.firing ? Math.sin(elapsed * 18) * 0.16 : 0;
           }
+          if (visual.waterRig) {
+            visual.waterRig.spreaderDisc.rotation.y += dt * (visual.firing ? 18 : 2.8);
+            visual.waterRig.hopperFillMesh.scale.y = Math.max(0.08, visual.cargoRatio);
+            visual.waterRig.pelletCone.visible = visual.firing;
+            if (visual.firing) {
+              visual.waterRig.pelletCone.rotation.y = elapsed * 12;
+              const s = 0.88 + Math.sin(elapsed * 18) * 0.16;
+              visual.waterRig.pelletCone.scale.set(s, 1, s);
+            }
+            const wakeScale = 0.8 + Math.min(0.65, visual.speedMps * 0.55) + Math.sin(elapsed * 8 + index) * 0.08;
+            visual.waterRig.wakeRing.scale.set(wakeScale, wakeScale, 1);
+            (visual.waterRig.wakeRing.material as THREE.MeshBasicMaterial).opacity =
+              visual.speedMps > 0.08 ? 0.52 : 0.18;
+          }
+          if (visual.transportRig) {
+            const sacks = visual.transportRig.cargoSacks;
+            const visibleCount = Math.round(visual.cargoRatio * sacks.length);
+            for (let sIdx = 0; sIdx < sacks.length; sIdx++) {
+              sacks[sIdx].visible = sIdx < visibleCount;
+            }
+            visual.transportRig.transferBeam.visible = visual.firing;
+            if (visual.firing) {
+              (visual.transportRig.transferBeam.material as THREE.MeshBasicMaterial).opacity =
+                0.55 + Math.sin(elapsed * 14) * 0.25;
+            }
+          }
 
-          const showBeam = visual.firing && !visual.isHero;
+          const showBeam = visual.firing && !visual.isHero && !visual.waterRig && !visual.transportRig;
           visual.fireMesh.visible = showBeam && !visual.isPestControl && toolVal === 'flame';
           visual.beamMesh.visible = showBeam && (toolVal !== 'flame' || visual.isPestControl);
           visual.targetRing.visible = showBeam;
@@ -2471,8 +2617,23 @@ export const Rover3DGame: React.FC<Props> = ({
           visual.link.visible = showRadioOverlay;
         });
 
-        // Update 3D Charging Station cable tethers + 3D Farm Mice/Wildlife & Pest Interceptions
+        // Update 3D Charging Station cable tethers + 3D Farm Mice/Wildlife + Aquaculture Fish Ponds
         envHandle.syncChargingTethers(dockedChargingVisuals, elapsed);
+        const pondRuntimeStates: PondRuntimeState[] = (activeFleetSnap.ponds ?? []).map((p) => ({
+          pondId: p.id,
+          hopperFeedKg: p.hopperFeedKg,
+          hopperCapacityKg: p.hopperCapacityKg,
+        }));
+        aquaculture.update(
+          dt,
+          elapsed,
+          pondRuntimeStates.length > 0
+            ? pondRuntimeStates
+            : AQUACULTURE_PONDS.map((p) => ({ pondId: p.id, hopperFeedKg: 60, hopperCapacityKg: 120 })),
+          activeFleetSnap.aquaculture_silo_kg ?? 920,
+          activeWaterBots
+        );
+
         const animalStep = farmAnimals.update(dt, elapsed, animalRoverContexts);
         fleetSimRef.current.syncLiveMiceTargets(animalStep.activeMice);
         for (const capEv of animalStep.capturedEvents) {
@@ -2499,10 +2660,19 @@ export const Rover3DGame: React.FC<Props> = ({
             visual.root.position.x += (visual.targetX - visual.root.position.x) * fleetLerp;
             visual.root.position.z += (visual.targetZ - visual.root.position.z) * fleetLerp;
             const moved = Math.hypot(visual.root.position.x - prevX, visual.root.position.z - prevZ);
-            if (moved > 0.0005) {
-              visual.wheelAngle -= moved * 12;
-              visual.leftWheels.forEach((w) => { w.rotation.z = visual.wheelAngle; });
-              visual.rightWheels.forEach((w) => { w.rotation.z = visual.wheelAngle; });
+            if (visual.waterRig) {
+              visual.root.position.y = 0.125 + Math.sin(elapsed * 2.8 + visual.targetX) * 0.008;
+              visual.root.rotation.x = Math.sin(elapsed * 2.4 + visual.targetZ) * 0.025;
+              const propSpin = dt * (3.5 + visual.speedMps * 18);
+              visual.waterRig.propellerL.rotation.x += propSpin;
+              visual.waterRig.propellerR.rotation.x += propSpin;
+            } else {
+              visual.root.position.y = 0;
+              if (moved > 0.0005) {
+                visual.wheelAngle -= moved * 12;
+                visual.leftWheels.forEach((w) => { w.rotation.z = visual.wheelAngle; });
+                visual.rightWheels.forEach((w) => { w.rotation.z = visual.wheelAngle; });
+              }
             }
             const headingDelta = THREE.MathUtils.euclideanModulo(
               visual.targetHeading - visual.root.rotation.y + Math.PI,
@@ -3016,6 +3186,7 @@ export const Rover3DGame: React.FC<Props> = ({
       (editorGround.material as THREE.Material).dispose();
       window.removeEventListener('agrirover-custom-build', onCustomBuildUpdated);
       farmAnimals.dispose();
+      aquaculture.dispose();
       envHandle.dispose();
       textures.dispose();
       onboardRT.dispose();
@@ -3157,6 +3328,106 @@ export const Rover3DGame: React.FC<Props> = ({
             <button type="button" onClick={() => setFleetPanelOpen((v) => !v)} aria-expanded={fleetPanelOpen} className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${fleetPanelOpen ? 'border-emerald-300 bg-emerald-500 text-[#102017]' : 'border-white/20 bg-[#111917]/90 text-white hover:border-emerald-300/60'}`}>
               <RadioTower className="h-3.5 w-3.5" /> Fleet ({fleetLiveSnap.charging_devices} Charging · {fleetLiveSnap.pests_cleared} Mice Caught)
             </button>
+            <button
+              type="button"
+              onClick={() => setEventConsoleOpen((v) => !v)}
+              aria-expanded={eventConsoleOpen}
+              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
+                eventConsoleOpen
+                  ? 'border-amber-300 bg-amber-400 text-[#1c1608]'
+                  : hud.lowBatteryAlert
+                  ? 'border-rose-400/80 bg-[#2a1215]/95 text-rose-200 hover:border-rose-300'
+                  : 'border-white/20 bg-[#111917]/90 text-white hover:border-amber-300/60'
+              }`}
+            >
+              <Terminal className="h-3.5 w-3.5" />
+              <span>Event Console ({eventLog.length})</span>
+              {hud.lowBatteryAlert && (
+                <span className="h-2 w-2 rounded-full bg-rose-400 animate-pulse" aria-hidden="true" />
+              )}
+            </button>
+
+            {/* Live Visual Battery Life Indicator (drains dynamically with rover speed & power load) */}
+            <div
+              aria-label="Rover Battery Life Indicator"
+              className={`flex items-center gap-2.5 rounded-lg border px-3 py-1.5 text-[11px] shadow-lg whitespace-nowrap ${
+                hud.batteryCharging
+                  ? 'border-sky-400/60 bg-[#0d1f26]/95 text-sky-100'
+                  : hud.lowBatteryAlert
+                  ? 'border-rose-500/80 bg-[#2b1216]/95 text-rose-100'
+                  : hud.batteryPct <= 45
+                  ? 'border-amber-400/50 bg-[#1b1911]/95 text-amber-100'
+                  : 'border-emerald-400/40 bg-[#111917]/94 text-white'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 shrink-0">
+                {hud.batteryCharging ? (
+                  <BatteryCharging className="h-4 w-4 text-sky-300" />
+                ) : hud.lowBatteryAlert ? (
+                  <BatteryWarning className="h-4 w-4 text-rose-400 animate-pulse" />
+                ) : hud.batteryPct <= 35 ? (
+                  <BatteryLow className="h-4 w-4 text-amber-300" />
+                ) : hud.batteryPct <= 70 ? (
+                  <BatteryMedium className="h-4 w-4 text-amber-200" />
+                ) : (
+                  <BatteryFull className="h-4 w-4 text-emerald-300" />
+                )}
+                <div className="flex flex-col leading-none">
+                  <span className="font-mono tabular-nums font-bold text-xs">
+                    {hud.batteryPct.toFixed(0)}%
+                  </span>
+                  <span className="font-mono tabular-nums text-[9.5px] opacity-75">
+                    {hud.batteryVoltageV.toFixed(1)}V
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-0.5 min-w-[78px]">
+                <div className="w-24 h-2 rounded-sm bg-white/12 overflow-hidden border border-white/10">
+                  <div
+                    className={`h-full transition-[width] duration-150 ${
+                      hud.batteryCharging
+                        ? 'bg-sky-400'
+                        : hud.lowBatteryAlert
+                        ? 'bg-rose-500 animate-pulse'
+                        : hud.batteryPct <= 45
+                        ? 'bg-amber-400'
+                        : 'bg-emerald-400'
+                    }`}
+                    style={{ width: `${Math.max(0, Math.min(100, hud.batteryPct))}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2 font-mono tabular-nums text-[9.5px] opacity-80">
+                  <span>{hud.speedCmS} cm/s</span>
+                  <span>
+                    {hud.batteryCharging
+                      ? 'Charging'
+                      : `${hud.batteryPowerW.toFixed(0)}W · -${hud.batteryDrainPerMin.toFixed(1)}%/m`}
+                  </span>
+                </div>
+              </div>
+
+              {hud.lowBatteryAlert && !hud.batteryCharging && (
+                <span className="rounded px-1.5 py-0.5 bg-rose-500/25 border border-rose-400/50 text-[9.5px] font-mono font-bold text-rose-200 uppercase">
+                  Low
+                </span>
+              )}
+
+              {hud.batteryPct < 98 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    engineRef.current.rechargeBattery(100);
+                    onLogRef.current?.('[Battery] Active rover battery recharged to 100%.');
+                  }}
+                  title="Recharge active rover battery to 100%"
+                  className="px-2 py-1 rounded bg-emerald-600/85 hover:bg-emerald-500 text-white font-semibold text-[10px] cursor-pointer transition-colors"
+                >
+                  Recharge
+                </button>
+              )}
+            </div>
+
             {observerMode && <button type="button" onClick={toggleObserverRide} className="rounded-lg border border-amber-300/40 bg-amber-400 text-[#201b10] px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap">
               {observerRiding ? 'Dismount Rover' : 'Ride on Rover'}
             </button>}
@@ -3164,6 +3435,70 @@ export const Rover3DGame: React.FC<Props> = ({
               {observerRiding ? 'Riding · WASD to look · E to dismount' : 'WASD to walk · Walk through glass doors into Control Room · E to ride'}
             </span>}
           </div>
+
+          {eventConsoleOpen && (
+            <section
+              aria-label="Simulation Lab Event Console"
+              className="absolute top-[74px] left-4 z-20 w-[min(450px,calc(100vw-2rem))] rounded-xl border border-white/15 bg-[#0e1513]/95 text-white shadow-2xl pointer-events-auto overflow-hidden"
+            >
+              <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-white/10">
+                <div className="flex items-center gap-1.5 text-xs font-semibold">
+                  <Terminal className="w-3.5 h-3.5 text-emerald-300" />
+                  <span>Simulation Event Console</span>
+                  {hud.lowBatteryAlert && (
+                    <span className="ml-1 rounded px-1.5 py-0.5 bg-rose-500/25 border border-rose-400/50 text-[10px] font-mono text-rose-200">
+                      LOW BATTERY
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {onClearLog && (
+                    <button
+                      type="button"
+                      onClick={onClearLog}
+                      title="Clear Event Console"
+                      className="px-2 py-0.5 rounded text-[10.5px] text-slate-300 hover:text-white hover:bg-white/10 flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Clear</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setEventConsoleOpen(false)}
+                    aria-label="Close Event Console"
+                    className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div className="max-h-48 overflow-y-auto px-3 py-2 space-y-1 font-mono text-[11px]">
+                {eventLog.length === 0 ? (
+                  <div className="text-slate-400 py-2">No events logged yet.</div>
+                ) : (
+                  eventLog.slice(0, 30).map((entry, idx) => {
+                    const isAlert = entry.includes('[ALERT]') || entry.includes('Low Battery');
+                    const isWarn = entry.includes('[WARNING]') || entry.includes('Blocked');
+                    return (
+                      <div
+                        key={idx}
+                        className={`leading-snug px-2 py-1 rounded ${
+                          isAlert
+                            ? 'bg-rose-500/20 border border-rose-400/40 text-rose-200 font-semibold'
+                            : isWarn
+                            ? 'bg-amber-500/15 border border-amber-400/30 text-amber-200'
+                            : 'text-slate-200 bg-white/4'
+                        }`}
+                      >
+                        {entry}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </section>
+          )}
 
           {observerMode && !observerRiding && (
             <div className="absolute bottom-24 left-4 z-20 grid grid-cols-3 gap-1 pointer-events-auto sm:hidden">
@@ -3259,7 +3594,12 @@ export const Rover3DGame: React.FC<Props> = ({
                     className={`absolute -translate-x-1/2 -translate-y-full rounded border px-1.5 py-0.5 text-[9px] font-mono tabular-nums shadow-md whitespace-nowrap ${borderColor}`}
                   >
                     <span className="font-semibold">
-                      {tag.id.replace('rover-', 'R').replace('scout-', 'S')}
+                      {tag.id
+                        .replace('rover-', 'R')
+                        .replace('scout-', 'S')
+                        .replace('pest-', 'P')
+                        .replace('aqua-', 'AQ')
+                        .replace('cargo-', 'CG')}
                       {tag.isSupervisory ? '★' : ''}
                     </span>{' '}
                     {tag.online ? (
@@ -3267,7 +3607,12 @@ export const Rover3DGame: React.FC<Props> = ({
                         {tag.rssi !== undefined ? `${tag.rssi}dBm` : 'OK'}
                         {tag.snr !== undefined ? ` · ${tag.snr}dB` : ''}
                         {tag.linkMode === 'mesh' && tag.nextHop
-                          ? ` ↳${tag.nextHop.replace('rover-', 'R').replace('scout-', 'S')}`
+                          ? ` ↳${tag.nextHop
+                              .replace('rover-', 'R')
+                              .replace('scout-', 'S')
+                              .replace('pest-', 'P')
+                              .replace('aqua-', 'AQ')
+                              .replace('cargo-', 'CG')}`
                           : ''}
                       </span>
                     ) : (

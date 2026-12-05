@@ -58,7 +58,11 @@ function formatShortBotId(deviceId: string): string {
     .replace('scout-0', 'S')
     .replace('scout-', 'S')
     .replace('pest-0', 'P')
-    .replace('pest-', 'P');
+    .replace('pest-', 'P')
+    .replace('aqua-0', 'A')
+    .replace('aqua-', 'A')
+    .replace('cargo-0', 'T')
+    .replace('cargo-', 'T');
 }
 
 function getVoltageColor(v: number, state: string): string {
@@ -319,6 +323,14 @@ export const FleetTelemetryView: React.FC<FleetTelemetryViewProps> = ({
     () => allRobots.filter((b) => b.role === 'pest_control').length,
     [allRobots]
   );
+  const waterFeederCount = useMemo(
+    () => allRobots.filter((b) => b.role === 'water_feeder').length,
+    [allRobots]
+  );
+  const transportCount = useMemo(
+    () => allRobots.filter((b) => b.role === 'transport').length,
+    [allRobots]
+  );
 
   const handleTogglePause = () => {
     setStreamPaused((prev) => {
@@ -335,7 +347,17 @@ export const FleetTelemetryView: React.FC<FleetTelemetryViewProps> = ({
     effectiveTargetId === 'fleet-avg'
       ? roleFilter === 'all'
         ? 'Fleet Average'
-        : `${roleFilter === 'weeding' ? 'Weeding' : roleFilter === 'surveillance' ? 'Surveillance' : 'Pest Guard'} Mean`
+        : `${
+            roleFilter === 'weeding'
+              ? 'Weeding'
+              : roleFilter === 'surveillance'
+              ? 'Surveillance'
+              : roleFilter === 'water_feeder'
+              ? 'Water Bots'
+              : roleFilter === 'transport'
+              ? 'Transport'
+              : 'Pest Guard'
+          } Mean`
       : effectiveTargetId;
 
   const angleLabels = filteredRobots.length > 14;
@@ -377,6 +399,8 @@ export const FleetTelemetryView: React.FC<FleetTelemetryViewProps> = ({
                 { id: 'weeding', label: `Weeding (${weedingCount})` },
                 { id: 'surveillance', label: `Surveillance (${scoutCount})` },
                 { id: 'pest_control', label: `Pest Guards (${pestGuardCount})` },
+                { id: 'water_feeder', label: `Water Bots (${waterFeederCount})` },
+                { id: 'transport', label: `Transport (${transportCount})` },
               ] as const
             ).map((opt) => {
               const active = roleFilter === opt.id;

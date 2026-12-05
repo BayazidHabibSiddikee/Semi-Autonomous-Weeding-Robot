@@ -1,6 +1,7 @@
 import React from 'react';
-import { Bot, Crosshair, GitBranch, Plus, RotateCcw, Trash2, Users } from 'lucide-react';
+import { Bot, Crosshair, GitBranch, Plus, RotateCcw, Sparkles, Trash2, Users } from 'lucide-react';
 import {
+  AdaptivePathingPlanSummary,
   CollaborativeLinkRecord,
   CollaborativePathMode,
   SpawnLocationPreset,
@@ -34,6 +35,9 @@ interface MultiRobotSpawnConfigProps {
   coordinationMode: CollaborativePathMode;
   vizConfig: MultiWeedingVisualizationConfig;
   coverageAreaPct?: number;
+  adaptivePathingEnabled?: boolean;
+  adaptivePathingSummary?: AdaptivePathingPlanSummary;
+  onToggleAdaptivePathing?: () => void;
   onChangeCoordinationMode: (mode: CollaborativePathMode) => void;
   onChangeVizConfig: (next: MultiWeedingVisualizationConfig) => void;
   onSpawnRobot: (options?: {
@@ -53,7 +57,7 @@ const COORDINATION_MODES: Array<{
 }> = [
   { id: 'sector_split', label: 'Sector Split', detail: 'Disjoint plots' },
   { id: 'row_sync', label: 'Row Sync', detail: 'Parallel lanes' },
-  { id: 'adaptive_swarm', label: 'Adaptive', detail: 'Nearest free' },
+  { id: 'adaptive_swarm', label: 'Adaptive', detail: 'Zone + D3 weeds' },
 ];
 
 const SPAWN_LOCATIONS: Array<{ id: SpawnLocationPreset; label: string }> = [
@@ -74,6 +78,9 @@ export const MultiRobotSpawnConfig = ({
   coordinationMode,
   vizConfig,
   coverageAreaPct = 0,
+  adaptivePathingEnabled = true,
+  adaptivePathingSummary,
+  onToggleAdaptivePathing,
   onChangeCoordinationMode,
   onChangeVizConfig,
   onSpawnRobot,
@@ -207,6 +214,58 @@ export const MultiRobotSpawnConfig = ({
             );
           })}
         </div>
+
+        {onToggleAdaptivePathing && (
+          <div className="pt-1.5 space-y-1.5">
+            <button
+              type="button"
+              onClick={onToggleAdaptivePathing}
+              className={`w-full px-2.5 py-1.5 rounded-md border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer ${
+                adaptivePathingEnabled
+                  ? 'bg-amber-50 border-amber-400 text-amber-950 font-semibold'
+                  : 'bg-[#F8FBF9] border-slate-200 text-slate-600 hover:border-amber-300'
+              }`}
+            >
+              <span className="inline-flex items-center gap-1.5 truncate">
+                <Sparkles className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <span>Adaptive Weed-Cluster Routing</span>
+              </span>
+              <span className="font-mono text-[10px] shrink-0">
+                {adaptivePathingEnabled ? 'ACTIVE' : 'OFF'}
+              </span>
+            </button>
+
+            {adaptivePathingEnabled && adaptivePathingSummary && (
+              <div className="rounded-md bg-[#F8FBF9] border border-slate-200 px-2.5 py-2 space-y-1.5 text-[11px]">
+                <div className="flex items-center justify-between text-slate-600 font-mono tabular-nums">
+                  <span>
+                    {adaptivePathingSummary.highWeedTargetsCount} dense clusters queued
+                  </span>
+                  <span className="text-emerald-700 font-semibold">
+                    -{adaptivePathingSummary.estimatedDistanceSavedPct}% route dist
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {adaptivePathingSummary.zones.map((z) => (
+                    <div
+                      key={z.zoneId}
+                      className="rounded border border-slate-200 bg-white px-1.5 py-1 font-mono tabular-nums"
+                      title={z.label}
+                    >
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="font-semibold text-slate-800">{z.shortCode}</span>
+                        <span className="text-amber-700">{z.avgResidualDensity}%</span>
+                      </div>
+                      <div className="text-[9.5px] text-slate-500">
+                        {z.botCount} bots · {z.highWeedPlots} hot
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Spawn Anchor & Treatment Tool */}

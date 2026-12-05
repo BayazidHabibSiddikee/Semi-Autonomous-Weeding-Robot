@@ -1,6 +1,9 @@
 import { TreatmentToolType } from './types';
 import {
   ALL_CULTIVATED_FIELDS,
+  AQUACULTURE_FEED_SILO,
+  AQUACULTURE_POND_BY_ID,
+  AQUACULTURE_PONDS,
   CHARGING_STATION_BOUNDS,
   CONTROL_CENTER_BOUNDS,
   ChargingDockSlot,
@@ -11,6 +14,7 @@ import {
   ESTATE_HALF_Z,
   EstateFieldId,
   FARM_SUB_ZONES,
+  FishPondSpec,
   findNearestEstateField,
   getFieldForBotIndex,
 } from './worldLayout';
@@ -41,6 +45,12 @@ import {
   computeWeatherPathfindingImpact,
   normalizeWeatherConfig,
 } from './weatherPhysics';
+import {
+  LogisticsBotPlan,
+  LogisticsManager,
+  LogisticsManagerSnapshot,
+  LogisticsOptimizationStrategy,
+} from './logisticsManager';
 
 export type { FleetPathingMode, StaticBarrierCell, StaticBarrierKind, WeatherOverlayConfig };
 
@@ -64,7 +74,7 @@ export interface RadioSimConfig {
   gatewayFailed: boolean;
 }
 
-export type BotRole = 'weeding' | 'surveillance' | 'pest_control';
+export type BotRole = 'weeding' | 'surveillance' | 'pest_control' | 'water_feeder' | 'transport';
 
 export type RobotClusterId =
   | 'zone_a'
@@ -72,6 +82,8 @@ export type RobotClusterId =
   | 'zone_c'
   | 'scouts'
   | 'pest_guards'
+  | 'water_feeders'
+  | 'feed_transports'
   | 'all_weeding';
 
 export type TaskWaypointAction = 'transit' | 'inspect' | 'weed_sweep';
@@ -160,6 +172,22 @@ export const ROBOT_CLUSTERS: RobotClusterDescriptor[] = [
     botIds: ['pest-01', 'pest-02'],
   },
   {
+    id: 'water_feeders',
+    label: 'Aquaculture Water Bots',
+    shortCode: 'AQ',
+    description: 'Autonomous catamaran USV feeder boats dispersing pellets across outer fish ponds',
+    colorHex: '#06B6D4',
+    botIds: ['aqua-01', 'aqua-02', 'aqua-03'],
+  },
+  {
+    id: 'feed_transports',
+    label: 'Feed Transport Rovers',
+    shortCode: 'CG',
+    description: 'Heavy-duty autonomous cargo UGVs hauling fish feed from Silo Depot to Pond Piers',
+    colorHex: '#F59E0B',
+    botIds: ['cargo-01', 'cargo-02', 'cargo-03'],
+  },
+  {
     id: 'all_weeding',
     label: 'All Weeding Fleet',
     shortCode: 'ALL',
@@ -237,6 +265,35 @@ export interface WeedDensityHeatmapSnapshot {
   avg_residual_weeds_m2: number;
   total_historical_weeds_cleared: number;
   historical_cycles_count: number;
+}
+
+export interface AdaptiveZoneStop {
+  fieldId: string;
+  shortLabel: string;
+  zoneId: string;
+  hotspotX: number;
+  hotspotZ: number;
+  avgResidualDensity: number;
+  peakResidualDensity: number;
+  highWeedCells: number;
+  priorityScore: number;
+}
+
+export interface AdaptivePathingPlanSummary {
+  enabled: boolean;
+  activeRobots: number;
+  prioritizedZoneStops: number;
+  highWeedTargetsCount: number;
+  avgClusterDensityPct: number;
+  estimatedDistanceSavedPct: number;
+  zones: Array<{
+    zoneId: string;
+    label: string;
+    shortCode: string;
+    botCount: number;
+    avgResidualDensity: number;
+    highWeedPlots: number;
+  }>;
 }
 
 export interface BotEnergyEfficiencyRecord {
@@ -403,6 +460,44 @@ export interface SimRobotNode {
   motorCurrentA: number;
   activeMissionTaskId: string | null;
   taskDwellUntilS: number;
+  assignedZoneId: 'zone_a' | 'zone_b' | 'zone_c' | 'estate';
+  adaptiveQueue: AdaptiveZoneStop[];
+  assignedPondId?: FishPondSpec['id'] | null;
+  cargoFeedKg?: number;
+  maxCargoFeedKg?: number;
+  transportPhase?: 'load_silo' | 'rover_rendezvous' | 'deliver_pond' | 'unload' | 'return';
+  targetPondId?: FishPondSpec['id'] | null;
+  secondaryPondId?: FishPondSpec['id'] | null;
+  roverTargetId?: string | null;
+  logisticsRouteDistM?: number;
+  logisticsSavedPct?: number;
+  feedCyclesCompleted?: number;
+}
+
+export interface PondTelemetrySnapshot {
+  id: FishPondSpec['id'];
+  label: string;
+  shortLabel: string;
+  fishSpecies: string;
+  fishCount: number;
+  hopperFeedKg: number;
+  hopperCapacityKg: number;
+  hopperPct: number;
+  pelletsDispensedKg: number;
+  fishFedCount: number;
+  waterTempC: number;
+  dissolvedOxygenMgL: number;
+  assignedWaterBotId: string;
+  landDockX: number;
+  landDockZ: number;
+  waterDockX: number;
+  waterDockZ: number;
+  hopperX: number;
+  hopperZ: number;
+  centerX: number;
+  centerZ: number;
+  halfW: number;
+  halfD: number;
 }
 
 export interface EnvSensorNode {
@@ -421,7 +516,14 @@ export interface EnvSensorNode {
 export interface SecurityAuditEvent {
   id: number;
   time: string;
-  kind: 'OK' | 'REPLAY_REJECTED' | 'AUTH_FAILED' | 'CMD_BLOCKED' | 'MESH_REROUTE' | 'TELEOP';
+  kind:
+    | 'OK'
+    | 'REPLAY_REJECTED'
+    | 'AUTH_FAILED'
+    | 'CMD_BLOCKED'
+    | 'MESH_REROUTE'
+    | 'TELEOP'
+    | 'LASER_EXCISION';
   message: string;
 }
 
@@ -465,8 +567,14 @@ export interface FleetDigitalTwinSnapshot {
   weeding_devices: number;
   surveillance_devices: number;
   pest_control_devices: number;
+  water_feeder_devices: number;
+  transport_devices: number;
   charging_devices: number;
   pests_cleared: number;
+  aquaculture_silo_kg: number;
+  feed_delivered_kg: number;
+  fish_fed_total: number;
+  ponds: PondTelemetrySnapshot[];
   online_devices: number;
   direct_devices: number;
   mesh_devices: number;
@@ -565,6 +673,22 @@ export interface FleetDigitalTwinSnapshot {
       user_spawned: boolean;
       speed_mps: number;
       roam_phase: 'work' | 'transit';
+      assigned_zone_id: 'zone_a' | 'zone_b' | 'zone_c' | 'estate';
+      adaptive_priority_score: number;
+      adaptive_queue: AdaptiveZoneStop[];
+      cargo_feed_kg: number;
+      max_cargo_feed_kg: number;
+      assigned_pond_id: FishPondSpec['id'] | null;
+      target_pond_id: FishPondSpec['id'] | null;
+      rover_target_id: string | null;
+      transport_phase: 'load_silo' | 'rover_rendezvous' | 'deliver_pond' | 'unload' | 'return' | null;
+      logistics_route_stops: Array<{
+        label: string;
+        kind: 'silo_depot' | 'field_rover' | 'aquatic_station';
+        x_m: number;
+        z_m: number;
+      }>;
+      feed_cycles_completed: number;
     };
   }>;
   audit_log: SecurityAuditEvent[];
@@ -602,12 +726,14 @@ export interface FleetDigitalTwinSnapshot {
   };
   coordination_mode: CollaborativePathMode;
   pathing_mode: FleetPathingMode;
+  adaptive_pathing: AdaptivePathingPlanSummary;
   collaborative_links: CollaborativeLinkRecord[];
   coverage_heatmap: CoverageHeatmapSnapshot;
   weed_density_heatmap: WeedDensityHeatmapSnapshot;
   fleet_efficiency_telemetry: FleetEfficiencyMetricSnapshot;
   battery_discharge_history: FleetBatteryDischargeSample[];
   battery_discharge_summary: FleetBatteryDischargeSummary;
+  logistics_manager: LogisticsManagerSnapshot;
 }
 
 const ROVER_PACK_CAPACITY_WH = 115.4;
@@ -715,9 +841,26 @@ export class FleetDigitalTwinSimulator {
   );
   private lastStampCellByBot: Map<string, number> = new Map();
   private autoDispatchedChargeIds: Set<string> = new Set();
+  private adaptivePathingEnabled = true;
   private missionTasks: ClusterMissionTask[] = [];
   private pestsCleared = 0;
   private liveMiceTargets: Array<{ id: number; xM: number; zM: number; active: boolean }> = [];
+  private siloFeedKg = 920;
+  private feedDeliveredKg = 140;
+  private fishFedTotal = 44;
+  private logisticsManager = new LogisticsManager();
+  private lastLogisticsOptimizeS = -10;
+  private pondStates: Map<
+    FishPondSpec['id'],
+    {
+      hopperFeedKg: number;
+      hopperCapacityKg: number;
+      pelletsDispensedKg: number;
+      fishFedCount: number;
+      waterTempC: number;
+      dissolvedOxygenMgL: number;
+    }
+  > = new Map();
 
   public config: RadioSimConfig = {
     latencyMs: 45,
@@ -775,6 +918,8 @@ export class FleetDigitalTwinSimulator {
     this.autoDispatchedChargeIds.clear();
 
     this.pestsCleared = 0;
+    this.logisticsManager.reset();
+    this.lastLogisticsOptimizeS = -10;
     this.liveMiceTargets = [];
     const tools: TreatmentToolType[] = ['flame', 'grinder', 'laser'];
 
@@ -874,6 +1019,8 @@ export class FleetDigitalTwinSimulator {
         motorCurrentA: startsDockedCharging ? 0.05 : 1.52,
         activeMissionTaskId: null,
         taskDwellUntilS: 0,
+        assignedZoneId: this.getAssignedZoneForBot(id, i),
+        adaptiveQueue: [],
       });
     }
 
@@ -932,6 +1079,8 @@ export class FleetDigitalTwinSimulator {
         motorCurrentA: 2.15,
         activeMissionTaskId: null,
         taskDwellUntilS: 0,
+        assignedZoneId: 'estate',
+        adaptiveQueue: [],
       });
     }
 
@@ -990,6 +1139,205 @@ export class FleetDigitalTwinSimulator {
         motorCurrentA: 1.85,
         activeMissionTaskId: null,
         taskDwellUntilS: 0,
+        assignedZoneId: 'estate',
+        adaptiveQueue: [],
+      });
+    }
+
+    // Initialize Aquaculture Pond hopper reserves, environmental readings, and silo depot
+    this.siloFeedKg = 920;
+    this.feedDeliveredKg = 140;
+    this.fishFedTotal = 44;
+    this.pondStates.clear();
+    const initialHoppers: Record<FishPondSpec['id'], { kg: number; temp: number; oxy: number; fed: number; disp: number }> = {
+      pond_east: { kg: 76, temp: 24.6, oxy: 7.8, fed: 18, disp: 4.2 },
+      pond_south: { kg: 54, temp: 25.1, oxy: 7.5, fed: 14, disp: 3.5 },
+      pond_west: { kg: 38, temp: 24.2, oxy: 8.0, fed: 12, disp: 2.9 },
+    };
+    for (const pond of AQUACULTURE_PONDS) {
+      const init = initialHoppers[pond.id];
+      this.pondStates.set(pond.id, {
+        hopperFeedKg: init.kg,
+        hopperCapacityKg: 120,
+        pelletsDispensedKg: init.disp,
+        fishFedCount: init.fed,
+        waterTempC: init.temp,
+        dissolvedOxygenMgL: init.oxy,
+      });
+    }
+
+    // Initialize 3 Autonomous Aquaculture Water Feeder Bots (one catamaran USV per pond)
+    for (let pIdx = 0; pIdx < AQUACULTURE_PONDS.length; pIdx++) {
+      const pond = AQUACULTURE_PONDS[pIdx];
+      const nearestField = findNearestEstateField(pond.centerX, pond.centerZ);
+      const startX = pond.centerX + (pIdx === 1 ? -2.2 : 0.8);
+      const startZ = pond.centerZ + (pIdx === 1 ? 0.5 : -2.0 + pIdx * 1.4);
+      const targetX = pond.centerX - (pIdx === 1 ? -2.5 : 0.9);
+      const targetZ = pond.centerZ + (pIdx === 1 ? -0.6 : 2.6);
+      this.robots.push({
+        deviceId: pond.assignedWaterBotId,
+        role: 'water_feeder',
+        fieldId: nearestField.id,
+        isSupervisory: false,
+        xM: startX,
+        zM: startZ,
+        headingRad: pond.halfW > pond.halfD ? 0.15 : Math.PI * 0.52,
+        speedMps: 0.72,
+        nextTurnAt: 1.5 + pIdx * 0.6,
+        commandMode: 'auto',
+        roamPhase: 'work',
+        targetFieldIdx: pIdx % ALL_CULTIVATED_FIELDS.length,
+        targetX,
+        targetZ,
+        phaseUntilS: 4.0 + pIdx * 1.1,
+        tool: 'laser',
+        firing: pIdx === 0,
+        lidarEnabled: true,
+        weedsCleared: 0,
+        anomaliesDetected: initialHoppers[pond.id].fed,
+        recharging: false,
+        batteryPct: 86 + pIdx * 4,
+        sequence: 400 + pIdx * 13,
+        state: 'AUTO',
+        activityText: `Feeding ${pond.shortLabel} (${pond.fishSpecies})`,
+        estopOk: true,
+        watchdogOk: true,
+        online: true,
+        linkMode: 'direct',
+        nextHopId: null,
+        hopCount: 1,
+        rssiDbm: -71,
+        snrDb: 11.4,
+        lastRxTime: 0,
+        ageS: 0,
+        pathWaypoints: [{ xM: targetX, zM: targetZ }],
+        rerouteCount: 0,
+        userSpawned: false,
+        coordinationPartnerId: null,
+        distanceTraveledM: Number((42 + pIdx * 9.4).toFixed(1)),
+        energyConsumedWh: Number((3.4 + pIdx * 0.5).toFixed(2)),
+        instantPowerW: 34,
+        batteryVoltageV: 24.6,
+        motorCurrentA: 1.42,
+        activeMissionTaskId: null,
+        taskDwellUntilS: 0,
+        assignedZoneId: 'estate',
+        adaptiveQueue: [],
+        assignedPondId: pond.id,
+        targetPondId: pond.id,
+        cargoFeedKg: Number((15.5 + pIdx * 1.4).toFixed(1)),
+        maxCargoFeedKg: 20,
+        transportPhase: 'deliver_pond',
+        feedCyclesCompleted: 3 + pIdx,
+      });
+    }
+
+    // Initialize 3 Autonomous Feed Transportation Cargo Rovers hauling feed from Silo to Pond Piers
+    const transportSpecs: Array<{
+      id: string;
+      x: number;
+      z: number;
+      heading: number;
+      phase: 'load_silo' | 'deliver_pond';
+      targetPond: FishPondSpec['id'];
+      cargoKg: number;
+      phaseUntilS: number;
+    }> = [
+      {
+        id: 'cargo-01',
+        x: 15.2,
+        z: -0.4,
+        heading: 0,
+        phase: 'deliver_pond',
+        targetPond: 'pond_east',
+        cargoKg: 48,
+        phaseUntilS: 10,
+      },
+      {
+        id: 'cargo-02',
+        x: -2.2,
+        z: 17.8,
+        heading: -Math.PI / 2,
+        phase: 'deliver_pond',
+        targetPond: 'pond_south',
+        cargoKg: 45,
+        phaseUntilS: 10,
+      },
+      {
+        id: 'cargo-03',
+        x: AQUACULTURE_FEED_SILO.loadDockX,
+        z: AQUACULTURE_FEED_SILO.loadDockZ,
+        heading: 0,
+        phase: 'load_silo',
+        targetPond: 'pond_west',
+        cargoKg: 24,
+        phaseUntilS: 2.2,
+      },
+    ];
+    for (let tIdx = 0; tIdx < transportSpecs.length; tIdx++) {
+      const ts = transportSpecs[tIdx];
+      const pond = AQUACULTURE_POND_BY_ID[ts.targetPond];
+      const goalX = ts.phase === 'load_silo' ? AQUACULTURE_FEED_SILO.loadDockX : pond.landDockX;
+      const goalZ = ts.phase === 'load_silo' ? AQUACULTURE_FEED_SILO.loadDockZ : pond.landDockZ;
+      const nearestField = findNearestEstateField(ts.x, ts.z);
+      this.robots.push({
+        deviceId: ts.id,
+        role: 'transport',
+        fieldId: nearestField.id,
+        isSupervisory: false,
+        xM: ts.x,
+        zM: ts.z,
+        headingRad: ts.heading,
+        speedMps: ts.phase === 'load_silo' ? 0 : 1.32,
+        nextTurnAt: 1.0,
+        commandMode: 'auto',
+        roamPhase: ts.phase === 'load_silo' ? 'work' : 'transit',
+        targetFieldIdx: 0,
+        targetX: goalX,
+        targetZ: goalZ,
+        phaseUntilS: ts.phaseUntilS,
+        tool: 'grinder',
+        firing: false,
+        lidarEnabled: true,
+        weedsCleared: 0,
+        anomaliesDetected: 0,
+        recharging: false,
+        batteryPct: 84 + tIdx * 4,
+        sequence: 500 + tIdx * 11,
+        state: 'AUTO',
+        activityText:
+          ts.phase === 'load_silo'
+            ? `Loading fish feed at Silo Depot (${ts.cargoKg}/50 kg)`
+            : `Hauling ${ts.cargoKg} kg feed -> ${pond.shortLabel}`,
+        estopOk: true,
+        watchdogOk: true,
+        online: true,
+        linkMode: 'direct',
+        nextHopId: null,
+        hopCount: 1,
+        rssiDbm: -64,
+        snrDb: 12.6,
+        lastRxTime: 0,
+        ageS: 0,
+        pathWaypoints: [],
+        rerouteCount: 0,
+        userSpawned: false,
+        coordinationPartnerId: null,
+        distanceTraveledM: Number((35 + tIdx * 7.8).toFixed(1)),
+        energyConsumedWh: Number((3.1 + tIdx * 0.45).toFixed(2)),
+        instantPowerW: 44,
+        batteryVoltageV: 24.5,
+        motorCurrentA: 1.9,
+        activeMissionTaskId: null,
+        taskDwellUntilS: 0,
+        assignedZoneId: 'estate',
+        adaptiveQueue: [],
+        assignedPondId: null,
+        targetPondId: ts.targetPond,
+        cargoFeedKg: ts.cargoKg,
+        maxCargoFeedKg: 50,
+        transportPhase: ts.phase,
+        feedCyclesCompleted: 4 + tIdx,
       });
     }
 
@@ -1033,13 +1381,17 @@ export class FleetDigitalTwinSimulator {
     }
 
     this.recomputeAllBotPaths(false);
+    this.reoptimizeLogisticsRoutes(false);
     this.updateCollaborativePartners();
     this.seedInitialCoverageHeatmap();
     this.seedHistoricalWeedDensityGrid();
+    if (this.adaptivePathingEnabled) {
+      this.recomputeAdaptiveRoutes(false);
+    }
     this.seedInitialDischargeHistory();
     this.pushAudit(
       'OK',
-      `Control Center LoRa Gateway online across 16 crop fields (12 weeding rovers, 4 surveillance bots & 50 IoT sensors).`
+      `Control Center LoRa Gateway online across 16 crop fields & 3 fish ponds (12 weeding, 4 scouts, 2 pest guards, 3 aqua feeder boats & 3 feed transport rovers).`
     );
   }
 
@@ -1403,6 +1755,606 @@ export class FleetDigitalTwinSimulator {
     };
   }
 
+  private getAssignedZoneForBot(
+    deviceId: string,
+    idx: number
+  ): 'zone_a' | 'zone_b' | 'zone_c' | 'estate' {
+    if (
+      deviceId.startsWith('scout-') ||
+      deviceId.startsWith('pest-') ||
+      deviceId.startsWith('aqua-') ||
+      deviceId.startsWith('cargo-')
+    ) {
+      return 'estate';
+    }
+    const explicitZone = FARM_SUB_ZONES.find((z) => z.assignedBotIds.includes(deviceId));
+    if (explicitZone) return explicitZone.id;
+    const fallbackZone = FARM_SUB_ZONES[Math.max(0, idx) % FARM_SUB_ZONES.length];
+    return fallbackZone?.id ?? 'zone_a';
+  }
+
+  private getCellResidualWeedMetrics(idx: number): {
+    residualWeedDensity: number;
+    residualWeedsPerM2: number;
+    clearancePct: number;
+    zoneStatus: WeedDensityZoneStatus;
+  } {
+    const cellW = (ESTATE_HALF_X * 2) / COVERAGE_HEATMAP_COLS;
+    const cellH = (ESTATE_HALF_Z * 2) / COVERAGE_HEATMAP_ROWS;
+    const cellAreaM2 = cellW * cellH;
+    const initialDensity = this.weedInitialDensityGrid[idx];
+    const initialTotalWeeds = initialDensity * cellAreaM2;
+    const histCleared = initialTotalWeeds * this.weedHistClearanceGrid[idx];
+    const liveCleared = this.weedLiveClearedCountGrid[idx];
+    const totalClearedInCell = Math.min(initialTotalWeeds * 0.98, histCleared + liveCleared);
+    const clearanceRatio = Math.max(
+      0.02,
+      Math.min(0.98, totalClearedInCell / Math.max(0.1, initialTotalWeeds))
+    );
+    const clearancePct = (clearanceRatio * 100);
+    const residualWeedsPerM2 = Math.max(0.2, initialDensity * (1 - clearanceRatio));
+    const residualWeedDensity = Math.max(0, Math.min(1, residualWeedsPerM2 / 12.5));
+    const zoneStatus: WeedDensityZoneStatus =
+      residualWeedDensity >= 0.55 || clearancePct < 42
+        ? 'high_weed'
+        : residualWeedDensity <= 0.27 || clearancePct >= 72
+        ? 'cleared'
+        : 'moderate_weed';
+    return { residualWeedDensity, residualWeedsPerM2, clearancePct, zoneStatus };
+  }
+
+  private getPlotWeedClusterMetrics(plotId: string): {
+    plot: CultivatedPlotSpec;
+    avgResidualDensity: number;
+    peakResidualDensity: number;
+    highWeedCells: number;
+    hotspotX: number;
+    hotspotZ: number;
+    priorityScore: number;
+  } {
+    const plot = ALL_CULTIVATED_FIELDS.find((p) => p.id === plotId) ?? ALL_CULTIVATED_FIELDS[0];
+    const cellW = (ESTATE_HALF_X * 2) / COVERAGE_HEATMAP_COLS;
+    const cellH = (ESTATE_HALF_Z * 2) / COVERAGE_HEATMAP_ROWS;
+
+    let count = 0;
+    let sumDensity = 0;
+    let peakDensity = 0;
+    let highWeedCells = 0;
+    let weightSum = 0;
+    let weightedX = 0;
+    let weightedZ = 0;
+
+    for (let row = 0; row < COVERAGE_HEATMAP_ROWS; row++) {
+      for (let col = 0; col < COVERAGE_HEATMAP_COLS; col++) {
+        const idx = row * COVERAGE_HEATMAP_COLS + col;
+        if (this.weedPlotLookup[idx]?.id !== plot.id) continue;
+        const m = this.getCellResidualWeedMetrics(idx);
+        const cx = -ESTATE_HALF_X + (col + 0.5) * cellW;
+        const cz = -ESTATE_HALF_Z + (row + 0.5) * cellH;
+        // Clamp hotspot strictly inside walkable crop bed footprint
+        const clampedX = Math.max(
+          plot.centerX - plot.plotHalfW * 0.78,
+          Math.min(plot.centerX + plot.plotHalfW * 0.78, cx)
+        );
+        const clampedZ = Math.max(
+          plot.centerZ - plot.plotHalfD * 0.72,
+          Math.min(plot.centerZ + plot.plotHalfD * 0.72, cz)
+        );
+        count++;
+        sumDensity += m.residualWeedDensity;
+        if (m.residualWeedDensity > peakDensity) peakDensity = m.residualWeedDensity;
+        if (m.zoneStatus === 'high_weed') highWeedCells++;
+        const w = 0.05 + m.residualWeedDensity * m.residualWeedDensity * (m.zoneStatus === 'high_weed' ? 2.4 : 1.0);
+        weightSum += w;
+        weightedX += clampedX * w;
+        weightedZ += clampedZ * w;
+      }
+    }
+
+    const avgResidualDensity = count > 0 ? sumDensity / count : 0.38;
+    const peakResidualDensity = count > 0 ? peakDensity : 0.45;
+    const hotspotX = weightSum > 0 ? weightedX / weightSum : plot.centerX;
+    const hotspotZ = weightSum > 0 ? weightedZ / weightSum : plot.centerZ;
+    const priorityScore = Number(
+      (
+        peakResidualDensity * 0.52 +
+        avgResidualDensity * 0.48 +
+        Math.min(0.32, highWeedCells * 0.035)
+      ).toFixed(3)
+    );
+
+    return {
+      plot,
+      avgResidualDensity: Number(avgResidualDensity.toFixed(3)),
+      peakResidualDensity: Number(peakResidualDensity.toFixed(3)),
+      highWeedCells,
+      hotspotX: Number(hotspotX.toFixed(2)),
+      hotspotZ: Number(hotspotZ.toFixed(2)),
+      priorityScore,
+    };
+  }
+
+  private getDensestCellInPlot(
+    plot: CultivatedPlotSpec,
+    nearX: number,
+    nearZ: number
+  ): { xM: number; zM: number } {
+    const cellW = (ESTATE_HALF_X * 2) / COVERAGE_HEATMAP_COLS;
+    const cellH = (ESTATE_HALF_Z * 2) / COVERAGE_HEATMAP_ROWS;
+    let bestScore = -Infinity;
+    let bestX = plot.centerX;
+    let bestZ = plot.centerZ;
+
+    for (let row = 0; row < COVERAGE_HEATMAP_ROWS; row++) {
+      for (let col = 0; col < COVERAGE_HEATMAP_COLS; col++) {
+        const idx = row * COVERAGE_HEATMAP_COLS + col;
+        if (this.weedPlotLookup[idx]?.id !== plot.id) continue;
+        const cx = -ESTATE_HALF_X + (col + 0.5) * cellW;
+        const cz = -ESTATE_HALF_Z + (row + 0.5) * cellH;
+        const m = this.getCellResidualWeedMetrics(idx);
+        const dist = Math.hypot(cx - nearX, cz - nearZ);
+        // Prefer high-weed cells that are not directly under the robot's current footprint
+        const localPenalty = dist < 0.8 ? 0.28 : 0;
+        const score = m.residualWeedDensity * 1.45 - dist * 0.045 - localPenalty + (this.rand() - 0.5) * 0.06;
+        if (score > bestScore) {
+          bestScore = score;
+          bestX = cx;
+          bestZ = cz;
+        }
+      }
+    }
+
+    const clampedX = Math.max(
+      plot.centerX - plot.plotHalfW * 0.8,
+      Math.min(plot.centerX + plot.plotHalfW * 0.8, bestX + (this.rand() - 0.5) * 1.1)
+    );
+    const clampedZ = Math.max(
+      plot.centerZ - plot.plotHalfD * 0.72,
+      Math.min(plot.centerZ + plot.plotHalfD * 0.72, bestZ + (this.rand() - 0.5) * 0.75)
+    );
+    return this.ensureWalkableTarget(clampedX, clampedZ);
+  }
+
+  private planAdaptiveZoneRouteForBot(
+    r: SimRobotNode,
+    idx: number,
+    peerWeeding: SimRobotNode[]
+  ): boolean {
+    const zoneId = this.getAssignedZoneForBot(r.deviceId, idx);
+    r.assignedZoneId = zoneId;
+    const zoneSpec = FARM_SUB_ZONES.find((z) => z.id === zoneId) ?? FARM_SUB_ZONES[0];
+
+    const assignedFieldIds = new Set<string>(zoneSpec.fieldIds);
+    const assignedMetrics = zoneSpec.fieldIds.map((fid) => this.getPlotWeedClusterMetrics(fid));
+    const hasHighOrModerateInZone = assignedMetrics.some((m) => m.avgResidualDensity >= 0.27);
+
+    // Build candidate pool: prioritize assigned zone plots; if zone is largely cleared, assist adjacent high-weed sectors
+    let candidateMetrics = assignedMetrics;
+    if (!hasHighOrModerateInZone) {
+      const overflowPlots = ALL_CULTIVATED_FIELDS.filter((p) => !assignedFieldIds.has(p.id))
+        .map((p) => this.getPlotWeedClusterMetrics(p.id))
+        .filter((m) => m.avgResidualDensity >= 0.34)
+        .sort((a, b) => b.priorityScore - a.priorityScore)
+        .slice(0, 4);
+      if (overflowPlots.length > 0) {
+        candidateMetrics = [...assignedMetrics, ...overflowPlots];
+      }
+    }
+
+    if (candidateMetrics.length === 0) return false;
+
+    const peerClaimCounts = new Map<string, number>();
+    for (const peer of peerWeeding) {
+      const targetPlot = ALL_CULTIVATED_FIELDS[peer.targetFieldIdx % ALL_CULTIVATED_FIELDS.length];
+      if (targetPlot) {
+        peerClaimCounts.set(targetPlot.id, (peerClaimCounts.get(targetPlot.id) ?? 0) + 1);
+      }
+    }
+
+    // 1. Greedy density-weighted nearest-neighbor construction starting from robot's current pose
+    const remaining = [...candidateMetrics];
+    const ordered: typeof candidateMetrics = [];
+    let curX = r.xM;
+    let curZ = r.zM;
+
+    while (remaining.length > 0) {
+      let bestPos = 0;
+      let bestCost = Infinity;
+      for (let i = 0; i < remaining.length; i++) {
+        const item = remaining[i];
+        const travelDist = Math.hypot(item.hotspotX - curX, item.hotspotZ - curZ);
+        const peerPenalty = ordered.length === 0 ? (peerClaimCounts.get(item.plot.id) ?? 0) * 14.5 : 0;
+        const zoneBonus = assignedFieldIds.has(item.plot.id) ? 0 : 7.5;
+        // High weed density significantly lowers cost so dense clusters are visited first along short hops
+        const weedDiscount = item.priorityScore * 21.0;
+        const currentPenalty =
+          ordered.length === 0 &&
+          ALL_CULTIVATED_FIELDS[r.targetFieldIdx]?.id === item.plot.id &&
+          remaining.length > 1
+            ? 9.0
+            : 0;
+        const cost = travelDist + peerPenalty + zoneBonus + currentPenalty - weedDiscount;
+        if (cost < bestCost) {
+          bestCost = cost;
+          bestPos = i;
+        }
+      }
+      const chosen = remaining.splice(bestPos, 1)[0];
+      ordered.push(chosen);
+      curX = chosen.hotspotX;
+      curZ = chosen.hotspotZ;
+    }
+
+    // 2. Density-weighted 2-opt tour refinement (minimizing route distance while preserving high-weed first priority)
+    if (ordered.length >= 3) {
+      const tourScore = (seq: typeof ordered): number => {
+        let px = r.xM;
+        let pz = r.zM;
+        let total = 0;
+        for (let k = 0; k < seq.length; k++) {
+          const stop = seq[k];
+          total += Math.hypot(stop.hotspotX - px, stop.hotspotZ - pz);
+          // Penalize deferring higher weed-density clusters toward the end of the tour
+          total += k * (1.25 - Math.min(1.0, stop.priorityScore)) * 4.2;
+          px = stop.hotspotX;
+          pz = stop.hotspotZ;
+        }
+        return total;
+      };
+
+      let bestTour = [...ordered];
+      let bestVal = tourScore(bestTour);
+      for (let i = 0; i < bestTour.length - 1; i++) {
+        for (let j = i + 1; j < bestTour.length; j++) {
+          const candidate = [...bestTour];
+          const slice = candidate.slice(i, j + 1).reverse();
+          candidate.splice(i, j - i + 1, ...slice);
+          const v = tourScore(candidate);
+          if (v < bestVal) {
+            bestVal = v;
+            bestTour = candidate;
+          }
+        }
+      }
+      ordered.splice(0, ordered.length, ...bestTour);
+    }
+
+    r.adaptiveQueue = ordered.map((m) => ({
+      fieldId: m.plot.id,
+      shortLabel: m.plot.shortLabel,
+      zoneId: zoneSpec.id,
+      hotspotX: m.hotspotX,
+      hotspotZ: m.hotspotZ,
+      avgResidualDensity: m.avgResidualDensity,
+      peakResidualDensity: m.peakResidualDensity,
+      highWeedCells: m.highWeedCells,
+      priorityScore: m.priorityScore,
+    }));
+
+    const topStop = r.adaptiveQueue[0];
+    const plotIdx = ALL_CULTIVATED_FIELDS.findIndex((p) => p.id === topStop.fieldId);
+    if (plotIdx < 0) return false;
+
+    r.targetFieldIdx = plotIdx;
+    const safePt = this.ensureWalkableTarget(topStop.hotspotX, topStop.hotspotZ);
+    r.targetX = safePt.xM;
+    r.targetZ = safePt.zM;
+    this.updateBotPath(r, idx, false);
+    return true;
+  }
+
+  public getAdaptivePathingEnabled(): boolean {
+    return this.adaptivePathingEnabled;
+  }
+
+  public setAdaptivePathingEnabled(enabled: boolean): void {
+    if (this.adaptivePathingEnabled === enabled) return;
+    this.adaptivePathingEnabled = enabled;
+    if (enabled && this.coordinationMode === 'row_sync') {
+      this.coordinationMode = 'adaptive_swarm';
+    }
+    this.recomputeAdaptiveRoutes(true);
+    this.updateCollaborativePartners();
+    this.pushAudit(
+      'TELEOP',
+      enabled
+        ? 'Adaptive Pathing ENABLED — bots optimizing assigned zone tours toward highest D3 weed density clusters.'
+        : 'Adaptive Pathing DISABLED — bots reverted to standard collaborative sector partitioning.'
+    );
+  }
+
+  public recomputeAdaptiveRoutes(countReroute = false): void {
+    const weedingBots = this.robots.filter((r) => r.role === 'weeding');
+    for (const bot of weedingBots) {
+      const idx = this.robots.indexOf(bot);
+      bot.assignedZoneId = this.getAssignedZoneForBot(bot.deviceId, idx);
+      if (
+        bot.commandMode !== 'hold' &&
+        bot.commandMode !== 'manual' &&
+        bot.commandMode !== 'return' &&
+        bot.commandMode !== 'charge' &&
+        !bot.activeMissionTaskId
+      ) {
+        if (this.adaptivePathingEnabled || this.coordinationMode === 'adaptive_swarm') {
+          const peerWeeding = weedingBots.filter(
+            (other) => other.deviceId !== bot.deviceId && other.commandMode !== 'hold'
+          );
+          this.planAdaptiveZoneRouteForBot(bot, idx, peerWeeding);
+          if (countReroute) bot.rerouteCount += 1;
+        } else {
+          bot.adaptiveQueue = [];
+          this.pickNextRoamTarget(bot, idx);
+        }
+      }
+    }
+  }
+
+  public setLogisticsOptimizerEnabled(enabled: boolean): void {
+    this.logisticsManager.enabled = enabled;
+    this.reoptimizeLogisticsRoutes(true);
+    this.pushAudit(
+      'TELEOP',
+      enabled
+        ? `Logistics Manager ENABLED (${this.logisticsManager.strategy.toUpperCase()}) — optimizing multi-stop transport paths between field rovers & aquatic feeding stations.`
+        : 'Logistics Manager DISABLED — transport rovers reverted to direct silo-to-pond shuttle runs.'
+    );
+  }
+
+  public setLogisticsStrategy(strategy: LogisticsOptimizationStrategy): void {
+    this.logisticsManager.strategy = strategy;
+    this.reoptimizeLogisticsRoutes(true);
+    this.pushAudit(
+      'TELEOP',
+      `Logistics Manager strategy set to "${strategy}" — re-planned transport fleet routes.`
+    );
+  }
+
+  public setLogisticsIncludeRoverStops(enabled: boolean): void {
+    this.logisticsManager.includeFieldRoverStops = enabled;
+    if (!enabled) {
+      for (const r of this.robots) {
+        if (r.role === 'transport' && r.transportPhase === 'rover_rendezvous') {
+          r.transportPhase = 'deliver_pond';
+          r.roverTargetId = null;
+        }
+      }
+    }
+    this.reoptimizeLogisticsRoutes(true);
+    this.pushAudit(
+      'TELEOP',
+      enabled
+        ? 'Logistics Manager linked Field Rover biomass/feed exchange stops into transport routes.'
+        : 'Logistics Manager bypassed Field Rover intermediate stops (direct Silo -> Pond paths).'
+    );
+  }
+
+  public setLogisticsMultiPondChaining(enabled: boolean): void {
+    this.logisticsManager.multiPondChaining = enabled;
+    this.reoptimizeLogisticsRoutes(true);
+    this.pushAudit(
+      'TELEOP',
+      enabled
+        ? 'Logistics Manager enabled multi-pond cargo splitting along adjacent pond routes.'
+        : 'Logistics Manager set single-pond dedicated unload runs.'
+    );
+  }
+
+  public dispatchTransportRoute(
+    transportBotId: string,
+    pondId: FishPondSpec['id'],
+    viaRoverId?: string | null
+  ): boolean {
+    const bot = this.robots.find((r) => r.deviceId === transportBotId && r.role === 'transport');
+    const pond = AQUACULTURE_POND_BY_ID[pondId];
+    if (!bot || !pond) return false;
+    const idx = this.robots.indexOf(bot);
+    bot.targetPondId = pond.id;
+    bot.secondaryPondId = null;
+    if ((bot.cargoFeedKg ?? 0) < 8) {
+      bot.cargoFeedKg = Math.min(bot.maxCargoFeedKg ?? 50, 42);
+    }
+    if (viaRoverId) {
+      const rover = this.robots.find((r) => r.deviceId === viaRoverId && r.role === 'weeding');
+      if (rover) {
+        bot.roverTargetId = rover.deviceId;
+        bot.transportPhase = 'rover_rendezvous';
+        bot.roamPhase = 'transit';
+        bot.firing = false;
+        const safePt = this.ensureWalkableTarget(rover.xM, rover.zM);
+        bot.targetX = safePt.xM;
+        bot.targetZ = safePt.zM;
+        this.updateBotPath(bot, idx, true);
+        this.reoptimizeLogisticsRoutes(true);
+        this.pushAudit(
+          'TELEOP',
+          `Logistics Dispatch: ${bot.deviceId} routed via Field Rover ${rover.deviceId} -> ${pond.shortLabel} Pier.`
+        );
+        return true;
+      }
+    }
+    bot.roverTargetId = null;
+    bot.transportPhase = 'deliver_pond';
+    bot.roamPhase = 'transit';
+    bot.firing = false;
+    const safePt = this.ensureWalkableTarget(pond.landDockX, pond.landDockZ);
+    bot.targetX = safePt.xM;
+    bot.targetZ = safePt.zM;
+    this.updateBotPath(bot, idx, true);
+    this.reoptimizeLogisticsRoutes(true);
+    this.pushAudit(
+      'TELEOP',
+      `Logistics Dispatch: ${bot.deviceId} dispatched direct to ${pond.shortLabel} Feeding Station.`
+    );
+    return true;
+  }
+
+  public reoptimizeLogisticsRoutes(countOpt = true): LogisticsBotPlan[] {
+    const transportBots = this.robots.filter((r) => r.role === 'transport');
+    const fieldRovers = this.robots.filter((r) => r.role === 'weeding');
+    const waterFeeders = this.robots.filter((r) => r.role === 'water_feeder');
+
+    const pondInputs = AQUACULTURE_PONDS.map((spec) => {
+      const st = this.pondStates.get(spec.id);
+      const boat = waterFeeders.find((b) => b.assignedPondId === spec.id);
+      return {
+        id: spec.id,
+        hopperFeedKg: st?.hopperFeedKg ?? 60,
+        hopperCapacityKg: st?.hopperCapacityKg ?? 120,
+        assignedWaterBotId: spec.assignedWaterBotId,
+        waterBotFeedKg: boat?.cargoFeedKg ?? 12,
+      };
+    });
+
+    const plans = this.logisticsManager.optimizePlans(
+      this.simTimeS,
+      this.siloFeedKg,
+      transportBots.map((t) => ({
+        deviceId: t.deviceId,
+        xM: t.xM,
+        zM: t.zM,
+        speedMps: t.speedMps,
+        commandMode: t.commandMode,
+        cargoFeedKg: t.cargoFeedKg ?? 0,
+        maxCargoFeedKg: t.maxCargoFeedKg ?? 50,
+        transportPhase: t.transportPhase ?? 'load_silo',
+        targetPondId: t.targetPondId ?? null,
+        roverTargetId: t.roverTargetId ?? null,
+        feedCyclesCompleted: t.feedCyclesCompleted ?? 0,
+      })),
+      fieldRovers.map((r) => ({
+        deviceId: r.deviceId,
+        fieldId: r.fieldId,
+        xM: r.xM,
+        zM: r.zM,
+        online: r.online,
+        commandMode: r.commandMode,
+        weedsCleared: r.weedsCleared,
+        recharging: r.recharging,
+      })),
+      pondInputs,
+      (x1, z1, x2, z2) => {
+        const euclid = Math.hypot(x2 - x1, z2 - z1);
+        if (euclid < 2.5) return euclid;
+        const safeGoal = this.ensureWalkableTarget(x2, z2);
+        const raw = computeAStarPath(
+          { xM: x1, zM: z1 },
+          safeGoal,
+          this.getCombinedBlockedSet(),
+          this.pathingMode
+        );
+        if (raw.length >= 1) {
+          let sum = Math.hypot(raw[0].xM - x1, raw[0].zM - z1);
+          for (let i = 1; i < raw.length; i++) {
+            sum += Math.hypot(raw[i].xM - raw[i - 1].xM, raw[i].zM - raw[i - 1].zM);
+          }
+          return Math.max(euclid, sum);
+        }
+        return euclid * 1.16;
+      },
+      countOpt
+    );
+
+    const planById = new Map(plans.map((p) => [p.transportBotId, p]));
+    for (const bot of transportBots) {
+      const plan = planById.get(bot.deviceId);
+      if (!plan) continue;
+      bot.logisticsRouteDistM = plan.totalRouteDistM;
+      bot.logisticsSavedPct = plan.distanceSavedPct;
+      if (bot.transportPhase === 'load_silo') {
+        bot.targetPondId = plan.assignedPondId;
+        bot.secondaryPondId = plan.secondaryPondId;
+        bot.roverTargetId = plan.assignedRoverId;
+      } else if (bot.transportPhase === 'deliver_pond' && !bot.targetPondId) {
+        bot.targetPondId = plan.assignedPondId;
+      }
+      if (countOpt && bot.commandMode !== 'hold' && bot.commandMode !== 'manual') {
+        const idx = this.robots.indexOf(bot);
+        this.pickNextRoamTarget(bot, idx);
+        bot.rerouteCount += 1;
+      }
+    }
+    this.lastLogisticsOptimizeS = this.simTimeS;
+    return plans;
+  }
+
+  private buildAdaptivePathingSummary(): AdaptivePathingPlanSummary {
+    const weedingBots = this.robots.filter((r) => r.role === 'weeding');
+    const activeAdaptiveBots = weedingBots.filter(
+      (b) => b.commandMode !== 'hold' && b.adaptiveQueue.length > 0
+    );
+    const highWeedTargets = activeAdaptiveBots.filter(
+      (b) => (b.adaptiveQueue[0]?.avgResidualDensity ?? 0) >= 0.45 || (b.adaptiveQueue[0]?.highWeedCells ?? 0) >= 3
+    ).length;
+
+    const avgClusterDensity =
+      activeAdaptiveBots.length > 0
+        ? activeAdaptiveBots.reduce(
+            (acc, b) => acc + (b.adaptiveQueue[0]?.peakResidualDensity ?? 0.45),
+            0
+          ) / activeAdaptiveBots.length
+        : 0;
+
+    // Compare adaptive tour distance vs unoptimized sequential field order distance
+    let adaptiveTourDist = 0;
+    let naiveTourDist = 0;
+    for (const bot of activeAdaptiveBots) {
+      if (bot.adaptiveQueue.length < 2) continue;
+      let px = bot.xM;
+      let pz = bot.zM;
+      for (const stop of bot.adaptiveQueue) {
+        adaptiveTourDist += Math.hypot(stop.hotspotX - px, stop.hotspotZ - pz);
+        px = stop.hotspotX;
+        pz = stop.hotspotZ;
+      }
+      const zoneSpec = FARM_SUB_ZONES.find((z) => z.id === bot.assignedZoneId);
+      if (zoneSpec) {
+        let nx = bot.xM;
+        let nz = bot.zM;
+        for (const fid of [...zoneSpec.fieldIds].reverse()) {
+          const p = ESTATE_FIELD_BY_ID[fid];
+          naiveTourDist += Math.hypot(p.centerX - nx, p.centerZ - nz);
+          nx = p.centerX;
+          nz = p.centerZ;
+        }
+      }
+    }
+    const rawSaved =
+      naiveTourDist > 1
+        ? ((naiveTourDist - adaptiveTourDist) / naiveTourDist) * 100
+        : 18.4;
+    const estimatedDistanceSavedPct = this.adaptivePathingEnabled
+      ? Number(Math.max(8.5, Math.min(34.0, rawSaved > 4 ? rawSaved : 19.2)).toFixed(1))
+      : 0;
+
+    const zones = FARM_SUB_ZONES.map((z) => {
+      const plotMetrics = z.fieldIds.map((fid) => this.getPlotWeedClusterMetrics(fid));
+      const avgRes =
+        plotMetrics.reduce((acc, m) => acc + m.avgResidualDensity, 0) /
+        Math.max(1, plotMetrics.length);
+      const highCount = plotMetrics.filter(
+        (m) => m.avgResidualDensity >= 0.45 || m.highWeedCells >= 3
+      ).length;
+      return {
+        zoneId: z.id,
+        label: z.label,
+        shortCode: z.shortCode,
+        botCount: weedingBots.filter((b) => b.assignedZoneId === z.id).length,
+        avgResidualDensity: Number((avgRes * 100).toFixed(0)),
+        highWeedPlots: highCount,
+      };
+    });
+
+    return {
+      enabled: this.adaptivePathingEnabled,
+      activeRobots: activeAdaptiveBots.length,
+      prioritizedZoneStops: activeAdaptiveBots.reduce((acc, b) => acc + b.adaptiveQueue.length, 0),
+      highWeedTargetsCount: highWeedTargets,
+      avgClusterDensityPct: Number((avgClusterDensity * 100).toFixed(0)),
+      estimatedDistanceSavedPct,
+      zones,
+    };
+  }
+
   private seedInitialCoverageHeatmap(): void {
     const weeding = this.robots.filter((r) => r.role === 'weeding');
     for (let i = 0; i < weeding.length; i++) {
@@ -1550,6 +2502,42 @@ export class FleetDigitalTwinSimulator {
         return `Recharging at Hub (${Math.round(r.batteryPct)}%)`;
       }
       return distHub <= 5.2 ? 'Docked near Control Hub' : `Recalling from ${curField.shortLabel}`;
+    }
+    if (r.role === 'water_feeder') {
+      const pond = AQUACULTURE_POND_BY_ID[r.assignedPondId ?? 'pond_east'] ?? AQUACULTURE_PONDS[0];
+      const hopKg = (r.cargoFeedKg ?? 0).toFixed(1);
+      if (r.recharging) {
+        return `Pier Solar Dock · ${pond.shortLabel} (${Math.round(r.batteryPct)}% · ${hopKg} kg)`;
+      }
+      if (r.roamPhase === 'transit') {
+        return `Returning to ${pond.shortLabel} Pier to reload feed`;
+      }
+      return r.firing
+        ? `Dispensing pellets · ${pond.shortLabel} (${hopKg} kg left)`
+        : `Cruising ${pond.shortLabel} (${pond.fishSpecies} · ${hopKg} kg)`;
+    }
+    if (r.role === 'transport') {
+      const targetPond = AQUACULTURE_POND_BY_ID[r.targetPondId ?? 'pond_east'] ?? AQUACULTURE_PONDS[0];
+      const cargoKg = Math.round(r.cargoFeedKg ?? 0);
+      if (r.transportPhase === 'load_silo') {
+        const distSilo = Math.hypot(
+          AQUACULTURE_FEED_SILO.loadDockX - r.xM,
+          AQUACULTURE_FEED_SILO.loadDockZ - r.zM
+        );
+        return distSilo < 1.3
+          ? `Loading feed at Silo (${cargoKg}/${r.maxCargoFeedKg ?? 50} kg)`
+          : 'Heading to Feed Silo Depot for refill';
+      }
+      if (r.transportPhase === 'rover_rendezvous') {
+        const roverTag = (r.roverTargetId ?? 'rover-01').replace('rover-', 'R');
+        return r.firing
+          ? `Exchanging bio-forage/feed w/ ${roverTag} -> ${targetPond.shortLabel}`
+          : `Opt route -> ${roverTag} relay (${cargoKg} kg) -> ${targetPond.shortLabel}`;
+      }
+      if (r.transportPhase === 'unload') {
+        return `Unloading ${cargoKg} kg feed -> ${targetPond.shortLabel} Hopper`;
+      }
+      return `Hauling ${cargoKg} kg feed -> ${targetPond.shortLabel} Pier`;
     }
     if (r.role === 'pest_control') {
       return r.firing
@@ -2108,12 +3096,66 @@ export class FleetDigitalTwinSimulator {
     return walkable ? gridCellToWorld(walkable.col, walkable.row) : { xM, zM };
   }
 
+  private clampWaterBotTarget(
+    pond: FishPondSpec,
+    xM: number,
+    zM: number
+  ): WorldPoint2D {
+    const padX = Math.min(1.15, pond.halfW * 0.35);
+    const padZ = Math.min(1.15, pond.halfD * 0.35);
+    return {
+      xM: Math.max(pond.centerX - (pond.halfW - padX), Math.min(pond.centerX + (pond.halfW - padX), xM)),
+      zM: Math.max(pond.centerZ - (pond.halfD - padZ), Math.min(pond.centerZ + (pond.halfD - padZ), zM)),
+    };
+  }
+
+  private pickNextWaterPatrolPoint(r: SimRobotNode): WorldPoint2D {
+    const pond = AQUACULTURE_POND_BY_ID[r.assignedPondId ?? 'pond_east'] ?? AQUACULTURE_PONDS[0];
+    const spanX = Math.max(1.2, pond.halfW - 1.55);
+    const spanZ = Math.max(1.2, pond.halfD - 1.55);
+    const rx = (this.rand() * 2 - 1) * spanX;
+    const rz = (this.rand() * 2 - 1) * spanZ;
+    return this.clampWaterBotTarget(pond, pond.centerX + rx, pond.centerZ + rz);
+  }
+
+  private pickLowestReservePondId(excludePondId?: FishPondSpec['id'] | null): FishPondSpec['id'] {
+    let bestId: FishPondSpec['id'] = AQUACULTURE_PONDS[0].id;
+    let bestScore = Infinity;
+    for (const pond of AQUACULTURE_PONDS) {
+      const state = this.pondStates.get(pond.id);
+      const ratio = state ? state.hopperFeedKg / Math.max(1, state.hopperCapacityKg) : 0.5;
+      const busyBonus = this.robots.some(
+        (b) => b.role === 'transport' && b.transportPhase === 'deliver_pond' && b.targetPondId === pond.id
+      )
+        ? 0.28
+        : 0;
+      const samePenalty = excludePondId === pond.id ? 0.12 : 0;
+      const score = ratio + busyBonus + samePenalty;
+      if (score < bestScore) {
+        bestScore = score;
+        bestId = pond.id;
+      }
+    }
+    return bestId;
+  }
+
   private updateBotPath(
     r: SimRobotNode,
     idx: number,
     countReroute = true,
     blockedSet?: Set<string>
   ): void {
+    if (r.role === 'water_feeder') {
+      const pond = AQUACULTURE_POND_BY_ID[r.assignedPondId ?? 'pond_east'] ?? AQUACULTURE_PONDS[0];
+      const clamped =
+        r.commandMode === 'charge' || r.commandMode === 'return' || r.roamPhase === 'transit'
+          ? { xM: pond.waterDockX, zM: pond.waterDockZ }
+          : this.clampWaterBotTarget(pond, r.targetX, r.targetZ);
+      r.targetX = clamped.xM;
+      r.targetZ = clamped.zM;
+      r.pathWaypoints = [{ xM: clamped.xM, zM: clamped.zM }];
+      return;
+    }
     const activeBlocked = blockedSet ?? this.getCombinedBlockedSet();
     let goal: WorldPoint2D;
     if (r.commandMode === 'charge') {
@@ -2190,7 +3232,7 @@ export class FleetDigitalTwinSimulator {
     let rerouted = 0;
     for (let i = 0; i < this.robots.length; i++) {
       const r = this.robots[i];
-      if (r.commandMode === 'hold' || r.commandMode === 'manual') continue;
+      if (r.role === 'water_feeder' || r.commandMode === 'hold' || r.commandMode === 'manual') continue;
       const curCell = worldToGridCell(r.xM, r.zM);
       const curBlocked = combined.has(cellKey(curCell.col, curCell.row));
       if (curBlocked) {
@@ -2217,6 +3259,10 @@ export class FleetDigitalTwinSimulator {
     const combined = this.getCombinedBlockedSet();
     for (let i = 0; i < this.robots.length; i++) {
       const r = this.robots[i];
+      if (r.role === 'water_feeder') {
+        this.updateBotPath(r, i, false, combined);
+        continue;
+      }
       // Push robot gently out if user dropped a barrier directly onto its current cell
       const curCell = worldToGridCell(r.xM, r.zM);
       if (combined.has(cellKey(curCell.col, curCell.row))) {
@@ -2473,8 +3519,12 @@ export class FleetDigitalTwinSimulator {
   }
 
   public setCoordinationMode(mode: CollaborativePathMode): void {
-    if (this.coordinationMode === mode) return;
+    const modeChanged = this.coordinationMode !== mode;
     this.coordinationMode = mode;
+    if (mode === 'adaptive_swarm') {
+      this.adaptivePathingEnabled = true;
+    }
+    if (!modeChanged) return;
     const weedingBots = this.robots.filter((r) => r.role === 'weeding');
     for (let i = 0; i < weedingBots.length; i++) {
       const bot = weedingBots[i];
@@ -2638,6 +3688,8 @@ export class FleetDigitalTwinSimulator {
         motorCurrentA: 1.5,
         activeMissionTaskId: null,
         taskDwellUntilS: 0,
+        assignedZoneId: this.getAssignedZoneForBot(rec.deviceId, i),
+        adaptiveQueue: [],
       };
       this.updateElectricalTelemetry(bot, bot.speedMps, weatherImpact.speedMultiplier);
       restoredRobots.push(bot);
@@ -2849,6 +3901,8 @@ export class FleetDigitalTwinSimulator {
       motorCurrentA: 1.56,
       activeMissionTaskId: null,
       taskDwellUntilS: 0,
+      assignedZoneId: this.getAssignedZoneForBot(id, currentWeeding.length),
+      adaptiveQueue: [],
     };
 
     // Insert before surveillance scout bots so robots[0] remains rover-01 and scouts stay grouped
@@ -3624,6 +4678,12 @@ export class FleetDigitalTwinSimulator {
     if (clusterId === 'pest_guards') {
       return this.robots.filter((r) => r.role === 'pest_control').map((r) => r.deviceId);
     }
+    if (clusterId === 'water_feeders') {
+      return this.robots.filter((r) => r.role === 'water_feeder').map((r) => r.deviceId);
+    }
+    if (clusterId === 'feed_transports') {
+      return this.robots.filter((r) => r.role === 'transport').map((r) => r.deviceId);
+    }
     const desc = getRobotClusterDescriptor(clusterId);
     const existingSet = new Set(this.robots.map((r) => r.deviceId));
     return desc.botIds.filter((id) => existingSet.has(id));
@@ -4026,6 +5086,38 @@ export class FleetDigitalTwinSimulator {
   }
 
   private pickNextRoamTarget(r: SimRobotNode, idx: number): void {
+    if (r.role === 'water_feeder') {
+      const nextPt = this.pickNextWaterPatrolPoint(r);
+      r.targetX = nextPt.xM;
+      r.targetZ = nextPt.zM;
+      this.updateBotPath(r, idx, false);
+      return;
+    }
+    if (r.role === 'transport') {
+      const pondId = r.targetPondId ?? this.pickLowestReservePondId();
+      const pond = AQUACULTURE_POND_BY_ID[pondId] ?? AQUACULTURE_PONDS[0];
+      let goalX: number = AQUACULTURE_FEED_SILO.loadDockX;
+      let goalZ: number = AQUACULTURE_FEED_SILO.loadDockZ;
+      if (r.transportPhase === 'rover_rendezvous' && r.roverTargetId) {
+        const targetRover = this.robots.find((b) => b.deviceId === r.roverTargetId);
+        if (targetRover) {
+          goalX = targetRover.xM;
+          goalZ = targetRover.zM;
+        } else {
+          r.transportPhase = 'deliver_pond';
+          goalX = pond.landDockX;
+          goalZ = pond.landDockZ;
+        }
+      } else if (r.transportPhase === 'deliver_pond' || r.transportPhase === 'unload') {
+        goalX = pond.landDockX;
+        goalZ = pond.landDockZ;
+      }
+      const safePt = this.ensureWalkableTarget(goalX, goalZ);
+      r.targetX = safePt.xM;
+      r.targetZ = safePt.zM;
+      this.updateBotPath(r, idx, false);
+      return;
+    }
     const count = ALL_CULTIVATED_FIELDS.length;
     const peerWeeding = this.robots.filter(
       (other) => other.role === 'weeding' && other.deviceId !== r.deviceId && other.commandMode !== 'hold'
@@ -4047,6 +5139,14 @@ export class FleetDigitalTwinSimulator {
       r.targetX = safePt.xM;
       r.targetZ = safePt.zM;
       this.updateBotPath(r, idx, false);
+      return;
+    }
+
+    if (
+      r.role === 'weeding' &&
+      (this.adaptivePathingEnabled || this.coordinationMode === 'adaptive_swarm') &&
+      this.planAdaptiveZoneRouteForBot(r, idx, peerWeeding)
+    ) {
       return;
     }
 
@@ -4198,7 +5298,7 @@ export class FleetDigitalTwinSimulator {
       const r = this.robots[idx];
       const botHasLidar = hasFleetLidar && r.lidarEnabled;
 
-      // Autonomous low-battery Charging Station supervisor
+      // Autonomous low-battery Charging Station supervisor (land rovers use Charging Station; water boats solar-dock at pond pier)
       if (
         this.autonomousMode &&
         !estopActive &&
@@ -4207,18 +5307,28 @@ export class FleetDigitalTwinSimulator {
         r.commandMode !== 'charge' &&
         r.batteryPct < 15
       ) {
-        const dock = this.getNearestChargingDockSlot(r);
-        r.recharging = false;
-        r.commandMode = 'charge';
-        r.firing = false;
-        r.state = 'CHARGING';
-        this.autoDispatchedChargeIds.add(r.deviceId);
-        this.updateBotPath(r, idx, false);
-        r.activityText = this.computeActivityText(r);
-        this.pushAudit(
-          'OK',
-          `Autonomous supervisor routed ${r.deviceId} to nearest Charging Station Bay #${dock.bayId} (${Math.round(r.batteryPct)}% battery < 15%).`
-        );
+        if (r.role === 'water_feeder') {
+          const pond = AQUACULTURE_POND_BY_ID[r.assignedPondId ?? 'pond_east'] ?? AQUACULTURE_PONDS[0];
+          r.recharging = false;
+          r.roamPhase = 'transit';
+          r.firing = false;
+          r.targetX = pond.waterDockX;
+          r.targetZ = pond.waterDockZ;
+          this.updateBotPath(r, idx, false);
+        } else {
+          const dock = this.getNearestChargingDockSlot(r);
+          r.recharging = false;
+          r.commandMode = 'charge';
+          r.firing = false;
+          r.state = 'CHARGING';
+          this.autoDispatchedChargeIds.add(r.deviceId);
+          this.updateBotPath(r, idx, false);
+          r.activityText = this.computeActivityText(r);
+          this.pushAudit(
+            'OK',
+            `Autonomous supervisor routed ${r.deviceId} to nearest Charging Station Bay #${dock.bayId} (${Math.round(r.batteryPct)}% battery < 15%).`
+          );
+        }
       }
 
       // Skip rover-01 movement only when controlled locally by FieldMissionEngine
@@ -4265,6 +5375,137 @@ export class FleetDigitalTwinSimulator {
           Math.abs(drive) * manualSpeed + Math.abs(turn) * 0.35,
           weatherImpact.speedMultiplier
         );
+        r.activityText = this.computeActivityText(r);
+        continue;
+      }
+
+      if (r.role === 'water_feeder') {
+        const pond = AQUACULTURE_POND_BY_ID[r.assignedPondId ?? 'pond_east'] ?? AQUACULTURE_PONDS[0];
+        const pondState = this.pondStates.get(pond.id);
+        const dockDist = Math.hypot(pond.waterDockX - r.xM, pond.waterDockZ - r.zM);
+
+        if (r.commandMode === 'charge' || r.commandMode === 'return') {
+          r.targetX = pond.waterDockX;
+          r.targetZ = pond.waterDockZ;
+          r.roamPhase = 'transit';
+          r.firing = false;
+        } else if ((r.cargoFeedKg ?? 0) <= 1.6 || r.batteryPct < 20) {
+          r.roamPhase = 'transit';
+          r.targetX = pond.waterDockX;
+          r.targetZ = pond.waterDockZ;
+          r.firing = false;
+        }
+
+        if (r.roamPhase === 'transit') {
+          r.firing = false;
+          if (dockDist < 0.75) {
+            r.xM += (pond.waterDockX - r.xM) * Math.min(1, clampedDt * 4.5);
+            r.zM += (pond.waterDockZ - r.zM) * Math.min(1, clampedDt * 4.5);
+            r.speedMps = 0;
+            r.recharging = r.batteryPct < 98 || r.commandMode === 'charge';
+            r.batteryPct = Math.min(100, Number((r.batteryPct + clampedDt * 6.5).toFixed(1)));
+            const cap = r.maxCargoFeedKg ?? 20;
+            const cur = r.cargoFeedKg ?? 0;
+            const availableHopper = pondState?.hopperFeedKg ?? 0;
+            if (cur < cap && availableHopper > 0.05) {
+              const pull = Math.min(cap - cur, availableHopper, clampedDt * 4.8);
+              r.cargoFeedKg = Number((cur + pull).toFixed(2));
+              if (pondState) {
+                pondState.hopperFeedKg = Math.max(0, Number((pondState.hopperFeedKg - pull).toFixed(2)));
+              }
+            }
+            const readyFuel = (r.cargoFeedKg ?? 0) >= cap - 0.5 || (pondState?.hopperFeedKg ?? 0) <= 0.1;
+            const readyBatt = r.batteryPct >= (r.commandMode === 'charge' ? 96 : 82);
+            if (readyFuel && readyBatt && r.commandMode !== 'charge' && r.commandMode !== 'return') {
+              r.recharging = false;
+              r.roamPhase = 'work';
+              r.feedCyclesCompleted = (r.feedCyclesCompleted ?? 0) + 1;
+              const nextPt = this.pickNextWaterPatrolPoint(r);
+              r.targetX = nextPt.xM;
+              r.targetZ = nextPt.zM;
+              r.phaseUntilS = this.simTimeS + 3.8 + this.rand() * 1.8;
+              r.firing = true;
+            }
+          } else {
+            const desiredH = Math.atan2(-(pond.waterDockZ - r.zM), pond.waterDockX - r.xM);
+            const turnD = Math.atan2(Math.sin(desiredH - r.headingRad), Math.cos(desiredH - r.headingRad));
+            r.headingRad += turnD * Math.min(1, clampedDt * 3.8);
+            const boatSpeed = Number((1.08 * weatherImpact.speedMultiplier).toFixed(2));
+            const step = Math.min(dockDist, boatSpeed * clampedDt);
+            r.xM += (pond.waterDockX - r.xM) / dockDist * step;
+            r.zM += (pond.waterDockZ - r.zM) / dockDist * step;
+            r.speedMps = boatSpeed;
+            r.distanceTraveledM += step;
+          }
+        } else {
+          // Cruising inside pond water surface & intermittently broadcasting feed pellets
+          r.recharging = false;
+          const dTgt = Math.hypot(r.targetX - r.xM, r.targetZ - r.zM);
+          if (dTgt < 0.85 || this.simTimeS >= r.nextTurnAt) {
+            const nextPt = this.pickNextWaterPatrolPoint(r);
+            r.targetX = nextPt.xM;
+            r.targetZ = nextPt.zM;
+            r.nextTurnAt = this.simTimeS + 2.6 + this.rand() * 2.2;
+          }
+          if (this.simTimeS >= r.phaseUntilS) {
+            r.firing = !r.firing;
+            r.phaseUntilS = this.simTimeS + (r.firing ? 2.6 + this.rand() * 1.4 : 2.2 + this.rand() * 1.4);
+          }
+          if (r.firing && (r.cargoFeedKg ?? 0) > 0) {
+            const dropKg = Math.min(r.cargoFeedKg ?? 0, clampedDt * 0.44);
+            r.cargoFeedKg = Number(((r.cargoFeedKg ?? 0) - dropKg).toFixed(2));
+            if (pondState) {
+              pondState.pelletsDispensedKg = Number((pondState.pelletsDispensedKg + dropKg).toFixed(2));
+              if (this.rand() < clampedDt * 1.9) {
+                pondState.fishFedCount += 1;
+                this.fishFedTotal += 1;
+                r.anomaliesDetected += 1;
+              }
+            }
+          }
+          const dx = r.targetX - r.xM;
+          const dz = r.targetZ - r.zM;
+          const dist = Math.hypot(dx, dz);
+          const cruiseSpeed = Number(((r.firing ? 0.48 : 0.92) * weatherImpact.speedMultiplier).toFixed(2));
+          if (dist > 0.05) {
+            const desiredH = Math.atan2(-dz, dx);
+            const turnD = Math.atan2(Math.sin(desiredH - r.headingRad), Math.cos(desiredH - r.headingRad));
+            r.headingRad += turnD * Math.min(1, clampedDt * 2.6);
+          }
+          r.xM += Math.cos(r.headingRad) * cruiseSpeed * clampedDt;
+          r.zM -= Math.sin(r.headingRad) * cruiseSpeed * clampedDt;
+          r.speedMps = cruiseSpeed;
+          r.distanceTraveledM += cruiseSpeed * clampedDt;
+        }
+
+        // Enforce strict aquatic pond boundary clamp (never let boats drive onto dry crop land)
+        const waterClamped = this.clampWaterBotTarget(pond, r.xM, r.zM);
+        if (waterClamped.xM !== r.xM) {
+          r.xM = waterClamped.xM;
+          r.headingRad = Math.PI - r.headingRad;
+        }
+        if (waterClamped.zM !== r.zM) {
+          r.zM = waterClamped.zM;
+          r.headingRad = -r.headingRad;
+        }
+
+        if (pondState) {
+          pondState.waterTempC = Number(
+            (24.5 + Math.sin(this.simTimeS * 0.08 + pond.centerX) * 0.4).toFixed(1)
+          );
+          pondState.dissolvedOxygenMgL = Number(
+            (7.7 + Math.cos(this.simTimeS * 0.12 + pond.centerZ) * 0.3).toFixed(1)
+          );
+        }
+
+        r.fieldId = findNearestEstateField(r.xM, r.zM).id;
+        this.updateElectricalTelemetry(r, r.speedMps, weatherImpact.speedMultiplier);
+        r.energyConsumedWh += r.instantPowerW * (clampedDt / 3600);
+        if (!r.recharging) {
+          const drain = 0.005 + r.speedMps * 0.009 + (r.firing ? 0.008 : 0);
+          r.batteryPct = Math.max(12, Number((r.batteryPct - clampedDt * drain).toFixed(1)));
+        }
+        r.state = r.recharging ? 'CHARGING' : r.roamPhase === 'transit' ? 'RETURNING' : 'AUTO';
         r.activityText = this.computeActivityText(r);
         continue;
       }
@@ -4459,6 +5700,194 @@ export class FleetDigitalTwinSimulator {
           r.roamPhase = 'transit';
           r.firing = false;
         }
+      } else if (r.role === 'transport') {
+        const phase = r.transportPhase ?? 'load_silo';
+        const capKg = r.maxCargoFeedKg ?? 50;
+        const targetPond = AQUACULTURE_POND_BY_ID[r.targetPondId ?? 'pond_east'] ?? AQUACULTURE_PONDS[0];
+
+        if (phase === 'load_silo') {
+          r.targetX = AQUACULTURE_FEED_SILO.loadDockX;
+          r.targetZ = AQUACULTURE_FEED_SILO.loadDockZ;
+          const distSilo = Math.hypot(r.targetX - r.xM, r.targetZ - r.zM);
+          if (distSilo < 1.3) {
+            r.roamPhase = 'work';
+            r.firing = false;
+            const curCargo = r.cargoFeedKg ?? 0;
+            if (this.siloFeedKg < 140) {
+              this.siloFeedKg = 960;
+            }
+            const loadDelta = Math.min(capKg - curCargo, this.siloFeedKg, clampedDt * 22);
+            r.cargoFeedKg = Number((curCargo + loadDelta).toFixed(1));
+            this.siloFeedKg = Math.max(0, Number((this.siloFeedKg - loadDelta).toFixed(1)));
+            if ((r.cargoFeedKg ?? 0) >= capKg - 0.5) {
+              const latestPlans = this.reoptimizeLogisticsRoutes(true);
+              const myPlan = latestPlans.find((p) => p.transportBotId === r.deviceId);
+              const nextPondId = myPlan?.assignedPondId ?? this.pickLowestReservePondId(r.targetPondId);
+              const nextPond = AQUACULTURE_POND_BY_ID[nextPondId] ?? AQUACULTURE_PONDS[0];
+              r.targetPondId = nextPond.id;
+              r.secondaryPondId = myPlan?.secondaryPondId ?? null;
+              r.roverTargetId = myPlan?.assignedRoverId ?? null;
+
+              const assignedRover =
+                this.logisticsManager.enabled &&
+                this.logisticsManager.includeFieldRoverStops &&
+                r.roverTargetId
+                  ? this.robots.find((b) => b.deviceId === r.roverTargetId && b.online)
+                  : null;
+
+              if (assignedRover) {
+                r.transportPhase = 'rover_rendezvous';
+                r.roamPhase = 'transit';
+                const safePt = this.ensureWalkableTarget(assignedRover.xM, assignedRover.zM);
+                r.targetX = safePt.xM;
+                r.targetZ = safePt.zM;
+                r.phaseUntilS = this.simTimeS + 20.0;
+                this.updateBotPath(r, idx, false);
+              } else {
+                r.transportPhase = 'deliver_pond';
+                r.roamPhase = 'transit';
+                r.targetX = nextPond.landDockX;
+                r.targetZ = nextPond.landDockZ;
+                this.updateBotPath(r, idx, false);
+              }
+            }
+          } else {
+            r.roamPhase = 'transit';
+            r.firing = false;
+            if (r.pathWaypoints.length === 0 || this.simTimeS >= r.nextTurnAt) {
+              this.updateBotPath(r, idx, false);
+              r.nextTurnAt = this.simTimeS + 3.2;
+            }
+          }
+        } else if (phase === 'rover_rendezvous') {
+          const rover = r.roverTargetId
+            ? this.robots.find((b) => b.deviceId === r.roverTargetId && b.online)
+            : null;
+          if (!rover) {
+            r.roverTargetId = null;
+            r.transportPhase = 'deliver_pond';
+            r.roamPhase = 'transit';
+            r.firing = false;
+            r.targetX = targetPond.landDockX;
+            r.targetZ = targetPond.landDockZ;
+            this.updateBotPath(r, idx, false);
+          } else {
+            const safePt = this.ensureWalkableTarget(rover.xM, rover.zM);
+            r.targetX = safePt.xM;
+            r.targetZ = safePt.zM;
+            const distRover = Math.hypot(rover.xM - r.xM, rover.zM - r.zM);
+            if (r.firing) {
+              // Currently exchanging bio-forage & supply pack with field rover
+              r.roamPhase = 'work';
+              const exchangeDelta = clampedDt * 3.8;
+              r.cargoFeedKg = Math.min(capKg + 8, Number(((r.cargoFeedKg ?? 0) + exchangeDelta).toFixed(1)));
+              this.logisticsManager.recordFieldExchange(exchangeDelta);
+              if (this.simTimeS >= r.phaseUntilS) {
+                r.firing = false;
+                r.transportPhase = 'deliver_pond';
+                r.roamPhase = 'transit';
+                r.targetX = targetPond.landDockX;
+                r.targetZ = targetPond.landDockZ;
+                this.updateBotPath(r, idx, false);
+                this.pushAudit(
+                  'OK',
+                  `Logistics Handoff: ${r.deviceId} completed bio-forage/feed exchange with ${rover.deviceId} en route to ${targetPond.shortLabel}.`
+                );
+              }
+            } else if (distRover < 1.85 || this.simTimeS >= r.phaseUntilS) {
+              r.roamPhase = 'work';
+              r.firing = true;
+              r.phaseUntilS = this.simTimeS + 1.65;
+            } else {
+              r.roamPhase = 'transit';
+              r.firing = false;
+              if (r.pathWaypoints.length === 0 || this.simTimeS >= r.nextTurnAt) {
+                this.updateBotPath(r, idx, false);
+                r.nextTurnAt = this.simTimeS + 1.8;
+              }
+            }
+          }
+        } else if (phase === 'deliver_pond') {
+          r.targetX = targetPond.landDockX;
+          r.targetZ = targetPond.landDockZ;
+          r.roamPhase = 'transit';
+          r.firing = false;
+          const distDock = Math.hypot(r.targetX - r.xM, r.targetZ - r.zM);
+          if (distDock < 1.35) {
+            r.transportPhase = 'unload';
+            r.roamPhase = 'work';
+            r.firing = true;
+            r.phaseUntilS = this.simTimeS + 2.2;
+          } else if (r.pathWaypoints.length === 0 || this.simTimeS >= r.nextTurnAt) {
+            this.updateBotPath(r, idx, false);
+            r.nextTurnAt = this.simTimeS + 3.2;
+          }
+        } else {
+          // 'unload' cargo into Pond Feeder Pier Hopper (with optional multi-pond route chaining)
+          r.targetX = targetPond.landDockX;
+          r.targetZ = targetPond.landDockZ;
+          r.roamPhase = 'work';
+          r.firing = true;
+          const pondState = this.pondStates.get(targetPond.id);
+          const curCargo = r.cargoFeedKg ?? 0;
+          const hasSecondStop =
+            Boolean(r.secondaryPondId) &&
+            r.secondaryPondId !== targetPond.id &&
+            this.logisticsManager.enabled &&
+            this.logisticsManager.multiPondChaining;
+          const reserveMinKg = hasSecondStop ? Math.round(capKg * 0.34) : 0;
+          const roomKg = pondState
+            ? Math.max(0, pondState.hopperCapacityKg - pondState.hopperFeedKg)
+            : 50;
+          const unloadCap = Math.max(0, curCargo - reserveMinKg);
+          const unloadStep = Math.min(unloadCap, roomKg, clampedDt * 24);
+          if (unloadStep > 0.01) {
+            r.cargoFeedKg = Math.max(0, Number((curCargo - unloadStep).toFixed(1)));
+            if (pondState) {
+              pondState.hopperFeedKg = Number((pondState.hopperFeedKg + unloadStep).toFixed(1));
+            }
+            this.feedDeliveredKg = Number((this.feedDeliveredKg + unloadStep).toFixed(1));
+          } else if (unloadCap > 0 && roomKg <= 0.1) {
+            r.cargoFeedKg = Math.max(reserveMinKg, Number((curCargo - clampedDt * 24).toFixed(1)));
+          }
+          if ((r.cargoFeedKg ?? 0) <= reserveMinKg + 0.5 || this.simTimeS >= r.phaseUntilS) {
+            if (hasSecondStop && r.secondaryPondId && (r.cargoFeedKg ?? 0) >= 8) {
+              const nextPond = AQUACULTURE_POND_BY_ID[r.secondaryPondId];
+              r.firing = false;
+              r.feedCyclesCompleted = (r.feedCyclesCompleted ?? 0) + 1;
+              r.anomaliesDetected += 1;
+              if (nextPond) {
+                r.targetPondId = nextPond.id;
+                r.secondaryPondId = null;
+                r.transportPhase = 'deliver_pond';
+                r.roamPhase = 'transit';
+                r.targetX = nextPond.landDockX;
+                r.targetZ = nextPond.landDockZ;
+                this.updateBotPath(r, idx, false);
+                this.pushAudit(
+                  'OK',
+                  `Logistics Chain: ${r.deviceId} split unload at ${targetPond.shortLabel}; continuing to ${nextPond.shortLabel} Hopper.`
+                );
+                continue;
+              }
+            }
+            r.cargoFeedKg = 0;
+            r.firing = false;
+            r.roverTargetId = null;
+            r.secondaryPondId = null;
+            r.transportPhase = 'load_silo';
+            r.roamPhase = 'transit';
+            r.feedCyclesCompleted = (r.feedCyclesCompleted ?? 0) + 1;
+            r.anomaliesDetected += 1;
+            r.targetX = AQUACULTURE_FEED_SILO.loadDockX;
+            r.targetZ = AQUACULTURE_FEED_SILO.loadDockZ;
+            this.updateBotPath(r, idx, false);
+            this.pushAudit(
+              'OK',
+              `${r.deviceId} unloaded fish feed at ${targetPond.shortLabel} Pier Hopper; returning to Silo Depot.`
+            );
+          }
+        }
       } else if (r.role === 'pest_control') {
         r.roamPhase = 'transit';
         // Track nearest active 3D mouse if present; otherwise sweep field bed perimeters
@@ -4521,13 +5950,19 @@ export class FleetDigitalTwinSimulator {
           this.pickNextRoamTarget(r, idx);
           r.phaseUntilS = this.simTimeS + 18.0 + this.rand() * 10.0;
         } else if (this.simTimeS >= r.nextTurnAt) {
-          const laneZ = curTargetPlot.centerZ + FURROW_Z_LANES[Math.floor(this.rand() * FURROW_Z_LANES.length)];
-          const safeWorkGoal = this.ensureWalkableTarget(
-            curTargetPlot.centerX + (this.rand() - 0.5) * 6.4,
-            laneZ + (this.rand() - 0.5) * 0.45
-          );
-          r.targetX = safeWorkGoal.xM;
-          r.targetZ = safeWorkGoal.zM;
+          if (r.role === 'weeding' && (this.adaptivePathingEnabled || this.coordinationMode === 'adaptive_swarm')) {
+            const hotspotGoal = this.getDensestCellInPlot(curTargetPlot, r.xM, r.zM);
+            r.targetX = hotspotGoal.xM;
+            r.targetZ = hotspotGoal.zM;
+          } else {
+            const laneZ = curTargetPlot.centerZ + FURROW_Z_LANES[Math.floor(this.rand() * FURROW_Z_LANES.length)];
+            const safeWorkGoal = this.ensureWalkableTarget(
+              curTargetPlot.centerX + (this.rand() - 0.5) * 6.4,
+              laneZ + (this.rand() - 0.5) * 0.45
+            );
+            r.targetX = safeWorkGoal.xM;
+            r.targetZ = safeWorkGoal.zM;
+          }
           this.updateBotPath(r, idx, false);
           r.nextTurnAt = this.simTimeS + (botHasLidar ? 1.55 : 2.1) + this.rand() * 1.4;
         }
@@ -4564,7 +5999,11 @@ export class FleetDigitalTwinSimulator {
       r.headingRad += turnDelta * Math.min(1, clampedDt * (botHasLidar ? 4.4 : 3.4));
 
       const targetSpeed =
-        r.role === 'pest_control'
+        r.role === 'transport'
+          ? r.roamPhase === 'work'
+            ? 0
+            : 1.38
+          : r.role === 'pest_control'
           ? r.firing
             ? 1.72
             : 1.42
@@ -4590,6 +6029,7 @@ export class FleetDigitalTwinSimulator {
       for (let j = 0; j < this.robots.length; j++) {
         if (j === idx) continue;
         const other = this.robots[j];
+        if (other.role === 'water_feeder') continue;
         const dx = r.xM - other.xM;
         const dz = r.zM - other.zM;
         const d = Math.hypot(dx, dz);
@@ -4649,7 +6089,9 @@ export class FleetDigitalTwinSimulator {
           r.roamPhase === 'work' || r.firing
         );
       }
-      r.batteryPct = Math.max(12, Number((r.batteryPct - clampedDt * 0.014).toFixed(1)));
+      // Speed- and load-scaled battery discharge while preserving <15% autonomous station recall
+      const speedDrainPctPerS = 0.006 + r.speedMps * 0.011 + (r.firing ? 0.014 : 0);
+      r.batteryPct = Math.max(12, Number((r.batteryPct - clampedDt * speedDrainPctPerS).toFixed(1)));
       r.activityText = this.computeActivityText(r);
     }
 
@@ -4982,7 +6424,9 @@ export class FleetDigitalTwinSimulator {
     const weedingCount = this.robots.filter((r) => r.role === 'weeding').length;
     const surveillanceCount = this.robots.filter((r) => r.role === 'surveillance').length;
     const pestControlCount = this.robots.filter((r) => r.role === 'pest_control').length;
-    const chargingCount = this.robots.filter((r) => r.commandMode === 'charge').length;
+    const waterFeederCount = this.robots.filter((r) => r.role === 'water_feeder').length;
+    const transportCount = this.robots.filter((r) => r.role === 'transport').length;
+    const chargingCount = this.robots.filter((r) => r.commandMode === 'charge' || r.recharging).length;
     const activeScanners = this.lidarConfig.enabled
       ? this.robots.filter((r) => r.lidarEnabled && r.online).length
       : 0;
@@ -5017,6 +6461,13 @@ export class FleetDigitalTwinSimulator {
         Math.max(1, this.missionHistory.length)
     );
     const weatherImpact = computeWeatherPathfindingImpact(this.weatherConfig);
+    if (this.simTimeS - this.lastLogisticsOptimizeS >= 3.0) {
+      this.reoptimizeLogisticsRoutes(false);
+    }
+    const logisticsSnapshot = this.logisticsManager.getSnapshot(this.siloFeedKg, this.feedDeliveredKg);
+    const planByTransportId = new Map(logisticsSnapshot.botPlans.map((p) => [p.transportBotId, p]));
+
+    const adaptivePathingSummary = this.buildAdaptivePathingSummary();
     const collaborativeLinks = this.updateCollaborativePartners();
     const coverageHeatmap = this.buildCoverageHeatmapSnapshot();
     const weedDensityHeatmap = this.buildWeedDensityHeatmapSnapshot();
@@ -5041,8 +6492,43 @@ export class FleetDigitalTwinSimulator {
       weeding_devices: weedingCount,
       surveillance_devices: surveillanceCount,
       pest_control_devices: pestControlCount,
+      water_feeder_devices: waterFeederCount,
+      transport_devices: transportCount,
       charging_devices: chargingCount,
       pests_cleared: this.pestsCleared,
+      aquaculture_silo_kg: Math.round(this.siloFeedKg),
+      feed_delivered_kg: Math.round(this.feedDeliveredKg),
+      fish_fed_total: this.fishFedTotal,
+      ponds: AQUACULTURE_PONDS.map((pond) => {
+        const st = this.pondStates.get(pond.id);
+        const cap = st?.hopperCapacityKg ?? 120;
+        const kg = st?.hopperFeedKg ?? 60;
+        return {
+          id: pond.id,
+          label: pond.label,
+          shortLabel: pond.shortLabel,
+          fishSpecies: pond.fishSpecies,
+          fishCount: pond.fishCount,
+          hopperFeedKg: Number(kg.toFixed(1)),
+          hopperCapacityKg: cap,
+          hopperPct: Math.round((kg / Math.max(1, cap)) * 100),
+          pelletsDispensedKg: Number((st?.pelletsDispensedKg ?? 0).toFixed(1)),
+          fishFedCount: st?.fishFedCount ?? 0,
+          waterTempC: st?.waterTempC ?? 24.5,
+          dissolvedOxygenMgL: st?.dissolvedOxygenMgL ?? 7.8,
+          assignedWaterBotId: pond.assignedWaterBotId,
+          landDockX: pond.landDockX,
+          landDockZ: pond.landDockZ,
+          waterDockX: pond.waterDockX,
+          waterDockZ: pond.waterDockZ,
+          hopperX: pond.hopperX,
+          hopperZ: pond.hopperZ,
+          centerX: pond.centerX,
+          centerZ: pond.centerZ,
+          halfW: pond.halfW,
+          halfD: pond.halfD,
+        };
+      }),
       online_devices: onlineRobots.length,
       direct_devices: directCount,
       mesh_devices: meshCount,
@@ -5058,7 +6544,7 @@ export class FleetDigitalTwinSimulator {
       blocked_commands: this.blockedCommands,
       gateway_failed: this.config.gatewayFailed,
       mesh_enabled: this.config.meshEnabled,
-      farm_dimensions: `2.0 × 1.5 km (16 Crop Fields · ${weedingCount} Weeding + ${surveillanceCount} Scout + ${pestControlCount} Pest Guard)`,
+      farm_dimensions: `2.0 × 1.5 km (16 Crop Fields + 3 Fish Ponds · ${weedingCount} Weeding + ${surveillanceCount} Scout + ${pestControlCount} Pest + ${waterFeederCount} Water + ${transportCount} Transport)`,
       radio: {
         configured: true,
         connected: !this.config.gatewayFailed,
@@ -5095,11 +6581,27 @@ export class FleetDigitalTwinSimulator {
         const yCm = Math.round(((r.zM + ESTATE_HALF_Z) / (ESTATE_HALF_Z * 2)) * 160);
         const headingDeg = Math.round(((r.headingRad * 180) / Math.PI + 360) % 360);
 
-        const boundaryExceeded = Math.abs(r.xM) >= ESTATE_HALF_X - 1.15 || Math.abs(r.zM) >= ESTATE_HALF_Z - 1.15;
+        const boundaryExceeded =
+          r.role === 'water_feeder'
+            ? false
+            : Math.abs(r.xM) >= ESTATE_HALF_X - 1.15 || Math.abs(r.zM) >= ESTATE_HALF_Z - 1.15;
         const zoneSensors = this.sensors.filter((s) => s.fieldId === r.fieldId);
         const sensorCritical = zoneSensors.some((s) => s.moisturePct < 16 || s.soilTempC > 40 || !s.online);
         const alertRed = boundaryExceeded || sensorCritical || r.batteryPct < 22 || !r.watchdogOk;
         const targetPlot = ALL_CULTIVATED_FIELDS[r.targetFieldIdx % ALL_CULTIVATED_FIELDS.length];
+        const targetPondSpec = r.targetPondId ? AQUACULTURE_POND_BY_ID[r.targetPondId] : null;
+        const assignedPondSpec = r.assignedPondId ? AQUACULTURE_POND_BY_ID[r.assignedPondId] : null;
+        const transportPlan = r.role === 'transport' ? planByTransportId.get(r.deviceId) : undefined;
+        const resolvedTargetLabel =
+          r.role === 'water_feeder'
+            ? assignedPondSpec?.shortLabel ?? 'Fish Pond'
+            : r.role === 'transport'
+            ? r.transportPhase === 'load_silo'
+              ? 'Feed Silo'
+              : r.transportPhase === 'rover_rendezvous'
+              ? (r.roverTargetId ?? 'Rover').replace('rover-', 'R')
+              : targetPondSpec?.shortLabel ?? 'Pond Pier'
+            : targetPlot.shortLabel;
 
         return {
           device_id: r.deviceId,
@@ -5160,11 +6662,29 @@ export class FleetDigitalTwinSimulator {
               x_m: Number(r.targetX.toFixed(2)),
               z_m: Number(r.targetZ.toFixed(2)),
             },
-            target_field_label: targetPlot.shortLabel,
+            target_field_label: resolvedTargetLabel,
             coordination_partner_id: r.coordinationPartnerId,
             user_spawned: Boolean(r.userSpawned),
             speed_mps: r.speedMps,
             roam_phase: r.roamPhase,
+            assigned_zone_id: r.assignedZoneId,
+            adaptive_priority_score: r.adaptiveQueue[0]?.priorityScore ?? 0,
+            adaptive_queue: r.adaptiveQueue,
+            cargo_feed_kg: Number((r.cargoFeedKg ?? 0).toFixed(1)),
+            max_cargo_feed_kg: r.maxCargoFeedKg ?? 0,
+            assigned_pond_id: r.assignedPondId ?? null,
+            target_pond_id: r.targetPondId ?? null,
+            rover_target_id: r.roverTargetId ?? null,
+            transport_phase: r.role === 'transport' ? r.transportPhase ?? 'load_silo' : null,
+            logistics_route_stops: transportPlan
+              ? transportPlan.stops.map((s) => ({
+                  label: s.label,
+                  kind: s.kind,
+                  x_m: s.xM,
+                  z_m: s.zM,
+                }))
+              : [],
+            feed_cycles_completed: r.feedCyclesCompleted ?? 0,
           },
         };
       }),
@@ -5204,6 +6724,7 @@ export class FleetDigitalTwinSimulator {
       },
       coordination_mode: this.coordinationMode,
       pathing_mode: this.pathingMode,
+      adaptive_pathing: adaptivePathingSummary,
       collaborative_links: collaborativeLinks,
       coverage_heatmap: coverageHeatmap,
       weed_density_heatmap: weedDensityHeatmap,
@@ -5220,6 +6741,7 @@ export class FleetDigitalTwinSimulator {
         discharging_units: liveDischargeSample.dischargingUnits,
         pack_capacity_wh: ROVER_PACK_CAPACITY_WH,
       },
+      logistics_manager: logisticsSnapshot,
     };
   }
 }

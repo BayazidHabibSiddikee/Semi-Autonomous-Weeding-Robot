@@ -406,6 +406,18 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
                 <div className="text-[10px] uppercase tracking-wider text-slate-400">Active hazards</div>
                 <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-white">{hud.activeObstacleCount}</div>
               </div>
+              <div className={`rounded-lg border p-3 ${hud.lowBatteryAlert ? 'border-rose-400/50 bg-rose-500/15' : 'border-white/10 bg-white/5'}`}>
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">Battery SoC</div>
+                <div className={`mt-1 text-lg font-semibold font-mono tabular-nums ${hud.lowBatteryAlert ? 'text-rose-300' : 'text-emerald-300'}`}>
+                  {hud.batteryPct.toFixed(0)}% <span className="text-xs text-slate-400">({hud.batteryVoltageV.toFixed(1)}V)</span>
+                </div>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-white/5 p-3">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">Power &amp; Drain</div>
+                <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-white">
+                  {hud.batteryPowerW.toFixed(0)}W <span className="text-xs text-slate-400">-{hud.batteryDrainPerMin.toFixed(1)}%/m</span>
+                </div>
+              </div>
             </div>
 
             <section className="rounded-lg border border-white/10 bg-black/20 p-3 space-y-2">

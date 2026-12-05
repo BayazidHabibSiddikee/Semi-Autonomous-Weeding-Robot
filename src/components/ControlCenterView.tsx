@@ -39,6 +39,8 @@ import { getCellWorldBounds } from '../game/gridPathfinder';
 import { TreatmentToolType } from '../game/types';
 import {
   ALL_CULTIVATED_FIELDS,
+  AQUACULTURE_FEED_SILO,
+  AQUACULTURE_PONDS,
   CHARGING_STATION_BOUNDS,
   CONTROL_CENTER_BOUNDS,
   CultivatedPlotSpec,
@@ -51,6 +53,7 @@ import {
   FLOWER_GARDENS,
 } from '../game/worldLayout';
 import { FleetBatteryDischargePanel } from './FleetBatteryDischargePanel';
+import { LogisticsManagerPanel } from './LogisticsManagerPanel';
 import { MissionAnalyticsChartPanel } from './MissionAnalyticsChartPanel';
 import { MissionSchedulerPanel } from './MissionSchedulerPanel';
 
@@ -243,7 +246,7 @@ export const ControlCenterView: React.FC<Props> = ({
     setMeshEnabled(sim.config.meshEnabled);
     setGatewayFailed(sim.config.gatewayFailed);
     refreshNow();
-    onLogEvent?.('[Control Center] Reset 16-bot mixed fleet (12 weeding + 4 surveillance) and 50 IoT sensors.');
+    onLogEvent?.('[Control Center] Reset mixed fleet (weeding, scouts, pest guards, aquaculture water boats & feed transports) and 50 IoT sensors.');
   };
 
   const handleToggleAutonomous = () => {
@@ -430,16 +433,17 @@ export const ControlCenterView: React.FC<Props> = ({
     selectedBot;
 
   // D3 linear scales mapping 3D estate coordinates & signal telemetry (RSSI / SNR)
+  // Includes outer Aquaculture Fish Ponds after the fields
   const { xScale, yScale, rssiWidthScale, snrOpacityScale } = useMemo(
     () => ({
       xScale: d3
         .scaleLinear()
-        .domain([-ESTATE_HALF_X, ESTATE_HALF_X])
+        .domain([-46.5, 46.5])
         .range([D3_PAD_X, D3_SVG_W - D3_PAD_X])
         .clamp(true),
       yScale: d3
         .scaleLinear()
-        .domain([-ESTATE_HALF_Z, ESTATE_HALF_Z])
+        .domain([-31.5, 40.5])
         .range([D3_PAD_Y, D3_SVG_H - D3_PAD_Y])
         .clamp(true),
       rssiWidthScale: d3.scaleLinear().domain([-112, -48]).range([1.2, 4.4]).clamp(true),
@@ -512,6 +516,12 @@ export const ControlCenterView: React.FC<Props> = ({
 
       const shortCode = node.device_id.startsWith('scout-')
         ? node.device_id.replace('scout-', 'S')
+        : node.device_id.startsWith('pest-')
+        ? node.device_id.replace('pest-', 'P')
+        : node.device_id.startsWith('aqua-')
+        ? node.device_id.replace('aqua-', 'AQ')
+        : node.device_id.startsWith('cargo-')
+        ? node.device_id.replace('cargo-', 'CG')
         : node.device_id.replace('rover-', 'R');
 
       return {
@@ -922,6 +932,76 @@ export const ControlCenterView: React.FC<Props> = ({
       .attr('fill', '#6ee7b7')
       .text('CHG · 12B');
 
+    // Outer Aquaculture Fish Ponds, Feeder Pier Hoppers & Central Feed Silo
+    const pondGroups = estateLayer
+      .selectAll<SVGGElement, (typeof AQUACULTURE_PONDS)[number]>('g.estate-fish-pond')
+      .data(AQUACULTURE_PONDS, (d) => d.id)
+      .join((enter) => {
+        const g = enter.append('g').attr('class', 'estate-fish-pond');
+        g.append('rect').attr('class', 'pond-water').attr('rx', 5);
+        g.append('rect').attr('class', 'pond-hopper').attr('rx', 1.5);
+        g.append('text')
+          .attr('class', 'pond-label')
+          .attr('text-anchor', 'middle')
+          .attr('font-family', 'monospace')
+          .attr('font-size', '6.8px')
+          .attr('font-weight', '700');
+        return g;
+      });
+
+    pondGroups
+      .select<SVGRectElement>('rect.pond-water')
+      .attr('x', (d) => xScale(d.centerX - d.halfW))
+      .attr('y', (d) => yScale(d.centerZ - d.halfD))
+      .attr('width', (d) => Math.max(10, xScale(d.centerX + d.halfW) - xScale(d.centerX - d.halfW)))
+      .attr('height', (d) => Math.max(10, yScale(d.centerZ + d.halfD) - yScale(d.centerZ - d.halfD)))
+      .attr('fill', 'rgba(8, 145, 178, 0.24)')
+      .attr('stroke', 'rgba(34, 211, 238, 0.65)')
+      .attr('stroke-width', 1.25);
+
+    pondGroups
+      .select<SVGRectElement>('rect.pond-hopper')
+      .attr('x', (d) => xScale(d.hopperX) - 3.5)
+      .attr('y', (d) => yScale(d.hopperZ) - 3.5)
+      .attr('width', 7)
+      .attr('height', 7)
+      .attr('fill', 'rgba(245, 158, 11, 0.85)')
+      .attr('stroke', '#fef3c7')
+      .attr('stroke-width', 0.9);
+
+    pondGroups
+      .select<SVGTextElement>('text.pond-label')
+      .attr('x', (d) => xScale(d.centerX))
+      .attr('y', (d) => yScale(d.centerZ) + 2)
+      .attr('fill', '#67e8f9')
+      .text((d) => d.shortLabel.toUpperCase());
+
+    estateLayer
+      .selectAll<SVGCircleElement, number>('circle.feed-silo-node')
+      .data([1])
+      .join('circle')
+      .attr('class', 'feed-silo-node')
+      .attr('cx', xScale(AQUACULTURE_FEED_SILO.centerX))
+      .attr('cy', yScale(AQUACULTURE_FEED_SILO.centerZ))
+      .attr('r', 6.5)
+      .attr('fill', 'rgba(245, 158, 11, 0.35)')
+      .attr('stroke', '#fbbf24')
+      .attr('stroke-width', 1.4);
+
+    estateLayer
+      .selectAll<SVGTextElement, number>('text.feed-silo-label')
+      .data([1])
+      .join('text')
+      .attr('class', 'feed-silo-label')
+      .attr('x', xScale(AQUACULTURE_FEED_SILO.centerX))
+      .attr('y', yScale(AQUACULTURE_FEED_SILO.centerZ) - 9)
+      .attr('text-anchor', 'middle')
+      .attr('font-family', 'monospace')
+      .attr('font-size', '6.5px')
+      .attr('font-weight', '700')
+      .attr('fill', '#fde68a')
+      .text('SILO');
+
     // Static Barriers synced from NavigationWorkbench Obstacle Map Editor
     estateLayer
       .selectAll<SVGRectElement, StaticBarrierCell>('rect.estate-static-barrier')
@@ -1230,11 +1310,19 @@ export const ControlCenterView: React.FC<Props> = ({
 
     nodeSel
       .select<SVGCircleElement>('circle.node-body')
-      .attr('r', (d) => (d.isGateway ? 14.5 : d.role === 'surveillance' ? 11.2 : 10.2))
+      .attr('r', (d) =>
+        d.isGateway
+          ? 14.5
+          : d.role === 'surveillance' || d.role === 'water_feeder' || d.role === 'transport'
+          ? 11.0
+          : 10.2
+      )
       .attr('fill', (d) => {
         if (d.isGateway) return d.online ? '#064e3b' : '#450a0a';
         if (d.alertRed) return '#7f1d1d';
         if (!d.online) return '#450a0a';
+        if (d.role === 'water_feeder') return '#0f766e';
+        if (d.role === 'transport') return '#92400e';
         if (d.role === 'surveillance') return '#0e7490';
         if (d.isSupervisory) return '#78350f';
         if (d.linkMode === 'mesh') return '#083344';
@@ -1244,6 +1332,8 @@ export const ControlCenterView: React.FC<Props> = ({
         if (d.alertRed) return '#f87171';
         if (d.isGateway) return d.online ? '#34d399' : '#f87171';
         if (!d.online) return '#f87171';
+        if (d.role === 'water_feeder') return '#2dd4bf';
+        if (d.role === 'transport') return '#fbbf24';
         if (d.role === 'surveillance') return '#67e8f9';
         if (d.linkMode === 'mesh') return '#22d3ee';
         return computeSignalHealthLabel(d.online, d.rssi, d.snr).strokeColor;
@@ -1268,6 +1358,8 @@ export const ControlCenterView: React.FC<Props> = ({
       .attr('font-size', '6.8px')
       .attr('fill', (d) => {
         if (d.isGateway) return d.online ? '#6ee7b7' : '#fca5a5';
+        if (d.role === 'water_feeder') return d.online ? '#5eead4' : '#fca5a5';
+        if (d.role === 'transport') return d.online ? '#fde68a' : '#fca5a5';
         if (d.role === 'surveillance') return d.online ? '#67e8f9' : '#fca5a5';
         return d.online ? '#cbd5e1' : '#fca5a5';
       })
@@ -1463,20 +1555,20 @@ export const ControlCenterView: React.FC<Props> = ({
             {snap.online_devices} / {snap.total_devices}
           </div>
           <div className="text-xs text-[#526457] tabular-nums">
-            {snap.weeding_devices} weed · {snap.surveillance_devices} scout · {snap.pest_control_devices} guard · {snap.mesh_devices} mesh
+            {snap.weeding_devices} weed · {snap.surveillance_devices} scout · {snap.pest_control_devices} guard · {snap.water_feeder_devices} water · {snap.transport_devices} cargo
           </div>
         </div>
 
         <div className="bg-white border border-[#174D36]/12 rounded-lg p-4 space-y-1.5">
           <div className="flex items-center justify-between text-xs font-medium text-[#526457]">
-            <span>Mission Health &amp; Coverage</span>
+            <span>Mission Health &amp; Aquaculture</span>
             <Sprout className="w-4 h-4 text-[#39834B]" />
           </div>
           <div className="text-2xl font-semibold text-[#17211D] font-mono tabular-nums">
-            {totalWeedsCleared}w · {snap.pests_cleared}p · {snap.live_metrics.area_coverage_pct}%
+            {totalWeedsCleared}w · {snap.fish_fed_total} fed · {snap.live_metrics.area_coverage_pct}%
           </div>
           <div className="text-xs text-[#526457] tabular-nums">
-            Avg batt {avgBatteryPct}% · {snap.charging_devices} docked charging · {snap.live_metrics.total_anomalies} scout flags · {lowBatteryCount === 0 ? 'Packs nominal' : `${lowBatteryCount} low`}
+            Avg batt {avgBatteryPct}% · Silo {snap.aquaculture_silo_kg} kg · {snap.feed_delivered_kg} kg hauled · {snap.charging_devices} charging
           </div>
         </div>
 
@@ -1511,6 +1603,78 @@ export const ControlCenterView: React.FC<Props> = ({
           </div>
         </div>
       </section>
+
+      {/* Row 1a-aqua: Outer Fish Ponds & Feed Supply Silo Live Logistics */}
+      {snap.ponds && snap.ponds.length > 0 && (
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {snap.ponds.map((pond) => (
+            <div
+              key={pond.id}
+              className="bg-white border border-cyan-700/20 rounded-lg px-4 py-3 flex items-center justify-between gap-3"
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-cyan-900 truncate">
+                  {pond.shortLabel} · {pond.fishSpecies}
+                </div>
+                <div className="text-[11px] text-[#526457] font-mono tabular-nums">
+                  {pond.assignedWaterBotId} · {pond.fishFedCount} fish fed · {pond.waterTempC}°C · DO {pond.dissolvedOxygenMgL}
+                </div>
+              </div>
+              <div className="text-right shrink-0">
+                <div className="text-xs font-mono font-semibold text-amber-800 tabular-nums">
+                  {pond.hopperFeedKg}/{pond.hopperCapacityKg} kg
+                </div>
+                <div className="w-20 h-1.5 rounded-full bg-slate-200 overflow-hidden mt-1 ml-auto">
+                  <div
+                    className="h-full bg-cyan-600 transition-all"
+                    style={{ width: `${Math.min(100, Math.max(4, pond.hopperPct))}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {/* Row 1a-logistics: Transport Fleet Logistics Manager */}
+      <LogisticsManagerPanel
+        logistics={snap.logistics_manager}
+        estopActive={estopActive}
+        onToggleEnabled={(enabled) => {
+          sim.setLogisticsOptimizerEnabled(enabled);
+          refreshNow();
+          onLogEvent?.(
+            enabled
+              ? '[Logistics Manager] Multi-stop VRP feed optimizer enabled.'
+              : '[Logistics Manager] Switched to direct shuttle dispatch.'
+          );
+        }}
+        onChangeStrategy={(strategy) => {
+          sim.setLogisticsStrategy(strategy);
+          refreshNow();
+          onLogEvent?.(`[Logistics Manager] Strategy updated to "${strategy}".`);
+        }}
+        onToggleRoverStops={(enabled) => {
+          sim.setLogisticsIncludeRoverStops(enabled);
+          refreshNow();
+        }}
+        onToggleMultiPondChaining={(enabled) => {
+          sim.setLogisticsMultiPondChaining(enabled);
+          refreshNow();
+        }}
+        onReoptimize={() => {
+          sim.reoptimizeLogisticsRoutes(true);
+          refreshNow();
+          onLogEvent?.('[Logistics Manager] Re-optimized field-to-pond transport routes.');
+        }}
+        onDispatchRoute={(botId, pondId, viaRoverId) => {
+          sim.dispatchTransportRoute(botId, pondId, viaRoverId);
+          refreshNow();
+          onLogEvent?.(
+            `[Logistics Manager] Priority dispatch: ${botId} ${viaRoverId ? `via ${viaRoverId} ` : ''}-> ${pondId}.`
+          );
+        }}
+      />
 
       {/* Row 1b: Historical Mission Success & Area Coverage Summary Chart */}
       <MissionAnalyticsChartPanel
@@ -1935,6 +2099,32 @@ export const ControlCenterView: React.FC<Props> = ({
                   Scanners: {snap.lidar.active_scanners}/{snap.total_devices}
                 </span>
               </div>
+
+              <div className="pt-2 border-t border-[#174D36]/10 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !snap.adaptive_pathing.enabled;
+                    sim.setAdaptivePathingEnabled(next);
+                    refreshNow();
+                    onLogEvent?.(
+                      next
+                        ? `[Adaptive Pathing] Enabled zone-prioritized D3 weed cluster routing (-${sim.getSnapshot().adaptive_pathing.estimatedDistanceSavedPct}% route distance).`
+                        : '[Adaptive Pathing] Switched off D3 weed-density tour optimization.'
+                    );
+                  }}
+                  className={`px-2.5 py-1 rounded font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                    snap.adaptive_pathing.enabled
+                      ? 'bg-amber-100 border border-amber-400 text-amber-950'
+                      : 'bg-[#F5F2E8] border border-slate-200 text-[#526457] hover:text-[#17211D]'
+                  }`}
+                >
+                  Adaptive Zone+Weed Pathing: {snap.adaptive_pathing.enabled ? 'ON' : 'OFF'}
+                </button>
+                <span className="font-mono tabular-nums text-[#526457]">
+                  {snap.adaptive_pathing.highWeedTargetsCount} hot clusters · -{snap.adaptive_pathing.estimatedDistanceSavedPct}% dist
+                </span>
+              </div>
             </div>
           </div>
         </div>
@@ -2023,6 +2213,28 @@ export const ControlCenterView: React.FC<Props> = ({
                     }`}
                   >
                     <span>Pest Guards ({snap.pest_control_devices})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRoleFilter('water_feeder')}
+                    className={`px-2.5 py-1 rounded-md font-medium cursor-pointer whitespace-nowrap transition-colors inline-flex items-center gap-1 ${
+                      roleFilter === 'water_feeder'
+                        ? 'bg-teal-700 text-white shadow-xs font-semibold'
+                        : 'text-[#526457] hover:text-[#17211D]'
+                    }`}
+                  >
+                    <span>Water Bots ({snap.water_feeder_devices})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRoleFilter('transport')}
+                    className={`px-2.5 py-1 rounded-md font-medium cursor-pointer whitespace-nowrap transition-colors inline-flex items-center gap-1 ${
+                      roleFilter === 'transport'
+                        ? 'bg-amber-700 text-white shadow-xs font-semibold'
+                        : 'text-[#526457] hover:text-[#17211D]'
+                    }`}
+                  >
+                    <span>Transport ({snap.transport_devices})</span>
                   </button>
                 </div>
 
@@ -2154,6 +2366,14 @@ export const ControlCenterView: React.FC<Props> = ({
                               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-lime-50 border border-lime-300 text-lime-800 text-[10px] font-medium">
                                 Guard
                               </span>
+                            ) : node.role === 'water_feeder' ? (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-teal-50 border border-teal-300 text-teal-800 text-[10px] font-medium">
+                                Water Boat
+                              </span>
+                            ) : node.role === 'transport' ? (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-800 text-[10px] font-medium">
+                                Transport
+                              </span>
                             ) : (
                               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#F5F2E8] border border-[#174D36]/15 text-[#174D36] text-[10px] font-medium">
                                 Weed
@@ -2161,7 +2381,7 @@ export const ControlCenterView: React.FC<Props> = ({
                             )}
                           </td>
                           <td className="py-1.5 px-2 text-[#526457] capitalize whitespace-nowrap">
-                            {node.field_id}
+                            {node.role === 'water_feeder' ? node.payload.target_field_label : node.field_id}
                           </td>
                           <td className="py-1.5 px-2 whitespace-nowrap">
                             <span
@@ -2189,6 +2409,10 @@ export const ControlCenterView: React.FC<Props> = ({
                               ? 'Optics'
                               : node.role === 'pest_control'
                               ? 'Scoop + Sonar'
+                              : node.role === 'water_feeder'
+                              ? `Spinner (${(node.payload.cargo_feed_kg ?? 0).toFixed(1)}kg)`
+                              : node.role === 'transport'
+                              ? `Hopper (${Math.round(node.payload.cargo_feed_kg ?? 0)}kg)`
                               : node.tool}
                             {node.lidar_enabled ? ' · LiDAR' : ''}
                           </td>
@@ -2197,6 +2421,10 @@ export const ControlCenterView: React.FC<Props> = ({
                               ? `${node.anomalies_detected}f`
                               : node.role === 'pest_control'
                               ? `${node.weeds_cleared}p`
+                              : node.role === 'water_feeder'
+                              ? `${node.anomalies_detected} fed`
+                              : node.role === 'transport'
+                              ? `${node.payload.feed_cycles_completed ?? 0} trips`
                               : `${node.weeds_cleared}w`}
                           </td>
                           <td className="py-1.5 px-2 text-right font-mono tabular-nums">
@@ -2215,7 +2443,12 @@ export const ControlCenterView: React.FC<Props> = ({
                               <span className={sig.textClass}>
                                 {node.payload.rssi_dbm} dBm · {node.payload.snr_db} dB
                                 {node.link_mode === 'mesh' && node.next_hop
-                                  ? ` · via ${node.next_hop.replace('rover-', 'R').replace('scout-', 'S')}`
+                                  ? ` · via ${node.next_hop
+                                      .replace('rover-', 'R')
+                                      .replace('scout-', 'S')
+                                      .replace('pest-', 'P')
+                                      .replace('aqua-', 'AQ')
+                                      .replace('cargo-', 'CG')}`
                                   : ''}
                               </span>
                             ) : (
@@ -2346,6 +2579,10 @@ export const ControlCenterView: React.FC<Props> = ({
                       ? `Flags: ${selectedBot.anomalies_detected}`
                       : selectedBot.role === 'pest_control'
                       ? `Mice Caught: ${selectedBot.weeds_cleared}`
+                      : selectedBot.role === 'water_feeder'
+                      ? `Fish Fed: ${selectedBot.anomalies_detected} · Feed: ${selectedBot.payload.cargo_feed_kg} kg`
+                      : selectedBot.role === 'transport'
+                      ? `Haul: ${selectedBot.payload.cargo_feed_kg}/${selectedBot.payload.max_cargo_feed_kg} kg · Trips: ${selectedBot.payload.feed_cycles_completed}`
                       : `Weeds: ${selectedBot.weeds_cleared}`}
                   </span>
                   <span>Watchdog: {selectedBot.payload.watchdog_ok ? 'OK' : 'FAULT'}</span>
@@ -2366,6 +2603,10 @@ export const ControlCenterView: React.FC<Props> = ({
                         ? 'Surveillance Sweep'
                         : selectedBot.role === 'pest_control'
                         ? 'Intercept Mice'
+                        : selectedBot.role === 'water_feeder'
+                        ? 'Feed Fish Pond'
+                        : selectedBot.role === 'transport'
+                        ? 'Haul Fish Feed'
                         : 'Patrol Rows'}
                     </span>
                   </button>

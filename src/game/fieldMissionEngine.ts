@@ -103,6 +103,11 @@ export interface MissionStepEvents {
   pathReplanned?: { reason: string };
   cropHit?: boolean;
   missionComplete?: boolean;
+  lowBatteryAlert?: {
+    batteryPct: number;
+    speedCmS: number;
+    powerW: number;
+  };
 }
 
 const WHEEL_RADIUS_M = 0.035;
@@ -175,6 +180,11 @@ export class FieldMissionEngine {
   missionTimeS = 0;
   score = 0;
   statusNote = 'Ready on Row 1 headland. Click Start Mission or switch to Manual Drive.';
+  batteryPct = 100;
+  batteryPowerW = 8.4;
+  batteryDrainPerMin = 0.6;
+  batteryCharging = false;
+  lowBatteryAlerted = false;
 
   private seed = 42;
   private nextObstacleId = 10;
@@ -258,6 +268,11 @@ export class FieldMissionEngine {
     this.score = 0;
     this.toolFiring = false;
     this.sparkPhase = false;
+    this.batteryPct = 100;
+    this.batteryPowerW = 8.4;
+    this.batteryDrainPerMin = 0.6;
+    this.batteryCharging = false;
+    this.lowBatteryAlerted = false;
 
     const fieldSpec = CROP_FIELD_BY_ID[this.fieldType];
 
@@ -740,14 +755,116 @@ export class FieldMissionEngine {
     return hitAny;
   }
 
+  rechargeBattery(targetPct = 100) {
+    this.batteryPct = Math.max(0, Math.min(100, targetPct));
+    if (this.batteryPct > 22) {
+      this.lowBatteryAlerted = false;
+    }
+    this.batteryPowerW = 8.4;
+    this.batteryDrainPerMin = 0;
+  }
+
+  private applyBatteryDynamics(
+    dt: number,
+    speedMps: number,
+    turnRadS: number,
+    firing: boolean,
+    selectedTool: TreatmentToolType,
+    isCharging = false
+  ): MissionStepEvents {
+    const events: MissionStepEvents = {};
+    this.batteryCharging = isCharging;
+    if (isCharging) {
+      this.batteryPowerW = 0;
+      this.batteryDrainPerMin = 0;
+      this.batteryPct = Math.min(100, Number((this.batteryPct + dt * 6.5).toFixed(2)));
+      if (this.batteryPct > 25) {
+        this.lowBatteryAlerted = false;
+      }
+      return events;
+    }
+
+    const absSpeed = Math.abs(speedMps);
+    const absTurn = Math.abs(turnRadS);
+    const terrainFactor =
+      (this.inMudPatch ? 1.45 : 1.0) *
+      (1 + Math.max(0, (this.soilMoisturePct - 30) * 0.0025));
+    const toolLoadW = firing
+      ? selectedTool === 'laser'
+        ? 44
+        : selectedTool === 'grinder'
+        ? 34
+        : 20
+      : 0;
+    const motionPowerW =
+      (absSpeed * 52 + absSpeed * absSpeed * 26 + absTurn * 8.5) * terrainFactor;
+    const totalPowerW = 8.4 + motionPowerW + toolLoadW;
+    this.batteryPowerW = Math.round(totalPowerW * 10) / 10;
+
+    // Drain %/sec scales directly with movement speed and actuator load
+    const pctPerSec =
+      absSpeed < 0.015 && absTurn < 0.04 && !firing
+        ? 0.015
+        : 0.02 +
+          (absSpeed * 1.45 + absSpeed * absSpeed * 0.65 + absTurn * 0.22) * terrainFactor +
+          (firing ? 0.35 : 0);
+
+    this.batteryDrainPerMin = Number((pctPerSec * 60).toFixed(1));
+    this.batteryPct = Math.max(0, Number((this.batteryPct - pctPerSec * dt).toFixed(2)));
+
+    if (this.batteryPct <= 20 && !this.lowBatteryAlerted) {
+      this.lowBatteryAlerted = true;
+      events.lowBatteryAlert = {
+        batteryPct: Math.round(this.batteryPct * 10) / 10,
+        speedCmS: Math.round(absSpeed * 100),
+        powerW: this.batteryPowerW,
+      };
+    }
+    return events;
+  }
+
+  syncExternalMotionBattery(
+    dt: number,
+    speedMps: number,
+    firing: boolean,
+    isCharging: boolean,
+    selectedTool: TreatmentToolType
+  ): MissionStepEvents {
+    const clampedDt = Math.min(0.05, Math.max(0.001, dt));
+    this.linearVelMps = speedMps;
+    this.toolFiring = firing;
+    return this.applyBatteryDynamics(clampedDt, speedMps, 0, firing, selectedTool, isCharging);
+  }
+
   step(
     dt: number,
     installed: Set<PartId>,
     selectedTool: TreatmentToolType,
     manualInput: ManualInputState
   ): MissionStepEvents {
-    const events: MissionStepEvents = {};
     const clampedDt = Math.min(0.05, Math.max(0.001, dt));
+    const events = this.stepInternal(clampedDt, installed, selectedTool, manualInput);
+    const batEvents = this.applyBatteryDynamics(
+      clampedDt,
+      this.linearVelMps,
+      this.angularVelRadS,
+      this.toolFiring,
+      selectedTool,
+      false
+    );
+    if (batEvents.lowBatteryAlert) {
+      events.lowBatteryAlert = batEvents.lowBatteryAlert;
+    }
+    return events;
+  }
+
+  private stepInternal(
+    clampedDt: number,
+    installed: Set<PartId>,
+    selectedTool: TreatmentToolType,
+    manualInput: ManualInputState
+  ): MissionStepEvents {
+    const events: MissionStepEvents = {};
     this.particleCooldown = Math.max(0, this.particleCooldown - clampedDt);
 
     const hasImuTof = installed.has('imu_tof');
@@ -1538,6 +1655,12 @@ export class FieldMissionEngine {
       toolFiring: this.toolFiring,
       activeWeedDistCm,
       statusNote: this.statusNote,
+      batteryPct: Number(this.batteryPct.toFixed(1)),
+      batteryVoltageV: Number((11.1 + (this.batteryPct / 100) * 1.5).toFixed(2)),
+      batteryPowerW: this.batteryPowerW,
+      batteryDrainPerMin: this.batteryDrainPerMin,
+      batteryCharging: this.batteryCharging,
+      lowBatteryAlert: this.batteryPct <= 20,
     };
   }
 }

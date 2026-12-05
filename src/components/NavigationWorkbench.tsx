@@ -125,6 +125,9 @@ import {
 } from '../game/fleetNetworkSimulator';
 import { MissionTaskListPanel } from './MissionTaskListPanel';
 import { BiodiversityManagerPanel } from './BiodiversityManagerPanel';
+import { LogisticsManagerPanel } from './LogisticsManagerPanel';
+import { LogisticsOptimizationStrategy } from '../game/logisticsManager';
+import { FishPondSpec } from '../game/worldLayout';
 import { FleetEfficiencyMetricPanel } from './FleetEfficiencyMetricPanel';
 import { FleetTelemetryView } from './FleetTelemetryView';
 import { D3MissionSuccessRateChart, MissionSuccessTimeSeriesPoint } from './D3MissionSuccessRateChart';
@@ -642,9 +645,10 @@ export const NavigationWorkbench: React.FC<Props> = ({
   const mapSnapshotToWeedingBots = useCallback(
     (snap: FleetDigitalTwinSnapshot): FleetWeedingBotOverlay[] =>
       snap.nodes
-        .filter((n) => n.role === 'weeding')
+        .filter((n) => n.role === 'weeding' || n.role === 'water_feeder' || n.role === 'transport')
         .map((n) => ({
           deviceId: n.device_id,
+          role: n.role,
           xM: n.payload.world_pose.x_m,
           zM: n.payload.world_pose.z_m,
           headingRad: n.payload.world_pose.heading_rad,
@@ -657,6 +661,11 @@ export const NavigationWorkbench: React.FC<Props> = ({
           userSpawned: n.payload.user_spawned,
           speedMps: n.payload.speed_mps,
           roamPhase: n.payload.roam_phase,
+          assignedZoneId: n.payload.assigned_zone_id,
+          adaptiveQueue: n.payload.adaptive_queue,
+          cargoFeedKg: n.payload.cargo_feed_kg,
+          maxCargoFeedKg: n.payload.max_cargo_feed_kg,
+          logisticsRouteStops: n.payload.logistics_route_stops,
         })),
     []
   );
@@ -906,6 +915,90 @@ export const NavigationWorkbench: React.FC<Props> = ({
       fleetSim.setCoordinationMode(mode);
       handleFleetSnapshotUpdate(fleetSim.getSnapshot());
       onLogEvent(`[Swarm] Collaborative pathing mode switched to ${mode.toUpperCase()}.`);
+    },
+    [fleetSim, handleFleetSnapshotUpdate, onLogEvent]
+  );
+
+  const handleToggleAdaptivePathing = useCallback(() => {
+    const nextEnabled = !fleetSim.getAdaptivePathingEnabled();
+    fleetSim.setAdaptivePathingEnabled(nextEnabled);
+    const snap = fleetSim.getSnapshot();
+    handleFleetSnapshotUpdate(snap);
+    onLogEvent(
+      nextEnabled
+        ? `[Adaptive Pathing] Enabled zone-prioritized D3 weed cluster routing (${snap.adaptive_pathing.highWeedTargetsCount} dense clusters prioritized, -${snap.adaptive_pathing.estimatedDistanceSavedPct}% route distance).`
+        : '[Adaptive Pathing] Disabled D3 weed-density tour optimization.'
+    );
+  }, [fleetSim, handleFleetSnapshotUpdate, onLogEvent]);
+
+  const handleToggleLogisticsEnabled = useCallback(
+    (enabled: boolean) => {
+      fleetSim.setLogisticsOptimizerEnabled(enabled);
+      const snap = fleetSim.getSnapshot();
+      handleFleetSnapshotUpdate(snap);
+      onLogEvent(
+        enabled
+          ? `[Logistics Manager] Optimizer ENABLED (${snap.logistics_manager.strategy}) — -${snap.logistics_manager.avgDistanceSavedPct}% transport route distance.`
+          : '[Logistics Manager] Optimizer DISABLED — direct Silo -> Pond shuttles.'
+      );
+    },
+    [fleetSim, handleFleetSnapshotUpdate, onLogEvent]
+  );
+
+  const handleChangeLogisticsStrategy = useCallback(
+    (strategy: LogisticsOptimizationStrategy) => {
+      fleetSim.setLogisticsStrategy(strategy);
+      const snap = fleetSim.getSnapshot();
+      handleFleetSnapshotUpdate(snap);
+      onLogEvent(
+        `[Logistics Manager] Routing policy switched to "${strategy}" (${snap.logistics_manager.totalActiveRouteDistM}m active queue).`
+      );
+    },
+    [fleetSim, handleFleetSnapshotUpdate, onLogEvent]
+  );
+
+  const handleToggleLogisticsRoverStops = useCallback(
+    (enabled: boolean) => {
+      fleetSim.setLogisticsIncludeRoverStops(enabled);
+      handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+      onLogEvent(
+        enabled
+          ? '[Logistics Manager] Linked Field Rover bio-forage/feed relays into transport paths.'
+          : '[Logistics Manager] Bypassed intermediate Field Rover relays.'
+      );
+    },
+    [fleetSim, handleFleetSnapshotUpdate, onLogEvent]
+  );
+
+  const handleToggleLogisticsMultiPond = useCallback(
+    (enabled: boolean) => {
+      fleetSim.setLogisticsMultiPondChaining(enabled);
+      handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+      onLogEvent(
+        enabled
+          ? '[Logistics Manager] Multi-pond cargo split chaining enabled.'
+          : '[Logistics Manager] Single-pond unload mode enabled.'
+      );
+    },
+    [fleetSim, handleFleetSnapshotUpdate, onLogEvent]
+  );
+
+  const handleReoptimizeLogistics = useCallback(() => {
+    fleetSim.reoptimizeLogisticsRoutes(true);
+    const snap = fleetSim.getSnapshot();
+    handleFleetSnapshotUpdate(snap);
+    onLogEvent(
+      `[Logistics Manager] Re-optimized ${snap.logistics_manager.botPlans.length} transport tours (-${snap.logistics_manager.avgDistanceSavedPct}% distance).`
+    );
+  }, [fleetSim, handleFleetSnapshotUpdate, onLogEvent]);
+
+  const handleDispatchLogisticsRoute = useCallback(
+    (transportBotId: string, pondId: FishPondSpec['id'], viaRoverId?: string | null) => {
+      fleetSim.dispatchTransportRoute(transportBotId, pondId, viaRoverId);
+      handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+      onLogEvent(
+        `[Logistics Manager] Dispatched ${transportBotId} ${viaRoverId ? `via ${viaRoverId} ` : ''}-> ${pondId}.`
+      );
     },
     [fleetSim, handleFleetSnapshotUpdate, onLogEvent]
   );
@@ -4272,6 +4365,9 @@ export const NavigationWorkbench: React.FC<Props> = ({
                 coordinationMode={coordinationMode}
                 vizConfig={multiVizConfig}
                 coverageAreaPct={coverageHeatmap.covered_area_pct}
+                adaptivePathingEnabled={fleetSnapshot.adaptive_pathing.enabled}
+                adaptivePathingSummary={fleetSnapshot.adaptive_pathing}
+                onToggleAdaptivePathing={handleToggleAdaptivePathing}
                 onChangeCoordinationMode={handleChangeCoordinationMode}
                 onChangeVizConfig={handleChangeMultiVizConfig}
                 onSpawnRobot={handleSpawnWeedingRobot}
@@ -4903,6 +4999,18 @@ export const NavigationWorkbench: React.FC<Props> = ({
             onTogglePollinatorCorridors={handleTogglePollinatorCorridors}
             onDispatchPestSquad={handleDispatchPestSquad}
             onTriggerEcoSweep={handleTriggerEcoSweep}
+          />
+
+          {/* Field-to-Pond Feed Logistics Manager */}
+          <LogisticsManagerPanel
+            logistics={fleetSnapshot.logistics_manager}
+            estopActive={estopActive}
+            onToggleEnabled={handleToggleLogisticsEnabled}
+            onChangeStrategy={handleChangeLogisticsStrategy}
+            onToggleRoverStops={handleToggleLogisticsRoverStops}
+            onToggleMultiPondChaining={handleToggleLogisticsMultiPond}
+            onReoptimize={handleReoptimizeLogistics}
+            onDispatchRoute={handleDispatchLogisticsRoute}
           />
 
           {showEfficiencyMetric && (

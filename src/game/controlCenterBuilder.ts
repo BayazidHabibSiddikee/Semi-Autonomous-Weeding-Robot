@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { FleetDigitalTwinSnapshot } from './fleetNetworkSimulator';
 import {
   ALL_CULTIVATED_FIELDS,
+  AQUACULTURE_FEED_SILO,
+  AQUACULTURE_PONDS,
   CHARGING_STATION_BOUNDS,
   CONTROL_CENTER_BOUNDS,
   ESTATE_FIELD_BY_ID,
@@ -73,13 +75,13 @@ function drawMonitorFrame(
 
   ctx.fillStyle = '#6ee7b7';
   ctx.font = 'bold 17px monospace';
-  const totalCount = snap ? snap.total_devices : 16;
+  const totalCount = snap ? snap.total_devices : 26;
   const onlineCount = snap ? snap.online_devices : totalCount;
   const title =
     kind === 'fields'
       ? `FLEET ROAMING BOARD · ${onlineCount}/${totalCount} ONLINE`
       : kind === 'fleet'
-      ? 'ESTATE LIVE RADAR · 16 FIELDS'
+      ? 'ESTATE + PONDS LIVE RADAR'
       : `BOT LINK · ${(selectedBotId ?? 'rover-01').toUpperCase()}`;
   ctx.fillText(title, 20, 34);
 
@@ -90,69 +92,132 @@ function drawMonitorFrame(
   };
 
   if (kind === 'fields') {
-    // Live 16-bot activity roster (2 columns x 8 rows)
+    // Compact live multi-role activity roster (2 columns x up to 13 rows = 26 units)
     const colW = 236;
-    const rowH = 29;
-    const slotCount = Math.min(16, Math.max(12, nodes.length || 16));
+    const slotCount = Math.min(26, Math.max(16, nodes.length || 26));
+    const rowsPerCol = Math.ceil(slotCount / 2);
+    const rowH = rowsPerCol > 10 ? 18 : 29;
+    const gapY = rowsPerCol > 10 ? 2 : 3;
+    const compact = rowsPerCol > 10;
     for (let i = 0; i < slotCount; i++) {
-      const col = Math.floor(i / 8);
-      const row = i % 8;
+      const col = Math.floor(i / rowsPerCol);
+      const row = i % rowsPerCol;
       const x = 18 + col * (colW + 8);
-      const y = 52 + row * (rowH + 3);
+      const y = 50 + row * (rowH + gapY);
       const node = nodes[i];
-      const isScout = node ? node.role === 'surveillance' : i >= 12;
+      const role = node?.role ?? (i >= 12 ? 'surveillance' : 'weeding');
+      const isScout = role === 'surveillance';
+      const isPest = role === 'pest_control';
+      const isWater = role === 'water_feeder';
+      const isTransport = role === 'transport';
       const isSelected = node ? node.device_id === selectedBotId : i === 0;
       const sector = node
-        ? shortZoneCode(node.field_id)
+        ? isWater || isTransport
+          ? node.payload.target_field_label.slice(0, 4).toUpperCase()
+          : shortZoneCode(node.field_id)
         : ESTATE_FIELDS[i % ESTATE_FIELDS.length].shortLabel;
       const stateLabel = node ? node.payload.state : isScout ? 'SURV' : 'AUTO';
       const firing = node?.firing ?? false;
       const batt = node?.payload.battery_pct ?? 92;
-      const workLabel = isScout ? `${node?.anomalies_detected ?? 1}f` : `${node?.weeds_cleared ?? 4}w`;
-      const unitCode = isScout
+      const workLabel = isScout
+        ? `${node?.anomalies_detected ?? 0}f`
+        : isPest
+        ? `${node?.anomalies_detected ?? 0}p`
+        : isWater
+        ? `${Math.round(node?.payload.cargo_feed_kg ?? 0)}k`
+        : isTransport
+        ? `${node?.payload.feed_cycles_completed ?? 0}d`
+        : `${node?.weeds_cleared ?? 0}w`;
+      const unitCode = node?.device_id
+        ? node.device_id
+            .replace('rover-', 'R')
+            .replace('scout-', 'S')
+            .replace('pest-', 'P')
+            .replace('aqua-', 'AQ')
+            .replace('cargo-', 'CG')
+        : isScout
         ? `S${String(i - 11).padStart(2, '0')}`
         : `R${String(i + 1).padStart(2, '0')}`;
 
-      ctx.fillStyle = isSelected ? '#12362a' : isScout ? '#0a222b' : '#0b1c15';
+      ctx.fillStyle = isSelected
+        ? '#12362a'
+        : isWater
+        ? '#0a252a'
+        : isTransport
+        ? '#261b0b'
+        : isScout
+        ? '#0a222b'
+        : isPest
+        ? '#23132b'
+        : '#0b1c15';
       ctx.fillRect(x, y, colW, rowH);
-      ctx.strokeStyle = isSelected ? '#38bdf8' : isScout ? '#0891b2' : firing ? '#f97316' : '#1b4737';
+      ctx.strokeStyle = isSelected
+        ? '#38bdf8'
+        : isWater
+        ? '#0d9488'
+        : isTransport
+        ? '#d97706'
+        : isScout
+        ? '#0891b2'
+        : isPest
+        ? '#a855f7'
+        : firing
+        ? '#f97316'
+        : '#1b4737';
       ctx.lineWidth = isSelected ? 2 : 1;
       ctx.strokeRect(x, y, colW, rowH);
 
-      ctx.fillStyle = isScout ? '#67e8f9' : '#f8fafc';
-      ctx.font = 'bold 11px monospace';
-      ctx.fillText(`${unitCode} [${sector}]`, x + 6, y + 12);
+      ctx.fillStyle = isWater
+        ? '#5eead4'
+        : isTransport
+        ? '#fcd34d'
+        : isScout
+        ? '#67e8f9'
+        : isPest
+        ? '#e9d5ff'
+        : '#f8fafc';
+      ctx.font = compact ? 'bold 9.5px monospace' : 'bold 11px monospace';
+      ctx.fillText(`${unitCode}[${sector}]`, x + 5, y + 12);
 
       ctx.fillStyle =
         !node || node.online
-          ? isScout
+          ? isWater
+            ? '#2dd4bf'
+            : isTransport
+            ? '#fbbf24'
+            : isScout
             ? '#22d3ee'
+            : isPest
+            ? '#c084fc'
             : firing
             ? '#fb923c'
             : node?.command_mode === 'manual'
             ? '#fbbf24'
             : '#34d399'
           : '#f87171';
-      ctx.font = 'bold 10px monospace';
-      ctx.fillText(`${stateLabel.slice(0, 7)}${firing ? '*' : ''}`, x + 90, y + 12);
+      ctx.font = compact ? 'bold 9px monospace' : 'bold 10px monospace';
+      ctx.fillText(`${stateLabel.slice(0, 7)}${firing ? '*' : ''}`, x + (compact ? 82 : 90), y + 12);
 
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '10px monospace';
-      const act = node?.activity ?? (isScout ? 'Surveying zone' : 'Auto weeding');
-      ctx.fillText(act.slice(0, 22), x + 6, y + 24);
+      if (!compact) {
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '10px monospace';
+        const act = node?.activity ?? (isScout ? 'Surveying zone' : 'Auto weeding');
+        ctx.fillText(act.slice(0, 22), x + 6, y + 24);
+      }
 
       ctx.fillStyle = '#cbd5e1';
-      ctx.fillText(`${workLabel} ${batt}%`, x + 174, y + 24);
+      ctx.font = compact ? '9px monospace' : '10px monospace';
+      ctx.fillText(`${workLabel} ${batt}%`, x + (compact ? 168 : 174), y + (compact ? 12 : 24));
     }
   } else if (kind === 'fleet') {
-    // Live scaled estate map showing all 16 cultivated crop fields, central hub, and 12 roaming bots
+    // Live scaled estate map showing all 16 cultivated crop fields, 3 outer ponds, central hub, and bots
     const cx = W * 0.5;
-    const cy = 180;
-    const mapHalfW = 218;
-    const mapHalfH = 122;
+    const cy = 172;
+    const mapHalfW = 205;
+    const mapHalfH = 104;
     const toScreen = (wx: number, wz: number) => ({
-      sx: cx + (wx / ESTATE_HALF_X) * mapHalfW,
-      sy: cy + (wz / ESTATE_HALF_Z) * mapHalfH,
+      sx: cx + (wx / 46.5) * mapHalfW,
+      sy: cy + ((wz - 2.0) / 40.5) * mapHalfH,
     });
 
     const fieldColors: Record<string, string> = {
@@ -226,6 +291,25 @@ function drawMonitorFrame(
     ctx.font = 'bold 8px monospace';
     ctx.fillText('CHG', chgTl.sx + 4, chgTl.sy + 10);
 
+    // Outer Aquaculture Fish Ponds & Feed Silo
+    for (const p of AQUACULTURE_PONDS) {
+      const tl = toScreen(p.centerX - p.halfW, p.centerZ - p.halfD);
+      const br = toScreen(p.centerX + p.halfW, p.centerZ + p.halfD);
+      ctx.fillStyle = 'rgba(6, 182, 212, 0.25)';
+      ctx.fillRect(tl.sx, tl.sy, br.sx - tl.sx, br.sy - tl.sy);
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = 1.25;
+      ctx.strokeRect(tl.sx, tl.sy, br.sx - tl.sx, br.sy - tl.sy);
+      ctx.fillStyle = '#67e8f9';
+      ctx.font = 'bold 7.5px monospace';
+      ctx.fillText(p.shortLabel.toUpperCase(), tl.sx + 2, tl.sy + 9);
+    }
+    const siloPt = toScreen(AQUACULTURE_FEED_SILO.centerX, AQUACULTURE_FEED_SILO.centerZ);
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.arc(siloPt.sx, siloPt.sy, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
     // Central Control Center square
     ctx.fillStyle = '#10b981';
     ctx.fillRect(cx - 10, cy - 8, 20, 16);
@@ -241,6 +325,10 @@ function drawMonitorFrame(
         ? '#ef4444'
         : node.payload.state === 'CHARGING'
         ? '#10b981'
+        : node.role === 'water_feeder'
+        ? '#06b6d4'
+        : node.role === 'transport'
+        ? '#f59e0b'
         : node.role === 'surveillance'
         ? '#22d3ee'
         : node.command_mode === 'manual'
@@ -271,7 +359,15 @@ function drawMonitorFrame(
 
       ctx.fillStyle = '#f8fafc';
       ctx.font = 'bold 10px monospace';
-      const tag = node.role === 'surveillance' ? `S${idx - 11}` : `${idx + 1}`;
+      const tag = node.device_id.startsWith('scout-')
+        ? node.device_id.replace('scout-', 'S')
+        : node.device_id.startsWith('pest-')
+        ? node.device_id.replace('pest-', 'P')
+        : node.device_id.startsWith('aqua-')
+        ? node.device_id.replace('aqua-', 'A')
+        : node.device_id.startsWith('cargo-')
+        ? node.device_id.replace('cargo-', 'T')
+        : `${idx + 1}`;
       ctx.fillText(tag, p.sx + 6, p.sy + 3);
     });
   } else {

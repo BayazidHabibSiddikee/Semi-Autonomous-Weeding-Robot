@@ -550,7 +550,14 @@ export const MissionTaskListPanel: React.FC<MissionTaskListPanelProps> = ({
                     </span>{' '}
                     {selectedClusterBots.length > 0
                       ? selectedClusterBots
-                          .map((id) => id.replace('rover-', 'R').replace('scout-', 'S'))
+                          .map((id) =>
+                            id
+                              .replace('rover-', 'R')
+                              .replace('scout-', 'S')
+                              .replace('pest-', 'P')
+                              .replace('aqua-', 'AQ')
+                              .replace('cargo-', 'CG')
+                          )
                           .join(' · ')
                       : 'None online'}
                   </div>

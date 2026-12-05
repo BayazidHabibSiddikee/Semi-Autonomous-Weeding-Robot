@@ -682,6 +682,15 @@ export const ObstacleMapEditor: React.FC<ObstacleMapEditorProps> = ({
                 if (!wps || wps.length === 0) return null;
                 const isSelected = inspectedBot?.device_id === node.device_id;
                 const isScout = node.role === 'surveillance';
+                const isWater = node.role === 'water_feeder';
+                const isTransport = node.role === 'transport';
+                const pathStroke = isWater
+                  ? '#0891B2'
+                  : isTransport
+                  ? '#D97706'
+                  : isScout
+                  ? '#0284C7'
+                  : '#059669';
                 const ptsStr = [
                   `${worldXToPx(node.payload.world_pose.x_m).toFixed(1)},${worldZToPx(
                     node.payload.world_pose.z_m
@@ -696,7 +705,7 @@ export const ObstacleMapEditor: React.FC<ObstacleMapEditorProps> = ({
                     <polyline
                       points={ptsStr}
                       fill="none"
-                      stroke={isScout ? '#0284C7' : '#059669'}
+                      stroke={pathStroke}
                       strokeWidth={isSelected ? 2 : 1.15}
                       strokeOpacity={isSelected ? 0.92 : 0.45}
                       strokeDasharray={isScout ? '3,3' : '5,3'}
@@ -705,7 +714,7 @@ export const ObstacleMapEditor: React.FC<ObstacleMapEditorProps> = ({
                       cx={worldXToPx(lastWp.x_m)}
                       cy={worldZToPx(lastWp.z_m)}
                       r={isSelected ? 3.2 : 2}
-                      fill={isScout ? '#0284C7' : '#059669'}
+                      fill={pathStroke}
                       fillOpacity={isSelected ? 0.85 : 0.45}
                     />
                   </g>
@@ -714,15 +723,25 @@ export const ObstacleMapEditor: React.FC<ObstacleMapEditorProps> = ({
             </g>
           )}
 
-          {/* Simulated Fleet Bots (12 Weeding Rovers + 4 Surveillance Scouts) */}
+          {/* Simulated Fleet Bots (Weeding, Scouts, Pest Guards, Water Feeder Boats, Transport) */}
           <g>
             {snapshot.nodes.map((node) => {
               const px = worldXToPx(node.payload.world_pose.x_m);
               const py = worldZToPx(node.payload.world_pose.z_m);
               const deg = -(node.payload.world_pose.heading_rad * 180) / Math.PI;
               const isScout = node.role === 'surveillance';
+              const isWater = node.role === 'water_feeder';
+              const isTransport = node.role === 'transport';
               const isSelected = inspectedBot?.device_id === node.device_id;
-              const botColor = isScout ? '#0284C7' : node.is_supervisory ? '#174D36' : '#059669';
+              const botColor = isWater
+                ? '#0891B2'
+                : isTransport
+                ? '#D97706'
+                : isScout
+                ? '#0284C7'
+                : node.is_supervisory
+                ? '#174D36'
+                : '#059669';
 
               return (
                 <g
@@ -810,6 +829,10 @@ export const ObstacleMapEditor: React.FC<ObstacleMapEditorProps> = ({
           <span className="inline-flex items-center gap-1.5 font-medium text-sky-800">
             <span className="w-0 h-0 border-y-[4px] border-y-transparent border-l-[7px] border-l-sky-600 inline-block" />
             Scout Bot + A* Path ({snapshot.surveillance_devices})
+          </span>
+          <span className="inline-flex items-center gap-1.5 font-medium text-amber-800">
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-600 inline-block" />
+            Feed Transport ({snapshot.transport_devices})
           </span>
           <span className="inline-flex items-center gap-1.5">
             <Bot className="w-3.5 h-3.5 text-slate-600" />

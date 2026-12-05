@@ -122,6 +122,107 @@ export const CHARGING_STATION_BOUNDS = {
   dockSlots: CHARGING_DOCK_SLOTS,
 } as const;
 
+export interface FishPondSpec {
+  id: 'pond_east' | 'pond_south' | 'pond_west';
+  label: string;
+  shortLabel: string;
+  fishSpecies: string;
+  fishCount: number;
+  centerX: number;
+  centerZ: number;
+  halfW: number;
+  halfD: number;
+  /** Land-side dock position inside A* walkable grid where transport bots unload feed */
+  landDockX: number;
+  landDockZ: number;
+  /** Pier hopper platform position on bank edge */
+  hopperX: number;
+  hopperZ: number;
+  /** Water-side berth where aquatic feeder bot docks to reload pellets */
+  waterDockX: number;
+  waterDockZ: number;
+  assignedWaterBotId: string;
+  waterTintHex: number;
+  fishColors: number[];
+}
+
+// 3 large aquaculture fish ponds situated immediately after the cultivated crop fields
+export const AQUACULTURE_PONDS: FishPondSpec[] = [
+  {
+    id: 'pond_east',
+    label: 'East Pond · Tilapia & Rohu',
+    shortLabel: 'POND-E',
+    fishSpecies: 'Tilapia & Rohu',
+    fishCount: 18,
+    centerX: 39.2,
+    centerZ: 0,
+    halfW: 5.2,
+    halfD: 8.2,
+    landDockX: 31.8,
+    landDockZ: 0,
+    hopperX: 33.8,
+    hopperZ: 0,
+    waterDockX: 35.4,
+    waterDockZ: 0,
+    assignedWaterBotId: 'aqua-01',
+    waterTintHex: 0x0f766e,
+    fishColors: [0xf97316, 0x94a3b8, 0xe2e8f0, 0xfbbf24],
+  },
+  {
+    id: 'pond_south',
+    label: 'South Pond · Koi & Catfish',
+    shortLabel: 'POND-S',
+    fishSpecies: 'Golden Koi & Catfish',
+    fishCount: 16,
+    centerX: 0,
+    centerZ: 34.0,
+    halfW: 9.0,
+    halfD: 4.6,
+    landDockX: 0,
+    landDockZ: 27.6,
+    hopperX: 0,
+    hopperZ: 29.2,
+    waterDockX: 0,
+    waterDockZ: 30.8,
+    assignedWaterBotId: 'aqua-02',
+    waterTintHex: 0x0e7490,
+    fishColors: [0xf97316, 0xef4444, 0xfacc15, 0xf8fafc],
+  },
+  {
+    id: 'pond_west',
+    label: 'West Pond · Carp & Pangas',
+    shortLabel: 'POND-W',
+    fishSpecies: 'Silver Carp & Pangas',
+    fishCount: 16,
+    centerX: -39.2,
+    centerZ: 0,
+    halfW: 5.2,
+    halfD: 8.2,
+    landDockX: -31.8,
+    landDockZ: 0,
+    hopperX: -33.8,
+    hopperZ: 0,
+    waterDockX: -35.4,
+    waterDockZ: 0,
+    assignedWaterBotId: 'aqua-03',
+    waterTintHex: 0x0369a1,
+    fishColors: [0x38bdf8, 0xe2e8f0, 0xf59e0b, 0xcbd5e1],
+  },
+];
+
+export const AQUACULTURE_POND_BY_ID: Record<FishPondSpec['id'], FishPondSpec> = Object.fromEntries(
+  AQUACULTURE_PONDS.map((p) => [p.id, p])
+) as Record<FishPondSpec['id'], FishPondSpec>;
+
+export const AQUACULTURE_FEED_SILO = {
+  centerX: 8.4,
+  centerZ: -7.6,
+  halfW: 1.35,
+  halfD: 1.15,
+  loadDockX: 6.75,
+  loadDockZ: -7.6,
+} as const;
+
 // 12 primary agricultural zones blanketing the central, diagonal, and outer estate
 export const ESTATE_FIELDS: EstateFieldSpec[] = [
   {
@@ -340,6 +441,16 @@ export const FARM_ROAD_SEGMENTS: FarmRoadSegment[] = [
   { id: 'spur-cse', x1: 19.2, z1: 17.5, x2: 20.0, z2: 17.5, width: 0.95 },
   { id: 'spur-csw', x1: -19.2, z1: 17.5, x2: -20.0, z2: 17.5, width: 0.95 },
   { id: 'spur-cnw', x1: -19.2, z1: -17.5, x2: -20.0, z2: -17.5, width: 0.95 },
+  // Aquaculture Feed Silo & Pond Feeder Pier logistics lanes
+  { id: 'spur-silo', x1: 6.0, z1: -7.6, x2: 7.4, z2: -7.6, width: 1.05 },
+  { id: 'spur-pond-e-1', x1: 19.2, z1: -5.2, x2: 31.8, z2: -5.2, width: 0.95 },
+  { id: 'spur-pond-e-2', x1: 31.8, z1: -5.2, x2: 31.8, z2: 0, width: 0.95 },
+  { id: 'spur-pond-e-3', x1: 31.8, z1: 0, x2: 33.4, z2: 0, width: 1.0 },
+  { id: 'spur-pond-w-1', x1: -19.2, z1: 5.2, x2: -31.8, z2: 5.2, width: 0.95 },
+  { id: 'spur-pond-w-2', x1: -31.8, z1: 5.2, x2: -31.8, z2: 0, width: 0.95 },
+  { id: 'spur-pond-w-3', x1: -31.8, z1: 0, x2: -33.4, z2: 0, width: 1.0 },
+  { id: 'spur-pond-s-1', x1: 6.0, z1: 17.5, x2: 6.0, z2: 27.6, width: 0.95 },
+  { id: 'spur-pond-s-2', x1: 6.0, z1: 27.6, x2: 0, z2: 27.6, width: 1.0 },
 ];
 
 export interface FarmSubZoneSpec {
@@ -433,6 +544,22 @@ export function isInsideExclusionZone(x: number, z: number, margin = 0.25): bool
     Math.abs(z - CHARGING_STATION_BOUNDS.centerZ) < CHARGING_STATION_BOUNDS.halfD + 0.35 + margin
   ) {
     return true;
+  }
+  // Aquaculture Feed Silo pad
+  if (
+    Math.abs(x - AQUACULTURE_FEED_SILO.centerX) < AQUACULTURE_FEED_SILO.halfW + 0.25 + margin &&
+    Math.abs(z - AQUACULTURE_FEED_SILO.centerZ) < AQUACULTURE_FEED_SILO.halfD + 0.25 + margin
+  ) {
+    return true;
+  }
+  // Aquaculture Fish Ponds & embankment berms after the fields
+  for (const pond of AQUACULTURE_PONDS) {
+    if (
+      Math.abs(x - pond.centerX) < pond.halfW + 1.15 + margin &&
+      Math.abs(z - pond.centerZ) < pond.halfD + 1.15 + margin
+    ) {
+      return true;
+    }
   }
   // 6 Dedicated Flower Gardens
   for (const g of FLOWER_GARDENS) {
