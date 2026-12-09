@@ -121,6 +121,7 @@ import {
   RobotClusterId,
   ScenarioRobotPoseRecord,
   SpawnLocationPreset,
+  SwarmFormationConfig,
   TaskWaypointAction,
 } from '../game/fleetNetworkSimulator';
 import { MissionTaskListPanel } from './MissionTaskListPanel';
@@ -941,6 +942,30 @@ export const NavigationWorkbench: React.FC<Props> = ({
         : '[Adaptive Pathing] Disabled D3 weed-density tour optimization.'
     );
   }, [fleetSim, handleFleetSnapshotUpdate, onLogEvent]);
+
+  const handleToggleFormationControl = useCallback(() => {
+    const nextEnabled = !fleetSim.getFormationConfig().enabled;
+    fleetSim.setFormationControlEnabled(nextEnabled);
+    const snap = fleetSim.getSnapshot();
+    handleFleetSnapshotUpdate(snap);
+    onLogEvent(
+      nextEnabled
+        ? `[Formation Control] Enabled coordinated parallel sweep (${snap.formation.config.pattern.replace('_', ' ')} · ${snap.formation.activeUnits} units across ${snap.formation.activeSquadrons} squadron(s)).`
+        : '[Formation Control] Disabled parallel sweep formation; robots resumed autonomous field routing.'
+    );
+  }, [fleetSim, handleFleetSnapshotUpdate, onLogEvent]);
+
+  const handleUpdateFormationConfig = useCallback(
+    (patch: Partial<SwarmFormationConfig>) => {
+      fleetSim.updateFormationConfig(patch);
+      const snap = fleetSim.getSnapshot();
+      handleFleetSnapshotUpdate(snap);
+      onLogEvent(
+        `[Formation Control] Pattern ${snap.formation.config.pattern.replace('_', ' ')} · ${snap.formation.config.laneSpacingM.toFixed(1)} m spacing @ ${snap.formation.config.syncSpeedMps.toFixed(2)} m/s.`
+      );
+    },
+    [fleetSim, handleFleetSnapshotUpdate, onLogEvent]
+  );
 
   const handleToggleLogisticsEnabled = useCallback(
     (enabled: boolean) => {
@@ -4387,6 +4412,9 @@ export const NavigationWorkbench: React.FC<Props> = ({
                 onRemoveRobot={handleRemoveWeedingRobot}
                 onResetDefaultFleet={handleResetDefaultWeedingFleet}
                 onResetCoverageHeatmap={handleResetCoverageHeatmap}
+                formation={fleetSnapshot.formation}
+                onToggleFormationControl={handleToggleFormationControl}
+                onUpdateFormationConfig={handleUpdateFormationConfig}
               />
               <SensorHealthCard
                 ekfDriftCm={telemetry.ekfDriftCm}
@@ -4977,6 +5005,8 @@ export const NavigationWorkbench: React.FC<Props> = ({
             plotTaskWaypointOnMap={plotTaskWaypointOnMap}
             onTogglePlotTaskWaypoint={handleTogglePlotTaskWaypoint}
             onPlotTaskWaypointAtGrid={handlePlotMissionTaskWaypointAtD3Grid}
+            formation={fleetSnapshot.formation}
+            onToggleFormationControl={handleToggleFormationControl}
           />
 
           {/* Cluster Patrol Mission Task List & Waypoint Sequencer */}

@@ -1,5 +1,14 @@
-import React, { Suspense, lazy, useCallback, useRef, useState } from 'react';
-import { OctagonAlert, RotateCcw, Terminal } from 'lucide-react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Battery,
+  BatteryCharging,
+  OctagonAlert,
+  RotateCcw,
+  ShieldAlert,
+  ShieldCheck,
+  Terminal,
+} from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FleetDigitalTwinSimulator } from './game/fleetNetworkSimulator';
 
@@ -30,14 +39,95 @@ const NAV_ITEMS: Array<{ id: TabId; label: string }> = [
   { id: 'vision', label: 'Vision Lab' },
 ];
 
+interface HeaderFleetStatus {
+  avgBatteryPct: number;
+  minBatteryPct: number;
+  minBatteryBotId: string;
+  chargingCount: number;
+  onlineCount: number;
+  totalCount: number;
+  warningCount: number;
+  gatewayFailed: boolean;
+}
+
+function readHeaderFleetStatus(sim: FleetDigitalTwinSimulator): HeaderFleetStatus {
+  const snap = sim.getSnapshot();
+  const totalCount = snap.nodes.length;
+  if (totalCount === 0) {
+    return {
+      avgBatteryPct: 100,
+      minBatteryPct: 100,
+      minBatteryBotId: 'n/a',
+      chargingCount: 0,
+      onlineCount: 0,
+      totalCount: 0,
+      warningCount: 0,
+      gatewayFailed: snap.gateway_failed,
+    };
+  }
+  let sumBattery = 0;
+  let minBatteryPct = 100;
+  let minBatteryBotId = snap.nodes[0].device_id;
+  let warningCount = 0;
+  for (const node of snap.nodes) {
+    const bat = node.payload.battery_pct;
+    sumBattery += bat;
+    if (bat < minBatteryPct) {
+      minBatteryPct = bat;
+      minBatteryBotId = node.device_id;
+    }
+    if (
+      !node.online ||
+      !node.payload.watchdog_ok ||
+      node.payload.sensor_health_status === 'Warning' ||
+      bat <= 20
+    ) {
+      warningCount += 1;
+    }
+  }
+  return {
+    avgBatteryPct: Math.round(sumBattery / totalCount),
+    minBatteryPct: Math.round(minBatteryPct),
+    minBatteryBotId,
+    chargingCount: snap.charging_devices,
+    onlineCount: snap.online_devices,
+    totalCount,
+    warningCount,
+    gatewayFailed: snap.gateway_failed,
+  };
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('game');
   const [estopActive, setEstopActive] = useState<boolean>(false);
   const sharedFleetSimRef = useRef<FleetDigitalTwinSimulator>(new FleetDigitalTwinSimulator());
+  const [headerFleet, setHeaderFleet] = useState<HeaderFleetStatus>(() =>
+    readHeaderFleetStatus(sharedFleetSimRef.current)
+  );
   const [eventLog, setEventLog] = useState<string[]>([
     '[3D Game] Interactive agricultural rover assembly & field mission ready.',
     '[Navigation] Client-side autonomous weeding simulator, 2D D3 field map, weather & sensor diagnostics active.',
   ]);
+
+  useEffect(() => {
+    const syncHeaderFleet = () => {
+      const next = readHeaderFleetStatus(sharedFleetSimRef.current);
+      setHeaderFleet((prev) =>
+        prev.avgBatteryPct === next.avgBatteryPct &&
+        prev.minBatteryPct === next.minBatteryPct &&
+        prev.chargingCount === next.chargingCount &&
+        prev.onlineCount === next.onlineCount &&
+        prev.totalCount === next.totalCount &&
+        prev.warningCount === next.warningCount &&
+        prev.gatewayFailed === next.gatewayFailed
+          ? prev
+          : next
+      );
+    };
+    syncHeaderFleet();
+    const timer = window.setInterval(syncHeaderFleet, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const appendLog = useCallback((msg: string) => {
     const ts = new Date().toLocaleTimeString();
@@ -54,6 +144,33 @@ export default function App() {
     }
   };
 
+  const healthState = estopActive
+    ? {
+        label: 'E-Stop',
+        badgeClass: 'bg-rose-50 border-rose-300 text-rose-900 hover:bg-rose-100',
+        Icon: ShieldAlert,
+      }
+    : headerFleet.gatewayFailed ||
+      headerFleet.onlineCount < headerFleet.totalCount ||
+      headerFleet.minBatteryPct <= 20
+    ? {
+        label: 'Alert',
+        badgeClass: 'bg-rose-50 border-rose-300 text-rose-900 hover:bg-rose-100',
+        Icon: ShieldAlert,
+      }
+    : headerFleet.warningCount > 0 || headerFleet.avgBatteryPct <= 35
+    ? {
+        label: 'Warn',
+        badgeClass: 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100',
+        Icon: AlertTriangle,
+      }
+    : {
+        label: 'Healthy',
+        badgeClass: 'bg-white border-[#174D36]/20 text-[#174D36] hover:bg-[#FAFDFB]',
+        Icon: ShieldCheck,
+      };
+  const HealthIcon = healthState.Icon;
+
   return (
     <ErrorBoundary>
     <div className="min-h-screen bg-[#F5F2E8] text-[#17211D] flex flex-col">
@@ -62,10 +179,10 @@ export default function App() {
         {/* Zone 1: Single-line brand wordmark */}
         <button
           onClick={() => setActiveTab('game')}
-          aria-label="Weeding Rover home — open Simulation Lab"
+          aria-label="RoboFarma home — open Simulation Lab"
           className="text-sm sm:text-base font-semibold tracking-tight text-[#174D36] whitespace-nowrap shrink-0 cursor-pointer"
         >
-          WEEDING ROVER
+          RoboFarma
         </button>
 
         {/* Zone 2: Clean single-line navigation links */}
@@ -89,12 +206,34 @@ export default function App() {
           })}
         </nav>
 
-        {/* Zone 3: 1 primary action (Software E-Stop) */}
-        <div className="shrink-0">
+        {/* Zone 3: Quick-glance battery & health indicator + Software E-Stop */}
+        <div className="shrink-0 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('control-center')}
+            title={`Fleet Avg Battery ${headerFleet.avgBatteryPct}% (Lowest: ${headerFleet.minBatteryBotId} at ${headerFleet.minBatteryPct}%) · ${headerFleet.onlineCount}/${headerFleet.totalCount} online${headerFleet.chargingCount > 0 ? ` · ${headerFleet.chargingCount} charging` : ''} — Click to open Control Center`}
+            aria-label={`Fleet battery ${headerFleet.avgBatteryPct}% and system health ${healthState.label}. Click to open Control Center.`}
+            className={`px-2.5 py-1.5 rounded-md border text-xs font-mono tabular-nums font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer ${healthState.badgeClass}`}
+          >
+            <span className="inline-flex items-center gap-1">
+              {headerFleet.chargingCount > 0 ? (
+                <BatteryCharging className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Battery className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span className="font-semibold">{headerFleet.avgBatteryPct}%</span>
+            </span>
+            <span aria-hidden="true" className="opacity-35">·</span>
+            <span className="inline-flex items-center gap-1">
+              <HealthIcon className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline font-sans font-semibold">{healthState.label}</span>
+            </span>
+          </button>
+
           <button
             onClick={toggleEstop}
             title="Latches or clears the rover software emergency stop."
-            className={`px-4 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
+            className={`px-3.5 sm:px-4 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
               estopActive
                 ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                 : 'bg-[#B9473F] hover:bg-[#9F3933] text-white'

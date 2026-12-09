@@ -29,10 +29,13 @@ import {
 import {
   BotCommandMode,
   BotRole,
+  CreateMaintenanceWindowInput,
   CreateScheduleInput,
   FleetDigitalTwinSimulator,
   FleetDigitalTwinSnapshot,
   LidarProfile,
+  MaintenanceTaskKind,
+  ShiftRotationPolicy,
   StaticBarrierCell,
 } from '../game/fleetNetworkSimulator';
 import { getCellWorldBounds } from '../game/gridPathfinder';
@@ -52,10 +55,13 @@ import {
   FARM_SUB_ZONES,
   FLOWER_GARDENS,
 } from '../game/worldLayout';
+import { ChargingMaintenanceSchedulerPanel } from './ChargingMaintenanceSchedulerPanel';
 import { FleetBatteryDischargePanel } from './FleetBatteryDischargePanel';
+import { FpvLaserCameraWidget } from './FpvLaserCameraWidget';
 import { LogisticsManagerPanel } from './LogisticsManagerPanel';
 import { MissionAnalyticsChartPanel } from './MissionAnalyticsChartPanel';
 import { MissionSchedulerPanel } from './MissionSchedulerPanel';
+import { RadarProximityWidget } from './RadarProximityWidget';
 import { SensorHealthPanel } from './SensorHealthPanel';
 
 interface Props {
@@ -347,6 +353,73 @@ export const ControlCenterView: React.FC<Props> = ({
     sim.deleteSchedule(id);
     refreshNow();
     onLogEvent?.('[Scheduler] Removed schedule from simulated backend state.');
+  };
+
+  const handleUpdateShiftPolicy = (patch: Partial<ShiftRotationPolicy>) => {
+    const next = sim.setShiftRotationPolicy(patch);
+    refreshNow();
+    onLogEvent?.(
+      `[Shift Scheduler] ${next.strategy} · Trigger ${next.rotationSocTriggerPct}% -> ${next.targetReleaseSocPct}% · Max ${next.maxConcurrentChargingBays}/12 bays.`
+    );
+  };
+
+  const handleOptimizeShiftPlan = () => {
+    if (estopActive) {
+      onLogEvent?.('[Shift Scheduler] Optimization blocked while Software E-Stop is active.');
+      return;
+    }
+    const summary = sim.optimizeShiftRotationNow();
+    refreshNow();
+    onLogEvent?.(
+      `[Shift Scheduler] Rebalanced shift plan (${summary.projectedUptimePct}% uptime · ${summary.avgTurnaroundMin}m turnaround).`
+    );
+  };
+
+  const handleAddMaintenanceWindow = (input: CreateMaintenanceWindowInput) => {
+    const win = sim.addMaintenanceWindow(input);
+    refreshNow();
+    onLogEvent?.(`[Shift Scheduler] Added maintenance window "${win.label}" at ${win.startTime}.`);
+  };
+
+  const handleUpdateMaintenanceWindowTime = (id: string, nextTime: string) => {
+    sim.updateMaintenanceWindowTime(id, nextTime);
+    refreshNow();
+  };
+
+  const handleToggleMaintenanceWindow = (id: string) => {
+    sim.toggleMaintenanceWindow(id);
+    refreshNow();
+  };
+
+  const handleTriggerMaintenanceWindowNow = (id: string) => {
+    const updated = sim.triggerMaintenanceWindowNow(id, estopActive);
+    refreshNow();
+    if (updated) {
+      onLogEvent?.(
+        estopActive
+          ? `[Shift Scheduler] Blocked "${updated.label}" while E-Stop active.`
+          : `[Shift Scheduler] Executed maintenance window "${updated.label}".`
+      );
+    }
+  };
+
+  const handleDeleteMaintenanceWindow = (id: string) => {
+    sim.deleteMaintenanceWindow(id);
+    refreshNow();
+  };
+
+  const handleDispatchService = (deviceId: string, kind: MaintenanceTaskKind) => {
+    if (estopActive) return;
+    sim.dispatchRobotForService(deviceId, kind);
+    refreshNow();
+    onLogEvent?.(`[Shift Scheduler] Dispatched ${deviceId} to bay for ${kind.replace('_', ' ')}.`);
+  };
+
+  const handleReleaseFromBay = (deviceId: string) => {
+    if (estopActive) return;
+    sim.releaseRobotFromBay(deviceId);
+    refreshNow();
+    onLogEvent?.(`[Shift Scheduler] Released ${deviceId} back onto active field shift.`);
   };
 
   // Aggregated fleet & sector health metrics
@@ -1700,6 +1773,23 @@ export const ControlCenterView: React.FC<Props> = ({
         estopActive={estopActive}
       />
 
+      {/* Row 1c-1b: Automated Battery Charging & Maintenance Shift Rotation Scheduler */}
+      <ChargingMaintenanceSchedulerPanel
+        summary={snap.shift_scheduler}
+        estopActive={estopActive}
+        selectedBotId={selectedBotId}
+        onSelectBot={setSelectedBotId}
+        onUpdatePolicy={handleUpdateShiftPolicy}
+        onOptimizeNow={handleOptimizeShiftPlan}
+        onAddWindow={handleAddMaintenanceWindow}
+        onUpdateWindowTime={handleUpdateMaintenanceWindowTime}
+        onToggleWindow={handleToggleMaintenanceWindow}
+        onTriggerWindowNow={handleTriggerMaintenanceWindowNow}
+        onDeleteWindow={handleDeleteMaintenanceWindow}
+        onDispatchService={handleDispatchService}
+        onReleaseFromBay={handleReleaseFromBay}
+      />
+
       {/* Row 1c-2: Sensor Health & Per-Robot Packet Loss Monitor */}
       <SensorHealthPanel
         nodes={snap.nodes}
@@ -1760,6 +1850,15 @@ export const ControlCenterView: React.FC<Props> = ({
           </div>
         </div>
       </section>
+
+      {/* Row 1e: Simulated Live FPV RGB Camera Stream & Weeding Laser Pathway Monitor */}
+      <FpvLaserCameraWidget
+        snapshot={snap}
+        selectedBotId={selectedBotId}
+        onSelectBot={setSelectedBotId}
+        estopActive={estopActive}
+        onLogEvent={onLogEvent}
+      />
 
       {/* Row 2: Main 2-Column Command Split */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
@@ -2650,6 +2749,14 @@ export const ControlCenterView: React.FC<Props> = ({
           )}
         </div>
       </section>
+
+      {/* Row 2b: Interactive 360-Degree LiDAR Proximity Radar & Collision Warning Scope */}
+      <RadarProximityWidget
+        snapshot={snap}
+        selectedBotId={selectedBotId}
+        onSelectBot={setSelectedBotId}
+        estopActive={estopActive}
+      />
 
       {/* Autonomous Weeding Cycle Scheduler (Simulated Backend Persistence) */}
       <MissionSchedulerPanel

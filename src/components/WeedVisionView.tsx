@@ -15,6 +15,11 @@ import {
   RotateCcw,
   CheckCircle2,
   FolderOpen,
+  Zap,
+  ShieldAlert,
+  Play,
+  Square,
+  Image as ImageIcon,
 } from 'lucide-react';
 import {
   LineChart,
@@ -30,11 +35,21 @@ import {
   FoliageBlob,
   detectCropRowFromFrame,
   detectFoliageBlobsFromFrame,
+  renderSampleWeedFieldDataUrl,
 } from '../vision/cropRowVision';
 import {
   ProjectedTurnDirection,
   drawTurnTrajectoryOverlay,
 } from '../vision/turnTrajectoryOverlay';
+import {
+  DEFAULT_LASER_CONFIG,
+  LaserTargetingFrameSummary,
+  LaserWeedingConfig,
+  WeedSpeciesProfile,
+  analyzeInvasiveWeedClusters,
+  drawLaserTargetingOverlay,
+  getSpeciesProfileLabel,
+} from '../vision/laserWeedingTargeting';
 import {
   DEFAULT_WEED_THRESHOLDS,
   ThresholdPreset,
@@ -78,6 +93,16 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
   const [forceTurnPreview, setForceTurnPreview] = useState<boolean>(false);
 
   const [blobs, setBlobs] = useState<FoliageBlob[]>([]);
+  const [laserConfig, setLaserConfig] = useState<LaserWeedingConfig>(DEFAULT_LASER_CONFIG);
+  const [laserSummary, setLaserSummary] = useState<LaserTargetingFrameSummary>(() =>
+    analyzeInvasiveWeedClusters([], null, PROC_W, PROC_H, DEFAULT_LASER_CONFIG)
+  );
+  const [selectedClusterId, setSelectedClusterId] = useState<number | null>(null);
+  const [strikeSweepActive, setStrikeSweepActive] = useState<boolean>(false);
+  const [strikeCursor, setStrikeCursor] = useState<{ clusterIdx: number; stemIdx: number }>({
+    clusterIdx: 0,
+    stemIdx: 0,
+  });
   const [metrics, setMetrics] = useState({
     fps: 0,
     processingMs: 0,
@@ -214,6 +239,11 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
     turnRadiusM,
     rowSpacingM,
     forceTurnPreview,
+    laserConfig,
+    selectedClusterId,
+    strikeSweepActive,
+    strikeCursor,
+    estopActive,
   });
   useEffect(() => {
     paramsRef.current = {
@@ -227,6 +257,11 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
       turnRadiusM,
       rowSpacingM,
       forceTurnPreview,
+      laserConfig,
+      selectedClusterId,
+      strikeSweepActive,
+      strikeCursor,
+      estopActive,
     };
   }, [
     overlayMode,
@@ -236,6 +271,11 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
     turnRadiusM,
     rowSpacingM,
     forceTurnPreview,
+    laserConfig,
+    selectedClusterId,
+    strikeSweepActive,
+    strikeCursor,
+    estopActive,
   ]);
 
   const stopStream = useCallback(() => {
@@ -392,6 +432,66 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
     [stopStream, onLogEvent]
   );
 
+  const handleLoadSampleField = useCallback(
+    (activateLaserMode = false) => {
+      stopStream();
+      setCameraError(null);
+      setSourceState('requesting');
+      const dataUrl = renderSampleWeedFieldDataUrl();
+      if (!dataUrl) {
+        setSourceState('error');
+        setCameraError('Could not render sample field frame.');
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        imageRef.current = img;
+        setSourceName('Field Furrow Plate (960×540)');
+        setSourceState('media');
+        if (activateLaserMode) {
+          setOverlayMode('laser');
+        }
+        onLogEvent(
+          '[Weed Vision] Loaded agricultural furrow test plate into live ExG+Otsu CV & Selective Laser Targeting pipeline.'
+        );
+      };
+      img.onerror = () => {
+        setSourceState('error');
+        setCameraError('Could not decode sample field plate.');
+      };
+      img.src = dataUrl;
+    },
+    [stopStream, onLogEvent]
+  );
+
+  // Stop laser beam sweep if E-Stop engages or source stops
+  useEffect(() => {
+    if (estopActive && strikeSweepActive) {
+      setStrikeSweepActive(false);
+    }
+  }, [estopActive, strikeSweepActive]);
+
+  // Step through detected invasive clusters & stems during a simulated beam sweep
+  useEffect(() => {
+    if (!strikeSweepActive || estopActive || laserSummary.clusters.length === 0) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setStrikeCursor((prev) => {
+        const curCluster = laserSummary.clusters[prev.clusterIdx];
+        if (!curCluster) {
+          return { clusterIdx: 0, stemIdx: 0 };
+        }
+        if (prev.stemIdx + 1 < curCluster.stems.length) {
+          return { clusterIdx: prev.clusterIdx, stemIdx: prev.stemIdx + 1 };
+        }
+        const nextClusterIdx = (prev.clusterIdx + 1) % laserSummary.clusters.length;
+        return { clusterIdx: nextClusterIdx, stemIdx: 0 };
+      });
+    }, 340);
+    return () => window.clearInterval(timer);
+  }, [strikeSweepActive, estopActive, laserSummary.clusters]);
+
   useEffect(() => {
     return () => stopStream();
   }, [stopStream]);
@@ -521,16 +621,23 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
             }
           }
           dispCtx.putImageData(out, 0, 0);
-        } else if (p.overlayMode === 'overlay') {
+        } else if (p.overlayMode === 'overlay' || p.overlayMode === 'laser') {
           const out = dispCtx.createImageData(PROC_W, PROC_H);
           const dst = out.data;
           dst.set(frame.data);
           for (let i = 0; i < PROC_W * PROC_H; i++) {
             if (res.mask[i]) {
               const o = i * 4;
-              dst[o] = Math.min(255, Math.round(frame.data[o] * 0.62 + 8));
-              dst[o + 1] = Math.min(255, Math.round(frame.data[o + 1] * 0.65 + 88));
-              dst[o + 2] = Math.min(255, Math.round(frame.data[o + 2] * 0.62 + 40));
+              if (p.overlayMode === 'laser') {
+                // Subtle thermal targeting tint on segmented foliage
+                dst[o] = Math.min(255, Math.round(frame.data[o] * 0.78 + 18));
+                dst[o + 1] = Math.min(255, Math.round(frame.data[o + 1] * 0.82 + 24));
+                dst[o + 2] = Math.min(255, Math.round(frame.data[o + 2] * 0.72 + 8));
+              } else {
+                dst[o] = Math.min(255, Math.round(frame.data[o] * 0.62 + 8));
+                dst[o + 1] = Math.min(255, Math.round(frame.data[o + 1] * 0.65 + 88));
+                dst[o + 2] = Math.min(255, Math.round(frame.data[o + 2] * 0.62 + 40));
+              }
             }
           }
           dispCtx.putImageData(out, 0, 0);
@@ -538,11 +645,19 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
           dispCtx.putImageData(frame, 0, 0);
         }
 
+        const frameLaserSummary = analyzeInvasiveWeedClusters(
+          res.blobs,
+          res.mask,
+          PROC_W,
+          PROC_H,
+          p.laserConfig
+        );
+
         let arcLengthM = Number((Math.PI * p.turnRadiusM + 0.75).toFixed(2));
         let turnImminent = p.forceTurnPreview;
 
         // Draw animated predicted row-end turn trajectory path projection over real-time camera feed
-        if (p.showTurnOverlay && p.overlayMode !== 'raw') {
+        if (p.showTurnOverlay && p.overlayMode !== 'raw' && p.overlayMode !== 'laser') {
           const proj = drawTurnTrajectoryOverlay(dispCtx, {
             width: PROC_W,
             height: PROC_H,
@@ -562,8 +677,24 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
           turnImminent = proj.turnImminent;
         }
 
-        // Draw real detected connected-component bounding boxes & ground projections
-        if (p.overlayMode !== 'raw') {
+        if (p.overlayMode === 'laser') {
+          drawLaserTargetingOverlay(dispCtx, {
+            width: PROC_W,
+            height: PROC_H,
+            nowMs: now,
+            summary: frameLaserSummary,
+            selectedClusterId: p.selectedClusterId,
+            strikeState: {
+              active: p.strikeSweepActive,
+              clusterIndex: p.strikeCursor.clusterIdx,
+              stemIndex: p.strikeCursor.stemIdx,
+              estopInhibited: p.estopActive,
+            },
+            fps: currentFps,
+            processingMs: res.processingMs + rowObs.processingMs,
+          });
+        } else if (p.overlayMode !== 'raw') {
+          // Draw real detected connected-component bounding boxes & ground projections
           for (const b of res.blobs) {
             const bx = b.x * PROC_W;
             const by = b.y * PROC_H;
@@ -613,6 +744,7 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
         if (now - lastUiSync > 120) {
           lastUiSync = now;
           setBlobs(res.blobs);
+          setLaserSummary(frameLaserSummary);
           setMetrics({
             fps: currentFps,
             processingMs: res.processingMs + rowObs.processingMs,
@@ -650,6 +782,52 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
   }, [mode, sourceState]);
+
+  const isLive = sourceState === 'webcam' || sourceState === 'media';
+  const isLaserMode = overlayMode === 'laser';
+
+  const handleCanvasTargetClick = useCallback(
+    (e: React.MouseEvent<HTMLCanvasElement>) => {
+      if (!isLaserMode || laserSummary.clusters.length === 0) return;
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const nx = (e.clientX - rect.left) / rect.width;
+      const ny = (e.clientY - rect.top) / rect.height;
+
+      const hit = laserSummary.clusters.find(
+        (c) =>
+          nx >= c.bbox.x - 0.015 &&
+          nx <= c.bbox.x + c.bbox.width + 0.015 &&
+          ny >= c.bbox.y - 0.015 &&
+          ny <= c.bbox.y + c.bbox.height + 0.015
+      );
+
+      if (hit) {
+        setSelectedClusterId((prev) => (prev === hit.blobId ? null : hit.blobId));
+        onLogEvent(
+          `[Laser Targeting] Locked invasive cluster #${hit.priorityRank} (${hit.morphologyClass}, ${hit.estimatedStems} stems, ${hit.joulesPerStem.toFixed(1)} J/stem).`
+        );
+      } else {
+        setSelectedClusterId(null);
+      }
+    },
+    [isLaserMode, laserSummary.clusters, onLogEvent]
+  );
+
+  const handleToggleLaserTargetingMode = useCallback(() => {
+    setOverlayMode((prev) => {
+      const next: CameraOverlayMode = prev === 'laser' ? 'overlay' : 'laser';
+      onLogEvent(
+        next === 'laser'
+          ? '[Laser Targeting] Selective laser weeding targeting mode enabled.'
+          : '[Laser Targeting] Returned to standard foliage bounding overlay.'
+      );
+      return next;
+    });
+  }, [onLogEvent]);
 
   if (mode === 'calibration') {
     const xMm = 0.421 * testU - 0.012 * testV + 120.5;
@@ -1036,8 +1214,6 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
     );
   }
 
-  const isLive = sourceState === 'webcam' || sourceState === 'media';
-
   return (
     <div className="space-y-6">
       <input
@@ -1055,35 +1231,57 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-emerald-900/10 pb-4">
         <div>
           <h2 className="text-xl font-semibold tracking-tight text-slate-900">
-            Real-Time Downward Camera Vision &amp; Foliage Localization
+            Real-Time Downward Camera Vision &amp; Selective Laser Targeting
           </h2>
           <p className="text-xs text-slate-600 mt-1">
             Live Browser CV (ExG = 2G − R − B + Otsu + Connected Components + Homography H) · Zero mock boxes
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleToggleLaserTargetingMode}
+            className={`px-3.5 py-2 text-xs font-semibold rounded-md border flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              isLaserMode
+                ? 'bg-rose-600 hover:bg-rose-700 border-rose-600 text-white'
+                : 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-900'
+            }`}
+          >
+            <Zap className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {isLaserMode ? 'Laser Targeting: ON' : 'Selective Laser Mode'}
+            </span>
+          </button>
           {sourceState === 'webcam' ? (
             <button
               onClick={handleStopCamera}
-              className="px-3.5 py-2 text-xs font-semibold rounded-md bg-rose-600 hover:bg-rose-700 text-white flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-2 text-xs font-semibold rounded-md bg-rose-600 hover:bg-rose-700 text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <CameraOff className="w-3.5 h-3.5" />
+              <CameraOff className="w-3.5 h-3.5 shrink-0" />
               <span>Stop Camera</span>
             </button>
           ) : (
             <button
               onClick={() => void startWebcam()}
-              className="px-3.5 py-2 text-xs font-semibold rounded-md bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-2 text-xs font-semibold rounded-md bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Camera className="w-3.5 h-3.5" />
+              <Camera className="w-3.5 h-3.5 shrink-0" />
               <span>Start Live Camera</span>
             </button>
           )}
           <button
-            onClick={() => fileInputRef.current?.click()}
-            className="px-3 py-2 text-xs font-medium rounded-md bg-white hover:bg-emerald-50 border border-emerald-900/15 text-slate-700 flex items-center gap-1.5 cursor-pointer"
+            type="button"
+            onClick={() => handleLoadSampleField(isLaserMode)}
+            className="px-3 py-2 text-xs font-medium rounded-md bg-[#F8FBF9] hover:bg-emerald-50 border border-emerald-900/15 text-slate-800 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Upload className="w-3.5 h-3.5 text-emerald-600" />
+            <ImageIcon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <span>Load Sample Field</span>
+          </button>
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            className="px-3 py-2 text-xs font-medium rounded-md bg-white hover:bg-emerald-50 border border-emerald-900/15 text-slate-700 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
             <span>Upload Video / Photo</span>
           </button>
         </div>
@@ -1100,28 +1298,38 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
               </h3>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                onClick={() => setShowTurnOverlay((v) => !v)}
-                className={`px-2 py-1 text-[11px] font-mono rounded border transition-colors flex items-center gap-1 cursor-pointer ${
-                  showTurnOverlay
-                    ? 'bg-emerald-50 border-emerald-400 text-emerald-800 font-semibold'
-                    : 'bg-[#F8FBF9] border-slate-200 text-slate-500 hover:border-emerald-300'
-                }`}
-              >
-                <Route className="w-3 h-3 text-emerald-600" />
-                <span>Turn Path AR</span>
-              </button>
-              {(['overlay', 'mask', 'raw'] as const).map((m) => (
+              {!isLaserMode && (
+                <button
+                  onClick={() => setShowTurnOverlay((v) => !v)}
+                  className={`px-2 py-1 text-[11px] font-mono rounded border transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
+                    showTurnOverlay
+                      ? 'bg-emerald-50 border-emerald-400 text-emerald-800 font-semibold'
+                      : 'bg-[#F8FBF9] border-slate-200 text-slate-500 hover:border-emerald-300'
+                  }`}
+                >
+                  <Route className="w-3 h-3 text-emerald-600" />
+                  <span>Turn Path AR</span>
+                </button>
+              )}
+              {(['overlay', 'laser', 'mask', 'raw'] as const).map((m) => (
                 <button
                   key={m}
                   onClick={() => setOverlayMode(m)}
-                  className={`px-2 py-1 text-[11px] font-mono rounded border transition-colors cursor-pointer ${
+                  className={`px-2 py-1 text-[11px] font-mono rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     overlayMode === m
-                      ? 'bg-emerald-600 border-emerald-600 text-white font-semibold'
+                      ? m === 'laser'
+                        ? 'bg-rose-600 border-rose-600 text-white font-semibold'
+                        : 'bg-emerald-600 border-emerald-600 text-white font-semibold'
                       : 'bg-[#F8FBF9] border-slate-200 text-slate-600 hover:border-emerald-300'
                   }`}
                 >
-                  {m === 'overlay' ? 'Boxes + Mask' : m === 'mask' ? 'ExG Mask' : 'Raw'}
+                  {m === 'overlay'
+                    ? 'Boxes + Mask'
+                    : m === 'laser'
+                    ? 'Laser Target'
+                    : m === 'mask'
+                    ? 'ExG Mask'
+                    : 'Raw'}
                 </button>
               ))}
               {sourceState === 'webcam' && (
@@ -1131,7 +1339,7 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
                     setFacingMode(next);
                     void startWebcam(next);
                   }}
-                  className="px-2 py-1 text-[11px] font-mono rounded border border-slate-200 bg-[#F8FBF9] text-slate-700 hover:bg-emerald-50 flex items-center gap-1 cursor-pointer"
+                  className="px-2 py-1 text-[11px] font-mono rounded border border-slate-200 bg-[#F8FBF9] text-slate-700 hover:bg-emerald-50 flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <RefreshCw className="w-3 h-3 text-emerald-600" />
                   <span>{facingMode === 'environment' ? 'Rear' : 'Front'}</span>
@@ -1145,30 +1353,50 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
               ref={canvasRef}
               width={PROC_W}
               height={PROC_H}
-              className={`w-full h-full object-contain bg-[#141A17] ${isLive ? 'block' : 'hidden'}`}
+              onClick={handleCanvasTargetClick}
+              title={
+                isLaserMode
+                  ? 'Click any invasive weed cluster box to lock and inspect stem joule breakdown'
+                  : undefined
+              }
+              className={`w-full h-full object-contain bg-[#141A17] ${
+                isLaserMode ? 'cursor-crosshair' : ''
+              } ${isLive ? 'block' : 'hidden'}`}
             />
 
             {sourceState === 'idle' && (
-              <div className="p-6 text-center space-y-3 max-w-md bg-[#F8FBF9]">
+              <div className="p-6 text-center space-y-3 max-w-lg bg-[#F8FBF9]">
                 <div className="w-11 h-11 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center mx-auto">
-                  <Camera className="w-5 h-5 text-emerald-700" />
+                  {isLaserMode ? (
+                    <Zap className="w-5 h-5 text-rose-600" />
+                  ) : (
+                    <Camera className="w-5 h-5 text-emerald-700" />
+                  )}
                 </div>
                 <div className="text-sm font-semibold text-slate-900">
-                  Real-Time Vision &amp; Animated Row-End Turn Projection Ready
+                  {isLaserMode
+                    ? 'Selective Laser Weeding Targeting Ready'
+                    : 'Real-Time Vision & Animated Row-End Turn Projection Ready'}
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Open your device camera or upload a crop-field video/photo to run live Excess Green + Otsu segmentation alongside the animated row-end turn trajectory path overlay.
+                  Open your device camera, load the downward soil furrow test plate, or upload a field video/photo to detect invasive weed clusters and calculate Joules per stem.
                 </p>
-                <div className="flex items-center justify-center gap-2 pt-1">
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                   <button
                     onClick={() => void startWebcam()}
-                    className="px-4 py-2 text-xs font-semibold rounded-md bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                    className="px-3.5 py-2 text-xs font-semibold rounded-md bg-emerald-600 hover:bg-emerald-700 text-white whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     Open Live Camera
                   </button>
                   <button
+                    onClick={() => handleLoadSampleField(true)}
+                    className="px-3.5 py-2 text-xs font-semibold rounded-md bg-rose-600 hover:bg-rose-700 text-white whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Load Field Plate + Laser Target
+                  </button>
+                  <button
                     onClick={() => fileInputRef.current?.click()}
-                    className="px-4 py-2 text-xs font-medium rounded-md bg-white border border-emerald-900/15 text-slate-800 hover:bg-emerald-50 cursor-pointer"
+                    className="px-3.5 py-2 text-xs font-medium rounded-md bg-white border border-emerald-900/15 text-slate-800 hover:bg-emerald-50 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     Upload Video / Photo
                   </button>
@@ -1186,12 +1414,18 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
               <div className="p-6 text-center space-y-3 max-w-md">
                 <CameraOff className="w-7 h-7 text-rose-600 mx-auto" />
                 <p className="text-xs font-mono text-rose-800">{cameraError}</p>
-                <div className="flex items-center justify-center gap-2">
+                <div className="flex flex-wrap items-center justify-center gap-2">
                   <button
                     onClick={() => void startWebcam()}
                     className="px-3 py-1.5 text-xs font-semibold rounded bg-emerald-600 text-white cursor-pointer"
                   >
                     Retry Camera
+                  </button>
+                  <button
+                    onClick={() => handleLoadSampleField(isLaserMode)}
+                    className="px-3 py-1.5 text-xs font-semibold rounded bg-rose-600 text-white cursor-pointer"
+                  >
+                    Load Sample Field
                   </button>
                   <button
                     onClick={() => fileInputRef.current?.click()}
@@ -1210,13 +1444,24 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
               <strong className="text-slate-900">{metrics.processingMs.toFixed(1)} ms</strong> · Otsu ≥{' '}
               {metrics.otsuThreshold}
             </span>
-            <span>
-              Furrow End:{' '}
-              <strong className={metrics.turnImminent ? 'text-amber-700' : 'text-emerald-700'}>
-                {isLive ? `${metrics.distanceToFurrowEndM.toFixed(2)} m` : '—'}
-              </strong>{' '}
-              · Canopy: <strong className="text-emerald-700">{metrics.greenCoveragePct.toFixed(1)}%</strong>
-            </span>
+            {isLaserMode ? (
+              <span>
+                Invasive Locks:{' '}
+                <strong className="text-rose-700">{laserSummary.totalClusters}</strong> · Stems:{' '}
+                <strong className="text-slate-900">{laserSummary.totalStems}</strong> · Avg Dose:{' '}
+                <strong className="text-amber-700">
+                  {laserSummary.avgJoulesPerStem.toFixed(1)} J/stem
+                </strong>
+              </span>
+            ) : (
+              <span>
+                Furrow End:{' '}
+                <strong className={metrics.turnImminent ? 'text-amber-700' : 'text-emerald-700'}>
+                  {isLive ? `${metrics.distanceToFurrowEndM.toFixed(2)} m` : '—'}
+                </strong>{' '}
+                · Canopy: <strong className="text-emerald-700">{metrics.greenCoveragePct.toFixed(1)}%</strong>
+              </span>
+            )}
           </div>
         </div>
 
@@ -1453,6 +1698,349 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
             {estopActive && (
               <div className="text-[11px] font-mono text-rose-700">
                 Hardware E-Stop engaged — treatment hook inhibited.
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Selective Laser Weeding Targeting & Joules/Stem Estimator Panel */}
+      <div className="bg-white border border-emerald-900/10 rounded-lg p-5 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-emerald-900/10 pb-3.5">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2">
+              <Zap className="w-4 h-4 text-rose-600" />
+              <h3 className="text-sm font-semibold text-slate-900">
+                Selective Laser Weeding Targeting &amp; Joule-per-Stem Estimator
+              </h3>
+              <span
+                className={`text-[11px] font-mono font-semibold ${
+                  isLaserMode ? 'text-rose-700' : 'text-slate-500'
+                }`}
+              >
+                {isLaserMode ? '● TARGETING OVERLAY ACTIVE' : '○ OVERLAY STANDBY'}
+              </span>
+            </div>
+            <p className="text-xs text-slate-600">
+              Isolates invasive weed clusters outside crop exclusion zones, maps stem reticles to homography H ground coordinates, and calculates thermal ablation energy (J/stem) and galvo dwell time.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {!isLaserMode && (
+              <button
+                type="button"
+                onClick={() => setOverlayMode('laser')}
+                className="px-3 py-1.5 text-xs font-semibold rounded-md bg-rose-600 hover:bg-rose-700 text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Crosshair className="w-3.5 h-3.5" />
+                <span>Activate Laser Overlay</span>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={estopActive || laserSummary.totalClusters === 0}
+              onClick={() => {
+                if (estopActive) return;
+                if (overlayMode !== 'laser') {
+                  setOverlayMode('laser');
+                }
+                setStrikeCursor({ clusterIdx: 0, stemIdx: 0 });
+                setStrikeSweepActive((v) => !v);
+                onLogEvent(
+                  strikeSweepActive
+                    ? '[Laser Targeting] Stopped optical laser strike sweep simulation.'
+                    : `[Laser Targeting] Started optical strike sweep across ${laserSummary.totalClusters} invasive clusters (${laserSummary.totalFrameJoules.toFixed(1)} J total).`
+                );
+              }}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md border flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                estopActive || laserSummary.totalClusters === 0
+                  ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                  : strikeSweepActive
+                  ? 'bg-slate-900 border-slate-900 text-white cursor-pointer'
+                  : 'bg-[#F8FBF9] hover:bg-rose-50 border-rose-300 text-rose-800 cursor-pointer'
+              }`}
+            >
+              {strikeSweepActive ? (
+                <>
+                  <Square className="w-3 h-3" />
+                  <span>Stop Beam Sweep</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-3 h-3" />
+                  <span>Simulate Beam Sweep</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {estopActive && (
+          <div className="bg-rose-50 border border-rose-200 rounded-md px-3 py-2 flex items-center gap-2 text-xs font-mono text-rose-800">
+            <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>
+              HARDWARE E-STOP ACTIVE — Laser emission and optical sweep simulation are hardware-inhibited. Bounding-box acquisition remains operational.
+            </span>
+          </div>
+        )}
+
+        {/* 4-KPI Summary Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="bg-[#F8FBF9] border border-emerald-900/10 rounded-md p-3">
+            <div className="text-[11px] font-mono uppercase tracking-wide text-slate-500">
+              Invasive Clusters
+            </div>
+            <div className="mt-1 flex items-baseline gap-1.5 font-mono tabular-nums">
+              <span className="text-xl font-bold text-rose-700">
+                {laserSummary.totalClusters}
+              </span>
+              <span className="text-xs text-slate-500">
+                locks · {laserSummary.cropSafeZones.length} crop safe
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-[#F8FBF9] border border-emerald-900/10 rounded-md p-3">
+            <div className="text-[11px] font-mono uppercase tracking-wide text-slate-500">
+              Localized Stems
+            </div>
+            <div className="mt-1 flex items-baseline gap-1.5 font-mono tabular-nums">
+              <span className="text-xl font-bold text-slate-900">
+                {laserSummary.totalStems}
+              </span>
+              <span className="text-xs text-slate-500">
+                stems · {laserSummary.scanPathDistanceMm} mm slew
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-[#F8FBF9] border border-emerald-900/10 rounded-md p-3">
+            <div className="text-[11px] font-mono uppercase tracking-wide text-slate-500">
+              Est. Energy / Stem
+            </div>
+            <div className="mt-1 flex items-baseline gap-1.5 font-mono tabular-nums">
+              <span className="text-xl font-bold text-amber-700">
+                {laserSummary.totalStems > 0 ? laserSummary.avgJoulesPerStem.toFixed(1) : '—'}
+              </span>
+              <span className="text-xs text-slate-500">
+                J/stem{' '}
+                {laserSummary.totalStems > 0
+                  ? `(${laserSummary.minJoulesPerStem.toFixed(0)}–${laserSummary.maxJoulesPerStem.toFixed(0)})`
+                  : ''}
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-[#F8FBF9] border border-emerald-900/10 rounded-md p-3">
+            <div className="text-[11px] font-mono uppercase tracking-wide text-slate-500">
+              Total Frame Dose
+            </div>
+            <div className="mt-1 flex items-baseline gap-1.5 font-mono tabular-nums">
+              <span className="text-xl font-bold text-emerald-700">
+                {laserSummary.totalStems > 0 ? laserSummary.totalFrameJoules.toFixed(1) : '—'}
+              </span>
+              <span className="text-xs text-slate-500">
+                J ({laserSummary.totalDwellMs} ms @ {laserConfig.diodePowerW}W)
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Optics Configuration + Prioritized Cluster Targeting Manifest */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Left: Laser Optics & Species Calibration */}
+          <div className="lg:col-span-4 bg-[#F8FBF9] border border-emerald-900/10 rounded-md p-4 space-y-3.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-900">
+                Laser Rig &amp; Meristem Physics
+              </span>
+              <span className="text-[11px] font-mono text-slate-500 tabular-nums">
+                {laserSummary.totalEnergyWh.toFixed(4)} Wh/frame
+              </span>
+            </div>
+
+            <div className="space-y-1 text-xs">
+              <label
+                htmlFor="laser-species-select"
+                className="block font-mono text-slate-600"
+              >
+                Target Weed Species Profile
+              </label>
+              <select
+                id="laser-species-select"
+                value={laserConfig.speciesProfile}
+                onChange={(e) =>
+                  setLaserConfig((prev) => ({
+                    ...prev,
+                    speciesProfile: e.target.value as WeedSpeciesProfile,
+                  }))
+                }
+                className="w-full px-2.5 py-1.5 text-xs font-mono rounded bg-white border border-emerald-900/15 text-slate-900 focus:outline-none focus:border-emerald-500"
+              >
+                <option value="seedling_soft">{getSpeciesProfileLabel('seedling_soft')}</option>
+                <option value="broadleaf_mature">{getSpeciesProfileLabel('broadleaf_mature')}</option>
+                <option value="fibrous_invasive">{getSpeciesProfileLabel('fibrous_invasive')}</option>
+              </select>
+            </div>
+
+            <div className="space-y-1 text-xs">
+              <div className="flex justify-between font-mono text-slate-600 tabular-nums">
+                <span>Diode Optical Power</span>
+                <span className="text-rose-700 font-semibold">{laserConfig.diodePowerW} W</span>
+              </div>
+              <input
+                type="range"
+                min={25}
+                max={150}
+                step={1}
+                value={laserConfig.diodePowerW}
+                onChange={(e) =>
+                  setLaserConfig((prev) => ({ ...prev, diodePowerW: Number(e.target.value) }))
+                }
+                className="w-full accent-rose-600 cursor-pointer"
+              />
+            </div>
+
+            <div className="space-y-1 text-xs">
+              <div className="flex justify-between font-mono text-slate-600 tabular-nums">
+                <span>Focused Beam Spot Ø</span>
+                <span className="text-slate-900 font-semibold">
+                  {laserConfig.beamSpotMm.toFixed(1)} mm
+                </span>
+              </div>
+              <input
+                type="range"
+                min={1.5}
+                max={6.0}
+                step={0.1}
+                value={laserConfig.beamSpotMm}
+                onChange={(e) =>
+                  setLaserConfig((prev) => ({ ...prev, beamSpotMm: Number(e.target.value) }))
+                }
+                className="w-full accent-emerald-600 cursor-pointer"
+              />
+            </div>
+
+            <div className="space-y-1 text-xs">
+              <div className="flex justify-between font-mono text-slate-600 tabular-nums">
+                <span>Thermal Overdose Margin</span>
+                <span className="text-slate-900 font-semibold">
+                  {laserConfig.thermalSafetyFactor.toFixed(2)}×
+                </span>
+              </div>
+              <input
+                type="range"
+                min={1.0}
+                max={1.5}
+                step={0.05}
+                value={laserConfig.thermalSafetyFactor}
+                onChange={(e) =>
+                  setLaserConfig((prev) => ({
+                    ...prev,
+                    thermalSafetyFactor: Number(e.target.value),
+                  }))
+                }
+                className="w-full accent-emerald-600 cursor-pointer"
+              />
+            </div>
+          </div>
+
+          {/* Right: Prioritized Invasive Weed Cluster Manifest */}
+          <div className="lg:col-span-8 flex flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-900">
+                Prioritized Invasive Weed Cluster Queue (Nearest-Neighbor Scan Order)
+              </span>
+              <span className="text-[11px] font-mono text-slate-500">
+                Click any row or canvas box to lock target
+              </span>
+            </div>
+
+            {laserSummary.clusters.length === 0 ? (
+              <div className="flex-1 bg-[#F8FBF9] border border-dashed border-emerald-900/15 rounded-md p-6 flex flex-col items-center justify-center text-center gap-2">
+                <Crosshair className="w-5 h-5 text-slate-400" />
+                <div className="text-xs font-semibold text-slate-800">
+                  {isLive
+                    ? 'No invasive weed clusters isolated outside crop canopy threshold'
+                    : 'No active camera or field frame'}
+                </div>
+                <p className="text-[11px] text-slate-500 max-w-md">
+                  {isLive
+                    ? 'Adjust Canopy Cutoff or ExG Floor above if small weed clusters are currently filtered.'
+                    : 'Click "Load Field Plate + Laser Target" or start your camera to compute live invasive weed cluster bounding boxes and Joules per stem.'}
+                </p>
+              </div>
+            ) : (
+              <div className="border border-emerald-900/10 rounded-md overflow-x-auto max-h-[275px] overflow-y-auto">
+                <table className="w-full text-left border-collapse text-xs font-mono tabular-nums">
+                  <thead className="bg-[#F8FBF9] border-b border-emerald-900/10 text-[11px] text-slate-500 sticky top-0">
+                    <tr>
+                      <th className="py-2 px-2.5 font-semibold">Order</th>
+                      <th className="py-2 px-2.5 font-semibold">Morphology</th>
+                      <th className="py-2 px-2.5 font-semibold">Ground (X, Y)</th>
+                      <th className="py-2 px-2.5 font-semibold text-right">Area</th>
+                      <th className="py-2 px-2.5 font-semibold text-right">Stems</th>
+                      <th className="py-2 px-2.5 font-semibold text-right">Stem Ø</th>
+                      <th className="py-2 px-2.5 font-semibold text-right">J / Stem</th>
+                      <th className="py-2 px-2.5 font-semibold text-right">Pulse</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-emerald-900/10">
+                    {laserSummary.clusters.map((cluster, idx) => {
+                      const isLocked = selectedClusterId === cluster.blobId;
+                      const isCurrentlyStriking =
+                        strikeSweepActive &&
+                        !estopActive &&
+                        strikeCursor.clusterIdx === idx;
+
+                      return (
+                        <tr
+                          key={cluster.blobId}
+                          onClick={() =>
+                            setSelectedClusterId((prev) =>
+                              prev === cluster.blobId ? null : cluster.blobId
+                            )
+                          }
+                          className={`cursor-pointer transition-colors ${
+                            isCurrentlyStriking
+                              ? 'bg-rose-100/80'
+                              : isLocked
+                              ? 'bg-amber-50'
+                              : 'bg-white hover:bg-[#F8FBF9]'
+                          }`}
+                        >
+                          <td className="py-2 px-2.5 font-semibold text-rose-700 whitespace-nowrap">
+                            #{cluster.priorityRank}
+                            {isLocked ? ' ★' : ''}
+                            {isCurrentlyStriking ? ' ⚡' : ''}
+                          </td>
+                          <td className="py-2 px-2.5 text-slate-800 whitespace-nowrap">
+                            {cluster.morphologyClass}
+                          </td>
+                          <td className="py-2 px-2.5 text-slate-600 whitespace-nowrap">
+                            ({cluster.groundMm[0].toFixed(0)}, {cluster.groundMm[1].toFixed(0)}) mm
+                          </td>
+                          <td className="py-2 px-2.5 text-right text-slate-600 whitespace-nowrap">
+                            {cluster.groundAreaMm2} mm²
+                          </td>
+                          <td className="py-2 px-2.5 text-right font-semibold text-slate-900 whitespace-nowrap">
+                            {cluster.estimatedStems}
+                          </td>
+                          <td className="py-2 px-2.5 text-right text-slate-600 whitespace-nowrap">
+                            {cluster.avgStemDiameterMm.toFixed(1)} mm
+                          </td>
+                          <td className="py-2 px-2.5 text-right font-bold text-amber-700 whitespace-nowrap">
+                            {cluster.joulesPerStem.toFixed(1)} J
+                          </td>
+                          <td className="py-2 px-2.5 text-right text-slate-700 whitespace-nowrap">
+                            {cluster.pulseMsPerStem} ms
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>

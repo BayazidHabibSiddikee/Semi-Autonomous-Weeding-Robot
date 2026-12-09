@@ -85,7 +85,7 @@ export interface FoliageBlob {
   groundMm: [number, number];
 }
 
-export type CameraOverlayMode = 'overlay' | 'mask' | 'raw';
+export type CameraOverlayMode = 'overlay' | 'laser' | 'mask' | 'raw';
 
 /**
  * Exact Otsu's Method threshold over an 8-bit grayscale buffer.
@@ -881,3 +881,106 @@ export function detectFoliageBlobsFromFrame(
     processingMs: performance.now() - t0,
   };
 }
+
+/**
+ * Generates an authentic downward-camera soil furrow + crop canopy + invasive weed cluster
+ * test plate (960x540 PNG data URL) so ExG+Otsu CV and Selective Laser Targeting can run on
+ * genuine image pixels when no physical camera is attached.
+ */
+export function renderSampleWeedFieldDataUrl(): string {
+  const W = 960;
+  const H = 540;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d');
+  if (!ctx) return '';
+
+  // Warm dark moist alluvial loam soil background
+  ctx.fillStyle = '#3B2F26';
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle furrow tillage streaks & soil clods
+  for (let i = 0; i < 650; i++) {
+    const sx = ((i * 193) % W);
+    const sy = ((i * 97) % H);
+    const sr = 1.5 + (i % 4);
+    ctx.fillStyle = i % 3 === 0 ? '#4A3B2E' : i % 2 === 0 ? '#2E241D' : '#564536';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, sr * 1.4, sr * 0.9, (i % 7) * 0.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Subtle furrow shadow lines flanking crop rows
+  ctx.fillStyle = 'rgba(20, 15, 11, 0.34)';
+  ctx.fillRect(195, 0, 26, H);
+  ctx.fillRect(738, 0, 26, H);
+
+  const drawLeafCluster = (
+    cx: number,
+    cy: number,
+    leafCount: number,
+    rx: number,
+    ry: number,
+    baseColor: string,
+    veinColor: string,
+    seedOffset: number
+  ) => {
+    for (let k = 0; k < leafCount; k++) {
+      const ang = (k / leafCount) * Math.PI * 2 + seedOffset * 0.35;
+      const dist = rx * 0.45;
+      const lx = cx + Math.cos(ang) * dist;
+      const ly = cy + Math.sin(ang) * dist;
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(ang);
+      ctx.fillStyle = baseColor;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = veinColor;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-rx * 0.65, 0);
+      ctx.lineTo(rx * 0.65, 0);
+      ctx.stroke();
+      ctx.restore();
+    }
+  };
+
+  // Left & Right dense planted crop rows (exceed cropAreaFracThreshold -> classified as crop_canopy)
+  for (let rowIdx = 0; rowIdx < 2; rowIdx++) {
+    const baseX = rowIdx === 0 ? 115 : 845;
+    for (let y = 38; y <= 505; y += 52) {
+      const jitterX = Math.sin(y * 0.13 + rowIdx) * 8;
+      drawLeafCluster(baseX + jitterX, y, 7, 46, 22, '#227C3A', '#4ADE80', y);
+      drawLeafCluster(baseX + jitterX, y, 5, 30, 15, '#2E9648', '#86EFAC', y + 2);
+    }
+  }
+
+  // Scattered invasive weed clusters inside central inter-row bed (weed_candidate targets)
+  // Sized between ~550 px^2 and ~2600 px^2 at 960x540 -> crisp 140..650 px^2 at 480x270
+  const weeds: Array<{
+    x: number;
+    y: number;
+    leaves: number;
+    rx: number;
+    ry: number;
+    tone: string;
+  }> = [
+    { x: 350, y: 120, leaves: 6, rx: 22, ry: 12, tone: '#4D9B2A' },
+    { x: 545, y: 105, leaves: 5, rx: 16, ry: 9, tone: '#62A832' },
+    { x: 465, y: 235, leaves: 7, rx: 27, ry: 13, tone: '#3F8E29' },
+    { x: 635, y: 265, leaves: 5, rx: 20, ry: 10, tone: '#58A32E' },
+    { x: 325, y: 360, leaves: 6, rx: 18, ry: 10, tone: '#48962C' },
+    { x: 560, y: 405, leaves: 7, rx: 26, ry: 14, tone: '#3D8927' },
+    { x: 430, y: 455, leaves: 4, rx: 13, ry: 7, tone: '#67AD38' },
+  ];
+
+  weeds.forEach((w, idx) => {
+    drawLeafCluster(w.x, w.y, w.leaves, w.rx, w.ry, w.tone, '#A3E635', idx * 1.1);
+  });
+
+  return c.toDataURL('image/png');
+}
+

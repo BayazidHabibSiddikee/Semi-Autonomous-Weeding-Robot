@@ -13,6 +13,7 @@ import {
   Navigation,
   Radar,
   RotateCcw,
+  Rows3,
   Users,
   Zap,
 } from 'lucide-react';
@@ -47,6 +48,7 @@ import {
   DynamicObstacleKind,
   HeatmapOverlayMode,
   MissionHistoryRecord,
+  SwarmFormationSnapshot,
   WeedDensityHeatmapCellRecord,
   WeedDensityHeatmapSnapshot,
   getRobotClusterDescriptor,
@@ -211,6 +213,8 @@ export interface D3FieldGridMapProps {
   plotTaskWaypointOnMap?: boolean;
   onTogglePlotTaskWaypoint?: () => void;
   onPlotTaskWaypointAtGrid?: (xM: number, zM: number) => void;
+  formation?: SwarmFormationSnapshot;
+  onToggleFormationControl?: () => void;
 }
 
 type MapExtentMode = 'sector' | 'focus' | 'plain';
@@ -300,6 +304,8 @@ export const D3FieldGridMap = ({
   plotTaskWaypointOnMap = false,
   onTogglePlotTaskWaypoint,
   onPlotTaskWaypointAtGrid,
+  formation,
+  onToggleFormationControl,
 }: D3FieldGridMapProps) => {
   const lidarMetrics = useMemo(() => computeLidarScanMetrics(lidarConfig), [lidarConfig]);
   const weatherImpact = useMemo(
@@ -2029,6 +2035,85 @@ export const D3FieldGridMap = ({
         };
       });
 
+      // 1.0 Coordinated Parallel Sweep Formation Lanes & Slot Anchors
+      if (formation?.config.enabled && formation.slots.length > 0) {
+        const plotBoundsLookup = new Map<
+          string,
+          { centerX: number; halfW: number; shortLabel: string }
+        >();
+        for (const f of annotatedFields) {
+          const minX = Math.min(...f.polygon.points.map((p) => p.x));
+          const maxX = Math.max(...f.polygon.points.map((p) => p.x));
+          plotBoundsLookup.set(f.fieldCode, {
+            centerX: f.polygon.center.x,
+            halfW: (maxX - minX) * 0.5,
+            shortLabel: f.fieldCode,
+          });
+        }
+        // Fallback using ALL_CULTIVATED_FIELDS world coordinates directly
+        const worldPlotLookup = new Map<string, { centerX: number; halfW: number }>();
+        ALL_CULTIVATED_FIELDS.forEach((p) => {
+          worldPlotLookup.set(p.id, { centerX: p.centerX, halfW: p.plotHalfW });
+        });
+
+        const laneTracks = formation.slots.map((slot) => {
+          const pSpec = worldPlotLookup.get(slot.fieldId);
+          const halfSpan = pSpec ? pSpec.halfW * 0.86 : 3.75;
+          const cx = pSpec ? pSpec.centerX : slot.slotX;
+          const botPx = botLookup.get(slot.deviceId);
+          return {
+            ...slot,
+            x1Px: xScale(cx - halfSpan),
+            x2Px: xScale(cx + halfSpan),
+            yLanePx: yScale(slot.slotZ),
+            slotPx: xScale(slot.slotX),
+            slotPy: yScale(slot.slotZ),
+            botPx: botPx?.px ?? null,
+            botPy: botPx?.py ?? null,
+          };
+        });
+
+        fleetG
+          .selectAll<SVGLineElement, (typeof laneTracks)[number]>('line.formation-lane-corridor')
+          .data(laneTracks)
+          .join('line')
+          .attr('class', 'formation-lane-corridor')
+          .attr('x1', (d) => d.x1Px.toFixed(1))
+          .attr('y1', (d) => d.yLanePx.toFixed(1))
+          .attr('x2', (d) => d.x2Px.toFixed(1))
+          .attr('y2', (d) => d.yLanePx.toFixed(1))
+          .attr('stroke', '#0284C7')
+          .attr('stroke-width', 1.4)
+          .attr('stroke-opacity', 0.45)
+          .attr('stroke-dasharray', '5,3');
+
+        fleetG
+          .selectAll<SVGLineElement, (typeof laneTracks)[number]>('line.formation-rank-tether')
+          .data(laneTracks.filter((t) => t.botPx !== null && t.botPy !== null))
+          .join('line')
+          .attr('class', 'formation-rank-tether')
+          .attr('x1', (d) => (d.botPx ?? d.slotPx).toFixed(1))
+          .attr('y1', (d) => (d.botPy ?? d.slotPy).toFixed(1))
+          .attr('x2', (d) => d.slotPx.toFixed(1))
+          .attr('y2', (d) => d.slotPy.toFixed(1))
+          .attr('stroke', '#0369A1')
+          .attr('stroke-width', 1.1)
+          .attr('stroke-opacity', 0.55)
+          .attr('stroke-dasharray', '2,2');
+
+        fleetG
+          .selectAll<SVGCircleElement, (typeof laneTracks)[number]>('circle.formation-slot-anchor')
+          .data(laneTracks)
+          .join('circle')
+          .attr('class', 'formation-slot-anchor')
+          .attr('cx', (d) => d.slotPx.toFixed(1))
+          .attr('cy', (d) => d.slotPy.toFixed(1))
+          .attr('r', 2.8)
+          .attr('fill', '#E0F2FE')
+          .attr('stroke', '#0284C7')
+          .attr('stroke-width', 1.2);
+      }
+
       // 1a. Inter-robot peer coordination & deconfliction links
       if (showCoordinationLinks && collaborativeLinks.length > 0) {
         const resolvedLinks = collaborativeLinks
@@ -2604,6 +2689,7 @@ export const D3FieldGridMap = ({
     dynamicObstaclesEnabled,
     missionTasks,
     selectedMissionTaskId,
+    formation,
   ]);
 
   const handleSvgClick = (e: React.MouseEvent<SVGSVGElement>) => {
@@ -2905,6 +2991,26 @@ export const D3FieldGridMap = ({
             </button>
           )}
 
+          {onToggleFormationControl && (
+            <button
+              type="button"
+              onClick={onToggleFormationControl}
+              title="Toggle multi-robot parallel sweep formation control"
+              className={`px-2.5 py-1.5 text-xs font-mono font-medium rounded-md border transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                formation?.config.enabled
+                  ? 'bg-sky-600 border-sky-700 text-white font-semibold'
+                  : 'bg-[#F7F8F2] border-[#174D36]/12 text-slate-700 hover:border-sky-400'
+              }`}
+            >
+              <Rows3 className="w-3.5 h-3.5" />
+              <span>
+                {formation?.config.enabled
+                  ? `Parallel Sweep: ON (${formation.cohesionPct}%)`
+                  : 'Parallel Formation'}
+              </span>
+            </button>
+          )}
+
           {onToggleSpawnOnMapClick && (
             <button
               type="button"
@@ -3082,6 +3188,12 @@ export const D3FieldGridMap = ({
             <span className="inline-flex items-center gap-1.5 font-medium text-emerald-800">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 border border-white inline-block" />
               Collaborative Fleet ({fleetWeedingBots.length} bots · {coordinationMode.replace('_', ' ')} · {collaborativeLinks.length} links)
+            </span>
+          )}
+          {formation?.config.enabled && (
+            <span className="inline-flex items-center gap-1.5 font-medium text-sky-800">
+              <span className="w-4 border-t-2 border-dashed border-sky-600 inline-block" />
+              Parallel Sweep Formation (Pass #{formation.sweepPassIndex} · {formation.cohesionPct}% cohesion)
             </span>
           )}
           {fleetWeedingBots.some((b: FleetWeedingBotOverlay) => Boolean(b.recharging)) && (

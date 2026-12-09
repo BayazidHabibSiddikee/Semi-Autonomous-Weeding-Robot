@@ -1,10 +1,13 @@
 import React from 'react';
-import { Bot, Crosshair, GitBranch, Plus, RotateCcw, Sparkles, Trash2, Users } from 'lucide-react';
+import { Bot, Crosshair, GitBranch, Plus, RotateCcw, Rows3, Sparkles, Trash2, Users } from 'lucide-react';
 import {
   AdaptivePathingPlanSummary,
   CollaborativeLinkRecord,
   CollaborativePathMode,
+  ParallelSweepPattern,
   SpawnLocationPreset,
+  SwarmFormationConfig,
+  SwarmFormationSnapshot,
 } from '../game/fleetNetworkSimulator';
 import { TreatmentToolType } from '../game/types';
 import { FleetWeedingBotOverlay } from './D3FieldGridMap';
@@ -48,6 +51,9 @@ interface MultiRobotSpawnConfigProps {
   onRemoveRobot: (deviceId: string) => void;
   onResetDefaultFleet: () => void;
   onResetCoverageHeatmap?: () => void;
+  formation?: SwarmFormationSnapshot;
+  onToggleFormationControl?: () => void;
+  onUpdateFormationConfig?: (patch: Partial<SwarmFormationConfig>) => void;
 }
 
 const COORDINATION_MODES: Array<{
@@ -88,6 +94,9 @@ export const MultiRobotSpawnConfig = ({
   onRemoveRobot,
   onResetDefaultFleet,
   onResetCoverageHeatmap,
+  formation,
+  onToggleFormationControl,
+  onUpdateFormationConfig,
 }: MultiRobotSpawnConfigProps) => {
   const avgEffPct =
     bots.length > 0
@@ -261,6 +270,128 @@ export const MultiRobotSpawnConfig = ({
                       </div>
                     </div>
                   ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+        {onToggleFormationControl && formation && (
+          <div className="pt-2 space-y-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={onToggleFormationControl}
+              className={`w-full px-2.5 py-2 rounded-md border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer ${
+                formation.config.enabled
+                  ? 'bg-sky-600 border-sky-700 text-white font-semibold'
+                  : 'bg-[#F8FBF9] border-slate-200 text-slate-700 hover:border-sky-400'
+              }`}
+            >
+              <span className="inline-flex items-center gap-1.5 truncate">
+                <Rows3 className="w-3.5 h-3.5 shrink-0" />
+                <span>Parallel Sweep Formation Control</span>
+              </span>
+              <span className="font-mono text-[10px] shrink-0">
+                {formation.config.enabled ? 'LOCKED ON' : 'OFF'}
+              </span>
+            </button>
+
+            {formation.config.enabled && (
+              <div className="rounded-md bg-sky-50/70 border border-sky-200 p-2.5 space-y-2.5 text-[11px]">
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'parallel_abreast', label: 'Abreast', desc: 'Line sweep' },
+                      { id: 'staggered_echelon', label: 'Echelon', desc: 'Staggered' },
+                      { id: 'dual_counter_sweep', label: 'Counter', desc: 'Opposing' },
+                    ] as Array<{ id: ParallelSweepPattern; label: string; desc: string }>
+                  ).map((pat) => {
+                    const active = formation.config.pattern === pat.id;
+                    return (
+                      <button
+                        key={pat.id}
+                        type="button"
+                        onClick={() => onUpdateFormationConfig?.({ pattern: pat.id })}
+                        className={`py-1 px-1 rounded border text-center transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-sky-700 border-sky-800 text-white font-semibold'
+                            : 'bg-white border-sky-200 text-slate-700 hover:border-sky-400'
+                        }`}
+                      >
+                        <div className="text-[10.5px] leading-tight">{pat.label}</div>
+                        <div
+                          className={`text-[9.5px] leading-tight ${
+                            active ? 'text-sky-100' : 'text-slate-500'
+                          }`}
+                        >
+                          {pat.desc}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-0.5">
+                    <div className="flex justify-between font-mono text-slate-700 tabular-nums text-[10.5px]">
+                      <span>Lane Spacing</span>
+                      <span className="font-semibold text-sky-900">
+                        {formation.config.laneSpacingM.toFixed(1)} m
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1.0}
+                      max={2.0}
+                      step={0.1}
+                      value={formation.config.laneSpacingM}
+                      onChange={(e) =>
+                        onUpdateFormationConfig?.({
+                          laneSpacingM: parseFloat(e.target.value),
+                        })
+                      }
+                      className="w-full accent-sky-600 cursor-pointer"
+                    />
+                  </div>
+                  <div className="space-y-0.5">
+                    <div className="flex justify-between font-mono text-slate-700 tabular-nums text-[10.5px]">
+                      <span>Sweep Speed</span>
+                      <span className="font-semibold text-sky-900">
+                        {formation.config.syncSpeedMps.toFixed(2)} m/s
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.55}
+                      max={1.35}
+                      step={0.05}
+                      value={formation.config.syncSpeedMps}
+                      onChange={(e) =>
+                        onUpdateFormationConfig?.({
+                          syncSpeedMps: parseFloat(e.target.value),
+                        })
+                      }
+                      className="w-full accent-sky-600 cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1 font-mono tabular-nums text-[10px]">
+                  <div className="rounded border border-sky-200 bg-white px-1.5 py-1">
+                    <div className="text-slate-500">Cohesion</div>
+                    <div className="font-bold text-sky-800">{formation.cohesionPct}%</div>
+                  </div>
+                  <div className="rounded border border-sky-200 bg-white px-1.5 py-1">
+                    <div className="text-slate-500">Squads</div>
+                    <div className="font-bold text-slate-900">
+                      {formation.activeSquadrons} ({formation.activeUnits}u)
+                    </div>
+                  </div>
+                  <div className="rounded border border-sky-200 bg-white px-1.5 py-1">
+                    <div className="text-slate-500">Pass #{formation.sweepPassIndex}</div>
+                    <div className="font-bold text-emerald-700">
+                      {formation.sweepDirection === 'eastbound' ? 'East →' : '← West'}
+                    </div>
+                  </div>
                 </div>
               </div>
             )}

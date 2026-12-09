@@ -212,6 +212,42 @@ export interface CollaborativeLinkRecord {
   distance_m: number;
 }
 
+export type ParallelSweepPattern =
+  | 'parallel_abreast'
+  | 'staggered_echelon'
+  | 'dual_counter_sweep';
+
+export interface SwarmFormationConfig {
+  enabled: boolean;
+  pattern: ParallelSweepPattern;
+  laneSpacingM: number;
+  staggerLagM: number;
+  syncSpeedMps: number;
+  reverseOnRowEnd: boolean;
+}
+
+export interface SwarmFormationSlotTelemetry {
+  deviceId: string;
+  squadronIndex: number;
+  laneIndex: number;
+  fieldId: string;
+  fieldLabel: string;
+  slotX: number;
+  slotZ: number;
+  crossTrackErrorM: number;
+}
+
+export interface SwarmFormationSnapshot {
+  config: SwarmFormationConfig;
+  activeUnits: number;
+  activeSquadrons: number;
+  sweepPassIndex: number;
+  sweepDirection: 'eastbound' | 'westbound';
+  cohesionPct: number;
+  totalSwathWidthM: number;
+  slots: SwarmFormationSlotTelemetry[];
+}
+
 export const COVERAGE_HEATMAP_COLS = 36;
 export const COVERAGE_HEATMAP_ROWS = 22;
 
@@ -486,6 +522,12 @@ export interface SimRobotNode {
   logisticsRouteDistM?: number;
   logisticsSavedPct?: number;
   feedCyclesCompleted?: number;
+  assignedDockBayId?: number | null;
+  distanceAtLastServiceM?: number;
+  weedsAtLastService?: number;
+  maintenanceRemainingS?: number;
+  activeMaintenanceKind?: MaintenanceTaskKind | null;
+  maintenanceCyclesCompleted?: number;
 }
 
 export interface PondTelemetrySnapshot {
@@ -571,6 +613,107 @@ export interface CreateScheduleInput {
   mode: 'auto' | 'patrol';
   tool: TreatmentToolType;
   enabled?: boolean;
+}
+
+export type ShiftRotationStrategy = 'staggered_continuous' | 'zone_balanced' | 'offpeak_batch';
+
+export type MaintenanceTaskKind =
+  | 'charge_rotation'
+  | 'tool_calibration'
+  | 'lidar_optics'
+  | 'drivetrain_check';
+
+export interface ShiftRotationPolicy {
+  enabled: boolean;
+  strategy: ShiftRotationStrategy;
+  rotationSocTriggerPct: number;
+  targetReleaseSocPct: number;
+  maxConcurrentChargingBays: number;
+  shiftDurationMin: number;
+  maintenanceWearTriggerPct: number;
+  autoMaintenanceEnabled: boolean;
+  offPeakStartHHMM: string;
+  offPeakEndHHMM: string;
+}
+
+export interface MaintenanceChargeWindow {
+  id: string;
+  label: string;
+  kind: MaintenanceTaskKind;
+  startTime: string; // HH:MM
+  startDate: string; // YYYY-MM-DD
+  durationMin: number;
+  recurrence: ScheduleRecurrence;
+  targetScope: 'all' | BotRole | string;
+  enabled: boolean;
+  status: ScheduleStatus;
+  lastTriggeredDate: string | null;
+  lastTriggeredAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateMaintenanceWindowInput {
+  label?: string;
+  kind: MaintenanceTaskKind;
+  startTime: string;
+  startDate?: string;
+  durationMin?: number;
+  recurrence: ScheduleRecurrence;
+  targetScope: 'all' | BotRole | string;
+  enabled?: boolean;
+}
+
+export interface RobotShiftSlotPlan {
+  deviceId: string;
+  role: BotRole;
+  zoneId: string;
+  batteryPct: number;
+  dischargeRatePctHr: number;
+  wearPct: number;
+  shiftStatus: 'on_shift' | 'charging' | 'maintenance' | 'queued_charge' | 'service_due' | 'hold';
+  assignedBayId: number | null;
+  activeMaintenanceKind: MaintenanceTaskKind | null;
+  maintenanceRemainingS: number;
+  maintenanceCyclesCompleted: number;
+  nextRotationAtLabel: string;
+  nextRotationInMin: number;
+  chargeDurationMin: number;
+  shiftWindowLabel: string;
+  priorityScore: number;
+}
+
+export interface ShiftTimelineBlock {
+  deviceId: string;
+  role: BotRole;
+  startMinOffset: number;
+  durationMin: number;
+  kind: 'charging' | 'maintenance';
+  bayId: number;
+}
+
+export interface ShiftBayStatus {
+  bayId: number;
+  covered: boolean;
+  occupiedBy: string | null;
+  status: 'charging' | 'maintenance' | 'reserved' | 'free';
+  socPct: number | null;
+}
+
+export interface ShiftRotationSummary {
+  policy: ShiftRotationPolicy;
+  windows: MaintenanceChargeWindow[];
+  robotPlans: RobotShiftSlotPlan[];
+  timelineBlocks: ShiftTimelineBlock[];
+  bayOccupancy: ShiftBayStatus[];
+  projectedUptimePct: number;
+  activeChargingOrServiceCount: number;
+  queuedCount: number;
+  serviceDueCount: number;
+  avgTurnaroundMin: number;
+  optimizationScorePct: number;
+  lastOptimizedAt: string;
+  revision: number;
 }
 
 export interface FleetDigitalTwinSnapshot {
@@ -756,6 +899,8 @@ export interface FleetDigitalTwinSnapshot {
   per_robot_discharge_history_15m: PerRobotDischargeHistoryPoint[];
   battery_discharge_summary: FleetBatteryDischargeSummary;
   logistics_manager: LogisticsManagerSnapshot;
+  shift_scheduler: ShiftRotationSummary;
+  formation: SwarmFormationSnapshot;
 }
 
 const ROVER_PACK_CAPACITY_WH = 115.4;
@@ -814,6 +959,24 @@ export class FleetDigitalTwinSimulator {
   private lastSchedulePersistedAt = new Date().toLocaleTimeString();
   private lastScheduleCheckMs = 0;
 
+  private static readonly SHIFT_SCHEDULER_STORAGE_KEY = 'agrirover_fleet_shift_scheduler_v1';
+  private shiftPolicy: ShiftRotationPolicy = {
+    enabled: true,
+    strategy: 'staggered_continuous',
+    rotationSocTriggerPct: 34,
+    targetReleaseSocPct: 92,
+    maxConcurrentChargingBays: 4,
+    shiftDurationMin: 90,
+    maintenanceWearTriggerPct: 78,
+    autoMaintenanceEnabled: true,
+    offPeakStartHHMM: '22:00',
+    offPeakEndHHMM: '05:00',
+  };
+  private maintenanceWindows: MaintenanceChargeWindow[] = [];
+  private shiftSchedulerRevision = 1;
+  private lastShiftOptimizedAt = new Date().toLocaleTimeString();
+  private lastShiftSupervisorCheckS = -1;
+
   private autonomousMode = true;
   private lidarConfig: LidarConfig = {
     enabled: true,
@@ -842,6 +1005,19 @@ export class FleetDigitalTwinSimulator {
   private weatherConfig: WeatherOverlayConfig = { ...DEFAULT_WEATHER_OVERLAY_CONFIG };
   private coordinationMode: CollaborativePathMode = 'sector_split';
   private pathingMode: FleetPathingMode = 'shortest';
+  private formationConfig: SwarmFormationConfig = {
+    enabled: false,
+    pattern: 'parallel_abreast',
+    laneSpacingM: 1.5,
+    staggerLagM: 1.35,
+    syncSpeedMps: 0.95,
+    reverseOnRowEnd: true,
+  };
+  private formationBaseFieldIdx = 0;
+  private formationSweepProgress = 0.08;
+  private formationSweepDir: 'eastbound' | 'westbound' = 'eastbound';
+  private formationPassIndex = 1;
+  private formationSlotMap: Map<string, SwarmFormationSlotTelemetry> = new Map();
   private coverageHeatGrid: Float32Array = new Float32Array(
     COVERAGE_HEATMAP_COLS * COVERAGE_HEATMAP_ROWS
   );
@@ -900,6 +1076,7 @@ export class FleetDigitalTwinSimulator {
     this.loadFleetConfigFromBackend();
     this.loadMissionHistoryFromBackend();
     this.loadSchedulesFromBackend();
+    this.loadShiftSchedulerFromBackend();
     this.loadMissionTasksFromBackend();
     this.loadStaticBarriersFromBackend();
     this.loadDynamicObstaclesSettingFromBackend();
@@ -1047,6 +1224,12 @@ export class FleetDigitalTwinSimulator {
         taskDwellUntilS: 0,
         assignedZoneId: this.getAssignedZoneForBot(id, i),
         adaptiveQueue: [],
+        assignedDockBayId: startsDockedCharging ? dockSlot.bayId : null,
+        distanceAtLastServiceM: i === 2 || i === 7 ? -26 : 0,
+        weedsAtLastService: i === 2 || i === 7 ? -18 : 0,
+        maintenanceRemainingS: startsDockedCharging && i === 11 ? 4.5 : 0,
+        activeMaintenanceKind: startsDockedCharging && i === 11 ? 'tool_calibration' : null,
+        maintenanceCyclesCompleted: 1 + (i % 3),
         ...this.createInitialSensorPacketWindow(i === 8 ? 3 : i % 4 === 0 ? 1 : 0),
       });
     }
@@ -2577,6 +2760,10 @@ export class FleetDigitalTwinSimulator {
   private getChargingDockSlot(idx: number): ChargingDockSlot {
     const slots = CHARGING_STATION_BOUNDS.dockSlots;
     const robot = this.robots[idx];
+    if (robot?.assignedDockBayId) {
+      const assigned = slots.find((s) => s.bayId === robot.assignedDockBayId);
+      if (assigned) return assigned;
+    }
     if (robot) {
       const num = parseInt(robot.deviceId.replace(/\D/g, ''), 10);
       if (Number.isFinite(num) && num > 0) {
@@ -2584,6 +2771,45 @@ export class FleetDigitalTwinSimulator {
       }
     }
     return slots[Math.max(0, idx) % slots.length];
+  }
+
+  private allocateFreeChargingBay(r: SimRobotNode, preferCovered = false): ChargingDockSlot {
+    const slots = CHARGING_STATION_BOUNDS.dockSlots;
+    if (r.assignedDockBayId) {
+      const existing = slots.find((s) => s.bayId === r.assignedDockBayId);
+      if (existing) return existing;
+    }
+    const occupied = new Set<number>();
+    for (const bot of this.robots) {
+      if (bot.deviceId !== r.deviceId && (bot.commandMode === 'charge' || bot.recharging)) {
+        if (bot.assignedDockBayId) {
+          occupied.add(bot.assignedDockBayId);
+        } else {
+          const bIdx = this.robots.indexOf(bot);
+          occupied.add(this.getChargingDockSlot(Math.max(0, bIdx)).bayId);
+        }
+      }
+    }
+    const candidates = slots.filter((s) => !occupied.has(s.bayId));
+    const pool = candidates.length > 0 ? candidates : slots;
+    const ordered = preferCovered
+      ? [...pool].sort((a, b) => Number(b.covered) - Number(a.covered) || a.bayId - b.bayId)
+      : [...pool].sort(
+          (a, b) =>
+            Math.hypot(a.dockX - r.xM, a.dockZ - r.zM) -
+            Math.hypot(b.dockX - r.xM, b.dockZ - r.zM)
+        );
+    const chosen = ordered[0] ?? slots[0];
+    r.assignedDockBayId = chosen.bayId;
+    return chosen;
+  }
+
+  private computeRobotWearPct(r: SimRobotNode): number {
+    if (r.role === 'water_feeder') return Math.min(95, Math.round((r.feedCyclesCompleted ?? 0) * 6.5));
+    const distDelta = Math.max(0, r.distanceTraveledM - (r.distanceAtLastServiceM ?? 0));
+    const workDelta = Math.max(0, r.weedsCleared - (r.weedsAtLastService ?? 0));
+    const raw = distDelta * 0.95 + workDelta * 2.1;
+    return Math.max(4, Math.min(99, Math.round(raw)));
   }
 
   private getNearestChargingDockSlot(r: SimRobotNode): ChargingDockSlot {
@@ -2615,6 +2841,17 @@ export class FleetDigitalTwinSimulator {
       const dock = this.getChargingDockSlot(idx);
       const distDock = Math.hypot(dock.dockX - r.xM, dock.dockZ - r.zM);
       if (r.recharging && distDock <= 0.65) {
+        if ((r.maintenanceRemainingS ?? 0) > 0 && r.activeMaintenanceKind) {
+          const svcLabel =
+            r.activeMaintenanceKind === 'tool_calibration'
+              ? 'Cutter Calib'
+              : r.activeMaintenanceKind === 'lidar_optics'
+              ? 'LiDAR Wipe'
+              : r.activeMaintenanceKind === 'drivetrain_check'
+              ? 'Drive Check'
+              : 'Bay Service';
+          return `${svcLabel} Bay #${dock.bayId} (${Math.ceil(r.maintenanceRemainingS ?? 0)}s · ${Math.round(r.batteryPct)}%)`;
+        }
         return r.batteryPct >= 99
           ? `Charged 100% · Bay #${dock.bayId}`
           : `Charging Bay #${dock.bayId} (${Math.round(r.batteryPct)}%)`;
@@ -2980,6 +3217,11 @@ export class FleetDigitalTwinSimulator {
       r.commandMode = mode;
       this.autoDispatchedChargeIds.delete(r.deviceId);
       r.recharging = false;
+      if (mode !== 'charge') {
+        r.assignedDockBayId = null;
+        r.maintenanceRemainingS = 0;
+        r.activeMaintenanceKind = null;
+      }
       if (mode !== 'manual' && this.manualBotId === r.deviceId) {
         this.manualBotId = null;
       }
@@ -2989,6 +3231,9 @@ export class FleetDigitalTwinSimulator {
       } else if (mode === 'charge') {
         r.firing = false;
         r.state = 'CHARGING';
+        if (r.role !== 'water_feeder') {
+          this.allocateFreeChargingBay(r, false);
+        }
         this.updateBotPath(r, idx, false);
       } else if (mode === 'return') {
         r.activeMissionTaskId = null;
@@ -3683,6 +3928,213 @@ export class FleetDigitalTwinSimulator {
     );
   }
 
+  public getFormationConfig(): SwarmFormationConfig {
+    return { ...this.formationConfig };
+  }
+
+  public setFormationControlEnabled(enabled: boolean): void {
+    if (this.formationConfig.enabled === enabled) return;
+    this.formationConfig = { ...this.formationConfig, enabled };
+    if (enabled) {
+      this.coordinationMode = 'row_sync';
+      this.formationSweepProgress = 0.06;
+      const weatherImpact = computeWeatherPathfindingImpact(this.weatherConfig);
+      this.advanceFormationSweepSupervisor(0, weatherImpact.speedMultiplier);
+      this.pushAudit(
+        'TELEOP',
+        `Multi-Robot Formation Control ENABLED (${this.formationConfig.pattern.replace('_', ' ')} · ${this.formationConfig.laneSpacingM.toFixed(1)} m lane spacing).`
+      );
+    } else {
+      this.formationSlotMap.clear();
+      const weedingBots = this.robots.filter((r) => r.role === 'weeding');
+      for (let i = 0; i < weedingBots.length; i++) {
+        const bot = weedingBots[i];
+        const robotIdx = this.robots.indexOf(bot);
+        if (
+          bot.commandMode !== 'hold' &&
+          bot.commandMode !== 'manual' &&
+          bot.commandMode !== 'return' &&
+          bot.commandMode !== 'charge'
+        ) {
+          this.pickNextRoamTarget(bot, robotIdx);
+        }
+      }
+      this.pushAudit(
+        'TELEOP',
+        'Multi-Robot Formation Control DISABLED — fleet returned to autonomous swarm routing.'
+      );
+    }
+    this.updateCollaborativePartners();
+  }
+
+  public updateFormationConfig(patch: Partial<SwarmFormationConfig>): void {
+    this.formationConfig = {
+      ...this.formationConfig,
+      ...patch,
+      laneSpacingM: Math.max(
+        1.0,
+        Math.min(2.1, Number((patch.laneSpacingM ?? this.formationConfig.laneSpacingM).toFixed(2)))
+      ),
+      staggerLagM: Math.max(
+        0.5,
+        Math.min(2.4, Number((patch.staggerLagM ?? this.formationConfig.staggerLagM).toFixed(2)))
+      ),
+      syncSpeedMps: Math.max(
+        0.5,
+        Math.min(1.4, Number((patch.syncSpeedMps ?? this.formationConfig.syncSpeedMps).toFixed(2)))
+      ),
+    };
+    if (this.formationConfig.enabled) {
+      const weatherImpact = computeWeatherPathfindingImpact(this.weatherConfig);
+      this.advanceFormationSweepSupervisor(0, weatherImpact.speedMultiplier);
+      this.updateCollaborativePartners();
+    }
+    this.pushAudit(
+      'TELEOP',
+      `Updated parallel formation pattern to ${this.formationConfig.pattern.replace('_', ' ')} (${this.formationConfig.laneSpacingM.toFixed(1)} m lanes @ ${this.formationConfig.syncSpeedMps.toFixed(2)} m/s).`
+    );
+  }
+
+  private advanceFormationSweepSupervisor(dt: number, speedMult: number): void {
+    this.formationSlotMap.clear();
+    if (!this.formationConfig.enabled) return;
+
+    const spanM = 7.4;
+    if (dt > 0) {
+      this.formationSweepProgress +=
+        (this.formationConfig.syncSpeedMps * speedMult * dt) / spanM;
+      if (this.formationSweepProgress >= 1) {
+        this.formationSweepProgress = 0.04;
+        this.formationPassIndex += 1;
+        if (this.formationConfig.reverseOnRowEnd) {
+          this.formationSweepDir =
+            this.formationSweepDir === 'eastbound' ? 'westbound' : 'eastbound';
+        }
+        if (this.formationPassIndex % 2 === 1) {
+          this.formationBaseFieldIdx =
+            (this.formationBaseFieldIdx + 1) % ALL_CULTIVATED_FIELDS.length;
+        }
+      }
+    }
+
+    const eligible = this.robots
+      .filter(
+        (r) =>
+          r.role === 'weeding' &&
+          !r.recharging &&
+          r.activeMissionTaskId === null &&
+          r.commandMode !== 'hold' &&
+          r.commandMode !== 'manual' &&
+          r.commandMode !== 'return' &&
+          r.commandMode !== 'charge'
+      )
+      .sort((a, b) => a.deviceId.localeCompare(b.deviceId));
+
+    if (eligible.length === 0) return;
+
+    const lanesPerSquad = 4;
+    const numSquadrons = Math.ceil(eligible.length / lanesPerSquad);
+    const dirSign = this.formationSweepDir === 'eastbound' ? 1 : -1;
+
+    for (let s = 0; s < numSquadrons; s++) {
+      const squadBots = eligible.slice(s * lanesPerSquad, (s + 1) * lanesPerSquad);
+      const plotIdx = (this.formationBaseFieldIdx + s) % ALL_CULTIVATED_FIELDS.length;
+      const plot = ALL_CULTIVATED_FIELDS[plotIdx];
+      const maxOffsetZ = Math.max(0.8, plot.plotHalfD - 0.55);
+      const sweepHalfSpan = Math.max(1.5, plot.plotHalfW * 0.84);
+
+      for (let laneIdx = 0; laneIdx < squadBots.length; laneIdx++) {
+        const bot = squadBots[laneIdx];
+        const robotIdx = this.robots.indexOf(bot);
+        const rawOffsetZ =
+          (laneIdx - (squadBots.length - 1) * 0.5) * this.formationConfig.laneSpacingM;
+        const clampedOffsetZ = Math.max(-maxOffsetZ, Math.min(maxOffsetZ, rawOffsetZ));
+
+        let u = 0;
+        if (this.formationConfig.pattern === 'parallel_abreast') {
+          u = dirSign * (-1 + 2 * this.formationSweepProgress);
+        } else if (this.formationConfig.pattern === 'staggered_echelon') {
+          const lagFrac =
+            (laneIdx * this.formationConfig.staggerLagM) / Math.max(1, sweepHalfSpan * 2);
+          const pEff = Math.max(
+            0.02,
+            Math.min(1, this.formationSweepProgress - lagFrac * 0.72)
+          );
+          u = dirSign * (-1 + 2 * pEff);
+        } else {
+          // dual_counter_sweep: adjacent lanes counter-sweep symmetrically
+          const laneDir = laneIdx % 2 === 0 ? dirSign : -dirSign;
+          u = laneDir * (-1 + 2 * this.formationSweepProgress);
+        }
+
+        const rawSlotX = plot.centerX + u * sweepHalfSpan;
+        const rawSlotZ = plot.centerZ + clampedOffsetZ;
+        const safePt = this.ensureWalkableTarget(rawSlotX, rawSlotZ);
+
+        const prevShift = Math.hypot(bot.targetX - safePt.xM, bot.targetZ - safePt.zM);
+        bot.targetFieldIdx = plotIdx;
+        bot.targetX = safePt.xM;
+        bot.targetZ = safePt.zM;
+        if (dt === 0 || prevShift > 0.6 || bot.pathWaypoints.length === 0) {
+          this.updateBotPath(bot, robotIdx, false);
+        }
+
+        const crossTrackErrorM = Number(
+          Math.hypot(bot.xM - safePt.xM, bot.zM - safePt.zM).toFixed(2)
+        );
+        this.formationSlotMap.set(bot.deviceId, {
+          deviceId: bot.deviceId,
+          squadronIndex: s,
+          laneIndex: laneIdx,
+          fieldId: plot.id,
+          fieldLabel: plot.shortLabel,
+          slotX: Number(safePt.xM.toFixed(2)),
+          slotZ: Number(safePt.zM.toFixed(2)),
+          crossTrackErrorM,
+        });
+      }
+    }
+  }
+
+  private buildFormationSnapshot(): SwarmFormationSnapshot {
+    const slots = Array.from(this.formationSlotMap.values());
+    if (!this.formationConfig.enabled || slots.length === 0) {
+      return {
+        config: { ...this.formationConfig },
+        activeUnits: slots.length,
+        activeSquadrons: 0,
+        sweepPassIndex: this.formationPassIndex,
+        sweepDirection: this.formationSweepDir,
+        cohesionPct: this.formationConfig.enabled ? 100 : 0,
+        totalSwathWidthM: 0,
+        slots,
+      };
+    }
+
+    const squadrons = new Set(slots.map((s) => s.squadronIndex));
+    const avgErr =
+      slots.reduce((acc, s) => acc + s.crossTrackErrorM, 0) / Math.max(1, slots.length);
+    const cohesionPct = Math.max(
+      18,
+      Math.min(100, Math.round(100 - avgErr * 12.5))
+    );
+    const lanesMax = Math.min(4, slots.length);
+    const totalSwathWidthM = Number(
+      (Math.max(0, lanesMax - 1) * this.formationConfig.laneSpacingM + 0.85).toFixed(1)
+    );
+
+    return {
+      config: { ...this.formationConfig },
+      activeUnits: slots.length,
+      activeSquadrons: squadrons.size,
+      sweepPassIndex: this.formationPassIndex,
+      sweepDirection: this.formationSweepDir,
+      cohesionPct,
+      totalSwathWidthM,
+      slots,
+    };
+  }
+
   public getPathingMode(): FleetPathingMode {
     return this.pathingMode;
   }
@@ -3901,6 +4353,38 @@ export class FleetDigitalTwinSimulator {
 
     const links: CollaborativeLinkRecord[] = [];
     const seenPairs = new Set<string>();
+
+    if (this.formationConfig.enabled && this.formationSlotMap.size >= 2) {
+      const bySquad = new Map<number, Array<{ bot: SimRobotNode; lane: number }>>();
+      for (const b of weeding) {
+        const slot = this.formationSlotMap.get(b.deviceId);
+        if (!slot) continue;
+        const arr = bySquad.get(slot.squadronIndex) ?? [];
+        arr.push({ bot: b, lane: slot.laneIndex });
+        bySquad.set(slot.squadronIndex, arr);
+      }
+
+      for (const group of bySquad.values()) {
+        group.sort((a, b) => a.lane - b.lane);
+        for (let k = 0; k < group.length - 1; k++) {
+          const a = group[k].bot;
+          const b = group[k + 1].bot;
+          a.coordinationPartnerId = b.deviceId;
+          if (!b.coordinationPartnerId) b.coordinationPartnerId = a.deviceId;
+          const pairKey = a.deviceId < b.deviceId ? `${a.deviceId}::${b.deviceId}` : `${b.deviceId}::${a.deviceId}`;
+          if (!seenPairs.has(pairKey)) {
+            seenPairs.add(pairKey);
+            links.push({
+              from_id: a.deviceId,
+              to_id: b.deviceId,
+              link_kind: 'row_formation',
+              distance_m: Number(Math.hypot(a.xM - b.xM, a.zM - b.zM).toFixed(1)),
+            });
+          }
+        }
+      }
+      return links;
+    }
 
     for (let i = 0; i < weeding.length; i++) {
       const a = weeding[i];
@@ -4711,6 +5195,750 @@ export class FleetDigitalTwinSimulator {
       if (sched.recurrence === 'weekdays' && !isWeekday) continue;
       this.triggerScheduleNow(sched.id, estopActive);
     }
+
+    for (const win of this.maintenanceWindows) {
+      if (!win.enabled) continue;
+      if (win.lastTriggeredDate === today) continue;
+      if (win.startTime !== hhmm) continue;
+      if (win.recurrence === 'once' && win.startDate !== today) continue;
+      if (win.recurrence === 'weekdays' && !isWeekday) continue;
+      this.triggerMaintenanceWindowNow(win.id, estopActive);
+    }
+  }
+
+  // ─── Automated Battery Charging & Maintenance Shift Scheduler ───────────
+
+  private buildDefaultMaintenanceWindows(): MaintenanceChargeWindow[] {
+    const today = this.formatLocalDate(new Date());
+    const nowIso = new Date().toISOString();
+    return [
+      {
+        id: 'mwin-dawn-optics',
+        label: 'Dawn LiDAR Optics & Laser Lens Calibration',
+        kind: 'lidar_optics',
+        startTime: '05:30',
+        startDate: today,
+        durationMin: 15,
+        recurrence: 'daily',
+        targetScope: 'surveillance',
+        enabled: true,
+        status: 'armed',
+        lastTriggeredDate: null,
+        lastTriggeredAt: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+      {
+        id: 'mwin-midday-rotation',
+        label: 'Midday Staggered Fleet Charge Rotation',
+        kind: 'charge_rotation',
+        startTime: '12:15',
+        startDate: today,
+        durationMin: 20,
+        recurrence: 'daily',
+        targetScope: 'weeding',
+        enabled: true,
+        status: 'armed',
+        lastTriggeredDate: null,
+        lastTriggeredAt: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+      {
+        id: 'mwin-dusk-cutter',
+        label: 'Dusk Cutter & Drivetrain Bay Inspection',
+        kind: 'tool_calibration',
+        startTime: '19:00',
+        startDate: today,
+        durationMin: 18,
+        recurrence: 'weekdays',
+        targetScope: 'all',
+        enabled: true,
+        status: 'armed',
+        lastTriggeredDate: null,
+        lastTriggeredAt: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+    ];
+  }
+
+  private loadShiftSchedulerFromBackend(): void {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const raw = window.localStorage.getItem(
+          FleetDigitalTwinSimulator.SHIFT_SCHEDULER_STORAGE_KEY
+        );
+        if (raw !== null) {
+          const parsed = JSON.parse(raw) as {
+            policy?: Partial<ShiftRotationPolicy>;
+            windows?: MaintenanceChargeWindow[];
+            revision?: number;
+            lastOptimizedAt?: string;
+          };
+          if (parsed.policy) {
+            this.shiftPolicy = { ...this.shiftPolicy, ...parsed.policy };
+          }
+          if (Array.isArray(parsed.windows)) {
+            this.maintenanceWindows = parsed.windows;
+            this.shiftSchedulerRevision =
+              typeof parsed.revision === 'number' ? parsed.revision : 1;
+            this.lastShiftOptimizedAt =
+              typeof parsed.lastOptimizedAt === 'string'
+                ? parsed.lastOptimizedAt
+                : new Date().toLocaleTimeString();
+            return;
+          }
+        }
+      }
+    } catch {
+      // Fallback to default seeded maintenance windows
+    }
+    this.maintenanceWindows = this.buildDefaultMaintenanceWindows();
+    this.persistShiftSchedulerToBackend();
+  }
+
+  private persistShiftSchedulerToBackend(): void {
+    this.shiftSchedulerRevision += 1;
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(
+          FleetDigitalTwinSimulator.SHIFT_SCHEDULER_STORAGE_KEY,
+          JSON.stringify({
+            policy: this.shiftPolicy,
+            windows: this.maintenanceWindows,
+            revision: this.shiftSchedulerRevision,
+            lastOptimizedAt: this.lastShiftOptimizedAt,
+          })
+        );
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  public getShiftRotationPolicy(): ShiftRotationPolicy {
+    return { ...this.shiftPolicy };
+  }
+
+  public setShiftRotationPolicy(patch: Partial<ShiftRotationPolicy>): ShiftRotationPolicy {
+    this.shiftPolicy = {
+      ...this.shiftPolicy,
+      ...patch,
+      rotationSocTriggerPct: Math.max(
+        18,
+        Math.min(60, Math.round(patch.rotationSocTriggerPct ?? this.shiftPolicy.rotationSocTriggerPct))
+      ),
+      targetReleaseSocPct: Math.max(
+        75,
+        Math.min(100, Math.round(patch.targetReleaseSocPct ?? this.shiftPolicy.targetReleaseSocPct))
+      ),
+      maxConcurrentChargingBays: Math.max(
+        2,
+        Math.min(12, Math.round(patch.maxConcurrentChargingBays ?? this.shiftPolicy.maxConcurrentChargingBays))
+      ),
+      shiftDurationMin: Math.max(
+        45,
+        Math.min(180, Math.round(patch.shiftDurationMin ?? this.shiftPolicy.shiftDurationMin))
+      ),
+      maintenanceWearTriggerPct: Math.max(
+        50,
+        Math.min(95, Math.round(patch.maintenanceWearTriggerPct ?? this.shiftPolicy.maintenanceWearTriggerPct))
+      ),
+    };
+    this.lastShiftOptimizedAt = new Date().toLocaleTimeString();
+    this.persistShiftSchedulerToBackend();
+    this.pushAudit(
+      'OK',
+      `Shift Scheduler updated: ${this.shiftPolicy.strategy} · Charge trigger ${this.shiftPolicy.rotationSocTriggerPct}% -> ${this.shiftPolicy.targetReleaseSocPct}% · Max ${this.shiftPolicy.maxConcurrentChargingBays}/12 bays.`
+    );
+    return { ...this.shiftPolicy };
+  }
+
+  public addMaintenanceWindow(input: CreateMaintenanceWindowInput): MaintenanceChargeWindow {
+    const now = new Date();
+    const today = this.formatLocalDate(now);
+    const cleanTime = /^\d{2}:\d{2}$/.test(input.startTime) ? input.startTime : '12:00';
+    const kindLabelMap: Record<MaintenanceTaskKind, string> = {
+      charge_rotation: 'Battery Charge Rotation',
+      tool_calibration: 'Attachment Calibration',
+      lidar_optics: 'LiDAR Optics Clean',
+      drivetrain_check: 'Drivetrain Inspection',
+    };
+    const scopeLabel =
+      input.targetScope === 'all'
+        ? 'All Land Fleet'
+        : input.targetScope.toUpperCase();
+    const created: MaintenanceChargeWindow = {
+      id: `mwin-${Date.now().toString(36)}-${Math.floor(this.rand() * 1000)}`,
+      label: input.label?.trim() || `${kindLabelMap[input.kind]} · ${scopeLabel}`,
+      kind: input.kind,
+      startTime: cleanTime,
+      startDate: input.startDate || today,
+      durationMin: Math.max(8, Math.min(60, Math.round(input.durationMin ?? 16))),
+      recurrence: input.recurrence,
+      targetScope: input.targetScope,
+      enabled: input.enabled ?? true,
+      status: input.enabled === false ? 'paused' : 'armed',
+      lastTriggeredDate: null,
+      lastTriggeredAt: null,
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+    };
+    this.maintenanceWindows = [created, ...this.maintenanceWindows];
+    this.persistShiftSchedulerToBackend();
+    this.pushAudit(
+      'OK',
+      `Added maintenance window "${created.label}" at ${created.startTime} (${created.recurrence}).`
+    );
+    return { ...created };
+  }
+
+  public toggleMaintenanceWindow(id: string): MaintenanceChargeWindow | null {
+    const idx = this.maintenanceWindows.findIndex((w) => w.id === id);
+    if (idx < 0) return null;
+    const prev = this.maintenanceWindows[idx];
+    const nextEnabled = !prev.enabled;
+    const updated: MaintenanceChargeWindow = {
+      ...prev,
+      enabled: nextEnabled,
+      status: nextEnabled ? 'armed' : 'paused',
+      updatedAt: new Date().toISOString(),
+    };
+    this.maintenanceWindows[idx] = updated;
+    this.persistShiftSchedulerToBackend();
+    return { ...updated };
+  }
+
+  public updateMaintenanceWindowTime(id: string, nextTime: string): MaintenanceChargeWindow | null {
+    const idx = this.maintenanceWindows.findIndex((w) => w.id === id);
+    if (idx < 0 || !/^\d{2}:\d{2}$/.test(nextTime)) return null;
+    const prev = this.maintenanceWindows[idx];
+    const updated: MaintenanceChargeWindow = {
+      ...prev,
+      startTime: nextTime,
+      lastTriggeredDate: null,
+      updatedAt: new Date().toISOString(),
+    };
+    this.maintenanceWindows[idx] = updated;
+    this.persistShiftSchedulerToBackend();
+    return { ...updated };
+  }
+
+  public deleteMaintenanceWindow(id: string): boolean {
+    const exists = this.maintenanceWindows.some((w) => w.id === id);
+    if (!exists) return false;
+    this.maintenanceWindows = this.maintenanceWindows.filter((w) => w.id !== id);
+    this.persistShiftSchedulerToBackend();
+    return true;
+  }
+
+  private matchesScope(r: SimRobotNode, scope: string): boolean {
+    if (scope === 'all') return r.role !== 'water_feeder';
+    if (
+      scope === 'weeding' ||
+      scope === 'surveillance' ||
+      scope === 'pest_control' ||
+      scope === 'transport' ||
+      scope === 'water_feeder'
+    ) {
+      return r.role === scope;
+    }
+    return r.deviceId === scope;
+  }
+
+  public dispatchRobotForService(
+    deviceId: string,
+    kind: MaintenanceTaskKind = 'charge_rotation'
+  ): boolean {
+    const idx = this.robots.findIndex((r) => r.deviceId === deviceId);
+    if (idx < 0) return false;
+    const r = this.robots[idx];
+    if (r.role === 'water_feeder') {
+      r.commandMode = 'charge';
+      r.roamPhase = 'transit';
+      r.firing = false;
+      this.updateBotPath(r, idx, false);
+      return true;
+    }
+    const needMaintenance = kind !== 'charge_rotation';
+    const dock = this.allocateFreeChargingBay(r, needMaintenance);
+    r.commandMode = 'charge';
+    r.recharging = false;
+    r.firing = false;
+    r.state = 'CHARGING';
+    r.activeMaintenanceKind = needMaintenance ? kind : null;
+    r.maintenanceRemainingS = needMaintenance ? 6.5 : 0;
+    this.autoDispatchedChargeIds.add(r.deviceId);
+    this.updateBotPath(r, idx, false);
+    r.activityText = this.computeActivityText(r);
+    this.pushAudit(
+      'OK',
+      `Scheduler dispatched ${r.deviceId} to Bay #${dock.bayId} for ${needMaintenance ? kind.replace('_', ' ') : 'battery top-off'} (${Math.round(r.batteryPct)}% SoC).`
+    );
+    return true;
+  }
+
+  public releaseRobotFromBay(deviceId: string): boolean {
+    const idx = this.robots.findIndex((r) => r.deviceId === deviceId);
+    if (idx < 0) return false;
+    const r = this.robots[idx];
+    if (r.commandMode !== 'charge' && !r.recharging) return false;
+    this.autoDispatchedChargeIds.delete(r.deviceId);
+    r.recharging = false;
+    r.assignedDockBayId = null;
+    r.maintenanceRemainingS = 0;
+    r.activeMaintenanceKind = null;
+    r.commandMode = r.role === 'surveillance' ? 'patrol' : 'auto';
+    r.state =
+      r.role === 'surveillance'
+        ? 'SURVEILLANCE'
+        : r.isSupervisory
+        ? 'SUPERVISORY'
+        : 'AUTO';
+    this.pickNextRoamTarget(r, idx);
+    r.activityText = this.computeActivityText(r);
+    this.pushAudit('OK', `Released ${r.deviceId} from Charging/Service Bay back onto active shift.`);
+    return true;
+  }
+
+  public triggerMaintenanceWindowNow(
+    id: string,
+    estopActive = false
+  ): MaintenanceChargeWindow | null {
+    const idx = this.maintenanceWindows.findIndex((w) => w.id === id);
+    if (idx < 0) return null;
+    const win = this.maintenanceWindows[idx];
+    const now = new Date();
+    const today = this.formatLocalDate(now);
+    const nowTime = now.toLocaleTimeString();
+
+    if (estopActive) {
+      const blocked: MaintenanceChargeWindow = {
+        ...win,
+        status: 'blocked_estop',
+        lastTriggeredDate: today,
+        lastTriggeredAt: nowTime,
+        updatedAt: now.toISOString(),
+      };
+      this.maintenanceWindows[idx] = blocked;
+      this.persistShiftSchedulerToBackend();
+      this.pushAudit('CMD_BLOCKED', `Maintenance window "${win.label}" blocked: Software E-Stop active.`);
+      return { ...blocked };
+    }
+
+    const activeBays = this.robots.filter(
+      (r) => r.role !== 'water_feeder' && (r.commandMode === 'charge' || r.recharging)
+    ).length;
+    const freeSlots = Math.max(0, this.shiftPolicy.maxConcurrentChargingBays - activeBays);
+    const candidates = this.robots
+      .filter(
+        (r, rIdx) =>
+          this.matchesScope(r, win.targetScope) &&
+          r.role !== 'water_feeder' &&
+          r.commandMode !== 'charge' &&
+          r.commandMode !== 'manual' &&
+          !(rIdx === 0 && this.heroSyncActive)
+      )
+      .sort((a, b) => {
+        const scoreA = (100 - a.batteryPct) + this.computeRobotWearPct(a) * 0.85;
+        const scoreB = (100 - b.batteryPct) + this.computeRobotWearPct(b) * 0.85;
+        return scoreB - scoreA;
+      });
+
+    const toDispatch = candidates.slice(0, Math.max(1, freeSlots));
+    for (const bot of toDispatch) {
+      this.dispatchRobotForService(bot.deviceId, win.kind);
+    }
+
+    const updated: MaintenanceChargeWindow = {
+      ...win,
+      enabled: win.recurrence === 'once' ? false : win.enabled,
+      status: win.recurrence === 'once' ? 'triggered' : 'armed',
+      lastTriggeredDate: today,
+      lastTriggeredAt: nowTime,
+      updatedAt: now.toISOString(),
+    };
+    this.maintenanceWindows[idx] = updated;
+    this.persistShiftSchedulerToBackend();
+    this.pushAudit(
+      'OK',
+      `Triggered "${win.label}": dispatched ${toDispatch.length} unit(s) into Charging/Service Bays.`
+    );
+    return { ...updated };
+  }
+
+  public optimizeShiftRotationNow(): ShiftRotationSummary {
+    const activeCharging = this.robots.filter(
+      (r) => r.role !== 'water_feeder' && (r.commandMode === 'charge' || r.recharging)
+    );
+    // If more bots are docked than bay cap, release highest-SoC non-maintaining units first
+    if (activeCharging.length > this.shiftPolicy.maxConcurrentChargingBays) {
+      const releasable = [...activeCharging]
+        .filter((r) => (r.maintenanceRemainingS ?? 0) <= 0)
+        .sort((a, b) => b.batteryPct - a.batteryPct);
+      const excess = activeCharging.length - this.shiftPolicy.maxConcurrentChargingBays;
+      for (let i = 0; i < Math.min(excess, releasable.length); i++) {
+        this.releaseRobotFromBay(releasable[i].deviceId);
+      }
+    }
+
+    // Also pull in any urgent low-SoC or high-wear bot if bays are under capacity
+    this.runAutomatedShiftRotationSupervisor(false, true);
+
+    this.lastShiftOptimizedAt = new Date().toLocaleTimeString();
+    this.persistShiftSchedulerToBackend();
+    const summary = this.buildShiftRotationSummary();
+    this.pushAudit(
+      'OK',
+      `Shift Optimizer balanced fleet schedule (${summary.projectedUptimePct}% projected uptime · ${summary.avgTurnaroundMin}m avg turnaround · max ${this.shiftPolicy.maxConcurrentChargingBays} bays).`
+    );
+    return summary;
+  }
+
+  private runAutomatedShiftRotationSupervisor(estopActive: boolean, forceRun = false): void {
+    if (!this.autonomousMode || !this.shiftPolicy.enabled || estopActive) return;
+    if (!forceRun && this.simTimeS - this.lastShiftSupervisorCheckS < 1.2) return;
+    this.lastShiftSupervisorCheckS = this.simTimeS;
+
+    const chargingLand = this.robots.filter(
+      (r) => r.role !== 'water_feeder' && (r.commandMode === 'charge' || r.recharging)
+    );
+    const openBays = Math.max(0, this.shiftPolicy.maxConcurrentChargingBays - chargingLand.length);
+    if (openBays <= 0) return;
+
+    const zonesCurrentlyDocked = new Set(chargingLand.map((r) => r.assignedZoneId));
+    const scored = this.robots
+      .map((r, idx) => ({ r, idx, wearPct: this.computeRobotWearPct(r) }))
+      .filter(({ r, idx, wearPct }) => {
+        if (r.role === 'water_feeder') return false;
+        if (idx === 0 && this.heroSyncActive) return false;
+        if (
+          r.commandMode === 'manual' ||
+          r.commandMode === 'hold' ||
+          r.commandMode === 'return' ||
+          r.commandMode === 'charge'
+        ) {
+          return false;
+        }
+        const socTrigger = r.batteryPct <= this.shiftPolicy.rotationSocTriggerPct;
+        const wearTrigger =
+          this.shiftPolicy.autoMaintenanceEnabled &&
+          wearPct >= this.shiftPolicy.maintenanceWearTriggerPct;
+        if (!socTrigger && !wearTrigger) return false;
+        if (
+          this.shiftPolicy.strategy === 'zone_balanced' &&
+          zonesCurrentlyDocked.has(r.assignedZoneId) &&
+          r.batteryPct > 20
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const sA = (100 - a.r.batteryPct) * 1.4 + a.wearPct * 0.7;
+        const sB = (100 - b.r.batteryPct) * 1.4 + b.wearPct * 0.7;
+        return sB - sA;
+      });
+
+    if (scored.length === 0) return;
+    const dispatchLimit =
+      this.shiftPolicy.strategy === 'offpeak_batch' ? openBays : Math.min(openBays, 2);
+
+    let dispatched = 0;
+    for (const item of scored) {
+      if (dispatched >= dispatchLimit) break;
+      if (
+        this.shiftPolicy.strategy === 'zone_balanced' &&
+        zonesCurrentlyDocked.has(item.r.assignedZoneId) &&
+        item.r.batteryPct > 20
+      ) {
+        continue;
+      }
+      const needsService =
+        this.shiftPolicy.autoMaintenanceEnabled &&
+        item.wearPct >= this.shiftPolicy.maintenanceWearTriggerPct;
+      const taskKind: MaintenanceTaskKind = !needsService
+        ? 'charge_rotation'
+        : item.r.tool === 'laser'
+        ? 'lidar_optics'
+        : item.r.role === 'transport'
+        ? 'drivetrain_check'
+        : 'tool_calibration';
+      this.dispatchRobotForService(item.r.deviceId, taskKind);
+      zonesCurrentlyDocked.add(item.r.assignedZoneId);
+      dispatched += 1;
+    }
+  }
+
+  private buildShiftRotationSummary(): ShiftRotationSummary {
+    const policy = { ...this.shiftPolicy };
+    const nowMs = Date.now();
+    const landBots = this.robots.filter((r) => r.role !== 'water_feeder');
+    const maxBays = Math.max(2, Math.min(12, policy.maxConcurrentChargingBays));
+
+    // Track current bay occupancy across 12 physical bays
+    const bayOccupants = new Map<number, SimRobotNode>();
+    for (let i = 0; i < this.robots.length; i++) {
+      const r = this.robots[i];
+      if (r.role !== 'water_feeder' && (r.commandMode === 'charge' || r.recharging)) {
+        const slot = this.getChargingDockSlot(i);
+        if (!bayOccupants.has(slot.bayId)) {
+          bayOccupants.set(slot.bayId, r);
+        }
+      }
+    }
+
+    const bayOccupancy: ShiftBayStatus[] = CHARGING_STATION_BOUNDS.dockSlots.map((slot) => {
+      const occ = bayOccupants.get(slot.bayId);
+      if (occ) {
+        return {
+          bayId: slot.bayId,
+          covered: slot.covered,
+          occupiedBy: occ.deviceId,
+          status: (occ.maintenanceRemainingS ?? 0) > 0 ? 'maintenance' : 'charging',
+          socPct: Math.round(occ.batteryPct),
+        };
+      }
+      return {
+        bayId: slot.bayId,
+        covered: slot.covered,
+        occupiedBy: null,
+        status: 'free',
+        socPct: null,
+      };
+    });
+
+    // Build bay release free-times (minutes from now) up to maxConcurrentChargingBays
+    const bayFreeAtMin: number[] = [];
+    for (let b = 0; b < maxBays; b++) {
+      const baySpec = CHARGING_STATION_BOUNDS.dockSlots[b];
+      const occ = bayOccupants.get(baySpec.bayId);
+      if (occ) {
+        const remSoc = Math.max(0, policy.targetReleaseSocPct - occ.batteryPct);
+        const chargeMin = Math.max(4, Math.round((remSoc / 100) * 28));
+        bayFreeAtMin.push(chargeMin + ((occ.maintenanceRemainingS ?? 0) > 0 ? 4 : 0));
+      } else {
+        bayFreeAtMin.push(0);
+      }
+    }
+
+    const timelineBlocks: ShiftTimelineBlock[] = [];
+    const rawPlans: Array<{
+      r: SimRobotNode;
+      wearPct: number;
+      dischargeRatePctHr: number;
+      naturalRotationMin: number;
+      priorityScore: number;
+    }> = landBots.map((r) => {
+      const wearPct = this.computeRobotWearPct(r);
+      const ratePctHr = Math.max(
+        10,
+        Number((((r.instantPowerW > 12 ? r.instantPowerW : 38) / ROVER_PACK_CAPACITY_WH) * 100).toFixed(1))
+      );
+      const socMargin = Math.max(0, r.batteryPct - policy.rotationSocTriggerPct);
+      const rawMinutesUntilTrigger =
+        r.commandMode === 'charge' || r.recharging
+          ? 0
+          : Math.round((socMargin / ratePctHr) * 60);
+      const naturalRotationMin =
+        policy.autoMaintenanceEnabled && wearPct >= policy.maintenanceWearTriggerPct
+          ? Math.min(rawMinutesUntilTrigger, 3)
+          : Math.min(220, rawMinutesUntilTrigger);
+      const priorityScore = Number(
+        ((100 - r.batteryPct) * 1.3 + wearPct * 0.75 + (r.role === 'weeding' ? 5 : 0)).toFixed(1)
+      );
+      return { r, wearPct, dischargeRatePctHr: ratePctHr, naturalRotationMin, priorityScore };
+    });
+
+    // Sort active bots by urgency to stagger into open bay slots cleanly
+    const sortedActive = [...rawPlans]
+      .filter((p) => p.r.commandMode !== 'charge' && !p.r.recharging && p.r.commandMode !== 'hold')
+      .sort((a, b) => a.naturalRotationMin - b.naturalRotationMin || b.priorityScore - a.priorityScore);
+
+    const plannedByBot = new Map<
+      string,
+      { startMin: number; durMin: number; bayId: number; queued: boolean; kind: 'charging' | 'maintenance' }
+    >();
+
+    // Add currently docked bots to timeline at offset 0
+    for (let i = 0; i < this.robots.length; i++) {
+      const r = this.robots[i];
+      if (r.role === 'water_feeder') continue;
+      if (r.commandMode === 'charge' || r.recharging) {
+        const bay = this.getChargingDockSlot(i);
+        const remSoc = Math.max(4, policy.targetReleaseSocPct - r.batteryPct);
+        const durMin = Math.max(6, Math.round((remSoc / 100) * 28));
+        const kind = (r.maintenanceRemainingS ?? 0) > 0 ? 'maintenance' : 'charging';
+        timelineBlocks.push({
+          deviceId: r.deviceId,
+          role: r.role,
+          startMinOffset: 0,
+          durationMin: durMin,
+          kind,
+          bayId: bay.bayId,
+        });
+        plannedByBot.set(r.deviceId, { startMin: 0, durMin, bayId: bay.bayId, queued: false, kind });
+      }
+    }
+
+    // Allocate staggered future slots across up to maxBays
+    for (const item of sortedActive) {
+      let bestBayIdx = 0;
+      for (let b = 1; b < bayFreeAtMin.length; b++) {
+        if (bayFreeAtMin[b] < bayFreeAtMin[bestBayIdx]) {
+          bestBayIdx = b;
+        }
+      }
+      const bayEarliestFree = bayFreeAtMin[bestBayIdx];
+      const staggerSpacing = policy.strategy === 'offpeak_batch' ? 0 : 4;
+      const startMin = Math.min(230, Math.max(item.naturalRotationMin, bayEarliestFree));
+      const socAtArrival = Math.max(
+        14,
+        item.r.batteryPct - (startMin / 60) * item.dischargeRatePctHr
+      );
+      const needSvc =
+        policy.autoMaintenanceEnabled && item.wearPct >= policy.maintenanceWearTriggerPct;
+      const chargeMin = Math.max(
+        10,
+        Math.round(((policy.targetReleaseSocPct - socAtArrival) / 100) * 28) + (needSvc ? 6 : 0)
+      );
+      bayFreeAtMin[bestBayIdx] = startMin + chargeMin + staggerSpacing;
+      const baySpec = CHARGING_STATION_BOUNDS.dockSlots[bestBayIdx];
+      const kind: 'charging' | 'maintenance' = needSvc ? 'maintenance' : 'charging';
+      if (startMin < 240) {
+        timelineBlocks.push({
+          deviceId: item.r.deviceId,
+          role: item.r.role,
+          startMinOffset: startMin,
+          durationMin: Math.min(240 - startMin, chargeMin),
+          kind,
+          bayId: baySpec.bayId,
+        });
+      }
+      plannedByBot.set(item.r.deviceId, {
+        startMin,
+        durMin: chargeMin,
+        bayId: baySpec.bayId,
+        queued:
+          item.r.batteryPct <= policy.rotationSocTriggerPct + 4 ||
+          (needSvc && startMin <= 12),
+        kind,
+      });
+    }
+
+    const robotPlans: RobotShiftSlotPlan[] = rawPlans
+      .map((item) => {
+        const { r, wearPct, dischargeRatePctHr, priorityScore } = item;
+        const plan = plannedByBot.get(r.deviceId);
+        const startMin = plan?.startMin ?? 60;
+        const durMin = plan?.durMin ?? 18;
+        const nextTs = new Date(nowMs + startMin * 60_000);
+        const endTs = new Date(nowMs + (startMin + durMin) * 60_000);
+        const shiftStatus: RobotShiftSlotPlan['shiftStatus'] =
+          r.commandMode === 'hold'
+            ? 'hold'
+            : r.commandMode === 'charge' || r.recharging
+            ? (r.maintenanceRemainingS ?? 0) > 0
+              ? 'maintenance'
+              : 'charging'
+            : wearPct >= policy.maintenanceWearTriggerPct
+            ? 'service_due'
+            : plan?.queued
+            ? 'queued_charge'
+            : 'on_shift';
+
+        return {
+          deviceId: r.deviceId,
+          role: r.role,
+          zoneId: r.assignedZoneId,
+          batteryPct: Math.round(r.batteryPct),
+          dischargeRatePctHr,
+          wearPct,
+          shiftStatus,
+          assignedBayId:
+            r.commandMode === 'charge' || r.recharging
+              ? r.assignedDockBayId ?? plan?.bayId ?? null
+              : plan?.bayId ?? null,
+          activeMaintenanceKind: r.activeMaintenanceKind ?? null,
+          maintenanceRemainingS: Number((r.maintenanceRemainingS ?? 0).toFixed(1)),
+          maintenanceCyclesCompleted: r.maintenanceCyclesCompleted ?? 1,
+          nextRotationAtLabel:
+            r.commandMode === 'charge' || r.recharging ? 'In Bay' : this.formatLocalHHMM(nextTs),
+          nextRotationInMin: startMin,
+          chargeDurationMin: durMin,
+          shiftWindowLabel: `${this.formatLocalHHMM(nextTs)}–${this.formatLocalHHMM(endTs)}`,
+          priorityScore,
+        };
+      })
+      .sort((a, b) => {
+        const rank = (s: RobotShiftSlotPlan['shiftStatus']) =>
+          s === 'maintenance'
+            ? 0
+            : s === 'charging'
+            ? 1
+            : s === 'service_due'
+            ? 2
+            : s === 'queued_charge'
+            ? 3
+            : s === 'on_shift'
+            ? 4
+            : 5;
+        return rank(a.shiftStatus) - rank(b.shiftStatus) || b.priorityScore - a.priorityScore;
+      });
+
+    const activeChargingOrServiceCount = robotPlans.filter(
+      (p) => p.shiftStatus === 'charging' || p.shiftStatus === 'maintenance'
+    ).length;
+    const queuedCount = robotPlans.filter((p) => p.shiftStatus === 'queued_charge').length;
+    const serviceDueCount = robotPlans.filter(
+      (p) => p.shiftStatus === 'service_due' || p.shiftStatus === 'maintenance'
+    ).length;
+    const activeFieldRatio =
+      (landBots.length - Math.min(maxBays, Math.max(1, activeChargingOrServiceCount))) /
+      Math.max(1, landBots.length);
+    const projectedUptimePct = Number(
+      Math.min(
+        97.5,
+        Math.max(
+          62,
+          activeFieldRatio * 100 -
+            (policy.strategy === 'offpeak_batch' ? 3.5 : policy.strategy === 'zone_balanced' ? 0.8 : 0)
+        )
+      ).toFixed(1)
+    );
+    const avgTurnaroundMin = Math.round(
+      robotPlans.reduce((acc, p) => acc + p.chargeDurationMin, 0) / Math.max(1, robotPlans.length)
+    );
+    const bayUtilizationBalance =
+      100 - Math.max(0, (maxBays - activeChargingOrServiceCount) * 2.2) - queuedCount * 2.5;
+    const optimizationScorePct = Math.round(
+      Math.max(
+        68,
+        Math.min(
+          99,
+          (policy.enabled ? 94 : 74) -
+            (policy.strategy === 'offpeak_batch' ? 4 : 0) +
+            (bayUtilizationBalance - 90) * 0.3
+        )
+      )
+    );
+
+    return {
+      policy,
+      windows: this.maintenanceWindows.map((w) => ({ ...w })),
+      robotPlans,
+      timelineBlocks: timelineBlocks.sort((a, b) => a.startMinOffset - b.startMinOffset),
+      bayOccupancy,
+      projectedUptimePct,
+      activeChargingOrServiceCount,
+      queuedCount,
+      serviceDueCount,
+      avgTurnaroundMin,
+      optimizationScorePct,
+      lastOptimizedAt: this.lastShiftOptimizedAt,
+      revision: this.shiftSchedulerRevision,
+    };
   }
 
   // ─── Cluster Mission Task Sequencing & Execution ────────────────────────
@@ -5438,6 +6666,14 @@ export class FleetDigitalTwinSimulator {
       }
     }
 
+    // Autonomous Shift Rotation & Maintenance Bay Supervisor
+    this.runAutomatedShiftRotationSupervisor(estopActive);
+
+    // Parallel Swarm Formation Supervisor
+    if (!estopActive && this.formationConfig.enabled) {
+      this.advanceFormationSweepSupervisor(clampedDt, weatherImpact.speedMultiplier);
+    }
+
     // 1. Advance all weeding rovers & surveillance scout bots across all 16 crop fields
     for (let idx = 0; idx < this.robots.length; idx++) {
       const r = this.robots[idx];
@@ -5461,7 +6697,7 @@ export class FleetDigitalTwinSimulator {
           r.targetZ = pond.waterDockZ;
           this.updateBotPath(r, idx, false);
         } else {
-          const dock = this.getNearestChargingDockSlot(r);
+          const dock = this.allocateFreeChargingBay(r, false);
           r.recharging = false;
           r.commandMode = 'charge';
           r.firing = false;
@@ -5471,7 +6707,7 @@ export class FleetDigitalTwinSimulator {
           r.activityText = this.computeActivityText(r);
           this.pushAudit(
             'OK',
-            `Autonomous supervisor routed ${r.deviceId} to nearest Charging Station Bay #${dock.bayId} (${Math.round(r.batteryPct)}% battery < 15%).`
+            `Autonomous supervisor routed ${r.deviceId} to Charging Station Bay #${dock.bayId} (${Math.round(r.batteryPct)}% battery < 15%).`
           );
         }
       }
@@ -5708,14 +6944,36 @@ export class FleetDigitalTwinSimulator {
           r.state = 'CHARGING';
           r.speedMps = 0;
           r.pathWaypoints = [];
-          r.batteryPct = Math.min(100, Number((r.batteryPct + clampedDt * 3.6).toFixed(1)));
+          const chargeRate = dock.covered ? 4.2 : 3.5;
+          r.batteryPct = Math.min(100, Number((r.batteryPct + clampedDt * chargeRate).toFixed(1)));
+
+          if ((r.maintenanceRemainingS ?? 0) > 0) {
+            r.maintenanceRemainingS = Math.max(0, (r.maintenanceRemainingS ?? 0) - clampedDt);
+            if (r.maintenanceRemainingS <= 0 && r.activeMaintenanceKind) {
+              const finishedKind = r.activeMaintenanceKind;
+              r.activeMaintenanceKind = null;
+              r.distanceAtLastServiceM = r.distanceTraveledM;
+              r.weedsAtLastService = r.weedsCleared;
+              r.maintenanceCyclesCompleted = (r.maintenanceCyclesCompleted ?? 0) + 1;
+              this.pushAudit(
+                'OK',
+                `${r.deviceId} completed ${finishedKind.replace('_', ' ')} maintenance at Bay #${dock.bayId} (wear reset to 0%).`
+              );
+            }
+          }
+
+          const releaseTarget = this.shiftPolicy.enabled
+            ? this.shiftPolicy.targetReleaseSocPct
+            : 98;
           if (
             this.autonomousMode &&
             this.autoDispatchedChargeIds.has(r.deviceId) &&
-            r.batteryPct >= 98
+            r.batteryPct >= releaseTarget &&
+            (r.maintenanceRemainingS ?? 0) <= 0
           ) {
             this.autoDispatchedChargeIds.delete(r.deviceId);
             r.recharging = false;
+            r.assignedDockBayId = null;
             const activeTask = r.activeMissionTaskId
               ? this.missionTasks.find((t) => t.id === r.activeMissionTaskId && t.status === 'active')
               : undefined;
@@ -5735,7 +6993,7 @@ export class FleetDigitalTwinSimulator {
             }
             this.pushAudit(
               'OK',
-              `${r.deviceId} reached ${Math.round(r.batteryPct)}% at Charging Station Bay #${dock.bayId}; autonomous supervisor resumed field duty.`
+              `${r.deviceId} reached ${Math.round(r.batteryPct)}% at Charging Station Bay #${dock.bayId}; shift supervisor resumed field duty.`
             );
           }
         }
@@ -6079,6 +7337,13 @@ export class FleetDigitalTwinSimulator {
           this.pickNextRoamTarget(r, idx);
           r.phaseUntilS = this.simTimeS + 14.0 + this.rand() * 8.0;
         }
+      } else if (this.formationConfig.enabled && this.formationSlotMap.has(r.deviceId)) {
+        // Coordinated parallel formation sweep: stay aligned in assigned lane & sweep in unison
+        const aligned = distToTarget < 1.85;
+        r.roamPhase = aligned ? 'work' : 'transit';
+        if (aligned) {
+          this.coveredFieldIds.add(curTargetPlot.id);
+        }
       } else if (r.roamPhase === 'transit') {
         r.firing = false;
         if (distToTarget < 1.15 || this.simTimeS >= r.phaseUntilS) {
@@ -6143,8 +7408,14 @@ export class FleetDigitalTwinSimulator {
       );
       r.headingRad += turnDelta * Math.min(1, clampedDt * (botHasLidar ? 4.4 : 3.4));
 
+      const inActiveFormation =
+        this.formationConfig.enabled && this.formationSlotMap.has(r.deviceId);
       const targetSpeed =
-        r.role === 'transport'
+        inActiveFormation
+          ? r.roamPhase === 'work'
+            ? this.formationConfig.syncSpeedMps
+            : Math.max(1.25, this.formationConfig.syncSpeedMps * 1.25)
+          : r.role === 'transport'
           ? r.roamPhase === 'work'
             ? 0
             : 1.38
@@ -6170,7 +7441,7 @@ export class FleetDigitalTwinSimulator {
       }
 
       // Soft repulsion steering aided by onboard LiDAR proximity radius
-      const sepScale = botHasLidar ? 1.85 : 1.45;
+      const sepScale = inActiveFormation ? 0.72 : botHasLidar ? 1.85 : 1.45;
       for (let j = 0; j < this.robots.length; j++) {
         if (j === idx) continue;
         const other = this.robots[j];
@@ -6946,6 +8217,8 @@ export class FleetDigitalTwinSimulator {
         pack_capacity_wh: ROVER_PACK_CAPACITY_WH,
       },
       logistics_manager: logisticsSnapshot,
+      shift_scheduler: this.buildShiftRotationSummary(),
+      formation: this.buildFormationSnapshot(),
     };
   }
 }
