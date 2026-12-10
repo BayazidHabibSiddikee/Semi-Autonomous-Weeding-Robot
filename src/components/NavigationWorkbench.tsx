@@ -129,6 +129,7 @@ import { BiodiversityManagerPanel } from './BiodiversityManagerPanel';
 import { LogisticsManagerPanel } from './LogisticsManagerPanel';
 import { LogisticsOptimizationStrategy } from '../game/logisticsManager';
 import { FishPondSpec } from '../game/worldLayout';
+import { soundEngine } from '../game/soundEngine';
 import { FleetEfficiencyMetricPanel } from './FleetEfficiencyMetricPanel';
 import { FleetTelemetryView } from './FleetTelemetryView';
 import { D3MissionSuccessRateChart, MissionSuccessTimeSeriesPoint } from './D3MissionSuccessRateChart';
@@ -1056,7 +1057,7 @@ export const NavigationWorkbench: React.FC<Props> = ({
     const nextSnap = fleetSim.getSnapshot();
     handleFleetSnapshotUpdate(nextSnap);
     onLogEvent(
-      `[Dynamic Obstacles] Spawned ${added.length} new grid hazard(s) (${nextSnap.dynamic_obstacles.length} active, ${nextSnap.obstacle_grid.total_reroutes} A* reroutes).`
+      `[Dynamic Obstacles] Spawned ${added} new grid hazard(s) (${nextSnap.dynamic_obstacles.length} active, ${nextSnap.obstacle_grid.total_reroutes} A* reroutes).`
     );
   }, [fleetSim, handleFleetSnapshotUpdate, onLogEvent]);
 
@@ -3711,6 +3712,19 @@ export const NavigationWorkbench: React.FC<Props> = ({
         navRouteMode: navRouteModeRef.current,
       });
 
+      if (
+        p.running &&
+        !p.estopActive &&
+        p.faultReason === null &&
+        !p.sensorFaultInjected &&
+        s.phase !== 'MISSION_COMPLETE' &&
+        s.collisionState !== 'STOP'
+      ) {
+        soundEngine.setMotorHum(s.cmdVx, { turnRateRadS: s.cmdWz });
+      } else {
+        soundEngine.stopMotorHum();
+      }
+
       if (now - s.lastTelemetrySync > 125) {
         s.lastTelemetrySync = now;
         const rawDriftCm = Math.hypot(s.rawX - s.x, s.rawY - s.y) * 100;
@@ -3718,6 +3732,16 @@ export const NavigationWorkbench: React.FC<Props> = ({
         const coveragePct = (s.rowProgress.reduce((a, b) => a + b, 0) / NUM_ROWS) * 100;
         const completedRows = s.rowProgress.filter((v) => v >= 0.95).length;
         const hooksServicedCount = s.targets.filter((t: HookTarget) => t.serviced).length;
+        const prevHooksRef = (s as unknown as { _lastAudioServiced?: number });
+        if (
+          p.running &&
+          !p.estopActive &&
+          typeof prevHooksRef._lastAudioServiced === 'number' &&
+          hooksServicedCount > prevHooksRef._lastAudioServiced
+        ) {
+          soundEngine.playLaserActivation(0.88);
+        }
+        prevHooksRef._lastAudioServiced = hooksServicedCount;
 
         // Evaluate active Mission Briefing objectives once per transition
         const activeBrief = missionBriefingRef.current;
@@ -3869,7 +3893,10 @@ export const NavigationWorkbench: React.FC<Props> = ({
     };
 
     rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      cancelAnimationFrame(rafId);
+      soundEngine.stopMotorHum();
+    };
   }, []);
 
   const isFaulted = faultReason !== null || sensorFaultInjected;
@@ -4969,6 +4996,7 @@ export const NavigationWorkbench: React.FC<Props> = ({
               );
             }}
             fleetWeedingBots={activeWeedingBotsForMap}
+            ponds={fleetSnapshot.ponds}
             collaborativeLinks={collaborativeLinks}
             coordinationMode={coordinationMode}
             coverageHeatmap={coverageHeatmap}
@@ -5034,7 +5062,7 @@ export const NavigationWorkbench: React.FC<Props> = ({
 
           {/* Biodiversity & Agroecology Manager */}
           <BiodiversityManagerPanel
-            activeMouseCount={fleetSnapshot.mice.filter((m) => m.active).length}
+            activeMouseCount={(fleetSnapshot.mice ?? []).filter((m) => m.active).length}
             capturedMiceTotal={fleetSnapshot.pests_cleared}
             ecoIndex={ecoIndex}
             pollinatorCorridorsActive={pollinatorCorridorsActive}

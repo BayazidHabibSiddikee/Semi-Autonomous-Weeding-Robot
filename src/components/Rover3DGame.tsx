@@ -22,15 +22,19 @@ import {
   Gamepad2,
   GitBranch,
   Layers,
+  Maximize2,
+  Minimize2,
   PanelRight,
   Pause,
   Play,
+  Radar,
   RotateCcw,
   RadioTower,
   Sparkles,
   Sprout,
   Terminal,
   Trash2,
+  Video,
   Volume2,
   VolumeX,
   Wrench,
@@ -109,12 +113,17 @@ import {
 } from '../game/worldLayout';
 import { ControlRoomConsole, RoomViewMode } from './ControlRoomConsole';
 import {
+  LidarPointCloudRadarOverlay,
+  LidarRadarOrientation,
+} from './LidarPointCloudRadarOverlay';
+import {
   CameraOverlayOptions,
   computeEntityNdvi,
   RightPanelTab,
   RoverRightPanel,
 } from './RoverRightPanel';
 import { FieldDensitySummary, LiveSensorSample } from './RoverSensorDashboard';
+import { LidarScanFrame, scanLidarPointCloud360 } from '../game/lidarRadarScanner';
 import { FleetNetworkPanel, type FleetSnapshot } from './FleetNetworkPanel';
 
 interface Props {
@@ -297,12 +306,66 @@ export const Rover3DGame: React.FC<Props> = ({
     sensor2Mode: 'ndvi',
   });
   const [liveDetections, setLiveDetections] = useState<CameraViewEntity[]>([]);
-  const [muted, setMuted] = useState<boolean>(false);
+  const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
   const [servoTestActive, setServoTestActive] = useState<boolean>(false);
+
+  useEffect(() => {
+    return soundEngine.subscribe((nextMuted) => setMuted(nextMuted));
+  }, []);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [observerMode, setObserverMode] = useState(false);
   const [fleetPanelOpen, setFleetPanelOpen] = useState(false);
   const [eventConsoleOpen, setEventConsoleOpen] = useState(false);
+  const [fpvStreamOpen, setFpvStreamOpen] = useState(false);
+  const [fpvExpanded, setFpvExpanded] = useState(false);
+  const [fpvShowBoxes, setFpvShowBoxes] = useState(true);
+  const [fpvShowCrops, setFpvShowCrops] = useState(false);
+  const [fpvShowExgMask, setFpvShowExgMask] = useState(false);
+  const [fpvStats, setFpvStats] = useState<{
+    weedCount: number;
+    targetedCount: number;
+    topConfidencePct: number;
+    speciesSummary: string;
+    fps: number;
+  }>({
+    weedCount: 0,
+    targetedCount: 0,
+    topConfidencePct: 0,
+    speciesSummary: 'Scanning row',
+    fps: 0,
+  });
+  const fpvStreamOpenRef = useRef(false);
+  fpvStreamOpenRef.current = fpvStreamOpen;
+  const fpvShowBoxesRef = useRef(true);
+  fpvShowBoxesRef.current = fpvShowBoxes;
+  const fpvShowCropsRef = useRef(false);
+  fpvShowCropsRef.current = fpvShowCrops;
+  const fpvShowExgMaskRef = useRef(false);
+  fpvShowExgMaskRef.current = fpvShowExgMask;
+  const fpvCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [lidarRadarOpen, setLidarRadarOpen] = useState(false);
+  const [lidarRadarExpanded, setLidarRadarExpanded] = useState(false);
+  const [lidarRangeM, setLidarRangeM] = useState(4);
+  const [lidarOrientation, setLidarOrientation] = useState<LidarRadarOrientation>('head_up');
+  const [lidarIncludeCrops, setLidarIncludeCrops] = useState(true);
+  const lidarRadarOpenRef = useRef(false);
+  lidarRadarOpenRef.current = lidarRadarOpen;
+  const lidarRangeMRef = useRef(4);
+  lidarRangeMRef.current = lidarRangeM;
+  const lidarIncludeCropsRef = useRef(true);
+  lidarIncludeCropsRef.current = lidarIncludeCrops;
+  const [lidarScanFrame, setLidarScanFrame] = useState<LidarScanFrame>(() => ({
+    points: [],
+    alerts: [],
+    nearestAlert: null,
+    criticalCount: 0,
+    warningCount: 0,
+    totalPoints: 0,
+    rangeM: 4,
+    heroWorldX: HERO_FIELD_OFFSET.x,
+    heroWorldZ: HERO_FIELD_OFFSET.z,
+    heroHeadingRad: 0,
+  }));
   const fleetPanelOpenRef = useRef(false);
   fleetPanelOpenRef.current = fleetPanelOpen;
   const [show3DTopologyLabels, setShow3DTopologyLabels] = useState(true);
@@ -511,6 +574,7 @@ export const Rover3DGame: React.FC<Props> = ({
     roverRigRef.current?.setEstopPressed(estopActive);
     if (estopActive) {
       engineRef.current.triggerEstop();
+      soundEngine.stopMotorHum();
     } else if (engineRef.current.state === 'ESTOP') {
       engineRef.current.recoverFromEstop();
     }
@@ -711,6 +775,7 @@ export const Rover3DGame: React.FC<Props> = ({
 
   const enterWorkshopMode = useCallback(() => {
     engineRef.current.running = false;
+    soundEngine.stopMotorHum();
     partFocusRef.current.active = false;
     inControlRoomRef.current = false;
     setInControlRoom(false);
@@ -842,11 +907,12 @@ export const Rover3DGame: React.FC<Props> = ({
   }, []);
 
   const toggleMute = useCallback(() => {
-    setMuted((prev) => {
-      const next = !prev;
-      soundEngine.setMuted(next);
-      return next;
-    });
+    const next = !soundEngine.isMuted();
+    if (!next) {
+      soundEngine.unlock();
+    }
+    soundEngine.setMuted(next);
+    setMuted(next);
   }, []);
 
   const handleModeSwitch = useCallback((mode: ControlMode) => {
@@ -878,6 +944,30 @@ export const Rover3DGame: React.FC<Props> = ({
         setRightPanelOpen((prev) => !prev);
         return;
       }
+      if (e.code === 'KeyV' && phaseRef.current === 'field') {
+        setFpvStreamOpen((prev) => {
+          const next = !prev;
+          onLogRef.current?.(
+            next
+              ? '[FPV Stream] Live rover FPV camera stream with OpenCV weed bounding boxes enabled.'
+              : '[FPV Stream] Live rover FPV camera stream closed.'
+          );
+          return next;
+        });
+        return;
+      }
+      if (e.code === 'KeyL' && phaseRef.current === 'field') {
+        setLidarRadarOpen((prev) => {
+          const next = !prev;
+          onLogRef.current?.(
+            next
+              ? '[LiDAR Radar] 360-degree point cloud radar & proximity alert overlay enabled.'
+              : '[LiDAR Radar] 360-degree point cloud radar overlay closed.'
+          );
+          return next;
+        });
+        return;
+      }
       if (e.code === 'Escape') {
         if (inControlRoomRef.current) {
           exitControlRoomRef.current();
@@ -890,6 +980,10 @@ export const Rover3DGame: React.FC<Props> = ({
           setCameraPreset('orbit');
           camTransitionActiveRef.current = true;
         }
+        setFpvStreamOpen(false);
+        setFpvExpanded(false);
+        setLidarRadarOpen(false);
+        setLidarRadarExpanded(false);
         setRightPanelOpen(false);
         return;
       }
@@ -1431,6 +1525,54 @@ export const Rover3DGame: React.FC<Props> = ({
     const scratchCtx = scratchCanvas.getContext('2d')!;
     const scratchImgData = scratchCtx.createImageData(RT_W, RT_H);
 
+    // Dedicated 16:9 Live Simulated FPV Camera + OpenCV RenderTarget (only rendered when FPV Stream is active)
+    const FPV_W = 360;
+    const FPV_H = 202;
+    const fpvCam = new THREE.PerspectiveCamera(68, FPV_W / FPV_H, 0.03, 55);
+    const fpvRT = new THREE.WebGLRenderTarget(FPV_W, FPV_H, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+    });
+    const fpvPixelBuf = new Uint8Array(FPV_W * FPV_H * 4);
+    const fpvScratchCanvas = document.createElement('canvas');
+    fpvScratchCanvas.width = FPV_W;
+    fpvScratchCanvas.height = FPV_H;
+    const fpvScratchCtx = fpvScratchCanvas.getContext('2d')!;
+    const fpvScratchImgData = fpvScratchCtx.createImageData(FPV_W, FPV_H);
+
+    const blitFpvToCanvas = (
+      cam: THREE.PerspectiveCamera,
+      destCanvas: HTMLCanvasElement,
+      drawOverlay: (ctx: CanvasRenderingContext2D, w: number, h: number) => void
+    ) => {
+      const ctx = destCanvas.getContext('2d');
+      if (!ctx) return;
+
+      renderer.setRenderTarget(fpvRT);
+      renderer.clear();
+      renderer.render(scene, cam);
+      renderer.readRenderTargetPixels(fpvRT, 0, 0, FPV_W, FPV_H, fpvPixelBuf);
+      renderer.setRenderTarget(null);
+
+      const dst = fpvScratchImgData.data;
+      const rowBytes = FPV_W * 4;
+      for (let y = 0; y < FPV_H; y++) {
+        const srcOff = (FPV_H - 1 - y) * rowBytes;
+        const dstOff = y * rowBytes;
+        for (let x = 0; x < rowBytes; x += 4) {
+          dst[dstOff + x] = SRGB_LUT[fpvPixelBuf[srcOff + x]];
+          dst[dstOff + x + 1] = SRGB_LUT[fpvPixelBuf[srcOff + x + 1]];
+          dst[dstOff + x + 2] = SRGB_LUT[fpvPixelBuf[srcOff + x + 2]];
+          dst[dstOff + x + 3] = 255;
+        }
+      }
+
+      fpvScratchCtx.putImageData(fpvScratchImgData, 0, 0);
+      ctx.drawImage(fpvScratchCanvas, 0, 0, destCanvas.width, destCanvas.height);
+      drawOverlay(ctx, destCanvas.width, destCanvas.height);
+    };
+
     const blitCameraToCanvas = (
       cam: THREE.PerspectiveCamera,
       destCanvas: HTMLCanvasElement,
@@ -1552,6 +1694,9 @@ export const Rover3DGame: React.FC<Props> = ({
     let elapsed = 0;
     let lastHudPush = 0;
     let lastDualCamPush = 0;
+    let lastFpvPush = 0;
+    let lastFpvStatsPush = 0;
+    let fpvSmoothFps = 20;
     let lastFleetTagPush = 0;
     let lastFleetRoomPush = 0;
     let lastAnalyticsPush = 0;
@@ -1562,6 +1707,7 @@ export const Rover3DGame: React.FC<Props> = ({
     let prevSpectateX = prevRoverX;
     let prevSpectateZ = prevRoverZ;
     let prevSpectateBotId = '';
+    let prevFleetLaserFiring = false;
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -1671,6 +1817,8 @@ export const Rover3DGame: React.FC<Props> = ({
       );
 
       if (curPhase === 'workshop') {
+        soundEngine.stopMotorHum();
+        prevFleetLaserFiring = false;
         // Allow interactive Workshop servo sweep test to demonstrate tank + nozzle rotation!
         const manualSweepRad =
           servoTestRef.current && installed.has('estop_tool')
@@ -1735,7 +1883,11 @@ export const Rover3DGame: React.FC<Props> = ({
         const events = engine.step(dt, installed, curTool, manualInputRef.current);
 
         if (events.arcIgnite) {
-          soundEngine.playArcIgniter();
+          if (curTool === 'laser') {
+            soundEngine.playLaserActivation(1.0);
+          } else {
+            soundEngine.playArcIgniter();
+          }
         }
         if (events.treatmentTick) {
           envHandle.spawnTreatmentParticles(
@@ -1856,6 +2008,41 @@ export const Rover3DGame: React.FC<Props> = ({
             clearedHeroWeeds
           );
           fleetSim.step(dt);
+        }
+
+        // Real-time continuous rover motor hum & fleet laser activation synthesis
+        if (estopRef.current) {
+          soundEngine.stopMotorHum();
+          prevFleetLaserFiring = false;
+        } else if (heroControlledByFleetSim) {
+          const fleetNodes = fleetSim.getSnapshot().nodes;
+          const activeBotId =
+            inControlRoomRef.current && roomViewModeRef.current === 'spectate'
+              ? selectedRoomBotRef.current
+              : 'rover-01';
+          const activeNode =
+            fleetNodes.find((n) => n.device_id === activeBotId) ?? fleetNodes[0];
+          const activeSpeed =
+            activeNode && !(activeNode.command_mode === 'charge' && activeNode.payload.state === 'CHARGING')
+              ? activeNode.payload.speed_mps ?? 0
+              : 0;
+          const activeLaserFiring = Boolean(
+            activeNode?.firing &&
+              activeNode.tool === 'laser' &&
+              (activeNode.device_id !== 'rover-01' || installed.has('estop_tool'))
+          );
+          soundEngine.setMotorHum(activeSpeed, { firing: Boolean(activeNode?.firing) });
+          if (activeLaserFiring && !prevFleetLaserFiring) {
+            soundEngine.playLaserActivation(0.92);
+          }
+          prevFleetLaserFiring = activeLaserFiring;
+        } else {
+          const heroFiring = engine.isToolFiring() && installed.has('estop_tool');
+          soundEngine.setMotorHum(engine.linearVelMps, {
+            turnRateRadS: engine.angularVelRadS,
+            firing: heroFiring,
+          });
+          prevFleetLaserFiring = Boolean(heroFiring && curTool === 'laser');
         }
 
         // Sync 3D rover pose (offset onto North Tomato field or wider estate when recalled/manual)
@@ -2469,8 +2656,9 @@ export const Rover3DGame: React.FC<Props> = ({
 
           // Real 3D Weed Detection & Cutting Loop for fleet weeding rovers (non-hero)
           const toolVal = (node as { tool?: TreatmentToolType }).tool ?? 'flame';
-          const isChargingState = node.command_mode === 'charge' || node.payload.state === 'CHARGING';
-          const isHoldState = node.command_mode === 'hold';
+          const nodeCmdMode = 'command_mode' in node ? node.command_mode : undefined;
+          const isChargingState = nodeCmdMode === 'charge' || node.payload.state === 'CHARGING';
+          const isHoldState = nodeCmdMode === 'hold';
           visual.weedTargetWX = null;
           visual.weedTargetWZ = null;
 
@@ -2497,7 +2685,7 @@ export const Rover3DGame: React.FC<Props> = ({
           }
 
           // Collect actively docked & charging rovers to attach 3D cable tethers
-          if (node.command_mode === 'charge' && node.payload.state === 'CHARGING') {
+          if (nodeCmdMode === 'charge' && node.payload.state === 'CHARGING') {
             const num = parseInt(node.device_id.replace(/\D/g, ''), 10);
             const slots = CHARGING_STATION_BOUNDS.dockSlots;
             const dockSlot = Number.isFinite(num) && num > 0
@@ -2619,18 +2807,21 @@ export const Rover3DGame: React.FC<Props> = ({
 
         // Update 3D Charging Station cable tethers + 3D Farm Mice/Wildlife + Aquaculture Fish Ponds
         envHandle.syncChargingTethers(dockedChargingVisuals, elapsed);
-        const pondRuntimeStates: PondRuntimeState[] = (activeFleetSnap.ponds ?? []).map((p) => ({
+        const snapPonds = 'ponds' in activeFleetSnap ? activeFleetSnap.ponds : [];
+        const pondRuntimeStates: PondRuntimeState[] = snapPonds.map((p) => ({
           pondId: p.id,
           hopperFeedKg: p.hopperFeedKg,
           hopperCapacityKg: p.hopperCapacityKg,
         }));
+        const snapSiloKg =
+          'aquaculture_silo_kg' in activeFleetSnap ? activeFleetSnap.aquaculture_silo_kg : 920;
         aquaculture.update(
           dt,
           elapsed,
           pondRuntimeStates.length > 0
             ? pondRuntimeStates
             : AQUACULTURE_PONDS.map((p) => ({ pondId: p.id, hopperFeedKg: 60, hopperCapacityKg: 120 })),
-          activeFleetSnap.aquaculture_silo_kg ?? 920,
+          snapSiloKg ?? 920,
           activeWaterBots
         );
 
@@ -2720,8 +2911,8 @@ export const Rover3DGame: React.FC<Props> = ({
         // Project 3D fleet positions onto screen coordinates for floating RSSI/SNR badges (~6 Hz)
         if (showRadioOverlay && show3DTopologyLabelsRef.current && now - lastFleetTagPush > 160) {
           lastFleetTagPush = now;
-          const w = mount.clientWidth || 1;
-          const h = mount.clientHeight || 1;
+          const w = mount?.clientWidth || 1;
+          const h = mount?.clientHeight || 1;
           const nextTags: Array<{
             id: string;
             x: number;
@@ -3086,6 +3277,215 @@ export const Rover3DGame: React.FC<Props> = ({
         }
       }
 
+      // Render Live Simulated FPV Camera Stream + OpenCV Weed Bounding Boxes
+      const fpvInterval = isSoftwareGl ? 320 : 50;
+      if (
+        curPhase === 'field' &&
+        fpvStreamOpenRef.current &&
+        fpvCanvasRef.current &&
+        now - lastFpvPush > fpvInterval
+      ) {
+        const dtFpvMs = Math.max(16, now - (lastFpvPush || now - 50));
+        lastFpvPush = now;
+        const instFps = 1000 / dtFpvMs;
+        fpvSmoothFps = fpvSmoothFps * 0.78 + instFps * 0.22;
+
+        const fpvCanvas = fpvCanvasRef.current;
+        roverRig.root.updateMatrixWorld(true);
+        const prevFrustumVis = roverRig.cameraFrustum.visible;
+        const prevTofVis = roverRig.tofBeam.visible;
+        roverRig.cameraFrustum.visible = false;
+        roverRig.tofBeam.visible = false;
+
+        _onboardEye.set(0.20, 0.295, 0).applyMatrix4(roverRig.root.matrixWorld);
+        _onboardLook.set(1.28, 0.035, 0).applyMatrix4(roverRig.root.matrixWorld);
+        fpvCam.position.copy(_onboardEye);
+        fpvCam.lookAt(_onboardLook);
+        fpvCam.updateMatrixWorld(true);
+
+        const entities = engine.getCameraViewEntities();
+        const showBoxes = fpvShowBoxesRef.current;
+        const showCrops = fpvShowCropsRef.current;
+        const showMask = fpvShowExgMaskRef.current;
+
+        let visibleWeeds = 0;
+        let targetedWeeds = 0;
+        let topConf = 0;
+        const speciesSet = new Set<string>();
+
+        blitFpvToCanvas(fpvCam, fpvCanvas, (ctx, W, H) => {
+          if (showMask) {
+            ctx.fillStyle = 'rgba(4, 20, 14, 0.34)';
+            ctx.fillRect(0, 0, W, H);
+          }
+
+          for (const ent of entities) {
+            if (ent.kind === 'crop' && !showCrops && !showMask) continue;
+            if (ent.localX < 0.04 || ent.localX > 1.75) continue;
+
+            _projVec
+              .set(
+                ent.worldX + HERO_FIELD_OFFSET.x,
+                ent.worldY + (ent.kind === 'weed' ? 0.014 : 0),
+                ent.worldZ + HERO_FIELD_OFFSET.z
+              )
+              .project(fpvCam);
+            if (_projVec.z < -1 || _projVec.z > 1) continue;
+
+            const sx = (_projVec.x * 0.5 + 0.5) * W;
+            const sy = (-_projVec.y * 0.5 + 0.5) * H;
+            if (sx < -36 || sx > W + 36 || sy < 8 || sy > H + 24) continue;
+
+            const boxBase = Math.max(24, Math.min(86, 36 / Math.max(0.22, ent.distanceM)));
+            const bw = ent.kind === 'obstacle' ? boxBase * 1.38 : boxBase * 1.18;
+            const bh = ent.kind === 'obstacle' ? boxBase * 1.05 : boxBase * 0.94;
+            const x0 = sx - bw / 2;
+            const y0 = sy - bh / 2;
+
+            if (ent.kind === 'weed') {
+              visibleWeeds += 1;
+              if (ent.targeted) targetedWeeds += 1;
+              if (ent.confidence > topConf) topConf = ent.confidence;
+              speciesSet.add(ent.label.replace(/^weed_/, ''));
+            }
+
+            if (showMask && ent.kind !== 'obstacle') {
+              ctx.fillStyle =
+                ent.kind === 'weed'
+                  ? ent.targeted
+                    ? 'rgba(249, 115, 22, 0.34)'
+                    : 'rgba(34, 197, 94, 0.28)'
+                  : 'rgba(14, 165, 233, 0.22)';
+              ctx.fillRect(x0, y0, bw, bh);
+            }
+
+            if (!showBoxes) continue;
+            if (ent.kind === 'crop' && !showCrops) continue;
+
+            const color =
+              ent.kind === 'weed'
+                ? ent.targeted
+                  ? '#f97316'
+                  : '#22c55e'
+                : ent.kind === 'obstacle'
+                ? '#ef4444'
+                : '#38bdf8';
+
+            if (ent.kind === 'weed') {
+              ctx.fillStyle = ent.targeted
+                ? 'rgba(249, 115, 22, 0.14)'
+                : 'rgba(34, 197, 94, 0.10)';
+              ctx.fillRect(x0, y0, bw, bh);
+            }
+
+            // OpenCV cv2.rectangle bounding box + corner brackets
+            ctx.strokeStyle = color;
+            ctx.lineWidth = ent.targeted ? 2.2 : 1.5;
+            ctx.strokeRect(x0, y0, bw, bh);
+
+            const corner = Math.max(5, Math.min(11, bw * 0.22));
+            ctx.lineWidth = ent.targeted ? 2.8 : 2.1;
+            ctx.beginPath();
+            // Top-left
+            ctx.moveTo(x0, y0 + corner);
+            ctx.lineTo(x0, y0);
+            ctx.lineTo(x0 + corner, y0);
+            // Top-right
+            ctx.moveTo(x0 + bw - corner, y0);
+            ctx.lineTo(x0 + bw, y0);
+            ctx.lineTo(x0 + bw, y0 + corner);
+            // Bottom-right
+            ctx.moveTo(x0 + bw, y0 + bh - corner);
+            ctx.lineTo(x0 + bw, y0 + bh);
+            ctx.lineTo(x0 + bw - corner, y0 + bh);
+            // Bottom-left
+            ctx.moveTo(x0 + corner, y0 + bh);
+            ctx.lineTo(x0, y0 + bh);
+            ctx.lineTo(x0, y0 + bh - corner);
+            ctx.stroke();
+
+            if (ent.kind === 'weed' && ent.targeted) {
+              ctx.save();
+              ctx.setLineDash([4, 3]);
+              ctx.strokeStyle = 'rgba(251, 146, 60, 0.85)';
+              ctx.lineWidth = 1.4;
+              ctx.beginPath();
+              ctx.moveTo(W * 0.5, H);
+              ctx.lineTo(sx, sy);
+              ctx.stroke();
+              ctx.restore();
+
+              ctx.strokeStyle = '#fb923c';
+              ctx.lineWidth = 1.4;
+              ctx.beginPath();
+              ctx.arc(sx, sy, 4.5, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+
+            // OpenCV label strip (cv2.putText background)
+            const confText = (ent.confidence / 100).toFixed(2);
+            const cleanSpecies = ent.label.replace(/^weed_/, '');
+            const labelText =
+              ent.kind === 'weed'
+                ? ent.targeted
+                  ? `LOCK ${cleanSpecies} ${confText}`
+                  : `WEED ${cleanSpecies} ${confText}`
+                : ent.kind === 'obstacle'
+                ? `HAZARD ${Math.round(ent.distanceM * 100)}cm`
+                : `CROP ${confText}`;
+
+            ctx.font = '600 10px monospace';
+            const tw = ctx.measureText(labelText).width + 8;
+            const lh = 14;
+            const lx = Math.max(4, Math.min(W - tw - 4, x0));
+            const ly = Math.max(4, y0 - lh - 1);
+
+            ctx.fillStyle =
+              ent.kind === 'weed'
+                ? ent.targeted
+                  ? 'rgba(154, 52, 18, 0.94)'
+                  : 'rgba(6, 78, 59, 0.92)'
+                : ent.kind === 'obstacle'
+                ? 'rgba(127, 29, 29, 0.92)'
+                : 'rgba(12, 74, 110, 0.88)';
+            ctx.fillRect(lx, ly, tw, lh);
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillText(labelText, lx + 4, ly + 10.5);
+          }
+
+          // Subtle center FPV optical aim reticle
+          ctx.strokeStyle = engine.isToolFiring()
+            ? 'rgba(249, 115, 22, 0.92)'
+            : 'rgba(52, 211, 153, 0.72)';
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.moveTo(W * 0.5 - 12, H * 0.66);
+          ctx.lineTo(W * 0.5 - 4, H * 0.66);
+          ctx.moveTo(W * 0.5 + 4, H * 0.66);
+          ctx.lineTo(W * 0.5 + 12, H * 0.66);
+          ctx.moveTo(W * 0.5, H * 0.66 - 12);
+          ctx.lineTo(W * 0.5, H * 0.66 - 4);
+          ctx.moveTo(W * 0.5, H * 0.66 + 4);
+          ctx.lineTo(W * 0.5, H * 0.66 + 12);
+          ctx.stroke();
+        });
+
+        roverRig.cameraFrustum.visible = prevFrustumVis;
+        roverRig.tofBeam.visible = prevTofVis;
+
+        if (now - lastFpvStatsPush > 220) {
+          lastFpvStatsPush = now;
+          const speciesArr = Array.from(speciesSet).slice(0, 2);
+          setFpvStats({
+            weedCount: visibleWeeds,
+            targetedCount: targetedWeeds,
+            topConfidencePct: topConf,
+            speciesSummary: speciesArr.length > 0 ? speciesArr.join(', ') : 'Scanning row',
+            fps: Math.max(1, Math.round(fpvSmoothFps)),
+          });
+        }
+      }
+
       // Push throttled HUD snapshot to React (~10 Hz)
       if (now - lastHudPush > 100) {
         lastHudPush = now;
@@ -3097,6 +3497,21 @@ export const Rover3DGame: React.FC<Props> = ({
           roverRig.getTurretYawDeg()
         );
         setHud(nextHud);
+
+        if (curPhase === 'field') {
+          const nextLidarFrame = scanLidarPointCloud360({
+            heroEngineX: engine.x,
+            heroEngineZ: engine.z,
+            heroHeadingRad: engine.headingRad,
+            obstacles: engine.obstacles,
+            crops: engine.crops,
+            fleetSnapshot: fleetSimRef.current.getSnapshot(),
+            rangeM: lidarRangeMRef.current,
+            includeCrops: lidarIncludeCropsRef.current,
+            beamCount: lidarRadarOpenRef.current ? 240 : 72,
+          });
+          setLidarScanFrame(nextLidarFrame);
+        }
 
         // Push Recharts analytics & rolling telemetry stream (~2 Hz)
         if (now - lastAnalyticsPush > 480) {
@@ -3155,6 +3570,7 @@ export const Rover3DGame: React.FC<Props> = ({
 
     return () => {
       disposed = true;
+      soundEngine.stopMotorHum();
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       resizeObs.disconnect();
@@ -3190,6 +3606,7 @@ export const Rover3DGame: React.FC<Props> = ({
       envHandle.dispose();
       textures.dispose();
       onboardRT.dispose();
+      fpvRT.dispose();
       envTarget.dispose();
       renderer.dispose();
     };
@@ -3299,6 +3716,30 @@ export const Rover3DGame: React.FC<Props> = ({
     manualInputRef.current[key] = active;
   };
 
+  const toggleFpvStream = () => {
+    setFpvStreamOpen((prev) => {
+      const next = !prev;
+      onLogRef.current?.(
+        next
+          ? '[FPV Stream] Live rover FPV camera stream with OpenCV weed bounding boxes enabled.'
+          : '[FPV Stream] Live rover FPV camera stream closed.'
+      );
+      return next;
+    });
+  };
+
+  const toggleLidarRadar = () => {
+    setLidarRadarOpen((prev) => {
+      const next = !prev;
+      onLogRef.current?.(
+        next
+          ? '[LiDAR Radar] 360-degree point cloud radar & proximity alert overlay enabled.'
+          : '[LiDAR Radar] 360-degree point cloud radar overlay closed.'
+      );
+      return next;
+    });
+  };
+
   return (
     <div className="relative w-full h-[calc(100vh-56px)] min-h-[580px] overflow-hidden bg-[#18221e] select-none">
       {/* Dedicated isolated WebGL canvas container (zero React children) */}
@@ -3345,6 +3786,39 @@ export const Rover3DGame: React.FC<Props> = ({
               {hud.lowBatteryAlert && (
                 <span className="h-2 w-2 rounded-full bg-rose-400 animate-pulse" aria-hidden="true" />
               )}
+            </button>
+            <button
+              type="button"
+              onClick={toggleFpvStream}
+              aria-pressed={fpvStreamOpen}
+              title="Toggle live simulated FPV camera stream with OpenCV weed bounding boxes (V)"
+              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
+                fpvStreamOpen
+                  ? 'border-emerald-300 bg-emerald-500 text-[#0c1d15]'
+                  : 'border-white/20 bg-[#111917]/90 text-white hover:border-emerald-300/60'
+              }`}
+            >
+              <Video className="h-3.5 w-3.5" />
+              <span>FPV Stream</span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleLidarRadar}
+              aria-pressed={lidarRadarOpen}
+              title="Toggle 360-degree LiDAR point cloud radar & obstacle proximity alerts (L)"
+              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
+                lidarRadarOpen
+                  ? 'border-emerald-300 bg-emerald-500 text-[#0c1d15]'
+                  : lidarScanFrame.criticalCount > 0
+                  ? 'border-rose-400/80 bg-[#2a1215]/95 text-rose-100 hover:border-rose-300'
+                  : 'border-white/20 bg-[#111917]/90 text-white hover:border-emerald-300/60'
+              }`}
+            >
+              <Radar className="h-3.5 w-3.5" />
+              <span>
+                LiDAR Radar
+                {lidarScanFrame.criticalCount > 0 ? ` (${lidarScanFrame.criticalCount} Crit)` : ''}
+              </span>
             </button>
 
             {/* Live Visual Battery Life Indicator (drains dynamically with rover speed & power load) */}
@@ -3436,66 +3910,231 @@ export const Rover3DGame: React.FC<Props> = ({
             </span>}
           </div>
 
-          {eventConsoleOpen && (
-            <section
-              aria-label="Simulation Lab Event Console"
-              className="absolute top-[74px] left-4 z-20 w-[min(450px,calc(100vw-2rem))] rounded-xl border border-white/15 bg-[#0e1513]/95 text-white shadow-2xl pointer-events-auto overflow-hidden"
-            >
-              <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-white/10">
-                <div className="flex items-center gap-1.5 text-xs font-semibold">
-                  <Terminal className="w-3.5 h-3.5 text-emerald-300" />
-                  <span>Simulation Event Console</span>
-                  {hud.lowBatteryAlert && (
-                    <span className="ml-1 rounded px-1.5 py-0.5 bg-rose-500/25 border border-rose-400/50 text-[10px] font-mono text-rose-200">
-                      LOW BATTERY
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-1.5">
-                  {onClearLog && (
+          {/* Left Floating HUD Stack: Collision Alert + Event Console + 360° LiDAR Radar (non-overlapping) */}
+          {(hud.roverState === 'OBSTACLE_HOLD' || eventConsoleOpen || lidarRadarOpen) && (
+            <div className="pointer-events-none absolute top-16 left-4 z-20 flex flex-col items-start gap-2.5 max-h-[calc(100%-148px)] overflow-y-auto pr-1">
+              {hud.roverState === 'OBSTACLE_HOLD' && (
+                <div className="pointer-events-auto w-[min(460px,calc(100vw-2rem))] rounded-lg bg-[#2a1215]/95 border border-rose-500/70 px-3.5 py-2 text-white shadow-xl flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                    <div className="text-xs leading-tight min-w-0">
+                      <div className="font-semibold text-rose-200">
+                        {hud.collisionHalted ? 'Physical Collision · Rover Halted' : 'Proximity Stop · Rover Holding'}
+                      </div>
+                      <div className="text-[11px] text-rose-200/80 font-mono tabular-nums truncate">
+                        {hud.collisionHalted ? 'Collision' : 'Sensor'}: {hud.lastCollisionLabel ?? 'solid obstacle'} · ToF {hud.tofDistanceMm} mm
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {controlMode === 'auto' && (
+                      <button
+                        type="button"
+                        onClick={() => handleSetObstaclePolicy('reroute')}
+                        className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer whitespace-nowrap"
+                      >
+                        Bypass (Reroute)
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={onClearLog}
-                      title="Clear Event Console"
-                      className="px-2 py-0.5 rounded text-[10.5px] text-slate-300 hover:text-white hover:bg-white/10 flex items-center gap-1 cursor-pointer"
+                      onClick={handleClearHazards}
+                      className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-white/15 hover:bg-white/25 text-white cursor-pointer whitespace-nowrap"
                     >
-                      <Trash2 className="w-3 h-3" />
-                      <span>Clear</span>
+                      Clear Obstacle
                     </button>
-                  )}
+                  </div>
+                </div>
+              )}
+
+              {eventConsoleOpen && (
+                <section
+                  aria-label="Simulation Lab Event Console"
+                  className="w-[min(450px,calc(100vw-2rem))] rounded-xl border border-white/15 bg-[#0e1513]/95 text-white shadow-2xl pointer-events-auto overflow-hidden"
+                >
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-white/10">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold">
+                      <Terminal className="w-3.5 h-3.5 text-emerald-300" />
+                      <span>Simulation Event Console</span>
+                      {hud.lowBatteryAlert && (
+                        <span className="ml-1 rounded px-1.5 py-0.5 bg-rose-500/25 border border-rose-400/50 text-[10px] font-mono text-rose-200">
+                          LOW BATTERY
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {onClearLog && (
+                        <button
+                          type="button"
+                          onClick={onClearLog}
+                          title="Clear Event Console"
+                          className="px-2 py-0.5 rounded text-[10.5px] text-slate-300 hover:text-white hover:bg-white/10 flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Clear</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setEventConsoleOpen(false)}
+                        aria-label="Close Event Console"
+                        className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="max-h-48 overflow-y-auto px-3 py-2 space-y-1 font-mono text-[11px]">
+                    {eventLog.length === 0 ? (
+                      <div className="text-slate-400 py-2">No events logged yet.</div>
+                    ) : (
+                      eventLog.slice(0, 30).map((entry, idx) => {
+                        const isAlert = entry.includes('[ALERT]') || entry.includes('Low Battery');
+                        const isWarn = entry.includes('[WARNING]') || entry.includes('Blocked');
+                        return (
+                          <div
+                            key={idx}
+                            className={`leading-snug px-2 py-1 rounded ${
+                              isAlert
+                                ? 'bg-rose-500/20 border border-rose-400/40 text-rose-200 font-semibold'
+                                : isWarn
+                                ? 'bg-amber-500/15 border border-amber-400/30 text-amber-200'
+                                : 'text-slate-200 bg-white/4'
+                            }`}
+                          >
+                            {entry}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </section>
+              )}
+
+              <LidarPointCloudRadarOverlay
+                open={lidarRadarOpen}
+                scanFrame={lidarScanFrame}
+                rangeM={lidarRangeM}
+                onChangeRangeM={(nextRange) => setLidarRangeM(nextRange)}
+                orientation={lidarOrientation}
+                onChangeOrientation={setLidarOrientation}
+                includeCrops={lidarIncludeCrops}
+                onToggleIncludeCrops={() => setLidarIncludeCrops((v) => !v)}
+                expanded={lidarRadarExpanded}
+                onToggleExpanded={() => setLidarRadarExpanded((v) => !v)}
+                onClose={() => {
+                  setLidarRadarOpen(false);
+                  setLidarRadarExpanded(false);
+                }}
+                obstaclePolicy={hud.obstaclePolicy}
+                onSwitchToReroute={() => handleSetObstaclePolicy('reroute')}
+                onDropObstacle={(kind) => handleDropHazard(kind)}
+                onClearObstacles={handleClearHazards}
+              />
+            </div>
+          )}
+
+          {fpvStreamOpen && (
+            <section
+              aria-label="Live Simulated FPV OpenCV Weed Detection Stream"
+              className={`absolute top-16 z-20 rounded-xl border border-white/15 bg-[#0e1513]/95 text-white shadow-2xl pointer-events-auto overflow-hidden ${
+                fpvExpanded
+                  ? 'left-1/2 -translate-x-1/2 w-[min(740px,calc(100vw-2rem))]'
+                  : rightPanelOpen
+                  ? panelExpanded
+                    ? 'right-4 lg:right-[444px] w-[min(400px,calc(100vw-2rem))]'
+                    : 'right-4 lg:right-[364px] w-[min(400px,calc(100vw-2rem))]'
+                  : 'right-4 w-[min(410px,calc(100vw-2rem))]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-white/10">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse shrink-0" aria-hidden="true" />
+                  <span className="text-xs font-semibold truncate">FPV OpenCV Weed Stream</span>
+                  <span className="text-[11px] font-mono tabular-nums text-slate-300 whitespace-nowrap">
+                    {fpvStats.weedCount} weeds · {fpvStats.fps} fps
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setEventConsoleOpen(false)}
-                    aria-label="Close Event Console"
+                    onClick={() => setFpvShowBoxes((v) => !v)}
+                    aria-pressed={fpvShowBoxes}
+                    className={`px-2 py-1 rounded text-[10.5px] font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                      fpvShowBoxes
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-white/10 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Boxes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFpvShowExgMask((v) => !v)}
+                    aria-pressed={fpvShowExgMask}
+                    className={`px-2 py-1 rounded text-[10.5px] font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                      fpvShowExgMask
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-white/10 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    ExG
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFpvShowCrops((v) => !v)}
+                    aria-pressed={fpvShowCrops}
+                    className={`px-2 py-1 rounded text-[10.5px] font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                      fpvShowCrops
+                        ? 'bg-sky-600 text-white'
+                        : 'bg-white/10 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Crops
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFpvExpanded((v) => !v)}
+                    aria-label={fpvExpanded ? 'Shrink FPV stream' : 'Expand FPV stream'}
+                    className="p-1 rounded text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                  >
+                    {fpvExpanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleFpvStream}
+                    aria-label="Close FPV stream"
                     className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
-              <div className="max-h-48 overflow-y-auto px-3 py-2 space-y-1 font-mono text-[11px]">
-                {eventLog.length === 0 ? (
-                  <div className="text-slate-400 py-2">No events logged yet.</div>
-                ) : (
-                  eventLog.slice(0, 30).map((entry, idx) => {
-                    const isAlert = entry.includes('[ALERT]') || entry.includes('Low Battery');
-                    const isWarn = entry.includes('[WARNING]') || entry.includes('Blocked');
-                    return (
-                      <div
-                        key={idx}
-                        className={`leading-snug px-2 py-1 rounded ${
-                          isAlert
-                            ? 'bg-rose-500/20 border border-rose-400/40 text-rose-200 font-semibold'
-                            : isWarn
-                            ? 'bg-amber-500/15 border border-amber-400/30 text-amber-200'
-                            : 'text-slate-200 bg-white/4'
-                        }`}
-                      >
-                        {entry}
-                      </div>
-                    );
-                  })
+
+              <div className="relative bg-[#0b1210]">
+                <canvas
+                  ref={fpvCanvasRef}
+                  width={480}
+                  height={270}
+                  className="w-full h-auto block"
+                />
+                {!installedSet.has('maixsense_cam') && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-[#0b1210]/85 p-4 text-center">
+                    <p className="text-xs text-slate-300 max-w-xs">
+                      Front vision camera module is not mounted. Mount the camera in Workshop to activate the live OpenCV FPV stream.
+                    </p>
+                  </div>
                 )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-t border-white/10 text-[11px] font-mono tabular-nums text-slate-300">
+                <span>
+                  OpenCV BBox · {fpvStats.targetedCount > 0 ? 'Weed Locked' : 'Scanning Row'}
+                </span>
+                <span className="truncate">
+                  {fpvStats.speciesSummary} ·{' '}
+                  {fpvStats.topConfidencePct > 0 ? `Max ${(fpvStats.topConfidencePct / 100).toFixed(2)}` : 'No target'}
+                </span>
               </div>
             </section>
           )}
@@ -3687,42 +4326,7 @@ export const Rover3DGame: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Active Collision Halt Alert Strip (only shown when halted at an obstacle) */}
-      {phase === 'field' && hud.roverState === 'OBSTACLE_HOLD' && (
-        <div className="pointer-events-none absolute top-16 left-4 z-10 flex flex-col gap-2 w-[min(520px,92vw)]">
-          <div className="pointer-events-auto rounded-lg bg-[#2a1215]/95 border border-rose-500/70 px-3.5 py-2 text-white shadow-xl flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-              <div className="text-xs leading-tight min-w-0">
-                <div className="font-semibold text-rose-200">
-                  {hud.collisionHalted ? 'Physical Collision · Rover Halted' : 'Proximity Stop · Rover Holding'}
-                </div>
-                <div className="text-[11px] text-rose-200/80 font-mono tabular-nums truncate">
-                  {hud.collisionHalted ? 'Collision' : 'Sensor'}: {hud.lastCollisionLabel ?? 'solid obstacle'} · ToF {hud.tofDistanceMm} mm
-                </div>
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              {controlMode === 'auto' && (
-                <button
-                  type="button"
-                  onClick={() => handleSetObstaclePolicy('reroute')}
-                  className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer whitespace-nowrap"
-                >
-                  Bypass (Reroute)
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleClearHazards}
-                className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-white/15 hover:bg-white/25 text-white cursor-pointer whitespace-nowrap"
-              >
-                Clear Obstacle
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Left stack above already renders OBSTACLE_HOLD halt alert cleanly without overlapping Event Console or LiDAR Radar */}
 
       {/* Unified inspector: camera sensors, field configuration, collision diagnostics, specifications, and analytics */}
       {!webglError && (

@@ -342,9 +342,9 @@ export const TurnAccuracyDashboard: React.FC<TurnAccuracyDashboardProps> = ({
                 <ReferenceLine y={180} stroke="#059669" strokeOpacity={0.35} strokeDasharray="4 4" />
                 <Tooltip
                   contentStyle={TURN_TOOLTIP_STYLE}
-                  formatter={(value: unknown, name: string) => {
+                  formatter={(value: unknown, name?: string | number) => {
                     const num = typeof value === 'number' ? value : Number(value);
-                    return [`${Number.isFinite(num) ? num.toFixed(1) : value}°`, name];
+                    return [`${Number.isFinite(num) ? num.toFixed(1) : value}°`, String(name ?? '')];
                   }}
                 />
                 <Line

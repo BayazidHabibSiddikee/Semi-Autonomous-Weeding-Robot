@@ -15,6 +15,7 @@ import {
   VolumeX,
   Zap,
 } from 'lucide-react';
+import { soundEngine } from '../game/soundEngine';
 import { FLOWER_GARDENS, ALL_CULTIVATED_FIELDS } from '../game/worldLayout';
 
 interface BiodiversityManagerPanelProps {
@@ -37,7 +38,11 @@ export const BiodiversityManagerPanel: React.FC<BiodiversityManagerPanelProps> =
   onTriggerEcoSweep,
 }) => {
   const [selectedTab, setSelectedTab] = useState<'flora' | 'fauna' | 'interaction' | 'controls'>('flora');
-  const [soundEffectsEnabled, setSoundEffectsEnabled] = useState<boolean>(true);
+  const [soundEffectsEnabled, setSoundEffectsEnabled] = useState<boolean>(() => !soundEngine.isMuted());
+
+  React.useEffect(() => {
+    return soundEngine.subscribe((isMuted) => setSoundEffectsEnabled(!isMuted));
+  }, []);
 
   return (
     <div className="bg-white/95 backdrop-blur-md rounded-xl border border-emerald-200/80 shadow-lg p-5 flex flex-col gap-4 text-slate-800">
@@ -61,13 +66,18 @@ export const BiodiversityManagerPanel: React.FC<BiodiversityManagerPanelProps> =
         </div>
         <div className="flex items-center gap-2">
           <button
-            onClick={() => setSoundEffectsEnabled(!soundEffectsEnabled)}
-            className={`p-2 rounded-lg border text-xs font-medium transition-colors flex items-center gap-1.5 ${
+            onClick={() => {
+              const nextEnabled = !soundEffectsEnabled;
+              soundEngine.setMuted(!nextEnabled);
+              if (nextEnabled) soundEngine.unlock();
+              setSoundEffectsEnabled(nextEnabled);
+            }}
+            className={`p-2 rounded-lg border text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${
               soundEffectsEnabled
                 ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
                 : 'bg-slate-50 border-slate-200 text-slate-600'
             }`}
-            title="Toggle Eco Audio Cues"
+            title="Toggle Fleet & Laser Sound Effects"
           >
             {soundEffectsEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
           </button>

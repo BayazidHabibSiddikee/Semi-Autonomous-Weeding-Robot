@@ -837,8 +837,9 @@ export const RoverEngineeringShop: React.FC<Props> = ({ onLogEvent }) => {
           gg.visible = false;
           const prevAnim = partAnimProgressRef.current[spec.id] ?? 1;
           const nextAnim = THREE.MathUtils.damp(prevAnim, 1, 9, dt);
-          partAnimProgressRef.current[spec.id] = Math.abs(1 - nextAnim) < 0.002 ? 1 : nextAnim;
-          const dropT = 1 - partAnimProgressRef.current[spec.id];
+          const animVal = Math.abs(1 - nextAnim) < 0.002 ? 1 : nextAnim;
+          partAnimProgressRef.current[spec.id] = animVal;
+          const dropT = 1 - animVal;
           const base = rig.basePartOffsets[spec.id] ?? [0, 0, 0];
           const tx = base[0] + spec.explodeOffset[0] * explodeVal + spec.dropOffset[0] * dropT;
           const ty = base[1] + spec.explodeOffset[1] * explodeVal + spec.dropOffset[1] * dropT;
@@ -998,7 +999,26 @@ export const RoverEngineeringShop: React.FC<Props> = ({ onLogEvent }) => {
       {/* Main 2-Column Studio Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
         {/* Left: Isolated Three.js Machine Shop Viewport */}
-        <div className="lg:col-span-7 relative min-h-[500px] lg:min-h-[560px] bg-[#161e1b] border-b lg:border-b-0 lg:border-r border-emerald-900/12">
+        <div
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            const raw = e.dataTransfer.getData('application/x-rover-mod');
+            if (!raw) return;
+            try {
+              const parsed = JSON.parse(raw) as {
+                chassisFinish?: typeof hwConfig.chassisFinish;
+                wheelKit?: typeof hwConfig.wheelKit;
+                toolModule?: typeof hwConfig.toolModule;
+                batteryPack?: typeof hwConfig.batteryPack;
+              };
+              setHwConfig((prev) => ({ ...prev, ...parsed }));
+            } catch {
+              // ignore malformed drag payload
+            }
+          }}
+          className="lg:col-span-7 relative min-h-[500px] lg:min-h-[560px] bg-[#161e1b] border-b lg:border-b-0 lg:border-r border-emerald-900/12"
+        >
           {/* Isolated WebGL canvas mount node (zero React children) */}
           <div ref={mountRef} className="absolute inset-0 w-full h-full touch-none" />
 
@@ -1495,6 +1515,8 @@ export const RoverEngineeringShop: React.FC<Props> = ({ onLogEvent }) => {
                   {FINISH_OPTIONS.map((f) => (
                     <div
                       key={f.id}
+                      draggable
+                      onDragStart={(e) => e.dataTransfer.setData('application/x-rover-mod', JSON.stringify({ chassisFinish: f.id }))}
                       onClick={() => setHwConfig((prev) => ({ ...prev, chassisFinish: f.id }))}
                       onDragOver={(e) => e.preventDefault()}
                       onDrop={() => setHwConfig((prev) => ({ ...prev, chassisFinish: f.id }))}
@@ -1521,6 +1543,8 @@ export const RoverEngineeringShop: React.FC<Props> = ({ onLogEvent }) => {
                   {WHEEL_OPTIONS.map((w) => (
                     <div
                       key={w.id}
+                      draggable
+                      onDragStart={(e) => e.dataTransfer.setData('application/x-rover-mod', JSON.stringify({ wheelKit: w.id }))}
                       onClick={() => setHwConfig((prev) => ({ ...prev, wheelKit: w.id }))}
                       onDragOver={(e) => e.preventDefault()}
                       onDrop={() => setHwConfig((prev) => ({ ...prev, wheelKit: w.id }))}
@@ -1544,6 +1568,8 @@ export const RoverEngineeringShop: React.FC<Props> = ({ onLogEvent }) => {
                   {TOOL_OPTIONS.map((t) => (
                     <div
                       key={t.id}
+                      draggable
+                      onDragStart={(e) => e.dataTransfer.setData('application/x-rover-mod', JSON.stringify({ toolModule: t.id }))}
                       onClick={() => setHwConfig((prev) => ({ ...prev, toolModule: t.id }))}
                       onDragOver={(e) => e.preventDefault()}
                       onDrop={() => setHwConfig((prev) => ({ ...prev, toolModule: t.id }))}
@@ -1567,6 +1593,8 @@ export const RoverEngineeringShop: React.FC<Props> = ({ onLogEvent }) => {
                   {BATTERY_OPTIONS.map((b) => (
                     <div
                       key={b.id}
+                      draggable
+                      onDragStart={(e) => e.dataTransfer.setData('application/x-rover-mod', JSON.stringify({ batteryPack: b.id }))}
                       onClick={() => setHwConfig((prev) => ({ ...prev, batteryPack: b.id }))}
                       onDragOver={(e) => e.preventDefault()}
                       onDrop={() => setHwConfig((prev) => ({ ...prev, batteryPack: b.id }))}

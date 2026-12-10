@@ -64,8 +64,8 @@ interface RoverRightPanelProps {
   onClose: () => void;
   phase: GamePhase;
   hud: GameHudSnapshot;
-  gantryCamCanvasRef: React.RefObject<HTMLCanvasElement | null>;
-  maixCamCanvasRef: React.RefObject<HTMLCanvasElement | null>;
+  gantryCamCanvasRef: React.RefObject<HTMLCanvasElement>;
+  maixCamCanvasRef: React.RefObject<HTMLCanvasElement>;
   camOptions: CameraOverlayOptions;
   onChangeCamOptions: (next: CameraOverlayOptions) => void;
   liveDetections: CameraViewEntity[];
@@ -479,7 +479,7 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
                 <div className="rounded-lg border border-white/10 bg-white/5 p-2">
                   <span className="text-[10px] text-slate-400">Weed Pressure</span>
                   <div className="mt-0.5 text-xs font-mono font-semibold tabular-nums text-amber-300">
-                    {(allFieldStats[fieldSpec.id]?.remainingPerM2 ?? fieldSpec.weedDensityPerM2).toFixed(1)}/m²
+                    {(allFieldStats[fieldSpec.id]?.remainingPerM2 ?? 0).toFixed(1)}/m²
                   </div>
                 </div>
               </div>
@@ -489,7 +489,7 @@ export const RoverRightPanel: React.FC<RoverRightPanelProps> = ({
               <div className="grid grid-cols-2 gap-1.5">
                 {CROP_FIELDS.map((cf) => {
                   const active = cf.id === fieldType;
-                  const density = allFieldStats[cf.id]?.remainingPerM2 ?? cf.weedDensityPerM2;
+                  const density = allFieldStats[cf.id]?.remainingPerM2 ?? 0;
                   return (
                     <button
                       key={cf.id}
