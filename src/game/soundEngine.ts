@@ -1,10 +1,23 @@
 import { TreatmentToolType } from './types';
 
+export type ProximityWarningSeverity = 'warning' | 'critical';
+
+export interface ProximityWarningInput {
+  targetId: string;
+  severity: ProximityWarningSeverity;
+  edgeDistanceM: number;
+  relBearingDeg?: number;
+  isMoving: boolean;
+  isHalted?: boolean;
+}
+
 interface MotorHumRig {
   baseOsc: OscillatorNode;
   whineOsc: OscillatorNode;
+  gearOsc: OscillatorNode;
   lfoOsc: OscillatorNode;
   lfoGain: GainNode;
+  filterLfoGain: GainNode;
   filter: BiquadFilterNode;
   masterGain: GainNode;
 }
@@ -16,6 +29,13 @@ class RoverSoundEngine {
   private motorRig: MotorHumRig | null = null;
   private motorActive = false;
   private lastLaserAtMs = 0;
+  private lastLaserPulseAtMs = 0;
+
+  // Proximity warning cadence & anti-spam tracking
+  private lastProximityBeepAtMs = 0;
+  private lastProximityTargetKey: string | null = null;
+  private lastProximityEdgeDistM = Infinity;
+  private stationaryBeepCount = 0;
 
   private ensureContext(allowCreate = true): AudioContext | null {
     if (this.muted) return null;
@@ -36,8 +56,31 @@ class RoverSoundEngine {
   }
 
   /**
+   * Connect a node to ctx.destination with optional gentle stereo panning based on
+   * relative bearing in degrees (-180..180, + = right, - = left).
+   */
+  private connectWithOptionalPan(
+    ctx: AudioContext,
+    source: AudioNode,
+    relBearingDeg = 0
+  ) {
+    if (
+      Math.abs(relBearingDeg) > 4 &&
+      typeof ctx.createStereoPanner === 'function'
+    ) {
+      const panner = ctx.createStereoPanner();
+      const pan = Math.max(-0.55, Math.min(0.55, Math.sin((relBearingDeg * Math.PI) / 180) * 0.55));
+      panner.pan.setValueAtTime(pan, ctx.currentTime);
+      source.connect(panner);
+      panner.connect(ctx.destination);
+      return;
+    }
+    source.connect(ctx.destination);
+  }
+
+  /**
    * Warm up/unlock the Web Audio context synchronously inside a user gesture
-   * so continuous motor hum can start without browser autoplay warnings.
+   * so continuous motor hum and proximity chimes can start without autoplay blocks.
    */
   unlock() {
     if (this.muted || typeof window === 'undefined') return;
@@ -53,6 +96,10 @@ class RoverSoundEngine {
     }
   }
 
+  isUnlocked(): boolean {
+    return Boolean(this.ctx && this.ctx.state === 'running');
+  }
+
   subscribe(listener: (muted: boolean) => void): () => void {
     this.listeners.add(listener);
     return () => {
@@ -65,6 +112,7 @@ class RoverSoundEngine {
     this.muted = muted;
     if (muted) {
       this.stopMotorHum();
+      this.resetProximityState();
     }
     this.listeners.forEach((fn) => fn(this.muted));
   }
@@ -76,31 +124,45 @@ class RoverSoundEngine {
   private ensureMotorRig(ctx: AudioContext): MotorHumRig {
     if (this.motorRig) return this.motorRig;
 
+    // 1. Planetary hub drivetrain rumble
     const baseOsc = ctx.createOscillator();
     baseOsc.type = 'triangle';
-    baseOsc.frequency.value = 54;
+    baseOsc.frequency.value = 52;
 
+    // 2. Brushless stator inverter whine
     const whineOsc = ctx.createOscillator();
     whineOsc.type = 'sine';
     whineOsc.frequency.value = 210;
 
+    // 3. Reduction gearbox harmonic whir
+    const gearOsc = ctx.createOscillator();
+    gearOsc.type = 'triangle';
+    gearOsc.frequency.value = 320;
+
+    // 4. Wheel-rotation & torque ripple LFO
     const lfoOsc = ctx.createOscillator();
     lfoOsc.type = 'sine';
-    lfoOsc.frequency.value = 11;
+    lfoOsc.frequency.value = 10.5;
 
     const lfoGain = ctx.createGain();
-    lfoGain.gain.value = 5.5;
+    lfoGain.gain.value = 4.8;
+
+    const filterLfoGain = ctx.createGain();
+    filterLfoGain.gain.value = 28;
 
     const baseGain = ctx.createGain();
-    baseGain.gain.value = 0.72;
+    baseGain.gain.value = 0.68;
 
     const whineGain = ctx.createGain();
-    whineGain.gain.value = 0.24;
+    whineGain.gain.value = 0.25;
+
+    const gearGain = ctx.createGain();
+    gearGain.gain.value = 0.085;
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = 260;
-    filter.Q.value = 1.65;
+    filter.frequency.value = 270;
+    filter.Q.value = 1.8;
 
     const masterGain = ctx.createGain();
     masterGain.gain.value = 0.0001;
@@ -108,22 +170,31 @@ class RoverSoundEngine {
     lfoOsc.connect(lfoGain);
     lfoGain.connect(baseOsc.frequency);
 
+    lfoOsc.connect(filterLfoGain);
+    filterLfoGain.connect(filter.frequency);
+
     baseOsc.connect(baseGain);
     whineOsc.connect(whineGain);
+    gearOsc.connect(gearGain);
+
     baseGain.connect(filter);
     whineGain.connect(filter);
+    gearGain.connect(filter);
     filter.connect(masterGain);
     masterGain.connect(ctx.destination);
 
     baseOsc.start();
     whineOsc.start();
+    gearOsc.start();
     lfoOsc.start();
 
     this.motorRig = {
       baseOsc,
       whineOsc,
+      gearOsc,
       lfoOsc,
       lfoGain,
+      filterLfoGain,
       filter,
       masterGain,
     };
@@ -131,8 +202,8 @@ class RoverSoundEngine {
   }
 
   /**
-   * Updates continuous brushless motor & drivetrain hum smoothly based on rover speed,
-   * steering rate, and tool load. Automatically idles silent when speed is ~0 or muted.
+   * Updates continuous brushless motor & planetary gearbox whirring smoothly based on
+   * rover speed, differential steering rate, and terrain/tool load.
    */
   setMotorHum(
     speedMps: number,
@@ -142,14 +213,13 @@ class RoverSoundEngine {
       this.stopMotorHum();
       return;
     }
-    // Only spin up continuous audio once the AudioContext is unlocked & running
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
 
     const absSpeed = Math.abs(speedMps);
     const absTurn = Math.abs(options?.turnRateRadS ?? 0);
-    const effectiveEffort = Math.min(2.4, absSpeed + absTurn * 0.22);
-    const isMoving = effectiveEffort > 0.04;
+    const effectiveEffort = Math.min(2.4, absSpeed + absTurn * 0.26);
+    const isMoving = effectiveEffort > 0.035;
 
     if (!isMoving && !this.motorActive) return;
 
@@ -158,24 +228,28 @@ class RoverSoundEngine {
 
     if (!isMoving) {
       this.motorActive = false;
-      rig.masterGain.gain.setTargetAtTime(0.0001, now, 0.06);
+      rig.masterGain.gain.setTargetAtTime(0.0001, now, 0.055);
       return;
     }
 
     this.motorActive = true;
-    const norm = Math.min(1, effectiveEffort / 1.85);
-    const loadScale = Math.max(0.8, Math.min(1.35, options?.loadFactor ?? 1));
-    const baseFreq = (48 + norm * 62) * loadScale;
-    const whineFreq = (175 + norm * 245 + (options?.firing ? 42 : 0)) * loadScale;
-    const lfoFreq = 8.5 + norm * 11.5;
-    const cutoffHz = 190 + norm * 640;
-    const targetGain = 0.018 + norm * 0.046 + (options?.firing ? 0.008 : 0);
+    const norm = Math.min(1, effectiveEffort / 1.75);
+    const steerTorqueBoost = Math.min(0.28, absTurn * 0.14);
+    const loadScale = Math.max(0.82, Math.min(1.38, options?.loadFactor ?? 1));
 
-    rig.baseOsc.frequency.setTargetAtTime(baseFreq, now, 0.07);
-    rig.whineOsc.frequency.setTargetAtTime(whineFreq, now, 0.07);
-    rig.lfoOsc.frequency.setTargetAtTime(lfoFreq, now, 0.08);
-    rig.filter.frequency.setTargetAtTime(cutoffHz, now, 0.07);
-    rig.masterGain.gain.setTargetAtTime(targetGain, now, 0.06);
+    const baseFreq = (48 + norm * 64 + steerTorqueBoost * 18) * loadScale;
+    const whineFreq = (185 + norm * 265 + (options?.firing ? 36 : 0)) * loadScale;
+    const gearFreq = (285 + norm * 420 + steerTorqueBoost * 95) * loadScale;
+    const lfoFreq = 8.5 + norm * 12.5 + steerTorqueBoost * 4;
+    const cutoffHz = 210 + norm * 660 + steerTorqueBoost * 140;
+    const targetGain = 0.019 + norm * 0.044 + steerTorqueBoost * 0.01 + (options?.firing ? 0.006 : 0);
+
+    rig.baseOsc.frequency.setTargetAtTime(baseFreq, now, 0.065);
+    rig.whineOsc.frequency.setTargetAtTime(whineFreq, now, 0.065);
+    rig.gearOsc.frequency.setTargetAtTime(gearFreq, now, 0.065);
+    rig.lfoOsc.frequency.setTargetAtTime(lfoFreq, now, 0.075);
+    rig.filter.frequency.setTargetAtTime(cutoffHz, now, 0.065);
+    rig.masterGain.gain.setTargetAtTime(targetGain, now, 0.055);
   }
 
   stopMotorHum() {
@@ -186,6 +260,216 @@ class RoverSoundEngine {
     const now = this.ctx.currentTime;
     this.motorRig.masterGain.gain.setTargetAtTime(0.0001, now, 0.04);
     this.motorActive = false;
+  }
+
+  resetProximityState() {
+    this.lastProximityTargetKey = null;
+    this.lastProximityEdgeDistM = Infinity;
+    this.stationaryBeepCount = 0;
+  }
+
+  /**
+   * Distance-graded ultrasonic / LiDAR proximity warning synthesizer.
+   * Modulates both repeat cadence and pitch as obstacle clearance shrinks,
+   * while suppressing endless beeps when stationary at rest.
+   */
+  updateProximityWarning(input: ProximityWarningInput | null): boolean {
+    if (this.muted || !input) {
+      if (!input) {
+        this.resetProximityState();
+      }
+      return false;
+    }
+
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running') return false;
+
+    const nowMs = performance.now();
+    const targetKey = `${input.targetId}:${input.severity}`;
+    const isNewAlert = targetKey !== this.lastProximityTargetKey;
+    const isClosing = input.edgeDistanceM < this.lastProximityEdgeDistM - 0.03;
+
+    if (isNewAlert) {
+      this.stationaryBeepCount = 0;
+    }
+
+    if (!input.isMoving && !isClosing && !isNewAlert) {
+      // Allow up to 2 stationary reminder chirps on hold/arrival, then stay silent until motion resumes
+      if (this.stationaryBeepCount >= (input.isHalted ? 1 : 2)) {
+        this.lastProximityTargetKey = targetKey;
+        this.lastProximityEdgeDistM = input.edgeDistanceM;
+        return false;
+      }
+    } else if (input.isMoving || isClosing) {
+      this.stationaryBeepCount = 0;
+    }
+
+    const intervalMs =
+      input.severity === 'critical'
+        ? 165 + Math.max(0, Math.min(1, (input.edgeDistanceM - 0.1) / 0.48)) * 145
+        : 360 + Math.max(0, Math.min(1, (input.edgeDistanceM - 0.58) / 0.77)) * 420;
+
+    if (!isNewAlert && nowMs - this.lastProximityBeepAtMs < intervalMs) {
+      return false;
+    }
+
+    this.lastProximityBeepAtMs = nowMs;
+    this.lastProximityTargetKey = targetKey;
+    this.lastProximityEdgeDistM = input.edgeDistanceM;
+    if (!input.isMoving && !isClosing) {
+      this.stationaryBeepCount += 1;
+    }
+
+    this.playProximityWarning(input.edgeDistanceM, input.severity, input.relBearingDeg ?? 0);
+    return true;
+  }
+
+  playProximityWarning(
+    distanceM: number,
+    severity: ProximityWarningSeverity,
+    relBearingDeg = 0
+  ) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(severity === 'critical' ? 2600 : 1950, now);
+    filter.Q.setValueAtTime(1.4, now);
+
+    const masterGain = ctx.createGain();
+    filter.connect(masterGain);
+    this.connectWithOptionalPan(ctx, masterGain, relBearingDeg);
+
+    if (severity === 'critical') {
+      const closeness = 1 - Math.max(0, Math.min(1, distanceM / 0.58));
+      const baseHz = 980 + closeness * 280;
+
+      const oscA = ctx.createOscillator();
+      oscA.type = 'sine';
+      oscA.frequency.setValueAtTime(baseHz, now);
+      oscA.frequency.setValueAtTime(baseHz * 1.24, now + 0.032);
+
+      const oscB = ctx.createOscillator();
+      oscB.type = 'triangle';
+      oscB.frequency.setValueAtTime(baseHz * 0.5, now);
+      oscB.frequency.setValueAtTime(baseHz * 0.62, now + 0.032);
+
+      const harmGain = ctx.createGain();
+      harmGain.gain.setValueAtTime(0.24, now);
+
+      masterGain.gain.setValueAtTime(0.001, now);
+      masterGain.gain.linearRampToValueAtTime(0.078, now + 0.008);
+      masterGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+
+      oscA.connect(filter);
+      oscB.connect(harmGain);
+      harmGain.connect(filter);
+
+      oscA.start(now);
+      oscB.start(now);
+      oscA.stop(now + 0.085);
+      oscB.stop(now + 0.085);
+    } else {
+      const closeness = 1 - Math.max(0, Math.min(1, (distanceM - 0.58) / 0.77));
+      const baseHz = 660 + closeness * 210;
+
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(baseHz, now);
+      osc.frequency.exponentialRampToValueAtTime(baseHz * 1.08, now + 0.045);
+
+      const subOsc = ctx.createOscillator();
+      subOsc.type = 'triangle';
+      subOsc.frequency.setValueAtTime(baseHz * 0.5, now);
+
+      const subGain = ctx.createGain();
+      subGain.gain.setValueAtTime(0.18, now);
+
+      masterGain.gain.setValueAtTime(0.001, now);
+      masterGain.gain.linearRampToValueAtTime(0.048, now + 0.008);
+      masterGain.gain.exponentialRampToValueAtTime(0.001, now + 0.062);
+
+      osc.connect(filter);
+      subOsc.connect(subGain);
+      subGain.connect(filter);
+
+      osc.start(now);
+      subOsc.start(now);
+      osc.stop(now + 0.07);
+      subOsc.stop(now + 0.07);
+    }
+  }
+
+  /**
+   * Distinct mechanical bumper thud + safety halt tone when colliding with a solid obstacle.
+   */
+  playObstacleCollision() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Mechanical chassis thump
+    const thudOsc = ctx.createOscillator();
+    const thudGain = ctx.createGain();
+    thudOsc.type = 'triangle';
+    thudOsc.frequency.setValueAtTime(145, now);
+    thudOsc.frequency.exponentialRampToValueAtTime(42, now + 0.12);
+    thudGain.gain.setValueAtTime(0.15, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    thudOsc.connect(thudGain);
+    thudGain.connect(ctx.destination);
+    thudOsc.start(now);
+    thudOsc.stop(now + 0.15);
+
+    // Urgent two-tone collision lock alert
+    const tones = [760, 510];
+    tones.forEach((freq, i) => {
+      const t = now + 0.02 + i * 0.085;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, t);
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1800, t);
+
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.07, t + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.075);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.085);
+    });
+  }
+
+  /**
+   * Descending radar lock-hold tone when ToF / obstacle avoidance triggers a safety stop.
+   */
+  playProximityHalt() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const notes = [920, 640];
+    notes.forEach((freq, i) => {
+      const t = now + i * 0.075;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.075, t + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.075);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.085);
+    });
   }
 
   playPartSnap(stepIndex: number) {
@@ -250,7 +534,7 @@ class RoverSoundEngine {
   }
 
   /**
-   * Dedicated synthetic laser diode capacitor charge + optical excision beam pulse.
+   * Dedicated synthetic laser diode capacitor charge + optical excision beam strike.
    */
   playLaserActivation(intensity = 1.0) {
     const nowMs = performance.now();
@@ -265,19 +549,19 @@ class RoverSoundEngine {
     // Layer 1: Diode capacitor chirp + beam discharge sweep through resonant bandpass
     const beamOsc = ctx.createOscillator();
     beamOsc.type = 'sawtooth';
-    beamOsc.frequency.setValueAtTime(460, now);
-    beamOsc.frequency.exponentialRampToValueAtTime(1780, now + 0.032);
-    beamOsc.frequency.exponentialRampToValueAtTime(240, now + 0.21);
+    beamOsc.frequency.setValueAtTime(520, now);
+    beamOsc.frequency.exponentialRampToValueAtTime(1920, now + 0.032);
+    beamOsc.frequency.exponentialRampToValueAtTime(250, now + 0.21);
 
     const beamFilter = ctx.createBiquadFilter();
     beamFilter.type = 'bandpass';
-    beamFilter.frequency.setValueAtTime(1550, now);
-    beamFilter.frequency.exponentialRampToValueAtTime(520, now + 0.21);
+    beamFilter.frequency.setValueAtTime(1650, now);
+    beamFilter.frequency.exponentialRampToValueAtTime(540, now + 0.21);
     beamFilter.Q.setValueAtTime(2.6, now);
 
     const beamGain = ctx.createGain();
     beamGain.gain.setValueAtTime(0.001, now);
-    beamGain.gain.linearRampToValueAtTime(0.095 * amp, now + 0.015);
+    beamGain.gain.linearRampToValueAtTime(0.105 * amp, now + 0.014);
     beamGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
 
     beamOsc.connect(beamFilter);
@@ -289,12 +573,12 @@ class RoverSoundEngine {
     // Layer 2: High-frequency coherent harmonic shimmer
     const shimmerOsc = ctx.createOscillator();
     shimmerOsc.type = 'sine';
-    shimmerOsc.frequency.setValueAtTime(2320, now);
-    shimmerOsc.frequency.exponentialRampToValueAtTime(1320, now + 0.16);
+    shimmerOsc.frequency.setValueAtTime(2460, now);
+    shimmerOsc.frequency.exponentialRampToValueAtTime(1380, now + 0.16);
 
     const shimmerGain = ctx.createGain();
     shimmerGain.gain.setValueAtTime(0.001, now);
-    shimmerGain.gain.linearRampToValueAtTime(0.04 * amp, now + 0.012);
+    shimmerGain.gain.linearRampToValueAtTime(0.044 * amp, now + 0.012);
     shimmerGain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
 
     shimmerOsc.connect(shimmerGain);
@@ -305,17 +589,74 @@ class RoverSoundEngine {
     // Layer 3: Relay/shutter micro-transient punch
     const thumpOsc = ctx.createOscillator();
     thumpOsc.type = 'triangle';
-    thumpOsc.frequency.setValueAtTime(185, now);
-    thumpOsc.frequency.exponentialRampToValueAtTime(62, now + 0.06);
+    thumpOsc.frequency.setValueAtTime(195, now);
+    thumpOsc.frequency.exponentialRampToValueAtTime(60, now + 0.06);
 
     const thumpGain = ctx.createGain();
-    thumpGain.gain.setValueAtTime(0.08 * amp, now);
+    thumpGain.gain.setValueAtTime(0.085 * amp, now);
     thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
 
     thumpOsc.connect(thumpGain);
     thumpGain.connect(ctx.destination);
     thumpOsc.start(now);
     thumpOsc.stop(now + 0.07);
+  }
+
+  /**
+   * Rhythmic sustained ablation micro-pulse while the laser beam tracks a target weed.
+   */
+  playLaserPulse(intensity = 0.72) {
+    const nowMs = performance.now();
+    if (nowMs - this.lastLaserPulseAtMs < 90 || nowMs - this.lastLaserAtMs < 110) return;
+    this.lastLaserPulseAtMs = nowMs;
+
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const amp = Math.max(0.4, Math.min(1.1, intensity));
+
+    const pulseOsc = ctx.createOscillator();
+    pulseOsc.type = 'sawtooth';
+    pulseOsc.frequency.setValueAtTime(1280, now);
+    pulseOsc.frequency.exponentialRampToValueAtTime(420, now + 0.07);
+
+    const pulseFilter = ctx.createBiquadFilter();
+    pulseFilter.type = 'bandpass';
+    pulseFilter.frequency.setValueAtTime(1320, now);
+    pulseFilter.Q.setValueAtTime(3.1, now);
+
+    const pulseGain = ctx.createGain();
+    pulseGain.gain.setValueAtTime(0.001, now);
+    pulseGain.gain.linearRampToValueAtTime(0.048 * amp, now + 0.008);
+    pulseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+
+    pulseOsc.connect(pulseFilter);
+    pulseFilter.connect(pulseGain);
+    pulseGain.connect(ctx.destination);
+    pulseOsc.start(now);
+    pulseOsc.stop(now + 0.085);
+  }
+
+  /**
+   * Crisp optical lock confirmation chime when laser ablation finishes a weed target.
+   */
+  playLaserExcisionComplete() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1480, now);
+    osc.frequency.exponentialRampToValueAtTime(1960, now + 0.055);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.055, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.11);
   }
 
   playTreatment(tool: TreatmentToolType) {
@@ -377,6 +718,7 @@ class RoverSoundEngine {
    */
   playEstopAlert() {
     this.stopMotorHum();
+    this.resetProximityState();
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;

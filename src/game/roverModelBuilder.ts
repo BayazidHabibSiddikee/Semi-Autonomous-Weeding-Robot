@@ -1,4 +1,11 @@
 import * as THREE from 'three';
+import {
+  DEFAULT_SIM_ROVER_CUSTOMIZATION,
+  getChassisSkinPreset,
+  getLaserColorPreset,
+  LidarMountStyleId,
+  SimulationRoverCustomization,
+} from './roverCustomization';
 import { ROVER_PARTS } from './roverPartsCatalog';
 import { ProceduralTexturePack } from './textures';
 import { CustomRoverHardwareConfig, PartId, TreatmentToolType } from './types';
@@ -32,6 +39,7 @@ export interface RoverRig {
   // Runtime helpers
   setToolType: (tool: TreatmentToolType) => void;
   applyCustomHardwareConfig: (cfg: CustomRoverHardwareConfig) => void;
+  setRoverCustomization: (cust: SimulationRoverCustomization) => void;
   setFiringVisual: (
     firing: boolean,
     tool: TreatmentToolType,
@@ -526,8 +534,19 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
   };
 
   // =========================================================================
-  // 1. WALNUT PLYWOOD TOP DECK (256 x 155 mm at Y = 0.125)
+  // 1. WALNUT PLYWOOD TOP DECK (256 x 155 mm at Y = 0.125) + SWITCHABLE LiDAR MOUNTS
   // =========================================================================
+  const matDeckTrim = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xd8dee6,
+      roughness: 0.24,
+      metalness: 0.88,
+    })
+  );
+  const lidarRotors: THREE.Object3D[] = [];
+  const lidarMountGroups = {} as Record<LidarMountStyleId, THREE.Group>;
+  let cantileverLidarGroup: THREE.Group;
+
   {
     const g = partGroups.chassis_deck;
     const deckGeo = trackGeo(makeDeckGeometry());
@@ -546,10 +565,158 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
 
     const railGeo = trackGeo(new THREE.BoxGeometry(0.19, 0.005, 0.008));
     for (const sz of [-0.036, 0.036]) {
-      const rail = makeShadowed(new THREE.Mesh(railGeo, matBrushedSteel));
+      const rail = makeShadowed(new THREE.Mesh(railGeo, matDeckTrim));
       rail.position.set(0, 0.122, sz);
       g.add(rail);
     }
+
+    const matLidarOptic = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x091322,
+        roughness: 0.08,
+        metalness: 0.86,
+      })
+    );
+    const matLidarEmitterRing = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.78,
+      })
+    );
+
+    const makeSpinningLidarPuck = (radius = 0.022, height = 0.022): THREE.Group => {
+      const puck = new THREE.Group();
+      const base = makeShadowed(
+        new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(radius * 1.04, radius * 1.08, 0.006, 20)),
+          matBrushedSteel
+        )
+      );
+      base.position.y = 0.003;
+      puck.add(base);
+
+      const windowBand = makeShadowed(
+        new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(radius * 0.94, radius * 0.94, height * 0.56, 20)),
+          matLidarOptic
+        )
+      );
+      windowBand.position.y = 0.006 + height * 0.28;
+      puck.add(windowBand);
+
+      const rotor = new THREE.Group();
+      rotor.position.y = 0.006 + height * 0.28;
+      const mirrorBar = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(radius * 1.55, 0.004, 0.005)),
+        matLidarEmitterRing
+      );
+      rotor.add(mirrorBar);
+      puck.add(rotor);
+      lidarRotors.push(rotor);
+
+      const cap = makeShadowed(
+        new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(radius * 0.96, radius * 1.02, 0.006, 20)),
+          matDarkAnodized
+        )
+      );
+      cap.position.y = 0.006 + height * 0.56 + 0.003;
+      puck.add(cap);
+
+      const finRing = new THREE.Mesh(
+        trackGeo(new THREE.TorusGeometry(radius * 0.72, 0.0014, 6, 20)),
+        matBrushedSteel
+      );
+      finRing.rotation.x = Math.PI / 2;
+      finRing.position.y = 0.006 + height * 0.56 + 0.006;
+      puck.add(finRing);
+
+      return puck;
+    };
+
+    // Mount Variant 1: Center Deck Puck (sits cleanly on vented Pi bay riser)
+    const deckPuckGroup = new THREE.Group();
+    const deckPedestal = makeShadowed(
+      new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.056, 0.008, 0.048)), matDarkAnodized)
+    );
+    deckPedestal.position.set(-0.068, 0.191, 0.002);
+    deckPuckGroup.add(deckPedestal);
+    const deckPuck = makeSpinningLidarPuck(0.022, 0.022);
+    deckPuck.position.set(-0.068, 0.195, 0.002);
+    deckPuckGroup.add(deckPuck);
+    lidarMountGroups.low_profile_deck = deckPuckGroup;
+    g.add(deckPuckGroup);
+
+    // Mount Variant 2: Elevated Carbon RTK + 360° LiDAR Mast
+    const mastGroup = new THREE.Group();
+    const mastFlange = makeShadowed(
+      new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.036, 0.008, 0.044)), matDarkAnodized)
+    );
+    mastFlange.position.set(-0.112, 0.132, 0.0);
+    mastGroup.add(mastFlange);
+    const mastPole = makeShadowed(
+      new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.0055, 0.007, 0.135, 14)), matDarkAnodized)
+    );
+    mastPole.position.set(-0.112, 0.202, 0.0);
+    mastGroup.add(mastPole);
+    for (const gz of [-0.016, 0.016]) {
+      const gusset = makeShadowed(
+        new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.026, 0.004, 0.004)), matBrushedSteel)
+      );
+      gusset.position.set(-0.1, 0.156, gz);
+      gusset.rotation.z = -0.78;
+      mastGroup.add(gusset);
+    }
+    const mastTopPlate = makeShadowed(
+      new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.028, 0.014, 0.008, 18)), matBrushedSteel)
+    );
+    mastTopPlate.position.set(-0.112, 0.271, 0.0);
+    mastGroup.add(mastTopPlate);
+    const mastPuck = makeSpinningLidarPuck(0.024, 0.024);
+    mastPuck.position.set(-0.112, 0.275, 0.0);
+    mastGroup.add(mastPuck);
+    lidarMountGroups.elevated_mast = mastGroup;
+    g.add(mastGroup);
+
+    // Mount Variant 3: Forward Gantry Hood Gimbal + Roll Cage
+    cantileverLidarGroup = new THREE.Group();
+    const hoodBase = makeShadowed(
+      new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.05, 0.007, 0.088)), matDarkAnodized)
+    );
+    hoodBase.position.set(0.14, 0.272, 0);
+    cantileverLidarGroup.add(hoodBase);
+    for (const cz of [-0.036, 0.036]) {
+      const rollHoop = makeShadowed(
+        new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.024, 0.0028, 8, 18, Math.PI)), matBrushedSteel)
+      );
+      rollHoop.position.set(0.14, 0.276, cz);
+      cantileverLidarGroup.add(rollHoop);
+    }
+    const hoodPuck = makeSpinningLidarPuck(0.021, 0.02);
+    hoodPuck.position.set(0.14, 0.276, 0);
+    cantileverLidarGroup.add(hoodPuck);
+    lidarMountGroups.cantilever_hood = cantileverLidarGroup;
+    g.add(cantileverLidarGroup);
+
+    // Mount Variant 4: Dual Wing Solid-State LiDAR Pods
+    const dualPodGroup = new THREE.Group();
+    for (const side of [-1, 1]) {
+      const wingArm = makeShadowed(
+        new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.024, 0.006, 0.036)), matBrushedSteel)
+      );
+      wingArm.position.set(-0.002, 0.132, side * 0.072);
+      dualPodGroup.add(wingArm);
+
+      const podMount = new THREE.Group();
+      podMount.position.set(-0.002, 0.136, side * 0.088);
+      podMount.rotation.x = side * 0.26;
+      const sidePuck = makeSpinningLidarPuck(0.017, 0.018);
+      podMount.add(sidePuck);
+      dualPodGroup.add(podMount);
+    }
+    lidarMountGroups.dual_pod_stereo = dualPodGroup;
+    g.add(dualPodGroup);
   }
 
   // =========================================================================
@@ -927,7 +1094,14 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
   let laserGimbalPan: THREE.Group;
   let laserGimbalTilt: THREE.Group;
   let laserBeamMesh: THREE.Mesh;
+  let laserBeamCoreMesh: THREE.Mesh;
   let laserImpactDot: THREE.Mesh;
+  let laserImpactHalo: THREE.Mesh;
+  let laserDiodeMat: THREE.MeshStandardMaterial;
+  let laserBeamMat: THREE.MeshBasicMaterial;
+  let laserBeamCoreMat: THREE.MeshBasicMaterial;
+  let laserImpactMat: THREE.MeshBasicMaterial;
+  let laserImpactHaloMat: THREE.MeshBasicMaterial;
 
   {
     const g = partGroups.estop_tool;
@@ -1198,10 +1372,19 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
 
     laserGimbalTilt = new THREE.Group();
     laserGimbalTilt.position.y = -0.036;
+    laserDiodeMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x0284c7,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.22,
+        roughness: 0.24,
+        metalness: 0.8,
+      })
+    );
     const diodeBarrel = makeShadowed(
       new THREE.Mesh(
         trackGeo(new THREE.CylinderGeometry(0.011, 0.011, 0.034, 14)),
-        trackMat(new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.25, metalness: 0.78 }))
+        laserDiodeMat
       )
     );
     diodeBarrel.position.y = -0.015;
@@ -1216,21 +1399,47 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
     laserGimbalPan.add(laserGimbalTilt);
     laserGroup.add(laserGimbalPan);
 
-    const beamUnitGeo = trackGeo(new THREE.CylinderGeometry(0.0024, 0.0024, 1, 8));
+    const beamUnitGeo = trackGeo(new THREE.CylinderGeometry(0.0032, 0.0032, 1, 10));
     beamUnitGeo.translate(0, -0.5, 0);
-    laserBeamMesh = new THREE.Mesh(
-      beamUnitGeo,
-      trackMat(new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.92 }))
+    laserBeamMat = trackMat(
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.72 })
     );
+    laserBeamMesh = new THREE.Mesh(beamUnitGeo, laserBeamMat);
     laserBeamMesh.visible = false;
     g.add(laserBeamMesh);
 
+    const beamCoreGeo = trackGeo(new THREE.CylinderGeometry(0.0014, 0.0014, 1, 8));
+    beamCoreGeo.translate(0, -0.5, 0);
+    laserBeamCoreMat = trackMat(
+      new THREE.MeshBasicMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.96 })
+    );
+    laserBeamCoreMesh = new THREE.Mesh(beamCoreGeo, laserBeamCoreMat);
+    laserBeamMesh.add(laserBeamCoreMesh);
+
+    laserImpactMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xbae6fd }));
     laserImpactDot = new THREE.Mesh(
       trackGeo(new THREE.SphereGeometry(0.01, 10, 10)),
-      trackMat(new THREE.MeshBasicMaterial({ color: 0x7dd3fc }))
+      laserImpactMat
     );
     laserImpactDot.visible = false;
     g.add(laserImpactDot);
+
+    laserImpactHaloMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.52,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    laserImpactHalo = new THREE.Mesh(
+      trackGeo(new THREE.RingGeometry(0.012, 0.028, 20)),
+      laserImpactHaloMat
+    );
+    laserImpactHalo.rotation.x = -Math.PI / 2;
+    laserImpactHalo.visible = false;
+    g.add(laserImpactHalo);
 
     toolVariants.laser = laserGroup;
     g.add(laserGroup);
@@ -1707,6 +1916,7 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
     if (tool !== 'laser') {
       laserBeamMesh.visible = false;
       laserImpactDot.visible = false;
+      laserImpactHalo.visible = false;
     }
     if (tool !== 'flame') {
       flameConeGroup.visible = false;
@@ -1714,6 +1924,40 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
     }
   };
   setToolType('flame');
+
+  const setRoverCustomization = (cust: SimulationRoverCustomization) => {
+    const skin = getChassisSkinPreset(cust.chassisSkin);
+    const nextTopMap = skin.useWoodGrain ? textures.plywood : null;
+    const nextLegMap = skin.useWoodGrain ? textures.plywoodDark : null;
+    if (matWoodTop.map !== nextTopMap) {
+      matWoodTop.map = nextTopMap;
+      matWoodTop.needsUpdate = true;
+    }
+    if (matWoodLeg.map !== nextLegMap) {
+      matWoodLeg.map = nextLegMap;
+      matWoodLeg.needsUpdate = true;
+    }
+    matWoodTop.color.setHex(skin.deckHex);
+    matWoodTop.roughness = skin.roughness;
+    matWoodTop.metalness = skin.metalness;
+    matWoodLeg.color.setHex(skin.legHex);
+    matWoodLeg.roughness = Math.min(1, skin.roughness + 0.04);
+    matWoodLeg.metalness = skin.metalness;
+    matDeckTrim.color.setHex(skin.trimHex);
+
+    (Object.keys(lidarMountGroups) as LidarMountStyleId[]).forEach((mountId) => {
+      lidarMountGroups[mountId].visible = mountId === cust.lidarMount;
+    });
+
+    const laser = getLaserColorPreset(cust.laserColor);
+    laserDiodeMat.color.setHex(laser.collarHex);
+    laserDiodeMat.emissive.setHex(laser.collarHex);
+    laserBeamMat.color.setHex(laser.beamHex);
+    laserBeamCoreMat.color.setHex(laser.coreHex);
+    laserImpactMat.color.setHex(laser.coreHex);
+    laserImpactHaloMat.color.setHex(laser.beamHex);
+  };
+  setRoverCustomization(DEFAULT_SIM_ROVER_CUSTOMIZATION);
 
   const applyCustomHardwareConfig = (cfg: CustomRoverHardwareConfig) => {
     // 1. Frame finish material update
@@ -1788,6 +2032,7 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
     basePartOffsets.corner_guard = [0, deltaDeckY, 0];
     const gantryShiftX = (THREE.MathUtils.clamp(cfg.gantryReachMm, 150, 215) - 184) * 0.001;
     basePartOffsets.maixsense_cam = [gantryShiftX, deltaDeckY, 0];
+    cantileverLidarGroup.position.x = gantryShiftX;
 
     for (const spec of ROVER_PARTS) {
       const [bx, by, bz] = basePartOffsets[spec.id];
@@ -1804,6 +2049,7 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
       sparkArcMesh.visible = false;
       laserBeamMesh.visible = false;
       laserImpactDot.visible = false;
+      laserImpactHalo.visible = false;
     } else {
       setToolType(cfg.toolModule);
     }
@@ -1823,6 +2069,11 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
     sparkPhase = false,
     manualAimRad: number | null = null
   ) => {
+    // Animate spinning LiDAR optical scanner prisms on whichever mount is active
+    for (const rotor of lidarRotors) {
+      rotor.rotation.y = elapsed * 11.5;
+    }
+
     // Servo-driven turret yaw calculation: rotates the entire inverted butane tank + horizontal steel nozzle toward the weed!
     let desiredTurretYaw = 0;
     if (manualAimRad !== null) {
@@ -1847,6 +2098,7 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
       sparkArcMesh.visible = false;
       laserBeamMesh.visible = false;
       laserImpactDot.visible = false;
+      laserImpactHalo.visible = false;
       grinderDisc.position.y = THREE.MathUtils.lerp(grinderDisc.position.y, -0.084, 0.2);
       return;
     }
@@ -1882,8 +2134,12 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
         laserBeamMesh.scale.set(1, dist, 1);
         laserBeamMesh.visible = true;
         laserImpactDot.position.copy(_target);
-        laserImpactDot.scale.setScalar(0.85 + Math.sin(elapsed * 50) * 0.25);
+        const pulseScale = 0.85 + Math.sin(elapsed * 50) * 0.25;
+        laserImpactDot.scale.setScalar(pulseScale);
         laserImpactDot.visible = true;
+        laserImpactHalo.position.set(tx, 0.007, tz);
+        laserImpactHalo.scale.setScalar(0.9 + Math.cos(elapsed * 40) * 0.2);
+        laserImpactHalo.visible = true;
 
         laserGimbalPan.rotation.y = Math.atan2(tx - 0.056, tz || 0.001) * 0.35;
         laserGimbalTilt.rotation.z = THREE.MathUtils.clamp((tx - 0.056) * 2.1, -0.65, 0.65);
@@ -1924,6 +2180,7 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
     contactShadow,
     setToolType,
     applyCustomHardwareConfig,
+    setRoverCustomization,
     setFiringVisual,
     getTurretYawDeg,
     setEstopPressed,

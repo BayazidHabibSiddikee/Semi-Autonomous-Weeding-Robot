@@ -25,6 +25,7 @@ import {
   Maximize2,
   Minimize2,
   PanelRight,
+  Palette,
   Pause,
   Play,
   Radar,
@@ -124,7 +125,17 @@ import {
 } from './RoverRightPanel';
 import { FieldDensitySummary, LiveSensorSample } from './RoverSensorDashboard';
 import { LidarScanFrame, scanLidarPointCloud360 } from '../game/lidarRadarScanner';
+import {
+  DEFAULT_SIM_ROVER_CUSTOMIZATION,
+  getChassisSkinPreset,
+  getLaserColorPreset,
+  getLidarMountPreset,
+  loadSavedSimulationCustomization,
+  SIM_ROVER_CUSTOMIZATION_STORAGE_KEY,
+  SimulationRoverCustomization,
+} from '../game/roverCustomization';
 import { FleetNetworkPanel, type FleetSnapshot } from './FleetNetworkPanel';
+import { RoverCustomizationPanel } from './RoverCustomizationPanel';
 
 interface Props {
   estopActive: boolean;
@@ -308,6 +319,11 @@ export const Rover3DGame: React.FC<Props> = ({
   const [liveDetections, setLiveDetections] = useState<CameraViewEntity[]>([]);
   const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
   const [servoTestActive, setServoTestActive] = useState<boolean>(false);
+  const [customization, setCustomization] = useState<SimulationRoverCustomization>(() =>
+    loadSavedSimulationCustomization()
+  );
+  const [customPanelOpen, setCustomPanelOpen] = useState<boolean>(false);
+  const [laserPreviewActive, setLaserPreviewActive] = useState<boolean>(false);
 
   useEffect(() => {
     return soundEngine.subscribe((nextMuted) => setMuted(nextMuted));
@@ -489,6 +505,9 @@ export const Rover3DGame: React.FC<Props> = ({
   const explodeRef = useRef<number>(explodeFactor);
   const cameraPresetRef = useRef<CameraPreset>(cameraPreset);
   const servoTestRef = useRef<boolean>(servoTestActive);
+  const customizationRef = useRef<SimulationRoverCustomization>(customization);
+  const laserPreviewActiveRef = useRef<boolean>(laserPreviewActive);
+  const laserPreviewTimerRef = useRef<number | null>(null);
   const estopRef = useRef<boolean>(estopActive);
   const partFocusRef = useRef<{
     active: boolean;
@@ -570,13 +589,46 @@ export const Rover3DGame: React.FC<Props> = ({
   }, [servoTestActive]);
 
   useEffect(() => {
+    customizationRef.current = customization;
+    roverRigRef.current?.setRoverCustomization(customization);
+    try {
+      window.localStorage.setItem(
+        SIM_ROVER_CUSTOMIZATION_STORAGE_KEY,
+        JSON.stringify(customization)
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [customization]);
+
+  useEffect(() => {
+    return () => {
+      if (laserPreviewTimerRef.current !== null) {
+        window.clearTimeout(laserPreviewTimerRef.current);
+      }
+    };
+  }, []);
+
+  const prevEstopPropRef = useRef<boolean>(estopActive);
+  useEffect(() => {
     estopRef.current = estopActive;
     roverRigRef.current?.setEstopPressed(estopActive);
+    const wasEstop = prevEstopPropRef.current;
+    prevEstopPropRef.current = estopActive;
     if (estopActive) {
       engineRef.current.triggerEstop();
       soundEngine.stopMotorHum();
+      soundEngine.updateProximityWarning(null);
+      if (!wasEstop) {
+        soundEngine.playEstopAlert();
+      }
     } else if (engineRef.current.state === 'ESTOP') {
       engineRef.current.recoverFromEstop();
+      if (wasEstop) {
+        soundEngine.playEstopClear();
+      }
+    } else if (wasEstop) {
+      soundEngine.playEstopClear();
     }
   }, [estopActive]);
 
@@ -736,6 +788,7 @@ export const Rover3DGame: React.FC<Props> = ({
   const handleClick3DPart = useCallback(
     (partId: PartId) => {
       setSelectedPartId(partId);
+      setCustomPanelOpen(false);
       setRightPanelOpen(true);
       setRightPanelTab('specs');
       if (
@@ -766,6 +819,7 @@ export const Rover3DGame: React.FC<Props> = ({
     engineRef.current.controlMode = controlMode;
     setPhase('field');
     setCameraPreset('orbit');
+    setCustomPanelOpen(false);
     setRightPanelOpen(true);
     setRightPanelTab('camera');
     camTransitionActiveRef.current = true;
@@ -931,17 +985,40 @@ export const Rover3DGame: React.FC<Props> = ({
     }
   }, []);
 
-  // Keyboard shortcuts (H to collapse HUD, WASD/Arrows/F for Manual Drive, Space for E-Stop)
+  // Unlock Web Audio seamlessly on first user gesture in the Simulation Lab
+  useEffect(() => {
+    const unlockOnGesture = () => {
+      if (!soundEngine.isMuted()) {
+        soundEngine.unlock();
+      }
+    };
+    window.addEventListener('pointerdown', unlockOnGesture, { passive: true });
+    window.addEventListener('keydown', unlockOnGesture, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnGesture);
+      window.removeEventListener('keydown', unlockOnGesture);
+    };
+  }, []);
+
+  // Keyboard shortcuts (H to collapse HUD, M to mute audio, WASD/Arrows/F for Manual Drive, Space for E-Stop)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
 
+      if (e.code === 'KeyM') {
+        toggleMute();
+        return;
+      }
       if (e.code === 'KeyH') {
         setDockCollapsed((prev) => !prev);
         return;
       }
       if (e.code === 'KeyI') {
-        setRightPanelOpen((prev) => !prev);
+        setRightPanelOpen((prev) => {
+          const next = !prev;
+          if (next) setCustomPanelOpen(false);
+          return next;
+        });
         return;
       }
       if (e.code === 'KeyV' && phaseRef.current === 'field') {
@@ -985,6 +1062,7 @@ export const Rover3DGame: React.FC<Props> = ({
         setLidarRadarOpen(false);
         setLidarRadarExpanded(false);
         setRightPanelOpen(false);
+        setCustomPanelOpen(false);
         return;
       }
       if (e.code === 'KeyE' && observerModeRef.current) {
@@ -1045,9 +1123,10 @@ export const Rover3DGame: React.FC<Props> = ({
           e.preventDefault();
           if (engineRef.current.state === 'ESTOP') {
             engineRef.current.recoverFromEstop();
+            soundEngine.playEstopClear();
           } else {
             engineRef.current.triggerEstop();
-            soundEngine.playAlert();
+            soundEngine.playEstopAlert();
           }
           break;
       }
@@ -1096,7 +1175,7 @@ export const Rover3DGame: React.FC<Props> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, []);
+  }, [toggleMute]);
 
   // =========================================================================
   // STABLE ONE-TIME THREE.JS WEBGL INITIALIZATION & GAME LOOP
@@ -1217,6 +1296,7 @@ export const Rover3DGame: React.FC<Props> = ({
     const textures = createProceduralTexturePack(renderer);
     const roverRig = buildRoverRig(textures);
     roverRig.setToolType(selectedToolRef.current);
+    roverRig.setRoverCustomization(customizationRef.current);
     const syncSavedCustomBuild = () => {
       try {
         const raw = window.localStorage.getItem(CUSTOM_ROVER_HW_STORAGE_KEY);
@@ -1224,6 +1304,7 @@ export const Rover3DGame: React.FC<Props> = ({
         const parsed = JSON.parse(raw) as CustomRoverHardwareConfig;
         if (!parsed || typeof parsed !== 'object') return;
         roverRig.applyCustomHardwareConfig(parsed);
+        roverRig.setRoverCustomization(customizationRef.current);
         if (parsed.toolModule === 'flame' || parsed.toolModule === 'grinder' || parsed.toolModule === 'laser') {
           setSelectedTool(parsed.toolModule);
         }
@@ -1235,6 +1316,7 @@ export const Rover3DGame: React.FC<Props> = ({
       }
     };
     syncSavedCustomBuild();
+    roverRig.setRoverCustomization(customizationRef.current);
     const onCustomBuildUpdated = () => syncSavedCustomBuild();
     window.addEventListener('agrirover-custom-build', onCustomBuildUpdated);
     roverRigRef.current = roverRig;
@@ -1708,6 +1790,9 @@ export const Rover3DGame: React.FC<Props> = ({
     let prevSpectateZ = prevRoverZ;
     let prevSpectateBotId = '';
     let prevFleetLaserFiring = false;
+    let prevHeroToolFiring = false;
+    let latestMotorSpeedMps = 0;
+    let latestMotorTurnRadS = 0;
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -1818,13 +1903,27 @@ export const Rover3DGame: React.FC<Props> = ({
 
       if (curPhase === 'workshop') {
         soundEngine.stopMotorHum();
+        soundEngine.updateProximityWarning(null);
         prevFleetLaserFiring = false;
-        // Allow interactive Workshop servo sweep test to demonstrate tank + nozzle rotation!
+        prevHeroToolFiring = false;
+        latestMotorSpeedMps = 0;
+        latestMotorTurnRadS = 0;
+        // Allow interactive Workshop servo sweep test to demonstrate tank + nozzle rotation,
+        // and allow Simulation Lab customization panel to preview diode laser pulse color.
         const manualSweepRad =
           servoTestRef.current && installed.has('estop_tool')
             ? Math.sin(elapsed * 2.2) * 0.72
             : null;
-        roverRig.setFiringVisual(false, curTool, elapsed, null, false, manualSweepRad);
+        const workshopLaserPreview =
+          laserPreviewActiveRef.current && curTool === 'laser' && installed.has('estop_tool');
+        roverRig.setFiringVisual(
+          workshopLaserPreview,
+          curTool,
+          elapsed,
+          workshopLaserPreview ? { x: 0.25, z: 0 } : null,
+          false,
+          manualSweepRad
+        );
         if (partFocusRef.current.active) {
           camera.position.x = THREE.MathUtils.damp(
             camera.position.x,
@@ -1884,7 +1983,7 @@ export const Rover3DGame: React.FC<Props> = ({
 
         if (events.arcIgnite) {
           if (curTool === 'laser') {
-            soundEngine.playLaserActivation(1.0);
+            soundEngine.playLaserActivation(1.05);
           } else {
             soundEngine.playArcIgniter();
           }
@@ -1896,7 +1995,9 @@ export const Rover3DGame: React.FC<Props> = ({
             events.treatmentTick.tool,
             curTool === 'flame' ? 12 : 8
           );
-          if (Math.random() < 0.45) {
+          if (events.treatmentTick.tool === 'laser') {
+            soundEngine.playLaserPulse(0.75);
+          } else if (Math.random() < 0.45) {
             soundEngine.playTreatment(events.treatmentTick.tool);
           }
         }
@@ -1907,10 +2008,14 @@ export const Rover3DGame: React.FC<Props> = ({
             events.weedEliminated.tool,
             18
           );
-          soundEngine.playTreatment(events.weedEliminated.tool);
+          if (events.weedEliminated.tool === 'laser') {
+            soundEngine.playLaserExcisionComplete();
+          } else {
+            soundEngine.playTreatment(events.weedEliminated.tool);
+          }
         }
         if (events.obstacleCollision) {
-          soundEngine.playAlert();
+          soundEngine.playObstacleCollision();
           envHandle.spawnTreatmentParticles(
             events.obstacleCollision.x,
             events.obstacleCollision.z,
@@ -1921,7 +2026,7 @@ export const Rover3DGame: React.FC<Props> = ({
             `[WARNING] Path Blocked — Rover halted after hitting ${events.obstacleCollision.label} (${events.obstacleCollision.distanceMm} mm, ${events.obstacleCollision.mode.toUpperCase()} mode).`
           );
         } else if (events.obstacleTriggered) {
-          soundEngine.playAlert();
+          soundEngine.playProximityHalt();
         }
         if (events.cropHit) {
           soundEngine.playAlert();
@@ -1990,11 +2095,13 @@ export const Rover3DGame: React.FC<Props> = ({
                 `[ALERT] Low Battery Alert — Active rover at ${extBatteryEvents.lowBatteryAlert.batteryPct}% (≤20%, speed ${extBatteryEvents.lowBatteryAlert.speedCmS} cm/s, draw ${extBatteryEvents.lowBatteryAlert.powerW} W).`
               );
             }
+            const fleetLaserPreview =
+              laserPreviewActiveRef.current && curTool === 'laser' && installed.has('estop_tool');
             roverRig.setFiringVisual(
-              heroNode.firing && installed.has('estop_tool'),
-              heroNode.tool,
+              Boolean((heroNode.firing || fleetLaserPreview) && installed.has('estop_tool')),
+              fleetLaserPreview ? 'laser' : heroNode.tool,
               elapsed,
-              null,
+              fleetLaserPreview ? { x: 0.25, z: 0 } : null,
               false
             );
           }
@@ -2010,10 +2117,18 @@ export const Rover3DGame: React.FC<Props> = ({
           fleetSim.step(dt);
         }
 
-        // Real-time continuous rover motor hum & fleet laser activation synthesis
+        // Real-time continuous rover motor whirring & laser activation synthesis
+        const terrainLoadFactor =
+          (engine.inMudPatch ? 1.2 : 1.0) *
+          (1 + Math.max(0, soilMoistureRef.current - 25) * 0.0014);
+
         if (estopRef.current) {
           soundEngine.stopMotorHum();
+          soundEngine.updateProximityWarning(null);
           prevFleetLaserFiring = false;
+          prevHeroToolFiring = false;
+          latestMotorSpeedMps = 0;
+          latestMotorTurnRadS = 0;
         } else if (heroControlledByFleetSim) {
           const fleetNodes = fleetSim.getSnapshot().nodes;
           const activeBotId =
@@ -2031,17 +2146,34 @@ export const Rover3DGame: React.FC<Props> = ({
               activeNode.tool === 'laser' &&
               (activeNode.device_id !== 'rover-01' || installed.has('estop_tool'))
           );
-          soundEngine.setMotorHum(activeSpeed, { firing: Boolean(activeNode?.firing) });
+          latestMotorSpeedMps = activeSpeed;
+          latestMotorTurnRadS = 0;
+          soundEngine.setMotorHum(activeSpeed, {
+            firing: Boolean(activeNode?.firing),
+            loadFactor: terrainLoadFactor,
+          });
           if (activeLaserFiring && !prevFleetLaserFiring) {
-            soundEngine.playLaserActivation(0.92);
+            soundEngine.playLaserActivation(0.95);
           }
           prevFleetLaserFiring = activeLaserFiring;
+          prevHeroToolFiring = Boolean(activeNode?.firing);
         } else {
           const heroFiring = engine.isToolFiring() && installed.has('estop_tool');
+          if (heroFiring && !prevHeroToolFiring && !events.arcIgnite) {
+            if (curTool === 'laser') {
+              soundEngine.playLaserActivation(1.05);
+            } else if (curTool === 'flame') {
+              soundEngine.playArcIgniter();
+            }
+          }
+          latestMotorSpeedMps = engine.linearVelMps;
+          latestMotorTurnRadS = engine.angularVelRadS;
           soundEngine.setMotorHum(engine.linearVelMps, {
             turnRateRadS: engine.angularVelRadS,
             firing: heroFiring,
+            loadFactor: terrainLoadFactor,
           });
+          prevHeroToolFiring = heroFiring;
           prevFleetLaserFiring = Boolean(heroFiring && curTool === 'laser');
         }
 
@@ -2061,11 +2193,13 @@ export const Rover3DGame: React.FC<Props> = ({
         roverRig.cameraFrustum.visible = installed.has('maixsense_cam');
         roverRig.tofBeam.visible = installed.has('imu_tof');
         if (!heroControlledByFleetSim) {
+          const fieldLaserPreview =
+            laserPreviewActiveRef.current && curTool === 'laser' && installed.has('estop_tool');
           roverRig.setFiringVisual(
-            engine.isToolFiring() && installed.has('estop_tool'),
+            (engine.isToolFiring() || fieldLaserPreview) && installed.has('estop_tool'),
             curTool,
             elapsed,
-            engine.activeWeedLocal,
+            fieldLaserPreview && !engine.activeWeedLocal ? { x: 0.25, z: 0 } : engine.activeWeedLocal,
             engine.isSparkPhase()
           );
         }
@@ -3511,6 +3645,45 @@ export const Rover3DGame: React.FC<Props> = ({
             beamCount: lidarRadarOpenRef.current ? 240 : 72,
           });
           setLidarScanFrame(nextLidarFrame);
+
+          if (!estopRef.current && !inControlRoomRef.current) {
+            const proxAlert = nextLidarFrame.alerts.find(
+              (a) =>
+                a.category !== 'crop_row' &&
+                (a.severity === 'warning' || a.severity === 'critical')
+            );
+            const tofMm = installed.has('imu_tof') ? nextHud.tofDistanceMm : 1999;
+            const tofEdgeM = tofMm < 1350 ? Math.max(0.04, tofMm / 1000) : Infinity;
+            const roverIsMoving =
+              Math.abs(latestMotorSpeedMps) > 0.035 ||
+              Math.abs(latestMotorTurnRadS) > 0.08;
+
+            if (proxAlert && (proxAlert.edgeDistanceM <= tofEdgeM || tofEdgeM === Infinity)) {
+              soundEngine.updateProximityWarning({
+                targetId: proxAlert.id,
+                severity: proxAlert.severity === 'critical' ? 'critical' : 'warning',
+                edgeDistanceM: proxAlert.edgeDistanceM,
+                relBearingDeg: proxAlert.relBearingDeg,
+                isMoving: roverIsMoving,
+                isHalted: nextHud.roverState === 'OBSTACLE_HOLD',
+              });
+            } else if (tofEdgeM < 1.35) {
+              soundEngine.updateProximityWarning({
+                targetId: 'tof-forward',
+                severity: tofEdgeM <= 0.58 ? 'critical' : 'warning',
+                edgeDistanceM: tofEdgeM,
+                relBearingDeg: 0,
+                isMoving: roverIsMoving,
+                isHalted: nextHud.roverState === 'OBSTACLE_HOLD',
+              });
+            } else {
+              soundEngine.updateProximityWarning(null);
+            }
+          } else {
+            soundEngine.updateProximityWarning(null);
+          }
+        } else {
+          soundEngine.updateProximityWarning(null);
         }
 
         // Push Recharts analytics & rolling telemetry stream (~2 Hz)
@@ -3571,6 +3744,7 @@ export const Rover3DGame: React.FC<Props> = ({
     return () => {
       disposed = true;
       soundEngine.stopMotorHum();
+      soundEngine.resetProximityState();
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       resizeObs.disconnect();
@@ -3740,6 +3914,57 @@ export const Rover3DGame: React.FC<Props> = ({
     });
   };
 
+  const toggleCustomPanel = () => {
+    setCustomPanelOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setRightPanelOpen(false);
+        setFpvExpanded(false);
+      }
+      return next;
+    });
+  };
+
+  const handleChangeCustomization = (next: SimulationRoverCustomization) => {
+    setCustomization(next);
+    if (next.chassisSkin !== customization.chassisSkin) {
+      const skin = getChassisSkinPreset(next.chassisSkin);
+      onLogRef.current?.(`[Customize] Applied chassis skin: ${skin.name} (${skin.finishSpec}).`);
+    } else if (next.lidarMount !== customization.lidarMount) {
+      const mount = getLidarMountPreset(next.lidarMount);
+      onLogRef.current?.(`[Customize] Switched LiDAR mount: ${mount.name} (+${mount.elevationMm} mm).`);
+    } else if (next.laserColor !== customization.laserColor) {
+      const laser = getLaserColorPreset(next.laserColor);
+      onLogRef.current?.(`[Customize] Set laser optics: ${laser.name} (${laser.wavelengthLabel}).`);
+    }
+  };
+
+  const handleTriggerLaserPreview = () => {
+    if (!installedSet.has('estop_tool')) return;
+    if (selectedTool !== 'laser') {
+      setSelectedTool('laser');
+    }
+    if (!soundEngine.isMuted()) {
+      soundEngine.unlock();
+      soundEngine.playLaserActivation(1.05);
+    }
+    if (laserPreviewTimerRef.current !== null) {
+      window.clearTimeout(laserPreviewTimerRef.current);
+    }
+    laserPreviewActiveRef.current = true;
+    setLaserPreviewActive(true);
+    laserPreviewTimerRef.current = window.setTimeout(() => {
+      laserPreviewActiveRef.current = false;
+      setLaserPreviewActive(false);
+      laserPreviewTimerRef.current = null;
+    }, 650);
+  };
+
+  const handleResetCustomization = () => {
+    setCustomization(DEFAULT_SIM_ROVER_CUSTOMIZATION);
+    onLogRef.current?.('[Customize] Reset chassis skin, LiDAR mount, and laser optics to defaults.');
+  };
+
   return (
     <div className="relative w-full h-[calc(100vh-56px)] min-h-[580px] overflow-hidden bg-[#18221e] select-none">
       {/* Dedicated isolated WebGL canvas container (zero React children) */}
@@ -3819,6 +4044,39 @@ export const Rover3DGame: React.FC<Props> = ({
                 LiDAR Radar
                 {lidarScanFrame.criticalCount > 0 ? ` (${lidarScanFrame.criticalCount} Crit)` : ''}
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleMute}
+              aria-pressed={!muted}
+              aria-label={muted ? 'Unmute Simulation Lab audio' : 'Mute Simulation Lab audio'}
+              title="Toggle Web Audio SFX: motor whirring, laser firing & obstacle proximity warnings (M)"
+              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
+                muted
+                  ? 'border-white/20 bg-[#111917]/90 text-slate-300 hover:border-white/40 hover:text-white'
+                  : lidarScanFrame.criticalCount > 0
+                  ? 'border-amber-300/80 bg-[#241b0d]/95 text-amber-100 hover:border-amber-200'
+                  : 'border-emerald-400/50 bg-[#111917]/92 text-emerald-200 hover:border-emerald-300'
+              }`}
+            >
+              {muted ? <VolumeX className="h-3.5 w-3.5 text-slate-400" /> : <Volume2 className="h-3.5 w-3.5 text-emerald-300" />}
+              <span>{muted ? 'Audio Muted' : 'Audio On'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleCustomPanel}
+              aria-pressed={customPanelOpen}
+              title="Customize rover chassis skin, LiDAR sensor mount, and precision laser color"
+              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
+                customPanelOpen
+                  ? 'border-emerald-300 bg-emerald-500 text-[#0c1d15]'
+                  : 'border-white/20 bg-[#111917]/90 text-white hover:border-emerald-300/60'
+              }`}
+            >
+              <Palette className="h-3.5 w-3.5" />
+              <span>Customize</span>
             </button>
 
             {/* Live Visual Battery Life Indicator (drains dynamically with rover speed & power load) */}
@@ -4363,6 +4621,22 @@ export const Rover3DGame: React.FC<Props> = ({
       />
       )}
 
+      {/* Rover Customization Drawer (Workshop + Field): chassis skins, LiDAR mounts, laser wavelength colors */}
+      {!webglError && (
+      <RoverCustomizationPanel
+        open={customPanelOpen}
+        customization={customization}
+        activeTool={selectedTool}
+        laserModuleInstalled={installedSet.has('estop_tool')}
+        laserPreviewActive={laserPreviewActive}
+        onChangeCustomization={handleChangeCustomization}
+        onSelectLaserTool={() => setSelectedTool('laser')}
+        onTriggerLaserPreview={handleTriggerLaserPreview}
+        onResetDefaults={handleResetCustomization}
+        onClose={() => setCustomPanelOpen(false)}
+      />
+      )}
+
       {/* Mission Complete Summary Overlay (only when DONE) */}
       {!webglError && phase === 'field' && hud.roverState === 'DONE' && (
         <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/45 p-4">
@@ -4466,6 +4740,7 @@ export const Rover3DGame: React.FC<Props> = ({
                       type="button"
                       onClick={() => {
                         setSelectedPartId(part.id);
+                        setCustomPanelOpen(false);
                         setRightPanelOpen(true);
                         setRightPanelTab('specs');
                         installPart(part.id);
@@ -4593,10 +4868,26 @@ export const Rover3DGame: React.FC<Props> = ({
 
                   <button
                     type="button"
+                    onClick={toggleCustomPanel}
+                    aria-pressed={customPanelOpen}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                      customPanelOpen
+                        ? 'bg-emerald-600/30 border border-emerald-400/50 text-emerald-200'
+                        : 'bg-white/10 hover:bg-white/15 text-slate-200'
+                    }`}
+                    title="Customize rover chassis skins, LiDAR sensor mounts, and laser color"
+                  >
+                    <Palette className="w-3.5 h-3.5" />
+                    <span>Customize</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => {
                       if (rightPanelOpen && rightPanelTab === 'analytics') {
                         setRightPanelOpen(false);
                       } else {
+                        setCustomPanelOpen(false);
                         setRightPanelOpen(true);
                         setRightPanelTab('analytics');
                       }
@@ -4614,7 +4905,13 @@ export const Rover3DGame: React.FC<Props> = ({
 
                   <button
                     type="button"
-                    onClick={() => setRightPanelOpen((o) => !o)}
+                    onClick={() =>
+                      setRightPanelOpen((o) => {
+                        const next = !o;
+                        if (next) setCustomPanelOpen(false);
+                        return next;
+                      })
+                    }
                     className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                       rightPanelOpen && rightPanelTab !== 'analytics'
                         ? 'bg-emerald-600/30 border border-emerald-400/50 text-emerald-200'
@@ -4702,6 +4999,7 @@ export const Rover3DGame: React.FC<Props> = ({
                       onClick={() => {
                         if (hud.roverState === 'ESTOP') {
                           engineRef.current.recoverFromEstop();
+                          soundEngine.playEstopClear();
                         } else {
                           engineRef.current.startOrPause();
                         }
@@ -4861,10 +5159,26 @@ export const Rover3DGame: React.FC<Props> = ({
 
                   <button
                     type="button"
+                    onClick={toggleCustomPanel}
+                    aria-pressed={customPanelOpen}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                      customPanelOpen
+                        ? 'bg-emerald-600/30 border border-emerald-400/50 text-emerald-200'
+                        : 'bg-white/10 hover:bg-white/15 text-slate-200'
+                    }`}
+                    title="Customize rover chassis skins, LiDAR sensor mounts, and laser color"
+                  >
+                    <Palette className="w-3.5 h-3.5" />
+                    <span>Customize</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => {
                       if (rightPanelOpen && rightPanelTab === 'analytics') {
                         setRightPanelOpen(false);
                       } else {
+                        setCustomPanelOpen(false);
                         setRightPanelOpen(true);
                         setRightPanelTab('analytics');
                       }
@@ -4886,6 +5200,7 @@ export const Rover3DGame: React.FC<Props> = ({
                       if (rightPanelOpen && rightPanelTab === 'camera') {
                         setRightPanelOpen(false);
                       } else {
+                        setCustomPanelOpen(false);
                         setRightPanelOpen(true);
                         setRightPanelTab('camera');
                       }
