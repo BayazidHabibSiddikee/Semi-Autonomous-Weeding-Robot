@@ -36,9 +36,18 @@ class RoverSoundEngine {
   private lastProximityTargetKey: string | null = null;
   private lastProximityEdgeDistM = Infinity;
   private stationaryBeepCount = 0;
+  private lastBatteryAlertAtMs = 0;
 
   private ensureContext(allowCreate = true): AudioContext | null {
     if (this.muted) return null;
+    return this.ensureAlertContext(allowCreate, false);
+  }
+
+  private ensureAlertContext(
+    allowCreate = true,
+    bypassGlobalMute = false
+  ): AudioContext | null {
+    if (this.muted && !bypassGlobalMute) return null;
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
       if (!allowCreate) return null;
@@ -82,8 +91,8 @@ class RoverSoundEngine {
    * Warm up/unlock the Web Audio context synchronously inside a user gesture
    * so continuous motor hum and proximity chimes can start without autoplay blocks.
    */
-  unlock() {
-    if (this.muted || typeof window === 'undefined') return;
+  unlock(bypassGlobalMute = false) {
+    if ((this.muted && !bypassGlobalMute) || typeof window === 'undefined') return;
     if (!this.ctx) {
       const AudioCtx =
         window.AudioContext ||
@@ -536,7 +545,7 @@ class RoverSoundEngine {
   /**
    * Dedicated synthetic laser diode capacitor charge + optical excision beam strike.
    */
-  playLaserActivation(intensity = 1.0) {
+  playLaserActivation(intensity = 1.0, pulseDurationMs = 65) {
     const nowMs = performance.now();
     if (nowMs - this.lastLaserAtMs < 95) return;
     this.lastLaserAtMs = nowMs;
@@ -545,46 +554,49 @@ class RoverSoundEngine {
     if (!ctx) return;
     const now = ctx.currentTime;
     const amp = Math.max(0.5, Math.min(1.4, intensity));
+    const durScale = Math.max(0.6, Math.min(1.75, 0.65 + (pulseDurationMs / 250) * 1.1));
+    const sweepDur = 0.21 * durScale;
 
     // Layer 1: Diode capacitor chirp + beam discharge sweep through resonant bandpass
     const beamOsc = ctx.createOscillator();
     beamOsc.type = 'sawtooth';
     beamOsc.frequency.setValueAtTime(520, now);
     beamOsc.frequency.exponentialRampToValueAtTime(1920, now + 0.032);
-    beamOsc.frequency.exponentialRampToValueAtTime(250, now + 0.21);
+    beamOsc.frequency.exponentialRampToValueAtTime(250, now + sweepDur);
 
     const beamFilter = ctx.createBiquadFilter();
     beamFilter.type = 'bandpass';
     beamFilter.frequency.setValueAtTime(1650, now);
-    beamFilter.frequency.exponentialRampToValueAtTime(540, now + 0.21);
+    beamFilter.frequency.exponentialRampToValueAtTime(540, now + sweepDur);
     beamFilter.Q.setValueAtTime(2.6, now);
 
     const beamGain = ctx.createGain();
     beamGain.gain.setValueAtTime(0.001, now);
     beamGain.gain.linearRampToValueAtTime(0.105 * amp, now + 0.014);
-    beamGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    beamGain.gain.exponentialRampToValueAtTime(0.001, now + sweepDur + 0.01);
 
     beamOsc.connect(beamFilter);
     beamFilter.connect(beamGain);
     beamGain.connect(ctx.destination);
     beamOsc.start(now);
-    beamOsc.stop(now + 0.23);
+    beamOsc.stop(now + sweepDur + 0.025);
 
     // Layer 2: High-frequency coherent harmonic shimmer
+    const shimmerDur = 0.16 * durScale;
     const shimmerOsc = ctx.createOscillator();
     shimmerOsc.type = 'sine';
     shimmerOsc.frequency.setValueAtTime(2460, now);
-    shimmerOsc.frequency.exponentialRampToValueAtTime(1380, now + 0.16);
+    shimmerOsc.frequency.exponentialRampToValueAtTime(1380, now + shimmerDur);
 
     const shimmerGain = ctx.createGain();
     shimmerGain.gain.setValueAtTime(0.001, now);
     shimmerGain.gain.linearRampToValueAtTime(0.044 * amp, now + 0.012);
-    shimmerGain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+    shimmerGain.gain.exponentialRampToValueAtTime(0.001, now + shimmerDur + 0.01);
 
     shimmerOsc.connect(shimmerGain);
     shimmerGain.connect(ctx.destination);
     shimmerOsc.start(now);
-    shimmerOsc.stop(now + 0.18);
+    shimmerOsc.stop(now + shimmerDur + 0.025);
 
     // Layer 3: Relay/shutter micro-transient punch
     const thumpOsc = ctx.createOscillator();
@@ -605,20 +617,22 @@ class RoverSoundEngine {
   /**
    * Rhythmic sustained ablation micro-pulse while the laser beam tracks a target weed.
    */
-  playLaserPulse(intensity = 0.72) {
+  playLaserPulse(intensity = 0.72, pulseDurationMs = 65) {
     const nowMs = performance.now();
-    if (nowMs - this.lastLaserPulseAtMs < 90 || nowMs - this.lastLaserAtMs < 110) return;
+    const minIntervalMs = Math.max(55, Math.min(180, pulseDurationMs * 0.95));
+    if (nowMs - this.lastLaserPulseAtMs < minIntervalMs || nowMs - this.lastLaserAtMs < 110) return;
     this.lastLaserPulseAtMs = nowMs;
 
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
     const amp = Math.max(0.4, Math.min(1.1, intensity));
+    const pulseDurS = Math.max(0.045, Math.min(0.18, (pulseDurationMs / 1000) * 0.9));
 
     const pulseOsc = ctx.createOscillator();
     pulseOsc.type = 'sawtooth';
     pulseOsc.frequency.setValueAtTime(1280, now);
-    pulseOsc.frequency.exponentialRampToValueAtTime(420, now + 0.07);
+    pulseOsc.frequency.exponentialRampToValueAtTime(420, now + pulseDurS);
 
     const pulseFilter = ctx.createBiquadFilter();
     pulseFilter.type = 'bandpass';
@@ -628,13 +642,13 @@ class RoverSoundEngine {
     const pulseGain = ctx.createGain();
     pulseGain.gain.setValueAtTime(0.001, now);
     pulseGain.gain.linearRampToValueAtTime(0.048 * amp, now + 0.008);
-    pulseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    pulseGain.gain.exponentialRampToValueAtTime(0.001, now + pulseDurS + 0.005);
 
     pulseOsc.connect(pulseFilter);
     pulseFilter.connect(pulseGain);
     pulseGain.connect(ctx.destination);
     pulseOsc.start(now);
-    pulseOsc.stop(now + 0.085);
+    pulseOsc.stop(now + pulseDurS + 0.015);
   }
 
   /**
@@ -811,6 +825,77 @@ class RoverSoundEngine {
     gain.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + 0.19);
+  }
+
+  /**
+   * Optional Control Center telemetry chime when a rover drops below the
+   * configured auto-recharge battery threshold. Uses a gentle lowpass envelope
+   * and an anti-spam cooldown so simultaneous low-battery events merge cleanly.
+   */
+  playBatteryThresholdAlert(options?: {
+    critical?: boolean;
+    test?: boolean;
+    bypassGlobalMute?: boolean;
+  }): boolean {
+    const nowMs = performance.now();
+    if (!options?.test && nowMs - this.lastBatteryAlertAtMs < 1100) {
+      return false;
+    }
+
+    const ctx = this.ensureAlertContext(true, Boolean(options?.bypassGlobalMute));
+    if (!ctx) return false;
+
+    this.lastBatteryAlertAtMs = nowMs;
+    const now = ctx.currentTime;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(options?.critical ? 2600 : 2200, now);
+    filter.Q.setValueAtTime(1.1, now);
+    filter.connect(ctx.destination);
+
+    const sequence = options?.critical
+      ? [
+          { offset: 0, freq: 932.33, endFreq: 698.46, dur: 0.11, peak: 0.085 },
+          { offset: 0.145, freq: 932.33, endFreq: 698.46, dur: 0.11, peak: 0.085 },
+          { offset: 0.29, freq: 1046.5, endFreq: 783.99, dur: 0.16, peak: 0.09 },
+        ]
+      : [
+          { offset: 0, freq: 783.99, endFreq: 659.25, dur: 0.105, peak: 0.075 },
+          { offset: 0.135, freq: 587.33, endFreq: 880.0, dur: 0.15, peak: 0.08 },
+        ];
+
+    for (const step of sequence) {
+      const t = now + step.offset;
+      const mainOsc = ctx.createOscillator();
+      const overtoneOsc = ctx.createOscillator();
+      const overtoneGain = ctx.createGain();
+      const env = ctx.createGain();
+
+      mainOsc.type = 'triangle';
+      mainOsc.frequency.setValueAtTime(step.freq, t);
+      mainOsc.frequency.exponentialRampToValueAtTime(step.endFreq, t + step.dur * 0.8);
+
+      overtoneOsc.type = 'sine';
+      overtoneOsc.frequency.setValueAtTime(step.freq * 1.5, t);
+      overtoneGain.gain.setValueAtTime(0.22, t);
+
+      env.gain.setValueAtTime(0.0008, t);
+      env.gain.linearRampToValueAtTime(step.peak, t + 0.014);
+      env.gain.exponentialRampToValueAtTime(0.0008, t + step.dur);
+
+      mainOsc.connect(env);
+      overtoneOsc.connect(overtoneGain);
+      overtoneGain.connect(env);
+      env.connect(filter);
+
+      mainOsc.start(t);
+      overtoneOsc.start(t);
+      mainOsc.stop(t + step.dur + 0.015);
+      overtoneOsc.stop(t + step.dur + 0.015);
+    }
+
+    return true;
   }
 
   playMissionComplete() {

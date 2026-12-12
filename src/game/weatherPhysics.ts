@@ -20,10 +20,25 @@ export interface WeatherPathfindingImpact {
   windDriftDegPerSec: number;
   lateralSlipCm: number;
   lidarRangeFactor: number; // 0.55..1.00
+  soilTractionPct: number; // 46..100
+  tractionMultiplier: number; // 0.46..1.00
+  effectiveMoisturePct: number; // 0..100
+  rollingDragFactor: number; // 1.00..1.48
+  slipRiskLabel: string;
   conditionLabel: string;
   rainLabel: string;
   compassLabel: string;
 }
+
+export interface SoilTractionResult {
+  soilTractionPct: number;
+  tractionMultiplier: number;
+  effectiveMoisturePct: number;
+  rollingDragFactor: number;
+  slipRiskLabel: string;
+}
+
+export const WEATHER_SYNC_EVENT = 'agrirover-weather-updated';
 
 const COMPASS_POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 
@@ -61,10 +76,104 @@ export function normalizeWeatherConfig(
   };
 }
 
+export function loadSavedWeatherConfig(): WeatherOverlayConfig {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(WEATHER_OVERLAY_STORAGE_KEY);
+      if (raw) {
+        return normalizeWeatherConfig(JSON.parse(raw) as Partial<WeatherOverlayConfig>);
+      }
+    }
+  } catch {
+    // ignore invalid storage payload
+  }
+  return { ...DEFAULT_WEATHER_OVERLAY_CONFIG };
+}
+
+export function saveWeatherOverlayConfig(cfg: WeatherOverlayConfig, broadcast = true): WeatherOverlayConfig {
+  const normalized = normalizeWeatherConfig(cfg);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(WEATHER_OVERLAY_STORAGE_KEY, JSON.stringify(normalized));
+    }
+    if (broadcast && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent<WeatherOverlayConfig>(WEATHER_SYNC_EVENT, { detail: normalized }));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+  return normalized;
+}
+
+export function computeWeatherSoilTraction(
+  cfg: WeatherOverlayConfig,
+  baseMoisturePct = 32,
+  compactionPct = 45
+): SoilTractionResult {
+  const clampedBase = Math.max(0, Math.min(100, baseMoisturePct));
+  const clampedComp = Math.max(0, Math.min(100, compactionPct));
+  const rainNorm = cfg.enabled ? Math.max(0, Math.min(1, cfg.rainIntensityPct / 100)) : 0;
+
+  const rainWetnessAdd = rainNorm * 52;
+  const effectiveMoisturePct = Math.round(
+    Math.max(0, Math.min(100, clampedBase + rainWetnessAdd * (1 - clampedBase / 180)))
+  );
+
+  // Optimal firmness near 25-35% moisture & higher compaction; loose dry or wet saturated mud drops wheel grip
+  const dryLoosePenalty =
+    effectiveMoisturePct < 20
+      ? ((20 - effectiveMoisturePct) / 20) * 0.05
+      : 0;
+  const wetSaturationPenalty =
+    effectiveMoisturePct > 35
+      ? Math.pow((effectiveMoisturePct - 35) / 65, 1.15) * 0.42
+      : 0;
+  const softSoilPenalty =
+    Math.max(0, (48 - clampedComp) / 48) * (0.04 + (effectiveMoisturePct / 100) * 0.11);
+  const rainFilmPenalty = rainNorm * 0.08;
+
+  const tractionMultiplier = Number(
+    Math.max(
+      0.46,
+      Math.min(1.0, 1.0 - dryLoosePenalty - wetSaturationPenalty - softSoilPenalty - rainFilmPenalty)
+    ).toFixed(2)
+  );
+  const soilTractionPct = Math.round(tractionMultiplier * 100);
+  const rollingDragFactor = Number(
+    Math.max(
+      1.0,
+      Math.min(
+        1.48,
+        1.0 + Math.max(0, effectiveMoisturePct - 28) * 0.0045 + Math.max(0, 50 - clampedComp) * 0.0022
+      )
+    ).toFixed(2)
+  );
+
+  const slipRiskLabel =
+    soilTractionPct >= 86
+      ? 'Optimal Grip'
+      : soilTractionPct >= 72
+      ? 'Damp Slip'
+      : soilTractionPct >= 58
+      ? 'Slick Mud'
+      : 'Hydroplane Slip';
+
+  return {
+    soilTractionPct,
+    tractionMultiplier,
+    effectiveMoisturePct,
+    rollingDragFactor,
+    slipRiskLabel,
+  };
+}
+
 export function computeWeatherPathfindingImpact(
-  cfg: WeatherOverlayConfig
+  cfg: WeatherOverlayConfig,
+  baseMoisturePct = 32,
+  compactionPct = 45
 ): WeatherPathfindingImpact {
   const compassLabel = formatWindCompassLabel(cfg.windDirectionDeg);
+  const traction = computeWeatherSoilTraction(cfg, baseMoisturePct, compactionPct);
 
   if (!cfg.enabled) {
     return {
@@ -73,6 +182,11 @@ export function computeWeatherPathfindingImpact(
       windDriftDegPerSec: 0,
       lateralSlipCm: 0,
       lidarRangeFactor: 1.0,
+      soilTractionPct: traction.soilTractionPct,
+      tractionMultiplier: traction.tractionMultiplier,
+      effectiveMoisturePct: traction.effectiveMoisturePct,
+      rollingDragFactor: traction.rollingDragFactor,
+      slipRiskLabel: traction.slipRiskLabel,
       conditionLabel: 'Overlay Off',
       rainLabel: 'Dry',
       compassLabel,
@@ -94,7 +208,9 @@ export function computeWeatherPathfindingImpact(
   );
 
   const windDriftDegPerSec = Number((windNorm * 7.5 + windNorm * rainNorm * 3.0).toFixed(2));
-  const lateralSlipCm = Number((rainNorm * 9.5 + windNorm * 2.8).toFixed(1));
+  const lateralSlipCm = Number(
+    (rainNorm * 9.5 + windNorm * 2.8 + (1 - traction.tractionMultiplier) * 8.5).toFixed(1)
+  );
 
   const pathfindingEfficiencyPct = Math.round(
     Math.max(36, Math.min(100, 100 - windNorm * 24 - rainNorm * 34 - windNorm * rainNorm * 8))
@@ -126,6 +242,11 @@ export function computeWeatherPathfindingImpact(
     windDriftDegPerSec,
     lateralSlipCm,
     lidarRangeFactor,
+    soilTractionPct: traction.soilTractionPct,
+    tractionMultiplier: traction.tractionMultiplier,
+    effectiveMoisturePct: traction.effectiveMoisturePct,
+    rollingDragFactor: traction.rollingDragFactor,
+    slipRiskLabel: traction.slipRiskLabel,
     conditionLabel,
     rainLabel,
     compassLabel,

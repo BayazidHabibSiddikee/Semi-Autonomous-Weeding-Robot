@@ -20,6 +20,12 @@ import {
   Gauge,
   Activity,
   Flag,
+  Battery,
+  BatteryCharging,
+  BatteryWarning,
+  ChevronDown,
+  ArrowUpRight,
+  Zap,
 } from 'lucide-react';
 import {
   LineChart,
@@ -132,6 +138,7 @@ import { FishPondSpec } from '../game/worldLayout';
 import { soundEngine } from '../game/soundEngine';
 import { FleetEfficiencyMetricPanel } from './FleetEfficiencyMetricPanel';
 import { FleetTelemetryView } from './FleetTelemetryView';
+import { SoilDiagnosticsDashboardPanel } from './SoilDiagnosticsDashboardPanel';
 import { D3MissionSuccessRateChart, MissionSuccessTimeSeriesPoint } from './D3MissionSuccessRateChart';
 import { D3MissionCompletionETAChart } from './D3MissionCompletionETAChart';
 import { FleetReplayPanel, FleetReplayFrame, FleetReplayRobotPose } from './FleetReplayPanel';
@@ -143,13 +150,17 @@ import {
 } from './ScenarioPresetsPanel';
 import {
   WeatherOverlayConfig,
+  WEATHER_SYNC_EVENT,
   computeWeatherPathfindingImpact,
+  normalizeWeatherConfig,
+  saveWeatherOverlayConfig,
 } from '../game/weatherPhysics';
 
 interface Props {
   estopActive: boolean;
   sharedFleetSimulator?: FleetDigitalTwinSimulator;
   onLogEvent: (msg: string) => void;
+  onOpenControlCenter?: () => void;
 }
 
 interface Obstacle {
@@ -483,6 +494,7 @@ export const NavigationWorkbench: React.FC<Props> = ({
   estopActive,
   sharedFleetSimulator,
   onLogEvent,
+  onOpenControlCenter,
 }) => {
   const localFleetSimRef = useRef<FleetDigitalTwinSimulator | null>(null);
   const fleetSim = useMemo(() => {
@@ -706,7 +718,13 @@ export const NavigationWorkbench: React.FC<Props> = ({
   const [heatmapLayerMode, setHeatmapLayerMode] = useState<HeatmapOverlayMode>(() => {
     try {
       const saved = window.localStorage.getItem('agrirover_d3_heatmap_mode_v1');
-      if (saved === 'weed_density' || saved === 'coverage' || saved === 'off') {
+      if (
+        saved === 'weed_density' ||
+        saved === 'coverage' ||
+        saved === 'soil_moisture' ||
+        saved === 'soil_compaction' ||
+        saved === 'off'
+      ) {
         return saved;
       }
     } catch {
@@ -803,11 +821,74 @@ export const NavigationWorkbench: React.FC<Props> = ({
     return () => window.clearInterval(timer);
   }, []);
 
-  const lowBatteryRobots = useMemo(() => {
-    return fleetSnapshot.nodes.filter(
-      (n) => n.role === 'weeding' && (n.payload.battery_pct ?? 100) <= lowBatteryThreshold
+  const [showBatteryBadgeDetail, setShowBatteryBadgeDetail] = useState<boolean>(false);
+
+  const fleetBatteryAlertSummary = useMemo(() => {
+    const autoRechargeThresholdPct = fleetSnapshot.auto_recharge.threshold_pct;
+    const lowWarnThresholdPct = Math.max(
+      fleetSnapshot.auto_recharge.low_battery_warning_pct,
+      lowBatteryThreshold
     );
-  }, [fleetSnapshot.nodes, lowBatteryThreshold]);
+    const resumeTargetPct = fleetSnapshot.auto_recharge.resume_target_pct;
+    const nodes = fleetSnapshot.nodes;
+
+    const criticalBots = nodes.filter(
+      (n) =>
+        (n.payload.battery_pct ?? 100) < autoRechargeThresholdPct &&
+        !n.payload.recharging &&
+        n.command_mode !== 'charge'
+    );
+    const warningBots = nodes.filter(
+      (n) =>
+        (n.payload.battery_pct ?? 100) >= autoRechargeThresholdPct &&
+        (n.payload.battery_pct ?? 100) < lowWarnThresholdPct &&
+        !n.payload.recharging &&
+        n.command_mode !== 'charge'
+    );
+    const rechargingBots = nodes.filter(
+      (n) =>
+        Boolean(n.payload.recharging) ||
+        Boolean(n.payload.auto_recharge_triggered) ||
+        n.command_mode === 'charge'
+    );
+    const sortedNodes = [...nodes].sort(
+      (a, b) => (a.payload.battery_pct ?? 100) - (b.payload.battery_pct ?? 100)
+    );
+    const minBot = sortedNodes[0] ?? null;
+    const avgBatteryPct =
+      nodes.length > 0
+        ? Math.round(
+            nodes.reduce((sum, n) => sum + (n.payload.battery_pct ?? 100), 0) / nodes.length
+          )
+        : 100;
+    const attentionBots = [...criticalBots, ...warningBots].sort(
+      (a, b) => (a.payload.battery_pct ?? 100) - (b.payload.battery_pct ?? 100)
+    );
+    const severity: 'critical' | 'warning' | 'recharging' | 'nominal' =
+      criticalBots.length > 0
+        ? 'critical'
+        : warningBots.length > 0
+        ? 'warning'
+        : rechargingBots.length > 0
+        ? 'recharging'
+        : 'nominal';
+
+    return {
+      autoRechargeEnabled: fleetSnapshot.auto_recharge.enabled,
+      autoRechargeThresholdPct,
+      lowWarnThresholdPct,
+      resumeTargetPct,
+      criticalBots,
+      warningBots,
+      rechargingBots,
+      attentionBots,
+      sortedNodes,
+      minBot,
+      avgBatteryPct,
+      estEnduranceMin: fleetSnapshot.battery_discharge_summary.estimated_endurance_min,
+      severity,
+    };
+  }, [fleetSnapshot, lowBatteryThreshold]);
   const [multiVizConfig, setMultiVizConfig] = useState<MultiWeedingVisualizationConfig>(() => {
     try {
       const raw = window.localStorage.getItem('agrirover_multi_weeding_viz_v1');
@@ -861,10 +942,30 @@ export const NavigationWorkbench: React.FC<Props> = ({
     [mapSnapshotToWeedingBots]
   );
 
+  const handleDockLowBatteryBots = useCallback(
+    (botIds: string[]) => {
+      if (estopActive) {
+        onLogEvent('[Battery Guard] Dock dispatch blocked while Software E-Stop is active.');
+        return;
+      }
+      const uniqueIds = Array.from(new Set(botIds));
+      if (uniqueIds.length === 0) return;
+      for (const id of uniqueIds) {
+        fleetSim.setBotCommand(id, 'charge');
+      }
+      handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+      onLogEvent(
+        `[Battery Guard] High-priority dock command dispatched to ${uniqueIds.join(', ')}.`
+      );
+    },
+    [estopActive, fleetSim, handleFleetSnapshotUpdate, onLogEvent]
+  );
+
   const handleWeatherConfigChange = useCallback(
     (next: WeatherOverlayConfig, logMessage?: string) => {
-      setWeatherConfig(next);
-      fleetSim.setWeatherConditions(next);
+      const saved = saveWeatherOverlayConfig(next, true);
+      setWeatherConfig(saved);
+      fleetSim.setWeatherConditions(saved);
       handleFleetSnapshotUpdate(fleetSim.getSnapshot());
       if (logMessage) {
         onLogEvent(logMessage);
@@ -872,6 +973,31 @@ export const NavigationWorkbench: React.FC<Props> = ({
     },
     [fleetSim, handleFleetSnapshotUpdate, onLogEvent]
   );
+
+  useEffect(() => {
+    const onWeatherSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<WeatherOverlayConfig>).detail;
+      if (!detail) return;
+      const normalized = normalizeWeatherConfig(detail);
+      setWeatherConfig((prev) => {
+        if (
+          prev.enabled === normalized.enabled &&
+          prev.windSpeedKmh === normalized.windSpeedKmh &&
+          prev.windDirectionDeg === normalized.windDirectionDeg &&
+          prev.rainIntensityPct === normalized.rainIntensityPct
+        ) {
+          return prev;
+        }
+        fleetSim.setWeatherConditions(normalized);
+        handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+        return normalized;
+      });
+    };
+    window.addEventListener(WEATHER_SYNC_EVENT, onWeatherSync);
+    return () => {
+      window.removeEventListener(WEATHER_SYNC_EVENT, onWeatherSync);
+    };
+  }, [fleetSim, handleFleetSnapshotUpdate]);
 
   const handleChangeMultiVizConfig = useCallback(
     (next: MultiWeedingVisualizationConfig) => {
@@ -917,6 +1043,10 @@ export const NavigationWorkbench: React.FC<Props> = ({
           ? '[D3 Heatmap] Switched to Historical Weed Density vs. Cleared Zones overlay.'
           : nextMode === 'coverage'
           ? '[D3 Heatmap] Switched to Live Fleet Sweep Coverage passes overlay.'
+          : nextMode === 'soil_moisture'
+          ? '[D3 Heatmap] Switched to Real-Time Volumetric Soil Moisture overlay.'
+          : nextMode === 'soil_compaction'
+          ? '[D3 Heatmap] Switched to Real-Time Soil Compaction & Wheel Stress overlay.'
           : '[D3 Heatmap] Heatmap overlay hidden.'
       );
     },
@@ -3914,25 +4044,115 @@ export const NavigationWorkbench: React.FC<Props> = ({
 
   return (
     <div className="space-y-6">
-      {lowBatteryRobots.length > 0 && (
-        <div className="rounded-lg border border-amber-400 bg-amber-50 px-4 py-3 flex items-center justify-between text-amber-900 text-xs font-mono shadow-xs">
-          <div className="flex items-center gap-2.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-600 animate-ping shrink-0" />
-            <span className="font-semibold">
-              LOW BATTERY ALERT ({lowBatteryThreshold}% threshold): {lowBatteryRobots.map((r) => `${r.device_id.replace('rover-', 'R')} (${Math.round(r.payload.battery_pct)}%)`).join(', ')} reached low SoC limit!
+      {(fleetBatteryAlertSummary.severity === 'critical' ||
+        fleetBatteryAlertSummary.severity === 'warning') && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          className={`rounded-lg border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs shadow-xs ${
+            fleetBatteryAlertSummary.severity === 'critical'
+              ? 'border-rose-400 bg-rose-50/95 text-rose-950'
+              : 'border-amber-400 bg-amber-50/95 text-amber-950'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
+              <span
+                className={`absolute inline-flex h-full w-full rounded-full animate-telemetry-ring ${
+                  fleetBatteryAlertSummary.severity === 'critical'
+                    ? 'bg-rose-500'
+                    : 'bg-amber-500'
+                }`}
+              />
+              <span
+                className={`relative inline-flex h-2.5 w-2.5 rounded-full ${
+                  fleetBatteryAlertSummary.severity === 'critical'
+                    ? 'bg-rose-600'
+                    : 'bg-amber-600'
+                }`}
+              />
+            </span>
+            <BatteryWarning
+              className={`w-4 h-4 shrink-0 animate-telemetry-pulse-warn ${
+                fleetBatteryAlertSummary.severity === 'critical'
+                  ? 'text-rose-700'
+                  : 'text-amber-700'
+              }`}
+            />
+            <span
+              className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-bold uppercase tracking-wider shrink-0 ${
+                fleetBatteryAlertSummary.severity === 'critical'
+                  ? 'bg-rose-600 text-white'
+                  : 'bg-amber-600 text-white'
+              }`}
+            >
+              {fleetBatteryAlertSummary.severity === 'critical'
+                ? `HIGH PRIORITY · ${fleetBatteryAlertSummary.criticalBots.length} CRITICAL`
+                : `FLEET WARNING · ${fleetBatteryAlertSummary.warningBots.length} LOW`}
+            </span>
+            <span className="font-mono font-semibold truncate">
+              {fleetBatteryAlertSummary.attentionBots
+                .map(
+                  (r) =>
+                    `${r.device_id.replace('rover-', 'R')} (${Math.round(
+                      r.payload.battery_pct
+                    )}%)`
+                )
+                .join(', ')}{' '}
+              below{' '}
+              {fleetBatteryAlertSummary.severity === 'critical'
+                ? `${fleetBatteryAlertSummary.autoRechargeThresholdPct}% auto-recharge`
+                : `${fleetBatteryAlertSummary.lowWarnThresholdPct}% warning`}{' '}
+              threshold
             </span>
           </div>
-          <span className="text-amber-800 text-[11px]">
-            Return units to Central Hub dock for recharging
-          </span>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={estopActive}
+              onClick={() =>
+                handleDockLowBatteryBots(
+                  fleetBatteryAlertSummary.attentionBots.map((b) => b.device_id)
+                )
+              }
+              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed flex items-center gap-1 ${
+                fleetBatteryAlertSummary.severity === 'critical'
+                  ? 'bg-rose-600 hover:bg-rose-700 border-rose-700 text-white'
+                  : 'bg-amber-600 hover:bg-amber-700 border-amber-700 text-white'
+              }`}
+              title="Dispatch all low-battery units to the Solar Charging Station"
+            >
+              <Zap className="w-3 h-3" />
+              <span>Dock Low Units</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowBatteryBadgeDetail(true)}
+              className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-white/90 hover:bg-white border border-current/20 text-current transition-colors cursor-pointer"
+            >
+              Inspect Fleet
+            </button>
+            {onOpenControlCenter && (
+              <button
+                type="button"
+                onClick={onOpenControlCenter}
+                className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-white/90 hover:bg-white border border-current/20 text-current transition-colors flex items-center gap-1 cursor-pointer"
+              >
+                <span>Thresholds</span>
+                <ArrowUpRight className="w-3 h-3" />
+              </button>
+            )}
+          </div>
         </div>
       )}
 
       {/* Interactive 3D Engineering Shop — Part-by-Part Rover Builder & Hardware Modification Studio */}
       <RoverEngineeringShop onLogEvent={onLogEvent} />
 
-      {/* Top Telemetry Ribbon */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-emerald-900/10 pb-4">
+      <div>
+        {/* Top Telemetry Ribbon */}
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-emerald-900/10 pb-4">
         <div>
           <h2 className="text-xl font-semibold tracking-tight text-slate-900">
             Navigation Sector Commissioning &amp; Fail-Safe Workbench
@@ -3998,6 +4218,138 @@ export const NavigationWorkbench: React.FC<Props> = ({
             )}
           </button>
 
+          {/* Dedicated High-Priority Fleet Battery Warning Notification Badge */}
+          <button
+            type="button"
+            aria-expanded={showBatteryBadgeDetail}
+            aria-label={`Fleet battery situational awareness: ${
+              fleetBatteryAlertSummary.severity === 'critical'
+                ? `${fleetBatteryAlertSummary.criticalBots.length} critical units below ${fleetBatteryAlertSummary.autoRechargeThresholdPct}%`
+                : fleetBatteryAlertSummary.severity === 'warning'
+                ? `${fleetBatteryAlertSummary.warningBots.length} low battery warnings below ${fleetBatteryAlertSummary.lowWarnThresholdPct}%`
+                : fleetBatteryAlertSummary.severity === 'recharging'
+                ? `${fleetBatteryAlertSummary.rechargingBots.length} units recharging`
+                : `Fleet average ${fleetBatteryAlertSummary.avgBatteryPct} percent nominal`
+            }. Click to toggle detailed breakdown.`}
+            onClick={() => setShowBatteryBadgeDetail((prev) => !prev)}
+            title={`Fleet Avg ${fleetBatteryAlertSummary.avgBatteryPct}% · Lowest: ${
+              fleetBatteryAlertSummary.minBot
+                ? `${fleetBatteryAlertSummary.minBot.device_id} (${Math.round(
+                    fleetBatteryAlertSummary.minBot.payload.battery_pct
+                  )}%)`
+                : 'n/a'
+            } · Warn <${fleetBatteryAlertSummary.lowWarnThresholdPct}% · Auto-Chg <${
+              fleetBatteryAlertSummary.autoRechargeThresholdPct
+            }% — Click for per-unit battery diagnostics`}
+            className={`relative px-3 py-1.5 text-xs rounded-lg border transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 cursor-pointer ${
+              fleetBatteryAlertSummary.severity === 'critical'
+                ? 'bg-rose-50 border-rose-400 text-rose-950 font-semibold hover:bg-rose-100'
+                : fleetBatteryAlertSummary.severity === 'warning'
+                ? 'bg-amber-50 border-amber-400 text-amber-950 font-semibold hover:bg-amber-100'
+                : fleetBatteryAlertSummary.severity === 'recharging'
+                ? 'bg-sky-50 border-sky-300 text-sky-950 font-semibold hover:bg-sky-100'
+                : 'bg-white border-[#174D36]/15 text-[#174D36] font-medium hover:border-emerald-300'
+            }`}
+          >
+            {(fleetBatteryAlertSummary.severity === 'critical' ||
+              fleetBatteryAlertSummary.severity === 'warning' ||
+              fleetBatteryAlertSummary.severity === 'recharging') && (
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none absolute -inset-[1px] rounded-lg border-2 ${
+                  fleetBatteryAlertSummary.severity === 'critical'
+                    ? 'border-rose-500 animate-telemetry-border-warn'
+                    : fleetBatteryAlertSummary.severity === 'warning'
+                    ? 'border-amber-500 animate-telemetry-border-warn'
+                    : 'border-sky-500 animate-telemetry-border-recharge'
+                }`}
+              />
+            )}
+
+            <span className="relative z-10 inline-flex items-center gap-1.5">
+              {(fleetBatteryAlertSummary.severity === 'critical' ||
+                fleetBatteryAlertSummary.severity === 'warning' ||
+                fleetBatteryAlertSummary.severity === 'recharging') && (
+                <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+                  <span
+                    className={`absolute inline-flex h-full w-full rounded-full animate-telemetry-ring ${
+                      fleetBatteryAlertSummary.severity === 'critical'
+                        ? 'bg-rose-500'
+                        : fleetBatteryAlertSummary.severity === 'warning'
+                        ? 'bg-amber-500'
+                        : 'bg-sky-500'
+                    }`}
+                  />
+                  <span
+                    className={`relative inline-flex h-2 w-2 rounded-full ${
+                      fleetBatteryAlertSummary.severity === 'critical'
+                        ? 'bg-rose-600'
+                        : fleetBatteryAlertSummary.severity === 'warning'
+                        ? 'bg-amber-600'
+                        : 'bg-sky-600'
+                    }`}
+                  />
+                </span>
+              )}
+
+              {fleetBatteryAlertSummary.severity === 'critical' ||
+              fleetBatteryAlertSummary.severity === 'warning' ? (
+                <BatteryWarning
+                  className={`w-3.5 h-3.5 shrink-0 animate-telemetry-pulse-warn ${
+                    fleetBatteryAlertSummary.severity === 'critical'
+                      ? 'text-rose-700'
+                      : 'text-amber-700'
+                  }`}
+                />
+              ) : fleetBatteryAlertSummary.severity === 'recharging' ? (
+                <BatteryCharging className="w-3.5 h-3.5 shrink-0 text-sky-700 animate-telemetry-pulse-recharge" />
+              ) : (
+                <Battery className="w-3.5 h-3.5 shrink-0 text-emerald-700" />
+              )}
+
+              <span>
+                {fleetBatteryAlertSummary.severity === 'critical'
+                  ? 'Batt Critical'
+                  : fleetBatteryAlertSummary.severity === 'warning'
+                  ? 'Batt Warning'
+                  : fleetBatteryAlertSummary.severity === 'recharging'
+                  ? 'Auto-Recharge'
+                  : 'Fleet Battery'}
+              </span>
+
+              <span
+                className={`px-1.5 py-0.5 rounded font-mono tabular-nums text-[10px] font-bold leading-none ${
+                  fleetBatteryAlertSummary.severity === 'critical'
+                    ? 'bg-rose-600 text-white'
+                    : fleetBatteryAlertSummary.severity === 'warning'
+                    ? 'bg-amber-600 text-white'
+                    : fleetBatteryAlertSummary.severity === 'recharging'
+                    ? 'bg-sky-600 text-white'
+                    : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                }`}
+              >
+                {fleetBatteryAlertSummary.severity === 'critical'
+                  ? `! ${fleetBatteryAlertSummary.criticalBots.length}`
+                  : fleetBatteryAlertSummary.severity === 'warning'
+                  ? `! ${fleetBatteryAlertSummary.warningBots.length}`
+                  : fleetBatteryAlertSummary.severity === 'recharging'
+                  ? `${fleetBatteryAlertSummary.rechargingBots.length} CHG`
+                  : `${fleetBatteryAlertSummary.avgBatteryPct}%`}
+              </span>
+
+              {fleetBatteryAlertSummary.minBot && (
+                <span className="font-mono tabular-nums text-[11px] opacity-85 hidden xl:inline">
+                  · Min {Math.round(fleetBatteryAlertSummary.minBot.payload.battery_pct)}%
+                </span>
+              )}
+
+              <ChevronDown
+                data-open={showBatteryBadgeDetail ? 'true' : 'false'}
+                className="cc-accordion-chevron w-3.5 h-3.5 shrink-0 opacity-75"
+              />
+            </span>
+          </button>
+
           <button
             type="button"
             aria-pressed={showFleetTelemetry}
@@ -4018,6 +4370,196 @@ export const NavigationWorkbench: React.FC<Props> = ({
             )}
           </button>
         </div>
+      </div>
+
+        {/* Collapsible Real-Time Fleet Battery Situational Awareness Drawer */}
+        <div
+          data-open={showBatteryBadgeDetail ? 'true' : 'false'}
+          aria-hidden={!showBatteryBadgeDetail}
+          className={`cc-accordion-grid ${
+            showBatteryBadgeDetail ? 'mt-3' : 'mt-0 pointer-events-none'
+          }`}
+        >
+        <div className="cc-accordion-inner">
+          <section
+            aria-label="Fleet Battery Situational Awareness"
+            className={`rounded-lg border p-4 space-y-3 shadow-xs ${
+              fleetBatteryAlertSummary.severity === 'critical'
+                ? 'bg-rose-50/60 border-rose-300'
+                : fleetBatteryAlertSummary.severity === 'warning'
+                ? 'bg-amber-50/60 border-amber-300'
+                : fleetBatteryAlertSummary.severity === 'recharging'
+                ? 'bg-sky-50/50 border-sky-300'
+                : 'bg-white border-[#174D36]/15'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                {fleetBatteryAlertSummary.severity === 'critical' ||
+                fleetBatteryAlertSummary.severity === 'warning' ? (
+                  <BatteryWarning
+                    className={`w-4 h-4 shrink-0 ${
+                      fleetBatteryAlertSummary.severity === 'critical'
+                        ? 'text-rose-700'
+                        : 'text-amber-700'
+                    }`}
+                  />
+                ) : fleetBatteryAlertSummary.severity === 'recharging' ? (
+                  <BatteryCharging className="w-4 h-4 shrink-0 text-sky-700" />
+                ) : (
+                  <Battery className="w-4 h-4 shrink-0 text-emerald-700" />
+                )}
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Fleet Battery Situational Awareness
+                </h3>
+                <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
+                  Avg {fleetBatteryAlertSummary.avgBatteryPct}% · Est.{' '}
+                  {fleetBatteryAlertSummary.estEnduranceMin}m endurance
+                </span>
+                <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
+                  Warn &lt;{fleetBatteryAlertSummary.lowWarnThresholdPct}% · Auto-Chg &lt;
+                  {fleetBatteryAlertSummary.autoRechargeThresholdPct}% (
+                  {fleetBatteryAlertSummary.autoRechargeEnabled ? 'ON' : 'OFF'}) · Resume ≥
+                  {fleetBatteryAlertSummary.resumeTargetPct}%
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {fleetBatteryAlertSummary.attentionBots.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={estopActive}
+                    onClick={() =>
+                      handleDockLowBatteryBots(
+                        fleetBatteryAlertSummary.attentionBots.map((b) => b.device_id)
+                      )
+                    }
+                    className="px-2.5 py-1 rounded-md text-xs font-semibold bg-amber-600 hover:bg-amber-700 disabled:opacity-45 text-white transition-colors flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    <span>
+                      Dock All Low ({fleetBatteryAlertSummary.attentionBots.length})
+                    </span>
+                  </button>
+                )}
+                {onOpenControlCenter && (
+                  <button
+                    type="button"
+                    onClick={onOpenControlCenter}
+                    className="px-2.5 py-1 rounded-md text-xs font-medium bg-white hover:bg-[#F5F2E8] border border-[#174D36]/20 text-[#174D36] transition-colors flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>Control Center</span>
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowBatteryBadgeDetail(false)}
+                  className="px-2 py-1 rounded-md text-xs font-medium bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {fleetBatteryAlertSummary.sortedNodes.map((node) => {
+                const pct = Math.round(node.payload.battery_pct ?? 100);
+                const isCharging =
+                  Boolean(node.payload.recharging) ||
+                  Boolean(node.payload.auto_recharge_triggered) ||
+                  node.command_mode === 'charge';
+                const isCrit =
+                  pct < fleetBatteryAlertSummary.autoRechargeThresholdPct && !isCharging;
+                const isWarn =
+                  !isCrit &&
+                  pct < fleetBatteryAlertSummary.lowWarnThresholdPct &&
+                  !isCharging;
+
+                return (
+                  <div
+                    key={node.device_id}
+                    className={`rounded-md border px-3 py-2 flex flex-col gap-1.5 bg-white ${
+                      isCrit
+                        ? 'border-rose-400 ring-1 ring-rose-300'
+                        : isWarn
+                        ? 'border-amber-400 ring-1 ring-amber-200'
+                        : isCharging
+                        ? 'border-sky-300'
+                        : 'border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-semibold text-slate-900">
+                        {node.device_id}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-bold uppercase ${
+                          isCrit
+                            ? 'bg-rose-600 text-white'
+                            : isWarn
+                            ? 'bg-amber-500 text-white'
+                            : isCharging
+                            ? 'bg-sky-100 text-sky-900 border border-sky-300'
+                            : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                        }`}
+                      >
+                        {isCrit
+                          ? 'CRITICAL'
+                          : isWarn
+                          ? 'LOW WARN'
+                          : isCharging
+                          ? node.payload.auto_recharge_triggered
+                            ? 'AUTO-CHG'
+                            : 'CHARGING'
+                          : 'NOMINAL'}
+                      </span>
+                    </div>
+
+                    <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        className={`h-full transition-all duration-300 ${
+                          isCrit
+                            ? 'bg-rose-600'
+                            : isWarn
+                            ? 'bg-amber-500'
+                            : isCharging
+                            ? 'bg-sky-500'
+                            : 'bg-emerald-500'
+                        }`}
+                        style={{ width: `${Math.max(3, Math.min(100, pct))}%` }}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-600">
+                      <span>
+                        <strong className="text-slate-900">{pct}%</strong> ·{' '}
+                        {node.payload.battery_voltage_v.toFixed(1)}V
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate max-w-[90px] text-[10px] text-slate-500">
+                          {node.payload.target_field_label}
+                        </span>
+                        {!isCharging && (isCrit || isWarn) && (
+                          <button
+                            type="button"
+                            disabled={estopActive}
+                            onClick={() => handleDockLowBatteryBots([node.device_id])}
+                            className="px-1.5 py-0.5 rounded bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950 font-sans text-[10px] font-semibold cursor-pointer disabled:opacity-45"
+                            title={`Dispatch ${node.device_id} to charging bay`}
+                          >
+                            Dock
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      </div>
       </div>
 
       {/* Visual Mission Status Row (IDLE | ACTIVE | PAUSED | ERROR) */}
@@ -5001,6 +5543,7 @@ export const NavigationWorkbench: React.FC<Props> = ({
             coordinationMode={coordinationMode}
             coverageHeatmap={coverageHeatmap}
             weedDensityHeatmap={fleetSnapshot.weed_density_heatmap}
+            soilHeatmap={fleetSnapshot.soil_heatmap}
             missionHistory={fleetSnapshot.mission_history}
             heatmapLayerMode={heatmapLayerMode}
             onChangeHeatmapLayerMode={handleChangeHeatmapLayerMode}
@@ -5130,6 +5673,23 @@ export const NavigationWorkbench: React.FC<Props> = ({
               snapshot={fleetSnapshot}
               estopActive={estopActive}
               onHide={handleToggleFleetTelemetry}
+            />
+          )}
+
+          {/* Real-Time Soil Moisture & Compaction Spatial Heatmap & Telemetry Diagnostics */}
+          {showFleetTelemetry && (
+            <SoilDiagnosticsDashboardPanel
+              soilHeatmap={fleetSnapshot.soil_heatmap}
+              estopActive={estopActive}
+              onSubsoilAerate={(target) => {
+                const treated = fleetSim.subsoilAerateSector(target);
+                handleFleetSnapshotUpdate(fleetSim.getSnapshot());
+                onLogEvent(
+                  `[Soil Diagnostics] Subsoil aeration completed for ${
+                    target === 'all' ? 'all sectors' : target
+                  } (${treated} spatial cells relieved).`
+                );
+              }}
             />
           )}
 

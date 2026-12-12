@@ -16,7 +16,9 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  CloudRain,
   Compass,
+  Crosshair,
   DoorOpen,
   Flame,
   Gamepad2,
@@ -135,7 +137,25 @@ import {
   SimulationRoverCustomization,
 } from '../game/roverCustomization';
 import { FleetNetworkPanel, type FleetSnapshot } from './FleetNetworkPanel';
+import { LaserCalibrationOverlay } from './LaserCalibrationOverlay';
 import { RoverCustomizationPanel } from './RoverCustomizationPanel';
+import { RoverWeatherOverlayPanel } from './RoverWeatherOverlayPanel';
+import {
+  computeLaserOpticalMetrics,
+  DEFAULT_LASER_CALIBRATION,
+  LaserCalibrationConfig,
+  loadSavedLaserCalibration,
+  saveLaserCalibration,
+} from '../game/laserCalibration';
+import {
+  computeWeatherSoilTraction,
+  formatWindCompassLabel,
+  loadSavedWeatherConfig,
+  normalizeWeatherConfig,
+  saveWeatherOverlayConfig,
+  WEATHER_SYNC_EVENT,
+  WeatherOverlayConfig,
+} from '../game/weatherPhysics';
 
 interface Props {
   estopActive: boolean;
@@ -323,6 +343,10 @@ export const Rover3DGame: React.FC<Props> = ({
     loadSavedSimulationCustomization()
   );
   const [customPanelOpen, setCustomPanelOpen] = useState<boolean>(false);
+  const [laserCalibration, setLaserCalibration] = useState<LaserCalibrationConfig>(() =>
+    loadSavedLaserCalibration()
+  );
+  const [laserCalOpen, setLaserCalOpen] = useState<boolean>(false);
   const [laserPreviewActive, setLaserPreviewActive] = useState<boolean>(false);
 
   useEffect(() => {
@@ -445,7 +469,14 @@ export const Rover3DGame: React.FC<Props> = ({
   const [soilMoisture, setSoilMoisture] = useState(32);
   const soilMoistureRef = useRef(32);
   const [soilCompaction, setSoilCompaction] = useState(45);
+  const soilCompactionRef = useRef(45);
   const [fieldWeather, setFieldWeather] = useState<'clear' | 'overcast' | 'rain'>('clear');
+  const [weatherConfig, setWeatherConfig] = useState<WeatherOverlayConfig>(() =>
+    sharedFleetSimulator?.getWeatherConditions() ?? loadSavedWeatherConfig()
+  );
+  const weatherConfigRef = useRef<WeatherOverlayConfig>(weatherConfig);
+  weatherConfigRef.current = weatherConfig;
+  const [weatherPanelOpen, setWeatherPanelOpen] = useState(false);
   const [hasSavedField, setHasSavedField] = useState(() => {
     try { return typeof window !== 'undefined' && Boolean(window.localStorage.getItem('weeding-rover-field-preset-v1')); }
     catch { return false; }
@@ -506,6 +537,7 @@ export const Rover3DGame: React.FC<Props> = ({
   const cameraPresetRef = useRef<CameraPreset>(cameraPreset);
   const servoTestRef = useRef<boolean>(servoTestActive);
   const customizationRef = useRef<SimulationRoverCustomization>(customization);
+  const laserCalibrationRef = useRef<LaserCalibrationConfig>(laserCalibration);
   const laserPreviewActiveRef = useRef<boolean>(laserPreviewActive);
   const laserPreviewTimerRef = useRef<number | null>(null);
   const estopRef = useRef<boolean>(estopActive);
@@ -534,6 +566,9 @@ export const Rover3DGame: React.FC<Props> = ({
   const roverRigRef = useRef<RoverRig | null>(null);
   const envHandleRef = useRef<FieldEnvironmentHandle | null>(null);
   const sceneObjRef = useRef<THREE.Scene | null>(null);
+  const sunLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const hemiLightRef = useRef<THREE.HemisphereLight | null>(null);
+  const rimLightRef = useRef<THREE.DirectionalLight | null>(null);
   const onLogRef = useRef(onLogEvent);
   onLogRef.current = onLogEvent;
 
@@ -600,6 +635,13 @@ export const Rover3DGame: React.FC<Props> = ({
       // ignore storage quota errors
     }
   }, [customization]);
+
+  useEffect(() => {
+    laserCalibrationRef.current = laserCalibration;
+    roverRigRef.current?.setLaserCalibration(laserCalibration);
+    engineRef.current.setLaserCalibration(laserCalibration);
+    saveLaserCalibration(laserCalibration);
+  }, [laserCalibration]);
 
   useEffect(() => {
     return () => {
@@ -789,6 +831,7 @@ export const Rover3DGame: React.FC<Props> = ({
     (partId: PartId) => {
       setSelectedPartId(partId);
       setCustomPanelOpen(false);
+      setWeatherPanelOpen(false);
       setRightPanelOpen(true);
       setRightPanelTab('specs');
       if (
@@ -815,11 +858,17 @@ export const Rover3DGame: React.FC<Props> = ({
     setExplodeFactor(0);
     partFocusRef.current.active = false;
     engineRef.current.setFieldType(fieldTypeRef.current);
+    engineRef.current.setWeatherConfig(weatherConfigRef.current);
+    engineRef.current.setLaserCalibration(laserCalibrationRef.current);
+    engineRef.current.setSoilProperties(soilMoistureRef.current, soilCompactionRef.current);
     envHandleRef.current?.setFieldType(fieldTypeRef.current);
+    envHandleRef.current?.setSoilMoisture(soilMoistureRef.current);
     engineRef.current.controlMode = controlMode;
     setPhase('field');
     setCameraPreset('orbit');
     setCustomPanelOpen(false);
+    setLaserCalOpen(false);
+    setWeatherPanelOpen(false);
     setRightPanelOpen(true);
     setRightPanelTab('camera');
     camTransitionActiveRef.current = true;
@@ -835,6 +884,7 @@ export const Rover3DGame: React.FC<Props> = ({
     setInControlRoom(false);
     observerModeRef.current = false;
     setObserverMode(false);
+    setWeatherPanelOpen(false);
     setPhase('workshop');
     setCameraPreset('orbit');
     setRightPanelTab('specs');
@@ -1016,7 +1066,24 @@ export const Rover3DGame: React.FC<Props> = ({
       if (e.code === 'KeyI') {
         setRightPanelOpen((prev) => {
           const next = !prev;
-          if (next) setCustomPanelOpen(false);
+          if (next) {
+            setCustomPanelOpen(false);
+            setLaserCalOpen(false);
+            setWeatherPanelOpen(false);
+          }
+          return next;
+        });
+        return;
+      }
+      if (e.code === 'KeyO') {
+        setLaserCalOpen((prev) => {
+          const next = !prev;
+          if (next) {
+            setRightPanelOpen(false);
+            setCustomPanelOpen(false);
+            setWeatherPanelOpen(false);
+            setFpvExpanded(false);
+          }
           return next;
         });
         return;
@@ -1063,6 +1130,8 @@ export const Rover3DGame: React.FC<Props> = ({
         setLidarRadarExpanded(false);
         setRightPanelOpen(false);
         setCustomPanelOpen(false);
+        setLaserCalOpen(false);
+        setWeatherPanelOpen(false);
         return;
       }
       if (e.code === 'KeyE' && observerModeRef.current) {
@@ -1236,6 +1305,7 @@ export const Rover3DGame: React.FC<Props> = ({
     // Balanced 3-point warm/cool lighting rig
     const hemiLight = new THREE.HemisphereLight(0xdff0fa, 0x6b563e, 0.85);
     scene.add(hemiLight);
+    hemiLightRef.current = hemiLight;
 
     const sunLight = new THREE.DirectionalLight(0xfff4e0, 2.2);
     sunLight.position.set(18, 28, 16);
@@ -1251,10 +1321,16 @@ export const Rover3DGame: React.FC<Props> = ({
     sunLight.shadow.bias = -0.0005;
     sunLight.shadow.normalBias = 0.02;
     scene.add(sunLight);
+    sunLightRef.current = sunLight;
 
     const rimLight = new THREE.DirectionalLight(0xbbe0f8, 0.72);
     rimLight.position.set(-14, 10, -12);
     scene.add(rimLight);
+    rimLightRef.current = rimLight;
+
+    const _skyClearColor = new THREE.Color();
+    const _skyStormColor = new THREE.Color(0x5b6e70);
+    const _fogStormColor = new THREE.Color(0x697c7d);
 
     const camera = new THREE.PerspectiveCamera(
       44,
@@ -1297,6 +1373,7 @@ export const Rover3DGame: React.FC<Props> = ({
     const roverRig = buildRoverRig(textures);
     roverRig.setToolType(selectedToolRef.current);
     roverRig.setRoverCustomization(customizationRef.current);
+    roverRig.setLaserCalibration(laserCalibrationRef.current);
     const syncSavedCustomBuild = () => {
       try {
         const raw = window.localStorage.getItem(CUSTOM_ROVER_HW_STORAGE_KEY);
@@ -1305,6 +1382,7 @@ export const Rover3DGame: React.FC<Props> = ({
         if (!parsed || typeof parsed !== 'object') return;
         roverRig.applyCustomHardwareConfig(parsed);
         roverRig.setRoverCustomization(customizationRef.current);
+        roverRig.setLaserCalibration(laserCalibrationRef.current);
         if (parsed.toolModule === 'flame' || parsed.toolModule === 'grinder' || parsed.toolModule === 'laser') {
           setSelectedTool(parsed.toolModule);
         }
@@ -1317,6 +1395,7 @@ export const Rover3DGame: React.FC<Props> = ({
     };
     syncSavedCustomBuild();
     roverRig.setRoverCustomization(customizationRef.current);
+    roverRig.setLaserCalibration(laserCalibrationRef.current);
     const onCustomBuildUpdated = () => syncSavedCustomBuild();
     window.addEventListener('agrirover-custom-build', onCustomBuildUpdated);
     roverRigRef.current = roverRig;
@@ -1839,6 +1918,9 @@ export const Rover3DGame: React.FC<Props> = ({
           (scene.background as THREE.Color).setHex(0xe3ebe8);
           (scene.fog as THREE.FogExp2).color.setHex(0xe3ebe8);
           (scene.fog as THREE.FogExp2).density = 0.045;
+          sunLight.intensity = 2.2;
+          hemiLight.intensity = 0.85;
+          rimLight.intensity = 0.72;
           roverRig.root.position.set(0, 0, 0);
           roverRig.root.rotation.set(0, 0, 0);
           roverRig.cameraFrustum.visible = false;
@@ -1983,7 +2065,7 @@ export const Rover3DGame: React.FC<Props> = ({
 
         if (events.arcIgnite) {
           if (curTool === 'laser') {
-            soundEngine.playLaserActivation(1.05);
+            soundEngine.playLaserActivation(1.05, laserCalibrationRef.current.pulseDurationMs);
           } else {
             soundEngine.playArcIgniter();
           }
@@ -1996,7 +2078,7 @@ export const Rover3DGame: React.FC<Props> = ({
             curTool === 'flame' ? 12 : 8
           );
           if (events.treatmentTick.tool === 'laser') {
-            soundEngine.playLaserPulse(0.75);
+            soundEngine.playLaserPulse(0.75, laserCalibrationRef.current.pulseDurationMs);
           } else if (Math.random() < 0.45) {
             soundEngine.playTreatment(events.treatmentTick.tool);
           }
@@ -2118,9 +2200,13 @@ export const Rover3DGame: React.FC<Props> = ({
         }
 
         // Real-time continuous rover motor whirring & laser activation synthesis
+        const activeSoilTraction = computeWeatherSoilTraction(
+          weatherConfigRef.current,
+          soilMoistureRef.current,
+          soilCompactionRef.current
+        );
         const terrainLoadFactor =
-          (engine.inMudPatch ? 1.2 : 1.0) *
-          (1 + Math.max(0, soilMoistureRef.current - 25) * 0.0014);
+          (engine.inMudPatch ? 1.2 : 1.0) * activeSoilTraction.rollingDragFactor;
 
         if (estopRef.current) {
           soundEngine.stopMotorHum();
@@ -2153,7 +2239,7 @@ export const Rover3DGame: React.FC<Props> = ({
             loadFactor: terrainLoadFactor,
           });
           if (activeLaserFiring && !prevFleetLaserFiring) {
-            soundEngine.playLaserActivation(0.95);
+            soundEngine.playLaserActivation(0.95, laserCalibrationRef.current.pulseDurationMs);
           }
           prevFleetLaserFiring = activeLaserFiring;
           prevHeroToolFiring = Boolean(activeNode?.firing);
@@ -2161,7 +2247,7 @@ export const Rover3DGame: React.FC<Props> = ({
           const heroFiring = engine.isToolFiring() && installed.has('estop_tool');
           if (heroFiring && !prevHeroToolFiring && !events.arcIgnite) {
             if (curTool === 'laser') {
-              soundEngine.playLaserActivation(1.05);
+              soundEngine.playLaserActivation(1.05, laserCalibrationRef.current.pulseDurationMs);
             } else if (curTool === 'flame') {
               soundEngine.playArcIgniter();
             }
@@ -2209,10 +2295,35 @@ export const Rover3DGame: React.FC<Props> = ({
           setFleetLiveSnap(fleetSim.getSnapshot());
         }
 
-        // Sync 3D crops, weeds, multi-hazard obstacles, dynamic path lines, and particle bursts
+        // Sync 3D crops, weeds, multi-hazard obstacles, dynamic path lines, weather precipitation & particle bursts
         envHandle.syncFieldEntities(engine.crops, engine.weeds, engine.obstacles);
         envHandle.syncPathVisualization(engine.getPathVisualization());
         envHandle.updateParticles(dt);
+        const activeWeather = weatherConfigRef.current;
+        envHandle.updateWeatherEffects(
+          dt,
+          elapsed,
+          activeWeather,
+          controls.target.x,
+          controls.target.z,
+          soilMoistureRef.current,
+          soilCompactionRef.current
+        );
+        // Adapt sky tint, atmospheric fog density, and sunlight for dynamic rain/wind squalls
+        const fieldSpecNow = CROP_FIELD_BY_ID[fieldTypeRef.current];
+        const wRainNorm = activeWeather.enabled ? Math.min(1, Math.max(0, activeWeather.rainIntensityPct / 100)) : 0;
+        const wWindNorm = activeWeather.enabled ? Math.min(1, Math.max(0, activeWeather.windSpeedKmh / 45)) : 0;
+        const wAtmoBlend = Math.min(1, wRainNorm * 0.88 + Math.max(0, wWindNorm - 0.35) * 0.25);
+        _skyClearColor.setHex(fieldSpecNow.skyTintHex);
+        (scene.background as THREE.Color).lerpColors(_skyClearColor, _skyStormColor, wAtmoBlend);
+        if (scene.fog instanceof THREE.FogExp2) {
+          scene.fog.color.lerpColors(_skyClearColor, _fogStormColor, wAtmoBlend);
+          const targetFogDensity = 0.0028 + wRainNorm * 0.0046 + wWindNorm * 0.0007;
+          scene.fog.density = THREE.MathUtils.damp(scene.fog.density, targetFogDensity, 4.5, dt);
+        }
+        sunLight.intensity = THREE.MathUtils.damp(sunLight.intensity, 2.2 - wAtmoBlend * 1.25, 4.5, dt);
+        hemiLight.intensity = THREE.MathUtils.damp(hemiLight.intensity, 0.85 - wAtmoBlend * 0.16, 4.5, dt);
+        rimLight.intensity = THREE.MathUtils.damp(rimLight.intensity, 0.72 - wAtmoBlend * 0.22, 4.5, dt);
 
         // Smooth camera presets in Field mode — Control Room interior, Spectate Bot, or Estate Orbit
         const preset = cameraPresetRef.current;
@@ -3823,20 +3934,83 @@ export const Rover3DGame: React.FC<Props> = ({
   };
   const setEditorTool = (kind: FieldObstacleKind | 'paint') => { editorHazardRef.current = kind; setEditorHazard(kind); };
   const updateSoilProfile = (moisture: number, compaction: number) => {
-    setSoilMoisture(moisture); soilMoistureRef.current = moisture; setSoilCompaction(compaction);
+    setSoilMoisture(moisture);
+    soilMoistureRef.current = moisture;
+    setSoilCompaction(compaction);
+    soilCompactionRef.current = compaction;
     engineRef.current.setSoilProperties(moisture, compaction);
     envHandleRef.current?.setSoilMoisture(moisture);
   };
+
+  const handleChangeWeather = useCallback((nextRaw: WeatherOverlayConfig, logMsg?: string) => {
+    const next = saveWeatherOverlayConfig(nextRaw, true);
+    setWeatherConfig(next);
+    weatherConfigRef.current = next;
+    engineRef.current.setWeatherConfig(next);
+    fleetSimRef.current.setWeatherConditions(next);
+    setFieldWeather(
+      !next.enabled || (next.rainIntensityPct < 10 && next.windSpeedKmh < 18)
+        ? 'clear'
+        : next.rainIntensityPct >= 35
+        ? 'rain'
+        : 'overcast'
+    );
+    if (logMsg) {
+      onLogRef.current?.(logMsg);
+    }
+  }, []);
+
+  useEffect(() => {
+    engineRef.current.setWeatherConfig(weatherConfigRef.current);
+    fleetSimRef.current.setWeatherConditions(weatherConfigRef.current);
+    const onExternalWeatherSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<WeatherOverlayConfig>).detail;
+      if (!detail) return;
+      const normalized = normalizeWeatherConfig(detail);
+      const cur = weatherConfigRef.current;
+      if (
+        cur.enabled === normalized.enabled &&
+        cur.windSpeedKmh === normalized.windSpeedKmh &&
+        cur.windDirectionDeg === normalized.windDirectionDeg &&
+        cur.rainIntensityPct === normalized.rainIntensityPct
+      ) {
+        return;
+      }
+      setWeatherConfig(normalized);
+      weatherConfigRef.current = normalized;
+      engineRef.current.setWeatherConfig(normalized);
+      fleetSimRef.current.setWeatherConditions(normalized);
+      setFieldWeather(
+        !normalized.enabled || (normalized.rainIntensityPct < 10 && normalized.windSpeedKmh < 18)
+          ? 'clear'
+          : normalized.rainIntensityPct >= 35
+          ? 'rain'
+          : 'overcast'
+      );
+    };
+    window.addEventListener(WEATHER_SYNC_EVENT, onExternalWeatherSync);
+    return () => {
+      window.removeEventListener(WEATHER_SYNC_EVENT, onExternalWeatherSync);
+    };
+  }, []);
+
   const setWeather = (weather: 'clear' | 'overcast' | 'rain') => {
     setFieldWeather(weather);
-    const scene = sceneObjRef.current;
-    const sky = CROP_FIELD_BY_ID[fieldTypeRef.current].skyTintHex;
-    const palette = weather === 'rain' ? { sky: 0x697b7a, fog: 0x788b88, density: 0.0068 }
-      : weather === 'overcast' ? { sky: 0xaab5ad, fog: 0xb1bcb3, density: 0.0048 }
-      : { sky, fog: sky, density: 0.0028 };
-    if (scene) {
-      (scene.background as THREE.Color).setHex(palette.sky);
-      if (scene.fog instanceof THREE.FogExp2) { scene.fog.color.setHex(palette.fog); scene.fog.density = palette.density; }
+    if (weather === 'clear') {
+      handleChangeWeather(
+        { enabled: true, windSpeedKmh: 6, windDirectionDeg: weatherConfigRef.current.windDirectionDeg, rainIntensityPct: 0 },
+        '[Field Editor] Weather set to Clear (6 km/h wind, 0% rain).'
+      );
+    } else if (weather === 'overcast') {
+      handleChangeWeather(
+        { enabled: true, windSpeedKmh: 18, windDirectionDeg: weatherConfigRef.current.windDirectionDeg, rainIntensityPct: 15 },
+        '[Field Editor] Weather set to Overcast (18 km/h wind, 15% drizzle).'
+      );
+    } else {
+      handleChangeWeather(
+        { enabled: true, windSpeedKmh: 28, windDirectionDeg: weatherConfigRef.current.windDirectionDeg, rainIntensityPct: 75 },
+        '[Field Editor] Weather set to Rain Squall (28 km/h wind, 75% rain).'
+      );
     }
   };
   const saveFieldPreset = () => {
@@ -3919,6 +4093,34 @@ export const Rover3DGame: React.FC<Props> = ({
       const next = !prev;
       if (next) {
         setRightPanelOpen(false);
+        setLaserCalOpen(false);
+        setWeatherPanelOpen(false);
+        setFpvExpanded(false);
+      }
+      return next;
+    });
+  };
+
+  const toggleLaserCalPanel = () => {
+    setLaserCalOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setRightPanelOpen(false);
+        setCustomPanelOpen(false);
+        setWeatherPanelOpen(false);
+        setFpvExpanded(false);
+      }
+      return next;
+    });
+  };
+
+  const toggleWeatherPanel = () => {
+    setWeatherPanelOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setRightPanelOpen(false);
+        setCustomPanelOpen(false);
+        setLaserCalOpen(false);
         setFpvExpanded(false);
       }
       return next;
@@ -3939,25 +4141,46 @@ export const Rover3DGame: React.FC<Props> = ({
     }
   };
 
+  const handleChangeLaserCalibration = (next: LaserCalibrationConfig) => {
+    setLaserCalibration(next);
+    const metrics = computeLaserOpticalMetrics(next);
+    if (
+      next.pulseDurationMs !== laserCalibration.pulseDurationMs ||
+      next.focalDepthMm !== laserCalibration.focalDepthMm ||
+      Math.abs(next.beamDivergenceMrad - laserCalibration.beamDivergenceMrad) >= 0.05
+    ) {
+      onLogRef.current?.(
+        `[Laser Calibration] ${next.pulseDurationMs} ms pulse · ${next.focalDepthMm} mm focus · ${next.beamDivergenceMrad.toFixed(1)} mrad (Spot Ø ${metrics.spotDiameterMm.toFixed(2)} mm, ${metrics.fluenceJPerCm2.toFixed(1)} J/cm²).`
+      );
+    }
+  };
+
+  const handleResetLaserCalibration = () => {
+    setLaserCalibration(DEFAULT_LASER_CALIBRATION);
+    onLogRef.current?.('[Laser Calibration] Restored factory optics defaults (65 ms · 260 mm · 1.4 mrad).');
+  };
+
   const handleTriggerLaserPreview = () => {
     if (!installedSet.has('estop_tool')) return;
     if (selectedTool !== 'laser') {
       setSelectedTool('laser');
     }
+    const pulseMs = laserCalibrationRef.current.pulseDurationMs;
     if (!soundEngine.isMuted()) {
       soundEngine.unlock();
-      soundEngine.playLaserActivation(1.05);
+      soundEngine.playLaserActivation(1.05, pulseMs);
     }
     if (laserPreviewTimerRef.current !== null) {
       window.clearTimeout(laserPreviewTimerRef.current);
     }
+    const previewHoldMs = Math.max(520, Math.min(1150, pulseMs * 5));
     laserPreviewActiveRef.current = true;
     setLaserPreviewActive(true);
     laserPreviewTimerRef.current = window.setTimeout(() => {
       laserPreviewActiveRef.current = false;
       setLaserPreviewActive(false);
       laserPreviewTimerRef.current = null;
-    }, 650);
+    }, previewHoldMs);
   };
 
   const handleResetCustomization = () => {
@@ -4077,6 +4300,44 @@ export const Rover3DGame: React.FC<Props> = ({
             >
               <Palette className="h-3.5 w-3.5" />
               <span>Customize</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleLaserCalPanel}
+              aria-pressed={laserCalOpen}
+              title="Calibrate laser pulse duration, focal depth, and beam divergence angle (O)"
+              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
+                laserCalOpen
+                  ? 'border-amber-300 bg-amber-400 text-[#1c1608]'
+                  : 'border-white/20 bg-[#111917]/90 text-white hover:border-amber-300/60'
+              }`}
+            >
+              <Crosshair className="h-3.5 w-3.5" />
+              <span className="font-mono tabular-nums">
+                Laser Cal · {laserCalibration.pulseDurationMs}ms · {laserCalibration.focalDepthMm}mm
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleWeatherPanel}
+              aria-pressed={weatherPanelOpen}
+              title="Configure dynamic rain, wind speed, and soil traction simulation"
+              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
+                weatherPanelOpen
+                  ? 'border-sky-300 bg-sky-400 text-[#0b1820]'
+                  : weatherConfig.enabled && weatherConfig.rainIntensityPct >= 50
+                  ? 'border-cyan-400/60 bg-[#0d1f26]/95 text-cyan-100 hover:border-cyan-300'
+                  : 'border-white/20 bg-[#111917]/90 text-white hover:border-sky-300/60'
+              }`}
+            >
+              <CloudRain className="h-3.5 w-3.5" />
+              <span className="font-mono tabular-nums">
+                {weatherConfig.enabled
+                  ? `Weather · ${weatherConfig.windSpeedKmh}km/h ${formatWindCompassLabel(weatherConfig.windDirectionDeg)} · ${computeWeatherSoilTraction(weatherConfig, soilMoisture, soilCompaction).soilTractionPct}% Grip`
+                  : 'Weather Off'}
+              </span>
             </button>
 
             {/* Live Visual Battery Life Indicator (drains dynamically with rover speed & power load) */}
@@ -4637,6 +4898,36 @@ export const Rover3DGame: React.FC<Props> = ({
       />
       )}
 
+      {/* Laser Optics Calibration Overlay (Workshop + Field): pulse duration, focal depth, beam divergence */}
+      {!webglError && (
+      <LaserCalibrationOverlay
+        open={laserCalOpen}
+        calibration={laserCalibration}
+        laserColorId={customization.laserColor}
+        activeTool={selectedTool}
+        laserModuleInstalled={installedSet.has('estop_tool')}
+        laserPreviewActive={laserPreviewActive}
+        onChangeCalibration={handleChangeLaserCalibration}
+        onSelectLaserTool={() => setSelectedTool('laser')}
+        onTriggerCalibrationPulse={handleTriggerLaserPreview}
+        onResetDefaults={handleResetLaserCalibration}
+        onClose={() => setLaserCalOpen(false)}
+      />
+      )}
+
+      {/* Field Weather & Soil Traction Overlay Drawer */}
+      {!webglError && phase === 'field' && (
+      <RoverWeatherOverlayPanel
+        open={weatherPanelOpen}
+        weatherConfig={weatherConfig}
+        soilMoisturePct={soilMoisture}
+        soilCompactionPct={soilCompaction}
+        onChangeWeather={handleChangeWeather}
+        onChangeSoil={updateSoilProfile}
+        onClose={() => setWeatherPanelOpen(false)}
+      />
+      )}
+
       {/* Mission Complete Summary Overlay (only when DONE) */}
       {!webglError && phase === 'field' && hud.roverState === 'DONE' && (
         <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/45 p-4">
@@ -4741,6 +5032,7 @@ export const Rover3DGame: React.FC<Props> = ({
                       onClick={() => {
                         setSelectedPartId(part.id);
                         setCustomPanelOpen(false);
+                        setLaserCalOpen(false);
                         setRightPanelOpen(true);
                         setRightPanelTab('specs');
                         installPart(part.id);
@@ -4883,11 +5175,27 @@ export const Rover3DGame: React.FC<Props> = ({
 
                   <button
                     type="button"
+                    onClick={toggleLaserCalPanel}
+                    aria-pressed={laserCalOpen}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                      laserCalOpen
+                        ? 'bg-amber-500/30 border border-amber-400/60 text-amber-200'
+                        : 'bg-white/10 hover:bg-white/15 text-slate-200'
+                    }`}
+                    title="Open Laser Optics Calibration overlay (pulse duration, focal depth, divergence)"
+                  >
+                    <Crosshair className="w-3.5 h-3.5" />
+                    <span>Laser Cal</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => {
                       if (rightPanelOpen && rightPanelTab === 'analytics') {
                         setRightPanelOpen(false);
                       } else {
                         setCustomPanelOpen(false);
+                        setLaserCalOpen(false);
                         setRightPanelOpen(true);
                         setRightPanelTab('analytics');
                       }
@@ -4908,7 +5216,10 @@ export const Rover3DGame: React.FC<Props> = ({
                     onClick={() =>
                       setRightPanelOpen((o) => {
                         const next = !o;
-                        if (next) setCustomPanelOpen(false);
+                        if (next) {
+                          setCustomPanelOpen(false);
+                          setLaserCalOpen(false);
+                        }
                         return next;
                       })
                     }
@@ -5174,11 +5485,43 @@ export const Rover3DGame: React.FC<Props> = ({
 
                   <button
                     type="button"
+                    onClick={toggleLaserCalPanel}
+                    aria-pressed={laserCalOpen}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                      laserCalOpen
+                        ? 'bg-amber-500/30 border border-amber-400/60 text-amber-200'
+                        : 'bg-white/10 hover:bg-white/15 text-slate-200'
+                    }`}
+                    title="Calibrate laser pulse duration, focal depth, and beam divergence angle (O)"
+                  >
+                    <Crosshair className="w-3.5 h-3.5" />
+                    <span>Laser Cal</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={toggleWeatherPanel}
+                    aria-pressed={weatherPanelOpen}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                      weatherPanelOpen
+                        ? 'bg-sky-500/30 border border-sky-400/60 text-sky-200'
+                        : 'bg-white/10 hover:bg-white/15 text-slate-200'
+                    }`}
+                    title="Configure simulated rain, wind gusts, and soil traction physics"
+                  >
+                    <CloudRain className="w-3.5 h-3.5" />
+                    <span>Weather</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => {
                       if (rightPanelOpen && rightPanelTab === 'analytics') {
                         setRightPanelOpen(false);
                       } else {
                         setCustomPanelOpen(false);
+                        setLaserCalOpen(false);
+                        setWeatherPanelOpen(false);
                         setRightPanelOpen(true);
                         setRightPanelTab('analytics');
                       }
@@ -5201,6 +5544,8 @@ export const Rover3DGame: React.FC<Props> = ({
                         setRightPanelOpen(false);
                       } else {
                         setCustomPanelOpen(false);
+                        setLaserCalOpen(false);
+                        setWeatherPanelOpen(false);
                         setRightPanelOpen(true);
                         setRightPanelTab('camera');
                       }

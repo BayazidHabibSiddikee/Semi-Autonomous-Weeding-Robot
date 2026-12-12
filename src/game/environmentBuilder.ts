@@ -3,6 +3,7 @@ import { isPointInsidePolygon } from './bangladeshPlain';
 import { CROP_FIELD_BY_ID } from './fieldTypesCatalog';
 import { PathVisualizationData } from './fieldMissionEngine';
 import { ProceduralTexturePack } from './textures';
+import { WeatherOverlayConfig, computeWeatherSoilTraction } from './weatherPhysics';
 import {
   CropFieldId,
   FieldObstacle3D,
@@ -67,6 +68,15 @@ export interface FieldEnvironmentHandle {
     count?: number
   ) => void;
   updateParticles: (dt: number) => void;
+  updateWeatherEffects: (
+    dt: number,
+    elapsed: number,
+    weatherCfg: WeatherOverlayConfig,
+    focusX: number,
+    focusZ: number,
+    baseSoilMoisturePct?: number,
+    soilCompactionPct?: number
+  ) => void;
   dispose: () => void;
 }
 
@@ -1953,6 +1963,271 @@ export function buildGameEnvironments(
     }
   };
 
+  // =========================================================================
+  // DYNAMIC 3D WEATHER EFFECTS (RAIN STREAKS, SPLASH RIPPLES, WIND GUSTS, SWAY)
+  // =========================================================================
+  const MAX_RAIN_DROPS = 900;
+  const RAIN_SPAN_M = 14.0;
+  const RAIN_HEIGHT_M = 6.2;
+  const rainPositions = new Float32Array(MAX_RAIN_DROPS * 6);
+  const rainLocalX = new Float32Array(MAX_RAIN_DROPS);
+  const rainLocalY = new Float32Array(MAX_RAIN_DROPS);
+  const rainLocalZ = new Float32Array(MAX_RAIN_DROPS);
+  const rainSpeedScale = new Float32Array(MAX_RAIN_DROPS);
+  for (let i = 0; i < MAX_RAIN_DROPS; i++) {
+    rainLocalX[i] = (Math.random() - 0.5) * RAIN_SPAN_M;
+    rainLocalY[i] = Math.random() * RAIN_HEIGHT_M;
+    rainLocalZ[i] = (Math.random() - 0.5) * RAIN_SPAN_M;
+    rainSpeedScale[i] = 0.82 + Math.random() * 0.42;
+  }
+  const rainGeo = trackGeo(new THREE.BufferGeometry());
+  const rainPosAttr = new THREE.BufferAttribute(rainPositions, 3);
+  rainPosAttr.setUsage(THREE.DynamicDrawUsage);
+  rainGeo.setAttribute('position', rainPosAttr);
+  rainGeo.setDrawRange(0, 0);
+  const rainMat = trackMat(
+    new THREE.LineBasicMaterial({
+      color: 0xd0ecff,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    })
+  );
+  const rainSegments = new THREE.LineSegments(rainGeo, rainMat);
+  rainSegments.frustumCulled = false;
+  rainSegments.visible = false;
+  fieldGroup.add(rainSegments);
+
+  const MAX_RAIN_SPLASHES = 96;
+  const splashGeo = trackGeo(new THREE.RingGeometry(0.014, 0.028, 10));
+  splashGeo.rotateX(-Math.PI / 2);
+  const splashMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xdbeafe,
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+  );
+  const splashInst = new THREE.InstancedMesh(splashGeo, splashMat, MAX_RAIN_SPLASHES);
+  splashInst.frustumCulled = false;
+  splashInst.visible = false;
+  const splashLocalX = new Float32Array(MAX_RAIN_SPLASHES);
+  const splashLocalZ = new Float32Array(MAX_RAIN_SPLASHES);
+  const splashPhase = new Float32Array(MAX_RAIN_SPLASHES);
+  const splashSpan = 7.5;
+  for (let i = 0; i < MAX_RAIN_SPLASHES; i++) {
+    splashLocalX[i] = (Math.random() - 0.5) * splashSpan;
+    splashLocalZ[i] = (Math.random() - 0.5) * splashSpan;
+    splashPhase[i] = Math.random();
+    splashInst.setMatrixAt(i, zeroMat);
+  }
+  splashInst.instanceMatrix.needsUpdate = true;
+  fieldGroup.add(splashInst);
+
+  const MAX_WIND_STREAKS = 150;
+  const WIND_SPAN_M = 14.0;
+  const windPositions = new Float32Array(MAX_WIND_STREAKS * 6);
+  const windLocalX = new Float32Array(MAX_WIND_STREAKS);
+  const windLocalY = new Float32Array(MAX_WIND_STREAKS);
+  const windLocalZ = new Float32Array(MAX_WIND_STREAKS);
+  const windSpeedRand = new Float32Array(MAX_WIND_STREAKS);
+  for (let i = 0; i < MAX_WIND_STREAKS; i++) {
+    windLocalX[i] = (Math.random() - 0.5) * WIND_SPAN_M;
+    windLocalY[i] = 0.08 + Math.random() * 1.85;
+    windLocalZ[i] = (Math.random() - 0.5) * WIND_SPAN_M;
+    windSpeedRand[i] = 0.72 + Math.random() * 0.58;
+  }
+  const windGeo = trackGeo(new THREE.BufferGeometry());
+  const windPosAttr = new THREE.BufferAttribute(windPositions, 3);
+  windPosAttr.setUsage(THREE.DynamicDrawUsage);
+  windGeo.setAttribute('position', windPosAttr);
+  windGeo.setDrawRange(0, 0);
+  const windMat = trackMat(
+    new THREE.LineBasicMaterial({
+      color: 0xe2f1f8,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+    })
+  );
+  const windSegments = new THREE.LineSegments(windGeo, windMat);
+  windSegments.frustumCulled = false;
+  windSegments.visible = false;
+  fieldGroup.add(windSegments);
+
+  const weatherDummy = new THREE.Object3D();
+  const halfRainSpan = RAIN_SPAN_M * 0.5;
+  const halfWindSpan = WIND_SPAN_M * 0.5;
+  let lastAppliedEffectiveWetness = -1;
+
+  const updateWeatherEffects = (
+    dt: number,
+    elapsed: number,
+    weatherCfg: WeatherOverlayConfig,
+    focusX: number,
+    focusZ: number,
+    baseSoilMoisturePct = 32,
+    soilCompactionPct = 45
+  ) => {
+    const active = weatherCfg.enabled;
+    const rainNorm = active ? THREE.MathUtils.clamp(weatherCfg.rainIntensityPct / 100, 0, 1) : 0;
+    const windNorm = active ? THREE.MathUtils.clamp(weatherCfg.windSpeedKmh / 45, 0, 1) : 0;
+
+    // Compass 0=N (-Z), 90=E (+X), 180=S (+Z), 270=W (-X)
+    const windFlowRad = (weatherCfg.windDirectionDeg * Math.PI) / 180;
+    const windDirX = Math.sin(windFlowRad);
+    const windDirZ = -Math.cos(windFlowRad);
+    const windMps = active ? (weatherCfg.windSpeedKmh / 3.6) * 0.48 : 0;
+
+    // 1. Dynamic 3D Rain Streaks deflected by wind vector
+    if (rainNorm > 0.015) {
+      rainSegments.visible = true;
+      const dropCount = Math.max(24, Math.min(MAX_RAIN_DROPS, Math.round(rainNorm * MAX_RAIN_DROPS)));
+      const fallSpeed = 7.4 + rainNorm * 6.8;
+      const vx = windDirX * windMps * 1.15;
+      const vz = windDirZ * windMps * 1.15;
+      const streakDt = 0.026 + rainNorm * 0.016;
+      const dxStreak = vx * streakDt;
+      const dyStreak = fallSpeed * streakDt;
+      const dzStreak = vz * streakDt;
+
+      for (let i = 0; i < dropCount; i++) {
+        const s = rainSpeedScale[i];
+        let lx = rainLocalX[i] + vx * s * dt;
+        let ly = rainLocalY[i] - fallSpeed * s * dt;
+        let lz = rainLocalZ[i] + vz * s * dt;
+
+        if (ly < 0.01) {
+          ly += RAIN_HEIGHT_M;
+          lx = (Math.random() - 0.5) * RAIN_SPAN_M;
+          lz = (Math.random() - 0.5) * RAIN_SPAN_M;
+        }
+        if (lx > halfRainSpan) lx -= RAIN_SPAN_M;
+        else if (lx < -halfRainSpan) lx += RAIN_SPAN_M;
+        if (lz > halfRainSpan) lz -= RAIN_SPAN_M;
+        else if (lz < -halfRainSpan) lz += RAIN_SPAN_M;
+
+        rainLocalX[i] = lx;
+        rainLocalY[i] = ly;
+        rainLocalZ[i] = lz;
+
+        const wx = focusX + lx;
+        const wz = focusZ + lz;
+        const base = i * 6;
+        rainPositions[base] = wx;
+        rainPositions[base + 1] = ly;
+        rainPositions[base + 2] = wz;
+        rainPositions[base + 3] = wx - dxStreak * s;
+        rainPositions[base + 4] = ly + dyStreak * s;
+        rainPositions[base + 5] = wz - dzStreak * s;
+      }
+      rainGeo.setDrawRange(0, dropCount * 2);
+      rainPosAttr.needsUpdate = true;
+      rainMat.opacity = 0.18 + rainNorm * 0.44;
+
+      // Ground raindrop splash ripples
+      splashInst.visible = true;
+      const splashCount = Math.max(12, Math.min(MAX_RAIN_SPLASHES, Math.round(rainNorm * MAX_RAIN_SPLASHES)));
+      for (let i = 0; i < MAX_RAIN_SPLASHES; i++) {
+        if (i >= splashCount) {
+          splashInst.setMatrixAt(i, zeroMat);
+          continue;
+        }
+        splashPhase[i] += dt * (2.6 + rainNorm * 2.2);
+        if (splashPhase[i] >= 1) {
+          splashPhase[i] -= 1;
+          splashLocalX[i] = (Math.random() - 0.5) * splashSpan;
+          splashLocalZ[i] = (Math.random() - 0.5) * splashSpan;
+        }
+        const p = splashPhase[i];
+        const ringScale = 0.35 + p * 1.45;
+        weatherDummy.position.set(focusX + splashLocalX[i], 0.012, focusZ + splashLocalZ[i]);
+        weatherDummy.rotation.set(0, 0, 0);
+        weatherDummy.scale.setScalar((1 - p) * ringScale);
+        weatherDummy.updateMatrix();
+        splashInst.setMatrixAt(i, weatherDummy.matrix);
+      }
+      splashInst.instanceMatrix.needsUpdate = true;
+      splashMat.opacity = 0.16 + rainNorm * 0.28;
+    } else {
+      rainSegments.visible = false;
+      splashInst.visible = false;
+    }
+
+    // 2. Wind Gust Air Streaks along compass wind direction
+    if (active && weatherCfg.windSpeedKmh >= 4) {
+      windSegments.visible = true;
+      const streakCount = Math.max(18, Math.min(MAX_WIND_STREAKS, Math.round(windNorm * MAX_WIND_STREAKS)));
+      const streakLen = 0.18 + windNorm * 0.65;
+      const speedMps = Math.max(1.2, windMps * 2.1);
+
+      for (let i = 0; i < streakCount; i++) {
+        const s = windSpeedRand[i];
+        let lx = windLocalX[i] + windDirX * speedMps * s * dt;
+        let lz = windLocalZ[i] + windDirZ * speedMps * s * dt;
+        if (lx > halfWindSpan) lx -= WIND_SPAN_M;
+        else if (lx < -halfWindSpan) lx += WIND_SPAN_M;
+        if (lz > halfWindSpan) lz -= WIND_SPAN_M;
+        else if (lz < -halfWindSpan) lz += WIND_SPAN_M;
+        windLocalX[i] = lx;
+        windLocalZ[i] = lz;
+
+        const wx = focusX + lx;
+        const wy = windLocalY[i] + Math.sin(elapsed * 2.4 + i) * 0.03;
+        const wz = focusZ + lz;
+        const base = i * 6;
+        windPositions[base] = wx;
+        windPositions[base + 1] = wy;
+        windPositions[base + 2] = wz;
+        windPositions[base + 3] = wx - windDirX * streakLen * s;
+        windPositions[base + 4] = wy;
+        windPositions[base + 5] = wz - windDirZ * streakLen * s;
+      }
+      windGeo.setDrawRange(0, streakCount * 2);
+      windPosAttr.needsUpdate = true;
+      windMat.opacity = 0.1 + windNorm * 0.24;
+    } else {
+      windSegments.visible = false;
+    }
+
+    // 3. Crop & Weed Foliage Wind Gust Sway
+    const swayAmp = windNorm * 0.24;
+    const gustFreq = 2.4 + windNorm * 3.8;
+    for (const [id, cg] of cropMeshes.entries()) {
+      if (cg.userData.damaged) continue;
+      if (swayAmp < 0.005) {
+        cg.rotation.x = THREE.MathUtils.damp(cg.rotation.x, 0, 8, dt);
+        cg.rotation.z = THREE.MathUtils.damp(cg.rotation.z, 0, 8, dt);
+      } else {
+        const gust = 0.58 + 0.42 * Math.sin(elapsed * gustFreq + cg.position.x * 2.3 + cg.position.z * 1.9 + id * 0.3);
+        const tilt = swayAmp * gust;
+        cg.rotation.z = -windDirX * tilt;
+        cg.rotation.x = windDirZ * tilt;
+      }
+    }
+    for (const [id, entry] of weedMeshes.entries()) {
+      if (!entry.alive.visible) continue;
+      if (swayAmp < 0.005) {
+        entry.alive.rotation.x = THREE.MathUtils.damp(entry.alive.rotation.x, 0, 8, dt);
+        entry.alive.rotation.z = THREE.MathUtils.damp(entry.alive.rotation.z, 0, 8, dt);
+      } else {
+        const gust = 0.6 + 0.4 * Math.sin(elapsed * (gustFreq * 1.15) + entry.alive.position.x * 2.8 + id * 0.4);
+        const tilt = swayAmp * 1.25 * gust;
+        entry.alive.rotation.z = -windDirX * tilt;
+        entry.alive.rotation.x = windDirZ * tilt;
+      }
+    }
+
+    // 4. Rain-coupled soil saturation sheen
+    const traction = computeWeatherSoilTraction(weatherCfg, baseSoilMoisturePct, soilCompactionPct);
+    if (Math.abs(traction.effectiveMoisturePct - lastAppliedEffectiveWetness) >= 1) {
+      lastAppliedEffectiveWetness = traction.effectiveMoisturePct;
+      setSoilMoisture(traction.effectiveMoisturePct);
+    }
+  };
+
   const buildCropMesh = (plant: FieldPlant3D): THREE.Group => {
     const cg = new THREE.Group();
     cg.position.set(plant.x, 0.028, plant.z);
@@ -2223,12 +2498,21 @@ export function buildGameEnvironments(
     while (soilPaintGroup.children.length) soilPaintGroup.remove(soilPaintGroup.children[0]);
   };
 
+  const _baseSoilColor = new THREE.Color();
+  const _wetSoilDark = new THREE.Color(0x5b4636);
+  const _baseRidgeColor = new THREE.Color();
+  const _wetRidgeDark = new THREE.Color(0x4b382a);
+
   const setSoilMoisture = (moisturePct: number) => {
     const wetness = THREE.MathUtils.clamp(moisturePct / 100, 0, 1);
-    soilMat.color.lerpColors(new THREE.Color(0xffffff), new THREE.Color(0x9a806c), wetness * 0.72);
-    ridgeMat.color.lerpColors(new THREE.Color(0xb69579), new THREE.Color(0x80634f), wetness * 0.62);
-    soilMat.roughness = THREE.MathUtils.lerp(0.96, 0.72, wetness);
-    ridgeMat.roughness = THREE.MathUtils.lerp(0.96, 0.76, wetness);
+    const spec = CROP_FIELD_BY_ID[currentFieldType];
+    _baseSoilColor.setHex(spec.soilTintHex);
+    _baseRidgeColor.setHex(spec.ridgeTintHex);
+    soilMat.color.lerpColors(_baseSoilColor, _wetSoilDark, wetness * 0.62);
+    ridgeMat.color.lerpColors(_baseRidgeColor, _wetRidgeDark, wetness * 0.56);
+    soilMat.roughness = THREE.MathUtils.lerp(0.95, 0.36, wetness);
+    ridgeMat.roughness = THREE.MathUtils.lerp(0.96, 0.44, wetness);
+    plainMat.roughness = THREE.MathUtils.lerp(0.94, 0.56, wetness * 0.85);
   };
 
   const setFieldType = (fieldType: CropFieldId) => {
@@ -2237,6 +2521,9 @@ export function buildGameEnvironments(
     soilMat.color.setHex(spec.soilTintHex);
     ridgeMat.color.setHex(spec.ridgeTintHex);
     horizonApronMat.color.setHex(spec.meadowTintHex);
+    if (lastAppliedEffectiveWetness >= 0) {
+      setSoilMoisture(lastAppliedEffectiveWetness);
+    }
 
     for (const group of cropMeshes.values()) {
       dynamicCropsGroup.remove(group);
@@ -2267,6 +2554,7 @@ export function buildGameEnvironments(
         cropMeshes.set(c.id, meshGroup);
         dynamicCropsGroup.add(meshGroup);
       }
+      meshGroup.userData.damaged = c.damaged;
       if (c.damaged) {
         meshGroup.rotation.z = 0.85;
         meshGroup.scale.set(0.85, 0.48, 0.85);
@@ -2276,7 +2564,6 @@ export function buildGameEnvironments(
           }
         });
       } else {
-        meshGroup.rotation.z = 0;
         meshGroup.scale.set(1, 1, 1);
       }
     }
@@ -2350,6 +2637,7 @@ export function buildGameEnvironments(
     spawnTreatmentParticles,
     spawnWorldParticles,
     updateParticles,
+    updateWeatherEffects,
     dispose() {
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());

@@ -1,6 +1,19 @@
 import { FIELD_ROW_Z } from './environmentBuilder';
 import { CROP_FIELD_BY_ID } from './fieldTypesCatalog';
 import {
+  computeLaserOpticalMetrics,
+  DEFAULT_LASER_CALIBRATION,
+  LaserCalibrationConfig,
+  LaserOpticalMetrics,
+  sanitizeLaserCalibration,
+} from './laserCalibration';
+import {
+  DEFAULT_WEATHER_OVERLAY_CONFIG,
+  WeatherOverlayConfig,
+  computeWeatherPathfindingImpact,
+  computeWeatherSoilTraction,
+} from './weatherPhysics';
+import {
   ControlMode,
   CropFieldId,
   FieldObstacle3D,
@@ -167,6 +180,9 @@ export class FieldMissionEngine {
   inMudPatch = false;
   soilMoisturePct = 32;
   soilCompactionPct = 45;
+  weatherConfig: WeatherOverlayConfig = { ...DEFAULT_WEATHER_OVERLAY_CONFIG };
+  laserCalibration: LaserCalibrationConfig = { ...DEFAULT_LASER_CALIBRATION };
+  laserMetrics: LaserOpticalMetrics = computeLaserOpticalMetrics(DEFAULT_LASER_CALIBRATION);
   pathDecision = 'Following nominal Boustrophedon row plan';
 
   activeWeedId: number | null = null;
@@ -398,7 +414,37 @@ export class FieldMissionEngine {
   setSoilProperties(moisturePct: number, compactionPct: number) {
     this.soilMoisturePct = Math.max(0, Math.min(100, moisturePct));
     this.soilCompactionPct = Math.max(0, Math.min(100, compactionPct));
-    this.statusNote = `Soil profile updated — moisture ${Math.round(this.soilMoisturePct)}%, compaction ${Math.round(this.soilCompactionPct)}%.`;
+    const traction = computeWeatherSoilTraction(
+      this.weatherConfig,
+      this.soilMoisturePct,
+      this.soilCompactionPct
+    );
+    this.statusNote = `Soil profile updated — moisture ${Math.round(this.soilMoisturePct)}%, compaction ${Math.round(this.soilCompactionPct)}%, wheel grip ${traction.soilTractionPct}%.`;
+  }
+
+  setWeatherConfig(cfg: WeatherOverlayConfig) {
+    this.weatherConfig = { ...cfg };
+  }
+
+  private getEffectiveSoilTraction() {
+    return computeWeatherSoilTraction(
+      this.weatherConfig,
+      this.soilMoisturePct,
+      this.soilCompactionPct
+    );
+  }
+
+  private getCrosswindYawRateRadS(headingRad: number, tractionMultiplier: number): number {
+    if (!this.weatherConfig.enabled || this.weatherConfig.windSpeedKmh <= 1) return 0;
+    const impact = computeWeatherPathfindingImpact(
+      this.weatherConfig,
+      this.soilMoisturePct,
+      this.soilCompactionPct
+    );
+    const windHeadingRad = ((90 - this.weatherConfig.windDirectionDeg) * Math.PI) / 180;
+    const crosswindSin = Math.sin(windHeadingRad - headingRad);
+    const slipScale = 1 + (1 - tractionMultiplier) * 0.9;
+    return crosswindSin * ((impact.windDriftDegPerSec * Math.PI) / 180) * 0.42 * slipScale;
   }
 
   addObstacleAt(kind: FieldObstacleKind, x: number, z: number): boolean {
@@ -468,6 +514,11 @@ export class FieldMissionEngine {
     this.toolFiring = false;
     this.sparkPhase = false;
     this.statusNote = 'GPIO 13 E-Stop latched (0 PWM, valve closed). Click Recover to enter PAUSED.';
+  }
+
+  setLaserCalibration(cfg: LaserCalibrationConfig) {
+    this.laserCalibration = sanitizeLaserCalibration(cfg);
+    this.laserMetrics = computeLaserOpticalMetrics(this.laserCalibration);
   }
 
   recoverFromEstop() {
@@ -786,12 +837,12 @@ export class FieldMissionEngine {
 
     const absSpeed = Math.abs(speedMps);
     const absTurn = Math.abs(turnRadS);
+    const traction = this.getEffectiveSoilTraction();
     const terrainFactor =
-      (this.inMudPatch ? 1.45 : 1.0) *
-      (1 + Math.max(0, (this.soilMoisturePct - 30) * 0.0025));
+      (this.inMudPatch ? 1.45 : 1.0) * traction.rollingDragFactor;
     const toolLoadW = firing
       ? selectedTool === 'laser'
-        ? 44
+        ? 44 * this.laserMetrics.beamPowerScale
         : selectedTool === 'grinder'
         ? 34
         : 20
@@ -892,19 +943,29 @@ export class FieldMissionEngine {
       const steer = (manualInput.left ? 1 : 0) - (manualInput.right ? 1 : 0);
 
       const mudFactor = this.inMudPatch ? 0.56 : 1.0;
-      const soilFactor = Math.max(0.68, 1 - this.soilMoisturePct * 0.0024 + this.soilCompactionPct * 0.0007);
-      const maxSpeed = 0.58 * mudFactor * soilFactor;
-      const maxTurn = 1.95;
+      const traction = this.getEffectiveSoilTraction();
+      const weatherWindDrag = this.weatherConfig.enabled
+        ? Math.max(0.74, 1 - (this.weatherConfig.windSpeedKmh / 45) * 0.18)
+        : 1.0;
+      const maxSpeed = 0.58 * mudFactor * traction.tractionMultiplier * weatherWindDrag;
+      const maxTurn = 1.95 * (0.72 + traction.tractionMultiplier * 0.28);
 
       const assistedClearanceMm = this.controlMode === 'assisted' ? 520 : 240;
       const tofNearObstacle = hasImuTof && this.tofDistanceMm <= assistedClearanceMm && throttle > 0;
       const targetLin = tofNearObstacle ? 0 : throttle * maxSpeed;
       const targetAng = steer * maxTurn;
 
-      this.linearVelMps += (targetLin - this.linearVelMps) * Math.min(1, clampedDt * 8);
-      this.angularVelRadS += (targetAng - this.angularVelRadS) * Math.min(1, clampedDt * 10);
+      const accelResponse = 5 + traction.tractionMultiplier * 3.5;
+      this.linearVelMps += (targetLin - this.linearVelMps) * Math.min(1, clampedDt * accelResponse);
+      this.angularVelRadS += (targetAng - this.angularVelRadS) * Math.min(1, clampedDt * (6.5 + traction.tractionMultiplier * 3.5));
 
-      const nextHeading = normalizeAngleRad(this.headingRad + this.angularVelRadS * clampedDt);
+      const crosswindDrift =
+        Math.abs(this.linearVelMps) > 0.02
+          ? this.getCrosswindYawRateRadS(this.headingRad, traction.tractionMultiplier)
+          : 0;
+      const nextHeading = normalizeAngleRad(
+        this.headingRad + (this.angularVelRadS + crosswindDrift) * clampedDt
+      );
       const nextX = Math.max(
         -33,
         Math.min(33, this.x + Math.cos(nextHeading) * this.linearVelMps * clampedDt)
@@ -1001,10 +1062,14 @@ export class FieldMissionEngine {
         }
         if (closest) {
           this.activeWeedLocal = this.worldToRoverLocal(closest.x, closest.z);
-          closest.treatProgress = Math.min(1, closest.treatProgress + clampedDt * 1.9);
+          const laserGain = selectedTool === 'laser' ? this.laserMetrics.treatmentRateMultiplier : 1.0;
+          closest.treatProgress = Math.min(1, closest.treatProgress + clampedDt * 1.9 * laserGain);
           if (this.particleCooldown <= 0) {
             events.treatmentTick = { x: closest.x, z: closest.z, tool: selectedTool };
-            this.particleCooldown = 0.09;
+            this.particleCooldown =
+              selectedTool === 'laser'
+                ? Math.max(0.045, Math.min(0.14, this.laserCalibration.pulseDurationMs / 1000))
+                : 0.09;
           }
           if (closest.treatProgress >= 1) {
             closest.eliminated = true;
@@ -1143,10 +1208,19 @@ export class FieldMissionEngine {
       this.angularVelRadS = Math.max(-2.1, Math.min(2.1, headingErr * 4.8));
       const turnSlowdown = Math.max(0.42, 1 - Math.abs(headingErr) * 0.6);
       const mudFactor = this.inMudPatch ? 0.6 : 1.0;
-      const soilFactor = Math.max(0.68, 1 - this.soilMoisturePct * 0.0024 + this.soilCompactionPct * 0.0007);
-      this.linearVelMps = 0.36 * turnSlowdown * mudFactor * soilFactor;
+      const traction = this.getEffectiveSoilTraction();
+      const windDrag = this.weatherConfig.enabled
+        ? Math.max(0.76, 1 - (this.weatherConfig.windSpeedKmh / 45) * 0.16)
+        : 1.0;
+      this.linearVelMps = 0.36 * turnSlowdown * mudFactor * traction.tractionMultiplier * windDrag;
 
-      const nextHeading = normalizeAngleRad(this.headingRad + this.angularVelRadS * clampedDt);
+      const crosswindDrift = this.getCrosswindYawRateRadS(
+        this.headingRad,
+        traction.tractionMultiplier
+      );
+      const nextHeading = normalizeAngleRad(
+        this.headingRad + (this.angularVelRadS + crosswindDrift) * clampedDt
+      );
       const nextX = this.x + Math.cos(nextHeading) * this.linearVelMps * clampedDt;
       const nextZ = this.z - Math.sin(nextHeading) * this.linearVelMps * clampedDt;
 
@@ -1204,16 +1278,29 @@ export class FieldMissionEngine {
 
       const zErr = targetZ - this.z;
       const lateralSteer = goingEast ? -zErr * 1.65 : zErr * 1.65;
-      // Subtle mud-patch wheel-slip yaw perturbation corrected by BNO055 IMU feedback
-      const mudSlipYaw = this.inMudPatch ? Math.sin(this.missionTimeS * 7.5) * 0.14 : 0;
+      const traction = this.getEffectiveSoilTraction();
+      const mudSlipYaw = this.inMudPatch
+        ? Math.sin(this.missionTimeS * 7.5) * 0.14
+        : traction.soilTractionPct < 75
+        ? Math.sin(this.missionTimeS * 6.2) * ((75 - traction.soilTractionPct) / 100) * 0.18
+        : 0;
+      const crosswindDrift = this.getCrosswindYawRateRadS(
+        this.headingRad,
+        traction.tractionMultiplier
+      );
       const desiredHeading = normalizeAngleRad(
         targetHeading + Math.max(-0.28, Math.min(0.28, lateralSteer))
       );
       const headingErr = normalizeAngleRad(desiredHeading - this.headingRad);
 
       this.angularVelRadS =
-        Math.max(-1.7, Math.min(1.7, headingErr * (hasImuTof ? 4.4 : 2.2))) + mudSlipYaw;
-      this.linearVelMps = this.inMudPatch ? 0.25 : 0.43;
+        Math.max(-1.7, Math.min(1.7, headingErr * (hasImuTof ? 4.4 : 2.2))) +
+        mudSlipYaw +
+        crosswindDrift;
+      const windDrag = this.weatherConfig.enabled
+        ? Math.max(0.76, 1 - (this.weatherConfig.windSpeedKmh / 45) * 0.16)
+        : 1.0;
+      this.linearVelMps = (this.inMudPatch ? 0.25 : 0.43) * traction.tractionMultiplier * windDrag;
 
       const nextHeading = normalizeAngleRad(this.headingRad + this.angularVelRadS * clampedDt);
       const nextX = this.x + Math.cos(nextHeading) * this.linearVelMps * clampedDt;
@@ -1325,7 +1412,12 @@ export class FieldMissionEngine {
       if (this.stateTimer <= 0) {
         this.state = 'TREATMENT_HOOK';
         this.sparkPhase = false;
-        this.stateTimer = selectedTool === 'flame' ? 0.78 : selectedTool === 'laser' ? 0.52 : 0.74;
+        this.stateTimer =
+          selectedTool === 'flame'
+            ? 0.78
+            : selectedTool === 'laser'
+            ? Number((0.52 / this.laserMetrics.treatmentRateMultiplier).toFixed(3))
+            : 0.74;
         const w = this.weeds.find((item) => item.id === this.activeWeedId);
         if (w) {
           this.activeWeedLocal = this.worldToRoverLocal(w.x, w.z);
@@ -1354,13 +1446,21 @@ export class FieldMissionEngine {
       }
 
       this.activeWeedLocal = this.worldToRoverLocal(weed.x, weed.z);
-      const totalDur = selectedTool === 'flame' ? 0.78 : selectedTool === 'laser' ? 0.52 : 0.74;
+      const totalDur =
+        selectedTool === 'flame'
+          ? 0.78
+          : selectedTool === 'laser'
+          ? Number((0.52 / this.laserMetrics.treatmentRateMultiplier).toFixed(3))
+          : 0.74;
       this.stateTimer -= clampedDt;
       weed.treatProgress = Math.max(0, Math.min(1, 1 - this.stateTimer / totalDur));
 
       if (this.particleCooldown <= 0) {
         events.treatmentTick = { x: weed.x, z: weed.z, tool: selectedTool };
-        this.particleCooldown = 0.075;
+        this.particleCooldown =
+          selectedTool === 'laser'
+            ? Math.max(0.045, Math.min(0.14, this.laserCalibration.pulseDurationMs / 1000))
+            : 0.075;
       }
 
       if (this.stateTimer <= 0) {
@@ -1609,6 +1709,8 @@ export class FieldMissionEngine {
 
     const activeSolidObstacles = this.obstacles.filter((o) => o.active && o.kind !== 'mud').length;
 
+    const traction = this.getEffectiveSoilTraction();
+
     return {
       phase,
       fieldType: this.fieldType,
@@ -1661,6 +1763,9 @@ export class FieldMissionEngine {
       batteryDrainPerMin: this.batteryDrainPerMin,
       batteryCharging: this.batteryCharging,
       lowBatteryAlert: this.batteryPct <= 20,
+      soilTractionPct: traction.soilTractionPct,
+      effectiveMoisturePct: traction.effectiveMoisturePct,
+      slipRiskLabel: traction.slipRiskLabel,
     };
   }
 }

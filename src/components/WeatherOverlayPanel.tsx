@@ -118,18 +118,13 @@ export const WeatherOverlayPanel = ({
               }.`
             );
           }}
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold border transition-colors cursor-pointer shrink-0 ${
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold border transition-colors cursor-pointer shrink-0 ${
             weatherConfig.enabled
               ? 'bg-sky-50 border-sky-400 text-sky-900'
               : 'bg-slate-100 border-slate-300 text-slate-500'
           }`}
         >
-          <span
-            className={`w-1.5 h-1.5 rounded-full ${
-              weatherConfig.enabled ? 'bg-sky-600' : 'bg-slate-400'
-            }`}
-          />
-          <span>{weatherConfig.enabled ? 'ON' : 'OFF'}</span>
+          <span>{weatherConfig.enabled ? 'ACTIVE' : 'OFF'}</span>
         </button>
       </div>
 
@@ -321,6 +316,28 @@ export const WeatherOverlayPanel = ({
             <div className="text-[10px] text-slate-500 uppercase tracking-wide">Wind Drift / Slip</div>
             <div className="text-sm font-mono tabular-nums font-semibold text-slate-800 mt-0.5">
               +{impact.lateralSlipCm.toFixed(1)} cm
+            </div>
+          </div>
+
+          <div className="rounded-md border border-slate-200 bg-[#F8FBF9] p-2">
+            <div className="text-[10px] text-slate-500 uppercase tracking-wide">Soil Traction</div>
+            <div
+              className={`text-sm font-mono tabular-nums font-semibold mt-0.5 ${
+                impact.soilTractionPct >= 86
+                  ? 'text-emerald-700'
+                  : impact.soilTractionPct >= 72
+                  ? 'text-amber-700'
+                  : 'text-rose-700'
+              }`}
+            >
+              {impact.soilTractionPct}% · {impact.slipRiskLabel}
+            </div>
+          </div>
+
+          <div className="rounded-md border border-slate-200 bg-[#F8FBF9] p-2">
+            <div className="text-[10px] text-slate-500 uppercase tracking-wide">Soil Wetness / Drag</div>
+            <div className="text-sm font-mono tabular-nums font-semibold text-slate-800 mt-0.5">
+              {impact.effectiveMoisturePct}% · {impact.rollingDragFactor.toFixed(2)}×
             </div>
           </div>
         </div>

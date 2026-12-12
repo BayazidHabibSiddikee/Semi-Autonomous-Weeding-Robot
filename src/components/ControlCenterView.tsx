@@ -7,6 +7,7 @@ import {
   Battery,
   BatteryCharging,
   Bot,
+  ChevronDown,
   Compass,
   Eye,
   Flame,
@@ -21,12 +22,16 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Sprout,
+  Volume2,
+  VolumeX,
   WifiOff,
   Wrench,
   Zap,
 } from 'lucide-react';
 import {
+  AutoRechargeConfig,
   BotCommandMode,
   BotRole,
   CreateMaintenanceWindowInput,
@@ -39,6 +44,7 @@ import {
   StaticBarrierCell,
 } from '../game/fleetNetworkSimulator';
 import { getCellWorldBounds } from '../game/gridPathfinder';
+import { soundEngine } from '../game/soundEngine';
 import { TreatmentToolType } from '../game/types';
 import {
   ALL_CULTIVATED_FIELDS,
@@ -57,12 +63,15 @@ import {
 } from '../game/worldLayout';
 import { ChargingMaintenanceSchedulerPanel } from './ChargingMaintenanceSchedulerPanel';
 import { FleetBatteryDischargePanel } from './FleetBatteryDischargePanel';
+import { FleetPowerConsumptionTrendPanel } from './FleetPowerConsumptionTrendPanel';
 import { FpvLaserCameraWidget } from './FpvLaserCameraWidget';
 import { LogisticsManagerPanel } from './LogisticsManagerPanel';
 import { MissionAnalyticsChartPanel } from './MissionAnalyticsChartPanel';
 import { MissionSchedulerPanel } from './MissionSchedulerPanel';
 import { RadarProximityWidget } from './RadarProximityWidget';
 import { SensorHealthPanel } from './SensorHealthPanel';
+import { SoilDiagnosticsDashboardPanel } from './SoilDiagnosticsDashboardPanel';
+import { WeedingPowerRateGaugePanel } from './WeedingPowerRateGaugePanel';
 
 interface Props {
   estopActive: boolean;
@@ -132,6 +141,7 @@ const D3_SVG_W = 520;
 const D3_SVG_H = 390;
 const D3_PAD_X = 34;
 const D3_PAD_Y = 28;
+const CC_BATTERY_AUDIO_ALERT_KEY = 'agrirover_cc_battery_audio_alert_v1';
 
 function clampVal(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -178,6 +188,28 @@ export const ControlCenterView: React.FC<Props> = ({
   const [hoveredBotId, setHoveredBotId] = useState<string | null>(null);
   const [topoLayout, setTopoLayout] = useState<TopoLayoutMode>('estate');
   const [showOfflineLinks, setShowOfflineLinks] = useState<boolean>(true);
+  const [showQuickAdjustPanel, setShowQuickAdjustPanel] = useState<boolean>(true);
+  const [showThresholdSettings, setShowThresholdSettings] = useState<boolean>(true);
+  const [showAutoRechargeAccordion, setShowAutoRechargeAccordion] = useState<boolean>(true);
+  const [batteryAudioAlertEnabled, setBatteryAudioAlertEnabled] = useState<boolean>(() => {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const stored = window.localStorage.getItem(CC_BATTERY_AUDIO_ALERT_KEY);
+        if (stored === 'false') return false;
+        if (stored === 'true') return true;
+      }
+    } catch {
+      // Ignore storage read failures
+    }
+    return true;
+  });
+  const [audioAlertFlash, setAudioAlertFlash] = useState<boolean>(false);
+  const [lastAudioAlertBanner, setLastAudioAlertBanner] = useState<string | null>(null);
+
+  const prevBelowThresholdIdsRef = useRef<Set<string> | null>(null);
+  const prevAutoRechargeTriggerCountRef = useRef<number>(snap.auto_recharge.total_triggers);
+  const audioFlashTimerRef = useRef<number | null>(null);
+  const audioBannerTimerRef = useRef<number | null>(null);
 
   const d3SvgRef = useRef<SVGSVGElement | null>(null);
   const d3ZoomRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
@@ -225,6 +257,106 @@ export const ControlCenterView: React.FC<Props> = ({
     setSnap(sim.getSnapshot());
   };
 
+  useEffect(() => {
+    return () => {
+      if (audioFlashTimerRef.current !== null) {
+        window.clearTimeout(audioFlashTimerRef.current);
+      }
+      if (audioBannerTimerRef.current !== null) {
+        window.clearTimeout(audioBannerTimerRef.current);
+      }
+    };
+  }, []);
+
+  const triggerAudioFlash = (label: string) => {
+    setAudioAlertFlash(true);
+    setLastAudioAlertBanner(label);
+    if (audioFlashTimerRef.current !== null) {
+      window.clearTimeout(audioFlashTimerRef.current);
+    }
+    if (audioBannerTimerRef.current !== null) {
+      window.clearTimeout(audioBannerTimerRef.current);
+    }
+    audioFlashTimerRef.current = window.setTimeout(() => {
+      setAudioAlertFlash(false);
+    }, 2200);
+    audioBannerTimerRef.current = window.setTimeout(() => {
+      setLastAudioAlertBanner(null);
+    }, 4500);
+  };
+
+  // Optional audio alert whenever any rover crosses below the auto-recharge threshold
+  useEffect(() => {
+    const threshold = snap.auto_recharge.threshold_pct;
+    const warningSet = new Set(snap.auto_recharge.low_battery_warning_ids);
+    const currentBelowIds = new Set<string>();
+    for (const n of snap.nodes) {
+      if (
+        (n.payload.battery_pct < threshold && !n.payload.recharging) ||
+        warningSet.has(n.device_id)
+      ) {
+        currentBelowIds.add(n.device_id);
+      }
+    }
+
+    if (prevBelowThresholdIdsRef.current === null) {
+      prevBelowThresholdIdsRef.current = currentBelowIds;
+      prevAutoRechargeTriggerCountRef.current = snap.auto_recharge.total_triggers;
+      return;
+    }
+
+    const newlyCrossed = snap.nodes.filter(
+      (n) =>
+        ((n.payload.battery_pct < threshold && !n.payload.recharging) ||
+          warningSet.has(n.device_id)) &&
+        !prevBelowThresholdIdsRef.current!.has(n.device_id)
+    );
+    const triggerCountIncreased =
+      snap.auto_recharge.total_triggers > prevAutoRechargeTriggerCountRef.current;
+
+    prevBelowThresholdIdsRef.current = currentBelowIds;
+    prevAutoRechargeTriggerCountRef.current = snap.auto_recharge.total_triggers;
+
+    if (
+      (newlyCrossed.length > 0 || triggerCountIncreased) &&
+      !estopActive &&
+      batteryAudioAlertEnabled
+    ) {
+      const played = soundEngine.playBatteryThresholdAlert({
+        critical: !snap.auto_recharge.enabled,
+        bypassGlobalMute: true,
+      });
+
+      const unitSummary =
+        newlyCrossed.length > 0
+          ? newlyCrossed
+              .slice(0, 2)
+              .map((n) => `${n.device_id} (${n.payload.battery_pct}%)`)
+              .join(', ') +
+            (newlyCrossed.length > 2 ? ` +${newlyCrossed.length - 2} more` : '')
+          : snap.auto_recharge.recent_events[0]
+          ? `${snap.auto_recharge.recent_events[0].deviceId} (${snap.auto_recharge.recent_events[0].batteryAtTriggerPct}%)`
+          : 'Fleet unit';
+
+      if (played) {
+        triggerAudioFlash(unitSummary);
+        onLogEvent?.(
+          `[Battery Audio Alert] <${threshold}% threshold crossed by ${unitSummary}.`
+        );
+      }
+    }
+  }, [
+    snap.nodes,
+    snap.auto_recharge.threshold_pct,
+    snap.auto_recharge.total_triggers,
+    snap.auto_recharge.low_battery_warning_ids,
+    snap.auto_recharge.enabled,
+    snap.auto_recharge.recent_events,
+    estopActive,
+    batteryAudioAlertEnabled,
+    onLogEvent,
+  ]);
+
   const handleDispatchCommand = (
     target: string | 'all' | EstateFieldId,
     mode: BotCommandMode
@@ -263,6 +395,79 @@ export const ControlCenterView: React.FC<Props> = ({
     onLogEvent?.(
       `[Control Center] Autonomous Fleet Supervisor ${next ? 'enabled' : 'paused'}.`
     );
+  };
+
+  const handleUpdateAutoRecharge = (
+    patch: Partial<AutoRechargeConfig>,
+    options?: { silentLog?: boolean }
+  ) => {
+    const next = sim.setAutoRechargeConfig(patch);
+    refreshNow();
+    if (!options?.silentLog) {
+      onLogEvent?.(
+        `[Battery Settings] Auto-Recharge ${next.enabled ? 'ON' : 'OFF'} (<${next.thresholdPct}% trigger -> ${next.resumeTargetPct}% release) · Low-Battery Warning <${next.lowBatteryWarningPct}%.`
+      );
+    }
+  };
+
+  const handleToggleBatteryAudioAlert = () => {
+    const next = !batteryAudioAlertEnabled;
+    setBatteryAudioAlertEnabled(next);
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(CC_BATTERY_AUDIO_ALERT_KEY, String(next));
+      }
+    } catch {
+      // Ignore storage write failures
+    }
+    if (next) {
+      soundEngine.unlock(true);
+      soundEngine.playBatteryThresholdAlert({ test: true, bypassGlobalMute: true });
+      triggerAudioFlash(`Audio alerts armed (<${snap.auto_recharge.threshold_pct}%)`);
+      onLogEvent?.(
+        `[Battery Audio Alert] Enabled optional <${snap.auto_recharge.threshold_pct}% threshold chime.`
+      );
+    } else {
+      setAudioAlertFlash(false);
+      setLastAudioAlertBanner(null);
+      onLogEvent?.('[Battery Audio Alert] Muted optional threshold audio notifications.');
+    }
+  };
+
+  const handleTestBatteryAudioAlert = () => {
+    soundEngine.unlock(true);
+    const played = soundEngine.playBatteryThresholdAlert({
+      critical: !snap.auto_recharge.enabled,
+      test: true,
+      bypassGlobalMute: true,
+    });
+    if (played) {
+      triggerAudioFlash(
+        `Test chime (<${snap.auto_recharge.threshold_pct}% ${
+          snap.auto_recharge.enabled ? 'recall' : 'critical'
+        })`
+      );
+    }
+  };
+
+  const handleSimulateLowBatteryDrain = (target: string | 'lowest_pair' = 'lowest_pair') => {
+    if (estopActive) {
+      onLogEvent?.('[Auto-Recharge] Low-battery drain drill blocked while Software E-Stop is active.');
+      return;
+    }
+    if (batteryAudioAlertEnabled) {
+      soundEngine.unlock(true);
+    }
+    const targetPct = Math.max(4, snap.auto_recharge.threshold_pct - 1.5);
+    const affected = sim.simulateLowBatteryDrain(target, targetPct);
+    refreshNow();
+    if (affected.length > 0) {
+      onLogEvent?.(
+        snap.auto_recharge.enabled
+          ? `[Auto-Recharge Drill] Simulated ${targetPct.toFixed(1)}% SoC on ${affected.join(', ')} — automatic station recall triggered.`
+          : `[Auto-Recharge Drill] Simulated ${targetPct.toFixed(1)}% SoC on ${affected.join(', ')} (Auto-Recharge Mode OFF).`
+      );
+    }
   };
 
   const handleLidarProfileChange = (profile: LidarProfile) => {
@@ -435,7 +640,9 @@ export const ControlCenterView: React.FC<Props> = ({
     const battSum = snap.nodes.reduce((acc, n) => acc + n.payload.battery_pct, 0);
     const onlineNodes = snap.nodes.filter((n) => n.online);
     const rssiSum = onlineNodes.reduce((acc, n) => acc + n.payload.rssi_dbm, 0);
-    const lowBatt = snap.nodes.filter((n) => n.payload.battery_pct < 35).length;
+    const lowBatt = snap.nodes.filter(
+      (n) => n.payload.battery_pct < snap.auto_recharge.low_battery_warning_pct
+    ).length;
 
     const sectors = ESTATE_FIELDS.map((field) => {
       const bots = snap.nodes.filter((n) => n.field_id === field.id);
@@ -458,6 +665,10 @@ export const ControlCenterView: React.FC<Props> = ({
       const online = items.filter((s) => s.online).length;
       const moisture =
         items.reduce((acc, s) => acc + s.moisturePct, 0) / Math.max(1, items.length);
+      const compaction =
+        items.reduce((acc, s) => acc + (s.compactionPct ?? 34), 0) / Math.max(1, items.length);
+      const traction =
+        items.reduce((acc, s) => acc + (s.soilTractionPct ?? 90), 0) / Math.max(1, items.length);
       const temp = items.reduce((acc, s) => acc + s.soilTempC, 0) / Math.max(1, items.length);
       return {
         id: field.id,
@@ -466,6 +677,8 @@ export const ControlCenterView: React.FC<Props> = ({
         total: items.length,
         online,
         moisture: moisture.toFixed(1),
+        compaction: compaction.toFixed(1),
+        traction: Math.round(traction),
         temp: temp.toFixed(1),
       };
     });
@@ -1469,108 +1682,630 @@ export const ControlCenterView: React.FC<Props> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div
+      className="space-y-6"
+      onPointerDownCapture={() => {
+        if (batteryAudioAlertEnabled) {
+          soundEngine.unlock(true);
+        }
+      }}
+    >
       {/* Top Hub Header */}
-      <section className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-4 border-b border-[#174D36]/12">
-        <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight text-[#17211D]">
-            Fleet Control Center
-          </h1>
-          <p className="text-sm text-[#526457]">
-            <span>{snap.farm_dimensions}</span>
-            <span aria-hidden="true" className="mx-2 text-[#174D36]/30">·</span>
-            <span>50 environmental IoT sensors</span>
-            <span aria-hidden="true" className="mx-2 text-[#174D36]/30">·</span>
-            <span>LiDAR {snap.lidar.enabled ? `${snap.lidar.rangeM}m / ${snap.lidar.fovDeg}°` : 'OFF'}</span>
-          </p>
-        </div>
+      <section className="pb-4 border-b border-[#174D36]/12">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="space-y-1">
+            <h1 className="text-2xl font-semibold tracking-tight text-[#17211D]">
+              Fleet Control Center
+            </h1>
+            <p className="text-sm text-[#526457]">
+              <span>{snap.farm_dimensions}</span>
+              <span aria-hidden="true" className="mx-2 text-[#174D36]/30">·</span>
+              <span>50 environmental IoT sensors</span>
+              <span aria-hidden="true" className="mx-2 text-[#174D36]/30">·</span>
+              <span>LiDAR {snap.lidar.enabled ? `${snap.lidar.rangeM}m / ${snap.lidar.fovDeg}°` : 'OFF'}</span>
+            </p>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={handleToggleAutonomous}
-            className={`px-3.5 py-2 rounded-md text-xs font-semibold border transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
-              snap.autonomous_mode
-                ? 'bg-[#174D36]/10 border-[#174D36]/35 text-[#174D36] hover:bg-[#174D36]/15'
-                : 'bg-white border-[#174D36]/15 text-[#526457] hover:text-[#17211D]'
-            }`}
-            title="Toggle automatic low-battery dock recall, recharge resume, and plot coverage dispatch"
-          >
-            <Bot className="w-3.5 h-3.5" />
-            <span>Autonomous: {snap.autonomous_mode ? 'ON' : 'OFF'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSimRunning((r) => !r)}
-            className="px-3.5 py-2 rounded-md text-xs font-medium bg-white border border-[#174D36]/15 text-[#17211D] hover:bg-[#EFECE2] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            {simRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            <span>{simRunning ? 'Pause Telemetry' : 'Resume Telemetry'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleDispatchCommand(sectorFilter, 'auto')}
-            disabled={estopActive}
-            className="px-3.5 py-2 rounded-md text-xs font-semibold bg-[#174D36] hover:bg-[#1E6044] disabled:opacity-45 text-white transition-colors flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
-          >
-            <Play className="w-3.5 h-3.5" />
-            <span>{sectorFilter === 'all' ? `Run All ${snap.total_devices}` : `Run ${sectorFilter}`}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleDispatchCommand(sectorFilter, 'hold')}
-            className="px-3.5 py-2 rounded-md text-xs font-medium bg-white border border-[#174D36]/15 text-[#17211D] hover:bg-[#EFECE2] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Pause className="w-3.5 h-3.5" />
-            <span>Hold</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleDispatchCommand(sectorFilter, 'return')}
-            disabled={estopActive}
-            className="px-3.5 py-2 rounded-md text-xs font-medium bg-white border border-[#174D36]/15 text-[#17211D] hover:bg-[#EFECE2] disabled:opacity-45 transition-colors flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
-          >
-            <Home className="w-3.5 h-3.5" />
-            <span>Recall</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleDispatchCommand(sectorFilter, 'charge')}
-            disabled={estopActive}
-            className="px-3.5 py-2 rounded-md text-xs font-semibold bg-emerald-50 border border-emerald-300 text-emerald-900 hover:bg-emerald-100 disabled:opacity-45 transition-colors flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
-            title="Dispatch selected bots to the Solar Charging Station bays"
-          >
-            <BatteryCharging className="w-3.5 h-3.5 text-emerald-700" />
-            <span>Charge</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleResetFleet}
-            title="Reset fleet simulation state"
-            className="px-3 py-2 rounded-md text-xs font-medium bg-white border border-[#174D36]/15 text-[#526457] hover:text-[#17211D] hover:bg-[#EFECE2] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Reset</span>
-          </button>
-
-          {onOpenSimulationLab && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={onOpenSimulationLab}
-              className="px-3.5 py-2 rounded-md text-xs font-semibold bg-[#5DAA57] hover:bg-[#4F984A] text-white transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              onClick={handleToggleAutonomous}
+              className={`px-3.5 py-2 rounded-md text-xs font-semibold border transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                snap.autonomous_mode
+                  ? 'bg-[#174D36]/10 border-[#174D36]/35 text-[#174D36] hover:bg-[#174D36]/15'
+                  : 'bg-white border-[#174D36]/15 text-[#526457] hover:text-[#17211D]'
+              }`}
+              title="Toggle automatic low-battery dock recall, recharge resume, and plot coverage dispatch"
             >
-              <span>Open 3D Estate</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
+              <Bot className="w-3.5 h-3.5" />
+              <span>Autonomous: {snap.autonomous_mode ? 'ON' : 'OFF'}</span>
             </button>
-          )}
+
+            <button
+              type="button"
+              aria-pressed={snap.auto_recharge.enabled}
+              onClick={() => handleUpdateAutoRecharge({ enabled: !snap.auto_recharge.enabled })}
+              style={{ animationDelay: '30ms' }}
+              className={`animate-cc-control-enter cc-hover-scale relative px-3.5 py-2 rounded-md text-xs font-semibold border flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                !snap.auto_recharge.enabled && snap.auto_recharge.low_battery_warning_ids.length > 0
+                  ? 'bg-rose-50 border-rose-300 text-rose-900 hover:bg-rose-100'
+                  : snap.auto_recharge.active_count > 0
+                  ? 'bg-sky-50 border-sky-300 text-sky-900 hover:bg-sky-100'
+                  : snap.auto_recharge.enabled
+                  ? 'bg-emerald-50 border-emerald-400 text-emerald-900 hover:bg-emerald-100'
+                  : 'bg-white border-[#174D36]/15 text-[#526457] hover:text-[#17211D]'
+              }`}
+              title={`Toggle automatic station recharge trigger when any robot drops below ${snap.auto_recharge.threshold_pct}% battery`}
+            >
+              {!estopActive &&
+                (snap.auto_recharge.active_count > 0 ||
+                  snap.auto_recharge.low_battery_warning_ids.length > 0) && (
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute -inset-[1px] rounded-md border-2 ${
+                      snap.auto_recharge.low_battery_warning_ids.length > 0
+                        ? 'border-rose-500 animate-telemetry-border-warn'
+                        : 'border-sky-500 animate-telemetry-border-recharge'
+                    }`}
+                  />
+                )}
+              <BatteryCharging
+                className={`relative z-10 w-3.5 h-3.5 ${
+                  !estopActive && snap.auto_recharge.low_battery_warning_ids.length > 0
+                    ? 'animate-telemetry-pulse-warn text-rose-700'
+                    : !estopActive && snap.auto_recharge.active_count > 0
+                    ? 'animate-telemetry-pulse-recharge text-sky-700'
+                    : ''
+                }`}
+              />
+              <span className="relative z-10 tabular-nums">
+                Auto-Recharge &lt;{snap.auto_recharge.threshold_pct}%:{' '}
+                {snap.auto_recharge.enabled ? 'ON' : 'OFF'}
+                {snap.auto_recharge.active_count > 0
+                  ? ` (${snap.auto_recharge.active_count} recalling)`
+                  : snap.auto_recharge.low_battery_warning_ids.length > 0
+                  ? ` (${snap.auto_recharge.low_battery_warning_ids.length} low)`
+                  : ''}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSimRunning((r) => !r)}
+              className="px-3.5 py-2 rounded-md text-xs font-medium bg-white border border-[#174D36]/15 text-[#17211D] hover:bg-[#EFECE2] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {simRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              <span>{simRunning ? 'Pause Telemetry' : 'Resume Telemetry'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleDispatchCommand(sectorFilter, 'auto')}
+              disabled={estopActive}
+              className="px-3.5 py-2 rounded-md text-xs font-semibold bg-[#174D36] hover:bg-[#1E6044] disabled:opacity-45 text-white transition-colors flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>{sectorFilter === 'all' ? `Run All ${snap.total_devices}` : `Run ${sectorFilter}`}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleDispatchCommand(sectorFilter, 'hold')}
+              className="px-3.5 py-2 rounded-md text-xs font-medium bg-white border border-[#174D36]/15 text-[#17211D] hover:bg-[#EFECE2] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Pause className="w-3.5 h-3.5" />
+              <span>Hold</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleDispatchCommand(sectorFilter, 'return')}
+              disabled={estopActive}
+              className="px-3.5 py-2 rounded-md text-xs font-medium bg-white border border-[#174D36]/15 text-[#17211D] hover:bg-[#EFECE2] disabled:opacity-45 transition-colors flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+            >
+              <Home className="w-3.5 h-3.5" />
+              <span>Recall</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleDispatchCommand(sectorFilter, 'charge')}
+              disabled={estopActive}
+              className="px-3.5 py-2 rounded-md text-xs font-semibold bg-emerald-50 border border-emerald-300 text-emerald-900 hover:bg-emerald-100 disabled:opacity-45 transition-colors flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+              title="Dispatch selected bots to the Solar Charging Station bays"
+            >
+              <BatteryCharging className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Charge</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleResetFleet}
+              title="Reset fleet simulation state"
+              className="px-3 py-2 rounded-md text-xs font-medium bg-white border border-[#174D36]/15 text-[#526457] hover:text-[#17211D] hover:bg-[#EFECE2] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Reset</span>
+            </button>
+
+            <button
+              type="button"
+              aria-expanded={showQuickAdjustPanel}
+              onClick={() => setShowQuickAdjustPanel((prev) => !prev)}
+              style={{ animationDelay: '75ms' }}
+              className={`animate-cc-control-enter cc-hover-scale px-3 py-2 rounded-md text-xs font-semibold border flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                showQuickAdjustPanel
+                  ? 'bg-[#174D36]/8 border-[#174D36]/30 text-[#174D36]'
+                  : 'bg-white border-[#174D36]/15 text-[#526457] hover:text-[#17211D]'
+              }`}
+              title="Expand or collapse quick-adjustment battery slider, threshold toggles, and audio alerts"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span>Quick-Adjust</span>
+              <ChevronDown
+                data-open={showQuickAdjustPanel ? 'true' : 'false'}
+                className="cc-accordion-chevron w-3.5 h-3.5 shrink-0"
+              />
+            </button>
+
+            {onOpenSimulationLab && (
+              <button
+                type="button"
+                onClick={onOpenSimulationLab}
+                className="px-3.5 py-2 rounded-md text-xs font-semibold bg-[#5DAA57] hover:bg-[#4F984A] text-white transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span>Open 3D Estate</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Collapsible Accordion: Quick-Adjustment Slider, Threshold Toggles & Audio Alert Strip */}
+        <div
+          data-open={showQuickAdjustPanel ? 'true' : 'false'}
+          aria-hidden={!showQuickAdjustPanel}
+          className={`cc-accordion-grid ${showQuickAdjustPanel ? 'mt-3' : 'mt-0 pointer-events-none'}`}
+        >
+          <div className="cc-accordion-inner">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[#174D36]/12 bg-white/85 px-3 py-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Quick-Adjustment Auto-Recharge Trigger Slider */}
+                <div
+                  className="cc-hover-scale-subtle flex items-center gap-2 rounded-md border border-[#174D36]/18 bg-white hover:border-[#174D36]/35 px-2.5 py-1.5 text-xs shrink-0"
+                  title={`Real-time fine-tuning for Auto-Recharge trigger threshold (${snap.auto_recharge.threshold_pct}%)`}
+                >
+                  <span className="font-medium text-[#526457] whitespace-nowrap">
+                    Quick Trigger:
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Decrease auto-recharge trigger percentage by 1%"
+                    onClick={() =>
+                      handleUpdateAutoRecharge({
+                        thresholdPct: Math.max(5, snap.auto_recharge.threshold_pct - 1),
+                      })
+                    }
+                    disabled={snap.auto_recharge.threshold_pct <= 5}
+                    className="cc-hover-scale w-5 h-5 rounded border border-[#174D36]/15 bg-[#F5F2E8] hover:bg-[#EAE5D5] disabled:opacity-40 text-[#17211D] font-mono font-semibold leading-none flex items-center justify-center cursor-pointer"
+                  >
+                    -
+                  </button>
+                  <input
+                    aria-label="Quick-adjust auto-recharge battery trigger percentage"
+                    type="range"
+                    min={5}
+                    max={35}
+                    step={1}
+                    value={snap.auto_recharge.threshold_pct}
+                    onChange={(e) =>
+                      handleUpdateAutoRecharge(
+                        { thresholdPct: Number(e.target.value) },
+                        { silentLog: true }
+                      )
+                    }
+                    onPointerUp={(e) =>
+                      handleUpdateAutoRecharge({
+                        thresholdPct: Number((e.target as HTMLInputElement).value),
+                      })
+                    }
+                    className="cc-range-slider w-24 sm:w-32 accent-[#174D36] cursor-pointer"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Increase auto-recharge trigger percentage by 1%"
+                    onClick={() =>
+                      handleUpdateAutoRecharge({
+                        thresholdPct: Math.min(35, snap.auto_recharge.threshold_pct + 1),
+                      })
+                    }
+                    disabled={snap.auto_recharge.threshold_pct >= 35}
+                    className="cc-hover-scale w-5 h-5 rounded border border-[#174D36]/15 bg-[#F5F2E8] hover:bg-[#EAE5D5] disabled:opacity-40 text-[#17211D] font-mono font-semibold leading-none flex items-center justify-center cursor-pointer"
+                  >
+                    +
+                  </button>
+                  <span className="font-mono font-semibold text-[#174D36] tabular-nums min-w-[38px] text-right">
+                    &lt;{snap.auto_recharge.threshold_pct}%
+                  </span>
+                </div>
+
+                {/* Quick Preset Chips */}
+                <div className="hidden sm:flex items-center gap-1">
+                  {([10, 15, 20, 25] as const).map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => handleUpdateAutoRecharge({ thresholdPct: pct })}
+                      className={`cc-hover-scale px-2 py-1 rounded text-[11px] font-mono tabular-nums cursor-pointer ${
+                        snap.auto_recharge.threshold_pct === pct
+                          ? 'bg-[#174D36] text-white font-semibold'
+                          : 'bg-[#F5F2E8] border border-[#174D36]/12 text-[#526457] hover:text-[#17211D]'
+                      }`}
+                    >
+                      {pct}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  aria-expanded={showThresholdSettings}
+                  onClick={() => setShowThresholdSettings((prev) => !prev)}
+                  className={`cc-hover-scale px-3 py-1.5 rounded-md text-xs font-semibold border flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 font-mono tabular-nums ${
+                    showThresholdSettings
+                      ? 'bg-[#174D36] border-[#174D36] text-white hover:bg-[#1E6044]'
+                      : 'bg-white border-[#174D36]/15 text-[#17211D] hover:bg-[#EFECE2]'
+                  }`}
+                  title="Expand or collapse battery warning and auto-recharge threshold settings"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                  <span className="font-sans">Thresholds:</span>
+                  <span>
+                    &lt;{snap.auto_recharge.threshold_pct}% / &lt;{snap.auto_recharge.low_battery_warning_pct}%
+                  </span>
+                  <ChevronDown
+                    data-open={showThresholdSettings ? 'true' : 'false'}
+                    className="cc-accordion-chevron w-3.5 h-3.5 shrink-0"
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  aria-pressed={batteryAudioAlertEnabled}
+                  onClick={handleToggleBatteryAudioAlert}
+                  className={`cc-hover-scale relative px-3 py-1.5 rounded-md text-xs font-semibold border flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                    audioAlertFlash && batteryAudioAlertEnabled
+                      ? 'bg-amber-50 border-amber-400 text-amber-950'
+                      : batteryAudioAlertEnabled
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100'
+                      : 'bg-white border-[#174D36]/15 text-[#526457] hover:text-[#17211D] hover:bg-[#EFECE2]'
+                  }`}
+                  title={
+                    batteryAudioAlertEnabled
+                      ? `Audio alerts ON: plays a telemetry chime when any rover drops below ${snap.auto_recharge.threshold_pct}%`
+                      : 'Audio alerts OFF: click to enable telemetry chimes when any rover drops below the auto-recharge threshold'
+                  }
+                >
+                  {batteryAudioAlertEnabled ? (
+                    <Volume2
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        audioAlertFlash ? 'animate-telemetry-pulse-warn text-amber-700' : 'text-emerald-700'
+                      }`}
+                    />
+                  ) : (
+                    <VolumeX className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>Audio Alert: {batteryAudioAlertEnabled ? 'ON' : 'OFF'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
+
+      {/* Collapsible Accordion: Dynamic Battery Threshold & Auto-Recharge Settings Control */}
+      <section
+        aria-label="Battery and Auto-Recharge Threshold Settings"
+        className="bg-white border border-[#174D36]/15 rounded-lg p-4"
+      >
+        <div
+          role="button"
+          tabIndex={0}
+          aria-expanded={showThresholdSettings}
+          onClick={() => setShowThresholdSettings((prev) => !prev)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setShowThresholdSettings((prev) => !prev);
+            }
+          }}
+          className={`flex flex-wrap items-center justify-between gap-3 cursor-pointer select-none ${
+            showThresholdSettings ? 'border-b border-[#174D36]/10 pb-2.5' : ''
+          }`}
+        >
+            <div className="space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <SlidersHorizontal className="w-4 h-4 text-[#174D36] shrink-0" />
+                <h2 className="text-sm font-semibold text-[#17211D]">
+                  Battery Warning &amp; Auto-Recharge Threshold Settings
+                </h2>
+                <span className="text-xs font-mono text-[#526457] tabular-nums">
+                  {snap.auto_recharge.low_battery_alert_ids.length} warning ·{' '}
+                  {snap.auto_recharge.active_count} auto-recharging
+                </span>
+                {lastAudioAlertBanner && (
+                  <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-mono font-medium text-amber-900">
+                    <Volume2 className="w-3 h-3 text-amber-700 shrink-0" />
+                    <span>{lastAudioAlertBanner}</span>
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-[#526457]">
+                Dynamically tune when header warnings pulse and when rovers automatically divert to charging bays.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <span className="hidden sm:inline-flex items-center px-2 py-1 rounded bg-[#F5F2E8] border border-[#174D36]/12 text-[11px] font-mono tabular-nums text-[#17211D]">
+                &lt;{snap.auto_recharge.threshold_pct}% / &lt;{snap.auto_recharge.low_battery_warning_pct}% / ≥{snap.auto_recharge.resume_target_pct}%
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleTestBatteryAudioAlert();
+                }}
+                className="cc-hover-scale px-2.5 py-1.5 rounded-md text-xs font-medium bg-white hover:bg-[#F5F2E8] border border-[#174D36]/15 text-[#17211D] cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5"
+                title="Play a preview of the low-battery threshold audio alert chime"
+              >
+                <Volume2 className="w-3.5 h-3.5 text-[#174D36]" />
+                <span>Test Chime</span>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleUpdateAutoRecharge({
+                    enabled: true,
+                    thresholdPct: 15,
+                    lowBatteryWarningPct: 25,
+                    resumeTargetPct: 95,
+                  });
+                }}
+                className="cc-hover-scale px-2.5 py-1.5 rounded-md text-xs font-medium bg-[#F5F2E8] hover:bg-[#EAE5D5] border border-[#174D36]/15 text-[#17211D] cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Reset Defaults
+              </button>
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-[#526457] pl-1">
+                <span>{showThresholdSettings ? 'Collapse' : 'Expand'}</span>
+                <ChevronDown
+                  data-open={showThresholdSettings ? 'true' : 'false'}
+                  className="cc-accordion-chevron w-4 h-4 text-[#174D36]"
+                />
+              </span>
+            </div>
+          </div>
+
+          <div
+            data-open={showThresholdSettings ? 'true' : 'false'}
+            aria-hidden={!showThresholdSettings}
+            className={`cc-accordion-grid ${showThresholdSettings ? 'mt-3' : 'mt-0 pointer-events-none'}`}
+          >
+            <div className="cc-accordion-inner">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+            {/* Control 1: Auto-Recharge Trigger Threshold */}
+            <div
+              style={{ animationDelay: '40ms' }}
+              className="animate-cc-control-enter cc-hover-scale-subtle rounded-md border border-[#174D36]/10 hover:border-[#174D36]/25 bg-[#FBF9F4] p-3 space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <label
+                  htmlFor="cc-auto-recharge-threshold"
+                  className="font-semibold text-[#17211D]"
+                >
+                  Auto-Recharge Trigger
+                </label>
+                <div className="flex items-center gap-1 font-mono tabular-nums">
+                  <span className="text-[#526457]">&lt;</span>
+                  <input
+                    id="cc-auto-recharge-threshold"
+                    aria-label="Auto-recharge trigger threshold percentage"
+                    type="number"
+                    min={5}
+                    max={35}
+                    value={snap.auto_recharge.threshold_pct}
+                    onChange={(e) =>
+                      handleUpdateAutoRecharge({ thresholdPct: Number(e.target.value) })
+                    }
+                    className="w-14 px-1.5 py-0.5 rounded border border-[#174D36]/20 bg-white text-center text-xs font-semibold text-[#174D36]"
+                  />
+                  <span className="text-[#526457]">%</span>
+                </div>
+              </div>
+              <input
+                aria-label="Adjust auto-recharge trigger threshold slider"
+                type="range"
+                min={5}
+                max={35}
+                step={1}
+                value={snap.auto_recharge.threshold_pct}
+                onChange={(e) =>
+                  handleUpdateAutoRecharge(
+                    { thresholdPct: Number(e.target.value) },
+                    { silentLog: true }
+                  )
+                }
+                onPointerUp={(e) =>
+                  handleUpdateAutoRecharge({
+                    thresholdPct: Number((e.target as HTMLInputElement).value),
+                  })
+                }
+                className="cc-range-slider w-full accent-[#174D36] cursor-pointer"
+              />
+              <div className="flex items-center justify-between gap-1 text-[11px]">
+                <div className="flex items-center gap-1">
+                  {([10, 15, 20, 25] as const).map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => handleUpdateAutoRecharge({ thresholdPct: preset })}
+                      className={`cc-hover-scale px-1.5 py-0.5 rounded font-mono tabular-nums cursor-pointer ${
+                        snap.auto_recharge.threshold_pct === preset
+                          ? 'bg-[#174D36] text-white'
+                          : 'bg-white border border-[#174D36]/15 text-[#526457] hover:text-[#17211D]'
+                      }`}
+                    >
+                      {preset}%
+                    </button>
+                  ))}
+                </div>
+                <span className="font-mono text-[#526457] tabular-nums">
+                  {snap.auto_recharge.low_battery_warning_ids.length} below floor
+                </span>
+              </div>
+            </div>
+
+            {/* Control 2: Low-Battery Warning Threshold */}
+            <div
+              style={{ animationDelay: '90ms' }}
+              className="animate-cc-control-enter cc-hover-scale-subtle rounded-md border border-[#174D36]/10 hover:border-amber-500/35 bg-[#FBF9F4] p-3 space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <label
+                  htmlFor="cc-low-battery-warning"
+                  className="font-semibold text-[#17211D]"
+                >
+                  Low-Battery Warning
+                </label>
+                <div className="flex items-center gap-1 font-mono tabular-nums">
+                  <span className="text-[#526457]">&lt;</span>
+                  <input
+                    id="cc-low-battery-warning"
+                    aria-label="Low-battery warning threshold percentage"
+                    type="number"
+                    min={Math.max(10, snap.auto_recharge.threshold_pct + 3)}
+                    max={55}
+                    value={snap.auto_recharge.low_battery_warning_pct}
+                    onChange={(e) =>
+                      handleUpdateAutoRecharge({ lowBatteryWarningPct: Number(e.target.value) })
+                    }
+                    className="w-14 px-1.5 py-0.5 rounded border border-amber-500/40 bg-white text-center text-xs font-semibold text-amber-800"
+                  />
+                  <span className="text-[#526457]">%</span>
+                </div>
+              </div>
+              <input
+                aria-label="Adjust low-battery warning threshold slider"
+                type="range"
+                min={Math.max(10, snap.auto_recharge.threshold_pct + 3)}
+                max={55}
+                step={1}
+                value={snap.auto_recharge.low_battery_warning_pct}
+                onChange={(e) =>
+                  handleUpdateAutoRecharge(
+                    { lowBatteryWarningPct: Number(e.target.value) },
+                    { silentLog: true }
+                  )
+                }
+                onPointerUp={(e) =>
+                  handleUpdateAutoRecharge({
+                    lowBatteryWarningPct: Number((e.target as HTMLInputElement).value),
+                  })
+                }
+                className="cc-range-slider w-full accent-amber-600 cursor-pointer"
+              />
+              <div className="flex items-center justify-between gap-1 text-[11px]">
+                <div className="flex items-center gap-1">
+                  {([20, 25, 30, 35] as const).map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => handleUpdateAutoRecharge({ lowBatteryWarningPct: preset })}
+                      className={`cc-hover-scale px-1.5 py-0.5 rounded font-mono tabular-nums cursor-pointer ${
+                        snap.auto_recharge.low_battery_warning_pct === preset
+                          ? 'bg-amber-600 text-white'
+                          : 'bg-white border border-[#174D36]/15 text-[#526457] hover:text-[#17211D]'
+                      }`}
+                    >
+                      {preset}%
+                    </button>
+                  ))}
+                </div>
+                <span className="font-mono text-amber-800 tabular-nums">
+                  {snap.auto_recharge.low_battery_alert_ids.length} warning
+                </span>
+              </div>
+            </div>
+
+            {/* Control 3: Resume Duty Target & Quick Drill */}
+            <div
+              style={{ animationDelay: '140ms' }}
+              className="animate-cc-control-enter cc-hover-scale-subtle rounded-md border border-[#174D36]/10 hover:border-[#174D36]/25 bg-[#FBF9F4] p-3 space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <label
+                  htmlFor="cc-resume-target-pct"
+                  className="font-semibold text-[#17211D]"
+                >
+                  Resume Duty SoC
+                </label>
+                <div className="flex items-center gap-1 font-mono tabular-nums">
+                  <span className="text-[#526457]">≥</span>
+                  <input
+                    id="cc-resume-target-pct"
+                    aria-label="Resume duty SoC target percentage"
+                    type="number"
+                    min={Math.min(100, snap.auto_recharge.threshold_pct + 15)}
+                    max={100}
+                    value={snap.auto_recharge.resume_target_pct}
+                    onChange={(e) =>
+                      handleUpdateAutoRecharge({ resumeTargetPct: Number(e.target.value) })
+                    }
+                    className="w-14 px-1.5 py-0.5 rounded border border-[#174D36]/20 bg-white text-center text-xs font-semibold text-[#174D36]"
+                  />
+                  <span className="text-[#526457]">%</span>
+                </div>
+              </div>
+              <input
+                aria-label="Adjust resume duty SoC target slider"
+                type="range"
+                min={Math.min(100, snap.auto_recharge.threshold_pct + 15)}
+                max={100}
+                step={1}
+                value={snap.auto_recharge.resume_target_pct}
+                onChange={(e) =>
+                  handleUpdateAutoRecharge(
+                    { resumeTargetPct: Number(e.target.value) },
+                    { silentLog: true }
+                  )
+                }
+                onPointerUp={(e) =>
+                  handleUpdateAutoRecharge({
+                    resumeTargetPct: Number((e.target as HTMLInputElement).value),
+                  })
+                }
+                className="cc-range-slider w-full accent-[#174D36] cursor-pointer"
+              />
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-mono text-[#526457] tabular-nums">
+                  {snap.auto_recharge.enabled ? '● Guard Armed' : '▲ Guard Paused'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleSimulateLowBatteryDrain('lowest_pair')}
+                  disabled={estopActive}
+                  className="cc-hover-scale px-2 py-0.5 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 font-medium disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                >
+                  Test &lt;{snap.auto_recharge.threshold_pct}% Drain
+                </button>
+              </div>
+            </div>
+              </div>
+            </div>
+          </div>
+        </section>
 
       {/* Active Safety / Gateway Alerts */}
       {(estopActive || snap.gateway_failed) && (
@@ -1636,13 +2371,45 @@ export const ControlCenterView: React.FC<Props> = ({
         <div className="bg-white border border-[#174D36]/12 rounded-lg p-4 space-y-1.5">
           <div className="flex items-center justify-between text-xs font-medium text-[#526457]">
             <span>Mission Health &amp; Aquaculture</span>
-            <Sprout className="w-4 h-4 text-[#39834B]" />
+            <div className="flex items-center gap-1.5">
+              {!estopActive && (lowBatteryCount > 0 || snap.auto_recharge.active_count > 0) && (
+                <span className="relative flex h-2 w-2" aria-hidden="true">
+                  <span
+                    className={`absolute inline-flex h-full w-full rounded-full animate-telemetry-ring ${
+                      lowBatteryCount > 0 ? 'bg-amber-500' : 'bg-sky-500'
+                    }`}
+                  />
+                  <span
+                    className={`relative inline-flex h-2 w-2 rounded-full ${
+                      lowBatteryCount > 0 ? 'bg-amber-500' : 'bg-sky-500'
+                    }`}
+                  />
+                </span>
+              )}
+              <Sprout className="w-4 h-4 text-[#39834B]" />
+            </div>
           </div>
           <div className="text-2xl font-semibold text-[#17211D] font-mono tabular-nums">
             {totalWeedsCleared}w · {snap.fish_fed_total} fed · {snap.live_metrics.area_coverage_pct}%
           </div>
-          <div className="text-xs text-[#526457] tabular-nums">
-            Avg batt {avgBatteryPct}% · Silo {snap.aquaculture_silo_kg} kg · {snap.feed_delivered_kg} kg hauled · {snap.charging_devices} charging
+          <div className="text-xs text-[#526457] tabular-nums flex flex-wrap items-center gap-x-1.5">
+            <span
+              className={
+                !estopActive && lowBatteryCount > 0
+                  ? 'font-semibold text-rose-700 animate-telemetry-border-warn'
+                  : !estopActive && snap.auto_recharge.active_count > 0
+                  ? 'font-semibold text-sky-700 animate-telemetry-border-recharge'
+                  : ''
+              }
+            >
+              Avg batt {avgBatteryPct}%
+              {lowBatteryCount > 0 ? ` (${lowBatteryCount} low)` : ''}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              Silo {snap.aquaculture_silo_kg} kg · {snap.feed_delivered_kg} kg hauled ·{' '}
+              {snap.charging_devices} charging
+            </span>
           </div>
         </div>
 
@@ -1771,7 +2538,256 @@ export const ControlCenterView: React.FC<Props> = ({
         weedingDevices={snap.weeding_devices}
         surveillanceDevices={snap.surveillance_devices}
         estopActive={estopActive}
+        autoRecharge={snap.auto_recharge}
+        lowBatteryWarningPct={snap.auto_recharge.low_battery_warning_pct}
+        onLowBatteryWarningChange={(pct) =>
+          handleUpdateAutoRecharge({ lowBatteryWarningPct: pct })
+        }
       />
+
+      {/* Row 1c-0: Historical Fleet Power Consumption & Battery Discharge Trend (Recharts) */}
+      <FleetPowerConsumptionTrendPanel
+        history={snap.battery_discharge_history}
+        summary={snap.battery_discharge_summary}
+        autoRechargeThresholdPct={snap.auto_recharge.threshold_pct}
+        totalDevices={snap.total_devices}
+        estopActive={estopActive}
+      />
+
+      {/* Row 1c-0b: Active Weeding Rover Power Consumption Rate (Wh/h) Gauge */}
+      <WeedingPowerRateGaugePanel
+        nodes={snap.nodes}
+        packCapacityWh={snap.battery_discharge_summary.pack_capacity_wh}
+        estopActive={estopActive}
+      />
+
+      {/* Row 1c-1a: Auto-Recharge Trigger Mode (<15% SoC Reserve Protection) */}
+      <section
+        aria-label="Auto-Recharge Trigger Mode"
+        className="bg-white border border-[#174D36]/12 rounded-lg p-4"
+      >
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 ${
+            showAutoRechargeAccordion ? 'border-b border-[#174D36]/10 pb-3' : ''
+          }`}
+        >
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <BatteryCharging
+                className={`w-4 h-4 shrink-0 ${
+                  !estopActive &&
+                  !snap.auto_recharge.enabled &&
+                  snap.auto_recharge.low_battery_warning_ids.length > 0
+                    ? 'text-rose-700 animate-telemetry-pulse-warn'
+                    : !estopActive && snap.auto_recharge.active_count > 0
+                    ? 'text-sky-700 animate-telemetry-pulse-recharge'
+                    : 'text-[#174D36]'
+                }`}
+              />
+              <h2 className="text-base font-semibold text-[#17211D]">
+                Auto-Recharge Trigger Mode (&lt;{snap.auto_recharge.threshold_pct}% Reserve Guard)
+              </h2>
+              <span
+                className={`inline-flex items-center gap-1.5 text-xs font-mono font-semibold tabular-nums ${
+                  !snap.auto_recharge.enabled
+                    ? snap.auto_recharge.low_battery_warning_ids.length > 0
+                      ? 'text-rose-700'
+                      : 'text-amber-700'
+                    : snap.auto_recharge.active_count > 0
+                    ? 'text-sky-700'
+                    : 'text-emerald-700'
+                }`}
+              >
+                {!estopActive &&
+                  (snap.auto_recharge.active_count > 0 ||
+                    (!snap.auto_recharge.enabled &&
+                      snap.auto_recharge.low_battery_warning_ids.length > 0)) && (
+                    <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+                      <span
+                        className={`absolute inline-flex h-full w-full rounded-full animate-telemetry-ring ${
+                          !snap.auto_recharge.enabled ? 'bg-rose-500' : 'bg-sky-500'
+                        }`}
+                      />
+                      <span
+                        className={`relative inline-flex h-2 w-2 rounded-full ${
+                          !snap.auto_recharge.enabled ? 'bg-rose-600' : 'bg-sky-600'
+                        }`}
+                      />
+                    </span>
+                  )}
+                {!snap.auto_recharge.enabled
+                  ? snap.auto_recharge.low_battery_warning_ids.length > 0
+                    ? `✖ Unprotected (<${snap.auto_recharge.threshold_pct}%: ${snap.auto_recharge.low_battery_warning_ids.length})`
+                    : '▲ Trigger Paused'
+                  : snap.auto_recharge.active_count > 0
+                  ? `Recalling ${snap.auto_recharge.active_count} Unit(s)`
+                  : `● Armed (<${snap.auto_recharge.threshold_pct}% -> ${snap.auto_recharge.resume_target_pct}%)`}
+              </span>
+            </div>
+            <p className="text-xs text-[#526457] mt-0.5 tabular-nums">
+              Automatically overrides active field patrol and routes any fleet unit below {snap.auto_recharge.threshold_pct}% SoC to a Charging Station Bay until {snap.auto_recharge.resume_target_pct}% recovery.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              aria-pressed={snap.auto_recharge.enabled}
+              onClick={() => handleUpdateAutoRecharge({ enabled: !snap.auto_recharge.enabled })}
+              style={{ animationDelay: '40ms' }}
+              className={`animate-cc-control-enter cc-hover-scale px-3 py-1.5 rounded-md text-xs font-semibold border cursor-pointer whitespace-nowrap shrink-0 ${
+                snap.auto_recharge.enabled
+                  ? 'bg-[#174D36] border-[#174D36] text-white hover:bg-[#1E6044]'
+                  : 'bg-[#F5F2E8] border-[#174D36]/15 text-[#17211D] hover:bg-[#EAE5D5]'
+              }`}
+            >
+              {snap.auto_recharge.enabled ? 'Auto-Recharge: ON' : 'Auto-Recharge: OFF'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSimulateLowBatteryDrain('lowest_pair')}
+              disabled={estopActive}
+              style={{ animationDelay: '80ms' }}
+              title="Simulate two active units dropping below 15% battery to test automatic charging station dispatch"
+              className="animate-cc-control-enter cc-hover-scale px-3 py-1.5 rounded-md text-xs font-semibold border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Simulate &lt;{snap.auto_recharge.threshold_pct}% Drain
+            </button>
+
+            <button
+              type="button"
+              aria-expanded={showAutoRechargeAccordion}
+              onClick={() => setShowAutoRechargeAccordion((prev) => !prev)}
+              className="cc-hover-scale px-2.5 py-1.5 rounded-md text-xs font-medium border border-[#174D36]/15 bg-white hover:bg-[#F5F2E8] text-[#526457] hover:text-[#17211D] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+              title="Expand or collapse auto-recharge quick sliders and recall events"
+            >
+              <span>{showAutoRechargeAccordion ? 'Collapse' : 'Expand'}</span>
+              <ChevronDown
+                data-open={showAutoRechargeAccordion ? 'true' : 'false'}
+                className="cc-accordion-chevron w-3.5 h-3.5 text-[#174D36]"
+              />
+            </button>
+          </div>
+        </div>
+
+        <div
+          data-open={showAutoRechargeAccordion ? 'true' : 'false'}
+          aria-hidden={!showAutoRechargeAccordion}
+          className={`cc-accordion-grid ${showAutoRechargeAccordion ? 'mt-3' : 'mt-0 pointer-events-none'}`}
+        >
+          <div className="cc-accordion-inner">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-center text-xs">
+          <label className="space-y-1 text-[#526457]">
+            <span className="flex items-center justify-between font-mono tabular-nums">
+              <span>Trigger Threshold</span>
+              <span className="font-semibold text-[#17211D]">
+                &lt; {snap.auto_recharge.threshold_pct}%
+                {snap.auto_recharge.threshold_pct !== 15 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      handleUpdateAutoRecharge({ thresholdPct: 15 });
+                    }}
+                    className="cc-hover-scale inline-block ml-1.5 text-[10px] underline text-[#174D36] cursor-pointer"
+                  >
+                    15%
+                  </button>
+                )}
+              </span>
+            </span>
+            <input
+              aria-label="Auto-recharge battery trigger threshold percent"
+              type="range"
+              min={5}
+              max={35}
+              step={1}
+              value={snap.auto_recharge.threshold_pct}
+              onChange={(e) =>
+                handleUpdateAutoRecharge({ thresholdPct: Number(e.target.value) })
+              }
+              className="cc-range-slider w-full accent-[#174D36] cursor-pointer"
+            />
+          </label>
+
+          <label className="space-y-1 text-[#526457]">
+            <span className="flex items-center justify-between font-mono tabular-nums">
+              <span>Resume Duty SoC</span>
+              <span className="font-semibold text-[#174D36]">
+                ≥ {snap.auto_recharge.resume_target_pct}%
+              </span>
+            </span>
+            <input
+              aria-label="Auto-recharge resume duty target percent"
+              type="range"
+              min={Math.max(40, snap.auto_recharge.threshold_pct + 15)}
+              max={100}
+              step={1}
+              value={snap.auto_recharge.resume_target_pct}
+              onChange={(e) =>
+                handleUpdateAutoRecharge({ resumeTargetPct: Number(e.target.value) })
+              }
+              className="cc-range-slider w-full accent-[#174D36] cursor-pointer"
+            />
+          </label>
+
+          <div className="space-y-0.5 font-mono tabular-nums">
+            <div className="text-[11px] font-sans text-[#526457]">Active Critical Recalls</div>
+            <div className="text-lg font-semibold text-[#17211D]">
+              {snap.auto_recharge.active_count} active · {snap.auto_recharge.total_triggers} total
+            </div>
+            <div className="text-[11px] text-[#526457] truncate">
+              {snap.auto_recharge.active_bot_ids.length > 0
+                ? snap.auto_recharge.active_bot_ids.join(', ')
+                : snap.auto_recharge.low_battery_warning_ids.length > 0
+                ? `Below floor: ${snap.auto_recharge.low_battery_warning_ids.join(', ')}`
+                : 'All active units ≥ threshold'}
+            </div>
+          </div>
+
+          <div className="space-y-1 text-[11px]">
+            <div className="text-[#526457] font-medium">Latest Trigger Events</div>
+            {snap.auto_recharge.recent_events.length === 0 ? (
+              <div className="font-mono text-[#718071]">
+                No &lt;{snap.auto_recharge.threshold_pct}% triggers fired yet
+              </div>
+            ) : (
+              <div className="space-y-0.5 font-mono tabular-nums max-h-14 overflow-y-auto">
+                {snap.auto_recharge.recent_events.slice(0, 3).map((ev) => (
+                  <div
+                    key={ev.id}
+                    onClick={() => setSelectedBotId(ev.deviceId)}
+                    className="flex items-center justify-between gap-2 cursor-pointer hover:text-[#174D36]"
+                  >
+                    <span className="truncate text-[#17211D] font-semibold">
+                      {ev.deviceId} ({ev.batteryAtTriggerPct}%)
+                    </span>
+                    <span
+                      className={
+                        ev.status === 'completed'
+                          ? 'text-emerald-700'
+                          : ev.status === 'docked_charging'
+                          ? 'text-sky-700'
+                          : 'text-amber-700'
+                      }
+                    >
+                      {ev.bayId ? `B#${ev.bayId}` : 'Pier'} ·{' '}
+                      {ev.status === 'completed'
+                        ? 'Done'
+                        : ev.status === 'docked_charging'
+                        ? 'Charging'
+                        : 'En Route'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* Row 1c-1b: Automated Battery Charging & Maintenance Shift Rotation Scheduler */}
       <ChargingMaintenanceSchedulerPanel
@@ -2514,6 +3530,11 @@ export const ControlCenterView: React.FC<Props> = ({
                             >
                               {node.payload.state}
                             </span>
+                            {node.payload.auto_recharge_triggered && (
+                              <span className="ml-1.5 text-[10px] font-mono font-semibold text-amber-800">
+                                · Auto &lt;{snap.auto_recharge.threshold_pct}%
+                              </span>
+                            )}
                           </td>
                           <td className="py-1.5 px-2 text-[#526457] capitalize whitespace-nowrap">
                             {node.role === 'surveillance'
@@ -2541,7 +3562,9 @@ export const ControlCenterView: React.FC<Props> = ({
                           <td className="py-1.5 px-2 text-right font-mono tabular-nums">
                             <span
                               className={
-                                node.payload.battery_pct < 35
+                                node.payload.battery_pct < snap.auto_recharge.threshold_pct
+                                  ? 'text-rose-700 font-semibold'
+                                  : node.payload.battery_pct < 35
                                   ? 'text-amber-700 font-semibold'
                                   : 'text-[#17211D]'
                               }
@@ -2732,6 +3755,15 @@ export const ControlCenterView: React.FC<Props> = ({
                   </button>
                   <button
                     type="button"
+                    onClick={() => handleSimulateLowBatteryDrain(selectedBot.device_id)}
+                    disabled={estopActive}
+                    title={`Drop ${selectedBot.device_id} below ${snap.auto_recharge.threshold_pct}% to test auto-recharge trigger`}
+                    className="px-2.5 py-1.5 rounded text-xs font-medium bg-amber-50 border border-amber-300 hover:bg-amber-100 text-amber-950 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                  >
+                    Test &lt;{snap.auto_recharge.threshold_pct}% Drain
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => handleDispatchCommand(selectedBot.device_id, 'charge')}
                     disabled={estopActive}
                     className={`px-2.5 py-1.5 rounded text-xs font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-45 ${
@@ -2741,7 +3773,11 @@ export const ControlCenterView: React.FC<Props> = ({
                     }`}
                   >
                     <BatteryCharging className="w-3.5 h-3.5" />
-                    <span>Charge Station</span>
+                    <span>
+                      {selectedBot.payload.auto_recharge_triggered
+                        ? 'Auto-Charging'
+                        : 'Charge Station'}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -2771,6 +3807,23 @@ export const ControlCenterView: React.FC<Props> = ({
         onDeleteSchedule={handleDeleteSchedule}
       />
 
+      {/* Row 2c: Real-Time Soil Moisture & Compaction Spatial Heatmap & Telemetry Diagnostics */}
+      <SoilDiagnosticsDashboardPanel
+        soilHeatmap={snap.soil_heatmap}
+        selectedSectorId={sectorFilter}
+        onSelectSector={setSectorFilter}
+        onSubsoilAerate={(target) => {
+          const treated = sim.subsoilAerateSector(target);
+          refreshNow();
+          onLogEvent?.(
+            `[Soil Diagnostics] Subsoil aeration completed for ${
+              target === 'all' ? 'all sectors' : target
+            } (${treated} spatial cells relieved).`
+          );
+        }}
+        estopActive={estopActive}
+      />
+
       {/* Row 3: 12-Sector Environmental Sensor Health & Security Audit Stream */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Sector Soil & Climate Sensor Matrix */}
@@ -2781,7 +3834,7 @@ export const ControlCenterView: React.FC<Props> = ({
                 Field Environmental Sensor Network
               </h2>
               <p className="text-xs text-[#526457] tabular-nums">
-                50 soil moisture, temperature & humidity nodes · Avg moisture {snap.sensors.avg_moisture_pct}% · {snap.sensors.avg_soil_temp_c}°C
+                50 moisture, compaction &amp; temp nodes · Avg moisture {snap.sensors.avg_moisture_pct}% · Compaction {snap.sensors.avg_compaction_pct}% · {snap.sensors.avg_soil_temp_c}°C
               </p>
             </div>
           </div>
@@ -2792,9 +3845,11 @@ export const ControlCenterView: React.FC<Props> = ({
                 <tr className="border-b border-[#174D36]/10 text-[#526457] font-medium">
                   <th className="py-2 pr-3">Sector</th>
                   <th className="py-2 px-2">Crop</th>
-                  <th className="py-2 px-2 text-right">Sensors Online</th>
-                  <th className="py-2 px-2 text-right">Soil Moisture</th>
-                  <th className="py-2 pl-2 text-right">Soil Temp</th>
+                  <th className="py-2 px-2 text-right">Nodes</th>
+                  <th className="py-2 px-2 text-right">Moisture</th>
+                  <th className="py-2 px-2 text-right">Compaction</th>
+                  <th className="py-2 px-2 text-right">Traction</th>
+                  <th className="py-2 pl-2 text-right">Temp</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#174D36]/8">
@@ -2803,10 +3858,16 @@ export const ControlCenterView: React.FC<Props> = ({
                     <td className="py-1.5 pr-3 font-medium text-[#17211D]">{sec.label}</td>
                     <td className="py-1.5 px-2 text-[#526457] capitalize">{sec.crop}</td>
                     <td className="py-1.5 px-2 text-right font-mono tabular-nums text-[#17211D]">
-                      {sec.online} / {sec.total}
+                      {sec.online}/{sec.total}
+                    </td>
+                    <td className="py-1.5 px-2 text-right font-mono tabular-nums text-cyan-800">
+                      {sec.moisture}%
+                    </td>
+                    <td className="py-1.5 px-2 text-right font-mono tabular-nums text-purple-800">
+                      {sec.compaction}%
                     </td>
                     <td className="py-1.5 px-2 text-right font-mono tabular-nums text-[#174D36]">
-                      {sec.moisture}%
+                      {sec.traction}%
                     </td>
                     <td className="py-1.5 pl-2 text-right font-mono tabular-nums text-[#17211D]">
                       {sec.temp}°C

@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import {
+  computeLaserOpticalMetrics,
+  DEFAULT_LASER_CALIBRATION,
+  LaserCalibrationConfig,
+  sanitizeLaserCalibration,
+} from './laserCalibration';
+import {
   DEFAULT_SIM_ROVER_CUSTOMIZATION,
   getChassisSkinPreset,
   getLaserColorPreset,
@@ -40,6 +46,7 @@ export interface RoverRig {
   setToolType: (tool: TreatmentToolType) => void;
   applyCustomHardwareConfig: (cfg: CustomRoverHardwareConfig) => void;
   setRoverCustomization: (cust: SimulationRoverCustomization) => void;
+  setLaserCalibration: (cal: LaserCalibrationConfig) => void;
   setFiringVisual: (
     firing: boolean,
     tool: TreatmentToolType,
@@ -1095,13 +1102,18 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
   let laserGimbalTilt: THREE.Group;
   let laserBeamMesh: THREE.Mesh;
   let laserBeamCoreMesh: THREE.Mesh;
+  let laserFocalRing: THREE.Mesh;
   let laserImpactDot: THREE.Mesh;
   let laserImpactHalo: THREE.Mesh;
   let laserDiodeMat: THREE.MeshStandardMaterial;
   let laserBeamMat: THREE.MeshBasicMaterial;
   let laserBeamCoreMat: THREE.MeshBasicMaterial;
+  let laserFocalRingMat: THREE.MeshBasicMaterial;
   let laserImpactMat: THREE.MeshBasicMaterial;
   let laserImpactHaloMat: THREE.MeshBasicMaterial;
+  let reshapeLaserBeamGeometry: (cal: LaserCalibrationConfig) => void = () => {};
+  let activeLaserCalibration: LaserCalibrationConfig = { ...DEFAULT_LASER_CALIBRATION };
+  let activeLaserMetrics = computeLaserOpticalMetrics(DEFAULT_LASER_CALIBRATION);
 
   {
     const g = partGroups.estop_tool;
@@ -1399,22 +1411,106 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
     laserGimbalPan.add(laserGimbalTilt);
     laserGroup.add(laserGimbalPan);
 
-    const beamUnitGeo = trackGeo(new THREE.CylinderGeometry(0.0032, 0.0032, 1, 10));
+    const beamUnitGeo = trackGeo(new THREE.CylinderGeometry(1, 1, 1, 14, 14, true));
     beamUnitGeo.translate(0, -0.5, 0);
+    const beamPosAttr = beamUnitGeo.attributes.position as THREE.BufferAttribute;
+    const beamBaseCoords = new Float32Array(beamPosAttr.count * 3);
+    for (let i = 0; i < beamPosAttr.count; i++) {
+      beamBaseCoords[i * 3] = beamPosAttr.getX(i);
+      beamBaseCoords[i * 3 + 1] = beamPosAttr.getY(i); // 0 at emitter -> -1 at ground target
+      beamBaseCoords[i * 3 + 2] = beamPosAttr.getZ(i);
+    }
+
     laserBeamMat = trackMat(
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.72 })
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.58,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
     );
     laserBeamMesh = new THREE.Mesh(beamUnitGeo, laserBeamMat);
     laserBeamMesh.visible = false;
     g.add(laserBeamMesh);
 
-    const beamCoreGeo = trackGeo(new THREE.CylinderGeometry(0.0014, 0.0014, 1, 8));
+    const beamCoreGeo = trackGeo(new THREE.CylinderGeometry(1, 1, 1, 10, 14, false));
     beamCoreGeo.translate(0, -0.5, 0);
+    const corePosAttr = beamCoreGeo.attributes.position as THREE.BufferAttribute;
+    const coreBaseCoords = new Float32Array(corePosAttr.count * 3);
+    for (let i = 0; i < corePosAttr.count; i++) {
+      coreBaseCoords[i * 3] = corePosAttr.getX(i);
+      coreBaseCoords[i * 3 + 1] = corePosAttr.getY(i);
+      coreBaseCoords[i * 3 + 2] = corePosAttr.getZ(i);
+    }
+
     laserBeamCoreMat = trackMat(
       new THREE.MeshBasicMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.96 })
     );
     laserBeamCoreMesh = new THREE.Mesh(beamCoreGeo, laserBeamCoreMat);
     laserBeamMesh.add(laserBeamCoreMesh);
+
+    laserFocalRingMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xe0f2fe,
+        transparent: true,
+        opacity: 0.92,
+      })
+    );
+    laserFocalRing = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.0085, 0.0011, 8, 24)),
+      laserFocalRingMat
+    );
+    laserFocalRing.rotation.x = Math.PI / 2;
+    laserFocalRing.visible = false;
+    g.add(laserFocalRing);
+
+    reshapeLaserBeamGeometry = (cal: LaserCalibrationConfig) => {
+      const sanitized = sanitizeLaserCalibration(cal);
+      const metrics = computeLaserOpticalMetrics(sanitized);
+      const waistT = THREE.MathUtils.clamp(sanitized.focalDepthMm / 255, 0.35, 1.38);
+      const divNorm = (sanitized.beamDivergenceMrad - 0.4) / (6.0 - 0.4); // 0..1
+      const rLens = 0.0046;
+      const rWaist = 0.0014 + divNorm * 0.0022;
+      const farFlareSlope = 0.0028 + divNorm * 0.0175;
+
+      const evalEnvelopeRadius = (t: number) => {
+        if (t <= waistT) {
+          const k = waistT > 0.001 ? t / waistT : 1;
+          const ease = 1 - Math.pow(1 - k, 1.45);
+          const apertureDrop = rLens * (1 - ease) + rWaist * ease;
+          return Math.max(rWaist, apertureDrop + (waistT - t) * farFlareSlope * 0.14);
+        }
+        const dtWaist = t - waistT;
+        return Math.hypot(rWaist, dtWaist * farFlareSlope * 1.65);
+      };
+
+      for (let i = 0; i < beamPosAttr.count; i++) {
+        const bx = beamBaseCoords[i * 3];
+        const by = beamBaseCoords[i * 3 + 1];
+        const bz = beamBaseCoords[i * 3 + 2];
+        const t = THREE.MathUtils.clamp(-by, 0, 1);
+        const r = evalEnvelopeRadius(t);
+        beamPosAttr.setXYZ(i, bx * r, by, bz * r);
+      }
+      beamPosAttr.needsUpdate = true;
+      beamUnitGeo.computeVertexNormals();
+      beamUnitGeo.computeBoundingSphere();
+
+      for (let i = 0; i < corePosAttr.count; i++) {
+        const bx = coreBaseCoords[i * 3];
+        const by = coreBaseCoords[i * 3 + 1];
+        const bz = coreBaseCoords[i * 3 + 2];
+        const t = THREE.MathUtils.clamp(-by, 0, 1);
+        const r = evalEnvelopeRadius(t) * 0.44;
+        corePosAttr.setXYZ(i, bx * r, by, bz * r);
+      }
+      corePosAttr.needsUpdate = true;
+      beamCoreGeo.computeVertexNormals();
+      beamCoreGeo.computeBoundingSphere();
+
+      activeLaserMetrics = metrics;
+    };
 
     laserImpactMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xbae6fd }));
     laserImpactDot = new THREE.Mesh(
@@ -1440,6 +1536,8 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
     laserImpactHalo.rotation.x = -Math.PI / 2;
     laserImpactHalo.visible = false;
     g.add(laserImpactHalo);
+
+    reshapeLaserBeamGeometry(activeLaserCalibration);
 
     toolVariants.laser = laserGroup;
     g.add(laserGroup);
@@ -1915,6 +2013,7 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
     pestScoopGroup.visible = false;
     if (tool !== 'laser') {
       laserBeamMesh.visible = false;
+      laserFocalRing.visible = false;
       laserImpactDot.visible = false;
       laserImpactHalo.visible = false;
     }
@@ -1954,10 +2053,17 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
     laserDiodeMat.emissive.setHex(laser.collarHex);
     laserBeamMat.color.setHex(laser.beamHex);
     laserBeamCoreMat.color.setHex(laser.coreHex);
+    laserFocalRingMat.color.setHex(laser.coreHex);
     laserImpactMat.color.setHex(laser.coreHex);
     laserImpactHaloMat.color.setHex(laser.beamHex);
   };
   setRoverCustomization(DEFAULT_SIM_ROVER_CUSTOMIZATION);
+
+  const setLaserCalibration = (cal: LaserCalibrationConfig) => {
+    activeLaserCalibration = sanitizeLaserCalibration(cal);
+    reshapeLaserBeamGeometry(activeLaserCalibration);
+  };
+  setLaserCalibration(DEFAULT_LASER_CALIBRATION);
 
   const applyCustomHardwareConfig = (cfg: CustomRoverHardwareConfig) => {
     // 1. Frame finish material update
@@ -2048,6 +2154,7 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
       flameConeGroup.visible = false;
       sparkArcMesh.visible = false;
       laserBeamMesh.visible = false;
+      laserFocalRing.visible = false;
       laserImpactDot.visible = false;
       laserImpactHalo.visible = false;
     } else {
@@ -2097,6 +2204,7 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
       flameConeGroup.visible = false;
       sparkArcMesh.visible = false;
       laserBeamMesh.visible = false;
+      laserFocalRing.visible = false;
       laserImpactDot.visible = false;
       laserImpactHalo.visible = false;
       grinderDisc.position.y = THREE.MathUtils.lerp(grinderDisc.position.y, -0.084, 0.2);
@@ -2129,16 +2237,49 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
       if (dist > 0.005) {
         _dir.normalize();
         _quat.setFromUnitVectors(_down, _dir);
+
+        // Pulse duty-cycle envelope driven directly by calibrated pulseDurationMs
+        const pulseMs = activeLaserCalibration.pulseDurationMs;
+        const gapMs = THREE.MathUtils.clamp(18 + pulseMs * 0.36, 22, 110);
+        const periodS = (pulseMs + gapMs) / 1000;
+        const dutyFraction = pulseMs / (pulseMs + gapMs);
+        const phase = (elapsed % periodS) / periodS;
+        const isPulseHigh = phase <= dutyFraction;
+        const dutyGain = isPulseHigh ? 1.0 : 0.26;
+
+        laserBeamMat.opacity = isPulseHigh ? 0.64 : 0.2;
+        laserBeamCoreMat.opacity = isPulseHigh ? 0.98 : 0.32;
+
         laserBeamMesh.position.copy(_origin);
         laserBeamMesh.quaternion.copy(_quat);
-        laserBeamMesh.scale.set(1, dist, 1);
+        laserBeamMesh.scale.set(isPulseHigh ? 1.04 : 0.72, dist, isPulseHigh ? 1.04 : 0.72);
         laserBeamMesh.visible = true;
+
+        // Place focal waist ring along the beam axis based on calibrated focalDepthMm
+        const waistT = THREE.MathUtils.clamp(activeLaserCalibration.focalDepthMm / 255, 0.24, 1.08);
+        const focalAlongDist = Math.min(dist * 1.04, dist * waistT);
+        laserFocalRing.position.copy(_origin).addScaledVector(_dir, focalAlongDist);
+        laserFocalRing.quaternion.copy(_quat);
+        laserFocalRing.rotateX(Math.PI / 2);
+        const waistRingScale =
+          (0.65 + (activeLaserMetrics.waistDiameterMm / 2.2) * 0.45) * (isPulseHigh ? 1.06 : 0.84);
+        laserFocalRing.scale.setScalar(waistRingScale);
+        laserFocalRingMat.opacity = isPulseHigh ? 0.92 : 0.36;
+        laserFocalRing.visible = true;
+
+        // Impact spot & heat halo reflect computed spotDiameterMm at target plane
+        const spotScale = THREE.MathUtils.clamp(
+          activeLaserMetrics.spotDiameterMm / 2.15,
+          0.48,
+          2.65
+        );
         laserImpactDot.position.copy(_target);
-        const pulseScale = 0.85 + Math.sin(elapsed * 50) * 0.25;
+        const pulseScale = (0.72 + Math.sin(elapsed * 42) * 0.14) * spotScale * (0.65 + 0.45 * dutyGain);
         laserImpactDot.scale.setScalar(pulseScale);
         laserImpactDot.visible = true;
         laserImpactHalo.position.set(tx, 0.007, tz);
-        laserImpactHalo.scale.setScalar(0.9 + Math.cos(elapsed * 40) * 0.2);
+        laserImpactHalo.scale.setScalar((0.78 + Math.cos(elapsed * 34) * 0.15) * spotScale * (0.75 + 0.35 * dutyGain));
+        laserImpactHaloMat.opacity = isPulseHigh ? 0.56 : 0.22;
         laserImpactHalo.visible = true;
 
         laserGimbalPan.rotation.y = Math.atan2(tx - 0.056, tz || 0.001) * 0.35;
@@ -2181,6 +2322,7 @@ export function buildRoverRig(textures: ProceduralTexturePack): RoverRig {
     setToolType,
     applyCustomHardwareConfig,
     setRoverCustomization,
+    setLaserCalibration,
     setFiringVisual,
     getTurretYawDeg,
     setEstopPressed,

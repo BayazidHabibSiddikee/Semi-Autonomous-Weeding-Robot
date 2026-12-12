@@ -267,9 +267,82 @@ export interface CoverageHeatmapSnapshot {
   covered_area_pct: number;
 }
 
-export type HeatmapOverlayMode = 'weed_density' | 'coverage' | 'off';
+export type HeatmapOverlayMode =
+  | 'weed_density'
+  | 'coverage'
+  | 'soil_moisture'
+  | 'soil_compaction'
+  | 'off';
 
 export type WeedDensityZoneStatus = 'high_weed' | 'moderate_weed' | 'cleared';
+
+export type SoilMoistureStatus = 'dry_stress' | 'optimal' | 'saturated';
+export type SoilCompactionStatus = 'aerated' | 'moderate' | 'high_compaction';
+
+export interface SoilHeatmapCellRecord {
+  col: number;
+  row: number;
+  xM: number;
+  zM: number;
+  fieldId: string;
+  fieldLabel: string;
+  cropName: string;
+  zoneLabel: string;
+  baseMoisturePct: number;
+  effectiveMoisturePct: number;
+  compactionPct: number;
+  compactionKpa: number;
+  trafficPasses: number;
+  wheelTractionPct: number;
+  rollingDragFactor: number;
+  moistureStatus: SoilMoistureStatus;
+  compactionStatus: SoilCompactionStatus;
+}
+
+export interface SoilSectorDiagnosticSummary {
+  fieldId: EstateFieldId;
+  shortLabel: string;
+  cropName: string;
+  zoneLabel: string;
+  avgMoisturePct: number;
+  avgCompactionPct: number;
+  peakCompactionPct: number;
+  avgCompactionKpa: number;
+  avgTractionPct: number;
+  rollingDragFactor: number;
+  totalPasses: number;
+  highCompactionCells: number;
+  dryStressCells: number;
+  saturatedCells: number;
+  sensorOnlineCount: number;
+  sensorTotalCount: number;
+  avgSoilTempC: number;
+  status: 'optimal' | 'monitor' | 'critical';
+}
+
+export interface SoilConditionHeatmapSnapshot {
+  cols: number;
+  rows: number;
+  cells: SoilHeatmapCellRecord[];
+  total_crop_cells: number;
+  avg_moisture_pct: number;
+  min_moisture_pct: number;
+  max_moisture_pct: number;
+  dry_stress_cells: number;
+  optimal_moisture_cells: number;
+  saturated_cells: number;
+  avg_compaction_pct: number;
+  peak_compaction_pct: number;
+  avg_compaction_kpa: number;
+  peak_compaction_kpa: number;
+  aerated_cells: number;
+  moderate_compaction_cells: number;
+  high_compaction_cells: number;
+  avg_soil_traction_pct: number;
+  avg_soil_temp_c: number;
+  weather_rain_boost_pct: number;
+  sector_summaries: SoilSectorDiagnosticSummary[];
+}
 
 export interface WeedDensityHeatmapCellRecord {
   col: number;
@@ -422,6 +495,10 @@ export interface FleetBatteryDischargeSample {
   surveillanceDischargeRatePctPerHr: number;
   avgBatteryPct: number;
   avgPowerW: number;
+  totalFleetPowerW: number;
+  weedingPowerW: number;
+  supportPowerW: number;
+  cumulativeEnergyWh: number;
   dischargingUnits: number;
   rechargingUnits: number;
   isLive?: boolean;
@@ -528,6 +605,25 @@ export interface SimRobotNode {
   maintenanceRemainingS?: number;
   activeMaintenanceKind?: MaintenanceTaskKind | null;
   maintenanceCyclesCompleted?: number;
+  autoRechargeTriggered?: boolean;
+}
+
+export interface AutoRechargeConfig {
+  enabled: boolean;
+  thresholdPct: number;
+  lowBatteryWarningPct: number;
+  resumeTargetPct: number;
+  overrideShiftCap: boolean;
+}
+
+export interface AutoRechargeEventRecord {
+  id: string;
+  deviceId: string;
+  role: BotRole;
+  batteryAtTriggerPct: number;
+  bayId: number | null;
+  timestampLabel: string;
+  status: 'en_route' | 'docked_charging' | 'completed';
 }
 
 export interface PondTelemetrySnapshot {
@@ -562,6 +658,8 @@ export interface EnvSensorNode {
   xM: number;
   zM: number;
   moisturePct: number;
+  compactionPct: number;
+  soilTractionPct: number;
   soilTempC: number;
   humidityPct: number;
   online: boolean;
@@ -773,6 +871,8 @@ export interface FleetDigitalTwinSnapshot {
     total: number;
     online: number;
     avg_moisture_pct: number;
+    avg_compaction_pct: number;
+    avg_soil_traction_pct: number;
     avg_soil_temp_c: number;
     avg_humidity_pct: number;
     items: EnvSensorNode[];
@@ -799,6 +899,7 @@ export interface FleetDigitalTwinSnapshot {
     payload: {
       state: string;
       recharging: boolean;
+      auto_recharge_triggered: boolean;
       mission_active: boolean;
       estop_ok: boolean;
       watchdog_ok: boolean;
@@ -894,6 +995,7 @@ export interface FleetDigitalTwinSnapshot {
   collaborative_links: CollaborativeLinkRecord[];
   coverage_heatmap: CoverageHeatmapSnapshot;
   weed_density_heatmap: WeedDensityHeatmapSnapshot;
+  soil_heatmap: SoilConditionHeatmapSnapshot;
   fleet_efficiency_telemetry: FleetEfficiencyMetricSnapshot;
   battery_discharge_history: FleetBatteryDischargeSample[];
   per_robot_discharge_history_15m: PerRobotDischargeHistoryPoint[];
@@ -901,6 +1003,19 @@ export interface FleetDigitalTwinSnapshot {
   logistics_manager: LogisticsManagerSnapshot;
   shift_scheduler: ShiftRotationSummary;
   formation: SwarmFormationSnapshot;
+  auto_recharge: {
+    enabled: boolean;
+    threshold_pct: number;
+    low_battery_warning_pct: number;
+    resume_target_pct: number;
+    override_shift_cap: boolean;
+    active_count: number;
+    total_triggers: number;
+    active_bot_ids: string[];
+    low_battery_warning_ids: string[];
+    low_battery_alert_ids: string[];
+    recent_events: AutoRechargeEventRecord[];
+  };
 }
 
 const ROVER_PACK_CAPACITY_WH = 115.4;
@@ -1039,8 +1154,30 @@ export class FleetDigitalTwinSimulator {
   private weedHistSweepsGrid: Uint16Array = new Uint16Array(
     COVERAGE_HEATMAP_COLS * COVERAGE_HEATMAP_ROWS
   );
+  private soilBaseMoistureGrid: Float32Array = new Float32Array(
+    COVERAGE_HEATMAP_COLS * COVERAGE_HEATMAP_ROWS
+  );
+  private soilMoistureGrid: Float32Array = new Float32Array(
+    COVERAGE_HEATMAP_COLS * COVERAGE_HEATMAP_ROWS
+  );
+  private soilCompactionGrid: Float32Array = new Float32Array(
+    COVERAGE_HEATMAP_COLS * COVERAGE_HEATMAP_ROWS
+  );
+  private soilTrafficPassGrid: Uint16Array = new Uint16Array(
+    COVERAGE_HEATMAP_COLS * COVERAGE_HEATMAP_ROWS
+  );
+  private lastSoilStampCellByBot: Map<string, number> = new Map();
   private lastStampCellByBot: Map<string, number> = new Map();
   private autoDispatchedChargeIds: Set<string> = new Set();
+  private autoRechargeConfig: AutoRechargeConfig = {
+    enabled: true,
+    thresholdPct: 15,
+    lowBatteryWarningPct: 25,
+    resumeTargetPct: 95,
+    overrideShiftCap: true,
+  };
+  private autoRechargeHistory: AutoRechargeEventRecord[] = [];
+  private autoRechargeTriggerCount = 0;
   private adaptivePathingEnabled = true;
   private missionTasks: ClusterMissionTask[] = [];
   private pestsCleared = 0;
@@ -1117,8 +1254,15 @@ export class FleetDigitalTwinSimulator {
     this.perRobotDischargeHistory15m = [];
     this.coverageHeatGrid.fill(0);
     this.coveragePassGrid.fill(0);
+    this.soilBaseMoistureGrid.fill(0);
+    this.soilMoistureGrid.fill(0);
+    this.soilCompactionGrid.fill(0);
+    this.soilTrafficPassGrid.fill(0);
+    this.lastSoilStampCellByBot.clear();
     this.lastStampCellByBot.clear();
     this.autoDispatchedChargeIds.clear();
+    this.autoRechargeHistory = [];
+    this.autoRechargeTriggerCount = 0;
 
     this.pestsCleared = 0;
     this.logisticsManager.reset();
@@ -1575,6 +1719,8 @@ export class FleetDigitalTwinSimulator {
         xM: field.centerX + localX,
         zM: field.centerZ + localZ,
         moisturePct: Number((29 + this.rand() * 24).toFixed(1)),
+        compactionPct: Number((26 + this.rand() * 28).toFixed(1)),
+        soilTractionPct: 92,
         soilTempC: Number((23.5 + this.rand() * 6.0).toFixed(1)),
         humidityPct: Number((58 + this.rand() * 22).toFixed(1)),
         online: true,
@@ -1599,6 +1745,7 @@ export class FleetDigitalTwinSimulator {
     this.updateCollaborativePartners();
     this.seedInitialCoverageHeatmap();
     this.seedHistoricalWeedDensityGrid();
+    this.seedSoilConditionGrids();
     if (this.adaptivePathingEnabled) {
       this.recomputeAdaptiveRoutes(false);
     }
@@ -1635,6 +1782,20 @@ export class FleetDigitalTwinSimulator {
       bots.length > 0
         ? Number((bots.reduce((acc, b) => acc + b.instantPowerW, 0) / bots.length).toFixed(1))
         : 0;
+    const activeBots = bots.filter((b) => !b.recharging && b.online);
+    const totalFleetPowerW = Number(
+      activeBots.reduce((acc, b) => acc + b.instantPowerW, 0).toFixed(1)
+    );
+    const weedingPowerW = Number(
+      activeBots
+        .filter((b) => b.role === 'weeding')
+        .reduce((acc, b) => acc + b.instantPowerW, 0)
+        .toFixed(1)
+    );
+    const supportPowerW = Number(Math.max(0, totalFleetPowerW - weedingPowerW).toFixed(1));
+    const cumulativeEnergyWh = Number(
+      bots.reduce((acc, b) => acc + b.energyConsumedWh, 0).toFixed(1)
+    );
     const rechargingUnits = bots.filter((b) => b.recharging).length;
     const dischargingUnits = Math.max(0, bots.length - rechargingUnits);
 
@@ -1647,6 +1808,10 @@ export class FleetDigitalTwinSimulator {
       surveillanceDischargeRatePctPerHr: rateForGroup(scouts),
       avgBatteryPct,
       avgPowerW,
+      totalFleetPowerW,
+      weedingPowerW,
+      supportPowerW,
+      cumulativeEnergyWh,
       dischargingUnits,
       rechargingUnits,
       isLive,
@@ -1731,6 +1896,25 @@ export class FleetDigitalTwinSimulator {
       { minsAgo: 4, rateScale: 1.04, weedScale: 1.06, socDelta: 1.6 },
       { minsAgo: 2, rateScale: 0.98, weedScale: 0.99, socDelta: 0.7 },
     ];
+    const stepIntervalHr = 2 / 60;
+    const rawPowers = offsets.map((o, idx) => {
+      const weedPower = Number(
+        Math.max(120, base.weedingPowerW * o.weedScale).toFixed(1)
+      );
+      const supportPower = Number(
+        Math.max(80, base.supportPowerW * (0.9 + (idx % 3) * 0.06)).toFixed(1)
+      );
+      return {
+        weedPower,
+        supportPower,
+        totalPower: Number((weedPower + supportPower).toFixed(1)),
+      };
+    });
+    const totalWindowWh = rawPowers.reduce((acc, p) => acc + p.totalPower * stepIntervalHr, 0);
+    let runningEnergyWh = Math.max(4.5, base.cumulativeEnergyWh - totalWindowWh * 0.14);
+    const energyScale =
+      totalWindowWh > 0 ? Math.max(0.08, (base.cumulativeEnergyWh - runningEnergyWh) / totalWindowWh) : 0.14;
+
     this.batteryDischargeHistory = offsets.map((o, idx) => {
       const ts = new Date(now.getTime() - o.minsAgo * 60_000);
       const avgRate = Number((Math.max(8, base.avgDischargeRatePctPerHr * o.rateScale)).toFixed(1));
@@ -1738,6 +1922,8 @@ export class FleetDigitalTwinSimulator {
       const scoutRate = Number(
         (Math.max(6, base.surveillanceDischargeRatePctPerHr * (0.9 + (idx % 3) * 0.06))).toFixed(1)
       );
+      const p = rawPowers[idx];
+      runningEnergyWh += p.totalPower * stepIntervalHr * energyScale;
       return {
         id: `disch-seed-${idx + 1}`,
         timeLabel: this.formatLocalHHMM(ts),
@@ -1747,6 +1933,10 @@ export class FleetDigitalTwinSimulator {
         surveillanceDischargeRatePctPerHr: scoutRate,
         avgBatteryPct: Number(Math.min(99.5, base.avgBatteryPct + o.socDelta).toFixed(1)),
         avgPowerW: Number(((avgRate / 100) * ROVER_PACK_CAPACITY_WH).toFixed(1)),
+        totalFleetPowerW: p.totalPower,
+        weedingPowerW: p.weedPower,
+        supportPowerW: p.supportPower,
+        cumulativeEnergyWh: Number(Math.min(base.cumulativeEnergyWh, runningEnergyWh).toFixed(1)),
         dischargingUnits: base.dischargingUnits,
         rechargingUnits: base.rechargingUnits,
         isLive: false,
@@ -1861,6 +2051,363 @@ export class FleetDigitalTwinSimulator {
     } else if (isWorking && this.coveragePassGrid[centerIdx] === 0 && !this.isHeatmapCellInHub(center.col, center.row)) {
       this.coveragePassGrid[centerIdx] = 1;
     }
+  }
+
+  private stampSoilTrafficAtWorld(botId: string, role: BotRole, xM: number, zM: number, dt: number): void {
+    if (role === 'water_feeder') return;
+    const center = this.worldToHeatmapCell(xM, zM);
+    const centerIdx = center.row * COVERAGE_HEATMAP_COLS + center.col;
+    if (this.isHeatmapCellInHub(center.col, center.row)) return;
+
+    const loadWeight =
+      role === 'transport' ? 1.55 : role === 'weeding' ? 1.0 : role === 'pest_control' ? 0.72 : 0.62;
+    const prevSoilIdx = this.lastSoilStampCellByBot.get(botId);
+
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        const nc = center.col + dc;
+        const nr = center.row + dr;
+        if (nc < 0 || nc >= COVERAGE_HEATMAP_COLS || nr < 0 || nr >= COVERAGE_HEATMAP_ROWS) {
+          continue;
+        }
+        const idx = nr * COVERAGE_HEATMAP_COLS + nc;
+        if (this.weedPlotLookup[idx] === null) continue;
+        const kernel = dc === 0 && dr === 0 ? 1.0 : Math.abs(dc) + Math.abs(dr) === 1 ? 0.28 : 0.08;
+        const wetnessMult = 0.68 + (this.soilMoistureGrid[idx] / 100) * 0.95;
+        this.soilCompactionGrid[idx] = Math.min(
+          94,
+          this.soilCompactionGrid[idx] + dt * 0.32 * loadWeight * wetnessMult * kernel
+        );
+      }
+    }
+
+    if (prevSoilIdx !== centerIdx) {
+      this.soilTrafficPassGrid[centerIdx] = Math.min(999, this.soilTrafficPassGrid[centerIdx] + 1);
+      this.lastSoilStampCellByBot.set(botId, centerIdx);
+    }
+  }
+
+  private seedSoilConditionGrids(): void {
+    const cellW = (ESTATE_HALF_X * 2) / COVERAGE_HEATMAP_COLS;
+    const cellH = (ESTATE_HALF_Z * 2) / COVERAGE_HEATMAP_ROWS;
+
+    for (let row = 0; row < COVERAGE_HEATMAP_ROWS; row++) {
+      for (let col = 0; col < COVERAGE_HEATMAP_COLS; col++) {
+        const idx = row * COVERAGE_HEATMAP_COLS + col;
+        const plot = this.weedPlotLookup[idx];
+        if (!plot) continue;
+
+        const cx = -ESTATE_HALF_X + (col + 0.5) * cellW;
+        const cz = -ESTATE_HALF_Z + (row + 0.5) * cellH;
+        const localXNorm = (cx - plot.centerX) / Math.max(1, plot.plotHalfW);
+        const localZNorm = (cz - plot.centerZ) / Math.max(1, plot.plotHalfD);
+        const edgeDist = Math.min(1.2, Math.hypot(localXNorm * 0.85, localZNorm * 0.9));
+
+        // Proximity to aquaculture ponds adds realistic sub-surface seepage moisture
+        let minPondDist = Infinity;
+        for (const pond of AQUACULTURE_PONDS) {
+          const d = Math.hypot(cx - pond.centerX, cz - pond.centerZ);
+          if (d < minPondDist) minPondDist = d;
+        }
+        const pondSeepage = Math.exp(-Math.max(0, minPondDist - 8) / 14) * 18;
+        const hydroWave =
+          8.5 * Math.sin(cx * 0.16 + cz * 0.12) + 5.2 * Math.cos(cx * 0.28 - cz * 0.21);
+
+        const cropMoistureBias =
+          plot.defaultCrop === 'lettuce' || plot.defaultCrop === 'tomato'
+            ? 9
+            : plot.defaultCrop === 'strawberry' || plot.defaultCrop === 'eggplant'
+            ? 5
+            : plot.defaultCrop === 'chili' || plot.defaultCrop === 'corn'
+            ? -7
+            : 0;
+        const dryPlotBias =
+          plot.id === 'northwest' || plot.id === 'corner_nw' || plot.id === 'far_west' ? -10 : 0;
+
+        const baseMoisture = Math.max(
+          15,
+          Math.min(72, 34 + hydroWave + pondSeepage + cropMoistureBias + dryPlotBias)
+        );
+        this.soilBaseMoistureGrid[idx] = Number(baseMoisture.toFixed(1));
+        this.soilMoistureGrid[idx] = Number(baseMoisture.toFixed(1));
+
+        // Soil compaction is higher along perimeter turning headlands, haul corridors, & heavily swept core lanes
+        const sweeps = this.weedHistSweepsGrid[idx];
+        const headlandPressure = edgeDist > 0.65 ? (edgeDist - 0.65) * 34 : 0;
+        const eastHaulBand = Math.abs(cx - 21) < 11 && Math.abs(cz) < 16 ? 11 : 0;
+        const hubCorridor = Math.hypot(cx, cz) < 16 ? 12 : 0;
+        const compactionWave = 6 * Math.sin(cx * 0.31 - cz * 0.24) + 4 * Math.cos(cx * 0.5);
+        const initialCompaction = Math.max(
+          16,
+          Math.min(
+            82,
+            23 + sweeps * 2.1 + headlandPressure + eastHaulBand + hubCorridor + compactionWave
+          )
+        );
+        this.soilCompactionGrid[idx] = Number(initialCompaction.toFixed(1));
+        this.soilTrafficPassGrid[idx] = Math.max(0, sweeps + Math.round(headlandPressure * 0.15));
+      }
+    }
+
+    // Align 50 field soil sensors with the spatial soil grids at their coordinates
+    for (const s of this.sensors) {
+      const cell = this.worldToHeatmapCell(s.xM, s.zM);
+      const idx = cell.row * COVERAGE_HEATMAP_COLS + cell.col;
+      if (this.weedPlotLookup[idx] !== null) {
+        s.moisturePct = Number(this.soilMoistureGrid[idx].toFixed(1));
+        s.compactionPct = Number(this.soilCompactionGrid[idx].toFixed(1));
+        s.soilTractionPct = this.computeCellSoilTractionPct(s.moisturePct, s.compactionPct);
+      }
+    }
+  }
+
+  private computeCellSoilTractionPct(moisturePct: number, compactionPct: number): number {
+    const wetSlip = Math.max(0, (moisturePct - 46) * 0.72);
+    const dryCrustPenalty = moisturePct < 20 ? (20 - moisturePct) * 0.45 : 0;
+    const hardpanSlip = compactionPct > 68 ? (compactionPct - 68) * 0.28 : 0;
+    return Math.round(Math.max(42, Math.min(100, 100 - wetSlip - dryCrustPenalty - hardpanSlip)));
+  }
+
+  public subsoilAerateSector(target: 'all' | EstateFieldId): number {
+    let treatedCells = 0;
+    for (let i = 0; i < this.weedPlotLookup.length; i++) {
+      const plot = this.weedPlotLookup[i];
+      if (!plot) continue;
+      if (target !== 'all' && plot.id !== target) continue;
+      this.soilCompactionGrid[i] = Number(
+        Math.max(16, Math.min(28, this.soilCompactionGrid[i] * 0.38)).toFixed(1)
+      );
+      treatedCells++;
+    }
+    for (const s of this.sensors) {
+      if (target !== 'all' && s.fieldId !== target) continue;
+      const cell = this.worldToHeatmapCell(s.xM, s.zM);
+      const idx = cell.row * COVERAGE_HEATMAP_COLS + cell.col;
+      if (this.weedPlotLookup[idx] !== null) {
+        s.compactionPct = Number(this.soilCompactionGrid[idx].toFixed(1));
+        s.soilTractionPct = this.computeCellSoilTractionPct(s.moisturePct, s.compactionPct);
+      }
+    }
+    this.pushAudit(
+      'OK',
+      `Subsoil de-compaction pass completed on ${target === 'all' ? 'all 16 plots' : target} (${treatedCells} spatial grid cells aerated).`
+    );
+    return treatedCells;
+  }
+
+  private buildSoilHeatmapSnapshot(): SoilConditionHeatmapSnapshot {
+    const cells: SoilHeatmapCellRecord[] = [];
+    const cellW = (ESTATE_HALF_X * 2) / COVERAGE_HEATMAP_COLS;
+    const cellH = (ESTATE_HALF_Z * 2) / COVERAGE_HEATMAP_ROWS;
+    const rainBoostPct =
+      this.weatherConfig.enabled && this.weatherConfig.rainIntensityPct > 0
+        ? Number((this.weatherConfig.rainIntensityPct * 0.24).toFixed(1))
+        : 0;
+
+    let sumMoisture = 0;
+    let minMoisture = 100;
+    let maxMoisture = 0;
+    let dryStressCells = 0;
+    let optimalMoistureCells = 0;
+    let saturatedCells = 0;
+
+    let sumCompaction = 0;
+    let peakCompaction = 0;
+    let sumKpa = 0;
+    let peakKpa = 0;
+    let aeratedCells = 0;
+    let moderateCompactionCells = 0;
+    let highCompactionCells = 0;
+    let sumTraction = 0;
+
+    const sectorAccum = new Map<
+      EstateFieldId,
+      {
+        moistureSum: number;
+        compactionSum: number;
+        peakCompaction: number;
+        kpaSum: number;
+        tractionSum: number;
+        dragSum: number;
+        passesSum: number;
+        highCompCells: number;
+        dryCells: number;
+        satCells: number;
+        cellCount: number;
+      }
+    >();
+
+    for (const f of ESTATE_FIELDS) {
+      sectorAccum.set(f.id, {
+        moistureSum: 0,
+        compactionSum: 0,
+        peakCompaction: 0,
+        kpaSum: 0,
+        tractionSum: 0,
+        dragSum: 0,
+        passesSum: 0,
+        highCompCells: 0,
+        dryCells: 0,
+        satCells: 0,
+        cellCount: 0,
+      });
+    }
+
+    for (let row = 0; row < COVERAGE_HEATMAP_ROWS; row++) {
+      for (let col = 0; col < COVERAGE_HEATMAP_COLS; col++) {
+        const idx = row * COVERAGE_HEATMAP_COLS + col;
+        const plot = this.weedPlotLookup[idx];
+        if (!plot) continue;
+
+        const cx = -ESTATE_HALF_X + (col + 0.5) * cellW;
+        const cz = -ESTATE_HALF_Z + (row + 0.5) * cellH;
+        const baseM = this.soilMoistureGrid[idx];
+        const effectiveM = Number(Math.max(12, Math.min(92, baseM + rainBoostPct)).toFixed(1));
+        const compactionPct = Number(Math.max(14, Math.min(94, this.soilCompactionGrid[idx])).toFixed(1));
+        const compactionKpa = Math.round(450 + compactionPct * 19.0);
+        const passes = this.soilTrafficPassGrid[idx];
+        const tractionPct = this.computeCellSoilTractionPct(effectiveM, compactionPct);
+        const rollingDragFactor = Number(
+          (1 + Math.max(0, effectiveM - 42) * 0.005 + compactionPct * 0.0022).toFixed(2)
+        );
+
+        let moistureStatus: SoilMoistureStatus = 'optimal';
+        if (effectiveM < 25) {
+          moistureStatus = 'dry_stress';
+          dryStressCells++;
+        } else if (effectiveM >= 62) {
+          moistureStatus = 'saturated';
+          saturatedCells++;
+        } else {
+          optimalMoistureCells++;
+        }
+
+        let compactionStatus: SoilCompactionStatus = 'aerated';
+        if (compactionPct >= 66) {
+          compactionStatus = 'high_compaction';
+          highCompactionCells++;
+        } else if (compactionPct >= 42) {
+          compactionStatus = 'moderate';
+          moderateCompactionCells++;
+        } else {
+          aeratedCells++;
+        }
+
+        sumMoisture += effectiveM;
+        if (effectiveM < minMoisture) minMoisture = effectiveM;
+        if (effectiveM > maxMoisture) maxMoisture = effectiveM;
+
+        sumCompaction += compactionPct;
+        if (compactionPct > peakCompaction) peakCompaction = compactionPct;
+        sumKpa += compactionKpa;
+        if (compactionKpa > peakKpa) peakKpa = compactionKpa;
+        sumTraction += tractionPct;
+
+        const primaryId = findNearestEstateField(plot.centerX, plot.centerZ).id;
+        const acc = sectorAccum.get(primaryId);
+        if (acc) {
+          acc.moistureSum += effectiveM;
+          acc.compactionSum += compactionPct;
+          if (compactionPct > acc.peakCompaction) acc.peakCompaction = compactionPct;
+          acc.kpaSum += compactionKpa;
+          acc.tractionSum += tractionPct;
+          acc.dragSum += rollingDragFactor;
+          acc.passesSum += passes;
+          if (compactionStatus === 'high_compaction') acc.highCompCells++;
+          if (moistureStatus === 'dry_stress') acc.dryCells++;
+          if (moistureStatus === 'saturated') acc.satCells++;
+          acc.cellCount++;
+        }
+
+        cells.push({
+          col,
+          row,
+          xM: Number(cx.toFixed(2)),
+          zM: Number(cz.toFixed(2)),
+          fieldId: plot.id,
+          fieldLabel: plot.label,
+          cropName: plot.defaultCrop,
+          zoneLabel: this.getZoneLabelForPlot(plot.id),
+          baseMoisturePct: Number(baseM.toFixed(1)),
+          effectiveMoisturePct: effectiveM,
+          compactionPct,
+          compactionKpa,
+          trafficPasses: passes,
+          wheelTractionPct: tractionPct,
+          rollingDragFactor,
+          moistureStatus,
+          compactionStatus,
+        });
+      }
+    }
+
+    const total = Math.max(1, cells.length);
+    const avgSoilTempC =
+      this.sensors.reduce((acc, s) => acc + s.soilTempC, 0) / Math.max(1, this.sensors.length);
+
+    const sectorSummaries: SoilSectorDiagnosticSummary[] = ESTATE_FIELDS.map((field) => {
+      const acc = sectorAccum.get(field.id)!;
+      const denom = Math.max(1, acc.cellCount);
+      const secSensors = this.sensors.filter((s) => s.fieldId === field.id);
+      const onlineCnt = secSensors.filter((s) => s.online).length;
+      const secTemp =
+        secSensors.reduce((sum, s) => sum + s.soilTempC, 0) / Math.max(1, secSensors.length);
+
+      const avgM = Number((acc.moistureSum / denom).toFixed(1));
+      const avgC = Number((acc.compactionSum / denom).toFixed(1));
+      const avgT = Math.round(acc.tractionSum / denom);
+      const status: SoilSectorDiagnosticSummary['status'] =
+        avgC >= 64 || avgM < 23 || avgM >= 68 || acc.highCompCells >= 3
+          ? 'critical'
+          : avgC >= 46 || avgM < 28 || avgM >= 58 || acc.highCompCells >= 1
+          ? 'monitor'
+          : 'optimal';
+
+      return {
+        fieldId: field.id,
+        shortLabel: field.shortLabel,
+        cropName: field.defaultCrop,
+        zoneLabel: this.getZoneLabelForPlot(field.id),
+        avgMoisturePct: avgM,
+        avgCompactionPct: avgC,
+        peakCompactionPct: Number(acc.peakCompaction.toFixed(1)),
+        avgCompactionKpa: Math.round(acc.kpaSum / denom),
+        avgTractionPct: avgT,
+        rollingDragFactor: Number((acc.dragSum / denom).toFixed(2)),
+        totalPasses: acc.passesSum,
+        highCompactionCells: acc.highCompCells,
+        dryStressCells: acc.dryCells,
+        saturatedCells: acc.satCells,
+        sensorOnlineCount: onlineCnt,
+        sensorTotalCount: secSensors.length,
+        avgSoilTempC: Number(secTemp.toFixed(1)),
+        status,
+      };
+    });
+
+    return {
+      cols: COVERAGE_HEATMAP_COLS,
+      rows: COVERAGE_HEATMAP_ROWS,
+      cells,
+      total_crop_cells: cells.length,
+      avg_moisture_pct: Number((sumMoisture / total).toFixed(1)),
+      min_moisture_pct: cells.length > 0 ? Number(minMoisture.toFixed(1)) : 0,
+      max_moisture_pct: cells.length > 0 ? Number(maxMoisture.toFixed(1)) : 0,
+      dry_stress_cells: dryStressCells,
+      optimal_moisture_cells: optimalMoistureCells,
+      saturated_cells: saturatedCells,
+      avg_compaction_pct: Number((sumCompaction / total).toFixed(1)),
+      peak_compaction_pct: Number(peakCompaction.toFixed(1)),
+      avg_compaction_kpa: Math.round(sumKpa / total),
+      peak_compaction_kpa: peakKpa,
+      aerated_cells: aeratedCells,
+      moderate_compaction_cells: moderateCompactionCells,
+      high_compaction_cells: highCompactionCells,
+      avg_soil_traction_pct: Math.round(sumTraction / total),
+      avg_soil_temp_c: Number(avgSoilTempC.toFixed(1)),
+      weather_rain_boost_pct: rainBoostPct,
+      sector_summaries: sectorSummaries,
+    };
   }
 
   private getZoneLabelForPlot(plotId: string): string {
@@ -2833,6 +3380,9 @@ export class FleetDigitalTwinSimulator {
     if (r.commandMode === 'manual') {
       return r.firing ? `Manual drive · Firing ${r.tool}` : 'Manual teleop ready';
     }
+    if (r.batteryPct <= 0.1 && !r.recharging && r.commandMode !== 'charge') {
+      return 'Battery Depleted (0% — Charge Required)';
+    }
     if (r.commandMode === 'hold') {
       return 'Holding position (standby)';
     }
@@ -2852,11 +3402,16 @@ export class FleetDigitalTwinSimulator {
               : 'Bay Service';
           return `${svcLabel} Bay #${dock.bayId} (${Math.ceil(r.maintenanceRemainingS ?? 0)}s · ${Math.round(r.batteryPct)}%)`;
         }
+        if (r.autoRechargeTriggered) {
+          return `Auto-Charge <${this.autoRechargeConfig.thresholdPct}% · Bay #${dock.bayId} (${Math.round(r.batteryPct)}%)`;
+        }
         return r.batteryPct >= 99
           ? `Charged 100% · Bay #${dock.bayId}`
           : `Charging Bay #${dock.bayId} (${Math.round(r.batteryPct)}%)`;
       }
-      return `Heading to Charge Bay #${dock.bayId}`;
+      return r.autoRechargeTriggered
+        ? `Auto-Recall <${this.autoRechargeConfig.thresholdPct}% -> Bay #${dock.bayId}`
+        : `Heading to Charge Bay #${dock.bayId}`;
     }
     if (r.activeMissionTaskId) {
       const task = this.missionTasks.find((t) => t.id === r.activeMissionTaskId);
@@ -2887,7 +3442,9 @@ export class FleetDigitalTwinSimulator {
       const pond = AQUACULTURE_POND_BY_ID[r.assignedPondId ?? 'pond_east'] ?? AQUACULTURE_PONDS[0];
       const hopKg = (r.cargoFeedKg ?? 0).toFixed(1);
       if (r.recharging) {
-        return `Pier Solar Dock · ${pond.shortLabel} (${Math.round(r.batteryPct)}% · ${hopKg} kg)`;
+        return r.autoRechargeTriggered
+          ? `Auto-Charge <${this.autoRechargeConfig.thresholdPct}% · ${pond.shortLabel} (${Math.round(r.batteryPct)}%)`
+          : `Pier Solar Dock · ${pond.shortLabel} (${Math.round(r.batteryPct)}% · ${hopKg} kg)`;
       }
       if (r.roamPhase === 'transit') {
         return `Returning to ${pond.shortLabel} Pier to reload feed`;
@@ -3218,6 +3775,8 @@ export class FleetDigitalTwinSimulator {
       this.autoDispatchedChargeIds.delete(r.deviceId);
       r.recharging = false;
       if (mode !== 'charge') {
+        r.autoRechargeTriggered = false;
+        this.markAutoRechargeStatus(r.deviceId, 'completed');
         r.assignedDockBayId = null;
         r.maintenanceRemainingS = 0;
         r.activeMaintenanceKind = null;
@@ -4598,10 +5157,40 @@ export class FleetDigitalTwinSimulator {
         if (raw) {
           const parsed = JSON.parse(raw) as {
             autonomousMode?: boolean;
+            autoRechargeConfig?: Partial<AutoRechargeConfig>;
             lidarConfig?: Partial<LidarConfig>;
           };
           if (typeof parsed.autonomousMode === 'boolean') {
             this.autonomousMode = parsed.autonomousMode;
+          }
+          if (parsed.autoRechargeConfig) {
+            const thresh =
+              typeof parsed.autoRechargeConfig.thresholdPct === 'number'
+                ? Math.max(5, Math.min(35, Math.round(parsed.autoRechargeConfig.thresholdPct)))
+                : this.autoRechargeConfig.thresholdPct;
+            const warnThresh =
+              typeof parsed.autoRechargeConfig.lowBatteryWarningPct === 'number'
+                ? Math.max(
+                    thresh + 3,
+                    Math.min(55, Math.round(parsed.autoRechargeConfig.lowBatteryWarningPct))
+                  )
+                : Math.max(thresh + 3, this.autoRechargeConfig.lowBatteryWarningPct);
+            this.autoRechargeConfig = {
+              enabled:
+                typeof parsed.autoRechargeConfig.enabled === 'boolean'
+                  ? parsed.autoRechargeConfig.enabled
+                  : this.autoRechargeConfig.enabled,
+              thresholdPct: thresh,
+              lowBatteryWarningPct: warnThresh,
+              resumeTargetPct:
+                typeof parsed.autoRechargeConfig.resumeTargetPct === 'number'
+                  ? Math.max(thresh + 15, Math.min(100, Math.round(parsed.autoRechargeConfig.resumeTargetPct)))
+                  : this.autoRechargeConfig.resumeTargetPct,
+              overrideShiftCap:
+                typeof parsed.autoRechargeConfig.overrideShiftCap === 'boolean'
+                  ? parsed.autoRechargeConfig.overrideShiftCap
+                  : this.autoRechargeConfig.overrideShiftCap,
+            };
           }
           if (parsed.lidarConfig) {
             this.lidarConfig = {
@@ -4640,6 +5229,7 @@ export class FleetDigitalTwinSimulator {
           FleetDigitalTwinSimulator.FLEET_CONFIG_STORAGE_KEY,
           JSON.stringify({
             autonomousMode: this.autonomousMode,
+            autoRechargeConfig: this.autoRechargeConfig,
             lidarConfig: this.lidarConfig,
           })
         );
@@ -4864,6 +5454,186 @@ export class FleetDigitalTwinSimulator {
         'Autonomous Fleet Supervisor paused: manual operator dispatch and recall rules active.'
       );
     }
+  }
+
+  public getAutoRechargeConfig(): AutoRechargeConfig {
+    return { ...this.autoRechargeConfig };
+  }
+
+  public setAutoRechargeConfig(patch: Partial<AutoRechargeConfig>): AutoRechargeConfig {
+    const prevEnabled = this.autoRechargeConfig.enabled;
+    const nextThreshold =
+      typeof patch.thresholdPct === 'number' && !Number.isNaN(patch.thresholdPct)
+        ? Math.max(5, Math.min(35, Math.round(patch.thresholdPct)))
+        : this.autoRechargeConfig.thresholdPct;
+    const nextWarnThreshold =
+      typeof patch.lowBatteryWarningPct === 'number' && !Number.isNaN(patch.lowBatteryWarningPct)
+        ? Math.max(nextThreshold + 3, Math.min(55, Math.round(patch.lowBatteryWarningPct)))
+        : Math.max(nextThreshold + 3, this.autoRechargeConfig.lowBatteryWarningPct);
+    const nextResume =
+      typeof patch.resumeTargetPct === 'number' && !Number.isNaN(patch.resumeTargetPct)
+        ? Math.max(nextThreshold + 15, Math.min(100, Math.round(patch.resumeTargetPct)))
+        : Math.max(nextThreshold + 15, this.autoRechargeConfig.resumeTargetPct);
+
+    this.autoRechargeConfig = {
+      enabled:
+        typeof patch.enabled === 'boolean' ? patch.enabled : this.autoRechargeConfig.enabled,
+      thresholdPct: nextThreshold,
+      lowBatteryWarningPct: nextWarnThreshold,
+      resumeTargetPct: nextResume,
+      overrideShiftCap:
+        typeof patch.overrideShiftCap === 'boolean'
+          ? patch.overrideShiftCap
+          : this.autoRechargeConfig.overrideShiftCap,
+    };
+    this.persistFleetConfigToBackend();
+
+    if (this.autoRechargeConfig.enabled !== prevEnabled) {
+      this.pushAudit(
+        this.autoRechargeConfig.enabled ? 'OK' : 'TELEOP',
+        this.autoRechargeConfig.enabled
+          ? `Auto-Recharge Trigger Mode ENABLED (<${this.autoRechargeConfig.thresholdPct}% SoC -> recharge to ${this.autoRechargeConfig.resumeTargetPct}%).`
+          : `Auto-Recharge Trigger Mode DISABLED (<${this.autoRechargeConfig.thresholdPct}% automatic bay recall suspended).`
+      );
+    }
+
+    if (this.autoRechargeConfig.enabled) {
+      this.evaluateAutoRechargeTriggers(false);
+    }
+
+    return { ...this.autoRechargeConfig };
+  }
+
+  public simulateLowBatteryDrain(
+    target: string | 'lowest_pair' = 'lowest_pair',
+    targetPct = 13.5
+  ): string[] {
+    const clampedPct = Math.max(4, Math.min(35, Number(targetPct.toFixed(1))));
+    const candidates =
+      target === 'lowest_pair'
+        ? [...this.robots]
+            .filter(
+              (r) =>
+                r.commandMode !== 'charge' &&
+                r.commandMode !== 'manual' &&
+                r.commandMode !== 'return' &&
+                !r.recharging
+            )
+            .sort((a, b) => a.batteryPct - b.batteryPct)
+            .slice(0, 2)
+        : this.robots.filter((r) => r.deviceId === target);
+
+    const affected: string[] = [];
+    for (const r of candidates) {
+      r.batteryPct = clampedPct;
+      r.activityText = this.computeActivityText(r);
+      affected.push(r.deviceId);
+    }
+
+    if (affected.length > 0) {
+      if (this.autoRechargeConfig.enabled) {
+        this.evaluateAutoRechargeTriggers(false);
+      } else {
+        this.pushAudit(
+          'CMD_BLOCKED',
+          `Low-battery drill dropped ${affected.join(', ')} to ${clampedPct}% SoC (Auto-Recharge Mode OFF — units remain in field).`
+        );
+      }
+    }
+    return affected;
+  }
+
+  private markAutoRechargeStatus(
+    deviceId: string,
+    status: AutoRechargeEventRecord['status']
+  ): void {
+    for (let i = 0; i < this.autoRechargeHistory.length; i++) {
+      const ev = this.autoRechargeHistory[i];
+      if (ev.deviceId === deviceId && ev.status !== 'completed') {
+        this.autoRechargeHistory[i] = { ...ev, status };
+        break;
+      }
+    }
+  }
+
+  private evaluateAutoRechargeTriggers(estopActive: boolean): string[] {
+    if (!this.autoRechargeConfig.enabled || estopActive) return [];
+    const triggeredIds: string[] = [];
+    const threshold = this.autoRechargeConfig.thresholdPct;
+
+    for (let idx = 0; idx < this.robots.length; idx++) {
+      const r = this.robots[idx];
+      if (
+        r.commandMode === 'manual' ||
+        r.commandMode === 'return' ||
+        r.commandMode === 'charge' ||
+        (r.commandMode === 'hold' && r.batteryPct > 0.5) ||
+        r.batteryPct >= threshold
+      ) {
+        continue;
+      }
+
+      if (r.role === 'water_feeder') {
+        const pond = AQUACULTURE_POND_BY_ID[r.assignedPondId ?? 'pond_east'] ?? AQUACULTURE_PONDS[0];
+        r.commandMode = 'charge';
+        r.recharging = false;
+        r.roamPhase = 'transit';
+        r.firing = false;
+        r.autoRechargeTriggered = true;
+        this.autoDispatchedChargeIds.add(r.deviceId);
+        r.targetX = pond.waterDockX;
+        r.targetZ = pond.waterDockZ;
+        this.updateBotPath(r, idx, false);
+        r.activityText = this.computeActivityText(r);
+        this.autoRechargeTriggerCount += 1;
+        this.autoRechargeHistory = [
+          {
+            id: `archg-${Date.now().toString(36)}-${r.deviceId}`,
+            deviceId: r.deviceId,
+            role: r.role,
+            batteryAtTriggerPct: Number(r.batteryPct.toFixed(1)),
+            bayId: null,
+            timestampLabel: new Date().toLocaleTimeString(),
+            status: 'en_route',
+          },
+          ...this.autoRechargeHistory.slice(0, 11),
+        ];
+        triggeredIds.push(r.deviceId);
+        this.pushAudit(
+          'OK',
+          `Auto-Recharge Trigger (<${threshold}%): ${r.deviceId} routed to ${pond.shortLabel} Solar Pier (${r.batteryPct.toFixed(1)}% SoC).`
+        );
+      } else {
+        const dock = this.allocateFreeChargingBay(r, false);
+        r.recharging = false;
+        r.commandMode = 'charge';
+        r.firing = false;
+        r.state = 'CHARGING';
+        r.autoRechargeTriggered = true;
+        this.autoDispatchedChargeIds.add(r.deviceId);
+        this.updateBotPath(r, idx, false);
+        r.activityText = this.computeActivityText(r);
+        this.autoRechargeTriggerCount += 1;
+        this.autoRechargeHistory = [
+          {
+            id: `archg-${Date.now().toString(36)}-${r.deviceId}`,
+            deviceId: r.deviceId,
+            role: r.role,
+            batteryAtTriggerPct: Number(r.batteryPct.toFixed(1)),
+            bayId: dock.bayId,
+            timestampLabel: new Date().toLocaleTimeString(),
+            status: 'en_route',
+          },
+          ...this.autoRechargeHistory.slice(0, 11),
+        ];
+        triggeredIds.push(r.deviceId);
+        this.pushAudit(
+          'OK',
+          `Auto-Recharge Trigger (<${threshold}%): ${r.deviceId} routed to Charging Station Bay #${dock.bayId} (${r.batteryPct.toFixed(1)}% SoC).`
+        );
+      }
+    }
+    return triggeredIds;
   }
 
   public setLidarProfile(profile: LidarProfile): void {
@@ -5485,6 +6255,8 @@ export class FleetDigitalTwinSimulator {
     const r = this.robots[idx];
     if (r.commandMode !== 'charge' && !r.recharging) return false;
     this.autoDispatchedChargeIds.delete(r.deviceId);
+    r.autoRechargeTriggered = false;
+    this.markAutoRechargeStatus(r.deviceId, 'completed');
     r.recharging = false;
     r.assignedDockBayId = null;
     r.maintenanceRemainingS = 0;
@@ -6674,43 +7446,13 @@ export class FleetDigitalTwinSimulator {
       this.advanceFormationSweepSupervisor(clampedDt, weatherImpact.speedMultiplier);
     }
 
+    // Critical Auto-Recharge Trigger Supervisor (<15% SoC threshold)
+    this.evaluateAutoRechargeTriggers(estopActive);
+
     // 1. Advance all weeding rovers & surveillance scout bots across all 16 crop fields
     for (let idx = 0; idx < this.robots.length; idx++) {
       const r = this.robots[idx];
       const botHasLidar = hasFleetLidar && r.lidarEnabled;
-
-      // Autonomous low-battery Charging Station supervisor (land rovers use Charging Station; water boats solar-dock at pond pier)
-      if (
-        this.autonomousMode &&
-        !estopActive &&
-        r.commandMode !== 'manual' &&
-        r.commandMode !== 'return' &&
-        r.commandMode !== 'charge' &&
-        r.batteryPct < 15
-      ) {
-        if (r.role === 'water_feeder') {
-          const pond = AQUACULTURE_POND_BY_ID[r.assignedPondId ?? 'pond_east'] ?? AQUACULTURE_PONDS[0];
-          r.recharging = false;
-          r.roamPhase = 'transit';
-          r.firing = false;
-          r.targetX = pond.waterDockX;
-          r.targetZ = pond.waterDockZ;
-          this.updateBotPath(r, idx, false);
-        } else {
-          const dock = this.allocateFreeChargingBay(r, false);
-          r.recharging = false;
-          r.commandMode = 'charge';
-          r.firing = false;
-          r.state = 'CHARGING';
-          this.autoDispatchedChargeIds.add(r.deviceId);
-          this.updateBotPath(r, idx, false);
-          r.activityText = this.computeActivityText(r);
-          this.pushAudit(
-            'OK',
-            `Autonomous supervisor routed ${r.deviceId} to Charging Station Bay #${dock.bayId} (${Math.round(r.batteryPct)}% battery < 15%).`
-          );
-        }
-      }
 
       // Skip rover-01 movement only when controlled locally by FieldMissionEngine
       if (
@@ -6721,7 +7463,7 @@ export class FleetDigitalTwinSimulator {
         const nearestField = findNearestEstateField(r.xM, r.zM);
         r.fieldId = nearestField.id;
         this.coveredFieldIds.add(nearestField.id);
-        r.batteryPct = Math.max(12, Number((r.batteryPct - clampedDt * 0.012).toFixed(1)));
+        r.batteryPct = Math.max(0, Number((r.batteryPct - clampedDt * 0.012).toFixed(1)));
         this.updateElectricalTelemetry(r, r.speedMps, weatherImpact.speedMultiplier);
         r.activityText = this.computeActivityText(r);
         continue;
@@ -6750,7 +7492,7 @@ export class FleetDigitalTwinSimulator {
         const nearestField = findNearestEstateField(r.xM, r.zM);
         r.fieldId = nearestField.id;
         this.coveredFieldIds.add(nearestField.id);
-        r.batteryPct = Math.max(12, Number((r.batteryPct - clampedDt * 0.02).toFixed(1)));
+        r.batteryPct = Math.max(0, Number((r.batteryPct - clampedDt * 0.02).toFixed(1)));
         this.updateElectricalTelemetry(
           r,
           Math.abs(drive) * manualSpeed + Math.abs(turn) * 0.35,
@@ -6784,6 +7526,9 @@ export class FleetDigitalTwinSimulator {
             r.zM += (pond.waterDockZ - r.zM) * Math.min(1, clampedDt * 4.5);
             r.speedMps = 0;
             r.recharging = r.batteryPct < 98 || r.commandMode === 'charge';
+            if (r.autoRechargeTriggered) {
+              this.markAutoRechargeStatus(r.deviceId, 'docked_charging');
+            }
             r.batteryPct = Math.min(100, Number((r.batteryPct + clampedDt * 6.5).toFixed(1)));
             const cap = r.maxCargoFeedKg ?? 20;
             const cur = r.cargoFeedKg ?? 0;
@@ -6796,8 +7541,30 @@ export class FleetDigitalTwinSimulator {
               }
             }
             const readyFuel = (r.cargoFeedKg ?? 0) >= cap - 0.5 || (pondState?.hopperFeedKg ?? 0) <= 0.1;
-            const readyBatt = r.batteryPct >= (r.commandMode === 'charge' ? 96 : 82);
-            if (readyFuel && readyBatt && r.commandMode !== 'charge' && r.commandMode !== 'return') {
+            const waterReleaseTarget = r.autoRechargeTriggered
+              ? this.autoRechargeConfig.resumeTargetPct
+              : r.commandMode === 'charge'
+              ? 96
+              : 82;
+            const readyBatt = r.batteryPct >= waterReleaseTarget;
+            const canAutoResumeFromCharge =
+              r.autoRechargeTriggered &&
+              r.commandMode === 'charge' &&
+              r.batteryPct >= this.autoRechargeConfig.resumeTargetPct;
+            if (
+              (readyFuel && readyBatt && r.commandMode !== 'charge' && r.commandMode !== 'return') ||
+              canAutoResumeFromCharge
+            ) {
+              if (r.autoRechargeTriggered) {
+                r.autoRechargeTriggered = false;
+                this.autoDispatchedChargeIds.delete(r.deviceId);
+                this.markAutoRechargeStatus(r.deviceId, 'completed');
+                r.commandMode = 'auto';
+                this.pushAudit(
+                  'OK',
+                  `${r.deviceId} completed auto-recharge (${Math.round(r.batteryPct)}%) at ${pond.shortLabel} Pier and resumed pond feeding.`
+                );
+              }
               r.recharging = false;
               r.roamPhase = 'work';
               r.feedCyclesCompleted = (r.feedCyclesCompleted ?? 0) + 1;
@@ -6884,7 +7651,7 @@ export class FleetDigitalTwinSimulator {
         r.energyConsumedWh += r.instantPowerW * (clampedDt / 3600);
         if (!r.recharging) {
           const drain = 0.005 + r.speedMps * 0.009 + (r.firing ? 0.008 : 0);
-          r.batteryPct = Math.max(12, Number((r.batteryPct - clampedDt * drain).toFixed(1)));
+          r.batteryPct = Math.max(0, Number((r.batteryPct - clampedDt * drain).toFixed(1)));
         }
         r.state = r.recharging ? 'CHARGING' : r.roamPhase === 'transit' ? 'RETURNING' : 'AUTO';
         r.activityText = this.computeActivityText(r);
@@ -6944,6 +7711,9 @@ export class FleetDigitalTwinSimulator {
           r.state = 'CHARGING';
           r.speedMps = 0;
           r.pathWaypoints = [];
+          if (r.autoRechargeTriggered) {
+            this.markAutoRechargeStatus(r.deviceId, 'docked_charging');
+          }
           const chargeRate = dock.covered ? 4.2 : 3.5;
           r.batteryPct = Math.min(100, Number((r.batteryPct + clampedDt * chargeRate).toFixed(1)));
 
@@ -6962,16 +7732,21 @@ export class FleetDigitalTwinSimulator {
             }
           }
 
-          const releaseTarget = this.shiftPolicy.enabled
+          const releaseTarget = r.autoRechargeTriggered
+            ? this.autoRechargeConfig.resumeTargetPct
+            : this.shiftPolicy.enabled
             ? this.shiftPolicy.targetReleaseSocPct
             : 98;
           if (
-            this.autonomousMode &&
+            (this.autonomousMode || r.autoRechargeTriggered) &&
             this.autoDispatchedChargeIds.has(r.deviceId) &&
             r.batteryPct >= releaseTarget &&
             (r.maintenanceRemainingS ?? 0) <= 0
           ) {
+            const wasAutoTrigger = Boolean(r.autoRechargeTriggered);
             this.autoDispatchedChargeIds.delete(r.deviceId);
+            r.autoRechargeTriggered = false;
+            this.markAutoRechargeStatus(r.deviceId, 'completed');
             r.recharging = false;
             r.assignedDockBayId = null;
             const activeTask = r.activeMissionTaskId
@@ -6993,7 +7768,9 @@ export class FleetDigitalTwinSimulator {
             }
             this.pushAudit(
               'OK',
-              `${r.deviceId} reached ${Math.round(r.batteryPct)}% at Charging Station Bay #${dock.bayId}; shift supervisor resumed field duty.`
+              wasAutoTrigger
+                ? `${r.deviceId} finished auto-recharge (${Math.round(r.batteryPct)}%) at Charging Bay #${dock.bayId}; resumed field duty.`
+                : `${r.deviceId} reached ${Math.round(r.batteryPct)}% at Charging Station Bay #${dock.bayId}; shift supervisor resumed field duty.`
             );
           }
         }
@@ -7505,9 +8282,18 @@ export class FleetDigitalTwinSimulator {
           r.roamPhase === 'work' || r.firing
         );
       }
-      // Speed- and load-scaled battery discharge while preserving <15% autonomous station recall
+      if (r.speedMps > 0.12) {
+        this.stampSoilTrafficAtWorld(r.deviceId, r.role, r.xM, r.zM, clampedDt);
+      }
+      // Speed- and load-scaled battery discharge (triggers auto-recharge when < thresholdPct)
       const speedDrainPctPerS = 0.006 + r.speedMps * 0.011 + (r.firing ? 0.014 : 0);
-      r.batteryPct = Math.max(12, Number((r.batteryPct - clampedDt * speedDrainPctPerS).toFixed(1)));
+      r.batteryPct = Math.max(0, Number((r.batteryPct - clampedDt * speedDrainPctPerS).toFixed(1)));
+      if (r.batteryPct <= 0.1 && !this.autoRechargeConfig.enabled) {
+        r.speedMps = 0;
+        r.firing = false;
+        r.commandMode = 'hold';
+        r.state = 'HOLD';
+      }
       r.activityText = this.computeActivityText(r);
     }
 
@@ -7580,7 +8366,7 @@ export class FleetDigitalTwinSimulator {
         timeLabel,
         false
       );
-      this.batteryDischargeHistory = [...this.batteryDischargeHistory.slice(-23), sample];
+      this.batteryDischargeHistory = [...this.batteryDischargeHistory.slice(-35), sample];
     }
 
     // Record per-robot 15-minute rolling historical discharge samples every 20s
@@ -7815,10 +8601,42 @@ export class FleetDigitalTwinSimulator {
           this.recordRobotSensorPacket(r, r.online);
         }
 
+        // Dynamic soil moisture infiltration under rain vs. natural drainage toward field capacity
+        const activeRain =
+          this.weatherConfig.enabled && this.weatherConfig.rainIntensityPct > 0
+            ? this.weatherConfig.rainIntensityPct
+            : 0;
+        for (let i = 0; i < this.weedPlotLookup.length; i++) {
+          if (this.weedPlotLookup[i] === null) continue;
+          const base = this.soilBaseMoistureGrid[i];
+          const cur = this.soilMoistureGrid[i];
+          const target =
+            activeRain > 0
+              ? Math.min(82, base + activeRain * 0.18)
+              : base;
+          const delta = (target - cur) * (activeRain > 0 ? 0.045 : 0.025);
+          this.soilMoistureGrid[i] = Number(Math.max(14, Math.min(84, cur + delta)).toFixed(2));
+        }
+
+        const rainBoostNow = activeRain > 0 ? activeRain * 0.24 : 0;
         for (const s of this.sensors) {
-          s.moisturePct = Number(
-            Math.max(15, Math.min(75, s.moisturePct + (this.rand() - 0.5) * 0.25)).toFixed(1)
-          );
+          const cell = this.worldToHeatmapCell(s.xM, s.zM);
+          const cIdx = cell.row * COVERAGE_HEATMAP_COLS + cell.col;
+          if (this.weedPlotLookup[cIdx] !== null) {
+            const effMoisture = Math.max(
+              14,
+              Math.min(92, this.soilMoistureGrid[cIdx] + rainBoostNow + (this.rand() - 0.5) * 0.35)
+            );
+            s.moisturePct = Number(effMoisture.toFixed(1));
+            s.compactionPct = Number(
+              Math.max(14, Math.min(94, this.soilCompactionGrid[cIdx])).toFixed(1)
+            );
+            s.soilTractionPct = this.computeCellSoilTractionPct(s.moisturePct, s.compactionPct);
+          } else {
+            s.moisturePct = Number(
+              Math.max(15, Math.min(75, s.moisturePct + (this.rand() - 0.5) * 0.25)).toFixed(1)
+            );
+          }
           const distGw = sceneToVirtualDistanceM(s.xM, s.zM, 0, 0);
           if (distGw <= effectiveRangeM && this.rand() >= this.config.packetLoss) {
             s.online = true;
@@ -7870,6 +8688,10 @@ export class FleetDigitalTwinSimulator {
 
     const avgMoisture =
       this.sensors.reduce((acc, s) => acc + s.moisturePct, 0) / Math.max(1, this.sensors.length);
+    const avgCompaction =
+      this.sensors.reduce((acc, s) => acc + s.compactionPct, 0) / Math.max(1, this.sensors.length);
+    const avgSoilTraction =
+      this.sensors.reduce((acc, s) => acc + s.soilTractionPct, 0) / Math.max(1, this.sensors.length);
     const avgTemp =
       this.sensors.reduce((acc, s) => acc + s.soilTempC, 0) / Math.max(1, this.sensors.length);
     const avgHumidity =
@@ -7907,6 +8729,7 @@ export class FleetDigitalTwinSimulator {
     const collaborativeLinks = this.updateCollaborativePartners();
     const coverageHeatmap = this.buildCoverageHeatmapSnapshot();
     const weedDensityHeatmap = this.buildWeedDensityHeatmapSnapshot();
+    const soilHeatmap = this.buildSoilHeatmapSnapshot();
     const efficiencyTelemetry = this.buildFleetEfficiencyMetricSnapshot(coverageHeatmap);
     const liveDischargeSample = this.computeLiveDischargeSample('disch-live', 'Live', true);
     const combinedDischargeHistory = [...this.batteryDischargeHistory, liveDischargeSample];
@@ -8023,6 +8846,8 @@ export class FleetDigitalTwinSimulator {
         total: this.sensors.length,
         online: onlineSensors.length,
         avg_moisture_pct: Number(avgMoisture.toFixed(1)),
+        avg_compaction_pct: Number(avgCompaction.toFixed(1)),
+        avg_soil_traction_pct: Math.round(avgSoilTraction),
         avg_soil_temp_c: Number(avgTemp.toFixed(1)),
         avg_humidity_pct: Number(avgHumidity.toFixed(1)),
         items: this.sensors,
@@ -8080,6 +8905,7 @@ export class FleetDigitalTwinSimulator {
           payload: {
             state: r.state,
             recharging: r.recharging,
+            auto_recharge_triggered: Boolean(r.autoRechargeTriggered),
             mission_active: r.commandMode !== 'hold',
             estop_ok: r.estopOk,
             watchdog_ok: r.watchdogOk,
@@ -8202,6 +9028,7 @@ export class FleetDigitalTwinSimulator {
       collaborative_links: collaborativeLinks,
       coverage_heatmap: coverageHeatmap,
       weed_density_heatmap: weedDensityHeatmap,
+      soil_heatmap: soilHeatmap,
       fleet_efficiency_telemetry: efficiencyTelemetry,
       battery_discharge_history: combinedDischargeHistory,
       per_robot_discharge_history_15m: perRobotDischarge15m,
@@ -8219,6 +9046,35 @@ export class FleetDigitalTwinSimulator {
       logistics_manager: logisticsSnapshot,
       shift_scheduler: this.buildShiftRotationSummary(),
       formation: this.buildFormationSnapshot(),
+      auto_recharge: {
+        enabled: this.autoRechargeConfig.enabled,
+        threshold_pct: this.autoRechargeConfig.thresholdPct,
+        low_battery_warning_pct: this.autoRechargeConfig.lowBatteryWarningPct,
+        resume_target_pct: this.autoRechargeConfig.resumeTargetPct,
+        override_shift_cap: this.autoRechargeConfig.overrideShiftCap,
+        active_count: this.robots.filter((r) => Boolean(r.autoRechargeTriggered)).length,
+        total_triggers: this.autoRechargeTriggerCount,
+        active_bot_ids: this.robots
+          .filter((r) => Boolean(r.autoRechargeTriggered))
+          .map((r) => r.deviceId),
+        low_battery_warning_ids: this.robots
+          .filter(
+            (r) =>
+              r.batteryPct < this.autoRechargeConfig.thresholdPct &&
+              r.commandMode !== 'charge' &&
+              !r.recharging
+          )
+          .map((r) => r.deviceId),
+        low_battery_alert_ids: this.robots
+          .filter(
+            (r) =>
+              r.batteryPct < this.autoRechargeConfig.lowBatteryWarningPct &&
+              r.commandMode !== 'charge' &&
+              !r.recharging
+          )
+          .map((r) => r.deviceId),
+        recent_events: this.autoRechargeHistory.slice(0, 8),
+      },
     };
   }
 }

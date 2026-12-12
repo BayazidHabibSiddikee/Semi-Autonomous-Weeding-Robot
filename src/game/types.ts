@@ -180,4 +180,7 @@ export interface GameHudSnapshot {
   batteryDrainPerMin: number;
   batteryCharging: boolean;
   lowBatteryAlert: boolean;
+  soilTractionPct?: number;
+  effectiveMoisturePct?: number;
+  slipRiskLabel?: string;
 }

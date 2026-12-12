@@ -5,7 +5,9 @@ import {
   CloudRain,
   Compass,
   Crosshair,
+  Droplets,
   Flame,
+  Gauge,
   Layers,
   ListChecks,
   LocateFixed,
@@ -48,6 +50,8 @@ import {
   DynamicObstacleKind,
   HeatmapOverlayMode,
   MissionHistoryRecord,
+  SoilConditionHeatmapSnapshot,
+  SoilHeatmapCellRecord,
   SwarmFormationSnapshot,
   WeedDensityHeatmapCellRecord,
   WeedDensityHeatmapSnapshot,
@@ -193,6 +197,7 @@ export interface D3FieldGridMapProps {
   coordinationMode?: CollaborativePathMode;
   coverageHeatmap?: CoverageHeatmapSnapshot;
   weedDensityHeatmap?: WeedDensityHeatmapSnapshot;
+  soilHeatmap?: SoilConditionHeatmapSnapshot;
   missionHistory?: MissionHistoryRecord[];
   heatmapLayerMode?: HeatmapOverlayMode;
   onChangeHeatmapLayerMode?: (mode: HeatmapOverlayMode) => void;
@@ -284,6 +289,7 @@ export const D3FieldGridMap = ({
   coordinationMode = 'sector_split',
   coverageHeatmap,
   weedDensityHeatmap,
+  soilHeatmap,
   missionHistory = [] as MissionHistoryRecord[],
   heatmapLayerMode,
   onChangeHeatmapLayerMode,
@@ -316,6 +322,17 @@ export const D3FieldGridMap = ({
   const zoomBehaviorRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const trailRef = useRef<Array<{ x: number; z: number }>>([]);
   const fleetTrailsRef = useRef<Map<string, Array<{ x: number; z: number }>>>(new Map());
+  const weatherAnimStateRef = useRef<{
+    windVx: number;
+    windVy: number;
+    windNorm: number;
+    rainNorm: number;
+    windSvgDeg: number;
+    slantX: number;
+    dropFallY: number;
+    windArrows: Array<{ el: SVGGElement; bx: number; by: number; phase: number }>;
+    rainDrops: Array<{ el: SVGLineElement; bx: number; by: number; speedScale: number }>;
+  } | null>(null);
 
   const [extentMode, setExtentMode] = useState<MapExtentMode>('sector');
   const [showOnlyActive, setShowOnlyActive] = useState<boolean>(false);
@@ -332,6 +349,11 @@ export const D3FieldGridMap = ({
     px: number;
     py: number;
   } | null>(null);
+  const [hoveredSoilCell, setHoveredSoilCell] = useState<{
+    cell: SoilHeatmapCellRecord;
+    px: number;
+    py: number;
+  } | null>(null);
 
   const effectiveHeatmapMode: HeatmapOverlayMode = useMemo(() => {
     if (!showCoverageHeatmap) return 'off';
@@ -340,6 +362,7 @@ export const D3FieldGridMap = ({
 
   const handleSelectHeatmapMode = (nextMode: HeatmapOverlayMode) => {
     setHoveredHeatCell(null);
+    setHoveredSoilCell(null);
     if (onChangeHeatmapLayerMode) {
       onChangeHeatmapLayerMode(nextMode);
       return;
@@ -1531,7 +1554,11 @@ export const D3FieldGridMap = ({
     heatmapG.selectAll('*').remove();
 
     const interactiveHeatMode =
-      effectiveHeatmapMode === 'weed_density' && !plotTaskWaypointOnMap && !spawnOnMapClick;
+      (effectiveHeatmapMode === 'weed_density' ||
+        effectiveHeatmapMode === 'soil_moisture' ||
+        effectiveHeatmapMode === 'soil_compaction') &&
+      !plotTaskWaypointOnMap &&
+      !spawnOnMapClick;
     heatmapG.style('pointer-events', interactiveHeatMode ? 'auto' : 'none');
 
     if (
@@ -1707,6 +1734,204 @@ export const D3FieldGridMap = ({
         .attr('stroke', '#9A3412')
         .attr('stroke-width', 0.55)
         .attr('stroke-opacity', 0.42);
+    } else if (
+      effectiveHeatmapMode === 'soil_moisture' &&
+      soilHeatmap &&
+      soilHeatmap.cells.length > 0
+    ) {
+      const cols = Math.max(1, soilHeatmap.cols);
+      const rows = Math.max(1, soilHeatmap.rows);
+      const cellSpanW = (ESTATE_HALF_X * 2) / cols;
+      const cellSpanH = (ESTATE_HALF_Z * 2) / rows;
+      const cellPxW = Math.abs(xScale(cellSpanW) - xScale(0));
+      const cellPxH = Math.abs(yScale(cellSpanH) - yScale(0));
+      const padPx = cellPxW > 5 && cellPxH > 5 ? 0.85 : 0.3;
+
+      // D3 Hydric Soil Moisture Scale:
+      // Dry ochre (#D97706) -> Balanced loam (#34D399) -> Hydrated teal (#06B6D4) -> Saturated blue (#1D4ED8)
+      const moistureColorScale = d3
+        .scaleLinear<string>()
+        .domain([15, 26, 40, 56, 78])
+        .range(['#D97706', '#FBBF24', '#34D399', '#06B6D4', '#1D4ED8'])
+        .clamp(true);
+
+      const moistureCells = soilHeatmap.cells.map((cell) => {
+        const d3x = -ESTATE_HALF_X + cell.col * cellSpanW;
+        const d3z = -ESTATE_HALF_Z + cell.row * cellSpanH;
+        const opacity =
+          cell.moistureStatus === 'saturated'
+            ? 0.64
+            : cell.moistureStatus === 'dry_stress'
+            ? 0.58
+            : 0.48;
+        return {
+          ...cell,
+          px: xScale(d3x) + padPx * 0.5,
+          py: yScale(d3z) + padPx * 0.5,
+          w: Math.max(1.4, cellPxW - padPx),
+          h: Math.max(1.4, cellPxH - padPx),
+          fill: moistureColorScale(cell.effectiveMoisturePct),
+          opacity,
+        };
+      });
+
+      const moistureRects = heatmapG
+        .selectAll<SVGRectElement, (typeof moistureCells)[number]>('rect.heatmap-cell')
+        .data(moistureCells)
+        .join('rect')
+        .attr('class', 'heatmap-cell')
+        .attr('x', (d) => d.px.toFixed(1))
+        .attr('y', (d) => d.py.toFixed(1))
+        .attr('width', (d) => d.w.toFixed(1))
+        .attr('height', (d) => d.h.toFixed(1))
+        .attr('rx', 1.4)
+        .attr('fill', (d) => d.fill)
+        .attr('fill-opacity', (d) => d.opacity)
+        .attr('stroke', (d) =>
+          d.moistureStatus === 'saturated'
+            ? '#1E3A8A'
+            : d.moistureStatus === 'dry_stress'
+            ? '#92400E'
+            : 'none'
+        )
+        .attr('stroke-width', 0.55)
+        .attr('stroke-opacity', 0.45);
+
+      if (interactiveHeatMode) {
+        moistureRects
+          .style('cursor', 'pointer')
+          .on('mouseenter', function (event, d) {
+            d3.select(this).attr('fill-opacity', Math.min(0.95, d.opacity + 0.24));
+            const [mx, my] = d3.pointer(event, svgEl);
+            setHoveredInfo(null);
+            setHoveredHeatCell(null);
+            setHoveredSoilCell({ cell: d, px: mx, py: my });
+          })
+          .on('mousemove', function (event, d) {
+            const [mx, my] = d3.pointer(event, svgEl);
+            setHoveredSoilCell({ cell: d, px: mx, py: my });
+          })
+          .on('mouseleave', function (_event, d) {
+            d3.select(this).attr('fill-opacity', d.opacity);
+            setHoveredSoilCell(null);
+          });
+      }
+
+      heatmapG
+        .selectAll<SVGRectElement, (typeof moistureCells)[number]>('rect.heatmap-hotspot-border')
+        .data(moistureCells.filter((d) => d.moistureStatus !== 'optimal'))
+        .join('rect')
+        .attr('class', 'heatmap-hotspot-border')
+        .attr('x', (d) => (d.px + 0.45).toFixed(1))
+        .attr('y', (d) => (d.py + 0.45).toFixed(1))
+        .attr('width', (d) => Math.max(1, d.w - 0.9).toFixed(1))
+        .attr('height', (d) => Math.max(1, d.h - 0.9).toFixed(1))
+        .attr('rx', 1.2)
+        .attr('fill', 'none')
+        .attr('stroke', (d) => (d.moistureStatus === 'saturated' ? '#1E40AF' : '#B45309'))
+        .attr('stroke-width', 0.8)
+        .attr('stroke-dasharray', '2.2,1.4')
+        .attr('stroke-opacity', 0.65)
+        .style('pointer-events', 'none');
+    } else if (
+      effectiveHeatmapMode === 'soil_compaction' &&
+      soilHeatmap &&
+      soilHeatmap.cells.length > 0
+    ) {
+      const cols = Math.max(1, soilHeatmap.cols);
+      const rows = Math.max(1, soilHeatmap.rows);
+      const cellSpanW = (ESTATE_HALF_X * 2) / cols;
+      const cellSpanH = (ESTATE_HALF_Z * 2) / rows;
+      const cellPxW = Math.abs(xScale(cellSpanW) - xScale(0));
+      const cellPxH = Math.abs(yScale(cellSpanH) - yScale(0));
+      const padPx = cellPxW > 5 && cellPxH > 5 ? 0.85 : 0.3;
+
+      // Geotechnical Compaction Scale:
+      // Loose aerated sage (#10B981) -> Moderate yellow (#FBBF24) -> Elevated orange (#EA580C) -> Hardpan violet/crimson (#9333EA)
+      const compactionColorScale = d3
+        .scaleLinear<string>()
+        .domain([18, 38, 54, 68, 86])
+        .range(['#10B981', '#84CC16', '#F59E0B', '#EA580C', '#9333EA'])
+        .clamp(true);
+
+      const compCells = soilHeatmap.cells.map((cell) => {
+        const d3x = -ESTATE_HALF_X + cell.col * cellSpanW;
+        const d3z = -ESTATE_HALF_Z + cell.row * cellSpanH;
+        const opacity =
+          cell.compactionStatus === 'high_compaction'
+            ? 0.68
+            : cell.compactionStatus === 'moderate'
+            ? 0.52
+            : 0.42;
+        return {
+          ...cell,
+          px: xScale(d3x) + padPx * 0.5,
+          py: yScale(d3z) + padPx * 0.5,
+          w: Math.max(1.4, cellPxW - padPx),
+          h: Math.max(1.4, cellPxH - padPx),
+          fill: compactionColorScale(cell.compactionPct),
+          opacity,
+        };
+      });
+
+      const compRects = heatmapG
+        .selectAll<SVGRectElement, (typeof compCells)[number]>('rect.heatmap-cell')
+        .data(compCells)
+        .join('rect')
+        .attr('class', 'heatmap-cell')
+        .attr('x', (d) => d.px.toFixed(1))
+        .attr('y', (d) => d.py.toFixed(1))
+        .attr('width', (d) => d.w.toFixed(1))
+        .attr('height', (d) => d.h.toFixed(1))
+        .attr('rx', 1.4)
+        .attr('fill', (d) => d.fill)
+        .attr('fill-opacity', (d) => d.opacity)
+        .attr('stroke', (d) =>
+          d.compactionStatus === 'high_compaction'
+            ? '#6B21A8'
+            : d.compactionStatus === 'aerated'
+            ? '#047857'
+            : 'none'
+        )
+        .attr('stroke-width', (d) => (d.compactionStatus === 'high_compaction' ? 0.65 : 0.35))
+        .attr('stroke-opacity', 0.48);
+
+      if (interactiveHeatMode) {
+        compRects
+          .style('cursor', 'pointer')
+          .on('mouseenter', function (event, d) {
+            d3.select(this).attr('fill-opacity', Math.min(0.95, d.opacity + 0.24));
+            const [mx, my] = d3.pointer(event, svgEl);
+            setHoveredInfo(null);
+            setHoveredHeatCell(null);
+            setHoveredSoilCell({ cell: d, px: mx, py: my });
+          })
+          .on('mousemove', function (event, d) {
+            const [mx, my] = d3.pointer(event, svgEl);
+            setHoveredSoilCell({ cell: d, px: mx, py: my });
+          })
+          .on('mouseleave', function (_event, d) {
+            d3.select(this).attr('fill-opacity', d.opacity);
+            setHoveredSoilCell(null);
+          });
+      }
+
+      heatmapG
+        .selectAll<SVGRectElement, (typeof compCells)[number]>('rect.heatmap-hotspot-border')
+        .data(compCells.filter((d) => d.compactionStatus === 'high_compaction'))
+        .join('rect')
+        .attr('class', 'heatmap-hotspot-border')
+        .attr('x', (d) => (d.px + 0.45).toFixed(1))
+        .attr('y', (d) => (d.py + 0.45).toFixed(1))
+        .attr('width', (d) => Math.max(1, d.w - 0.9).toFixed(1))
+        .attr('height', (d) => Math.max(1, d.h - 0.9).toFixed(1))
+        .attr('rx', 1.2)
+        .attr('fill', 'none')
+        .attr('stroke', '#581C87')
+        .attr('stroke-width', 0.85)
+        .attr('stroke-dasharray', '2.4,1.4')
+        .attr('stroke-opacity', 0.7)
+        .style('pointer-events', 'none');
     }
 
     // 0b. Real-time Dynamic Obstacles Layer (spawns transient hazards that trigger live A* rerouting)
@@ -2515,12 +2740,14 @@ export const D3FieldGridMap = ({
     // 2. Simulated Wind & Rain Weather Overlay Layer
     const weatherG = svg.select<SVGGElement>('g.weather-overlay-layer');
     weatherG.selectAll('*').remove();
+    weatherAnimStateRef.current = null;
 
     if (weatherConfig.enabled) {
       const rainNorm = Math.max(0, Math.min(1, weatherConfig.rainIntensityPct / 100));
       const windNorm = Math.max(0, Math.min(1, weatherConfig.windSpeedKmh / 45));
+      const tSecNow = performance.now() * 0.001;
 
-      // Rain cloud wash tint across viewport
+      // Rain cloud wash & damp soil sheen across viewport
       if (rainNorm > 0.01) {
         weatherG
           .append('rect')
@@ -2529,8 +2756,8 @@ export const D3FieldGridMap = ({
           .attr('y', 0)
           .attr('width', INNER_W)
           .attr('height', INNER_H)
-          .attr('fill', '#0E7490')
-          .attr('fill-opacity', Number((rainNorm * 0.14).toFixed(3)));
+          .attr('fill', weatherImpact.soilTractionPct < 72 ? '#0F766E' : '#0E7490')
+          .attr('fill-opacity', Number((rainNorm * 0.16).toFixed(3)));
       }
 
       // Wind vector flow arrows oriented along windDirectionDeg (0=N/up, 90=E/right)
@@ -2539,15 +2766,16 @@ export const D3FieldGridMap = ({
       const windVx = Math.cos(windScreenRad);
       const windVy = Math.sin(windScreenRad);
 
+      const windArrowsAnim: Array<{ el: SVGGElement; bx: number; by: number; phase: number }> = [];
       if (weatherConfig.windSpeedKmh >= 3) {
         const windCols = windNorm > 0.55 ? 6 : 4;
         const windRows = windNorm > 0.55 ? 4 : 3;
-        const windPoints: Array<{ x: number; y: number; scale: number }> = [];
+        const windPoints: Array<{ x: number; y: number; scale: number; phase: number }> = [];
         for (let r = 0; r < windRows; r++) {
           for (let c = 0; c < windCols; c++) {
             const x = ((c + (r % 2 === 0 ? 0.45 : 0.68)) / windCols) * INNER_W;
             const y = ((r + 0.52) / windRows) * INNER_H;
-            windPoints.push({ x, y, scale: 0.72 + windNorm * 0.55 });
+            windPoints.push({ x, y, scale: 0.72 + windNorm * 0.55, phase: (r * windCols + c) * 0.37 });
           }
         }
 
@@ -2558,10 +2786,12 @@ export const D3FieldGridMap = ({
           .data(windPoints)
           .join('g')
           .attr('class', 'weather-wind-vector')
-          .attr(
-            'transform',
-            (d) => `translate(${d.x.toFixed(1)},${d.y.toFixed(1)}) rotate(${windSvgDeg.toFixed(1)})`
-          )
+          .attr('transform', (d) => {
+            const driftCycle = ((tSecNow * (18 + windNorm * 38) + d.phase * 24) % 44) - 22;
+            const ax = d.x + windVx * driftCycle;
+            const ay = d.y + windVy * driftCycle;
+            return `translate(${ax.toFixed(1)},${ay.toFixed(1)}) rotate(${windSvgDeg.toFixed(1)})`;
+          })
           .attr('opacity', windOpacity);
 
         windArrows
@@ -2584,18 +2814,24 @@ export const D3FieldGridMap = ({
             ).toFixed(1)} 0 L ${(arrowLen * 0.45 - 5.2).toFixed(1)} 3.1 Z`
           )
           .attr('fill', '#0284C7');
+
+        windArrows.each(function (d) {
+          windArrowsAnim.push({ el: this, bx: d.x, by: d.y, phase: d.phase });
+        });
       }
 
-      // Slanted Raindrop Streaks deflected by wind vector
+      // Slanted Raindrop Streaks deflected by wind vector (continuous wrapped animation)
+      const slantX = windVx * (4 + windNorm * 14);
+      const dropFallY = 10 + rainNorm * 14 + Math.max(0, windVy) * 4;
+      const rainDropsAnim: Array<{ el: SVGLineElement; bx: number; by: number; speedScale: number }> = [];
+
       if (weatherConfig.rainIntensityPct >= 5) {
-        const dropCount = Math.round(14 + rainNorm * 88);
-        const slantX = windVx * (4 + windNorm * 14);
-        const dropFallY = 10 + rainNorm * 14 + Math.max(0, windVy) * 4;
-        const seedOffset = fleetWeedingBots[0]
-          ? ((Math.round(fleetWeedingBots[0].xM * 17) % 29) + 29) % 29
-          : 0;
+        const dropCount = Math.round(16 + rainNorm * 88);
 
         interface RainStreakDatum {
+          bx: number;
+          by: number;
+          speedScale: number;
           x1: number;
           y1: number;
           x2: number;
@@ -2605,20 +2841,27 @@ export const D3FieldGridMap = ({
 
         const streaks: RainStreakDatum[] = [];
         for (let i = 0; i < dropCount; i++) {
-          const h1 = ((i * 97 + seedOffset * 13) % 997) / 997;
-          const h2 = ((i * 233 + seedOffset * 31) % 991) / 991;
-          const x1 = h1 * INNER_W;
-          const y1 = h2 * INNER_H;
+          const h1 = ((i * 97 + 19) % 997) / 997;
+          const h2 = ((i * 233 + 53) % 991) / 991;
+          const h3 = ((i * 61 + 11) % 89) / 89;
+          const bx = h1 * INNER_W;
+          const by = h2 * INNER_H;
+          const speedScale = 0.82 + h3 * 0.38;
+          const rx = (((bx + tSecNow * windVx * (55 + windNorm * 145) * speedScale) % INNER_W) + INNER_W) % INNER_W;
+          const ry = (((by + tSecNow * (165 + rainNorm * 235) * speedScale) % INNER_H) + INNER_H) % INNER_H;
           streaks.push({
-            x1,
-            y1,
-            x2: x1 + slantX,
-            y2: y1 + dropFallY,
+            bx,
+            by,
+            speedScale,
+            x1: rx,
+            y1: ry,
+            x2: rx + slantX,
+            y2: ry + dropFallY,
             opacity: Number((0.28 + rainNorm * 0.46).toFixed(2)),
           });
         }
 
-        weatherG
+        const rainLines = weatherG
           .selectAll<SVGLineElement, RainStreakDatum>('line.weather-rain-streak')
           .data(streaks)
           .join('line')
@@ -2631,11 +2874,27 @@ export const D3FieldGridMap = ({
           .attr('stroke-width', 0.9 + rainNorm * 0.5)
           .attr('stroke-opacity', (d) => d.opacity)
           .attr('stroke-linecap', 'round');
+
+        rainLines.each(function (d) {
+          rainDropsAnim.push({ el: this, bx: d.bx, by: d.by, speedScale: d.speedScale });
+        });
       }
 
-      // Compact HUD pill inside viewport showing Wind / Rain / Pathfinding Efficiency
-      const hudLabel = `Wind ${weatherConfig.windSpeedKmh} km/h ${weatherImpact.compassLabel} · Rain ${weatherConfig.rainIntensityPct}% · Eff ${weatherImpact.pathfindingEfficiencyPct}%`;
-      const hudW = Math.max(210, hudLabel.length * 6.3 + 18);
+      weatherAnimStateRef.current = {
+        windVx,
+        windVy,
+        windNorm,
+        rainNorm,
+        windSvgDeg,
+        slantX,
+        dropFallY,
+        windArrows: windArrowsAnim,
+        rainDrops: rainDropsAnim,
+      };
+
+      // Compact HUD badge inside viewport showing Wind / Rain / Soil Traction / Pathfinding Efficiency
+      const hudLabel = `Wind ${weatherConfig.windSpeedKmh} km/h ${weatherImpact.compassLabel} · Rain ${weatherConfig.rainIntensityPct}% · Grip ${weatherImpact.soilTractionPct}% · Eff ${weatherImpact.pathfindingEfficiencyPct}%`;
+      const hudW = Math.max(248, hudLabel.length * 6.2 + 18);
       const hudG = weatherG
         .append('g')
         .attr('class', 'weather-hud-badge')
@@ -2646,8 +2905,13 @@ export const D3FieldGridMap = ({
         .attr('width', hudW)
         .attr('height', 21)
         .attr('rx', 4)
-        .attr('fill', 'rgba(255, 255, 255, 0.9)')
-        .attr('stroke', weatherImpact.pathfindingEfficiencyPct < 65 ? '#FCA5A5' : '#BAE6FD')
+        .attr('fill', 'rgba(255, 255, 255, 0.92)')
+        .attr(
+          'stroke',
+          weatherImpact.pathfindingEfficiencyPct < 65 || weatherImpact.soilTractionPct < 68
+            ? '#FCA5A5'
+            : '#BAE6FD'
+        )
         .attr('stroke-width', 1);
 
       hudG
@@ -2660,9 +2924,9 @@ export const D3FieldGridMap = ({
         .attr('font-weight', '600')
         .attr(
           'fill',
-          weatherImpact.pathfindingEfficiencyPct < 65
+          weatherImpact.pathfindingEfficiencyPct < 65 || weatherImpact.soilTractionPct < 68
             ? '#B91C1C'
-            : weatherImpact.pathfindingEfficiencyPct < 85
+            : weatherImpact.pathfindingEfficiencyPct < 85 || weatherImpact.soilTractionPct < 84
             ? '#B45309'
             : '#0369A1'
         )
@@ -2677,6 +2941,7 @@ export const D3FieldGridMap = ({
     coordinationMode,
     coverageHeatmap,
     projectedWeedHeatmap,
+    soilHeatmap,
     effectiveHeatmapMode,
     annotatedFields,
     plotTaskWaypointOnMap,
@@ -2690,6 +2955,63 @@ export const D3FieldGridMap = ({
     missionTasks,
     selectedMissionTaskId,
     formation,
+  ]);
+
+  // Lightweight 2D weather overlay rAF loop for falling rain streaks & drifting wind arrows
+  useEffect(() => {
+    if (
+      !weatherConfig.enabled ||
+      (weatherConfig.rainIntensityPct < 5 && weatherConfig.windSpeedKmh < 3)
+    ) {
+      return;
+    }
+    let rafId = 0;
+    const animateWeather = () => {
+      const state = weatherAnimStateRef.current;
+      if (state) {
+        const tSec = performance.now() * 0.001;
+        for (let i = 0; i < state.windArrows.length; i++) {
+          const item = state.windArrows[i];
+          const driftCycle =
+            ((tSec * (18 + state.windNorm * 38) + item.phase * 24) % 44) - 22;
+          const ax = item.bx + state.windVx * driftCycle;
+          const ay = item.by + state.windVy * driftCycle;
+          item.el.setAttribute(
+            'transform',
+            `translate(${ax.toFixed(1)},${ay.toFixed(1)}) rotate(${state.windSvgDeg.toFixed(1)})`
+          );
+        }
+        for (let i = 0; i < state.rainDrops.length; i++) {
+          const drop = state.rainDrops[i];
+          const rx =
+            (((drop.bx +
+              tSec * state.windVx * (55 + state.windNorm * 145) * drop.speedScale) %
+              INNER_W) +
+              INNER_W) %
+            INNER_W;
+          const ry =
+            (((drop.by +
+              tSec * (165 + state.rainNorm * 235) * drop.speedScale) %
+              INNER_H) +
+              INNER_H) %
+            INNER_H;
+          drop.el.setAttribute('x1', rx.toFixed(1));
+          drop.el.setAttribute('y1', ry.toFixed(1));
+          drop.el.setAttribute('x2', (rx + state.slantX).toFixed(1));
+          drop.el.setAttribute('y2', (ry + state.dropFallY).toFixed(1));
+        }
+      }
+      rafId = window.requestAnimationFrame(animateWeather);
+    };
+    rafId = window.requestAnimationFrame(animateWeather);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [
+    weatherConfig.enabled,
+    weatherConfig.rainIntensityPct,
+    weatherConfig.windSpeedKmh,
+    weatherConfig.windDirectionDeg,
   ]);
 
   const handleSvgClick = (e: React.MouseEvent<SVGSVGElement>) => {
@@ -2875,7 +3197,7 @@ export const D3FieldGridMap = ({
             <CloudRain className="w-3.5 h-3.5 text-sky-700" />
             <span>
               {weatherConfig.enabled
-                ? `Weather · ${weatherImpact.pathfindingEfficiencyPct}% Eff`
+                ? `Weather · ${weatherImpact.pathfindingEfficiencyPct}% Eff · ${weatherImpact.soilTractionPct}% Grip`
                 : 'Weather Off'}
             </span>
           </button>
@@ -2897,7 +3219,7 @@ export const D3FieldGridMap = ({
           )}
 
           {/* Heatmap Overlay Segmented Mode Switch + Historical Mission Filter */}
-          <div className="inline-flex items-center p-0.5 rounded-md bg-[#F7F8F2] border border-[#174D36]/12 text-xs">
+          <div className="inline-flex flex-wrap items-center p-0.5 rounded-md bg-[#F7F8F2] border border-[#174D36]/12 text-xs">
             <button
               type="button"
               onClick={() => handleSelectHeatmapMode('weed_density')}
@@ -2922,6 +3244,32 @@ export const D3FieldGridMap = ({
               }`}
             >
               Sweep Passes
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectHeatmapMode('soil_moisture')}
+              title="Real-time volumetric soil moisture & rainfall infiltration heatmap"
+              className={`px-2.5 py-1 rounded font-medium transition-colors whitespace-nowrap flex items-center gap-1 cursor-pointer ${
+                effectiveHeatmapMode === 'soil_moisture'
+                  ? 'bg-white text-cyan-800 border border-cyan-300 font-semibold'
+                  : 'text-slate-600 hover:text-slate-900 border border-transparent'
+              }`}
+            >
+              <Droplets className="w-3 h-3 text-cyan-600" />
+              <span>Soil Moisture</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectHeatmapMode('soil_compaction')}
+              title="Real-time subsoil compaction & wheel-pass traffic stress heatmap"
+              className={`px-2.5 py-1 rounded font-medium transition-colors whitespace-nowrap flex items-center gap-1 cursor-pointer ${
+                effectiveHeatmapMode === 'soil_compaction'
+                  ? 'bg-white text-purple-800 border border-purple-300 font-semibold'
+                  : 'text-slate-600 hover:text-slate-900 border border-transparent'
+              }`}
+            >
+              <Gauge className="w-3 h-3 text-purple-600" />
+              <span>Compaction</span>
             </button>
             <button
               type="button"
@@ -3063,8 +3411,79 @@ export const D3FieldGridMap = ({
           </div>
         )}
 
-        {/* Hover Inspection Tooltip (Field OR Weed-Density Heatmap Cell, smart edge clamping) */}
-        {hoveredHeatCell ? (
+        {/* Hover Inspection Tooltip (Field, Weed-Density OR Soil Moisture/Compaction Heatmap Cell, smart edge clamping) */}
+        {hoveredSoilCell ? (
+          <div
+            className="pointer-events-none absolute z-10 bg-white border border-[#174D36]/18 rounded-md px-2.5 py-2 shadow-sm text-[11px] max-w-[260px]"
+            style={{
+              left: `${Math.min(68, Math.max(3, (hoveredSoilCell.px / SVG_W) * 100 + (hoveredSoilCell.px > SVG_W * 0.62 ? -30 : 2)))}%`,
+              top: `${Math.min(62, Math.max(4, (hoveredSoilCell.py / SVG_H) * 100 + (hoveredSoilCell.py > SVG_H * 0.68 ? -26 : 2)))}%`,
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-slate-900 truncate">
+                {hoveredSoilCell.cell.fieldLabel}
+              </span>
+              <span
+                className={`font-semibold shrink-0 ${
+                  effectiveHeatmapMode === 'soil_compaction'
+                    ? hoveredSoilCell.cell.compactionStatus === 'high_compaction'
+                      ? 'text-purple-700'
+                      : hoveredSoilCell.cell.compactionStatus === 'moderate'
+                      ? 'text-amber-700'
+                      : 'text-emerald-700'
+                    : hoveredSoilCell.cell.moistureStatus === 'saturated'
+                    ? 'text-blue-700'
+                    : hoveredSoilCell.cell.moistureStatus === 'dry_stress'
+                    ? 'text-amber-700'
+                    : 'text-emerald-700'
+                }`}
+              >
+                {effectiveHeatmapMode === 'soil_compaction'
+                  ? hoveredSoilCell.cell.compactionStatus === 'high_compaction'
+                    ? 'High Compaction'
+                    : hoveredSoilCell.cell.compactionStatus === 'moderate'
+                    ? 'Moderate Stress'
+                    : 'Aerated Soil'
+                  : hoveredSoilCell.cell.moistureStatus === 'saturated'
+                  ? 'Saturated Zone'
+                  : hoveredSoilCell.cell.moistureStatus === 'dry_stress'
+                  ? 'Dry Stress'
+                  : 'Optimal Moisture'}
+              </span>
+            </div>
+            <div className="text-[10px] text-slate-500 mt-0.5 truncate">
+              {hoveredSoilCell.cell.zoneLabel} · Grid ({hoveredSoilCell.cell.xM.toFixed(1)},{' '}
+              {hoveredSoilCell.cell.zM.toFixed(1)}) m
+            </div>
+            <div className="font-mono tabular-nums text-slate-700 mt-1 space-y-0.5">
+              <div>
+                Moisture:{' '}
+                <span className="font-semibold text-cyan-800">
+                  {hoveredSoilCell.cell.effectiveMoisturePct.toFixed(1)}%
+                </span>{' '}
+                · Compaction:{' '}
+                <span className="font-semibold text-purple-800">
+                  {hoveredSoilCell.cell.compactionPct.toFixed(1)}%
+                </span>
+              </div>
+              <div>
+                Pressure:{' '}
+                <span className="font-semibold text-slate-900">
+                  {hoveredSoilCell.cell.compactionKpa} kPa
+                </span>{' '}
+                · Traction:{' '}
+                <span className="font-semibold text-emerald-700">
+                  {hoveredSoilCell.cell.wheelTractionPct}%
+                </span>
+              </div>
+              <div className="text-slate-500">
+                Wheel passes: {hoveredSoilCell.cell.trafficPasses} · Drag:{' '}
+                {hoveredSoilCell.cell.rollingDragFactor.toFixed(2)}×
+              </div>
+            </div>
+          </div>
+        ) : hoveredHeatCell ? (
           <div
             className="pointer-events-none absolute z-10 bg-white border border-[#174D36]/18 rounded-md px-2.5 py-2 shadow-sm text-[11px] max-w-[245px]"
             style={{
@@ -3258,6 +3677,51 @@ export const D3FieldGridMap = ({
               />
               <span className="font-mono text-[10px] text-amber-800 font-semibold">
                 Peak ({coverageHeatmap.covered_area_pct.toFixed(1)}% swept)
+              </span>
+            </span>
+          )}
+          {effectiveHeatmapMode === 'soil_moisture' && soilHeatmap && (
+            <span className="inline-flex flex-wrap items-center gap-2 font-medium text-slate-700">
+              <span className="text-slate-900 font-semibold">Soil Moisture:</span>
+              <span className="font-mono text-[10px] text-amber-700 font-semibold">
+                Dry {soilHeatmap.min_moisture_pct.toFixed(0)}% ({soilHeatmap.dry_stress_cells})
+              </span>
+              <span
+                className="inline-block w-16 h-2.5 rounded-xs border border-slate-300"
+                style={{
+                  background:
+                    'linear-gradient(90deg, #D97706 0%, #FBBF24 22%, #34D399 48%, #06B6D4 74%, #1D4ED8 100%)',
+                }}
+              />
+              <span className="font-mono text-[10px] text-blue-800 font-semibold">
+                Saturated {soilHeatmap.max_moisture_pct.toFixed(0)}% ({soilHeatmap.saturated_cells})
+              </span>
+              <span className="font-mono tabular-nums text-[10px] text-slate-500">
+                · {soilHeatmap.avg_moisture_pct.toFixed(1)}% avg
+                {soilHeatmap.weather_rain_boost_pct > 0
+                  ? ` (+${soilHeatmap.weather_rain_boost_pct.toFixed(1)}% rain)`
+                  : ''}
+              </span>
+            </span>
+          )}
+          {effectiveHeatmapMode === 'soil_compaction' && soilHeatmap && (
+            <span className="inline-flex flex-wrap items-center gap-2 font-medium text-slate-700">
+              <span className="text-slate-900 font-semibold">Soil Compaction:</span>
+              <span className="font-mono text-[10px] text-emerald-700 font-semibold">
+                Aerated ({soilHeatmap.aerated_cells})
+              </span>
+              <span
+                className="inline-block w-16 h-2.5 rounded-xs border border-slate-300"
+                style={{
+                  background:
+                    'linear-gradient(90deg, #10B981 0%, #84CC16 26%, #F59E0B 52%, #EA580C 76%, #9333EA 100%)',
+                }}
+              />
+              <span className="font-mono text-[10px] text-purple-800 font-semibold">
+                Hardpan {soilHeatmap.peak_compaction_pct.toFixed(0)}% ({soilHeatmap.high_compaction_cells})
+              </span>
+              <span className="font-mono tabular-nums text-[10px] text-slate-500">
+                · {soilHeatmap.avg_compaction_kpa} kPa avg · {soilHeatmap.avg_soil_traction_pct}% grip
               </span>
             </span>
           )}

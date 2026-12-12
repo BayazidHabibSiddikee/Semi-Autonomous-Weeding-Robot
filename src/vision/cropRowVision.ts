@@ -949,12 +949,35 @@ export function renderSampleWeedFieldDataUrl(): string {
   };
 
   // Left & Right dense planted crop rows (exceed cropAreaFracThreshold -> classified as crop_canopy)
+  // Includes localized mild & severe chlorotic water-stress patches so Multi-Spectral NDVI highlights crop stress zones
   for (let rowIdx = 0; rowIdx < 2; rowIdx++) {
     const baseX = rowIdx === 0 ? 115 : 845;
     for (let y = 38; y <= 505; y += 52) {
       const jitterX = Math.sin(y * 0.13 + rowIdx) * 8;
-      drawLeafCluster(baseX + jitterX, y, 7, 46, 22, '#227C3A', '#4ADE80', y);
-      drawLeafCluster(baseX + jitterX, y, 5, 30, 15, '#2E9648', '#86EFAC', y + 2);
+      const isSevereStressZone = rowIdx === 1 && y >= 240 && y <= 370;
+      const isMildStressZone = rowIdx === 0 && y >= 135 && y <= 235;
+      const baseLeafColor = isSevereStressZone
+        ? '#9B8A2A'
+        : isMildStressZone
+        ? '#688F2E'
+        : '#227C3A';
+      const veinColor = isSevereStressZone
+        ? '#D4B645'
+        : isMildStressZone
+        ? '#A3C947'
+        : '#4ADE80';
+      const innerLeafColor = isSevereStressZone
+        ? '#AE9933'
+        : isMildStressZone
+        ? '#789E34'
+        : '#2E9648';
+      const innerVeinColor = isSevereStressZone
+        ? '#EAB308'
+        : isMildStressZone
+        ? '#BEF264'
+        : '#86EFAC';
+      drawLeafCluster(baseX + jitterX, y, 7, 46, 22, baseLeafColor, veinColor, y);
+      drawLeafCluster(baseX + jitterX, y, 5, 30, 15, innerLeafColor, innerVeinColor, y + 2);
     }
   }
 

@@ -29,7 +29,8 @@ interface RobotTelemetryDatum {
   role: BotRole;
   state: string;
   isCharging: boolean;
-  operationalStatus: 'Charging' | 'Active';
+  autoRechargeTriggered: boolean;
+  operationalStatus: 'Charging' | 'Auto-Chg' | 'Active';
   online: boolean;
   linkMode: 'direct' | 'mesh' | 'offline';
   batteryPct: number;
@@ -192,13 +193,21 @@ export const FleetTelemetryView: React.FC<FleetTelemetryViewProps> = ({
         const isCharging = Boolean(
           !estopActive && (node.payload.recharging || node.payload.state === 'CHARGING')
         );
+        const autoRechargeTriggered = Boolean(
+          !estopActive && node.payload.auto_recharge_triggered
+        );
         return {
           deviceId: node.device_id,
           shortId: formatShortBotId(node.device_id),
           role: node.role,
           state: estopActive ? 'ESTOP' : node.payload.state,
           isCharging,
-          operationalStatus: isCharging ? 'Charging' : 'Active',
+          autoRechargeTriggered,
+          operationalStatus: autoRechargeTriggered
+            ? 'Auto-Chg'
+            : isCharging
+            ? 'Charging'
+            : 'Active',
           online: node.online,
           linkMode: node.link_mode,
           batteryPct: node.payload.battery_pct,
@@ -404,6 +413,11 @@ export const FleetTelemetryView: React.FC<FleetTelemetryViewProps> = ({
             <span aria-hidden="true">·</span>
             <span>
               Signal {summary.avgRssi !== null ? `${summary.avgRssi} dBm` : 'Offline'}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className={activeSnapshot.auto_recharge.enabled ? 'text-emerald-700 font-medium' : 'text-amber-700'}>
+              Auto-Recharge &lt;{activeSnapshot.auto_recharge.threshold_pct}%:{' '}
+              {activeSnapshot.auto_recharge.enabled ? 'ON' : 'OFF'}
             </span>
           </div>
         </div>
@@ -918,7 +932,12 @@ export const FleetTelemetryView: React.FC<FleetTelemetryViewProps> = ({
                               {bot.deviceId}
                             </td>
                             <td className="py-1.5 px-2 font-sans text-[11px]">
-                              {bot.isCharging ? (
+                              {bot.autoRechargeTriggered ? (
+                                <span className="inline-flex items-center gap-1 font-semibold text-rose-700">
+                                  <Zap className="w-3 h-3 text-rose-500 fill-rose-400 shrink-0" />
+                                  Auto &lt;{activeSnapshot.auto_recharge.threshold_pct}%
+                                </span>
+                              ) : bot.isCharging ? (
                                 <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
                                   <Zap className="w-3 h-3 text-amber-500 fill-amber-400 shrink-0" />
                                   Charging

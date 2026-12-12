@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Area,
   CartesianGrid,
@@ -29,6 +29,9 @@ interface FleetBatteryDischargePanelProps {
   weedingDevices: number;
   surveillanceDevices: number;
   estopActive: boolean;
+  autoRecharge?: FleetDigitalTwinSnapshot['auto_recharge'];
+  lowBatteryWarningPct?: number;
+  onLowBatteryWarningChange?: (pct: number) => void;
 }
 
 type RoleFilter15m = 'all' | BotRole;
@@ -89,10 +92,15 @@ const PerRobot15mTooltip: React.FC<PerRobotTooltipProps> = ({
     .slice(0, 7);
 
   return (
-    <div className="rounded-lg border border-[#174D36]/20 bg-[#0B1410] px-3 py-2 text-[11px] text-white shadow-lg space-y-1.5 min-w-[215px]">
-      <div className="flex items-center justify-between gap-4 border-b border-white/10 pb-1">
-        <span className="font-semibold text-emerald-300">
-          {row.isLive ? 'Live Discharge Snapshot' : `${row.minutesAgo}m Ago Sample`}
+    <div className="animate-recharts-tooltip rounded-lg border border-emerald-400/25 bg-[#0B1410]/95 backdrop-blur-md px-3.5 py-2.5 text-[11px] text-white shadow-xl space-y-1.5 min-w-[225px]">
+      <div className="flex items-center justify-between gap-4 border-b border-white/10 pb-1.5">
+        <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${
+              row.isLive ? 'bg-emerald-400' : 'bg-sky-400'
+            }`}
+          />
+          <span>{row.isLive ? 'Live Discharge Snapshot' : `${row.minutesAgo}m Ago Sample`}</span>
         </span>
         <span className="font-mono text-slate-400 tabular-nums">{row.timeLabel}</span>
       </div>
@@ -145,27 +153,36 @@ const DischargeChartTooltip: React.FC<{
       : pt.avgDischargeRatePctPerHr;
 
   return (
-    <div className="rounded-lg border border-[#174D36]/20 bg-[#0B1410] px-3 py-2 text-[11px] text-white shadow-lg space-y-1">
-      <div className="flex items-center justify-between gap-4 border-b border-white/10 pb-1">
-        <span className="font-semibold text-emerald-300">
-          {pt.isLive ? 'Live Fleet Sample' : 'Telemetry Checkpoint'}
+    <div className="animate-recharts-tooltip rounded-lg border border-emerald-400/25 bg-[#0B1410]/95 backdrop-blur-md px-3.5 py-2.5 text-[11px] text-white shadow-xl space-y-1.5 min-w-[228px]">
+      <div className="flex items-center justify-between gap-4 border-b border-white/10 pb-1.5">
+        <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${
+              pt.isLive ? 'bg-emerald-400' : 'bg-sky-400'
+            }`}
+          />
+          <span>{pt.isLive ? 'Live Fleet Sample' : 'Telemetry Checkpoint'}</span>
         </span>
         <span className="font-mono text-slate-400 tabular-nums">{pt.timeLabel}</span>
       </div>
-      <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 font-mono tabular-nums">
-        <span className="text-emerald-300">
-          {scope === 'all' ? 'Fleet Avg Burn' : scope === 'weeding' ? 'Weeding Burn' : 'Scout Burn'}
+      <div className="grid grid-cols-2 gap-x-4 gap-y-1 font-mono tabular-nums">
+        <span className="inline-flex items-center gap-1.5 text-emerald-300">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#34D399]" />
+          <span>{scope === 'all' ? 'Fleet Avg Burn' : scope === 'weeding' ? 'Weeding Burn' : 'Scout Burn'}</span>
         </span>
         <span className="text-right font-semibold text-white">{activeRate.toFixed(1)} %/hr</span>
-        <span className="text-slate-300">Weeding Rate</span>
+        <span className="text-slate-300 pl-3">Weeding Rate</span>
         <span className="text-right text-slate-200">{pt.weedingDischargeRatePctPerHr.toFixed(1)} %/hr</span>
-        <span className="text-slate-300">Surveillance Rate</span>
+        <span className="text-slate-300 pl-3">Surveillance Rate</span>
         <span className="text-right text-slate-200">{pt.surveillanceDischargeRatePctPerHr.toFixed(1)} %/hr</span>
-        <span className="text-sky-300">Mean Battery SoC</span>
+        <span className="inline-flex items-center gap-1.5 text-sky-300">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#38BDF8]" />
+          <span>Mean Battery SoC</span>
+        </span>
         <span className="text-right font-semibold text-sky-200">{pt.avgBatteryPct.toFixed(1)}%</span>
-        <span className="text-slate-300">Avg Draw / Unit</span>
+        <span className="text-slate-300 pl-3">Avg Draw / Unit</span>
         <span className="text-right text-slate-200">{pt.avgPowerW.toFixed(1)} W</span>
-        <span className="text-slate-300">Active / Dock</span>
+        <span className="text-slate-300 pl-3">Active / Dock</span>
         <span className="text-right text-slate-200">
           {pt.dischargingUnits} drain · {pt.rechargingUnits} chg
         </span>
@@ -183,24 +200,53 @@ export const FleetBatteryDischargePanel: React.FC<FleetBatteryDischargePanelProp
   weedingDevices,
   surveillanceDevices,
   estopActive,
+  autoRecharge,
+  lowBatteryWarningPct,
+  onLowBatteryWarningChange,
 }) => {
+  const autoThresholdPct = autoRecharge?.threshold_pct ?? 15;
   const [scope, setScope] = useState<FleetScope>('all');
   const [roleFilter15m, setRoleFilter15m] = useState<RoleFilter15m>('all');
   const [focusedBotId, setFocusedBotId] = useState<string | null>(null);
   const [plannedMinutes, setPlannedMinutes] = useState<PlannedMissionMinutes>(90);
   const [showSocOverlay, setShowSocOverlay] = useState<boolean>(true);
-  const [lowBatteryThreshold, setLowBatteryThreshold] = useState<number>(() => {
+  const [isAnimatingScope, setIsAnimatingScope] = useState<boolean>(false);
+  const scopeAnimTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (scopeAnimTimerRef.current !== null) window.clearTimeout(scopeAnimTimerRef.current);
+    };
+  }, []);
+
+  const triggerScopeAnimation = () => {
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReducedMotion) return;
+    if (scopeAnimTimerRef.current !== null) window.clearTimeout(scopeAnimTimerRef.current);
+    setIsAnimatingScope(true);
+    scopeAnimTimerRef.current = window.setTimeout(() => {
+      setIsAnimatingScope(false);
+    }, 480);
+  };
+  const [localLowBatteryThreshold, setLocalLowBatteryThreshold] = useState<number>(() => {
     try {
       const raw = window.localStorage.getItem('agrirover_low_battery_threshold_v1');
-      return raw ? Math.max(10, Math.min(50, Number(raw))) : 25;
+      return raw ? Math.max(10, Math.min(55, Number(raw))) : 25;
     } catch {
       return 25;
     }
   });
 
+  const lowBatteryThreshold = lowBatteryWarningPct ?? localLowBatteryThreshold;
+
   const handleThresholdChange = (val: number) => {
-    const clamped = Math.max(10, Math.min(50, val));
-    setLowBatteryThreshold(clamped);
+    if (Number.isNaN(val)) return;
+    const clamped = Math.max(10, Math.min(55, Math.round(val)));
+    setLocalLowBatteryThreshold(clamped);
+    onLowBatteryWarningChange?.(clamped);
     try {
       window.localStorage.setItem('agrirover_low_battery_threshold_v1', String(clamped));
     } catch {
@@ -262,6 +308,7 @@ export const FleetBatteryDischargePanel: React.FC<FleetBatteryDischargePanelProp
       const isCharging = Boolean(
         !estopActive && (n.payload.recharging || n.payload.state === 'CHARGING')
       );
+      const isAutoRecharge = Boolean(!estopActive && n.payload.auto_recharge_triggered);
       const samples = perRobotHistory15m
         .map((pt) => pt.ratesByBotId[n.device_id])
         .filter((v): v is number => typeof v === 'number');
@@ -294,6 +341,7 @@ export const FleetBatteryDischargePanel: React.FC<FleetBatteryDischargePanelProp
         color: ROBOT_LINE_PALETTE[idx % ROBOT_LINE_PALETTE.length],
         socPct,
         isCharging,
+        isAutoRecharge,
         meanRate15m,
         currentRate,
         estMinToAlert,
@@ -381,7 +429,10 @@ export const FleetBatteryDischargePanel: React.FC<FleetBatteryDischargePanelProp
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => setScope(opt.id)}
+                onClick={() => {
+                  if (opt.id !== scope) triggerScopeAnimation();
+                  setScope(opt.id);
+                }}
                 className={`px-2.5 py-1 rounded font-medium cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
                   scope === opt.id
                     ? 'bg-white text-[#17211D] shadow-xs'
@@ -420,7 +471,7 @@ export const FleetBatteryDischargePanel: React.FC<FleetBatteryDischargePanelProp
             <input
               type="number"
               min={10}
-              max={50}
+              max={55}
               value={lowBatteryThreshold}
               onChange={(e) => handleThresholdChange(Number(e.target.value))}
               className="w-12 px-1.5 py-0.5 rounded border border-[#174D36]/20 bg-white font-mono tabular-nums text-center text-xs"
@@ -431,7 +482,10 @@ export const FleetBatteryDischargePanel: React.FC<FleetBatteryDischargePanelProp
           <button
             type="button"
             aria-pressed={showSocOverlay}
-            onClick={() => setShowSocOverlay((v) => !v)}
+            onClick={() => {
+              triggerScopeAnimation();
+              setShowSocOverlay((v) => !v);
+            }}
             className={`px-2.5 py-1.5 rounded-md text-xs font-medium border cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
               showSocOverlay
                 ? 'bg-sky-50 border-sky-300 text-sky-900'
@@ -528,8 +582,15 @@ export const FleetBatteryDischargePanel: React.FC<FleetBatteryDischargePanelProp
               >
                 <defs>
                   <linearGradient id="fleetDischargeAreaFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#174D36" stopOpacity={0.28} />
-                    <stop offset="95%" stopColor="#174D36" stopOpacity={0.02} />
+                    <stop offset="0%" stopColor="#174D36" stopOpacity={0.36} />
+                    <stop offset="48%" stopColor="#1E6B4B" stopOpacity={0.16} />
+                    <stop offset="85%" stopColor="#5DAA57" stopOpacity={0.04} />
+                    <stop offset="100%" stopColor="#5DAA57" stopOpacity={0} />
+                  </linearGradient>
+                  <linearGradient id="fleetDischargeSocFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#0284C7" stopOpacity={0.16} />
+                    <stop offset="65%" stopColor="#38BDF8" stopOpacity={0.04} />
+                    <stop offset="100%" stopColor="#38BDF8" stopOpacity={0} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(23,77,54,0.12)" vertical={false} />
@@ -559,7 +620,23 @@ export const FleetBatteryDischargePanel: React.FC<FleetBatteryDischargePanelProp
                     tickFormatter={(v) => `${Number(v).toFixed(0)}%`}
                   />
                 )}
-                <Tooltip content={<DischargeChartTooltip scope={scope} />} />
+                <Tooltip
+                  content={<DischargeChartTooltip scope={scope} />}
+                  isAnimationActive={true}
+                  animationDuration={180}
+                  animationEasing="ease-out"
+                  cursor={{
+                    stroke: 'rgba(23, 77, 54, 0.34)',
+                    strokeWidth: 1.5,
+                    strokeDasharray: '4 3',
+                  }}
+                  wrapperStyle={{
+                    transition:
+                      'transform 160ms cubic-bezier(0.16, 1, 0.3, 1), opacity 160ms ease-out',
+                    pointerEvents: 'none',
+                    zIndex: 30,
+                  }}
+                />
                 <ReferenceLine
                   yAxisId="rate"
                   y={budgetCeilingPctHr}
@@ -573,24 +650,41 @@ export const FleetBatteryDischargePanel: React.FC<FleetBatteryDischargePanelProp
                   dataKey={rateKey}
                   name="Avg Discharge Rate (%/hr)"
                   stroke="#174D36"
-                  strokeWidth={2.2}
+                  strokeWidth={2.25}
                   fill="url(#fleetDischargeAreaFill)"
-                  isAnimationActive={false}
+                  isAnimationActive={isAnimatingScope}
+                  animationBegin={0}
+                  animationDuration={400}
+                  animationEasing="ease-out"
                   dot={{ r: 2.2, fill: '#174D36', strokeWidth: 0 }}
                   activeDot={{ r: 4.5, fill: '#174D36', stroke: '#FFFFFF', strokeWidth: 1.5 }}
                 />
                 {showSocOverlay && (
-                  <Line
-                    yAxisId="soc"
-                    type="monotone"
-                    dataKey="avgBatteryPct"
-                    name="Fleet Mean Battery (%)"
-                    stroke="#0284C7"
-                    strokeWidth={1.75}
-                    strokeDasharray="4 2"
-                    dot={false}
-                    isAnimationActive={false}
-                  />
+                  <>
+                    <ReferenceLine
+                      yAxisId="soc"
+                      y={autoThresholdPct}
+                      stroke="#DC2626"
+                      strokeDasharray="3 3"
+                      strokeWidth={1.1}
+                    />
+                    <Area
+                      yAxisId="soc"
+                      type="monotone"
+                      dataKey="avgBatteryPct"
+                      name="Fleet Mean Battery (%)"
+                      stroke="#0284C7"
+                      strokeWidth={1.75}
+                      strokeDasharray="4 2"
+                      fill="url(#fleetDischargeSocFill)"
+                      dot={false}
+                      activeDot={{ r: 4, fill: '#0284C7', stroke: '#FFFFFF', strokeWidth: 1.5 }}
+                      isAnimationActive={isAnimatingScope}
+                      animationBegin={0}
+                      animationDuration={400}
+                      animationEasing="ease-out"
+                    />
+                  </>
                 )}
               </ComposedChart>
             </ResponsiveContainer>
@@ -607,10 +701,16 @@ export const FleetBatteryDischargePanel: React.FC<FleetBatteryDischargePanelProp
                 {plannedMinutes}-Min Cycle Budget Ceiling ({budgetCeilingPctHr.toFixed(1)} %/hr)
               </span>
               {showSocOverlay && (
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="w-3 border-t-2 border-dashed border-sky-600 inline-block" />
-                  Fleet Mean Battery SoC (%)
-                </span>
+                <>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-3 border-t-2 border-dashed border-sky-600 inline-block" />
+                    Fleet Mean Battery SoC (%)
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-3 border-t-2 border-dashed border-rose-600 inline-block" />
+                    Auto-Recharge Floor ({autoThresholdPct}%)
+                  </span>
+                </>
               )}
             </div>
 
@@ -712,6 +812,20 @@ export const FleetBatteryDischargePanel: React.FC<FleetBatteryDischargePanelProp
                     tickFormatter={(v) => `${Number(v).toFixed(0)}%/h`}
                   />
                   <Tooltip
+                    isAnimationActive={true}
+                    animationDuration={180}
+                    animationEasing="ease-out"
+                    cursor={{
+                      stroke: 'rgba(23, 77, 54, 0.34)',
+                      strokeWidth: 1.5,
+                      strokeDasharray: '4 3',
+                    }}
+                    wrapperStyle={{
+                      transition:
+                        'transform 160ms cubic-bezier(0.16, 1, 0.3, 1), opacity 160ms ease-out',
+                      pointerEvents: 'none',
+                      zIndex: 30,
+                    }}
                     content={
                       <PerRobot15mTooltip
                         bots={filteredPerRobotMeta}
@@ -785,7 +899,12 @@ export const FleetBatteryDischargePanel: React.FC<FleetBatteryDischargePanelProp
                             </span>
                           </td>
                           <td className="py-1.5 px-2 font-sans text-[11px]">
-                            {bot.isCharging ? (
+                            {bot.isAutoRecharge ? (
+                              <span className="inline-flex items-center gap-1 font-semibold text-rose-700">
+                                <Zap className="w-3 h-3 text-rose-500 fill-rose-400 shrink-0" />
+                                Auto &lt;{autoThresholdPct}%
+                              </span>
+                            ) : bot.isCharging ? (
                               <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
                                 <Zap className="w-3 h-3 text-amber-500 fill-amber-400 shrink-0" />
                                 Charging

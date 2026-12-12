@@ -20,6 +20,8 @@ import {
   Play,
   Square,
   Image as ImageIcon,
+  Contrast,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   LineChart,
@@ -50,6 +52,16 @@ import {
   drawLaserTargetingOverlay,
   getSpeciesProfileLabel,
 } from '../vision/laserWeedingTargeting';
+import {
+  BlobNdviAssessment,
+  NdviColormapMode,
+  NdviCursorProbe,
+  NdviFrameAnalysis,
+  analyzeNdviStressFrame,
+  classifyNdviStressLabel,
+  drawNdviSpectralScaleHud,
+  renderNdviSpectralBase,
+} from '../vision/ndviSpectralAnalyzer';
 import {
   DEFAULT_WEED_THRESHOLDS,
   ThresholdPreset,
@@ -93,6 +105,29 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
   const [forceTurnPreview, setForceTurnPreview] = useState<boolean>(false);
 
   const [blobs, setBlobs] = useState<FoliageBlob[]>([]);
+  const [ndviFilterEnabled, setNdviFilterEnabled] = useState<boolean>(false);
+  const [ndviColormap, setNdviColormap] = useState<NdviColormapMode>('spectral');
+  const [ndviStressCutoff, setNdviStressCutoff] = useState<number>(0.58);
+  const [ndviCursorProbe, setNdviCursorProbe] = useState<NdviCursorProbe | null>(null);
+  const [ndviSummary, setNdviSummary] = useState<{
+    meanNdvi: number;
+    cropCanopyNdvi: number;
+    healthyPct: number;
+    mildStressPct: number;
+    severeStressPct: number;
+    stressedCanopyCount: number;
+    overallStressStatus: NdviFrameAnalysis['overallStressStatus'];
+    blobAssessments: Record<number, BlobNdviAssessment>;
+  }>({
+    meanNdvi: 0,
+    cropCanopyNdvi: 0,
+    healthyPct: 0,
+    mildStressPct: 0,
+    severeStressPct: 0,
+    stressedCanopyCount: 0,
+    overallStressStatus: 'Vigorous',
+    blobAssessments: {},
+  });
   const [laserConfig, setLaserConfig] = useState<LaserWeedingConfig>(DEFAULT_LASER_CONFIG);
   const [laserSummary, setLaserSummary] = useState<LaserTargetingFrameSummary>(() =>
     analyzeInvasiveWeedClusters([], null, PROC_W, PROC_H, DEFAULT_LASER_CONFIG)
@@ -129,6 +164,8 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const workCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const ndviGridRef = useRef<Float32Array | null>(null);
+  const ndviProbePosRef = useRef<{ normX: number; normY: number } | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -230,6 +267,9 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
 
   const paramsRef = useRef({
     overlayMode,
+    ndviFilterEnabled,
+    ndviColormap,
+    ndviStressCutoff,
     minExgFloor: thresholds.minExgFloor,
     minBlobAreaPx: thresholds.minBlobAreaPx,
     cropAreaFracPct: thresholds.cropAreaFracPct,
@@ -248,6 +288,9 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
   useEffect(() => {
     paramsRef.current = {
       overlayMode,
+      ndviFilterEnabled,
+      ndviColormap,
+      ndviStressCutoff,
       minExgFloor: thresholds.minExgFloor,
       minBlobAreaPx: thresholds.minBlobAreaPx,
       cropAreaFracPct: thresholds.cropAreaFracPct,
@@ -265,6 +308,9 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
     };
   }, [
     overlayMode,
+    ndviFilterEnabled,
+    ndviColormap,
+    ndviStressCutoff,
     thresholds,
     showTurnOverlay,
     turnDirection,
@@ -366,6 +412,19 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
     setSourceState('idle');
     setSourceName('No camera active');
     setBlobs([]);
+    ndviGridRef.current = null;
+    ndviProbePosRef.current = null;
+    setNdviCursorProbe(null);
+    setNdviSummary({
+      meanNdvi: 0,
+      cropCanopyNdvi: 0,
+      healthyPct: 0,
+      mildStressPct: 0,
+      severeStressPct: 0,
+      stressedCanopyCount: 0,
+      overallStressStatus: 'Vigorous',
+      blobAssessments: {},
+    });
     setMetrics({
       fps: 0,
       processingMs: 0,
@@ -602,7 +661,14 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
           displayCanvas.height = PROC_H;
         }
 
-        // Draw frame / mask
+        const ndviAnalysis = p.ndviFilterEnabled
+          ? analyzeNdviStressFrame(frame, res.blobs, res.mask, p.ndviStressCutoff)
+          : null;
+        if (ndviAnalysis) {
+          ndviGridRef.current = ndviAnalysis.ndviGrid;
+        }
+
+        // Draw frame / multi-spectral NDVI / ExG mask
         if (p.overlayMode === 'mask') {
           const out = dispCtx.createImageData(PROC_W, PROC_H);
           const dst = out.data;
@@ -621,6 +687,8 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
             }
           }
           dispCtx.putImageData(out, 0, 0);
+        } else if (ndviAnalysis) {
+          renderNdviSpectralBase(dispCtx, frame, ndviAnalysis, p.ndviColormap);
         } else if (p.overlayMode === 'overlay' || p.overlayMode === 'laser') {
           const out = dispCtx.createImageData(PROC_W, PROC_H);
           const dst = out.data;
@@ -701,9 +769,15 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
             const bw = b.width * PROC_W;
             const bh = b.height * PROC_H;
             const isWeed = b.classification === 'weed_candidate';
+            const blobNdvi = ndviAnalysis?.blobAssessments[b.id];
+            const isCropStressed = !isWeed && blobNdvi && blobNdvi.stressTier !== 'Healthy';
 
-            dispCtx.strokeStyle = isWeed ? '#F43F5E' : '#10B981';
-            dispCtx.lineWidth = 1.75;
+            dispCtx.strokeStyle = isWeed
+              ? '#F43F5E'
+              : isCropStressed
+              ? '#F59E0B'
+              : '#10B981';
+            dispCtx.lineWidth = isCropStressed ? 2 : 1.75;
             dispCtx.strokeRect(bx, by, bw, bh);
 
             // Centroid crosshair
@@ -716,35 +790,83 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
             dispCtx.lineTo(cx, cy + 4);
             dispCtx.stroke();
 
-            // Label pill
-            const tag = `#${b.id} ${isWeed ? 'WEED?' : 'CROP'} ${(b.confidence * 100).toFixed(0)}%`;
+            // Bounding box header tag (with live NDVI stress reading when spectral filter active)
+            const tag = blobNdvi
+              ? `#${b.id} ${isWeed ? 'WEED' : 'CROP'} NDVI ${blobNdvi.meanNdvi.toFixed(2)}${
+                  isCropStressed ? ' · STRESS' : ''
+                }`
+              : `#${b.id} ${isWeed ? 'WEED?' : 'CROP'} ${(b.confidence * 100).toFixed(0)}%`;
             dispCtx.font = '600 10px "IBM Plex Mono", monospace';
             const tw = dispCtx.measureText(tag).width + 8;
             const ly = Math.max(14, by);
-            dispCtx.fillStyle = isWeed ? 'rgba(225, 29, 72, 0.88)' : 'rgba(5, 150, 105, 0.88)';
+            dispCtx.fillStyle = isWeed
+              ? 'rgba(225, 29, 72, 0.88)'
+              : isCropStressed
+              ? 'rgba(217, 119, 6, 0.9)'
+              : 'rgba(5, 150, 105, 0.88)';
             dispCtx.fillRect(bx, ly - 14, tw, 14);
             dispCtx.fillStyle = '#FFFFFF';
             dispCtx.fillText(tag, bx + 4, ly - 3);
           }
 
           // Top status bar
-          dispCtx.fillStyle = 'rgba(15, 23, 42, 0.76)';
+          dispCtx.fillStyle = 'rgba(15, 23, 42, 0.8)';
           dispCtx.fillRect(8, 8, PROC_W - 16, 20);
-          dispCtx.fillStyle = '#A7F3D0';
+          dispCtx.fillStyle = ndviAnalysis ? '#67E8F9' : '#A7F3D0';
           dispCtx.font = '600 10px "IBM Plex Mono", monospace';
           dispCtx.fillText(
-            `LIVE ExG CV + TURN PATH AR · ${currentFps.toFixed(0)} FPS · ${(
-              res.processingMs + rowObs.processingMs
-            ).toFixed(1)} ms · ${res.blobs.length} BLOBS`,
+            ndviAnalysis
+              ? `MULTI-SPECTRAL NDVI (${p.ndviColormap.toUpperCase()}) · ${currentFps.toFixed(0)} FPS · MEAN ${ndviAnalysis.meanNdvi.toFixed(2)} · STRESS ${ndviAnalysis.mildStressPct + ndviAnalysis.severeStressPct}%`
+              : `LIVE ExG CV + TURN PATH AR · ${currentFps.toFixed(0)} FPS · ${(
+                  res.processingMs + rowObs.processingMs
+                ).toFixed(1)} ms · ${res.blobs.length} BLOBS`,
             14,
             21
           );
+        }
+
+        if (ndviAnalysis) {
+          drawNdviSpectralScaleHud(
+            dispCtx,
+            PROC_W,
+            PROC_H,
+            p.ndviColormap,
+            p.ndviStressCutoff
+          );
+
+          // Draw live cursor spectral crosshair when hovering canvas
+          const probe = ndviProbePosRef.current;
+          if (probe) {
+            const px = Math.max(0, Math.min(PROC_W - 1, Math.round(probe.normX * PROC_W)));
+            const py = Math.max(0, Math.min(PROC_H - 1, Math.round(probe.normY * PROC_H)));
+            dispCtx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+            dispCtx.lineWidth = 1;
+            dispCtx.beginPath();
+            dispCtx.moveTo(px - 8, py);
+            dispCtx.lineTo(px + 8, py);
+            dispCtx.moveTo(px, py - 8);
+            dispCtx.lineTo(px, py + 8);
+            dispCtx.stroke();
+            dispCtx.strokeRect(px - 3, py - 3, 6, 6);
+          }
         }
 
         if (now - lastUiSync > 120) {
           lastUiSync = now;
           setBlobs(res.blobs);
           setLaserSummary(frameLaserSummary);
+          if (ndviAnalysis) {
+            setNdviSummary({
+              meanNdvi: ndviAnalysis.meanNdvi,
+              cropCanopyNdvi: ndviAnalysis.cropCanopyNdvi,
+              healthyPct: ndviAnalysis.healthyPct,
+              mildStressPct: ndviAnalysis.mildStressPct,
+              severeStressPct: ndviAnalysis.severeStressPct,
+              stressedCanopyCount: ndviAnalysis.stressedCanopyCount,
+              overallStressStatus: ndviAnalysis.overallStressStatus,
+              blobAssessments: ndviAnalysis.blobAssessments,
+            });
+          }
           setMetrics({
             fps: currentFps,
             processingMs: res.processingMs + rowObs.processingMs,
@@ -816,6 +938,53 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
     },
     [isLaserMode, laserSummary.clusters, onLogEvent]
   );
+
+  const handleToggleNdviFilter = useCallback(() => {
+    setNdviFilterEnabled((prev) => {
+      const next = !prev;
+      if (!next) {
+        ndviProbePosRef.current = null;
+        setNdviCursorProbe(null);
+      }
+      onLogEvent(
+        next
+          ? '[Vision Lab] Multi-spectral NDVI crop stress filter enabled.'
+          : '[Vision Lab] Multi-spectral NDVI crop stress filter disabled.'
+      );
+      return next;
+    });
+  }, [onLogEvent]);
+
+  const handleCanvasPointerMove = useCallback(
+    (e: React.MouseEvent<HTMLCanvasElement>) => {
+      if (!ndviFilterEnabled || !ndviGridRef.current) return;
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+      ndviProbePosRef.current = { normX, normY };
+
+      const px = Math.max(0, Math.min(PROC_W - 1, Math.floor(normX * PROC_W)));
+      const py = Math.max(0, Math.min(PROC_H - 1, Math.floor(normY * PROC_H)));
+      const val = ndviGridRef.current[py * PROC_W + px] ?? 0;
+
+      setNdviCursorProbe({
+        normX,
+        normY,
+        ndvi: Number(val.toFixed(2)),
+        label: classifyNdviStressLabel(val),
+      });
+    },
+    [ndviFilterEnabled]
+  );
+
+  const handleCanvasPointerLeave = useCallback(() => {
+    ndviProbePosRef.current = null;
+    setNdviCursorProbe(null);
+  }, []);
 
   const handleToggleLaserTargetingMode = useCallback(() => {
     setOverlayMode((prev) => {
@@ -1240,6 +1409,19 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={handleToggleNdviFilter}
+            aria-pressed={ndviFilterEnabled}
+            className={`px-3.5 py-2 text-xs font-semibold rounded-md border flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              ndviFilterEnabled
+                ? 'bg-cyan-700 hover:bg-cyan-800 border-cyan-700 text-white'
+                : 'bg-cyan-50 hover:bg-cyan-100 border-cyan-300 text-cyan-950'
+            }`}
+          >
+            <Contrast className="w-3.5 h-3.5 shrink-0" />
+            <span>{ndviFilterEnabled ? 'NDVI Filter: ON' : 'Multi-Spectral NDVI'}</span>
+          </button>
+          <button
+            type="button"
             onClick={handleToggleLaserTargetingMode}
             className={`px-3.5 py-2 text-xs font-semibold rounded-md border flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
               isLaserMode
@@ -1298,6 +1480,19 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
               </h3>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleToggleNdviFilter}
+                aria-pressed={ndviFilterEnabled}
+                className={`px-2 py-1 text-[11px] font-mono rounded border transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
+                  ndviFilterEnabled
+                    ? 'bg-cyan-700 border-cyan-700 text-white font-semibold'
+                    : 'bg-[#F8FBF9] border-slate-200 text-slate-600 hover:border-cyan-400'
+                }`}
+              >
+                <Contrast className="w-3 h-3 shrink-0" />
+                <span>NDVI Filter</span>
+              </button>
               {!isLaserMode && (
                 <button
                   onClick={() => setShowTurnOverlay((v) => !v)}
@@ -1348,21 +1543,86 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
             </div>
           </div>
 
+          {ndviFilterEnabled && (
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-[#F8FBF9] border border-emerald-900/10 rounded-md px-3 py-2 text-xs">
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono text-[11px] text-slate-500 mr-1">Spectral LUT</span>
+                {(
+                  [
+                    { id: 'spectral', label: 'NDVI Spectral' },
+                    { id: 'stress_highlight', label: 'Stress Alert' },
+                    { id: 'nir_pseudo', label: 'NIR False-Color' },
+                  ] as const
+                ).map((modeOpt) => (
+                  <button
+                    key={modeOpt.id}
+                    type="button"
+                    onClick={() => setNdviColormap(modeOpt.id)}
+                    className={`px-2 py-1 rounded text-[11px] font-mono transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      ndviColormap === modeOpt.id
+                        ? 'bg-cyan-700 text-white font-semibold'
+                        : 'bg-white border border-slate-200 text-slate-600 hover:border-cyan-400'
+                    }`}
+                  >
+                    {modeOpt.label}
+                  </button>
+                ))}
+              </div>
+              <label className="flex items-center gap-2 font-mono text-[11px] text-slate-600 tabular-nums">
+                <span>Stress Cutoff</span>
+                <input
+                  type="range"
+                  min={0.42}
+                  max={0.72}
+                  step={0.02}
+                  value={ndviStressCutoff}
+                  onChange={(e) => setNdviStressCutoff(Number(e.target.value))}
+                  className="w-24 accent-cyan-700 cursor-pointer"
+                />
+                <span className="font-semibold text-amber-700 w-9 text-right">
+                  {ndviStressCutoff.toFixed(2)}
+                </span>
+              </label>
+            </div>
+          )}
+
           <div className="relative aspect-video bg-[#F4F8F5] border border-emerald-900/15 rounded overflow-hidden flex items-center justify-center">
             <canvas
               ref={canvasRef}
               width={PROC_W}
               height={PROC_H}
               onClick={handleCanvasTargetClick}
+              onMouseMove={handleCanvasPointerMove}
+              onMouseLeave={handleCanvasPointerLeave}
               title={
-                isLaserMode
+                ndviFilterEnabled
+                  ? 'Move cursor to probe pixel NDVI & crop stress tier'
+                  : isLaserMode
                   ? 'Click any invasive weed cluster box to lock and inspect stem joule breakdown'
                   : undefined
               }
               className={`w-full h-full object-contain bg-[#141A17] ${
-                isLaserMode ? 'cursor-crosshair' : ''
+                ndviFilterEnabled || isLaserMode ? 'cursor-crosshair' : ''
               } ${isLive ? 'block' : 'hidden'}`}
             />
+
+            {isLive && ndviFilterEnabled && ndviCursorProbe && (
+              <div className="pointer-events-none absolute bottom-2.5 left-2.5 rounded bg-slate-950/90 border border-white/15 px-2.5 py-1 text-[11px] font-mono tabular-nums text-white">
+                Probe ({Math.round(ndviCursorProbe.normX * PROC_W)}, {Math.round(ndviCursorProbe.normY * PROC_H)}) · NDVI{' '}
+                <strong className="text-cyan-300">{ndviCursorProbe.ndvi.toFixed(2)}</strong> ·{' '}
+                <span
+                  className={
+                    ndviCursorProbe.label === 'Severe Stress'
+                      ? 'text-rose-300'
+                      : ndviCursorProbe.label === 'Mild Stress'
+                      ? 'text-amber-300'
+                      : 'text-emerald-300'
+                  }
+                >
+                  {ndviCursorProbe.label}
+                </span>
+              </div>
+            )}
 
             {sourceState === 'idle' && (
               <div className="p-6 text-center space-y-3 max-w-lg bg-[#F8FBF9]">
@@ -1437,6 +1697,82 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
               </div>
             )}
           </div>
+
+          {ndviFilterEnabled && (
+            <div className="bg-[#F8FBF9] border border-emerald-900/10 rounded-md px-3 py-2.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-3 font-mono tabular-nums">
+                  <span>
+                    Canopy NDVI:{' '}
+                    <strong className="text-cyan-800 text-sm">
+                      {isLive ? ndviSummary.cropCanopyNdvi.toFixed(2) : '—'}
+                    </strong>
+                  </span>
+                  <span className="text-slate-300">|</span>
+                  <span>
+                    Frame Mean:{' '}
+                    <strong className="text-slate-800">
+                      {isLive ? ndviSummary.meanNdvi.toFixed(2) : '—'}
+                    </strong>
+                  </span>
+                  <span className="text-slate-300">|</span>
+                  <span
+                    className={`font-semibold ${
+                      !isLive
+                        ? 'text-slate-500'
+                        : ndviSummary.overallStressStatus === 'High Stress'
+                        ? 'text-rose-700'
+                        : ndviSummary.overallStressStatus === 'Mild Stress'
+                        ? 'text-amber-700'
+                        : 'text-emerald-700'
+                    }`}
+                  >
+                    {!isLive
+                      ? '○ Standby'
+                      : ndviSummary.overallStressStatus === 'High Stress'
+                      ? '✖ High Stress'
+                      : ndviSummary.overallStressStatus === 'Mild Stress'
+                      ? '▲ Mild Stress'
+                      : '● Vigorous'}
+                  </span>
+                </div>
+                <span className="text-[11px] font-mono tabular-nums text-slate-600">
+                  Stressed Canopy:{' '}
+                  <strong className={ndviSummary.stressedCanopyCount > 0 ? 'text-amber-700' : 'text-emerald-700'}>
+                    {ndviSummary.stressedCanopyCount}
+                  </strong>
+                </span>
+              </div>
+
+              <div className="space-y-1">
+                <div className="h-2 w-full rounded bg-slate-200 overflow-hidden flex">
+                  <div
+                    className="h-full bg-emerald-500 transition-[width] duration-150"
+                    style={{ width: `${isLive ? ndviSummary.healthyPct : 0}%` }}
+                  />
+                  <div
+                    className="h-full bg-amber-400 transition-[width] duration-150"
+                    style={{ width: `${isLive ? ndviSummary.mildStressPct : 0}%` }}
+                  />
+                  <div
+                    className="h-full bg-rose-500 transition-[width] duration-150"
+                    style={{ width: `${isLive ? ndviSummary.severeStressPct : 0}%` }}
+                  />
+                </div>
+                <div className="flex flex-wrap justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-600">
+                  <span className="text-emerald-700">
+                    Healthy {isLive ? `${ndviSummary.healthyPct}%` : '—'}
+                  </span>
+                  <span className="text-amber-700">
+                    Mild Stress {isLive ? `${ndviSummary.mildStressPct}%` : '—'}
+                  </span>
+                  <span className="text-rose-700">
+                    Severe Stress {isLive ? `${ndviSummary.severeStressPct}%` : '—'}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="flex flex-wrap justify-between gap-2 text-xs font-mono text-slate-600 tabular-nums">
             <span>
@@ -1673,6 +2009,9 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
               <div className="space-y-2 max-h-[245px] overflow-y-auto pr-1">
                 {blobs.map((b) => {
                   const isWeed = b.classification === 'weed_candidate';
+                  const blobNdvi = ndviFilterEnabled
+                    ? ndviSummary.blobAssessments[b.id]
+                    : undefined;
                   return (
                     <div
                       key={b.id}
@@ -1687,8 +2026,34 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
                         </div>
                       </div>
                       <div className="text-right text-[11px] text-slate-600">
-                        <div>{(b.confidence * 100).toFixed(0)}% conf</div>
-                        <div className="text-slate-400">{b.pixelArea} px²</div>
+                        {blobNdvi ? (
+                          <>
+                            <div
+                              className={
+                                blobNdvi.stressTier === 'Severe Stress'
+                                  ? 'text-rose-700 font-semibold flex items-center justify-end gap-1'
+                                  : blobNdvi.stressTier === 'Mild Stress'
+                                  ? 'text-amber-700 font-semibold flex items-center justify-end gap-1'
+                                  : 'text-emerald-700 font-semibold'
+                              }
+                            >
+                              {blobNdvi.stressTier === 'Severe Stress' && (
+                                <AlertTriangle className="w-3 h-3 shrink-0" />
+                              )}
+                              <span>
+                                NDVI {blobNdvi.meanNdvi.toFixed(2)} · {blobNdvi.stressTier}
+                              </span>
+                            </div>
+                            <div className="text-slate-400">
+                              {blobNdvi.chlorosisPct}% stressed · {b.pixelArea} px²
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div>{(b.confidence * 100).toFixed(0)}% conf</div>
+                            <div className="text-slate-400">{b.pixelArea} px²</div>
+                          </>
+                        )}
                       </div>
                     </div>
                   );

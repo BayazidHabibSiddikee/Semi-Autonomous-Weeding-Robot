@@ -47,12 +47,19 @@ interface HeaderFleetStatus {
   onlineCount: number;
   totalCount: number;
   warningCount: number;
+  lowBatteryCount: number;
+  unprotectedLowCount: number;
+  autoRechargeCount: number;
+  autoRechargeThresholdPct: number;
+  lowBatteryWarningPct: number;
   gatewayFailed: boolean;
 }
 
 function readHeaderFleetStatus(sim: FleetDigitalTwinSimulator): HeaderFleetStatus {
   const snap = sim.getSnapshot();
   const totalCount = snap.nodes.length;
+  const thresholdPct = snap.auto_recharge.threshold_pct;
+  const lowWarnThreshold = snap.auto_recharge.low_battery_warning_pct;
   if (totalCount === 0) {
     return {
       avgBatteryPct: 100,
@@ -62,6 +69,11 @@ function readHeaderFleetStatus(sim: FleetDigitalTwinSimulator): HeaderFleetStatu
       onlineCount: 0,
       totalCount: 0,
       warningCount: 0,
+      lowBatteryCount: 0,
+      unprotectedLowCount: 0,
+      autoRechargeCount: 0,
+      autoRechargeThresholdPct: thresholdPct,
+      lowBatteryWarningPct: lowWarnThreshold,
       gatewayFailed: snap.gateway_failed,
     };
   }
@@ -69,6 +81,7 @@ function readHeaderFleetStatus(sim: FleetDigitalTwinSimulator): HeaderFleetStatu
   let minBatteryPct = 100;
   let minBatteryBotId = snap.nodes[0].device_id;
   let warningCount = 0;
+  let lowBatteryCount = 0;
   for (const node of snap.nodes) {
     const bat = node.payload.battery_pct;
     sumBattery += bat;
@@ -76,11 +89,14 @@ function readHeaderFleetStatus(sim: FleetDigitalTwinSimulator): HeaderFleetStatu
       minBatteryPct = bat;
       minBatteryBotId = node.device_id;
     }
+    if (bat < lowWarnThreshold) {
+      lowBatteryCount += 1;
+    }
     if (
       !node.online ||
       !node.payload.watchdog_ok ||
       node.payload.sensor_health_status === 'Warning' ||
-      bat <= 20
+      bat < lowWarnThreshold
     ) {
       warningCount += 1;
     }
@@ -93,6 +109,11 @@ function readHeaderFleetStatus(sim: FleetDigitalTwinSimulator): HeaderFleetStatu
     onlineCount: snap.online_devices,
     totalCount,
     warningCount,
+    lowBatteryCount,
+    unprotectedLowCount: snap.auto_recharge.low_battery_warning_ids.length,
+    autoRechargeCount: snap.auto_recharge.active_count,
+    autoRechargeThresholdPct: thresholdPct,
+    lowBatteryWarningPct: lowWarnThreshold,
     gatewayFailed: snap.gateway_failed,
   };
 }
@@ -119,13 +140,18 @@ export default function App() {
         prev.onlineCount === next.onlineCount &&
         prev.totalCount === next.totalCount &&
         prev.warningCount === next.warningCount &&
+        prev.lowBatteryCount === next.lowBatteryCount &&
+        prev.unprotectedLowCount === next.unprotectedLowCount &&
+        prev.autoRechargeCount === next.autoRechargeCount &&
+        prev.autoRechargeThresholdPct === next.autoRechargeThresholdPct &&
+        prev.lowBatteryWarningPct === next.lowBatteryWarningPct &&
         prev.gatewayFailed === next.gatewayFailed
           ? prev
           : next
       );
     };
     syncHeaderFleet();
-    const timer = window.setInterval(syncHeaderFleet, 1000);
+    const timer = window.setInterval(syncHeaderFleet, 500);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -144,32 +170,87 @@ export default function App() {
     }
   };
 
+  const isLowBatteryCritical =
+    !estopActive &&
+    (headerFleet.unprotectedLowCount > 0 ||
+      headerFleet.minBatteryPct < headerFleet.autoRechargeThresholdPct);
+  const isLowBatteryWarn =
+    !estopActive &&
+    (headerFleet.lowBatteryCount > 0 ||
+      headerFleet.avgBatteryPct < headerFleet.lowBatteryWarningPct);
+  const isAutoRechargeActive = !estopActive && headerFleet.autoRechargeCount > 0;
+
   const healthState = estopActive
     ? {
         label: 'E-Stop',
         badgeClass: 'bg-rose-50 border-rose-300 text-rose-900 hover:bg-rose-100',
         Icon: ShieldAlert,
+        pulseKind: 'none' as const,
       }
-    : headerFleet.gatewayFailed ||
-      headerFleet.onlineCount < headerFleet.totalCount ||
-      headerFleet.minBatteryPct <= 20
+    : isLowBatteryCritical
+    ? {
+        label: isAutoRechargeActive
+          ? `Low · Auto-Chg ${headerFleet.autoRechargeCount}`
+          : `Low Batt (${headerFleet.minBatteryPct}%)`,
+        badgeClass: 'bg-rose-50 border-rose-300 text-rose-900 hover:bg-rose-100',
+        Icon: isAutoRechargeActive ? BatteryCharging : ShieldAlert,
+        pulseKind: 'warn' as const,
+      }
+    : headerFleet.gatewayFailed || headerFleet.onlineCount < headerFleet.totalCount
     ? {
         label: 'Alert',
         badgeClass: 'bg-rose-50 border-rose-300 text-rose-900 hover:bg-rose-100',
         Icon: ShieldAlert,
+        pulseKind: 'none' as const,
       }
-    : headerFleet.warningCount > 0 || headerFleet.avgBatteryPct <= 35
+    : isAutoRechargeActive
+    ? {
+        label: `Auto-Chg ${headerFleet.autoRechargeCount}`,
+        badgeClass: 'bg-sky-50 border-sky-300 text-sky-900 hover:bg-sky-100',
+        Icon: BatteryCharging,
+        pulseKind: 'recharge' as const,
+      }
+    : isLowBatteryWarn
+    ? {
+        label: headerFleet.lowBatteryCount > 0 ? `Low Warn (${headerFleet.lowBatteryCount})` : 'Warn',
+        badgeClass: 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100',
+        Icon: AlertTriangle,
+        pulseKind: headerFleet.lowBatteryCount > 0 ? ('warn' as const) : ('none' as const),
+      }
+    : headerFleet.warningCount > 0
     ? {
         label: 'Warn',
         badgeClass: 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100',
         Icon: AlertTriangle,
+        pulseKind: 'none' as const,
       }
     : {
         label: 'Healthy',
         badgeClass: 'bg-white border-[#174D36]/20 text-[#174D36] hover:bg-[#FAFDFB]',
         Icon: ShieldCheck,
+        pulseKind: 'none' as const,
       };
   const HealthIcon = healthState.Icon;
+  const batteryPulseClass =
+    healthState.pulseKind === 'warn'
+      ? 'animate-telemetry-pulse-warn'
+      : healthState.pulseKind === 'recharge'
+      ? 'animate-telemetry-pulse-recharge'
+      : '';
+  const ringBgClass =
+    isLowBatteryCritical
+      ? 'bg-rose-500'
+      : healthState.pulseKind === 'warn'
+      ? 'bg-amber-500'
+      : 'bg-sky-500';
+  const borderPulseClass =
+    isLowBatteryCritical
+      ? 'border-rose-500 animate-telemetry-border-warn'
+      : healthState.pulseKind === 'warn'
+      ? 'border-amber-500 animate-telemetry-border-warn'
+      : healthState.pulseKind === 'recharge'
+      ? 'border-sky-500 animate-telemetry-border-recharge'
+      : '';
 
   return (
     <ErrorBoundary>
@@ -211,21 +292,35 @@ export default function App() {
           <button
             type="button"
             onClick={() => setActiveTab('control-center')}
-            title={`Fleet Avg Battery ${headerFleet.avgBatteryPct}% (Lowest: ${headerFleet.minBatteryBotId} at ${headerFleet.minBatteryPct}%) · ${headerFleet.onlineCount}/${headerFleet.totalCount} online${headerFleet.chargingCount > 0 ? ` · ${headerFleet.chargingCount} charging` : ''} — Click to open Control Center`}
+            title={`Fleet Avg Battery ${headerFleet.avgBatteryPct}% (Lowest: ${headerFleet.minBatteryBotId} at ${headerFleet.minBatteryPct}%) · Warn <${headerFleet.lowBatteryWarningPct}% · Auto-Chg <${headerFleet.autoRechargeThresholdPct}% · ${headerFleet.onlineCount}/${headerFleet.totalCount} online${headerFleet.chargingCount > 0 ? ` · ${headerFleet.chargingCount} charging` : ''}${headerFleet.autoRechargeCount > 0 ? ` · ${headerFleet.autoRechargeCount} in auto-recharge` : ''} — Click to open Control Center`}
             aria-label={`Fleet battery ${headerFleet.avgBatteryPct}% and system health ${healthState.label}. Click to open Control Center.`}
-            className={`px-2.5 py-1.5 rounded-md border text-xs font-mono tabular-nums font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer ${healthState.badgeClass}`}
+            className={`relative px-2.5 py-1.5 rounded-md border text-xs font-mono tabular-nums font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors duration-200 cursor-pointer ${healthState.badgeClass}`}
           >
-            <span className="inline-flex items-center gap-1">
-              {headerFleet.chargingCount > 0 ? (
-                <BatteryCharging className="w-3.5 h-3.5 shrink-0" />
+            {healthState.pulseKind !== 'none' && (
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none absolute -inset-[1px] rounded-md border-2 ${borderPulseClass}`}
+              />
+            )}
+            <span className="relative z-10 inline-flex items-center gap-1">
+              {headerFleet.chargingCount > 0 || isAutoRechargeActive ? (
+                <BatteryCharging className={`w-3.5 h-3.5 shrink-0 ${batteryPulseClass}`} />
               ) : (
-                <Battery className="w-3.5 h-3.5 shrink-0" />
+                <Battery className={`w-3.5 h-3.5 shrink-0 ${batteryPulseClass}`} />
               )}
               <span className="font-semibold">{headerFleet.avgBatteryPct}%</span>
             </span>
-            <span aria-hidden="true" className="opacity-35">·</span>
-            <span className="inline-flex items-center gap-1">
-              <HealthIcon className="w-3.5 h-3.5 shrink-0" />
+            <span aria-hidden="true" className="relative z-10 opacity-35">·</span>
+            <span className="relative z-10 inline-flex items-center gap-1.5">
+              {healthState.pulseKind !== 'none' && (
+                <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+                  <span
+                    className={`absolute inline-flex h-full w-full rounded-full animate-telemetry-ring ${ringBgClass}`}
+                  />
+                  <span className={`relative inline-flex h-2 w-2 rounded-full ${ringBgClass}`} />
+                </span>
+              )}
+              <HealthIcon className={`w-3.5 h-3.5 shrink-0 ${batteryPulseClass}`} />
               <span className="hidden sm:inline font-sans font-semibold">{healthState.label}</span>
             </span>
           </button>
@@ -286,6 +381,7 @@ export default function App() {
               estopActive={estopActive}
               sharedFleetSimulator={sharedFleetSimRef.current}
               onLogEvent={appendLog}
+              onOpenControlCenter={() => setActiveTab('control-center')}
             />
           )}
           {activeTab === 'vision' && (
