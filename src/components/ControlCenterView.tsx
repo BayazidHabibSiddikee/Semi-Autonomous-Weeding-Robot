@@ -42,6 +42,7 @@ import {
   MaintenanceTaskKind,
   ShiftRotationPolicy,
   StaticBarrierCell,
+  ThermalLoadThresholdConfig,
 } from '../game/fleetNetworkSimulator';
 import { getCellWorldBounds } from '../game/gridPathfinder';
 import { soundEngine } from '../game/soundEngine';
@@ -65,6 +66,7 @@ import { ChargingMaintenanceSchedulerPanel } from './ChargingMaintenanceSchedule
 import { FleetBatteryDischargePanel } from './FleetBatteryDischargePanel';
 import { FleetPowerConsumptionTrendPanel } from './FleetPowerConsumptionTrendPanel';
 import { FpvLaserCameraWidget } from './FpvLaserCameraWidget';
+import { HardwareThermalLoadDiagnosticsPanel } from './HardwareThermalLoadDiagnosticsPanel';
 import { LogisticsManagerPanel } from './LogisticsManagerPanel';
 import { MissionAnalyticsChartPanel } from './MissionAnalyticsChartPanel';
 import { MissionSchedulerPanel } from './MissionSchedulerPanel';
@@ -514,6 +516,38 @@ export const ControlCenterView: React.FC<Props> = ({
       `[Control Center] Weed Detection & Laser Excision System vaporized ${count} weeds across 16 crop sectors and updated all heatmap zones to cleared status.`
     );
     window.setTimeout(() => setLaserExcisionNotice(null), 4000);
+  };
+
+  const handleUpdateThermalLoadThresholds = (patch: Partial<ThermalLoadThresholdConfig>) => {
+    const updated = sim.setThermalLoadConfig(patch);
+    refreshNow();
+    if (typeof patch.coolingBoost === 'boolean') {
+      onLogEvent?.(
+        `[Hardware Diagnostics] High-flow stator cooling boost ${updated.coolingBoost ? 'ENABLED' : 'set to AUTO'}.`
+      );
+    } else if (typeof patch.autoThermalDerate === 'boolean') {
+      onLogEvent?.(
+        `[Hardware Diagnostics] Automatic thermal torque derating ${updated.autoThermalDerate ? 'ENABLED' : 'DISABLED'}.`
+      );
+    } else {
+      onLogEvent?.(
+        `[Hardware Diagnostics] Thresholds updated: Temp ≥${updated.tempWarningC}°/${updated.tempCriticalC}°C · Load ≥${updated.loadWarningPct}%/${updated.loadCriticalPct}%.`
+      );
+    }
+  };
+
+  const handleToggleThermalStressTest = () => {
+    if (estopActive) {
+      onLogEvent?.('[Hardware Diagnostics] Stress test blocked while Software E-Stop is active.');
+      return;
+    }
+    const active = sim.toggleThermalLoadStressTest();
+    refreshNow();
+    onLogEvent?.(
+      active
+        ? '[Hardware Diagnostics] Simulated heavy-torque & stator thermal load spike active.'
+        : '[Hardware Diagnostics] Stress load spike cleared — cooling recovery active.'
+    );
   };
 
   const handleCreateSchedule = (input: CreateScheduleInput) => {
@@ -2813,6 +2847,18 @@ export const ControlCenterView: React.FC<Props> = ({
         configuredPacketLossPct={packetLossPct}
         selectedBotId={selectedBotId}
         onSelectBot={setSelectedBotId}
+      />
+
+      {/* Row 1c-3: Hardware Temperature & Motor Load Threshold Diagnostics */}
+      <HardwareThermalLoadDiagnosticsPanel
+        diagnostics={snap.thermal_load_diagnostics}
+        nodes={snap.nodes}
+        selectedBotId={selectedBotId}
+        estopActive={estopActive}
+        onSelectBot={setSelectedBotId}
+        onUpdateThresholds={handleUpdateThermalLoadThresholds}
+        onToggleStressTest={handleToggleThermalStressTest}
+        onDispatchCommand={handleDispatchCommand}
       />
 
       {/* Row 1d: Weed Detection & Laser Excision System Control Card */}

@@ -606,6 +606,36 @@ export interface SimRobotNode {
   activeMaintenanceKind?: MaintenanceTaskKind | null;
   maintenanceCyclesCompleted?: number;
   autoRechargeTriggered?: boolean;
+  motorTempC?: number;
+  driverTempC?: number;
+  motorLoadPct?: number;
+  thermalStressInjected?: boolean;
+  thermalDerated?: boolean;
+}
+
+export type ThermalLoadStatus = 'nominal' | 'warning' | 'critical';
+
+export interface ThermalLoadThresholdConfig {
+  tempWarningC: number;
+  tempCriticalC: number;
+  loadWarningPct: number;
+  loadCriticalPct: number;
+  autoThermalDerate: boolean;
+  coolingBoost: boolean;
+}
+
+export interface ThermalLoadHistorySample {
+  id: string;
+  timeLabel: string;
+  simSeconds: number;
+  avgMotorTempC: number;
+  peakMotorTempC: number;
+  avgDriverTempC: number;
+  avgMotorLoadPct: number;
+  peakMotorLoadPct: number;
+  thermalAlertCount: number;
+  loadAlertCount: number;
+  isLive: boolean;
 }
 
 export interface AutoRechargeConfig {
@@ -907,6 +937,12 @@ export interface FleetDigitalTwinSnapshot {
       battery_voltage_v: number;
       motor_current_a: number;
       power_w: number;
+      motor_temp_c: number;
+      driver_temp_c: number;
+      motor_load_pct: number;
+      thermal_status: ThermalLoadStatus;
+      load_status: ThermalLoadStatus;
+      thermal_derated: boolean;
       rssi_dbm: number;
       snr_db: number;
       sensor_tx_packets: number;
@@ -1015,6 +1051,24 @@ export interface FleetDigitalTwinSnapshot {
     low_battery_warning_ids: string[];
     low_battery_alert_ids: string[];
     recent_events: AutoRechargeEventRecord[];
+  };
+  thermal_load_diagnostics: {
+    config: ThermalLoadThresholdConfig;
+    ambient_temp_c: number;
+    avg_motor_temp_c: number;
+    peak_motor_temp_c: number;
+    peak_temp_bot_id: string;
+    avg_driver_temp_c: number;
+    avg_motor_load_pct: number;
+    peak_motor_load_pct: number;
+    peak_load_bot_id: string;
+    temp_warning_count: number;
+    temp_critical_count: number;
+    load_warning_count: number;
+    load_critical_count: number;
+    derated_count: number;
+    stress_test_active: boolean;
+    history: ThermalLoadHistorySample[];
   };
 }
 
@@ -1178,6 +1232,16 @@ export class FleetDigitalTwinSimulator {
   };
   private autoRechargeHistory: AutoRechargeEventRecord[] = [];
   private autoRechargeTriggerCount = 0;
+  private thermalLoadConfig: ThermalLoadThresholdConfig = {
+    tempWarningC: 58,
+    tempCriticalC: 72,
+    loadWarningPct: 75,
+    loadCriticalPct: 90,
+    autoThermalDerate: true,
+    coolingBoost: false,
+  };
+  private thermalLoadHistory: ThermalLoadHistorySample[] = [];
+  private thermalStressActive = false;
   private adaptivePathingEnabled = true;
   private missionTasks: ClusterMissionTask[] = [];
   private pestsCleared = 0;
@@ -1263,6 +1327,8 @@ export class FleetDigitalTwinSimulator {
     this.autoDispatchedChargeIds.clear();
     this.autoRechargeHistory = [];
     this.autoRechargeTriggerCount = 0;
+    this.thermalLoadHistory = [];
+    this.thermalStressActive = false;
 
     this.pestsCleared = 0;
     this.logisticsManager.reset();
@@ -1750,6 +1816,7 @@ export class FleetDigitalTwinSimulator {
       this.recomputeAdaptiveRoutes(false);
     }
     this.seedInitialDischargeHistory();
+    this.seedInitialThermalLoadHistory();
     this.pushAudit(
       'OK',
       `Control Center LoRa Gateway online across 16 crop fields & 3 fish ponds (12 weeding, 4 scouts, 2 pest guards, 3 aqua feeder boats & 3 feed transport rovers).`
@@ -3562,6 +3629,156 @@ export class FleetDigitalTwinSimulator {
 
     r.batteryVoltageV = Number(packVoltageV.toFixed(2));
     r.motorCurrentA = Number((motorPowerW / Math.max(19.5, packVoltageV)).toFixed(2));
+
+    const ambientC =
+      this.weatherConfig.enabled && this.weatherConfig.rainIntensityPct > 0 ? 23.2 : 26.8;
+    const ratedCurrentA =
+      r.role === 'transport'
+        ? 3.1
+        : r.role === 'weeding'
+        ? 2.75
+        : r.role === 'water_feeder'
+        ? 2.55
+        : 2.35;
+    const baseLoadPct = (r.motorCurrentA / ratedCurrentA) * 100;
+    const torqueAddon =
+      (r.firing && r.role === 'weeding' ? 12 : 0) +
+      (terrainDrag > 1.05 ? (terrainDrag - 1) * 24 : 0) +
+      (r.thermalStressInjected ? 36 : 0);
+    const rawLoadPct =
+      r.commandMode === 'hold' || r.recharging
+        ? 4.0
+        : Math.max(6, Math.min(100, baseLoadPct + torqueAddon));
+    const derateFactor =
+      this.thermalLoadConfig.autoThermalDerate &&
+      (r.motorTempC ?? ambientC + 10) >= this.thermalLoadConfig.tempCriticalC
+        ? 0.72
+        : 1.0;
+    const nextLoadPct = Number(Math.max(0, Math.min(100, rawLoadPct * derateFactor)).toFixed(1));
+    r.motorLoadPct = nextLoadPct;
+    r.thermalDerated = derateFactor < 1.0;
+
+    const windCooling =
+      this.weatherConfig.enabled && this.weatherConfig.windSpeedKmh > 12 ? 2.8 : 0;
+    const blowerCooling = this.thermalLoadConfig.coolingBoost ? 8.2 : 0;
+    const eqMotorTempC = Math.max(
+      ambientC + 2,
+      ambientC +
+        (r.recharging ? 4.5 : 8.5) +
+        nextLoadPct * 0.36 +
+        (r.firing && r.role === 'weeding' ? 6.0 : 0) +
+        (r.thermalStressInjected ? 27.5 : 0) -
+        windCooling -
+        blowerCooling
+    );
+    const eqDriverTempC = Math.max(
+      ambientC + 1.5,
+      ambientC +
+        5.5 +
+        (r.instantPowerW / 120) * 20 +
+        (r.thermalStressInjected ? 18.0 : 0) -
+        windCooling * 0.6 -
+        blowerCooling * 0.7
+    );
+
+    if (typeof r.motorTempC !== 'number') {
+      r.motorTempC = Number(eqMotorTempC.toFixed(1));
+    } else {
+      const alpha = this.thermalLoadConfig.coolingBoost ? 0.18 : 0.08;
+      r.motorTempC = Number((r.motorTempC + (eqMotorTempC - r.motorTempC) * alpha).toFixed(1));
+    }
+
+    if (typeof r.driverTempC !== 'number') {
+      r.driverTempC = Number(eqDriverTempC.toFixed(1));
+    } else {
+      const alpha = this.thermalLoadConfig.coolingBoost ? 0.2 : 0.1;
+      r.driverTempC = Number((r.driverTempC + (eqDriverTempC - r.driverTempC) * alpha).toFixed(1));
+    }
+  }
+
+  private getThermalStatus(tempC: number): ThermalLoadStatus {
+    if (tempC >= this.thermalLoadConfig.tempCriticalC) return 'critical';
+    if (tempC >= this.thermalLoadConfig.tempWarningC) return 'warning';
+    return 'nominal';
+  }
+
+  private getLoadStatus(loadPct: number): ThermalLoadStatus {
+    if (loadPct >= this.thermalLoadConfig.loadCriticalPct) return 'critical';
+    if (loadPct >= this.thermalLoadConfig.loadWarningPct) return 'warning';
+    return 'nominal';
+  }
+
+  private computeLiveThermalLoadSample(
+    id: string,
+    timeLabel: string,
+    isLive: boolean
+  ): ThermalLoadHistorySample {
+    const count = Math.max(1, this.robots.length);
+    let sumMotorTemp = 0;
+    let peakMotorTemp = 0;
+    let sumDriverTemp = 0;
+    let sumLoad = 0;
+    let peakLoad = 0;
+    let thermalAlerts = 0;
+    let loadAlerts = 0;
+
+    for (const r of this.robots) {
+      const mTemp = r.motorTempC ?? 36;
+      const dTemp = r.driverTempC ?? 33;
+      const load = r.motorLoadPct ?? 38;
+      sumMotorTemp += mTemp;
+      sumDriverTemp += dTemp;
+      sumLoad += load;
+      if (mTemp > peakMotorTemp) peakMotorTemp = mTemp;
+      if (load > peakLoad) peakLoad = load;
+      if (mTemp >= this.thermalLoadConfig.tempWarningC) thermalAlerts += 1;
+      if (load >= this.thermalLoadConfig.loadWarningPct) loadAlerts += 1;
+    }
+
+    return {
+      id,
+      timeLabel,
+      simSeconds: Number(this.simTimeS.toFixed(1)),
+      avgMotorTempC: Number((sumMotorTemp / count).toFixed(1)),
+      peakMotorTempC: Number(peakMotorTemp.toFixed(1)),
+      avgDriverTempC: Number((sumDriverTemp / count).toFixed(1)),
+      avgMotorLoadPct: Number((sumLoad / count).toFixed(1)),
+      peakMotorLoadPct: Number(peakLoad.toFixed(1)),
+      thermalAlertCount: thermalAlerts,
+      loadAlertCount: loadAlerts,
+      isLive,
+    };
+  }
+
+  private seedInitialThermalLoadHistory(): void {
+    const base = this.computeLiveThermalLoadSample('therm-seed-base', 'Now', false);
+    const now = new Date();
+    const total = 16;
+    const seeded: ThermalLoadHistorySample[] = [];
+    for (let i = 0; i < total; i++) {
+      const minsAgo = (total - i) * 1.5;
+      const ts = new Date(now.getTime() - minsAgo * 60_000);
+      const wave = Math.sin(i * 0.65) * 2.1 + Math.cos(i * 0.42) * 1.1;
+      const loadWave = Math.sin(i * 0.72) * 5.8 + Math.cos(i * 0.5) * 3.2;
+      const avgTemp = Number(Math.max(28, base.avgMotorTempC - 1.4 + wave * 0.6).toFixed(1));
+      const peakTemp = Number(Math.max(avgTemp + 2.5, base.peakMotorTempC - 1.2 + wave).toFixed(1));
+      const avgLoad = Number(Math.max(12, Math.min(95, base.avgMotorLoadPct - 2.0 + loadWave * 0.6)).toFixed(1));
+      const peakLoad = Number(Math.max(avgLoad + 6, Math.min(98, base.peakMotorLoadPct - 1.5 + loadWave)).toFixed(1));
+      seeded.push({
+        id: `therm-seed-${i + 1}`,
+        timeLabel: this.formatLocalHHMM(ts),
+        simSeconds: -minsAgo * 60,
+        avgMotorTempC: avgTemp,
+        peakMotorTempC: peakTemp,
+        avgDriverTempC: Number(Math.max(27, avgTemp - 3.2).toFixed(1)),
+        avgMotorLoadPct: avgLoad,
+        peakMotorLoadPct: peakLoad,
+        thermalAlertCount: peakTemp >= this.thermalLoadConfig.tempWarningC ? 1 : 0,
+        loadAlertCount: peakLoad >= this.thermalLoadConfig.loadWarningPct ? 1 : 0,
+        isLive: false,
+      });
+    }
+    this.thermalLoadHistory = seeded;
   }
 
   private buildFleetEfficiencyMetricSnapshot(
@@ -5159,6 +5376,7 @@ export class FleetDigitalTwinSimulator {
             autonomousMode?: boolean;
             autoRechargeConfig?: Partial<AutoRechargeConfig>;
             lidarConfig?: Partial<LidarConfig>;
+            thermalLoadConfig?: Partial<ThermalLoadThresholdConfig>;
           };
           if (typeof parsed.autonomousMode === 'boolean') {
             this.autonomousMode = parsed.autonomousMode;
@@ -5215,6 +5433,38 @@ export class FleetDigitalTwinSimulator {
                   : this.lidarConfig.fovDeg,
             };
           }
+          if (parsed.thermalLoadConfig) {
+            const tw =
+              typeof parsed.thermalLoadConfig.tempWarningC === 'number'
+                ? Math.max(40, Math.min(78, Math.round(parsed.thermalLoadConfig.tempWarningC)))
+                : this.thermalLoadConfig.tempWarningC;
+            const tc =
+              typeof parsed.thermalLoadConfig.tempCriticalC === 'number'
+                ? Math.max(tw + 4, Math.min(92, Math.round(parsed.thermalLoadConfig.tempCriticalC)))
+                : Math.max(tw + 4, this.thermalLoadConfig.tempCriticalC);
+            const lw =
+              typeof parsed.thermalLoadConfig.loadWarningPct === 'number'
+                ? Math.max(45, Math.min(92, Math.round(parsed.thermalLoadConfig.loadWarningPct)))
+                : this.thermalLoadConfig.loadWarningPct;
+            const lc =
+              typeof parsed.thermalLoadConfig.loadCriticalPct === 'number'
+                ? Math.max(lw + 5, Math.min(100, Math.round(parsed.thermalLoadConfig.loadCriticalPct)))
+                : Math.max(lw + 5, this.thermalLoadConfig.loadCriticalPct);
+            this.thermalLoadConfig = {
+              tempWarningC: tw,
+              tempCriticalC: tc,
+              loadWarningPct: lw,
+              loadCriticalPct: lc,
+              autoThermalDerate:
+                typeof parsed.thermalLoadConfig.autoThermalDerate === 'boolean'
+                  ? parsed.thermalLoadConfig.autoThermalDerate
+                  : this.thermalLoadConfig.autoThermalDerate,
+              coolingBoost:
+                typeof parsed.thermalLoadConfig.coolingBoost === 'boolean'
+                  ? parsed.thermalLoadConfig.coolingBoost
+                  : this.thermalLoadConfig.coolingBoost,
+            };
+          }
         }
       }
     } catch {
@@ -5231,6 +5481,7 @@ export class FleetDigitalTwinSimulator {
             autonomousMode: this.autonomousMode,
             autoRechargeConfig: this.autoRechargeConfig,
             lidarConfig: this.lidarConfig,
+            thermalLoadConfig: this.thermalLoadConfig,
           })
         );
       }
@@ -5458,6 +5709,92 @@ export class FleetDigitalTwinSimulator {
 
   public getAutoRechargeConfig(): AutoRechargeConfig {
     return { ...this.autoRechargeConfig };
+  }
+
+  public getThermalLoadConfig(): ThermalLoadThresholdConfig {
+    return { ...this.thermalLoadConfig };
+  }
+
+  public setThermalLoadConfig(
+    patch: Partial<ThermalLoadThresholdConfig>
+  ): ThermalLoadThresholdConfig {
+    const nextTempWarn =
+      typeof patch.tempWarningC === 'number' && !Number.isNaN(patch.tempWarningC)
+        ? Math.max(40, Math.min(78, Math.round(patch.tempWarningC)))
+        : this.thermalLoadConfig.tempWarningC;
+    const nextTempCrit =
+      typeof patch.tempCriticalC === 'number' && !Number.isNaN(patch.tempCriticalC)
+        ? Math.max(nextTempWarn + 4, Math.min(92, Math.round(patch.tempCriticalC)))
+        : Math.max(nextTempWarn + 4, this.thermalLoadConfig.tempCriticalC);
+    const nextLoadWarn =
+      typeof patch.loadWarningPct === 'number' && !Number.isNaN(patch.loadWarningPct)
+        ? Math.max(45, Math.min(92, Math.round(patch.loadWarningPct)))
+        : this.thermalLoadConfig.loadWarningPct;
+    const nextLoadCrit =
+      typeof patch.loadCriticalPct === 'number' && !Number.isNaN(patch.loadCriticalPct)
+        ? Math.max(nextLoadWarn + 5, Math.min(100, Math.round(patch.loadCriticalPct)))
+        : Math.max(nextLoadWarn + 5, this.thermalLoadConfig.loadCriticalPct);
+
+    this.thermalLoadConfig = {
+      tempWarningC: nextTempWarn,
+      tempCriticalC: nextTempCrit,
+      loadWarningPct: nextLoadWarn,
+      loadCriticalPct: nextLoadCrit,
+      autoThermalDerate:
+        typeof patch.autoThermalDerate === 'boolean'
+          ? patch.autoThermalDerate
+          : this.thermalLoadConfig.autoThermalDerate,
+      coolingBoost:
+        typeof patch.coolingBoost === 'boolean'
+          ? patch.coolingBoost
+          : this.thermalLoadConfig.coolingBoost,
+    };
+    this.persistFleetConfigToBackend();
+
+    const weatherImpact = computeWeatherPathfindingImpact(this.weatherConfig);
+    for (const r of this.robots) {
+      this.updateElectricalTelemetry(r, r.speedMps, weatherImpact.speedMultiplier);
+    }
+
+    return { ...this.thermalLoadConfig };
+  }
+
+  public toggleThermalLoadStressTest(forceActive?: boolean): boolean {
+    const nextActive =
+      typeof forceActive === 'boolean' ? forceActive : !this.thermalStressActive;
+    this.thermalStressActive = nextActive;
+
+    const candidates = this.robots.filter(
+      (r) => !r.recharging && r.commandMode !== 'hold' && r.commandMode !== 'charge'
+    );
+    const targets = candidates.slice(0, 3);
+    for (const r of this.robots) {
+      r.thermalStressInjected = false;
+    }
+
+    if (nextActive) {
+      for (const r of targets) {
+        r.thermalStressInjected = true;
+        r.motorLoadPct = Math.min(98, Math.max(r.motorLoadPct ?? 45, this.thermalLoadConfig.loadCriticalPct + 4));
+        r.motorTempC = Math.min(
+          88,
+          Math.max(r.motorTempC ?? 42, this.thermalLoadConfig.tempCriticalC + 3.5)
+        );
+        r.driverTempC = Math.min(78, Math.max(r.driverTempC ?? 36, this.thermalLoadConfig.tempWarningC + 5));
+      }
+      this.pushAudit(
+        'TELEOP',
+        `Hardware Thermal & Torque Stress Test activated on ${targets.map((t) => t.deviceId).join(', ')}.`
+      );
+    } else {
+      const weatherImpact = computeWeatherPathfindingImpact(this.weatherConfig);
+      for (const r of this.robots) {
+        this.updateElectricalTelemetry(r, r.speedMps, weatherImpact.speedMultiplier);
+      }
+      this.pushAudit('OK', 'Hardware thermal/load stress injection cleared — active cooling recovering.');
+    }
+
+    return this.thermalStressActive;
   }
 
   public setAutoRechargeConfig(patch: Partial<AutoRechargeConfig>): AutoRechargeConfig {
@@ -8356,7 +8693,7 @@ export class FleetDigitalTwinSimulator {
       this.recordMissionCheckpoint();
     }
 
-    // Sample fleet average battery discharge rate every 2.5s for mission planning telemetry
+    // Sample fleet average battery discharge rate & thermal/load snapshot every 2.5s
     if (this.simTimeS - this.lastDischargeSampleS >= 2.5) {
       this.lastDischargeSampleS = this.simTimeS;
       const now = new Date();
@@ -8367,6 +8704,12 @@ export class FleetDigitalTwinSimulator {
         false
       );
       this.batteryDischargeHistory = [...this.batteryDischargeHistory.slice(-35), sample];
+      const thermSample = this.computeLiveThermalLoadSample(
+        `therm-${Math.round(this.simTimeS * 10)}`,
+        timeLabel,
+        false
+      );
+      this.thermalLoadHistory = [...this.thermalLoadHistory.slice(-35), thermSample];
     }
 
     // Record per-robot 15-minute rolling historical discharge samples every 20s
@@ -8913,6 +9256,12 @@ export class FleetDigitalTwinSimulator {
             battery_voltage_v: r.batteryVoltageV,
             motor_current_a: r.motorCurrentA,
             power_w: r.instantPowerW,
+            motor_temp_c: r.motorTempC ?? 36.5,
+            driver_temp_c: r.driverTempC ?? 33.2,
+            motor_load_pct: r.motorLoadPct ?? 38.0,
+            thermal_status: this.getThermalStatus(r.motorTempC ?? 36.5),
+            load_status: this.getLoadStatus(r.motorLoadPct ?? 38.0),
+            thermal_derated: Boolean(r.thermalDerated),
             rssi_dbm: r.rssiDbm,
             snr_db: r.snrDb,
             sensor_tx_packets: r.sensorTxPackets,
@@ -9075,6 +9424,59 @@ export class FleetDigitalTwinSimulator {
           .map((r) => r.deviceId),
         recent_events: this.autoRechargeHistory.slice(0, 8),
       },
+      thermal_load_diagnostics: (() => {
+        const liveSample = this.computeLiveThermalLoadSample('therm-live', 'Live', true);
+        const ambientC =
+          this.weatherConfig.enabled && this.weatherConfig.rainIntensityPct > 0 ? 23.2 : 26.8;
+        let peakTempBotId = this.robots[0]?.deviceId ?? 'n/a';
+        let peakTempVal = -Infinity;
+        let peakLoadBotId = this.robots[0]?.deviceId ?? 'n/a';
+        let peakLoadVal = -Infinity;
+        let tempWarn = 0;
+        let tempCrit = 0;
+        let loadWarn = 0;
+        let loadCrit = 0;
+        let deratedCount = 0;
+
+        for (const r of this.robots) {
+          const mt = r.motorTempC ?? 36.5;
+          const ml = r.motorLoadPct ?? 38.0;
+          if (mt > peakTempVal) {
+            peakTempVal = mt;
+            peakTempBotId = r.deviceId;
+          }
+          if (ml > peakLoadVal) {
+            peakLoadVal = ml;
+            peakLoadBotId = r.deviceId;
+          }
+          const ts = this.getThermalStatus(mt);
+          if (ts === 'critical') tempCrit += 1;
+          else if (ts === 'warning') tempWarn += 1;
+          const ls = this.getLoadStatus(ml);
+          if (ls === 'critical') loadCrit += 1;
+          else if (ls === 'warning') loadWarn += 1;
+          if (r.thermalDerated) deratedCount += 1;
+        }
+
+        return {
+          config: { ...this.thermalLoadConfig },
+          ambient_temp_c: ambientC,
+          avg_motor_temp_c: liveSample.avgMotorTempC,
+          peak_motor_temp_c: liveSample.peakMotorTempC,
+          peak_temp_bot_id: peakTempBotId,
+          avg_driver_temp_c: liveSample.avgDriverTempC,
+          avg_motor_load_pct: liveSample.avgMotorLoadPct,
+          peak_motor_load_pct: liveSample.peakMotorLoadPct,
+          peak_load_bot_id: peakLoadBotId,
+          temp_warning_count: tempWarn,
+          temp_critical_count: tempCrit,
+          load_warning_count: loadWarn,
+          load_critical_count: loadCrit,
+          derated_count: deratedCount,
+          stress_test_active: this.thermalStressActive,
+          history: [...this.thermalLoadHistory, liveSample],
+        };
+      })(),
     };
   }
 }

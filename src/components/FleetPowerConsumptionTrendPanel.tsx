@@ -3,13 +3,27 @@ import {
   Area,
   CartesianGrid,
   ComposedChart,
+  ReferenceArea,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
-import { Activity, Clock, Pause, Play, Zap } from 'lucide-react';
+import type { MouseHandlerDataParam } from 'recharts/types/synchronisation/types';
+import {
+  Activity,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  MoveHorizontal,
+  Pause,
+  Play,
+  RotateCcw,
+  Zap,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import {
   FleetBatteryDischargeSample,
   FleetBatteryDischargeSummary,
@@ -336,19 +350,46 @@ export const FleetPowerConsumptionTrendPanel: React.FC<FleetPowerConsumptionTren
   const [isAnimatingTransition, setIsAnimatingTransition] = useState<boolean>(false);
   const [isChartFadingOut, setIsChartFadingOut] = useState<boolean>(false);
 
+  // Interactive Pan & Zoom state
+  const [zoomRange, setZoomRange] = useState<[number, number] | null>(null);
+  const [interactionMode, setInteractionMode] = useState<'zoom' | 'pan'>('zoom');
+  const [dragSelectRelRange, setDragSelectRelRange] = useState<[number, number] | null>(null);
+  const [isPanDragging, setIsPanDragging] = useState<boolean>(false);
+  const [isGridTransitioning, setIsGridTransitioning] = useState<boolean>(false);
+
   const fadeSwapTimerRef = useRef<number | null>(null);
   const animTimerRef = useRef<number | null>(null);
+  const gridPulseTimerRef = useRef<number | null>(null);
+  const chartContainerRef = useRef<HTMLDivElement | null>(null);
+  const scrubberTrackRef = useRef<HTMLDivElement | null>(null);
+  const panGestureRef = useRef<{
+    startClientX: number;
+    initialStart: number;
+    initialEnd: number;
+    containerWidth: number;
+    directionSign: 1 | -1;
+  } | null>(null);
 
   useEffect(() => {
     return () => {
       if (fadeSwapTimerRef.current !== null) window.clearTimeout(fadeSwapTimerRef.current);
       if (animTimerRef.current !== null) window.clearTimeout(animTimerRef.current);
+      if (gridPulseTimerRef.current !== null) window.clearTimeout(gridPulseTimerRef.current);
     };
   }, []);
 
+  const triggerGridSweep = () => {
+    if (gridPulseTimerRef.current !== null) window.clearTimeout(gridPulseTimerRef.current);
+    setIsGridTransitioning(true);
+    gridPulseTimerRef.current = window.setTimeout(() => {
+      setIsGridTransitioning(false);
+    }, 390);
+  };
+
   const scheduleFadeTransition = (
     nextWindow: TrendWindowMode,
-    nextChartMode: TrendChartMode
+    nextChartMode: TrendChartMode,
+    resetViewport = false
   ) => {
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
@@ -359,6 +400,8 @@ export const FleetPowerConsumptionTrendPanel: React.FC<FleetPowerConsumptionTren
     if (animTimerRef.current !== null) window.clearTimeout(animTimerRef.current);
 
     if (prefersReducedMotion) {
+      if (resetViewport) setZoomRange(null);
+      setDragSelectRelRange(null);
       setRenderedWindowMode(nextWindow);
       setRenderedChartMode(nextChartMode);
       setIsChartFadingOut(false);
@@ -369,10 +412,13 @@ export const FleetPowerConsumptionTrendPanel: React.FC<FleetPowerConsumptionTren
     setIsChartFadingOut(true);
 
     fadeSwapTimerRef.current = window.setTimeout(() => {
+      if (resetViewport) setZoomRange(null);
+      setDragSelectRelRange(null);
       setRenderedWindowMode(nextWindow);
       setRenderedChartMode(nextChartMode);
       setIsAnimatingTransition(true);
       setIsChartFadingOut(false);
+      triggerGridSweep();
 
       animTimerRef.current = window.setTimeout(() => {
         setIsAnimatingTransition(false);
@@ -383,21 +429,219 @@ export const FleetPowerConsumptionTrendPanel: React.FC<FleetPowerConsumptionTren
   const handleSelectWindow = (nextWindow: TrendWindowMode) => {
     if (nextWindow === windowMode) return;
     setWindowMode(nextWindow);
-    scheduleFadeTransition(nextWindow, chartMode);
+    scheduleFadeTransition(nextWindow, chartMode, true);
   };
 
   const handleSelectChartMode = (nextMode: TrendChartMode) => {
     if (nextMode === chartMode) return;
     setChartMode(nextMode);
-    scheduleFadeTransition(windowMode, nextMode);
+    scheduleFadeTransition(windowMode, nextMode, false);
   };
 
   const activeSource = frozenHistory ?? history;
 
-  const chartData = useMemo<FleetBatteryDischargeSample[]>(
+  const fullChartData = useMemo<FleetBatteryDischargeSample[]>(
     () => buildHorizonDischargeSeries(activeSource, renderedWindowMode),
     [activeSource, renderedWindowMode]
   );
+
+  const totalPoints = fullChartData.length;
+  const minZoomSpan = Math.min(5, Math.max(2, totalPoints));
+
+  const effectiveRange = useMemo<[number, number]>(() => {
+    if (totalPoints === 0) return [0, 0];
+    if (!zoomRange) return [0, totalPoints - 1];
+    let [s, e] = zoomRange;
+    s = Math.max(0, Math.min(totalPoints - 1, Math.round(s)));
+    e = Math.max(s, Math.min(totalPoints - 1, Math.round(e)));
+    if (e - s + 1 < minZoomSpan) {
+      const mid = Math.round((s + e) / 2);
+      s = Math.max(0, mid - Math.floor(minZoomSpan / 2));
+      e = Math.min(totalPoints - 1, s + minZoomSpan - 1);
+      s = Math.max(0, e - minZoomSpan + 1);
+    }
+    return [s, e];
+  }, [zoomRange, totalPoints, minZoomSpan]);
+
+  const [viewStartIdx, viewEndIdx] = effectiveRange;
+  const isZoomed =
+    totalPoints > minZoomSpan && (viewStartIdx > 0 || viewEndIdx < totalPoints - 1);
+
+  const chartData = useMemo<FleetBatteryDischargeSample[]>(() => {
+    if (totalPoints === 0) return [];
+    return fullChartData.slice(viewStartIdx, viewEndIdx + 1);
+  }, [fullChartData, totalPoints, viewStartIdx, viewEndIdx]);
+
+  const zoomFactor =
+    totalPoints > 0 && chartData.length > 0
+      ? Number((totalPoints / chartData.length).toFixed(1))
+      : 1;
+
+  const applyZoomRange = (nextStart: number, nextEnd: number) => {
+    if (totalPoints <= minZoomSpan) {
+      setZoomRange(null);
+      return;
+    }
+    let s = Math.max(0, Math.min(totalPoints - 1, Math.round(nextStart)));
+    let e = Math.max(s, Math.min(totalPoints - 1, Math.round(nextEnd)));
+    if (e - s + 1 < minZoomSpan) {
+      const center = Math.round((s + e) / 2);
+      s = Math.max(0, center - Math.floor(minZoomSpan / 2));
+      e = Math.min(totalPoints - 1, s + minZoomSpan - 1);
+      s = Math.max(0, e - minZoomSpan + 1);
+    }
+    if (s <= 0 && e >= totalPoints - 1) {
+      setZoomRange(null);
+    } else {
+      setZoomRange([s, e]);
+    }
+    triggerGridSweep();
+  };
+
+  const handleZoomBy = (direction: 'in' | 'out', anchorRatio = 0.5) => {
+    if (totalPoints <= minZoomSpan) return;
+    const currentSpan = viewEndIdx - viewStartIdx + 1;
+    const clampedAnchor = Math.max(0.05, Math.min(0.95, anchorRatio));
+    if (direction === 'in') {
+      const nextSpan = Math.max(minZoomSpan, Math.round(currentSpan * 0.68));
+      if (nextSpan >= currentSpan && currentSpan <= minZoomSpan) return;
+      const anchorIdx = viewStartIdx + clampedAnchor * (currentSpan - 1);
+      const nextStart = Math.round(anchorIdx - clampedAnchor * (nextSpan - 1));
+      const boundedStart = Math.max(0, Math.min(totalPoints - nextSpan, nextStart));
+      applyZoomRange(boundedStart, boundedStart + nextSpan - 1);
+    } else {
+      if (!isZoomed) return;
+      const nextSpan = Math.min(totalPoints, Math.max(currentSpan + 2, Math.round(currentSpan * 1.45)));
+      if (nextSpan >= totalPoints) {
+        setZoomRange(null);
+        triggerGridSweep();
+        return;
+      }
+      const anchorIdx = viewStartIdx + clampedAnchor * (currentSpan - 1);
+      const nextStart = Math.round(anchorIdx - clampedAnchor * (nextSpan - 1));
+      const boundedStart = Math.max(0, Math.min(totalPoints - nextSpan, nextStart));
+      applyZoomRange(boundedStart, boundedStart + nextSpan - 1);
+    }
+  };
+
+  const handlePanBy = (deltaPoints: number) => {
+    if (!isZoomed || deltaPoints === 0) return;
+    const span = viewEndIdx - viewStartIdx;
+    const boundedStart = Math.max(0, Math.min(totalPoints - 1 - span, viewStartIdx + deltaPoints));
+    if (boundedStart === viewStartIdx) return;
+    setZoomRange([boundedStart, boundedStart + span]);
+    triggerGridSweep();
+  };
+
+  const handleResetZoom = () => {
+    if (!isZoomed) return;
+    setZoomRange(null);
+    setDragSelectRelRange(null);
+    triggerGridSweep();
+  };
+
+  // Engage Ctrl/Alt/Pinch wheel zoom and horizontal pan without hijacking regular vertical scroll
+  useEffect(() => {
+    const el = chartContainerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      const wantsZoom = e.ctrlKey || e.metaKey || e.altKey;
+      const wantsHorizontalPan =
+        isZoomed && (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY));
+
+      if (!wantsZoom && !wantsHorizontalPan) return;
+      e.preventDefault();
+
+      if (wantsZoom) {
+        const rect = el.getBoundingClientRect();
+        const ratio = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
+        handleZoomBy(e.deltaY < 0 ? 'in' : 'out', ratio);
+      } else if (wantsHorizontalPan) {
+        const primaryDelta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        const step = Math.max(1, Math.round((viewEndIdx - viewStartIdx + 1) * 0.2));
+        handlePanBy(primaryDelta > 0 ? step : -step);
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  });
+
+  // Window-level pointer drag pan when dragging inside canvas or scrubber
+  useEffect(() => {
+    if (!isPanDragging) return;
+    const onPointerMove = (e: PointerEvent) => {
+      const g = panGestureRef.current;
+      if (!g) return;
+      const dx = e.clientX - g.startClientX;
+      const span = g.initialEnd - g.initialStart;
+      if (span <= 0 || totalPoints <= 1) return;
+      const deltaIdx = Math.round(
+        ((dx * g.directionSign) / Math.max(120, g.containerWidth)) * Math.max(4, span * 1.15)
+      );
+      const boundedStart = Math.max(
+        0,
+        Math.min(totalPoints - 1 - span, g.initialStart + deltaIdx)
+      );
+      setZoomRange([boundedStart, boundedStart + span]);
+    };
+    const onPointerUp = () => {
+      panGestureRef.current = null;
+      setIsPanDragging(false);
+    };
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+    };
+  }, [isPanDragging, totalPoints]);
+
+  const parseTooltipIndex = (param: MouseHandlerDataParam): number | null => {
+    const raw = param?.activeTooltipIndex;
+    if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+    if (typeof raw === 'string' && raw.trim() !== '') {
+      const parsed = Number(raw);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+    return null;
+  };
+
+  const handleChartMouseDown = (param: MouseHandlerDataParam) => {
+    if (interactionMode !== 'zoom' || isPanDragging) return;
+    const relIdx = parseTooltipIndex(param);
+    if (relIdx === null || relIdx < 0 || relIdx >= chartData.length) return;
+    setDragSelectRelRange([relIdx, relIdx]);
+  };
+
+  const handleChartMouseMove = (param: MouseHandlerDataParam) => {
+    if (!dragSelectRelRange || interactionMode !== 'zoom') return;
+    const relIdx = parseTooltipIndex(param);
+    if (relIdx === null || relIdx < 0 || relIdx >= chartData.length) return;
+    setDragSelectRelRange((prev) => (prev ? [prev[0], relIdx] : null));
+  };
+
+  const handleChartMouseUp = () => {
+    if (!dragSelectRelRange) return;
+    const [a, b] = dragSelectRelRange;
+    setDragSelectRelRange(null);
+    if (Math.abs(b - a) < 2) return;
+    const loRel = Math.min(a, b);
+    const hiRel = Math.max(a, b);
+    applyZoomRange(viewStartIdx + loRel, viewStartIdx + hiRel);
+  };
+
+  const dragSelectLabels = useMemo(() => {
+    if (!dragSelectRelRange || chartData.length === 0) return null;
+    const lo = Math.max(0, Math.min(chartData.length - 1, Math.min(dragSelectRelRange[0], dragSelectRelRange[1])));
+    const hi = Math.max(0, Math.min(chartData.length - 1, Math.max(dragSelectRelRange[0], dragSelectRelRange[1])));
+    if (hi - lo < 1) return null;
+    return {
+      x1: chartData[lo].timeLabel,
+      x2: chartData[hi].timeLabel,
+    };
+  }, [dragSelectRelRange, chartData]);
 
   const stats = useMemo(() => {
     if (chartData.length === 0) {
@@ -630,8 +874,158 @@ export const FleetPowerConsumptionTrendPanel: React.FC<FleetPowerConsumptionTren
         </div>
       </div>
 
-      {/* Main Recharts Time-Series Canvas with Smooth Fade + Curve Transition */}
-      <div className="relative h-64 w-full rounded-md border border-[#174D36]/10 bg-[#FBF9F4] p-2.5 overflow-hidden">
+      {/* Interactive Pan & Zoom Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#174D36]/10 bg-[#FBF9F4] px-2.5 py-1.5 text-[11px]">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Drag Mode Switcher: Select Zoom Box vs Drag Pan */}
+          <div
+            role="group"
+            aria-label="Chart pointer interaction mode"
+            className="inline-flex items-center rounded bg-[#F5F2E8] p-0.5 border border-[#174D36]/10"
+          >
+            <button
+              type="button"
+              aria-pressed={interactionMode === 'zoom'}
+              onClick={() => setInteractionMode('zoom')}
+              title="Drag horizontally on chart to select a zoom region"
+              className={`px-2 py-0.5 rounded text-[11px] font-medium flex items-center gap-1 cursor-pointer transition-colors ${
+                interactionMode === 'zoom'
+                  ? 'bg-white text-[#174D36] shadow-xs'
+                  : 'text-[#526457] hover:text-[#17211D]'
+              }`}
+            >
+              <ZoomIn className="w-3 h-3" />
+              <span>Select Zoom</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={interactionMode === 'pan'}
+              onClick={() => setInteractionMode('pan')}
+              title="Drag horizontally across chart to pan when zoomed"
+              className={`px-2 py-0.5 rounded text-[11px] font-medium flex items-center gap-1 cursor-pointer transition-colors ${
+                interactionMode === 'pan'
+                  ? 'bg-white text-[#174D36] shadow-xs'
+                  : 'text-[#526457] hover:text-[#17211D]'
+              }`}
+            >
+              <MoveHorizontal className="w-3 h-3" />
+              <span>Drag Pan</span>
+            </button>
+          </div>
+
+          <div className="h-3.5 w-px bg-[#174D36]/15 mx-0.5 hidden sm:block" />
+
+          {/* Pan & Zoom Stepper Controls */}
+          <div className="inline-flex items-center gap-1">
+            <button
+              type="button"
+              disabled={!isZoomed || viewStartIdx <= 0}
+              onClick={() => handlePanBy(-Math.max(1, Math.round(chartData.length * 0.25)))}
+              title="Pan earlier in timeline"
+              aria-label="Pan chart left"
+              className="cc-hover-scale p-1 rounded border border-[#174D36]/15 bg-white hover:bg-[#F5F2E8] disabled:opacity-40 disabled:cursor-not-allowed text-[#174D36] cursor-pointer"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={!isZoomed || viewEndIdx >= totalPoints - 1}
+              onClick={() => handlePanBy(Math.max(1, Math.round(chartData.length * 0.25)))}
+              title="Pan later toward live telemetry"
+              aria-label="Pan chart right"
+              className="cc-hover-scale p-1 rounded border border-[#174D36]/15 bg-white hover:bg-[#F5F2E8] disabled:opacity-40 disabled:cursor-not-allowed text-[#174D36] cursor-pointer"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={chartData.length <= minZoomSpan}
+              onClick={() => handleZoomBy('in')}
+              title="Zoom in (or Ctrl/Alt + Mouse Wheel, or drag-select on chart)"
+              aria-label="Zoom in chart"
+              className="cc-hover-scale p-1 rounded border border-[#174D36]/15 bg-white hover:bg-[#F5F2E8] disabled:opacity-40 disabled:cursor-not-allowed text-[#174D36] cursor-pointer"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={!isZoomed}
+              onClick={() => handleZoomBy('out')}
+              title="Zoom out"
+              aria-label="Zoom out chart"
+              className="cc-hover-scale p-1 rounded border border-[#174D36]/15 bg-white hover:bg-[#F5F2E8] disabled:opacity-40 disabled:cursor-not-allowed text-[#174D36] cursor-pointer"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={!isZoomed}
+              onClick={handleResetZoom}
+              title="Reset pan & zoom to full horizon (or double-click chart)"
+              className="cc-hover-scale px-2 py-0.5 rounded border border-[#174D36]/15 bg-white hover:bg-[#F5F2E8] disabled:opacity-40 disabled:cursor-not-allowed text-[#174D36] font-medium flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums text-[#526457]">
+          <span
+            className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${
+              isZoomed
+                ? 'bg-[#174D36] border-[#174D36] text-white'
+                : 'bg-white border-[#174D36]/15 text-[#174D36]'
+            }`}
+          >
+            {isZoomed ? `${zoomFactor.toFixed(1)}x Zoom` : '1.0x Full'}
+          </span>
+          {chartData.length > 0 && (
+            <span>
+              {chartData[0].timeLabel} → {chartData[chartData.length - 1].timeLabel} ({chartData.length}/{totalPoints} pts)
+            </span>
+          )}
+          <span className="hidden lg:inline text-[10px] opacity-75">
+            · Drag to {interactionMode === 'zoom' ? 'zoom' : 'pan'} · Ctrl+Wheel zoom · Dbl-click toggle
+          </span>
+        </div>
+      </div>
+
+      {/* Main Recharts Time-Series Canvas with Animated Grid, Smooth Fade & Interactive Pan/Zoom */}
+      <div
+        ref={chartContainerRef}
+        onPointerDown={(e) => {
+          const wantsPan = (interactionMode === 'pan' || e.shiftKey) && isZoomed;
+          if (!wantsPan) return;
+          const rect = chartContainerRef.current?.getBoundingClientRect();
+          panGestureRef.current = {
+            startClientX: e.clientX,
+            initialStart: viewStartIdx,
+            initialEnd: viewEndIdx,
+            containerWidth: rect?.width ?? 600,
+            directionSign: -1,
+          };
+          setIsPanDragging(true);
+        }}
+        onDoubleClick={(e) => {
+          if (isZoomed) {
+            handleResetZoom();
+          } else {
+            const rect = chartContainerRef.current?.getBoundingClientRect();
+            const ratio = rect && rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
+            handleZoomBy('in', ratio);
+          }
+        }}
+        className={`recharts-power-grid-wrap relative h-64 w-full rounded-md border border-[#174D36]/10 bg-[#FBF9F4] p-2.5 overflow-hidden select-none ${
+          isPanDragging
+            ? 'cursor-grabbing'
+            : interactionMode === 'pan' && isZoomed
+            ? 'cursor-grab'
+            : 'cursor-crosshair'
+        }`}
+        data-grid-paused={estopActive || Boolean(frozenHistory) ? 'true' : 'false'}
+        data-grid-transitioning={isGridTransitioning ? 'true' : 'false'}
+      >
         <div
           className={`h-full w-full transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
             isChartFadingOut ? 'opacity-0 translate-y-1' : 'opacity-100 translate-y-0'
@@ -641,6 +1035,12 @@ export const FleetPowerConsumptionTrendPanel: React.FC<FleetPowerConsumptionTren
             <ComposedChart
               data={chartData}
               margin={{ top: 12, right: 18, left: 0, bottom: 2 }}
+              onMouseDown={handleChartMouseDown}
+              onMouseMove={handleChartMouseMove}
+              onMouseUp={handleChartMouseUp}
+              onMouseLeave={() => {
+                if (dragSelectRelRange) setDragSelectRelRange(null);
+              }}
             >
               <defs>
                 <linearGradient id="fleetPowerAreaFill" x1="0" y1="0" x2="0" y2="1">
@@ -676,7 +1076,12 @@ export const FleetPowerConsumptionTrendPanel: React.FC<FleetPowerConsumptionTren
                 </linearGradient>
               </defs>
 
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(23,77,54,0.12)" vertical={false} />
+              <CartesianGrid
+                strokeDasharray="5 5"
+                stroke="rgba(23,77,54,0.14)"
+                vertical={true}
+                horizontal={true}
+              />
 
               <XAxis
                 dataKey="timeLabel"
@@ -894,10 +1299,115 @@ export const FleetPowerConsumptionTrendPanel: React.FC<FleetPowerConsumptionTren
                   />
                 </>
               )}
+
+              {dragSelectLabels && (
+                <ReferenceArea
+                  yAxisId="left"
+                  x1={dragSelectLabels.x1}
+                  x2={dragSelectLabels.x2}
+                  stroke="#174D36"
+                  strokeOpacity={0.55}
+                  strokeDasharray="3 3"
+                  fill="#174D36"
+                  fillOpacity={0.14}
+                />
+              )}
             </ComposedChart>
           </ResponsiveContainer>
         </div>
       </div>
+
+      {/* Interactive Timeline Overview / Pan Scrubber Bar */}
+      {totalPoints > 1 && (
+        <div className="flex items-center gap-2.5 text-[10px] font-mono tabular-nums text-[#526457]">
+          <span className="shrink-0">{fullChartData[0]?.timeLabel}</span>
+          <div
+            ref={scrubberTrackRef}
+            role="slider"
+            aria-label="Historical power timeline pan scrubber"
+            aria-valuemin={0}
+            aria-valuemax={Math.max(0, totalPoints - 1)}
+            aria-valuenow={viewStartIdx}
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft') {
+                e.preventDefault();
+                handlePanBy(-1);
+              } else if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                handlePanBy(1);
+              } else if (e.key === '+' || e.key === '=') {
+                e.preventDefault();
+                handleZoomBy('in');
+              } else if (e.key === '-') {
+                e.preventDefault();
+                handleZoomBy('out');
+              }
+            }}
+            onPointerDown={(e) => {
+              const track = scrubberTrackRef.current;
+              if (!track || totalPoints <= 1) return;
+              const rect = track.getBoundingClientRect();
+              const ratio = rect.width > 0 ? Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) : 0.5;
+              const span = viewEndIdx - viewStartIdx;
+              if (isZoomed) {
+                const targetCenter = Math.round(ratio * (totalPoints - 1));
+                const nextStart = Math.max(
+                  0,
+                  Math.min(totalPoints - 1 - span, targetCenter - Math.floor(span / 2))
+                );
+                setZoomRange([nextStart, nextStart + span]);
+                panGestureRef.current = {
+                  startClientX: e.clientX,
+                  initialStart: nextStart,
+                  initialEnd: nextStart + span,
+                  containerWidth: rect.width,
+                  directionSign: 1,
+                };
+                setIsPanDragging(true);
+              }
+            }}
+            className={`relative flex-1 h-4 rounded border border-[#174D36]/15 bg-[#F5F2E8] overflow-hidden select-none ${
+              isZoomed ? 'cursor-pointer' : 'cursor-default'
+            }`}
+            title={
+              isZoomed
+                ? 'Click or drag across the overview bar to pan the zoomed power window'
+                : 'Zoom in to pan across the historical power timeline'
+            }
+          >
+            {/* Subtle timeline tick marks */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 flex justify-between px-2 items-center opacity-35"
+            >
+              {Array.from({ length: 7 }).map((_, i) => (
+                <span key={i} className="w-px h-2 bg-[#174D36]/40" />
+              ))}
+            </div>
+            {/* Active viewport window thumb */}
+            {(() => {
+              const denom = Math.max(1, totalPoints - 1);
+              const widthPct = Math.max(8, ((viewEndIdx - viewStartIdx) / denom) * 100);
+              const leftPct = Math.min(100 - widthPct, (viewStartIdx / denom) * 100);
+              return (
+                <div
+                  className={`absolute top-0.5 bottom-0.5 rounded-xs border transition-[left,width,background-color] duration-150 ease-out motion-reduce:transition-none ${
+                    isZoomed
+                      ? 'bg-[#174D36]/20 border-[#174D36] shadow-xs'
+                      : 'bg-[#174D36]/10 border-[#174D36]/30'
+                  }`}
+                  style={{
+                    left: `${leftPct}%`,
+                    width: `${widthPct}%`,
+                  }}
+                />
+              );
+            })()}
+          </div>
+          <span className="shrink-0">{fullChartData[totalPoints - 1]?.timeLabel}</span>
+        </div>
+      )}
 
       {/* Inline Legend & Operational Footnote */}
       <div
