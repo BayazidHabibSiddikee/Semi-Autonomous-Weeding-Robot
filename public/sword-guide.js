@@ -6,6 +6,7 @@
   const projects = {
     swordhall: { label: "SwordHall", url: "https://swordhall.tech/" },
     mechasim: { label: "MechaSim", url: "https://sim.swordhall.tech/" },
+    mechasimWorkbench: { label: "Enter MechaSim LAB", url: "https://workbench.sim.swordhall.tech/" },
     swordcli: { label: "SwordCLI", url: "https://swordcli.swordhall.tech/" },
     rover: { label: "RoboFarma", url: "https://rover.swordhall.tech/" },
     kathchorki: { label: "Kathchorki", url: "https://kathchorki.swordhall.tech/" },
@@ -46,7 +47,7 @@
       questions: [
         { id: "mechasim", question: "What is MechaSim?", answer: "MechaSim is a multi-domain engineering workbench for hydraulic and pneumatic systems, electrical and digital circuits, SPICE and power-electronics workflows, PLC/MCU work, FFT analysis, PCB/ECAD and 3D digital-twin foundations.", links: ["mechasim","mechasimSource"] },
         { id: "mecha-domains", question: "What can I simulate in MechaSim?", answer: "The project README documents fluid-network and mechanical-dynamics solvers, closed-loop electrical and digital logic, live pressure/flow telemetry, circuit editing, playback, and SVG export. Check the product roadmap for features still in development.", links: ["mechasim","mechasimSource","mechasimDocs"] },
-        { id: "mecha-workbench", question: "Where is the MechaSim Workbench?", answer: "The product page explains MechaSim, while the interactive workbench is a separate web application with its own hosting. Use the product page for current status; the dedicated public workbench address will be linked once that deployment is published.", links: ["mechasim","mechasimSource"] },
+        { id: "mecha-workbench", question: "Where is the MechaSim Workbench?", answer: "The browser-based MechaSim LAB is live now at its dedicated workbench address. The product and documentation page stays at sim.swordhall.tech; choose Enter MechaSim LAB to open the actual application.", links: ["mechasimWorkbench","mechasim"] },
         { id: "mecha-desktop", question: "Can I download MechaSim?", answer: "Check the GitHub Releases page for published packages. Desktop qualification and packaging work may appear in the source before signed, production-ready installers are released.", links: ["mechasimReleases","mechasimSource"] },
         { id: "swordcli", question: "What is SwordCLI?", answer: "SwordCLI is a local-first coding and engineering agent with terminal/TUI workflows and a companion web workspace. Its project includes developer, security and engineering tools.", links: ["swordcli","swordcliSource","swordcliReleases"] },
         { id: "swordcli-local", question: "Does SwordCLI run locally?", answer: "Yes. The project documents a native Linux installation and an optional Docker deployment. It recommends keeping the companion API bound to localhost and protecting credentials and local data.", links: ["swordcli","swordcliSource","swordcliDocs"] },
@@ -103,7 +104,7 @@
     if (host.includes("swordcli") || host === "cli.swordhall.tech") return "SwordCLI";
     if (host === "rover.swordhall.tech" || host.includes("weeding-robot")) return "RoboFarma";
     if (host === "sim.swordhall.tech") return "MechaSim";
-    if (host === "workbench.swordhall.tech") return "MechaSim Workbench";
+    if (host === "workbench.sim.swordhall.tech" || host === "workbench.swordhall.tech" || host === "mechasim.vercel.app") return "MechaSim Workbench";
     if (host === "swordhall.tech" || host === "www.swordhall.tech") return path.startsWith("/support") ? "SwordHall Support" : "SwordHall";
     return "SwordHall projects";
   };
