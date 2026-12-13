@@ -16,21 +16,85 @@
     swordcliReleases: { label: "SwordCLI releases", url: "https://github.com/BayazidHabibSiddikee/Sword-CLI/releases" },
     roverSource: { label: "RoboFarma source", url: "https://github.com/BayazidHabibSiddikee/Semi-Autonomous-Weeding-Robot" },
     swordnoteSource: { label: "SwordNote source", url: "https://github.com/BayazidHabibSiddikee/SwordNote" },
+    mechasimDocs: { label: "MechaSim documentation", url: "https://github.com/BayazidHabibSiddikee/MechaSim/tree/main/docs" },
+    swordcliDocs: { label: "SwordCLI documentation", url: "https://github.com/BayazidHabibSiddikee/Sword-CLI/tree/main/docs" },
+    mechasimIssues: { label: "MechaSim issues", url: "https://github.com/BayazidHabibSiddikee/MechaSim/issues" },
+    swordcliIssues: { label: "SwordCLI issues", url: "https://github.com/BayazidHabibSiddikee/Sword-CLI/issues" },
+    roverIssues: { label: "RoboFarma issues", url: "https://github.com/BayazidHabibSiddikee/Semi-Autonomous-Weeding-Robot/issues" },
+    swordnoteIssues: { label: "SwordNote issues", url: "https://github.com/BayazidHabibSiddikee/SwordNote/issues" },
+    projects: { label: "Project directory", url: "https://swordhall.tech/#projects" },
     contact: { label: "Contact SwordHall", url: "mailto:hello@swordhall.tech" }
   };
 
-  const answers = [
-    { id: "projects", question: "Show me all projects", answer: "Here are the places across the Hall. Each project has its own site or source repository.", links: ["swordhall","mechasim","swordcli","rover","kathchorki"] },
-    { id: "mechasim", question: "What is MechaSim?", answer: "MechaSim is an engineering workbench for fluid-power, electrical, control, PCB/ECAD and 3D Digital Twin workflows. Its product page explains current capabilities and the development roadmap. The interactive workbench is being hosted separately, so this guide does not pretend that it is already live at this address.", links: ["mechasim","mechasimSource"] },
-    { id: "design", question: "Where can I design and simulate?", answer: "MechaSim is the engineering project for circuit design and multi-domain simulation. Open its product page to see what is available, or inspect the source. The public workbench address will be added when its separate hosting is ready.", links: ["mechasim","mechasimSource"] },
-    { id: "swordcli", question: "What is SwordCLI?", answer: "SwordCLI is a terminal-first coding agent and engineering toolset. Its website explains the project, while GitHub contains the source and release information.", links: ["swordcli","swordcliSource","swordcliReleases"] },
-    { id: "rover", question: "Show me the robotics project", answer: "RoboFarma is an interactive AgriTech robotics lab featuring a simulated weeding rover, field experiments, crop vision and navigation work.", links: ["rover","roverSource"] },
-    { id: "kathchorki", question: "Where is Kathchorki?", answer: "Kathchorki is the creative shop for stories and wooden products. The shop is hosted separately; this guide only takes you there.", links: ["kathchorki"] },
-    { id: "downloads", question: "Where can I download software?", answer: "Use each project's release page to see what has actually been published. A roadmap may describe planned builds; only assets listed in Releases should be treated as downloadable releases.", links: ["mechasimReleases","swordcliReleases"] },
-    { id: "support", question: "How can I support the work?", answer: "The SwordHall support portal collects the available support routes, including RedotPay and SupportKori. You can also help by trying projects, reporting issues and sharing them with other builders.", links: ["support"] },
-    { id: "chatbot", question: "Are you a chatbot?", answer: "No. I am a small navigation guide with predefined questions and written answers. I do not call an AI model, accept free-form prompts, store a conversation, or send messages anywhere. I just help you find the right project or page.", links: ["swordhall"] },
-    { id: "contact", question: "How do I contact SwordHall?", answer: "For general enquiries, collaborations and questions, use the SwordHall contact address or open the support portal.", links: ["contact","support"] }
+  const questionGroups = [
+    {
+      id: "explore",
+      label: "Explore",
+      questions: [
+        { id: "swordhall", question: "What is SwordHall?", answer: "SwordHall is an independent digital studio building software, engineering tools, creative projects and experimental products. Each project has its own identity and home.", links: ["swordhall","projects"] },
+        { id: "all-projects", question: "Show me all projects", answer: "Explore the studio, engineering tools, robotics work and creative shop. Each destination has its own details and source information.", links: ["swordhall","mechasim","swordcli","rover","kathchorki","swordnoteSource"] },
+        { id: "kathchorki", question: "What is Kathchorki?", answer: "Kathchorki is the creative shop for stories and wooden products. Visit its own live website to explore what is available.", links: ["kathchorki"] },
+        { id: "buy-kathchorki", question: "Where can I buy stories or wooden products?", answer: "Kathchorki is the place for the stories and wood-based products. The shop runs separately from SwordHall.", links: ["kathchorki"] },
+        { id: "start", question: "Which project should I try first?", answer: "Choose by interest: MechaSim for mechatronics simulation, SwordCLI for terminal-based coding workflows, RoboFarma for agricultural robotics, SwordNote for STEM note-taking, or Kathchorki for stories and wooden products.", links: ["mechasim","swordcli","rover","swordnoteSource","kathchorki"] },
+        { id: "ecosystem", question: "Are these projects connected?", answer: "They are part of the SwordHall ecosystem, but each product has its own codebase and deployment. They are connected through the studio, not one shared application.", links: ["swordhall","support"] },
+        { id: "collaborate", question: "Can my team collaborate with SwordHall?", answer: "For partnerships, institutional use, engineering collaboration or a project discussion, contact SwordHall through the support portal.", links: ["support","contact"] }
+      ]
+    },
+    {
+      id: "products",
+      label: "Products",
+      questions: [
+        { id: "mechasim", question: "What is MechaSim?", answer: "MechaSim is a multi-domain engineering workbench for hydraulic and pneumatic systems, electrical and digital circuits, SPICE and power-electronics workflows, PLC/MCU work, FFT analysis, PCB/ECAD and 3D digital-twin foundations.", links: ["mechasim","mechasimSource"] },
+        { id: "mecha-domains", question: "What can I simulate in MechaSim?", answer: "The project README documents fluid-network and mechanical-dynamics solvers, closed-loop electrical and digital logic, live pressure/flow telemetry, circuit editing, playback, and SVG export. Check the product roadmap for features still in development.", links: ["mechasim","mechasimSource","mechasimDocs"] },
+        { id: "mecha-workbench", question: "Where is the MechaSim Workbench?", answer: "The product page explains MechaSim, while the interactive workbench is a separate web application with its own hosting. Use the product page for current status; the dedicated public workbench address will be linked once that deployment is published.", links: ["mechasim","mechasimSource"] },
+        { id: "mecha-desktop", question: "Can I download MechaSim?", answer: "Check the GitHub Releases page for published packages. Desktop qualification and packaging work may appear in the source before signed, production-ready installers are released.", links: ["mechasimReleases","mechasimSource"] },
+        { id: "swordcli", question: "What is SwordCLI?", answer: "SwordCLI is a local-first coding and engineering agent with terminal/TUI workflows and a companion web workspace. Its project includes developer, security and engineering tools.", links: ["swordcli","swordcliSource","swordcliReleases"] },
+        { id: "swordcli-local", question: "Does SwordCLI run locally?", answer: "Yes. The project documents a native Linux installation and an optional Docker deployment. It recommends keeping the companion API bound to localhost and protecting credentials and local data.", links: ["swordcli","swordcliSource","swordcliDocs"] },
+        { id: "robofarma", question: "What is RoboFarma?", answer: "RoboFarma is an interactive agricultural robotics lab around a weeding rover. The repository documents a React web control console, simulation and field experiments, as well as hardware-oriented navigation and safety systems.", links: ["rover","roverSource"] },
+        { id: "swordnote", question: "What is SwordNote?", answer: "SwordNote is a STEM smart notebook project. Its README describes an infinite canvas, handwriting recognition, equations-to-graphs, chemistry visualisation and sketch-to-CAD workflows.", links: ["swordnoteSource"] },
+        { id: "swordnote-web", question: "Can I use SwordNote in a browser?", answer: "The repository contains a Flutter web entry point, but a public SwordNote web deployment is not currently linked here. Follow the repository for the current build status.", links: ["swordnoteSource"] },
+        { id: "project-status", question: "Are all the projects finished?", answer: "No. These are actively evolving projects. The source repositories and product roadmaps are the best places to distinguish working features from experiments and planned work.", links: ["mechasimSource","swordcliSource","roverSource","swordnoteSource"] },
+        { id: "mecha-demo", question: "Can I watch a MechaSim demo?", answer: "Yes. The MechaSim repository includes demo videos and workbench screenshots. Open its documentation and README to see the current demonstrations.", links: ["mechasimDocs","mechasimSource"] },
+        { id: "mecha-education", question: "Is MechaSim useful for engineering students?", answer: "MechaSim brings several mechatronics domains into one workbench, including fluid power, electrical and digital systems, control and visualisation. Check the current roadmap before relying on a specific feature for coursework.", links: ["mechasim","mechasimDocs"] },
+        { id: "rover-hardware", question: "Is RoboFarma connected to real robotics hardware?", answer: "The repository documents a hardware-oriented rover architecture using a Raspberry Pi, ESP32 controller, sensors and ROS 2, alongside its web console and simulation work. Hardware operation requires the documented equipment and safety setup.", links: ["rover","roverSource"] },
+        { id: "swordnote-offline", question: "Does SwordNote work offline?", answer: "SwordNote's README describes an offline-by-default design philosophy. Actual offline availability can vary by feature, model and platform, so check the current app documentation.", links: ["swordnoteSource"] }
+      ]
+    },
+    {
+      id: "getting-started",
+      label: "Getting started",
+      questions: [
+        { id: "try", question: "How do I try a project?", answer: "Open the project's website first. For source-based software, check its README for requirements and setup steps before installing anything.", links: ["mechasim","swordcli","rover","swordhall"] },
+        { id: "docs", question: "Where can I find documentation?", answer: "Each project keeps its own documentation with its source. Start with the repository README, then open the docs folder or release notes for deeper setup and technical details.", links: ["mechasimDocs","swordcliDocs","roverSource","swordnoteSource"] },
+        { id: "downloads", question: "Where can I download software?", answer: "Use the project's Releases page and download only assets that have actually been published there. Source code and roadmap entries are not the same as ready-to-install packages.", links: ["mechasimReleases","swordcliReleases"] },
+        { id: "install-swordcli", question: "How do I install SwordCLI?", answer: "SwordCLI's website includes its installation route and the repository documents requirements and optional Docker setup. Read the current instructions before running the installer.", links: ["swordcli","swordcliDocs","swordcliSource"] },
+        { id: "contribute", question: "Can I contribute to a project?", answer: "Yes. Visit the relevant repository, read its contribution guidance and open an issue or pull request that follows the project's process.", links: ["mechasimSource","swordcliSource","roverSource","swordnoteSource"] },
+        { id: "bug-report", question: "How do I report a bug?", answer: "Open the relevant GitHub repository and create an issue with the project name, steps to reproduce, expected behaviour, actual behaviour, and screenshots or logs when safe to share.", links: ["mechasimIssues","swordcliIssues","roverIssues","swordnoteIssues"] },
+        { id: "privacy", question: "Do I need an account to browse these sites?", answer: "The public project pages can generally be browsed without creating an account. Individual application features may have their own setup or account requirements; check that project's instructions.", links: ["swordhall","mechasim","swordcli","rover"] },
+        { id: "licensing", question: "Are the projects open source?", answer: "Several engineering projects publish their source on GitHub. Licences and reuse conditions are defined per repository, so check the LICENSE file before using or redistributing code.", links: ["mechasimSource","swordcliSource","roverSource","swordnoteSource"] },
+        { id: "feature-request", question: "How can I request a new feature?", answer: "Open an issue in the repository for the project you mean. Describe the use case, the problem it solves and an example of the expected behaviour.", links: ["mechasimIssues","swordcliIssues","roverIssues","swordnoteIssues"] }
+      ]
+    },
+    {
+      id: "support",
+      label: "Support & contact",
+      questions: [
+        { id: "support", question: "How can I support SwordHall?", answer: "Open the SwordHall support portal to see the available support routes, including RedotPay and SupportKori. You can also help by testing projects, reporting bugs and sharing them with other builders.", links: ["support"] },
+        { id: "supportkori", question: "Can I support through SupportKori?", answer: "Yes. The support portal links to SupportKori. Open it to see the available support options and the current destination.", links: ["support"] },
+        { id: "redotpay", question: "Is RedotPay available?", answer: "RedotPay is listed as a support option in the SwordHall support portal. Open the portal to use the current payment link.", links: ["support"] },
+        { id: "contact", question: "How do I contact SwordHall?", answer: "For general enquiries, collaborations and questions, use the contact details on the SwordHall support page.", links: ["support","contact"] },
+        { id: "chatbot", question: "Are you a real chatbot?", answer: "No. I am SwordGuide, a small navigation guide with predefined questions and written answers. I do not run an AI model or hold a free-form conversation.", links: ["swordhall","support"] },
+        { id: "data", question: "Do you save my questions?", answer: "No. SwordGuide has no free-text input, conversation database or message analytics. Selecting a question only displays its built-in answer in your browser.", links: ["swordhall"] },
+        { id: "free-text", question: "Can I type my own question?", answer: "Not in this version. To keep the guide lightweight and predictable, it offers a curated set of questions. For something outside those topics, use the SwordHall support page.", links: ["support"] },
+        { id: "specific-support", question: "Where do I get help with a specific product?", answer: "Open that project's GitHub issue tracker for technical bugs and feature requests, or use the central SwordHall support portal for general enquiries.", links: ["mechasimIssues","swordcliIssues","roverIssues","swordnoteIssues","support"] },
+        { id: "sponsor", question: "Can I support one particular project?", answer: "The central support portal lists current contribution methods. For a project-specific sponsorship or collaboration, contact SwordHall and describe which project you want to support.", links: ["support","contact"] }
+      ]
+    }
   ];
+
+  const answers = questionGroups.flatMap((group) =>
+    group.questions.map((item) => ({ ...item, category: group.id }))
+  );
 
   const locationLabel = () => {
     const host = window.location.hostname.toLowerCase();
@@ -88,6 +152,10 @@
       .sg-message { max-width: 94%; padding: 11px 12px; border: 1px solid rgba(184,195,210,.12); border-radius: 12px 12px 12px 4px; background: rgba(255,255,255,.045); color: #d6dbe1; font-size: 12px; line-height: 1.65; }
       .sg-user { align-self: flex-end; max-width: 88%; border-color: rgba(239,162,27,.21); border-radius: 12px 12px 4px 12px; background: rgba(239,162,27,.09); color: #f5e9d1; }
       .sg-answer { align-self: flex-start; } .sg-kicker { margin: 3px 0 -5px; color: #818b98; font-size: 9px; font-weight: 700; letter-spacing: .13em; text-transform: uppercase; }
+      .sg-categories { display: flex; gap: 6px; overflow-x: auto; padding: 1px 0 3px; scrollbar-width: none; }
+      .sg-categories::-webkit-scrollbar { display: none; }
+      .sg-category { flex: 0 0 auto; min-height: 29px; padding: 6px 10px; border: 1px solid rgba(180,192,208,.15); border-radius: 999px; background: rgba(255,255,255,.025); color: #aeb8c4; font: 650 9px/1 ui-sans-serif, system-ui, sans-serif; cursor: pointer; white-space: nowrap; }
+      .sg-category[aria-pressed="true"] { border-color: rgba(239,162,27,.46); background: rgba(239,162,27,.11); color: #ffd17e; }
       .sg-questions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
       .sg-question { min-height: 37px; padding: 8px 10px; border: 1px solid rgba(180,192,208,.15); border-radius: 9px; background: rgba(255,255,255,.025); color: #cbd2da; text-align: left; font: 600 10px/1.35 ui-sans-serif, system-ui, sans-serif; cursor: pointer; transition: border-color .18s ease, background .18s ease, color .18s ease; }
       .sg-question:hover { border-color: rgba(239,162,27,.48); background: rgba(239,162,27,.07); color: #fff2d8; }
@@ -127,7 +195,8 @@
       </header>
       <div class="sg-body" id="sg-body" aria-live="polite" aria-relevant="additions text">
         <div class="sg-message sg-answer">I’m a small navigation guide, not a live chatbot. Pick a question and I’ll point you to the right place.</div>
-        <div class="sg-kicker">ASK A PREDEFINED QUESTION</div>
+        <div class="sg-kicker">CHOOSE A TOPIC · 39 QUICK ANSWERS</div>
+        <div class="sg-categories" id="sg-categories" aria-label="Question topics"></div>
         <div class="sg-questions" id="sg-questions"></div>
         <div class="sg-kicker">QUICK SHORTCUTS</div>
         <div class="sg-shortcuts" id="sg-shortcuts"></div>
@@ -141,6 +210,7 @@
   const closeButton = shadow.querySelector(".sg-close");
   const body = shadow.querySelector("#sg-body");
   const questionBox = shadow.querySelector("#sg-questions");
+  const categoryBox = shadow.querySelector("#sg-categories");
   const shortcutBox = shadow.querySelector("#sg-shortcuts");
   shadow.querySelector("#sg-context").textContent = locationLabel();
 
@@ -181,14 +251,34 @@
     body.scrollTop = body.scrollHeight;
   };
 
-  answers.forEach((item) => {
+  questionGroups.forEach((group, index) => {
     const button = document.createElement("button");
-    button.className = "sg-question";
+    button.className = "sg-category";
     button.type = "button";
-    button.textContent = item.question;
-    button.addEventListener("click", () => appendAnswer(item));
-    questionBox.appendChild(button);
+    button.textContent = group.label;
+    button.setAttribute("aria-pressed", String(index === 0));
+    button.addEventListener("click", () => renderQuestions(group.id));
+    categoryBox.appendChild(button);
   });
+
+  function renderQuestions(categoryId) {
+    questionBox.replaceChildren();
+    categoryBox.querySelectorAll(".sg-category").forEach((button, index) => {
+      const active = questionGroups[index].id === categoryId;
+      button.setAttribute("aria-pressed", String(active));
+    });
+    const group = questionGroups.find((item) => item.id === categoryId) || questionGroups[0];
+    group.questions.forEach((item) => {
+      const button = document.createElement("button");
+      button.className = "sg-question";
+      button.type = "button";
+      button.textContent = item.question;
+      button.addEventListener("click", () => appendAnswer(item));
+      questionBox.appendChild(button);
+    });
+  }
+
+  renderQuestions(questionGroups[0].id);
 
   ["swordhall", "mechasim", "swordcli", "rover", "kathchorki", "support"].forEach((key) => {
     const link = makeLink(key);
