@@ -179,6 +179,9 @@ class FleetNetwork:
             if not self.sequences.accept_rx(device_id, sequence):
                 raise FleetPacketError("replayed or out-of-order sequence")
             if payload.get("k") == "t":
+                # Preserve compact fields before replacing the wire payload with
+                # the dashboard-facing representation.
+                battery_pct = payload.get("b")
                 payload = {
                     "kind": "telemetry",
                     "state": str(payload.get("s", "UNKNOWN")),
@@ -192,10 +195,9 @@ class FleetNetwork:
                     "estop_ok": bool(payload.get("e", 0)),
                     "watchdog_ok": bool(payload.get("w", 0)),
                     "esp32_connected": bool(payload.get("p", 0)),
-                    "battery_pct": payload.get("b"),
                 }
-                if payload.get("b") is None:
-                    payload.pop("battery_pct", None)
+                if battery_pct is not None:
+                    payload["battery_pct"] = battery_pct
             with self._lock:
                 node = FleetNode(device_id, sequence, payload, time.monotonic() if now is None else now)
                 self.nodes[device_id] = node
