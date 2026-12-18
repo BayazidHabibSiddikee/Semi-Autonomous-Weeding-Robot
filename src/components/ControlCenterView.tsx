@@ -9,6 +9,7 @@ import {
   Bot,
   ChevronDown,
   Compass,
+  Download,
   Eye,
   Flame,
   Home,
@@ -24,6 +25,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sprout,
+  Users,
   Volume2,
   VolumeX,
   WifiOff,
@@ -32,10 +34,15 @@ import {
 } from 'lucide-react';
 import {
   AutoRechargeConfig,
+  BatteryDegradationModelId,
+  BatteryPhysicsConfig,
   BotCommandMode,
   BotRole,
   CreateMaintenanceWindowInput,
   CreateScheduleInput,
+  DEGRADATION_MODEL_PRESETS,
+  DISCHARGE_PROFILE_PRESETS,
+  DischargeRateProfileId,
   FleetDigitalTwinSimulator,
   FleetDigitalTwinSnapshot,
   LidarProfile,
@@ -61,10 +68,15 @@ import {
   FARM_ROAD_SEGMENTS,
   FARM_SUB_ZONES,
   FLOWER_GARDENS,
+  NEIGHBOR_FARMS,
 } from '../game/worldLayout';
+import { AudioEffectsMixerPanel } from './AudioEffectsMixerPanel';
 import { ChargingMaintenanceSchedulerPanel } from './ChargingMaintenanceSchedulerPanel';
+import { DailyRechargeAndBatteryHealthPanel } from './DailyRechargeAndBatteryHealthPanel';
 import { FleetBatteryDischargePanel } from './FleetBatteryDischargePanel';
+import { FleetPerformanceCurvesPanel } from './FleetPerformanceCurvesPanel';
 import { FleetPowerConsumptionTrendPanel } from './FleetPowerConsumptionTrendPanel';
+import { FieldTelemetryHeatmapsPanel } from './FieldTelemetryHeatmapsPanel';
 import { FpvLaserCameraWidget } from './FpvLaserCameraWidget';
 import { HardwareThermalLoadDiagnosticsPanel } from './HardwareThermalLoadDiagnosticsPanel';
 import { LogisticsManagerPanel } from './LogisticsManagerPanel';
@@ -74,6 +86,18 @@ import { RadarProximityWidget } from './RadarProximityWidget';
 import { SensorHealthPanel } from './SensorHealthPanel';
 import { SoilDiagnosticsDashboardPanel } from './SoilDiagnosticsDashboardPanel';
 import { WeedingPowerRateGaugePanel } from './WeedingPowerRateGaugePanel';
+import {
+  buildFleetTelemetryCsv,
+  computeFieldTelemetryHeatmaps,
+  triggerCsvDownload,
+} from '../game/fieldTelemetryAnalytics';
+import {
+  DailyRechargeScheduleState,
+  DailyRechargeSlot,
+  doesSlotMatchDay,
+  loadDailyRechargeSchedule,
+  saveDailyRechargeSchedule,
+} from '../services/dailyRechargeSchedule';
 
 interface Props {
   estopActive: boolean;
@@ -207,6 +231,13 @@ export const ControlCenterView: React.FC<Props> = ({
   });
   const [audioAlertFlash, setAudioAlertFlash] = useState<boolean>(false);
   const [lastAudioAlertBanner, setLastAudioAlertBanner] = useState<string | null>(null);
+  const [dailyScheduleState, setDailyScheduleState] = useState<DailyRechargeScheduleState>(() =>
+    loadDailyRechargeSchedule()
+  );
+
+  useEffect(() => {
+    saveDailyRechargeSchedule(dailyScheduleState);
+  }, [dailyScheduleState]);
 
   const prevBelowThresholdIdsRef = useRef<Set<string> | null>(null);
   const prevAutoRechargeTriggerCountRef = useRef<number>(snap.auto_recharge.total_triggers);
@@ -412,6 +443,32 @@ export const ControlCenterView: React.FC<Props> = ({
     }
   };
 
+  const handleUpdateBatteryPhysics = (
+    patch: Partial<BatteryPhysicsConfig>,
+    options?: { silentLog?: boolean; rebaselinePacks?: boolean }
+  ) => {
+    const next = sim.setBatteryPhysicsConfig(patch, {
+      rebaselinePacks: options?.rebaselinePacks,
+      silentAudit: options?.silentLog,
+    });
+    refreshNow();
+    if (!options?.silentLog) {
+      onLogEvent?.(
+        `[CHG-NODE Physics] Discharge profile ${next.dischargeProfile} (${next.dischargeMultiplier}x drive, ${next.toolLoadMultiplier}x tool) · Degradation ${next.degradationModel} (${next.baselineSohPct}% SoH, ${next.internalResistanceMohm} mΩ ESR).`
+      );
+    }
+  };
+
+  const handleBatteryLifecycleAction = (mode: 'recondition' | 'simulate_500_cycles') => {
+    const next = sim.applyFleetPackLifecycleAction(mode);
+    refreshNow();
+    onLogEvent?.(
+      mode === 'recondition'
+        ? `[CHG-NODE Packs] Reconditioned all fleet packs back to Fresh LiFePO4 (${next.baselineSohPct}% SoH).`
+        : `[CHG-NODE Packs] Simulated +500 deep cycles (Fleet avg SoH dropped to ${next.baselineSohPct}%, ESR ${next.internalResistanceMohm} mΩ).`
+    );
+  };
+
   const handleToggleBatteryAudioAlert = () => {
     const next = !batteryAudioAlertEnabled;
     setBatteryAudioAlertEnabled(next);
@@ -509,6 +566,9 @@ export const ControlCenterView: React.FC<Props> = ({
 
   const [laserExcisionNotice, setLaserExcisionNotice] = useState<string | null>(null);
   const handleTriggerLaserSweep = () => {
+    soundEngine.unlock();
+    soundEngine.playLaserActivation(1.15, 210);
+    window.setTimeout(() => soundEngine.playLaserExcisionComplete(), 210);
     const count = sim.triggerLaserExcisionSweep();
     refreshNow();
     setLaserExcisionNotice(`Laser Excision Sweep: ${count} weeds vaporized & heatmaps updated to cleared.`);
@@ -660,6 +720,73 @@ export const ControlCenterView: React.FC<Props> = ({
     refreshNow();
     onLogEvent?.(`[Shift Scheduler] Released ${deviceId} back onto active field shift.`);
   };
+
+  const executeDailyRechargeSlot = (slot: DailyRechargeSlot, automatic = false) => {
+    if (estopActive) {
+      onLogEvent?.(`[Daily Recharge] Held "${slot.label}" — Software E-Stop is active.`);
+      return;
+    }
+    const currentSnap = sim.getSnapshot();
+    const candidates = currentSnap.nodes
+      .filter(
+        (n) =>
+          (slot.scope === 'all' || n.role === slot.scope) &&
+          !n.payload.recharging &&
+          n.payload.battery_pct < slot.targetSocPct
+      )
+      .sort((a, b) => a.payload.battery_pct - b.payload.battery_pct)
+      .slice(0, Math.max(2, currentSnap.shift_scheduler.policy.maxConcurrentChargingBays));
+
+    for (const bot of candidates) {
+      sim.dispatchRobotForService(bot.device_id, 'charge_rotation');
+    }
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+      now.getDate()
+    ).padStart(2, '0')}`;
+    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(
+      2,
+      '0'
+    )}`;
+    setDailyScheduleState((prev) => ({
+      ...prev,
+      slots: prev.slots.map((s) =>
+        s.id === slot.id ? { ...s, lastRunDate: todayStr, lastRunTime: timeStr } : s
+      ),
+    }));
+    refreshNow();
+    onLogEvent?.(
+      `[Daily Recharge] ${automatic ? 'Auto-triggered' : 'Executed'} "${slot.label}" (${slot.energySource}) — dispatched ${candidates.length} unit(s) targeting ${slot.targetSocPct}% SoC.`
+    );
+  };
+
+  // Automatic daily recharge clock watcher (fires armed slots at their scheduled HH:MM once per day)
+  useEffect(() => {
+    if (!dailyScheduleState.autoDispatchEnabled || estopActive) return;
+    const checkDue = () => {
+      const now = new Date();
+      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(
+        now.getMinutes()
+      ).padStart(2, '0')}`;
+      const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+        now.getDate()
+      ).padStart(2, '0')}`;
+
+      const dueSlot = dailyScheduleState.slots.find(
+        (s) =>
+          s.enabled &&
+          s.startTime === hhmm &&
+          s.lastRunDate !== todayStr &&
+          doesSlotMatchDay(s, now)
+      );
+      if (dueSlot) {
+        executeDailyRechargeSlot(dueSlot, true);
+      }
+    };
+    checkDue();
+    const timer = window.setInterval(checkDue, 15000);
+    return () => window.clearInterval(timer);
+  });
 
   // Aggregated fleet & sector health metrics
   const {
@@ -1882,6 +2009,23 @@ export const ControlCenterView: React.FC<Props> = ({
               />
             </button>
 
+            <button
+              type="button"
+              onClick={() => {
+                const analytics = computeFieldTelemetryHeatmaps(snap);
+                const { csvText, rowCount, filename } = buildFleetTelemetryCsv(snap, analytics);
+                triggerCsvDownload(csvText, filename);
+                onLogEvent?.(
+                  `[Control Center] Exported ${rowCount} telemetry rows across ${analytics.summary.totalActiveFields} fields (${filename}).`
+                );
+              }}
+              className="px-3 py-2 rounded-md text-xs font-semibold bg-white border border-[#174D36]/20 text-[#174D36] hover:bg-[#EEF6F0] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              title="Download CSV of tractor slip rates, battery discharge, and kinematic error vectors across all active fields"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export CSV</span>
+            </button>
+
             {onOpenSimulationLab && (
               <button
                 type="button"
@@ -2658,8 +2802,8 @@ export const ControlCenterView: React.FC<Props> = ({
                   : `● Armed (<${snap.auto_recharge.threshold_pct}% -> ${snap.auto_recharge.resume_target_pct}%)`}
               </span>
             </div>
-            <p className="text-xs text-[#526457] mt-0.5 tabular-nums">
-              Automatically overrides active field patrol and routes any fleet unit below {snap.auto_recharge.threshold_pct}% SoC to a Charging Station Bay until {snap.auto_recharge.resume_target_pct}% recovery.
+              <p className="text-xs text-[#526457] mt-0.5 tabular-nums">
+              Routes fleet units below {snap.auto_recharge.threshold_pct}% SoC to CHG-NODE bays until {snap.auto_recharge.resume_target_pct}% recovery · Profile: <strong className="text-[#17211D]">{snap.battery_physics.config.dischargeMultiplier.toFixed(2)}x drain</strong> · Pack Avg SoH: <strong className={snap.battery_physics.avg_soh_pct < 80 ? 'text-rose-700' : snap.battery_physics.avg_soh_pct < 90 ? 'text-amber-700' : 'text-[#174D36]'}>{snap.battery_physics.avg_soh_pct}%</strong> ({snap.battery_physics.effective_pack_wh} Wh eff)
             </p>
           </div>
 
@@ -2819,11 +2963,370 @@ export const ControlCenterView: React.FC<Props> = ({
             )}
           </div>
             </div>
+
+            {/* Customizable Discharge Rate Profiles & Battery Degradation Model */}
+            <div className="mt-4 pt-3.5 border-t border-[#174D36]/10 grid grid-cols-1 xl:grid-cols-2 gap-4 text-xs">
+              {/* Sub-panel A: Discharge Rate Profile */}
+              <div className="rounded-md border border-[#174D36]/12 bg-[#FBF9F4] p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-[#17211D] flex items-center gap-1.5">
+                      <Zap className="w-3.5 h-3.5 text-amber-700" />
+                      <span>Charging Node Discharge Rate Profile</span>
+                    </div>
+                    <p className="text-[11px] text-[#526457]">
+                      Tune drive traction, avionics hotel load, and actuator discharge scales across CHG-NODE dispatches.
+                    </p>
+                  </div>
+                  <span className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded bg-white border border-[#174D36]/15 text-[#174D36] tabular-nums">
+                    Eff {snap.battery_physics.effective_drain_multiplier.toFixed(2)}x drain
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {(
+                    [
+                      { id: 'eco_cruise', label: 'Eco 0.72x' },
+                      { id: 'standard_patrol', label: 'Standard 1.0x' },
+                      { id: 'heavy_tillage', label: 'Heavy 1.45x' },
+                      { id: 'custom', label: 'Custom' },
+                    ] as Array<{ id: DischargeRateProfileId; label: string }>
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleUpdateBatteryPhysics({ dischargeProfile: opt.id })}
+                      className={`px-2 py-1.5 rounded border text-[11px] font-semibold cursor-pointer transition-colors ${
+                        snap.battery_physics.config.dischargeProfile === opt.id
+                          ? 'bg-[#174D36] border-[#174D36] text-white'
+                          : 'bg-white border-[#174D36]/15 text-[#526457] hover:text-[#17211D]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <label className="space-y-1 text-[#526457]">
+                    <span className="flex items-center justify-between font-mono text-[11px] tabular-nums">
+                      <span>Drive Scale</span>
+                      <span className="font-semibold text-[#17211D]">
+                        {snap.battery_physics.config.dischargeMultiplier.toFixed(2)}x
+                      </span>
+                    </span>
+                    <input
+                      aria-label="Drive traction discharge rate multiplier"
+                      type="range"
+                      min={0.4}
+                      max={2.5}
+                      step={0.05}
+                      value={snap.battery_physics.config.dischargeMultiplier}
+                      onChange={(e) =>
+                        handleUpdateBatteryPhysics(
+                          { dischargeMultiplier: Number(e.target.value) },
+                          { silentLog: true }
+                        )
+                      }
+                      onPointerUp={(e) =>
+                        handleUpdateBatteryPhysics({
+                          dischargeMultiplier: Number((e.target as HTMLInputElement).value),
+                        })
+                      }
+                      className="cc-range-slider w-full accent-[#174D36] cursor-pointer"
+                    />
+                  </label>
+
+                  <label className="space-y-1 text-[#526457]">
+                    <span className="flex items-center justify-between font-mono text-[11px] tabular-nums">
+                      <span>Avionics Idle</span>
+                      <span className="font-semibold text-[#17211D]">
+                        {snap.battery_physics.config.idleHotelMultiplier.toFixed(2)}x
+                      </span>
+                    </span>
+                    <input
+                      aria-label="Avionics idle hotel discharge multiplier"
+                      type="range"
+                      min={0.5}
+                      max={2.0}
+                      step={0.05}
+                      value={snap.battery_physics.config.idleHotelMultiplier}
+                      onChange={(e) =>
+                        handleUpdateBatteryPhysics(
+                          { idleHotelMultiplier: Number(e.target.value) },
+                          { silentLog: true }
+                        )
+                      }
+                      onPointerUp={(e) =>
+                        handleUpdateBatteryPhysics({
+                          idleHotelMultiplier: Number((e.target as HTMLInputElement).value),
+                        })
+                      }
+                      className="cc-range-slider w-full accent-[#174D36] cursor-pointer"
+                    />
+                  </label>
+
+                  <label className="space-y-1 text-[#526457]">
+                    <span className="flex items-center justify-between font-mono text-[11px] tabular-nums">
+                      <span>Laser / Tool</span>
+                      <span className="font-semibold text-[#17211D]">
+                        {snap.battery_physics.config.toolLoadMultiplier.toFixed(2)}x
+                      </span>
+                    </span>
+                    <input
+                      aria-label="Laser and tool discharge multiplier"
+                      type="range"
+                      min={0.5}
+                      max={2.2}
+                      step={0.05}
+                      value={snap.battery_physics.config.toolLoadMultiplier}
+                      onChange={(e) =>
+                        handleUpdateBatteryPhysics(
+                          { toolLoadMultiplier: Number(e.target.value) },
+                          { silentLog: true }
+                        )
+                      }
+                      onPointerUp={(e) =>
+                        handleUpdateBatteryPhysics({
+                          toolLoadMultiplier: Number((e.target as HTMLInputElement).value),
+                        })
+                      }
+                      className="cc-range-slider w-full accent-[#174D36] cursor-pointer"
+                    />
+                  </label>
+                </div>
+
+                <div className="text-[11px] text-[#526457] font-mono tabular-nums pt-0.5">
+                  {snap.battery_physics.config.dischargeProfile !== 'custom'
+                    ? DISCHARGE_PROFILE_PRESETS[snap.battery_physics.config.dischargeProfile].description
+                    : `Custom power curve: ${snap.battery_physics.config.dischargeMultiplier.toFixed(2)}x traction · ${snap.battery_physics.config.idleHotelMultiplier.toFixed(2)}x idle · ${snap.battery_physics.config.toolLoadMultiplier.toFixed(2)}x tool`}
+                </div>
+              </div>
+
+              {/* Sub-panel B: Battery Degradation & Pack Health Model */}
+              <div className="rounded-md border border-[#174D36]/12 bg-[#FBF9F4] p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-[#17211D] flex items-center gap-1.5">
+                      <Battery className="w-3.5 h-3.5 text-[#174D36]" />
+                      <span>Pack Degradation &amp; SoH Aging Model</span>
+                    </div>
+                    <p className="text-[11px] text-[#526457]">
+                      Models usable Wh fade, internal ESR voltage sag, and cycle/thermal wear at CHG-NODE.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleBatteryLifecycleAction('simulate_500_cycles')}
+                      className="px-2 py-1 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 text-[10.5px] font-semibold cursor-pointer"
+                      title="Simulate +500 deep charge/discharge cycles across fleet packs"
+                    >
+                      +500 Cycles
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleBatteryLifecycleAction('recondition')}
+                      className="px-2 py-1 rounded border border-[#174D36]/20 bg-white hover:bg-[#EAE5D5] text-[#174D36] text-[10.5px] font-semibold cursor-pointer"
+                      title="Recondition all packs back to Fresh LiFePO4 99.5% SoH"
+                    >
+                      Recondition
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                  {(
+                    [
+                      { id: 'fresh_pack', label: 'Fresh 99.5%' },
+                      { id: 'nominal_field', label: 'Nominal 94%' },
+                      { id: 'aged_fleet', label: 'Aged 81.5%' },
+                      { id: 'accelerated_stress', label: 'Stress 74%' },
+                      { id: 'custom', label: 'Custom' },
+                    ] as Array<{ id: BatteryDegradationModelId; label: string }>
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => handleUpdateBatteryPhysics({ degradationModel: m.id })}
+                      className={`px-2 py-1.5 rounded border text-[11px] font-semibold cursor-pointer transition-colors ${
+                        snap.battery_physics.config.degradationModel === m.id
+                          ? 'bg-[#174D36] border-[#174D36] text-white'
+                          : 'bg-white border-[#174D36]/15 text-[#526457] hover:text-[#17211D]'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <label className="space-y-1 text-[#526457]">
+                    <span className="flex items-center justify-between font-mono text-[11px] tabular-nums">
+                      <span>Baseline SoH</span>
+                      <span className="font-semibold text-[#17211D]">
+                        {snap.battery_physics.config.baselineSohPct.toFixed(1)}%
+                      </span>
+                    </span>
+                    <input
+                      aria-label="Baseline battery State of Health percentage"
+                      type="range"
+                      min={55}
+                      max={100}
+                      step={0.5}
+                      value={snap.battery_physics.config.baselineSohPct}
+                      onChange={(e) =>
+                        handleUpdateBatteryPhysics(
+                          { baselineSohPct: Number(e.target.value) },
+                          { silentLog: true }
+                        )
+                      }
+                      onPointerUp={(e) =>
+                        handleUpdateBatteryPhysics({
+                          baselineSohPct: Number((e.target as HTMLInputElement).value),
+                        })
+                      }
+                      className="cc-range-slider w-full accent-[#174D36] cursor-pointer"
+                    />
+                  </label>
+
+                  <label className="space-y-1 text-[#526457]">
+                    <span className="flex items-center justify-between font-mono text-[11px] tabular-nums">
+                      <span>Pack ESR</span>
+                      <span className="font-semibold text-[#17211D]">
+                        {snap.battery_physics.config.internalResistanceMohm} mΩ
+                      </span>
+                    </span>
+                    <input
+                      aria-label="Battery internal resistance milliohms"
+                      type="range"
+                      min={35}
+                      max={250}
+                      step={2}
+                      value={snap.battery_physics.config.internalResistanceMohm}
+                      onChange={(e) =>
+                        handleUpdateBatteryPhysics(
+                          { internalResistanceMohm: Number(e.target.value) },
+                          { silentLog: true }
+                        )
+                      }
+                      onPointerUp={(e) =>
+                        handleUpdateBatteryPhysics({
+                          internalResistanceMohm: Number((e.target as HTMLInputElement).value),
+                        })
+                      }
+                      className="cc-range-slider w-full accent-amber-600 cursor-pointer"
+                    />
+                  </label>
+
+                  <label className="space-y-1 text-[#526457]">
+                    <span className="flex items-center justify-between font-mono text-[11px] tabular-nums">
+                      <span>Cycle Fade</span>
+                      <span className="font-semibold text-[#17211D]">
+                        {snap.battery_physics.config.cycleFadePer100Pct.toFixed(2)}%/cyc
+                      </span>
+                    </span>
+                    <input
+                      aria-label="Cycle fade per full 100 percent charge cycle"
+                      type="range"
+                      min={0.01}
+                      max={0.45}
+                      step={0.01}
+                      value={snap.battery_physics.config.cycleFadePer100Pct}
+                      onChange={(e) =>
+                        handleUpdateBatteryPhysics(
+                          { cycleFadePer100Pct: Number(e.target.value) },
+                          { silentLog: true }
+                        )
+                      }
+                      onPointerUp={(e) =>
+                        handleUpdateBatteryPhysics({
+                          cycleFadePer100Pct: Number((e.target as HTMLInputElement).value),
+                        })
+                      }
+                      className="cc-range-slider w-full accent-rose-600 cursor-pointer"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums pt-0.5 text-[#526457]">
+                  <span>
+                    Effective: <strong className="text-[#17211D]">{snap.battery_physics.effective_pack_wh}</strong> / {snap.battery_physics.nominal_pack_wh} Wh
+                  </span>
+                  <span>
+                    Avg ESR: <strong className="text-[#17211D]">{snap.battery_physics.avg_esr_mohm} mΩ</strong>
+                  </span>
+                  <span>
+                    Min SoH: <strong className={snap.battery_physics.min_soh_pct < 80 ? 'text-rose-700' : 'text-[#17211D]'}>{snap.battery_physics.min_soh_bot_id} ({snap.battery_physics.min_soh_pct}%)</strong>
+                  </span>
+                  <span>
+                    Cycles: <strong className="text-[#17211D]">{snap.battery_physics.total_cycles.toLocaleString()}</strong>
+                  </span>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </section>
 
-      {/* Row 1c-1b: Automated Battery Charging & Maintenance Shift Rotation Scheduler */}
+      {/* Row 1c-1b: Automated Daily Recharge Schedule & Predictive Battery Health Monitor */}
+      <DailyRechargeAndBatteryHealthPanel
+        nodes={snap.nodes}
+        batteryPhysics={snap.battery_physics}
+        selectedBotId={selectedBotId}
+        estopActive={estopActive}
+        scheduleState={dailyScheduleState}
+        onSelectBot={setSelectedBotId}
+        onToggleAutoDispatch={() =>
+          setDailyScheduleState((prev) => ({
+            ...prev,
+            autoDispatchEnabled: !prev.autoDispatchEnabled,
+          }))
+        }
+        onAddSlot={(slotInput) => {
+          const created: DailyRechargeSlot = {
+            ...slotInput,
+            id: `daily-slot-${Date.now().toString(36)}`,
+          };
+          setDailyScheduleState((prev) => ({
+            ...prev,
+            slots: [...prev.slots, created].sort((a, b) =>
+              a.startTime.localeCompare(b.startTime)
+            ),
+          }));
+          onLogEvent?.(
+            `[Daily Recharge] Added "${created.label}" (${created.startTime}–${created.endTime} · ${created.energySource} · ${created.targetSocPct}% SoC).`
+          );
+        }}
+        onUpdateSlotTime={(id, field, value) =>
+          setDailyScheduleState((prev) => ({
+            ...prev,
+            slots: prev.slots.map((s) => (s.id === id ? { ...s, [field]: value } : s)),
+          }))
+        }
+        onToggleSlot={(id) =>
+          setDailyScheduleState((prev) => ({
+            ...prev,
+            slots: prev.slots.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)),
+          }))
+        }
+        onRunSlotNow={(id) => {
+          const slot = dailyScheduleState.slots.find((s) => s.id === id);
+          if (slot) executeDailyRechargeSlot(slot, false);
+        }}
+        onDeleteSlot={(id) =>
+          setDailyScheduleState((prev) => ({
+            ...prev,
+            slots: prev.slots.filter((s) => s.id !== id),
+          }))
+        }
+        onDispatchBalancePack={(deviceId) => {
+          handleDispatchService(deviceId, 'charge_rotation');
+        }}
+        onBatteryLifecycleAction={handleBatteryLifecycleAction}
+      />
+
+      {/* Row 1c-1c: Automated Battery Charging & Maintenance Shift Rotation Scheduler */}
       <ChargingMaintenanceSchedulerPanel
         summary={snap.shift_scheduler}
         estopActive={estopActive}
@@ -2859,6 +3362,23 @@ export const ControlCenterView: React.FC<Props> = ({
         onUpdateThresholds={handleUpdateThermalLoadThresholds}
         onToggleStressTest={handleToggleThermalStressTest}
         onDispatchCommand={handleDispatchCommand}
+        onVerifyCalibrationPulse={(deviceId) => {
+          onLogEvent?.(
+            `[Optical Verification] Calibration pulse triggered on ${deviceId} belly-cam targeting reticle.`
+          );
+        }}
+        onLogEvent={onLogEvent}
+      />
+
+      {/* Row 1c-4: Real-Time Performance Curves (Motor Temp, Laser Firing Voltage & Wheel Slip) */}
+      <FleetPerformanceCurvesPanel
+        performance={snap.performance_monitoring}
+        thermalConfig={snap.thermal_load_diagnostics.config}
+        nodes={snap.nodes}
+        selectedBotId={selectedBotId}
+        estopActive={estopActive}
+        onSelectBot={setSelectedBotId}
+        onTriggerLaserSweep={handleTriggerLaserSweep}
       />
 
       {/* Row 1d: Weed Detection & Laser Excision System Control Card */}
@@ -3605,7 +4125,7 @@ export const ControlCenterView: React.FC<Props> = ({
                               ? `${node.payload.feed_cycles_completed ?? 0} trips`
                               : `${node.weeds_cleared}w`}
                           </td>
-                          <td className="py-1.5 px-2 text-right font-mono tabular-nums">
+                          <td className="py-1.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
                             <span
                               className={
                                 node.payload.battery_pct < snap.auto_recharge.threshold_pct
@@ -3616,6 +4136,9 @@ export const ControlCenterView: React.FC<Props> = ({
                               }
                             >
                               {node.payload.battery_pct}%
+                            </span>
+                            <span className="ml-1 text-[10px] text-[#526457]">
+                              ({node.payload.battery_soh_pct.toFixed(0)}% SoH)
                             </span>
                           </td>
                           <td className="py-1.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
@@ -3869,6 +4392,185 @@ export const ControlCenterView: React.FC<Props> = ({
         }}
         estopActive={estopActive}
       />
+
+      {/* Row 2c-2: Live D3 Telemetry Heatmaps (Slip Rates, Battery Discharge & Kinematic Error Vectors) + CSV Export */}
+      <FieldTelemetryHeatmapsPanel
+        snapshot={snap}
+        onExportTelemetry={(rowCount, filename) =>
+          onLogEvent?.(
+            `[Control Center] Exported ${rowCount} CSV telemetry rows across all active fields (${filename}).`
+          )
+        }
+      />
+
+      {/* Row 2d: Neighboring Manual Farms & Perimeter Crop Security */}
+      <section className="bg-white border border-[#174D36]/12 rounded-lg p-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#174D36]/10 pb-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Users className="w-4 h-4 text-[#174D36] shrink-0" />
+              <h2 className="text-base font-semibold text-[#17211D]">
+                Neighboring Manual Farms &amp; Crop Protection
+              </h2>
+            </div>
+            <p className="text-xs text-[#526457] tabular-nums mt-0.5">
+              {NEIGHBOR_FARMS.length} adjacent manual homesteads · {snap.neighbor_security.active_trespassers} trespassing · {snap.neighbor_security.total_snatched_crops} crops snatched · {snap.neighbor_security.total_damaged_crops} beds damaged · {snap.neighbor_security.total_deterred} deterred
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={estopActive}
+              onClick={() => {
+                const targetFarmer =
+                  snap.neighbor_security.farmers.find((f) => f.insideOurEstate) ??
+                  snap.neighbor_security.farmers[0];
+                const tx = targetFarmer ? targetFarmer.xM : NEIGHBOR_FARMS[0].centerX * 0.72;
+                const tz = targetFarmer ? targetFarmer.zM : NEIGHBOR_FARMS[0].centerZ * 0.72;
+                const botId = sim.dispatchPatrolToCoordinate(
+                  tx,
+                  tz,
+                  targetFarmer ? `Intercept ${targetFarmer.name}` : 'Border perimeter sweep'
+                );
+                refreshNow();
+                onLogEvent?.(
+                  botId
+                    ? `[Border Patrol] Dispatched ${botId} to perimeter sector (${tx.toFixed(1)}m, ${tz.toFixed(1)}m).`
+                    : '[Border Patrol] No online scout/guard unit available to dispatch.'
+                );
+              }}
+              className="px-3 py-1.5 rounded-md bg-[#174D36] hover:bg-[#1f6246] disabled:opacity-45 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <ShieldAlert className="w-3.5 h-3.5 text-amber-300" />
+              <span>Dispatch Scout Patrol</span>
+            </button>
+            {onOpenSimulationLab && (
+              <button
+                type="button"
+                onClick={onOpenSimulationLab}
+                className="px-3 py-1.5 rounded-md bg-[#F5F2E8] hover:bg-[#EAE5D5] text-[#17211D] text-xs font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              >
+                <span>Open 3D Lab</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {NEIGHBOR_FARMS.map((farm) => {
+              const liveFarmers = snap.neighbor_security.farmers.filter((f) => f.farmId === farm.id);
+              const trespasser = liveFarmers.find((f) => f.insideOurEstate);
+              return (
+                <div
+                  key={farm.id}
+                  className={`rounded-lg border p-3 space-y-2 ${
+                    trespasser
+                      ? 'border-rose-300 bg-rose-50/60'
+                      : 'border-[#174D36]/12 bg-[#FBF9F4]'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-[#17211D] truncate">{farm.farmName}</div>
+                      <div className="text-[11px] text-[#526457]">
+                        {farm.cropFocus} · {farm.farmingStyle}
+                      </div>
+                    </div>
+                    <span
+                      className={`text-[10.5px] font-mono font-semibold whitespace-nowrap ${
+                        trespasser ? 'text-rose-700' : 'text-[#174D36]'
+                      }`}
+                    >
+                      {trespasser ? 'TRESPASSING' : 'OWN PLOT'}
+                    </span>
+                  </div>
+
+                  <div className="border-t border-[#174D36]/10 pt-2 space-y-1 text-[11px] font-mono tabular-nums">
+                    {liveFarmers.length > 0 ? (
+                      liveFarmers.map((f) => (
+                        <div key={f.id} className="flex items-center justify-between gap-2">
+                          <span className="text-[#17211D] truncate">{f.name}</span>
+                          <span
+                            className={
+                              f.state === 'snatching_crop' || f.state === 'damaging_crop'
+                                ? 'text-rose-700 font-semibold'
+                                : f.state === 'approaching_border'
+                                ? 'text-amber-700'
+                                : f.state === 'fleeing'
+                                ? 'text-emerald-700'
+                                : 'text-[#526457]'
+                            }
+                          >
+                            {f.state === 'working_own_farm'
+                              ? 'Hoeing own plot'
+                              : f.state === 'approaching_border'
+                              ? `Crossing -> ${f.targetFieldId ?? 'border'}`
+                              : f.state === 'snatching_crop'
+                              ? `Snatching (${f.totalSnatched})`
+                              : f.state === 'damaging_crop'
+                              ? `Damaging (${f.totalDamaged})`
+                              : f.state === 'fleeing'
+                              ? 'Chased off'
+                              : 'Returning'}
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="flex items-center justify-between gap-2 text-[#526457]">
+                        <span>{farm.farmerNames.join(' · ')}</span>
+                        <span>3D Lab sync ready</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="lg:col-span-5 bg-[#F7F8F2] border border-[#174D36]/10 rounded-lg p-3 flex flex-col justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 border-b border-[#174D36]/10 pb-2">
+              <span className="text-xs font-semibold text-[#17211D]">
+                Perimeter Intrusion &amp; Damage Feed
+              </span>
+              <span className="text-[11px] font-mono tabular-nums text-[#526457]">
+                {snap.neighbor_security.recent_incidents.length} logged
+              </span>
+            </div>
+            <div className="h-44 overflow-y-auto font-mono text-[11px] space-y-1.5">
+              {snap.neighbor_security.recent_incidents.length === 0 ? (
+                <div className="text-[#526457] leading-relaxed">
+                  No neighbor border intrusions recorded yet. Open 3D Simulation Lab to observe live manual farms and crop-snatch patrols, or trigger a raid from the Neighbors drawer.
+                </div>
+              ) : (
+                snap.neighbor_security.recent_incidents.map((ev) => {
+                  const tone =
+                    ev.kind === 'snatch' || ev.kind === 'damage'
+                      ? 'text-rose-700'
+                      : ev.kind === 'deterred'
+                      ? 'text-[#174D36]'
+                      : 'text-amber-700';
+                  return (
+                    <div key={ev.id} className="leading-snug text-[#17211D]">
+                      <span className="text-[#718071] tabular-nums">[{ev.timestamp}]</span>{' '}
+                      <span className={`font-semibold uppercase ${tone}`}>{ev.kind}</span>{' '}
+                      <span>
+                        {ev.farmerName} ({ev.farmName.split(' ')[0]}) in {ev.fieldId.toUpperCase()}
+                        {ev.botId ? ` — deterred by ${ev.botId}` : ''}
+                      </span>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Row 2e: Web Audio API Synthesizer & Multi-Channel Effects Mixer */}
+      <AudioEffectsMixerPanel onLogEvent={onLogEvent} />
 
       {/* Row 3: 12-Sector Environmental Sensor Health & Security Audit Stream */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">

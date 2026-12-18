@@ -63,6 +63,258 @@
         }
       },
       "required": ["ownerId", "fieldOrder", "createdAt", "updatedAt"]
+    },
+    "RoverOrder": {
+      "title": "RoverOrder",
+      "description": "Immutable hardware procurement receipt with sanitized non-sensitive payment summary and totals.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the buyer who owns this order.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderNumber": {
+          "type": "string",
+          "description": "Human-readable order code.",
+          "minLength": 4,
+          "maxLength": 32
+        },
+        "roverName": {
+          "type": "string",
+          "description": "Rover assembly name associated with the hardware BOM.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["card_sandbox", "po_net30", "ach_wire", "cod_depot"],
+          "description": "Selected payment rail."
+        },
+        "paymentSummary": {
+          "type": "string",
+          "description": "Masked non-sensitive payment label (e.g. Visa ending in last4 or Net-30 PO number).",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["paid_sandbox", "pending_po_invoice", "pending_wire", "cod_reserved"],
+          "description": "Order settlement state."
+        },
+        "shippingTier": {
+          "type": "string",
+          "enum": ["ground", "express_air", "depot_pickup"],
+          "description": "Fulfillment shipping method."
+        },
+        "shippingRegion": {
+          "type": "string",
+          "description": "City/region destination label without full street PII.",
+          "minLength": 2,
+          "maxLength": 96
+        },
+        "itemCount": {
+          "type": "integer",
+          "description": "Total hardware unit count in the order."
+        },
+        "subtotalUsd": {
+          "type": "number",
+          "description": "Pre-discount hardware subtotal in USD."
+        },
+        "discountUsd": {
+          "type": "number",
+          "description": "Applied grant or builder credit discount in USD."
+        },
+        "shippingUsd": {
+          "type": "number",
+          "description": "Fulfillment freight cost in USD."
+        },
+        "taxUsd": {
+          "type": "number",
+          "description": "Calculated sales tax in USD."
+        },
+        "totalUsd": {
+          "type": "number",
+          "description": "Final order total in USD."
+        },
+        "lineSummary": {
+          "type": "array",
+          "description": "Bounded summary lines of purchased SKUs (1..24 strings)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the order was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the order was recorded."
+        }
+      },
+      "required": [
+        "ownerId",
+        "orderNumber",
+        "roverName",
+        "paymentMethod",
+        "paymentSummary",
+        "paymentStatus",
+        "shippingTier",
+        "shippingRegion",
+        "itemCount",
+        "subtotalUsd",
+        "discountUsd",
+        "shippingUsd",
+        "taxUsd",
+        "totalUsd",
+        "lineSummary",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CareerProfile": {
+      "title": "CareerProfile",
+      "description": "Server-validated AgriFarma player career progression, Farm Coin wallet, regional settings, and unlocked parts.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "coins": { "type": "integer" },
+        "totalCoinsEarned": { "type": "integer" },
+        "farmStage": { "type": "integer" },
+        "activeRegion": {
+          "type": "string",
+          "enum": ["temperate", "himalayan", "tropical", "arid"]
+        },
+        "activeSeason": {
+          "type": "string",
+          "enum": ["spring", "summer", "monsoon", "winter"]
+        },
+        "weedsCleared": { "type": "integer" },
+        "cropsHarvested": { "type": "integer" },
+        "intrudersDeterred": { "type": "integer" },
+        "seedsStock": { "type": "integer" },
+        "waterReserveL": { "type": "number" },
+        "unlockedParts": { "type": "array" },
+        "claimedRewardIds": { "type": "array" },
+        "activeBotDesignId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "coins",
+        "totalCoinsEarned",
+        "farmStage",
+        "activeRegion",
+        "activeSeason",
+        "weedsCleared",
+        "cropsHarvested",
+        "intrudersDeterred",
+        "seedsStock",
+        "waterReserveL",
+        "unlockedParts",
+        "claimedRewardIds",
+        "activeBotDesignId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BotDesignRecord": {
+      "title": "BotDesignRecord",
+      "description": "Saved custom GearBlocks snap-grid bot, Main Assembly logic graph, and electronics circuit revision.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "designId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "regionTag": {
+          "type": "string",
+          "enum": ["temperate", "himalayan", "tropical", "arid"]
+        },
+        "blocksJson": { "type": "string", "minLength": 2, "maxLength": 32768 },
+        "graphJson": { "type": "string", "minLength": 2, "maxLength": 32768 },
+        "circuitJson": { "type": "string", "minLength": 2, "maxLength": 16384 },
+        "revisionSha256": { "type": "string", "minLength": 8, "maxLength": 64 },
+        "mechacadStatus": {
+          "type": "string",
+          "enum": ["unverified", "verified_matching_revision"]
+        },
+        "totalMassKg": { "type": "number" },
+        "powerDrawW": { "type": "number" },
+        "deployedToFarm": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "designId",
+        "name",
+        "regionTag",
+        "blocksJson",
+        "graphJson",
+        "circuitJson",
+        "revisionSha256",
+        "mechacadStatus",
+        "totalMassKg",
+        "powerDrawW",
+        "deployedToFarm",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CoinLedgerEntry": {
+      "title": "CoinLedgerEntry",
+      "description": "Immutable append-only Farm Coin transaction receipt.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "txId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "starter_grant",
+            "weed_clear",
+            "crop_harvest",
+            "crop_sale",
+            "intruder_deter",
+            "contract_reward",
+            "stage_unlock",
+            "part_purchase",
+            "supply_purchase",
+            "repair"
+          ]
+        },
+        "deltaCoins": { "type": "integer" },
+        "balanceAfter": { "type": "integer" },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "txId", "kind", "deltaCoins", "balanceAfter", "summary", "createdAt"]
     }
   },
   "firestore": {
@@ -73,6 +325,22 @@
     "/users/{userId}/missionPrefs/{prefId}": {
       "schema": { "$ref": "#/entities/MissionPreference" },
       "description": "Per-user mission priority queue order."
+    },
+    "/users/{userId}/roverOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/RoverOrder" },
+      "description": "Per-user immutable hardware procurement order receipts."
+    },
+    "/users/{userId}/careerProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/CareerProfile" },
+      "description": "Per-user AgriFarma career progression, Farm Coin wallet, and inventory."
+    },
+    "/users/{userId}/botDesigns/{designId}": {
+      "schema": { "$ref": "#/entities/BotDesignRecord" },
+      "description": "Per-user custom snap-grid robot designs, node programs, and circuit manifests."
+    },
+    "/users/{userId}/coinLedger/{txId}": {
+      "schema": { "$ref": "#/entities/CoinLedgerEntry" },
+      "description": "Per-user immutable Farm Coin audit ledger entries."
     }
   }
 }

@@ -33,10 +33,14 @@ import {
   Radar,
   RotateCcw,
   RadioTower,
+  ScanSearch,
+  ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Sprout,
   Terminal,
   Trash2,
+  Users,
   Video,
   Volume2,
   VolumeX,
@@ -66,6 +70,12 @@ import {
   buildFarmAnimalsSystem,
   RoverAnimalContext,
 } from '../game/farmAnimalsSystem';
+import {
+  buildNeighborFarmsSystem,
+  NeighborFarmerSnapshot,
+  NeighborFarmsHandle,
+  NeighborFarmsTotals,
+} from '../game/neighborFarmsSystem';
 import { CROP_FIELDS, CROP_FIELD_BY_ID } from '../game/fieldTypesCatalog';
 import {
   CameraViewEntity,
@@ -87,7 +97,7 @@ import {
   PART_BY_ID,
   ROVER_PARTS,
 } from '../game/roverPartsCatalog';
-import { soundEngine } from '../game/soundEngine';
+import { AudioSynthStatus, soundEngine } from '../game/soundEngine';
 import { createProceduralTexturePack } from '../game/textures';
 import {
   CameraPreset,
@@ -113,6 +123,8 @@ import {
   EstateFieldId,
   FishPondSpec,
   HERO_FIELD_OFFSET,
+  NEIGHBOR_FARMS,
+  NeighborFarmSpec,
 } from '../game/worldLayout';
 import { ControlRoomConsole, RoomViewMode } from './ControlRoomConsole';
 import {
@@ -136,6 +148,7 @@ import {
   SIM_ROVER_CUSTOMIZATION_STORAGE_KEY,
   SimulationRoverCustomization,
 } from '../game/roverCustomization';
+import { AudioEffectsMixerPanel } from './AudioEffectsMixerPanel';
 import { FleetNetworkPanel, type FleetSnapshot } from './FleetNetworkPanel';
 import { LaserCalibrationOverlay } from './LaserCalibrationOverlay';
 import { RoverCustomizationPanel } from './RoverCustomizationPanel';
@@ -147,13 +160,29 @@ import {
   loadSavedLaserCalibration,
   saveLaserCalibration,
 } from '../game/laserCalibration';
+import { evaluateBotLogicGraph } from '../game/botLogicGraphEngine';
+import { FarmWorldBiomeSelector } from './FarmWorldBiomeSelector';
 import {
+  AGRICULTURAL_REGIONS,
+  AgriSeasonId,
+  computeEffectiveEnvironment,
+  evaluateCropSuitability,
+  getFarmStageSpec,
+} from '../game/farmCareerCatalog';
+import { solveSnapGridEngineering } from '../game/snapGridBuilderEngine';
+import { buildSnapGridRoverThreeGroup, SnapGridRigMeshHandle } from '../game/snapGridRigMesh';
+import { careerEconomyStore } from '../services/careerEconomyService';
+import {
+  computeWeatherPathfindingImpact,
   computeWeatherSoilTraction,
   formatWindCompassLabel,
+  getRegionalDisasterForRegion,
   loadSavedWeatherConfig,
   normalizeWeatherConfig,
   saveWeatherOverlayConfig,
+  WEATHER_DISASTER_SPECS,
   WEATHER_SYNC_EVENT,
+  WeatherDisasterId,
   WeatherOverlayConfig,
 } from '../game/weatherPhysics';
 
@@ -294,6 +323,9 @@ const _observerLook = new THREE.Vector3();
 const _observerOffset = new THREE.Vector3();
 const _seatLocal = new THREE.Vector3(-0.10, 0.285, 0.13);
 const _seatWorld = new THREE.Vector3();
+const _cvRight = new THREE.Vector3();
+const _cvUp = new THREE.Vector3();
+const _cvCorner = new THREE.Vector3();
 
 // Fast linear-to-sRGB LUT for crisp, naturally exposed WebGLRenderTarget camera frames
 const SRGB_LUT = new Uint8Array(256);
@@ -338,6 +370,11 @@ export const Rover3DGame: React.FC<Props> = ({
   });
   const [liveDetections, setLiveDetections] = useState<CameraViewEntity[]>([]);
   const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
+  const [audioSynthOpen, setAudioSynthOpen] = useState<boolean>(false);
+  const [audioMixerModalOpen, setAudioMixerModalOpen] = useState<boolean>(false);
+  const [audioStatus, setAudioStatus] = useState<AudioSynthStatus>(() =>
+    soundEngine.getAudioStatus()
+  );
   const [servoTestActive, setServoTestActive] = useState<boolean>(false);
   const [customization, setCustomization] = useState<SimulationRoverCustomization>(() =>
     loadSavedSimulationCustomization()
@@ -350,7 +387,12 @@ export const Rover3DGame: React.FC<Props> = ({
   const [laserPreviewActive, setLaserPreviewActive] = useState<boolean>(false);
 
   useEffect(() => {
-    return soundEngine.subscribe((nextMuted) => setMuted(nextMuted));
+    const unsubMute = soundEngine.subscribe((nextMuted) => setMuted(nextMuted));
+    const unsubStatus = soundEngine.subscribeStatus((snap) => setAudioStatus(snap));
+    return () => {
+      unsubMute();
+      unsubStatus();
+    };
   }, []);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [observerMode, setObserverMode] = useState(false);
@@ -383,6 +425,19 @@ export const Rover3DGame: React.FC<Props> = ({
   const fpvShowExgMaskRef = useRef(false);
   fpvShowExgMaskRef.current = fpvShowExgMask;
   const fpvCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [worldCvOverlayOpen, setWorldCvOverlayOpen] = useState(false);
+  const [worldCvStats, setWorldCvStats] = useState<{
+    detected: number;
+    locked: number;
+    avgConfPct: number;
+  }>({
+    detected: 0,
+    locked: 0,
+    avgConfPct: 0,
+  });
+  const worldCvOverlayOpenRef = useRef(false);
+  worldCvOverlayOpenRef.current = worldCvOverlayOpen;
+  const worldCvCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [lidarRadarOpen, setLidarRadarOpen] = useState(false);
   const [lidarRadarExpanded, setLidarRadarExpanded] = useState(false);
   const [lidarRangeM, setLidarRangeM] = useState(4);
@@ -441,6 +496,35 @@ export const Rover3DGame: React.FC<Props> = ({
     }
   }, []);
 
+  // Neighboring manual farms & perimeter crop-snatch security state
+  const [neighborPanelOpen, setNeighborPanelOpen] = useState(false);
+  const [neighborRaidsEnabled, setNeighborRaidsEnabled] = useState(true);
+  const neighborRaidsEnabledRef = useRef(true);
+  neighborRaidsEnabledRef.current = neighborRaidsEnabled;
+  const neighborFarmsHandleRef = useRef<NeighborFarmsHandle | null>(null);
+  const neighborFocusRef = useRef<{
+    active: boolean;
+    camPos: THREE.Vector3;
+    lookAt: THREE.Vector3;
+  }>({
+    active: false,
+    camPos: new THREE.Vector3(),
+    lookAt: new THREE.Vector3(),
+  });
+  const [neighborFarmsSnap, setNeighborFarmsSnap] = useState<{
+    farmers: NeighborFarmerSnapshot[];
+    totals: NeighborFarmsTotals;
+  }>({
+    farmers: [],
+    totals: {
+      totalSnatchedCrops: 0,
+      totalDamagedCrops: 0,
+      totalDeterred: 0,
+      activeTrespassers: 0,
+      raidsEnabled: true,
+    },
+  });
+
   // Control Center walk-in & desk console state
   const [inControlRoom, setInControlRoom] = useState(false);
   const inControlRoomRef = useRef(false);
@@ -481,6 +565,80 @@ export const Rover3DGame: React.FC<Props> = ({
     try { return typeof window !== 'undefined' && Boolean(window.localStorage.getItem('weeding-rover-field-preset-v1')); }
     catch { return false; }
   });
+  const [biomeSelectorOpen, setBiomeSelectorOpen] = useState(false);
+  const [hudToolsMenuOpen, setHudToolsMenuOpen] = useState(false);
+  const [autoCycleSeasons, setAutoCycleSeasons] = useState(false);
+  const [careerSnap, setCareerSnap] = useState(() => careerEconomyStore.getSnapshot());
+  const careerRef = useRef(careerSnap);
+  careerRef.current = careerSnap;
+  const lastClimateSigRef = useRef(
+    `${careerSnap.career.activeRegion}:${careerSnap.career.activeSeason}:${careerSnap.career.activeHazard}:${JSON.stringify(careerSnap.career.biomeModifiers)}`
+  );
+  useEffect(() => {
+    const syncStage = () => {
+      const next = careerEconomyStore.getSnapshot();
+      setCareerSnap(next);
+      envHandleRef.current?.applyStageProgression(
+        getFarmStageSpec(next.career.farmStage).unlockedFieldIds
+      );
+      const env = computeEffectiveEnvironment(
+        next.career.activeRegion,
+        next.career.activeSeason,
+        next.career.activeHazard,
+        next.career.biomeModifiers
+      );
+      engineRef.current.setBiomeEnvironment(env);
+      envHandleRef.current?.setBiomeVisuals(env.region.biomeVisuals);
+      const climateSig = `${next.career.activeRegion}:${next.career.activeSeason}:${next.career.activeHazard}:${JSON.stringify(next.career.biomeModifiers)}`;
+      if (lastClimateSigRef.current !== climateSig) {
+        lastClimateSigRef.current = climateSig;
+        soilMoistureRef.current = env.soilMoisturePct;
+        setSoilMoisture(env.soilMoisturePct);
+        engineRef.current.setSoilProperties(env.soilMoisturePct, soilCompactionRef.current);
+        envHandleRef.current?.setSoilMoisture(env.soilMoisturePct);
+        const nextRain = Math.min(94, Math.round(env.rainfallMmHr * 2.5));
+        const hazardWind =
+          next.career.activeHazard === 'flood'
+            ? 28
+            : next.career.activeHazard === 'heatwave'
+            ? 22
+            : next.career.activeRegion === 'himalayan'
+            ? 20
+            : next.career.activeRegion === 'arid'
+            ? 18
+            : 11;
+        const nextWeather = saveWeatherOverlayConfig({
+          ...weatherConfigRef.current,
+          enabled: true,
+          rainIntensityPct: nextRain,
+          windSpeedKmh: hazardWind,
+          dustStormPct: next.career.activeRegion === 'arid' && next.career.activeHazard === 'drought' ? 28 : 0,
+          disasterId: 'none',
+          disasterSeverityPct: 0,
+        });
+        setWeatherConfig(nextWeather);
+        weatherConfigRef.current = nextWeather;
+        engineRef.current.setWeatherConfig(nextWeather);
+        sharedFleetSimulator?.setWeatherConditions(nextWeather);
+        onLogRef.current?.(
+          `[Biome] ${env.region.name} (${next.career.activeSeason} · ${next.career.activeHazard}): ${env.temperatureC}°C, ${env.rainfallMmHr} mm/hr, pH ${env.soilPh.toFixed(1)}, ${env.elevationM}m · Grip ${Math.round(env.tractionMultiplier * 100)}%, Bat ${Math.round(env.batteryEfficiencyFactor * 100)}%.`
+        );
+      }
+    };
+    syncStage();
+    return careerEconomyStore.subscribe(syncStage);
+  }, [sharedFleetSimulator]);
+
+  useEffect(() => {
+    if (!autoCycleSeasons) return;
+    const order: AgriSeasonId[] = ['spring', 'summer', 'monsoon', 'winter'];
+    const id = window.setInterval(() => {
+      const cur = careerRef.current.career.activeSeason;
+      const nextSeason = order[(order.indexOf(cur) + 1) % order.length];
+      careerEconomyStore.setEnvironment({ season: nextSeason });
+    }, 7000);
+    return () => window.clearInterval(id);
+  }, [autoCycleSeasons]);
   const fieldEditorRef = useRef(false);
   const editorHazardRef = useRef<FieldObstacleKind | 'paint'>('rock');
   const soilPaintRef = useRef<Array<{ x: number; z: number; moisture: number }>>([]);
@@ -768,6 +926,17 @@ export const Rover3DGame: React.FC<Props> = ({
     }
     onLogRef.current?.(`[Field] Switched crop environment to ${spec.name} (${spec.modelClass}).`);
   }, []);
+
+  useEffect(() => {
+    const onExternalSelectField = (ev: Event) => {
+      const fieldId = (ev as CustomEvent<{ fieldId?: CropFieldId }>).detail?.fieldId;
+      if (fieldId && CROP_FIELD_BY_ID[fieldId]) {
+        handleSelectFieldType(fieldId);
+      }
+    };
+    window.addEventListener('agrifarma-select-field', onExternalSelectField);
+    return () => window.removeEventListener('agrifarma-select-field', onExternalSelectField);
+  }, [handleSelectFieldType]);
 
   const handleSelectScenario = useCallback((id: string) => {
     const scenario = FIELD_SCENARIOS.find((item) => item.id === id);
@@ -1112,6 +1281,18 @@ export const Rover3DGame: React.FC<Props> = ({
         });
         return;
       }
+      if (e.code === 'KeyB' && phaseRef.current === 'field') {
+        setWorldCvOverlayOpen((prev) => {
+          const next = !prev;
+          onLogRef.current?.(
+            next
+              ? '[CV Overlay] Real-time 3D OpenCV bounding boxes & confidence scores enabled.'
+              : '[CV Overlay] Real-time 3D OpenCV bounding box overlay hidden.'
+          );
+          return next;
+        });
+        return;
+      }
       if (e.code === 'Escape') {
         if (inControlRoomRef.current) {
           exitControlRoomRef.current();
@@ -1126,6 +1307,7 @@ export const Rover3DGame: React.FC<Props> = ({
         }
         setFpvStreamOpen(false);
         setFpvExpanded(false);
+        setWorldCvOverlayOpen(false);
         setLidarRadarOpen(false);
         setLidarRadarExpanded(false);
         setRightPanelOpen(false);
@@ -1329,8 +1511,13 @@ export const Rover3DGame: React.FC<Props> = ({
     rimLightRef.current = rimLight;
 
     const _skyClearColor = new THREE.Color();
+    const _biomeSkyTmp = new THREE.Color();
     const _skyStormColor = new THREE.Color(0x5b6e70);
     const _fogStormColor = new THREE.Color(0x697c7d);
+    const _skySandColor = new THREE.Color(0xd29c5c);
+    const _fogSandColor = new THREE.Color(0xc99252);
+    const _skyBlizzardColor = new THREE.Color(0xd4e2ee);
+    const _fogBlizzardColor = new THREE.Color(0xdce8f2);
 
     const camera = new THREE.PerspectiveCamera(
       44,
@@ -1509,18 +1696,60 @@ export const Rover3DGame: React.FC<Props> = ({
 
     const envHandle = buildGameEnvironments(textures);
     envHandleRef.current = envHandle;
+    envHandle.setBiomeVisuals(
+      AGRICULTURAL_REGIONS[careerRef.current.career.activeRegion].biomeVisuals
+    );
     envHandle.setSoilMoisture(soilMoisture);
+    envHandle.applyStageProgression(
+      getFarmStageSpec(careerRef.current.career.farmStage).unlockedFieldIds
+    );
     scene.add(envHandle.workshopGroup);
     scene.add(envHandle.fieldGroup);
 
+    const customBeamGeo = new THREE.CylinderGeometry(0.01, 0.022, 0.45, 8);
+    customBeamGeo.translate(0, -0.225, 0);
+    const customBeamMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.82,
+    });
+    const customBeamMesh = new THREE.Mesh(customBeamGeo, customBeamMat);
+    customBeamMesh.visible = false;
+    const customBotState: {
+      handle: SnapGridRigMeshHandle | null;
+      signature: string;
+      x: number;
+      z: number;
+      yaw: number;
+      wheelAngle: number;
+      leftTrackAngle: number;
+      rightTrackAngle: number;
+      lastTendAt: number;
+    } = {
+      handle: null,
+      signature: '',
+      x: HERO_FIELD_OFFSET.x - 1.35,
+      z: HERO_FIELD_OFFSET.z + 1.4,
+      yaw: 0,
+      wheelAngle: 0,
+      leftTrackAngle: 0,
+      rightTrackAngle: 0,
+      lastTendAt: -10,
+    };
+
     const farmAnimals = buildFarmAnimalsSystem();
     scene.add(farmAnimals.group);
+    const neighborFarms = buildNeighborFarmsSystem();
+    neighborFarms.group.visible = phaseRef.current === 'field';
+    scene.add(neighborFarms.group);
+    neighborFarmsHandleRef.current = neighborFarms;
     const aquaculture = buildAquacultureSystem();
     aquaculture.group.visible = phaseRef.current === 'field';
     scene.add(aquaculture.group);
     const animalRoverContexts: RoverAnimalContext[] = [];
     const dockedChargingVisuals: ChargingDockVisualState[] = [];
     const activeWaterBots: ActiveWaterBotFeedState[] = [];
+    let lastNeighborUiPush = 0;
 
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
@@ -1857,6 +2086,7 @@ export const Rover3DGame: React.FC<Props> = ({
     let lastDualCamPush = 0;
     let lastFpvPush = 0;
     let lastFpvStatsPush = 0;
+    let lastWorldCvStatsPush = 0;
     let fpvSmoothFps = 20;
     let lastFleetTagPush = 0;
     let lastFleetRoomPush = 0;
@@ -1914,6 +2144,7 @@ export const Rover3DGame: React.FC<Props> = ({
         controlCenter.group.visible = curPhase === 'field';
         aquaculture.group.visible = curPhase === 'field';
         farmAnimals.group.visible = curPhase === 'field';
+        neighborFarms.group.visible = curPhase === 'field';
         if (curPhase === 'workshop') {
           (scene.background as THREE.Color).setHex(0xe3ebe8);
           (scene.fog as THREE.FogExp2).color.setHex(0xe3ebe8);
@@ -2095,6 +2326,12 @@ export const Rover3DGame: React.FC<Props> = ({
           } else {
             soundEngine.playTreatment(events.weedEliminated.tool);
           }
+          careerEconomyStore.recordGameplayAction({
+            rewardId: `weed_${fieldTypeRef.current}_${Math.round(events.weedEliminated.x * 20)}_${Math.round(events.weedEliminated.z * 20)}`,
+            summary: `Eliminated weed via ${events.weedEliminated.tool} (+10 FC)`,
+            weedsDelta: 1,
+            bonusFc: 10,
+          });
         }
         if (events.obstacleCollision) {
           soundEngine.playObstacleCollision();
@@ -2119,8 +2356,38 @@ export const Rover3DGame: React.FC<Props> = ({
         if (events.pathReplanned) {
           onLogRef.current?.(`[Planner] ${events.pathReplanned.reason}`);
         }
+        if (events.disasterHazardSpawned) {
+          const dSpec =
+            events.disasterHazardSpawned.disasterId !== 'none'
+              ? WEATHER_DISASTER_SPECS[events.disasterHazardSpawned.disasterId]
+              : null;
+          onLogRef.current?.(
+            `[Disaster] ${dSpec?.shortLabel ?? 'Storm'} spawned ${events.disasterHazardSpawned.label} on active crop row.`
+          );
+        }
+        if (events.disasterCleared) {
+          const restored = saveWeatherOverlayConfig(engine.weatherConfig, true);
+          weatherConfigRef.current = restored;
+          setWeatherConfig(restored);
+          fleetSimRef.current.setWeatherConditions(restored);
+          onLogRef.current?.('[Disaster] Severe weather surge subsided — nominal field conditions restored.');
+        }
         if (events.missionComplete) {
           soundEngine.playMissionComplete();
+          const curEnv = computeEffectiveEnvironment(
+            careerRef.current.career.activeRegion,
+            careerRef.current.career.activeSeason,
+            careerRef.current.career.activeHazard,
+            careerRef.current.career.biomeModifiers
+          );
+          const curSuit = evaluateCropSuitability(fieldTypeRef.current, curEnv);
+          const missionFc = Math.max(24, Math.round(55 * curSuit.yieldMultiplier));
+          careerEconomyStore.recordGameplayAction({
+            rewardId: `mission_${fieldTypeRef.current}_${Math.floor(elapsed / 8)}`,
+            summary: `Completed ${fieldTypeRef.current} pass in ${curEnv.region.name} (${curSuit.yieldMultiplier.toFixed(2)}× yield, +${missionFc} FC)`,
+            harvestsDelta: 1,
+            bonusFc: missionFc,
+          });
         }
         if (events.lowBatteryAlert) {
           soundEngine.playAlert();
@@ -2309,19 +2576,47 @@ export const Rover3DGame: React.FC<Props> = ({
           soilMoistureRef.current,
           soilCompactionRef.current
         );
-        // Adapt sky tint, atmospheric fog density, and sunlight for dynamic rain/wind squalls
+        // Adapt sky tint, atmospheric fog density, and sunlight for active biome & dynamic storms/sandstorms/blizzards
         const fieldSpecNow = CROP_FIELD_BY_ID[fieldTypeRef.current];
+        const activeRegionSpec = AGRICULTURAL_REGIONS[careerRef.current.career.activeRegion];
         const wRainNorm = activeWeather.enabled ? Math.min(1, Math.max(0, activeWeather.rainIntensityPct / 100)) : 0;
         const wWindNorm = activeWeather.enabled ? Math.min(1, Math.max(0, activeWeather.windSpeedKmh / 45)) : 0;
-        const wAtmoBlend = Math.min(1, wRainNorm * 0.88 + Math.max(0, wWindNorm - 0.35) * 0.25);
-        _skyClearColor.setHex(fieldSpecNow.skyTintHex);
-        (scene.background as THREE.Color).lerpColors(_skyClearColor, _skyStormColor, wAtmoBlend);
+        const wDustNorm = activeWeather.enabled ? Math.min(1, Math.max(0, (activeWeather.dustStormPct ?? 0) / 100)) : 0;
+        const activeDisId = activeWeather.enabled ? activeWeather.disasterId ?? 'none' : 'none';
+        const wAtmoBlend = Math.min(
+          1,
+          Math.max(wRainNorm * 0.88, wDustNorm * 0.92) + Math.max(0, wWindNorm - 0.35) * 0.22
+        );
+        _biomeSkyTmp.setHex(activeRegionSpec.biomeVisuals.skyTintHex);
+        _skyClearColor.setHex(fieldSpecNow.skyTintHex).lerp(_biomeSkyTmp, 0.78);
+        const targetSkyStorm =
+          activeDisId === 'desert_sandstorm' || (wDustNorm > 0.4 && wRainNorm < 0.25)
+            ? _skySandColor
+            : activeDisId === 'alpine_blizzard'
+            ? _skyBlizzardColor
+            : _skyStormColor;
+        const targetFogStorm =
+          activeDisId === 'desert_sandstorm' || (wDustNorm > 0.4 && wRainNorm < 0.25)
+            ? _fogSandColor
+            : activeDisId === 'alpine_blizzard'
+            ? _fogBlizzardColor
+            : _fogStormColor;
+        (scene.background as THREE.Color).lerpColors(_skyClearColor, targetSkyStorm, wAtmoBlend);
         if (scene.fog instanceof THREE.FogExp2) {
-          scene.fog.color.lerpColors(_skyClearColor, _fogStormColor, wAtmoBlend);
-          const targetFogDensity = 0.0028 + wRainNorm * 0.0046 + wWindNorm * 0.0007;
+          _skyClearColor.setHex(activeRegionSpec.biomeVisuals.fogTintHex);
+          scene.fog.color.lerpColors(_skyClearColor, targetFogStorm, wAtmoBlend);
+          const targetFogDensity = 0.0028 + wRainNorm * 0.0046 + wDustNorm * 0.0085 + wWindNorm * 0.0007;
           scene.fog.density = THREE.MathUtils.damp(scene.fog.density, targetFogDensity, 4.5, dt);
         }
-        sunLight.intensity = THREE.MathUtils.damp(sunLight.intensity, 2.2 - wAtmoBlend * 1.25, 4.5, dt);
+        sunLight.color.setHex(
+          activeDisId === 'desert_sandstorm' ? 0xf6c580 : activeRegionSpec.biomeVisuals.sunColorHex
+        );
+        sunLight.intensity = THREE.MathUtils.damp(
+          sunLight.intensity,
+          Math.max(0.55, 2.2 * activeRegionSpec.biomeVisuals.sunIntensityScale - wAtmoBlend * 1.25),
+          4.5,
+          dt
+        );
         hemiLight.intensity = THREE.MathUtils.damp(hemiLight.intensity, 0.85 - wAtmoBlend * 0.16, 4.5, dt);
         rimLight.intensity = THREE.MathUtils.damp(rimLight.intensity, 0.72 - wAtmoBlend * 0.22, 4.5, dt);
 
@@ -2400,7 +2695,47 @@ export const Rover3DGame: React.FC<Props> = ({
           }
         } else {
           controls.maxDistance = 135;
-          if (partFocusRef.current.active) {
+          if (neighborFocusRef.current.active) {
+            camera.position.x = THREE.MathUtils.damp(
+              camera.position.x,
+              neighborFocusRef.current.camPos.x,
+              5.5,
+              dt
+            );
+            camera.position.y = THREE.MathUtils.damp(
+              camera.position.y,
+              neighborFocusRef.current.camPos.y,
+              5.5,
+              dt
+            );
+            camera.position.z = THREE.MathUtils.damp(
+              camera.position.z,
+              neighborFocusRef.current.camPos.z,
+              5.5,
+              dt
+            );
+            controls.target.x = THREE.MathUtils.damp(
+              controls.target.x,
+              neighborFocusRef.current.lookAt.x,
+              6.5,
+              dt
+            );
+            controls.target.y = THREE.MathUtils.damp(
+              controls.target.y,
+              neighborFocusRef.current.lookAt.y,
+              6.5,
+              dt
+            );
+            controls.target.z = THREE.MathUtils.damp(
+              controls.target.z,
+              neighborFocusRef.current.lookAt.z,
+              6.5,
+              dt
+            );
+            if (camera.position.distanceTo(neighborFocusRef.current.camPos) < 0.08) {
+              neighborFocusRef.current.active = false;
+            }
+          } else if (partFocusRef.current.active) {
             partFocusRef.current.camPos.x += dxRover;
             partFocusRef.current.camPos.z += dzRover;
             partFocusRef.current.lookAt.x += dxRover;
@@ -2643,7 +2978,9 @@ export const Rover3DGame: React.FC<Props> = ({
         animalRoverContexts.length = 0;
         activeWaterBots.length = 0;
 
+        const stageMaxBots = getFarmStageSpec(careerRef.current.career.farmStage).maxFleetBots;
         activeFleetSnap.nodes.forEach((node, index) => {
+          if (index >= stageMaxBots && node.device_id !== 'rover-01') return;
           const worldPose = (node.payload as Record<string, unknown>).world_pose as
             | { x_m?: number; z_m?: number; heading_rad?: number }
             | undefined;
@@ -3080,6 +3417,60 @@ export const Rover3DGame: React.FC<Props> = ({
           );
         }
 
+        const neighborStep = neighborFarms.update(dt, elapsed, animalRoverContexts, {
+          raidsEnabled: neighborRaidsEnabledRef.current,
+          heroFieldId: 'north',
+        });
+        fleetSimRef.current.syncNeighborFarmTelemetry(neighborStep.farmers, neighborStep.totals);
+        for (const nfEv of neighborStep.events) {
+          fleetSimRef.current.recordNeighborIncident(nfEv);
+          if (nfEv.kind === 'snatch' || nfEv.kind === 'damage') {
+            envHandle.spawnWorldParticles(
+              nfEv.xM,
+              nfEv.zM,
+              nfEv.kind === 'snatch' ? 'theft' : 'damage',
+              16
+            );
+            if (nfEv.fieldId === 'north') {
+              const damagedCrop = engine.damageNearestCropAt(
+                nfEv.xM - HERO_FIELD_OFFSET.x,
+                nfEv.zM - HERO_FIELD_OFFSET.z,
+                1.5
+              );
+              if (damagedCrop) {
+                envHandle.syncFieldEntities(engine.crops, engine.weeds, engine.obstacles);
+              }
+            }
+            onLogRef.current?.(
+              `[Perimeter Alert] ${nfEv.farmerName} (${nfEv.farmName}) ${
+                nfEv.kind === 'snatch' ? 'snatched produce' : 'trampled/damaged crops'
+              } in ${nfEv.fieldId.toUpperCase()} sector.`
+            );
+          } else if (nfEv.kind === 'deterred') {
+            envHandle.spawnWorldParticles(nfEv.xM, nfEv.zM, 'pest', 14);
+            careerEconomyStore.recordGameplayAction({
+              rewardId: `deter_${nfEv.farmerId}_${Math.floor(elapsed / 4)}`,
+              summary: `Deterred ${nfEv.farmerName} (${nfEv.farmName})`,
+              intrudersDelta: 1,
+              bonusFc: 40,
+            });
+            onLogRef.current?.(
+              `[Border Patrol] ${nfEv.botId ?? 'Patrol unit'} chased ${nfEv.farmerName} back toward ${nfEv.farmName} (+40 FC).`
+            );
+          } else if (nfEv.kind === 'spotted') {
+            onLogRef.current?.(
+              `[Perimeter] ${nfEv.farmerName} crossed estate boundary from ${nfEv.farmName} heading for ${nfEv.fieldId.toUpperCase()}.`
+            );
+          }
+        }
+        if (now - lastNeighborUiPush > 500) {
+          lastNeighborUiPush = now;
+          setNeighborFarmsSnap({
+            farmers: neighborStep.farmers,
+            totals: neighborStep.totals,
+          });
+        }
+
         const fleetLerp = 1 - Math.exp(-8.5 * dt);
         const gwTopY = controlCenter.gatewayBeaconWorldPos.y - 0.12;
         fleetVisualNodes.forEach((visual, deviceId) => {
@@ -3130,6 +3521,262 @@ export const Rover3DGame: React.FC<Props> = ({
             visual.link.geometry.computeBoundingSphere();
           }
         });
+
+        // Custom Snap-Grid + Main Assembly deployed robot execution
+        const activeCustomDesign = careerRef.current.activeDesign;
+        const desiredSig = activeCustomDesign.deployedToFarm
+          ? `${activeCustomDesign.designId}:${activeCustomDesign.blocks.length}:${activeCustomDesign.updatedAtIso}`
+          : '';
+        if (customBotState.signature !== desiredSig) {
+          customBotState.signature = desiredSig;
+          if (customBotState.handle) {
+            envHandle.fieldGroup.remove(customBotState.handle.group);
+            customBotState.handle.dispose();
+            customBotState.handle = null;
+          }
+          if (desiredSig) {
+            const built = buildSnapGridRoverThreeGroup(activeCustomDesign.blocks, {
+              unitScale: 0.42,
+            });
+            built.group.position.set(customBotState.x, 0.04, customBotState.z);
+            built.group.add(customBeamMesh);
+            envHandle.fieldGroup.add(built.group);
+            customBotState.handle = built;
+          }
+        }
+        if (customBotState.handle && curPhase === 'field') {
+          const envPhysics = computeEffectiveEnvironment(
+            careerRef.current.career.activeRegion,
+            careerRef.current.career.activeSeason,
+            careerRef.current.career.activeHazard,
+            careerRef.current.career.biomeModifiers
+          );
+          const engReport = solveSnapGridEngineering(activeCustomDesign.blocks, envPhysics);
+          const nearIntruder = neighborStep.farmers.some((f) => f.insideOurEstate);
+          const nearestWeedDist = engine.weeds.reduce((best, w) => {
+            if (w.eliminated) return best;
+            const d = Math.hypot(w.x + HERO_FIELD_OFFSET.x - customBotState.x, w.z + HERO_FIELD_OFFSET.z - customBotState.z);
+            return d < best ? d : best;
+          }, 9);
+          const blightSweep = nearestWeedDist < 1.9 || Math.sin(elapsed * 0.55) > 0.15;
+          const barePlotSweep = Math.floor(elapsed / 8) % 2 === 1;
+
+          // Live LiDAR 360° & 40kHz Ultrasonic Left/Center/Right proximity scan for custom rover
+          const fwdX = Math.sin(customBotState.yaw);
+          const fwdZ = Math.cos(customBotState.yaw);
+          const leftX = Math.cos(customBotState.yaw);
+          const leftZ = -Math.sin(customBotState.yaw);
+          let frontObstacleDistM = 4.5;
+          let leftSectorDistM = 3.2;
+          let rightSectorDistM = 3.2;
+          let ultrasonicCenterDistM = 3.2;
+
+          for (const obs of engine.obstacles) {
+            if (!obs.active) continue;
+            const dx = HERO_FIELD_OFFSET.x + obs.x - customBotState.x;
+            const dz = HERO_FIELD_OFFSET.z + obs.z - customBotState.z;
+            const localFwd = dx * fwdX + dz * fwdZ;
+            const localLeft = dx * leftX + dz * leftZ;
+            const centerDist = Math.hypot(dx, dz);
+            const edgeDist = Math.max(0.12, centerDist - obs.radius - 0.18);
+            if (localFwd > -0.1 && edgeDist < 4.5) {
+              const deg = (Math.atan2(localLeft, localFwd) * 180) / Math.PI;
+              if (Math.abs(deg) <= 24) {
+                frontObstacleDistM = Math.min(frontObstacleDistM, edgeDist);
+                ultrasonicCenterDistM = Math.min(ultrasonicCenterDistM, edgeDist);
+              }
+              if (deg > 10 && deg <= 72) {
+                leftSectorDistM = Math.min(leftSectorDistM, edgeDist);
+              } else if (deg < -10 && deg >= -72) {
+                rightSectorDistM = Math.min(rightSectorDistM, edgeDist);
+              }
+            }
+          }
+
+          // Treat hero plot edge fences as virtual LiDAR perimeter boundaries
+          const edgeChecks: Array<[number, number]> = [
+            [HERO_FIELD_OFFSET.x + 2.35 - customBotState.x, 0],
+            [HERO_FIELD_OFFSET.x - 2.35 - customBotState.x, 0],
+            [0, HERO_FIELD_OFFSET.z + 1.95 - customBotState.z],
+            [0, HERO_FIELD_OFFSET.z - 1.95 - customBotState.z],
+          ];
+          for (const [bx, bz] of edgeChecks) {
+            const localFwd = bx * fwdX + bz * fwdZ;
+            const localLeft = bx * leftX + bz * leftZ;
+            const dist = Math.hypot(bx, bz);
+            if (localFwd > 0.05 && dist < 2.4) {
+              const deg = (Math.atan2(localLeft, localFwd) * 180) / Math.PI;
+              if (Math.abs(deg) <= 26) {
+                frontObstacleDistM = Math.min(frontObstacleDistM, dist);
+                ultrasonicCenterDistM = Math.min(ultrasonicCenterDistM, dist);
+              } else if (deg > 20 && deg <= 78) {
+                leftSectorDistM = Math.min(leftSectorDistM, dist);
+              } else if (deg < -20 && deg >= -78) {
+                rightSectorDistM = Math.min(rightSectorDistM, dist);
+              }
+            }
+          }
+
+          const customWeatherImpact = computeWeatherPathfindingImpact(
+            weatherConfigRef.current,
+            soilMoistureRef.current,
+            soilCompactionRef.current
+          );
+          const stormMaxDistM = Number((4.5 * customWeatherImpact.lidarRangeFactor).toFixed(2));
+          const attenuatedFrontM = Math.min(frontObstacleDistM, stormMaxDistM);
+          const rawClearSteer = (leftSectorDistM - rightSectorDistM) * 0.72;
+          const computedClearSteer =
+            Math.abs(rawClearSteer) < 0.08 && attenuatedFrontM < 1.55
+              ? 0.72
+              : Math.max(-1, Math.min(1, rawClearSteer));
+
+          const logicEval = evaluateBotLogicGraph(activeCustomDesign.graph, engReport.capabilities, {
+            timeSec: elapsed,
+            weedDetected: nearestWeedDist < 1.65,
+            weedConfidencePct: nearestWeedDist < 1.65 ? Math.round(92 * customWeatherImpact.lidarRangeFactor) : 24,
+            weedOffsetX: Math.sin(elapsed * 0.9) * 0.35,
+            frontObstacleDistM: Number(attenuatedFrontM.toFixed(2)),
+            clearSteer: Number(computedClearSteer.toFixed(3)),
+            leftSectorDistM: Number(Math.min(leftSectorDistM, stormMaxDistM).toFixed(2)),
+            rightSectorDistM: Number(Math.min(rightSectorDistM, stormMaxDistM).toFixed(2)),
+            ultrasonicLeftDistM: Number(leftSectorDistM.toFixed(2)),
+            ultrasonicCenterDistM: Number(ultrasonicCenterDistM.toFixed(2)),
+            ultrasonicRightDistM: Number(rightSectorDistM.toFixed(2)),
+            crossTrackErrorM: 0,
+            headingErrorRad: 0,
+            intruderAlert: nearIntruder,
+            intruderBearing: nearIntruder ? 0.3 : 0,
+            soilMoisturePct: customWeatherImpact.effectiveMoisturePct,
+            cropReady: true,
+            batteryPct: 86,
+            speedMps: Number((0.45 * customWeatherImpact.speedMultiplier).toFixed(2)),
+            blightDetected: blightSweep,
+            barePlotDetected: barePlotSweep,
+            canopyTargetDistM: Math.min(1.4, Math.max(0.35, nearestWeedDist)),
+            canopyOffsetX: Math.sin(elapsed * 1.1) * 0.35,
+            slopeDeg: envPhysics.slopeDeg,
+          });
+          const customTractionFactor = Math.max(0.45, customWeatherImpact.tractionMultiplier);
+          const customWindJitter =
+            weatherConfigRef.current.enabled && weatherConfigRef.current.windSpeedKmh > 12
+              ? ((customWeatherImpact.windDriftDegPerSec * Math.PI) / 180) *
+                Math.sin(elapsed * 1.3 + customBotState.yaw) *
+                0.35
+              : 0;
+          const driveSpeed = logicEval.axleThrottle * 0.55 * customTractionFactor;
+          customBotState.yaw += (logicEval.steerNorm * 1.15 + customWindJitter) * dt;
+          customBotState.x = THREE.MathUtils.clamp(
+            customBotState.x + Math.sin(customBotState.yaw) * driveSpeed * dt,
+            HERO_FIELD_OFFSET.x - 2.3,
+            HERO_FIELD_OFFSET.x + 2.3
+          );
+          customBotState.z = THREE.MathUtils.clamp(
+            customBotState.z + Math.cos(customBotState.yaw) * driveSpeed * dt,
+            HERO_FIELD_OFFSET.z - 1.9,
+            HERO_FIELD_OFFSET.z + 1.9
+          );
+          if (Math.abs(customBotState.z - (HERO_FIELD_OFFSET.z + 1.9)) < 0.08 || Math.abs(customBotState.z - (HERO_FIELD_OFFSET.z - 1.9)) < 0.08) {
+            customBotState.yaw += dt * 1.4;
+          }
+          const customWheelSlipScale = 1 + (1 - customTractionFactor) * 0.8;
+          customBotState.wheelAngle += driveSpeed * dt * 6 * customWheelSlipScale;
+          customBotState.leftTrackAngle += logicEval.leftTrackCmd * dt * 5.2;
+          customBotState.rightTrackAngle += logicEval.rightTrackCmd * dt * 5.2;
+          customBotState.handle.group.position.set(customBotState.x, 0.04, customBotState.z);
+          customBotState.handle.group.rotation.y = customBotState.yaw;
+          customBotState.handle.wheelMeshes.forEach((w) => {
+            w.rotation.x = customBotState.wheelAngle;
+          });
+          customBotState.handle.trackLeftMeshes.forEach((t) => {
+            t.rotation.x = customBotState.leftTrackAngle;
+          });
+          customBotState.handle.trackRightMeshes.forEach((t) => {
+            t.rotation.x = customBotState.rightTrackAngle;
+          });
+          customBotState.handle.steeringPivotMeshes.forEach((s) => {
+            s.rotation.y = logicEval.steerNorm * 0.45;
+          });
+          customBotState.handle.hingePivotMeshes.forEach((h) => {
+            h.rotation.x = THREE.MathUtils.degToRad(logicEval.hingeDeployDeg);
+          });
+          const shoulderRad = THREE.MathUtils.degToRad(logicEval.shoulderDeg);
+          const elbowRad = THREE.MathUtils.degToRad(logicEval.elbowDeg);
+          const wristRad = THREE.MathUtils.degToRad(logicEval.wristDeg);
+          const armLerp = 1 - Math.exp(-8 * dt);
+          customBotState.handle.armShoulderMeshes.forEach((s) => {
+            s.rotation.x = THREE.MathUtils.lerp(s.rotation.x, shoulderRad, armLerp);
+          });
+          customBotState.handle.armElbowMeshes.forEach((e) => {
+            e.rotation.x = THREE.MathUtils.lerp(e.rotation.x, elbowRad, armLerp);
+          });
+          customBotState.handle.wristPivotMeshes.forEach((w) => {
+            w.rotation.z = THREE.MathUtils.lerp(w.rotation.z, wristRad, armLerp);
+          });
+          customBotState.handle.prismaticExtendMeshes.forEach((p) => {
+            p.position.z = THREE.MathUtils.lerp(p.position.z, logicEval.extensionNorm * 0.14, armLerp);
+          });
+          const effectorWorking =
+            logicEval.pruneActive || logicEval.harvestActive || logicEval.plantSeedActive || logicEval.pollinateActive;
+          customBotState.handle.effectorJawMeshes.forEach((jaw, idx) => {
+            const pinch = effectorWorking ? (Math.sin(elapsed * 9) * 0.5 + 0.5) * 0.28 : 0.04;
+            jaw.rotation.y = idx % 2 === 0 ? pinch : -pinch;
+          });
+          customBotState.handle.lidarSpinnerMeshes.forEach((l) => {
+            l.rotation.y += dt * 6.5;
+          });
+          customBeamMesh.visible =
+            logicEval.fireLaser ||
+            logicEval.deterrentActive ||
+            logicEval.irrigateActive ||
+            logicEval.pruneActive ||
+            logicEval.plantSeedActive ||
+            logicEval.harvestActive ||
+            logicEval.avoidanceActive;
+          customBeamMat.color.setHex(
+            logicEval.deterrentActive
+              ? 0xf59e0b
+              : logicEval.irrigateActive
+              ? 0x38bdf8
+              : logicEval.pruneActive
+              ? 0x10b981
+              : logicEval.plantSeedActive
+              ? 0x8b5cf6
+              : logicEval.harvestActive
+              ? 0xf59e0b
+              : logicEval.fireLaser
+              ? 0xf43f5e
+              : 0x06b6d4
+          );
+          customBeamMesh.position.set(0, 0.24, 0.26);
+
+          if (
+            (logicEval.pruneActive || logicEval.plantSeedActive || logicEval.harvestActive) &&
+            elapsed - customBotState.lastTendAt >= 12
+          ) {
+            customBotState.lastTendAt = elapsed;
+            const actionLabel = logicEval.pruneActive
+              ? 'pruned blighted canopy'
+              : logicEval.plantSeedActive
+              ? 'injected spot seed capsule'
+              : 'harvested ripe crop unit';
+            const tendBonus = logicEval.harvestActive ? 14 : 12;
+            envHandle.spawnTreatmentParticles(
+              customBotState.x,
+              customBotState.z,
+              logicEval.plantSeedActive ? 'grinder' : 'laser',
+              10
+            );
+            careerEconomyStore.recordGameplayAction({
+              rewardId: `tend_${activeCustomDesign.designId}_${Math.floor(elapsed / 12)}`,
+              summary: `${activeCustomDesign.name} ${actionLabel} (+${tendBonus} FC)`,
+              harvestsDelta: logicEval.harvestActive ? 1 : 0,
+              weedsDelta: logicEval.pruneActive ? 1 : 0,
+              bonusFc: tendBonus,
+            });
+          }
+        } else if (customBotState.handle) {
+          customBotState.handle.group.visible = curPhase === 'field';
+        }
 
         // Update 50 soil & climate sensor pins (only visible when Fleet Network is open)
         const sensorItems = activeFleetSnap.sensors?.items;
@@ -3731,6 +4378,260 @@ export const Rover3DGame: React.FC<Props> = ({
         }
       }
 
+      // Real-time 3D viewport OpenCV bounding box & confidence overlay
+      const worldCvCanvas = worldCvCanvasRef.current;
+      if (worldCvCanvas) {
+        const cssW = Math.max(1, mount?.clientWidth ?? 1);
+        const cssH = Math.max(1, mount?.clientHeight ?? 1);
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const targetW = Math.round(cssW * dpr);
+        const targetH = Math.round(cssH * dpr);
+        if (worldCvCanvas.width !== targetW || worldCvCanvas.height !== targetH) {
+          worldCvCanvas.width = targetW;
+          worldCvCanvas.height = targetH;
+        }
+        const cvCtx = worldCvCanvas.getContext('2d');
+        if (cvCtx) {
+          cvCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          cvCtx.clearRect(0, 0, cssW, cssH);
+
+          if (
+            curPhase === 'field' &&
+            worldCvOverlayOpenRef.current &&
+            !inControlRoomRef.current
+          ) {
+            camera.updateMatrixWorld();
+            _cvRight.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+            _cvUp.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+
+            const rainPenalty = Math.round(
+              weatherConfigRef.current.rainIntensityPct * 0.12
+            );
+            const hasCamera = installed.has('maixsense_cam');
+
+            interface WorldCvBox {
+              id: number;
+              sx: number;
+              sy: number;
+              halfW: number;
+              halfH: number;
+              camDist: number;
+              confPct: number;
+              locked: boolean;
+              treatProgress: number;
+              species: string;
+            }
+
+            const projectedBoxes: WorldCvBox[] = [];
+            let lockedCount = 0;
+            let confSum = 0;
+
+            for (let i = 0; i < engine.weeds.length; i++) {
+              const w = engine.weeds[i];
+              if (w.eliminated) continue;
+
+              const wx = HERO_FIELD_OFFSET.x + w.x;
+              const wy = 0.055;
+              const wz = HERO_FIELD_OFFSET.z + w.z;
+
+              _projVec.set(wx, wy, wz);
+              const camDist = camera.position.distanceTo(_projVec);
+              if (camDist > 42 || camDist < 0.14) continue;
+
+              _projVec.project(camera);
+              if (_projVec.z < -1 || _projVec.z > 1) continue;
+
+              const sx = (_projVec.x * 0.5 + 0.5) * cssW;
+              const sy = (-_projVec.y * 0.5 + 0.5) * cssH;
+              if (sx < -64 || sx > cssW + 64 || sy < -64 || sy > cssH + 64) {
+                continue;
+              }
+
+              const r3d = Math.max(0.068, w.radius * 1.48);
+              _cvCorner
+                .set(wx, wy, wz)
+                .addScaledVector(_cvRight, r3d)
+                .addScaledVector(_cvUp, r3d * 1.05)
+                .project(camera);
+              const cx = (_cvCorner.x * 0.5 + 0.5) * cssW;
+              const cy = (-_cvCorner.y * 0.5 + 0.5) * cssH;
+
+              const halfW = THREE.MathUtils.clamp(Math.abs(cx - sx), 13, 88);
+              const halfH = THREE.MathUtils.clamp(Math.abs(cy - sy), 13, 88);
+
+              const isLocked = engine.activeWeedId === w.id;
+              const baseConf = 88 + ((w.id * 11) % 10);
+              const distPenalty = Math.max(0, Math.round((camDist - 5) * 0.45));
+              const camPenalty = hasCamera ? 0 : 14;
+              const lockBonus = isLocked ? 2 : 0;
+              const confPct = THREE.MathUtils.clamp(
+                baseConf - rainPenalty - distPenalty - camPenalty + lockBonus,
+                42,
+                99
+              );
+
+              if (isLocked) lockedCount += 1;
+              confSum += confPct;
+
+              projectedBoxes.push({
+                id: w.id,
+                sx,
+                sy,
+                halfW,
+                halfH,
+                camDist,
+                confPct,
+                locked: isLocked,
+                treatProgress: w.treatProgress,
+                species: w.weedClass.split(' ')[0].toUpperCase(),
+              });
+            }
+
+            // Sort back-to-front so closer detections and locked targets render cleanly on top
+            projectedBoxes.sort((a, b) => b.camDist - a.camDist);
+            const visibleBoxes =
+              projectedBoxes.length > 42
+                ? projectedBoxes.slice(projectedBoxes.length - 42)
+                : projectedBoxes;
+
+            // Project rover optical origin for target-lock tracking vector
+            let roverCamSx = -1;
+            let roverCamSy = -1;
+            let roverCamInView = false;
+            if (lockedCount > 0) {
+              _projVec
+                .set(HERO_FIELD_OFFSET.x + engine.x, 0.24, HERO_FIELD_OFFSET.z + engine.z)
+                .project(camera);
+              if (_projVec.z >= -1 && _projVec.z <= 1) {
+                roverCamSx = (_projVec.x * 0.5 + 0.5) * cssW;
+                roverCamSy = (-_projVec.y * 0.5 + 0.5) * cssH;
+                roverCamInView = true;
+              }
+            }
+
+            cvCtx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+            cvCtx.textBaseline = 'middle';
+
+            for (let i = 0; i < visibleBoxes.length; i++) {
+              const box = visibleBoxes[i];
+              const x0 = Math.round(box.sx - box.halfW);
+              const y0 = Math.round(box.sy - box.halfH);
+              const bw = Math.round(box.halfW * 2);
+              const bh = Math.round(box.halfH * 2);
+
+              if (box.locked && roverCamInView) {
+                cvCtx.save();
+                cvCtx.setLineDash([4, 4]);
+                cvCtx.strokeStyle = 'rgba(251, 146, 60, 0.72)';
+                cvCtx.lineWidth = 1.25;
+                cvCtx.beginPath();
+                cvCtx.moveTo(roverCamSx, roverCamSy);
+                cvCtx.lineTo(box.sx, box.sy);
+                cvCtx.stroke();
+                cvCtx.restore();
+              }
+
+              const strokeCol = box.locked ? '#fb923c' : '#34d399';
+              const fillCol = box.locked
+                ? 'rgba(249, 115, 22, 0.14)'
+                : 'rgba(16, 185, 129, 0.08)';
+              const labelBg = box.locked
+                ? 'rgba(154, 52, 18, 0.94)'
+                : 'rgba(6, 78, 59, 0.9)';
+
+              // cv2.rectangle body
+              cvCtx.fillStyle = fillCol;
+              cvCtx.fillRect(x0, y0, bw, bh);
+              cvCtx.strokeStyle = box.locked
+                ? 'rgba(251, 146, 60, 0.92)'
+                : 'rgba(52, 211, 153, 0.78)';
+              cvCtx.lineWidth = box.locked ? 1.8 : 1.2;
+              cvCtx.strokeRect(x0, y0, bw, bh);
+
+              // OpenCV crisp corner brackets
+              const cLen = Math.max(5, Math.min(13, Math.round(Math.min(bw, bh) * 0.28)));
+              cvCtx.strokeStyle = strokeCol;
+              cvCtx.lineWidth = box.locked ? 2.4 : 2;
+              cvCtx.beginPath();
+              cvCtx.moveTo(x0, y0 + cLen);
+              cvCtx.lineTo(x0, y0);
+              cvCtx.lineTo(x0 + cLen, y0);
+
+              cvCtx.moveTo(x0 + bw - cLen, y0);
+              cvCtx.lineTo(x0 + bw, y0);
+              cvCtx.lineTo(x0 + bw, y0 + cLen);
+
+              cvCtx.moveTo(x0, y0 + bh - cLen);
+              cvCtx.lineTo(x0, y0 + bh);
+              cvCtx.lineTo(x0 + cLen, y0 + bh);
+
+              cvCtx.moveTo(x0 + bw - cLen, y0 + bh);
+              cvCtx.lineTo(x0 + bw, y0 + bh);
+              cvCtx.lineTo(x0 + bw, y0 + bh - cLen);
+              cvCtx.stroke();
+
+              // Centroid / target reticle
+              if (box.locked) {
+                cvCtx.strokeStyle = 'rgba(253, 186, 116, 0.95)';
+                cvCtx.lineWidth = 1.25;
+                cvCtx.beginPath();
+                cvCtx.moveTo(box.sx - 6, box.sy);
+                cvCtx.lineTo(box.sx + 6, box.sy);
+                cvCtx.moveTo(box.sx, box.sy - 6);
+                cvCtx.lineTo(box.sx, box.sy + 6);
+                cvCtx.stroke();
+              } else {
+                cvCtx.fillStyle = strokeCol;
+                cvCtx.beginPath();
+                cvCtx.arc(box.sx, box.sy, 1.8, 0, Math.PI * 2);
+                cvCtx.fill();
+              }
+
+              // Treatment progress bar for locked weeds
+              if (box.locked && box.treatProgress > 0.01) {
+                const prog = THREE.MathUtils.clamp(box.treatProgress, 0, 1);
+                cvCtx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+                cvCtx.fillRect(x0, y0 + bh + 3, bw, 4);
+                cvCtx.fillStyle = '#fb923c';
+                cvCtx.fillRect(x0, y0 + bh + 3, Math.round(bw * prog), 4);
+              }
+
+              // Confidence score + species badge
+              const label = `${box.locked ? 'LOCK' : 'WEED'} ${box.species} ${(
+                box.confPct / 100
+              ).toFixed(2)}`;
+              const tw = Math.ceil(cvCtx.measureText(label).width) + 8;
+              const lh = 15;
+              const lx = Math.max(4, Math.min(cssW - tw - 4, x0));
+              const ly = Math.max(4, y0 - lh - 2);
+
+              cvCtx.fillStyle = labelBg;
+              cvCtx.fillRect(lx, ly, tw, lh);
+              cvCtx.fillStyle = '#f8fafc';
+              cvCtx.fillText(label, lx + 4, ly + lh * 0.5 + 0.5);
+            }
+
+            if (now - lastWorldCvStatsPush > 220) {
+              lastWorldCvStatsPush = now;
+              const detected = projectedBoxes.length;
+              const avgConfPct = detected > 0 ? Math.round(confSum / detected) : 0;
+              setWorldCvStats({
+                detected,
+                locked: lockedCount,
+                avgConfPct,
+              });
+            }
+          } else if (now - lastWorldCvStatsPush > 320) {
+            lastWorldCvStatsPush = now;
+            setWorldCvStats((prev) =>
+              prev.detected === 0 && prev.locked === 0 && prev.avgConfPct === 0
+                ? prev
+                : { detected: 0, locked: 0, avgConfPct: 0 }
+            );
+          }
+        }
+      }
+
       // Push throttled HUD snapshot to React (~10 Hz)
       if (now - lastHudPush > 100) {
         lastHudPush = now;
@@ -3866,6 +4767,13 @@ export const Rover3DGame: React.FC<Props> = ({
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+      if (customBotState.handle) {
+        envHandle.fieldGroup.remove(customBotState.handle.group);
+        customBotState.handle.dispose();
+        customBotState.handle = null;
+      }
+      customBeamGeo.dispose();
+      customBeamMat.dispose();
       roverRig.dispose();
       controlCenter.dispose();
       fleetVisualNodes.forEach((visual) => {
@@ -3886,6 +4794,8 @@ export const Rover3DGame: React.FC<Props> = ({
       editorGround.geometry.dispose();
       (editorGround.material as THREE.Material).dispose();
       window.removeEventListener('agrirover-custom-build', onCustomBuildUpdated);
+      neighborFarmsHandleRef.current = null;
+      neighborFarms.dispose();
       farmAnimals.dispose();
       aquaculture.dispose();
       envHandle.dispose();
@@ -3949,7 +4859,7 @@ export const Rover3DGame: React.FC<Props> = ({
     engineRef.current.setWeatherConfig(next);
     fleetSimRef.current.setWeatherConditions(next);
     setFieldWeather(
-      !next.enabled || (next.rainIntensityPct < 10 && next.windSpeedKmh < 18)
+      !next.enabled || (next.rainIntensityPct < 10 && next.windSpeedKmh < 18 && (next.dustStormPct ?? 0) < 20)
         ? 'clear'
         : next.rainIntensityPct >= 35
         ? 'rain'
@@ -3959,6 +4869,31 @@ export const Rover3DGame: React.FC<Props> = ({
       onLogRef.current?.(logMsg);
     }
   }, []);
+
+  const handleTriggerDisaster = useCallback((disasterId: WeatherDisasterId) => {
+    if (disasterId === 'none') {
+      const cleared = engineRef.current.clearWeatherDisaster();
+      updateSoilProfile(32, 45);
+      handleChangeWeather(cleared, '[Disaster Sim] Cleared severe weather disaster back to baseline.');
+      return;
+    }
+    const spec = WEATHER_DISASTER_SPECS[disasterId];
+    const applied = engineRef.current.triggerWeatherDisaster(disasterId, 50);
+    updateSoilProfile(spec.suggestedMoisturePct, spec.suggestedCompactionPct);
+    if (engineRef.current.obstaclePolicy === 'hold') {
+      engineRef.current.setObstaclePolicy('reroute');
+    }
+    handleChangeWeather(
+      applied,
+      `[Disaster Sim] Launched ${spec.name} (${spec.config.windSpeedKmh} km/h wind, ${spec.config.rainIntensityPct}% rain, ${spec.config.dustStormPct}% dust) with storm hazard injected ahead.`
+    );
+  }, [handleChangeWeather]);
+
+  const handleClearDisaster = useCallback(() => {
+    const cleared = engineRef.current.clearWeatherDisaster();
+    updateSoilProfile(32, 45);
+    handleChangeWeather(cleared, '[Disaster Sim] Cleared weather disaster and storm hazards.');
+  }, [handleChangeWeather]);
 
   useEffect(() => {
     engineRef.current.setWeatherConfig(weatherConfigRef.current);
@@ -3972,7 +4907,9 @@ export const Rover3DGame: React.FC<Props> = ({
         cur.enabled === normalized.enabled &&
         cur.windSpeedKmh === normalized.windSpeedKmh &&
         cur.windDirectionDeg === normalized.windDirectionDeg &&
-        cur.rainIntensityPct === normalized.rainIntensityPct
+        cur.rainIntensityPct === normalized.rainIntensityPct &&
+        (cur.dustStormPct ?? 0) === (normalized.dustStormPct ?? 0) &&
+        (cur.disasterId ?? 'none') === (normalized.disasterId ?? 'none')
       ) {
         return;
       }
@@ -3981,7 +4918,7 @@ export const Rover3DGame: React.FC<Props> = ({
       engineRef.current.setWeatherConfig(normalized);
       fleetSimRef.current.setWeatherConditions(normalized);
       setFieldWeather(
-        !normalized.enabled || (normalized.rainIntensityPct < 10 && normalized.windSpeedKmh < 18)
+        !normalized.enabled || (normalized.rainIntensityPct < 10 && normalized.windSpeedKmh < 18 && (normalized.dustStormPct ?? 0) < 20)
           ? 'clear'
           : normalized.rainIntensityPct >= 35
           ? 'rain'
@@ -4076,6 +5013,18 @@ export const Rover3DGame: React.FC<Props> = ({
     });
   };
 
+  const toggleWorldCvOverlay = () => {
+    setWorldCvOverlayOpen((prev) => {
+      const next = !prev;
+      onLogRef.current?.(
+        next
+          ? '[CV Overlay] Real-time 3D OpenCV bounding boxes & confidence scores enabled.'
+          : '[CV Overlay] Real-time 3D OpenCV bounding box overlay hidden.'
+      );
+      return next;
+    });
+  };
+
   const toggleLidarRadar = () => {
     setLidarRadarOpen((prev) => {
       const next = !prev;
@@ -4086,6 +5035,52 @@ export const Rover3DGame: React.FC<Props> = ({
       );
       return next;
     });
+  };
+
+  const focusNeighborFarm = (farm: NeighborFarmSpec) => {
+    if (phaseRef.current !== 'field') return;
+    setCameraPreset('orbit');
+    cameraPresetRef.current = 'orbit';
+    camTransitionActiveRef.current = false;
+    partFocusRef.current.active = false;
+    const camOffsetX = farm.centerX < 0 ? -7.5 : 7.5;
+    const camOffsetZ = farm.centerZ < 0 ? 11.5 : 11.5;
+    neighborFocusRef.current.camPos.set(farm.centerX + camOffsetX, 7.2, farm.centerZ + camOffsetZ);
+    neighborFocusRef.current.lookAt.set(farm.centerX * 0.88, 0.7, farm.centerZ * 0.88);
+    neighborFocusRef.current.active = true;
+    onLogRef.current?.(`[Neighbors] Focused 3D camera on ${farm.farmName} (${farm.farmerNames.join(' & ')}).`);
+  };
+
+  const handleTriggerNeighborRaid = () => {
+    if (!neighborRaidsEnabled) {
+      setNeighborRaidsEnabled(true);
+      neighborRaidsEnabledRef.current = true;
+    }
+    const launched = neighborFarmsHandleRef.current?.triggerRaidNow();
+    if (launched) {
+      onLogRef.current?.('[Neighbors] Manual crop-snatch intrusion triggered on estate border.');
+    }
+  };
+
+  const handleDeterAllNeighbors = () => {
+    const chased = neighborFarmsHandleRef.current?.triggerDeterAll() ?? 0;
+    const activeIntruder = neighborFarmsSnap.farmers.find((f) => f.insideOurEstate);
+    if (activeIntruder) {
+      fleetSimRef.current.dispatchPatrolToCoordinate(activeIntruder.xM, activeIntruder.zM);
+    }
+    if (chased > 0) {
+      careerEconomyStore.recordGameplayAction({
+        rewardId: `deter_all_${Math.floor(Date.now() / 3000)}`,
+        summary: `Acoustic horn deterred ${chased} intruder(s)`,
+        intrudersDelta: chased,
+        bonusFc: chased * 40,
+      });
+    }
+    onLogRef.current?.(
+      chased > 0
+        ? `[Perimeter Security] Sounded acoustic horn — deterred ${chased} trespassing neighbor farmer(s) (+${chased * 40} FC).`
+        : '[Perimeter Security] Acoustic deterrent sweep active — border perimeter clear.'
+    );
   };
 
   const toggleCustomPanel = () => {
@@ -4192,158 +5187,395 @@ export const Rover3DGame: React.FC<Props> = ({
     <div className="relative w-full h-[calc(100vh-56px)] min-h-[580px] overflow-hidden bg-[#18221e] select-none">
       {/* Dedicated isolated WebGL canvas container (zero React children) */}
       <div ref={canvasMountRef} className="absolute inset-0 w-full h-full touch-none" />
+      <canvas
+        ref={worldCvCanvasRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-10 w-full h-full"
+      />
 
       {!webglError && phase === 'field' && (
         <>
-          <div className="absolute top-4 left-4 z-20 flex max-w-[calc(100vw-2rem)] flex-wrap justify-start gap-2 pointer-events-auto">
+          <div className="absolute top-3 left-3 z-20 flex max-w-[calc(100vw-1.5rem)] flex-wrap items-center gap-1.5 pointer-events-auto">
             <button
               type="button"
               onClick={inControlRoom ? exitControlRoom : enterControlRoom}
-              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
+              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
                 inControlRoom
                   ? 'bg-emerald-500 text-[#0c1d15] border-emerald-300'
                   : 'bg-[#111917]/92 text-white border-emerald-400/40 hover:border-emerald-300'
               }`}
             >
               {inControlRoom ? <DoorOpen className="h-3.5 w-3.5" /> : <Building2 className="h-3.5 w-3.5 text-emerald-300" />}
-              <span>{inControlRoom ? 'Exit Control Room' : 'Enter Control Room'}</span>
+              <span>{inControlRoom ? 'Exit Room' : 'Control Room'}</span>
             </button>
-            <button type="button" onClick={toggleObserverMode} className={`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${observerMode ? 'bg-emerald-500 text-[#102017] border-emerald-300' : 'bg-[#111917]/90 text-white border-white/20 hover:border-white/40'}`}>
-              {observerMode ? 'Exit Walk Mode' : 'Walk World'}
-            </button>
-            <button type="button" onClick={toggleFieldEditor} className={`rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${fieldEditorActive ? 'bg-amber-400 text-[#201b10] border-amber-300' : 'bg-[#111917]/90 text-white border-white/20 hover:border-white/40'}`}>
-              {fieldEditorActive ? 'Finish Editing' : 'Edit Field'}
-            </button>
-            <button type="button" onClick={() => setFleetPanelOpen((v) => !v)} aria-expanded={fleetPanelOpen} className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${fleetPanelOpen ? 'border-emerald-300 bg-emerald-500 text-[#102017]' : 'border-white/20 bg-[#111917]/90 text-white hover:border-emerald-300/60'}`}>
-              <RadioTower className="h-3.5 w-3.5" /> Fleet ({fleetLiveSnap.charging_devices} Charging · {fleetLiveSnap.pests_cleared} Mice Caught)
-            </button>
-            <button
-              type="button"
-              onClick={() => setEventConsoleOpen((v) => !v)}
-              aria-expanded={eventConsoleOpen}
-              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
-                eventConsoleOpen
-                  ? 'border-amber-300 bg-amber-400 text-[#1c1608]'
-                  : hud.lowBatteryAlert
-                  ? 'border-rose-400/80 bg-[#2a1215]/95 text-rose-200 hover:border-rose-300'
-                  : 'border-white/20 bg-[#111917]/90 text-white hover:border-amber-300/60'
-              }`}
-            >
-              <Terminal className="h-3.5 w-3.5" />
-              <span>Event Console ({eventLog.length})</span>
-              {hud.lowBatteryAlert && (
-                <span className="h-2 w-2 rounded-full bg-rose-400 animate-pulse" aria-hidden="true" />
+
+            {(() => {
+              const activeEnv = computeEffectiveEnvironment(
+                careerSnap.career.activeRegion,
+                careerSnap.career.activeSeason,
+                careerSnap.career.activeHazard,
+                careerSnap.career.biomeModifiers
+              );
+              const activeSuit = evaluateCropSuitability(fieldType, activeEnv);
+              const scaledHarvestFc = Math.max(12, Math.round(28 * activeSuit.yieldMultiplier));
+              return (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHudToolsMenuOpen(false);
+                      setBiomeSelectorOpen((v) => !v);
+                    }}
+                    aria-expanded={biomeSelectorOpen}
+                    title="Open Regional Biome Selector & Agronomy Controls"
+                    className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-mono tabular-nums shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
+                      biomeSelectorOpen
+                        ? 'border-emerald-300 bg-emerald-500 text-[#0c1d15] font-semibold'
+                        : 'border-emerald-400/45 bg-[#0e1915]/94 text-emerald-100 hover:border-emerald-300 hover:bg-[#13251f]'
+                    }`}
+                  >
+                    <Compass className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      {activeEnv.region.name.split(' ')[0]} · {activeEnv.temperatureC}°C · pH {activeEnv.soilPh.toFixed(1)} · {Math.round(activeEnv.tractionMultiplier * 100)}% Grip
+                    </span>
+                    {biomeSelectorOpen ? <ChevronUp className="h-3.5 w-3.5 shrink-0" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const activeDisId = weatherConfig.enabled ? weatherConfig.disasterId ?? 'none' : 'none';
+                      if (activeDisId !== 'none') {
+                        handleClearDisaster();
+                      } else {
+                        const regDisaster = getRegionalDisasterForRegion(careerSnap.career.activeRegion);
+                        handleTriggerDisaster(regDisaster);
+                      }
+                    }}
+                    title="Trigger or clear dynamic regional weather disaster (Flash Flood, Sandstorm, Blizzard, Squall) to stress-test traction & obstacle avoidance"
+                    className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
+                      weatherConfig.enabled && (weatherConfig.disasterId ?? 'none') !== 'none'
+                        ? 'border-amber-400/80 bg-amber-500/25 text-amber-100 hover:bg-amber-500/35'
+                        : 'border-white/20 bg-[#111917]/92 text-amber-200 hover:border-amber-400/60'
+                    }`}
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+                    <span className="font-mono tabular-nums">
+                      {weatherConfig.enabled && (weatherConfig.disasterId ?? 'none') !== 'none'
+                        ? `▲ ${WEATHER_DISASTER_SPECS[(weatherConfig.disasterId ?? 'temperate_squall') as Exclude<WeatherDisasterId, 'none'>].shortLabel} · Clear`
+                        : `Simulate ${WEATHER_DISASTER_SPECS[getRegionalDisasterForRegion(careerSnap.career.activeRegion)].shortLabel}`}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      careerEconomyStore.recordGameplayAction({
+                        rewardId: `harvest_${fieldType}_${Math.floor(Date.now() / 1500)}`,
+                        summary: `Harvested ${fieldType} crate in ${activeEnv.region.name} (${activeSuit.yieldMultiplier.toFixed(2)}×, +${scaledHarvestFc} FC)`,
+                        harvestsDelta: 1,
+                        bonusFc: scaledHarvestFc,
+                      });
+                      soundEngine.playMissionComplete();
+                      onLogRef.current?.(
+                        `[Harvest] Harvested ${fieldType} crate in ${activeEnv.region.name} (${activeSuit.scorePct}% fit · ${activeSuit.yieldMultiplier.toFixed(2)}× yield -> +${scaledHarvestFc} FC).`
+                      );
+                    }}
+                    title={`Harvest ${activeSuit.label} crate (${activeSuit.scorePct}% biome fit · ${activeSuit.advisory})`}
+                    className="flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-[#1e1a0e]/95 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/20 shadow-lg cursor-pointer whitespace-nowrap transition-colors"
+                  >
+                    <Sprout className="h-3.5 w-3.5 text-amber-300" />
+                    <span className="font-mono tabular-nums">
+                      Harvest (+{scaledHarvestFc} FC · {activeSuit.scorePct}%)
+                    </span>
+                  </button>
+                </>
+              );
+            })()}
+
+            {/* Grouped Vision & Radar Sensors */}
+            <div className="flex items-center rounded-lg border border-white/20 bg-[#111917]/92 shadow-lg overflow-hidden">
+              <button
+                type="button"
+                onClick={toggleFpvStream}
+                aria-pressed={fpvStreamOpen}
+                title="Toggle live simulated FPV camera stream with OpenCV weed boxes (V)"
+                className={`flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer whitespace-nowrap border-r border-white/10 ${
+                  fpvStreamOpen ? 'bg-emerald-500 text-[#0c1d15]' : 'text-white hover:bg-white/10'
+                }`}
+              >
+                <Video className="h-3.5 w-3.5" />
+                <span>FPV</span>
+              </button>
+              <button
+                type="button"
+                onClick={toggleWorldCvOverlay}
+                aria-pressed={worldCvOverlayOpen}
+                title="Toggle real-time OpenCV bounding boxes in the 3D scene (B)"
+                className={`flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer whitespace-nowrap border-r border-white/10 ${
+                  worldCvOverlayOpen ? 'bg-emerald-500 text-[#0c1d15]' : 'text-white hover:bg-white/10'
+                }`}
+              >
+                <ScanSearch className="h-3.5 w-3.5" />
+                <span>CV{worldCvOverlayOpen ? ` (${worldCvStats.detected})` : ''}</span>
+              </button>
+              <button
+                type="button"
+                onClick={toggleLidarRadar}
+                aria-pressed={lidarRadarOpen}
+                title="Toggle 360-degree LiDAR point cloud radar & obstacle alerts (L)"
+                className={`flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
+                  lidarRadarOpen
+                    ? 'bg-emerald-500 text-[#0c1d15]'
+                    : lidarScanFrame.criticalCount > 0
+                    ? 'bg-rose-900/70 text-rose-100'
+                    : 'text-white hover:bg-white/10'
+                }`}
+              >
+                <Radar className="h-3.5 w-3.5" />
+                <span>LiDAR{lidarScanFrame.criticalCount > 0 ? ` (${lidarScanFrame.criticalCount})` : ''}</span>
+              </button>
+            </div>
+
+            {/* Compact Field & Audio Tools Popover Trigger */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setBiomeSelectorOpen(false);
+                  setHudToolsMenuOpen((v) => !v);
+                }}
+                aria-expanded={hudToolsMenuOpen}
+                className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
+                  hudToolsMenuOpen || fleetPanelOpen || neighborPanelOpen || eventConsoleOpen || customPanelOpen || laserCalOpen || weatherPanelOpen
+                    ? 'border-sky-300 bg-sky-400 text-[#0b1820]'
+                    : 'border-white/20 bg-[#111917]/92 text-white hover:border-sky-300/60'
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span>Field &amp; Audio Tools</span>
+                {neighborFarmsSnap.totals.activeTrespassers > 0 && (
+                  <span className="font-mono text-[10px] px-1 rounded bg-rose-600 text-white">
+                    {neighborFarmsSnap.totals.activeTrespassers}
+                  </span>
+                )}
+                {hudToolsMenuOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              </button>
+
+              {hudToolsMenuOpen && (
+                <section
+                  aria-label="Field Overlays, Fleet and Audio Controls"
+                  className="absolute top-10 left-0 z-30 w-80 rounded-xl border border-white/15 bg-[#0e1513]/97 p-3 text-white shadow-2xl space-y-2.5"
+                >
+                  <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                    <span className="text-xs font-semibold">Overlays, Field &amp; Audio Controls</span>
+                    <button
+                      type="button"
+                      onClick={() => setHudToolsMenuOpen(false)}
+                      aria-label="Close tools menu"
+                      className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFleetPanelOpen((v) => !v);
+                        setHudToolsMenuOpen(false);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-md border text-left flex items-center gap-1.5 cursor-pointer ${
+                        fleetPanelOpen ? 'border-emerald-300 bg-emerald-500 text-[#0c1d15] font-semibold' : 'border-white/12 bg-white/5 hover:bg-white/10'
+                      }`}
+                    >
+                      <RadioTower className="w-3.5 h-3.5 shrink-0" />
+                      <span>Fleet ({fleetLiveSnap.charging_devices} Chg)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNeighborPanelOpen((v) => !v);
+                        setHudToolsMenuOpen(false);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-md border text-left flex items-center gap-1.5 cursor-pointer ${
+                        neighborPanelOpen ? 'border-amber-300 bg-amber-400 text-[#1c1608] font-semibold' : 'border-white/12 bg-white/5 hover:bg-white/10'
+                      }`}
+                    >
+                      {neighborFarmsSnap.totals.activeTrespassers > 0 ? (
+                        <ShieldAlert className="w-3.5 h-3.5 text-rose-300 shrink-0" />
+                      ) : (
+                        <Users className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                      )}
+                      <span>Neighbors ({neighborFarmsSnap.totals.activeTrespassers})</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEventConsoleOpen((v) => !v);
+                        setHudToolsMenuOpen(false);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-md border text-left flex items-center gap-1.5 cursor-pointer ${
+                        eventConsoleOpen ? 'border-amber-300 bg-amber-400 text-[#1c1608] font-semibold' : 'border-white/12 bg-white/5 hover:bg-white/10'
+                      }`}
+                    >
+                      <Terminal className="w-3.5 h-3.5 shrink-0" />
+                      <span>Console ({eventLog.length})</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toggleObserverMode();
+                        setHudToolsMenuOpen(false);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-md border text-left flex items-center gap-1.5 cursor-pointer ${
+                        observerMode ? 'border-emerald-300 bg-emerald-500 text-[#0c1d15] font-semibold' : 'border-white/12 bg-white/5 hover:bg-white/10'
+                      }`}
+                    >
+                      <span>{observerMode ? 'Exit Walk Mode' : 'Walk World'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toggleFieldEditor();
+                        setHudToolsMenuOpen(false);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-md border text-left flex items-center gap-1.5 cursor-pointer ${
+                        fieldEditorActive ? 'border-amber-300 bg-amber-400 text-[#1c1608] font-semibold' : 'border-white/12 bg-white/5 hover:bg-white/10'
+                      }`}
+                    >
+                      <span>{fieldEditorActive ? 'Finish Editing' : 'Edit Field'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toggleCustomPanel();
+                        setHudToolsMenuOpen(false);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-md border text-left flex items-center gap-1.5 cursor-pointer ${
+                        customPanelOpen ? 'border-emerald-300 bg-emerald-500 text-[#0c1d15] font-semibold' : 'border-white/12 bg-white/5 hover:bg-white/10'
+                      }`}
+                    >
+                      <Palette className="w-3.5 h-3.5 shrink-0" />
+                      <span>Customize Bot</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toggleLaserCalPanel();
+                        setHudToolsMenuOpen(false);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-md border text-left flex items-center gap-1.5 cursor-pointer ${
+                        laserCalOpen ? 'border-amber-300 bg-amber-400 text-[#1c1608] font-semibold' : 'border-white/12 bg-white/5 hover:bg-white/10'
+                      }`}
+                    >
+                      <Crosshair className="w-3.5 h-3.5 shrink-0" />
+                      <span>Laser ({laserCalibration.pulseDurationMs}ms)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toggleWeatherPanel();
+                        setHudToolsMenuOpen(false);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-md border text-left flex items-center gap-1.5 cursor-pointer ${
+                        weatherPanelOpen ? 'border-sky-300 bg-sky-400 text-[#0b1820] font-semibold' : 'border-white/12 bg-white/5 hover:bg-white/10'
+                      }`}
+                    >
+                      <CloudRain className="w-3.5 h-3.5 shrink-0" />
+                      <span>Weather ({weatherConfig.rainIntensityPct}%)</span>
+                    </button>
+                  </div>
+
+                  {/* Quick Web Audio Controls & Full Mixer Launch */}
+                  <div className="border-t border-white/10 pt-2.5 space-y-2">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-slate-200">
+                        Web Audio ({muted ? 'Muted' : `${Math.round(audioStatus.volume * 100)}%`})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={toggleMute}
+                        className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/15 text-[10.5px] cursor-pointer"
+                      >
+                        {muted ? 'Unmute' : 'Mute'}
+                      </button>
+                    </div>
+                    <input
+                      type="range"
+                      min={5}
+                      max={100}
+                      step={5}
+                      value={Math.round(audioStatus.volume * 100)}
+                      onChange={(e) => {
+                        if (muted) soundEngine.setMuted(false);
+                        soundEngine.unlock();
+                        soundEngine.setMasterVolume(Number(e.target.value) / 100);
+                      }}
+                      className="w-full accent-emerald-400 cursor-pointer"
+                    />
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEngine.setMuted(false);
+                          soundEngine.unlock();
+                          soundEngine.playLaserActivation(1.1, laserCalibration.pulseDurationMs);
+                        }}
+                        className="px-2 py-1 rounded bg-sky-500/20 border border-sky-400/40 text-sky-100 text-[10px] font-semibold cursor-pointer"
+                      >
+                        Zap Laser
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEngine.setMuted(false);
+                          soundEngine.unlock();
+                          soundEngine.playMotorTestSweep(920);
+                        }}
+                        className="px-2 py-1 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-100 text-[10px] font-semibold cursor-pointer"
+                      >
+                        Rev Motor
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEngine.setMuted(false);
+                          soundEngine.unlock();
+                          soundEngine.playEstopAlert();
+                        }}
+                        className="px-2 py-1 rounded bg-rose-500/20 border border-rose-400/40 text-rose-100 text-[10px] font-semibold cursor-pointer"
+                      >
+                        E-Stop
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHudToolsMenuOpen(false);
+                        setAudioMixerModalOpen(true);
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-md bg-white/10 border border-white/15 hover:bg-white/15 text-emerald-200 text-[11px] font-semibold cursor-pointer"
+                    >
+                      Open Full Audio Effects Mixer
+                    </button>
+                  </div>
+                </section>
               )}
-            </button>
-            <button
-              type="button"
-              onClick={toggleFpvStream}
-              aria-pressed={fpvStreamOpen}
-              title="Toggle live simulated FPV camera stream with OpenCV weed bounding boxes (V)"
-              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
-                fpvStreamOpen
-                  ? 'border-emerald-300 bg-emerald-500 text-[#0c1d15]'
-                  : 'border-white/20 bg-[#111917]/90 text-white hover:border-emerald-300/60'
-              }`}
-            >
-              <Video className="h-3.5 w-3.5" />
-              <span>FPV Stream</span>
-            </button>
-            <button
-              type="button"
-              onClick={toggleLidarRadar}
-              aria-pressed={lidarRadarOpen}
-              title="Toggle 360-degree LiDAR point cloud radar & obstacle proximity alerts (L)"
-              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
-                lidarRadarOpen
-                  ? 'border-emerald-300 bg-emerald-500 text-[#0c1d15]'
-                  : lidarScanFrame.criticalCount > 0
-                  ? 'border-rose-400/80 bg-[#2a1215]/95 text-rose-100 hover:border-rose-300'
-                  : 'border-white/20 bg-[#111917]/90 text-white hover:border-emerald-300/60'
-              }`}
-            >
-              <Radar className="h-3.5 w-3.5" />
-              <span>
-                LiDAR Radar
-                {lidarScanFrame.criticalCount > 0 ? ` (${lidarScanFrame.criticalCount} Crit)` : ''}
-              </span>
-            </button>
+            </div>
 
-            <button
-              type="button"
-              onClick={toggleMute}
-              aria-pressed={!muted}
-              aria-label={muted ? 'Unmute Simulation Lab audio' : 'Mute Simulation Lab audio'}
-              title="Toggle Web Audio SFX: motor whirring, laser firing & obstacle proximity warnings (M)"
-              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
-                muted
-                  ? 'border-white/20 bg-[#111917]/90 text-slate-300 hover:border-white/40 hover:text-white'
-                  : lidarScanFrame.criticalCount > 0
-                  ? 'border-amber-300/80 bg-[#241b0d]/95 text-amber-100 hover:border-amber-200'
-                  : 'border-emerald-400/50 bg-[#111917]/92 text-emerald-200 hover:border-emerald-300'
-              }`}
-            >
-              {muted ? <VolumeX className="h-3.5 w-3.5 text-slate-400" /> : <Volume2 className="h-3.5 w-3.5 text-emerald-300" />}
-              <span>{muted ? 'Audio Muted' : 'Audio On'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleCustomPanel}
-              aria-pressed={customPanelOpen}
-              title="Customize rover chassis skin, LiDAR sensor mount, and precision laser color"
-              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
-                customPanelOpen
-                  ? 'border-emerald-300 bg-emerald-500 text-[#0c1d15]'
-                  : 'border-white/20 bg-[#111917]/90 text-white hover:border-emerald-300/60'
-              }`}
-            >
-              <Palette className="h-3.5 w-3.5" />
-              <span>Customize</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleLaserCalPanel}
-              aria-pressed={laserCalOpen}
-              title="Calibrate laser pulse duration, focal depth, and beam divergence angle (O)"
-              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
-                laserCalOpen
-                  ? 'border-amber-300 bg-amber-400 text-[#1c1608]'
-                  : 'border-white/20 bg-[#111917]/90 text-white hover:border-amber-300/60'
-              }`}
-            >
-              <Crosshair className="h-3.5 w-3.5" />
-              <span className="font-mono tabular-nums">
-                Laser Cal · {laserCalibration.pulseDurationMs}ms · {laserCalibration.focalDepthMm}mm
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleWeatherPanel}
-              aria-pressed={weatherPanelOpen}
-              title="Configure dynamic rain, wind speed, and soil traction simulation"
-              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
-                weatherPanelOpen
-                  ? 'border-sky-300 bg-sky-400 text-[#0b1820]'
-                  : weatherConfig.enabled && weatherConfig.rainIntensityPct >= 50
-                  ? 'border-cyan-400/60 bg-[#0d1f26]/95 text-cyan-100 hover:border-cyan-300'
-                  : 'border-white/20 bg-[#111917]/90 text-white hover:border-sky-300/60'
-              }`}
-            >
-              <CloudRain className="h-3.5 w-3.5" />
-              <span className="font-mono tabular-nums">
-                {weatherConfig.enabled
-                  ? `Weather · ${weatherConfig.windSpeedKmh}km/h ${formatWindCompassLabel(weatherConfig.windDirectionDeg)} · ${computeWeatherSoilTraction(weatherConfig, soilMoisture, soilCompaction).soilTractionPct}% Grip`
-                  : 'Weather Off'}
-              </span>
-            </button>
-
-            {/* Live Visual Battery Life Indicator (drains dynamically with rover speed & power load) */}
+            {/* Compact Live Battery Indicator */}
             <div
               aria-label="Rover Battery Life Indicator"
-              className={`flex items-center gap-2.5 rounded-lg border px-3 py-1.5 text-[11px] shadow-lg whitespace-nowrap ${
+              className={`flex items-center gap-2 rounded-lg border px-2.5 py-1 text-[11px] shadow-lg whitespace-nowrap ${
                 hud.batteryCharging
                   ? 'border-sky-400/60 bg-[#0d1f26]/95 text-sky-100'
                   : hud.lowBatteryAlert
@@ -4353,59 +5585,21 @@ export const Rover3DGame: React.FC<Props> = ({
                   : 'border-emerald-400/40 bg-[#111917]/94 text-white'
               }`}
             >
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1 shrink-0">
                 {hud.batteryCharging ? (
-                  <BatteryCharging className="h-4 w-4 text-sky-300" />
+                  <BatteryCharging className="h-3.5 w-3.5 text-sky-300" />
                 ) : hud.lowBatteryAlert ? (
-                  <BatteryWarning className="h-4 w-4 text-rose-400 animate-pulse" />
+                  <BatteryWarning className="h-3.5 w-3.5 text-rose-400" />
                 ) : hud.batteryPct <= 35 ? (
-                  <BatteryLow className="h-4 w-4 text-amber-300" />
+                  <BatteryLow className="h-3.5 w-3.5 text-amber-300" />
                 ) : hud.batteryPct <= 70 ? (
-                  <BatteryMedium className="h-4 w-4 text-amber-200" />
+                  <BatteryMedium className="h-3.5 w-3.5 text-amber-200" />
                 ) : (
-                  <BatteryFull className="h-4 w-4 text-emerald-300" />
+                  <BatteryFull className="h-3.5 w-3.5 text-emerald-300" />
                 )}
-                <div className="flex flex-col leading-none">
-                  <span className="font-mono tabular-nums font-bold text-xs">
-                    {hud.batteryPct.toFixed(0)}%
-                  </span>
-                  <span className="font-mono tabular-nums text-[9.5px] opacity-75">
-                    {hud.batteryVoltageV.toFixed(1)}V
-                  </span>
-                </div>
+                <span className="font-mono tabular-nums font-bold">{hud.batteryPct.toFixed(0)}%</span>
+                <span className="font-mono tabular-nums text-[10px] opacity-75">{hud.batteryVoltageV.toFixed(1)}V</span>
               </div>
-
-              <div className="flex flex-col gap-0.5 min-w-[78px]">
-                <div className="w-24 h-2 rounded-sm bg-white/12 overflow-hidden border border-white/10">
-                  <div
-                    className={`h-full transition-[width] duration-150 ${
-                      hud.batteryCharging
-                        ? 'bg-sky-400'
-                        : hud.lowBatteryAlert
-                        ? 'bg-rose-500 animate-pulse'
-                        : hud.batteryPct <= 45
-                        ? 'bg-amber-400'
-                        : 'bg-emerald-400'
-                    }`}
-                    style={{ width: `${Math.max(0, Math.min(100, hud.batteryPct))}%` }}
-                  />
-                </div>
-                <div className="flex items-center justify-between gap-2 font-mono tabular-nums text-[9.5px] opacity-80">
-                  <span>{hud.speedCmS} cm/s</span>
-                  <span>
-                    {hud.batteryCharging
-                      ? 'Charging'
-                      : `${hud.batteryPowerW.toFixed(0)}W · -${hud.batteryDrainPerMin.toFixed(1)}%/m`}
-                  </span>
-                </div>
-              </div>
-
-              {hud.lowBatteryAlert && !hud.batteryCharging && (
-                <span className="rounded px-1.5 py-0.5 bg-rose-500/25 border border-rose-400/50 text-[9.5px] font-mono font-bold text-rose-200 uppercase">
-                  Low
-                </span>
-              )}
-
               {hud.batteryPct < 98 && (
                 <button
                   type="button"
@@ -4414,24 +5608,109 @@ export const Rover3DGame: React.FC<Props> = ({
                     onLogRef.current?.('[Battery] Active rover battery recharged to 100%.');
                   }}
                   title="Recharge active rover battery to 100%"
-                  className="px-2 py-1 rounded bg-emerald-600/85 hover:bg-emerald-500 text-white font-semibold text-[10px] cursor-pointer transition-colors"
+                  className="px-1.5 py-0.5 rounded bg-emerald-600/85 hover:bg-emerald-500 text-white font-semibold text-[10px] cursor-pointer"
                 >
-                  Recharge
+                  Charge
                 </button>
               )}
             </div>
 
-            {observerMode && <button type="button" onClick={toggleObserverRide} className="rounded-lg border border-amber-300/40 bg-amber-400 text-[#201b10] px-3 py-2 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap">
-              {observerRiding ? 'Dismount Rover' : 'Ride on Rover'}
-            </button>}
-            {observerMode && <span className="basis-full text-left text-[10px] text-white/85 drop-shadow">
-              {observerRiding ? 'Riding · WASD to look · E to dismount' : 'WASD to walk · Walk through glass doors into Control Room · E to ride'}
-            </span>}
+            {careerSnap.activeDesign.deployedToFarm && (
+              <div className="hidden xl:flex items-center rounded-lg border border-sky-400/45 bg-[#0e1b22]/92 px-2.5 py-1.5 text-[10.5px] font-mono text-sky-200 shadow-lg whitespace-nowrap">
+                <span>Bot: {careerSnap.activeDesign.name}</span>
+              </div>
+            )}
+
+            {observerMode && (
+              <button
+                type="button"
+                onClick={toggleObserverRide}
+                className="rounded-lg border border-amber-300/40 bg-amber-400 text-[#201b10] px-2.5 py-1.5 text-[11px] font-semibold shadow-lg cursor-pointer whitespace-nowrap"
+              >
+                {observerRiding ? 'Dismount Rover' : 'Ride on Rover'}
+              </button>
+            )}
           </div>
 
-          {/* Left Floating HUD Stack: Collision Alert + Event Console + 360° LiDAR Radar (non-overlapping) */}
-          {(hud.roverState === 'OBSTACLE_HOLD' || eventConsoleOpen || lidarRadarOpen) && (
+          <FarmWorldBiomeSelector
+            open={biomeSelectorOpen}
+            onClose={() => setBiomeSelectorOpen(false)}
+            career={careerSnap.career}
+            activeFieldType={fieldType}
+            autoCycleSeasons={autoCycleSeasons}
+            onToggleAutoCycleSeasons={() => setAutoCycleSeasons((v) => !v)}
+            onSelectFieldCrop={handleSelectFieldType}
+            onOpenFullMatrix={() => {
+              window.dispatchEvent(new CustomEvent('agrifarma-open-biomes-modal'));
+            }}
+            onLogEvent={onLogRef.current}
+          />
+
+          {/* Left Floating HUD Stack: Active Weather Disaster + Collision Alert + Event Console + 360° LiDAR Radar (non-overlapping) */}
+          {((hud.activeDisasterId && hud.activeDisasterId !== 'none') ||
+            hud.roverState === 'OBSTACLE_HOLD' ||
+            eventConsoleOpen ||
+            lidarRadarOpen) && (
             <div className="pointer-events-none absolute top-16 left-4 z-20 flex flex-col items-start gap-2.5 max-h-[calc(100%-148px)] overflow-y-auto pr-1">
+              {hud.activeDisasterId && hud.activeDisasterId !== 'none' && (
+                <div
+                  aria-label="Active Weather Disaster Telemetry"
+                  className="pointer-events-auto w-[min(460px,calc(100vw-2rem))] rounded-lg bg-[#22190c]/95 border border-amber-400/75 px-3.5 py-2 text-white shadow-xl space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                      <span className="text-xs font-semibold text-amber-100 truncate">
+                        ▲ {hud.activeDisasterName ?? 'Severe Weather Disaster'}
+                      </span>
+                      {typeof hud.disasterRemainingS === 'number' && hud.disasterRemainingS > 0 && (
+                        <span className="font-mono tabular-nums text-[11px] text-amber-300 shrink-0">
+                          {hud.disasterRemainingS}s
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleSetObstaclePolicy(hud.obstaclePolicy === 'reroute' ? 'hold' : 'reroute')}
+                        className={`px-2 py-0.5 rounded text-[10.5px] font-mono font-semibold cursor-pointer ${
+                          hud.obstaclePolicy === 'reroute'
+                            ? 'bg-emerald-500/25 border border-emerald-400/60 text-emerald-200'
+                            : 'bg-rose-500/25 border border-rose-400/60 text-rose-200'
+                        }`}
+                      >
+                        {hud.obstaclePolicy === 'reroute' ? 'Auto Reroute' : 'Arm Reroute'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClearDisaster}
+                        className="px-2 py-0.5 rounded bg-white/15 hover:bg-white/25 text-[10.5px] font-medium text-white cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5 text-[10.5px] font-mono tabular-nums text-slate-200">
+                    <div className="rounded bg-black/30 px-2 py-1 border border-white/10">
+                      <div className="text-[9px] text-slate-400 uppercase">Grip</div>
+                      <div className="text-amber-300 font-semibold">{hud.soilTractionPct ?? 100}%</div>
+                    </div>
+                    <div className="rounded bg-black/30 px-2 py-1 border border-white/10">
+                      <div className="text-[9px] text-slate-400 uppercase">Slip</div>
+                      <div className="text-rose-300 font-semibold">{hud.wheelSlipPct ?? 0}%</div>
+                    </div>
+                    <div className="rounded bg-black/30 px-2 py-1 border border-white/10">
+                      <div className="text-[9px] text-slate-400 uppercase">LiDAR</div>
+                      <div className="text-cyan-300 font-semibold">{hud.lidarReachPct ?? 100}%</div>
+                    </div>
+                    <div className="rounded bg-black/30 px-2 py-1 border border-white/10">
+                      <div className="text-[9px] text-slate-400 uppercase">Reroutes</div>
+                      <div className="text-emerald-300 font-semibold">{hud.disasterAvoidanceCount ?? 0}</div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {hud.roverState === 'OBSTACLE_HOLD' && (
                 <div className="pointer-events-auto w-[min(460px,calc(100vw-2rem))] rounded-lg bg-[#2a1215]/95 border border-rose-500/70 px-3.5 py-2 text-white shadow-xl flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
@@ -4791,6 +6070,137 @@ export const Rover3DGame: React.FC<Props> = ({
             externalSimulator={fleetSimRef.current}
           />
 
+          {neighborPanelOpen && (
+            <section
+              aria-label="Neighboring Manual Farms and Crop Protection"
+              className={`pointer-events-auto absolute bottom-24 z-20 w-[min(390px,calc(100vw-2rem))] rounded-xl border border-white/15 bg-[#111917]/95 p-3.5 text-white shadow-2xl space-y-3 ${
+                rightPanelOpen
+                  ? panelExpanded
+                    ? 'right-4 lg:right-[444px]'
+                    : 'right-4 lg:right-[364px]'
+                  : 'right-4'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2 border-b border-white/10 pb-2.5">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                    <Users className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+                    <span>Neighboring Manual Farms</span>
+                  </div>
+                  <p className="text-[10.5px] text-slate-300 mt-0.5 font-mono tabular-nums">
+                    {NEIGHBOR_FARMS.length} manual homesteads · {neighborFarmsSnap.totals.totalSnatchedCrops} snatched · {neighborFarmsSnap.totals.totalDamagedCrops} damaged · {neighborFarmsSnap.totals.totalDeterred} chased
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNeighborPanelOpen(false)}
+                  aria-label="Close Neighbor Farms panel"
+                  className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleTriggerNeighborRaid}
+                  className="px-2.5 py-1.5 rounded-md bg-amber-400 hover:bg-amber-300 text-[#1c1608] text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Trigger Crop Raid
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDeterAllNeighbors}
+                  className="px-2.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Chase Intruder
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNeighborRaidsEnabled((v) => !v)}
+                  className={`px-2.5 py-1.5 rounded-md border text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0 ${
+                    neighborRaidsEnabled
+                      ? 'border-rose-400/50 bg-rose-500/15 text-rose-200'
+                      : 'border-white/15 bg-white/5 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {neighborRaidsEnabled ? 'Auto Raids: On' : 'Auto Raids: Off'}
+                </button>
+              </div>
+
+              <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+                {NEIGHBOR_FARMS.map((farm) => {
+                  const farmFarmers = neighborFarmsSnap.farmers.filter((f) => f.farmId === farm.id);
+                  const activeIntruder = farmFarmers.some((f) => f.insideOurEstate);
+                  return (
+                    <div
+                      key={farm.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/4 px-2.5 py-2 text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-white truncate">
+                          {farm.farmName}
+                          {activeIntruder && (
+                            <span className="ml-1.5 text-[10px] font-mono text-rose-300">TRESPASSING</span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-slate-400 truncate">
+                          {farm.farmerNames.join(' & ')} · {farm.cropFocus} · {farm.farmingStyle}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => focusNeighborFarm(farm)}
+                        className="px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-slate-100 text-[10.5px] font-medium cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        Focus
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {neighborFarmsSnap.farmers.length > 0 && (
+                <div className="border-t border-white/10 pt-2 space-y-1 max-h-32 overflow-y-auto">
+                  {neighborFarmsSnap.farmers.map((f) => {
+                    const stateLabel =
+                      f.state === 'working_own_farm'
+                        ? 'Tending own plot'
+                        : f.state === 'approaching_border'
+                        ? `Sneaking -> ${f.targetFieldId ?? 'border'}`
+                        : f.state === 'snatching_crop'
+                        ? `Snatching crop (${f.targetFieldId ?? 'plot'})`
+                        : f.state === 'damaging_crop'
+                        ? `Damaging beds (${f.targetFieldId ?? 'plot'})`
+                        : f.state === 'fleeing'
+                        ? 'Fleeing rover patrol'
+                        : 'Returning home';
+                    const stateColor =
+                      f.state === 'snatching_crop' || f.state === 'damaging_crop'
+                        ? 'text-rose-300 font-semibold'
+                        : f.state === 'approaching_border'
+                        ? 'text-amber-300'
+                        : f.state === 'fleeing'
+                        ? 'text-emerald-300'
+                        : 'text-slate-300';
+                    return (
+                      <div
+                        key={f.id}
+                        className="flex items-center justify-between gap-2 text-[10.5px] font-mono tabular-nums"
+                      >
+                        <span className="text-slate-200 truncate">
+                          {f.name} · {f.farmName.split(' ')[0]}
+                        </span>
+                        <span className={`shrink-0 ${stateColor}`}>{stateLabel}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
           <ControlRoomConsole
             open={inControlRoom}
             snapshot={fleetLiveSnap}
@@ -4922,8 +6332,12 @@ export const Rover3DGame: React.FC<Props> = ({
         weatherConfig={weatherConfig}
         soilMoisturePct={soilMoisture}
         soilCompactionPct={soilCompaction}
+        activeRegion={careerSnap.career.activeRegion}
+        hudSnapshot={hud}
         onChangeWeather={handleChangeWeather}
         onChangeSoil={updateSoilProfile}
+        onTriggerDisaster={handleTriggerDisaster}
+        onClearDisaster={handleClearDisaster}
         onClose={() => setWeatherPanelOpen(false)}
       />
       )}
@@ -5308,6 +6722,7 @@ export const Rover3DGame: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        if (!soundEngine.isMuted()) soundEngine.unlock();
                         if (hud.roverState === 'ESTOP') {
                           engineRef.current.recoverFromEstop();
                           soundEngine.playEstopClear();
@@ -5614,6 +7029,26 @@ export const Rover3DGame: React.FC<Props> = ({
           )}
         </div>
       </div>
+      )}
+
+      {audioMixerModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Audio Effects Synthesizer and Mixer"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setAudioMixerModalOpen(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4"
+        >
+          <div className="w-full max-w-5xl max-h-[90vh] overflow-y-auto">
+            <AudioEffectsMixerPanel
+              variant="modal"
+              onClose={() => setAudioMixerModalOpen(false)}
+              onLogEvent={onLogRef.current}
+            />
+          </div>
+        </div>
       )}
     </div>
   );

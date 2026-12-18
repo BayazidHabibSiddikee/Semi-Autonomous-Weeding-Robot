@@ -530,6 +530,81 @@ function pointToSegmentDistSq(
   return (px - projX) * (px - projX) + (pz - projZ) * (pz - projZ);
 }
 
+export interface NeighborFarmSpec {
+  id: 'neighbor_nw' | 'neighbor_ne' | 'neighbor_north' | 'neighbor_sw';
+  farmName: string;
+  farmerNames: [string, string];
+  farmingStyle: string;
+  cropFocus: string;
+  centerX: number;
+  centerZ: number;
+  halfW: number;
+  halfD: number;
+  shedSide: 'west' | 'east' | 'north';
+  targetFieldIds: EstateFieldId[];
+  accentHex: number;
+}
+
+// 4 neighboring manual farms situated right outside our autonomous estate perimeter
+export const NEIGHBOR_FARMS: NeighborFarmSpec[] = [
+  {
+    id: 'neighbor_nw',
+    farmName: "Rahman's Manual Homestead",
+    farmerNames: ['Rahman Mia', 'Tariq'],
+    farmingStyle: 'Hand Hoe & Bamboo Basket',
+    cropFocus: 'Chili & Cabbage',
+    centerX: -43.5,
+    centerZ: -19.5,
+    halfW: 5.5,
+    halfD: 4.6,
+    shedSide: 'west',
+    targetFieldIds: ['northwest', 'far_west', 'north'],
+    accentHex: 0xc2410c,
+  },
+  {
+    id: 'neighbor_ne',
+    farmName: 'Karim & Sons Plot',
+    farmerNames: ['Karim Uddin', 'Sajib'],
+    farmingStyle: 'Wooden Wheelbarrow & Sickle',
+    cropFocus: 'Marigold & Eggplant',
+    centerX: 43.5,
+    centerZ: -20.5,
+    halfW: 5.5,
+    halfD: 4.6,
+    shedSide: 'east',
+    targetFieldIds: ['northeast', 'far_east', 'east'],
+    accentHex: 0xb45309,
+  },
+  {
+    id: 'neighbor_north',
+    farmName: "Begum's Market Garden",
+    farmerNames: ['Halima Begum', 'Rashed'],
+    farmingStyle: 'Manual Spade & Hand-Cart',
+    cropFocus: 'Tomatoes & Sweet Corn',
+    centerX: 14.5,
+    centerZ: -36.5,
+    halfW: 5.8,
+    halfD: 4.2,
+    shedSide: 'north',
+    targetFieldIds: ['far_north', 'north', 'northeast'],
+    accentHex: 0x0f766e,
+  },
+  {
+    id: 'neighbor_sw',
+    farmName: 'Das Manual Paddy Farm',
+    farmerNames: ['Bimal Das', 'Nitu'],
+    farmingStyle: 'Hand Threshing & Carrying Pole',
+    cropFocus: 'Strawberry & Corn',
+    centerX: -42.5,
+    centerZ: 20.5,
+    halfW: 5.5,
+    halfD: 4.6,
+    shedSide: 'west',
+    targetFieldIds: ['southwest', 'south', 'far_west'],
+    accentHex: 0x9333ea,
+  },
+];
+
 export function isInsideExclusionZone(x: number, z: number, margin = 0.25): boolean {
   // Central Control Center courtyard
   if (
@@ -557,6 +632,15 @@ export function isInsideExclusionZone(x: number, z: number, margin = 0.25): bool
     if (
       Math.abs(x - pond.centerX) < pond.halfW + 1.15 + margin &&
       Math.abs(z - pond.centerZ) < pond.halfD + 1.15 + margin
+    ) {
+      return true;
+    }
+  }
+  // Neighboring Manual Farms outside perimeter
+  for (const nf of NEIGHBOR_FARMS) {
+    if (
+      Math.abs(x - nf.centerX) < nf.halfW + 0.65 + margin &&
+      Math.abs(z - nf.centerZ) < nf.halfD + 0.65 + margin
     ) {
       return true;
     }

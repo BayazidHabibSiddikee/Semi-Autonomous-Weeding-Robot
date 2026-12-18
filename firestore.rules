@@ -141,5 +141,388 @@ service cloud.firestore {
         && isValidId(prefId)
         && isOwner(userId);
     }
+
+    // --- Collection 3 Validation: Rover Hardware Order Receipts ---
+    function isValidRoverOrder(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'orderNumber',
+          'roverName',
+          'paymentMethod',
+          'paymentSummary',
+          'paymentStatus',
+          'shippingTier',
+          'shippingRegion',
+          'itemCount',
+          'subtotalUsd',
+          'discountUsd',
+          'shippingUsd',
+          'taxUsd',
+          'totalUsd',
+          'lineSummary',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'orderNumber',
+          'roverName',
+          'paymentMethod',
+          'paymentSummary',
+          'paymentStatus',
+          'shippingTier',
+          'shippingRegion',
+          'itemCount',
+          'subtotalUsd',
+          'discountUsd',
+          'shippingUsd',
+          'taxUsd',
+          'totalUsd',
+          'lineSummary',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.orderNumber is string && data.orderNumber.size() >= 4 && data.orderNumber.size() <= 32
+        && data.roverName is string && data.roverName.size() >= 1 && data.roverName.size() <= 64
+        && data.paymentMethod in ['card_sandbox', 'po_net30', 'ach_wire', 'cod_depot']
+        && data.paymentSummary is string && data.paymentSummary.size() >= 2 && data.paymentSummary.size() <= 80
+        && data.paymentStatus in ['paid_sandbox', 'pending_po_invoice', 'pending_wire', 'cod_reserved']
+        && data.shippingTier in ['ground', 'express_air', 'depot_pickup']
+        && data.shippingRegion is string && data.shippingRegion.size() >= 2 && data.shippingRegion.size() <= 96
+        && data.itemCount is int && data.itemCount >= 1 && data.itemCount <= 500
+        && data.subtotalUsd is number && data.subtotalUsd >= 0 && data.subtotalUsd <= 500000
+        && data.discountUsd is number && data.discountUsd >= 0 && data.discountUsd <= 500000
+        && data.shippingUsd is number && data.shippingUsd >= 0 && data.shippingUsd <= 25000
+        && data.taxUsd is number && data.taxUsd >= 0 && data.taxUsd <= 100000
+        && data.totalUsd is number && data.totalUsd >= 0 && data.totalUsd <= 600000
+        && data.lineSummary is list
+        && data.lineSummary.size() >= 1
+        && data.lineSummary.size() <= 24
+        && data.lineSummary[0] is string
+        && data.lineSummary[0].size() >= 1
+        && data.lineSummary[0].size() <= 96
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection 3: Per-User Immutable Hardware Order Receipts ---
+    match /users/{userId}/roverOrders/{orderId} {
+      allow get: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isValidId(orderId)
+        && isOwner(userId);
+
+      allow list: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isValidId(orderId)
+        && isOwner(userId)
+        && isValidRoverOrder(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    // --- Collection 4 Validation: Career Profile & Coin Wallet ---
+    function isValidCareerProfile(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'coins',
+          'totalCoinsEarned',
+          'farmStage',
+          'activeRegion',
+          'activeSeason',
+          'weedsCleared',
+          'cropsHarvested',
+          'intrudersDeterred',
+          'seedsStock',
+          'waterReserveL',
+          'unlockedParts',
+          'claimedRewardIds',
+          'activeBotDesignId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'coins',
+          'totalCoinsEarned',
+          'farmStage',
+          'activeRegion',
+          'activeSeason',
+          'weedsCleared',
+          'cropsHarvested',
+          'intrudersDeterred',
+          'seedsStock',
+          'waterReserveL',
+          'unlockedParts',
+          'claimedRewardIds',
+          'activeBotDesignId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.coins is int && data.coins >= 0 && data.coins <= 10000000
+        && data.totalCoinsEarned is int && data.totalCoinsEarned >= 0 && data.totalCoinsEarned <= 10000000
+        && data.farmStage is int && data.farmStage >= 1 && data.farmStage <= 5
+        && data.activeRegion in ['temperate', 'himalayan', 'tropical', 'arid']
+        && data.activeSeason in ['spring', 'summer', 'monsoon', 'winter']
+        && data.weedsCleared is int && data.weedsCleared >= 0 && data.weedsCleared <= 1000000
+        && data.cropsHarvested is int && data.cropsHarvested >= 0 && data.cropsHarvested <= 1000000
+        && data.intrudersDeterred is int && data.intrudersDeterred >= 0 && data.intrudersDeterred <= 100000
+        && data.seedsStock is int && data.seedsStock >= 0 && data.seedsStock <= 10000
+        && data.waterReserveL is number && data.waterReserveL >= 0 && data.waterReserveL <= 100000
+        && data.unlockedParts is list
+        && data.unlockedParts.size() >= 1
+        && data.unlockedParts.size() <= 64
+        && data.unlockedParts[0] is string
+        && data.unlockedParts[0].size() >= 1
+        && data.unlockedParts[0].size() <= 48
+        && data.claimedRewardIds is list
+        && data.claimedRewardIds.size() <= 128
+        && (data.claimedRewardIds.size() == 0 || (data.claimedRewardIds[0] is string && data.claimedRewardIds[0].size() >= 1 && data.claimedRewardIds[0].size() <= 80))
+        && isValidId(data.activeBotDesignId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId}/careerProfiles/{profileId} {
+      allow get: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isValidId(profileId)
+        && isOwner(userId);
+
+      allow list: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isValidId(profileId)
+        && isOwner(userId)
+        && isValidCareerProfile(incoming())
+        && incoming().coins <= 1500
+        && incoming().farmStage >= 1
+        && incoming().farmStage <= 5
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isValidId(profileId)
+        && isOwner(userId)
+        && isValidCareerProfile(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().coins <= existing().coins + 10000
+        && incoming().farmStage >= existing().farmStage
+        && incoming().farmStage <= existing().farmStage + 1
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'coins',
+          'totalCoinsEarned',
+          'farmStage',
+          'activeRegion',
+          'activeSeason',
+          'weedsCleared',
+          'cropsHarvested',
+          'intrudersDeterred',
+          'seedsStock',
+          'waterReserveL',
+          'unlockedParts',
+          'claimedRewardIds',
+          'activeBotDesignId',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // --- Collection 5 Validation: Custom Snap-Grid & Programmed Bot Designs ---
+    function isValidBotDesign(data, pathDesignId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'designId',
+          'name',
+          'regionTag',
+          'blocksJson',
+          'graphJson',
+          'circuitJson',
+          'revisionSha256',
+          'mechacadStatus',
+          'totalMassKg',
+          'powerDrawW',
+          'deployedToFarm',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'designId',
+          'name',
+          'regionTag',
+          'blocksJson',
+          'graphJson',
+          'circuitJson',
+          'revisionSha256',
+          'mechacadStatus',
+          'totalMassKg',
+          'powerDrawW',
+          'deployedToFarm',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.designId)
+        && data.designId == pathDesignId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 64
+        && data.regionTag in ['temperate', 'himalayan', 'tropical', 'arid']
+        && data.blocksJson is string && data.blocksJson.size() >= 2 && data.blocksJson.size() <= 32768
+        && data.graphJson is string && data.graphJson.size() >= 2 && data.graphJson.size() <= 32768
+        && data.circuitJson is string && data.circuitJson.size() >= 2 && data.circuitJson.size() <= 16384
+        && data.revisionSha256 is string && data.revisionSha256.size() >= 8 && data.revisionSha256.size() <= 64
+        && data.mechacadStatus in ['unverified', 'verified_matching_revision']
+        && data.totalMassKg is number && data.totalMassKg >= 0 && data.totalMassKg <= 5000
+        && data.powerDrawW is number && data.powerDrawW >= 0 && data.powerDrawW <= 50000
+        && data.deployedToFarm is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId}/botDesigns/{designId} {
+      allow get: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isValidId(designId)
+        && isOwner(userId);
+
+      allow list: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isValidId(designId)
+        && isOwner(userId)
+        && isValidBotDesign(incoming(), designId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isValidId(designId)
+        && isOwner(userId)
+        && isValidBotDesign(incoming(), designId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().designId == existing().designId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'regionTag',
+          'blocksJson',
+          'graphJson',
+          'circuitJson',
+          'revisionSha256',
+          'mechacadStatus',
+          'totalMassKg',
+          'powerDrawW',
+          'deployedToFarm',
+          'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isValidId(designId)
+        && isOwner(userId);
+    }
+
+    // --- Collection 6 Validation: Immutable Farm Coin Ledger ---
+    function isValidCoinLedgerEntry(data, pathTxId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'txId',
+          'kind',
+          'deltaCoins',
+          'balanceAfter',
+          'summary',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'txId',
+          'kind',
+          'deltaCoins',
+          'balanceAfter',
+          'summary',
+          'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.txId)
+        && data.txId == pathTxId
+        && data.kind in [
+          'starter_grant',
+          'weed_clear',
+          'crop_harvest',
+          'crop_sale',
+          'intruder_deter',
+          'contract_reward',
+          'stage_unlock',
+          'part_purchase',
+          'supply_purchase',
+          'repair'
+        ]
+        && data.deltaCoins is int && data.deltaCoins >= -500000 && data.deltaCoins <= 5000
+        && data.balanceAfter is int && data.balanceAfter >= 0 && data.balanceAfter <= 10000000
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    match /users/{userId}/coinLedger/{txId} {
+      allow get: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isValidId(txId)
+        && isOwner(userId);
+
+      allow list: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isValidId(txId)
+        && isOwner(userId)
+        && isValidCoinLedgerEntry(incoming(), txId)
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
   }
 }

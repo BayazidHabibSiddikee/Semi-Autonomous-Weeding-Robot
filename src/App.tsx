@@ -8,15 +8,22 @@ import {
   ShieldAlert,
   ShieldCheck,
   Terminal,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { CareerProgressionBar } from './components/CareerProgressionBar';
+import { OfflineIndicator } from './components/PWAInstallPrompt';
 import { FleetDigitalTwinSimulator } from './game/fleetNetworkSimulator';
+import { soundEngine } from './game/soundEngine';
 
 const NavigationWorkbench = lazy(() => import('./components/NavigationWorkbench').then((module) => ({ default: module.NavigationWorkbench })));
+const RoverEngineeringShop = lazy(() => import('./components/RoverEngineeringShop').then((module) => ({ default: module.RoverEngineeringShop })));
 const WeedVisionView = lazy(() => import('./components/WeedVisionView').then((module) => ({ default: module.WeedVisionView })));
 const Rover3DGame = lazy(() => import('./components/Rover3DGame').then((module) => ({ default: module.Rover3DGame })));
 const ControlCenterView = lazy(() => import('./components/ControlCenterView').then((module) => ({ default: module.ControlCenterView })));
 const LearnExploreView = lazy(() => import('./components/LearnExploreView').then((module) => ({ default: module.LearnExploreView })));
+const ModelLabPanel = lazy(() => import('./components/ModelLabPanel').then((module) => ({ default: module.ModelLabPanel })));
 
 function LabLoading() {
   return (
@@ -29,14 +36,16 @@ function LabLoading() {
   );
 }
 
-type TabId = 'game' | 'control-center' | 'learn' | 'navigation' | 'vision';
+type TabId = 'game' | 'studio' | 'models' | 'control-center' | 'learn' | 'navigation' | 'vision';
 
 const NAV_ITEMS: Array<{ id: TabId; label: string }> = [
-  { id: 'game', label: 'Simulation Lab' },
+  { id: 'game', label: 'Farm World' },
+  { id: 'studio', label: 'Robot Studio' },
+  { id: 'models', label: 'Model Lab' },
   { id: 'control-center', label: 'Control Center' },
-  { id: 'learn', label: 'Learn & Explore' },
   { id: 'navigation', label: 'Engineering Lab' },
   { id: 'vision', label: 'Vision Lab' },
+  { id: 'learn', label: 'Learn' },
 ];
 
 interface HeaderFleetStatus {
@@ -121,6 +130,7 @@ function readHeaderFleetStatus(sim: FleetDigitalTwinSimulator): HeaderFleetStatu
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('game');
   const [estopActive, setEstopActive] = useState<boolean>(false);
+  const [audioMuted, setAudioMuted] = useState<boolean>(() => soundEngine.isMuted());
   const sharedFleetSimRef = useRef<FleetDigitalTwinSimulator>(new FleetDigitalTwinSimulator());
   const [headerFleet, setHeaderFleet] = useState<HeaderFleetStatus>(() =>
     readHeaderFleetStatus(sharedFleetSimRef.current)
@@ -129,6 +139,11 @@ export default function App() {
     '[3D Game] Interactive agricultural rover assembly & field mission ready.',
     '[Navigation] Client-side autonomous weeding simulator, 2D D3 field map, weather & sensor diagnostics active.',
   ]);
+
+  useEffect(() => {
+    soundEngine.installAutoUnlock();
+    return soundEngine.subscribe((muted) => setAudioMuted(muted));
+  }, []);
 
   useEffect(() => {
     const syncHeaderFleet = () => {
@@ -162,11 +177,25 @@ export default function App() {
 
   const toggleEstop = () => {
     if (!estopActive) {
+      soundEngine.unlock();
+      soundEngine.playEstopAlert();
       setEstopActive(true);
       appendLog('[SAFETY] Software E-Stop latched — rover motion halted.');
     } else {
+      soundEngine.unlock();
+      soundEngine.playEstopClear();
       setEstopActive(false);
       appendLog('[SAFETY] Software E-Stop cleared — simulation ready.');
+    }
+  };
+
+  const toggleGlobalAudio = () => {
+    const nextMuted = !audioMuted;
+    if (!nextMuted) {
+      soundEngine.setMuted(false);
+      soundEngine.unlock();
+    } else {
+      soundEngine.setMuted(true);
     }
   };
 
@@ -260,10 +289,10 @@ export default function App() {
         {/* Zone 1: Single-line brand wordmark */}
         <button
           onClick={() => setActiveTab('game')}
-          aria-label="RoboFarma home — open Simulation Lab"
+          aria-label="AgriFarma home — open Farm World"
           className="text-sm sm:text-base font-semibold tracking-tight text-[#174D36] whitespace-nowrap shrink-0 cursor-pointer"
         >
-          RoboFarma
+          AgriFarma
         </button>
 
         {/* Zone 2: Clean single-line navigation links */}
@@ -326,6 +355,21 @@ export default function App() {
           </button>
 
           <button
+            type="button"
+            onClick={toggleGlobalAudio}
+            aria-pressed={!audioMuted}
+            aria-label={audioMuted ? 'Unmute Web Audio synthesizer' : 'Mute Web Audio synthesizer'}
+            title={audioMuted ? 'Unmute Web Audio SFX (laser, motors, E-Stop)' : 'Mute Web Audio SFX'}
+            className={`p-1.5 rounded-md border text-xs transition-colors cursor-pointer shrink-0 ${
+              audioMuted
+                ? 'border-[#174D36]/15 bg-[#F5F2E8] text-[#667368] hover:text-[#17211D]'
+                : 'border-[#174D36]/25 bg-[#EEF6F0] text-[#174D36] hover:bg-[#E1EFE5]'
+            }`}
+          >
+            {audioMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+
+          <button
             onClick={toggleEstop}
             title="Latches or clears the rover software emergency stop."
             className={`px-3.5 sm:px-4 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
@@ -349,6 +393,18 @@ export default function App() {
         </div>
       </header>
 
+      <CareerProgressionBar
+        onLogEvent={appendLog}
+        onSelectFieldCrop={(fieldId) => {
+          setActiveTab('game');
+          window.setTimeout(() => {
+            window.dispatchEvent(
+              new CustomEvent('agrifarma-select-field', { detail: { fieldId } })
+            );
+          }, 60);
+        }}
+      />
+
       {/* Main Content: load each lab only when it is first opened. */}
       <Suspense fallback={<LabLoading />}>
       {activeTab === 'game' ? (
@@ -365,6 +421,15 @@ export default function App() {
             onOpenControlCenter={() => setActiveTab('control-center')}
           />
         </main>
+      ) : activeTab === 'studio' ? (
+        <main className="flex-1 w-full">
+          <RoverEngineeringShop
+            fullStudio
+            sharedFleetSimulator={sharedFleetSimRef.current}
+            onLogEvent={appendLog}
+            onDeployCustomToFarm={() => setActiveTab('game')}
+          />
+        </main>
       ) : (
         <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 py-6 space-y-6">
           {activeTab === 'control-center' && (
@@ -375,6 +440,7 @@ export default function App() {
               onOpenSimulationLab={() => setActiveTab('game')}
             />
           )}
+          {activeTab === 'models' && <ModelLabPanel onLogEvent={appendLog} />}
           {activeTab === 'learn' && <LearnExploreView />}
           {activeTab === 'navigation' && (
             <NavigationWorkbench
@@ -382,6 +448,7 @@ export default function App() {
               sharedFleetSimulator={sharedFleetSimRef.current}
               onLogEvent={appendLog}
               onOpenControlCenter={() => setActiveTab('control-center')}
+              onOpenFullStudio={() => setActiveTab('studio')}
             />
           )}
           {activeTab === 'vision' && (
@@ -413,6 +480,7 @@ export default function App() {
         </main>
       )}
       </Suspense>
+      <OfflineIndicator />
     </div>
     </ErrorBoundary>
   );

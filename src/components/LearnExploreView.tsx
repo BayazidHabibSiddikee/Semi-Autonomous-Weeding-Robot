@@ -12,7 +12,9 @@ import {
   ShieldCheck,
   Sprout,
   Target,
+  Trophy,
 } from 'lucide-react';
+import { UserLeaderboardPanel } from './UserLeaderboardPanel';
 
 type Lesson = {
   id: string;
@@ -106,6 +108,7 @@ export const LearnExploreView: React.FC = () => {
   const [track, setTrack] = useState<(typeof TRACKS)[number]['id']>('All');
   const [selectedId, setSelectedId] = useState('rover-anatomy');
   const [completed, setCompleted] = useState<string[]>([]);
+  const [viewMode, setViewMode] = useState<'lessons' | 'leaderboard'>('lessons');
 
   const visibleLessons = useMemo(
     () => track === 'All' ? LESSONS : LESSONS.filter((lesson) => lesson.track === track),
@@ -148,7 +151,38 @@ export const LearnExploreView: React.FC = () => {
           </div>
         </section>
 
-        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {/* View Mode Toggle Bar */}
+        <div className="flex items-center gap-2 border-b border-[#174D36]/10 pb-3">
+          <button
+            type="button"
+            onClick={() => setViewMode('lessons')}
+            className={`px-4 py-2 text-xs font-semibold rounded-lg border transition-all ${
+              viewMode === 'lessons'
+                ? 'bg-[#174D36] text-white border-[#174D36] shadow-sm'
+                : 'bg-white text-[#17211D] border-[#174D36]/15 hover:border-[#174D36]/30'
+            }`}
+          >
+            Lessons &amp; Theory Guide
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('leaderboard')}
+            className={`px-4 py-2 text-xs font-semibold rounded-lg border transition-all flex items-center gap-1.5 ${
+              viewMode === 'leaderboard'
+                ? 'bg-[#174D36] text-white border-[#174D36] shadow-sm'
+                : 'bg-white text-[#17211D] border-[#174D36]/15 hover:border-[#174D36]/30'
+            }`}
+          >
+            <Trophy className="w-3.5 h-3.5 text-amber-400" />
+            Engineering Challenges &amp; Leaderboard
+          </button>
+        </div>
+
+        {viewMode === 'leaderboard' ? (
+          <UserLeaderboardPanel onLogEvent={(msg) => console.log(msg)} />
+        ) : (
+          <>
+            <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {TRACKS.map(({ id, label, description, icon: Icon }) => (
             <button
               key={id}
@@ -239,11 +273,8 @@ export const LearnExploreView: React.FC = () => {
           )}
         </section>
 
-        <section className="grid gap-3 md:grid-cols-3">
-          <div className="flex gap-3 rounded-xl border border-[#174D36]/10 bg-white/70 p-4"><Gauge className="h-5 w-5 shrink-0 text-[#4B8B53]" /><div><div className="text-sm font-semibold">Experiment, don't just read</div><p className="mt-1 text-xs leading-5 text-[#718071]">Each lesson points to a practical action in the simulator.</p></div></div>
-          <div className="flex gap-3 rounded-xl border border-[#174D36]/10 bg-white/70 p-4"><ShieldCheck className="h-5 w-5 shrink-0 text-[#4B8B53]" /><div><div className="text-sm font-semibold">Understand safe behavior</div><p className="mt-1 text-xs leading-5 text-[#718071]">Collision holds, E-stop, and crop protection are treated as core concepts.</p></div></div>
-          <div className="flex gap-3 rounded-xl border border-[#174D36]/10 bg-white/70 p-4"><Cpu className="h-5 w-5 shrink-0 text-[#4B8B53]" /><div><div className="text-sm font-semibold">Bridge software and hardware</div><p className="mt-1 text-xs leading-5 text-[#718071]">Build intuition for embedded controllers, sensors, and autonomy architecture.</p></div></div>
-        </section>
+          </>
+        )}
       </div>
     </div>
   );

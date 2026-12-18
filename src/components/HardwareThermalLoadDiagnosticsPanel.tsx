@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Area,
   CartesianGrid,
@@ -12,6 +12,9 @@ import {
 } from 'recharts';
 import {
   Activity,
+  AlertTriangle,
+  BellRing,
+  Check,
   ChevronDown,
   Fan,
   Flame,
@@ -21,6 +24,8 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Thermometer,
+  Volume2,
+  VolumeX,
   Zap,
 } from 'lucide-react';
 import {
@@ -31,6 +36,17 @@ import {
   ThermalLoadStatus,
   ThermalLoadThresholdConfig,
 } from '../game/fleetNetworkSimulator';
+import { soundEngine } from '../game/soundEngine';
+import { OpticalTargetingStreamPanel } from './OpticalTargetingStreamPanel';
+
+const CC_DIAG_AUDIO_ALERT_KEY = 'rover_cc_diag_audio_alert_v1';
+
+interface CriticalDiagnosticAlertRecord {
+  id: string;
+  timeLabel: string;
+  summary: string;
+  kind: 'thermal' | 'load' | 'combined';
+}
 
 interface HardwareThermalLoadDiagnosticsPanelProps {
   diagnostics: FleetDigitalTwinSnapshot['thermal_load_diagnostics'];
@@ -41,6 +57,8 @@ interface HardwareThermalLoadDiagnosticsPanelProps {
   onUpdateThresholds: (patch: Partial<ThermalLoadThresholdConfig>) => void;
   onToggleStressTest: () => void;
   onDispatchCommand: (target: string, mode: BotCommandMode) => void;
+  onVerifyCalibrationPulse?: (deviceId: string) => void;
+  onLogEvent?: (msg: string) => void;
 }
 
 type RoleFilter = 'all' | 'alerts' | BotRole;
@@ -161,12 +179,62 @@ export const HardwareThermalLoadDiagnosticsPanel: React.FC<HardwareThermalLoadDi
   onUpdateThresholds,
   onToggleStressTest,
   onDispatchCommand,
+  onVerifyCalibrationPulse,
+  onLogEvent,
 }) => {
   const [showThresholdDrawer, setShowThresholdDrawer] = useState<boolean>(false);
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
   const [sortMode, setSortMode] = useState<SortMode>('risk_desc');
+  const [audioAlertsEnabled, setAudioAlertsEnabled] = useState<boolean>(() => {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const stored = window.localStorage.getItem(CC_DIAG_AUDIO_ALERT_KEY);
+        if (stored === 'false') return false;
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+    return true;
+  });
+  const [alertFlashActive, setAlertFlashActive] = useState<boolean>(false);
+  const [flashNotice, setFlashNotice] = useState<string | null>(null);
+  const [acknowledgedSignature, setAcknowledgedSignature] = useState<string | null>(null);
+  const [recentCriticalAlerts, setRecentCriticalAlerts] = useState<CriticalDiagnosticAlertRecord[]>([]);
+
+  const prevCriticalKeysRef = useRef<Set<string> | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
 
   const { config, history } = diagnostics;
+
+  const criticalBreaches = useMemo(() => {
+    return nodes
+      .filter((n) => n.payload.thermal_status === 'critical' || n.payload.load_status === 'critical')
+      .map((n) => ({
+        deviceId: n.device_id,
+        role: n.role,
+        tempCritical: n.payload.thermal_status === 'critical',
+        loadCritical: n.payload.load_status === 'critical',
+        motorTempC: n.payload.motor_temp_c,
+        motorLoadPct: n.payload.motor_load_pct,
+        thermalDerated: Boolean(n.payload.thermal_derated),
+      }))
+      .sort((a, b) => {
+        const aScore =
+          a.motorTempC / Math.max(1, config.tempCriticalC) +
+          a.motorLoadPct / Math.max(1, config.loadCriticalPct);
+        const bScore =
+          b.motorTempC / Math.max(1, config.tempCriticalC) +
+          b.motorLoadPct / Math.max(1, config.loadCriticalPct);
+        return bScore - aScore;
+      });
+  }, [nodes, config.tempCriticalC, config.loadCriticalPct]);
+
+  const currentCriticalSignature = useMemo(() => {
+    if (criticalBreaches.length === 0) return '';
+    return criticalBreaches
+      .map((b) => `${b.deviceId}:${b.tempCritical ? 'T' : ''}${b.loadCritical ? 'L' : ''}`)
+      .join('|');
+  }, [criticalBreaches]);
 
   const totalCriticals = diagnostics.temp_critical_count + diagnostics.load_critical_count;
   const totalWarnings = diagnostics.temp_warning_count + diagnostics.load_warning_count;
@@ -180,6 +248,176 @@ export const HardwareThermalLoadDiagnosticsPanel: React.FC<HardwareThermalLoadDi
       ).length,
     [nodes]
   );
+
+  const triggerVisualAlertFlash = useCallback((summary: string) => {
+    setAlertFlashActive(true);
+    setFlashNotice(summary);
+    if (flashTimerRef.current !== null) {
+      window.clearTimeout(flashTimerRef.current);
+    }
+    flashTimerRef.current = window.setTimeout(() => {
+      setAlertFlashActive(false);
+      setFlashNotice(null);
+      flashTimerRef.current = null;
+    }, 3400);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Detect newly crossed critical motor load or hardware temperature thresholds
+  useEffect(() => {
+    const currentKeys = new Set<string>();
+    const newlyTempNodes: string[] = [];
+    const newlyLoadNodes: string[] = [];
+
+    for (const breach of criticalBreaches) {
+      if (breach.tempCritical) {
+        const k = `${breach.deviceId}:temp`;
+        currentKeys.add(k);
+        if (prevCriticalKeysRef.current && !prevCriticalKeysRef.current.has(k)) {
+          newlyTempNodes.push(`${breach.deviceId} (${breach.motorTempC.toFixed(1)}°C)`);
+        }
+      }
+      if (breach.loadCritical) {
+        const k = `${breach.deviceId}:load`;
+        currentKeys.add(k);
+        if (prevCriticalKeysRef.current && !prevCriticalKeysRef.current.has(k)) {
+          newlyLoadNodes.push(`${breach.deviceId} (${breach.motorLoadPct.toFixed(0)}%)`);
+        }
+      }
+    }
+
+    if (prevCriticalKeysRef.current === null) {
+      prevCriticalKeysRef.current = currentKeys;
+      return;
+    }
+
+    prevCriticalKeysRef.current = currentKeys;
+
+    if (currentKeys.size === 0) {
+      setAcknowledgedSignature(null);
+      return;
+    }
+
+    if (newlyTempNodes.length === 0 && newlyLoadNodes.length === 0) {
+      return;
+    }
+
+    const kind: 'thermal' | 'load' | 'combined' =
+      newlyTempNodes.length > 0 && newlyLoadNodes.length > 0
+        ? 'combined'
+        : newlyTempNodes.length > 0
+        ? 'thermal'
+        : 'load';
+
+    const parts: string[] = [];
+    if (newlyTempNodes.length > 0) {
+      parts.push(`Temp ≥${config.tempCriticalC}°C: ${newlyTempNodes.slice(0, 2).join(', ')}`);
+    }
+    if (newlyLoadNodes.length > 0) {
+      parts.push(`Load ≥${config.loadCriticalPct}%: ${newlyLoadNodes.slice(0, 2).join(', ')}`);
+    }
+    const summary = parts.join(' · ');
+
+    const record: CriticalDiagnosticAlertRecord = {
+      id: `diag-crit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      timeLabel: new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }),
+      summary,
+      kind,
+    };
+
+    setAcknowledgedSignature(null);
+    setRecentCriticalAlerts((prev) => [record, ...prev].slice(0, 4));
+
+    if (!estopActive) {
+      triggerVisualAlertFlash(summary);
+      if (audioAlertsEnabled) {
+        soundEngine.playDiagnosticsCriticalAlert({
+          kind,
+          bypassGlobalMute: true,
+        });
+      }
+      onLogEvent?.(`[Hardware Critical Alert] ${summary}.`);
+    }
+  }, [
+    criticalBreaches,
+    config.tempCriticalC,
+    config.loadCriticalPct,
+    estopActive,
+    audioAlertsEnabled,
+    triggerVisualAlertFlash,
+    onLogEvent,
+  ]);
+
+  const handleToggleAudioAlerts = () => {
+    const next = !audioAlertsEnabled;
+    setAudioAlertsEnabled(next);
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(CC_DIAG_AUDIO_ALERT_KEY, String(next));
+      }
+    } catch {
+      // Ignore storage write errors
+    }
+    if (next) {
+      soundEngine.unlock(true);
+      soundEngine.playDiagnosticsCriticalAlert({
+        kind: 'combined',
+        test: true,
+        bypassGlobalMute: true,
+      });
+      triggerVisualAlertFlash(
+        `Audible hardware alarms armed (Temp ≥${config.tempCriticalC}°C · Load ≥${config.loadCriticalPct}%)`
+      );
+      onLogEvent?.(
+        `[Hardware Diagnostics] Audible critical alerts ARMED (Temp ≥${config.tempCriticalC}°C, Load ≥${config.loadCriticalPct}%).`
+      );
+    } else {
+      setAlertFlashActive(false);
+      setFlashNotice(null);
+      onLogEvent?.('[Hardware Diagnostics] Audible critical alerts muted.');
+    }
+  };
+
+  const handleTestCriticalAlarm = () => {
+    soundEngine.unlock(true);
+    const kind: 'thermal' | 'load' | 'combined' =
+      diagnostics.temp_critical_count > 0 && diagnostics.load_critical_count === 0
+        ? 'thermal'
+        : diagnostics.load_critical_count > 0 && diagnostics.temp_critical_count === 0
+        ? 'load'
+        : 'combined';
+    const played = soundEngine.playDiagnosticsCriticalAlert({
+      kind,
+      test: true,
+      bypassGlobalMute: true,
+    });
+    triggerVisualAlertFlash(
+      played
+        ? `Test critical alarm (${kind.toUpperCase()}): Temp ≥${config.tempCriticalC}°C · Load ≥${config.loadCriticalPct}%`
+        : 'Visual critical alarm check (browser audio blocked until interaction)'
+    );
+    onLogEvent?.(
+      `[Hardware Diagnostics] Triggered audible & visual critical alarm verification (${kind}).`
+    );
+  };
+
+  const handleHoldAllCriticalUnits = () => {
+    if (estopActive || criticalBreaches.length === 0) return;
+    for (const unit of criticalBreaches) {
+      onDispatchCommand(unit.deviceId, 'hold');
+    }
+  };
 
   const filteredNodes = useMemo(() => {
     const list = nodes.filter((n) => {
@@ -221,7 +459,15 @@ export const HardwareThermalLoadDiagnosticsPanel: React.FC<HardwareThermalLoadDi
   return (
     <section
       aria-label="Hardware Temperature and Motor Load Threshold Diagnostics"
-      className="bg-white border border-[#174D36]/12 rounded-lg p-4 space-y-4"
+      className={`bg-white rounded-lg p-4 space-y-4 border transition-colors ${
+        overallStatus === 'critical'
+          ? alertFlashActive
+            ? 'border-rose-500 ring-2 ring-rose-500/35 shadow-sm'
+            : 'border-rose-300 ring-1 ring-rose-400/20 shadow-xs'
+          : overallStatus === 'warning'
+          ? 'border-amber-300'
+          : 'border-[#174D36]/12'
+      }`}
     >
       {/* Header & Real-Time Controls */}
       <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 border-b border-[#174D36]/10 pb-3">
@@ -336,7 +582,12 @@ export const HardwareThermalLoadDiagnosticsPanel: React.FC<HardwareThermalLoadDi
             type="button"
             aria-pressed={diagnostics.stress_test_active}
             disabled={estopActive}
-            onClick={onToggleStressTest}
+            onClick={() => {
+              if (audioAlertsEnabled) {
+                soundEngine.unlock(true);
+              }
+              onToggleStressTest();
+            }}
             className={`cc-hover-scale px-2.5 py-1.5 rounded-md text-xs font-semibold border flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-45 ${
               diagnostics.stress_test_active
                 ? 'bg-rose-600 border-rose-700 text-white hover:bg-rose-700'
@@ -348,6 +599,45 @@ export const HardwareThermalLoadDiagnosticsPanel: React.FC<HardwareThermalLoadDi
             <span>
               {diagnostics.stress_test_active ? 'Clear Load Spike' : 'Simulate Load Spike'}
             </span>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={audioAlertsEnabled}
+            onClick={handleToggleAudioAlerts}
+            className={`cc-hover-scale px-2.5 py-1.5 rounded-md text-xs font-semibold border flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+              alertFlashActive && audioAlertsEnabled
+                ? 'bg-rose-600 border-rose-700 text-white'
+                : audioAlertsEnabled
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100'
+                : 'bg-white border-[#174D36]/15 text-[#526457] hover:text-[#17211D]'
+            }`}
+            title={
+              audioAlertsEnabled
+                ? `Audible critical alarm ON (triggers at Temp ≥${config.tempCriticalC}°C or Load ≥${config.loadCriticalPct}%)`
+                : 'Audible critical alarm OFF — click to re-enable'
+            }
+          >
+            {audioAlertsEnabled ? (
+              <Volume2
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  alertFlashActive ? 'animate-telemetry-pulse-warn' : ''
+                }`}
+              />
+            ) : (
+              <VolumeX className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>Audio Alert: {audioAlertsEnabled ? 'ON' : 'OFF'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleTestCriticalAlarm}
+            className="cc-hover-scale px-2.5 py-1.5 rounded-md text-xs font-medium border border-[#174D36]/15 bg-[#F5F2E8] hover:bg-[#EAE5D5] text-[#17211D] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            title="Trigger audible and visual critical threshold alarm test"
+          >
+            <BellRing className={`w-3.5 h-3.5 ${alertFlashActive ? 'text-rose-700 animate-telemetry-pulse-warn' : 'text-[#174D36]'}`} />
+            <span>Test Alarm</span>
           </button>
 
           <button
@@ -474,9 +764,172 @@ export const HardwareThermalLoadDiagnosticsPanel: React.FC<HardwareThermalLoadDi
         </div>
       </div>
 
+      {/* Real-Time Visual & Audible Critical Alert Notification Banner */}
+      {(criticalBreaches.length > 0 || flashNotice !== null) && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          className={`rounded-md border p-3 transition-all space-y-2.5 ${
+            criticalBreaches.length > 0 && acknowledgedSignature === currentCriticalSignature
+              ? 'bg-rose-50/55 border-rose-200 text-rose-900'
+              : alertFlashActive
+              ? 'bg-rose-100/95 border-rose-500 text-rose-950 ring-2 ring-rose-500/35'
+              : 'bg-rose-50 border-rose-300 text-rose-950'
+          }`}
+        >
+          {criticalBreaches.length > 0 && acknowledgedSignature === currentCriticalSignature ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0" />
+                <span className="font-semibold">
+                  Critical threshold active on {criticalBreaches.length} unit(s) (acknowledged)
+                </span>
+                <span className="font-mono text-[11px] text-rose-800/80 truncate">
+                  {criticalBreaches
+                    .slice(0, 3)
+                    .map((b) => b.deviceId)
+                    .join(', ')}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {!estopActive && (
+                  <button
+                    type="button"
+                    onClick={handleHoldAllCriticalUnits}
+                    className="px-2 py-1 rounded border border-rose-300 bg-white hover:bg-rose-100 text-rose-900 text-[11px] font-semibold cursor-pointer"
+                  >
+                    Hold Critical
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setAcknowledgedSignature(null)}
+                  className="px-2 py-1 rounded border border-rose-300 bg-white hover:bg-rose-100 text-rose-900 text-[11px] font-medium cursor-pointer"
+                >
+                  Expand Alert
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="p-1.5 rounded bg-rose-600 text-white shrink-0 mt-0.5">
+                    {alertFlashActive ? (
+                      <BellRing className="w-4 h-4 animate-telemetry-pulse-warn" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4" />
+                    )}
+                  </div>
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold tracking-tight text-rose-950 uppercase">
+                        {criticalBreaches.length > 0
+                          ? `Critical Hardware Threshold Exceeded (${criticalBreaches.length} unit${
+                              criticalBreaches.length === 1 ? '' : 's'
+                            })`
+                          : 'Diagnostics Critical Alarm Verification'}
+                      </span>
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/90 border border-rose-300 text-[10px] font-mono font-semibold text-rose-800">
+                        {audioAlertsEnabled ? (
+                          <Volume2 className="w-3 h-3 text-rose-700" />
+                        ) : (
+                          <VolumeX className="w-3 h-3 text-slate-500" />
+                        )}
+                        <span>{audioAlertsEnabled ? 'Audible Alarm Active' : 'Audio Muted'}</span>
+                      </span>
+                    </div>
+                    <p className="text-xs text-rose-900 font-mono tabular-nums">
+                      {flashNotice ??
+                        `Temp ≥${config.tempCriticalC}°C (${diagnostics.temp_critical_count}) · Motor Load ≥${config.loadCriticalPct}% (${diagnostics.load_critical_count})`}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  {criticalBreaches.length > 0 && !config.coolingBoost && (
+                    <button
+                      type="button"
+                      onClick={() => onUpdateThresholds({ coolingBoost: true })}
+                      className="px-2.5 py-1 rounded border border-sky-700 bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Fan className="w-3 h-3" />
+                      <span>Engage Cooling Boost</span>
+                    </button>
+                  )}
+                  {criticalBreaches.length > 0 && !estopActive && (
+                    <button
+                      type="button"
+                      onClick={handleHoldAllCriticalUnits}
+                      className="px-2.5 py-1 rounded border border-rose-700 bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer"
+                    >
+                      Hold Critical ({criticalBreaches.length})
+                    </button>
+                  )}
+                  {criticalBreaches.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAcknowledgedSignature(currentCriticalSignature);
+                        setAlertFlashActive(false);
+                        setFlashNotice(null);
+                      }}
+                      className="px-2.5 py-1 rounded border border-rose-300 bg-white hover:bg-rose-100 text-rose-900 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Check className="w-3 h-3" />
+                      <span>Acknowledge</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {criticalBreaches.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  {criticalBreaches.slice(0, 5).map((b) => (
+                    <button
+                      key={b.deviceId}
+                      type="button"
+                      onClick={() => onSelectBot(b.deviceId)}
+                      className={`px-2 py-1 rounded border text-[11px] font-mono tabular-nums cursor-pointer transition-colors ${
+                        b.deviceId === selectedBotId
+                          ? 'bg-rose-700 border-rose-800 text-white font-semibold'
+                          : 'bg-white border-rose-300 text-rose-950 hover:bg-rose-100'
+                      }`}
+                    >
+                      <span className="font-semibold">{b.deviceId}</span>
+                      {b.tempCritical && (
+                        <span className="ml-1.5">
+                          · {b.motorTempC.toFixed(1)}°C (≥{config.tempCriticalC}°C)
+                        </span>
+                      )}
+                      {b.loadCritical && (
+                        <span className="ml-1.5">
+                          · {b.motorLoadPct.toFixed(0)}% Load (≥{config.loadCriticalPct}%)
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                  {criticalBreaches.length > 5 && (
+                    <span className="text-[11px] font-mono text-rose-900 px-1">
+                      +{criticalBreaches.length - 5} more unit(s)
+                    </span>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
       {/* 4-Column Tabular Real-Time KPI Summary */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-        <div className="rounded-md border border-[#174D36]/10 bg-[#FBF9F4] px-3 py-2">
+        <div
+          className={`rounded-md border px-3 py-2 ${
+            diagnostics.peak_motor_temp_c >= config.tempCriticalC
+              ? 'border-rose-400 bg-rose-50/45'
+              : 'border-[#174D36]/10 bg-[#FBF9F4]'
+          }`}
+        >
           <div className="text-[11px] font-medium text-[#526457] flex items-center justify-between">
             <span>Peak / Mean Motor Temp</span>
             <Thermometer className="w-3.5 h-3.5 text-[#174D36]/70" />
@@ -502,7 +955,13 @@ export const HardwareThermalLoadDiagnosticsPanel: React.FC<HardwareThermalLoadDi
           </div>
         </div>
 
-        <div className="rounded-md border border-[#174D36]/10 bg-[#FBF9F4] px-3 py-2">
+        <div
+          className={`rounded-md border px-3 py-2 ${
+            diagnostics.peak_motor_load_pct >= config.loadCriticalPct
+              ? 'border-rose-400 bg-rose-50/45'
+              : 'border-[#174D36]/10 bg-[#FBF9F4]'
+          }`}
+        >
           <div className="text-[11px] font-medium text-[#526457] flex items-center justify-between">
             <span>Peak / Mean Motor Load</span>
             <Gauge className="w-3.5 h-3.5 text-[#174D36]/70" />
@@ -528,7 +987,13 @@ export const HardwareThermalLoadDiagnosticsPanel: React.FC<HardwareThermalLoadDi
           </div>
         </div>
 
-        <div className="rounded-md border border-[#174D36]/10 bg-[#FBF9F4] px-3 py-2">
+        <div
+          className={`rounded-md border px-3 py-2 ${
+            diagnostics.temp_critical_count > 0
+              ? 'border-rose-400 bg-rose-50/45'
+              : 'border-[#174D36]/10 bg-[#FBF9F4]'
+          }`}
+        >
           <div className="text-[11px] font-medium text-[#526457] flex items-center justify-between">
             <span>Thermal Threshold Alerts</span>
             <Flame className="w-3.5 h-3.5 text-[#174D36]/70" />
@@ -547,7 +1012,13 @@ export const HardwareThermalLoadDiagnosticsPanel: React.FC<HardwareThermalLoadDi
           </div>
         </div>
 
-        <div className="rounded-md border border-[#174D36]/10 bg-[#FBF9F4] px-3 py-2">
+        <div
+          className={`rounded-md border px-3 py-2 ${
+            diagnostics.load_critical_count > 0
+              ? 'border-rose-400 bg-rose-50/45'
+              : 'border-[#174D36]/10 bg-[#FBF9F4]'
+          }`}
+        >
           <div className="text-[11px] font-medium text-[#526457] flex items-center justify-between">
             <span>Motor Load Threshold Alerts</span>
             <Activity className="w-3.5 h-3.5 text-[#174D36]/70" />
@@ -917,6 +1388,48 @@ export const HardwareThermalLoadDiagnosticsPanel: React.FC<HardwareThermalLoadDi
           </div>
         )}
       </div>
+
+      {/* Live Optical Weed Targeting Camera Feed & WebRTC Verification Stream */}
+      <OpticalTargetingStreamPanel
+        nodes={nodes}
+        selectedBotId={selectedBotId}
+        estopActive={estopActive}
+        onSelectBot={onSelectBot}
+        onVerifyCalibrationPulse={onVerifyCalibrationPulse}
+      />
+
+      {/* Recent Critical Alert Audit Strip */}
+      {recentCriticalAlerts.length > 0 && (
+        <div className="rounded-md border border-rose-200 bg-rose-50/40 px-3 py-2 space-y-1.5">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="font-semibold text-rose-950 flex items-center gap-1.5">
+              <BellRing className="w-3.5 h-3.5 text-rose-700" />
+              <span>Recent Critical Diagnostics Alerts</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setRecentCriticalAlerts([])}
+              className="text-[10.5px] font-medium text-rose-800 hover:text-rose-950 cursor-pointer"
+            >
+              Clear Log
+            </button>
+          </div>
+          <div className="space-y-1">
+            {recentCriticalAlerts.map((ev) => (
+              <div
+                key={ev.id}
+                className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-rose-900"
+              >
+                <span className="truncate">
+                  <span className="font-semibold uppercase mr-1.5">[{ev.kind}]</span>
+                  {ev.summary}
+                </span>
+                <span className="text-rose-700/80 shrink-0">{ev.timeLabel}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </section>
   );
 };

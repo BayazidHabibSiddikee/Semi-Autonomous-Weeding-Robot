@@ -7,6 +7,12 @@ import {
   WheelKitId,
 } from './types';
 import { ROVER_PARTS } from './roverPartsCatalog';
+import {
+  PlacedRobotModule,
+  RosLocomotionType,
+  buildPresetModulesForKind,
+  computeRosRigidBodyPhysics,
+} from './rosPhysicsEngine';
 
 export type BotArchetypeId =
   | 'weeding_rover'
@@ -94,6 +100,10 @@ export interface CadBotBlueprint {
   mastHeightMm: number; // parametric mast/gantry/hopper elevation
   enabledWeedingParts: PartId[];
   hiddenFeatureIds: string[];
+  rosLocomotion?: RosLocomotionType;
+  rosModules?: PlacedRobotModule[];
+  jointPositions?: Record<string, number>;
+  customAssemblyActive?: boolean;
   updatedAt: string;
 }
 
@@ -646,11 +656,40 @@ export const BOT_ARCHETYPE_LIST: CadBotArchetypeMeta[] = [
   BOT_ARCHETYPES.cargo_carrier,
 ];
 
+export function getDefaultRosPresetIdForArchetype(
+  archetype: BotArchetypeId
+): 'weeding_4wd' | 'scout_ackermann' | 'tracked_hauler' | 'marine_usv' | 'cargo_6wd' {
+  if (archetype === 'surveillance_scout') return 'scout_ackermann';
+  if (archetype === 'pest_guard') return 'tracked_hauler';
+  if (archetype === 'water_feeder') return 'marine_usv';
+  if (archetype === 'cargo_carrier') return 'cargo_6wd';
+  return 'weeding_4wd';
+}
+
+export function normalizeBlueprintRosFields(bp: CadBotBlueprint): CadBotBlueprint {
+  if (bp.rosLocomotion && Array.isArray(bp.rosModules) && bp.rosModules.length > 0) {
+    return {
+      ...bp,
+      jointPositions: bp.jointPositions ?? {},
+      customAssemblyActive: Boolean(bp.customAssemblyActive),
+    };
+  }
+  const preset = buildPresetModulesForKind(getDefaultRosPresetIdForArchetype(bp.archetype));
+  return {
+    ...bp,
+    rosLocomotion: preset.locomotion,
+    rosModules: preset.modules,
+    jointPositions: bp.jointPositions ?? {},
+    customAssemblyActive: Boolean(bp.customAssemblyActive),
+  };
+}
+
 export function createDefaultBlueprintForArchetype(
   archetype: BotArchetypeId,
   name?: string
 ): CadBotBlueprint {
   const meta = BOT_ARCHETYPES[archetype];
+  const rosPreset = buildPresetModulesForKind(getDefaultRosPresetIdForArchetype(archetype));
   return {
     id: `bp-${archetype}-${Date.now().toString(36)}`,
     name: name ?? `${meta.name} Rev A`,
@@ -666,6 +705,10 @@ export function createDefaultBlueprintForArchetype(
     mastHeightMm: archetype === 'weeding_rover' ? 184 : archetype === 'surveillance_scout' ? 235 : 195,
     enabledWeedingParts: ROVER_PARTS.map((p) => p.id),
     hiddenFeatureIds: [],
+    rosLocomotion: rosPreset.locomotion,
+    rosModules: rosPreset.modules,
+    jointPositions: {},
+    customAssemblyActive: false,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -692,16 +735,76 @@ export interface ComputedCadEngineeringSpecs {
 }
 
 export function computeCadEngineeringSpecs(bp: CadBotBlueprint): ComputedCadEngineeringSpecs {
-  const meta = BOT_ARCHETYPES[bp.archetype];
-  const finish = CAD_FINISH_PALETTE.find((f) => f.id === bp.chassisFinish) ?? CAD_FINISH_PALETTE[0];
-  const wheel = CAD_WHEEL_KITS.find((w) => w.id === bp.wheelKit) ?? CAD_WHEEL_KITS[0];
-  const batt = CAD_BATTERY_PACKS.find((b) => b.id === bp.batteryPack) ?? CAD_BATTERY_PACKS[1];
-  const payload = meta.payloadOptions.find((p) => p.id === bp.payloadModule) ?? meta.payloadOptions[0];
+  const normalized = normalizeBlueprintRosFields(bp);
+  const meta = BOT_ARCHETYPES[normalized.archetype];
+  const finish = CAD_FINISH_PALETTE.find((f) => f.id === normalized.chassisFinish) ?? CAD_FINISH_PALETTE[0];
+  const wheel = CAD_WHEEL_KITS.find((w) => w.id === normalized.wheelKit) ?? CAD_WHEEL_KITS[0];
+  const batt = CAD_BATTERY_PACKS.find((b) => b.id === normalized.batteryPack) ?? CAD_BATTERY_PACKS[1];
+  const payload = meta.payloadOptions.find((p) => p.id === normalized.payloadModule) ?? meta.payloadOptions[0];
 
-  const hiddenSet = new Set(bp.hiddenFeatureIds);
+  if (normalized.customAssemblyActive && normalized.rosModules && normalized.rosModules.length > 0) {
+    const rosReport = computeRosRigidBodyPhysics(
+      normalized.rosLocomotion ?? 'differential_4wd',
+      normalized.rosModules,
+      normalized.jointPositions ?? {}
+    );
+    const activeMods = normalized.rosModules.filter((m) => m.enabled);
+    const bomLines = activeMods.map((m) => {
+      const linkPose = rosReport.linkPoses.find((lp) => lp.instanceId === m.instanceId);
+      const spec = linkPose?.spec;
+      return {
+        partNumber: spec?.partNumber ?? 'ROS-MOD',
+        name: m.label,
+        category: spec?.category ?? 'Structure',
+        qty: 1,
+        massG: Math.round((linkPose?.massKg ?? 0.2) * 1000),
+        material: `${m.jointType.toUpperCase()} (${m.parentLink} → ${m.linkName})`,
+      };
+    });
+
+    let minX = -150;
+    let maxX = 150;
+    let minY = -100;
+    let maxY = 100;
+    let maxZ = 180;
+    for (const lp of rosReport.linkPoses) {
+      const halfX = (lp.spec.sizeMm.x * lp.placed.scale) / 2;
+      const halfY = (lp.spec.sizeMm.y * lp.placed.scale) / 2;
+      const halfZ = (lp.spec.sizeMm.z * lp.placed.scale) / 2;
+      const px = lp.worldPosM.x * 1000;
+      const py = lp.worldPosM.y * 1000;
+      const pz = lp.worldPosM.z * 1000;
+      minX = Math.min(minX, px - halfX);
+      maxX = Math.max(maxX, px + halfX);
+      minY = Math.min(minY, py - halfY);
+      maxY = Math.max(maxY, py + halfY);
+      maxZ = Math.max(maxZ, pz + halfZ);
+    }
+
+    return {
+      totalMassG: Math.round(rosReport.totalMassKg * 1000),
+      peakPowerW: rosReport.peakPowerW,
+      batteryWh: rosReport.batteryWh,
+      estRuntimeMin: rosReport.estRuntimeMin,
+      maxGradeDeg: rosReport.maxClimbSlopeDeg,
+      lengthMm: Math.max(120, Math.round(maxX - minX)),
+      widthMm: Math.max(100, Math.round(maxY - minY)),
+      heightMm: Math.max(80, Math.round(maxZ)),
+      // Map ROS (+X fwd, +Z up, +Y left) into CAD viewport display (+X fwd, +Y up, +Z right)
+      comMm: {
+        x: rosReport.comMm.x,
+        y: rosReport.comMm.z,
+        z: -rosReport.comMm.y,
+      },
+      stabilityMarginDeg: Math.min(rosReport.leftRollLimitDeg, rosReport.rightRollLimitDeg),
+      bomLines,
+    };
+  }
+
+  const hiddenSet = new Set(normalized.hiddenFeatureIds);
   const activeFeatures = meta.features.filter((f) => {
-    if (bp.archetype === 'weeding_rover') {
-      return bp.enabledWeedingParts.includes(f.id as PartId) && !hiddenSet.has(f.id);
+    if (normalized.archetype === 'weeding_rover') {
+      return normalized.enabledWeedingParts.includes(f.id as PartId) && !hiddenSet.has(f.id);
     }
     return !hiddenSet.has(f.id);
   });
@@ -709,7 +812,7 @@ export function computeCadEngineeringSpecs(bp: CadBotBlueprint): ComputedCadEngi
   const bomLines = activeFeatures.map((f) => {
     let partMass = f.massG;
     if (f.category === 'Structure') partMass = Math.round(partMass * finish.massFactor);
-    if (f.category === 'Drivetrain' && bp.archetype !== 'water_feeder') {
+    if (f.category === 'Drivetrain' && normalized.archetype !== 'water_feeder') {
       partMass = Math.round(partMass * (wheel.massG / 190));
     }
     if (f.category === 'Electronics') {
@@ -722,7 +825,7 @@ export function computeCadEngineeringSpecs(bp: CadBotBlueprint): ComputedCadEngi
       partNumber: f.partNumber,
       name: f.shortName,
       category: f.category,
-      qty: f.id.includes('wheel') || f.id.includes('motor') ? (bp.archetype === 'cargo_carrier' ? 6 : 4) : 1,
+      qty: f.id.includes('wheel') || f.id.includes('motor') ? (normalized.archetype === 'cargo_carrier' ? 6 : 4) : 1,
       massG: partMass,
       material: f.category === 'Structure' ? finish.label : f.materialNote,
     };
@@ -734,27 +837,27 @@ export function computeCadEngineeringSpecs(bp: CadBotBlueprint): ComputedCadEngi
   );
 
   const drivePowerW =
-    bp.archetype === 'cargo_carrier'
+    normalized.archetype === 'cargo_carrier'
       ? 36
-      : bp.archetype === 'water_feeder'
+      : normalized.archetype === 'water_feeder'
       ? 42
-      : bp.archetype === 'pest_guard'
+      : normalized.archetype === 'pest_guard'
       ? 22
       : 16;
   const peakPowerW = drivePowerW + payload.powerW;
   const batteryWh = Number((batt.capacityMah * 0.0037 * batt.cells).toFixed(1));
   const estRuntimeMin = Math.max(12, Math.round((batteryWh / Math.max(8, peakPowerW)) * 60));
 
-  const lengthMm = Math.round(meta.baseLengthMm * (bp.lengthScalePct / 100));
-  const widthMm = Math.round(bp.widthMm);
+  const lengthMm = Math.round(meta.baseLengthMm * (normalized.lengthScalePct / 100));
+  const widthMm = Math.round(normalized.widthMm);
   const heightMm = Math.round(
     meta.baseHeightMm +
-      (bp.clearanceMm - (bp.archetype === 'weeding_rover' ? 110 : 80)) * 0.65 +
-      (bp.mastHeightMm - 184) * 0.55
+      (normalized.clearanceMm - (normalized.archetype === 'weeding_rover' ? 110 : 80)) * 0.65 +
+      (normalized.mastHeightMm - 184) * 0.55
   );
 
-  const comY = Math.round(Math.max(48, Math.min(heightMm * 0.52, bp.clearanceMm * 0.88 + 38)));
-  const comX = bp.archetype === 'water_feeder' ? 14 : bp.archetype === 'cargo_carrier' ? -18 : -8;
+  const comY = Math.round(Math.max(48, Math.min(heightMm * 0.52, normalized.clearanceMm * 0.88 + 38)));
+  const comX = normalized.archetype === 'water_feeder' ? 14 : normalized.archetype === 'cargo_carrier' ? -18 : -8;
   const comZ = 0;
 
   const halfTrack = Math.max(60, widthMm * 0.5);
@@ -765,7 +868,7 @@ export function computeCadEngineeringSpecs(bp: CadBotBlueprint): ComputedCadEngi
     peakPowerW,
     batteryWh,
     estRuntimeMin,
-    maxGradeDeg: bp.archetype === 'water_feeder' ? 0 : wheel.gradeDeg,
+    maxGradeDeg: normalized.archetype === 'water_feeder' ? 0 : wheel.gradeDeg,
     lengthMm,
     widthMm,
     heightMm,

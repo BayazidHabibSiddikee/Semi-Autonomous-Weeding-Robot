@@ -116,10 +116,13 @@ import {
   MultiWeedingVisualizationConfig,
 } from './MultiRobotSpawnConfig';
 import {
+  BatteryDegradationModelId,
+  BatteryPhysicsConfig,
   ClusterMissionTask,
   CollaborativeLinkRecord,
   CollaborativePathMode,
   CoverageHeatmapSnapshot,
+  DischargeRateProfileId,
   FleetDigitalTwinSimulator,
   FleetDigitalTwinSnapshot,
   FleetEfficiencyMetricSnapshot,
@@ -161,6 +164,7 @@ interface Props {
   sharedFleetSimulator?: FleetDigitalTwinSimulator;
   onLogEvent: (msg: string) => void;
   onOpenControlCenter?: () => void;
+  onOpenFullStudio?: () => void;
 }
 
 interface Obstacle {
@@ -183,6 +187,8 @@ type MissionPhase =
   | 'ROW_END_STOP'
   | 'NAV2_HEADLAND_TURN'
   | 'TREATMENT_HOOK_HOLD'
+  | 'AUTO_DOCK_RETURN'
+  | 'CHARGING_DOCKED'
   | 'OBSTACLE_HOLD'
   | 'FAULT'
   | 'ESTOP_HALTED'
@@ -211,6 +217,15 @@ const FIELD_LEN_M = 8.0;
 const ROW_START_X = 1.2;
 const ROW_END_X = ROW_START_X + FIELD_LEN_M;
 const NUM_ROWS = 4;
+
+const FIELD_CHARGING_STATION_NODE = {
+  id: 'CHG-01',
+  label: 'Battery Charging Node',
+  x: 0.72,
+  y: 0.54,
+  padHalfW: 0.25,
+  padHalfH: 0.21,
+} as const;
 
 const DRIFT_CHART_MARGIN = { top: 4, right: 12, left: -16, bottom: 0 };
 const DRIFT_CHART_TOOLTIP_STYLE = {
@@ -495,6 +510,7 @@ export const NavigationWorkbench: React.FC<Props> = ({
   sharedFleetSimulator,
   onLogEvent,
   onOpenControlCenter,
+  onOpenFullStudio,
 }) => {
   const localFleetSimRef = useRef<FleetDigitalTwinSimulator | null>(null);
   const fleetSim = useMemo(() => {
@@ -571,6 +587,9 @@ export const NavigationWorkbench: React.FC<Props> = ({
   const [speedLimit, setSpeedLimit] = useState<number>(0.18);
   const [stanleyGain, setStanleyGain] = useState<number>(1.8);
   const [rowWidthCm, setRowWidthCm] = useState<number>(60);
+  const [autoDockEnabled, setAutoDockEnabled] = useState<boolean>(true);
+  const [autoDockThresholdPct, setAutoDockThresholdPct] = useState<number>(20);
+  const [autoDockResumeTargetPct, setAutoDockResumeTargetPct] = useState<number>(90);
   const [pollinatorCorridorsActive, setPollinatorCorridorsActive] = useState<boolean>(true);
   const [ecoIndex, setEcoIndex] = useState<number>(96.5);
   const handleTogglePollinatorCorridors = () => {
@@ -1526,6 +1545,7 @@ export const NavigationWorkbench: React.FC<Props> = ({
     cmdVx: 0.18,
     cmdWz: 0,
     boundaryOk: true,
+    batteryPct: 84,
   });
 
   const [history, setHistory] = useState<TelemetrySample[]>(() =>
@@ -1631,6 +1651,16 @@ export const NavigationWorkbench: React.FC<Props> = ({
     cmdVx: 0.18,
     cmdWz: 0,
     boundaryOk: true,
+    batteryPct: 84,
+    resumeContext: null as {
+      rowIdx: number;
+      dir: number;
+      x: number;
+      y: number;
+      yaw: number;
+      phase: MissionPhase;
+    } | null,
+    dockStage: null as 'to_headland' | 'to_pad' | 'returning_to_row' | null,
   });
 
   // Live vision node telemetry hook for Field Simulator mode
@@ -1672,6 +1702,11 @@ export const NavigationWorkbench: React.FC<Props> = ({
     faultReason,
     rowEndConfig,
     weatherConfig,
+    autoDockEnabled,
+    autoDockThresholdPct,
+    autoDockResumeTargetPct,
+    batteryPhysics: fleetSnapshot.battery_physics.config,
+    fleetAvgSohPct: fleetSnapshot.battery_physics.avg_soh_pct,
   });
 
   useEffect(() => {
@@ -1688,6 +1723,11 @@ export const NavigationWorkbench: React.FC<Props> = ({
       faultReason,
       rowEndConfig,
       weatherConfig,
+      autoDockEnabled,
+      autoDockThresholdPct,
+      autoDockResumeTargetPct,
+      batteryPhysics: fleetSnapshot.battery_physics.config,
+      fleetAvgSohPct: fleetSnapshot.battery_physics.avg_soh_pct,
     };
   }, [
     running,
@@ -1702,6 +1742,10 @@ export const NavigationWorkbench: React.FC<Props> = ({
     faultReason,
     rowEndConfig,
     weatherConfig,
+    autoDockEnabled,
+    autoDockThresholdPct,
+    autoDockResumeTargetPct,
+    fleetSnapshot.battery_physics,
   ]);
 
   useEffect(() => {
@@ -1851,7 +1895,12 @@ export const NavigationWorkbench: React.FC<Props> = ({
   // Continuously feed simulated vision frames into row_end_detection
   useEffect(() => {
     const s = simRef.current;
-    if (s.phase === 'MISSION_COMPLETE' || s.phase === 'NAV2_HEADLAND_TURN') {
+    if (
+      s.phase === 'MISSION_COMPLETE' ||
+      s.phase === 'NAV2_HEADLAND_TURN' ||
+      s.phase === 'AUTO_DOCK_RETURN' ||
+      s.phase === 'CHARGING_DOCKED'
+    ) {
       return;
     }
 
@@ -2011,6 +2060,9 @@ export const NavigationWorkbench: React.FC<Props> = ({
       cmdVx: speedLimit,
       cmdWz: 0,
       boundaryOk: true,
+      batteryPct: 84,
+      resumeContext: null,
+      dockStage: null,
     };
     setTelemetry((prev) => ({
       ...prev,
@@ -2025,6 +2077,7 @@ export const NavigationWorkbench: React.FC<Props> = ({
       elapsedWallSec: 0,
       hooksServiced: 0,
       totalHooks: nextTargets.length,
+      batteryPct: 84,
     }));
     syncVisionTracker(0.05, 0.06);
     setRowEndSnapshot(rowEndServiceRef.current.reset());
@@ -2260,6 +2313,9 @@ export const NavigationWorkbench: React.FC<Props> = ({
         cmdVx: preset.heroPose.speedLimit,
         cmdWz: 0,
         boundaryOk: true,
+        batteryPct: 84,
+        resumeContext: null,
+        dockStage: null,
       };
 
       syncVisionTracker(latErrM, headErrRad);
@@ -2292,6 +2348,7 @@ export const NavigationWorkbench: React.FC<Props> = ({
         cmdVx: preset.heroPose.speedLimit,
         cmdWz: 0,
         boundaryOk: true,
+        batteryPct: 84,
       });
 
       setHistory(
@@ -3296,6 +3353,55 @@ export const NavigationWorkbench: React.FC<Props> = ({
     handleDispatchNextField,
   ]);
 
+  const triggerFieldRoverManualDock = useCallback(
+    (simulateLowBattery = false) => {
+      const s = simRef.current;
+      if (estopActive || faultReason !== null || sensorFaultInjected) return;
+      if (simulateLowBattery) {
+        const dropTo = Math.max(4, autoDockThresholdPct - 3);
+        s.batteryPct = dropTo;
+      }
+      if (s.phase !== 'AUTO_DOCK_RETURN' && s.phase !== 'CHARGING_DOCKED') {
+        s.resumeContext = {
+          rowIdx: s.rowIdx,
+          dir: s.dir,
+          x: s.x,
+          y: s.y,
+          yaw: s.yaw,
+          phase: s.phase === 'TREATMENT_HOOK_HOLD' ? 'FOLLOW_CROP_ROW' : s.phase,
+        };
+        s.phase = 'AUTO_DOCK_RETURN';
+        s.dockStage = s.x > ROW_START_X - 0.15 ? 'to_headland' : 'to_pad';
+      }
+      setMissionStarted(true);
+      setRunning(true);
+      setTelemetry((prev) => ({
+        ...prev,
+        batteryPct: Number(s.batteryPct.toFixed(1)),
+        phase: s.phase,
+      }));
+      onLogEvent(
+        simulateLowBattery
+          ? `[CHG-01] Simulated battery drop to ${s.batteryPct.toFixed(1)}% (<${autoDockThresholdPct}% threshold) — rover auto-docking to Charging Station Node.`
+          : `[CHG-01] Dispatched rover directly to Battery Charging Station Node (${FIELD_CHARGING_STATION_NODE.x.toFixed(2)}m, ${FIELD_CHARGING_STATION_NODE.y.toFixed(2)}m).`
+      );
+    },
+    [autoDockThresholdPct, estopActive, faultReason, onLogEvent, sensorFaultInjected]
+  );
+
+  const handleUpdateWorkbenchBatteryPhysics = useCallback(
+    (patch: Partial<BatteryPhysicsConfig>, silentLog = false) => {
+      const updated = fleetSim.setBatteryPhysicsConfig(patch, { silentAudit: silentLog });
+      setFleetSnapshot(fleetSim.getSnapshot());
+      if (!silentLog) {
+        onLogEvent(
+          `[CHG-01 Physics] Profile ${updated.dischargeProfile} (${updated.dischargeMultiplier.toFixed(2)}x drain) · Degradation ${updated.degradationModel} (${updated.baselineSohPct.toFixed(1)}% SoH, ${updated.internalResistanceMohm} mΩ ESR).`
+        );
+      }
+    },
+    [fleetSim, onLogEvent]
+  );
+
   const handleFieldCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = fieldCanvasRef.current;
     if (!canvas) return;
@@ -3308,6 +3414,15 @@ export const NavigationWorkbench: React.FC<Props> = ({
     const worldH = 1.8 + (NUM_ROWS - 1) * rw;
     const wx = Number(Math.max(0.35, Math.min(worldW - 0.35, (px / canvas.width) * worldW)).toFixed(2));
     const wy = Number(Math.max(0.35, Math.min(worldH - 0.35, (py / canvas.height) * worldH)).toFixed(2));
+
+    // Clicking the dedicated Charging Station Node dispatches the rover to dock
+    if (
+      Math.abs(wx - FIELD_CHARGING_STATION_NODE.x) <= FIELD_CHARGING_STATION_NODE.padHalfW + 0.08 &&
+      Math.abs(wy - FIELD_CHARGING_STATION_NODE.y) <= FIELD_CHARGING_STATION_NODE.padHalfH + 0.08
+    ) {
+      triggerFieldRoverManualDock(false);
+      return;
+    }
 
     if (mapClickMode === 'waypoint') {
       handleAddWaypoint(wx, wy, true);
@@ -3347,6 +3462,7 @@ export const NavigationWorkbench: React.FC<Props> = ({
           waypoints: waypointsRef.current,
           activeWaypointIdx: activeWpIdxRef.current,
           navRouteMode: navRouteModeRef.current,
+          autoDockThresholdPct: p.autoDockThresholdPct,
         });
         rafId = requestAnimationFrame(tick);
         return;
@@ -3416,9 +3532,126 @@ export const NavigationWorkbench: React.FC<Props> = ({
         let vx = 0;
         let wz = 0;
 
+        // Battery discharge & automatic threshold docking trigger onto CHG-01 node
+        const bp = p.batteryPhysics;
+        const sohFactor = Math.max(0.5, (p.fleetAvgSohPct ?? bp.baselineSohPct) / 100);
+        if (s.phase !== 'CHARGING_DOCKED') {
+          const idleDrain = 0.24 * bp.idleHotelMultiplier;
+          const driveDrain = Math.abs(s.cmdVx) * 1.35 * bp.dischargeMultiplier;
+          const toolDrain = s.phase === 'TREATMENT_HOOK_HOLD' ? 0.95 * bp.toolLoadMultiplier : 0;
+          const baseDrain = (idleDrain + driveDrain + toolDrain) / sohFactor;
+          s.batteryPct = Math.max(2, s.batteryPct - baseDrain * dt);
+          if (
+            p.autoDockEnabled &&
+            s.batteryPct < p.autoDockThresholdPct &&
+            s.phase !== 'AUTO_DOCK_RETURN'
+          ) {
+            s.resumeContext = {
+              rowIdx: s.rowIdx,
+              dir: s.dir,
+              x: s.x,
+              y: s.y,
+              yaw: s.yaw,
+              phase: s.phase === 'TREATMENT_HOOK_HOLD' ? 'FOLLOW_CROP_ROW' : s.phase,
+            };
+            s.phase = 'AUTO_DOCK_RETURN';
+            s.dockStage = s.x > ROW_START_X - 0.15 ? 'to_headland' : 'to_pad';
+            onLogEventRef.current(
+              `[CHG-01] Rover battery ${s.batteryPct.toFixed(1)}% dropped below ${p.autoDockThresholdPct}% threshold — auto-docking at Charging Station Node.`
+            );
+          }
+        }
+
         if (s.collisionState === 'STOP') {
           vx = 0;
           wz = 0;
+        } else if (s.phase === 'CHARGING_DOCKED') {
+          vx = 0;
+          wz = 0;
+          s.x += (FIELD_CHARGING_STATION_NODE.x - s.x) * Math.min(1, dt * 4);
+          s.y += (FIELD_CHARGING_STATION_NODE.y - s.y) * Math.min(1, dt * 4);
+          const yawDiff = wrapAngle(0 - s.yaw);
+          s.yaw = wrapAngle(s.yaw + yawDiff * Math.min(1, dt * 4));
+          const chargeScale = bp.maxChargeRateScale * (0.72 + 0.28 * sohFactor);
+          s.batteryPct = Math.min(100, s.batteryPct + 14.0 * chargeScale * dt);
+          if (s.batteryPct >= p.autoDockResumeTargetPct) {
+            onLogEventRef.current(
+              `[CHG-01] Charging complete (${Math.round(s.batteryPct)}% SoC ≥ ${p.autoDockResumeTargetPct}% target) — undocking to resume mission.`
+            );
+            if (s.resumeContext) {
+              s.phase = 'AUTO_DOCK_RETURN';
+              s.dockStage = 'returning_to_row';
+            } else {
+              s.phase = 'FOLLOW_CROP_ROW';
+              s.dockStage = null;
+            }
+          }
+        } else if (s.phase === 'AUTO_DOCK_RETURN') {
+          if (s.dockStage === 'returning_to_row' && s.resumeContext) {
+            const target =
+              Math.abs(s.y - s.resumeContext.y) > 0.18 && s.x < ROW_START_X - 0.1
+                ? { x: FIELD_CHARGING_STATION_NODE.x, y: s.resumeContext.y }
+                : { x: s.resumeContext.x, y: s.resumeContext.y };
+            const dx = target.x - s.x;
+            const dy = target.y - s.y;
+            const dist = Math.hypot(dx, dy);
+            if (Math.hypot(s.resumeContext.x - s.x, s.resumeContext.y - s.y) < 0.15) {
+              s.yaw = s.resumeContext.yaw;
+              s.rowIdx = s.resumeContext.rowIdx;
+              s.dir = s.resumeContext.dir;
+              s.phase = 'FOLLOW_CROP_ROW';
+              s.dockStage = null;
+              s.resumeContext = null;
+              onLogEventRef.current(
+                `[CHG-01] Rover returned to Row ${s.rowIdx + 1} (${Math.round(s.batteryPct)}% SoC) — resuming autonomous pass.`
+              );
+            } else {
+              const desiredYaw = Math.atan2(dy, dx);
+              const yawErr = wrapAngle(desiredYaw - s.yaw);
+              wz = Math.max(-1.0, Math.min(1.0, yawErr * 2.4));
+              vx =
+                Math.abs(yawErr) > 0.6
+                  ? 0.05
+                  : Math.max(0.14, Math.min(0.28, p.speedLimit * 1.35));
+              if (s.collisionState === 'SLOWDOWN') vx *= 0.45;
+              if (dist < 0.05) vx = 0.14;
+            }
+          } else {
+            const stage = s.dockStage ?? (s.x > ROW_START_X - 0.15 ? 'to_headland' : 'to_pad');
+            const target =
+              stage === 'to_headland'
+                ? { x: FIELD_CHARGING_STATION_NODE.x, y: s.y }
+                : { x: FIELD_CHARGING_STATION_NODE.x, y: FIELD_CHARGING_STATION_NODE.y };
+            const dx = target.x - s.x;
+            const dy = target.y - s.y;
+            const dist = Math.hypot(dx, dy);
+            const distToPad = Math.hypot(
+              FIELD_CHARGING_STATION_NODE.x - s.x,
+              FIELD_CHARGING_STATION_NODE.y - s.y
+            );
+
+            if (stage === 'to_headland' && Math.abs(s.x - FIELD_CHARGING_STATION_NODE.x) < 0.2) {
+              s.dockStage = 'to_pad';
+            } else if (distToPad < 0.13) {
+              s.phase = 'CHARGING_DOCKED';
+              s.dockStage = null;
+              vx = 0;
+              wz = 0;
+              onLogEventRef.current(
+                `[CHG-01] Rover docked cleanly onto Charging Station Node (${s.batteryPct.toFixed(1)}% SoC) — inductive charging active.`
+              );
+            } else {
+              const desiredYaw = Math.atan2(dy, dx);
+              const yawErr = wrapAngle(desiredYaw - s.yaw);
+              wz = Math.max(-1.0, Math.min(1.0, yawErr * 2.4));
+              vx =
+                Math.abs(yawErr) > 0.65
+                  ? 0.05
+                  : Math.max(0.14, Math.min(0.28, p.speedLimit * 1.35));
+              if (s.collisionState === 'SLOWDOWN') vx *= 0.45;
+              if (dist < 0.04) vx = 0.08;
+            }
+          }
         } else if (navRouteModeRef.current === 'waypoints' && waypointsRef.current.length > 0) {
           // Custom Waypoint Weed-Clearing Cycle controller
           if (s.phase === 'TREATMENT_HOOK_HOLD') {
@@ -3840,6 +4073,7 @@ export const NavigationWorkbench: React.FC<Props> = ({
         waypoints: waypointsRef.current,
         activeWaypointIdx: activeWpIdxRef.current,
         navRouteMode: navRouteModeRef.current,
+        autoDockThresholdPct: p.autoDockThresholdPct,
       });
 
       if (
@@ -3949,6 +4183,7 @@ export const NavigationWorkbench: React.FC<Props> = ({
           cmdVx: s.cmdVx,
           cmdWz: s.cmdWz,
           boundaryOk: s.boundaryOk,
+          batteryPct: Number(s.batteryPct.toFixed(1)),
         });
 
         if (turnTrackerRef.current.active) {
@@ -4147,8 +4382,13 @@ export const NavigationWorkbench: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Interactive 3D Engineering Shop — Part-by-Part Rover Builder & Hardware Modification Studio */}
-      <RoverEngineeringShop onLogEvent={onLogEvent} />
+      {/* Interactive 3D Engineering Shop — Part-by-Part Rover Builder & ROS Physics Sandbox */}
+      <RoverEngineeringShop
+        onLogEvent={onLogEvent}
+        sharedFleetSimulator={fleetSim}
+        onRobotDeployed={() => handleFleetSnapshotUpdate(fleetSim.getSnapshot())}
+        onOpenFullStudio={onOpenFullStudio}
+      />
 
       <div>
         {/* Top Telemetry Ribbon */}
@@ -5071,6 +5311,213 @@ export const NavigationWorkbench: React.FC<Props> = ({
               </div>
             </div>
 
+            {/* Dedicated Charging Station Node (CHG-01) & Auto-Dock Threshold */}
+            <div className="pt-4 border-t border-emerald-900/10 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <BatteryCharging className="w-3.5 h-3.5 text-emerald-700" />
+                  <span className="text-xs font-semibold text-slate-800">
+                    Charging Node (CHG-01)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAutoDockEnabled((prev) => !prev)}
+                  className={`px-2 py-0.5 rounded-full text-[10.5px] font-mono font-semibold border cursor-pointer ${
+                    autoDockEnabled
+                      ? 'bg-emerald-50 border-emerald-400 text-emerald-800'
+                      : 'bg-slate-100 border-slate-300 text-slate-500'
+                  }`}
+                >
+                  {autoDockEnabled ? 'AUTO-DOCK ON' : 'OFF'}
+                </button>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
+                  <span className="text-slate-600">Rover SoC</span>
+                  <span
+                    className={`font-semibold ${
+                      telemetry.phase === 'CHARGING_DOCKED'
+                        ? 'text-emerald-700'
+                        : telemetry.batteryPct < autoDockThresholdPct
+                        ? 'text-rose-700'
+                        : 'text-slate-900'
+                    }`}
+                  >
+                    {telemetry.batteryPct.toFixed(0)}%
+                    {telemetry.phase === 'CHARGING_DOCKED'
+                      ? ' · CHARGING'
+                      : telemetry.phase === 'AUTO_DOCK_RETURN'
+                      ? ' · DOCKING'
+                      : ''}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-200 ${
+                      telemetry.phase === 'CHARGING_DOCKED'
+                        ? 'bg-emerald-600'
+                        : telemetry.batteryPct < autoDockThresholdPct
+                        ? 'bg-rose-600'
+                        : 'bg-[#174D36]'
+                    }`}
+                    style={{ width: `${Math.max(4, Math.min(100, telemetry.batteryPct))}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-slate-600">Auto-Dock Threshold</span>
+                  <span className="font-mono tabular-nums text-amber-800 font-semibold">
+                    &lt;{autoDockThresholdPct}% → {autoDockResumeTargetPct}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={10}
+                  max={45}
+                  step={1}
+                  value={autoDockThresholdPct}
+                  onChange={(e) => setAutoDockThresholdPct(parseInt(e.target.value, 10))}
+                  className="w-full accent-amber-600 cursor-pointer"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  disabled={estopActive || isFaulted || isPiLive}
+                  onClick={() => triggerFieldRoverManualDock(true)}
+                  title="Simulate low-battery drop below threshold to trigger auto-docking on the 2D grid"
+                  className="px-2 py-1.5 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 disabled:opacity-45 text-amber-900 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                >
+                  Drain &lt;{autoDockThresholdPct}%
+                </button>
+                <button
+                  type="button"
+                  disabled={estopActive || isFaulted || isPiLive}
+                  onClick={() => triggerFieldRoverManualDock(false)}
+                  title="Send rover immediately to Charging Station Node CHG-01"
+                  className="px-2 py-1.5 rounded border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-45 text-emerald-900 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                >
+                  Dock CHG-01
+                </button>
+              </div>
+
+              {/* Customizable Discharge Profile & Pack Degradation */}
+              <div className="pt-2 border-t border-emerald-900/10 space-y-2">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-medium text-slate-700">Discharge Profile</span>
+                  <span className="font-mono tabular-nums text-[#174D36] font-semibold">
+                    {fleetSnapshot.battery_physics.config.dischargeMultiplier.toFixed(2)}x (eff{' '}
+                    {fleetSnapshot.battery_physics.effective_drain_multiplier.toFixed(2)}x)
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'eco_cruise', label: 'Eco 0.72x' },
+                      { id: 'standard_patrol', label: 'Std 1.0x' },
+                      { id: 'heavy_tillage', label: 'Heavy 1.45x' },
+                    ] as Array<{ id: DischargeRateProfileId; label: string }>
+                  ).map((pOpt) => (
+                    <button
+                      key={pOpt.id}
+                      type="button"
+                      onClick={() => handleUpdateWorkbenchBatteryPhysics({ dischargeProfile: pOpt.id })}
+                      className={`px-1.5 py-1 rounded border text-[10px] font-semibold cursor-pointer ${
+                        fleetSnapshot.battery_physics.config.dischargeProfile === pOpt.id
+                          ? 'bg-[#174D36] border-[#174D36] text-white'
+                          : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {pOpt.label}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  aria-label="Charging node discharge rate scale"
+                  type="range"
+                  min={0.4}
+                  max={2.5}
+                  step={0.05}
+                  value={fleetSnapshot.battery_physics.config.dischargeMultiplier}
+                  onChange={(e) =>
+                    handleUpdateWorkbenchBatteryPhysics(
+                      { dischargeMultiplier: Number(e.target.value) },
+                      true
+                    )
+                  }
+                  onPointerUp={(e) =>
+                    handleUpdateWorkbenchBatteryPhysics({
+                      dischargeMultiplier: Number((e.target as HTMLInputElement).value),
+                    })
+                  }
+                  className="w-full accent-[#174D36] cursor-pointer"
+                />
+
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-medium text-slate-700">Pack Degradation</span>
+                  <span
+                    className={`font-mono tabular-nums font-semibold ${
+                      fleetSnapshot.battery_physics.avg_soh_pct < 80
+                        ? 'text-rose-700'
+                        : fleetSnapshot.battery_physics.avg_soh_pct < 90
+                        ? 'text-amber-700'
+                        : 'text-emerald-700'
+                    }`}
+                  >
+                    {fleetSnapshot.battery_physics.avg_soh_pct.toFixed(1)}% SoH ·{' '}
+                    {fleetSnapshot.battery_physics.effective_pack_wh} Wh
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'fresh_pack', label: 'Fresh 99%' },
+                      { id: 'nominal_field', label: 'Nominal 94%' },
+                      { id: 'aged_fleet', label: 'Aged 81%' },
+                    ] as Array<{ id: BatteryDegradationModelId; label: string }>
+                  ).map((dOpt) => (
+                    <button
+                      key={dOpt.id}
+                      type="button"
+                      onClick={() => handleUpdateWorkbenchBatteryPhysics({ degradationModel: dOpt.id })}
+                      className={`px-1.5 py-1 rounded border text-[10px] font-semibold cursor-pointer ${
+                        fleetSnapshot.battery_physics.config.degradationModel === dOpt.id
+                          ? 'bg-[#174D36] border-[#174D36] text-white'
+                          : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {dOpt.label}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  aria-label="Charging node baseline pack State of Health percent"
+                  type="range"
+                  min={55}
+                  max={100}
+                  step={0.5}
+                  value={fleetSnapshot.battery_physics.config.baselineSohPct}
+                  onChange={(e) =>
+                    handleUpdateWorkbenchBatteryPhysics(
+                      { baselineSohPct: Number(e.target.value) },
+                      true
+                    )
+                  }
+                  onPointerUp={(e) =>
+                    handleUpdateWorkbenchBatteryPhysics({
+                      baselineSohPct: Number((e.target as HTMLInputElement).value),
+                    })
+                  }
+                  className="w-full accent-amber-600 cursor-pointer"
+                />
+              </div>
+            </div>
+
             {/* Lidar Configuration Toggle & Scanning Modes */}
             <div className="pt-4 border-t border-emerald-900/10 space-y-3">
               <div className="flex items-center justify-between gap-2">
@@ -5496,7 +5943,19 @@ export const NavigationWorkbench: React.FC<Props> = ({
                   Pose: X={telemetry.x.toFixed(2)} m · Y={telemetry.y.toFixed(2)} m · Yaw={telemetry.yawDeg.toFixed(1)}°
                 </span>
                 <span>
-                  Slip Residual:{' '}
+                  Battery:{' '}
+                  <span
+                    className={
+                      telemetry.phase === 'CHARGING_DOCKED'
+                        ? 'text-emerald-700 font-semibold'
+                        : telemetry.batteryPct < autoDockThresholdPct
+                        ? 'text-rose-700 font-semibold'
+                        : 'text-slate-800 font-semibold'
+                    }
+                  >
+                    {telemetry.batteryPct.toFixed(0)}%
+                  </span>{' '}
+                  (Auto-Dock &lt;{autoDockThresholdPct}%) · Slip:{' '}
                   <span className={telemetry.slipResidualCm > 8 ? 'text-amber-700 font-semibold' : 'text-emerald-700 font-semibold'}>
                     {telemetry.slipResidualCm.toFixed(1)} cm
                   </span>{' '}
@@ -5538,7 +5997,6 @@ export const NavigationWorkbench: React.FC<Props> = ({
               );
             }}
             fleetWeedingBots={activeWeedingBotsForMap}
-            ponds={fleetSnapshot.ponds}
             collaborativeLinks={collaborativeLinks}
             coordinationMode={coordinationMode}
             coverageHeatmap={coverageHeatmap}
@@ -5578,6 +6036,21 @@ export const NavigationWorkbench: React.FC<Props> = ({
             onPlotTaskWaypointAtGrid={handlePlotMissionTaskWaypointAtD3Grid}
             formation={fleetSnapshot.formation}
             onToggleFormationControl={handleToggleFormationControl}
+            autoRechargeConfig={fleetSnapshot.auto_recharge}
+            batteryPhysics={fleetSnapshot.battery_physics}
+            onForceLowBatteryAutoDock={() => {
+              const thresh = fleetSnapshot.auto_recharge.threshold_pct;
+              const affected = fleetSim.simulateLowBatteryDrain(
+                'lowest_pair',
+                Math.max(4, thresh - 2)
+              );
+              setFleetSnapshot(fleetSim.getSnapshot());
+              if (affected.length > 0) {
+                onLogEvent(
+                  `[Grid CHG-NODE] Low-battery simulation dropped ${affected.join(', ')} below ${thresh}% — rovers automatically docking on the grid.`
+                );
+              }
+            }}
           />
 
           {/* Cluster Patrol Mission Task List & Waypoint Sequencer */}
@@ -5605,7 +6078,7 @@ export const NavigationWorkbench: React.FC<Props> = ({
 
           {/* Biodiversity & Agroecology Manager */}
           <BiodiversityManagerPanel
-            activeMouseCount={(fleetSnapshot.mice ?? []).filter((m) => m.active).length}
+            activeMouseCount={0}
             capturedMiceTotal={fleetSnapshot.pests_cleared}
             ecoIndex={ecoIndex}
             pollinatorCorridorsActive={pollinatorCorridorsActive}
@@ -6005,6 +6478,7 @@ function drawFieldCanvas(
     waypoints?: FieldWaypoint[];
     activeWaypointIdx?: number;
     navRouteMode?: NavRouteMode;
+    autoDockThresholdPct?: number;
   }
 ) {
   if (!canvas) return;
@@ -6078,6 +6552,73 @@ function drawFieldCanvas(
     ctx.fillRect(lx - 3, labelY - 10, tw + 6, 13);
     ctx.fillStyle = '#475569';
     ctx.fillText(text, lx, labelY);
+  }
+
+  // Dedicated Battery Charging Station Node (CHG-01) on West Headland
+  {
+    const chgX = toX(FIELD_CHARGING_STATION_NODE.x);
+    const chgY = toY(FIELD_CHARGING_STATION_NODE.y);
+    const padW = Math.max(36, FIELD_CHARGING_STATION_NODE.padHalfW * 2 * scaleX);
+    const padH = Math.max(30, FIELD_CHARGING_STATION_NODE.padHalfH * 2 * (H / worldH));
+    const isDockedCharging = s.phase === 'CHARGING_DOCKED';
+    const isAutoDocking = s.phase === 'AUTO_DOCK_RETURN';
+
+    // Inductive apron pad
+    ctx.fillStyle = isDockedCharging
+      ? '#D1FAE5'
+      : isAutoDocking
+      ? '#FEF3C7'
+      : '#ECFDF5';
+    ctx.strokeStyle = isDockedCharging
+      ? '#059669'
+      : isAutoDocking
+      ? '#D97706'
+      : '#047857';
+    ctx.lineWidth = isDockedCharging || isAutoDocking ? 2.2 : 1.5;
+    ctx.fillRect(chgX - padW * 0.5, chgY - padH * 0.5, padW, padH);
+    ctx.strokeRect(chgX - padW * 0.5, chgY - padH * 0.5, padW, padH);
+
+    // Inductive coil ring
+    ctx.beginPath();
+    ctx.arc(chgX, chgY, Math.min(padW, padH) * 0.34, 0, Math.PI * 2);
+    ctx.strokeStyle = isDockedCharging ? '#10B981' : isAutoDocking ? '#F59E0B' : '#34D399';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Lightning glyph inside pad
+    ctx.beginPath();
+    ctx.moveTo(chgX + 2, chgY - 6);
+    ctx.lineTo(chgX - 3, chgY + 1);
+    ctx.lineTo(chgX + 0.5, chgY + 1);
+    ctx.lineTo(chgX - 2, chgY + 6);
+    ctx.lineTo(chgX + 3, chgY - 1);
+    ctx.lineTo(chgX - 0.5, chgY - 1);
+    ctx.closePath();
+    ctx.fillStyle = isDockedCharging ? '#047857' : isAutoDocking ? '#D97706' : '#059669';
+    ctx.fill();
+
+    // Label & auto-dock threshold badge
+    const thresh = p.autoDockThresholdPct ?? 20;
+    const chgLabel = isDockedCharging
+      ? `CHG-01 · ${Math.round(s.batteryPct ?? 0)}%`
+      : `CHG-01 <${thresh}%`;
+    ctx.font = 'bold 9.5px "IBM Plex Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = isDockedCharging ? '#065F46' : isAutoDocking ? '#B45309' : '#047857';
+    ctx.fillText(chgLabel, chgX, chgY + padH * 0.5 + 11);
+    ctx.textAlign = 'left';
+
+    // Auto-dock navigation vector line from rover to CHG-01 when returning/docking
+    if (isAutoDocking) {
+      ctx.strokeStyle = '#D97706';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(toX(s.x), toY(s.y));
+      ctx.lineTo(chgX, chgY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
   }
 
   // Crop ridges
@@ -6277,7 +6818,7 @@ function drawFieldCanvas(
   ctx.fillRect(bodyL / 2 - 10, bodyW / 2, 8, 4);
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.strokeStyle = '#047857';
+  ctx.strokeStyle = s.phase === 'CHARGING_DOCKED' ? '#F59E0B' : '#047857';
   ctx.lineWidth = 2;
   ctx.fillRect(-bodyL / 2, -bodyW / 2, bodyL, bodyW);
   ctx.strokeRect(-bodyL / 2, -bodyW / 2, bodyL, bodyW);
@@ -6299,4 +6840,29 @@ function drawFieldCanvas(
   }
 
   ctx.restore();
+
+  // Rover Battery SoC Chip above chassis when low, auto-docking, or charging
+  const soc = typeof s.batteryPct === 'number' ? Math.round(s.batteryPct) : 100;
+  const thresh = p.autoDockThresholdPct ?? 20;
+  if (s.phase === 'CHARGING_DOCKED' || s.phase === 'AUTO_DOCK_RETURN' || soc < thresh + 10) {
+    const tag =
+      s.phase === 'CHARGING_DOCKED'
+        ? `CHG ${soc}%`
+        : s.phase === 'AUTO_DOCK_RETURN'
+        ? `DOCKING ${soc}%`
+        : `BAT ${soc}%`;
+    ctx.font = 'bold 9px "IBM Plex Mono", monospace';
+    const tw = ctx.measureText(tag).width + 8;
+    ctx.fillStyle =
+      s.phase === 'CHARGING_DOCKED'
+        ? '#047857'
+        : soc < thresh
+        ? '#DC2626'
+        : '#D97706';
+    ctx.fillRect(rx - tw / 2, ry - 26, tw, 13);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.fillText(tag, rx, ry - 16.5);
+    ctx.textAlign = 'left';
+  }
 }

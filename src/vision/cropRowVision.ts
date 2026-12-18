@@ -80,6 +80,11 @@ export interface FoliageBlob {
   pixelArea: number;
   meanExg: number;
   elongation: number;
+  fillRatio: number;
+  meanRed: number;
+  meanGreen: number;
+  meanBlue: number;
+  groundAreaMm2: number;
   classification: 'crop_canopy' | 'weed_candidate';
   confidence: number;
   groundMm: [number, number];
@@ -785,15 +790,22 @@ export function detectFoliageBlobsFromFrame(
       let sumX = 0;
       let sumY = 0;
       let sumExg = 0;
+      let sumR = 0;
+      let sumG = 0;
+      let sumB = 0;
 
       while (head < tail) {
         const idx = queue[head++];
         const cx = idx % W;
         const cy = (idx - cx) / W;
+        const p4 = idx * 4;
         area++;
         sumX += cx;
         sumY += cy;
         sumExg += exgRaw[idx];
+        sumR += data[p4];
+        sumG += data[p4 + 1];
+        sumB += data[p4 + 2];
         if (cx < minX) minX = cx;
         if (cx > maxX) maxX = cx;
         if (cy < minY) minY = cy;
@@ -834,6 +846,10 @@ export function detectFoliageBlobsFromFrame(
         const bw = Math.max(1, maxX - minX + 1);
         const bh = Math.max(1, maxY - minY + 1);
         const meanExg = sumExg / area;
+        const meanRed = sumR / area;
+        const meanGreen = sumG / area;
+        const meanBlue = sumB / area;
+        const fillRatio = Math.min(1, area / (bw * bh));
         const centerXNorm = sumX / area / W;
         const centerYNorm = sumY / area / H;
         const elongation = Math.max(bw / bh, bh / bw);
@@ -843,6 +859,9 @@ export function detectFoliageBlobsFromFrame(
         const v = centerYNorm * 720;
         const groundX = 0.421 * u - 0.012 * v + 120.5;
         const groundY = 0.015 * u + 0.418 * v + 85.2;
+        const detH = 0.421 * 0.418 - -0.012 * 0.015;
+        const mm2PerWorkPx = detH * (1280 / Math.max(1, W)) * (720 / Math.max(1, H));
+        const groundAreaMm2 = Math.max(35, area * mm2PerWorkPx);
 
         // Large central/dense foliage clusters classified as crop canopy; smaller scattered clusters as weed candidates
         const areaFrac = area / (W * H);
@@ -862,6 +881,11 @@ export function detectFoliageBlobsFromFrame(
           pixelArea: area,
           meanExg,
           elongation,
+          fillRatio,
+          meanRed,
+          meanGreen,
+          meanBlue,
+          groundAreaMm2,
           classification: isCrop ? 'crop_canopy' : 'weed_candidate',
           confidence,
           groundMm: [groundX, groundY],
@@ -982,7 +1006,7 @@ export function renderSampleWeedFieldDataUrl(): string {
   }
 
   // Scattered invasive weed clusters inside central inter-row bed (weed_candidate targets)
-  // Sized between ~550 px^2 and ~2600 px^2 at 960x540 -> crisp 140..650 px^2 at 480x270
+  // Designed with authentic botanical leaf geometry & pigment cues for multi-class species discrimination
   const weeds: Array<{
     x: number;
     y: number;
@@ -990,18 +1014,33 @@ export function renderSampleWeedFieldDataUrl(): string {
     rx: number;
     ry: number;
     tone: string;
+    vein: string;
+    petioleRed?: boolean;
   }> = [
-    { x: 350, y: 120, leaves: 6, rx: 22, ry: 12, tone: '#4D9B2A' },
-    { x: 545, y: 105, leaves: 5, rx: 16, ry: 9, tone: '#62A832' },
-    { x: 465, y: 235, leaves: 7, rx: 27, ry: 13, tone: '#3F8E29' },
-    { x: 635, y: 265, leaves: 5, rx: 20, ry: 10, tone: '#58A32E' },
-    { x: 325, y: 360, leaves: 6, rx: 18, ry: 10, tone: '#48962C' },
-    { x: 560, y: 405, leaves: 7, rx: 26, ry: 14, tone: '#3D8927' },
-    { x: 430, y: 455, leaves: 4, rx: 13, ry: 7, tone: '#67AD38' },
+    // Palmer Amaranth rosette (ovate leaves + subtle reddish petiole core)
+    { x: 350, y: 120, leaves: 6, rx: 22, ry: 13, tone: '#4A962B', vein: '#C2594B', petioleRed: true },
+    // Common Lambsquarters (powdery pale blue-green foliage)
+    { x: 545, y: 105, leaves: 5, rx: 16, ry: 10, tone: '#74B27A', vein: '#B7DEC0' },
+    // Mature Palmer Amaranth patch
+    { x: 465, y: 235, leaves: 7, rx: 26, ry: 15, tone: '#448F29', vein: '#B94E43', petioleRed: true },
+    // Yellow Nutsedge (narrow elongated sedge blades, yellowish-green tone)
+    { x: 635, y: 265, leaves: 4, rx: 28, ry: 6, tone: '#78AF2B', vein: '#D9F99D' },
+    // Waterhemp (lanceolate glossy dark-green shoots)
+    { x: 325, y: 360, leaves: 5, rx: 21, ry: 9, tone: '#2F7D34', vein: '#86EFAC' },
+    // Borderline Corn volunteer / Emergent seedling near inter-row edge
+    { x: 560, y: 405, leaves: 6, rx: 25, ry: 14, tone: '#3D8927', vein: '#A3E635' },
+    // Small Cotyledon Sprout
+    { x: 430, y: 455, leaves: 4, rx: 14, ry: 7, tone: '#67AD38', vein: '#BEF264' },
   ];
 
   weeds.forEach((w, idx) => {
-    drawLeafCluster(w.x, w.y, w.leaves, w.rx, w.ry, w.tone, '#A3E635', idx * 1.1);
+    drawLeafCluster(w.x, w.y, w.leaves, w.rx, w.ry, w.tone, w.vein, idx * 1.1);
+    if (w.petioleRed) {
+      ctx.fillStyle = '#9D4347';
+      ctx.beginPath();
+      ctx.arc(w.x, w.y, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
   });
 
   return c.toDataURL('image/png');

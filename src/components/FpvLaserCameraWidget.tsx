@@ -10,6 +10,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { FleetDigitalTwinSnapshot } from '../game/fleetNetworkSimulator';
+import { soundEngine } from '../game/soundEngine';
 import { CropFieldId } from '../game/types';
 import { ESTATE_FIELDS } from '../game/worldLayout';
 
@@ -726,6 +727,8 @@ export const FpvLaserCameraWidget: React.FC<FpvLaserCameraWidgetProps> = ({
 
   const handleTriggerTestPulse = () => {
     if (!streamEnabled || estopActive || !activeBot?.online) return;
+    soundEngine.unlock();
+    soundEngine.playLaserActivation(1.05, 180);
     setTestPulseUntilMs(Date.now() + 900);
     onLogEvent?.(
       `Manual FPV optical laser pathway pulse check fired on ${activeBot.device_id} (62 W / 180 ms).`

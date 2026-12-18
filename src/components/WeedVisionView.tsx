@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   CameraOff,
@@ -22,6 +22,7 @@ import {
   Image as ImageIcon,
   Contrast,
   AlertTriangle,
+  Cpu,
 } from 'lucide-react';
 import {
   LineChart,
@@ -72,6 +73,12 @@ import {
   saveActiveThresholds,
   upsertThresholdPreset,
 } from '../services/thresholdPresetStorage';
+import {
+  CropContextId,
+  classifyFrameSpecies,
+} from '../vision/speciesClassifier';
+import { HuggingFaceVisionBenchmarkPanel } from './HuggingFaceVisionBenchmarkPanel';
+import { SpeciesClassifierBreakdownPanel } from './SpeciesClassifierBreakdownPanel';
 
 interface Props {
   mode: 'vision' | 'calibration';
@@ -83,6 +90,7 @@ const PROC_W = 480;
 const PROC_H = 270;
 
 export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent }) => {
+  const [visionSubTab, setVisionSubTab] = useState<'vision' | 'hf-benchmark'>('vision');
   const [sourceState, setSourceState] = useState<'idle' | 'requesting' | 'webcam' | 'media' | 'error'>('idle');
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
@@ -133,6 +141,9 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
     analyzeInvasiveWeedClusters([], null, PROC_W, PROC_H, DEFAULT_LASER_CONFIG)
   );
   const [selectedClusterId, setSelectedClusterId] = useState<number | null>(null);
+  const [cropContext, setCropContext] = useState<CropContextId>('corn_seedling');
+  const [speciesSafetyMarginPct, setSpeciesSafetyMarginPct] = useState<number>(15);
+  const [selectedSpeciesBlobId, setSelectedSpeciesBlobId] = useState<number | null>(null);
   const [strikeSweepActive, setStrikeSweepActive] = useState<boolean>(false);
   const [strikeCursor, setStrikeCursor] = useState<{ clusterIdx: number; stemIdx: number }>({
     clusterIdx: 0,
@@ -281,6 +292,9 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
     forceTurnPreview,
     laserConfig,
     selectedClusterId,
+    cropContext,
+    speciesSafetyMarginPct,
+    selectedSpeciesBlobId,
     strikeSweepActive,
     strikeCursor,
     estopActive,
@@ -302,6 +316,9 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
       forceTurnPreview,
       laserConfig,
       selectedClusterId,
+      cropContext,
+      speciesSafetyMarginPct,
+      selectedSpeciesBlobId,
       strikeSweepActive,
       strikeCursor,
       estopActive,
@@ -319,6 +336,9 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
     forceTurnPreview,
     laserConfig,
     selectedClusterId,
+    cropContext,
+    speciesSafetyMarginPct,
+    selectedSpeciesBlobId,
     strikeSweepActive,
     strikeCursor,
     estopActive,
@@ -762,22 +782,38 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
             processingMs: res.processingMs + rowObs.processingMs,
           });
         } else if (p.overlayMode !== 'raw') {
+          const frameSpecies = classifyFrameSpecies(
+            res.blobs,
+            p.cropContext,
+            p.speciesSafetyMarginPct
+          );
+          const speciesByBlobId = new Map(
+            frameSpecies.classifications.map((c) => [c.blobId, c])
+          );
+
           // Draw real detected connected-component bounding boxes & ground projections
           for (const b of res.blobs) {
             const bx = b.x * PROC_W;
             const by = b.y * PROC_H;
             const bw = b.width * PROC_W;
             const bh = b.height * PROC_H;
-            const isWeed = b.classification === 'weed_candidate';
+            const sp = speciesByBlobId.get(b.id);
+            const isWeed = sp ? sp.topGuild === 'Weed' : b.classification === 'weed_candidate';
+            const isAmbiguous = sp?.decision === 'AMBIGUOUS HOLD';
+            const isSelectedSpecies = p.selectedSpeciesBlobId === b.id;
             const blobNdvi = ndviAnalysis?.blobAssessments[b.id];
             const isCropStressed = !isWeed && blobNdvi && blobNdvi.stressTier !== 'Healthy';
 
-            dispCtx.strokeStyle = isWeed
+            dispCtx.strokeStyle = isSelectedSpecies
+              ? '#FACC15'
+              : isAmbiguous
+              ? '#F59E0B'
+              : isWeed
               ? '#F43F5E'
               : isCropStressed
               ? '#F59E0B'
               : '#10B981';
-            dispCtx.lineWidth = isCropStressed ? 2 : 1.75;
+            dispCtx.lineWidth = isSelectedSpecies ? 2.6 : isCropStressed ? 2 : 1.75;
             dispCtx.strokeRect(bx, by, bw, bh);
 
             // Centroid crosshair
@@ -790,16 +826,20 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
             dispCtx.lineTo(cx, cy + 4);
             dispCtx.stroke();
 
-            // Bounding box header tag (with live NDVI stress reading when spectral filter active)
+            // Bounding box header tag with live multi-class species label (or NDVI stress reading)
             const tag = blobNdvi
-              ? `#${b.id} ${isWeed ? 'WEED' : 'CROP'} NDVI ${blobNdvi.meanNdvi.toFixed(2)}${
+              ? `#${b.id} ${sp ? sp.topShortLabel.toUpperCase() : isWeed ? 'WEED' : 'CROP'} NDVI ${blobNdvi.meanNdvi.toFixed(2)}${
                   isCropStressed ? ' · STRESS' : ''
                 }`
+              : sp
+              ? `#${b.id} ${sp.topShortLabel} ${sp.topConfidencePct.toFixed(0)}%`
               : `#${b.id} ${isWeed ? 'WEED?' : 'CROP'} ${(b.confidence * 100).toFixed(0)}%`;
             dispCtx.font = '600 10px "IBM Plex Mono", monospace';
             const tw = dispCtx.measureText(tag).width + 8;
             const ly = Math.max(14, by);
-            dispCtx.fillStyle = isWeed
+            dispCtx.fillStyle = isAmbiguous
+              ? 'rgba(217, 119, 6, 0.92)'
+              : isWeed
               ? 'rgba(225, 29, 72, 0.88)'
               : isCropStressed
               ? 'rgba(217, 119, 6, 0.9)'
@@ -908,9 +948,18 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
   const isLive = sourceState === 'webcam' || sourceState === 'media';
   const isLaserMode = overlayMode === 'laser';
 
+  const speciesSummary = useMemo(
+    () => classifyFrameSpecies(blobs, cropContext, speciesSafetyMarginPct),
+    [blobs, cropContext, speciesSafetyMarginPct]
+  );
+
+  const speciesByBlobId = useMemo(
+    () => new Map(speciesSummary.classifications.map((c) => [c.blobId, c])),
+    [speciesSummary.classifications]
+  );
+
   const handleCanvasTargetClick = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
-      if (!isLaserMode || laserSummary.clusters.length === 0) return;
       const canvas = canvasRef.current;
       if (!canvas) return;
       const rect = canvas.getBoundingClientRect();
@@ -919,24 +968,41 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
       const nx = (e.clientX - rect.left) / rect.width;
       const ny = (e.clientY - rect.top) / rect.height;
 
-      const hit = laserSummary.clusters.find(
-        (c) =>
-          nx >= c.bbox.x - 0.015 &&
-          nx <= c.bbox.x + c.bbox.width + 0.015 &&
-          ny >= c.bbox.y - 0.015 &&
-          ny <= c.bbox.y + c.bbox.height + 0.015
-      );
-
-      if (hit) {
-        setSelectedClusterId((prev) => (prev === hit.blobId ? null : hit.blobId));
-        onLogEvent(
-          `[Laser Targeting] Locked invasive cluster #${hit.priorityRank} (${hit.morphologyClass}, ${hit.estimatedStems} stems, ${hit.joulesPerStem.toFixed(1)} J/stem).`
+      if (isLaserMode && laserSummary.clusters.length > 0) {
+        const hit = laserSummary.clusters.find(
+          (c) =>
+            nx >= c.bbox.x - 0.015 &&
+            nx <= c.bbox.x + c.bbox.width + 0.015 &&
+            ny >= c.bbox.y - 0.015 &&
+            ny <= c.bbox.y + c.bbox.height + 0.015
         );
-      } else {
-        setSelectedClusterId(null);
+
+        if (hit) {
+          setSelectedClusterId((prev) => (prev === hit.blobId ? null : hit.blobId));
+          setSelectedSpeciesBlobId(hit.blobId);
+          onLogEvent(
+            `[Laser Targeting] Locked invasive cluster #${hit.priorityRank} (${hit.morphologyClass}, ${hit.estimatedStems} stems, ${hit.joulesPerStem.toFixed(1)} J/stem).`
+          );
+        } else {
+          setSelectedClusterId(null);
+        }
+        return;
+      }
+
+      if (blobs.length > 0) {
+        const hitBlob = blobs.find(
+          (b) =>
+            nx >= b.x - 0.015 &&
+            nx <= b.x + b.width + 0.015 &&
+            ny >= b.y - 0.015 &&
+            ny <= b.y + b.height + 0.015
+        );
+        if (hitBlob) {
+          setSelectedSpeciesBlobId(hitBlob.id);
+        }
       }
     },
-    [isLaserMode, laserSummary.clusters, onLogEvent]
+    [blobs, isLaserMode, laserSummary.clusters, onLogEvent]
   );
 
   const handleToggleNdviFilter = useCallback(() => {
@@ -1397,15 +1463,43 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
         }}
       />
 
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-emerald-900/10 pb-4">
-        <div>
-          <h2 className="text-xl font-semibold tracking-tight text-slate-900">
-            Real-Time Downward Camera Vision &amp; Selective Laser Targeting
-          </h2>
-          <p className="text-xs text-slate-600 mt-1">
-            Live Browser CV (ExG = 2G − R − B + Otsu + Connected Components + Homography H) · Zero mock boxes
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center gap-2 border-b border-emerald-900/10 pb-3">
+        <button
+          onClick={() => setVisionSubTab('vision')}
+          className={`px-4 py-2 text-xs font-semibold rounded-lg border transition-all ${
+            visionSubTab === 'vision'
+              ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+              : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300'
+          }`}
+        >
+          Live Optical Weeding &amp; CV Pipeline
+        </button>
+        <button
+          onClick={() => setVisionSubTab('hf-benchmark')}
+          className={`px-4 py-2 text-xs font-semibold rounded-lg border transition-all flex items-center gap-1.5 cursor-pointer ${
+            visionSubTab === 'hf-benchmark'
+              ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+              : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300'
+          }`}
+        >
+          <Cpu className="w-3.5 h-3.5" />
+          Hugging Face Vision Benchmark Suite
+        </button>
+      </div>
+
+      {visionSubTab === 'hf-benchmark' ? (
+        <HuggingFaceVisionBenchmarkPanel onLogEvent={onLogEvent} />
+      ) : (
+        <>
+          <div className="flex flex-wrap items-end justify-between gap-4 border-b border-emerald-900/10 pb-4">
+            <div>
+              <h2 className="text-xl font-semibold tracking-tight text-slate-900">
+                Real-Time Downward Camera Vision &amp; Selective Laser Targeting
+              </h2>
+              <p className="text-xs text-slate-600 mt-1">
+                Live Browser CV (ExG = 2G − R − B + Otsu + Connected Components + Homography H) · Zero mock boxes
+              </p>
+            </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -2008,21 +2102,30 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
             ) : (
               <div className="space-y-2 max-h-[245px] overflow-y-auto pr-1">
                 {blobs.map((b) => {
-                  const isWeed = b.classification === 'weed_candidate';
+                  const sp = speciesByBlobId.get(b.id);
+                  const isWeed = sp ? sp.topGuild === 'Weed' : b.classification === 'weed_candidate';
+                  const isSelected = selectedSpeciesBlobId === b.id;
                   const blobNdvi = ndviFilterEnabled
                     ? ndviSummary.blobAssessments[b.id]
                     : undefined;
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={b.id}
-                      className="bg-[#F8FBF9] border border-emerald-900/10 rounded p-2.5 flex items-center justify-between gap-2 text-xs font-mono tabular-nums"
+                      onClick={() => setSelectedSpeciesBlobId(b.id)}
+                      className={`w-full text-left border rounded p-2.5 flex items-center justify-between gap-2 text-xs font-mono tabular-nums transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-[#EAF5EE] border-emerald-500'
+                          : 'bg-[#F8FBF9] border-emerald-900/10 hover:border-emerald-300'
+                      }`}
                     >
                       <div>
                         <div className={isWeed ? 'text-rose-700 font-semibold' : 'text-emerald-700 font-semibold'}>
-                          #{b.id} {isWeed ? 'weed_candidate' : 'crop_canopy'}
+                          #{b.id} {sp ? sp.topLabel : isWeed ? 'weed_candidate' : 'crop_canopy'}
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          Ground H: ({b.groundMm[0].toFixed(1)}, {b.groundMm[1].toFixed(1)}) mm
+                          {sp ? `${sp.topGuild} · ${sp.decision} · ` : ''}
+                          H: ({b.groundMm[0].toFixed(0)}, {b.groundMm[1].toFixed(0)}) mm
                         </div>
                       </div>
                       <div className="text-right text-[11px] text-slate-600">
@@ -2050,12 +2153,14 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
                           </>
                         ) : (
                           <>
-                            <div>{(b.confidence * 100).toFixed(0)}% conf</div>
+                            <div className={isWeed ? 'text-rose-700 font-semibold' : 'text-emerald-700 font-semibold'}>
+                              {sp ? `${sp.topConfidencePct.toFixed(1)}%` : `${(b.confidence * 100).toFixed(0)}%`} conf
+                            </div>
                             <div className="text-slate-400">{b.pixelArea} px²</div>
                           </>
                         )}
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -2068,6 +2173,20 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
           </div>
         </div>
       </div>
+
+      {/* Multi-Class Weed vs. Crop Species Classifier Breakdown */}
+      <SpeciesClassifierBreakdownPanel
+        blobs={blobs}
+        summary={speciesSummary}
+        isLive={isLive}
+        cropContext={cropContext}
+        onChangeCropContext={setCropContext}
+        safetyMarginPct={speciesSafetyMarginPct}
+        onChangeSafetyMarginPct={setSpeciesSafetyMarginPct}
+        selectedBlobId={selectedSpeciesBlobId}
+        onSelectBlob={(id) => setSelectedSpeciesBlobId(id)}
+        onLoadSampleField={() => handleLoadSampleField(false)}
+      />
 
       {/* Selective Laser Weeding Targeting & Joules/Stem Estimator Panel */}
       <div className="bg-white border border-emerald-900/10 rounded-lg p-5 space-y-5">
@@ -2454,6 +2573,9 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
           </ResponsiveContainer>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };
+

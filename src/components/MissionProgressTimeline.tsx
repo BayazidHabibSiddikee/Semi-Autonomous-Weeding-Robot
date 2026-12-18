@@ -86,6 +86,10 @@ function formatPhaseLabel(phase: string): string {
       return 'Executing Headland U-Turn';
     case 'TREATMENT_HOOK_HOLD':
       return 'Weed Treatment Pause';
+    case 'AUTO_DOCK_RETURN':
+      return 'Auto-Docking to CHG-01';
+    case 'CHARGING_DOCKED':
+      return 'Docked · Recharging';
     case 'OBSTACLE_HOLD':
       return 'Obstacle Hold';
     case 'FAULT':

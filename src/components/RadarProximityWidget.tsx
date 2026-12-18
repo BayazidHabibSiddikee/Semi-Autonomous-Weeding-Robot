@@ -145,16 +145,17 @@ function computeContactsForBot(
 
   const contacts: RadarContact[] = [];
 
-  // 1. Dynamic Moving Obstacles (livestock, tractors, field crew, irrigation rigs)
+  // 1. Dynamic Moving Obstacles (wildlife, tractors/vehicles, field equipment)
   for (const dyn of snapshot.dynamic_obstacles) {
-    if (!dyn.active) continue;
     const p = projectPoint(dyn.xM, dyn.zM, 0.55);
+    const kindLabel =
+      dyn.kind === 'wildlife' ? 'Wildlife' : dyn.kind === 'vehicle' ? 'Field Vehicle' : 'Field Equipment';
     contacts.push({
       id: `dyn-${dyn.id}`,
-      label: dyn.label || dyn.kind.replace('_', ' '),
-      shortLabel: dyn.kind === 'livestock' ? 'HERD' : dyn.kind === 'vehicle' ? 'VEH' : dyn.kind === 'worker' ? 'CREW' : 'RIG',
+      label: `${kindLabel} (${dyn.col},${dyn.row})`,
+      shortLabel: dyn.kind === 'wildlife' ? 'WILD' : dyn.kind === 'vehicle' ? 'VEH' : 'EQP',
       category: 'dynamic',
-      subKind: dyn.kind.replace('_', ' '),
+      subKind: dyn.kind,
       worldX: dyn.xM,
       worldZ: dyn.zM,
       ...p,

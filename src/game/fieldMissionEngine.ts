@@ -1,4 +1,9 @@
 import { FIELD_ROW_Z } from './environmentBuilder';
+import {
+  EffectiveEnvironmentPhysics,
+  computeEffectiveEnvironment,
+  evaluateCropSuitability,
+} from './farmCareerCatalog';
 import { CROP_FIELD_BY_ID } from './fieldTypesCatalog';
 import {
   computeLaserOpticalMetrics,
@@ -9,6 +14,8 @@ import {
 } from './laserCalibration';
 import {
   DEFAULT_WEATHER_OVERLAY_CONFIG,
+  WEATHER_DISASTER_SPECS,
+  WeatherDisasterId,
   WeatherOverlayConfig,
   computeWeatherPathfindingImpact,
   computeWeatherSoilTraction,
@@ -116,6 +123,14 @@ export interface MissionStepEvents {
   pathReplanned?: { reason: string };
   cropHit?: boolean;
   missionComplete?: boolean;
+  disasterHazardSpawned?: {
+    kind: FieldObstacleKind;
+    disasterId: WeatherDisasterId;
+    label: string;
+  };
+  disasterCleared?: {
+    disasterId: WeatherDisasterId;
+  };
   lowBatteryAlert?: {
     batteryPct: number;
     speedCmS: number;
@@ -181,6 +196,11 @@ export class FieldMissionEngine {
   soilMoisturePct = 32;
   soilCompactionPct = 45;
   weatherConfig: WeatherOverlayConfig = { ...DEFAULT_WEATHER_OVERLAY_CONFIG };
+  biomeProfile: EffectiveEnvironmentPhysics = computeEffectiveEnvironment(
+    'temperate',
+    'spring',
+    'normal'
+  );
   laserCalibration: LaserCalibrationConfig = { ...DEFAULT_LASER_CALIBRATION };
   laserMetrics: LaserOpticalMetrics = computeLaserOpticalMetrics(DEFAULT_LASER_CALIBRATION);
   pathDecision = 'Following nominal Boustrophedon row plan';
@@ -210,7 +230,14 @@ export class FieldMissionEngine {
   private lastTrailX = ROW_START_X;
   private lastTrailZ = FIELD_ROW_Z[0];
   private bypassedObstacleIds = new Set<number>();
+  private disasterObstacleIds = new Set<number>();
   private latchedCollisionObsId: number | null = null;
+  disasterElapsedS = 0;
+  disasterDurationS = 0;
+  private disasterHazardTimerS = 0;
+  disasterAvoidanceCount = 0;
+  tractionLossEvents = 0;
+  private lastTractionEventS = -10;
 
   constructor(seed = 42) {
     this.resetField(seed);
@@ -273,6 +300,13 @@ export class FieldMissionEngine {
     this.latchedCollisionObsId = null;
     this.inMudPatch = false;
     this.bypassedObstacleIds.clear();
+    this.disasterObstacleIds.clear();
+    this.disasterElapsedS = 0;
+    this.disasterDurationS = 0;
+    this.disasterHazardTimerS = 0;
+    this.disasterAvoidanceCount = 0;
+    this.tractionLossEvents = 0;
+    this.lastTractionEventS = -10;
     this.pathDecision = `Nominal ${this.pathPattern.replace('_', '-')} route ready`;
     this.stateTimer = 0;
     this.tofDistanceMm = 1850;
@@ -423,15 +457,170 @@ export class FieldMissionEngine {
   }
 
   setWeatherConfig(cfg: WeatherOverlayConfig) {
+    const prevId = this.weatherConfig.disasterId ?? 'none';
+    const nextId = cfg.enabled ? cfg.disasterId ?? 'none' : 'none';
     this.weatherConfig = { ...cfg };
+    if (nextId !== 'none' && prevId !== nextId) {
+      this.disasterElapsedS = 0;
+      this.disasterDurationS = 50;
+      this.disasterHazardTimerS = 2.0;
+    } else if (nextId === 'none') {
+      this.disasterElapsedS = 0;
+      this.disasterDurationS = 0;
+      this.disasterHazardTimerS = 0;
+    }
   }
 
-  private getEffectiveSoilTraction() {
-    return computeWeatherSoilTraction(
+  triggerWeatherDisaster(
+    disasterId: WeatherDisasterId,
+    durationS = 50
+  ): WeatherOverlayConfig {
+    if (disasterId === 'none') {
+      return this.clearWeatherDisaster();
+    }
+    const spec = WEATHER_DISASTER_SPECS[disasterId];
+    this.weatherConfig = { ...spec.config };
+    this.soilMoisturePct = spec.suggestedMoisturePct;
+    this.soilCompactionPct = spec.suggestedCompactionPct;
+    this.disasterElapsedS = 0;
+    this.disasterDurationS = Math.max(10, durationS);
+    this.disasterHazardTimerS = 0;
+
+    // Immediately inject a storm hazard ahead along the active row to test traction & avoidance
+    const spawnedPrimary = this.spawnDisasterHazardAhead(spec.defaultHazardKind);
+    if (!spawnedPrimary || spec.secondaryHazardKind !== spec.defaultHazardKind) {
+      this.spawnDisasterHazardFurther(spec.secondaryHazardKind);
+    }
+
+    const impact = computeWeatherPathfindingImpact(
       this.weatherConfig,
       this.soilMoisturePct,
       this.soilCompactionPct
     );
+    this.pathDecision = `[${spec.shortLabel}] Storm active (${impact.soilTractionPct}% grip, ${Math.round(
+      impact.lidarRangeFactor * 100
+    )}% LiDAR)`;
+    this.statusNote = `${spec.name} active — ${spec.hazardDescription} Grip ${impact.soilTractionPct}%, Slip ${impact.wheelSlipPct}%.`;
+    return { ...this.weatherConfig };
+  }
+
+  clearWeatherDisaster(): WeatherOverlayConfig {
+    this.weatherConfig = {
+      ...DEFAULT_WEATHER_OVERLAY_CONFIG,
+      enabled: true,
+      windSpeedKmh: 8,
+      rainIntensityPct: 0,
+      dustStormPct: 0,
+      disasterId: 'none',
+      disasterSeverityPct: 0,
+    };
+    this.soilMoisturePct = 32;
+    this.soilCompactionPct = 45;
+    this.disasterElapsedS = 0;
+    this.disasterDurationS = 0;
+    this.disasterHazardTimerS = 0;
+
+    // Clear dynamically injected storm obstacles while keeping baseline field obstacles intact
+    if (this.disasterObstacleIds.size > 0) {
+      this.obstacles = this.obstacles.filter((o) => !this.disasterObstacleIds.has(o.id));
+      this.disasterObstacleIds.clear();
+      this.inMudPatch = this.checkMudPatch();
+      if (this.state === 'OBSTACLE_HOLD') {
+        this.collisionHalted = false;
+        this.latchedCollisionObsId = null;
+        this.state = this.running ? 'NAVIGATING_ROW' : 'IDLE';
+      }
+    }
+
+    this.pathDecision = 'Storm cleared — nominal traction & LiDAR horizon restored';
+    this.statusNote = 'Weather disaster cleared — optimal soil grip and 100% LiDAR reach restored.';
+    return { ...this.weatherConfig };
+  }
+
+  private spawnDisasterHazardAhead(kind: FieldObstacleKind): boolean {
+    const dirX = Math.cos(this.headingRad);
+    const dirZ = -Math.sin(this.headingRad);
+    const offsets = [0.64, 0.86, 0.52];
+    for (const dist of offsets) {
+      const ox = Math.max(-1.42, Math.min(1.42, this.x + dirX * dist));
+      const oz = Math.max(-1.12, Math.min(1.12, this.z + dirZ * dist));
+      const radius = kind === 'mud' ? 0.2 : kind === 'rock' ? 0.105 : 0.115;
+      const overlaps = this.obstacles.some(
+        (o) => o.active && Math.hypot(o.x - ox, o.z - oz) < o.radius + radius + 0.08
+      );
+      if (!overlaps) {
+        const id = this.nextObstacleId++;
+        this.obstacles.push({ id, kind, active: true, x: ox, z: oz, radius });
+        this.disasterObstacleIds.add(id);
+        if (this.obstacles.length > 14) {
+          const removed = this.obstacles.shift();
+          if (removed) this.disasterObstacleIds.delete(removed.id);
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private spawnDisasterHazardFurther(kind: FieldObstacleKind): boolean {
+    const nextRowIdx = this.rowSequence[Math.min(this.rowSequence.length - 1, this.sequenceIdx + 1)];
+    const targetZ = FIELD_ROW_Z[nextRowIdx] ?? FIELD_ROW_Z[this.currentRow];
+    const candidatesX = [0.35, -0.35, 0.72, -0.72];
+    const radius = kind === 'mud' ? 0.2 : kind === 'rock' ? 0.105 : 0.115;
+    for (const ox of candidatesX) {
+      const overlaps = this.obstacles.some(
+        (o) => o.active && Math.hypot(o.x - ox, o.z - targetZ) < o.radius + radius + 0.12
+      );
+      if (!overlaps) {
+        const id = this.nextObstacleId++;
+        this.obstacles.push({ id, kind, active: true, x: ox, z: targetZ, radius });
+        this.disasterObstacleIds.add(id);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  setBiomeEnvironment(profile: EffectiveEnvironmentPhysics) {
+    this.biomeProfile = profile;
+  }
+
+  private getEffectiveSoilTraction() {
+    const weatherTraction = computeWeatherSoilTraction(
+      this.weatherConfig,
+      this.soilMoisturePct,
+      this.soilCompactionPct
+    );
+    const combinedMult = Number(
+      Math.max(
+        0.38,
+        Math.min(1.0, weatherTraction.tractionMultiplier * this.biomeProfile.tractionMultiplier)
+      ).toFixed(2)
+    );
+    const soilTractionPct = Math.round(combinedMult * 100);
+    const rollingDragFactor = Number(
+      Math.max(
+        1.0,
+        Math.min(1.85, weatherTraction.rollingDragFactor * this.biomeProfile.torqueDemandMultiplier)
+      ).toFixed(2)
+    );
+    const slipRiskLabel =
+      soilTractionPct >= 84
+        ? 'Optimal Grip'
+        : soilTractionPct >= 70
+        ? 'Moderate Slip'
+        : soilTractionPct >= 54
+        ? this.biomeProfile.slopeDeg >= 12
+          ? 'Steep Scree Slip'
+          : 'Slick Mud / Sand'
+        : 'Extreme Traction Loss';
+    return {
+      ...weatherTraction,
+      soilTractionPct,
+      tractionMultiplier: combinedMult,
+      rollingDragFactor,
+      slipRiskLabel,
+    };
   }
 
   private getCrosswindYawRateRadS(headingRad: number, tractionMultiplier: number): number {
@@ -441,10 +630,14 @@ export class FieldMissionEngine {
       this.soilMoisturePct,
       this.soilCompactionPct
     );
+    const gustPulse =
+      impact.disasterId !== 'none'
+        ? 0.85 + 0.3 * Math.sin(this.disasterElapsedS * 1.45)
+        : 1.0;
     const windHeadingRad = ((90 - this.weatherConfig.windDirectionDeg) * Math.PI) / 180;
     const crosswindSin = Math.sin(windHeadingRad - headingRad);
-    const slipScale = 1 + (1 - tractionMultiplier) * 0.9;
-    return crosswindSin * ((impact.windDriftDegPerSec * Math.PI) / 180) * 0.42 * slipScale;
+    const slipScale = 1 + (1 - tractionMultiplier) * 0.95;
+    return crosswindSin * ((impact.windDriftDegPerSec * Math.PI) / 180) * 0.44 * slipScale * gustPulse;
   }
 
   addObstacleAt(kind: FieldObstacleKind, x: number, z: number): boolean {
@@ -646,7 +839,13 @@ export class FieldMissionEngine {
   }
 
   private measureTofDistanceMm(): number {
-    let minMm = 1850;
+    const impact = computeWeatherPathfindingImpact(
+      this.weatherConfig,
+      this.soilMoisturePct,
+      this.soilCompactionPct
+    );
+    const maxRangeMm = Math.max(720, Math.round(1850 * impact.lidarRangeFactor));
+    let minMm = maxRangeMm;
     for (const obs of this.obstacles) {
       if (!obs.active || obs.kind === 'mud') continue;
       const loc = this.worldToRoverLocal(obs.x, obs.z);
@@ -693,6 +892,10 @@ export class FieldMissionEngine {
     this.activeDetourPath = pts;
     this.bypassedObstacleIds.add(obs.id);
     this.replanCount += 1;
+    if (this.disasterObstacleIds.has(obs.id)) {
+      this.disasterAvoidanceCount += 1;
+      this.score += 25;
+    }
     this.state = 'REROUTING';
     this.toolFiring = false;
     this.sparkPhase = false;
@@ -776,7 +979,10 @@ export class FieldMissionEngine {
     const vLeft = this.linearVelMps - (this.angularVelRadS * WHEEL_TRACK_M) / 2;
     const vRight = this.linearVelMps + (this.angularVelRadS * WHEEL_TRACK_M) / 2;
 
-    const slipBoost = this.inMudPatch ? 1.38 : 1.0;
+    const traction = this.getEffectiveSoilTraction();
+    const slipBoost =
+      (this.inMudPatch ? 1.38 : 1.0) *
+      (1 + Math.max(0, 1 - traction.tractionMultiplier) * 0.72);
     const dThetaLeft = (vLeft * dt * slipBoost) / WHEEL_RADIUS_M;
     const dThetaRight = (vRight * dt * slipBoost) / WHEEL_RADIUS_M;
 
@@ -804,6 +1010,29 @@ export class FieldMissionEngine {
       }
     }
     return hitAny;
+  }
+
+  public damageNearestCropAt(
+    localX: number,
+    localZ: number,
+    maxRadiusM = 0.72
+  ): { cropId: number; x: number; z: number } | null {
+    let best: FieldPlant3D | null = null;
+    let bestDistSq = maxRadiusM * maxRadiusM;
+    for (const crop of this.crops) {
+      if (crop.damaged) continue;
+      const dx = crop.x - localX;
+      const dz = crop.z - localZ;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = crop;
+      }
+    }
+    if (!best) return null;
+    best.damaged = true;
+    this.score = Math.max(0, this.score - 25);
+    return { cropId: best.id, x: best.x, z: best.z };
   }
 
   rechargeBattery(targetPct = 100) {
@@ -852,13 +1081,16 @@ export class FieldMissionEngine {
     const totalPowerW = 8.4 + motionPowerW + toolLoadW;
     this.batteryPowerW = Math.round(totalPowerW * 10) / 10;
 
-    // Drain %/sec scales directly with movement speed and actuator load
-    const pctPerSec =
+    const biomeBatEff = Math.max(0.52, this.biomeProfile.batteryEfficiencyFactor);
+
+    // Drain %/sec scales directly with movement speed, slope/traction drag, and biome battery efficiency
+    const rawPctPerSec =
       absSpeed < 0.015 && absTurn < 0.04 && !firing
         ? 0.015
         : 0.02 +
           (absSpeed * 1.45 + absSpeed * absSpeed * 0.65 + absTurn * 0.22) * terrainFactor +
           (firing ? 0.35 : 0);
+    const pctPerSec = rawPctPerSec / biomeBatEff;
 
     this.batteryDrainPerMin = Number((pctPerSec * 60).toFixed(1));
     this.batteryPct = Math.max(0, Number((this.batteryPct - pctPerSec * dt).toFixed(2)));
@@ -924,6 +1156,52 @@ export class FieldMissionEngine {
 
     this.tofDistanceMm = hasImuTof ? this.measureTofDistanceMm() : 1999;
     this.inMudPatch = this.checkMudPatch();
+
+    // Dynamic Weather Disaster timeline, storm hazard spawning & traction loss telemetry
+    const activeDisasterId: WeatherDisasterId = this.weatherConfig.enabled
+      ? this.weatherConfig.disasterId ?? 'none'
+      : 'none';
+    if (activeDisasterId !== 'none') {
+      this.disasterElapsedS += clampedDt;
+      if (this.disasterDurationS > 0 && this.disasterElapsedS >= this.disasterDurationS) {
+        const clearedId = activeDisasterId;
+        this.clearWeatherDisaster();
+        events.disasterCleared = { disasterId: clearedId };
+      } else {
+        const liveTraction = this.getEffectiveSoilTraction();
+        if (
+          Math.abs(this.linearVelMps) > 0.05 &&
+          liveTraction.soilTractionPct < 65 &&
+          this.missionTimeS - this.lastTractionEventS >= 3.0
+        ) {
+          this.lastTractionEventS = this.missionTimeS;
+          this.tractionLossEvents += 1;
+        }
+        if (this.running && this.state === 'NAVIGATING_ROW') {
+          this.disasterHazardTimerS += clampedDt;
+          const activeStormCount = this.obstacles.filter(
+            (o) => o.active && this.disasterObstacleIds.has(o.id)
+          ).length;
+          if (this.disasterHazardTimerS >= 6.5 && activeStormCount < 4) {
+            this.disasterHazardTimerS = 0;
+            const spec = WEATHER_DISASTER_SPECS[activeDisasterId];
+            const kind =
+              activeStormCount % 2 === 0 ? spec.defaultHazardKind : spec.secondaryHazardKind;
+            if (this.spawnDisasterHazardAhead(kind)) {
+              const label = this.formatObstacleLabel(kind);
+              events.disasterHazardSpawned = {
+                kind,
+                disasterId: activeDisasterId,
+                label,
+              };
+              this.statusNote = `[${spec.shortLabel}] Incoming ${label} on Row ${
+                this.currentRow + 1
+              } — testing LiDAR & traction control.`;
+            }
+          }
+        }
+      }
+    }
 
     if (this.state === 'ESTOP') {
       this.linearVelMps = 0;
@@ -1710,6 +1988,19 @@ export class FieldMissionEngine {
     const activeSolidObstacles = this.obstacles.filter((o) => o.active && o.kind !== 'mud').length;
 
     const traction = this.getEffectiveSoilTraction();
+    const weatherImpact = computeWeatherPathfindingImpact(
+      this.weatherConfig,
+      this.soilMoisturePct,
+      this.soilCompactionPct
+    );
+    const suitability = evaluateCropSuitability(this.fieldType, this.biomeProfile);
+    const activeDisasterId: WeatherDisasterId = this.weatherConfig.enabled
+      ? this.weatherConfig.disasterId ?? 'none'
+      : 'none';
+    const disasterRemainingS =
+      activeDisasterId !== 'none' && this.disasterDurationS > 0
+        ? Math.max(0, Math.round(this.disasterDurationS - this.disasterElapsedS))
+        : 0;
 
     return {
       phase,
@@ -1758,7 +2049,12 @@ export class FieldMissionEngine {
       activeWeedDistCm,
       statusNote: this.statusNote,
       batteryPct: Number(this.batteryPct.toFixed(1)),
-      batteryVoltageV: Number((11.1 + (this.batteryPct / 100) * 1.5).toFixed(2)),
+      batteryVoltageV: Number(
+        Math.max(
+          9.4,
+          11.1 + (this.batteryPct / 100) * 1.5 - this.biomeProfile.batteryVoltageSagV
+        ).toFixed(2)
+      ),
       batteryPowerW: this.batteryPowerW,
       batteryDrainPerMin: this.batteryDrainPerMin,
       batteryCharging: this.batteryCharging,
@@ -1766,6 +2062,24 @@ export class FieldMissionEngine {
       soilTractionPct: traction.soilTractionPct,
       effectiveMoisturePct: traction.effectiveMoisturePct,
       slipRiskLabel: traction.slipRiskLabel,
+      wheelSlipPct: traction.wheelSlipPct,
+      windDriftDegPerSec: weatherImpact.windDriftDegPerSec,
+      lateralSlipCm: weatherImpact.lateralSlipCm,
+      lidarReachPct: Math.round(weatherImpact.lidarRangeFactor * 100),
+      activeDisasterId,
+      activeDisasterName: weatherImpact.disasterName,
+      disasterRemainingS,
+      disasterAvoidanceCount: this.disasterAvoidanceCount,
+      tractionLossEvents: this.tractionLossEvents,
+      biomeRegionName: this.biomeProfile.region.name,
+      biomeTempC: this.biomeProfile.temperatureC,
+      biomeRainfallMmHr: this.biomeProfile.rainfallMmHr,
+      biomeSoilPh: this.biomeProfile.soilPh,
+      biomeElevationM: this.biomeProfile.elevationM,
+      biomeBatteryEffPct: Math.round(this.biomeProfile.batteryEfficiencyFactor * 100),
+      cropSuitabilityPct: suitability.scorePct,
+      cropYieldMultiplier: suitability.yieldMultiplier,
+      cropSuitabilityTier: suitability.tier,
     };
   }
 }

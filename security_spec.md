@@ -21,3 +21,5 @@
 10. **Immutable Field Tampering**: `UPDATE /users/uidA/fieldNotes/chili_main` attempting to modify `createdAt` or `ownerId`.
 11. **Client Timestamp Forgery**: `UPDATE /users/uidA/fieldNotes/chili_main` with a client-supplied past timestamp instead of `request.time`.
 12. **Array Overflow / Type Poisoning**: `CREATE /users/uidA/missionPrefs/queue_order` with `fieldOrder` having 13 items or non-string first element (`[123]`).
+13. **Payment Amount & Status Tampering**: `CREATE /users/uidA/roverOrders/ord_1` with negative `totalUsd`, `itemCount <= 0`, or unallowlisted `paymentMethod` / `paymentStatus` / extra shadow key (`panRaw`).
+14. **Receipt Mutation / Deletion**: `UPDATE` or `DELETE` on `/users/uidA/roverOrders/ord_1` (immutable financial audit receipt).

@@ -609,9 +609,123 @@ export interface SimRobotNode {
   motorTempC?: number;
   driverTempC?: number;
   motorLoadPct?: number;
+  laserFiringVoltageV?: number;
+  wheelSlipPct?: number;
   thermalStressInjected?: boolean;
   thermalDerated?: boolean;
+  batterySohPct?: number;
+  batteryCycles?: number;
+  internalResistanceMohm?: number;
 }
+
+export type DischargeRateProfileId =
+  | 'eco_cruise'
+  | 'standard_patrol'
+  | 'heavy_tillage'
+  | 'custom';
+
+export type BatteryDegradationModelId =
+  | 'fresh_pack'
+  | 'nominal_field'
+  | 'aged_fleet'
+  | 'accelerated_stress'
+  | 'custom';
+
+export interface BatteryPhysicsConfig {
+  dischargeProfile: DischargeRateProfileId;
+  dischargeMultiplier: number;
+  idleHotelMultiplier: number;
+  toolLoadMultiplier: number;
+  degradationModel: BatteryDegradationModelId;
+  baselineSohPct: number;
+  cycleFadePer100Pct: number;
+  internalResistanceMohm: number;
+  thermalAgingFactor: number;
+  maxChargeRateScale: number;
+}
+
+export const DISCHARGE_PROFILE_PRESETS: Record<
+  Exclude<DischargeRateProfileId, 'custom'>,
+  {
+    label: string;
+    description: string;
+    dischargeMultiplier: number;
+    idleHotelMultiplier: number;
+    toolLoadMultiplier: number;
+  }
+> = {
+  eco_cruise: {
+    label: 'Eco Cruise (0.72x)',
+    description: 'Smooth speed governor & eco actuator pulse scaling for extended autonomy.',
+    dischargeMultiplier: 0.72,
+    idleHotelMultiplier: 0.85,
+    toolLoadMultiplier: 0.8,
+  },
+  standard_patrol: {
+    label: 'Standard Field (1.0x)',
+    description: 'Baseline rated traction, avionics hotel load, and optical targeting budget.',
+    dischargeMultiplier: 1.0,
+    idleHotelMultiplier: 1.0,
+    toolLoadMultiplier: 1.0,
+  },
+  heavy_tillage: {
+    label: 'Heavy Load (1.45x)',
+    description: 'High-torque wet soil traction and continuous laser/grinder duty cycle.',
+    dischargeMultiplier: 1.45,
+    idleHotelMultiplier: 1.1,
+    toolLoadMultiplier: 1.55,
+  },
+};
+
+export const DEGRADATION_MODEL_PRESETS: Record<
+  Exclude<BatteryDegradationModelId, 'custom'>,
+  {
+    label: string;
+    description: string;
+    baselineSohPct: number;
+    cycleFadePer100Pct: number;
+    internalResistanceMohm: number;
+    thermalAgingFactor: number;
+    maxChargeRateScale: number;
+  }
+> = {
+  fresh_pack: {
+    label: 'Fresh LiFePO4 (99.5% SoH)',
+    description: 'Low internal impedance, minimal capacity fade, full fast-charge acceptance.',
+    baselineSohPct: 99.5,
+    cycleFadePer100Pct: 0.02,
+    internalResistanceMohm: 48,
+    thermalAgingFactor: 0.8,
+    maxChargeRateScale: 1.05,
+  },
+  nominal_field: {
+    label: 'Nominal Field (94% SoH)',
+    description: 'Seasoned fleet packs (~280 cycles) with moderate ESR rise and steady aging.',
+    baselineSohPct: 94.0,
+    cycleFadePer100Pct: 0.06,
+    internalResistanceMohm: 76,
+    thermalAgingFactor: 1.0,
+    maxChargeRateScale: 1.0,
+  },
+  aged_fleet: {
+    label: 'Aged Fleet (81.5% SoH)',
+    description: 'High-cycle packs (~850 cycles) exhibiting reduced Wh ceiling and voltage sag.',
+    baselineSohPct: 81.5,
+    cycleFadePer100Pct: 0.14,
+    internalResistanceMohm: 132,
+    thermalAgingFactor: 1.6,
+    maxChargeRateScale: 0.85,
+  },
+  accelerated_stress: {
+    label: 'Stress Aging (74% SoH)',
+    description: 'End-of-warranty test profile with elevated ESR, rapid thermal wear, and charge taper.',
+    baselineSohPct: 74.0,
+    cycleFadePer100Pct: 0.28,
+    internalResistanceMohm: 178,
+    thermalAgingFactor: 2.4,
+    maxChargeRateScale: 0.72,
+  },
+};
 
 export type ThermalLoadStatus = 'nominal' | 'warning' | 'critical';
 
@@ -635,6 +749,30 @@ export interface ThermalLoadHistorySample {
   peakMotorLoadPct: number;
   thermalAlertCount: number;
   loadAlertCount: number;
+  isLive: boolean;
+}
+
+export interface PerformanceTelemetrySample {
+  id: string;
+  timeLabel: string;
+  simSeconds: number;
+  avgMotorTempC: number;
+  peakMotorTempC: number;
+  avgLaserFiringVoltageV: number;
+  peakLaserFiringVoltageV: number;
+  activeLaserFiringCount: number;
+  avgWheelSlipPct: number;
+  peakWheelSlipPct: number;
+  highSlipCount: number;
+  soilTractionPct: number;
+  botMetrics: Record<
+    string,
+    {
+      motorTempC: number;
+      laserFiringVoltageV: number;
+      wheelSlipPct: number;
+    }
+  >;
   isLive: boolean;
 }
 
@@ -844,6 +982,44 @@ export interface ShiftRotationSummary {
   revision: number;
 }
 
+export interface NeighborFarmerTelemetry {
+  id: string;
+  name: string;
+  farmId: string;
+  farmName: string;
+  state: string;
+  xM: number;
+  zM: number;
+  insideOurEstate: boolean;
+  targetFieldId: string | null;
+  carryingStolenCount: number;
+  totalSnatched: number;
+  totalDamaged: number;
+  totalDeterred: number;
+}
+
+export interface NeighborIncidentEntry {
+  id: string;
+  kind: 'spotted' | 'snatch' | 'damage' | 'deterred';
+  farmerName: string;
+  farmName: string;
+  fieldId: string;
+  xM: number;
+  zM: number;
+  botId?: string;
+  timestamp: string;
+}
+
+export interface NeighborThreatSnapshot {
+  total_snatched_crops: number;
+  total_damaged_crops: number;
+  total_deterred: number;
+  active_trespassers: number;
+  raids_enabled: boolean;
+  farmers: NeighborFarmerTelemetry[];
+  recent_incidents: NeighborIncidentEntry[];
+}
+
 export interface FleetDigitalTwinSnapshot {
   ok: boolean;
   security: string;
@@ -856,6 +1032,7 @@ export interface FleetDigitalTwinSnapshot {
   transport_devices: number;
   charging_devices: number;
   pests_cleared: number;
+  neighbor_security: NeighborThreatSnapshot;
   aquaculture_silo_kg: number;
   feed_delivered_kg: number;
   fish_fed_total: number;
@@ -934,12 +1111,18 @@ export interface FleetDigitalTwinSnapshot {
       estop_ok: boolean;
       watchdog_ok: boolean;
       battery_pct: number;
+      battery_soh_pct: number;
+      effective_capacity_wh: number;
+      battery_cycles: number;
+      internal_resistance_mohm: number;
       battery_voltage_v: number;
       motor_current_a: number;
       power_w: number;
       motor_temp_c: number;
       driver_temp_c: number;
       motor_load_pct: number;
+      laser_firing_voltage_v: number;
+      wheel_slip_pct: number;
       thermal_status: ThermalLoadStatus;
       load_status: ThermalLoadStatus;
       thermal_derated: boolean;
@@ -1069,6 +1252,30 @@ export interface FleetDigitalTwinSnapshot {
     derated_count: number;
     stress_test_active: boolean;
     history: ThermalLoadHistorySample[];
+  };
+  battery_physics: {
+    config: BatteryPhysicsConfig;
+    avg_soh_pct: number;
+    min_soh_pct: number;
+    min_soh_bot_id: string;
+    nominal_pack_wh: number;
+    effective_pack_wh: number;
+    total_cycles: number;
+    avg_esr_mohm: number;
+    effective_drain_multiplier: number;
+  };
+  performance_monitoring: {
+    avg_motor_temp_c: number;
+    peak_motor_temp_c: number;
+    avg_laser_firing_voltage_v: number;
+    peak_laser_firing_voltage_v: number;
+    active_laser_firing_count: number;
+    laser_equipped_count: number;
+    avg_wheel_slip_pct: number;
+    peak_wheel_slip_pct: number;
+    high_slip_count: number;
+    soil_traction_pct: number;
+    history: PerformanceTelemetrySample[];
   };
 }
 
@@ -1240,12 +1447,34 @@ export class FleetDigitalTwinSimulator {
     autoThermalDerate: true,
     coolingBoost: false,
   };
+  private batteryPhysicsConfig: BatteryPhysicsConfig = {
+    dischargeProfile: 'standard_patrol',
+    dischargeMultiplier: 1.0,
+    idleHotelMultiplier: 1.0,
+    toolLoadMultiplier: 1.0,
+    degradationModel: 'nominal_field',
+    baselineSohPct: 94.0,
+    cycleFadePer100Pct: 0.06,
+    internalResistanceMohm: 76,
+    thermalAgingFactor: 1.0,
+    maxChargeRateScale: 1.0,
+  };
   private thermalLoadHistory: ThermalLoadHistorySample[] = [];
+  private performanceTelemetryHistory: PerformanceTelemetrySample[] = [];
   private thermalStressActive = false;
   private adaptivePathingEnabled = true;
   private missionTasks: ClusterMissionTask[] = [];
   private pestsCleared = 0;
   private liveMiceTargets: Array<{ id: number; xM: number; zM: number; active: boolean }> = [];
+  private neighborThreatState: NeighborThreatSnapshot = {
+    total_snatched_crops: 0,
+    total_damaged_crops: 0,
+    total_deterred: 0,
+    active_trespassers: 0,
+    raids_enabled: true,
+    farmers: [],
+    recent_incidents: [],
+  };
   private siloFeedKg = 920;
   private feedDeliveredKg = 140;
   private fishFedTotal = 44;
@@ -1328,12 +1557,22 @@ export class FleetDigitalTwinSimulator {
     this.autoRechargeHistory = [];
     this.autoRechargeTriggerCount = 0;
     this.thermalLoadHistory = [];
+    this.performanceTelemetryHistory = [];
     this.thermalStressActive = false;
 
     this.pestsCleared = 0;
     this.logisticsManager.reset();
     this.lastLogisticsOptimizeS = -10;
     this.liveMiceTargets = [];
+    this.neighborThreatState = {
+      total_snatched_crops: 0,
+      total_damaged_crops: 0,
+      total_deterred: 0,
+      active_trespassers: 0,
+      raids_enabled: true,
+      farmers: [],
+      recent_incidents: [],
+    };
     const tools: TreatmentToolType[] = ['flame', 'grinder', 'laser'];
 
     // Initialize 12 autonomous weeding rovers distributed across primary zones,
@@ -1765,6 +2004,8 @@ export class FleetDigitalTwinSimulator {
       });
     }
 
+    this.initializeFleetPackHealthFromModel(false);
+
     // Initialize 50 soil & climate environmental sensors across all 12 primary zones (4-5 per zone)
     for (let i = 0; i < 50; i++) {
       const field = ESTATE_FIELDS[i % ESTATE_FIELDS.length];
@@ -1817,6 +2058,7 @@ export class FleetDigitalTwinSimulator {
     }
     this.seedInitialDischargeHistory();
     this.seedInitialThermalLoadHistory();
+    this.seedInitialPerformanceTelemetryHistory();
     this.pushAudit(
       'OK',
       `Control Center LoRa Gateway online across 16 crop fields & 3 fish ponds (12 weeding, 4 scouts, 2 pest guards, 3 aqua feeder boats & 3 feed transport rovers).`
@@ -1836,7 +2078,12 @@ export class FleetDigitalTwinSimulator {
       if (group.length === 0) return 0;
       const sum = group.reduce((acc, b) => {
         if (b.recharging) return acc;
-        return acc + (b.instantPowerW / ROVER_PACK_CAPACITY_WH) * 100;
+        const sohFactor = Math.max(
+          0.5,
+          (b.batterySohPct ?? this.batteryPhysicsConfig.baselineSohPct) / 100
+        );
+        const effWh = ROVER_PACK_CAPACITY_WH * sohFactor;
+        return acc + (b.instantPowerW / Math.max(30, effWh)) * 100;
       }, 0);
       return Number((sum / group.length).toFixed(1));
     };
@@ -1929,10 +2176,15 @@ export class FleetDigitalTwinSimulator {
     const ratesByBotId: Record<string, number> = {};
     const socByBotId: Record<string, number> = {};
     for (const r of this.robots) {
+      const sohFactor = Math.max(
+        0.5,
+        (r.batterySohPct ?? this.batteryPhysicsConfig.baselineSohPct) / 100
+      );
+      const effWh = ROVER_PACK_CAPACITY_WH * sohFactor;
       const ratePctHr =
         r.recharging || !r.online
           ? 0
-          : Number(((r.instantPowerW / ROVER_PACK_CAPACITY_WH) * 100).toFixed(1));
+          : Number(((r.instantPowerW / Math.max(30, effWh)) * 100).toFixed(1));
       ratesByBotId[r.deviceId] = ratePctHr;
       socByBotId[r.deviceId] = Number(r.batteryPct.toFixed(1));
     }
@@ -3580,21 +3832,27 @@ export class FleetDigitalTwinSimulator {
     speedMps: number,
     weatherSpeedMult: number
   ): number {
-    if (r.commandMode === 'hold') return 4.5;
-    const baseAvionicsW = 11.5 + (this.lidarConfig.enabled && r.lidarEnabled ? 6.5 : 0);
+    const bp = this.batteryPhysicsConfig;
+    if (r.commandMode === 'hold') {
+      return Number((4.5 * bp.idleHotelMultiplier).toFixed(1));
+    }
+    const baseAvionicsW =
+      (11.5 + (this.lidarConfig.enabled && r.lidarEnabled ? 6.5 : 0)) *
+      bp.idleHotelMultiplier;
     const dragPenalty = 1 / Math.max(0.42, weatherSpeedMult);
     const terrainDrag = getTerrainEnergyMultiplierAtWorld(r.xM, r.zM);
     const ecoDriveFactor = this.pathingMode === 'energy_efficient' ? 0.91 : 1.0;
-    const tractionW = speedMps * 36 * dragPenalty * terrainDrag * ecoDriveFactor;
+    const tractionW =
+      speedMps * 36 * dragPenalty * terrainDrag * ecoDriveFactor * bp.dischargeMultiplier;
     const toolW =
       r.firing && r.role === 'weeding'
-        ? r.tool === 'laser'
-          ? 78
-          : r.tool === 'grinder'
-          ? 58
-          : 42
+        ? (r.tool === 'laser' ? 78 : r.tool === 'grinder' ? 58 : 42) * bp.toolLoadMultiplier
         : 0;
-    return Number((baseAvionicsW + tractionW + toolW).toFixed(1));
+    const grossW = baseAvionicsW + tractionW + toolW;
+    const esrOhm = (r.internalResistanceMohm ?? bp.internalResistanceMohm) / 1000;
+    const estCurrentA = grossW / 22.8;
+    const esrLossW = estCurrentA * estCurrentA * esrOhm;
+    return Number((grossW + esrLossW).toFixed(1));
   }
 
   private updateElectricalTelemetry(
@@ -3602,14 +3860,17 @@ export class FleetDigitalTwinSimulator {
     speedMps: number,
     weatherSpeedMult: number
   ): void {
+    const bp = this.batteryPhysicsConfig;
     const botPowerW = this.computeBotPowerWatts(r, speedMps, weatherSpeedMult);
     r.instantPowerW = botPowerW;
 
-    const ocvV = 20.2 + (Math.max(0, Math.min(100, r.batteryPct)) / 100) * 5.0;
-    const busCurrentA = botPowerW / Math.max(19.5, ocvV);
+    const soh = Math.max(50, Math.min(100, r.batterySohPct ?? bp.baselineSohPct));
+    const ocvV = 20.0 + (Math.max(0, Math.min(100, r.batteryPct)) / 100) * (4.8 + (soh / 100) * 0.4);
+    const busCurrentA = botPowerW / Math.max(19.0, ocvV);
+    const esrOhm = (r.internalResistanceMohm ?? bp.internalResistanceMohm) / 1000;
     const packVoltageV = r.recharging
-      ? Math.min(25.4, ocvV + 0.55)
-      : Math.max(19.6, ocvV - busCurrentA * 0.048);
+      ? Math.min(25.4, ocvV + 0.52 + busCurrentA * esrOhm * 0.4)
+      : Math.max(18.6, ocvV - busCurrentA * (0.025 + esrOhm));
 
     const dragPenalty = 1 / Math.max(0.42, weatherSpeedMult);
     const terrainDrag = getTerrainEnergyMultiplierAtWorld(r.xM, r.zM);
@@ -3693,6 +3954,54 @@ export class FleetDigitalTwinSimulator {
     } else {
       const alpha = this.thermalLoadConfig.coolingBoost ? 0.2 : 0.1;
       r.driverTempC = Number((r.driverTempC + (eqDriverTempC - r.driverTempC) * alpha).toFixed(1));
+    }
+
+    // Laser diode firing bus voltage (24V boost/buck rail when firing, 12.4V standby pre-charge, 0V inhibited)
+    let nextLaserVoltageV = 0;
+    if (r.role === 'weeding' && r.tool === 'laser' && r.online && r.estopOk && !r.recharging && r.commandMode !== 'hold') {
+      if (r.firing) {
+        const pulseSag = busCurrentA * esrOhm * 1.45 + (r.thermalStressInjected ? 1.35 : 0);
+        const firingRipple = Math.sin(this.simTimeS * 5.2 + r.sequence * 0.4) * 0.35;
+        nextLaserVoltageV = Number(
+          Math.max(18.2, Math.min(24.8, packVoltageV - 0.35 - pulseSag + firingRipple)).toFixed(2)
+        );
+      } else {
+        const standbyRipple = Math.sin(this.simTimeS * 1.8 + r.sequence * 0.25) * 0.12;
+        nextLaserVoltageV = Number((12.4 + standbyRipple).toFixed(2));
+      }
+    }
+    r.laserFiringVoltageV = nextLaserVoltageV;
+
+    // Ground wheel slip (%) driven by terrain drag, weather soil traction, motor torque, and thermal stress
+    let eqWheelSlipPct = 0;
+    if (
+      r.role !== 'water_feeder' &&
+      r.online &&
+      r.estopOk &&
+      !r.recharging &&
+      r.commandMode !== 'hold' &&
+      activeDriveSpeed >= 0.02
+    ) {
+      const weatherImpact = computeWeatherPathfindingImpact(this.weatherConfig);
+      const baseTractionLoss = (100 - weatherImpact.soilTractionPct) * 0.34;
+      const terrainSlipAddon = terrainDrag > 1.02 ? (terrainDrag - 1.0) * 34 : 0;
+      const torqueSlipAddon = Math.max(0, nextLoadPct - 52) * 0.24;
+      const stressAddon = r.thermalStressInjected ? 9.5 : 0;
+      const speedSlipAddon = activeDriveSpeed * 2.4;
+      const slipWave = Math.sin(this.simTimeS * 3.1 + r.xM * 0.9 + r.zM * 0.7) * 1.35;
+      eqWheelSlipPct = Math.max(
+        0.5,
+        Math.min(
+          48.0,
+          baseTractionLoss + terrainSlipAddon + torqueSlipAddon + stressAddon + speedSlipAddon + slipWave
+        )
+      );
+    }
+
+    if (typeof r.wheelSlipPct !== 'number') {
+      r.wheelSlipPct = Number(eqWheelSlipPct.toFixed(1));
+    } else {
+      r.wheelSlipPct = Number((r.wheelSlipPct + (eqWheelSlipPct - r.wheelSlipPct) * 0.28).toFixed(1));
     }
   }
 
@@ -3779,6 +4088,144 @@ export class FleetDigitalTwinSimulator {
       });
     }
     this.thermalLoadHistory = seeded;
+  }
+
+  private computeLivePerformanceTelemetrySample(
+    id: string,
+    timeLabel: string,
+    isLive: boolean
+  ): PerformanceTelemetrySample {
+    const weatherImpact = computeWeatherPathfindingImpact(this.weatherConfig);
+    const botCount = Math.max(1, this.robots.length);
+    let sumTemp = 0;
+    let peakTemp = 0;
+
+    let sumLaserV = 0;
+    let laserBusCount = 0;
+    let firingLaserSumV = 0;
+    let firingLaserCount = 0;
+    let peakLaserV = 0;
+
+    let sumSlip = 0;
+    let groundBotCount = 0;
+    let peakSlip = 0;
+    let highSlipCount = 0;
+
+    const botMetrics: PerformanceTelemetrySample['botMetrics'] = {};
+
+    for (const r of this.robots) {
+      const mTemp = r.motorTempC ?? 36.5;
+      const laserV = r.laserFiringVoltageV ?? 0;
+      const slip = r.wheelSlipPct ?? 0;
+
+      sumTemp += mTemp;
+      if (mTemp > peakTemp) peakTemp = mTemp;
+
+      if (r.role === 'weeding' && r.tool === 'laser') {
+        sumLaserV += laserV;
+        laserBusCount += 1;
+        if (r.firing && laserV > 15) {
+          firingLaserSumV += laserV;
+          firingLaserCount += 1;
+        }
+        if (laserV > peakLaserV) peakLaserV = laserV;
+      }
+
+      if (r.role !== 'water_feeder') {
+        sumSlip += slip;
+        groundBotCount += 1;
+        if (slip > peakSlip) peakSlip = slip;
+        if (slip >= 18) highSlipCount += 1;
+      }
+
+      botMetrics[r.deviceId] = {
+        motorTempC: Number(mTemp.toFixed(1)),
+        laserFiringVoltageV: Number(laserV.toFixed(2)),
+        wheelSlipPct: Number(slip.toFixed(1)),
+      };
+    }
+
+    const avgLaserV =
+      firingLaserCount > 0
+        ? firingLaserSumV / firingLaserCount
+        : laserBusCount > 0
+        ? sumLaserV / laserBusCount
+        : 0;
+
+    return {
+      id,
+      timeLabel,
+      simSeconds: Number(this.simTimeS.toFixed(1)),
+      avgMotorTempC: Number((sumTemp / botCount).toFixed(1)),
+      peakMotorTempC: Number(peakTemp.toFixed(1)),
+      avgLaserFiringVoltageV: Number(avgLaserV.toFixed(2)),
+      peakLaserFiringVoltageV: Number(peakLaserV.toFixed(2)),
+      activeLaserFiringCount: firingLaserCount,
+      avgWheelSlipPct: Number((sumSlip / Math.max(1, groundBotCount)).toFixed(1)),
+      peakWheelSlipPct: Number(peakSlip.toFixed(1)),
+      highSlipCount,
+      soilTractionPct: weatherImpact.soilTractionPct,
+      botMetrics,
+      isLive,
+    };
+  }
+
+  private seedInitialPerformanceTelemetryHistory(): void {
+    const base = this.computeLivePerformanceTelemetrySample('perf-seed-base', 'Now', false);
+    const now = new Date();
+    const total = 18;
+    const seeded: PerformanceTelemetrySample[] = [];
+
+    for (let i = 0; i < total; i++) {
+      const minsAgo = (total - i) * 1.25;
+      const ts = new Date(now.getTime() - minsAgo * 60_000);
+      const tempWave = Math.sin(i * 0.62) * 1.9 + Math.cos(i * 0.38) * 1.1;
+      const voltWave = Math.sin(i * 0.85) * 0.65 + Math.cos(i * 0.45) * 0.35;
+      const slipWave = Math.sin(i * 0.74) * 2.4 + Math.cos(i * 0.51) * 1.3;
+
+      const avgTemp = Number(Math.max(27, base.avgMotorTempC - 1.2 + tempWave * 0.6).toFixed(1));
+      const peakTemp = Number(Math.max(avgTemp + 2.2, base.peakMotorTempC - 1.0 + tempWave).toFixed(1));
+      const baseVolt = base.avgLaserFiringVoltageV > 15 ? base.avgLaserFiringVoltageV : 22.8;
+      const avgLaserV = Number(Math.max(12.0, Math.min(24.6, baseVolt - 0.3 + voltWave * 0.7)).toFixed(2));
+      const peakLaserV = Number(Math.max(avgLaserV, Math.min(24.9, avgLaserV + 0.9)).toFixed(2));
+      const avgSlip = Number(Math.max(1.2, Math.min(32, base.avgWheelSlipPct + slipWave * 0.6)).toFixed(1));
+      const peakSlip = Number(Math.max(avgSlip + 2.5, Math.min(44, base.peakWheelSlipPct + slipWave)).toFixed(1));
+
+      const seededBotMetrics: PerformanceTelemetrySample['botMetrics'] = {};
+      for (const [botId, m] of Object.entries(base.botMetrics)) {
+        const hashOffset = (botId.charCodeAt(botId.length - 1) % 5) * 0.45;
+        seededBotMetrics[botId] = {
+          motorTempC: Number(Math.max(26, m.motorTempC - 0.8 + tempWave * 0.65 + hashOffset).toFixed(1)),
+          laserFiringVoltageV:
+            m.laserFiringVoltageV > 15
+              ? Number(Math.max(18.0, Math.min(24.8, m.laserFiringVoltageV + voltWave * 0.6)).toFixed(2))
+              : m.laserFiringVoltageV,
+          wheelSlipPct:
+            m.wheelSlipPct > 0
+              ? Number(Math.max(0.5, Math.min(45, m.wheelSlipPct + slipWave * 0.65)).toFixed(1))
+              : 0,
+        };
+      }
+
+      seeded.push({
+        id: `perf-seed-${i + 1}`,
+        timeLabel: this.formatLocalHHMM(ts),
+        simSeconds: -minsAgo * 60,
+        avgMotorTempC: avgTemp,
+        peakMotorTempC: peakTemp,
+        avgLaserFiringVoltageV: avgLaserV,
+        peakLaserFiringVoltageV: peakLaserV,
+        activeLaserFiringCount: base.activeLaserFiringCount,
+        avgWheelSlipPct: avgSlip,
+        peakWheelSlipPct: peakSlip,
+        highSlipCount: peakSlip >= 18 ? 1 : 0,
+        soilTractionPct: base.soilTractionPct,
+        botMetrics: seededBotMetrics,
+        isLive: false,
+      });
+    }
+
+    this.performanceTelemetryHistory = seeded;
   }
 
   private buildFleetEfficiencyMetricSnapshot(
@@ -3935,6 +4382,105 @@ export class FleetDigitalTwinSimulator {
       'OK',
       `${botId} ultrasonic scoop intercepted crop-eating mouse in ${field.shortLabel} (total caught: ${this.pestsCleared}).`
     );
+  }
+
+  public syncNeighborFarmTelemetry(
+    farmers: NeighborFarmerTelemetry[],
+    totals: {
+      totalSnatchedCrops: number;
+      totalDamagedCrops: number;
+      totalDeterred: number;
+      activeTrespassers: number;
+      raidsEnabled: boolean;
+    }
+  ): void {
+    this.neighborThreatState = {
+      ...this.neighborThreatState,
+      total_snatched_crops: totals.totalSnatchedCrops,
+      total_damaged_crops: totals.totalDamagedCrops,
+      total_deterred: totals.totalDeterred,
+      active_trespassers: totals.activeTrespassers,
+      raids_enabled: totals.raidsEnabled,
+      farmers,
+    };
+  }
+
+  public recordNeighborIncident(ev: {
+    kind: 'spotted' | 'snatch' | 'damage' | 'deterred';
+    farmerName: string;
+    farmName: string;
+    fieldId: string;
+    xM: number;
+    zM: number;
+    botId?: string;
+  }): void {
+    const entry: NeighborIncidentEntry = {
+      id: `nf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      kind: ev.kind,
+      farmerName: ev.farmerName,
+      farmName: ev.farmName,
+      fieldId: ev.fieldId,
+      xM: Number(ev.xM.toFixed(1)),
+      zM: Number(ev.zM.toFixed(1)),
+      botId: ev.botId,
+      timestamp: new Date().toLocaleTimeString(),
+    };
+    this.neighborThreatState = {
+      ...this.neighborThreatState,
+      recent_incidents: [entry, ...this.neighborThreatState.recent_incidents.slice(0, 19)],
+    };
+    if (ev.kind === 'snatch') {
+      this.pushAudit(
+        'CMD_BLOCKED',
+        `Neighbor farmer ${ev.farmerName} (${ev.farmName}) snatched crops in ${ev.fieldId.toUpperCase()} plot!`
+      );
+    } else if (ev.kind === 'damage') {
+      this.pushAudit(
+        'CMD_BLOCKED',
+        `Neighbor farmer ${ev.farmerName} (${ev.farmName}) damaged crop beds in ${ev.fieldId.toUpperCase()}!`
+      );
+    } else if (ev.kind === 'deterred') {
+      this.pushAudit(
+        'OK',
+        `${ev.botId ?? 'Patrol Guard'} deterred neighbor trespasser ${ev.farmerName} from ${ev.fieldId.toUpperCase()}.`
+      );
+    } else {
+      this.pushAudit(
+        'OK',
+        `Perimeter alert: ${ev.farmerName} (${ev.farmName}) crossed into ${ev.fieldId.toUpperCase()}.`
+      );
+    }
+  }
+
+  public dispatchPatrolToCoordinate(xM: number, zM: number, reason = 'Perimeter check'): string | null {
+    const candidates = this.robots.filter(
+      (r) =>
+        r.online &&
+        !r.recharging &&
+        r.commandMode !== 'charge' &&
+        (r.role === 'surveillance' || r.role === 'pest_control')
+    );
+    if (candidates.length === 0) return null;
+    let best = candidates[0];
+    let bestDist = Infinity;
+    const bestIdxMap = new Map<string, number>();
+    this.robots.forEach((rb, idx) => bestIdxMap.set(rb.deviceId, idx));
+    for (const c of candidates) {
+      const d = Math.hypot(c.xM - xM, c.zM - zM);
+      if (d < bestDist) {
+        bestDist = d;
+        best = c;
+      }
+    }
+    const clamped = this.ensureWalkableTarget(xM, zM);
+    best.targetX = clamped.xM;
+    best.targetZ = clamped.zM;
+    best.roamPhase = 'transit';
+    best.phaseUntilS = this.simTimeS + 8.0;
+    best.activityText = `Intercepting: ${reason}`;
+    this.updateBotPath(best, bestIdxMap.get(best.deviceId) ?? 0, false);
+    this.pushAudit('OK', `Dispatched ${best.deviceId} to (${clamped.xM.toFixed(1)}m, ${clamped.zM.toFixed(1)}m) — ${reason}.`);
+    return best.deviceId;
   }
 
   public setManualControl(deviceId: string | null, input?: BotManualInput): void {
@@ -5307,6 +5853,9 @@ export class FleetDigitalTwinSimulator {
       taskDwellUntilS: 0,
       assignedZoneId: this.getAssignedZoneForBot(id, currentWeeding.length),
       adaptiveQueue: [],
+      batterySohPct: Number(Math.max(55, this.batteryPhysicsConfig.baselineSohPct + 1.5).toFixed(2)),
+      batteryCycles: 12,
+      internalResistanceMohm: Math.round(this.batteryPhysicsConfig.internalResistanceMohm * 0.95),
       ...this.createInitialSensorPacketWindow(0),
     };
 
@@ -5377,6 +5926,7 @@ export class FleetDigitalTwinSimulator {
             autoRechargeConfig?: Partial<AutoRechargeConfig>;
             lidarConfig?: Partial<LidarConfig>;
             thermalLoadConfig?: Partial<ThermalLoadThresholdConfig>;
+            batteryPhysicsConfig?: Partial<BatteryPhysicsConfig>;
           };
           if (typeof parsed.autonomousMode === 'boolean') {
             this.autonomousMode = parsed.autonomousMode;
@@ -5465,6 +6015,13 @@ export class FleetDigitalTwinSimulator {
                   : this.thermalLoadConfig.coolingBoost,
             };
           }
+          if (parsed.batteryPhysicsConfig) {
+            this.setBatteryPhysicsConfig(parsed.batteryPhysicsConfig, {
+              persist: false,
+              rebaselinePacks: false,
+              silentAudit: true,
+            });
+          }
         }
       }
     } catch {
@@ -5482,6 +6039,7 @@ export class FleetDigitalTwinSimulator {
             autoRechargeConfig: this.autoRechargeConfig,
             lidarConfig: this.lidarConfig,
             thermalLoadConfig: this.thermalLoadConfig,
+            batteryPhysicsConfig: this.batteryPhysicsConfig,
           })
         );
       }
@@ -5709,6 +6267,193 @@ export class FleetDigitalTwinSimulator {
 
   public getAutoRechargeConfig(): AutoRechargeConfig {
     return { ...this.autoRechargeConfig };
+  }
+
+  private initializeFleetPackHealthFromModel(rebaselineCycles = false): void {
+    const bp = this.batteryPhysicsConfig;
+    const baseCycles =
+      bp.degradationModel === 'fresh_pack'
+        ? 18
+        : bp.degradationModel === 'nominal_field'
+        ? 280
+        : bp.degradationModel === 'aged_fleet'
+        ? 850
+        : bp.degradationModel === 'accelerated_stress'
+        ? 1240
+        : Math.max(10, Math.round((100 - bp.baselineSohPct) * 45));
+
+    this.robots.forEach((r, idx) => {
+      const spreadOffset = ((idx % 5) - 2) * 0.85;
+      const soh = Number(Math.max(52, Math.min(100, bp.baselineSohPct + spreadOffset)).toFixed(2));
+      r.batterySohPct = soh;
+      if (rebaselineCycles || typeof r.batteryCycles !== 'number') {
+        r.batteryCycles = Math.max(0, baseCycles + (idx % 4) * 14);
+      }
+      r.internalResistanceMohm = Math.round(
+        bp.internalResistanceMohm * (1 + ((100 - soh) / 100) * 1.25)
+      );
+    });
+  }
+
+  public getBatteryPhysicsConfig(): BatteryPhysicsConfig {
+    return { ...this.batteryPhysicsConfig };
+  }
+
+  public setBatteryPhysicsConfig(
+    patch: Partial<BatteryPhysicsConfig>,
+    options?: { persist?: boolean; rebaselinePacks?: boolean; silentAudit?: boolean }
+  ): BatteryPhysicsConfig {
+    const next: BatteryPhysicsConfig = { ...this.batteryPhysicsConfig };
+    let shouldRebaselinePacks = options?.rebaselinePacks ?? false;
+
+    if (patch.dischargeProfile && patch.dischargeProfile !== 'custom') {
+      const preset = DISCHARGE_PROFILE_PRESETS[patch.dischargeProfile];
+      if (preset) {
+        next.dischargeProfile = patch.dischargeProfile;
+        next.dischargeMultiplier = preset.dischargeMultiplier;
+        next.idleHotelMultiplier = preset.idleHotelMultiplier;
+        next.toolLoadMultiplier = preset.toolLoadMultiplier;
+      }
+    } else if (patch.dischargeProfile === 'custom') {
+      next.dischargeProfile = 'custom';
+    }
+
+    const customDischargeTouch =
+      typeof patch.dischargeMultiplier === 'number' ||
+      typeof patch.idleHotelMultiplier === 'number' ||
+      typeof patch.toolLoadMultiplier === 'number';
+    if (customDischargeTouch && !patch.dischargeProfile) {
+      next.dischargeProfile = 'custom';
+    }
+    if (typeof patch.dischargeMultiplier === 'number' && !Number.isNaN(patch.dischargeMultiplier)) {
+      next.dischargeMultiplier = Number(Math.max(0.4, Math.min(2.5, patch.dischargeMultiplier)).toFixed(2));
+    }
+    if (typeof patch.idleHotelMultiplier === 'number' && !Number.isNaN(patch.idleHotelMultiplier)) {
+      next.idleHotelMultiplier = Number(Math.max(0.5, Math.min(2.0, patch.idleHotelMultiplier)).toFixed(2));
+    }
+    if (typeof patch.toolLoadMultiplier === 'number' && !Number.isNaN(patch.toolLoadMultiplier)) {
+      next.toolLoadMultiplier = Number(Math.max(0.5, Math.min(2.2, patch.toolLoadMultiplier)).toFixed(2));
+    }
+
+    if (patch.degradationModel && patch.degradationModel !== 'custom') {
+      const model = DEGRADATION_MODEL_PRESETS[patch.degradationModel];
+      if (model) {
+        next.degradationModel = patch.degradationModel;
+        next.baselineSohPct = model.baselineSohPct;
+        next.cycleFadePer100Pct = model.cycleFadePer100Pct;
+        next.internalResistanceMohm = model.internalResistanceMohm;
+        next.thermalAgingFactor = model.thermalAgingFactor;
+        next.maxChargeRateScale = model.maxChargeRateScale;
+        if (options?.rebaselinePacks === undefined) {
+          shouldRebaselinePacks = true;
+        }
+      }
+    } else if (patch.degradationModel === 'custom') {
+      next.degradationModel = 'custom';
+    }
+
+    const customDegradeTouch =
+      typeof patch.baselineSohPct === 'number' ||
+      typeof patch.cycleFadePer100Pct === 'number' ||
+      typeof patch.internalResistanceMohm === 'number' ||
+      typeof patch.thermalAgingFactor === 'number' ||
+      typeof patch.maxChargeRateScale === 'number';
+    if (customDegradeTouch && !patch.degradationModel) {
+      next.degradationModel = 'custom';
+    }
+    if (typeof patch.baselineSohPct === 'number' && !Number.isNaN(patch.baselineSohPct)) {
+      next.baselineSohPct = Number(Math.max(55, Math.min(100, patch.baselineSohPct)).toFixed(1));
+      if (options?.rebaselinePacks === undefined) {
+        shouldRebaselinePacks = true;
+      }
+    }
+    if (typeof patch.cycleFadePer100Pct === 'number' && !Number.isNaN(patch.cycleFadePer100Pct)) {
+      next.cycleFadePer100Pct = Number(Math.max(0.01, Math.min(0.45, patch.cycleFadePer100Pct)).toFixed(3));
+    }
+    if (
+      typeof patch.internalResistanceMohm === 'number' &&
+      !Number.isNaN(patch.internalResistanceMohm)
+    ) {
+      next.internalResistanceMohm = Math.round(
+        Math.max(35, Math.min(250, patch.internalResistanceMohm))
+      );
+    }
+    if (typeof patch.thermalAgingFactor === 'number' && !Number.isNaN(patch.thermalAgingFactor)) {
+      next.thermalAgingFactor = Number(Math.max(0.5, Math.min(3.5, patch.thermalAgingFactor)).toFixed(2));
+    }
+    if (typeof patch.maxChargeRateScale === 'number' && !Number.isNaN(patch.maxChargeRateScale)) {
+      next.maxChargeRateScale = Number(Math.max(0.4, Math.min(1.5, patch.maxChargeRateScale)).toFixed(2));
+    }
+
+    this.batteryPhysicsConfig = next;
+    if (shouldRebaselinePacks && this.robots.length > 0) {
+      this.initializeFleetPackHealthFromModel(true);
+    } else {
+      for (const r of this.robots) {
+        const soh = r.batterySohPct ?? next.baselineSohPct;
+        r.internalResistanceMohm = Math.round(
+          next.internalResistanceMohm * (1 + ((100 - soh) / 100) * 1.25)
+        );
+      }
+    }
+
+    if (options?.persist !== false) {
+      this.persistFleetConfigToBackend();
+    }
+    if (!options?.silentAudit) {
+      this.pushAudit(
+        'TELEOP',
+        `Updated battery physics: Discharge ${next.dischargeProfile} (${next.dischargeMultiplier}x) · Degradation ${next.degradationModel} (${next.baselineSohPct}% SoH, ${next.internalResistanceMohm} mΩ ESR).`
+      );
+    }
+    return { ...this.batteryPhysicsConfig };
+  }
+
+  public applyFleetPackLifecycleAction(mode: 'recondition' | 'simulate_500_cycles'): BatteryPhysicsConfig {
+    if (mode === 'recondition') {
+      const updated = this.setBatteryPhysicsConfig(
+        { degradationModel: 'fresh_pack' },
+        { rebaselinePacks: true, silentAudit: true }
+      );
+      this.pushAudit(
+        'OK',
+        'Charging station pack reconditioning completed: all fleet packs restored to Fresh LiFePO4 (99.5% avg SoH).'
+      );
+      return updated;
+    }
+
+    const fadePer500 = Math.max(4.5, Math.min(16, this.batteryPhysicsConfig.cycleFadePer100Pct * 65));
+    let minSoh = 100;
+    for (const r of this.robots) {
+      const prevSoh = r.batterySohPct ?? this.batteryPhysicsConfig.baselineSohPct;
+      const thermalFactor = (r.motorTempC ?? 36) > 55 ? 1.25 : 1.0;
+      const nextSoh = Number(Math.max(52, prevSoh - fadePer500 * thermalFactor).toFixed(2));
+      r.batterySohPct = nextSoh;
+      r.batteryCycles = Math.round((r.batteryCycles ?? 0) + 500);
+      r.internalResistanceMohm = Math.round(
+        this.batteryPhysicsConfig.internalResistanceMohm * (1 + ((100 - nextSoh) / 100) * 1.4)
+      );
+      if (nextSoh < minSoh) minSoh = nextSoh;
+    }
+    const avgSoh =
+      this.robots.length > 0
+        ? Number(
+            (
+              this.robots.reduce((acc, r) => acc + (r.batterySohPct ?? 94), 0) / this.robots.length
+            ).toFixed(1)
+          )
+        : 80;
+    this.batteryPhysicsConfig = {
+      ...this.batteryPhysicsConfig,
+      degradationModel: 'custom',
+      baselineSohPct: avgSoh,
+    };
+    this.persistFleetConfigToBackend();
+    this.pushAudit(
+      'TELEOP',
+      `Simulated +500 deep charge/discharge cycles across fleet packs (avg SoH ${avgSoh}%, min ${minSoh.toFixed(1)}%).`
+    );
+    return { ...this.batteryPhysicsConfig };
   }
 
   public getThermalLoadConfig(): ThermalLoadThresholdConfig {
@@ -7710,6 +8455,51 @@ export class FleetDigitalTwinSimulator {
     this.updateBotPath(r, idx, false);
   }
 
+  private applyRobotDischargeStep(
+    r: SimRobotNode,
+    rawIdlePctPerS: number,
+    rawDrivePctPerS: number,
+    rawToolPctPerS: number,
+    dt: number
+  ): void {
+    const bp = this.batteryPhysicsConfig;
+    const soh = Math.max(50, Math.min(100, r.batterySohPct ?? bp.baselineSohPct));
+    const capFactor = Math.max(0.5, soh / 100);
+    const effectiveDrainPctPerS =
+      (rawIdlePctPerS * bp.idleHotelMultiplier +
+        rawDrivePctPerS * bp.dischargeMultiplier +
+        rawToolPctPerS * bp.toolLoadMultiplier) /
+      capFactor;
+    const deltaPct = Math.min(r.batteryPct, dt * effectiveDrainPctPerS);
+    r.batteryPct = Math.max(0, Number((r.batteryPct - deltaPct).toFixed(2)));
+    r.batteryCycles = Number(((r.batteryCycles ?? 0) + deltaPct / 200).toFixed(4));
+    const temp = r.motorTempC ?? 36;
+    const thermalMult = temp > 55 ? 1 + ((temp - 55) / 25) * bp.thermalAgingFactor : 1.0;
+    const nextSoh = Math.max(
+      50,
+      soh - (deltaPct / 100) * bp.cycleFadePer100Pct * thermalMult
+    );
+    r.batterySohPct = Number(nextSoh.toFixed(3));
+    r.internalResistanceMohm = Math.round(
+      bp.internalResistanceMohm * (1 + ((100 - nextSoh) / 100) * 1.25)
+    );
+  }
+
+  private applyRobotChargeStep(r: SimRobotNode, baseChargeRatePctPerS: number, dt: number): void {
+    const bp = this.batteryPhysicsConfig;
+    const soh = Math.max(50, Math.min(100, r.batterySohPct ?? bp.baselineSohPct));
+    const capFactor = Math.max(0.5, soh / 100);
+    const chargeScale = bp.maxChargeRateScale * (0.72 + 0.28 * capFactor);
+    const deltaPct = Math.min(100 - r.batteryPct, dt * baseChargeRatePctPerS * chargeScale);
+    r.batteryPct = Math.min(100, Number((r.batteryPct + deltaPct).toFixed(2)));
+    r.batteryCycles = Number(((r.batteryCycles ?? 0) + deltaPct / 200).toFixed(4));
+    const nextSoh = Math.max(50, soh - (deltaPct / 100) * bp.cycleFadePer100Pct * 0.45);
+    r.batterySohPct = Number(nextSoh.toFixed(3));
+    r.internalResistanceMohm = Math.round(
+      bp.internalResistanceMohm * (1 + ((100 - nextSoh) / 100) * 1.25)
+    );
+  }
+
   public step(dt: number, estopActive = false): void {
     this.evaluateDueSchedules(estopActive);
     if (this.heroSyncActive && Date.now() - this.lastHeroSyncAtMs > 1500) {
@@ -7800,7 +8590,7 @@ export class FleetDigitalTwinSimulator {
         const nearestField = findNearestEstateField(r.xM, r.zM);
         r.fieldId = nearestField.id;
         this.coveredFieldIds.add(nearestField.id);
-        r.batteryPct = Math.max(0, Number((r.batteryPct - clampedDt * 0.012).toFixed(1)));
+        this.applyRobotDischargeStep(r, 0.012, 0, 0, clampedDt);
         this.updateElectricalTelemetry(r, r.speedMps, weatherImpact.speedMultiplier);
         r.activityText = this.computeActivityText(r);
         continue;
@@ -7829,7 +8619,13 @@ export class FleetDigitalTwinSimulator {
         const nearestField = findNearestEstateField(r.xM, r.zM);
         r.fieldId = nearestField.id;
         this.coveredFieldIds.add(nearestField.id);
-        r.batteryPct = Math.max(0, Number((r.batteryPct - clampedDt * 0.02).toFixed(1)));
+        this.applyRobotDischargeStep(
+          r,
+          0.008,
+          Math.abs(drive) * 0.012,
+          r.firing ? 0.01 : 0,
+          clampedDt
+        );
         this.updateElectricalTelemetry(
           r,
           Math.abs(drive) * manualSpeed + Math.abs(turn) * 0.35,
@@ -7866,7 +8662,7 @@ export class FleetDigitalTwinSimulator {
             if (r.autoRechargeTriggered) {
               this.markAutoRechargeStatus(r.deviceId, 'docked_charging');
             }
-            r.batteryPct = Math.min(100, Number((r.batteryPct + clampedDt * 6.5).toFixed(1)));
+            this.applyRobotChargeStep(r, 6.5, clampedDt);
             const cap = r.maxCargoFeedKg ?? 20;
             const cur = r.cargoFeedKg ?? 0;
             const availableHopper = pondState?.hopperFeedKg ?? 0;
@@ -7987,8 +8783,13 @@ export class FleetDigitalTwinSimulator {
         this.updateElectricalTelemetry(r, r.speedMps, weatherImpact.speedMultiplier);
         r.energyConsumedWh += r.instantPowerW * (clampedDt / 3600);
         if (!r.recharging) {
-          const drain = 0.005 + r.speedMps * 0.009 + (r.firing ? 0.008 : 0);
-          r.batteryPct = Math.max(0, Number((r.batteryPct - clampedDt * drain).toFixed(1)));
+          this.applyRobotDischargeStep(
+            r,
+            0.005,
+            r.speedMps * 0.009,
+            r.firing ? 0.008 : 0,
+            clampedDt
+          );
         }
         r.state = r.recharging ? 'CHARGING' : r.roamPhase === 'transit' ? 'RETURNING' : 'AUTO';
         r.activityText = this.computeActivityText(r);
@@ -8052,7 +8853,7 @@ export class FleetDigitalTwinSimulator {
             this.markAutoRechargeStatus(r.deviceId, 'docked_charging');
           }
           const chargeRate = dock.covered ? 4.2 : 3.5;
-          r.batteryPct = Math.min(100, Number((r.batteryPct + clampedDt * chargeRate).toFixed(1)));
+          this.applyRobotChargeStep(r, chargeRate, clampedDt);
 
           if ((r.maintenanceRemainingS ?? 0) > 0) {
             r.maintenanceRemainingS = Math.max(0, (r.maintenanceRemainingS ?? 0) - clampedDt);
@@ -8155,7 +8956,7 @@ export class FleetDigitalTwinSimulator {
           r.firing = false;
           r.pathWaypoints = [];
           if (this.autonomousMode) {
-            r.batteryPct = Math.min(100, Number((r.batteryPct + clampedDt * 14).toFixed(1)));
+            this.applyRobotChargeStep(r, 14, clampedDt);
             if (r.recharging && r.batteryPct >= 96) {
               r.recharging = false;
               r.commandMode = r.role === 'surveillance' ? 'patrol' : 'auto';
@@ -8434,7 +9235,33 @@ export class FleetDigitalTwinSimulator {
       } else if (r.role === 'surveillance') {
         r.roamPhase = 'transit';
         r.firing = false;
-        if (distToTarget < 1.85 || this.simTimeS >= r.phaseUntilS) {
+        let activeRaider: NeighborFarmerTelemetry | null = null;
+        let bestRaiderDist = Infinity;
+        for (const nf of this.neighborThreatState.farmers) {
+          if (
+            !nf.insideOurEstate ||
+            (nf.state !== 'approaching_border' &&
+              nf.state !== 'snatching_crop' &&
+              nf.state !== 'damaging_crop')
+          ) {
+            continue;
+          }
+          const d = Math.hypot(nf.xM - r.xM, nf.zM - r.zM);
+          if (d < bestRaiderDist) {
+            bestRaiderDist = d;
+            activeRaider = nf;
+          }
+        }
+        if (activeRaider && bestRaiderDist < 28.0) {
+          const safeSpot = this.ensureWalkableTarget(activeRaider.xM, activeRaider.zM);
+          r.targetX = safeSpot.xM;
+          r.targetZ = safeSpot.zM;
+          r.activityText = `Intercepting ${activeRaider.name} (${activeRaider.farmName})`;
+          if (this.simTimeS >= r.nextTurnAt) {
+            this.updateBotPath(r, idx, false);
+            r.nextTurnAt = this.simTimeS + 0.9;
+          }
+        } else if (distToTarget < 1.85 || this.simTimeS >= r.phaseUntilS) {
           this.coveredFieldIds.add(curTargetPlot.id);
           this.pickNextRoamTarget(r, idx);
           r.phaseUntilS = this.simTimeS + 10.0 + this.rand() * 5.0;
@@ -8622,9 +9449,14 @@ export class FleetDigitalTwinSimulator {
       if (r.speedMps > 0.12) {
         this.stampSoilTrafficAtWorld(r.deviceId, r.role, r.xM, r.zM, clampedDt);
       }
-      // Speed- and load-scaled battery discharge (triggers auto-recharge when < thresholdPct)
-      const speedDrainPctPerS = 0.006 + r.speedMps * 0.011 + (r.firing ? 0.014 : 0);
-      r.batteryPct = Math.max(0, Number((r.batteryPct - clampedDt * speedDrainPctPerS).toFixed(1)));
+      // Speed- and load-scaled battery discharge with degradation capacity scaling
+      this.applyRobotDischargeStep(
+        r,
+        0.006,
+        r.speedMps * 0.011,
+        r.firing ? 0.014 : 0,
+        clampedDt
+      );
       if (r.batteryPct <= 0.1 && !this.autoRechargeConfig.enabled) {
         r.speedMps = 0;
         r.firing = false;
@@ -8710,6 +9542,12 @@ export class FleetDigitalTwinSimulator {
         false
       );
       this.thermalLoadHistory = [...this.thermalLoadHistory.slice(-35), thermSample];
+      const perfSample = this.computeLivePerformanceTelemetrySample(
+        `perf-${Math.round(this.simTimeS * 10)}`,
+        timeLabel,
+        false
+      );
+      this.performanceTelemetryHistory = [...this.performanceTelemetryHistory.slice(-35), perfSample];
     }
 
     // Record per-robot 15-minute rolling historical discharge samples every 20s
@@ -9013,6 +9851,122 @@ export class FleetDigitalTwinSimulator {
     }
   }
 
+  public deployCustomRobotFromCad(params: {
+    name: string;
+    role: BotRole;
+    locomotionLabel: string;
+    totalMassKg: number;
+    peakPowerW: number;
+    maxSlopeDeg: number;
+    dofCount: number;
+    tool?: TreatmentToolType;
+  }): string {
+    const customCount = this.robots.filter((r) => r.userSpawned).length + 1;
+    const prefix =
+      params.role === 'surveillance'
+        ? 'custom-scout'
+        : params.role === 'pest_control'
+        ? 'custom-pest'
+        : params.role === 'water_feeder'
+        ? 'custom-aqua'
+        : params.role === 'transport'
+        ? 'custom-cargo'
+        : 'custom-rover';
+    const deviceId = `${prefix}-${String(customCount).padStart(2, '0')}`;
+
+    const pond = AQUACULTURE_PONDS[customCount % AQUACULTURE_PONDS.length];
+    const field = ALL_CULTIVATED_FIELDS[(customCount - 1) % Math.max(1, ALL_CULTIVATED_FIELDS.length)];
+    const startX =
+      params.role === 'water_feeder'
+        ? pond.centerX + 0.6
+        : CONTROL_CENTER_BOUNDS.courtyardHalfW + 0.8 + (customCount % 3) * 1.4;
+    const startZ =
+      params.role === 'water_feeder'
+        ? pond.centerZ - 0.6
+        : CONTROL_CENTER_BOUNDS.courtyardHalfD + 1.5 + ((customCount % 4) - 1.5) * 1.1;
+
+    const targetX = params.role === 'water_feeder' ? pond.centerX - 1.2 : field.centerX;
+    const targetZ = params.role === 'water_feeder' ? pond.centerZ + 1.4 : field.centerZ;
+    const baseSpeed =
+      params.role === 'surveillance'
+        ? 1.18
+        : params.role === 'transport'
+        ? 0.85
+        : params.role === 'water_feeder'
+        ? 0.72
+        : 0.64;
+
+    this.robots.push({
+      deviceId,
+      role: params.role,
+      fieldId: findNearestEstateField(startX, startZ).id,
+      isSupervisory: false,
+      xM: startX,
+      zM: startZ,
+      headingRad: 0.4,
+      speedMps: baseSpeed,
+      nextTurnAt: 1.2,
+      commandMode: 'auto',
+      roamPhase: 'work',
+      targetFieldIdx: (customCount - 1) % ALL_CULTIVATED_FIELDS.length,
+      targetX,
+      targetZ,
+      phaseUntilS: 6.0,
+      tool: params.tool ?? 'laser',
+      firing: false,
+      lidarEnabled: true,
+      weedsCleared: 0,
+      anomaliesDetected: 0,
+      recharging: false,
+      batteryPct: 98,
+      sequence: 900 + customCount,
+      state: params.role === 'surveillance' ? 'SURVEILLANCE' : params.role === 'weeding' ? 'WEEDING' : 'AUTO',
+      activityText: `${params.name} (${params.locomotionLabel} · ${params.totalMassKg.toFixed(1)}kg · ${params.dofCount}-DOF)`,
+      estopOk: true,
+      watchdogOk: true,
+      online: true,
+      linkMode: 'direct',
+      nextHopId: null,
+      hopCount: 1,
+      rssiDbm: -58,
+      snrDb: 14.2,
+      lastRxTime: 0,
+      ageS: 0,
+      pathWaypoints: [{ xM: targetX, zM: targetZ }],
+      rerouteCount: 0,
+      userSpawned: true,
+      coordinationPartnerId: null,
+      distanceTraveledM: 0,
+      energyConsumedWh: 0,
+      instantPowerW: Math.max(12, Math.round(params.peakPowerW)),
+      batteryVoltageV: 24.8,
+      motorCurrentA: Number((Math.max(12, params.peakPowerW) / 24.8).toFixed(2)),
+      activeMissionTaskId: null,
+      taskDwellUntilS: 0,
+      assignedZoneId: params.role === 'weeding' ? 'zone_a' : 'estate',
+      adaptiveQueue: [],
+      assignedPondId: params.role === 'water_feeder' ? pond.id : null,
+      assignedDockBayId: null,
+      distanceAtLastServiceM: 0,
+      weedsAtLastService: 0,
+      maintenanceRemainingS: 0,
+      activeMaintenanceKind: null,
+      maintenanceCyclesCompleted: 0,
+      motorTempC: 32.5,
+      driverTempC: 33.0,
+      motorLoadPct: Math.min(72, Math.round(28 + params.totalMassKg * 4)),
+      laserFiringVoltageV: params.role === 'weeding' ? 12.4 : 0,
+      wheelSlipPct: 2.1,
+      ...this.createInitialSensorPacketWindow(0),
+    });
+
+    this.pushAudit(
+      'TELEOP',
+      `ROS Lab deployed custom ${params.locomotionLabel} robot "${params.name}" as ${deviceId} (${params.role}, ${params.totalMassKg.toFixed(2)}kg, ${params.dofCount} joints, max slope ${params.maxSlopeDeg}°).`
+    );
+    return deviceId;
+  }
+
   public getSnapshot(): FleetDigitalTwinSnapshot {
     const onlineRobots = this.robots.filter((r) => r.online);
     const directCount = this.robots.filter((r) => r.linkMode === 'direct').length;
@@ -9114,6 +10068,7 @@ export class FleetDigitalTwinSimulator {
       transport_devices: transportCount,
       charging_devices: chargingCount,
       pests_cleared: this.pestsCleared,
+      neighbor_security: this.neighborThreatState,
       aquaculture_silo_kg: Math.round(this.siloFeedKg),
       feed_delivered_kg: Math.round(this.feedDeliveredKg),
       fish_fed_total: this.fishFedTotal,
@@ -9253,12 +10208,25 @@ export class FleetDigitalTwinSimulator {
             estop_ok: r.estopOk,
             watchdog_ok: r.watchdogOk,
             battery_pct: Math.round(r.batteryPct),
+            battery_soh_pct: Number((r.batterySohPct ?? this.batteryPhysicsConfig.baselineSohPct).toFixed(1)),
+            effective_capacity_wh: Number(
+              (
+                ROVER_PACK_CAPACITY_WH *
+                Math.max(0.5, (r.batterySohPct ?? this.batteryPhysicsConfig.baselineSohPct) / 100)
+              ).toFixed(1)
+            ),
+            battery_cycles: Math.round(r.batteryCycles ?? 0),
+            internal_resistance_mohm: Math.round(
+              r.internalResistanceMohm ?? this.batteryPhysicsConfig.internalResistanceMohm
+            ),
             battery_voltage_v: r.batteryVoltageV,
             motor_current_a: r.motorCurrentA,
             power_w: r.instantPowerW,
             motor_temp_c: r.motorTempC ?? 36.5,
             driver_temp_c: r.driverTempC ?? 33.2,
             motor_load_pct: r.motorLoadPct ?? 38.0,
+            laser_firing_voltage_v: r.laserFiringVoltageV ?? 0,
+            wheel_slip_pct: r.wheelSlipPct ?? 0,
             thermal_status: this.getThermalStatus(r.motorTempC ?? 36.5),
             load_status: this.getLoadStatus(r.motorLoadPct ?? 38.0),
             thermal_derated: Boolean(r.thermalDerated),
@@ -9390,7 +10358,20 @@ export class FleetDigitalTwinSimulator {
         estimated_endurance_min: estimatedEnduranceMin,
         recharging_units: liveDischargeSample.rechargingUnits,
         discharging_units: liveDischargeSample.dischargingUnits,
-        pack_capacity_wh: ROVER_PACK_CAPACITY_WH,
+        pack_capacity_wh: Number(
+          (
+            ROVER_PACK_CAPACITY_WH *
+            Math.max(
+              0.5,
+              (this.robots.length > 0
+                ? this.robots.reduce(
+                    (acc, r) => acc + (r.batterySohPct ?? this.batteryPhysicsConfig.baselineSohPct),
+                    0
+                  ) / this.robots.length
+                : this.batteryPhysicsConfig.baselineSohPct) / 100
+            )
+          ).toFixed(1)
+        ),
       },
       logistics_manager: logisticsSnapshot,
       shift_scheduler: this.buildShiftRotationSummary(),
@@ -9475,6 +10456,62 @@ export class FleetDigitalTwinSimulator {
           derated_count: deratedCount,
           stress_test_active: this.thermalStressActive,
           history: [...this.thermalLoadHistory, liveSample],
+        };
+      })(),
+      battery_physics: (() => {
+        const n = Math.max(1, this.robots.length);
+        let sumSoh = 0;
+        let minSoh = 100;
+        let minSohBotId = this.robots[0]?.deviceId ?? 'n/a';
+        let sumCycles = 0;
+        let sumEsr = 0;
+        for (const r of this.robots) {
+          const soh = r.batterySohPct ?? this.batteryPhysicsConfig.baselineSohPct;
+          sumSoh += soh;
+          if (soh < minSoh) {
+            minSoh = soh;
+            minSohBotId = r.deviceId;
+          }
+          sumCycles += r.batteryCycles ?? 0;
+          sumEsr += r.internalResistanceMohm ?? this.batteryPhysicsConfig.internalResistanceMohm;
+        }
+        const avgSoh = Number((sumSoh / n).toFixed(1));
+        const effPackWh = Number((ROVER_PACK_CAPACITY_WH * Math.max(0.5, avgSoh / 100)).toFixed(1));
+        const drainMult = Number(
+          (
+            this.batteryPhysicsConfig.dischargeMultiplier /
+            Math.max(0.5, avgSoh / 100)
+          ).toFixed(2)
+        );
+        return {
+          config: { ...this.batteryPhysicsConfig },
+          avg_soh_pct: avgSoh,
+          min_soh_pct: Number(minSoh.toFixed(1)),
+          min_soh_bot_id: minSohBotId,
+          nominal_pack_wh: ROVER_PACK_CAPACITY_WH,
+          effective_pack_wh: effPackWh,
+          total_cycles: Math.round(sumCycles),
+          avg_esr_mohm: Math.round(sumEsr / n),
+          effective_drain_multiplier: drainMult,
+        };
+      })(),
+      performance_monitoring: (() => {
+        const livePerf = this.computeLivePerformanceTelemetrySample('perf-live', 'Live', true);
+        const laserEquippedCount = this.robots.filter(
+          (r) => r.role === 'weeding' && r.tool === 'laser'
+        ).length;
+        return {
+          avg_motor_temp_c: livePerf.avgMotorTempC,
+          peak_motor_temp_c: livePerf.peakMotorTempC,
+          avg_laser_firing_voltage_v: livePerf.avgLaserFiringVoltageV,
+          peak_laser_firing_voltage_v: livePerf.peakLaserFiringVoltageV,
+          active_laser_firing_count: livePerf.activeLaserFiringCount,
+          laser_equipped_count: laserEquippedCount,
+          avg_wheel_slip_pct: livePerf.avgWheelSlipPct,
+          peak_wheel_slip_pct: livePerf.peakWheelSlipPct,
+          high_slip_count: livePerf.highSlipCount,
+          soil_traction_pct: livePerf.soilTractionPct,
+          history: [...this.performanceTelemetryHistory, livePerf],
         };
       })(),
     };

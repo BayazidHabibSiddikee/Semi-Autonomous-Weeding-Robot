@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as d3 from 'd3';
 import {
   AlertTriangle,
+  BatteryCharging,
   CloudRain,
   Compass,
   Crosshair,
@@ -38,7 +39,12 @@ import {
   HERO_FIELD_OFFSET,
   getClearBundSubSegments,
 } from '../game/worldLayout';
-import { OBSTACLE_GRID_COLS, OBSTACLE_GRID_ROWS } from '../game/gridPathfinder';
+import {
+  OBSTACLE_GRID_COLS,
+  OBSTACLE_GRID_ROWS,
+  getCellWorldBounds,
+  worldToGridCell,
+} from '../game/gridPathfinder';
 import {
   AdaptiveZoneStop,
   ClusterMissionTask,
@@ -48,6 +54,7 @@ import {
   CoverageHeatmapSnapshot,
   DynamicObstacleCell,
   DynamicObstacleKind,
+  FleetDigitalTwinSnapshot,
   HeatmapOverlayMode,
   MissionHistoryRecord,
   SoilConditionHeatmapSnapshot,
@@ -220,6 +227,14 @@ export interface D3FieldGridMapProps {
   onPlotTaskWaypointAtGrid?: (xM: number, zM: number) => void;
   formation?: SwarmFormationSnapshot;
   onToggleFormationControl?: () => void;
+  autoRechargeConfig?: {
+    enabled: boolean;
+    threshold_pct: number;
+    resume_target_pct: number;
+    active_count: number;
+  };
+  batteryPhysics?: FleetDigitalTwinSnapshot['battery_physics'];
+  onForceLowBatteryAutoDock?: () => void;
 }
 
 type MapExtentMode = 'sector' | 'focus' | 'plain';
@@ -312,6 +327,9 @@ export const D3FieldGridMap = ({
   onPlotTaskWaypointAtGrid,
   formation,
   onToggleFormationControl,
+  autoRechargeConfig,
+  batteryPhysics,
+  onForceLowBatteryAutoDock,
 }: D3FieldGridMapProps) => {
   const lidarMetrics = useMemo(() => computeLidarScanMetrics(lidarConfig), [lidarConfig]);
   const weatherImpact = useMemo(
@@ -354,6 +372,22 @@ export const D3FieldGridMap = ({
     px: number;
     py: number;
   } | null>(null);
+  const [hoveredChargingNode, setHoveredChargingNode] = useState<{
+    px: number;
+    py: number;
+  } | null>(null);
+
+  const chargingGridCell = useMemo(
+    () => worldToGridCell(CHARGING_STATION_BOUNDS.centerX, CHARGING_STATION_BOUNDS.centerZ),
+    []
+  );
+  const chargingBotsStatus = useMemo(() => {
+    const docked = fleetWeedingBots.filter((b) => Boolean(b.recharging));
+    const enRoute = fleetWeedingBots.filter(
+      (b) => !b.recharging && (b.state === 'CHARGING' || b.state === 'AUTO_DOCK')
+    );
+    return { docked, enRoute, totalActive: docked.length + enRoute.length };
+  }, [fleetWeedingBots]);
 
   const effectiveHeatmapMode: HeatmapOverlayMode = useMemo(() => {
     if (!showCoverageHeatmap) return 'off';
@@ -762,20 +796,20 @@ export const D3FieldGridMap = ({
 
       const visibleBunds = clearBundSegments.filter(
         (seg) =>
-          Math.max(seg.ax, seg.bx) >= cx - xHalf - 8 &&
-          Math.min(seg.ax, seg.bx) <= cx + xHalf + 8 &&
-          Math.max(seg.az, seg.bz) >= cz - zHalf - 8 &&
-          Math.min(seg.az, seg.bz) <= cz + zHalf + 8
+          Math.max(seg.a.x, seg.b.x) >= cx - xHalf - 8 &&
+          Math.min(seg.a.x, seg.b.x) <= cx + xHalf + 8 &&
+          Math.max(seg.a.z, seg.b.z) >= cz - zHalf - 8 &&
+          Math.min(seg.a.z, seg.b.z) <= cz + zHalf + 8
       );
       underlayG
         .selectAll('line.clear-bund')
         .data(visibleBunds)
         .join('line')
         .attr('class', 'clear-bund')
-        .attr('x1', (d) => xScale(d.ax))
-        .attr('y1', (d) => yScale(d.az))
-        .attr('x2', (d) => xScale(d.bx))
-        .attr('y2', (d) => yScale(d.bz))
+        .attr('x1', (d) => xScale(d.a.x))
+        .attr('y1', (d) => yScale(d.a.z))
+        .attr('x2', (d) => xScale(d.b.x))
+        .attr('y2', (d) => yScale(d.b.z))
         .attr('stroke', '#B89E7A')
         .attr('stroke-width', 0.9)
         .attr('stroke-opacity', 0.45);
@@ -849,10 +883,60 @@ export const D3FieldGridMap = ({
         .text('HUB');
     }
 
-    // Solar EV Bot Charging Station & 12 Inductive Bays
-    const chargeG = zoomLayer.append('g').attr('class', 'charging-station-layer').style('pointer-events', 'none');
+    // Dedicated Simulation Grid Charging Station Node (12 Inductive Bays + Auto-Dock Cell)
+    const chgCellBounds = getCellWorldBounds(chargingGridCell.col, chargingGridCell.row);
+    const chgThresholdPct = autoRechargeConfig?.threshold_pct ?? 15;
+    const chgAutoEnabled = autoRechargeConfig?.enabled ?? true;
+    const chargeG = zoomLayer
+      .append('g')
+      .attr('class', 'charging-station-layer')
+      .style('cursor', 'pointer')
+      .on('mouseenter', () => {
+        setHoveredChargingNode({
+          px: xScale(CHARGING_STATION_BOUNDS.centerX),
+          py: yScale(CHARGING_STATION_BOUNDS.centerZ),
+        });
+      })
+      .on('mouseleave', () => {
+        setHoveredChargingNode(null);
+      })
+      .on('click', (event: MouseEvent) => {
+        event.stopPropagation();
+        setHoveredChargingNode((prev) =>
+          prev
+            ? null
+            : {
+                px: xScale(CHARGING_STATION_BOUNDS.centerX),
+                py: yScale(CHARGING_STATION_BOUNDS.centerZ),
+              }
+        );
+      });
+
+    // Dedicated simulation grid cell highlight around Charging Station Node
     chargeG
       .append('rect')
+      .attr('class', 'charging-grid-cell-node')
+      .attr('x', xScale(chgCellBounds.minX))
+      .attr('y', yScale(chgCellBounds.minZ))
+      .attr('width', Math.max(8, xScale(chgCellBounds.maxX) - xScale(chgCellBounds.minX)))
+      .attr('height', Math.max(8, yScale(chgCellBounds.maxZ) - yScale(chgCellBounds.minZ)))
+      .attr('rx', 2)
+      .attr(
+        'fill',
+        chargingBotsStatus.totalActive > 0
+          ? 'rgba(245, 158, 11, 0.14)'
+          : 'rgba(16, 185, 129, 0.10)'
+      )
+      .attr(
+        'stroke',
+        chargingBotsStatus.totalActive > 0 ? '#D97706' : chgAutoEnabled ? '#059669' : '#64748B'
+      )
+      .attr('stroke-width', 1.2)
+      .attr('stroke-dasharray', '3,2');
+
+    chargeG
+      .append('rect')
+      .attr('class', 'charging-station-pad')
       .attr('x', xScale(CHARGING_STATION_BOUNDS.centerX - CHARGING_STATION_BOUNDS.halfW))
       .attr('y', yScale(CHARGING_STATION_BOUNDS.centerZ - CHARGING_STATION_BOUNDS.halfD))
       .attr(
@@ -866,9 +950,9 @@ export const D3FieldGridMap = ({
           yScale(CHARGING_STATION_BOUNDS.centerZ - CHARGING_STATION_BOUNDS.halfD)
       )
       .attr('rx', 3)
-      .attr('fill', '#D1FAE5')
-      .attr('stroke', '#047857')
-      .attr('stroke-width', 1.4);
+      .attr('fill', chargingBotsStatus.totalActive > 0 ? '#FEF3C7' : '#D1FAE5')
+      .attr('stroke', chargingBotsStatus.totalActive > 0 ? '#D97706' : '#047857')
+      .attr('stroke-width', 1.5);
     chargeG
       .selectAll('circle.charging-bay-dot')
       .data(CHARGING_STATION_BOUNDS.dockSlots)
@@ -898,17 +982,20 @@ export const D3FieldGridMap = ({
     if (extentMode !== 'plain') {
       chargeG
         .append('text')
+        .attr('class', 'charging-node-label')
         .attr('x', xScale(CHARGING_STATION_BOUNDS.centerX))
         .attr('y', yScale(CHARGING_STATION_BOUNDS.centerZ - CHARGING_STATION_BOUNDS.halfD) - 3.5)
         .attr('text-anchor', 'middle')
         .attr('font-family', 'IBM Plex Mono, monospace')
         .attr('font-size', '7.5px')
         .attr('font-weight', '700')
-        .attr('fill', '#065F46')
+        .attr('fill', chargingBotsStatus.totalActive > 0 ? '#B45309' : '#065F46')
         .style('paint-order', 'stroke')
-        .style('stroke', 'rgba(255,255,255,0.9)')
+        .style('stroke', 'rgba(255,255,255,0.92)')
         .style('stroke-width', '2.4px')
-        .text('CHG · 12B');
+        .text(
+          `CHG-NODE (${chargingGridCell.col},${chargingGridCell.row}) · ${chargingBotsStatus.docked.length}/12B · <${chgThresholdPct}%`
+        );
     }
 
     // Aquaculture Fish Ponds & Feeder Pier Hoppers (beyond East, South, West outer fields)
@@ -2651,6 +2738,75 @@ export const D3FieldGridMap = ({
         }
       }
 
+      // Auto-Docking Corridor Vectors for low-battery rovers returning to the Charging Station Node
+      const autoDockVectors = botData
+        .filter((d) => !d.bot.recharging && d.bot.state === 'CHARGING')
+        .map((d) => ({
+          id: d.bot.deviceId,
+          x1: d.px,
+          y1: d.py,
+          x2: xScale(CHARGING_STATION_BOUNDS.centerX),
+          y2: yScale(CHARGING_STATION_BOUNDS.centerZ),
+        }));
+
+      fleetG
+        .selectAll<SVGLineElement, (typeof autoDockVectors)[number]>('line.auto-dock-vector')
+        .data(autoDockVectors)
+        .join('line')
+        .attr('class', 'auto-dock-vector')
+        .attr('x1', (d) => d.x1.toFixed(1))
+        .attr('y1', (d) => d.y1.toFixed(1))
+        .attr('x2', (d) => d.x2.toFixed(1))
+        .attr('y2', (d) => d.y2.toFixed(1))
+        .attr('stroke', '#D97706')
+        .attr('stroke-width', 1.65)
+        .attr('stroke-dasharray', '4,3')
+        .attr('stroke-opacity', 0.88);
+
+      // Keep Charging Station Grid Node occupancy, bay dots & threshold badge live
+      const chgLiveActive = chargingBotsStatus.totalActive > 0;
+      const chgLiveThresh = autoRechargeConfig?.threshold_pct ?? 15;
+      const chgLiveAutoOn = autoRechargeConfig?.enabled ?? true;
+      svg
+        .select('rect.charging-grid-cell-node')
+        .attr(
+          'fill',
+          chgLiveActive ? 'rgba(245, 158, 11, 0.14)' : 'rgba(16, 185, 129, 0.10)'
+        )
+        .attr('stroke', chgLiveActive ? '#D97706' : chgLiveAutoOn ? '#059669' : '#64748B');
+      svg
+        .select('rect.charging-station-pad')
+        .attr('fill', chgLiveActive ? '#FEF3C7' : '#D1FAE5')
+        .attr('stroke', chgLiveActive ? '#D97706' : '#047857');
+      svg
+        .selectAll<SVGCircleElement, (typeof CHARGING_STATION_BOUNDS.dockSlots)[number]>(
+          'circle.charging-bay-dot'
+        )
+        .attr('r', (d) => {
+          const occupied = fleetWeedingBots.some(
+            (b) => Boolean(b.recharging) && Math.hypot(b.xM - d.dockX, b.zM - d.dockZ) <= 0.75
+          );
+          return occupied ? 2.8 : 1.8;
+        })
+        .attr('fill', (d) => {
+          const occupied = fleetWeedingBots.some(
+            (b) => Boolean(b.recharging) && Math.hypot(b.xM - d.dockX, b.zM - d.dockZ) <= 0.75
+          );
+          return occupied ? '#F59E0B' : d.covered ? '#059669' : '#0284C7';
+        })
+        .attr('stroke', (d) => {
+          const occupied = fleetWeedingBots.some(
+            (b) => Boolean(b.recharging) && Math.hypot(b.xM - d.dockX, b.zM - d.dockZ) <= 0.75
+          );
+          return occupied ? '#FFFFFF' : 'none';
+        });
+      svg
+        .select('text.charging-node-label')
+        .attr('fill', chgLiveActive ? '#B45309' : '#065F46')
+        .text(
+          `CHG-NODE (${chargingGridCell.col},${chargingGridCell.row}) · ${chargingBotsStatus.docked.length}/12B · <${chgLiveThresh}%`
+        );
+
       const botNodes = fleetG
         .selectAll<SVGGElement, (typeof botData)[number]>('g.fleet-bot-node')
         .data(botData)
@@ -2955,6 +3111,9 @@ export const D3FieldGridMap = ({
     missionTasks,
     selectedMissionTaskId,
     formation,
+    autoRechargeConfig,
+    chargingBotsStatus,
+    chargingGridCell,
   ]);
 
   // Lightweight 2D weather overlay rAF loop for falling rain streaks & drifting wind arrows
@@ -3359,6 +3518,18 @@ export const D3FieldGridMap = ({
             </button>
           )}
 
+          {onForceLowBatteryAutoDock && (
+            <button
+              type="button"
+              onClick={onForceLowBatteryAutoDock}
+              title={`Simulate low-battery drop below ${autoRechargeConfig?.threshold_pct ?? 15}% to trigger automatic grid docking at CHG-NODE`}
+              className="px-2.5 py-1.5 text-xs font-mono font-medium rounded-md border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer"
+            >
+              <BatteryCharging className="w-3.5 h-3.5 text-amber-700" />
+              <span>Test Auto-Dock (&lt;{autoRechargeConfig?.threshold_pct ?? 15}%)</span>
+            </button>
+          )}
+
           {onToggleSpawnOnMapClick && (
             <button
               type="button"
@@ -3411,8 +3582,69 @@ export const D3FieldGridMap = ({
           </div>
         )}
 
-        {/* Hover Inspection Tooltip (Field, Weed-Density OR Soil Moisture/Compaction Heatmap Cell, smart edge clamping) */}
-        {hoveredSoilCell ? (
+        {/* Hover Inspection Tooltip (Charging Station Node, Heatmap Cell, or Field, smart edge clamping) */}
+        {hoveredChargingNode ? (
+          <div
+            className="pointer-events-none absolute z-20 bg-white border border-emerald-600/35 rounded-md px-3 py-2 shadow-sm text-[11px] max-w-[265px]"
+            style={{
+              left: `${Math.min(66, Math.max(4, (hoveredChargingNode.px / SVG_W) * 100 + 2))}%`,
+              top: `${Math.min(62, Math.max(4, (hoveredChargingNode.py / SVG_H) * 100 - 4))}%`,
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono font-bold text-[#174D36]">
+                CHG-NODE · Cell ({chargingGridCell.col}, {chargingGridCell.row})
+              </span>
+              <span
+                className={`font-mono font-semibold text-[10px] ${
+                  autoRechargeConfig?.enabled !== false ? 'text-emerald-700' : 'text-slate-500'
+                }`}
+              >
+                {autoRechargeConfig?.enabled !== false ? 'AUTO-DOCK ON' : 'AUTO-DOCK OFF'}
+              </span>
+            </div>
+            <div className="font-mono tabular-nums text-slate-600 mt-0.5">
+              World ({CHARGING_STATION_BOUNDS.centerX.toFixed(1)}, {CHARGING_STATION_BOUNDS.centerZ.toFixed(1)}) m ·{' '}
+              {chargingBotsStatus.docked.length}/12 Bays Active
+            </div>
+            <div className="font-mono tabular-nums text-amber-800 mt-1">
+              Dock &lt;{autoRechargeConfig?.threshold_pct ?? 15}% SoC · Resume ≥
+              {autoRechargeConfig?.resume_target_pct ?? 85}%
+            </div>
+            {batteryPhysics && (
+              <div className="mt-1 pt-1 border-t border-slate-100 font-mono text-[10px] text-slate-600 space-y-0.5 tabular-nums">
+                <div>
+                  Profile: <strong className="text-slate-900">{batteryPhysics.config.dischargeMultiplier.toFixed(2)}x</strong> drain (eff {batteryPhysics.effective_drain_multiplier.toFixed(2)}x)
+                </div>
+                <div>
+                  Pack SoH:{' '}
+                  <strong className={batteryPhysics.avg_soh_pct < 80 ? 'text-rose-700' : batteryPhysics.avg_soh_pct < 90 ? 'text-amber-700' : 'text-emerald-700'}>
+                    {batteryPhysics.avg_soh_pct.toFixed(1)}%
+                  </strong>{' '}
+                  ({batteryPhysics.effective_pack_wh} Wh · {batteryPhysics.avg_esr_mohm} mΩ)
+                </div>
+              </div>
+            )}
+            {chargingBotsStatus.totalActive > 0 ? (
+              <div className="mt-1 pt-1 border-t border-slate-100 font-mono text-[10px] text-slate-700 space-y-0.5">
+                {chargingBotsStatus.docked.map((b) => (
+                  <div key={b.deviceId}>
+                    Docked: <strong>{b.deviceId}</strong> ({Math.round(b.batteryPct ?? 0)}%)
+                  </div>
+                ))}
+                {chargingBotsStatus.enRoute.map((b) => (
+                  <div key={b.deviceId} className="text-amber-700">
+                    En route: <strong>{b.deviceId}</strong> ({Math.round(b.batteryPct ?? 0)}%)
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="mt-1 text-[10px] text-slate-500">
+                12 inductive pads ready for low-battery recall.
+              </div>
+            )}
+          </div>
+        ) : hoveredSoilCell ? (
           <div
             className="pointer-events-none absolute z-10 bg-white border border-[#174D36]/18 rounded-md px-2.5 py-2 shadow-sm text-[11px] max-w-[260px]"
             style={{
@@ -3615,6 +3847,12 @@ export const D3FieldGridMap = ({
               Parallel Sweep Formation (Pass #{formation.sweepPassIndex} · {formation.cohesionPct}% cohesion)
             </span>
           )}
+          <span className="inline-flex items-center gap-1.5 font-medium text-emerald-900">
+            <BatteryCharging className="w-3.5 h-3.5 text-emerald-700" />
+            CHG-NODE ({chargingGridCell.col},{chargingGridCell.row}) · Auto-Dock &lt;
+            {autoRechargeConfig?.threshold_pct ?? 15}% ({chargingBotsStatus.docked.length}/12 bays
+            {batteryPhysics ? ` · ${batteryPhysics.avg_soh_pct.toFixed(0)}% SoH · ${batteryPhysics.config.dischargeMultiplier.toFixed(2)}x` : ''})
+          </span>
           {fleetWeedingBots.some((b: FleetWeedingBotOverlay) => Boolean(b.recharging)) && (
             <span className="inline-flex items-center gap-1.5 font-medium text-amber-800">
               <Zap className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />
