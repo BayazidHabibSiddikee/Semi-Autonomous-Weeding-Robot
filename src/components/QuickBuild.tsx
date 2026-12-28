@@ -22,16 +22,18 @@ export default function QuickBuild({onClose}:{onClose:()=>void}) {
  const [history,setHistory]=useState<SnapGridBlock[][]>([]);
  const [saved,setSaved]=useState(false);
  const [designId,setDesignId]=useState<string | null>(null);
+ const [dirty,setDirty]=useState(false);
  const snap=careerEconomyStore.getSnapshot();
  const unlocked=snap.career.unlockedParts.includes(part);
- function edit(next:SnapGridBlock[]) {setHistory(h=>[...h.slice(-31),blocks]);setBlocks(next);setSaved(false);}
+ function edit(next:SnapGridBlock[]) {setHistory(h=>[...h.slice(-31),blocks]);setBlocks(next);setSaved(false);setDirty(true);}
  function place(x:number,z:number) {
   const existing=blocks.find(b=>b.gx===x&&b.gz===z&&b.gy===layer);
   if(remove) {
-   if(!existing || existing.id==='core'){setMessage('Keep the base in place.');return;}
+   if(!existing || existing.partId==='chassis_core_hub'){setMessage('Keep the base in place.');return;}
    const next=blocks.filter(b=>b.id!==existing.id);
    // A removed piece must not leave the rest disconnected.
-   const reached=new Set(['core']);let changed=true;
+   const root=next.find(b=>b.partId==='chassis_core_hub');
+   const reached=new Set(root ? [root.id] : []);let changed=true;
    while(changed){changed=false;for(const b of next) if(!reached.has(b.id)&&next.some(n=>reached.has(n.id)&&Math.abs(n.gx-b.gx)+Math.abs(n.gz-b.gz)+Math.abs(n.gy-b.gy)===1)){reached.add(b.id);changed=true;}}
    if(reached.size!==next.length){setMessage('Remove the outer pieces first.');return;}
    edit(next);setMessage('Part removed.');return;
@@ -45,14 +47,27 @@ export default function QuickBuild({onClose}:{onClose:()=>void}) {
  }
  function save(){
   if(!name.trim()||blocks.length<2)return;
-  const base=careerEconomyStore.getSnapshot().activeDesign;
+  const snapshot=careerEconomyStore.getSnapshot();
+  const base=snapshot.designs.find(d=>d.designId===designId) ?? snapshot.activeDesign;
   const savedDesign=careerEconomyStore.saveBotDesign({...base,designId:designId ?? 'design_'+crypto.randomUUID(),name:name.trim(),blocks,deployedToFarm:false,mechacadReport:null});
-  setDesignId(savedDesign.designId);setSaved(true);setMessage('Design saved to Robot Studio.');
+  setDesignId(savedDesign.designId);setSaved(true);setDirty(false);setMessage('Design saved to Robot Studio.');
  }
+ function openDesign(id:string) {
+  if(dirty && !window.confirm('Discard your unsaved changes?')) return;
+  if(!id) {setBlocks([core]);setName('My rover');setDesignId(null);setSaved(false);}
+  else {
+   const design=careerEconomyStore.getSnapshot().designs.find(d=>d.designId===id);
+   if(!design)return;
+   setBlocks(design.blocks.map(b=>({...b})));setName(design.name);setDesignId(id);setSaved(true);
+  }
+  setHistory([]);setLayer(1);setDirty(false);setMessage(id?'Design opened.':'Choose a part, then tap a glowing square.');
+ }
+ const supported=(d:typeof snap.activeDesign)=>d.blocks.some(b=>b.partId==='chassis_core_hub') && d.blocks.every(b=>Math.abs(b.gx)<=3 && Math.abs(b.gz)<=3 && b.gy>=0 && b.gy<=3);
  return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-[#173528]/75 p-2 sm:p-5" role="dialog" aria-modal="true" aria-label="Build your rover">
   <div className="max-h-full w-full max-w-3xl overflow-y-auto rounded-3xl bg-[#f8f5e7] p-4 text-[#203b29] shadow-2xl">
    <div className="flex items-center justify-between"><div><p className="text-xs font-bold uppercase tracking-widest text-[#547345]">Workshop</p><h2 className="text-2xl font-black">Build your rover</h2></div>
-    <button autoFocus className="rounded-xl bg-white px-4 py-2 font-bold" onClick={onClose} aria-label="Close builder">✕</button></div>
+    <button autoFocus className="rounded-xl bg-white px-4 py-2 font-bold" onClick={()=>{if(!dirty || window.confirm('Discard your unsaved changes?')) onClose();}} aria-label="Close builder">✕</button></div>
+   <label className="my-3 block text-sm font-bold">Your designs <select aria-label="Your designs" value={designId ?? ''} onChange={e=>openDesign(e.target.value)} className="ml-2 max-w-[70%] rounded-lg border bg-white p-2"><option value="">New rover</option>{snap.designs.filter(supported).map(d=><option key={d.designId} value={d.designId}>{d.name}</option>)}</select></label>
    <p className="my-2 text-sm">Pick a part and tap a glowing square to attach it to your base.</p>
    <div className="mb-3 flex items-center gap-2 text-sm"><span className="font-bold">Height</span>{[0,1,2,3].map(h=><button key={h} aria-pressed={layer===h} onClick={()=>setLayer(h)} className={`rounded-lg px-3 py-1 font-bold ${layer===h?'bg-[#28743b] text-white':'bg-white'}`}>{h+1}</button>)}</div>
    <div className="grid gap-4 sm:grid-cols-[1fr_175px]">
@@ -90,8 +105,8 @@ export default function QuickBuild({onClose}:{onClose:()=>void}) {
   <p role="status" className="my-3 text-sm font-semibold">{message}</p>
    <div className="flex flex-wrap gap-2">
     <button className="rounded-xl bg-white px-3 py-2" onClick={()=>setRemove(!remove)} aria-pressed={remove}><Trash2 size={17} className="inline"/> {remove?'Finish removing':'Remove'}</button>
-    <button className="rounded-xl bg-white px-3 py-2 disabled:opacity-40" disabled={!history.length} onClick={()=>{setBlocks(history[history.length-1]);setHistory(history.slice(0,-1));setSaved(false);}}><RotateCcw size={17} className="inline"/> Undo</button>
-    <input aria-label="Design name" value={name} maxLength={64} onChange={e=>{setName(e.target.value);setSaved(false);}} className="min-w-0 flex-1 rounded-xl border border-[#b7c9a0] bg-white px-3"/>
+    <button className="rounded-xl bg-white px-3 py-2 disabled:opacity-40" disabled={!history.length} onClick={()=>{setBlocks(history[history.length-1]);setHistory(history.slice(0,-1));setSaved(false);setDirty(true);}}><RotateCcw size={17} className="inline"/> Undo</button>
+    <input aria-label="Design name" value={name} maxLength={64} onChange={e=>{setName(e.target.value);setSaved(false);setDirty(true);}} className="min-w-0 flex-1 rounded-xl border border-[#b7c9a0] bg-white px-3"/>
     <button disabled={saved||blocks.length<2||!name.trim()} onClick={save} className="rounded-xl bg-[#28743b] px-4 py-2 font-bold text-white disabled:opacity-50"><Save size={17} className="inline"/> {saved?'Saved':'Save design'}</button>
    </div>
   </div>
