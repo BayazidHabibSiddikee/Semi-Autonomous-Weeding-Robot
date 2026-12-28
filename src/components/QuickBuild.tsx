@@ -18,6 +18,7 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
  const [blocks,setBlocks]=useState<SnapGridBlock[]>([core]);
  const [part,setPart]=useState<SnapGridPartId>('frame_beam_1u');
  const [remove,setRemove]=useState(false);
+ const [moreParts,setMoreParts]=useState(false);
  const [layer,setLayer]=useState(1);
  const [rotation,setRotation]=useState<0|1|2|3>(0);
  const [name,setName]=useState('My rover');
@@ -27,10 +28,13 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
  const [designId,setDesignId]=useState<string | null>(null);
  const [dirty,setDirty]=useState(false);
  const snap=careerEconomyStore.getSnapshot();
+ const expandedParts=Object.values(SNAP_GRID_PART_CATALOG).filter(item=>item.id!=='chassis_core_hub' && !parts.some(p=>p.id===item.id))
+  .map(item=>({id:item.id,label:item.shortName,icon:Box,color:item.colorHex}));
+ const palette=moreParts ? [...parts,...expandedParts] : parts;
  const unlocked=snap.career.unlockedParts.includes(part);
  const checks=useMemo(()=>buildReadiness(blocks,solveSnapGridEngineering(blocks),snap.career.unlockedParts,'harvest'),[blocks,snap.career.unlockedParts]);
  const nextCheck=checks.find(check=>!check.passed);
- const suggestedPart=parts.find(item=>item.id===nextCheck?.partId);
+ const suggestedPart=[...parts,...expandedParts].find(item=>item.id===nextCheck?.partId);
  function edit(next:SnapGridBlock[]) {setHistory(h=>[...h.slice(-31),blocks]);setBlocks(next);setSaved(false);setDirty(true);}
  function place(x:number,z:number) {
   const existing=blocks.find(b=>b.gx===x&&b.gz===z&&b.gy===layer);
@@ -91,7 +95,7 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
       {Array.from({length:49},(_,i)=>{
        const x=i%7-3,z=Math.floor(i/7)-3,b=blocks.find(v=>v.gx===x&&v.gz===z&&v.gy===layer);
        const can=canSnapAtCell(blocks,x,layer,z).ok;
-       const info=parts.find(p=>p.id===b?.partId);
+       const info=[...parts,...expandedParts].find(p=>p.id===b?.partId);
        const Icon=info?.icon ?? Box;
        return <button key={i} type="button" onClick={()=>place(x,z)} aria-label={b?(info?.label ?? 'Base')+' at '+x+','+z:(can?'Attach':'Empty')+' square '+x+','+z}
         title={b ? `Rotation ${b.rotY90*90} degrees` : undefined}
@@ -102,15 +106,16 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
       })}
      </div>
     </div>
-    <div className="order-1 flex gap-2 overflow-x-auto pb-1 sm:order-2 sm:block sm:space-y-2 sm:overflow-visible">
-     {parts.map(p=><button key={p.id} onClick={()=>{setPart(p.id);setRemove(false);}} className={`flex shrink-0 items-center gap-2 rounded-xl border-2 px-3 py-2 text-left text-sm font-bold sm:w-full ${part===p.id&&!remove?'border-[#28743b] bg-[#e2efc8]':'border-transparent bg-white'}`}><p.icon size={19}/>{p.label}{!snap.career.unlockedParts.includes(p.id)&&' 🔒'}</button>)}
+    <div className="order-1 flex gap-2 overflow-x-auto pb-1 sm:order-2 sm:max-h-[27rem] sm:block sm:space-y-2 sm:overflow-y-auto">
+     {palette.map(p=><button key={p.id} onClick={()=>{setPart(p.id);setRemove(false);}} className={`flex shrink-0 items-center gap-2 rounded-xl border-2 px-3 py-2 text-left text-sm font-bold sm:w-full ${part===p.id&&!remove?'border-[#28743b] bg-[#e2efc8]':'border-transparent bg-white'}`}><p.icon size={19}/>{p.label}{!snap.career.unlockedParts.includes(p.id)&&' 🔒'}</button>)}
+     <button type="button" onClick={()=>setMoreParts(!moreParts)} className="shrink-0 rounded-xl border border-[#93ac79] bg-white px-3 py-2 text-sm font-bold sm:w-full">{moreParts?'Fewer parts':'More parts'}</button>
      {!unlocked&&<button className="shrink-0 rounded-lg bg-[#f4cf71] p-2 text-sm font-bold sm:w-full" onClick={async()=>{const r=await careerEconomyStore.buyPart(part);setMessage(r.ok?'Part unlocked.':r.reason ?? 'Cannot buy part.');}} >Buy {SNAP_GRID_PART_CATALOG[part].name} · {SNAP_GRID_PART_CATALOG[part].costFc} coins</button>}
     </div>
    </div>
    <svg viewBox="0 0 320 150" className="mt-3 h-32 w-full rounded-xl bg-[#dfe9cc]" aria-label="Live three dimensional design preview">
    {[...blocks].sort((a,b)=>(a.gx+a.gz+a.gy*2)-(b.gx+b.gz+b.gy*2)).map(b=>{
     const x=160+(b.gx-b.gz)*17, y=74+(b.gx+b.gz)*8-(b.gy-1)*16;
-    const color=parts.find(p=>p.id===b.partId)?.color ?? '#d3a550';
+    const color=SNAP_GRID_PART_CATALOG[b.partId]?.colorHex ?? '#d3a550';
     return <g key={b.id} transform={`translate(${x} ${y})`} stroke="#354333" strokeWidth="1">
      <path d="M-17 0 L0 8 L0 24 L-17 16Z" fill="#697b60"/>
      <path d="M0 8 L17 0 L17 16 L0 24Z" fill="#839574"/>
@@ -122,7 +127,7 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
    <p className="font-bold">{nextCheck ? 'Next step: '+nextCheck.title : 'Ready for a field tryout'}</p>
    <p className="mt-1 text-[#52694b]">{nextCheck ? nextCheck.detail : 'Your design meets the basic assembly checks. Test and program it in the simulator.'}</p>
    {suggestedPart && <button type="button" className="mt-2 rounded-lg bg-[#e2efc8] px-3 py-2 font-bold text-[#174D36]" onClick={()=>{
-    setPart(suggestedPart.id);setRemove(false);
+    setPart(suggestedPart.id);setRemove(false);if(!parts.some(p=>p.id===suggestedPart.id))setMoreParts(true);
     setMessage(snap.career.unlockedParts.includes(suggestedPart.id) ? `${suggestedPart.label} selected. Tap a glowing square.` : `${suggestedPart.label} selected. Unlock it in the parts list.`);
    }}>Select {suggestedPart.label}</button>}
   </div>
