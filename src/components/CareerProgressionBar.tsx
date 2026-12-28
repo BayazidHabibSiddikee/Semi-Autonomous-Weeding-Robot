@@ -26,6 +26,7 @@ import { SNAP_GRID_PART_LIST } from '../game/snapGridBuilderEngine';
 import { auditCareerProgramGraph } from '../game/botLogicGraphEngine';
 import { PWAInstallButton } from './PWAInstallPrompt';
 import { CloudCareerMigrationPanel } from './CloudCareerMigrationPanel';
+import { CareerKnowledgeCheck } from './CareerKnowledgeCheck';
 
 const MarketAndCareerModal = lazy(() => import('./MarketAndCareerModal').then((module) => ({ default: module.MarketAndCareerModal })));
 
@@ -40,6 +41,9 @@ interface Props {
 export const CareerProgressionBar: React.FC<Props> = ({ compact, onLogEvent, onSelectFieldCrop, onOpenWorkshops, onOpenTask }) => {
   const [snap, setSnap] = useState(() => careerEconomyStore.getSnapshot());
   const [modalOpen, setModalOpen] = useState<boolean>(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [levelMessage,setLevelMessage] = useState('');
+  const [levelBusy,setLevelBusy] = useState(false);
   const [modalTab, setModalTab] = useState<'stages' | 'biomes' | 'market' | 'ledger'>('stages');
 
   useEffect(() => careerEconomyStore.subscribe(() => setSnap(careerEconomyStore.getSnapshot())), []);
@@ -53,7 +57,7 @@ export const CareerProgressionBar: React.FC<Props> = ({ compact, onLogEvent, onS
       setModalTab('market');
       setModalOpen(true);
     };
-    const onOpenCareer=()=>{setModalTab('stages');setModalOpen(true);};
+    const onOpenCareer=()=>{setShowAdvanced(false);setLevelMessage('');setModalTab('stages');setModalOpen(true);};
     window.addEventListener('agrifarma-open-career-modal',onOpenCareer);
     window.addEventListener('agrifarma-open-biomes-modal', onOpenBiomes);
     window.addEventListener('agrifarma-open-market-modal', onOpenMarket);
@@ -279,7 +283,7 @@ export const CareerProgressionBar: React.FC<Props> = ({ compact, onLogEvent, onS
       </>}
       <button
         type="button"
-        onClick={() => { setModalTab('stages'); setModalOpen(true); }}
+        onClick={() => { setShowAdvanced(false); setLevelMessage(''); setModalTab('stages'); setModalOpen(true); }}
         title={nextCareerLevel ? `${currentObjective ? `${currentObjective.label} · ${currentObjective.progress}` : `All objectives complete for Level ${nextCareerLevel.level}; open the career panel to advance.`}` : 'All ten career levels completed.'}
         aria-label={nextCareerLevel ? `Current career objective: ${currentObjective?.label ?? `advance to Level ${nextCareerLevel.level}`}. ${currentObjective?.progress ?? 'All objectives complete'}. Open career objectives.` : 'All ten career levels completed. Open career objectives.'}
         className="flex min-h-10 w-full items-center gap-2 border-b border-[#174D36]/10 bg-white px-3 py-2 text-left text-xs text-[#25392D] hover:bg-[#F7FAF7] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#174D36] sm:px-6"
@@ -291,7 +295,21 @@ export const CareerProgressionBar: React.FC<Props> = ({ compact, onLogEvent, onS
         <span className="hidden shrink-0 text-[11px] font-semibold text-[#174D36] md:inline">View goals</span>
       </button>
 
-      {modalOpen && <Suspense fallback={<div className="fixed inset-0 z-50 grid place-items-center bg-black/35 p-4" role="status" aria-live="polite"><div className="rounded-xl bg-white px-5 py-4 text-sm font-medium text-[#174D36] shadow-xl">Loading farm career…</div></div>}>
+      {modalOpen && compact && modalTab==='stages' && !showAdvanced && <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-3" role="dialog" aria-modal="true" aria-label="Level goals">
+       <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-[#f9f8ed] p-5 text-[#203b29] shadow-xl">
+        <div className="flex items-center justify-between"><div><p className="text-xs font-bold uppercase tracking-wider text-[#547345]">Your progress</p><h2 className="text-2xl font-black">{nextCareerLevel ? `Level ${nextCareerLevel.level}` : 'Career complete'}</h2></div>
+         <button className="rounded-lg bg-white px-4 py-2 font-bold" onClick={()=>setModalOpen(false)} aria-label="Close level goals">✕</button></div>
+        {nextCareerLevel ? <>
+         <p className="my-3 text-sm">Complete each goal to unlock the next level.</p>
+         <ul className="space-y-2">{objectiveChecks.filter(o=>o.label!=='Complete the knowledge check').map(o=><li key={o.label} className="flex items-center justify-between gap-2 rounded-lg bg-white p-3 text-sm"><span>{o.done?'✓':'○'} {o.label}</span><span className="font-bold">{o.progress}</span></li>)}</ul>
+         <div className="mt-3"><CareerKnowledgeCheck key={nextCareerLevel.level} level={nextCareerLevel.level} passed={career.passedCareerChecks.includes(nextCareerLevel.level)}/></div>
+         <button disabled={levelBusy || objectiveChecks.some(o=>!o.done)} className="mt-3 w-full rounded-xl bg-[#28743b] p-3 font-bold text-white disabled:opacity-45" onClick={async()=>{setLevelBusy(true);try{const result=await careerEconomyStore.advanceCareerLevel();setLevelMessage(result.ok?`Level ${result.level} unlocked!`:result.reason ?? 'Complete the goals first.');}finally{setLevelBusy(false);}}}>Unlock level {nextCareerLevel.level}</button>
+         <p role="status" className="mt-2 text-sm">{levelMessage}</p>
+         {career.farmStage<nextCareerLevel.requiredFarmStage && <button className="mt-2 text-sm underline" onClick={()=>setShowAdvanced(true)}>Open farm expansion</button>}
+        </> : <p className="mt-4">You have completed all ten career levels.</p>}
+       </div>
+      </div>}
+      {modalOpen && (!compact || modalTab!=='stages' || showAdvanced) && <Suspense fallback={<div className="fixed inset-0 z-50 grid place-items-center bg-black/35 p-4" role="status" aria-live="polite"><div className="rounded-xl bg-white px-5 py-4 text-sm font-medium text-[#174D36] shadow-xl">Loading farm career…</div></div>}>
         <MarketAndCareerModal
           open={modalOpen}
           onClose={() => setModalOpen(false)}
