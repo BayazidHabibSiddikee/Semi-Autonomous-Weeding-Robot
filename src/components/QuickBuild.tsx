@@ -29,6 +29,7 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
  const unlocked=snap.career.unlockedParts.includes(part);
  const checks=useMemo(()=>buildReadiness(blocks,solveSnapGridEngineering(blocks),snap.career.unlockedParts,'harvest'),[blocks,snap.career.unlockedParts]);
  const nextCheck=checks.find(check=>!check.passed);
+ const suggestedPart=parts.find(item=>item.id===nextCheck?.partId);
  function edit(next:SnapGridBlock[]) {setHistory(h=>[...h.slice(-31),blocks]);setBlocks(next);setSaved(false);setDirty(true);}
  function place(x:number,z:number) {
   const existing=blocks.find(b=>b.gx===x&&b.gz===z&&b.gy===layer);
@@ -118,6 +119,10 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
   <div className="mt-3 rounded-xl bg-white p-3 text-sm" aria-label="Rover readiness">
    <p className="font-bold">{nextCheck ? 'Next step: '+nextCheck.title : 'Ready for a field tryout'}</p>
    <p className="mt-1 text-[#52694b]">{nextCheck ? nextCheck.detail : 'Your design meets the basic assembly checks. Test and program it in the simulator.'}</p>
+   {suggestedPart && <button type="button" className="mt-2 rounded-lg bg-[#e2efc8] px-3 py-2 font-bold text-[#174D36]" onClick={()=>{
+    setPart(suggestedPart.id);setRemove(false);
+    setMessage(snap.career.unlockedParts.includes(suggestedPart.id) ? `${suggestedPart.label} selected. Tap a glowing square.` : `${suggestedPart.label} selected. Unlock it in the parts list.`);
+   }}>Select {suggestedPart.label}</button>}
   </div>
   <p role="status" className="my-3 text-sm font-semibold">{message}</p>
   {saved && <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-[#e2efc8] p-3 text-sm">
