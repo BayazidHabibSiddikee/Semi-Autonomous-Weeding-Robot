@@ -1023,6 +1023,14 @@ export class CareerEconomyStore {
     return {ok:true};
   }
 
+  moveVillageShed(location: 'east' | 'west' | 'south'): {ok:boolean;reason?:string} {
+    if (this.serverCareerReady) return {ok:false,reason:'Village building is available in a local career.'};
+    if (!this.career.villageShed || !['east','west','south'].includes(location)) return {ok:false,reason:'Choose a marked location for your shed.'};
+    this.career={...this.career,villageShedLocation:location};
+    this.persistLocal();this.noteLocalCareerSave();this.emit();
+    return {ok:true};
+  }
+
   async buyPart(partId: SnapGridPartId): Promise<{ ok: boolean; reason?: string }> {
     const spec = SNAP_GRID_PART_CATALOG[partId];
     if (!spec) return { ok: false, reason: 'Unknown hardware part.' };
