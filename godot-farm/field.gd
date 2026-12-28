@@ -132,6 +132,8 @@ var quick_move_index := 0
 var quick_remove_index := 0
 var quick_notice := ""
 var quick_rover_picker := false
+var quick_hub := true
+var quick_options := false
 var guided_slots: Array[Vector2i] = []
 var guided_index := 0
 var guide_status: VBoxContainer
@@ -1981,7 +1983,7 @@ func _end_placement(note: String = "Placement cancelled.") -> void:
 	_refresh(note)
 
 func _open_workshop() -> void:
-	if not _open_panel("Rover workshop"):
+	if not _open_panel("Machine workshop"):
 		return
 	career.lesson_event("workshop")
 	career.save_game()
@@ -1991,6 +1993,8 @@ func _open_workshop() -> void:
 	quick_customizing = false
 	quick_remove_mode = false
 	quick_rover_picker = false
+	quick_hub = true
+	quick_options = false
 	quick_notice = ""
 	program_editing = false
 	program_from_quick = false
@@ -2386,7 +2390,7 @@ func _part_marker_position(part: Dictionary) -> Vector3:
 	return Vector3((int(part.x)-2)*0.28,height,(int(part.z)-1)*0.28)
 
 func _draw_snap_markers() -> void:
-	if not guided or program_editing:
+	if not guided or program_editing or quick_hub:
 		return
 	if quick_customizing and quick_move_mode and not quick_move_target:
 		if not career.assembly.is_empty():
@@ -2425,10 +2429,11 @@ func _refresh_model_preview() -> void:
 	if not is_instance_valid(preview_pivot) or not is_instance_valid(preview_view):
 		return
 	_clear(preview_pivot)
-	_rover_visual(preview_pivot)
+	var preview_parts: Array = career.starter_blueprint(quick_tool_choice) if quick_hub and career.assembly.is_empty() else career.assembly
+	_rover_visual(preview_pivot,preview_parts)
 	_draw_snap_markers()
 	var extent := 0.32
-	for part in career.assembly:
+	for part in preview_parts:
 		var x := (int(part.x)-2)*0.28
 		var z := (int(part.z)-1)*0.28
 		extent = maxf(extent,Vector2(x,z).length()+0.22)
@@ -2481,6 +2486,9 @@ func _fill_workshop() -> void:
 	if is_instance_valid(drive_button):
 		drive_button.visible = not quick_builder
 	if quick_builder and not program_editing:
+		if quick_hub:
+			_fill_machine_hub()
+			return
 		_fill_quick_builder()
 		return
 	guided_slots.clear()
@@ -2673,6 +2681,91 @@ func _fill_workshop() -> void:
 	if is_instance_valid(drive_button):
 		drive_button.disabled = not career.ready_rover() or not career.valid_program()
 
+## Choose a job before spending coins. The preview is the same layout the kit buys.
+func _fill_machine_hub() -> void:
+	guide_status.hide()
+	guided_slots.clear()
+	_refresh_model_preview()
+	var title := Label.new()
+	title.text = "Your machine" if not career.assembly.is_empty() else "Choose a job"
+	title.add_theme_font_size_override("font_size",22)
+	title.add_theme_color_override("font_color",Color("#203829"))
+	workshop_controls.add_child(title)
+	var help := Label.new()
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	help.add_theme_color_override("font_color",Color("#536444"))
+	workshop_controls.add_child(help)
+	if not career.assembly.is_empty():
+		help.text = "Continue your design or start a new machine."
+		var resume := _button("Continue · %s" % career.design_name(career.active_design_id))
+		resume.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		resume.pressed.connect(func() -> void:
+			quick_hub = false
+			_fill_workshop()
+		)
+		workshop_controls.add_child(resume)
+		var fresh := _button("New machine")
+		fresh.disabled = career.designs.size() >= Career.MAX_DESIGNS
+		fresh.pressed.connect(func() -> void:
+			if career.new_design():
+				quick_hub = true
+				career.save_game()
+				_fill_workshop()
+		)
+		workshop_controls.add_child(fresh)
+	else:
+		var jobs := ["Water","Harvest","Seed"]
+		var descriptions := [
+			"Water nozzle · waters planted crops.",
+			"Harvest claw · collects ripe crops.",
+			"Seed hopper · plants affordable empty plots."]
+		help.text = "Choose the job for your machine. The preview updates for free."
+		var choices := HBoxContainer.new()
+		workshop_controls.add_child(choices)
+		for i in range(jobs.size()):
+			var choice := _button(jobs[i])
+			choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			if quick_tool_choice == i:
+				choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+			choice.pressed.connect(func() -> void:
+				quick_tool_choice = i
+				_fill_workshop()
+			)
+			choices.add_child(choice)
+		var detail := Label.new()
+		detail.text = descriptions[quick_tool_choice]
+		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		detail.add_theme_color_override("font_color",Color("#365c38"))
+		workshop_controls.add_child(detail)
+		var cost: int = career.starter_rover_cost(quick_tool_choice)
+		var kit := _button("Build starter · %d coins" % cost)
+		kit.disabled = career.coins < cost
+		kit.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		kit.pressed.connect(func() -> void:
+			var note: String = career.starter_rover(quick_tool_choice)
+			if not career.assembly.is_empty():
+				quick_hub = false
+				career.save_game()
+			_fill_workshop()
+			_workshop_note(note)
+		)
+		workshop_controls.add_child(kit)
+		var manual := _button("Build by hand")
+		manual.pressed.connect(func() -> void:
+			quick_hub = false
+			guided_index = 0
+			_fill_workshop()
+		)
+		workshop_controls.add_child(manual)
+		if career.coins < cost:
+			help.text = "Need %d more coins for the starter. Sell crops or build by hand." % (cost-career.coins)
+	var library := _button("My machines")
+	library.pressed.connect(func() -> void:
+		quick_rover_picker = true
+		_fill_workshop()
+	)
+	workshop_controls.add_child(library)
+
 func _fill_quick_builder() -> void:
 	guide_status.hide()
 	if quick_rover_picker:
@@ -2699,7 +2792,7 @@ func _fill_quick_builder() -> void:
 	_refresh_model_preview()
 	var title := Label.new()
 	if finished:
-		title.text = "Your rover is ready" if career.can_deploy() else "Test your rover"
+		title.text = career.design_name(career.active_design_id) + (" · Verified" if career.can_deploy() else " · Test machine")
 	elif category == "frame":
 		title.text = "Step 1 · Add a frame"
 	elif category == "drive":
@@ -2717,20 +2810,8 @@ func _fill_quick_builder() -> void:
 	help.text = "Run a drive test to verify the design." if finished else "The gold part shows where the next piece will go. Tap a dot to change its position."
 	workshop_controls.add_child(help)
 	if career.assembly.is_empty():
-		help.text = "Build a starter rover in one tap, or attach each part yourself."
-		for tool in range(Career.PARTS.tool.size()):
-			var cost: int = career.starter_rover_cost(tool)
-			var starter := _button("Starter · %s · %d coins" % [Career.PARTS.tool[tool].name,cost])
-			starter.disabled = career.coins < cost
-			starter.pressed.connect(func() -> void:
-				var note: String = career.starter_rover(tool)
-				career.save_game()
-				_draw_rover_preview()
-				guided_index = 0
-				_fill_workshop()
-				_workshop_note(note)
-			)
-			workshop_controls.add_child(starter)
+		help.text = "Place the frame first. You can choose the machine job and starter kit at any time."
+
 	if ready:
 
 		var profile: Dictionary = career.rover_profile(career.assembly,career.controller)
@@ -2741,87 +2822,8 @@ func _fill_quick_builder() -> void:
 		stats.add_theme_color_override("font_color",Color("#365c38"))
 		workshop_controls.add_child(stats)
 	if finished:
-		var deployed: bool = career.active_design_id in career.fleet_ids
-		var full: bool = career.fleet_ids.size() >= Career.MAX_FLEET and not deployed
-		var matches: bool = deployed and career.deployment_matches()
-		if matches:
-			help.text = "On the farm. The first rover with a matching tool takes each job."
-		elif deployed:
-			help.text = "Your farm rover keeps working while you edit. Test and update it when ready."
-		elif full:
-			help.text = "All three rover spots are occupied. Remove a rover in the advanced editor."
-		var next := _button("Remove from farm" if matches else (("Update farm rover" if deployed else "Deploy to farm") if career.can_deploy() else "Run drive test"))
-		next.disabled = (full and career.can_deploy() and not deployed) or not career.valid_program()
-		if not career.valid_program():
-			help.text = "Open Program rover to fix the block order before testing."
-		next.pressed.connect(func() -> void:
-			if matches or career.can_deploy():
-				var note: String = career.recall_design() if matches else career.deploy_design()
-				career.save_game()
-				_draw_rover_preview()
-				_close_workshop()
-				_refresh(note)
-			else:
-				_close_workshop()
-				_start_drive()
-		)
-		workshop_controls.add_child(next)
-		var customize := _button("Customize shape")
-		customize.pressed.connect(func() -> void:
-			quick_customizing = true
-			quick_move_mode = false
-			quick_move_target = false
-			quick_remove_mode = false
-			quick_notice = ""
-			part_category = "frame"
-			part_choice = int(quick_part_choices.frame)
-			guided_index = 0
-			_fill_workshop()
-		)
-		workshop_controls.add_child(customize)
-		var program := _button("Program rover")
-		program.pressed.connect(func() -> void:
-			program_from_quick = true
-			quick_builder = false
-			program_editing = true
-			_fill_workshop()
-		)
-		workshop_controls.add_child(program)
-		if deployed and not matches:
-			_add_recall_draft_button()
-		if career.can_deploy():
-			if not career.production_order.is_empty():
-				var pending := Label.new()
-				pending.text = "%s in production. Advance the day to sell it." % career.production_order.name
-				pending.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-				pending.add_theme_color_override("font_color",Color("#365c38"))
-				workshop_controls.add_child(pending)
-			else:
-				var quote: Dictionary = career.production_quote()
-				var produce := _button("Produce for sale · %d coins" % int(quote.cost))
-				produce.disabled = career.coins < int(quote.cost)
-				produce.pressed.connect(func() -> void:
-					var note: String = career.order_production()
-					career.save_game()
-					_fill_workshop()
-					_workshop_note(note)
-				)
-				workshop_controls.add_child(produce)
-				var sale := Label.new()
-				sale.text = "Receive %d coins next day after %d tax." % [int(quote.price),int(quote.tax)]
-				sale.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-				sale.add_theme_color_override("font_color",Color("#536444"))
-				workshop_controls.add_child(sale)
-		if deployed and career.fleet_ids.find(career.active_design_id) > 0:
-			var priority := _button("Use this rover first")
-			priority.pressed.connect(func() -> void:
-				var note: String = career.prioritize_design()
-				career.save_game()
-				_draw_rover_preview()
-				_fill_workshop()
-				_workshop_note(note)
-			)
-			workshop_controls.add_child(priority)
+		_fill_finished_machine(help)
+		return
 	else:
 		if Career.PARTS[category].size() > 1:
 			var choices: Container = HFlowContainer.new() if category == "tool" else HBoxContainer.new()
@@ -2883,6 +2885,12 @@ func _fill_quick_builder() -> void:
 				_fill_workshop()
 			)
 			workshop_controls.add_child(spot)
+	var jobs := _button("Machine jobs")
+	jobs.pressed.connect(func() -> void:
+		quick_hub = true
+		_fill_workshop()
+	)
+	workshop_controls.add_child(jobs)
 	var advanced := _button("Advanced editor")
 	advanced.pressed.connect(func() -> void:
 		quick_builder = false
@@ -2892,12 +2900,129 @@ func _fill_quick_builder() -> void:
 		_fill_workshop()
 	)
 	workshop_controls.add_child(advanced)
-	var library := _button("My rovers")
+	var library := _button("My machines")
 	library.pressed.connect(func() -> void:
 		quick_rover_picker = true
 		_fill_workshop()
 	)
 	workshop_controls.add_child(library)
+
+## The main actions stay visible; editing tools are available on demand.
+func _fill_finished_machine(help: Label) -> void:
+	var deployed: bool = career.active_design_id in career.fleet_ids
+	var matches: bool = deployed and career.deployment_matches()
+	var verified: bool = career.can_deploy()
+	var full: bool = not deployed and career.fleet_ids.size() >= Career.MAX_FLEET
+	if matches:
+		help.text = "This machine is working on the farm. You can also sell a copy."
+	elif verified:
+		help.text = "Test passed. Use this design on the farm or sell a copy."
+	else:
+		help.text = "Run a drive test before using or selling this design."
+	var main := _button("Back to farm" if matches else (("Update farm machine" if deployed else "Use on farm") if verified else "Test machine"))
+	main.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	main.disabled = (verified and full) or (not verified and (not career.valid_program() or bool(career.rover_profile(career.assembly,career.controller).overloaded)))
+	main.pressed.connect(func() -> void:
+		if matches:
+			_close_workshop()
+		elif verified:
+			var note: String = career.deploy_design()
+			career.save_game()
+			_draw_rover_preview()
+			_close_workshop()
+			_refresh(note)
+		else:
+			_close_workshop()
+			_start_drive()
+	)
+	workshop_controls.add_child(main)
+	if full and verified:
+		help.text = "All three farm spots are occupied. Remove a machine to add another."
+	if verified:
+		if not career.production_order.is_empty():
+			var pending := Label.new()
+			pending.text = "%s sells when you advance the day." % career.production_order.name
+			pending.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			pending.add_theme_color_override("font_color",Color("#365c38"))
+			workshop_controls.add_child(pending)
+		else:
+			var quote: Dictionary = career.production_quote()
+			var sale := Label.new()
+			sale.text = "Sale: %d coins after %d tax · Profit %d" % [int(quote.price),int(quote.tax),int(quote.price)-int(quote.cost)]
+			sale.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			sale.add_theme_color_override("font_color",Color("#365c38"))
+			workshop_controls.add_child(sale)
+			var produce := _button("Make & sell copy · %d coins" % int(quote.cost))
+			produce.disabled = career.coins < int(quote.cost)
+			produce.pressed.connect(func() -> void:
+				var note: String = career.order_production()
+				career.save_game()
+				_fill_workshop()
+				_workshop_note(note)
+			)
+			workshop_controls.add_child(produce)
+	var edit := _button("Close design options" if quick_options else "Design options")
+	edit.pressed.connect(func() -> void:
+		quick_options = not quick_options
+		_fill_workshop()
+	)
+	workshop_controls.add_child(edit)
+	if not quick_options:
+		return
+	var name_row := HBoxContainer.new()
+	workshop_controls.add_child(name_row)
+	var name_edit := LineEdit.new()
+	name_edit.text = career.design_name(career.active_design_id)
+	name_edit.max_length = 32
+	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_row.add_child(name_edit)
+	var save_name := _button("Save name")
+	var commit := func() -> void:
+		career.rename_design(name_edit.text)
+		career.save_game()
+		_fill_workshop()
+	save_name.pressed.connect(commit)
+	name_edit.text_submitted.connect(func(_value: String) -> void: commit.call())
+	name_row.add_child(save_name)
+	var customize := _button("Customize shape")
+	customize.pressed.connect(func() -> void:
+		quick_customizing = true
+		quick_move_mode = false
+		quick_move_target = false
+		quick_remove_mode = false
+		quick_notice = ""
+		part_category = "frame"
+		part_choice = int(quick_part_choices.frame)
+		guided_index = 0
+		_fill_workshop()
+	)
+	workshop_controls.add_child(customize)
+	var program := _button("Program machine")
+	program.pressed.connect(func() -> void:
+		program_from_quick = true
+		quick_builder = false
+		program_editing = true
+		_fill_workshop()
+	)
+	workshop_controls.add_child(program)
+	if deployed:
+		_add_recall_draft_button()
+	if deployed and career.fleet_ids.find(career.active_design_id) > 0:
+		var priority := _button("Use this machine first")
+		priority.pressed.connect(func() -> void:
+			var note: String = career.prioritize_design()
+			career.save_game()
+			_draw_rover_preview()
+			_fill_workshop()
+			_workshop_note(note)
+		)
+		workshop_controls.add_child(priority)
+	var hub := _button("Machine jobs")
+	hub.pressed.connect(func() -> void:
+		quick_hub = true
+		_fill_workshop()
+	)
+	workshop_controls.add_child(hub)
 
 func _add_recall_draft_button() -> void:
 	var remove := _button("Remove farm rover")
@@ -2939,18 +3064,20 @@ func _fill_quick_rover_picker() -> void:
 			career.select_design(id)
 			career.save_game()
 			quick_rover_picker = false
+			quick_hub = false
 			quick_customizing = false
 			quick_notice = ""
 			guided_index = 0
 			_fill_workshop()
 		)
 		workshop_controls.add_child(pick)
-	var create := _button("New rover")
+	var create := _button("New machine")
 	create.disabled = career.designs.size() >= Career.MAX_DESIGNS
 	create.pressed.connect(func() -> void:
 		if career.new_design():
 			career.save_game()
 			quick_rover_picker = false
+			quick_hub = true
 			quick_customizing = false
 			guided_index = 0
 			_draw_rover_preview()

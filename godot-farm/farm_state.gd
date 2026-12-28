@@ -953,6 +953,17 @@ func delete_design() -> void:
 	controller = str(first.controller)
 	program = clean_program(first.get("program",DEFAULT_PROGRAM))
 
+## A preview of the parts bought by starter_rover, without changing the career.
+func starter_blueprint(tool: int) -> Array:
+	if tool < 0 or tool >= PARTS.tool.size():
+		return []
+	return [
+		{"category":"frame","choice":0,"x":2,"z":1},
+		{"category":"drive","choice":0,"x":2,"z":0},
+		{"category":"drive","choice":0,"x":2,"z":2},
+		{"category":"sensor","choice":0,"x":2,"z":1},
+		{"category":"tool","choice":tool,"x":2,"z":1}]
+
 func starter_rover_cost(tool: int) -> int:
 	if tool < 0 or tool >= PARTS.tool.size():
 		return 0

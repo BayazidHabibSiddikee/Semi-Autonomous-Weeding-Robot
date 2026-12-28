@@ -64,8 +64,12 @@ Steps advance when the corresponding action succeeds. Tap the guide to read
 the current step or hide it; Farm office can resume it. Existing saves without
 guide progress start with the guide finished.
 
-The workshop opens in Quick Build and guides you through a frame, wheels,
-sensor and farm tool. Tap a dot on the 3D preview or change position, then attach.
+The workshop opens with Water, Harvest and Seed jobs. Switching jobs previews
+the starter layout without spending coins. Buy the shown starter kit or build
+by hand through the frame, wheels, sensor and tool steps. Tap a dot on the 3D
+preview or change position, then attach. After testing, use the machine on the
+farm or make a copy for sale. Design options contain naming, shape and program
+controls. Use My machines to switch designs or start another.
 Choose light or strong frames, wheel types, sensors and tools directly in each
 step. After a successful drive test, produce a copy for sale. The workshop
 shows the cost and proceeds after regional tax. One order can run at a time;
