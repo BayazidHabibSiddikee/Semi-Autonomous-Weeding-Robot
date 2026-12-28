@@ -1,0 +1,98 @@
+import React, { useState } from 'react';
+import { Box, Cpu, RotateCcw, Save, Trash2, CircleDot, Battery, Camera, CircuitBoard } from 'lucide-react';
+import { careerEconomyStore } from '../services/careerEconomyService';
+import { canSnapAtCell, SNAP_GRID_PART_CATALOG, type SnapGridBlock, type SnapGridPartId } from '../game/snapGridBuilderEngine';
+
+const parts: {id:SnapGridPartId; label:string; icon:typeof Box; color:string}[] = [
+ {id:'frame_beam_1u',label:'Frame',icon:Box,color:'#b69a6a'},
+ {id:'field_wheel_std',label:'Wheel',icon:CircleDot,color:'#52616d'},
+ {id:'battery_pack_24v',label:'Battery',icon:Battery,color:'#e5b756'},
+ {id:'esp32_controller',label:'Controller',icon:Cpu,color:'#65a78b'},
+ {id:'opencv_stereo_cam',label:'Camera',icon:Camera,color:'#729ec4'},
+ {id:'powered_axle',label:'Motor',icon:CircuitBoard,color:'#bd8668'},
+];
+const core:SnapGridBlock={id:'core',partId:'chassis_core_hub',gx:0,gy:1,gz:0,rotY90:0};
+export default function QuickBuild({onClose}:{onClose:()=>void}) {
+ const [blocks,setBlocks]=useState<SnapGridBlock[]>([core]);
+ const [part,setPart]=useState<SnapGridPartId>('frame_beam_1u');
+ const [remove,setRemove]=useState(false);
+ const [layer,setLayer]=useState(1);
+ const [name,setName]=useState('My rover');
+ const [message,setMessage]=useState('Choose a part, then tap a glowing square.');
+ const [history,setHistory]=useState<SnapGridBlock[][]>([]);
+ const [saved,setSaved]=useState(false);
+ const snap=careerEconomyStore.getSnapshot();
+ const unlocked=snap.career.unlockedParts.includes(part);
+ function edit(next:SnapGridBlock[]) {setHistory(h=>[...h.slice(-31),blocks]);setBlocks(next);setSaved(false);}
+ function place(x:number,z:number) {
+  const existing=blocks.find(b=>b.gx===x&&b.gz===z&&b.gy===layer);
+  if(remove) {
+   if(!existing || existing.id==='core'){setMessage('Keep the base in place.');return;}
+   const next=blocks.filter(b=>b.id!==existing.id);
+   // A removed piece must not leave the rest disconnected.
+   const reached=new Set(['core']);let changed=true;
+   while(changed){changed=false;for(const b of next) if(!reached.has(b.id)&&next.some(n=>reached.has(n.id)&&Math.abs(n.gx-b.gx)+Math.abs(n.gz-b.gz)+Math.abs(n.gy-b.gy)===1)){reached.add(b.id);changed=true;}}
+   if(reached.size!==next.length){setMessage('Remove the outer pieces first.');return;}
+   edit(next);setMessage('Part removed.');return;
+  }
+  if(!unlocked){setMessage('Unlock this part in the parts shop first.');return;}
+  const check=canSnapAtCell(blocks,x,layer,z);
+  if(!check.ok){setMessage(check.reason ?? 'Choose a glowing square.');return;}
+  if(blocks.length>=64){setMessage('Design limit reached.');return;}
+  edit([...blocks,{id:crypto.randomUUID(),partId:part,gx:x,gy:layer,gz:z,rotY90:0}]);
+  setMessage('Part attached. Add another or save.');
+ }
+ function save(){
+  if(!name.trim()||blocks.length<2)return;
+  const base=careerEconomyStore.getSnapshot().activeDesign;
+  careerEconomyStore.saveBotDesign({...base,designId:'design_'+crypto.randomUUID(),name:name.trim(),blocks,deployedToFarm:false,mechacadReport:null});
+  setSaved(true);setMessage('Design saved to Robot Studio.');
+ }
+ return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-[#173528]/75 p-2 sm:p-5" role="dialog" aria-modal="true" aria-label="Build your rover">
+  <div className="max-h-full w-full max-w-3xl overflow-y-auto rounded-3xl bg-[#f8f5e7] p-4 text-[#203b29] shadow-2xl">
+   <div className="flex items-center justify-between"><div><p className="text-xs font-bold uppercase tracking-widest text-[#547345]">Workshop</p><h2 className="text-2xl font-black">Build your rover</h2></div>
+    <button autoFocus className="rounded-xl bg-white px-4 py-2 font-bold" onClick={onClose} aria-label="Close builder">✕</button></div>
+   <p className="my-2 text-sm">Pick a part and tap a glowing square to attach it to your base.</p>
+   <div className="mb-3 flex items-center gap-2 text-sm"><span className="font-bold">Height</span>{[0,1,2,3].map(h=><button key={h} aria-pressed={layer===h} onClick={()=>setLayer(h)} className={`rounded-lg px-3 py-1 font-bold ${layer===h?'bg-[#28743b] text-white':'bg-white'}`}>{h+1}</button>)}</div>
+   <div className="grid gap-4 sm:grid-cols-[1fr_175px]">
+    <div className="rounded-2xl border-4 border-[#7b9b59] bg-[#aacb79] p-2">
+     <div className="grid grid-cols-7 gap-1">
+      {Array.from({length:49},(_,i)=>{
+       const x=i%7-3,z=Math.floor(i/7)-3,b=blocks.find(v=>v.gx===x&&v.gz===z&&v.gy===layer);
+       const can=canSnapAtCell(blocks,x,layer,z).ok;
+       const info=parts.find(p=>p.id===b?.partId);
+       const Icon=info?.icon ?? Box;
+       return <button key={i} type="button" onClick={()=>place(x,z)} aria-label={b?(info?.label ?? 'Base')+' at '+x+','+z:(can?'Attach':'Empty')+' square '+x+','+z}
+        className={`relative flex aspect-square items-center justify-center rounded-lg border-2 ${b?'border-[#564b35] shadow-[0_3px_0_#66563e]':can?'border-[#f8e7a4] bg-[#d9e5a5]':'border-[#93b46a] bg-[#a4c776]'}`}
+        style={b?{background:info?.color ?? '#d3a550'}:undefined}>
+        {b?<Icon className="h-1/2 w-1/2 text-[#24392e]"/>:can?<span className="font-black text-[#6d884c]">+</span>:null}
+       </button>;
+      })}
+     </div>
+    </div>
+    <div className="space-y-2">
+     {parts.map(p=><button key={p.id} onClick={()=>{setPart(p.id);setRemove(false);setSaved(false);}} className={`flex w-full items-center gap-2 rounded-xl border-2 p-2 text-left text-sm font-bold ${part===p.id&&!remove?'border-[#28743b] bg-[#e2efc8]':'border-transparent bg-white'}`}><p.icon size={19}/>{p.label}{!snap.career.unlockedParts.includes(p.id)&&' 🔒'}</button>)}
+     {!unlocked&&<button className="w-full rounded-lg bg-[#f4cf71] p-2 text-sm font-bold" onClick={async()=>{const r=await careerEconomyStore.buyPart(part);setMessage(r.ok?'Part unlocked.':r.reason ?? 'Cannot buy part.');}} >Buy {SNAP_GRID_PART_CATALOG[part].name} · {SNAP_GRID_PART_CATALOG[part].costFc} coins</button>}
+    </div>
+   </div>
+   <svg viewBox="0 0 320 150" className="mt-3 h-32 w-full rounded-xl bg-[#dfe9cc]" aria-label="Live three dimensional design preview">
+   {[...blocks].sort((a,b)=>(a.gx+a.gz+a.gy*2)-(b.gx+b.gz+b.gy*2)).map(b=>{
+    const x=160+(b.gx-b.gz)*17, y=74+(b.gx+b.gz)*8-(b.gy-1)*16;
+    const color=parts.find(p=>p.id===b.partId)?.color ?? '#d3a550';
+    return <g key={b.id} transform={`translate(${x} ${y})`} stroke="#354333" strokeWidth="1">
+     <path d="M-17 0 L0 8 L0 24 L-17 16Z" fill="#697b60"/>
+     <path d="M0 8 L17 0 L17 16 L0 24Z" fill="#839574"/>
+     <path d="M-17 0 L0 -8 L17 0 L0 8Z" fill={color}/>
+    </g>;
+   })}
+  </svg>
+  <p role="status" className="my-3 text-sm font-semibold">{message}</p>
+   <div className="flex flex-wrap gap-2">
+    <button className="rounded-xl bg-white px-3 py-2" onClick={()=>setRemove(!remove)} aria-pressed={remove}><Trash2 size={17} className="inline"/> {remove?'Finish removing':'Remove'}</button>
+    <button className="rounded-xl bg-white px-3 py-2 disabled:opacity-40" disabled={!history.length} onClick={()=>{setBlocks(history[history.length-1]);setHistory(history.slice(0,-1));setSaved(false);}}><RotateCcw size={17} className="inline"/> Undo</button>
+    <input aria-label="Design name" value={name} maxLength={64} onChange={e=>{setName(e.target.value);setSaved(false);}} className="min-w-0 flex-1 rounded-xl border border-[#b7c9a0] bg-white px-3"/>
+    <button disabled={saved||blocks.length<2||!name.trim()} onClick={save} className="rounded-xl bg-[#28743b] px-4 py-2 font-bold text-white disabled:opacity-50"><Save size={17} className="inline"/> {saved?'Saved':'Save design'}</button>
+   </div>
+  </div>
+ </div>;
+}

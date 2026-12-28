@@ -27,7 +27,7 @@ function Barn({x,y}:{x:number;y:number}) {
   <path d="M15 -14 L34 -8 M34 -26 L15 2" stroke="#f5d49b" strokeWidth="2"/>
  </g>;
 }
-export default function FarmVillage({onSimulator,onCareer,onMarket,onCloud}:{onSimulator:()=>void;onCareer:()=>void;onMarket:()=>void;onCloud:()=>void}) {
+export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onCloud}:{onBuild:()=>void;onSimulator:()=>void;onCareer:()=>void;onMarket:()=>void;onCloud:()=>void}) {
  const [snap,setSnap]=useState(()=>careerEconomyStore.getSnapshot());
  const [selected,setSelected]=useState('north');
  const [crop,setCrop]=useState('tomato');
@@ -103,6 +103,7 @@ export default function FarmVillage({onSimulator,onCareer,onMarket,onCloud}:{onS
    </div>
    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm">
     <span>Seeds {c.seedsStock} · Water {c.waterReserveL} L · Crates {c.produceCrates}</span>
+    <button className={btn+' bg-[#28743b] text-white'} onClick={onBuild}>Build a product</button>
     <button className="underline" onClick={onSimulator}>Open advanced simulator</button>
    </div>
   </div>
