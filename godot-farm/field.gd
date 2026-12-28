@@ -37,6 +37,18 @@ var target_marker := Node3D.new()
 var camera_returning := false
 var wheel_instances: Array[MeshInstance3D] = []
 var hint_button: Button
+var lesson_button: Button
+const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Open the workshop","Test and deploy a rover"]
+const LESSON_HELP := [
+	"Tap Plant seeds to prepare your first plot.",
+	"Tap Water plot to water the seeds.",
+	"Advance the day to grow watered crops. Upkeep is paid when the day advances.",
+	"Harvest the ripe crop to store crates.",
+	"Sell stored crates for coins after tax and expenses.",
+	"Select the next plot and expand when you have enough coins.",
+	"Open Workshop to build your own rover.",
+	"Attach a frame, wheels, sensor and farm tool. Run the drive test, then deploy."
+]
 var pending_hint := ""
 var pending_hint_text := ""
 var hint_id := 0
@@ -530,6 +542,12 @@ func _create_hud() -> void:
 	var column := VBoxContainer.new()
 	action_column = column
 	bottom.add_child(column)
+	lesson_button = _button("Guide")
+	lesson_button.add_theme_font_size_override("font_size",15)
+	lesson_button.add_theme_stylebox_override("normal",_style(Color("#dce7c7"),10))
+	lesson_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	lesson_button.pressed.connect(_open_lesson)
+	column.add_child(lesson_button)
 	instruction = Label.new()
 	instruction.add_theme_font_size_override("font_size",20)
 	instruction.add_theme_color_override("font_color",Color("#203829"))
@@ -584,7 +602,7 @@ func _apply_layout() -> void:
 			action_column.move_child(action,action_column.get_child_count()-2)
 		else:
 			button_row.move_child(action,0)
-	bottom_panel.offset_top = -210 if portrait else -155
+	bottom_panel.offset_top = -250 if portrait else -195
 	if is_instance_valid(build_ui):
 		build_ui.offset_top = -200 if portrait else -155
 	if is_instance_valid(overlay):
@@ -696,6 +714,16 @@ func _focus_next_task(after_sale: bool = false) -> void:
 func _update_hud(note: String = "") -> void:
 	heading.text = ("L%d · %d coins" % [career.level(),career.coins]) if portrait else ("AgriFarma   •   Level %d   •   Day %d   •   %d coins" % [career.level(),career.day,career.coins])
 	var state: String = career.plots[selected]
+	var show_lesson: bool = not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
+	bottom_panel.offset_top = (-250 if portrait else -195) if show_lesson else (-210 if portrait else -155)
+	if is_instance_valid(lesson_button):
+		lesson_button.visible = show_lesson
+		if show_lesson:
+			lesson_button.text = "Guide %d/%d · %s" % [career.lesson_step+1,LESSON_TITLES.size(),LESSON_TITLES[career.lesson_step]]
+	if show_lesson and career.lesson_step >= 6:
+		workshop.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	else:
+		workshop.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),12))
 	instruction.text = "Plot %d  •  %s" % [selected+1,state.capitalize()]
 	message.text = note if not note.is_empty() else _plot_tip(state)
 	var busy := driving or farm_working or not pending_hint.is_empty()
@@ -1222,6 +1250,9 @@ func _end_placement(note: String = "Placement cancelled.") -> void:
 func _open_workshop() -> void:
 	if not _open_panel("Rover workshop"):
 		return
+	career.lesson_event("workshop")
+	career.save_game()
+	_update_hud()
 	guided = true
 	quick_builder = true
 	program_editing = false
@@ -1268,6 +1299,37 @@ func _open_workshop() -> void:
 	footer.add_child(drive_button)
 	_fill_workshop()
 
+func _open_lesson() -> void:
+	if career.lesson_step >= LESSON_TITLES.size() or not _open_panel("Farm guide"):
+		return
+	var step: int = career.lesson_step
+	var title := Label.new()
+	title.text = "Step %d of %d · %s" % [step+1,LESSON_TITLES.size(),LESSON_TITLES[step]]
+	title.add_theme_font_size_override("font_size",22)
+	title.add_theme_color_override("font_color",Color("#203829"))
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	overlay_body.add_child(title)
+	var help := Label.new()
+	help.text = LESSON_HELP[step]
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	help.add_theme_color_override("font_color",Color("#536444"))
+	overlay_body.add_child(help)
+	if step >= 6:
+		var workshop_link := _button("Open workshop")
+		workshop_link.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_workshop()
+		)
+		overlay_body.add_child(workshop_link)
+	var hide_guide := _button("Hide guide")
+	hide_guide.pressed.connect(func() -> void:
+		career.lesson_hidden = true
+		career.save_game()
+		_close_workshop()
+		_update_hud()
+	)
+	overlay_body.add_child(hide_guide)
+
 func _open_office() -> void:
 	if not _open_panel("Farm office"):
 		return
@@ -1303,6 +1365,15 @@ Daily: %d coins per plot. Monthly: %d per plot." % [career.area_hectares(),caree
 		_open_build_catalog()
 	)
 	overlay_body.add_child(build)
+	if career.lesson_step < LESSON_TITLES.size():
+		var guide := _button("Resume farm guide" if career.lesson_hidden else "Open farm guide")
+		guide.pressed.connect(func() -> void:
+			career.lesson_hidden = false
+			career.save_game()
+			_close_workshop()
+			_open_lesson()
+		)
+		overlay_body.add_child(guide)
 	var next_day := _button("Advance day")
 	next_day.pressed.connect(func() -> void:
 		var note := career.advance_day()

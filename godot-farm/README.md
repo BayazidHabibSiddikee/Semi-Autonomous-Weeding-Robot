@@ -31,6 +31,11 @@ through open plots. The yard includes a fenced boundary, orchard, flower verge
 and track ruts. Selected plots use corner markers. Static scenery is batched
 with MultiMesh to limit draw calls.
 
+New careers show an eight step guide from planting to deploying a rover.
+Steps advance when the corresponding action succeeds. Tap the guide to read
+the current step or hide it; Farm office can resume it. Existing saves without
+guide progress start with the guide finished.
+
 The workshop opens in Quick Build and guides you through a frame, wheels,
 sensor and farm tool. Tap a dot on the 3D preview or change position, then attach.
 Run the drive test and deploy from the same guided flow. Earn coins by selling

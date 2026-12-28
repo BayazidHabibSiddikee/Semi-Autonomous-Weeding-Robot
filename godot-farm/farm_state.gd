@@ -26,6 +26,9 @@ var crates := 0
 var runs := 0
 var region := "Bangladesh"
 var debt := 0
+const LESSON_EVENTS := ["plant","water","advance","harvest","sell","expand","workshop","deploy"]
+var lesson_step := 0
+var lesson_hidden := false
 var plots: Array = ["empty", "locked", "locked", "locked", "locked", "locked"]
 var assembly: Array = []
 const DEFAULT_PROGRAM := ["drive","scan","stop"]
@@ -64,13 +67,21 @@ func region_rates() -> Dictionary:
 func level() -> int:
 	return mini(4, 1 + int(sales / 3) + int(runs > 0))
 
+func lesson_event(event: String) -> void:
+	if lesson_step < LESSON_EVENTS.size() and LESSON_EVENTS[lesson_step] == event:
+		lesson_step += 1
+		if event == "workshop" and not fleet_ids.is_empty():
+			lesson_step = LESSON_EVENTS.size()
+
 func plant(index: int) -> String:
 	var cost: int = 4 * plot_yield(index)
 	if plots[index] != "empty" or coins < cost:
 		return "Not enough coins for seeds."
 	coins -= cost
+	lesson_event("plant")
 	if building_level("irrigation") >= 3:
 		plots[index] = "watered"
+		lesson_event("water")
 		return "Seeds planted and watered by the station."
 	plots[index] = "planted"
 	return "Seeds planted. Water the plot next."
@@ -79,6 +90,7 @@ func water(index: int) -> String:
 	if plots[index] != "planted":
 		return "Plant seeds first."
 	plots[index] = "watered"
+	lesson_event("water")
 	return "Watered. Advance the day to grow the crop."
 
 func open_plots() -> int:
@@ -95,6 +107,7 @@ func area_hectares() -> float:
 	return float(land_units()) * 0.25
 
 func advance_day() -> String:
+	lesson_event("advance")
 	var rates: Dictionary = region_rates()
 	var upkeep: int = int(rates.daily) * land_units()
 	if day % 30 == 0:
@@ -121,6 +134,7 @@ func harvest(index: int) -> String:
 	if plots[index] != "ripe":
 		return "Wait for the crop to ripen."
 	plots[index] = "empty"
+	lesson_event("harvest")
 	crates += plot_yield(index) + int(building_level("harvest") >= 3) + maxi(0,building_count("harvest")-1)
 	return "Harvest stored. Sell your crates at the market."
 
@@ -141,6 +155,7 @@ func sell() -> String:
 	crates = 0
 	coins += gross - tax - repayment
 	sales += count
+	lesson_event("sell")
 	return "Sold %d crate(s): +%d coins after %d tax and %d debt." % [count,gross-tax-repayment,tax,repayment]
 
 func unlock(index: int) -> String:
@@ -155,6 +170,7 @@ func unlock(index: int) -> String:
 		return "Not enough coins to expand."
 	coins -= PLOT_COSTS[index]
 	plots[index] = "empty"
+	lesson_event("expand")
 	return "Farm expanded."
 
 func part_at(x: int, z: int, sensor: bool = false) -> int:
@@ -627,6 +643,7 @@ func deploy_design() -> String:
 	if fleet_ids.size() >= MAX_FLEET:
 		return "The farm has three rovers. Remove one to deploy another."
 	fleet_ids.append(active_design_id)
+	lesson_event("deploy")
 	deployed_design_id = int(fleet_ids[0])
 	return "Rover deployed. Its tool can now work selected plots."
 
@@ -687,7 +704,7 @@ func _valid_parts(parts: Variant) -> bool:
 
 func save_game() -> void:
 	_sync_design()
-	var data := {"version":3,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"region":region,"debt":debt,"hints":hint_keys,"machines":machines}
+	var data := {"version":3,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden}
 	var file := FileAccess.open(SAVE_PATH + ".tmp", FileAccess.WRITE)
 	if file == null:
 		push_warning("Could not open farm save.")
@@ -747,6 +764,8 @@ func load_game() -> void:
 		region = str(data.get("region","Bangladesh")) if REGIONS.has(data.get("region")) else "Bangladesh"
 		debt = maxi(0,int(data.get("debt",0)))
 		plots = loaded_plots
+		lesson_step = clampi(int(data.get("lesson_step",LESSON_EVENTS.size())),0,LESSON_EVENTS.size())
+		lesson_hidden = bool(data.get("lesson_hidden",not data.has("lesson_step")))
 		designs = loaded_designs
 		active_design_id = selected
 		next_design_id = next_id
