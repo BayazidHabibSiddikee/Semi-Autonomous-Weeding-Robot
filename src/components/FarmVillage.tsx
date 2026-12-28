@@ -36,6 +36,7 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
  useEffect(()=>careerEconomyStore.subscribe(()=>setSnap(careerEconomyStore.getSnapshot())),[]);
  const c=snap.career, batch=c.cropBatches[selected], need=cropRequirements(batch?.cropId ?? crop,batch?.countryId ?? c.countryId);
  const ready=isCropReady(batch);
+ const remainingWeeds=batch ? Array.from({length:5},(_,i)=>i).filter(i=>!c.claimedRewardIds.includes(`village_weed_${batch.id}_${i}`)) : [];
  const choose=(id:string)=>{setSelected(id);setNotice('');};
  const act=async()=>{
   if(busy)return;
@@ -47,7 +48,7 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
     setNotice('Harvest collected. Sell your crate at the market.');
    } else {
     const result=await careerEconomyStore.performCropCare(batch ? {command:'water_crop',plotId:selected,litres:need?.dailyLitres ?? 0} : {command:'plant_crop',plotId:selected,cropId:crop});
-    setNotice(result.ok ? (batch?'Crop watered.':'Crop planted. Tap the weeds to clear them.') : result.reason ?? 'Action unavailable.');
+    setNotice(result.ok ? (batch?'Crop watered.':'Crop planted. Clear weeds on the map or with the button below.') : result.reason ?? 'Action unavailable.');
    }
   } finally {setBusy(false);}
  };
@@ -113,10 +114,12 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
       </select>}
       {batch && <span className="font-semibold capitalize">{batch.cropId} · {ready?'Ready to harvest':'Growing'}</span>}
      </div>
+     {batch && remainingWeeds.length>0 && <p className="mt-2 text-sm font-semibold text-[#725222]">{remainingWeeds.length} weeds on this plot</p>}
      {batch&&need&&<progress className="mt-2 h-3 w-full accent-green-700" value={batch.growth} max={need.days*need.dailyLitres}/>}
      <p role="status" className="mt-1 text-sm">{notice || 'Choose a plot to grow crops, or tap the workshop to build a rover.'}</p>
     </div>
     <div className="flex flex-wrap items-center gap-2">
+     {batch && remainingWeeds.length>0 && <button disabled={busy} className={btn+' bg-[#e7daa0]'} onClick={()=>void clearWeed(selected,batch.id,remainingWeeds[0])}>Clear weed ({remainingWeeds.length})</button>}
      <button disabled={busy} className={btn+' bg-[#28743b] text-white'} onClick={()=>void act()}>{snap.cloudFieldReady?'Open Field Lab':ready?'Harvest':batch?'Water crop':'Plant crop'}</button>
      <button className={btn+' bg-[#f4cf71]'} onClick={onMarket}>Market</button>
     </div>
