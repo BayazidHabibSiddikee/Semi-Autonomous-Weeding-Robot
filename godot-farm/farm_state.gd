@@ -28,7 +28,10 @@ var region := "Bangladesh"
 var debt := 0
 var plots: Array = ["empty", "locked", "locked", "locked", "locked", "locked"]
 var assembly: Array = []
+const DEFAULT_PROGRAM := ["drive","scan","stop"]
+const BLOCKS := ["drive","scan","wait","stop"]
 var controller := "steady"
+var program: Array = DEFAULT_PROGRAM.duplicate()
 const MAX_DESIGNS := 12
 var designs: Array = [{"id":1,"name":"Rover 1","assembly":[],"controller":"steady"}]
 var active_design_id := 1
@@ -162,7 +165,7 @@ func tool_at(x: int, z: int) -> int:
 			return i
 	return -1
 
-func place(category: String, choice: int, x: int, z: int) -> String:
+func placement_error(category: String, choice: int, x: int, z: int) -> String:
 	if not PARTS.has(category) or choice < 0 or choice >= PARTS[category].size() or x < 0 or x >= 5 or z < 0 or z >= 3:
 		return "Choose a valid part and square."
 	var cell := part_at(x,z)
@@ -187,9 +190,68 @@ func place(category: String, choice: int, x: int, z: int) -> String:
 	var cost: int = PARTS[category][choice].cost
 	if coins < cost:
 		return "Need %d more coins." % (cost-coins)
-	coins -= cost
+	return ""
+
+func place(category: String, choice: int, x: int, z: int) -> String:
+	var error := placement_error(category,choice,x,z)
+	if not error.is_empty():
+		return error
+	coins -= int(PARTS[category][choice].cost)
 	assembly.append({"category":category,"choice":choice,"x":x,"z":z})
 	return "Part attached."
+
+func suggested_category() -> String:
+	var frames := 0
+	var wheels := 0
+	var sensors := 0
+	var tools := 0
+	var wheel_sides: Array = []
+	for part in assembly:
+		match part.category:
+			"frame": frames += 1
+			"drive":
+				wheels += 1
+				if not int(part.z) in wheel_sides:
+					wheel_sides.append(int(part.z))
+			"sensor": sensors += 1
+			"tool": tools += 1
+	if frames == 0:
+		return "frame"
+	if wheels < 2 or wheel_sides.size() < 2:
+		return "drive"
+	if sensors == 0:
+		return "sensor"
+	if tools == 0:
+		return "tool"
+	return "frame"
+
+func snap_slots(category: String, choice: int) -> Array[Vector2i]:
+	var slots: Array[Vector2i] = []
+	for z in range(3):
+		for x in range(5):
+			var error := placement_error(category,choice,x,z)
+			# Show valid geometry even when the player needs more coins.
+			if not error.is_empty() and not error.begins_with("Need "):
+				continue
+			if category == "drive":
+				var sides: Array = []
+				for part in assembly:
+					if part.category == "drive" and not int(part.z) in sides:
+						sides.append(int(part.z))
+				if sides.size() == 1 and z in sides:
+					continue
+			slots.append(Vector2i(x,z))
+	return slots
+
+func undo_last_part() -> String:
+	if assembly.is_empty():
+		return "No parts to undo."
+	var part: Dictionary = assembly.back()
+	if part.category in ["frame","drive"]:
+		return remove_part(int(part.x),int(part.z))
+	coins += int(PARTS[part.category][int(part.choice)].cost)
+	assembly.pop_back()
+	return "Last part removed and refunded."
 
 func remove_part(x: int, z: int) -> String:
 	var index := tool_at(x,z)
@@ -390,6 +452,7 @@ func _sync_design() -> void:
 		if int(design.id) == active_design_id:
 			design.assembly = assembly
 			design.controller = controller
+			design.program = program
 			return
 
 func select_design(id: int) -> void:
@@ -399,6 +462,7 @@ func select_design(id: int) -> void:
 			active_design_id = id
 			assembly = design.assembly
 			controller = str(design.controller)
+			program = clean_program(design.get("program",DEFAULT_PROGRAM))
 			return
 
 func new_design() -> bool:
@@ -439,6 +503,7 @@ func delete_design() -> void:
 	active_design_id = int(first.id)
 	assembly = first.assembly
 	controller = str(first.controller)
+	program = clean_program(first.get("program",DEFAULT_PROGRAM))
 
 func starter_layout() -> String:
 	if not assembly.is_empty():
@@ -451,16 +516,32 @@ func starter_layout() -> String:
 	place("sensor",0,2,1)
 	return "Starter layout fitted. Change any part to make it yours."
 
-func _signature(parts: Array, profile: String) -> String:
+func clean_program(value: Variant) -> Array:
+	if not value is Array or value.is_empty() or value.size() > 6:
+		return DEFAULT_PROGRAM.duplicate()
+	var result: Array = []
+	for block in value:
+		if not block is String or not block in BLOCKS:
+			return DEFAULT_PROGRAM.duplicate()
+		result.append(block)
+	return result
+
+func valid_program() -> bool:
+	return program.size() >= 3 and program.size() <= 6 and program.has("drive") and program.has("scan") and program.back() == "stop" and program.count("stop") == 1
+
+func _signature(parts: Array, profile: String, blocks: Array) -> String:
 	var entries := PackedStringArray([profile])
 	for part in parts:
 		entries.append("%s:%d:%d:%d" % [part.category,int(part.choice),int(part.x),int(part.z)])
+	# Preserve verified designs created before the block editor was added.
+	if blocks != DEFAULT_PROGRAM:
+		entries.append("program=" + ",".join(PackedStringArray(blocks)))
 	return "|".join(entries)
 
 func mark_tested() -> void:
 	for design in designs:
 		if int(design.id) == active_design_id:
-			design.verified = _signature(assembly,controller)
+			design.verified = _signature(assembly,controller,program)
 			return
 
 func can_deploy() -> bool:
@@ -472,7 +553,7 @@ func can_deploy() -> bool:
 		return false
 	for design in designs:
 		if int(design.id) == active_design_id:
-			return str(design.get("verified","")) == _signature(assembly,controller)
+			return str(design.get("verified","")) == _signature(assembly,controller,program)
 	return false
 
 func deploy_design() -> String:
@@ -484,9 +565,13 @@ func deploy_design() -> String:
 func deployed_tool(choice: int) -> bool:
 	for design in designs:
 		if int(design.id) == deployed_design_id:
-			if str(design.get("verified","")) != _signature(design.assembly,str(design.controller)):
+			var active := int(design.id) == active_design_id
+			var parts: Array = assembly if active else design.assembly
+			var profile: String = controller if active else str(design.controller)
+			var blocks: Array = program if active else clean_program(design.get("program",DEFAULT_PROGRAM))
+			if str(design.get("verified","")) != _signature(parts,profile,blocks):
 				return false
-			for part in design.assembly:
+			for part in parts:
 				if part.category == "tool" and int(part.choice) == choice:
 					return true
 	return false
@@ -547,7 +632,7 @@ func load_game() -> void:
 					valid = false
 					break
 				ids.append(int(record.id))
-				loaded_designs.append({"id":int(record.id),"name":str(record.get("name","Rover")).strip_edges().left(32),"assembly":record.assembly,"controller":"eco" if record.get("controller") == "eco" else "steady","verified":str(record.get("verified","")).left(2000)})
+				loaded_designs.append({"id":int(record.id),"name":str(record.get("name","Rover")).strip_edges().left(32),"assembly":record.assembly,"controller":"eco" if record.get("controller") == "eco" else "steady","verified":str(record.get("verified","")).left(2000),"program":clean_program(record.get("program",DEFAULT_PROGRAM))})
 			selected = int(data.get("active_design_id",0))
 			if not selected in ids:
 				valid = false
@@ -571,6 +656,7 @@ func load_game() -> void:
 			if int(design.id) == selected:
 				assembly = design.assembly
 				controller = str(design.controller)
+				program = clean_program(design.get("program",DEFAULT_PROGRAM))
 		var stored_buildings: Variant = data.get("buildings",[])
 		buildings = []
 		var used_slots: Array = []

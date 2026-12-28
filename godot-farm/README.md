@@ -20,10 +20,17 @@ day advance and then adds one crate per plot; the silo increases its sale bonus
 to 15% and then 20%. Selling refunds half the total investment. Existing saves
 retain previously purchased machines.
 
-The workshop lets you place frame, wheel and sensor parts on a grid, remove
-parts for a refund, save and switch between up to 12 designs, rotate a live
-preview, select a steady or eco controller, and drive the assembled
-rover on the track. An optional starter layout costs 30 coins and can be
+The workshop guides you through a frame, wheels, sensor and optional farm
+tool. Tap a dot on the 3D preview or cycle through valid spots, then attach.
+Rotate the model, undo parts for a refund, or switch to the grid editor for
+detailed placement. Save and switch between up to 12 designs.
+
+Use **Program** to arrange Drive, Scan, Wait and Stop blocks and select a
+steady or eco speed. The drive test executes the blocks on the track. A scan
+uses a 32×24 synthetic camera frame with color thresholding, or a 96-ray lidar
+intersection scan. The drive report shows the pixel centroid or range. These
+are simplified game sensors, not OpenCV or hardware drivers. Changing the
+program or design invalidates its previous verification. An optional starter layout costs 30 coins and can be
 modified afterward. Add a water nozzle or harvest claw, pass a drive test,
 then deploy the design to work selected plots. Editing a verified design
 requires another drive test before it can work again. Deleting a design refunds

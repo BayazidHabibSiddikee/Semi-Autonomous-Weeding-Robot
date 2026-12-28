@@ -1,0 +1,63 @@
+extends RefCounted
+## Small synthetic observations for the test track. These are game sensor models,
+## not calibrated camera or lidar drivers. Coordinates use +X as rover forward.
+
+const CAMERA_RANGE := 1.35
+const LIDAR_RANGE := 2.0
+const WIDTH := 32
+const HEIGHT := 24
+
+static func camera_observation(target: Vector2) -> Dictionary:
+	var distance := target.length()
+	# The camera points 33 degrees toward the field beside the track.
+	var forward := Vector2(1.0,0.65).normalized()
+	var right := Vector2(-forward.y,forward.x)
+	var depth := target.dot(forward)
+	var side := target.dot(right)
+	if distance > CAMERA_RANGE or depth <= 0:
+		return {"found":false,"label":"Camera: target outside range."}
+	var focal := float(WIDTH) / (2.0 * tan(deg_to_rad(45.0)))
+	var center := Vector2(float(WIDTH)*0.5 + side/depth*focal,float(HEIGHT)*0.5)
+	if center.x < 0 or center.x >= WIDTH:
+		return {"found":false,"label":"Camera: target outside view."}
+	# Render a tiny synthetic frame, then threshold the orange marker pixels.
+	var frame := Image.create(WIDTH,HEIGHT,false,Image.FORMAT_RGB8)
+	frame.fill(Color(0.20,0.40,0.22))
+	var half := clampi(int(3.0/maxf(distance,0.2)),1,7)
+	var box := Rect2i(Vector2i(int(center.x)-half,int(center.y)-half),Vector2i(half*2+1,half*2+1))
+	box = box.intersection(Rect2i(0,0,WIDTH,HEIGHT))
+	frame.fill_rect(box,Color(0.92,0.37,0.08))
+	var count := 0
+	var total := Vector2.ZERO
+	for y in range(HEIGHT):
+		for x in range(WIDTH):
+			var pixel := frame.get_pixel(x,y)
+			if pixel.r > 0.6 and pixel.r > pixel.g*1.5 and pixel.r > pixel.b*1.5:
+				count += 1
+				total += Vector2(x,y)
+	if count == 0:
+		return {"found":false,"label":"Camera: no marker pixels."}
+	var centroid := Vector2i((total / float(count)).round())
+	return {"found":true,"label":"Camera: marker at pixel %d, %d." % [centroid.x,centroid.y]}
+
+static func lidar_observation(target: Vector2) -> Dictionary:
+	# Intersect each scan ray with a circle representing the target post.
+	const RAYS := 96
+	const RADIUS := 0.15
+	var nearest := INF
+	for i in range(RAYS):
+		var angle := TAU * float(i) / float(RAYS)
+		var direction := Vector2(cos(angle),sin(angle))
+		var projection := target.dot(direction)
+		if projection <= 0:
+			continue
+		var perpendicular_sq := target.length_squared() - projection*projection
+		var discriminant := RADIUS*RADIUS - perpendicular_sq
+		if discriminant < 0:
+			continue
+		var hit := maxf(0.0,projection-sqrt(discriminant))
+		if hit <= LIDAR_RANGE:
+			nearest = minf(nearest,hit)
+	if is_inf(nearest):
+		return {"found":false,"label":"Lidar: no return in range."}
+	return {"found":true,"label":"Lidar: target return at %.2f m." % nearest}

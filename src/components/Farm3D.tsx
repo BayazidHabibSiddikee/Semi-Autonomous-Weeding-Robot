@@ -38,16 +38,14 @@ export default function Farm3D({ onBack }: { onBack: () => void }) {
     return () => window.clearTimeout(timer);
   }, [loaded, loadError, attempt]);
 
-  return <main className="flex min-h-0 flex-1 flex-col bg-[#eaf2da] p-2 sm:p-4">
-    <div className="mb-2 flex flex-wrap items-center gap-3">
-      <button type="button" onClick={onBack} className="rounded-xl bg-white px-4 py-2 font-bold text-[#174d36]">← Farm village</button>
-      <div className="min-w-0 flex-1">
-        <h1 className="text-lg font-black text-[#203b29]">3D Farm</h1>
-        <p className="text-xs text-[#52694b]">Separate local career · landscape works best</p>
-      </div>
+  return <main className="flex min-h-0 flex-1 flex-col bg-[#243c30] p-1 sm:p-2">
+    <div className="mb-1 flex shrink-0 items-center gap-2 px-1 text-[#fff1c6]">
+      <button type="button" onClick={onBack} className="rounded-lg bg-[#e5e9d6] px-3 py-2 text-sm font-bold text-[#203829]">← Village</button>
+      <h1 className="min-w-0 flex-1 truncate text-base font-black sm:text-lg">AgriFarma</h1>
+      <span className="hidden text-xs text-[#dce5c5] sm:inline">3D farm · saved on this device</span>
     </div>
     {adStatus && <p role="status" className="mb-2 rounded-lg bg-[#fff4c6] p-2 text-sm text-[#203b29]">{adStatus}</p>}
-    <div className="relative min-h-[360px] flex-1 overflow-hidden rounded-2xl bg-[#243c30]">
+    <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl bg-[#243c30]">
       {!loaded && <div role="status" className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-[#243c30] p-4 text-center text-white">
         <p>{loadError ? 'The 3D farm could not start on this device.' : 'Loading the 3D farm…'}</p>
         {loadError && <button type="button" className="rounded-xl bg-white px-4 py-2 font-bold text-[#203b29]" onClick={() => {
@@ -58,6 +56,5 @@ export default function Farm3D({ onBack }: { onBack: () => void }) {
         className="absolute inset-0 h-full w-full border-0" allow="fullscreen; autoplay" allowFullScreen
         onError={() => setLoadError(true)} />
     </div>
-    <p className="mt-2 text-xs text-[#52694b]">The 3D farm saves on this device. If WebGL is unavailable, return to Farm village.</p>
   </main>;
 }

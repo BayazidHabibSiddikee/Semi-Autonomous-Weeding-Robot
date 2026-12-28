@@ -163,7 +163,8 @@ export default function App() {
     id==='verified-field' ? (import.meta.env.VITE_SERVER_ECONOMY_ENABLED==='true' ? 'verified' : 'field') : id;
   const [activeTab, setActiveTab] = useState<TabId>('game');
   const [advancedFarm, setAdvancedFarm] = useState(false);
-  const [farm3D, setFarm3D] = useState(false);
+  const [farm3D, setFarm3D] = useState(true);
+  const immersiveFarm = activeTab === 'game' && !advancedFarm && farm3D;
   const [quickBuild, setQuickBuild] = useState(false);
   const plannerDetails = useRef<HTMLDetailsElement>(null);
   const guideDetails = useRef<HTMLDetailsElement>(null);
@@ -377,10 +378,10 @@ export default function App() {
     <ErrorBoundary>
     <div className="h-dvh min-h-0 overflow-hidden bg-[#F5F2E8] text-[#17211D] flex flex-col">
       {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-50 shrink-0 bg-[#F5F2E8]/95 backdrop-blur border-b border-[#174D36]/15 px-3 sm:px-6 h-14 flex items-center justify-between gap-3 sm:gap-6">
+      {!immersiveFarm && <header className="sticky top-0 z-50 shrink-0 bg-[#F5F2E8]/95 backdrop-blur border-b border-[#174D36]/15 px-3 sm:px-6 h-14 flex items-center justify-between gap-3 sm:gap-6">
         {/* Zone 1: Single-line brand wordmark */}
         <button
-          onClick={() => { setActiveTab('game'); setAdvancedFarm(false); setFarm3D(false); }}
+          onClick={() => { setActiveTab('game'); setAdvancedFarm(false); setFarm3D(true); }}
           aria-label="AgriFarma home — open Farm World"
           className="text-sm sm:text-base font-semibold tracking-tight text-[#174D36] whitespace-nowrap shrink-0 cursor-pointer"
         >
@@ -395,7 +396,7 @@ export default function App() {
             return (
               <button
                 key={item.id}
-                onClick={() => { if(item.id === 'game') {setFarm3D(false);setAdvancedFarm(false);} if(item.id === 'studio' && !advancedFarm && activeTab === 'game') setQuickBuild(true); else setActiveTab(item.id); }}
+                onClick={() => { if(item.id === 'game') {setFarm3D(true);setAdvancedFarm(false);} if(item.id === 'studio' && !advancedFarm && activeTab === 'game') setQuickBuild(true); else setActiveTab(item.id); }}
                 className={`text-sm font-medium transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 cursor-pointer ${
                   active
                     ? 'text-[#174D36] border-[#5DAA57]'
@@ -412,7 +413,7 @@ export default function App() {
         <select
           aria-label="Open app section"
           value={activeTab}
-          onChange={(event) => { const tab=event.target.value as TabId; if(tab==='game') {setFarm3D(false);setAdvancedFarm(false);} if(tab==='studio' && activeTab==='game' && !advancedFarm && !farm3D) setQuickBuild(true); else setActiveTab(tab); }}
+          onChange={(event) => { const tab=event.target.value as TabId; if(tab==='game') {setFarm3D(true);setAdvancedFarm(false);} if(tab==='studio' && activeTab==='game' && !advancedFarm && !farm3D) setQuickBuild(true); else setActiveTab(tab); }}
           className="sm:hidden min-w-0 max-w-[118px] flex-1 rounded-md border border-[#174D36]/20 bg-white px-2 py-1.5 text-xs font-semibold text-[#174D36]"
         >
           {NAV_ITEMS.filter(item => !farm3D || activeTab !== 'game' || item.id === 'game').map((item) => <option key={item.id} value={item.id}>{t(navText(item.id))}</option>)}
@@ -494,15 +495,16 @@ export default function App() {
             )}
           </button>
         </div>
-      </header>
+      </header>}
 
-      <div className="shrink-0">
+      {!immersiveFarm && <div className="shrink-0">
         <CareerProgressionBar
           compact={activeTab === 'game' && !advancedFarm}
           onLogEvent={appendLog}
           onOpenTask={(destination) => setActiveTab(destination === 'studio' ? 'studio' : cloudFieldReady ? 'verified-field' : 'game')}
           onOpenWorkshops={() => { setOpenLearnWorkshops(true); setActiveTab('learn'); }}
           onSelectFieldCrop={(fieldId) => {
+            setFarm3D(false);
             setActiveTab('game');
             window.setTimeout(() => {
               window.dispatchEvent(
@@ -511,7 +513,7 @@ export default function App() {
             }, 60);
           }}
         />
-      </div>
+      </div>}
 
       {quickBuild && <QuickBuild onClose={()=>setQuickBuild(false)} onOpenStudio={()=>{setQuickBuild(false);setActiveTab('studio');}} onTryRover={()=>{setQuickBuild(false);setAdvancedFarm(true);setActiveTab('game');}} />}
       {/* Main Content: load each lab only when it is first opened. */}
