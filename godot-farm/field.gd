@@ -67,6 +67,8 @@ var pointer_down := false
 var pointer_start := Vector2.ZERO
 var pointer_last := Vector2.ZERO
 var pointer_moved := false
+var pointer_build_slot := -1
+var dragging_building := false
 var touch_points: Dictionary = {}
 var pinch_active := false
 var bottom_panel: PanelContainer
@@ -785,7 +787,7 @@ func _update_hud(note: String = "") -> void:
 		elif career.level() < Career.PLOT_LEVELS[selected]:
 			action.text = "Work toward level %d" % Career.PLOT_LEVELS[selected]
 		elif career.coins < Career.PLOT_COSTS[selected]:
-			action.text = "Earn %d more coins" % (Career.PLOT_COSTS[selected]-career.coins)
+			action.text = "Find a working plot"
 		else:
 			action.text = "Expand farm  ·  %d coins" % Career.PLOT_COSTS[selected]
 
@@ -877,6 +879,42 @@ func _act() -> void:
 func _ground_at(screen: Vector2) -> Variant:
 	return Plane(Vector3.UP,0).intersects_ray(camera.project_ray_origin(screen),camera.project_ray_normal(screen))
 
+func _building_at_screen(screen: Vector2) -> int:
+	var origin := camera.project_ray_origin(screen)
+	var direction := camera.project_ray_normal(screen)
+	var nearest := INF
+	var found := -1
+	# Sample roof and wall heights as well as the base of each building.
+	for height in [1.9,1.4,0.9,0.4,0.0]:
+		var hit: Variant = Plane(Vector3.UP,float(height)).intersects_ray(origin,direction)
+		if not hit is Vector3:
+			continue
+		for slot in range(Career.BUILD_SLOTS):
+			var index := career.slot_building(slot)
+			if index < 0:
+				continue
+			var offset: Vector3 = hit-BUILD_POS[slot]
+			var rotated := int(career.buildings[index].rotation)%2 == 1
+			var half_x := 0.85 if rotated else 0.98
+			var half_z := 0.98 if rotated else 0.85
+			var distance := origin.distance_to(hit)
+			if absf(offset.x) <= half_x and absf(offset.z) <= half_z and distance < nearest:
+				nearest = distance
+				found = slot
+	return found
+
+func _preview_building_at(screen: Vector2) -> void:
+	var hit: Variant = _ground_at(screen)
+	if not hit is Vector3:
+		return
+	for slot in range(Career.BUILD_SLOTS):
+		var offset: Vector3 = hit-BUILD_POS[slot]
+		if absf(offset.x) < 1.15 and absf(offset.z) < 1.1:
+			if build_slot != slot:
+				build_slot = slot
+				_draw_placement()
+			return
+
 func _apply_farm_camera() -> void:
 	if not is_instance_valid(camera):
 		return
@@ -921,6 +959,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			if touch_points.size() >= 2:
 				pinch_active = true
 				pointer_down = false
+				if dragging_building:
+					dragging_building = false
+					_end_placement("Move canceled.")
 		return
 	if event is InputEventScreenDrag:
 		var drag := event as InputEventScreenDrag
@@ -952,6 +993,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			pointer_moved = false
 			pointer_start = mouse.position
 			pointer_last = mouse.position
+			pointer_build_slot = _building_at_screen(mouse.position) if build_kind.is_empty() else -1
 		elif pointer_down:
 			pointer_down = false
 			if not pointer_moved:
@@ -962,7 +1004,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		if motion.position.distance_to(pointer_start) > 8.0:
 			pointer_moved = true
 		if pointer_moved:
-			_pan_farm(pointer_last,motion.position)
+			if pointer_build_slot >= 0 and not dragging_building and build_kind.is_empty():
+				var index := career.slot_building(pointer_build_slot)
+				if index >= 0:
+					_start_placement(str(career.buildings[index].kind),true,pointer_build_slot)
+					dragging_building = true
+			if dragging_building:
+				_preview_building_at(motion.position)
+			else:
+				_pan_farm(pointer_last,motion.position)
 		pointer_last = motion.position
 
 func _select_world_point(point_in_view: Vector2) -> void:
@@ -988,11 +1038,10 @@ func _select_world_point(point_in_view: Vector2) -> void:
 			career.save_game()
 			_open_workshop()
 			return
-	for i in range(Career.BUILD_SLOTS):
-		var offset: Vector3 = point-BUILD_POS[i]
-		if career.slot_building(i) >= 0 and absf(offset.x) < 1.15 and absf(offset.z) < 1.1:
-			_open_build_catalog(i)
-			return
+	var building_slot := _building_at_screen(point_in_view)
+	if building_slot >= 0:
+		_open_build_catalog(building_slot)
+		return
 	for i in range(PLOT_POS.size()):
 		var delta: Vector3 = point - PLOT_POS[i]
 		if absf(delta.x) <= 1.4 and absf(delta.z) <= 1.35:
@@ -1269,7 +1318,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1) -> void
 		_draw_placement()
 	)
 	row.add_child(rotate)
-	build_confirm = _button("Place")
+	build_confirm = _button("Move" if moving else "Place")
 	build_confirm.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	build_confirm.pressed.connect(func() -> void:
 		var note: String = career.place_building(build_kind,build_slot,build_rotation,build_moving,build_source_slot)
@@ -1289,7 +1338,7 @@ func _draw_placement() -> void:
 	var occupant := career.slot_building(build_slot)
 	var valid := occupant < 0 or (build_moving and occupant == own)
 	build_confirm.disabled = not valid
-	build_notice.text = "%s · Spot %d  |  %s" % [Career.BUILDINGS[build_kind].name,build_slot+1,"Tap a spot to place" if valid else "Spot occupied"]
+	build_notice.text = "%s · Spot %d  |  %s" % [Career.BUILDINGS[build_kind].name,build_slot+1,("Confirm move" if build_moving else "Confirm placement") if valid else "Spot occupied"]
 	for i in range(Career.BUILD_SLOTS):
 		var color := Color("#aa8d57") if career.slot_building(i) >= 0 else Color("#d1b765")
 		if i == build_slot:
@@ -1298,12 +1347,17 @@ func _draw_placement() -> void:
 		var pos: Vector3 = BUILD_POS[i]
 		Models.box(placement_root,Vector3(2.12,0.06,1.98),pos+Vector3.UP*0.02,mat)
 	if valid:
-		var model := Buildings.create(build_kind)
+		var index := career._building_at(build_kind,build_source_slot) if build_moving else -1
+		var scaffold := index >= 0 and int(career.buildings[index].get("days_left",0)) > 0
+		var model := Buildings.scaffold() if scaffold else Buildings.create(build_kind)
 		model.position = BUILD_POS[build_slot]+Vector3.UP*0.04
 		model.rotation.y = float(build_rotation)*PI/2.0
 		placement_root.add_child(model)
 
 func _end_placement(note: String = "Placement cancelled.") -> void:
+	dragging_building = false
+	pointer_build_slot = -1
+	pointer_down = false
 	build_kind = ""
 	_clear(placement_root)
 	if is_instance_valid(build_ui):
@@ -2232,6 +2286,8 @@ func _input(event: InputEvent) -> void:
 
 func _clear_pointer() -> void:
 	pointer_down = false
+	pointer_build_slot = -1
+	dragging_building = false
 
 func _rover_visual(parent: Node3D, supplied_parts: Array = []) -> void:
 	var timber := Models.material(Color("#8f6039"),0.87)
