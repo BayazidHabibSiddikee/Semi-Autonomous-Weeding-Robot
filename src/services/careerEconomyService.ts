@@ -110,6 +110,8 @@ export interface SavedBotDesign {
 export interface CareerState {
   villageShed?: boolean;
   villageShedLocation?: 'east' | 'west' | 'south';
+  villageShedName?: string;
+  villageShedRoof?: 'red' | 'green' | 'blue';
   coins: number;
   totalCoinsEarned: number;
   farmStage: FarmStageNumber;
@@ -236,7 +238,7 @@ function careerCheckpoint(career: CareerState): string {
   const state = { coins, totalCoinsEarned, farmStage, careerLevel, activeRegion, countryId, farmMonth,
     cropInventory, produceCrates, monthlySalesFc, totalCropSalesFc, expenseArrearsFc, weedsCleared,
     cropsHarvested, cropsSold, intrudersDeterred, seedsStock, waterReserveL: Math.round(waterReserveL),
-    ...(career.villageShed ? {villageShed:true,villageShedLocation:career.villageShedLocation ?? 'east'} : {}),
+    ...(career.villageShed ? {villageShed:true,villageShedLocation:career.villageShedLocation ?? 'east',villageShedName:career.villageShedName ?? 'Supplies',villageShedRoof:career.villageShedRoof ?? 'red'} : {}),
     cropBatches:career.cropBatches, passedCareerChecks:career.passedCareerChecks, unlockedParts: [...career.unlockedParts].sort(), claimedRewardIds: [...career.claimedRewardIds].sort() };
   return JSON.stringify(state, (key, value) => value && typeof value === 'object' && !Array.isArray(value)
     ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value);
@@ -357,6 +359,8 @@ function loadLocalCareer(): CareerState {
 
     return {
       villageShed: parsed.villageShed === true,
+      villageShedName: typeof parsed.villageShedName === 'string' ? parsed.villageShedName.trim().slice(0,18) || 'Supplies' : 'Supplies',
+      villageShedRoof: parsed.villageShedRoof === 'blue' || parsed.villageShedRoof === 'green' ? parsed.villageShedRoof : 'red',
       villageShedLocation: parsed.villageShedLocation === 'west' || parsed.villageShedLocation === 'south' ? parsed.villageShedLocation : 'east',
       coins: typeof parsed.coins === 'number' && parsed.coins >= 0 ? Math.round(parsed.coins) : fallback.coins,
       totalCoinsEarned:
@@ -1043,6 +1047,17 @@ export class CareerEconomyStore {
     catch { return {ok:false,reason:'Your browser could not save the new location. Free storage and try again.'}; }
     this.career=next;
     this.persistLocal();this.noteLocalCareerSave();this.emit();
+    return {ok:true};
+  }
+
+  customizeVillageShed(name: string, roof: 'red' | 'green' | 'blue'): {ok:boolean;reason?:string} {
+    if (this.serverCareerReady || !this.career.villageShed) return {ok:false,reason:'Build the shed in a local career first.'};
+    const cleanName=name.trim().slice(0,18);
+    if (!cleanName || !['red','green','blue'].includes(roof)) return {ok:false,reason:'Enter a name and choose a roof color.'};
+    const next={...this.career,villageShedName:cleanName,villageShedRoof:roof};
+    try { window.localStorage.setItem(CAREER_STORAGE_KEY,JSON.stringify(next)); }
+    catch { return {ok:false,reason:'Your browser could not save the shed design.'}; }
+    this.career=next;this.persistLocal();this.noteLocalCareerSave();this.emit();
     return {ok:true};
   }
 

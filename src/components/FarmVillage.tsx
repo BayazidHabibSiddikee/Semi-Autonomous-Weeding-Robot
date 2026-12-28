@@ -36,6 +36,9 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
  const [notice,setNotice]=useState('');
  const [busy,setBusy]=useState(false);
  const [placingShed,setPlacingShed]=useState(false);
+ const [editingShed,setEditingShed]=useState(false);
+ const [shedName,setShedName]=useState('Supplies');
+ const [shedRoof,setShedRoof]=useState<'red'|'green'|'blue'>('red');
  useEffect(()=>careerEconomyStore.subscribe(()=>setSnap(careerEconomyStore.getSnapshot())),[]);
  const c=snap.career, batch=c.cropBatches[selected], need=cropRequirements(batch?.cropId ?? crop,batch?.countryId ?? c.countryId);
  const ready=isCropReady(batch);
@@ -118,8 +121,8 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
      {c.villageShed && <g transform={`translate(${shedSite.x} ${shedSite.y})`} role="button" tabIndex={0} aria-label="Open market from supply shed" onClick={onMarket} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onMarket();}}} style={{cursor:'pointer'}}>
        <ellipse cy="13" rx="38" ry="10" fill="#506c3c" opacity=".35"/>
        <path d="M-27 -12 L0 1 L0 25 L-27 12Z" fill="#ab7545"/><path d="M0 1 L28 -13 L28 11 L0 25Z" fill="#d5a567"/>
-       <path d="M-32 -13 L-19 -33 L11 -47 L33 -18 L0 -1Z" fill="#9b5940"/>
-       <text y="-52" textAnchor="middle" fontSize="12" fontWeight="bold" fill="#23462d" stroke="#fff9dc" strokeWidth="3" paintOrder="stroke">SUPPLIES</text>
+       <path d="M-32 -13 L-19 -33 L11 -47 L33 -18 L0 -1Z" fill={c.villageShedRoof==='blue'?'#467f9b':c.villageShedRoof==='green'?'#55834d':'#9b5940'}/>
+       <text y="-52" textAnchor="middle" fontSize="12" fontWeight="bold" fill="#23462d" stroke="#fff9dc" strokeWidth="3" paintOrder="stroke">{c.villageShedName ?? 'Supplies'}</text>
       </g>}
      <Tree x={75} y={155}/><Tree x={115} y={125} scale={.8}/><Tree x={847} y={157}/><Tree x={883} y={198} scale={.8}/>
      <Tree x={87} y={350} scale={.85}/><Tree x={846} y={363}/><Tree x={804} y={397} scale={.8}/>
@@ -154,6 +157,12 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm">
     <span>Seeds {c.seedsStock} · Water {c.waterReserveL} L · Crates {c.produceCrates}</span>
     {!c.villageShed && !snap.cloudFieldReady && !placingShed && <button className={btn+' bg-[#f4cf71]'} onClick={()=>{setPlacingShed(true);setNotice('Choose a marked location for your shed.');}}>Build supply shed · 75 coins</button>}
+    {c.villageShed && !snap.cloudFieldReady && !editingShed && <button className={btn+' bg-white'} onClick={()=>{setShedName(c.villageShedName ?? 'Supplies');setShedRoof(c.villageShedRoof ?? 'red');setEditingShed(true);}}>Customize shed</button>}
+    {editingShed && <form className="flex flex-wrap items-end gap-2 rounded-xl bg-[#fffdf1] p-3" onSubmit={e=>{e.preventDefault();const result=careerEconomyStore.customizeVillageShed(shedName,shedRoof);setNotice(result.ok?'Shed design saved.':result.reason ?? 'Could not save design.');if(result.ok)setEditingShed(false);}}>
+     <label className="text-sm font-bold">Shed name<input maxLength={18} required value={shedName} onChange={e=>setShedName(e.target.value)} className="ml-2 w-32 rounded-lg border p-2"/></label>
+     <label className="text-sm font-bold">Roof<select value={shedRoof} onChange={e=>setShedRoof(e.target.value as typeof shedRoof)} className="ml-2 rounded-lg border bg-white p-2"><option value="red">Red</option><option value="green">Green</option><option value="blue">Blue</option></select></label>
+     <button className="rounded-lg bg-[#28743b] px-3 py-2 font-bold text-white">Save</button><button type="button" className="px-2 py-2 underline" onClick={()=>setEditingShed(false)}>Cancel</button>
+    </form>}
     {c.villageShed && !snap.cloudFieldReady && !placingShed && <button className={btn+' bg-white'} onClick={()=>{setPlacingShed(true);setNotice('Choose a new shed location. Moving is free.');}}>Move supply shed</button>}
     {placingShed && <div className="flex flex-wrap items-center gap-2 rounded-xl bg-[#fffdf1] p-2" aria-label="Choose shed location"><span className="font-bold">Choose a location</span>{shedSites.map(site=><button key={site.id} className="rounded-lg bg-[#f4cf71] px-3 py-2 font-bold" onClick={()=>buildShed(site.id)}>{site.label}</button>)}<button className="px-2 py-2 underline" onClick={()=>setPlacingShed(false)}>Cancel</button></div>}
     <button className={btn+' bg-[#28743b] text-white'} onClick={onBuild}>Build a product</button>
