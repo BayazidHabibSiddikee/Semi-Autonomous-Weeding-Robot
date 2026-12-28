@@ -25,6 +25,7 @@ const BUILD_SLOTS := 8
 const YARD_EXPANSION_COSTS := [110,180]
 const YARD_EXPANSION_LEVELS := [3,4]
 const BUILD_DAYS := [0,1,2,3]
+const BUILD_SECONDS_PER_DAY := 60
 # Order matches blood/economy/rules.blood.
 const REGIONS := ["Bangladesh","India","Netherlands"]
 const PARTS := {
@@ -267,6 +268,7 @@ func upkeep_today() -> int:
 	return maxi(1,mini(upkeep-solar,ceili(float(upkeep)*(1.0-reduction))))
 
 func advance_day() -> String:
+	sync_projects()
 	lesson_event("advance")
 	var upkeep := upkeep_today()
 	var paid := mini(coins,upkeep)
@@ -294,10 +296,9 @@ func advance_day() -> String:
 	for building in buildings:
 		if int(building.get("days_left",0)) > 0:
 			building.days_left = int(building.days_left)-1
+			building.ready_at = float(building.get("ready_at",Time.get_unix_time_from_system())) - BUILD_SECONDS_PER_DAY
 			if int(building.days_left) == 0:
-				building.level = int(building.pending_level)
-				building.pending_level = 0
-				building.project_paid = 0
+				_complete_project(building)
 				completed += 1
 	var note := "Day advanced. Expenses: %d coins%s." % [upkeep, " (unpaid balance added)" if paid < upkeep else ""]
 	note += " Shed collected %d plot(s)." % collected if collected > 0 else ""
@@ -633,12 +634,48 @@ func upgrade_building(kind: String, slot: int = -1) -> String:
 		return "Need %d more coins." % (cost-coins)
 	coins -= cost
 	_start_project(index,current+1,cost)
-	return "%s upgrade started · %d day(s). Advance the day to finish." % [BUILDINGS[kind].name,BUILD_DAYS[current+1]]
+	return "%s upgrade started. It will finish automatically." % BUILDINGS[kind].name
 
 func _start_project(index: int, target: int, paid: int) -> void:
 	buildings[index].pending_level = target
 	buildings[index].days_left = BUILD_DAYS[target]
 	buildings[index].project_paid = paid
+	buildings[index].ready_at = Time.get_unix_time_from_system() + BUILD_DAYS[target]*BUILD_SECONDS_PER_DAY
+
+func _complete_project(building: Dictionary) -> void:
+	building.level = int(building.pending_level)
+	building.pending_level = 0
+	building.days_left = 0
+	building.project_paid = 0
+	building.erase("ready_at")
+
+func project_seconds(slot: int, now: float = -1.0) -> int:
+	var index := slot_building(slot)
+	if index < 0 or int(buildings[index].get("days_left",0)) <= 0:
+		return 0
+	if now < 0:
+		now = Time.get_unix_time_from_system()
+	return maxi(0,ceili(float(buildings[index].get("ready_at",now))-now))
+
+## Returns the number of projects whose displayed stage changed.
+func sync_projects(now: float = -1.0) -> int:
+	if now < 0:
+		now = Time.get_unix_time_from_system()
+	var changed := 0
+	for building in buildings:
+		var days := int(building.get("days_left",0))
+		if days <= 0:
+			continue
+		var remaining := float(building.get("ready_at",now + days*BUILD_SECONDS_PER_DAY)) - now
+		var next_days := clampi(ceili(remaining / BUILD_SECONDS_PER_DAY),0,days)
+		if next_days == days:
+			continue
+		changed += 1
+		if next_days == 0:
+			_complete_project(building)
+		else:
+			building.days_left = next_days
+	return changed
 
 func cancel_project(slot: int) -> String:
 	var index := slot_building(slot)
@@ -652,6 +689,7 @@ func cancel_project(slot: int) -> String:
 		buildings[index].days_left = 0
 		buildings[index].pending_level = 0
 		buildings[index].project_paid = 0
+		buildings[index].erase("ready_at")
 	return "Project canceled. Refunded %d coins." % refund
 
 func building_effect(kind: String, level_value: int) -> String:
@@ -690,7 +728,7 @@ func place_building(kind: String, slot: int, rotation: int, moving: bool, source
 	coins -= int(spec.cost)
 	buildings.append({"kind":kind,"slot":slot,"rotation":posmod(rotation,4),"level":0})
 	_start_project(buildings.size()-1,1,int(spec.cost))
-	return "%s construction started. Advance the day to finish." % spec.name
+	return "%s construction started. It will finish automatically." % spec.name
 
 func building_refund(kind: String, slot: int = -1) -> int:
 	var index := _building_at(kind,slot)
@@ -1036,6 +1074,8 @@ func load_game() -> void:
 				assembly = design.assembly
 				controller = str(design.controller)
 				program = clean_program(design.get("program",DEFAULT_PROGRAM))
+		var migrated_projects := false
+		var now := Time.get_unix_time_from_system()
 		var stored_buildings: Variant = data.get("buildings",[])
 		buildings = []
 		var used_slots: Array = []
@@ -1060,6 +1100,9 @@ func load_game() -> void:
 					record.pending_level = target
 					record.days_left = clampi(int(item.days_left),1,BUILD_DAYS[target])
 					record.project_paid = base if target in [1,3] else ceili(float(base)/2.0)
+					var latest := now + int(record.days_left)*BUILD_SECONDS_PER_DAY
+					record.ready_at = minf(float(item.get("ready_at",latest)),latest)
+					migrated_projects = migrated_projects or not item.has("ready_at")
 				elif current == 0:
 					continue
 				buildings.append(record)
@@ -1070,4 +1113,7 @@ func load_game() -> void:
 		var stored_hints: Variant = data.get("hints",[])
 		if stored_hints is Array:
 			hint_keys = stored_hints.filter(func(key: Variant) -> bool: return key is String and key.length() < 80)
+		var updated_projects := sync_projects(now)
+		if migrated_projects or updated_projects > 0:
+			save_game()
 		return

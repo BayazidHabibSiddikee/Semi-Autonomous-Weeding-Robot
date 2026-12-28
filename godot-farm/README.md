@@ -23,9 +23,10 @@ plot when a batch is available.
 Use **Build** to place an irrigation station or harvest shed from level 2, or a
 grain silo from level 3. Tap a yard spot or use Next spot, rotate and confirm.
 From level 2, tap a marked empty yard pad to choose what to build there.
-New buildings take one game day; upgrades to levels 2 and 3 take two and
-three days. Advance the day from Build or Farm office to progress projects.
-Upkeep applies on each advance. Scaffolding shows remaining days; canceling
+New buildings take one minute; upgrades to levels 2 and 3 take two and
+three minutes. Timers continue while the game is closed. Advancing the day
+from Build or Farm office removes one minute from each project and charges
+upkeep. Scaffolding shows the remaining time; canceling
 a project refunds its payment and keeps the previous building level.
 Buildings can be moved or sold for half their cost. The station waters all
 planted plots, the shed harvests all ripe plots, and the silo adds 10% to crop

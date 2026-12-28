@@ -147,6 +147,10 @@ var build_slot := 0
 var build_rotation := 0
 var build_moving := false
 var build_source_slot := -1
+var project_poll := 0.0
+var catalog_open := false
+var project_tags: Dictionary = {}
+var catalog_project_tags: Dictionary = {}
 var catalog_focus := -1
 var catalog_target := -1
 var build_confirm: Button
@@ -715,7 +719,28 @@ func _show_hint(text: String) -> void:
 	hint.add_theme_color_override("font_color",Color("#203829"))
 	overlay_body.add_child(hint)
 
+func _project_clock(slot: int) -> String:
+	var seconds: int = career.project_seconds(slot)
+	return "%d:%02d" % [floori(float(seconds)/60.0),seconds%60]
+
 func _process(delta: float) -> void:
+	project_poll += delta
+	if project_poll >= 1.0:
+		project_poll = 0.0
+		var changed: int = career.sync_projects()
+		if changed > 0:
+			career.save_game()
+			_refresh("Building work progressed.")
+			if catalog_open and is_instance_valid(overlay_body):
+				_fill_build_catalog()
+		for slot in project_tags:
+			var tag: Label3D = project_tags[slot]
+			if is_instance_valid(tag) and not tag.is_queued_for_deletion():
+				tag.text = _project_clock(int(slot))
+		for slot in catalog_project_tags:
+			var tag: Label = catalog_project_tags[slot]
+			if is_instance_valid(tag) and not tag.is_queued_for_deletion():
+				tag.text = str(tag.get_meta("prefix")) + _project_clock(int(slot))
 	if OS.has_feature("web"):
 		web_command_poll += delta
 		if web_command_poll >= 0.3:
@@ -1261,6 +1286,7 @@ func _draw_buildings() -> void:
 		return
 	building_key = key
 	_clear(building_root)
+	project_tags.clear()
 	if career.level() >= 2:
 		var pad := Models.material(Color("#a99a70"),0.97)
 		var locked_pad := Models.material(Color("#777c63"),0.98)
@@ -1294,7 +1320,8 @@ func _draw_buildings() -> void:
 		building_root.add_child(model)
 		if days_left > 0:
 			var tag := Label3D.new()
-			tag.text = "%d day(s)" % days_left
+			tag.text = _project_clock(int(item.slot))
+			project_tags[int(item.slot)] = tag
 			tag.font_size = 32
 			tag.pixel_size = 0.009
 			tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -1313,6 +1340,7 @@ func _draw_buildings() -> void:
 func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1) -> void:
 	if not _open_panel("Farm buildings" if focus_slot >= 0 else "Build on your farm"):
 		return
+	catalog_open = true
 	catalog_focus = focus_slot
 	catalog_target = target_slot
 	_fill_build_catalog()
@@ -1389,6 +1417,7 @@ func _open_build_modules(slot: int) -> void:
 			overlay_body.add_child(effect)
 
 func _fill_build_catalog() -> void:
+	catalog_project_tags.clear()
 	_clear(overlay_body)
 	if catalog_focus >= 0:
 		var all := _button("All buildings")
@@ -1415,7 +1444,7 @@ func _fill_build_catalog() -> void:
 			projects = true
 	if projects:
 		var progress := Label.new()
-		progress.text = "Construction progresses when you advance the day. Upkeep also applies."
+		progress.text = "Buildings finish automatically. Advance the day to speed them up; upkeep applies."
 		progress.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		progress.add_theme_color_override("font_color",Color("#536444"))
 		overlay_body.add_child(progress)
@@ -1484,7 +1513,10 @@ func _fill_build_catalog() -> void:
 			var days := int(career.buildings[index].get("days_left",0))
 			title.text = "%s · Spot %d · Lv %d" % [spec.name,slot+1,current]
 			if days > 0:
-				title.text = "%s · Spot %d · %d day(s) left" % [spec.name,slot+1,days]
+				var prefix := "%s · Spot %d · " % [spec.name,slot+1]
+				title.text = prefix + _project_clock(slot)
+				title.set_meta("prefix",prefix)
+				catalog_project_tags[slot] = title
 			title.add_theme_color_override("font_color",Color("#203829"))
 			card.add_child(title)
 			var effect := Label.new()
@@ -2809,6 +2841,8 @@ func _fill_snap_controls() -> void:
 	row.add_child(attach)
 
 func _close_workshop() -> void:
+	catalog_open = false
+	catalog_project_tags.clear()
 	panel_is_workshop = false
 	if is_instance_valid(overlay):
 		hud.remove_child(overlay)
