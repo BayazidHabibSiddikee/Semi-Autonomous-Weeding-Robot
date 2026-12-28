@@ -1,0 +1,37 @@
+// Visual material response only. Values are percentages, not calibrated soil measurements.
+pub fn clamp_moisture(moisture: u64) -> u64 {
+    if moisture > 100 { 100 } else { moisture }
+}
+
+pub fn soil_brightness_percent(moisture: u64) -> u64 {
+    let bounded = clamp_moisture(moisture)
+    100 - (bounded * 48 / 100)
+}
+
+pub fn soil_roughness_percent(moisture: u64) -> u64 {
+    let bounded = clamp_moisture(moisture)
+    98 - (bounded * 28 / 100)
+}
+
+test "dry and saturated soil have bounded visual values" {
+    assert soil_brightness_percent(0) == 100
+    assert soil_brightness_percent(100) == 52
+    assert soil_roughness_percent(0) == 98
+    assert soil_roughness_percent(100) == 70
+}
+
+test "values above saturation are clamped" {
+    assert soil_brightness_percent(150) == soil_brightness_percent(100)
+    assert soil_roughness_percent(150) == soil_roughness_percent(100)
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("[")?
+    for i in 0..101 {
+        if i > 0 { std.sys.Stdio.write_out(",")? }
+        let brightness = soil_brightness_percent(i)
+        let roughness = soil_roughness_percent(i)
+        std.sys.Stdio.write_out("{\"brightness\":$brightness,\"roughness\":$roughness}")?
+    }
+    std.sys.Stdio.write_out("]\n")?
+}
