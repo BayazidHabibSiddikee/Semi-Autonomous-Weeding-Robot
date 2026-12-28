@@ -958,16 +958,18 @@ func _focus_next_task(after_sale: bool = false) -> void:
 		selected = empty
 
 func _batch_action() -> Dictionary:
-	if career.level() < 2 or career.crates > 0:
+	if career.crates > 0:
 		return {}
 	var state: String = career.plots[selected]
+	if career.level() < 2 and not (state == "empty" and career.deployed_tool(2)):
+		return {}
 	if state == "empty":
 		var plan: Array[int] = career.planting_plan(selected)
-		if plan.size() > 1:
+		if plan.size() > 1 or (not plan.is_empty() and career.deployed_tool(2)):
 			var cost := 0
 			for index in plan:
 				cost += career.seed_cost(index)
-			return {"state":state,"count":plan.size(),"cost":cost}
+			return {"state":state,"count":plan.size(),"cost":cost,"rover":career.deployed_tool(2)}
 	elif state == "planted" and career.building_level("irrigation") < 2 and not career.has_farm_machine("pump") and not career.deployed_tool(0):
 		var count: int = career.plots.count(state)
 		if count > 1:
@@ -981,6 +983,8 @@ func _batch_action() -> Dictionary:
 func _batch_label(batch: Dictionary) -> String:
 	match batch.state:
 		"empty":
+			if bool(batch.get("rover",false)):
+				return "Rover sow %s · %d plot(s) · %d coins" % [Career.CROP_NAMES[career.selected_crop],batch.count,batch.cost]
 			return "Plant %s · %d plots · %d coins" % [Career.CROP_NAMES[career.selected_crop],batch.count,batch.cost]
 		"planted":
 			return "Water %d plots" % batch.count
@@ -1076,6 +1080,9 @@ func _act(single_plot: bool = false) -> void:
 	if is_instance_valid(overlay):
 		return
 	if career.crates == 0:
+		if not single_plot and career.plots[selected] == "empty" and career.deployed_tool(2) and not career.planting_plan(selected).is_empty():
+			_start_farm_work(2,selected)
+			return
 		if career.plots[selected] == "planted" and career.building_level("irrigation") < 2 and career.deployed_tool(0):
 			_start_farm_work(0,selected)
 			return
@@ -2369,6 +2376,8 @@ func _draw_snap_markers() -> void:
 				Models.box(preview_pivot,Vector3(0.18,0.15,0.20),at+Vector3(0,0.16,0),ghost)
 			"tool":
 				Models.box(preview_pivot,Vector3(0.20,0.10,0.13),at+Vector3(-0.18,0.08,0),ghost)
+				if part_choice == 2:
+					Models.box(preview_pivot,Vector3(0.18,0.16,0.19),at+Vector3(-0.12,0.18,0),ghost)
 	for i in range(guided_slots.size()):
 		var at := _snap_position(guided_slots[i])
 		Models.cylinder(preview_pivot,0.065 if i == guided_index else 0.05,0.055,at,gold if i == guided_index else green)
@@ -2766,7 +2775,7 @@ func _fill_quick_builder() -> void:
 			workshop_controls.add_child(priority)
 	else:
 		if Career.PARTS[category].size() > 1:
-			var choices := HBoxContainer.new()
+			var choices: Container = HFlowContainer.new() if category == "tool" else HBoxContainer.new()
 			workshop_controls.add_child(choices)
 			for choice in range(Career.PARTS[category].size()):
 				var spec: Dictionary = Career.PARTS[category][choice]
@@ -2787,7 +2796,7 @@ func _fill_quick_builder() -> void:
 			var descriptions := {"frame":"Timber is light; steel carries more load.",
 				"drive":"Wide wheels add grip and torque, with extra weight.",
 				"sensor":"Camera reads color; lidar measures distance.",
-				"tool":"Nozzles water plots; claws collect ripe crops."}
+				"tool":"Nozzles water, claws harvest, and hoppers sow selected seeds."}
 			tradeoff.text = descriptions[category]
 			tradeoff.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			tradeoff.add_theme_color_override("font_color",Color("#536444"))
@@ -2993,7 +3002,7 @@ func _fill_quick_customize() -> void:
 				_fill_workshop()
 			)
 			categories.add_child(choose)
-		var variants := HBoxContainer.new()
+		var variants: Container = HFlowContainer.new() if part_category == "tool" else HBoxContainer.new()
 		workshop_controls.add_child(variants)
 		for choice in range(Career.PARTS[part_category].size()):
 			var spec: Dictionary = Career.PARTS[part_category][choice]
@@ -3303,13 +3312,19 @@ func _rover_visual(parent: Node3D, supplied_parts: Array = []) -> void:
 				elif parent == work_rover:
 					work_wheels.append(wheel)
 			"tool":
-				var tool_color := Models.material(Color("#388d9c") if int(part.choice) == 0 else Color("#d69b39"),0.55,0.35)
+				var choice := int(part.choice)
+				var colors := [Color("#388d9c"),Color("#d69b39"),Color("#69904b")]
+				var tool_color := Models.material(colors[choice],0.55,0.35)
 				Models.box(parent,Vector3(0.14,0.09,0.13),at+Vector3(-0.16,0.08,0),tool_color)
-				if int(part.choice) == 0:
+				if choice == 0:
 					Models.cylinder(parent,0.035,0.16,at+Vector3(-0.23,0.10,0),steel).rotation.z = PI/2
-				else:
+				elif choice == 1:
 					for side in [-1,1]:
 						Models.box(parent,Vector3(0.14,0.035,0.035),at+Vector3(-0.25,0.08,side*0.065),steel)
+				else:
+					Models.box(parent,Vector3(0.18,0.16,0.19),at+Vector3(-0.12,0.18,0),tool_color)
+					Models.box(parent,Vector3(0.20,0.025,0.21),at+Vector3(-0.12,0.27,0),steel)
+					Models.cylinder(parent,0.035,0.12,at+Vector3(-0.22,0.05,0),steel)
 			"sensor":
 				if int(part.choice) == 0:
 					Models.box(parent,Vector3(0.18,0.15,0.20),at+Vector3(0,0.16,0),steel)
@@ -3356,6 +3371,11 @@ func _route_to_plot(index: int, from: Vector3) -> Array[Vector3]:
 	]
 
 func _start_farm_work(kind: int, index: int) -> void:
+	if kind < 0 or kind > 2 or index < 0 or index >= career.plots.size():
+		return
+	var expected := ["planted","ripe","empty"]
+	if career.plots[index] != expected[kind] or (kind == 2 and career.planting_plan(index).is_empty()):
+		return
 	var id := career.deployed_for_tool(kind)
 	if farm_working or driving or id == 0:
 		return
@@ -3380,21 +3400,25 @@ func _start_farm_work(kind: int, index: int) -> void:
 	work_cursor = 0
 	work_count = 0
 	work_targets = [index]
-	var wanted := "planted" if kind == 0 else "ripe"
-	for i in range(career.plots.size()):
-		if i != index and career.plots[i] == wanted:
-			work_targets.append(i)
+	if kind == 2:
+		work_targets = career.planting_plan(index)
+	else:
+		var wanted := "planted" if kind == 0 else "ripe"
+		for i in range(career.plots.size()):
+			if i != index and career.plots[i] == wanted:
+				work_targets.append(i)
 	work_path = _route_to_plot(index,work_park)
 	work_waypoint = 0
 	work_effect = Node3D.new()
 	rover_root.add_child(work_effect)
 	work_effect.visible = false
 	var particle := SphereMesh.new()
-	particle.radius = 0.035 if kind == 0 else 0.065
+	particle.radius = 0.035 if kind != 1 else 0.065
 	particle.height = particle.radius*2.0
 	particle.radial_segments = 6
 	particle.rings = 3
-	var particle_mat := Models.material(Color("#72c7ed") if kind == 0 else Color("#e9b84b"),0.42)
+	var particle_colors := [Color("#72c7ed"),Color("#e9b84b"),Color("#b68b4b")]
+	var particle_mat := Models.material(particle_colors[kind],0.42)
 	for i in range(9):
 		var drop := MeshInstance3D.new()
 		drop.mesh = particle
@@ -3412,7 +3436,10 @@ func _commit_farm_work(refresh_scene: bool = true) -> void:
 	var coins_before: int = career.coins
 	var crates_before: int = career.crates
 	work_done = true
-	work_note = career.water(work_index) if work_kind == 0 else career.harvest(work_index)
+	match work_kind:
+		0: work_note = career.water(work_index)
+		1: work_note = career.harvest(work_index)
+		2: work_note = career.plant(work_index)
 	work_count += 1
 	career.save_game()
 	if refresh_scene:
@@ -3429,7 +3456,8 @@ func _finish_farm_work() -> void:
 		work_index = work_targets[work_cursor]
 		work_done = false
 		_commit_farm_work(false)
-	var summary := "Rover %s %d plot(s)." % ["watered" if work_kind == 0 else "harvested",work_count]
+	var verbs := ["watered","harvested","planted"]
+	var summary := "Rover %s %d plot(s)." % [verbs[work_kind],work_count]
 	farm_working = false
 	camera_returning = true
 	work_wheels.clear()
@@ -3456,8 +3484,8 @@ func _tick_farm_work(delta: float) -> void:
 		var rover_tip := work_rover.position + Vector3.UP*0.15
 		for i in range(work_drops.size()):
 			var t := fposmod(work_elapsed*1.4 + float(i)/float(work_drops.size()),1.0)
-			var start := rover_tip if work_kind == 0 else plot
-			var end := plot if work_kind == 0 else rover_tip
+			var start := plot if work_kind == 1 else rover_tip
+			var end := rover_tip if work_kind == 1 else plot
 			work_drops[i].position = start.lerp(end,t) + Vector3.UP*sin(t*PI)*0.38
 		if work_elapsed >= 1.0:
 			_commit_farm_work()

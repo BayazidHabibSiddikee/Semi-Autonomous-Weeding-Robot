@@ -32,7 +32,7 @@ const PARTS := {
 	"frame": [{"name":"Timber frame","cost":8,"mass":12.0}, {"name":"Steel frame","cost":16,"mass":20.0}],
 	"drive": [{"name":"Small wheels","cost":6,"mass":4.0}, {"name":"Wide wheels","cost":10,"mass":7.0}],
 	"sensor": [{"name":"Camera","cost":10,"mass":1.0}, {"name":"Lidar","cost":18,"mass":2.0}],
-	"tool": [{"name":"Water nozzle","cost":12,"mass":2.0}, {"name":"Harvest claw","cost":18,"mass":3.0}]
+	"tool": [{"name":"Water nozzle","cost":12,"mass":2.0}, {"name":"Harvest claw","cost":18,"mass":3.0}, {"name":"Seed hopper","cost":16,"mass":3.0}]
 }
 var coins := 30
 var day := 1

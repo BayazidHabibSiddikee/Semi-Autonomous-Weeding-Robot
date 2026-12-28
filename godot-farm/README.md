@@ -67,8 +67,8 @@ step. After a successful drive test, produce a copy for sale. The workshop
 shows the cost and proceeds after regional tax. One order can run at a time;
 advancing the day sells it automatically. The order survives a save or a
 change to the original design.
-Use **Customize shape** to add parts to a finished rover or select and remove
-parts in the 3D preview. Changes require another drive test. **My rovers**
+Use **Customize shape** to add, move or remove parts in the 3D preview.
+Changes require another drive test before updating the farm rover. **My rovers**
 lets you name, create and switch designs.
 Run the drive test and deploy from the same guided flow. Earn coins by selling
 crops when a part is out of reach. Advanced editor opens the design library,
@@ -86,9 +86,11 @@ rolling resistance and total mass affect acceleration. Frames have payload
 limits; overloaded designs cannot pass verification. Farm travel speed also
 depends on wheel grip and soil moisture. These are approximate game models,
 not calibrated engineering predictions. An optional starter layout costs 30 coins and can be
-modified afterward. Add a water nozzle or harvest claw, pass a drive test,
+modified afterward. Add a water nozzle, harvest claw or seed hopper, pass a drive test,
 then deploy the design to work plots. The rover visits every eligible plot,
-uses its tool and returns to the track. Choose Finish rover work now to complete
+uses its tool and returns to the track. Seed hoppers sow the selected crop on
+affordable empty plots; the action shows the total seed cost before starting.
+Choose Finish rover work now to complete
 the queue immediately. Deploy up to three designs at once with **Build another
 rover**. The first deployed rover with the matching tool handles a job. Tap a
 parked rover to open its design, change its priority or remove it from the farm.
