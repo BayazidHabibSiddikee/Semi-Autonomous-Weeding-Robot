@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Box, Cpu, RotateCcw, Save, Trash2, CircleDot, Battery, Camera, CircuitBoard } from 'lucide-react';
 import { buildReadiness } from '../game/buildReadiness';
 import { careerEconomyStore } from '../services/careerEconomyService';
-import { canSnapAtCell, createStarterSnapGridBlocks, solveSnapGridEngineering, SNAP_GRID_PART_CATALOG, type SnapGridBlock, type SnapGridPartId } from '../game/snapGridBuilderEngine';
+import { canSnapAtCell, createStarterSnapGridBlocks, solveSnapGridEngineering, getSnapGridPartMinStage, SNAP_GRID_PART_CATALOG, type SnapGridBlock, type SnapGridPartId } from '../game/snapGridBuilderEngine';
 
 const parts: {id:SnapGridPartId; label:string; icon:typeof Box; color:string}[] = [
  {id:'frame_beam_1u',label:'Frame',icon:Box,color:'#b69a6a'},
@@ -19,6 +19,7 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
  const [part,setPart]=useState<SnapGridPartId>('frame_beam_1u');
  const [remove,setRemove]=useState(false);
  const [moreParts,setMoreParts]=useState(false);
+ const [buying,setBuying]=useState(false);
  const [layer,setLayer]=useState(1);
  const [rotation,setRotation]=useState<0|1|2|3>(0);
  const [name,setName]=useState('My rover');
@@ -32,6 +33,8 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
   .map(item=>({id:item.id,label:item.shortName,icon:Box,color:item.colorHex}));
  const palette=moreParts ? [...parts,...expandedParts] : parts;
  const unlocked=snap.career.unlockedParts.includes(part);
+ const selectedSpec=SNAP_GRID_PART_CATALOG[part];
+ const requiredStage=getSnapGridPartMinStage(part);
  const checks=useMemo(()=>buildReadiness(blocks,solveSnapGridEngineering(blocks),snap.career.unlockedParts,'harvest'),[blocks,snap.career.unlockedParts]);
  const nextCheck=checks.find(check=>!check.passed);
  const suggestedPart=[...parts,...expandedParts].find(item=>item.id===nextCheck?.partId);
@@ -89,6 +92,16 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
     <button onClick={useStarter} className="rounded-xl bg-[#f4cf71] px-3 py-2 text-sm font-bold">Start with a rover</button>
    </div>
    <div className="mb-3 flex flex-wrap items-center gap-2 text-sm"><span className="font-bold">Height</span>{[0,1,2,3].map(h=><button key={h} aria-pressed={layer===h} onClick={()=>setLayer(h)} className={`rounded-lg px-3 py-1 font-bold ${layer===h?'bg-[#28743b] text-white':'bg-white'}`}>{h+1}</button>)}<button type="button" className="ml-auto rounded-lg bg-white px-3 py-2 font-bold" onClick={()=>setRotation(((rotation+1)%4) as 0|1|2|3)} aria-label={`Rotate selected part, currently ${rotation*90} degrees`}>Rotate · {rotation*90}°</button></div>
+   <section className="mb-3 flex flex-wrap items-center gap-2 rounded-xl bg-white p-3 text-sm" aria-label="Selected part">
+    <div className="min-w-0 flex-1"><p className="font-bold">{selectedSpec.shortName} {unlocked?'· Owned':`· ${selectedSpec.costFc} coins`}</p>
+     <p className="text-xs text-[#52694b]">{selectedSpec.description}</p>
+     {!unlocked && requiredStage>snap.career.farmStage && <p className="text-xs font-semibold text-amber-800">Requires farm stage {requiredStage}.</p>}
+     {!unlocked && snap.career.coins<selectedSpec.costFc && <p className="text-xs font-semibold text-amber-800">Need {selectedSpec.costFc-snap.career.coins} more coins.</p>}
+    </div>
+    {!unlocked && <button disabled={buying || requiredStage>snap.career.farmStage || snap.career.coins<selectedSpec.costFc} className="rounded-lg bg-[#f4cf71] px-3 py-2 font-bold disabled:opacity-45" onClick={async()=>{
+     setBuying(true);try{const r=await careerEconomyStore.buyPart(part);setMessage(r.ok?'Part unlocked.':r.reason ?? 'Cannot buy part.');}finally{setBuying(false);}
+    }}>Unlock</button>}
+   </section>
    <div className="grid gap-4 sm:grid-cols-[1fr_175px]">
     <div className="order-2 rounded-2xl border-4 border-[#7b9b59] bg-[#aacb79] p-2 sm:order-1">
      <div className="grid grid-cols-7 gap-1">
@@ -109,7 +122,6 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
     <div className="order-1 flex gap-2 overflow-x-auto pb-1 sm:order-2 sm:max-h-[27rem] sm:block sm:space-y-2 sm:overflow-y-auto">
      {palette.map(p=><button key={p.id} onClick={()=>{setPart(p.id);setRemove(false);}} className={`flex shrink-0 items-center gap-2 rounded-xl border-2 px-3 py-2 text-left text-sm font-bold sm:w-full ${part===p.id&&!remove?'border-[#28743b] bg-[#e2efc8]':'border-transparent bg-white'}`}><p.icon size={19}/>{p.label}{!snap.career.unlockedParts.includes(p.id)&&' 🔒'}</button>)}
      <button type="button" onClick={()=>setMoreParts(!moreParts)} className="shrink-0 rounded-xl border border-[#93ac79] bg-white px-3 py-2 text-sm font-bold sm:w-full">{moreParts?'Fewer parts':'More parts'}</button>
-     {!unlocked&&<button className="shrink-0 rounded-lg bg-[#f4cf71] p-2 text-sm font-bold sm:w-full" onClick={async()=>{const r=await careerEconomyStore.buyPart(part);setMessage(r.ok?'Part unlocked.':r.reason ?? 'Cannot buy part.');}} >Buy {SNAP_GRID_PART_CATALOG[part].name} · {SNAP_GRID_PART_CATALOG[part].costFc} coins</button>}
     </div>
    </div>
    <svg viewBox="0 0 320 150" className="mt-3 h-32 w-full rounded-xl bg-[#dfe9cc]" aria-label="Live three dimensional design preview">
