@@ -59,6 +59,11 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
  useEffect(()=>careerEconomyStore.subscribe(()=>setSnap(careerEconomyStore.getSnapshot())),[]);
  const c=snap.career, batch=c.cropBatches[selected], need=cropRequirements(batch?.cropId ?? crop,batch?.countryId ?? c.countryId);
  const ready=isCropReady(batch);
+ const needsSeeds=!batch && c.seedsStock<1;
+ const needsWater=Boolean(batch && !ready && need && c.waterReserveL<need.dailyLitres);
+ const starterNeed=cropRequirements('tomato',c.countryId);
+ const canRecover=!snap.cloudFieldReady && Object.keys(c.cropBatches).length===0 && Boolean(starterNeed) &&
+   (c.seedsStock<1 || c.waterReserveL<(starterNeed?.dailyLitres ?? 0)*(starterNeed?.days ?? 0));
  const saleQuote=CROP_MARKET_QUOTES.find(q=>c.cropInventory[q.cropId]>0);
  const salePrice=saleQuote ? cropMarketPrice(saleQuote,c,snap.cloudFieldReady) : 0;
  const remainingWeeds=batch ? Array.from({length:5},(_,i)=>i).filter(i=>!c.claimedRewardIds.includes(weedKey(batch.id,i))) : [];
@@ -168,7 +173,19 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
     </div>
     <div className="flex flex-wrap items-center gap-2">
      {batch && remainingWeeds.length>0 && <button disabled={busy} className={btn+' bg-[#e7daa0]'} onClick={()=>void clearWeed(selected,batch.id,remainingWeeds[0])}>Clear weed ({remainingWeeds.length})</button>}
-     <button disabled={busy} className={btn+' bg-[#28743b] text-white'} onClick={()=>void act()}>{snap.cloudFieldReady?'Open Field Lab':ready?'Harvest':batch?'Water crop':'Plant crop'}</button>
+     {needsWater && c.coins<35 && !snap.cloudFieldReady && <button disabled={busy} className={btn+' bg-white'} onClick={async()=>{
+      if(!window.confirm('Remove this crop? Its progress will be lost.')) return;
+      setBusy(true);try{const r=await careerEconomyStore.performCropCare({command:'clear_crop',plotId:selected});setNotice(r.ok?'Crop removed. Restore starter supplies if your farm is empty.':r.reason ?? 'Could not remove crop.');}finally{setBusy(false);}
+     }}>Remove crop</button>}
+     {canRecover && <button disabled={busy} className={btn+' bg-[#e7daa0]'} onClick={async()=>{
+      setBusy(true);try{const r=await careerEconomyStore.performCropCare({command:'nursery_rescue',plotId:selected});
+       setNotice(r.ok?'Starter seeds and water restored.':r.reason ?? 'Recovery unavailable.');}finally{setBusy(false);}
+     }}>Restore starter supplies</button>}
+     {!snap.cloudFieldReady && (needsSeeds || needsWater) && <button disabled={busy || snap.cloudFieldReady} className={btn+' bg-[#f4cf71]'} onClick={async()=>{
+      setBusy(true);try{const kind=needsSeeds?'seeds':'water';const r=await careerEconomyStore.buySupplies(kind,needsSeeds?20:250,needsSeeds?45:35);
+       setNotice(r.ok ? (needsSeeds?'Seeds added.':'Water refilled.') : r.reason ?? 'Purchase unavailable.');}finally{setBusy(false);}
+     }}>{needsSeeds?'Buy 20 seeds · 45 coins':'Refill water · 35 coins'}</button>}
+     <button disabled={busy || (!snap.cloudFieldReady && (needsSeeds || needsWater))} className={btn+' bg-[#28743b] text-white'} onClick={()=>void act()}>{snap.cloudFieldReady?'Open Field Lab':ready?'Harvest':batch?'Water crop':'Plant crop'}</button>
      {saleQuote && <button disabled={busy} className={btn+' bg-[#f4cf71]'} onClick={async()=>{
       setBusy(true);
       try {const ok=await careerEconomyStore.sellCropCrate(saleQuote.cropId,saleQuote.label,salePrice);
