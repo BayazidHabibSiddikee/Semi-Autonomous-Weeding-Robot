@@ -85,7 +85,7 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
    </div>
    <div className="mb-3 flex items-center gap-2 text-sm"><span className="font-bold">Height</span>{[0,1,2,3].map(h=><button key={h} aria-pressed={layer===h} onClick={()=>setLayer(h)} className={`rounded-lg px-3 py-1 font-bold ${layer===h?'bg-[#28743b] text-white':'bg-white'}`}>{h+1}</button>)}</div>
    <div className="grid gap-4 sm:grid-cols-[1fr_175px]">
-    <div className="rounded-2xl border-4 border-[#7b9b59] bg-[#aacb79] p-2">
+    <div className="order-2 rounded-2xl border-4 border-[#7b9b59] bg-[#aacb79] p-2 sm:order-1">
      <div className="grid grid-cols-7 gap-1">
       {Array.from({length:49},(_,i)=>{
        const x=i%7-3,z=Math.floor(i/7)-3,b=blocks.find(v=>v.gx===x&&v.gz===z&&v.gy===layer);
@@ -100,9 +100,9 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
       })}
      </div>
     </div>
-    <div className="space-y-2">
-     {parts.map(p=><button key={p.id} onClick={()=>{setPart(p.id);setRemove(false);}} className={`flex w-full items-center gap-2 rounded-xl border-2 p-2 text-left text-sm font-bold ${part===p.id&&!remove?'border-[#28743b] bg-[#e2efc8]':'border-transparent bg-white'}`}><p.icon size={19}/>{p.label}{!snap.career.unlockedParts.includes(p.id)&&' 🔒'}</button>)}
-     {!unlocked&&<button className="w-full rounded-lg bg-[#f4cf71] p-2 text-sm font-bold" onClick={async()=>{const r=await careerEconomyStore.buyPart(part);setMessage(r.ok?'Part unlocked.':r.reason ?? 'Cannot buy part.');}} >Buy {SNAP_GRID_PART_CATALOG[part].name} · {SNAP_GRID_PART_CATALOG[part].costFc} coins</button>}
+    <div className="order-1 flex gap-2 overflow-x-auto pb-1 sm:order-2 sm:block sm:space-y-2 sm:overflow-visible">
+     {parts.map(p=><button key={p.id} onClick={()=>{setPart(p.id);setRemove(false);}} className={`flex shrink-0 items-center gap-2 rounded-xl border-2 px-3 py-2 text-left text-sm font-bold sm:w-full ${part===p.id&&!remove?'border-[#28743b] bg-[#e2efc8]':'border-transparent bg-white'}`}><p.icon size={19}/>{p.label}{!snap.career.unlockedParts.includes(p.id)&&' 🔒'}</button>)}
+     {!unlocked&&<button className="shrink-0 rounded-lg bg-[#f4cf71] p-2 text-sm font-bold sm:w-full" onClick={async()=>{const r=await careerEconomyStore.buyPart(part);setMessage(r.ok?'Part unlocked.':r.reason ?? 'Cannot buy part.');}} >Buy {SNAP_GRID_PART_CATALOG[part].name} · {SNAP_GRID_PART_CATALOG[part].costFc} coins</button>}
     </div>
    </div>
    <svg viewBox="0 0 320 150" className="mt-3 h-32 w-full rounded-xl bg-[#dfe9cc]" aria-label="Live three dimensional design preview">
@@ -135,7 +135,7 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
    }} className="rounded-lg bg-[#28743b] px-4 py-2 font-bold text-white">Try rover in field</button>
    <button onClick={()=>{if(designId) careerEconomyStore.selectActiveBotDesign(designId);onOpenStudio();}} className="rounded-lg bg-[#174D36] px-4 py-2 font-bold text-white">Open Robot Studio</button>
   </div>}
-   <div className="flex flex-wrap gap-2">
+   <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-wrap gap-2 border-t border-[#c5d5af] bg-[#f8f5e7] p-3 shadow-[0_-4px_12px_#283d1b18]">
     <button className="rounded-xl bg-white px-3 py-2" onClick={()=>setRemove(!remove)} aria-pressed={remove}><Trash2 size={17} className="inline"/> {remove?'Finish removing':'Remove'}</button>
     <button className="rounded-xl bg-white px-3 py-2 disabled:opacity-40" disabled={!history.length} onClick={()=>{setBlocks(history[history.length-1]);setHistory(history.slice(0,-1));setSaved(false);setDirty(true);}}><RotateCcw size={17} className="inline"/> Undo</button>
     <input aria-label="Design name" value={name} maxLength={64} onChange={e=>{setName(e.target.value);setSaved(false);setDirty(true);}} className="min-w-0 flex-1 rounded-xl border border-[#b7c9a0] bg-white px-3"/>
