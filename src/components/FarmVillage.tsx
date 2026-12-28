@@ -46,7 +46,7 @@ function Barn({x,y}:{x:number;y:number}) {
   <path d="M15 -14 L34 -8 M34 -26 L15 2" stroke="#f5d49b" strokeWidth="2"/>
  </g>;
 }
-export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onCloud}:{onBuild:()=>void;onSimulator:()=>void;onCareer:()=>void;onMarket:()=>void;onCloud:()=>void}) {
+export default function FarmVillage({onPlay3D,onBuild,onSimulator,onCareer,onMarket,onCloud}:{onPlay3D:()=>void;onBuild:()=>void;onSimulator:()=>void;onCareer:()=>void;onMarket:()=>void;onCloud:()=>void}) {
  const [snap,setSnap]=useState(()=>careerEconomyStore.getSnapshot());
  const [selected,setSelected]=useState('north');
  const [crop,setCrop]=useState('tomato');
@@ -100,7 +100,7 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
   <div className="mx-auto max-w-[1200px] p-3 sm:p-6">
    <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
     <div><p className="text-xs font-bold uppercase tracking-widest text-[#547345]">Farm village</p><h1 className="text-2xl font-black sm:text-3xl">Your farm</h1></div>
-    <div className="flex gap-2"><span className="rounded-full bg-[#fff1ba] px-4 py-2 font-bold">● {c.coins} coins</span>
+    <div className="flex flex-wrap gap-2"><button className={btn+' bg-[#28743b] text-white'} onClick={onPlay3D}>Play 3D farm</button><span className="rounded-full bg-[#fff1ba] px-4 py-2 font-bold">● {c.coins} coins</span>
     <button className={btn+' bg-white'} onClick={onCareer}>Level {c.careerLevel} · Upgrade</button></div>
    </div>
    <div className="overflow-hidden rounded-[24px] border-4 border-[#759a4f] bg-[#a7cf72] shadow-lg">
@@ -185,18 +185,23 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
       setBusy(true);try{const kind=needsSeeds?'seeds':'water';const r=await careerEconomyStore.buySupplies(kind,needsSeeds?20:250,needsSeeds?45:35);
        setNotice(r.ok ? (needsSeeds?'Seeds added.':'Water refilled.') : r.reason ?? 'Purchase unavailable.');}finally{setBusy(false);}
      }}>{needsSeeds?'Buy 20 seeds · 45 coins':'Refill water · 35 coins'}</button>}
-     <button disabled={busy || (!snap.cloudFieldReady && (needsSeeds || needsWater))} className={btn+' bg-[#28743b] text-white'} onClick={()=>void act()}>{snap.cloudFieldReady?'Open Field Lab':ready?'Harvest':batch?'Water crop':'Plant crop'}</button>
+     {!saleQuote && <button disabled={busy || (!snap.cloudFieldReady && (needsSeeds || needsWater))} className={btn+' bg-[#28743b] text-white'} onClick={()=>void act()}>{snap.cloudFieldReady?'Open Field Lab':ready?'Harvest':batch?'Water crop':'Plant crop'}</button>}
      {saleQuote && <button disabled={busy} className={btn+' bg-[#f4cf71]'} onClick={async()=>{
       setBusy(true);
       try {const ok=await careerEconomyStore.sellCropCrate(saleQuote.cropId,saleQuote.label,salePrice);
        setNotice(ok?`Sold ${saleQuote.label} for ${salePrice} coins.`:'Sale could not be completed.');}
       finally {setBusy(false);}
      }}>Sell {saleQuote.label} · {salePrice} coins</button>}
-     <button className={btn+' bg-white'} onClick={onMarket}>Market</button>
+     <button className={btn+' bg-[#28743b] text-white'} onClick={onBuild}>Build a product</button>
     </div>
    </div>
-   <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm">
+   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
     <span>Seeds {c.seedsStock} · Water {c.waterReserveL} L · Crates {c.produceCrates}</span>
+   </div>
+   <details className="mt-3 rounded-xl bg-[#fffdf1] p-3 text-sm">
+    <summary className="cursor-pointer font-bold text-[#36543a]">Farm tools and buildings</summary>
+    <div className="mt-3 flex flex-wrap items-center gap-2">
+    <button className={btn+' bg-white'} onClick={onMarket}>Market</button>
     {snap.activeDesign.deployedToFarm && <button className="rounded-xl bg-white px-3 py-2 font-semibold" onClick={onSimulator}>Try {snap.activeDesign.name}</button>}
     {!c.villageShed && !snap.cloudFieldReady && !placingShed && <button className={btn+' bg-[#f4cf71]'} onClick={()=>{setPlacingShed(true);setNotice('Choose a marked location for your shed.');}}>Build supply shed · 75 coins</button>}
     {c.villageShed && !snap.cloudFieldReady && !editingShed && <button className={btn+' bg-white'} onClick={()=>{setShedName(c.villageShedName ?? 'Supplies');setShedRoof(c.villageShedRoof ?? 'red');setEditingShed(true);}}>Customize shed</button>}
@@ -207,9 +212,9 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
     </form>}
     {c.villageShed && !snap.cloudFieldReady && !placingShed && <button className={btn+' bg-white'} onClick={()=>{setPlacingShed(true);setNotice('Choose a new shed location. Moving is free.');}}>Move supply shed</button>}
     {placingShed && <div className="flex flex-wrap items-center gap-2 rounded-xl bg-[#fffdf1] p-2" aria-label="Choose shed location"><span className="font-bold">Choose a location</span>{shedSites.map(site=><button key={site.id} className="rounded-lg bg-[#f4cf71] px-3 py-2 font-bold" onClick={()=>buildShed(site.id)}>{site.label}</button>)}<button className="px-2 py-2 underline" onClick={()=>setPlacingShed(false)}>Cancel</button></div>}
-    <button className={btn+' bg-[#28743b] text-white'} onClick={onBuild}>Build a product</button>
     <button className="underline" onClick={onSimulator}>Open advanced simulator</button>
-   </div>
+    </div>
+   </details>
   </div>
  </section>;
 }

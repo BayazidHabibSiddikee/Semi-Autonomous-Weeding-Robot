@@ -1,0 +1,145 @@
+extends RefCounted
+## Shared procedural meshes. Each crop uses a few surfaces, instanced per plot.
+
+static func material(color: Color, roughness: float, metal: float = 0.0) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.roughness = roughness
+	mat.metallic = metal
+	return mat
+
+static func _segment(tool: SurfaceTool, a: Vector3, b: Vector3, radius: float) -> void:
+	var cylinder := CylinderMesh.new()
+	cylinder.top_radius = radius * 0.8
+	cylinder.bottom_radius = radius
+	cylinder.height = a.distance_to(b)
+	cylinder.radial_segments = 5
+	cylinder.rings = 0
+	var direction := (b - a).normalized()
+	var basis := Basis(Quaternion(Vector3.UP, direction))
+	tool.append_from(cylinder, 0, Transform3D(basis, (a + b) * 0.5))
+
+static func _triangle(tool: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> void:
+	tool.add_vertex(a)
+	tool.add_vertex(b)
+	tool.add_vertex(c)
+
+static func crop_mesh(fruiting: bool) -> ArrayMesh:
+	var result := ArrayMesh.new()
+	var stems := SurfaceTool.new()
+	stems.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_segment(stems, Vector3.ZERO, Vector3(0.025, 0.72, 0), 0.022)
+	for i in range(8):
+		var angle := i * 2.39996
+		var start := Vector3(0.02, 0.14 + i * 0.066, 0)
+		var outward := Vector3(cos(angle), 0.4, sin(angle)).normalized()
+		_segment(stems, start, start + outward * 0.19, 0.009)
+	stems.commit(result)
+	result.surface_set_material(0, material(Color("#637e3c"), 0.92))
+	var leaves := SurfaceTool.new()
+	leaves.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(10):
+		var angle := i * 2.39996
+		var base := Vector3(0.02, 0.16 + i * 0.055, 0)
+		var forward := Vector3(cos(angle), 0.28, sin(angle)).normalized()
+		var side := Vector3(-sin(angle), 0, cos(angle))
+		var previous := [base, base, base]
+		for j in range(1, 7):
+			var t := float(j) / 6.0
+			var center := base + forward * (0.35 * t) + Vector3.UP * (0.045 * sin(t * PI) - 0.065 * t * t)
+			var width := sin(t * PI) * 0.082 * (0.78 if j % 2 == 0 else 1.0)
+			var edge_l := center - side * width - Vector3.UP * width * 0.24
+			var edge_r := center + side * width - Vector3.UP * width * 0.24
+			_triangle(leaves, previous[0], edge_l, center)
+			_triangle(leaves, previous[0], center, previous[1])
+			_triangle(leaves, previous[1], center, edge_r)
+			_triangle(leaves, previous[1], edge_r, previous[2])
+			previous = [edge_l, center, edge_r]
+	leaves.generate_normals()
+	leaves.commit(result)
+	var green := material(Color("#4c823d"), 0.88)
+	green.cull_mode = BaseMaterial3D.CULL_DISABLED
+	result.surface_set_material(1, green)
+	if fruiting:
+		var fruits := SurfaceTool.new()
+		fruits.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var fruit := SphereMesh.new()
+		fruit.radius = 0.075
+		fruit.height = 0.14
+		fruit.radial_segments = 8
+		fruit.rings = 4
+		for i in range(4):
+			var angle := i * 1.8
+			fruits.append_from(fruit, 0, Transform3D(Basis.IDENTITY, Vector3(cos(angle) * 0.15, 0.22 + i * 0.105, sin(angle) * 0.15)))
+		fruits.commit(result)
+		result.surface_set_material(2, material(Color("#c8442a"), 0.34))
+	return result
+
+static func box(parent: Node3D, size: Vector3, at: Vector3, mat: Material) -> MeshInstance3D:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	var instance := MeshInstance3D.new()
+	instance.mesh = mesh
+	instance.material_override = mat
+	instance.position = at
+	parent.add_child(instance)
+	return instance
+
+static func cylinder(parent: Node3D, radius: float, height: float, at: Vector3, mat: Material) -> MeshInstance3D:
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius
+	mesh.height = height
+	mesh.radial_segments = 12
+	var instance := MeshInstance3D.new()
+	instance.mesh = mesh
+	instance.material_override = mat
+	instance.position = at
+	parent.add_child(instance)
+	return instance
+
+static func tree_mesh() -> ArrayMesh:
+	var result := ArrayMesh.new()
+	var wood := SurfaceTool.new()
+	wood.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_segment(wood,Vector3(0,-0.1,0),Vector3(0.04,1.55,0),0.14)
+	for i in range(6):
+		var angle := i * TAU / 6.0
+		_segment(wood,Vector3(0,0.75+i*0.09,0),Vector3(cos(angle)*0.63,1.65,sin(angle)*0.63),0.065)
+	wood.commit(result)
+	result.surface_set_material(0,material(Color("#634632"),0.98))
+	var random := RandomNumberGenerator.new()
+	random.seed = 1182
+	var cluster := SphereMesh.new()
+	cluster.radius = 1.0
+	cluster.height = 2.0
+	cluster.radial_segments = 7
+	cluster.rings = 3
+	for group in range(2):
+		var leaves := SurfaceTool.new()
+		leaves.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for i in range(14):
+			var angle := (i+group*0.5)*TAU/14.0
+			var radius := random.randf_range(0.25,0.81)
+			var pos := Vector3(cos(angle)*radius,1.55+group*0.40+random.randf_range(-0.15,0.19),sin(angle)*radius)
+			var scale_vec := Vector3(random.randf_range(0.26,0.43),random.randf_range(0.25,0.39),random.randf_range(0.26,0.43))
+			leaves.append_from(cluster,0,Transform3D(Basis.IDENTITY.scaled(scale_vec),pos))
+		leaves.commit(result)
+		result.surface_set_material(group+1,material(Color("#45683b") if group == 0 else Color("#647e45"),0.94))
+	return result
+
+static func tuft_mesh() -> ArrayMesh:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(5):
+		var angle := i*TAU/5.0
+		var side := Vector3(cos(angle),0,sin(angle))*0.018
+		var bend := Vector3(cos(angle),0,sin(angle))
+		var tip := bend*0.075+Vector3.UP*(0.14+0.025*(i%3))
+		_triangle(tool,-side,side,tip)
+	tool.generate_normals()
+	var mesh := tool.commit()
+	var mat := material(Color("#637e3e"),0.98)
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mesh.surface_set_material(0,mat)
+	return mesh

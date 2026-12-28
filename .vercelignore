@@ -23,3 +23,6 @@ gradle.properties
 generate_chassis_model.py
 help.txt
 bun.lock
+
+# Godot source is exported into public/farm-game before deployment.
+godot-farm

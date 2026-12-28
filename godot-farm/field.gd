@@ -1,155 +1,941 @@
 extends Node3D
-## A small material study, not a calibrated soil or crop simulator.
+## Playable local farm career. Scene geometry is rebuilt only when state changes.
+
+const Models := preload("res://farm_models.gd")
+const Career := preload("res://farm_state.gd")
+const PLOT_POS := [Vector3(-3,0,-2.7), Vector3(0,0,-2.7), Vector3(3,0,-2.7),
+	Vector3(-3,0,0.5), Vector3(0,0,0.5), Vector3(3,0,0.5)]
+var career := Career.new()
+var selected := 0
+var soil_moisture := 0.35
+var soil_response: Array = []
 var soil_material: StandardMaterial3D
 var row_material: StandardMaterial3D
-var soil_moisture: float = 0.35
-var soil_response: Array = []
-var status: Label
+var camera: Camera3D
+var plots_root := Node3D.new()
+var rover_root := Node3D.new()
+var crop_small: ArrayMesh
+var crop_ripe: ArrayMesh
+var hud := CanvasLayer.new()
+var heading: Label
+var instruction: Label
+var message: Label
+var action: Button
+var workshop: Button
+var overlay: PanelContainer
+var overlay_body: VBoxContainer
+var drive_button: Button
+var office_button: Button
+var shade: ColorRect
+var detected := false
+var target_marker := Node3D.new()
+var camera_returning := false
+var wheel_instances: Array[MeshInstance3D] = []
+var hint_button: Button
+var pending_hint := ""
+var pending_hint_text := ""
+var hint_id := 0
+var hint_wait := 0.0
+var hint_poll := 0.0
+var portrait := false
+var farm_camera_size := 15.5
+var bottom_panel: PanelContainer
+var button_row: HBoxContainer
+var action_column: VBoxContainer
+var infrastructure := Node3D.new()
+var next_plot_button: Button
+var infrastructure_key := ""
+var rover_body: RigidBody3D
+var run_elapsed := 0.0
+var run_start := Vector3.ZERO
+var driving := false
+var part_category := "frame"
+var part_choice := 0
+var removing := false
 
 func _ready() -> void:
 	var response: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://soil_response.json"))
 	if response is Array and response.size() == 101:
 		soil_response = response
-	else:
-		push_warning("Blood soil response table missing or invalid; using visual fallback.")
+	career.load_game()
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("""window.__agriHintResult = 0;
+			window.addEventListener('message', function(e) {
+				if (e.origin === location.origin && e.source === parent &&
+					e.data && e.data.type === 'agrifarma-3d-hint-result') {
+					window.__agriHintResult = e.data.earned ? e.data.id : -e.data.id;
+				}
+			});""",true)
 	_create_environment()
-	_create_field()
-	_create_ui()
-	_update_soil()
+	_create_land()
+	crop_small = Models.crop_mesh(false)
+	crop_ripe = Models.crop_mesh(true)
+	add_child(plots_root)
+	add_child(rover_root)
+	add_child(infrastructure)
+	_create_hud()
+	get_window().size_changed.connect(_apply_layout)
+	_apply_layout()
+	_refresh("Welcome to your farm. Plant your first crop.")
+	if OS.has_feature("web"):
+		_notify_web_ready()
+
+func _notify_web_ready() -> void:
+	await RenderingServer.frame_post_draw
+	JavaScriptBridge.eval("window.__agriFarmReady = true; if (parent !== window) parent.postMessage({type:'agrifarma-3d-ready'}, location.origin);",true)
 
 func _create_environment() -> void:
 	var world := WorldEnvironment.new()
 	var environment := Environment.new()
 	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color("#b9d9e7")
+	environment.background_color = Color("#c1dce6")
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color("#d9ebdc")
-	environment.ambient_light_energy = 0.24
+	environment.ambient_light_color = Color("#e4ebd9")
+	environment.ambient_light_energy = 0.35
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	world.environment = environment
 	add_child(world)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-52, -32, 0)
-	sun.light_energy = 0.45
+	sun.light_energy = 0.58
 	sun.shadow_enabled = true
 	add_child(sun)
-	var camera := Camera3D.new()
+	camera = Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = 14.0
-	camera.position = Vector3(10, 12, 15)
+	camera.size = 15.5
+	camera.position = Vector3(10, 14, 18)
 	add_child(camera)
 	camera.look_at(Vector3(0, 0, 0), Vector3.UP)
 	camera.current = true
 
-func _material(color: Color, roughness: float, metallic: float = 0.0) -> StandardMaterial3D:
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	mat.roughness = roughness
-	mat.metallic = metallic
-	return mat
-
-func _box(parent: Node3D, size: Vector3, at: Vector3, mat: Material) -> MeshInstance3D:
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	var instance := MeshInstance3D.new()
-	instance.mesh = mesh
-	instance.position = at
-	instance.material_override = mat
-	parent.add_child(instance)
-	return instance
-
-func _soil_texture() -> ImageTexture:
-	var noise := FastNoiseLite.new()
-	noise.seed = 3241
-	noise.frequency = 0.075
-	noise.fractal_octaves = 3
-	var image := Image.create(128, 128, false, Image.FORMAT_RGB8)
-	for y in range(128):
-		for x in range(128):
-			var n: float = clampf(0.5 + noise.get_noise_2d(float(x), float(y)) * 0.5, 0.0, 1.0)
-			image.set_pixel(x, y, Color(0.28 + n * 0.16, 0.16 + n * 0.10, 0.085 + n * 0.07))
-	return ImageTexture.create_from_image(image)
-
-func _create_field() -> void:
-	var grass := _material(Color.WHITE, 1.0)
+func _create_land() -> void:
+	var grass := Models.material(Color.WHITE, 1.0)
+	grass.albedo_color = Color("#a9b397")
+	grass.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	grass.albedo_texture = load("res://assets/meadow-albedo.png") as Texture2D
-	grass.uv1_scale = Vector3(5, 5, 1)
-	_box(self, Vector3(18, 0.16, 16), Vector3(0, -0.18, 0), grass)
-	soil_material = _material(Color.WHITE, 0.96)
+	grass.uv1_scale = Vector3(16, 16, 1)
+	Models.box(self, Vector3(60,0.2,60), Vector3(0,-0.22,0), grass)
+	soil_material = Models.material(Color.WHITE, 0.96)
+	soil_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	soil_material.albedo_texture = load("res://assets/loam-albedo.png") as Texture2D
-	soil_material.uv1_scale = Vector3(4, 4, 1)
-	_box(self, Vector3(9.6, 0.15, 7.8), Vector3(0, -0.02, 0), soil_material)
-	row_material = _material(Color.WHITE, 0.98)
+	soil_material.uv1_scale = Vector3(2,2,1)
+	row_material = Models.material(Color.WHITE, 0.98)
+	row_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	row_material.albedo_texture = soil_material.albedo_texture
-	row_material.uv1_scale = Vector3(4, 1, 1)
-	var leaf := _material(Color("#4e8442"), 0.85)
-	var stem := _material(Color("#5b7b3e"), 0.9)
-	for row in range(6):
-		var z: float = -3.2 + row * 1.28
-		_box(self, Vector3(9.0, 0.11, 0.53), Vector3(0, 0.06, z), row_material)
-		for col in range(9):
-			_crop(Vector3(-4.0 + col * 1.0, 0.13, z), stem, leaf)
-	var wood := _material(Color("#926b40"), 0.9)
-	var steel := _material(Color("#8c9692"), 0.48, 0.65)
-	_box(self, Vector3(2.2, 1.4, 1.5), Vector3(-6.1, 0.65, -2.8), wood)
-	_box(self, Vector3(2.5, 0.15, 1.75), Vector3(-6.1, 1.42, -2.8), steel)
+	row_material.uv1_scale = Vector3(2,1,1)
+	var road := Models.material(Color.WHITE,0.98)
+	road.albedo_texture = load("res://assets/track-gravel.png") as Texture2D
+	road.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	road.uv1_scale = Vector3(4,1,1)
+	# A lighter dirt track runs alongside the fields.
+	Models.box(self, Vector3(15,0.12,1.65), Vector3(-0.4,-0.04,4.1), road)
+	var track := StaticBody3D.new()
+	track.position = Vector3(-0.4,-0.04,4.1)
+	var shape := CollisionShape3D.new()
+	var track_shape := BoxShape3D.new()
+	track_shape.size = Vector3(15,0.12,1.65)
+	shape.shape = track_shape
+	track.add_child(shape)
+	add_child(track)
+	_create_barn(Vector3(-7.1,0,-2.1))
+	_create_target()
+	_scatter_land()
+	_update_soil()
 
-func _crop(at: Vector3, stem: Material, leaf: Material) -> void:
-	var plant := Node3D.new()
-	plant.position = at
-	add_child(plant)
-	_box(plant, Vector3(0.055, 0.6, 0.055), Vector3(0, 0.3, 0), stem)
-	for i in range(4):
-		var leaf_mesh := SphereMesh.new()
-		leaf_mesh.radius = 0.13
-		leaf_mesh.height = 0.26
-		var item := MeshInstance3D.new()
-		item.mesh = leaf_mesh
-		item.material_override = leaf
-		item.position = Vector3((i % 2 * 2 - 1) * 0.15, 0.22 + i * 0.09, 0)
-		item.rotation_degrees.z = -35.0 if i % 2 == 0 else 35.0
-		item.scale = Vector3(1.5, 0.35, 0.7)
-		plant.add_child(item)
+func _create_target() -> void:
+	target_marker.position = Vector3(-2.3,0,5.15)
+	add_child(target_marker)
+	var marker := Models.material(Color("#d39a37"),0.65)
+	var base := Models.material(Color("#384339"),0.9)
+	Models.cylinder(target_marker,0.20,0.08,Vector3(0,0,0),base)
+	Models.cylinder(target_marker,0.07,0.65,Vector3(0,0.35,0),marker)
+	Models.box(target_marker,Vector3(0.27,0.25,0.12),Vector3(0,0.65,0),marker)
 
-func _create_ui() -> void:
-	var layer := CanvasLayer.new()
-	add_child(layer)
-	var panel := PanelContainer.new()
-	panel.position = Vector2(16, 16)
-	panel.custom_minimum_size = Vector2(310, 0)
-	layer.add_child(panel)
-	var column := VBoxContainer.new()
-	panel.add_child(column)
-	var title := Label.new()
-	title.text = "AgriFarma • field material study"
-	column.add_child(title)
-	status = Label.new()
-	column.add_child(status)
-	var water := Button.new()
-	water.text = "Add water"
-	water.pressed.connect(func() -> void:
-		soil_moisture = minf(1.0, soil_moisture + 0.15)
-		_update_soil()
-	)
-	column.add_child(water)
-	var dry := Button.new()
-	dry.text = "Dry soil"
-	dry.pressed.connect(func() -> void:
-		soil_moisture = maxf(0.0, soil_moisture - 0.15)
-		_update_soil()
-	)
-	column.add_child(dry)
+func _create_barn(at: Vector3) -> void:
+	var barn := Node3D.new()
+	barn.position = at
+	add_child(barn)
+	var siding := Models.material(Color.WHITE,0.87)
+	siding.albedo_texture = load("res://assets/barn-wood.png") as Texture2D
+	var trim := Models.material(Color("#d1b58d"),0.86)
+	var roof := Models.material(Color("#54645e"),0.52,0.55)
+	var dark := Models.material(Color("#493527"),0.92)
+	Models.box(barn,Vector3(2.5,1.65,2),Vector3(0,0.8,0),siding)
+	for i in range(12):
+		Models.box(barn,Vector3(0.025,1.6,0.025),Vector3(-1.18+i*0.215,0.8,1.01),trim)
+	Models.box(barn,Vector3(1.1,1.35,0.06),Vector3(0,0.67,1.04),dark)
+	Models.box(barn,Vector3(0.08,1.45,0.08),Vector3(-0.58,0.72,1.08),trim)
+	Models.box(barn,Vector3(0.08,1.45,0.08),Vector3(0.58,0.72,1.08),trim)
+	Models.box(barn,Vector3(1.25,0.09,0.08),Vector3(0,1.4,1.08),trim)
+	for side in [-1,1]:
+		var panel := Models.box(barn,Vector3(1.65,0.12,2.35),Vector3(side*0.69,1.94,0),roof)
+		panel.rotation.z = -side * 0.38
+		for j in range(7):
+			var rib := Models.box(barn,Vector3(1.64,0.035,0.025),Vector3(side*0.69,2.015,-1.02+j*0.34),roof)
+			rib.rotation.z = -side * 0.38
+
+func _scatter_land() -> void:
+	var trees := MultiMesh.new()
+	trees.transform_format = MultiMesh.TRANSFORM_3D
+	trees.mesh = Models.tree_mesh()
+	var positions := [Vector3(-9,0,-5),Vector3(-7.3,0,-6),Vector3(6.1,0,-5.6),Vector3(8,0,-4.4),Vector3(8.8,0,0.2)]
+	trees.instance_count = positions.size()
+	for i in range(positions.size()):
+		var scale_factor := 0.88 + float(i%3)*0.12
+		var basis := Basis(Vector3.UP,i*1.9).scaled(Vector3.ONE*scale_factor)
+		trees.set_instance_transform(i,Transform3D(basis,positions[i]))
+	var tree_instances := MultiMeshInstance3D.new()
+	tree_instances.multimesh = trees
+	add_child(tree_instances)
+	var random := RandomNumberGenerator.new()
+	random.seed = 532
+	var tufts := MultiMesh.new()
+	tufts.transform_format = MultiMesh.TRANSFORM_3D
+	tufts.mesh = Models.tuft_mesh()
+	var transforms: Array[Transform3D] = []
+	for i in range(1100):
+		var x := random.randf_range(-11,11)
+		var z := random.randf_range(-8,7)
+		if (absf(x) < 4.5 and z > -4.2 and z < 2.0) or (z > 3.1 and z < 5.2 and absf(x) < 8.2) or (x > -8.7 and x < -5.5 and z > -3.4 and z < -0.8):
+			continue
+		var basis := Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3.ONE*random.randf_range(0.65,1.35))
+		transforms.append(Transform3D(basis,Vector3(x,-0.11,z)))
+	tufts.instance_count = transforms.size()
+	for i in range(transforms.size()):
+		tufts.set_instance_transform(i,transforms[i])
+	var tuft_instances := MultiMeshInstance3D.new()
+	tuft_instances.multimesh = tufts
+	tuft_instances.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(tuft_instances)
+
+func _clear(node: Node) -> void:
+	for child in node.get_children():
+		node.remove_child(child)
+		child.queue_free()
+
+func _refresh(note: String = "") -> void:
+	_draw_plots()
+	_draw_infrastructure()
+	if not driving:
+		_draw_rover_preview()
+	soil_moisture = 0.25 + 0.65 * float(career.plots.count("watered")) / 6.0
+	_update_soil()
+	_update_hud(note)
+
+func _draw_infrastructure() -> void:
+	var key := str(career.open_plots(),":",career.machines)
+	if key == infrastructure_key:
+		return
+	infrastructure_key = key
+	_clear(infrastructure)
+	if career.open_plots() >= 3:
+		var concrete := Models.material(Color("#8d9289"),0.9)
+		var metal := Models.material(Color("#879392"),0.42,0.7)
+		for i in range(2 if career.open_plots() >= 5 else 1):
+			var at := Vector3(7.1+i*1.35,0,-2.2)
+			Models.cylinder(infrastructure,0.56,0.12,at+Vector3.UP*0.02,concrete)
+			Models.cylinder(infrastructure,0.47,1.85,at+Vector3.UP*0.95,metal)
+			var cap := SphereMesh.new()
+			cap.radius = 0.47
+			cap.height = 0.38
+			var top := MeshInstance3D.new()
+			top.mesh = cap
+			top.material_override = metal
+			top.position = at+Vector3.UP*1.88
+			infrastructure.add_child(top)
+	if "pump" in career.machines:
+		var pipe := Models.material(Color("#477c8a"),0.55,0.35)
+		Models.box(infrastructure,Vector3(9.1,0.06,0.06),Vector3(0,0.05,2.0),pipe)
+		Models.box(infrastructure,Vector3(0.38,0.28,0.3),Vector3(-4.4,0.15,2.0),pipe)
+	if "harvester" in career.machines:
+		var paint := Models.material(Color("#c19a39"),0.53,0.35)
+		var tire := Models.material(Color("#292e2c"),0.95)
+		Models.box(infrastructure,Vector3(1.0,0.47,0.65),Vector3(-7.1,0.44,0.1),paint)
+		Models.box(infrastructure,Vector3(0.43,0.38,0.55),Vector3(-7.0,0.83,0.1),paint)
+		for z in [-0.29,0.49]:
+			var wheel := Models.cylinder(infrastructure,0.23,0.14,Vector3(-7.1,0.23,z),tire)
+			wheel.rotation.x = PI/2
+
+func _draw_plots() -> void:
+	_clear(plots_root)
+	var border := Models.material(Color("#eacb76"),0.7)
+	var grass := Models.material(Color("#a9b397"),0.97)
+	grass.albedo_texture = load("res://assets/meadow-albedo.png") as Texture2D
+	grass.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	var lock_mat := Models.material(Color("#796742"),0.95)
+	for i in range(PLOT_POS.size()):
+		var at: Vector3 = PLOT_POS[i]
+		var state: String = career.plots[i]
+		if state == "locked":
+			Models.box(plots_root,Vector3(2.65,0.06,2.6),at+Vector3(0,-0.08,0),grass)
+			for corner in [-1,1]:
+				Models.box(plots_root,Vector3(0.11,0.28,0.11),at+Vector3(corner*1.19,0.01,1.16),lock_mat)
+		else:
+			Models.box(plots_root,Vector3(2.7,0.12,2.6),at+Vector3(0,-0.045,0),soil_material)
+			for row in range(3):
+				Models.box(plots_root,Vector3(2.38,0.09,0.42),at+Vector3(0,0.045,-0.82+row*0.82),row_material)
+			if state in ["planted","watered","ripe"]:
+				var multi := MultiMesh.new()
+				multi.transform_format = MultiMesh.TRANSFORM_3D
+				multi.mesh = crop_ripe if state == "ripe" else crop_small
+				multi.instance_count = 9
+				var scale_factor := 0.42 if state == "planted" else (0.68 if state == "watered" else 1.0)
+				for n in range(9):
+					var basis := Basis(Vector3.UP, float(n)*2.4).scaled(Vector3.ONE*scale_factor)
+					var pos := at+Vector3(-0.79+(n%3)*0.79,0.10,-0.82+int(n/3)*0.82)
+					multi.set_instance_transform(n,Transform3D(basis,pos))
+				var instance := MultiMeshInstance3D.new()
+				instance.multimesh = multi
+				plots_root.add_child(instance)
+		if state == "locked":
+			var label := Label3D.new()
+			label.text = "Level %d" % Career.PLOT_LEVELS[i] if career.level() < Career.PLOT_LEVELS[i] else "+ %d" % Career.PLOT_COSTS[i]
+			label.font_size = 32
+			label.pixel_size = 0.009
+			label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			label.modulate = Color("#fff1c6")
+			label.outline_modulate = Color("#344732")
+			label.position = at+Vector3(0,0.28,0)
+			plots_root.add_child(label)
+		if i == selected:
+			for side in [-1,1]:
+				Models.box(plots_root,Vector3(2.78,0.025,0.035),at+Vector3(0,0.035,side*1.32),border)
+				Models.box(plots_root,Vector3(0.035,0.025,2.65),at+Vector3(side*1.38,0.035,0),border)
 
 func _update_soil() -> void:
-	var index: int = clampi(roundi(soil_moisture * 100.0), 0, 100)
-	var shade: float = lerpf(1.0, 0.52, soil_moisture)
-	var roughness: float = lerpf(0.98, 0.70, soil_moisture)
+	var index := clampi(roundi(soil_moisture*100.0),0,100)
+	var shade := lerpf(1.0,0.52,soil_moisture)
+	var roughness := lerpf(0.98,0.70,soil_moisture)
 	if soil_response.size() == 101 and soil_response[index] is Dictionary:
-		var entry: Dictionary = soil_response[index]
-		shade = float(entry.get("brightness", 100)) / 100.0
-		roughness = float(entry.get("roughness", 98)) / 100.0
-	soil_material.albedo_color = Color(shade, shade, shade)
+		shade = float(soil_response[index].get("brightness",100))/100.0
+		roughness = float(soil_response[index].get("roughness",98))/100.0
+	soil_material.albedo_color = Color(shade,shade,shade)
 	soil_material.roughness = roughness
 	row_material.albedo_color = soil_material.albedo_color
-	row_material.roughness = soil_material.roughness
-	status.text = "Soil moisture: %d%% (visual study)" % roundi(soil_moisture * 100.0)
+	row_material.roughness = roughness
+
+func _style(background: Color, radius: int) -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = background
+	box.set_corner_radius_all(radius)
+	box.content_margin_left = 16
+	box.content_margin_right = 16
+	box.content_margin_top = 9
+	box.content_margin_bottom = 9
+	return box
+
+func _button(text: String) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.add_theme_font_size_override("font_size", 18)
+	button.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),12))
+	button.add_theme_stylebox_override("hover",_style(Color("#d2dfb6"),12))
+	button.add_theme_stylebox_override("pressed",_style(Color("#bdcf9d"),12))
+	button.add_theme_color_override("font_color",Color("#203829"))
+	button.add_theme_color_override("font_hover_color",Color("#203829"))
+	button.add_theme_color_override("font_focus_color",Color("#203829"))
+	var focus := _style(Color(0,0,0,0),12)
+	focus.border_color = Color("#967534")
+	focus.set_border_width_all(2)
+	button.add_theme_stylebox_override("focus",focus)
+	return button
+
+func _create_hud() -> void:
+	add_child(hud)
+	var top := PanelContainer.new()
+	top.add_theme_stylebox_override("panel",_style(Color("#243c30"),14))
+	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	top.offset_left = 14
+	top.offset_right = -14
+	top.offset_top = 12
+	top.offset_bottom = 68
+	hud.add_child(top)
+	var top_row := HBoxContainer.new()
+	top.add_child(top_row)
+	heading = Label.new()
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.add_theme_font_size_override("font_size",21)
+	heading.add_theme_color_override("font_color",Color("#fff1c6"))
+	top_row.add_child(heading)
+	office_button = _button("Farm office")
+	office_button.pressed.connect(_open_office)
+	top_row.add_child(office_button)
+	var bottom := PanelContainer.new()
+	bottom_panel = bottom
+	bottom.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
+	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	bottom.offset_left = 14
+	bottom.offset_right = -14
+	bottom.offset_bottom = -12
+	bottom.offset_top = -155
+	hud.add_child(bottom)
+	var column := VBoxContainer.new()
+	action_column = column
+	bottom.add_child(column)
+	instruction = Label.new()
+	instruction.add_theme_font_size_override("font_size",20)
+	instruction.add_theme_color_override("font_color",Color("#203829"))
+	column.add_child(instruction)
+	message = Label.new()
+	message.add_theme_color_override("font_color",Color("#536444"))
+	message.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	column.add_child(message)
+	var buttons := HBoxContainer.new()
+	button_row = buttons
+	column.add_child(buttons)
+	action = _button("Plant seeds")
+	action.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	action.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	action.pressed.connect(_act)
+	buttons.add_child(action)
+	workshop = _button("Workshop")
+	workshop.pressed.connect(_open_workshop)
+	buttons.add_child(workshop)
+	var next_plot := _button("Next plot")
+	next_plot_button = next_plot
+	next_plot.pressed.connect(func() -> void:
+		if not driving and not is_instance_valid(overlay):
+			selected = (selected+1)%PLOT_POS.size()
+			_refresh("Selected plot %d." % (selected+1))
+	)
+	buttons.add_child(next_plot)
+	hint_button = _button("Hint")
+	hint_button.pressed.connect(_request_hint)
+	buttons.add_child(hint_button)
+
+func _apply_layout() -> void:
+	if not is_instance_valid(camera) or not is_instance_valid(bottom_panel):
+		return
+	var window := get_window()
+	var dimensions := Vector2(window.size)
+	var ratio := dimensions.x / maxf(1.0,dimensions.y)
+	var is_portrait := ratio < 1.05
+	portrait = is_portrait
+	var scale_size := Vector2i(540,900) if portrait else Vector2i(1024,640)
+	if window.content_scale_size != scale_size:
+		window.content_scale_size = scale_size
+	farm_camera_size = 15.5 * maxf(1.0,1.6 / maxf(0.35,ratio))
+	if not driving and not camera_returning:
+		camera.size = farm_camera_size
+	var target_parent: Node = action_column if portrait else button_row
+	if action.get_parent() != target_parent:
+		action.reparent(target_parent)
+		if portrait:
+			action_column.move_child(action,action_column.get_child_count()-2)
+		else:
+			button_row.move_child(action,0)
+	bottom_panel.offset_top = -210 if portrait else -155
+	if is_instance_valid(overlay):
+		overlay.anchor_left = 0.025 if portrait else 0.18
+		overlay.anchor_right = 0.975 if portrait else 0.82
+	_update_hud()
+
+func _hint_offer() -> Array:
+	if career.crates > 0:
+		return ["sell","Sell the stored crates using the main action. The office shows the regional tax."]
+	var state: String = career.plots[selected]
+	match state:
+		"empty":
+			if career.sales > 0 and career.assembly.is_empty() and career.coins >= 24:
+				return ["workshop","Start with a center frame. Add one wheel above and one below it, then place a camera on the frame."]
+			return ["plot_%d_empty" % selected,"Plant seeds, then water the plot. Advance the day to make the crop ready."]
+		"planted":
+			return ["plot_%d_planted" % selected,"Water this plot, then advance the day. Harvest when the crop is ripe."]
+		"watered":
+			return ["plot_%d_watered" % selected,"Advance the day to grow watered crops. The farm pays daily upkeep."]
+		"ripe":
+			return ["plot_%d_ripe" % selected,"Harvest the ripe crop, then sell the crate with the main action."]
+		"locked":
+			return ["plot_%d_locked" % selected,"Open plots in order. Sell harvests to raise your level and save the expansion cost."]
+	return ["general","Select a plot and follow the main action. Open the workshop to build a rover."]
+
+func _request_hint() -> void:
+	if not pending_hint.is_empty() or driving or is_instance_valid(overlay):
+		return
+	var offer := _hint_offer()
+	if offer[0] in career.hint_keys:
+		_show_hint(str(offer[1]))
+		return
+	if not OS.has_feature("web"):
+		career.hint_keys.append(offer[0])
+		career.save_game()
+		_show_hint(str(offer[1]))
+		return
+	var embedded: Variant = JavaScriptBridge.eval("window.parent !== window",true)
+	if not embedded:
+		message.text = "Open the 3D farm inside AgriFarma to request an ad."
+		return
+	pending_hint = str(offer[0])
+	pending_hint_text = str(offer[1])
+	hint_id += 1
+	hint_wait = 0.0
+	hint_poll = 0.0
+	_update_hud("Requesting one rewarded ad for this hint…")
+	JavaScriptBridge.eval("window.__agriHintResult = 0; parent.postMessage({type:'agrifarma-3d-hint-request',id:%d}, location.origin);" % hint_id,true)
+
+func _show_hint(text: String) -> void:
+	if not _open_panel("Farm hint"):
+		return
+	var hint := Label.new()
+	hint.text = text
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.add_theme_font_size_override("font_size",22)
+	hint.add_theme_color_override("font_color",Color("#203829"))
+	overlay_body.add_child(hint)
+
+func _process(delta: float) -> void:
+	if pending_hint.is_empty():
+		return
+	hint_wait += delta
+	hint_poll += delta
+	if hint_poll < 0.25:
+		return
+	hint_poll = 0.0
+	var result: Variant = JavaScriptBridge.eval("window.__agriHintResult || 0",true)
+	var unlocked: bool = result == hint_id
+	if unlocked:
+		career.hint_keys.append(pending_hint)
+		career.save_game()
+	elif result != -hint_id and hint_wait <= 410.0:
+		return
+	var text := pending_hint_text
+	pending_hint = ""
+	pending_hint_text = ""
+	_update_hud("Hint unlocked." if unlocked else "Ad unavailable or incomplete. No hint was unlocked.")
+	if unlocked:
+		_show_hint(text)
+
+func _next_locked() -> int:
+	return career.plots.find("locked")
+
+func _update_hud(note: String = "") -> void:
+	heading.text = ("AgriFarma · L%d · %d coins" % [career.level(),career.coins]) if portrait else ("AgriFarma   •   Level %d   •   Day %d   •   %d coins" % [career.level(),career.day,career.coins])
+	var state: String = career.plots[selected]
+	instruction.text = "Plot %d  •  %s" % [selected+1,state.capitalize()]
+	message.text = note if not note.is_empty() else "Tap a plot to select it."
+	var busy := driving or not pending_hint.is_empty()
+	action.disabled = busy
+	workshop.disabled = busy
+	office_button.disabled = busy
+	next_plot_button.disabled = busy
+	hint_button.disabled = busy
+	hint_button.text = "Hint" if not OS.has_feature("web") or _hint_offer()[0] in career.hint_keys else "Hint · ad"
+	if driving:
+		action.text = "Rover running…"
+		return
+	if career.crates > 0:
+		action.text = "Sell %d crate(s)" % career.crates
+	elif state == "empty" and career.sales > 0 and career.assembly.is_empty() and career.coins >= 24:
+		action.text = "Build your rover"
+	elif state == "empty":
+		var cost: int = 4 * career.plot_yield(selected)
+		action.text = "Plant seeds · %d coins" % cost
+		if career.coins < cost:
+			action.text = "Claim starter supplies" if career.coins < 4 and not career.plots.has("planted") and not career.plots.has("watered") and not career.plots.has("ripe") else "Find affordable plot"
+	elif state == "planted":
+		action.text = "Water all · pump" if "pump" in career.machines else "Water plot"
+	elif state == "watered":
+		action.text = "Advance day  ·  pay upkeep"
+	elif state == "ripe":
+		action.text = "Harvest all · machine" if "harvester" in career.machines else "Harvest crop"
+	elif state == "locked":
+		var next := _next_locked()
+		if selected != next:
+			action.text = "Select next plot"
+		elif career.sales < 1:
+			action.text = "Return to plot 1"
+		elif career.level() < Career.PLOT_LEVELS[selected]:
+			action.text = "Reach level %d to expand" % Career.PLOT_LEVELS[selected]
+		else:
+			action.text = "Expand farm  ·  %d coins" % Career.PLOT_COSTS[selected]
+
+func _act() -> void:
+	if driving:
+		return
+	if is_instance_valid(overlay):
+		return
+	if career.crates == 0 and career.plots[selected] == "empty" and career.sales > 0 and career.assembly.is_empty() and career.coins >= 24:
+		_open_workshop()
+		return
+	var note := ""
+	if career.crates > 0:
+		note = career.sell()
+	else:
+		match career.plots[selected]:
+			"empty":
+				if career.coins >= 4 * career.plot_yield(selected):
+					note = career.plant(selected)
+				elif career.coins < 4 and not career.plots.has("planted") and not career.plots.has("watered") and not career.plots.has("ripe"):
+					note = career.recover()
+				else:
+					var candidate := -1
+					for i in range(career.plots.size()):
+						if career.plots[i] in ["ripe","watered","planted"] or (career.plots[i] == "empty" and career.coins >= 4 * career.plot_yield(i)):
+							candidate = i
+							break
+					if candidate >= 0:
+						selected = candidate
+					note = "Select a plot you can work, or sell your harvest."
+			"planted":
+				note = career.run_machine("pump") if "pump" in career.machines else career.water(selected)
+			"watered":
+				note = career.advance_day()
+			"ripe":
+				note = career.run_machine("harvester") if "harvester" in career.machines else career.harvest(selected)
+			"locked":
+				var next := _next_locked()
+				if career.sales < 1:
+					selected = 0
+					note = "Sell your first harvest to expand."
+				elif selected != next:
+					selected = next
+					note = "Open plots in order."
+				elif career.level() < Career.PLOT_LEVELS[selected]:
+					selected = 0
+					note = "Sell more harvests to reach level %d." % Career.PLOT_LEVELS[next]
+				else:
+					note = career.unlock(selected)
+	career.save_game()
+	_refresh(note)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if driving or not pending_hint.is_empty() or is_instance_valid(overlay):
+		return
+	var click := event as InputEventMouseButton
+	if click == null or click.button_index != MOUSE_BUTTON_LEFT or not click.pressed:
+		return
+	var origin := camera.project_ray_origin(click.position)
+	var direction := camera.project_ray_normal(click.position)
+	var hit: Variant = Plane(Vector3.UP,0).intersects_ray(origin,direction)
+	if hit == null:
+		return
+	var point: Vector3 = hit
+	for i in range(PLOT_POS.size()):
+		var delta: Vector3 = point - PLOT_POS[i]
+		if absf(delta.x) <= 1.4 and absf(delta.z) <= 1.35:
+			selected = i
+			_refresh("Tap the action below to work this plot.")
+			return
+
+func _open_panel(title_text: String) -> bool:
+	if driving or not pending_hint.is_empty() or is_instance_valid(overlay):
+		return false
+	shade = ColorRect.new()
+	shade.color = Color(0.06,0.12,0.08,0.58)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	hud.add_child(shade)
+	overlay = PanelContainer.new()
+	overlay.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),18))
+	overlay.anchor_left = 0.025 if portrait else 0.18
+	overlay.anchor_right = 0.975 if portrait else 0.82
+	overlay.anchor_top = 0.12
+	overlay.anchor_bottom = 0.90
+	hud.add_child(overlay)
+	var layout := VBoxContainer.new()
+	overlay.add_child(layout)
+	var header := HBoxContainer.new()
+	layout.add_child(header)
+	var title := Label.new()
+	title.text = title_text
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size",22)
+	title.add_theme_color_override("font_color",Color("#203829"))
+	header.add_child(title)
+	var close := _button("Close")
+	close.pressed.connect(_close_workshop)
+	header.add_child(close)
+	close.grab_focus()
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(scroll)
+	overlay_body = VBoxContainer.new()
+	overlay_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	overlay_body.add_theme_constant_override("separation",8)
+	scroll.add_child(overlay_body)
+	return true
+
+func _open_workshop() -> void:
+	if not _open_panel("Rover workshop"):
+		return
+	var layout := overlay.get_child(0) as VBoxContainer
+	drive_button = _button("Drive test")
+	drive_button.disabled = not career.ready_rover()
+	drive_button.pressed.connect(func() -> void:
+		_close_workshop()
+		_start_drive()
+	)
+	layout.add_child(drive_button)
+	_fill_workshop()
+
+func _open_office() -> void:
+	if not _open_panel("Farm office"):
+		return
+	_fill_office()
+
+func _fill_office() -> void:
+	_clear(overlay_body)
+	var rates: Dictionary = career.region_rates()
+	var details := Label.new()
+	details.text = "Area: %.2f ha  •  Crates: %d  •  Unpaid: %d coins
+%s: %d coins per crate, %d%% sales tax
+Daily: %d coins per plot. Monthly: %d per plot." % [career.area_hectares(),career.crates,career.debt,career.region,rates.crate,rates.tax,rates.daily,rates.monthly]
+	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	details.add_theme_color_override("font_color",Color("#203829"))
+	overlay_body.add_child(details)
+	var disclaimer := Label.new()
+	disclaimer.text = "Game rates are illustrative. Choose a region before starting work."
+	disclaimer.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	disclaimer.add_theme_color_override("font_color",Color("#536444"))
+	overlay_body.add_child(disclaimer)
+	for region in Career.REGIONS:
+		var choice := _button(("✓ " if region == career.region else "") + str(region))
+		choice.disabled = career.day != 1 or career.sales > 0 or not career.assembly.is_empty() or career.plots.count("empty") != 1 or career.crates > 0
+		choice.pressed.connect(func() -> void:
+			career.region = region
+			career.save_game()
+			_fill_office()
+		)
+		overlay_body.add_child(choice)
+	for kind in Career.MACHINES:
+		var owned: bool = kind in career.machines
+		var machine := _button(("Use " + str(kind)) if owned else ("Buy %s · %d" % [kind,Career.MACHINES[kind]]))
+		machine.disabled = not owned and (career.level() < 2 or career.coins < Career.MACHINES[kind])
+		machine.pressed.connect(func() -> void:
+			var note: String = career.run_machine(kind) if owned else career.buy_machine(kind)
+			career.save_game()
+			_refresh(note)
+			_fill_office()
+		)
+		overlay_body.add_child(machine)
+	var next_day := _button("Advance day")
+	next_day.pressed.connect(func() -> void:
+		var note := career.advance_day()
+		career.save_game()
+		_refresh(note)
+		_fill_office()
+	)
+	overlay_body.add_child(next_day)
+
+func _fill_workshop() -> void:
+	_clear(overlay_body)
+	var title := Label.new()
+	title.text = "Parts · %d coins" % career.coins
+	title.add_theme_font_size_override("font_size",22)
+	title.add_theme_color_override("font_color",Color("#203829"))
+	overlay_body.add_child(title)
+	var hint := Label.new()
+	hint.text = "Choose a part and tap a square. Start in the center. Fit wheels on opposite sides and a sensor on a frame."
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.add_theme_color_override("font_color",Color("#536444"))
+	overlay_body.add_child(hint)
+	var categories := HBoxContainer.new()
+	overlay_body.add_child(categories)
+	for category in ["frame","drive","sensor"]:
+		var tab := _button("Wheels" if category == "drive" else category.capitalize())
+		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if part_category == category:
+			tab.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		tab.pressed.connect(func() -> void:
+			part_category = category
+			part_choice = 0
+			removing = false
+			_fill_workshop()
+		)
+		categories.add_child(tab)
+	var variants := HBoxContainer.new()
+	overlay_body.add_child(variants)
+	for index in range(Career.PARTS[part_category].size()):
+		var part: Dictionary = Career.PARTS[part_category][index]
+		var button := _button("%s · %d" % [part.name,part.cost])
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.add_theme_font_size_override("font_size",15)
+		if part_choice == index and not removing:
+			button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		button.pressed.connect(func() -> void:
+			part_choice = index
+			removing = false
+			_fill_workshop()
+		)
+		variants.add_child(button)
+	var grid := GridContainer.new()
+	grid.columns = 5
+	overlay_body.add_child(grid)
+	for z in range(3):
+		for x in range(5):
+			var cell := career.part_at(x,z)
+			var sensor := career.part_at(x,z,true)
+			var caption := "+"
+			if cell >= 0:
+				var part: Dictionary = career.assembly[cell]
+				caption = "Frame" if part.category == "frame" else "Wheel"
+				if sensor >= 0:
+					caption += " + S"
+			elif x == 2 and z == 1 and career.assembly.is_empty():
+				caption = "Start"
+			var square := _button(caption)
+			square.custom_minimum_size = Vector2(0,46)
+			square.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			square.add_theme_font_size_override("font_size",13)
+			if cell >= 0:
+				square.add_theme_stylebox_override("normal",_style(Color("#c7d9a2"),8))
+			square.pressed.connect(func() -> void:
+				var note: String = career.remove_part(x,z) if removing else career.place(part_category,part_choice,x,z)
+				career.save_game()
+				_draw_rover_preview()
+				_fill_workshop()
+				message.text = note
+				_update_hud(note)
+			)
+			grid.add_child(square)
+	var readiness := Label.new()
+	readiness.text = "Ready to drive" if career.ready_rover() else "Needs a frame, wheels on two sides and a sensor."
+	readiness.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	readiness.add_theme_color_override("font_color",Color("#536444"))
+	overlay_body.add_child(readiness)
+	var tools := HBoxContainer.new()
+	overlay_body.add_child(tools)
+	var remove := _button("Remove" if not removing else "Removing")
+	remove.pressed.connect(func() -> void:
+		removing = not removing
+		_fill_workshop()
+	)
+	tools.add_child(remove)
+	var control := _button("Controller: %s" % career.controller.capitalize())
+	control.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	control.pressed.connect(func() -> void:
+		career.controller = "eco" if career.controller == "steady" else "steady"
+		career.save_game()
+		_fill_workshop()
+	)
+	tools.add_child(control)
+	if is_instance_valid(drive_button):
+		drive_button.disabled = not career.ready_rover()
+
+func _close_workshop() -> void:
+	if is_instance_valid(overlay):
+		hud.remove_child(overlay)
+		overlay.queue_free()
+		overlay = null
+	if is_instance_valid(shade):
+		hud.remove_child(shade)
+		shade.queue_free()
+		shade = null
+
+func _input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel") and is_instance_valid(overlay):
+		_close_workshop()
+		get_viewport().set_input_as_handled()
+
+func _rover_visual(parent: Node3D) -> void:
+	var timber := Models.material(Color("#8f6039"),0.87)
+	var steel := Models.material(Color("#78868b"),0.55,0.7)
+	var rubber := Models.material(Color("#252b29"),0.95)
+	var lens := Models.material(Color("#244859"),0.23,0.4)
+	for part in career.assembly:
+		var at := Vector3((int(part.x)-2)*0.28,0,(int(part.z)-1)*0.28)
+		match part.category:
+			"frame":
+				Models.box(parent,Vector3(0.265,0.18,0.265),at,timber if int(part.choice) == 0 else steel)
+			"drive":
+				var width := 0.10 if int(part.choice) == 0 else 0.19
+				var wheel := Models.cylinder(parent,0.14,width,at+Vector3(0,-0.15,0),rubber)
+				wheel.rotation.x = PI/2
+				var hub := Models.cylinder(wheel,0.06,width+0.012,Vector3.ZERO,steel)
+				Models.box(wheel,Vector3(0.17,0.015,0.025),Vector3(0,width*0.5+0.008,0),steel)
+				if parent is RigidBody3D:
+					wheel_instances.append(wheel)
+			"sensor":
+				if int(part.choice) == 0:
+					Models.box(parent,Vector3(0.18,0.15,0.20),at+Vector3(0,0.16,0),steel)
+					Models.box(parent,Vector3(0.025,0.09,0.13),at+Vector3(0.10,0.16,0),lens)
+				else:
+					Models.cylinder(parent,0.045,0.18,at+Vector3(0,0.17,0),steel)
+					Models.cylinder(parent,0.105,0.09,at+Vector3(0,0.28,0),lens)
+
+func _draw_rover_preview() -> void:
+	_clear(rover_root)
+	if career.assembly.is_empty():
+		return
+	var preview := Node3D.new()
+	preview.position = Vector3(-6.3,0.31,4.1)
+	rover_root.add_child(preview)
+	_rover_visual(preview)
+
+func _start_drive() -> void:
+	if not career.ready_rover() or driving:
+		return
+	_clear(rover_root)
+	wheel_instances.clear()
+	rover_body = RigidBody3D.new()
+	rover_body.mass = maxf(1.0,career.rover_mass())
+	rover_body.lock_rotation = true
+	var contact := PhysicsMaterial.new()
+	contact.friction = 0.04
+	rover_body.physics_material_override = contact
+	var shape := CollisionShape3D.new()
+	var hull := BoxShape3D.new()
+	var min_x := 2
+	var max_x := 2
+	var min_z := 1
+	var max_z := 1
+	for part in career.assembly:
+		min_x = mini(min_x,int(part.x))
+		max_x = maxi(max_x,int(part.x))
+		min_z = mini(min_z,int(part.z))
+		max_z = maxi(max_z,int(part.z))
+	hull.size = Vector3((max_x-min_x)*0.28+0.24,0.29,(max_z-min_z)*0.28+0.20)
+	shape.shape = hull
+	shape.position = Vector3(((min_x+max_x)*0.5-2)*0.28,-0.135,((min_z+max_z)*0.5-1)*0.28)
+	rover_body.add_child(shape)
+	rover_body.position = Vector3(-6.3,0.31,4.1)
+	rover_root.add_child(rover_body)
+	_rover_visual(rover_body)
+	run_start = rover_body.position
+	run_elapsed = 0.0
+	detected = false
+	driving = true
+	_update_hud("Driving along the test track.")
+
+func _physics_process(delta: float) -> void:
+	if not driving or not is_instance_valid(rover_body):
+		if camera_returning:
+			var blend := 1.0 - exp(-delta*5.0)
+			camera.position = camera.position.lerp(Vector3(10,14,18),blend)
+			camera.size = lerpf(camera.size,farm_camera_size,blend)
+			camera.look_at(Vector3.ZERO,Vector3.UP)
+			if camera.position.distance_to(Vector3(10,14,18)) < 0.04:
+				camera_returning = false
+		return
+	run_elapsed += delta
+	var blend := 1.0 - exp(-delta*4.0)
+	var focus := rover_body.position + Vector3(0.7,0,0)
+	camera.position = camera.position.lerp(focus+Vector3(5,7,9),blend)
+	camera.size = lerpf(camera.size,6.5,blend)
+	camera.look_at(focus,Vector3.UP)
+	var sensor_range := 1.35
+	for part in career.assembly:
+		if part.category == "sensor" and int(part.choice) == 1:
+			sensor_range = 2.0
+	if not detected and rover_body.position.distance_to(target_marker.position+Vector3(0,0.3,0)) <= sensor_range:
+		detected = true
+		message.text = "Target detected. Continuing to finish."
+	var speed := rover_body.linear_velocity.x
+	for wheel in wheel_instances:
+		wheel.rotate_object_local(Vector3.UP,-speed*delta/0.14)
+	var target := 1.2 if career.controller == "eco" else 1.75
+	var force := clampf((target-speed)*3.0,0.0,3.0) * rover_body.mass
+	rover_body.apply_central_force(Vector3.RIGHT * force)
+	if run_elapsed >= 4.0:
+		var distance := maxf(0.0,rover_body.position.x-run_start.x)
+		driving = false
+		camera_returning = true
+		wheel_instances.clear()
+		rover_root.remove_child(rover_body)
+		rover_body.queue_free()
+		rover_body = null
+		if distance >= 2.0 and detected:
+			career.runs += 1
+			career.save_game()
+			_refresh("Drive complete: %.1f m. Rover verified on the track." % distance)
+		else:
+			_refresh("Target not reached (%.1f m). Try again in Workshop." % distance)

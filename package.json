@@ -57,7 +57,8 @@
     "test:hints": "vitest run --maxWorkers=1 --no-file-parallelism tests/rewardedHintAds.test.ts tests/nativeAdBridge.test.ts tests/googleAdsConsent.test.ts tests/privacySettings.test.ts",
     "test:farm-budget-browser": "node scripts/test-farm-budget-browser.mjs",
     "release:bundle": "python3 scripts/package-web-release.py",
-    "test:village-loop": "node scripts/test-village-loop.mjs"
+    "test:village-loop": "node scripts/test-village-loop.mjs",
+    "test:3d-rewards": "node scripts/test-farm-3d-rewards.mjs"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

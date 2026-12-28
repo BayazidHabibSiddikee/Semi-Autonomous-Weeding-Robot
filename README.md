@@ -1,5 +1,7 @@
 ## AgriFarma game
 
+The Farm Village includes an on-demand [Godot 3D farm](godot-farm/README.md) with crop progression, regional game expenses, equipment and a rover workshop. Its career is saved separately on the device.
+
 See the [product overview](PRODUCT_DIRECTION.md), [implementation plan](IMPLEMENTATION_AND_RELEASE_PLAN.md) and [launch checklist](docs/LAUNCH_HANDOFF.md). The [Android game host](webview_android/README.md) is separate from the hardware projects described below.
 
 # Semi-Autonomous Weeding Robot

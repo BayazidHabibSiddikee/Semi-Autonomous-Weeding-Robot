@@ -46,7 +46,8 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,wasm}'],
         // The optional rigid-body lab and reference media are loaded on demand.
-        globIgnores: ['**/rigid-lab-v1.wasm', '**/media/**'],
+        globIgnores: ['**/rigid-lab-v1.wasm', '**/media/**', '**/farm-game/**'],
+        navigateFallbackDenylist: [/^\/farm-game\//],
         runtimeCaching: [
           {
             urlPattern: ({ url, sameOrigin }) => sameOrigin &&
