@@ -10,6 +10,17 @@ const BUILDINGS := {
 	"harvest":{"name":"Harvest shed","cost":95,"level":2,"effect":"Harvest every ripe plot."},
 	"silo":{"name":"Grain silo","cost":75,"level":3,"effect":"Earn 10% more on crop sales."}
 }
+const BUILD_MODULES := {
+	"irrigation": {
+		"solar":{"name":"Solar panel","cost":25,"effect":"Reduce upkeep by 8%, at least 1 coin."},
+		"tank":{"name":"Water tank","cost":35,"effect":"Add one crate per harvest, up to 3 extra."}},
+	"harvest": {
+		"conveyor":{"name":"Conveyor","cost":30,"effect":"Add one crate per harvest, up to 3 extra."},
+		"sorter":{"name":"Sorter","cost":40,"effect":"Add 3% to crop sales, up to 50% total bonus."}},
+	"silo": {
+		"dryer":{"name":"Drying fan","cost":35,"effect":"Add 3% to crop sales, up to 50% total bonus."},
+		"solar":{"name":"Solar panel","cost":25,"effect":"Reduce upkeep by 8%, at least 1 coin."}}
+}
 const BUILD_SLOTS := 8
 const YARD_EXPANSION_COSTS := [110,180]
 const YARD_EXPANSION_LEVELS := [3,4]
@@ -54,6 +65,40 @@ var hint_keys: Array = []
 var machines: Array = []
 var buildings: Array = []
 var yard_expansions := 0
+
+func module_count(ids: Array) -> int:
+	var count := 0
+	for building in buildings:
+		if int(building.get("level",0)) > 0 and str(building.get("module","")) in ids:
+			count += 1
+	return count
+
+func fit_module(slot: int, module: String) -> String:
+	var index := slot_building(slot)
+	if index < 0 or int(buildings[index].get("level",0)) <= 0 or int(buildings[index].get("days_left",0)) > 0:
+		return "Finish construction before fitting a part."
+	var kind: String = buildings[index].kind
+	if not BUILD_MODULES[kind].has(module) or not str(buildings[index].get("module","")).is_empty():
+		return "Remove the current part first."
+	var spec: Dictionary = BUILD_MODULES[kind][module]
+	if coins < int(spec.cost):
+		return "Need %d more coins." % (int(spec.cost)-coins)
+	coins -= int(spec.cost)
+	buildings[index].module = module
+	return "%s fitted." % spec.name
+
+func remove_module(slot: int) -> String:
+	var index := slot_building(slot)
+	if index < 0 or int(buildings[index].get("days_left",0)) > 0:
+		return "Part unavailable."
+	var kind: String = buildings[index].kind
+	var module := str(buildings[index].get("module",""))
+	if not BUILD_MODULES[kind].has(module):
+		return "No part fitted."
+	var refund := floori(float(BUILD_MODULES[kind][module].cost)/2.0)
+	coins += refund
+	buildings[index].erase("module")
+	return "Part removed. Refunded %d coins." % refund
 
 func open_build_slots() -> int:
 	return 4 + yard_expansions * 2
@@ -183,7 +228,9 @@ func upkeep_today() -> int:
 	if day % 30 == 0:
 		upkeep += int(rates.monthly) * land_units()
 	var extra_stations := maxi(0,building_count("irrigation")-1)
-	return maxi(1,ceili(float(upkeep)*(1.0-0.10*extra_stations)))
+	var solar := module_count(["solar"])
+	var reduction := minf(0.80,0.10*extra_stations + 0.08*solar)
+	return maxi(1,mini(upkeep-solar,ceili(float(upkeep)*(1.0-reduction))))
 
 func advance_day() -> String:
 	lesson_event("advance")
@@ -226,7 +273,7 @@ func harvest(index: int) -> String:
 	if plots[index] != "ripe":
 		return "Wait for the crop to ripen."
 	var crop := int(plot_crops[index])
-	var amount := plot_yield(index) + int(building_level("harvest") >= 3) + maxi(0,building_count("harvest")-1)
+	var amount := plot_yield(index) + int(building_level("harvest") >= 3) + maxi(0,building_count("harvest")-1) + mini(3,module_count(["tank","conveyor"]))
 	crop_stock[str(crop)] = int(crop_stock.get(str(crop),0)) + amount
 	plots[index] = "empty"
 	growth_left[index] = 0
@@ -254,6 +301,7 @@ func sell() -> String:
 	for building in buildings:
 		if building.kind == "silo" and int(building.level) > 0:
 			silo_bonus += 0.05 + 0.05 * int(building.level)
+	silo_bonus += 0.03 * module_count(["sorter","dryer"])
 	gross += floori(float(gross)*minf(0.50,silo_bonus))
 	var tax := int(ceil(float(gross) * float(rates.tax) / 100.0))
 	var repayment := mini(debt,int((gross-tax)/2))
@@ -616,6 +664,9 @@ func building_refund(kind: String, slot: int = -1) -> int:
 		invested += ceili(float(base) / 2.0)
 	if current >= 3:
 		invested += base
+	var module := str(buildings[index].get("module",""))
+	if BUILD_MODULES[kind].has(module):
+		invested += int(BUILD_MODULES[kind][module].cost)
 	return floori(float(invested) / 2.0)
 
 func sell_building(kind: String, slot: int = -1) -> String:
@@ -961,6 +1012,9 @@ func load_game() -> void:
 					yard_expansions += 1
 				var current := clampi(int(item.get("level",1)),0,3)
 				var record := {"kind":item.kind,"slot":slot,"rotation":posmod(int(item.get("rotation",0)),4),"level":current}
+				var module := str(item.get("module",""))
+				if current > 0 and BUILD_MODULES[item.kind].has(module):
+					record.module = module
 				var target := int(item.get("pending_level",0))
 				if target == current+1 and target <= 3 and int(item.get("days_left",0)) > 0:
 					var base: int = BUILDINGS[item.kind].cost

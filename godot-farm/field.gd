@@ -1146,6 +1146,7 @@ func _draw_buildings() -> void:
 			tag.position = model.position+Vector3.UP*1.55
 			building_root.add_child(tag)
 			continue
+		Buildings.add_module(model,str(item.get("module","")))
 		var level_value := int(item.get("level",1))
 		var pole_mat := Models.material(Color("#74694d"),0.75,0.35)
 		var flag_mat := Models.material(Color("#edc45e") if level_value >= 3 else Color("#6b9b66"),0.8)
@@ -1184,6 +1185,52 @@ func _open_yard_expansion() -> void:
 		_refresh(note)
 	)
 	overlay_body.add_child(buy)
+
+func _open_build_modules(slot: int) -> void:
+	var index: int = career.slot_building(slot)
+	if index < 0 or not _open_panel("Building parts"):
+		return
+	overlay.anchor_top = 0.36 if portrait else 0.25
+	overlay.anchor_bottom = 0.90 if portrait else 0.78
+	var building: Dictionary = career.buildings[index]
+	var kind: String = building.kind
+	var fitted := str(building.get("module",""))
+	var intro := Label.new()
+	intro.text = "%s · Spot %d" % [Career.BUILDINGS[kind].name,slot+1]
+	intro.add_theme_color_override("font_color",Color("#203829"))
+	overlay_body.add_child(intro)
+	if not fitted.is_empty():
+		var spec: Dictionary = Career.BUILD_MODULES[kind][fitted]
+		var effect := Label.new()
+		effect.text = "%s · %s" % [spec.name,spec.effect]
+		effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		effect.add_theme_color_override("font_color",Color("#536444"))
+		overlay_body.add_child(effect)
+		var remove := _button("Remove %s · refund %d" % [spec.name,int(spec.cost)/2])
+		remove.pressed.connect(func() -> void:
+			var note: String = career.remove_module(slot)
+			career.save_game()
+			_close_workshop()
+			_refresh(note)
+		)
+		overlay_body.add_child(remove)
+	else:
+		for module in Career.BUILD_MODULES[kind]:
+			var spec: Dictionary = Career.BUILD_MODULES[kind][module]
+			var part := _button("%s · %d coins" % [spec.name,spec.cost])
+			part.disabled = career.coins < int(spec.cost)
+			part.pressed.connect(func() -> void:
+				var note: String = career.fit_module(slot,module)
+				career.save_game()
+				_close_workshop()
+				_refresh(note)
+			)
+			overlay_body.add_child(part)
+			var effect := Label.new()
+			effect.text = str(spec.effect)
+			effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			effect.add_theme_color_override("font_color",Color("#536444"))
+			overlay_body.add_child(effect)
 
 func _fill_build_catalog() -> void:
 	_clear(overlay_body)
@@ -1286,6 +1333,9 @@ func _fill_build_catalog() -> void:
 			card.add_child(title)
 			var effect := Label.new()
 			effect.text = "Building level %d." % int(career.buildings[index].pending_level) if days > 0 else career.building_effect(kind,current)
+			var fitted := str(career.buildings[index].get("module",""))
+			if not fitted.is_empty():
+				effect.text += " · " + str(Career.BUILD_MODULES[kind][fitted].name)
 			effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			effect.add_theme_color_override("font_color",Color("#536444"))
 			card.add_child(effect)
@@ -1308,6 +1358,12 @@ func _fill_build_catalog() -> void:
 				)
 				row.add_child(cancel)
 				continue
+			var parts := _button("Customize" if str(career.buildings[index].get("module","")).is_empty() else "Change part")
+			parts.pressed.connect(func() -> void:
+				_close_workshop()
+				_open_build_modules(slot)
+			)
+			row.add_child(parts)
 			if current < 3:
 				var cost := career.upgrade_cost(kind,slot)
 				var upgrade := _button("Upgrade · %d · %d days" % [cost,Career.BUILD_DAYS[current+1]])
@@ -1433,6 +1489,8 @@ func _draw_placement() -> void:
 		var index := career._building_at(build_kind,build_source_slot) if build_moving else -1
 		var scaffold := index >= 0 and int(career.buildings[index].get("days_left",0)) > 0
 		var model := Buildings.scaffold() if scaffold else Buildings.create(build_kind)
+		if build_moving and index >= 0 and not scaffold:
+			Buildings.add_module(model,str(career.buildings[index].get("module","")))
 		model.position = BUILD_POS[build_slot]+Vector3.UP*0.04
 		model.rotation.y = float(build_rotation)*PI/2.0
 		placement_root.add_child(model)

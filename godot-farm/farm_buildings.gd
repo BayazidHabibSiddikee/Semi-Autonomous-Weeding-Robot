@@ -19,6 +19,32 @@ static func scaffold() -> Node3D:
 		Models.box(root,Vector3(0.34,0.16,1.12),Vector3(x,0.20,0),brace)
 	return root
 
+## Attach a compact, visible fitting to the building's local coordinates.
+static func add_module(root: Node3D, module: String) -> void:
+	var steel := Models.material(Color("#829392"),0.5,0.65)
+	var dark := Models.material(Color("#344849"),0.65,0.3)
+	var paint := Models.material(Color("#ce9b45"),0.7,0.2)
+	match module:
+		"solar":
+			Models.cylinder(root,0.055,0.65,Vector3(-0.66,0.42,0.58),steel)
+			var panel := Models.box(root,Vector3(0.64,0.06,0.48),Vector3(-0.62,0.78,0.55),dark)
+			panel.rotation.x = -0.35
+			for i in range(3):
+				Models.box(panel,Vector3(0.015,0.008,0.43),Vector3(-0.20+i*0.20,0.034,0),steel)
+		"tank":
+			Models.cylinder(root,0.23,0.55,Vector3(-0.65,0.39,0.55),steel)
+			Models.cylinder(root,0.24,0.05,Vector3(-0.65,0.68,0.55),dark)
+		"conveyor":
+			Models.box(root,Vector3(0.58,0.12,0.72),Vector3(0,0.28,0.65),dark)
+			for i in range(4):
+				Models.box(root,Vector3(0.53,0.035,0.045),Vector3(0,0.36,0.37+i*0.18),steel)
+		"sorter":
+			Models.box(root,Vector3(0.46,0.45,0.42),Vector3(0,0.44,0.63),paint)
+			Models.box(root,Vector3(0.30,0.10,0.05),Vector3(0,0.50,0.86),dark)
+		"dryer":
+			Models.cylinder(root,0.25,0.14,Vector3(0,0.53,0.64),dark).rotation.x = PI/2
+			Models.cylinder(root,0.11,0.16,Vector3(0,0.53,0.65),steel).rotation.x = PI/2
+
 static func create(kind: String) -> Node3D:
 	var root := Node3D.new()
 	var concrete := Models.material(Color("#8e9183"),0.92)
