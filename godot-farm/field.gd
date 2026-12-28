@@ -38,6 +38,7 @@ var detected := false
 var sensor_report := ""
 var target_marker := Node3D.new()
 var camera_returning := false
+var wind_rotor: Node3D
 var wheel_instances: Array[MeshInstance3D] = []
 var more_button: Button
 var lesson_button: Button
@@ -258,6 +259,7 @@ func _create_land() -> void:
 	_create_target()
 	_scatter_land()
 	_create_farm_edges()
+	_create_landmarks()
 	_update_soil()
 
 func _create_target() -> void:
@@ -295,7 +297,7 @@ func _scatter_land() -> void:
 	var trees := MultiMesh.new()
 	trees.transform_format = MultiMesh.TRANSFORM_3D
 	trees.mesh = Models.tree_mesh()
-	var positions := [Vector3(-9,0,-5),Vector3(-7.3,0,-6),Vector3(6.1,0,-5.6),Vector3(8,0,-4.4),Vector3(8.8,0,0.2)]
+	var positions := [Vector3(-9,0,-5),Vector3(6.1,0,-5.6),Vector3(8,0,-4.4),Vector3(8.8,0,0.2)]
 	trees.instance_count = positions.size()
 	for i in range(positions.size()):
 		var scale_factor := 0.88 + float(i%3)*0.12
@@ -382,6 +384,148 @@ func _create_farm_edges() -> void:
 				var basis := Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3.ONE*scale_factor)
 				flowers.append(Transform3D(basis,at))
 		_instances(Models.flower_mesh(color),flowers)
+
+## Fixed landmarks sit outside the buildable yard. Their small parts are shared
+## meshes; the rotor is the only animated scenery.
+func _create_landmarks() -> void:
+	var mill := Node3D.new()
+	mill.position = Vector3(-7.3,-0.10,-6.9)
+	add_child(mill)
+	var plaster := Models.material(Color("#d4bd8e"),0.94)
+	var timber := Models.surface(Models.material(Color("#805b39"),0.9),"barn-wood.png","wood-normal.png",0.45)
+	var roof := Models.material(Color("#8f4f37"),0.84)
+	var trim := Models.material(Color("#55402e"),0.86)
+	var canvas := Models.material(Color("#e7d7ac"),0.96)
+	var tower_mesh := CylinderMesh.new()
+	tower_mesh.bottom_radius = 0.68
+	tower_mesh.top_radius = 0.39
+	tower_mesh.height = 1.65
+	tower_mesh.radial_segments = 8
+	var tower := MeshInstance3D.new()
+	tower.mesh = tower_mesh
+	tower.material_override = plaster
+	tower.position.y = 0.83
+	mill.add_child(tower)
+	Models.cylinder(mill,0.73,0.17,Vector3(0,0.085,0),trim)
+	Models.cylinder(mill,0.45,0.11,Vector3(0,1.58,0),trim)
+	var cap_mesh := CylinderMesh.new()
+	cap_mesh.bottom_radius = 0.55
+	cap_mesh.top_radius = 0.10
+	cap_mesh.height = 0.47
+	cap_mesh.radial_segments = 8
+	var cap := MeshInstance3D.new()
+	cap.mesh = cap_mesh
+	cap.material_override = roof
+	cap.position.y = 1.86
+	mill.add_child(cap)
+	Models.box(mill,Vector3(0.29,0.53,0.08),Vector3(0,0.34,0.60),trim)
+	Models.box(mill,Vector3(0.21,0.44,0.035),Vector3(0,0.32,0.65),timber)
+	var face := Node3D.new()
+	face.rotation.y = 0.52
+	mill.add_child(face)
+	wind_rotor = Node3D.new()
+	wind_rotor.position = Vector3(0,1.56,0.53)
+	face.add_child(wind_rotor)
+	for blade in range(4):
+		var sail := Node3D.new()
+		sail.rotation.z = blade*PI/2.0 + 0.30
+		wind_rotor.add_child(sail)
+		Models.box(sail,Vector3(0.065,1.12,0.065),Vector3(0,0.56,0),timber)
+		Models.box(sail,Vector3(0.25,0.60,0.025),Vector3(0.15,0.80,0),canvas)
+		for rib in range(3):
+			Models.box(sail,Vector3(0.34,0.035,0.045),Vector3(0.13,0.53+rib*0.27,0.025),timber)
+	Models.cylinder(wind_rotor,0.12,0.18,Vector3.ZERO,trim).rotation.x = PI/2.0
+	_create_pond(Vector3(-9.0,-0.10,-9.6))
+
+func _pond_surface(at: Vector3, outer: float, inner: float, height: float, mat: Material) -> void:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(28):
+		var a := TAU*float(i)/28.0
+		var b := TAU*float(i+1)/28.0
+		var pa := 1.0 + 0.10*sin(a*3.0) + 0.05*cos(a*5.0)
+		var pb := 1.0 + 0.10*sin(b*3.0) + 0.05*cos(b*5.0)
+		var v0 := Vector3(cos(a)*1.65*outer*pa,height,sin(a)*1.05*outer*pa)
+		var v1 := Vector3(cos(b)*1.65*outer*pb,height,sin(b)*1.05*outer*pb)
+		var v2 := Vector3(cos(a)*1.65*inner*pa,height,sin(a)*1.05*inner*pa)
+		var v3 := Vector3(cos(b)*1.65*inner*pb,height,sin(b)*1.05*inner*pb)
+		for v in [v0,v1,v2,v1,v3,v2]:
+			tool.set_normal(Vector3.UP)
+			tool.add_vertex(v)
+	var mesh := MeshInstance3D.new()
+	mesh.mesh = tool.commit()
+	mesh.material_override = mat
+	mesh.position = at
+	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mesh)
+
+func _create_pond(at: Vector3) -> void:
+	var bank := Models.material(Color("#81754e"),0.98)
+	bank.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var water := Models.material(Color("#447f80"),0.27,0.15)
+	water.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_pond_surface(at,1.10,0.91,0.035,bank)
+	_pond_surface(at,0.93,0.0,0.025,water)
+	var reeds: Array[Transform3D] = []
+	var random := RandomNumberGenerator.new()
+	random.seed = 5401
+	for cluster in range(6):
+		var angle := TAU*float(cluster)/6.0 + 0.2
+		var center := at+Vector3(cos(angle)*1.60,0.03,sin(angle)*1.0)
+		for j in range(4):
+			var pos := center + Vector3(random.randf_range(-0.12,0.12),0,random.randf_range(-0.12,0.12))
+			var basis := Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3.ONE*random.randf_range(1.3,2.2))
+			reeds.append(Transform3D(basis,pos))
+	_instances(Models.tuft_mesh(),reeds)
+	var stones := SphereMesh.new()
+	stones.radius = 1.0
+	stones.height = 2.0
+	stones.radial_segments = 7
+	stones.rings = 3
+	stones.material = Models.material(Color("#777568"),0.97)
+	var rocks: Array[Transform3D] = []
+	for i in range(20):
+		var angle := TAU*float(i)/20.0
+		var pos := at + Vector3(cos(angle)*1.72,0.045,sin(angle)*1.10)
+		var basis := Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3(
+			random.randf_range(0.06,0.14),random.randf_range(0.035,0.08),random.randf_range(0.06,0.12)))
+		rocks.append(Transform3D(basis,pos))
+	_instances(stones,rocks)
+	var stalk := CylinderMesh.new()
+	stalk.top_radius = 0.016
+	stalk.bottom_radius = 0.020
+	stalk.height = 0.55
+	stalk.radial_segments = 5
+	stalk.material = Models.material(Color("#627b42"),0.96)
+	var seed_head := CylinderMesh.new()
+	seed_head.top_radius = 0.038
+	seed_head.bottom_radius = 0.043
+	seed_head.height = 0.18
+	seed_head.radial_segments = 6
+	seed_head.material = Models.material(Color("#795033"),0.95)
+	var stems: Array[Transform3D] = []
+	var heads: Array[Transform3D] = []
+	for cluster in range(3):
+		var center := at + Vector3(-1.45+cluster*1.35,0.29,-0.72+0.15*cluster)
+		for j in range(3):
+			var pos := center + Vector3(random.randf_range(-0.12,0.12),0,random.randf_range(-0.08,0.08))
+			stems.append(Transform3D(Basis.IDENTITY,pos))
+			heads.append(Transform3D(Basis.IDENTITY,pos+Vector3.UP*0.27))
+	_instances(stalk,stems)
+	_instances(seed_head,heads)
+	var dock := Node3D.new()
+	dock.position = at + Vector3(-0.45,0.07,0.90)
+	add_child(dock)
+	var plank := Models.material(Color("#9a7047"),0.93)
+	for i in range(6):
+		Models.box(dock,Vector3(0.70,0.055,0.15),Vector3(0,0,-0.42+i*0.17),plank)
+	for x in [-0.28,0.28]:
+		Models.cylinder(dock,0.035,0.32,Vector3(x,-0.10,-0.38),plank)
+	var glint := Models.material(Color("#83adab"),0.4)
+	for i in range(5):
+		var pos := at + Vector3(-0.85+i*0.39,0.038,0.22*sin(i*2.0))
+		var streak := Models.box(self,Vector3(0.28,0.008,0.025),pos,glint)
+		streak.rotation.y = 0.18
 
 func _clear(node: Node) -> void:
 	for child in node.get_children():
@@ -735,6 +879,8 @@ func _project_clock(slot: int) -> String:
 	return "%d:%02d" % [floori(float(seconds)/60.0),seconds%60]
 
 func _process(delta: float) -> void:
+	if is_instance_valid(wind_rotor):
+		wind_rotor.rotation.z = fmod(wind_rotor.rotation.z + delta*0.16,TAU)
 	project_poll += delta
 	if project_poll >= 1.0:
 		project_poll = 0.0
