@@ -236,6 +236,7 @@ function careerCheckpoint(career: CareerState): string {
   const state = { coins, totalCoinsEarned, farmStage, careerLevel, activeRegion, countryId, farmMonth,
     cropInventory, produceCrates, monthlySalesFc, totalCropSalesFc, expenseArrearsFc, weedsCleared,
     cropsHarvested, cropsSold, intrudersDeterred, seedsStock, waterReserveL: Math.round(waterReserveL),
+    ...(career.villageShed ? {villageShed:true,villageShedLocation:career.villageShedLocation ?? 'east'} : {}),
     cropBatches:career.cropBatches, passedCareerChecks:career.passedCareerChecks, unlockedParts: [...career.unlockedParts].sort(), claimedRewardIds: [...career.claimedRewardIds].sort() };
   return JSON.stringify(state, (key, value) => value && typeof value === 'object' && !Array.isArray(value)
     ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value);
@@ -268,7 +269,7 @@ function newCareerEconomyActionId(): string {
 
 function isPristineCareer(career: CareerState): boolean {
   const starter = createDefaultCareerState();
-  return career.coins === starter.coins
+  return !career.villageShed && career.coins === starter.coins
     && career.totalCoinsEarned === starter.totalCoinsEarned
     && career.farmStage === starter.farmStage
     && career.careerLevel === starter.careerLevel
@@ -1017,7 +1018,10 @@ export class CareerEconomyStore {
     if (!['east','west','south'].includes(location)) return {ok:false,reason:'Choose a marked location.'};
     const cost=75;
     if (this.career.coins<cost) return {ok:false,reason:'Earn 75 coins to build the supply shed.'};
-    this.career={...this.career,coins:this.career.coins-cost,villageShed:true,villageShedLocation:location};
+    const next={...this.career,coins:this.career.coins-cost,villageShed:true,villageShedLocation:location};
+    try { window.localStorage.setItem(CAREER_STORAGE_KEY,JSON.stringify(next)); }
+    catch { return {ok:false,reason:'Your browser could not save the building. Free storage and try again.'}; }
+    this.career=next;
     this.appendLedger('building_purchase',-cost,'Built a supply shed');
     this.persistLocal();this.noteLocalCareerSave();this.emit();
     return {ok:true};
@@ -1026,7 +1030,10 @@ export class CareerEconomyStore {
   moveVillageShed(location: 'east' | 'west' | 'south'): {ok:boolean;reason?:string} {
     if (this.serverCareerReady) return {ok:false,reason:'Village building is available in a local career.'};
     if (!this.career.villageShed || !['east','west','south'].includes(location)) return {ok:false,reason:'Choose a marked location for your shed.'};
-    this.career={...this.career,villageShedLocation:location};
+    const next={...this.career,villageShedLocation:location};
+    try { window.localStorage.setItem(CAREER_STORAGE_KEY,JSON.stringify(next)); }
+    catch { return {ok:false,reason:'Your browser could not save the new location. Free storage and try again.'}; }
+    this.career=next;
     this.persistLocal();this.noteLocalCareerSave();this.emit();
     return {ok:true};
   }
