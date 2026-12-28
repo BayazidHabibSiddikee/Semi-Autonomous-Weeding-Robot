@@ -91,6 +91,8 @@ var preview_pivot: Node3D
 var preview_camera: Camera3D
 var preview_angle := 0.35
 var guided := true
+var quick_builder := true
+var quick_tool_choice := 0
 var guided_slots: Array[Vector2i] = []
 var guided_index := 0
 var guide_status: VBoxContainer
@@ -1057,6 +1059,7 @@ func _open_workshop() -> void:
 	if not _open_panel("Rover workshop"):
 		return
 	guided = true
+	quick_builder = true
 	program_editing = false
 	part_category = career.suggested_category()
 	part_choice = 0
@@ -1087,6 +1090,7 @@ func _open_workshop() -> void:
 	layout.add_child(footer)
 	program_button = _button("Program")
 	program_button.pressed.connect(func() -> void:
+		quick_builder = false
 		program_editing = not program_editing
 		_fill_workshop()
 	)
@@ -1405,7 +1409,18 @@ func _update_guide_status() -> void:
 func _fill_workshop() -> void:
 	_clear(workshop_controls)
 	_update_guide_status()
-	guided_slots = career.snap_slots(part_category,part_choice) if guided else []
+	if is_instance_valid(design_library):
+		design_library.visible = not quick_builder
+	if is_instance_valid(program_button):
+		program_button.visible = not quick_builder
+	if is_instance_valid(drive_button):
+		drive_button.visible = not quick_builder
+	if quick_builder and not program_editing:
+		_fill_quick_builder()
+		return
+	guided_slots.clear()
+	if guided:
+		guided_slots = career.snap_slots(part_category,part_choice)
 	guided_index = clampi(guided_index,0,maxi(0,guided_slots.size()-1))
 	_refresh_model_preview()
 	if is_instance_valid(program_button):
@@ -1574,8 +1589,123 @@ func _fill_workshop() -> void:
 			_fill_workshop()
 	)
 	tools.add_child(remove)
+	var quick := _button("Quick build")
+	quick.pressed.connect(func() -> void:
+		quick_builder = true
+		guided = true
+		part_category = career.suggested_category()
+		part_choice = 0
+		guided_index = 0
+		_fill_workshop()
+	)
+	tools.add_child(quick)
 	if is_instance_valid(drive_button):
 		drive_button.disabled = not career.ready_rover() or not career.valid_program()
+
+func _fill_quick_builder() -> void:
+	guide_status.hide()
+	var has_tool := false
+	for part in career.assembly:
+		if part.category == "tool":
+			has_tool = true
+	var ready := career.ready_rover()
+	var category := career.suggested_category()
+	if ready:
+		category = "tool"
+	var finished := ready and has_tool
+	part_category = category
+	part_choice = quick_tool_choice if category == "tool" else 0
+	guided_slots.clear()
+	if not finished:
+		guided_slots = career.snap_slots(part_category,part_choice)
+	guided_index = clampi(guided_index,0,maxi(0,guided_slots.size()-1))
+	_refresh_model_preview()
+	var title := Label.new()
+	if finished:
+		title.text = "Your rover is ready" if career.can_deploy() else "Test your rover"
+	elif category == "frame":
+		title.text = "Step 1 · Add a frame"
+	elif category == "drive":
+		title.text = "Step 2 · Add wheels on both sides"
+	elif category == "sensor":
+		title.text = "Step 3 · Add a sensor"
+	else:
+		title.text = "Step 4 · Choose a farm tool"
+	title.add_theme_font_size_override("font_size",22)
+	title.add_theme_color_override("font_color",Color("#203829"))
+	workshop_controls.add_child(title)
+	var help := Label.new()
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	help.add_theme_color_override("font_color",Color("#536444"))
+	help.text = "Run a drive test to verify the design." if finished else "The gold part shows where the next piece will go. Tap a dot to change its position."
+	workshop_controls.add_child(help)
+	if finished:
+		var next := _button("Deploy to farm" if career.can_deploy() else "Run drive test")
+		next.pressed.connect(func() -> void:
+			if career.can_deploy():
+				var note: String = career.deploy_design()
+				career.save_game()
+				_draw_rover_preview()
+				_close_workshop()
+				_refresh(note)
+			else:
+				_close_workshop()
+				_start_drive()
+		)
+		workshop_controls.add_child(next)
+	else:
+		if category == "tool":
+			var choices := HBoxContainer.new()
+			workshop_controls.add_child(choices)
+			for choice in range(Career.PARTS.tool.size()):
+				var option := _button(str(Career.PARTS.tool[choice].name))
+				option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				if choice == quick_tool_choice:
+					option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+				option.pressed.connect(func() -> void:
+					quick_tool_choice = choice
+					_fill_workshop()
+				)
+				choices.add_child(option)
+		var cost: int = Career.PARTS[part_category][part_choice].cost
+		var attach := _button("Attach %s · %d coins" % [Career.PARTS[part_category][part_choice].name,cost])
+		attach.disabled = guided_slots.is_empty() or career.coins < cost
+		attach.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		attach.pressed.connect(func() -> void:
+			if guided_slots.is_empty():
+				return
+			var slot := guided_slots[guided_index]
+			var note: String = career.place(part_category,part_choice,slot.x,slot.y)
+			career.save_game()
+			_draw_rover_preview()
+			guided_index = 0
+			_fill_workshop()
+			_workshop_note(note)
+		)
+		workshop_controls.add_child(attach)
+		if career.coins < cost:
+			help.text = "Earn %d more coins by selling crops on the farm." % (cost-career.coins)
+			var back := _button("Return to farm")
+			back.pressed.connect(_close_workshop)
+			workshop_controls.add_child(back)
+		elif guided_slots.is_empty():
+			help.text = "No free position for this part. Open the advanced editor to adjust your frame."
+		if guided_slots.size() > 1:
+			var spot := _button("Change position")
+			spot.pressed.connect(func() -> void:
+				guided_index = (guided_index+1)%guided_slots.size()
+				_fill_workshop()
+			)
+			workshop_controls.add_child(spot)
+	var advanced := _button("Advanced editor")
+	advanced.pressed.connect(func() -> void:
+		quick_builder = false
+		part_category = career.suggested_category()
+		part_choice = 0
+		guided_index = 0
+		_fill_workshop()
+	)
+	workshop_controls.add_child(advanced)
 
 const BLOCK_LABELS := {"drive":"Drive 3.5 m","scan":"Scan target","wait":"Wait 0.6 s","stop":"Stop"}
 

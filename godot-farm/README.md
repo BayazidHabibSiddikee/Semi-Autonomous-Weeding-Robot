@@ -21,8 +21,11 @@ day advance and then adds one crate per plot; the silo increases its sale bonus
 to 15% and then 20%. Selling refunds half the total investment. Existing saves
 retain previously purchased machines.
 
-The workshop guides you through a frame, wheels, sensor and optional farm
-tool. Tap a dot on the 3D preview or cycle through valid spots, then attach.
+The workshop opens in Quick Build and guides you through a frame, wheels,
+sensor and farm tool. Tap a dot on the 3D preview or change position, then attach.
+Run the drive test and deploy from the same guided flow. Earn coins by selling
+crops when a part is out of reach. Advanced editor opens the design library,
+part variants, grid placement and program controls.
 Rotate the model, undo parts for a refund, or switch to the grid editor for
 detailed placement. Save and switch between up to 12 designs.
 
