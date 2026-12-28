@@ -19,6 +19,7 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
  const [part,setPart]=useState<SnapGridPartId>('frame_beam_1u');
  const [remove,setRemove]=useState(false);
  const [layer,setLayer]=useState(1);
+ const [rotation,setRotation]=useState<0|1|2|3>(0);
  const [name,setName]=useState('My rover');
  const [message,setMessage]=useState('Choose a part, then tap a glowing square.');
  const [history,setHistory]=useState<SnapGridBlock[][]>([]);
@@ -47,7 +48,7 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
   const check=canSnapAtCell(blocks,x,layer,z);
   if(!check.ok){setMessage(check.reason ?? 'Choose a glowing square.');return;}
   if(blocks.length>=64){setMessage('Design limit reached.');return;}
-  edit([...blocks,{id:crypto.randomUUID(),partId:part,gx:x,gy:layer,gz:z,rotY90:0}]);
+  edit([...blocks,{id:crypto.randomUUID(),partId:part,gx:x,gy:layer,gz:z,rotY90:rotation}]);
   setMessage('Part attached. Add another or save.');
  }
  function useStarter(){
@@ -80,10 +81,10 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
     <button autoFocus className="rounded-xl bg-white px-4 py-2 font-bold" onClick={()=>{if(!dirty || window.confirm('Discard your unsaved changes?')) onClose();}} aria-label="Close builder">✕</button></div>
    <label className="my-3 block text-sm font-bold">Your designs <select aria-label="Your designs" value={designId ?? ''} onChange={e=>openDesign(e.target.value)} className="ml-2 max-w-[70%] rounded-lg border bg-white p-2"><option value="">New rover</option>{snap.designs.filter(supported).map(d=><option key={d.designId} value={d.designId}>{d.name}</option>)}</select></label>
    <div className="my-2 flex flex-wrap items-center justify-between gap-2">
-    <p className="text-sm">Pick a part and tap a glowing square to attach it to your base.</p>
+    <p className="text-sm">Pick and rotate a part, then tap a glowing square to attach it.</p>
     <button onClick={useStarter} className="rounded-xl bg-[#f4cf71] px-3 py-2 text-sm font-bold">Start with a rover</button>
    </div>
-   <div className="mb-3 flex items-center gap-2 text-sm"><span className="font-bold">Height</span>{[0,1,2,3].map(h=><button key={h} aria-pressed={layer===h} onClick={()=>setLayer(h)} className={`rounded-lg px-3 py-1 font-bold ${layer===h?'bg-[#28743b] text-white':'bg-white'}`}>{h+1}</button>)}</div>
+   <div className="mb-3 flex flex-wrap items-center gap-2 text-sm"><span className="font-bold">Height</span>{[0,1,2,3].map(h=><button key={h} aria-pressed={layer===h} onClick={()=>setLayer(h)} className={`rounded-lg px-3 py-1 font-bold ${layer===h?'bg-[#28743b] text-white':'bg-white'}`}>{h+1}</button>)}<button type="button" className="ml-auto rounded-lg bg-white px-3 py-2 font-bold" onClick={()=>setRotation(((rotation+1)%4) as 0|1|2|3)} aria-label={`Rotate selected part, currently ${rotation*90} degrees`}>Rotate · {rotation*90}°</button></div>
    <div className="grid gap-4 sm:grid-cols-[1fr_175px]">
     <div className="order-2 rounded-2xl border-4 border-[#7b9b59] bg-[#aacb79] p-2 sm:order-1">
      <div className="grid grid-cols-7 gap-1">
@@ -93,9 +94,10 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
        const info=parts.find(p=>p.id===b?.partId);
        const Icon=info?.icon ?? Box;
        return <button key={i} type="button" onClick={()=>place(x,z)} aria-label={b?(info?.label ?? 'Base')+' at '+x+','+z:(can?'Attach':'Empty')+' square '+x+','+z}
+        title={b ? `Rotation ${b.rotY90*90} degrees` : undefined}
         className={`relative flex aspect-square items-center justify-center rounded-lg border-2 ${b?'border-[#564b35] shadow-[0_3px_0_#66563e]':can?'border-[#f8e7a4] bg-[#d9e5a5]':'border-[#93b46a] bg-[#a4c776]'}`}
         style={b?{background:info?.color ?? '#d3a550'}:undefined}>
-        {b?<Icon className="h-1/2 w-1/2 text-[#24392e]"/>:can?<span className="font-black text-[#6d884c]">+</span>:null}
+        {b?<><Icon className="h-1/2 w-1/2 text-[#24392e]"/><span aria-hidden="true" className="absolute right-0 top-0 text-[10px] font-black" style={{transform:`rotate(${b.rotY90*90}deg)`}}>↑</span></>:can?<span className="font-black text-[#6d884c]">+</span>:null}
        </button>;
       })}
      </div>
