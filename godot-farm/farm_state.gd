@@ -62,6 +62,8 @@ var next_design_id := 2
 var deployed_design_id := 0
 const MAX_FLEET := 3
 var fleet_ids: Array = []
+# Tested copies keep farm machines independent of workshop edits.
+var fleet_snapshots: Dictionary = {}
 var hint_keys: Array = []
 var machines: Array = []
 var buildings: Array = []
@@ -376,6 +378,29 @@ func tool_at(x: int, z: int) -> int:
 			return i
 	return -1
 
+func _part_in(parts: Array, part: Dictionary) -> bool:
+	for other in parts:
+		if other.category == part.category and int(other.choice) == int(part.choice) and int(other.x) == int(part.x) and int(other.z) == int(part.z):
+			return true
+	return false
+
+func _shared_farm_part(part: Dictionary) -> bool:
+	var snapshot: Dictionary = fleet_snapshots.get(str(active_design_id),{})
+	return _part_in(snapshot.get("assembly",[]),part)
+
+func part_price(category: String, choice: int, x: int, z: int) -> int:
+	var part := {"category":category,"choice":choice,"x":x,"z":z}
+	return 0 if _shared_farm_part(part) else int(PARTS[category][choice].cost)
+
+func part_refund(part: Dictionary) -> int:
+	return 0 if _shared_farm_part(part) else int(PARTS[part.category][int(part.choice)].cost)
+
+func _refund_detached_farm_parts(id: int, editor_parts: Array) -> void:
+	var snapshot: Dictionary = fleet_snapshots.get(str(id),{})
+	for part in snapshot.get("assembly",[]):
+		if not _part_in(editor_parts,part):
+			coins += int(PARTS[part.category][int(part.choice)].cost)
+
 func placement_error(category: String, choice: int, x: int, z: int) -> String:
 	if not PARTS.has(category) or choice < 0 or choice >= PARTS[category].size() or x < 0 or x >= 5 or z < 0 or z >= 3:
 		return "Choose a valid part and square."
@@ -398,7 +423,8 @@ func placement_error(category: String, choice: int, x: int, z: int) -> String:
 				return "Place it next to a frame."
 			if category == "drive" and not _beside_frame(x,z,assembly):
 				return "Attach wheels to the side of a frame."
-	var cost: int = PARTS[category][choice].cost
+	var part := {"category":category,"choice":choice,"x":x,"z":z}
+	var cost: int = 0 if _shared_farm_part(part) else int(PARTS[category][choice].cost)
 	if coins < cost:
 		return "Need %d more coins." % (cost-coins)
 	return ""
@@ -407,8 +433,10 @@ func place(category: String, choice: int, x: int, z: int) -> String:
 	var error := placement_error(category,choice,x,z)
 	if not error.is_empty():
 		return error
-	coins -= int(PARTS[category][choice].cost)
-	assembly.append({"category":category,"choice":choice,"x":x,"z":z})
+	var part := {"category":category,"choice":choice,"x":x,"z":z}
+	if not _shared_farm_part(part):
+		coins -= int(PARTS[category][choice].cost)
+	assembly.append(part)
 	return "Part attached."
 
 func suggested_category() -> String:
@@ -457,12 +485,7 @@ func snap_slots(category: String, choice: int) -> Array[Vector2i]:
 func undo_last_part() -> String:
 	if assembly.is_empty():
 		return "No parts to undo."
-	var part: Dictionary = assembly.back()
-	if part.category in ["frame","drive"]:
-		return remove_part(int(part.x),int(part.z))
-	coins += int(PARTS[part.category][int(part.choice)].cost)
-	assembly.pop_back()
-	return "Last part removed and refunded."
+	return remove_index(assembly.size()-1)
 
 func remove_part(x: int, z: int) -> String:
 	var index := tool_at(x,z)
@@ -505,9 +528,11 @@ func remove_index(index: int) -> String:
 			for other in remaining:
 				if other.category == "drive" and not _beside_frame(int(other.x),int(other.z),frames):
 					return "Remove the attached wheels first."
-	coins += int(PARTS[part.category][int(part.choice)].cost)
+	var shared := _shared_farm_part(part)
+	if not shared:
+		coins += int(PARTS[part.category][int(part.choice)].cost)
 	assembly.remove_at(index)
-	return "Part removed and coins refunded."
+	return "Part removed from the draft; it remains on the farm rover." if shared else "Part removed and coins refunded."
 
 func _beside_frame(x: int, z: int, frames: Array) -> bool:
 	for frame in frames:
@@ -569,6 +594,8 @@ func rover_profile(parts: Array, mode: String) -> Dictionary:
 		"work_speed":clampf(3.0+acceleration*1.2,2.5,6.5)*(0.85 if mode == "eco" else 1.0)}
 
 func design_controller(id: int) -> String:
+	if fleet_snapshots.has(str(id)):
+		return str(fleet_snapshots[str(id)].controller)
 	if id == active_design_id:
 		return controller
 	for design in designs:
@@ -856,6 +883,8 @@ func delete_design() -> void:
 	_sync_design()
 	for i in range(designs.size()):
 		if int(designs[i].id) == active_design_id:
+			_refund_detached_farm_parts(active_design_id,assembly)
+			fleet_snapshots.erase(str(active_design_id))
 			fleet_ids.erase(active_design_id)
 			deployed_design_id = int(fleet_ids[0]) if not fleet_ids.is_empty() else 0
 			for part in assembly:
@@ -941,21 +970,32 @@ func can_deploy() -> bool:
 			return str(design.get("verified","")) == _signature(assembly,controller,program)
 	return false
 
+func deployment_matches() -> bool:
+	var snapshot: Dictionary = fleet_snapshots.get(str(active_design_id),{})
+	return not snapshot.is_empty() and str(snapshot.get("verified","")) == _signature(assembly,controller,program)
+
 func deploy_design() -> String:
 	if not can_deploy():
 		return "Fit a tool and complete a drive test first."
-	if active_design_id in fleet_ids:
-		return "This rover is already on the farm."
-	if fleet_ids.size() >= MAX_FLEET:
+	var updating := active_design_id in fleet_ids
+	if not updating and fleet_ids.size() >= MAX_FLEET:
 		return "The farm has three rovers. Remove one to deploy another."
-	fleet_ids.append(active_design_id)
+	if updating:
+		_refund_detached_farm_parts(active_design_id,assembly)
+	else:
+		fleet_ids.append(active_design_id)
+	fleet_snapshots[str(active_design_id)] = {
+		"assembly":assembly.duplicate(true),"controller":controller,
+		"program":program.duplicate(),"verified":_signature(assembly,controller,program)}
 	lesson_event("deploy")
 	deployed_design_id = int(fleet_ids[0])
-	return "Rover deployed. Its tool can now work selected plots."
+	return "Farm rover updated." if updating else "Rover deployed. Its tool can now work selected plots."
 
 func recall_design() -> String:
 	if not active_design_id in fleet_ids:
 		return "This rover is not on the farm."
+	_refund_detached_farm_parts(active_design_id,assembly)
+	fleet_snapshots.erase(str(active_design_id))
 	fleet_ids.erase(active_design_id)
 	deployed_design_id = int(fleet_ids[0]) if not fleet_ids.is_empty() else 0
 	return "Rover returned to the workshop."
@@ -972,15 +1012,8 @@ func deployed_parts(id: int = 0) -> Array:
 	var requested := deployed_design_id if id == 0 else id
 	if not requested in fleet_ids:
 		return []
-	for design in designs:
-		if int(design.id) == requested:
-			var active := int(design.id) == active_design_id
-			var parts: Array = assembly if active else design.assembly
-			var profile: String = controller if active else str(design.controller)
-			var blocks: Array = program if active else clean_program(design.get("program",DEFAULT_PROGRAM))
-			if not bool(rover_profile(parts,profile).overloaded) and str(design.get("verified","")) == _signature(parts,profile,blocks):
-				return parts
-	return []
+	var snapshot: Dictionary = fleet_snapshots.get(str(requested),{})
+	return snapshot.get("assembly",[])
 
 func deployed_tool(choice: int) -> bool:
 	return deployed_for_tool(choice) > 0
@@ -1010,7 +1043,7 @@ func _valid_parts(parts: Variant) -> bool:
 
 func save_game() -> void:
 	_sync_design()
-	var data := {"version":3,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
+	var data := {"version":3,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"fleet_snapshots":fleet_snapshots,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
 	data["production_order"] = production_order
 	data["yard_expansions"] = yard_expansions
 	var file := FileAccess.open(SAVE_PATH + ".tmp", FileAccess.WRITE)
@@ -1103,13 +1136,30 @@ func load_game() -> void:
 		next_design_id = next_id
 		deployed_design_id = int(data.get("deployed_design_id",0))
 		fleet_ids = []
+		fleet_snapshots = {}
 		var stored_fleet: Variant = data.get("fleet_ids",[deployed_design_id])
+		var stored_snapshots: Variant = data.get("fleet_snapshots",{})
 		if stored_fleet is Array:
 			for id in stored_fleet:
-				if int(id) > 0 and not int(id) in fleet_ids and fleet_ids.size() < MAX_FLEET:
-					for design in designs:
-						if int(design.id) == int(id):
-							fleet_ids.append(int(id))
+				if int(id) <= 0 or int(id) in fleet_ids or fleet_ids.size() >= MAX_FLEET:
+					continue
+				for design in designs:
+					if int(design.id) != int(id):
+						continue
+					var snapshot: Variant = stored_snapshots.get(str(int(id))) if stored_snapshots is Dictionary else null
+					# Older saves stored the verified design directly.
+					if snapshot == null and not data.has("fleet_snapshots"):
+						snapshot = design
+					if not snapshot is Dictionary or not _valid_parts(snapshot.get("assembly")):
+						continue
+					var profile := "eco" if snapshot.get("controller") == "eco" else "steady"
+					var blocks := clean_program(snapshot.get("program",DEFAULT_PROGRAM))
+					var signature := _signature(snapshot.assembly,profile,blocks)
+					if str(snapshot.get("verified","")) != signature or bool(rover_profile(snapshot.assembly,profile).overloaded):
+						continue
+					fleet_ids.append(int(id))
+					fleet_snapshots[str(int(id))] = {"assembly":snapshot.assembly.duplicate(true),
+						"controller":profile,"program":blocks,"verified":signature}
 		deployed_design_id = int(fleet_ids[0]) if not fleet_ids.is_empty() else 0
 		for design in designs:
 			if int(design.id) == selected:

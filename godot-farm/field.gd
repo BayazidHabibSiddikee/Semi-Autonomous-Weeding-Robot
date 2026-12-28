@@ -2342,15 +2342,18 @@ func _fill_workshop() -> void:
 	workshop_feedback.add_theme_color_override("font_color",Color("#365c38"))
 	workshop_controls.add_child(workshop_feedback)
 	var deployed: bool = career.active_design_id in career.fleet_ids
-	var deploy := _button("Remove from farm" if deployed else "Deploy to farm")
-	deploy.disabled = not deployed and (not career.can_deploy() or career.fleet_ids.size() >= Career.MAX_FLEET)
+	var matches: bool = deployed and career.deployment_matches()
+	var deploy := _button("Remove from farm" if matches else ("Update farm rover" if deployed else "Deploy to farm"))
+	deploy.disabled = not matches and (not career.can_deploy() or (not deployed and career.fleet_ids.size() >= Career.MAX_FLEET))
 	deploy.pressed.connect(func() -> void:
-		var note: String = career.recall_design() if deployed else career.deploy_design()
+		var note: String = career.recall_design() if matches else career.deploy_design()
 		career.save_game()
 		_fill_workshop()
 		_workshop_note(note)
 	)
 	workshop_controls.add_child(deploy)
+	if deployed and not matches:
+		_add_recall_draft_button()
 	var deploy_help := Label.new()
 	deploy_help.text = "Fit a tool and pass a drive test to use this rover on the farm." if not career.can_deploy() else "Verified design. Deploy it to use its tool on selected plots."
 	if not deployed and career.fleet_ids.size() >= Career.MAX_FLEET:
@@ -2471,15 +2474,18 @@ func _fill_quick_builder() -> void:
 	if finished:
 		var deployed: bool = career.active_design_id in career.fleet_ids
 		var full: bool = career.fleet_ids.size() >= Career.MAX_FLEET and not deployed
-		if deployed:
+		var matches: bool = deployed and career.deployment_matches()
+		if matches:
 			help.text = "On the farm. The first rover with a matching tool takes each job."
+		elif deployed:
+			help.text = "Your farm rover keeps working while you edit. Test and update it when ready."
 		elif full:
 			help.text = "All three rover spots are occupied. Remove a rover in the advanced editor."
-		var next := _button("Remove from farm" if deployed else ("Deploy to farm" if career.can_deploy() else "Run drive test"))
+		var next := _button("Remove from farm" if matches else (("Update farm rover" if deployed else "Deploy to farm") if career.can_deploy() else "Run drive test"))
 		next.disabled = full and career.can_deploy() and not deployed
 		next.pressed.connect(func() -> void:
-			if deployed or career.can_deploy():
-				var note: String = career.recall_design() if deployed else career.deploy_design()
+			if matches or career.can_deploy():
+				var note: String = career.recall_design() if matches else career.deploy_design()
 				career.save_game()
 				_draw_rover_preview()
 				_close_workshop()
@@ -2500,6 +2506,8 @@ func _fill_quick_builder() -> void:
 			_fill_workshop()
 		)
 		workshop_controls.add_child(customize)
+		if deployed and not matches:
+			_add_recall_draft_button()
 		if career.can_deploy():
 			if not career.production_order.is_empty():
 				var pending := Label.new()
@@ -2562,6 +2570,9 @@ func _fill_quick_builder() -> void:
 			tradeoff.add_theme_color_override("font_color",Color("#536444"))
 			workshop_controls.add_child(tradeoff)
 		var cost: int = Career.PARTS[part_category][part_choice].cost
+		if not guided_slots.is_empty():
+			var slot: Vector2i = guided_slots[guided_index]
+			cost = career.part_price(part_category,part_choice,slot.x,slot.y)
 		var attach := _button("Attach %s · %d coins" % [Career.PARTS[part_category][part_choice].name,cost])
 		attach.disabled = guided_slots.is_empty() or career.coins < cost
 		attach.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
@@ -2606,6 +2617,17 @@ func _fill_quick_builder() -> void:
 		_fill_workshop()
 	)
 	workshop_controls.add_child(library)
+
+func _add_recall_draft_button() -> void:
+	var remove := _button("Remove farm rover")
+	remove.pressed.connect(func() -> void:
+		var note: String = career.recall_design()
+		career.save_game()
+		_draw_rover_preview()
+		_fill_workshop()
+		_workshop_note(note)
+	)
+	workshop_controls.add_child(remove)
 
 func _fill_quick_rover_picker() -> void:
 	guided_slots.clear()
@@ -2706,7 +2728,7 @@ func _fill_quick_customize() -> void:
 		else:
 			var selected_part: Dictionary = career.assembly[quick_remove_index]
 			var spec: Dictionary = Career.PARTS[selected_part.category][int(selected_part.choice)]
-			var remove := _button("Remove %s · refund %d" % [spec.name,spec.cost])
+			var remove := _button("Remove %s · refund %d" % [spec.name,career.part_refund(selected_part)])
 			remove.pressed.connect(func() -> void:
 				quick_notice = career.remove_index(quick_remove_index)
 				career.save_game()
@@ -2753,8 +2775,12 @@ func _fill_quick_customize() -> void:
 				_fill_workshop()
 			)
 			variants.add_child(pick)
-		var attach := _button("Attach part")
-		attach.disabled = guided_slots.is_empty() or career.coins < int(Career.PARTS[part_category][part_choice].cost)
+		var price: int = int(Career.PARTS[part_category][part_choice].cost)
+		if not guided_slots.is_empty():
+			var slot: Vector2i = guided_slots[guided_index]
+			price = career.part_price(part_category,part_choice,slot.x,slot.y)
+		var attach := _button("Attach part · %d coins" % price)
+		attach.disabled = guided_slots.is_empty() or career.coins < price
 		attach.pressed.connect(func() -> void:
 			if guided_slots.is_empty():
 				return
