@@ -595,6 +595,13 @@ func _open_more() -> void:
 		_refresh("Selected plot %d." % (selected+1))
 	)
 	overlay_body.add_child(next)
+	if not _batch_action().is_empty():
+		var single := _button("Work plot %d only" % (selected+1))
+		single.pressed.connect(func() -> void:
+			_close_workshop()
+			_act(true)
+		)
+		overlay_body.add_child(single)
 	if career.plots[selected] == "empty" and career.level() >= 2:
 		var seeds := _button("Choose seeds · %s" % Career.CROP_NAMES[career.selected_crop])
 		seeds.pressed.connect(func() -> void:
@@ -754,6 +761,37 @@ func _focus_next_task(after_sale: bool = false) -> void:
 	if empty >= 0:
 		selected = empty
 
+func _batch_action() -> Dictionary:
+	if career.level() < 2 or career.crates > 0:
+		return {}
+	var state: String = career.plots[selected]
+	if state == "empty":
+		var plan: Array[int] = career.planting_plan(selected)
+		if plan.size() > 1:
+			var cost := 0
+			for index in plan:
+				cost += career.seed_cost(index)
+			return {"state":state,"count":plan.size(),"cost":cost}
+	elif state == "planted" and career.building_level("irrigation") < 2 and not career.has_farm_machine("pump") and not career.deployed_tool(0):
+		var count: int = career.plots.count(state)
+		if count > 1:
+			return {"state":state,"count":count}
+	elif state == "ripe" and not career.has_farm_machine("harvester") and not career.deployed_tool(1):
+		var count: int = career.plots.count(state)
+		if count > 1:
+			return {"state":state,"count":count}
+	return {}
+
+func _batch_label(batch: Dictionary) -> String:
+	match batch.state:
+		"empty":
+			return "Plant %s · %d plots · %d coins" % [Career.CROP_NAMES[career.selected_crop],batch.count,batch.cost]
+		"planted":
+			return "Water %d plots" % batch.count
+		"ripe":
+			return "Harvest %d plots" % batch.count
+	return ""
+
 func _update_hud(note: String = "") -> void:
 	heading.text = ("L%d · %d coins" % [career.level(),career.coins]) if portrait else ("AgriFarma   •   Level %d   •   Day %d   •   %d coins" % [career.level(),career.day,career.coins])
 	var state: String = career.plots[selected]
@@ -816,6 +854,9 @@ func _update_hud(note: String = "") -> void:
 			action.text = "Find a working plot"
 		else:
 			action.text = "Expand farm  ·  %d coins" % Career.PLOT_COSTS[selected]
+	var batch := _batch_action()
+	if not batch.is_empty():
+		action.text = _batch_label(batch)
 
 func _plot_tip(state: String) -> String:
 	if career.crates > 0:
@@ -828,7 +869,7 @@ func _plot_tip(state: String) -> String:
 		"locked": return "Expand to grow your farm."
 	return "Tap any plot to select it."
 
-func _act() -> void:
+func _act(single_plot: bool = false) -> void:
 	if farm_working:
 		_finish_farm_work()
 		return
@@ -846,7 +887,13 @@ func _act() -> void:
 	var note := ""
 	var previous_level: int = career.level()
 	var before := [career.plots.duplicate(),career.coins,career.crates,career.sales]
-	if career.crates > 0:
+	var batch := _batch_action()
+	if not single_plot and not batch.is_empty():
+		if batch.state == "empty":
+			note = career.plant_plan(selected)
+		else:
+			note = career.work_plots(batch.state)
+	elif career.crates > 0:
 		note = career.sell()
 	else:
 		match career.plots[selected]:

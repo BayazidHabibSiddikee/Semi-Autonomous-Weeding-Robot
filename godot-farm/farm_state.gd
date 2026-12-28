@@ -202,6 +202,40 @@ func plant(index: int) -> String:
 	plots[index] = "planted"
 	return "Seeds planted. Water the plot next."
 
+## Quote the exact affordable set shown on the main action. The selected plot
+## comes first; remaining plots are considered in map order.
+func planting_plan(first: int) -> Array[int]:
+	var plan: Array[int] = []
+	if first < 0 or first >= plots.size() or plots[first] != "empty" or coins < seed_cost(first):
+		return plan
+	var budget := coins - seed_cost(first)
+	plan.append(first)
+	for i in range(plots.size()):
+		if i != first and plots[i] == "empty" and seed_cost(i) <= budget:
+			plan.append(i)
+			budget -= seed_cost(i)
+	return plan
+
+func plant_plan(first: int) -> String:
+	var plan := planting_plan(first)
+	for index in plan:
+		plant(index)
+	return "Planted %d plot(s)." % plan.size() if not plan.is_empty() else "No affordable plots."
+
+func work_plots(state: String) -> String:
+	var count := 0
+	for i in range(plots.size()):
+		if plots[i] != state:
+			continue
+		if state == "planted":
+			water(i)
+		elif state == "ripe":
+			harvest(i)
+		else:
+			break
+		count += 1
+	return ("%s %d plot(s)." % ["Watered" if state == "planted" else "Harvested",count]) if count > 0 else "No plots need that work."
+
 func water(index: int) -> String:
 	if plots[index] != "planted":
 		return "Plant seeds first."

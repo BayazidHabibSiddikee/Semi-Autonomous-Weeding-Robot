@@ -16,6 +16,10 @@ Use **More → Choose seeds** on an empty plot to choose the next crop. Rice tak
 after watering; tomatoes and beans take one. Seed costs scale with plot area,
 and crop prices depend on the selected region. Mixed harvests sell together
 at their respective prices.
+From level 2, the main action can plant affordable plots together, water
+planted plots or harvest ripe plots in one tap. The planting action shows
+the total cost before you spend. Use **More → Work plot only** for a single
+plot when a batch is available.
 Use **Build** to place an irrigation station or harvest shed from level 2, or a
 grain silo from level 3. Tap a yard spot or use Next spot, rotate and confirm.
 From level 2, tap a marked empty yard pad to choose what to build there.
