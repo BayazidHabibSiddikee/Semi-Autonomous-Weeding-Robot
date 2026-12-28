@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { requestOneHintReward } from '../services/rewardedHintAdService';
 
-export default function Farm3D({ onBack }: { onBack: () => void }) {
+export default function Farm3D({ onOpenLearn }: { onOpenLearn: () => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const menu = useRef<HTMLDialogElement>(null);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -40,10 +41,22 @@ export default function Farm3D({ onBack }: { onBack: () => void }) {
 
   return <main className="flex min-h-0 flex-1 flex-col bg-[#243c30] p-1 sm:p-2">
     <div className="mb-1 flex shrink-0 items-center gap-2 px-1 text-[#fff1c6]">
-      <button type="button" onClick={onBack} className="rounded-lg bg-[#e5e9d6] px-3 py-2 text-sm font-bold text-[#203829]">← Village</button>
+      <button type="button" onClick={() => menu.current?.showModal()} className="rounded-lg bg-[#e5e9d6] px-3 py-2 text-sm font-bold text-[#203829]">☰ Menu</button>
       <h1 className="min-w-0 flex-1 truncate text-base font-black sm:text-lg">AgriFarma</h1>
       <span className="hidden text-xs text-[#dce5c5] sm:inline">3D farm · saved on this device</span>
     </div>
+    <dialog ref={menu} aria-labelledby="farm-menu-title" className="m-auto w-[min(90vw,360px)] rounded-2xl border-0 bg-[#f5f0dc] p-5 text-[#203829] shadow-xl backdrop:bg-black/50">
+      <h2 id="farm-menu-title" className="mb-3 text-xl font-black">Farm menu</h2>
+      <div className="flex flex-col gap-2">
+        <button type="button" onClick={() => menu.current?.close()} className="min-h-11 rounded-xl bg-[#edc45e] px-4 font-bold">Resume farm</button>
+        <button type="button" disabled={!loaded} onClick={() => {
+          frame.current?.contentWindow?.postMessage({ type: 'agrifarma-3d-open-workshop' }, window.location.origin);
+          menu.current?.close();
+        }} className="min-h-11 rounded-xl bg-[#e5e9d6] px-4 font-bold disabled:opacity-50">Rover workshop</button>
+        <button type="button" onClick={() => { menu.current?.close(); onOpenLearn(); }}
+          className="min-h-11 rounded-xl bg-[#e5e9d6] px-4 font-bold">Learning library</button>
+      </div>
+    </dialog>
     {adStatus && <p role="status" className="mb-2 rounded-lg bg-[#fff4c6] p-2 text-sm text-[#203b29]">{adStatus}</p>}
     <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl bg-[#243c30]">
       {!loaded && <div role="status" className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-[#243c30] p-4 text-center text-white">

@@ -164,7 +164,9 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('game');
   const [advancedFarm, setAdvancedFarm] = useState(false);
   const [farm3D, setFarm3D] = useState(true);
+  const [farmLearning, setFarmLearning] = useState(false);
   const immersiveFarm = activeTab === 'game' && !advancedFarm && farm3D;
+  const focusedLearning = farmLearning && activeTab === 'learn';
   const [quickBuild, setQuickBuild] = useState(false);
   const plannerDetails = useRef<HTMLDetailsElement>(null);
   const guideDetails = useRef<HTMLDetailsElement>(null);
@@ -378,7 +380,13 @@ export default function App() {
     <ErrorBoundary>
     <div className="h-dvh min-h-0 overflow-hidden bg-[#F5F2E8] text-[#17211D] flex flex-col">
       {/* Strict 3-Zone Top Bar Contract */}
-      {!immersiveFarm && <header className="sticky top-0 z-50 shrink-0 bg-[#F5F2E8]/95 backdrop-blur border-b border-[#174D36]/15 px-3 sm:px-6 h-14 flex items-center justify-between gap-3 sm:gap-6">
+      {focusedLearning && <header className="flex h-14 shrink-0 items-center gap-3 border-b border-[#174D36]/15 px-3">
+        <button type="button" className="min-h-10 rounded-lg bg-[#174D36] px-3 font-semibold text-white" onClick={() => {
+          setFarmLearning(false); setAdvancedFarm(false); setFarm3D(true); setActiveTab('game');
+        }}>← Back to farm</button>
+        <span className="font-bold text-[#174D36]">Learning library</span>
+      </header>}
+      {!immersiveFarm && !focusedLearning && <header className="sticky top-0 z-50 shrink-0 bg-[#F5F2E8]/95 backdrop-blur border-b border-[#174D36]/15 px-3 sm:px-6 h-14 flex items-center justify-between gap-3 sm:gap-6">
         {/* Zone 1: Single-line brand wordmark */}
         <button
           onClick={() => { setActiveTab('game'); setAdvancedFarm(false); setFarm3D(true); }}
@@ -497,7 +505,7 @@ export default function App() {
         </div>
       </header>}
 
-      {!immersiveFarm && <div className="shrink-0">
+      {!immersiveFarm && !focusedLearning && <div className="shrink-0">
         <CareerProgressionBar
           compact={activeTab === 'game' && !advancedFarm}
           onLogEvent={appendLog}
@@ -517,7 +525,7 @@ export default function App() {
 
       {quickBuild && <QuickBuild onClose={()=>setQuickBuild(false)} onOpenStudio={()=>{setQuickBuild(false);setActiveTab('studio');}} onTryRover={()=>{setQuickBuild(false);setAdvancedFarm(true);setActiveTab('game');}} />}
       {/* Main Content: load each lab only when it is first opened. */}
-      {activeTab === 'game' && !advancedFarm && farm3D ? <Farm3D onBack={()=>setFarm3D(false)} /> : activeTab === 'game' && !advancedFarm ? <main className="flex-1 min-h-0"><FarmVillage onPlay3D={()=>setFarm3D(true)} onBuild={()=>setQuickBuild(true)} onSimulator={()=>setAdvancedFarm(true)} onCareer={()=>window.dispatchEvent(new Event('agrifarma-open-career-modal'))} onMarket={()=>window.dispatchEvent(new Event('agrifarma-open-market-modal'))} onCloud={()=>setActiveTab('verified-field')} /></main> : !sharedFleetSimulator ? simulatorLoadError ? (
+      {activeTab === 'game' && !advancedFarm && farm3D ? <Farm3D onOpenLearn={()=>{setFarmLearning(true);setActiveTab('learn');}} /> : activeTab === 'game' && !advancedFarm ? <main className="flex-1 min-h-0"><FarmVillage onPlay3D={()=>setFarm3D(true)} onBuild={()=>setQuickBuild(true)} onSimulator={()=>setAdvancedFarm(true)} onCareer={()=>window.dispatchEvent(new Event('agrifarma-open-career-modal'))} onMarket={()=>window.dispatchEvent(new Event('agrifarma-open-market-modal'))} onCloud={()=>setActiveTab('verified-field')} /></main> : !sharedFleetSimulator ? simulatorLoadError ? (
         <main className="flex min-h-[50vh] flex-col items-center justify-center gap-3 px-4 text-center" role="alert">
           <p className="text-sm text-rose-800">The simulator could not load. Check your connection and try again.</p>
           <button type="button" onClick={() => setSimulatorRetry((attempt) => attempt + 1)} className="rounded-lg bg-[#174D36] px-4 py-2 text-sm font-semibold text-white hover:bg-[#216343]">Retry loading</button>
@@ -587,7 +595,7 @@ export default function App() {
           )}
           {activeTab === 'models' && <ModelLabPanel onOpenStudio={() => setActiveTab('studio')} />}
           {activeTab === 'verified-field' && <VerifiedFieldLab />}
-          {activeTab === 'learn' && <LearnExploreView startWithWorkshops={openLearnWorkshops} onOpenModelLab={() => setActiveTab('models')} onOpenLab={setActiveTab} />}
+          {activeTab === 'learn' && <LearnExploreView startWithWorkshops={openLearnWorkshops} onOpenModelLab={() => {setFarmLearning(false);setActiveTab('models');}} onOpenLab={tab => {setFarmLearning(false);setActiveTab(tab);}} />}
           {activeTab === 'navigation' && (
             <NavigationWorkbench
               estopActive={estopActive}

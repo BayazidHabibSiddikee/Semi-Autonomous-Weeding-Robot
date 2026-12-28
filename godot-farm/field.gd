@@ -57,6 +57,7 @@ var pending_hint_text := ""
 var hint_id := 0
 var hint_wait := 0.0
 var hint_poll := 0.0
+var web_command_poll := 0.0
 var portrait := false
 var farm_camera_size := 15.5
 var farm_zoom := 1.0
@@ -149,8 +150,11 @@ func _ready() -> void:
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval("""window.__agriHintResult = 0;
 			window.addEventListener('message', function(e) {
-				if (e.origin === location.origin && e.source === parent &&
-					e.data && e.data.type === 'agrifarma-3d-hint-result') {
+				if (e.origin !== location.origin || e.source !== parent || !e.data) return;
+				if (e.data.type === 'agrifarma-3d-open-workshop') {
+					window.__agriFarmCommand = 'workshop';
+				}
+				if (e.data.type === 'agrifarma-3d-hint-result') {
 					window.__agriHintResult = e.data.earned ? e.data.id : -e.data.id;
 				}
 			});""",true)
@@ -689,6 +693,19 @@ func _show_hint(text: String) -> void:
 	overlay_body.add_child(hint)
 
 func _process(delta: float) -> void:
+	if OS.has_feature("web"):
+		web_command_poll += delta
+		if web_command_poll >= 0.3:
+			web_command_poll = 0.0
+			if not driving and not farm_working and pending_hint.is_empty():
+				var command: Variant = JavaScriptBridge.eval("window.__agriFarmCommand || ''",true)
+				if command == "workshop":
+					JavaScriptBridge.eval("window.__agriFarmCommand = ''",true)
+					if not build_kind.is_empty():
+						_end_placement()
+					if is_instance_valid(overlay):
+						_close_workshop()
+					_open_workshop()
 	if pending_hint.is_empty():
 		return
 	hint_wait += delta

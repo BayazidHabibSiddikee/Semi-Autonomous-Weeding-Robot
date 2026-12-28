@@ -1,8 +1,8 @@
 # AgriFarma 3D Farm
 
-A playable Godot 4.7 farm career, available from **Play 3D farm** in Farm Village.
-The game loads only when selected. Its local save is separate from the existing
-Farm Village and Robot Studio career.
+A playable Godot 4.7 farm career, opened by default in AgriFarma.
+The game menu opens the in-game rover workshop or the learning library.
+Its local save is separate from the legacy Farm Village and Robot Studio career.
 
 ## Play
 
