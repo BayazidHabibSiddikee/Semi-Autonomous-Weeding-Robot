@@ -44,6 +44,16 @@ var hint_wait := 0.0
 var hint_poll := 0.0
 var portrait := false
 var farm_camera_size := 15.5
+var farm_zoom := 1.0
+var farm_focus := Vector3.ZERO
+var camera_look := Vector3.ZERO
+var reset_view_button: Button
+var pointer_down := false
+var pointer_start := Vector2.ZERO
+var pointer_last := Vector2.ZERO
+var pointer_moved := false
+var touch_points: Dictionary = {}
+var pinch_active := false
 var bottom_panel: PanelContainer
 var button_row: HBoxContainer
 var action_column: VBoxContainer
@@ -54,6 +64,23 @@ var rover_body: RigidBody3D
 var run_elapsed := 0.0
 var run_start := Vector3.ZERO
 var driving := false
+const ROVER_PARK := Vector3(-6.3,0.31,4.1)
+var farm_working := false
+var work_rover: Node3D
+var work_effect: Node3D
+var work_drops: Array[MeshInstance3D] = []
+var work_wheels: Array[MeshInstance3D] = []
+var work_path: Array[Vector3] = []
+var work_waypoint := 0
+var work_phase := 0
+var work_elapsed := 0.0
+var work_index := 0
+var work_kind := 0
+var work_done := false
+var work_note := ""
+var work_targets: Array[int] = []
+var work_cursor := 0
+var work_count := 0
 var part_category := "frame"
 var part_choice := 0
 var removing := false
@@ -148,8 +175,8 @@ func _create_land() -> void:
 	grass.albedo_color = Color("#a9b397")
 	grass.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	grass.albedo_texture = load("res://assets/meadow-albedo.png") as Texture2D
-	grass.uv1_scale = Vector3(16, 16, 1)
-	Models.box(self, Vector3(60,0.2,60), Vector3(0,-0.22,0), grass)
+	grass.uv1_scale = Vector3(42.67,42.67,1)
+	Models.box(self, Vector3(160,0.2,160), Vector3(0,-0.22,0), grass)
 	soil_material = Models.material(Color.WHITE, 0.96)
 	soil_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	soil_material.albedo_texture = load("res://assets/loam-albedo.png") as Texture2D
@@ -252,7 +279,7 @@ func _refresh(note: String = "") -> void:
 	_draw_plots()
 	_draw_infrastructure()
 	_draw_buildings()
-	if not driving:
+	if not driving and not farm_working:
 		_draw_rover_preview()
 	soil_moisture = 0.25 + 0.65 * float(career.plots.count("watered")) / 6.0
 	_update_soil()
@@ -401,6 +428,15 @@ func _create_hud() -> void:
 	build_button = _button("Build")
 	build_button.pressed.connect(_open_build_catalog)
 	top_row.add_child(build_button)
+	reset_view_button = _button("Reset")
+	reset_view_button.tooltip_text = "Reset view"
+	reset_view_button.visible = false
+	reset_view_button.pressed.connect(func() -> void:
+		farm_zoom = 1.0
+		farm_focus = Vector3.ZERO
+		_apply_farm_camera()
+	)
+	top_row.add_child(reset_view_button)
 	office_button = _button("Farm office")
 	office_button.pressed.connect(_open_office)
 	top_row.add_child(office_button)
@@ -455,12 +491,14 @@ func _apply_layout() -> void:
 	var ratio := dimensions.x / maxf(1.0,dimensions.y)
 	var is_portrait := ratio < 1.05
 	portrait = is_portrait
+	office_button.text = "Office" if portrait else "Farm office"
 	var scale_size := Vector2i(540,900) if portrait else Vector2i(1024,640)
 	if window.content_scale_size != scale_size:
 		window.content_scale_size = scale_size
-	farm_camera_size = 15.5 * maxf(1.0,1.6 / maxf(0.35,ratio))
-	if not driving and not camera_returning:
-		camera.size = farm_camera_size
+	# Keep the playable plots large on narrow screens; the yard remains pannable.
+	farm_camera_size = maxf(20.0,13.0/maxf(0.35,ratio)) if portrait else 15.5 * maxf(1.0,1.6 / maxf(0.35,ratio))
+	if not driving and not farm_working and not camera_returning:
+		_apply_farm_camera()
 	var target_parent: Node = action_column if portrait else button_row
 	if action.get_parent() != target_parent:
 		action.reparent(target_parent)
@@ -559,18 +597,24 @@ func _next_locked() -> int:
 	return career.plots.find("locked")
 
 func _update_hud(note: String = "") -> void:
-	heading.text = ("AgriFarma · L%d · %d coins" % [career.level(),career.coins]) if portrait else ("AgriFarma   •   Level %d   •   Day %d   •   %d coins" % [career.level(),career.day,career.coins])
+	heading.text = ("L%d · %d coins" % [career.level(),career.coins]) if portrait else ("AgriFarma   •   Level %d   •   Day %d   •   %d coins" % [career.level(),career.day,career.coins])
 	var state: String = career.plots[selected]
 	instruction.text = "Plot %d  •  %s" % [selected+1,state.capitalize()]
 	message.text = note if not note.is_empty() else "Tap a plot to select it."
-	var busy := driving or not pending_hint.is_empty()
-	action.disabled = busy
+	var busy := driving or farm_working or not pending_hint.is_empty()
+	action.disabled = busy and not farm_working
+	if is_instance_valid(reset_view_button):
+		reset_view_button.disabled = busy
 	workshop.disabled = busy
 	office_button.disabled = busy or not build_kind.is_empty()
 	build_button.disabled = busy or not build_kind.is_empty()
 	next_plot_button.disabled = busy
 	hint_button.disabled = busy
 	hint_button.text = "Hint" if not OS.has_feature("web") or _hint_offer()[0] in career.hint_keys else "Hint · ad"
+	if farm_working:
+		instruction.text = "Rover · plot %d  •  %d/%d" % [work_index+1,work_cursor+1,work_targets.size()]
+		action.text = "Finish rover work now"
+		return
 	if driving:
 		action.text = "Rover running…"
 		return
@@ -585,11 +629,11 @@ func _update_hud(note: String = "") -> void:
 		if career.building_level("irrigation") >= 2:
 			action.text = "Advance day · auto water"
 		else:
-			action.text = "Water · deployed rover" if career.deployed_tool(0) else ("Water all · pump" if career.has_farm_machine("pump") else "Water plot")
+			action.text = "Rover water · %d plot(s)" % _work_target_count(0) if career.deployed_tool(0) else ("Water all · pump" if career.has_farm_machine("pump") else "Water plot")
 	elif state == "watered":
 		action.text = "Advance day  ·  pay upkeep"
 	elif state == "ripe":
-		action.text = "Harvest · deployed rover" if career.deployed_tool(1) else ("Harvest all · machine" if career.has_farm_machine("harvester") else "Harvest crop")
+		action.text = "Rover harvest · %d plot(s)" % _work_target_count(1) if career.deployed_tool(1) else ("Harvest all · machine" if career.has_farm_machine("harvester") else "Harvest crop")
 	elif state == "locked":
 		var next := _next_locked()
 		if selected != next:
@@ -602,10 +646,20 @@ func _update_hud(note: String = "") -> void:
 			action.text = "Expand farm  ·  %d coins" % Career.PLOT_COSTS[selected]
 
 func _act() -> void:
+	if farm_working:
+		_finish_farm_work()
+		return
 	if driving:
 		return
 	if is_instance_valid(overlay):
 		return
+	if career.crates == 0:
+		if career.plots[selected] == "planted" and career.building_level("irrigation") < 2 and career.deployed_tool(0):
+			_start_farm_work(0,selected)
+			return
+		if career.plots[selected] == "ripe" and career.deployed_tool(1):
+			_start_farm_work(1,selected)
+			return
 	var note := ""
 	var previous_level: int = career.level()
 	if career.crates > 0:
@@ -630,15 +684,11 @@ func _act() -> void:
 				if career.building_level("irrigation") >= 2:
 					note = career.advance_day()
 				else:
-					note = career.water(selected) if career.deployed_tool(0) else (career.run_machine("pump") if career.has_farm_machine("pump") else career.water(selected))
-					if career.deployed_tool(0):
-						note = "Rover: " + note
+					note = career.run_machine("pump") if career.has_farm_machine("pump") else career.water(selected)
 			"watered":
 				note = career.advance_day()
 			"ripe":
-				note = career.harvest(selected) if career.deployed_tool(1) else (career.run_machine("harvester") if career.has_farm_machine("harvester") else career.harvest(selected))
-				if career.deployed_tool(1):
-					note = "Rover: " + note
+				note = career.run_machine("harvester") if career.has_farm_machine("harvester") else career.harvest(selected)
 			"locked":
 				var next := _next_locked()
 				if career.sales < 1:
@@ -657,31 +707,117 @@ func _act() -> void:
 	career.save_game()
 	_refresh(note)
 
+func _ground_at(screen: Vector2) -> Variant:
+	return Plane(Vector3.UP,0).intersects_ray(camera.project_ray_origin(screen),camera.project_ray_normal(screen))
+
+func _apply_farm_camera() -> void:
+	if not is_instance_valid(camera):
+		return
+	camera.position = farm_focus + Vector3(10,14,18)
+	camera.size = farm_camera_size * farm_zoom
+	camera_look = farm_focus
+	camera.look_at(camera_look,Vector3.UP)
+	if is_instance_valid(reset_view_button):
+		reset_view_button.visible = absf(farm_zoom-1.0) > 0.01 or farm_focus.length_squared() > 0.01
+
+func _move_farm_focus(delta: Vector3) -> void:
+	farm_focus.x = clampf(farm_focus.x+delta.x,-8.0,8.0)
+	farm_focus.z = clampf(farm_focus.z+delta.z,-6.0,6.0)
+	_apply_farm_camera()
+
+func _pan_farm(from: Vector2, to: Vector2) -> void:
+	var a: Variant = _ground_at(from)
+	var b: Variant = _ground_at(to)
+	if a is Vector3 and b is Vector3:
+		_move_farm_focus(a-b)
+
+func _zoom_farm(factor: float, anchor: Vector2) -> void:
+	if factor <= 0:
+		return
+	var before: Variant = _ground_at(anchor)
+	farm_zoom = clampf(farm_zoom*factor,0.55,1.55)
+	_apply_farm_camera()
+	var after: Variant = _ground_at(anchor)
+	if before is Vector3 and after is Vector3:
+		_move_farm_focus(before-after)
+
 func _unhandled_input(event: InputEvent) -> void:
-	if not build_kind.is_empty():
-		var press := event as InputEventMouseButton
-		if press != null and press.button_index == MOUSE_BUTTON_LEFT and press.pressed:
-			var ray: Variant = Plane(Vector3.UP,0).intersects_ray(camera.project_ray_origin(press.position),camera.project_ray_normal(press.position))
-			if ray != null:
-				var point: Vector3 = ray
-				for i in range(BUILD_POS.size()):
-					var offset: Vector3 = point-BUILD_POS[i]
-					if absf(offset.x) < 1.15 and absf(offset.z) < 1.1:
-						build_slot = i
-						_draw_placement()
-						break
+	if driving or farm_working or not pending_hint.is_empty() or is_instance_valid(overlay):
 		return
-	if driving or not pending_hint.is_empty() or is_instance_valid(overlay):
+	if camera_returning:
+		camera_returning = false
+		_apply_farm_camera()
+	if event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if touch.pressed:
+			touch_points[touch.index] = touch.position
+			if touch_points.size() >= 2:
+				pinch_active = true
+				pointer_down = false
 		return
-	var click := event as InputEventMouseButton
-	if click == null or click.button_index != MOUSE_BUTTON_LEFT or not click.pressed:
+	if event is InputEventScreenDrag:
+		var drag := event as InputEventScreenDrag
+		if touch_points.has(drag.index):
+			if pinch_active and touch_points.size() == 2:
+				var points := touch_points.values()
+				var old_distance: float = points[0].distance_to(points[1])
+				touch_points[drag.index] = drag.position
+				points = touch_points.values()
+				var new_distance: float = points[0].distance_to(points[1])
+				if old_distance > 8.0 and new_distance > 8.0:
+					_zoom_farm(old_distance/new_distance,(points[0]+points[1])*0.5)
+			else:
+				touch_points[drag.index] = drag.position
 		return
-	var origin := camera.project_ray_origin(click.position)
-	var direction := camera.project_ray_normal(click.position)
+	if event is InputEventMagnifyGesture:
+		var magnify := event as InputEventMagnifyGesture
+		_zoom_farm(1.0/maxf(0.01,magnify.factor),magnify.position)
+		return
+	if event is InputEventMouseButton:
+		var mouse := event as InputEventMouseButton
+		if mouse.pressed and mouse.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+			_zoom_farm(0.87 if mouse.button_index == MOUSE_BUTTON_WHEEL_UP else 1.15,mouse.position)
+			return
+		if mouse.button_index != MOUSE_BUTTON_LEFT or pinch_active:
+			return
+		if mouse.pressed:
+			pointer_down = true
+			pointer_moved = false
+			pointer_start = mouse.position
+			pointer_last = mouse.position
+		elif pointer_down:
+			pointer_down = false
+			if not pointer_moved:
+				_select_world_point(mouse.position)
+		return
+	if event is InputEventMouseMotion and pointer_down and not pinch_active:
+		var motion := event as InputEventMouseMotion
+		if motion.position.distance_to(pointer_start) > 8.0:
+			pointer_moved = true
+		if pointer_moved:
+			_pan_farm(pointer_last,motion.position)
+		pointer_last = motion.position
+
+func _select_world_point(point_in_view: Vector2) -> void:
+	var origin := camera.project_ray_origin(point_in_view)
+	var direction := camera.project_ray_normal(point_in_view)
 	var hit: Variant = Plane(Vector3.UP,0).intersects_ray(origin,direction)
 	if hit == null:
 		return
 	var point: Vector3 = hit
+	if not build_kind.is_empty():
+		for i in range(BUILD_POS.size()):
+			var offset: Vector3 = point-BUILD_POS[i]
+			if absf(offset.x) < 1.15 and absf(offset.z) < 1.1:
+				build_slot = i
+				_draw_placement()
+				break
+		return
+	if not career.deployed_parts().is_empty() and Vector2(point.x-ROVER_PARK.x,point.z-ROVER_PARK.z).length() < 0.75:
+		career.select_design(career.deployed_design_id)
+		career.save_game()
+		_open_workshop()
+		return
 	for i in range(PLOT_POS.size()):
 		var delta: Vector3 = point - PLOT_POS[i]
 		if absf(delta.x) <= 1.4 and absf(delta.z) <= 1.35:
@@ -690,7 +826,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 
 func _open_panel(title_text: String) -> bool:
-	if driving or not build_kind.is_empty() or not pending_hint.is_empty() or is_instance_valid(overlay):
+	if driving or farm_working or not build_kind.is_empty() or not pending_hint.is_empty() or is_instance_valid(overlay):
 		return false
 	shade = ColorRect.new()
 	shade.color = Color(0.06,0.12,0.08,0.58)
@@ -1445,6 +1581,8 @@ const BLOCK_LABELS := {"drive":"Drive 3.5 m","scan":"Scan target","wait":"Wait 0
 
 func _save_program() -> void:
 	career.save_game()
+	_draw_rover_preview()
+	_update_hud()
 	_fill_workshop()
 
 func _fill_program_editor() -> void:
@@ -1574,6 +1712,16 @@ func _close_workshop() -> void:
 		shade = null
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if not touch.pressed:
+			touch_points.erase(touch.index)
+			if touch_points.is_empty():
+				pinch_active = false
+	if event is InputEventMouseButton:
+		var mouse := event as InputEventMouseButton
+		if mouse.button_index == MOUSE_BUTTON_LEFT and not mouse.pressed:
+			call_deferred("_clear_pointer")
 	if event.is_action_pressed("ui_cancel") and not build_kind.is_empty():
 		_end_placement()
 		get_viewport().set_input_as_handled()
@@ -1582,12 +1730,16 @@ func _input(event: InputEvent) -> void:
 		_close_workshop()
 		get_viewport().set_input_as_handled()
 
-func _rover_visual(parent: Node3D) -> void:
+func _clear_pointer() -> void:
+	pointer_down = false
+
+func _rover_visual(parent: Node3D, supplied_parts: Array = []) -> void:
 	var timber := Models.material(Color("#8f6039"),0.87)
 	var steel := Models.material(Color("#78868b"),0.55,0.7)
 	var rubber := Models.material(Color("#252b29"),0.95)
 	var lens := Models.material(Color("#244859"),0.23,0.4)
-	for part in career.assembly:
+	var parts: Array = supplied_parts if not supplied_parts.is_empty() else career.assembly
+	for part in parts:
 		var at := Vector3((int(part.x)-2)*0.28,0,(int(part.z)-1)*0.28)
 		match part.category:
 			"frame":
@@ -1600,6 +1752,8 @@ func _rover_visual(parent: Node3D) -> void:
 				Models.box(wheel,Vector3(0.17,0.015,0.025),Vector3(0,width*0.5+0.008,0),steel)
 				if parent is RigidBody3D:
 					wheel_instances.append(wheel)
+				elif parent == work_rover:
+					work_wheels.append(wheel)
 			"tool":
 				var tool_color := Models.material(Color("#388d9c") if int(part.choice) == 0 else Color("#d69b39"),0.55,0.35)
 				Models.box(parent,Vector3(0.14,0.09,0.13),at+Vector3(-0.16,0.08,0),tool_color)
@@ -1618,12 +1772,167 @@ func _rover_visual(parent: Node3D) -> void:
 
 func _draw_rover_preview() -> void:
 	_clear(rover_root)
-	if career.assembly.is_empty():
+	var parts: Array = career.deployed_parts()
+	if parts.is_empty():
 		return
 	var preview := Node3D.new()
-	preview.position = Vector3(-6.3,0.31,4.1)
+	preview.position = ROVER_PARK
 	rover_root.add_child(preview)
-	_rover_visual(preview)
+	_rover_visual(preview,parts)
+	var tag := Label3D.new()
+	tag.text = "Rover"
+	tag.font_size = 30
+	tag.pixel_size = 0.008
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.modulate = Color("#fff1c6")
+	tag.position = ROVER_PARK + Vector3.UP*0.55
+	rover_root.add_child(tag)
+
+func _work_target_count(kind: int) -> int:
+	return career.plots.count("planted" if kind == 0 else "ripe")
+
+func _route_to_plot(index: int, from: Vector3) -> Array[Vector3]:
+	var plot: Vector3 = PLOT_POS[index]
+	var aisle_x := plot.x + 1.48
+	return [
+		Vector3(aisle_x,ROVER_PARK.y,from.z),
+		Vector3(aisle_x,ROVER_PARK.y,plot.z+1.48),
+		Vector3(plot.x,ROVER_PARK.y,plot.z+1.48)
+	]
+
+func _start_farm_work(kind: int, index: int) -> void:
+	if farm_working or driving or not career.deployed_tool(kind):
+		return
+	_clear(rover_root)
+	work_wheels.clear()
+	work_drops.clear()
+	work_rover = Node3D.new()
+	work_rover.position = ROVER_PARK
+	rover_root.add_child(work_rover)
+	_rover_visual(work_rover,career.deployed_parts())
+	work_index = index
+	work_kind = kind
+	work_done = false
+	work_note = ""
+	work_phase = 0
+	work_elapsed = 0.0
+	work_cursor = 0
+	work_count = 0
+	work_targets = [index]
+	var wanted := "planted" if kind == 0 else "ripe"
+	for i in range(career.plots.size()):
+		if i != index and career.plots[i] == wanted:
+			work_targets.append(i)
+	work_path = _route_to_plot(index,ROVER_PARK)
+	work_waypoint = 0
+	work_effect = Node3D.new()
+	rover_root.add_child(work_effect)
+	work_effect.visible = false
+	var particle := SphereMesh.new()
+	particle.radius = 0.035 if kind == 0 else 0.065
+	particle.height = particle.radius*2.0
+	particle.radial_segments = 6
+	particle.rings = 3
+	var particle_mat := Models.material(Color("#72c7ed") if kind == 0 else Color("#e9b84b"),0.42)
+	for i in range(9):
+		var drop := MeshInstance3D.new()
+		drop.mesh = particle
+		drop.material_override = particle_mat
+		work_effect.add_child(drop)
+		work_drops.append(drop)
+	farm_working = true
+	camera_returning = false
+	_update_hud("Rover is heading to plot %d." % (index+1))
+
+func _commit_farm_work(refresh_scene: bool = true) -> void:
+	if work_done:
+		return
+	work_done = true
+	work_note = career.water(work_index) if work_kind == 0 else career.harvest(work_index)
+	work_count += 1
+	career.save_game()
+	if refresh_scene:
+		_refresh("Rover: " + work_note)
+
+func _finish_farm_work() -> void:
+	if not farm_working:
+		return
+	_commit_farm_work(false)
+	# Finish now also completes the remaining queued plots.
+	while work_cursor+1 < work_targets.size():
+		work_cursor += 1
+		work_index = work_targets[work_cursor]
+		work_done = false
+		_commit_farm_work(false)
+	var summary := "Rover %s %d plot(s)." % ["watered" if work_kind == 0 else "harvested",work_count]
+	farm_working = false
+	camera_returning = true
+	work_wheels.clear()
+	work_drops.clear()
+	work_rover = null
+	work_effect = null
+	_clear(rover_root)
+	_refresh(summary)
+
+func _tick_farm_work(delta: float) -> void:
+	if not is_instance_valid(work_rover):
+		return
+	var blend := 1.0 - exp(-delta*3.0)
+	var focus: Vector3 = PLOT_POS[work_index].lerp(work_rover.position,0.35)
+	camera.position = camera.position.lerp(focus+Vector3(8,11,14),blend)
+	camera.size = lerpf(camera.size,maxf(9.5,farm_camera_size*0.65),blend)
+	camera_look = camera_look.lerp(focus,blend)
+	camera.look_at(camera_look,Vector3.UP)
+	work_elapsed += delta
+	if work_phase == 1:
+		work_effect.visible = true
+		var plot: Vector3 = PLOT_POS[work_index] + Vector3(0,0.40,0)
+		var rover_tip := work_rover.position + Vector3.UP*0.15
+		for i in range(work_drops.size()):
+			var t := fposmod(work_elapsed*1.4 + float(i)/float(work_drops.size()),1.0)
+			var start := rover_tip if work_kind == 0 else plot
+			var end := plot if work_kind == 0 else rover_tip
+			work_drops[i].position = start.lerp(end,t) + Vector3.UP*sin(t*PI)*0.38
+		if work_elapsed >= 1.0:
+			_commit_farm_work()
+			work_effect.visible = false
+			work_elapsed = 0.0
+			work_waypoint = 0
+			if work_cursor+1 < work_targets.size():
+				work_cursor += 1
+				work_index = work_targets[work_cursor]
+				work_done = false
+				work_phase = 0
+				work_path = _route_to_plot(work_index,work_rover.position)
+				_update_hud("Rover is heading to plot %d." % (work_index+1))
+			else:
+				work_phase = 2
+				var aisle_x: float = PLOT_POS[work_index].x + 1.48
+				work_path = [
+					Vector3(aisle_x,ROVER_PARK.y,work_rover.position.z),
+					Vector3(aisle_x,ROVER_PARK.y,ROVER_PARK.z),
+					ROVER_PARK
+				]
+		return
+	var destination: Vector3 = work_path[work_waypoint]
+	var direction := destination-work_rover.position
+	if direction.length() <= 6.5*delta:
+		work_rover.position = destination
+		work_waypoint += 1
+		if work_waypoint >= work_path.size():
+			if work_phase == 0:
+				work_phase = 1
+				work_elapsed = 0.0
+			else:
+				_finish_farm_work()
+			return
+	else:
+		work_rover.position = work_rover.position.move_toward(destination,6.5*delta)
+		if direction.length_squared() > 0.001:
+			var yaw := atan2(-direction.z,direction.x)
+			work_rover.rotation.y = lerp_angle(work_rover.rotation.y,yaw,minf(1.0,delta*12.0))
+		for wheel in work_wheels:
+			wheel.rotate_object_local(Vector3.UP,-6.5*delta/0.14)
 
 func _start_drive() -> void:
 	if not career.ready_rover() or not career.valid_program() or driving:
@@ -1665,13 +1974,18 @@ func _start_drive() -> void:
 	_update_hud("Driving along the test track.")
 
 func _physics_process(delta: float) -> void:
+	if farm_working:
+		_tick_farm_work(delta)
+		return
 	if not driving or not is_instance_valid(rover_body):
 		if camera_returning:
 			var blend := 1.0 - exp(-delta*5.0)
-			camera.position = camera.position.lerp(Vector3(10,14,18),blend)
-			camera.size = lerpf(camera.size,farm_camera_size,blend)
-			camera.look_at(Vector3.ZERO,Vector3.UP)
-			if camera.position.distance_to(Vector3(10,14,18)) < 0.04:
+			var destination := farm_focus + Vector3(10,14,18)
+			camera.position = camera.position.lerp(destination,blend)
+			camera.size = lerpf(camera.size,farm_camera_size*farm_zoom,blend)
+			camera_look = camera_look.lerp(farm_focus,blend)
+			camera.look_at(camera_look,Vector3.UP)
+			if camera.position.distance_to(destination) < 0.04 and absf(camera.size-farm_camera_size*farm_zoom) < 0.04 and camera_look.distance_to(farm_focus) < 0.04:
 				camera_returning = false
 		return
 	run_elapsed += delta
@@ -1679,7 +1993,8 @@ func _physics_process(delta: float) -> void:
 	var focus := rover_body.position + Vector3(0.7,0,0)
 	camera.position = camera.position.lerp(focus+Vector3(5,7,9),blend)
 	camera.size = lerpf(camera.size,6.5,blend)
-	camera.look_at(focus,Vector3.UP)
+	camera_look = focus
+	camera.look_at(camera_look,Vector3.UP)
 	var speed := rover_body.linear_velocity.x
 	for wheel in wheel_instances:
 		wheel.rotate_object_local(Vector3.UP,-speed*delta/0.14)

@@ -7,7 +7,8 @@ Farm Village and Robot Studio career.
 ## Play
 
 Select a plot and follow the main action: plant, water, advance the day, harvest
-and sell. Open locked plots in order as your level and coins increase. Larger
+and sell. Drag the farm to pan; pinch or use the mouse wheel to zoom. Reset view
+returns to the starting camera. Open locked plots in order as your level and coins increase. Larger
 plots produce more crates and incur higher expenses. Farm office shows the
 region, area, illustrative rates, monthly costs, tax and unpaid balance.
 Use **Build** to place an irrigation station or harvest shed from level 2, or a
@@ -32,7 +33,9 @@ intersection scan. The drive report shows the pixel centroid or range. These
 are simplified game sensors, not OpenCV or hardware drivers. Changing the
 program or design invalidates its previous verification. An optional starter layout costs 30 coins and can be
 modified afterward. Add a water nozzle or harvest claw, pass a drive test,
-then deploy the design to work selected plots. Editing a verified design
+then deploy the design to work plots. The rover visits every eligible plot,
+uses its tool and returns to the track. Choose Finish rover work now to complete
+the queue immediately. Tap the parked rover to reopen its design. Editing a verified design
 requires another drive test before it can work again. Deleting a design refunds
 its parts. Existing version 2 saves migrate to the design library.
 

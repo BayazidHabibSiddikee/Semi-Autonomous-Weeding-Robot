@@ -562,18 +562,21 @@ func deploy_design() -> String:
 	deployed_design_id = active_design_id
 	return "Rover deployed. Its tool can now work selected plots."
 
-func deployed_tool(choice: int) -> bool:
+func deployed_parts() -> Array:
 	for design in designs:
 		if int(design.id) == deployed_design_id:
 			var active := int(design.id) == active_design_id
 			var parts: Array = assembly if active else design.assembly
 			var profile: String = controller if active else str(design.controller)
 			var blocks: Array = program if active else clean_program(design.get("program",DEFAULT_PROGRAM))
-			if str(design.get("verified","")) != _signature(parts,profile,blocks):
-				return false
-			for part in parts:
-				if part.category == "tool" and int(part.choice) == choice:
-					return true
+			if str(design.get("verified","")) == _signature(parts,profile,blocks):
+				return parts
+	return []
+
+func deployed_tool(choice: int) -> bool:
+	for part in deployed_parts():
+		if part.category == "tool" and int(part.choice) == choice:
+			return true
 	return false
 
 func _valid_parts(parts: Variant) -> bool:
