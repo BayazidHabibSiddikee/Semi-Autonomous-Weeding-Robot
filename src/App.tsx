@@ -509,7 +509,7 @@ export default function App() {
         />
       </div>
 
-      {quickBuild && <QuickBuild onClose={()=>setQuickBuild(false)} />}
+      {quickBuild && <QuickBuild onClose={()=>setQuickBuild(false)} onOpenStudio={()=>{setQuickBuild(false);setActiveTab('studio');}} />}
       {/* Main Content: load each lab only when it is first opened. */}
       {activeTab === 'game' && !advancedFarm ? <main className="flex-1 min-h-0"><FarmVillage onBuild={()=>setQuickBuild(true)} onSimulator={()=>setAdvancedFarm(true)} onCareer={()=>window.dispatchEvent(new Event('agrifarma-open-career-modal'))} onMarket={()=>window.dispatchEvent(new Event('agrifarma-open-market-modal'))} onCloud={()=>setActiveTab('verified-field')} /></main> : !sharedFleetSimulator ? simulatorLoadError ? (
         <main className="flex min-h-[50vh] flex-col items-center justify-center gap-3 px-4 text-center" role="alert">
