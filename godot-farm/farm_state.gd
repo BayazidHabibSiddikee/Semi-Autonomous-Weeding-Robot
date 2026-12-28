@@ -10,7 +10,9 @@ const BUILDINGS := {
 	"harvest":{"name":"Harvest shed","cost":95,"level":2,"effect":"Harvest every ripe plot."},
 	"silo":{"name":"Grain silo","cost":75,"level":3,"effect":"Earn 10% more on crop sales."}
 }
-const BUILD_SLOTS := 4
+const BUILD_SLOTS := 8
+const YARD_EXPANSION_COSTS := [110,180]
+const YARD_EXPANSION_LEVELS := [3,4]
 const BUILD_DAYS := [0,1,2,3]
 # Order matches blood/economy/rules.blood.
 const REGIONS := ["Bangladesh","India","Netherlands"]
@@ -51,6 +53,23 @@ var fleet_ids: Array = []
 var hint_keys: Array = []
 var machines: Array = []
 var buildings: Array = []
+var yard_expansions := 0
+
+func open_build_slots() -> int:
+	return 4 + yard_expansions * 2
+
+func expand_yard() -> String:
+	if yard_expansions >= YARD_EXPANSION_COSTS.size():
+		return "The building yard is fully expanded."
+	var required: int = YARD_EXPANSION_LEVELS[yard_expansions]
+	var cost: int = YARD_EXPANSION_COSTS[yard_expansions]
+	if level() < required:
+		return "Reach farm level %d to expand the yard." % required
+	if coins < cost:
+		return "Need %d more coins to expand the yard." % (cost-coins)
+	coins -= cost
+	yard_expansions += 1
+	return "Yard expanded. Two new building spots are open."
 ## A production order holds a quote and name even if its source design changes.
 var production_order: Dictionary = {}
 
@@ -564,6 +583,8 @@ func has_farm_machine(kind: String) -> bool:
 func place_building(kind: String, slot: int, rotation: int, moving: bool, source_slot: int = -1) -> String:
 	if not BUILDINGS.has(kind) or slot < 0 or slot >= BUILD_SLOTS:
 		return "Choose a valid construction spot."
+	if slot >= open_build_slots():
+		return "Expand the yard to open this spot."
 	var existing := _building_at(kind,source_slot) if moving else -1
 	var occupied := slot_building(slot)
 	if occupied >= 0 and occupied != existing:
@@ -821,6 +842,7 @@ func save_game() -> void:
 	_sync_design()
 	var data := {"version":3,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
 	data["production_order"] = production_order
+	data["yard_expansions"] = yard_expansions
 	var file := FileAccess.open(SAVE_PATH + ".tmp", FileAccess.WRITE)
 	if file == null:
 		push_warning("Could not open farm save.")
@@ -879,6 +901,7 @@ func load_game() -> void:
 		runs = maxi(0, int(data.get("runs", 0)))
 		region = str(data.get("region","Bangladesh")) if REGIONS.has(data.get("region")) else "Bangladesh"
 		debt = maxi(0,int(data.get("debt",0)))
+		yard_expansions = clampi(int(data.get("yard_expansions",0)),0,YARD_EXPANSION_COSTS.size())
 		production_order = {}
 		var saved_order: Variant = data.get("production_order",{})
 		if saved_order is Dictionary and saved_order.get("name") is String and int(saved_order.get("price",0)) > 0:
@@ -933,6 +956,9 @@ func load_game() -> void:
 				var slot := int(item.get("slot",-1))
 				if slot < 0 or slot >= BUILD_SLOTS or slot in used_slots:
 					continue
+				# Preserve buildings in expanded spots from an older or edited save.
+				while slot >= open_build_slots() and yard_expansions < YARD_EXPANSION_COSTS.size():
+					yard_expansions += 1
 				var current := clampi(int(item.get("level",1)),0,3)
 				var record := {"kind":item.kind,"slot":slot,"rotation":posmod(int(item.get("rotation",0)),4),"level":current}
 				var target := int(item.get("pending_level",0))

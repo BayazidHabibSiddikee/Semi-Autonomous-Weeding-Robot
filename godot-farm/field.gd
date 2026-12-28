@@ -5,7 +5,8 @@ const Models := preload("res://farm_models.gd")
 const Career := preload("res://farm_state.gd")
 const Buildings := preload("res://farm_buildings.gd")
 const Sensors := preload("res://farm_sensors.gd")
-const BUILD_POS := [Vector3(-4.5,0,-6.25),Vector3(-1.5,0,-6.25),Vector3(1.5,0,-6.25),Vector3(4.5,0,-6.25)]
+const BUILD_POS := [Vector3(-4.5,0,-6.25),Vector3(-1.5,0,-6.25),Vector3(1.5,0,-6.25),Vector3(4.5,0,-6.25),
+	Vector3(-4.5,0,-9.35),Vector3(-1.5,0,-9.35),Vector3(1.5,0,-9.35),Vector3(4.5,0,-9.35)]
 const PLOT_POS := [Vector3(-3,0,-2.7), Vector3(0,0,-2.7), Vector3(3,0,-2.7),
 	Vector3(-3,0,0.5), Vector3(0,0,0.5), Vector3(3,0,0.5)]
 var career := Career.new()
@@ -288,7 +289,7 @@ func _scatter_land() -> void:
 	for i in range(1100):
 		var x := random.randf_range(-11,11)
 		var z := random.randf_range(-8,7)
-		if (absf(x) < 4.5 and z > -4.2 and z < 2.0) or (z > 3.1 and z < 5.2 and absf(x) < 8.2) or (x > -8.7 and x < -5.5 and z > -3.4 and z < -0.8):
+		if (absf(x) < 4.5 and z > -4.2 and z < 2.0) or (absf(x) < 5.7 and z > -10.5 and z < -5.2) or (z > 3.1 and z < 5.2 and absf(x) < 8.2) or (x > -8.7 and x < -5.5 and z > -3.4 and z < -0.8):
 			continue
 		var basis := Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3.ONE*random.randf_range(0.65,1.35))
 		transforms.append(Transform3D(basis,Vector3(x,-0.11,z)))
@@ -317,7 +318,7 @@ func _create_farm_edges() -> void:
 	wood.size = Vector3.ONE
 	wood.material = Models.material(Color("#957049"),0.95)
 	var fence: Array[Transform3D] = []
-	var corners := [Vector3(-5.5,0,-8.2),Vector3(5.9,0,-8.2),Vector3(5.9,0,2.25)]
+	var corners := [Vector3(-5.5,0,-11.3),Vector3(5.9,0,-11.3),Vector3(5.9,0,2.25)]
 	for section in range(corners.size()-1):
 		var a: Vector3 = corners[section]
 		var b: Vector3 = corners[section+1]
@@ -342,7 +343,7 @@ func _create_farm_edges() -> void:
 	var orchard: Array[Transform3D] = []
 	for row in range(2):
 		for column in range(5):
-			var at := Vector3(-5.4+column*2.7+row*0.4,-0.12,-10.3-row*2.5)
+			var at := Vector3(-5.4+column*2.7+row*0.4,-0.12,-13.4-row*2.5)
 			var scale_factor := random.randf_range(0.68,0.86)
 			var basis := Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3.ONE*scale_factor)
 			orchard.append(Transform3D(basis,at))
@@ -910,7 +911,7 @@ func _preview_building_at(screen: Vector2) -> void:
 	var hit: Variant = _ground_at(screen)
 	if not hit is Vector3:
 		return
-	for slot in range(Career.BUILD_SLOTS):
+	for slot in range(career.open_build_slots()):
 		var offset: Vector3 = hit-BUILD_POS[slot]
 		if absf(offset.x) < 1.15 and absf(offset.z) < 1.1:
 			if build_slot != slot:
@@ -930,7 +931,7 @@ func _apply_farm_camera() -> void:
 
 func _move_farm_focus(delta: Vector3) -> void:
 	farm_focus.x = clampf(farm_focus.x+delta.x,-8.0,8.0)
-	farm_focus.z = clampf(farm_focus.z+delta.z,-6.0,6.0)
+	farm_focus.z = clampf(farm_focus.z+delta.z,-12.0,6.0)
 	_apply_farm_camera()
 
 func _pan_farm(from: Vector2, to: Vector2) -> void:
@@ -1026,7 +1027,7 @@ func _select_world_point(point_in_view: Vector2) -> void:
 		return
 	var point: Vector3 = hit
 	if not build_kind.is_empty():
-		for i in range(BUILD_POS.size()):
+		for i in range(career.open_build_slots()):
 			var offset: Vector3 = point-BUILD_POS[i]
 			if absf(offset.x) < 1.15 and absf(offset.z) < 1.1:
 				build_slot = i
@@ -1049,7 +1050,10 @@ func _select_world_point(point_in_view: Vector2) -> void:
 		for slot in range(Career.BUILD_SLOTS):
 			var offset: Vector3 = point - BUILD_POS[slot]
 			if absf(offset.x) <= 1.05 and absf(offset.z) <= 0.95:
-				_open_build_catalog(-1,slot)
+				if slot >= career.open_build_slots():
+					_open_yard_expansion()
+				else:
+					_open_build_catalog(-1,slot)
 				return
 	for i in range(PLOT_POS.size()):
 		var delta: Vector3 = point - PLOT_POS[i]
@@ -1096,24 +1100,30 @@ func _open_panel(title_text: String) -> bool:
 	return true
 
 func _draw_buildings() -> void:
-	var key := JSON.stringify(career.buildings) + str(career.level())
+	var key := JSON.stringify(career.buildings) + str(career.level()) + str(career.yard_expansions)
 	if key == building_key:
 		return
 	building_key = key
 	_clear(building_root)
 	if career.level() >= 2:
 		var pad := Models.material(Color("#a99a70"),0.97)
+		var locked_pad := Models.material(Color("#777c63"),0.98)
 		var marker := Models.material(Color("#e3bd67"),0.85)
 		for slot in range(Career.BUILD_SLOTS):
 			if career.slot_building(slot) >= 0:
 				continue
 			var at: Vector3 = BUILD_POS[slot]
-			Models.box(building_root,Vector3(1.85,0.035,1.65),at+Vector3.UP*0.01,pad)
+			var locked := slot >= career.open_build_slots()
+			Models.box(building_root,Vector3(1.85,0.035,1.65),at+Vector3.UP*0.01,locked_pad if locked else pad)
 			for side in [-1,1]:
 				for end in [-1,1]:
 					Models.box(building_root,Vector3(0.11,0.10,0.11),at+Vector3(side*0.86,0.06,end*0.76),marker)
 			var label := Label3D.new()
-			label.text = "+"
+			if locked:
+				var required: int = Career.YARD_EXPANSION_LEVELS[(slot-4) >> 1]
+				label.text = "Expand" if career.level() >= required else "Lv %d" % required
+			else:
+				label.text = "+"
 			label.font_size = 46
 			label.pixel_size = 0.009
 			label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -1150,6 +1160,31 @@ func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1) -> void:
 	catalog_target = target_slot
 	_fill_build_catalog()
 
+func _open_yard_expansion() -> void:
+	if not _open_panel("Expand building yard"):
+		return
+	overlay.anchor_top = 0.40 if portrait else 0.30
+	overlay.anchor_bottom = 0.82 if portrait else 0.70
+	if career.yard_expansions >= Career.YARD_EXPANSION_COSTS.size():
+		return
+	var index: int = career.yard_expansions
+	var cost: int = Career.YARD_EXPANSION_COSTS[index]
+	var level: int = Career.YARD_EXPANSION_LEVELS[index]
+	var info := Label.new()
+	info.text = "Open two more building spots. Requires farm level %d." % level
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.add_theme_color_override("font_color",Color("#203829"))
+	overlay_body.add_child(info)
+	var buy := _button("Expand yard · %d coins" % cost)
+	buy.disabled = career.level() < level or career.coins < cost
+	buy.pressed.connect(func() -> void:
+		var note: String = career.expand_yard()
+		career.save_game()
+		_close_workshop()
+		_refresh(note)
+	)
+	overlay_body.add_child(buy)
+
 func _fill_build_catalog() -> void:
 	_clear(overlay_body)
 	if catalog_focus >= 0:
@@ -1164,6 +1199,13 @@ func _fill_build_catalog() -> void:
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	intro.add_theme_color_override("font_color",Color("#536444"))
 	overlay_body.add_child(intro)
+	if catalog_focus < 0 and catalog_target < 0 and career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
+		var expand := _button("Expand yard · +2 spots")
+		expand.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_yard_expansion()
+		)
+		overlay_body.add_child(expand)
 	var projects := false
 	for building in career.buildings:
 		if int(building.get("days_left",0)) > 0:
@@ -1219,7 +1261,7 @@ func _fill_build_catalog() -> void:
 			effect.add_theme_color_override("font_color",Color("#536444"))
 			content.add_child(effect)
 			var build := _button("Build · %d coins · 1 day" % spec.cost)
-			var full := career.buildings.size() >= Career.BUILD_SLOTS
+			var full := career.buildings.size() >= career.open_build_slots()
 			build.disabled = full or career.level() < int(spec.level) or career.coins < int(spec.cost)
 			if full:
 				build.text = "All spots occupied"
@@ -1311,12 +1353,14 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			build_source_slot = build_slot
 			build_rotation = int(career.buildings[index].rotation)
 	else:
-		for i in range(Career.BUILD_SLOTS):
+		for i in range(career.open_build_slots()):
 			if career.slot_building(i) < 0:
 				build_slot = i
 				break
-		if target_slot >= 0 and target_slot < Career.BUILD_SLOTS and career.slot_building(target_slot) < 0:
+		if target_slot >= 0 and target_slot < career.open_build_slots() and career.slot_building(target_slot) < 0:
 			build_slot = target_slot
+	if not moving:
+		_focus_build_slot()
 	bottom_panel.hide()
 	build_ui = PanelContainer.new()
 	build_ui.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
@@ -1339,7 +1383,8 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	var next := _button("Next spot")
 	next.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	next.pressed.connect(func() -> void:
-		build_slot = (build_slot+1)%Career.BUILD_SLOTS
+		build_slot = (build_slot+1)%career.open_build_slots()
+		_focus_build_slot()
 		_draw_placement()
 	)
 	row.add_child(next)
@@ -1363,6 +1408,13 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	_draw_placement()
 	_update_hud()
 
+func _focus_build_slot() -> void:
+	var screen_position: Vector2 = camera.unproject_position(BUILD_POS[build_slot])
+	var viewport_size := get_viewport().get_visible_rect().size
+	if screen_position.x < 30 or screen_position.x > viewport_size.x - 30 or screen_position.y < 90 or screen_position.y > viewport_size.y - 210:
+		farm_focus = Vector3(BUILD_POS[build_slot].x * 0.5,0,BUILD_POS[build_slot].z * 0.7)
+		_apply_farm_camera()
+
 func _draw_placement() -> void:
 	_clear(placement_root)
 	var own := career._building_at(build_kind,build_source_slot) if build_moving else -1
@@ -1370,7 +1422,7 @@ func _draw_placement() -> void:
 	var valid := occupant < 0 or (build_moving and occupant == own)
 	build_confirm.disabled = not valid
 	build_notice.text = "%s · Spot %d  |  %s" % [Career.BUILDINGS[build_kind].name,build_slot+1,("Confirm move" if build_moving else "Confirm placement") if valid else "Spot occupied"]
-	for i in range(Career.BUILD_SLOTS):
+	for i in range(career.open_build_slots()):
 		var color := Color("#aa8d57") if career.slot_building(i) >= 0 else Color("#d1b765")
 		if i == build_slot:
 			color = Color("#72b76b") if valid else Color("#c35c44")
