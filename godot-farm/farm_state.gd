@@ -5,6 +5,12 @@ const SAVE_PATH := "user://farm-career.json"
 const PLOT_COSTS := [0, 35, 55, 80, 110, 145]
 const PLOT_LEVELS := [1, 1, 2, 2, 3, 4]
 const MACHINES := {"pump":60,"harvester":95}
+const BUILDINGS := {
+	"irrigation":{"name":"Irrigation station","cost":60,"level":2,"effect":"Water every planted plot."},
+	"harvest":{"name":"Harvest shed","cost":95,"level":2,"effect":"Harvest every ripe plot."},
+	"silo":{"name":"Grain silo","cost":75,"level":3,"effect":"Earn 10% more on crop sales."}
+}
+const BUILD_SLOTS := 4
 # Order matches blood/economy/rules.blood.
 const REGIONS := ["Bangladesh","India","Netherlands"]
 const PARTS := {
@@ -30,6 +36,7 @@ var next_design_id := 2
 var deployed_design_id := 0
 var hint_keys: Array = []
 var machines: Array = []
+var buildings: Array = []
 var rules: Dictionary = {}
 
 func _init() -> void:
@@ -57,6 +64,9 @@ func plant(index: int) -> String:
 	if plots[index] != "empty" or coins < cost:
 		return "Not enough coins for seeds."
 	coins -= cost
+	if building_level("irrigation") >= 3:
+		plots[index] = "watered"
+		return "Seeds planted and watered by the station."
 	plots[index] = "planted"
 	return "Seeds planted. Water the plot next."
 
@@ -88,16 +98,23 @@ func advance_day() -> String:
 	coins -= paid
 	debt += upkeep - paid
 	day += 1
+	var collected := 0
 	for i in range(plots.size()):
+		if plots[i] == "planted" and building_level("irrigation") >= 2:
+			plots[i] = "watered"
 		if plots[i] == "watered":
 			plots[i] = "ripe"
-	return "Day advanced. Expenses: %d coins%s." % [upkeep, " (unpaid balance added)" if paid < upkeep else ""]
+		if plots[i] == "ripe" and building_level("harvest") >= 2:
+			harvest(i)
+			collected += 1
+	var note := "Day advanced. Expenses: %d coins%s." % [upkeep, " (unpaid balance added)" if paid < upkeep else ""]
+	return note + (" Shed collected %d plot(s)." % collected if collected > 0 else "")
 
 func harvest(index: int) -> String:
 	if plots[index] != "ripe":
 		return "Wait for the crop to ripen."
 	plots[index] = "empty"
-	crates += plot_yield(index)
+	crates += plot_yield(index) + int(building_level("harvest") >= 3)
 	return "Harvest stored. Sell your crates at the market."
 
 func sell() -> String:
@@ -106,6 +123,9 @@ func sell() -> String:
 	var count := crates
 	var rates: Dictionary = region_rates()
 	var gross: int = count * int(rates.crate)
+	var silo_level := building_level("silo")
+	if silo_level > 0:
+		gross += int(floor(float(gross) * (0.05 + 0.05 * silo_level)))
 	var tax := int(ceil(float(gross) * float(rates.tax) / 100.0))
 	var repayment := mini(debt,int((gross-tax)/2))
 	debt -= repayment
@@ -238,6 +258,102 @@ func rover_mass() -> float:
 		total += float(PARTS[part.category][int(part.choice)].mass)
 	return total
 
+func building_index(kind: String) -> int:
+	for i in range(buildings.size()):
+		if buildings[i].kind == kind:
+			return i
+	return -1
+
+func slot_building(slot: int) -> int:
+	for i in range(buildings.size()):
+		if int(buildings[i].slot) == slot:
+			return i
+	return -1
+
+func has_building(kind: String) -> bool:
+	return building_index(kind) >= 0
+
+func building_level(kind: String) -> int:
+	var index := building_index(kind)
+	return int(buildings[index].get("level",1)) if index >= 0 else 0
+
+func upgrade_cost(kind: String) -> int:
+	var current := building_level(kind)
+	if current < 1 or current >= 3:
+		return 0
+	return int(BUILDINGS[kind].cost) if current == 2 else ceili(float(BUILDINGS[kind].cost) / 2.0)
+
+func upgrade_building(kind: String) -> String:
+	var current := building_level(kind)
+	if current < 1 or current >= 3:
+		return "This building cannot be upgraded."
+	if level() < current + 2:
+		return "Reach farm level %d to upgrade." % (current+2)
+	var cost := upgrade_cost(kind)
+	if coins < cost:
+		return "Need %d more coins." % (cost-coins)
+	coins -= cost
+	buildings[building_index(kind)].level = current + 1
+	return "%s upgraded to level %d." % [BUILDINGS[kind].name,current+1]
+
+func building_effect(kind: String, level_value: int) -> String:
+	match kind:
+		"irrigation":
+			return ["Water all planted plots.","Water planted plots when advancing the day.","New seeds are watered immediately."][level_value-1]
+		"harvest":
+			return ["Harvest all ripe plots.","Collect ripe crops when advancing the day.","Earn one extra crate per harvested plot."][level_value-1]
+		"silo":
+			return ["Add 10% to crop sales.","Add 15% to crop sales.","Add 20% to crop sales."][level_value-1]
+	return ""
+
+func has_farm_machine(kind: String) -> bool:
+	return kind in machines or (kind == "pump" and has_building("irrigation")) or (kind == "harvester" and has_building("harvest"))
+
+func place_building(kind: String, slot: int, rotation: int, moving: bool) -> String:
+	if not BUILDINGS.has(kind) or slot < 0 or slot >= BUILD_SLOTS:
+		return "Choose a valid construction spot."
+	var existing := building_index(kind)
+	var occupied := slot_building(slot)
+	if occupied >= 0 and occupied != existing:
+		return "That spot is occupied."
+	if moving:
+		if existing < 0:
+			return "Building not found."
+		buildings[existing].slot = slot
+		buildings[existing].rotation = posmod(rotation,4)
+		return "Building moved."
+	if existing >= 0:
+		return "This building is already on your farm."
+	var spec: Dictionary = BUILDINGS[kind]
+	if level() < int(spec.level):
+		return "Reach level %d to build." % spec.level
+	if coins < int(spec.cost):
+		return "Need %d more coins." % (int(spec.cost)-coins)
+	coins -= int(spec.cost)
+	buildings.append({"kind":kind,"slot":slot,"rotation":posmod(rotation,4),"level":1})
+	return "%s built." % spec.name
+
+func building_refund(kind: String) -> int:
+	var current := building_level(kind)
+	if current < 1:
+		return 0
+	var base := int(BUILDINGS[kind].cost)
+	var invested := base
+	if current >= 2:
+		invested += ceili(float(base) / 2.0)
+	if current >= 3:
+		invested += base
+	return floori(float(invested) / 2.0)
+
+func sell_building(kind: String) -> String:
+	var index := building_index(kind)
+	if index < 0:
+		return "Building not found."
+	var refund := building_refund(kind)
+	buildings.remove_at(index)
+	coins += refund
+	return "Building sold for %d coins." % refund
+
 func buy_machine(kind: String) -> String:
 	if not MACHINES.has(kind) or kind in machines:
 		return "Machine unavailable."
@@ -251,8 +367,8 @@ func buy_machine(kind: String) -> String:
 	return "Machine purchased."
 
 func run_machine(kind: String) -> String:
-	if not kind in machines:
-		return "Buy this machine in Farm office first."
+	if not has_farm_machine(kind):
+		return "Build this machine in Farm office first."
 	var count := 0
 	for i in range(plots.size()):
 		if kind == "pump" and plots[i] == "planted":
@@ -387,7 +503,7 @@ func _valid_parts(parts: Variant) -> bool:
 
 func save_game() -> void:
 	_sync_design()
-	var data := {"version":3,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"region":region,"debt":debt,"hints":hint_keys,"machines":machines}
+	var data := {"version":3,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"region":region,"debt":debt,"hints":hint_keys,"machines":machines}
 	var file := FileAccess.open(SAVE_PATH + ".tmp", FileAccess.WRITE)
 	if file == null:
 		push_warning("Could not open farm save.")
@@ -404,7 +520,7 @@ func load_game() -> void:
 		if not FileAccess.file_exists(path):
 			continue
 		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
-		if not data is Dictionary or not data.get("version") in [2,3]:
+		if not data is Dictionary or not int(data.get("version",0)) in [2,3]:
 			continue
 		var loaded_plots: Variant = data.get("plots")
 		if not loaded_plots is Array or loaded_plots.size() != 6:
@@ -416,7 +532,7 @@ func load_game() -> void:
 		var loaded_designs: Array = []
 		var selected := 1
 		var next_id := 2
-		if data.version == 2:
+		if int(data.version) == 2:
 			if not _valid_parts(data.get("assembly")):
 				valid = false
 			else:
@@ -455,6 +571,20 @@ func load_game() -> void:
 			if int(design.id) == selected:
 				assembly = design.assembly
 				controller = str(design.controller)
+		var stored_buildings: Variant = data.get("buildings",[])
+		buildings = []
+		var used_slots: Array = []
+		var used_kinds: Array = []
+		if stored_buildings is Array:
+			for item in stored_buildings:
+				if not item is Dictionary or not BUILDINGS.has(item.get("kind")):
+					continue
+				var slot := int(item.get("slot",-1))
+				if slot < 0 or slot >= BUILD_SLOTS or slot in used_slots or item.kind in used_kinds:
+					continue
+				buildings.append({"kind":item.kind,"slot":slot,"rotation":posmod(int(item.get("rotation",0)),4),"level":clampi(int(item.get("level",1)),1,3)})
+				used_slots.append(slot)
+				used_kinds.append(item.kind)
 		var stored_machines: Variant = data.get("machines",[])
 		if stored_machines is Array:
 			machines = stored_machines.filter(func(kind: Variant) -> bool: return kind is String and MACHINES.has(kind))

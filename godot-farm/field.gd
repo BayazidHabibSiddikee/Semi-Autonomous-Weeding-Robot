@@ -3,6 +3,8 @@ extends Node3D
 
 const Models := preload("res://farm_models.gd")
 const Career := preload("res://farm_state.gd")
+const Buildings := preload("res://farm_buildings.gd")
+const BUILD_POS := [Vector3(-4.5,0,-6.25),Vector3(-1.5,0,-6.25),Vector3(1.5,0,-6.25),Vector3(4.5,0,-6.25)]
 const PLOT_POS := [Vector3(-3,0,-2.7), Vector3(0,0,-2.7), Vector3(3,0,-2.7),
 	Vector3(-3,0,0.5), Vector3(0,0,0.5), Vector3(3,0,0.5)]
 var career := Career.new()
@@ -61,6 +63,17 @@ var preview_angle := 0.35
 var workshop_feedback: Label
 var workshop_columns: GridContainer
 var panel_is_workshop := false
+var building_root := Node3D.new()
+var placement_root := Node3D.new()
+var building_key := ""
+var build_button: Button
+var build_ui: PanelContainer
+var build_kind := ""
+var build_slot := 0
+var build_rotation := 0
+var build_moving := false
+var build_confirm: Button
+var build_notice: Label
 
 func _ready() -> void:
 	var response: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://soil_response.json"))
@@ -82,6 +95,8 @@ func _ready() -> void:
 	add_child(plots_root)
 	add_child(rover_root)
 	add_child(infrastructure)
+	add_child(building_root)
+	add_child(placement_root)
 	_create_hud()
 	get_window().size_changed.connect(_apply_layout)
 	_apply_layout()
@@ -132,7 +147,7 @@ func _create_land() -> void:
 	row_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	row_material.albedo_texture = soil_material.albedo_texture
 	row_material.uv1_scale = Vector3(2,1,1)
-	var road := Models.material(Color.WHITE,0.98)
+	var road := Models.material(Color("#bdb29c"),0.98)
 	road.albedo_texture = load("res://assets/track-gravel.png") as Texture2D
 	road.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	road.uv1_scale = Vector3(4,1,1)
@@ -225,6 +240,7 @@ func _clear(node: Node) -> void:
 func _refresh(note: String = "") -> void:
 	_draw_plots()
 	_draw_infrastructure()
+	_draw_buildings()
 	if not driving:
 		_draw_rover_preview()
 	soil_moisture = 0.25 + 0.65 * float(career.plots.count("watered")) / 6.0
@@ -252,11 +268,11 @@ func _draw_infrastructure() -> void:
 			top.material_override = metal
 			top.position = at+Vector3.UP*1.88
 			infrastructure.add_child(top)
-	if "pump" in career.machines:
+	if career.has_farm_machine("pump"):
 		var pipe := Models.material(Color("#477c8a"),0.55,0.35)
 		Models.box(infrastructure,Vector3(9.1,0.06,0.06),Vector3(0,0.05,2.0),pipe)
 		Models.box(infrastructure,Vector3(0.38,0.28,0.3),Vector3(-4.4,0.15,2.0),pipe)
-	if "harvester" in career.machines:
+	if career.has_farm_machine("harvester"):
 		var paint := Models.material(Color("#c19a39"),0.53,0.35)
 		var tire := Models.material(Color("#292e2c"),0.95)
 		Models.box(infrastructure,Vector3(1.0,0.47,0.65),Vector3(-7.1,0.44,0.1),paint)
@@ -277,8 +293,11 @@ func _draw_plots() -> void:
 		var state: String = career.plots[i]
 		if state == "locked":
 			Models.box(plots_root,Vector3(2.65,0.06,2.6),at+Vector3(0,-0.08,0),grass)
-			for corner in [-1,1]:
-				Models.box(plots_root,Vector3(0.11,0.28,0.11),at+Vector3(corner*1.19,0.01,1.16),lock_mat)
+			for side in [-1,1]:
+				Models.box(plots_root,Vector3(2.55,0.055,0.07),at+Vector3(0,-0.005,side*1.24),lock_mat)
+				Models.box(plots_root,Vector3(0.07,0.055,2.48),at+Vector3(side*1.27,-0.005,0),lock_mat)
+				for end in [-1,1]:
+					Models.box(plots_root,Vector3(0.11,0.28,0.11),at+Vector3(side*1.19,0.01,end*1.16),lock_mat)
 		else:
 			Models.box(plots_root,Vector3(2.7,0.12,2.6),at+Vector3(0,-0.045,0),soil_material)
 			for row in range(3):
@@ -343,6 +362,8 @@ func _button(text: String) -> Button:
 	button.add_theme_color_override("font_color",Color("#203829"))
 	button.add_theme_color_override("font_hover_color",Color("#203829"))
 	button.add_theme_color_override("font_focus_color",Color("#203829"))
+	button.add_theme_stylebox_override("disabled",_style(Color("#d9ddc9"),12))
+	button.add_theme_color_override("font_disabled_color",Color("#59664e"))
 	var focus := _style(Color(0,0,0,0),12)
 	focus.border_color = Color("#967534")
 	focus.set_border_width_all(2)
@@ -366,6 +387,9 @@ func _create_hud() -> void:
 	heading.add_theme_font_size_override("font_size",21)
 	heading.add_theme_color_override("font_color",Color("#fff1c6"))
 	top_row.add_child(heading)
+	build_button = _button("Build")
+	build_button.pressed.connect(_open_build_catalog)
+	top_row.add_child(build_button)
 	office_button = _button("Farm office")
 	office_button.pressed.connect(_open_office)
 	top_row.add_child(office_button)
@@ -434,6 +458,8 @@ func _apply_layout() -> void:
 		else:
 			button_row.move_child(action,0)
 	bottom_panel.offset_top = -210 if portrait else -155
+	if is_instance_valid(build_ui):
+		build_ui.offset_top = -200 if portrait else -155
 	if is_instance_valid(overlay):
 		overlay.anchor_left = 0.025 if portrait else (0.06 if panel_is_workshop else 0.18)
 		overlay.anchor_right = 0.975 if portrait else (0.94 if panel_is_workshop else 0.82)
@@ -451,6 +477,8 @@ func _hint_offer() -> Array:
 				return ["workshop","Start with a center frame. Add one wheel above and one below it, then place a camera on the frame."]
 			return ["plot_%d_empty" % selected,"Plant seeds, then water the plot. Advance the day to make the crop ready."]
 		"planted":
+			if career.building_level("irrigation") >= 2:
+				return ["auto_water","Advance the day to water planted crops and grow them automatically."]
 			return ["plot_%d_planted" % selected,"Water this plot, then advance the day. Harvest when the crop is ripe."]
 		"watered":
 			return ["plot_%d_watered" % selected,"Advance the day to grow watered crops. The farm pays daily upkeep."]
@@ -527,7 +555,8 @@ func _update_hud(note: String = "") -> void:
 	var busy := driving or not pending_hint.is_empty()
 	action.disabled = busy
 	workshop.disabled = busy
-	office_button.disabled = busy
+	office_button.disabled = busy or not build_kind.is_empty()
+	build_button.disabled = busy or not build_kind.is_empty()
 	next_plot_button.disabled = busy
 	hint_button.disabled = busy
 	hint_button.text = "Hint" if not OS.has_feature("web") or _hint_offer()[0] in career.hint_keys else "Hint · ad"
@@ -536,19 +565,20 @@ func _update_hud(note: String = "") -> void:
 		return
 	if career.crates > 0:
 		action.text = "Sell %d crate(s)" % career.crates
-	elif state == "empty" and career.sales > 0 and career.assembly.is_empty() and career.coins >= 24:
-		action.text = "Build your rover"
 	elif state == "empty":
 		var cost: int = 4 * career.plot_yield(selected)
 		action.text = "Plant seeds · %d coins" % cost
 		if career.coins < cost:
 			action.text = "Claim starter supplies" if career.coins < 4 and not career.plots.has("planted") and not career.plots.has("watered") and not career.plots.has("ripe") else "Find affordable plot"
 	elif state == "planted":
-		action.text = "Water · deployed rover" if career.deployed_tool(0) else ("Water all · pump" if "pump" in career.machines else "Water plot")
+		if career.building_level("irrigation") >= 2:
+			action.text = "Advance day · auto water"
+		else:
+			action.text = "Water · deployed rover" if career.deployed_tool(0) else ("Water all · pump" if career.has_farm_machine("pump") else "Water plot")
 	elif state == "watered":
 		action.text = "Advance day  ·  pay upkeep"
 	elif state == "ripe":
-		action.text = "Harvest · deployed rover" if career.deployed_tool(1) else ("Harvest all · machine" if "harvester" in career.machines else "Harvest crop")
+		action.text = "Harvest · deployed rover" if career.deployed_tool(1) else ("Harvest all · machine" if career.has_farm_machine("harvester") else "Harvest crop")
 	elif state == "locked":
 		var next := _next_locked()
 		if selected != next:
@@ -565,10 +595,8 @@ func _act() -> void:
 		return
 	if is_instance_valid(overlay):
 		return
-	if career.crates == 0 and career.plots[selected] == "empty" and career.sales > 0 and career.assembly.is_empty() and career.coins >= 24:
-		_open_workshop()
-		return
 	var note := ""
+	var previous_level: int = career.level()
 	if career.crates > 0:
 		note = career.sell()
 	else:
@@ -588,13 +616,16 @@ func _act() -> void:
 						selected = candidate
 					note = "Select a plot you can work, or sell your harvest."
 			"planted":
-				note = career.water(selected) if career.deployed_tool(0) else (career.run_machine("pump") if "pump" in career.machines else career.water(selected))
-				if career.deployed_tool(0):
-					note = "Rover: " + note
+				if career.building_level("irrigation") >= 2:
+					note = career.advance_day()
+				else:
+					note = career.water(selected) if career.deployed_tool(0) else (career.run_machine("pump") if career.has_farm_machine("pump") else career.water(selected))
+					if career.deployed_tool(0):
+						note = "Rover: " + note
 			"watered":
 				note = career.advance_day()
 			"ripe":
-				note = career.harvest(selected) if career.deployed_tool(1) else (career.run_machine("harvester") if "harvester" in career.machines else career.harvest(selected))
+				note = career.harvest(selected) if career.deployed_tool(1) else (career.run_machine("harvester") if career.has_farm_machine("harvester") else career.harvest(selected))
 				if career.deployed_tool(1):
 					note = "Rover: " + note
 			"locked":
@@ -610,10 +641,25 @@ func _act() -> void:
 					note = "Sell more harvests to reach level %d." % Career.PLOT_LEVELS[next]
 				else:
 					note = career.unlock(selected)
+	if previous_level < 2 and career.level() >= 2:
+		note += " Build is unlocked."
 	career.save_game()
 	_refresh(note)
 
 func _unhandled_input(event: InputEvent) -> void:
+	if not build_kind.is_empty():
+		var press := event as InputEventMouseButton
+		if press != null and press.button_index == MOUSE_BUTTON_LEFT and press.pressed:
+			var ray: Variant = Plane(Vector3.UP,0).intersects_ray(camera.project_ray_origin(press.position),camera.project_ray_normal(press.position))
+			if ray != null:
+				var point: Vector3 = ray
+				for i in range(BUILD_POS.size()):
+					var offset: Vector3 = point-BUILD_POS[i]
+					if absf(offset.x) < 1.15 and absf(offset.z) < 1.1:
+						build_slot = i
+						_draw_placement()
+						break
+		return
 	if driving or not pending_hint.is_empty() or is_instance_valid(overlay):
 		return
 	var click := event as InputEventMouseButton
@@ -633,7 +679,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 
 func _open_panel(title_text: String) -> bool:
-	if driving or not pending_hint.is_empty() or is_instance_valid(overlay):
+	if driving or not build_kind.is_empty() or not pending_hint.is_empty() or is_instance_valid(overlay):
 		return false
 	shade = ColorRect.new()
 	shade.color = Color(0.06,0.12,0.08,0.58)
@@ -668,6 +714,197 @@ func _open_panel(title_text: String) -> bool:
 	overlay_body.add_theme_constant_override("separation",8)
 	scroll.add_child(overlay_body)
 	return true
+
+func _draw_buildings() -> void:
+	var key := JSON.stringify(career.buildings)
+	if key == building_key:
+		return
+	building_key = key
+	_clear(building_root)
+	for item in career.buildings:
+		var model := Buildings.create(str(item.kind))
+		model.position = BUILD_POS[int(item.slot)]
+		model.rotation.y = float(item.rotation) * PI/2.0
+		building_root.add_child(model)
+		var level_value := int(item.get("level",1))
+		var pole_mat := Models.material(Color("#74694d"),0.75,0.35)
+		var flag_mat := Models.material(Color("#edc45e") if level_value >= 3 else Color("#6b9b66"),0.8)
+		Models.cylinder(model,0.025,1.25,Vector3(-0.82,0.67,0.67),pole_mat)
+		for stripe in range(level_value):
+			Models.box(model,Vector3(0.12,0.17,0.025),Vector3(-0.75+stripe*0.12,1.17,0.67),flag_mat)
+
+func _open_build_catalog() -> void:
+	if not _open_panel("Build on your farm"):
+		return
+	_fill_build_catalog()
+
+func _fill_build_catalog() -> void:
+	_clear(overlay_body)
+	var intro := Label.new()
+	intro.text = "Choose a building, then tap a spot behind your plots. Move or rotate it anytime."
+	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	intro.add_theme_color_override("font_color",Color("#536444"))
+	overlay_body.add_child(intro)
+	for kind in Career.BUILDINGS:
+		var spec: Dictionary = Career.BUILDINGS[kind]
+		var card := HBoxContainer.new()
+		card.add_theme_constant_override("separation",12)
+		overlay_body.add_child(card)
+		var thumb := TextureRect.new()
+		thumb.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+		thumb.custom_minimum_size = Vector2(90,72)
+		thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		card.add_child(thumb)
+		var content := VBoxContainer.new()
+		content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_child(content)
+		var owned := career.building_index(kind) >= 0
+		var description := Label.new()
+		var current := career.building_level(kind)
+		description.text = ("%s · Lv %d  •  %s" % [spec.name,current,career.building_effect(kind,current)]) if owned else ("%s  •  %s" % [spec.name,spec.effect])
+		description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		description.add_theme_color_override("font_color",Color("#203829"))
+		content.add_child(description)
+		if owned and current < 3:
+			var next_effect := Label.new()
+			next_effect.text = "Next: " + str(career.building_effect(kind,current+1))
+			next_effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			next_effect.add_theme_font_size_override("font_size",15)
+			next_effect.add_theme_color_override("font_color",Color("#536444"))
+			content.add_child(next_effect)
+		var row := HFlowContainer.new()
+		content.add_child(row)
+		var choose := _button("Move" if owned else ("Build · %d coins" % spec.cost))
+		choose.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN if owned else Control.SIZE_EXPAND_FILL
+		choose.disabled = not owned and (career.level() < int(spec.level) or career.coins < int(spec.cost))
+		if not owned and career.level() < int(spec.level):
+			choose.text = "Unlock at level %d" % spec.level
+		choose.pressed.connect(func() -> void:
+			_close_workshop()
+			_start_placement(kind,owned)
+		)
+		row.add_child(choose)
+		if owned:
+			if current < 3:
+				var upgrade := _button("Upgrade · %d" % career.upgrade_cost(kind))
+				upgrade.disabled = career.level() < current + 2 or career.coins < career.upgrade_cost(kind)
+				if career.level() < current + 2:
+					upgrade.text = "Farm level %d" % (current+2)
+				upgrade.pressed.connect(func() -> void:
+					var note: String = career.upgrade_building(kind)
+					career.save_game()
+					_refresh(note)
+					_fill_build_catalog()
+				)
+				row.add_child(upgrade)
+			var sell := _button("Sell")
+			sell.pressed.connect(func() -> void:
+				var confirm := ConfirmationDialog.new()
+				confirm.title = "Sell building?"
+				confirm.dialog_text = "Sell %s for %d coins?" % [spec.name,career.building_refund(kind)]
+				confirm.confirmed.connect(func() -> void:
+					var note: String = career.sell_building(kind)
+					career.save_game()
+					_refresh(note)
+					_fill_build_catalog()
+				)
+				confirm.canceled.connect(confirm.queue_free)
+				confirm.confirmed.connect(confirm.queue_free)
+				hud.add_child(confirm)
+				confirm.popup_centered()
+			)
+			row.add_child(sell)
+
+func _start_placement(kind: String, moving: bool) -> void:
+	build_kind = kind
+	build_moving = moving
+	build_rotation = 0
+	build_slot = 0
+	if moving:
+		var index := career.building_index(kind)
+		if index >= 0:
+			build_slot = int(career.buildings[index].slot)
+			build_rotation = int(career.buildings[index].rotation)
+	else:
+		for i in range(Career.BUILD_SLOTS):
+			if career.slot_building(i) < 0:
+				build_slot = i
+				break
+	bottom_panel.hide()
+	build_ui = PanelContainer.new()
+	build_ui.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
+	build_ui.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	build_ui.offset_left = 14
+	build_ui.offset_right = -14
+	build_ui.offset_bottom = -12
+	build_ui.offset_top = -155
+	if portrait:
+		build_ui.offset_top = -200
+	hud.add_child(build_ui)
+	var column := VBoxContainer.new()
+	build_ui.add_child(column)
+	build_notice = Label.new()
+	build_notice.add_theme_color_override("font_color",Color("#203829"))
+	build_notice.add_theme_font_size_override("font_size",20)
+	column.add_child(build_notice)
+	var row := HBoxContainer.new()
+	column.add_child(row)
+	var next := _button("Next spot")
+	next.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	next.pressed.connect(func() -> void:
+		build_slot = (build_slot+1)%Career.BUILD_SLOTS
+		_draw_placement()
+	)
+	row.add_child(next)
+	var rotate := _button("Rotate")
+	rotate.pressed.connect(func() -> void:
+		build_rotation = (build_rotation+1)%4
+		_draw_placement()
+	)
+	row.add_child(rotate)
+	build_confirm = _button("Place")
+	build_confirm.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	build_confirm.pressed.connect(func() -> void:
+		var note: String = career.place_building(build_kind,build_slot,build_rotation,build_moving)
+		career.save_game()
+		_end_placement(note)
+	)
+	row.add_child(build_confirm)
+	var cancel := _button("Cancel")
+	cancel.pressed.connect(_end_placement)
+	row.add_child(cancel)
+	_draw_placement()
+	_update_hud()
+
+func _draw_placement() -> void:
+	_clear(placement_root)
+	var own := career.building_index(build_kind)
+	var occupant := career.slot_building(build_slot)
+	var valid := occupant < 0 or (build_moving and occupant == own)
+	build_confirm.disabled = not valid
+	build_notice.text = "%s · Spot %d  |  %s" % [Career.BUILDINGS[build_kind].name,build_slot+1,"Tap a spot to place" if valid else "Spot occupied"]
+	for i in range(Career.BUILD_SLOTS):
+		var color := Color("#aa8d57") if career.slot_building(i) >= 0 else Color("#d1b765")
+		if i == build_slot:
+			color = Color("#72b76b") if valid else Color("#c35c44")
+		var mat := Models.material(color,0.9)
+		var pos: Vector3 = BUILD_POS[i]
+		Models.box(placement_root,Vector3(2.12,0.06,1.98),pos+Vector3.UP*0.02,mat)
+	if valid:
+		var model := Buildings.create(build_kind)
+		model.position = BUILD_POS[build_slot]+Vector3.UP*0.04
+		model.rotation.y = float(build_rotation)*PI/2.0
+		placement_root.add_child(model)
+
+func _end_placement(note: String = "Placement cancelled.") -> void:
+	build_kind = ""
+	_clear(placement_root)
+	if is_instance_valid(build_ui):
+		build_ui.queue_free()
+		build_ui = null
+	bottom_panel.show()
+	_refresh(note)
 
 func _open_workshop() -> void:
 	if not _open_panel("Rover workshop"):
@@ -729,17 +966,12 @@ Daily: %d coins per plot. Monthly: %d per plot." % [career.area_hectares(),caree
 			_fill_office()
 		)
 		overlay_body.add_child(choice)
-	for kind in Career.MACHINES:
-		var owned: bool = kind in career.machines
-		var machine := _button(("Use " + str(kind)) if owned else ("Buy %s · %d" % [kind,Career.MACHINES[kind]]))
-		machine.disabled = not owned and (career.level() < 2 or career.coins < Career.MACHINES[kind])
-		machine.pressed.connect(func() -> void:
-			var note: String = career.run_machine(kind) if owned else career.buy_machine(kind)
-			career.save_game()
-			_refresh(note)
-			_fill_office()
-		)
-		overlay_body.add_child(machine)
+	var build := _button("Open building catalog")
+	build.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_build_catalog()
+	)
+	overlay_body.add_child(build)
 	var next_day := _button("Advance day")
 	next_day.pressed.connect(func() -> void:
 		var note := career.advance_day()
@@ -1047,6 +1279,10 @@ func _close_workshop() -> void:
 		shade = null
 
 func _input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel") and not build_kind.is_empty():
+		_end_placement()
+		get_viewport().set_input_as_handled()
+		return
 	if event.is_action_pressed("ui_cancel") and is_instance_valid(overlay):
 		_close_workshop()
 		get_viewport().set_input_as_handled()

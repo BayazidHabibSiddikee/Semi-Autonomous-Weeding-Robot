@@ -1,0 +1,46 @@
+extends RefCounted
+## Low polygon structures shared by the farm and the placement preview.
+const Models := preload("res://farm_models.gd")
+
+static func create(kind: String) -> Node3D:
+	var root := Node3D.new()
+	var concrete := Models.material(Color("#8e9183"),0.92)
+	var wood := Models.material(Color("#90633d"),0.86)
+	var trim := Models.material(Color("#60482e"),0.88)
+	var steel := Models.material(Color("#89999a"),0.48,0.65)
+	var roof := Models.material(Color("#a3452d"),0.66,0.18)
+	var blue := Models.material(Color("#487e88"),0.52,0.4)
+	Models.box(root,Vector3(1.85,0.13,1.65),Vector3(0,0.04,0),concrete)
+	match kind:
+		"irrigation":
+			Models.box(root,Vector3(0.75,0.42,0.62),Vector3(-0.36,0.31,0.21),blue)
+			Models.cylinder(root,0.36,1.25,Vector3(0.35,0.75,-0.20),blue)
+			Models.cylinder(root,0.38,0.08,Vector3(0.35,1.37,-0.20),steel)
+			for y in [0.42,1.05]:
+				Models.cylinder(root,0.37,0.045,Vector3(0.35,y,-0.20),steel)
+			Models.box(root,Vector3(0.16,0.16,0.65),Vector3(-0.17,0.28,-0.22),steel)
+			Models.box(root,Vector3(0.22,0.07,0.22),Vector3(-0.38,0.56,0.21),roof)
+		"harvest":
+			Models.box(root,Vector3(1.55,0.12,1.4),Vector3(0,0.15,0),wood)
+			Models.box(root,Vector3(1.55,0.94,0.12),Vector3(0,0.68,-0.64),wood)
+			for side in [-1,1]:
+				Models.box(root,Vector3(0.12,0.94,1.38),Vector3(side*0.73,0.68,0),wood)
+				Models.box(root,Vector3(0.12,1.03,0.12),Vector3(side*0.73,0.70,0.64),trim)
+				var panel := Models.box(root,Vector3(0.94,0.10,1.65),Vector3(side*0.39,1.25,0),roof)
+				panel.rotation.z = -side*0.35
+			Models.box(root,Vector3(0.05,0.72,0.04),Vector3(-0.58,0.57,0.70),trim)
+		"silo":
+			Models.cylinder(root,0.65,1.55,Vector3(0,0.87,0),steel)
+			for y in [0.30,0.62,0.94,1.26,1.58]:
+				Models.cylinder(root,0.665,0.045,Vector3(0,y,0),trim)
+			var cap := CylinderMesh.new()
+			cap.top_radius = 0.04
+			cap.bottom_radius = 0.68
+			cap.height = 0.40
+			var mesh := MeshInstance3D.new()
+			mesh.mesh = cap
+			mesh.material_override = steel
+			mesh.position.y = 1.83
+			root.add_child(mesh)
+			Models.box(root,Vector3(0.25,0.35,0.16),Vector3(0,0.35,0.63),trim)
+	return root
