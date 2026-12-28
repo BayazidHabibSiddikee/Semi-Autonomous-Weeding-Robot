@@ -37,6 +37,8 @@ var designs: Array = [{"id":1,"name":"Rover 1","assembly":[],"controller":"stead
 var active_design_id := 1
 var next_design_id := 2
 var deployed_design_id := 0
+const MAX_FLEET := 3
+var fleet_ids: Array = []
 var hint_keys: Array = []
 var machines: Array = []
 var buildings: Array = []
@@ -507,8 +509,8 @@ func delete_design() -> void:
 	_sync_design()
 	for i in range(designs.size()):
 		if int(designs[i].id) == active_design_id:
-			if deployed_design_id == active_design_id:
-				deployed_design_id = 0
+			fleet_ids.erase(active_design_id)
+			deployed_design_id = int(fleet_ids[0]) if not fleet_ids.is_empty() else 0
 			for part in assembly:
 				coins += int(PARTS[part.category][int(part.choice)].cost)
 			designs.remove_at(i)
@@ -578,12 +580,35 @@ func can_deploy() -> bool:
 func deploy_design() -> String:
 	if not can_deploy():
 		return "Fit a tool and complete a drive test first."
-	deployed_design_id = active_design_id
+	if active_design_id in fleet_ids:
+		return "This rover is already on the farm."
+	if fleet_ids.size() >= MAX_FLEET:
+		return "The farm has three rovers. Remove one to deploy another."
+	fleet_ids.append(active_design_id)
+	deployed_design_id = int(fleet_ids[0])
 	return "Rover deployed. Its tool can now work selected plots."
 
-func deployed_parts() -> Array:
+func recall_design() -> String:
+	if not active_design_id in fleet_ids:
+		return "This rover is not on the farm."
+	fleet_ids.erase(active_design_id)
+	deployed_design_id = int(fleet_ids[0]) if not fleet_ids.is_empty() else 0
+	return "Rover returned to the workshop."
+
+func prioritize_design() -> String:
+	if not active_design_id in fleet_ids:
+		return "Deploy this rover first."
+	fleet_ids.erase(active_design_id)
+	fleet_ids.push_front(active_design_id)
+	deployed_design_id = active_design_id
+	return "This rover now gets matching jobs first."
+
+func deployed_parts(id: int = 0) -> Array:
+	var requested := deployed_design_id if id == 0 else id
+	if not requested in fleet_ids:
+		return []
 	for design in designs:
-		if int(design.id) == deployed_design_id:
+		if int(design.id) == requested:
 			var active := int(design.id) == active_design_id
 			var parts: Array = assembly if active else design.assembly
 			var profile: String = controller if active else str(design.controller)
@@ -593,10 +618,20 @@ func deployed_parts() -> Array:
 	return []
 
 func deployed_tool(choice: int) -> bool:
-	for part in deployed_parts():
-		if part.category == "tool" and int(part.choice) == choice:
-			return true
-	return false
+	return deployed_for_tool(choice) > 0
+
+func deployed_for_tool(choice: int) -> int:
+	for id in fleet_ids:
+		for part in deployed_parts(int(id)):
+			if part.category == "tool" and int(part.choice) == choice:
+				return int(id)
+	return 0
+
+func design_name(id: int) -> String:
+	for design in designs:
+		if int(design.id) == id:
+			return str(design.name)
+	return "Rover"
 
 func _valid_parts(parts: Variant) -> bool:
 	if not parts is Array or parts.size() > 45:
@@ -610,7 +645,7 @@ func _valid_parts(parts: Variant) -> bool:
 
 func save_game() -> void:
 	_sync_design()
-	var data := {"version":3,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"region":region,"debt":debt,"hints":hint_keys,"machines":machines}
+	var data := {"version":3,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"region":region,"debt":debt,"hints":hint_keys,"machines":machines}
 	var file := FileAccess.open(SAVE_PATH + ".tmp", FileAccess.WRITE)
 	if file == null:
 		push_warning("Could not open farm save.")
@@ -674,6 +709,15 @@ func load_game() -> void:
 		active_design_id = selected
 		next_design_id = next_id
 		deployed_design_id = int(data.get("deployed_design_id",0))
+		fleet_ids = []
+		var stored_fleet: Variant = data.get("fleet_ids",[deployed_design_id])
+		if stored_fleet is Array:
+			for id in stored_fleet:
+				if int(id) > 0 and not int(id) in fleet_ids and fleet_ids.size() < MAX_FLEET:
+					for design in designs:
+						if int(design.id) == int(id):
+							fleet_ids.append(int(id))
+		deployed_design_id = int(fleet_ids[0]) if not fleet_ids.is_empty() else 0
 		for design in designs:
 			if int(design.id) == selected:
 				assembly = design.assembly

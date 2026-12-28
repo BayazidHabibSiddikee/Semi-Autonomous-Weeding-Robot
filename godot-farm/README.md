@@ -48,7 +48,10 @@ program or design invalidates its previous verification. An optional starter lay
 modified afterward. Add a water nozzle or harvest claw, pass a drive test,
 then deploy the design to work plots. The rover visits every eligible plot,
 uses its tool and returns to the track. Choose Finish rover work now to complete
-the queue immediately. Tap the parked rover to reopen its design. Editing a verified design
+the queue immediately. Deploy up to three designs at once with **Build another
+rover**. The first deployed rover with the matching tool handles a job. Tap a
+parked rover to open its design, change its priority or remove it from the farm.
+Editing a verified design
 requires another drive test before it can work again. Deleting a design refunds
 its parts. Existing version 2 saves migrate to the design library.
 

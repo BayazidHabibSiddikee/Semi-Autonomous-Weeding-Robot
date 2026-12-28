@@ -65,6 +65,9 @@ var run_elapsed := 0.0
 var run_start := Vector3.ZERO
 var driving := false
 const ROVER_PARK := Vector3(-6.3,0.31,4.1)
+const FLEET_SPACING := 1.4
+var work_park := ROVER_PARK
+var work_design_id := 0
 var farm_working := false
 var work_rover: Node3D
 var work_effect: Node3D
@@ -925,11 +928,14 @@ func _select_world_point(point_in_view: Vector2) -> void:
 				_draw_placement()
 				break
 		return
-	if not career.deployed_parts().is_empty() and Vector2(point.x-ROVER_PARK.x,point.z-ROVER_PARK.z).length() < 0.75:
-		career.select_design(career.deployed_design_id)
-		career.save_game()
-		_open_workshop()
-		return
+	for fleet_index in range(career.fleet_ids.size()):
+		var id := int(career.fleet_ids[fleet_index])
+		var park := _fleet_park(fleet_index)
+		if not career.deployed_parts(id).is_empty() and Vector2(point.x-park.x,point.z-park.z).length() < 0.65:
+			career.select_design(id)
+			career.save_game()
+			_open_workshop()
+			return
 	for i in range(Career.BUILD_SLOTS):
 		var offset: Vector3 = point-BUILD_POS[i]
 		if career.slot_building(i) >= 0 and absf(offset.x) < 1.15 and absf(offset.z) < 1.1:
@@ -1320,7 +1326,8 @@ func _build_design_library() -> void:
 	picker.add_theme_color_override("font_pressed_color",Color("#203829"))
 	var chosen := 0
 	for design in career.designs:
-		picker.add_item(str(design.name),int(design.id))
+		var suffix := " · On farm" if int(design.id) in career.fleet_ids else ""
+		picker.add_item(str(design.name)+suffix,int(design.id))
 		if int(design.id) == career.active_design_id:
 			chosen = picker.item_count - 1
 	picker.select(chosen)
@@ -1701,10 +1708,11 @@ func _fill_workshop() -> void:
 	workshop_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	workshop_feedback.add_theme_color_override("font_color",Color("#365c38"))
 	workshop_controls.add_child(workshop_feedback)
-	var deploy := _button("Deploy to farm")
-	deploy.disabled = not career.can_deploy()
+	var deployed: bool = career.active_design_id in career.fleet_ids
+	var deploy := _button("Remove from farm" if deployed else "Deploy to farm")
+	deploy.disabled = not deployed and (not career.can_deploy() or career.fleet_ids.size() >= Career.MAX_FLEET)
 	deploy.pressed.connect(func() -> void:
-		var note: String = career.deploy_design()
+		var note: String = career.recall_design() if deployed else career.deploy_design()
 		career.save_game()
 		_fill_workshop()
 		_workshop_note(note)
@@ -1712,6 +1720,8 @@ func _fill_workshop() -> void:
 	workshop_controls.add_child(deploy)
 	var deploy_help := Label.new()
 	deploy_help.text = "Fit a tool and pass a drive test to use this rover on the farm." if not career.can_deploy() else "Verified design. Deploy it to use its tool on selected plots."
+	if not deployed and career.fleet_ids.size() >= Career.MAX_FLEET:
+		deploy_help.text = "All three rover spots are occupied. Remove a rover to deploy another."
 	deploy_help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	deploy_help.add_theme_color_override("font_color",Color("#536444"))
 	workshop_controls.add_child(deploy_help)
@@ -1796,10 +1806,17 @@ func _fill_quick_builder() -> void:
 	help.text = "Run a drive test to verify the design." if finished else "The gold part shows where the next piece will go. Tap a dot to change its position."
 	workshop_controls.add_child(help)
 	if finished:
-		var next := _button("Deploy to farm" if career.can_deploy() else "Run drive test")
+		var deployed: bool = career.active_design_id in career.fleet_ids
+		var full: bool = career.fleet_ids.size() >= Career.MAX_FLEET and not deployed
+		if deployed:
+			help.text = "On the farm. The first rover with a matching tool takes each job."
+		elif full:
+			help.text = "All three rover spots are occupied. Remove a rover in the advanced editor."
+		var next := _button("Remove from farm" if deployed else ("Deploy to farm" if career.can_deploy() else "Run drive test"))
+		next.disabled = full and career.can_deploy() and not deployed
 		next.pressed.connect(func() -> void:
-			if career.can_deploy():
-				var note: String = career.deploy_design()
+			if deployed or career.can_deploy():
+				var note: String = career.recall_design() if deployed else career.deploy_design()
 				career.save_game()
 				_draw_rover_preview()
 				_close_workshop()
@@ -1809,6 +1826,16 @@ func _fill_quick_builder() -> void:
 				_start_drive()
 		)
 		workshop_controls.add_child(next)
+		if deployed and career.fleet_ids.find(career.active_design_id) > 0:
+			var priority := _button("Use this rover first")
+			priority.pressed.connect(func() -> void:
+				var note: String = career.prioritize_design()
+				career.save_game()
+				_draw_rover_preview()
+				_fill_workshop()
+				_workshop_note(note)
+			)
+			workshop_controls.add_child(priority)
 	else:
 		if category == "tool":
 			var choices := HBoxContainer.new()
@@ -1862,6 +1889,16 @@ func _fill_quick_builder() -> void:
 		_fill_workshop()
 	)
 	workshop_controls.add_child(advanced)
+	if career.active_design_id in career.fleet_ids and career.designs.size() < Career.MAX_DESIGNS:
+		var create := _button("Build another rover")
+		create.pressed.connect(func() -> void:
+			if career.new_design():
+				career.save_game()
+				_build_design_library()
+				guided_index = 0
+				_fill_workshop()
+		)
+		workshop_controls.add_child(create)
 
 const BLOCK_LABELS := {"drive":"Drive 3.5 m","scan":"Scan target","wait":"Wait 0.6 s","stop":"Stop"}
 
@@ -2056,23 +2093,30 @@ func _rover_visual(parent: Node3D, supplied_parts: Array = []) -> void:
 					Models.cylinder(parent,0.045,0.18,at+Vector3(0,0.17,0),steel)
 					Models.cylinder(parent,0.105,0.09,at+Vector3(0,0.28,0),lens)
 
-func _draw_rover_preview() -> void:
+func _fleet_park(index: int) -> Vector3:
+	return ROVER_PARK + Vector3.RIGHT * FLEET_SPACING * index
+
+func _draw_rover_preview(except_id: int = 0) -> void:
 	_clear(rover_root)
-	var parts: Array = career.deployed_parts()
-	if parts.is_empty():
-		return
-	var preview := Node3D.new()
-	preview.position = ROVER_PARK
-	rover_root.add_child(preview)
-	_rover_visual(preview,parts)
-	var tag := Label3D.new()
-	tag.text = "Rover"
-	tag.font_size = 30
-	tag.pixel_size = 0.008
-	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	tag.modulate = Color("#fff1c6")
-	tag.position = ROVER_PARK + Vector3.UP*0.55
-	rover_root.add_child(tag)
+	for index in range(career.fleet_ids.size()):
+		var id := int(career.fleet_ids[index])
+		var parts: Array = career.deployed_parts(id)
+		if id == except_id or parts.is_empty():
+			continue
+		var park := _fleet_park(index)
+		var preview := Node3D.new()
+		preview.position = park
+		rover_root.add_child(preview)
+		_rover_visual(preview,parts)
+		var tag := Label3D.new()
+		tag.text = career.design_name(id).left(12)
+		tag.font_size = 28
+		tag.pixel_size = 0.007
+		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		tag.modulate = Color("#fff1c6")
+		tag.outline_size = 6
+		tag.position = park + Vector3.UP*0.65
+		rover_root.add_child(tag)
 
 func _work_target_count(kind: int) -> int:
 	return career.plots.count("planted" if kind == 0 else "ripe")
@@ -2087,15 +2131,18 @@ func _route_to_plot(index: int, from: Vector3) -> Array[Vector3]:
 	]
 
 func _start_farm_work(kind: int, index: int) -> void:
-	if farm_working or driving or not career.deployed_tool(kind):
+	var id := career.deployed_for_tool(kind)
+	if farm_working or driving or id == 0:
 		return
-	_clear(rover_root)
+	work_design_id = id
+	work_park = _fleet_park(career.fleet_ids.find(id))
+	_draw_rover_preview(id)
 	work_wheels.clear()
 	work_drops.clear()
 	work_rover = Node3D.new()
-	work_rover.position = ROVER_PARK
+	work_rover.position = work_park
 	rover_root.add_child(work_rover)
-	_rover_visual(work_rover,career.deployed_parts())
+	_rover_visual(work_rover,career.deployed_parts(id))
 	work_index = index
 	work_kind = kind
 	work_done = false
@@ -2109,7 +2156,7 @@ func _start_farm_work(kind: int, index: int) -> void:
 	for i in range(career.plots.size()):
 		if i != index and career.plots[i] == wanted:
 			work_targets.append(i)
-	work_path = _route_to_plot(index,ROVER_PARK)
+	work_path = _route_to_plot(index,work_park)
 	work_waypoint = 0
 	work_effect = Node3D.new()
 	rover_root.add_child(work_effect)
@@ -2128,7 +2175,7 @@ func _start_farm_work(kind: int, index: int) -> void:
 		work_drops.append(drop)
 	farm_working = true
 	camera_returning = false
-	_update_hud("Rover is heading to plot %d." % (index+1))
+	_update_hud("%s is heading to plot %d." % [career.design_name(id),index+1])
 
 func _commit_farm_work(refresh_scene: bool = true) -> void:
 	if work_done:
@@ -2197,8 +2244,8 @@ func _tick_farm_work(delta: float) -> void:
 				var aisle_x: float = PLOT_POS[work_index].x + 1.48
 				work_path = [
 					Vector3(aisle_x,ROVER_PARK.y,work_rover.position.z),
-					Vector3(aisle_x,ROVER_PARK.y,ROVER_PARK.z),
-					ROVER_PARK
+					Vector3(aisle_x,work_park.y,work_park.z),
+					work_park
 				]
 		return
 	var destination: Vector3 = work_path[work_waypoint]
