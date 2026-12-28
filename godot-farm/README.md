@@ -23,7 +23,9 @@ retain previously purchased machines.
 
 The farm selects the next useful plot after a task and offers an affordable
 expansion after selling. Tap any plot to choose it yourself. Next plot cycles
-through open plots.
+through open plots. The yard includes a fenced boundary, orchard, flower verge
+and track ruts. Selected plots use corner markers. Static scenery is batched
+with MultiMesh to limit draw calls.
 
 The workshop opens in Quick Build and guides you through a frame, wheels,
 sensor and farm tool. Tap a dot on the 3D preview or change position, then attach.

@@ -194,6 +194,12 @@ func _create_land() -> void:
 	road.uv1_scale = Vector3(4,1,1)
 	# A lighter dirt track runs alongside the fields.
 	Models.box(self, Vector3(15,0.12,1.65), Vector3(-0.4,-0.04,4.1), road)
+	var rut := Models.material(Color("#a79a83"),1.0)
+	rut.albedo_texture = road.albedo_texture
+	rut.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	rut.uv1_scale = Vector3(4,1,1)
+	for side in [-1,1]:
+		Models.box(self,Vector3(14.7,0.008,0.15),Vector3(-0.4,0.022,4.1+side*0.47),rut)
 	var track := StaticBody3D.new()
 	track.position = Vector3(-0.4,-0.04,4.1)
 	var shape := CollisionShape3D.new()
@@ -205,6 +211,7 @@ func _create_land() -> void:
 	_create_barn(Vector3(-7.1,0,-2.1))
 	_create_target()
 	_scatter_land()
+	_create_farm_edges()
 	_update_soil()
 
 func _create_target() -> void:
@@ -272,6 +279,64 @@ func _scatter_land() -> void:
 	tuft_instances.multimesh = tufts
 	tuft_instances.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(tuft_instances)
+
+## Batch static details so the farm boundary and flowers stay inexpensive.
+func _instances(mesh: Mesh, transforms: Array[Transform3D]) -> void:
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.mesh = mesh
+	batch.instance_count = transforms.size()
+	for i in range(transforms.size()):
+		batch.set_instance_transform(i,transforms[i])
+	var instance := MultiMeshInstance3D.new()
+	instance.multimesh = batch
+	add_child(instance)
+
+func _create_farm_edges() -> void:
+	var wood := BoxMesh.new()
+	wood.size = Vector3.ONE
+	wood.material = Models.material(Color("#957049"),0.95)
+	var fence: Array[Transform3D] = []
+	var corners := [Vector3(-5.5,0,-8.2),Vector3(5.9,0,-8.2),Vector3(5.9,0,2.25)]
+	for section in range(corners.size()-1):
+		var a: Vector3 = corners[section]
+		var b: Vector3 = corners[section+1]
+		var count := ceili(a.distance_to(b)/1.15)
+		var direction := (b-a).normalized()
+		var rotation := Basis(Vector3.UP,atan2(-direction.z,direction.x))
+		for i in range(count+1):
+			if section > 0 and i == 0:
+				continue
+			var at := a.lerp(b,float(i)/count)
+			fence.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.13,0.84,0.13)),at+Vector3.UP*0.29))
+		for i in range(count):
+			var at := a.lerp(b,(float(i)+0.5)/count)
+			for height in [0.24,0.50]:
+				var basis := rotation * Basis.IDENTITY.scaled(Vector3(a.distance_to(b)/count,0.08,0.065))
+				fence.append(Transform3D(basis,at+Vector3.UP*height))
+	_instances(wood,fence)
+	var random := RandomNumberGenerator.new()
+	random.seed = 8129
+	# A small orchard beyond the boundary gives the farm a visible horizon
+	# without adding physics bodies or competing with the playable plots.
+	var orchard: Array[Transform3D] = []
+	for row in range(2):
+		for column in range(5):
+			var at := Vector3(-5.4+column*2.7+row*0.4,-0.12,-10.3-row*2.5)
+			var scale_factor := random.randf_range(0.68,0.86)
+			var basis := Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3.ONE*scale_factor)
+			orchard.append(Transform3D(basis,at))
+	_instances(Models.orchard_tree_mesh(),orchard)
+	for color in [Color("#e8c56a"),Color("#e4dfb9")]:
+		var flowers: Array[Transform3D] = []
+		for cluster in range(12):
+			var center := Vector3(random.randf_range(6.3,7.3),-0.10,random.randf_range(-7.8,2.7))
+			for j in range(4):
+				var at := center+Vector3(random.randf_range(-0.22,0.22),0,random.randf_range(-0.24,0.24))
+				var scale_factor := random.randf_range(0.75,1.20)
+				var basis := Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3.ONE*scale_factor)
+				flowers.append(Transform3D(basis,at))
+		_instances(Models.flower_mesh(color),flowers)
 
 func _clear(node: Node) -> void:
 	for child in node.get_children():
@@ -359,8 +424,9 @@ func _draw_plots() -> void:
 		if state == "locked":
 			var label := Label3D.new()
 			label.text = "Level %d" % Career.PLOT_LEVELS[i] if career.level() < Career.PLOT_LEVELS[i] else "+ %d" % Career.PLOT_COSTS[i]
-			label.font_size = 32
-			label.pixel_size = 0.009
+			label.font_size = 40
+			label.pixel_size = 0.010
+			label.outline_size = 8
 			label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 			label.modulate = Color("#fff1c6")
 			label.outline_modulate = Color("#344732")
@@ -368,8 +434,10 @@ func _draw_plots() -> void:
 			plots_root.add_child(label)
 		if i == selected:
 			for side in [-1,1]:
-				Models.box(plots_root,Vector3(2.78,0.025,0.035),at+Vector3(0,0.035,side*1.32),border)
-				Models.box(plots_root,Vector3(0.035,0.025,2.65),at+Vector3(side*1.38,0.035,0),border)
+				Models.box(plots_root,Vector3(2.78,0.025,0.055),at+Vector3(0,0.035,side*1.32),border)
+				Models.box(plots_root,Vector3(0.055,0.025,2.65),at+Vector3(side*1.38,0.035,0),border)
+				for end in [-1,1]:
+					Models.box(plots_root,Vector3(0.12,0.22,0.12),at+Vector3(side*1.36,0.10,end*1.30),border)
 
 func _update_soil() -> void:
 	var index := clampi(roundi(soil_moisture*100.0),0,100)

@@ -143,3 +143,65 @@ static func tuft_mesh() -> ArrayMesh:
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mesh.surface_set_material(0,mat)
 	return mesh
+
+static func flower_mesh(petal_color: Color) -> ArrayMesh:
+	var result := ArrayMesh.new()
+	var stem := SurfaceTool.new()
+	stem.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_segment(stem,Vector3(0,-0.02,0),Vector3(0,0.27,0),0.012)
+	stem.commit(result)
+	result.surface_set_material(0,material(Color("#55733b"),0.95))
+	var petals := SurfaceTool.new()
+	petals.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var petal := SphereMesh.new()
+	petal.radius = 1.0
+	petal.height = 2.0
+	petal.radial_segments = 6
+	petal.rings = 3
+	for i in range(5):
+		var angle := i*TAU/5.0
+		var pos := Vector3(cos(angle)*0.057,0.27,sin(angle)*0.057)
+		petals.append_from(petal,0,Transform3D(Basis.IDENTITY.scaled(Vector3(0.047,0.023,0.047)),pos))
+	petals.commit(result)
+	result.surface_set_material(1,material(petal_color,0.85))
+	var center := SurfaceTool.new()
+	center.begin(Mesh.PRIMITIVE_TRIANGLES)
+	center.append_from(petal,0,Transform3D(Basis.IDENTITY.scaled(Vector3(0.038,0.028,0.038)),Vector3(0,0.28,0)))
+	center.commit(result)
+	result.surface_set_material(2,material(Color("#d89331"),0.8))
+	return result
+
+static func orchard_tree_mesh() -> ArrayMesh:
+	var result := ArrayMesh.new()
+	var trunk := SurfaceTool.new()
+	trunk.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_segment(trunk,Vector3(0,-0.1,0),Vector3(0,1.5,0),0.13)
+	trunk.commit(result)
+	result.surface_set_material(0,material(Color("#76543a"),0.96))
+	var canopy := SurfaceTool.new()
+	canopy.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var crown := SphereMesh.new()
+	crown.radius = 1.0
+	crown.height = 2.0
+	crown.radial_segments = 6
+	crown.rings = 3
+	for i in range(6):
+		var angle := i*TAU/5.0
+		var pos := Vector3(cos(angle)*0.52,1.52,sin(angle)*0.52) if i < 5 else Vector3(0,1.91,0)
+		canopy.append_from(crown,0,Transform3D(Basis.IDENTITY.scaled(Vector3(0.48,0.43,0.48)),pos))
+	canopy.commit(result)
+	result.surface_set_material(1,material(Color("#718c4e"),0.94))
+	var fruit := SurfaceTool.new()
+	fruit.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var apple := SphereMesh.new()
+	apple.radius = 0.10
+	apple.height = 0.18
+	apple.radial_segments = 6
+	apple.rings = 2
+	for i in range(9):
+		var angle := i*TAU/9.0
+		var at := Vector3(cos(angle)*0.80,1.42+float(i%3)*0.13,sin(angle)*0.80)
+		fruit.append_from(apple,0,Transform3D(Basis.IDENTITY,at))
+	fruit.commit(result)
+	result.surface_set_material(2,material(Color("#cc6937"),0.55))
+	return result
