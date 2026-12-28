@@ -2444,7 +2444,23 @@ func _fill_quick_builder() -> void:
 	help.add_theme_color_override("font_color",Color("#536444"))
 	help.text = "Run a drive test to verify the design." if finished else "The gold part shows where the next piece will go. Tap a dot to change its position."
 	workshop_controls.add_child(help)
+	if career.assembly.is_empty():
+		help.text = "Build a starter rover in one tap, or attach each part yourself."
+		for tool in range(Career.PARTS.tool.size()):
+			var cost: int = career.starter_rover_cost(tool)
+			var starter := _button("Starter · %s · %d coins" % [Career.PARTS.tool[tool].name,cost])
+			starter.disabled = career.coins < cost
+			starter.pressed.connect(func() -> void:
+				var note: String = career.starter_rover(tool)
+				career.save_game()
+				_draw_rover_preview()
+				guided_index = 0
+				_fill_workshop()
+				_workshop_note(note)
+			)
+			workshop_controls.add_child(starter)
 	if ready:
+
 		var profile: Dictionary = career.rover_profile(career.assembly,career.controller)
 		var stats := Label.new()
 		stats.text = "%.0f kg · %.1f m/s² · Load %.0f/%.0f kg" % [profile.mass,profile.acceleration,profile.payload,profile.capacity]
@@ -2638,6 +2654,20 @@ func _fill_quick_rover_picker() -> void:
 			_fill_workshop()
 	)
 	workshop_controls.add_child(create)
+	var copy_cost: int = career.duplicate_design_cost()
+	var copy := _button("Copy selected design · %d coins" % copy_cost)
+	copy.disabled = career.assembly.is_empty() or career.designs.size() >= Career.MAX_DESIGNS or career.coins < copy_cost
+	copy.pressed.connect(func() -> void:
+		var note: String = career.duplicate_design()
+		career.save_game()
+		quick_rover_picker = false
+		quick_customizing = false
+		guided_index = 0
+		_draw_rover_preview()
+		_fill_workshop()
+		_workshop_note(note)
+	)
+	workshop_controls.add_child(copy)
 	var back := _button("Back")
 	back.pressed.connect(func() -> void:
 		quick_rover_picker = false

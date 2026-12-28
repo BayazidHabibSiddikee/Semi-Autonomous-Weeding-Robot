@@ -816,6 +816,33 @@ func new_design() -> bool:
 	select_design(id)
 	return true
 
+## A copy buys its own parts and must pass a new drive test.
+func duplicate_design_cost() -> int:
+	var cost := 0
+	for part in assembly:
+		cost += int(PARTS[part.category][int(part.choice)].cost)
+	return cost
+
+func duplicate_design() -> String:
+	if designs.size() >= MAX_DESIGNS:
+		return "Design library is full."
+	if assembly.is_empty():
+		return "There are no parts to copy."
+	var cost := duplicate_design_cost()
+	if coins < cost:
+		return "Need %d more coins to copy this design." % (cost-coins)
+	_sync_design()
+	var source_name := design_name(active_design_id)
+	var copied_parts := assembly.duplicate(true)
+	var copied_program := program.duplicate()
+	var id := next_design_id
+	next_design_id += 1
+	coins -= cost
+	designs.append({"id":id,"name":("%s copy" % source_name).left(32),
+		"assembly":copied_parts,"controller":controller,"program":copied_program})
+	select_design(id)
+	return "Design copied for %d coins. Customize and test the new rover." % cost
+
 func rename_design(value: String) -> void:
 	var clean := value.strip_edges().left(32)
 	if clean.is_empty():
@@ -845,6 +872,21 @@ func delete_design() -> void:
 	assembly = first.assembly
 	controller = str(first.controller)
 	program = clean_program(first.get("program",DEFAULT_PROGRAM))
+
+func starter_rover_cost(tool: int) -> int:
+	if tool < 0 or tool >= PARTS.tool.size():
+		return 0
+	return int(PARTS.frame[0].cost) + 2*int(PARTS.drive[0].cost) + int(PARTS.sensor[0].cost) + int(PARTS.tool[tool].cost)
+
+func starter_rover(tool: int) -> String:
+	var cost := starter_rover_cost(tool)
+	if cost <= 0 or not assembly.is_empty():
+		return "Choose an empty design and a valid tool."
+	if coins < cost:
+		return "Need %d more coins for the starter rover." % (cost-coins)
+	starter_layout()
+	var result := place("tool",tool,2,1)
+	return "Starter rover assembled. Customize it or run a drive test." if result == "Part attached." else result
 
 func starter_layout() -> String:
 	if not assembly.is_empty():
