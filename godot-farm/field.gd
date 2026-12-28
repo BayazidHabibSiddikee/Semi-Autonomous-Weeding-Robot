@@ -19,6 +19,8 @@ var plots_root := Node3D.new()
 var rover_root := Node3D.new()
 var crop_small: ArrayMesh
 var crop_ripe: ArrayMesh
+var crop_small_meshes: Array[ArrayMesh] = []
+var crop_ripe_meshes: Array[ArrayMesh] = []
 var hud := CanvasLayer.new()
 var heading: Label
 var instruction: Label
@@ -37,10 +39,11 @@ var target_marker := Node3D.new()
 var camera_returning := false
 var wheel_instances: Array[MeshInstance3D] = []
 var hint_button: Button
+var seed_button: Button
 var lesson_button: Button
 const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Open the workshop","Test and deploy a rover"]
 const LESSON_HELP := [
-	"Tap Plant seeds to prepare your first plot.",
+	"Tap Plant Tomato to prepare your first plot.",
 	"Tap Water plot to water the seeds.",
 	"Advance the day to grow watered crops. Upkeep is paid when the day advances.",
 	"Harvest the ripe crop to store crates.",
@@ -152,6 +155,8 @@ func _ready() -> void:
 	_create_land()
 	crop_small = Models.crop_mesh(false)
 	crop_ripe = Models.crop_mesh(true)
+	crop_small_meshes = [crop_small,crop_small,Models.rice_mesh(false)]
+	crop_ripe_meshes = [crop_ripe,Models.bean_mesh(),Models.rice_mesh(true)]
 	add_child(plots_root)
 	add_child(rover_root)
 	add_child(infrastructure)
@@ -430,7 +435,8 @@ func _draw_plots() -> void:
 			if state in ["planted","watered","ripe"]:
 				var multi := MultiMesh.new()
 				multi.transform_format = MultiMesh.TRANSFORM_3D
-				multi.mesh = crop_ripe if state == "ripe" else crop_small
+				var crop: int = career.plot_crops[i]
+				multi.mesh = crop_ripe_meshes[crop] if state == "ripe" else crop_small_meshes[crop]
 				multi.instance_count = 9
 				var scale_factor := 0.42 if state == "planted" else (0.68 if state == "watered" else 1.0)
 				for n in range(9):
@@ -567,6 +573,9 @@ func _create_hud() -> void:
 	workshop = _button("Workshop")
 	workshop.pressed.connect(_open_workshop)
 	buttons.add_child(workshop)
+	seed_button = _button("Seeds")
+	seed_button.pressed.connect(_open_seed_picker)
+	buttons.add_child(seed_button)
 	var next_plot := _button("Next plot")
 	next_plot_button = next_plot
 	next_plot.pressed.connect(func() -> void:
@@ -703,7 +712,7 @@ func _focus_next_task(after_sale: bool = false) -> void:
 		return
 	for state in ["ripe","watered","planted","empty"]:
 		for i in range(career.plots.size()):
-			if career.plots[i] == state and (state != "empty" or career.coins >= 4 * career.plot_yield(i)):
+			if career.plots[i] == state and (state != "empty" or career.coins >= career.seed_cost(i)):
 				selected = i
 				return
 	# An empty starter plot lets the player claim supplies if funds ran out.
@@ -724,13 +733,18 @@ func _update_hud(note: String = "") -> void:
 		workshop.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	else:
 		workshop.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),12))
-	instruction.text = "Plot %d  •  %s" % [selected+1,state.capitalize()]
+	var crop_label := " · " + str(Career.CROP_NAMES[int(career.plot_crops[selected])]) if state in ["planted","watered","ripe"] else ""
+	instruction.text = "Plot %d  •  %s%s" % [selected+1,state.capitalize(),crop_label]
 	message.text = note if not note.is_empty() else _plot_tip(state)
 	var busy := driving or farm_working or not pending_hint.is_empty()
 	action.disabled = busy and not farm_working
 	if is_instance_valid(reset_view_button):
 		reset_view_button.disabled = busy
 	workshop.disabled = busy
+	seed_button.visible = state == "empty" and career.level() >= 2
+	seed_button.disabled = busy
+	seed_button.text = "Seeds"
+	seed_button.tooltip_text = "Selected: " + str(Career.CROP_NAMES[career.selected_crop])
 	office_button.disabled = busy or not build_kind.is_empty()
 	build_button.disabled = busy or not build_kind.is_empty()
 	next_plot_button.disabled = busy
@@ -746,10 +760,13 @@ func _update_hud(note: String = "") -> void:
 	if career.crates > 0:
 		action.text = "Sell %d crate(s)" % career.crates
 	elif state == "empty":
-		var cost: int = 4 * career.plot_yield(selected)
-		action.text = "Plant seeds · %d coins" % cost
+		var cost: int = career.seed_cost(selected)
+		action.text = "Plant %s · %d coins" % [Career.CROP_NAMES[career.selected_crop],cost]
 		if career.coins < cost:
-			action.text = "Claim starter supplies" if career.coins < 4 and not career.plots.has("planted") and not career.plots.has("watered") and not career.plots.has("ripe") else "Find affordable plot"
+			if not career.plots.has("planted") and not career.plots.has("watered") and not career.plots.has("ripe"):
+				action.text = "Claim starter supplies" if career.coins < 4 else "Choose cheaper seeds"
+			else:
+				action.text = "Find affordable plot"
 	elif state == "planted":
 		if career.building_level("irrigation") >= 2:
 			action.text = "Advance day · auto water"
@@ -778,7 +795,7 @@ func _plot_tip(state: String) -> String:
 	match state:
 		"empty": return "Plant seeds to start a crop."
 		"planted": return "Water the seeds to prepare for growth."
-		"watered": return "Advance the day to grow your crop."
+		"watered": return "Advance the day · %d day(s) of growth left." % int(career.growth_left[selected])
 		"ripe": return "Harvest the crop, then sell the crates."
 		"locked": return "Expand to grow your farm."
 	return "Tap any plot to select it."
@@ -806,19 +823,22 @@ func _act() -> void:
 	else:
 		match career.plots[selected]:
 			"empty":
-				if career.coins >= 4 * career.plot_yield(selected):
+				if career.coins >= career.seed_cost(selected):
 					note = career.plant(selected)
 				elif career.coins < 4 and not career.plots.has("planted") and not career.plots.has("watered") and not career.plots.has("ripe"):
 					note = career.recover()
 				else:
 					var candidate := -1
 					for i in range(career.plots.size()):
-						if career.plots[i] in ["ripe","watered","planted"] or (career.plots[i] == "empty" and career.coins >= 4 * career.plot_yield(i)):
+						if career.plots[i] in ["ripe","watered","planted"] or (career.plots[i] == "empty" and career.coins >= career.seed_cost(i)):
 							candidate = i
 							break
 					if candidate >= 0:
 						selected = candidate
-					note = "Select a plot you can work, or sell your harvest."
+						note = "Selected a plot you can work."
+					else:
+						_open_seed_picker()
+						return
 			"planted":
 				if career.building_level("irrigation") >= 2:
 					note = career.advance_day()
@@ -848,7 +868,9 @@ func _act() -> void:
 	if not just_expanded and before != [career.plots,career.coins,career.crates,career.sales]:
 		_focus_next_task(career.sales > int(before[3]))
 	if previous_level < 2 and career.level() >= 2:
-		note += " Build is unlocked."
+		note += " Build and bean seeds are unlocked."
+	if previous_level < 3 and career.level() >= 3:
+		note += " Rice seeds are unlocked."
 	career.save_game()
 	_refresh(note)
 
@@ -1299,6 +1321,37 @@ func _open_workshop() -> void:
 	footer.add_child(drive_button)
 	_fill_workshop()
 
+func _open_seed_picker() -> void:
+	if not _open_panel("Choose seeds"):
+		return
+	var intro := Label.new()
+	intro.text = "Choose the crop for your next planting. Existing plots keep their crop."
+	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	intro.add_theme_color_override("font_color",Color("#536444"))
+	overlay_body.add_child(intro)
+	var zone := Career.REGIONS.find(career.region)
+	for crop in range(Career.CROP_NAMES.size()):
+		var rule: Dictionary = career.crop_rule(crop)
+		var card := VBoxContainer.new()
+		overlay_body.add_child(card)
+		var detail := Label.new()
+		var price := float(career.region_rates().crate)*float(rule.prices[zone])/100.0
+		detail.text = "%s · %d coins per land unit · %d day(s) · %.1f coins per crate" % [Career.CROP_NAMES[crop],int(rule.seed),int(rule.days),price]
+		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		detail.add_theme_color_override("font_color",Color("#203829"))
+		card.add_child(detail)
+		var choose := _button("Selected" if crop == career.selected_crop else "Choose %s" % Career.CROP_NAMES[crop])
+		choose.disabled = crop == career.selected_crop or career.level() < int(rule.level)
+		if career.level() < int(rule.level):
+			choose.text = "Unlock at level %d" % rule.level
+		choose.pressed.connect(func() -> void:
+			if career.select_crop(crop):
+				career.save_game()
+				_close_workshop()
+				_refresh("Selected %s seeds." % Career.CROP_NAMES[crop])
+		)
+		card.add_child(choose)
+
 func _open_lesson() -> void:
 	if career.lesson_step >= LESSON_TITLES.size() or not _open_panel("Farm guide"):
 		return
@@ -1340,8 +1393,8 @@ func _fill_office() -> void:
 	var rates: Dictionary = career.region_rates()
 	var details := Label.new()
 	details.text = "Area: %.2f ha  •  Crates: %d  •  Unpaid: %d coins
-%s: %d coins per crate, %d%% sales tax
-Daily: %d coins per plot. Monthly: %d per plot." % [career.area_hectares(),career.crates,career.debt,career.region,rates.crate,rates.tax,rates.daily,rates.monthly]
+%s: %d base coins per crate, %d%% sales tax
+Daily: %d coins per land unit. Monthly: %d per unit." % [career.area_hectares(),career.crates,career.debt,career.region,rates.crate,rates.tax,rates.daily,rates.monthly]
 	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	details.add_theme_color_override("font_color",Color("#203829"))
 	overlay_body.add_child(details)

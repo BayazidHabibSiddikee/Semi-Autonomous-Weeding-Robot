@@ -30,6 +30,11 @@ const LESSON_EVENTS := ["plant","water","advance","harvest","sell","expand","wor
 var lesson_step := 0
 var lesson_hidden := false
 var plots: Array = ["empty", "locked", "locked", "locked", "locked", "locked"]
+const CROP_NAMES := ["Tomato","Beans","Rice"]
+var selected_crop := 0
+var plot_crops: Array = [0,0,0,0,0,0]
+var growth_left: Array = [0,0,0,0,0,0]
+var crop_stock: Dictionary = {}
 var assembly: Array = []
 const DEFAULT_PROGRAM := ["drive","scan","stop"]
 const BLOCKS := ["drive","scan","wait","stop"]
@@ -49,11 +54,14 @@ var rules: Dictionary = {}
 
 func _init() -> void:
 	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://farm_rules.json"))
-	if parsed is Dictionary and parsed.get("yield_units",[]).size() == 6 and parsed.get("regions",[]).size() == 3:
+	if parsed is Dictionary and parsed.get("yield_units",[]).size() == 6 and parsed.get("regions",[]).size() == 3 and parsed.get("crops",[]).size() == 3:
 		rules = parsed
 	else:
 		push_error("Missing Blood economy rules.")
-		rules = {"yield_units":[1,2,4,8,16,32],"regions":[
+		rules = {"yield_units":[1,2,4,8,16,32],"crops":[
+			{"seed":4,"days":1,"level":1,"prices":[100,100,100]},
+			{"seed":6,"days":1,"level":2,"prices":[120,130,115]},
+			{"seed":5,"days":2,"level":3,"prices":[165,155,175]}],"regions":[
 			{"daily":2,"monthly":3,"tax":5,"crate":24},
 			{"daily":3,"monthly":4,"tax":6,"crate":27},
 			{"daily":4,"monthly":6,"tax":8,"crate":32}]}
@@ -63,6 +71,18 @@ func plot_yield(index: int) -> int:
 
 func region_rates() -> Dictionary:
 	return rules.regions[REGIONS.find(region)]
+
+func crop_rule(crop: int) -> Dictionary:
+	return rules.crops[clampi(crop,0,CROP_NAMES.size()-1)]
+
+func seed_cost(index: int) -> int:
+	return int(crop_rule(selected_crop).seed)*plot_yield(index)
+
+func select_crop(crop: int) -> bool:
+	if crop < 0 or crop >= CROP_NAMES.size() or level() < int(crop_rule(crop).level):
+		return false
+	selected_crop = crop
+	return true
 
 func level() -> int:
 	return mini(4, 1 + int(sales / 3) + int(runs > 0))
@@ -74,10 +94,12 @@ func lesson_event(event: String) -> void:
 			lesson_step = LESSON_EVENTS.size()
 
 func plant(index: int) -> String:
-	var cost: int = 4 * plot_yield(index)
+	var cost := seed_cost(index)
 	if plots[index] != "empty" or coins < cost:
 		return "Not enough coins for seeds."
 	coins -= cost
+	plot_crops[index] = selected_crop
+	growth_left[index] = int(crop_rule(selected_crop).days)
 	lesson_event("plant")
 	if building_level("irrigation") >= 3:
 		plots[index] = "watered"
@@ -123,7 +145,9 @@ func advance_day() -> String:
 		if plots[i] == "planted" and building_level("irrigation") >= 2:
 			plots[i] = "watered"
 		if plots[i] == "watered":
-			plots[i] = "ripe"
+			growth_left[i] = maxi(0,int(growth_left[i])-1)
+			if growth_left[i] == 0:
+				plots[i] = "ripe"
 		if plots[i] == "ripe" and building_level("harvest") >= 2:
 			harvest(i)
 			collected += 1
@@ -133,9 +157,13 @@ func advance_day() -> String:
 func harvest(index: int) -> String:
 	if plots[index] != "ripe":
 		return "Wait for the crop to ripen."
+	var crop := int(plot_crops[index])
+	var amount := plot_yield(index) + int(building_level("harvest") >= 3) + maxi(0,building_count("harvest")-1)
+	crop_stock[str(crop)] = int(crop_stock.get(str(crop),0)) + amount
 	plots[index] = "empty"
+	growth_left[index] = 0
 	lesson_event("harvest")
-	crates += plot_yield(index) + int(building_level("harvest") >= 3) + maxi(0,building_count("harvest")-1)
+	crates += amount
 	return "Harvest stored. Sell your crates at the market."
 
 func sell() -> String:
@@ -143,7 +171,17 @@ func sell() -> String:
 		return "Harvest a crop first."
 	var count := crates
 	var rates: Dictionary = region_rates()
-	var gross: int = count * int(rates.crate)
+	var gross := 0
+	var remaining := count
+	var zone := REGIONS.find(region)
+	for crop in range(CROP_NAMES.size()):
+		var units := mini(remaining,maxi(0,int(crop_stock.get(str(crop),0))))
+		var percent := int(crop_rule(crop).prices[zone])
+		gross += floori(float(units*int(rates.crate)*percent)/100.0)
+		remaining -= units
+	# Older saves and legacy machine inventory may contain untyped crates.
+	gross += remaining*int(rates.crate)
+	crop_stock.clear()
 	var silo_bonus := 0.0
 	for building in buildings:
 		if building.kind == "silo":
@@ -704,7 +742,7 @@ func _valid_parts(parts: Variant) -> bool:
 
 func save_game() -> void:
 	_sync_design()
-	var data := {"version":3,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden}
+	var data := {"version":3,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
 	var file := FileAccess.open(SAVE_PATH + ".tmp", FileAccess.WRITE)
 	if file == null:
 		push_warning("Could not open farm save.")
@@ -764,6 +802,25 @@ func load_game() -> void:
 		region = str(data.get("region","Bangladesh")) if REGIONS.has(data.get("region")) else "Bangladesh"
 		debt = maxi(0,int(data.get("debt",0)))
 		plots = loaded_plots
+		plot_crops = [0,0,0,0,0,0]
+		growth_left = [0,0,0,0,0,0]
+		var saved_crops: Variant = data.get("plot_crops",[])
+		var saved_growth: Variant = data.get("growth_left",[])
+		for i in range(plots.size()):
+			if plots[i] in ["planted","watered","ripe"]:
+				if saved_crops is Array and saved_crops.size() == plots.size():
+					plot_crops[i] = clampi(int(saved_crops[i]),0,CROP_NAMES.size()-1)
+				if plots[i] != "ripe":
+					var days := int(crop_rule(int(plot_crops[i])).days)
+					growth_left[i] = clampi(int(saved_growth[i]),1,days) if saved_growth is Array and saved_growth.size() == plots.size() else 1
+		crop_stock = {}
+		var saved_stock: Variant = data.get("crop_stock",{})
+		if saved_stock is Dictionary:
+			for crop in range(CROP_NAMES.size()):
+				crop_stock[str(crop)] = maxi(0,int(saved_stock.get(str(crop),0)))
+		selected_crop = clampi(int(data.get("selected_crop",0)),0,CROP_NAMES.size()-1)
+		if level() < int(crop_rule(selected_crop).level):
+			selected_crop = 0
 		lesson_step = clampi(int(data.get("lesson_step",LESSON_EVENTS.size())),0,LESSON_EVENTS.size())
 		lesson_hidden = bool(data.get("lesson_hidden",not data.has("lesson_step")))
 		designs = loaded_designs

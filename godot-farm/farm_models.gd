@@ -75,6 +75,52 @@ static func crop_mesh(fruiting: bool) -> ArrayMesh:
 		result.surface_set_material(2, material(Color("#c8442a"), 0.34))
 	return result
 
+static func bean_mesh() -> ArrayMesh:
+	var result := crop_mesh(false)
+	var pods := SurfaceTool.new()
+	pods.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var pod := SphereMesh.new()
+	pod.radius = 1.0
+	pod.height = 2.0
+	pod.radial_segments = 6
+	pod.rings = 3
+	for i in range(5):
+		var angle := i*TAU/5.0
+		var at := Vector3(cos(angle)*0.19,0.30+float(i%3)*0.10,sin(angle)*0.19)
+		var basis := Basis(Vector3.FORWARD,0.35).scaled(Vector3(0.045,0.15,0.04))
+		pods.append_from(pod,0,Transform3D(basis,at))
+	pods.commit(result)
+	result.surface_set_material(2,material(Color("#8ab84c"),0.82))
+	return result
+
+static func rice_mesh(ripe: bool) -> ArrayMesh:
+	var result := ArrayMesh.new()
+	var stalks := SurfaceTool.new()
+	stalks.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(7):
+		var angle := i*TAU/7.0
+		var tip := Vector3(cos(angle)*0.20,0.55+float(i%3)*0.06,sin(angle)*0.20)
+		_segment(stalks,Vector3.ZERO,tip,0.012)
+		_segment(stalks,tip*0.40,tip*0.80+Vector3(cos(angle)*0.12,0,sin(angle)*0.12),0.018)
+	stalks.commit(result)
+	result.surface_set_material(0,material(Color("#a19543") if ripe else Color("#6f963e"),0.95))
+	if ripe:
+		var grains := SurfaceTool.new()
+		grains.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var grain := SphereMesh.new()
+		grain.radius = 1.0
+		grain.height = 2.0
+		grain.radial_segments = 6
+		grain.rings = 3
+		for i in range(7):
+			var angle := i*TAU/7.0
+			var tip := Vector3(cos(angle)*0.20,0.55+float(i%3)*0.06,sin(angle)*0.20)
+			for j in range(3):
+				grains.append_from(grain,0,Transform3D(Basis.IDENTITY.scaled(Vector3(0.035,0.065,0.035)),tip+Vector3(cos(angle)*j*0.035,-j*0.04,sin(angle)*j*0.035)))
+		grains.commit(result)
+		result.surface_set_material(1,material(Color("#d2ad50"),0.88))
+	return result
+
 static func box(parent: Node3D, size: Vector3, at: Vector3, mat: Material) -> MeshInstance3D:
 	var mesh := BoxMesh.new()
 	mesh.size = size
