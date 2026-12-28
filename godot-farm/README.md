@@ -51,7 +51,11 @@ purchased machines.
 
 The farm selects the next useful plot after a task and offers an affordable
 expansion after selling. Tap any plot to choose it yourself. Next plot cycles
-through open plots. The yard includes a fenced boundary, orchard, flower verge
+through all plots, including locked land. The camera follows the next task when it is outside the view.
+The farm has nine plots; the last three open at levels 5, 6 and 7. Farm levels
+require 3, 7, 15, 31, 63 and 127 crates sold. Rover runs can unlock level 2 early. Older careers retain their level and crop
+progress when land is added.
+The yard includes a fenced boundary, orchard, flower verge
 and track ruts. Selected plots use corner markers. Static scenery is batched
 with MultiMesh to limit draw calls.
 

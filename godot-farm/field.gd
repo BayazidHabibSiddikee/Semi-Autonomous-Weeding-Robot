@@ -8,7 +8,8 @@ const Sensors := preload("res://farm_sensors.gd")
 const BUILD_POS := [Vector3(-4.5,0,-6.25),Vector3(-1.5,0,-6.25),Vector3(1.5,0,-6.25),Vector3(4.5,0,-6.25),
 	Vector3(-4.5,0,-9.35),Vector3(-1.5,0,-9.35),Vector3(1.5,0,-9.35),Vector3(4.5,0,-9.35)]
 const PLOT_POS := [Vector3(-3,0,-2.7), Vector3(0,0,-2.7), Vector3(3,0,-2.7),
-	Vector3(-3,0,0.5), Vector3(0,0,0.5), Vector3(3,0,0.5)]
+	Vector3(-3,0,0.5), Vector3(0,0,0.5), Vector3(3,0,0.5),
+	Vector3(-3,0,7.4), Vector3(0,0,7.4), Vector3(3,0,7.4)]
 var career := Career.new()
 var selected := 0
 var soil_moisture := 0.35
@@ -16,6 +17,7 @@ var soil_response: Array = []
 var soil_material: StandardMaterial3D
 var row_material: StandardMaterial3D
 var camera: Camera3D
+var expansion_root := Node3D.new()
 var plots_root := Node3D.new()
 var rover_root := Node3D.new()
 var crop_small: ArrayMesh
@@ -202,6 +204,7 @@ func _ready() -> void:
 	_create_hud()
 	get_window().size_changed.connect(_apply_layout)
 	_apply_layout()
+	_select_plot(selected)
 	_refresh("Tap a plot to select it. Use Plant to sow seeds.")
 	if OS.has_feature("web"):
 		_notify_web_ready()
@@ -251,6 +254,9 @@ func _create_land() -> void:
 	road.uv1_scale = Vector3(4,1,1)
 	# A lighter dirt track runs alongside the fields.
 	Models.box(self, Vector3(15,0.12,1.65), Vector3(-0.4,-0.04,4.1), road)
+	add_child(expansion_root)
+	expansion_root.visible = false
+	Models.box(expansion_root, Vector3(0.8,0.10,3.1), Vector3(4.7,-0.06,6.7), road)
 	var rut := Models.surface(Models.material(Color("#a79a83"),1.0),"track-gravel.png","track-normal.png",0.7)
 	rut.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	rut.uv1_scale = Vector3(4,1,1)
@@ -323,8 +329,8 @@ func _scatter_land() -> void:
 	var transforms: Array[Transform3D] = []
 	for i in range(1100):
 		var x := random.randf_range(-11,11)
-		var z := random.randf_range(-8,7)
-		if (absf(x) < 4.5 and z > -4.2 and z < 2.0) or (absf(x) < 5.7 and z > -10.5 and z < -5.2) or (z > 3.1 and z < 5.2 and absf(x) < 8.2) or (x > -8.7 and x < -5.5 and z > -3.4 and z < -0.8):
+		var z := random.randf_range(-8,10)
+		if (absf(x) < 4.5 and z > -4.2 and z < 2.0) or (absf(x) < 4.6 and z > 5.9 and z < 8.9) or (x > 4.2 and x < 5.3 and z > 4.8 and z < 8.5) or (absf(x) < 5.7 and z > -10.5 and z < -5.2) or (z > 3.1 and z < 5.2 and absf(x) < 8.2) or (x > -8.7 and x < -5.5 and z > -3.4 and z < -0.8):
 			continue
 		var basis := Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3.ONE*random.randf_range(0.65,1.35))
 		transforms.append(Transform3D(basis,Vector3(x,-0.11,z)))
@@ -337,7 +343,7 @@ func _scatter_land() -> void:
 	add_child(tuft_instances)
 
 ## Batch static details so the farm boundary and flowers stay inexpensive.
-func _instances(mesh: Mesh, transforms: Array[Transform3D]) -> void:
+func _instances(mesh: Mesh, transforms: Array[Transform3D], parent: Node = null) -> void:
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
 	batch.mesh = mesh
@@ -346,31 +352,39 @@ func _instances(mesh: Mesh, transforms: Array[Transform3D]) -> void:
 		batch.set_instance_transform(i,transforms[i])
 	var instance := MultiMeshInstance3D.new()
 	instance.multimesh = batch
-	add_child(instance)
+	(parent if parent != null else self).add_child(instance)
 
 func _create_farm_edges() -> void:
 	var wood := BoxMesh.new()
 	wood.size = Vector3.ONE
 	wood.material = Models.material(Color("#957049"),0.95)
 	var fence: Array[Transform3D] = []
-	var corners := [Vector3(-5.5,0,-11.3),Vector3(5.9,0,-11.3),Vector3(5.9,0,2.25)]
-	for section in range(corners.size()-1):
-		var a: Vector3 = corners[section]
-		var b: Vector3 = corners[section+1]
+	var expansion_fence: Array[Transform3D] = []
+	var sections := [
+		[Vector3(-5.5,0,-11.3),Vector3(5.9,0,-11.3)],
+		[Vector3(5.9,0,-11.3),Vector3(5.9,0,2.25)],
+		[Vector3(-4.6,0,5.2),Vector3(-4.6,0,9.3)],
+		[Vector3(-4.6,0,9.3),Vector3(5.9,0,9.3)],
+		[Vector3(5.9,0,9.3),Vector3(5.9,0,5.2)]]
+	for section in range(sections.size()):
+		var segment: Array[Transform3D] = fence if section < 2 else expansion_fence
+		var a: Vector3 = sections[section][0]
+		var b: Vector3 = sections[section][1]
 		var count := ceili(a.distance_to(b)/1.15)
 		var direction := (b-a).normalized()
 		var rotation := Basis(Vector3.UP,atan2(-direction.z,direction.x))
 		for i in range(count+1):
-			if section > 0 and i == 0:
+			if section in [1,3,4] and i == 0:
 				continue
 			var at := a.lerp(b,float(i)/count)
-			fence.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.13,0.84,0.13)),at+Vector3.UP*0.29))
+			segment.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.13,0.84,0.13)),at+Vector3.UP*0.29))
 		for i in range(count):
 			var at := a.lerp(b,(float(i)+0.5)/count)
 			for height in [0.24,0.50]:
 				var basis := rotation * Basis.IDENTITY.scaled(Vector3(a.distance_to(b)/count,0.08,0.065))
-				fence.append(Transform3D(basis,at+Vector3.UP*height))
+				segment.append(Transform3D(basis,at+Vector3.UP*height))
 	_instances(wood,fence)
+	_instances(wood,expansion_fence,expansion_root)
 	var random := RandomNumberGenerator.new()
 	random.seed = 8129
 	# A small orchard beyond the boundary gives the farm a visible horizon
@@ -547,7 +561,7 @@ func _refresh(note: String = "") -> void:
 	_draw_buildings()
 	if not driving and not farm_working:
 		_draw_rover_preview()
-	soil_moisture = 0.25 + 0.65 * float(career.plots.count("watered")) / 6.0
+	soil_moisture = 0.25 + 0.65 * float(career.plots.count("watered")) / float(career.plots.size())
 	_update_soil()
 	_update_hud(note)
 
@@ -585,14 +599,18 @@ func _draw_infrastructure() -> void:
 			var wheel := Models.cylinder(infrastructure,0.23,0.14,Vector3(-7.1,0.23,z),tire)
 			wheel.rotation.x = PI/2
 
+func _visible_plot_count() -> int:
+	return Career.PLOT_COUNT if career.level() >= 4 else 6
+
 func _draw_plots() -> void:
+	expansion_root.visible = career.level() >= 4
 	_clear(plots_root)
 	var border := Models.material(Color("#eacb76"),0.7)
 	var grass := Models.material(Color("#a9b397"),0.97)
 	grass.albedo_texture = load("res://assets/meadow-albedo.png") as Texture2D
 	grass.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	var lock_mat := Models.material(Color("#796742"),0.95)
-	for i in range(PLOT_POS.size()):
+	for i in range(_visible_plot_count()):
 		var at: Vector3 = PLOT_POS[i]
 		var state: String = career.plots[i]
 		if state == "locked":
@@ -770,7 +788,7 @@ func _open_more() -> void:
 	var next := _button("Next plot")
 	next.pressed.connect(func() -> void:
 		_close_workshop()
-		selected = (selected+1)%maxi(1,career.open_plots())
+		_select_plot((selected+1)%_visible_plot_count())
 		_refresh("Selected plot %d." % (selected+1))
 	)
 	overlay_body.add_child(next)
@@ -946,22 +964,34 @@ func _next_locked() -> int:
 
 ## Choose the next useful task after a completed action. Tapping the world
 ## still selects any plot directly; this never performs a task for the player.
+func _select_plot(index: int) -> void:
+	selected = index
+	if not is_instance_valid(camera) or not camera.is_inside_tree():
+		return
+	var point: Vector3 = PLOT_POS[index]
+	var screen := camera.unproject_position(point)
+	var size := get_viewport().get_visible_rect().size
+	var safe := Rect2(24,100,maxf(1,size.x-48),maxf(1,size.y-(310 if portrait else 210)))
+	if camera.is_position_behind(point) or not safe.has_point(screen):
+		farm_focus = Vector3(clampf(point.x,-8,8),0,clampf(point.z,-12,12))
+		_apply_farm_camera()
+
 func _focus_next_task(after_sale: bool = false) -> void:
 	if career.crates > 0:
 		return
 	var next := _next_locked()
 	if after_sale and next >= 0 and career.sales > 0 and career.level() >= Career.PLOT_LEVELS[next] and career.coins >= Career.PLOT_COSTS[next]:
-		selected = next
+		_select_plot(next)
 		return
 	for state in ["ripe","watered","planted","empty"]:
 		for i in range(career.plots.size()):
 			if career.plots[i] == state and (state != "empty" or career.coins >= career.seed_cost(i)):
-				selected = i
+				_select_plot(i)
 				return
 	# An empty starter plot lets the player claim supplies if funds ran out.
 	var empty: int = career.plots.find("empty")
 	if empty >= 0:
-		selected = empty
+		_select_plot(empty)
 
 func _batch_action() -> Dictionary:
 	if career.crates > 0:
@@ -1157,6 +1187,8 @@ func _act(single_plot: bool = false) -> void:
 		note += " Build and bean seeds are unlocked."
 	if previous_level < 3 and career.level() >= 3:
 		note += " Rice seeds are unlocked."
+	if previous_level < career.level() and career.level() >= 5:
+		note += " New farm land is available."
 	career.save_game()
 	_refresh(note)
 	_show_changes(before[0],int(before[1]),int(before[2]))
@@ -1287,7 +1319,7 @@ func _apply_farm_camera() -> void:
 
 func _move_farm_focus(delta: Vector3) -> void:
 	farm_focus.x = clampf(farm_focus.x+delta.x,-8.0,8.0)
-	farm_focus.z = clampf(farm_focus.z+delta.z,-12.0,6.0)
+	farm_focus.z = clampf(farm_focus.z+delta.z,-12.0,12.0)
 	_apply_farm_camera()
 
 func _pan_farm(from: Vector2, to: Vector2) -> void:
@@ -1411,7 +1443,7 @@ func _select_world_point(point_in_view: Vector2) -> void:
 				else:
 					_open_build_catalog(-1,slot)
 				return
-	for i in range(PLOT_POS.size()):
+	for i in range(_visible_plot_count()):
 		var delta: Vector3 = point - PLOT_POS[i]
 		if absf(delta.x) <= 1.4 and absf(delta.z) <= 1.35:
 			_tap_plot(i)
