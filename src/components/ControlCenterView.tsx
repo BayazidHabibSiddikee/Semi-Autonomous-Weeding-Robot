@@ -9,7 +9,6 @@ import {
   Bot,
   ChevronDown,
   Compass,
-  Download,
   Eye,
   Flame,
   Home,
@@ -76,7 +75,6 @@ import { DailyRechargeAndBatteryHealthPanel } from './DailyRechargeAndBatteryHea
 import { FleetBatteryDischargePanel } from './FleetBatteryDischargePanel';
 import { FleetPerformanceCurvesPanel } from './FleetPerformanceCurvesPanel';
 import { FleetPowerConsumptionTrendPanel } from './FleetPowerConsumptionTrendPanel';
-import { FieldTelemetryHeatmapsPanel } from './FieldTelemetryHeatmapsPanel';
 import { FpvLaserCameraWidget } from './FpvLaserCameraWidget';
 import { HardwareThermalLoadDiagnosticsPanel } from './HardwareThermalLoadDiagnosticsPanel';
 import { LogisticsManagerPanel } from './LogisticsManagerPanel';
@@ -86,11 +84,6 @@ import { RadarProximityWidget } from './RadarProximityWidget';
 import { SensorHealthPanel } from './SensorHealthPanel';
 import { SoilDiagnosticsDashboardPanel } from './SoilDiagnosticsDashboardPanel';
 import { WeedingPowerRateGaugePanel } from './WeedingPowerRateGaugePanel';
-import {
-  buildFleetTelemetryCsv,
-  computeFieldTelemetryHeatmaps,
-  triggerCsvDownload,
-} from '../game/fieldTelemetryAnalytics';
 import {
   DailyRechargeScheduleState,
   DailyRechargeSlot,
@@ -2007,23 +2000,6 @@ export const ControlCenterView: React.FC<Props> = ({
                 data-open={showQuickAdjustPanel ? 'true' : 'false'}
                 className="cc-accordion-chevron w-3.5 h-3.5 shrink-0"
               />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const analytics = computeFieldTelemetryHeatmaps(snap);
-                const { csvText, rowCount, filename } = buildFleetTelemetryCsv(snap, analytics);
-                triggerCsvDownload(csvText, filename);
-                onLogEvent?.(
-                  `[Control Center] Exported ${rowCount} telemetry rows across ${analytics.summary.totalActiveFields} fields (${filename}).`
-                );
-              }}
-              className="px-3 py-2 rounded-md text-xs font-semibold bg-white border border-[#174D36]/20 text-[#174D36] hover:bg-[#EEF6F0] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-              title="Download CSV of tractor slip rates, battery discharge, and kinematic error vectors across all active fields"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Export CSV</span>
             </button>
 
             {onOpenSimulationLab && (
@@ -4391,16 +4367,6 @@ export const ControlCenterView: React.FC<Props> = ({
           );
         }}
         estopActive={estopActive}
-      />
-
-      {/* Row 2c-2: Live D3 Telemetry Heatmaps (Slip Rates, Battery Discharge & Kinematic Error Vectors) + CSV Export */}
-      <FieldTelemetryHeatmapsPanel
-        snapshot={snap}
-        onExportTelemetry={(rowCount, filename) =>
-          onLogEvent?.(
-            `[Control Center] Exported ${rowCount} CSV telemetry rows across all active fields (${filename}).`
-          )
-        }
       />
 
       {/* Row 2d: Neighboring Manual Farms & Perimeter Crop Security */}

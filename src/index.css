@@ -286,3 +286,8 @@
     stroke-dashoffset: 0;
   }
 }
+
+.gamepad-nav-focus {
+  outline: 3px solid #d29a21 !important;
+  outline-offset: 2px !important;
+}

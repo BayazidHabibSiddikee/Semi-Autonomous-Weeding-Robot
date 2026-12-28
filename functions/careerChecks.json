@@ -1,0 +1,191 @@
+[
+  {
+    "level": 2,
+    "topic": "Crop growth",
+    "question": "Why does pouring twice the daily target water onto a crop not double its growth?",
+    "answers": [
+      {
+        "id": "0",
+        "text": "The model caps useful water per day"
+      },
+      {
+        "id": "1",
+        "text": "Water always stops photosynthesis"
+      },
+      {
+        "id": "2",
+        "text": "Seeds produce water"
+      }
+    ],
+    "correctId": "0",
+    "explanation": "The crop model limits useful water each day. Extra water still leaves your reserve."
+  },
+  {
+    "level": 3,
+    "topic": "Farm finances",
+    "question": "What happens when the monthly bill exceeds your wallet?",
+    "answers": [
+      {
+        "id": "0",
+        "text": "The bill disappears"
+      },
+      {
+        "id": "1",
+        "text": "Unpaid costs become arrears"
+      },
+      {
+        "id": "2",
+        "text": "Your crop prices double"
+      }
+    ],
+    "correctId": "1",
+    "explanation": "The farm pays what it can and carries the unpaid balance forward."
+  },
+  {
+    "level": 4,
+    "topic": "Irrigation",
+    "question": "What should a soil moisture reading help an irrigation controller decide?",
+    "answers": [
+      {
+        "id": "0",
+        "text": "The color of the rover"
+      },
+      {
+        "id": "1",
+        "text": "The tax rate"
+      },
+      {
+        "id": "2",
+        "text": "Whether the soil needs water"
+      }
+    ],
+    "correctId": "2",
+    "explanation": "A moisture sensor can inform watering decisions. Check its calibration and location."
+  },
+  {
+    "level": 5,
+    "topic": "Mechanical design",
+    "question": "What usually increases the torque needed to climb a slope?",
+    "answers": [
+      {
+        "id": "0",
+        "text": "Greater rover mass"
+      },
+      {
+        "id": "1",
+        "text": "A shorter route with the same slope"
+      },
+      {
+        "id": "2",
+        "text": "A lower gravitational force"
+      }
+    ],
+    "correctId": "0",
+    "explanation": "More mass increases the downhill force on the slope and the wheel torque needed to climb."
+  },
+  {
+    "level": 6,
+    "topic": "Electronics",
+    "question": "What does a controller need before interpreting an analog sensor reading?",
+    "answers": [
+      {
+        "id": "0",
+        "text": "A higher crop price"
+      },
+      {
+        "id": "1",
+        "text": "A known signal range and calibration"
+      },
+      {
+        "id": "2",
+        "text": "A larger wheel"
+      }
+    ],
+    "correctId": "1",
+    "explanation": "The controller needs a known electrical range and calibration to interpret the measurement."
+  },
+  {
+    "level": 7,
+    "topic": "Feedback control",
+    "question": "What should a feedback controller compare with its target?",
+    "answers": [
+      {
+        "id": "0",
+        "text": "The measured output"
+      },
+      {
+        "id": "1",
+        "text": "The purchase price"
+      },
+      {
+        "id": "2",
+        "text": "The number of parts"
+      }
+    ],
+    "correctId": "0",
+    "explanation": "The difference between target and measured output is the control error."
+  },
+  {
+    "level": 8,
+    "topic": "Machine learning",
+    "question": "A weed model works on its training images. How should you check generalization?",
+    "answers": [
+      {
+        "id": "0",
+        "text": "Test only the same images"
+      },
+      {
+        "id": "1",
+        "text": "Assume every field is identical"
+      },
+      {
+        "id": "2",
+        "text": "Evaluate on separate representative field images"
+      }
+    ],
+    "correctId": "2",
+    "explanation": "Held-out images from representative conditions help reveal errors on new fields."
+  },
+  {
+    "level": 9,
+    "topic": "Robot communications",
+    "question": "What should a rover do if its remote control link is lost?",
+    "answers": [
+      {
+        "id": "0",
+        "text": "Continue indefinitely"
+      },
+      {
+        "id": "1",
+        "text": "Enter a defined safe state"
+      },
+      {
+        "id": "2",
+        "text": "Increase speed"
+      }
+    ],
+    "correctId": "1",
+    "explanation": "A defined safe state limits unintended movement while communication is unavailable."
+  },
+  {
+    "level": 10,
+    "topic": "Farm planning",
+    "question": "Which comparison helps decide whether new equipment pays for itself?",
+    "answers": [
+      {
+        "id": "0",
+        "text": "Expected net savings over time against its cost"
+      },
+      {
+        "id": "1",
+        "text": "Only its paint color"
+      },
+      {
+        "id": "2",
+        "text": "Only the number of sensors"
+      }
+    ],
+    "correctId": "0",
+    "explanation": "Compare expected net savings over a realistic period with the purchase and operating costs."
+  }
+]

@@ -11,11 +11,20 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { CropPlanner } from './components/CropPlanner';
+import { PlayerLanguageSelect, usePlayerLanguage } from './i18n/PlayerLanguage';
+import type { PlayerTextKey } from './i18n/playerText';
+import type { CropFieldId } from './game/types';
+import type { VerifiedPlotId } from './game/verifiedFieldPhysics';
+import { PrivacyFooter } from './components/PrivacyFooter';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { CareerProgressionBar } from './components/CareerProgressionBar';
 import { OfflineIndicator } from './components/PWAInstallPrompt';
-import { FleetDigitalTwinSimulator } from './game/fleetNetworkSimulator';
+import { GamepadDialogNavigator } from './components/GamepadDialogNavigator';
+import type { FleetDigitalTwinSimulator } from './game/fleetNetworkSimulator';
 import { soundEngine } from './game/soundEngine';
+import { initializeSnapGridRoverDynamics } from './game/snapGridRoverDynamics';
+import { careerEconomyStore } from './services/careerEconomyService';
 
 const NavigationWorkbench = lazy(() => import('./components/NavigationWorkbench').then((module) => ({ default: module.NavigationWorkbench })));
 const RoverEngineeringShop = lazy(() => import('./components/RoverEngineeringShop').then((module) => ({ default: module.RoverEngineeringShop })));
@@ -24,19 +33,20 @@ const Rover3DGame = lazy(() => import('./components/Rover3DGame').then((module) 
 const ControlCenterView = lazy(() => import('./components/ControlCenterView').then((module) => ({ default: module.ControlCenterView })));
 const LearnExploreView = lazy(() => import('./components/LearnExploreView').then((module) => ({ default: module.LearnExploreView })));
 const ModelLabPanel = lazy(() => import('./components/ModelLabPanel').then((module) => ({ default: module.ModelLabPanel })));
+const VerifiedFieldLab = lazy(() => import('./components/VerifiedFieldLab').then((module) => ({ default: module.VerifiedFieldLab })));
 
 function LabLoading() {
   return (
     <div className="flex min-h-[50vh] items-center justify-center" role="status" aria-live="polite">
       <div className="flex items-center gap-3 rounded-lg border border-[#174D36]/10 bg-white px-4 py-3 text-sm text-[#526457] shadow-sm">
         <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#5DAA57] border-t-transparent" />
-        Loading lab module…
+        Loading MechaCore physics and simulation…
       </div>
     </div>
   );
 }
 
-type TabId = 'game' | 'studio' | 'models' | 'control-center' | 'learn' | 'navigation' | 'vision';
+type TabId = 'game' | 'studio' | 'models' | 'control-center' | 'learn' | 'navigation' | 'vision' | 'verified-field';
 
 const NAV_ITEMS: Array<{ id: TabId; label: string }> = [
   { id: 'game', label: 'Farm World' },
@@ -46,6 +56,7 @@ const NAV_ITEMS: Array<{ id: TabId; label: string }> = [
   { id: 'navigation', label: 'Engineering Lab' },
   { id: 'vision', label: 'Vision Lab' },
   { id: 'learn', label: 'Learn' },
+  { id: 'verified-field', label: import.meta.env.VITE_SERVER_ECONOMY_ENABLED === 'true' ? 'Verified Field' : 'Field Lab' },
 ];
 
 interface HeaderFleetStatus {
@@ -127,14 +138,57 @@ function readHeaderFleetStatus(sim: FleetDigitalTwinSimulator): HeaderFleetStatu
   };
 }
 
+const EMPTY_HEADER_FLEET: HeaderFleetStatus = {
+  avgBatteryPct: 100,
+  minBatteryPct: 100,
+  minBatteryBotId: 'loading',
+  chargingCount: 0,
+  onlineCount: 0,
+  totalCount: 0,
+  warningCount: 0,
+  lowBatteryCount: 0,
+  unprotectedLowCount: 0,
+  autoRechargeCount: 0,
+  autoRechargeThresholdPct: 25,
+  lowBatteryWarningPct: 35,
+  gatewayFailed: false,
+};
+
 export default function App() {
+  const {language,t}=usePlayerLanguage();
+  const navText=(id:TabId):PlayerTextKey=>id==='control-center' ? 'control' :
+    id==='verified-field' ? (import.meta.env.VITE_SERVER_ECONOMY_ENABLED==='true' ? 'verified' : 'field') : id;
   const [activeTab, setActiveTab] = useState<TabId>('game');
+  const plannerDetails = useRef<HTMLDetailsElement>(null);
+  const guideDetails = useRef<HTMLDetailsElement>(null);
+  const openPlannerFromGuide = () => {
+    if (!plannerDetails.current) return;
+    if (guideDetails.current) guideDetails.current.open = false;
+    plannerDetails.current.open = true;
+    plannerDetails.current.querySelector('summary')?.focus();
+  };
+  const [localPlot,setLocalPlot] = useState<VerifiedPlotId>('north');
+  const [localCrop,setLocalCrop] = useState<CropFieldId>(()=>
+    (careerEconomyStore.getSnapshot().career.cropBatches.north?.cropId as CropFieldId | undefined) ?? 'tomato');
+  const selectLocalCrop=(id:CropFieldId)=>{
+    setLocalCrop(id);
+    window.dispatchEvent(new CustomEvent('agrifarma-select-field',{detail:{fieldId:id}}));
+  };
+  useEffect(()=>{
+    const onCrop=(event:Event)=>setLocalCrop((event as CustomEvent<{cropId:CropFieldId}>).detail.cropId);
+    window.addEventListener('agrifarma-field-crop-changed',onCrop);
+    return ()=>window.removeEventListener('agrifarma-field-crop-changed',onCrop);
+  },[]);
+  const [openLearnWorkshops, setOpenLearnWorkshops] = useState(false);
+  useEffect(() => { if (activeTab !== 'learn') setOpenLearnWorkshops(false); }, [activeTab]);
+  const [cloudFieldReady, setCloudFieldReady] = useState(() => careerEconomyStore.getSnapshot().cloudFieldReady);
   const [estopActive, setEstopActive] = useState<boolean>(false);
   const [audioMuted, setAudioMuted] = useState<boolean>(() => soundEngine.isMuted());
-  const sharedFleetSimRef = useRef<FleetDigitalTwinSimulator>(new FleetDigitalTwinSimulator());
-  const [headerFleet, setHeaderFleet] = useState<HeaderFleetStatus>(() =>
-    readHeaderFleetStatus(sharedFleetSimRef.current)
-  );
+  const sharedFleetSimRef = useRef<FleetDigitalTwinSimulator | null>(null);
+  const [sharedFleetSimulator, setSharedFleetSimulator] = useState<FleetDigitalTwinSimulator | null>(null);
+  const [simulatorLoadError, setSimulatorLoadError] = useState(false);
+  const [simulatorRetry, setSimulatorRetry] = useState(0);
+  const [headerFleet, setHeaderFleet] = useState<HeaderFleetStatus>(EMPTY_HEADER_FLEET);
   const [eventLog, setEventLog] = useState<string[]>([
     '[3D Game] Interactive agricultural rover assembly & field mission ready.',
     '[Navigation] Client-side autonomous weeding simulator, 2D D3 field map, weather & sensor diagnostics active.',
@@ -145,9 +199,20 @@ export default function App() {
     return soundEngine.subscribe((muted) => setAudioMuted(muted));
   }, []);
 
+  useEffect(() => careerEconomyStore.subscribe(() => setCloudFieldReady(careerEconomyStore.getSnapshot().cloudFieldReady)), []);
+
+  useEffect(() => {
+    if (import.meta.env.VITE_SERVER_ECONOMY_ENABLED !== 'true') return;
+    const open = () => setActiveTab('verified-field');
+    window.addEventListener('agrifarma-open-verified-field', open);
+    return () => window.removeEventListener('agrifarma-open-verified-field', open);
+  }, []);
+
   useEffect(() => {
     const syncHeaderFleet = () => {
-      const next = readHeaderFleetStatus(sharedFleetSimRef.current);
+      const simulator = sharedFleetSimRef.current;
+      if (!simulator) return;
+      const next = readHeaderFleetStatus(simulator);
       setHeaderFleet((prev) =>
         prev.avgBatteryPct === next.avgBatteryPct &&
         prev.minBatteryPct === next.minBatteryPct &&
@@ -174,6 +239,25 @@ export default function App() {
     const ts = new Date().toLocaleTimeString();
     setEventLog((prev) => [`[${ts}] ${msg}`, ...prev.slice(0, 19)]);
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setSimulatorLoadError(false);
+    Promise.all([
+      import('./game/fleetNetworkSimulator'),
+      initializeSnapGridRoverDynamics(),
+    ]).then(([{ FleetDigitalTwinSimulator: Simulator }]) => {
+      if (cancelled) return;
+      const simulator = new Simulator();
+      sharedFleetSimRef.current = simulator;
+      setSharedFleetSimulator(simulator);
+      setHeaderFleet(readHeaderFleetStatus(simulator));
+    }).catch((error) => {
+      console.error('Could not load the shared rover runtime.', error);
+      if (!cancelled) setSimulatorLoadError(true);
+    });
+    return () => { cancelled = true; };
+  }, [appendLog, simulatorRetry]);
 
   const toggleEstop = () => {
     if (!estopActive) {
@@ -283,9 +367,9 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-    <div className="min-h-screen bg-[#F5F2E8] text-[#17211D] flex flex-col">
+    <div className="h-dvh min-h-0 overflow-hidden bg-[#F5F2E8] text-[#17211D] flex flex-col">
       {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-50 bg-[#F5F2E8]/95 backdrop-blur border-b border-[#174D36]/15 px-3 sm:px-6 h-14 flex items-center justify-between gap-3 sm:gap-6">
+      <header className="sticky top-0 z-50 shrink-0 bg-[#F5F2E8]/95 backdrop-blur border-b border-[#174D36]/15 px-3 sm:px-6 h-14 flex items-center justify-between gap-3 sm:gap-6">
         {/* Zone 1: Single-line brand wordmark */}
         <button
           onClick={() => setActiveTab('game')}
@@ -294,9 +378,10 @@ export default function App() {
         >
           AgriFarma
         </button>
+        <PlayerLanguageSelect />
 
         {/* Zone 2: Clean single-line navigation links */}
-        <nav className="flex min-w-0 flex-1 items-center justify-center gap-3 overflow-x-auto sm:gap-5">
+        <nav className="hidden min-w-0 flex-1 items-center justify-center gap-3 overflow-x-auto sm:flex sm:gap-5">
           {NAV_ITEMS.map((item) => {
             const active = activeTab === item.id;
             return (
@@ -310,11 +395,20 @@ export default function App() {
                 }`}
                 aria-current={active ? 'page' : undefined}
               >
-                {item.label}
+                {t(navText(item.id))}
               </button>
             );
           })}
         </nav>
+
+        <select
+          aria-label="Open app section"
+          value={activeTab}
+          onChange={(event) => setActiveTab(event.target.value as TabId)}
+          className="sm:hidden min-w-0 max-w-[118px] flex-1 rounded-md border border-[#174D36]/20 bg-white px-2 py-1.5 text-xs font-semibold text-[#174D36]"
+        >
+          {NAV_ITEMS.map((item) => <option key={item.id} value={item.id}>{t(navText(item.id))}</option>)}
+        </select>
 
         {/* Zone 3: Quick-glance battery & health indicator + Software E-Stop */}
         <div className="shrink-0 flex items-center gap-2">
@@ -371,8 +465,9 @@ export default function App() {
 
           <button
             onClick={toggleEstop}
+            aria-label={estopActive ? 'Clear software emergency stop' : 'Activate software emergency stop'}
             title="Latches or clears the rover software emergency stop."
-            className={`px-3.5 sm:px-4 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
+            className={`px-2 sm:px-4 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
               estopActive
                 ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                 : 'bg-[#B9473F] hover:bg-[#9F3933] text-white'
@@ -381,71 +476,109 @@ export default function App() {
             {estopActive ? (
               <>
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>Clear E-Stop</span>
+                <span className="hidden sm:inline">Clear E-Stop</span>
               </>
             ) : (
               <>
                 <OctagonAlert className="w-3.5 h-3.5" />
-                <span>Software E-Stop</span>
+                <span className="hidden sm:inline">Software E-Stop</span>
               </>
             )}
           </button>
         </div>
       </header>
 
-      <CareerProgressionBar
-        onLogEvent={appendLog}
-        onSelectFieldCrop={(fieldId) => {
-          setActiveTab('game');
-          window.setTimeout(() => {
-            window.dispatchEvent(
-              new CustomEvent('agrifarma-select-field', { detail: { fieldId } })
-            );
-          }, 60);
-        }}
-      />
+      <div className="shrink-0">
+        <CareerProgressionBar
+          onLogEvent={appendLog}
+          onOpenTask={(destination) => setActiveTab(destination === 'studio' ? 'studio' : cloudFieldReady ? 'verified-field' : 'game')}
+          onOpenWorkshops={() => { setOpenLearnWorkshops(true); setActiveTab('learn'); }}
+          onSelectFieldCrop={(fieldId) => {
+            setActiveTab('game');
+            window.setTimeout(() => {
+              window.dispatchEvent(
+                new CustomEvent('agrifarma-select-field', { detail: { fieldId } })
+              );
+            }, 60);
+          }}
+        />
+      </div>
 
       {/* Main Content: load each lab only when it is first opened. */}
-      <Suspense fallback={<LabLoading />}>
+      {!sharedFleetSimulator ? simulatorLoadError ? (
+        <main className="flex min-h-[50vh] flex-col items-center justify-center gap-3 px-4 text-center" role="alert">
+          <p className="text-sm text-rose-800">The simulator could not load. Check your connection and try again.</p>
+          <button type="button" onClick={() => setSimulatorRetry((attempt) => attempt + 1)} className="rounded-lg bg-[#174D36] px-4 py-2 text-sm font-semibold text-white hover:bg-[#216343]">Retry loading</button>
+        </main>
+      ) : <LabLoading /> : <Suspense fallback={<LabLoading />}>
       {activeTab === 'game' ? (
-        <main className="flex-1 w-full">
+        <main className="flex flex-1 min-h-0 w-full flex-col overflow-hidden">
+          {cloudFieldReady && <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-950">
+            <span>Cloud career rewards are available in Verified Field.</span>
+            <button type="button" onClick={() => setActiveTab('verified-field')} className="rounded-md bg-emerald-800 px-3 py-1.5 font-semibold text-white">Open Verified Field</button>
+          </div>}
+          {!cloudFieldReady && <details ref={plannerDetails} className="shrink-0 max-h-[35vh] overflow-y-auto border-b border-emerald-200 bg-emerald-50 px-3 py-1">
+            <summary className="cursor-pointer text-sm font-semibold text-emerald-950">{t('planner')}</summary>
+            <CropPlanner mode="local" plotId={localPlot} cropId={localCrop} onSelectLocalCrop={selectLocalCrop}
+              onSelectLocalPlot={id=>{
+                setLocalPlot(id);
+                const batch=careerEconomyStore.getSnapshot().career.cropBatches[id];
+                selectLocalCrop((batch?.cropId as CropFieldId | undefined) ?? localCrop);
+              }} />
+          </details>}
+          <details ref={guideDetails} className="shrink-0 max-h-[35vh] overflow-y-auto border-b border-emerald-200 bg-white px-3 py-1 text-sm">
+            <summary className="cursor-pointer font-semibold text-emerald-950">{t('guide')}</summary>
+            <ol className="list-decimal space-y-1 py-2 pl-6">
+              <li>{t('guide1')}</li><li>{t('guide2')}</li><li>{t('guide3')}</li>
+            </ol>
+            <div className="flex flex-wrap gap-2 pb-2">
+              {!cloudFieldReady && <button type="button" className="min-h-11 rounded-md border border-emerald-700 bg-emerald-50 px-3 py-2 font-semibold text-emerald-950 focus-visible:outline-2 focus-visible:outline-offset-2" onClick={openPlannerFromGuide}>{t('planner')}</button>}
+              <button type="button" className="min-h-11 rounded-md border border-emerald-200 px-3 py-2 focus-visible:outline-2 focus-visible:outline-offset-2" onClick={()=>window.dispatchEvent(new Event('agrifarma-open-market-modal'))}>{t('market')}</button>
+              <button type="button" className="min-h-11 rounded-md border border-emerald-200 px-3 py-2 focus-visible:outline-2 focus-visible:outline-offset-2" onClick={()=>window.dispatchEvent(new Event('agrifarma-open-career-modal'))}>{t('career')}</button>
+            </div>
+          </details>
+          <div className="flex-1 min-h-0 overflow-hidden">
           <Rover3DGame
+            localPlotId={localPlot}
+            initialFieldCrop={localCrop}
             estopActive={estopActive}
             eventLog={eventLog}
             onLogEvent={appendLog}
             onClearLog={() =>
               setEventLog([`[${new Date().toLocaleTimeString()}] [Log] Cleared.`])
             }
-            sharedFleetSimulator={sharedFleetSimRef.current}
+            sharedFleetSimulator={sharedFleetSimulator}
             onOpenNavigation={() => setActiveTab('navigation')}
             onOpenControlCenter={() => setActiveTab('control-center')}
           />
+          </div>
         </main>
       ) : activeTab === 'studio' ? (
-        <main className="flex-1 w-full">
+        <main className="flex-1 min-h-0 w-full overflow-hidden">
           <RoverEngineeringShop
             fullStudio
-            sharedFleetSimulator={sharedFleetSimRef.current}
+            sharedFleetSimulator={sharedFleetSimulator}
             onLogEvent={appendLog}
             onDeployCustomToFarm={() => setActiveTab('game')}
           />
         </main>
       ) : (
-        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 py-6 space-y-6">
+        <main className="flex-1 min-h-0 w-full max-w-[1440px] mx-auto overflow-y-auto px-4 sm:px-6 py-6 space-y-6">
           {activeTab === 'control-center' && (
             <ControlCenterView
               estopActive={estopActive}
-              sharedFleetSimulator={sharedFleetSimRef.current}
+              sharedFleetSimulator={sharedFleetSimulator}
               onLogEvent={appendLog}
               onOpenSimulationLab={() => setActiveTab('game')}
             />
           )}
-          {activeTab === 'models' && <ModelLabPanel onLogEvent={appendLog} />}
-          {activeTab === 'learn' && <LearnExploreView />}
+          {activeTab === 'models' && <ModelLabPanel onOpenStudio={() => setActiveTab('studio')} />}
+          {activeTab === 'verified-field' && <VerifiedFieldLab />}
+          {activeTab === 'learn' && <LearnExploreView startWithWorkshops={openLearnWorkshops} onOpenModelLab={() => setActiveTab('models')} onOpenLab={setActiveTab} />}
           {activeTab === 'navigation' && (
             <NavigationWorkbench
               estopActive={estopActive}
-              sharedFleetSimulator={sharedFleetSimRef.current}
+              sharedFleetSimulator={sharedFleetSimulator}
               onLogEvent={appendLog}
               onOpenControlCenter={() => setActiveTab('control-center')}
               onOpenFullStudio={() => setActiveTab('studio')}
@@ -479,8 +612,10 @@ export default function App() {
           </section>
         </main>
       )}
-      </Suspense>
+      </Suspense>}
+      <PrivacyFooter />
       <OfflineIndicator />
+      <GamepadDialogNavigator />
     </div>
     </ErrorBoundary>
   );

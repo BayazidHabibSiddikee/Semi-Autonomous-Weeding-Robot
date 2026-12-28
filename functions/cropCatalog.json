@@ -1,0 +1,10 @@
+[
+  {"id":"tomato","label":"Heirloom Tomatoes","minStage":1,"base":28,"demand":1.05},
+  {"id":"chili","label":"Red Chili Peppers","minStage":2,"base":36,"demand":1.2},
+  {"id":"flower","label":"Marigold Flowers","minStage":2,"base":24,"demand":1},
+  {"id":"eggplant","label":"Eggplant / Brinjal","minStage":3,"base":30,"demand":1.08},
+  {"id":"cabbage","label":"Cabbage","minStage":3,"base":26,"demand":1.02},
+  {"id":"corn","label":"Sweet Corn","minStage":4,"base":24,"demand":1},
+  {"id":"strawberry","label":"Strawberries","minStage":5,"base":45,"demand":1.16},
+  {"id":"lettuce","label":"Crisp Lettuce","minStage":4,"base":22,"demand":0.98}
+]

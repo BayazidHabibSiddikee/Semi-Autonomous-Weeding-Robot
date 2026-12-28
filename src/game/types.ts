@@ -183,15 +183,6 @@ export interface GameHudSnapshot {
   soilTractionPct?: number;
   effectiveMoisturePct?: number;
   slipRiskLabel?: string;
-  wheelSlipPct?: number;
-  windDriftDegPerSec?: number;
-  lateralSlipCm?: number;
-  lidarReachPct?: number;
-  activeDisasterId?: string;
-  activeDisasterName?: string;
-  disasterRemainingS?: number;
-  disasterAvoidanceCount?: number;
-  tractionLossEvents?: number;
   biomeRegionName?: string;
   biomeTempC?: number;
   biomeRainfallMmHr?: number;

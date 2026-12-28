@@ -1,7 +1,9 @@
+import { ModelObservationReplay } from './ModelObservationReplay';
+import { ModelVisionBench } from './ModelVisionBench';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { createStudioEnvironment } from '../rendering/studioEnvironment';
 import {
   Activity,
   AlertTriangle,
@@ -1734,10 +1736,8 @@ export const RoverEngineeringShop: React.FC<Props> = ({
     );
     sceneRef.current = scene;
 
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = envTex;
-    pmrem.dispose();
+    const envTarget = createStudioEnvironment(renderer);
+    scene.environment = envTarget.texture;
 
     const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 1.0);
     scene.add(hemiLight);
@@ -2141,7 +2141,7 @@ export const RoverEngineeringShop: React.FC<Props> = ({
         modularRigRef.current = null;
       }
       textures.dispose();
-      envTex.dispose();
+      envTarget.dispose();
       renderer.dispose();
       sceneRef.current = null;
       texturesRef.current = null;
@@ -2196,6 +2196,8 @@ export const RoverEngineeringShop: React.FC<Props> = ({
           : 'bg-white border border-emerald-900/12 rounded-xl overflow-hidden shadow-xs'
       }
     >
+      {fullStudio && <ModelObservationReplay />}
+      {fullStudio && <ModelVisionBench />}
       {/* Engineering Workbench Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-[#14231C] text-white border-b border-emerald-900/30 shrink-0">
         <div className="flex flex-wrap items-center gap-1">

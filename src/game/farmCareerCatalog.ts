@@ -1,4 +1,9 @@
+import { calculateFarmBill, FARM_BUDGET_RATES } from '../../functions/farmBudget.mjs';
 import { EstateFieldId } from './worldLayout';
+import { CropFieldId } from './types';
+import CROP_CATALOG from '../../functions/cropCatalog.json';
+import CAREER_LEVEL_DATA from '../../functions/careerLevels.json';
+import FARM_STAGE_RULES from '../../functions/farmStages.json';
 
 export type FarmStageNumber = 1 | 2 | 3 | 4 | 5;
 
@@ -15,6 +20,14 @@ export interface FarmStageSpec {
   requiredIntruders: number;
   completionBonusFc: number;
   features: string[];
+}
+
+function stageEconomy(stage: 2 | 3 | 4 | 5) {
+  const rule = FARM_STAGE_RULES[stage];
+  return {
+    unlockCostFc: rule.cost, requiredWeeds: rule.weeds, requiredHarvests: rule.harvests,
+    requiredIntruders: rule.intruders, completionBonusFc: rule.bonus,
+  };
 }
 
 export const FARM_STAGE_SPECS: FarmStageSpec[] = [
@@ -39,11 +52,7 @@ export const FARM_STAGE_SPECS: FarmStageSpec[] = [
     maxFleetBots: 2,
     maxPlots: 2,
     unlockedFieldIds: ['north', 'east'],
-    unlockCostFc: 180,
-    requiredWeeds: 12,
-    requiredHarvests: 3,
-    requiredIntruders: 0,
-    completionBonusFc: 140,
+    ...stageEconomy(2),
     features: ['Solar charging pad active', '2 rover deployment slots', 'Mud & slope traction physics'],
   },
   {
@@ -53,11 +62,7 @@ export const FARM_STAGE_SPECS: FarmStageSpec[] = [
     maxFleetBots: 4,
     maxPlots: 4,
     unlockedFieldIds: ['north', 'east', 'south', 'west'],
-    unlockCostFc: 420,
-    requiredWeeds: 35,
-    requiredHarvests: 10,
-    requiredIntruders: 0,
-    completionBonusFc: 280,
+    ...stageEconomy(3),
     features: ['Neighbor border crop defense', '4 rover cooperative slots', '915 MHz LoRa link telemetry'],
   },
   {
@@ -76,11 +81,7 @@ export const FARM_STAGE_SPECS: FarmStageSpec[] = [
       'west',
       'northwest',
     ],
-    unlockCostFc: 920,
-    requiredWeeds: 75,
-    requiredHarvests: 24,
-    requiredIntruders: 2,
-    completionBonusFc: 520,
+    ...stageEconomy(4),
     features: ['8 sectors + pond perimeter', '8 coordinated autonomous bots', 'Bulk supply contracts'],
   },
   {
@@ -103,14 +104,34 @@ export const FARM_STAGE_SPECS: FarmStageSpec[] = [
       'far_south',
       'far_west',
     ],
-    unlockCostFc: 1850,
-    requiredWeeds: 140,
-    requiredHarvests: 45,
-    requiredIntruders: 5,
-    completionBonusFc: 1100,
+    ...stageEconomy(5),
     features: ['All 12 sectors unlocked', '12-bot full autonomous swarm', 'Gateway resilience & full campus'],
   },
 ];
+
+export interface CareerLevelSpec {
+  level: number;
+  chapter: number;
+  title: string;
+  description: string;
+  requiredFarmStage: FarmStageNumber;
+  weeds: number;
+  harvests: number;
+  cropSalesFc: number;
+  cashReserveFc: number;
+  lifetimeEarningsFc: number;
+  extraParts: number;
+  requiredPartId?: string;
+  programWires: number;
+  rewardFc: number;
+}
+
+/** Ten one-at-a-time career levels layered over the five farm-size chapters. */
+export const FARM_CAREER_LEVELS = CAREER_LEVEL_DATA as CareerLevelSpec[];
+
+export function getNextCareerLevel(level: number): CareerLevelSpec | null {
+  return FARM_CAREER_LEVELS.find((spec) => spec.level === level + 1) ?? null;
+}
 
 export function getFarmStageSpec(stage: number): FarmStageSpec {
   const clamped = Math.max(1, Math.min(5, Math.round(stage))) as FarmStageNumber;
@@ -122,9 +143,70 @@ export function getNextFarmStageSpec(stage: number): FarmStageSpec | null {
   return getFarmStageSpec(stage + 1);
 }
 
+/** The career milestone that makes a land deed available. */
+export function getFarmStageCareerPrerequisite(stage: FarmStageNumber): number {
+  return stage === 1 ? 1 : FARM_STAGE_RULES[stage].level;
+}
+
 export type AgriRegionId = 'temperate' | 'himalayan' | 'tropical' | 'arid';
 export type AgriSeasonId = 'spring' | 'summer' | 'monsoon' | 'winter';
 export type EnvironmentalHazardId = 'normal' | 'drought' | 'flood' | 'heatwave' | 'frost';
+
+export type FarmCountryId = 'bangladesh' | 'india' | 'nepal' | 'united_states' | 'united_kingdom';
+
+/**
+ * Country presets are game-balance profiles, not real tax or accounting advice.
+ * Cost and tax values are expressed in Farm Coins so the career stays region-neutral.
+ */
+export interface FarmCountryEconomy {
+  id: FarmCountryId;
+  name: string;
+  dailyLaborPerPlotFc: number;
+  dailyWaterPerPlotFc: number;
+  dailyEnergyPerPlotFc: number;
+  monthlyLeasePerPlotFc: number;
+  monthlyPropertyTaxPerPlotFc: number;
+  salesTaxPct: number;
+  marketPriceMultiplier: number;
+  marketName: string;
+}
+
+const COUNTRY_MARKETS: Record<FarmCountryId,{name:string;marketPriceMultiplier:number;marketName:string}> = {
+  bangladesh:{name:'Bangladesh',marketPriceMultiplier:1,marketName:'Local Co-op Market'},
+  india:{name:'India',marketPriceMultiplier:1.08,marketName:'Regional Mandi'},
+  nepal:{name:'Nepal',marketPriceMultiplier:1.04,marketName:'District Market'},
+  united_states:{name:'United States',marketPriceMultiplier:1.35,marketName:'Farmers Market'},
+  united_kingdom:{name:'United Kingdom',marketPriceMultiplier:1.28,marketName:'County Produce Market'},
+};
+export const FARM_COUNTRY_ECONOMIES = Object.fromEntries(
+  (Object.keys(COUNTRY_MARKETS) as FarmCountryId[]).map(id=>{
+    const r=FARM_BUDGET_RATES[id];
+    return [id,{id,...COUNTRY_MARKETS[id],dailyLaborPerPlotFc:r.labor,dailyWaterPerPlotFc:r.water,
+      dailyEnergyPerPlotFc:r.energy,monthlyLeasePerPlotFc:r.lease,monthlyPropertyTaxPerPlotFc:r.propertyTax,salesTaxPct:r.salesTax}];
+  })
+) as Record<FarmCountryId,FarmCountryEconomy>;
+
+export interface FarmMonthlyBill {
+  laborFc: number;
+  waterFc: number;
+  energyFc: number;
+  landLeaseFc: number;
+  propertyTaxFc: number;
+  salesTaxFc: number;
+  equipmentMaintenanceFc: number;
+  arrearsFc: number;
+  totalDueFc: number;
+}
+
+export function estimateFarmMonthlyBill(
+  countryId: FarmCountryId,
+  plots: number,
+  monthlySalesFc: number,
+  equipmentCount: number,
+  arrearsFc = 0
+): FarmMonthlyBill {
+  return calculateFarmBill(countryId,plots,monthlySalesFc,equipmentCount,arrearsFc);
+}
 
 export interface BiomeVisualPalette {
   skyTintHex: number;
@@ -267,79 +349,10 @@ export const AGRICULTURAL_REGIONS: Record<AgriRegionId, RegionalEnvironmentSpec>
   },
 };
 
-export interface BiomeAdjustmentModifiers {
-  tempOffsetC: number;
-  phOffset: number;
-  elevationOffsetM: number;
-  rainfallOffsetMmHr: number;
-  irrigationBoostPct: number;
-}
-
-export const DEFAULT_BIOME_MODIFIERS: BiomeAdjustmentModifiers = {
-  tempOffsetC: 0,
-  phOffset: 0,
-  elevationOffsetM: 0,
-  rainfallOffsetMmHr: 0,
-  irrigationBoostPct: 0,
-};
-
-export interface BiomeTuningPreset {
-  id: string;
-  label: string;
-  summary: string;
-  modifiers: BiomeAdjustmentModifiers;
-}
-
-export const BIOME_TUNING_PRESETS: BiomeTuningPreset[] = [
-  {
-    id: 'baseline',
-    label: 'Regional Baseline',
-    summary: 'Unmodified climate, native soil pH, and natural seasonal rainfall.',
-    modifiers: { ...DEFAULT_BIOME_MODIFIERS },
-  },
-  {
-    id: 'drip_buffered',
-    label: 'Drip & pH Buffer',
-    summary: 'Precision drip moisture (+16% soil moisture) with balanced loam conditioning.',
-    modifiers: {
-      tempOffsetC: -1,
-      phOffset: 0.3,
-      elevationOffsetM: 0,
-      rainfallOffsetMmHr: 5,
-      irrigationBoostPct: 16,
-    },
-  },
-  {
-    id: 'thermal_shelter',
-    label: 'Microclimate Shelter',
-    summary: 'Moderates thermal spikes (-4°C) and stabilizes root-zone humidity.',
-    modifiers: {
-      tempOffsetC: -4,
-      phOffset: 0.2,
-      elevationOffsetM: 0,
-      rainfallOffsetMmHr: 3,
-      irrigationBoostPct: 10,
-    },
-  },
-  {
-    id: 'drain_mineral',
-    label: 'Drainage & Lime Trench',
-    summary: 'Drains excess monsoon water (-10 mm/h) and lifts acidic soil pH (+0.6) for high traction.',
-    modifiers: {
-      tempOffsetC: 0,
-      phOffset: 0.6,
-      elevationOffsetM: 0,
-      rainfallOffsetMmHr: -10,
-      irrigationBoostPct: 0,
-    },
-  },
-];
-
 export interface EffectiveEnvironmentPhysics {
   region: RegionalEnvironmentSpec;
   season: AgriSeasonId;
   hazard: EnvironmentalHazardId;
-  modifiers: BiomeAdjustmentModifiers;
   temperatureC: number;
   humidityPct: number;
   rainfallMmHr: number;
@@ -378,28 +391,19 @@ const SEASON_RAIN_MULT: Record<AgriSeasonId, number> = {
 export function computeEffectiveEnvironment(
   regionId: AgriRegionId,
   season: AgriSeasonId,
-  hazard: EnvironmentalHazardId,
-  modifiers: Partial<BiomeAdjustmentModifiers> = {}
+  hazard: EnvironmentalHazardId
 ): EffectiveEnvironmentPhysics {
   const region = AGRICULTURAL_REGIONS[regionId];
-  const appliedMods: BiomeAdjustmentModifiers = {
-    tempOffsetC: Math.max(-15, Math.min(15, Number(modifiers.tempOffsetC ?? 0))),
-    phOffset: Math.max(-2, Math.min(2, Number(modifiers.phOffset ?? 0))),
-    elevationOffsetM: Math.max(-600, Math.min(1200, Number(modifiers.elevationOffsetM ?? 0))),
-    rainfallOffsetMmHr: Math.max(-35, Math.min(35, Number(modifiers.rainfallOffsetMmHr ?? 0))),
-    irrigationBoostPct: Math.max(-30, Math.min(40, Number(modifiers.irrigationBoostPct ?? 0))),
-  };
-
-  let temp = region.baseTempC + SEASON_TEMP_DELTA[season] + appliedMods.tempOffsetC;
-  let rain = Math.max(0, region.baseRainfallMmHr * SEASON_RAIN_MULT[season] + appliedMods.rainfallOffsetMmHr);
+  let temp = region.baseTempC + SEASON_TEMP_DELTA[season];
+  let rain = region.baseRainfallMmHr * SEASON_RAIN_MULT[season];
   let humidity = region.baseHumidityPct + (season === 'monsoon' ? 14 : season === 'summer' ? -10 : 0);
 
   if (hazard === 'drought') {
-    rain = Math.max(0, appliedMods.rainfallOffsetMmHr);
+    rain = 0;
     humidity -= 22;
     temp += 5;
   } else if (hazard === 'flood') {
-    rain = Math.max(18, rain * 2.1 + 16);
+    rain = Math.max(28, rain * 2.2 + 18);
     humidity = Math.min(98, humidity + 18);
   } else if (hazard === 'heatwave') {
     temp += 10;
@@ -408,23 +412,9 @@ export function computeEffectiveEnvironment(
     temp -= 12;
   }
 
-  temp = Math.max(-18, Math.min(52, temp));
-  rain = Math.max(0, Math.min(60, rain));
-  const soilPh = Number(Math.max(4.2, Math.min(9.0, region.soilPh + appliedMods.phOffset)).toFixed(1));
-  const elevationM = Math.max(0, Math.min(4200, Math.round(region.elevationM + appliedMods.elevationOffsetM)));
-
-  humidity = Math.max(10, Math.min(99, Math.round(humidity + appliedMods.rainfallOffsetMmHr * 0.45)));
+  humidity = Math.max(10, Math.min(99, Math.round(humidity)));
   const soilMoisturePct = Math.round(
-    Math.max(
-      8,
-      Math.min(
-        98,
-        region.baseMoisturePct +
-          rain * 1.15 +
-          appliedMods.irrigationBoostPct -
-          Math.max(0, temp - 25) * 0.85
-      )
-    )
+    Math.max(8, Math.min(98, region.baseMoisturePct + rain * 1.15 - Math.max(0, temp - 25) * 0.85))
   );
 
   // Rolling/slip traction drops in loose dry sand (<20% moisture) or saturated mud (>70% moisture)
@@ -476,7 +466,7 @@ export function computeEffectiveEnvironment(
 
   // Barometric air density drop at high altitude slightly cools motors less via convection above 1,500m
   const elevationAirDensityPct = Math.round(
-    Math.max(62, Math.min(104, 100 * Math.exp(-elevationM / 8400)))
+    Math.max(68, Math.min(102, 100 * Math.exp(-region.elevationM / 8400)))
   );
   const batteryVoltageSagV = Number(((1 - batteryEfficiencyFactor) * 1.45).toFixed(2));
 
@@ -484,13 +474,12 @@ export function computeEffectiveEnvironment(
     region,
     season,
     hazard,
-    modifiers: appliedMods,
     temperatureC: Math.round(temp),
     humidityPct: humidity,
     rainfallMmHr: Math.round(rain),
     soilMoisturePct,
-    soilPh,
-    elevationM,
+    soilPh: region.soilPh,
+    elevationM: region.elevationM,
     elevationAirDensityPct,
     slopeDeg: region.slopeDeg,
     tractionMultiplier,
@@ -799,28 +788,28 @@ export function compareAllRegions(
 }
 
 export interface MarketCropQuote {
-  cropId: string;
+  cropId: CropFieldId;
   label: string;
   basePriceFc: number;
   demandMultiplier: number;
   unitLabel: string;
 }
 
-export const CROP_MARKET_QUOTES: MarketCropQuote[] = [
-  { cropId: 'tomato', label: 'Heirloom Tomatoes', basePriceFc: 28, demandMultiplier: 1.05, unitLabel: 'crate' },
-  { cropId: 'corn', label: 'Sweet Corn', basePriceFc: 24, demandMultiplier: 1.0, unitLabel: 'crate' },
-  { cropId: 'rice', label: 'Paddy Rice', basePriceFc: 32, demandMultiplier: 1.12, unitLabel: 'sack' },
-  { cropId: 'wheat', label: 'Winter Wheat', basePriceFc: 22, demandMultiplier: 0.95, unitLabel: 'sack' },
-  { cropId: 'chili', label: 'Red Chili Peppers', basePriceFc: 36, demandMultiplier: 1.2, unitLabel: 'crate' },
-  { cropId: 'potato', label: 'Highland Potatoes', basePriceFc: 26, demandMultiplier: 1.08, unitLabel: 'sack' },
-];
+export const CROP_MARKET_QUOTES: MarketCropQuote[] = CROP_CATALOG.map(crop => ({
+  cropId: crop.id as CropFieldId, label: crop.label, basePriceFc: crop.base,
+  demandMultiplier: crop.demand, unitLabel: 'crate',
+}));
+
+export const VERIFIED_CROP_CATALOG = CROP_CATALOG as Array<{
+  id: CropFieldId; label: string; minStage: number; base: number; demand: number;
+}>;
 
 export interface FarmContractSpec {
   id: string;
   minStage: FarmStageNumber;
   title: string;
   description: string;
-  metric: 'weedsCleared' | 'cropsHarvested' | 'intrudersDeterred';
+  metric: 'weedsCleared' | 'cropsHarvested' | 'cropsSold' | 'intrudersDeterred';
   targetValue: number;
   rewardFc: number;
 }
@@ -839,8 +828,8 @@ export const FARM_CONTRACTS: FarmContractSpec[] = [
     id: 'contract_first_harvest_crate',
     minStage: 1,
     title: 'First Market Harvest',
-    description: 'Harvest and sell 3 crop crates at the Farm Market.',
-    metric: 'cropsHarvested',
+    description: 'Harvest and sell 3 produce crates at the Farm Market.',
+    metric: 'cropsSold',
     targetValue: 3,
     rewardFc: 135,
   },

@@ -1,0 +1,27 @@
+1
+00:00:00,350 --> 00:00:10,000
+Start with a small farm. Plant, harvest and sell crops, then use what you earn to grow into the next stage.
+
+2
+00:00:10,350 --> 00:00:20,000
+Each career stage introduces new work and equipment. Make decisions about your farm budget, and learn why timing matters.
+
+3
+00:00:20,350 --> 00:00:30,000
+In Robot Studio, assemble a rover from components. Explore how parts fit together and how a design can move.
+
+4
+00:00:30,350 --> 00:00:40,000
+Open the engineering lab to examine a robot and explore its physical and electrical systems through interactive tools.
+
+5
+00:00:40,350 --> 00:00:50,000
+Model Lab lets you investigate engineering estimates. Change inputs and see how the predicted behavior responds.
+
+6
+00:00:50,350 --> 00:01:00,000
+Learning paths bring the ideas together. Explore lessons on robotics, control and machine learning as you work through the game.
+
+7
+00:01:00,350 --> 00:01:10,000
+AgriFarma brings farming, robotics and learning into one browser experience. Explore the project on GitHub and help shape what comes next.

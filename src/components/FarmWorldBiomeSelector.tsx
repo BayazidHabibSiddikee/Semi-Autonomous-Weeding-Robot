@@ -5,16 +5,12 @@ import {
   CloudRain,
   Compass,
   Coins,
-  Droplets,
   FastForward,
-  FlaskConical,
   Gauge,
   MapPin,
   Mountain,
-  Pause,
   Play,
-  RotateCcw,
-  Sliders,
+  Pause,
   Sprout,
   Thermometer,
   X,
@@ -23,7 +19,6 @@ import {
   AGRICULTURAL_REGIONS,
   AgriRegionId,
   AgriSeasonId,
-  BIOME_TUNING_PRESETS,
   CROP_AGRONOMY_PROFILES,
   EnvironmentalHazardId,
   computeEffectiveEnvironment,
@@ -60,25 +55,14 @@ export const FarmWorldBiomeSelector: React.FC<Props> = ({
 }) => {
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
-  const baselineEnv = useMemo(
-    () => computeEffectiveEnvironment(career.activeRegion, career.activeSeason, career.activeHazard),
-    [career.activeRegion, career.activeSeason, career.activeHazard]
-  );
-
   const activeEnv = useMemo(
     () =>
       computeEffectiveEnvironment(
         career.activeRegion,
         career.activeSeason,
-        career.activeHazard,
-        career.biomeModifiers
+        career.activeHazard
       ),
-    [career.activeRegion, career.activeSeason, career.activeHazard, career.biomeModifiers]
-  );
-
-  const baselineCropEval = useMemo(
-    () => evaluateCropSuitability(activeFieldType, baselineEnv),
-    [activeFieldType, baselineEnv]
+    [career.activeRegion, career.activeSeason, career.activeHazard]
   );
 
   const activeCropEval = useMemo(
@@ -96,21 +80,9 @@ export const FarmWorldBiomeSelector: React.FC<Props> = ({
 
   if (!open) return null;
 
-  const mods = career.biomeModifiers;
-  const hasModifiers =
-    mods.tempOffsetC !== 0 ||
-    mods.phOffset !== 0 ||
-    mods.elevationOffsetM !== 0 ||
-    mods.rainfallOffsetMmHr !== 0 ||
-    mods.irrigationBoostPct !== 0;
-
-  const tractionDeltaPct = Math.round((activeEnv.tractionMultiplier - baselineEnv.tractionMultiplier) * 100);
-  const yieldDeltaPct = activeCropEval.scorePct - baselineCropEval.scorePct;
-  const harvestFc = Math.max(12, Math.round(28 * activeCropEval.yieldMultiplier));
-
-  const handleEstablishOrSwitch = (regionId: AgriRegionId) => {
+  const handleEstablishOrSwitch = async (regionId: AgriRegionId) => {
     const reg = AGRICULTURAL_REGIONS[regionId];
-    const result = careerEconomyStore.establishRegionFarm(regionId);
+    const result = await careerEconomyStore.establishRegionFarm(regionId);
     if (!result.ok) {
       setFeedback({ kind: 'err', text: result.reason ?? 'Unable to establish regional farm.' });
       return;
@@ -142,25 +114,10 @@ export const FarmWorldBiomeSelector: React.FC<Props> = ({
     onLogEvent?.(`[Climate] Season shifted to ${nextSeason} in ${activeEnv.region.name}.`);
   };
 
-  const handleFieldAction = (
-    action: 'irrigate_surge' | 'amend_lime' | 'amend_sulfur' | 'drainage_trench'
-  ) => {
-    const res = careerEconomyStore.applyBiomeFieldAction(action);
-    if (!res.ok) {
-      setFeedback({ kind: 'err', text: res.reason ?? 'Insufficient Farm Coins.' });
-      return;
-    }
-    setFeedback({
-      kind: 'ok',
-      text: `${res.summary} (-${res.costFc} FC). Live traction & crop yield updated.`,
-    });
-    onLogEvent?.(`[Agronomy] ${res.summary} (-${res.costFc} FC).`);
-  };
-
   return (
     <section
       aria-label="Regional Agricultural Biome Selector"
-      className="pointer-events-auto absolute top-16 left-4 right-4 lg:left-4 lg:right-auto z-30 w-auto lg:w-[min(920px,calc(100vw-2rem))] max-h-[calc(100%-88px)] overflow-y-auto rounded-xl border border-white/15 bg-[#0d1714]/96 backdrop-blur-md text-white shadow-2xl"
+      className="pointer-events-auto absolute top-16 left-4 right-4 lg:left-4 lg:right-auto z-30 w-auto lg:w-[min(860px,calc(100vw-2rem))] max-h-[calc(100%-88px)] overflow-y-auto rounded-xl border border-white/15 bg-[#0d1714]/95 backdrop-blur-md text-white shadow-2xl"
     >
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-white/10">
@@ -168,12 +125,11 @@ export const FarmWorldBiomeSelector: React.FC<Props> = ({
           <div className="flex items-center gap-2">
             <Compass className="w-4 h-4 text-emerald-300 shrink-0" />
             <h3 className="text-sm font-semibold text-white">
-              Regional Agricultural Biome &amp; Agronomy Studio
+              Regional Agricultural Biome Selector
             </h3>
           </div>
           <p className="mt-0.5 text-[11px] text-slate-300">
-            {career.establishedRegions.length}/4 regions established · Water Reserve{' '}
-            <span className="font-mono tabular-nums text-sky-300">{career.waterReserveL} L</span> ·{' '}
+            Establish farms across 4 climate regions · {career.establishedRegions.length}/4 regions established ·{' '}
             <span className="font-mono tabular-nums text-amber-300">{career.coins} FC available</span>
           </p>
         </div>
@@ -284,232 +240,13 @@ export const FarmWorldBiomeSelector: React.FC<Props> = ({
                   : 'border-white/15 bg-white/8 hover:bg-white/15 text-slate-200'
               }`}
             >
-              {autoCycleSeasons ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              {autoCycleSeasons ? (
+                <Pause className="w-3.5 h-3.5" />
+              ) : (
+                <Play className="w-3.5 h-3.5" />
+              )}
               <span>{autoCycleSeasons ? 'Auto-Cycle On' : 'Auto-Cycle'}</span>
             </button>
-          </div>
-        </div>
-
-        {/* Regional Parameter Presets, Field Amendments & Sliders */}
-        <div className="rounded-lg border border-emerald-400/25 bg-emerald-950/25 p-3.5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Sliders className="w-4 h-4 text-emerald-300 shrink-0" />
-              <span className="text-xs font-semibold text-white">
-                Biome Parameter Tuning, Irrigation &amp; Soil Amendments
-              </span>
-            </div>
-
-            {hasModifiers && (
-              <button
-                type="button"
-                onClick={() => {
-                  careerEconomyStore.resetBiomeModifiers();
-                  setFeedback({
-                    kind: 'ok',
-                    text: `Reset climate & soil offsets back to ${activeEnv.region.name} baseline.`,
-                  });
-                }}
-                className="px-2 py-1 rounded border border-white/15 bg-white/8 hover:bg-white/15 text-[11px] font-medium text-slate-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-              >
-                <RotateCcw className="w-3 h-3" />
-                <span>Reset Baseline</span>
-              </button>
-            )}
-          </div>
-
-          {/* Preset Selector Strip */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-            {BIOME_TUNING_PRESETS.map((preset) => {
-              const isSelected =
-                mods.tempOffsetC === preset.modifiers.tempOffsetC &&
-                mods.phOffset === preset.modifiers.phOffset &&
-                mods.elevationOffsetM === preset.modifiers.elevationOffsetM &&
-                mods.rainfallOffsetMmHr === preset.modifiers.rainfallOffsetMmHr &&
-                mods.irrigationBoostPct === preset.modifiers.irrigationBoostPct;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => {
-                    careerEconomyStore.setBiomeModifiers(preset.modifiers);
-                    setFeedback({ kind: 'ok', text: `Applied preset: ${preset.label}.` });
-                  }}
-                  title={preset.summary}
-                  className={`text-left px-2.5 py-2 rounded-md border text-[11px] cursor-pointer transition-colors ${
-                    isSelected
-                      ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100 font-semibold'
-                      : 'border-white/12 bg-white/[0.04] hover:bg-white/10 text-slate-200'
-                  }`}
-                >
-                  <div className="truncate">{preset.label}</div>
-                  <div className="text-[10px] text-slate-400 font-normal truncate mt-0.5">
-                    {preset.summary}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Agronomic Field Actions (Cost FC / Water Reserve) */}
-          <div className="flex flex-wrap items-center gap-2 pt-0.5">
-            <button
-              type="button"
-              onClick={() => handleFieldAction('irrigate_surge')}
-              className="px-2.5 py-1.5 rounded-md border border-sky-400/45 bg-sky-500/15 hover:bg-sky-500/25 text-sky-100 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <Droplets className="w-3.5 h-3.5 text-sky-300" />
-              <span>Drip Irrigation (+14% Moist · {career.waterReserveL >= 40 ? '10 FC + 40L' : '18 FC'})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleFieldAction('amend_lime')}
-              className="px-2.5 py-1.5 rounded-md border border-emerald-400/45 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-100 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <FlaskConical className="w-3.5 h-3.5 text-emerald-300" />
-              <span>Apply Lime (+0.5 pH · 20 FC)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleFieldAction('amend_sulfur')}
-              className="px-2.5 py-1.5 rounded-md border border-amber-400/45 bg-amber-500/15 hover:bg-amber-500/25 text-amber-100 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <FlaskConical className="w-3.5 h-3.5 text-amber-300" />
-              <span>Apply Sulfur (-0.5 pH · 20 FC)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleFieldAction('drainage_trench')}
-              className="px-2.5 py-1.5 rounded-md border border-cyan-400/45 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-100 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <CloudRain className="w-3.5 h-3.5 text-cyan-300" />
-              <span>Drainage Trench (-16 mm/h · 24 FC)</span>
-            </button>
-          </div>
-
-          {/* 4 Live Sliders: Temperature, Soil pH, Elevation, Rainfall */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
-            <label className="rounded-md border border-white/10 bg-black/25 p-2.5 text-[11px] space-y-1.5">
-              <div className="flex items-center justify-between font-mono tabular-nums">
-                <span className="text-slate-300 inline-flex items-center gap-1">
-                  <Thermometer className="w-3 h-3 text-amber-300" />
-                  Temperature
-                </span>
-                <span className="font-semibold text-white">
-                  {activeEnv.temperatureC}°C ({mods.tempOffsetC >= 0 ? `+${mods.tempOffsetC}` : mods.tempOffsetC})
-                </span>
-              </div>
-              <input
-                aria-label="Adjust biome temperature offset"
-                type="range"
-                min={-14}
-                max={14}
-                step={1}
-                value={mods.tempOffsetC}
-                onChange={(e) => careerEconomyStore.setBiomeModifiers({ tempOffsetC: Number(e.target.value) })}
-                className="w-full accent-amber-400 cursor-pointer"
-              />
-            </label>
-
-            <label className="rounded-md border border-white/10 bg-black/25 p-2.5 text-[11px] space-y-1.5">
-              <div className="flex items-center justify-between font-mono tabular-nums">
-                <span className="text-slate-300 inline-flex items-center gap-1">
-                  <FlaskConical className="w-3 h-3 text-emerald-300" />
-                  Soil pH
-                </span>
-                <span className="font-semibold text-emerald-200">
-                  {activeEnv.soilPh.toFixed(1)} ({mods.phOffset >= 0 ? `+${mods.phOffset.toFixed(1)}` : mods.phOffset.toFixed(1)})
-                </span>
-              </div>
-              <input
-                aria-label="Adjust soil pH offset"
-                type="range"
-                min={-1.8}
-                max={1.8}
-                step={0.1}
-                value={mods.phOffset}
-                onChange={(e) => careerEconomyStore.setBiomeModifiers({ phOffset: Number(e.target.value) })}
-                className="w-full accent-emerald-400 cursor-pointer"
-              />
-            </label>
-
-            <label className="rounded-md border border-white/10 bg-black/25 p-2.5 text-[11px] space-y-1.5">
-              <div className="flex items-center justify-between font-mono tabular-nums">
-                <span className="text-slate-300 inline-flex items-center gap-1">
-                  <Mountain className="w-3 h-3 text-slate-300" />
-                  Elevation
-                </span>
-                <span className="font-semibold text-white">
-                  {activeEnv.elevationM} m ({mods.elevationOffsetM >= 0 ? `+${mods.elevationOffsetM}` : mods.elevationOffsetM})
-                </span>
-              </div>
-              <input
-                aria-label="Adjust biome elevation offset"
-                type="range"
-                min={-500}
-                max={1200}
-                step={50}
-                value={mods.elevationOffsetM}
-                onChange={(e) => careerEconomyStore.setBiomeModifiers({ elevationOffsetM: Number(e.target.value) })}
-                className="w-full accent-slate-300 cursor-pointer"
-              />
-            </label>
-
-            <label className="rounded-md border border-white/10 bg-black/25 p-2.5 text-[11px] space-y-1.5">
-              <div className="flex items-center justify-between font-mono tabular-nums">
-                <span className="text-slate-300 inline-flex items-center gap-1">
-                  <CloudRain className="w-3 h-3 text-sky-300" />
-                  Rainfall
-                </span>
-                <span className="font-semibold text-sky-200">
-                  {activeEnv.rainfallMmHr} mm/h ({mods.rainfallOffsetMmHr >= 0 ? `+${mods.rainfallOffsetMmHr}` : mods.rainfallOffsetMmHr})
-                </span>
-              </div>
-              <input
-                aria-label="Adjust biome rainfall offset"
-                type="range"
-                min={-35}
-                max={30}
-                step={1}
-                value={mods.rainfallOffsetMmHr}
-                onChange={(e) =>
-                  careerEconomyStore.setBiomeModifiers({ rainfallOffsetMmHr: Number(e.target.value) })
-                }
-                className="w-full accent-sky-400 cursor-pointer"
-              />
-            </label>
-          </div>
-
-          {/* Live Impact Readout: Rover Traction vs Crop Yield */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 text-[11px] font-mono tabular-nums">
-            <div className="rounded-md border border-white/10 bg-black/30 px-3 py-2 flex items-center justify-between">
-              <span className="text-slate-300">Rover Traction Impact</span>
-              <span className="font-semibold text-cyan-200">
-                {Math.round(activeEnv.tractionMultiplier * 100)}%
-                {tractionDeltaPct !== 0 && (
-                  <span className={tractionDeltaPct > 0 ? ' text-emerald-300' : ' text-rose-300'}>
-                    {' '}
-                    ({tractionDeltaPct > 0 ? `+${tractionDeltaPct}` : tractionDeltaPct}%)
-                  </span>
-                )}
-              </span>
-            </div>
-            <div className="rounded-md border border-white/10 bg-black/30 px-3 py-2 flex items-center justify-between">
-              <span className="text-slate-300">{activeCropEval.label} Yield Fit</span>
-              <span className="font-semibold text-emerald-200">
-                {activeCropEval.scorePct}% ({activeCropEval.yieldMultiplier.toFixed(2)}× · {harvestFc} FC)
-                {yieldDeltaPct !== 0 && (
-                  <span className={yieldDeltaPct > 0 ? ' text-emerald-300' : ' text-rose-300'}>
-                    {' '}
-                    ({yieldDeltaPct > 0 ? `+${yieldDeltaPct}` : yieldDeltaPct}%)
-                  </span>
-                )}
-              </span>
-            </div>
-            <div className="rounded-md border border-white/10 bg-black/30 px-3 py-2 flex items-center justify-between">
-              <span className="text-slate-300">Limiting Factor</span>
-              <span className="font-semibold text-amber-200">{activeCropEval.limitingFactor}</span>
-            </div>
           </div>
         </div>
 
@@ -520,8 +257,7 @@ export const FarmWorldBiomeSelector: React.FC<Props> = ({
             const simEnv = computeEffectiveEnvironment(
               regionId,
               career.activeSeason,
-              career.activeHazard,
-              career.activeRegion === regionId ? career.biomeModifiers : undefined
+              career.activeHazard
             );
             const isActive = career.activeRegion === regionId;
             const isEstablished = career.establishedRegions.includes(regionId);
@@ -552,7 +288,7 @@ export const FarmWorldBiomeSelector: React.FC<Props> = ({
                       </div>
                     </div>
                     <span className="text-[11px] font-mono tabular-nums text-slate-300 whitespace-nowrap">
-                      {simEnv.elevationM}m · {reg.slopeDeg}°
+                      {reg.elevationM}m · {reg.slopeDeg}°
                     </span>
                   </div>
 
@@ -578,7 +314,9 @@ export const FarmWorldBiomeSelector: React.FC<Props> = ({
                     </div>
                   </div>
 
-                  <p className="text-[11px] text-slate-300 leading-snug">{reg.engineeringSummary}</p>
+                  <p className="text-[11px] text-slate-300 leading-snug">
+                    {reg.engineeringSummary}
+                  </p>
                 </div>
 
                 <div className="flex items-center justify-between gap-2 pt-1">

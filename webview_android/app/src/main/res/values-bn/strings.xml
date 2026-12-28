@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">AgriFarma</string>
+    <string name="configure_url">AgriFarma খুলতে চালু থাকা গেমের HTTPS ঠিকানা দিয়ে agriWebUrl কনফিগার করুন।</string>
+    <string name="privacy_button">বিজ্ঞাপনের গোপনীয়তা সেটিংস</string>
+    <string name="privacy_loading">গোপনীয়তা সেটিংস লোড হচ্ছে।</string>
+    <string name="privacy_unavailable">গোপনীয়তা সেটিংস এখন পাওয়া যাচ্ছে না। আবার চেষ্টা করুন।</string>
+    <string name="privacy_not_required">বিজ্ঞাপনের জন্য অতিরিক্ত গোপনীয়তা সেটিংস প্রয়োজন নেই।</string>
+</resources>

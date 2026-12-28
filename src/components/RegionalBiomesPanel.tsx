@@ -47,10 +47,9 @@ export const RegionalBiomesPanel: React.FC<Props> = ({
       computeEffectiveEnvironment(
         career.activeRegion,
         career.activeSeason,
-        career.activeHazard,
-        career.biomeModifiers
+        career.activeHazard
       ),
-    [career.activeRegion, career.activeSeason, career.activeHazard, career.biomeModifiers]
+    [career.activeRegion, career.activeSeason, career.activeHazard]
   );
 
   const regionalComparisons = useMemo(
@@ -78,8 +77,8 @@ export const RegionalBiomesPanel: React.FC<Props> = ({
 
   const [regionNotice, setRegionNotice] = React.useState<string | null>(null);
 
-  const handleSelectRegion = (regionId: AgriRegionId) => {
-    const res = careerEconomyStore.establishRegionFarm(regionId);
+  const handleSelectRegion = async (regionId: AgriRegionId) => {
+    const res = await careerEconomyStore.establishRegionFarm(regionId);
     if (!res.ok) {
       setRegionNotice(res.reason ?? 'Insufficient Farm Coins.');
       return;

@@ -10,20 +10,15 @@ export type SnapGridPartCategory =
 
 export type BotHardwareCapability =
   | 'axles'
-  | 'tracked_drive'
   | 'steering'
   | 'hinges'
-  | 'manipulator'
   | 'opencv'
   | 'lidar'
-  | 'ultrasonic'
   | 'surveillance'
   | 'soil'
   | 'laser'
   | 'pump'
   | 'harvester'
-  | 'pruner'
-  | 'planter'
   | 'deterrent';
 
 export type SnapGridPartId =
@@ -34,15 +29,9 @@ export type SnapGridPartId =
   | 'powered_axle'
   | 'steering_hinge'
   | 'tool_arm_hinge'
-  | 'articulated_arm_boom'
-  | 'telescopic_arm_extension'
-  | 'rotary_wrist_hinge'
   | 'field_wheel_std'
   | 'mud_cleat_wheel'
   | 'heavy_track_pod'
-  | 'twin_bogie_track'
-  | 'tracked_drive_base_std'
-  | 'tracked_drive_base_heavy'
   | 'battery_pack_24v'
   | 'battery_pack_48v'
   | 'solar_panel_wing'
@@ -50,15 +39,11 @@ export type SnapGridPartId =
   | 'jetson_ai_core'
   | 'opencv_stereo_cam'
   | 'lidar_360_unit'
-  | 'ultrasonic_sonar_array'
   | 'surveillance_dome'
   | 'soil_probe_sensor'
   | 'laser_zapper_head'
   | 'irrigation_pump_nozzle'
   | 'crop_harvester_scoop'
-  | 'articulated_claw_cutter'
-  | 'precision_pruner_effector'
-  | 'soil_auger_planter'
   | 'deterrent_horn_beacon';
 
 export interface SnapGridPartSpec {
@@ -75,9 +60,6 @@ export interface SnapGridPartSpec {
   torqueNm?: number;
   tractionBonus?: number;
   wheelRadiusM?: number;
-  isTrackedDriveBase?: boolean;
-  armReachBonusM?: number;
-  armDofCount?: number;
   jointKind: 'fixed' | 'axle' | 'hinge';
   capability?: BotHardwareCapability;
   colorHex: string;
@@ -190,60 +172,6 @@ export const SNAP_GRID_PART_CATALOG: Record<SnapGridPartId, SnapGridPartSpec> = 
     dimensionsCells: [0.65, 0.65, 0.9],
     description: 'High-torque servo hinge for raising/lowering weeders, scoops, and probes.',
   },
-  articulated_arm_boom: {
-    id: 'articulated_arm_boom',
-    name: 'Dual-DOF Articulated Boom',
-    shortName: 'Arm Boom',
-    category: 'Axles & Hinges',
-    costFc: 110,
-    starterUnlocked: false,
-    massKg: 1.55,
-    powerDrawW: 20,
-    torqueNm: 22,
-    armReachBonusM: 0.42,
-    armDofCount: 2,
-    jointKind: 'hinge',
-    capability: 'manipulator',
-    colorHex: '#F97316',
-    dimensionsCells: [0.58, 0.85, 1.15],
-    description: 'Twin-link hydraulic/servo boom extending tool reach across raised crop ridges.',
-  },
-  telescopic_arm_extension: {
-    id: 'telescopic_arm_extension',
-    name: 'Telescopic Linear Reach Mast',
-    shortName: 'Reach Mast',
-    category: 'Axles & Hinges',
-    costFc: 90,
-    starterUnlocked: false,
-    massKg: 1.3,
-    powerDrawW: 16,
-    torqueNm: 14,
-    armReachBonusM: 0.46,
-    armDofCount: 1,
-    jointKind: 'hinge',
-    capability: 'manipulator',
-    colorHex: '#0EA5E9',
-    dimensionsCells: [0.46, 0.56, 1.25],
-    description: 'Prismatic telescoping actuator extending arm reach into dense crop canopies.',
-  },
-  rotary_wrist_hinge: {
-    id: 'rotary_wrist_hinge',
-    name: '360° Rotary Tool Wrist',
-    shortName: 'Rotary Wrist',
-    category: 'Axles & Hinges',
-    costFc: 95,
-    starterUnlocked: false,
-    massKg: 0.95,
-    powerDrawW: 14,
-    torqueNm: 15,
-    armReachBonusM: 0.24,
-    armDofCount: 1,
-    jointKind: 'hinge',
-    capability: 'manipulator',
-    colorHex: '#FB923C',
-    dimensionsCells: [0.55, 0.62, 0.62],
-    description: 'Precision rotary wrist joint enabling multi-angle weeding, pruning, and harvesting.',
-  },
   field_wheel_std: {
     id: 'field_wheel_std',
     name: 'All-Terrain Lug Wheel',
@@ -288,65 +216,9 @@ export const SNAP_GRID_PART_CATALOG: Record<SnapGridPartId, SnapGridPartSpec> = 
     tractionBonus: 0.28,
     wheelRadiusM: 0.18,
     jointKind: 'axle',
-    capability: 'tracked_drive',
     colorHex: '#27272A',
     dimensionsCells: [0.72, 0.75, 1.25],
     description: 'Heavy-duty rubber crawler track built for steep Himalayan terraces and mud.',
-  },
-  twin_bogie_track: {
-    id: 'twin_bogie_track',
-    name: 'Dual-Bogie Alpine Track',
-    shortName: 'Alpine Track',
-    category: 'Wheels & Tracks',
-    costFc: 195,
-    starterUnlocked: false,
-    massKg: 4.3,
-    powerDrawW: 10,
-    tractionBonus: 0.38,
-    wheelRadiusM: 0.21,
-    jointKind: 'axle',
-    capability: 'tracked_drive',
-    colorHex: '#18181B',
-    dimensionsCells: [0.82, 0.85, 1.38],
-    description: 'Articulated twin-bogie suspension crawler maximizing contact patch on 16°+ slopes and deep clay.',
-  },
-  tracked_drive_base_std: {
-    id: 'tracked_drive_base_std',
-    name: 'Modular Crawler Track Base',
-    shortName: 'Track Base',
-    category: 'Wheels & Tracks',
-    costFc: 0,
-    starterUnlocked: true,
-    massKg: 3.1,
-    powerDrawW: 26,
-    torqueNm: 24,
-    tractionBonus: 0.34,
-    wheelRadiusM: 0.17,
-    isTrackedDriveBase: true,
-    jointKind: 'axle',
-    capability: 'tracked_drive',
-    colorHex: '#1E293B',
-    dimensionsCells: [0.86, 0.72, 1.56],
-    description: 'Complete bolt-on differential crawler drive base with integrated drive motor, idler, and cleated belt.',
-  },
-  tracked_drive_base_heavy: {
-    id: 'tracked_drive_base_heavy',
-    name: 'Twin-Bogie Track Carrier Base',
-    shortName: 'Heavy Track Base',
-    category: 'Wheels & Tracks',
-    costFc: 185,
-    starterUnlocked: false,
-    massKg: 4.9,
-    powerDrawW: 36,
-    torqueNm: 42,
-    tractionBonus: 0.46,
-    wheelRadiusM: 0.21,
-    isTrackedDriveBase: true,
-    jointKind: 'axle',
-    capability: 'tracked_drive',
-    colorHex: '#0F172A',
-    dimensionsCells: [0.95, 0.84, 1.82],
-    description: 'Wide-stance industrial dual-bogie crawler base engineered for steep mountain terraces and heavy arms.',
   },
   battery_pack_24v: {
     id: 'battery_pack_24v',
@@ -451,21 +323,6 @@ export const SNAP_GRID_PART_CATALOG: Record<SnapGridPartId, SnapGridPartSpec> = 
     dimensionsCells: [0.62, 0.52, 0.62],
     description: 'Measures 360° obstacle distance and clear turn corridors in Robot Studio.',
   },
-  ultrasonic_sonar_array: {
-    id: 'ultrasonic_sonar_array',
-    name: '40kHz Ultrasonic Sonar Array',
-    shortName: 'Ultrasonic Pod',
-    category: 'Sensors & Vision',
-    costFc: 0,
-    starterUnlocked: true,
-    massKg: 0.35,
-    powerDrawW: 3,
-    jointKind: 'fixed',
-    capability: 'ultrasonic',
-    colorHex: '#0EA5E9',
-    dimensionsCells: [0.92, 0.36, 0.48],
-    description: 'Triple-sector acoustic sonar bumper (Left / Center / Right) for close-range obstacle avoidance.',
-  },
   surveillance_dome: {
     id: 'surveillance_dome',
     name: '360° Security Patrol Dome',
@@ -541,60 +398,6 @@ export const SNAP_GRID_PART_CATALOG: Record<SnapGridPartId, SnapGridPartSpec> = 
     dimensionsCells: [0.95, 0.68, 0.9],
     description: 'Harvests mature crop rows directly into market crates for Farm Coins.',
   },
-  articulated_claw_cutter: {
-    id: 'articulated_claw_cutter',
-    name: 'Articulated Shear & Gripper Arm',
-    shortName: 'Shear Claw',
-    category: 'Agri Tools',
-    costFc: 145,
-    starterUnlocked: false,
-    massKg: 1.9,
-    powerDrawW: 28,
-    torqueNm: 16,
-    armReachBonusM: 0.26,
-    armDofCount: 1,
-    jointKind: 'hinge',
-    capability: 'harvester',
-    colorHex: '#D97706',
-    dimensionsCells: [0.72, 0.65, 1.05],
-    description: 'Servo-driven end-effector claw that snips woody weeds and plucks ripe produce.',
-  },
-  precision_pruner_effector: {
-    id: 'precision_pruner_effector',
-    name: 'Canopy Pruner & Pollinator Head',
-    shortName: 'Pruner Head',
-    category: 'Agri Tools',
-    costFc: 115,
-    starterUnlocked: false,
-    massKg: 1.45,
-    powerDrawW: 22,
-    torqueNm: 12,
-    armReachBonusM: 0.28,
-    armDofCount: 1,
-    jointKind: 'hinge',
-    capability: 'pruner',
-    colorHex: '#10B981',
-    dimensionsCells: [0.64, 0.58, 0.96],
-    description: 'Articulated micro-trimmer and vibration brush that prunes blighted shoots and pollinates blossoms.',
-  },
-  soil_auger_planter: {
-    id: 'soil_auger_planter',
-    name: 'Articulated Auger & Seed Injector',
-    shortName: 'Seed Auger',
-    category: 'Agri Tools',
-    costFc: 125,
-    starterUnlocked: false,
-    massKg: 1.8,
-    powerDrawW: 26,
-    torqueNm: 20,
-    armReachBonusM: 0.22,
-    armDofCount: 1,
-    jointKind: 'hinge',
-    capability: 'planter',
-    colorHex: '#8B5CF6',
-    dimensionsCells: [0.58, 0.92, 0.68],
-    description: 'Plunging spiral soil auger and seed cartridge injector for automated spot reseeding and feeding.',
-  },
   deterrent_horn_beacon: {
     id: 'deterrent_horn_beacon',
     name: 'Acoustic & Strobe Deterrent',
@@ -613,6 +416,31 @@ export const SNAP_GRID_PART_CATALOG: Record<SnapGridPartId, SnapGridPartSpec> = 
 };
 
 export const SNAP_GRID_PART_LIST: SnapGridPartSpec[] = Object.values(SNAP_GRID_PART_CATALOG);
+
+/** Progressive equipment tiers. Values are career stages, not technical compatibility. */
+export const SNAP_GRID_PART_MIN_STAGE: Partial<Record<SnapGridPartId, 2 | 3 | 4 | 5>> = {
+  armored_bumper: 2,
+  sensor_mast_tall: 2,
+  steering_hinge: 2,
+  tool_arm_hinge: 2,
+  mud_cleat_wheel: 2,
+  battery_pack_24v: 2,
+  solar_panel_wing: 2,
+  opencv_stereo_cam: 2,
+  irrigation_pump_nozzle: 2,
+  deterrent_horn_beacon: 2,
+  heavy_track_pod: 3,
+  battery_pack_48v: 3,
+  lidar_360_unit: 3,
+  soil_probe_sensor: 3,
+  crop_harvester_scoop: 3,
+  jetson_ai_core: 4,
+  surveillance_dome: 5,
+};
+
+export function getSnapGridPartMinStage(partId: SnapGridPartId): number {
+  return SNAP_GRID_PART_MIN_STAGE[partId] ?? 1;
+}
 
 export interface SnapGridBlock {
   id: string;
@@ -633,17 +461,16 @@ export interface SnapGridEngineeringReport {
   disconnectedBlockIds: string[];
   poweredAxleCount: number;
   wheelCount: number;
-  trackCount: number;
-  trackedBaseCount: number;
   hingeCount: number;
-  armDofCount: number;
-  armReachM: number;
-  armPayloadCapacityKg: number;
-  armSweepAreaM2: number;
   availableTorqueNm: number;
+  wheelRadiusM: number;
+  wheelTrackM: number;
+  wheelBaseM: number;
   requiredTorqueNm: number;
   torqueHeadroomRatio: number;
   continuousPowerDrawW: number;
+  auxiliaryPowerDrawW: number;
+  toolPowerW: number;
   solarChargeW: number;
   netPowerDrawW: number;
   batteryCapacityWh: number;
@@ -677,98 +504,6 @@ export function createStarterSnapGridBlocks(): SnapGridBlock[] {
     { id: 'blk_wheel_rr', partId: 'field_wheel_std', gx: 2, gy: 1, gz: -1, rotY90: 0 },
   ];
 }
-
-export function createTrackedBasePresetBlocks(): SnapGridBlock[] {
-  return [
-    { id: 'blk_core', partId: 'chassis_core_hub', gx: 0, gy: 1, gz: 0, rotY90: 0 },
-    { id: 'blk_rail_fwd', partId: 'frame_beam_1u', gx: 0, gy: 1, gz: 1, rotY90: 0 },
-    { id: 'blk_rail_aft', partId: 'frame_beam_1u', gx: 0, gy: 1, gz: -1, rotY90: 0 },
-    { id: 'blk_rib_l', partId: 'frame_beam_1u', gx: -1, gy: 1, gz: 0, rotY90: 0 },
-    { id: 'blk_rib_r', partId: 'frame_beam_1u', gx: 1, gy: 1, gz: 0, rotY90: 0 },
-    { id: 'blk_trk_l', partId: 'tracked_drive_base_std', gx: -2, gy: 1, gz: 0, rotY90: 0 },
-    { id: 'blk_trk_r', partId: 'tracked_drive_base_std', gx: 2, gy: 1, gz: 0, rotY90: 0 },
-    { id: 'blk_mcu', partId: 'esp32_controller', gx: 0, gy: 2, gz: 0, rotY90: 0 },
-    { id: 'blk_bat', partId: 'battery_pack_24v', gx: 0, gy: 2, gz: -1, rotY90: 0 },
-    { id: 'blk_cam', partId: 'opencv_stereo_cam', gx: 0, gy: 2, gz: 1, rotY90: 0 },
-    { id: 'blk_laser', partId: 'laser_zapper_head', gx: 0, gy: 0, gz: 1, rotY90: 0 },
-  ];
-}
-
-export function createTrackedManipulatorPresetBlocks(): SnapGridBlock[] {
-  return [
-    { id: 'blk_core', partId: 'chassis_core_hub', gx: 0, gy: 1, gz: 0, rotY90: 0 },
-    { id: 'blk_rail_fwd', partId: 'frame_beam_1u', gx: 0, gy: 1, gz: 1, rotY90: 0 },
-    { id: 'blk_rail_aft', partId: 'frame_beam_1u', gx: 0, gy: 1, gz: -1, rotY90: 0 },
-    { id: 'blk_rib_l', partId: 'frame_beam_1u', gx: -1, gy: 1, gz: 0, rotY90: 0 },
-    { id: 'blk_rib_r', partId: 'frame_beam_1u', gx: 1, gy: 1, gz: 0, rotY90: 0 },
-    { id: 'blk_trk_l', partId: 'tracked_drive_base_heavy', gx: -2, gy: 1, gz: 0, rotY90: 0 },
-    { id: 'blk_trk_r', partId: 'tracked_drive_base_heavy', gx: 2, gy: 1, gz: 0, rotY90: 0 },
-    { id: 'blk_mcu', partId: 'esp32_controller', gx: 0, gy: 2, gz: 0, rotY90: 0 },
-    { id: 'blk_bat', partId: 'battery_pack_48v', gx: 0, gy: 2, gz: -1, rotY90: 0 },
-    { id: 'blk_cam', partId: 'opencv_stereo_cam', gx: 0, gy: 3, gz: 0, rotY90: 0 },
-    { id: 'blk_soil', partId: 'soil_probe_sensor', gx: 0, gy: 0, gz: -1, rotY90: 0 },
-    { id: 'blk_boom', partId: 'articulated_arm_boom', gx: 0, gy: 2, gz: 1, rotY90: 0 },
-    { id: 'blk_scope', partId: 'telescopic_arm_extension', gx: 0, gy: 2, gz: 2, rotY90: 0 },
-    { id: 'blk_wrist', partId: 'rotary_wrist_hinge', gx: 0, gy: 2, gz: 3, rotY90: 0 },
-    { id: 'blk_pruner', partId: 'precision_pruner_effector', gx: 0, gy: 2, gz: 4, rotY90: 0 },
-  ];
-}
-
-export function createLidarUltrasonicAvoiderPresetBlocks(): SnapGridBlock[] {
-  return [
-    { id: 'blk_core', partId: 'chassis_core_hub', gx: 0, gy: 1, gz: 0, rotY90: 0 },
-    { id: 'blk_rail_fwd', partId: 'frame_beam_1u', gx: 0, gy: 1, gz: 1, rotY90: 0 },
-    { id: 'blk_rail_aft', partId: 'frame_beam_1u', gx: 0, gy: 1, gz: -1, rotY90: 0 },
-    { id: 'blk_mcu', partId: 'esp32_controller', gx: 0, gy: 2, gz: 0, rotY90: 0 },
-    { id: 'blk_bat', partId: 'battery_pack_24v', gx: 0, gy: 2, gz: -1, rotY90: 0 },
-    { id: 'blk_cam', partId: 'opencv_stereo_cam', gx: 0, gy: 2, gz: 1, rotY90: 0 },
-    { id: 'blk_lidar', partId: 'lidar_360_unit', gx: 0, gy: 3, gz: 0, rotY90: 0 },
-    { id: 'blk_sonar', partId: 'ultrasonic_sonar_array', gx: 0, gy: 1, gz: 2, rotY90: 0 },
-    { id: 'blk_laser', partId: 'laser_zapper_head', gx: 0, gy: 0, gz: 1, rotY90: 0 },
-    { id: 'blk_axle_fl', partId: 'powered_axle', gx: -1, gy: 1, gz: 1, rotY90: 0 },
-    { id: 'blk_axle_fr', partId: 'powered_axle', gx: 1, gy: 1, gz: 1, rotY90: 0 },
-    { id: 'blk_axle_rl', partId: 'powered_axle', gx: -1, gy: 1, gz: -1, rotY90: 0 },
-    { id: 'blk_axle_rr', partId: 'powered_axle', gx: 1, gy: 1, gz: -1, rotY90: 0 },
-    { id: 'blk_wheel_fl', partId: 'field_wheel_std', gx: -2, gy: 1, gz: 1, rotY90: 0 },
-    { id: 'blk_wheel_fr', partId: 'field_wheel_std', gx: 2, gy: 1, gz: 1, rotY90: 0 },
-    { id: 'blk_wheel_rl', partId: 'field_wheel_std', gx: -2, gy: 1, gz: -1, rotY90: 0 },
-    { id: 'blk_wheel_rr', partId: 'field_wheel_std', gx: 2, gy: 1, gz: -1, rotY90: 0 },
-  ];
-}
-
-export interface SnapGridChassisPreset {
-  id: 'starter_wheeled' | 'tracked_base' | 'tracked_manipulator' | 'lidar_ultrasonic_avoider';
-  label: string;
-  summary: string;
-  build: () => SnapGridBlock[];
-}
-
-export const SNAP_GRID_CHASSIS_PRESETS: SnapGridChassisPreset[] = [
-  {
-    id: 'starter_wheeled',
-    label: 'Wheeled Laser Weeder',
-    summary: '4-axle wheeled frame with OpenCV camera and optical weed zapper.',
-    build: createStarterSnapGridBlocks,
-  },
-  {
-    id: 'lidar_ultrasonic_avoider',
-    label: 'LiDAR + Ultrasonic Avoider',
-    summary: '4-axle rover equipped with 360° LiDAR tower + front 40kHz ultrasonic sonar array.',
-    build: createLidarUltrasonicAvoiderPresetBlocks,
-  },
-  {
-    id: 'tracked_base',
-    label: 'Modular Tracked Crawler Base',
-    summary: 'Starter-ready dual modular crawler tracks for mud and terrace slopes.',
-    build: createTrackedBasePresetBlocks,
-  },
-  {
-    id: 'tracked_manipulator',
-    label: 'Tracked Arm Crop Tender',
-    summary: 'Twin-bogie heavy track base + Dual-DOF boom + reach mast + wrist + pruner.',
-    build: createTrackedManipulatorPresetBlocks,
-  },
-];
 
 export function findDisconnectedBlockIds(blocks: SnapGridBlock[]): string[] {
   if (blocks.length === 0) return [];
@@ -838,16 +573,13 @@ export function solveSnapGridEngineering(
   let weightedY = 0;
   let weightedZ = 0;
   let continuousPowerDrawW = 0;
+  let continuousMotorPowerW = 0;
+  let toolPowerW = 0;
   let solarChargeW = 0;
   let batteryCapacityWh = 0;
   let poweredAxleCount = 0;
   let wheelCount = 0;
-  let trackCount = 0;
-  let trackedBaseCount = 0;
   let hingeCount = 0;
-  let armDofCount = 0;
-  let armReachM = 0;
-  let armJointTorqueSum = 0;
   let availableTorqueNm = 0;
   let bestWheelRadiusM = 0.16;
   let tractionSum = 0;
@@ -865,52 +597,26 @@ export function solveSnapGridEngineering(
     weightedZ += b.gz * spec.massKg;
 
     // Steady duty-cycle power estimate (tools draw ~35% average duty cycle)
-    const duty =
-      spec.category === 'Agri Tools'
-        ? 0.35
-        : spec.id === 'powered_axle' || spec.isTrackedDriveBase
-        ? 0.65
-        : 1.0;
+    const duty = spec.category === 'Agri Tools' ? 0.35 : spec.id === 'powered_axle' ? 0.65 : 1.0;
     continuousPowerDrawW += spec.powerDrawW * duty;
+    if (spec.id === 'powered_axle') continuousMotorPowerW += spec.powerDrawW * duty;
+    if (spec.category === 'Agri Tools') toolPowerW += spec.powerDrawW;
 
     if (spec.solarChargeW) solarChargeW += spec.solarChargeW;
     if (spec.batteryWh) batteryCapacityWh += spec.batteryWh;
-    if (spec.jointKind === 'hinge') {
-      hingeCount += 1;
-      armDofCount += spec.armDofCount ?? (b.partId === 'steering_hinge' ? 0 : 1);
-      armJointTorqueSum += spec.torqueNm ?? 12;
-      if (spec.armReachBonusM) {
-        armReachM += spec.armReachBonusM;
-      } else if (b.partId === 'tool_arm_hinge') {
-        armReachM += 0.24;
-      }
-    }
+    if (spec.jointKind === 'hinge') hingeCount += 1;
 
     if (spec.id === 'powered_axle') {
       poweredAxleCount += 1;
       availableTorqueNm += spec.torqueNm ?? 14;
     }
 
-    if (spec.isTrackedDriveBase) {
-      trackedBaseCount += 1;
-      trackCount += 1;
-      wheelCount += 1;
-      poweredAxleCount += 2; // Integrated dual drive sprockets per crawler track base
-      availableTorqueNm += spec.torqueNm ?? 24;
-      bestWheelRadiusM = Math.max(bestWheelRadiusM, spec.wheelRadiusM ?? 0.17);
-      tractionSum += spec.tractionBonus ?? 0.34;
-      groundSupportXs.push(b.gx);
-      groundSupportZs.push(b.gz - 1, b.gz + 1);
-    } else if (
+    if (
       spec.id === 'field_wheel_std' ||
       spec.id === 'mud_cleat_wheel' ||
-      spec.id === 'heavy_track_pod' ||
-      spec.id === 'twin_bogie_track'
+      spec.id === 'heavy_track_pod'
     ) {
       wheelCount += 1;
-      if (spec.id === 'heavy_track_pod' || spec.id === 'twin_bogie_track') {
-        trackCount += 1;
-      }
       bestWheelRadiusM = Math.max(bestWheelRadiusM, spec.wheelRadiusM ?? 0.16);
       tractionSum += spec.tractionBonus ?? 0;
       groundSupportXs.push(b.gx);
@@ -922,29 +628,9 @@ export function solveSnapGridEngineering(
     }
   }
 
-  // Differential steering is supported via opposing powered axles or integrated tracked drive bases
+  // Note: If frame has wheels without steering hinge, differential steering is still supported via opposing powered axles
   if (poweredAxleCount >= 2) {
     capsSet.add('axles');
-  }
-  if (trackedBaseCount >= 2) {
-    capsSet.add('tracked_drive');
-    capsSet.add('steering');
-  }
-  if (
-    blocks.some(
-      (b) =>
-        b.partId === 'articulated_claw_cutter' ||
-        b.partId === 'articulated_arm_boom' ||
-        b.partId === 'telescopic_arm_extension' ||
-        b.partId === 'rotary_wrist_hinge' ||
-        b.partId === 'precision_pruner_effector' ||
-        b.partId === 'soil_auger_planter'
-    )
-  ) {
-    capsSet.add('hinges');
-  }
-  if (armDofCount >= 2) {
-    capsSet.add('manipulator');
   }
 
   const safeMass = Math.max(0.5, totalMassKg);
@@ -956,6 +642,8 @@ export function solveSnapGridEngineering(
   const maxX = groundSupportXs.length > 0 ? Math.max(...groundSupportXs) : 0;
   const minZ = groundSupportZs.length > 0 ? Math.min(...groundSupportZs) : 0;
   const maxZ = groundSupportZs.length > 0 ? Math.max(...groundSupportZs) : 0;
+  const wheelTrackM = Number(Math.max(0.2, (maxX - minX) * GRID_CELL_SIZE_M).toFixed(2));
+  const wheelBaseM = Number(Math.max(0.2, (maxZ - minZ) * GRID_CELL_SIZE_M).toFixed(2));
 
   const halfSpanX = Math.max(0.18, ((maxX - minX) * GRID_CELL_SIZE_M) / 2);
   const halfSpanZ = Math.max(0.18, ((maxZ - minZ) * GRID_CELL_SIZE_M) / 2);
@@ -989,13 +677,13 @@ export function solveSnapGridEngineering(
 
   const effectiveSolarW = Number((solarChargeW * envSolarMult).toFixed(1));
   const netPowerDrawW = Number(Math.max(4, continuousPowerDrawW - effectiveSolarW).toFixed(1));
+  const auxiliaryPowerDrawW = Number(Math.max(0, continuousPowerDrawW - continuousMotorPowerW - toolPowerW * 0.35 - effectiveSolarW).toFixed(1));
   const effectiveBatteryWh = Number((batteryCapacityWh * envBattEff).toFixed(1));
   const estRuntimeMin =
     batteryCapacityWh > 0 ? Math.round((effectiveBatteryWh / netPowerDrawW) * 60) : 0;
 
   const disconnectedBlockIds = findDisconnectedBlockIds(blocks);
-  const groundCornerCount = wheelCount + trackedBaseCount;
-  const isStable = stabilityMarginDeg >= Math.max(16, envSlopeDeg + 8) && groundCornerCount >= 3;
+  const isStable = stabilityMarginDeg >= Math.max(16, envSlopeDeg + 8) && wheelCount >= 3;
   const climbingGradeOk = torqueHeadroomRatio >= 1.15 && effectiveTraction >= 0.45;
   const topSpeedMps =
     poweredAxleCount === 0 || wheelCount < 2
@@ -1007,14 +695,6 @@ export function solveSnapGridEngineering(
           ).toFixed(2)
         );
 
-  const roundedReach = Number(armReachM.toFixed(2));
-  const armPayloadCapacityKg =
-    armReachM > 0.05
-      ? Number(Math.min(18, Math.max(0.8, armJointTorqueSum / (9.81 * Math.max(0.32, armReachM)))).toFixed(1))
-      : 0;
-  const armSweepAreaM2 =
-    armReachM > 0.05 ? Number((Math.PI * 0.58 * armReachM * armReachM).toFixed(2)) : 0;
-
   const warnings: string[] = [];
   if (disconnectedBlockIds.length > 0) {
     warnings.push(
@@ -1025,7 +705,7 @@ export function solveSnapGridEngineering(
     warnings.push('No battery pack installed — robot cannot supply electrical power.');
   }
   if (poweredAxleCount < 2 || wheelCount < 2) {
-    warnings.push('Install at least 2 powered axles + wheels or 2 modular crawler track bases for mobility.');
+    warnings.push('Install at least 2 powered axles and wheels/tracks for mobility.');
   }
   if (!climbingGradeOk && env) {
     warnings.push(
@@ -1033,7 +713,7 @@ export function solveSnapGridEngineering(
     );
   }
   if (!isStable) {
-    warnings.push(`Narrow stance or shifted CoM (${stabilityMarginDeg}° tip margin). Widen wheel/track stance.`);
+    warnings.push(`Narrow stance or shifted CoM (${stabilityMarginDeg}° tip margin). Widen wheel track.`);
   }
 
   return {
@@ -1045,17 +725,16 @@ export function solveSnapGridEngineering(
     disconnectedBlockIds,
     poweredAxleCount,
     wheelCount,
-    trackCount,
-    trackedBaseCount,
     hingeCount,
-    armDofCount,
-    armReachM: roundedReach,
-    armPayloadCapacityKg,
-    armSweepAreaM2,
     availableTorqueNm: Number(availableTorqueNm.toFixed(1)),
+    wheelRadiusM: bestWheelRadiusM,
+    wheelTrackM,
+    wheelBaseM,
     requiredTorqueNm,
     torqueHeadroomRatio,
     continuousPowerDrawW: Number(continuousPowerDrawW.toFixed(1)),
+    auxiliaryPowerDrawW,
+    toolPowerW: Number(toolPowerW.toFixed(1)),
     solarChargeW: effectiveSolarW,
     netPowerDrawW,
     batteryCapacityWh,

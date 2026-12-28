@@ -1,0 +1,28 @@
+{
+  "currency": "USD",
+  "days": 30,
+  "dailyActiveUsers": 1000,
+  "fixedMonthlyCosts": 60,
+  "costPer1000ActiveUserDays": 0.5,
+  "placements": [
+    {
+      "name": "Learning display",
+      "type": "display",
+      "opportunitiesPerUserDay": 1,
+      "requestRate": 0.6,
+      "fillRate": 0.7,
+      "impressionRate": 0.9,
+      "netEcpm": 1.2
+    },
+    {
+      "name": "Optional hint",
+      "type": "rewarded",
+      "opportunitiesPerUserDay": 1,
+      "requestRate": 0.15,
+      "fillRate": 0.7,
+      "impressionRate": 0.95,
+      "netEcpm": 4,
+      "completionRate": 0.8
+    }
+  ]
+}

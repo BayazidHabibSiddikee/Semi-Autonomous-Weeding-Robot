@@ -9,7 +9,8 @@ service cloud.firestore {
 
     // --- Hardened Global Primitives ---
     function isSignedIn() {
-      return request.auth != null;
+      return request.auth != null
+        && !exists(/databases/$(database)/documents/privacyDeletionLocks/$(request.auth.uid));
     }
 
     function isVerified() {
@@ -234,16 +235,39 @@ service cloud.firestore {
     }
 
     // --- Collection 4 Validation: Career Profile & Coin Wallet ---
+    function isValidCropInventory(inventory) {
+      return inventory is map
+        && inventory.keys().hasAll(['tomato', 'chili', 'flower', 'eggplant', 'cabbage', 'corn', 'strawberry', 'lettuce'])
+        && inventory.keys().hasOnly(['tomato', 'chili', 'flower', 'eggplant', 'cabbage', 'corn', 'strawberry', 'lettuce'])
+        && inventory.tomato is int && inventory.tomato >= 0 && inventory.tomato <= 100000
+        && inventory.chili is int && inventory.chili >= 0 && inventory.chili <= 100000
+        && inventory.flower is int && inventory.flower >= 0 && inventory.flower <= 100000
+        && inventory.eggplant is int && inventory.eggplant >= 0 && inventory.eggplant <= 100000
+        && inventory.cabbage is int && inventory.cabbage >= 0 && inventory.cabbage <= 100000
+        && inventory.corn is int && inventory.corn >= 0 && inventory.corn <= 100000
+        && inventory.strawberry is int && inventory.strawberry >= 0 && inventory.strawberry <= 100000
+        && inventory.lettuce is int && inventory.lettuce >= 0 && inventory.lettuce <= 100000;
+    }
+
     function isValidCareerProfile(data) {
       return data.keys().hasAll([
           'ownerId',
           'coins',
           'totalCoinsEarned',
           'farmStage',
+          'careerLevel',
           'activeRegion',
+          'countryId',
+          'farmMonth',
+          'produceCrates',
+          'cropInventory',
+          'monthlySalesFc',
+          'totalCropSalesFc',
+          'expenseArrearsFc',
           'activeSeason',
           'weedsCleared',
           'cropsHarvested',
+          'cropsSold',
           'intrudersDeterred',
           'seedsStock',
           'waterReserveL',
@@ -258,10 +282,19 @@ service cloud.firestore {
           'coins',
           'totalCoinsEarned',
           'farmStage',
+          'careerLevel',
           'activeRegion',
+          'countryId',
+          'farmMonth',
+          'produceCrates',
+          'cropInventory',
+          'monthlySalesFc',
+          'totalCropSalesFc',
+          'expenseArrearsFc',
           'activeSeason',
           'weedsCleared',
           'cropsHarvested',
+          'cropsSold',
           'intrudersDeterred',
           'seedsStock',
           'waterReserveL',
@@ -276,10 +309,19 @@ service cloud.firestore {
         && data.coins is int && data.coins >= 0 && data.coins <= 10000000
         && data.totalCoinsEarned is int && data.totalCoinsEarned >= 0 && data.totalCoinsEarned <= 10000000
         && data.farmStage is int && data.farmStage >= 1 && data.farmStage <= 5
+        && data.careerLevel is int && data.careerLevel >= 1 && data.careerLevel <= 10
         && data.activeRegion in ['temperate', 'himalayan', 'tropical', 'arid']
+        && data.countryId in ['bangladesh', 'india', 'nepal', 'united_states', 'united_kingdom']
+        && data.farmMonth is int && data.farmMonth >= 1 && data.farmMonth <= 10000
+        && data.produceCrates is int && data.produceCrates >= 0 && data.produceCrates <= 1000000
+        && isValidCropInventory(data.cropInventory)
+        && data.monthlySalesFc is int && data.monthlySalesFc >= 0 && data.monthlySalesFc <= 10000000
+        && data.totalCropSalesFc is int && data.totalCropSalesFc >= 0 && data.totalCropSalesFc <= 10000000
+        && data.expenseArrearsFc is int && data.expenseArrearsFc >= 0 && data.expenseArrearsFc <= 10000000
         && data.activeSeason in ['spring', 'summer', 'monsoon', 'winter']
         && data.weedsCleared is int && data.weedsCleared >= 0 && data.weedsCleared <= 1000000
         && data.cropsHarvested is int && data.cropsHarvested >= 0 && data.cropsHarvested <= 1000000
+        && data.cropsSold is int && data.cropsSold >= 0 && data.cropsSold <= 1000000
         && data.intrudersDeterred is int && data.intrudersDeterred >= 0 && data.intrudersDeterred <= 100000
         && data.seedsStock is int && data.seedsStock >= 0 && data.seedsStock <= 10000
         && data.waterReserveL is number && data.waterReserveL >= 0 && data.waterReserveL <= 100000
@@ -310,48 +352,9 @@ service cloud.firestore {
         && isOwner(userId)
         && existing().ownerId == request.auth.uid;
 
-      allow create: if isSignedIn()
-        && isVerified()
-        && isValidId(userId)
-        && isValidId(profileId)
-        && isOwner(userId)
-        && isValidCareerProfile(incoming())
-        && incoming().coins <= 1500
-        && incoming().farmStage >= 1
-        && incoming().farmStage <= 5
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-
-      allow update: if isSignedIn()
-        && isVerified()
-        && isValidId(userId)
-        && isValidId(profileId)
-        && isOwner(userId)
-        && isValidCareerProfile(incoming())
-        && incoming().ownerId == existing().ownerId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().coins <= existing().coins + 10000
-        && incoming().farmStage >= existing().farmStage
-        && incoming().farmStage <= existing().farmStage + 1
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'coins',
-          'totalCoinsEarned',
-          'farmStage',
-          'activeRegion',
-          'activeSeason',
-          'weedsCleared',
-          'cropsHarvested',
-          'intrudersDeterred',
-          'seedsStock',
-          'waterReserveL',
-          'unlockedParts',
-          'claimedRewardIds',
-          'activeBotDesignId',
-          'updatedAt'
-        ]);
-
-      allow delete: if false;
+      // Wallet and progression writes are server-only. Admin SDK callable
+      // transactions bypass these client rules; never accept client snapshots.
+      allow create, update, delete: if false;
     }
 
     // --- Collection 5 Validation: Custom Snap-Grid & Programmed Bot Designs ---
@@ -493,7 +496,9 @@ service cloud.firestore {
           'stage_unlock',
           'part_purchase',
           'supply_purchase',
-          'repair'
+          'repair',
+          'farm_expense',
+          'career_level_reward'
         ]
         && data.deltaCoins is int && data.deltaCoins >= -500000 && data.deltaCoins <= 5000
         && data.balanceAfter is int && data.balanceAfter >= 0 && data.balanceAfter <= 10000000
@@ -514,15 +519,8 @@ service cloud.firestore {
         && isOwner(userId)
         && existing().ownerId == request.auth.uid;
 
-      allow create: if isSignedIn()
-        && isVerified()
-        && isValidId(userId)
-        && isValidId(txId)
-        && isOwner(userId)
-        && isValidCoinLedgerEntry(incoming(), txId)
-        && incoming().createdAt == request.time;
-
-      allow update, delete: if false;
+      // Ledger entries are immutable and written only by trusted server code.
+      allow create, update, delete: if false;
     }
   }
 }

@@ -18,7 +18,7 @@ import {
   Truck,
 } from 'lucide-react';
 import { PlacedRobotModule } from '../game/rosPhysicsEngine';
-import { auth, googleProvider } from '../lib/firebase';
+import { auth, googleProvider } from '../lib/firebaseApp';
 import {
   CartItem,
   OrderPaymentStatus,

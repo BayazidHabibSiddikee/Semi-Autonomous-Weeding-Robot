@@ -1,3 +1,7 @@
+## AgriFarma game
+
+See the [product overview](PRODUCT_DIRECTION.md), [implementation plan](IMPLEMENTATION_AND_RELEASE_PLAN.md) and [launch checklist](docs/LAUNCH_HANDOFF.md). The [Android game host](webview_android/README.md) is separate from the hardware projects described below.
+
 # Semi-Autonomous Weeding Robot
 
 A hardened, fail-closed agricultural weeding rover engineered to run **all-in-one on a Raspberry Pi 4** with a USB-connected ESP32 motor/watchdog controller, BNO055 IMU, MaixSense RGB-D camera, ROS 2 action stack, and a self-hosted **React + Express Web Control Console** accessible from any phone, tablet, or Android client over the rover's Wi-Fi hotspot.
@@ -236,7 +240,7 @@ export WEED_MODEL_DIR="/home/pi/models"
 uvicorn Navigation.src.pi_server:app --host 0.0.0.0 --port 8000
 
 # 2. Build & Serve Web Console in Production Mode (port 3000)
-npm install
+npm ci
 npm run build
 NODE_ENV=production \
   PI_ROBOT_URL="http://127.0.0.1:8000" \

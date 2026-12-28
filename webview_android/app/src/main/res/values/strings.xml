@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">AgriFarma</string>
+    <string name="configure_url">Configure agriWebUrl with the deployed HTTPS game URL to open AgriFarma.</string>
+    <string name="privacy_button">Advertising privacy settings</string>
+    <string name="privacy_loading">Privacy settings are still loading.</string>
+    <string name="privacy_unavailable">Privacy settings are unavailable. Try again.</string>
+    <string name="privacy_not_required">No additional advertising privacy options are required.</string>
+</resources>

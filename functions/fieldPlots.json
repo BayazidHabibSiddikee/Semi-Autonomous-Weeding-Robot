@@ -1,0 +1,110 @@
+[
+  {
+    "id": "north",
+    "shortLabel": "N",
+    "minStage": 1,
+    "x": 0.0,
+    "z": -10.5,
+    "tractionMultiplier": 1.0,
+    "rollingMultiplier": 1.047
+  },
+  {
+    "id": "northeast",
+    "shortLabel": "NE",
+    "minStage": 4,
+    "x": 13.5,
+    "z": -12.5,
+    "tractionMultiplier": 0.947,
+    "rollingMultiplier": 1.056
+  },
+  {
+    "id": "east",
+    "shortLabel": "E",
+    "minStage": 2,
+    "x": 12.0,
+    "z": 0.0,
+    "tractionMultiplier": 0.953,
+    "rollingMultiplier": 1.0
+  },
+  {
+    "id": "southeast",
+    "shortLabel": "SE",
+    "minStage": 4,
+    "x": 13.5,
+    "z": 12.5,
+    "tractionMultiplier": 0.947,
+    "rollingMultiplier": 1.056
+  },
+  {
+    "id": "south",
+    "shortLabel": "S",
+    "minStage": 3,
+    "x": 0.0,
+    "z": 11.0,
+    "tractionMultiplier": 1.0,
+    "rollingMultiplier": 1.05
+  },
+  {
+    "id": "southwest",
+    "shortLabel": "SW",
+    "minStage": 4,
+    "x": -13.5,
+    "z": 12.5,
+    "tractionMultiplier": 0.947,
+    "rollingMultiplier": 1.056
+  },
+  {
+    "id": "west",
+    "shortLabel": "W",
+    "minStage": 3,
+    "x": -12.0,
+    "z": 0.0,
+    "tractionMultiplier": 0.953,
+    "rollingMultiplier": 1.0
+  },
+  {
+    "id": "northwest",
+    "shortLabel": "NW",
+    "minStage": 4,
+    "x": -13.5,
+    "z": -12.5,
+    "tractionMultiplier": 0.947,
+    "rollingMultiplier": 1.056
+  },
+  {
+    "id": "far_north",
+    "shortLabel": "FN",
+    "minStage": 5,
+    "x": 0.0,
+    "z": -22.2,
+    "tractionMultiplier": 1.0,
+    "rollingMultiplier": 1.1
+  },
+  {
+    "id": "far_east",
+    "shortLabel": "FE",
+    "minStage": 5,
+    "x": 25.5,
+    "z": 0.0,
+    "tractionMultiplier": 0.9,
+    "rollingMultiplier": 1.0
+  },
+  {
+    "id": "far_south",
+    "shortLabel": "FS",
+    "minStage": 5,
+    "x": 0.0,
+    "z": 22.5,
+    "tractionMultiplier": 1.0,
+    "rollingMultiplier": 1.101
+  },
+  {
+    "id": "far_west",
+    "shortLabel": "FW",
+    "minStage": 5,
+    "x": -25.5,
+    "z": 0.0,
+    "tractionMultiplier": 0.9,
+    "rollingMultiplier": 1.0
+  }
+]

@@ -1,0 +1,15 @@
+{
+  "name": "agrifarma-economy-functions",
+  "private": true,
+  "main": "index.cjs",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "lint": "node --check index.cjs && node --check farmBudget.mjs && node --check cropGrowth.mjs && node --check cropPricing.mjs && node --check privacyExport.cjs && node --check accountErasure.cjs && node --check erase-account.cjs && node --check productMetrics.cjs && node --check productMetricsReport.cjs && node --check report-product-metrics.cjs"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.7.0",
+    "firebase-functions": "^7.4.1"
+  }
+}

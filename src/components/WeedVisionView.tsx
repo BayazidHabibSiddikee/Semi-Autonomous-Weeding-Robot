@@ -1488,7 +1488,7 @@ export const WeedVisionView: React.FC<Props> = ({ mode, estopActive, onLogEvent 
       </div>
 
       {visionSubTab === 'hf-benchmark' ? (
-        <HuggingFaceVisionBenchmarkPanel onLogEvent={onLogEvent} />
+        <HuggingFaceVisionBenchmarkPanel />
       ) : (
         <>
           <div className="flex flex-wrap items-end justify-between gap-4 border-b border-emerald-900/10 pb-4">

@@ -2,6 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <meta name="google-adsense-account" content="ca-pub-8111347450226500" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#174D36" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -10,24 +11,27 @@
     <meta name="apple-mobile-web-app-title" content="AgriFarma" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <title>AgriFarma | Engineering &amp; Robotics Farm Sandbox</title>
-    <meta name="description" content="Explore RoboFarma, an interactive agricultural robotics lab with a 3D weeding rover simulator, field experiments, collision diagnostics, crop vision, navigation, and guided engineering lessons." />
+    <title>AgriFarma | 3D Farming &amp; Robotics Game</title>
+    <meta name="description" content="Play AgriFarma, a free 3D farming and robotics sandbox. Grow and sell crops, progress through farm careers, build robots, and explore engineering lessons." />
     <meta name="robots" content="index, follow, max-image-preview:large" />
+    <link rel="canonical" href="https://agrifarm.swordhall.tech/" />
+    <meta property="og:url" content="https://agrifarm.swordhall.tech/" />
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="RoboFarma" />
-    <meta property="og:title" content="RoboFarma | Interactive AgriTech Robotics Lab" />
-    <meta property="og:description" content="Drive a simulated agricultural rover in RoboFarma, experiment with crop fields and obstacles, explore autonomous navigation, and learn precision weeding engineering." />
+    <meta property="og:site_name" content="AgriFarma" />
+    <meta property="og:title" content="AgriFarma | 3D Farming &amp; Robotics Game" />
+    <meta property="og:description" content="Grow crops, build robots, and explore agricultural engineering in AgriFarma's interactive 3D farm." />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="RoboFarma | AgriTech Robotics Lab" />
-    <meta name="twitter:description" content="Explore RoboFarma, a simulation-first agricultural robotics lab for learning, field experiments, and autonomous rover engineering." />
+    <meta name="twitter:title" content="AgriFarma | 3D Farming &amp; Robotics Game" />
+    <meta name="twitter:description" content="Grow crops, build robots, and explore agricultural engineering in AgriFarma's interactive 3D farm." />
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
-        "name": "RoboFarma — Interactive AgriTech Robotics Lab",
+        "name": "AgriFarma",
+        "url": "https://agrifarm.swordhall.tech/",
         "applicationCategory": "EngineeringApplication",
         "operatingSystem": "Web",
-        "description": "An interactive web-based agricultural robotics lab featuring a simulated weeding rover, field experiments, obstacle diagnostics, crop vision, navigation, and guided engineering lessons.",
+        "description": "A free web-based 3D farming and robotics sandbox with crop trading, career progression, robot design, and guided engineering lessons.",
         "isAccessibleForFree": true
       }
     </script>
@@ -36,7 +40,20 @@
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   </head>
   <body class="bg-[#F5F2E8] text-[#17211D] min-h-screen antialiased selection:bg-emerald-200 selection:text-emerald-950">
-    <div id="root"></div>
+    <div id="root">
+      <main style="max-width:48rem;margin:8vh auto;padding:1.5rem;font-family:system-ui,sans-serif;color:#174d36">
+        <h1>AgriFarma</h1>
+        <p>Grow crops, manage a farm and build agricultural robots in a free 3D learning game.</p>
+        <ul>
+          <li>Plant, water and harvest crops, then sell them at the market.</li>
+          <li>Expand your land through sequential career levels and manage farm expenses.</li>
+          <li>Design rovers and practice sensors, control systems and robotics in Robot Studio.</li>
+        </ul>
+        <p role="status">Loading the interactive farm…</p>
+        <noscript><p>Enable JavaScript to play AgriFarma.</p></noscript>
+        <a href="/privacy.html">Privacy and cookies</a>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

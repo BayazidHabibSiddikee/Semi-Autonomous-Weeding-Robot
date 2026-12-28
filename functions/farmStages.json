@@ -1,0 +1,6 @@
+{
+  "2": { "level": 2, "plots": 2, "cost": 180, "weeds": 12, "harvests": 3, "intruders": 0, "bonus": 140 },
+  "3": { "level": 4, "plots": 4, "cost": 420, "weeds": 35, "harvests": 10, "intruders": 0, "bonus": 280 },
+  "4": { "level": 6, "plots": 8, "cost": 920, "weeds": 75, "harvests": 24, "intruders": 2, "bonus": 520 },
+  "5": { "level": 8, "plots": 12, "cost": 1850, "weeds": 140, "harvests": 45, "intruders": 5, "bonus": 1100 }
+}

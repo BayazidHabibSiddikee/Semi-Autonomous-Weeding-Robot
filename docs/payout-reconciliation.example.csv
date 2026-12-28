@@ -1,0 +1,8 @@
+date,provider,account,currency,kind,reference,amount
+2026-11-28,adsense,main,USD,payout_in_transit,nov_payout,80
+2026-12-01,adsense,main,USD,opening_balance,dec_open,15
+2026-12-03,adsense,main,USD,bank_received,nov_payout,80
+2026-12-20,adsense,main,USD,finalized_earnings,dec_final,110
+2026-12-21,adsense,main,USD,adjustment,adjustment_1,-2
+2026-12-28,adsense,main,USD,payout_sent,dec_payout,100
+2026-12-31,adsense,main,USD,closing_balance,dec_close,23

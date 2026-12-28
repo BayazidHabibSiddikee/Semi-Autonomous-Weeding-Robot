@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { createStudioEnvironment } from '../rendering/studioEnvironment';
 import {
   AlertTriangle,
   Box,
@@ -20,17 +20,18 @@ import {
   Undo2,
 } from 'lucide-react';
 import { computeEffectiveEnvironment } from '../game/farmCareerCatalog';
+import { buildReadiness, type BuildMission } from '../game/buildReadiness';
+import { BuildReadinessPanel } from './BuildReadinessPanel';
 import {
   GRID_CELL_SIZE_M,
-  SNAP_GRID_CHASSIS_PRESETS,
   SNAP_GRID_PART_CATALOG,
   SNAP_GRID_PART_LIST,
   SnapGridBlock,
-  SnapGridChassisPreset,
   SnapGridPartCategory,
   SnapGridPartId,
   canSnapAtCell,
   createStarterSnapGridBlocks,
+  getSnapGridPartMinStage,
   solveSnapGridEngineering,
 } from '../game/snapGridBuilderEngine';
 import { buildSnapGridRoverThreeGroup, SnapGridRigMeshHandle } from '../game/snapGridRigMesh';
@@ -64,17 +65,13 @@ export const SnapGridBotBuilder: React.FC<Props> = ({
   const [designName, setDesignName] = useState<string>(() => activeDesign.name);
   const [selectedPartId, setSelectedPartId] = useState<SnapGridPartId>('frame_beam_1u');
   const [activeCategory, setActiveCategory] = useState<SnapGridPartCategory>('Structure');
+  const [buildMission, setBuildMission] = useState<BuildMission>('harvest');
   const [toolMode, setToolMode] = useState<'place' | 'erase'>('place');
   const [rotY90, setRotY90] = useState<0 | 1 | 2 | 3>(0);
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const [testDriveSpin, setTestDriveSpin] = useState<boolean>(false);
   const [undoStack, setUndoStack] = useState<SnapGridBlock[][]>([]);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
-  const [pendingPresetUnlock, setPendingPresetUnlock] = useState<{
-    preset: SnapGridChassisPreset;
-    missingParts: SnapGridPartId[];
-    totalCostFc: number;
-  } | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
 
   // Keep local editor synchronized when user switches SavedBotDesign from selector
@@ -94,15 +91,9 @@ export const SnapGridBotBuilder: React.FC<Props> = ({
       computeEffectiveEnvironment(
         snap.career.activeRegion,
         snap.career.activeSeason,
-        snap.career.activeHazard,
-        snap.career.biomeModifiers
+        snap.career.activeHazard
       ),
-    [
-      snap.career.activeRegion,
-      snap.career.activeSeason,
-      snap.career.activeHazard,
-      snap.career.biomeModifiers,
-    ]
+    [snap.career.activeRegion, snap.career.activeSeason, snap.career.activeHazard]
   );
 
   const report = useMemo(
@@ -110,11 +101,30 @@ export const SnapGridBotBuilder: React.FC<Props> = ({
     [blocks, envPhysics]
   );
 
+  const readiness = useMemo(() => buildReadiness(blocks, report, snap.career.unlockedParts, buildMission),
+    [blocks, report, snap.career.unlockedParts, buildMission]);
+  const inspectPart = (partId: SnapGridPartId) => {
+    const part = SNAP_GRID_PART_CATALOG[partId];
+    setActiveCategory(part.category);
+    catalogRef.current?.scrollIntoView({ behavior:'smooth', block:'nearest' });
+    if (snap.career.unlockedParts.includes(partId)) {
+      setSelectedPartId(partId);
+      setToolMode('place');
+      showPartMessage('Selected ' + part.shortName + '. Place it on a free block face.');
+    } else {
+      showPartMessage('Find ' + part.shortName + ' in the catalog to review its unlock and cost.');
+    }
+  };
+  const showPartMessage = (text: string) => {
+    setFeedback({ kind:'ok', text });
+  };
+
   const disconnectedSet = useMemo(
     () => new Set(report.disconnectedBlockIds),
     [report.disconnectedBlockIds]
   );
 
+  const catalogRef = useRef<HTMLElement | null>(null);
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const rigHandleRef = useRef<SnapGridRigMeshHandle | null>(null);
@@ -226,10 +236,8 @@ export const SnapGridBotBuilder: React.FC<Props> = ({
     scene.background = new THREE.Color(0x101720);
     sceneRef.current = scene;
 
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = envTex;
-    pmrem.dispose();
+    const envTarget = createStudioEnvironment(renderer);
+    scene.environment = envTarget.texture;
 
     const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x1e293b, 0.9);
     const key = new THREE.DirectionalLight(0xfffbeb, 2.0);
@@ -414,6 +422,10 @@ export const SnapGridBotBuilder: React.FC<Props> = ({
         return;
       }
 
+      if (curBlocks.length >= 64) {
+        showToast('err', 'Verified designs can contain at most 64 blocks.');
+        return;
+      }
       const nextBlk: SnapGridBlock = {
         id: `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
         partId,
@@ -448,39 +460,16 @@ export const SnapGridBotBuilder: React.FC<Props> = ({
       if (disposed) return;
       simT += 0.016;
       if (testDriveRef.current && rigHandleRef.current) {
-        const rig = rigHandleRef.current;
-        rig.wheelMeshes.forEach((w) => {
+        rigHandleRef.current.wheelMeshes.forEach((w) => {
           w.rotation.x += 0.09;
         });
-        rig.trackLeftMeshes.forEach((t) => {
-          t.rotation.x += 0.085;
-        });
-        rig.trackRightMeshes.forEach((t) => {
-          t.rotation.x += 0.085;
-        });
-        rig.steeringPivotMeshes.forEach((s) => {
+        rigHandleRef.current.steeringPivotMeshes.forEach((s) => {
           s.rotation.y = Math.sin(simT * 2.1) * 0.45;
         });
-        rig.hingePivotMeshes.forEach((h) => {
-          h.rotation.x = Math.sin(simT * 1.6) * 0.35;
+        rigHandleRef.current.hingePivotMeshes.forEach((h) => {
+          h.rotation.x = Math.sin(simT * 1.6) * 0.42;
         });
-        rig.armShoulderMeshes.forEach((s) => {
-          s.rotation.x = -0.35 + Math.sin(simT * 1.5) * 0.38;
-        });
-        rig.armElbowMeshes.forEach((e) => {
-          e.rotation.x = 0.25 + Math.cos(simT * 1.8) * 0.36;
-        });
-        rig.wristPivotMeshes.forEach((w) => {
-          w.rotation.z = Math.sin(simT * 2.2) * 0.55;
-        });
-        rig.prismaticExtendMeshes.forEach((p) => {
-          p.position.z = (Math.sin(simT * 1.9) * 0.5 + 0.5) * 0.14;
-        });
-        rig.effectorJawMeshes.forEach((jaw, idx) => {
-          const pinch = (Math.sin(simT * 3.4) * 0.5 + 0.5) * 0.28;
-          jaw.rotation.y = idx % 2 === 0 ? pinch : -pinch;
-        });
-        rig.lidarSpinnerMeshes.forEach((l) => {
+        rigHandleRef.current.lidarSpinnerMeshes.forEach((l) => {
           l.rotation.y += 0.14;
         });
       }
@@ -505,7 +494,7 @@ export const SnapGridBotBuilder: React.FC<Props> = ({
       comGeo.dispose();
       comMat.dispose();
       rigHandleRef.current?.dispose();
-      envTex.dispose();
+      envTarget.dispose();
       renderer.dispose();
       sceneRef.current = null;
     };
@@ -564,14 +553,14 @@ export const SnapGridBotBuilder: React.FC<Props> = ({
     }
   };
 
-  const handleBuyOrSelectPart = (partId: SnapGridPartId) => {
+  const handleBuyOrSelectPart = async (partId: SnapGridPartId) => {
     const isOwned = snap.career.unlockedParts.includes(partId);
     if (isOwned) {
       setSelectedPartId(partId);
       setToolMode('place');
       return;
     }
-    const res = careerEconomyStore.buyPart(partId);
+    const res = await careerEconomyStore.buyPart(partId);
     if (res.ok) {
       setSelectedPartId(partId);
       setToolMode('place');
@@ -581,59 +570,6 @@ export const SnapGridBotBuilder: React.FC<Props> = ({
     } else {
       showToast('err', res.reason ?? 'Insufficient Farm Coins.');
     }
-  };
-
-  const handleApplyPreset = (preset: SnapGridChassisPreset) => {
-    const presetBlocks = preset.build();
-    const owned = new Set(snap.career.unlockedParts);
-    const missingMap = new Set<SnapGridPartId>();
-    for (const blk of presetBlocks) {
-      if (!owned.has(blk.partId)) {
-        missingMap.add(blk.partId);
-      }
-    }
-    const missingParts = Array.from(missingMap);
-    if (missingParts.length === 0) {
-      commitBlocks(presetBlocks);
-      setPendingPresetUnlock(null);
-      setSelectedBlockId(null);
-      showToast('ok', `Loaded "${preset.label}" chassis preset (${presetBlocks.length} blocks).`);
-      return;
-    }
-    const totalCostFc = missingParts.reduce(
-      (sum, pid) => sum + (SNAP_GRID_PART_CATALOG[pid]?.costFc ?? 0),
-      0
-    );
-    setPendingPresetUnlock({ preset, missingParts, totalCostFc });
-  };
-
-  const handleUnlockAndApplyPreset = () => {
-    if (!pendingPresetUnlock) return;
-    if (snap.career.coins < pendingPresetUnlock.totalCostFc) {
-      showToast(
-        'err',
-        `Need ${pendingPresetUnlock.totalCostFc} FC to unlock preset parts (you have ${snap.career.coins} FC).`
-      );
-      return;
-    }
-    for (const pid of pendingPresetUnlock.missingParts) {
-      const res = careerEconomyStore.buyPart(pid);
-      if (!res.ok) {
-        showToast('err', res.reason ?? 'Unable to unlock all preset parts.');
-        return;
-      }
-    }
-    const built = pendingPresetUnlock.preset.build();
-    commitBlocks(built);
-    setSelectedBlockId(null);
-    showToast(
-      'ok',
-      `Unlocked ${pendingPresetUnlock.missingParts.length} part(s) (-${pendingPresetUnlock.totalCostFc} FC) & loaded "${pendingPresetUnlock.preset.label}".`
-    );
-    onLogEvent?.(
-      `[Engineering Lab] Unlocked preset "${pendingPresetUnlock.preset.label}" (-${pendingPresetUnlock.totalCostFc} FC).`
-    );
-    setPendingPresetUnlock(null);
   };
 
   const partsInCategory = useMemo(
@@ -674,24 +610,6 @@ export const SnapGridBotBuilder: React.FC<Props> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <select
-            aria-label="Load chassis preset"
-            value=""
-            onChange={(e) => {
-              const preset = SNAP_GRID_CHASSIS_PRESETS.find((p) => p.id === e.target.value);
-              if (preset) handleApplyPreset(preset);
-            }}
-            className="text-xs font-medium bg-white border border-slate-200 rounded-md px-2 py-1.5 text-slate-700"
-          >
-            <option value="" disabled>
-              Load Chassis Preset…
-            </option>
-            {SNAP_GRID_CHASSIS_PRESETS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
-          </select>
           <button
             type="button"
             onClick={handleUndo}
@@ -753,40 +671,10 @@ export const SnapGridBotBuilder: React.FC<Props> = ({
             }}
             className="px-3 py-1.5 rounded-md bg-[#174D36] hover:bg-[#1f6246] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
           >
-            Deploy to Farm
+            Deploy to Farm (practice)
           </button>
         </div>
       </div>
-
-      {pendingPresetUnlock && (
-        <div className="px-4 py-2.5 bg-amber-50 border-b border-amber-200 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <span className="font-semibold">{pendingPresetUnlock.preset.label}</span> requires{' '}
-            {pendingPresetUnlock.missingParts.length} locked component(s):{' '}
-            <span className="font-mono">
-              {pendingPresetUnlock.missingParts
-                .map((pid) => SNAP_GRID_PART_CATALOG[pid]?.shortName ?? pid)
-                .join(', ')}
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleUnlockAndApplyPreset}
-              className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer"
-            >
-              Unlock Missing Parts (-{pendingPresetUnlock.totalCostFc} FC) &amp; Load
-            </button>
-            <button
-              type="button"
-              onClick={() => setPendingPresetUnlock(null)}
-              className="px-2 py-1 rounded border border-amber-300 bg-white text-amber-900 font-medium cursor-pointer"
-            >
-              Dismiss
-            </button>
-          </div>
-        </div>
-      )}
 
       {feedback && (
         <div
@@ -803,7 +691,7 @@ export const SnapGridBotBuilder: React.FC<Props> = ({
       {/* 3-Column Builder Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 min-h-[580px]">
         {/* Left: Part Inventory + FC Unlocks */}
-        <aside className="lg:col-span-3 border-b lg:border-b-0 lg:border-r border-slate-200 bg-[#F8FAF8] p-3 flex flex-col gap-3">
+        <aside ref={catalogRef} className="lg:col-span-3 border-b lg:border-b-0 lg:border-r border-slate-200 bg-[#F8FAF8] p-3 flex flex-col gap-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-800">Modular Block Catalog</span>
             <span className="font-mono tabular-nums text-xs font-semibold text-amber-800 flex items-center gap-1">
@@ -832,11 +720,13 @@ export const SnapGridBotBuilder: React.FC<Props> = ({
           <div className="space-y-1.5 overflow-y-auto max-h-[450px] pr-1">
             {partsInCategory.map((part) => {
               const owned = snap.career.unlockedParts.includes(part.id);
+              const minStage = getSnapGridPartMinStage(part.id);
+              const stageLocked = snap.career.farmStage < minStage;
               const selected = selectedPartId === part.id && toolMode === 'place';
               return (
                 <div
                   key={part.id}
-                  onClick={() => owned && handleBuyOrSelectPart(part.id)}
+                  onClick={() => owned && void handleBuyOrSelectPart(part.id)}
                   className={`p-2.5 rounded-lg border transition-colors ${
                     selected
                       ? 'border-[#174D36] bg-emerald-50/70'
@@ -856,9 +746,10 @@ export const SnapGridBotBuilder: React.FC<Props> = ({
                       </span>
                     </div>
                     {owned ? (
-                      <span className="text-[10px] font-mono font-semibold text-emerald-800 shrink-0">
-                        {selected ? 'Active' : 'Owned'}
-                      </span>
+                      <button type="button" onClick={(event) => { event.stopPropagation(); void handleBuyOrSelectPart(part.id); }}
+                        className="text-[10px] font-mono font-semibold text-emerald-800 shrink-0 underline">
+                        {selected ? 'Active' : 'Select'}
+                      </button>
                     ) : (
                       <button
                         type="button"
@@ -866,9 +757,10 @@ export const SnapGridBotBuilder: React.FC<Props> = ({
                           e.stopPropagation();
                           handleBuyOrSelectPart(part.id);
                         }}
-                        className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-semibold cursor-pointer shrink-0 whitespace-nowrap"
+                        disabled={stageLocked}
+                        className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-semibold cursor-pointer shrink-0 whitespace-nowrap disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
                       >
-                        Buy {part.costFc} FC
+                        {stageLocked ? `Stage ${minStage}` : `Buy ${part.costFc} FC`}
                       </button>
                     )}
                   </div>
@@ -966,7 +858,7 @@ export const SnapGridBotBuilder: React.FC<Props> = ({
               {report.warnings.length === 0 ? (
                 <>
                   <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>Field Ready</span>
+                  <span>Estimates clear</span>
                 </>
               ) : (
                 <>
@@ -976,6 +868,9 @@ export const SnapGridBotBuilder: React.FC<Props> = ({
               )}
             </span>
           </div>
+
+          <BuildReadinessPanel checks={readiness} mission={buildMission} onMissionChange={setBuildMission}
+            onInspectPart={inspectPart} onHighlight={setSelectedBlockId} />
 
           <div className="grid grid-cols-2 gap-2 text-xs">
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
@@ -1030,37 +925,13 @@ export const SnapGridBotBuilder: React.FC<Props> = ({
               </div>
             </div>
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
-              <div className="text-[10px] text-slate-500">Tracked &amp; Arm Kinematics</div>
+              <div className="text-[10px] text-slate-500">Joints &amp; Solar</div>
               <div className="font-mono tabular-nums font-bold text-slate-900">
-                {report.trackedBaseCount}B / {report.trackCount}T / {report.armDofCount}DOF
+                {report.poweredAxleCount}A / {report.hingeCount}H
               </div>
-              <div className="text-[10px] text-slate-500">
-                {report.poweredAxleCount}A · +{report.solarChargeW}W PV
-              </div>
+              <div className="text-[10px] text-slate-500">+{report.solarChargeW}W solar</div>
             </div>
           </div>
-
-          {report.armDofCount > 0 && (
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-2.5 space-y-1 text-xs">
-              <div className="text-[11px] font-semibold text-emerald-950">
-                Manipulator Reach &amp; Payload
-              </div>
-              <div className="grid grid-cols-3 gap-1.5 font-mono tabular-nums text-[11px] text-emerald-900">
-                <div>
-                  <span className="block text-[9px] text-emerald-700">REACH</span>
-                  <strong>{report.armReachM}m</strong>
-                </div>
-                <div>
-                  <span className="block text-[9px] text-emerald-700">PAYLOAD</span>
-                  <strong>{report.armPayloadCapacityKg} kg</strong>
-                </div>
-                <div>
-                  <span className="block text-[9px] text-emerald-700">SWEEP</span>
-                  <strong>{report.armSweepAreaM2} m²</strong>
-                </div>
-              </div>
-            </div>
-          )}
 
           {/* Installed Hardware Capabilities exposed to Robot Studio */}
           <div className="rounded-lg border border-slate-200 p-2.5 space-y-1.5">
@@ -1089,7 +960,7 @@ export const SnapGridBotBuilder: React.FC<Props> = ({
               <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-2.5 text-xs text-emerald-900 flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
                 <span>
-                  All blocks snapped cleanly and drivetrain handles {envPhysics.region.name} terrain.
+                  No warnings from the estimated engineering checks for {envPhysics.region.name}.
                 </span>
               </div>
             ) : (

@@ -1,0 +1,20 @@
+{
+  "sensor_opencv": { "inputs": {}, "outputs": { "weedDetected": "boolean", "weedOffsetX": "number", "confidence": "number" } },
+  "sensor_lidar": { "inputs": {}, "outputs": { "frontDistM": "number", "clearSteer": "number", "hazardClose": "boolean" } },
+  "sensor_surveillance": { "inputs": {}, "outputs": { "intruderAlert": "boolean", "intruderBearing": "number" } },
+  "sensor_soil": { "inputs": {}, "outputs": { "soilDry": "boolean", "cropReady": "boolean", "moisturePct": "number" } },
+  "sensor_motion": { "inputs": {}, "outputs": { "batteryPct": "number", "speedMps": "number", "lowBattery": "boolean" } },
+  "logic_threshold": { "inputs": { "value": "number" }, "outputs": { "passed": "boolean", "inverted": "boolean" } },
+  "logic_gate": { "inputs": { "a": "boolean", "b": "boolean" }, "outputs": { "out": "boolean", "notOut": "boolean" } },
+  "logic_pid": { "inputs": { "error": "number", "enable": "boolean" }, "outputs": { "control": "number" } },
+  "logic_field_route": { "inputs": {}, "outputs": { "throttle": "number", "steer": "number" } },
+  "logic_patrol": { "inputs": { "pause": "boolean" }, "outputs": { "throttle": "number", "sweepSteer": "number" } },
+  "logic_state": { "inputs": { "primary": "number", "overrideSig": "number", "useOverride": "boolean" }, "outputs": { "out": "number" } },
+  "act_axle_drive": { "inputs": { "throttle": "number", "brake": "boolean" }, "outputs": {} },
+  "act_steering": { "inputs": { "steer": "number" }, "outputs": {} },
+  "act_hinge_servo": { "inputs": { "extend": "boolean" }, "outputs": {} },
+  "act_laser_weeder": { "inputs": { "fire": "boolean" }, "outputs": {} },
+  "act_irrigation_pump": { "inputs": { "irrigate": "boolean" }, "outputs": {} },
+  "act_harvester": { "inputs": { "harvest": "boolean" }, "outputs": {} },
+  "act_deterrent": { "inputs": { "alarm": "boolean" }, "outputs": {} }
+}

@@ -3,35 +3,30 @@ import {
   SnapGridBlock,
   SnapGridEngineeringReport,
 } from './snapGridBuilderEngine';
+import CAREER_GRAPH_PORTS from '../../functions/careerGraphPorts.json';
+
+const careerGraphPorts = CAREER_GRAPH_PORTS as Record<string, { inputs: Record<string, string>; outputs: Record<string, string> }>;
 
 export type LogicPortType = 'number' | 'boolean';
 
 export type LogicNodeKind =
   | 'sensor_opencv'
-  | 'sensor_crop_canopy'
   | 'sensor_lidar'
-  | 'sensor_ultrasonic'
   | 'sensor_surveillance'
   | 'sensor_soil'
   | 'sensor_motion'
   | 'logic_threshold'
   | 'logic_gate'
   | 'logic_pid'
+  | 'logic_field_route'
   | 'logic_patrol'
   | 'logic_state'
-  | 'logic_obstacle_avoid'
-  | 'logic_arm_ik'
-  | 'logic_tend_scheduler'
   | 'act_axle_drive'
-  | 'act_tracked_drive'
   | 'act_steering'
   | 'act_hinge_servo'
-  | 'act_manipulator_arm'
   | 'act_laser_weeder'
   | 'act_irrigation_pump'
   | 'act_harvester'
-  | 'act_canopy_pruner'
-  | 'act_auger_seeder'
   | 'act_deterrent';
 
 export type LogicNodeCategory = 'Sensors' | 'Logic & Control' | 'Actuators';
@@ -68,21 +63,6 @@ export const LOGIC_NODE_SPECS: Record<LogicNodeKind, LogicNodeSpec> = {
     defaultParams: { minConfidencePct: 68 },
     description: 'Reads live RGB-D weed target lock and horizontal centering offset.',
   },
-  sensor_crop_canopy: {
-    kind: 'sensor_crop_canopy',
-    title: 'Canopy Health & Plot Scan',
-    category: 'Sensors',
-    requiredCapability: 'opencv',
-    inputs: [],
-    outputs: [
-      { id: 'blightDetected', label: 'Blight Shoot', type: 'boolean' },
-      { id: 'barePlotDetected', label: 'Bare Soil Spot', type: 'boolean' },
-      { id: 'canopyDistM', label: 'Target Reach (m)', type: 'number' },
-      { id: 'canopyOffsetX', label: 'Lateral Offset', type: 'number' },
-    ],
-    defaultParams: { inspectRangeM: 1.05 },
-    description: 'Detects blighted leaves needing pruning, bare soil spots for reseeding, and arm target distance.',
-  },
   sensor_lidar: {
     kind: 'sensor_lidar',
     title: 'LiDAR 360° Scanner',
@@ -91,29 +71,11 @@ export const LOGIC_NODE_SPECS: Record<LogicNodeKind, LogicNodeSpec> = {
     inputs: [],
     outputs: [
       { id: 'frontDistM', label: 'Front Dist (m)', type: 'number' },
-      { id: 'minLeftDistM', label: 'Left Sector (m)', type: 'number' },
-      { id: 'minRightDistM', label: 'Right Sector (m)', type: 'number' },
       { id: 'clearSteer', label: 'Clear Steer (-1..1)', type: 'number' },
       { id: 'hazardClose', label: 'Obstacle Near', type: 'boolean' },
     ],
-    defaultParams: { safetyRadiusM: 1.65, scanRangeM: 4.5 },
-    description: '360° laser raycast scanner emitting sector clearances, clear-corridor steering vector, and hazard lock.',
-  },
-  sensor_ultrasonic: {
-    kind: 'sensor_ultrasonic',
-    title: 'Ultrasonic Sonar Array',
-    category: 'Sensors',
-    requiredCapability: 'ultrasonic',
-    inputs: [],
-    outputs: [
-      { id: 'leftDistM', label: 'Left Sonar (m)', type: 'number' },
-      { id: 'centerDistM', label: 'Center Sonar (m)', type: 'number' },
-      { id: 'rightDistM', label: 'Right Sonar (m)', type: 'number' },
-      { id: 'avoidBias', label: 'Avoid Bias (-1..1)', type: 'number' },
-      { id: 'echoAlert', label: 'Close Echo', type: 'boolean' },
-    ],
-    defaultParams: { coneHalfAngleDeg: 28, maxRangeM: 3.2, minTriggerM: 1.25 },
-    description: 'Triple-sector 40kHz acoustic sonar array measuring short-range L/C/R echoes and lateral escape bias.',
+    defaultParams: { safetyRadiusM: 1.4 },
+    description: 'Emits shortest forward obstacle distance and obstacle-avoidance turn vector.',
   },
   sensor_surveillance: {
     kind: 'sensor_surveillance',
@@ -194,6 +156,18 @@ export const LOGIC_NODE_SPECS: Record<LogicNodeKind, LogicNodeSpec> = {
     defaultParams: { kp: 1.15, maxOut: 0.9 },
     description: 'Proportional-integral steering scaler for smooth tracking without oscillation.',
   },
+  logic_field_route: {
+    kind: 'logic_field_route',
+    title: 'Field Route Controller',
+    category: 'Logic & Control',
+    inputs: [],
+    outputs: [
+      { id: 'throttle', label: 'Drive Throttle', type: 'number' },
+      { id: 'steer', label: 'Steer', type: 'number' },
+    ],
+    defaultParams: {},
+    description: 'Follows the verified field route using simulated localization. Available in Verified Field.',
+  },
   logic_patrol: {
     kind: 'logic_patrol',
     title: 'Row Patrol Sequencer',
@@ -221,72 +195,6 @@ export const LOGIC_NODE_SPECS: Record<LogicNodeKind, LogicNodeSpec> = {
     defaultParams: {},
     description: 'Switches cleanly between patrol control and LiDAR/OpenCV override steering.',
   },
-  logic_obstacle_avoid: {
-    kind: 'logic_obstacle_avoid',
-    title: 'Obstacle Avoidance Loop',
-    category: 'Logic & Control',
-    inputs: [
-      { id: 'frontDistM', label: 'Front Dist (m)', type: 'number' },
-      { id: 'leftDistM', label: 'Left Clear (m)', type: 'number' },
-      { id: 'rightDistM', label: 'Right Clear (m)', type: 'number' },
-      { id: 'clearSteer', label: 'Gap Vector (-1..1)', type: 'number' },
-      { id: 'hazardAlert', label: 'Hazard Active', type: 'boolean' },
-      { id: 'nominalSteer', label: 'Row Track Steer', type: 'number' },
-      { id: 'nominalThrottle', label: 'Cruise Throttle', type: 'number' },
-    ],
-    outputs: [
-      { id: 'correctedSteer', label: 'Avoid Steer (-1..1)', type: 'number' },
-      { id: 'correctedThrottle', label: 'Loop Throttle', type: 'number' },
-      { id: 'avoidanceActive', label: 'Path Correcting', type: 'boolean' },
-      { id: 'crossTrackBias', label: 'Row Return Bias', type: 'number' },
-    ],
-    defaultParams: {
-      safetyDistM: 1.55,
-      stopDistM: 0.55,
-      avoidGain: 1.35,
-      rowReturnKp: 0.75,
-    },
-    description: 'Closed-loop sensor fusion controller computing detour steering, speed modulation, and row recovery.',
-  },
-  logic_arm_ik: {
-    kind: 'logic_arm_ik',
-    title: 'Arm IK & Reach Solver',
-    category: 'Logic & Control',
-    inputs: [
-      { id: 'targetDistM', label: 'Target Dist (m)', type: 'number' },
-      { id: 'lateralOffset', label: 'Lateral (-1..1)', type: 'number' },
-      { id: 'engage', label: 'Engage Arm', type: 'boolean' },
-    ],
-    outputs: [
-      { id: 'shoulderDeg', label: 'Shoulder (°)', type: 'number' },
-      { id: 'elbowDeg', label: 'Elbow (°)', type: 'number' },
-      { id: 'wristDeg', label: 'Wrist Yaw (°)', type: 'number' },
-      { id: 'extendPct', label: 'Telescope %', type: 'number' },
-      { id: 'inReach', label: 'Target In Reach', type: 'boolean' },
-    ],
-    defaultParams: { maxReachM: 1.25, elevationBiasDeg: 18 },
-    description: 'Computes coordinated shoulder, elbow, wrist, and telescopic extension targets for canopy tasks.',
-  },
-  logic_tend_scheduler: {
-    kind: 'logic_tend_scheduler',
-    title: 'Crop Tending Arbiter',
-    category: 'Logic & Control',
-    inputs: [
-      { id: 'weedFlag', label: 'Weed Found', type: 'boolean' },
-      { id: 'blightFlag', label: 'Blight Shoot', type: 'boolean' },
-      { id: 'ripeFlag', label: 'Harvest Ready', type: 'boolean' },
-      { id: 'barePlotFlag', label: 'Bare Soil Spot', type: 'boolean' },
-    ],
-    outputs: [
-      { id: 'pauseDrive', label: 'Hold Tracks', type: 'boolean' },
-      { id: 'armEngage', label: 'Deploy Arm', type: 'boolean' },
-      { id: 'pruneCmd', label: 'Prune / Trim', type: 'boolean' },
-      { id: 'harvestCmd', label: 'Harvest Pod', type: 'boolean' },
-      { id: 'seedCmd', label: 'Plant Seed', type: 'boolean' },
-    ],
-    defaultParams: { priorityMode: 'prune_first' },
-    description: 'Prioritizes pruning, harvesting, weeding, and spot reseeding without tool collisions.',
-  },
   act_axle_drive: {
     kind: 'act_axle_drive',
     title: 'Motorized Axle Drive',
@@ -300,21 +208,6 @@ export const LOGIC_NODE_SPECS: Record<LogicNodeKind, LogicNodeSpec> = {
     defaultParams: { maxPowerPct: 95 },
     description: 'Drives wheel/track axles forward or slows when Hold Brake triggers.',
   },
-  act_tracked_drive: {
-    kind: 'act_tracked_drive',
-    title: 'Differential Tracked Base',
-    category: 'Actuators',
-    requiredCapability: 'tracked_drive',
-    inputs: [
-      { id: 'throttle', label: 'Base Throttle', type: 'number' },
-      { id: 'steerTurn', label: 'Diff Turn (-1..1)', type: 'number' },
-      { id: 'slopeBoost', label: 'Slope Torque Boost', type: 'boolean' },
-      { id: 'holdBrake', label: 'Hold Tracks', type: 'boolean' },
-    ],
-    outputs: [],
-    defaultParams: { maxPowerPct: 95, diffGain: 0.75 },
-    description: 'Drives modular crawler tracks with zero-radius differential steering and slope torque boost.',
-  },
   act_steering: {
     kind: 'act_steering',
     title: 'Rover Steering Control',
@@ -326,31 +219,15 @@ export const LOGIC_NODE_SPECS: Record<LogicNodeKind, LogicNodeSpec> = {
   },
   act_hinge_servo: {
     kind: 'act_hinge_servo',
-    title: 'Arm Boom & Hinge Servo',
+    title: 'Tool Hinge Servo',
     category: 'Actuators',
     requiredCapability: 'hinges',
     inputs: [
-      { id: 'extend', label: 'Deploy Arm / Hinge', type: 'boolean' },
+      { id: 'extend', label: 'Deploy Tool', type: 'boolean' },
     ],
     outputs: [],
-    defaultParams: { deployAngleDeg: 36 },
-    description: 'Articulates mounted tool hinges, dual-DOF booms, rotary wrists, and shear claws.',
-  },
-  act_manipulator_arm: {
-    kind: 'act_manipulator_arm',
-    title: 'Multi-DOF Manipulator Arm',
-    category: 'Actuators',
-    requiredCapability: 'manipulator',
-    inputs: [
-      { id: 'shoulderDeg', label: 'Shoulder (°)', type: 'number' },
-      { id: 'elbowDeg', label: 'Elbow (°)', type: 'number' },
-      { id: 'wristDeg', label: 'Wrist Yaw (°)', type: 'number' },
-      { id: 'extendPct', label: 'Telescope %', type: 'number' },
-      { id: 'deploy', label: 'Arm Active', type: 'boolean' },
-    ],
-    outputs: [],
-    defaultParams: { slewRateDegS: 65 },
-    description: 'Positions shoulder boom, elbow link, rotary wrist, and linear reach mast onto crop targets.',
+    defaultParams: { deployAngleDeg: 32 },
+    description: 'Articulates mounted tool hinges downward during field operations.',
   },
   act_laser_weeder: {
     kind: 'act_laser_weeder',
@@ -383,32 +260,6 @@ export const LOGIC_NODE_SPECS: Record<LogicNodeKind, LogicNodeSpec> = {
     outputs: [],
     defaultParams: { cycleSec: 2.0 },
     description: 'Collects ripe crops into market crates to earn Farm Coins.',
-  },
-  act_canopy_pruner: {
-    kind: 'act_canopy_pruner',
-    title: 'Canopy Pruner & Pollinator',
-    category: 'Actuators',
-    requiredCapability: 'pruner',
-    inputs: [
-      { id: 'prune', label: 'Prune Shoots', type: 'boolean' },
-      { id: 'pollinate', label: 'Pollinate', type: 'boolean' },
-    ],
-    outputs: [],
-    defaultParams: { shearHz: 8 },
-    description: 'Trims blighted crop shoots and vibrates blossom brushes for yield boosts.',
-  },
-  act_auger_seeder: {
-    kind: 'act_auger_seeder',
-    title: 'Auger & Seed Planter',
-    category: 'Actuators',
-    requiredCapability: 'planter',
-    inputs: [
-      { id: 'plantSeed', label: 'Plunge & Seed', type: 'boolean' },
-      { id: 'feedDose', label: 'Inject Feed', type: 'boolean' },
-    ],
-    outputs: [],
-    defaultParams: { plungeDepthCm: 6 },
-    description: 'Plunges spiral soil auger into bare beds to reseed crops and dose nutrients.',
   },
   act_deterrent: {
     kind: 'act_deterrent',
@@ -446,6 +297,51 @@ export interface BotLogicGraph {
   wires: LogicGraphWire[];
 }
 
+export interface CareerProgramAudit {
+  validWireCount: number;
+  hasSensorToActuatorPath: boolean;
+}
+
+/** Count unique, type-compatible graph connections and require a directed
+ * signal path from a sensor through the graph to an actuator. */
+export function auditCareerProgramGraph(graph: BotLogicGraph | null | undefined): CareerProgramAudit {
+  if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.wires)) {
+    return { validWireCount: 0, hasSensorToActuatorPath: false };
+  }
+  const nodes = new Map(graph.nodes.filter((node) => Boolean(node?.id && careerGraphPorts[node.kind]))
+    .map((node) => [node.id, node]));
+  const edges = new Map<string, string[]>();
+  const uniqueWires = new Set<string>();
+  let validWireCount = 0;
+  for (const wire of graph.wires) {
+    const from = nodes.get(wire?.fromNodeId);
+    const to = nodes.get(wire?.toNodeId);
+    const fromPortType = from && careerGraphPorts[from.kind]?.outputs[wire?.fromPortId];
+    const toPortType = to && careerGraphPorts[to.kind]?.inputs[wire?.toPortId];
+    if (!from || !to || from.id === to.id || !fromPortType || !toPortType || fromPortType !== toPortType) continue;
+    const wireKey = `${from.id}:${wire.fromPortId}->${to.id}:${wire.toPortId}`;
+    if (uniqueWires.has(wireKey)) continue;
+    uniqueWires.add(wireKey);
+    validWireCount += 1;
+    const outgoing = edges.get(from.id) ?? [];
+    outgoing.push(to.id);
+    edges.set(from.id, outgoing);
+  }
+
+  const sensorIds = [...nodes.values()].filter((node) => node.kind.startsWith('sensor_')).map((node) => node.id);
+  const actuatorIds = new Set([...nodes.values()].filter((node) => node.kind.startsWith('act_')).map((node) => node.id));
+  const visited = new Set<string>();
+  const queue = sensorIds.slice();
+  while (queue.length > 0) {
+    const nodeId = queue.shift()!;
+    if (actuatorIds.has(nodeId)) return { validWireCount, hasSensorToActuatorPath: true };
+    if (visited.has(nodeId)) continue;
+    visited.add(nodeId);
+    for (const targetId of edges.get(nodeId) ?? []) if (!visited.has(targetId)) queue.push(targetId);
+  }
+  return { validWireCount, hasSensorToActuatorPath: false };
+}
+
 export interface SensorRuntimeFrame {
   timeSec: number;
   batteryPct: number;
@@ -455,42 +351,21 @@ export interface SensorRuntimeFrame {
   weedConfidencePct: number;
   frontObstacleDistM: number;
   clearSteer: number;
-  leftSectorDistM?: number;
-  rightSectorDistM?: number;
-  ultrasonicLeftDistM?: number;
-  ultrasonicCenterDistM?: number;
-  ultrasonicRightDistM?: number;
-  crossTrackErrorM?: number;
-  headingErrorRad?: number;
   intruderAlert: boolean;
   intruderBearing: number;
   soilMoisturePct: number;
   cropReady: boolean;
-  blightDetected?: boolean;
-  barePlotDetected?: boolean;
-  canopyTargetDistM?: number;
-  canopyOffsetX?: number;
-  slopeDeg?: number;
+  fieldRouteThrottle?: number;
+  fieldRouteSteer?: number;
 }
 
 export interface EvaluatedActuatorCommands {
   axleThrottle: number;
   steerNorm: number;
-  leftTrackCmd: number;
-  rightTrackCmd: number;
   hingeDeployDeg: number;
-  shoulderDeg: number;
-  elbowDeg: number;
-  wristDeg: number;
-  extensionNorm: number;
-  armDeployed: boolean;
-  avoidanceActive: boolean;
   fireLaser: boolean;
   irrigateActive: boolean;
   harvestActive: boolean;
-  pruneActive: boolean;
-  pollinateActive: boolean;
-  plantSeedActive: boolean;
   deterrentActive: boolean;
   nodeOutputs: Record<string, Record<string, number | boolean>>;
   missingHardwareWarnings: string[];
@@ -531,6 +406,19 @@ export function createStarterWeederGraph(): BotLogicGraph {
       { id: 'w_6', fromNodeId: 'n_opencv', fromPortId: 'weedDetected', toNodeId: 'n_axles', toPortId: 'brake' },
     ],
   };
+}
+
+export function createVerifiedHarvestGraph(): BotLogicGraph {
+  const graph = createStarterWeederGraph();
+  graph.templateId = 'verified_field_route';
+  graph.nodes = graph.nodes.filter(n => n.id !== 'n_patrol' && n.id !== 'n_pid');
+  graph.nodes.push({ id:'n_route', kind:'logic_field_route', x:320, y:220, params:{} });
+  graph.wires = graph.wires.filter(w => !['w_2','w_3','w_4','w_5','w_6'].includes(w.id));
+  graph.wires.push(
+    { id:'w_route_drive', fromNodeId:'n_route', fromPortId:'throttle', toNodeId:'n_axles', toPortId:'throttle' },
+    { id:'w_route_steer', fromNodeId:'n_route', fromPortId:'steer', toNodeId:'n_steer', toPortId:'steer' },
+  );
+  return graph;
 }
 
 export function createLidarSafePatrolGraph(): BotLogicGraph {
@@ -580,95 +468,6 @@ export function createSurveillanceGuardGraph(): BotLogicGraph {
   };
 }
 
-export function createTrackedSlopeNavigatorGraph(): BotLogicGraph {
-  return {
-    templateId: 'tracked_slope_navigator',
-    nodes: [
-      { id: 'n_opencv', kind: 'sensor_opencv', x: 35, y: 35, params: { minConfidencePct: 65 } },
-      { id: 'n_patrol', kind: 'logic_patrol', x: 35, y: 210, params: { cruiseThrottle: 0.78 } },
-      { id: 'n_pid', kind: 'logic_pid', x: 320, y: 120, params: { kp: 1.25, maxOut: 0.9 } },
-      { id: 'n_tracks', kind: 'act_tracked_drive', x: 605, y: 195, params: { maxPowerPct: 95, diffGain: 0.75 } },
-      { id: 'n_laser', kind: 'act_laser_weeder', x: 605, y: 30, params: { pulseMs: 65 } },
-    ],
-    wires: [
-      { id: 'w_1', fromNodeId: 'n_opencv', fromPortId: 'weedDetected', toNodeId: 'n_laser', toPortId: 'fire' },
-      { id: 'w_2', fromNodeId: 'n_opencv', fromPortId: 'weedOffsetX', toNodeId: 'n_pid', toPortId: 'error' },
-      { id: 'w_3', fromNodeId: 'n_opencv', fromPortId: 'weedDetected', toNodeId: 'n_pid', toPortId: 'enable' },
-      { id: 'w_4', fromNodeId: 'n_patrol', fromPortId: 'throttle', toNodeId: 'n_tracks', toPortId: 'throttle' },
-      { id: 'w_5', fromNodeId: 'n_pid', fromPortId: 'control', toNodeId: 'n_tracks', toPortId: 'steerTurn' },
-      { id: 'w_6', fromNodeId: 'n_opencv', fromPortId: 'weedDetected', toNodeId: 'n_tracks', toPortId: 'holdBrake' },
-    ],
-  };
-}
-
-export function createManipulatorCropTenderGraph(): BotLogicGraph {
-  return {
-    templateId: 'manipulator_crop_tender',
-    nodes: [
-      { id: 'n_canopy', kind: 'sensor_crop_canopy', x: 30, y: 25, params: { inspectRangeM: 1.15 } },
-      { id: 'n_soil', kind: 'sensor_soil', x: 30, y: 190, params: { dryThresholdPct: 38 } },
-      { id: 'n_patrol', kind: 'logic_patrol', x: 30, y: 345, params: { cruiseThrottle: 0.68 } },
-      { id: 'n_arbiter', kind: 'logic_tend_scheduler', x: 305, y: 30, params: { priorityMode: 'prune_first' } },
-      { id: 'n_ik', kind: 'logic_arm_ik', x: 305, y: 235, params: { maxReachM: 1.25, elevationBiasDeg: 18 } },
-      { id: 'n_tracks', kind: 'act_tracked_drive', x: 600, y: 320, params: { maxPowerPct: 92, diffGain: 0.72 } },
-      { id: 'n_arm', kind: 'act_manipulator_arm', x: 600, y: 135, params: { slewRateDegS: 65 } },
-      { id: 'n_pruner', kind: 'act_canopy_pruner', x: 600, y: 20, params: { shearHz: 8 } },
-    ],
-    wires: [
-      { id: 'w_1', fromNodeId: 'n_canopy', fromPortId: 'blightDetected', toNodeId: 'n_arbiter', toPortId: 'blightFlag' },
-      { id: 'w_2', fromNodeId: 'n_canopy', fromPortId: 'barePlotDetected', toNodeId: 'n_arbiter', toPortId: 'barePlotFlag' },
-      { id: 'w_3', fromNodeId: 'n_soil', fromPortId: 'cropReady', toNodeId: 'n_arbiter', toPortId: 'ripeFlag' },
-      { id: 'w_4', fromNodeId: 'n_canopy', fromPortId: 'canopyDistM', toNodeId: 'n_ik', toPortId: 'targetDistM' },
-      { id: 'w_5', fromNodeId: 'n_canopy', fromPortId: 'canopyOffsetX', toNodeId: 'n_ik', toPortId: 'lateralOffset' },
-      { id: 'w_6', fromNodeId: 'n_arbiter', fromPortId: 'armEngage', toNodeId: 'n_ik', toPortId: 'engage' },
-      { id: 'w_7', fromNodeId: 'n_ik', fromPortId: 'shoulderDeg', toNodeId: 'n_arm', toPortId: 'shoulderDeg' },
-      { id: 'w_8', fromNodeId: 'n_ik', fromPortId: 'elbowDeg', toNodeId: 'n_arm', toPortId: 'elbowDeg' },
-      { id: 'w_9', fromNodeId: 'n_ik', fromPortId: 'wristDeg', toNodeId: 'n_arm', toPortId: 'wristDeg' },
-      { id: 'w_10', fromNodeId: 'n_ik', fromPortId: 'extendPct', toNodeId: 'n_arm', toPortId: 'extendPct' },
-      { id: 'w_11', fromNodeId: 'n_arbiter', fromPortId: 'armEngage', toNodeId: 'n_arm', toPortId: 'deploy' },
-      { id: 'w_12', fromNodeId: 'n_arbiter', fromPortId: 'pruneCmd', toNodeId: 'n_pruner', toPortId: 'prune' },
-      { id: 'w_13', fromNodeId: 'n_patrol', fromPortId: 'throttle', toNodeId: 'n_tracks', toPortId: 'throttle' },
-      { id: 'w_14', fromNodeId: 'n_arbiter', fromPortId: 'pauseDrive', toNodeId: 'n_tracks', toPortId: 'holdBrake' },
-    ],
-  };
-}
-
-export function createLidarUltrasonicAvoidanceGraph(): BotLogicGraph {
-  return {
-    templateId: 'lidar_ultrasonic_avoidance',
-    nodes: [
-      { id: 'n_lidar', kind: 'sensor_lidar', x: 28, y: 24, params: { safetyRadiusM: 1.65, scanRangeM: 4.5 } },
-      { id: 'n_sonar', kind: 'sensor_ultrasonic', x: 28, y: 196, params: { coneHalfAngleDeg: 28, maxRangeM: 3.2, minTriggerM: 1.25 } },
-      { id: 'n_patrol', kind: 'logic_patrol', x: 28, y: 372, params: { cruiseThrottle: 0.78 } },
-      { id: 'n_opencv', kind: 'sensor_opencv', x: 28, y: 484, params: { minConfidencePct: 68 } },
-      { id: 'n_gate', kind: 'logic_gate', x: 312, y: 24, params: { mode: 'OR' } },
-      {
-        id: 'n_avoid',
-        kind: 'logic_obstacle_avoid',
-        x: 312,
-        y: 162,
-        params: { safetyDistM: 1.55, stopDistM: 0.55, avoidGain: 1.35, rowReturnKp: 0.75 },
-      },
-      { id: 'n_steer', kind: 'act_steering', x: 615, y: 160, params: { sensitivity: 1.0 } },
-      { id: 'n_axles', kind: 'act_axle_drive', x: 615, y: 268, params: { maxPowerPct: 95 } },
-      { id: 'n_laser', kind: 'act_laser_weeder', x: 615, y: 472, params: { pulseMs: 65 } },
-    ],
-    wires: [
-      { id: 'w_or_a', fromNodeId: 'n_lidar', fromPortId: 'hazardClose', toNodeId: 'n_gate', toPortId: 'a' },
-      { id: 'w_or_b', fromNodeId: 'n_sonar', fromPortId: 'echoAlert', toNodeId: 'n_gate', toPortId: 'b' },
-      { id: 'w_av_f', fromNodeId: 'n_lidar', fromPortId: 'frontDistM', toNodeId: 'n_avoid', toPortId: 'frontDistM' },
-      { id: 'w_av_l', fromNodeId: 'n_sonar', fromPortId: 'leftDistM', toNodeId: 'n_avoid', toPortId: 'leftDistM' },
-      { id: 'w_av_r', fromNodeId: 'n_sonar', fromPortId: 'rightDistM', toNodeId: 'n_avoid', toPortId: 'rightDistM' },
-      { id: 'w_av_c', fromNodeId: 'n_lidar', fromPortId: 'clearSteer', toNodeId: 'n_avoid', toPortId: 'clearSteer' },
-      { id: 'w_av_h', fromNodeId: 'n_gate', fromPortId: 'out', toNodeId: 'n_avoid', toPortId: 'hazardAlert' },
-      { id: 'w_av_nt', fromNodeId: 'n_patrol', fromPortId: 'throttle', toNodeId: 'n_avoid', toPortId: 'nominalThrottle' },
-      { id: 'w_st', fromNodeId: 'n_avoid', fromPortId: 'correctedSteer', toNodeId: 'n_steer', toPortId: 'steer' },
-      { id: 'w_ax', fromNodeId: 'n_avoid', fromPortId: 'correctedThrottle', toNodeId: 'n_axles', toPortId: 'throttle' },
-      { id: 'w_ls', fromNodeId: 'n_opencv', fromPortId: 'weedDetected', toNodeId: 'n_laser', toPortId: 'fire' },
-    ],
-  };
-}
-
 export const LOGIC_GRAPH_TEMPLATES: Array<{
   id: string;
   label: string;
@@ -682,24 +481,6 @@ export const LOGIC_GRAPH_TEMPLATES: Array<{
     build: createStarterWeederGraph,
   },
   {
-    id: 'lidar_ultrasonic_avoidance',
-    label: 'LiDAR + Ultrasonic Avoidance Loop',
-    summary: 'Fuses 360° LiDAR corridor scanning with L/C/R ultrasonic cones for closed-loop path correction.',
-    build: createLidarUltrasonicAvoidanceGraph,
-  },
-  {
-    id: 'tracked_slope_navigator',
-    label: 'Tracked Base Slope Crawler',
-    summary: 'Differential crawler track steering tuned for wet monsoon mud and steep terrace climbs.',
-    build: createTrackedSlopeNavigatorGraph,
-  },
-  {
-    id: 'manipulator_crop_tender',
-    label: 'Articulated Arm Crop Tender',
-    summary: 'Solves 2-link arm IK, extends telescopic reach mast, and prunes/tends canopy targets.',
-    build: createManipulatorCropTenderGraph,
-  },
-  {
     id: 'lidar_safe_patrol',
     label: 'LiDAR + Vision Navigator',
     summary: 'Combines OpenCV weed targeting with 360° LiDAR obstacle override steering.',
@@ -710,6 +491,12 @@ export const LOGIC_GRAPH_TEMPLATES: Array<{
     label: 'Surveillance Perimeter Guard',
     summary: 'Detects border crop snatchers, steers toward intruders, and triggers warning deterrent.',
     build: createSurveillanceGuardGraph,
+  },
+  {
+    id: 'verified_field_route',
+    label: 'Verified Field Harvest',
+    summary: 'Follows the field route with simulated localization and triggers the weeder from vision.',
+    build: createVerifiedHarvestGraph,
   },
 ];
 
@@ -727,21 +514,15 @@ export function auditBotBuildAndProgram(
   const hasSensor = graph.nodes.some((n) => LOGIC_NODE_SPECS[n.kind]?.category === 'Sensors');
   const hasAxleWire = graph.wires.some((w) => {
     const targetNode = graph.nodes.find((n) => n.id === w.toNodeId);
-    return targetNode?.kind === 'act_axle_drive' || targetNode?.kind === 'act_tracked_drive';
+    return targetNode?.kind === 'act_axle_drive';
   });
   const hasToolWire = graph.wires.some((w) => {
     const targetNode = graph.nodes.find((n) => n.id === w.toNodeId);
     return (
       targetNode &&
-      [
-        'act_laser_weeder',
-        'act_irrigation_pump',
-        'act_harvester',
-        'act_deterrent',
-        'act_manipulator_arm',
-        'act_canopy_pruner',
-        'act_auger_seeder',
-      ].includes(targetNode.kind)
+      ['act_laser_weeder', 'act_irrigation_pump', 'act_harvester', 'act_deterrent'].includes(
+        targetNode.kind
+      )
     );
   });
 
@@ -865,46 +646,11 @@ export function evaluateBotLogicGraph(
         out.confidence = sensorFrame.weedConfidencePct;
         break;
       }
-      case 'sensor_crop_canopy': {
-        const maxRange = Number(node.params.inspectRangeM ?? 1.05);
-        const dist = sensorFrame.canopyTargetDistM ?? 0.72;
-        out.blightDetected = Boolean(sensorFrame.blightDetected) && dist <= maxRange + 0.35;
-        out.barePlotDetected = Boolean(sensorFrame.barePlotDetected) && dist <= maxRange + 0.35;
-        out.canopyDistM = dist;
-        out.canopyOffsetX = sensorFrame.canopyOffsetX ?? sensorFrame.weedOffsetX * 0.6;
-        break;
-      }
       case 'sensor_lidar': {
-        const safetyM = Number(node.params.safetyRadiusM ?? 1.65);
-        const scanRangeM = Number(node.params.scanRangeM ?? 4.5);
-        const front = Math.min(scanRangeM, sensorFrame.frontObstacleDistM);
-        const leftSec = Math.min(scanRangeM, sensorFrame.leftSectorDistM ?? sensorFrame.ultrasonicLeftDistM ?? scanRangeM);
-        const rightSec = Math.min(scanRangeM, sensorFrame.rightSectorDistM ?? sensorFrame.ultrasonicRightDistM ?? scanRangeM);
-        out.frontDistM = Number(front.toFixed(2));
-        out.minLeftDistM = Number(leftSec.toFixed(2));
-        out.minRightDistM = Number(rightSec.toFixed(2));
-        out.clearSteer = Number(Math.max(-1, Math.min(1, sensorFrame.clearSteer)).toFixed(3));
-        out.hazardClose = front < safetyM || leftSec < safetyM * 0.72 || rightSec < safetyM * 0.72;
-        break;
-      }
-      case 'sensor_ultrasonic': {
-        const maxRange = Number(node.params.maxRangeM ?? 3.2);
-        const triggerM = Number(node.params.minTriggerM ?? 1.25);
-        const leftM = Math.min(maxRange, sensorFrame.ultrasonicLeftDistM ?? sensorFrame.leftSectorDistM ?? maxRange);
-        const centerM = Math.min(maxRange, sensorFrame.ultrasonicCenterDistM ?? sensorFrame.frontObstacleDistM);
-        const rightM = Math.min(maxRange, sensorFrame.ultrasonicRightDistM ?? sensorFrame.rightSectorDistM ?? maxRange);
-        const rawBias = (leftM - rightM) / Math.max(0.6, maxRange * 0.65);
-        const avoidBias =
-          Math.abs(rawBias) < 0.08 && centerM < triggerM
-            ? sensorFrame.clearSteer !== 0
-              ? Math.sign(sensorFrame.clearSteer) * 0.65
-              : 0.65
-            : Math.max(-1, Math.min(1, rawBias));
-        out.leftDistM = Number(leftM.toFixed(2));
-        out.centerDistM = Number(centerM.toFixed(2));
-        out.rightDistM = Number(rightM.toFixed(2));
-        out.avoidBias = Number(avoidBias.toFixed(3));
-        out.echoAlert = Math.min(leftM, centerM, rightM) < triggerM;
+        const safetyM = Number(node.params.safetyRadiusM ?? 1.4);
+        out.frontDistM = sensorFrame.frontObstacleDistM;
+        out.clearSteer = sensorFrame.clearSteer;
+        out.hazardClose = sensorFrame.frontObstacleDistM < safetyM;
         break;
       }
       case 'sensor_surveillance': {
@@ -955,6 +701,11 @@ export function evaluateBotLogicGraph(
           : 0;
         break;
       }
+      case 'logic_field_route': {
+        out.throttle = sensorFrame.fieldRouteThrottle ?? 0;
+        out.steer = sensorFrame.fieldRouteSteer ?? 0;
+        break;
+      }
       case 'logic_patrol': {
         const pause = Boolean(readInput('pause', false));
         const cruise = Number(node.params.cruiseThrottle ?? 0.72);
@@ -969,135 +720,11 @@ export function evaluateBotLogicGraph(
         out.out = useOv ? ov : primary;
         break;
       }
-      case 'logic_obstacle_avoid': {
-        const safetyDistM = Math.max(0.6, Number(node.params.safetyDistM ?? 1.55));
-        const stopDistM = Math.max(0.25, Math.min(safetyDistM - 0.15, Number(node.params.stopDistM ?? 0.55)));
-        const avoidGain = Math.max(0.4, Math.min(2.4, Number(node.params.avoidGain ?? 1.35)));
-        const rowReturnKp = Math.max(0.1, Math.min(2.0, Number(node.params.rowReturnKp ?? 0.75)));
-
-        const frontDistM = Number(readInput('frontDistM', sensorFrame.frontObstacleDistM));
-        const leftDistM = Number(readInput('leftDistM', sensorFrame.ultrasonicLeftDistM ?? sensorFrame.leftSectorDistM ?? 3.2));
-        const rightDistM = Number(readInput('rightDistM', sensorFrame.ultrasonicRightDistM ?? sensorFrame.rightSectorDistM ?? 3.2));
-        const clearSteer = Number(readInput('clearSteer', sensorFrame.clearSteer));
-        const hazardAlert = Boolean(readInput('hazardAlert', false));
-        const nominalSteer = Number(readInput('nominalSteer', 0));
-        const nominalThrottle = Number(readInput('nominalThrottle', 0.72));
-
-        const minClearM = Math.min(frontDistM, leftDistM * 1.1, rightDistM * 1.1);
-        const crossTrackErrM = sensorFrame.crossTrackErrorM ?? 0;
-        const headingErrRad = sensorFrame.headingErrorRad ?? 0;
-        const crossTrackBias = Math.max(
-          -0.68,
-          Math.min(0.68, -crossTrackErrM * rowReturnKp - headingErrRad * 0.85)
-        );
-
-        const avoidanceActive = hazardAlert || minClearM < safetyDistM || frontDistM < safetyDistM;
-        let correctedSteer = Math.max(-1, Math.min(1, nominalSteer + crossTrackBias));
-        let correctedThrottle = nominalThrottle;
-
-        if (avoidanceActive) {
-          const urgency = Math.max(
-            0,
-            Math.min(1, (safetyDistM - minClearM) / Math.max(0.25, safetyDistM - stopDistM * 0.6))
-          );
-          const sideDiff = Math.min(2.8, leftDistM) - Math.min(2.8, rightDistM);
-          let repulsive = (sideDiff * 0.65 + clearSteer * 0.75) * avoidGain;
-          if (Math.abs(repulsive) < 0.28) {
-            const fallbackDir = clearSteer !== 0 ? Math.sign(clearSteer) : crossTrackErrM >= 0 ? -1 : 1;
-            repulsive = fallbackDir * 0.78 * avoidGain;
-          }
-          correctedSteer = Math.max(
-            -1,
-            Math.min(1, repulsive * (0.55 + 0.45 * urgency) + crossTrackBias * 0.14 + nominalSteer * 0.18)
-          );
-          if (frontDistM < stopDistM) {
-            correctedThrottle = Math.min(nominalThrottle, 0.22);
-          } else {
-            const speedScale = Math.max(0.36, 1 - 0.52 * urgency);
-            correctedThrottle = Number((nominalThrottle * speedScale).toFixed(3));
-          }
-        }
-
-        out.correctedSteer = Number(correctedSteer.toFixed(3));
-        out.correctedThrottle = Number(correctedThrottle.toFixed(3));
-        out.avoidanceActive = avoidanceActive;
-        out.crossTrackBias = Number(crossTrackBias.toFixed(3));
-        break;
-      }
-      case 'logic_arm_ik': {
-        const targetDistM = Math.max(0.1, Number(readInput('targetDistM', 0.68)));
-        const latOffset = Math.max(-1, Math.min(1, Number(readInput('lateralOffset', 0))));
-        const engage = Boolean(readInput('engage', false));
-        const maxReachM = Math.max(0.4, Number(node.params.maxReachM ?? 1.25));
-        const elevBias = Number(node.params.elevationBiasDeg ?? 18);
-        const reachRatio = Math.min(1, targetDistM / maxReachM);
-        const inReach = engage && targetDistM <= maxReachM;
-
-        out.shoulderDeg = engage ? Number((elevBias + reachRatio * 28).toFixed(1)) : 0;
-        out.elbowDeg = engage ? Number((-14 - (1 - reachRatio) * 34).toFixed(1)) : 0;
-        out.wristDeg = engage ? Number((latOffset * 42).toFixed(1)) : 0;
-        out.extendPct = engage ? Math.round(reachRatio * 100) : 0;
-        out.inReach = inReach;
-        break;
-      }
-      case 'logic_tend_scheduler': {
-        const weed = Boolean(readInput('weedFlag', false));
-        const blight = Boolean(readInput('blightFlag', false));
-        const ripe = Boolean(readInput('ripeFlag', false));
-        const bare = Boolean(readInput('barePlotFlag', false));
-        const mode = String(node.params.priorityMode ?? 'prune_first');
-
-        let pruneCmd = false;
-        let harvestCmd = false;
-        let seedCmd = false;
-
-        if (mode === 'harvest_first') {
-          if (ripe) harvestCmd = true;
-          else if (blight) pruneCmd = true;
-          else if (bare) seedCmd = true;
-        } else {
-          if (blight) pruneCmd = true;
-          else if (ripe) harvestCmd = true;
-          else if (bare) seedCmd = true;
-        }
-
-        const armEngage = pruneCmd || harvestCmd || seedCmd;
-        out.pauseDrive = armEngage || weed;
-        out.armEngage = armEngage;
-        out.pruneCmd = pruneCmd;
-        out.harvestCmd = harvestCmd;
-        out.seedCmd = seedCmd;
-        break;
-      }
       case 'act_axle_drive': {
         const throttle = Number(readInput('throttle', 0));
         const brake = Boolean(readInput('brake', false));
         const maxPct = Math.max(0.1, Math.min(1, Number(node.params.maxPowerPct ?? 95) / 100));
         out.throttleCmd = brake ? 0 : Math.max(-1, Math.min(1, throttle * maxPct));
-        break;
-      }
-      case 'act_tracked_drive': {
-        const throttle = Number(readInput('throttle', 0));
-        const steerTurn = Number(readInput('steerTurn', 0));
-        const slopeBoost = Boolean(readInput('slopeBoost', false));
-        const brake = Boolean(readInput('holdBrake', false));
-        const maxPct = Math.max(0.15, Math.min(1, Number(node.params.maxPowerPct ?? 95) / 100));
-        const diffGain = Math.max(0.2, Math.min(1.2, Number(node.params.diffGain ?? 0.75)));
-        const boost = slopeBoost || (sensorFrame.slopeDeg ?? 0) >= 10 ? 1.12 : 1.0;
-
-        if (brake) {
-          out.leftTrackCmd = 0;
-          out.rightTrackCmd = 0;
-          out.throttleCmd = 0;
-          out.steerCmd = 0;
-        } else {
-          const left = Math.max(-1, Math.min(1, (throttle + steerTurn * diffGain) * maxPct * boost));
-          const right = Math.max(-1, Math.min(1, (throttle - steerTurn * diffGain) * maxPct * boost));
-          out.leftTrackCmd = Number(left.toFixed(3));
-          out.rightTrackCmd = Number(right.toFixed(3));
-          out.throttleCmd = Number(((left + right) / 2).toFixed(3));
-          out.steerCmd = Number(Math.max(-1, Math.min(1, steerTurn)).toFixed(3));
-        }
         break;
       }
       case 'act_steering': {
@@ -1112,19 +739,6 @@ export function evaluateBotLogicGraph(
         out.angleDeg = ext ? deployDeg : 0;
         break;
       }
-      case 'act_manipulator_arm': {
-        const deploy = Boolean(readInput('deploy', false));
-        const shoulderDeg = deploy ? Number(readInput('shoulderDeg', 28)) : 0;
-        const elbowDeg = deploy ? Number(readInput('elbowDeg', -22)) : 0;
-        const wristDeg = deploy ? Number(readInput('wristDeg', 0)) : 0;
-        const extendPct = deploy ? Math.max(0, Math.min(100, Number(readInput('extendPct', 50)))) : 0;
-        out.deployed = deploy;
-        out.shoulderDeg = shoulderDeg;
-        out.elbowDeg = elbowDeg;
-        out.wristDeg = wristDeg;
-        out.extensionNorm = Number((extendPct / 100).toFixed(2));
-        break;
-      }
       case 'act_laser_weeder': {
         out.fireCmd = Boolean(readInput('fire', false));
         break;
@@ -1135,15 +749,6 @@ export function evaluateBotLogicGraph(
       }
       case 'act_harvester': {
         out.harvestCmd = Boolean(readInput('harvest', false));
-        break;
-      }
-      case 'act_canopy_pruner': {
-        out.pruneCmd = Boolean(readInput('prune', false));
-        out.pollinateCmd = Boolean(readInput('pollinate', false));
-        break;
-      }
-      case 'act_auger_seeder': {
-        out.plantSeedCmd = Boolean(readInput('plantSeed', false)) || Boolean(readInput('feedDose', false));
         break;
       }
       case 'act_deterrent': {
@@ -1159,58 +764,22 @@ export function evaluateBotLogicGraph(
 
   let axleThrottle = 0;
   let steerNorm = 0;
-  let leftTrackCmd = 0;
-  let rightTrackCmd = 0;
   let hingeDeployDeg = 0;
-  let shoulderDeg = 0;
-  let elbowDeg = 0;
-  let wristDeg = 0;
-  let extensionNorm = 0;
-  let armDeployed = false;
-  let avoidanceActive = false;
   let fireLaser = false;
   let irrigateActive = false;
   let harvestActive = false;
-  let pruneActive = false;
-  let pollinateActive = false;
-  let plantSeedActive = false;
   let deterrentActive = false;
 
   for (const node of graph.nodes) {
     const out = evalNode(node.id, 0);
-    if (node.kind === 'logic_obstacle_avoid' && Boolean(out.avoidanceActive)) {
-      avoidanceActive = true;
-    }
-    if (node.kind === 'sensor_lidar' && Boolean(out.hazardClose)) {
-      avoidanceActive = true;
-    }
-    if (node.kind === 'sensor_ultrasonic' && Boolean(out.echoAlert)) {
-      avoidanceActive = true;
-    }
     if (node.kind === 'act_axle_drive' && typeof out.throttleCmd === 'number') {
       axleThrottle = out.throttleCmd;
-    }
-    if (node.kind === 'act_tracked_drive') {
-      if (typeof out.leftTrackCmd === 'number') leftTrackCmd = out.leftTrackCmd;
-      if (typeof out.rightTrackCmd === 'number') rightTrackCmd = out.rightTrackCmd;
-      if (typeof out.throttleCmd === 'number') axleThrottle = out.throttleCmd;
-      if (typeof out.steerCmd === 'number') steerNorm = out.steerCmd;
     }
     if (node.kind === 'act_steering' && typeof out.steerCmd === 'number') {
       steerNorm = out.steerCmd;
     }
     if (node.kind === 'act_hinge_servo' && typeof out.angleDeg === 'number') {
       hingeDeployDeg = out.angleDeg;
-    }
-    if (node.kind === 'act_manipulator_arm') {
-      armDeployed = Boolean(out.deployed);
-      if (typeof out.shoulderDeg === 'number') {
-        shoulderDeg = out.shoulderDeg;
-        hingeDeployDeg = out.shoulderDeg;
-      }
-      if (typeof out.elbowDeg === 'number') elbowDeg = out.elbowDeg;
-      if (typeof out.wristDeg === 'number') wristDeg = out.wristDeg;
-      if (typeof out.extensionNorm === 'number') extensionNorm = out.extensionNorm;
     }
     if (node.kind === 'act_laser_weeder' && Boolean(out.fireCmd)) {
       fireLaser = true;
@@ -1221,13 +790,6 @@ export function evaluateBotLogicGraph(
     if (node.kind === 'act_harvester' && Boolean(out.harvestCmd)) {
       harvestActive = true;
     }
-    if (node.kind === 'act_canopy_pruner') {
-      if (Boolean(out.pruneCmd)) pruneActive = true;
-      if (Boolean(out.pollinateCmd)) pollinateActive = true;
-    }
-    if (node.kind === 'act_auger_seeder' && Boolean(out.plantSeedCmd)) {
-      plantSeedActive = true;
-    }
     if (node.kind === 'act_deterrent' && Boolean(out.deterrentCmd)) {
       deterrentActive = true;
     }
@@ -1236,21 +798,10 @@ export function evaluateBotLogicGraph(
   return {
     axleThrottle,
     steerNorm,
-    leftTrackCmd,
-    rightTrackCmd,
     hingeDeployDeg,
-    shoulderDeg,
-    elbowDeg,
-    wristDeg,
-    extensionNorm,
-    armDeployed,
-    avoidanceActive,
     fireLaser,
     irrigateActive,
     harvestActive,
-    pruneActive,
-    pollinateActive,
-    plantSeedActive,
     deterrentActive,
     nodeOutputs,
     missingHardwareWarnings: Array.from(new Set(missingHardwareNodesWarnings(missingHardwareWarnings))),

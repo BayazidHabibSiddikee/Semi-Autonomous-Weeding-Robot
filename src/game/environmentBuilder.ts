@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { FIELD_ROW_Z } from './fieldGeometry';
+export { FIELD_ROW_Z } from './fieldGeometry';
 import { isPointInsidePolygon } from './bangladeshPlain';
 import { BiomeVisualPalette } from './farmCareerCatalog';
 import { CROP_FIELD_BY_ID } from './fieldTypesCatalog';
@@ -94,7 +96,6 @@ interface ParticleSlot {
 
 export const FIELD_LENGTH_M = 3.0;
 export const FIELD_WIDTH_M = 2.4;
-export const FIELD_ROW_Z = [-0.84, -0.28, 0.28, 0.84];
 
 function makeTrapezoidBedGeometry(length: number): THREE.ExtrudeGeometry {
   // Real sculpted raised agricultural crop bed cross-section (wider base, sloped shoulders, flat crown)
@@ -2066,58 +2067,9 @@ export function buildGameEnvironments(
   windSegments.visible = false;
   fieldGroup.add(windSegments);
 
-  // Airborne sandstorm / blizzard particulate grit cloud (instanced low-poly motes)
-  const MAX_DUST_MOTES = 220;
-  const DUST_SPAN_M = 11.5;
-  const dustGeo = trackGeo(new THREE.OctahedronGeometry(0.022, 0));
-  const dustMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0xe6b472,
-      transparent: true,
-      opacity: 0.48,
-      depthWrite: false,
-    })
-  );
-  const dustInst = new THREE.InstancedMesh(dustGeo, dustMat, MAX_DUST_MOTES);
-  dustInst.frustumCulled = false;
-  dustInst.visible = false;
-  const dustLocalX = new Float32Array(MAX_DUST_MOTES);
-  const dustLocalY = new Float32Array(MAX_DUST_MOTES);
-  const dustLocalZ = new Float32Array(MAX_DUST_MOTES);
-  const dustSpeed = new Float32Array(MAX_DUST_MOTES);
-  for (let i = 0; i < MAX_DUST_MOTES; i++) {
-    dustLocalX[i] = (Math.random() - 0.5) * DUST_SPAN_M;
-    dustLocalY[i] = 0.05 + Math.random() * 1.95;
-    dustLocalZ[i] = (Math.random() - 0.5) * DUST_SPAN_M;
-    dustSpeed[i] = 0.7 + Math.random() * 0.7;
-    dustInst.setMatrixAt(i, zeroMat);
-  }
-  dustInst.instanceMatrix.needsUpdate = true;
-  fieldGroup.add(dustInst);
-
-  // Standing flash-flood water sheet across active crop plot furrows
-  const floodSheenGeo = trackGeo(new THREE.PlaneGeometry(8.6, 6.2));
-  floodSheenGeo.rotateX(-Math.PI / 2);
-  const floodSheenMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x3b6370,
-      roughness: 0.1,
-      metalness: 0.38,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-    })
-  );
-  const floodSheenMesh = new THREE.Mesh(floodSheenGeo, floodSheenMat);
-  floodSheenMesh.position.set(0, 0.0085, 0);
-  floodSheenMesh.visible = false;
-  floodSheenMesh.renderOrder = 2;
-  heroPlotGroup.add(floodSheenMesh);
-
   const weatherDummy = new THREE.Object3D();
   const halfRainSpan = RAIN_SPAN_M * 0.5;
   const halfWindSpan = WIND_SPAN_M * 0.5;
-  const halfDustSpan = DUST_SPAN_M * 0.5;
   let lastAppliedEffectiveWetness = -1;
 
   const updateWeatherEffects = (
@@ -2132,8 +2084,6 @@ export function buildGameEnvironments(
     const active = weatherCfg.enabled;
     const rainNorm = active ? THREE.MathUtils.clamp(weatherCfg.rainIntensityPct / 100, 0, 1) : 0;
     const windNorm = active ? THREE.MathUtils.clamp(weatherCfg.windSpeedKmh / 45, 0, 1) : 0;
-    const dustNorm = active ? THREE.MathUtils.clamp((weatherCfg.dustStormPct ?? 0) / 100, 0, 1) : 0;
-    const disasterId = active ? weatherCfg.disasterId ?? 'none' : 'none';
 
     // Compass 0=N (-Z), 90=E (+X), 180=S (+Z), 270=W (-X)
     const windFlowRad = (weatherCfg.windDirectionDeg * Math.PI) / 180;
@@ -2185,7 +2135,6 @@ export function buildGameEnvironments(
       }
       rainGeo.setDrawRange(0, dropCount * 2);
       rainPosAttr.needsUpdate = true;
-      rainMat.color.setHex(disasterId === 'alpine_blizzard' ? 0xf1f5f9 : 0xd0ecff);
       rainMat.opacity = 0.18 + rainNorm * 0.44;
 
       // Ground raindrop splash ripples
@@ -2217,21 +2166,12 @@ export function buildGameEnvironments(
       splashInst.visible = false;
     }
 
-    // 2. Wind Gust Air Streaks along compass wind direction (tinted by dust/blizzard disaster)
-    if (active && (weatherCfg.windSpeedKmh >= 4 || dustNorm > 0.1)) {
+    // 2. Wind Gust Air Streaks along compass wind direction
+    if (active && weatherCfg.windSpeedKmh >= 4) {
       windSegments.visible = true;
-      const effectiveWindNorm = Math.max(windNorm, dustNorm * 0.75);
-      const streakCount = Math.max(18, Math.min(MAX_WIND_STREAKS, Math.round(effectiveWindNorm * MAX_WIND_STREAKS)));
-      const streakLen = 0.2 + effectiveWindNorm * 0.75;
-      const speedMps = Math.max(1.4, windMps * 2.25);
-
-      windMat.color.setHex(
-        disasterId === 'desert_sandstorm' || (dustNorm > 0.35 && rainNorm < 0.25)
-          ? 0xe8b574
-          : disasterId === 'alpine_blizzard'
-          ? 0xf1f5f9
-          : 0xe2f1f8
-      );
+      const streakCount = Math.max(18, Math.min(MAX_WIND_STREAKS, Math.round(windNorm * MAX_WIND_STREAKS)));
+      const streakLen = 0.18 + windNorm * 0.65;
+      const speedMps = Math.max(1.2, windMps * 2.1);
 
       for (let i = 0; i < streakCount; i++) {
         const s = windSpeedRand[i];
@@ -2257,74 +2197,13 @@ export function buildGameEnvironments(
       }
       windGeo.setDrawRange(0, streakCount * 2);
       windPosAttr.needsUpdate = true;
-      windMat.opacity = 0.12 + effectiveWindNorm * 0.26 + dustNorm * 0.24;
+      windMat.opacity = 0.1 + windNorm * 0.24;
     } else {
       windSegments.visible = false;
     }
 
-    // 2.5 Airborne Sandstorm / Blizzard Grit Particles
-    if (active && dustNorm > 0.06) {
-      dustInst.visible = true;
-      dustMat.color.setHex(
-        disasterId === 'alpine_blizzard'
-          ? 0xf8fafc
-          : disasterId === 'monsoon_flash_flood'
-          ? 0x94a3b8
-          : 0xe6b472
-      );
-      dustMat.opacity = Math.min(0.68, 0.14 + dustNorm * 0.48);
-      const moteCount = Math.max(24, Math.min(MAX_DUST_MOTES, Math.round(dustNorm * MAX_DUST_MOTES)));
-      const driftMps = Math.max(1.8, windMps * 2.5);
-      for (let i = 0; i < MAX_DUST_MOTES; i++) {
-        if (i >= moteCount) {
-          dustInst.setMatrixAt(i, zeroMat);
-          continue;
-        }
-        const s = dustSpeed[i];
-        let lx = dustLocalX[i] + windDirX * driftMps * s * dt;
-        let lz = dustLocalZ[i] + windDirZ * driftMps * s * dt;
-        let ly = dustLocalY[i] + Math.sin(elapsed * 3.1 + i * 0.7) * 0.35 * dt;
-        if (ly < 0.04) ly = 1.85;
-        if (ly > 2.1) ly = 0.08;
-        if (lx > halfDustSpan) lx -= DUST_SPAN_M;
-        else if (lx < -halfDustSpan) lx += DUST_SPAN_M;
-        if (lz > halfDustSpan) lz -= DUST_SPAN_M;
-        else if (lz < -halfDustSpan) lz += DUST_SPAN_M;
-        dustLocalX[i] = lx;
-        dustLocalY[i] = ly;
-        dustLocalZ[i] = lz;
-
-        weatherDummy.position.set(focusX + lx, ly, focusZ + lz);
-        weatherDummy.rotation.set(elapsed * 2 + i, elapsed * 1.5, 0);
-        weatherDummy.scale.setScalar(0.65 + dustNorm * 0.95);
-        weatherDummy.updateMatrix();
-        dustInst.setMatrixAt(i, weatherDummy.matrix);
-      }
-      dustInst.instanceMatrix.needsUpdate = true;
-    } else {
-      dustInst.visible = false;
-    }
-
-    // 2.8 Flash-Flood Standing Water Sheen across active crop furrows
-    const targetFloodOpacity =
-      disasterId === 'monsoon_flash_flood'
-        ? 0.44 + Math.sin(elapsed * 2.2) * 0.05
-        : rainNorm >= 0.78
-        ? (rainNorm - 0.75) * 1.2
-        : 0;
-    if (targetFloodOpacity > 0.02) {
-      floodSheenMesh.visible = true;
-      floodSheenMat.opacity = THREE.MathUtils.damp(floodSheenMat.opacity, targetFloodOpacity, 3.5, dt);
-      floodSheenMesh.position.y = 0.006 + Math.sin(elapsed * 1.8) * 0.002;
-    } else {
-      floodSheenMat.opacity = THREE.MathUtils.damp(floodSheenMat.opacity, 0, 4, dt);
-      if (floodSheenMat.opacity < 0.01) {
-        floodSheenMesh.visible = false;
-      }
-    }
-
     // 3. Crop & Weed Foliage Wind Gust Sway
-    const swayAmp = windNorm * 0.26;
+    const swayAmp = windNorm * 0.24;
     const gustFreq = 2.4 + windNorm * 3.8;
     for (const [id, cg] of cropMeshes.entries()) {
       if (cg.userData.damaged) continue;

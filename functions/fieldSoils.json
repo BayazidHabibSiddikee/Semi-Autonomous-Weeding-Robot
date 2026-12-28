@@ -1,0 +1,7 @@
+{
+  "bangladesh": {"label":"Bangladesh","tractionMultiplier":1,"rollingMultiplier":1},
+  "india": {"label":"India","tractionMultiplier":0.96,"rollingMultiplier":1.08},
+  "nepal": {"label":"Nepal","tractionMultiplier":0.91,"rollingMultiplier":1.12},
+  "united_states": {"label":"United States","tractionMultiplier":1.04,"rollingMultiplier":0.96},
+  "united_kingdom": {"label":"United Kingdom","tractionMultiplier":0.94,"rollingMultiplier":1.1}
+}

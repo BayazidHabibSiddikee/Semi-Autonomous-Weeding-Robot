@@ -1,0 +1,299 @@
+{
+  "blocks": [
+    {
+      "id": "blk_core",
+      "partId": "chassis_core_hub",
+      "gx": 0,
+      "gy": 1,
+      "gz": 0,
+      "rotY90": 0
+    },
+    {
+      "id": "blk_rail_fwd",
+      "partId": "frame_beam_1u",
+      "gx": 0,
+      "gy": 1,
+      "gz": 1,
+      "rotY90": 0
+    },
+    {
+      "id": "blk_rail_aft",
+      "partId": "frame_beam_1u",
+      "gx": 0,
+      "gy": 1,
+      "gz": -1,
+      "rotY90": 0
+    },
+    {
+      "id": "blk_mcu",
+      "partId": "esp32_controller",
+      "gx": 0,
+      "gy": 2,
+      "gz": 0,
+      "rotY90": 0
+    },
+    {
+      "id": "blk_bat",
+      "partId": "battery_pack_24v",
+      "gx": 0,
+      "gy": 2,
+      "gz": -1,
+      "rotY90": 0
+    },
+    {
+      "id": "blk_cam",
+      "partId": "opencv_stereo_cam",
+      "gx": 0,
+      "gy": 2,
+      "gz": 1,
+      "rotY90": 0
+    },
+    {
+      "id": "blk_laser",
+      "partId": "laser_zapper_head",
+      "gx": 0,
+      "gy": 0,
+      "gz": 1,
+      "rotY90": 0
+    },
+    {
+      "id": "blk_axle_fl",
+      "partId": "powered_axle",
+      "gx": -1,
+      "gy": 1,
+      "gz": 1,
+      "rotY90": 0
+    },
+    {
+      "id": "blk_axle_fr",
+      "partId": "powered_axle",
+      "gx": 1,
+      "gy": 1,
+      "gz": 1,
+      "rotY90": 0
+    },
+    {
+      "id": "blk_axle_rl",
+      "partId": "powered_axle",
+      "gx": -1,
+      "gy": 1,
+      "gz": -1,
+      "rotY90": 0
+    },
+    {
+      "id": "blk_axle_rr",
+      "partId": "powered_axle",
+      "gx": 1,
+      "gy": 1,
+      "gz": -1,
+      "rotY90": 0
+    },
+    {
+      "id": "blk_wheel_fl",
+      "partId": "field_wheel_std",
+      "gx": -2,
+      "gy": 1,
+      "gz": 1,
+      "rotY90": 0
+    },
+    {
+      "id": "blk_wheel_fr",
+      "partId": "field_wheel_std",
+      "gx": 2,
+      "gy": 1,
+      "gz": 1,
+      "rotY90": 0
+    },
+    {
+      "id": "blk_wheel_rl",
+      "partId": "field_wheel_std",
+      "gx": -2,
+      "gy": 1,
+      "gz": -1,
+      "rotY90": 0
+    },
+    {
+      "id": "blk_wheel_rr",
+      "partId": "field_wheel_std",
+      "gx": 2,
+      "gy": 1,
+      "gz": -1,
+      "rotY90": 0
+    }
+  ],
+  "graph": {
+    "templateId": "auto_weed_zapper",
+    "nodes": [
+      {
+        "id": "n_opencv",
+        "kind": "sensor_opencv",
+        "x": 40,
+        "y": 40,
+        "params": {
+          "minConfidencePct": 68
+        }
+      },
+      {
+        "id": "n_patrol",
+        "kind": "logic_patrol",
+        "x": 40,
+        "y": 215,
+        "params": {
+          "cruiseThrottle": 0.72
+        }
+      },
+      {
+        "id": "n_pid",
+        "kind": "logic_pid",
+        "x": 320,
+        "y": 65,
+        "params": {
+          "kp": 1.15,
+          "maxOut": 0.85
+        }
+      },
+      {
+        "id": "n_axles",
+        "kind": "act_axle_drive",
+        "x": 610,
+        "y": 215,
+        "params": {
+          "maxPowerPct": 95
+        }
+      },
+      {
+        "id": "n_steer",
+        "kind": "act_steering",
+        "x": 610,
+        "y": 120,
+        "params": {
+          "sensitivity": 1
+        }
+      },
+      {
+        "id": "n_laser",
+        "kind": "act_laser_weeder",
+        "x": 610,
+        "y": 24,
+        "params": {
+          "pulseMs": 65
+        }
+      }
+    ],
+    "wires": [
+      {
+        "id": "w_1",
+        "fromNodeId": "n_opencv",
+        "fromPortId": "weedDetected",
+        "toNodeId": "n_laser",
+        "toPortId": "fire"
+      },
+      {
+        "id": "w_2",
+        "fromNodeId": "n_opencv",
+        "fromPortId": "weedOffsetX",
+        "toNodeId": "n_pid",
+        "toPortId": "error"
+      },
+      {
+        "id": "w_3",
+        "fromNodeId": "n_opencv",
+        "fromPortId": "weedDetected",
+        "toNodeId": "n_pid",
+        "toPortId": "enable"
+      },
+      {
+        "id": "w_4",
+        "fromNodeId": "n_pid",
+        "fromPortId": "control",
+        "toNodeId": "n_steer",
+        "toPortId": "steer"
+      },
+      {
+        "id": "w_5",
+        "fromNodeId": "n_patrol",
+        "fromPortId": "throttle",
+        "toNodeId": "n_axles",
+        "toPortId": "throttle"
+      },
+      {
+        "id": "w_6",
+        "fromNodeId": "n_opencv",
+        "fromPortId": "weedDetected",
+        "toNodeId": "n_axles",
+        "toPortId": "brake"
+      }
+    ]
+  },
+  "routeGraph": {
+    "templateId": "verified_field_route",
+    "nodes": [
+      {
+        "id": "n_opencv",
+        "kind": "sensor_opencv",
+        "x": 40,
+        "y": 40,
+        "params": {
+          "minConfidencePct": 68
+        }
+      },
+      {
+        "id": "n_axles",
+        "kind": "act_axle_drive",
+        "x": 610,
+        "y": 215,
+        "params": {
+          "maxPowerPct": 95
+        }
+      },
+      {
+        "id": "n_steer",
+        "kind": "act_steering",
+        "x": 610,
+        "y": 120,
+        "params": {
+          "sensitivity": 1
+        }
+      },
+      {
+        "id": "n_laser",
+        "kind": "act_laser_weeder",
+        "x": 610,
+        "y": 24,
+        "params": {
+          "pulseMs": 65
+        }
+      },
+      {
+        "id": "n_route",
+        "kind": "logic_field_route",
+        "x": 320,
+        "y": 220,
+        "params": {}
+      }
+    ],
+    "wires": [
+      {
+        "id": "w_1",
+        "fromNodeId": "n_opencv",
+        "fromPortId": "weedDetected",
+        "toNodeId": "n_laser",
+        "toPortId": "fire"
+      },
+      {
+        "id": "w_route_drive",
+        "fromNodeId": "n_route",
+        "fromPortId": "throttle",
+        "toNodeId": "n_axles",
+        "toPortId": "throttle"
+      },
+      {
+        "id": "w_route_steer",
+        "fromNodeId": "n_route",
+        "fromPortId": "steer",
+        "toNodeId": "n_steer",
+        "toPortId": "steer"
+      }
+    ]
+  }
+}

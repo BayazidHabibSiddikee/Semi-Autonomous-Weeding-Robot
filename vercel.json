@@ -5,7 +5,7 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/((?!assets/).*)",
+      "source": "/((?!assets/|ads\\.txt$|app-ads\\.txt$).*)",
       "destination": "/index.html"
     }
   ]

@@ -44,8 +44,21 @@ export default defineConfig({
       },
       workbox: {
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,wasm}'],
+        // The optional rigid-body lab and reference media are loaded on demand.
+        globIgnores: ['**/rigid-lab-v1.wasm', '**/media/**'],
         runtimeCaching: [
+          {
+            urlPattern: ({ url, sameOrigin }) => sameOrigin &&
+              (url.pathname.endsWith('/rigid-lab-v1.wasm') ||
+                /\/media\/[^/]+\.(png|jpe?g|webp)$/i.test(url.pathname)),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'agrifarma-optional-media',
+              expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 30 },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
             handler: 'CacheFirst',
@@ -92,7 +105,6 @@ export default defineConfig({
       output: {
         manualChunks: {
           three: ['three'],
-          recharts: ['recharts'],
           d3: ['d3'],
         },
       },
