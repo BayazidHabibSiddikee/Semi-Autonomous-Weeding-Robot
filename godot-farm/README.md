@@ -44,7 +44,11 @@ steady or eco speed. The drive test executes the blocks on the track. A scan
 uses a 32×24 synthetic camera frame with color thresholding, or a 96-ray lidar
 intersection scan. The drive report shows the pixel centroid or range. These
 are simplified game sensors, not OpenCV or hardware drivers. Changing the
-program or design invalidates its previous verification. An optional starter layout costs 30 coins and can be
+program or design invalidates its previous verification. Wheel torque, grip,
+rolling resistance and total mass affect acceleration. Frames have payload
+limits; overloaded designs cannot pass verification. Farm travel speed also
+depends on wheel grip and soil moisture. These are approximate game models,
+not calibrated engineering predictions. An optional starter layout costs 30 coins and can be
 modified afterward. Add a water nozzle or harvest claw, pass a drive test,
 then deploy the design to work plots. The rover visits every eligible plot,
 uses its tool and returns to the track. Choose Finish rover work now to complete

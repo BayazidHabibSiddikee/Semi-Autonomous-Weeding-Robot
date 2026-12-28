@@ -321,10 +321,50 @@ func ready_rover() -> bool:
 	return frames > 0 and wheels >= 2 and wheel_rows.size() >= 2 and sensors > 0
 
 func rover_mass() -> float:
+	return rover_profile(assembly,controller).mass
+
+## Approximate game model: all wheels are driven; mass, wheel torque and
+## rolling resistance determine available acceleration on the test track.
+func rover_profile(parts: Array, mode: String) -> Dictionary:
 	var total := 0.0
-	for part in assembly:
-		total += float(PARTS[part.category][int(part.choice)].mass)
-	return total
+	var wheels := 0
+	var torque := 0.0
+	var grip := 0.0
+	var rolling := 0.0
+	var frame_mass := 0.0
+	var capacity := 0.0
+	for part in parts:
+		var part_mass := float(PARTS[part.category][int(part.choice)].mass)
+		total += part_mass
+		if part.category == "frame":
+			frame_mass += part_mass
+			capacity += 42.0 if int(part.choice) == 1 else 16.0
+		if part.category == "drive":
+			var wide := int(part.choice) == 1
+			wheels += 1
+			torque += 2.4 if wide else 1.4
+			grip += 0.65 if wide else 0.42
+			rolling += 0.025 if wide else 0.035
+	var mass := maxf(1.0,total)
+	var gravity := mass*9.81
+	var traction := gravity*grip/maxi(1,wheels)
+	var resistance := gravity*rolling/maxi(1,wheels)
+	var force := minf(torque/0.14,traction)
+	var acceleration := maxf(0.0,(force-resistance)/mass)
+	var speed := 1.2 if mode == "eco" else 1.75
+	var payload := total-frame_mass
+	return {"mass":mass,"wheels":wheels,"force":force,"rolling":resistance,
+		"acceleration":acceleration,"speed":speed,"grip":grip/maxi(1,wheels),
+		"payload":payload,"capacity":capacity,"overloaded":payload > capacity,
+		"work_speed":clampf(3.0+acceleration*1.2,2.5,6.5)*(0.85 if mode == "eco" else 1.0)}
+
+func design_controller(id: int) -> String:
+	if id == active_design_id:
+		return controller
+	for design in designs:
+		if int(design.id) == id:
+			return str(design.controller)
+	return "steady"
 
 func building_index(kind: String) -> int:
 	for i in range(buildings.size()):
@@ -566,6 +606,8 @@ func mark_tested() -> void:
 			return
 
 func can_deploy() -> bool:
+	if bool(rover_profile(assembly,controller).overloaded):
+		return false
 	var has_tool := false
 	for part in assembly:
 		if part.category == "tool":
@@ -613,7 +655,7 @@ func deployed_parts(id: int = 0) -> Array:
 			var parts: Array = assembly if active else design.assembly
 			var profile: String = controller if active else str(design.controller)
 			var blocks: Array = program if active else clean_program(design.get("program",DEFAULT_PROGRAM))
-			if str(design.get("verified","")) == _signature(parts,profile,blocks):
+			if not bool(rover_profile(parts,profile).overloaded) and str(design.get("verified","")) == _signature(parts,profile,blocks):
 				return parts
 	return []
 

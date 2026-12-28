@@ -68,6 +68,8 @@ const ROVER_PARK := Vector3(-6.3,0.31,4.1)
 const FLEET_SPACING := 1.4
 var work_park := ROVER_PARK
 var work_design_id := 0
+var work_speed := 4.0
+var drive_profile: Dictionary = {}
 var farm_working := false
 var work_rover: Node3D
 var work_effect: Node3D
@@ -1805,6 +1807,14 @@ func _fill_quick_builder() -> void:
 	help.add_theme_color_override("font_color",Color("#536444"))
 	help.text = "Run a drive test to verify the design." if finished else "The gold part shows where the next piece will go. Tap a dot to change its position."
 	workshop_controls.add_child(help)
+	if ready:
+		var profile: Dictionary = career.rover_profile(career.assembly,career.controller)
+		var stats := Label.new()
+		stats.text = "%.0f kg · %.1f m/s² · Load %.0f/%.0f kg" % [profile.mass,profile.acceleration,profile.payload,profile.capacity]
+		if bool(profile.overloaded):
+			stats.text += " · Overloaded"
+		stats.add_theme_color_override("font_color",Color("#365c38"))
+		workshop_controls.add_child(stats)
 	if finished:
 		var deployed: bool = career.active_design_id in career.fleet_ids
 		var full: bool = career.fleet_ids.size() >= Career.MAX_FLEET and not deployed
@@ -2136,6 +2146,9 @@ func _start_farm_work(kind: int, index: int) -> void:
 		return
 	work_design_id = id
 	work_park = _fleet_park(career.fleet_ids.find(id))
+	var profile: Dictionary = career.rover_profile(career.deployed_parts(id),career.design_controller(id))
+	var wet_penalty := soil_moisture*(1.0-float(profile.grip))*0.45
+	work_speed = float(profile.work_speed)*(1.0-wet_penalty)
 	_draw_rover_preview(id)
 	work_wheels.clear()
 	work_drops.clear()
@@ -2250,7 +2263,7 @@ func _tick_farm_work(delta: float) -> void:
 		return
 	var destination: Vector3 = work_path[work_waypoint]
 	var direction := destination-work_rover.position
-	if direction.length() <= 6.5*delta:
+	if direction.length() <= work_speed*delta:
 		work_rover.position = destination
 		work_waypoint += 1
 		if work_waypoint >= work_path.size():
@@ -2261,12 +2274,12 @@ func _tick_farm_work(delta: float) -> void:
 				_finish_farm_work()
 			return
 	else:
-		work_rover.position = work_rover.position.move_toward(destination,6.5*delta)
+		work_rover.position = work_rover.position.move_toward(destination,work_speed*delta)
 		if direction.length_squared() > 0.001:
 			var yaw := atan2(-direction.z,direction.x)
 			work_rover.rotation.y = lerp_angle(work_rover.rotation.y,yaw,minf(1.0,delta*12.0))
 		for wheel in work_wheels:
-			wheel.rotate_object_local(Vector3.UP,-6.5*delta/0.14)
+			wheel.rotate_object_local(Vector3.UP,-work_speed*delta/0.14)
 
 func _start_drive() -> void:
 	if not career.ready_rover() or not career.valid_program() or driving:
@@ -2274,10 +2287,11 @@ func _start_drive() -> void:
 	_clear(rover_root)
 	wheel_instances.clear()
 	rover_body = RigidBody3D.new()
-	rover_body.mass = maxf(1.0,career.rover_mass())
+	drive_profile = career.rover_profile(career.assembly,career.controller)
+	rover_body.mass = float(drive_profile.mass)
 	rover_body.lock_rotation = true
 	var contact := PhysicsMaterial.new()
-	contact.friction = 0.04
+	contact.friction = 0.005
 	rover_body.physics_material_override = contact
 	var shape := CollisionShape3D.new()
 	var hull := BoxShape3D.new()
@@ -2341,9 +2355,11 @@ func _physics_process(delta: float) -> void:
 		var advance := false
 		match block:
 			"drive":
-				var target := 1.2 if career.controller == "eco" else 1.75
-				var force := clampf((target-speed)*3.0,0.0,3.0) * rover_body.mass
-				rover_body.apply_central_force(Vector3.RIGHT * force)
+				var target: float = drive_profile.speed
+				var rolling: float = drive_profile.rolling
+				var force := clampf((target-speed)*rover_body.mass*3.0+rolling,0.0,float(drive_profile.force))
+				var resistance := minf(rolling,maxf(0.0,speed)*rover_body.mass/delta)
+				rover_body.apply_central_force(Vector3.RIGHT * (force-resistance))
 				advance = rover_body.position.x-step_start_x >= 3.5
 			"scan","wait","stop":
 				var velocity := rover_body.linear_velocity
@@ -2379,7 +2395,7 @@ func _physics_process(delta: float) -> void:
 		rover_root.remove_child(rover_body)
 		rover_body.queue_free()
 		rover_body = null
-		var success := distance >= 2.0 and detected
+		var success := distance >= 2.0 and detected and not bool(drive_profile.overloaded)
 		if success:
 			career.runs += 1
 			career.mark_tested()
@@ -2400,8 +2416,13 @@ func _show_drive_report(distance: float, success: bool, reading: String) -> void
 	overlay_body.add_child(result)
 	var details := Label.new()
 	details.text = reading if not reading.is_empty() else "No scan ran."
+	if not drive_profile.is_empty():
+		details.text += "\n%.0f kg · %.1f m/s² estimated acceleration · %.1f m/s target." % [drive_profile.mass,drive_profile.acceleration,drive_profile.speed]
 	if not success:
-		details.text += "\nPlace Drive before Scan and finish with Stop."
+		if not drive_profile.is_empty() and bool(drive_profile.overloaded):
+			details.text += "\nFrame overloaded. Add a frame or use steel."
+		else:
+			details.text += "\nPlace Drive before Scan and finish with Stop."
 	else:
 		details.text += "\nReturn to Workshop to deploy a design with a farm tool."
 	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
