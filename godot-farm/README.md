@@ -12,12 +12,13 @@ returns to the starting camera. Open locked plots in order as your level and coi
 plots produce more crates and incur higher expenses. Farm office shows the
 region, area, illustrative rates, monthly costs, tax and unpaid balance.
 Tomatoes are available at level 1, beans at level 2 and rice at level 3.
-Use **Seeds** on an empty plot to choose the next crop. Rice takes two days
+Use **More → Choose seeds** on an empty plot to choose the next crop. Rice takes two days
 after watering; tomatoes and beans take one. Seed costs scale with plot area,
 and crop prices depend on the selected region. Mixed harvests sell together
 at their respective prices.
 Use **Build** to place an irrigation station or harvest shed from level 2, or a
 grain silo from level 3. Tap a yard spot or use Next spot, rotate and confirm.
+From level 2, tap a marked empty yard pad to choose what to build there.
 New buildings take one game day; upgrades to levels 2 and 3 take two and
 three days. Advance the day from Build or Farm office to progress projects.
 Upkeep applies on each advance. Scaffolding shows remaining days; canceling
@@ -83,7 +84,7 @@ The track uses a simplified rigid body, mass and force model;
 camera and lidar detection use different ranges. It is not a calibrated tire,
 soil, OpenCV or lidar simulator.
 
-The web hint button offers one hint per completed rewarded ad. Reopening that
+The hint under **More** offers one hint per completed rewarded ad. Reopening that
 hint is free. The host uses the existing Google web or Android native reward
 bridge. An unavailable or dismissed ad grants nothing. Desktop Godot offers
 hints without advertising.

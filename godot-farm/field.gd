@@ -38,8 +38,7 @@ var sensor_report := ""
 var target_marker := Node3D.new()
 var camera_returning := false
 var wheel_instances: Array[MeshInstance3D] = []
-var hint_button: Button
-var seed_button: Button
+var more_button: Button
 var lesson_button: Button
 const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Open the workshop","Test and deploy a rover"]
 const LESSON_HELP := [
@@ -75,7 +74,6 @@ var bottom_panel: PanelContainer
 var button_row: HBoxContainer
 var action_column: VBoxContainer
 var infrastructure := Node3D.new()
-var next_plot_button: Button
 var infrastructure_key := ""
 var rover_body: RigidBody3D
 var run_elapsed := 0.0
@@ -137,6 +135,7 @@ var build_rotation := 0
 var build_moving := false
 var build_source_slot := -1
 var catalog_focus := -1
+var catalog_target := -1
 var build_confirm: Button
 var build_notice: Label
 
@@ -570,20 +569,35 @@ func _create_hud() -> void:
 	workshop = _button("Workshop")
 	workshop.pressed.connect(_open_workshop)
 	buttons.add_child(workshop)
-	seed_button = _button("Seeds")
-	seed_button.pressed.connect(_open_seed_picker)
-	buttons.add_child(seed_button)
-	var next_plot := _button("Next plot")
-	next_plot_button = next_plot
-	next_plot.pressed.connect(func() -> void:
-		if not driving and not is_instance_valid(overlay):
-			selected = (selected+1)%maxi(1,career.open_plots())
-			_refresh("Selected plot %d." % (selected+1))
+	more_button = _button("More")
+	more_button.pressed.connect(_open_more)
+	buttons.add_child(more_button)
+
+func _open_more() -> void:
+	if not _open_panel("Farm options"):
+		return
+	overlay.anchor_top = 0.52 if portrait else 0.30
+	overlay.anchor_bottom = 0.96 if portrait else 0.72
+	var next := _button("Next plot")
+	next.pressed.connect(func() -> void:
+		_close_workshop()
+		selected = (selected+1)%maxi(1,career.open_plots())
+		_refresh("Selected plot %d." % (selected+1))
 	)
-	buttons.add_child(next_plot)
-	hint_button = _button("Hint")
-	hint_button.pressed.connect(_request_hint)
-	buttons.add_child(hint_button)
+	overlay_body.add_child(next)
+	if career.plots[selected] == "empty" and career.level() >= 2:
+		var seeds := _button("Choose seeds · %s" % Career.CROP_NAMES[career.selected_crop])
+		seeds.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_seed_picker()
+		)
+		overlay_body.add_child(seeds)
+	var hint := _button("Hint" if not OS.has_feature("web") or _hint_offer()[0] in career.hint_keys else "Hint · watch one ad")
+	hint.pressed.connect(func() -> void:
+		_close_workshop()
+		_request_hint()
+	)
+	overlay_body.add_child(hint)
 
 func _apply_layout() -> void:
 	if not is_instance_valid(camera) or not is_instance_valid(bottom_panel):
@@ -608,7 +622,7 @@ func _apply_layout() -> void:
 			action_column.move_child(action,action_column.get_child_count()-2)
 		else:
 			button_row.move_child(action,0)
-	bottom_panel.offset_top = -250 if portrait else -195
+	bottom_panel.offset_top = -215 if portrait else -155
 	if is_instance_valid(build_ui):
 		build_ui.offset_top = -200 if portrait else -155
 	if is_instance_valid(overlay):
@@ -721,7 +735,7 @@ func _update_hud(note: String = "") -> void:
 	heading.text = ("L%d · %d coins" % [career.level(),career.coins]) if portrait else ("AgriFarma   •   Level %d   •   Day %d   •   %d coins" % [career.level(),career.day,career.coins])
 	var state: String = career.plots[selected]
 	var show_lesson: bool = not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
-	bottom_panel.offset_top = (-250 if portrait else -195) if show_lesson else (-210 if portrait else -155)
+	bottom_panel.offset_top = (-215 if portrait else -165) if show_lesson else (-175 if portrait else -125)
 	if is_instance_valid(lesson_button):
 		lesson_button.visible = show_lesson
 		if show_lesson:
@@ -738,15 +752,9 @@ func _update_hud(note: String = "") -> void:
 	if is_instance_valid(reset_view_button):
 		reset_view_button.disabled = busy
 	workshop.disabled = busy
-	seed_button.visible = state == "empty" and career.level() >= 2
-	seed_button.disabled = busy
-	seed_button.text = "Seeds"
-	seed_button.tooltip_text = "Selected: " + str(Career.CROP_NAMES[career.selected_crop])
 	office_button.disabled = busy or not build_kind.is_empty()
 	build_button.disabled = busy or not build_kind.is_empty()
-	next_plot_button.disabled = busy
-	hint_button.disabled = busy
-	hint_button.text = "Hint" if not OS.has_feature("web") or _hint_offer()[0] in career.hint_keys else "Hint · ad"
+	more_button.disabled = busy or not build_kind.is_empty()
 	if farm_working:
 		instruction.text = "Rover · plot %d  •  %d/%d" % [work_index+1,work_cursor+1,work_targets.size()]
 		action.text = "Finish rover work now"
@@ -1037,6 +1045,12 @@ func _select_world_point(point_in_view: Vector2) -> void:
 	if building_slot >= 0:
 		_open_build_catalog(building_slot)
 		return
+	if career.level() >= 2:
+		for slot in range(Career.BUILD_SLOTS):
+			var offset: Vector3 = point - BUILD_POS[slot]
+			if absf(offset.x) <= 1.05 and absf(offset.z) <= 0.95:
+				_open_build_catalog(-1,slot)
+				return
 	for i in range(PLOT_POS.size()):
 		var delta: Vector3 = point - PLOT_POS[i]
 		if absf(delta.x) <= 1.4 and absf(delta.z) <= 1.35:
@@ -1082,11 +1096,30 @@ func _open_panel(title_text: String) -> bool:
 	return true
 
 func _draw_buildings() -> void:
-	var key := JSON.stringify(career.buildings)
+	var key := JSON.stringify(career.buildings) + str(career.level())
 	if key == building_key:
 		return
 	building_key = key
 	_clear(building_root)
+	if career.level() >= 2:
+		var pad := Models.material(Color("#a99a70"),0.97)
+		var marker := Models.material(Color("#e3bd67"),0.85)
+		for slot in range(Career.BUILD_SLOTS):
+			if career.slot_building(slot) >= 0:
+				continue
+			var at: Vector3 = BUILD_POS[slot]
+			Models.box(building_root,Vector3(1.85,0.035,1.65),at+Vector3.UP*0.01,pad)
+			for side in [-1,1]:
+				for end in [-1,1]:
+					Models.box(building_root,Vector3(0.11,0.10,0.11),at+Vector3(side*0.86,0.06,end*0.76),marker)
+			var label := Label3D.new()
+			label.text = "+"
+			label.font_size = 46
+			label.pixel_size = 0.009
+			label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			label.modulate = Color("#fff1c6")
+			label.position = at + Vector3.UP*0.20
+			building_root.add_child(label)
 	for item in career.buildings:
 		var days_left := int(item.get("days_left",0))
 		var model := Buildings.scaffold() if days_left > 0 else Buildings.create(str(item.kind))
@@ -1110,10 +1143,11 @@ func _draw_buildings() -> void:
 		for stripe in range(level_value):
 			Models.box(model,Vector3(0.12,0.17,0.025),Vector3(-0.75+stripe*0.12,1.17,0.67),flag_mat)
 
-func _open_build_catalog(focus_slot: int = -1) -> void:
+func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1) -> void:
 	if not _open_panel("Farm buildings" if focus_slot >= 0 else "Build on your farm"):
 		return
 	catalog_focus = focus_slot
+	catalog_target = target_slot
 	_fill_build_catalog()
 
 func _fill_build_catalog() -> void:
@@ -1126,7 +1160,7 @@ func _fill_build_catalog() -> void:
 		)
 		overlay_body.add_child(all)
 	var intro := Label.new()
-	intro.text = "Tap a building to manage it. Build new structures in empty spots." if catalog_focus < 0 else "Manage this building."
+	intro.text = ("Choose a building for spot %d." % (catalog_target+1)) if catalog_target >= 0 else ("Tap a building to manage it. Build new structures in empty spots." if catalog_focus < 0 else "Manage this building.")
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	intro.add_theme_color_override("font_color",Color("#536444"))
 	overlay_body.add_child(intro)
@@ -1193,7 +1227,7 @@ func _fill_build_catalog() -> void:
 				build.text = "Unlock at level %d" % spec.level
 			build.pressed.connect(func() -> void:
 				_close_workshop()
-				_start_placement(kind,false)
+				_start_placement(kind,false,-1,catalog_target)
 			)
 			content.add_child(build)
 		for slot in slots:
@@ -1264,7 +1298,7 @@ func _fill_build_catalog() -> void:
 			)
 			row.add_child(sell)
 
-func _start_placement(kind: String, moving: bool, source_slot: int = -1) -> void:
+func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_slot: int = -1) -> void:
 	build_kind = kind
 	build_moving = moving
 	build_source_slot = source_slot
@@ -1281,6 +1315,8 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1) -> void
 			if career.slot_building(i) < 0:
 				build_slot = i
 				break
+		if target_slot >= 0 and target_slot < Career.BUILD_SLOTS and career.slot_building(target_slot) < 0:
+			build_slot = target_slot
 	bottom_panel.hide()
 	build_ui = PanelContainer.new()
 	build_ui.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
