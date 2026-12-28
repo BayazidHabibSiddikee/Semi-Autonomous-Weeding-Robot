@@ -213,6 +213,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!sharedFleetSimulator) return;
     const syncHeaderFleet = () => {
       const simulator = sharedFleetSimRef.current;
       if (!simulator) return;
@@ -237,7 +238,7 @@ export default function App() {
     syncHeaderFleet();
     const timer = window.setInterval(syncHeaderFleet, 500);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [sharedFleetSimulator]);
 
   const appendLog = useCallback((msg: string) => {
     const ts = new Date().toLocaleTimeString();
@@ -245,6 +246,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if ((activeTab === 'game' && !advancedFarm) || sharedFleetSimRef.current) return;
     let cancelled = false;
     setSimulatorLoadError(false);
     Promise.all([
@@ -261,7 +263,7 @@ export default function App() {
       if (!cancelled) setSimulatorLoadError(true);
     });
     return () => { cancelled = true; };
-  }, [appendLog, simulatorRetry]);
+  }, [activeTab, advancedFarm, simulatorRetry]);
 
   const toggleEstop = () => {
     if (!estopActive) {
