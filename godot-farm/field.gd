@@ -120,6 +120,7 @@ func _ready() -> void:
 	if response is Array and response.size() == 101:
 		soil_response = response
 	career.load_game()
+	_focus_next_task()
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval("""window.__agriHintResult = 0;
 			window.addEventListener('message', function(e) {
@@ -477,7 +478,7 @@ func _create_hud() -> void:
 	next_plot_button = next_plot
 	next_plot.pressed.connect(func() -> void:
 		if not driving and not is_instance_valid(overlay):
-			selected = (selected+1)%PLOT_POS.size()
+			selected = (selected+1)%maxi(1,career.open_plots())
 			_refresh("Selected plot %d." % (selected+1))
 	)
 	buttons.add_child(next_plot)
@@ -598,11 +599,30 @@ func _process(delta: float) -> void:
 func _next_locked() -> int:
 	return career.plots.find("locked")
 
+## Choose the next useful task after a completed action. Tapping the world
+## still selects any plot directly; this never performs a task for the player.
+func _focus_next_task(after_sale: bool = false) -> void:
+	if career.crates > 0:
+		return
+	var next := _next_locked()
+	if after_sale and next >= 0 and career.sales > 0 and career.level() >= Career.PLOT_LEVELS[next] and career.coins >= Career.PLOT_COSTS[next]:
+		selected = next
+		return
+	for state in ["ripe","watered","planted","empty"]:
+		for i in range(career.plots.size()):
+			if career.plots[i] == state and (state != "empty" or career.coins >= 4 * career.plot_yield(i)):
+				selected = i
+				return
+	# An empty starter plot lets the player claim supplies if funds ran out.
+	var empty: int = career.plots.find("empty")
+	if empty >= 0:
+		selected = empty
+
 func _update_hud(note: String = "") -> void:
 	heading.text = ("L%d · %d coins" % [career.level(),career.coins]) if portrait else ("AgriFarma   •   Level %d   •   Day %d   •   %d coins" % [career.level(),career.day,career.coins])
 	var state: String = career.plots[selected]
 	instruction.text = "Plot %d  •  %s" % [selected+1,state.capitalize()]
-	message.text = note if not note.is_empty() else "Tap a plot to select it."
+	message.text = note if not note.is_empty() else _plot_tip(state)
 	var busy := driving or farm_working or not pending_hint.is_empty()
 	action.disabled = busy and not farm_working
 	if is_instance_valid(reset_view_button):
@@ -643,9 +663,22 @@ func _update_hud(note: String = "") -> void:
 		elif career.sales < 1:
 			action.text = "Return to plot 1"
 		elif career.level() < Career.PLOT_LEVELS[selected]:
-			action.text = "Reach level %d to expand" % Career.PLOT_LEVELS[selected]
+			action.text = "Work toward level %d" % Career.PLOT_LEVELS[selected]
+		elif career.coins < Career.PLOT_COSTS[selected]:
+			action.text = "Earn %d more coins" % (Career.PLOT_COSTS[selected]-career.coins)
 		else:
 			action.text = "Expand farm  ·  %d coins" % Career.PLOT_COSTS[selected]
+
+func _plot_tip(state: String) -> String:
+	if career.crates > 0:
+		return "Sell your stored crops to earn coins."
+	match state:
+		"empty": return "Plant seeds to start a crop."
+		"planted": return "Water the seeds to prepare for growth."
+		"watered": return "Advance the day to grow your crop."
+		"ripe": return "Harvest the crop, then sell the crates."
+		"locked": return "Expand to grow your farm."
+	return "Tap any plot to select it."
 
 func _act() -> void:
 	if farm_working:
@@ -664,6 +697,7 @@ func _act() -> void:
 			return
 	var note := ""
 	var previous_level: int = career.level()
+	var before := [career.plots.duplicate(),career.coins,career.crates,career.sales]
 	if career.crates > 0:
 		note = career.sell()
 	else:
@@ -700,10 +734,16 @@ func _act() -> void:
 					selected = next
 					note = "Open plots in order."
 				elif career.level() < Career.PLOT_LEVELS[selected]:
-					selected = 0
+					_focus_next_task()
 					note = "Sell more harvests to reach level %d." % Career.PLOT_LEVELS[next]
+				elif career.coins < Career.PLOT_COSTS[selected]:
+					_focus_next_task()
+					note = "Sell crops to earn coins for expansion."
 				else:
 					note = career.unlock(selected)
+	var just_expanded: bool = before[0][selected] == "locked" and career.plots[selected] == "empty"
+	if not just_expanded and before != [career.plots,career.coins,career.crates,career.sales]:
+		_focus_next_task(career.sales > int(before[3]))
 	if previous_level < 2 and career.level() >= 2:
 		note += " Build is unlocked."
 	career.save_game()
@@ -2002,6 +2042,7 @@ func _finish_farm_work() -> void:
 	work_rover = null
 	work_effect = null
 	_clear(rover_root)
+	_focus_next_task()
 	_refresh(summary)
 
 func _tick_farm_work(delta: float) -> void:

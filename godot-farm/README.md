@@ -21,6 +21,10 @@ day advance and then adds one crate per plot; the silo increases its sale bonus
 to 15% and then 20%. Selling refunds half the total investment. Existing saves
 retain previously purchased machines.
 
+The farm selects the next useful plot after a task and offers an affordable
+expansion after selling. Tap any plot to choose it yourself. Next plot cycles
+through open plots.
+
 The workshop opens in Quick Build and guides you through a frame, wheels,
 sensor and farm tool. Tap a dot on the 3D preview or change position, then attach.
 Run the drive test and deploy from the same guided flow. Earn coins by selling
