@@ -78,7 +78,8 @@ export type CoinTxKind =
   | 'farm_expense'
   | 'career_level_reward'
   | 'crop_care'
-  | 'career_check';
+  | 'career_check'
+  | 'building_purchase';
 
 export interface CoinLedgerRecord {
   txId: string;
@@ -107,6 +108,7 @@ export interface SavedBotDesign {
 }
 
 export interface CareerState {
+  villageShed?: boolean;
   coins: number;
   totalCoinsEarned: number;
   farmStage: FarmStageNumber;
@@ -192,6 +194,7 @@ function deriveEstablishedRegions(
 
 function createDefaultCareerState(): CareerState {
   return {
+    villageShed: false,
     coins: STARTER_FARM_COINS,
     totalCoinsEarned: STARTER_FARM_COINS,
     farmStage: 1,
@@ -343,6 +346,7 @@ function loadLocalCareer(): CareerState {
     );
 
     return {
+      villageShed: parsed.villageShed === true,
       coins: typeof parsed.coins === 'number' && parsed.coins >= 0 ? Math.round(parsed.coins) : fallback.coins,
       totalCoinsEarned:
         typeof parsed.totalCoinsEarned === 'number' && parsed.totalCoinsEarned >= 0
@@ -1003,6 +1007,17 @@ export class CareerEconomyStore {
     this.noteLocalCareerSave();
     this.emit();
     return this.career.coins - balanceBefore;
+  }
+
+  buildVillageShed(): {ok:boolean;reason?:string} {
+    if (this.serverCareerReady) return {ok:false,reason:'Village building is available in a local career.'};
+    if (this.career.villageShed) return {ok:false,reason:'Your supply shed is already built.'};
+    const cost=75;
+    if (this.career.coins<cost) return {ok:false,reason:'Earn 75 coins to build the supply shed.'};
+    this.career={...this.career,coins:this.career.coins-cost,villageShed:true};
+    this.appendLedger('building_purchase',-cost,'Built a supply shed');
+    this.persistLocal();this.noteLocalCareerSave();this.emit();
+    return {ok:true};
   }
 
   async buyPart(partId: SnapGridPartId): Promise<{ ok: boolean; reason?: string }> {

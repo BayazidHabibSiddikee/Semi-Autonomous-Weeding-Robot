@@ -103,6 +103,12 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
       <Barn x={468} y={252}/>
       <text x="468" y="183" textAnchor="middle" fill="#23462d" fontSize="15" fontWeight="bold" stroke="#fff9dc" strokeWidth="4" paintOrder="stroke">WORKSHOP</text>
      </g>
+     {c.villageShed && <g transform="translate(610 285)" role="button" tabIndex={0} aria-label="Open market from supply shed" onClick={onMarket} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onMarket();}}} style={{cursor:'pointer'}}>
+       <ellipse cy="13" rx="38" ry="10" fill="#506c3c" opacity=".35"/>
+       <path d="M-27 -12 L0 1 L0 25 L-27 12Z" fill="#ab7545"/><path d="M0 1 L28 -13 L28 11 L0 25Z" fill="#d5a567"/>
+       <path d="M-32 -13 L-19 -33 L11 -47 L33 -18 L0 -1Z" fill="#9b5940"/>
+       <text y="-52" textAnchor="middle" fontSize="12" fontWeight="bold" fill="#23462d" stroke="#fff9dc" strokeWidth="3" paintOrder="stroke">SUPPLIES</text>
+      </g>}
      <Tree x={75} y={155}/><Tree x={115} y={125} scale={.8}/><Tree x={847} y={157}/><Tree x={883} y={198} scale={.8}/>
      <Tree x={87} y={350} scale={.85}/><Tree x={846} y={363}/><Tree x={804} y={397} scale={.8}/>
     </svg>
@@ -135,6 +141,7 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
    </div>
    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm">
     <span>Seeds {c.seedsStock} · Water {c.waterReserveL} L · Crates {c.produceCrates}</span>
+    {!c.villageShed && !snap.cloudFieldReady && <button className={btn+' bg-[#f4cf71]'} onClick={()=>{const result=careerEconomyStore.buildVillageShed();setNotice(result.ok?'Supply shed built! Tap it to open the market.':result.reason ?? 'Could not build shed.');}}>Build supply shed · 75 coins</button>}
     <button className={btn+' bg-[#28743b] text-white'} onClick={onBuild}>Build a product</button>
     <button className="underline" onClick={onSimulator}>Open advanced simulator</button>
    </div>
