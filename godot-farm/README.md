@@ -48,6 +48,11 @@ guide progress start with the guide finished.
 
 The workshop opens in Quick Build and guides you through a frame, wheels,
 sensor and farm tool. Tap a dot on the 3D preview or change position, then attach.
+Choose light or strong frames, wheel types, sensors and tools directly in each
+step. After a successful drive test, produce a copy for sale. The workshop
+shows the cost and proceeds after regional tax. One order can run at a time;
+advancing the day sells it automatically. The order survives a save or a
+change to the original design.
 Run the drive test and deploy from the same guided flow. Earn coins by selling
 crops when a part is out of reach. Advanced editor opens the design library,
 part variants, grid placement and program controls.

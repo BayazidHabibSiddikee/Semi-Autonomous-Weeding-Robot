@@ -115,6 +115,7 @@ var preview_angle := 0.35
 var guided := true
 var quick_builder := true
 var quick_tool_choice := 0
+var quick_part_choices := {"frame":0,"drive":0,"sensor":0}
 var guided_slots: Array[Vector2i] = []
 var guided_index := 0
 var guide_status: VBoxContainer
@@ -1489,6 +1490,12 @@ Daily: %d coins per land unit. Monthly: %d per unit." % [career.area_hectares(),
 	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	details.add_theme_color_override("font_color",Color("#203829"))
 	overlay_body.add_child(details)
+	if not career.production_order.is_empty():
+		var order := Label.new()
+		order.text = "Workshop: %s sells when you advance the day." % career.production_order.name
+		order.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		order.add_theme_color_override("font_color",Color("#365c38"))
+		overlay_body.add_child(order)
 	var disclaimer := Label.new()
 	disclaimer.text = "Game rates are illustrative. Choose a region before starting work."
 	disclaimer.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1997,7 +2004,7 @@ func _fill_quick_builder() -> void:
 		category = "tool"
 	var finished := ready and has_tool
 	part_category = category
-	part_choice = quick_tool_choice if category == "tool" else 0
+	part_choice = quick_tool_choice if category == "tool" else int(quick_part_choices[category])
 	guided_slots.clear()
 	if not finished:
 		guided_slots = career.snap_slots(part_category,part_choice)
@@ -2051,6 +2058,29 @@ func _fill_quick_builder() -> void:
 				_start_drive()
 		)
 		workshop_controls.add_child(next)
+		if career.can_deploy():
+			if not career.production_order.is_empty():
+				var pending := Label.new()
+				pending.text = "%s in production. Advance the day to sell it." % career.production_order.name
+				pending.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				pending.add_theme_color_override("font_color",Color("#365c38"))
+				workshop_controls.add_child(pending)
+			else:
+				var quote: Dictionary = career.production_quote()
+				var produce := _button("Produce for sale · %d coins" % int(quote.cost))
+				produce.disabled = career.coins < int(quote.cost)
+				produce.pressed.connect(func() -> void:
+					var note: String = career.order_production()
+					career.save_game()
+					_fill_workshop()
+					_workshop_note(note)
+				)
+				workshop_controls.add_child(produce)
+				var sale := Label.new()
+				sale.text = "Receive %d coins next day after %d tax." % [int(quote.price),int(quote.tax)]
+				sale.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				sale.add_theme_color_override("font_color",Color("#536444"))
+				workshop_controls.add_child(sale)
 		if deployed and career.fleet_ids.find(career.active_design_id) > 0:
 			var priority := _button("Use this rover first")
 			priority.pressed.connect(func() -> void:
@@ -2062,19 +2092,33 @@ func _fill_quick_builder() -> void:
 			)
 			workshop_controls.add_child(priority)
 	else:
-		if category == "tool":
+		if Career.PARTS[category].size() > 1:
 			var choices := HBoxContainer.new()
 			workshop_controls.add_child(choices)
-			for choice in range(Career.PARTS.tool.size()):
-				var option := _button(str(Career.PARTS.tool[choice].name))
+			for choice in range(Career.PARTS[category].size()):
+				var spec: Dictionary = Career.PARTS[category][choice]
+				var option := _button("%s · %d" % [spec.name,spec.cost])
 				option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				if choice == quick_tool_choice:
+				if choice == part_choice:
 					option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 				option.pressed.connect(func() -> void:
-					quick_tool_choice = choice
+					if category == "tool":
+						quick_tool_choice = choice
+					else:
+						quick_part_choices[category] = choice
+					guided_index = 0
 					_fill_workshop()
 				)
 				choices.add_child(option)
+			var tradeoff := Label.new()
+			var descriptions := {"frame":"Timber is light; steel carries more load.",
+				"drive":"Wide wheels add grip and torque, with extra weight.",
+				"sensor":"Camera reads color; lidar measures distance.",
+				"tool":"Nozzles water plots; claws collect ripe crops."}
+			tradeoff.text = descriptions[category]
+			tradeoff.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			tradeoff.add_theme_color_override("font_color",Color("#536444"))
+			workshop_controls.add_child(tradeoff)
 		var cost: int = Career.PARTS[part_category][part_choice].cost
 		var attach := _button("Attach %s · %d coins" % [Career.PARTS[part_category][part_choice].name,cost])
 		attach.disabled = guided_slots.is_empty() or career.coins < cost

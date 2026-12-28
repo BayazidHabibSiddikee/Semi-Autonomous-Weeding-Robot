@@ -51,6 +51,35 @@ var fleet_ids: Array = []
 var hint_keys: Array = []
 var machines: Array = []
 var buildings: Array = []
+## A production order holds a quote and name even if its source design changes.
+var production_order: Dictionary = {}
+
+func production_quote() -> Dictionary:
+	if not can_deploy():
+		return {}
+	var parts_cost := 0
+	for part in assembly:
+		parts_cost += int(PARTS[part.category][int(part.choice)].cost)
+	var fabrication := maxi(4, ceili(float(parts_cost) * 0.25))
+	var cost := parts_cost + fabrication
+	var profile := rover_profile(assembly, controller)
+	var margin := clampi(roundi(float(profile.acceleration) * 4.0), 8, 24)
+	var rate := float(region_rates().tax) / 100.0
+	var gross := ceili(float(cost + margin) / (1.0 - rate))
+	var tax := ceili(float(gross) * rate)
+	return {"cost":cost, "price":gross-tax, "tax":tax}
+
+func order_production() -> String:
+	if not production_order.is_empty():
+		return "A rover is already in production."
+	var quote := production_quote()
+	if quote.is_empty():
+		return "Verify this rover before producing it."
+	if coins < int(quote.cost):
+		return "Need %d more coins for production." % (int(quote.cost) - coins)
+	coins -= int(quote.cost)
+	production_order = {"name":design_name(active_design_id), "price":int(quote.price)}
+	return "Production started. Advance the day to sell your rover."
 var rules: Dictionary = {}
 
 func _init() -> void:
@@ -144,6 +173,12 @@ func advance_day() -> String:
 	coins -= paid
 	debt += upkeep - paid
 	day += 1
+	var product_note := ""
+	if not production_order.is_empty():
+		var revenue := int(production_order.price)
+		coins += revenue
+		product_note = " Sold %s for %d coins." % [production_order.name, revenue]
+		production_order.clear()
 	var collected := 0
 	for i in range(plots.size()):
 		if plots[i] == "planted" and building_level("irrigation") >= 2:
@@ -166,7 +201,7 @@ func advance_day() -> String:
 				completed += 1
 	var note := "Day advanced. Expenses: %d coins%s." % [upkeep, " (unpaid balance added)" if paid < upkeep else ""]
 	note += " Shed collected %d plot(s)." % collected if collected > 0 else ""
-	return note + (" %d building project(s) complete." % completed if completed > 0 else "")
+	return note + (" %d building project(s) complete." % completed if completed > 0 else "") + product_note
 
 func harvest(index: int) -> String:
 	if plots[index] != "ripe":
@@ -785,6 +820,7 @@ func _valid_parts(parts: Variant) -> bool:
 func save_game() -> void:
 	_sync_design()
 	var data := {"version":3,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
+	data["production_order"] = production_order
 	var file := FileAccess.open(SAVE_PATH + ".tmp", FileAccess.WRITE)
 	if file == null:
 		push_warning("Could not open farm save.")
@@ -843,6 +879,10 @@ func load_game() -> void:
 		runs = maxi(0, int(data.get("runs", 0)))
 		region = str(data.get("region","Bangladesh")) if REGIONS.has(data.get("region")) else "Bangladesh"
 		debt = maxi(0,int(data.get("debt",0)))
+		production_order = {}
+		var saved_order: Variant = data.get("production_order",{})
+		if saved_order is Dictionary and saved_order.get("name") is String and int(saved_order.get("price",0)) > 0:
+			production_order = {"name":str(saved_order.name).left(32),"price":mini(100000,int(saved_order.price))}
 		plots = loaded_plots
 		plot_crops = [0,0,0,0,0,0]
 		growth_left = [0,0,0,0,0,0]
