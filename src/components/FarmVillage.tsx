@@ -47,9 +47,15 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
     setNotice('Harvest collected. Sell your crate at the market.');
    } else {
     const result=await careerEconomyStore.performCropCare(batch ? {command:'water_crop',plotId:selected,litres:need?.dailyLitres ?? 0} : {command:'plant_crop',plotId:selected,cropId:crop});
-    setNotice(result.ok ? (batch?'Crop watered.':'Crop planted.') : result.reason ?? 'Action unavailable.');
+    setNotice(result.ok ? (batch?'Crop watered.':'Crop planted. Tap the weeds to clear them.') : result.reason ?? 'Action unavailable.');
    }
   } finally {setBusy(false);}
+ };
+ const clearWeed=async (plotId:string, batchId:string, index:number)=>{
+  if(snap.cloudFieldReady){onCloud();return;}
+  const rewardId=`village_weed_${batchId}_${index}`;
+  const result=await careerEconomyStore.recordGameplayAction({weedsDelta:1,rewardId,summary:'Cleared a weed in the village'});
+  setNotice(result===null?'Weed could not be cleared.':result>0?`Weed cleared! +${result} coins.`:'This weed is already cleared.');
  };
  const btn='rounded-xl px-4 py-3 font-bold shadow-sm transition active:translate-y-px disabled:opacity-50';
  return <section className="h-full overflow-y-auto bg-[#eaf2da] text-[#203b29]">
@@ -74,6 +80,17 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
         <path d="M-47 0 L0 -24 L47 0 L0 24Z" fill={unlocked?'#ad7844':'#91b360'} stroke={selected===p.id?'#fff0a1':'#78934c'} strokeWidth={selected===p.id?4:2}/>
         {unlocked && [0,1,2,3].map(j=><path key={j} d={`M${-34+j*15} ${-6-j*3} l33 17`} stroke="#80512f" strokeWidth="3" strokeLinecap="round"/>)}
         {b && Array.from({length:6},(_,j)=><g key={j} transform={`translate(${-26+(j%3)*18+Math.floor(j/3)*12} ${-5+(j%3)*5-Math.floor(j/3)*8})`}><ellipse rx="7" ry="4" fill="#387f3c"/><path d="M0 0 v-9" stroke="#39773b" strokeWidth="2"/>{isCropReady(b)&&<circle cy="-7" r="4" fill="#e9603c"/>}</g>)}
+        {b && Array.from({length:5},(_,j)=>{
+         const weedId=`village_weed_${b.id}_${j}`;
+         if(c.claimedRewardIds.includes(weedId)) return null;
+         return <g key={weedId} role="button" tabIndex={0} aria-label={`Clear weed ${j+1} in ${p.id} plot`}
+          onClick={e=>{e.stopPropagation();void clearWeed(p.id,b.id,j);}}
+          onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();void clearWeed(p.id,b.id,j);}}}
+          transform={`translate(${-20+j*10} ${9-Math.abs(2-j)*3})`}>
+          <circle r="7" fill="#f9eab4" stroke="#527c3e" strokeWidth="1"/>
+          <path d="M0 4 V-3 M0 0 Q-5 -1 -4 -5 M0 0 Q5 -1 4 -5" fill="none" stroke="#39753a" strokeWidth="2" strokeLinecap="round"/>
+         </g>;
+        })}
         {!unlocked && <text textAnchor="middle" y="5" fontSize="10" fontWeight="bold" fill="#4c6537">Lv {p.minStage}</text>}
        </g>
       </g>;
