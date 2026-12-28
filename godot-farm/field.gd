@@ -378,7 +378,7 @@ func _refresh(note: String = "") -> void:
 	_update_hud(note)
 
 func _draw_infrastructure() -> void:
-	var key := str(career.open_plots(),":",career.machines)
+	var key := str(career.open_plots(),":",career.machines,":",career.buildings)
 	if key == infrastructure_key:
 		return
 	infrastructure_key = key
@@ -1044,10 +1044,21 @@ func _draw_buildings() -> void:
 	building_key = key
 	_clear(building_root)
 	for item in career.buildings:
-		var model := Buildings.create(str(item.kind))
+		var days_left := int(item.get("days_left",0))
+		var model := Buildings.scaffold() if days_left > 0 else Buildings.create(str(item.kind))
 		model.position = BUILD_POS[int(item.slot)]
 		model.rotation.y = float(item.rotation) * PI/2.0
 		building_root.add_child(model)
+		if days_left > 0:
+			var tag := Label3D.new()
+			tag.text = "%d day(s)" % days_left
+			tag.font_size = 32
+			tag.pixel_size = 0.009
+			tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			tag.modulate = Color("#fff1c6")
+			tag.position = model.position+Vector3.UP*1.55
+			building_root.add_child(tag)
+			continue
 		var level_value := int(item.get("level",1))
 		var pole_mat := Models.material(Color("#74694d"),0.75,0.35)
 		var flag_mat := Models.material(Color("#edc45e") if level_value >= 3 else Color("#6b9b66"),0.8)
@@ -1075,6 +1086,24 @@ func _fill_build_catalog() -> void:
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	intro.add_theme_color_override("font_color",Color("#536444"))
 	overlay_body.add_child(intro)
+	var projects := false
+	for building in career.buildings:
+		if int(building.get("days_left",0)) > 0:
+			projects = true
+	if projects:
+		var progress := Label.new()
+		progress.text = "Construction progresses when you advance the day. Upkeep also applies."
+		progress.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		progress.add_theme_color_override("font_color",Color("#536444"))
+		overlay_body.add_child(progress)
+		var advance := _button("Advance day · %d upkeep" % career.upkeep_today())
+		advance.pressed.connect(func() -> void:
+			var note: String = career.advance_day()
+			career.save_game()
+			_refresh(note)
+			_fill_build_catalog()
+		)
+		overlay_body.add_child(advance)
 	for kind in Career.BUILDINGS:
 		var spec: Dictionary = Career.BUILDINGS[kind]
 		var slots: Array[int] = []
@@ -1111,7 +1140,7 @@ func _fill_build_catalog() -> void:
 			effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			effect.add_theme_color_override("font_color",Color("#536444"))
 			content.add_child(effect)
-			var build := _button("Build · %d coins" % spec.cost)
+			var build := _button("Build · %d coins · 1 day" % spec.cost)
 			var full := career.buildings.size() >= Career.BUILD_SLOTS
 			build.disabled = full or career.level() < int(spec.level) or career.coins < int(spec.cost)
 			if full:
@@ -1129,11 +1158,14 @@ func _fill_build_catalog() -> void:
 			var card := VBoxContainer.new()
 			overlay_body.add_child(card)
 			var title := Label.new()
+			var days := int(career.buildings[index].get("days_left",0))
 			title.text = "%s · Spot %d · Lv %d" % [spec.name,slot+1,current]
+			if days > 0:
+				title.text = "%s · Spot %d · %d day(s) left" % [spec.name,slot+1,days]
 			title.add_theme_color_override("font_color",Color("#203829"))
 			card.add_child(title)
 			var effect := Label.new()
-			effect.text = career.building_effect(kind,current)
+			effect.text = "Building level %d." % int(career.buildings[index].pending_level) if days > 0 else career.building_effect(kind,current)
 			effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			effect.add_theme_color_override("font_color",Color("#536444"))
 			card.add_child(effect)
@@ -1145,9 +1177,20 @@ func _fill_build_catalog() -> void:
 				_start_placement(kind,true,slot)
 			)
 			row.add_child(move)
+			if days > 0:
+				var cancel := _button("Cancel · refund")
+				cancel.pressed.connect(func() -> void:
+					var note: String = career.cancel_project(slot)
+					career.save_game()
+					catalog_focus = -1
+					_refresh(note)
+					_fill_build_catalog()
+				)
+				row.add_child(cancel)
+				continue
 			if current < 3:
 				var cost := career.upgrade_cost(kind,slot)
-				var upgrade := _button("Upgrade · %d" % cost)
+				var upgrade := _button("Upgrade · %d · %d days" % [cost,Career.BUILD_DAYS[current+1]])
 				upgrade.disabled = career.level() < current+2 or career.coins < cost
 				if career.level() < current+2:
 					upgrade.text = "Farm level %d" % (current+2)

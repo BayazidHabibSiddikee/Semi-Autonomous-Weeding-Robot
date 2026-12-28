@@ -2,6 +2,23 @@ extends RefCounted
 ## Low polygon structures shared by the farm and the placement preview.
 const Models := preload("res://farm_models.gd")
 
+static func scaffold() -> Node3D:
+	var root := Node3D.new()
+	var concrete := Models.material(Color("#8e9183"),0.92)
+	var wood := Models.material(Color("#a87943"),0.88)
+	var brace := Models.material(Color("#e2b45f"),0.8)
+	Models.box(root,Vector3(1.85,0.13,1.65),Vector3(0,0.04,0),concrete)
+	for x in [-0.80,0.80]:
+		for z in [-0.70,0.70]:
+			Models.box(root,Vector3(0.10,1.35,0.10),Vector3(x,0.70,z),wood)
+		for y in [0.48,1.12]:
+			Models.box(root,Vector3(0.08,0.08,1.45),Vector3(x,y,0),wood)
+	for z in [-0.70,0.70]:
+		Models.box(root,Vector3(1.65,0.08,0.08),Vector3(0,1.12,z),wood)
+	for x in [-0.48,0,0.48]:
+		Models.box(root,Vector3(0.34,0.16,1.12),Vector3(x,0.20,0),brace)
+	return root
+
 static func create(kind: String) -> Node3D:
 	var root := Node3D.new()
 	var concrete := Models.material(Color("#8e9183"),0.92)

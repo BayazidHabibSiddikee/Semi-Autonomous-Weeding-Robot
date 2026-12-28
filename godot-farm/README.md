@@ -18,6 +18,10 @@ and crop prices depend on the selected region. Mixed harvests sell together
 at their respective prices.
 Use **Build** to place an irrigation station or harvest shed from level 2, or a
 grain silo from level 3. Tap a yard spot or use Next spot, rotate and confirm.
+New buildings take one game day; upgrades to levels 2 and 3 take two and
+three days. Advance the day from Build or Farm office to progress projects.
+Upkeep applies on each advance. Scaffolding shows remaining days; canceling
+a project refunds its payment and keeps the previous building level.
 Buildings can be moved or sold for half their cost. The station waters all
 planted plots, the shed harvests all ripe plots, and the silo adds 10% to crop
 sales before tax. Upgrade buildings at farm levels 3 and 4: the station

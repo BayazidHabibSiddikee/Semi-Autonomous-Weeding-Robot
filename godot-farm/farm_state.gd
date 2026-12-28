@@ -11,6 +11,7 @@ const BUILDINGS := {
 	"silo":{"name":"Grain silo","cost":75,"level":3,"effect":"Earn 10% more on crop sales."}
 }
 const BUILD_SLOTS := 4
+const BUILD_DAYS := [0,1,2,3]
 # Order matches blood/economy/rules.blood.
 const REGIONS := ["Bangladesh","India","Netherlands"]
 const PARTS := {
@@ -128,14 +129,17 @@ func land_units() -> int:
 func area_hectares() -> float:
 	return float(land_units()) * 0.25
 
-func advance_day() -> String:
-	lesson_event("advance")
+func upkeep_today() -> int:
 	var rates: Dictionary = region_rates()
 	var upkeep: int = int(rates.daily) * land_units()
 	if day % 30 == 0:
 		upkeep += int(rates.monthly) * land_units()
 	var extra_stations := maxi(0,building_count("irrigation")-1)
-	upkeep = maxi(1,ceili(float(upkeep)*(1.0-0.10*extra_stations)))
+	return maxi(1,ceili(float(upkeep)*(1.0-0.10*extra_stations)))
+
+func advance_day() -> String:
+	lesson_event("advance")
+	var upkeep := upkeep_today()
 	var paid := mini(coins,upkeep)
 	coins -= paid
 	debt += upkeep - paid
@@ -151,8 +155,18 @@ func advance_day() -> String:
 		if plots[i] == "ripe" and building_level("harvest") >= 2:
 			harvest(i)
 			collected += 1
+	var completed := 0
+	for building in buildings:
+		if int(building.get("days_left",0)) > 0:
+			building.days_left = int(building.days_left)-1
+			if int(building.days_left) == 0:
+				building.level = int(building.pending_level)
+				building.pending_level = 0
+				building.project_paid = 0
+				completed += 1
 	var note := "Day advanced. Expenses: %d coins%s." % [upkeep, " (unpaid balance added)" if paid < upkeep else ""]
-	return note + (" Shed collected %d plot(s)." % collected if collected > 0 else "")
+	note += " Shed collected %d plot(s)." % collected if collected > 0 else ""
+	return note + (" %d building project(s) complete." % completed if completed > 0 else "")
 
 func harvest(index: int) -> String:
 	if plots[index] != "ripe":
@@ -184,7 +198,7 @@ func sell() -> String:
 	crop_stock.clear()
 	var silo_bonus := 0.0
 	for building in buildings:
-		if building.kind == "silo":
+		if building.kind == "silo" and int(building.level) > 0:
 			silo_bonus += 0.05 + 0.05 * int(building.level)
 	gross += floori(float(gross)*minf(0.50,silo_bonus))
 	var tax := int(ceil(float(gross) * float(rates.tax) / 100.0))
@@ -433,17 +447,21 @@ func slot_building(slot: int) -> int:
 	return -1
 
 func has_building(kind: String) -> bool:
-	return building_index(kind) >= 0
+	return building_level(kind) > 0
 
 func building_count(kind: String) -> int:
 	var count := 0
 	for building in buildings:
-		if building.kind == kind:
+		if building.kind == kind and int(building.get("level",1)) > 0:
 			count += 1
 	return count
 
 func _building_at(kind: String, slot: int = -1) -> int:
-	var index := slot_building(slot) if slot >= 0 else building_index(kind)
+	var index := slot_building(slot) if slot >= 0 else -1
+	if slot < 0:
+		for i in range(buildings.size()):
+			if buildings[i].kind == kind and (index < 0 or int(buildings[i].level) > int(buildings[index].level)):
+				index = i
 	return index if index >= 0 and buildings[index].kind == kind else -1
 
 func building_level(kind: String) -> int:
@@ -465,14 +483,35 @@ func upgrade_building(kind: String, slot: int = -1) -> String:
 	var current := int(buildings[index].level) if index >= 0 else 0
 	if current < 1 or current >= 3:
 		return "This building cannot be upgraded."
+	if int(buildings[index].get("days_left",0)) > 0:
+		return "A project is already in progress."
 	if level() < current + 2:
 		return "Reach farm level %d to upgrade." % (current+2)
 	var cost := upgrade_cost(kind,slot)
 	if coins < cost:
 		return "Need %d more coins." % (cost-coins)
 	coins -= cost
-	buildings[index].level = current + 1
-	return "%s upgraded to level %d." % [BUILDINGS[kind].name,current+1]
+	_start_project(index,current+1,cost)
+	return "%s upgrade started · %d day(s). Advance the day to finish." % [BUILDINGS[kind].name,BUILD_DAYS[current+1]]
+
+func _start_project(index: int, target: int, paid: int) -> void:
+	buildings[index].pending_level = target
+	buildings[index].days_left = BUILD_DAYS[target]
+	buildings[index].project_paid = paid
+
+func cancel_project(slot: int) -> String:
+	var index := slot_building(slot)
+	if index < 0 or int(buildings[index].get("days_left",0)) <= 0:
+		return "No project to cancel."
+	var refund := int(buildings[index].get("project_paid",0))
+	coins += refund
+	if int(buildings[index].level) == 0:
+		buildings.remove_at(index)
+	else:
+		buildings[index].days_left = 0
+		buildings[index].pending_level = 0
+		buildings[index].project_paid = 0
+	return "Project canceled. Refunded %d coins." % refund
 
 func building_effect(kind: String, level_value: int) -> String:
 	match kind:
@@ -506,8 +545,9 @@ func place_building(kind: String, slot: int, rotation: int, moving: bool, source
 	if coins < int(spec.cost):
 		return "Need %d more coins." % (int(spec.cost)-coins)
 	coins -= int(spec.cost)
-	buildings.append({"kind":kind,"slot":slot,"rotation":posmod(rotation,4),"level":1})
-	return "%s built." % spec.name
+	buildings.append({"kind":kind,"slot":slot,"rotation":posmod(rotation,4),"level":0})
+	_start_project(buildings.size()-1,1,int(spec.cost))
+	return "%s construction started. Advance the day to finish." % spec.name
 
 func building_refund(kind: String, slot: int = -1) -> int:
 	var index := _building_at(kind,slot)
@@ -526,6 +566,8 @@ func sell_building(kind: String, slot: int = -1) -> String:
 	var index := _building_at(kind,slot)
 	if index < 0:
 		return "Building not found."
+	if int(buildings[index].get("days_left",0)) > 0:
+		return "Cancel the project before selling."
 	var refund := building_refund(kind,slot)
 	buildings.remove_at(index)
 	coins += refund
@@ -851,7 +893,17 @@ func load_game() -> void:
 				var slot := int(item.get("slot",-1))
 				if slot < 0 or slot >= BUILD_SLOTS or slot in used_slots:
 					continue
-				buildings.append({"kind":item.kind,"slot":slot,"rotation":posmod(int(item.get("rotation",0)),4),"level":clampi(int(item.get("level",1)),1,3)})
+				var current := clampi(int(item.get("level",1)),0,3)
+				var record := {"kind":item.kind,"slot":slot,"rotation":posmod(int(item.get("rotation",0)),4),"level":current}
+				var target := int(item.get("pending_level",0))
+				if target == current+1 and target <= 3 and int(item.get("days_left",0)) > 0:
+					var base: int = BUILDINGS[item.kind].cost
+					record.pending_level = target
+					record.days_left = clampi(int(item.days_left),1,BUILD_DAYS[target])
+					record.project_paid = base if target in [1,3] else ceili(float(base)/2.0)
+				elif current == 0:
+					continue
+				buildings.append(record)
 				used_slots.append(slot)
 		var stored_machines: Variant = data.get("machines",[])
 		if stored_machines is Array:
