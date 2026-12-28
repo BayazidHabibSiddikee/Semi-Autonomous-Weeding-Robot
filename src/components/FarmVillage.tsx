@@ -1,0 +1,110 @@
+import React, { useEffect, useState } from 'react';
+import { careerEconomyStore } from '../services/careerEconomyService';
+import { cropRequirements, isCropReady } from '../game/cropCare';
+import { VERIFIED_CROP_CATALOG } from '../game/farmCareerCatalog';
+import plots from '../../functions/fieldPlots.json';
+
+const positions: [number,number][] = [[4,1],[6,1],[6,3],[6,5],[4,5],[2,5],[2,3],[2,1],[5,0],[8,3],[4,7],[0,3]];
+const point=(x:number,y:number)=>[470+(x-y)*47,72+(x+y)*24];
+const diamond=(x:number,y:number)=>{const a=point(x,y),b=point(x+1,y),c=point(x+1,y+1),d=point(x,y+1);return [a,b,c,d].map(p=>p.join(',')).join(' ');};
+function Tree({x,y,scale=1}:{x:number;y:number;scale?:number}) {
+ return <g transform={`translate(${x} ${y}) scale(${scale})`}>
+  <ellipse cx="9" cy="3" rx="24" ry="8" fill="#54773c" opacity=".38"/>
+  <path d="M-4 2 L-3 -31 L4 -31 L6 2 Z" fill="#895633"/>
+  <circle cx="-12" cy="-34" r="19" fill="#438948"/><circle cx="13" cy="-34" r="20" fill="#509b48"/>
+  <circle cx="0" cy="-49" r="23" fill="#72b552"/><ellipse cx="-8" cy="-58" rx="12" ry="6" fill="#91c969"/>
+ </g>;
+}
+function Barn({x,y}:{x:number;y:number}) {
+ return <g transform={`translate(${x} ${y})`}>
+  <ellipse cx="22" cy="9" rx="71" ry="17" fill="#526f3b" opacity=".32"/>
+  <path d="M-50 -42 L0 -19 L0 10 L-50 -13Z" fill="#b95239"/>
+  <path d="M0 -19 L55 -47 L55 -16 L0 10Z" fill="#d9754b"/>
+  <path d="M-57 -43 L-33 -78 L9 -98 L-5 -20Z" fill="#763c34"/>
+  <path d="M-33 -78 L19 -53 L65 -77 L9 -98Z" fill="#ab4936"/>
+  <path d="M-33 -78 L19 -53 L0 -19 L-57 -43Z" fill="#934638"/>
+  <path d="M13 -16 L36 -28 L36 -7 L13 5Z" fill="#673c2a" stroke="#f5d49b" strokeWidth="3"/>
+  <path d="M15 -14 L34 -8 M34 -26 L15 2" stroke="#f5d49b" strokeWidth="2"/>
+ </g>;
+}
+export default function FarmVillage({onSimulator,onCareer,onMarket,onCloud}:{onSimulator:()=>void;onCareer:()=>void;onMarket:()=>void;onCloud:()=>void}) {
+ const [snap,setSnap]=useState(()=>careerEconomyStore.getSnapshot());
+ const [selected,setSelected]=useState('north');
+ const [crop,setCrop]=useState('tomato');
+ const [notice,setNotice]=useState('');
+ const [busy,setBusy]=useState(false);
+ useEffect(()=>careerEconomyStore.subscribe(()=>setSnap(careerEconomyStore.getSnapshot())),[]);
+ const c=snap.career, batch=c.cropBatches[selected], need=cropRequirements(batch?.cropId ?? crop,batch?.countryId ?? c.countryId);
+ const ready=isCropReady(batch);
+ const choose=(id:string)=>{setSelected(id);setNotice('');};
+ const act=async()=>{
+  if(busy)return;
+  if(snap.cloudFieldReady){onCloud();return;}
+  setBusy(true);
+  try{
+   if(ready && batch){
+    await careerEconomyStore.recordGameplayAction({harvestsDelta:1,cropId:batch.cropId as never,plotId:selected as never,rewardId:'village_'+batch.id,bonusFc:0});
+    setNotice('Harvest collected. Sell your crate at the market.');
+   } else {
+    const result=await careerEconomyStore.performCropCare(batch ? {command:'water_crop',plotId:selected,litres:need?.dailyLitres ?? 0} : {command:'plant_crop',plotId:selected,cropId:crop});
+    setNotice(result.ok ? (batch?'Crop watered.':'Crop planted.') : result.reason ?? 'Action unavailable.');
+   }
+  } finally {setBusy(false);}
+ };
+ const btn='rounded-xl px-4 py-3 font-bold shadow-sm transition active:translate-y-px disabled:opacity-50';
+ return <section className="h-full overflow-y-auto bg-[#eaf2da] text-[#203b29]">
+  <div className="mx-auto max-w-[1200px] p-3 sm:p-6">
+   <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+    <div><p className="text-xs font-bold uppercase tracking-widest text-[#547345]">Farm village</p><h1 className="text-2xl font-black sm:text-3xl">Your farm</h1></div>
+    <div className="flex gap-2"><span className="rounded-full bg-[#fff1ba] px-4 py-2 font-bold">● {c.coins} coins</span>
+    <button className={btn+' bg-white'} onClick={onCareer}>Level {c.careerLevel} · Upgrade</button></div>
+   </div>
+   <div className="overflow-hidden rounded-[24px] border-4 border-[#759a4f] bg-[#a7cf72] shadow-lg">
+    <svg viewBox="0 0 940 460" className="block w-full" aria-label="Interactive farm map">
+     <defs><linearGradient id="grass" x2=".8" y2="1"><stop stopColor="#c1df89"/><stop offset="1" stopColor="#87b75f"/></linearGradient></defs>
+     <rect width="940" height="460" fill="url(#grass)"/>
+     {Array.from({length:100},(_,i)=><path key={i} d={`M${(i*137+23)%930} ${(i*71+19)%450} l3 -5 l2 5`} fill="none" stroke="#729e4d" strokeWidth="2" opacity=".48"/>)}
+     <path d="M470 82 L830 266 L470 449 L110 266Z" fill="#b4d77a" stroke="#81ae55" strokeWidth="5"/>
+     <path d="M468 103 L778 266 L468 425 L158 266Z" fill="#bcd980" stroke="#d7bf7b" strokeWidth="13"/>
+     {plots.map((p,i)=>{
+      const [gx,gy]=positions[i]; const [cx,cy]=point(gx+.5,gy+.5);
+      const unlocked=p.minStage<=c.farmStage, b=c.cropBatches[p.id];
+      return <g key={p.id} role={unlocked?'button':undefined} tabIndex={unlocked?0:undefined} aria-label={`${p.id} plot${unlocked?'':' locked'}`} onClick={()=>unlocked&&choose(p.id)} onKeyDown={e=>{if(unlocked&&(e.key==='Enter'||e.key===' ')){e.preventDefault();choose(p.id)}}} style={{cursor:unlocked?'pointer':'default'}}>
+       <g transform={`translate(${cx} ${cy}) scale(1.7)`}>
+        <path d="M-47 0 L0 -24 L47 0 L0 24Z" fill={unlocked?'#ad7844':'#91b360'} stroke={selected===p.id?'#fff0a1':'#78934c'} strokeWidth={selected===p.id?4:2}/>
+        {unlocked && [0,1,2,3].map(j=><path key={j} d={`M${-34+j*15} ${-6-j*3} l33 17`} stroke="#80512f" strokeWidth="3" strokeLinecap="round"/>)}
+        {b && Array.from({length:6},(_,j)=><g key={j} transform={`translate(${-26+(j%3)*18+Math.floor(j/3)*12} ${-5+(j%3)*5-Math.floor(j/3)*8})`}><ellipse rx="7" ry="4" fill="#387f3c"/><path d="M0 0 v-9" stroke="#39773b" strokeWidth="2"/>{isCropReady(b)&&<circle cy="-7" r="4" fill="#e9603c"/>}</g>)}
+        {!unlocked && <text textAnchor="middle" y="5" fontSize="10" fontWeight="bold" fill="#4c6537">Lv {p.minStage}</text>}
+       </g>
+      </g>;
+     })}
+     <Barn x={468} y={252}/>
+     <Tree x={75} y={155}/><Tree x={115} y={125} scale={.8}/><Tree x={847} y={157}/><Tree x={883} y={198} scale={.8}/>
+     <Tree x={87} y={350} scale={.85}/><Tree x={846} y={363}/><Tree x={804} y={397} scale={.8}/>
+    </svg>
+   </div>
+   <div className="mt-4 grid gap-3 md:grid-cols-[1fr_auto]">
+    <div className="rounded-2xl border border-[#c0d3a1] bg-[#fffdf1] p-4">
+     <p className="text-xs font-bold uppercase tracking-wider text-[#657d50]">Selected plot</p>
+     <div className="flex flex-wrap items-center gap-3">
+      <h2 className="text-xl font-black capitalize">{selected.replaceAll('_',' ')}</h2>
+      {!batch && <select aria-label="Crop to plant" value={crop} onChange={e=>setCrop(e.target.value)} className="rounded-lg border border-[#a9bb8f] bg-white px-3 py-2">
+       {VERIFIED_CROP_CATALOG.filter(p=>p.minStage<=c.farmStage).map(p=><option key={p.id} value={p.id}>{p.label}</option>)}
+      </select>}
+      {batch && <span className="font-semibold capitalize">{batch.cropId} · {ready?'Ready to harvest':'Growing'}</span>}
+     </div>
+     {batch&&need&&<progress className="mt-2 h-3 w-full accent-green-700" value={batch.growth} max={need.days*need.dailyLitres}/>}
+     <p role="status" className="mt-1 text-sm">{notice || 'Select a plot on the map to begin.'}</p>
+    </div>
+    <div className="flex flex-wrap items-center gap-2">
+     <button disabled={busy} className={btn+' bg-[#28743b] text-white'} onClick={()=>void act()}>{snap.cloudFieldReady?'Open Field Lab':ready?'Harvest':batch?'Water crop':'Plant crop'}</button>
+     <button className={btn+' bg-[#f4cf71]'} onClick={onMarket}>Market</button>
+    </div>
+   </div>
+   <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm">
+    <span>Seeds {c.seedsStock} · Water {c.waterReserveL} L · Crates {c.produceCrates}</span>
+    <button className="underline" onClick={onSimulator}>Open advanced simulator</button>
+   </div>
+  </div>
+ </section>;
+}

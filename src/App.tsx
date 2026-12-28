@@ -1,3 +1,4 @@
+import FarmVillage from './components/FarmVillage';
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -159,6 +160,7 @@ export default function App() {
   const navText=(id:TabId):PlayerTextKey=>id==='control-center' ? 'control' :
     id==='verified-field' ? (import.meta.env.VITE_SERVER_ECONOMY_ENABLED==='true' ? 'verified' : 'field') : id;
   const [activeTab, setActiveTab] = useState<TabId>('game');
+  const [advancedFarm, setAdvancedFarm] = useState(false);
   const plannerDetails = useRef<HTMLDetailsElement>(null);
   const guideDetails = useRef<HTMLDetailsElement>(null);
   const openPlannerFromGuide = () => {
@@ -411,7 +413,7 @@ export default function App() {
         </select>
 
         {/* Zone 3: Quick-glance battery & health indicator + Software E-Stop */}
-        <div className="shrink-0 flex items-center gap-2">
+        <div className={activeTab === 'game' && !advancedFarm ? 'hidden' : 'shrink-0 flex items-center gap-2'}>
           <button
             type="button"
             onClick={() => setActiveTab('control-center')}
@@ -490,6 +492,7 @@ export default function App() {
 
       <div className="shrink-0">
         <CareerProgressionBar
+          compact={activeTab === 'game' && !advancedFarm}
           onLogEvent={appendLog}
           onOpenTask={(destination) => setActiveTab(destination === 'studio' ? 'studio' : cloudFieldReady ? 'verified-field' : 'game')}
           onOpenWorkshops={() => { setOpenLearnWorkshops(true); setActiveTab('learn'); }}
@@ -505,7 +508,7 @@ export default function App() {
       </div>
 
       {/* Main Content: load each lab only when it is first opened. */}
-      {!sharedFleetSimulator ? simulatorLoadError ? (
+      {activeTab === 'game' && !advancedFarm ? <main className="flex-1 min-h-0"><FarmVillage onSimulator={()=>setAdvancedFarm(true)} onCareer={()=>window.dispatchEvent(new Event('agrifarma-open-career-modal'))} onMarket={()=>window.dispatchEvent(new Event('agrifarma-open-market-modal'))} onCloud={()=>setActiveTab('verified-field')} /></main> : !sharedFleetSimulator ? simulatorLoadError ? (
         <main className="flex min-h-[50vh] flex-col items-center justify-center gap-3 px-4 text-center" role="alert">
           <p className="text-sm text-rose-800">The simulator could not load. Check your connection and try again.</p>
           <button type="button" onClick={() => setSimulatorRetry((attempt) => attempt + 1)} className="rounded-lg bg-[#174D36] px-4 py-2 text-sm font-semibold text-white hover:bg-[#216343]">Retry loading</button>
@@ -513,6 +516,7 @@ export default function App() {
       ) : <LabLoading /> : <Suspense fallback={<LabLoading />}>
       {activeTab === 'game' ? (
         <main className="flex flex-1 min-h-0 w-full flex-col overflow-hidden">
+          <button className="shrink-0 bg-[#174D36] px-3 py-2 text-sm font-semibold text-white" onClick={()=>setAdvancedFarm(false)}>Return to Farm Village</button>
           {cloudFieldReady && <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-950">
             <span>Cloud career rewards are available in Verified Field.</span>
             <button type="button" onClick={() => setActiveTab('verified-field')} className="rounded-md bg-emerald-800 px-3 py-1.5 font-semibold text-white">Open Verified Field</button>

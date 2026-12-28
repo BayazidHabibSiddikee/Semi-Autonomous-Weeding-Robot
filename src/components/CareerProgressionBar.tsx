@@ -30,13 +30,14 @@ import { CloudCareerMigrationPanel } from './CloudCareerMigrationPanel';
 const MarketAndCareerModal = lazy(() => import('./MarketAndCareerModal').then((module) => ({ default: module.MarketAndCareerModal })));
 
 interface Props {
+  compact?: boolean;
   onLogEvent?: (msg: string) => void;
   onOpenWorkshops?: () => void;
   onOpenTask?: (destination: 'field' | 'studio') => void;
   onSelectFieldCrop?: (fieldId: CropFieldId) => void;
 }
 
-export const CareerProgressionBar: React.FC<Props> = ({ onLogEvent, onSelectFieldCrop, onOpenWorkshops, onOpenTask }) => {
+export const CareerProgressionBar: React.FC<Props> = ({ compact, onLogEvent, onSelectFieldCrop, onOpenWorkshops, onOpenTask }) => {
   const [snap, setSnap] = useState(() => careerEconomyStore.getSnapshot());
   const [modalOpen, setModalOpen] = useState<boolean>(false);
   const [modalTab, setModalTab] = useState<'stages' | 'biomes' | 'market' | 'ledger'>('stages');
@@ -92,6 +93,7 @@ export const CareerProgressionBar: React.FC<Props> = ({ onLogEvent, onSelectFiel
   return (
     <>
       <CloudCareerMigrationPanel key={syncStatus.user?.uid ?? 'local'} pending={snap.pendingCloudMigration} archives={snap.careerArchives} issue={snap.cloudCareerIssue} syncing={syncStatus.syncing} />
+      {!compact && <>
       <div className="bg-[#EEF3EC] border-b border-[#174D36]/12 px-3 sm:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
         {/* Left: Stage + Farm Coins + Market */}
         <div className="flex flex-wrap items-center gap-2">
@@ -288,6 +290,7 @@ export const CareerProgressionBar: React.FC<Props> = ({ onLogEvent, onSelectFiel
         <span className="hidden shrink-0 text-[11px] font-semibold text-[#174D36] md:inline">View goals</span>
       </button>
 
+      </>}
       {modalOpen && <Suspense fallback={<div className="fixed inset-0 z-50 grid place-items-center bg-black/35 p-4" role="status" aria-live="polite"><div className="rounded-xl bg-white px-5 py-4 text-sm font-medium text-[#174D36] shadow-xl">Loading farm career…</div></div>}>
         <MarketAndCareerModal
           open={modalOpen}
