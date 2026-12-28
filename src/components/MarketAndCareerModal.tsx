@@ -40,7 +40,7 @@ import { CareerKnowledgeCheck } from './CareerKnowledgeCheck';
 import { usePlayerLanguage } from '../i18n/PlayerLanguage';
 import { careerLevelsBn, objectiveBn, modalBn, careerHintsBn } from '../i18n/careerBn';
 import { cropNamesBn } from '../i18n/playerText';
-import { cloudCropPrice } from '../../functions/cropPricing.mjs';
+import { cropMarketPrice } from '../game/cropMarketPrice';
 import { cratesToCoverBill } from '../../functions/farmBudget.mjs';
 
 type CareerHintId = CareerTaskId;
@@ -148,13 +148,7 @@ export const MarketAndCareerModal: React.FC<Props> = ({
     career.expenseArrearsFc
   );
   const cloudPricing=careerEconomyStore.getSnapshot().cloudFieldReady;
-  const priceForCrop = (q: (typeof CROP_MARKET_QUOTES)[number]) => {
-    if (cloudPricing) return cloudCropPrice(q.basePriceFc,q.demandMultiplier,career.countryId) ?? 0;
-    const isNative=env.region.recommendedCrops.includes(q.cropId);
-    const suit=evaluateCropSuitability(q.cropId,env);
-    return Math.max(12,Math.round(q.basePriceFc*countryEconomy.marketPriceMultiplier*q.demandMultiplier*
-      (isNative ? 1.15 : 1)*(.8+suit.yieldMultiplier*.25)));
-  };
+  const priceForCrop = (q: (typeof CROP_MARKET_QUOTES)[number]) => cropMarketPrice(q,career,cloudPricing);
   const budgetQuote=CROP_MARKET_QUOTES.find(q=>q.cropId===budgetCrop) ?? CROP_MARKET_QUOTES[0];
   const budgetPrice=priceForCrop(budgetQuote);
   const budgetCrates=cratesToCoverBill(career.countryId,FARM_STAGE_SPECS[career.farmStage-1].maxPlots,

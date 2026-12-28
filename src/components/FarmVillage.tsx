@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { careerEconomyStore } from '../services/careerEconomyService';
 import { cropRequirements, isCropReady } from '../game/cropCare';
-import { VERIFIED_CROP_CATALOG } from '../game/farmCareerCatalog';
+import { VERIFIED_CROP_CATALOG, CROP_MARKET_QUOTES } from '../game/farmCareerCatalog';
+import { cropMarketPrice } from '../game/cropMarketPrice';
 import plots from '../../functions/fieldPlots.json';
 
 const positions: [number,number][] = [[4,1],[6,1],[6,3],[6,5],[4,5],[2,5],[2,3],[2,1],[5,0],[8,3],[4,7],[0,3]];
@@ -36,6 +37,8 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
  useEffect(()=>careerEconomyStore.subscribe(()=>setSnap(careerEconomyStore.getSnapshot())),[]);
  const c=snap.career, batch=c.cropBatches[selected], need=cropRequirements(batch?.cropId ?? crop,batch?.countryId ?? c.countryId);
  const ready=isCropReady(batch);
+ const saleQuote=CROP_MARKET_QUOTES.find(q=>c.cropInventory[q.cropId]>0);
+ const salePrice=saleQuote ? cropMarketPrice(saleQuote,c,snap.cloudFieldReady) : 0;
  const remainingWeeds=batch ? Array.from({length:5},(_,i)=>i).filter(i=>!c.claimedRewardIds.includes(`village_weed_${batch.id}_${i}`)) : [];
  const choose=(id:string)=>{setSelected(id);setNotice('');};
  const act=async()=>{
@@ -121,7 +124,13 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
     <div className="flex flex-wrap items-center gap-2">
      {batch && remainingWeeds.length>0 && <button disabled={busy} className={btn+' bg-[#e7daa0]'} onClick={()=>void clearWeed(selected,batch.id,remainingWeeds[0])}>Clear weed ({remainingWeeds.length})</button>}
      <button disabled={busy} className={btn+' bg-[#28743b] text-white'} onClick={()=>void act()}>{snap.cloudFieldReady?'Open Field Lab':ready?'Harvest':batch?'Water crop':'Plant crop'}</button>
-     <button className={btn+' bg-[#f4cf71]'} onClick={onMarket}>Market</button>
+     {saleQuote && <button disabled={busy} className={btn+' bg-[#f4cf71]'} onClick={async()=>{
+      setBusy(true);
+      try {const ok=await careerEconomyStore.sellCropCrate(saleQuote.cropId,saleQuote.label,salePrice);
+       setNotice(ok?`Sold ${saleQuote.label} for ${salePrice} coins.`:'Sale could not be completed.');}
+      finally {setBusy(false);}
+     }}>Sell {saleQuote.label} · {salePrice} coins</button>}
+     <button className={btn+' bg-white'} onClick={onMarket}>Market</button>
     </div>
    </div>
    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm">
