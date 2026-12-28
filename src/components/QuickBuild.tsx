@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Box, Cpu, RotateCcw, Save, Trash2, CircleDot, Battery, Camera, CircuitBoard } from 'lucide-react';
 import { careerEconomyStore } from '../services/careerEconomyService';
-import { canSnapAtCell, SNAP_GRID_PART_CATALOG, type SnapGridBlock, type SnapGridPartId } from '../game/snapGridBuilderEngine';
+import { canSnapAtCell, createStarterSnapGridBlocks, SNAP_GRID_PART_CATALOG, type SnapGridBlock, type SnapGridPartId } from '../game/snapGridBuilderEngine';
 
 const parts: {id:SnapGridPartId; label:string; icon:typeof Box; color:string}[] = [
  {id:'frame_beam_1u',label:'Frame',icon:Box,color:'#b69a6a'},
@@ -10,6 +10,7 @@ const parts: {id:SnapGridPartId; label:string; icon:typeof Box; color:string}[] 
  {id:'esp32_controller',label:'Controller',icon:Cpu,color:'#65a78b'},
  {id:'opencv_stereo_cam',label:'Camera',icon:Camera,color:'#729ec4'},
  {id:'powered_axle',label:'Motor',icon:CircuitBoard,color:'#bd8668'},
+ {id:'laser_zapper_head',label:'Weeder',icon:CircuitBoard,color:'#d77e62'},
 ];
 const core:SnapGridBlock={id:'core',partId:'chassis_core_hub',gx:0,gy:1,gz:0,rotY90:0};
 export default function QuickBuild({onClose,onOpenStudio}:{onClose:()=>void;onOpenStudio:()=>void}) {
@@ -45,6 +46,12 @@ export default function QuickBuild({onClose,onOpenStudio}:{onClose:()=>void;onOp
   edit([...blocks,{id:crypto.randomUUID(),partId:part,gx:x,gy:layer,gz:z,rotY90:0}]);
   setMessage('Part attached. Add another or save.');
  }
+ function useStarter(){
+  if(dirty && !window.confirm('Replace this unsaved design with the starter rover?')) return;
+  setBlocks(createStarterSnapGridBlocks().map(b=>({...b,id:crypto.randomUUID()})));
+  setName('My farm rover');setDesignId(null);setHistory([]);setLayer(1);setSaved(false);setDirty(true);
+  setMessage('Starter rover ready. Change its parts, then save your own version.');
+ }
  function save(){
   if(!name.trim()||blocks.length<2)return;
   const snapshot=careerEconomyStore.getSnapshot();
@@ -68,7 +75,10 @@ export default function QuickBuild({onClose,onOpenStudio}:{onClose:()=>void;onOp
    <div className="flex items-center justify-between"><div><p className="text-xs font-bold uppercase tracking-widest text-[#547345]">Workshop</p><h2 className="text-2xl font-black">Build your rover</h2></div>
     <button autoFocus className="rounded-xl bg-white px-4 py-2 font-bold" onClick={()=>{if(!dirty || window.confirm('Discard your unsaved changes?')) onClose();}} aria-label="Close builder">✕</button></div>
    <label className="my-3 block text-sm font-bold">Your designs <select aria-label="Your designs" value={designId ?? ''} onChange={e=>openDesign(e.target.value)} className="ml-2 max-w-[70%] rounded-lg border bg-white p-2"><option value="">New rover</option>{snap.designs.filter(supported).map(d=><option key={d.designId} value={d.designId}>{d.name}</option>)}</select></label>
-   <p className="my-2 text-sm">Pick a part and tap a glowing square to attach it to your base.</p>
+   <div className="my-2 flex flex-wrap items-center justify-between gap-2">
+    <p className="text-sm">Pick a part and tap a glowing square to attach it to your base.</p>
+    <button onClick={useStarter} className="rounded-xl bg-[#f4cf71] px-3 py-2 text-sm font-bold">Start with a rover</button>
+   </div>
    <div className="mb-3 flex items-center gap-2 text-sm"><span className="font-bold">Height</span>{[0,1,2,3].map(h=><button key={h} aria-pressed={layer===h} onClick={()=>setLayer(h)} className={`rounded-lg px-3 py-1 font-bold ${layer===h?'bg-[#28743b] text-white':'bg-white'}`}>{h+1}</button>)}</div>
    <div className="grid gap-4 sm:grid-cols-[1fr_175px]">
     <div className="rounded-2xl border-4 border-[#7b9b59] bg-[#aacb79] p-2">
