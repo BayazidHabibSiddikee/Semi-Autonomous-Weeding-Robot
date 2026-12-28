@@ -3,6 +3,7 @@ import { careerEconomyStore } from '../services/careerEconomyService';
 import { cropRequirements, isCropReady } from '../game/cropCare';
 import { VERIFIED_CROP_CATALOG, CROP_MARKET_QUOTES } from '../game/farmCareerCatalog';
 import { cropMarketPrice } from '../game/cropMarketPrice';
+import { SNAP_GRID_PART_CATALOG, type SnapGridBlock } from '../game/snapGridBuilderEngine';
 import plots from '../../functions/fieldPlots.json';
 
 const weedKey=(batchId:string,index:number)=>`village_weed_${batchId.slice(0,48)}_${index}`;
@@ -15,6 +16,22 @@ function Tree({x,y,scale=1}:{x:number;y:number;scale?:number}) {
   <path d="M-4 2 L-3 -31 L4 -31 L6 2 Z" fill="#895633"/>
   <circle cx="-12" cy="-34" r="19" fill="#438948"/><circle cx="13" cy="-34" r="20" fill="#509b48"/>
   <circle cx="0" cy="-49" r="23" fill="#72b552"/><ellipse cx="-8" cy="-58" rx="12" ry="6" fill="#91c969"/>
+ </g>;
+}
+function VillageRover({blocks}:{blocks:SnapGridBlock[]}) {
+ const projected=blocks.map(b=>({...b,x:(b.gx-b.gz)*8,y:(b.gx+b.gz)*4-b.gy*8}));
+ const extent=Math.max(35,...projected.map(b=>Math.abs(b.x)+12),...projected.map(b=>Math.abs(b.y)+12));
+ const scale=Math.min(1,42/extent);
+ return <g transform={`scale(${scale})`}>
+  {[...projected].sort((a,b)=>(a.gx+a.gz+a.gy)-(b.gx+b.gz+b.gy)).map(b=>{
+   const spec=SNAP_GRID_PART_CATALOG[b.partId];
+   const wheel=b.partId.includes('wheel') || b.partId.includes('track');
+   return <g key={b.id} transform={`translate(${b.x} ${b.y})`} stroke="#344c3b" strokeWidth="1">
+    {wheel ? <><circle r="7" fill={spec?.colorHex ?? '#36483e'}/><circle r="2" fill="#c3c9ab"/></> : <>
+     <path d="M-7 0 L0 4 L0 12 L-7 8Z" fill="#617a65"/><path d="M0 4 L7 0 L7 8 L0 12Z" fill="#819580"/>
+     <path d="M-7 0 L0 -4 L7 0 L0 4Z" fill={spec?.colorHex ?? '#d3a550'}/></>}
+   </g>;
+  })}
  </g>;
 }
 function Barn({x,y}:{x:number;y:number}) {
@@ -128,11 +145,7 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
        onClick={onSimulator} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onSimulator();}}}
        transform="translate(530 335)" style={{cursor:'pointer'}}>
        <ellipse cx="2" cy="18" rx="34" ry="10" fill="#4d733e" opacity=".35"/>
-       <circle cx="-19" cy="10" r="9" fill="#344a3c" stroke="#e8e7ca" strokeWidth="2"/>
-       <circle cx="23" cy="10" r="9" fill="#344a3c" stroke="#e8e7ca" strokeWidth="2"/>
-       <path d="M-25 -8 L5 -20 L30 -9 L0 4Z" fill="#78a7a1" stroke="#355b50" strokeWidth="2"/>
-       <path d="M-25 -8 L0 4 L0 13 L-25 2Z" fill="#4f817a"/><path d="M0 4 L30 -9 L30 1 L0 13Z" fill="#69998b"/>
-       <path d="M-4 -13 L-4 -25 L8 -30 L15 -26 L15 -15 L5 -10Z" fill="#e9bc65" stroke="#355b50" strokeWidth="2"/>
+       <VillageRover blocks={snap.activeDesign.blocks}/>
        <text y="-39" textAnchor="middle" fill="#23462d" fontSize="11" fontWeight="bold" stroke="#fff9dc" strokeWidth="4" paintOrder="stroke">YOUR ROVER</text>
       </g>}
      <Tree x={75} y={155}/><Tree x={115} y={125} scale={.8}/><Tree x={847} y={157}/><Tree x={883} y={198} scale={.8}/>
