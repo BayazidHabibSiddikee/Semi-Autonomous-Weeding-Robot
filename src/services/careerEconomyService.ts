@@ -315,6 +315,14 @@ function createDefaultBotDesign(): SavedBotDesign {
   };
 }
 
+// Keep claims for weeds on active plots, even when the ordinary reward history is full.
+function retainedRewardIds(ids: string[], batches: CropBatches, recent = 120): string[] {
+  const active = new Set(Object.values(batches).flatMap(batch =>
+    Array.from({length:5}, (_, i) => `village_weed_${batch.id.slice(0,48)}_${i}`)));
+  const keep = ids.filter(id=>active.has(id));
+  return Array.from(new Set([...keep,...ids.slice(-recent)]));
+}
+
 function loadLocalCareer(): CareerState {
   const fallback = createDefaultCareerState();
   if (typeof window === 'undefined') return fallback;
@@ -339,7 +347,7 @@ function loadLocalCareer(): CareerState {
         ? parsed.activeRegion
         : 'temperate';
     const claimedRewardIds = Array.isArray(parsed.claimedRewardIds)
-      ? parsed.claimedRewardIds.slice(-120)
+      ? retainedRewardIds(parsed.claimedRewardIds.filter((id): id is string => typeof id === 'string'),normalizeCropBatches(parsed.cropBatches))
       : ['starter_grant_v1', 'established_farm_temperate'];
     const establishedRegions = deriveEstablishedRegions(
       parsed.establishedRegions,
@@ -896,7 +904,7 @@ export class CareerEconomyStore {
         ...this.career,
         coins: this.career.coins + contract.rewardFc,
         totalCoinsEarned: this.career.totalCoinsEarned + contract.rewardFc,
-        claimedRewardIds: [...this.career.claimedRewardIds.slice(-119), rewardKey],
+        claimedRewardIds: [...retainedRewardIds(this.career.claimedRewardIds,this.career.cropBatches,119), rewardKey],
       };
       this.appendLedger('contract_reward', contract.rewardFc, `Contract completed: ${contract.title}`);
     }
@@ -922,7 +930,7 @@ export class CareerEconomyStore {
       ...this.career,
       coins: this.career.coins + cleanAmount,
       totalCoinsEarned: this.career.totalCoinsEarned + cleanAmount,
-      claimedRewardIds: [...this.career.claimedRewardIds.slice(-119), cleanKey],
+      claimedRewardIds: [...retainedRewardIds(this.career.claimedRewardIds,this.career.cropBatches,119), cleanKey],
     };
     this.appendLedger(kind, cleanAmount, summary);
     this.persistLocal();
@@ -988,7 +996,7 @@ export class CareerEconomyStore {
       totalCoinsEarned: this.career.totalCoinsEarned + earnedFc,
       claimedRewardIds:
         rId && !alreadyClaimed
-          ? [...this.career.claimedRewardIds.slice(-119), rId]
+          ? [...retainedRewardIds(this.career.claimedRewardIds,this.career.cropBatches,119), rId]
           : this.career.claimedRewardIds,
     };
 
@@ -1349,7 +1357,7 @@ export class CareerEconomyStore {
     const token = `established_farm_${regionId}`;
     const nextClaimed = this.career.claimedRewardIds.includes(token)
       ? this.career.claimedRewardIds
-      : [...this.career.claimedRewardIds.slice(-119), token];
+      : [...retainedRewardIds(this.career.claimedRewardIds,this.career.cropBatches,119), token];
     const nextRegions = deriveEstablishedRegions(
       [...this.career.establishedRegions, regionId],
       nextClaimed,
@@ -1385,7 +1393,7 @@ export class CareerEconomyStore {
     const token = `established_farm_${nextRegion}`;
     const nextClaimed =
       patch.region && !this.career.claimedRewardIds.includes(token)
-        ? [...this.career.claimedRewardIds.slice(-119), token]
+        ? [...retainedRewardIds(this.career.claimedRewardIds,this.career.cropBatches,119), token]
         : this.career.claimedRewardIds;
     const nextRegions = deriveEstablishedRegions(
       this.career.establishedRegions,

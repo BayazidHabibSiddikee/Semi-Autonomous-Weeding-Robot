@@ -5,6 +5,7 @@ import { VERIFIED_CROP_CATALOG, CROP_MARKET_QUOTES } from '../game/farmCareerCat
 import { cropMarketPrice } from '../game/cropMarketPrice';
 import plots from '../../functions/fieldPlots.json';
 
+const weedKey=(batchId:string,index:number)=>`village_weed_${batchId.slice(0,48)}_${index}`;
 const positions: [number,number][] = [[4,1],[6,1],[6,3],[6,5],[4,5],[2,5],[2,3],[2,1],[5,0],[8,3],[4,7],[0,3]];
 const point=(x:number,y:number)=>[470+(x-y)*47,72+(x+y)*24];
 const diamond=(x:number,y:number)=>{const a=point(x,y),b=point(x+1,y),c=point(x+1,y+1),d=point(x,y+1);return [a,b,c,d].map(p=>p.join(',')).join(' ');};
@@ -40,7 +41,7 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
  const ready=isCropReady(batch);
  const saleQuote=CROP_MARKET_QUOTES.find(q=>c.cropInventory[q.cropId]>0);
  const salePrice=saleQuote ? cropMarketPrice(saleQuote,c,snap.cloudFieldReady) : 0;
- const remainingWeeds=batch ? Array.from({length:5},(_,i)=>i).filter(i=>!c.claimedRewardIds.includes(`village_weed_${batch.id}_${i}`)) : [];
+ const remainingWeeds=batch ? Array.from({length:5},(_,i)=>i).filter(i=>!c.claimedRewardIds.includes(weedKey(batch.id,i))) : [];
  const choose=(id:string)=>{setSelected(id);setNotice('');};
  const act=async()=>{
   if(busy)return;
@@ -58,7 +59,7 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
  };
  const clearWeed=async (plotId:string, batchId:string, index:number)=>{
   if(snap.cloudFieldReady){onCloud();return;}
-  const rewardId=`village_weed_${batchId}_${index}`;
+  const rewardId=weedKey(batchId,index);
   const result=await careerEconomyStore.recordGameplayAction({weedsDelta:1,rewardId,summary:'Cleared a weed in the village'});
   setNotice(result===null?'Weed could not be cleared.':result>0?`Weed cleared! +${result} coins.`:'This weed is already cleared.');
  };
@@ -93,7 +94,7 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
         {unlocked && [0,1,2,3].map(j=><path key={j} d={`M${-34+j*15} ${-6-j*3} l33 17`} stroke="#80512f" strokeWidth="3" strokeLinecap="round"/>)}
         {b && Array.from({length:6},(_,j)=><g key={j} transform={`translate(${-26+(j%3)*18+Math.floor(j/3)*12} ${-5+(j%3)*5-Math.floor(j/3)*8})`}><ellipse rx="7" ry="4" fill="#387f3c"/><path d="M0 0 v-9" stroke="#39773b" strokeWidth="2"/>{isCropReady(b)&&<circle cy="-7" r="4" fill="#e9603c"/>}</g>)}
         {b && Array.from({length:5},(_,j)=>{
-         const weedId=`village_weed_${b.id}_${j}`;
+         const weedId=weedKey(b.id,j);
          if(c.claimedRewardIds.includes(weedId)) return null;
          return <g key={weedId} role="button" tabIndex={0} aria-label={`Clear weed ${j+1} in ${p.id} plot`}
           onClick={e=>{e.stopPropagation();void clearWeed(p.id,b.id,j);}}
