@@ -192,7 +192,7 @@ func _ready() -> void:
 	_create_hud()
 	get_window().size_changed.connect(_apply_layout)
 	_apply_layout()
-	_refresh("Welcome to your farm. Plant your first crop.")
+	_refresh("Tap a plot to select it. Use Plant to sow seeds.")
 	if OS.has_feature("web"):
 		_notify_web_ready()
 
@@ -467,6 +467,17 @@ func _draw_plots() -> void:
 				var instance := MultiMeshInstance3D.new()
 				instance.multimesh = multi
 				plots_root.add_child(instance)
+		if state == "ripe" or (state == "planted" and career.building_level("irrigation") < 2):
+			var task := Label3D.new()
+			task.text = "Harvest" if state == "ripe" else "Water"
+			task.font_size = 30
+			task.pixel_size = 0.008
+			task.outline_size = 7
+			task.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			task.modulate = Color("#ffe29a") if state == "ripe" else Color("#b7eaff")
+			task.outline_modulate = Color("#33432d")
+			task.position = at + Vector3.UP*0.52
+			plots_root.add_child(task)
 		if state == "locked":
 			var label := Label3D.new()
 			label.text = "Level %d" % Career.PLOT_LEVELS[i] if career.level() < Career.PLOT_LEVELS[i] else "+ %d" % Career.PLOT_COSTS[i]
@@ -859,6 +870,8 @@ func _update_hud(note: String = "") -> void:
 	if driving:
 		action.text = "Rover running…"
 		return
+	if state == "empty" and career.crates == 0:
+		instruction.text += " · Seed %d" % career.seed_cost(selected)
 	if career.crates > 0:
 		action.text = "Sell %d crate(s)" % career.crates
 	elif state == "empty":
@@ -899,9 +912,9 @@ func _plot_tip(state: String) -> String:
 		return "Sell your stored crops to earn coins."
 	match state:
 		"empty": return "Plant seeds to start a crop."
-		"planted": return "Water the seeds to prepare for growth."
+		"planted": return "Tap Water on the plot, or use the action below."
 		"watered": return "Advance the day · %d day(s) of growth left." % int(career.growth_left[selected])
-		"ripe": return "Harvest the crop, then sell the crates."
+		"ripe": return "Tap Harvest on the plot, then sell the crates."
 		"locked": return "Expand to grow your farm."
 	return "Tap any plot to select it."
 
@@ -1239,9 +1252,45 @@ func _select_world_point(point_in_view: Vector2) -> void:
 	for i in range(PLOT_POS.size()):
 		var delta: Vector3 = point - PLOT_POS[i]
 		if absf(delta.x) <= 1.4 and absf(delta.z) <= 1.35:
-			selected = i
-			_refresh("Tap the action below to work this plot.")
+			_tap_plot(i)
 			return
+
+## Free field work happens on the plot. Paid planting stays on the action bar
+## until the selected plot and seed price are visible.
+func _tap_plot(index: int) -> void:
+	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
+		return
+	var already_selected := selected == index
+	selected = index
+	var state: String = career.plots[index]
+	if state == "empty" and already_selected and career.crates == 0 and career.coins >= career.seed_cost(index):
+		_act(true)
+		return
+	if state == "planted" and career.building_level("irrigation") < 2:
+		if career.deployed_tool(0):
+			_start_farm_work(0,index)
+			return
+		if not career.has_farm_machine("pump"):
+			_quick_field_work(index,true)
+			return
+	if state == "ripe":
+		if career.deployed_tool(1):
+			_start_farm_work(1,index)
+			return
+		if not career.has_farm_machine("harvester"):
+			_quick_field_work(index,false)
+			return
+	_refresh()
+
+func _quick_field_work(index: int, watering: bool) -> void:
+	var previous: Array = career.plots.duplicate()
+	var old_coins: int = career.coins
+	var old_crates: int = career.crates
+	var note: String = career.water(index) if watering else career.harvest(index)
+	_focus_next_task()
+	career.save_game()
+	_refresh(note)
+	_show_changes(previous,old_coins,old_crates)
 
 func _open_panel(title_text: String) -> bool:
 	if driving or farm_working or not build_kind.is_empty() or not pending_hint.is_empty() or is_instance_valid(overlay):
