@@ -133,6 +133,12 @@ var workshop_columns: GridContainer
 var panel_is_workshop := false
 var building_root := Node3D.new()
 var placement_root := Node3D.new()
+var feedback_root := Node3D.new()
+var feedback_particle := SphereMesh.new()
+const FEEDBACK_COLORS := {
+	"plant":Color("#9cd765"),"water":Color("#69c9f0"),"ready":Color("#efc65e"),
+	"harvest":Color("#f1b74b"),"expand":Color("#a5dd82"),"sale":Color("#f4d46a")
+}
 var building_key := ""
 var build_button: Button
 var build_ui: PanelContainer
@@ -174,6 +180,11 @@ func _ready() -> void:
 	add_child(infrastructure)
 	add_child(building_root)
 	add_child(placement_root)
+	feedback_particle.radius = 0.045
+	feedback_particle.height = 0.09
+	feedback_particle.radial_segments = 6
+	feedback_particle.rings = 3
+	add_child(feedback_root)
 	_create_hud()
 	get_window().size_changed.connect(_apply_layout)
 	_apply_layout()
@@ -948,6 +959,82 @@ func _act(single_plot: bool = false) -> void:
 		note += " Rice seeds are unlocked."
 	career.save_game()
 	_refresh(note)
+	_show_changes(before[0],int(before[1]),int(before[2]))
+
+## Brief, batched effects keep the farm readable during multi-plot actions.
+func _feedback_burst(at: Vector3, kind: String, caption: String = "") -> void:
+	if not is_instance_valid(feedback_root) or not feedback_root.is_inside_tree():
+		return
+	if feedback_root.get_child_count() >= 12:
+		var oldest := feedback_root.get_child(0)
+		oldest.free()
+	var burst := Node3D.new()
+	feedback_root.add_child(burst)
+	burst.position = at + Vector3.UP*0.20
+	var particles := MultiMesh.new()
+	particles.transform_format = MultiMesh.TRANSFORM_3D
+	particles.mesh = feedback_particle
+	particles.instance_count = 8
+	for i in range(8):
+		var angle := TAU * float(i) / 8.0
+		var offset := Vector3(cos(angle)*0.36,0.06+float(i%3)*0.07,sin(angle)*0.36)
+		particles.set_instance_transform(i,Transform3D(Basis.IDENTITY,offset))
+	var scatter := MultiMeshInstance3D.new()
+	scatter.multimesh = particles
+	scatter.material_override = Models.material(FEEDBACK_COLORS[kind],0.65)
+	scatter.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	scatter.scale = Vector3.ONE*0.35
+	burst.add_child(scatter)
+	var tween := burst.create_tween().set_parallel(true)
+	tween.tween_property(scatter,"scale",Vector3.ONE*1.25,0.32)
+	tween.tween_property(scatter,"position:y",0.38,0.65)
+	tween.tween_property(scatter,"scale",Vector3.ONE*0.08,0.32).set_delay(0.32)
+	if not caption.is_empty():
+		var label := Label3D.new()
+		label.text = caption
+		label.font_size = 28
+		label.pixel_size = 0.012
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.modulate = Color("#fff1c6")
+		label.outline_modulate = Color("#36432b")
+		label.outline_size = 6
+		label.position.y = 0.65
+		burst.add_child(label)
+		tween.tween_property(label,"position:y",1.30,0.85)
+		tween.tween_property(label,"modulate:a",0.0,0.35).set_delay(0.50)
+	tween.finished.connect(burst.queue_free)
+
+func _show_changes(previous: Array, previous_coins: int, previous_crates: int) -> void:
+	var events: Array = []
+	var counts := {}
+	for i in range(mini(previous.size(),career.plots.size())):
+		var old: String = previous[i]
+		var now: String = career.plots[i]
+		var kind := ""
+		if old == "locked" and now == "empty":
+			kind = "expand"
+		elif old == "empty" and now in ["planted","watered"]:
+			kind = "plant"
+		elif old == "planted" and now == "watered":
+			kind = "water"
+		elif old == "watered" and now == "ripe":
+			kind = "ready"
+		elif old == "ripe" and now == "empty":
+			kind = "harvest"
+		if not kind.is_empty():
+			events.append({"slot":i,"kind":kind})
+			counts[kind] = int(counts.get(kind,0))+1
+	var names := {"plant":"Planted","water":"Watered","ready":"Ready","harvest":"Harvested","expand":"Plot open"}
+	var labeled := {}
+	for event in events:
+		var kind: String = event.kind
+		var caption := ""
+		if not labeled.has(kind):
+			caption = str(names[kind]) + (" ×%d" % counts[kind] if counts[kind] > 1 else "")
+			labeled[kind] = true
+		_feedback_burst(PLOT_POS[int(event.slot)],kind,caption)
+	if previous_crates > 0 and career.crates == 0:
+		_feedback_burst(PLOT_POS[selected],"sale","+%d coins" % maxi(0,career.coins-previous_coins))
 
 func _ground_at(screen: Vector2) -> Variant:
 	return Plane(Vector3.UP,0).intersects_ray(camera.project_ray_origin(screen),camera.project_ray_normal(screen))
@@ -2883,12 +2970,16 @@ func _start_farm_work(kind: int, index: int) -> void:
 func _commit_farm_work(refresh_scene: bool = true) -> void:
 	if work_done:
 		return
+	var previous: Array = career.plots.duplicate()
+	var coins_before: int = career.coins
+	var crates_before: int = career.crates
 	work_done = true
 	work_note = career.water(work_index) if work_kind == 0 else career.harvest(work_index)
 	work_count += 1
 	career.save_game()
 	if refresh_scene:
 		_refresh("Rover: " + work_note)
+	_show_changes(previous,coins_before,crates_before)
 
 func _finish_farm_work() -> void:
 	if not farm_working:
