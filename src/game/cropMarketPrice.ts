@@ -7,6 +7,6 @@ export function cropMarketPrice(quote: MarketCropQuote, career: CareerState, clo
   const environment = computeEffectiveEnvironment(career.activeRegion,career.activeSeason,career.activeHazard);
   const native = environment.region.recommendedCrops.includes(quote.cropId);
   const suitability = evaluateCropSuitability(quote.cropId,environment);
-  return Math.max(12,Math.round(quote.basePriceFc * FARM_COUNTRY_ECONOMIES[career.countryId].marketPriceMultiplier *
-    quote.demandMultiplier * (native ? 1.15 : 1) * (.8 + suitability.yieldMultiplier * .25)));
+  return Math.min(250,Math.max(12,Math.round(quote.basePriceFc * FARM_COUNTRY_ECONOMIES[career.countryId].marketPriceMultiplier *
+    quote.demandMultiplier * (native ? 1.15 : 1) * (.8 + suitability.yieldMultiplier * .25))));
 }
