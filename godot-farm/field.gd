@@ -104,6 +104,11 @@ var work_note := ""
 var work_targets: Array[int] = []
 var work_cursor := 0
 var work_count := 0
+var field_blocks: Array = []
+var field_pc := 0
+var field_step_time := 0.0
+var field_scanned := false
+var work_skipped := 0
 var part_category := "frame"
 var part_choice := 0
 var removing := false
@@ -129,6 +134,7 @@ var guided_slots: Array[Vector2i] = []
 var guided_index := 0
 var guide_status: VBoxContainer
 var program_editing := false
+var program_from_quick := false
 var run_pc := 0
 var run_step_elapsed := 0.0
 var step_start_x := 0.0
@@ -1955,6 +1961,7 @@ func _open_workshop() -> void:
 	quick_rover_picker = false
 	quick_notice = ""
 	program_editing = false
+	program_from_quick = false
 	part_category = career.suggested_category()
 	part_choice = 0
 	guided_index = 0
@@ -2712,7 +2719,9 @@ func _fill_quick_builder() -> void:
 		elif full:
 			help.text = "All three rover spots are occupied. Remove a rover in the advanced editor."
 		var next := _button("Remove from farm" if matches else (("Update farm rover" if deployed else "Deploy to farm") if career.can_deploy() else "Run drive test"))
-		next.disabled = full and career.can_deploy() and not deployed
+		next.disabled = (full and career.can_deploy() and not deployed) or not career.valid_program()
+		if not career.valid_program():
+			help.text = "Open Program rover to fix the block order before testing."
 		next.pressed.connect(func() -> void:
 			if matches or career.can_deploy():
 				var note: String = career.recall_design() if matches else career.deploy_design()
@@ -2738,6 +2747,14 @@ func _fill_quick_builder() -> void:
 			_fill_workshop()
 		)
 		workshop_controls.add_child(customize)
+		var program := _button("Program rover")
+		program.pressed.connect(func() -> void:
+			program_from_quick = true
+			quick_builder = false
+			program_editing = true
+			_fill_workshop()
+		)
+		workshop_controls.add_child(program)
 		if deployed and not matches:
 			_add_recall_draft_button()
 		if career.can_deploy():
@@ -3127,7 +3144,7 @@ func _fill_move_controls() -> void:
 	if not quick_notice.is_empty():
 		workshop_controls.add_child(_catalog_label(quick_notice))
 
-const BLOCK_LABELS := {"drive":"Drive 3.5 m","scan":"Scan target","wait":"Wait 0.6 s","stop":"Stop"}
+const BLOCK_LABELS := {"drive":"Drive 3.5 m","scan":"Scan target","wait":"Wait 0.6 s","work":"Use farm tool","stop":"Stop"}
 
 func _save_program() -> void:
 	career.save_game()
@@ -3142,7 +3159,7 @@ func _fill_program_editor() -> void:
 	title.add_theme_color_override("font_color",Color("#203829"))
 	workshop_controls.add_child(title)
 	var help := Label.new()
-	help.text = "Blocks run from top to bottom on the test track. Drive toward the marker, scan with the fitted sensor, then stop."
+	help.text = "Blocks run from top to bottom. On the farm, Drive travels to each plot, Scan checks it, and Work uses the tool. Without a Work block, the tool runs automatically after the scan."
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.add_theme_color_override("font_color",Color("#536444"))
 	workshop_controls.add_child(help)
@@ -3185,9 +3202,9 @@ func _fill_program_editor() -> void:
 			_save_program()
 		)
 		row.add_child(remove)
-	var add_row := HBoxContainer.new()
+	var add_row := HFlowContainer.new()
 	workshop_controls.add_child(add_row)
-	for block in ["drive","scan","wait"]:
+	for block in ["drive","scan","wait","work"]:
 		var add := _button("+ " + str(block).capitalize())
 		add.disabled = career.program.size() >= 6
 		add.pressed.connect(func() -> void:
@@ -3196,7 +3213,7 @@ func _fill_program_editor() -> void:
 		)
 		add_row.add_child(add)
 	var status := Label.new()
-	status.text = "Program ready to test." if career.valid_program() else "Add Drive, Scan and a final Stop."
+	status.text = "Program ready to test." if career.valid_program() else "Use Drive, Scan and a final Stop. Put Work after Scan."
 	status.add_theme_color_override("font_color",Color("#536444"))
 	workshop_controls.add_child(status)
 	var actions := HBoxContainer.new()
@@ -3210,6 +3227,9 @@ func _fill_program_editor() -> void:
 	var back := _button("Back to build")
 	back.pressed.connect(func() -> void:
 		program_editing = false
+		if program_from_quick:
+			quick_builder = true
+			program_from_quick = false
 		_fill_workshop()
 	)
 	actions.add_child(back)
@@ -3399,6 +3419,9 @@ func _start_farm_work(kind: int, index: int) -> void:
 	work_elapsed = 0.0
 	work_cursor = 0
 	work_count = 0
+	work_skipped = 0
+	field_blocks = career.deployed_program(id)
+	_prepare_field_program()
 	work_targets = [index]
 	if kind == 2:
 		work_targets = career.planting_plan(index)
@@ -3429,13 +3452,55 @@ func _start_farm_work(kind: int, index: int) -> void:
 	camera_returning = false
 	_update_hud("%s is heading to plot %d." % [career.design_name(id),index+1])
 
+func _prepare_field_program() -> void:
+	field_pc = 0
+	field_step_time = 0.0
+	field_scanned = false
+	work_done = false
+
+func _field_target_valid() -> bool:
+	if work_index < 0 or work_index >= career.plots.size():
+		return false
+	var expected := ["planted","ripe","empty"]
+	return career.plots[work_index] == expected[work_kind] and (work_kind != 2 or career.coins >= career.seed_cost(work_index))
+
+## Aim the fitted sensor at the near edge of the selected plot.
+func _scan_field_target() -> bool:
+	if not _field_target_valid() or not is_instance_valid(work_rover):
+		return false
+	var center: Vector3 = PLOT_POS[work_index]
+	var toward_rover := (work_rover.position-center)
+	toward_rover.y = 0
+	if toward_rover.length_squared() < 0.001:
+		return false
+	var sample := center + toward_rover.normalized()*0.55
+	var direction := sample-work_rover.position
+	var lidar := false
+	for part in career.deployed_parts(work_design_id):
+		if part.category == "sensor" and int(part.choice) == 1:
+			lidar = true
+			break
+	work_rover.rotation.y = (0.0 if lidar else atan(0.65)) - atan2(direction.z,direction.x)
+	var local := work_rover.to_local(sample)
+	var observation: Dictionary = Sensors.lidar_observation(Vector2(local.x,local.z)) if lidar else Sensors.camera_observation(Vector2(local.x,local.z))
+	return bool(observation.found)
+
+func _snap_rover_to_work_position() -> void:
+	if is_instance_valid(work_rover):
+		var plot: Vector3 = PLOT_POS[work_index]
+		work_rover.position = Vector3(plot.x,ROVER_PARK.y,plot.z+1.48)
+
 func _commit_farm_work(refresh_scene: bool = true) -> void:
 	if work_done:
+		return
+	work_done = true
+	if not field_scanned or not _field_target_valid():
+		work_note = "Target changed or needs supplies. Plot skipped."
+		work_skipped += 1
 		return
 	var previous: Array = career.plots.duplicate()
 	var coins_before: int = career.coins
 	var crates_before: int = career.crates
-	work_done = true
 	match work_kind:
 		0: work_note = career.water(work_index)
 		1: work_note = career.harvest(work_index)
@@ -3446,18 +3511,50 @@ func _commit_farm_work(refresh_scene: bool = true) -> void:
 		_refresh("Rover: " + work_note)
 	_show_changes(previous,coins_before,crates_before)
 
+## Drive follows the route before this interpreter runs. Scan checks the
+## current plot state; Wait and Work take time in the field.
+func _run_field_program(delta: float, instant: bool = false) -> bool:
+	var remaining := delta
+	for step in range(10):
+		if field_pc >= field_blocks.size():
+			return true
+		var block: String = field_blocks[field_pc]
+		var duration := 0.0
+		match block:
+			"scan", "wait": duration = 0.6
+			"work": duration = 1.0
+			"stop": return true
+		if not instant and duration > 0:
+			var used := minf(remaining,maxf(0.0,duration-field_step_time))
+			field_step_time += used
+			remaining -= used
+			if field_step_time < duration:
+				return false
+		if block == "scan":
+			field_scanned = _scan_field_target()
+		elif block == "work":
+			_commit_farm_work(not instant)
+		field_pc += 1
+		field_step_time = 0.0
+	return true
+
 func _finish_farm_work() -> void:
 	if not farm_working:
 		return
-	_commit_farm_work(false)
-	# Finish now also completes the remaining queued plots.
+	# Fast forward the same program for each remaining plot.
+	if work_phase == 0:
+		_snap_rover_to_work_position()
+	_run_field_program(0.0,true)
 	while work_cursor+1 < work_targets.size():
 		work_cursor += 1
 		work_index = work_targets[work_cursor]
-		work_done = false
-		_commit_farm_work(false)
+		_prepare_field_program()
+		_snap_rover_to_work_position()
+		_run_field_program(0.0,true)
 	var verbs := ["watered","harvested","planted"]
 	var summary := "Rover %s %d plot(s)." % [verbs[work_kind],work_count]
+	if work_skipped > 0:
+		summary += " %d target(s) skipped." % work_skipped
 	farm_working = false
 	camera_returning = true
 	work_wheels.clear()
@@ -3479,34 +3576,36 @@ func _tick_farm_work(delta: float) -> void:
 	camera.look_at(camera_look,Vector3.UP)
 	work_elapsed += delta
 	if work_phase == 1:
-		work_effect.visible = true
-		var plot: Vector3 = PLOT_POS[work_index] + Vector3(0,0.40,0)
-		var rover_tip := work_rover.position + Vector3.UP*0.15
-		for i in range(work_drops.size()):
-			var t := fposmod(work_elapsed*1.4 + float(i)/float(work_drops.size()),1.0)
-			var start := plot if work_kind == 1 else rover_tip
-			var end := rover_tip if work_kind == 1 else plot
-			work_drops[i].position = start.lerp(end,t) + Vector3.UP*sin(t*PI)*0.38
-		if work_elapsed >= 1.0:
-			_commit_farm_work()
-			work_effect.visible = false
-			work_elapsed = 0.0
-			work_waypoint = 0
-			if work_cursor+1 < work_targets.size():
-				work_cursor += 1
-				work_index = work_targets[work_cursor]
-				work_done = false
-				work_phase = 0
-				work_path = _route_to_plot(work_index,work_rover.position)
-				_update_hud("Rover is heading to plot %d." % (work_index+1))
-			else:
-				work_phase = 2
-				var aisle_x: float = PLOT_POS[work_index].x + 1.48
-				work_path = [
-					Vector3(aisle_x,ROVER_PARK.y,work_rover.position.z),
-					Vector3(aisle_x,work_park.y,work_park.z),
-					work_park
-				]
+		var working: bool = field_pc < field_blocks.size() and field_blocks[field_pc] == "work"
+		work_effect.visible = working and field_scanned
+		if work_effect.visible:
+			var plot: Vector3 = PLOT_POS[work_index] + Vector3(0,0.40,0)
+			var rover_tip := work_rover.position + Vector3.UP*0.15
+			for i in range(work_drops.size()):
+				var t := fposmod(work_elapsed*1.4 + float(i)/float(work_drops.size()),1.0)
+				var start := plot if work_kind == 1 else rover_tip
+				var end := rover_tip if work_kind == 1 else plot
+				work_drops[i].position = start.lerp(end,t) + Vector3.UP*sin(t*PI)*0.38
+		if not _run_field_program(delta):
+			return
+		work_effect.visible = false
+		work_elapsed = 0.0
+		work_waypoint = 0
+		if work_cursor+1 < work_targets.size():
+			work_cursor += 1
+			work_index = work_targets[work_cursor]
+			_prepare_field_program()
+			work_phase = 0
+			work_path = _route_to_plot(work_index,work_rover.position)
+			_update_hud("Rover is heading to plot %d." % (work_index+1))
+		else:
+			work_phase = 2
+			var aisle_x: float = PLOT_POS[work_index].x + 1.48
+			work_path = [
+				Vector3(aisle_x,ROVER_PARK.y,work_rover.position.z),
+				Vector3(aisle_x,work_park.y,work_park.z),
+				work_park
+			]
 		return
 	var destination: Vector3 = work_path[work_waypoint]
 	var direction := destination-work_rover.position
@@ -3608,7 +3707,7 @@ func _physics_process(delta: float) -> void:
 				var resistance := minf(rolling,maxf(0.0,speed)*rover_body.mass/delta)
 				rover_body.apply_central_force(Vector3.RIGHT * (force-resistance))
 				advance = rover_body.position.x-step_start_x >= 3.5
-			"scan","wait","stop":
+			"scan","wait","work","stop":
 				var velocity := rover_body.linear_velocity
 				velocity.x = move_toward(velocity.x,0.0,delta*6.0)
 				rover_body.linear_velocity = velocity

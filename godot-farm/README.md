@@ -76,11 +76,15 @@ part variants, grid placement and program controls.
 Rotate the model, undo parts for a refund, or switch to the grid editor for
 detailed placement. Save and switch between up to 12 designs.
 
-Use **Program** to arrange Drive, Scan, Wait and Stop blocks and select a
+Use **Program rover** to arrange Drive, Scan, Wait, Work and Stop blocks and select a
 steady or eco speed. The drive test executes the blocks on the track. A scan
 uses a 32×24 synthetic camera frame with color thresholding, or a 96-ray lidar
-intersection scan. The drive report shows the pixel centroid or range. These
-are simplified game sensors, not OpenCV or hardware drivers. Changing the
+intersection scan. The drive report shows the pixel centroid or range. On the
+farm, Scan aims the fitted sensor at the plot edge; Work uses the tool only
+after a successful scan. Wait delays the next block by 0.6 seconds. Older
+programs without Work use the tool automatically before Stop. Finish rover work
+now fast-forwards the same checks. These are simplified game sensors, not
+OpenCV or hardware drivers. Changing the
 program or design invalidates its previous verification. Wheel torque, grip,
 rolling resistance and total mass affect acceleration. Frames have payload
 limits; overloaded designs cannot pass verification. Farm travel speed also

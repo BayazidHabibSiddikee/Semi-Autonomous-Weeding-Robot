@@ -52,7 +52,7 @@ var growth_left: Array = [0,0,0,0,0,0]
 var crop_stock: Dictionary = {}
 var assembly: Array = []
 const DEFAULT_PROGRAM := ["drive","scan","stop"]
-const BLOCKS := ["drive","scan","wait","stop"]
+const BLOCKS := ["drive","scan","wait","work","stop"]
 var controller := "steady"
 var program: Array = DEFAULT_PROGRAM.duplicate()
 const MAX_DESIGNS := 12
@@ -983,7 +983,21 @@ func clean_program(value: Variant) -> Array:
 	return result
 
 func valid_program() -> bool:
-	return program.size() >= 3 and program.size() <= 6 and program.has("drive") and program.has("scan") and program.back() == "stop" and program.count("stop") == 1
+	if program.size() < 3 or program.size() > 6 or not program.has("drive") or not program.has("scan"):
+		return false
+	if program.back() != "stop" or program.count("stop") != 1 or program.count("work") > 1:
+		return false
+	if program.has("work"):
+		return program.find("drive") < program.find("scan") and program.find("scan") < program.find("work")
+	return true
+
+## Older programs omit Work; they perform it after the scan automatically.
+func deployed_program(id: int) -> Array:
+	var snapshot: Dictionary = fleet_snapshots.get(str(id),{})
+	var blocks := clean_program(snapshot.get("program",DEFAULT_PROGRAM))
+	if not blocks.has("work"):
+		blocks.insert(maxi(0,blocks.size()-1),"work")
+	return blocks
 
 func _signature(parts: Array, profile: String, blocks: Array) -> String:
 	var entries := PackedStringArray([profile])
@@ -1001,7 +1015,7 @@ func mark_tested() -> void:
 			return
 
 func can_deploy() -> bool:
-	if bool(rover_profile(assembly,controller).overloaded):
+	if not valid_program() or bool(rover_profile(assembly,controller).overloaded):
 		return false
 	var has_tool := false
 	for part in assembly:
