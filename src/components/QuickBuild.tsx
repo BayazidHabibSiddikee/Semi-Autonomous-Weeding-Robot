@@ -21,6 +21,7 @@ export default function QuickBuild({onClose}:{onClose:()=>void}) {
  const [message,setMessage]=useState('Choose a part, then tap a glowing square.');
  const [history,setHistory]=useState<SnapGridBlock[][]>([]);
  const [saved,setSaved]=useState(false);
+ const [designId,setDesignId]=useState<string | null>(null);
  const snap=careerEconomyStore.getSnapshot();
  const unlocked=snap.career.unlockedParts.includes(part);
  function edit(next:SnapGridBlock[]) {setHistory(h=>[...h.slice(-31),blocks]);setBlocks(next);setSaved(false);}
@@ -45,8 +46,8 @@ export default function QuickBuild({onClose}:{onClose:()=>void}) {
  function save(){
   if(!name.trim()||blocks.length<2)return;
   const base=careerEconomyStore.getSnapshot().activeDesign;
-  careerEconomyStore.saveBotDesign({...base,designId:'design_'+crypto.randomUUID(),name:name.trim(),blocks,deployedToFarm:false,mechacadReport:null});
-  setSaved(true);setMessage('Design saved to Robot Studio.');
+  const savedDesign=careerEconomyStore.saveBotDesign({...base,designId:designId ?? 'design_'+crypto.randomUUID(),name:name.trim(),blocks,deployedToFarm:false,mechacadReport:null});
+  setDesignId(savedDesign.designId);setSaved(true);setMessage('Design saved to Robot Studio.');
  }
  return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-[#173528]/75 p-2 sm:p-5" role="dialog" aria-modal="true" aria-label="Build your rover">
   <div className="max-h-full w-full max-w-3xl overflow-y-auto rounded-3xl bg-[#f8f5e7] p-4 text-[#203b29] shadow-2xl">
@@ -71,7 +72,7 @@ export default function QuickBuild({onClose}:{onClose:()=>void}) {
      </div>
     </div>
     <div className="space-y-2">
-     {parts.map(p=><button key={p.id} onClick={()=>{setPart(p.id);setRemove(false);setSaved(false);}} className={`flex w-full items-center gap-2 rounded-xl border-2 p-2 text-left text-sm font-bold ${part===p.id&&!remove?'border-[#28743b] bg-[#e2efc8]':'border-transparent bg-white'}`}><p.icon size={19}/>{p.label}{!snap.career.unlockedParts.includes(p.id)&&' 🔒'}</button>)}
+     {parts.map(p=><button key={p.id} onClick={()=>{setPart(p.id);setRemove(false);}} className={`flex w-full items-center gap-2 rounded-xl border-2 p-2 text-left text-sm font-bold ${part===p.id&&!remove?'border-[#28743b] bg-[#e2efc8]':'border-transparent bg-white'}`}><p.icon size={19}/>{p.label}{!snap.career.unlockedParts.includes(p.id)&&' 🔒'}</button>)}
      {!unlocked&&<button className="w-full rounded-lg bg-[#f4cf71] p-2 text-sm font-bold" onClick={async()=>{const r=await careerEconomyStore.buyPart(part);setMessage(r.ok?'Part unlocked.':r.reason ?? 'Cannot buy part.');}} >Buy {SNAP_GRID_PART_CATALOG[part].name} · {SNAP_GRID_PART_CATALOG[part].costFc} coins</button>}
     </div>
    </div>
