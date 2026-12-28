@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Box, Cpu, RotateCcw, Save, Trash2, CircleDot, Battery, Camera, CircuitBoard } from 'lucide-react';
+import { buildReadiness } from '../game/buildReadiness';
 import { careerEconomyStore } from '../services/careerEconomyService';
-import { canSnapAtCell, createStarterSnapGridBlocks, SNAP_GRID_PART_CATALOG, type SnapGridBlock, type SnapGridPartId } from '../game/snapGridBuilderEngine';
+import { canSnapAtCell, createStarterSnapGridBlocks, solveSnapGridEngineering, SNAP_GRID_PART_CATALOG, type SnapGridBlock, type SnapGridPartId } from '../game/snapGridBuilderEngine';
 
 const parts: {id:SnapGridPartId; label:string; icon:typeof Box; color:string}[] = [
  {id:'frame_beam_1u',label:'Frame',icon:Box,color:'#b69a6a'},
@@ -26,6 +27,8 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
  const [dirty,setDirty]=useState(false);
  const snap=careerEconomyStore.getSnapshot();
  const unlocked=snap.career.unlockedParts.includes(part);
+ const checks=useMemo(()=>buildReadiness(blocks,solveSnapGridEngineering(blocks),snap.career.unlockedParts,'harvest'),[blocks,snap.career.unlockedParts]);
+ const nextCheck=checks.find(check=>!check.passed);
  function edit(next:SnapGridBlock[]) {setHistory(h=>[...h.slice(-31),blocks]);setBlocks(next);setSaved(false);setDirty(true);}
  function place(x:number,z:number) {
   const existing=blocks.find(b=>b.gx===x&&b.gz===z&&b.gy===layer);
@@ -112,6 +115,10 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
     </g>;
    })}
   </svg>
+  <div className="mt-3 rounded-xl bg-white p-3 text-sm" aria-label="Rover readiness">
+   <p className="font-bold">{nextCheck ? 'Next step: '+nextCheck.title : 'Ready for a field tryout'}</p>
+   <p className="mt-1 text-[#52694b]">{nextCheck ? nextCheck.detail : 'Your design meets the basic assembly checks. Test and program it in the simulator.'}</p>
+  </div>
   <p role="status" className="my-3 text-sm font-semibold">{message}</p>
   {saved && <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-[#e2efc8] p-3 text-sm">
    <span className="flex-1">Your rover is saved. Open Robot Studio to inspect and program it.</span>
