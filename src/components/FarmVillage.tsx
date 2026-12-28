@@ -124,6 +124,17 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
        <path d="M-32 -13 L-19 -33 L11 -47 L33 -18 L0 -1Z" fill={c.villageShedRoof==='blue'?'#467f9b':c.villageShedRoof==='green'?'#55834d':'#9b5940'}/>
        <text y="-52" textAnchor="middle" fontSize="12" fontWeight="bold" fill="#23462d" stroke="#fff9dc" strokeWidth="3" paintOrder="stroke">{c.villageShedName ?? 'Supplies'}</text>
       </g>}
+     {snap.activeDesign.deployedToFarm && <g role="button" tabIndex={0} aria-label={`Try ${snap.activeDesign.name} in the field`}
+       onClick={onSimulator} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onSimulator();}}}
+       transform="translate(530 335)" style={{cursor:'pointer'}}>
+       <ellipse cx="2" cy="18" rx="34" ry="10" fill="#4d733e" opacity=".35"/>
+       <circle cx="-19" cy="10" r="9" fill="#344a3c" stroke="#e8e7ca" strokeWidth="2"/>
+       <circle cx="23" cy="10" r="9" fill="#344a3c" stroke="#e8e7ca" strokeWidth="2"/>
+       <path d="M-25 -8 L5 -20 L30 -9 L0 4Z" fill="#78a7a1" stroke="#355b50" strokeWidth="2"/>
+       <path d="M-25 -8 L0 4 L0 13 L-25 2Z" fill="#4f817a"/><path d="M0 4 L30 -9 L30 1 L0 13Z" fill="#69998b"/>
+       <path d="M-4 -13 L-4 -25 L8 -30 L15 -26 L15 -15 L5 -10Z" fill="#e9bc65" stroke="#355b50" strokeWidth="2"/>
+       <text y="-39" textAnchor="middle" fill="#23462d" fontSize="11" fontWeight="bold" stroke="#fff9dc" strokeWidth="4" paintOrder="stroke">YOUR ROVER</text>
+      </g>}
      <Tree x={75} y={155}/><Tree x={115} y={125} scale={.8}/><Tree x={847} y={157}/><Tree x={883} y={198} scale={.8}/>
      <Tree x={87} y={350} scale={.85}/><Tree x={846} y={363}/><Tree x={804} y={397} scale={.8}/>
     </svg>
@@ -156,6 +167,7 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
    </div>
    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm">
     <span>Seeds {c.seedsStock} · Water {c.waterReserveL} L · Crates {c.produceCrates}</span>
+    {snap.activeDesign.deployedToFarm && <button className="rounded-xl bg-white px-3 py-2 font-semibold" onClick={onSimulator}>Try {snap.activeDesign.name}</button>}
     {!c.villageShed && !snap.cloudFieldReady && !placingShed && <button className={btn+' bg-[#f4cf71]'} onClick={()=>{setPlacingShed(true);setNotice('Choose a marked location for your shed.');}}>Build supply shed · 75 coins</button>}
     {c.villageShed && !snap.cloudFieldReady && !editingShed && <button className={btn+' bg-white'} onClick={()=>{setShedName(c.villageShedName ?? 'Supplies');setShedRoof(c.villageShedRoof ?? 'red');setEditingShed(true);}}>Customize shed</button>}
     {editingShed && <form className="flex flex-wrap items-end gap-2 rounded-xl bg-[#fffdf1] p-3" onSubmit={e=>{e.preventDefault();const result=careerEconomyStore.customizeVillageShed(shedName,shedRoof);setNotice(result.ok?'Shed design saved.':result.reason ?? 'Could not save design.');if(result.ok)setEditingShed(false);}}>
