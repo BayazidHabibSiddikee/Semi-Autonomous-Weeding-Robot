@@ -105,7 +105,7 @@ export default function QuickBuild({onClose,onOpenStudio}:{onClose:()=>void;onOp
   <p role="status" className="my-3 text-sm font-semibold">{message}</p>
   {saved && <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-[#e2efc8] p-3 text-sm">
    <span className="flex-1">Your rover is saved. Open Robot Studio to inspect and program it.</span>
-   <button onClick={onOpenStudio} className="rounded-lg bg-[#174D36] px-4 py-2 font-bold text-white">Open Robot Studio</button>
+   <button onClick={()=>{if(designId) careerEconomyStore.selectActiveBotDesign(designId);onOpenStudio();}} className="rounded-lg bg-[#174D36] px-4 py-2 font-bold text-white">Open Robot Studio</button>
   </div>}
    <div className="flex flex-wrap gap-2">
     <button className="rounded-xl bg-white px-3 py-2" onClick={()=>setRemove(!remove)} aria-pressed={remove}><Trash2 size={17} className="inline"/> {remove?'Finish removing':'Remove'}</button>
