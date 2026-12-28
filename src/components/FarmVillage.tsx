@@ -78,7 +78,10 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
        </g>
       </g>;
      })}
-     <Barn x={468} y={252}/>
+     <g role="button" tabIndex={0} aria-label="Open rover workshop" onClick={onBuild} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onBuild();}}} style={{cursor:'pointer'}}>
+      <Barn x={468} y={252}/>
+      <text x="468" y="183" textAnchor="middle" fill="#23462d" fontSize="15" fontWeight="bold" stroke="#fff9dc" strokeWidth="4" paintOrder="stroke">WORKSHOP</text>
+     </g>
      <Tree x={75} y={155}/><Tree x={115} y={125} scale={.8}/><Tree x={847} y={157}/><Tree x={883} y={198} scale={.8}/>
      <Tree x={87} y={350} scale={.85}/><Tree x={846} y={363}/><Tree x={804} y={397} scale={.8}/>
     </svg>
@@ -94,7 +97,7 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
       {batch && <span className="font-semibold capitalize">{batch.cropId} · {ready?'Ready to harvest':'Growing'}</span>}
      </div>
      {batch&&need&&<progress className="mt-2 h-3 w-full accent-green-700" value={batch.growth} max={need.days*need.dailyLitres}/>}
-     <p role="status" className="mt-1 text-sm">{notice || 'Select a plot on the map to begin.'}</p>
+     <p role="status" className="mt-1 text-sm">{notice || 'Choose a plot to grow crops, or tap the workshop to build a rover.'}</p>
     </div>
     <div className="flex flex-wrap items-center gap-2">
      <button disabled={busy} className={btn+' bg-[#28743b] text-white'} onClick={()=>void act()}>{snap.cloudFieldReady?'Open Field Lab':ready?'Harvest':batch?'Water crop':'Plant crop'}</button>

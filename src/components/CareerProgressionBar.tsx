@@ -276,6 +276,7 @@ export const CareerProgressionBar: React.FC<Props> = ({ compact, onLogEvent, onS
         </div>
       </div>
 
+      </>}
       <button
         type="button"
         onClick={() => { setModalTab('stages'); setModalOpen(true); }}
@@ -290,7 +291,6 @@ export const CareerProgressionBar: React.FC<Props> = ({ compact, onLogEvent, onS
         <span className="hidden shrink-0 text-[11px] font-semibold text-[#174D36] md:inline">View goals</span>
       </button>
 
-      </>}
       {modalOpen && <Suspense fallback={<div className="fixed inset-0 z-50 grid place-items-center bg-black/35 p-4" role="status" aria-live="polite"><div className="rounded-xl bg-white px-5 py-4 text-sm font-medium text-[#174D36] shadow-xl">Loading farm career…</div></div>}>
         <MarketAndCareerModal
           open={modalOpen}
