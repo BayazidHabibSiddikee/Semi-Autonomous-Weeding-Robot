@@ -534,6 +534,50 @@ func remove_index(index: int) -> String:
 	assembly.remove_at(index)
 	return "Part removed from the draft; it remains on the farm rover." if shared else "Part removed and coins refunded."
 
+## Preview moves on a draft copy so invalid destinations never change the farm.
+func move_slots(index: int) -> Array[Vector2i]:
+	var slots: Array[Vector2i] = []
+	if index < 0 or index >= assembly.size():
+		return slots
+	var original := assembly
+	var balance := coins
+	var part: Dictionary = original[index]
+	assembly = original.duplicate(true)
+	remove_index(index)
+	if assembly.size() == original.size()-1:
+		for slot in snap_slots(str(part.category),int(part.choice)):
+			if slot != Vector2i(int(part.x),int(part.z)):
+				slots.append(slot)
+	assembly = original
+	coins = balance
+	return slots
+
+func move_cost(index: int, slot: Vector2i) -> int:
+	if index < 0 or index >= assembly.size():
+		return 0
+	var part: Dictionary = assembly[index]
+	return part_price(str(part.category),int(part.choice),slot.x,slot.y) - part_refund(part)
+
+func move_part(index: int, slot: Vector2i) -> String:
+	if index < 0 or index >= assembly.size():
+		return "Choose a part to move."
+	var original := assembly
+	var balance := coins
+	var part: Dictionary = original[index]
+	assembly = original.duplicate(true)
+	remove_index(index)
+	if assembly.size() != original.size()-1:
+		assembly = original
+		coins = balance
+		return "Remove attached parts or outer frames first."
+	var result := place(str(part.category),int(part.choice),slot.x,slot.y)
+	if result != "Part attached.":
+		assembly = original
+		coins = balance
+		return result
+	_sync_design()
+	return "Part moved."
+
 func _beside_frame(x: int, z: int, frames: Array) -> bool:
 	for frame in frames:
 		if frame.category == "frame" and int(frame.x) == x and abs(int(frame.z)-z) == 1:

@@ -119,6 +119,9 @@ var quick_tool_choice := 0
 var quick_part_choices := {"frame":0,"drive":0,"sensor":0}
 var quick_customizing := false
 var quick_remove_mode := false
+var quick_move_mode := false
+var quick_move_target := false
+var quick_move_index := 0
 var quick_remove_index := 0
 var quick_notice := ""
 var quick_rover_picker := false
@@ -2281,6 +2284,13 @@ func _preview_input(event: InputEvent, picture: TextureRect) -> void:
 	var point := (click.position - (picture.size-drawn_size)*0.5) / scale_factor
 	if not Rect2(Vector2.ZERO,Vector2(preview_view.size)).has_point(point):
 		return
+	if quick_customizing and quick_move_mode and not quick_move_target:
+		var closest := _preview_part_at(point)
+		if closest >= 0:
+			quick_move_index = closest
+			quick_notice = ""
+			_fill_workshop()
+		return
 	if quick_customizing and quick_remove_mode:
 		var closest := -1
 		var distance := 25.0
@@ -2310,6 +2320,17 @@ func _preview_input(event: InputEvent, picture: TextureRect) -> void:
 		guided_index = nearest
 		_fill_workshop()
 
+func _preview_part_at(point: Vector2) -> int:
+	var closest := -1
+	var distance := 25.0
+	for i in range(career.assembly.size()):
+		var screen := preview_camera.unproject_position(preview_pivot.to_global(_part_marker_position(career.assembly[i])))
+		var d := point.distance_to(screen)
+		if d < distance:
+			distance = d
+			closest = i
+	return closest
+
 func _part_marker_position(part: Dictionary) -> Vector3:
 	var height := 0.12
 	if part.category == "drive":
@@ -2320,6 +2341,11 @@ func _part_marker_position(part: Dictionary) -> Vector3:
 
 func _draw_snap_markers() -> void:
 	if not guided or program_editing:
+		return
+	if quick_customizing and quick_move_mode and not quick_move_target:
+		if not career.assembly.is_empty():
+			var mark := _part_marker_position(career.assembly[clampi(quick_move_index,0,career.assembly.size()-1)])
+			Models.cylinder(preview_pivot,0.075,0.035,mark,Models.material(Color("#f3bd42"),0.7))
 		return
 	if quick_customizing and quick_remove_mode:
 		if not career.assembly.is_empty():
@@ -2693,6 +2719,8 @@ func _fill_quick_builder() -> void:
 		var customize := _button("Customize shape")
 		customize.pressed.connect(func() -> void:
 			quick_customizing = true
+			quick_move_mode = false
+			quick_move_target = false
 			quick_remove_mode = false
 			quick_notice = ""
 			part_category = "frame"
@@ -2893,6 +2921,9 @@ func _fill_quick_rover_picker() -> void:
 	workshop_controls.add_child(back)
 
 func _fill_quick_customize() -> void:
+	if quick_move_mode:
+		_fill_move_controls()
+		return
 	guided_slots.clear()
 	if not quick_remove_mode:
 		guided_slots = career.snap_slots(part_category,part_choice)
@@ -2917,6 +2948,16 @@ func _fill_quick_customize() -> void:
 			_fill_workshop()
 		)
 		modes.add_child(mode)
+	var move := _button("Move")
+	move.disabled = career.assembly.is_empty()
+	move.pressed.connect(func() -> void:
+		quick_move_mode = true
+		quick_move_target = false
+		quick_move_index = 0
+		quick_notice = ""
+		_fill_workshop()
+	)
+	modes.add_child(move)
 	if quick_remove_mode:
 		if career.assembly.is_empty():
 			quick_notice = "No parts to remove."
@@ -2997,7 +3038,7 @@ func _fill_quick_customize() -> void:
 	var help := Label.new()
 	help.text = quick_notice if not quick_notice.is_empty() else ("Tap a part in the model to select it." if quick_remove_mode else "Tap a gold or green marker to choose a position.")
 	if career.active_design_id in career.fleet_ids:
-		help.text += " Changes require another drive test before this rover can work."
+		help.text += " The farm rover keeps working until you test and update it."
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.add_theme_color_override("font_color",Color("#536444"))
 	workshop_controls.add_child(help)
@@ -3009,6 +3050,73 @@ func _fill_quick_customize() -> void:
 		_fill_workshop()
 	)
 	workshop_controls.add_child(done)
+
+func _fill_move_controls() -> void:
+	guided_slots.clear()
+	if career.assembly.is_empty():
+		quick_move_mode = false
+		_fill_quick_customize()
+		return
+	quick_move_index = clampi(quick_move_index,0,career.assembly.size()-1)
+	var part: Dictionary = career.assembly[quick_move_index]
+	part_category = str(part.category)
+	part_choice = int(part.choice)
+	if quick_move_target:
+		guided_slots = career.move_slots(quick_move_index)
+		guided_index = clampi(guided_index,0,maxi(0,guided_slots.size()-1))
+	_refresh_model_preview()
+	var title := _catalog_label("Move %s" % Career.PARTS[part_category][part_choice].name)
+	workshop_controls.add_child(title)
+	if not quick_move_target:
+		workshop_controls.add_child(_catalog_label("Tap a part in the model, or select the next part."))
+		var cycle := _button("Next part")
+		cycle.pressed.connect(func() -> void:
+			quick_move_index = (quick_move_index+1)%career.assembly.size()
+			_fill_workshop()
+		)
+		workshop_controls.add_child(cycle)
+		var choose := _button("Choose destination")
+		choose.pressed.connect(func() -> void:
+			quick_move_target = true
+			guided_index = 0
+			_fill_workshop()
+		)
+		workshop_controls.add_child(choose)
+	else:
+		workshop_controls.add_child(_catalog_label("Tap a green marker to choose a valid position." if not guided_slots.is_empty() else "This part has attachments or no valid destination."))
+		if not guided_slots.is_empty():
+			var slot := guided_slots[guided_index]
+			var cost: int = career.move_cost(quick_move_index,slot)
+			var confirm := _button("Move · %d coins" % cost if cost > 0 else ("Move · refund %d" % -cost if cost < 0 else "Move · free"))
+			confirm.disabled = career.coins < cost
+			confirm.pressed.connect(func() -> void:
+				quick_notice = career.move_part(quick_move_index,guided_slots[guided_index])
+				if quick_notice == "Part moved.":
+					quick_move_index = career.assembly.size()-1
+				career.save_game()
+				_draw_rover_preview()
+				quick_move_target = false
+				_fill_workshop()
+			)
+			workshop_controls.add_child(confirm)
+			var next := _button("Next position")
+			next.disabled = guided_slots.size() < 2
+			next.pressed.connect(func() -> void:
+				guided_index = (guided_index+1)%guided_slots.size()
+				_fill_workshop()
+			)
+			workshop_controls.add_child(next)
+	var back := _button("Back")
+	back.pressed.connect(func() -> void:
+		if quick_move_target:
+			quick_move_target = false
+		else:
+			quick_move_mode = false
+		_fill_workshop()
+	)
+	workshop_controls.add_child(back)
+	if not quick_notice.is_empty():
+		workshop_controls.add_child(_catalog_label(quick_notice))
 
 const BLOCK_LABELS := {"drive":"Drive 3.5 m","scan":"Scan target","wait":"Wait 0.6 s","stop":"Stop"}
 
@@ -3100,6 +3208,9 @@ func _fill_program_editor() -> void:
 func _fill_snap_controls() -> void:
 	var hint := Label.new()
 	var cost := int(Career.PARTS[part_category][part_choice].cost)
+	if not guided_slots.is_empty():
+		var slot: Vector2i = guided_slots[guided_index]
+		cost = career.part_price(part_category,part_choice,slot.x,slot.y)
 	hint.text = ("Need %d more coins." % (cost-career.coins) if career.coins < cost else "Tap a dot or use Next spot.") if not guided_slots.is_empty() else "No open spots for this part. Choose another type or add a frame."
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.add_theme_color_override("font_color",Color("#536444"))
@@ -3114,8 +3225,8 @@ func _fill_snap_controls() -> void:
 		_fill_workshop()
 	)
 	row.add_child(next)
-	var attach := _button("Attach")
-	attach.disabled = guided_slots.is_empty() or career.coins < int(Career.PARTS[part_category][part_choice].cost)
+	var attach := _button("Attach · %d coins" % cost)
+	attach.disabled = guided_slots.is_empty() or career.coins < cost
 	attach.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	attach.pressed.connect(func() -> void:
 		if guided_slots.is_empty():
