@@ -5,7 +5,7 @@ const Models := preload("res://farm_models.gd")
 static func scaffold() -> Node3D:
 	var root := Node3D.new()
 	var concrete := Models.material(Color("#8e9183"),0.92)
-	var wood := Models.material(Color("#a87943"),0.88)
+	var wood := Models.surface(Models.material(Color.WHITE,0.88),"timber-albedo.png","wood-normal.png",0.55)
 	var brace := Models.material(Color("#e2b45f"),0.8)
 	Models.box(root,Vector3(1.85,0.13,1.65),Vector3(0,0.04,0),concrete)
 	for x in [-0.80,0.80]:
@@ -22,7 +22,7 @@ static func scaffold() -> Node3D:
 static func create(kind: String) -> Node3D:
 	var root := Node3D.new()
 	var concrete := Models.material(Color("#8e9183"),0.92)
-	var wood := Models.material(Color("#90633d"),0.86)
+	var wood := Models.surface(Models.material(Color.WHITE,0.86),"timber-albedo.png","wood-normal.png",0.55)
 	var trim := Models.material(Color("#60482e"),0.88)
 	var steel := Models.material(Color("#89999a"),0.48,0.65)
 	var roof := Models.material(Color("#a3452d"),0.66,0.18)

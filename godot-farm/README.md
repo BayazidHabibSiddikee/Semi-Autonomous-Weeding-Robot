@@ -87,6 +87,12 @@ hints without advertising.
 
 Open `project.godot` in Godot 4.7. The renderer uses GL Compatibility, shared
 meshes, instancing, small textures and an on-demand, single threaded web export.
+
+Soil, meadow, gravel and timber use shared baked surface maps. The 128px normal
+maps add detail to the lighting without runtime texture generation. To rebuild
+them after changing the source textures, install Pillow and run
+`python3 tools/generate_surface_normals.py` from this folder, then reimport
+the project in Godot.
 WebGL support is required. The web export lives in `../public/farm-game`.
 
 To regenerate Blood data with Blood 0.0.25:

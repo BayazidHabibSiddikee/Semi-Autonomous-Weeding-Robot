@@ -200,28 +200,23 @@ func _create_environment() -> void:
 	camera.current = true
 
 func _create_land() -> void:
-	var grass := Models.material(Color.WHITE, 1.0)
+	var grass := Models.surface(Models.material(Color.WHITE, 1.0),"meadow-albedo.png","meadow-normal.png",0.45)
 	grass.albedo_color = Color("#a9b397")
 	grass.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	grass.albedo_texture = load("res://assets/meadow-albedo.png") as Texture2D
 	grass.uv1_scale = Vector3(42.67,42.67,1)
 	Models.box(self, Vector3(160,0.2,160), Vector3(0,-0.22,0), grass)
-	soil_material = Models.material(Color.WHITE, 0.96)
+	soil_material = Models.surface(Models.material(Color.WHITE, 0.96),"loam-albedo.png","loam-normal.png",0.75)
 	soil_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	soil_material.albedo_texture = load("res://assets/loam-albedo.png") as Texture2D
 	soil_material.uv1_scale = Vector3(2,2,1)
-	row_material = Models.material(Color.WHITE, 0.98)
+	row_material = Models.surface(Models.material(Color.WHITE, 0.98),"loam-albedo.png","loam-normal.png",0.75)
 	row_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	row_material.albedo_texture = soil_material.albedo_texture
 	row_material.uv1_scale = Vector3(2,1,1)
-	var road := Models.material(Color("#bdb29c"),0.98)
-	road.albedo_texture = load("res://assets/track-gravel.png") as Texture2D
+	var road := Models.surface(Models.material(Color("#bdb29c"),0.98),"track-gravel.png","track-normal.png",0.7)
 	road.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	road.uv1_scale = Vector3(4,1,1)
 	# A lighter dirt track runs alongside the fields.
 	Models.box(self, Vector3(15,0.12,1.65), Vector3(-0.4,-0.04,4.1), road)
-	var rut := Models.material(Color("#a79a83"),1.0)
-	rut.albedo_texture = road.albedo_texture
+	var rut := Models.surface(Models.material(Color("#a79a83"),1.0),"track-gravel.png","track-normal.png",0.7)
 	rut.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	rut.uv1_scale = Vector3(4,1,1)
 	for side in [-1,1]:
@@ -253,8 +248,7 @@ func _create_barn(at: Vector3) -> void:
 	var barn := Node3D.new()
 	barn.position = at
 	add_child(barn)
-	var siding := Models.material(Color.WHITE,0.87)
-	siding.albedo_texture = load("res://assets/barn-wood.png") as Texture2D
+	var siding := Models.surface(Models.material(Color.WHITE,0.87),"barn-wood.png","wood-normal.png",0.55)
 	var trim := Models.material(Color("#d1b58d"),0.86)
 	var roof := Models.material(Color("#54645e"),0.52,0.55)
 	var dark := Models.material(Color("#493527"),0.92)

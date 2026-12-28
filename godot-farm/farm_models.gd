@@ -8,6 +8,15 @@ static func material(color: Color, roughness: float, metal: float = 0.0) -> Stan
 	mat.metallic = metal
 	return mat
 
+## Small baked maps provide surface detail without a custom shader per object.
+static func surface(mat: StandardMaterial3D, albedo: String, normal: String, strength: float = 0.6) -> StandardMaterial3D:
+	mat.albedo_texture = load("res://assets/" + albedo) as Texture2D
+	mat.normal_enabled = true
+	mat.normal_texture = load("res://assets/" + normal) as Texture2D
+	mat.normal_scale = strength
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	return mat
+
 static func _segment(tool: SurfaceTool, a: Vector3, b: Vector3, radius: float) -> void:
 	var cylinder := CylinderMesh.new()
 	cylinder.top_radius = radius * 0.8
