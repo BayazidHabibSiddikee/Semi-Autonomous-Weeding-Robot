@@ -167,6 +167,7 @@ var project_tags: Dictionary = {}
 var catalog_project_tags: Dictionary = {}
 var catalog_focus := -1
 var catalog_target := -1
+var catalog_manage := false
 var build_confirm: Button
 var build_notice: Label
 
@@ -1585,9 +1586,12 @@ func _draw_buildings() -> void:
 func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1) -> void:
 	if not _open_panel("Farm buildings" if focus_slot >= 0 else "Build on your farm"):
 		return
+	overlay.anchor_top = 0.20 if portrait else 0.18
+	overlay.anchor_bottom = 0.80 if portrait else 0.82
 	catalog_open = true
 	catalog_focus = focus_slot
 	catalog_target = target_slot
+	catalog_manage = focus_slot >= 0
 	_fill_build_catalog()
 
 func _open_yard_expansion() -> void:
@@ -1675,8 +1679,14 @@ func _catalog_label(text: String) -> Label:
 	return label
 
 ## A pad opens a short list. Placement remains a separate confirmation.
-func _fill_build_picker() -> void:
-	overlay_body.add_child(_catalog_label("Choose what to build in spot %d." % (catalog_target+1)))
+func _fill_build_picker(from_landing: bool = false) -> void:
+	if from_landing:
+		var intro := "Choose a building. We will find an open spot for you."
+		if career.level() < 2:
+			intro = "Reach farm level 2 to start building."
+		overlay_body.add_child(_catalog_label(intro))
+	else:
+		overlay_body.add_child(_catalog_label("Choose a building for spot %d." % (catalog_target+1)))
 	for kind in Career.BUILDINGS:
 		var spec: Dictionary = Career.BUILDINGS[kind]
 		var card := HBoxContainer.new()
@@ -1704,12 +1714,35 @@ func _fill_build_picker() -> void:
 			_start_placement(kind,false,-1,slot)
 		)
 		details.add_child(build)
-	var back := _button("Building overview")
-	back.pressed.connect(func() -> void:
-		catalog_target = -1
-		_fill_build_catalog()
-	)
-	overlay_body.add_child(back)
+	if not from_landing:
+		var back := _button("Building overview")
+		back.pressed.connect(func() -> void:
+			catalog_target = -1
+			catalog_manage = true
+			_fill_build_catalog()
+		)
+		overlay_body.add_child(back)
+
+func _fill_build_landing() -> void:
+	var free_slot := _first_free_build_slot()
+	if free_slot >= 0:
+		_fill_build_picker(true)
+	else:
+		overlay_body.add_child(_catalog_label("All open spots are occupied. Manage a building or expand the yard."))
+	if not career.buildings.is_empty():
+		var manage := _button("Manage buildings · %d" % career.buildings.size())
+		manage.pressed.connect(func() -> void:
+			catalog_manage = true
+			_fill_build_catalog()
+		)
+		overlay_body.add_child(manage)
+	if career.level() >= 3 and career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
+		var expand := _button("Expand yard · +2 spots")
+		expand.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_yard_expansion()
+		)
+		overlay_body.add_child(expand)
 
 func _fill_build_overview() -> void:
 	overlay_body.add_child(_catalog_label("%d of %d spots occupied" % [career.buildings.size(),career.open_build_slots()]))
@@ -1756,7 +1789,16 @@ func _fill_build_catalog() -> void:
 		_fill_build_picker()
 		return
 	if catalog_focus < 0:
-		_fill_build_overview()
+		if catalog_manage:
+			var back := _button("Build menu")
+			back.pressed.connect(func() -> void:
+				catalog_manage = false
+				_fill_build_catalog()
+			)
+			overlay_body.add_child(back)
+			_fill_build_overview()
+		else:
+			_fill_build_landing()
 		return
 	var all := _button("All buildings")
 	all.pressed.connect(func() -> void:
@@ -1909,12 +1951,27 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_notice.add_theme_color_override("font_color",Color("#203829"))
 	build_notice.add_theme_font_size_override("font_size",20)
 	column.add_child(build_notice)
+	var hint := Label.new()
+	hint.text = "Tap a marked spot to move the preview."
+	hint.add_theme_color_override("font_color",Color("#536444"))
+	column.add_child(hint)
+	build_confirm = _button("Move" if moving else "Place · %d coins" % int(Career.BUILDINGS[kind].cost))
+	build_confirm.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	build_confirm.pressed.connect(func() -> void:
+		var note: String = career.place_building(build_kind,build_slot,build_rotation,build_moving,build_source_slot)
+		if note.ends_with("started. It will finish automatically.") or note == "Building moved.":
+			career.save_game()
+			_end_placement(note)
+		else:
+			build_notice.text = note
+	)
+	column.add_child(build_confirm)
 	var row := HBoxContainer.new()
 	column.add_child(row)
 	var next := _button("Next spot")
 	next.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	next.pressed.connect(func() -> void:
-		build_slot = (build_slot+1)%career.open_build_slots()
+		build_slot = _next_build_slot()
 		_focus_build_slot()
 		_draw_placement()
 	)
@@ -1925,19 +1982,19 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		_draw_placement()
 	)
 	row.add_child(rotate)
-	build_confirm = _button("Move" if moving else "Place")
-	build_confirm.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	build_confirm.pressed.connect(func() -> void:
-		var note: String = career.place_building(build_kind,build_slot,build_rotation,build_moving,build_source_slot)
-		career.save_game()
-		_end_placement(note)
-	)
-	row.add_child(build_confirm)
 	var cancel := _button("Cancel")
 	cancel.pressed.connect(_end_placement)
 	row.add_child(cancel)
 	_draw_placement()
 	_update_hud()
+
+## Cycle through usable spots, including the source when moving a building.
+func _next_build_slot() -> int:
+	for offset in range(1,career.open_build_slots()+1):
+		var slot := (build_slot+offset)%career.open_build_slots()
+		if career.slot_building(slot) < 0 or (build_moving and slot == build_source_slot):
+			return slot
+	return build_slot
 
 func _focus_build_slot() -> void:
 	var screen_position: Vector2 = camera.unproject_position(BUILD_POS[build_slot])
@@ -1952,7 +2009,7 @@ func _draw_placement() -> void:
 	var occupant := career.slot_building(build_slot)
 	var valid := occupant < 0 or (build_moving and occupant == own)
 	build_confirm.disabled = not valid
-	build_notice.text = "%s · Spot %d  |  %s" % [Career.BUILDINGS[build_kind].name,build_slot+1,("Confirm move" if build_moving else "Confirm placement") if valid else "Spot occupied"]
+	build_notice.text = "%s · Spot %d%s" % [Career.BUILDINGS[build_kind].name,build_slot+1," · Occupied" if not valid else ""]
 	for i in range(career.open_build_slots()):
 		var color := Color("#aa8d57") if career.slot_building(i) >= 0 else Color("#d1b765")
 		if i == build_slot:
