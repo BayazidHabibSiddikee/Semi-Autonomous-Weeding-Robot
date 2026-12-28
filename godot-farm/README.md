@@ -18,8 +18,12 @@ planted plots, the shed harvests all ripe plots, and the silo adds 10% to crop
 sales before tax. Upgrade buildings at farm levels 3 and 4: the station
 waters crops on day advance and then on planting; the shed collects crops on
 day advance and then adds one crate per plot; the silo increases its sale bonus
-to 15% and then 20%. Selling refunds half the total investment. Existing saves
-retain previously purchased machines.
+to 15% and then 20%. Each of the four spots can hold a separate building,
+including another of the same type. Tap a building to move, upgrade or sell
+that specific structure. Extra stations reduce upkeep by 10% each; extra
+sheds add one crate per harvested plot. Silo bonuses stack up to 50%.
+Selling refunds half the total investment. Existing saves retain previously
+purchased machines.
 
 The farm selects the next useful plot after a task and offers an affordable
 expansion after selling. Tap any plot to choose it yourself. Next plot cycles

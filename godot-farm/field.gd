@@ -112,6 +112,8 @@ var build_kind := ""
 var build_slot := 0
 var build_rotation := 0
 var build_moving := false
+var build_source_slot := -1
+var catalog_focus := -1
 var build_confirm: Button
 var build_notice: Label
 
@@ -928,6 +930,11 @@ func _select_world_point(point_in_view: Vector2) -> void:
 		career.save_game()
 		_open_workshop()
 		return
+	for i in range(Career.BUILD_SLOTS):
+		var offset: Vector3 = point-BUILD_POS[i]
+		if career.slot_building(i) >= 0 and absf(offset.x) < 1.15 and absf(offset.z) < 1.1:
+			_open_build_catalog(i)
+			return
 	for i in range(PLOT_POS.size()):
 		var delta: Vector3 = point - PLOT_POS[i]
 		if absf(delta.x) <= 1.4 and absf(delta.z) <= 1.35:
@@ -990,66 +997,104 @@ func _draw_buildings() -> void:
 		for stripe in range(level_value):
 			Models.box(model,Vector3(0.12,0.17,0.025),Vector3(-0.75+stripe*0.12,1.17,0.67),flag_mat)
 
-func _open_build_catalog() -> void:
-	if not _open_panel("Build on your farm"):
+func _open_build_catalog(focus_slot: int = -1) -> void:
+	if not _open_panel("Farm buildings" if focus_slot >= 0 else "Build on your farm"):
 		return
+	catalog_focus = focus_slot
 	_fill_build_catalog()
 
 func _fill_build_catalog() -> void:
 	_clear(overlay_body)
+	if catalog_focus >= 0:
+		var all := _button("All buildings")
+		all.pressed.connect(func() -> void:
+			catalog_focus = -1
+			_fill_build_catalog()
+		)
+		overlay_body.add_child(all)
 	var intro := Label.new()
-	intro.text = "Choose a building, then tap a spot behind your plots. Move or rotate it anytime."
+	intro.text = "Tap a building to manage it. Build new structures in empty spots." if catalog_focus < 0 else "Manage this building."
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	intro.add_theme_color_override("font_color",Color("#536444"))
 	overlay_body.add_child(intro)
 	for kind in Career.BUILDINGS:
 		var spec: Dictionary = Career.BUILDINGS[kind]
-		var card := HBoxContainer.new()
-		card.add_theme_constant_override("separation",12)
-		overlay_body.add_child(card)
-		var thumb := TextureRect.new()
-		thumb.texture = load("res://assets/build-%s.png" % kind) as Texture2D
-		thumb.custom_minimum_size = Vector2(90,72)
-		thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		card.add_child(thumb)
-		var content := VBoxContainer.new()
-		content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.add_child(content)
-		var owned := career.building_index(kind) >= 0
-		var description := Label.new()
-		var current := career.building_level(kind)
-		description.text = ("%s · Lv %d  •  %s" % [spec.name,current,career.building_effect(kind,current)]) if owned else ("%s  •  %s" % [spec.name,spec.effect])
-		description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		description.add_theme_color_override("font_color",Color("#203829"))
-		content.add_child(description)
-		if owned and current < 3:
-			var next_effect := Label.new()
-			next_effect.text = "Next: " + str(career.building_effect(kind,current+1))
-			next_effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			next_effect.add_theme_font_size_override("font_size",15)
-			next_effect.add_theme_color_override("font_color",Color("#536444"))
-			content.add_child(next_effect)
-		var row := HFlowContainer.new()
-		content.add_child(row)
-		var choose := _button("Move" if owned else ("Build · %d coins" % spec.cost))
-		choose.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN if owned else Control.SIZE_EXPAND_FILL
-		choose.disabled = not owned and (career.level() < int(spec.level) or career.coins < int(spec.cost))
-		if not owned and career.level() < int(spec.level):
-			choose.text = "Unlock at level %d" % spec.level
-		choose.pressed.connect(func() -> void:
-			_close_workshop()
-			_start_placement(kind,owned)
-		)
-		row.add_child(choose)
-		if owned:
+		var slots: Array[int] = []
+		for building in career.buildings:
+			if building.kind == kind and (catalog_focus < 0 or int(building.slot) == catalog_focus):
+				slots.append(int(building.slot))
+		if catalog_focus >= 0 and slots.is_empty():
+			continue
+		if catalog_focus < 0:
+			var card := HBoxContainer.new()
+			card.add_theme_constant_override("separation",12)
+			overlay_body.add_child(card)
+			var thumb := TextureRect.new()
+			thumb.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+			thumb.custom_minimum_size = Vector2(90,72)
+			thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			card.add_child(thumb)
+			var content := VBoxContainer.new()
+			content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			card.add_child(content)
+			var description := Label.new()
+			description.text = "%s · %d built" % [spec.name,career.building_count(kind)]
+			description.add_theme_color_override("font_color",Color("#203829"))
+			content.add_child(description)
+			var effect := Label.new()
+			effect.text = str(spec.effect)
+			if kind == "irrigation":
+				effect.text += " Extra stations reduce upkeep by 10% each."
+			elif kind == "harvest":
+				effect.text += " Extra sheds add one crate per plot."
+			else:
+				effect.text += " Bonuses stack up to 50%."
+			effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			effect.add_theme_color_override("font_color",Color("#536444"))
+			content.add_child(effect)
+			var build := _button("Build · %d coins" % spec.cost)
+			var full := career.buildings.size() >= Career.BUILD_SLOTS
+			build.disabled = full or career.level() < int(spec.level) or career.coins < int(spec.cost)
+			if full:
+				build.text = "All spots occupied"
+			elif career.level() < int(spec.level):
+				build.text = "Unlock at level %d" % spec.level
+			build.pressed.connect(func() -> void:
+				_close_workshop()
+				_start_placement(kind,false)
+			)
+			content.add_child(build)
+		for slot in slots:
+			var index := career.slot_building(slot)
+			var current := int(career.buildings[index].level)
+			var card := VBoxContainer.new()
+			overlay_body.add_child(card)
+			var title := Label.new()
+			title.text = "%s · Spot %d · Lv %d" % [spec.name,slot+1,current]
+			title.add_theme_color_override("font_color",Color("#203829"))
+			card.add_child(title)
+			var effect := Label.new()
+			effect.text = career.building_effect(kind,current)
+			effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			effect.add_theme_color_override("font_color",Color("#536444"))
+			card.add_child(effect)
+			var row := HFlowContainer.new()
+			card.add_child(row)
+			var move := _button("Move")
+			move.pressed.connect(func() -> void:
+				_close_workshop()
+				_start_placement(kind,true,slot)
+			)
+			row.add_child(move)
 			if current < 3:
-				var upgrade := _button("Upgrade · %d" % career.upgrade_cost(kind))
-				upgrade.disabled = career.level() < current + 2 or career.coins < career.upgrade_cost(kind)
-				if career.level() < current + 2:
+				var cost := career.upgrade_cost(kind,slot)
+				var upgrade := _button("Upgrade · %d" % cost)
+				upgrade.disabled = career.level() < current+2 or career.coins < cost
+				if career.level() < current+2:
 					upgrade.text = "Farm level %d" % (current+2)
 				upgrade.pressed.connect(func() -> void:
-					var note: String = career.upgrade_building(kind)
+					var note: String = career.upgrade_building(kind,slot)
 					career.save_game()
 					_refresh(note)
 					_fill_build_catalog()
@@ -1059,10 +1104,11 @@ func _fill_build_catalog() -> void:
 			sell.pressed.connect(func() -> void:
 				var confirm := ConfirmationDialog.new()
 				confirm.title = "Sell building?"
-				confirm.dialog_text = "Sell %s for %d coins?" % [spec.name,career.building_refund(kind)]
+				confirm.dialog_text = "Sell %s at spot %d for %d coins?" % [spec.name,slot+1,career.building_refund(kind,slot)]
 				confirm.confirmed.connect(func() -> void:
-					var note: String = career.sell_building(kind)
+					var note: String = career.sell_building(kind,slot)
 					career.save_game()
+					catalog_focus = -1
 					_refresh(note)
 					_fill_build_catalog()
 				)
@@ -1073,15 +1119,17 @@ func _fill_build_catalog() -> void:
 			)
 			row.add_child(sell)
 
-func _start_placement(kind: String, moving: bool) -> void:
+func _start_placement(kind: String, moving: bool, source_slot: int = -1) -> void:
 	build_kind = kind
 	build_moving = moving
+	build_source_slot = source_slot
 	build_rotation = 0
 	build_slot = 0
 	if moving:
-		var index := career.building_index(kind)
+		var index := career._building_at(kind,source_slot)
 		if index >= 0:
 			build_slot = int(career.buildings[index].slot)
+			build_source_slot = build_slot
 			build_rotation = int(career.buildings[index].rotation)
 	else:
 		for i in range(Career.BUILD_SLOTS):
@@ -1123,7 +1171,7 @@ func _start_placement(kind: String, moving: bool) -> void:
 	build_confirm = _button("Place")
 	build_confirm.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	build_confirm.pressed.connect(func() -> void:
-		var note: String = career.place_building(build_kind,build_slot,build_rotation,build_moving)
+		var note: String = career.place_building(build_kind,build_slot,build_rotation,build_moving,build_source_slot)
 		career.save_game()
 		_end_placement(note)
 	)
@@ -1136,7 +1184,7 @@ func _start_placement(kind: String, moving: bool) -> void:
 
 func _draw_placement() -> void:
 	_clear(placement_root)
-	var own := career.building_index(build_kind)
+	var own := career._building_at(build_kind,build_source_slot) if build_moving else -1
 	var occupant := career.slot_building(build_slot)
 	var valid := occupant < 0 or (build_moving and occupant == own)
 	build_confirm.disabled = not valid

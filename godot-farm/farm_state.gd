@@ -97,6 +97,8 @@ func advance_day() -> String:
 	var upkeep: int = int(rates.daily) * land_units()
 	if day % 30 == 0:
 		upkeep += int(rates.monthly) * land_units()
+	var extra_stations := maxi(0,building_count("irrigation")-1)
+	upkeep = maxi(1,ceili(float(upkeep)*(1.0-0.10*extra_stations)))
 	var paid := mini(coins,upkeep)
 	coins -= paid
 	debt += upkeep - paid
@@ -117,7 +119,7 @@ func harvest(index: int) -> String:
 	if plots[index] != "ripe":
 		return "Wait for the crop to ripen."
 	plots[index] = "empty"
-	crates += plot_yield(index) + int(building_level("harvest") >= 3)
+	crates += plot_yield(index) + int(building_level("harvest") >= 3) + maxi(0,building_count("harvest")-1)
 	return "Harvest stored. Sell your crates at the market."
 
 func sell() -> String:
@@ -126,9 +128,11 @@ func sell() -> String:
 	var count := crates
 	var rates: Dictionary = region_rates()
 	var gross: int = count * int(rates.crate)
-	var silo_level := building_level("silo")
-	if silo_level > 0:
-		gross += int(floor(float(gross) * (0.05 + 0.05 * silo_level)))
+	var silo_bonus := 0.0
+	for building in buildings:
+		if building.kind == "silo":
+			silo_bonus += 0.05 + 0.05 * int(building.level)
+	gross += floori(float(gross)*minf(0.50,silo_bonus))
 	var tax := int(ceil(float(gross) * float(rates.tax) / 100.0))
 	var repayment := mini(debt,int((gross-tax)/2))
 	debt -= repayment
@@ -335,27 +339,43 @@ func slot_building(slot: int) -> int:
 func has_building(kind: String) -> bool:
 	return building_index(kind) >= 0
 
-func building_level(kind: String) -> int:
-	var index := building_index(kind)
-	return int(buildings[index].get("level",1)) if index >= 0 else 0
+func building_count(kind: String) -> int:
+	var count := 0
+	for building in buildings:
+		if building.kind == kind:
+			count += 1
+	return count
 
-func upgrade_cost(kind: String) -> int:
-	var current := building_level(kind)
+func _building_at(kind: String, slot: int = -1) -> int:
+	var index := slot_building(slot) if slot >= 0 else building_index(kind)
+	return index if index >= 0 and buildings[index].kind == kind else -1
+
+func building_level(kind: String) -> int:
+	var highest := 0
+	for building in buildings:
+		if building.kind == kind:
+			highest = maxi(highest,int(building.get("level",1)))
+	return highest
+
+func upgrade_cost(kind: String, slot: int = -1) -> int:
+	var index := _building_at(kind,slot)
+	var current := int(buildings[index].level) if index >= 0 else 0
 	if current < 1 or current >= 3:
 		return 0
 	return int(BUILDINGS[kind].cost) if current == 2 else ceili(float(BUILDINGS[kind].cost) / 2.0)
 
-func upgrade_building(kind: String) -> String:
-	var current := building_level(kind)
+func upgrade_building(kind: String, slot: int = -1) -> String:
+	var index := _building_at(kind,slot)
+	var current := int(buildings[index].level) if index >= 0 else 0
 	if current < 1 or current >= 3:
 		return "This building cannot be upgraded."
 	if level() < current + 2:
 		return "Reach farm level %d to upgrade." % (current+2)
-	var cost := upgrade_cost(kind)
+	var cost := upgrade_cost(kind,slot)
 	if coins < cost:
 		return "Need %d more coins." % (cost-coins)
 	coins -= cost
-	buildings[building_index(kind)].level = current + 1
+	buildings[index].level = current + 1
 	return "%s upgraded to level %d." % [BUILDINGS[kind].name,current+1]
 
 func building_effect(kind: String, level_value: int) -> String:
@@ -371,10 +391,10 @@ func building_effect(kind: String, level_value: int) -> String:
 func has_farm_machine(kind: String) -> bool:
 	return kind in machines or (kind == "pump" and has_building("irrigation")) or (kind == "harvester" and has_building("harvest"))
 
-func place_building(kind: String, slot: int, rotation: int, moving: bool) -> String:
+func place_building(kind: String, slot: int, rotation: int, moving: bool, source_slot: int = -1) -> String:
 	if not BUILDINGS.has(kind) or slot < 0 or slot >= BUILD_SLOTS:
 		return "Choose a valid construction spot."
-	var existing := building_index(kind)
+	var existing := _building_at(kind,source_slot) if moving else -1
 	var occupied := slot_building(slot)
 	if occupied >= 0 and occupied != existing:
 		return "That spot is occupied."
@@ -384,8 +404,6 @@ func place_building(kind: String, slot: int, rotation: int, moving: bool) -> Str
 		buildings[existing].slot = slot
 		buildings[existing].rotation = posmod(rotation,4)
 		return "Building moved."
-	if existing >= 0:
-		return "This building is already on your farm."
 	var spec: Dictionary = BUILDINGS[kind]
 	if level() < int(spec.level):
 		return "Reach level %d to build." % spec.level
@@ -395,8 +413,9 @@ func place_building(kind: String, slot: int, rotation: int, moving: bool) -> Str
 	buildings.append({"kind":kind,"slot":slot,"rotation":posmod(rotation,4),"level":1})
 	return "%s built." % spec.name
 
-func building_refund(kind: String) -> int:
-	var current := building_level(kind)
+func building_refund(kind: String, slot: int = -1) -> int:
+	var index := _building_at(kind,slot)
+	var current := int(buildings[index].level) if index >= 0 else 0
 	if current < 1:
 		return 0
 	var base := int(BUILDINGS[kind].cost)
@@ -407,11 +426,11 @@ func building_refund(kind: String) -> int:
 		invested += base
 	return floori(float(invested) / 2.0)
 
-func sell_building(kind: String) -> String:
-	var index := building_index(kind)
+func sell_building(kind: String, slot: int = -1) -> String:
+	var index := _building_at(kind,slot)
 	if index < 0:
 		return "Building not found."
-	var refund := building_refund(kind)
+	var refund := building_refund(kind,slot)
 	buildings.remove_at(index)
 	coins += refund
 	return "Building sold for %d coins." % refund
@@ -663,17 +682,15 @@ func load_game() -> void:
 		var stored_buildings: Variant = data.get("buildings",[])
 		buildings = []
 		var used_slots: Array = []
-		var used_kinds: Array = []
 		if stored_buildings is Array:
 			for item in stored_buildings:
 				if not item is Dictionary or not BUILDINGS.has(item.get("kind")):
 					continue
 				var slot := int(item.get("slot",-1))
-				if slot < 0 or slot >= BUILD_SLOTS or slot in used_slots or item.kind in used_kinds:
+				if slot < 0 or slot >= BUILD_SLOTS or slot in used_slots:
 					continue
 				buildings.append({"kind":item.kind,"slot":slot,"rotation":posmod(int(item.get("rotation",0)),4),"level":clampi(int(item.get("level",1)),1,3)})
 				used_slots.append(slot)
-				used_kinds.append(item.kind)
 		var stored_machines: Variant = data.get("machines",[])
 		if stored_machines is Array:
 			machines = stored_machines.filter(func(kind: Variant) -> bool: return kind is String and MACHINES.has(kind))
