@@ -17,6 +17,7 @@ import {
   EnvironmentalHazardId,
   computeEffectiveEnvironment,
   getFarmStageSpec,
+  getFarmStageCareerPrerequisite,
   getNextCareerLevel,
   getNextFarmStageSpec,
 } from '../game/farmCareerCatalog';
@@ -305,7 +306,12 @@ export const CareerProgressionBar: React.FC<Props> = ({ compact, onLogEvent, onS
          <div className="mt-3"><CareerKnowledgeCheck key={nextCareerLevel.level} level={nextCareerLevel.level} passed={career.passedCareerChecks.includes(nextCareerLevel.level)}/></div>
          <button disabled={levelBusy || objectiveChecks.some(o=>!o.done)} className="mt-3 w-full rounded-xl bg-[#28743b] p-3 font-bold text-white disabled:opacity-45" onClick={async()=>{setLevelBusy(true);try{const result=await careerEconomyStore.advanceCareerLevel();setLevelMessage(result.ok?`Level ${result.level} unlocked!`:result.reason ?? 'Complete the goals first.');}finally{setLevelBusy(false);}}}>Unlock level {nextCareerLevel.level}</button>
          <p role="status" className="mt-2 text-sm">{levelMessage}</p>
-         {career.farmStage<nextCareerLevel.requiredFarmStage && <button className="mt-2 text-sm underline" onClick={()=>setShowAdvanced(true)}>Open farm expansion</button>}
+         {career.farmStage<nextCareerLevel.requiredFarmStage && nextStage && <section className="mt-4 rounded-xl border border-[#c8d7b0] bg-white p-3 text-sm">
+          <h3 className="font-bold">Expand to farm stage {nextStage.stage}</h3>
+          <p className="mt-1">Land costs {nextStage.unlockCostFc} coins{nextStage.completionBonusFc>0 ? ` and awards a ${nextStage.completionBonusFc}-coin grant` : ''}. It unlocks more plots.</p>
+          <p className="mt-1">Requirements: level {getFarmStageCareerPrerequisite(nextStage.stage)}, {nextStage.requiredWeeds} weeds, {nextStage.requiredHarvests} harvests{nextStage.requiredIntruders>0 ? `, ${nextStage.requiredIntruders} intruders` : ''}.</p>
+          <button disabled={levelBusy} className="mt-2 rounded-lg bg-[#f4cf71] px-4 py-2 font-bold disabled:opacity-45" onClick={async()=>{setLevelBusy(true);try{const result=await careerEconomyStore.unlockNextStage();setLevelMessage(result.ok?`Farm stage ${result.unlockedStage} unlocked!`:result.reason ?? 'Expansion unavailable.');}finally{setLevelBusy(false);}}}>Buy land · {nextStage.unlockCostFc} coins</button>
+         </section>}
         </> : <p className="mt-4">You have completed all ten career levels.</p>}
        </div>
       </div>}

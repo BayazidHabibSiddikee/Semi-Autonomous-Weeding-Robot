@@ -107,7 +107,7 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
           <path d="M0 4 V-3 M0 0 Q-5 -1 -4 -5 M0 0 Q5 -1 4 -5" fill="none" stroke="#39753a" strokeWidth="2" strokeLinecap="round"/>
          </g>;
         })}
-        {!unlocked && <text textAnchor="middle" y="5" fontSize="10" fontWeight="bold" fill="#4c6537">Lv {p.minStage}</text>}
+        {!unlocked && <text textAnchor="middle" y="5" fontSize="10" fontWeight="bold" fill="#4c6537">Stage {p.minStage}</text>}
        </g>
       </g>;
      })}
