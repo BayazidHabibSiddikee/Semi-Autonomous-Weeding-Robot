@@ -1416,31 +1416,113 @@ func _open_build_modules(slot: int) -> void:
 			effect.add_theme_color_override("font_color",Color("#536444"))
 			overlay_body.add_child(effect)
 
-func _fill_build_catalog() -> void:
-	catalog_project_tags.clear()
-	_clear(overlay_body)
-	if catalog_focus >= 0:
-		var all := _button("All buildings")
-		all.pressed.connect(func() -> void:
-			catalog_focus = -1
+func _first_free_build_slot() -> int:
+	for slot in range(career.open_build_slots()):
+		if career.slot_building(slot) < 0:
+			return slot
+	return -1
+
+func _catalog_label(text: String) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_color_override("font_color",Color("#536444"))
+	return label
+
+## A pad opens a short list. Placement remains a separate confirmation.
+func _fill_build_picker() -> void:
+	overlay_body.add_child(_catalog_label("Choose what to build in spot %d." % (catalog_target+1)))
+	for kind in Career.BUILDINGS:
+		var spec: Dictionary = Career.BUILDINGS[kind]
+		var card := HBoxContainer.new()
+		card.add_theme_constant_override("separation",12)
+		overlay_body.add_child(card)
+		var thumb := TextureRect.new()
+		thumb.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+		thumb.custom_minimum_size = Vector2(82,68)
+		thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		card.add_child(thumb)
+		var details := VBoxContainer.new()
+		details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_child(details)
+		details.add_child(_catalog_label(str(spec.effect)))
+		var build := _button("%s · %d coins" % [spec.name,spec.cost])
+		build.disabled = career.level() < int(spec.level) or career.coins < int(spec.cost)
+		if career.level() < int(spec.level):
+			build.text = "%s · level %d" % [spec.name,spec.level]
+		elif career.coins < int(spec.cost):
+			build.text = "%s · need %d coins" % [spec.name,int(spec.cost)-career.coins]
+		build.pressed.connect(func() -> void:
+			var slot := catalog_target
+			_close_workshop()
+			_start_placement(kind,false,-1,slot)
+		)
+		details.add_child(build)
+	var back := _button("Building overview")
+	back.pressed.connect(func() -> void:
+		catalog_target = -1
+		_fill_build_catalog()
+	)
+	overlay_body.add_child(back)
+
+func _fill_build_overview() -> void:
+	overlay_body.add_child(_catalog_label("%d of %d spots occupied" % [career.buildings.size(),career.open_build_slots()]))
+	var free_slot := _first_free_build_slot()
+	if free_slot >= 0:
+		var build := _button("Build in spot %d" % (free_slot+1))
+		build.pressed.connect(func() -> void:
+			catalog_target = free_slot
 			_fill_build_catalog()
 		)
-		overlay_body.add_child(all)
-	var intro := Label.new()
-	intro.text = ("Choose a building for spot %d." % (catalog_target+1)) if catalog_target >= 0 else ("Tap a building to manage it. Build new structures in empty spots." if catalog_focus < 0 else "Manage this building.")
-	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	intro.add_theme_color_override("font_color",Color("#536444"))
-	overlay_body.add_child(intro)
-	if catalog_focus < 0 and catalog_target < 0 and career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
+		overlay_body.add_child(build)
+	if career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
 		var expand := _button("Expand yard · +2 spots")
 		expand.pressed.connect(func() -> void:
 			_close_workshop()
 			_open_yard_expansion()
 		)
 		overlay_body.add_child(expand)
+	for building in career.buildings:
+		var slot := int(building.slot)
+		var spec: Dictionary = Career.BUILDINGS[building.kind]
+		var days := int(building.get("days_left",0))
+		var row := HBoxContainer.new()
+		overlay_body.add_child(row)
+		var label := _catalog_label("")
+		var prefix := "%s · Spot %d · " % [spec.name,slot+1]
+		label.text = prefix + (_project_clock(slot) if days > 0 else "Lv %d" % int(building.level))
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if days > 0:
+			label.set_meta("prefix",prefix)
+			catalog_project_tags[slot] = label
+		row.add_child(label)
+		var manage := _button("Manage")
+		manage.pressed.connect(func() -> void:
+			catalog_focus = slot
+			_fill_build_catalog()
+		)
+		row.add_child(manage)
+
+func _fill_build_catalog() -> void:
+	catalog_project_tags.clear()
+	_clear(overlay_body)
+	if catalog_target >= 0:
+		_fill_build_picker()
+		return
+	if catalog_focus < 0:
+		_fill_build_overview()
+		return
+	var all := _button("All buildings")
+	all.pressed.connect(func() -> void:
+		catalog_focus = -1
+		_fill_build_catalog()
+	)
+	overlay_body.add_child(all)
+	overlay_body.add_child(_catalog_label("Manage this building."))
 	var projects := false
 	for building in career.buildings:
-		if int(building.get("days_left",0)) > 0:
+		if int(building.slot) == catalog_focus and int(building.get("days_left",0)) > 0:
 			projects = true
 	if projects:
 		var progress := Label.new()
@@ -1464,46 +1546,6 @@ func _fill_build_catalog() -> void:
 				slots.append(int(building.slot))
 		if catalog_focus >= 0 and slots.is_empty():
 			continue
-		if catalog_focus < 0:
-			var card := HBoxContainer.new()
-			card.add_theme_constant_override("separation",12)
-			overlay_body.add_child(card)
-			var thumb := TextureRect.new()
-			thumb.texture = load("res://assets/build-%s.png" % kind) as Texture2D
-			thumb.custom_minimum_size = Vector2(90,72)
-			thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			card.add_child(thumb)
-			var content := VBoxContainer.new()
-			content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			card.add_child(content)
-			var description := Label.new()
-			description.text = "%s · %d built" % [spec.name,career.building_count(kind)]
-			description.add_theme_color_override("font_color",Color("#203829"))
-			content.add_child(description)
-			var effect := Label.new()
-			effect.text = str(spec.effect)
-			if kind == "irrigation":
-				effect.text += " Extra stations reduce upkeep by 10% each."
-			elif kind == "harvest":
-				effect.text += " Extra sheds add one crate per plot."
-			else:
-				effect.text += " Bonuses stack up to 50%."
-			effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			effect.add_theme_color_override("font_color",Color("#536444"))
-			content.add_child(effect)
-			var build := _button("Build · %d coins · 1 day" % spec.cost)
-			var full := career.buildings.size() >= career.open_build_slots()
-			build.disabled = full or career.level() < int(spec.level) or career.coins < int(spec.cost)
-			if full:
-				build.text = "All spots occupied"
-			elif career.level() < int(spec.level):
-				build.text = "Unlock at level %d" % spec.level
-			build.pressed.connect(func() -> void:
-				_close_workshop()
-				_start_placement(kind,false,-1,catalog_target)
-			)
-			content.add_child(build)
 		for slot in slots:
 			var index := career.slot_building(slot)
 			var current := int(career.buildings[index].level)
@@ -1554,7 +1596,7 @@ func _fill_build_catalog() -> void:
 			row.add_child(parts)
 			if current < 3:
 				var cost := career.upgrade_cost(kind,slot)
-				var upgrade := _button("Upgrade · %d · %d days" % [cost,Career.BUILD_DAYS[current+1]])
+				var upgrade := _button("Upgrade · %d coins · %d min" % [cost,Career.BUILD_DAYS[current+1]])
 				upgrade.disabled = career.level() < current+2 or career.coins < cost
 				if career.level() < current+2:
 					upgrade.text = "Farm level %d" % (current+2)
