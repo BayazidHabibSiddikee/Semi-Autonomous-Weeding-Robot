@@ -435,8 +435,13 @@ func remove_part(x: int, z: int) -> String:
 		index = part_at(x,z,true)
 	if index < 0:
 		index = part_at(x,z)
-	if index < 0:
+	return remove_index(index)
+
+func remove_index(index: int) -> String:
+	if index < 0 or index >= assembly.size():
 		return "This square is empty."
+	var x := int(assembly[index].x)
+	var z := int(assembly[index].z)
 	var part: Dictionary = assembly[index]
 	if part.category == "frame":
 		if part_at(x,z,true) >= 0 or tool_at(x,z) >= 0:

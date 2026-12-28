@@ -62,6 +62,9 @@ step. After a successful drive test, produce a copy for sale. The workshop
 shows the cost and proceeds after regional tax. One order can run at a time;
 advancing the day sells it automatically. The order survives a save or a
 change to the original design.
+Use **Customize shape** to add parts to a finished rover or select and remove
+parts in the 3D preview. Changes require another drive test. **My rovers**
+lets you name, create and switch designs.
 Run the drive test and deploy from the same guided flow. Earn coins by selling
 crops when a part is out of reach. Advanced editor opens the design library,
 part variants, grid placement and program controls.

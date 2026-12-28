@@ -116,6 +116,11 @@ var guided := true
 var quick_builder := true
 var quick_tool_choice := 0
 var quick_part_choices := {"frame":0,"drive":0,"sensor":0}
+var quick_customizing := false
+var quick_remove_mode := false
+var quick_remove_index := 0
+var quick_notice := ""
+var quick_rover_picker := false
 var guided_slots: Array[Vector2i] = []
 var guided_index := 0
 var guide_status: VBoxContainer
@@ -1532,6 +1537,10 @@ func _open_workshop() -> void:
 	_update_hud()
 	guided = true
 	quick_builder = true
+	quick_customizing = false
+	quick_remove_mode = false
+	quick_rover_picker = false
+	quick_notice = ""
 	program_editing = false
 	part_category = career.suggested_category()
 	part_choice = 0
@@ -1858,7 +1867,7 @@ func _snap_position(slot: Vector2i) -> Vector3:
 
 func _preview_input(event: InputEvent, picture: TextureRect) -> void:
 	var click := event as InputEventMouseButton
-	if not guided or program_editing or guided_slots.is_empty() or click == null or click.button_index != MOUSE_BUTTON_LEFT or not click.pressed:
+	if not guided or program_editing or click == null or click.button_index != MOUSE_BUTTON_LEFT or not click.pressed:
 		return
 	if not is_instance_valid(preview_camera) or not is_instance_valid(preview_view):
 		return
@@ -1868,6 +1877,22 @@ func _preview_input(event: InputEvent, picture: TextureRect) -> void:
 	var drawn_size := Vector2(preview_view.size) * scale_factor
 	var point := (click.position - (picture.size-drawn_size)*0.5) / scale_factor
 	if not Rect2(Vector2.ZERO,Vector2(preview_view.size)).has_point(point):
+		return
+	if quick_customizing and quick_remove_mode:
+		var closest := -1
+		var distance := 25.0
+		for i in range(career.assembly.size()):
+			var screen := preview_camera.unproject_position(preview_pivot.to_global(_part_marker_position(career.assembly[i])))
+			var d := point.distance_to(screen)
+			if d < distance:
+				distance = d
+				closest = i
+		if closest >= 0:
+			quick_remove_index = closest
+			quick_notice = ""
+			_fill_workshop()
+		return
+	if guided_slots.is_empty():
 		return
 	var nearest := -1
 	var distance := 25.0
@@ -1882,8 +1907,21 @@ func _preview_input(event: InputEvent, picture: TextureRect) -> void:
 		guided_index = nearest
 		_fill_workshop()
 
+func _part_marker_position(part: Dictionary) -> Vector3:
+	var height := 0.12
+	if part.category == "drive":
+		height = -0.10
+	elif part.category in ["sensor","tool"]:
+		height = 0.30
+	return Vector3((int(part.x)-2)*0.28,height,(int(part.z)-1)*0.28)
+
 func _draw_snap_markers() -> void:
 	if not guided or program_editing:
+		return
+	if quick_customizing and quick_remove_mode:
+		if not career.assembly.is_empty():
+			var mark := _part_marker_position(career.assembly[clampi(quick_remove_index,0,career.assembly.size()-1)])
+			Models.cylinder(preview_pivot,0.075,0.035,mark,Models.material(Color("#f3bd42"),0.7))
 		return
 	var green := Models.material(Color("#4b985b"),0.8)
 	var gold := Models.material(Color("#f3bd42"),0.7)
@@ -2157,6 +2195,12 @@ func _fill_workshop() -> void:
 
 func _fill_quick_builder() -> void:
 	guide_status.hide()
+	if quick_rover_picker:
+		_fill_quick_rover_picker()
+		return
+	if quick_customizing:
+		_fill_quick_customize()
+		return
 	var has_tool := false
 	for part in career.assembly:
 		if part.category == "tool":
@@ -2221,6 +2265,17 @@ func _fill_quick_builder() -> void:
 				_start_drive()
 		)
 		workshop_controls.add_child(next)
+		var customize := _button("Customize shape")
+		customize.pressed.connect(func() -> void:
+			quick_customizing = true
+			quick_remove_mode = false
+			quick_notice = ""
+			part_category = "frame"
+			part_choice = int(quick_part_choices.frame)
+			guided_index = 0
+			_fill_workshop()
+		)
+		workshop_controls.add_child(customize)
 		if career.can_deploy():
 			if not career.production_order.is_empty():
 				var pending := Label.new()
@@ -2321,16 +2376,180 @@ func _fill_quick_builder() -> void:
 		_fill_workshop()
 	)
 	workshop_controls.add_child(advanced)
-	if career.active_design_id in career.fleet_ids and career.designs.size() < Career.MAX_DESIGNS:
-		var create := _button("Build another rover")
-		create.pressed.connect(func() -> void:
-			if career.new_design():
+	var library := _button("My rovers")
+	library.pressed.connect(func() -> void:
+		quick_rover_picker = true
+		_fill_workshop()
+	)
+	workshop_controls.add_child(library)
+
+func _fill_quick_rover_picker() -> void:
+	guided_slots.clear()
+	_refresh_model_preview()
+	var title := Label.new()
+	title.text = "Choose a rover"
+	title.add_theme_font_size_override("font_size",22)
+	title.add_theme_color_override("font_color",Color("#203829"))
+	workshop_controls.add_child(title)
+	var rename_row := HBoxContainer.new()
+	workshop_controls.add_child(rename_row)
+	var name_edit := LineEdit.new()
+	name_edit.text = career.design_name(career.active_design_id)
+	name_edit.max_length = 32
+	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rename_row.add_child(name_edit)
+	var rename := _button("Save name")
+	rename.pressed.connect(func() -> void:
+		career.rename_design(name_edit.text)
+		career.save_game()
+		_fill_workshop()
+	)
+	rename_row.add_child(rename)
+	for design in career.designs:
+		var id := int(design.id)
+		var pick := _button(str(design.name) + (" · On farm" if id in career.fleet_ids else ""))
+		pick.pressed.connect(func() -> void:
+			career.select_design(id)
+			career.save_game()
+			quick_rover_picker = false
+			quick_customizing = false
+			quick_notice = ""
+			guided_index = 0
+			_fill_workshop()
+		)
+		workshop_controls.add_child(pick)
+	var create := _button("New rover")
+	create.disabled = career.designs.size() >= Career.MAX_DESIGNS
+	create.pressed.connect(func() -> void:
+		if career.new_design():
+			career.save_game()
+			quick_rover_picker = false
+			quick_customizing = false
+			guided_index = 0
+			_draw_rover_preview()
+			_fill_workshop()
+	)
+	workshop_controls.add_child(create)
+	var back := _button("Back")
+	back.pressed.connect(func() -> void:
+		quick_rover_picker = false
+		_fill_workshop()
+	)
+	workshop_controls.add_child(back)
+
+func _fill_quick_customize() -> void:
+	guided_slots.clear()
+	if not quick_remove_mode:
+		guided_slots = career.snap_slots(part_category,part_choice)
+		guided_index = clampi(guided_index,0,maxi(0,guided_slots.size()-1))
+	quick_remove_index = clampi(quick_remove_index,0,maxi(0,career.assembly.size()-1))
+	_refresh_model_preview()
+	var title := Label.new()
+	title.text = "Customize your rover"
+	title.add_theme_font_size_override("font_size",22)
+	title.add_theme_color_override("font_color",Color("#203829"))
+	workshop_controls.add_child(title)
+	var modes := HBoxContainer.new()
+	workshop_controls.add_child(modes)
+	for remove_mode in [false,true]:
+		var mode := _button("Remove" if remove_mode else "Add parts")
+		mode.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if quick_remove_mode == remove_mode:
+			mode.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		mode.pressed.connect(func() -> void:
+			quick_remove_mode = remove_mode
+			quick_notice = ""
+			_fill_workshop()
+		)
+		modes.add_child(mode)
+	if quick_remove_mode:
+		if career.assembly.is_empty():
+			quick_notice = "No parts to remove."
+		else:
+			var selected_part: Dictionary = career.assembly[quick_remove_index]
+			var spec: Dictionary = Career.PARTS[selected_part.category][int(selected_part.choice)]
+			var remove := _button("Remove %s · refund %d" % [spec.name,spec.cost])
+			remove.pressed.connect(func() -> void:
+				quick_notice = career.remove_index(quick_remove_index)
 				career.save_game()
-				_build_design_library()
+				_draw_rover_preview()
+				_fill_workshop()
+			)
+			workshop_controls.add_child(remove)
+			var cycle := _button("Select next part")
+			cycle.pressed.connect(func() -> void:
+				quick_remove_index = (quick_remove_index+1)%career.assembly.size()
+				_fill_workshop()
+			)
+			workshop_controls.add_child(cycle)
+	else:
+		var categories := HFlowContainer.new()
+		workshop_controls.add_child(categories)
+		for category in ["frame","drive","sensor","tool"]:
+			var choose := _button({"frame":"Frame","drive":"Wheels","sensor":"Sensor","tool":"Tool"}[category])
+			if part_category == category:
+				choose.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+			choose.pressed.connect(func() -> void:
+				part_category = category
+				part_choice = quick_tool_choice if category == "tool" else int(quick_part_choices[category])
+				guided_index = 0
+				quick_notice = ""
+				_fill_workshop()
+			)
+			categories.add_child(choose)
+		var variants := HBoxContainer.new()
+		workshop_controls.add_child(variants)
+		for choice in range(Career.PARTS[part_category].size()):
+			var spec: Dictionary = Career.PARTS[part_category][choice]
+			var pick := _button("%s · %d" % [spec.name,spec.cost])
+			pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			if part_choice == choice:
+				pick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+			pick.pressed.connect(func() -> void:
+				part_choice = choice
+				if part_category == "tool":
+					quick_tool_choice = choice
+				else:
+					quick_part_choices[part_category] = choice
 				guided_index = 0
 				_fill_workshop()
+			)
+			variants.add_child(pick)
+		var attach := _button("Attach part")
+		attach.disabled = guided_slots.is_empty() or career.coins < int(Career.PARTS[part_category][part_choice].cost)
+		attach.pressed.connect(func() -> void:
+			if guided_slots.is_empty():
+				return
+			var slot := guided_slots[guided_index]
+			quick_notice = career.place(part_category,part_choice,slot.x,slot.y)
+			career.save_game()
+			_draw_rover_preview()
+			guided_index = 0
+			_fill_workshop()
 		)
-		workshop_controls.add_child(create)
+		workshop_controls.add_child(attach)
+		if guided_slots.size() > 1:
+			var spot := _button("Next position")
+			spot.pressed.connect(func() -> void:
+				guided_index = (guided_index+1)%guided_slots.size()
+				_fill_workshop()
+			)
+			workshop_controls.add_child(spot)
+	var help := Label.new()
+	help.text = quick_notice if not quick_notice.is_empty() else ("Tap a part in the model to select it." if quick_remove_mode else "Tap a gold or green marker to choose a position.")
+	if career.active_design_id in career.fleet_ids:
+		help.text += " Changes require another drive test before this rover can work."
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	help.add_theme_color_override("font_color",Color("#536444"))
+	workshop_controls.add_child(help)
+	var done := _button("Done")
+	done.pressed.connect(func() -> void:
+		quick_customizing = false
+		quick_notice = ""
+		guided_index = 0
+		_fill_workshop()
+	)
+	workshop_controls.add_child(done)
 
 const BLOCK_LABELS := {"drive":"Drive 3.5 m","scan":"Scan target","wait":"Wait 0.6 s","stop":"Stop"}
 
