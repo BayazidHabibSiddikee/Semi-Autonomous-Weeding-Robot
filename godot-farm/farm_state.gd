@@ -10,7 +10,8 @@ const REGIONS := ["Bangladesh","India","Netherlands"]
 const PARTS := {
 	"frame": [{"name":"Timber frame","cost":8,"mass":12.0}, {"name":"Steel frame","cost":16,"mass":20.0}],
 	"drive": [{"name":"Small wheels","cost":6,"mass":4.0}, {"name":"Wide wheels","cost":10,"mass":7.0}],
-	"sensor": [{"name":"Camera","cost":10,"mass":1.0}, {"name":"Lidar","cost":18,"mass":2.0}]
+	"sensor": [{"name":"Camera","cost":10,"mass":1.0}, {"name":"Lidar","cost":18,"mass":2.0}],
+	"tool": [{"name":"Water nozzle","cost":12,"mass":2.0}, {"name":"Harvest claw","cost":18,"mass":3.0}]
 }
 var coins := 30
 var day := 1
@@ -22,6 +23,11 @@ var debt := 0
 var plots: Array = ["empty", "locked", "locked", "locked", "locked", "locked"]
 var assembly: Array = []
 var controller := "steady"
+const MAX_DESIGNS := 12
+var designs: Array = [{"id":1,"name":"Rover 1","assembly":[],"controller":"steady"}]
+var active_design_id := 1
+var next_design_id := 2
+var deployed_design_id := 0
 var hint_keys: Array = []
 var machines: Array = []
 var rules: Dictionary = {}
@@ -125,7 +131,14 @@ func unlock(index: int) -> String:
 func part_at(x: int, z: int, sensor: bool = false) -> int:
 	for i in range(assembly.size()):
 		var part: Dictionary = assembly[i]
-		if int(part.x) == x and int(part.z) == z and (part.category == "sensor") == sensor:
+		if int(part.x) == x and int(part.z) == z and (part.category == "sensor" if sensor else part.category in ["frame","drive"]):
+			return i
+	return -1
+
+func tool_at(x: int, z: int) -> int:
+	for i in range(assembly.size()):
+		var part: Dictionary = assembly[i]
+		if part.category == "tool" and int(part.x) == x and int(part.z) == z:
 			return i
 	return -1
 
@@ -133,9 +146,9 @@ func place(category: String, choice: int, x: int, z: int) -> String:
 	if not PARTS.has(category) or choice < 0 or choice >= PARTS[category].size() or x < 0 or x >= 5 or z < 0 or z >= 3:
 		return "Choose a valid part and square."
 	var cell := part_at(x,z)
-	if category == "sensor":
-		if cell < 0 or assembly[cell].category != "frame" or part_at(x,z,true) >= 0:
-			return "Place the sensor on a free frame square."
+	if category in ["sensor","tool"]:
+		if cell < 0 or assembly[cell].category != "frame" or (part_at(x,z,true) >= 0 if category == "sensor" else tool_at(x,z) >= 0):
+			return "Place the attachment on a free frame square."
 	else:
 		if cell >= 0:
 			return "That square is occupied."
@@ -159,15 +172,17 @@ func place(category: String, choice: int, x: int, z: int) -> String:
 	return "Part attached."
 
 func remove_part(x: int, z: int) -> String:
-	var index := part_at(x,z,true)
+	var index := tool_at(x,z)
+	if index < 0:
+		index = part_at(x,z,true)
 	if index < 0:
 		index = part_at(x,z)
 	if index < 0:
 		return "This square is empty."
 	var part: Dictionary = assembly[index]
 	if part.category == "frame":
-		if part_at(x,z,true) >= 0:
-			return "Remove the sensor first."
+		if part_at(x,z,true) >= 0 or tool_at(x,z) >= 0:
+			return "Remove the attachments first."
 		var remaining := assembly.duplicate(true)
 		remaining.remove_at(index)
 		var frames: Array = remaining.filter(func(p: Dictionary) -> bool: return p.category == "frame")
@@ -254,8 +269,125 @@ func recover() -> String:
 	coins += 12
 	return "Cooperative starter grant: 12 coins."
 
+func _sync_design() -> void:
+	for design in designs:
+		if int(design.id) == active_design_id:
+			design.assembly = assembly
+			design.controller = controller
+			return
+
+func select_design(id: int) -> void:
+	_sync_design()
+	for design in designs:
+		if int(design.id) == id:
+			active_design_id = id
+			assembly = design.assembly
+			controller = str(design.controller)
+			return
+
+func new_design() -> bool:
+	if designs.size() >= MAX_DESIGNS:
+		return false
+	_sync_design()
+	var id := next_design_id
+	next_design_id += 1
+	designs.append({"id":id,"name":"Rover %d" % id,"assembly":[],"controller":"steady"})
+	select_design(id)
+	return true
+
+func rename_design(value: String) -> void:
+	var clean := value.strip_edges().left(32)
+	if clean.is_empty():
+		return
+	for design in designs:
+		if int(design.id) == active_design_id:
+			design.name = clean
+			return
+
+func delete_design() -> void:
+	_sync_design()
+	for i in range(designs.size()):
+		if int(designs[i].id) == active_design_id:
+			if deployed_design_id == active_design_id:
+				deployed_design_id = 0
+			for part in assembly:
+				coins += int(PARTS[part.category][int(part.choice)].cost)
+			designs.remove_at(i)
+			break
+	if designs.is_empty():
+		var id := next_design_id
+		next_design_id += 1
+		designs.append({"id":id,"name":"Rover %d" % id,"assembly":[],"controller":"steady"})
+	# Select without syncing the deleted assembly into another design.
+	var first: Dictionary = designs[0]
+	active_design_id = int(first.id)
+	assembly = first.assembly
+	controller = str(first.controller)
+
+func starter_layout() -> String:
+	if not assembly.is_empty():
+		return "Start with an empty design."
+	if coins < 30:
+		return "The starter layout needs 30 coins."
+	place("frame",0,2,1)
+	place("drive",0,2,0)
+	place("drive",0,2,2)
+	place("sensor",0,2,1)
+	return "Starter layout fitted. Change any part to make it yours."
+
+func _signature(parts: Array, profile: String) -> String:
+	var entries := PackedStringArray([profile])
+	for part in parts:
+		entries.append("%s:%d:%d:%d" % [part.category,int(part.choice),int(part.x),int(part.z)])
+	return "|".join(entries)
+
+func mark_tested() -> void:
+	for design in designs:
+		if int(design.id) == active_design_id:
+			design.verified = _signature(assembly,controller)
+			return
+
+func can_deploy() -> bool:
+	var has_tool := false
+	for part in assembly:
+		if part.category == "tool":
+			has_tool = true
+	if not has_tool:
+		return false
+	for design in designs:
+		if int(design.id) == active_design_id:
+			return str(design.get("verified","")) == _signature(assembly,controller)
+	return false
+
+func deploy_design() -> String:
+	if not can_deploy():
+		return "Fit a tool and complete a drive test first."
+	deployed_design_id = active_design_id
+	return "Rover deployed. Its tool can now work selected plots."
+
+func deployed_tool(choice: int) -> bool:
+	for design in designs:
+		if int(design.id) == deployed_design_id:
+			if str(design.get("verified","")) != _signature(design.assembly,str(design.controller)):
+				return false
+			for part in design.assembly:
+				if part.category == "tool" and int(part.choice) == choice:
+					return true
+	return false
+
+func _valid_parts(parts: Variant) -> bool:
+	if not parts is Array or parts.size() > 45:
+		return false
+	for part in parts:
+		if not part is Dictionary or not PARTS.has(part.get("category")):
+			return false
+		if int(part.get("choice",-1)) < 0 or int(part.get("choice",-1)) >= PARTS[part.category].size() or int(part.get("x",-1)) < 0 or int(part.get("x",-1)) >= 5 or int(part.get("z",-1)) < 0 or int(part.get("z",-1)) >= 3:
+			return false
+	return true
+
 func save_game() -> void:
-	var data := {"version":2,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"assembly":assembly,"controller":controller,"region":region,"debt":debt,"hints":hint_keys,"machines":machines}
+	_sync_design()
+	var data := {"version":3,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"region":region,"debt":debt,"hints":hint_keys,"machines":machines}
 	var file := FileAccess.open(SAVE_PATH + ".tmp", FileAccess.WRITE)
 	if file == null:
 		push_warning("Could not open farm save.")
@@ -272,22 +404,39 @@ func load_game() -> void:
 		if not FileAccess.file_exists(path):
 			continue
 		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
-		if not data is Dictionary or data.get("version") != 2:
+		if not data is Dictionary or not data.get("version") in [2,3]:
 			continue
 		var loaded_plots: Variant = data.get("plots")
-		var loaded_parts: Variant = data.get("assembly")
-		if not loaded_plots is Array or loaded_plots.size() != 6 or not loaded_parts is Array or loaded_parts.size() > 30:
+		if not loaded_plots is Array or loaded_plots.size() != 6:
 			continue
 		var valid := true
 		for p in loaded_plots:
 			if not p in ["locked","empty","planted","watered","ripe"]:
 				valid = false
-		for part in loaded_parts:
-			if not part is Dictionary or not PARTS.has(part.get("category")):
+		var loaded_designs: Array = []
+		var selected := 1
+		var next_id := 2
+		if data.version == 2:
+			if not _valid_parts(data.get("assembly")):
 				valid = false
+			else:
+				loaded_designs = [{"id":1,"name":"Rover 1","assembly":data.assembly,"controller":"eco" if data.get("controller") == "eco" else "steady"}]
+		else:
+			var records: Variant = data.get("designs")
+			if not records is Array or records.is_empty() or records.size() > MAX_DESIGNS:
 				continue
-			if int(part.get("choice",-1)) < 0 or int(part.get("choice",-1)) >= PARTS[part.category].size() or int(part.get("x",-1)) < 0 or int(part.get("x",-1)) >= 5 or int(part.get("z",-1)) < 0 or int(part.get("z",-1)) >= 3:
+			var ids: Array = []
+			for record in records:
+				if not record is Dictionary or int(record.get("id",0)) <= 0 or int(record.id) in ids or not _valid_parts(record.get("assembly")):
+					valid = false
+					break
+				ids.append(int(record.id))
+				loaded_designs.append({"id":int(record.id),"name":str(record.get("name","Rover")).strip_edges().left(32),"assembly":record.assembly,"controller":"eco" if record.get("controller") == "eco" else "steady","verified":str(record.get("verified","")).left(2000)})
+			selected = int(data.get("active_design_id",0))
+			if not selected in ids:
 				valid = false
+			if not ids.is_empty():
+				next_id = maxi(int(data.get("next_design_id",2)),int(ids.max())+1)
 		if not valid:
 			continue
 		coins = maxi(0, int(data.get("coins", 30)))
@@ -298,12 +447,18 @@ func load_game() -> void:
 		region = str(data.get("region","Bangladesh")) if REGIONS.has(data.get("region")) else "Bangladesh"
 		debt = maxi(0,int(data.get("debt",0)))
 		plots = loaded_plots
-		assembly = loaded_parts
+		designs = loaded_designs
+		active_design_id = selected
+		next_design_id = next_id
+		deployed_design_id = int(data.get("deployed_design_id",0))
+		for design in designs:
+			if int(design.id) == selected:
+				assembly = design.assembly
+				controller = str(design.controller)
 		var stored_machines: Variant = data.get("machines",[])
 		if stored_machines is Array:
 			machines = stored_machines.filter(func(kind: Variant) -> bool: return kind is String and MACHINES.has(kind))
 		var stored_hints: Variant = data.get("hints",[])
 		if stored_hints is Array:
 			hint_keys = stored_hints.filter(func(key: Variant) -> bool: return key is String and key.length() < 80)
-		controller = "eco" if data.get("controller") == "eco" else "steady"
 		return

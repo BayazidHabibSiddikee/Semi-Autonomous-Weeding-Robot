@@ -52,6 +52,15 @@ var driving := false
 var part_category := "frame"
 var part_choice := 0
 var removing := false
+var workshop_controls: VBoxContainer
+var design_library: VBoxContainer
+var preview_view: SubViewport
+var preview_pivot: Node3D
+var preview_camera: Camera3D
+var preview_angle := 0.35
+var workshop_feedback: Label
+var workshop_columns: GridContainer
+var panel_is_workshop := false
 
 func _ready() -> void:
 	var response: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://soil_response.json"))
@@ -426,8 +435,10 @@ func _apply_layout() -> void:
 			button_row.move_child(action,0)
 	bottom_panel.offset_top = -210 if portrait else -155
 	if is_instance_valid(overlay):
-		overlay.anchor_left = 0.025 if portrait else 0.18
-		overlay.anchor_right = 0.975 if portrait else 0.82
+		overlay.anchor_left = 0.025 if portrait else (0.06 if panel_is_workshop else 0.18)
+		overlay.anchor_right = 0.975 if portrait else (0.94 if panel_is_workshop else 0.82)
+	if is_instance_valid(workshop_columns) and panel_is_workshop:
+		workshop_columns.columns = 1 if portrait else 2
 	_update_hud()
 
 func _hint_offer() -> Array:
@@ -533,11 +544,11 @@ func _update_hud(note: String = "") -> void:
 		if career.coins < cost:
 			action.text = "Claim starter supplies" if career.coins < 4 and not career.plots.has("planted") and not career.plots.has("watered") and not career.plots.has("ripe") else "Find affordable plot"
 	elif state == "planted":
-		action.text = "Water all · pump" if "pump" in career.machines else "Water plot"
+		action.text = "Water · deployed rover" if career.deployed_tool(0) else ("Water all · pump" if "pump" in career.machines else "Water plot")
 	elif state == "watered":
 		action.text = "Advance day  ·  pay upkeep"
 	elif state == "ripe":
-		action.text = "Harvest all · machine" if "harvester" in career.machines else "Harvest crop"
+		action.text = "Harvest · deployed rover" if career.deployed_tool(1) else ("Harvest all · machine" if "harvester" in career.machines else "Harvest crop")
 	elif state == "locked":
 		var next := _next_locked()
 		if selected != next:
@@ -577,11 +588,15 @@ func _act() -> void:
 						selected = candidate
 					note = "Select a plot you can work, or sell your harvest."
 			"planted":
-				note = career.run_machine("pump") if "pump" in career.machines else career.water(selected)
+				note = career.water(selected) if career.deployed_tool(0) else (career.run_machine("pump") if "pump" in career.machines else career.water(selected))
+				if career.deployed_tool(0):
+					note = "Rover: " + note
 			"watered":
 				note = career.advance_day()
 			"ripe":
-				note = career.run_machine("harvester") if "harvester" in career.machines else career.harvest(selected)
+				note = career.harvest(selected) if career.deployed_tool(1) else (career.run_machine("harvester") if "harvester" in career.machines else career.harvest(selected))
+				if career.deployed_tool(1):
+					note = "Rover: " + note
 			"locked":
 				var next := _next_locked()
 				if career.sales < 1:
@@ -658,6 +673,24 @@ func _open_workshop() -> void:
 	if not _open_panel("Rover workshop"):
 		return
 	var layout := overlay.get_child(0) as VBoxContainer
+	panel_is_workshop = true
+	overlay.anchor_left = 0.025 if portrait else 0.06
+	overlay.anchor_right = 0.975 if portrait else 0.94
+	workshop_columns = GridContainer.new()
+	workshop_columns.columns = 1 if portrait else 2
+	workshop_columns.add_theme_constant_override("h_separation",18)
+	overlay_body.add_child(workshop_columns)
+	var left := VBoxContainer.new()
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	workshop_columns.add_child(left)
+	design_library = VBoxContainer.new()
+	left.add_child(design_library)
+	_build_design_library()
+	_build_model_preview(left)
+	workshop_controls = VBoxContainer.new()
+	workshop_controls.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	workshop_controls.add_theme_constant_override("separation",8)
+	workshop_columns.add_child(workshop_controls)
 	drive_button = _button("Drive test")
 	drive_button.disabled = not career.ready_rover()
 	drive_button.pressed.connect(func() -> void:
@@ -716,21 +749,190 @@ Daily: %d coins per plot. Monthly: %d per plot." % [career.area_hectares(),caree
 	)
 	overlay_body.add_child(next_day)
 
+func _workshop_note(note: String) -> void:
+	if is_instance_valid(workshop_feedback):
+		workshop_feedback.text = note
+
+func _build_design_library() -> void:
+	_clear(design_library)
+	var row := HBoxContainer.new()
+	design_library.add_child(row)
+	var picker := OptionButton.new()
+	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	picker.add_theme_stylebox_override("normal",_style(Color("#e1e8cc"),10))
+	picker.add_theme_color_override("font_color",Color("#203829"))
+	picker.add_theme_color_override("font_hover_color",Color("#203829"))
+	picker.add_theme_color_override("font_pressed_color",Color("#203829"))
+	var chosen := 0
+	for design in career.designs:
+		picker.add_item(str(design.name),int(design.id))
+		if int(design.id) == career.active_design_id:
+			chosen = picker.item_count - 1
+	picker.select(chosen)
+	picker.item_selected.connect(func(index: int) -> void:
+		career.select_design(picker.get_item_id(index))
+		career.save_game()
+		_draw_rover_preview()
+		_build_design_library()
+		_fill_workshop()
+	)
+	row.add_child(picker)
+	var create := _button("New")
+	create.disabled = career.designs.size() >= Career.MAX_DESIGNS
+	create.pressed.connect(func() -> void:
+		if career.new_design():
+			career.save_game()
+			_draw_rover_preview()
+			_build_design_library()
+			_fill_workshop()
+	)
+	row.add_child(create)
+	var manage := _button("Manage designs")
+	design_library.add_child(manage)
+	var details := VBoxContainer.new()
+	details.hide()
+	design_library.add_child(details)
+	manage.pressed.connect(func() -> void:
+		details.visible = not details.visible
+		manage.text = "Hide options" if details.visible else "Manage designs"
+	)
+	var edit_row := HBoxContainer.new()
+	details.add_child(edit_row)
+	var name_edit := LineEdit.new()
+	name_edit.placeholder_text = "Design name"
+	name_edit.max_length = 32
+	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_edit.add_theme_stylebox_override("normal",_style(Color("#fff9e8"),10))
+	name_edit.add_theme_color_override("font_color",Color("#203829"))
+	for design in career.designs:
+		if int(design.id) == career.active_design_id:
+			name_edit.text = str(design.name)
+	var save_name := _button("Save name")
+	var commit_name := func() -> void:
+		career.rename_design(name_edit.text)
+		career.save_game()
+		name_edit.release_focus()
+		_build_design_library()
+	save_name.pressed.connect(commit_name)
+	name_edit.text_submitted.connect(func(_value: String) -> void: commit_name.call())
+	edit_row.add_child(name_edit)
+	edit_row.add_child(save_name)
+	var remove_row := HBoxContainer.new()
+	details.add_child(remove_row)
+	var remove := _button("Delete design")
+	remove.pressed.connect(func() -> void:
+		remove.hide()
+		var confirm := _button("Refund parts & delete?")
+		var cancel := _button("Cancel")
+		remove_row.add_child(confirm)
+		remove_row.add_child(cancel)
+		confirm.pressed.connect(func() -> void:
+			career.delete_design()
+			career.save_game()
+			_draw_rover_preview()
+			_build_design_library()
+			_fill_workshop()
+		)
+		cancel.pressed.connect(func() -> void:
+			confirm.queue_free()
+			cancel.queue_free()
+			remove.show()
+		)
+	)
+	remove_row.add_child(remove)
+
+func _build_model_preview(parent: Container) -> void:
+	var row := HBoxContainer.new()
+	parent.add_child(row)
+	var picture := TextureRect.new()
+	picture.custom_minimum_size = Vector2(0,130)
+	picture.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	row.add_child(picture)
+	preview_view = SubViewport.new()
+	preview_view.size = Vector2i(320,150)
+	preview_view.own_world_3d = true
+	preview_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	picture.add_child(preview_view)
+	picture.texture = preview_view.get_texture()
+	var world := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color("#dce5c5")
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color("#e5ebdc")
+	env.ambient_light_energy = 0.65
+	world.environment = env
+	preview_view.add_child(world)
+	var light := DirectionalLight3D.new()
+	light.rotation_degrees = Vector3(-48,-35,0)
+	light.light_energy = 0.8
+	preview_view.add_child(light)
+	var view_camera := Camera3D.new()
+	preview_camera = view_camera
+	view_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	view_camera.size = 0.85
+	view_camera.position = Vector3(2,1.6,2.2)
+	preview_view.add_child(view_camera)
+	view_camera.look_at(Vector3.ZERO)
+	view_camera.current = true
+	preview_pivot = Node3D.new()
+	preview_view.add_child(preview_pivot)
+	var controls := VBoxContainer.new()
+	row.add_child(controls)
+	for step in [-1,1]:
+		var rotate := _button("Left" if step < 0 else "Right")
+		rotate.pressed.connect(func() -> void:
+			preview_angle += float(step) * PI / 4.0
+			if is_instance_valid(preview_pivot):
+				preview_pivot.rotation.y = preview_angle
+				preview_view.render_target_update_mode = SubViewport.UPDATE_ONCE
+		)
+		controls.add_child(rotate)
+
+func _refresh_model_preview() -> void:
+	if not is_instance_valid(preview_pivot) or not is_instance_valid(preview_view):
+		return
+	_clear(preview_pivot)
+	_rover_visual(preview_pivot)
+	var extent := 0.32
+	for part in career.assembly:
+		var x := (int(part.x)-2)*0.28
+		var z := (int(part.z)-1)*0.28
+		extent = maxf(extent,Vector2(x,z).length()+0.22)
+	if is_instance_valid(preview_camera):
+		preview_camera.size = maxf(0.85,extent*2.15)
+	preview_pivot.rotation.y = preview_angle
+	preview_view.render_target_update_mode = SubViewport.UPDATE_ONCE
+
 func _fill_workshop() -> void:
-	_clear(overlay_body)
+	_clear(workshop_controls)
+	_refresh_model_preview()
 	var title := Label.new()
 	title.text = "Parts · %d coins" % career.coins
 	title.add_theme_font_size_override("font_size",22)
 	title.add_theme_color_override("font_color",Color("#203829"))
-	overlay_body.add_child(title)
+	workshop_controls.add_child(title)
 	var hint := Label.new()
-	hint.text = "Choose a part and tap a square. Start in the center. Fit wheels on opposite sides and a sensor on a frame."
+	hint.text = "Choose a part and tap a square. Start in the center. Fit wheels on opposite sides and a sensor on a frame. Add a tool to work the farm."
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.add_theme_color_override("font_color",Color("#536444"))
-	overlay_body.add_child(hint)
+	workshop_controls.add_child(hint)
+	if career.assembly.is_empty():
+		var starter := _button("Use starter layout · 30 coins")
+		starter.disabled = career.coins < 30
+		starter.pressed.connect(func() -> void:
+			var note: String = career.starter_layout()
+			career.save_game()
+			_draw_rover_preview()
+			_fill_workshop()
+			_workshop_note(note)
+		)
+		workshop_controls.add_child(starter)
 	var categories := HBoxContainer.new()
-	overlay_body.add_child(categories)
-	for category in ["frame","drive","sensor"]:
+	workshop_controls.add_child(categories)
+	for category in ["frame","drive","sensor","tool"]:
 		var tab := _button("Wheels" if category == "drive" else category.capitalize())
 		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if part_category == category:
@@ -743,7 +945,7 @@ func _fill_workshop() -> void:
 		)
 		categories.add_child(tab)
 	var variants := HBoxContainer.new()
-	overlay_body.add_child(variants)
+	workshop_controls.add_child(variants)
 	for index in range(Career.PARTS[part_category].size()):
 		var part: Dictionary = Career.PARTS[part_category][index]
 		var button := _button("%s · %d" % [part.name,part.cost])
@@ -759,17 +961,20 @@ func _fill_workshop() -> void:
 		variants.add_child(button)
 	var grid := GridContainer.new()
 	grid.columns = 5
-	overlay_body.add_child(grid)
+	workshop_controls.add_child(grid)
 	for z in range(3):
 		for x in range(5):
 			var cell := career.part_at(x,z)
 			var sensor := career.part_at(x,z,true)
+			var tool := career.tool_at(x,z)
 			var caption := "+"
 			if cell >= 0:
 				var part: Dictionary = career.assembly[cell]
 				caption = "Frame" if part.category == "frame" else "Wheel"
 				if sensor >= 0:
 					caption += " + S"
+				if tool >= 0:
+					caption += " + T"
 			elif x == 2 and z == 1 and career.assembly.is_empty():
 				caption = "Start"
 			var square := _button(caption)
@@ -783,6 +988,7 @@ func _fill_workshop() -> void:
 				career.save_game()
 				_draw_rover_preview()
 				_fill_workshop()
+				_workshop_note(note)
 				message.text = note
 				_update_hud(note)
 			)
@@ -791,9 +997,27 @@ func _fill_workshop() -> void:
 	readiness.text = "Ready to drive" if career.ready_rover() else "Needs a frame, wheels on two sides and a sensor."
 	readiness.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	readiness.add_theme_color_override("font_color",Color("#536444"))
-	overlay_body.add_child(readiness)
+	workshop_controls.add_child(readiness)
+	workshop_feedback = Label.new()
+	workshop_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	workshop_feedback.add_theme_color_override("font_color",Color("#365c38"))
+	workshop_controls.add_child(workshop_feedback)
+	var deploy := _button("Deploy to farm")
+	deploy.disabled = not career.can_deploy()
+	deploy.pressed.connect(func() -> void:
+		var note: String = career.deploy_design()
+		career.save_game()
+		_fill_workshop()
+		_workshop_note(note)
+	)
+	workshop_controls.add_child(deploy)
+	var deploy_help := Label.new()
+	deploy_help.text = "Fit a tool and pass a drive test to use this rover on the farm." if not career.can_deploy() else "Verified design. Deploy it to use its tool on selected plots."
+	deploy_help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	deploy_help.add_theme_color_override("font_color",Color("#536444"))
+	workshop_controls.add_child(deploy_help)
 	var tools := HBoxContainer.new()
-	overlay_body.add_child(tools)
+	workshop_controls.add_child(tools)
 	var remove := _button("Remove" if not removing else "Removing")
 	remove.pressed.connect(func() -> void:
 		removing = not removing
@@ -812,6 +1036,7 @@ func _fill_workshop() -> void:
 		drive_button.disabled = not career.ready_rover()
 
 func _close_workshop() -> void:
+	panel_is_workshop = false
 	if is_instance_valid(overlay):
 		hud.remove_child(overlay)
 		overlay.queue_free()
@@ -844,6 +1069,14 @@ func _rover_visual(parent: Node3D) -> void:
 				Models.box(wheel,Vector3(0.17,0.015,0.025),Vector3(0,width*0.5+0.008,0),steel)
 				if parent is RigidBody3D:
 					wheel_instances.append(wheel)
+			"tool":
+				var tool_color := Models.material(Color("#388d9c") if int(part.choice) == 0 else Color("#d69b39"),0.55,0.35)
+				Models.box(parent,Vector3(0.14,0.09,0.13),at+Vector3(-0.16,0.08,0),tool_color)
+				if int(part.choice) == 0:
+					Models.cylinder(parent,0.035,0.16,at+Vector3(-0.23,0.10,0),steel).rotation.z = PI/2
+				else:
+					for side in [-1,1]:
+						Models.box(parent,Vector3(0.14,0.035,0.035),at+Vector3(-0.25,0.08,side*0.065),steel)
 			"sensor":
 				if int(part.choice) == 0:
 					Models.box(parent,Vector3(0.18,0.15,0.20),at+Vector3(0,0.16,0),steel)
@@ -935,7 +1168,8 @@ func _physics_process(delta: float) -> void:
 		rover_body = null
 		if distance >= 2.0 and detected:
 			career.runs += 1
+			career.mark_tested()
 			career.save_game()
-			_refresh("Drive complete: %.1f m. Rover verified on the track." % distance)
+			_refresh("Drive complete: %.1f m. Rover verified. Open Workshop to deploy." % distance)
 		else:
 			_refresh("Target not reached (%.1f m). Try again in Workshop." % distance)

@@ -13,8 +13,15 @@ region, area, illustrative rates, monthly costs, tax and unpaid balance. At leve
 2, buy a pump or harvester to work multiple plots together.
 
 The workshop lets you place frame, wheel and sensor parts on a grid, remove
-parts for a refund, select a steady or eco controller, and drive the assembled
-rover on the track. The track uses a simplified rigid body, mass and force model;
+parts for a refund, save and switch between up to 12 designs, rotate a live
+preview, select a steady or eco controller, and drive the assembled
+rover on the track. An optional starter layout costs 30 coins and can be
+modified afterward. Add a water nozzle or harvest claw, pass a drive test,
+then deploy the design to work selected plots. Editing a verified design
+requires another drive test before it can work again. Deleting a design refunds
+its parts. Existing version 2 saves migrate to the design library.
+
+The track uses a simplified rigid body, mass and force model;
 camera and lidar detection use different ranges. It is not a calibrated tire,
 soil, OpenCV or lidar simulator.
 
