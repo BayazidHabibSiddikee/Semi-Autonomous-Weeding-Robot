@@ -34,6 +34,7 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
  const [crop,setCrop]=useState('tomato');
  const [notice,setNotice]=useState('');
  const [busy,setBusy]=useState(false);
+ const [placingShed,setPlacingShed]=useState(false);
  useEffect(()=>careerEconomyStore.subscribe(()=>setSnap(careerEconomyStore.getSnapshot())),[]);
  const c=snap.career, batch=c.cropBatches[selected], need=cropRequirements(batch?.cropId ?? crop,batch?.countryId ?? c.countryId);
  const ready=isCropReady(batch);
@@ -61,6 +62,13 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
   const result=await careerEconomyStore.recordGameplayAction({weedsDelta:1,rewardId,summary:'Cleared a weed in the village'});
   setNotice(result===null?'Weed could not be cleared.':result>0?`Weed cleared! +${result} coins.`:'This weed is already cleared.');
  };
+ const shedSites = [{id:'east',label:'East',x:650,y:270},{id:'west',label:'West',x:278,y:275},{id:'south',label:'South',x:470,y:404}] as const;
+ const buildShed=(location:'east'|'west'|'south')=>{
+  const result=careerEconomyStore.buildVillageShed(location);
+  setNotice(result.ok?'Supply shed built! Tap it to open the market.':result.reason ?? 'Could not build shed.');
+  if(result.ok)setPlacingShed(false);
+ };
+ const shedSite=shedSites.find(site=>site.id===(c.villageShedLocation ?? 'east')) ?? shedSites[0];
  const btn='rounded-xl px-4 py-3 font-bold shadow-sm transition active:translate-y-px disabled:opacity-50';
  return <section className="h-full overflow-y-auto bg-[#eaf2da] text-[#203b29]">
   <div className="mx-auto max-w-[1200px] p-3 sm:p-6">
@@ -103,7 +111,10 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
       <Barn x={468} y={252}/>
       <text x="468" y="183" textAnchor="middle" fill="#23462d" fontSize="15" fontWeight="bold" stroke="#fff9dc" strokeWidth="4" paintOrder="stroke">WORKSHOP</text>
      </g>
-     {c.villageShed && <g transform="translate(610 285)" role="button" tabIndex={0} aria-label="Open market from supply shed" onClick={onMarket} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onMarket();}}} style={{cursor:'pointer'}}>
+     {placingShed && shedSites.map(site=><g key={site.id} role="button" tabIndex={0} aria-label={`Build shed at ${site.label}`} onClick={()=>buildShed(site.id)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();buildShed(site.id);}}} transform={`translate(${site.x} ${site.y})`} style={{cursor:'pointer'}}>
+       <ellipse rx="39" ry="19" fill="#fff2ad" stroke="#a67b29" strokeWidth="4"/><text y="5" textAnchor="middle" fontWeight="bold" fontSize="13" fill="#4d5b2b">{site.label}</text>
+      </g>)}
+     {c.villageShed && <g transform={`translate(${shedSite.x} ${shedSite.y})`} role="button" tabIndex={0} aria-label="Open market from supply shed" onClick={onMarket} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onMarket();}}} style={{cursor:'pointer'}}>
        <ellipse cy="13" rx="38" ry="10" fill="#506c3c" opacity=".35"/>
        <path d="M-27 -12 L0 1 L0 25 L-27 12Z" fill="#ab7545"/><path d="M0 1 L28 -13 L28 11 L0 25Z" fill="#d5a567"/>
        <path d="M-32 -13 L-19 -33 L11 -47 L33 -18 L0 -1Z" fill="#9b5940"/>
@@ -141,7 +152,8 @@ export default function FarmVillage({onBuild,onSimulator,onCareer,onMarket,onClo
    </div>
    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm">
     <span>Seeds {c.seedsStock} · Water {c.waterReserveL} L · Crates {c.produceCrates}</span>
-    {!c.villageShed && !snap.cloudFieldReady && <button className={btn+' bg-[#f4cf71]'} onClick={()=>{const result=careerEconomyStore.buildVillageShed();setNotice(result.ok?'Supply shed built! Tap it to open the market.':result.reason ?? 'Could not build shed.');}}>Build supply shed · 75 coins</button>}
+    {!c.villageShed && !snap.cloudFieldReady && !placingShed && <button className={btn+' bg-[#f4cf71]'} onClick={()=>{setPlacingShed(true);setNotice('Choose a marked location for your shed.');}}>Build supply shed · 75 coins</button>}
+    {placingShed && <div className="flex flex-wrap items-center gap-2 rounded-xl bg-[#fffdf1] p-2" aria-label="Choose shed location"><span className="font-bold">Choose a location</span>{shedSites.map(site=><button key={site.id} className="rounded-lg bg-[#f4cf71] px-3 py-2 font-bold" onClick={()=>buildShed(site.id)}>{site.label}</button>)}<button className="px-2 py-2 underline" onClick={()=>setPlacingShed(false)}>Cancel</button></div>}
     <button className={btn+' bg-[#28743b] text-white'} onClick={onBuild}>Build a product</button>
     <button className="underline" onClick={onSimulator}>Open advanced simulator</button>
    </div>

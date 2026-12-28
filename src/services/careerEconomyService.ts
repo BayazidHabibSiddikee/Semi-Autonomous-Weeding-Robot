@@ -109,6 +109,7 @@ export interface SavedBotDesign {
 
 export interface CareerState {
   villageShed?: boolean;
+  villageShedLocation?: 'east' | 'west' | 'south';
   coins: number;
   totalCoinsEarned: number;
   farmStage: FarmStageNumber;
@@ -347,6 +348,7 @@ function loadLocalCareer(): CareerState {
 
     return {
       villageShed: parsed.villageShed === true,
+      villageShedLocation: parsed.villageShedLocation === 'west' || parsed.villageShedLocation === 'south' ? parsed.villageShedLocation : 'east',
       coins: typeof parsed.coins === 'number' && parsed.coins >= 0 ? Math.round(parsed.coins) : fallback.coins,
       totalCoinsEarned:
         typeof parsed.totalCoinsEarned === 'number' && parsed.totalCoinsEarned >= 0
@@ -1009,12 +1011,13 @@ export class CareerEconomyStore {
     return this.career.coins - balanceBefore;
   }
 
-  buildVillageShed(): {ok:boolean;reason?:string} {
+  buildVillageShed(location: 'east' | 'west' | 'south' = 'east'): {ok:boolean;reason?:string} {
     if (this.serverCareerReady) return {ok:false,reason:'Village building is available in a local career.'};
     if (this.career.villageShed) return {ok:false,reason:'Your supply shed is already built.'};
+    if (!['east','west','south'].includes(location)) return {ok:false,reason:'Choose a marked location.'};
     const cost=75;
     if (this.career.coins<cost) return {ok:false,reason:'Earn 75 coins to build the supply shed.'};
-    this.career={...this.career,coins:this.career.coins-cost,villageShed:true};
+    this.career={...this.career,coins:this.career.coins-cost,villageShed:true,villageShedLocation:location};
     this.appendLedger('building_purchase',-cost,'Built a supply shed');
     this.persistLocal();this.noteLocalCareerSave();this.emit();
     return {ok:true};
