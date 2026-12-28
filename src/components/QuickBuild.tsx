@@ -13,7 +13,7 @@ const parts: {id:SnapGridPartId; label:string; icon:typeof Box; color:string}[] 
  {id:'laser_zapper_head',label:'Weeder',icon:CircuitBoard,color:'#d77e62'},
 ];
 const core:SnapGridBlock={id:'core',partId:'chassis_core_hub',gx:0,gy:1,gz:0,rotY90:0};
-export default function QuickBuild({onClose,onOpenStudio}:{onClose:()=>void;onOpenStudio:()=>void}) {
+export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()=>void;onOpenStudio:()=>void;onTryRover:()=>void}) {
  const [blocks,setBlocks]=useState<SnapGridBlock[]>([core]);
  const [part,setPart]=useState<SnapGridPartId>('frame_beam_1u');
  const [remove,setRemove]=useState(false);
@@ -115,6 +115,12 @@ export default function QuickBuild({onClose,onOpenStudio}:{onClose:()=>void;onOp
   <p role="status" className="my-3 text-sm font-semibold">{message}</p>
   {saved && <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-[#e2efc8] p-3 text-sm">
    <span className="flex-1">Your rover is saved. Open Robot Studio to inspect and program it.</span>
+   <button onClick={()=>{
+    const design=careerEconomyStore.getSnapshot().designs.find(d=>d.designId===designId);
+    if(!design){setMessage('Save the design before trying it.');return;}
+    careerEconomyStore.saveBotDesign({...design,deployedToFarm:true});
+    onTryRover();
+   }} className="rounded-lg bg-[#28743b] px-4 py-2 font-bold text-white">Try rover in field</button>
    <button onClick={()=>{if(designId) careerEconomyStore.selectActiveBotDesign(designId);onOpenStudio();}} className="rounded-lg bg-[#174D36] px-4 py-2 font-bold text-white">Open Robot Studio</button>
   </div>}
    <div className="flex flex-wrap gap-2">
