@@ -163,6 +163,7 @@ var pinch_active := false
 var bottom_panel: PanelContainer
 var button_row: HBoxContainer
 var action_column: VBoxContainer
+var hud_fit_tick := 1.0
 var infrastructure := Node3D.new()
 var infrastructure_key := ""
 var rover_body: RigidBody3D
@@ -2390,7 +2391,6 @@ func _apply_layout() -> void:
 	var more_parent: Node = instruction.get_parent() if portrait else button_row
 	if more_button.get_parent() != more_parent:
 		more_button.reparent(more_parent)
-	bottom_panel.offset_top = -215 if portrait else -155
 	if is_instance_valid(build_ui):
 		build_ui.offset_top = (-380 if portrait else -320) if placement_custom else (-150 if portrait else -130)
 	if is_instance_valid(overlay):
@@ -2506,7 +2506,30 @@ func _update_crop_motion(delta: float) -> void:
 			var base: Transform3D = rest[i]
 			mesh.set_instance_transform(i,Transform3D(tilt * base.basis,base.origin))
 
+## Size the action bar to its visible controls, leaving more of the farm visible.
+func _fit_farm_hud() -> void:
+	if not is_instance_valid(bottom_panel) or not is_instance_valid(action_column) or not is_instance_valid(button_row) or not bottom_panel.visible:
+		return
+	var row_needed := false
+	for child in button_row.get_children():
+		if child is Control and child.visible:
+			row_needed = true
+			break
+	button_row.visible = row_needed
+	var height := ceilf(action_column.get_combined_minimum_size().y) + 22.0
+	var top := -12.0-height
+	if not is_equal_approx(bottom_panel.offset_top,top):
+		bottom_panel.offset_top = top
+
+func _farm_world_safe_rect(viewport_size: Vector2) -> Rect2:
+	var bottom := bottom_panel.get_global_rect().position.y if is_instance_valid(bottom_panel) and bottom_panel.visible else viewport_size.y
+	return Rect2(24,100,maxf(1,viewport_size.x-48),maxf(1,bottom-112))
+
 func _process(delta: float) -> void:
+	hud_fit_tick += delta
+	if hud_fit_tick >= 0.2:
+		hud_fit_tick = 0.0
+		_fit_farm_hud()
 	_update_plot_quick_button()
 	_update_building_quick_button()
 	for rotor in production_rotors:
@@ -2791,7 +2814,6 @@ func _update_hud(note: String = "") -> void:
 		heading.tooltip_text = "Farm goals · %d / %d crates sold for level %d" % [career.sales,target,rank+1] if rank < last_rank else "Farm goals · Maximum farm level"
 	var state: String = career.plots[selected]
 	var show_lesson: bool = selected_yard_slot < 0 and selected_building_slot < 0 and not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
-	bottom_panel.offset_top = -215 if portrait else -155
 	if is_instance_valid(lesson_button):
 		lesson_button.visible = show_lesson or _offer_first_blend()
 		if show_lesson:
@@ -2824,8 +2846,6 @@ func _update_hud(note: String = "") -> void:
 		seeds_button.visible = career.level() >= 2 and state == "empty" and career.crates == 0 and selected_yard_slot < 0 and selected_building_slot < 0 and not career.can_level_up() and not career.delivery_ready()
 		seeds_button.text = "Seeds · %s" % Career.CROP_NAMES[career.selected_crop]
 		seeds_button.disabled = busy or not build_kind.is_empty()
-		if portrait:
-			bottom_panel.offset_top = -215 if seeds_button.visible else -175
 	action.disabled = busy and not farm_working
 	if is_instance_valid(reset_view_button):
 		reset_view_button.disabled = busy
@@ -3542,7 +3562,7 @@ func _update_building_quick_button() -> void:
 		point = _yard_world(_selected_yard_point()) + Vector3.UP*0.35
 	var screen := camera.unproject_position(point)
 	var viewport_size := get_viewport().get_visible_rect().size
-	var safe := Rect2(24,100,maxf(1,viewport_size.x-48),maxf(1,viewport_size.y-(310 if portrait else 210)))
+	var safe := _farm_world_safe_rect(viewport_size)
 	if camera.is_position_behind(point) or not safe.has_point(screen):
 		building_quick_button.hide()
 		return
@@ -3572,7 +3592,7 @@ func _update_plot_quick_button() -> void:
 	var point: Vector3 = PLOT_POS[selected] + Vector3.UP * 0.3
 	var screen := camera.unproject_position(point)
 	var viewport_size := get_viewport().get_visible_rect().size
-	var safe := Rect2(24,100,maxf(1,viewport_size.x-48),maxf(1,viewport_size.y-(310 if portrait else 210)))
+	var safe := _farm_world_safe_rect(viewport_size)
 	if camera.is_position_behind(point) or not safe.has_point(screen):
 		plot_quick_button.hide()
 		return
