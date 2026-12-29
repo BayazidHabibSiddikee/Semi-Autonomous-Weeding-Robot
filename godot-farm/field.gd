@@ -325,6 +325,7 @@ var blend_draft_process := "fresh"
 var blend_run_count := 1
 var blend_options_open := false
 var blend_customize_open := false
+var blend_mix_open := false
 var blend_design_open := false
 var blend_choices_open := false
 var blend_run_options_open := false
@@ -2570,6 +2571,7 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 	blend_batches_open = false
 	blend_options_open = false
 	blend_customize_open = false
+	blend_mix_open = false
 	blend_design_open = false
 	blend_choices_open = false
 	blend_run_options_open = false
@@ -2841,6 +2843,7 @@ func _fill_blend_workshop() -> void:
 	ideas_button.pressed.connect(func() -> void:
 		blend_choices_open = not blend_choices_open
 		blend_customize_open = false
+		blend_mix_open = false
 		blend_notice = ""
 		_fill_blend_workshop()
 	)
@@ -2960,6 +2963,16 @@ func _fill_blend_workshop() -> void:
 			)
 			overlay_body.add_child(quick_name)
 		if not blend_choices_open:
+			var edit_mix := _button("Done editing ingredients" if blend_mix_open else "Edit ingredients")
+			edit_mix.pressed.connect(func() -> void:
+				blend_mix_open = not blend_mix_open
+				_fill_blend_workshop()
+				var target := _find_page_button(overlay_body,"Done editing ingredients" if blend_mix_open else "Edit ingredients")
+				if target != null:
+					target.grab_focus()
+			)
+			overlay_body.add_child(edit_mix)
+		if not blend_choices_open and blend_mix_open:
 			_add_blend_ingredients()
 			var mix_actions := HFlowContainer.new()
 			overlay_body.add_child(mix_actions)
@@ -3034,10 +3047,12 @@ func _fill_blend_workshop() -> void:
 				process_choices.add_child(option)
 		var quote: Dictionary = career.blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process)
 		var details := VBoxContainer.new()
+		details.visible = blend_design_open
 		if not quote.is_empty():
 			var gain := int(quote.extra_value)
 			if is_instance_valid(blend_footer):
-				blend_footer.add_child(_catalog_label("Per batch: sell for %d · %s%d vs raw" % [quote.sale.net,"+" if gain >= 0 else "−",absi(gain)]))
+				blend_footer.add_child(_catalog_label("Per batch: %d crates · %d coins to make" % [int(quote.units),int(quote.fee)]))
+				blend_footer.add_child(_catalog_label("Estimated sale: %d coins · %s%d vs raw · %ds" % [quote.sale.net,"+" if gain >= 0 else "−",absi(gain),int(quote.seconds)]))
 			var timing := "Production · %d sec" % int(quote.seconds)
 			if int(quote.pack_discount) > 0:
 				timing += " · Packing saves %d coins" % int(quote.pack_discount)
@@ -3123,6 +3138,9 @@ func _fill_blend_workshop() -> void:
 		elif quote.is_empty() or not bool(quote.get("available",false)):
 			make.text = "Adjust ingredients"
 			make.disabled = true
+		elif career.crates < int(quote.units):
+			make.text = "Harvest %d more crates" % (int(quote.units)-career.crates)
+			make.disabled = false
 		elif career.coins < int(quote.fee):
 			make.text = "Need %d more coins" % (int(quote.fee)-career.coins)
 			if int(career.blend_surplus_quote(blend_draft_mix).count) > 0:
@@ -3136,6 +3154,8 @@ func _fill_blend_workshop() -> void:
 				blend_batches_open = true
 				_fill_blend_workshop()
 			)
+		elif not quote.is_empty() and career.crates < int(quote.units):
+			make.pressed.connect(_close_workshop)
 		elif (quote.is_empty() or not bool(quote.get("available",false))) and next_crop >= 0 and career.suggest_blend_mix(blend_draft_pack,blend_draft_process,false).is_empty():
 			make.text = "Grow %s" % Career.CROP_NAMES[next_crop]
 			make.disabled = false
@@ -3156,7 +3176,9 @@ func _fill_blend_workshop() -> void:
 			overlay_body.add_child(_catalog_label("Use two to six crates. Mill one crop or blend multiple crops."))
 		var suggestion: Array = career.suggest_blend_mix(blend_draft_pack,blend_draft_process)
 		var demand: Dictionary = career.blend_demand()
-		overlay_body.add_child(_catalog_label("Today's buyers favor %s · up to 12%% extra on base value." % Career.CROP_NAMES[int(demand.crop)]))
+		var demand_label := _catalog_label("Today's buyers favor %s · up to 12%% extra on base value." % Career.CROP_NAMES[int(demand.crop)])
+		demand_label.visible = blend_design_open
+		overlay_body.add_child(demand_label)
 		var fill := _button("Suggest best mix")
 		fill.disabled = suggestion.is_empty()
 		fill.tooltip_text = "Compare available recipes with selling the crops directly."
@@ -3170,6 +3192,7 @@ func _fill_blend_workshop() -> void:
 			if target != null:
 				target.grab_focus()
 		)
+		fill.visible = blend_design_open
 		overlay_body.add_child(fill)
 		var customize := _button("Hide options" if blend_customize_open else "Packaging & label")
 		customize.pressed.connect(func() -> void:
