@@ -189,6 +189,7 @@ var quick_tool_choice := 0
 var quick_kit_options := false
 var quick_part_choices := {"frame":0,"drive":0,"sensor":0}
 var quick_customizing := false
+var quick_extra_tools := false
 var quick_remove_mode := false
 var quick_move_mode := false
 var quick_move_target := false
@@ -4055,6 +4056,7 @@ func _open_workshop(show_landing: bool = true) -> void:
 	guided = true
 	quick_builder = true
 	quick_customizing = false
+	quick_extra_tools = false
 	quick_remove_mode = false
 	quick_rover_picker = false
 	quick_hub = true
@@ -5385,6 +5387,9 @@ func _fill_buyer_contracts() -> void:
 
 func _fill_quick_builder() -> void:
 	guide_status.hide()
+	if quick_extra_tools:
+		_fill_extra_tools()
+		return
 	if quick_rover_picker:
 		_fill_quick_rover_picker()
 		return
@@ -5552,6 +5557,79 @@ func _fill_quick_builder() -> void:
 	)
 	workshop_controls.add_child(library)
 
+## Pick a nearby frame extension without making players choose a grid square.
+func _extra_frame_slot() -> Vector2i:
+	var best := Vector2i(-1,-1)
+	var best_score := 999
+	for slot in career.snap_slots("frame",0):
+		var score: int = absi(int(slot.y)-1)*4+absi(int(slot.x)-2)
+		if score < best_score:
+			best = slot
+			best_score = score
+	return best
+
+func _refresh_extra_tools(note: String) -> void:
+	career.save_game()
+	_draw_rover_preview()
+	_fill_workshop()
+	_workshop_note(note)
+
+## Attach tools to separate frame sockets. Changes remain a draft until tested.
+func _fill_extra_tools() -> void:
+	guided_slots.clear()
+	_refresh_model_preview()
+	workshop_controls.add_child(_catalog_label("Farm tools · add a job to this rover. Test again after changing its parts."))
+	var count := 0
+	for part in career.assembly:
+		if part.category == "tool":
+			count += 1
+	for choice in range(Career.PARTS.tool.size()):
+		var index := -1
+		for i in range(career.assembly.size()):
+			var part: Dictionary = career.assembly[i]
+			if part.category == "tool" and int(part.choice) == choice:
+				index = i
+				break
+		var row := HBoxContainer.new()
+		workshop_controls.add_child(row)
+		var label := _catalog_label(str(Career.PARTS.tool[choice].name))
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(label)
+		if index >= 0:
+			var remove := _button("Remove")
+			remove.disabled = count <= 1
+			remove.pressed.connect(func() -> void:
+				_refresh_extra_tools(career.remove_index(index))
+			)
+			row.add_child(remove)
+		else:
+			var slots: Array[Vector2i] = career.snap_slots("tool",choice)
+			var slot := slots[0] if not slots.is_empty() else Vector2i(-1,-1)
+			var cost := int(Career.PARTS.tool[choice].cost)
+			if slot.x >= 0:
+				cost = career.part_price("tool",choice,slot.x,slot.y)
+			var add := _button("Add · %d coins" % cost)
+			add.disabled = slot.x < 0 or career.coins < cost or career.assembly.size() >= 45
+			add.pressed.connect(func() -> void:
+				_refresh_extra_tools(career.place("tool",choice,slot.x,slot.y))
+			)
+			row.add_child(add)
+	if career.snap_slots("tool",0).is_empty():
+		var slot := _extra_frame_slot()
+		var cost := career.part_price("frame",0,slot.x,slot.y) if slot.x >= 0 else 0
+		var frame := _button("Add frame socket · %d coins" % cost)
+		frame.disabled = slot.x < 0 or career.coins < cost or career.assembly.size() >= 45
+		frame.pressed.connect(func() -> void:
+			_refresh_extra_tools(career.place("frame",0,slot.x,slot.y))
+		)
+		workshop_controls.add_child(frame)
+	var back := _button("Back to rover")
+	back.pressed.connect(func() -> void:
+		quick_extra_tools = false
+		_fill_workshop()
+	)
+	workshop_controls.add_child(back)
+
 ## The main actions stay visible; editing tools are available on demand.
 func _fill_finished_machine(help: Label) -> void:
 	var deployed: bool = career.active_design_id in career.fleet_ids
@@ -5590,6 +5668,12 @@ func _fill_finished_machine(help: Label) -> void:
 		_fill_workshop()
 	)
 	workshop_controls.add_child(behavior)
+	var tools := _button("Add or remove farm tools")
+	tools.pressed.connect(func() -> void:
+		quick_extra_tools = true
+		_fill_workshop()
+	)
+	workshop_controls.add_child(tools)
 	if full and verified:
 		help.text = "All three farm spots are occupied. Remove a machine to add another."
 	if verified:
