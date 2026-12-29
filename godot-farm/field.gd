@@ -7417,17 +7417,37 @@ func _show_drive_report(distance: float, success: bool, reading: String) -> void
 		else:
 			details.text += "\nPlace Drive before Scan and finish with Stop."
 	else:
-		details.text += "\nReturn to Workshop to deploy a design with a farm tool."
+		details.text += "\nUse the rover on the farm when it has a farm tool."
 	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	details.add_theme_color_override("font_color",Color("#203829"))
 	overlay_body.add_child(details)
-	var workshop_link := _button("Return to buyer" if drive_for_contract else "Return to workshop")
+	if success and not drive_for_contract and career.can_deploy():
+		var deployed := career.active_design_id in career.fleet_ids
+		var matches := deployed and career.deployment_matches()
+		var deploy := _button("Back to farm" if matches else ("Update farm rover" if deployed else "Use on farm"))
+		deploy.disabled = not deployed and career.fleet_ids.size() >= Career.MAX_FLEET
+		deploy.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		deploy.pressed.connect(func() -> void:
+			var note := "Rover is ready on the farm." if matches else career.deploy_design()
+			career.save_game()
+			_draw_rover_preview()
+			_close_workshop()
+			_refresh(note)
+		)
+		overlay_body.add_child(deploy)
+		if deploy.disabled:
+			overlay_body.add_child(_catalog_label("All three farm spots are occupied. Remove a rover in Studio first."))
+	var workshop_link := _button("Return to buyer" if drive_for_contract else "Edit machine")
 	workshop_link.pressed.connect(func() -> void:
 		var resume_buyer := drive_for_contract
 		drive_for_contract = false
 		_close_workshop()
-		_open_workshop()
 		if resume_buyer:
+			_open_workshop()
 			_open_buyer_contracts()
+		else:
+			_open_workshop(false)
+			quick_hub = false
+			_fill_workshop()
 	)
 	overlay_body.add_child(workshop_link)
