@@ -2019,6 +2019,24 @@ func _fill_blend_workshop() -> void:
 				overlay_body.add_child(switch_process)
 			if not bool(quote.available):
 				overlay_body.add_child(_catalog_label("Harvest more crops or reduce the mix. Delivery crops are reserved."))
+		if quote.is_empty() or not bool(quote.get("available",false)):
+			var available_mix := career.suggest_blend_mix(blend_draft_pack,blend_draft_process,false)
+			if not available_mix.is_empty():
+				var use_mix := _button("Use available ingredients")
+				use_mix.pressed.connect(func() -> void:
+					blend_draft_mix = available_mix.duplicate()
+					blend_notice = "Mix adjusted to your available harvest."
+					_fill_blend_workshop()
+				)
+				overlay_body.add_child(use_mix)
+			else:
+				var crop := _next_blend_crop()
+				if crop >= 0:
+					var grow := _button("Grow %s" % Career.CROP_NAMES[crop])
+					grow.pressed.connect(_plan_blend_crop.bind(crop))
+					overlay_body.add_child(grow)
+				else:
+					overlay_body.add_child(_catalog_label("Unlock another crop to make a blend."))
 		var make := _button("Start production · %d coins" % int(quote.get("fee",0)) if not quote.is_empty() else "Start production")
 		make.disabled = quote.is_empty() or not bool(quote.get("available",false)) or career.coins < int(quote.get("fee",0)) or career.blend_jobs.size() >= 3
 		if career.blend_jobs.size() >= 3:
@@ -2259,6 +2277,32 @@ func _focus_blend_quantity(crop: int, adding: bool) -> void:
 	if target != null and not target.disabled:
 		target.grab_focus()
 
+func _next_blend_crop() -> int:
+	var fallback := -1
+	for crop in range(Career.CROP_NAMES.size()):
+		if career.level() < int(career.crop_rule(crop).level) or career.blend_available(crop) > 0:
+			continue
+		if crop < blend_draft_mix.size() and int(blend_draft_mix[crop]) > 0:
+			return crop
+		if fallback < 0:
+			fallback = crop
+	return fallback
+
+## Select seeds and a plot without spending coins or consuming reserved crops.
+func _plan_blend_crop(crop: int) -> void:
+	var plot := career.plots.find("empty")
+	if plot < 0:
+		for state in ["ripe","planted","watered"]:
+			plot = career.plots.find(state)
+			if plot >= 0:
+				break
+	if plot < 0 or not career.select_crop(crop):
+		return
+	career.save_game()
+	_close_workshop()
+	_select_plot(plot)
+	_refresh("Selected %s seeds for your next empty plot." % Career.CROP_NAMES[crop])
+
 func _make_blend(sell_now: bool) -> void:
 	var previous := career.blend_jobs.size()
 	var note: String = career.make_blend(blend_draft_name,blend_draft_mix,blend_draft_pack,blend_draft_label,sell_now,true,blend_draft_process)
@@ -2490,14 +2534,14 @@ func _apply_layout() -> void:
 	_update_hud()
 
 func _hint_offer() -> Array:
-	if career.crates > 0:
+	if _must_sell_crops():
 		return ["sell","Sell the stored crates using the main action. The office shows the regional tax."]
 	var state: String = career.plots[selected]
 	match state:
 		"empty":
 			if career.sales > 0 and career.assembly.is_empty() and career.coins >= 24:
 				return ["workshop","Start with a center frame. Add one wheel above and one below it, then place a camera on the frame."]
-			return ["plot_%d_empty" % selected,"Plant seeds, then water the plot. Advance the day to make the crop ready."]
+			return ["plot_%d_empty" % selected,"Choose seeds to grow another ingredient. Stored crops remain available for the workshop." if career.crates > 0 else "Plant seeds, then water the plot. Advance the day to make the crop ready."]
 		"planted":
 			if career.building_level("irrigation") >= 2:
 				return ["auto_water","Advance the day to water planted crops and grow them automatically."]
@@ -2505,7 +2549,7 @@ func _hint_offer() -> Array:
 		"watered":
 			return ["plot_%d_watered" % selected,"Advance the day to grow watered crops. The farm pays daily upkeep."]
 		"ripe":
-			return ["plot_%d_ripe" % selected,"Harvest the ripe crop, then sell the crate with the main action."]
+			return ["plot_%d_ripe" % selected,"Harvest the ripe crop. Use Market to sell it or keep it for a product."]
 		"locked":
 			return ["plot_%d_locked" % selected,"Open plots in order. Sell harvests to raise your level and save the expansion cost."]
 	return ["general","Select a plot and follow the main action. Open the workshop to build a rover."]
@@ -2814,7 +2858,7 @@ func _select_yard_slot(slot: int, focus_view: bool = false, position: Variant = 
 	_update_hud()
 
 func _focus_next_task(after_sale: bool = false) -> void:
-	if career.crates > 0 and not career.holding_delivery():
+	if _must_sell_crops():
 		return
 	var next := _next_locked()
 	if after_sale and next >= 0 and career.sales > 0 and career.level() >= Career.PLOT_LEVELS[next] and career.coins >= Career.PLOT_COSTS[next]:
@@ -2831,8 +2875,12 @@ func _focus_next_task(after_sale: bool = false) -> void:
 	if empty >= 0:
 		_select_plot(empty)
 
+## The first lesson asks for a sale. Later, crops can stay in stock for products.
+func _must_sell_crops() -> bool:
+	return career.crates > 0 and not career.holding_delivery() and career.level() < 2
+
 func _batch_action() -> Dictionary:
-	if career.crates > 0 and not career.holding_delivery():
+	if _must_sell_crops():
 		return {}
 	var state: String = career.plots[selected]
 	if career.level() < 2 and not (state == "empty" and _can_rover_work(2)):
@@ -2920,7 +2968,7 @@ func _update_hud(note: String = "") -> void:
 		workshop.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),12))
 	var crop_label := " · " + str(Career.CROP_NAMES[int(career.plot_crops[selected])]) if state in ["planted","watered","ripe"] else ""
 	instruction.text = "Plot %d  •  %s%s" % [selected+1,state.capitalize(),crop_label]
-	message.text = _plot_tip(state) if career.crates > 0 or (not career.crop_delivery.is_empty() and note.is_empty()) else (note if not note.is_empty() else (LESSON_NUDGES[career.lesson_step] if show_lesson and career.lesson_step < LESSON_NUDGES.size() else _plot_tip(state)))
+	message.text = _plot_tip(state) if _must_sell_crops() or (not career.crop_delivery.is_empty() and note.is_empty()) else (note if not note.is_empty() else (LESSON_NUDGES[career.lesson_step] if show_lesson and career.lesson_step < LESSON_NUDGES.size() else _plot_tip(state)))
 	if note.is_empty() and career.weather_for_day(career.day) == Career.RAIN:
 		var tool := 0 if state == "planted" else (1 if state == "ripe" else (2 if state == "empty" else -1))
 		if tool >= 0 and career.deployed_tool(tool) and not _can_rover_work(tool):
@@ -2932,7 +2980,7 @@ func _update_hud(note: String = "") -> void:
 		building_manage_button.text = "Options"
 		building_manage_button.disabled = busy
 	if is_instance_valid(seeds_button):
-		seeds_button.visible = career.level() >= 2 and state == "empty" and career.crates == 0 and selected_yard_slot < 0 and selected_building_slot < 0 and not career.can_level_up() and not career.delivery_ready()
+		seeds_button.visible = career.level() >= 2 and state == "empty" and selected_yard_slot < 0 and selected_building_slot < 0 and not career.can_level_up() and not career.delivery_ready()
 		seeds_button.text = "Seeds · %s" % Career.CROP_NAMES[career.selected_crop]
 		seeds_button.disabled = busy or not build_kind.is_empty()
 	action.disabled = busy and not farm_working
@@ -2940,9 +2988,9 @@ func _update_hud(note: String = "") -> void:
 		reset_view_button.disabled = busy
 	workshop.disabled = busy or not build_kind.is_empty()
 	if is_instance_valid(market_button):
-		# Selling is the primary action when crates are ready. Price comparisons
-		# remain available in the farm menu.
-		market_button.visible = false
+		market_button.visible = career.level() >= 2 and career.crates > 0 and selected_yard_slot < 0 and selected_building_slot < 0
+		market_button.text = "Market · %d" % career.crates
+		market_button.tooltip_text = "Sell crops or keep them for the workshop"
 		market_button.disabled = busy or not build_kind.is_empty()
 	if is_instance_valid(next_plot_button):
 		# Direct taps and the farm menu both select plots.
@@ -3029,13 +3077,13 @@ func _update_hud(note: String = "") -> void:
 	if career.delivery_ready():
 		action.text = "Deliver crop order"
 		return
-	if career.crates > 0 and not career.holding_delivery():
+	if _must_sell_crops():
 		action.text = "Sell %d crate(s)" % career.crates
 	elif state == "empty":
 		var cost: int = career.seed_cost(selected)
 		action.text = "Plant %s · %d coins" % [Career.CROP_NAMES[career.selected_crop],cost]
 		if career.coins < cost:
-			if career.holding_delivery() and not career.plots.has("planted") and not career.plots.has("watered") and not career.plots.has("ripe"):
+			if career.crates > 0:
 				action.text = "Market · sell for seed money"
 			elif not career.plots.has("planted") and not career.plots.has("watered") and not career.plots.has("ripe"):
 				action.text = "Claim starter supplies" if career.coins < 4 else "Choose cheaper seeds"
@@ -3072,7 +3120,7 @@ func _update_hud(note: String = "") -> void:
 			single_plot_button.tooltip_text = "Work only the selected plot"
 			single_plot_button.visible = selected_yard_slot < 0 and selected_building_slot < 0
 			single_plot_button.disabled = busy
-	if career.level() >= 2 and selected_yard_slot < 0 and selected_building_slot < 0 and not busy and not career.can_level_up() and not career.delivery_ready() and (career.crates == 0 or career.holding_delivery()) and state in ["empty","planted","ripe"]:
+	if career.level() >= 2 and selected_yard_slot < 0 and selected_building_slot < 0 and not busy and not career.can_level_up() and not career.delivery_ready() and state in ["empty","planted","ripe"]:
 		var shift := career.tend_plan()
 		var jobs := int(int(shift.harvest)>0)+int(int(shift.water)>0)+int(shift.seeds.size()>0)
 		if jobs > 1 and is_instance_valid(single_plot_button):
@@ -3125,7 +3173,7 @@ func _plot_tip(state: String) -> String:
 	if not career.crop_delivery.is_empty():
 		var order: Dictionary = career.crop_delivery
 		return "Order: %d/%d %s · due day %d" % [career.delivery_stock(),int(order.units),Career.CROP_NAMES[int(order.crop)],int(order.due)]
-	if career.crates > 0:
+	if _must_sell_crops():
 		var quote := career.sale_quote()
 		return "Sell all for %d coins after tax and debt. Compare in Market." % int(quote.net)
 	match state:
@@ -3221,10 +3269,10 @@ func _act(single_plot: bool = false) -> void:
 	if career.delivery_ready():
 		_complete_crop_delivery()
 		return
-	if career.holding_delivery() and career.plots[selected] == "empty" and career.coins < career.seed_cost(selected) and not career.plots.has("planted") and not career.plots.has("watered") and not career.plots.has("ripe"):
+	if career.crates > 0 and career.plots[selected] == "empty" and career.coins < career.seed_cost(selected) and not _must_sell_crops():
 		_open_market()
 		return
-	if career.crates == 0 or career.holding_delivery():
+	if not _must_sell_crops():
 		if not single_plot and career.plots[selected] == "empty" and _can_rover_work(2) and not career.planting_plan(selected).is_empty():
 			_start_farm_work(2,selected)
 			return
@@ -3243,7 +3291,7 @@ func _act(single_plot: bool = false) -> void:
 			note = career.plant_plan(selected)
 		else:
 			note = career.work_plots(batch.state)
-	elif career.crates > 0 and not career.holding_delivery():
+	elif _must_sell_crops():
 		note = career.sell()
 	else:
 		match career.plots[selected]:
@@ -3671,7 +3719,7 @@ func _update_plot_quick_button() -> void:
 	if not is_instance_valid(plot_quick_button):
 		return
 	var available := plot_quick_requested and is_instance_valid(camera) and not driving and not farm_working and not is_instance_valid(overlay) and build_kind.is_empty() and selected_yard_slot < 0 and selected_building_slot < 0 and selected >= 0 and selected < career.plots.size()
-	if not available or career.plots[selected] != "empty" or career.crates > 0 or career.can_level_up() or career.delivery_ready():
+	if not available or career.plots[selected] != "empty" or _must_sell_crops() or career.can_level_up() or career.delivery_ready():
 		plot_quick_button.hide()
 		return
 	var cost: int = career.seed_cost(selected)
@@ -3695,7 +3743,7 @@ func _update_plot_quick_button() -> void:
 func _plant_selected_plot() -> void:
 	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty() or selected_yard_slot >= 0 or selected_building_slot >= 0:
 		return
-	if selected < 0 or selected >= career.plots.size() or career.plots[selected] != "empty" or career.crates > 0 or career.can_level_up() or career.delivery_ready() or career.coins < career.seed_cost(selected):
+	if selected < 0 or selected >= career.plots.size() or career.plots[selected] != "empty" or _must_sell_crops() or career.can_level_up() or career.delivery_ready() or career.coins < career.seed_cost(selected):
 		return
 	_act(true)
 
@@ -3707,7 +3755,7 @@ func _tap_plot(index: int) -> void:
 	selected = index
 	var state: String = career.plots[index]
 	plot_quick_requested = state == "empty" and not already_selected
-	if state == "empty" and already_selected and career.crates == 0 and career.coins >= career.seed_cost(index):
+	if state == "empty" and already_selected and not _must_sell_crops() and career.coins >= career.seed_cost(index):
 		_act(true)
 		return
 	if state == "planted" and career.next_weather() == Career.RAIN:

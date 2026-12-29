@@ -693,7 +693,7 @@ func blend_available(crop: int) -> int:
 	return stock
 
 ## Compare every available recipe with selling the same crops directly.
-func suggest_blend_mix(pack: String = "standard", process: String = "fresh") -> Array:
+func suggest_blend_mix(pack: String = "standard", process: String = "fresh", require_affordable: bool = true) -> Array:
 	var best: Array = []
 	var best_gain := -2147483648
 	for tomato in range(mini(3,blend_available(0))+1):
@@ -701,7 +701,7 @@ func suggest_blend_mix(pack: String = "standard", process: String = "fresh") -> 
 			for rice in range(mini(3,blend_available(2))+1):
 				var mix := [tomato,beans,rice]
 				var quote := blend_quote(mix,pack,process)
-				if quote.is_empty() or not bool(quote.available) or int(quote.fee) > coins:
+				if quote.is_empty() or not bool(quote.available) or (require_affordable and int(quote.fee) > coins):
 					continue
 				var gain := int(quote.extra_value)
 				if gain > best_gain:
