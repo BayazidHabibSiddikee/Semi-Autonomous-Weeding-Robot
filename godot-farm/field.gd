@@ -2581,6 +2581,20 @@ func _fill_blend_batches() -> void:
 		_fill_blend_workshop()
 	)
 	overlay_body.add_child(recipes)
+	var ready: int = career.ready_blend_batches()
+	if ready > 1:
+		var fits: int = career.collectible_blend_batches()
+		var collect_all := _button("Collect to storage · %d" % fits)
+		collect_all.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		collect_all.disabled = fits == 0
+		collect_all.pressed.connect(func() -> void:
+			blend_notice = career.collect_ready_blends()
+			career.save_game()
+			_refresh(blend_notice)
+			_fill_blend_workshop()
+		)
+		overlay_body.add_child(collect_all)
+		overlay_body.add_child(_catalog_label("Ready · %d / Storage free · %d" % [ready,Career.MAX_BLEND_LOTS-career.blend_lots.size()]))
 	if career.blend_jobs.is_empty() and career.blend_lots.is_empty():
 		overlay_body.add_child(_catalog_label("No batches yet. Start a product to begin production."))
 	for index in range(career.blend_jobs.size()):
@@ -3578,7 +3592,10 @@ func _update_hud(note: String = "") -> void:
 				building_manage_button.visible = true
 			elif not pending and kind == "workshop" and current > 0:
 				var ready := _first_ready_blend()
-				if ready >= 0 and career.matches_blend_request(career.blend_jobs[ready].lot) and career.blend_lots.size()+int(career.blend_jobs[ready].count) <= Career.MAX_BLEND_LOTS:
+				if career.ready_blend_batches() > 1:
+					var fits: int = career.collectible_blend_batches()
+					action.text = "Collect ready · %d" % fits if fits > 0 else "Review full storage"
+				elif ready >= 0 and career.matches_blend_request(career.blend_jobs[ready].lot) and career.blend_lots.size()+int(career.blend_jobs[ready].count) <= Career.MAX_BLEND_LOTS:
 					action.text = "Collect for buyer"
 				else:
 					action.text = "Collect and sell" if ready >= 0 else "Make products"
@@ -3795,6 +3812,16 @@ func _act(single_plot: bool = false) -> void:
 				career.save_game()
 				_refresh(note)
 		elif can_use_building and kind == "workshop":
+			if career.ready_blend_batches() > 1:
+				var note: String = career.collect_ready_blends()
+				career.save_game()
+				_refresh(note)
+				_open_blend_workshop()
+				if blend_panel_open:
+					blend_batches_open = true
+					blend_notice = note
+					_fill_blend_workshop()
+				return
 			var ready := _first_ready_blend()
 			if ready >= 0:
 				var buyer: bool = career.matches_blend_request(career.blend_jobs[ready].lot) and career.blend_lots.size()+int(career.blend_jobs[ready].count) <= Career.MAX_BLEND_LOTS

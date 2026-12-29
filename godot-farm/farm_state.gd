@@ -1085,6 +1085,45 @@ func make_blend(title: String, mix: Array, pack: String = "standard", label: Str
 		"gross":int(quote.gross),"fee":int(quote.fee),"day":day})
 	return "%s made. Sell it from the workshop." % name_value
 
+## Count completed batches that fit in storage, in queue order.
+func ready_blend_batches(now: float = -1.0) -> int:
+	if now < 0:
+		now = Time.get_unix_time_from_system()
+	var total := 0
+	for job in blend_jobs:
+		if float(job.ready_at) <= now:
+			total += int(job.count)
+	return total
+
+func collectible_blend_batches() -> int:
+	var space := MAX_BLEND_LOTS - blend_lots.size()
+	var total := 0
+	var now := Time.get_unix_time_from_system()
+	for job in blend_jobs:
+		var count := int(job.count)
+		if float(job.ready_at) <= now and count <= space:
+			total += count
+			space -= count
+	return total
+
+func collect_ready_blends() -> String:
+	var collected := 0
+	var index := 0
+	var now := Time.get_unix_time_from_system()
+	while index < blend_jobs.size():
+		var job: Dictionary = blend_jobs[index]
+		var count := int(job.count)
+		if float(job.ready_at) <= now and blend_lots.size()+count <= MAX_BLEND_LOTS:
+			var before := blend_lots.size()
+			collect_blend(index,false)
+			if blend_lots.size() > before:
+				collected += count
+				continue
+		index += 1
+	if collected == 0:
+		return "No ready batches fit in storage."
+	return "Collected %d batch(es) to storage." % collected
+
 func collect_blend(index: int, sell_now: bool = false) -> String:
 	if index < 0 or index >= blend_jobs.size():
 		return "Production order not found."
