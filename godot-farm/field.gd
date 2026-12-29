@@ -12,6 +12,7 @@ const BUILD_PART_BENEFITS := {
 	"solar":"Less upkeep","tank":"+1 crate","conveyor":"+1 crate",
 	"sorter":"+3% sales","dryer":"+3% sales"
 }
+const BUILD_PAINT_SWATCHES := {"original":"#a3452d","leaf":"#668353","ochre":"#bf913d","clay":"#a85e40","slate":"#566c78"}
 const PLOT_POS := [Vector3(-3,0,-2.7), Vector3(0,0,-2.7), Vector3(3,0,-2.7),
 	Vector3(-3,0,0.5), Vector3(0,0,0.5), Vector3(3,0,0.5),
 	Vector3(-3,0,7.4), Vector3(0,0,7.4), Vector3(3,0,7.4),
@@ -215,6 +216,13 @@ var placement_grid: Node3D
 var placement_marker: Node3D
 var placement_model: Node3D
 var placement_model_key := ""
+var custom_slot := -1
+var custom_modules: Array = []
+var custom_paint := "original"
+var custom_preview: Node3D
+var custom_footer: HBoxContainer
+var custom_old_focus := Vector3.ZERO
+var custom_old_zoom := 1.0
 var yard_brackets := BoxMesh.new()
 var yard_surface := PlaneMesh.new()
 var yard_marks: Array[Mesh] = []
@@ -2631,6 +2639,8 @@ func _draw_buildings() -> void:
 		model.rotation.y = float(item.rotation) * PI/2.0
 		building_root.add_child(model)
 		building_models[int(item.slot)] = model
+		if int(item.slot) == custom_slot:
+			model.hide()
 		if days_left > 0:
 			var tag := Label3D.new()
 			tag.text = _project_clock(int(item.slot))
@@ -3102,28 +3112,134 @@ func _update_rush_button(button: Button, slot: int) -> void:
 	button.disabled = career.coins < cost
 
 func _open_build_customization(slot: int) -> void:
-	if career.slot_building(slot) < 0 or not _open_panel("Customize building"):
+	var index := career.slot_building(slot)
+	if index < 0 or int(career.buildings[index].get("level",0)) < 1 or int(career.buildings[index].get("days_left",0)) > 0 or not _open_panel("Customize building"):
 		return
-	overlay.anchor_top = 0.35 if portrait else 0.25
-	overlay.anchor_bottom = 0.78 if portrait else 0.72
-	var parts := _button("Change parts")
-	parts.pressed.connect(func() -> void:
-		_close_workshop()
-		_open_build_modules(slot)
-	)
+	var building: Dictionary = career.buildings[index]
+	custom_slot = slot
+	custom_modules = career.building_modules(building)
+	custom_paint = str(building.get("paint","original"))
+	custom_old_focus = farm_focus
+	custom_old_zoom = farm_zoom
+	var at := career.building_position(slot)
+	farm_zoom = 0.55
+	# Leave room below the model for the editor controls.
+	var toward_camera := Vector3(10,0,18).normalized()
+	farm_focus = Vector3(at.x,0.45,at.y) + toward_camera * farm_camera_size * farm_zoom * 0.17
+	_apply_farm_camera()
+	if is_instance_valid(building_models.get(slot)):
+		building_models[slot].hide()
+	shade.hide()
+	bottom_panel.hide()
+	overlay.anchor_top = 0.46 if portrait else 0.50
+	overlay.anchor_bottom = 0.97
+	custom_footer = HBoxContainer.new()
+	(overlay.get_child(0) as VBoxContainer).add_child(custom_footer)
+	_fill_build_editor()
+
+func _fill_build_editor(focus_text: String = "") -> void:
+	var index := career.slot_building(custom_slot)
+	if index < 0:
+		return
+	var building: Dictionary = career.buildings[index]
+	var kind := str(building.kind)
+	if is_instance_valid(custom_preview):
+		placement_root.remove_child(custom_preview)
+		custom_preview.queue_free()
+	custom_preview = Buildings.create(kind,custom_paint)
+	_add_build_fittings(custom_preview,{"kind":kind,"modules":custom_modules})
+	custom_preview.position = _yard_world(career.building_position(custom_slot))
+	custom_preview.rotation.y = float(building.rotation)*PI/2.0
+	placement_root.add_child(custom_preview)
+	_clear(overlay_body)
+	overlay_body.add_child(_catalog_label("%s · Spot %d · Preview changes on the farm" % [Career.BUILDINGS[kind].name,custom_slot+1]))
+	var parts := HFlowContainer.new()
 	overlay_body.add_child(parts)
-	var paint := _button("Change paint")
-	paint.pressed.connect(func() -> void:
-		_close_workshop()
-		_open_build_paint(slot)
+	for module in Career.BUILD_MODULES[kind]:
+		var spec: Dictionary = Career.BUILD_MODULES[kind][module]
+		var fitted: bool = module in custom_modules
+		var choice := _button("Remove %s" % spec.name if fitted else "+ %s · %d" % [spec.name,int(spec.cost)])
+		choice.tooltip_text = str(spec.effect)
+		choice.add_theme_font_size_override("font_size",16)
+		if fitted:
+			choice.add_theme_stylebox_override("normal",_style(Color("#c7d9a2"),12))
+		choice.pressed.connect(func() -> void:
+			if module in custom_modules:
+				custom_modules.erase(module)
+			elif custom_modules.size() < Career.MAX_BUILD_MODULES:
+				custom_modules.append(module)
+			_fill_build_editor("+ %s · %d" % [spec.name,int(spec.cost)] if fitted else "Remove %s" % spec.name)
+		)
+		parts.add_child(choice)
+	if not custom_modules.is_empty():
+		var effects: Array[String] = []
+		for module in custom_modules:
+			effects.append(str(Career.BUILD_MODULES[kind][module].effect))
+		overlay_body.add_child(_catalog_label(" ".join(effects)))
+	var paints := HFlowContainer.new()
+	overlay_body.add_child(paints)
+	for finish in Career.BUILD_PAINTS:
+		var choice := _button(str(finish).capitalize())
+		choice.add_theme_font_size_override("font_size",15)
+		var swatch := _style(Color(BUILD_PAINT_SWATCHES[finish]),12)
+		if finish == custom_paint:
+			swatch.border_color = Color("#edc45e")
+			swatch.set_border_width_all(3)
+		choice.add_theme_stylebox_override("normal",swatch)
+		choice.add_theme_color_override("font_color",Color.WHITE)
+		choice.pressed.connect(func() -> void:
+			custom_paint = str(finish)
+			_fill_build_editor(str(finish).capitalize())
+		)
+		paints.add_child(choice)
+	var quote := career.customization_quote(custom_slot,custom_modules,custom_paint)
+	if quote.is_empty():
+		return
+	overlay_body.add_child(_catalog_label("Parts: %d coins · Refund: %d coins" % [quote.cost,quote.refund]))
+	_clear(custom_footer)
+	var apply := _button("Apply changes")
+	apply.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	apply.disabled = not bool(quote.affordable)
+	apply.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	apply.pressed.connect(func() -> void:
+		var note: String = career.customize_building(custom_slot,custom_modules,custom_paint)
+		if note == "Building customized.":
+			career.save_game()
+			_close_workshop()
+			_refresh(note)
 	)
-	overlay_body.add_child(paint)
-	var plan := _button("Save as a plan")
+	custom_footer.add_child(apply)
+	var plan := _button("Save design as plan")
 	plan.pressed.connect(func() -> void:
+		var modules := custom_modules.duplicate()
+		var paint := custom_paint
+		var rotation := int(building.rotation)
 		_close_workshop()
-		_open_save_build_plan(slot)
+		_open_plan_name(str(Career.BUILDINGS[kind].name),func(title: String) -> String:
+			return career.save_build_design(kind,modules,paint,rotation,title)
+		)
 	)
-	overlay_body.add_child(plan)
+	custom_footer.add_child(plan)
+	var focus := _find_page_button(overlay_body,focus_text)
+	if focus != null:
+		focus.grab_focus()
+
+func _close_build_editor() -> void:
+	if custom_slot < 0:
+		return
+	if is_instance_valid(building_models.get(custom_slot)):
+		building_models[custom_slot].show()
+	if is_instance_valid(custom_preview):
+		placement_root.remove_child(custom_preview)
+		custom_preview.queue_free()
+	custom_preview = null
+	custom_footer = null
+	custom_slot = -1
+	custom_modules = []
+	farm_focus = custom_old_focus
+	farm_zoom = custom_old_zoom
+	_apply_farm_camera()
+	bottom_panel.show()
 
 func _add_saved_plans_link(target: int) -> void:
 	if career.build_plans.is_empty():
@@ -5522,6 +5638,7 @@ func _fill_snap_controls() -> void:
 	row.add_child(attach)
 
 func _close_workshop() -> void:
+	_close_build_editor()
 	catalog_open = false
 	catalog_hub = false
 	catalog_project_tags.clear()

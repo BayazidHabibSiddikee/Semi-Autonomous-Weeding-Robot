@@ -1264,6 +1264,38 @@ func paint_building(slot: int, paint: String) -> String:
 	buildings[index].paint = paint
 	return "Building painted."
 
+## Quote a complete edit before changing the building or spending coins.
+func customization_quote(slot: int, modules: Array, paint: String) -> Dictionary:
+	var index := slot_building(slot)
+	if index < 0 or int(buildings[index].get("level",0)) < 1 or int(buildings[index].get("days_left",0)) > 0:
+		return {}
+	var kind := str(buildings[index].kind)
+	if not valid_build_modules(kind,modules) or not paint in BUILD_PAINTS:
+		return {}
+	var current := building_modules(buildings[index])
+	var cost := 0
+	var refund := 0
+	for module in modules:
+		if not module in current:
+			cost += int(BUILD_MODULES[kind][module].cost)
+	for module in current:
+		if not module in modules:
+			refund += floori(float(BUILD_MODULES[kind][module].cost)/2.0)
+	return {"cost":cost,"refund":refund,"affordable":coins+refund >= cost}
+
+func customize_building(slot: int, modules: Array, paint: String) -> String:
+	var quote := customization_quote(slot,modules,paint)
+	if quote.is_empty():
+		return "This building cannot be customized yet."
+	if not bool(quote.affordable):
+		return "Need %d more coins." % (int(quote.cost)-int(quote.refund)-coins)
+	var index := slot_building(slot)
+	coins += int(quote.refund)-int(quote.cost)
+	buildings[index].modules = modules.duplicate()
+	buildings[index].erase("module")
+	buildings[index].paint = paint
+	return "Building customized."
+
 func save_build_plan(slot: int, title: String) -> String:
 	var index := slot_building(slot)
 	if index < 0 or int(buildings[index].get("days_left",0)) > 0 or int(buildings[index].get("level",0)) < 1:

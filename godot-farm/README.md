@@ -49,7 +49,9 @@ or cancel. The yard starts with four spots. At levels 3 and 4, expand it by
 two spots for 110 and 180 coins respectively. Tap a marked expansion area
 or use **Build → Expand yard**. Drag open ground to pan the view. Extra stations reduce upkeep by 10% each; extra
 sheds add one crate per harvested plot. Silo bonuses stack up to 50%.
-Tap a completed building and choose **Customize parts** to fit or remove parts.
+Tap a completed building and choose **Customize** to preview parts and paint
+on the farm. **Apply changes** charges or refunds the quoted amount; closing
+the editor discards the draft. Save a draft as a named plan to reuse it.
 Stations offer solar panels or water tanks, sheds offer conveyors or sorters,
 and silos offer drying fans or solar panels. Parts change upkeep, harvest
 yield or crop sale value. Each building can carry both of its available parts.
