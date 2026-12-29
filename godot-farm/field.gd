@@ -278,6 +278,7 @@ var blend_from_studio := false
 var quick_contract_id := "water_basic"
 var buyer_design_picker := false
 var sale_preview_index := -1
+var sale_quantity := 1
 var drive_for_contract := false
 var quick_options := false
 var quick_edit_options := false
@@ -6395,6 +6396,7 @@ func _open_workshop(show_landing: bool = true) -> void:
 	quick_kit_extra_tools.clear()
 	quick_contracts = false
 	quick_sale = false
+	sale_quantity = 1
 	quick_options = false
 	quick_edit_options = false
 	quick_notice = ""
@@ -6793,7 +6795,7 @@ Daily: %d coins per land unit. Monthly: %d per unit." % [career.area_hectares(),
 	overlay_body.add_child(details)
 	if not career.production_order.is_empty():
 		var order := Label.new()
-		order.text = "Workshop: %s sells when you advance the day." % career.production_order.name
+		order.text = "Workshop: %d × %s sells when you advance the day." % [int(career.production_order.get("quantity",1)),career.production_order.name]
 		order.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		order.add_theme_color_override("font_color",Color("#365c38"))
 		overlay_body.add_child(order)
@@ -7898,7 +7900,7 @@ func _fill_product_sale() -> void:
 	workshop_controls.add_child(title)
 	if sale_preview_index >= 0 and sale_preview_index < career.product_receipts.size():
 		var receipt: Dictionary = career.product_receipts[sale_preview_index]
-		workshop_controls.add_child(_catalog_label("Sale of %s · Day %d · received %d coins." % [receipt.name,int(receipt.get("day",1)),int(receipt.price)]))
+		workshop_controls.add_child(_catalog_label("Sale of %d × %s · Day %d · received %d coins." % [int(receipt.get("quantity",1)),receipt.name,int(receipt.get("day",1)),int(receipt.price)]))
 		var current := _button("Return to current order" if not career.production_order.is_empty() else "Return to current design")
 		current.pressed.connect(func() -> void:
 			sale_preview_index = -1
@@ -7907,7 +7909,7 @@ func _fill_product_sale() -> void:
 		workshop_controls.add_child(current)
 	elif not career.production_order.is_empty():
 		var order: Dictionary = career.production_order
-		workshop_controls.add_child(_catalog_label("%s is in production. Advance the day to receive %d coins." % [order.name,int(order.price)]))
+		workshop_controls.add_child(_catalog_label("%d × %s in production. Advance the day to receive %d coins." % [int(order.get("quantity",1)),order.name,int(order.price)]))
 		var deliver := _button("Advance day · %d upkeep" % career.upkeep_today())
 		deliver.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		deliver.pressed.connect(func() -> void:
@@ -7924,15 +7926,42 @@ func _fill_product_sale() -> void:
 		if quote.is_empty():
 			workshop_controls.add_child(_catalog_label("Open a tested design to produce a copy."))
 		else:
-			workshop_controls.add_child(_catalog_label("Copy of %s" % career.design_name(career.active_design_id)))
+			workshop_controls.add_child(_catalog_label("Produce %s" % career.design_name(career.active_design_id)))
+			var quantity_row := HBoxContainer.new()
+			workshop_controls.add_child(quantity_row)
+			var less := _button("−")
+			less.disabled = sale_quantity <= 1
+			less.pressed.connect(func() -> void:
+				sale_quantity = maxi(1,sale_quantity-1)
+				_fill_workshop()
+			)
+			quantity_row.add_child(less)
+			var amount := Label.new()
+			amount.text = "1 copy" if sale_quantity == 1 else "%d copies" % sale_quantity
+			amount.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			amount.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			amount.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			amount.add_theme_color_override("font_color",Color("#203829"))
+			quantity_row.add_child(amount)
+			var more := _button("+")
+			more.disabled = sale_quantity >= 3
+			more.pressed.connect(func() -> void:
+				sale_quantity = mini(3,sale_quantity+1)
+				_fill_workshop()
+			)
+			quantity_row.add_child(more)
+			var total_cost := int(quote.cost)*sale_quantity
+			var total_price := int(quote.price)*sale_quantity
+			var total_tax := int(quote.tax)*sale_quantity
 			workshop_controls.add_child(_catalog_label("Fabrication %d · tax %d · receive %d · margin %d coins before upkeep." % [
-				int(quote.cost),int(quote.tax),int(quote.price),int(quote.price)-int(quote.cost)]))
+				total_cost,total_tax,total_price,total_price-total_cost]))
 			workshop_controls.add_child(_catalog_label("Production uses a copy of your design. Advance the day to receive payment."))
-			var produce := _button("Produce copy · %d coins" % int(quote.cost))
-			produce.disabled = career.coins < int(quote.cost)
+			var produce := _button("Produce %d · %d coins" % [sale_quantity,total_cost])
+			produce.disabled = career.coins < total_cost
 			produce.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 			produce.pressed.connect(func() -> void:
-				var note: String = career.order_production()
+				var note: String = career.order_production("",sale_quantity)
+				sale_quantity = 1
 				career.save_game()
 				_fill_workshop()
 				_workshop_note(note)
@@ -7942,7 +7971,7 @@ func _fill_product_sale() -> void:
 		workshop_controls.add_child(_catalog_label("Recent sales"))
 		for index in range(career.product_receipts.size()):
 			var receipt: Dictionary = career.product_receipts[index]
-			var detail := "%s · Day %d · received %d coins" % [receipt.name,int(receipt.get("day",1)),int(receipt.price)]
+			var detail := "%d × %s · Day %d · received %d coins" % [int(receipt.get("quantity",1)),receipt.name,int(receipt.get("day",1)),int(receipt.price)]
 			if receipt.has("design"):
 				detail += " · %s finish" % str(receipt.design.paint).capitalize()
 			workshop_controls.add_child(_catalog_label(detail))
@@ -7957,6 +7986,7 @@ func _fill_product_sale() -> void:
 	var back := _button("Back to products" if quick_hub else "Back to design")
 	back.pressed.connect(func() -> void:
 		quick_sale = false
+		sale_quantity = 1
 		_fill_workshop()
 	)
 	workshop_controls.add_child(back)

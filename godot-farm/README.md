@@ -278,8 +278,9 @@ Only one production order can run at a time. The accepted name and payout
 are saved with the order even if the design is edited later.
 Open **My products** to preview saved rovers and jump to editing, testing,
 deployment or selling. Use **Sell a copy** on a tested design to see its
-production quote. Product
-sales also lets you inspect the saved 3D design of a past sale.
+production quote. Choose one to three copies to produce together; the quote
+shows the total cost, sale price and tax. Product sales also lets you inspect
+the saved 3D design of a past sale.
 
 Rover frames, wheel treads, sensors and tools use shared procedural meshes
 in the workshop, on the farm and during drive tests. Each part type is cached

@@ -291,9 +291,11 @@ func production_quote() -> Dictionary:
 	var tax := ceili(float(gross) * rate)
 	return {"cost":cost, "price":gross-tax, "tax":tax}
 
-func order_production(contract_id: String = "") -> String:
+func order_production(contract_id: String = "", quantity: int = 1) -> String:
 	if not production_order.is_empty():
 		return "A rover is already in production."
+	if quantity < 1 or quantity > 3 or (not contract_id.is_empty() and quantity != 1):
+		return "Choose one to three copies, or one for a buyer job."
 	if not contract_id.is_empty():
 		var gap := contract_fit(contract_id)
 		if not gap.is_empty():
@@ -301,16 +303,17 @@ func order_production(contract_id: String = "") -> String:
 	var quote := contract_quote(contract_id) if not contract_id.is_empty() else production_quote()
 	if quote.is_empty():
 		return "Verify this rover before producing it."
-	if coins < int(quote.cost):
-		return "Need %d more coins for production." % (int(quote.cost) - coins)
-	coins -= int(quote.cost)
-	production_order = {"name":design_name(active_design_id),"price":int(quote.price),
-		"cost":int(quote.cost),"tax":int(quote.tax),
+	var cost := int(quote.cost)*quantity
+	if coins < cost:
+		return "Need %d more coins for production." % (cost - coins)
+	coins -= cost
+	production_order = {"name":design_name(active_design_id),"price":int(quote.price)*quantity,
+		"cost":cost,"tax":int(quote.tax)*quantity,"quantity":quantity,
 		"design":{"assembly":assembly.duplicate(true),"controller":controller,
 			"program":program.duplicate(),"paint":design_paint(active_design_id)}}
 	if not contract_id.is_empty():
 		production_order["contract"] = contract_id
-	return "Production started. Advance the day to sell your rover."
+	return "Production started. Advance the day to sell %d rover(s)." % quantity
 var rules: Dictionary = {}
 
 func _init() -> void:
@@ -613,7 +616,7 @@ func advance_day() -> String:
 	if not production_order.is_empty():
 		var revenue := int(production_order.price)
 		coins += revenue
-		product_note = " Sold %s for %d coins." % [production_order.name, revenue]
+		product_note = " Sold %d × %s for %d coins." % [int(production_order.get("quantity",1)),production_order.name,revenue]
 		var receipt := production_order.duplicate(true)
 		receipt["day"] = day
 		product_receipts.push_front(receipt)
@@ -2489,6 +2492,8 @@ func _clean_product_record(value: Variant) -> Dictionary:
 		record["cost"] = clampi(int(value.cost),0,100000)
 	if value.has("tax"):
 		record["tax"] = clampi(int(value.tax),0,100000)
+	if value.has("quantity"):
+		record["quantity"] = clampi(int(value.quantity),1,3)
 	if value.has("day"):
 		record["day"] = maxi(1,int(value.day))
 	if BUYER_CONTRACTS.has(str(value.get("contract",""))):
