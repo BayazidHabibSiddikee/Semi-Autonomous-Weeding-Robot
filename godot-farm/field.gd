@@ -9811,6 +9811,30 @@ func _fill_machine_hub() -> void:
 			"Harvest claw · collects ripe crops.",
 			"Seed hopper · plants affordable empty plots."]
 		studio_intro.add_child(_catalog_label(descriptions[quick_tool_choice]))
+		studio_intro.add_child(_catalog_label("Build style"))
+		var styles := [
+			{"name":"Light","frame":0,"drive":0,"sensor":0,"detail":"Light frame and wheels"},
+			{"name":"Grip","frame":1,"drive":1,"sensor":0,"detail":"Steel frame and wide wheels"},
+			{"name":"Lidar","frame":1,"drive":1,"sensor":1,"detail":"Wide wheels and longer range sensing"}]
+		var styles_row := HBoxContainer.new()
+		studio_intro.add_child(styles_row)
+		var style_detail := "Custom parts"
+		for style in styles:
+			var style_cost: int = career.starter_rover_cost(quick_tool_choice,int(style.frame),int(style.drive),int(style.sensor),quick_kit_extra_tools)
+			var pick := _button("%s\n%d coins" % [style.name,style_cost])
+			pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			pick.tooltip_text = str(style.detail)
+			var chosen: bool = int(quick_part_choices.frame) == int(style.frame) and int(quick_part_choices.drive) == int(style.drive) and int(quick_part_choices.sensor) == int(style.sensor)
+			if chosen:
+				style_detail = str(style.detail)
+				pick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+			pick.pressed.connect(func() -> void:
+				for category in ["frame","drive","sensor"]:
+					quick_part_choices[category] = int(style[category])
+				_fill_workshop()
+			)
+			styles_row.add_child(pick)
+		studio_intro.add_child(_catalog_label(style_detail))
 		var extra := _button("Hide extra tools" if quick_kit_tools else "Add tools · %d/3 selected" % (1+quick_kit_extra_tools.size()))
 		extra.pressed.connect(func() -> void:
 			quick_kit_tools = not quick_kit_tools
@@ -9836,8 +9860,7 @@ func _fill_machine_hub() -> void:
 				)
 				studio_intro.add_child(toggle)
 		var profile: Dictionary = career.rover_profile(career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools),career.controller)
-		if not bool(profile.overloaded) and bool(profile.stable):
-			studio_intro.add_child(_catalog_label("Ready to build · Choose the tools your rover will carry."))
+
 		var cost: int = career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 		if bool(profile.overloaded):
 			studio_intro.add_child(_catalog_label("The frame cannot carry these parts. Choose a stronger frame or lighter wheels."))
@@ -9868,7 +9891,7 @@ func _fill_machine_hub() -> void:
 		)
 		rover_name.focus_exited.connect(career.save_game)
 		workshop_controls.add_child(rover_name)
-		workshop_controls.add_child(_catalog_label("Your selected kit costs %d coins. Build it for a drive test, or place each part yourself." % cost))
+
 		var options := _button("Hide part options" if quick_kit_options else "Choose parts and paint")
 		options.pressed.connect(func() -> void:
 			quick_kit_options = not quick_kit_options
@@ -9880,24 +9903,6 @@ func _fill_machine_hub() -> void:
 		workshop_controls.add_child(hand_build)
 		if quick_kit_options:
 			_add_daily_work_control(workshop_controls)
-			workshop_controls.add_child(_catalog_label("Build style · choose parts together"))
-			var styles := [
-				{"name":"Light","frame":0,"drive":0,"sensor":0},
-				{"name":"Field grip","frame":1,"drive":1,"sensor":0},
-				{"name":"Range sensing","frame":1,"drive":1,"sensor":1}]
-			var style_row := HFlowContainer.new()
-			workshop_controls.add_child(style_row)
-			for style in styles:
-				var style_cost: int = career.starter_rover_cost(quick_tool_choice,int(style.frame),int(style.drive),int(style.sensor),quick_kit_extra_tools)
-				var pick := _button("%s · %d" % [style.name,style_cost])
-				if int(quick_part_choices.frame) == int(style.frame) and int(quick_part_choices.drive) == int(style.drive) and int(quick_part_choices.sensor) == int(style.sensor):
-					pick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-				pick.pressed.connect(func() -> void:
-					for category in ["frame","drive","sensor"]:
-						quick_part_choices[category] = int(style[category])
-					_fill_workshop()
-				)
-				style_row.add_child(pick)
 			workshop_controls.add_child(_catalog_label("%.0f kg · Frame load %.0f/%.0f kg" % [profile.mass,profile.payload,profile.capacity]))
 			workshop_controls.add_child(_catalog_label(_balance_summary(profile)))
 			_add_balance_toggle(workshop_controls)
