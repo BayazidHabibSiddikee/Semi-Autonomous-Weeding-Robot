@@ -1,5 +1,6 @@
 import rules from '../../godot-farm/farm_rules.json';
 import { isRoverPart, layoutIssue, layoutReady, partCost, starterLayout, type RoverPart } from './roverLayout';
+import { nearestYard, snapYard, yardValid, type YardPoint } from './farmYard';
 
 export const SNAPSHOT = 'agrifarma-career-snapshot-v1';
 export const PENDING = 'agrifarma-career-pending-v1';
@@ -15,7 +16,7 @@ export const BUILDINGS = {
   workshop: { name: 'Produce workshop', cost: 90, level: 3, effect: 'Make crop blends in the 3D farm.' },
 } as const;
 export type BuildingKind = keyof typeof BUILDINGS;
-type Building = {
+export type Building = {
   kind: BuildingKind; slot: number; rotation: number; level: number; paint: string;
   position?: number[]; modules?: string[]; pending_level?: number; days_left?: number;
   ready_at?: number; project_paid?: number; [key: string]: unknown;
@@ -134,7 +135,8 @@ export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index
   { type: 'region'; region: string } |
   { type: 'offer'; crop: number } | { type: 'cancel' | 'deliver' } |
   { type: 'yard' } |
-  { type: 'build'; kind: BuildingKind; paint: string; modules: string[] } |
+  { type: 'build'; kind: BuildingKind; paint: string; modules: string[]; position?: YardPoint; rotation?: number } |
+  { type: 'move'; slot: number; position: YardPoint; rotation: number } |
   { type: 'upgrade'; slot: number } |
   { type: 'layout'; name: string; parts: RoverPart[]; editId?: number } |
   { type: 'design'; name: string; frame: number; drive: number; sensor: number; tool: number };
@@ -249,19 +251,20 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       const cost = spec.cost + action.modules.reduce((n,m)=>n+allowed[action.kind][m],0);
       if (c.coins < cost) return fail('Not enough coins.');
       if (!['original','leaf','ochre','clay','slate'].includes(action.paint)) return fail('Choose a finish.');
-      const centers = [[-4.5,-6.25],[-1.5,-6.25],[1.5,-6.25],[4.5,-6.25],[-4.5,-9.35],[-1.5,-9.35],[1.5,-9.35],[4.5,-9.35]];
-      const origin = (b: Building) => b.position ?? centers[b.slot];
-      const candidates: number[][] = [];
-      for (let x=0;x<19;x++) for (let z=-1;z<9;z++) candidates.push([-4.5+x*.5,-6.25-z*.5]);
-      candidates.sort((a,b)=>Math.hypot(a[0]-centers[slot][0],a[1]-centers[slot][1])-Math.hypot(b[0]-centers[slot][0],b[1]-centers[slot][1]));
-      const at = candidates.find(([x,z])=>x-.98>=-5.6 && x+.98<=5.6 && z-.85>=(slots>4?-10.85:-7.8) && z+.85<=-4.7 &&
-        c.buildings.every(b=>{ const [bx,bz]=origin(b); const odd=b.rotation%2!==0;
-          return Math.abs(x-bx)>=.98+(odd ? .85 : .98)+.12 || Math.abs(z-bz)>=.85+(odd ? .98 : .85)+.12; }));
-      if (!at) return fail('No room in the building yard.');
+      const rotation=action.rotation ?? 0;
+      const at=action.position ?? nearestYard(c.buildings,slots>4,rotation,-1,[-4.5+(slot%4)*3,slot>=4?-9.25:-6.25]);
+      if (!at || !yardValid(at,rotation,c.buildings,slots>4) ||
+        snapYard(...at).some((v,n)=>v!==at[n])) return fail('Choose a clear spot inside the yard.');
       c.coins -= cost;
-      c.buildings.push({kind:action.kind,slot,rotation:0,level:0,paint:action.paint,modules:action.modules,
+      c.buildings.push({kind:action.kind,slot,rotation,level:0,paint:action.paint,modules:action.modules,
         position:at,pending_level:1,days_left:1,ready_at:Date.now()/1000+60,project_paid:cost});
       message = 'Construction started.'; break;
+    }
+    case 'move': {
+      const b=c.buildings.find(x=>x.slot===action.slot), at=action.position;
+      if (!b || !yardValid(at,action.rotation,c.buildings,Number(c.yard_expansions??0)>0,action.slot) ||
+        snapYard(...at).some((v,n)=>v!==at[n])) return fail('Choose a clear spot inside the yard.');
+      b.position=at; b.rotation=action.rotation; message='Building moved.'; break;
     }
     case 'upgrade': {
       const b = c.buildings.find(x=>x.slot===action.slot);

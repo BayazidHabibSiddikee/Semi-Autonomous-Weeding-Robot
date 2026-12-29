@@ -1,0 +1,35 @@
+export type YardPoint = [number, number];
+type Structure = { slot: number; rotation: number; position?: number[] };
+
+const centers: YardPoint[] = [[-4.5,-6.25],[-1.5,-6.25],[1.5,-6.25],[4.5,-6.25],
+  [-4.5,-9.35],[-1.5,-9.35],[1.5,-9.35],[4.5,-9.35]];
+export function yardCenter(b: Structure): YardPoint {
+  return b.position?.length === 2 ? [b.position[0],b.position[1]] : centers[b.slot] ?? centers[0];
+}
+export function yardHalf(rotation: number): YardPoint { return rotation % 2 ? [.85,.98] : [.98,.85]; }
+export function yardValid(point: YardPoint, rotation: number, buildings: Structure[], expanded: boolean, ignore = -1): boolean {
+  const [x,z]=point, [hx,hz]=yardHalf(rotation);
+  if (![x,z].every(Number.isFinite) || !Number.isInteger(rotation) || rotation<0 || rotation>3 ||
+    x-hx < -5.6 || x+hx > 5.6 || z-hz < (expanded ? -10.85 : -7.8) || z+hz > -4.7) return false;
+  return buildings.every(b=>{
+    if (b.slot===ignore) return true;
+    const [bx,bz]=yardCenter(b), [ox,oz]=yardHalf(b.rotation);
+    return Math.abs(x-bx)>=hx+ox+.12 || Math.abs(z-bz)>=hz+oz+.12;
+  });
+}
+export function yardPositions(): YardPoint[] {
+  const points: YardPoint[]=[];
+  for(let x=0;x<19;x++) for(let z=-1;z<9;z++) points.push([-4.5+x*.5,-6.25-z*.5]);
+  return points;
+}
+export function snapYard(x: number,z: number): YardPoint {
+  return [-4.5+Math.round((x+4.5)*2)/2,-6.25+Math.round((z+6.25)*2)/2];
+}
+export function nearestYard(buildings: Structure[], expanded: boolean, rotation=0, ignore=-1, preferred: YardPoint=[-4.5,-6.25]): YardPoint | null {
+  const points=yardPositions().filter(p=>yardValid(p,rotation,buildings,expanded,ignore));
+  points.sort((a,b)=>Math.hypot(a[0]-preferred[0],a[1]-preferred[1])-Math.hypot(b[0]-preferred[0],b[1]-preferred[1]));
+  return points[0] ?? null;
+}
+export function yardMapPosition([x,z]: YardPoint): YardPoint {
+  return [240+(x+4.5)*32-(z+6.25)*8,117+(z+6.25)*11];
+}
