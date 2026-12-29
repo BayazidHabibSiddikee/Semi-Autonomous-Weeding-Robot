@@ -26,6 +26,7 @@ const PLOT_POS := [Vector3(-3,0,-2.7), Vector3(0,0,-2.7), Vector3(3,0,-2.7),
 var career := Career.new()
 var selected := 0
 var selected_yard_slot := -1
+var yard_suggested_kind := ""
 var selected_building_slot := -1
 var yard_selection := Node3D.new()
 var soil_moisture := 0.35
@@ -1398,6 +1399,8 @@ func _create_hud() -> void:
 	building_manage_button.pressed.connect(func() -> void:
 		if selected_building_slot >= 0:
 			_open_build_catalog(selected_building_slot)
+		elif selected_yard_slot >= 0:
+			_open_build_catalog(-1,selected_yard_slot)
 	)
 	buttons.add_child(building_manage_button)
 	more_button = _button("More")
@@ -2703,6 +2706,7 @@ func _offer_first_blend() -> bool:
 	return types >= 2
 
 func _update_hud(note: String = "") -> void:
+	yard_suggested_kind = ""
 	if is_instance_valid(building_upgrade_button):
 		building_upgrade_button.hide()
 	if is_instance_valid(single_plot_button):
@@ -2755,6 +2759,7 @@ func _update_hud(note: String = "") -> void:
 	heading.disabled = busy or not build_kind.is_empty()
 	if is_instance_valid(building_manage_button):
 		building_manage_button.visible = false
+		building_manage_button.text = "Options"
 		building_manage_button.disabled = busy
 	if is_instance_valid(seeds_button):
 		seeds_button.visible = career.level() >= 2 and state == "empty" and career.crates == 0 and selected_yard_slot < 0 and selected_building_slot < 0 and not career.can_level_up() and not career.delivery_ready()
@@ -2836,6 +2841,14 @@ func _update_hud(note: String = "") -> void:
 		instruction.text = "Building spot %d" % (selected_yard_slot+1)
 		message.text = "Expand the yard to open more spots." if locked else "Choose a building for this spot."
 		action.text = "View yard expansion" if locked else "Choose building"
+		var suggestion := _yard_build_suggestion(selected_yard_slot) if not locked else {}
+		if not suggestion.is_empty():
+			yard_suggested_kind = str(suggestion.kind)
+			var spec: Dictionary = Career.BUILDINGS[suggestion.kind]
+			action.text = "Build %s · %d" % [spec.name,spec.cost]
+			message.text = str(spec.effect)
+			building_manage_button.text = "All buildings"
+			building_manage_button.visible = true
 		return
 	if career.can_level_up():
 		action.text = "Level up · %d" % (career.level()+1)
@@ -3012,6 +3025,15 @@ func _act(single_plot: bool = false) -> void:
 	if selected_yard_slot >= 0:
 		if selected_yard_slot >= career.open_build_slots():
 			_open_yard_expansion()
+		elif not yard_suggested_kind.is_empty():
+			var slot := selected_yard_slot
+			var note: String = career.place_building(yard_suggested_kind,slot,0,false,-1,[],"original",career.yard_center(slot))
+			if note.ends_with("started. It will finish automatically."):
+				career.save_game()
+				_clear_yard_selection()
+				_refresh(note)
+			else:
+				_refresh(note)
 		else:
 			_open_build_catalog(-1,selected_yard_slot)
 		return
@@ -3808,6 +3830,25 @@ func _catalog_label(text: String) -> Label:
 
 ## Building models form a compact palette with an automatic clear spot.
 ## Suggest the next useful building while keeping the full catalog available.
+## Offer one affordable, missing building directly on a selected empty spot.
+func _yard_build_suggestion(slot: int) -> Dictionary:
+	if slot < 0 or slot >= career.open_build_slots() or career.slot_building(slot) >= 0 or career.builders_available() == 0:
+		return {}
+	if not career.yard_position_valid(career.yard_center(slot),0):
+		return {}
+	var best := ""
+	var best_score := -1
+	for kind in Career.BUILDINGS:
+		var spec: Dictionary = Career.BUILDINGS[kind]
+		if career.has_building(kind) or career.level() < int(spec.level) or career.coins < int(spec.cost):
+			continue
+		# The workshop opens the player's own product recipes.
+		var score := 1 + (1 if kind == "workshop" else 0)
+		if score > best_score:
+			best = str(kind)
+			best_score = score
+	return {"kind":best} if not best.is_empty() else {}
+
 func _recommended_building() -> String:
 	var best := "irrigation"
 	var best_score := -1
