@@ -6336,7 +6336,7 @@ func _fill_build_modules(slot: int) -> void:
 	var building: Dictionary = career.buildings[index]
 	var kind: String = building.kind
 	var fitted: Array = career.building_modules(building)
-	overlay_body.add_child(_catalog_label("%s · Spot %d · %d/%d parts" % [Career.BUILDINGS[kind].name,slot+1,fitted.size(),Career.MAX_BUILD_MODULES]))
+	overlay_body.add_child(_catalog_label("%s · Spot %d · %d/%d parts" % [Career.BUILDINGS[kind].name,slot+1,fitted.size(),career.build_module_limit(kind)]))
 	for module in Career.BUILD_MODULES[kind]:
 		var spec: Dictionary = Career.BUILD_MODULES[kind][module]
 		var row := VBoxContainer.new()
@@ -6961,7 +6961,15 @@ func _fitting_sides_label(kind: String, modules: Array) -> String:
 		front = str(Career.BUILD_MODULES[kind][modules[0]].name)
 	if modules.size() > 1:
 		back = str(Career.BUILD_MODULES[kind][modules[1]].name)
-	return "Front: %s · Back: %s" % [front,back]
+	var side := str(Career.BUILD_MODULES[kind][modules[2]].name) if modules.size() > 2 else "Empty"
+	var text := "Front: %s · Back: %s" % [front,back]
+	return text + (" · Side: %s" % side if career.build_module_limit(kind) > 2 else "")
+
+## Cycle fittings through their physical mounts without changing their cost.
+func _rotate_fittings(modules: Array) -> void:
+	if modules.size() > 1:
+		var first: Variant = modules.pop_front()
+		modules.append(first)
 
 func _open_build_customization(slot: int) -> void:
 	var index := career.slot_building(slot)
@@ -7007,7 +7015,7 @@ func _fill_build_editor(focus_text: String = "") -> void:
 	placement_root.add_child(custom_preview)
 	_clear(overlay_body)
 	overlay_body.add_child(_catalog_label("%s · Spot %d · Preview changes on the farm" % [Career.BUILDINGS[kind].name,custom_slot+1]))
-	overlay_body.add_child(_catalog_label("Fittings · %d/%d selected" % [custom_modules.size(),Career.MAX_BUILD_MODULES]))
+	overlay_body.add_child(_catalog_label("Fittings · %d/%d selected" % [custom_modules.size(),career.build_module_limit(kind)]))
 	overlay_body.add_child(_catalog_label(_fitting_sides_label(kind,custom_modules)))
 	var parts: Container = VBoxContainer.new() if portrait else HBoxContainer.new()
 	overlay_body.add_child(parts)
@@ -7046,11 +7054,11 @@ func _fill_build_editor(focus_text: String = "") -> void:
 		)
 		info.add_child(choice)
 		info.add_child(_catalog_label(str(spec.effect)))
-	if custom_modules.size() == 2:
-		var swap := _button("Swap fitting sides")
-		swap.tooltip_text = "Move the two fittings to opposite sides of the building"
+	if custom_modules.size() > 1:
+		var swap := _button("Rotate fittings")
+		swap.tooltip_text = "Move fittings to the next mount"
 		swap.pressed.connect(func() -> void:
-			custom_modules.reverse()
+			_rotate_fittings(custom_modules)
 			_fill_build_editor("SwapFittings")
 		)
 		swap.name = "SwapFittings"
@@ -7411,6 +7419,7 @@ func _building_recipes(kind: String) -> Array[Dictionary]:
 		recipes.append({"name":str(spec.name),"modules":[str(module)]})
 	if kind == "workshop":
 		recipes.append({"name":"Production pair","modules":["mixer","packer"]})
+		recipes.append({"name":"Full workshop","modules":["mixer","packer","solar"]})
 	elif Career.BUILD_MODULES[kind].size() == 2:
 		recipes.append({"name":"Both fittings","modules":Career.BUILD_MODULES[kind].keys()})
 	return recipes
@@ -7524,7 +7533,7 @@ func _fill_plan_presets(kind: String, modules: Array) -> void:
 		recipes.add_child(recipe_button)
 
 func _fill_plan_fittings(kind: String, modules: Array) -> void:
-	plan_edit_controls.add_child(_catalog_label("Fittings · %d/%d" % [modules.size(),Career.MAX_BUILD_MODULES]))
+	plan_edit_controls.add_child(_catalog_label("Fittings · %d/%d" % [modules.size(),career.build_module_limit(kind)]))
 	plan_edit_controls.add_child(_catalog_label(_fitting_sides_label(kind,modules)))
 	var fittings := HFlowContainer.new()
 	plan_edit_controls.add_child(fittings)
@@ -7547,12 +7556,12 @@ func _fill_plan_fittings(kind: String, modules: Array) -> void:
 			_refresh_build_plan_editor("Module_" + str(module))
 		)
 		fittings.add_child(choice)
-	if modules.size() == 2:
-		var swap := _button("Swap fitting sides")
+	if modules.size() > 1:
+		var swap := _button("Rotate fittings")
 		swap.name = "SwapPlanFittings"
-		swap.tooltip_text = "Move the two fittings to opposite sides of the building"
+		swap.tooltip_text = "Move fittings to the next mount"
 		swap.pressed.connect(func() -> void:
-			plan_draft.modules.reverse()
+			_rotate_fittings(plan_draft.modules)
 			_refresh_build_plan_editor("SwapPlanFittings")
 		)
 		plan_edit_controls.add_child(swap)
@@ -7811,7 +7820,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	_fit_placement_drawer()
 	var drawer_layout := VBoxContainer.new()
 	placement_drawer.add_child(drawer_layout)
-	placement_drawer_title = _catalog_label("Fittings · 0/%d" % Career.MAX_BUILD_MODULES)
+	placement_drawer_title = _catalog_label("Fittings · 0/%d" % career.build_module_limit(kind))
 	drawer_layout.add_child(placement_drawer_title)
 	var drawer_scroll := ScrollContainer.new()
 	drawer_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -7847,12 +7856,11 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		placement_summary = _catalog_label("")
 		placement_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		placement_details.add_child(placement_summary)
-		placement_swap_button = _button("Swap front / back")
-		placement_swap_button.tooltip_text = "Exchange the two fitting positions in the preview."
+		placement_swap_button = _button("Rotate fittings")
+		placement_swap_button.tooltip_text = "Move fittings to the next mount in the preview."
 		placement_swap_button.pressed.connect(func() -> void:
-			if build_parts.size() == 2:
-				build_parts.reverse()
-				_sync_placement_parts()
+			_rotate_fittings(build_parts)
+			_sync_placement_parts()
 		)
 		placement_details.add_child(placement_swap_button)
 		var edit_fittings := _button("Edit individual fittings")
@@ -7964,16 +7972,15 @@ func _rotate_placement() -> void:
 
 func _sync_placement_parts() -> void:
 	if is_instance_valid(placement_drawer_title):
-		placement_drawer_title.text = "Fittings · %d/%d" % [build_parts.size(),Career.MAX_BUILD_MODULES]
+		placement_drawer_title.text = "Fittings · %d/%d" % [build_parts.size(),career.build_module_limit(build_kind)]
 	if is_instance_valid(placement_summary):
 		var effects: Array[String] = []
 		for module in build_parts:
 			effects.append(str(Career.BUILD_MODULES[build_kind][module].effect))
 		placement_summary.text = " ".join(effects) if not effects.is_empty() else str(Career.BUILDINGS[build_kind].effect)
 	if is_instance_valid(placement_swap_button):
-		placement_swap_button.visible = build_parts.size() == 2
-		if build_parts.size() == 2:
-			placement_swap_button.text = "Swap %s / %s" % [Career.BUILD_MODULES[build_kind][build_parts[0]].name,Career.BUILD_MODULES[build_kind][build_parts[1]].name]
+		placement_swap_button.visible = build_parts.size() > 1
+		placement_swap_button.text = "Rotate fittings"
 	for recipe in placement_recipes:
 		(recipe.button as Button).set_pressed_no_signal(recipe.parts == build_parts)
 	var modules: Array = Career.BUILD_MODULES[build_kind].keys()
@@ -8220,7 +8227,7 @@ func _draw_placement() -> void:
 	elif placement_aligned:
 		build_hint.text = "Aligned to a nearby building · Use arrows or D-pad for exact steps."
 	elif not build_parts.is_empty() and not build_moving:
-		build_hint.text = "Parts %d/%d · %s" % [build_parts.size(),Career.MAX_BUILD_MODULES,build_part_tip]
+		build_hint.text = "Parts %d/%d · %s" % [build_parts.size(),career.build_module_limit(build_kind),build_part_tip]
 	else:
 		build_hint.text = "Drag to position · Arrows / D-pad for small steps."
 	if valid and build_kind in ["workshop","silo"]:

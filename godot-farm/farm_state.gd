@@ -120,11 +120,15 @@ var machines: Array = []
 var buildings: Array = []
 var yard_expansions := 0
 
-const MAX_BUILD_MODULES := 2
+const MAX_BUILD_MODULES := 3
 const MAX_BUILD_PLANS := 8
 var build_plans: Array = []
 var pinned_build_plan := ""
 var completed_on_load: Array[int] = []
+
+## Each structure exposes only its own fittings; the workshop has a third mount.
+func build_module_limit(kind: String) -> int:
+	return mini(MAX_BUILD_MODULES,BUILD_MODULES[kind].size()) if BUILD_MODULES.has(kind) else 0
 
 ## Accept the old single-part save format as well as the current list.
 func building_modules(building: Dictionary) -> Array:

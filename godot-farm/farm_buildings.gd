@@ -78,7 +78,11 @@ static func add_module(root: Node3D, module: String, slot: int = 0) -> void:
 		return
 	if slot > 0:
 		var mount := Node3D.new()
-		mount.rotation.y = PI
+		# Front, back, then right side. Keep the third fitting on the
+		# workshop perimeter rather than overlapping the back mount.
+		mount.rotation.y = PI if slot == 1 else PI / 2.0
+		if slot == 2:
+			mount.position.x = 0.16
 		root.add_child(mount)
 		root = mount
 	var steel := Models.material(Color("#829392"),0.5,0.65)
