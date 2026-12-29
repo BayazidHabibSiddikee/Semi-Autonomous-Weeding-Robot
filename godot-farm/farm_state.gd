@@ -74,6 +74,16 @@ var daily_planted := 0
 var daily_harvested := 0
 var daily_created := 0
 var daily_claimed: Dictionary = {}
+# Career rewards are claimed in order; work completed early is remembered.
+const CAREER_STEPS := [
+	{"id":"level","title":"Grow your farm","detail":"Sell crops and reach farm level 2.","reward":12,"action":"level"},
+	{"id":"workshop","title":"Open a produce workshop","detail":"Build a workshop in your yard and let construction finish.","reward":20,"action":"workshop"},
+	{"id":"custom","title":"Build your own structure","detail":"Design a building with at least one fitted part and place it in the yard.","reward":20,"action":"build"},
+	{"id":"product","title":"Sell your own product","detail":"Make a product in the workshop and sell a batch.","reward":30,"action":"blend"},
+	{"id":"rover","title":"Deploy your own rover","detail":"Assemble a rover, drive it in the studio and deploy it to the farm.","reward":40,"action":"rover"}
+]
+var career_claimed := 0
+var career_events: Dictionary = {}
 var crates := 0
 var runs := 0
 var region := "Bangladesh"
@@ -394,6 +404,25 @@ func select_crop(crop: int) -> bool:
 
 func level() -> int:
 	return clampi(rank_floor,1,LEVEL_SALES.size())
+
+func career_milestone() -> Dictionary:
+	if career_claimed >= CAREER_STEPS.size():
+		return {}
+	return CAREER_STEPS[career_claimed]
+
+func career_milestone_ready() -> bool:
+	var step := career_milestone()
+	if step.is_empty():
+		return false
+	return level() >= 2 if str(step.id) == "level" else bool(career_events.get(str(step.id),false))
+
+func claim_career_milestone() -> String:
+	var step := career_milestone()
+	if step.is_empty() or not career_milestone_ready():
+		return "Finish the current career step first."
+	career_claimed += 1
+	coins += int(step.reward)
+	return "Career step complete · +%d coins." % int(step.reward)
 
 ## Jobs use the level at the start of the day so targets never move mid-day.
 func daily_goals() -> Array[Dictionary]:
@@ -1087,6 +1116,7 @@ func make_blend(title: String, mix: Array, pack: String = "standard", label: Str
 		debt -= int(sale.repayment)
 		sales += int(quote.units)
 		lesson_event("sell")
+		career_events["product"] = true
 		return "Made and sold %s · +%d coins." % [name_value,int(sale.net)]
 	blend_lots.append({"name":name_value,"mix":mix.duplicate(),"pack":pack,"label":blend_label,"process":process,"units":int(quote.units),
 		"gross":int(quote.gross),"fee":int(quote.fee),"day":day})
@@ -1149,6 +1179,7 @@ func collect_blend(index: int, sell_now: bool = false) -> String:
 			debt -= int(sale.repayment)
 			sales += int(lot.units)
 			received += int(sale.net)
+			career_events["product"] = true
 			lesson_event("sell")
 		else:
 			blend_lots.append(lot.duplicate(true))
@@ -1164,6 +1195,7 @@ func sell_blend(index: int) -> String:
 	debt -= int(quote.repayment)
 	sales += int(lot.units)
 	lesson_event("sell")
+	career_events["product"] = true
 	blend_lots.remove_at(index)
 	return "Sold %s for %d coins after tax and debt." % [lot.name,quote.net]
 
@@ -1203,6 +1235,7 @@ func deliver_blend(index: int) -> String:
 	debt -= int(quote.repayment)
 	sales += int(lot.units)
 	blend_request_day = day
+	career_events["product"] = true
 	blend_lots.remove_at(index)
 	lesson_event("sell")
 	return "Delivered %s · +%d coins." % [lot.name,quote.net]
@@ -1871,6 +1904,8 @@ func _start_project(index: int, target: int, paid: int) -> void:
 	buildings[index].ready_at = Time.get_unix_time_from_system() + BUILD_DAYS[target]*BUILD_SECONDS_PER_DAY
 
 func _complete_project(building: Dictionary) -> void:
+	if str(building.kind) == "workshop":
+		career_events["workshop"] = true
 	building.level = int(building.pending_level)
 	building.pending_level = 0
 	building.days_left = 0
@@ -2230,6 +2265,7 @@ func place_building(kind: String, slot: int, rotation: int, moving: bool, source
 	var fitted := _module_list(modules)
 	if not fitted.is_empty():
 		buildings.back().modules = fitted.duplicate()
+		career_events["custom"] = true
 	_start_project(buildings.size()-1,1,total)
 	daily_created += 1
 	return "%s construction started. It will finish automatically." % spec.name
@@ -2701,6 +2737,7 @@ func deploy_design() -> String:
 		"assembly":assembly.duplicate(true),"controller":controller,
 		"program":program.duplicate(),"verified":_signature(assembly,controller,program),"paint":design_paint(active_design_id),"jobOrder":design_job_order(active_design_id)}
 	lesson_event("deploy")
+	career_events["rover"] = true
 	deployed_design_id = int(fleet_ids[0])
 	return "Farm rover updated." if updating else "Rover deployed. Its tool can now work selected plots."
 
@@ -2805,6 +2842,7 @@ func save_game() -> bool:
 		return false
 	_sync_design()
 	var data := {"version":5,"rank_floor":rank_floor,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"fleet_snapshots":fleet_snapshots,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
+	data["career_milestones"] = {"claimed":career_claimed,"events":career_events}
 	data["production_order"] = production_order
 	data["daily_goals"] = {"tier":daily_tier,"sales_start":daily_sales_start,"planted":daily_planted,"harvested":daily_harvested,"created":daily_created,"claimed":daily_claimed}
 	data["lesson_mask"] = lesson_mask
@@ -3204,6 +3242,26 @@ func _load_game_paths(paths: Array) -> bool:
 		var stored_hints: Variant = data.get("hints",[])
 		if stored_hints is Array:
 			hint_keys = stored_hints.filter(func(key: Variant) -> bool: return key is String and key.length() < 80)
+		# Older saves can prove some steps from their current farm state.
+		var milestones: Variant = data.get("career_milestones",{})
+		if not milestones is Dictionary:
+			milestones = {}
+		career_claimed = clampi(int(milestones.get("claimed",0)),0,CAREER_STEPS.size())
+		career_events = {}
+		var events: Variant = milestones.get("events",{})
+		if events is Dictionary:
+			for key in ["workshop","custom","product","rover"]:
+				if bool(events.get(key,false)):
+					career_events[key] = true
+		if has_building("workshop"):
+			career_events["workshop"] = true
+		for building in buildings:
+			if not building_modules(building).is_empty():
+				career_events["custom"] = true
+		if not product_receipts.is_empty():
+			career_events["product"] = true
+		if not fleet_ids.is_empty():
+			career_events["rover"] = true
 		var pending_slots: Array[int] = []
 		for building in buildings:
 			if int(building.get("days_left",0)) > 0:
