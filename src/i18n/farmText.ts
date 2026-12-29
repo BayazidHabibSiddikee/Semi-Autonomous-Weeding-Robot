@@ -1,6 +1,33 @@
 import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
+const roverBn:Record<string,string>={
+  'Choose a rover job':'রোভারের কাজ বেছে নিন','Pick a tool for your rover. You can change any part before buying.':'রোভারের যন্ত্র বেছে নিন। কেনার আগে যেকোনো অংশ বদলাতে পারবেন।',
+  'Water crops':'ফসলে পানি দেওয়া','Harvest crops':'ফসল সংগ্রহ','Plant seeds':'বীজ লাগানো',
+  'Water nozzle':'পানির নল','Harvest claw':'ফসল তোলার নখর','Seed hopper':'বীজের পাত্র',
+  'Review rover':'রোভার দেখে নিন','Review your rover':'আপনার রোভার দেখে নিন','Rover name':'রোভারের নাম',
+  'Change parts':'যন্ত্রাংশ বদলান','Arrange parts':'অংশ সাজান','Total':'মোট','Back':'ফিরুন','Next':'পরবর্তী',
+  'Save rover draft':'রোভারের খসড়া সংরক্ষণ','Design another rover':'আরেকটি রোভার বানান',
+  'Rover draft saved. Choose its behavior and run a functional check.':'খসড়া সংরক্ষিত। কাজ বেছে রোভার পরীক্ষা করুন।',
+  'Frame':'ফ্রেম','Wheels':'চাকা','Sensor':'সেন্সর','Farm tool':'কৃষির যন্ত্র',
+  'Timber frame':'কাঠের ফ্রেম','Steel frame':'স্টিলের ফ্রেম','Small wheels':'ছোট চাকা','Wide wheels':'চওড়া চাকা',
+  'Camera':'ক্যামেরা','Lidar':'লাইডার','Light frame':'হালকা ফ্রেম','More load capacity, heavier':'বেশি ভার বহন করে, ওজন বেশি',
+  'Light wheels':'হালকা চাকা','More grip and torque, heavier':'গ্রিপ ও টর্ক বেশি, ওজনও বেশি',
+  'Visual target scan':'ক্যামেরায় লক্ষ্য শনাক্ত','Range sensing for target scans':'দূরত্ব মেপে লক্ষ্য শনাক্ত',
+  'Water planted crops':'লাগানো ফসলে পানি দিন','Collect ripe crops':'পাকা ফসল সংগ্রহ করুন',
+  'Choose the base of your rover.':'রোভারের ভিত্তি বেছে নিন।','Choose the wheels for both sides.':'দুই পাশের চাকা বেছে নিন।',
+  'Choose how your rover observes the field.':'রোভার কীভাবে মাঠ দেখবে বেছে নিন।','Choose the farm job your rover can do.':'রোভারের কৃষিকাজ বেছে নিন।',
+  'Tap a highlighted square to extend the frame, or keep the compact base.':'ফ্রেম বাড়াতে চিহ্নিত ঘরে চাপ দিন, অথবা বর্তমানটি রাখুন।',
+  'Choose a job':'কাজ বেছে নিন','Fitted tool':'লাগানো যন্ত্র','Daily work':'প্রতিদিনের কাজ','Manual dispatch':'নিজে পাঠান',
+  'After deployment, use the fitted tool when you advance the day.':'খামারে পাঠানোর পর দিন এগোলে লাগানো যন্ত্র কাজ করবে।',
+  'Drive and scan in the test. Send the rover to work yourself.':'পরীক্ষায় চলবে ও স্ক্যান করবে। কাজে নিজে পাঠাবেন।',
+  'Check rover':'রোভার পরীক্ষা করুন','Deploy to farm':'খামারে পাঠান','Update farm rover':'খামারের রোভার হালনাগাদ করুন',
+  'Checking rover…':'রোভার পরীক্ষা চলছে…','Behavior settings':'কাজের সেটিংস','Advanced · edit blocks':'উন্নত · ব্লক সম্পাদনা',
+  'Functional check passed':'কার্যকারিতা পরীক্ষায় উত্তীর্ণ','Drive test passed':'চালনা পরীক্ষায় উত্তীর্ণ',
+  'Changes need a new check':'পরিবর্তনের পর আবার পরীক্ষা করুন','Ready for a functional check':'পরীক্ষার জন্য প্রস্তুত',
+  'Custom behavior':'নিজের নির্ধারিত কাজ',
+};
+
 const bn:Record<string,string>={
   'Add a part (optional)':'যন্ত্রাংশ যোগ করুন (ঐচ্ছিক)','Added':'যোগ করা হয়েছে',
   'Change finish':'রং বদলান','coins':'কয়েন','Move':'সরান','Place':'স্থাপন করুন',
@@ -72,8 +99,10 @@ const bn:Record<string,string>={
 
 export function farmText(language:PlayerLanguage,text:string):string {
   if(language==='en') return text;
+  if(roverBn[text]) return roverBn[text];
   if(bn[text]) return bn[text];
   let m:RegExpMatchArray|null;
+  if((m=text.match(/^Step (\d+) of (\d+)$/))) return `ধাপ ${m[1]} / ${m[2]}`;
   if((m=text.match(/^Plant (Tomato|Beans|Rice) · (\d+) coins$/))) return `${bn[m[1]]} লাগান · ${m[2]} কয়েন`;
   if((m=text.match(/^Plant (Tomato|Beans|Rice) (\d+) plots(?: · (\d+) coins)?$/)))
     return `${m[2]} খণ্ডে ${bn[m[1]]} লাগান${m[3]?` · ${m[3]} কয়েন`:''}`;

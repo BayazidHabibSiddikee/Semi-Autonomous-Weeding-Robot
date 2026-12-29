@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { isRoverPart, layoutReady, ROVER_PARTS } from '../game/roverLayout';
 import { BLOCK_NAMES, BLOCKS, cleanBlocks, previewRun, validBlocks, type Block, type Controller } from '../game/roverProgram';
 import { designVerified, type FarmCareer } from '../game/sharedFarm';
+import { useFarmText } from '../i18n/farmText';
+import RoverJobIcon from './RoverJobIcon';
 
 const btn='min-h-11 rounded-xl bg-[#e5e9d6] px-3 py-2 font-bold text-[#203829] disabled:opacity-40';
 const primary=btn+' !bg-[#edc45e]';
@@ -15,6 +17,7 @@ type Design=FarmCareer['designs'][number];
 type Save=(id:number,blocks:Block[],controller:Controller)=>boolean;
 function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen3D}: {design:Design;disabled:boolean;verified:boolean;deployed:boolean;
   onSave:Save;onBench:Save;onFleet:(type:'deploy'|'recall',id:number)=>void;onOpen3D:()=>void}) {
+  const ft=useFarmText();
   const [blocks,setBlocks]=useState<Block[]>(()=>cleanBlocks(design.program));
   const [mode,setMode]=useState<Controller>(design.controller==='eco'?'eco':'steady');
   const [result,setResult]=useState<ReturnType<typeof previewRun>|null>(null);
@@ -41,20 +44,22 @@ function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen
   return <div className="grid gap-3">
     <div className="rounded-xl bg-[#e0e8c8] p-3">
       <p className="font-black">{design.name}</p>
-      <p className="text-sm">{verified && !dirty?(design.verification_method==='bench'?'Functional check passed':'Drive test passed'):dirty?'Changes need a new check':'Ready for a functional check'}</p>
+      <p className="text-sm">{ft(verified && !dirty?(design.verification_method==='bench'?'Functional check passed':'Drive test passed'):dirty?'Changes need a new check':'Ready for a functional check')}</p>
     </div>
-    <fieldset><legend className="mb-1 font-black">Choose a job</legend><div className="grid grid-cols-2 gap-2">
+    <div className="flex items-center gap-2 rounded-xl bg-[#e0e8c8] p-2">
+      <RoverJobIcon job={tool?.choice??0}/><span className="font-bold">{ft('Fitted tool')} · {ft(toolName)}</span>
+    </div>
+    <fieldset><legend className="mb-1 font-black">{ft('Choose a job')}</legend><div className="grid grid-cols-2 gap-2">
       {[0,3].map(i=><button key={presets[i].name} className={preset===i?primary:btn} aria-pressed={preset===i}
-        onClick={()=>change([...presets[i].blocks])}>{presets[i].name}</button>)}
-    </div><p className="mt-1 text-sm">{preset>=0?presets[preset].detail:'Custom behavior'}</p>
-      <p className="mt-1 text-xs font-semibold">Fitted tool · {toolName}</p></fieldset>
+        onClick={()=>change([...presets[i].blocks])}>{ft(presets[i].name)}</button>)}
+    </div><p className="mt-1 text-sm">{ft(preset>=0?presets[preset].detail:'Custom behavior')}</p></fieldset>
     {(!verified || dirty) && <button className={primary} disabled={disabled || !valid || running} onClick={()=>{
       const r=previewRun(parts,mode,blocks);setResult(r);setFrame(0);setRunning(true);
       if(r.success) onBench(design.id,blocks,mode);
-    }}>Check rover · lightweight</button>}
+    }}>{ft('Check rover')}</button>}
     {verified && !dirty && <button className={primary} disabled={disabled || running} onClick={()=>onFleet('deploy',design.id)}>
-      {running?'Checking rover…':deployed?'Update farm rover':'Deploy to farm'}</button>}
-    <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">Behavior settings</summary>
+      {ft(running?'Checking rover…':deployed?'Update farm rover':'Deploy to farm')}</button>}
+    <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">{ft('Behavior settings')}</summary>
     <div className="mt-3 grid gap-3">
     <div className="grid grid-cols-2 gap-2">{[1,2].map(i=><button key={i} className={preset===i?primary:btn} aria-pressed={preset===i}
       onClick={()=>change([...presets[i].blocks])}>{presets[i].name}</button>)}</div>
@@ -62,7 +67,7 @@ function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen
       {(['steady','eco'] as const).map(m=><button key={m} className={mode===m?primary:btn} aria-pressed={mode===m}
         onClick={()=>{reset();setMode(m);}}>{m==='steady'?'Steady':'Eco'}</button>)}
     </div></fieldset>
-    <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">Advanced · edit blocks</summary>
+    <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">{ft('Advanced · edit blocks')}</summary>
       <div className="mt-2 grid gap-2">
         {blocks.map((b,i)=><div key={i} className="flex flex-wrap items-center gap-1"><span className="mr-auto font-bold">{i+1}. {BLOCK_NAMES[b]}</span>
           {b!=='stop' && <><button className={btn} aria-label={`Move block ${i+1} up`} disabled={i===0} onClick={()=>move(i,-1)}>↑</button>

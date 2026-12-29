@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import Preview from './RoverPreview';
+import RoverJobIcon from './RoverJobIcon';
+import { useFarmText } from '../i18n/farmText';
 import { CATEGORIES, CATEGORY_LABELS, ROVER_PARTS, layoutReady, partCost, placementIssue,
   guidedPlacement, removePart, starterLayout, type Category, type RoverPart } from '../game/roverLayout';
 
@@ -31,6 +33,8 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
   initialName:string; initialParts:RoverPart[]; initialEditId?:number; coins:number; disabled:boolean;
   onSave:(name:string,parts:RoverPart[],editId?:number)=>boolean; onOpen3D:()=>void; onProgram:()=>void;
 }) {
+  const ft=useFarmText();
+  const [path,setPath]=useState<'choose'|'review'|'parts'>(initialEditId===undefined?'choose':'parts');
   const [name,setName]=useState(initialName);
   const [parts,setParts]=useState<RoverPart[]>(()=>structuredClone(initialParts));
   const [editId,setEditId]=useState(initialEditId);
@@ -63,11 +67,26 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
     setCategory('frame');setRemoving(false);setCell({x:2,z:1});setMessage(starter?'Starter layout loaded.':'Start with the center frame.');
   };
   if(saved) return <div className="grid gap-3">
-    <p role="status" className="rounded-xl bg-[#e0e8c8] p-3">Rover draft saved. Choose its behavior and run a functional check.</p>
-    <button className={active} onClick={onProgram}>Program rover</button>
-    <button className={btn} onClick={onOpen3D}>Open 3D drive test</button>
-    <button className={btn} onClick={()=>{setSaved(false);startOver(true,true);setGuided(true);setStep(0);}}>Design another rover</button>
+    <p role="status" className="rounded-xl bg-[#e0e8c8] p-3">{ft('Rover draft saved. Choose its behavior and run a functional check.')}</p>
+    <button className={active} onClick={onProgram}>{ft('Program rover')}</button>
+    <button className={btn} onClick={onOpen3D}>{ft('Open 3D drive test')}</button>
+    <button className={btn} onClick={()=>{setSaved(false);startOver(true,true);setGuided(true);setStep(0);setPath('choose');}}>{ft('Design another rover')}</button>
   </div>;
+  if(path==='choose') {
+    const selected=parts.find(p=>p.category==='tool')?.choice??0;
+    return <div className="grid gap-3">
+      <Preview parts={parts}/>
+      <div><h3 className="text-xl font-black">{ft('Choose a rover job')}</h3>
+        <p className="text-sm">{ft('Pick a tool for your rover. You can change any part before buying.')}</p></div>
+      <div className="grid gap-2">{['Water crops','Harvest crops','Plant seeds'].map((job,i)=><button key={job}
+        className={`flex min-h-12 items-center gap-3 rounded-xl border-2 p-2 text-left font-bold ${selected===i?'border-[#527648] bg-[#e0e8c8]':'border-[#c3d0ab] bg-[#fff8e2]'}`}
+        aria-pressed={selected===i} onClick={()=>{setParts(old=>old.map(p=>p.category==='tool'?{...p,choice:i}:p));}}>
+        <RoverJobIcon job={i}/><span className="flex-1">{ft(job)}</span><span className="text-xs">{ft(ROVER_PARTS.tool[i].name)}</span>
+      </button>)}</div>
+      <button className={active} onClick={()=>{setStep(4);setPath('review');}}>{ft('Review rover')} · {ft(`${cost} coins`)}</button>
+      <button className={btn} onClick={()=>{setStep(0);setGuided(true);setPath('parts');}}>{ft('Change parts')}</button>
+    </div>;
+  }
   if(guided) {
     const current=CATEGORIES[step];
     const selectedChoice=current ? parts.find(p=>p.category===current)?.choice ?? 0 : 0;
@@ -83,12 +102,12 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
         }:undefined}
         available={(x,z)=>!!current && !!guidedPlacement(parts,current,x,z)}/>
       {current ? <>
-        <div><p className="text-xs font-bold text-[#536444]">Step {step+1} of 4</p>
-          <h3 className="text-xl font-black">{CATEGORY_LABELS[current]}</h3>
-          <p className="text-sm">{prompts[current]}</p></div>
-        <p className="text-sm text-[#536444]">{current==='frame'
+        <div><p className="text-xs font-bold text-[#536444]">{ft(`Step ${step+1} of 4`)}</p>
+          <h3 className="text-xl font-black">{ft(CATEGORY_LABELS[current])}</h3>
+          <p className="text-sm">{ft(prompts[current])}</p></div>
+        <p className="text-sm text-[#536444]">{ft(current==='frame'
           ?'Tap a highlighted square to extend the frame, or keep the compact base.'
-          :`Tap a highlighted square to move ${current==='drive'?'a wheel':`the ${current}`}. You can keep the current position.`}</p>
+          :`Tap a highlighted square to move ${current==='drive'?'a wheel':`the ${current}`}. You can keep the current position.`)}</p>
         {current==='frame' && parts.filter(p=>p.category==='frame').length>1 && <button className={btn} onClick={()=>{
           const index=parts.map(p=>p.category).lastIndexOf('frame'), result=removePart(parts,index);
           setParts(result.parts);setMessage(result.issue||'Frame removed.');
@@ -98,26 +117,30 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
           {ROVER_PARTS[current].map((spec,i)=><button key={spec.name} type="button" aria-pressed={selectedChoice===i}
             className={`flex min-h-12 items-center gap-2 rounded-xl border-2 p-3 text-left font-bold ${selectedChoice===i?'border-[#527648] bg-[#e0e8c8]':'border-[#c3d0ab] bg-[#fff8e2]'}`}
             onClick={()=>setParts(old=>old.map(p=>p.category===current?{...p,choice:i}:p))}>
-            <span className="mr-auto">{spec.name}<span className="block text-xs font-normal">{partNotes[current][i]}</span></span>
-            <span className="text-sm">{spec.cost*(current==='drive'?parts.filter(p=>p.category==='drive').length:1)} coins</span>
+            <span className="mr-auto">{ft(spec.name)}<span className="block text-xs font-normal">{ft(partNotes[current][i])}</span></span>
+            <span className="text-sm">{ft(`${spec.cost*(current==='drive'?parts.filter(p=>p.category==='drive').length:1)} coins`)}</span>
           </button>)}
         </div>
       </> : <>
-        <h3 className="text-xl font-black">Review your rover</h3>
-        <label className="grid gap-1 font-bold">Rover name
+        <h3 className="text-xl font-black">{ft('Review your rover')}</h3>
+        <label className="grid gap-1 font-bold">{ft('Rover name')}
           <input className="rounded-lg border border-[#a9bb8f] bg-white p-2" maxLength={32} value={name} onChange={e=>setName(e.target.value)}/>
         </label>
-        <p className="text-sm">{CATEGORIES.map(k=>ROVER_PARTS[k][parts.find(p=>p.category===k)?.choice ?? 0].name).join(' · ')}</p>
+        <p className="text-sm">{CATEGORIES.map(k=>ft(ROVER_PARTS[k][parts.find(p=>p.category===k)?.choice ?? 0].name)).join(' · ')}</p>
       </>}
-      <p className="font-bold">Total · {cost} coins</p>
+      <p className="font-bold">{ft('Total')} · {ft(`${cost} coins`)}</p>
       {cost>coins+credit && <p className="text-sm">Need {cost-coins-credit} more coins. Sell crops to earn them.</p>}
       <div className="flex gap-2">
-        {step>0 && <button className={btn} onClick={()=>setStep(step-1)}>Back</button>}
-        {current ? <button className={active+' flex-1'} onClick={()=>{setStep(step+1);setMessage('');}}>Next</button> :
+        {(step>0 || initialEditId===undefined) && <button className={btn} onClick={()=>{
+          if(path==='review' || step===0) setPath('choose'); else setStep(step-1);
+        }}>{ft('Back')}</button>}
+        {current ? <button className={active+' flex-1'} onClick={()=>{setStep(step+1);setMessage('');}}>{ft('Next')}</button> :
           <button className={active+' flex-1'} disabled={disabled || !ready || !name.trim() || cost>coins+credit}
-            onClick={()=>{if(onSave(name,parts,editId))setSaved(true);}}>Save rover draft · {Math.max(0,cost-credit)} coins</button>}
+            onClick={()=>{if(onSave(name,parts,editId))setSaved(true);}}>{ft('Save rover draft')} · {ft(`${Math.max(0,cost-credit)} coins`)}</button>}
       </div>
-      <button className={btn} onClick={()=>{setGuided(false);setMessage('');}}>Arrange parts</button>
+      <button className={btn} onClick={()=>{
+        if(path==='review') {setPath('parts');setStep(0);} else {setGuided(false);setMessage('');}
+      }}>{ft(path==='review'?'Change parts':'Arrange parts')}</button>
     </div>;
   }
   return <div className="grid gap-3">
