@@ -1060,6 +1060,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     finally {setAdBusy(false);}
   }
   const selectedBuilding=view.buildings.find(b=>b.slot===buildingSlot);
+  useEffect(()=>{setPreviewUpgrade(false);},[buildingSlot]);
   const buildingTask:FarmWork|null=selectedBuilding?.kind==='irrigation'?'water':selectedBuilding?.kind==='harvest'?'harvest':null;
   const buildingTaskCount=buildingTask?workPlan(c,buildingTask).indices.length:0;
   const buildingReady=!!selectedBuilding && selectedBuilding.level>0 && !(selectedBuilding.days_left??0);
@@ -1401,10 +1402,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           {selectedBuilding.kind==='workshop' && selectedBuilding.level>0 && (selectedBuilding.days_left??0)<=0 &&
             <button className={(c.blend_jobs??[]).some(job=>job.ready_at<=Date.now()/1000)?button:primary}
               onClick={()=>setSheet('blends')}>{ft('Make products')}</button>}
-          {selectedBuilding.kind!=='workshop' && selectedUpgrade?.unlocked && selectedUpgrade.affordable && <button
+          {selectedUpgrade?.unlocked && selectedUpgrade.affordable && !previewUpgrade && <button
             className={buildingReady && (buildingTaskCount>0 || (selectedBuilding.kind==='silo' && c.crates>0))?button:primary}
             disabled={save.conflict || !save.available || !buildersAvailable(view)}
-            onClick={()=>act({type:'upgrade',slot:selectedBuilding.slot})}>
+            onClick={()=>setPreviewUpgrade(true)}>
             {ft('Upgrade')} · {selectedUpgrade.cost} {ft('coins')}
           </button>}
           {selectedBuilding.kind==='workshop' && (c.blend_lots?.length??0)>0 &&
@@ -1413,8 +1414,18 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             title={ft('You can also hold a building on the farm to move it.')}
             onClick={()=>beginMove()}>{ft('Move')}</button>}
         </div>
+        {previewUpgrade && selectedUpgrade && <section className="mt-2 grid gap-2 rounded-xl border border-[#a9bd83] bg-[#e0e8c8] p-3" aria-label={ft('Upgrade preview')}>
+          <strong>{ft('Upgrade preview')} · Lv {selectedBuilding.level} → {selectedBuilding.level+1}</strong>
+          <p className="text-sm">{ft(selectedUpgrade.effect)} · {(selectedBuilding.level+1)} {ft('min construction')}</p>
+          <div className="flex flex-wrap gap-2">
+            <button className={primary} disabled={save.conflict || !save.available || !selectedUpgrade.unlocked || !selectedUpgrade.affordable || !buildersAvailable(view)}
+              onClick={()=>act({type:'upgrade',slot:selectedBuilding.slot})}>{ft('Start upgrade')} · {selectedUpgrade.cost} {ft('coins')}</button>
+            <button className={button} onClick={()=>setPreviewUpgrade(false)}>{ft('Cancel')}</button>
+          </div>
+          {!buildersAvailable(view) && <p className="text-sm" role="status">{ft('All builders are busy.')}</p>}
+        </section>}
         {buildingReady && <p className="mt-1 text-xs text-[#536444]">{ft('Hold a building on the farm to move it.')}</p>}
-        {selectedBuilding.kind!=='workshop' && selectedUpgrade && (!selectedUpgrade.unlocked || !selectedUpgrade.affordable) &&
+        {selectedUpgrade && (!selectedUpgrade.unlocked || !selectedUpgrade.affordable) &&
           <p className="mt-1 text-sm text-[#536444]">{!selectedUpgrade.unlocked
             ?`${ft('Upgrade unlocks at level')} ${selectedUpgrade.required}`
             :`${ft('Upgrade')} · ${selectedUpgrade.cost} ${ft('coins')}`}</p>}
@@ -1431,7 +1442,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             {selectedUpgrade.unlocked && !buildersAvailable(view) && <p>{ft('All builders are busy. Wait for a project to finish.')}</p>}
             <div className="mt-2 flex flex-wrap gap-2">
               <button className={button} disabled={save.conflict || !save.available || !selectedUpgrade.unlocked || !selectedUpgrade.affordable || !buildersAvailable(view)}
-                onClick={()=>act({type:'upgrade',slot:selectedBuilding.slot})}>{ft('Upgrade')} · {selectedUpgrade.cost} {ft('coins')}</button>
+                onClick={()=>{setPreviewUpgrade(true);actionPanel.current?.scrollIntoView({block:'nearest'});}}>{ft('Upgrade')} · {selectedUpgrade.cost} {ft('coins')}</button>
               <button className={button} aria-pressed={previewUpgrade} onClick={()=>setPreviewUpgrade(p=>!p)}>
                 {ft(previewUpgrade?'Show current building':'Preview upgrade')}</button>
             </div>
