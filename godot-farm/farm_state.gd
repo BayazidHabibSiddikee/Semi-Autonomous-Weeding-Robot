@@ -112,6 +112,7 @@ var yard_expansions := 0
 const MAX_BUILD_MODULES := 2
 const MAX_BUILD_PLANS := 8
 var build_plans: Array = []
+var pinned_build_plan := ""
 var completed_on_load: Array[int] = []
 
 ## Accept the old single-part save format as well as the current list.
@@ -1992,11 +1993,26 @@ func save_build_design(kind: String, modules: Array, paint: String, rotation: in
 		return "Plan library is full. Delete a plan to make room."
 	build_plans.append({"name":name,"kind":kind,"modules":modules.duplicate(),
 		"paint":clean_build_paint(paint),"rotation":posmod(rotation,4)})
+	if pinned_build_plan.is_empty():
+		pinned_build_plan = name
 	return "Building plan saved."
 
 func delete_build_plan(index: int) -> void:
 	if index >= 0 and index < build_plans.size():
+		var was_pinned := str(build_plans[index].name) == pinned_build_plan
 		build_plans.remove_at(index)
+		if was_pinned:
+			pinned_build_plan = str(build_plans[0].name) if not build_plans.is_empty() else ""
+
+func pinned_plan_index() -> int:
+	for index in range(build_plans.size()):
+		if str(build_plans[index].name) == pinned_build_plan:
+			return index
+	return -1
+
+func pin_build_plan(index: int) -> void:
+	if index >= 0 and index < build_plans.size():
+		pinned_build_plan = str(build_plans[index].name)
 
 ## Editing a plan changes the library only. Existing buildings keep their design.
 func update_build_plan(index: int, kind: String, modules: Array, paint: String, rotation: int, title: String) -> String:
@@ -2010,6 +2026,8 @@ func update_build_plan(index: int, kind: String, modules: Array, paint: String, 
 	for i in range(build_plans.size()):
 		if i != index and str(build_plans[i].name).to_lower() == name.to_lower():
 			return "A plan with that name already exists."
+	if str(build_plans[index].name) == pinned_build_plan:
+		pinned_build_plan = name
 	build_plans[index] = {"name":name,"kind":kind,"modules":modules.duplicate(),
 		"paint":clean_build_paint(paint),"rotation":posmod(rotation,4)}
 	return "Building plan updated."
@@ -2652,6 +2670,7 @@ func save_game() -> bool:
 	data["delivery_next_day"] = delivery_next_day
 	data["yard_expansions"] = yard_expansions
 	data["build_plans"] = build_plans
+	data["pinned_build_plan"] = pinned_build_plan
 	var serialized := JSON.stringify(data)
 	# Publish the browser copy first: a failed browser write must not leave an
 	# older snapshot that would replace newer IndexedDB progress on next load.
@@ -2786,6 +2805,9 @@ func _load_game_paths(paths: Array) -> bool:
 		debt = maxi(0,int(data.get("debt",0)))
 		yard_expansions = clampi(int(data.get("yard_expansions",0)),0,YARD_EXPANSION_COSTS.size())
 		build_plans = load_build_plans(data.get("build_plans",[]))
+		pinned_build_plan = str(data.get("pinned_build_plan",""))
+		if pinned_plan_index() < 0:
+			pinned_build_plan = str(build_plans[0].name) if not build_plans.is_empty() else ""
 		production_order = _clean_product_record(data.get("production_order",{}))
 		product_receipts = []
 		var saved_receipts: Variant = data.get("product_receipts",[])
