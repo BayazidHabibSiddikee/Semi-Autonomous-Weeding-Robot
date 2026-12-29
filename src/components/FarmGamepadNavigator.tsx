@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 
 type Focusable=HTMLElement|SVGElement;
 const selector='button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]:not([tabindex="-1"])';
@@ -31,32 +31,54 @@ function move(items:Focusable[],current:Focusable,dx:number,dy:number) {
 }
 
 /** Standard controller navigation for the shared farm and its dialogs. */
-export function FarmGamepadNavigator({root}:{root:RefObject<HTMLElement|null>}) {
+export function FarmGamepadNavigator({root,onPlacementMove}:{root:RefObject<HTMLElement|null>;onPlacementMove:(dx:number,dz:number)=>void}) {
+  const placementMove=useRef(onPlacementMove);
+  placementMove.current=onPlacementMove;
   useEffect(()=>{
     let frame=0,lastPoll=0,lastMove=0,lastDirection='',previous:boolean[]=[];
-    let scope:Element|null=null;
+    let scope:Element|null=null, placementMode=false, optionsMode=false;
     const pads=()=>{try{return Array.from(navigator.getGamepads?.()??[]).filter(p=>p?.connected && p.mapping==='standard');}catch{return [];}};
     const tick=(now:number)=>{
       frame=0;
       const pad=pads()[0];
-      if(!pad) {previous=[];lastDirection='';scope=null;clearFocus();return;}
+      if(!pad) {root.current?.removeAttribute('data-controller-connected');previous=[];lastDirection='';scope=null;clearFocus();return;}
       frame=requestAnimationFrame(tick);
       if(now-lastPoll<90) return;
       lastPoll=now;
       const host=root.current;
       if(!host) return;
+      host.setAttribute('data-controller-connected','');
       const dialog=document.querySelector('dialog[open], [aria-modal="true"]');
       const nextScope=dialog??host;
-      if(scope!==nextScope) {scope=nextScope;clearFocus();}
+      const placing=!dialog && !!host.querySelector('[data-gamepad-placement]');
+      if(scope!==nextScope || placing!==placementMode) {
+        scope=nextScope;placementMode=placing;optionsMode=false;clearFocus();
+      }
       const buttons=pad.buttons.map(b=>b.pressed), pressed=(i:number)=>buttons[i] && !previous[i];
       const x=pad.axes[0]??0,y=pad.axes[1]??0;
       const direction=buttons[12] || y<-.6?'up':buttons[13] || y>.6?'down':
         buttons[14] || x<-.6?'left':buttons[15] || x>.6?'right':'';
       const step=direction && (direction!==lastDirection || now-lastMove>=350);
       const confirm=pressed(0), back=pressed(1);
+      const rotate=pressed(2), options=pressed(3);
       previous=buttons;lastDirection=direction;
+      if(placing) {
+        const panel=host.querySelector<HTMLElement>('[data-gamepad-placement]');
+        if(back) {panel?.querySelector<HTMLElement>('[data-placement-cancel]')?.click();return;}
+        if(rotate) {panel?.querySelector<HTMLElement>('[data-placement-rotate]')?.click();return;}
+        if(options) {
+          optionsMode=!optionsMode;clearFocus();
+          if(optionsMode) {const first=panel && focusable(panel)[0];if(first) focus(first);}
+          return;
+        }
+        if(!optionsMode) {
+          if(step) {lastMove=now;placementMove.current(direction==='right'?1:direction==='left'?-1:0,direction==='down'?1:direction==='up'?-1:0);}
+          if(confirm) panel?.querySelector<HTMLButtonElement>('[data-placement-confirm]:not(:disabled)')?.click();
+          return;
+        }
+      }
       if(!step && !confirm && !back) return;
-      const items=focusable(nextScope);
+      const items=focusable(placing && optionsMode ? host.querySelector('[data-gamepad-placement]') ?? nextScope : nextScope);
       if(back && dialog) {
         if(dialog instanceof HTMLDialogElement) dialog.close();
         else dialog.querySelector<HTMLElement>('[data-gamepad-cancel], [aria-label*="close" i], button[title*="close" i]')?.click();
@@ -91,7 +113,7 @@ export function FarmGamepadNavigator({root}:{root:RefObject<HTMLElement|null>}) 
     return ()=>{
       if(frame) cancelAnimationFrame(frame);
       window.removeEventListener('gamepadconnected',start);
-      window.removeEventListener('pointerdown',clearFocus,true);clearFocus();
+      window.removeEventListener('pointerdown',clearFocus,true);root.current?.removeAttribute('data-controller-connected');clearFocus();
     };
   },[root]);
   return null;

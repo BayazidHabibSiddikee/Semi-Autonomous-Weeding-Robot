@@ -322,7 +322,9 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
       const outline=([[x-hx,z-hz],[x+hx,z-hz],[x+hx,z+hz],[x-hx,z+hz]] as YardPoint[])
         .map(p=>projectYard(p).join(',')).join(' ');
       const [px,py]=projectYard(position);
-      return <g pointerEvents="none" opacity=".9">
+      return <g data-placement-preview data-position={position.join(',')} data-rotation={rotation} role="img"
+        aria-label={`Building preview, position ${position.join(', ')}, ${rotation*90} degrees, ${valid?'available':'blocked'}`}
+        pointerEvents="none" opacity=".9">
         <polygon points={outline} fill={valid?'#c9db88':'#ce6850'} fillOpacity=".55" stroke={valid?'#ffdf75':'#9f3029'} strokeWidth="3" strokeDasharray="5 3"/>
         <g transform={`translate(${px} ${py}) scale(${rotation%2?-1:1} 1)`}><BuildingArt kind={placement.kind} paint={placement.paint} modules={placement.modules}/></g>
       </g>;
@@ -555,7 +557,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     !c.fleet_ids.includes(sourceDesign.id) && !c.fleet_snapshots[String(sourceDesign.id)] && !layoutIssue(sourceDesign.assembly)
     ? sourceDesign : undefined;
   return <main ref={mainPanel} className="min-h-0 flex-1 overflow-auto scroll-pb-20 bg-[#e8edd7] p-2 sm:p-4">
-    <FarmGamepadNavigator root={mainPanel}/>
+    <FarmGamepadNavigator root={mainPanel} onPlacementMove={movePlacement}/>
     <div className="mx-auto flex min-h-full max-w-[900px] flex-col gap-3">
       <header className="flex items-center gap-1.5 rounded-2xl bg-[#243c30] p-2 text-[#fff1c6] sm:gap-2 sm:p-3">
         <div className="mr-auto"><h1 className="text-xl font-black leading-tight">AgriFarma</h1>
@@ -611,16 +613,17 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         const cost=moving?0:BUILDINGS[placement.kind].cost+placement.modules.reduce((n,m)=>n+(BUILD_MODULES[placement.kind][m]?.cost??0),0);
         const valid=yardValid(placement.position,placement.rotation,view.buildings,Number(c.yard_expansions??0)>0,placement.movingSlot??-1);
         const existing=(c.build_plans??[]).findIndex(p=>p.name.toLowerCase()===planName.trim().toLowerCase());
-        return <section className="sticky bottom-0 z-[9] grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg" aria-label="Place building on farm">
+        return <section data-gamepad-placement className="sticky bottom-0 z-[9] grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg" aria-label="Place building on farm">
           <div className="flex items-center gap-2"><h2 className="min-w-0 flex-1 text-lg font-black">{moving?'Move':'Place'} {BUILDINGS[placement.kind].name}</h2>
-            <button className={primary} disabled={!valid || c.coins<cost || save.conflict || !save.available} onClick={()=>{
+            <button data-placement-confirm className={primary} disabled={!valid || c.coins<cost || save.conflict || !save.available} onClick={()=>{
               const action:FarmAction=placement.movingSlot!==undefined
                 ? {type:'move',slot:placement.movingSlot,position:placement.position,rotation:placement.rotation}
                 : {type:'build',kind:placement.kind,paint:placement.paint,modules:placement.modules,position:placement.position,rotation:placement.rotation};
               if(act(action)) setPlacement(null);
             }}>{moving?'Confirm move':`Build · ${cost} coins`}</button></div>
           <div className="flex items-center gap-2"><p role="status" className="flex-1 text-sm">{!valid?'Choose a clear yard spot.':c.coins<cost?'Not enough coins.':'Tap the yard to position the preview.'}</p>
-            <button className={button} onClick={()=>{setPlanFeedback('');setPlacement(p=>p?{...p,rotation:(p.rotation+1)%4}:p);}}>Rotate</button></div>
+            <button data-placement-rotate className={button} onClick={()=>{setPlanFeedback('');setPlacement(p=>p?{...p,rotation:(p.rotation+1)%4}:p);}}>Rotate</button></div>
+          <p className="controller-help text-xs text-[#536444]">{ft('Controller: stick / D-pad moves · A builds · X rotates · Y opens options · B cancels')}</p>
           {!moving && <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">Customize building</summary>
             <div className="mt-2 max-h-[40vh] overflow-auto">
               <BuildingOptions kind={placement.kind} paint={placement.paint} parts={placement.modules} coins={c.coins}
@@ -651,7 +654,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               {planFeedback && <p role="status" className="text-sm">{planFeedback}</p>}
             </div>
           </details>}
-          <button className="justify-self-start text-sm font-bold underline" onClick={()=>{setBuildingSlot(placement.movingSlot??null);setPlacement(null);setSheet('build');}}>Cancel</button>
+          <button data-placement-cancel className="justify-self-start text-sm font-bold underline" onClick={()=>{setBuildingSlot(placement.movingSlot??null);setPlacement(null);setSheet('build');}}>Cancel</button>
         </section>;
       })() :
       <section ref={actionPanel} className="sticky z-[9] min-w-0 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg"
