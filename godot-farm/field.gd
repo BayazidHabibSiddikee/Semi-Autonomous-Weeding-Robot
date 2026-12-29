@@ -238,7 +238,7 @@ var project_notice_time := 0.0
 var catalog_focus := -1
 var catalog_target := -1
 var catalog_manage := false
-var catalog_browse := false
+var catalog_show_locked := false
 var catalog_from_world := false
 var catalog_position: Variant = null
 var build_confirm: Button
@@ -2608,7 +2608,7 @@ func _open_build_hub() -> void:
 	if not _open_panel("Build"):
 		return
 	overlay_body.add_child(_catalog_label("Choose what to create."))
-	var buildings := _button("Farm buildings" if career.level() >= 2 else "Farm buildings · Level 2")
+	var buildings := _button("Place a building" if career.level() >= 2 else "Buildings · Level 2")
 	buildings.disabled = career.level() < 2
 	buildings.pressed.connect(func() -> void:
 		_close_workshop()
@@ -2642,7 +2642,7 @@ func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1, from_world
 	catalog_focus = focus_slot
 	catalog_target = target_slot
 	catalog_manage = focus_slot >= 0
-	catalog_browse = false
+	catalog_show_locked = false
 	catalog_from_world = from_world
 	catalog_position = position
 	_fill_build_catalog()
@@ -2746,26 +2746,33 @@ func _recommended_building() -> String:
 		var missing: bool = not career.has_building(kind)
 		var unlocked: bool = career.level() >= int(spec.level)
 		var affordable: bool = career.coins >= int(spec.cost)
-		var score := (8 if missing else 0) + (4 if unlocked else 0) + (2 if affordable else 0)
+		var score := (16 if unlocked else 0) + (8 if affordable else 0) + (4 if missing else 0)
 		if score > best_score:
 			best = kind
 			best_score = score
 	return best
 
 func _fill_build_picker(from_landing: bool = false) -> void:
-	var intro := "Recommended for your farm" if not catalog_browse else "Choose a building"
+	var intro := "Choose a building to place on your farm."
 	if not from_landing:
 		intro += " · Spot %d" % (catalog_target+1)
 	if career.level() < 2:
 		intro = "Reach farm level 2 to start building."
 	overlay_body.add_child(_catalog_label(intro))
 	var grid := GridContainer.new()
-	grid.columns = 2 if catalog_browse else 1
+	grid.columns = 2
 	grid.add_theme_constant_override("h_separation",10)
 	grid.add_theme_constant_override("v_separation",10)
 	overlay_body.add_child(grid)
 	var first: Button
-	var kinds: Array = Career.BUILDINGS.keys() if catalog_browse else [_recommended_building()]
+	var recommended := _recommended_building()
+	var kinds: Array = []
+	for kind in Career.BUILDINGS:
+		if catalog_show_locked or career.level() >= int(Career.BUILDINGS[kind].level):
+			kinds.append(kind)
+	if recommended in kinds:
+		kinds.erase(recommended)
+		kinds.push_front(recommended)
 	for kind in kinds:
 		var spec: Dictionary = Career.BUILDINGS[kind]
 		var tile := PanelContainer.new()
@@ -2788,7 +2795,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		column.add_child(thumb)
 		var title := Label.new()
-		title.text = str(spec.name)
+		title.text = str(spec.name) + (" · Suggested" if kind == recommended else "")
 		title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		title.add_theme_font_size_override("font_size",20)
 		title.add_theme_color_override("font_color",Color("#203829"))
@@ -2797,7 +2804,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		effect.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		column.add_child(effect)
 		column.add_child(_catalog_label("%d coins" % int(spec.cost)))
-		var build := _button("Preview")
+		var build := _button("Place")
 		build.disabled = career.level() < int(spec.level) or career.coins < int(spec.cost)
 		if career.level() < int(spec.level):
 			build.text = "Level %d" % int(spec.level)
@@ -2814,9 +2821,9 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 			_start_placement(kind,false,-1,slot,{},position)
 		)
 		column.add_child(build)
-	var browse := _button("Show recommendation" if catalog_browse else "Browse all buildings")
+	var browse := _button("Hide locked buildings" if catalog_show_locked else "Show locked buildings")
 	browse.pressed.connect(func() -> void:
-		catalog_browse = not catalog_browse
+		catalog_show_locked = not catalog_show_locked
 		_fill_build_catalog()
 	)
 	overlay_body.add_child(browse)
