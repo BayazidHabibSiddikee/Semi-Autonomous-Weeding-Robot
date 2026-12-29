@@ -260,6 +260,7 @@ const FEEDBACK_COLORS := {
 }
 var building_key := ""
 var building_models: Dictionary = {}
+var production_rotors: Array[Node3D] = []
 var build_button: Button
 var build_ui: PanelContainer
 var build_kind := ""
@@ -1498,7 +1499,7 @@ func _open_blend_workshop() -> void:
 	blend_notice = ""
 	blend_library_open = false
 	blend_options_open = false
-	blend_customize_open = false
+	blend_customize_open = true
 	blend_draft_name = career.blend_name
 	blend_draft_mix = career.blend_mix.duplicate()
 	blend_draft_pack = career.blend_pack
@@ -2126,6 +2127,9 @@ func _update_crop_motion(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	_update_plot_quick_button()
+	for rotor in production_rotors:
+		if is_instance_valid(rotor):
+			rotor.rotation.y = fmod(rotor.rotation.y + delta*2.4,TAU)
 	_update_crop_motion(delta)
 	if is_instance_valid(rain_scene) and rain_scene.visible:
 		rain_clock += delta
@@ -3199,6 +3203,7 @@ func _draw_buildings() -> void:
 	building_key = key
 	_clear(building_root)
 	building_models.clear()
+	production_rotors.clear()
 	yard_markers_root = Node3D.new()
 	yard_markers_root.visible = build_kind.is_empty()
 	building_root.add_child(yard_markers_root)
@@ -3254,6 +3259,8 @@ func _draw_buildings() -> void:
 		_add_build_fittings(model,item)
 		if str(item.kind) == "workshop" and not displayed_production and not career.blend_jobs.is_empty():
 			displayed_production = true
+			if ready < career.blend_jobs.size():
+				production_rotors.append(Buildings.add_production_vent(model))
 			var status := Label3D.new()
 			status.text = "Collect" if ready > 0 else "Producing"
 			status.font_size = 30

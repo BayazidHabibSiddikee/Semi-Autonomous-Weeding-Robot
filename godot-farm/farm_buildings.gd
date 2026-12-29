@@ -2,6 +2,23 @@ extends RefCounted
 ## Low polygon structures shared by the farm and the placement preview.
 const Models := preload("res://farm_models.gd")
 
+## A roof ventilator makes active production visible from the farm camera.
+## The caller rotates the returned spindle while a batch is running.
+static func add_production_vent(root: Node3D) -> Node3D:
+	var steel := Models.material(Color("#839799"),0.48,0.6)
+	var dark := Models.material(Color("#354c50"),0.65,0.3)
+	var brass := Models.material(Color("#d4aa55"),0.5,0.4)
+	Models.cylinder(root,0.19,0.22,Vector3(-0.42,1.59,-0.22),dark)
+	Models.cylinder(root,0.21,0.045,Vector3(-0.42,1.69,-0.22),steel)
+	var spindle := Node3D.new()
+	spindle.position = Vector3(-0.42,1.74,-0.22)
+	root.add_child(spindle)
+	Models.cylinder(spindle,0.065,0.09,Vector3.ZERO,brass)
+	for angle in [0.0,PI/2]:
+		var blade := Models.box(spindle,Vector3(0.36,0.025,0.065),Vector3.ZERO,steel)
+		blade.rotation.y = angle
+	return spindle
+
 ## A small crate of finished jars at the workshop entrance.
 static func add_product_display(root: Node3D, lots: Array) -> void:
 	if lots.is_empty():
