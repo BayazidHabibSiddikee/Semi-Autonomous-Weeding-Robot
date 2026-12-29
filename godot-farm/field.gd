@@ -4178,7 +4178,7 @@ func _render_workshop() -> void:
 		_clear(studio_intro)
 		studio_intro.visible = picking_product
 	if is_instance_valid(preview_picture):
-		preview_picture.visible = not (quick_sale and (quick_hub or not career.production_order.is_empty()))
+		preview_picture.visible = not (quick_sale and (quick_hub or not career.production_order.is_empty())) and not (picking_product and career.assembly.is_empty())
 		preview_picture.custom_minimum_size.y = 120 if program_editing else (140 if quick_sale else (180 if portrait and picking_product else 200))
 	if is_instance_valid(preview_caption):
 		preview_caption.visible = is_instance_valid(preview_picture) and preview_picture.visible
@@ -4423,19 +4423,42 @@ func _fill_machine_hub() -> void:
 		)
 		workshop_controls.add_child(fresh)
 	else:
-		var choices := HBoxContainer.new()
+		var choices := GridContainer.new()
+		choices.columns = 3
+		choices.add_theme_constant_override("h_separation",6)
 		studio_intro.add_child(choices)
 		var jobs := ["Water","Harvest","Seed"]
+		var images := ["water","harvest","seed"]
 		for i in range(jobs.size()):
+			var tile := PanelContainer.new()
+			var tile_style := _style(Color("#edc45e") if quick_tool_choice == i else Color("#e5e9d6"),12)
+			tile_style.content_margin_left = 5
+			tile_style.content_margin_right = 5
+			tile_style.content_margin_top = 5
+			tile_style.content_margin_bottom = 5
+			tile.add_theme_stylebox_override("panel",tile_style)
+			tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			choices.add_child(tile)
+			var card := VBoxContainer.new()
+			card.add_theme_constant_override("separation",3)
+			tile.add_child(card)
+			var thumb := TextureRect.new()
+			thumb.texture = load("res://assets/rover-%s.png" % images[i]) as Texture2D
+			thumb.custom_minimum_size = Vector2(0,80 if portrait else 112)
+			thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			card.add_child(thumb)
 			var choice := _button(jobs[i])
 			choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			choice.add_theme_font_size_override("font_size",16)
 			if quick_tool_choice == i:
 				choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 			choice.pressed.connect(func() -> void:
 				quick_tool_choice = i
 				_fill_workshop()
 			)
-			choices.add_child(choice)
+			card.add_child(choice)
 		var descriptions := [
 			"Water nozzle · waters planted crops.",
 			"Harvest claw · collects ripe crops.",
@@ -5606,22 +5629,11 @@ func _clear_pointer() -> void:
 func _rover_visual(parent: Node3D, supplied_parts: Array = [], paint: String = "") -> void:
 	var parts: Array = supplied_parts if not supplied_parts.is_empty() else career.assembly
 	var finish: String = paint if not paint.is_empty() else career.design_paint(career.active_design_id)
-	for part in parts:
-		var at := Vector3((int(part.x)-2)*0.28,0,(int(part.z)-1)*0.28)
-		if part.category == "drive":
-			for frame in parts:
-				if frame.category == "frame" and int(frame.x) == int(part.x) and abs(int(frame.z)-int(part.z)) == 1:
-					var side := signi(int(frame.z)-int(part.z))
-					RoverParts.instance(parent,"axle",0,at+Vector3(0,-0.11,side*0.14))
-					break
-			var wheel := RoverParts.instance(parent,"drive",int(part.choice),at+Vector3(0,-0.15,0))
-			wheel.rotation.x = PI/2
-			if parent is RigidBody3D:
-				wheel_instances.append(wheel)
-			elif parent == work_rover:
-				work_wheels.append(wheel)
-		else:
-			RoverParts.instance(parent,str(part.category),int(part.choice),at,finish)
+	var wheels := RoverParts.assembly(parent,parts,finish)
+	if parent is RigidBody3D:
+		wheel_instances.append_array(wheels)
+	elif parent == work_rover:
+		work_wheels.append_array(wheels)
 
 func _fleet_park(index: int) -> Vector3:
 	return ROVER_PARK + Vector3.RIGHT * FLEET_SPACING * index

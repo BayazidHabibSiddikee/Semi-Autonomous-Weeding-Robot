@@ -95,6 +95,10 @@ The farm HUD shows the next guide step and a thin bar for progress toward the
 next farm level. Hover over the level and coin count for the crate target.
 Studio opens a product picker for water, harvest and seed machines. The preview
 updates with the choice, and the studio shows the kit cost and current balance.
+The initial picker uses baked images of the actual rover assemblies. Select a
+card and choose **Design my rover** to attach parts in the guided builder. The
+images need no live 3D viewport; regenerate them with
+`godot --path . --rendering-method gl_compatibility --script res://tools/render_rover_thumbnails.gd`.
 Players can build by hand, return to farming for more coins, or open buyer jobs
 and saved products. Modal menus keep controller focus inside the menu and
 restore the previous farm control when closed.

@@ -144,3 +144,21 @@ static func instance(parent: Node3D, category: String, choice: int, at: Vector3,
 	visual.position = at
 	parent.add_child(visual)
 	return visual
+
+## Assemble the same meshes for the farm, workshop and catalog renders.
+static func assembly(parent: Node3D, parts: Array, paint: String) -> Array[MeshInstance3D]:
+	var wheels: Array[MeshInstance3D] = []
+	for part in parts:
+		var at := Vector3((int(part.x)-2)*0.28,0,(int(part.z)-1)*0.28)
+		if part.category == "drive":
+			for frame in parts:
+				if frame.category == "frame" and int(frame.x) == int(part.x) and abs(int(frame.z)-int(part.z)) == 1:
+					var side := signi(int(frame.z)-int(part.z))
+					instance(parent,"axle",0,at+Vector3(0,-0.11,side*0.14))
+					break
+			var wheel := instance(parent,"drive",int(part.choice),at+Vector3(0,-0.15,0))
+			wheel.rotation.x = PI/2
+			wheels.append(wheel)
+		else:
+			instance(parent,str(part.category),int(part.choice),at,paint)
+	return wheels
