@@ -29,6 +29,27 @@ const partNotes:Record<Category,readonly string[]> = {
   sensor:['Visual target scan','Range sensing for target scans'],
   tool:['Water planted crops','Collect ripe crops','Plant seeds'],
 };
+function requiredParts(parts:RoverPart[]):Record<Category,boolean> {
+  return {frame:parts.some(p=>p.category==='frame'),
+    drive:new Set(parts.filter(p=>p.category==='drive').map(p=>p.z)).size>=2,
+    sensor:parts.some(p=>p.category==='sensor'),tool:parts.some(p=>p.category==='tool')};
+}
+// Fill only missing essentials, preserving the player's design and showing the new cost before purchase.
+function completeRequired(parts:RoverPart[]):RoverPart[]|null {
+  const next=[...parts];
+  const cells=Array.from({length:15},(_,i)=>({x:i%5,z:Math.floor(i/5)}))
+    .sort((a,b)=>(Math.abs(a.x-2)+Math.abs(a.z-1))-(Math.abs(b.x-2)+Math.abs(b.z-1)));
+  for(const category of CATEGORIES) {
+    while(!requiredParts(next)[category]) {
+      const wheelRows=new Set(next.filter(p=>p.category==='drive').map(p=>p.z));
+      const cell=cells.find(c=>(category!=='drive' || !wheelRows.has(c.z)) &&
+        !placementIssue(next,{category,choice:0,...c}));
+      if(!cell || next.length>=45) return null;
+      next.push({category,choice:0,...cell});
+    }
+  }
+  return next;
+}
 function RoverLoad({parts,onFix}:{parts:RoverPart[];onFix:(parts:RoverPart[])=>void}) {
   const ft=useFarmText(), profile=roverProfile(parts,'steady');
   const fixes=(['frame','drive'] as const).map(category=>({category,
@@ -187,6 +208,8 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
   if(guided) {
     const current=CATEGORIES[step];
     const selectedChoice=current ? parts.find(p=>p.category===current)?.choice ?? 0 : 0;
+    const essentials=requiredParts(parts);
+    const completion=!ready && CATEGORIES.some(k=>!essentials[k]) ? completeRequired(parts) : null;
     return <div className="grid gap-3">
       <div className="flex gap-1" aria-label={step<4?`Step ${step+1} of 4`:'Review rover'}>
         {CATEGORIES.map((k,i)=><span key={k} className={`h-2 flex-1 rounded-full ${i<=step?'bg-[#78984d]':'bg-[#d2d9c0]'}`}/>)}
@@ -221,6 +244,18 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
         </div>
       </> : <>
         <h3 className="text-xl font-black">{ft('Review your rover')}</h3>
+        {!ready && <div className="grid gap-2 rounded-xl bg-[#f4e4bb] p-3" role="status">
+          <p className="font-bold">{ft('Finish these parts before programming')}</p>
+          {CATEGORIES.filter(k=>!essentials[k]).map(k=><p key={k} className="text-sm">
+            {ft(k==='drive'?'Wheels on both sides':CATEGORY_LABELS[k])}
+          </p>)}
+          {completion && <button className={btn} onClick={()=>{setParts(completion);setMessage('');}}>
+            {ft('Add missing essentials')} · {ft(`${partCost(completion)-cost} coins`)}
+          </button>}
+          <button className={btn} onClick={()=>{setPath('parts');setGuided(false);setMessage('');}}>
+            {ft('Arrange parts manually')}
+          </button>
+        </div>}
         <RoverLoad parts={parts} onFix={setParts}/>
         <ExtraTools parts={parts} onChange={setParts}/>
         <label className="grid gap-1 font-bold">{ft('Rover name')}
