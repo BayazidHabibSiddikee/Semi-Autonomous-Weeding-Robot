@@ -3751,12 +3751,13 @@ func _update_hud(note: String = "") -> void:
 			single_plot_button.tooltip_text = "Work only the selected plot"
 			single_plot_button.visible = selected_yard_slot < 0 and selected_building_slot < 0
 			single_plot_button.disabled = busy
-	if career.level() >= 2 and selected_yard_slot < 0 and selected_building_slot < 0 and not busy and not career.can_level_up() and not career.delivery_ready() and state in ["empty","planted","ripe"]:
+	if career.level() >= 2 and selected_yard_slot < 0 and selected_building_slot < 0 and not busy and not career.can_level_up() and not career.delivery_ready() and state in ["empty","planted","ripe","watered"]:
 		var shift := career.tend_plan()
 		var jobs := int(int(shift.harvest)>0)+int(int(shift.water)>0)+int(shift.seeds.size()>0)
-		if jobs > 1 and is_instance_valid(single_plot_button):
+		# A watered selection should not force a day change while other plots need work.
+		if (jobs > 1 or (state == "watered" and jobs > 0)) and is_instance_valid(single_plot_button):
 			tend_shortcut = true
-			action.text = "Tend farm · %d coins" % int(shift.cost)
+			action.text = "Tend farm · %d seed coins" % int(shift.cost) if int(shift.cost) > 0 else "Tend farm"
 			single_plot_button.text = "One plot"
 			single_plot_button.tooltip_text = "Work only the selected plot"
 			single_plot_button.show()
@@ -3780,10 +3781,14 @@ func _quick_sell_crops() -> void:
 	_show_changes(previous,coins_before,crates_before)
 
 func _tend_farm() -> void:
+	var previous: Array = career.plots.duplicate()
+	var coins_before := career.coins
+	var crates_before := career.crates
 	var note := career.tend_farm()
 	career.save_game()
 	_focus_next_task(true)
 	_refresh(note)
+	_show_changes(previous,coins_before,crates_before)
 
 ## Upgrades use the same construction rules as the building menu.
 func _building_upgrade_ready(index: int) -> bool:
@@ -5910,12 +5915,12 @@ func _open_build_plan_editor(index: int, target: int = -1, initial_kind: String 
 	var save := _button("Save plan")
 	save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	save.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	save.pressed.connect(_save_build_plan_draft.bind(false))
+	save.pressed.connect(_save_build_plan_draft)
 	footer.add_child(save)
-	plan_place_button = _button("Save & place")
+	plan_place_button = _button("Place design")
 	plan_place_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	plan_place_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	plan_place_button.pressed.connect(_save_build_plan_draft.bind(true))
+	plan_place_button.pressed.connect(_place_build_plan_draft)
 	footer.add_child(plan_place_button)
 	var back := _button("Plans")
 	back.pressed.connect(func() -> void:
@@ -6003,7 +6008,7 @@ func _refresh_build_plan_editor(focus_id: String = "") -> void:
 	var room := _first_free_build_slot() >= 0
 	var ready: bool = unlocked and room and career.coins >= cost and career.builders_available() > 0
 	plan_place_button.disabled = not ready
-	plan_place_button.text = "Save & place · %d" % cost
+	plan_place_button.text = "Place design · %d" % cost
 	var reason := "Reach farm level %d to place." % int(Career.BUILDINGS[kind].level) if not unlocked else ("Yard full." if not room else ("Builders busy." if career.builders_available() == 0 else ("Need %d more coins." % (cost-career.coins) if career.coins < cost else "Choose a spot on the farm.")))
 	plan_edit_status.text = "Build: %d coins · %s Saving is free." % [cost,reason]
 	if not focus_id.is_empty():
@@ -6065,12 +6070,22 @@ func _fill_plan_custom_options(kind: String, modules: Array) -> void:
 	)
 	finishes.add_child(rotate)
 
-func _save_build_plan_draft(place: bool = false) -> void:
+## Placement works even when the optional plan library is full.
+func _place_build_plan_draft() -> void:
 	var kind := str(plan_draft.kind)
 	var cost := career.building_quote(kind,plan_draft.modules)
-	if place and (career.level() < int(Career.BUILDINGS[kind].level) or career.coins < cost or career.builders_available() == 0 or _first_free_build_slot() < 0):
+	if career.level() < int(Career.BUILDINGS[kind].level) or career.coins < cost or career.builders_available() == 0 or _first_free_build_slot() < 0:
 		_refresh_build_plan_editor()
 		return
+	var draft := plan_draft.duplicate(true)
+	if str(draft.name).strip_edges().is_empty():
+		draft.name = str(Career.BUILDINGS[kind].name)
+	var target := plan_edit_target
+	_close_workshop()
+	_start_placement(kind,false,-1,target,draft)
+
+func _save_build_plan_draft() -> void:
+	var kind := str(plan_draft.kind)
 	var title := str(plan_draft.name).strip_edges()
 	if title.is_empty() and plan_edit_index < 0:
 		var base := str(Career.BUILDINGS[kind].name)
@@ -6089,15 +6104,8 @@ func _save_build_plan_draft(place: bool = false) -> void:
 		return
 	career.save_game()
 	var target := plan_edit_target
-	var saved: Dictionary = {}
-	if place:
-		var index := plan_edit_index if plan_edit_index >= 0 else career.build_plans.size()-1
-		saved = career.build_plans[index].duplicate(true)
 	_close_workshop()
-	if place:
-		_start_placement(kind,false,-1,target,saved)
-	else:
-		_open_build_plans(target)
+	_open_build_plans(target)
 
 func _build_plan_name_exists(title: String) -> bool:
 	for plan in career.build_plans:
