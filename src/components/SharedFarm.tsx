@@ -19,60 +19,198 @@ const modules: Record<BuildingKind, Record<string,number>> = {
   silo:{dryer:35,solar:25}, workshop:{solar:25},
 };
 const nice = (s: string) => s[0].toUpperCase()+s.slice(1);
-function Interactive({x,y,label,onClick,children}: {x:number;y:number;label:string;onClick:()=>void;children:React.ReactNode}) {
+function Interactive({x,y,label,onClick,onFocus,children}: {x:number;y:number;label:string;onClick:()=>void;onFocus?:()=>void;children:React.ReactNode}) {
   return <g transform={`translate(${x} ${y})`} role="button" tabIndex={0} aria-label={label}
-    onClick={onClick} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onClick();}}}
+    onClick={onClick} onFocus={onFocus} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onClick();}}}
     style={{cursor:'pointer'}}>{children}</g>;
 }
-function Plot({state,selected,crop}: {state:string;selected:boolean;crop:number}) {
+function Plot({state,selected,crop,expandable}: {state:string;selected:boolean;crop:number;expandable:boolean}) {
   const locked=state==='locked';
+  if(locked) return <>
+    <path d="M-47 0 L0 23 L47 0 L0 -23Z" fill="#91b472" fillOpacity=".45"
+      stroke={selected?'#ffdf75':expandable?'#70935b':'#81a265'} strokeWidth={selected?4:2} strokeDasharray="5 4"/>
+    {expandable ? <g><circle r="10" fill="#d2dd9b" stroke="#66844f" strokeWidth="2"/>
+      <path d="M0 -5 v10 M-5 0 h10" stroke="#526e43" strokeWidth="2.5"/></g> :
+      <path d="M-18 1 l-3 -5 m3 5 l3 -6 M13 4 l-3 -5 m3 5 l3 -6" stroke="#6d9456" strokeWidth="2" fill="none"/>}
+  </>;
   return <>
+    <path d="M-47 0 L0 23 L47 0 V5 L0 28 L-47 5Z" fill={locked?'#638451':'#6d4931'}/>
     <path d="M-47 0 L0 23 L47 0 L0 -23Z" fill={locked?'#81a765':'#8c603d'}
       stroke={selected?'#ffdf75':locked?'#72945a':'#b28b59'} strokeWidth={selected?5:3}/>
+    <path d="M-39 0 L0 19 L39 0" stroke="#b78b5c" strokeWidth="2" fill="none" opacity=".8"/>
     {!locked && [0,1,2].map(row=><g key={row}>
       <path d={`M${-32+row*11} ${-5+row*5} l32 -16`} stroke="#68482e" strokeWidth="3" strokeLinecap="round"/>
+      <path d={`M${-32+row*11} ${-7+row*5} l32 -16`} stroke="#ad8053" strokeWidth="1.5" strokeLinecap="round"/>
       {['planted','watered','ripe'].includes(state) && [0,1,2].map(n=><g key={n} transform={`translate(${-29+row*11+n*12} ${-7+row*5-n*6})`}>
         <path d="M0 0 v-12 M0 -5 q-10 -9 -12 -5 q3 7 12 5 M0 -7 q7 -9 11 -6 q-2 7 -11 6" fill="#58883a" stroke="#416c31" strokeWidth="1.5"/>
         {state==='ripe' && <circle cy="-9" r="3.5" fill={['#d94b31','#89ad43','#dfac39'][crop]}/>}
       </g>)}
     </g>)}
-    {locked && <path d="M-9 -2 v-6 q9 -13 18 0 v6" fill="none" stroke="#527648" strokeWidth="3"/>}
     {state==='planted' && <path d="M34 -19 q-9 10 -9 15 a9 9 0 0 0 18 0 q0 -5 -9 -15Z" fill="#61adcf" stroke="#376c83" strokeWidth="2"/>}
     {state==='ripe' && <g><circle cx="35" cy="-12" r="10" fill="#ffdf75" stroke="#805d2f" strokeWidth="2"/>
       <path d="M35 -18 v12 M29 -12 h12" stroke="#805d2f" strokeWidth="2.5"/></g>}
   </>;
 }
+function Meadow({x,y}: {x:number;y:number}) {
+  return <g transform={`translate(${x} ${y})`} pointerEvents="none">
+    <path d="M-16 3 l-3 -7 m3 7 l4 -9 M0 0 l-3 -6 m3 6 l4 -8 M12 5 l-2 -6 m2 6 l4 -8" stroke="#688f4b" strokeWidth="2" fill="none" strokeLinecap="round"/>
+    <circle cx="-7" cy="-3" r="2.3" fill="#f4d47b"/><circle cx="8" cy="-5" r="2" fill="#f6e8b2"/>
+  </g>;
+}
+function Fence({x,y,length}: {x:number;y:number;length:number}) {
+  return <g transform={`translate(${x} ${y})`} pointerEvents="none">
+    <path d={`M0 -7 H${length} M0 -1 H${length}`} stroke="#89633f" strokeWidth="4"/>
+    <path d={`M0 -9 H${length}`} stroke="#c6a26d" strokeWidth="2"/>
+    {Array.from({length:Math.floor(length/18)+1},(_,i)=><path key={i} d={`M${i*18-2} 3 v-17 l3 -3 3 3 v17Z`}
+      fill="#aa8051" stroke="#775638" strokeWidth="1.2"/>)}
+  </g>;
+}
+function Pond({x,y}: {x:number;y:number}) {
+  return <g transform={`translate(${x} ${y})`} pointerEvents="none">
+    <path d="M-35 2 Q-30 -14 -7 -13 Q20 -17 35 -3 Q41 8 18 14 Q-12 20 -33 11Z" fill="#78965c"/>
+    <path d="M-30 1 Q-25 -10 -6 -9 Q18 -13 30 -2 Q34 6 15 10 Q-9 14 -28 8Z" fill="#609ca0"/>
+    <path d="M-18 1 q9 -5 20 -3 M1 6 q10 -4 19 -3" stroke="#a2c8b5" strokeWidth="2" fill="none" strokeLinecap="round"/>
+    <path d="M-28 5 l-4 -14 m4 14 l2 -17 m-1 16 l7 -11 M28 5 l3 -13 m-3 13 l8 -8" stroke="#557c42" strokeWidth="2.5"/>
+    <ellipse cx="-8" cy="5" rx="5" ry="2.5" fill="#789d58"/>
+  </g>;
+}
+type Camera={zoom:number;cx:number;cy:number};
+function homeCamera(width:number,height:number):Camera {return {zoom:1,cx:width/2,cy:height/2};}
+function cameraAt(zoom:number,cx:number,cy:number,width:number,height:number):Camera {
+  const z=Math.max(1,Math.min(2.5,zoom)), w=width/z,h=height/z;
+  return {zoom:z,cx:Math.max(w/2,Math.min(width-w/2,cx)),cy:Math.max(h/2,Math.min(height-h/2,cy))};
+}
+function Tree({x,y,scale=1}: {x:number;y:number;scale?:number}) {
+  return <g transform={`translate(${x} ${y}) scale(${scale})`} pointerEvents="none">
+    <ellipse cy="7" rx="26" ry="8" fill="#527343" opacity=".4"/>
+    <path d="M-4 5 l2 -27 h5 l3 27Z" fill="#765238"/><path d="M0 -9 l-10 -9 M1 -12 l10 -10" stroke="#765238" strokeWidth="3"/>
+    <circle cx="-11" cy="-23" r="15" fill="#4c7743"/><circle cx="9" cy="-25" r="16" fill="#58834a"/>
+    <circle cy="-36" r="15" fill="#709a53"/><path d="M-11 -34 q7 -8 15 -7" fill="none" stroke="#92b66b" strokeWidth="3" strokeLinecap="round"/>
+  </g>;
+}
 function FarmMap({career,selected,onPlot,onBuilding}: {career:FarmCareer;selected:number;onPlot:(i:number)=>void;onBuilding:(i:number)=>void}) {
-  return <svg viewBox="0 0 620 350" className="block w-full rounded-2xl" aria-label="Farm map">
-    <rect width="620" height="350" rx="18" fill="#a9c58a"/>
-    <path d="M0 282 Q150 244 290 290 T620 278 V318 Q460 345 290 321 T0 320Z" fill="#c1a377"/>
+  const [camera,setCamera]=useState(()=>homeCamera(620,350));
+  const [compact,setCompact]=useState(false);
+  const width=compact?440:620,height=compact?450:350;
+  const projectYard=(p:[number,number]):[number,number]=>{
+    const [x,y]=yardMapPosition(p); return compact ? [160+(x-200)*.73,y*.85+5] : [x,y];
+  };
+  function plotPosition(i:number):[number,number] {
+    const columns=compact?3:4,row=Math.floor(i/columns),col=i%columns;
+    return compact ? [85+col*125+(row%2)*5,170+row*70] : [140+col*105+(row%2)*10,163+row*48];
+  }
+  const container=useRef<HTMLElement>(null);
+  const svg=useRef<SVGSVGElement>(null);
+  const pointers=useRef(new Map<number,{x:number;y:number}>());
+  const dragged=useRef(false);
+  const {zoom,cx,cy}=camera, w=width/zoom,h=height/zoom;
+  function zoomBy(factor:number) {
+    setCamera(c=>{const [x,y]=plotPosition(selected);
+      return cameraAt(c.zoom*factor,c.zoom===1 && factor>1?x:c.cx,c.zoom===1 && factor>1?y:c.cy,width,height);});
+  }
+  function focusAt(x:number,y:number) {
+    setCamera(c=>{
+      const halfW=width/c.zoom/2,halfH=height/c.zoom/2;
+      return x<c.cx-halfW+45 || x>c.cx+halfW-45 || y<c.cy-halfH+25 || y>c.cy+halfH-25
+        ? cameraAt(c.zoom,x,y,width,height) : c;
+    });
+  }
+  useEffect(()=>{
+    const el=container.current; if(!el) return;
+    const observer=new ResizeObserver(([entry])=>{
+      const next=entry.contentRect.width<560;
+      setCompact(next);
+    });
+    observer.observe(el); return ()=>observer.disconnect();
+  },[]);
+  useEffect(()=>{setCamera(homeCamera(width,height));},[width,height]);
+  useEffect(()=>{
+    const el=svg.current;
+    if(!el) return;
+    const wheel=(e:WheelEvent)=>{
+      if(!e.ctrlKey && zoom===1 && e.deltaY>0) return;
+      e.preventDefault();
+      const r=el.getBoundingClientRect(), fx=(e.clientX-r.left)/r.width-.5, fy=(e.clientY-r.top)/r.height-.5;
+      setCamera(c=>{const next=Math.max(1,Math.min(2.5,c.zoom*Math.exp(-e.deltaY*.002)));
+        return cameraAt(next,c.cx+fx*(width/c.zoom-width/next),c.cy+fy*(height/c.zoom-height/next),width,height);});
+    };
+    el.addEventListener('wheel',wheel,{passive:false});
+    return ()=>el.removeEventListener('wheel',wheel);
+  },[zoom,width,height]);
+  return <section ref={container} className="relative overflow-hidden rounded-2xl border border-[#78945f] bg-[#a9c58a]">
+    <svg ref={svg} viewBox={`${cx-w/2} ${cy-h/2} ${w} ${h}`} className="block w-full" aria-label="Farm map"
+      style={{aspectRatio:`${width} / ${height}`,touchAction:zoom>1?'none':'pan-y'}}
+      onPointerDown={e=>{if(!pointers.current.size) dragged.current=false; pointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});}}
+      onPointerMove={e=>{
+        const old=pointers.current.get(e.pointerId); if(!old) return;
+        const before=[...pointers.current.values()];
+        pointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
+        if(zoom===1) return;
+        const dx=e.clientX-old.x,dy=e.clientY-old.y;
+        if(Math.abs(dx)+Math.abs(dy)<2 && !dragged.current) return;
+        dragged.current=true; e.currentTarget.setPointerCapture(e.pointerId);
+        const r=e.currentTarget.getBoundingClientRect();
+        if(before.length===2) {
+          const other=before.find(p=>p!==old)!;
+          const start=Math.hypot(old.x-other.x,old.y-other.y), end=Math.hypot(e.clientX-other.x,e.clientY-other.y);
+          if(start>4) setCamera(c=>cameraAt(c.zoom*end/start,c.cx,c.cy,width,height));
+        } else if(before.length===1) setCamera(c=>cameraAt(c.zoom,c.cx-dx/r.width*width/c.zoom,c.cy-dy/r.height*height/c.zoom,width,height));
+      }}
+      onPointerUp={e=>{pointers.current.delete(e.pointerId);}}
+      onPointerCancel={e=>{pointers.current.delete(e.pointerId);}}
+      onPointerLeave={e=>{if(!e.currentTarget.hasPointerCapture(e.pointerId)) pointers.current.delete(e.pointerId);}}
+      onClickCapture={e=>{if(dragged.current){e.preventDefault();e.stopPropagation();dragged.current=false;}}}>
+    <defs>
+      <linearGradient id="farm-grass" x2=".75" y2="1"><stop stopColor="#bad395"/><stop offset="1" stopColor="#91b675"/></linearGradient>
+      <pattern id="farm-grass-specks" width="43" height="31" patternUnits="userSpaceOnUse">
+        <path d="M5 9 l-2 -3 m2 3 l2 -4 M27 23 l-2 -3 m2 3 l2 -4" stroke="#608c50" strokeWidth="1.2" opacity=".42"/>
+        <circle cx="17" cy="15" r="1.1" fill="#d5dfa1"/><circle cx="37" cy="5" r="1" fill="#d5dfa1"/>
+      </pattern>
+    </defs>
+    <rect width={width} height={height} fill="url(#farm-grass)"/>
+    <rect width={width} height={height} fill="url(#farm-grass-specks)" pointerEvents="none"/>
+    <path d={compact?'M76 100 Q101 128 151 130 L382 121 L392 132 Q248 143 141 144 Q90 139 65 113Z':
+      'M130 98 Q157 130 220 136 L576 132 L585 142 Q360 148 210 148 Q150 143 117 111Z'} fill="#c7ab7d" opacity=".85"/>
+    <path d={compact?'M0 423 Q115 409 220 426 T440 420 V444 Q325 456 220 446 T0 447Z':
+      'M0 302 Q150 288 290 308 T620 300 V330 Q460 347 290 332 T0 333Z'} fill="#c1a377"/>
     {(()=>{const back=Number(career.yard_expansions??0)>0?-10.85:-7.8;
       const corners=[[-5.6,back],[5.6,back],[5.6,-4.7],[-5.6,-4.7]] as [number,number][];
-      return <polygon points={corners.map(p=>yardMapPosition(p).join(',')).join(' ')} fill="#b3a579" stroke="#8e855b" strokeWidth="2"/>;})()}
-    {[25,75,545,594].map((x,i)=><g key={x} transform={`translate(${x} ${50+(i%2)*35})`}>
-      <ellipse cy="7" rx="22" ry="7" fill="#78965b"/><path d="M-3 5 l1 -24 h5 l3 24Z" fill="#775339"/>
-      <circle cx="-9" cy="-23" r="15" fill="#507b42"/><circle cx="8" cy="-25" r="16" fill="#638c49"/>
-      <circle cy="-36" r="15" fill="#78a14e"/>
-    </g>)}
-    <g transform="translate(130 81)">
+      return <polygon points={corners.map(p=>projectYard(p).join(',')).join(' ')} fill={level(career)>=2?'#b3a579':'#a5b57c'} stroke="#8e855b" strokeWidth="2"/>;})()}
+    {(compact?[[20,48,.85],[122,46,.8],[385,42,.85],[424,87,.8],[14,310,.65],[425,315,.7]]:
+      [[25,50,.9],[75,85,1],[545,50,.85],[594,85,.95],[24,245,.75],[590,260,.8]]).map(([x,y,s])=><Tree key={`${x}-${y}`} x={x} y={y} scale={s}/>)}
+    <Pond x={compact?285:445} y={compact?36:35}/>
+    <g transform={compact?'translate(75 88) scale(.9)':'translate(130 81)'}>
       <path d="M-39 -17 L0 2 V30 L-39 10Z" fill="#9d4933"/><path d="M0 2 L40 -19 V10 L0 30Z" fill="#c46c42"/>
       <path d="M-44 -18 L-23 -43 L17 -61 L44 -20 L0 4Z" fill="#714431"/>
       <path d="M9 5 l18 -9 v18 l-18 9Z" fill="#603e2c"/>
+      <path d="M-35 -20 L-14 -45 M-23 -14 L-2 -39 M-11 -8 L10 -33" stroke="#985d40" strokeWidth="2"/>
+      <path d="M-30 0 l12 6 v10 l-12 -6Z" fill="#e2bc72" stroke="#754c31" strokeWidth="2"/>
     </g>
-    {[...career.buildings].sort((a,b)=>yardCenter(a)[1]-yardCenter(b)[1]).map(b=><Interactive key={b.slot} x={yardMapPosition(yardCenter(b))[0]} y={yardMapPosition(yardCenter(b))[1]}
-      label={BUILDINGS[b.kind]?.name ?? 'Building'} onClick={()=>onBuilding(b.slot)}>
+    <Fence x={compact?151:220} y={compact?75:76} length={compact?248:350}/>
+    {(compact?[[28,145],[411,148],[25,211],[410,267],[23,355],[412,385],[157,285],[279,338],[160,405]]:
+      [[26,135],[203,55],[594,134],[24,205],[585,222],[40,325],[305,244],[420,300]]).map(([x,y])=><Meadow key={`${x}-${y}`} x={x} y={y}/>)}
+    {[...career.buildings].sort((a,b)=>yardCenter(a)[1]-yardCenter(b)[1]).map(b=><Interactive key={b.slot} x={projectYard(yardCenter(b))[0]} y={projectYard(yardCenter(b))[1]}
+      label={BUILDINGS[b.kind]?.name ?? 'Building'} onClick={()=>onBuilding(b.slot)} onFocus={()=>focusAt(...projectYard(yardCenter(b)))}>
       <BuildingArt kind={b.kind} paint={b.paint}/>
       {(b.days_left??0)>0 && <text y="-45" fontSize="10" textAnchor="middle" fill="#203829">Building</text>}
     </Interactive>)}
     {career.plots.map((state,i)=>{
-      const row=Math.floor(i/4), col=i%4;
-      return <Interactive key={i} x={117+col*111+(row%2)*15} y={163+row*48}
-        label={`Plot ${i+1}: ${state}`} onClick={()=>onPlot(i)}>
-        <Plot state={state} selected={selected===i} crop={career.plot_crops[i]}/>
-        <text y="5" textAnchor="middle" fontSize="13" fontWeight="bold" fill="#fff7d9" stroke="#445536" strokeWidth="3" paintOrder="stroke">{i+1}</text>
+      const [x,y]=plotPosition(i);
+      if(state==='locked' && i!==career.plots.indexOf('locked') && selected!==i) return null;
+      return <Interactive key={i} x={x} y={y}
+        label={`Plot ${i+1}: ${state}`} onClick={()=>onPlot(i)} onFocus={()=>focusAt(x,y)}>
+        <Plot state={state} selected={selected===i} crop={career.plot_crops[i]} expandable={i===career.plots.indexOf('locked')}/>
+        {state!=='locked' && <text y="5" textAnchor="middle" fontSize="13" fontWeight="bold" fill="#fff7d9" stroke="#445536" strokeWidth="3" paintOrder="stroke">{i+1}</text>}
       </Interactive>;
     })}
-  </svg>;
+    </svg>
+    <div className="flex items-center gap-1 bg-[#243c30] px-2 text-[#fff1c6]">
+      <span className="mr-auto text-xs font-semibold">{zoom>1?'Drag to explore':'Zoom to explore'}</span>
+      <button className="min-h-10 min-w-10 rounded-lg font-black disabled:opacity-40" aria-label="Zoom out" disabled={zoom<=1} onClick={()=>zoomBy(1/1.4)}>−</button>
+      <button className="min-h-10 min-w-10 rounded-lg text-sm font-bold" aria-label="Reset farm view" onClick={()=>setCamera(homeCamera(width,height))}>{Math.round(zoom*100)}%</button>
+      <button className="min-h-10 min-w-10 rounded-lg font-black disabled:opacity-40" aria-label="Zoom in" disabled={zoom>=2.5} onClick={()=>zoomBy(1.4)}>+</button>
+    </div>
+  </section>;
 }
 function recommended(c:FarmCareer, selected:number): number {
   if (c.crates && !holdingDelivery(c)) return selected;
@@ -175,9 +313,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     ? activeDesign : undefined;
   return <main className="min-h-0 flex-1 overflow-auto bg-[#e8edd7] p-2 sm:p-4">
     <div className="mx-auto max-w-4xl space-y-3">
-      <header className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#243c30] p-3 text-[#fff1c6]">
-        <h1 className="mr-auto text-xl font-black">AgriFarma</h1>
-        <span className="font-bold">Level {level(c)} · Day {c.day}</span>
+      <header className="flex items-center gap-2 rounded-2xl bg-[#243c30] p-3 text-[#fff1c6]">
+        <div className="mr-auto"><h1 className="text-xl font-black leading-tight">AgriFarma</h1>
+          <span className="text-xs font-bold">Level {level(c)} · Day {c.day}</span></div>
         <span className="rounded-lg bg-[#edc45e] px-3 py-1 font-black text-[#203829]">{c.coins} coins</span>
         <button className={button} onClick={()=>setSheet('menu')}>Menu</button>
       </header>
