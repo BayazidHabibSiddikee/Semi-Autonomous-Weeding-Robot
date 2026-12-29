@@ -1584,11 +1584,13 @@ func _plot_surfaces(state: String) -> Array:
 	var roughness := 0.98 - float(index) * 0.0028
 	var normal_strength := 0.75 - float(index) * 0.0035
 	var chroma := 1.0 - float(index) * 0.0022
+	var film := maxf(0.0,(float(index)-15.0)/85.0)
 	if soil_response.size() == 101 and soil_response[index] is Dictionary:
 		shade = float(soil_response[index].get("brightness", 100)) / 100.0
 		roughness = float(soil_response[index].get("roughness", 98)) / 100.0
 		normal_strength = float(soil_response[index].get("soil_normal", 75)) / 100.0
 		chroma = float(soil_response[index].get("soil_chroma", 100)) / 100.0
+		film = float(soil_response[index].get("soil_film", film*100.0)) / 100.0
 	var surface := ShaderMaterial.new()
 	surface.shader = preload("res://loam.gdshader")
 	surface.set_shader_parameter("loam_color",load("res://assets/loam-albedo.png"))
@@ -1598,6 +1600,7 @@ func _plot_surfaces(state: String) -> Array:
 	surface.set_shader_parameter("chroma",chroma)
 	surface.set_shader_parameter("surface_roughness",roughness)
 	surface.set_shader_parameter("relief",normal_strength)
+	surface.set_shader_parameter("wetness",film)
 	var pair := [surface, surface]
 	plot_surface_cache[index] = pair
 	return pair
@@ -12424,7 +12427,7 @@ func _fill_move_controls() -> void:
 	if not quick_notice.is_empty():
 		workshop_controls.add_child(_catalog_label(quick_notice))
 
-const BLOCK_LABELS := {"drive":"Drive 3.5 m","scan":"Scan target","wait":"Wait 0.6 s","work":"Use farm tool","stop":"Stop"}
+const BLOCK_LABELS := {"drive":"Drive 3.5 m","scan":"Auto scan","vision":"Camera color scan","lidar":"Lidar range scan","wait":"Wait 0.6 s","work":"Use farm tool","stop":"Stop"}
 
 func _save_program() -> void:
 	# Keep controller focus on the same setting when the editor redraws.
@@ -12450,6 +12453,9 @@ func _leave_program_editor() -> void:
 func _behavior_preset() -> String:
 	var timing := career.program.duplicate()
 	timing.erase("work")
+	for index in range(timing.size()):
+		if timing[index] in Career.SCAN_BLOCKS:
+			timing[index] = "scan"
 	if timing == Career.DEFAULT_PROGRAM:
 		return "immediate"
 	if timing == ["drive","scan","wait","stop"]:
@@ -12481,10 +12487,24 @@ func _set_behavior_preset(preset: String) -> void:
 	if _behavior_preset() == preset:
 		return
 	var daily := career.program.has("work")
+	var scan := "scan"
+	for block in career.program:
+		if block in Career.SCAN_BLOCKS:
+			scan = str(block)
+			break
 	career.program = Career.DEFAULT_PROGRAM.duplicate() if preset == "immediate" else ["drive","scan","wait","stop"]
+	career.program[1] = scan
 	if daily:
 		career.program.insert(career.program.size()-1,"work")
 	_save_program()
+
+func _set_scan_mode(mode: String) -> void:
+	for index in range(career.program.size()):
+		if career.program[index] in Career.SCAN_BLOCKS:
+			if career.program[index] != mode:
+				career.program[index] = mode
+				_save_program()
+			return
 
 ## The common controls keep a valid sequence. The block editor remains available
 ## for designs that need a custom sequence.
@@ -12500,6 +12520,25 @@ func _fill_simple_behavior() -> void:
 	workshop_controls.add_child(daily)
 	if career.program.has("work"):
 		_fill_job_priorities()
+	var scans := 0
+	var current_scan := ""
+	for block in career.program:
+		if block in Career.SCAN_BLOCKS:
+			scans += 1
+			current_scan = str(block)
+	if scans == 1:
+		workshop_controls.add_child(_catalog_label("Scan sensor"))
+		var sensors := HFlowContainer.new()
+		workshop_controls.add_child(sensors)
+		for mode in ["scan","vision","lidar"]:
+			var option := _button({"scan":"Auto","vision":"Camera","lidar":"Lidar"}[mode])
+			option.name = "Behavior_Sensor_" + str(mode)
+			option.disabled = career.sensor_for(career.assembly,mode) == "none"
+			if current_scan == mode:
+				option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+			option.pressed.connect(func() -> void: _set_scan_mode(str(mode)))
+			sensors.add_child(option)
+		workshop_controls.add_child(_catalog_label("Auto prefers lidar. Cameras read color; lidar measures distance."))
 	workshop_controls.add_child(_catalog_label("Travel speed"))
 	var speeds := HBoxContainer.new()
 	workshop_controls.add_child(speeds)
@@ -12644,8 +12683,8 @@ func _fill_program_editor() -> void:
 		row.add_child(remove)
 	var add_row := HFlowContainer.new()
 	workshop_controls.add_child(add_row)
-	for block in ["drive","scan","wait","work"]:
-		var add := _button("+ " + str(block).capitalize())
+	for block in ["drive","scan","vision","lidar","wait","work"]:
+		var add := _button("+ " + str(BLOCK_LABELS[block]))
 		add.disabled = program_draft.size() >= 6
 		add.pressed.connect(func() -> void:
 			program_draft.insert(maxi(0,program_draft.size()-1),block)
@@ -13120,11 +13159,8 @@ func _draw_rover_preview(except_id: int = 0) -> void:
 		tag.position = park + Vector3.UP*0.65
 		rover_root.add_child(tag)
 
-func _rover_uses_lidar(id: int) -> bool:
-	for part in career.deployed_parts(id):
-		if part.category == "sensor" and int(part.choice) == 1:
-			return true
-	return false
+func _field_sensor(id: int, block: String) -> String:
+	return career.sensor_for(career.deployed_parts(id),block)
 
 ## The rover scans a point 0.93 units from its work position. Select a
 ## machine that can see it in the current weather, if one is available.
@@ -13136,8 +13172,12 @@ func _field_rover_for_tool(kind: int) -> int:
 			if part.category == "tool" and int(part.choice) == kind:
 				fitted = true
 				break
-		if fitted and Sensors.effective_range(weather,_rover_uses_lidar(int(id))) >= 0.93:
-			return int(id)
+		if fitted:
+			for block in career.deployed_program(int(id)):
+				if block in Career.SCAN_BLOCKS:
+					var sensor := _field_sensor(int(id),str(block))
+					if sensor != "none" and Sensors.effective_range(weather,sensor == "lidar") >= 0.93:
+						return int(id)
 	return 0
 
 func _can_rover_work(kind: int) -> bool:
@@ -13231,7 +13271,7 @@ func _field_target_valid() -> bool:
 	return career.plots[work_index] == expected[work_kind] and (work_kind != 2 or career.coins >= career.seed_cost(work_index))
 
 ## Aim the fitted sensor at the near edge of the selected plot.
-func _scan_field_target() -> bool:
+func _scan_field_target(block: String) -> bool:
 	if not _field_target_valid() or not is_instance_valid(work_rover):
 		return false
 	var center: Vector3 = PLOT_POS[work_index]
@@ -13241,7 +13281,10 @@ func _scan_field_target() -> bool:
 		return false
 	var sample := center + toward_rover.normalized()*0.55
 	var direction := sample-work_rover.position
-	var lidar := _rover_uses_lidar(work_design_id)
+	var sensor := _field_sensor(work_design_id,block)
+	if sensor == "none":
+		return false
+	var lidar := sensor == "lidar"
 	var clarity := Sensors.visibility(career.weather_for_day(career.day),lidar)
 	work_rover.rotation.y = (0.0 if lidar else atan(0.65)) - atan2(direction.z,direction.x)
 	var local := work_rover.to_local(sample)
@@ -13285,7 +13328,7 @@ func _run_field_program(delta: float, instant: bool = false) -> bool:
 		var block: String = field_blocks[field_pc]
 		var duration := 0.0
 		match block:
-			"scan", "wait": duration = 0.6
+			"scan", "vision", "lidar", "wait": duration = 0.6
 			"work": duration = 1.0
 			"stop": return true
 		if not instant and duration > 0:
@@ -13294,10 +13337,12 @@ func _run_field_program(delta: float, instant: bool = false) -> bool:
 			remaining -= used
 			if field_step_time < duration:
 				return false
-		if block == "scan":
-			field_scanned = _scan_field_target()
+		if block in Career.SCAN_BLOCKS:
+			var found := _scan_field_target(block)
+			field_scanned = field_scanned or found
 			if not instant:
-				message.text = ("Lidar" if _rover_uses_lidar(work_design_id) else "Camera") + (" found the plot." if field_scanned else " could not see the plot.")
+				var sensor := _field_sensor(work_design_id,block)
+				message.text = ("No fitted sensor for this block." if sensor == "none" else sensor.capitalize() + (" found the plot." if found else " could not see the plot."))
 		elif block == "wait" and not instant:
 			message.text = "Rover paused before using its tool."
 		elif block == "work":
@@ -13601,18 +13646,17 @@ func _physics_process(delta: float) -> void:
 				var resistance := minf(rolling,maxf(0.0,speed)*rover_body.mass/delta)
 				rover_body.apply_central_force(Vector3.RIGHT * (force-resistance))
 				advance = rover_body.position.x-step_start_x >= 3.5
-			"scan","wait","work","stop":
+			"scan","vision","lidar","wait","work","stop":
 				var velocity := rover_body.linear_velocity
 				velocity.x = move_toward(velocity.x,0.0,delta*6.0)
 				rover_body.linear_velocity = velocity
-				if block == "scan" and run_step_elapsed <= delta*1.5:
+				if block in Career.SCAN_BLOCKS and run_step_elapsed <= delta*1.5:
 					var offset := target_marker.position-rover_body.position
 					var target := Vector2(offset.x,offset.z)
-					var lidar := false
-					for part in career.assembly:
-						if part.category == "sensor" and int(part.choice) == 1:
-							lidar = true
-					var observation: Dictionary = Sensors.lidar_observation(target) if lidar else Sensors.camera_observation(target)
+					var sensor := career.sensor_for(career.assembly,block)
+					var observation := {"found":false,"label":"Required sensor is not fitted."}
+					if sensor != "none":
+						observation = Sensors.lidar_observation(target) if sensor == "lidar" else Sensors.camera_observation(target)
 					if bool(observation.found) or not detected:
 						sensor_report = str(observation.label)
 					detected = detected or bool(observation.found)

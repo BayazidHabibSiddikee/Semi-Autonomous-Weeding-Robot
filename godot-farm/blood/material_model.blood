@@ -25,6 +25,12 @@ pub fn soil_chroma_percent(moisture: u64) -> u64 {
     100 - (bounded * 22 / 100)
 }
 
+// A surface film develops after the driest pores have absorbed water.
+pub fn soil_film_percent(moisture: u64) -> u64 {
+    let bounded = clamp_moisture(moisture)
+    if bounded <= 15 { 0 } else { (bounded - 15) * 100 / 85 }
+}
+
 // The exposed gravel track retains less water than cultivated loam.
 pub fn track_brightness_percent(moisture: u64) -> u64 {
     let bounded = clamp_moisture(moisture)
@@ -84,11 +90,12 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
         let roughness = soil_roughness_percent(i)
         let normal = soil_normal_percent(i)
         let chroma = soil_chroma_percent(i)
+        let film = soil_film_percent(i)
         let track_brightness = track_brightness_percent(i)
         let track_roughness = track_roughness_percent(i)
         let meadow_brightness = meadow_brightness_percent(i)
         let meadow_roughness = meadow_roughness_percent(i)
-        std.sys.Stdio.write_out("{\"brightness\":$brightness,\"roughness\":$roughness,\"soil_normal\":$normal,\"soil_chroma\":$chroma,\"track_brightness\":$track_brightness,\"track_roughness\":$track_roughness,\"meadow_brightness\":$meadow_brightness,\"meadow_roughness\":$meadow_roughness}")?
+        std.sys.Stdio.write_out("{\"brightness\":$brightness,\"roughness\":$roughness,\"soil_normal\":$normal,\"soil_chroma\":$chroma,\"soil_film\":$film,\"track_brightness\":$track_brightness,\"track_roughness\":$track_roughness,\"meadow_brightness\":$meadow_brightness,\"meadow_roughness\":$meadow_roughness}")?
     }
     std.sys.Stdio.write_out("]\n")?
 }

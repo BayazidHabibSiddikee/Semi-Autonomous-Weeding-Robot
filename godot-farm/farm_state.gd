@@ -105,7 +105,8 @@ var crop_delivery: Dictionary = {}
 var delivery_next_day := 1
 var assembly: Array = []
 const DEFAULT_PROGRAM := ["drive","scan","stop"]
-const BLOCKS := ["drive","scan","wait","work","stop"]
+const SCAN_BLOCKS := ["scan","vision","lidar"]
+const BLOCKS := ["drive","scan","vision","lidar","wait","work","stop"]
 var controller := "steady"
 var program: Array = DEFAULT_PROGRAM.duplicate()
 const MAX_DESIGNS := 12
@@ -2995,18 +2996,41 @@ func valid_program() -> bool:
 	return program_is_valid(program)
 
 func program_is_valid(blocks: Array) -> bool:
-	if blocks.size() < 3 or blocks.size() > 6 or not blocks.has("drive") or not blocks.has("scan"):
+	if blocks.size() < 3 or blocks.size() > 6 or not blocks.has("drive"):
 		return false
-	for block in blocks:
+	var first_scan := -1
+	var last_scan := -1
+	for index in range(blocks.size()):
+		var block: Variant = blocks[index]
 		if not block in BLOCKS:
 			return false
+		if block in SCAN_BLOCKS:
+			if first_scan < 0:
+				first_scan = index
+			last_scan = index
 	if blocks.back() != "stop" or blocks.count("stop") != 1 or blocks.count("work") > 1:
 		return false
-	if blocks.find("drive") >= blocks.find("scan"):
+	if first_scan < 0 or blocks.find("drive") >= first_scan:
 		return false
 	if blocks.has("work"):
-		return blocks.find("scan") < blocks.find("work")
+		return last_scan < blocks.find("work")
 	return true
+
+## Resolve a scan block against the actual fitted hardware.
+func sensor_for(parts: Array, block: String) -> String:
+	var camera := false
+	var lidar := false
+	for part in parts:
+		if part.category == "sensor":
+			camera = camera or int(part.choice) == 0
+			lidar = lidar or int(part.choice) == 1
+	if block == "vision":
+		return "camera" if camera else "none"
+	if block == "lidar":
+		return "lidar" if lidar else "none"
+	if block == "scan":
+		return "lidar" if lidar else ("camera" if camera else "none")
+	return "none"
 
 ## Older programs omit Work; they perform it after the scan automatically.
 func deployed_program(id: int) -> Array:

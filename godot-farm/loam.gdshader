@@ -7,6 +7,7 @@ uniform float brightness = 1.0;
 uniform float chroma = 1.0;
 uniform float surface_roughness = 0.98;
 uniform float relief = 0.75;
+uniform float wetness : hint_range(0.0, 1.0) = 0.0;
 varying vec3 world_position;
 
 void vertex() {
@@ -24,10 +25,15 @@ void fragment() {
 	float luminance = dot(earth, vec3(0.2126, 0.7152, 0.0722));
 	earth = mix(vec3(luminance), earth, chroma);
 	vec3 tint = mix(vec3(0.84, 0.80, 0.76), vec3(1.12, 1.08, 1.01), patches);
-	ALBEDO = earth * tint * brightness;
+	// Moisture collects in darker soil pockets first. Use the existing maps so
+	// the effect stays stable across frames and needs no extra texture reads.
+	float damp_pocket = smoothstep(0.48, 0.70, 1.0 - patches + (0.5 - luminance) * 0.3);
+	float film = wetness * damp_pocket;
+	ALBEDO = earth * tint * brightness * (1.0 - film * 0.16);
 	vec3 alternate_normal = texture(loam_normal, alternate_uv).rgb;
 	alternate_normal.xy = vec2(alternate_normal.y, 1.0 - alternate_normal.x);
 	NORMAL_MAP = mix(texture(loam_normal, uv).rgb, alternate_normal, blend);
-	NORMAL_MAP_DEPTH = relief;
-	ROUGHNESS = clamp(surface_roughness - (1.0 - patches) * 0.045, 0.65, 1.0);
+	NORMAL_MAP_DEPTH = relief * (1.0 - film * 0.30);
+	ROUGHNESS = clamp(surface_roughness - (1.0 - patches) * 0.045 - film * 0.24, 0.40, 1.0);
+	SPECULAR = mix(0.35, 0.55, film);
 }
