@@ -57,7 +57,7 @@ var crop_ripe_meshes: Array[ArrayMesh] = []
 var hud := CanvasLayer.new()
 var plot_quick_button: Button
 var plot_quick_requested := false
-var heading: Label
+var heading: Button
 var level_progress: ProgressBar
 var top_panel: PanelContainer
 var focus_return: Control
@@ -1163,10 +1163,15 @@ func _create_hud() -> void:
 	hud.add_child(top)
 	var top_row := HBoxContainer.new()
 	top.add_child(top_row)
-	heading = Label.new()
+	heading = Button.new()
+	heading.flat = true
+	heading.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	heading.add_theme_font_size_override("font_size",21)
 	heading.add_theme_color_override("font_color",Color("#fff1c6"))
+	heading.add_theme_color_override("font_hover_color",Color("#ffe09a"))
+	heading.add_theme_color_override("font_focus_color",Color("#ffe09a"))
+	heading.pressed.connect(_open_goals)
 	top_row.add_child(heading)
 	forecast_button = _button("Weather")
 	forecast_button.tooltip_text = "Open the regional forecast"
@@ -2417,7 +2422,7 @@ func _update_hud(note: String = "") -> void:
 	if is_instance_valid(forecast_button):
 		forecast_button.text = "Day %d · %s" % [career.day,["Clear","Rain","Hot"][career.weather_for_day(career.day)]] if portrait else "Forecast"
 		forecast_button.disabled = driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty()
-	heading.text = ("L%d · %d coins" % [career.level(),career.coins]) if portrait else ("AgriFarma   •   Level %d   •   Day %d   •   %d coins" % [career.level(),career.day,career.coins])
+	heading.text = ("L%d › · %d coins" % [career.level(),career.coins]) if portrait else ("AgriFarma   •   Level %d ›   •   Day %d   •   %d coins" % [career.level(),career.day,career.coins])
 	var rank: int = career.level()
 	var last_rank: int = Career.LEVEL_SALES.size()
 	if is_instance_valid(level_progress):
@@ -2425,7 +2430,7 @@ func _update_hud(note: String = "") -> void:
 		var target: int = int(Career.LEVEL_SALES[rank]) if rank < last_rank else start
 		level_progress.max_value = maxi(1,target-start)
 		level_progress.value = clampi(career.sales-start,0,target-start) if rank < last_rank else 1
-		heading.tooltip_text = "%d / %d crates sold for level %d" % [career.sales,target,rank+1] if rank < last_rank else "Maximum farm level"
+		heading.tooltip_text = "Farm goals · %d / %d crates sold for level %d" % [career.sales,target,rank+1] if rank < last_rank else "Farm goals · Maximum farm level"
 	var state: String = career.plots[selected]
 	var show_lesson: bool = selected_yard_slot < 0 and selected_building_slot < 0 and not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
 	bottom_panel.offset_top = -215 if portrait else -155
@@ -2452,6 +2457,7 @@ func _update_hud(note: String = "") -> void:
 		if tool >= 0 and career.deployed_tool(tool) and not _can_rover_work(tool):
 			message.text = "Rain limits camera range. Work manually or deploy a lidar rover."
 	var busy := driving or farm_working or not pending_hint.is_empty()
+	heading.disabled = busy or not build_kind.is_empty()
 	if is_instance_valid(building_manage_button):
 		building_manage_button.visible = false
 		building_manage_button.disabled = busy
