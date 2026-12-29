@@ -58,9 +58,18 @@ function ReadyProduction({career,disabled,onCollect,onStore,onBuyer}: {
     {!buyer && <button className={button} disabled={disabled || !room} onClick={()=>onStore(index)}>{ft('Collect to storage')}</button>}
   </section>;
 }
-function Interactive({x,y,label,description,onClick,onFocus,pressed,children}: {x:number;y:number;label:string;description?:string;onClick:()=>void;onFocus?:()=>void;pressed?:boolean;children:React.ReactNode}) {
+function Interactive({x,y,label,description,onClick,onFocus,onHold,pressed,children}: {x:number;y:number;label:string;description?:string;onClick:()=>void;onFocus?:()=>void;onHold?:()=>void;pressed?:boolean;children:React.ReactNode}) {
+  const hold=useRef<{timer:number;x:number;y:number}|null>(null);
+  function cancelHold() {if(hold.current) window.clearTimeout(hold.current.timer);hold.current=null;}
+  useEffect(()=>()=>{if(hold.current) window.clearTimeout(hold.current.timer);},[]);
   return <g transform={`translate(${x} ${y})`} role="button" tabIndex={0} aria-label={label}
     aria-pressed={pressed} aria-description={description}
+    onPointerDown={onHold?e=>{if(e.button!==0)return;cancelHold();
+      hold.current={x:e.clientX,y:e.clientY,timer:window.setTimeout(()=>{hold.current=null;onHold();},550)};
+    }:undefined}
+    onPointerMove={onHold?e=>{const h=hold.current;if(h && Math.hypot(e.clientX-h.x,e.clientY-h.y)>8) cancelHold();}:undefined}
+    onPointerUp={cancelHold} onPointerCancel={cancelHold} onPointerLeave={cancelHold}
+    onContextMenu={onHold?e=>e.preventDefault():undefined}
     onClick={onClick} onFocus={onFocus} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onClick();}}}
     style={{cursor:'pointer'}}>{children}</g>;
 }
@@ -230,7 +239,8 @@ function MapPop({x,y,label}:{x:number;y:number;label:string}) {
     </g>
   </g>;
 }
-function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onPlotWork,workDisabled,onBuilding,onYard,onSeeds,placement,onPlacementPoint,brush,brushPan,onBrushPlot,feedback}: {career:FarmCareer;selected:number;selectedBuildingSlot:number|null;previewUpgrade:boolean;onSeeds:()=>void;
+function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onPlotWork,workDisabled,onBuilding,onMoveBuilding,onYard,onSeeds,placement,onPlacementPoint,brush,brushPan,onBrushPlot,feedback}: {career:FarmCareer;selected:number;selectedBuildingSlot:number|null;previewUpgrade:boolean;onSeeds:()=>void;
+  onMoveBuilding:(slot:number)=>void;
   onPlot:(i:number)=>void;onBuilding:(i:number)=>void;onYard:(p:YardPoint)=>void;placement:Placement|null;onPlacementPoint:(p:YardPoint)=>void;
   onPlotWork:(i:number,work:FarmWork)=>void;workDisabled:boolean;
   brush:BrushSelection|null;brushPan:boolean;onBrushPlot:(i:number,add:boolean)=>void;feedback:MapFeedback|null}) {
@@ -532,7 +542,9 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onP
       const remaining=Math.max(0,Number(b.ready_at??(Date.now()/1000+(b.days_left??0)*60))-Date.now()/1000);
       const progress=1-remaining/(Math.max(1,Number(b.pending_level??1))*60);
       return <Interactive key={b.slot} x={projectYard(yardCenter(b))[0]} y={projectYard(yardCenter(b))[1]} pressed={selectedBuildingSlot===b.slot}
-        label={`${b.name || BUILDINGS[b.kind]?.name || 'Building'}${building?', under construction':useful?`, ${useful} available`:jobs.length?', producing':''}`} onClick={()=>onBuilding(b.slot)} onFocus={()=>focusAt(...projectYard(yardCenter(b)))}>
+        label={`${b.name || BUILDINGS[b.kind]?.name || 'Building'}${building?', under construction':useful?`, ${useful} available`:jobs.length?', producing':''}`} onClick={()=>onBuilding(b.slot)}
+        onHold={!placing && !brush && !building && !workDisabled?()=>{dragged.current=true;onMoveBuilding(b.slot);}:undefined}
+        onFocus={()=>focusAt(...projectYard(yardCenter(b)))}>
         <rect x="-31" y="-57" width="62" height="81" rx="5" fill="transparent" pointerEvents="all"/>
         {selectedBuildingSlot===b.slot && <ellipse cy="10" rx="37" ry="15" fill="#edc45e" fillOpacity=".28"
           stroke="#f8de83" strokeWidth="3" pointerEvents="none"/>}
@@ -855,9 +867,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     setSheet(null);setNotice('');
     window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));
   }
-  function beginMove() {
-    if(!selectedBuilding) return;
-    const b=selectedBuilding;
+  function beginMove(slot?:number) {
+    const b=slot===undefined?selectedBuilding:view.buildings.find(item=>item.slot===slot);
+    if(!b || (b.days_left??0)>0 || save.conflict || !save.available) return;
+    setBuildingSlot(b.slot);
     setPlacementDesign(false);setPlacement({kind:b.kind,paint:b.paint,modules:b.modules??[],rotation:b.rotation,position:yardCenter(b),movingSlot:b.slot});
     setSheet(null);setNotice('');
     window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));
@@ -1101,6 +1114,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <button className={button} onClick={onLegacy}>Open previous village</button>
       </section>}
       <div ref={mapPanel} className="min-w-0"><FarmMap career={view} selected={selected} placement={placement} brush={brush} brushPan={brushPan}
+        onMoveBuilding={beginMove}
         workDisabled={save.conflict || !save.available}
         onPlotWork={(index,type)=>{if(!save.conflict && save.available) {setHint('');act({type,index});}}}
         onSeeds={()=>{setNotice('');setSheet('seeds');}}
@@ -1333,7 +1347,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </button>}
           {selectedBuilding.kind==='workshop' && (c.blend_lots?.length??0)>0 &&
             <button className={button} onClick={()=>setSheet('products')}>{ft('Sell products')} · {c.blend_lots?.length}</button>}
+          {buildingReady && <button className={button} disabled={save.conflict || !save.available}
+            title={ft('You can also hold a building on the farm to move it.')}
+            onClick={()=>beginMove()}>{ft('Move')}</button>}
         </div>
+        {buildingReady && <p className="mt-1 text-xs text-[#536444]">{ft('Hold a building on the farm to move it.')}</p>}
         {selectedBuilding.kind!=='workshop' && selectedUpgrade && (!selectedUpgrade.unlocked || !selectedUpgrade.affordable) &&
           <p className="mt-1 text-sm text-[#536444]">{!selectedUpgrade.unlocked
             ?`${ft('Upgrade unlocks at level')} ${selectedUpgrade.required}`
@@ -1362,8 +1380,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           {selectedBuilding.level>0 && !(selectedBuilding.days_left??0) && <button className={button}
             onClick={()=>{setEditDraft({slot:selectedBuilding.slot,paint:selectedBuilding.paint,modules:[...selectedParts]});
               setPlanName('');setNotice('');setSheet('customize');}}>{ft('Customize')}</button>}
-          {selectedBuilding.level>0 && !(selectedBuilding.days_left??0) && <button className={button}
-            disabled={save.conflict || !save.available} onClick={beginMove}>{ft('Move')}</button>}
           </div>
           <details className="rounded-xl bg-[#f5f0dc] p-2">
             <summary className="cursor-pointer text-sm font-bold">{ft('Building name')}</summary>
@@ -1611,7 +1627,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               <button className={button} disabled={save.conflict || !save.available || !selectedUpgrade?.unlocked || !selectedUpgrade.affordable || !buildersAvailable(view)}
                 onClick={()=>act({type:'upgrade',slot:selectedBuilding.slot})}>
                 {selectedUpgrade ? `Upgrade · ${selectedUpgrade.cost} coins` : selectedBuilding.level>=3?'Max level':'Under construction'}</button>
-              <button className={button} disabled={save.conflict || !save.available} onClick={beginMove}>{ft('Move or rotate')}</button>
+              <button className={button} disabled={save.conflict || !save.available} onClick={()=>beginMove()}>{ft('Move or rotate')}</button>
               <button className={button} disabled={save.conflict || (selectedBuilding.days_left??0)>0 || selectedBuilding.level<1}
                 onClick={()=>{setEditDraft({slot:selectedBuilding.slot,paint:selectedBuilding.paint,modules:[...selectedParts]});setPlanName('');setNotice('');setSheet('customize');}}>{ft('Customize')}</button>
               </>}
