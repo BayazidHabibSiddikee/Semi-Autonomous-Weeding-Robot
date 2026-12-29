@@ -49,7 +49,11 @@ var camera: Camera3D
 var expansion_root := Node3D.new()
 var industrial_root := Node3D.new()
 var plots_root := Node3D.new()
+var plot_selection_root := Node3D.new()
+var plot_geometry_key := ""
+var plot_selection_key := ""
 var rover_root := Node3D.new()
+var rover_preview_key := ""
 var crop_small: ArrayMesh
 var crop_ripe: ArrayMesh
 var crop_small_meshes: Array[ArrayMesh] = []
@@ -350,6 +354,7 @@ func _ready() -> void:
 	crop_small_meshes = [crop_small,Models.bean_mesh(false),Models.rice_mesh(false)]
 	crop_ripe_meshes = [crop_ripe,Models.bean_mesh(true),Models.rice_mesh(true)]
 	add_child(plots_root)
+	add_child(plot_selection_root)
 	add_child(rover_root)
 	add_child(infrastructure)
 	add_child(building_root)
@@ -960,6 +965,13 @@ func _plot_surfaces(state: String) -> Array:
 func _draw_plots() -> void:
 	expansion_root.visible = career.level() >= 4
 	industrial_root.visible = career.level() >= 7
+	# Selection and camera movement do not change the crop or soil meshes.
+	var geometry_key := str(career.plots,":",career.plot_crops,":",career.level(),":",
+		career.weather_for_day(career.day),":",career.building_level("irrigation"))
+	if geometry_key == plot_geometry_key:
+		_draw_plot_selection()
+		return
+	plot_geometry_key = geometry_key
 	_clear(plots_root)
 	crop_motion_entries.clear()
 	var border := Models.material(Color("#eacb76"),0.7)
@@ -984,7 +996,7 @@ func _draw_plots() -> void:
 				var basis := Basis(Vector3.UP,scatter.randf_range(0,TAU)).scaled(Vector3.ONE*scatter.randf_range(0.65,1.2))
 				wild_grass.append(Transform3D(basis,pos))
 			# Survey stakes mark future land without making it look cultivated.
-			if i == next_locked or i == selected:
+			if i == next_locked:
 				# A light survey overlay shows the footprint of the next expansion.
 				Models.box(plots_root,Vector3(2.48,0.012,2.42),at+Vector3(0,-0.082,0),survey_mat)
 				for side in [-1,1]:
@@ -1050,24 +1062,13 @@ func _draw_plots() -> void:
 				crop_motion_entries.append({"mesh":multi,"rest":rest,"crop":crop,"position":at,
 					"angle":0.0,"velocity":0.0})
 		var needs_task: bool = state == "ripe" or (state == "planted" and career.building_level("irrigation") < 2)
-		if needs_task and i != selected:
+		if needs_task:
 			# Keep the crop visible. A small marker at the edge identifies work
 			# without placing a text label over every field.
 			var marker := Models.box(plots_root,Vector3(0.15,0.15,0.15),
 				at+Vector3(1.08,0.22,0.95),harvest_marker if state == "ripe" else water_marker)
 			marker.rotation = Vector3(0,PI/4,PI/4)
-		if needs_task and i == selected:
-			var task := Label3D.new()
-			task.text = "Harvest" if state == "ripe" else "Water"
-			task.font_size = 30
-			task.pixel_size = 0.008
-			task.outline_size = 7
-			task.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-			task.modulate = Color("#ffe29a") if state == "ripe" else Color("#b7eaff")
-			task.outline_modulate = Color("#33432d")
-			task.position = at + Vector3.UP*0.52
-			plots_root.add_child(task)
-		if state == "locked" and (i == next_locked or i == selected):
+		if state == "locked" and i == next_locked:
 			var label := Label3D.new()
 			label.text = "Level %d" % Career.PLOT_LEVELS[i] if career.level() < Career.PLOT_LEVELS[i] else "%d coins" % Career.PLOT_COSTS[i]
 			label.font_size = 40
@@ -1078,18 +1079,46 @@ func _draw_plots() -> void:
 			label.outline_modulate = Color("#344732")
 			label.position = at+Vector3(0,0.28,0)
 			plots_root.add_child(label)
-		if i == selected and selected_yard_slot < 0 and selected_building_slot < 0:
-			for side in [-1,1]:
-				Models.box(plots_root,Vector3(2.78,0.025,0.055),at+Vector3(0,0.035,side*1.32),border)
-				Models.box(plots_root,Vector3(0.055,0.025,2.65),at+Vector3(side*1.38,0.035,0),border)
-				for end in [-1,1]:
-					Models.box(plots_root,Vector3(0.12,0.22,0.12),at+Vector3(side*1.36,0.10,end*1.30),border)
 	if not wild_grass.is_empty():
 		_instances(Models.tuft_mesh(),wild_grass,plots_root)
 	if not clods.is_empty():
 		_instances(soil_aggregate,clods,plots_root)
 	if not stones.is_empty():
 		_instances(pale_aggregate,stones,plots_root)
+	_draw_plot_selection()
+
+## Rebuild only the small selection layer when the player changes plots.
+func _draw_plot_selection() -> void:
+	var state := str(career.plots[selected]) if selected >= 0 and selected < career.plots.size() else ""
+	var key := str(selected,":",selected_yard_slot,":",selected_building_slot,":",state,":",career.level(),":",_next_locked(),":",career.building_level("irrigation"))
+	if key == plot_selection_key:
+		return
+	plot_selection_key = key
+	_clear(plot_selection_root)
+	if selected_yard_slot >= 0 or selected_building_slot >= 0 or state.is_empty():
+		return
+	var at: Vector3 = PLOT_POS[selected]
+	var border := Models.material(Color("#eacb76"),0.7)
+	for side in [-1,1]:
+		Models.box(plot_selection_root,Vector3(2.78,0.025,0.055),at+Vector3(0,0.035,side*1.32),border)
+		Models.box(plot_selection_root,Vector3(0.055,0.025,2.65),at+Vector3(side*1.38,0.035,0),border)
+		for end in [-1,1]:
+			Models.box(plot_selection_root,Vector3(0.12,0.22,0.12),at+Vector3(side*1.36,0.10,end*1.30),border)
+	var needs_task := state == "ripe" or (state == "planted" and career.building_level("irrigation") < 2)
+	if needs_task or (state == "locked" and selected != _next_locked()):
+		var task := Label3D.new()
+		if needs_task:
+			task.text = "Harvest" if state == "ripe" else "Water"
+		else:
+			task.text = "Level %d" % Career.PLOT_LEVELS[selected] if career.level() < Career.PLOT_LEVELS[selected] else "%d coins" % Career.PLOT_COSTS[selected]
+		task.font_size = 30 if needs_task else 40
+		task.pixel_size = 0.008 if needs_task else 0.010
+		task.outline_size = 7
+		task.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		task.modulate = (Color("#ffe29a") if state == "ripe" else Color("#b7eaff")) if needs_task else Color("#fff1c6")
+		task.outline_modulate = Color("#33432d")
+		task.position = at + Vector3.UP*(0.52 if needs_task else 0.28)
+		plot_selection_root.add_child(task)
 
 func _update_soil() -> void:
 	var index := clampi(roundi(soil_moisture*100.0),0,100)
@@ -7157,6 +7186,13 @@ func _fleet_park(index: int) -> Vector3:
 	return ROVER_PARK + Vector3.RIGHT * FLEET_SPACING * index
 
 func _draw_rover_preview(except_id: int = 0) -> void:
+	var names: Array[String] = []
+	for id in career.fleet_ids:
+		names.append(career.design_name(int(id)))
+	var key := str(except_id,":",career.fleet_ids,":",names,":",JSON.stringify(career.fleet_snapshots))
+	if key == rover_preview_key:
+		return
+	rover_preview_key = key
 	_clear(rover_root)
 	for index in range(career.fleet_ids.size()):
 		var id := int(career.fleet_ids[index])
@@ -7387,6 +7423,7 @@ func _finish_farm_work() -> void:
 	work_drops.clear()
 	work_rover = null
 	work_effect = null
+	rover_preview_key = ""
 	_clear(rover_root)
 	_focus_next_task()
 	_refresh(summary)
@@ -7569,6 +7606,7 @@ func _start_drive(for_contract: bool = false, manual: bool = false) -> void:
 	if not career.ready_rover() or (not manual and not career.valid_program()) or driving:
 		return
 	drive_for_contract = for_contract
+	rover_preview_key = ""
 	_clear(rover_root)
 	wheel_instances.clear()
 	rover_body = RigidBody3D.new()
