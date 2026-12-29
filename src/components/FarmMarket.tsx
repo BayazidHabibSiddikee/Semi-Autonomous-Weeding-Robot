@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { blendSettlement, buildingLevel, CROPS, type FarmAction, type FarmCareer } from '../game/sharedFarm';
 import CropMarket from './CropMarket';
 import BlendWorkshop from './BlendWorkshop';
+import BlendPreview from './BlendPreview';
 
 const tab='min-h-11 flex-1 rounded-xl bg-[#e5e9d6] px-2 font-bold text-[#203829]';
 type Section='crops'|'products'|'workshop';
@@ -22,8 +23,9 @@ export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,ini
       <h3 className="text-xl font-black">Finished products</h3>
       {!lots.length && <p className="rounded-xl bg-[#e0e8c8] p-3">Your finished batches will appear here.</p>}
       {lots.map((lot,i)=>{const quote=blendSettlement(career,lot.gross);return <article key={`${lot.name}-${lot.day}-${i}`} className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
-        <div><h4 className="font-black">{lot.name}</h4>
-          <p className="text-sm">{lot.mix.map((n,k)=>n?`${n} ${CROPS[k]}`:'').filter(Boolean).join(' · ')} · Day {lot.day}</p></div>
+        <div className="flex items-center gap-2"><BlendPreview mix={lot.mix} className="h-16 w-16 shrink-0"/>
+          <div><h4 className="font-black">{lot.name}</h4>
+          <p className="text-sm">{lot.mix.map((n,k)=>n?`${n} ${CROPS[k]}`:'').filter(Boolean).join(' · ')} · Day {lot.day}</p></div></div>
         <p className="text-xs">Gross {lot.gross} · Tax {quote.tax} · Debt {quote.repayment} coins</p>
         <button className={tab+' !bg-[#edc45e] disabled:opacity-40'} disabled={disabled} onClick={()=>onAction({type:'blendSell',index:i})}>
           Sell · +{quote.net} coins</button>

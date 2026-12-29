@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { blendAvailable, blendQuote, blendSettlement, CROPS, type FarmAction, type FarmCareer } from '../game/sharedFarm';
+import BlendPreview from './BlendPreview';
 
 const control='min-h-11 rounded-xl bg-[#e5e9d6] px-3 py-2 font-bold text-[#203829] disabled:opacity-40';
 const primary=control+' !bg-[#edc45e]';
 const colors=['#d94b31','#89ad43','#dfac39'];
 type Page='make'|'stock'|'recipes';
-type Step='choose'|'edit'|'review';
+type Step='choose'|'edit';
 const describe=(mix:number[])=>mix.map((n,i)=>n?`${n} ${CROPS[i]}`:'').filter(Boolean).join(' · ');
 
 export default function BlendWorkshop({career,disabled,onAction,onMade}: {career:FarmCareer;disabled:boolean;onAction:(a:FarmAction)=>boolean;onMade?:()=>void}) {
@@ -41,7 +42,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade}: {career
       {suggestions.map(([a,b])=>{
         const amounts=CROPS.map((_,i)=>i===a||i===b?1:0), label=`${CROPS[a]} + ${CROPS[b]}`;
         return <button key={label} className={control+' flex items-center gap-2 text-left'} onClick={()=>choose(label,amounts)}>
-          <span className="flex gap-1" aria-hidden="true">{[a,b].map(i=><span key={i} className="h-6 w-6 rounded-full border border-[#6d713e]" style={{backgroundColor:colors[i]}}/>)}</span>
+          <BlendPreview mix={amounts} className="h-14 w-14 shrink-0"/>
           <span className="flex-1">{label}<span className="block text-xs font-normal">2 crates</span></span><span>→</span>
         </button>;
       })}
@@ -49,7 +50,11 @@ export default function BlendWorkshop({career,disabled,onAction,onMade}: {career
       <button className={control} onClick={()=>choose('Farm blend',[0,0,0])}>Create a custom mix</button>
     </>}
     {page==='make' && step==='edit' && <>
-      <h3 className="text-xl font-black">Mix your product</h3>
+      <div className="flex items-center gap-3 rounded-xl bg-[#e0e8c8] p-2">
+        <BlendPreview mix={mix} className="h-24 w-20 shrink-0"/>
+        <div><h3 className="text-xl font-black">Mix your product</h3>
+          <p className="text-sm">{describe(mix)||'Add crops to fill the jar.'}</p></div>
+      </div>
       <label className="grid gap-1 font-bold">Product name
         <input className="min-h-11 rounded-xl border border-[#a5b392] bg-[#fff8e2] px-3" maxLength={24} value={name} onChange={e=>setName(e.target.value)}/>
       </label>
@@ -62,34 +67,30 @@ export default function BlendWorkshop({career,disabled,onAction,onMade}: {career
       </div>)}
       {!quote && <p className="text-sm">Choose 2–6 crates across at least two crops.</p>}
       {quote && !quote.available && <p className="text-sm">Harvest more unreserved crops for this mix.</p>}
-      <button className={primary} disabled={!quote || !name.trim()} onClick={()=>setStep('review')}>Review batch →</button>
-      <button className={control} disabled={disabled || !quote || !name.trim()} onClick={()=>{
-        if(onAction({type:'blendRecipe',name,mix})) setNotice('Recipe saved.');
-      }}>Save recipe</button>
-      <button className={control} onClick={()=>setStep('choose')}>Back to mixes</button>
-    </>}
-    {page==='make' && step==='review' && quote && <>
-      <h3 className="text-xl font-black">{name}</h3>
-      <p>{describe(mix)}</p>
-      <div className="rounded-xl bg-[#e0e8c8] p-3 text-sm">
+      {quote && <div className="rounded-xl bg-[#e0e8c8] p-3 text-sm">
         <p>Processing fee · {quote.fee} coins</p>
         <p>Sale value · {quote.gross} coins</p>
         <p>Tax · {quote.tax} coins</p>
         <p>Debt repayment · {quote.repayment} coins</p>
         <p className="mt-1 text-lg font-black">Receive {quote.net} coins when sold</p>
-      </div>
-      <button className={primary} disabled={disabled || !quote.available || career.coins<quote.fee || lots.length>=12} onClick={make}>
-        Make batch · {quote.fee} coins</button>
-      {!quote.available && <p className="text-sm">Not enough unreserved crops.</p>}
-      {career.coins<quote.fee && <p className="text-sm">Not enough coins for processing.</p>}
+      </div>}
+      <button className={primary} disabled={disabled || !quote || !name.trim() || !quote.available || career.coins<quote.fee || lots.length>=12} onClick={make}>
+        {quote?`Make batch · ${quote.fee} coins`:'Make batch'}</button>
+      {quote && career.coins<quote.fee && <p className="text-sm">Not enough coins for processing.</p>}
       {lots.length>=12 && <p className="text-sm">Sell a batch to free storage.</p>}
-      <button className={control} onClick={()=>setStep('edit')}>Edit mix</button>
+      <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">Save recipe</summary>
+        <button className={control+' mt-2'} disabled={disabled || !quote || !name.trim()} onClick={()=>{
+          if(onAction({type:'blendRecipe',name,mix})) setNotice('Recipe saved.');
+        }}>Save this mix</button>
+      </details>
+      <button className={control} onClick={()=>setStep('choose')}>Back to mixes</button>
     </>}
     {page==='stock' && <>
       <h3 className="text-xl font-black">Finished batches</h3>
       {!lots.length && <p>No batches yet. Make a product to fill your stock.</p>}
       {lots.map((lot,i)=><div key={i} className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
-        <strong>{lot.name}</strong><span className="text-sm">{describe(lot.mix)}</span>
+        <div className="flex items-center gap-2"><BlendPreview mix={lot.mix} className="h-14 w-14"/>
+          <div><strong className="block">{lot.name}</strong><span className="text-sm">{describe(lot.mix)}</span></div></div>
         <button className={primary} disabled={disabled} onClick={()=>{
           if(onAction({type:'blendSell',index:i})) setNotice(`Sold ${lot.name}.`);
         }}>Sell · {blendSettlement(career,lot.gross).net} coins</button>
