@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import barnArt from '../assets/farm-barn.webp';
 import treeArt from '../assets/flora-tree.webp';
 import shrubArt from '../assets/flora-shrub.webp';
@@ -30,7 +30,7 @@ import FarmPath from './FarmPath';
 import FarmDock from './FarmDock';
 import FarmStudio from './FarmStudio';
 import { FarmGamepadNavigator } from './FarmGamepadNavigator';
-import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, nearestYard, linkedYard, snapYard, snapClearYard, logisticsNeighbor, type YardPoint } from '../game/farmYard';
+import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, yardPositions, nearestYard, linkedYard, snapYard, snapClearYard, logisticsNeighbor, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
 import { applyFarmAction, buildingEditQuote, seedQuote, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
@@ -260,6 +260,17 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onP
   const pinching=useRef(false);
   const {zoom,cx,cy}=camera, w=width/zoom;
   const placing=!!placement;
+  const rotation=placement?.rotation, movingSlot=placement?.movingSlot??-1;
+  const expanded=Number(career.yard_expansions??0)>0;
+  // One SVG path keeps the placement guide inexpensive while dragging.
+  const placementDots=useMemo(()=>{
+    if(rotation===undefined) return '';
+    return yardPositions().filter(p=>yardValid(p,rotation,career.buildings,expanded,movingSlot)).map(p=>{
+      const [rawX,rawY]=yardMapPosition(p);
+      const x=compact?160+(rawX-160)*.73:rawX, y=compact?rawY+5:rawY;
+      return `M${x-2.3} ${y}l2.3 -1.5 2.3 1.5 -2.3 1.5Z`;
+    }).join('');
+  },[rotation,movingSlot,career.buildings,expanded,compact]);
   const placementPosition=useRef(placement?.position);
   placementPosition.current=placement?.position;
   const conditions=weather(career);
@@ -467,6 +478,7 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onP
       if(level(career)<2 && !placing) return null;
       return <><polygon points={points} fill={level(career)>=2?'#b3a579':'#a5b57c'} stroke="#8e855b" strokeWidth="2"/>
         <polygon points={points} fill={level(career)>=2?'url(#farm-gravel)':'url(#farm-grass-texture)'} opacity=".45" pointerEvents="none"/>
+        {placing && <path d={placementDots} fill="#e1f4ad" stroke="#426337" strokeWidth=".5" pointerEvents="none" aria-hidden="true"/>}
         {free && marker && <g role="button" tabIndex={0} aria-label={ft('Build on yard')}
           className="cursor-pointer" onClick={e=>{
             const root=svg.current;
@@ -714,7 +726,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     return ()=>window.clearTimeout(timer);
   },[feedback]);
   // Time based construction is displayed without loading the 3D engine.
-  const view=structuredClone(c); finishProjects(view);
+  const view=useMemo(()=>{
+    const snapshot=structuredClone(c);
+    finishProjects(snapshot);
+    return snapshot;
+  },[c,tick]);
   useEffect(()=>{
     const previous=pendingProjects.current;
     const completed=view.buildings.filter(b=>previous.has(b.slot) && b.level>=(previous.get(b.slot)??Infinity));
@@ -1119,7 +1135,13 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               if(act(action)) setPlacement(null);
             }}>{moving?'Confirm move':`Build · ${cost} coins`}</button></div>
           <div className="flex items-center gap-2"><p role="status" className="flex-1 text-sm">{!valid?ft('Choose a clear yard spot.'):c.coins<cost?ft('Not enough coins.'):ft('Tap or drag in the yard. The preview snaps to nearby clear spots.')}</p>
-            <button data-placement-rotate className={button} onClick={()=>{setPlanFeedback('');setPlacement(p=>p?{...p,rotation:(p.rotation+1)%4}:p);}}>Rotate</button></div>
+            <button data-placement-rotate className={button} onClick={()=>{setPlanFeedback('');setPlacement(p=>{
+              if(!p) return p;
+              const rotation=(p.rotation+1)%4;
+              return {...p,rotation,position:snapClearYard(p.position,view.buildings,
+                Number(c.yard_expansions??0)>0,rotation,p.movingSlot??-1)};
+            });}}>{ft('Rotate')}</button></div>
+          <p className="text-xs text-[#536444]">{ft('Green markers show clear building centers. Rotate to update them.')}</p>
           {(placement.kind==='workshop' || placement.kind==='silo') && <p role="status"
             className={'rounded-lg p-2 text-sm font-bold '+(route && valid?'bg-[#dce8bc]':'bg-[#e0e8c8]')}>
             {route && valid ? ft('Transfer route linked · saves 1 coin per crate in processing.') :
