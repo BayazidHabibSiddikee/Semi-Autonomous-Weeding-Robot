@@ -2,6 +2,8 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Find linked spot':'সংযুক্ত জায়গা খুঁজুন',
+  'No clear linked spot at this rotation. Rotate or expand the yard.':'এই ঘূর্ণনে সংযুক্ত খালি জায়গা নেই। ঘোরান বা আঙিনা বাড়ান।',
   'Transfer route linked · saves 1 coin per crate in processing.':'পরিবহন পথ যুক্ত · প্রতি ঝুড়ি প্রক্রিয়ায় ১ কয়েন সাশ্রয়।',
   'Place near a grain silo to save processing coins.':'প্রক্রিয়ার খরচ কমাতে শস্যভাণ্ডারের কাছে রাখুন।',
   'Place near a produce workshop to save processing coins.':'প্রক্রিয়ার খরচ কমাতে কর্মশালার কাছে রাখুন।',

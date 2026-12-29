@@ -43,6 +43,17 @@ export function nearestYard(buildings: Structure[], expanded: boolean, rotation=
   points.sort((a,b)=>Math.hypot(a[0]-preferred[0],a[1]-preferred[1])-Math.hypot(b[0]-preferred[0],b[1]-preferred[1]));
   return points[0] ?? null;
 }
+/** Find the closest legal placement that connects this building to its partner. */
+export function linkedYard(buildings:LogisticsBuilding[],kind:string,expanded:boolean,rotation:number,ignore:number,preferred:YardPoint):YardPoint|null {
+  let best:YardPoint|null=null, distance=Infinity;
+  for(const point of yardPositions()) {
+    const candidate={kind,level:1,slot:ignore,rotation,position:point};
+    if(!yardValid(point,rotation,buildings,expanded,ignore) || !logisticsNeighbor(buildings,candidate)) continue;
+    const d=Math.hypot(point[0]-preferred[0],point[1]-preferred[1]);
+    if(d<distance) {best=point;distance=d;}
+  }
+  return best;
+}
 export function yardMapPosition([x,z]: YardPoint): YardPoint {
   return [240+(x+4.5)*32-(z+6.25)*8,117+(z+6.25)*11];
 }

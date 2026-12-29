@@ -30,7 +30,7 @@ import FarmPath from './FarmPath';
 import FarmDock from './FarmDock';
 import FarmStudio from './FarmStudio';
 import { FarmGamepadNavigator } from './FarmGamepadNavigator';
-import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, nearestYard, snapYard, logisticsNeighbor, type YardPoint } from '../game/farmYard';
+import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, nearestYard, linkedYard, snapYard, logisticsNeighbor, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
 import { applyFarmAction, buildingEditQuote, seedQuote, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
@@ -1003,7 +1003,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         onSeeds={()=>{setNotice('');setSheet('seeds');}}
         feedback={feedback}
         onBrushPlot={brushPlot}
-        onPlacementPoint={position=>setPlacement(p=>p?{...p,position}:p)}
+        onPlacementPoint={position=>{setNotice('');setPlacement(p=>p?{...p,position}:p);}}
         onPlot={i=>{if(brush) {if(!brushPan) brushPlot(i);} else if(!save.conflict && save.available) tapPlot(i);}}
         selectedBuildingSlot={buildingSlot} previewUpgrade={previewUpgrade}
         onBuilding={slot=>{if(!brush && !placement){setNotice('');setBuildPoint(null);setPreviewUpgrade(false);setBuildingSlot(slot);setSheet(null);}}}
@@ -1049,6 +1049,15 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             {route && valid ? ft('Transfer route linked · saves 1 coin per crate in processing.') :
               ft(placement.kind==='workshop'?'Place near a grain silo to save processing coins.':'Place near a produce workshop to save processing coins.')}
           </p>}
+          {(!route || !valid) && (placement.kind==='workshop' || placement.kind==='silo') &&
+            view.buildings.some(b=>b.kind===(placement.kind==='workshop'?'silo':'workshop') && b.level>0) &&
+            <button className={button+' justify-self-start'} onClick={()=>{
+              const point=linkedYard(view.buildings,placement.kind,Number(c.yard_expansions??0)>0,
+                placement.rotation,placement.movingSlot??-1,placement.position);
+              if(point) {setPlacement(p=>p?{...p,position:point}:p);setNotice('');}
+              else setNotice('No clear linked spot at this rotation. Rotate or expand the yard.');
+            }}>{ft('Find linked spot')}</button>}
+          {notice && <p role="status" className="text-sm">{ft(notice)}</p>}
           {!valid && <button type="button" className={button+' justify-self-start'}
             onClick={()=>setPlacement(p=>{
               if(!p)return p;

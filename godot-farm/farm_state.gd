@@ -1258,6 +1258,21 @@ func workshop_linked() -> bool:
 			return true
 	return false
 
+## Return the nearest free snapped position with a transfer route, or null.
+func linked_yard_position(kind: String, rotation: int, ignore_slot: int, preferred: Vector2) -> Variant:
+	var best: Variant = null
+	var distance := INF
+	for x in range(19):
+		for z in range(-1,9):
+			var point := Vector2(-4.5+float(x)*0.5,-6.25-float(z)*0.5)
+			if not yard_position_valid(point,rotation,ignore_slot) or logistics_neighbor(kind,point,ignore_slot) < 0:
+				continue
+			var d := point.distance_to(preferred)
+			if d < distance:
+				best = point
+				distance = d
+	return best
+
 func upgrade_cost(kind: String, slot: int = -1) -> int:
 	var index := _building_at(kind,slot)
 	var current := int(buildings[index].level) if index >= 0 else 0

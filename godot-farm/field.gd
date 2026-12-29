@@ -3891,6 +3891,19 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		_draw_placement()
 	)
 	confirm_row.add_child(next)
+	var partner := "silo" if build_kind == "workshop" else ("workshop" if build_kind == "silo" else "")
+	if not partner.is_empty() and career.building_level(partner) > 0:
+		var link := _button("Find linked spot")
+		link.pressed.connect(func() -> void:
+			var point: Variant = career.linked_yard_position(build_kind,build_rotation,build_source_slot if build_moving else -1,build_position)
+			if point is Vector2:
+				build_position = point
+				_focus_build_position()
+				_draw_placement()
+			else:
+				build_hint.text = "No clear linked spot at this rotation. Rotate or expand the yard."
+		)
+		confirm_row.add_child(link)
 	var cancel := _button("Cancel")
 	cancel.pressed.connect(_end_placement)
 	confirm_row.add_child(cancel)
@@ -4018,6 +4031,9 @@ func _next_build_slot() -> int:
 
 func _focus_build_slot() -> void:
 	build_position = career.available_yard_position(career.snap_yard(career.yard_center(build_slot)),build_rotation,build_source_slot if build_moving else -1)
+	_focus_build_position()
+
+func _focus_build_position() -> void:
 	var screen_position: Vector2 = camera.unproject_position(_yard_world(build_position))
 	var viewport_size := get_viewport().get_visible_rect().size
 	if screen_position.x < 30 or screen_position.x > viewport_size.x - 30 or screen_position.y < 90 or screen_position.y > viewport_size.y - 210:
