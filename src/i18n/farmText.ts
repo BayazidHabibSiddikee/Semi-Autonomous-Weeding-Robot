@@ -22,6 +22,8 @@ const roverBn:Record<string,string>={
   'Farm buildings unlock at level 2.':'দ্বিতীয় স্তরে খামারের ভবন খুলবে।',
   'Suggested':'প্রস্তাবিত','Show locked buildings':'বন্ধ ভবন দেখান',
   'Place building':'ভবন স্থাপন করুন','Suggested parts':'প্রস্তাবিত অংশ','No parts':'অংশ ছাড়া',
+  'Frame load':'ফ্রেমের ভার','The frame cannot carry these parts.':'ফ্রেম এই অংশগুলোর ভার বহন করতে পারবে না।',
+  'Remove some attachments or add a frame.':'কিছু অংশ সরান অথবা আরেকটি ফ্রেম যোগ করুন।',
   'More land is available':'আরও জমি পাওয়া যাবে','Open the next plot':'পরের জমি খুলুন',
   'Expand farm':'খামার বাড়ান','Later':'পরে',
   'Label color':'লেবেলের রং','Forest':'বন সবুজ','Berry':'বেরি','Ocean':'সমুদ্র নীল','Sun':'সোনালি',

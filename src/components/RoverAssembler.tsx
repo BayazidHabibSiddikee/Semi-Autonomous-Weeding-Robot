@@ -2,6 +2,7 @@ import { useState } from 'react';
 import Preview from './RoverPreview';
 import RoverJobIcon from './RoverJobIcon';
 import { useFarmText } from '../i18n/farmText';
+import { roverProfile } from '../game/roverProgram';
 import { CATEGORIES, CATEGORY_LABELS, ROVER_PARTS, layoutReady, partCost, placementIssue,
   guidedPlacement, removePart, starterLayout, type Category, type RoverPart } from '../game/roverLayout';
 
@@ -29,6 +30,20 @@ const partNotes:Record<Category,readonly string[]> = {
   sensor:['Visual target scan','Range sensing for target scans'],
   tool:['Water planted crops','Collect ripe crops','Plant seeds'],
 };
+function RoverLoad({parts,onFix}:{parts:RoverPart[];onFix:(parts:RoverPart[])=>void}) {
+  const ft=useFarmText(), profile=roverProfile(parts,'steady');
+  const fixes=(['frame','drive'] as const).map(category=>({category,
+    parts:parts.map(p=>p.category===category?{...p,choice:category==='frame'?1:0}:p)}))
+    .filter(f=>partCost(f.parts)!==partCost(parts) && !roverProfile(f.parts,'steady').overloaded);
+  return <div className={'rounded-xl p-3 text-sm '+(profile.overloaded?'bg-[#f4e4bb]':'bg-[#e0e8c8]')}>
+    <p className="font-bold">{ft('Frame load')} · {profile.payload}/{profile.capacity} kg</p>
+    <p>{profile.mass} kg · {profile.acceleration.toFixed(1)} m/s²</p>
+    {profile.overloaded && <><p className="mt-1 font-bold" role="status">{ft('The frame cannot carry these parts.')}</p>
+      <div className="mt-2 flex flex-wrap gap-2">{fixes.map(f=><button key={f.category} className={btn}
+        onClick={()=>onFix(f.parts)}>{ft(f.category==='frame'?'Steel frame':'Small wheels')} · {partCost(f.parts)} {ft('coins')}</button>)}</div>
+      {!fixes.length && <p>{ft('Remove some attachments or add a frame.')}</p>}</>}
+  </div>;
+}
 export default function RoverAssembler({initialName,initialParts,initialEditId,coins,disabled,onSave,onOpen3D,onProgram}: {
   initialName:string; initialParts:RoverPart[]; initialEditId?:number; coins:number; disabled:boolean;
   onSave:(name:string,parts:RoverPart[],editId?:number)=>boolean; onOpen3D:()=>void; onProgram:()=>void;
@@ -47,7 +62,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
   const [message,setMessage]=useState('');
   const [saved,setSaved]=useState(false);
   const [credit,setCredit]=useState(()=>initialEditId===undefined?0:partCost(initialParts));
-  const cost=partCost(parts), ready=layoutReady(parts);
+  const cost=partCost(parts), ready=layoutReady(parts), overloaded=roverProfile(parts,'steady').overloaded;
   const place=(x:number,z:number)=>{
     setCell({x,z});
     if(removing)return;
@@ -76,6 +91,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
     const selected=parts.find(p=>p.category==='tool')?.choice??0;
     return <div className="grid gap-3">
       <Preview parts={parts}/>
+      <RoverLoad parts={parts} onFix={setParts}/>
       <div><h3 className="text-xl font-black">{ft('Choose a rover job')}</h3>
         <p className="text-sm">{ft('Pick a tool for your rover. You can change any part before buying.')}</p></div>
       <div className="grid gap-2">{['Water crops','Harvest crops','Plant seeds'].map((job,i)=><button key={job}
@@ -143,6 +159,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
         </div>
       </> : <>
         <h3 className="text-xl font-black">{ft('Review your rover')}</h3>
+        <RoverLoad parts={parts} onFix={setParts}/>
         <label className="grid gap-1 font-bold">{ft('Rover name')}
           <input className="rounded-lg border border-[#a9bb8f] bg-white p-2" maxLength={32} value={name} onChange={e=>setName(e.target.value)}/>
         </label>
@@ -155,7 +172,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
           if(path==='review' || step===0) setPath('choose'); else setStep(step-1);
         }}>{ft('Back')}</button>}
         {current ? <button className={active+' flex-1'} onClick={()=>{setStep(step+1);setMessage('');}}>{ft('Next')}</button> :
-          <button className={active+' flex-1'} disabled={disabled || !ready || !name.trim() || cost>coins+credit}
+          <button className={active+' flex-1'} disabled={disabled || !ready || overloaded || !name.trim() || cost>coins+credit}
             onClick={()=>{if(onSave(name,parts,editId))setSaved(true);}}>{ft('Save rover draft')} · {ft(`${Math.max(0,cost-credit)} coins`)}</button>}
       </div>
       <button className={btn} onClick={()=>{
@@ -183,6 +200,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
     </>}
     <Preview parts={parts} onCell={place} selectedCell={cell} editing={removing}
       available={(x,z)=>!removing && !placementIssue(parts,{category,choice:choices[category],x,z})}/>
+    <RoverLoad parts={parts} onFix={setParts}/>
     <p className="text-sm">{removing?'Tap a part on the model to edit it.':'Tap a gold position on the model to attach the selected part.'}</p>
     <details className="rounded-xl bg-[#e0e8c8] p-2"><summary className="cursor-pointer text-sm font-bold">Select by position</summary>
     <div className="mt-2 grid grid-cols-5 gap-1" aria-label="Rover assembly grid">
@@ -212,7 +230,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
       {editId!==undefined && <button className={btn} onClick={()=>startOver(true,true)}>New design</button>}
     </div>
     <p className="font-bold">Parts: {cost} coins{credit>0?` · ${credit} credit from draft`:''}</p>
-    <button className={active} disabled={disabled || !ready || !name.trim() || cost>coins+credit}
+    <button className={active} disabled={disabled || !ready || overloaded || !name.trim() || cost>coins+credit}
       onClick={()=>{if(onSave(name,parts,editId))setSaved(true);}}>Save rover draft · {Math.max(0,cost-credit)} coins</button>
     {cost>coins+credit && <p className="text-sm">Need {cost-coins-credit} more coins.</p>}
   </div>;

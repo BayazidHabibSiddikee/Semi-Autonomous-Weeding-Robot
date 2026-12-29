@@ -693,6 +693,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       } else assembly=action.parts;
       const issue=layoutIssue(assembly);
       if (!action.name.trim() || issue || !layoutReady(assembly)) return fail(issue || 'Add a frame, wheels on both sides, a sensor and a farm tool.');
+      if (roverProfile(assembly,'steady').overloaded) return fail('The frame cannot carry these parts. Choose a stronger frame or lighter wheels.');
       const editId=action.type==='layout'?action.editId:undefined;
       const copyFrom=action.type==='layout'?action.copyFrom:undefined;
       const source=copyFrom===undefined?undefined:c.designs.find(d=>d.id===copyFrom);
