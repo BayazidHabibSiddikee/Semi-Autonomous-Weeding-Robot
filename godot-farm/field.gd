@@ -657,6 +657,7 @@ func _create_land() -> void:
 	_create_barn(Vector3(-7.1,0,-2.1))
 	_create_target()
 	_scatter_land()
+	_create_neighbor_fields()
 	_create_farm_edges()
 	_create_landmarks()
 	_create_yard_surface()
@@ -913,6 +914,58 @@ func _create_barn(at: Vector3) -> void:
 		var instance := MeshInstance3D.new()
 		instance.mesh = mesh
 		barn.add_child(instance)
+
+## Low detail fields beyond the playable boundary give the farm a regional
+## landscape. Plants are batched and do not participate in farm collisions.
+func _neighbor_crop_mesh(tint: Color) -> ArrayMesh:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for leaf in range(5):
+		var angle := float(leaf)*TAU/5.0
+		var forward := Vector3(cos(angle),0,sin(angle))
+		var side := Vector3(-forward.z,0,forward.x)*0.075
+		var base := Vector3.UP*0.01
+		var middle := forward*0.12 + Vector3.UP*(0.20+float(leaf%2)*0.04)
+		var tip := forward*0.23 + Vector3.UP*(0.26+float(leaf%2)*0.04)
+		for p: Vector3 in [base,middle-side,middle+side,middle-side,tip,middle+side]:
+			tool.add_vertex(p)
+	tool.generate_normals()
+	var mesh := tool.commit()
+	var mat := Models.material(tint,0.95)
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mesh.surface_set_material(0,mat)
+	return mesh
+
+func _create_neighbor_fields() -> void:
+	var earth := soil_material.duplicate() as StandardMaterial3D
+	earth.albedo_color = Color("#a99875")
+	earth.uv1_scale = Vector3(5,5,1)
+	var margin := Models.material(Color("#b3a17d"),1.0)
+	var crops := [_neighbor_crop_mesh(Color("#829654")),_neighbor_crop_mesh(Color("#b2a45e"))]
+	var green_plants: Array[Transform3D] = []
+	var gold_plants: Array[Transform3D] = []
+	var plants := [green_plants,gold_plants]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4917
+	# Center X/Z, width, depth, crop palette.
+	for field in [[-18.0,-3.0,9.0,12.0,0],[17.0,-5.0,9.0,12.0,1],
+			[-8.0,-23.0,10.0,7.0,1],[5.0,-23.0,11.0,7.0,0]]:
+		var center := Vector3(float(field[0]),0,float(field[1]))
+		var width := float(field[2])
+		var depth := float(field[3])
+		var palette := int(field[4])
+		Models.box(self,Vector3(width+0.36,0.025,depth+0.36),center+Vector3(0,-0.108,0),margin)
+		Models.box(self,Vector3(width,0.025,depth),center+Vector3(0,-0.088,0),earth)
+		var rows := floori(width/0.65)
+		var columns := floori(depth/0.48)
+		for row in range(rows):
+			for col in range(columns):
+				var pos := center+Vector3(-width*0.5+0.4+row*0.65+rng.randf_range(-0.025,0.025),
+					-0.073,-depth*0.5+0.3+col*0.48+rng.randf_range(-0.03,0.03))
+				var basis := Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(Vector3.ONE*rng.randf_range(0.85,1.16))
+				plants[palette].append(Transform3D(basis,pos))
+	for palette in range(crops.size()):
+		_instances(crops[palette],plants[palette],null,false)
 
 func _scatter_land() -> void:
 	var trees := MultiMesh.new()
