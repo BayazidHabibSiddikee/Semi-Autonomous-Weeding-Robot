@@ -2804,6 +2804,10 @@ func _compact_button(button: Button) -> void:
 		button.add_theme_stylebox_override(state,style)
 
 func _fill_blend_workshop() -> void:
+	if portrait and is_instance_valid(overlay):
+		var compact := not blend_design_open and not blend_choices_open and not blend_library_open and not blend_batches_open
+		overlay.anchor_top = 0.26 if compact else 0.12
+		overlay.anchor_bottom = 0.76 if compact else 0.90
 	_clear(overlay_body)
 	if is_instance_valid(blend_footer):
 		_clear(blend_footer)
@@ -2850,6 +2854,7 @@ func _fill_blend_workshop() -> void:
 		blend_choices_open = not blend_choices_open
 		blend_customize_open = false
 		blend_mix_open = false
+		blend_design_open = false
 		blend_notice = ""
 		_fill_blend_workshop()
 	)
@@ -2969,20 +2974,21 @@ func _fill_blend_workshop() -> void:
 			)
 			overlay_body.add_child(quick_name)
 		if not blend_choices_open:
-			var edit_mix := _button("Done editing ingredients" if blend_mix_open else "Edit ingredients")
-			edit_mix.pressed.connect(func() -> void:
-				blend_mix_open = not blend_mix_open
+			var edit := _button("Done editing" if blend_design_open else "Edit recipe")
+			edit.pressed.connect(func() -> void:
+				blend_design_open = not blend_design_open
+				blend_mix_open = blend_design_open
+				blend_customize_open = false
+				blend_options_open = false
+				blend_run_options_open = false
 				_fill_blend_workshop()
-				var target := _find_page_button(overlay_body,"Done editing ingredients" if blend_mix_open else "Edit ingredients")
-				if target != null:
-					target.grab_focus()
 			)
-			overlay_body.add_child(edit_mix)
-		if not blend_choices_open and blend_mix_open:
+			overlay_body.add_child(edit)
+		if not blend_choices_open and blend_design_open and blend_mix_open:
 			_add_blend_ingredients()
 			var mix_actions := HFlowContainer.new()
 			overlay_body.add_child(mix_actions)
-			var clear_mix := _button("Clear mix")
+			var clear_mix := _button("Clear")
 			clear_mix.disabled = _blend_draft_units() == 0
 			clear_mix.pressed.connect(func() -> void:
 				blend_draft_mix = [0,0,0]
@@ -3001,29 +3007,6 @@ func _fill_blend_workshop() -> void:
 				_fill_blend_workshop()
 			)
 			mix_actions.add_child(suggest)
-		var design_toggle := _button("Quick view" if blend_design_open else "More options")
-		design_toggle.pressed.connect(func() -> void:
-			blend_design_open = not blend_design_open
-			blend_choices_open = false
-			_fill_blend_workshop()
-		)
-		if not blend_design_open and not blend_choices_open:
-			var process_row := HBoxContainer.new()
-			overlay_body.add_child(process_row)
-			for process in ["fresh","dried"]:
-				var option := _button("Fresh" if process == "fresh" else "Mill / dry")
-				option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				option.toggle_mode = true
-				option.button_pressed = blend_draft_process == process
-				option.add_theme_color_override("font_pressed_color",Color("#203829"))
-				option.add_theme_color_override("font_hover_pressed_color",Color("#203829"))
-				if option.button_pressed:
-					option.add_theme_stylebox_override("pressed",_style(Color("#edc45e"),12))
-				option.pressed.connect(func() -> void:
-					blend_draft_process = str(process)
-					_fill_blend_workshop()
-				)
-				process_row.add_child(option)
 		if blend_design_open:
 			var name_field := LineEdit.new()
 			name_field.placeholder_text = "Name your product"
@@ -3094,7 +3077,6 @@ func _fill_blend_workshop() -> void:
 					overlay_body.add_child(grow)
 				else:
 					overlay_body.add_child(_catalog_label("Unlock another crop to make a blend."))
-		overlay_body.add_child(design_toggle)
 		var run_limit: int = career.blend_batch_limit(blend_draft_mix,blend_draft_pack,blend_draft_process)
 		blend_run_count = clampi(blend_run_count,1,maxi(1,run_limit))
 		var run_row := HBoxContainer.new()
