@@ -1643,6 +1643,8 @@ func _create_hud() -> void:
 	hud.add_child(level_progress)
 	var bottom := PanelContainer.new()
 	bottom_panel = bottom
+	# Keep the lower edge anchored while the action column changes height.
+	bottom.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	bottom.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
 	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	bottom.offset_left = 14
@@ -1736,7 +1738,7 @@ func _create_hud() -> void:
 	)
 	buttons.add_child(building_manage_button)
 	more_button = _button("More")
-	more_button.pressed.connect(_open_more)
+	more_button.pressed.connect(_hud_more_action)
 	buttons.add_child(more_button)
 	_create_project_notice()
 	_create_level_notice()
@@ -3201,6 +3203,12 @@ func _complete_crop_delivery() -> void:
 	_focus_next_task(true)
 	_refresh(note)
 
+func _hud_more_action() -> void:
+	if selected_yard_slot >= 0 or selected_building_slot >= 0:
+		_reset_yard_selection()
+	else:
+		_open_more()
+
 func _open_controls() -> void:
 	if not _open_panel("Farm controls"):
 		return
@@ -3441,6 +3449,17 @@ func _update_hud_details() -> void:
 func _farm_world_safe_rect(viewport_size: Vector2) -> Rect2:
 	var bottom := bottom_panel.get_global_rect().position.y if is_instance_valid(bottom_panel) and bottom_panel.visible else viewport_size.y
 	return Rect2(24,100,maxf(1,viewport_size.x-48),maxf(1,bottom-112))
+
+## Keep world actions fully inside the playable area, including their button height.
+func _position_world_action(button: Button, screen: Vector2, viewport_size: Vector2, safe: Rect2) -> bool:
+	var y := screen.y-button.size.y-12
+	# Fall back to the action bar when the marker would cover the HUD or the map.
+	if y < safe.position.y or y+button.size.y > safe.end.y or viewport_size.x < button.size.x + 16.0:
+		button.hide()
+		return false
+	button.position = Vector2(clampf(screen.x-button.size.x*0.5,8,maxf(8,viewport_size.x-button.size.x-8)),y)
+	button.show()
+	return true
 
 func _process(delta: float) -> void:
 	# A short hold distinguishes moving a building from panning on touch.
@@ -3866,7 +3885,7 @@ func _update_hud(note: String = "") -> void:
 	build_button.disabled = busy or not build_kind.is_empty()
 	build_button.tooltip_text = "Build · %d/%d builders free" % [career.builders_available(),career.builder_capacity()]
 	more_button.disabled = busy or not build_kind.is_empty()
-	more_button.text = "Done" if plot_group_mode else "More"
+	more_button.text = "Done" if plot_group_mode else ("Close" if selected_yard_slot >= 0 or selected_building_slot >= 0 else "More")
 	if plot_group_mode:
 		var plan: Dictionary = career.selected_plot_plan(plot_group)
 		var count: int = plan.harvest.size()+plan.water.size()+plan.plant.size()
@@ -3938,7 +3957,7 @@ func _update_hud(note: String = "") -> void:
 					action.text = "Upgrade · %d coins" % career.upgrade_cost(kind,selected_building_slot)
 				else:
 					action.text = "Customize building"
-			if not pending and current > 0 and current < 3 and not action.text.begins_with("Upgrade"):
+			if not pending and current > 0 and current < 3 and career.level() >= current+2 and not action.text.begins_with("Upgrade"):
 				var cost := career.upgrade_cost(kind,selected_building_slot)
 				building_upgrade_button.text = "Upgrade info" if career.level() < current+2 else "Upgrade · %d" % cost
 				building_upgrade_button.disabled = busy
@@ -4852,8 +4871,7 @@ func _update_building_quick_button() -> void:
 	if building_quick_button.text != action.text:
 		building_quick_button.text = action.text
 		building_quick_button.reset_size()
-	building_quick_button.position = Vector2(clampf(screen.x-building_quick_button.size.x*0.5,8,maxf(8,viewport_size.x-building_quick_button.size.x-8)),screen.y-building_quick_button.size.y-8)
-	building_quick_button.show()
+	_position_world_action(building_quick_button,screen,viewport_size,safe)
 
 func _use_building_quick_action() -> void:
 	if (selected_building_slot < 0 and selected_yard_slot < 0) or driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty() or not pending_hint.is_empty() or action.disabled:
@@ -4885,8 +4903,7 @@ func _update_plot_quick_button() -> void:
 	if plot_quick_button.text != caption:
 		plot_quick_button.text = caption
 		plot_quick_button.reset_size()
-	plot_quick_button.position = Vector2(clampf(screen.x-plot_quick_button.size.x*0.5, 8, maxf(8,viewport_size.x-plot_quick_button.size.x-8)), screen.y-plot_quick_button.size.y-12)
-	plot_quick_button.show()
+	_position_world_action(plot_quick_button,screen,viewport_size,safe)
 
 func _plot_quick_caption(index: int) -> String:
 	match career.plots[index]:
