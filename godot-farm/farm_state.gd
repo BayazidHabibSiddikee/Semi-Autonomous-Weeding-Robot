@@ -2223,14 +2223,20 @@ func clean_program(value: Variant) -> Array:
 	return result
 
 func valid_program() -> bool:
-	if program.size() < 3 or program.size() > 6 or not program.has("drive") or not program.has("scan"):
+	return program_is_valid(program)
+
+func program_is_valid(blocks: Array) -> bool:
+	if blocks.size() < 3 or blocks.size() > 6 or not blocks.has("drive") or not blocks.has("scan"):
 		return false
-	if program.back() != "stop" or program.count("stop") != 1 or program.count("work") > 1:
+	for block in blocks:
+		if not block in BLOCKS:
+			return false
+	if blocks.back() != "stop" or blocks.count("stop") != 1 or blocks.count("work") > 1:
 		return false
-	if program.find("drive") >= program.find("scan"):
+	if blocks.find("drive") >= blocks.find("scan"):
 		return false
-	if program.has("work"):
-		return program.find("scan") < program.find("work")
+	if blocks.has("work"):
+		return blocks.find("scan") < blocks.find("work")
 	return true
 
 ## Older programs omit Work; they perform it after the scan automatically.

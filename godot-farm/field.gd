@@ -282,6 +282,8 @@ var socket_tap_place := true
 var guide_status: VBoxContainer
 var program_editing := false
 var program_advanced := false
+var program_draft: Array = []
+var program_draft_controller := "steady"
 var program_from_quick := false
 var run_pc := 0
 var run_step_elapsed := 0.0
@@ -8694,10 +8696,14 @@ func _fill_simple_behavior() -> void:
 			option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		option.pressed.connect(func() -> void: _set_behavior_preset(str(choice)))
 		timing.add_child(option)
-	var summary := "Drive → Scan → Work → Stop" if preset == "immediate" else ("Drive → Scan → Wait → Work → Stop" if preset == "pause" else "Custom sequence active. Choosing a timing preset replaces it.")
+	var summary := "Drive → Scan → Stop" if preset == "immediate" else ("Drive → Scan → Wait → Stop" if preset == "pause" else "Custom sequence active. Choosing a timing preset replaces it.")
+	if preset != "custom":
+		summary += " · Daily work enabled" if career.program.has("work") else " · Work on command"
 	workshop_controls.add_child(_catalog_label(summary))
 	var blocks := _button("Edit blocks")
 	blocks.pressed.connect(func() -> void:
+		program_draft = career.program.duplicate()
+		program_draft_controller = career.controller
 		program_advanced = true
 		_fill_workshop()
 	)
@@ -8716,18 +8722,18 @@ func _fill_program_editor() -> void:
 		_fill_simple_behavior()
 		return
 	var help := Label.new()
-	help.text = "Blocks run from top to bottom. On the farm, Drive travels to each plot, Scan checks it, and Work uses the tool. Without a Work block, the tool runs automatically after the scan."
+	help.text = "Blocks run from top to bottom. Drive travels, Scan checks the plot and Work uses the tool. Adding Work also enables daily shifts. Without it, the tool runs when you command the rover. Apply a valid draft to save it."
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.add_theme_color_override("font_color",Color("#536444"))
 	workshop_controls.add_child(help)
-	var speed := _button("Speed: %s" % career.controller.capitalize())
+	var speed := _button("Speed: %s" % program_draft_controller.capitalize())
 	speed.pressed.connect(func() -> void:
-		career.controller = "eco" if career.controller == "steady" else "steady"
-		_save_program()
+		program_draft_controller = "eco" if program_draft_controller == "steady" else "steady"
+		_fill_workshop()
 	)
 	workshop_controls.add_child(speed)
-	for index in range(career.program.size()):
-		var block: String = career.program[index]
+	for index in range(program_draft.size()):
+		var block: String = program_draft[index]
 		var row := HBoxContainer.new()
 		workshop_controls.add_child(row)
 		var label := Label.new()
@@ -8740,56 +8746,64 @@ func _fill_program_editor() -> void:
 		var up := _button("Up")
 		up.disabled = index == 0
 		up.pressed.connect(func() -> void:
-			var moved: String = career.program.pop_at(index)
-			career.program.insert(index-1,moved)
-			_save_program()
+			var moved: String = program_draft.pop_at(index)
+			program_draft.insert(index-1,moved)
+			_fill_workshop()
 		)
 		row.add_child(up)
 		var down := _button("Down")
-		down.disabled = index >= career.program.size()-2
+		down.disabled = index >= program_draft.size()-2
 		down.pressed.connect(func() -> void:
-			var moved: String = career.program.pop_at(index)
-			career.program.insert(index+1,moved)
-			_save_program()
+			var moved: String = program_draft.pop_at(index)
+			program_draft.insert(index+1,moved)
+			_fill_workshop()
 		)
 		row.add_child(down)
 		var remove := _button("X")
 		remove.pressed.connect(func() -> void:
-			career.program.remove_at(index)
-			_save_program()
+			program_draft.remove_at(index)
+			_fill_workshop()
 		)
 		row.add_child(remove)
 	var add_row := HFlowContainer.new()
 	workshop_controls.add_child(add_row)
 	for block in ["drive","scan","wait","work"]:
 		var add := _button("+ " + str(block).capitalize())
-		add.disabled = career.program.size() >= 6
+		add.disabled = program_draft.size() >= 6
 		add.pressed.connect(func() -> void:
-			career.program.insert(maxi(0,career.program.size()-1),block)
-			_save_program()
+			program_draft.insert(maxi(0,program_draft.size()-1),block)
+			_fill_workshop()
 		)
 		add_row.add_child(add)
 	var status := Label.new()
-	status.text = "Program ready to test." if career.valid_program() else "Use Drive, Scan and a final Stop. Put Work after Scan."
+	status.text = "Ready to apply." if career.program_is_valid(program_draft) else "Use Drive, Scan and a final Stop. Put Work after Scan."
 	status.add_theme_color_override("font_color",Color("#536444"))
 	workshop_controls.add_child(status)
 	var actions := HBoxContainer.new()
 	workshop_controls.add_child(actions)
 	var reset := _button("Default")
 	reset.pressed.connect(func() -> void:
-		career.program = Career.DEFAULT_PROGRAM.duplicate()
-		_save_program()
+		program_draft = Career.DEFAULT_PROGRAM.duplicate()
+		program_draft_controller = "steady"
+		_fill_workshop()
 	)
 	actions.add_child(reset)
-	var back := _button("Back to build")
-	back.pressed.connect(_leave_program_editor)
-	actions.add_child(back)
-	var simple := _button("Simple controls")
-	simple.pressed.connect(func() -> void:
+	var apply := _button("Apply")
+	apply.disabled = not career.program_is_valid(program_draft)
+	apply.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	apply.pressed.connect(func() -> void:
+		career.program = program_draft.duplicate()
+		career.controller = program_draft_controller
+		program_advanced = false
+		_save_program()
+	)
+	actions.add_child(apply)
+	var back := _button("Cancel")
+	back.pressed.connect(func() -> void:
 		program_advanced = false
 		_fill_workshop()
 	)
-	workshop_controls.add_child(simple)
+	actions.add_child(back)
 
 func _fill_snap_controls() -> void:
 	var hint := Label.new()

@@ -160,7 +160,9 @@ uses a 32×24 synthetic camera frame with color thresholding, or a 96-ray lidar
 intersection scan. The drive report shows the pixel centroid or range. On the
 farm, Scan aims the fitted sensor at the plot edge; Work uses the tool only
 after a successful scan. Wait delays the next block by 0.6 seconds. Older
-programs without Work use the tool automatically before Stop. Finish rover work
+programs without Work use the tool automatically before Stop when commanded.
+The block editor stages changes until **Apply**; **Cancel** keeps the active
+program and its verification. Finish rover work
 now fast-forwards the same checks. These are simplified game sensors, not
 OpenCV or hardware drivers. Changing the
 program or design invalidates its previous verification. Wheel torque, grip,
