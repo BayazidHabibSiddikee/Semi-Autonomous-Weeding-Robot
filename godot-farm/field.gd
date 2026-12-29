@@ -90,6 +90,9 @@ var plot_quick_requested := false
 var plot_quick_batch := false
 var plot_caption_dirty := true
 var plot_caption_value := ""
+var world_action_compact := false
+var field_timber: BoxMesh
+var field_fastener: BoxMesh
 var plot_group_mode := false
 var plot_group: Array[int] = []
 var group_paint_touch := -1
@@ -1291,7 +1294,7 @@ func _draw_plots() -> void:
 	industrial_root.visible = career.level() >= 7
 	# Selection and camera movement do not change the crop or soil meshes.
 	var geometry_key := str(career.plots,":",career.plot_crops,":",career.level(),":",
-		career.weather_for_day(career.day),":",career.next_weather(),":",career.building_level("irrigation"))
+		career.weather_for_day(career.day),":",career.next_weather(),":",career.building_level("irrigation"),":",career.sales > 0)
 	if geometry_key == plot_geometry_key:
 		_draw_plot_selection()
 		return
@@ -1306,6 +1309,8 @@ func _draw_plots() -> void:
 	var wild_grass: Array[Transform3D] = []
 	var clods: Array[Transform3D] = []
 	var stones: Array[Transform3D] = []
+	var field_boards: Array[Transform3D] = []
+	var field_caps: Array[Transform3D] = []
 	var scatter := RandomNumberGenerator.new()
 	scatter.seed = 704
 	for i in range(_visible_plot_count()):
@@ -1332,6 +1337,14 @@ func _draw_plots() -> void:
 				Models.box(plots_root,Vector3(0.065,0.57,0.065),flag_at+Vector3.UP*0.23,lock_mat)
 				Models.box(plots_root,Vector3(0.28,0.16,0.035),flag_at+Vector3(0.15,0.47,0),border)
 		else:
+			# Batch the timber edging and corner caps across owned beds.
+			for side in [-1,1]:
+				field_boards.append(Transform3D(Basis.from_scale(Vector3(2.72,0.105,0.075)),at+Vector3(0,0.012,side*1.30)))
+				field_boards.append(Transform3D(Basis(Vector3.UP,PI/2).scaled_local(Vector3(2.60,0.105,0.075)),at+Vector3(side*1.36,0.012,0)))
+				for end in [-1,1]:
+					var corner := at+Vector3(side*1.36,0.025,end*1.30)
+					field_boards.append(Transform3D(Basis.from_scale(Vector3(0.12,0.19,0.12)),corner))
+					field_caps.append(Transform3D(Basis.from_scale(Vector3(0.13,0.025,0.13)),corner+Vector3.UP*0.10))
 			var surfaces := _plot_surfaces(state)
 			Models.box(plots_root,Vector3(2.7,0.12,2.6),at+Vector3(0,-0.045,0),surfaces[0])
 			var bank := MeshInstance3D.new()
@@ -1400,7 +1413,7 @@ func _draw_plots() -> void:
 			plots_root.add_child(badge)
 		if state == "locked" and i == next_locked:
 			var label := Label3D.new()
-			label.text = "Level %d" % Career.PLOT_LEVELS[i] if career.level() < Career.PLOT_LEVELS[i] else "%d coins" % Career.PLOT_COSTS[i]
+			label.text = "Sell first" if career.sales < 1 else ("Level %d" % Career.PLOT_LEVELS[i] if career.level() < Career.PLOT_LEVELS[i] else "%d coins" % Career.PLOT_COSTS[i])
 			label.font_size = 40
 			label.pixel_size = 0.010
 			label.outline_size = 8
@@ -1415,6 +1428,16 @@ func _draw_plots() -> void:
 		_instances(soil_aggregate,clods,plots_root)
 	if not stones.is_empty():
 		_instances(pale_aggregate,stones,plots_root)
+	if not field_boards.is_empty():
+		if field_timber == null:
+			field_timber = BoxMesh.new()
+			field_timber.size = Vector3.ONE
+			field_timber.material = Models.surface(Models.material(Color("#c8ab80"),0.94),"timber-albedo.png","wood-normal.png",0.45)
+			field_fastener = BoxMesh.new()
+			field_fastener.size = Vector3.ONE
+			field_fastener.material = Models.material(Color("#695c47"),0.72,0.30)
+		_instances(field_timber,field_boards,plots_root)
+		_instances(field_fastener,field_caps,plots_root,false)
 	_draw_plot_selection()
 
 ## Rebuild only the small selection layer when the player changes plots.
@@ -1437,7 +1460,7 @@ func _draw_plot_selection() -> void:
 				Models.box(plot_selection_root,Vector3(0.075,0.035,2.65),at+Vector3(side*1.38,0.045,0),border)
 		return
 	var state := str(career.plots[selected]) if selected >= 0 and selected < career.plots.size() else ""
-	var key := str(selected,":",selected_yard_slot,":",selected_building_slot,":",state,":",career.level(),":",_next_locked(),":",career.building_level("irrigation"))
+	var key := str(selected,":",selected_yard_slot,":",selected_building_slot,":",state,":",career.level(),":",_next_locked(),":",career.building_level("irrigation"),":",career.sales > 0)
 	if key == plot_selection_key:
 		return
 	plot_selection_key = key
@@ -1447,10 +1470,9 @@ func _draw_plot_selection() -> void:
 	var at: Vector3 = PLOT_POS[selected]
 	var border := Models.material(Color("#eacb76"),0.7)
 	for side in [-1,1]:
-		Models.box(plot_selection_root,Vector3(2.78,0.025,0.055),at+Vector3(0,0.035,side*1.32),border)
-		Models.box(plot_selection_root,Vector3(0.055,0.025,2.65),at+Vector3(side*1.38,0.035,0),border)
 		for end in [-1,1]:
-			Models.box(plot_selection_root,Vector3(0.12,0.22,0.12),at+Vector3(side*1.36,0.10,end*1.30),border)
+			Models.box(plot_selection_root,Vector3(0.40,0.035,0.055),at+Vector3(side*1.30,0.045,end*1.42),border)
+			Models.box(plot_selection_root,Vector3(0.055,0.035,0.38),at+Vector3(side*1.48,0.045,end*1.25),border)
 	if state != "locked":
 		_add_selected_plot_sign(at,selected+1)
 	var needs_task := state == "ripe" or (state == "planted" and career.building_level("irrigation") < 2)
@@ -1459,7 +1481,7 @@ func _draw_plot_selection() -> void:
 		if needs_task:
 			task.text = "Harvest" if state == "ripe" else "Water"
 		else:
-			task.text = "Level %d" % Career.PLOT_LEVELS[selected] if career.level() < Career.PLOT_LEVELS[selected] else "%d coins" % Career.PLOT_COSTS[selected]
+			task.text = "Sell first" if career.sales < 1 else ("Level %d" % Career.PLOT_LEVELS[selected] if career.level() < Career.PLOT_LEVELS[selected] else "%d coins" % Career.PLOT_COSTS[selected])
 		task.font_size = 30 if needs_task else 40
 		task.pixel_size = 0.008 if needs_task else 0.010
 		task.outline_size = 7
@@ -3529,6 +3551,25 @@ func _update_hud_details() -> void:
 	hud_details_button.visible = not contextual
 	hud_details_button.text = "Less" if hud_details_open else "Info"
 
+## Keep one primary action visible. Controller navigation retains the action
+## bar because the floating map buttons do not take keyboard focus.
+func _sync_world_action_layout() -> void:
+	if not is_instance_valid(action) or not is_instance_valid(more_button) or not is_instance_valid(instruction):
+		return
+	var map_plot := is_instance_valid(plot_quick_button) and plot_quick_button.visible and plot_quick_batch
+	var map_building := is_instance_valid(building_quick_button) and building_quick_button.visible
+	var compact := (map_plot or map_building) and controller_device < 0 and not is_instance_valid(overlay) and not layout_editing
+	var parent: Node = instruction.get_parent() if compact or portrait else button_row
+	var changed := compact != world_action_compact
+	world_action_compact = compact
+	if action.visible == compact:
+		action.visible = not compact
+	if more_button.get_parent() != parent:
+		more_button.reparent(parent)
+		changed = true
+	if changed:
+		_fit_farm_hud()
+
 func _farm_world_safe_rect(viewport_size: Vector2) -> Rect2:
 	var bottom := bottom_panel.get_global_rect().position.y if is_instance_valid(bottom_panel) and bottom_panel.visible else viewport_size.y
 	return Rect2(24,100,maxf(1,viewport_size.x-48),maxf(1,bottom-112))
@@ -3561,6 +3602,7 @@ func _process(delta: float) -> void:
 				placement_drawer.offset_bottom = bottom
 	_update_plot_quick_button()
 	_update_building_quick_button()
+	_sync_world_action_layout()
 	for rotor in production_rotors:
 		if is_instance_valid(rotor):
 			rotor.rotation.y = fmod(rotor.rotation.y + delta*2.4,TAU)
@@ -5002,7 +5044,7 @@ func _update_plot_quick_button() -> void:
 	if plot_group_mode:
 		plot_quick_button.hide()
 		return
-	var available := not layout_editing and plot_quick_requested and is_instance_valid(camera) and not driving and not farm_working and not is_instance_valid(overlay) and build_kind.is_empty() and selected_yard_slot < 0 and selected_building_slot < 0 and selected >= 0 and selected < career.plots.size()
+	var available := not layout_editing and plot_quick_requested and is_instance_valid(camera) and not driving and not farm_working and pending_hint.is_empty() and not is_instance_valid(overlay) and build_kind.is_empty() and selected_yard_slot < 0 and selected_building_slot < 0 and selected >= 0 and selected < career.plots.size()
 	if not available or _must_sell_crops() or career.can_level_up() or career.delivery_ready():
 		plot_quick_button.hide()
 		return
@@ -5051,7 +5093,7 @@ func _compute_plot_quick_caption(index: int) -> String:
 	return ""
 
 func _use_plot_quick_action() -> void:
-	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty() or selected_yard_slot >= 0 or selected_building_slot >= 0:
+	if driving or farm_working or not pending_hint.is_empty() or is_instance_valid(overlay) or not build_kind.is_empty() or selected_yard_slot >= 0 or selected_building_slot >= 0:
 		return
 	if selected < 0 or selected >= career.plots.size() or _must_sell_crops() or career.can_level_up() or career.delivery_ready() or _plot_quick_caption(selected).is_empty():
 		return
