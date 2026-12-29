@@ -1,5 +1,5 @@
 import rules from '../../godot-farm/farm_rules.json';
-import { isRoverPart, layoutIssue, layoutReady, partCost, starterLayout, roverSupportedWork, type RoverPart } from './roverLayout';
+import { isRoverPart, layoutIssue, layoutReady, partCost, starterLayout, roverJobOrder, type RoverPart } from './roverLayout';
 import { nearestYard, snapYard, yardValid, type YardPoint } from './farmYard';
 import { cleanBlocks, validBlocks, roverProfile, roverSignature, previewRun, type Block, type Controller } from './roverProgram';
 import { guideStage } from './farmGuide';
@@ -251,9 +251,9 @@ export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index
   { type: 'fit' | 'unfit'; slot: number; module: string } | { type: 'paint'; slot: number; paint: string } |
   { type: 'customize'; slot: number; modules: string[]; paint: string } |
   { type: 'planSave'; plan: BuildPlan; replace?: number } | { type: 'planDelete'; index: number } |
-  { type: 'program' | 'bench'; id: number; blocks: Block[]; controller: Controller } |
+  { type: 'program' | 'bench'; id: number; blocks: Block[]; controller: Controller; jobOrder?:FarmWork[] } |
   { type: 'designDelete'; id:number } |
-  { type: 'deploy' | 'recall'; id: number } | { type: 'roverWork'; id: number; work: FarmWork } |
+  { type: 'deploy' | 'recall'; id: number } | { type: 'roverWork'; id: number; work: FarmWork; indices?:number[] } |
   { type: 'blendMake'; name: string; mix: number[]; count?:number; pack?:BlendPack; label?:BlendLabel; sellNow?:boolean } |
   { type: 'blendRecipe'; name: string; mix: number[]; pack?:BlendPack; label?:BlendLabel } | { type:'blendSellAll' } |
   { type: 'blendSell' | 'blendDelete'; index: number } |
@@ -276,13 +276,14 @@ export function tendQuote(c:FarmCareer) {
 }
 function checkedRover(value: unknown) {
   if (!value || typeof value!=='object') return null;
-  const d=value as {assembly?:unknown;controller?:unknown;program?:unknown;verified?:unknown};
+  const d=value as {assembly?:unknown;controller?:unknown;program?:unknown;verified?:unknown;jobOrder?:unknown};
   if (!Array.isArray(d.assembly) || !d.assembly.every(isRoverPart) || !layoutReady(d.assembly) ||
     (d.controller!=='steady' && d.controller!=='eco')) return null;
   const blocks=cleanBlocks(d.program), controller=d.controller;
   if (!validBlocks(blocks) || roverProfile(d.assembly,controller).overloaded ||
     d.verified!==roverSignature(d.assembly,controller,blocks)) return null;
-  return {assembly:d.assembly,controller:controller as Controller,program:blocks,verified:d.verified};
+  return {assembly:d.assembly,controller:controller as Controller,program:blocks,verified:d.verified,
+    jobOrder:roverJobOrder(d.assembly,d.jobOrder)};
 }
 export function deployedRover(c:FarmCareer,id:number) {
   return c.fleet_ids.includes(id) ? checkedRover(c.fleet_snapshots[String(id)]) : null;
@@ -309,7 +310,7 @@ export function workPlan(c: FarmCareer, work: FarmWork, selected?:number[]): { i
   return {indices,cost};
 }
 /** Estimate one out-and-back route per plot using the deployed design and its saved program. */
-export function roverWorkQuote(c:FarmCareer,id:number,work:FarmWork) {
+export function roverWorkQuote(c:FarmCareer,id:number,work:FarmWork,selected?:number[]) {
   const rover=deployedRover(c,id);
   const empty={indices:[] as number[],seedCost:0,fuelCost:0,seconds:0,reason:''};
   if(!rover || !roverCanWork(c,id,work)) return {...empty,reason:'Deploy a rover with the matching tool.'};
@@ -324,7 +325,7 @@ export function roverWorkQuote(c:FarmCareer,id:number,work:FarmWork) {
   const seconds=distance/profile.speed+blocks.filter(b=>b!=='drive' && b!=='stop').length*.6;
   const indices:number[]=[];
   let seedCost=0,fuelCost=0;
-  for(const index of workPlan(c,work).indices) {
+  for(const index of workPlan(c,work,selected).indices) {
     const nextSeed=work==='plant' ? rules.crops[c.selected_crop].seed*rules.yield_units[index] : 0;
     const nextFuel=Math.ceil(joules*(indices.length+1)/250);
     if(seedCost+nextSeed+nextFuel>c.coins) continue;
@@ -437,7 +438,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
     case 'roverWork': {
       if (!['plant','water','harvest'].includes(action.work) || !roverCanWork(c,action.id,action.work))
         return fail('Deploy a rover with the matching tool first.');
-      const plan=roverWorkQuote(c,action.id,action.work);
+      const plan=roverWorkQuote(c,action.id,action.work,action.indices);
       if (!plan.indices.length) return fail(plan.reason);
       c.coins-=plan.fuelCost;
       for(const index of plan.indices) {
@@ -454,6 +455,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       const result=previewRun(design.assembly,action.controller,action.blocks);
       if (!result.success) return fail(result.reason);
       design.program=[...action.blocks]; design.controller=action.controller;
+      design.jobOrder=roverJobOrder(design.assembly,action.jobOrder??design.jobOrder);
       design.verified=roverSignature(design.assembly,action.controller,action.blocks);
       design.verification_method='bench';
       c.active_design_id=design.id; message='Functional check passed. Your rover is ready to deploy.'; break;
@@ -464,8 +466,9 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
         !['steady','eco'].includes(action.controller) || !validBlocks(action.blocks)) return fail('Choose a complete rover and valid program.');
       const changed=JSON.stringify(cleanBlocks(design.program))!==JSON.stringify(action.blocks) || design.controller!==action.controller;
       design.program=[...action.blocks]; design.controller=action.controller;
+      design.jobOrder=roverJobOrder(design.assembly.filter(isRoverPart),action.jobOrder??design.jobOrder);
       if (changed) {design.verified=''; design.verification_method='';}
-      c.active_design_id=design.id; message='Program saved. Run a functional check to deploy.'; break;
+      c.active_design_id=design.id; message=changed?'Program saved. Run a functional check to deploy.':'Job priority saved. Update the farm rover to use it.'; break;
     }
     case 'blendMake':
     case 'blendRecipe': {
@@ -633,15 +636,17 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
         if (!b.days_left) { b.level = b.pending_level ?? b.level; b.pending_level = 0; b.project_paid = 0; delete b.ready_at; }
       }
       finishProjects(c,Date.now()/1000);
+      // Jobs use the plots ready at the start of dispatch, even if priorities change.
+      const eligible={harvest:workPlan(c,'harvest').indices,water:workPlan(c,'water').indices,plant:workPlan(c,'plant').indices};
       let automated=0, fuel=0;
       for(const id of c.fleet_ids) {
         const rover=deployedRover(c,id);
         // An explicit Work block opts this rover into daily dispatch.
         if(!rover?.program.includes('work')) continue;
-        for(const work of roverSupportedWork(rover.assembly)) {
-          const plan=roverWorkQuote(c,id,work);
+        for(const work of rover.jobOrder) {
+          const plan=roverWorkQuote(c,id,work,eligible[work]);
           if(!plan.indices.length) continue;
-          const result=applyFarmAction(c,{type:'roverWork',id,work});
+          const result=applyFarmAction(c,{type:'roverWork',id,work,indices:eligible[work]});
           if(result.changed) {Object.assign(c,result.data);automated+=plan.indices.length;fuel+=plan.fuelCost;}
         }
       }
@@ -734,6 +739,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       const id=current?.id ?? c.next_design_id++;
       const design: Design = {...current,id,name:action.name.trim().slice(0,32),assembly,controller:current?.controller??source?.controller??'steady',
         program:current?.program??(source?cleanBlocks(source.program):['drive','scan','work','stop']),
+        jobOrder:roverJobOrder(assembly,current?.jobOrder??source?.jobOrder),
         paint:current?.paint??source?.paint??'slate',verified:'',verification_method:''};
       if (current) Object.assign(current,design); else c.designs.push(design);
       c.active_design_id=id; c.coins+=credit-cost; lesson(6); message='Rover draft saved. Choose its behavior and run a functional check.'; break;

@@ -1319,8 +1319,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             copyFrom:roverSource?.copy?roverSource.id:undefined});if(ok) setRoverSource(null);return ok;}} onOpen3D={onPlay3D}
           onProgram={()=>openProgram()} />}
         {sheet==='program' && <RoverProgrammer career={c} initialId={programId} disabled={save.conflict || !save.available}
-          onSave={(id,blocks,controller)=>act({type:'program',id,blocks,controller})}
-          onBench={(id,blocks,controller)=>act({type:'bench',id,blocks,controller})}
+          onSave={(id,blocks,controller,jobOrder)=>act({type:'program',id,blocks,controller,jobOrder})}
+          onBench={(id,blocks,controller,jobOrder)=>act({type:'bench',id,blocks,controller,jobOrder})}
           onEdit={startRover}
           onFleet={(type,id)=>{if(act({type,id})) {setSheet(null);window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));}}} onOpen3D={onPlay3D}/>}
         {notice && <p className="mt-3 rounded-lg bg-[#e0e8c8] p-2" role="status">{ft(notice)}</p>}

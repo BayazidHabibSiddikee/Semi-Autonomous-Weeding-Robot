@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { isRoverPart, layoutReady, ROVER_PARTS } from '../game/roverLayout';
+import { isRoverPart, layoutReady, ROVER_PARTS, roverJobOrder } from '../game/roverLayout';
 import { BLOCK_NAMES, BLOCKS, cleanBlocks, previewRun, validBlocks, type Block, type Controller } from '../game/roverProgram';
-import { designVerified, type FarmCareer } from '../game/sharedFarm';
+import { designVerified, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 import { useFarmText } from '../i18n/farmText';
 import RoverJobIcon from './RoverJobIcon';
 
@@ -14,7 +14,7 @@ const presets:{name:string; detail:string; blocks:Block[]}[]=[
   {name:'Send manually',detail:'The rover waits until you send it from the farm.',blocks:['drive','scan','stop']},
 ];
 type Design=FarmCareer['designs'][number];
-type Save=(id:number,blocks:Block[],controller:Controller)=>boolean;
+type Save=(id:number,blocks:Block[],controller:Controller,jobOrder:FarmWork[])=>boolean;
 function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen3D,onEdit}: {design:Design;disabled:boolean;verified:boolean;deployed:boolean;
   onSave:Save;onBench:Save;onFleet:(type:'deploy'|'recall',id:number)=>void;onOpen3D:()=>void;onEdit:(id:number,copy:boolean)=>void}) {
   const ft=useFarmText();
@@ -24,7 +24,10 @@ function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen
   const [frame,setFrame]=useState(0), [running,setRunning]=useState(false);
   const parts=design.assembly.filter(isRoverPart), valid=validBlocks(blocks);
   const tools=parts.filter(p=>p.category==='tool');
-  const dirty=mode!==design.controller || JSON.stringify(blocks)!==JSON.stringify(cleanBlocks(design.program));
+  const [jobs,setJobs]=useState(()=>roverJobOrder(parts,design.jobOrder));
+  const motionDirty=mode!==design.controller || JSON.stringify(blocks)!==JSON.stringify(cleanBlocks(design.program));
+  const orderDirty=JSON.stringify(jobs)!==JSON.stringify(roverJobOrder(parts,design.jobOrder));
+  const dirty=motionDirty || orderDirty;
   const preset=presets.findIndex(p=>JSON.stringify(p.blocks)===JSON.stringify(blocks));
   useEffect(()=>{
     if(!running || !result) return;
@@ -39,26 +42,42 @@ function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen
     if(to<0 || to>=next.length-1) return;
     [next[i],next[to]]=[next[to],next[i]];change(next);
   }
-  function save(open=false) {if(onSave(design.id,blocks,mode) && open) onOpen3D();}
+  function save(open=false) {if(onSave(design.id,blocks,mode,jobs) && open) onOpen3D();}
+  function moveJob(i:number,delta:number) {
+    const next=[...jobs], to=i+delta;
+    if(to<0 || to>=next.length)return;
+    [next[i],next[to]]=[next[to],next[i]];setJobs(next);
+  }
   return <div className="grid gap-3">
     <div className="rounded-xl bg-[#e0e8c8] p-3">
       <p className="font-black">{design.name}</p>
-      <p className="text-sm">{ft(verified && !dirty?(design.verification_method==='bench'?'Functional check passed':'Drive test passed'):dirty?'Changes need a new check':'Ready for a functional check')}</p>
+      <p className="text-sm">{ft(verified && !motionDirty?(design.verification_method==='bench'?'Functional check passed':'Drive test passed'):dirty?'Changes need a new check':'Ready for a functional check')}</p>
     </div>
     <div className="grid gap-1 rounded-xl bg-[#e0e8c8] p-2">
       {tools.map(tool=><div key={tool.choice} className="flex items-center gap-2">
         <RoverJobIcon job={tool.choice}/><span className="font-bold">{ft('Fitted tool')} · {ft(ROVER_PARTS.tool[tool.choice].name)}</span>
       </div>)}
-      {tools.length>1 && <p className="text-xs">{ft('Daily dispatch runs harvest, water, then planting. Each job uses fuel.')}</p>}
+      {tools.length>1 && <fieldset className="mt-2 grid gap-1">
+        <legend className="font-bold">{ft('Daily job priority')}</legend>
+        <p className="text-xs">{ft('Jobs run in this order when daily work is enabled. Each job uses fuel.')}</p>
+        {deployed && <p className="text-xs">{ft('Update the farm rover after saving a new priority.')}</p>}
+        {jobs.map((job,i)=><div key={job} className="flex items-center gap-2">
+          <span className="mr-auto font-bold">{i+1}. {ft({harvest:'Harvest crops',water:'Water crops',plant:'Plant seeds'}[job])}</span>
+          <button type="button" className={btn} aria-label={`Move ${job} earlier`} disabled={i===0} onClick={()=>moveJob(i,-1)}>↑</button>
+          <button type="button" className={btn} aria-label={`Move ${job} later`} disabled={i===jobs.length-1} onClick={()=>moveJob(i,1)}>↓</button>
+        </div>)}
+      </fieldset>}
     </div>
     <fieldset><legend className="mb-1 font-black">{ft('When should it work?')}</legend><div className="grid grid-cols-2 gap-2">
       {[0,3].map(i=><button key={presets[i].name} className={'text-left '+(preset===i?primary:btn)} aria-pressed={preset===i}
         onClick={()=>change([...presets[i].blocks])}>{ft(presets[i].name)}
         <span className="mt-1 block text-xs font-normal">{ft(presets[i].detail)}</span></button>)}
     </div>{preset<0 && <p className="mt-1 text-sm">{ft('Custom behavior')}</p>}</fieldset>
-    {(!verified || dirty) && <button className={primary} disabled={disabled || !valid || running} onClick={()=>{
+    {verified && orderDirty && !motionDirty && <button className={primary} disabled={disabled || running}
+      onClick={()=>save()}>{ft('Save job priority')}</button>}
+    {(!verified || motionDirty) && <button className={primary} disabled={disabled || !valid || running} onClick={()=>{
       const r=previewRun(parts,mode,blocks);setResult(r);setFrame(0);setRunning(true);
-      if(r.success) onBench(design.id,blocks,mode);
+      if(r.success) onBench(design.id,blocks,mode,jobs);
     }}>{ft('Check rover')}</button>}
     {verified && !dirty && <button className={primary} disabled={disabled || running} onClick={()=>onFleet('deploy',design.id)}>
       {ft(running?'Checking rover…':deployed?'Update farm rover':'Deploy to farm')}</button>}
@@ -99,12 +118,12 @@ function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen
       <p className="text-sm">{result.profile.mass} kg · {result.profile.acceleration.toFixed(1)} m/s² estimated · {result.profile.payload}/{result.profile.capacity} kg payload</p>
       <p className="text-xs">This check estimates motion and sensor detection on a flat track. Use the 3D test to explore terrain and handling.</p>
       {!running && !result.success && <button className={btn} disabled={disabled || (dirty && !valid)} onClick={()=>{
-        if(!dirty || onSave(design.id,blocks,mode)) onEdit(design.id,verified || deployed);
+        if(!dirty || onSave(design.id,blocks,mode,jobs)) onEdit(design.id,verified || deployed);
       }}>{ft(dirty?'Save program and edit parts':'Edit rover parts')}</button>}
     </div>}
     <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">More test options</summary>
       <div className="mt-2 grid gap-2">
-        <button className={btn} disabled={disabled || !valid || running} onClick={()=>{if(onSave(design.id,blocks,mode)) onOpen3D();}}>Open 3D drive test</button>
+        <button className={btn} disabled={disabled || !valid || running} onClick={()=>{if(onSave(design.id,blocks,mode,jobs)) onOpen3D();}}>Open 3D drive test</button>
         <button className={btn} disabled={disabled || !valid || !dirty} onClick={()=>save()}>Save program</button>
       </div>
     </details>

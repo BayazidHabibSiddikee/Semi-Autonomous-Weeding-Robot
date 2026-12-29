@@ -12,6 +12,12 @@ export function roverSupportedWork(parts:RoverPart[]):('harvest'|'water'|'plant'
   return (['harvest','water','plant'] as const).filter(work=>
     parts.some(p=>p.category==='tool' && jobs[p.choice]===work));
 }
+/** Keep saved priorities valid as tools are added or removed. */
+export function roverJobOrder(parts:RoverPart[],value:unknown):('harvest'|'water'|'plant')[] {
+  const supported=roverSupportedWork(parts);
+  const saved=Array.isArray(value)?value:[];
+  return [...new Set([...saved.filter((w):w is typeof supported[number]=>supported.includes(w)),...supported])];
+}
 export const CATEGORIES: Category[] = ['frame','drive','sensor','tool'];
 export const CATEGORY_LABELS: Record<Category,string> = {frame:'Frame',drive:'Wheels',sensor:'Sensor',tool:'Farm tool'};
 export function isRoverPart(p: unknown): p is RoverPart {

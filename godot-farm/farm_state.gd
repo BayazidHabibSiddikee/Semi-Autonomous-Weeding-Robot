@@ -1624,7 +1624,7 @@ func duplicate_design() -> String:
 	next_design_id += 1
 	coins -= cost
 	designs.append({"id":id,"name":("%s copy" % source_name).left(32),
-		"assembly":copied_parts,"controller":controller,"program":copied_program,"paint":design_paint(active_design_id)})
+		"assembly":copied_parts,"controller":controller,"program":copied_program,"paint":design_paint(active_design_id),"jobOrder":design_job_order(active_design_id)})
 	select_design(id)
 	return "Design copied for %d coins. Customize and test the new rover." % cost
 
@@ -1639,6 +1639,30 @@ func rename_design(value: String) -> void:
 
 func clean_paint(value: Variant) -> String:
 	return str(value) if str(value) in PAINTS else "slate"
+
+func clean_job_order(value: Variant, parts: Array) -> Array:
+	var jobs := ["water", "harvest", "plant"]
+	var supported: Array = []
+	for part in parts:
+		if part is Dictionary and part.get("category") == "tool":
+			var choice := int(part.get("choice", -1))
+			if choice >= 0 and choice < jobs.size() and not jobs[choice] in supported:
+				supported.append(jobs[choice])
+	var order: Array = []
+	if value is Array:
+		for job in value:
+			if job in supported and not job in order:
+				order.append(job)
+	for job in ["harvest", "water", "plant"]:
+		if job in supported and not job in order:
+			order.append(job)
+	return order
+
+func design_job_order(id: int) -> Array:
+	for design in designs:
+		if int(design.id) == id:
+			return clean_job_order(design.get("jobOrder"), design.assembly)
+	return []
 
 func design_paint(id: int) -> String:
 	for design in designs:
@@ -1802,7 +1826,7 @@ func deploy_design() -> String:
 		fleet_ids.append(active_design_id)
 	fleet_snapshots[str(active_design_id)] = {
 		"assembly":assembly.duplicate(true),"controller":controller,
-		"program":program.duplicate(),"verified":_signature(assembly,controller,program),"paint":design_paint(active_design_id)}
+		"program":program.duplicate(),"verified":_signature(assembly,controller,program),"paint":design_paint(active_design_id),"jobOrder":design_job_order(active_design_id)}
 	lesson_event("deploy")
 	deployed_design_id = int(fleet_ids[0])
 	return "Farm rover updated." if updating else "Rover deployed. Its tool can now work selected plots."
@@ -2014,7 +2038,7 @@ func _load_game_paths(paths: Array) -> bool:
 					valid = false
 					break
 				ids.append(int(record.id))
-				loaded_designs.append({"id":int(record.id),"name":str(record.get("name","Rover")).strip_edges().left(32),"assembly":record.assembly,"controller":"eco" if record.get("controller") == "eco" else "steady","verified":str(record.get("verified","")).left(2000),"program":clean_program(record.get("program",DEFAULT_PROGRAM)),"paint":clean_paint(record.get("paint","slate"))})
+				loaded_designs.append({"id":int(record.id),"name":str(record.get("name","Rover")).strip_edges().left(32),"assembly":record.assembly,"controller":"eco" if record.get("controller") == "eco" else "steady","verified":str(record.get("verified","")).left(2000),"program":clean_program(record.get("program",DEFAULT_PROGRAM)),"paint":clean_paint(record.get("paint","slate")),"jobOrder":clean_job_order(record.get("jobOrder"),record.assembly)})
 			selected = int(data.get("active_design_id",0))
 			if not selected in ids:
 				valid = false
@@ -2161,7 +2185,7 @@ func _load_game_paths(paths: Array) -> bool:
 						continue
 					fleet_ids.append(int(id))
 					fleet_snapshots[str(int(id))] = {"assembly":snapshot.assembly.duplicate(true),
-						"controller":profile,"program":blocks,"verified":signature,"paint":clean_paint(snapshot.get("paint","slate"))}
+						"controller":profile,"program":blocks,"verified":signature,"paint":clean_paint(snapshot.get("paint","slate")),"jobOrder":clean_job_order(snapshot.get("jobOrder"),snapshot.assembly)}
 		deployed_design_id = int(fleet_ids[0]) if not fleet_ids.is_empty() else 0
 		for design in designs:
 			if int(design.id) == selected:
