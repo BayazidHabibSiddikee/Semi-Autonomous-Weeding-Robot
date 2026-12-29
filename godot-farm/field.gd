@@ -55,6 +55,7 @@ var crop_ripe: ArrayMesh
 var crop_small_meshes: Array[ArrayMesh] = []
 var crop_ripe_meshes: Array[ArrayMesh] = []
 var hud := CanvasLayer.new()
+var plot_quick_button: Button
 var heading: Label
 var level_progress: ProgressBar
 var top_panel: PanelContainer
@@ -1134,6 +1135,11 @@ func _button(text: String) -> Button:
 
 func _create_hud() -> void:
 	add_child(hud)
+	plot_quick_button = _button("Plant")
+	plot_quick_button.focus_mode = Control.FOCUS_NONE
+	plot_quick_button.pressed.connect(_plant_selected_plot)
+	plot_quick_button.hide()
+	hud.add_child(plot_quick_button)
 	var top := PanelContainer.new()
 	top_panel = top
 	top.add_theme_stylebox_override("panel",_style(Color("#243c30"),14))
@@ -2119,6 +2125,7 @@ func _update_crop_motion(delta: float) -> void:
 			mesh.set_instance_transform(i,Transform3D(tilt * base.basis,base.origin))
 
 func _process(delta: float) -> void:
+	_update_plot_quick_button()
 	_update_crop_motion(delta)
 	if is_instance_valid(rain_scene) and rain_scene.visible:
 		rain_clock += delta
@@ -3026,6 +3033,39 @@ func _select_world_point(point_in_view: Vector2) -> void:
 
 ## Free field work happens on the plot. Paid planting stays on the action bar
 ## until the selected plot and seed price are visible.
+## Keep the planting affordance next to the selected plot while the camera moves.
+func _update_plot_quick_button() -> void:
+	if not is_instance_valid(plot_quick_button):
+		return
+	var available := is_instance_valid(camera) and not driving and not farm_working and not is_instance_valid(overlay) and build_kind.is_empty() and selected_yard_slot < 0 and selected_building_slot < 0 and selected >= 0 and selected < career.plots.size()
+	if not available or career.plots[selected] != "empty" or career.crates > 0 or career.can_level_up() or career.delivery_ready():
+		plot_quick_button.hide()
+		return
+	var cost: int = career.seed_cost(selected)
+	if career.coins < cost:
+		plot_quick_button.hide()
+		return
+	var point: Vector3 = PLOT_POS[selected] + Vector3.UP * 0.3
+	var screen := camera.unproject_position(point)
+	var viewport_size := get_viewport().get_visible_rect().size
+	var safe := Rect2(24,100,maxf(1,viewport_size.x-48),maxf(1,viewport_size.y-(310 if portrait else 210)))
+	if camera.is_position_behind(point) or not safe.has_point(screen):
+		plot_quick_button.hide()
+		return
+	var caption := "Plant · %d" % cost
+	if plot_quick_button.text != caption:
+		plot_quick_button.text = caption
+		plot_quick_button.reset_size()
+	plot_quick_button.position = Vector2(clampf(screen.x-plot_quick_button.size.x*0.5, 8, maxf(8,viewport_size.x-plot_quick_button.size.x-8)), screen.y-plot_quick_button.size.y-12)
+	plot_quick_button.show()
+
+func _plant_selected_plot() -> void:
+	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty() or selected_yard_slot >= 0 or selected_building_slot >= 0:
+		return
+	if selected < 0 or selected >= career.plots.size() or career.plots[selected] != "empty" or career.crates > 0 or career.can_level_up() or career.delivery_ready() or career.coins < career.seed_cost(selected):
+		return
+	_act(true)
+
 func _tap_plot(index: int) -> void:
 	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
 		return
