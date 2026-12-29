@@ -28,7 +28,7 @@ export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,ini
       {lots.length>1 && <button className={tab+' !bg-[#edc45e] disabled:opacity-40'} disabled={disabled}
         onClick={()=>onAction({type:'blendSellAll'})}>{ft(`Sell all ${lots.length} batches · +${blendStockSettlement(career).net} coins`)}</button>}
       {lots.map((lot,i)=>{const quote=blendSettlement(career,lot.gross);return <article key={`${lot.name}-${lot.day}-${i}`} className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
-        <div className="flex items-center gap-2"><BlendPreview mix={lot.mix} pack={lot.pack} className="h-16 w-16 shrink-0"/>
+        <div className="flex items-center gap-2"><BlendPreview mix={lot.mix} pack={lot.pack} label={lot.label} className="h-16 w-16 shrink-0"/>
           <div><h4 className="font-black">{lot.name}</h4>
           <p className="text-sm">{lot.mix.map((n,k)=>n?`${n} ${CROPS[k]}`:'').filter(Boolean).join(' · ')} · {ft(lot.pack==='branded'?'Branded jar':'Standard jar')} · Day {lot.day}</p></div></div>
         <p className="text-xs">Gross {lot.gross} · Tax {quote.tax} · Debt {quote.repayment} coins</p>

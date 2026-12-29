@@ -21,6 +21,7 @@ const roverBn:Record<string,string>={
   'Choose a building for this yard spot.':'আঙিনার এই জায়গার জন্য ভবন বেছে নিন।',
   'Farm buildings unlock at level 2.':'দ্বিতীয় স্তরে খামারের ভবন খুলবে।',
   'Suggested':'প্রস্তাবিত','Show locked buildings':'বন্ধ ভবন দেখান',
+  'Label color':'লেবেলের রং','Forest':'বন সবুজ','Berry':'বেরি','Ocean':'সমুদ্র নীল','Sun':'সোনালি',
   'Sell crops to earn more coins.':'আরও কয়েন পেতে ফসল বিক্রি করুন।',
   'Save rover draft':'রোভারের খসড়া সংরক্ষণ','Design another rover':'আরেকটি রোভার বানান',
   'Rover draft saved. Choose its behavior and run a functional check.':'খসড়া সংরক্ষিত। কাজ বেছে রোভার পরীক্ষা করুন।',

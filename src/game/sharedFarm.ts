@@ -4,6 +4,7 @@ import { nearestYard, snapYard, yardValid, type YardPoint } from './farmYard';
 import { cleanBlocks, validBlocks, roverProfile, roverSignature, previewRun, type Block, type Controller } from './roverProgram';
 import { guideStage } from './farmGuide';
 import { BUILD_MODULES, BUILD_PAINTS, validModules, type BuildPlan } from './buildingCatalog';
+import { BLEND_LABELS, cleanBlendLabel, type BlendLabel } from './blendLabels';
 
 export const SNAPSHOT = 'agrifarma-career-snapshot-v1';
 export const PENDING = 'agrifarma-career-pending-v1';
@@ -27,7 +28,7 @@ export type Building = {
 type Design = { id: number; name: string; assembly: unknown[]; controller: string; [key: string]: unknown };
 export type BlendPack = 'standard'|'branded';
 export const BLEND_PACKS:BlendPack[]=['standard','branded'];
-export type BlendRecipe = { name: string; mix: number[]; pack?:BlendPack };
+export type BlendRecipe = { name: string; mix: number[]; pack?:BlendPack; label?:BlendLabel };
 export type BlendLot = BlendRecipe & { units: number; gross: number; fee: number; day: number };
 export type FarmCareer = {
   version: number; rank_floor: number; coins: number; day: number; sales: number;
@@ -35,7 +36,7 @@ export type FarmCareer = {
   active_design_id: number; next_design_id: number; deployed_design_id: number;
   fleet_ids: number[]; fleet_snapshots: Record<string, unknown>; region: string; debt: number;
   selected_crop: number; plot_crops: number[]; growth_left: number[]; crop_stock: Record<string, number>;
-  blend_recipes?: BlendRecipe[]; blend_lots?: BlendLot[]; blend_name?: string; blend_mix?: number[]; blend_pack?:BlendPack;
+  blend_recipes?: BlendRecipe[]; blend_lots?: BlendLot[]; blend_name?: string; blend_mix?: number[]; blend_pack?:BlendPack; blend_label?:BlendLabel;
   lesson_step?: number; lesson_hidden?: boolean;
   build_plans?: BuildPlan[];
   [key: string]: unknown;
@@ -234,8 +235,8 @@ export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index
   { type: 'program' | 'bench'; id: number; blocks: Block[]; controller: Controller } |
   { type: 'designDelete'; id:number } |
   { type: 'deploy' | 'recall'; id: number } | { type: 'roverWork'; id: number; work: FarmWork } |
-  { type: 'blendMake'; name: string; mix: number[]; count?:number; pack?:BlendPack } |
-  { type: 'blendRecipe'; name: string; mix: number[]; pack?:BlendPack } | { type:'blendSellAll' } |
+  { type: 'blendMake'; name: string; mix: number[]; count?:number; pack?:BlendPack; label?:BlendLabel } |
+  { type: 'blendRecipe'; name: string; mix: number[]; pack?:BlendPack; label?:BlendLabel } | { type:'blendSellAll' } |
   { type: 'blendSell' | 'blendDelete'; index: number } |
   { type: 'day' | 'sell' | 'level' | 'recover' } | { type: 'crop'; crop: number } |
   { type: 'region'; region: string } |
@@ -445,11 +446,13 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
     case 'blendRecipe': {
       if (!buildingLevel(c,'workshop')) return fail('Build a produce workshop first.');
       const pack=action.pack??'standard', quote=blendQuote(c,action.mix,pack), name=action.name.trim().slice(0,24);
+      if(action.label!==undefined && !Object.hasOwn(BLEND_LABELS,action.label)) return fail('Choose a valid label color.');
+      const label=pack==='branded'?cleanBlendLabel(action.label):'forest';
       if (!quote || !name) return fail('Name the blend and choose at least two crops, up to six crates.');
       if (action.type==='blendRecipe') {
         const recipes=c.blend_recipes ?? [], index=recipes.findIndex(r=>r.name.toLowerCase()===name.toLowerCase());
         if (index<0 && recipes.length>=8) return fail('Recipe library is full. Remove a recipe first.');
-        const recipe={name,mix:[...action.mix],pack};
+        const recipe={name,mix:[...action.mix],pack,label} satisfies BlendRecipe;
         if (index<0) recipes.push(recipe); else recipes[index]=recipe;
         c.blend_recipes=recipes; message='Recipe saved.';
       } else {
@@ -460,8 +463,8 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
           action.mix.some((n,i)=>blendAvailable(c,i)<n*count)) return fail('Not enough unreserved crops or processing coins.');
         c.coins-=quote.fee*count; c.crates-=quote.units*count;
         action.mix.forEach((n,crop)=>{c.crop_stock[String(crop)]=Math.max(0,(c.crop_stock[String(crop)]??0)-n*count);});
-        c.blend_name=name; c.blend_mix=[...action.mix]; c.blend_pack=pack;
-        c.blend_lots=[...(c.blend_lots??[]),...Array.from({length:count},()=>({name,mix:[...action.mix],pack,units:quote.units,gross:quote.gross,fee:quote.fee,day:c.day}))];
+        c.blend_name=name; c.blend_mix=[...action.mix]; c.blend_pack=pack; c.blend_label=label;
+        c.blend_lots=[...(c.blend_lots??[]),...Array.from({length:count},()=>({name,mix:[...action.mix],pack,label,units:quote.units,gross:quote.gross,fee:quote.fee,day:c.day}))];
         message=`${count} × ${name} made. Sell in the market.`;
       }
       break;
