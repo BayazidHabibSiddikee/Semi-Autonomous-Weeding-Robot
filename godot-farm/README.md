@@ -62,6 +62,12 @@ The yard includes a fenced boundary, orchard, flower verge
 and track ruts. Selected plots use corner markers. Static scenery is batched
 with MultiMesh to limit draw calls.
 
+The forecast shows the next four farm days. Each region has a repeatable
+weather cycle. Rain waters planted crops when the day advances; hot days dry
+watered crops that still need another growth day. Check the forecast before
+watering or sending a rover. Rain and heat also change the scene lighting.
+Weather is simulated for gameplay and does not use live weather data.
+
 New careers show an eight step guide from planting to deploying a rover.
 Steps advance when the corresponding action succeeds. Tap the guide to read
 the current step or hide it; Farm office can resume it. Existing saves without

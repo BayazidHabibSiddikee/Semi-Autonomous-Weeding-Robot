@@ -15,6 +15,13 @@ var career := Career.new()
 var selected := 0
 var soil_moisture := 0.35
 var soil_response: Array = []
+var farm_environment: Environment
+var sun_light: DirectionalLight3D
+var rain_scene: MultiMeshInstance3D
+var rain_offsets: Array[Vector3] = []
+var rain_clock := 0.0
+var rain_tick := 0.0
+var displayed_weather := -1
 var soil_material: StandardMaterial3D
 var row_material: StandardMaterial3D
 var camera: Camera3D
@@ -36,6 +43,7 @@ var overlay_body: VBoxContainer
 var drive_button: Button
 var program_button: Button
 var office_button: Button
+var forecast_button: Button
 var shade: ColorRect
 var detected := false
 var sensor_report := ""
@@ -232,12 +240,15 @@ func _create_environment() -> void:
 	environment.ambient_light_energy = 0.35
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	world.environment = environment
+	farm_environment = environment
 	add_child(world)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-52, -32, 0)
 	sun.light_energy = 0.58
 	sun.shadow_enabled = true
+	sun_light = sun
 	add_child(sun)
+	_create_rain_scene()
 	camera = Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = 15.5
@@ -245,6 +256,53 @@ func _create_environment() -> void:
 	add_child(camera)
 	camera.look_at(Vector3(0, 0, 0), Vector3.UP)
 	camera.current = true
+
+## One batched mesh, updated only during rain.
+func _create_rain_scene() -> void:
+	var streak := BoxMesh.new()
+	streak.size = Vector3(0.009,0.23,0.009)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.68,0.82,0.88,0.42)
+	streak.material = mat
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.mesh = streak
+	batch.instance_count = 90
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7421
+	for i in range(batch.instance_count):
+		rain_offsets.append(Vector3(rng.randf_range(-12,12),rng.randf_range(0,7),rng.randf_range(-13,11)))
+	rain_scene = MultiMeshInstance3D.new()
+	rain_scene.multimesh = batch
+	rain_scene.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rain_scene.visible = false
+	add_child(rain_scene)
+
+func _update_weather_scene() -> void:
+	if not is_instance_valid(farm_environment) or not is_instance_valid(sun_light) or not is_instance_valid(rain_scene):
+		return
+	var weather: int = career.weather_for_day(career.day)
+	if weather == displayed_weather:
+		return
+	displayed_weather = weather
+	rain_clock = 0.0
+	rain_tick = 0.0
+	rain_scene.visible = weather == Career.RAIN
+	sun_light.light_energy = 0.34 if weather == Career.RAIN else (0.66 if weather == Career.HOT else 0.58)
+	farm_environment.background_color = Color("#aabfc7") if weather == Career.RAIN else (Color("#d8dfc7") if weather == Career.HOT else Color("#c1dce6"))
+	farm_environment.ambient_light_color = Color("#d6e4ea") if weather == Career.RAIN else Color("#e4ebd9")
+	if rain_scene.visible:
+		_update_rain_instances()
+
+func _update_rain_instances() -> void:
+	var tilt := Basis(Vector3.BACK,-0.12)
+	for i in range(rain_offsets.size()):
+		var offset: Vector3 = rain_offsets[i]
+		var y := fposmod(offset.y-rain_clock*5.5,7.0)
+		var x := fposmod(offset.x+12.0+rain_clock*0.65,24.0)-12.0
+		rain_scene.multimesh.set_instance_transform(i,Transform3D(tilt,Vector3(x,y,offset.z)))
 
 func _create_land() -> void:
 	var grass := Models.surface(Models.material(Color.WHITE, 1.0),"meadow-albedo.png","meadow-normal.png",0.45)
@@ -570,8 +628,11 @@ func _refresh(note: String = "") -> void:
 	_draw_buildings()
 	if not driving and not farm_working:
 		_draw_rover_preview()
-	soil_moisture = 0.25 + 0.65 * float(career.plots.count("watered")) / float(career.plots.size())
+	var weather: int = career.weather_for_day(career.day)
+	var base := 0.75 if weather == Career.RAIN else (0.12 if weather == Career.HOT else 0.25)
+	soil_moisture = minf(1.0,base + 0.65 * float(career.plots.count("watered")) / float(career.plots.size()))
 	_update_soil()
+	_update_weather_scene()
 	_update_hud(note)
 
 func _draw_infrastructure() -> void:
@@ -733,6 +794,10 @@ func _create_hud() -> void:
 	heading.add_theme_font_size_override("font_size",21)
 	heading.add_theme_color_override("font_color",Color("#fff1c6"))
 	top_row.add_child(heading)
+	forecast_button = _button("Weather")
+	forecast_button.tooltip_text = "Open the regional forecast"
+	forecast_button.pressed.connect(_open_forecast)
+	top_row.add_child(forecast_button)
 	build_button = _button("Build")
 	build_button.tooltip_text = "Build · B / controller X"
 	build_button.pressed.connect(_open_build_catalog)
@@ -840,6 +905,17 @@ func _open_more() -> void:
 	)
 	overlay_body.add_child(controls)
 
+func _open_forecast() -> void:
+	if not _open_panel("Farm forecast"):
+		return
+	for offset in range(4):
+		var date: int = career.day + offset
+		var condition: int = career.weather_for_day(date)
+		var label := _catalog_label("%s · Day %d · %s" % ["Today" if offset == 0 else ("Tomorrow" if offset == 1 else "Later"),date,Career.WEATHER_NAMES[condition]])
+		overlay_body.add_child(label)
+	overlay_body.add_child(_catalog_label("Rain waters all planted plots on day advance. Hot weather dries crops that still need another day. Water them again to continue."))
+	overlay_body.add_child(_catalog_label("Game forecast for %s · repeating regional weather cycle." % career.region))
+
 func _open_controls() -> void:
 	if not _open_panel("Farm controls"):
 		return
@@ -944,6 +1020,12 @@ func _project_clock(slot: int) -> String:
 	return "%d:%02d" % [floori(float(seconds)/60.0),seconds%60]
 
 func _process(delta: float) -> void:
+	if is_instance_valid(rain_scene) and rain_scene.visible:
+		rain_clock += delta
+		rain_tick += delta
+		if rain_tick >= 0.08:
+			rain_tick = 0.0
+			_update_rain_instances()
 	_pan_with_controller(delta)
 	if is_instance_valid(wind_rotor):
 		wind_rotor.rotation.z = fmod(wind_rotor.rotation.z + delta*0.16,TAU)
@@ -1045,7 +1127,7 @@ func _batch_action() -> Dictionary:
 			for index in plan:
 				cost += career.seed_cost(index)
 			return {"state":state,"count":plan.size(),"cost":cost,"rover":career.deployed_tool(2)}
-	elif state == "planted" and career.building_level("irrigation") < 2 and not career.has_farm_machine("pump") and not career.deployed_tool(0):
+	elif state == "planted" and career.next_weather() != Career.RAIN and career.building_level("irrigation") < 2 and not career.has_farm_machine("pump") and not career.deployed_tool(0):
 		var count: int = career.plots.count(state)
 		if count > 1:
 			return {"state":state,"count":count}
@@ -1068,6 +1150,9 @@ func _batch_label(batch: Dictionary) -> String:
 	return ""
 
 func _update_hud(note: String = "") -> void:
+	if is_instance_valid(forecast_button):
+		forecast_button.text = "%s next" % ["Clear","Rain","Hot"][career.next_weather()]
+		forecast_button.disabled = driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty()
 	heading.text = ("L%d · %d coins" % [career.level(),career.coins]) if portrait else ("AgriFarma   •   Level %d   •   Day %d   •   %d coins" % [career.level(),career.day,career.coins])
 	var state: String = career.plots[selected]
 	var show_lesson: bool = not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
@@ -1113,7 +1198,9 @@ func _update_hud(note: String = "") -> void:
 			else:
 				action.text = "Find affordable plot"
 	elif state == "planted":
-		if career.building_level("irrigation") >= 2:
+		if career.next_weather() == Career.RAIN:
+			action.text = "Advance day · rain waters"
+		elif career.building_level("irrigation") >= 2:
 			action.text = "Advance day · auto water"
 		else:
 			action.text = "Rover water · %d plot(s)" % _work_target_count(0) if career.deployed_tool(0) else ("Water all · pump" if career.has_farm_machine("pump") else "Water plot")
@@ -1146,7 +1233,7 @@ func _plot_tip(state: String) -> String:
 			var amount: int = career.harvest_amount(selected)
 			var days := int(crop.days)
 			return "%d %s · grows in %d %s" % [amount,"crate" if amount == 1 else "crates",days,"day" if days == 1 else "days"]
-		"planted": return "Water to start growing."
+		"planted": return "Rain will water all plots tomorrow." if career.next_weather() == Career.RAIN else "Water to start growing."
 		"watered":
 			var days := int(career.growth_left[selected])
 			return "%d %s to harvest · %d coins upkeep" % [days,"day" if days == 1 else "days",career.upkeep_today()]
@@ -1169,7 +1256,7 @@ func _act(single_plot: bool = false) -> void:
 		if not single_plot and career.plots[selected] == "empty" and career.deployed_tool(2) and not career.planting_plan(selected).is_empty():
 			_start_farm_work(2,selected)
 			return
-		if career.plots[selected] == "planted" and career.building_level("irrigation") < 2 and career.deployed_tool(0):
+		if career.plots[selected] == "planted" and career.next_weather() != Career.RAIN and career.building_level("irrigation") < 2 and career.deployed_tool(0):
 			_start_farm_work(0,selected)
 			return
 		if career.plots[selected] == "ripe" and career.deployed_tool(1):
@@ -1206,7 +1293,7 @@ func _act(single_plot: bool = false) -> void:
 						_open_seed_picker()
 						return
 			"planted":
-				if career.building_level("irrigation") >= 2:
+				if career.next_weather() == Career.RAIN or career.building_level("irrigation") >= 2:
 					note = career.advance_day()
 				else:
 					note = career.run_machine("pump") if career.has_farm_machine("pump") else career.water(selected)
@@ -1509,6 +1596,9 @@ func _tap_plot(index: int) -> void:
 	var state: String = career.plots[index]
 	if state == "empty" and already_selected and career.crates == 0 and career.coins >= career.seed_cost(index):
 		_act(true)
+		return
+	if state == "planted" and career.next_weather() == Career.RAIN:
+		_refresh("Rain will water this plot when you advance the day.")
 		return
 	if state == "planted" and career.building_level("irrigation") < 2:
 		if career.deployed_tool(0):
@@ -2240,6 +2330,7 @@ Daily: %d coins per land unit. Monthly: %d per unit." % [career.area_hectares(),
 		choice.pressed.connect(func() -> void:
 			career.region = region
 			career.save_game()
+			_refresh()
 			_fill_office()
 		)
 		overlay_body.add_child(choice)

@@ -30,6 +30,10 @@ const BUILD_DAYS := [0,1,2,3]
 const BUILD_SECONDS_PER_DAY := 60
 # Order matches blood/economy/rules.blood.
 const REGIONS := ["Bangladesh","India","Netherlands"]
+const WEATHER_NAMES := ["Clear","Rain","Hot and dry"]
+const WEATHER_CYCLE := [[0,0,1,0,2,1,0],[0,2,0,1,0,2,1],[0,1,0,0,1,0,1]]
+const RAIN := 1
+const HOT := 2
 const PARTS := {
 	"frame": [{"name":"Timber frame","cost":8,"mass":12.0}, {"name":"Steel frame","cost":16,"mass":20.0}],
 	"drive": [{"name":"Small wheels","cost":6,"mass":4.0}, {"name":"Wide wheels","cost":10,"mass":7.0}],
@@ -215,7 +219,7 @@ func _init() -> void:
 		rules = parsed
 	else:
 		push_error("Missing Blood economy rules.")
-		rules = {"yield_units":[1,2,4,8,16,32,64,96,128],"crops":[
+		rules = {"yield_units":[1,2,4,8,16,32,64,96,128],"weather":WEATHER_CYCLE,"crops":[
 			{"seed":4,"days":1,"level":1,"prices":[100,100,100]},
 			{"seed":6,"days":1,"level":2,"prices":[120,130,115]},
 			{"seed":5,"days":2,"level":3,"prices":[165,155,175]}],"regions":[
@@ -228,6 +232,17 @@ func plot_yield(index: int) -> int:
 
 func region_rates() -> Dictionary:
 	return rules.regions[REGIONS.find(region)]
+
+## A repeatable game forecast, not a live weather prediction.
+func weather_for_day(day_number: int) -> int:
+	var zone := maxi(0,REGIONS.find(region))
+	var cycle: Array = rules.get("weather",WEATHER_CYCLE)
+	if zone < 0 or zone >= cycle.size() or not cycle[zone] is Array or cycle[zone].size() != 7:
+		cycle = WEATHER_CYCLE
+	return clampi(int(cycle[zone][posmod(day_number-1,7)]),0,2)
+
+func next_weather() -> int:
+	return weather_for_day(day+1)
 
 func crop_rule(crop: int) -> Dictionary:
 	return rules.crops[clampi(crop,0,CROP_NAMES.size()-1)]
@@ -335,6 +350,13 @@ func upkeep_today() -> int:
 
 func advance_day() -> String:
 	sync_projects()
+	var weather := next_weather()
+	var rain_watered := 0
+	if weather == RAIN:
+		for i in range(plots.size()):
+			if plots[i] == "planted":
+				water(i)
+				rain_watered += 1
 	lesson_event("advance")
 	var upkeep := upkeep_today()
 	var paid := mini(coins,upkeep)
@@ -348,6 +370,7 @@ func advance_day() -> String:
 		product_note = " Sold %s for %d coins." % [production_order.name, revenue]
 		production_order.clear()
 	var collected := 0
+	var dried := 0
 	for i in range(plots.size()):
 		if plots[i] == "planted" and building_level("irrigation") >= 2:
 			plots[i] = "watered"
@@ -355,6 +378,9 @@ func advance_day() -> String:
 			growth_left[i] = maxi(0,int(growth_left[i])-1)
 			if growth_left[i] == 0:
 				plots[i] = "ripe"
+			elif weather == HOT:
+				plots[i] = "planted"
+				dried += 1
 		if plots[i] == "ripe" and building_level("harvest") >= 2:
 			harvest(i)
 			collected += 1
@@ -367,6 +393,8 @@ func advance_day() -> String:
 				_complete_project(building)
 				completed += 1
 	var note := "Day advanced. Expenses: %d coins%s." % [upkeep, " (unpaid balance added)" if paid < upkeep else ""]
+	note += " Rain watered %d plot(s)." % rain_watered if rain_watered > 0 else ""
+	note += " Heat dried %d growing plot(s)." % dried if dried > 0 else ""
 	note += " Shed collected %d plot(s)." % collected if collected > 0 else ""
 	return note + (" %d building project(s) complete." % completed if completed > 0 else "") + product_note
 
