@@ -1,4 +1,6 @@
-import { defineConfig } from 'vite';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { defineConfig, type Manifest } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
@@ -44,14 +46,42 @@ export default defineConfig({
       },
       workbox: {
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,wasm}'],
-        // The optional rigid-body lab and reference media are loaded on demand.
-        globIgnores: ['**/rigid-lab-v1.wasm', '**/media/**', '**/farm-game/**'],
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff,woff2,wasm}'],
+        // Reference media and the separate 3D game are downloaded on demand.
+        globIgnores: ['**/rigid-lab-v1.wasm', '**/mechacore-v3.wasm', '**/media/**', '**/farm-game/**'],
+        manifestTransforms: [async (entries) => {
+          // Precache only the static dependency graph of the playable farm.
+          // Dynamic lab imports stay available through the runtime cache below.
+          const manifest = JSON.parse(await readFile(resolve('dist/.vite/manifest.json'), 'utf8')) as Manifest;
+          const files = new Set<string>();
+          const visited = new Set<string>();
+          const visit = (key: string) => {
+            if (visited.has(key)) return;
+            const chunk = manifest[key];
+            if (!chunk) throw new Error(`Missing farm precache manifest entry: ${key}`);
+            visited.add(key);
+            files.add(chunk.file);
+            for (const file of [...(chunk.css ?? []), ...(chunk.assets ?? [])]) files.add(file);
+            for (const dependency of chunk.imports ?? []) visit(dependency);
+          };
+          visit('index.html');
+          visit('src/components/SharedFarm.tsx');
+          return { manifest: entries.filter(({ url }) => !url.startsWith('assets/') || files.has(url)) };
+        }],
         navigateFallbackDenylist: [/^\/farm-game\//],
         runtimeCaching: [
           {
+            urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname.includes('/assets/'),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'agrifarma-on-demand-assets',
+              expiration: { maxEntries: 80, maxAgeSeconds: 60 * 60 * 24 * 30 },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
             urlPattern: ({ url, sameOrigin }) => sameOrigin &&
-              (url.pathname.endsWith('/rigid-lab-v1.wasm') ||
+              (url.pathname.endsWith('/rigid-lab-v1.wasm') || url.pathname.endsWith('/mechacore-v3.wasm') ||
                 /\/media\/[^/]+\.(png|jpe?g|webp)$/i.test(url.pathname)),
             handler: 'CacheFirst',
             options: {
@@ -102,6 +132,7 @@ export default defineConfig({
     allowedHosts: true,
   },
   build: {
+    manifest: true,
     rollupOptions: {
       output: {
         manualChunks: {

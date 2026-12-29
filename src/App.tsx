@@ -1,4 +1,3 @@
-import Farm3D from './components/Farm3D';
 import { preferredFarmExperience, rememberFarmExperience } from './game/farmExperiencePreference';
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -13,7 +12,6 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { CropPlanner } from './components/CropPlanner';
 import { PlayerLanguageSelect, usePlayerLanguage } from './i18n/PlayerLanguage';
 import type { PlayerTextKey } from './i18n/playerText';
 import type { CropFieldId } from './game/types';
@@ -29,6 +27,8 @@ import { initializeSnapGridRoverDynamics } from './game/snapGridRoverDynamics';
 import { careerEconomyStore } from './services/careerEconomyService';
 
 const QuickBuild = lazy(() => import('./components/QuickBuild'));
+const Farm3D = lazy(() => import('./components/Farm3D'));
+const CropPlanner = lazy(() => import('./components/CropPlanner').then((module) => ({ default: module.CropPlanner })));
 const FarmVillage = lazy(() => import('./components/FarmVillage'));
 const SharedFarm = lazy(() => import('./components/SharedFarm'));
 const NavigationWorkbench = lazy(() => import('./components/NavigationWorkbench').then((module) => ({ default: module.NavigationWorkbench })));
@@ -533,7 +533,7 @@ export default function App() {
 
       {quickBuild && <Suspense fallback={<LabLoading />}><QuickBuild onClose={()=>setQuickBuild(false)} onOpenStudio={()=>{setQuickBuild(false);setActiveTab('studio');}} onTryRover={()=>{setQuickBuild(false);setAdvancedFarm(true);setActiveTab('game');}} /></Suspense>}
       {/* Main Content: load each lab only when it is first opened. */}
-      {activeTab === 'game' && !advancedFarm && farm3D ? <Farm3D onOpenLearn={()=>{setFarmLearning(true);setActiveTab('learn');}} onUseLight={()=>chooseFarm3D(false)} /> : activeTab === 'game' && !advancedFarm && !legacyVillage ? <Suspense fallback={<LabLoading />}><SharedFarm onPlay3D={()=>chooseFarm3D(true)} onLearn={()=>{setFarmLearning(true);setActiveTab('learn');}} onLegacy={()=>setLegacyVillage(true)} /></Suspense> : activeTab === 'game' && !advancedFarm ? <main className="flex-1 min-h-0"><button className="m-2 rounded-lg bg-[#e5e9d6] px-3 py-2 font-bold" onClick={()=>setLegacyVillage(false)}>Return to shared farm</button><Suspense fallback={<LabLoading />}><FarmVillage onPlay3D={()=>chooseFarm3D(true)} onBuild={()=>setQuickBuild(true)} onSimulator={()=>setAdvancedFarm(true)} onCareer={()=>window.dispatchEvent(new Event('agrifarma-open-career-modal'))} onMarket={()=>window.dispatchEvent(new Event('agrifarma-open-market-modal'))} onCloud={()=>setActiveTab('verified-field')} /></Suspense></main> : !sharedFleetSimulator ? simulatorLoadError ? (
+      {activeTab === 'game' && !advancedFarm && farm3D ? <Suspense fallback={<LabLoading />}><Farm3D onOpenLearn={()=>{setFarmLearning(true);setActiveTab('learn');}} onUseLight={()=>chooseFarm3D(false)} /></Suspense> : activeTab === 'game' && !advancedFarm && !legacyVillage ? <Suspense fallback={<LabLoading />}><SharedFarm onPlay3D={()=>chooseFarm3D(true)} onLearn={()=>{setFarmLearning(true);setActiveTab('learn');}} onLegacy={()=>setLegacyVillage(true)} /></Suspense> : activeTab === 'game' && !advancedFarm ? <main className="flex-1 min-h-0"><button className="m-2 rounded-lg bg-[#e5e9d6] px-3 py-2 font-bold" onClick={()=>setLegacyVillage(false)}>Return to shared farm</button><Suspense fallback={<LabLoading />}><FarmVillage onPlay3D={()=>chooseFarm3D(true)} onBuild={()=>setQuickBuild(true)} onSimulator={()=>setAdvancedFarm(true)} onCareer={()=>window.dispatchEvent(new Event('agrifarma-open-career-modal'))} onMarket={()=>window.dispatchEvent(new Event('agrifarma-open-market-modal'))} onCloud={()=>setActiveTab('verified-field')} /></Suspense></main> : !sharedFleetSimulator ? simulatorLoadError ? (
         <main className="flex min-h-[50vh] flex-col items-center justify-center gap-3 px-4 text-center" role="alert">
           <p className="text-sm text-rose-800">The simulator could not load. Check your connection and try again.</p>
           <button type="button" onClick={() => setSimulatorRetry((attempt) => attempt + 1)} className="rounded-lg bg-[#174D36] px-4 py-2 text-sm font-semibold text-white hover:bg-[#216343]">Retry loading</button>
