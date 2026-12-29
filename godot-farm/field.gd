@@ -216,6 +216,7 @@ var part_category := "frame"
 var part_choice := 0
 var removing := false
 var workshop_controls: VBoxContainer
+var workshop_preview_column: VBoxContainer
 var studio_intro: VBoxContainer
 var preview_picture: TextureRect
 var preview_pointer_down := false
@@ -5530,6 +5531,7 @@ func _open_workshop(show_landing: bool = true) -> void:
 	workshop_columns.add_theme_constant_override("h_separation",18)
 	overlay_body.add_child(workshop_columns)
 	var left := VBoxContainer.new()
+	workshop_preview_column = left
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	workshop_columns.add_child(left)
 	design_library = VBoxContainer.new()
@@ -6051,7 +6053,7 @@ func _snap_position(slot: Vector2i) -> Vector3:
 
 func _preview_input(event: InputEvent, picture: TextureRect) -> void:
 	# Godot also emits mouse events for touch by default. Drag to turn the
-	# model; a short tap selects a snap point without spending coins.
+	# model; a short tap uses the selected socket action.
 	if event is InputEventMouseMotion and preview_pointer_down:
 		var motion := event as InputEventMouseMotion
 		var distance := motion.position - preview_pointer_start
@@ -6166,21 +6168,23 @@ func _draw_snap_markers() -> void:
 		var at := Vector3((slot.x-2)*0.28,0,(slot.y-1)*0.28)
 		var ghost := Models.material(Color(0.90,0.66,0.19,0.55),0.7)
 		ghost.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		match part_category:
-			"frame":
-				Models.box(preview_pivot,Vector3(0.265,0.18,0.265),at,ghost)
-			"drive":
-				var wheel := Models.cylinder(preview_pivot,0.14,0.12,at+Vector3(0,-0.15,0),ghost)
-				wheel.rotation.x = PI/2
-			"sensor":
-				Models.box(preview_pivot,Vector3(0.18,0.15,0.20),at+Vector3(0,0.16,0),ghost)
-			"tool":
-				Models.box(preview_pivot,Vector3(0.20,0.10,0.13),at+Vector3(-0.18,0.08,0),ghost)
-				if part_choice == 2:
-					Models.box(preview_pivot,Vector3(0.18,0.16,0.19),at+Vector3(-0.12,0.18,0),ghost)
+		var model := MeshInstance3D.new()
+		model.mesh = RoverParts.part_mesh(part_category,part_choice)
+		model.material_override = ghost
+		model.position = at
+		if part_category == "drive":
+			model.position.y -= 0.15
+			model.rotation.x = PI/2
+		preview_pivot.add_child(model)
 	for i in range(guided_slots.size()):
-		var at := _snap_position(guided_slots[i])
-		Models.cylinder(preview_pivot,0.065 if i == guided_index else 0.05,0.055,at,gold if i == guided_index else green)
+		var slot: Vector2i = guided_slots[i]
+		var base_height := -0.105
+		if part_category in ["sensor","tool"]:
+			base_height = 0.07
+		elif part_category == "drive":
+			base_height = -0.285
+		var at := Vector3((slot.x-2)*0.28,base_height,(slot.y-1)*0.28)
+		Models.cylinder(preview_pivot,0.085 if i == guided_index else 0.045,0.012,at,gold if i == guided_index else green)
 
 func _refresh_model_preview() -> void:
 	if not is_instance_valid(preview_pivot) or not is_instance_valid(preview_view):
@@ -6262,6 +6266,9 @@ func _find_page_button(parent: Node, text: String) -> Button:
 func _render_workshop() -> void:
 	_clear(workshop_controls)
 	var landing := quick_builder and studio_landing and not program_editing
+	if is_instance_valid(workshop_preview_column):
+		workshop_preview_column.visible = not landing
+		workshop_columns.columns = 1 if portrait or landing else 2
 	var picking_product := quick_builder and quick_hub and not landing and not program_editing and not quick_contracts and not quick_sale and not quick_rover_picker
 	if is_instance_valid(studio_intro):
 		_clear(studio_intro)
@@ -6271,7 +6278,7 @@ func _render_workshop() -> void:
 		preview_picture.custom_minimum_size.y = 120 if program_editing else (140 if quick_sale or (portrait and picking_product) else 200)
 	if is_instance_valid(preview_caption):
 		preview_caption.visible = is_instance_valid(preview_picture) and preview_picture.visible
-		preview_caption.text = "Drag sideways to rotate" if quick_hub or program_editing else "Drag sideways to rotate · Tap a gold spot to select"
+		preview_caption.text = "Drag sideways to rotate" if quick_hub or program_editing else ("Drag to rotate · Tap a gold spot to attach" if socket_tap_place else "Drag to rotate · Tap a spot to select")
 	if is_instance_valid(preview_controls):
 		preview_controls.visible = not landing and not picking_product and not program_editing and not quick_sale
 	_update_guide_status()
@@ -6504,15 +6511,21 @@ func _fill_studio_landing() -> void:
 	title.add_theme_font_size_override("font_size",22)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	workshop_controls.add_child(title)
+	var cards := GridContainer.new()
+	cards.columns = 1 if portrait else 2
+	cards.add_theme_constant_override("h_separation",12)
+	cards.add_theme_constant_override("v_separation",10)
+	workshop_controls.add_child(cards)
 	for kind in ["crop","rover"]:
 		var card := PanelContainer.new()
 		card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
-		workshop_controls.add_child(card)
-		var row := HBoxContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cards.add_child(card)
+		var row: Container = HBoxContainer.new() if portrait else VBoxContainer.new()
 		card.add_child(row)
 		var picture := TextureRect.new()
 		picture.texture = load("res://assets/build-workshop.png" if kind == "crop" else "res://assets/rover-water.png") as Texture2D
-		picture.custom_minimum_size = Vector2(76,64)
+		picture.custom_minimum_size = Vector2(76,64) if portrait else Vector2(0,120)
 		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -7051,6 +7064,49 @@ func _attach_guided_part(index: int) -> void:
 	_fill_workshop()
 	_workshop_note(note)
 
+## Use the same rendered parts as the 3D preview so choices are recognizable.
+func _add_part_choices(category: String) -> void:
+	var choices := GridContainer.new()
+	choices.columns = Career.PARTS[category].size()
+	choices.add_theme_constant_override("h_separation",6)
+	workshop_controls.add_child(choices)
+	for choice in range(Career.PARTS[category].size()):
+		var spec: Dictionary = Career.PARTS[category][choice]
+		var tile := PanelContainer.new()
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var selected_part := choice == part_choice
+		tile.add_theme_stylebox_override("panel",_style(Color("#edc45e") if selected_part else Color("#e5e9d6"),12))
+		choices.add_child(tile)
+		var card := VBoxContainer.new()
+		card.add_theme_constant_override("separation",2)
+		tile.add_child(card)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/part-%s-%d.png" % [category,choice]) as Texture2D
+		picture.custom_minimum_size = Vector2(0,54 if portrait else 76)
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card.add_child(picture)
+		var option := _button(str(["Water","Harvest","Seed"][choice]) if category == "tool" else str(spec.name))
+		option.tooltip_text = str(spec.name)
+		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		option.add_theme_font_size_override("font_size",15 if portrait else 17)
+		option.pressed.connect(func() -> void:
+			if category == "tool":
+				quick_tool_choice = choice
+			else:
+				quick_part_choices[category] = choice
+			guided_index = 0
+			_fill_workshop()
+		)
+		card.add_child(option)
+		var price := Label.new()
+		price.text = "%d coins%s" % [int(spec.cost)," each" if category == "drive" else ""]
+		price.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		price.add_theme_font_size_override("font_size",14)
+		price.add_theme_color_override("font_color",Color("#36503c"))
+		card.add_child(price)
+
 func _fill_quick_builder() -> void:
 	guide_status.hide()
 	if quick_extra_tools:
@@ -7114,23 +7170,7 @@ func _fill_quick_builder() -> void:
 		return
 	else:
 		if Career.PARTS[category].size() > 1:
-			var choices: Container = HFlowContainer.new() if category == "tool" else HBoxContainer.new()
-			workshop_controls.add_child(choices)
-			for choice in range(Career.PARTS[category].size()):
-				var spec: Dictionary = Career.PARTS[category][choice]
-				var option := _button("%s · %d" % [spec.name,spec.cost])
-				option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				if choice == part_choice:
-					option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-				option.pressed.connect(func() -> void:
-					if category == "tool":
-						quick_tool_choice = choice
-					else:
-						quick_part_choices[category] = choice
-					guided_index = 0
-					_fill_workshop()
-				)
-				choices.add_child(option)
+			_add_part_choices(category)
 			var tradeoff := Label.new()
 			var descriptions := {"frame":"Timber is light; steel carries more load.",
 				"drive":"Wide wheels add grip and torque, with extra weight.",
@@ -7150,16 +7190,7 @@ func _fill_quick_builder() -> void:
 			cost = int(quote.cost)
 		if paired:
 			help.text += " Wheels attach in pairs."
-		var tap_mode := CheckButton.new()
-		tap_mode.text = "Tap sockets to attach"
-		tap_mode.button_pressed = socket_tap_place
-		tap_mode.add_theme_color_override("font_color",Color("#203829"))
-		tap_mode.toggled.connect(func(enabled: bool) -> void:
-			socket_tap_place = enabled
-			_fill_workshop()
-		)
-		workshop_controls.add_child(tap_mode)
-		if socket_tap_place and not guided_slots.is_empty():
+		if socket_tap_place and guided_slots.size() > 1:
 			var max_cost := 0
 			for i in range(guided_slots.size()):
 				var socket_quote := _guided_attachment_quote(i)
@@ -7194,6 +7225,15 @@ func _fill_quick_builder() -> void:
 	workshop_controls.add_child(tools)
 	if not quick_edit_options:
 		return
+	var tap_mode := CheckButton.new()
+	tap_mode.text = "Tap sockets to attach"
+	tap_mode.button_pressed = socket_tap_place
+	tap_mode.add_theme_color_override("font_color",Color("#203829"))
+	tap_mode.toggled.connect(func(enabled: bool) -> void:
+		socket_tap_place = enabled
+		_fill_workshop()
+	)
+	workshop_controls.add_child(tap_mode)
 	if not career.assembly.is_empty():
 		var undo := _button("Undo last part")
 		undo.pressed.connect(func() -> void:
