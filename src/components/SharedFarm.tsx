@@ -742,6 +742,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [placement,setPlacement]=useState<Placement|null>(null);
   const [yardChoicesOpen,setYardChoicesOpen]=useState(false);
   const [placementDesign,setPlacementDesign]=useState(false);
+  const [placementTypesOpen,setPlacementTypesOpen]=useState(false);
   const placementDrafts=useRef<Partial<Record<BuildingKind,Pick<Placement,'paint'|'modules'|'name'>>>>({});
   const [planName,setPlanName]=useState('');
   const [planFeedback,setPlanFeedback]=useState('');
@@ -883,7 +884,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     if(!position) {setNotice('The yard is full. Expand it or move a building first.');return;}
     placementDrafts.current={};
     setPlanName(name);setPlanFeedback('');setBuildPoint(null);
-    setPlacementDesign(false);setPlacement({...draft,modules:[...draft.modules],position,name});
+    setPlacementDesign(false);setPlacementTypesOpen(false);setPlacement({...draft,modules:[...draft.modules],position,name});
     setSheet(null);setNotice('');
     window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));
   }
@@ -891,7 +892,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     const b=slot===undefined?selectedBuilding:view.buildings.find(item=>item.slot===slot);
     if(!b || (b.days_left??0)>0 || save.conflict || !save.available) return;
     setBuildingSlot(b.slot);
-    setPlacementDesign(false);setPlacement({kind:b.kind,paint:b.paint,modules:b.modules??[],rotation:b.rotation,position:yardCenter(b),movingSlot:b.slot});
+    setPlacementDesign(false);setPlacementTypesOpen(false);setPlacement({kind:b.kind,paint:b.paint,modules:b.modules??[],rotation:b.rotation,position:yardCenter(b),movingSlot:b.slot});
     setSheet(null);setNotice('');
     window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));
   }
@@ -1243,6 +1244,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         const service=placement.kind==='irrigation' || placement.kind==='harvest';
         const existing=(c.build_plans??[]).findIndex(p=>p.name.toLowerCase()===planName.trim().toLowerCase());
         function switchBuilding(kind:BuildingKind) {
+          setPlacementTypesOpen(false);
           if(!placement || placement.kind===kind || moving) return;
           placementDrafts.current[placement.kind]={paint:placement.paint,modules:[...placement.modules],name:placement.name};
           const draft=placementDrafts.current[kind]??{paint:'original',modules:[],name:''};
@@ -1256,7 +1258,15 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             </svg>
             <h2 className="min-w-0 flex-1 text-lg font-black">{ft(moving?'Move':'Place')} {ft(BUILDINGS[placement.kind].name)}</h2>
             <button data-placement-confirm className={primary} disabled={!canConfirm} onClick={()=>confirm()}>{moving?'Confirm move':`Build · ${cost} coins`}</button></div>
-          {!moving && <div className="flex gap-2 overflow-x-auto pb-1" aria-label={ft('Building type')}>
+          {!moving && <div className="flex flex-wrap gap-2">
+            <button type="button" className={button} aria-expanded={placementTypesOpen}
+              aria-controls="placement-building-types" onClick={()=>{setPlacementTypesOpen(v=>!v);setPlacementDesign(false);}}>{ft('Change building')}</button>
+            <button type="button" className={button} aria-expanded={placementDesign}
+              aria-controls="placement-design" onClick={()=>{setPlacementDesign(v=>!v);setPlacementTypesOpen(false);}}>
+              {ft('Design & fittings')}{placement.modules.length?` · ${placement.modules.length}`:''}
+            </button>
+          </div>}
+          {!moving && placementTypesOpen && <div id="placement-building-types" className="flex gap-2 overflow-x-auto pb-1" aria-label={ft('Building type')}>
             {(Object.keys(BUILDINGS) as BuildingKind[]).map(kind=>{
               const spec=BUILDINGS[kind], unlocked=level(c)>=spec.level;
               return <button key={kind} type="button" aria-pressed={placement.kind===kind} disabled={!unlocked}
@@ -1302,13 +1312,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               return clear?{...p,position:clear}:p;
             })}>{ft('Find a clear spot')}</button>}
           <p className="controller-help text-xs text-[#536444]">{ft('Controller: stick / D-pad moves · A builds · X rotates · Y opens options · B cancels')}</p>
-          {!moving && <details open={placementDesign} onToggle={e=>setPlacementDesign(e.currentTarget.open)} className="rounded-xl bg-[#e0e8c8] p-3">
-            <summary className="cursor-pointer font-bold">{ft('Customize building')}
-              {placement.modules.length>0 && <span className="ml-2 text-xs font-normal">
-                {placement.modules.map(m=>ft(BUILD_MODULES[placement.kind][m]?.name??m)).join(' · ')}
-              </span>}
-            </summary>
-            <div className="mt-3 grid gap-3">
+          {!moving && placementDesign && <section id="placement-design" aria-label={ft('Design & fittings')} className="rounded-xl bg-[#e0e8c8] p-3">
+            <div className="grid gap-3">
               <label className="grid gap-1 text-sm font-bold">{ft('Building name')}
                 <input className="min-h-11 rounded-lg border border-[#a9bb8f] bg-white px-3" maxLength={32}
                   placeholder={ft(BUILDINGS[placement.kind].name)} value={placement.name??''}
@@ -1332,7 +1337,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
                 disabled={false} onPaint={paint=>{setPlanFeedback('');setPlacement(p=>p?{...p,paint}:p);}}
                 onToggle={m=>{setPlanFeedback('');setPlacement(p=>p?{...p,modules:p.modules.includes(m)?p.modules.filter(x=>x!==m):[...p.modules,m]}:p);}}/>
             </div>
-          </details>}
+          </section>}
           <details><summary className="cursor-pointer text-sm font-bold">Fine position</summary>
           <div className="mt-2 grid max-h-[40vh] gap-2 overflow-auto">
           <div className="flex flex-wrap gap-2">
