@@ -171,8 +171,9 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
   const [panMap,setPanMap]=useState(false);
   const [viewportHeight,setViewportHeight]=useState(()=>window.innerHeight);
   const width=compact?440:620,height=compact?450:350;
-  const homeZoom=compact && career.plots.filter(p=>p!=='locked').length===1?1.75:compact && level(career)<=2?1.1:1;
-  const homeView=()=>homeZoom>1 ? cameraAt(homeZoom,homeZoom>1.5?145:210,homeZoom>1.5?150:215,width,height) : homeCamera(width,height);
+  const starterView=compact && career.plots.filter(p=>p!=='locked').length===1;
+  const homeZoom=starterView?1.6:compact && level(career)<=2?1.1:1;
+  const homeView=()=>homeZoom>1 ? cameraAt(homeZoom,starterView?145:210,starterView?150:215,width,height) : homeCamera(width,height);
   const projectYard=(p:[number,number]):[number,number]=>{
     const [x,y]=yardMapPosition(p); return compact ? [160+(x-200)*.73,y+5] : [x,y];
   };
@@ -191,7 +192,7 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
   const placing=!!placement;
   const conditions=weather(career);
   const compactHeight=Math.max(390,Math.min(520,520-Math.max(0,760-viewportHeight)*1.35));
-  const canvasHeight=compact && !placing?compactHeight:height, h=canvasHeight/zoom;
+  const canvasHeight=starterView && !placing?Math.min(400,compactHeight):compact && !placing?compactHeight:height, h=canvasHeight/zoom;
   const visibleCy=h>=height?height/2:Math.max(h/2,Math.min(height-h/2,cy));
   const trails=compact?[
     'M76 100 Q101 128 151 130 L382 121 L392 132 Q248 143 141 144 Q90 139 65 113Z',
