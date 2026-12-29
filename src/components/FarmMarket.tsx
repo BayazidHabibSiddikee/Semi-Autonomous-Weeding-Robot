@@ -6,13 +6,14 @@ import BlendWorkshop from './BlendWorkshop';
 import BlendPreview from './BlendPreview';
 import ProductionOrders from './ProductionOrders';
 import BlendBuyerRequest from './BlendBuyerRequest';
+import FirstProductGuide from './FirstProductGuide';
 import { useFarmText } from '../i18n/farmText';
 
 const tab='min-h-11 flex-1 rounded-xl bg-[#e5e9d6] px-2 font-bold text-[#203829]';
 type Section='crops'|'products'|'workshop';
 
-export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,onDone,initialSection}: {
-  career:FarmCareer;disabled:boolean;onAction:(action:FarmAction)=>boolean;onBuildWorkshop:()=>void;onDone?:()=>void;initialSection?:Section;
+export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,onDone,onSeeds,initialSection}: {
+  career:FarmCareer;disabled:boolean;onAction:(action:FarmAction)=>boolean;onBuildWorkshop:()=>void;onDone?:()=>void;onSeeds?:()=>void;initialSection?:Section;
 }) {
   const ft=useFarmText();
   const lots=career.blend_lots??[], workshop=buildingLevel(career,'workshop')>0;
@@ -24,6 +25,10 @@ export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,onD
       {([['crops','Crops'],['products',`Products · ${lots.length}`],['workshop','Make']] as const).map(([id,label])=><button key={id}
         className={tab+(section===id?' !bg-[#edc45e]':'')} aria-pressed={section===id} onClick={()=>setSection(id)}>{ft(label)}</button>)}
     </nav>}
+    {section!=='crops' && <FirstProductGuide career={career} onFarm={onDone} onSeeds={onSeeds}
+      onBuild={section==='products' && !disabled?onBuildWorkshop:undefined}
+      onMake={section==='products'?()=>setSection('workshop'):undefined}
+      onProducts={section==='workshop'?()=>setSection('products'):undefined}/>}
     {section==='crops' && <>
       <CropOrders career={career} disabled={disabled} onAction={onAction}/>
       <CropMarket career={career} disabled={disabled} onSell={units=>onAction({type:'marketSell',units})}/>

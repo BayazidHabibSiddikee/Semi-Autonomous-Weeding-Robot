@@ -1415,6 +1415,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         {(sheet==='market' || sheet==='blends' || sheet==='products') && <FarmMarket key={sheet} career={view} disabled={save.conflict || !save.available}
           initialSection={sheet==='blends'?'workshop':sheet==='products'?'products':undefined} onAction={act}
           onDone={()=>{setSheet(null);setNotice('');}}
+          onSeeds={()=>{setNotice('');setSheet('seeds');}}
           onBuildWorkshop={()=>{setBuildingSlot(null);setNotice('');setSheet('workshop');}}/>}
         {sheet==='target' && <BuildingDesigner key={buildTarget+(editingPlan?.name??'')} kinds={[buildTarget]} initialKind={buildTarget} initialPlan={editingPlan??undefined}
           coins={c.coins} farmLevel={level(c)} disabled={save.conflict || !save.available}
@@ -1439,6 +1440,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         {sheet==='path' && <FarmPath career={view} disabled={save.conflict || !save.available}
           onLevel={()=>act({type:'level'})} onMarket={()=>setSheet('market')}
           onDay={()=>{if(act({type:'day'})) setSheet(null);}}
+          onProducts={()=>setSheet('blends')}
           onBuildKind={openBuilding}
           onBuild={()=>{setBuildingSlot(null);setSheet('build');}}
           onPlot={i=>{setSelected(i);setManualPlot(true);setNotice('');setSheet(null);window.requestAnimationFrame(()=>actionPanel.current?.scrollIntoView({block:'nearest'}));}}/>}

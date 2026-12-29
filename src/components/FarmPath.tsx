@@ -1,6 +1,7 @@
 import { BUILDINGS, level, LEVELS, landUnits, PLOT_COSTS, PLOT_LEVELS, seedQuote, upkeep, type BuildingKind, type FarmCareer } from '../game/sharedFarm';
 import BuildingArt from './BuildingArt';
 import { useFarmText } from '../i18n/farmText';
+import { firstProductStage } from '../game/productJourney';
 
 const btn='min-h-11 rounded-xl bg-[#e5e9d6] px-3 py-2 font-bold text-[#203829] disabled:opacity-40';
 const extras:Record<number,string[]>={
@@ -16,8 +17,8 @@ export function availableBuilding(career:FarmCareer):BuildingKind|undefined {
   return (['workshop','irrigation','harvest','silo'] as BuildingKind[]).find(kind=>
     BUILDINGS[kind].level<=level(career) && !career.buildings.some(b=>b.kind===kind));
 }
-export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onDay,onBuild,onBuildKind}: {
-  career:FarmCareer;disabled:boolean;onLevel:()=>void;onPlot:(i:number)=>void;onMarket:()=>void;onDay:()=>void;onBuild:()=>void;onBuildKind:(kind:BuildingKind)=>void;
+export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onDay,onBuild,onBuildKind,onProducts}: {
+  career:FarmCareer;disabled:boolean;onLevel:()=>void;onPlot:(i:number)=>void;onMarket:()=>void;onDay:()=>void;onBuild:()=>void;onBuildKind:(kind:BuildingKind)=>void;onProducts:()=>void;
 }) {
   const ft=useFarmText();
   const rank=level(career), next=career.plots.indexOf('locked'), target=rank<7?LEVELS[rank]:0;
@@ -48,6 +49,12 @@ export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onDay,
       <p className="text-xs font-bold uppercase tracking-wider text-[#536444]">{ft('Next farm action')}</p>
       <strong className="text-lg">{ft(task.title)}</strong><p className="text-sm">{ft(task.detail)}</p>
       <button className={btn+' !bg-[#edc45e]'} disabled={disabled} onClick={task.run}>{ft(task.label)}</button>
+    </section>}
+    {rank>=2 && firstProductStage(career)!=='done' && <section className="flex items-center gap-3 rounded-xl bg-[#e0e8c8] p-3">
+      <svg viewBox="-50 -56 100 86" className="h-16 w-16 shrink-0 rounded-lg bg-[#dce8bc]" aria-hidden="true"><BuildingArt kind="workshop"/></svg>
+      <div className="min-w-0 flex-1"><strong className="block">{ft('Make your first product')}</strong>
+        <p className="text-sm">{ft('Follow the workshop guide from crops to sale.')}</p></div>
+      <button className={btn} onClick={onProducts}>{ft('Guide')}</button>
     </section>}
     {next>=0 && <div className="rounded-xl bg-[#e0e8c8] p-3">
       <p className="font-black">Next plot · {PLOT_COSTS[next]} coins</p>
