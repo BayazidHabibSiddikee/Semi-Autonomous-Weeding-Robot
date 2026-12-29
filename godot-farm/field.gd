@@ -2398,6 +2398,20 @@ func _open_more() -> void:
 	overlay.anchor_top = 0.30 if portrait else 0.22
 	overlay.anchor_bottom = 0.96 if portrait else 0.72
 	if portrait:
+		var map := _button("Show farm map")
+		map.pressed.connect(func() -> void:
+			_close_workshop()
+			_toggle_farm_overview()
+		)
+		overlay_body.add_child(map)
+		var details := _button("Hide plot details" if hud_details_open else "Show plot details")
+		details.pressed.connect(func() -> void:
+			_close_workshop()
+			hud_details_open = not hud_details_open
+			_update_hud()
+			_fit_farm_hud()
+		)
+		overlay_body.add_child(details)
 		var forecast := _button("Weather and forecast")
 		forecast.pressed.connect(func() -> void:
 			_close_workshop()
@@ -4009,9 +4023,9 @@ func _update_hud_details() -> void:
 	var notice := Time.get_ticks_msec() < hud_notice_until
 	var beginner := career.level() == 1 and not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
 	if is_instance_valid(reset_view_button):
-		reset_view_button.visible = not overview_active and selected_yard_slot < 0 and selected_building_slot < 0
+		reset_view_button.visible = not portrait and not overview_active and selected_yard_slot < 0 and selected_building_slot < 0
 	message.visible = overview_active or hud_details_open or contextual or notice or (beginner and _lesson_matches_plot(career.plots[selected]))
-	hud_details_button.visible = not overview_active and not contextual and not beginner
+	hud_details_button.visible = not portrait and not overview_active and not contextual and not beginner
 	hud_details_button.text = "Less" if hud_details_open else "Info"
 
 ## Keep the primary action in the card for touch, mouse and controller users.
@@ -5322,7 +5336,7 @@ func _apply_farm_camera() -> void:
 	if left_overview:
 		overview_active = false
 	if is_instance_valid(reset_view_button):
-		reset_view_button.visible = not overview_active
+		reset_view_button.visible = not portrait and not overview_active
 	if left_overview:
 		_update_hud()
 
@@ -5619,8 +5633,8 @@ func _product_badge_at_screen(screen: Vector2) -> int:
 func _update_plot_quick_button() -> void:
 	if not is_instance_valid(plot_quick_button):
 		return
-	# The starter action lives in the card so it stays in one predictable place.
-	if plot_group_mode or career.level() == 1:
+	# Touch uses the action card; keep the selected plot unobstructed.
+	if portrait or plot_group_mode or career.level() == 1:
 		plot_quick_button.hide()
 		return
 	var available := not layout_editing and plot_quick_requested and is_instance_valid(camera) and not driving and not farm_working and pending_hint.is_empty() and not is_instance_valid(overlay) and build_kind.is_empty() and selected_yard_slot < 0 and selected_building_slot < 0 and selected >= 0 and selected < career.plots.size()
