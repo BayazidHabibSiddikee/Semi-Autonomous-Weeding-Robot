@@ -45,6 +45,11 @@ var selected_yard_position: Variant = null
 var yard_suggested_kind := ""
 var yard_palette_expanded := false
 var yard_design_mode := false
+var palette_drag_kind := ""
+var palette_drag_pointer := -1
+var palette_drag_start := Vector2.ZERO
+var palette_drag_active := false
+var palette_touch_suppress_until := 0
 var selected_building_slot := -1
 var yard_selection := Node3D.new()
 var soil_moisture := 0.35
@@ -2107,7 +2112,10 @@ func _create_yard_palette(parent: Container) -> void:
 		choice.add_theme_font_size_override("font_size",15)
 		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		choice.pressed.connect(_preview_yard_choice.bind(str(kind)))
-		_picture_selects(picture,choice)
+		picture.mouse_filter = Control.MOUSE_FILTER_STOP
+		picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		picture.tooltip_text = "Tap or drag into the yard"
+		picture.gui_input.connect(_yard_picture_input.bind(str(kind),picture))
 		tile.add_child(choice)
 		yard_palette_buttons[kind] = choice
 	pinned_yard_button = _button("My plan")
@@ -2152,6 +2160,72 @@ func _create_yard_palette(parent: Container) -> void:
 			_open_build_catalog(selected_building_slot)
 	)
 	building_tools_row.add_child(manage_building)
+
+## Building pictures can be dragged onto the map. The drop only positions a
+## preview; the normal confirmation still controls spending.
+func _yard_picture_input(event: InputEvent, kind: String, picture: TextureRect) -> void:
+	if not palette_drag_kind.is_empty() or selected_yard_slot < 0:
+		return
+	var pointer := -1
+	var local := Vector2.ZERO
+	if event is InputEventScreenTouch and event.pressed:
+		pointer = event.index
+		local = event.position
+	elif event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		pointer = -2
+		local = event.position
+	else:
+		return
+	palette_drag_kind = kind
+	palette_drag_pointer = pointer
+	palette_drag_start = picture.get_global_transform_with_canvas() * local
+	palette_drag_active = false
+	picture.accept_event()
+
+func _clear_palette_drag() -> void:
+	palette_drag_kind = ""
+	palette_drag_pointer = -1
+	palette_drag_active = false
+
+func _handle_palette_drag(event: InputEvent) -> bool:
+	if event is InputEventMouse and event.device == InputEvent.DEVICE_ID_EMULATION:
+		return palette_drag_pointer >= 0 or Time.get_ticks_msec() < palette_touch_suppress_until
+	if palette_drag_kind.is_empty():
+		return false
+	var point := Vector2.ZERO
+	var released := false
+	if palette_drag_pointer >= 0:
+		if event is InputEventScreenDrag and event.index == palette_drag_pointer:
+			point = event.position
+		elif event is InputEventScreenTouch and event.index == palette_drag_pointer and not event.pressed:
+			point = event.position
+			released = true
+		else:
+			return false
+	elif palette_drag_pointer == -2:
+		if event is InputEventMouseMotion:
+			point = event.position
+		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+			point = event.position
+			released = true
+		else:
+			return false
+	else:
+		return false
+	if not palette_drag_active and point.distance_to(palette_drag_start) > 14.0:
+		_preview_yard_choice(palette_drag_kind)
+		palette_drag_active = not build_kind.is_empty()
+	if palette_drag_active:
+		_preview_building_at(point)
+	if released:
+		var kind := palette_drag_kind
+		var was_active := palette_drag_active
+		if palette_drag_pointer >= 0:
+			palette_touch_suppress_until = Time.get_ticks_msec()+150
+		_clear_palette_drag()
+		if not was_active:
+			_preview_yard_choice(kind)
+	return true
 
 ## Layout mode keeps the map open across moves and can undo each placement.
 func _begin_layout_mode() -> void:
@@ -4818,7 +4892,7 @@ func _update_hud(note: String = "") -> void:
 			action.text = "Find clear spot"
 			return
 		if is_instance_valid(yard_palette) and yard_palette.visible:
-			message.text = "Choose a building to customize before placing." if yard_design_mode else "Choose a building · Drag the outline to move."
+			message.text = "Choose a building to customize before placing." if yard_design_mode else "Tap a building or drag its picture into the yard."
 			action.text = "Quick placement" if yard_design_mode else "Customize building"
 			return
 		var suggestion := _yard_build_suggestion(selected_yard_slot) if not locked else {}
@@ -12166,6 +12240,9 @@ func _pan_camera_with_stick(stick: Vector2, delta: float) -> void:
 	_move_farm_focus((right*stick.x+down*stick.y)*delta*8.0*farm_zoom)
 
 func _input(event: InputEvent) -> void:
+	if _handle_palette_drag(event):
+		get_viewport().set_input_as_handled()
+		return
 	if plot_group_mode:
 		if event is InputEventScreenTouch and not event.pressed and event.index == group_paint_touch:
 			group_paint_touch = -1
