@@ -240,6 +240,9 @@ BLOOD_BIN=/path/to/blood python3 tools/build_blood.py
 Blood generates the soil, track and meadow appearance table, orchard and
 vegetation material palettes, economy rules and crop motion profiles. Edit
 `blood/vegetation/vegetation.blood` to tune the root, blade and tip colors.
+The same file supplies breeze displacement in millimetres for clear and rainy
+weather. A shared vertex shader bends grass tips while keeping roots fixed.
+The meadow shader blends rotated texture samples to reduce visible repetition.
 The farm shares one curved grass mesh across its instanced meadow clumps,
 pond reeds and unclaimed plots. Workshop processing fees and
 packaging and drying bonuses come from `blood/economy/rules.blood`; regenerate

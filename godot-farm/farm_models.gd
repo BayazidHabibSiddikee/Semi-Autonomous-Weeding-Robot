@@ -363,9 +363,9 @@ static func tuft_mesh(palette: Dictionary = {}) -> ArrayMesh:
 			tool.add_vertex(vertex[0])
 	tool.generate_normals()
 	var mesh := tool.commit()
-	var mat := material(Color.WHITE,0.98)
-	mat.vertex_color_use_as_albedo = true
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://grass_sway.gdshader")
+	mat.set_shader_parameter("breeze_strength",float(palette.get("breeze_mm",18))/1000.0)
 	mesh.surface_set_material(0,mat)
 	return mesh
 

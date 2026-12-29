@@ -61,6 +61,7 @@ var crop_motion_tick := 0.0
 var soil_material: StandardMaterial3D
 var meadow_material: ShaderMaterial
 var meadow_tuft: ArrayMesh
+var vegetation_palette: Dictionary = {}
 var contact_shadow_mesh := PlaneMesh.new()
 var row_material: StandardMaterial3D
 var plot_surface_cache: Dictionary = {}
@@ -465,7 +466,8 @@ var placement_toggle: Button
 
 func _ready() -> void:
 	var vegetation: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://vegetation_material.json"))
-	meadow_tuft = Models.tuft_mesh(vegetation if vegetation is Dictionary else {})
+	vegetation_palette = vegetation if vegetation is Dictionary else {}
+	meadow_tuft = Models.tuft_mesh(vegetation_palette)
 	var motion: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://crop_motion.json"))
 	if motion is Array and motion.size() == 3:
 		crop_motion_profiles = motion
@@ -1571,6 +1573,11 @@ func _update_track(wetness: float) -> void:
 	var index := clampi(roundi(wetness*100.0),0,100)
 	var shade := lerpf(1.0,0.76,wetness)
 	var roughness := lerpf(0.98,0.63,wetness)
+	if is_instance_valid(meadow_tuft):
+		var grass := meadow_tuft.surface_get_material(0) as ShaderMaterial
+		if grass:
+			var rain: bool = career.weather_for_day(career.day) == Career.RAIN
+			grass.set_shader_parameter("breeze_strength",float(vegetation_palette.get("rain_breeze_mm" if rain else "breeze_mm",18))/1000.0)
 	if soil_response.size() == 101 and soil_response[index] is Dictionary:
 		shade = float(soil_response[index].get("track_brightness",100))/100.0
 		roughness = float(soil_response[index].get("track_roughness",98))/100.0
