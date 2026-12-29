@@ -2,6 +2,7 @@ import rules from '../../godot-farm/farm_rules.json';
 import { isRoverPart, layoutIssue, layoutReady, partCost, starterLayout, type RoverPart } from './roverLayout';
 import { nearestYard, snapYard, yardValid, type YardPoint } from './farmYard';
 import { cleanBlocks, validBlocks, roverProfile, roverSignature, type Block, type Controller } from './roverProgram';
+import { guideStage } from './farmGuide';
 
 export const SNAPSHOT = 'agrifarma-career-snapshot-v1';
 export const PENDING = 'agrifarma-career-pending-v1';
@@ -32,6 +33,7 @@ export type FarmCareer = {
   fleet_ids: number[]; fleet_snapshots: Record<string, unknown>; region: string; debt: number;
   selected_crop: number; plot_crops: number[]; growth_left: number[]; crop_stock: Record<string, number>;
   blend_recipes?: BlendRecipe[]; blend_lots?: BlendLot[]; blend_name?: string; blend_mix?: number[];
+  lesson_step?: number; lesson_hidden?: boolean;
   [key: string]: unknown;
 };
 type Pending = { base: string; data: FarmCareer };
@@ -154,6 +156,7 @@ export function finishProjects(c: FarmCareer, now = Date.now()/1000) {
 }
 export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index: number } |
   { type: 'work'; work: FarmWork } |
+  { type: 'guideVisibility'; hidden: boolean } | { type: 'guideStudio' } |
   { type: 'program'; id: number; blocks: Block[]; controller: Controller } |
   { type: 'deploy' | 'recall'; id: number } | { type: 'roverWork'; id: number; work: FarmWork } |
   { type: 'blendMake' | 'blendRecipe'; name: string; mix: number[] } |
@@ -209,6 +212,11 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
   const i = 'index' in action ? action.index : -1;
   if ('index' in action && (!Number.isInteger(i) || i < 0 || i >= 12)) return fail('Choose a valid item.');
   switch (action.type) {
+    case 'guideVisibility':
+      c.lesson_hidden=action.hidden; message=action.hidden?'Farm guide hidden.':'Farm guide shown.'; break;
+    case 'guideStudio':
+      if(guideStage(c)===6) c.lesson_step=7;
+      message='Robot studio opened.'; break;
     case 'deploy': {
       const design=c.designs.find(d=>d.id===action.id), rover=checkedRover(design);
       if (!design || !rover) return fail('Pass the 3D drive test first.');
@@ -443,5 +451,6 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       c.active_design_id=id; c.coins+=credit-cost; lesson(6); message='Rover draft saved. Open 3D to drive test and deploy it.'; break;
     }
   }
+  c.lesson_step=Math.max(Number(c.lesson_step??8),guideStage(c));
   return { data:c, message, changed:true };
 }

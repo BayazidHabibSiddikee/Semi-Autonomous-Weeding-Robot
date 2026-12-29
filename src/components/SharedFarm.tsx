@@ -6,6 +6,7 @@ import YardPicker from './YardPicker';
 import BuildingArt from './BuildingArt';
 import BlendWorkshop from './BlendWorkshop';
 import { yardCenter, yardMapPosition } from '../game/farmYard';
+import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, starterLayout } from '../game/roverLayout';
 import { applyFarmAction, BUILDINGS, buildingLevel, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
   readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, roverCanWork,
@@ -222,7 +223,7 @@ function recommended(c:FarmCareer, selected:number): number {
 export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>void;onLearn:()=>void;onLegacy:()=>void}) {
   const [save,setSave]=useState(readShared);
   const [selected,setSelected]=useState(()=>recommended(save.data,0));
-  const [sheet,setSheet]=useState<'build'|'move'|'rover'|'program'|'blends'|'office'|'menu'|null>(null);
+  const [sheet,setSheet]=useState<'build'|'move'|'rover'|'program'|'blends'|'office'|'guide'|'menu'|null>(null);
   const [kind,setKind]=useState<BuildingKind>('irrigation');
   const [paint,setPaint]=useState('original');
   const [parts,setParts]=useState<string[]>([]);
@@ -233,6 +234,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [buildingSlot,setBuildingSlot]=useState<number|null>(null);
   const [legacyAvailable]=useState(()=>{try{return !!localStorage.getItem('agrifarma_career_state_v1');}catch{return false;}});
   const dialog=useRef<HTMLDialogElement>(null);
+  const actionPanel=useRef<HTMLElement>(null);
   const c=save.data;
   // Time based construction is displayed without loading the 3D engine.
   const view=structuredClone(c); finishProjects(view);
@@ -255,17 +257,36 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     if(action.type!=='crop') setSelected(recommended(result.data,selected));
     return true;
   }
-  function openRover() {setSheet('rover');}
+  function openRover() {
+    if(guideStage(c)===6 && !save.conflict && save.available) act({type:'guideStudio'});
+    setNotice('');setSheet('rover');
+  }
   function resolve(useLight:boolean) {
     try {resolveShared(useLight);setSave(readShared());setNotice('Save choice applied.');}
     catch {setNotice('Browser storage is unavailable.');}
   }
   const state=c.plots[selected] ?? 'empty';
+  const readyLevel=level(c)<7 && c.sales>=LEVELS[level(c)];
+  const rank=level(c), goal=rank<7?LEVELS[rank]:LEVELS[6], start=LEVELS[rank-1]??0;
+  const progress=rank===7?100:Math.max(0,Math.min(100,(c.sales-start)/(goal-start)*100));
+  const guide=guideStage(c);
+  const guideTitle=guide===3 && !c.plots.includes('ripe') ?
+    (c.plots.includes('planted')?'Water the crop':'Advance until crops ripen') :
+    guide===5 && readyLevel ? 'Level up to expand' : GUIDE_STEPS[guide]?.[0];
+  function showGuideStep() {
+    if(guide===6) {openRover();return;}
+    if(guide===7) {
+      if(c.designs.some(d=>d.assembly.length>0)) {setNotice('');setSheet('program');} else openRover();
+      return;
+    }
+    const target=guideTarget(c,guide);
+    if(target>=0) setSelected(target);
+    setNotice('');setHint('');actionPanel.current?.scrollIntoView({block:'nearest'});
+  }
   const nextLocked=c.plots.indexOf('locked');
   const q=sale(c);
   const order=delivery(c);
   const seedCost = [4,6,5][c.selected_crop] * ([1,2,4,8,16,32,64,96,128,160,192,224][selected] ?? 1);
-  const readyLevel=level(c)<7 && c.sales>=LEVELS[level(c)];
   let action:FarmAction={type:'day'};
   let actionText='Advance day';
   if(readyLevel) {action={type:'level'};actionText=`Level up · ${level(c)+1}`;}
@@ -315,7 +336,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     <div className="mx-auto max-w-4xl space-y-3">
       <header className="flex items-center gap-2 rounded-2xl bg-[#243c30] p-3 text-[#fff1c6]">
         <div className="mr-auto"><h1 className="text-xl font-black leading-tight">AgriFarma</h1>
-          <span className="text-xs font-bold">Level {level(c)} · Day {c.day}</span></div>
+          <button className="block text-left text-xs font-bold" onClick={()=>setSheet('office')} aria-label={`Level ${rank}, day ${c.day}. Open farm office`}>
+            Level {rank} · Day {c.day}
+            <span className="mt-1 block h-1.5 w-full rounded-full bg-[#536a56]" role="progressbar" aria-label="Level progress" aria-valuenow={Math.round(progress)} aria-valuemin={0} aria-valuemax={100}>
+              <span className="block h-full rounded-full bg-[#edc45e]" style={{width:`${progress}%`}}/>
+            </span>
+          </button></div>
         <span className="rounded-lg bg-[#edc45e] px-3 py-1 font-black text-[#203829]">{c.coins} coins</span>
         <button className={button} onClick={()=>setSheet('menu')}>Menu</button>
       </header>
@@ -327,12 +353,17 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button className={button} onClick={()=>resolve(false)}>Keep 3D save</button></div>
       </section>}
       {!save.available && <p role="alert" className={panel}>Browser storage is unavailable. Enable it to save and play.</p>}
+      {guide<GUIDE_STEPS.length && !c.lesson_hidden && <section className="flex items-center gap-3 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-3 text-[#203829]" aria-label="Farm guide">
+        <div className="min-w-0 flex-1"><button className="text-left text-xs font-bold text-[#536444] underline" onClick={()=>setSheet('guide')}>Farm guide · {guide+1}/{GUIDE_STEPS.length}</button>
+          <p className="font-black leading-tight">{guideTitle}</p></div>
+        <button className={primary} disabled={save.conflict || !save.available} onClick={showGuideStep}>{guide===6?'Open studio':guide===7?'Continue':'Show me'}</button>
+      </section>}
       {legacyAvailable && !save.snapshot && !save.pending && <section className={panel}>
         <p>Your previous lightweight village is available in its original save.</p>
         <button className={button} onClick={onLegacy}>Open previous village</button>
       </section>}
       <FarmMap career={view} selected={selected} onPlot={i=>{if(!save.conflict && save.available) tapPlot(i);}} onBuilding={slot=>{setBuildingSlot(slot);setSheet('build');}}/>
-      <section className={panel}>
+      <section ref={actionPanel} className={panel}>
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="mr-auto text-xl font-black">{marketAction?'Farm market':`Plot ${selected+1} · ${nice(state)}`}</h2>
           <button className={button} onClick={()=>setSheet('build')}>Build</button>
@@ -365,7 +396,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         {hint && <p className="mt-2 rounded-lg bg-[#e0e8c8] p-3" role="status">{hint}</p>}
       </section>
       <dialog ref={dialog} onClose={()=>{setSheet(null);setBuildingSlot(null);}} className="m-auto max-h-[85vh] w-[min(94vw,540px)] overflow-auto rounded-2xl bg-[#f5f0dc] p-5 text-[#203829] backdrop:bg-black/50">
-        <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{sheet==='build'?'Farm buildings':sheet==='move'?'Move building':sheet==='rover'?'Design a rover':sheet==='program'?'Rover behavior':sheet==='blends'?'Produce workshop':sheet==='office'?'Farm office':'Farm menu'}</h2>
+        <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{sheet==='build'?'Farm buildings':sheet==='move'?'Move building':sheet==='rover'?'Design a rover':sheet==='program'?'Rover behavior':sheet==='blends'?'Produce workshop':sheet==='guide'?'Farm guide':sheet==='office'?'Farm office':'Farm menu'}</h2>
           <button className={button} onClick={()=>setSheet(null)}>Close</button></div>
         {sheet==='menu' && <div className="grid gap-2">
           <button className={primary} onClick={onPlay3D}>Open 3D farm</button>
@@ -373,8 +404,17 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button className={button} onClick={()=>setSheet('program')}>Rover programs</button>
           <button className={button} onClick={()=>setSheet('blends')}>Produce workshop</button>
           <button className={button} onClick={()=>setSheet('office')}>Farm office</button>
+          <button className={button} onClick={()=>setSheet('guide')}>Farm guide</button>
           <button className={button} onClick={onLearn}>Learning library</button>
           <button className={button} onClick={onLegacy}>Previous lightweight village</button>
+        </div>}
+        {sheet==='guide' && <div className="grid gap-3">
+          {GUIDE_STEPS.map(([title,detail],i)=><div key={title} className={'rounded-xl p-3 '+(i===guide?'bg-[#dce8bc]':'bg-[#e9e8d5]')}>
+            <p className="font-black">{i<guide?'✓':i+1}. {title}</p>{i===guide && <p className="mt-1 text-sm">{detail}</p>}
+          </div>)}
+          {guide<GUIDE_STEPS.length && <button className={primary} disabled={save.conflict || !save.available} onClick={()=>{
+            if(act({type:'guideVisibility',hidden:!c.lesson_hidden})) setSheet(null);
+          }}>{c.lesson_hidden?'Show guide':'Hide guide'}</button>}
         </div>}
         {sheet==='office' && <div className="grid gap-3">
           <label>Region <select className={button} value={c.region} disabled={c.day!==1 || c.sales>0 || c.crates>0 || c.plots.filter(p=>p==='empty').length!==1 || c.designs.some(d=>d.assembly.length>0)} onChange={e=>act({type:'region',region:e.target.value})}>{REGIONS.map(r=><option key={r}>{r}</option>)}</select></label>
