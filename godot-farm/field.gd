@@ -259,6 +259,13 @@ var preview_camera: Camera3D
 var preview_angle := 0.35
 var guided := true
 var quick_builder := true
+# Session history for assembly edits; each entry records its own coin change.
+var rover_undo: Array = []
+var rover_redo: Array = []
+var rover_history_row: HBoxContainer
+var rover_undo_button: Button
+var rover_redo_button: Button
+const ROVER_HISTORY_LIMIT := 20
 var quick_tool_choice := 0
 var quick_tool_edit := false
 var quick_kit_options := false
@@ -7087,6 +7094,8 @@ func _end_placement(note: String = "Placement cancelled.") -> void:
 	build_button.grab_focus()
 
 func _open_workshop(show_landing: bool = true) -> void:
+	rover_undo.clear()
+	rover_redo.clear()
 	if not _open_panel("Studio" if show_landing else "Robot studio"):
 		return
 	studio_landing = show_landing
@@ -7144,6 +7153,14 @@ func _open_workshop(show_landing: bool = true) -> void:
 	workshop_controls.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	workshop_controls.add_theme_constant_override("separation",8)
 	workshop_columns.add_child(workshop_controls)
+	rover_history_row = HBoxContainer.new()
+	layout.add_child(rover_history_row)
+	rover_undo_button = _button("Undo edit")
+	rover_undo_button.pressed.connect(_undo_rover_edit)
+	rover_history_row.add_child(rover_undo_button)
+	rover_redo_button = _button("Redo edit")
+	rover_redo_button.pressed.connect(_redo_rover_edit)
+	rover_history_row.add_child(rover_redo_button)
 	var footer := HBoxContainer.new()
 	layout.add_child(footer)
 	kit_build_button = _button("Build & test")
@@ -8059,8 +8076,64 @@ func _find_page_button(parent: Node, text: String) -> Button:
 			return nested
 	return null
 
+## Record a complete assembly operation, including paired wheels and its coin change.
+func _edit_rover(action: Callable) -> String:
+	var before: Array = career.assembly.duplicate(true)
+	var balance: int = career.coins
+	var id: int = career.active_design_id
+	var note: String = action.call()
+	if id == career.active_design_id and before != career.assembly:
+		rover_undo.append({"id":id,"before":before,"after":career.assembly.duplicate(true),"delta":career.coins-balance})
+		if rover_undo.size() > ROVER_HISTORY_LIMIT:
+			rover_undo.pop_front()
+		rover_redo.clear()
+	return note
+
+func _restore_rover_edit(redo: bool) -> void:
+	var source: Array = rover_redo if redo else rover_undo
+	var destination: Array = rover_undo if redo else rover_redo
+	if source.is_empty():
+		return
+	var entry: Dictionary = source.back()
+	var expected: Array = entry.before if redo else entry.after
+	var restored: Array = entry.after if redo else entry.before
+	var change: int = int(entry.delta) if redo else -int(entry.delta)
+	if int(entry.id) != career.active_design_id or career.assembly != expected:
+		rover_undo.clear()
+		rover_redo.clear()
+		_fill_workshop()
+		return
+	if career.coins + change < 0:
+		_workshop_note("Need %d more coins to restore this edit." % -(career.coins+change))
+		return
+	career.assembly.clear()
+	career.assembly.append_array(restored.duplicate(true))
+	career.coins += change
+	career._sync_design()
+	destination.append(source.pop_back())
+	career.save_game()
+	_draw_rover_preview()
+	_fill_workshop()
+	_workshop_note("Edit redone." if redo else "Edit undone.")
+
+func _undo_rover_edit() -> void:
+	_restore_rover_edit(false)
+
+func _redo_rover_edit() -> void:
+	_restore_rover_edit(true)
+
 func _render_workshop() -> void:
 	_clear(workshop_controls)
+	if is_instance_valid(rover_history_row):
+		var editing := not (studio_landing or program_editing or quick_sale or quick_contracts or quick_rover_picker)
+		if not rover_undo.is_empty() and (int(rover_undo.back().id) != career.active_design_id or rover_undo.back().after != career.assembly):
+			rover_undo.clear()
+			rover_redo.clear()
+		if not rover_redo.is_empty() and (int(rover_redo.back().id) != career.active_design_id or rover_redo.back().before != career.assembly):
+			rover_redo.clear()
+		rover_history_row.visible = editing and (not rover_undo.is_empty() or not rover_redo.is_empty())
+		rover_undo_button.disabled = rover_undo.is_empty()
+		rover_redo_button.disabled = rover_redo.is_empty() or (not rover_redo.is_empty() and career.coins + int(rover_redo.back().delta) < 0)
 	var landing := quick_builder and studio_landing and not program_editing
 	if is_instance_valid(workshop_preview_column):
 		workshop_preview_column.visible = not landing
@@ -8183,7 +8256,7 @@ func _render_workshop() -> void:
 		var starter := _button("Use starter layout · 30 coins")
 		starter.disabled = career.coins < 30
 		starter.pressed.connect(func() -> void:
-			var note: String = career.starter_layout()
+			var note: String = _edit_rover(Callable(career,"starter_layout"))
 			part_category = career.suggested_category()
 			part_choice = 0
 			guided_index = 0
@@ -8266,7 +8339,7 @@ func _render_workshop() -> void:
 				if cell >= 0:
 					square.add_theme_stylebox_override("normal",_style(Color("#c7d9a2"),8))
 				square.pressed.connect(func() -> void:
-					var note: String = career.remove_part(x,z) if removing else career.place(part_category,part_choice,x,z)
+					var note: String = _edit_rover(Callable(career,"remove_part").bind(x,z)) if removing else _edit_rover(Callable(career,"place").bind(part_category,part_choice,x,z))
 					career.save_game()
 					_draw_rover_preview()
 					_fill_workshop()
@@ -8318,17 +8391,14 @@ func _render_workshop() -> void:
 	)
 	tools.add_child(mode)
 	var remove := _button("Undo" if guided else ("Remove" if not removing else "Removing"))
-	remove.disabled = guided and career.assembly.is_empty()
+	remove.disabled = guided and rover_undo.is_empty()
 	remove.pressed.connect(func() -> void:
 		if guided:
-			var note: String = career.undo_last_part()
-			career.save_game()
+			_undo_rover_edit()
 			part_category = career.suggested_category()
 			part_choice = 0
 			guided_index = 0
-			_draw_rover_preview()
 			_fill_workshop()
-			_workshop_note(note)
 		else:
 			removing = not removing
 			_fill_workshop()
@@ -8943,7 +9013,7 @@ func _attach_guided_part(index: int) -> void:
 		_workshop_note("Not enough coins for this part.")
 		return
 	var slot: Vector2i = guided_slots[index]
-	var note: String = career.place_wheel_pair(part_choice,slot) if bool(quote.paired) else career.place(part_category,part_choice,slot.x,slot.y)
+	var note: String = _edit_rover(Callable(career,"place_wheel_pair").bind(part_choice,slot)) if bool(quote.paired) else _edit_rover(Callable(career,"place").bind(part_category,part_choice,slot.x,slot.y))
 	career.save_game()
 	_draw_rover_preview()
 	guided_index = 0
@@ -9163,16 +9233,6 @@ func _fill_quick_builder() -> void:
 		_fill_workshop()
 	)
 	workshop_controls.add_child(tap_mode)
-	if not career.assembly.is_empty():
-		var undo := _button("Undo last part")
-		undo.pressed.connect(func() -> void:
-			var note: String = career.undo_last_part()
-			career.save_game()
-			_draw_rover_preview()
-			_fill_workshop()
-			_workshop_note(note)
-		)
-		workshop_controls.add_child(undo)
 	var jobs := _button("Machine jobs")
 	jobs.pressed.connect(func() -> void:
 		quick_hub = true
@@ -9239,7 +9299,7 @@ func _fill_extra_tools() -> void:
 			var remove := _button("Remove")
 			remove.disabled = count <= 1
 			remove.pressed.connect(func() -> void:
-				_refresh_extra_tools(career.remove_index(index))
+				_refresh_extra_tools(_edit_rover(Callable(career,"remove_index").bind(index)))
 			)
 			row.add_child(remove)
 		else:
@@ -9251,7 +9311,7 @@ func _fill_extra_tools() -> void:
 			var add := _button("Add · %d coins" % cost)
 			add.disabled = slot.x < 0 or career.coins < cost or career.assembly.size() >= 45
 			add.pressed.connect(func() -> void:
-				_refresh_extra_tools(career.place("tool",choice,slot.x,slot.y))
+				_refresh_extra_tools(_edit_rover(Callable(career,"place").bind("tool",choice,slot.x,slot.y)))
 			)
 			row.add_child(add)
 	if career.snap_slots("tool",0).is_empty():
@@ -9260,7 +9320,7 @@ func _fill_extra_tools() -> void:
 		var frame := _button("Add frame socket · %d coins" % cost)
 		frame.disabled = slot.x < 0 or career.coins < cost or career.assembly.size() >= 45
 		frame.pressed.connect(func() -> void:
-			_refresh_extra_tools(career.place("frame",0,slot.x,slot.y))
+			_refresh_extra_tools(_edit_rover(Callable(career,"place").bind("frame",0,slot.x,slot.y)))
 		)
 		workshop_controls.add_child(frame)
 	var back := _button("Back to rover")
@@ -9533,7 +9593,7 @@ func _fill_quick_tool_choices() -> void:
 			option.disabled = int(quote.balance) < 0
 			option.tooltip_text = "Replacement costs %d coins; refund %d." % [quote.cost,quote.refund]
 			option.pressed.connect(func() -> void:
-				var note: String = career.replace_part(index,choice)
+				var note: String = _edit_rover(Callable(career,"replace_part").bind(index,choice))
 				if note == "Part changed. Test the updated machine before deploying.":
 					quick_tool_edit = false
 				career.save_game()
@@ -9756,7 +9816,7 @@ func _fill_quick_customize() -> void:
 			var spec: Dictionary = Career.PARTS[selected_part.category][int(selected_part.choice)]
 			var remove := _button("Remove %s · refund %d" % [spec.name,career.part_refund(selected_part)])
 			remove.pressed.connect(func() -> void:
-				quick_notice = career.remove_index(quick_remove_index)
+				quick_notice = _edit_rover(Callable(career,"remove_index").bind(quick_remove_index))
 				career.save_game()
 				_draw_rover_preview()
 				_fill_workshop()
@@ -9775,7 +9835,7 @@ func _fill_quick_customize() -> void:
 			extend.disabled = career.coins < int(axle.cost)
 			extend.tooltip_text = "Add a matching frame and two wheels at the next free position."
 			extend.pressed.connect(func() -> void:
-				quick_notice = career.extend_chassis()
+				quick_notice = _edit_rover(Callable(career,"extend_chassis"))
 				career.save_game()
 				_draw_rover_preview()
 				_fill_workshop()
@@ -9823,7 +9883,7 @@ func _fill_quick_customize() -> void:
 			if guided_slots.is_empty():
 				return
 			var slot := guided_slots[guided_index]
-			quick_notice = career.place(part_category,part_choice,slot.x,slot.y)
+			quick_notice = _edit_rover(Callable(career,"place").bind(part_category,part_choice,slot.x,slot.y))
 			career.save_game()
 			_draw_rover_preview()
 			guided_index = 0
@@ -9896,7 +9956,7 @@ func _fill_swap_controls() -> void:
 		var option := _button("%s · fitted" % spec.name if quote.is_empty() else "%s · pay %d / refund %d" % [spec.name,quote.cost,quote.refund])
 		option.disabled = quote.is_empty() or int(quote.get("balance",-1)) < 0
 		option.pressed.connect(func() -> void:
-			quick_notice = career.replace_part(quick_remove_index,choice)
+			quick_notice = _edit_rover(Callable(career,"replace_part").bind(quick_remove_index,choice))
 			career.save_game()
 			_draw_rover_preview()
 			_fill_workshop()
@@ -9956,7 +10016,7 @@ func _fill_move_controls() -> void:
 			var confirm := _button("Move · %d coins" % cost if cost > 0 else ("Move · refund %d" % -cost if cost < 0 else "Move · free"))
 			confirm.disabled = career.coins < cost
 			confirm.pressed.connect(func() -> void:
-				quick_notice = career.move_part(quick_move_index,guided_slots[guided_index])
+				quick_notice = _edit_rover(Callable(career,"move_part").bind(quick_move_index,guided_slots[guided_index]))
 				if quick_notice == "Part moved.":
 					quick_move_index = career.assembly.size()-1
 				career.save_game()
@@ -10217,7 +10277,7 @@ func _fill_snap_controls() -> void:
 		if guided_slots.is_empty():
 			return
 		var slot := guided_slots[guided_index]
-		var note: String = career.place(part_category,part_choice,slot.x,slot.y)
+		var note: String = _edit_rover(Callable(career,"place").bind(part_category,part_choice,slot.x,slot.y))
 		career.save_game()
 		_draw_rover_preview()
 		if note == "Part attached.":
