@@ -217,7 +217,21 @@ export function blendQuote(c: FarmCareer, mix: number[],pack:BlendPack='standard
   const fee=units*(tier>=2?2:3)+(pack==='branded'?4:0), demand=blendDemand(c,mix);
   const base=Math.ceil((value+fee*10000)*((tier>=3?135:125)+demand.bonus)/1000000);
   const gross=pack==='branded'?Math.ceil(base*108/100):base;
-  return {units,fee,gross,demand,available:mix.every((n,i)=>blendAvailable(c,i)>=n) && c.crates>=units,...blendSettlement(c,gross)};
+  const sale=blendSettlement(c,gross), raw=marketQuote(c,mix);
+  const extraValue=raw ? sale.net+sale.repayment-fee-raw.net-raw.repayment : null;
+  return {units,fee,gross,demand,extraValue,available:mix.every((n,i)=>blendAvailable(c,i)>=n) && c.crates>=units,...sale};
+}
+/** Find the available recipe with the greatest value over selling its crops raw. */
+export function suggestBlend(c:FarmCareer,pack:BlendPack='standard') {
+  let best:{mix:number[];quote:NonNullable<ReturnType<typeof blendQuote>>}|null=null;
+  for(let a=0;a<=Math.min(3,blendAvailable(c,0));a++)
+    for(let b=0;b<=Math.min(3,blendAvailable(c,1));b++)
+      for(let d=0;d<=Math.min(3,blendAvailable(c,2));d++) {
+        const mix=[a,b,d], quote=blendQuote(c,mix,pack);
+        if(!quote || !quote.available || quote.fee>c.coins || quote.extraValue===null) continue;
+        if(!best || quote.extraValue>(best.quote.extraValue??-Infinity)) best={mix,quote};
+      }
+  return best;
 }
 export function cleanBuildingName(value:unknown):string {
   return typeof value==='string'?Array.from(value,c=>c.charCodeAt(0)<32 || c.charCodeAt(0)===127?' ':c).join('').trim().slice(0,32):'';

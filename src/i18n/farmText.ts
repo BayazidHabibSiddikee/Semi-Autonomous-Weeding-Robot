@@ -115,6 +115,7 @@ const bn:Record<string,string>={
   'coins / crate':'কয়েন / বাক্স','available':'মজুত','Tomorrow':'আগামীকাল',
   'Gross':'মোট','Tax':'কর','Debt repayment':'ঋণ পরিশোধ','Processing fee':'প্রক্রিয়াকরণ খরচ',
   'Sale value':'বিক্রয় মূল্য','Buyer bonus':'ক্রেতার বোনাস','Select':'বেছে নিন',
+  'Suggest best mix':'সেরা মিশ্রণের পরামর্শ','Value over raw crops':'কাঁচা ফসলের তুলনায় মূল্য',
   'Today’s buyers favor':'আজ ক্রেতাদের পছন্দ','up to 12% extra on base value':'মূল্যের ওপর সর্বোচ্চ ১২% বেশি',
   'of base value':'মূল্যের ওপর','when sold':'বিক্রি করলে',
   'Deployed':'খামারে আছে','Checked':'পরীক্ষিত','Draft':'খসড়া','Edit draft':'খসড়া সম্পাদনা',

@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { blendAvailable, blendDemand, blendQuote, blendSettlement, CROPS, type BlendPack, type FarmAction, type FarmCareer } from '../game/sharedFarm';
+import { useMemo, useState } from 'react';
+import { blendAvailable, blendDemand, blendQuote, blendSettlement, suggestBlend, CROPS, type BlendPack, type FarmAction, type FarmCareer } from '../game/sharedFarm';
 import BlendPreview from './BlendPreview';
 import { BLEND_LABELS, cleanBlendLabel, type BlendLabel } from '../game/blendLabels';
 import { useFarmText } from '../i18n/farmText';
@@ -17,16 +17,15 @@ function suggestedPairs(career:FarmCareer) {
       const mix=CROPS.map((_,i)=>pair.includes(i)?1:0);
       const quote=blendQuote(career,mix);
       return {pair,mix,quote};
-    }).sort((a,b)=>((b.quote?.net??0)-(b.quote?.fee??0))-((a.quote?.net??0)-(a.quote?.fee??0)));
+    }).sort((a,b)=>(b.quote?.extraValue??-Infinity)-(a.quote?.extraValue??-Infinity));
 }
 
 function quickRecipe(career:FarmCareer) {
   if(career.blend_mix && career.blend_name && blendQuote(career,career.blend_mix,career.blend_pack)?.available)
     return {name:career.blend_name,mix:[...career.blend_mix],pack:career.blend_pack??'standard',label:cleanBlendLabel(career.blend_label)};
-  const best=suggestedPairs(career)[0];
+  const best=suggestBlend(career);
   if(!best || career.crates<2) return null;
-  const [a,b]=best.pair;
-  return {name:`${CROPS[a]} ${CROPS[b]} blend`,mix:best.mix,pack:'standard' as BlendPack,label:'forest' as BlendLabel};
+  return {name:best.mix.map((n,i)=>n?CROPS[i]:'').filter(Boolean).slice(0,2).join(' ')+' blend',mix:best.mix,pack:'standard' as BlendPack,label:'forest' as BlendLabel};
 }
 
 export default function BlendWorkshop({career,disabled,onAction,onMade,quickStart=false}: {career:FarmCareer;disabled:boolean;onAction:(a:FarmAction)=>boolean;onMade?:()=>void;quickStart?:boolean}) {
@@ -47,6 +46,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,quickStar
   const batches=Math.max(1,Math.min(count,capacity));
   const demand=blendDemand(career,mix);
   const suggestions=suggestedPairs(career);
+  const best=useMemo(()=>suggestBlend(career,pack),[career,pack]);
   function choose(title:string,amounts:number[],packaging:BlendPack='standard',color:BlendLabel='forest') {
     setName(title);setMix([...amounts]);setPack(packaging);setLabel(cleanBlendLabel(color));setCount(1);setStep('edit');setPage('make');setNotice('');
   }
@@ -72,6 +72,10 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,quickStar
       <p className="rounded-xl bg-[#e0e8c8] p-3 text-sm font-bold">{ft('Today’s buyers favor')} {ft(CROPS[demand.crop])} · {ft('up to 12% extra on base value')}</p>
       {career.blend_mix && career.blend_name && <button className={primary} onClick={()=>choose(career.blend_name!,career.blend_mix!,career.blend_pack,career.blend_label)}>
         {ft('Use last mix')} · {career.blend_name}</button>}
+      {best && <button className={primary+' text-left'} onClick={()=>choose('Farm blend',best.mix,pack)}>
+        {ft('Suggest best mix')} · {describe(best.mix,ft)}
+        <span className="block text-xs font-normal">{ft('Value over raw crops')} · {best.quote.extraValue} {ft('coins')}</span>
+      </button>}
       {suggestions.map(({pair:[a,b],mix:amounts,quote},index)=>{
         const label=`${CROPS[a]} + ${CROPS[b]}`;
         return <button key={label} className={control+' flex items-center gap-2 text-left'} onClick={()=>choose(label,amounts)}>
@@ -119,6 +123,9 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,quickStar
       </div></details>
       {!quote && <p className="text-sm">{ft('Choose 2–6 crates across at least two crops.')}</p>}
       {quote && !quote.available && <p className="text-sm">{ft('Harvest more unreserved crops for this mix.')}</p>}
+      {quote && quote.extraValue!==null && <p className="rounded-xl bg-[#e0e8c8] p-2 text-sm font-bold">
+        {ft('Value over raw crops')} · {quote.extraValue>0?'+':''}{quote.extraValue} {ft('coins')}
+      </p>}
       {quote && <details className="rounded-xl bg-[#e0e8c8] p-3 text-sm"><summary className="cursor-pointer font-bold">{ft('Price breakdown')}</summary>
         <p>{ft('Processing fee')} · {ft(`${quote.fee*batches} coins`)}</p>
         <p>{ft('Buyer bonus')} · {ft(CROPS[quote.demand.crop])} · +{quote.demand.bonus}% {ft('of base value')}</p>
