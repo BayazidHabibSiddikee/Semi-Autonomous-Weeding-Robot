@@ -1936,9 +1936,9 @@ func _create_hud() -> void:
 	market_button.tooltip_text = "Sell crops or open the market"
 	market_button.pressed.connect(_quick_sell_crops)
 	buttons.add_child(market_button)
-	next_plot_button = _button("Next plot")
-	next_plot_button.tooltip_text = "Next open plot · Q / right shoulder"
-	next_plot_button.pressed.connect(_cycle_open_plot)
+	next_plot_button = _button("Select plots")
+	next_plot_button.tooltip_text = "Select or drag across plots to work them together"
+	next_plot_button.pressed.connect(_begin_plot_group)
 	buttons.add_child(next_plot_button)
 	seeds_button = _button("Seeds")
 	seeds_button.tooltip_text = "Choose the crop for the next planting"
@@ -3697,7 +3697,9 @@ func _complete_crop_delivery() -> void:
 	_refresh(note)
 
 func _hud_more_action() -> void:
-	if selected_yard_slot >= 0 or selected_building_slot >= 0:
+	if plot_group_mode:
+		_end_plot_group()
+	elif selected_yard_slot >= 0 or selected_building_slot >= 0:
 		_reset_yard_selection()
 	else:
 		_open_more()
@@ -4451,6 +4453,8 @@ func _update_hud(note: String = "") -> void:
 	_update_building_tools()
 	if is_instance_valid(building_upgrade_button):
 		building_upgrade_button.hide()
+	if is_instance_valid(next_plot_button):
+		next_plot_button.hide()
 	if is_instance_valid(building_design_button):
 		building_design_button.hide()
 		building_design_button.disabled = driving or farm_working or not pending_hint.is_empty()
@@ -4563,14 +4567,14 @@ func _update_hud(note: String = "") -> void:
 		market_button.tooltip_text = "Compare prices and reserve crops" if keep_options else "Sell all crops at today's price after tax and debt. Tap coins to compare prices."
 		market_button.disabled = busy or not build_kind.is_empty()
 	if is_instance_valid(next_plot_button):
-		# Direct taps and the farm menu both select plots.
-		next_plot_button.visible = false
-		next_plot_button.disabled = busy
+		var work_count: int = career.plots.count("empty") + career.plots.count("planted") + career.plots.count("ripe")
+		next_plot_button.visible = career.level() >= 2 and work_count >= 2 and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not overview_active
+		next_plot_button.disabled = busy or not build_kind.is_empty()
 	office_button.disabled = busy or not build_kind.is_empty()
 	build_button.disabled = busy or not build_kind.is_empty()
 	build_button.tooltip_text = "Build in the yard · %d/%d builders free" % [career.builders_available(),career.builder_capacity()]
 	more_button.disabled = busy or not build_kind.is_empty()
-	more_button.text = "Done" if plot_group_mode else ("Close" if selected_yard_slot >= 0 or selected_building_slot >= 0 else "More")
+	more_button.text = "Cancel" if plot_group_mode else ("Close" if selected_yard_slot >= 0 or selected_building_slot >= 0 else "More")
 	more_button.visible = not layout_editing
 	if layout_editing:
 		instruction.text = "Arrange farm"
