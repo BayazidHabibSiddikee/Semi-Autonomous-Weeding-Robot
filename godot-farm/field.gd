@@ -1516,7 +1516,7 @@ func _open_blend_workshop() -> void:
 	blend_notice = ""
 	blend_library_open = false
 	blend_options_open = false
-	blend_customize_open = true
+	blend_customize_open = false
 	blend_draft_name = career.blend_name
 	blend_draft_mix = career.blend_mix.duplicate()
 	blend_draft_pack = career.blend_pack
@@ -1640,6 +1640,33 @@ func _fill_blend_workshop() -> void:
 			collect.pressed.connect(_collect_blend.bind(index,false))
 			overlay_body.add_child(collect)
 	if career.has_building("workshop"):
+		# Offer small, editable recipes from the player's actual inventory.
+		if not blend_customize_open:
+			var ideas := HFlowContainer.new()
+			var idea_count := 0
+			for first in range(Career.CROP_NAMES.size()):
+				for second in range(first+1,Career.CROP_NAMES.size()):
+					if career.blend_available(first) < 1 or career.blend_available(second) < 1:
+						continue
+					var mix: Array = [0,0,0]
+					mix[first] = 1
+					mix[second] = 1
+					var idea := _button("%s + %s" % [Career.CROP_NAMES[first],Career.CROP_NAMES[second]])
+					if blend_draft_mix == mix:
+						idea.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+					idea.pressed.connect(func() -> void:
+						blend_draft_mix = mix.duplicate()
+						blend_draft_name = _suggest_blend_name(mix)
+						blend_notice = "Recipe selected. Edit it to change quantities, name or packaging."
+						_fill_blend_workshop()
+					)
+					ideas.add_child(idea)
+					idea_count += 1
+			if idea_count > 0:
+				overlay_body.add_child(_catalog_label("Recipe ideas · choose a pair or edit your own mix"))
+				overlay_body.add_child(ideas)
+			else:
+				ideas.free()
 		var preview := HBoxContainer.new()
 		overlay_body.add_child(preview)
 		var preview_jar := _blend_jar(blend_draft_mix,blend_draft_pack,blend_draft_label,blend_draft_name)
