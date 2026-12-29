@@ -2,6 +2,14 @@
 
 Generated with the built-in image generation tool. The PNG outputs were resized and encoded as WebP for the farm map.
 
+## Growing crop sprites
+
+`farm-growing-tomato`, `farm-growing-beans`, and `farm-growing-rice` are original
+SVG shapes defined in `SharedFarm.tsx`. They use a ground-level pivot, warm
+green foliage, and the map's upper-left lighting palette. The renderer scales
+them using remaining growth days and switches to the corresponding WebP sprite
+when ripe. These shapes have no external asset dependency.
+
 ## flora-stone-meadow.webp
 
 Use case: stylized-concept. Asset type: transparent 2D isometric game environment sprite for a polished cozy agricultural building simulation. Create one compact irregular cluster of lush meadow grass tufts, a few small yellow wildflowers, two or three smooth natural grey stones and low leafy ground cover. Viewed from a consistent orthographic three quarter isometric camera, looking down at approximately 35 degrees. Hand-painted detailed 3D game art with tactile natural materials, warm daylight from upper left, soft grounding shadows, readable shapes at small scale. The cluster is wide and low with an irregular organic silhouette. Isolated on genuinely transparent background, no surrounding terrain tile, no horizon, no text, no border, no UI, no buildings. Single centered sprite with generous transparent margins.

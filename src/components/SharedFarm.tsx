@@ -88,13 +88,29 @@ function CropSprites() {
       <path d="M0 0 Q-1 -7 0 -12" fill="none" stroke="#46723a" strokeWidth="2"/>
       <path d="M0 -5 Q-10 -15 -12 -9 Q-9 -3 0 -5 M0 -8 Q5 -17 11 -14 Q9 -8 0 -8" fill="#78a84e" stroke="#4e7839" strokeWidth="1"/>
     </g>
+    <g id="farm-growing-tomato" stroke="#476d38" strokeWidth="1" strokeLinejoin="round">
+      <path d="M0 0 Q-2 -9 1 -20 M0 -8 L-7 -14 M0 -12 L8 -18" fill="none" strokeWidth="2"/>
+      <path d="M-1 -5 Q-13 -4 -12 -11 Q-5 -15 -1 -5Z M0 -9 Q8 -18 13 -12 Q12 -6 0 -9Z" fill="#609344"/>
+      <path d="M-2 -13 Q-12 -12 -10 -19 Q-3 -21 -2 -13Z M1 -17 Q1 -26 7 -25 Q11 -20 1 -17Z" fill="#83ad54"/>
+    </g>
+    <g id="farm-growing-beans" stroke="#4c713e" strokeWidth="1" strokeLinejoin="round">
+      <path d="M1 1 L3 -27" stroke="#956c41" strokeWidth="2"/>
+      <path d="M0 0 Q-5 -7 2 -12 T2 -23" fill="none" strokeWidth="2"/>
+      <path d="M-1 -6 Q-12 -6 -11 -13 Q-5 -16 -1 -6Z M2 -12 Q8 -22 12 -18 Q13 -12 2 -12Z M2 -20 Q-7 -19 -7 -25 Q-1 -28 2 -20Z" fill="#75a64e"/>
+    </g>
+    <g id="farm-growing-rice" stroke="#567d39" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M0 0 Q-5 -13 -13 -17 Q-8 -5 0 0Z M0 0 Q-7 -18 -5 -25 Q0 -14 0 0Z M0 0 Q2 -21 9 -25 Q5 -11 0 0Z M0 0 Q7 -15 14 -16 Q9 -5 0 0Z" fill="#82aa48"/>
+      <path d="M-2 -2 Q-1 -14 3 -20" fill="none" stroke="#aac660"/>
+    </g>
     <g id="farm-tomato"><image href={tomatoArt} x="-14" y="-31" width="28" height="31" preserveAspectRatio="xMidYMax meet"/></g>
     <g id="farm-beans"><image href={beansArt} x="-13" y="-34" width="26" height="34" preserveAspectRatio="xMidYMax meet"/></g>
     <g id="farm-rice"><image href={riceArt} x="-16" y="-28" width="32" height="28" preserveAspectRatio="xMidYMax meet"/></g>
   </>;
 }
-function Plot({state,selected,crop,expandable}: {state:string;selected:boolean;crop:number;expandable:boolean}) {
+function Plot({state,selected,crop,expandable,growthLeft,growthTotal}: {state:string;selected:boolean;crop:number;expandable:boolean;growthLeft:number;growthTotal:number}) {
   const locked=state==='locked';
+  const growth=Math.max(0,Math.min(1,1-growthLeft/Math.max(1,growthTotal)));
+  const cropSprite=['tomato','beans','rice'][crop]??'tomato';
   if(locked && expandable) return <>
     <path d="M-46 0 L0 23 L46 0 L0 -23Z" fill="#b8c894" fillOpacity=".3" stroke="#677c4d" strokeWidth="1.5" strokeDasharray="4 3"/>
     {[[-44,0],[0,-22],[44,0],[0,22]].map(([x,y])=><g key={`${x}-${y}`} transform={`translate(${x} ${y})`}>
@@ -123,9 +139,15 @@ function Plot({state,selected,crop,expandable}: {state:string;selected:boolean;c
     {selected && <path d="M-47 0 L0 24 L47 0 L0 -23Z" fill="none" stroke="#ffdf75" strokeWidth="2.5" pointerEvents="none"/>}
     {!locked && [0,1,2].map(row=><g key={row}>
       {state==='watered' && <path d={`M${-25+row*11} ${-9+row*5} l9 -4.5`} stroke="#bcaa89" strokeWidth="1" strokeLinecap="round" opacity=".7"/>}
-      {['planted','watered','ripe'].includes(state) && [0,1,2].map(n=><use key={n}
-        href={state==='ripe'?`#farm-${['tomato','beans','rice'][crop]??'tomato'}`:'#farm-seedling'}
-        transform={`translate(${-29+row*11+n*12} ${-7+row*5-n*6}) scale(${state==='planted'?.55:state==='watered'?.85:.72})`}/>)}
+      {['planted','watered','ripe'].includes(state) && [0,1,2].map(n=>{
+        const x=-29+row*11+n*12,y=-7+row*5-n*6;
+        const sprite=state==='ripe'?`farm-${cropSprite}`:state==='watered'?`farm-growing-${cropSprite}`:'farm-seedling';
+        const scale=state==='ripe'?.72:state==='watered'?.62+growth*.38:.55;
+        return <g key={n} transform={`translate(${x} ${y})`}>
+          <ellipse cy="1" rx={5+growth*2} ry="2" fill="#493b29" opacity=".28"/>
+          <use href={`#${sprite}`} transform={`scale(${scale})`}/>
+        </g>;
+      })}
     </g>)}
     {state==='planted' && <path d="M35 -18 q-7 8 -7 12 a7 7 0 0 0 14 0 q0 -4 -7 -12Z" fill="#76b9d3" stroke="#376c83" strokeWidth="2"/>}
     {state==='ripe' && <g><circle cx="35" cy="-12" r="10" fill="#ffdf75" stroke="#805d2f" strokeWidth="2"/>
@@ -529,7 +551,7 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
       const cost=work==='plant'?seedQuote(career,i)?.cost:undefined;
       return <Interactive key={i} x={x} y={y} description={work?ft(work==='plant'?`Plant · ${cost} coins`:work==='water'?'Water':'Harvest'):undefined}
         label={`Plot ${i+1}: ${state}`} pressed={brush?brush.indices.includes(i):selectedBuildingSlot===null && selected===i} onClick={()=>onPlot(i)} onFocus={()=>focusAt(x,y)}>
-        <g key={state} className="farm-plot-change"><Plot state={state} selected={brush?brush.indices.includes(i):selectedBuildingSlot===null && selected===i} crop={career.plot_crops[i]} expandable={i===career.plots.indexOf('locked')}/></g>
+        <g key={state} className="farm-plot-change"><Plot state={state} selected={brush?brush.indices.includes(i):selectedBuildingSlot===null && selected===i} crop={career.plot_crops[i]} growthLeft={career.growth_left[i]} growthTotal={seedQuote(career,i,career.plot_crops[i])?.days??1} expandable={i===career.plots.indexOf('locked')}/></g>
         {state!=='locked' && <g pointerEvents="none"><circle cy="31" r="8" fill="#304936" stroke="#e4c875" strokeWidth="1.5"/>
           <text y="35" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#fff7d9">{i+1}</text></g>}
         {mark && <PlotActionMark work={work!} label={ft(work==='plant'?'Plant':work==='water'?'Water':'Harvest')} cost={cost}/>}
