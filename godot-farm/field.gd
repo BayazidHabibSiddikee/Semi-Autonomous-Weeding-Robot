@@ -7593,9 +7593,8 @@ func _fill_machine_hub() -> void:
 				)
 				studio_intro.add_child(toggle)
 		var profile: Dictionary = career.rover_profile(career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools),career.controller)
-		studio_intro.add_child(_catalog_label("%.0f kg · %.1f m/s² · Frame load %.0f/%.0f kg" % [profile.mass,profile.acceleration,profile.payload,profile.capacity]))
-		studio_intro.add_child(_catalog_label(_balance_summary(profile)))
-		_add_balance_toggle(studio_intro)
+		if not bool(profile.overloaded) and bool(profile.stable):
+			studio_intro.add_child(_catalog_label("Ready to build · Choose the tools your rover will carry."))
 		var cost: int = career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 		if bool(profile.overloaded):
 			studio_intro.add_child(_catalog_label("The frame cannot carry these parts. Choose a stronger frame or lighter wheels."))
@@ -7631,6 +7630,9 @@ func _fill_machine_hub() -> void:
 		)
 		workshop_controls.add_child(options)
 		if quick_kit_options:
+			workshop_controls.add_child(_catalog_label("%.0f kg · Frame load %.0f/%.0f kg" % [profile.mass,profile.payload,profile.capacity]))
+			workshop_controls.add_child(_catalog_label(_balance_summary(profile)))
+			_add_balance_toggle(workshop_controls)
 			for category in ["frame","drive","sensor"]:
 				_add_kit_part_choices(workshop_controls,category)
 			_add_paint_picker(workshop_controls)
