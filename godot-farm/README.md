@@ -52,8 +52,9 @@ waters crops on day advance and then on planting; the shed collects crops on
 day advance and then adds one crate per plot; the silo increases its sale bonus
 to 15% and then 20%. Each open spot can hold a separate building,
 including another of the same type. Tap a building to move, upgrade or sell
-that specific structure. Drag a building to preview a new spot, then confirm
-or cancel. The yard starts with four spots. At levels 3 and 4, expand it by
+that specific structure. On touch, hold a building briefly and drag to preview
+a new spot; ordinary drags pan the farm. With a mouse, drag the building
+directly. Confirm or cancel the move. The yard starts with four spots. At levels 3 and 4, expand it by
 two spots for 110 and 180 coins respectively. Tap a marked expansion area
 or use **Build → Expand yard**. Drag open ground to pan the view. Extra stations reduce upkeep by 10% each; extra
 sheds add one crate per harvested plot. Silo bonuses stack up to 50%.

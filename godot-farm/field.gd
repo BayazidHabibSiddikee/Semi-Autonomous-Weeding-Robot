@@ -166,6 +166,8 @@ var touch_points: Dictionary = {}
 var building_touch := -1
 var touch_build_slot := -1
 var touch_build_start := Vector2.ZERO
+var touch_build_pressed_at := 0
+var touch_move_armed := false
 var touch_start := Vector2.ZERO
 var touch_moved := false
 var touch_primary := -1
@@ -2721,7 +2723,7 @@ func _open_controls() -> void:
 	if not _open_panel("Farm controls"):
 		return
 	for line in [
-		"Touch or mouse · Tap a plot to select it. Drag empty ground to pan. Drag a building to move it, then confirm. Pinch or use the wheel to zoom.",
+		"Touch · Tap to select. Drag to pan. Hold a building, then drag to move it. Pinch to zoom. Mouse · Drag a building to move it.",
 		"Keyboard · E works the plot, Q selects the next plot, B opens Build, R opens Studio, M opens More. Arrow keys select a plot.",
 		"Controller · A works the plot, X opens Build, Y opens Studio, B opens More. Shoulders cycle plots. The D-pad selects a direction and the left stick pans.",
 		"Placement · Tap or drag to move. Arrows / D-pad move one grid step. E / A places, Esc / B cancels, R / X rotates, Q / Y finds the next spot. Ctrl+Z / left shoulder undoes a move."
@@ -2948,6 +2950,12 @@ func _farm_world_safe_rect(viewport_size: Vector2) -> Rect2:
 	return Rect2(24,100,maxf(1,viewport_size.x-48),maxf(1,bottom-112))
 
 func _process(delta: float) -> void:
+	# A short hold distinguishes moving a building from panning on touch.
+	if building_touch >= 0 and not touch_moved and not touch_move_armed and build_kind.is_empty() and not is_instance_valid(overlay):
+		if Time.get_ticks_msec()-touch_build_pressed_at >= 450:
+			touch_move_armed = true
+			_select_building(touch_build_slot)
+			message.text = "Drag to move this building · release to preview."
 	hud_fit_tick += delta
 	if hud_fit_tick >= 0.2:
 		hud_fit_tick = 0.0
@@ -3961,6 +3969,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				touch_build_slot = _building_at_screen(touch.position)
 				building_touch = touch.index if touch_build_slot >= 0 else -1
 				touch_build_start = touch.position
+				touch_build_pressed_at = Time.get_ticks_msec()
+				touch_move_armed = false
 			if touch_points.size() == 1 and not build_kind.is_empty():
 				if _begin_preview_drag(touch.position):
 					preview_touch = touch.index
@@ -3969,6 +3979,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				touch_moved = true
 				building_touch = -1
 				touch_build_slot = -1
+				touch_move_armed = false
 				pointer_down = false
 				preview_touch = -1
 				dragging_preview = false
@@ -3994,12 +4005,17 @@ func _unhandled_input(event: InputEvent) -> void:
 				touch_points[drag.index] = drag.position
 				if drag.index == building_touch and build_kind.is_empty() and drag.position.distance_to(touch_build_start) > 12.0:
 					var index := career.slot_building(touch_build_slot)
-					if index >= 0:
+					if touch_move_armed and index >= 0:
 						_start_placement(str(career.buildings[index].kind),true,touch_build_slot)
 						if _begin_preview_drag(touch_build_start):
 							preview_touch = drag.index
 							dragging_building = true
 					building_touch = -1
+					touch_move_armed = false
+				elif drag.index == building_touch and not touch_move_armed and drag.position.distance_to(touch_build_start) > 8.0:
+					building_touch = -1
+					touch_build_slot = -1
+					_pan_farm(previous,drag.position)
 				if drag.index == preview_touch and not build_kind.is_empty():
 					_preview_building_at(drag.position,true)
 				elif touch_moved and building_touch < 0 and build_kind.is_empty():
@@ -9175,6 +9191,7 @@ func _input(event: InputEvent) -> void:
 			if building_touch == touch.index:
 				building_touch = -1
 				touch_build_slot = -1
+				touch_move_armed = false
 			touch_points.erase(touch.index)
 			if touch_points.is_empty():
 				pinch_active = false
