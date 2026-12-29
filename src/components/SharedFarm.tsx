@@ -186,6 +186,7 @@ function FarmMap({career,selected,selectedBuildingSlot,onPlot,onBuilding,onYard,
   const dragged=useRef(false);
   const {zoom,cx,cy}=camera, w=width/zoom;
   const placing=!!placement;
+  const conditions=weather(career);
   const compactHeight=Math.max(390,Math.min(520,520-Math.max(0,760-viewportHeight)*1.35));
   const canvasHeight=compact && !placing?compactHeight:height, h=canvasHeight/zoom;
   const visibleCy=h>=height?height/2:Math.max(h/2,Math.min(height-h/2,cy));
@@ -271,7 +272,7 @@ function FarmMap({career,selected,selectedBuildingSlot,onPlot,onBuilding,onYard,
   },[zoom,width,height,canvasHeight]);
   return <section ref={container} className="relative overflow-hidden rounded-2xl border border-[#78945f] bg-[#a9c58a]">
     <svg ref={svg} viewBox={`${cx-w/2} ${visibleCy-h/2} ${w} ${h}`} className="block w-full" aria-label="Farm map"
-      style={{aspectRatio:`${width} / ${canvasHeight}`,maxHeight:placing?'min(48vh, 420px)':undefined,touchAction:placing || brush || zoom>homeZoom?'none':'pan-y'}}
+      style={{aspectRatio:`${width} / ${canvasHeight}`,maxHeight:placing?'min(48vh, 420px)':undefined,touchAction:placing || brush || zoom>1?'none':'pan-y'}}
       onPointerDown={e=>{
         if(brush && !brushPan) {
           brushGesture.current={seen:new Set(),add:null,x:e.clientX,y:e.clientY};
@@ -294,17 +295,30 @@ function FarmMap({career,selected,selectedBuildingSlot,onPlot,onBuilding,onYard,
           if(!dragged.current && Math.hypot(e.clientX-pointerStart.current.x,e.clientY-pointerStart.current.y)<4) return;
           dragged.current=true;placeAt(e.currentTarget,e.clientX,e.clientY);return;
         }
+        if(before.length===2) {
+          const other=before.find(p=>p!==old)!;
+          const start=Math.hypot(old.x-other.x,old.y-other.y);
+          const end=Math.hypot(e.clientX-other.x,e.clientY-other.y);
+          if(start>4 && end>4) {
+            const r=e.currentTarget.getBoundingClientRect();
+            const ox=((old.x+other.x)/2-r.left)/r.width-.5, oy=((old.y+other.y)/2-r.top)/r.height-.5;
+            const nx=((e.clientX+other.x)/2-r.left)/r.width-.5, ny=((e.clientY+other.y)/2-r.top)/r.height-.5;
+            dragged.current=true;
+            setCamera(c=>{
+              const next=Math.max(1,Math.min(2.5,c.zoom*end/start));
+              return cameraAt(next,c.cx+ox*width/c.zoom-nx*width/next,
+                c.cy+oy*canvasHeight/c.zoom-ny*canvasHeight/next,width,height);
+            });
+          }
+          return;
+        }
         if(zoom<=1) return;
         const firstPan=!dragged.current && before.length===1;
         if(firstPan && Math.hypot(e.clientX-pointerStart.current.x,e.clientY-pointerStart.current.y)<8) return;
         const dx=e.clientX-(firstPan?pointerStart.current.x:old.x),dy=e.clientY-(firstPan?pointerStart.current.y:old.y);
         dragged.current=true; e.currentTarget.setPointerCapture(e.pointerId);
         const r=e.currentTarget.getBoundingClientRect();
-        if(before.length===2) {
-          const other=before.find(p=>p!==old)!;
-          const start=Math.hypot(old.x-other.x,old.y-other.y), end=Math.hypot(e.clientX-other.x,e.clientY-other.y);
-          if(start>4) setCamera(c=>cameraAt(c.zoom*end/start,c.cx,c.cy,width,height));
-        } else if(before.length===1) setCamera(c=>cameraAt(c.zoom,c.cx-dx/r.width*width/c.zoom,c.cy-dy/r.height*canvasHeight/c.zoom,width,height));
+        if(before.length===1) setCamera(c=>cameraAt(c.zoom,c.cx-dx/r.width*width/c.zoom,c.cy-dy/r.height*canvasHeight/c.zoom,width,height));
       }}
       onPointerUp={e=>{brushGesture.current=null;pointers.current.delete(e.pointerId);}}
       onPointerCancel={e=>{brushGesture.current=null;pointers.current.delete(e.pointerId);}}
@@ -321,6 +335,10 @@ function FarmMap({career,selected,selectedBuildingSlot,onPlot,onBuilding,onYard,
       <linearGradient id="farm-grass" x2=".75" y2="1"><stop stopColor="#bad395"/><stop offset="1" stopColor="#91b675"/></linearGradient>
       <linearGradient id="farm-wood" x2="1" y2=".2"><stop stopColor="#d5a96c"/><stop offset="1" stopColor="#9c7041"/></linearGradient>
       <linearGradient id="farm-water" x2=".7" y2="1"><stop stopColor="#88b8ae"/><stop offset=".55" stopColor="#57969a"/><stop offset="1" stopColor="#477e84"/></linearGradient>
+      <radialGradient id="farm-heat"><stop stopColor="#ffe0a0" stopOpacity=".23"/><stop offset="1" stopColor="#d9a54b" stopOpacity=".09"/></radialGradient>
+      <pattern id="farm-rain" width="34" height="40" patternUnits="userSpaceOnUse">
+        <path d="M9 2 5 13 M26 20 22 31" stroke="#d1e8ef" strokeWidth="1.5" strokeLinecap="round" opacity=".48"/>
+      </pattern>
       <pattern id="farm-grass-texture" width="210" height="210" patternUnits="userSpaceOnUse">
         <image href={grassTexture} width="210" height="210" preserveAspectRatio="none"/>
       </pattern>
@@ -442,7 +460,15 @@ function FarmMap({career,selected,selectedBuildingSlot,onPlot,onBuilding,onYard,
         <g transform={`translate(${px} ${py}) scale(${rotation%2?-1:1} 1)`}><BuildingArt kind={placement.kind} paint={placement.paint} modules={placement.modules}/></g>
       </g>;
     })()}
+    {conditions!==0 && <g pointerEvents="none" aria-hidden="true">
+      <rect width={width} height={height} fill={conditions===1?'#496e82':'url(#farm-heat)'} opacity={conditions===1?.16:1}/>
+      {conditions===1 && <rect width={width} height={height} fill="url(#farm-rain)"/>}
+    </g>}
     </svg>
+    {!placing && <div className="pointer-events-none absolute left-2 top-2 flex items-center gap-1 rounded-xl bg-[#243c30]/90 px-2 py-1 text-xs font-bold text-[#fff1c6]">
+      <span aria-hidden="true">{conditions===1?'☂':conditions===2?'☀':'☼'}</span>
+      {ft(conditions===1?'Rain':conditions===2?'Hot and dry':'Clear weather')}
+    </div>}
     <div className="absolute right-2 top-2 flex items-center rounded-xl bg-[#243c30] p-0.5 text-[#fff1c6] shadow-md" aria-label="Farm view controls">
       <button className="min-h-9 min-w-9 rounded-lg font-black disabled:opacity-40" aria-label="Zoom out" disabled={zoom<=1} onClick={()=>zoomBy(1/1.4)}>−</button>
       <button className="min-h-9 min-w-10 rounded-lg" aria-label={ft('Show whole farm')} title={ft('Show whole farm')}

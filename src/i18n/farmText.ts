@@ -68,6 +68,7 @@ const bn:Record<string,string>={
   'Send a rover':'রোভার পাঠান','Work manually':'নিজে কাজ করুন','plots':'জমির খণ্ড','fuel coins':'জ্বালানির কয়েন','seed coins':'বীজের কয়েন',
   'Manage building':'ভবন পরিচালনা করুন','Upgrade':'উন্নত করুন','Level':'স্তর','Under construction':'নির্মাণ চলছে',
   'Estimated payout':'আনুমানিক প্রাপ্তি',
+  'Rain':'বৃষ্টি','Hot and dry':'গরম ও শুষ্ক','Clear weather':'পরিষ্কার আবহাওয়া',
   'New building':'নতুন ভবন','My designs':'আমার নকশা','Build another':'আরেকটি তৈরি করুন',
   'Irrigation station':'সেচকেন্দ্র','Harvest shed':'ফসল সংগ্রহশালা','Grain silo':'শস্যভাণ্ডার',
   'Produce workshop':'উৎপাদন কর্মশালা','Ready':'প্রস্তুত','Move or rotate':'সরান বা ঘোরান',

@@ -2,6 +2,8 @@
 config_version=5
 [application]
 config/name="AgriFarma 3D Farm"
+boot_splash/show_image=false
+boot_splash/bg_color=Color(0.1412, 0.2353, 0.1882, 1)
 run/main_scene="res://field.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 [display]

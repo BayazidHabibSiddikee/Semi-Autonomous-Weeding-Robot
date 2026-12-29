@@ -92,6 +92,9 @@ export default function Farm3D({ onOpenLearn, onUseLight }: { onOpenLearn: () =>
         <button className="rounded-xl bg-[#edc45e] px-4 py-3 font-bold text-[#203829]" onClick={onUseLight}>Review the latest save</button>
       </div>}
       {!loaded && <div role="status" className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-[#243c30] p-4 text-center text-white">
+        <img src={`${import.meta.env.BASE_URL}farm-game/farm-loading.svg`} alt=""
+          className="max-h-[36%] w-full max-w-md object-contain"/>
+        <h2 className="text-2xl font-black text-[#fff1c6]">AgriFarma</h2>
         <p>{loadError ? 'The 3D farm could not start on this device.' : 'Loading the 3D farm…'}</p>
         <button type="button" className="rounded-xl bg-[#edc45e] px-4 py-2 font-bold text-[#203b29]" onClick={onUseLight}>
           Open lightweight farm
