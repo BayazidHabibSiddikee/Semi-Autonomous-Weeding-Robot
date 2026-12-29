@@ -1319,6 +1319,21 @@ func _open_more() -> void:
 		return
 	overlay.anchor_top = 0.30 if portrait else 0.22
 	overlay.anchor_bottom = 0.96 if portrait else 0.72
+	var shift := career.tend_plan()
+	var jobs := int(int(shift.harvest)>0)+int(int(shift.water)>0)+int(shift.seeds.size()>0)
+	if career.level() >= 2 and jobs > 1:
+		var tend := _button("Tend farm · %d seed coins" % int(shift.cost))
+		tend.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		tend.tooltip_text = "Harvest %d · Water %d · Plant %d" % [shift.harvest,shift.water,shift.seeds.size()]
+		tend.pressed.connect(func() -> void:
+			_close_workshop()
+			var note := career.tend_farm()
+			career.save_game()
+			_focus_next_task(true)
+			_refresh(note)
+		)
+		overlay_body.add_child(tend)
+		overlay_body.add_child(_catalog_label("Harvest %d · Water %d · Plant %d" % [shift.harvest,shift.water,shift.seeds.size()]))
 	var studio := _button("Studio")
 	studio.pressed.connect(func() -> void:
 		_close_workshop()

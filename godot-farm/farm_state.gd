@@ -416,6 +416,32 @@ func work_plots(state: String) -> String:
 		count += 1
 	return ("%s %d plot(s)." % ["Watered" if state == "planted" else "Harvested",count]) if count > 0 else "No plots need that work."
 
+## Quote the current plots only; newly harvested plots wait for the next shift.
+func tend_plan() -> Dictionary:
+	var ripe: int = plots.count("ripe")
+	var planted: int = plots.count("planted")
+	var first := -1
+	for i in range(plots.size()):
+		if plots[i] == "empty" and seed_cost(i) <= coins:
+			first = i
+			break
+	var seeds: Array[int] = planting_plan(first)
+	var cost := 0
+	for index in seeds:
+		cost += seed_cost(index)
+	return {"harvest":ripe,"water":planted,"seeds":seeds,"cost":cost}
+
+func tend_farm() -> String:
+	var plan := tend_plan()
+	var total := int(plan.harvest)+int(plan.water)+int(plan.seeds.size())
+	if total == 0:
+		return "No affordable farm work is ready."
+	work_plots("ripe")
+	work_plots("planted")
+	for index in plan.seeds:
+		plant(index)
+	return "Tended %d plots · %d seed coins." % [total,int(plan.cost)]
+
 func water(index: int) -> String:
 	if plots[index] != "planted":
 		return "Plant seeds first."
