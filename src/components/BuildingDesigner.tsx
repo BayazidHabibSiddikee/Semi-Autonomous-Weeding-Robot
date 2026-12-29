@@ -17,8 +17,8 @@ function starterDraft(kind:BuildingKind,coins:number):Draft {
 }
 
 /** Choose a purpose, then assemble a building before choosing its yard position. */
-export default function BuildingDesigner({kinds,coins,farmLevel,suggested,initialKind,initialPlan,disabled,onBack,onPlace,onSavePlan,plans=[]}: {
-  kinds:BuildingKind[];coins:number;farmLevel:number;suggested?:BuildingKind;disabled:boolean;
+export default function BuildingDesigner({kinds,coins,farmLevel,suggested,suggestionReason,initialKind,initialPlan,disabled,onBack,onPlace,onSavePlan,plans=[]}: {
+  kinds:BuildingKind[];coins:number;farmLevel:number;suggested?:BuildingKind;suggestionReason?:string;disabled:boolean;
   initialKind?:BuildingKind;initialPlan?:BuildPlan;onBack?:()=>void;
   onPlace:(draft:Draft,name:string)=>void;
   onSavePlan?:(plan:BuildPlan,replace?:number)=>boolean; plans?:BuildPlan[];
@@ -53,8 +53,14 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,initia
           <span className="min-w-0 flex-1"><strong className="mt-1 block">{ft(BUILDINGS[kind].name)}</strong>
           <span className="block text-xs">{ft(BUILD_EFFECTS[kind][0])}</span>
           <span className="mt-1 block text-sm font-bold">{farmLevel<BUILDINGS[kind].level
-            ?`${ft('Unlock at level')} ${BUILDINGS[kind].level}`: `${ft(`${BUILDINGS[kind].cost} coins`)} · →`}</span>
-          {featured && <span className="text-xs font-bold text-[#36543a]">{ft('Suggested')} · {ft('Design')}</span>}</span>
+            ?`${ft('Unlock at level')} ${BUILDINGS[kind].level}`: `${ft(`${BUILDINGS[kind].cost} coins`)}`}</span>
+          <span className="text-xs font-bold text-[#36543a]">{featured && <>{ft('Suggested')} · </>}{ft('Design')} →</span></span>
+        </button>
+        {featured && suggestionReason && <p className="mt-1 text-xs font-semibold text-[#36543a]">{ft(suggestionReason)}</p>}
+        <button type="button" className={primary+' mt-2'}
+          disabled={disabled || farmLevel<BUILDINGS[kind].level || coins<BUILDINGS[kind].cost}
+          onClick={()=>onPlace({kind,paint:'original',modules:[],rotation:0},'')}>
+          {ft('Place basic')} · {BUILDINGS[kind].cost} {ft('coins')}
         </button>
       </article>;
   }

@@ -957,6 +957,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     .sort((a,b)=>b.score-a.score);
   const availableBuildings=buildingChoices.filter(({spec})=>level(c)>=spec.level);
   const suggestedBuilding=availableBuildings.find(({spec})=>c.coins>=spec.cost)?.kind;
+  const suggestionReason=suggestedBuilding ? ({
+    irrigation:c.plots.includes('planted')?'Water your planted crops together.':'Water several plots with one action.',
+    harvest:c.plots.includes('ripe')?'Collect your ripe crops together.':'Collect ripe plots with one action.',
+    silo:'Increase the price of crops you sell.',
+    workshop:'Turn crops into products you can name and sell.',
+  } as Record<BuildingKind,string>)[suggestedBuilding] : undefined;
   const selectedUpgrade=selectedBuilding ? upgradeQuote(view,selectedBuilding) : null;
   const selectedParts=selectedBuilding?.modules??(typeof selectedBuilding?.module==='string' && selectedBuilding.module?[selectedBuilding.module]:[]);
   const editQuote=editDraft ? buildingEditQuote(view,editDraft.slot,editDraft.modules,editDraft.paint) : null;
@@ -1482,7 +1488,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           {buildPoint && <p className="text-sm text-[#536444]">{ft('Choose a building for this yard spot.')}</p>}
           {level(c)<2 && <button className={primary} onClick={()=>setSheet('path')}>{ft('See farm progress')}</button>}
           <BuildingDesigner kinds={buildingChoices.map(({kind})=>kind)} coins={c.coins} farmLevel={level(c)}
-            suggested={suggestedBuilding} disabled={save.conflict || !save.available}
+            suggested={suggestedBuilding} suggestionReason={suggestionReason} disabled={save.conflict || !save.available}
             plans={c.build_plans} onSavePlan={(plan,replace)=>act({type:'planSave',plan,replace})}
             onPlace={(draft,name)=>beginPlacement(draft,name)}/>
           {((c.build_plans?.length??0)>0 || recentDesigns.length>0) && <details className="rounded-xl bg-[#e0e8c8] p-3">
