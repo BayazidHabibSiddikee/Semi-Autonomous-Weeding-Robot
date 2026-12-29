@@ -1501,7 +1501,17 @@ func _jar_piece(parent: Control, at: Vector2, extent: Vector2, color: Color, rad
 	parent.add_child(piece)
 	return piece
 
-func _blend_jar(mix: Array, pack: String, label: String) -> Control:
+func _jar_name(value: String, branded: bool) -> String:
+	var title := value.strip_edges().replace("\n"," ")
+	var width := 9 if branded else 6
+	if title.length() <= width:
+		return title
+	var space := title.rfind(" ",width)
+	var split := space if space > 0 else width
+	var rest := title.substr(split+1 if space > 0 else split).strip_edges()
+	return title.left(split) + "\n" + (rest.left(width-1)+"…" if rest.length() > width else rest)
+
+func _blend_jar(mix: Array, pack: String, label: String, product_name: String = "") -> Control:
 	var jar := Control.new()
 	jar.custom_minimum_size = Vector2(66,82)
 	jar.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1521,6 +1531,19 @@ func _blend_jar(mix: Array, pack: String, label: String) -> Control:
 	var tint := Color(str(Career.BLEND_LABELS[career.clean_blend_label(label)])) if pack == "branded" else Color("#a88a55")
 	_jar_piece(jar,Vector2(14,6),Vector2(38,12),tint,3)
 	_jar_piece(jar,Vector2(15,40),Vector2(36,15),tint if pack == "branded" else Color("#f4e6b8"),3)
+	var printed := Label.new()
+	printed.name = "ProductName"
+	printed.position = Vector2(16,40)
+	printed.size = Vector2(34,15)
+	printed.text = _jar_name(product_name,pack == "branded")
+	printed.clip_text = true
+	printed.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	printed.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	printed.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	printed.add_theme_font_size_override("font_size",6)
+	printed.add_theme_color_override("font_color",Color("#fff1c6") if pack == "branded" else Color("#534527"))
+	printed.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	jar.add_child(printed)
 	return jar
 
 func _fill_blend_workshop() -> void:
@@ -1573,8 +1596,9 @@ func _fill_blend_workshop() -> void:
 	if career.has_building("workshop"):
 		var preview := HBoxContainer.new()
 		overlay_body.add_child(preview)
-		preview.add_child(_blend_jar(blend_draft_mix,blend_draft_pack,blend_draft_label))
-		var preview_text := _catalog_label("Your product · %d crates" % _blend_draft_units())
+		var preview_jar := _blend_jar(blend_draft_mix,blend_draft_pack,blend_draft_label,blend_draft_name)
+		preview.add_child(preview_jar)
+		var preview_text := _catalog_label("%s · %d crates" % [blend_draft_name,_blend_draft_units()])
 		preview_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		preview.add_child(preview_text)
 		var library := _button("Saved recipes · %d" % career.blend_recipes.size())
@@ -1641,7 +1665,11 @@ func _fill_blend_workshop() -> void:
 		name_field.placeholder_text = "Name your blend"
 		name_field.max_length = 24
 		name_field.text = blend_draft_name
-		name_field.text_changed.connect(func(value: String) -> void: blend_draft_name = value)
+		name_field.text_changed.connect(func(value: String) -> void:
+			blend_draft_name = value
+			(preview_jar.get_node("ProductName") as Label).text = _jar_name(value,blend_draft_pack == "branded")
+			preview_text.text = "%s · %d crates" % [value if not value.is_empty() else "Your product",_blend_draft_units()]
+		)
 		overlay_body.add_child(name_field)
 		var packaging := _button(("Hide packaging" if blend_options_open else "Packaging") + " · " + ("Branded jar" if blend_draft_pack == "branded" else "Standard jar"))
 		packaging.pressed.connect(func() -> void:
@@ -1729,7 +1757,12 @@ func _fill_blend_workshop() -> void:
 				if int(lot.mix[crop]) > 0:
 					ingredients.append("%d %s" % [int(lot.mix[crop]),Career.CROP_NAMES[crop]])
 			var packaging := "%s label" % career.clean_blend_label(lot.get("label","forest")).capitalize() if lot.get("pack","") == "branded" else "Standard jar"
-			overlay_body.add_child(_catalog_label("%s · %s · %s" % [lot.name,packaging,", ".join(ingredients)]))
+			var product_row := HBoxContainer.new()
+			overlay_body.add_child(product_row)
+			product_row.add_child(_blend_jar(lot.mix,str(lot.get("pack","standard")),str(lot.get("label","forest")),str(lot.name)))
+			var product_caption := _catalog_label("%s · %s · %s" % [lot.name,packaging,", ".join(ingredients)])
+			product_caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			product_row.add_child(product_caption)
 			if career.matches_blend_request(lot):
 				var deliver := _button("Deliver to buyer · %d coins" % int(career.blend_request_sale(lot).net))
 				deliver.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))

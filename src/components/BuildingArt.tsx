@@ -61,7 +61,7 @@ export default function BuildingArt({kind,paint='original',modules=[],level=1,st
       <path d="M-20 16l18 8 17-8-18-8Z" fill="#c49b61" stroke="#705133" strokeWidth="1.5"/>
       <path d="M-20 16v5l18 8 17-8v-5l-17 8Z" fill="#92683c" stroke="#705133" strokeWidth="1.5"/>
       {stock.slice(0,3).map((lot,i)=><g key={i} transform={`translate(${-19+i*9} ${3+i*2})`}>
-        <BlendPreview mix={lot.mix} pack={lot.pack} label={lot.label} className="h-5 w-5"/>
+        <BlendPreview mix={lot.mix} pack={lot.pack} label={lot.label} name={lot.name} className="h-5 w-5"/>
       </g>)}
     </g>}
   </g>;

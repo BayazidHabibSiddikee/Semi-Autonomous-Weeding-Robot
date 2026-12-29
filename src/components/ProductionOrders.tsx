@@ -15,7 +15,7 @@ export default function ProductionOrders({career,disabled,onAction}:{
       const buyer=matchesBlendRequest(career,job.lot) && (career.blend_lots?.length??0)+job.count<=12;
       return <article key={`${job.ready_at}-${index}`} className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
         <div className="flex items-center gap-3">
-          <BlendPreview mix={job.lot.mix} pack={job.lot.pack} label={job.lot.label} className="h-14 w-14 shrink-0"/>
+          <BlendPreview mix={job.lot.mix} pack={job.lot.pack} label={job.lot.label} name={job.lot.name} className="h-14 w-14 shrink-0"/>
           <div><strong className="block">{job.lot.name} · {job.count}</strong>
             <span className="text-sm" role="status">{seconds?`${ft('Finishes in')} ${seconds}s`:ft('Ready to collect')}</span></div>
         </div>

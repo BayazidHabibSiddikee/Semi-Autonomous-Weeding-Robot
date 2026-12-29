@@ -61,7 +61,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
   }
   if(queued) return <section className="grid gap-3" aria-label={ft('Production started')}>
     <div className="flex items-center gap-3 rounded-xl bg-[#e0e8c8] p-3" role="status">
-      <BlendPreview mix={queued.mix} pack={queued.pack} label={queued.label} className="h-24 w-20 shrink-0"/>
+      <BlendPreview mix={queued.mix} pack={queued.pack} label={queued.label} name={queued.name} className="h-24 w-20 shrink-0"/>
       <div><p className="text-sm font-bold">{ft('Production started')}</p>
         <h3 className="text-xl font-black">{queued.name}</h3>
         <p className="text-sm">{describe(queued.mix,ft)} · {queued.count} {ft('batches')}</p></div>
@@ -107,7 +107,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
     </>}
     {page==='make' && step==='edit' && <>
       <div className="flex items-center gap-3 rounded-xl bg-[#e0e8c8] p-2">
-        <BlendPreview mix={mix} pack={pack} label={label} className="h-24 w-20 shrink-0"/>
+        <BlendPreview mix={mix} pack={pack} label={label} name={name} className="h-24 w-20 shrink-0"/>
         <div><h3 className="text-xl font-black">{ft('Mix your product')}</h3>
           <p className="text-sm">{describe(mix,ft)||ft('Add crops to fill the jar.')}</p></div>
       </div>
@@ -179,7 +179,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
       <h3 className="text-xl font-black">{ft('Finished batches')}</h3>
       {!lots.length && <p>No batches yet. Make a product to fill your stock.</p>}
       {lots.map((lot,i)=><div key={i} className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
-        <div className="flex items-center gap-2"><BlendPreview mix={lot.mix} pack={lot.pack} label={lot.label} className="h-14 w-14"/>
+        <div className="flex items-center gap-2"><BlendPreview mix={lot.mix} pack={lot.pack} label={lot.label} name={lot.name} className="h-14 w-14"/>
           <div><strong className="block">{lot.name}</strong><span className="text-sm">{describe(lot.mix,ft)}</span></div></div>
         <button className={primary} disabled={disabled} onClick={()=>{
           if(onAction({type:'blendSell',index:i})) setNotice(`Sold ${lot.name}.`);
@@ -191,7 +191,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
       <h3 className="text-xl font-black">{ft('Saved recipes')}</h3>
       {!recipes.length && <p>Save a mix while editing to reuse it later.</p>}
       {recipes.map((r,i)=><div key={i} className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
-        <div className="flex items-center gap-2"><BlendPreview mix={r.mix} pack={r.pack} label={r.label} className="h-14 w-14"/>
+        <div className="flex items-center gap-2"><BlendPreview mix={r.mix} pack={r.pack} label={r.label} name={r.name} className="h-14 w-14"/>
           <div><strong className="block">{r.name}</strong><span className="text-sm">{describe(r.mix,ft)} · {ft(r.pack==='branded'?'Branded jar':'Standard jar')}</span></div></div>
         <div className="flex gap-2"><button className={primary} onClick={()=>choose(r.name,r.mix,r.pack,r.label)}>{ft('Use recipe')}</button>
           <button className={control} disabled={disabled} onClick={()=>onAction({type:'blendDelete',index:i})}>{ft('Remove')}</button></div>

@@ -50,7 +50,7 @@ function ReadyProduction({career,disabled,onCollect,onStore,onBuyer}: {
   if(!job) return null;
   const buyer=matchesBlendRequest(career,job.lot), room=(career.blend_lots?.length??0)+job.count<=12;
   return <section aria-label={ft('Ready to collect')} className="flex flex-wrap items-center gap-2 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829]">
-    <BlendPreview mix={job.lot.mix} pack={job.lot.pack} label={job.lot.label} className="h-14 w-14 shrink-0"/>
+    <BlendPreview mix={job.lot.mix} pack={job.lot.pack} label={job.lot.label} name={job.lot.name} className="h-14 w-14 shrink-0"/>
     <div className="min-w-0 flex-1"><p className="text-xs font-bold">{ft('Ready to collect')}</p>
       <p className="font-black">{job.lot.name} · {job.count}</p></div>
     {buyer && room && <button className={primary} disabled={disabled} onClick={()=>onBuyer(index)}>{ft('Collect for buyer')}</button>}
