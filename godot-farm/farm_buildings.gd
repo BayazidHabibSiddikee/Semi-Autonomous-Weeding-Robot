@@ -38,21 +38,38 @@ static func add_product_display(root: Node3D, lots: Array) -> void:
 		Models.cylinder(root,0.085,0.22,Vector3(x,0.29,0.91),body)
 		Models.cylinder(root,0.09,0.045,Vector3(x,0.42,0.91),lid)
 
-static func scaffold() -> Node3D:
+## Construction advances from foundation to frame to roof. Upgrades keep the
+## original building and use an exterior scaffold instead.
+static func scaffold(stage: int = 2, upgrading: bool = false) -> Node3D:
 	var root := Node3D.new()
 	var concrete := Models.surface(Models.material(Color("#b7b5a7"),0.92),"track-gravel.png","track-normal.png",0.35)
 	var wood := Models.surface(Models.material(Color.WHITE,0.88),"timber-albedo.png","wood-normal.png",0.55)
 	var brace := Models.material(Color("#e2b45f"),0.8)
-	Models.box(root,Vector3(1.85,0.13,1.65),Vector3(0,0.04,0),concrete)
-	for x in [-0.80,0.80]:
-		for z in [-0.70,0.70]:
+	if not upgrading:
+		Models.box(root,Vector3(1.85,0.13,1.65),Vector3(0,0.04,0),concrete)
+	if stage == 0:
+		# Stacked supplies mark the first phase.
+		for i in range(3):
+			Models.box(root,Vector3(0.25,0.09,0.58) if upgrading else Vector3(0.58,0.09,0.25),Vector3(1.03 if upgrading else 0,0.15+i*0.09,0),brace)
+		return root
+	var edge_x := 1.02 if upgrading else 0.80
+	var edge_z := 0.87 if upgrading else 0.70
+	for x in [-edge_x,edge_x]:
+		for z in [-edge_z,edge_z]:
 			Models.box(root,Vector3(0.10,1.35,0.10),Vector3(x,0.70,z),wood)
-		for y in [0.48,1.12]:
-			Models.box(root,Vector3(0.08,0.08,1.45),Vector3(x,y,0),wood)
-	for z in [-0.70,0.70]:
-		Models.box(root,Vector3(1.65,0.08,0.08),Vector3(0,1.12,z),wood)
-	for x in [-0.48,0,0.48]:
-		Models.box(root,Vector3(0.34,0.16,1.12),Vector3(x,0.20,0),brace)
+		Models.box(root,Vector3(0.08,0.08,edge_z*2.0+0.05),Vector3(x,0.48,0),wood)
+		if stage >= 2:
+			Models.box(root,Vector3(0.08,0.08,edge_z*2.0+0.05),Vector3(x,1.12,0),wood)
+	for z in [-edge_z,edge_z]:
+		Models.box(root,Vector3(edge_x*2.0+0.05,0.08,0.08),Vector3(0,1.12,z),wood)
+	if stage >= 2 and not upgrading:
+		for z in [-0.65,0,0.65]:
+			for side in [-1,1]:
+				var beam := Models.box(root,Vector3(0.92,0.07,0.08),Vector3(side*0.40,1.43,z),wood)
+				beam.rotation.z = -side*0.28
+	elif stage >= 2:
+		for x in [-edge_x,edge_x]:
+			Models.box(root,Vector3(0.20,0.06,edge_z*2.0),Vector3(x,1.15,0),brace)
 	return root
 
 ## Attach a compact, visible fitting to the building's local coordinates.

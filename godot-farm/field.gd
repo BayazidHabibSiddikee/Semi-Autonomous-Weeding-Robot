@@ -284,6 +284,7 @@ const FEEDBACK_COLORS := {
 	"harvest":Color("#f1b74b"),"expand":Color("#a5dd82"),"sale":Color("#f4d46a")
 }
 var building_key := ""
+var construction_stage_key := ""
 var building_models: Dictionary = {}
 var production_rotors: Array[Node3D] = []
 var build_button: Button
@@ -2405,6 +2406,24 @@ func _project_clock(slot: int) -> String:
 	var seconds: int = career.project_seconds(slot)
 	return "%d:%02d" % [floori(float(seconds)/60.0),seconds%60]
 
+func _project_phase(building: Dictionary) -> String:
+	var names := ["Setup","Fitting","Finishing"] if int(building.get("level",0)) > 0 else ["Foundation","Frame","Finishing"]
+	return names[career.project_stage(building)]
+
+func _project_tag_text(slot: int) -> String:
+	var index := career.slot_building(slot)
+	if index < 0:
+		return ""
+	return "%s · %s" % [_project_phase(career.buildings[index]),_project_clock(slot)]
+
+func _construction_stages() -> String:
+	var now := Time.get_unix_time_from_system()
+	var key := ""
+	for building in career.buildings:
+		if int(building.get("days_left",0)) > 0:
+			key += "%d:%d;" % [int(building.slot),career.project_stage(building,now)]
+	return key
+
 ## Move each plant around its own root. Update in batches at 15 Hz to limit uploads.
 func _update_crop_motion(delta: float) -> void:
 	crop_motion_clock = fmod(crop_motion_clock + delta, 3600.0)
@@ -2487,10 +2506,12 @@ func _process(delta: float) -> void:
 				_draw_placement()
 			if catalog_open and is_instance_valid(overlay_body):
 				_fill_build_catalog()
+		if _construction_stages() != construction_stage_key:
+			_draw_buildings()
 		for slot in project_tags:
 			var tag: Label3D = project_tags[slot]
 			if is_instance_valid(tag) and not tag.is_queued_for_deletion():
-				tag.text = _project_clock(int(slot))
+				tag.text = _project_tag_text(int(slot))
 		for slot in catalog_project_tags:
 			var tag: Label = catalog_project_tags[slot]
 			if is_instance_valid(tag) and not tag.is_queued_for_deletion():
@@ -2774,7 +2795,7 @@ func _update_hud(note: String = "") -> void:
 			var pending := int(building.get("days_left",0)) > 0
 			var title := str(building.get("name",""))
 			instruction.text = "%s · Lv %d" % [title if not title.is_empty() else Career.BUILDINGS[kind].name,current]
-			message.text = _project_clock(selected_building_slot) if pending else career.building_effect(kind,current)
+			message.text = _project_tag_text(selected_building_slot) if pending else career.building_effect(kind,current)
 			building_manage_button.visible = not pending
 			if not pending and kind in ["workshop","silo"] and career.logistics_neighbor(kind,career.building_position(selected_building_slot),selected_building_slot) >= 0:
 				message.text += " · Transfer route linked"
@@ -3574,7 +3595,8 @@ func _ready_blend_orders() -> int:
 
 func _draw_buildings() -> void:
 	var ready := _ready_blend_orders()
-	var key := JSON.stringify(career.buildings) + str(career.level()) + str(career.yard_expansions) + JSON.stringify(career.blend_lots) + JSON.stringify(career.blend_jobs) + str(ready)
+	construction_stage_key = _construction_stages()
+	var key := JSON.stringify(career.buildings) + str(career.level()) + str(career.yard_expansions) + JSON.stringify(career.blend_lots) + JSON.stringify(career.blend_jobs) + str(ready) + construction_stage_key
 	if key == building_key:
 		return
 	building_key = key
@@ -3612,7 +3634,15 @@ func _draw_buildings() -> void:
 	var displayed_production := false
 	for item in career.buildings:
 		var days_left := int(item.get("days_left",0))
-		var model := Buildings.scaffold() if days_left > 0 else Buildings.create(str(item.kind),str(item.get("paint","original")),int(item.get("level",1)))
+		var current := int(item.get("level",0))
+		var model: Node3D
+		if days_left > 0 and current == 0:
+			model = Buildings.scaffold(career.project_stage(item))
+		else:
+			model = Buildings.create(str(item.kind),str(item.get("paint","original")),maxi(1,current))
+			if days_left > 0:
+				_add_build_fittings(model,item)
+				model.add_child(Buildings.scaffold(career.project_stage(item),true))
 		if str(item.kind) == "workshop" and days_left == 0 and not displayed_products and not career.blend_lots.is_empty():
 			Buildings.add_product_display(model,career.blend_lots)
 			displayed_products = true
@@ -3625,13 +3655,13 @@ func _draw_buildings() -> void:
 			model.hide()
 		if days_left > 0:
 			var tag := Label3D.new()
-			tag.text = _project_clock(int(item.slot))
+			tag.text = _project_tag_text(int(item.slot))
 			project_tags[int(item.slot)] = tag
-			tag.font_size = 32
-			tag.pixel_size = 0.009
+			tag.font_size = 24
+			tag.pixel_size = 0.0075
 			tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 			tag.modulate = Color("#fff1c6")
-			tag.position = model.position+Vector3.UP*1.55
+			tag.position = model.position+Vector3.UP*(1.95 if current > 0 else 1.55)
 			building_root.add_child(tag)
 			continue
 		_add_build_fittings(model,item)
@@ -4787,15 +4817,21 @@ func _draw_placement() -> void:
 	# Keep the building visible while blocked so it can be dragged back.
 	var index := career._building_at(build_kind,build_source_slot) if build_moving else -1
 	var scaffold := index >= 0 and int(career.buildings[index].get("days_left",0)) > 0
+	var current := int(career.buildings[index].get("level",1)) if index >= 0 else 1
+	var stage := career.project_stage(career.buildings[index]) if scaffold else 2
 	var modules: Array = career.building_modules(career.buildings[index]) if build_moving and index >= 0 else build_parts
-	var key := str([build_kind,build_paint,scaffold,modules])
+	var key := str([build_kind,build_paint,scaffold,current,stage,modules])
 	if not is_instance_valid(placement_model) or key != placement_model_key:
 		if is_instance_valid(placement_model):
 			placement_root.remove_child(placement_model)
 			placement_model.queue_free()
-		placement_model = Buildings.scaffold() if scaffold else Buildings.create(build_kind,build_paint)
-		if not scaffold:
+		if scaffold and current == 0:
+			placement_model = Buildings.scaffold(stage)
+		else:
+			placement_model = Buildings.create(build_kind,build_paint,maxi(1,current))
 			_add_build_fittings(placement_model,{"kind":build_kind,"modules":modules})
+			if scaffold:
+				placement_model.add_child(Buildings.scaffold(stage,true))
 		placement_root.add_child(placement_model)
 		placement_model_key = key
 	placement_model.position = _yard_world(build_position)+Vector3.UP*0.04
