@@ -541,13 +541,15 @@ func sale_quote(crop: int = -1, on_day: int = -1) -> Dictionary:
 	if crop < 0:
 		count += remaining
 		gross += floori(float(remaining*market_price_numerator(0,on_day))/10000.0)
+	return settle_sale(gross + floori(float(gross)*crop_sale_bonus()),count)
+
+func crop_sale_bonus() -> float:
 	var silo_bonus := 0.0
 	for building in buildings:
 		if building.kind == "silo" and int(building.level) > 0:
 			silo_bonus += 0.05 + 0.05 * int(building.level)
 	silo_bonus += 0.03 * module_count(["sorter","dryer"])
-	gross += floori(float(gross)*minf(0.50,silo_bonus))
-	return settle_sale(gross,count)
+	return minf(0.50,silo_bonus)
 
 func settle_sale(gross: int, count: int) -> Dictionary:
 	var tax := ceili(float(gross)*float(region_rates().tax)/100.0)
@@ -589,25 +591,32 @@ func blend_available(crop: int) -> int:
 		stock -= mini(stock,int(crop_delivery.units))
 	return stock
 
-## Suggest a useful starting mix from unreserved stock. The player can edit it.
-func suggest_blend_mix() -> Array:
-	var crops: Array[int] = []
-	for crop in range(CROP_NAMES.size()):
-		if blend_available(crop) > 0:
-			crops.append(crop)
-	if crops.size() < 2:
-		return []
-	crops.sort_custom(func(a: int, b: int) -> bool:
-		var stock_a := blend_available(a)
-		var stock_b := blend_available(b)
-		return stock_a > stock_b if stock_a != stock_b else a < b
-	)
-	var mix: Array = []
-	mix.resize(CROP_NAMES.size())
-	mix.fill(0)
-	for crop in crops.slice(0,2):
-		mix[crop] = mini(3,blend_available(crop))
-	return mix
+## Compare every available recipe with selling the same crops directly.
+func suggest_blend_mix(pack: String = "standard") -> Array:
+	var best: Array = []
+	var best_gain := -2147483648
+	for tomato in range(mini(3,blend_available(0))+1):
+		for beans in range(mini(3,blend_available(1))+1):
+			for rice in range(mini(3,blend_available(2))+1):
+				var mix := [tomato,beans,rice]
+				var quote := blend_quote(mix,pack)
+				if quote.is_empty() or not bool(quote.available) or int(quote.fee) > coins:
+					continue
+				var gain := int(quote.extra_value)
+				if gain > best_gain:
+					best_gain = gain
+					best = mix
+	return best
+
+func raw_mix_sale(mix: Array) -> Dictionary:
+	var gross := 0
+	var count := 0
+	for crop in range(mix.size()):
+		var units := int(mix[crop])
+		count += units
+		gross += floori(float(units*market_price_numerator(crop))/10000.0)
+	gross += floori(float(gross)*crop_sale_bonus())
+	return settle_sale(gross,count)
 
 ## The preferred crop rotates by day and region, matching the web farm.
 func blend_demand(mix: Array = []) -> Dictionary:
@@ -644,7 +653,11 @@ func blend_quote(mix: Array, pack: String = "standard") -> Dictionary:
 	var gross := ceili(float((value+fee*10000)*((135 if level_value >= 3 else 125)+int(demand.bonus)))/1000000.0)
 	if pack == "branded":
 		gross = ceili(float(gross*108)/100.0)
-	return {"units":units,"fee":fee,"gross":gross,"demand":demand,"available":available,"sale":settle_sale(gross,units)}
+	var sale := settle_sale(gross,units)
+	var raw := raw_mix_sale(mix)
+	# Debt repayment also increases the player's net value.
+	var extra := int(sale.net)+int(sale.repayment)-fee-int(raw.net)-int(raw.repayment)
+	return {"units":units,"fee":fee,"gross":gross,"demand":demand,"available":available,"sale":sale,"extra_value":extra}
 
 ## Recipes are reusable designs; saving one never consumes crops or coins.
 func clean_blend_label(value: Variant) -> String:

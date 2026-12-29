@@ -1495,19 +1495,19 @@ func _fill_blend_workshop() -> void:
 		)
 		overlay_body.add_child(library)
 		overlay_body.add_child(_catalog_label("Create a blend · choose at least two crops, up to six crates."))
-		var suggestion: Array = career.suggest_blend_mix()
+		var suggestion: Array = career.suggest_blend_mix(blend_draft_pack)
 		var demand: Dictionary = career.blend_demand()
 		overlay_body.add_child(_catalog_label("Today's buyers favor %s · up to 12%% extra on base value." % Career.CROP_NAMES[int(demand.crop)]))
-		var fill := _button("Fill from harvest")
+		var fill := _button("Suggest best mix")
 		fill.disabled = suggestion.is_empty()
-		fill.tooltip_text = "Use available crops, then adjust the amounts below."
+		fill.tooltip_text = "Compare available recipes with selling the crops directly."
 		fill.pressed.connect(func() -> void:
 			blend_draft_mix = suggestion.duplicate()
 			if blend_draft_name == "Farm blend":
 				blend_draft_name = _suggest_blend_name(suggestion)
 			blend_notice = "Mix filled from available harvest."
 			_fill_blend_workshop()
-			var target := _find_page_button(overlay_body,"Fill from harvest")
+			var target := _find_page_button(overlay_body,"Suggest best mix")
 			if target != null:
 				target.grab_focus()
 		)
@@ -1604,6 +1604,8 @@ func _fill_blend_workshop() -> void:
 		var quote: Dictionary = career.blend_quote(blend_draft_mix,blend_draft_pack)
 		if not quote.is_empty():
 			overlay_body.add_child(_catalog_label("Processing: %d coins · Estimated sale: %d after tax and debt." % [quote.fee,quote.sale.net]))
+			var gain := int(quote.extra_value)
+			overlay_body.add_child(_catalog_label("%s %d coins in value compared with selling these crops raw." % ["Gain" if gain >= 0 else "Lose",absi(gain)]))
 			overlay_body.add_child(_catalog_label("Buyer bonus: +%d%% of base value." % int(quote.demand.bonus)))
 			if not bool(quote.available):
 				overlay_body.add_child(_catalog_label("Harvest more crops or reduce the mix. Delivery crops are reserved."))
