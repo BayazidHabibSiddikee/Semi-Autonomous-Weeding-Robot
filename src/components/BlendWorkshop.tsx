@@ -28,7 +28,7 @@ function quickRecipe(career:FarmCareer) {
   return {name:best.mix.map((n,i)=>n?CROPS[i]:'').filter(Boolean).slice(0,2).join(' ')+' blend',mix:best.mix,pack:'standard' as BlendPack,label:'forest' as BlendLabel};
 }
 
-export default function BlendWorkshop({career,disabled,onAction,onMade,quickStart=false}: {career:FarmCareer;disabled:boolean;onAction:(a:FarmAction)=>boolean;onMade?:()=>void;quickStart?:boolean}) {
+export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,quickStart=false}: {career:FarmCareer;disabled:boolean;onAction:(a:FarmAction)=>boolean;onMade?:()=>void;onDone?:()=>void;quickStart?:boolean}) {
   const ft=useFarmText();
   const [starter]=useState(()=>quickStart?quickRecipe(career):null);
   const [page,setPage]=useState<Page>('make');
@@ -39,6 +39,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,quickStar
   const [pack,setPack]=useState<BlendPack>(starter?.pack ?? (career.blend_pack==='branded'?'branded':'standard'));
   const [label,setLabel]=useState<BlendLabel>(starter?.label ?? cleanBlendLabel(career.blend_label));
   const [notice,setNotice]=useState('');
+  const [receipt,setReceipt]=useState<{name:string;mix:number[];pack:BlendPack;label:BlendLabel;count:number;received:number;fee:number}|null>(null);
   const quote=blendQuote(career,mix,pack), lots=career.blend_lots ?? [], recipes=career.blend_recipes ?? [];
   const stock=CROPS.map((_,i)=>blendAvailable(career,i));
   const capacity=quote?Math.max(0,Math.min(12,Math.floor(career.coins/quote.fee),
@@ -52,13 +53,34 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,quickStar
   }
   function change(i:number,delta:number) {setMix(old=>old.map((n,k)=>k===i?n+delta:n));}
   function make(sellNow=false) {
+    let debt=career.debt, received=0;
+    if(sellNow && quote) for(let i=0;i<batches;i++) {
+      const sale=blendSettlement({...career,debt},quote.gross);
+      received+=sale.net;debt-=sale.repayment;
+    }
     if(onAction({type:'blendMake',name,mix,pack,label,count:batches,sellNow})) {
-      if(sellNow) {setNotice('Product made and sold.');setStep('choose');return;}
+      if(sellNow) {
+        if(quickStart && quote) setReceipt({name,mix:[...mix],pack,label,count:batches,received,fee:quote.fee*batches});
+        else {setNotice('Product made and sold.');setStep('choose');}
+        return;
+      }
       setNotice('Batch made. Sell it from your stock when you are ready.');
       setPage('stock');setStep('choose');
       onMade?.();
     }
   }
+  if(receipt) return <section className="grid gap-3" aria-label={ft('Sale receipt')}>
+    <div className="flex items-center gap-3 rounded-xl bg-[#e0e8c8] p-3" role="status">
+      <BlendPreview mix={receipt.mix} pack={receipt.pack} label={receipt.label} className="h-24 w-20 shrink-0"/>
+      <div><p className="text-sm font-bold">{ft('Product made and sold')}</p>
+        <h3 className="text-xl font-black">{receipt.name}</h3>
+        <p className="text-sm">{describe(receipt.mix,ft)} · {receipt.count} {ft('batches')}</p></div>
+    </div>
+    <p className="rounded-xl bg-[#f4cf71] p-3 font-black">+{receipt.received} {ft('coins')}</p>
+    <p className="text-sm">{ft('After tax and debt repayment.')} {ft('Processing fee')} · {receipt.fee} {ft('coins')}</p>
+    <button className={primary} onClick={()=>{setReceipt(null);setStep('choose');}}>{ft('Make another product')}</button>
+    {onDone && <button className={control} onClick={onDone}>{ft('Return to farm')}</button>}
+  </section>;
   return <div className="grid gap-3">
     <nav className="flex flex-wrap gap-1" aria-label="Workshop sections">
       {(['make','stock','recipes'] as const).filter(p=>!quickStart || page!=='make' || p!=='make').map(p=><button key={p}

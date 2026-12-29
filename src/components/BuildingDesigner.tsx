@@ -11,12 +11,13 @@ const control='min-h-11 rounded-xl bg-[#e0e8c8] px-3 py-2 font-bold text-[#20382
 const primary=control+' !bg-[#edc45e]';
 
 /** Choose a purpose, then assemble a building before choosing its yard position. */
-export default function BuildingDesigner({kinds,coins,farmLevel,suggested,disabled,onPlace}: {
+export default function BuildingDesigner({kinds,coins,farmLevel,suggested,initialKind,disabled,onBack,onPlace}: {
   kinds:BuildingKind[];coins:number;farmLevel:number;suggested?:BuildingKind;disabled:boolean;
+  initialKind?:BuildingKind;onBack?:()=>void;
   onPlace:(draft:Draft,name:string)=>void;
 }) {
   const ft=useFarmText();
-  const [draft,setDraft]=useState<Draft|null>(null);
+  const [draft,setDraft]=useState<Draft|null>(()=>initialKind?{kind:initialKind,paint:'original',modules:[],rotation:0}:null);
   const [name,setName]=useState('');
   const heading=useRef<HTMLHeadingElement>(null);
   const returnKind=useRef<BuildingKind|null>(null);
@@ -59,7 +60,9 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,disabl
   }
   const matchesSuggestion=draft.modules.length===suggestedParts.length && suggestedParts.every(id=>draft.modules.includes(id));
   return <section className="grid gap-3" aria-label={ft('Design building')}>
-    <button type="button" className={control+' justify-self-start'} onClick={()=>{returnKind.current=draft.kind;setDraft(null);}}>← {ft('Buildings')}</button>
+    <button type="button" className={control+' justify-self-start'} onClick={()=>{
+      if(onBack) onBack(); else {returnKind.current=draft.kind;setDraft(null);}
+    }}>← {ft(onBack?'Back':'Buildings')}</button>
     <div className="flex items-center gap-3">
       <svg viewBox="-50 -56 100 86" className="h-24 w-28 shrink-0 rounded-xl bg-[#dce8bc]" role="img" aria-label={ft('Building preview')}>
         <BuildingArt kind={draft.kind} paint={draft.paint} modules={draft.modules}/>

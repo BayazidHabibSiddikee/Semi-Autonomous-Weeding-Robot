@@ -64,6 +64,8 @@ const roverBn:Record<string,string>={
 };
 
 const bn:Record<string,string>={
+  'Sale receipt':'বিক্রির রসিদ','Product made and sold':'পণ্য তৈরি ও বিক্রি হয়েছে',
+  'After tax and debt repayment.':'কর ও ঋণ পরিশোধের পরে।','Return to farm':'খামারে ফিরুন',
   'Tend farm':'খামারের কাজ করুন',
   'Add a part (optional)':'যন্ত্রাংশ যোগ করুন (ঐচ্ছিক)','Added':'যোগ করা হয়েছে',
   'Change finish':'রং বদলান','coins':'কয়েন','Move':'সরান','Place':'স্থাপন করুন',

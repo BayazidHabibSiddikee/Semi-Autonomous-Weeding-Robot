@@ -9,8 +9,8 @@ import { useFarmText } from '../i18n/farmText';
 const tab='min-h-11 flex-1 rounded-xl bg-[#e5e9d6] px-2 font-bold text-[#203829]';
 type Section='crops'|'products'|'workshop';
 
-export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,initialSection}: {
-  career:FarmCareer;disabled:boolean;onAction:(action:FarmAction)=>boolean;onBuildWorkshop:()=>void;initialSection?:Section;
+export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,onDone,initialSection}: {
+  career:FarmCareer;disabled:boolean;onAction:(action:FarmAction)=>boolean;onBuildWorkshop:()=>void;onDone?:()=>void;initialSection?:Section;
 }) {
   const ft=useFarmText();
   const lots=career.blend_lots??[], workshop=buildingLevel(career,'workshop')>0;
@@ -41,7 +41,7 @@ export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,ini
       </article>;})}
       <button className={tab} onClick={()=>setSection('workshop')}>{ft('Make a product')}</button>
     </>}
-    {section==='workshop' && (workshop ? <BlendWorkshop career={career} disabled={disabled} onAction={onAction} quickStart={studio} onMade={studio?undefined:()=>setSection('products')}/> : <div className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
+    {section==='workshop' && (workshop ? <BlendWorkshop career={career} disabled={disabled} onAction={onAction} quickStart={studio} onDone={onDone} onMade={studio?undefined:()=>setSection('products')}/> : <div className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
       <h3 className="text-xl font-black">{ft('Produce workshop')}</h3>
       <p className="text-sm">{ft('Build a workshop to combine crops into products for sale.')}</p>
       <button className={tab+' !bg-[#edc45e] disabled:opacity-40'} disabled={disabled || level(career)<BUILDINGS.workshop.level || pending} onClick={onBuildWorkshop}>
