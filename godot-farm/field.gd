@@ -338,6 +338,7 @@ var catalog_tools_open := false
 var catalog_target := -1
 var catalog_manage := false
 var catalog_show_locked := false
+var catalog_all_buildings := false
 var catalog_from_world := false
 var catalog_position: Variant = null
 var build_confirm: Button
@@ -4045,6 +4046,7 @@ func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1, from_world
 	catalog_target = target_slot
 	catalog_manage = focus_slot >= 0
 	catalog_show_locked = false
+	catalog_all_buildings = false
 	catalog_from_world = from_world
 	catalog_position = position
 	_fill_build_catalog()
@@ -4167,7 +4169,7 @@ func _recommended_building() -> String:
 		var missing: bool = not career.has_building(kind)
 		var unlocked: bool = career.level() >= int(spec.level)
 		var affordable: bool = career.coins >= int(spec.cost)
-		var score := (16 if unlocked else 0) + (8 if affordable else 0) + (4 if missing else 0)
+		var score := (16 if unlocked else 0) + (8 if affordable else 0) + (12 if missing else 0)
 		if score > best_score:
 			best = kind
 			best_score = score
@@ -4182,7 +4184,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 	overlay_body.add_child(_catalog_label(intro))
 	overlay_body.add_child(_catalog_label(_builder_status()))
 	var grid := GridContainer.new()
-	grid.columns = 2
+	grid.columns = 2 if catalog_all_buildings else 1
 	grid.add_theme_constant_override("h_separation",10)
 	grid.add_theme_constant_override("v_separation",10)
 	overlay_body.add_child(grid)
@@ -4198,6 +4200,9 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 	if recommended in kinds:
 		kinds.erase(recommended)
 		kinds.push_front(recommended)
+	var more_count := maxi(0,kinds.size()-1)
+	if not catalog_all_buildings and not kinds.is_empty():
+		kinds = [kinds[0]]
 	for kind in kinds:
 		var spec: Dictionary = Career.BUILDINGS[kind]
 		var available: bool = career.level() >= int(spec.level) and career.coins >= int(spec.cost) and career.builders_available() > 0
@@ -4270,10 +4275,20 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 				_preview_catalog_building(str(kind))
 			)
 			column.add_child(position)
-	if locked_count > 0:
+	if more_count > 0 or catalog_all_buildings:
+		var more := _button("Show suggested building" if catalog_all_buildings else "More buildings · %d" % more_count)
+		more.pressed.connect(func() -> void:
+			catalog_all_buildings = not catalog_all_buildings
+			catalog_show_locked = false
+			_fill_build_catalog()
+		)
+		overlay_body.add_child(more)
+	if locked_count > 0 and (catalog_all_buildings or kinds.is_empty()):
 		var show_locked := _button("Hide locked buildings" if catalog_show_locked else "Show %d locked buildings" % locked_count)
 		show_locked.pressed.connect(func() -> void:
 			catalog_show_locked = not catalog_show_locked
+			if catalog_show_locked:
+				catalog_all_buildings = true
 			_fill_build_catalog()
 		)
 		overlay_body.add_child(show_locked)
@@ -6323,8 +6338,84 @@ func _fill_studio_landing() -> void:
 				_fill_workshop()
 			)
 
+## Start with the job, then attach the parts in the guided builder.
+func _fill_rover_job_picker() -> void:
+	guide_status.hide()
+	_refresh_model_preview()
+	var title := Label.new()
+	title.text = "Choose a rover job"
+	title.add_theme_font_size_override("font_size",22)
+	title.add_theme_color_override("font_color",Color("#203829"))
+	workshop_controls.add_child(title)
+	workshop_controls.add_child(_catalog_label("Pick a job. You will place the frame, wheels, sensor and tool yourself."))
+	var choices := GridContainer.new()
+	choices.columns = 3
+	choices.add_theme_constant_override("h_separation",6)
+	workshop_controls.add_child(choices)
+	var jobs := ["Water","Harvest","Seed"]
+	var images := ["water","harvest","seed"]
+	for i in range(jobs.size()):
+		var tile := PanelContainer.new()
+		tile.add_theme_stylebox_override("panel",_style(Color("#edc45e") if quick_tool_choice == i else Color("#e5e9d6"),12))
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		choices.add_child(tile)
+		var card := VBoxContainer.new()
+		card.add_theme_constant_override("separation",3)
+		tile.add_child(card)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/rover-%s.png" % images[i]) as Texture2D
+		picture.custom_minimum_size = Vector2(0,64 if portrait else 88)
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card.add_child(picture)
+		var select_job := _button(jobs[i])
+		select_job.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if quick_tool_choice == i:
+			select_job.text = jobs[i] + " ✓"
+		select_job.pressed.connect(func() -> void:
+			quick_tool_choice = i
+			quick_kit_extra_tools.erase(i)
+			_fill_workshop()
+		)
+		card.add_child(select_job)
+	var build := _button("Design %s rover" % jobs[quick_tool_choice].to_lower())
+	build.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	build.pressed.connect(func() -> void:
+		quick_hub = false
+		quick_kit_options = false
+		quick_kit_tools = false
+		quick_kit_extra_tools.clear()
+		guided_index = 0
+		_fill_workshop()
+	)
+	workshop_controls.add_child(build)
+	var kit := _button("Customize a starter kit")
+	kit.pressed.connect(func() -> void:
+		quick_kit_options = true
+		_fill_workshop()
+	)
+	workshop_controls.add_child(kit)
+	var secondary := HFlowContainer.new()
+	workshop_controls.add_child(secondary)
+	var home := _button("Studio home")
+	home.pressed.connect(func() -> void:
+		studio_landing = true
+		_fill_workshop()
+	)
+	secondary.add_child(home)
+	var library := _button("My products")
+	library.pressed.connect(func() -> void:
+		quick_rover_picker = true
+		_fill_workshop()
+	)
+	secondary.add_child(library)
+
 ## Choose a product before spending coins. The preview shows the selected kit.
 func _fill_machine_hub() -> void:
+	if career.assembly.is_empty() and not quick_kit_options:
+		_fill_rover_job_picker()
+		return
 	guide_status.hide()
 	guided_slots.clear()
 	_refresh_model_preview()
