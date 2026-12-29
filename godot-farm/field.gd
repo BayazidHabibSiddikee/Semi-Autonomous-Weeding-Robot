@@ -133,6 +133,12 @@ var dragging_preview := false
 var preview_drag_offset := Vector3.ZERO
 var preview_touch := -1
 var touch_points: Dictionary = {}
+var building_touch := -1
+var touch_build_slot := -1
+var touch_build_start := Vector2.ZERO
+var touch_start := Vector2.ZERO
+var touch_moved := false
+var touch_primary := -1
 var pinch_active := false
 var bottom_panel: PanelContainer
 var button_row: HBoxContainer
@@ -2061,7 +2067,7 @@ func _open_controls() -> void:
 	if not _open_panel("Farm controls"):
 		return
 	for line in [
-		"Touch or mouse · Tap a plot to select it. Drag to pan. Pinch or use the wheel to zoom.",
+		"Touch or mouse · Tap a plot to select it. Drag empty ground to pan. Drag a building to move it, then confirm. Pinch or use the wheel to zoom.",
 		"Keyboard · E works the plot, Q selects the next plot, B opens Build, R opens Studio, M opens More. Arrow keys select a plot.",
 		"Controller · A works the plot, X opens Build, Y opens Studio, B opens More. Shoulders cycle plots. The D-pad selects a direction and the left stick pans.",
 		"Placement · E / A places, Esc / B cancels, R / X rotates, Q / Y selects the next spot. In menus use the D-pad and A to select."
@@ -2998,11 +3004,23 @@ func _unhandled_input(event: InputEvent) -> void:
 		var touch := event as InputEventScreenTouch
 		if touch.pressed:
 			touch_points[touch.index] = touch.position
+			pointer_down = false
+			if touch_points.size() == 1:
+				touch_primary = touch.index
+				touch_start = touch.position
+				touch_moved = false
+			if touch_points.size() == 1 and build_kind.is_empty():
+				touch_build_slot = _building_at_screen(touch.position)
+				building_touch = touch.index if touch_build_slot >= 0 else -1
+				touch_build_start = touch.position
 			if touch_points.size() == 1 and not build_kind.is_empty():
 				if _begin_preview_drag(touch.position):
 					preview_touch = touch.index
 			if touch_points.size() >= 2:
 				pinch_active = true
+				touch_moved = true
+				building_touch = -1
+				touch_build_slot = -1
 				pointer_down = false
 				preview_touch = -1
 				dragging_preview = false
@@ -3013,6 +3031,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventScreenDrag:
 		var drag := event as InputEventScreenDrag
 		if touch_points.has(drag.index):
+			if drag.index == touch_primary and drag.position.distance_to(touch_start) > 8.0:
+				touch_moved = true
 			if pinch_active and touch_points.size() == 2:
 				var points := touch_points.values()
 				var old_distance: float = points[0].distance_to(points[1])
@@ -3022,9 +3042,20 @@ func _unhandled_input(event: InputEvent) -> void:
 				if old_distance > 8.0 and new_distance > 8.0:
 					_zoom_farm(old_distance/new_distance,(points[0]+points[1])*0.5)
 			else:
+				var previous: Vector2 = touch_points[drag.index]
 				touch_points[drag.index] = drag.position
+				if drag.index == building_touch and build_kind.is_empty() and drag.position.distance_to(touch_build_start) > 12.0:
+					var index := career.slot_building(touch_build_slot)
+					if index >= 0:
+						_start_placement(str(career.buildings[index].kind),true,touch_build_slot)
+						if _begin_preview_drag(touch_build_start):
+							preview_touch = drag.index
+							dragging_building = true
+					building_touch = -1
 				if drag.index == preview_touch and not build_kind.is_empty():
 					_preview_building_at(drag.position,true)
+				elif touch_moved and building_touch < 0 and build_kind.is_empty():
+					_pan_farm(previous,drag.position)
 		return
 	if event is InputEventMagnifyGesture:
 		var magnify := event as InputEventMagnifyGesture
@@ -3032,6 +3063,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton:
 		var mouse := event as InputEventMouseButton
+		if not touch_points.is_empty():
+			return
 		if mouse.pressed and mouse.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
 			_zoom_farm(0.87 if mouse.button_index == MOUSE_BUTTON_WHEEL_UP else 1.15,mouse.position)
 			return
@@ -3049,7 +3082,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if not pointer_moved and not dragging_preview:
 				_select_world_point(mouse.position)
 		return
-	if event is InputEventMouseMotion and pointer_down and not pinch_active:
+	if event is InputEventMouseMotion and pointer_down and not pinch_active and touch_points.is_empty():
 		var motion := event as InputEventMouseMotion
 		if motion.position.distance_to(pointer_start) > 8.0:
 			pointer_moved = true
@@ -4413,6 +4446,8 @@ func _end_placement(note: String = "Placement cancelled.") -> void:
 			project_tags[build_source_slot].show()
 	dragging_preview = false
 	preview_touch = -1
+	building_touch = -1
+	touch_build_slot = -1
 	dragging_building = false
 	pointer_build_slot = -1
 	pointer_down = false
@@ -6963,11 +6998,20 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
 		if not touch.pressed:
+			var tap := touch_points.has(touch.index) and touch.index == touch_primary and not touch_moved and not pinch_active and preview_touch != touch.index
 			if preview_touch == touch.index:
 				preview_touch = -1
+				dragging_building = false
+			if building_touch == touch.index:
+				building_touch = -1
+				touch_build_slot = -1
 			touch_points.erase(touch.index)
 			if touch_points.is_empty():
 				pinch_active = false
+				touch_primary = -1
+			if tap and not is_instance_valid(overlay):
+				_select_world_point(touch.position)
+				get_viewport().set_input_as_handled()
 	if event is InputEventMouseButton:
 		var mouse := event as InputEventMouseButton
 		if mouse.button_index == MOUSE_BUTTON_LEFT and not mouse.pressed:
