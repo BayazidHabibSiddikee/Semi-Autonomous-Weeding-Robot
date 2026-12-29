@@ -347,6 +347,8 @@ var guided_part_choices_open := false
 var guided_stats_open := false
 var guided_slots: Array[Vector2i] = []
 var guided_index := 0
+var guided_category := ""
+var guided_position_options := false
 var socket_tap_place := true
 var guide_status: VBoxContainer
 var program_editing := false
@@ -387,6 +389,7 @@ var plan_edit_controls: VBoxContainer
 var plan_edit_status: Label
 var plan_place_button: Button
 var kit_build_button: Button
+var guided_attach_button: Button
 var buyer_action_button: Button
 var show_rover_balance := false
 var balance_good := Models.material(Color("#a4d66c"),0.75)
@@ -7952,6 +7955,8 @@ func _open_workshop(show_landing: bool = true) -> void:
 	part_category = career.suggested_category()
 	part_choice = 0
 	guided_index = 0
+	guided_category = ""
+	guided_position_options = false
 	removing = false
 	var layout := overlay.get_child(0) as VBoxContainer
 	panel_is_workshop = true
@@ -7988,11 +7993,16 @@ func _open_workshop(show_landing: bool = true) -> void:
 	rover_history_row.add_child(rover_redo_button)
 	var footer := HBoxContainer.new()
 	layout.add_child(footer)
-	kit_build_button = _button("Build & test")
+	kit_build_button = _button("Assemble rover")
 	kit_build_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	kit_build_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	kit_build_button.pressed.connect(_purchase_rover_kit)
+	kit_build_button.pressed.connect(_begin_rover_assembly)
 	footer.add_child(kit_build_button)
+	guided_attach_button = _button("Attach part")
+	guided_attach_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	guided_attach_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	guided_attach_button.pressed.connect(func() -> void: _attach_guided_part(guided_index))
+	footer.add_child(guided_attach_button)
 	buyer_action_button = _button("Buyer action")
 	buyer_action_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	buyer_action_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
@@ -8709,6 +8719,8 @@ func _preview_input(event: InputEvent, picture: TextureRect) -> void:
 	var nearest := -1
 	var distance := 25.0
 	for i in range(guided_slots.size()):
+		if not _show_guided_slot(i):
+			continue
 		var world := preview_pivot.to_global(_snap_position(guided_slots[i]))
 		var screen := preview_camera.unproject_position(world)
 		var d := point.distance_to(screen)
@@ -8759,17 +8771,16 @@ func _draw_snap_markers() -> void:
 	if not guided_slots.is_empty():
 		var slot := guided_slots[guided_index]
 		var at := Vector3((slot.x-2)*0.28,0,(slot.y-1)*0.28)
-		var ghost := Models.material(Color(0.90,0.66,0.19,0.55),0.7)
-		ghost.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		var model := MeshInstance3D.new()
 		model.mesh = RoverParts.part_mesh(part_category,part_choice)
-		model.material_override = ghost
 		model.position = at
 		if part_category == "drive":
 			model.position.y -= 0.15
 			model.rotation.x = PI/2
 		preview_pivot.add_child(model)
 	for i in range(guided_slots.size()):
+		if not _show_guided_slot(i):
+			continue
 		var slot: Vector2i = guided_slots[i]
 		var base_height := -0.105
 		if part_category in ["sensor","tool"]:
@@ -8778,6 +8789,9 @@ func _draw_snap_markers() -> void:
 			base_height = -0.285
 		var at := Vector3((slot.x-2)*0.28,base_height,(slot.y-1)*0.28)
 		Models.cylinder(preview_pivot,0.085 if i == guided_index else 0.045,0.012,at,gold if i == guided_index else green)
+
+func _show_guided_slot(index: int) -> bool:
+	return not quick_builder or quick_customizing or guided_position_options or index == guided_index
 
 func _refresh_model_preview() -> void:
 	if not is_instance_valid(preview_pivot) or not is_instance_valid(preview_view):
@@ -8807,7 +8821,10 @@ func _refresh_model_preview() -> void:
 		var x := (int(part.x)-2)*0.28
 		var z := (int(part.z)-1)*0.28
 		extent = maxf(extent,Vector2(x,z).length()+0.22)
-	for slot in guided_slots if guided and not program_editing else []:
+	for i in range(guided_slots.size()) if guided and not program_editing else []:
+		if not _show_guided_slot(i):
+			continue
+		var slot: Vector2i = guided_slots[i]
 		var at := _snap_position(slot)
 		extent = maxf(extent,Vector2(at.x,at.z).length()+0.12)
 	if is_instance_valid(preview_camera):
@@ -8953,6 +8970,8 @@ func _redo_rover_edit() -> void:
 
 func _render_workshop() -> void:
 	_clear(workshop_controls)
+	if is_instance_valid(guided_attach_button):
+		guided_attach_button.hide()
 	if is_instance_valid(rover_history_row):
 		var editing := not (studio_landing or program_editing or quick_sale or quick_contracts or quick_rover_picker)
 		if not rover_undo.is_empty() and (int(rover_undo.back().id) != career.active_design_id or rover_undo.back().after != career.assembly):
@@ -8964,6 +8983,7 @@ func _render_workshop() -> void:
 		rover_undo_button.disabled = rover_undo.is_empty()
 		rover_redo_button.disabled = rover_redo.is_empty() or (not rover_redo.is_empty() and career.coins + int(rover_redo.back().delta) < 0)
 	var landing := quick_builder and studio_landing and not program_editing
+	var guided_build := quick_builder and not landing and not quick_hub and not program_editing and not quick_contracts and not quick_sale and not quick_rover_picker and not quick_customizing and not quick_extra_tools
 	if is_instance_valid(workshop_preview_column):
 		workshop_preview_column.visible = not landing
 		workshop_columns.columns = 1 if portrait or landing else 2
@@ -8971,18 +8991,8 @@ func _render_workshop() -> void:
 	if is_instance_valid(kit_build_button):
 		kit_build_button.visible = picking_product and career.assembly.is_empty()
 		if kit_build_button.visible:
-			var kit_parts: Array = career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
-			var kit_cost: int = career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
-			kit_build_button.text = "Build & test · %d coins" % kit_cost
-			var kit_profile: Dictionary = career.rover_profile(kit_parts,career.controller)
-			var overloaded: bool = bool(kit_profile.overloaded)
-			kit_build_button.disabled = career.coins < kit_cost or overloaded or not bool(kit_profile.stable)
-			if overloaded:
-				kit_build_button.text = "Frame overloaded · change parts"
-			elif not bool(kit_profile.stable):
-				kit_build_button.text = "Unstable · change parts"
-			elif career.coins < kit_cost:
-				kit_build_button.text = "Need %d more coins · %d total" % [kit_cost-career.coins,kit_cost]
+			kit_build_button.text = "Assemble rover"
+			kit_build_button.disabled = false
 	if is_instance_valid(buyer_action_button):
 		buyer_action_button.visible = quick_builder and quick_contracts and not program_editing
 		if buyer_action_button.visible:
@@ -9013,19 +9023,21 @@ func _render_workshop() -> void:
 			column.move_child(preview_caption,2)
 	if is_instance_valid(studio_intro):
 		_clear(studio_intro)
-		studio_intro.visible = picking_product
+		studio_intro.visible = picking_product or guided_build
 	if is_instance_valid(preview_picture):
 		preview_picture.visible = not landing and not (quick_sale and career.assembly.is_empty() and career.production_order.is_empty() and sale_preview_index < 0)
 		preview_picture.custom_minimum_size.y = 120 if program_editing else (140 if quick_sale or (portrait and picking_product) else 200)
 	if is_instance_valid(preview_caption):
 		preview_caption.visible = is_instance_valid(preview_picture) and preview_picture.visible
 		preview_caption.text = "Drag sideways to rotate" if quick_hub or program_editing else ("Drag to rotate · Tap a gold spot to attach" if socket_tap_place else "Drag to rotate · Tap a spot to select")
+		if guided_build:
+			preview_caption.text = "Drag sideways to rotate"
 		if show_rover_balance and not program_editing:
 			preview_caption.text = "Gold: mass center · Green/red: wheel support"
 		if quick_sale:
 			preview_caption.text = "Drag to rotate the sale preview"
 	if is_instance_valid(preview_controls):
-		preview_controls.visible = not landing and not picking_product and not program_editing and not quick_sale
+		preview_controls.visible = not landing and not picking_product and not program_editing and not quick_sale and (not portrait or quick_customizing or quick_edit_options)
 	_update_guide_status()
 	if is_instance_valid(design_library):
 		design_library.visible = not quick_builder and not program_editing
@@ -9356,6 +9368,16 @@ func _fill_studio_landing() -> void:
 				_fill_workshop()
 			)
 
+## Begin the guided build using the chosen job and part choices.
+func _begin_rover_assembly() -> void:
+	if not career.assembly.is_empty():
+		return
+	quick_hub = false
+	quick_kit_options = false
+	guided_part_choices_open = false
+	guided_index = 0
+	_fill_workshop()
+
 ## Purchase the previewed parts together, then run the drive test.
 func _purchase_rover_kit() -> void:
 	if not career.assembly.is_empty():
@@ -9511,16 +9533,7 @@ func _fill_machine_hub() -> void:
 		)
 		rover_name.focus_exited.connect(career.save_game)
 		workshop_controls.add_child(rover_name)
-		var design := _button("Assemble my own")
-		design.tooltip_text = "Choose each part and its position on the rover."
-		design.pressed.connect(func() -> void:
-			quick_hub = false
-			quick_kit_options = false
-			guided_part_choices_open = false
-			guided_index = 0
-			_fill_workshop()
-		)
-		workshop_controls.add_child(design)
+		workshop_controls.add_child(_catalog_label("Assemble your rover one part at a time · %d coins for this kit." % cost))
 		var options := _button("Hide part options" if quick_kit_options else "Choose parts and paint")
 		options.pressed.connect(func() -> void:
 			quick_kit_options = not quick_kit_options
@@ -9528,6 +9541,10 @@ func _fill_machine_hub() -> void:
 		)
 		workshop_controls.add_child(options)
 		if quick_kit_options:
+			var complete := _button("Build complete kit · %d coins" % cost)
+			complete.disabled = career.coins < cost or bool(profile.overloaded) or not bool(profile.stable)
+			complete.pressed.connect(_purchase_rover_kit)
+			workshop_controls.add_child(complete)
 			workshop_controls.add_child(_catalog_label("Build style · choose parts together"))
 			var styles := [
 				{"name":"Light","frame":0,"drive":0,"sensor":0},
@@ -9875,6 +9892,8 @@ func _attach_guided_part(index: int) -> void:
 	career.save_game()
 	_draw_rover_preview()
 	guided_index = 0
+	guided_category = ""
+	guided_position_options = false
 	guided_part_choices_open = false
 	guided_stats_open = false
 	quick_edit_options = false
@@ -9999,6 +10018,15 @@ func _fill_quick_builder() -> void:
 	guided_slots.clear()
 	if not finished:
 		guided_slots = career.snap_slots(part_category,part_choice)
+		if guided_category != category and not guided_slots.is_empty():
+			var best := INF
+			for i in range(guided_slots.size()):
+				var slot: Vector2i = guided_slots[i]
+				var distance := Vector2(slot.x-2,slot.y-1).length_squared()
+				if distance < best:
+					best = distance
+					guided_index = i
+			guided_category = category
 	guided_index = clampi(guided_index,0,maxi(0,guided_slots.size()-1))
 	_refresh_model_preview()
 	var title := Label.new()
@@ -10014,11 +10042,12 @@ func _fill_quick_builder() -> void:
 		title.text = "4 / 4 · Add a farm tool"
 	title.add_theme_font_size_override("font_size",22)
 	title.add_theme_color_override("font_color",Color("#203829"))
-	workshop_controls.add_child(title)
+	var step_parent: Container = studio_intro if is_instance_valid(studio_intro) and studio_intro.visible else workshop_controls
+	step_parent.add_child(title)
 	var steps := HBoxContainer.new()
 	steps.add_theme_constant_override("separation",4)
 	steps.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	workshop_controls.add_child(steps)
+	step_parent.add_child(steps)
 	var step_index := 4 if finished else ["frame","drive","sensor","tool"].find(category)
 	for i in range(4):
 		var segment := ColorRect.new()
@@ -10030,10 +10059,10 @@ func _fill_quick_builder() -> void:
 	var help := Label.new()
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.add_theme_color_override("font_color",Color("#536444"))
-	help.text = "Run a drive test to verify the design." if finished else ("Tap a marked socket to attach the selected part." if socket_tap_place else "Tap a socket to select it, then press Attach.")
+	help.text = "Run a drive test to verify the design." if finished else ("Tap a gold socket or use Attach below." if socket_tap_place else "Select a socket, then use Attach below.")
 	workshop_controls.add_child(help)
 	if career.assembly.is_empty():
-		help.text = "Place the frame first. You can choose the machine job and starter kit at any time."
+		help.text = "Choose a frame below, then attach it."
 
 	if ready and guided_stats_open:
 		var profile: Dictionary = career.rover_profile(career.assembly,career.controller)
@@ -10086,13 +10115,10 @@ func _fill_quick_builder() -> void:
 				var socket_quote := _guided_attachment_quote(i)
 				max_cost = maxi(max_cost,int(socket_quote.get("cost",0)))
 			help.text += " Up to %d coins." % max_cost
-		var attach := _button("Add both wheels · %d coins" % cost if paired else "Attach %s · %d coins" % [Career.PARTS[part_category][part_choice].name,cost])
-		attach.disabled = guided_slots.is_empty() or career.coins < cost
-		attach.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		attach.pressed.connect(func() -> void:
-			_attach_guided_part(guided_index)
-		)
-		workshop_controls.add_child(attach)
+		if is_instance_valid(guided_attach_button):
+			guided_attach_button.visible = true
+			guided_attach_button.text = "Add both wheels · %d coins" % cost if paired else "Attach %s · %d coins" % [Career.PARTS[part_category][part_choice].name,cost]
+			guided_attach_button.disabled = guided_slots.is_empty() or career.coins < cost
 		if career.coins < cost:
 			help.text = "Earn %d more coins by selling crops on the farm." % (cost-career.coins)
 			var back := _button("Return to farm")
@@ -10101,9 +10127,9 @@ func _fill_quick_builder() -> void:
 		elif guided_slots.is_empty():
 			help.text = "No free position for this part. Open the advanced editor to adjust your frame."
 		if guided_slots.size() > 1:
-			var spot := _button("Change position")
+			var spot := _button("Use suggested position" if guided_position_options else "Choose position")
 			spot.pressed.connect(func() -> void:
-				guided_index = (guided_index+1)%guided_slots.size()
+				guided_position_options = not guided_position_options
 				_fill_workshop()
 			)
 			workshop_controls.add_child(spot)
@@ -10328,6 +10354,22 @@ func _fill_finished_machine(help: Label) -> void:
 			_start_drive()
 	)
 	workshop_controls.add_child(main)
+	var missing_tools := 0
+	for tool in quick_kit_extra_tools:
+		var fitted := false
+		for part in career.assembly:
+			if part.category == "tool" and int(part.choice) == int(tool):
+				fitted = true
+		if not fitted:
+			missing_tools += 1
+	if missing_tools > 0:
+		workshop_controls.add_child(_catalog_label("%d selected extra tool(s) still need fitting." % missing_tools))
+	var extra_tools := _button("Fit extra tools" if missing_tools > 0 else "Add farm tools")
+	extra_tools.pressed.connect(func() -> void:
+		quick_extra_tools = true
+		_fill_workshop()
+	)
+	workshop_controls.add_child(extra_tools)
 	var retask := _button("Hide tool choices" if quick_tool_edit else "Change farm tool")
 	retask.tooltip_text = "Replace a fitted tool without rebuilding the rover."
 	retask.pressed.connect(func() -> void:
