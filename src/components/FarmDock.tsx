@@ -11,14 +11,14 @@ function Icon({id}:{id:Destination}) {
      <><rect x="5" y="7" width="14" height="11" rx="3"/><path d="M12 7V4 M10 3h4 M8 12h1 M15 12h1 M7 18v3 M17 18v3"/></>}
   </svg>;
 }
-export default function FarmDock({onSelect,crates}:{onSelect:(id:Destination)=>void;crates:number}) {
+export default function FarmDock({onSelect,crates,products=0}:{onSelect:(id:Destination)=>void;crates:number;products?:number}) {
   return <nav aria-label="Farm actions" className="sticky bottom-0 z-10 mt-auto grid grid-cols-4 gap-1 rounded-2xl border border-[#78945f] bg-[#243c30] p-1 text-[#fff1c6] shadow-lg"
     style={{paddingBottom:'max(4px, env(safe-area-inset-bottom))'}}>
     {items.map(item=><button key={item.id} type="button" onClick={()=>onSelect(item.id)}
       aria-current={item.id==='farm'?'page':undefined}
       className={'relative flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-xs font-bold focus-visible:outline-2 focus-visible:outline-[#edc45e] '+
         (item.id==='farm'?'bg-[#496346]':'hover:bg-[#385341]')}>
-      {item.id==='market' && crates>0 && <span className="absolute right-1 top-0 rounded-full bg-[#edc45e] px-1 text-[10px] text-[#203829]" aria-label={`${crates} crates`}>{crates}</span>}
+      {item.id==='market' && crates+products>0 && <span className="absolute right-1 top-0 rounded-full bg-[#edc45e] px-1 text-[10px] text-[#203829]" aria-label={`${crates} crates, ${products} product batches`}>{crates+products}</span>}
       <Icon id={item.id}/>{item.label}
     </button>)}
   </nav>;

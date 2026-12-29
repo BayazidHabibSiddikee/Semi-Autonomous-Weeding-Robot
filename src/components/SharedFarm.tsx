@@ -7,15 +7,14 @@ import BuildingArt from './BuildingArt';
 import ConstructionArt from './ConstructionArt';
 import BuildingOptions from './BuildingOptions';
 import { BUILD_MODULES } from '../game/buildingCatalog';
-import BlendWorkshop from './BlendWorkshop';
-import CropMarket from './CropMarket';
+import FarmMarket from './FarmMarket';
 import FarmPath from './FarmPath';
 import FarmDock from './FarmDock';
 import { FarmGamepadNavigator } from './FarmGamepadNavigator';
 import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, nearestYard, snapYard, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, starterLayout } from '../game/roverLayout';
-import { applyFarmAction, BUILDINGS, BUILD_EFFECTS, buildingLevel, upgradeQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
+import { applyFarmAction, BUILDINGS, BUILD_EFFECTS, upgradeQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
   readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, roverCanWork, roverWorkQuote, farmExpenses, landUnits,
   type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
@@ -407,20 +406,22 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const nextLocked=c.plots.indexOf('locked');
   const q=sale(c);
   const order=delivery(c);
+  let productAction=false;
   const seedCost = [4,6,5][c.selected_crop] * ([1,2,4,8,16,32,64,96,128,160,192,224][selected] ?? 1);
   let action:FarmAction={type:'day'};
   let actionText='Advance day';
   if(readyLevel) {action={type:'level'};actionText=`Level up · ${level(c)+1}`;}
   else if(deliveryReady(c)) {action={type:'deliver'};actionText='Deliver crop order';}
   else if(c.crates>0 && !holdingDelivery(c)) {action={type:'sell'};actionText=`Sell ${c.crates} crates · +${q.net} coins`;}
+  else if((c.blend_lots?.length??0)>0 && (c.crates===0 || holdingDelivery(c))) {productAction=true;actionText='Sell products';}
   else if(state==='empty') {action={type:'plant',index:selected};actionText=`Plant ${CROPS[c.selected_crop]} · ${seedCost} coins`;}
   else if(state==='planted') {action={type:'water',index:selected};actionText='Water plot';}
   else if(state==='ripe') {action={type:'harvest',index:selected};actionText='Harvest crop';}
   else if(state==='locked' && selected===nextLocked) {action={type:'expand',index:selected};actionText=`Expand · ${PLOT_COSTS[selected]} coins`;}
   else if(state==='locked') {action={type:'day'};actionText=nextLocked>=0?`Select plot ${nextLocked+1}`:'All plots open';}
-  const stranded=c.coins<5 && c.crates===0 && !c.plots.some(p=>['planted','watered','ripe'].includes(p));
+  const stranded=c.coins<5 && c.crates===0 && !(c.blend_lots?.length) && !readyLevel && !c.plots.some(p=>['planted','watered','ripe'].includes(p));
   const tasks=(['harvest','water','plant'] as FarmWork[]).map(work=>({work,...workPlan(c,work)})).filter(t=>t.indices.length>=2);
-  const marketAction=['level','sell','deliver'].includes(action.type);
+  const marketAction=productAction || ['level','sell','deliver'].includes(action.type);
   function tapPlot(i:number) {
     setHint(''); setNotice(''); setSelected(i);
     if(c.plots[i]==='planted') {act({type:'water',index:i});return;}
@@ -430,12 +431,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const disabled = !save.available || save.conflict || (!stranded && (
     (action.type==='plant' && c.coins<seedCost) ||
     (action.type==='expand' && (c.coins<PLOT_COSTS[selected] || level(c)<PLOT_LEVELS[selected] || c.sales<1))));
-  const hintKey = c.crates && !holdingDelivery(c) ? 'sell' : `plot_${selected}_${state}`;
+  const hintKey = productAction ? 'sell_products' : c.crates && !holdingDelivery(c) ? 'sell' : `plot_${selected}_${state}`;
   const hintUnlocked=Array.isArray(c.hints) && (c.hints as string[]).includes(hintKey);
   const hintAdsReady=isRewardedHintAdConfigured();
   async function getHint() {
     const hints=Array.isArray(c.hints)?c.hints as string[]:[];
-    const text=c.crates && !holdingDelivery(c)?'Sell stored crates using the main action.':state==='locked'?'Expand plots in order after selling crops and reaching the required level.':
+    const text=productAction?'Open Sell products and choose a finished batch to sell.':c.crates && !holdingDelivery(c)?'Sell stored crates using the main action.':state==='locked'?'Expand plots in order after selling crops and reaching the required level.':
       state==='empty'?'Plant seeds, water the plot, then advance the day.':state==='planted'?'Water the plot, then advance the day.':
       state==='watered'?'Advance the day to grow the crop. Upkeep is charged.':'Harvest the ripe crop, then sell your crates.';
     if(hints.includes(hintKey)){setHint(text);return;}
@@ -539,16 +540,17 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         style={{bottom:'calc(70px + env(safe-area-inset-bottom, 0px))'}} aria-label="Current farm action">
         <div className="flex items-center gap-2">
           <h2 className="min-w-0 flex-1 text-base font-black leading-tight sm:text-xl">{marketAction?'Farm market':`Plot ${selected+1} · ${nice(state)}`}</h2>
-          <button data-gamepad-initial-focus className={primary+' shrink-0 text-sm sm:text-base'} disabled={disabled || (state==='locked' && nextLocked<0)}
-            onClick={()=>{if(state==='locked' && selected!==nextLocked && !marketAction){setSelected(nextLocked);setNotice('');return;}
+          <button data-gamepad-initial-focus className={primary+' shrink-0 text-sm sm:text-base'} disabled={disabled || (state==='locked' && nextLocked<0 && !marketAction)}
+            onClick={()=>{if(productAction){setSheet('market');setNotice('');return;}
+              if(state==='locked' && selected!==nextLocked && !marketAction){setSelected(nextLocked);setNotice('');return;}
               act(stranded?{type:'recover'}:action);}}>{stranded?'Claim supplies · +12':actionText}</button>
         </div>
         {(notice || state==='locked' || state==='watered') && <p className="mt-1 text-sm" role="status">{notice || (state==='locked' ? `Level ${PLOT_LEVELS[selected]} · ${PLOT_COSTS[selected]} coins. Open plots in order.` : 'Advance the day to grow your crop.')}</p>}
         {order && <p className="mt-1 text-sm font-semibold">Order: {c.crop_stock[String(order.crop)]??0}/{order.units} {CROPS[order.crop]} · due day {order.due}</p>}
-        {((!marketAction && state==='empty') || hintUnlocked || hintAdsReady || c.crates>0 || tasks.length>0 || c.fleet_ids.length>0 || hint) && <details className="mt-1">
+        {(state==='empty' || hintUnlocked || hintAdsReady || c.crates>0 || tasks.length>0 || c.fleet_ids.length>0 || hint) && <details className="mt-1">
           <summary className="cursor-pointer text-sm font-bold text-[#536444]">Farm options</summary>
           <div className="mt-2 grid max-h-[45vh] gap-2 overflow-auto">
-            {!marketAction && state==='empty' && <label className="flex items-center gap-2">Seeds
+            {state==='empty' && <label className="flex items-center gap-2">Seeds
               <select className={button} value={c.selected_crop} onChange={e=>act({type:'crop',crop:Number(e.target.value)})}>
                 {CROPS.map((name,i)=><option key={name} value={i} disabled={level(c)<i+1}>{name}{level(c)<i+1?' · locked':''}</option>)}
               </select></label>}
@@ -579,7 +581,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </div>
         </details>}
       </section>}
-      {!placement && <FarmDock crates={c.crates} onSelect={destination=>{
+      {!placement && <FarmDock crates={c.crates} products={c.blend_lots?.length??0} onSelect={destination=>{
         setNotice('');setHint('');
         if(destination==='farm') mainPanel.current?.scrollTo({top:0});
         else if(destination==='build') {setBuildingSlot(null);setSheet('build');}
@@ -587,7 +589,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         else openRover();
       }}/>}
       <dialog ref={dialog} onClose={()=>{setSheet(null);setBuildingSlot(null);}} className="m-auto max-h-[85vh] w-[min(94vw,540px)] overflow-auto rounded-2xl bg-[#f5f0dc] p-5 text-[#203829] backdrop:bg-black/50">
-        <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{sheet==='build'?'Farm buildings':sheet==='customize'?'Customize building':sheet==='rover'?'Design a rover':sheet==='program'?'Rover behavior':sheet==='blends'?'Produce workshop':sheet==='market'?'Crop market':sheet==='path'?'Farm path':sheet==='guide'?'Farm guide':sheet==='office'?'Farm office':'Farm menu'}</h2>
+        <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{sheet==='build'?'Farm buildings':sheet==='customize'?'Customize building':sheet==='rover'?'Design a rover':sheet==='program'?'Rover behavior':sheet==='blends' || sheet==='market'?'Farm market':sheet==='path'?'Farm path':sheet==='guide'?'Farm guide':sheet==='office'?'Farm office':'Farm menu'}</h2>
           <button className={button} onClick={()=>setSheet(null)}>Close</button></div>
         {sheet==='menu' && <div className="grid gap-2">
           <button className={primary} onClick={onPlay3D}>Open 3D farm</button>
@@ -605,8 +607,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </details>
           <button className={button} onClick={onLegacy}>Previous lightweight village</button>
         </div>}
-        {sheet==='market' && <CropMarket career={view} disabled={save.conflict || !save.available}
-          onSell={units=>act({type:'marketSell',units})}/>}
+        {(sheet==='market' || sheet==='blends') && <FarmMarket key={sheet} career={view} disabled={save.conflict || !save.available}
+          initialSection={sheet==='blends'?'workshop':undefined} onAction={act}
+          onBuildWorkshop={()=>{setBuildingSlot(null);beginPlacement({kind:'workshop',paint:'original',modules:[],rotation:0});}}/>}
         {sheet==='path' && <FarmPath career={view} disabled={save.conflict || !save.available}
           onLevel={()=>act({type:'level'})} onMarket={()=>setSheet('market')}
           onBuild={()=>{setBuildingSlot(null);setSheet('build');}}
@@ -639,13 +642,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               {name} · {offer.units} crates · due day {offer.due}</button>;})}
           </fieldset>}
         </div>}
-        {sheet==='blends' && (buildingLevel(view,'workshop')>0 ?
-          <BlendWorkshop career={view} disabled={save.conflict || !save.available} onAction={act}/> :
-          <div className="grid gap-3"><svg viewBox="-45 -52 90 82" className="mx-auto h-24 w-28" aria-hidden="true"><BuildingArt kind="workshop"/></svg>
-            <p>Build a produce workshop to mix crops into products and sell batches.</p>
-            <p className="text-sm">Level 3 · 90 coins</p>
-            <button className={primary} disabled={level(c)<3} onClick={()=>{setBuildingSlot(null);beginPlacement({kind:'workshop',paint:'original',modules:[],rotation:0});}}>
-              {level(c)<3?'Unlock at level 3':'Build workshop'}</button></div>)}
         {sheet==='build' && <div className="grid gap-3">
           {selectedBuilding && <div className={panel}>
             <svg viewBox="-50 -56 100 86" className="mx-auto h-20 w-24" aria-hidden="true"><BuildingArt kind={selectedBuilding.kind} paint={selectedBuilding.paint} modules={selectedBuilding.modules}/></svg>

@@ -397,7 +397,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
         action.mix.forEach((n,crop)=>{c.crop_stock[String(crop)]=Math.max(0,(c.crop_stock[String(crop)]??0)-n);});
         c.blend_name=name; c.blend_mix=[...action.mix];
         c.blend_lots=[...(c.blend_lots??[]),{name,mix:[...action.mix],units:quote.units,gross:quote.gross,fee:quote.fee,day:c.day}];
-        message=`${name} made. Sell it from the workshop.`;
+        message=`${name} made. Sell it in the market.`;
       }
       break;
     }

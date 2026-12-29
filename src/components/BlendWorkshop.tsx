@@ -8,7 +8,7 @@ type Page='make'|'stock'|'recipes';
 type Step='choose'|'edit'|'review';
 const describe=(mix:number[])=>mix.map((n,i)=>n?`${n} ${CROPS[i]}`:'').filter(Boolean).join(' · ');
 
-export default function BlendWorkshop({career,disabled,onAction}: {career:FarmCareer;disabled:boolean;onAction:(a:FarmAction)=>boolean}) {
+export default function BlendWorkshop({career,disabled,onAction,onMade}: {career:FarmCareer;disabled:boolean;onAction:(a:FarmAction)=>boolean;onMade?:()=>void}) {
   const [page,setPage]=useState<Page>('make');
   const [step,setStep]=useState<Step>('choose');
   const [name,setName]=useState(career.blend_name ?? 'Farm blend');
@@ -25,6 +25,7 @@ export default function BlendWorkshop({career,disabled,onAction}: {career:FarmCa
     if(onAction({type:'blendMake',name,mix})) {
       setNotice('Batch made. Sell it from your stock when you are ready.');
       setPage('stock');setStep('choose');
+      onMade?.();
     }
   }
   return <div className="grid gap-3">
