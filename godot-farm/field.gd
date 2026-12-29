@@ -44,6 +44,7 @@ var selected_yard_slot := -1
 var selected_yard_position: Variant = null
 var yard_suggested_kind := ""
 var yard_palette_expanded := false
+var yard_design_mode := false
 var selected_building_slot := -1
 var yard_selection := Node3D.new()
 var soil_moisture := 0.35
@@ -2119,12 +2120,11 @@ func _update_building_tools() -> void:
 func _design_at_yard_spot() -> void:
 	if selected_yard_slot < 0 or driving or farm_working or is_instance_valid(overlay):
 		return
-	var slot := selected_yard_slot
-	var point := _selected_yard_point()
-	var kind := _recommended_building()
-	# Design on the farm itself so the player can see the fittings and footprint
-	# while choosing a machine, then place it without another editor screen.
-	_start_placement(kind,false,-1,slot,{},point,true)
+	# Choose the structure on the map before opening its fittings.
+	yard_design_mode = not yard_design_mode
+	yard_palette_expanded = true
+	_update_hud()
+	_fit_farm_hud()
 
 func _update_yard_palette() -> void:
 	if not is_instance_valid(yard_palette):
@@ -2153,8 +2153,12 @@ func _update_yard_palette() -> void:
 		var spec: Dictionary = Career.BUILDINGS[kind]
 		var unlocked := career.level() >= int(spec.level)
 		(choice.get_parent() as Control).visible = unlocked
-		choice.text = "%s\n%d coins" % [names[kind],int(spec.cost)] if unlocked else "%s\nLv %d" % [names[kind],int(spec.level)]
+		var starter := _starter_build_plan(str(kind))
+		var total: int = career.building_quote(str(kind),starter.modules)
+		choice.text = "%s\n%d coins" % [names[kind],total] if unlocked else "%s\nLv %d" % [names[kind],int(spec.level)]
 		choice.tooltip_text = str(spec.effect)
+		if not starter.modules.is_empty():
+			choice.tooltip_text += " · Includes " + str(Career.BUILD_MODULES[kind][starter.modules[0]].name)
 		choice.disabled = driving or farm_working or not pending_hint.is_empty() or not unlocked
 
 func _preview_yard_choice(kind: String) -> void:
@@ -2164,7 +2168,8 @@ func _preview_yard_choice(kind: String) -> void:
 	var point := _selected_yard_point()
 	if career.level() < int(spec.level) or not career.yard_position_valid(point,0):
 		return
-	_start_placement(kind,false,-1,selected_yard_slot,{},point,false)
+	var starter := _starter_build_plan(kind)
+	_start_placement(kind,false,-1,selected_yard_slot,starter,point,yard_design_mode,false)
 
 func _preview_pinned_yard_plan() -> void:
 	var index: int = career.pinned_plan_index()
@@ -4222,6 +4227,7 @@ func _clear_yard_selection() -> void:
 		return
 	selected_yard_slot = -1
 	yard_palette_expanded = false
+	yard_design_mode = false
 	selected_yard_position = null
 	selected_building_slot = -1
 	_clear(yard_selection)
@@ -4270,6 +4276,7 @@ func _select_yard_slot(slot: int, focus_view: bool = false, position: Variant = 
 	selected_yard_slot = slot
 	selected_yard_position = career.snap_yard(position) if position is Vector2 else career.yard_center(slot)
 	yard_palette_expanded = true
+	yard_design_mode = false
 	var at := _yard_world(_selected_yard_point())
 	var valid := slot < career.open_build_slots() and career.yard_position_valid(_selected_yard_point(),0)
 	var marker := Models.material(Color("#285d43") if valid else Color("#783e30"),0.8)
@@ -4664,15 +4671,18 @@ func _update_hud(note: String = "") -> void:
 			action.text = "Find clear spot"
 			return
 		if is_instance_valid(yard_palette) and yard_palette.visible:
-			message.text = "Choose a building or design your own. Drag the outline to move it."
-			action.text = "Design a building"
+			message.text = "Choose a building to customize." if yard_design_mode else "Choose a building · Drag the outline to move."
+			action.text = "Quick placement" if yard_design_mode else "Design a building"
 			return
 		var suggestion := _yard_build_suggestion(selected_yard_slot) if not locked else {}
 		if not suggestion.is_empty():
 			yard_suggested_kind = str(suggestion.kind)
 			var spec: Dictionary = Career.BUILDINGS[suggestion.kind]
-			action.text = "Place %s · %d" % [spec.name,spec.cost]
+			var starter := _starter_build_plan(yard_suggested_kind)
+			action.text = "Place %s · %d" % [spec.name,career.building_quote(yard_suggested_kind,starter.modules)]
 			message.text = str(spec.effect)
+			if not starter.modules.is_empty():
+				message.text += " · Includes " + str(Career.BUILD_MODULES[yard_suggested_kind][starter.modules[0]].name)
 			building_manage_button.text = "All buildings"
 			building_manage_button.visible = true
 		return
@@ -4945,7 +4955,7 @@ func _act(single_plot: bool = false) -> void:
 			var slot := selected_yard_slot
 			var kind := yard_suggested_kind
 			var point := _selected_yard_point()
-			_start_placement(kind,false,-1,slot,{},point,false)
+			_start_placement(kind,false,-1,slot,_starter_build_plan(kind),point,false,false)
 		else:
 			_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point())
 		return
