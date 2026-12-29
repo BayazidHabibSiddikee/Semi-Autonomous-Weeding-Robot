@@ -184,6 +184,11 @@ const START_HOME := Vector3(-3.8,0,-1.5)
 const START_ZOOM := 0.65
 var farm_zoom := START_ZOOM
 var farm_focus := START_HOME
+var overview_active := false
+var overview_zoom_value := 1.0
+var overview_focus := Vector3.ZERO
+var previous_view_zoom := START_ZOOM
+var previous_view_focus := START_HOME
 var camera_look := Vector3.ZERO
 var reset_view_button: Button
 var pointer_down := false
@@ -1342,6 +1347,12 @@ func _refresh(note: String = "") -> void:
 	_update_soil()
 	_update_track(base)
 	_update_weather_scene()
+	if overview_active:
+		overview_focus = _overview_center()
+		farm_focus = overview_focus
+		overview_zoom_value = _overview_zoom()
+		farm_zoom = overview_zoom_value
+		_apply_farm_camera()
 	_update_hud(note)
 
 func _draw_infrastructure() -> void:
@@ -1769,15 +1780,9 @@ func _create_hud() -> void:
 	workshop.tooltip_text = "Create crop products and design rovers · R / controller Y"
 	workshop.pressed.connect(_open_workshop)
 	top_row.add_child(workshop)
-	reset_view_button = _button("Reset")
-	reset_view_button.tooltip_text = "Reset view"
-	reset_view_button.visible = false
-	reset_view_button.pressed.connect(func() -> void:
-		farm_zoom = _home_zoom()
-		farm_focus = _home_focus()
-		_apply_farm_camera()
-	)
-	top_row.add_child(reset_view_button)
+	reset_view_button = _button("Map")
+	reset_view_button.tooltip_text = "Show the whole farm"
+	reset_view_button.pressed.connect(_toggle_farm_overview)
 	office_button = _button("Farm office")
 	office_button.pressed.connect(_open_office)
 	# Office is available from the farm menu.
@@ -1829,6 +1834,8 @@ func _create_hud() -> void:
 	instruction.add_theme_font_size_override("font_size",20)
 	instruction.add_theme_color_override("font_color",Color("#203829"))
 	status_row.add_child(instruction)
+	reset_view_button.add_theme_font_size_override("font_size",15)
+	status_row.add_child(reset_view_button)
 	hud_details_button = _button("Info")
 	hud_details_button.add_theme_font_size_override("font_size",15)
 	hud_details_button.tooltip_text = "Show or hide task details"
@@ -3635,6 +3642,11 @@ func _apply_layout() -> void:
 	bottom_panel.offset_right = -14 if portrait else 540
 	# Keep the playable plots large on narrow screens; the yard remains pannable.
 	farm_camera_size = maxf(21.5,14.0/maxf(0.35,ratio)) if portrait else 15.5 * maxf(1.0,1.6 / maxf(0.35,ratio))
+	if overview_active:
+		overview_focus = _overview_center()
+		farm_focus = overview_focus
+		overview_zoom_value = _overview_zoom()
+		farm_zoom = overview_zoom_value
 	if not driving and not farm_working and not camera_returning:
 		_apply_farm_camera()
 	var target_parent: Node = action_column if portrait else button_row
@@ -3833,8 +3845,8 @@ func _update_hud_details() -> void:
 	var contextual := selected_yard_slot >= 0 or selected_building_slot >= 0 or layout_editing or plot_group_mode or driving or farm_working or not pending_hint.is_empty()
 	var notice := Time.get_ticks_msec() < hud_notice_until
 	var beginner := career.level() == 1 and not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
-	message.visible = hud_details_open or contextual or notice or (beginner and _lesson_matches_plot(career.plots[selected]))
-	hud_details_button.visible = not contextual and not beginner
+	message.visible = overview_active or hud_details_open or contextual or notice or (beginner and _lesson_matches_plot(career.plots[selected]))
+	hud_details_button.visible = not overview_active and not contextual and not beginner
 	hud_details_button.text = "Less" if hud_details_open else "Info"
 
 ## Keep the primary action in the card for touch, mouse and controller users.
@@ -4045,6 +4057,7 @@ func _select_building(slot: int, focus_view: bool = false) -> void:
 	var index := career.slot_building(slot)
 	if index < 0 or driving or farm_working or is_instance_valid(overlay):
 		return
+	_focus_from_overview(_yard_world(career.building_position(slot)))
 	_clear_yard_selection()
 	selected_building_slot = slot
 	var pos := _yard_world(career.building_position(slot))
@@ -4071,6 +4084,8 @@ func _selected_yard_point() -> Vector2:
 func _select_yard_slot(slot: int, focus_view: bool = false, position: Variant = null) -> void:
 	if slot < 0 or slot >= Career.BUILD_SLOTS or career.slot_building(slot) >= 0:
 		return
+	var focus_point: Vector2 = position if position is Vector2 else career.yard_center(slot)
+	_focus_from_overview(_yard_world(focus_point))
 	_clear_yard_selection()
 	selected_yard_slot = slot
 	selected_yard_position = career.snap_yard(position) if position is Vector2 else career.yard_center(slot)
@@ -4394,6 +4409,15 @@ func _update_hud(note: String = "") -> void:
 	if driving:
 		action.text = "Rover running…"
 		return
+	if overview_active:
+		instruction.text = "Farm map"
+		message.text = "Tap a plot or building to focus on it."
+		message.show()
+		hud_subject_icon.hide()
+		lesson_button.hide()
+		more_button.hide()
+		action.text = "Return to previous view"
+		return
 	if selected_building_slot >= 0:
 		var index := career.slot_building(selected_building_slot)
 		if index >= 0:
@@ -4650,6 +4674,9 @@ func _plot_tip(state: String) -> String:
 func _act(single_plot: bool = false) -> void:
 	single_plot = single_plot or manual_plot_selection
 	plot_quick_requested = false
+	if overview_active and not is_instance_valid(overlay):
+		_toggle_farm_overview()
+		return
 	if farm_working:
 		_finish_farm_work()
 		return
@@ -5046,6 +5073,68 @@ func _home_zoom() -> float:
 func _home_focus() -> Vector3:
 	return START_HOME if career.level() == 1 else FARM_HOME
 
+## Frame owned land, the next plot and the building yard at the current level.
+func _overview_bounds() -> Rect2:
+	var low := Vector2(INF,INF)
+	var high := Vector2(-INF,-INF)
+	var next := _next_locked()
+	for i in range(career.plots.size()):
+		if career.plots[i] == "locked" and i != next:
+			continue
+		var point := Vector2(PLOT_POS[i].x,PLOT_POS[i].z)
+		low = low.min(point-Vector2(1.6,1.5))
+		high = high.max(point+Vector2(1.6,1.5))
+	# Keep the barn visible as a landmark when framing the playable land.
+	low = low.min(Vector2(-8.6,-3.3))
+	if career.level() >= 2:
+		low = low.min(Vector2(-10.0,-11.2))
+		high = high.max(Vector2(5.8,5.0))
+	return Rect2(low,high-low)
+
+func _overview_center() -> Vector3:
+	var bounds := _overview_bounds()
+	var center := bounds.position + bounds.size * 0.5
+	return Vector3(center.x,0,center.y)
+
+## Fit the playable yard and fields inside the visible camera width and height.
+func _overview_zoom() -> float:
+	var viewport_size := get_viewport().get_visible_rect().size
+	var aspect := viewport_size.x / maxf(1.0,viewport_size.y)
+	var right := camera.global_basis.x
+	var up := camera.global_basis.y
+	var extent := _overview_bounds().size
+	var width := absf(right.x)*extent.x + absf(right.z)*extent.y
+	var height := absf(up.x)*extent.x + absf(up.z)*extent.y
+	var size_needed := maxf(width / maxf(0.35,aspect) / 0.92,height / 0.72)
+	return maxf(0.75,size_needed / farm_camera_size)
+
+func _toggle_farm_overview() -> void:
+	if driving or farm_working or not build_kind.is_empty() or is_instance_valid(overlay):
+		return
+	if overview_active:
+		overview_active = false
+		farm_zoom = previous_view_zoom
+		farm_focus = previous_view_focus
+	else:
+		previous_view_zoom = farm_zoom
+		previous_view_focus = farm_focus
+		overview_focus = _overview_center()
+		farm_focus = overview_focus
+		overview_zoom_value = _overview_zoom()
+		farm_zoom = overview_zoom_value
+		overview_active = true
+	_apply_farm_camera()
+	_update_hud()
+
+## A tap in the overview opens a closer view of that object.
+func _focus_from_overview(point: Vector3) -> void:
+	if not overview_active:
+		return
+	overview_active = false
+	farm_zoom = clampf(previous_view_zoom,0.55,0.9)
+	farm_focus = Vector3(clampf(point.x,-8,8),0,clampf(point.z,-12,18))
+	_apply_farm_camera()
+
 func _apply_farm_camera() -> void:
 	if not is_instance_valid(camera):
 		return
@@ -5053,8 +5142,13 @@ func _apply_farm_camera() -> void:
 	camera.size = farm_camera_size * farm_zoom
 	camera_look = farm_focus
 	camera.look_at(camera_look,Vector3.UP)
+	var left_overview := overview_active and (farm_focus.distance_squared_to(overview_focus) > 0.01 or absf(farm_zoom-overview_zoom_value) > 0.01)
+	if left_overview:
+		overview_active = false
 	if is_instance_valid(reset_view_button):
-		reset_view_button.visible = absf(farm_zoom-_home_zoom()) > 0.01 or farm_focus.distance_squared_to(_home_focus()) > 0.01
+		reset_view_button.visible = not overview_active
+	if left_overview:
+		_update_hud()
 
 func _move_farm_focus(delta: Vector3) -> void:
 	farm_focus.x = clampf(farm_focus.x+delta.x,-8.0,8.0)
@@ -5071,7 +5165,7 @@ func _zoom_farm(factor: float, anchor: Vector2) -> void:
 	if factor <= 0:
 		return
 	var before: Variant = _ground_at(anchor)
-	farm_zoom = clampf(farm_zoom*factor,0.55,1.55)
+	farm_zoom = clampf(farm_zoom*factor,0.55,maxf(1.55,_overview_zoom()))
 	_apply_farm_camera()
 	var after: Variant = _ground_at(anchor)
 	if before is Vector3 and after is Vector3:
@@ -5506,6 +5600,13 @@ func _paint_group_to(screen: Vector2) -> void:
 
 func _tap_plot(index: int) -> void:
 	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
+		return
+	if overview_active:
+		_focus_from_overview(PLOT_POS[index])
+		_select_plot(index)
+		manual_plot_selection = true
+		plot_quick_requested = false
+		_refresh()
 		return
 	var already_selected := selected == index and selected_yard_slot < 0
 	manual_plot_selection = true
