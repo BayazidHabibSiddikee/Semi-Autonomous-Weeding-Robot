@@ -177,8 +177,9 @@ To regenerate Blood data with Blood 0.0.25:
 BLOOD_BIN=/path/to/blood python3 tools/build_blood.py
 ```
 
-Blood generates the soil appearance table and the economy rules used by
-GDScript. These values are game balancing values, not measured soil responses
+Blood generates the soil and track appearance table and the economy rules used
+by GDScript. Track appearance follows weather; soil appearance also responds to
+watering. These values are game balancing values, not measured soil responses
 or actual country tax rates.
 
 To rebuild the web export with Godot 4.7 and its web export template installed:

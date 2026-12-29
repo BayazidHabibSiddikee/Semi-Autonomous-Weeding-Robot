@@ -13,6 +13,17 @@ pub fn soil_roughness_percent(moisture: u64) -> u64 {
     98 - (bounded * 28 / 100)
 }
 
+// The exposed gravel track retains less water than cultivated loam.
+pub fn track_brightness_percent(moisture: u64) -> u64 {
+    let bounded = clamp_moisture(moisture)
+    100 - (bounded * 24 / 100)
+}
+
+pub fn track_roughness_percent(moisture: u64) -> u64 {
+    let bounded = clamp_moisture(moisture)
+    98 - (bounded * 35 / 100)
+}
+
 test "dry and saturated soil have bounded visual values" {
     assert soil_brightness_percent(0) == 100
     assert soil_brightness_percent(100) == 52
@@ -25,13 +36,22 @@ test "values above saturation are clamped" {
     assert soil_roughness_percent(150) == soil_roughness_percent(100)
 }
 
+test "wet track darkens and becomes smoother" {
+    assert track_brightness_percent(0) == 100
+    assert track_brightness_percent(100) == 76
+    assert track_roughness_percent(100) == 63
+    assert track_brightness_percent(150) == 76
+}
+
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("[")?
     for i in 0..101 {
         if i > 0 { std.sys.Stdio.write_out(",")? }
         let brightness = soil_brightness_percent(i)
         let roughness = soil_roughness_percent(i)
-        std.sys.Stdio.write_out("{\"brightness\":$brightness,\"roughness\":$roughness}")?
+        let track_brightness = track_brightness_percent(i)
+        let track_roughness = track_roughness_percent(i)
+        std.sys.Stdio.write_out("{\"brightness\":$brightness,\"roughness\":$roughness,\"track_brightness\":$track_brightness,\"track_roughness\":$track_roughness}")?
     }
     std.sys.Stdio.write_out("]\n")?
 }

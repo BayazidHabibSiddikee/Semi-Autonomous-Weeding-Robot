@@ -24,6 +24,8 @@ var rain_tick := 0.0
 var displayed_weather := -1
 var soil_material: StandardMaterial3D
 var row_material: StandardMaterial3D
+var track_material: StandardMaterial3D
+var rut_material: StandardMaterial3D
 var camera: Camera3D
 var expansion_root := Node3D.new()
 var plots_root := Node3D.new()
@@ -338,18 +340,20 @@ func _create_land() -> void:
 	row_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	row_material.uv1_scale = Vector3(2,1,1)
 	var road := Models.surface(Models.material(Color("#bdb29c"),0.98),"track-gravel.png","track-normal.png",0.7)
+	track_material = road
 	road.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	road.uv1_scale = Vector3(4,1,1)
-	# A lighter dirt track runs alongside the fields.
-	Models.box(self, Vector3(15,0.12,1.65), Vector3(-0.4,-0.04,4.1), road)
+	# A tapered, gently winding track blends into the meadow.
+	_track_strip(0.0,0.91,0.021,road)
 	add_child(expansion_root)
 	expansion_root.visible = false
 	Models.box(expansion_root, Vector3(0.8,0.10,3.1), Vector3(4.7,-0.06,6.7), road)
 	var rut := Models.surface(Models.material(Color("#a79a83"),1.0),"track-gravel.png","track-normal.png",0.7)
+	rut_material = rut
 	rut.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	rut.uv1_scale = Vector3(4,1,1)
 	for side in [-1,1]:
-		Models.box(self,Vector3(14.7,0.008,0.15),Vector3(-0.4,0.022,4.1+side*0.47),rut)
+		_track_strip(side*0.47,0.075,0.026,rut)
 	var track := StaticBody3D.new()
 	track.position = Vector3(-0.4,-0.04,4.1)
 	var shape := CollisionShape3D.new()
@@ -365,6 +369,31 @@ func _create_land() -> void:
 	_create_landmarks()
 	_update_soil()
 
+func _track_strip(offset: float, half_width: float, height: float, mat: StandardMaterial3D) -> void:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(32):
+		var points: Array[Vector3] = []
+		for step in [i,i+1]:
+			var t: float = float(step)/32.0
+			var x := -8.2 + t*15.6
+			var taper := clampf(minf(t,1.0-t)*14.0,0.025,1.0)
+			var center := 4.1 + 0.10*sin(x*0.72) + 0.035*sin(x*2.1)
+			var width := half_width * taper * (1.0+0.035*sin(x*3.2))
+			for side in [-1,1]:
+				points.append(Vector3(x,height,center+offset*taper+side*width))
+		for index in [0,2,1,2,3,1]:
+			var p: Vector3 = points[index]
+			tool.set_normal(Vector3.UP)
+			tool.set_uv(Vector2(p.x*0.45,p.z*0.45))
+			tool.add_vertex(p)
+	var strip := MeshInstance3D.new()
+	strip.mesh = tool.commit()
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	strip.material_override = mat
+	strip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(strip)
+
 func _create_target() -> void:
 	target_marker.position = Vector3(-2.3,0,5.15)
 	add_child(target_marker)
@@ -374,6 +403,11 @@ func _create_target() -> void:
 	Models.cylinder(target_marker,0.07,0.65,Vector3(0,0.35,0),marker)
 	Models.box(target_marker,Vector3(0.27,0.25,0.12),Vector3(0,0.65,0),marker)
 
+## Bake repeated barn trim into a few meshes so the landmark stays cheap on phones.
+func _barn_box(tool: SurfaceTool, unit: BoxMesh, size: Vector3, at: Vector3, angle: float = 0.0) -> void:
+	var basis := Basis(Vector3.BACK, angle).scaled_local(size)
+	tool.append_from(unit, 0, Transform3D(basis, at))
+
 func _create_barn(at: Vector3) -> void:
 	var barn := Node3D.new()
 	barn.position = at
@@ -382,19 +416,65 @@ func _create_barn(at: Vector3) -> void:
 	var trim := Models.material(Color("#d1b58d"),0.86)
 	var roof := Models.material(Color("#54645e"),0.52,0.55)
 	var dark := Models.material(Color("#493527"),0.92)
-	Models.box(barn,Vector3(2.5,1.65,2),Vector3(0,0.8,0),siding)
+	var stone := Models.surface(Models.material(Color("#a19c89"),0.98),"track-gravel.png","track-normal.png",0.65)
+	var glass := Models.material(Color("#82aaa8"),0.27,0.25)
+	var straw := Models.material(Color("#c9a354"),0.97)
+	var unit := BoxMesh.new()
+	unit.size = Vector3.ONE
+	var tools: Array[SurfaceTool] = []
+	var mats := [siding, trim, roof, dark, stone, glass, straw]
+	for _i in range(mats.size()):
+		var tool := SurfaceTool.new()
+		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+		tools.append(tool)
+	_barn_box(tools[4],unit,Vector3(2.65,0.22,2.15),Vector3(0,0.02,0))
+	_barn_box(tools[0],unit,Vector3(2.5,1.65,2),Vector3(0,0.88,0))
+	var gables := SurfaceTool.new()
+	gables.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for end in [-1,1]:
+		var z: float = end * 1.002
+		Models._triangle(gables,Vector3(-1.25,1.69,z),Vector3(1.25,1.69,z),Vector3(0,2.31,z))
+	gables.generate_normals()
+	var gable_mesh := gables.commit()
+	var gable_mat := Models.material(Color("#994b35"),0.9)
+	gable_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	gable_mesh.surface_set_material(0, gable_mat)
+	var gable_instance := MeshInstance3D.new()
+	gable_instance.mesh = gable_mesh
+	barn.add_child(gable_instance)
 	for i in range(12):
-		Models.box(barn,Vector3(0.025,1.6,0.025),Vector3(-1.18+i*0.215,0.8,1.01),trim)
-	Models.box(barn,Vector3(1.1,1.35,0.06),Vector3(0,0.67,1.04),dark)
-	Models.box(barn,Vector3(0.08,1.45,0.08),Vector3(-0.58,0.72,1.08),trim)
-	Models.box(barn,Vector3(0.08,1.45,0.08),Vector3(0.58,0.72,1.08),trim)
-	Models.box(barn,Vector3(1.25,0.09,0.08),Vector3(0,1.4,1.08),trim)
+		_barn_box(tools[0],unit,Vector3(0.035,1.58,0.035),Vector3(-1.18+i*0.215,0.9,1.01))
+	_barn_box(tools[3],unit,Vector3(1.14,1.42,0.08),Vector3(0,0.81,1.05))
 	for side in [-1,1]:
-		var panel := Models.box(barn,Vector3(1.65,0.12,2.35),Vector3(side*0.69,1.94,0),roof)
-		panel.rotation.z = -side * 0.38
+		_barn_box(tools[1],unit,Vector3(0.075,1.48,0.09),Vector3(side*0.6,0.83,1.1))
+		_barn_box(tools[1],unit,Vector3(0.055,1.36,0.07),Vector3(side*0.025,0.81,1.11))
+		# Diagonal braces on the two sliding door leaves.
+		_barn_box(tools[1],unit,Vector3(0.06,1.22,0.07),Vector3(side*0.31,0.82,1.12),side*0.36)
+		_barn_box(tools[1],unit,Vector3(0.09,1.62,0.09),Vector3(side*1.22,0.9,1.04))
+		_barn_box(tools[1],unit,Vector3(0.08,0.65,0.78),Vector3(side*1.26,1.13,0))
+		_barn_box(tools[5],unit,Vector3(0.09,0.51,0.64),Vector3(side*1.29,1.13,0))
+		_barn_box(tools[1],unit,Vector3(0.10,0.53,0.035),Vector3(side*1.31,1.13,0))
+	_barn_box(tools[1],unit,Vector3(1.3,0.09,0.09),Vector3(0,1.57,1.1))
+	_barn_box(tools[1],unit,Vector3(2.5,0.08,0.08),Vector3(0,1.72,1.04))
+	# Loft opening under the roof ridge.
+	_barn_box(tools[1],unit,Vector3(0.48,0.34,0.08),Vector3(0,1.91,1.04))
+	_barn_box(tools[3],unit,Vector3(0.36,0.23,0.09),Vector3(0,1.91,1.08))
+	for side in [-1,1]:
+		_barn_box(tools[2],unit,Vector3(1.65,0.12,2.35),Vector3(side*0.69,2.02,0),-side*0.38)
 		for j in range(7):
-			var rib := Models.box(barn,Vector3(1.64,0.035,0.025),Vector3(side*0.69,2.015,-1.02+j*0.34),roof)
-			rib.rotation.z = -side * 0.38
+			_barn_box(tools[2],unit,Vector3(1.64,0.035,0.025),Vector3(side*0.69,2.095,-1.02+j*0.34),-side*0.38)
+	# Bales beside the entrance give the yard a clear scale reference.
+	for i in range(3):
+		var bale_at := Vector3(1.65 + float(i%2)*0.38,0.19+float(int(i/2))*0.32,0.5)
+		_barn_box(tools[6],unit,Vector3(0.36,0.32,0.58),bale_at)
+		for end in [-1,1]:
+			_barn_box(tools[3],unit,Vector3(0.37,0.33,0.025),bale_at+Vector3(0,0,end*0.18))
+	for i in range(mats.size()):
+		var mesh := tools[i].commit()
+		mesh.surface_set_material(0, mats[i])
+		var instance := MeshInstance3D.new()
+		instance.mesh = mesh
+		barn.add_child(instance)
 
 func _scatter_land() -> void:
 	var trees := MultiMesh.new()
@@ -653,6 +733,7 @@ func _refresh(note: String = "") -> void:
 	var base := 0.75 if weather == Career.RAIN else (0.12 if weather == Career.HOT else 0.25)
 	soil_moisture = minf(1.0,base + 0.65 * float(career.plots.count("watered")) / float(career.plots.size()))
 	_update_soil()
+	_update_track(base)
 	_update_weather_scene()
 	_update_hud(note)
 
@@ -701,11 +782,19 @@ func _draw_plots() -> void:
 	grass.albedo_texture = load("res://assets/meadow-albedo.png") as Texture2D
 	grass.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	var lock_mat := Models.material(Color("#796742"),0.95)
+	var wild_grass: Array[Transform3D] = []
+	var scatter := RandomNumberGenerator.new()
+	scatter.seed = 704
 	for i in range(_visible_plot_count()):
 		var at: Vector3 = PLOT_POS[i]
 		var state: String = career.plots[i]
 		if state == "locked":
 			Models.box(plots_root,Vector3(2.65,0.06,2.6),at+Vector3(0,-0.08,0),grass)
+			# Untended land has grass until it is purchased and cultivated.
+			for n in range(24):
+				var pos := at + Vector3(scatter.randf_range(-1.13,1.13),-0.055,scatter.randf_range(-1.10,1.10))
+				var basis := Basis(Vector3.UP,scatter.randf_range(0,TAU)).scaled(Vector3.ONE*scatter.randf_range(0.65,1.2))
+				wild_grass.append(Transform3D(basis,pos))
 			for side in [-1,1]:
 				Models.box(plots_root,Vector3(2.55,0.055,0.07),at+Vector3(0,-0.005,side*1.24),lock_mat)
 				Models.box(plots_root,Vector3(0.07,0.055,2.48),at+Vector3(side*1.27,-0.005,0),lock_mat)
@@ -757,6 +846,8 @@ func _draw_plots() -> void:
 				Models.box(plots_root,Vector3(0.055,0.025,2.65),at+Vector3(side*1.38,0.035,0),border)
 				for end in [-1,1]:
 					Models.box(plots_root,Vector3(0.12,0.22,0.12),at+Vector3(side*1.36,0.10,end*1.30),border)
+	if not wild_grass.is_empty():
+		_instances(Models.tuft_mesh(),wild_grass,plots_root)
 
 func _update_soil() -> void:
 	var index := clampi(roundi(soil_moisture*100.0),0,100)
@@ -769,6 +860,21 @@ func _update_soil() -> void:
 	soil_material.roughness = roughness
 	row_material.albedo_color = soil_material.albedo_color
 	row_material.roughness = roughness
+
+func _update_track(wetness: float) -> void:
+	if not is_instance_valid(track_material) or not is_instance_valid(rut_material):
+		return
+	var index := clampi(roundi(wetness*100.0),0,100)
+	var shade := lerpf(1.0,0.76,wetness)
+	var roughness := lerpf(0.98,0.63,wetness)
+	if soil_response.size() == 101 and soil_response[index] is Dictionary:
+		shade = float(soil_response[index].get("track_brightness",100))/100.0
+		roughness = float(soil_response[index].get("track_roughness",98))/100.0
+	var tint := Color(shade,shade,shade,1.0)
+	track_material.albedo_color = Color("#bdb29c") * tint
+	rut_material.albedo_color = Color("#a79a83") * tint
+	track_material.roughness = roughness
+	rut_material.roughness = roughness
 
 func _style(background: Color, radius: int) -> StyleBoxFlat:
 	var box := StyleBoxFlat.new()
