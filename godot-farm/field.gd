@@ -120,6 +120,7 @@ var seeds_button: Button
 var building_manage_button: Button
 var yard_palette: HBoxContainer
 var pinned_yard_button: Button
+var custom_yard_button: Button
 var yard_palette_buttons: Dictionary = {}
 var building_upgrade_button: Button
 var controller_device := -1
@@ -320,6 +321,7 @@ var placement_model_key := ""
 var custom_slot := -1
 var plan_edit_index := -1
 var plan_edit_target := -1
+var plan_edit_position: Variant = null
 var plan_draft: Dictionary = {}
 var plan_advanced := false
 var plan_preview_view: SubViewport
@@ -1689,6 +1691,19 @@ func _create_yard_palette(parent: Container) -> void:
 	pinned_yard_button.pressed.connect(_preview_pinned_yard_plan)
 	pinned_yard_button.hide()
 	parent.add_child(pinned_yard_button)
+	custom_yard_button = _button("Design my own building")
+	custom_yard_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	custom_yard_button.pressed.connect(_design_at_yard_spot)
+	custom_yard_button.hide()
+	parent.add_child(custom_yard_button)
+
+func _design_at_yard_spot() -> void:
+	if selected_yard_slot < 0 or driving or farm_working or is_instance_valid(overlay):
+		return
+	var slot := selected_yard_slot
+	var point := _selected_yard_point()
+	var kind := _recommended_building()
+	_open_build_plan_editor(-1,slot,kind,point)
 
 func _update_yard_palette() -> void:
 	if not is_instance_valid(yard_palette):
@@ -1696,6 +1711,9 @@ func _update_yard_palette() -> void:
 	var visible_now := selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots() and career.level() >= 2
 	visible_now = visible_now and career.yard_position_valid(_selected_yard_point(),0) if visible_now else false
 	yard_palette.visible = visible_now
+	if is_instance_valid(custom_yard_button):
+		custom_yard_button.visible = visible_now
+		custom_yard_button.disabled = driving or farm_working or not pending_hint.is_empty()
 	if is_instance_valid(pinned_yard_button):
 		pinned_yard_button.visible = visible_now and career.pinned_plan_index() >= 0
 		if pinned_yard_button.visible:
@@ -5936,11 +5954,12 @@ func _open_build_plans(target: int = -1) -> void:
 		row.add_child(remove)
 
 ## A plan can be designed and revised without placing or buying a building.
-func _open_build_plan_editor(index: int, target: int = -1, initial_kind: String = "irrigation") -> void:
+func _open_build_plan_editor(index: int, target: int = -1, initial_kind: String = "irrigation", position: Variant = null) -> void:
 	if index >= career.build_plans.size() or not _open_panel("Design building plan"):
 		return
 	plan_edit_index = index
 	plan_edit_target = target
+	plan_edit_position = position
 	plan_advanced = false
 	var kind := initial_kind if Career.BUILDINGS.has(initial_kind) else "irrigation"
 	plan_draft = career.build_plans[index].duplicate(true) if index >= 0 else {"name":"","kind":kind,"modules":[],"paint":"original","rotation":0}
@@ -6180,8 +6199,9 @@ func _place_build_plan_draft() -> void:
 	if str(draft.name).strip_edges().is_empty():
 		draft.name = str(Career.BUILDINGS[kind].name)
 	var target := plan_edit_target
+	var position: Variant = plan_edit_position
 	_close_workshop()
-	_start_placement(kind,false,-1,target,draft)
+	_start_placement(kind,false,-1,target,draft,position)
 
 func _save_build_plan_draft() -> void:
 	var kind := str(plan_draft.kind)
