@@ -121,7 +121,7 @@ function CropSprites() {
     <g id="farm-rice"><image href={riceArt} x="-16" y="-28" width="32" height="28" preserveAspectRatio="xMidYMax meet"/></g>
   </>;
 }
-function Plot({state,selected,crop,expandable,growthLeft,growthTotal}: {state:string;selected:boolean;crop:number;expandable:boolean;growthLeft:number;growthTotal:number}) {
+function Plot({state,selected,crop,expandable,expansionCost,requiredLevel,canExpand,growthLeft,growthTotal}: {state:string;selected:boolean;crop:number;expandable:boolean;expansionCost:number;requiredLevel:number;canExpand:boolean;growthLeft:number;growthTotal:number}) {
   const locked=state==='locked';
   const growth=Math.max(0,Math.min(1,1-growthLeft/Math.max(1,growthTotal)));
   const cropSprite=['tomato','beans','rice'][crop]??'tomato';
@@ -132,8 +132,10 @@ function Plot({state,selected,crop,expandable,growthLeft,growthTotal}: {state:st
       <path d="M-2 2 V-9 L0 -12 L3 -9 V2 L0 4Z" fill="#a77c46" stroke="#705235" strokeWidth="1"/>
       <path d="M0 -9 V2" stroke="#d4af72" strokeWidth="1.5"/>
     </g>)}
-    <circle r="11" fill="#edc45e" stroke="#765c32" strokeWidth="2"/>
-    <path d="M0 -5 v10 M-5 0 h10" stroke="#493b25" strokeWidth="2.5" strokeLinecap="round"/>
+    <rect x="-22" y="-9" width="44" height="18" rx="9" fill={canExpand?'#edc45e':'#d4d8a8'} stroke="#765c32" strokeWidth="1.5"/>
+    <text y="4" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#493b25">
+      {requiredLevel>0?`Lv ${requiredLevel}`:`+${expansionCost}`}
+    </text>
     {selected && <path d="M-47 0 L0 24 L47 0 L0 -23Z" fill="none" stroke="#ffdf75" strokeWidth="2.5"/>}
   </>;
   if(locked) return <>
@@ -247,6 +249,8 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onP
   const ft=useFarmText();
   const [camera,setCamera]=useState(()=>homeCamera(620,350));
   const [compact,setCompact]=useState(false);
+  const [mapWidth,setMapWidth]=useState(440);
+  const [mapHeight,setMapHeight]=useState(0);
   const [panPlacement,setPanPlacement]=useState(false);
   const [forecastOpen,setForecastOpen]=useState(false);
   const [viewportHeight,setViewportHeight]=useState(()=>window.innerHeight);
@@ -285,8 +289,12 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onP
   placementPosition.current=placement?.position;
   const conditions=weather(career);
   const compactHeight=Math.max(390,Math.min(520,520-Math.max(0,760-viewportHeight)*1.35));
-  const starterHeight=Math.max(350,Math.min(500,viewportHeight-390));
-  const canvasHeight=starterView && !placing && zoom>1?starterHeight:starterView && !placing?height:compact && !placing?compactHeight:height, h=canvasHeight/zoom;
+  // Use the space above the action bar for the farm on tall phones. The SVG
+  // coordinate height is converted from screen pixels to preserve its scale.
+  const starterHeight=Math.max(350,Math.min(650,(viewportHeight-320)*width/Math.max(320,mapWidth)));
+  const canvasHeight=starterView && !placing && zoom>1
+    ?(mapHeight>0?mapHeight*width/Math.max(320,mapWidth):starterHeight)
+    :starterView && !placing?height:compact && !placing?compactHeight:height, h=canvasHeight/zoom;
   const visibleCy=h>=height?height/2:Math.max(h/2,Math.min(height-h/2,cy));
   const trails=compact?[
     'M76 100 Q101 128 151 130 L382 121 L392 132 Q248 143 141 144 Q90 139 65 113Z',
@@ -342,6 +350,8 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onP
     const observer=new ResizeObserver(([entry])=>{
       const next=entry.contentRect.width<560;
       setCompact(next);
+      setMapWidth(Math.round(entry.contentRect.width));
+      setMapHeight(Math.round(entry.contentRect.height));
     });
     observer.observe(el); return ()=>observer.disconnect();
   },[]);
@@ -376,9 +386,11 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onP
     el.addEventListener('wheel',wheel,{passive:false});
     return ()=>el.removeEventListener('wheel',wheel);
   },[zoom,width,height,canvasHeight]);
-  return <section ref={container} className="relative overflow-hidden rounded-2xl border border-[#78945f] bg-[#a9c58a]">
+  const fillStarter=starterView && zoom>1 && !placing;
+  return <section ref={container} className="relative overflow-hidden rounded-2xl border border-[#78945f] bg-[#a9c58a]"
+    style={fillStarter?{height:'clamp(320px, calc(100dvh - 300px), 620px)'}:undefined}>
     <svg ref={svg} viewBox={`${cx-w/2} ${visibleCy-h/2} ${w} ${h}`} className="block w-full" aria-label="Farm map"
-      style={{aspectRatio:`${width} / ${canvasHeight}`,maxHeight:placing?'min(48vh, 420px)':undefined,touchAction:placing || brush || zoom>1?'none':'pan-y'}}
+      style={{aspectRatio:`${width} / ${canvasHeight}`,height:fillStarter?'100%':undefined,maxHeight:placing?'min(48vh, 420px)':undefined,touchAction:placing || brush || zoom>1?'none':'pan-y'}}
       onPointerDown={e=>{
         if(brush && !brushPan) {
           brushGesture.current={seen:new Set(),add:null,x:e.clientX,y:e.clientY};
@@ -596,7 +608,9 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onP
       const cost=work==='plant'?seedQuote(career,i)?.cost:undefined;
       return <g key={i}><Interactive x={x} y={y} description={work?ft(work==='plant'?`Plant · ${cost} coins`:work==='water'?'Water':'Harvest'):undefined}
         label={`Plot ${i+1}: ${state}`} pressed={brush?brush.indices.includes(i):selectedBuildingSlot===null && selected===i} onClick={()=>onPlot(i)} onFocus={()=>focusAt(x,y)}>
-        <g key={state} className="farm-plot-change"><Plot state={state} selected={brush?brush.indices.includes(i):selectedBuildingSlot===null && selected===i} crop={career.plot_crops[i]} growthLeft={career.growth_left[i]} growthTotal={seedQuote(career,i,career.plot_crops[i])?.days??1} expandable={i===career.plots.indexOf('locked')}/></g>
+        <g key={state} className="farm-plot-change"><Plot state={state} selected={brush?brush.indices.includes(i):selectedBuildingSlot===null && selected===i} crop={career.plot_crops[i]} growthLeft={career.growth_left[i]} growthTotal={seedQuote(career,i,career.plot_crops[i])?.days??1} expandable={i===career.plots.indexOf('locked')}
+          expansionCost={PLOT_COSTS[i]??0} requiredLevel={level(career)<PLOT_LEVELS[i]?PLOT_LEVELS[i]:0}
+          canExpand={career.sales>0 && level(career)>=PLOT_LEVELS[i] && career.coins>=PLOT_COSTS[i]}/></g>
         {state!=='locked' && <g pointerEvents="none"><circle cy="31" r="8" fill="#304936" stroke="#e4c875" strokeWidth="1.5"/>
           <text y="35" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#fff7d9">{i+1}</text></g>}
         {!mark && work && !brush && !placement && <g transform="translate(35 -17)" pointerEvents="none" aria-hidden="true">
@@ -679,7 +693,7 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onP
       onClick={()=>{dragged.current=false;setPanPlacement(v=>!v);}}>
       {ft(panPlacement?'Move building':'Pan map')}
     </button>}
-    {!placing && !brush && zoom>1 && (!starterView || Math.abs(cx-150)>20 || Math.abs(visibleCy-150)>20 || zoom>homeZoom+.1) && <button type="button"
+    {!placing && !brush && zoom>1 && (!starterView || Math.abs(cx-150)>20 || Math.abs(cy-150)>20 || zoom>homeZoom+.1) && <button type="button"
       className="absolute bottom-2 left-2 min-h-9 rounded-xl bg-[#243c30] px-3 text-xs font-bold text-[#fff1c6] shadow-md"
       onClick={()=>{dragged.current=false;const [x,y]=plotPosition(selected);setCamera(cameraAt(Math.max(homeZoom,1.4),x,y,width,height));}}>
       {ft('Center plot')}
