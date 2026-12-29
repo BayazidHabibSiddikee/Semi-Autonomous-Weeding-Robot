@@ -2838,6 +2838,19 @@ func _fill_blend_workshop() -> void:
 	if career.has_building("workshop"):
 		if not blend_design_open and not blend_choices_open:
 			_fill_quick_products()
+			var create_mix := _button("Create your own mix +")
+			create_mix.pressed.connect(func() -> void:
+				blend_draft_mix = [0,0,0]
+				blend_draft_name = "Farm blend"
+				blend_name_custom = false
+				blend_draft_pack = "standard"
+				blend_draft_process = "fresh"
+				blend_draft_label = "forest"
+				blend_design_open = true
+				blend_notice = ""
+				_fill_blend_workshop()
+			)
+			overlay_body.add_child(create_mix)
 		# Offer small, editable recipes from the player's actual inventory.
 		if blend_choices_open:
 			var milled := HFlowContainer.new()
