@@ -100,6 +100,11 @@ export function resolveShared(useLight: boolean): void {
 export const level = (c: FarmCareer) => Math.max(1, Math.min(7, c.rank_floor));
 export const buildingLevel = (c: FarmCareer, kind: BuildingKind) =>
   Math.max(0, ...c.buildings.filter(b => b.kind === kind).map(b => b.level));
+/** New builds and upgrades share the same construction crew. */
+export function buildersAvailable(c:FarmCareer):number {
+  const capacity=level(c)>=6?3:level(c)>=4?2:1;
+  return Math.max(0,capacity-c.buildings.filter(b=>(b.days_left??0)>0).length);
+}
 export const BUILD_EFFECTS:Record<BuildingKind,string[]>={
   irrigation:['Water all planted plots.','Water planted plots when advancing the day.','Water new seeds immediately.'],
   harvest:['Harvest all ripe plots.','Collect ripe crops when advancing the day.','Earn one extra crate per harvested plot.'],
@@ -767,6 +772,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       const slot = Array.from({length:slots},(_,n)=>n).find(n=>!c.buildings.some(b=>b.slot===n));
       if (!spec || level(c)<spec.level || slot === undefined || !validModules(action.kind,action.modules))
         return fail('Building or parts are unavailable.');
+      if(!buildersAvailable(c)) return fail('All builders are busy. Wait for a project to finish.');
       const cost = spec.cost + action.modules.reduce((n,m)=>n+BUILD_MODULES[action.kind][m].cost,0);
       if (c.coins < cost) return fail('Not enough coins.');
       if (!['original','leaf','ochre','clay','slate'].includes(action.paint)) return fail('Choose a finish.');
@@ -794,6 +800,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       const b = c.buildings.find(x=>x.slot===action.slot);
       const quote=b && upgradeQuote(c,b);
       if (!b || !quote || !quote.unlocked) return fail('Upgrade is locked.');
+      if(!buildersAvailable(c)) return fail('All builders are busy. Wait for a project to finish.');
       const cost=quote.cost;
       if (!quote.affordable) return fail('Not enough coins.');
       c.coins -= cost; b.pending_level = b.level+1; b.days_left = b.pending_level;

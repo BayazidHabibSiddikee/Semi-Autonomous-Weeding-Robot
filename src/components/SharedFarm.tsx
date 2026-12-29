@@ -30,10 +30,10 @@ import FarmPath from './FarmPath';
 import FarmDock from './FarmDock';
 import FarmStudio from './FarmStudio';
 import { FarmGamepadNavigator } from './FarmGamepadNavigator';
-import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, yardPositions, nearestYard, linkedYard, snapYard, snapClearYard, logisticsNeighbor, type YardPoint } from '../game/farmYard';
+import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, yardPositions, nearestYard, nextYardSpot, linkedYard, snapYard, snapClearYard, logisticsNeighbor, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
-import { applyFarmAction, buildingEditQuote, seedQuote, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
+import { applyFarmAction, buildingEditQuote, buildersAvailable, seedQuote, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
   readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, tendQuote, roverCanWork, roverWorkQuote, farmExpenses, landUnits, matchesBlendRequest,
   type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
@@ -1121,6 +1121,26 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         const moving=placement.movingSlot!==undefined;
         const cost=moving?0:BUILDINGS[placement.kind].cost+placement.modules.reduce((n,m)=>n+(BUILD_MODULES[placement.kind][m]?.cost??0),0);
         const valid=yardValid(placement.position,placement.rotation,view.buildings,Number(c.yard_expansions??0)>0,placement.movingSlot??-1);
+        const expanded=Number(c.yard_expansions??0)>0, freeBuilders=buildersAvailable(view);
+        const slots=4+2*Number(c.yard_expansions??0);
+        const freeSlot=Array.from({length:slots},(_,i)=>i).find(i=>!view.buildings.some(b=>b.slot===i));
+        const nextSlot=Array.from({length:slots},(_,i)=>i).find(i=>i!==freeSlot && !view.buildings.some(b=>b.slot===i));
+        const afterBuild=freeSlot===undefined?view.buildings:[...view.buildings,{slot:freeSlot,rotation:placement.rotation,position:placement.position}];
+        const copyPoint=!moving && nextSlot!==undefined && c.coins>=cost*2 && valid
+          ?nearestYard(afterBuild,expanded,placement.rotation,-1,[placement.position[0]+2.5,placement.position[1]]):null;
+        const canConfirm=valid && c.coins>=cost && (moving || freeBuilders>0) && !save.conflict && save.available;
+        function confirm(copy=false) {
+          if(!canConfirm || (copy && !copyPoint)) return;
+          const action:FarmAction=placement!.movingSlot!==undefined
+            ? {type:'move',slot:placement!.movingSlot,position:placement!.position,rotation:placement!.rotation}
+            : {type:'build',kind:placement!.kind,paint:placement!.paint,modules:placement!.modules,position:placement!.position,rotation:placement!.rotation,name:placement!.name};
+          if(!act(action)) return;
+          if(copy && copyPoint) {
+            setPlacement({...placement!,position:copyPoint,modules:[...placement!.modules]});
+            setPlacementDesign(false);
+            setNotice('First building started. Preview the next copy.');
+          } else setPlacement(null);
+        }
         const route=logisticsNeighbor(view.buildings,{kind:placement.kind,level:1,slot:placement.movingSlot??-1,
           rotation:placement.rotation,position:placement.position});
         const existing=(c.build_plans??[]).findIndex(p=>p.name.toLowerCase()===planName.trim().toLowerCase());
@@ -1130,19 +1150,19 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               <BuildingArt kind={placement.kind} paint={placement.paint} modules={placement.modules}/>
             </svg>
             <h2 className="min-w-0 flex-1 text-lg font-black">{ft(moving?'Move':'Place')} {ft(BUILDINGS[placement.kind].name)}</h2>
-            <button data-placement-confirm className={primary} disabled={!valid || c.coins<cost || save.conflict || !save.available} onClick={()=>{
-              const action:FarmAction=placement.movingSlot!==undefined
-                ? {type:'move',slot:placement.movingSlot,position:placement.position,rotation:placement.rotation}
-                : {type:'build',kind:placement.kind,paint:placement.paint,modules:placement.modules,position:placement.position,rotation:placement.rotation,name:placement.name};
-              if(act(action)) setPlacement(null);
-            }}>{moving?'Confirm move':`Build · ${cost} coins`}</button></div>
-          <div className="flex items-center gap-2"><p role="status" className="flex-1 text-sm">{!valid?ft('Choose a clear yard spot.'):c.coins<cost?ft('Not enough coins.'):ft('Tap or drag in the yard. The preview snaps to nearby clear spots.')}</p>
+            <button data-placement-confirm className={primary} disabled={!canConfirm} onClick={()=>confirm()}>{moving?'Confirm move':`Build · ${cost} coins`}</button></div>
+          <div className="flex flex-wrap items-center gap-2"><p role="status" className="min-w-32 flex-1 text-sm">{!valid?ft('Choose a clear yard spot.'):c.coins<cost?ft('Not enough coins.'):!moving && !freeBuilders?ft('All builders are busy. Wait for a project to finish.'):ft('Tap or drag in the yard. The preview snaps to nearby clear spots.')}</p>
+            <button className={button} onClick={()=>{const point=nextYardSpot(placement.position,view.buildings,expanded,placement.rotation,placement.movingSlot??-1);
+              if(point) {setPlacement(p=>p?{...p,position:point}:p);setNotice('');} else setNotice('No other clear spot at this rotation.');
+            }}>{ft('Next spot')}</button>
             <button data-placement-rotate className={button} onClick={()=>{setPlanFeedback('');setPlacement(p=>{
               if(!p) return p;
               const rotation=(p.rotation+1)%4;
               return {...p,rotation,position:snapClearYard(p.position,view.buildings,
                 Number(c.yard_expansions??0)>0,rotation,p.movingSlot??-1)};
-            });}}>{ft('Rotate')}</button></div>
+            });}}>{ft('Rotate')}</button>
+            {!moving && copyPoint && <button className={button} disabled={!canConfirm} onClick={()=>confirm(true)}
+              title={ft('Start this building and preview another copy.')}>{ft('Build + copy')}</button>}</div>
           <p className="text-xs text-[#536444]">{ft('Green markers show clear building centers. Rotate to update them.')}</p>
           {(placement.kind==='workshop' || placement.kind==='silo') && <p role="status"
             className={'rounded-lg p-2 text-sm font-bold '+(route && valid?'bg-[#dce8bc]':'bg-[#e0e8c8]')}>
@@ -1285,7 +1305,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               onClick={()=>setSheet('blends')}>{ft('Make products')}</button>}
           {selectedBuilding.kind!=='workshop' && selectedUpgrade?.unlocked && selectedUpgrade.affordable && <button
             className={buildingReady && (buildingTaskCount>0 || (selectedBuilding.kind==='silo' && c.crates>0))?button:primary}
-            disabled={save.conflict || !save.available}
+            disabled={save.conflict || !save.available || !buildersAvailable(view)}
             onClick={()=>act({type:'upgrade',slot:selectedBuilding.slot})}>
             {ft('Upgrade')} · {selectedUpgrade.cost} {ft('coins')}
           </button>}
@@ -1306,8 +1326,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             <p>{ft(selectedUpgrade.effect)}</p>
             {!selectedUpgrade.unlocked && <p>{ft('Requires farm level')} {selectedUpgrade.required}</p>}
             {selectedUpgrade.unlocked && !selectedUpgrade.affordable && <p>{ft('Need')} {selectedUpgrade.cost-c.coins} {ft('more coins')}</p>}
+            {selectedUpgrade.unlocked && !buildersAvailable(view) && <p>{ft('All builders are busy. Wait for a project to finish.')}</p>}
             <div className="mt-2 flex flex-wrap gap-2">
-              <button className={button} disabled={save.conflict || !save.available || !selectedUpgrade.unlocked || !selectedUpgrade.affordable}
+              <button className={button} disabled={save.conflict || !save.available || !selectedUpgrade.unlocked || !selectedUpgrade.affordable || !buildersAvailable(view)}
                 onClick={()=>act({type:'upgrade',slot:selectedBuilding.slot})}>{ft('Upgrade')} · {selectedUpgrade.cost} {ft('coins')}</button>
               <button className={button} aria-pressed={previewUpgrade} onClick={()=>setPreviewUpgrade(p=>!p)}>
                 {ft(previewUpgrade?'Show current building':'Preview upgrade')}</button>
@@ -1565,7 +1586,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               {!selectedUpgrade.unlocked && ` · Farm level ${selectedUpgrade.required}`}</p>}
             <div className="mt-2 flex flex-wrap gap-2">
               {(selectedBuilding.days_left??0)<=0 && <>
-              <button className={button} disabled={save.conflict || !save.available || !selectedUpgrade?.unlocked || !selectedUpgrade.affordable}
+              <button className={button} disabled={save.conflict || !save.available || !selectedUpgrade?.unlocked || !selectedUpgrade.affordable || !buildersAvailable(view)}
                 onClick={()=>act({type:'upgrade',slot:selectedBuilding.slot})}>
                 {selectedUpgrade ? `Upgrade · ${selectedUpgrade.cost} coins` : selectedBuilding.level>=3?'Max level':'Under construction'}</button>
               <button className={button} disabled={save.conflict || !save.available} onClick={beginMove}>{ft('Move or rotate')}</button>

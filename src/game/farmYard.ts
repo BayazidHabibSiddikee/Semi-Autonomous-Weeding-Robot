@@ -55,6 +55,17 @@ export function snapClearYard(point:YardPoint,buildings:Structure[],expanded:boo
   const clear=nearestYard(buildings,expanded,rotation,ignore,point);
   return clear && Math.hypot(clear[0]-point[0],clear[1]-point[1])<=0.9 ? clear : point;
 }
+/** Cycle through legal centers so placement also works without dragging. */
+export function nextYardSpot(point:YardPoint,buildings:Structure[],expanded:boolean,rotation:number,ignore=-1):YardPoint|null {
+  const points=yardPositions();
+  const current=points.findIndex(p=>p[0]===point[0] && p[1]===point[1]);
+  for(let step=1;step<=points.length;step++) {
+    const candidate=points[(current+step+points.length)%points.length];
+    if(candidate[0]===point[0] && candidate[1]===point[1]) continue;
+    if(yardValid(candidate,rotation,buildings,expanded,ignore)) return candidate;
+  }
+  return null;
+}
 /** Find the closest legal placement that connects this building to its partner. */
 export function linkedYard(buildings:LogisticsBuilding[],kind:string,expanded:boolean,rotation:number,ignore:number,preferred:YardPoint):YardPoint|null {
   let best:YardPoint|null=null, distance=Infinity;
