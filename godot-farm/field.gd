@@ -2867,9 +2867,9 @@ func _blend_jar(mix: Array, pack: String, label: String, product_name: String = 
 
 ## Change ingredients directly on the product page. Each card shows stock and
 ## the amount going into this recipe; reserved delivery crops stay protected.
-func _add_blend_ingredients() -> void:
-	overlay_body.add_child(_catalog_label("Ingredients · 2 crops for a blend, or 1 for milling"))
-	var cards: Container = VBoxContainer.new() if portrait else HBoxContainer.new()
+func _add_blend_ingredients(compact: bool = false) -> void:
+	overlay_body.add_child(_catalog_label("Ingredients · tap + or −" if compact else "Ingredients · 2 crops for a blend, or 1 for milling"))
+	var cards: Container = HBoxContainer.new() if compact or not portrait else VBoxContainer.new()
 	cards.add_theme_constant_override("separation",6)
 	overlay_body.add_child(cards)
 	var images := ["tomato","beans","rice"]
@@ -2880,18 +2880,18 @@ func _add_blend_ingredients() -> void:
 		var tint := Color("#f0d6b6") if missing else (Color("#dce7c7") if int(blend_draft_mix[crop]) > 0 else Color("#e5e9d6"))
 		tile.add_theme_stylebox_override("panel",_style(tint,10))
 		cards.add_child(tile)
-		var stack: Container = HBoxContainer.new() if portrait else VBoxContainer.new()
+		var stack: Container = HBoxContainer.new() if portrait and not compact else VBoxContainer.new()
 		stack.add_theme_constant_override("separation",2)
 		tile.add_child(stack)
 		var picture := TextureRect.new()
 		picture.texture = load("res://assets/crop-%s.png" % images[crop]) as Texture2D
-		picture.custom_minimum_size = Vector2(38,38) if portrait else Vector2(0,42)
+		picture.custom_minimum_size = Vector2(0,34) if compact else (Vector2(38,38) if portrait else Vector2(0,42))
 		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		stack.add_child(picture)
 		var caption := Label.new()
-		caption.text = "%s · %d stock" % [Career.CROP_NAMES[crop],career.blend_available(crop)]
+		caption.text = "%s\n%d stock" % [Career.CROP_NAMES[crop],career.blend_available(crop)] if compact else "%s · %d stock" % [Career.CROP_NAMES[crop],career.blend_available(crop)]
 		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3110,10 +3110,20 @@ func _fill_blend_workshop() -> void:
 			)
 			overlay_body.add_child(quick_name)
 		if not blend_choices_open:
-			var edit := _button("Done editing" if blend_design_open else "Make your own recipe")
+			# Let players create a recipe directly on the product card.
+			if not blend_design_open:
+				_add_blend_ingredients(true)
+			else:
+				var ingredients_button := _button("Hide ingredients" if blend_mix_open else "Edit ingredients")
+				ingredients_button.pressed.connect(func() -> void:
+					blend_mix_open = not blend_mix_open
+					_fill_blend_workshop()
+				)
+				overlay_body.add_child(ingredients_button)
+			var edit := _button("Done with options" if blend_design_open else "More product options")
 			edit.pressed.connect(func() -> void:
 				blend_design_open = not blend_design_open
-				blend_mix_open = blend_design_open
+				blend_mix_open = false
 				blend_customize_open = false
 				blend_options_open = false
 				blend_run_options_open = false
