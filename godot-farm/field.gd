@@ -1,4 +1,20 @@
 extends Node3D
+
+const YardPaths := preload("res://yard_paths.gd")
+var path_root := Node3D.new()
+var path_surface := MeshInstance3D.new()
+var path_panel: PanelContainer
+var path_status: Label
+var path_apply: Button
+var path_styles: Array[Button] = []
+var path_draft: Dictionary = {}
+var path_active := false
+var path_style := YardPaths.BRICK
+var path_pointer := -2
+var path_last := Vector2i(-1,-1)
+var path_pan_last := Vector2.INF
+var path_old_focus := Vector3.ZERO
+var path_old_zoom := 1.0
 ## Playable local farm career. Scene geometry is rebuilt only when state changes.
 
 const Models := preload("res://farm_models.gd")
@@ -561,6 +577,11 @@ func _ready() -> void:
 	add_child(rover_root)
 	add_child(infrastructure)
 	add_child(building_root)
+	add_child(path_root)
+	path_root.add_child(path_surface)
+	path_surface.material_override = YardPaths.material()
+	path_surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_draw_yard_paths(career.yard_paths)
 	add_child(placement_root)
 	add_child(yard_selection)
 	feedback_particle.radius = 0.045
@@ -5665,7 +5686,190 @@ func _zoom_farm(factor: float, anchor: Vector2) -> void:
 	if before is Vector3 and after is Vector3:
 		_move_farm_focus(before-after)
 
+func _draw_yard_paths(cells: Dictionary) -> void:
+	path_surface.mesh = YardPaths.mesh_for(cells)
+
+## Paint a draft on the real yard. Coins are charged only when it is applied.
+func _open_yard_paths() -> void:
+	if career.level() < 2 or path_active:
+		return
+	if is_instance_valid(overlay):
+		_close_workshop()
+	_reset_yard_selection()
+	if overview_active:
+		_toggle_farm_overview()
+	path_old_focus = farm_focus
+	path_old_zoom = farm_zoom
+	path_active = true
+	path_draft = career.yard_paths.duplicate()
+	path_style = YardPaths.BRICK
+	path_pointer = -2
+	path_last = Vector2i(-1,-1)
+	farm_focus = Vector3(0,0,-7.4)
+	farm_zoom = 0.85 if portrait else 0.72
+	_apply_farm_camera()
+	top_panel.hide()
+	level_progress.hide()
+	bottom_panel.hide()
+	plot_selection_root.hide()
+	if is_instance_valid(yard_markers_root):
+		yard_markers_root.hide()
+	plot_quick_button.hide()
+	path_panel = PanelContainer.new()
+	path_panel.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
+	path_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	path_panel.offset_left = 14
+	path_panel.offset_right = -14
+	path_panel.offset_bottom = -12
+	path_panel.offset_top = -155
+	path_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	hud.add_child(path_panel)
+	var column := VBoxContainer.new()
+	path_panel.add_child(column)
+	path_status = _catalog_label("")
+	column.add_child(path_status)
+	var styles := HBoxContainer.new()
+	column.add_child(styles)
+	path_styles.clear()
+	for style in range(4):
+		var choice := _button(["Brick","Stone","Erase","Pan"][style])
+		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		choice.pressed.connect(func() -> void:
+			path_style = style
+			path_pan_last = Vector2.INF
+			_update_path_panel()
+		)
+		styles.add_child(choice)
+		path_styles.append(choice)
+	var actions := HBoxContainer.new()
+	column.add_child(actions)
+	var cancel := _button("Cancel")
+	cancel.pressed.connect(_close_yard_paths.bind(false))
+	actions.add_child(cancel)
+	path_apply = _button("Apply paths")
+	path_apply.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	path_apply.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	path_apply.pressed.connect(_close_yard_paths.bind(true))
+	actions.add_child(path_apply)
+	_update_path_panel()
+
+func _path_cost() -> int:
+	var changed := 0
+	for id in path_draft:
+		if not career.yard_paths.has(id) or int(career.yard_paths[id]) != int(path_draft[id]):
+			changed += 1
+	return changed * YardPaths.CELL_COST
+
+func _update_path_panel() -> void:
+	if not is_instance_valid(path_status):
+		return
+	var cost := _path_cost()
+	path_status.text = ("Drag to move the view · %d coins" % cost if path_style == 3 else "Drag to paint · %d coins per tile · %d total" % [YardPaths.CELL_COST,cost]) if career.coins >= cost else "Need %d more coins · erase some tiles" % (cost-career.coins)
+	path_apply.disabled = path_draft == career.yard_paths or cost > career.coins
+	for i in range(path_styles.size()):
+		path_styles[i].add_theme_stylebox_override("normal",_style(Color("#edc45e") if i == path_style else Color("#e5e9d6"),12))
+
+func _close_yard_paths(apply: bool) -> void:
+	if not path_active:
+		return
+	var cost := _path_cost()
+	if apply and cost > career.coins:
+		return
+	if apply:
+		career.coins -= cost
+		career.yard_paths = path_draft.duplicate()
+		career.save_game()
+	path_active = false
+	path_pointer = -2
+	path_last = Vector2i(-1,-1)
+	path_panel.queue_free()
+	path_panel = null
+	path_status = null
+	path_apply = null
+	path_styles.clear()
+	_draw_yard_paths(career.yard_paths)
+	_draw_buildings()
+	farm_focus = path_old_focus
+	farm_zoom = path_old_zoom
+	_apply_farm_camera()
+	top_panel.show()
+	level_progress.show()
+	bottom_panel.show()
+	plot_selection_root.show()
+	if is_instance_valid(yard_markers_root):
+		yard_markers_root.visible = build_kind.is_empty()
+	_update_hud("Paths updated · %d coins" % cost if apply else "Path editing canceled.")
+
+func _paint_path(screen: Vector2) -> void:
+	if is_instance_valid(path_panel) and path_panel.get_global_rect().has_point(screen):
+		path_last = Vector2i(-1,-1)
+		path_pan_last = Vector2.INF
+		return
+	if path_style == 3:
+		if path_pan_last != Vector2.INF:
+			_pan_farm(path_pan_last,screen)
+		path_pan_last = screen
+		return
+	var hit: Variant = _ground_at(screen)
+	if not hit is Vector3:
+		path_last = Vector2i(-1,-1)
+		return
+	var point: Vector3 = hit
+	var cell := YardPaths.cell_at(Vector2(point.x,point.z),career.open_build_slots() > 4)
+	if cell.x < 0:
+		path_last = Vector2i(-1,-1)
+		return
+	var start := path_last if path_last.x >= 0 else cell
+	var steps := maxi(1,absi(cell.x-start.x)+absi(cell.y-start.y))
+	var changed := false
+	for i in range(steps+1):
+		var at := Vector2(start).lerp(Vector2(cell),float(i)/steps).round()
+		var id := YardPaths.key(Vector2i(at))
+		if path_style == 2:
+			changed = path_draft.erase(id) or changed
+		elif int(path_draft.get(id,-1)) != path_style:
+			path_draft[id] = path_style
+			changed = true
+	path_last = cell
+	if changed:
+		_draw_yard_paths(path_draft)
+		_update_path_panel()
+
+## Capture the rest of a stroke even if the pointer crosses the HUD.
+func _capture_path_stroke(event: InputEvent) -> void:
+	if path_pointer >= 0:
+		if event is InputEventScreenDrag and event.index == path_pointer:
+			_paint_path(event.position)
+			get_viewport().set_input_as_handled()
+		elif event is InputEventScreenTouch and event.index == path_pointer and not event.pressed:
+			path_pointer = -2
+			path_last = Vector2i(-1,-1)
+			path_pan_last = Vector2.INF
+			get_viewport().set_input_as_handled()
+	elif path_pointer == -1:
+		if event is InputEventMouseMotion:
+			_paint_path(event.position)
+			get_viewport().set_input_as_handled()
+		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+			path_pointer = -2
+			path_last = Vector2i(-1,-1)
+			path_pan_last = Vector2.INF
+			get_viewport().set_input_as_handled()
+
 func _unhandled_input(event: InputEvent) -> void:
+	if path_active:
+		if event is InputEventScreenTouch and event.pressed and path_pointer == -2:
+			path_pointer = event.index
+			_paint_path(event.position)
+			get_viewport().set_input_as_handled()
+		elif event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and event.pressed:
+			if event.button_index == MOUSE_BUTTON_LEFT and path_pointer == -2:
+				path_pointer = -1
+				_paint_path(event.position)
+			elif event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+				_zoom_farm(0.87 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.15,event.position)
+			get_viewport().set_input_as_handled()
+		return
 	if plot_group_mode and not is_instance_valid(overlay):
 		if event is InputEventScreenTouch and event.pressed:
 			if group_paint_touch < 0 and _begin_group_paint(_plot_at_screen(event.position),event.position):
@@ -5940,7 +6144,7 @@ func _update_plot_quick_button() -> void:
 	if not is_instance_valid(plot_quick_button):
 		return
 	# Touch uses the action card; keep the selected plot unobstructed.
-	if portrait or plot_group_mode or career.level() == 1:
+	if path_active or portrait or plot_group_mode or career.level() == 1:
 		plot_quick_button.hide()
 		return
 	var available := not layout_editing and plot_quick_requested and is_instance_valid(camera) and not driving and not farm_working and pending_hint.is_empty() and not is_instance_valid(overlay) and build_kind.is_empty() and selected_yard_slot < 0 and selected_building_slot < 0 and selected >= 0 and selected < career.plots.size()
@@ -6239,7 +6443,7 @@ func _draw_buildings() -> void:
 	yard_apron_rear.visible = not yard_apron_extension.visible
 	var ready := _ready_blend_orders()
 	construction_stage_key = _construction_stages()
-	var key := JSON.stringify(career.buildings) + str(career.level()) + str(career.yard_expansions) + JSON.stringify(career.product_showcase) + JSON.stringify(career.blend_jobs) + str(ready) + construction_stage_key
+	var key := JSON.stringify(career.buildings) + str(career.level()) + str(career.yard_expansions) + JSON.stringify(career.yard_paths) + JSON.stringify(career.product_showcase) + JSON.stringify(career.blend_jobs) + str(ready) + construction_stage_key
 	if key == building_key:
 		return
 	building_key = key
@@ -6248,7 +6452,7 @@ func _draw_buildings() -> void:
 	building_models.clear()
 	production_rotors.clear()
 	yard_markers_root = Node3D.new()
-	yard_markers_root.visible = build_kind.is_empty()
+	yard_markers_root.visible = build_kind.is_empty() and not path_active
 	building_root.add_child(yard_markers_root)
 	project_tags.clear()
 	project_bars.clear()
@@ -6259,7 +6463,9 @@ func _draw_buildings() -> void:
 			var at: Vector3 = BUILD_POS[slot]
 			if not career.yard_position_valid(Vector2(at.x,at.z),0):
 				continue
-			_yard_marker(yard_markers_root,at,"available")
+			# Keep the corner stakes, but let player paving show through.
+			var footprint := Rect2(Vector2(at.x,at.z)-Vector2(0.87,0.75),Vector2(1.74,1.50))
+			_yard_marker(yard_markers_root,at,"available",not YardPaths.overlaps(career.yard_paths,footprint))
 			var label := Label3D.new()
 			label.text = "+"
 			label.font_size = 30
@@ -6903,6 +7109,10 @@ func _fill_build_choices() -> void:
 		_open_yard_layouts()
 	)
 	overlay_body.add_child(layouts)
+	var paths := _button("Paint yard paths")
+	paths.tooltip_text = "Lay brick or stone paths for 4 coins per tile."
+	paths.pressed.connect(_open_yard_paths)
+	overlay_body.add_child(paths)
 	if primary != null:
 		primary.grab_focus()
 	else:
@@ -12522,6 +12732,13 @@ func _pan_camera_with_stick(stick: Vector2, delta: float) -> void:
 	_move_farm_focus((right*stick.x+down*stick.y)*delta*8.0*farm_zoom)
 
 func _input(event: InputEvent) -> void:
+	if path_active:
+		if event.is_action_pressed("ui_cancel"):
+			_close_yard_paths(false)
+			get_viewport().set_input_as_handled()
+		else:
+			_capture_path_stroke(event)
+		return
 	if _handle_palette_drag(event):
 		get_viewport().set_input_as_handled()
 		return

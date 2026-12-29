@@ -3,6 +3,7 @@ extends RefCounted
 
 const SAVE_PATH := "user://farm-career.json"
 const Sensors := preload("res://farm_sensors.gd")
+const YardPaths := preload("res://yard_paths.gd")
 const LEVEL_SALES := [0, 3, 7, 15, 31, 63, 127]
 const PLOT_COUNT := 12
 const PLOT_COSTS := [0, 35, 55, 80, 110, 145, 190, 250, 330, 410, 500, 600, 720]
@@ -119,6 +120,7 @@ var hint_keys: Array = []
 var machines: Array = []
 var buildings: Array = []
 var yard_expansions := 0
+var yard_paths: Dictionary = {}
 
 const MAX_BUILD_MODULES := 3
 const MAX_BUILD_PLANS := 8
@@ -3135,6 +3137,7 @@ func save_game() -> bool:
 	data["crop_delivery"] = crop_delivery
 	data["delivery_next_day"] = delivery_next_day
 	data["yard_expansions"] = yard_expansions
+	data["yard_paths"] = yard_paths
 	data["build_plans"] = build_plans
 	data["yard_layouts"] = yard_layouts
 	data["pinned_build_plan"] = pinned_build_plan
@@ -3271,6 +3274,7 @@ func _load_game_paths(paths: Array) -> bool:
 		region = str(data.get("region","Bangladesh")) if REGIONS.has(data.get("region")) else "Bangladesh"
 		debt = maxi(0,int(data.get("debt",0)))
 		yard_expansions = clampi(int(data.get("yard_expansions",0)),0,YARD_EXPANSION_COSTS.size())
+		yard_paths = YardPaths.clean(data.get("yard_paths",{}),open_build_slots() > 4)
 		build_plans = load_build_plans(data.get("build_plans",[]))
 		yard_layouts = load_yard_layouts(data.get("yard_layouts",[]))
 		pinned_build_plan = str(data.get("pinned_build_plan",""))
