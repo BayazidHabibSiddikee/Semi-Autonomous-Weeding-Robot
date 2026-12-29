@@ -486,6 +486,7 @@ var placement_details: VBoxContainer
 var placement_drawer: PanelContainer
 var placement_drawer_title: Label
 var placement_summary: Label
+var placement_swap_button: Button
 var placement_tints: Dictionary = {}
 var placement_toggle: Button
 var compact_rendering := false
@@ -7716,6 +7717,14 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		placement_summary = _catalog_label("")
 		placement_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		placement_details.add_child(placement_summary)
+		placement_swap_button = _button("Swap front / back")
+		placement_swap_button.tooltip_text = "Exchange the two fitting positions in the preview."
+		placement_swap_button.pressed.connect(func() -> void:
+			if build_parts.size() == 2:
+				build_parts.reverse()
+				_sync_placement_parts()
+		)
+		placement_details.add_child(placement_swap_button)
 		var edit_fittings := _button("Edit individual fittings")
 		placement_details.add_child(edit_fittings)
 		var parts_row := VBoxContainer.new()
@@ -7831,6 +7840,10 @@ func _sync_placement_parts() -> void:
 		for module in build_parts:
 			effects.append(str(Career.BUILD_MODULES[build_kind][module].effect))
 		placement_summary.text = " ".join(effects) if not effects.is_empty() else str(Career.BUILDINGS[build_kind].effect)
+	if is_instance_valid(placement_swap_button):
+		placement_swap_button.visible = build_parts.size() == 2
+		if build_parts.size() == 2:
+			placement_swap_button.text = "Swap %s / %s" % [Career.BUILD_MODULES[build_kind][build_parts[0]].name,Career.BUILD_MODULES[build_kind][build_parts[1]].name]
 	for recipe in placement_recipes:
 		(recipe.button as Button).set_pressed_no_signal(recipe.parts == build_parts)
 	var modules: Array = Career.BUILD_MODULES[build_kind].keys()
