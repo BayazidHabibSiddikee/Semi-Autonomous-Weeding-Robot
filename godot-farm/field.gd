@@ -451,6 +451,11 @@ var project_notice_label: Label
 var project_notice_action: Button
 var project_notice_slots: Array[int] = []
 var project_notice_time := 0.0
+var project_detail_slot := -1
+var project_detail_label: Label
+var project_detail_bar: ProgressBar
+var project_detail_rush: Button
+var project_cancel_confirm := false
 var level_notice: PanelContainer
 var level_notice_label: Button
 var level_notice_ranks: Array[int] = []
@@ -3744,6 +3749,104 @@ func _project_tag_text(slot: int) -> String:
 		return ""
 	return "%s · %s" % [_project_phase(career.buildings[index]),_project_clock(slot)]
 
+## Keep a construction tap focused on this project and its next benefit.
+func _open_project_detail(slot: int) -> void:
+	if career.slot_building(slot) < 0 or not _open_panel("Construction"):
+		return
+	project_detail_slot = slot
+	project_cancel_confirm = false
+	_fill_project_detail()
+
+func _fill_project_detail() -> void:
+	if not is_instance_valid(overlay_body) or project_detail_slot < 0:
+		return
+	_clear(overlay_body)
+	project_detail_rush = null
+	var index := career.slot_building(project_detail_slot)
+	if index < 0:
+		overlay_body.add_child(_catalog_label("This project is no longer available."))
+		return
+	var building: Dictionary = career.buildings[index]
+	var kind := str(building.kind)
+	var pending := int(building.get("days_left",0)) > 0
+	var target := int(building.get("pending_level",0)) if pending else int(building.level)
+	overlay_body.add_child(_catalog_label("%s · Level %d" % [Career.BUILDINGS[kind].name,target]))
+	overlay_body.add_child(_catalog_label(career.building_effect(kind,target)))
+	if not pending:
+		overlay_body.add_child(_catalog_label("Construction complete."))
+		var view := _button("Make products" if kind == "workshop" else "View building")
+		view.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		var slot := project_detail_slot
+		view.pressed.connect(func() -> void:
+			_close_workshop()
+			if kind == "workshop":
+				_open_blend_workshop()
+			else:
+				_select_building(slot,true)
+		)
+		overlay_body.add_child(view)
+		return
+	project_detail_label = _catalog_label("")
+	overlay_body.add_child(project_detail_label)
+	project_detail_bar = ProgressBar.new()
+	project_detail_bar.show_percentage = true
+	project_detail_bar.custom_minimum_size.y = 22
+	project_detail_bar.add_theme_color_override("font_color",Color("#263d31"))
+	project_detail_bar.add_theme_stylebox_override("background",_style(Color("#d2d8ba"),8))
+	project_detail_bar.add_theme_stylebox_override("fill",_style(Color("#edc45e"),8))
+	overlay_body.add_child(project_detail_bar)
+	var wait := _button("Keep building")
+	wait.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	wait.pressed.connect(_close_workshop)
+	overlay_body.add_child(wait)
+	project_detail_rush = _button("Finish now")
+	project_detail_rush.pressed.connect(func() -> void:
+		if not is_instance_valid(project_detail_rush):
+			return
+		var note: String = career.rush_project(project_detail_slot,int(project_detail_rush.get_meta("cost")))
+		career.save_game()
+		_refresh(note)
+		_fill_project_detail()
+	)
+	overlay_body.add_child(project_detail_rush)
+	var cancel := _button("Confirm cancel and refund" if project_cancel_confirm else "Cancel project")
+	cancel.pressed.connect(func() -> void:
+		if not project_cancel_confirm:
+			project_cancel_confirm = true
+			_fill_project_detail()
+			return
+		var note: String = career.cancel_project(project_detail_slot)
+		career.save_game()
+		_close_workshop()
+		_refresh(note)
+	)
+	overlay_body.add_child(cancel)
+	if project_cancel_confirm:
+		var keep := _button("Keep project")
+		keep.pressed.connect(func() -> void:
+			project_cancel_confirm = false
+			_fill_project_detail()
+		)
+		overlay_body.add_child(keep)
+	_update_project_detail()
+
+func _update_project_detail() -> void:
+	if project_detail_slot < 0 or not is_instance_valid(overlay):
+		return
+	var index := career.slot_building(project_detail_slot)
+	if index < 0:
+		return
+	var building: Dictionary = career.buildings[index]
+	if int(building.get("days_left",0)) == 0:
+		if is_instance_valid(project_detail_rush):
+			_fill_project_detail()
+		return
+	if is_instance_valid(project_detail_label) and is_instance_valid(project_detail_bar):
+		project_detail_label.text = _project_tag_text(project_detail_slot)
+		project_detail_bar.value = career.project_progress(building)*100.0
+	if is_instance_valid(project_detail_rush):
+		_update_rush_button(project_detail_rush,project_detail_slot)
+
 ## Two shared quads per project keep progress readable above the scaffold.
 func _add_project_bar(slot: int, at: Vector3) -> void:
 	if project_bar_track == null:
@@ -3959,6 +4062,7 @@ func _process(delta: float) -> void:
 				_draw_placement()
 			if catalog_open and is_instance_valid(overlay_body):
 				_fill_build_catalog()
+		_update_project_detail()
 		if _construction_stages() != construction_stage_key:
 			_draw_buildings()
 		for slot in project_tags:
@@ -4736,6 +4840,8 @@ func _act(single_plot: bool = false) -> void:
 					_open_blend_workshop()
 			else:
 				_open_blend_workshop()
+		elif int(building.get("days_left",0)) > 0:
+			_open_project_detail(selected_building_slot)
 		elif can_use_building and _building_upgrade_ready(index):
 			_upgrade_selected_building()
 		elif can_use_building:
@@ -11382,6 +11488,11 @@ func _close_plan_world_preview() -> void:
 
 func _close_workshop() -> void:
 	_close_plan_world_preview()
+	project_detail_slot = -1
+	project_cancel_confirm = false
+	project_detail_label = null
+	project_detail_bar = null
+	project_detail_rush = null
 	blend_panel_open = false
 	blend_job_labels.clear()
 	_close_build_editor()
