@@ -908,7 +908,8 @@ func blend_quote(mix: Array, pack: String = "standard", process: String = "fresh
 			types += 1
 			value += market_price_numerator(crop)*amount
 			available = available and blend_available(crop) >= amount
-	if units < 2 or units > MAX_BLEND_UNITS or types < 2:
+	# Milling can turn one crop into a product; fresh blends need two crops.
+	if units < 2 or units > MAX_BLEND_UNITS or types < (1 if process == "dried" else 2):
 		return {}
 	var level_value := building_level("workshop")
 	var route_discount := units if workshop_linked() else 0
@@ -938,7 +939,7 @@ func save_blend_recipe(title: String, mix: Array, pack: String = "standard", lab
 	if name_value.is_empty():
 		return "Enter a recipe name."
 	if blend_quote(mix,pack,process).is_empty():
-		return "Choose at least two crops, up to six crates total."
+		return "Choose two crops, or mill one crop; use two to six crates."
 	var color_id := clean_blend_label(label) if pack == "branded" else "forest"
 	for index in range(blend_recipes.size()):
 		if str(blend_recipes[index].name).nocasecmp_to(name_value) == 0:
@@ -1052,7 +1053,7 @@ func make_blend(title: String, mix: Array, pack: String = "standard", label: Str
 		return "Sell a batch to free storage."
 	var quote := blend_quote(mix,pack,process)
 	if quote.is_empty():
-		return "Choose at least two crops, up to six crates total."
+		return "Choose two crops, or mill one crop; use two to six crates."
 	if not bool(quote.available) or crates < int(quote.units):
 		return "Harvest more unreserved crops first."
 	if coins < int(quote.fee):
@@ -2880,7 +2881,8 @@ func _load_game_paths(paths: Array) -> bool:
 					continue
 				var title := str(recipe.get("name","")).strip_edges().left(24)
 				var mix := clean_blend_mix(recipe.get("mix",[]))
-				if title.is_empty() or blend_quote(mix).is_empty():
+				var recipe_process := clean_blend_process(recipe.get("process","fresh"))
+				if title.is_empty() or blend_quote(mix,"standard",recipe_process).is_empty():
 					continue
 				var duplicate_name := false
 				for existing in blend_recipes:
@@ -2915,7 +2917,8 @@ func _load_game_paths(paths: Array) -> bool:
 					if int(amount) > 0:
 						types += 1
 				var gross := int(lot.get("gross",0))
-				if units < 2 or units > MAX_BLEND_UNITS or types < 2 or gross <= 0 or gross > 2000:
+				var lot_process := clean_blend_process(lot.get("process","fresh"))
+				if units < 2 or units > MAX_BLEND_UNITS or types < (1 if lot_process == "dried" else 2) or gross <= 0 or gross > 2000:
 					continue
 				blend_lots.append({"name":str(lot.get("name","Farm blend")).strip_edges().left(24),
 					"mix":mix,"process":clean_blend_process(lot.get("process","fresh")),"pack":"branded" if lot.get("pack","") == "branded" else "standard",
@@ -2942,7 +2945,8 @@ func _load_game_paths(paths: Array) -> bool:
 				var count := int(job.get("count",0))
 				var ready_at := float(job.get("ready_at",0))
 				var title := str(lot.get("name","")).strip_edges().left(24)
-				if units < 2 or units > MAX_BLEND_UNITS or types < 2 or gross <= 0 or gross > 2000 or count < 1 or count > 12 or ready_at <= 0 or title.is_empty():
+				var lot_process := clean_blend_process(lot.get("process","fresh"))
+				if units < 2 or units > MAX_BLEND_UNITS or types < (1 if lot_process == "dried" else 2) or gross <= 0 or gross > 2000 or count < 1 or count > 12 or ready_at <= 0 or title.is_empty():
 					continue
 				var pack := "branded" if lot.get("pack","") == "branded" else "standard"
 				blend_jobs.append({"lot":{"name":title,"mix":mix,"pack":pack,"process":clean_blend_process(lot.get("process","fresh")),

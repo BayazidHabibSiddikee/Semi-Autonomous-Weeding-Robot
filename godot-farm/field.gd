@@ -2111,7 +2111,7 @@ func _fill_market() -> void:
 		overlay_body.add_child(_catalog_label("Market sales use your stored order crops too. Deliver the order first to keep its premium."))
 	var total: Dictionary = career.sale_quote()
 	if int(total.count) > 0:
-		if career.has_building("workshop") and not career.blend_quote(market_keep_mix).is_empty():
+		if career.has_building("workshop") and not career.blend_quote(market_keep_mix,"standard","dried").is_empty():
 			var surplus: Dictionary = career.blend_surplus_quote(market_keep_mix)
 			if int(surplus.count) > 0:
 				var sell_extra := _button("Sell surplus · %d coins" % int(surplus.net))
@@ -2176,7 +2176,22 @@ func _suggest_blend_name(mix: Array) -> String:
 	for crop in range(Career.CROP_NAMES.size()):
 		if int(mix[crop]) > 0:
 			names.append(Career.CROP_NAMES[crop])
+	if names.size() == 1:
+		var crop := mix.find_custom(func(amount: Variant) -> bool: return int(amount) > 0)
+		return ["Tomato powder","Bean meal","Rice flour"][crop]
 	return ("%s blend" % " ".join(names)).left(24)
+
+func _choose_milled_crop(crop: int) -> void:
+	if career.blend_available(crop) < 2:
+		return
+	blend_draft_mix = [0,0,0]
+	blend_draft_mix[crop] = mini(3,career.blend_available(crop))
+	blend_draft_process = "dried"
+	blend_draft_name = _suggest_blend_name(blend_draft_mix)
+	blend_choices_open = false
+	blend_ingredients_open = false
+	blend_notice = "Milled product selected."
+	_fill_blend_workshop()
 
 func _jar_piece(parent: Control, at: Vector2, extent: Vector2, color: Color, radius: int) -> Panel:
 	var piece := Panel.new()
@@ -2238,7 +2253,7 @@ func _blend_jar(mix: Array, pack: String, label: String, product_name: String = 
 ## Change ingredients directly on the product page. Each card shows stock and
 ## the amount going into this recipe; reserved delivery crops stay protected.
 func _add_blend_ingredients() -> void:
-	overlay_body.add_child(_catalog_label("Ingredients · choose 2 or more crops"))
+	overlay_body.add_child(_catalog_label("Ingredients · 2 crops for a blend, or 1 for milling"))
 	var cards: Container = VBoxContainer.new() if portrait else HBoxContainer.new()
 	cards.add_theme_constant_override("separation",6)
 	overlay_body.add_child(cards)
@@ -2402,6 +2417,18 @@ func _fill_blend_workshop() -> void:
 				overlay_body.add_child(improve)
 		# Offer small, editable recipes from the player's actual inventory.
 		if blend_choices_open:
+			var milled := HFlowContainer.new()
+			for crop in range(Career.CROP_NAMES.size()):
+				if career.blend_available(crop) < 2:
+					continue
+				var product := _button("Mill %s" % Career.CROP_NAMES[crop])
+				product.pressed.connect(_choose_milled_crop.bind(crop))
+				milled.add_child(product)
+			if milled.get_child_count() > 0:
+				overlay_body.add_child(_catalog_label("Single crop products"))
+				overlay_body.add_child(milled)
+			else:
+				milled.free()
 			var suggested := career.suggest_blend_mix(blend_draft_pack,blend_draft_process)
 			var best_quote: Dictionary = career.blend_quote(suggested,blend_draft_pack,blend_draft_process)
 			var best := _button("Best mix today · %+d vs raw" % int(best_quote.extra_value) if not best_quote.is_empty() else "Best mix today")
@@ -2488,7 +2515,7 @@ func _fill_blend_workshop() -> void:
 			var preferred := str(quote.demand.process)
 			if preferred == blend_draft_process:
 				details.add_child(_catalog_label("Buyer preference · +6% base value"))
-			else:
+			elif not career.blend_quote(blend_draft_mix,blend_draft_pack,preferred).is_empty():
 				var switch_process := _button("Use %s mix · buyer +6%%" % preferred)
 				switch_process.pressed.connect(func() -> void:
 					blend_draft_process = preferred
@@ -2571,7 +2598,7 @@ func _fill_blend_workshop() -> void:
 		overlay_body.add_child(make)
 		overlay_body.add_child(details)
 		if blend_customize_open:
-			overlay_body.add_child(_catalog_label("Choose at least two crops, up to six crates."))
+			overlay_body.add_child(_catalog_label("Use two to six crates. Mill one crop or blend multiple crops."))
 		var suggestion: Array = career.suggest_blend_mix(blend_draft_pack,blend_draft_process)
 		var demand: Dictionary = career.blend_demand()
 		overlay_body.add_child(_catalog_label("Today's buyers favor %s · up to 12%% extra on base value." % Career.CROP_NAMES[int(demand.crop)]))
@@ -2601,8 +2628,8 @@ func _fill_blend_workshop() -> void:
 			overlay_body.add_child(_catalog_label("Processing"))
 			overlay_body.add_child(process_row)
 			for process in ["fresh","dried"]:
-				var option := _button("Fresh mix · quicker" if process == "fresh" else "Dried mix · +2 coins/crate, +18% value")
-				option.disabled = blend_draft_process == process
+				var option := _button("Fresh blend · quicker" if process == "fresh" else "Mill / dry · +2 coins/crate, +18% value")
+				option.disabled = blend_draft_process == process or (process == "fresh" and career.blend_quote(blend_draft_mix,blend_draft_pack,"fresh").is_empty())
 				option.pressed.connect(func() -> void:
 					blend_draft_process = process
 					_fill_blend_workshop()
