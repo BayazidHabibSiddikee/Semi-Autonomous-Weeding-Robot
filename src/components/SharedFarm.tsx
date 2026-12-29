@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { requestOneHintReward } from '../services/rewardedHintAdService';
+import RoverAssembler from './RoverAssembler';
+import { isRoverPart, layoutIssue, starterLayout } from '../game/roverLayout';
 import { applyFarmAction, BUILDINGS, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
   readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery,
   type BuildingKind, type FarmAction, type FarmCareer } from '../game/sharedFarm';
@@ -76,8 +78,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [kind,setKind]=useState<BuildingKind>('irrigation');
   const [paint,setPaint]=useState('original');
   const [parts,setParts]=useState<string[]>([]);
-  const [design,setDesign]=useState({name:'My rover',frame:0,drive:0,sensor:0,tool:0});
-  const [draftSaved,setDraftSaved]=useState(false);
   const [notice,setNotice]=useState('');
   const [hint,setHint]=useState('');
   const [adBusy,setAdBusy]=useState(false);
@@ -107,7 +107,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     if(action.type!=='crop') setSelected(recommended(result.data,selected));
     return true;
   }
-  function openRover() {setDraftSaved(false);setSheet('rover');}
+  function openRover() {setSheet('rover');}
   function resolve(useLight:boolean) {
     try {resolveShared(useLight);setSave(readShared());setNotice('Save choice applied.');}
     catch {setNotice('Browser storage is unavailable.');}
@@ -151,7 +151,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const selectedBuilding=view.buildings.find(b=>b.slot===buildingSlot);
   let otherSave: Partial<FarmCareer> = {};
   if(save.conflict && save.snapshot) {try {otherSave=JSON.parse(save.snapshot) as Partial<FarmCareer>;} catch { /* Keep the comparison unavailable. */ }}
-  const designCost=[8,16][design.frame]+2*[6,10][design.drive]+[10,18][design.sensor]+[12,18,16][design.tool];
+  const activeDesign=c.designs.find(d=>d.id===c.active_design_id);
+  const editable=activeDesign && activeDesign.assembly.length>0 && !activeDesign.verified &&
+    !c.fleet_ids.includes(activeDesign.id) && !c.fleet_snapshots[String(activeDesign.id)] && !layoutIssue(activeDesign.assembly)
+    ? activeDesign : undefined;
   return <main className="min-h-0 flex-1 overflow-auto bg-[#e8edd7] p-2 sm:p-4">
     <div className="mx-auto max-w-4xl space-y-3">
       <header className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#243c30] p-3 text-[#fff1c6]">
@@ -229,28 +232,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             Place building · {BUILDINGS[kind].cost+parts.reduce((n,p)=>n+(modules[kind][p]??0),0)} coins</button>
           <button className={button} onClick={()=>act({type:'yard'})} disabled={save.conflict}>Expand yard · {[110,180][Number(c.yard_expansions??0)]??'full'}</button>
         </div>}
-        {sheet==='rover' && draftSaved && <div className="grid gap-3">
-          <p role="status">Rover draft saved. Open the 3D farm to program and drive test it.</p>
-          <button className={primary} onClick={onPlay3D}>Open 3D drive test</button>
-          <button className={button} onClick={()=>{setDraftSaved(false);setDesign({name:'My rover',frame:0,drive:0,sensor:0,tool:0});}}>Design another rover</button>
-        </div>}
-        {sheet==='rover' && !draftSaved && <div className="grid gap-3">
-          <button className={button} onClick={()=>setSheet('build')}>← Farm buildings</button>
-          <svg viewBox="0 0 260 110" className="w-full rounded-xl bg-[#dce5c5]" aria-label="Rover preview">
-            <ellipse cx="130" cy="89" rx="86" ry="13" fill="#9bb187"/>
-            <path d="M55 50 L130 22 L205 49 L130 80Z" fill={design.frame?'#768588':'#ad8754'}/>
-            <path d="M55 50 L130 80 V92 L55 63Z" fill="#63543b"/><path d="M130 80 L205 49 V62 L130 92Z" fill="#52605a"/>
-            <circle cx="79" cy="74" r={design.drive?17:13} fill="#343d37"/><circle cx="174" cy="70" r={design.drive?17:13} fill="#343d37"/>
-            <rect x="116" y="18" width="28" height="24" rx="5" fill={design.sensor?'#6b9d9a':'#46565c'}/>
-            <path d="M194 54 l30 -10 l6 12 l-32 12Z" fill={['#489fc0','#c18a39','#77974a'][design.tool]}/>
-          </svg>
-          <label>Name <input className={button} maxLength={32} value={design.name} onChange={e=>setDesign({...design,name:e.target.value})}/></label>
-          {([['frame',['Timber','Steel']],['drive',['Small wheels','Wide wheels']],['sensor',['Camera','Lidar']],['tool',['Water nozzle','Harvest claw','Seed hopper']]] as const).map(([key,opts])=>
-            <label key={key}>{nice(key)} <select className={button} value={design[key]} onChange={e=>setDesign({...design,[key]:Number(e.target.value)})}>
-              {opts.map((o,i)=><option key={o} value={i}>{o}</option>)}</select></label>)}
-          <button className={primary} disabled={save.conflict || !save.available || c.coins<designCost} onClick={()=>{if(act({type:'design',...design}))setDraftSaved(true);}}>Save rover draft · {designCost} coins</button>
-          <button className={button} onClick={onPlay3D}>Open 3D drive test</button>
-        </div>}
+        {sheet==='rover' && <RoverAssembler
+          initialName={editable?.name ?? 'My rover'}
+          initialParts={editable ? editable.assembly.filter(isRoverPart) : starterLayout()}
+          initialEditId={editable?.id} coins={c.coins} disabled={save.conflict || !save.available}
+          onSave={(name,parts,editId)=>act({type:'layout',name,parts,editId})} onOpen3D={onPlay3D} />}
         {notice && <p className="mt-3 rounded-lg bg-[#e0e8c8] p-2" role="status">{notice}</p>}
       </dialog>
     </div>

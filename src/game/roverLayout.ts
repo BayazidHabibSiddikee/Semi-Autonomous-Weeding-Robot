@@ -1,0 +1,75 @@
+export const ROVER_PARTS = {
+  frame: [{name:'Timber frame',cost:8},{name:'Steel frame',cost:16}],
+  drive: [{name:'Small wheels',cost:6},{name:'Wide wheels',cost:10}],
+  sensor: [{name:'Camera',cost:10},{name:'Lidar',cost:18}],
+  tool: [{name:'Water nozzle',cost:12},{name:'Harvest claw',cost:18},{name:'Seed hopper',cost:16}],
+} as const;
+export type Category = keyof typeof ROVER_PARTS;
+export type RoverPart = {category:Category; choice:number; x:number; z:number};
+export const CATEGORIES: Category[] = ['frame','drive','sensor','tool'];
+export const CATEGORY_LABELS: Record<Category,string> = {frame:'Frame',drive:'Wheels',sensor:'Sensor',tool:'Farm tool'};
+export function isRoverPart(p: unknown): p is RoverPart {
+  if (!p || typeof p !== 'object') return false;
+  const a=p as RoverPart;
+  return CATEGORIES.includes(a.category) && Number.isInteger(a.choice) && a.choice>=0 &&
+    a.choice<ROVER_PARTS[a.category].length && Number.isInteger(a.x) && a.x>=0 && a.x<5 &&
+    Number.isInteger(a.z) && a.z>=0 && a.z<3;
+}
+export function partCost(parts: RoverPart[]): number {
+  return parts.reduce((n,p)=>n+ROVER_PARTS[p.category][p.choice].cost,0);
+}
+const sameCell = (a: RoverPart, b: Pick<RoverPart,'x'|'z'>) => a.x===b.x && a.z===b.z;
+const adjacent = (a: RoverPart, b: Pick<RoverPart,'x'|'z'>) => Math.abs(a.x-b.x)+Math.abs(a.z-b.z)===1;
+// Mirrors the placement rules in farm_state.gd. Attachments sit on frames;
+// wheels must sit beside a frame along the rover's width.
+export function placementIssue(parts: RoverPart[], part: RoverPart): string {
+  if (!isRoverPart(part)) return 'Choose a valid part and square.';
+  const cell=parts.filter(p=>sameCell(p,part));
+  const body=cell.find(p=>p.category==='frame'||p.category==='drive');
+  if (part.category==='sensor'||part.category==='tool') {
+    return body?.category==='frame' && !cell.some(p=>p.category===part.category) ? '' : 'Place this attachment on a free frame slot.';
+  }
+  if (body) return 'That square is occupied.';
+  if (!parts.length) return part.category==='frame' && part.x===2 && part.z===1 ? '' : 'Start with a frame in the center.';
+  const frames=parts.filter(p=>p.category==='frame');
+  if (!frames.some(p=>adjacent(p,part))) return 'Place it next to a frame.';
+  if (part.category==='drive' && !frames.some(p=>p.x===part.x && Math.abs(p.z-part.z)===1)) return 'Place wheels beside a frame.';
+  return '';
+}
+export function layoutIssue(parts: unknown[]): string {
+  if (parts.length>45) return 'Too many parts.';
+  if (!parts.every(isRoverPart)) return 'Invalid part.';
+  const placed=parts as RoverPart[];
+  if (!placed.length) return '';
+  const frames=placed.filter(p=>p.category==='frame');
+  if (!frames.length) return 'Keep a frame attached.';
+  const occupied=new Set<string>();
+  for (const p of placed) {
+    const key=`${p.x},${p.z},${p.category==='frame'||p.category==='drive'?'body':p.category}`;
+    if (occupied.has(key)) return 'That square is occupied.';
+    occupied.add(key);
+    if ((p.category==='sensor'||p.category==='tool') && !frames.some(f=>sameCell(f,p)))
+      return 'Remove the attachments first.';
+    if (p.category==='drive' && !frames.some(f=>f.x===p.x && Math.abs(f.z-p.z)===1))
+      return 'Keep wheels beside a frame.';
+  }
+  const reached=new Set<RoverPart>([frames[0]]);
+  for (const frame of reached) for (const next of frames) if (adjacent(frame,next)) reached.add(next);
+  if (reached.size!==frames.length) return 'Keep the frames connected.';
+  return '';
+}
+export function removePart(parts: RoverPart[], index: number): {parts:RoverPart[]; issue:string} {
+  const remaining=parts.filter((_,i)=>i!==index);
+  const issue=layoutIssue(remaining);
+  return issue ? {parts,issue:'Remove dependent parts first.'} : {parts:remaining,issue:''};
+}
+export function layoutReady(parts: RoverPart[]): boolean {
+  const wheels=parts.filter(p=>p.category==='drive');
+  return parts.some(p=>p.category==='frame') && new Set(wheels.map(p=>p.z)).size>=2 &&
+    parts.some(p=>p.category==='sensor') && parts.some(p=>p.category==='tool') && !layoutIssue(parts);
+}
+export function starterLayout(): RoverPart[] {
+  return [{category:'frame',choice:0,x:2,z:1},{category:'drive',choice:0,x:2,z:0},
+    {category:'drive',choice:0,x:2,z:2},{category:'sensor',choice:0,x:2,z:1},
+    {category:'tool',choice:0,x:2,z:1}];
+}

@@ -1,4 +1,5 @@
 import rules from '../../godot-farm/farm_rules.json';
+import { isRoverPart, layoutIssue, layoutReady, partCost, starterLayout, type RoverPart } from './roverLayout';
 
 export const SNAPSHOT = 'agrifarma-career-snapshot-v1';
 export const PENDING = 'agrifarma-career-pending-v1';
@@ -135,6 +136,7 @@ export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index
   { type: 'yard' } |
   { type: 'build'; kind: BuildingKind; paint: string; modules: string[] } |
   { type: 'upgrade'; slot: number } |
+  { type: 'layout'; name: string; parts: RoverPart[]; editId?: number } |
   { type: 'design'; name: string; frame: number; drive: number; sensor: number; tool: number };
 export function applyFarmAction(source: FarmCareer, action: FarmAction): { data: FarmCareer; message: string; changed: boolean } {
   const c = structuredClone(source); finishProjects(c);
@@ -269,21 +271,29 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       c.coins -= cost; b.pending_level = b.level+1; b.days_left = b.pending_level;
       b.ready_at = Date.now()/1000+b.days_left*60; b.project_paid = cost; message = 'Upgrade started.'; break;
     }
-    case 'design': {
-      const {frame,drive,sensor,tool} = action;
-      if (![frame,drive,sensor].every(x=>x===0||x===1) || ![0,1,2].includes(tool) ||
-          !action.name.trim() || c.designs.length>=12) return fail('Choose a name and valid parts.');
-      const cost = [8,16][frame]+2*[6,10][drive]+[10,18][sensor]+[12,18,16][tool];
-      if (c.coins<cost) return fail('Not enough coins for parts.');
-      const assembly = [{category:'frame',choice:frame,x:2,z:1},{category:'drive',choice:drive,x:2,z:0},
-        {category:'drive',choice:drive,x:2,z:2},{category:'sensor',choice:sensor,x:2,z:1},
-        {category:'tool',choice:tool,x:2,z:1}];
-      const current = c.designs.find(d=>d.id===c.active_design_id);
-      const id = current && current.assembly.length===0 ? current.id : c.next_design_id++;
-      const design: Design = {id,name:action.name.trim().slice(0,32),assembly,controller:'steady',
-        program:['drive','scan','stop'],paint:'slate',verified:''};
-      if (current?.id === id) Object.assign(current,design); else c.designs.push(design);
-      c.active_design_id = id; c.coins -= cost; lesson(6); message = 'Rover draft saved. Open 3D to drive test and deploy it.'; break;
+    case 'design':
+    case 'layout': {
+      let assembly: RoverPart[];
+      if (action.type === 'design') {
+        const {frame,drive,sensor,tool}=action;
+        if (![frame,drive,sensor].every(x=>x===0||x===1) || ![0,1,2].includes(tool)) return fail('Choose valid parts.');
+        assembly=starterLayout().map(p=>({...p,choice:({frame,drive,sensor,tool})[p.category]}));
+      } else assembly=action.parts;
+      const issue=layoutIssue(assembly);
+      if (!action.name.trim() || issue || !layoutReady(assembly)) return fail(issue || 'Add a frame, wheels on both sides, a sensor and a farm tool.');
+      const editId=action.type==='layout'?action.editId:undefined;
+      const current=editId!==undefined ? c.designs.find(d=>d.id===editId) : c.designs.find(d=>d.id===c.active_design_id && d.assembly.length===0);
+      if (editId!==undefined && (!current || current.verified || c.fleet_ids.includes(editId) || c.fleet_snapshots[String(editId)]))
+        return fail('Only unverified drafts can be edited here.');
+      if (!current && c.designs.length>=12) return fail('Design library is full.');
+      const credit=current ? partCost(current.assembly.filter(isRoverPart)) : 0;
+      const cost=partCost(assembly);
+      if (c.coins+credit<cost) return fail('Not enough coins for parts.');
+      const id=current?.id ?? c.next_design_id++;
+      const design: Design = {...current,id,name:action.name.trim().slice(0,32),assembly,controller:current?.controller??'steady',
+        program:current?.program??['drive','scan','stop'],paint:current?.paint??'slate',verified:''};
+      if (current) Object.assign(current,design); else c.designs.push(design);
+      c.active_design_id=id; c.coins+=credit-cost; lesson(6); message='Rover draft saved. Open 3D to drive test and deploy it.'; break;
     }
   }
   return { data:c, message, changed:true };
