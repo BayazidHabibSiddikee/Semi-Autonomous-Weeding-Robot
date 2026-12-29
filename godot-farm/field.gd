@@ -227,6 +227,7 @@ var quick_hub := true
 var quick_contracts := false
 var blend_notice := ""
 var blend_library_open := false
+var blend_batches_open := false
 var blend_draft_name := "Farm blend"
 var blend_draft_mix: Array = [1,1,0]
 var blend_draft_pack := "standard"
@@ -1598,6 +1599,7 @@ func _open_blend_workshop() -> void:
 	blend_panel_open = true
 	blend_notice = ""
 	blend_library_open = false
+	blend_batches_open = false
 	blend_options_open = false
 	blend_customize_open = false
 	blend_draft_name = career.blend_name
@@ -1686,12 +1688,29 @@ func _fill_blend_workshop() -> void:
 	if blend_library_open:
 		_fill_blend_library()
 		return
+	if blend_batches_open:
+		_fill_blend_batches()
+		return
+	var navigation := HBoxContainer.new()
+	overlay_body.add_child(navigation)
+	var heading_label := Label.new()
+	heading_label.text = "Create a product"
+	heading_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading_label.add_theme_font_size_override("font_size",22)
+	heading_label.add_theme_color_override("font_color",Color("#203829"))
+	navigation.add_child(heading_label)
+	var batches := _button("Batches · %d" % (career.blend_jobs.size()+career.blend_lots.size()))
+	batches.pressed.connect(func() -> void:
+		blend_batches_open = true
+		blend_notice = ""
+		_fill_blend_workshop()
+	)
+	navigation.add_child(batches)
 	var request := career.blend_request()
 	if not request.is_empty():
-		overlay_body.add_child(_catalog_label("Today's product buyer · +20%% · %s in a %s jar" % [Career.CROP_NAMES[int(request.crop)],str(request.pack).capitalize()]))
 		var requested: Array = career.requested_blend()
 		if not requested.is_empty() and career.has_building("workshop"):
-			var fill_request := _button("Use request mix")
+			var fill_request := _button("Buyer request · %s · +20%%" % Career.CROP_NAMES[int(request.crop)])
 			fill_request.pressed.connect(func() -> void:
 				blend_draft_mix = requested.duplicate()
 				blend_draft_pack = str(request.pack)
@@ -1700,28 +1719,6 @@ func _fill_blend_workshop() -> void:
 				_fill_blend_workshop()
 			)
 			overlay_body.add_child(fill_request)
-	for index in range(career.blend_jobs.size()):
-		var job: Dictionary = career.blend_jobs[index]
-		var seconds := maxi(0,ceili(float(job.ready_at)-Time.get_unix_time_from_system()))
-		if seconds == 0:
-			blend_ready_count += 1
-		overlay_body.add_child(_catalog_label("%s · %d batch(es)" % [job.lot.name,int(job.count)]))
-		var clock := _catalog_label("Ready to collect" if seconds == 0 else "Finishes in %ds" % seconds)
-		overlay_body.add_child(clock)
-		blend_job_labels.append(clock)
-		if seconds == 0:
-			if career.matches_blend_request(job.lot) and career.blend_lots.size()+int(job.count) <= Career.MAX_BLEND_LOTS:
-				var buyer := _button("Collect for buyer")
-				buyer.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-				buyer.pressed.connect(_collect_blend.bind(index,false))
-				overlay_body.add_child(buyer)
-			var sell := _button("Collect and sell")
-			sell.pressed.connect(_collect_blend.bind(index,true))
-			overlay_body.add_child(sell)
-			var collect := _button("Collect to storage")
-			collect.disabled = career.blend_lots.size()+int(job.count) > Career.MAX_BLEND_LOTS
-			collect.pressed.connect(_collect_blend.bind(index,false))
-			overlay_body.add_child(collect)
 	if career.has_building("workshop"):
 		# Offer small, editable recipes from the player's actual inventory.
 		if not blend_customize_open:
@@ -1762,6 +1759,23 @@ func _fill_blend_workshop() -> void:
 		preview_text.text += "\n" + ", ".join(ingredients) + " · " + ("Branded jar" if blend_draft_pack == "branded" else "Standard jar")
 		preview_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		preview.add_child(preview_text)
+		var quote: Dictionary = career.blend_quote(blend_draft_mix,blend_draft_pack)
+		if not quote.is_empty():
+			var gain := int(quote.extra_value)
+			overlay_body.add_child(_catalog_label("Sale: %d coins · %s %d vs raw crops" % [quote.sale.net,"+" if gain >= 0 else "−",absi(gain)]))
+			if not bool(quote.available):
+				overlay_body.add_child(_catalog_label("Harvest more crops or reduce the mix. Delivery crops are reserved."))
+		var make := _button("Start production · %d coins" % int(quote.get("fee",0)) if not quote.is_empty() else "Start production")
+		make.disabled = quote.is_empty() or not bool(quote.get("available",false)) or career.coins < int(quote.get("fee",0)) or career.blend_jobs.size() >= 3
+		if career.blend_jobs.size() >= 3:
+			make.text = "Queue full · collect a batch"
+		elif quote.is_empty() or not bool(quote.get("available",false)):
+			make.text = "Need two available crops"
+		elif career.coins < int(quote.fee):
+			make.text = "Need %d more coins" % (int(quote.fee)-career.coins)
+		make.pressed.connect(_make_blend.bind(false))
+		make.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		overlay_body.add_child(make)
 		if blend_customize_open:
 			overlay_body.add_child(_catalog_label("Choose at least two crops, up to six crates."))
 		var suggestion: Array = career.suggest_blend_mix(blend_draft_pack)
@@ -1781,7 +1795,7 @@ func _fill_blend_workshop() -> void:
 				target.grab_focus()
 		)
 		overlay_body.add_child(fill)
-		var customize := _button("Hide blend options" if blend_customize_open else "Customize blend")
+		var customize := _button("Hide editor" if blend_customize_open else "Edit recipe & label")
 		customize.pressed.connect(func() -> void:
 			blend_customize_open = not blend_customize_open
 			_fill_blend_workshop()
@@ -1881,21 +1895,6 @@ func _fill_blend_workshop() -> void:
 								target.grab_focus()
 						)
 						colors.add_child(swatch)
-		var quote: Dictionary = career.blend_quote(blend_draft_mix,blend_draft_pack)
-		if not quote.is_empty():
-			overlay_body.add_child(_catalog_label("Processing: %d coins · Estimated sale: %d after tax and debt." % [quote.fee,quote.sale.net]))
-			if int(quote.get("route_discount",0)) > 0:
-				overlay_body.add_child(_catalog_label("Transfer route saves %d coins." % int(quote.route_discount)))
-			var gain := int(quote.extra_value)
-			overlay_body.add_child(_catalog_label("%s %d coins in value compared with selling these crops raw." % ["Gain" if gain >= 0 else "Lose",absi(gain)]))
-			overlay_body.add_child(_catalog_label("Buyer bonus: +%d%% of base value." % int(quote.demand.bonus)))
-			if not bool(quote.available):
-				overlay_body.add_child(_catalog_label("Harvest more crops or reduce the mix. Delivery crops are reserved."))
-		var make := _button("Start production · %d coins" % int(quote.get("fee",0)) if not quote.is_empty() else "Start production")
-		make.disabled = quote.is_empty() or not bool(quote.get("available",false)) or career.coins < int(quote.get("fee",0)) or career.blend_jobs.size() >= 3
-		make.pressed.connect(_make_blend.bind(false))
-		make.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		overlay_body.add_child(make)
 		if blend_customize_open:
 			var save := _button("Save or update recipe")
 			save.disabled = quote.is_empty()
@@ -1905,18 +1904,49 @@ func _fill_blend_workshop() -> void:
 				_fill_blend_workshop()
 			)
 			overlay_body.add_child(save)
-		var library := _button("Saved recipes · %d" % career.blend_recipes.size())
-		library.pressed.connect(func() -> void:
-			blend_library_open = true
-			blend_notice = ""
-			_fill_blend_workshop()
-		)
-		overlay_body.add_child(library)
-		if career.blend_lots.size() >= Career.MAX_BLEND_LOTS:
-			overlay_body.add_child(_catalog_label("Storage full. Sell a batch first."))
+		if not career.blend_recipes.is_empty():
+			var library := _button("Saved recipes · %d" % career.blend_recipes.size())
+			library.pressed.connect(func() -> void:
+				blend_library_open = true
+				blend_notice = ""
+				_fill_blend_workshop()
+			)
+			overlay_body.add_child(library)
 	else:
 		overlay_body.add_child(_catalog_label("Build a produce workshop to make new blends."))
 
+func _fill_blend_batches() -> void:
+	var back := _button("Back to creation")
+	back.pressed.connect(func() -> void:
+		blend_batches_open = false
+		blend_notice = ""
+		_fill_blend_workshop()
+	)
+	overlay_body.add_child(back)
+	if career.blend_jobs.is_empty() and career.blend_lots.is_empty():
+		overlay_body.add_child(_catalog_label("No batches yet. Start a product to begin production."))
+	for index in range(career.blend_jobs.size()):
+		var job: Dictionary = career.blend_jobs[index]
+		var seconds := maxi(0,ceili(float(job.ready_at)-Time.get_unix_time_from_system()))
+		if seconds == 0:
+			blend_ready_count += 1
+		overlay_body.add_child(_catalog_label("%s · %d batch(es)" % [job.lot.name,int(job.count)]))
+		var clock := _catalog_label("Ready to collect" if seconds == 0 else "Finishes in %ds" % seconds)
+		overlay_body.add_child(clock)
+		blend_job_labels.append(clock)
+		if seconds == 0:
+			if career.matches_blend_request(job.lot) and career.blend_lots.size()+int(job.count) <= Career.MAX_BLEND_LOTS:
+				var buyer := _button("Collect for buyer")
+				buyer.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+				buyer.pressed.connect(_collect_blend.bind(index,false))
+				overlay_body.add_child(buyer)
+			var sell := _button("Collect and sell")
+			sell.pressed.connect(_collect_blend.bind(index,true))
+			overlay_body.add_child(sell)
+			var collect := _button("Collect to storage")
+			collect.disabled = career.blend_lots.size()+int(job.count) > Career.MAX_BLEND_LOTS
+			collect.pressed.connect(_collect_blend.bind(index,false))
+			overlay_body.add_child(collect)
 	if not career.blend_lots.is_empty():
 		overlay_body.add_child(_catalog_label("Finished batches · %d/%d" % [career.blend_lots.size(),Career.MAX_BLEND_LOTS]))
 		for index in range(career.blend_lots.size()):
@@ -1962,7 +1992,10 @@ func _focus_blend_quantity(crop: int, adding: bool) -> void:
 		target.grab_focus()
 
 func _make_blend(sell_now: bool) -> void:
+	var previous := career.blend_jobs.size()
 	var note: String = career.make_blend(blend_draft_name,blend_draft_mix,blend_draft_pack,blend_draft_label,sell_now,true)
+	if career.blend_jobs.size() > previous:
+		blend_batches_open = true
 	blend_notice = note
 	career.save_game()
 	_refresh(note)
@@ -2299,7 +2332,7 @@ func _process(delta: float) -> void:
 			_draw_buildings()
 			if selected_building_slot >= 0:
 				_refresh()
-		if blend_panel_open and not blend_library_open and is_instance_valid(overlay_body):
+		if blend_panel_open and blend_batches_open and is_instance_valid(overlay_body):
 			var ready_count := 0
 			for index in range(career.blend_jobs.size()):
 				var seconds := maxi(0,ceili(float(career.blend_jobs[index].ready_at)-Time.get_unix_time_from_system()))
