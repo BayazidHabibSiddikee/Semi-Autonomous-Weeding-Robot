@@ -13,6 +13,8 @@ const HUD_BUILD := preload("res://assets/ui-build.svg")
 const HUD_CREATE := preload("res://assets/ui-create.svg")
 const HUD_SUN := preload("res://assets/ui-sun.svg")
 const HUD_RAIN := preload("res://assets/ui-rain.svg")
+const TASK_WATER := preload("res://assets/task-water.svg")
+const TASK_HARVEST := preload("res://assets/task-harvest.svg")
 const FITTING_ICONS := {
 	"solar":preload("res://assets/fitting-solar.svg"), "tank":preload("res://assets/fitting-tank.svg"),
 	"conveyor":preload("res://assets/fitting-conveyor.svg"), "sorter":preload("res://assets/fitting-sorter.svg"),
@@ -1189,7 +1191,7 @@ func _draw_plots() -> void:
 	industrial_root.visible = career.level() >= 7
 	# Selection and camera movement do not change the crop or soil meshes.
 	var geometry_key := str(career.plots,":",career.plot_crops,":",career.level(),":",
-		career.weather_for_day(career.day),":",career.building_level("irrigation"))
+		career.weather_for_day(career.day),":",career.next_weather(),":",career.building_level("irrigation"))
 	if geometry_key == plot_geometry_key:
 		_draw_plot_selection()
 		return
@@ -1201,8 +1203,6 @@ func _draw_plots() -> void:
 	var survey_mat := Models.material(Color(0.78,0.65,0.34,0.32),0.95)
 	survey_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	var next_locked := _next_locked()
-	var water_marker := Models.material(Color("#76b9d2"),0.65)
-	var harvest_marker := Models.material(Color("#e3b74f"),0.65)
 	var wild_grass: Array[Transform3D] = []
 	var clods: Array[Transform3D] = []
 	var stones: Array[Transform3D] = []
@@ -1287,13 +1287,17 @@ func _draw_plots() -> void:
 				plots_root.add_child(instance)
 				crop_motion_entries.append({"mesh":multi,"rest":rest,"crop":crop,"position":at,
 					"angle":0.0,"velocity":0.0})
-		var needs_task: bool = state == "ripe" or (state == "planted" and career.building_level("irrigation") < 2)
+		var needs_task: bool = state == "ripe" or (state == "planted" and career.building_level("irrigation") < 2 and career.next_weather() != Career.RAIN)
 		if needs_task:
-			# Keep the crop visible. A small marker at the edge identifies work
-			# without placing a text label over every field.
-			var marker := Models.box(plots_root,Vector3(0.15,0.15,0.15),
-				at+Vector3(1.08,0.22,0.95),harvest_marker if state == "ripe" else water_marker)
-			marker.rotation = Vector3(0,PI/4,PI/4)
+			# Billboard task badges keep the next action legible at the farm camera angle.
+			var badge := Sprite3D.new()
+			badge.texture = TASK_HARVEST if state == "ripe" else TASK_WATER
+			badge.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			badge.pixel_size = 0.0095
+			badge.shaded = false
+			badge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			badge.position = at+Vector3(1.02,0.88,0.88)
+			plots_root.add_child(badge)
 		if state == "locked" and i == next_locked:
 			var label := Label3D.new()
 			label.text = "Level %d" % Career.PLOT_LEVELS[i] if career.level() < Career.PLOT_LEVELS[i] else "%d coins" % Career.PLOT_COSTS[i]
