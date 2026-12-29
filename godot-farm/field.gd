@@ -4552,7 +4552,7 @@ func _update_hud(note: String = "") -> void:
 		next_plot_button.disabled = busy
 	office_button.disabled = busy or not build_kind.is_empty()
 	build_button.disabled = busy or not build_kind.is_empty()
-	build_button.tooltip_text = "Build · %d/%d builders free" % [career.builders_available(),career.builder_capacity()]
+	build_button.tooltip_text = "Build in the yard · %d/%d builders free" % [career.builders_available(),career.builder_capacity()]
 	more_button.disabled = busy or not build_kind.is_empty()
 	more_button.text = "Done" if plot_group_mode else ("Close" if selected_yard_slot >= 0 or selected_building_slot >= 0 else "More")
 	more_button.visible = not layout_editing
@@ -4672,8 +4672,8 @@ func _update_hud(note: String = "") -> void:
 			action.text = "Find clear spot"
 			return
 		if is_instance_valid(yard_palette) and yard_palette.visible:
-			message.text = "Choose a building to customize." if yard_design_mode else "Choose a building · Drag the outline to move."
-			action.text = "Quick placement" if yard_design_mode else "Design a building"
+			message.text = "Choose a building to customize before placing." if yard_design_mode else "Choose a building · Drag the outline to move."
+			action.text = "Quick placement" if yard_design_mode else "Customize building"
 			return
 		var suggestion := _yard_build_suggestion(selected_yard_slot) if not locked else {}
 		if not suggestion.is_empty():
@@ -6137,11 +6137,26 @@ func _draw_building_ground_wear() -> void:
 	pads.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	building_root.add_child(pads)
 
-## Open the visual building palette before choosing a spot.
+## Go straight to a clear patch of the yard so building starts on the farm.
+## The full catalog remains available when Build is pressed again.
 func _open_build_hub() -> void:
 	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay):
 		return
-	_open_build_catalog(-1,-1,false,null,true)
+	if selected_yard_slot >= 0:
+		_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point(),true)
+		return
+	var slot := _first_free_build_slot()
+	if career.level() < 2 or slot < 0:
+		_open_build_catalog(-1,-1,false,null,true)
+		return
+	var point: Vector2 = career.available_yard_position(career.yard_center(slot),0)
+	if not career.yard_position_valid(point,0):
+		_open_build_catalog(-1,-1,false,null,true)
+		return
+	if overview_active:
+		_toggle_farm_overview()
+	_select_yard_slot(slot,true,point)
+	_update_hud("Choose a building below. Press Build again for saved plans and yard options.")
 
 func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1, from_world: bool = false, position: Variant = null, hub: bool = false) -> void:
 	if not _open_panel("Farm buildings" if focus_slot >= 0 else "Build on your farm"):
