@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FIELD_ROW_Z } from './fieldGeometry';
+import { cropMotionProfiles, stepCropSpring, type CropSpring } from './cropMotion';
 export { FIELD_ROW_Z } from './fieldGeometry';
 import { isPointInsidePolygon } from './bangladeshPlain';
 import { BiomeVisualPalette } from './farmCareerCatalog';
@@ -2205,17 +2206,15 @@ export function buildGameEnvironments(
     // 3. Crop & Weed Foliage Wind Gust Sway
     const swayAmp = windNorm * 0.24;
     const gustFreq = 2.4 + windNorm * 3.8;
+    const cropProfile = cropMotionProfiles[currentFieldType === 'corn' ? 2 : currentFieldType === 'cabbage' ? 1 : 0];
     for (const [id, cg] of cropMeshes.entries()) {
       if (cg.userData.damaged) continue;
-      if (swayAmp < 0.005) {
-        cg.rotation.x = THREE.MathUtils.damp(cg.rotation.x, 0, 8, dt);
-        cg.rotation.z = THREE.MathUtils.damp(cg.rotation.z, 0, 8, dt);
-      } else {
-        const gust = 0.58 + 0.42 * Math.sin(elapsed * gustFreq + cg.position.x * 2.3 + cg.position.z * 1.9 + id * 0.3);
-        const tilt = swayAmp * gust;
-        cg.rotation.z = -windDirX * tilt;
-        cg.rotation.x = windDirZ * tilt;
-      }
+      const gust = 0.58 + 0.42 * Math.sin(elapsed * (cropProfile.frequency_centi / 100 + windNorm * 3.8)
+        + cg.position.x * 2.3 + cg.position.z * 1.9 + id * 0.3);
+      const spring: CropSpring = cg.userData.cropSpring ??= { angle: 0, velocity: 0 };
+      stepCropSpring(spring, windNorm * cropProfile.amplitude_mrad / 1000 * gust, cropProfile.rate_centi / 100, dt);
+      cg.rotation.z = -windDirX * spring.angle;
+      cg.rotation.x = windDirZ * spring.angle;
     }
     for (const [id, entry] of weedMeshes.entries()) {
       if (!entry.alive.visible) continue;

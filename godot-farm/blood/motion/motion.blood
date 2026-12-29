@@ -1,0 +1,33 @@
+// Visual tuning only: angles in milliradians, rates in hundredths per second.
+@derive(Copy)
+pub struct WindProfile {
+    pub amplitude: u64,
+    pub rate: u64,
+    pub frequency: u64,
+}
+
+pub fn wind_profile(crop: u64) -> WindProfile {
+    if crop == 0 { WindProfile { amplitude: 145, rate: 750, frequency: 180 } }
+    else if crop == 1 { WindProfile { amplitude: 115, rate: 850, frequency: 220 } }
+    else { WindProfile { amplitude: 190, rate: 650, frequency: 260 } }
+}
+
+test "crop profiles keep rice more flexible than beans" {
+    let rice = wind_profile(2)
+    let beans = wind_profile(1)
+    assert rice.amplitude > beans.amplitude
+    assert rice.rate < beans.rate
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("[")?
+    for i in 0..3 {
+        if i > 0 { std.sys.Stdio.write_out(",")? }
+        let p = wind_profile(i)
+        let amplitude = p.amplitude
+        let rate = p.rate
+        let frequency = p.frequency
+        std.sys.Stdio.write_out("{\"amplitude_mrad\":$amplitude,\"rate_centi\":$rate,\"frequency_centi\":$frequency}")?
+    }
+    std.sys.Stdio.write_out("]\n")?
+}

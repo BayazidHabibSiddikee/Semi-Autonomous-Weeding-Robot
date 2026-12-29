@@ -30,6 +30,10 @@ var rain_offsets: Array[Vector3] = []
 var rain_clock := 0.0
 var rain_tick := 0.0
 var displayed_weather := -1
+var crop_motion_profiles: Array = []
+var crop_motion_entries: Array[Dictionary] = []
+var crop_motion_clock := 0.0
+var crop_motion_tick := 0.0
 var soil_material: StandardMaterial3D
 var row_material: StandardMaterial3D
 var bed_meshes: Array[ArrayMesh] = []
@@ -273,6 +277,9 @@ var placement_details: VBoxContainer
 var placement_toggle: Button
 
 func _ready() -> void:
+	var motion: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://crop_motion.json"))
+	if motion is Array and motion.size() == 3:
+		crop_motion_profiles = motion
 	var response: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://soil_response.json"))
 	if response is Array and response.size() == 101:
 		soil_response = response
@@ -883,6 +890,7 @@ func _draw_plots() -> void:
 	expansion_root.visible = career.level() >= 4
 	industrial_root.visible = career.level() >= 7
 	_clear(plots_root)
+	crop_motion_entries.clear()
 	var border := Models.material(Color("#eacb76"),0.7)
 	var grass := Models.material(Color("#a9b397"),0.97)
 	grass.albedo_texture = load("res://assets/meadow-albedo.png") as Texture2D
@@ -943,6 +951,7 @@ func _draw_plots() -> void:
 				# Stable variation keeps each row natural as the crop grows.
 				# Seed per plot so refreshing the scene never rearranges plants.
 				var crop_rng := RandomNumberGenerator.new()
+				var rest: Array[Transform3D] = []
 				crop_rng.seed = 9013+i*137+crop*31
 				for n in range(9):
 					var angle := float(n)*2.4+crop_rng.randf_range(-0.35,0.35)
@@ -950,10 +959,14 @@ func _draw_plots() -> void:
 					var basis := Basis(Vector3.UP,angle).scaled(Vector3.ONE*size)
 					var pos := at+Vector3(-0.79+(n%3)*0.79+crop_rng.randf_range(-0.045,0.045),0.10,
 						-0.82+int(n/3)*0.82+crop_rng.randf_range(-0.045,0.045))
-					multi.set_instance_transform(n,Transform3D(basis,pos))
+					var transform := Transform3D(basis,pos)
+					rest.append(transform)
+					multi.set_instance_transform(n,transform)
 				var instance := MultiMeshInstance3D.new()
 				instance.multimesh = multi
 				plots_root.add_child(instance)
+				crop_motion_entries.append({"mesh":multi,"rest":rest,"crop":crop,"position":at,
+					"angle":0.0,"velocity":0.0})
 		var needs_task: bool = state == "ripe" or (state == "planted" and career.building_level("irrigation") < 2)
 		if needs_task and i != selected:
 			# Keep the crop visible. A small marker at the edge identifies work
@@ -1762,7 +1775,37 @@ func _project_clock(slot: int) -> String:
 	var seconds: int = career.project_seconds(slot)
 	return "%d:%02d" % [floori(float(seconds)/60.0),seconds%60]
 
+## Move each plant around its own root. Update in batches at 15 Hz to limit uploads.
+func _update_crop_motion(delta: float) -> void:
+	crop_motion_clock = fmod(crop_motion_clock + delta, 3600.0)
+	crop_motion_tick += delta
+	if crop_motion_tick < 1.0 / 15.0 or crop_motion_profiles.size() != 3:
+		return
+	var h := minf(crop_motion_tick,0.25)
+	crop_motion_tick = 0.0
+	var strength := 1.0 if displayed_weather == Career.RAIN else (0.25 if displayed_weather == Career.HOT else 0.5)
+	var axis := Vector3(0.25,0.0,-1.0).normalized()
+	for entry in crop_motion_entries:
+		var profile: Dictionary = crop_motion_profiles[int(entry.crop)]
+		var at: Vector3 = entry.position
+		var gust := 0.58 + 0.42 * sin(crop_motion_clock * float(profile.frequency_centi) / 100.0 + at.x * 1.3 + at.z * 1.9)
+		var target := strength * float(profile.amplitude_mrad) / 1000.0 * gust
+		var rate := float(profile.rate_centi) / 100.0
+		var offset := float(entry.angle) - target
+		var impulse := float(entry.velocity) + rate * offset
+		var decay := exp(-rate * h)
+		var angle := target + (offset + impulse * h) * decay
+		entry.angle = angle
+		entry.velocity = (float(entry.velocity) - rate * impulse * h) * decay
+		var tilt := Basis(axis,angle)
+		var mesh: MultiMesh = entry.mesh
+		var rest: Array = entry.rest
+		for i in range(rest.size()):
+			var base: Transform3D = rest[i]
+			mesh.set_instance_transform(i,Transform3D(tilt * base.basis,base.origin))
+
 func _process(delta: float) -> void:
+	_update_crop_motion(delta)
 	if is_instance_valid(rain_scene) and rain_scene.visible:
 		rain_clock += delta
 		rain_tick += delta

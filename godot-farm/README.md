@@ -192,10 +192,16 @@ To regenerate Blood data with Blood 0.0.25:
 BLOOD_BIN=/path/to/blood python3 tools/build_blood.py
 ```
 
-Blood generates the soil and track appearance table and the economy rules used
-by GDScript. Track appearance follows weather; soil appearance also responds to
-watering. These values are game balancing values, not measured soil responses
-or actual country tax rates.
+Blood generates the soil and track appearance table, economy rules and crop
+motion profiles. GDScript reads the generated profiles and bends each plant
+around its root in batches at 15 Hz. The web farm also reads the profiles and
+uses a damped spring for crop movement. Edit `blood/motion/motion.blood` to tune
+the visual response, then regenerate the data and rebuild the web pack.
+
+Track appearance follows weather; soil appearance also responds to watering.
+The values are game tuning, not measured soil responses or actual country tax
+rates. The motion design uses the spring response approach explored in the
+local Live2D studio; it has no dependency on that studio at runtime.
 
 To rebuild the web export with Godot 4.7 and its web export template installed:
 
