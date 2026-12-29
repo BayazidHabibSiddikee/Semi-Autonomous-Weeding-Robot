@@ -313,11 +313,14 @@ func advance_day() -> String:
 	note += " Shed collected %d plot(s)." % collected if collected > 0 else ""
 	return note + (" %d building project(s) complete." % completed if completed > 0 else "") + product_note
 
+func harvest_amount(index: int) -> int:
+	return plot_yield(index) + int(building_level("harvest") >= 3) + maxi(0,building_count("harvest")-1) + mini(3,module_count(["tank","conveyor"]))
+
 func harvest(index: int) -> String:
 	if plots[index] != "ripe":
 		return "Wait for the crop to ripen."
 	var crop := int(plot_crops[index])
-	var amount := plot_yield(index) + int(building_level("harvest") >= 3) + maxi(0,building_count("harvest")-1) + mini(3,module_count(["tank","conveyor"]))
+	var amount := harvest_amount(index)
 	crop_stock[str(crop)] = int(crop_stock.get(str(crop),0)) + amount
 	plots[index] = "empty"
 	growth_left[index] = 0

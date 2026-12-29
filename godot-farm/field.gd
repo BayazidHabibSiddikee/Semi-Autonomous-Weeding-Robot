@@ -43,6 +43,8 @@ var camera_returning := false
 var wind_rotor: Node3D
 var wheel_instances: Array[MeshInstance3D] = []
 var more_button: Button
+var next_plot_button: Button
+var controller_device := -1
 var lesson_button: Button
 const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Open the workshop","Test and deploy a rover"]
 const LESSON_HELP := [
@@ -208,7 +210,7 @@ func _ready() -> void:
 	get_window().size_changed.connect(_apply_layout)
 	_apply_layout()
 	_select_plot(selected)
-	_refresh("Tap a plot to select it. Use Plant to sow seeds.")
+	_refresh()
 	if OS.has_feature("web"):
 		_notify_web_ready()
 
@@ -728,6 +730,7 @@ func _create_hud() -> void:
 	heading.add_theme_color_override("font_color",Color("#fff1c6"))
 	top_row.add_child(heading)
 	build_button = _button("Build")
+	build_button.tooltip_text = "Build · B / controller X"
 	build_button.pressed.connect(_open_build_catalog)
 	top_row.add_child(build_button)
 	reset_view_button = _button("Reset")
@@ -754,16 +757,18 @@ func _create_hud() -> void:
 	var column := VBoxContainer.new()
 	action_column = column
 	bottom.add_child(column)
+	var status_row := HBoxContainer.new()
+	column.add_child(status_row)
+	instruction = Label.new()
+	instruction.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	instruction.add_theme_font_size_override("font_size",20)
+	instruction.add_theme_color_override("font_color",Color("#203829"))
+	status_row.add_child(instruction)
 	lesson_button = _button("Guide")
 	lesson_button.add_theme_font_size_override("font_size",15)
 	lesson_button.add_theme_stylebox_override("normal",_style(Color("#dce7c7"),10))
-	lesson_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	lesson_button.pressed.connect(_open_lesson)
-	column.add_child(lesson_button)
-	instruction = Label.new()
-	instruction.add_theme_font_size_override("font_size",20)
-	instruction.add_theme_color_override("font_color",Color("#203829"))
-	column.add_child(instruction)
+	status_row.add_child(lesson_button)
 	message = Label.new()
 	message.add_theme_color_override("font_color",Color("#536444"))
 	message.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -774,27 +779,36 @@ func _create_hud() -> void:
 	action = _button("Plant seeds")
 	action.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	action.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	action.tooltip_text = "Work selected plot · E / controller A"
 	action.pressed.connect(_act)
 	buttons.add_child(action)
 	workshop = _button("Workshop")
+	workshop.tooltip_text = "Machine workshop · R / controller Y"
 	workshop.pressed.connect(_open_workshop)
 	buttons.add_child(workshop)
+	next_plot_button = _button("Next plot")
+	next_plot_button.tooltip_text = "Next open plot · Q / right shoulder"
+	next_plot_button.pressed.connect(_cycle_open_plot)
+	buttons.add_child(next_plot_button)
 	more_button = _button("More")
 	more_button.pressed.connect(_open_more)
 	buttons.add_child(more_button)
+
+## Cycle only usable land. Locked plots can still be tapped in the world.
+func _cycle_open_plot(step: int = 1) -> void:
+	for offset in range(1,career.plots.size()+1):
+		var index := posmod(selected+offset*step,career.plots.size())
+		if career.plots[index] != "locked":
+			_select_plot(index)
+			_refresh()
+			return
 
 func _open_more() -> void:
 	if not _open_panel("Farm options"):
 		return
 	overlay.anchor_top = 0.52 if portrait else 0.30
 	overlay.anchor_bottom = 0.96 if portrait else 0.72
-	var next := _button("Next plot")
-	next.pressed.connect(func() -> void:
-		_close_workshop()
-		_select_plot((selected+1)%_visible_plot_count())
-		_refresh("Selected plot %d." % (selected+1))
-	)
-	overlay_body.add_child(next)
+
 	if not _batch_action().is_empty():
 		var single := _button("Work plot %d only" % (selected+1))
 		single.pressed.connect(func() -> void:
@@ -815,6 +829,23 @@ func _open_more() -> void:
 		_request_hint()
 	)
 	overlay_body.add_child(hint)
+	var controls := _button("Controls")
+	controls.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_controls()
+	)
+	overlay_body.add_child(controls)
+
+func _open_controls() -> void:
+	if not _open_panel("Farm controls"):
+		return
+	for line in [
+		"Touch or mouse · Tap a plot to select it. Drag to pan. Pinch or use the wheel to zoom.",
+		"Keyboard · E works the plot, Q selects the next plot, B opens Build, R opens Workshop, M opens More. Arrow keys select a plot.",
+		"Controller · A works the plot, X opens Build, Y opens Workshop, B opens More. Shoulders cycle plots. The D-pad selects a direction and the left stick pans.",
+		"Placement · E / A places, Esc / B cancels, R / X rotates, Q / Y selects the next spot. In menus use the D-pad and A to select."
+	]:
+		overlay_body.add_child(_catalog_label(line))
 
 func _apply_layout() -> void:
 	if not is_instance_valid(camera) or not is_instance_valid(bottom_panel):
@@ -909,6 +940,7 @@ func _project_clock(slot: int) -> String:
 	return "%d:%02d" % [floori(float(seconds)/60.0),seconds%60]
 
 func _process(delta: float) -> void:
+	_pan_with_controller(delta)
 	if is_instance_valid(wind_rotor):
 		wind_rotor.rotation.z = fmod(wind_rotor.rotation.z + delta*0.16,TAU)
 	project_poll += delta
@@ -1035,11 +1067,12 @@ func _update_hud(note: String = "") -> void:
 	heading.text = ("L%d · %d coins" % [career.level(),career.coins]) if portrait else ("AgriFarma   •   Level %d   •   Day %d   •   %d coins" % [career.level(),career.day,career.coins])
 	var state: String = career.plots[selected]
 	var show_lesson: bool = not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
-	bottom_panel.offset_top = (-215 if portrait else -165) if show_lesson else (-175 if portrait else -125)
+	bottom_panel.offset_top = -175 if portrait else -125
 	if is_instance_valid(lesson_button):
 		lesson_button.visible = show_lesson
 		if show_lesson:
-			lesson_button.text = "Guide %d/%d · %s" % [career.lesson_step+1,LESSON_TITLES.size(),LESSON_TITLES[career.lesson_step]]
+			lesson_button.text = "Guide %d/%d" % [career.lesson_step+1,LESSON_TITLES.size()]
+			lesson_button.tooltip_text = LESSON_TITLES[career.lesson_step]
 	if show_lesson and career.lesson_step >= 6:
 		workshop.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	else:
@@ -1052,6 +1085,9 @@ func _update_hud(note: String = "") -> void:
 	if is_instance_valid(reset_view_button):
 		reset_view_button.disabled = busy
 	workshop.disabled = busy
+	if is_instance_valid(next_plot_button):
+		next_plot_button.visible = career.open_plots() > 1
+		next_plot_button.disabled = busy
 	office_button.disabled = busy or not build_kind.is_empty()
 	build_button.disabled = busy or not build_kind.is_empty()
 	more_button.disabled = busy or not build_kind.is_empty()
@@ -1062,8 +1098,6 @@ func _update_hud(note: String = "") -> void:
 	if driving:
 		action.text = "Rover running…"
 		return
-	if state == "empty" and career.crates == 0:
-		instruction.text += " · Seed %d" % career.seed_cost(selected)
 	if career.crates > 0:
 		action.text = "Sell %d crate(s)" % career.crates
 	elif state == "empty":
@@ -1090,7 +1124,7 @@ func _update_hud(note: String = "") -> void:
 		elif career.sales < 1:
 			action.text = "Return to plot 1"
 		elif career.level() < Career.PLOT_LEVELS[selected]:
-			action.text = "Work toward level %d" % Career.PLOT_LEVELS[selected]
+			action.text = "Find farm work"
 		elif career.coins < Career.PLOT_COSTS[selected]:
 			action.text = "Find a working plot"
 		else:
@@ -1101,14 +1135,23 @@ func _update_hud(note: String = "") -> void:
 
 func _plot_tip(state: String) -> String:
 	if career.crates > 0:
-		return "Sell your stored crops to earn coins."
+		return "Market sale includes regional tax."
 	match state:
-		"empty": return "Plant seeds to start a crop."
-		"planted": return "Tap Water on the plot, or use the action below."
-		"watered": return "Advance the day · %d day(s) of growth left." % int(career.growth_left[selected])
-		"ripe": return "Tap Harvest on the plot, then sell the crates."
-		"locked": return "Expand to grow your farm."
-	return "Tap any plot to select it."
+		"empty":
+			var crop: Dictionary = career.crop_rule(career.selected_crop)
+			var amount: int = career.harvest_amount(selected)
+			var days := int(crop.days)
+			return "%d %s · grows in %d %s" % [amount,"crate" if amount == 1 else "crates",days,"day" if days == 1 else "days"]
+		"planted": return "Water to start growing."
+		"watered":
+			var days := int(career.growth_left[selected])
+			return "%d %s to harvest · %d coins upkeep" % [days,"day" if days == 1 else "days",career.upkeep_today()]
+		"ripe":
+			var amount: int = career.harvest_amount(selected)
+			return "Harvest %d %s." % [amount,"crate" if amount == 1 else "crates"]
+		"locked":
+			return "Level %d · %d coins to expand" % [Career.PLOT_LEVELS[selected],Career.PLOT_COSTS[selected]]
+	return "Tap a plot to select it."
 
 func _act(single_plot: bool = false) -> void:
 	if farm_working:
@@ -3502,7 +3545,124 @@ func _close_workshop() -> void:
 		shade.queue_free()
 		shade = null
 
+## Controller input is handled before GUI focus consumes the farm shortcuts.
+## Menus retain Godot's normal focus navigation.
+func _farm_shortcut(event: InputEvent) -> bool:
+	if event is InputEventJoypadMotion:
+		if absf(event.axis_value) > 0.25:
+			controller_device = event.device
+		return false
+	if event is InputEventJoypadButton and event.pressed:
+		controller_device = event.device
+	if is_instance_valid(overlay) or not pending_hint.is_empty() or driving:
+		return false
+	if event is InputEventJoypadButton and event.pressed:
+		var button: JoyButton = event.button_index
+		if not build_kind.is_empty():
+			match button:
+				JOY_BUTTON_A:
+					if not build_confirm.disabled:
+						build_confirm.pressed.emit()
+				JOY_BUTTON_B: _end_placement()
+				JOY_BUTTON_X:
+					build_rotation = (build_rotation+1)%4
+					_draw_placement()
+				JOY_BUTTON_Y:
+					build_slot = _next_build_slot()
+					_focus_build_slot()
+					_draw_placement()
+				_: return false
+			return true
+		if farm_working and button != JOY_BUTTON_A:
+			return false
+		match button:
+			JOY_BUTTON_A: _act()
+			JOY_BUTTON_B: _open_more()
+			JOY_BUTTON_X: _open_build_catalog()
+			JOY_BUTTON_Y: _open_workshop()
+			JOY_BUTTON_LEFT_SHOULDER: _cycle_open_plot(-1)
+			JOY_BUTTON_RIGHT_SHOULDER: _cycle_open_plot(1)
+			JOY_BUTTON_DPAD_LEFT: _select_direction(Vector2.LEFT)
+			JOY_BUTTON_DPAD_RIGHT: _select_direction(Vector2.RIGHT)
+			JOY_BUTTON_DPAD_UP: _select_direction(Vector2.UP)
+			JOY_BUTTON_DPAD_DOWN: _select_direction(Vector2.DOWN)
+			_: return false
+		return true
+	if event is InputEventKey and event.pressed and not event.echo and not event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed:
+		if not build_kind.is_empty():
+			match event.keycode:
+				KEY_E:
+					if not build_confirm.disabled:
+						build_confirm.pressed.emit()
+				KEY_Q:
+					build_slot = _next_build_slot()
+					_focus_build_slot()
+					_draw_placement()
+				KEY_R:
+					build_rotation = (build_rotation+1)%4
+					_draw_placement()
+				_: return false
+			return true
+		if farm_working and event.keycode != KEY_E:
+			return false
+		match event.keycode:
+			KEY_E: _act()
+			KEY_Q: _cycle_open_plot()
+			KEY_B: _open_build_catalog()
+			KEY_R: _open_workshop()
+			KEY_M: _open_more()
+			KEY_LEFT: _select_direction(Vector2.LEFT)
+			KEY_RIGHT: _select_direction(Vector2.RIGHT)
+			KEY_UP: _select_direction(Vector2.UP)
+			KEY_DOWN: _select_direction(Vector2.DOWN)
+			_: return false
+		return true
+	return false
+
+func _select_direction(direction: Vector2) -> void:
+	if not is_instance_valid(camera):
+		return
+	var origin := camera.unproject_position(PLOT_POS[selected])
+	var best := -1
+	var best_score := INF
+	for i in range(_visible_plot_count()):
+		if i == selected:
+			continue
+		var delta := camera.unproject_position(PLOT_POS[i])-origin
+		var forward := delta.dot(direction)
+		if forward <= 1.0:
+			continue
+		var sideways := absf(delta.cross(direction))
+		var score := forward + sideways*2.0
+		if score < best_score:
+			best_score = score
+			best = i
+	if best >= 0:
+		_select_plot(best)
+		_refresh()
+
+func _pan_with_controller(delta: float) -> void:
+	if controller_device < 0 or not is_instance_valid(camera) or not camera.is_inside_tree():
+		return
+	if not controller_device in Input.get_connected_joypads():
+		controller_device = -1
+		return
+	if is_instance_valid(overlay) or driving or farm_working or not build_kind.is_empty() or not pending_hint.is_empty():
+		return
+	var stick := Vector2(Input.get_joy_axis(controller_device,JOY_AXIS_LEFT_X),Input.get_joy_axis(controller_device,JOY_AXIS_LEFT_Y))
+	if stick.length() < 0.2:
+		return
+	_pan_camera_with_stick(stick.limit_length(1.0),delta)
+
+func _pan_camera_with_stick(stick: Vector2, delta: float) -> void:
+	var right := Vector3(camera.global_basis.x.x,0,camera.global_basis.x.z).normalized()
+	var down := Vector3(camera.global_basis.z.x,0,camera.global_basis.z.z).normalized()
+	_move_farm_focus((right*stick.x+down*stick.y)*delta*8.0*farm_zoom)
+
 func _input(event: InputEvent) -> void:
+	if _farm_shortcut(event):
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
 		if not touch.pressed:

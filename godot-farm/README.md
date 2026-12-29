@@ -160,3 +160,11 @@ To regenerate the catalog thumbnails with a graphical Godot renderer:
 ```bash
 godot --path . --rendering-method gl_compatibility --script res://tools/render_building_thumbnails.gd
 ```
+
+## Controls
+
+Use touch or mouse to select plots and drag the camera. Next plot cycles open
+land. Open **More → Controls** for keyboard and controller shortcuts. On a
+controller, A works the selected plot, X opens Build, Y opens Workshop, and B
+opens More. The shoulders cycle plots and the left stick pans. During placement,
+A confirms, B cancels, X rotates, and Y selects the next open spot.
