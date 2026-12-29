@@ -155,17 +155,20 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
         <div><h3 className="text-xl font-black">{ft('Mix your product')}</h3>
           <p className="text-sm">{describe(mix,ft)||ft('Add crops to fill the jar.')}</p></div>
       </div>
+      <fieldset className="grid grid-cols-3 gap-2">
+        <legend className="mb-2 font-bold">{ft('Ingredients')}</legend>
+        {CROPS.map((crop,i)=><div key={crop} className="grid min-w-0 gap-1 rounded-xl bg-[#e0e8c8] p-2 text-center">
+          <span className="mx-auto h-7 w-7 rounded-full border-2 border-[#6d713e]" style={{backgroundColor:colors[i]}} aria-hidden="true"/>
+          <strong className="text-sm">{ft(crop)}</strong><span className="text-xs">{stock[i]} {ft('available')}</span>
+          <div className="flex items-center justify-center gap-1">
+            <button type="button" className="min-h-10 min-w-8 rounded-lg bg-[#fff8e2] font-bold disabled:opacity-40" aria-label={`${ft('Remove')} ${ft(crop)}`} disabled={mix[i]<=0} onClick={()=>change(i,-1)}>−</button>
+            <span className="text-sm font-bold" aria-live="polite">{mix[i]}</span>
+            <button type="button" className="min-h-10 min-w-8 rounded-lg bg-[#fff8e2] font-bold disabled:opacity-40" aria-label={`${ft('Add')} ${ft(crop)}`} disabled={mix[i]>=Math.min(3,stock[i]) || mix.reduce((a,b)=>a+b,0)>=6} onClick={()=>change(i,1)}>+</button>
+          </div>
+        </div>)}
+      </fieldset>
       <button type="button" className={control} aria-expanded={customizing}
-        onClick={()=>setCustomizing(v=>!v)}>{ft(customizing?'Hide options':'Customize product')}</button>
-      {customizing && <>
-      {CROPS.map((crop,i)=><div key={crop} className="flex items-center gap-2 rounded-xl bg-[#e0e8c8] p-2">
-        <span className="h-8 w-8 rounded-full border-2 border-[#6d713e]" style={{backgroundColor:colors[i]}} aria-hidden="true"/>
-        <div className="mr-auto"><strong className="block">{ft(crop)}</strong><span className="text-sm">{stock[i]} available</span></div>
-        <button className={control} aria-label={`Remove ${crop}`} disabled={mix[i]<=0} onClick={()=>change(i,-1)}>−</button>
-        <span className="w-5 text-center font-bold">{mix[i]}</span>
-        <button className={control} aria-label={`Add ${crop}`} disabled={mix[i]>=Math.min(3,stock[i]) || mix.reduce((a,b)=>a+b,0)>=6} onClick={()=>change(i,1)}>+</button>
-      </div>)}
-      </>}
+        onClick={()=>setCustomizing(v=>!v)}>{ft(customizing?'Hide options':'Processing and batch options')}</button>
       <label className="grid gap-1 font-bold">{ft('Product name')}
         <input className="min-h-11 rounded-xl border border-[#a5b392] bg-[#fff8e2] px-3" maxLength={24} value={name} onChange={e=>setName(e.target.value)}/>
       </label>
