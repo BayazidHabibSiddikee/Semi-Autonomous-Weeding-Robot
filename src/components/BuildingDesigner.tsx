@@ -86,17 +86,20 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
     <button type="button" className={control+' justify-self-start'} onClick={()=>{
       if(onBack) onBack(); else {returnKind.current=draft.kind;setDraft(null);}
     }}>← {ft(onBack?'Back':'Buildings')}</button>
-    <div className="flex items-center gap-3">
-      <svg viewBox="-50 -56 100 86" className="h-24 w-28 shrink-0 rounded-xl bg-[#dce8bc]" role="img" aria-label={ft('Building preview')}>
+    <div className="sticky top-0 z-10 flex items-center gap-3 rounded-xl bg-[#f5f0dc] py-1">
+      <svg viewBox="-70 -65 140 105" className="h-28 w-36 shrink-0 rounded-xl bg-[#dce8bc]" role="img" aria-label={ft('Building preview')}>
+        <path d="M-58 13 L0 -13 58 13 0 38Z" fill="#b6cb91" stroke="#91ad70" strokeWidth="1.5"/>
+        <path d="M-39 5 L19 31 M-19 -4 L39 22 M-39 22 L19 -4 M-19 31 L39 5" stroke="#9cb67c" strokeWidth="1"/>
         <BuildingArt kind={draft.kind} paint={draft.paint} modules={draft.modules}/>
       </svg>
       <div><h3 ref={heading} tabIndex={-1} className="text-xl font-black">{ft(BUILDINGS[draft.kind].name)}</h3>
         <p className="text-sm">{ft(BUILD_EFFECTS[draft.kind][0])}</p></div>
     </div>
-    <details className="rounded-xl bg-[#e0e8c8] p-3">
-      <summary className="cursor-pointer font-bold">{ft('Customize building')}</summary>
-      <div className="mt-3 grid gap-3">
-    <section className="grid gap-3">
+    <label className="grid gap-1 text-sm font-bold">{ft('Building name')}
+      <input className="min-h-11 rounded-lg border border-[#a9bb8f] bg-white px-3" maxLength={32} value={name}
+        placeholder={ft(BUILDINGS[draft.kind].name)} onChange={e=>setName(e.target.value)}/>
+    </label>
+    <section className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
       <div><h4 className="font-black">{ft('Add parts')} · {draft.modules.length}/2</h4>
         <p className="text-xs text-[#536444]">{ft('Add optional parts to make this building your own.')}</p></div>
       <div className="grid gap-3">
@@ -110,15 +113,11 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
           onToggle={id=>setDraft(d=>d?{...d,modules:d.modules.includes(id)?d.modules.filter(m=>m!==id):[...d.modules,id]}:d)}/>
       </div>
     </section>
-    <label className="grid gap-1 text-sm font-bold">{ft('Building name')}
-      <input className="min-h-11 rounded-lg border border-[#a9bb8f] bg-white px-3" maxLength={32} value={name}
-        placeholder={ft(BUILDINGS[draft.kind].name)} onChange={e=>setName(e.target.value)}/>
-    </label>
     <details className="rounded-xl bg-[#e0e8c8] p-3">
-      <summary className="cursor-pointer font-bold">{ft('Finish and name')}</summary>
+      <summary className="cursor-pointer font-bold">{ft('Building finish')}</summary>
       <div className="mt-3 grid gap-3">
         <BuildingOptions kind={draft.kind} paint={draft.paint} parts={draft.modules} coins={coins}
-          showParts={false} disabled={disabled} onPaint={paint=>setDraft({...draft,paint})} onToggle={()=>{}}/>
+          showParts={false} showPreview={false} disabled={disabled} onPaint={paint=>setDraft({...draft,paint})} onToggle={()=>{}}/>
       </div>
     </details>
     {onSavePlan && <details className="rounded-xl bg-[#e0e8c8] p-3">
@@ -135,8 +134,6 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
         {!name.trim() && <p className="text-xs">{ft('Enter a building name first.')}</p>}
       </div>
     </details>}
-      </div>
-    </details>
     <div className="sticky bottom-0 grid gap-1 rounded-xl bg-[#f5f0dc] p-2 shadow-md">
       {coins<total && <p role="status" className="text-sm">{ft('Not enough coins')} · {total-coins} {ft('coins')}</p>}
       <button type="button" className={primary} disabled={disabled || coins<total}

@@ -3,17 +3,17 @@ import type { BuildingKind } from '../game/sharedFarm';
 import BuildingArt, { ModuleMark } from './BuildingArt';
 import { useFarmText } from '../i18n/farmText';
 
-export default function BuildingOptions({kind,paint,parts,editing=false,showParts=true,disabled,onPaint,onToggle}: {
+export default function BuildingOptions({kind,paint,parts,editing=false,showParts=true,showPreview=true,disabled,onPaint,onToggle}: {
   kind:BuildingKind; paint:string; parts:string[]; coins:number; editing?:boolean; disabled:boolean;
-  showParts?:boolean;
+  showParts?:boolean;showPreview?:boolean;
   onPaint:(paint:string)=>void; onToggle:(module:string)=>void;
 }) {
   const ft=useFarmText();
   const swatches:Record<string,string>={original:'#98583b',leaf:'#577b42',ochre:'#c18b38',clay:'#a65035',slate:'#596875'};
   return <div className="grid gap-3">
-    <svg viewBox="-65 -60 130 95" className="mx-auto h-28 w-40 rounded-xl bg-[#dce8bc]" role="img" aria-label="Building preview">
+    {showPreview && <svg viewBox="-65 -60 130 95" className="mx-auto h-28 w-40 rounded-xl bg-[#dce8bc]" role="img" aria-label="Building preview">
       <BuildingArt kind={kind} paint={paint} modules={parts}/>
-    </svg>
+    </svg>}
     <fieldset><legend className="mb-1 font-black">{ft('Finish')}</legend><div className="flex flex-wrap gap-2">
       {BUILD_PAINTS.map(p=><button key={p} disabled={disabled} aria-label={`${p} finish`} aria-pressed={paint===p}
         className={'min-h-10 min-w-10 rounded-lg border-2 '+(paint===p?'border-[#203829]':'border-transparent')}
