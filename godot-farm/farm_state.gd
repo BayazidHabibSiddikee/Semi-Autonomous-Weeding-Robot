@@ -1391,8 +1391,40 @@ func ready_rover() -> bool:
 func rover_mass() -> float:
 	return rover_profile(assembly,controller).mass
 
-## Approximate game model: all wheels are driven; mass, wheel torque and
-## rolling resistance determine available acceleration on the test track.
+## Project part masses onto the ground and compare the center of mass with
+## the convex hull of the wheel contact patches. Coordinates match RoverParts.
+func _rover_support(parts: Array) -> Dictionary:
+	var center := Vector2.ZERO
+	var mass := 0.0
+	var contacts := PackedVector2Array()
+	for part in parts:
+		var category := str(part.category)
+		var choice := int(part.choice)
+		var at := Vector2((int(part.x)-2)*0.28,(int(part.z)-1)*0.28)
+		if category == "tool":
+			at.x -= 0.15
+		var weight := float(PARTS[category][choice].mass)
+		center += at*weight
+		mass += weight
+		if category == "drive":
+			var half_width := 0.095 if choice == 1 else 0.05
+			for dx in [-0.09,0.09]:
+				for dz in [-half_width,half_width]:
+					contacts.append(at+Vector2(dx,dz))
+	if mass > 0:
+		center /= mass
+	if contacts.size() < 4:
+		return {"center":center,"hull":PackedVector2Array(),"margin":-1.0,"stable":false}
+	var hull := Geometry2D.convex_hull(contacts)
+	var margin := INF
+	for i in range(hull.size()-1):
+		var closest := Geometry2D.get_closest_point_to_segment(center,hull[i],hull[i+1])
+		margin = minf(margin,center.distance_to(closest))
+	var inside := Geometry2D.is_point_in_polygon(center,hull)
+	return {"center":center,"hull":hull,"margin":margin if inside else -margin,"stable":inside and margin >= 0.01}
+
+## Approximate game model: mass, torque, rolling resistance and support margin
+## determine the acceleration limit. The track uses a conservative tipping bound.
 func rover_profile(parts: Array, mode: String) -> Dictionary:
 	var total := 0.0
 	var wheels := 0
@@ -1417,13 +1449,16 @@ func rover_profile(parts: Array, mode: String) -> Dictionary:
 	var gravity := mass*9.81
 	var traction := gravity*grip/maxi(1,wheels)
 	var resistance := gravity*rolling/maxi(1,wheels)
-	var force := minf(torque/0.14,traction)
+	var support := _rover_support(parts)
+	var tip_limit := maxf(0.1,9.81*maxf(0.0,float(support.margin))/0.22)
+	var force := minf(minf(torque/0.14,traction),mass*tip_limit+resistance)
 	var acceleration := maxf(0.0,(force-resistance)/mass)
 	var speed := 1.2 if mode == "eco" else 1.75
 	var payload := total-frame_mass
 	return {"mass":mass,"wheels":wheels,"force":force,"rolling":resistance,
 		"acceleration":acceleration,"speed":speed,"grip":grip/maxi(1,wheels),
 		"payload":payload,"capacity":capacity,"overloaded":payload > capacity,
+		"support":support,"stable":support.stable,
 		"work_speed":clampf(3.0+acceleration*1.2,2.5,6.5)*(0.85 if mode == "eco" else 1.0)}
 
 func design_controller(id: int) -> String:
@@ -2112,6 +2147,8 @@ func starter_blueprint(tool: int, frame: int = 0, drive: int = 0, sensor: int = 
 	var sockets := [2,1,3]
 	for i in range(1,tools.size()):
 		parts.append({"category":"frame","choice":frame,"x":sockets[i],"z":1})
+		parts.append({"category":"drive","choice":drive,"x":sockets[i],"z":0})
+		parts.append({"category":"drive","choice":drive,"x":sockets[i],"z":2})
 	parts.append({"category":"sensor","choice":sensor,"x":2,"z":1})
 	for i in range(tools.size()):
 		parts.append({"category":"tool","choice":tools[i],"x":sockets[i],"z":1})
@@ -2128,8 +2165,11 @@ func starter_rover(tool: int, frame: int = 0, drive: int = 0, sensor: int = 0, e
 	var parts := starter_blueprint(tool,frame,drive,sensor,extras)
 	if parts.is_empty() or not assembly.is_empty():
 		return "Choose an empty design and valid components."
-	if bool(rover_profile(parts,controller).overloaded):
+	var profile := rover_profile(parts,controller)
+	if bool(profile.overloaded):
 		return "The frame cannot carry these parts. Choose a stronger frame or lighter wheels."
+	if not bool(profile.stable):
+		return "The center of mass is outside the wheel support area."
 	var cost := starter_rover_cost(tool,frame,drive,sensor,extras)
 	if coins < cost:
 		return "Need %d more coins for the rover." % (cost-coins)
@@ -2198,7 +2238,8 @@ func mark_tested() -> void:
 			return
 
 func can_deploy() -> bool:
-	if not valid_program() or bool(rover_profile(assembly,controller).overloaded):
+	var profile := rover_profile(assembly,controller)
+	if not valid_program() or bool(profile.overloaded) or not bool(profile.stable):
 		return false
 	var has_tool := false
 	for part in assembly:

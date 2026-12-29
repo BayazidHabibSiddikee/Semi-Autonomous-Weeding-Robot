@@ -162,8 +162,13 @@ programs without Work use the tool automatically before Stop. Finish rover work
 now fast-forwards the same checks. These are simplified game sensors, not
 OpenCV or hardware drivers. Changing the
 program or design invalidates its previous verification. Wheel torque, grip,
-rolling resistance and total mass affect acceleration. Frames have payload
-limits; overloaded designs cannot pass verification. Farm travel speed also
+rolling resistance and total mass affect acceleration. Show balance view to
+see the projected center of mass in gold and the wheel support outline in
+green or red. The estimated support margin limits acceleration; unstable
+layouts and overloaded frames cannot pass verification. Move heavy parts
+toward the wheels or add wheels near the heavy end. Extra tools in a starter
+kit include a frame and driven wheel pair. Frames have payload
+limits. Farm travel speed also
 depends on wheel grip and soil moisture. These are approximate game models,
 not calibrated engineering predictions. An optional starter layout costs 30 coins and can be
 modified afterward. Add a water nozzle, harvest claw or seed hopper, pass a drive test,

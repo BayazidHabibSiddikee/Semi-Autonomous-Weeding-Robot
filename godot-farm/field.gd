@@ -302,6 +302,10 @@ var plan_preview_root: Node3D
 var plan_edit_controls: VBoxContainer
 var plan_edit_status: Label
 var kit_build_button: Button
+var show_rover_balance := false
+var balance_good := Models.material(Color("#a4d66c"),0.75)
+var balance_bad := Models.material(Color("#e86b46"),0.75)
+var balance_center := Models.material(Color("#ffd36a"),0.65)
 var custom_modules: Array = []
 var custom_paint := "original"
 var custom_preview: Node3D
@@ -6690,6 +6694,8 @@ func _refresh_model_preview() -> void:
 	_clear(preview_pivot)
 	var preview_parts: Array = career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools) if quick_hub and career.assembly.is_empty() else career.assembly
 	_rover_visual(preview_pivot,preview_parts)
+	if show_rover_balance and not program_editing and not preview_parts.is_empty():
+		_draw_rover_balance(preview_parts)
 	_draw_snap_markers()
 	var extent := 0.32
 	for part in preview_parts:
@@ -6700,9 +6706,42 @@ func _refresh_model_preview() -> void:
 		var at := _snap_position(slot)
 		extent = maxf(extent,Vector2(at.x,at.z).length()+0.12)
 	if is_instance_valid(preview_camera):
-		preview_camera.size = maxf(0.72,extent*1.8)
+		preview_camera.size = maxf(1.15 if show_rover_balance and not program_editing else 0.72,extent*1.8)
 	preview_pivot.rotation.y = preview_angle
 	preview_view.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+## Green/red ground outline: wheel support. Gold pin: projected center of mass.
+func _draw_rover_balance(parts: Array) -> void:
+	var support: Dictionary = career._rover_support(parts)
+	var hull: PackedVector2Array = support.hull
+	var material: Material = balance_good if bool(support.stable) else balance_bad
+	balance_good.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	balance_bad.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	balance_center.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	for i in range(hull.size()-1):
+		var a := hull[i]
+		var b := hull[i+1]
+		var delta := b-a
+		var mid := (a+b)*0.5
+		var edge := Models.box(preview_pivot,Vector3(delta.length(),0.012,0.026),Vector3(mid.x,-0.28,mid.y),material)
+		edge.rotation.y = -atan2(delta.y,delta.x)
+	var center: Vector2 = support.center
+	Models.cylinder(preview_pivot,0.012,0.70,Vector3(center.x,0.08,center.y),balance_center)
+	Models.cylinder(preview_pivot,0.045,0.045,Vector3(center.x,0.45,center.y),balance_center)
+
+func _balance_summary(profile: Dictionary) -> String:
+	var margin := float(profile.support.margin)
+	if not bool(profile.stable):
+		return "Unstable · move heavy parts toward the wheels or add wheels near them."
+	return "Balance · %s (%.0f mm margin)" % ["Narrow" if margin < 0.035 else "Good",margin*1000.0]
+
+func _add_balance_toggle(parent: Container) -> void:
+	var toggle := _button("Hide balance view" if show_rover_balance else "Show balance view")
+	toggle.pressed.connect(func() -> void:
+		show_rover_balance = not show_rover_balance
+		_fill_workshop()
+	)
+	parent.add_child(toggle)
 
 func _update_guide_status() -> void:
 	if not is_instance_valid(guide_status):
@@ -6774,10 +6813,13 @@ func _render_workshop() -> void:
 			var kit_parts: Array = career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 			var kit_cost: int = career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 			kit_build_button.text = "Build & test · %d coins" % kit_cost
-			var overloaded: bool = bool(career.rover_profile(kit_parts,career.controller).overloaded)
-			kit_build_button.disabled = career.coins < kit_cost or overloaded
+			var kit_profile: Dictionary = career.rover_profile(kit_parts,career.controller)
+			var overloaded: bool = bool(kit_profile.overloaded)
+			kit_build_button.disabled = career.coins < kit_cost or overloaded or not bool(kit_profile.stable)
 			if overloaded:
 				kit_build_button.text = "Frame overloaded · change parts"
+			elif not bool(kit_profile.stable):
+				kit_build_button.text = "Unstable · change parts"
 			elif career.coins < kit_cost:
 				kit_build_button.text = "Need %d more coins · %d total" % [kit_cost-career.coins,kit_cost]
 	if quick_builder and is_instance_valid(preview_picture) and is_instance_valid(studio_intro):
@@ -6799,6 +6841,8 @@ func _render_workshop() -> void:
 	if is_instance_valid(preview_caption):
 		preview_caption.visible = is_instance_valid(preview_picture) and preview_picture.visible
 		preview_caption.text = "Drag sideways to rotate" if quick_hub or program_editing else ("Drag to rotate · Tap a gold spot to attach" if socket_tap_place else "Drag to rotate · Tap a spot to select")
+		if show_rover_balance and not program_editing:
+			preview_caption.text = "Gold: mass center · Green/red: wheel support"
 	if is_instance_valid(preview_controls):
 		preview_controls.visible = not landing and not picking_product and not program_editing and not quick_sale
 	_update_guide_status()
@@ -7217,7 +7261,7 @@ func _fill_machine_hub() -> void:
 		)
 		studio_intro.add_child(extra)
 		if quick_kit_tools:
-			studio_intro.add_child(_catalog_label("Each extra tool adds a frame socket and its cost to the preview."))
+			studio_intro.add_child(_catalog_label("Each extra tool adds a frame and two driven wheels."))
 			for tool in range(Career.PARTS.tool.size()):
 				if tool == quick_tool_choice:
 					continue
@@ -7236,6 +7280,8 @@ func _fill_machine_hub() -> void:
 				studio_intro.add_child(toggle)
 		var profile: Dictionary = career.rover_profile(career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools),career.controller)
 		studio_intro.add_child(_catalog_label("%.0f kg · %.1f m/s² · Frame load %.0f/%.0f kg" % [profile.mass,profile.acceleration,profile.payload,profile.capacity]))
+		studio_intro.add_child(_catalog_label(_balance_summary(profile)))
+		_add_balance_toggle(studio_intro)
 		var cost: int = career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 		if bool(profile.overloaded):
 			studio_intro.add_child(_catalog_label("The frame cannot carry these parts. Choose a stronger frame or lighter wheels."))
@@ -7635,6 +7681,8 @@ func _fill_quick_builder() -> void:
 			stats.text += " · Overloaded"
 		stats.add_theme_color_override("font_color",Color("#365c38"))
 		workshop_controls.add_child(stats)
+		workshop_controls.add_child(_catalog_label(_balance_summary(profile)))
+		_add_balance_toggle(workshop_controls)
 	if finished:
 		_fill_finished_machine(help)
 		return
@@ -8060,6 +8108,9 @@ func _fill_quick_customize() -> void:
 	title.add_theme_font_size_override("font_size",22)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	workshop_controls.add_child(title)
+	if not career.assembly.is_empty():
+		workshop_controls.add_child(_catalog_label(_balance_summary(career.rover_profile(career.assembly,career.controller))))
+		_add_balance_toggle(workshop_controls)
 	var modes := HBoxContainer.new()
 	workshop_controls.add_child(modes)
 	var swap := _button("Change")
@@ -9390,7 +9441,7 @@ func _physics_process(delta: float) -> void:
 		rover_root.remove_child(rover_body)
 		rover_body.queue_free()
 		rover_body = null
-		var success := distance >= 2.0 and detected and not bool(drive_profile.overloaded)
+		var success := distance >= 2.0 and detected and not bool(drive_profile.overloaded) and bool(drive_profile.stable)
 		if success:
 			career.runs += 1
 			career.mark_tested()
@@ -9415,12 +9466,15 @@ func _show_drive_report(distance: float, success: bool, reading: String) -> void
 		details.text += "\n%.0f kg · %.1f m/s² estimated acceleration · %.1f m/s target." % [drive_profile.mass,drive_profile.acceleration,drive_profile.speed]
 	if not drive_profile.is_empty():
 		details.text += "\nGrip %.2f · frame capacity %.0f kg." % [float(drive_profile.grip),float(drive_profile.capacity)]
+		details.text += "\n" + _balance_summary(drive_profile)
 	if drive_for_contract:
 		var gap: String = career.contract_fit(quick_contract_id)
 		details.text += "\nBuyer: " + (gap if not gap.is_empty() else "Design meets the job requirements.")
 	if not success:
 		if not drive_profile.is_empty() and bool(drive_profile.overloaded):
 			details.text += "\nFrame overloaded. Add a frame or use steel."
+		elif not drive_profile.is_empty() and not bool(drive_profile.stable):
+			details.text += "\nPlace wheels closer to the heavy end, then test again."
 		else:
 			details.text += "\nPlace Drive before Scan and finish with Stop."
 	else:
