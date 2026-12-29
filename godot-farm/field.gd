@@ -693,6 +693,7 @@ func _create_land() -> void:
 	track.add_child(shape)
 	add_child(track)
 	_create_barn(Vector3(-7.1,0,-2.1))
+	_create_handcart(Vector3(-9.35,-0.10,-1.9))
 	_create_target()
 	_scatter_land()
 	_create_neighbor_fields()
@@ -973,6 +974,98 @@ func _create_barn(at: Vector3) -> void:
 			var pos := Vector3(side*0.99+(i-1)*0.15,0.34,1.36+float(i%2)*0.07)
 			blooms.append(Transform3D(Basis(Vector3.UP,i*1.7).scaled(Vector3.ONE*0.70),pos))
 		_instances(Models.flower_mesh(Color("#d88957") if side < 0 else Color("#e3bf68")),blooms,barn,false)
+
+## A small produce cart gives the barn entrance a readable working scale.
+## Bake its timber, iron and crates into three meshes for mobile rendering.
+func _create_handcart(at: Vector3) -> void:
+	var cart := Node3D.new()
+	cart.position = at
+	cart.rotation.y = -0.18
+	add_child(cart)
+	_contact_shadow(self,at+Vector3(0,0.005,0),Vector2(0.65,1.05))
+	var timber := SurfaceTool.new()
+	var iron := SurfaceTool.new()
+	var crate := SurfaceTool.new()
+	for tool in [timber,iron,crate]:
+		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var box := BoxMesh.new()
+	box.size = Vector3.ONE
+	var wheel := CylinderMesh.new()
+	wheel.top_radius = 0.5
+	wheel.bottom_radius = 0.5
+	wheel.height = 1.0
+	wheel.radial_segments = 16
+	wheel.rings = 0
+	var across := Basis(Vector3.BACK,PI/2)
+	# Deck planks and rails.
+	for i in range(5):
+		_barn_box(timber,box,Vector3(0.13,0.065,1.22),Vector3(-0.30+i*0.15,0.39,0))
+	for side in [-1,1]:
+		for z in [-0.53,0.53]:
+			_barn_box(timber,box,Vector3(0.055,0.34,0.055),Vector3(side*0.36,0.54,z))
+		for y in [0.49,0.64]:
+			_barn_box(timber,box,Vector3(0.045,0.10,1.15),Vector3(side*0.36,y,0))
+		_barn_box(timber,box,Vector3(0.055,0.055,0.85),Vector3(side*0.26,0.35,0.86))
+		_barn_box(iron,box,Vector3(0.075,0.07,0.19),Vector3(side*0.26,0.35,1.23))
+		# Iron rims, wooden wheel faces, hubs and six spokes.
+		var hub := Vector3(side*0.46,0.28,-0.12)
+		iron.append_from(wheel,0,Transform3D(across.scaled_local(Vector3(0.56,0.085,0.56)),hub))
+		var face := hub+Vector3(side*0.045,0,0)
+		timber.append_from(wheel,0,Transform3D(across.scaled_local(Vector3(0.46,0.018,0.46)),face))
+		for spoke in range(6):
+			var angle := float(spoke)*TAU/6.0
+			var basis := Basis(Vector3.RIGHT,angle).scaled_local(Vector3(0.026,0.39,0.025))
+			crate.append_from(box,0,Transform3D(basis,face+Vector3(side*0.012,0,0)))
+		iron.append_from(wheel,0,Transform3D(across.scaled_local(Vector3(0.12,0.15,0.12)),hub))
+	for y in [0.49,0.64]:
+		_barn_box(timber,box,Vector3(0.72,0.10,0.045),Vector3(0,y,-0.56))
+	# Two slatted produce boxes.
+	for center in [Vector3(0,0.43,-0.28),Vector3(0,0.43,0.24)]:
+		_barn_box(crate,box,Vector3(0.52,0.04,0.43),center)
+		for height in [0.07,0.17,0.27]:
+			for side in [-1,1]:
+				_barn_box(crate,box,Vector3(0.52,0.07,0.035),center+Vector3(0,height,side*0.20))
+				_barn_box(crate,box,Vector3(0.035,0.07,0.40),center+Vector3(side*0.245,height,0))
+		for x in [-0.23,0.23]:
+			for z in [-0.18,0.18]:
+				_barn_box(timber,box,Vector3(0.045,0.32,0.045),center+Vector3(x,0.15,z))
+	var materials := [
+		Models.surface(Models.material(Color.WHITE,0.86),"timber-albedo.png","wood-normal.png",0.55),
+		Models.material(Color("#4d5148"),0.63,0.55),
+		Models.material(Color("#bd9559"),0.9)
+	]
+	var batches := [timber,iron,crate]
+	for i in range(batches.size()):
+		var mesh: ArrayMesh = batches[i].commit()
+		mesh.surface_set_material(0,materials[i])
+		var instance := MeshInstance3D.new()
+		instance.mesh = mesh
+		cart.add_child(instance)
+	# Produce sits inside the slatted boxes; two small batches keep the colors
+	# readable at the normal farm zoom.
+	var fruit := SphereMesh.new()
+	fruit.radius = 0.5
+	fruit.height = 1.0
+	fruit.radial_segments = 8
+	fruit.rings = 4
+	for color_index in range(2):
+		var produce := SurfaceTool.new()
+		produce.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 77 + color_index
+		for box_index in range(2):
+			for row in range(2):
+				for column in range(4):
+					if (column+row+box_index)%2 != color_index:
+						continue
+					var point := Vector3(-0.165+column*0.11+rng.randf_range(-0.01,0.01),
+						0.69+rng.randf_range(-0.015,0.015),-0.38+box_index*0.52+row*0.19)
+					produce.append_from(fruit,0,Transform3D(Basis.IDENTITY.scaled(Vector3(0.12,0.11,0.12)),point))
+		var mesh := produce.commit()
+		mesh.surface_set_material(0,Models.material(Color("#cb5134") if color_index == 0 else Color("#d6a43d"),0.55))
+		var instance := MeshInstance3D.new()
+		instance.mesh = mesh
+		cart.add_child(instance)
 
 ## Low detail fields beyond the playable boundary give the farm a regional
 ## landscape. Plants are batched and do not participate in farm collisions.
