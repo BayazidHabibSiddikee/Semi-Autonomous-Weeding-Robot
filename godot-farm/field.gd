@@ -311,6 +311,10 @@ var project_notice: PanelContainer
 var project_notice_label: Label
 var project_notice_slots: Array[int] = []
 var project_notice_time := 0.0
+var level_notice: PanelContainer
+var level_notice_label: Label
+var level_notice_ranks: Array[int] = []
+var level_notice_time := 0.0
 var catalog_focus := -1
 var catalog_tools_open := false
 var catalog_target := -1
@@ -916,6 +920,13 @@ func _clear(node: Node) -> void:
 		child.queue_free()
 
 func _refresh(note: String = "") -> void:
+	var reached := career.claim_levels()
+	if not reached.is_empty():
+		career.save_game()
+		_queue_level_notice(reached)
+		if selected_yard_slot < 0 and selected_building_slot < 0:
+			_focus_next_task(true)
+		note += (" · " if not note.is_empty() else "") + "Level %d unlocked" % reached.back()
 	_draw_plots()
 	_draw_infrastructure()
 	_draw_buildings()
@@ -1392,6 +1403,91 @@ func _create_hud() -> void:
 	more_button.pressed.connect(_open_more)
 	buttons.add_child(more_button)
 	_create_project_notice()
+	_create_level_notice()
+
+func _create_level_notice() -> void:
+	level_notice = PanelContainer.new()
+	level_notice.add_theme_stylebox_override("panel",_style(Color("#243c30"),12))
+	level_notice.anchor_top = 0
+	level_notice.anchor_bottom = 0
+	level_notice.offset_top = 80
+	level_notice.offset_bottom = 140
+	hud.add_child(level_notice)
+	var row := HBoxContainer.new()
+	level_notice.add_child(row)
+	level_notice_label = Label.new()
+	level_notice_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	level_notice_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	level_notice_label.add_theme_color_override("font_color",Color("#fff1c6"))
+	row.add_child(level_notice_label)
+	var view := _hud_button("Unlocks",HUD_CREATE)
+	view.pressed.connect(_open_level_unlocks)
+	row.add_child(view)
+	var dismiss := _hud_button("×",HUD_COIN)
+	dismiss.text = "×"
+	dismiss.icon = null
+	dismiss.tooltip_text = "Dismiss level notice"
+	dismiss.pressed.connect(func() -> void:
+		level_notice_time = 0
+		level_notice_ranks.clear()
+		level_notice.hide()
+	)
+	row.add_child(dismiss)
+	level_notice.hide()
+	_layout_level_notice()
+
+func _layout_level_notice() -> void:
+	if not is_instance_valid(level_notice):
+		return
+	level_notice.anchor_left = 0.0 if portrait else 0.5
+	level_notice.anchor_right = 1.0 if portrait else 0.5
+	level_notice.offset_left = 14 if portrait else -230
+	level_notice.offset_right = -14 if portrait else 230
+
+func _queue_level_notice(ranks: Array[int]) -> void:
+	for rank in ranks:
+		if not rank in level_notice_ranks:
+			level_notice_ranks.append(rank)
+	if level_notice_ranks.is_empty():
+		return
+	level_notice_label.text = "Level %d unlocked" % level_notice_ranks.back()
+	level_notice_time = 20.0
+
+func _tick_level_notice(delta: float) -> void:
+	if not is_instance_valid(level_notice):
+		return
+	var visible_now := level_notice_time > 0 and not is_instance_valid(overlay) and not driving and not farm_working and build_kind.is_empty()
+	level_notice.visible = visible_now
+	if visible_now:
+		level_notice_time = maxf(0,level_notice_time-delta)
+		if level_notice_time == 0:
+			level_notice.hide()
+			level_notice_ranks.clear()
+
+func _open_level_unlocks() -> void:
+	if not _open_panel("Level unlocks"):
+		return
+	for rank in level_notice_ranks:
+		var title := Label.new()
+		title.text = "Level %d" % rank
+		title.add_theme_font_size_override("font_size",22)
+		title.add_theme_color_override("font_color",Color("#203829"))
+		overlay_body.add_child(title)
+		for unlock in _level_unlocks(rank):
+			overlay_body.add_child(_catalog_label("• " + unlock))
+	var latest: int = level_notice_ranks.back() if not level_notice_ranks.is_empty() else career.level()
+	level_notice_time = 0
+	level_notice_ranks.clear()
+	var build := _button("Farm office" if latest >= 4 else "Build on farm")
+	build.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	build.pressed.connect(func() -> void:
+		_close_workshop()
+		if latest >= 4:
+			_open_office()
+		else:
+			_open_build_hub()
+	)
+	overlay_body.add_child(build)
 
 func _create_project_notice() -> void:
 	project_notice = PanelContainer.new()
@@ -1448,7 +1544,7 @@ func _view_completed_projects() -> void:
 func _tick_project_notice(delta: float) -> void:
 	if not is_instance_valid(project_notice):
 		return
-	var visible_now := not project_notice_slots.is_empty() and not is_instance_valid(overlay) and not driving and not farm_working and build_kind.is_empty()
+	var visible_now := level_notice_time <= 0 and not project_notice_slots.is_empty() and not is_instance_valid(overlay) and not driving and not farm_working and build_kind.is_empty()
 	project_notice.visible = visible_now
 	if visible_now:
 		project_notice_time -= delta
@@ -2209,6 +2305,7 @@ func _apply_layout() -> void:
 	var ratio := dimensions.x / maxf(1.0,dimensions.y)
 	var is_portrait := ratio < 1.05
 	portrait = is_portrait
+	_layout_level_notice()
 	if is_instance_valid(project_notice):
 		project_notice.anchor_left = 0.0 if portrait else 0.5
 		project_notice.anchor_right = 1.0 if portrait else 0.5
@@ -2400,6 +2497,7 @@ func _process(delta: float) -> void:
 			var button: Button = catalog_rush_buttons[slot]
 			if is_instance_valid(button) and not button.is_queued_for_deletion():
 				_update_rush_button(button,int(slot))
+	_tick_level_notice(delta)
 	_tick_project_notice(delta)
 	if OS.has_feature("web"):
 		web_command_poll += delta
@@ -2803,6 +2901,8 @@ func _level_up() -> void:
 	if not career.can_level_up():
 		return
 	var note: String = career.level_up()
+	var ranks: Array[int] = [career.level()]
+	_queue_level_notice(ranks)
 	var unlocks := _level_unlocks(career.level())
 	if not unlocks.is_empty():
 		note += " " + " · ".join(unlocks)
@@ -4943,7 +5043,7 @@ func _level_unlocks(rank: int) -> Array[String]:
 	var result: Array[String] = []
 	match rank:
 		2: result.append("Buildings, beans and crop delivery orders")
-		3: result.append("Rice, grain silos, produce workshops and yard expansion")
+		3: result.append("Rice, grain silos and yard expansion")
 		4: result.append("More farmland and the second yard expansion")
 		7: result.append("Industrial farmland")
 	for slot in range(Career.PLOT_COUNT):
