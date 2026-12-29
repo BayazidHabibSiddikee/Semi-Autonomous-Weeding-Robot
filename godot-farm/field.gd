@@ -9081,6 +9081,7 @@ func _fill_machine_hub() -> void:
 			"Harvest claw · collects ripe crops.",
 			"Seed hopper · plants affordable empty plots."]
 		studio_intro.add_child(_catalog_label(descriptions[quick_tool_choice]))
+		_add_daily_work_control(studio_intro)
 		var extra := _button("Hide extra tools" if quick_kit_tools else "Add tools · %d/3 selected" % (1+quick_kit_extra_tools.size()))
 		extra.pressed.connect(func() -> void:
 			quick_kit_tools = not quick_kit_tools
@@ -9917,6 +9918,7 @@ func _fill_finished_machine(help: Label) -> void:
 		help.text = "Test this draft, then update the farm machine. The previous version stays on the farm."
 	else:
 		help.text = "Run a drive test before using or selling this design."
+	_add_daily_work_control(workshop_controls)
 	var main := _button("Back to farm" if matches else (("Update farm machine" if deployed else "Use on farm") if verified else "Test machine"))
 	main.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	main.disabled = (verified and full) or (not verified and (not career.valid_program() or bool(career.rover_profile(career.assembly,career.controller).overloaded)))
@@ -9946,14 +9948,6 @@ func _fill_finished_machine(help: Label) -> void:
 	var sensor_preview := _button("Preview sensor")
 	sensor_preview.pressed.connect(_open_sensor_preview)
 	workshop_controls.add_child(sensor_preview)
-	var daily := CheckButton.new()
-	daily.text = "Work each day"
-	daily.button_pressed = career.program.has("work")
-	daily.disabled = not daily.button_pressed and career.program.size() >= 6
-	daily.add_theme_color_override("font_color",Color("#203829"))
-	daily.toggled.connect(_set_daily_work)
-	workshop_controls.add_child(daily)
-	workshop_controls.add_child(_catalog_label("Daily work uses fuel and supplies. Changes need another drive test."))
 	var behavior := _button("Set behavior")
 	behavior.pressed.connect(func() -> void:
 		program_from_quick = true
@@ -10679,6 +10673,18 @@ func _set_daily_work(enabled: bool) -> void:
 	else:
 		return
 	_save_program()
+
+## Expose the common behavior before testing or buying a rover.
+func _add_daily_work_control(parent: Container) -> void:
+	var daily := CheckButton.new()
+	daily.name = "Behavior_Daily"
+	daily.text = "Work automatically each day"
+	daily.button_pressed = career.program.has("work")
+	daily.disabled = not daily.button_pressed and career.program.size() >= 6
+	daily.add_theme_color_override("font_color",Color("#203829"))
+	daily.toggled.connect(_set_daily_work)
+	parent.add_child(daily)
+	parent.add_child(_catalog_label("Uses fuel and seeds when needed. Test again after changing behavior." if daily.button_pressed else "On command: select a plot to send the rover."))
 
 func _set_behavior_preset(preset: String) -> void:
 	if _behavior_preset() == preset:
