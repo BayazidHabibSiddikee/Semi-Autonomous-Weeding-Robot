@@ -4,13 +4,14 @@ import { useFarmText } from '../i18n/farmText';
 import BlendPreview from './BlendPreview';
 
 /** One entry point for player made goods and machines. */
-export default function FarmStudio({career,onProducts,onRovers,onRepeat,disabled}: {
-  career:FarmCareer;onProducts:()=>void;onRovers:()=>void;onRepeat:()=>boolean;disabled:boolean;
+export default function FarmStudio({career,onProducts,onWorkshop,onBuilding,onProgress,onRovers,onRepeat,disabled}: {
+  career:FarmCareer;onProducts:()=>void;onWorkshop:()=>void;onBuilding:(slot:number)=>void;onProgress:()=>void;
+  onRovers:()=>void;onRepeat:()=>boolean;disabled:boolean;
 }) {
   const ft=useFarmText();
   const [repeated,setRepeated]=useState(false);
   const workshop=buildingLevel(career,'workshop')>0;
-  const pending=career.buildings.some(b=>b.kind==='workshop' && (b.days_left??0)>0);
+  const pending=career.buildings.find(b=>b.kind==='workshop' && b.level===0 && (b.days_left??0)>0);
   const designs=career.designs.filter(d=>d.assembly.length>0).length;
   const required=BUILDINGS.workshop.level;
   const quote=career.first_blend_started && career.blend_mix
@@ -18,11 +19,13 @@ export default function FarmStudio({career,onProducts,onRovers,onRepeat,disabled
   const canRepeat=!disabled && !!quote?.available && career.coins>=quote.fee && (career.blend_jobs?.length??0)<3;
   return <div className="grid gap-3">
     <p className="text-sm">{ft('Create products and machines for your farm.')}</p>
-    <button type="button" onClick={onProducts} className="flex min-h-20 items-center gap-3 rounded-2xl border-2 border-[#a9bd83] bg-[#e0e8c8] p-3 text-left text-[#203829]">
+    <button type="button" onClick={()=>workshop?onProducts():pending?onBuilding(pending.slot):level(career)<required?onProgress():onWorkshop()}
+      className="flex min-h-20 items-center gap-3 rounded-2xl border-2 border-[#a9bd83] bg-[#e0e8c8] p-3 text-left text-[#203829]">
       <BlendPreview mix={[1,1,0]} pack="branded" className="h-16 w-16 shrink-0"/>
-      <span className="min-w-0 flex-1"><strong className="block text-lg">{ft('Make products')}</strong>
+      <span className="min-w-0 flex-1"><strong className="block text-lg">{ft(workshop?'Make products':pending?'View construction':
+        level(career)<required?'Farm progress':'Build workshop')}</strong>
         <span className="block text-sm">{ft(workshop?'Mix crops and name your products.':pending?'Workshop under construction':
-          level(career)<required?`Unlocks at level ${required}`:'Build a workshop to make crop blends.')}</span></span>
+          level(career)<required?`Unlocks at level ${required}`:`${BUILDINGS.workshop.cost} coins · Make crop blends.`)}</span></span>
       <span aria-hidden="true" className="text-xl">›</span>
     </button>
     {workshop && career.first_blend_started && <section className="grid gap-2 rounded-2xl bg-[#e0e8c8] p-3">

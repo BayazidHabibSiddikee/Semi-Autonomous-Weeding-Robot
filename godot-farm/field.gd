@@ -8949,25 +8949,24 @@ func _fill_studio_landing() -> void:
 		info.add_child(action_button)
 		if kind == "crop":
 			var built := career.has_building("workshop")
-			var pending := false
+			var pending_slot := -1
 			for building in career.buildings:
-				if building.kind == "workshop" and int(building.get("days_left",0)) > 0:
-					pending = true
+				if building.kind == "workshop" and int(building.level) == 0 and int(building.get("days_left",0)) > 0:
+					pending_slot = int(building.slot)
 			if not built:
-				action_button.text = "Place workshop · 60 coins"
-				info.add_child(_catalog_label("Choose a yard spot before starting construction."))
-				if pending:
-					action_button.text = "Workshop under construction"
+				action_button.text = "Place workshop · %d coins" % int(Career.BUILDINGS.workshop.cost)
+				if pending_slot >= 0:
+					action_button.text = "View workshop construction"
 				elif career.level() < int(Career.BUILDINGS.workshop.level):
-					action_button.text = "Workshop unlocks at level 2"
-				elif career.coins < int(Career.BUILDINGS.workshop.cost):
-					action_button.text = "Need %d more coins" % (int(Career.BUILDINGS.workshop.cost)-career.coins)
+					action_button.text = "See farm goals · unlocks at level %d" % int(Career.BUILDINGS.workshop.level)
 				elif _first_free_build_slot() < 0:
-					action_button.text = "Yard full · expand first"
-				elif career.builders_available() == 0:
-					action_button.text = "Builders busy"
-				action_button.disabled = pending or career.level() < int(Career.BUILDINGS.workshop.level) or career.coins < int(Career.BUILDINGS.workshop.cost) or _first_free_build_slot() < 0 or career.builders_available() == 0
+					action_button.text = "Expand building yard"
+				elif career.coins < int(Career.BUILDINGS.workshop.cost):
+					action_button.text = "Preview workshop · need %d more" % (int(Career.BUILDINGS.workshop.cost)-career.coins)
+				else:
+					info.add_child(_catalog_label("Choose a yard spot before starting construction."))
 				var design_workshop := _button("Design my workshop")
+				design_workshop.visible = pending_slot < 0 and career.level() >= int(Career.BUILDINGS.workshop.level)
 				design_workshop.tooltip_text = "Choose fittings and finish, then save or place your design."
 				design_workshop.pressed.connect(func() -> void:
 					_close_workshop()
@@ -8978,6 +8977,15 @@ func _fill_studio_landing() -> void:
 				if built:
 					_close_workshop()
 					_open_blend_workshop(true)
+				elif pending_slot >= 0:
+					_close_workshop()
+					_select_building(pending_slot,true)
+				elif career.level() < int(Career.BUILDINGS.workshop.level):
+					_close_workshop()
+					_open_goals()
+				elif _first_free_build_slot() < 0:
+					_close_workshop()
+					_open_yard_expansion()
 				else:
 					var slot := _first_free_build_slot()
 					if slot < 0:
