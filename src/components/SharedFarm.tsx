@@ -738,6 +738,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [programId,setProgramId]=useState<number|undefined>();
   const [placement,setPlacement]=useState<Placement|null>(null);
   const [placementDesign,setPlacementDesign]=useState(false);
+  const placementDrafts=useRef<Partial<Record<BuildingKind,Pick<Placement,'paint'|'modules'|'name'>>>>({});
   const [planName,setPlanName]=useState('');
   const [planFeedback,setPlanFeedback]=useState('');
   const [notice,setNotice]=useState('');
@@ -876,6 +877,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       ?linkedYard(view.buildings,draft.kind,expanded,draft.rotation,-1,[-4.5,-6.25]):null;
     const position=linked??nearestYard(view.buildings,expanded,draft.rotation,-1,buildPoint??undefined);
     if(!position) {setNotice('The yard is full. Expand it or move a building first.');return;}
+    placementDrafts.current={};
     setPlanName(name);setPlanFeedback('');setBuildPoint(null);
     setPlacementDesign(false);setPlacement({...draft,modules:[...draft.modules],position,name});
     setSheet(null);setNotice('');
@@ -1194,6 +1196,13 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         const route=logisticsNeighbor(view.buildings,{kind:placement.kind,level:1,slot:placement.movingSlot??-1,
           rotation:placement.rotation,position:placement.position});
         const existing=(c.build_plans??[]).findIndex(p=>p.name.toLowerCase()===planName.trim().toLowerCase());
+        function switchBuilding(kind:BuildingKind) {
+          if(!placement || placement.kind===kind || moving) return;
+          placementDrafts.current[placement.kind]={paint:placement.paint,modules:[...placement.modules],name:placement.name};
+          const draft=placementDrafts.current[kind]??{paint:'original',modules:[],name:''};
+          setPlacement({...placement,kind,...draft,modules:[...draft.modules]});
+          setPlanName(draft.name??'');setPlanFeedback('');setNotice('');
+        }
         return <section data-gamepad-placement className="sticky bottom-2 z-[9] grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg" aria-label="Place building on farm">
           <div className="flex items-center gap-2">
             <svg viewBox="-45 -52 90 82" className="h-14 w-14 shrink-0 rounded-lg bg-[#dce8bc]" aria-hidden="true">
@@ -1201,7 +1210,19 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             </svg>
             <h2 className="min-w-0 flex-1 text-lg font-black">{ft(moving?'Move':'Place')} {ft(BUILDINGS[placement.kind].name)}</h2>
             <button data-placement-confirm className={primary} disabled={!canConfirm} onClick={()=>confirm()}>{moving?'Confirm move':`Build · ${cost} coins`}</button></div>
-          <div className="flex flex-wrap items-center gap-2"><p role="status" className="min-w-32 flex-1 text-sm">{!valid?ft('Choose a clear yard spot.'):c.coins<cost?ft('Not enough coins.'):!moving && !freeBuilders?ft('All builders are busy. Wait for a project to finish.'):ft('Tap or drag in the yard. The preview snaps to nearby clear spots.')}</p>
+          {!moving && <div className="flex gap-2 overflow-x-auto pb-1" aria-label={ft('Building type')}>
+            {(Object.keys(BUILDINGS) as BuildingKind[]).map(kind=>{
+              const spec=BUILDINGS[kind], unlocked=level(c)>=spec.level;
+              return <button key={kind} type="button" aria-pressed={placement.kind===kind} disabled={!unlocked}
+                className={'flex min-h-12 shrink-0 items-center gap-1 rounded-xl border-2 px-2 text-left text-xs font-bold disabled:opacity-45 '+
+                  (placement.kind===kind?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
+                onClick={()=>switchBuilding(kind)}>
+                <svg viewBox="-45 -52 90 82" className="h-9 w-9 shrink-0" aria-hidden="true"><BuildingArt kind={kind}/></svg>
+                <span>{ft(spec.name)}<span className="block font-normal">{unlocked?`${spec.cost} ${ft('coins')}`:`Lv ${spec.level}`}</span></span>
+              </button>;
+            })}
+          </div>}
+          <div className="flex flex-wrap items-center gap-2"><p role="status" className="min-w-32 flex-1 text-sm">{!valid?ft('Choose a clear yard spot.'):c.coins<cost?`${ft('Need')} ${cost-c.coins} ${ft('more coins')}`:!moving && !freeBuilders?ft('All builders are busy. Wait for a project to finish.'):ft('Tap or drag in the yard. The preview snaps to nearby clear spots.')}</p>
             <button className={button} onClick={()=>{const point=nextYardSpot(placement.position,view.buildings,expanded,placement.rotation,placement.movingSlot??-1);
               if(point) {setPlacement(p=>p?{...p,position:point}:p);setNotice('');} else setNotice('No other clear spot at this rotation.');
             }}>{ft('Next spot')}</button>
