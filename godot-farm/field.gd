@@ -270,6 +270,8 @@ var studio_landing := false
 var rover_from_studio := false
 var blend_from_studio := false
 var quick_contract_id := "water_basic"
+var buyer_design_picker := false
+var sale_preview_index := -1
 var drive_for_contract := false
 var quick_options := false
 var quick_edit_options := false
@@ -302,6 +304,7 @@ var plan_preview_root: Node3D
 var plan_edit_controls: VBoxContainer
 var plan_edit_status: Label
 var kit_build_button: Button
+var buyer_action_button: Button
 var show_rover_balance := false
 var balance_good := Models.material(Color("#a4d66c"),0.75)
 var balance_bad := Models.material(Color("#e86b46"),0.75)
@@ -6026,6 +6029,11 @@ func _open_workshop(show_landing: bool = true) -> void:
 	kit_build_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	kit_build_button.pressed.connect(_purchase_rover_kit)
 	footer.add_child(kit_build_button)
+	buyer_action_button = _button("Buyer action")
+	buyer_action_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	buyer_action_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	buyer_action_button.pressed.connect(_buyer_primary_action)
+	footer.add_child(buyer_action_button)
 	program_button = _button("Program")
 	program_button.pressed.connect(func() -> void:
 		if program_editing:
@@ -6651,7 +6659,7 @@ func _part_marker_position(part: Dictionary) -> Vector3:
 	return Vector3((int(part.x)-2)*0.28,height,(int(part.z)-1)*0.28)
 
 func _draw_snap_markers() -> void:
-	if not guided or program_editing or quick_hub:
+	if not guided or program_editing or quick_hub or quick_sale:
 		return
 	if quick_customizing and quick_move_mode and not quick_move_target:
 		if not career.assembly.is_empty():
@@ -6693,8 +6701,19 @@ func _refresh_model_preview() -> void:
 		return
 	_clear(preview_pivot)
 	var preview_parts: Array = career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools) if quick_hub and career.assembly.is_empty() else career.assembly
-	_rover_visual(preview_pivot,preview_parts)
-	if show_rover_balance and not program_editing and not preview_parts.is_empty():
+	var preview_paint: String = career.design_paint(career.active_design_id)
+	if quick_sale:
+		var record: Dictionary = {}
+		if sale_preview_index >= 0 and sale_preview_index < career.product_receipts.size():
+			record = career.product_receipts[sale_preview_index]
+		elif not career.production_order.is_empty():
+			record = career.production_order
+		var design: Dictionary = record.get("design",{})
+		if not design.is_empty():
+			preview_parts = design.get("assembly",[])
+			preview_paint = str(design.get("paint","slate"))
+	_rover_visual(preview_pivot,preview_parts,preview_paint)
+	if show_rover_balance and not program_editing and not quick_sale and not preview_parts.is_empty():
 		_draw_rover_balance(preview_parts)
 	_draw_snap_markers()
 	var extent := 0.32
@@ -6822,6 +6841,24 @@ func _render_workshop() -> void:
 				kit_build_button.text = "Unstable · change parts"
 			elif career.coins < kit_cost:
 				kit_build_button.text = "Need %d more coins · %d total" % [kit_cost-career.coins,kit_cost]
+	if is_instance_valid(buyer_action_button):
+		buyer_action_button.visible = quick_builder and quick_contracts and not program_editing
+		if buyer_action_button.visible:
+			var gap: String = career.contract_fit(quick_contract_id)
+			var quote: Dictionary = career.contract_quote(quick_contract_id)
+			if not gap.is_empty():
+				var matches: Array = career.buyer_designs(quick_contract_id)
+				buyer_action_button.text = ("Use matching design" if matches.size() == 1 else "Choose matching design") if not matches.is_empty() else ("Build for this job" if career.assembly.is_empty() or career.designs.size() < Career.MAX_DESIGNS else "Edit current design")
+				buyer_action_button.disabled = false
+			elif not career.production_order.is_empty():
+				buyer_action_button.text = "Production in progress"
+				buyer_action_button.disabled = true
+			elif not quote.is_empty():
+				buyer_action_button.text = "Make for buyer · %d coins" % int(quote.cost)
+				buyer_action_button.disabled = career.coins < int(quote.cost)
+			else:
+				buyer_action_button.text = "Test design" if career.ready_rover() and career.valid_program() else "Finish design and behavior"
+				buyer_action_button.disabled = not career.ready_rover() or not career.valid_program()
 	if quick_builder and is_instance_valid(preview_picture) and is_instance_valid(studio_intro):
 		var column := preview_picture.get_parent()
 		if picking_product:
@@ -6836,13 +6873,15 @@ func _render_workshop() -> void:
 		_clear(studio_intro)
 		studio_intro.visible = picking_product
 	if is_instance_valid(preview_picture):
-		preview_picture.visible = not landing and not (quick_sale and (quick_hub or not career.production_order.is_empty()))
+		preview_picture.visible = not landing and not (quick_sale and career.assembly.is_empty() and career.production_order.is_empty() and sale_preview_index < 0)
 		preview_picture.custom_minimum_size.y = 120 if program_editing else (140 if quick_sale or (portrait and picking_product) else 200)
 	if is_instance_valid(preview_caption):
 		preview_caption.visible = is_instance_valid(preview_picture) and preview_picture.visible
 		preview_caption.text = "Drag sideways to rotate" if quick_hub or program_editing else ("Drag to rotate · Tap a gold spot to attach" if socket_tap_place else "Drag to rotate · Tap a spot to select")
 		if show_rover_balance and not program_editing:
 			preview_caption.text = "Gold: mass center · Green/red: wheel support"
+		if quick_sale:
+			preview_caption.text = "Drag to rotate the sale preview"
 	if is_instance_valid(preview_controls):
 		preview_controls.visible = not landing and not picking_product and not program_editing and not quick_sale
 	_update_guide_status()
@@ -7200,6 +7239,14 @@ func _fill_machine_hub() -> void:
 			_fill_workshop()
 		)
 		workshop_controls.add_child(resume)
+		if career.can_deploy():
+			var sell := _button("Sell a copy")
+			sell.pressed.connect(func() -> void:
+				sale_preview_index = -1
+				quick_sale = true
+				_fill_workshop()
+			)
+			workshop_controls.add_child(sell)
 		var fresh := _button("New product")
 		fresh.disabled = career.designs.size() >= Career.MAX_DESIGNS
 		fresh.pressed.connect(func() -> void:
@@ -7351,6 +7398,7 @@ func _fill_machine_hub() -> void:
 	if not career.production_order.is_empty() or not career.product_receipts.is_empty():
 		var sales := _button("Product sales")
 		sales.pressed.connect(func() -> void:
+			sale_preview_index = -1
 			quick_sale = true
 			_fill_workshop()
 		)
@@ -7358,12 +7406,23 @@ func _fill_machine_hub() -> void:
 
 func _fill_product_sale() -> void:
 	guide_status.hide()
+	guided_slots.clear()
+	_refresh_model_preview()
 	var title := Label.new()
 	title.text = "Product sales"
 	title.add_theme_font_size_override("font_size",22)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	workshop_controls.add_child(title)
-	if not career.production_order.is_empty():
+	if sale_preview_index >= 0 and sale_preview_index < career.product_receipts.size():
+		var receipt: Dictionary = career.product_receipts[sale_preview_index]
+		workshop_controls.add_child(_catalog_label("Sale of %s · Day %d · received %d coins." % [receipt.name,int(receipt.get("day",1)),int(receipt.price)]))
+		var current := _button("Return to current order" if not career.production_order.is_empty() else "Return to current design")
+		current.pressed.connect(func() -> void:
+			sale_preview_index = -1
+			_fill_workshop()
+		)
+		workshop_controls.add_child(current)
+	elif not career.production_order.is_empty():
 		var order: Dictionary = career.production_order
 		workshop_controls.add_child(_catalog_label("%s is in production. Advance the day to receive %d coins." % [order.name,int(order.price)]))
 		var deliver := _button("Advance day · %d upkeep" % career.upkeep_today())
@@ -7378,7 +7437,7 @@ func _fill_product_sale() -> void:
 		)
 		workshop_controls.add_child(deliver)
 	else:
-		var quote: Dictionary = career.production_quote() if not quick_hub else {}
+		var quote: Dictionary = career.production_quote()
 		if quote.is_empty():
 			workshop_controls.add_child(_catalog_label("Open a tested design to produce a copy."))
 		else:
@@ -7398,11 +7457,20 @@ func _fill_product_sale() -> void:
 			workshop_controls.add_child(produce)
 	if not career.product_receipts.is_empty():
 		workshop_controls.add_child(_catalog_label("Recent sales"))
-		for receipt in career.product_receipts:
+		for index in range(career.product_receipts.size()):
+			var receipt: Dictionary = career.product_receipts[index]
 			var detail := "%s · Day %d · received %d coins" % [receipt.name,int(receipt.get("day",1)),int(receipt.price)]
 			if receipt.has("design"):
 				detail += " · %s finish" % str(receipt.design.paint).capitalize()
 			workshop_controls.add_child(_catalog_label(detail))
+			if receipt.has("design"):
+				var view := _button("Viewing sale" if index == sale_preview_index else "View %s" % receipt.name)
+				view.disabled = index == sale_preview_index
+				view.pressed.connect(func() -> void:
+					sale_preview_index = index
+					_fill_workshop()
+				)
+				workshop_controls.add_child(view)
 	var back := _button("Back to products" if quick_hub else "Back to design")
 	back.pressed.connect(func() -> void:
 		quick_sale = false
@@ -7410,9 +7478,66 @@ func _fill_product_sale() -> void:
 	)
 	workshop_controls.add_child(back)
 
+func _buyer_primary_action() -> void:
+	if not quick_contracts:
+		return
+	var gap: String = career.contract_fit(quick_contract_id)
+	if not gap.is_empty():
+		var matches: Array = career.buyer_designs(quick_contract_id)
+		if matches.size() == 1:
+			_select_buyer_design(int(matches[0].id))
+		elif not matches.is_empty():
+			buyer_design_picker = true
+			_fill_workshop()
+		elif career.assembly.is_empty() or career.designs.size() < Career.MAX_DESIGNS:
+			_build_for_buyer_job()
+		else:
+			_edit_buyer_design(gap)
+		return
+	if not career.production_order.is_empty():
+		return
+	if career.can_deploy():
+		var note: String = career.order_production(quick_contract_id)
+		career.save_game()
+		_fill_workshop()
+		_workshop_note(note)
+	elif career.ready_rover() and career.valid_program():
+		_close_workshop()
+		_start_drive(true)
+
+func _select_buyer_design(id: int) -> void:
+	career.select_design(id)
+	career.save_game()
+	buyer_design_picker = false
+	_fill_workshop()
+
+func _build_for_buyer_job() -> void:
+	if not career.assembly.is_empty() and not career.new_design():
+		return
+	quick_tool_choice = int(Career.BUYER_CONTRACTS[quick_contract_id].tool)
+	quick_kit_extra_tools.clear()
+	quick_kit_tools = false
+	quick_contracts = false
+	quick_hub = true
+	career.save_game()
+	_fill_workshop()
+
+func _edit_buyer_design(gap: String) -> void:
+	quick_contracts = false
+	quick_hub = false
+	quick_customizing = true
+	quick_remove_mode = false
+	quick_move_mode = false
+	quick_move_target = false
+	quick_tool_choice = int(Career.BUYER_CONTRACTS[quick_contract_id].tool)
+	part_category = "drive" if gap in ["Increase wheel grip.","Balance the machine over its wheels."] else ("frame" if gap in ["Increase frame capacity.","Reduce machine mass.","Frame is overloaded."] else "tool")
+	part_choice = 1 if part_category == "drive" or gap in ["Increase frame capacity.","Frame is overloaded."] else (quick_tool_choice if part_category == "tool" else 0)
+	_fill_workshop()
+
 func _open_buyer_contracts() -> void:
 	quick_sale = false
 	quick_contracts = true
+	buyer_design_picker = false
 	if career.assembly.is_empty():
 		quick_tool_choice = int(Career.BUYER_CONTRACTS[quick_contract_id].tool)
 	_fill_workshop()
@@ -7424,84 +7549,93 @@ func _fill_buyer_contracts() -> void:
 		quick_tool_choice = int(Career.BUYER_CONTRACTS[quick_contract_id].tool)
 	_refresh_model_preview()
 	var ids: Array = Career.BUYER_CONTRACTS.keys()
-	var index := ids.find(quick_contract_id)
-	var spec: Dictionary = Career.BUYER_CONTRACTS[quick_contract_id]
 	var title := Label.new()
 	title.text = "Buyer contracts"
 	title.add_theme_font_size_override("font_size",22)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	workshop_controls.add_child(title)
-	workshop_controls.add_child(_catalog_label("Job %d of %d · %s" % [index+1,ids.size(),career.contract_requirements(quick_contract_id)]))
-	workshop_controls.add_child(_catalog_label("Buyer premium: +%d%% over the base quote." % roundi((float(spec.premium)-1.0)*100.0)))
-	var picker := OptionButton.new()
-	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	picker.add_theme_stylebox_override("normal",_style(Color("#e1e8cc"),10))
-	picker.add_theme_color_override("font_color",Color("#203829"))
+	var gap: String = career.contract_fit(quick_contract_id)
+	workshop_controls.add_child(_catalog_label(career.contract_requirements(quick_contract_id)))
+	if not gap.is_empty():
+		workshop_controls.add_child(_catalog_label("Current design: " + gap))
+	var choices := GridContainer.new()
+	choices.columns = 2 if portrait else 3
+	choices.add_theme_constant_override("h_separation",6)
+	choices.add_theme_constant_override("v_separation",6)
+	workshop_controls.add_child(choices)
+	var images := ["water","harvest","seed"]
 	for id in ids:
-		picker.add_item(str(Career.BUYER_CONTRACTS[id].name))
-	picker.select(index)
-	picker.item_selected.connect(func(chosen: int) -> void:
-		quick_contract_id = str(ids[chosen])
+		var job: Dictionary = Career.BUYER_CONTRACTS[id]
+		var tile := PanelContainer.new()
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tile.add_theme_stylebox_override("panel",_style(Color("#edc45e") if id == quick_contract_id else Color("#e5e9d6"),12))
+		choices.add_child(tile)
+		var card := VBoxContainer.new()
+		card.add_theme_constant_override("separation",3)
+		tile.add_child(card)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/rover-%s.png" % images[int(job.tool)]) as Texture2D
+		picture.custom_minimum_size = Vector2(0,52 if portrait else 64)
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card.add_child(picture)
+		var pick := _button(str(job.name))
+		_compact_button(pick)
+		pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pick.pressed.connect(func() -> void:
+			quick_contract_id = str(id)
+			_fill_workshop()
+		)
+		card.add_child(pick)
+		var premium := _catalog_label("+%d%% premium" % roundi((float(job.premium)-1.0)*100.0))
+		premium.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		card.add_child(premium)
+	var choose_design := _button("Hide saved designs" if buyer_design_picker else "Find a matching saved design")
+	choose_design.pressed.connect(func() -> void:
+		buyer_design_picker = not buyer_design_picker
 		_fill_workshop()
 	)
-	workshop_controls.add_child(picker)
-	var gap: String = career.contract_fit(quick_contract_id)
+	workshop_controls.add_child(choose_design)
+	if buyer_design_picker:
+		var matches: Array = career.buyer_designs(quick_contract_id)
+		if matches.is_empty():
+			workshop_controls.add_child(_catalog_label("No saved design fits. Build for this job below."))
+		for design in matches:
+			var select := _button("%s · %s%s" % [design.name,"Tested" if bool(design.verified) else "Needs test"," · Current" if int(design.id) == career.active_design_id else ""])
+			select.disabled = int(design.id) == career.active_design_id
+			select.pressed.connect(func() -> void:
+				_select_buyer_design(int(design.id))
+			)
+			workshop_controls.add_child(select)
 	if gap.is_empty() and career.can_deploy():
 		var quote: Dictionary = career.contract_quote(quick_contract_id)
 		workshop_controls.add_child(_catalog_label("Cost %d · receive %d after %d tax · profit %d coins." % [int(quote.cost),int(quote.price),int(quote.tax),int(quote.price)-int(quote.cost)]))
-		if career.production_order.is_empty():
-			var accept := _button("Make for buyer · %d coins" % int(quote.cost))
-			accept.disabled = career.coins < int(quote.cost)
-			accept.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-			accept.pressed.connect(func() -> void:
-				var note: String = career.order_production(quick_contract_id)
-				career.save_game()
-				_fill_workshop()
-				_workshop_note(note)
-			)
-			workshop_controls.add_child(accept)
-		else:
+		if not career.production_order.is_empty():
 			workshop_controls.add_child(_catalog_label("A production order is already running. Advance the day to deliver it."))
 	elif gap.is_empty():
-		workshop_controls.add_child(_catalog_label("This design fits. Test it before accepting the job."))
-		var test := _button("Test current design")
-		test.disabled = not career.ready_rover() or not career.valid_program() or bool(career.rover_profile(career.assembly,career.controller).overloaded)
-		test.pressed.connect(func() -> void:
-			_close_workshop()
-			_start_drive(true)
-		)
-		workshop_controls.add_child(test)
+		workshop_controls.add_child(_catalog_label("This design fits. Test it before accepting the job." if career.valid_program() else "Set a valid behavior before testing."))
+		if not career.valid_program():
+			var behavior := _button("Set behavior")
+			behavior.pressed.connect(func() -> void:
+				quick_contracts = false
+				program_from_quick = true
+				quick_builder = false
+				program_editing = true
+				program_advanced = false
+				_fill_workshop()
+			)
+			workshop_controls.add_child(behavior)
 	else:
-		workshop_controls.add_child(_catalog_label("Current design: " + gap))
 		if gap == "Increase wheel grip.":
 			workshop_controls.add_child(_catalog_label("Try wide wheels and check frame capacity."))
 		if not career.assembly.is_empty():
 			var edit := _button("Edit current design")
-			edit.pressed.connect(func() -> void:
-				quick_contracts = false
-				quick_hub = false
-				quick_customizing = true
-				quick_remove_mode = false
-				quick_move_mode = false
-				quick_move_target = false
-				quick_tool_choice = int(spec.tool)
-				part_category = "drive" if gap == "Increase wheel grip." else ("frame" if gap in ["Increase frame capacity.","Reduce machine mass.","Frame is overloaded."] else "tool")
-				part_choice = 1 if part_category == "drive" or gap in ["Increase frame capacity.","Frame is overloaded."] else (quick_tool_choice if part_category == "tool" else 0)
-				_fill_workshop()
-			)
+			edit.pressed.connect(_edit_buyer_design.bind(gap))
 			workshop_controls.add_child(edit)
 	var build := _button("Build for this job")
 	build.disabled = not career.assembly.is_empty() and career.designs.size() >= Career.MAX_DESIGNS
-	build.pressed.connect(func() -> void:
-		if career.assembly.is_empty() or career.new_design():
-			quick_tool_choice = int(spec.tool)
-			quick_kit_extra_tools.clear()
-			quick_kit_tools = false
-			quick_contracts = false
-			quick_hub = true
-			career.save_game()
-			_fill_workshop()
-	)
+	build.pressed.connect(_build_for_buyer_job)
 	workshop_controls.add_child(build)
 	var back := _button("Back to workshop")
 	back.pressed.connect(func() -> void:
@@ -7922,6 +8056,7 @@ func _fill_finished_machine(help: Label) -> void:
 	if verified:
 		var sell_copy := _button("Production order" if not career.production_order.is_empty() else "Sell a copy")
 		sell_copy.pressed.connect(func() -> void:
+			sale_preview_index = -1
 			quick_sale = true
 			_fill_workshop()
 		)

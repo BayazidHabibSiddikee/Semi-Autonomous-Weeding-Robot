@@ -221,16 +221,19 @@ func contract_requirements(id: String) -> String:
 
 ## Fit is independent of verification so players can inspect a draft's gaps.
 func contract_fit(id: String) -> String:
+	return contract_fit_for(id,assembly,controller)
+
+func contract_fit_for(id: String, parts: Array, drive_mode: String) -> String:
 	if not BUYER_CONTRACTS.has(id):
 		return "Unknown contract."
 	var spec: Dictionary = BUYER_CONTRACTS[id]
 	var has_tool := false
-	for part in assembly:
+	for part in parts:
 		if part.category == "tool" and int(part.choice) == int(spec.tool):
 			has_tool = true
 	if not has_tool:
 		return "Fit a %s." % str(PARTS.tool[int(spec.tool)].name).to_lower()
-	var profile := rover_profile(assembly,controller)
+	var profile := rover_profile(parts,drive_mode)
 	if float(profile.grip) + 0.001 < float(spec.grip):
 		return "Increase wheel grip."
 	if float(profile.capacity) < float(spec.capacity):
@@ -239,7 +242,23 @@ func contract_fit(id: String) -> String:
 		return "Reduce machine mass."
 	if bool(profile.overloaded):
 		return "Frame is overloaded."
+	if not bool(profile.stable):
+		return "Balance the machine over its wheels."
 	return ""
+
+## List matching saved designs without changing the active draft.
+func buyer_designs(id: String) -> Array:
+	var matches: Array = []
+	for design in designs:
+		var active := int(design.id) == active_design_id
+		var parts: Array = assembly if active else design.assembly
+		var drive_mode := controller if active else str(design.controller)
+		var blocks: Array = program if active else clean_program(design.get("program",DEFAULT_PROGRAM))
+		if parts.is_empty() or not contract_fit_for(id,parts,drive_mode).is_empty():
+			continue
+		var verified := str(design.get("verified","")) == _signature(parts,drive_mode,blocks)
+		matches.append({"id":int(design.id),"name":str(design.name),"verified":verified})
+	return matches
 
 func contract_quote(id: String) -> Dictionary:
 	if not BUYER_CONTRACTS.has(id) or not contract_fit(id).is_empty():

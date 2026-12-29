@@ -256,13 +256,17 @@ A confirms, B cancels, X rotates, and Y selects the next open spot.
 
 ## Buyer contracts
 
-Open **Workshop → Buyer contracts** to browse six repeatable jobs. Each buyer
+Open **Studio → Farm rovers → Buyer jobs** to browse six repeatable jobs.
+The highlighted card shows its requirements above the choices. Find a matching
+saved design or build for the job; the footer offers the next action. Each buyer
 specifies a farm tool, minimum wheel grip, maximum mass and sometimes frame
 capacity. Edit the current design or start a new one, then run its drive test.
 A matching verified design can be made for the buyer for the quoted cost.
 The quote shows tax and profit; advance the day to receive the sale proceeds.
 Only one production order can run at a time. The accepted name and payout
 are saved with the order even if the design is edited later.
+Use **Sell a copy** on a tested design to see its production quote. Product
+sales also lets you inspect the saved 3D design of a past sale.
 
 Rover frames, wheel treads, sensors and tools use shared procedural meshes
 in the workshop, on the farm and during drive tests. Each part type is cached
