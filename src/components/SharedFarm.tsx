@@ -1024,7 +1024,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     })
     .sort((a,b)=>b.score-a.score);
   const availableBuildings=buildingChoices.filter(({spec})=>level(c)>=spec.level);
-  const suggestedBuilding=availableBuildings.find(({spec})=>c.coins>=spec.cost)?.kind;
+  const suggestedBuilding=(availableBuildings.find(({spec})=>c.coins>=spec.cost)??availableBuildings[0])?.kind;
   const suggestionReason=suggestedBuilding ? ({
     irrigation:c.plots.includes('planted')?'Water your planted crops together.':'Water several plots with one action.',
     harvest:c.plots.includes('ripe')?'Collect your ripe crops together.':'Collect ripe plots with one action.',
@@ -1098,14 +1098,17 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         selectedBuildingSlot={buildingSlot} previewUpgrade={previewUpgrade}
         onBuilding={slot=>{if(!brush && !placement){setNotice('');setBuildPoint(null);setPreviewUpgrade(false);setBuildingSlot(slot);setSheet(null);}}}
         onYard={point=>{if(!save.conflict && save.available){setBuildPoint(point);setBuildingSlot(null);setSheet('build');}}}/></div>
-      {!sheet && !placement && !brush && !selectedBuilding && !guidePrimary && <label className="flex items-center gap-2 rounded-xl bg-[#e0e8c8] px-3 py-2 text-sm font-bold text-[#203829]">
+      {!sheet && !placement && !brush && !selectedBuilding && !guidePrimary && <details className="rounded-xl bg-[#e0e8c8] px-3 py-2 text-sm font-bold text-[#203829]">
+        <summary className="cursor-pointer">{ft('Select plot by number')}</summary>
+        <label className="mt-2 flex items-center gap-2">
         {ft('Select plot')}
         <select aria-label={ft('Select plot')} value={selected} className="min-h-10 min-w-0 flex-1 rounded-lg border border-[#a9bb8f] bg-white px-2"
           onChange={e=>{setSelected(Number(e.target.value));setManualPlot(true);setBuildingSlot(null);setNotice('');setHint('');}}>
           {view.plots.map((state,i)=>state!=='locked' || i===view.plots.indexOf('locked')
             ? <option key={i} value={i}>{ft('Plot')} {i+1} · {ft(nice(state))}</option> : null)}
         </select>
-      </label>}
+        </label>
+      </details>}
       {!selectedBuilding && !guidePrimary && !sheet && !placement && !brush && <ReadyProduction career={view}
         disabled={save.conflict || !save.available} onCollect={index=>act({type:'blendCollect',index,sellNow:true})}
         onBuyer={index=>{if(act({type:'blendCollect',index})) setSheet('products');}}

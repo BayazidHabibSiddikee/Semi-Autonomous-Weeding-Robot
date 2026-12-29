@@ -43,7 +43,7 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
     return <article key={kind}
         className={'flex min-w-0 flex-col rounded-2xl border-2 p-2 '+(featured?'border-[#829d62] bg-[#e0e8c8]':'border-[#b9c99c] bg-[#fff8e2]')}>
         <button type="button" ref={el=>{if(el) cards.current[kind]=el;else delete cards.current[kind];}}
-          disabled={disabled || farmLevel<BUILDINGS[kind].level || coins<BUILDINGS[kind].cost}
+          disabled={disabled || farmLevel<BUILDINGS[kind].level}
           className={'flex flex-1 items-stretch justify-start rounded-xl text-left '+(featured?'flex-row items-center gap-3':'flex-col')}
           onClick={()=>{setDraft(starterDraft(kind));setName('');}}>
           <svg viewBox="-36 -48 72 74" className={'mx-auto rounded-xl bg-[#dce8bc] '+(featured?'h-20 w-20 shrink-0':'h-24 w-full')} aria-hidden="true">
@@ -53,16 +53,18 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
           <span className="block text-xs">{ft(BUILD_EFFECTS[kind][0])}</span>
           <span className="mt-1 block text-sm font-bold">{farmLevel<BUILDINGS[kind].level
             ?`${ft('Unlock at level')} ${BUILDINGS[kind].level}`: `${ft(`${BUILDINGS[kind].cost} coins`)}`}</span>
-          <span className="text-xs font-bold text-[#36543a]">{featured && <>{ft('Suggested')} · </>}{ft(featured?'Customize':'Preview')} →</span></span>
+          <span className="text-xs font-bold text-[#36543a]">{featured && <>{ft('Suggested')} · </>}{ft('Preview')} →</span>
+          {coins<BUILDINGS[kind].cost && farmLevel>=BUILDINGS[kind].level && <span className="block text-xs">
+            {ft(`${BUILDINGS[kind].cost-coins} more coins needed`)}</span>}</span>
         </button>
         {featured && suggestionReason && <p className="mt-1 text-xs font-semibold text-[#36543a]">{ft(suggestionReason)}</p>}
-        {featured && <button type="button" disabled={disabled} className={primary+' mt-2'}
+        {featured && <button type="button" disabled={disabled || coins<BUILDINGS[kind].cost} className={primary+' mt-2'}
           onClick={()=>onPlace(starterDraft(kind),'')}>
           {ft('Place building')} · {BUILDINGS[kind].cost} {ft('coins')} →
         </button>}
       </article>;
   }
-  const featured=suggested && kinds.includes(suggested) && farmLevel>=BUILDINGS[suggested].level && coins>=BUILDINGS[suggested].cost?suggested:undefined;
+  const featured=suggested && kinds.includes(suggested) && farmLevel>=BUILDINGS[suggested].level?suggested:undefined;
   if(!draft) return <section className="grid gap-2" aria-label={ft('New building')}>
     <h3 className="text-lg font-black">{ft('Choose a building')}</h3>
     {featured && buildingCard(featured,true)}
