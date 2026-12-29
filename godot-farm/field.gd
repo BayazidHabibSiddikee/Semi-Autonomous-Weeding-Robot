@@ -70,6 +70,7 @@ var wheel_instances: Array[MeshInstance3D] = []
 var more_button: Button
 var market_button: Button
 var next_plot_button: Button
+var seeds_button: Button
 var controller_device := -1
 var lesson_button: Button
 const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Open Rover studio","Test and deploy a rover"]
@@ -1153,6 +1154,10 @@ func _create_hud() -> void:
 	next_plot_button.tooltip_text = "Next open plot · Q / right shoulder"
 	next_plot_button.pressed.connect(_cycle_open_plot)
 	buttons.add_child(next_plot_button)
+	seeds_button = _button("Seeds")
+	seeds_button.tooltip_text = "Choose the crop for the next planting"
+	seeds_button.pressed.connect(_open_seed_picker)
+	buttons.add_child(seeds_button)
 	more_button = _button("More")
 	more_button.pressed.connect(_open_more)
 	buttons.add_child(more_button)
@@ -1957,6 +1962,10 @@ func _update_hud(note: String = "") -> void:
 		if tool >= 0 and career.deployed_tool(tool) and not _can_rover_work(tool):
 			message.text = "Rain limits camera range. Work manually or deploy a lidar rover."
 	var busy := driving or farm_working or not pending_hint.is_empty()
+	if is_instance_valid(seeds_button):
+		seeds_button.visible = career.level() >= 2 and state == "empty" and career.crates == 0 and selected_yard_slot < 0 and not career.can_level_up() and not career.delivery_ready()
+		seeds_button.text = "Seeds · %s" % Career.CROP_NAMES[career.selected_crop]
+		seeds_button.disabled = busy or not build_kind.is_empty()
 	action.disabled = busy and not farm_working
 	if is_instance_valid(reset_view_button):
 		reset_view_button.disabled = busy
@@ -3599,13 +3608,28 @@ func _open_seed_picker() -> void:
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	intro.add_theme_color_override("font_color",Color("#536444"))
 	overlay_body.add_child(intro)
+	var images := ["tomato","beans","rice"]
+	var first_choice: Button
 	for crop in range(Career.CROP_NAMES.size()):
 		var rule: Dictionary = career.crop_rule(crop)
+		var tile := PanelContainer.new()
+		tile.add_theme_stylebox_override("panel",_style(Color("#dce7c7") if crop == career.selected_crop else Color("#e5e9d6"),12))
+		overlay_body.add_child(tile)
+		var row := HBoxContainer.new()
+		tile.add_child(row)
+		var image := TextureRect.new()
+		image.texture = load("res://assets/crop-%s.png" % images[crop]) as Texture2D
+		image.custom_minimum_size = Vector2(64,64)
+		image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		image.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(image)
 		var card := VBoxContainer.new()
-		overlay_body.add_child(card)
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(card)
 		var detail := Label.new()
 		var price: float = career.market_unit_price(crop)
-		detail.text = "%s · %d coins per land unit · %d day(s) · %.1f coins per crate" % [Career.CROP_NAMES[crop],int(rule.seed),int(rule.days),price]
+		detail.text = "%s · %d coins for plot %d\n%d day(s) · %.1f coins per crate" % [Career.CROP_NAMES[crop],int(rule.seed)*career.plot_yield(selected),selected+1,int(rule.days),price]
 		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		detail.add_theme_color_override("font_color",Color("#203829"))
 		card.add_child(detail)
@@ -3620,6 +3644,10 @@ func _open_seed_picker() -> void:
 				_refresh("Selected %s seeds." % Career.CROP_NAMES[crop])
 		)
 		card.add_child(choose)
+		if first_choice == null and not choose.disabled:
+			first_choice = choose
+	if first_choice != null:
+		first_choice.grab_focus()
 
 ## Show the actual level thresholds and the next available action.
 func _open_goals() -> void:
