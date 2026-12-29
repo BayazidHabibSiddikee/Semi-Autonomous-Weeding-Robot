@@ -12,6 +12,11 @@ const HUD_BUILD := preload("res://assets/ui-build.svg")
 const HUD_CREATE := preload("res://assets/ui-create.svg")
 const HUD_SUN := preload("res://assets/ui-sun.svg")
 const HUD_RAIN := preload("res://assets/ui-rain.svg")
+const FITTING_ICONS := {
+	"solar":preload("res://assets/fitting-solar.svg"), "tank":preload("res://assets/fitting-tank.svg"),
+	"conveyor":preload("res://assets/fitting-conveyor.svg"), "sorter":preload("res://assets/fitting-sorter.svg"),
+	"dryer":preload("res://assets/fitting-dryer.svg")
+}
 const BUILD_POS := [Vector3(-4.5,0,-6.25),Vector3(-1.5,0,-6.25),Vector3(1.5,0,-6.25),Vector3(4.5,0,-6.25),
 	Vector3(-4.5,0,-9.35),Vector3(-1.5,0,-9.35),Vector3(1.5,0,-9.35),Vector3(4.5,0,-9.35)]
 const BUILD_PART_BENEFITS := {
@@ -4337,12 +4342,15 @@ func _fill_build_editor(focus_text: String = "") -> void:
 	placement_root.add_child(custom_preview)
 	_clear(overlay_body)
 	overlay_body.add_child(_catalog_label("%s · Spot %d · Preview changes on the farm" % [Career.BUILDINGS[kind].name,custom_slot+1]))
-	var parts := HFlowContainer.new()
+	overlay_body.add_child(_catalog_label("Fittings · %d/%d installed" % [custom_modules.size(),Career.MAX_BUILD_MODULES]))
+	var parts := VBoxContainer.new()
 	overlay_body.add_child(parts)
 	for module in Career.BUILD_MODULES[kind]:
 		var spec: Dictionary = Career.BUILD_MODULES[kind][module]
 		var fitted: bool = module in custom_modules
 		var choice := _button("Remove %s" % spec.name if fitted else "+ %s · %d" % [spec.name,int(spec.cost)])
+		_fitting_icon(choice,str(module))
+		choice.disabled = not fitted and custom_modules.size() >= Career.MAX_BUILD_MODULES
 		choice.tooltip_text = str(spec.effect)
 		choice.add_theme_font_size_override("font_size",16)
 		if fitted:
@@ -4407,6 +4415,11 @@ func _fill_build_editor(focus_text: String = "") -> void:
 	var focus := _find_page_button(overlay_body,focus_text)
 	if focus != null:
 		focus.grab_focus()
+
+func _fitting_icon(button: Button, module: String) -> void:
+	if FITTING_ICONS.has(module):
+		button.icon = FITTING_ICONS[module]
+		button.add_theme_constant_override("icon_max_width",36)
 
 func _close_build_editor() -> void:
 	if custom_slot < 0:
@@ -4679,6 +4692,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		for module in Career.BUILD_MODULES[kind]:
 			var spec: Dictionary = Career.BUILD_MODULES[kind][module]
 			var part := _button("%s +%d\n%s" % [spec.name,spec.cost,BUILD_PART_BENEFITS.get(module,"")])
+			_fitting_icon(part,str(module))
 			part.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			part.add_theme_font_size_override("font_size",15)
 			part.add_theme_stylebox_override("pressed",_style(Color("#b9ce91"),12))
