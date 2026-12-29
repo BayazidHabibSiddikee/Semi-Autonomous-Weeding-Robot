@@ -524,10 +524,15 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onP
       const workshop=b.kind==='workshop' && b.level>0 && career.buildings.find(x=>x.kind==='workshop' && x.level>0)?.slot===b.slot;
       const jobs=workshop?(career.blend_jobs??[]):[];
       const ready=jobs.some(job=>job.ready_at<=Date.now()/1000);
+      const useful=b.level>0 && !building ?
+        b.kind==='irrigation' && career.plots.includes('planted')?'water':
+        b.kind==='harvest' && career.plots.includes('ripe')?'harvest':
+        b.kind==='silo' && career.crates>0?'sell':
+        b.kind==='workshop' && ready?'collect':null : null;
       const remaining=Math.max(0,Number(b.ready_at??(Date.now()/1000+(b.days_left??0)*60))-Date.now()/1000);
       const progress=1-remaining/(Math.max(1,Number(b.pending_level??1))*60);
       return <Interactive key={b.slot} x={projectYard(yardCenter(b))[0]} y={projectYard(yardCenter(b))[1]} pressed={selectedBuildingSlot===b.slot}
-        label={`${b.name || BUILDINGS[b.kind]?.name || 'Building'}${building?', under construction':ready?', products ready':jobs.length?', producing':''}`} onClick={()=>onBuilding(b.slot)} onFocus={()=>focusAt(...projectYard(yardCenter(b)))}>
+        label={`${b.name || BUILDINGS[b.kind]?.name || 'Building'}${building?', under construction':useful?`, ${useful} available`:jobs.length?', producing':''}`} onClick={()=>onBuilding(b.slot)} onFocus={()=>focusAt(...projectYard(yardCenter(b)))}>
         <rect x="-31" y="-57" width="62" height="81" rx="5" fill="transparent" pointerEvents="all"/>
         {selectedBuildingSlot===b.slot && <ellipse cy="10" rx="37" ry="15" fill="#edc45e" fillOpacity=".28"
           stroke="#f8de83" strokeWidth="3" pointerEvents="none"/>}
@@ -541,12 +546,21 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onP
           fontSize="11" fontWeight="bold" fill="#fff1c6" stroke="#243c30" strokeWidth="3" paintOrder="stroke"
           pointerEvents="none">L{b.level+1}</text>}
         {building && <ConstructionArt progress={progress} remaining={remaining} upgrade={b.level>0}/>}
-        {jobs.length>0 && <g transform="translate(29 -42)" pointerEvents="none" aria-hidden="true">
+        {useful && <g transform="translate(29 -42)" pointerEvents="none" aria-hidden="true">
+          <circle r="10" fill="#edc45e" stroke="#354630" strokeWidth="2"/>
+          <path d={useful==='water'?'M0 -7 Q-7 1 -4 5 Q0 9 4 5 Q7 1 0 -7Z':
+            useful==='harvest'?'M-5 6 L4 -6 M-2 2 Q-7 2 -6 -3 Q-2 -3 -2 2 M1 -1 Q1 -6 6 -6 Q6 -1 1 -1':
+            useful==='sell'?'M0 -7 V7 M4 -4 Q-4 -8 -4 -2 Q-4 0 0 1 Q6 3 3 5 Q0 8 -4 4':
+            'M-5 0 l4 4 7 -8'} fill={useful==='water'?'#7aaeb9':'none'} stroke="#354630"
+            strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+        </g>}
+        {!useful && jobs.length>0 && <g transform="translate(29 -42)" pointerEvents="none" aria-hidden="true">
           <circle r="10" fill={ready?'#edc45e':'#a9c58a'} stroke="#354630" strokeWidth="2"/>
           <path d={ready?'M-5 0 l4 4 6 -8':'M0 -6 v6 l4 3'} fill="none" stroke="#354630" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/>
         </g>}
-        {b.name && !building && <text y="27" textAnchor="middle" fontSize="10" fontWeight="bold"
-          fill="#fff1c6" stroke="#243c30" strokeWidth="3" paintOrder="stroke" pointerEvents="none">{b.name}</text>}
+        {(b.name || selectedBuildingSlot===b.slot) && !building && <text y="27" textAnchor="middle" fontSize="10" fontWeight="bold"
+          fill="#fff1c6" stroke="#243c30" strokeWidth="3" paintOrder="stroke" pointerEvents="none">
+          {selectedBuildingSlot===b.slot?`${b.name || ft(BUILDINGS[b.kind].name)} · L${b.level}`:b.name}</text>}
       </Interactive>;
     })}
     {career.plots.map((state,i)=>{
