@@ -311,13 +311,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [save,setSave]=useState(readShared);
   const [selected,setSelected]=useState(()=>recommended(save.data,0));
   const [sheet,setSheet]=useState<'build'|'customize'|'rover'|'program'|'blends'|'market'|'path'|'office'|'guide'|'menu'|null>(null);
-  const [kind,setKind]=useState<BuildingKind>('irrigation');
-  const [paint,setPaint]=useState('original');
-  const [parts,setParts]=useState<string[]>([]);
-  const [buildRotation,setBuildRotation]=useState(0);
-  const [buildStep,setBuildStep]=useState<'choose'|'place'>('choose');
   const [placement,setPlacement]=useState<Placement|null>(null);
   const [planName,setPlanName]=useState('');
+  const [planFeedback,setPlanFeedback]=useState('');
   const [notice,setNotice]=useState('');
   const [hint,setHint]=useState('');
   const [adBusy,setAdBusy]=useState(false);
@@ -351,7 +347,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     return ()=>{window.clearTimeout(timer);document.removeEventListener('visibilitychange',resume);};
   },[c.buildings,tick]);
   useEffect(()=>{
-    if(sheet==='build') setBuildStep('choose');
     if(sheet && !dialog.current?.open) dialog.current?.showModal();
     if(!sheet && dialog.current?.open) dialog.current?.close();
   },[sheet]);
@@ -372,11 +367,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     try {resolveShared(useLight);setSave(readShared());setNotice('Save choice applied.');}
     catch {setNotice('Browser storage is unavailable.');}
   }
-  function beginPlacement(draft={kind,paint,modules:parts,rotation:buildRotation}) {
+  function beginPlacement(draft:Pick<Placement,'kind'|'paint'|'modules'|'rotation'>,name='') {
     if(view.buildings.length>=4+2*Number(c.yard_expansions??0)) {setNotice('The yard is full. Expand it first.');return;}
     const position=nearestYard(view.buildings,Number(c.yard_expansions??0)>0,draft.rotation);
     if(!position) {setNotice('The yard is full. Expand it or move a building first.');return;}
-    setKind(draft.kind);setPaint(draft.paint);setParts([...draft.modules]);setBuildRotation(draft.rotation);
+    setPlanName(name);setPlanFeedback('');
     setPlacement({...draft,modules:[...draft.modules],position});
     setSheet(null);setNotice('');
     window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));
@@ -500,6 +495,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         const moving=placement.movingSlot!==undefined;
         const cost=moving?0:BUILDINGS[placement.kind].cost+placement.modules.reduce((n,m)=>n+(BUILD_MODULES[placement.kind][m]?.cost??0),0);
         const valid=yardValid(placement.position,placement.rotation,view.buildings,Number(c.yard_expansions??0)>0,placement.movingSlot??-1);
+        const existing=(c.build_plans??[]).findIndex(p=>p.name.toLowerCase()===planName.trim().toLowerCase());
         return <section className="sticky bottom-0 z-[9] grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg" aria-label="Place building on farm">
           <div className="flex items-center gap-2"><h2 className="min-w-0 flex-1 text-lg font-black">{moving?'Move':'Place'} {BUILDINGS[placement.kind].name}</h2>
             <button className={primary} disabled={!valid || c.coins<cost || save.conflict || !save.available} onClick={()=>{
@@ -509,7 +505,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               if(act(action)) setPlacement(null);
             }}>{moving?'Confirm move':`Build · ${cost} coins`}</button></div>
           <div className="flex items-center gap-2"><p role="status" className="flex-1 text-sm">{!valid?'Choose a clear yard spot.':c.coins<cost?'Not enough coins.':'Tap the yard to position the preview.'}</p>
-            <button className={button} onClick={()=>setPlacement(p=>p?{...p,rotation:(p.rotation+1)%4}:p)}>Rotate</button></div>
+            <button className={button} onClick={()=>{setPlanFeedback('');setPlacement(p=>p?{...p,rotation:(p.rotation+1)%4}:p);}}>Rotate</button></div>
           <details><summary className="cursor-pointer text-sm font-bold">Position and options</summary>
           <div className="mt-2 grid max-h-[40vh] gap-2 overflow-auto">
           <div className="flex flex-wrap gap-2">
@@ -519,9 +515,23 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             <button className={button} aria-label="Move right" onClick={()=>movePlacement(1,0)}>→</button>
           </div>
           {!moving && <BuildingOptions kind={placement.kind} paint={placement.paint} parts={placement.modules} coins={c.coins}
-            disabled={false} onPaint={paint=>setPlacement(p=>p?{...p,paint}:p)}
-            onToggle={m=>setPlacement(p=>p?{...p,modules:p.modules.includes(m)?p.modules.filter(x=>x!==m):[...p.modules,m]}:p)}/>}
+            disabled={false} onPaint={paint=>{setPlanFeedback('');setPlacement(p=>p?{...p,paint}:p);}}
+            onToggle={m=>{setPlanFeedback('');setPlacement(p=>p?{...p,modules:p.modules.includes(m)?p.modules.filter(x=>x!==m):[...p.modules,m]}:p);}}/>}
           </div></details>
+          {!moving && <details><summary className="cursor-pointer text-sm font-bold">Save design</summary>
+            <div className="mt-2 grid max-h-[35vh] gap-2 overflow-auto">
+              <label className="grid gap-1 text-sm font-bold">Design name
+                <input className="min-h-11 rounded-lg border border-[#a9bb8f] bg-white px-3" maxLength={32} value={planName}
+                  onChange={e=>{setPlanName(e.target.value);setPlanFeedback('');}} placeholder="Name your design"/>
+              </label>
+              <button className={button} disabled={!planName.trim() || save.conflict || !save.available} onClick={()=>{
+                const ok=act({type:'planSave',plan:{name:planName,kind:placement.kind,paint:placement.paint,
+                  modules:placement.modules,rotation:placement.rotation},...(existing>=0?{replace:existing}:{})});
+                setPlanFeedback(ok?(existing>=0?'Design updated.':'Design saved.'):'Could not save. Check the design name and plan library.');
+              }}>{existing>=0?'Update design':'Save to my designs'}</button>
+              {planFeedback && <p role="status" className="text-sm">{planFeedback}</p>}
+            </div>
+          </details>}
           <button className="justify-self-start text-sm font-bold underline" onClick={()=>{setBuildingSlot(placement.movingSlot??null);setPlacement(null);setSheet('build');}}>Cancel</button>
         </section>;
       })() :
@@ -599,7 +609,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           onSell={units=>act({type:'marketSell',units})}/>}
         {sheet==='path' && <FarmPath career={view} disabled={save.conflict || !save.available}
           onLevel={()=>act({type:'level'})} onMarket={()=>setSheet('market')}
-          onBuild={()=>{setBuildingSlot(null);setKind('irrigation');setParts([]);setSheet('build');}}
+          onBuild={()=>{setBuildingSlot(null);setSheet('build');}}
           onPlot={i=>{setSelected(i);setNotice('');setSheet(null);window.requestAnimationFrame(()=>actionPanel.current?.scrollIntoView({block:'nearest'}));}}/>}
         {sheet==='guide' && <div className="grid gap-3">
           {GUIDE_STEPS.map(([title,detail],i)=><div key={title} className={'rounded-xl p-3 '+(i===guide?'bg-[#dce8bc]':'bg-[#e9e8d5]')}>
@@ -652,50 +662,39 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               <button className={button} disabled={save.conflict || (selectedBuilding.days_left??0)>0 || selectedBuilding.level<1}
                 onClick={()=>{setPlanName('');setNotice('');setSheet('customize');}}>Customize</button>
               {selectedBuilding.kind==='workshop' && selectedBuilding.level>0 && <button className={primary} onClick={()=>setSheet('blends')}>Make products</button>}
-              <button className={button} onClick={()=>{setBuildingSlot(null);setBuildStep('choose');}}>Build another</button>
+              <button className={button} onClick={()=>setBuildingSlot(null)}>Build another</button>
             </div>
           </div>}
-          {!selectedBuilding && buildStep==='choose' && <>
-          <p className="text-sm">Choose a building for your farm. You can place it and add optional parts next.</p>
-          {!!c.build_plans?.length && <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">Saved building plans</summary>
-            <div className="mt-2 grid gap-2">{c.build_plans.map((p,i)=><div key={p.name} className="flex flex-wrap items-center gap-2">
-              <span className="mr-auto font-bold">{p.name}</span>
-              <button className={button} disabled={level(c)<BUILDINGS[p.kind].level} onClick={()=>{
-                setPlanName(p.name);beginPlacement({kind:p.kind,paint:p.paint,modules:p.modules,rotation:p.rotation});
-              }}>Load</button><button className={button} disabled={save.conflict} onClick={()=>act({type:'planDelete',index:i})}>Remove</button>
-            </div>)}</div></details>}
+          {!selectedBuilding && <>
+          {!!c.build_plans?.length && <section className="grid gap-2" aria-label="My designs">
+            <h3 className="font-black">My designs</h3>
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {c.build_plans.map(p=><button key={p.name} className="min-w-32 rounded-xl border-2 border-[#78945f] bg-[#e0e8c8] p-2 text-left disabled:opacity-50"
+                disabled={level(c)<BUILDINGS[p.kind].level || save.conflict || !save.available} onClick={()=>beginPlacement(p,p.name)}>
+                <svg viewBox="-45 -52 90 82" className="mx-auto h-16 w-20" aria-hidden="true"><BuildingArt kind={p.kind} paint={p.paint} modules={p.modules}/></svg>
+                <span className="block font-black">{p.name}</span>
+                <span className="text-xs">{BUILDINGS[p.kind].cost+p.modules.reduce((n,m)=>n+(BUILD_MODULES[p.kind][m]?.cost??0),0)} coins</span>
+              </button>)}
+            </div>
+            <details><summary className="cursor-pointer text-sm font-bold">Manage designs</summary>
+              <div className="mt-2 grid gap-2">{c.build_plans.map((p,i)=><div key={p.name} className="flex items-center gap-2">
+                <span className="mr-auto">{p.name}</span><button className={button} disabled={save.conflict || !save.available}
+                  onClick={()=>act({type:'planDelete',index:i})}>Remove</button>
+              </div>)}</div>
+            </details>
+          </section>}
+          <h3 className="font-black">New building</h3>
           <div className="grid grid-cols-2 gap-2" aria-label="Choose a building">
             {(Object.entries(BUILDINGS) as [BuildingKind,typeof BUILDINGS[BuildingKind]][]).map(([id,b])=><button key={id}
               className="rounded-xl border-2 border-[#c3d0ab] bg-[#fff8e2] p-2 text-left hover:border-[#527648] disabled:opacity-50"
               disabled={level(c)<b.level || save.conflict || !save.available} onClick={()=>beginPlacement({kind:id,paint:'original',modules:[],rotation:0})}>
-              <svg viewBox="-45 -52 90 82" className="mx-auto h-16 w-20" aria-hidden="true"><BuildingArt kind={id} paint={paint}/></svg>
+              <svg viewBox="-45 -52 90 82" className="mx-auto h-16 w-20" aria-hidden="true"><BuildingArt kind={id}/></svg>
               <span className="block font-black">{b.name}</span><span className="text-sm">{level(c)<b.level?`Level ${b.level}`:`${b.cost} coins`}</span>
               <span className="mt-1 block text-xs">{b.effect}</span>
             </button>)}
           </div>
           <button className={button} onClick={openRover}>Design a rover →</button>
-          <button className={button} onClick={()=>act({type:'yard'})} disabled={save.conflict}>Expand yard · {[110,180][Number(c.yard_expansions??0)]??'full'}</button>
-          </>}
-          {!selectedBuilding && buildStep==='place' && <>
-          <button className={button} onClick={()=>setBuildStep('choose')}>← Choose building</button>
-          <div className="flex items-center gap-3 rounded-xl bg-[#e0e8c8] p-3">
-            <svg viewBox="-45 -52 90 82" className="h-16 w-20 shrink-0" aria-hidden="true"><BuildingArt kind={kind} paint={paint} modules={parts}/></svg>
-            <div><p className="font-black">{BUILDINGS[kind].name}</p><p className="text-sm">{BUILDINGS[kind].effect}</p>
-              <p className="font-bold">Total · {BUILDINGS[kind].cost+parts.reduce((n,p)=>n+(BUILD_MODULES[kind][p]?.cost??0),0)} coins</p></div>
-          </div>
-          <details className="rounded-xl bg-[#e0e8c8] p-3">
-            <summary className="cursor-pointer font-bold">Customize finish and parts</summary>
-            <div className="mt-3"><BuildingOptions kind={kind} paint={paint} parts={parts} coins={c.coins} disabled={false} onPaint={setPaint}
-              onToggle={m=>setParts(old=>old.includes(m)?old.filter(p=>p!==m):[...old,m])}/></div>
-          </details>
-          <button className={primary} disabled={save.conflict || !save.available || level(c)<BUILDINGS[kind].level ||
-            c.coins<BUILDINGS[kind].cost+parts.reduce((n,p)=>n+(BUILD_MODULES[kind][p]?.cost??0),0)}
-            onClick={()=>beginPlacement()}>Place on farm →</button>
-          {notice && <p role="status" className="text-sm">{notice}</p>}
-          <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">Save this plan</summary>
-            <label className="mt-2 grid gap-1">Plan name <input className="rounded-lg bg-white p-2" value={planName} maxLength={32} onChange={e=>setPlanName(e.target.value)}/></label>
-            <button className={button+' mt-2'} disabled={!planName.trim() || save.conflict || !save.available} onClick={()=>act({type:'planSave',plan:{name:planName,kind,paint,modules:parts,rotation:buildRotation}})}>Save plan</button>
-          </details>
+          <button className={button} onClick={()=>act({type:'yard'})} disabled={save.conflict || !save.available}>Expand yard · {[110,180][Number(c.yard_expansions??0)]??'full'}</button>
           </>}
         </div>}
         {sheet==='customize' && selectedBuilding && <div className="grid gap-3">

@@ -200,7 +200,7 @@ export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index
   { type: 'marketSell'; units: number[] } |
   { type: 'guideVisibility'; hidden: boolean } | { type: 'guideStudio' } |
   { type: 'fit' | 'unfit'; slot: number; module: string } | { type: 'paint'; slot: number; paint: string } |
-  { type: 'planSave'; plan: BuildPlan } | { type: 'planDelete'; index: number } |
+  { type: 'planSave'; plan: BuildPlan; replace?: number } | { type: 'planDelete'; index: number } |
   { type: 'program' | 'bench'; id: number; blocks: Block[]; controller: Controller } |
   { type: 'deploy' | 'recall'; id: number } | { type: 'roverWork'; id: number; work: FarmWork } |
   { type: 'blendMake' | 'blendRecipe'; name: string; mix: number[] } |
@@ -319,12 +319,15 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       b.paint=action.paint; message='Building painted.'; break;
     }
     case 'planSave': {
-      const p=action.plan, name=p.name.trim().slice(0,32), plans=c.build_plans??[];
+      const p=action.plan, name=p.name.trim().slice(0,32), plans=c.build_plans??[], replace=action.replace;
       if(!name || !validModules(p.kind,p.modules) || !BUILD_PAINTS.some(x=>x===p.paint) || !Number.isInteger(p.rotation) || p.rotation<0 || p.rotation>3)
         return fail('Choose a valid building plan.');
-      if(plans.some(x=>x.name.toLowerCase()===name.toLowerCase())) return fail('A plan with that name already exists.');
-      if(plans.length>=8) return fail('Plan library is full. Remove a plan first.');
-      c.build_plans=[...plans,{...p,name,modules:[...p.modules]}]; message='Building plan saved.'; break;
+      if(replace!==undefined && (!Number.isInteger(replace) || !plans[replace])) return fail('Plan not found.');
+      if(plans.some((x,i)=>i!==replace && x.name.toLowerCase()===name.toLowerCase())) return fail('A plan with that name already exists.');
+      if(replace===undefined && plans.length>=8) return fail('Plan library is full. Remove a plan first.');
+      const next={...p,name,modules:[...p.modules]};
+      c.build_plans=replace===undefined?[...plans,next]:plans.map((plan,i)=>i===replace?next:plan);
+      message=replace===undefined?'Building plan saved.':'Building plan updated.'; break;
     }
     case 'planDelete':
       if(!Number.isInteger(action.index) || !c.build_plans?.[action.index]) return fail('Plan not found.');
