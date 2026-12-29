@@ -15,13 +15,14 @@ const HUD_RAIN := preload("res://assets/ui-rain.svg")
 const FITTING_ICONS := {
 	"solar":preload("res://assets/fitting-solar.svg"), "tank":preload("res://assets/fitting-tank.svg"),
 	"conveyor":preload("res://assets/fitting-conveyor.svg"), "sorter":preload("res://assets/fitting-sorter.svg"),
-	"dryer":preload("res://assets/fitting-dryer.svg")
+	"dryer":preload("res://assets/fitting-dryer.svg"), "mixer":preload("res://assets/fitting-mixer.svg"),
+	"packer":preload("res://assets/fitting-packer.svg")
 }
 const BUILD_POS := [Vector3(-4.5,0,-6.25),Vector3(-1.5,0,-6.25),Vector3(1.5,0,-6.25),Vector3(4.5,0,-6.25),
 	Vector3(-4.5,0,-9.35),Vector3(-1.5,0,-9.35),Vector3(1.5,0,-9.35),Vector3(4.5,0,-9.35)]
 const BUILD_PART_BENEFITS := {
 	"solar":"Less upkeep","tank":"+1 crate","conveyor":"+1 crate",
-	"sorter":"+3% sales","dryer":"+3% sales"
+	"sorter":"+3% sales","dryer":"+3% sales","mixer":"Faster batches","packer":"Cheaper jars"
 }
 const BUILD_PAINT_SWATCHES := {"original":"#a3452d","leaf":"#668353","ochre":"#bf913d","clay":"#a85e40","slate":"#566c78"}
 const PLOT_POS := [Vector3(-3,0,-2.7), Vector3(0,0,-2.7), Vector3(3,0,-2.7),
@@ -1999,6 +2000,10 @@ func _fill_blend_workshop() -> void:
 		if not quote.is_empty():
 			var gain := int(quote.extra_value)
 			overlay_body.add_child(_catalog_label("Sale: %d coins · %s %d vs raw crops" % [quote.sale.net,"+" if gain >= 0 else "−",absi(gain)]))
+			var timing := "Production · %d sec" % int(quote.seconds)
+			if int(quote.pack_discount) > 0:
+				timing += " · Packing saves %d coins" % int(quote.pack_discount)
+			overlay_body.add_child(_catalog_label(timing))
 			if not bool(quote.available):
 				overlay_body.add_child(_catalog_label("Harvest more crops or reduce the mix. Delivery crops are reserved."))
 		var make := _button("Start production · %d coins" % int(quote.get("fee",0)) if not quote.is_empty() else "Start production")
@@ -2099,7 +2104,8 @@ func _fill_blend_workshop() -> void:
 				var pack_row := HBoxContainer.new()
 				overlay_body.add_child(pack_row)
 				for pack in ["standard","branded"]:
-					var option := _button("Standard jar" if pack == "standard" else "Branded jar · +4 coins, +8% value")
+					var packaging_cost := 2 if career.module_count(["packer"]) > 0 else 4
+					var option := _button("Standard jar" if pack == "standard" else "Branded jar · +%d coins, +8%% value" % packaging_cost)
 					option.disabled = blend_draft_pack == pack
 					option.pressed.connect(func() -> void:
 						blend_draft_pack = pack
@@ -4496,6 +4502,7 @@ func _fill_build_editor(focus_text: String = "") -> void:
 		var fitted: bool = module in custom_modules
 		var choice := _button("Remove %s" % spec.name if fitted else "+ %s · %d" % [spec.name,int(spec.cost)])
 		_fitting_icon(choice,str(module))
+		choice.tooltip_text = str(spec.effect)
 		choice.disabled = not fitted and custom_modules.size() >= Career.MAX_BUILD_MODULES
 		choice.tooltip_text = str(spec.effect)
 		choice.add_theme_font_size_override("font_size",16)
@@ -4509,6 +4516,7 @@ func _fill_build_editor(focus_text: String = "") -> void:
 			_fill_build_editor("+ %s · %d" % [spec.name,int(spec.cost)] if fitted else "Remove %s" % spec.name)
 		)
 		parts.add_child(choice)
+		parts.add_child(_catalog_label(str(spec.effect)))
 	if not custom_modules.is_empty():
 		var effects: Array[String] = []
 		for module in custom_modules:
@@ -4833,7 +4841,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			_sync_placement_parts()
 		)
 		preset_row.add_child(basic)
-		var parts_row := HBoxContainer.new()
+		var parts_row := HFlowContainer.new()
 		placement_details.add_child(parts_row)
 		for module in Career.BUILD_MODULES[kind]:
 			var spec: Dictionary = Career.BUILD_MODULES[kind][module]

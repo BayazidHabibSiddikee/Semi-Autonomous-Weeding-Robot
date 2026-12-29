@@ -26,7 +26,9 @@ const BUILD_MODULES := {
 		"dryer":{"name":"Drying fan","cost":35,"effect":"Add 3% to crop sales, up to 50% total bonus."},
 		"solar":{"name":"Solar panel","cost":25,"effect":"Reduce upkeep by 8%, at least 1 coin."}},
 	"workshop": {
-		"solar":{"name":"Solar panel","cost":25,"effect":"Reduce upkeep by 8%, at least 1 coin."}}
+		"solar":{"name":"Solar panel","cost":25,"effect":"Reduce upkeep by 8%, at least 1 coin."},
+		"mixer":{"name":"Powered mixer","cost":40,"effect":"Cut production time by 25%. One mixer bonus per farm."},
+		"packer":{"name":"Packing bench","cost":35,"effect":"Save 2 coins on branded packaging. One bench bonus per farm."}}
 }
 const BUILD_SLOTS := 8
 const LOGISTICS_DISTANCE := 3.1
@@ -725,6 +727,10 @@ func blend_demand(mix: Array = []) -> Dictionary:
 	var bonus := floori(12.0*int(mix[crop])/units) if units > 0 else 0
 	return {"crop":crop,"bonus":bonus}
 
+func blend_production_seconds(units: int) -> int:
+	var seconds := 15 + units*5
+	return ceili(float(seconds)*0.75) if module_count(["mixer"]) > 0 else seconds
+
 func blend_quote(mix: Array, pack: String = "standard") -> Dictionary:
 	if pack not in ["standard","branded"]:
 		return {}
@@ -748,7 +754,8 @@ func blend_quote(mix: Array, pack: String = "standard") -> Dictionary:
 	var level_value := building_level("workshop")
 	var route_discount := units if workshop_linked() else 0
 	var standard_fee := units*(2 if level_value >= 2 else 3) + (4 if pack == "branded" else 0)
-	var fee := standard_fee-route_discount
+	var pack_discount := 2 if pack == "branded" and module_count(["packer"]) > 0 else 0
+	var fee := standard_fee-route_discount-pack_discount
 	var demand := blend_demand(mix)
 	var gross := ceili(float((value+standard_fee*10000)*((135 if level_value >= 3 else 125)+int(demand.bonus)))/1000000.0)
 	if pack == "branded":
@@ -757,7 +764,8 @@ func blend_quote(mix: Array, pack: String = "standard") -> Dictionary:
 	var raw := raw_mix_sale(mix)
 	# Debt repayment also increases the player's net value.
 	var extra := int(sale.net)+int(sale.repayment)-fee-int(raw.net)-int(raw.repayment)
-	return {"units":units,"fee":fee,"gross":gross,"demand":demand,"available":available,"sale":sale,"extra_value":extra,"route_discount":route_discount}
+	return {"units":units,"fee":fee,"gross":gross,"demand":demand,"available":available,"sale":sale,"extra_value":extra,"route_discount":route_discount,
+		"pack_discount":pack_discount,"seconds":blend_production_seconds(units)}
 
 ## Recipes are reusable designs; saving one never consumes crops or coins.
 func clean_blend_label(value: Variant) -> String:
@@ -819,7 +827,7 @@ func make_blend(title: String, mix: Array, pack: String = "standard", label: Str
 			start = maxf(start,float(job.ready_at))
 		var lot := {"name":name_value,"mix":mix.duplicate(),"pack":pack,"label":blend_label,"units":int(quote.units),
 			"gross":int(quote.gross),"fee":int(quote.fee),"day":day}
-		blend_jobs.append({"lot":lot,"count":1,"ready_at":start+15+int(quote.units)*5})
+		blend_jobs.append({"lot":lot,"count":1,"ready_at":start+int(quote.seconds)})
 		return "Production started: %s." % name_value
 	if sell_now:
 		var sale := settle_sale(int(quote.gross),int(quote.units))

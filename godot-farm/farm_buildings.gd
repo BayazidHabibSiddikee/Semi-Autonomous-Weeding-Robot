@@ -104,6 +104,19 @@ static func add_module(root: Node3D, module: String, slot: int = 0) -> void:
 		"dryer":
 			Models.cylinder(root,0.25,0.14,Vector3(0,0.53,0.64),dark).rotation.x = PI/2
 			Models.cylinder(root,0.11,0.16,Vector3(0,0.53,0.65),steel).rotation.x = PI/2
+		"mixer":
+			Models.box(root,Vector3(0.50,0.10,0.45),Vector3(0,0.17,0.65),steel)
+			Models.cylinder(root,0.22,0.39,Vector3(0,0.40,0.65),dark)
+			Models.cylinder(root,0.24,0.06,Vector3(0,0.62,0.65),steel)
+			Models.box(root,Vector3(0.14,0.50,0.14),Vector3(-0.22,0.44,0.65),paint)
+			Models.box(root,Vector3(0.34,0.12,0.19),Vector3(-0.08,0.72,0.65),paint)
+		"packer":
+			Models.box(root,Vector3(0.60,0.10,0.38),Vector3(0.36,0.48,0.72),paint)
+			for x in [0.12,0.60]:
+				Models.box(root,Vector3(0.06,0.36,0.06),Vector3(x,0.28,0.72),steel)
+			for x in [0.20,0.48]:
+				Models.box(root,Vector3(0.21,0.23,0.25),Vector3(x,0.65,0.72),dark)
+				Models.box(root,Vector3(0.06,0.015,0.25),Vector3(x,0.77,0.72),steel)
 
 static func create(kind: String, finish: String = "original", level: int = 1) -> Node3D:
 	var root := Node3D.new()
