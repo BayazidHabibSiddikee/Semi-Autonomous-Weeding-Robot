@@ -142,6 +142,7 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
   onPlot:(i:number)=>void;onBuilding:(i:number)=>void;placement:Placement|null;onPlacementPoint:(p:YardPoint)=>void}) {
   const [camera,setCamera]=useState(()=>homeCamera(620,350));
   const [compact,setCompact]=useState(false);
+  const [viewportHeight,setViewportHeight]=useState(()=>window.innerHeight);
   const width=compact?440:620,height=compact?450:350;
   const homeZoom=compact && career.plots.filter(p=>p!=='locked').length===1?1.75:compact && level(career)<=2?1.1:1;
   const homeView=()=>homeZoom>1 ? cameraAt(homeZoom,homeZoom>1.5?145:210,homeZoom>1.5?150:215,width,height) : homeCamera(width,height);
@@ -157,8 +158,11 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
   const pointers=useRef(new Map<number,{x:number;y:number}>());
   const pointerStart=useRef({x:0,y:0});
   const dragged=useRef(false);
-  const {zoom,cx,cy}=camera, w=width/zoom,h=height/zoom;
+  const {zoom,cx,cy}=camera, w=width/zoom;
   const placing=!!placement;
+  const compactHeight=Math.max(390,Math.min(520,520-Math.max(0,760-viewportHeight)*1.35));
+  const canvasHeight=compact && !placing?compactHeight:height, h=canvasHeight/zoom;
+  const visibleCy=h>=height?height/2:Math.max(h/2,Math.min(height-h/2,cy));
   const trails=compact?[
     'M76 100 Q101 128 151 130 L382 121 L392 132 Q248 143 141 144 Q90 139 65 113Z',
     'M88 127 Q108 144 111 166 Q116 196 151 205 Q209 217 279 201 L283 208 Q208 226 148 213 Q108 204 103 170 Q99 146 82 132Z'
@@ -180,7 +184,7 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
   }
   function focusAt(x:number,y:number) {
     setCamera(c=>{
-      const halfW=width/c.zoom/2,halfH=height/c.zoom/2;
+      const halfW=width/c.zoom/2,halfH=canvasHeight/c.zoom/2;
       return x<c.cx-halfW+45 || x>c.cx+halfW-45 || y<c.cy-halfH+25 || y>c.cy+halfH-25
         ? cameraAt(c.zoom,x,y,width,height) : c;
     });
@@ -193,11 +197,15 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
     });
     observer.observe(el); return ()=>observer.disconnect();
   },[]);
+  useEffect(()=>{
+    const resize=()=>setViewportHeight(window.innerHeight);
+    window.addEventListener('resize',resize);return ()=>window.removeEventListener('resize',resize);
+  },[]);
   useEffect(()=>{setCamera(homeView());},[width,height,homeZoom]);
   useEffect(()=>{
     const [x,y]=plotPosition(selected);
     focusAt(x,y);
-  },[selected,width,height,homeZoom]);
+  },[selected,width,height,homeZoom,canvasHeight]);
   useEffect(()=>{
     if(placing) {
       const [x,y]=projectYard([0,-6.25]);
@@ -212,14 +220,14 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
       e.preventDefault();
       const r=el.getBoundingClientRect(), fx=(e.clientX-r.left)/r.width-.5, fy=(e.clientY-r.top)/r.height-.5;
       setCamera(c=>{const next=Math.max(1,Math.min(2.5,c.zoom*Math.exp(-e.deltaY*.002)));
-        return cameraAt(next,c.cx+fx*(width/c.zoom-width/next),c.cy+fy*(height/c.zoom-height/next),width,height);});
+        return cameraAt(next,c.cx+fx*(width/c.zoom-width/next),c.cy+fy*(canvasHeight/c.zoom-canvasHeight/next),width,height);});
     };
     el.addEventListener('wheel',wheel,{passive:false});
     return ()=>el.removeEventListener('wheel',wheel);
-  },[zoom,width,height]);
+  },[zoom,width,height,canvasHeight]);
   return <section ref={container} className="relative overflow-hidden rounded-2xl border border-[#78945f] bg-[#a9c58a]">
-    <svg ref={svg} viewBox={`${cx-w/2} ${cy-h/2} ${w} ${h}`} className="block w-full" aria-label="Farm map"
-      style={{aspectRatio:`${width} / ${height}`,maxHeight:placing?'min(48vh, 420px)':undefined,touchAction:placing || zoom>homeZoom?'none':'pan-y'}}
+    <svg ref={svg} viewBox={`${cx-w/2} ${visibleCy-h/2} ${w} ${h}`} className="block w-full" aria-label="Farm map"
+      style={{aspectRatio:`${width} / ${canvasHeight}`,maxHeight:placing?'min(48vh, 420px)':undefined,touchAction:placing || zoom>homeZoom?'none':'pan-y'}}
       onPointerDown={e=>{
         if(!pointers.current.size) {dragged.current=false;pointerStart.current={x:e.clientX,y:e.clientY};}
         pointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
@@ -242,7 +250,7 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
           const other=before.find(p=>p!==old)!;
           const start=Math.hypot(old.x-other.x,old.y-other.y), end=Math.hypot(e.clientX-other.x,e.clientY-other.y);
           if(start>4) setCamera(c=>cameraAt(c.zoom*end/start,c.cx,c.cy,width,height));
-        } else if(before.length===1) setCamera(c=>cameraAt(c.zoom,c.cx-dx/r.width*width/c.zoom,c.cy-dy/r.height*height/c.zoom,width,height));
+        } else if(before.length===1) setCamera(c=>cameraAt(c.zoom,c.cx-dx/r.width*width/c.zoom,c.cy-dy/r.height*canvasHeight/c.zoom,width,height));
       }}
       onPointerUp={e=>{pointers.current.delete(e.pointerId);}}
       onPointerCancel={e=>{pointers.current.delete(e.pointerId);}}
@@ -265,8 +273,8 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
         <image href={gravelTexture} width="96" height="64" preserveAspectRatio="none"/>
       </pattern>
     </defs>
-    <rect width={width} height={height} fill="url(#farm-grass)"/>
-    <image href={paintedMeadow} width={width} height={height} preserveAspectRatio="xMidYMid slice" opacity=".78" pointerEvents="none"/>
+    <rect y={compact?-40:0} width={width} height={compact?height+80:height} fill="url(#farm-grass)"/>
+    <image href={paintedMeadow} y={compact?-40:0} width={width} height={compact?height+80:height} preserveAspectRatio="xMidYMid slice" opacity=".78" pointerEvents="none"/>
     <path d={compact?'M0 135 Q80 111 155 145 T440 123 V155 Q285 169 166 157 T0 163Z':
       'M0 121 Q100 105 209 132 T620 118 V145 Q405 157 224 145 T0 150Z'} fill="#a5bd80" opacity=".65"/>
     <path d={compact?'M0 331 Q87 308 185 337 T440 327 V367 Q314 382 188 358 T0 362Z':
@@ -336,7 +344,7 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
       </g>;
       return <Interactive key={i} x={x} y={y}
         label={`Plot ${i+1}: ${state}`} onClick={()=>onPlot(i)} onFocus={()=>focusAt(x,y)}>
-        <Plot state={state} selected={selected===i} crop={career.plot_crops[i]} expandable={i===career.plots.indexOf('locked')}/>
+        <g key={state} className="farm-plot-change"><Plot state={state} selected={selected===i} crop={career.plot_crops[i]} expandable={i===career.plots.indexOf('locked')}/></g>
         {state!=='locked' && <g pointerEvents="none"><circle cy="25" r="8" fill="#304936" stroke="#e4c875" strokeWidth="1.5"/>
           <text y="29" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#fff7d9">{i+1}</text></g>}
       </Interactive>;
@@ -592,7 +600,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               <span className="block h-full rounded-full bg-[#edc45e]" style={{width:`${progress}%`}}/>
             </span>
           </button></div>
-        <span className="whitespace-nowrap rounded-lg bg-[#edc45e] px-2 py-1 text-sm font-black text-[#203829] sm:px-3 sm:text-base">{ft(`${c.coins} coins`)}</span>
+        <span key={c.coins} className="farm-coin-change whitespace-nowrap rounded-lg bg-[#edc45e] px-2 py-1 text-sm font-black text-[#203829] sm:px-3 sm:text-base">{ft(`${c.coins} coins`)}</span>
         <PlayerLanguageSelect/>
         <button className={button+' flex shrink-0 items-center justify-center !px-2 sm:!px-4'} aria-label={ft('Menu')} onClick={()=>setSheet('menu')}>
           <svg viewBox="0 0 24 24" className="h-5 w-5 sm:hidden" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M4 6h16 M4 12h16 M4 18h16"/></svg>

@@ -294,3 +294,10 @@
 
 .controller-help { display: none; }
 [data-controller-connected] .controller-help { display: block; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .farm-plot-change { transform-box: fill-box; transform-origin: center; animation: farm-plot-settle 260ms ease-out; }
+  .farm-coin-change { animation: farm-coin-pop 280ms ease-out; }
+  @keyframes farm-plot-settle { from { transform: scale(.94); opacity: .7; } to { transform: scale(1); opacity: 1; } }
+  @keyframes farm-coin-pop { 45% { transform: scale(1.08); } }
+}
