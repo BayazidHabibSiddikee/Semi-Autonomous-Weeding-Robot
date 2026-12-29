@@ -6,6 +6,7 @@ const RoverParts := preload("res://rover_parts.gd")
 const Career := preload("res://farm_state.gd")
 const Buildings := preload("res://farm_buildings.gd")
 const Sensors := preload("res://farm_sensors.gd")
+const SensorView := preload("res://sensor_view.gd")
 const DriveStick := preload("res://drive_stick.gd")
 const HUD_COIN := preload("res://assets/ui-coin.svg")
 const HUD_BUILD := preload("res://assets/ui-build.svg")
@@ -8684,6 +8685,79 @@ func _fill_extra_tools() -> void:
 	workshop_controls.add_child(back)
 
 ## The main actions stay visible; editing tools are available on demand.
+## Compare synthetic sensors using the same observations as the drive track.
+func _open_sensor_preview() -> void:
+	_close_workshop()
+	if not _open_panel("Sensor preview"):
+		return
+	overlay.anchor_top = 0.12
+	overlay.anchor_bottom = 0.90
+	var fitted_lidar := false
+	for part in career.assembly:
+		if part.category == "sensor" and int(part.choice) == 1:
+			fitted_lidar = true
+	var settings := {"lidar":fitted_lidar,"weather":career.weather_for_day(career.day),"distance":1.0}
+	var view = SensorView.new()
+	view.custom_minimum_size = Vector2(0,190 if portrait else 230)
+	view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay_body.add_child(view)
+	var sensor := _button("")
+	overlay_body.add_child(sensor)
+	var result := _catalog_label("")
+	result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var refresh := func() -> void:
+		view.lidar = bool(settings.lidar)
+		view.weather = int(settings.weather)
+		view.distance = float(settings.distance)
+		view.queue_redraw()
+		sensor.text = "Lidar · switch to camera" if settings.lidar else "Camera · switch to lidar"
+		var target := Vector2(1.0,0.65).normalized()*float(settings.distance)
+		var clarity := Sensors.visibility(int(settings.weather),bool(settings.lidar))
+		var observation: Dictionary = Sensors.lidar_observation(target,clarity) if settings.lidar else Sensors.camera_observation(target,clarity)
+		result.text = "%.1f m target · %.2f m effective range · %s" % [float(settings.distance),Sensors.effective_range(int(settings.weather),bool(settings.lidar)),str(observation.label)]
+	sensor.pressed.connect(func() -> void:
+		settings.lidar = not bool(settings.lidar)
+		refresh.call()
+	)
+	var weather_row := HBoxContainer.new()
+	overlay_body.add_child(weather_row)
+	for weather in range(Career.WEATHER_NAMES.size()):
+		var choice := _button(Career.WEATHER_NAMES[weather])
+		choice.toggle_mode = true
+		choice.button_pressed = int(settings.weather) == weather
+		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		weather_row.add_child(choice)
+		choice.pressed.connect(func() -> void:
+			settings.weather = weather
+			for child in weather_row.get_children():
+				(child as Button).set_pressed_no_signal(child == choice)
+			refresh.call()
+		)
+	var distance := HSlider.new()
+	distance.min_value = 0.5
+	distance.max_value = 2.5
+	distance.step = 0.1
+	distance.value = 1.0
+	distance.custom_minimum_size.y = 36
+	distance.value_changed.connect(func(value: float) -> void:
+		settings.distance = value
+		refresh.call()
+	)
+	overlay_body.add_child(_catalog_label("Move the target"))
+	overlay_body.add_child(distance)
+	overlay_body.add_child(result)
+	overlay_body.add_child(_catalog_label("Synthetic game sensors · compare freely without changing your design."))
+	var back := _button("Back to machine")
+	back.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_workshop(false)
+		quick_hub = false
+		_fill_workshop()
+	)
+	overlay_body.add_child(back)
+	refresh.call()
+
 func _fill_finished_machine(help: Label) -> void:
 	var deployed: bool = career.active_design_id in career.fleet_ids
 	var matches: bool = deployed and career.deployment_matches()
@@ -8714,6 +8788,9 @@ func _fill_finished_machine(help: Label) -> void:
 			_start_drive()
 	)
 	workshop_controls.add_child(main)
+	var sensor_preview := _button("Preview sensor")
+	sensor_preview.pressed.connect(_open_sensor_preview)
+	workshop_controls.add_child(sensor_preview)
 	var daily := CheckButton.new()
 	daily.text = "Work each day"
 	daily.button_pressed = career.program.has("work")
