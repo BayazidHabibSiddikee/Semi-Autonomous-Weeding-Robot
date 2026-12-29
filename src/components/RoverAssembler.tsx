@@ -6,6 +6,18 @@ const btn='min-h-11 rounded-xl bg-[#e5e9d6] px-3 py-2 font-bold text-[#203829] d
 const active=btn+' !bg-[#edc45e]';
 const colors: Record<Category,string> = {frame:'#a88453',drive:'#46554c',sensor:'#4b899c',tool:'#bd783b'};
 const short: Record<Category,string> = {frame:'F',drive:'W',sensor:'S',tool:'T'};
+const prompts:Record<Category,string> = {
+  frame:'Choose the base of your rover.',
+  drive:'Choose the wheels for both sides.',
+  sensor:'Choose how your rover observes the field.',
+  tool:'Choose the farm job your rover can do.',
+};
+const partNotes:Record<Category,readonly string[]> = {
+  frame:['Light frame','More load capacity, heavier'],
+  drive:['Light wheels','More grip and torque, heavier'],
+  sensor:['Visual target scan','Range sensing for target scans'],
+  tool:['Water planted crops','Collect ripe crops','Plant seeds'],
+};
 function Preview({parts}:{parts:RoverPart[]}) {
   const project=(x:number,z:number)=>[160+(x-z-1)*25,52+(x+z)*11];
   const ordered=[...parts].sort((a,b)=>(a.x+a.z)-(b.x+b.z) ||
@@ -34,6 +46,8 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
   const [name,setName]=useState(initialName);
   const [parts,setParts]=useState<RoverPart[]>(()=>structuredClone(initialParts));
   const [editId,setEditId]=useState(initialEditId);
+  const [guided,setGuided]=useState(initialEditId===undefined);
+  const [step,setStep]=useState(0);
   const [category,setCategory]=useState<Category>('frame');
   const [choices,setChoices]=useState<Record<Category,number>>({frame:0,drive:0,sensor:0,tool:0});
   const [removing,setRemoving]=useState(false);
@@ -64,8 +78,46 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
     <p role="status" className="rounded-xl bg-[#e0e8c8] p-3">Rover draft saved. Set its behavior or run a 3D drive test.</p>
     <button className={active} onClick={onProgram}>Program rover</button>
     <button className={btn} onClick={onOpen3D}>Open 3D drive test</button>
-    <button className={btn} onClick={()=>{setSaved(false);startOver(true,true);}}>Design another rover</button>
+    <button className={btn} onClick={()=>{setSaved(false);startOver(true,true);setGuided(true);setStep(0);}}>Design another rover</button>
   </div>;
+  if(guided) {
+    const current=CATEGORIES[step];
+    const selectedChoice=current ? parts.find(p=>p.category===current)?.choice ?? 0 : 0;
+    return <div className="grid gap-3">
+      <div className="flex gap-1" aria-label={step<4?`Step ${step+1} of 4`:'Review rover'}>
+        {CATEGORIES.map((k,i)=><span key={k} className={`h-2 flex-1 rounded-full ${i<=step?'bg-[#78984d]':'bg-[#d2d9c0]'}`}/>)}
+      </div>
+      <Preview parts={parts.filter(p=>CATEGORIES.indexOf(p.category)<=step)}/>
+      {current ? <>
+        <div><p className="text-xs font-bold text-[#536444]">Step {step+1} of 4</p>
+          <h3 className="text-xl font-black">{CATEGORY_LABELS[current]}</h3>
+          <p className="text-sm">{prompts[current]}</p></div>
+        <div className="grid gap-2">
+          {ROVER_PARTS[current].map((spec,i)=><button key={spec.name} type="button" aria-pressed={selectedChoice===i}
+            className={`flex min-h-12 items-center gap-2 rounded-xl border-2 p-3 text-left font-bold ${selectedChoice===i?'border-[#527648] bg-[#e0e8c8]':'border-[#c3d0ab] bg-[#fff8e2]'}`}
+            onClick={()=>setParts(old=>old.map(p=>p.category===current?{...p,choice:i}:p))}>
+            <span className="mr-auto">{spec.name}<span className="block text-xs font-normal">{partNotes[current][i]}</span></span>
+            <span className="text-sm">{spec.cost*(current==='drive'?parts.filter(p=>p.category==='drive').length:1)} coins</span>
+          </button>)}
+        </div>
+      </> : <>
+        <h3 className="text-xl font-black">Review your rover</h3>
+        <label className="grid gap-1 font-bold">Rover name
+          <input className="rounded-lg border border-[#a9bb8f] bg-white p-2" maxLength={32} value={name} onChange={e=>setName(e.target.value)}/>
+        </label>
+        <p className="text-sm">{CATEGORIES.map(k=>ROVER_PARTS[k][parts.find(p=>p.category===k)?.choice ?? 0].name).join(' · ')}</p>
+      </>}
+      <p className="font-bold">Total · {cost} coins</p>
+      {cost>coins+credit && <p className="text-sm">Need {cost-coins-credit} more coins. Sell crops to earn them.</p>}
+      <div className="flex gap-2">
+        {step>0 && <button className={btn} onClick={()=>setStep(step-1)}>Back</button>}
+        {current ? <button className={active+' flex-1'} onClick={()=>setStep(step+1)}>Next</button> :
+          <button className={active+' flex-1'} disabled={disabled || !ready || !name.trim() || cost>coins+credit}
+            onClick={()=>{if(onSave(name,parts,editId))setSaved(true);}}>Save rover draft · {Math.max(0,cost-credit)} coins</button>}
+      </div>
+      <button className={btn} onClick={()=>{setGuided(false);setMessage('');}}>Custom layout</button>
+    </div>;
+  }
   return <div className="grid gap-3">
     <label className="grid gap-1 font-bold">Rover name
       <input className="rounded-lg border border-[#a9bb8f] bg-white p-2" maxLength={32} value={name} onChange={e=>setName(e.target.value)}/>
