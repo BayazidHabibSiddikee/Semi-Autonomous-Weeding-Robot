@@ -1740,6 +1740,22 @@ func delete_build_plan(index: int) -> void:
 	if index >= 0 and index < build_plans.size():
 		build_plans.remove_at(index)
 
+## Editing a plan changes the library only. Existing buildings keep their design.
+func update_build_plan(index: int, kind: String, modules: Array, paint: String, rotation: int, title: String) -> String:
+	if index < 0 or index >= build_plans.size():
+		return "Plan not found."
+	var name := title.strip_edges().left(32)
+	if name.is_empty():
+		return "Enter a name for the plan."
+	if not BUILDINGS.has(kind) or not valid_build_modules(kind,modules):
+		return "Choose a valid building and parts."
+	for i in range(build_plans.size()):
+		if i != index and str(build_plans[i].name).to_lower() == name.to_lower():
+			return "A plan with that name already exists."
+	build_plans[index] = {"name":name,"kind":kind,"modules":modules.duplicate(),
+		"paint":clean_build_paint(paint),"rotation":posmod(rotation,4)}
+	return "Building plan updated."
+
 func load_build_plans(value: Variant) -> Array:
 	var plans: Array = []
 	if not value is Array:

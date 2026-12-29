@@ -294,6 +294,13 @@ var placement_marker: Node3D
 var placement_model: Node3D
 var placement_model_key := ""
 var custom_slot := -1
+var plan_edit_index := -1
+var plan_edit_target := -1
+var plan_draft: Dictionary = {}
+var plan_preview_view: SubViewport
+var plan_preview_root: Node3D
+var plan_edit_controls: VBoxContainer
+var plan_edit_status: Label
 var custom_modules: Array = []
 var custom_paint := "original"
 var custom_preview: Node3D
@@ -2514,6 +2521,7 @@ func _fill_blend_library() -> void:
 		)
 		row.add_child(remove)
 
+
 func _blend_draft_units() -> int:
 	var units := 0
 	for amount in blend_draft_mix:
@@ -4638,7 +4646,8 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 			_fill_build_catalog()
 		)
 		overlay_body.add_child(show_locked)
-	_add_saved_plans_link(catalog_target)
+	if not from_landing:
+		_add_saved_plans_link(catalog_target)
 	if not from_landing:
 		var back := _button("Back to farm" if catalog_from_world else "Building overview")
 		back.pressed.connect(func() -> void:
@@ -4682,13 +4691,18 @@ func _preview_catalog_building(kind: String) -> void:
 	_start_placement(kind,false,-1,slot,{},position,true)
 
 func _fill_build_landing() -> void:
+	var design := _button("Design a building plan")
+	design.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_build_plan_editor(-1)
+	)
+	overlay_body.add_child(design)
+	_add_saved_plans_link(-1)
 	var free_slot := _first_free_build_slot()
 	if free_slot >= 0:
 		_fill_build_picker(true)
 	else:
 		overlay_body.add_child(_catalog_label("All open spots are occupied. Manage a building or expand the yard."))
-	if free_slot < 0:
-		_add_saved_plans_link(-1)
 	if not career.buildings.is_empty():
 		var manage := _button("Manage buildings · %d" % career.buildings.size())
 		manage.pressed.connect(func() -> void:
@@ -5147,26 +5161,61 @@ func _open_build_plans(target: int = -1) -> void:
 	overlay.anchor_top = 0.20 if portrait else 0.18
 	overlay.anchor_bottom = 0.85 if portrait else 0.82
 	overlay_body.add_child(_catalog_label("Choose a plan to preview and place a new copy."))
+	var new_plan := _button("Design a new plan")
+	new_plan.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	new_plan.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_build_plan_editor(-1,target)
+	)
+	overlay_body.add_child(new_plan)
 	for i in range(career.build_plans.size()):
 		var plan: Dictionary = career.build_plans[i]
 		var kind := str(plan.kind)
 		var cost: int = career.building_quote(kind,plan.modules)
+		var tile := PanelContainer.new()
+		tile.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
+		overlay_body.add_child(tile)
+		var content := HBoxContainer.new()
+		tile.add_child(content)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+		picture.custom_minimum_size = Vector2(72,72)
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		content.add_child(picture)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		content.add_child(info)
+		var name_label := Label.new()
+		name_label.text = str(plan.name)
+		name_label.add_theme_font_size_override("font_size",20)
+		name_label.add_theme_color_override("font_color",Color("#203829"))
+		info.add_child(name_label)
 		var details := "%s · %s" % [Career.BUILDINGS[kind].name,str(plan.paint).capitalize()]
 		for module in plan.modules:
 			details += " · " + str(Career.BUILD_MODULES[kind][module].name)
-		overlay_body.add_child(_catalog_label(details))
-		var row := HBoxContainer.new()
-		overlay_body.add_child(row)
-		var use := _button("%s · %d coins" % [plan.name,cost])
+		info.add_child(_catalog_label(details))
+		var row := HFlowContainer.new()
+		info.add_child(row)
+		var use := _button("Place · %d coins" % cost)
+		_compact_button(use)
 		use.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		use.disabled = career.level() < int(Career.BUILDINGS[kind].level) or career.coins < cost
+		use.disabled = career.level() < int(Career.BUILDINGS[kind].level) or career.coins < cost or _first_free_build_slot() < 0 or career.builders_available() == 0
 		use.pressed.connect(func() -> void:
 			var position: Variant = catalog_position if catalog_from_world and target == catalog_target else null
 			_close_workshop()
 			_start_placement(kind,false,-1,target,plan,position)
 		)
 		row.add_child(use)
+		var edit := _button("Edit")
+		_compact_button(edit)
+		edit.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_build_plan_editor(i,target)
+		)
+		row.add_child(edit)
 		var remove := _button("Delete")
+		_compact_button(remove)
 		remove.pressed.connect(func() -> void:
 			var confirm := ConfirmationDialog.new()
 			confirm.title = "Delete plan?"
@@ -5183,6 +5232,168 @@ func _open_build_plans(target: int = -1) -> void:
 			confirm.popup_centered()
 		)
 		row.add_child(remove)
+
+## A plan can be designed and revised without placing or buying a building.
+func _open_build_plan_editor(index: int, target: int = -1) -> void:
+	if index >= career.build_plans.size() or not _open_panel("Design building plan"):
+		return
+	plan_edit_index = index
+	plan_edit_target = target
+	plan_draft = career.build_plans[index].duplicate(true) if index >= 0 else {"name":"","kind":"irrigation","modules":[],"paint":"original","rotation":0}
+	overlay.anchor_left = 0.025 if portrait else 0.10
+	overlay.anchor_right = 0.975 if portrait else 0.90
+	var picture := TextureRect.new()
+	picture.custom_minimum_size = Vector2(0,150 if portrait else 180)
+	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay_body.add_child(picture)
+	plan_preview_view = SubViewport.new()
+	plan_preview_view.size = Vector2i(320,180)
+	plan_preview_view.own_world_3d = true
+	plan_preview_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	picture.add_child(plan_preview_view)
+	picture.texture = plan_preview_view.get_texture()
+	var world := WorldEnvironment.new()
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color("#dce5c5")
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color("#e5ebdc")
+	environment.ambient_light_energy = 0.75
+	world.environment = environment
+	plan_preview_view.add_child(world)
+	var light := DirectionalLight3D.new()
+	light.rotation_degrees = Vector3(-48,-35,0)
+	light.light_energy = 0.9
+	plan_preview_view.add_child(light)
+	var view_camera := Camera3D.new()
+	view_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	view_camera.size = 3.6
+	view_camera.position = Vector3(3,2.8,4)
+	plan_preview_view.add_child(view_camera)
+	view_camera.look_at(Vector3(0,0.65,0))
+	view_camera.current = true
+	plan_preview_root = Node3D.new()
+	plan_preview_view.add_child(plan_preview_root)
+	var name_field := LineEdit.new()
+	name_field.placeholder_text = "Plan name"
+	name_field.max_length = 32
+	name_field.text = str(plan_draft.name)
+	name_field.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
+	name_field.add_theme_color_override("font_color",Color("#203829"))
+	name_field.add_theme_color_override("font_placeholder_color",Color("#65745b"))
+	name_field.text_changed.connect(func(value: String) -> void: plan_draft.name = value)
+	overlay_body.add_child(name_field)
+	plan_edit_controls = VBoxContainer.new()
+	overlay_body.add_child(plan_edit_controls)
+	plan_edit_status = _catalog_label("")
+	(overlay.get_child(0) as VBoxContainer).add_child(plan_edit_status)
+	var footer := HBoxContainer.new()
+	(overlay.get_child(0) as VBoxContainer).add_child(footer)
+	var save := _button("Save plan")
+	save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	save.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	save.pressed.connect(_save_build_plan_draft)
+	footer.add_child(save)
+	var back := _button("Back to plans")
+	back.pressed.connect(func() -> void:
+		var destination := plan_edit_target
+		_close_workshop()
+		_open_build_plans(destination)
+	)
+	footer.add_child(back)
+	_refresh_build_plan_editor()
+
+func _refresh_build_plan_editor(focus_id: String = "") -> void:
+	if not is_instance_valid(plan_edit_controls) or not is_instance_valid(plan_preview_root):
+		return
+	var kind := str(plan_draft.kind)
+	var modules: Array = plan_draft.modules
+	_clear(plan_preview_root)
+	var model := Buildings.create(kind,str(plan_draft.paint),1)
+	_add_build_fittings(model,{"kind":kind,"modules":modules})
+	model.rotation.y = int(plan_draft.rotation)*PI/2.0
+	plan_preview_root.add_child(model)
+	plan_preview_view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_clear(plan_edit_controls)
+	plan_edit_controls.add_child(_catalog_label("Building type"))
+	var types := HFlowContainer.new()
+	plan_edit_controls.add_child(types)
+	for type in Career.BUILDINGS:
+		var choice := _button(str(Career.BUILDINGS[type].name))
+		_compact_button(choice)
+		choice.name = "Type_" + str(type)
+		if type == kind:
+			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		choice.pressed.connect(func() -> void:
+			if type != kind:
+				plan_draft.kind = str(type)
+				plan_draft.modules = []
+			_refresh_build_plan_editor("Type_" + str(type))
+		)
+		types.add_child(choice)
+	plan_edit_controls.add_child(_catalog_label("Fittings · %d/%d" % [modules.size(),Career.MAX_BUILD_MODULES]))
+	var fittings := HFlowContainer.new()
+	plan_edit_controls.add_child(fittings)
+	for module in Career.BUILD_MODULES[kind]:
+		var spec: Dictionary = Career.BUILD_MODULES[kind][module]
+		var selected_module: bool = module in modules
+		var choice := _button(("✓ " if selected_module else "") + str(spec.name))
+		_compact_button(choice)
+		choice.name = "Module_" + str(module)
+		_fitting_icon(choice,str(module))
+		choice.tooltip_text = str(spec.effect)
+		choice.disabled = not selected_module and modules.size() >= Career.MAX_BUILD_MODULES
+		choice.pressed.connect(func() -> void:
+			if module in plan_draft.modules:
+				plan_draft.modules.erase(module)
+			elif plan_draft.modules.size() < Career.MAX_BUILD_MODULES:
+				plan_draft.modules.append(str(module))
+			_refresh_build_plan_editor("Module_" + str(module))
+		)
+		fittings.add_child(choice)
+	plan_edit_controls.add_child(_catalog_label("Finish and rotation"))
+	var finishes := HFlowContainer.new()
+	plan_edit_controls.add_child(finishes)
+	for paint in Career.BUILD_PAINTS:
+		var choice := _button(str(paint).capitalize())
+		_compact_button(choice)
+		choice.name = "Paint_" + str(paint)
+		if paint == plan_draft.paint:
+			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		choice.pressed.connect(func() -> void:
+			plan_draft.paint = str(paint)
+			_refresh_build_plan_editor("Paint_" + str(paint))
+		)
+		finishes.add_child(choice)
+	var rotate := _button("Rotate preview")
+	_compact_button(rotate)
+	rotate.name = "RotatePlan"
+	rotate.pressed.connect(func() -> void:
+		plan_draft.rotation = (int(plan_draft.rotation)+1)%4
+		_refresh_build_plan_editor("RotatePlan")
+	)
+	finishes.add_child(rotate)
+	plan_edit_status.text = "Copy costs %d coins to build. Saving the plan is free." % career.building_quote(kind,modules)
+	if not focus_id.is_empty():
+		var focused := plan_edit_controls.find_child(focus_id,true,false) as Button
+		if focused != null and not focused.disabled:
+			focused.grab_focus()
+
+func _save_build_plan_draft() -> void:
+	var note: String
+	if plan_edit_index >= 0:
+		note = career.update_build_plan(plan_edit_index,str(plan_draft.kind),plan_draft.modules,str(plan_draft.paint),int(plan_draft.rotation),str(plan_draft.name))
+	else:
+		note = career.save_build_design(str(plan_draft.kind),plan_draft.modules,str(plan_draft.paint),int(plan_draft.rotation),str(plan_draft.name))
+	if note not in ["Building plan saved.","Building plan updated."]:
+		plan_edit_status.text = note
+		return
+	career.save_game()
+	var target := plan_edit_target
+	_close_workshop()
+	_open_build_plans(target)
 
 func _open_build_paint(slot: int) -> void:
 	var index := career.slot_building(slot)
