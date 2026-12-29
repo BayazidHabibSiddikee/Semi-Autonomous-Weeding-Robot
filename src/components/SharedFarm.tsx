@@ -330,9 +330,22 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   useEffect(()=>{
     const refresh=()=>setSave(readShared());
     window.addEventListener('storage',refresh);
-    const timer=window.setInterval(()=>setTick(n=>n+1),15000);
-    return ()=>{window.removeEventListener('storage',refresh);window.clearInterval(timer);};
+    return ()=>window.removeEventListener('storage',refresh);
   },[]);
+  useEffect(()=>{
+    // Refresh only when a construction countdown changes.
+    const now=Date.now();
+    const waits=c.buildings.flatMap(b=>{
+      const remaining=(Number(b.ready_at??0)*1000)-now;
+      if(!(Number(b.days_left??0)>0) || remaining<=0) return [];
+      return [remaining%60000 || 60000];
+    });
+    if(!waits.length) return;
+    const timer=window.setTimeout(()=>setTick(n=>n+1),Math.min(...waits)+30);
+    const resume=()=>{if(document.visibilityState==='visible') setTick(n=>n+1);};
+    document.addEventListener('visibilitychange',resume);
+    return ()=>{window.clearTimeout(timer);document.removeEventListener('visibilitychange',resume);};
+  },[c.buildings,tick]);
   useEffect(()=>{
     if(sheet==='build') setBuildStep('choose');
     if(sheet && !dialog.current?.open) dialog.current?.showModal();
