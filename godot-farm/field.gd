@@ -222,6 +222,9 @@ var build_hint: Label
 var build_parts: Array = []
 var build_part_buttons: Array[Button] = []
 var build_part_tip := ""
+var placement_custom := false
+var placement_details: VBoxContainer
+var placement_toggle: Button
 
 func _ready() -> void:
 	var response: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://soil_response.json"))
@@ -1353,7 +1356,7 @@ func _apply_layout() -> void:
 			button_row.move_child(action,0)
 	bottom_panel.offset_top = -215 if portrait else -155
 	if is_instance_valid(build_ui):
-		build_ui.offset_top = -300 if portrait else -260
+		build_ui.offset_top = (-320 if portrait else -280) if placement_custom else (-150 if portrait else -130)
 	if is_instance_valid(overlay):
 		overlay.anchor_left = 0.025 if portrait else (0.06 if panel_is_workshop else 0.18)
 		overlay.anchor_right = 0.975 if portrait else (0.94 if panel_is_workshop else 0.82)
@@ -2742,51 +2745,29 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_ui.offset_left = 14
 	build_ui.offset_right = -14
 	build_ui.offset_bottom = -12
-	build_ui.offset_top = -300 if portrait else -260
+	build_ui.offset_top = (-320 if portrait else -280) if placement_custom else (-150 if portrait else -130)
 	hud.add_child(build_ui)
 	var column := VBoxContainer.new()
 	build_ui.add_child(column)
+	var title_row := HBoxContainer.new()
+	column.add_child(title_row)
 	build_notice = Label.new()
+	build_notice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	build_notice.add_theme_color_override("font_color",Color("#203829"))
 	build_notice.add_theme_font_size_override("font_size",20)
-	column.add_child(build_notice)
+	title_row.add_child(build_notice)
+	placement_toggle = _button("Customize")
+	placement_toggle.pressed.connect(func() -> void:
+		_set_placement_custom(not placement_custom)
+	)
+	title_row.add_child(placement_toggle)
 	build_hint = Label.new()
 	build_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	build_hint.add_theme_color_override("font_color",Color("#536444"))
 	column.add_child(build_hint)
-	if not moving:
-		var parts_row := HBoxContainer.new()
-		column.add_child(parts_row)
-		for module in Career.BUILD_MODULES[kind]:
-			var spec: Dictionary = Career.BUILD_MODULES[kind][module]
-			var part := _button("%s +%d\n%s" % [spec.name,spec.cost,BUILD_PART_BENEFITS.get(module,"")])
-			part.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			part.add_theme_font_size_override("font_size",15)
-			part.add_theme_stylebox_override("pressed",_style(Color("#b9ce91"),12))
-			part.add_theme_stylebox_override("hover_pressed",_style(Color("#c7d99f"),12))
-			part.add_theme_color_override("font_pressed_color",Color("#203829"))
-			part.add_theme_color_override("font_hover_pressed_color",Color("#203829"))
-			part.tooltip_text = str(spec.effect)
-			part.toggle_mode = true
-			if module in build_parts:
-				part.text = "✓ " + part.text
-				# Set after enabling toggle mode.
-				part.button_pressed = true
-			part.toggled.connect(func(enabled: bool) -> void:
-				part.text = "%s%s +%d\n%s" % ["✓ " if enabled else "",spec.name,spec.cost,BUILD_PART_BENEFITS.get(module,"")]
-				if enabled:
-					build_parts.append(str(module))
-					build_part_tip = str(spec.effect)
-				else:
-					build_parts.erase(str(module))
-					build_part_tip = str(Career.BUILD_MODULES[kind][build_parts.back()].effect) if not build_parts.is_empty() else ""
-				_draw_placement()
-			)
-			parts_row.add_child(part)
-			build_part_buttons.append(part)
 	var confirm_row := HBoxContainer.new()
 	column.add_child(confirm_row)
-	build_confirm = _button("Move" if moving else "Place · %d coins" % int(Career.BUILDINGS[kind].cost))
+	build_confirm = _button("Move" if moving else "Place")
 	build_confirm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	build_confirm.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	build_confirm.pressed.connect(func() -> void:
@@ -2798,31 +2779,54 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			build_notice.text = note
 	)
 	confirm_row.add_child(build_confirm)
-	if not moving:
-		var save_plan := _button("Save plan")
-		save_plan.pressed.connect(func() -> void:
-			_open_plan_name(str(Career.BUILDINGS[build_kind].name),func(title: String) -> String:
-				return career.save_build_design(build_kind,build_parts,build_paint,build_rotation,title)
-			,true)
-		)
-		confirm_row.add_child(save_plan)
-	var row := HBoxContainer.new()
-	column.add_child(row)
 	var next := _button("Next spot")
-	next.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	next.pressed.connect(func() -> void:
 		build_slot = _next_build_slot()
 		_focus_build_slot()
 		_draw_placement()
 	)
-	row.add_child(next)
+	confirm_row.add_child(next)
+	var cancel := _button("Cancel")
+	cancel.pressed.connect(_end_placement)
+	confirm_row.add_child(cancel)
+	placement_details = VBoxContainer.new()
+	column.add_child(placement_details)
+	if not moving:
+		var parts_row := HBoxContainer.new()
+		placement_details.add_child(parts_row)
+		for module in Career.BUILD_MODULES[kind]:
+			var spec: Dictionary = Career.BUILD_MODULES[kind][module]
+			var part := _button("%s +%d\n%s" % [spec.name,spec.cost,BUILD_PART_BENEFITS.get(module,"")])
+			part.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			part.add_theme_font_size_override("font_size",15)
+			part.add_theme_stylebox_override("pressed",_style(Color("#b9ce91"),12))
+			part.add_theme_stylebox_override("hover_pressed",_style(Color("#c7d99f"),12))
+			part.add_theme_color_override("font_pressed_color",Color("#203829"))
+			part.add_theme_color_override("font_hover_pressed_color",Color("#203829"))
+			part.tooltip_text = str(spec.effect)
+			part.toggle_mode = true
+			part.button_pressed = module in build_parts
+			part.toggled.connect(func(enabled: bool) -> void:
+				if enabled:
+					build_parts.append(str(module))
+					build_part_tip = str(spec.effect)
+				else:
+					build_parts.erase(str(module))
+					build_part_tip = str(Career.BUILD_MODULES[kind][build_parts.back()].effect) if not build_parts.is_empty() else ""
+				_draw_placement()
+			)
+			parts_row.add_child(part)
+			build_part_buttons.append(part)
+	var details_row := HBoxContainer.new()
+	placement_details.add_child(details_row)
 	var rotate := _button("Rotate")
 	rotate.pressed.connect(func() -> void:
 		build_rotation = (build_rotation+1)%4
 		_draw_placement()
 	)
-	row.add_child(rotate)
+	details_row.add_child(rotate)
 	var paint := OptionButton.new()
+	paint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	paint.add_theme_stylebox_override("normal",_style(Color("#e1e8cc"),10))
 	paint.add_theme_color_override("font_color",Color("#203829"))
 	for finish in Career.BUILD_PAINTS:
@@ -2832,17 +2836,31 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		build_paint = Career.BUILD_PAINTS[index]
 		_draw_placement()
 	)
-	row.add_child(paint)
-	var cancel := _button("Cancel")
-	cancel.pressed.connect(_end_placement)
-	row.add_child(cancel)
+	details_row.add_child(paint)
+	if not moving:
+		var save_plan := _button("Save plan")
+		save_plan.pressed.connect(func() -> void:
+			_open_plan_name(str(Career.BUILDINGS[build_kind].name),func(title: String) -> String:
+				return career.save_build_design(build_kind,build_parts,build_paint,build_rotation,title)
+			,true)
+		)
+		details_row.add_child(save_plan)
+	_set_placement_custom(not plan.is_empty())
 	_draw_placement()
 	_update_hud()
 	top_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
-	if not build_part_buttons.is_empty():
-		build_part_buttons[0].grab_focus()
-	elif not build_confirm.disabled:
+	if not build_confirm.disabled:
 		build_confirm.grab_focus()
+	else:
+		placement_toggle.grab_focus()
+
+func _set_placement_custom(enabled: bool) -> void:
+	placement_custom = enabled
+	placement_details.visible = enabled
+	placement_toggle.text = "Hide options" if enabled else "Customize"
+	build_ui.offset_top = (-320 if portrait else -280) if enabled else (-150 if portrait else -130)
+	if not enabled:
+		placement_toggle.grab_focus()
 
 ## Cycle through usable spots, including the source when moving a building.
 func _next_build_slot() -> int:
@@ -2874,7 +2892,7 @@ func _draw_placement() -> void:
 	elif not build_parts.is_empty() and not build_moving:
 		build_hint.text = "Parts %d/%d · %s" % [build_parts.size(),Career.MAX_BUILD_MODULES,build_part_tip]
 	else:
-		build_hint.text = "Tap a spot to move the preview. Parts add benefits; paint is free." if not build_moving else "Tap a marked spot to move the preview."
+		build_hint.text = "Tap a marked spot or use Next spot."
 	for i in range(career.open_build_slots()):
 		var color := Color("#aa8d57") if career.slot_building(i) >= 0 else Color("#d1b765")
 		if i == build_slot:
