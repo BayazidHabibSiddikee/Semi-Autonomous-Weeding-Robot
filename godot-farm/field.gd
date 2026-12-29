@@ -257,6 +257,7 @@ var preview_angle := 0.35
 var guided := true
 var quick_builder := true
 var quick_tool_choice := 0
+var quick_tool_edit := false
 var quick_kit_options := false
 var quick_kit_tools := false
 var quick_kit_extra_tools: Array[int] = []
@@ -7040,6 +7041,7 @@ func _open_workshop(show_landing: bool = true) -> void:
 	quick_hub = true
 	quick_kit_options = false
 	quick_kit_tools = false
+	quick_tool_edit = false
 	quick_kit_extra_tools.clear()
 	quick_contracts = false
 	quick_sale = false
@@ -9309,6 +9311,15 @@ func _fill_finished_machine(help: Label) -> void:
 			_start_drive()
 	)
 	workshop_controls.add_child(main)
+	var retask := _button("Hide tool choices" if quick_tool_edit else "Change farm tool")
+	retask.tooltip_text = "Replace a fitted tool without rebuilding the rover."
+	retask.pressed.connect(func() -> void:
+		quick_tool_edit = not quick_tool_edit
+		_fill_workshop()
+	)
+	workshop_controls.add_child(retask)
+	if quick_tool_edit:
+		_fill_quick_tool_choices()
 	var sensor_preview := _button("Preview sensor")
 	sensor_preview.pressed.connect(_open_sensor_preview)
 	workshop_controls.add_child(sensor_preview)
@@ -9431,6 +9442,45 @@ func _fill_finished_machine(help: Label) -> void:
 		_fill_workshop()
 	)
 	workshop_controls.add_child(hub)
+
+## Retask fitted tools directly; use the same price and farm snapshot rules as the part editor.
+func _fill_quick_tool_choices() -> void:
+	var installed: Array = []
+	for part in career.assembly:
+		if part.category == "tool" and not int(part.choice) in installed:
+			installed.append(int(part.choice))
+	workshop_controls.add_child(_catalog_label("Choose a tool to replace. Test the draft before updating the farm rover." if career.active_design_id in career.fleet_ids else "Choose a tool to replace, then test the rover."))
+	for index in range(career.assembly.size()):
+		var part: Dictionary = career.assembly[index]
+		if part.category != "tool":
+			continue
+		var current := int(part.choice)
+		workshop_controls.add_child(_catalog_label("Fitted: %s" % Career.PARTS.tool[current].name))
+		var choices := HFlowContainer.new()
+		workshop_controls.add_child(choices)
+		for choice in range(Career.PARTS.tool.size()):
+			if choice == current or choice in installed:
+				continue
+			var quote: Dictionary = career.replacement_quote(index,choice)
+			if quote.is_empty():
+				continue
+			var net := int(quote.cost)-int(quote.refund)
+			var price_text := "No cost" if net == 0 else ("%d coins" % net if net > 0 else "Refund %d" % -net)
+			var option := _button("%s · %s" % [Career.PARTS.tool[choice].name,price_text])
+			option.disabled = int(quote.balance) < 0
+			option.tooltip_text = "Replacement costs %d coins; refund %d." % [quote.cost,quote.refund]
+			option.pressed.connect(func() -> void:
+				var note: String = career.replace_part(index,choice)
+				if note == "Part changed. Test the updated machine before deploying.":
+					quick_tool_edit = false
+				career.save_game()
+				_draw_rover_preview()
+				_fill_workshop()
+				_workshop_note(note)
+			)
+			choices.add_child(option)
+	if installed.size() >= Career.PARTS.tool.size():
+		workshop_controls.add_child(_catalog_label("All farm tools are already fitted."))
 
 func _add_recall_draft_button() -> void:
 	var remove := _button("Remove farm rover")
