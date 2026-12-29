@@ -106,6 +106,9 @@ var pointer_last := Vector2.ZERO
 var pointer_moved := false
 var pointer_build_slot := -1
 var dragging_building := false
+var dragging_preview := false
+var preview_drag_offset := Vector3.ZERO
+var preview_touch := -1
 var touch_points: Dictionary = {}
 var pinch_active := false
 var bottom_panel: PanelContainer
@@ -2124,17 +2127,48 @@ func _building_at_screen(screen: Vector2) -> int:
 				found = slot
 	return found
 
-func _preview_building_at(screen: Vector2) -> void:
+## Find the pad or the visible preview under the pointer.
+func _placement_slot_at(screen: Vector2) -> int:
+	var origin := camera.project_ray_origin(screen)
+	var direction := camera.project_ray_normal(screen)
+	if not build_kind.is_empty():
+		var bounds := AABB(BUILD_POS[build_slot]+Vector3(-0.98,0,-0.88),Vector3(1.96,1.85,1.76))
+		if bounds.intersects_ray(origin,direction) != null:
+			return build_slot
+	var hit: Variant = _ground_at(screen)
+	return _yard_slot_near(hit) if hit is Vector3 else -1
+
+func _yard_slot_near(point: Vector3) -> int:
+	for slot in range(career.open_build_slots()):
+		var offset: Vector3 = point-BUILD_POS[slot]
+		if absf(offset.x) < 1.15 and absf(offset.z) < 1.1:
+			return slot
+	return -1
+
+func _begin_preview_drag(screen: Vector2) -> bool:
+	if build_kind.is_empty():
+		return false
+	var slot := _placement_slot_at(screen)
+	var hit: Variant = _ground_at(screen)
+	if slot < 0 or not hit is Vector3:
+		return false
+	preview_drag_offset = BUILD_POS[slot]-Vector3(hit)
+	if build_slot != slot:
+		build_slot = slot
+		_draw_placement()
+	return true
+
+func _preview_building_at(screen: Vector2, use_drag_offset: bool = false) -> void:
 	var hit: Variant = _ground_at(screen)
 	if not hit is Vector3:
 		return
-	for slot in range(career.open_build_slots()):
-		var offset: Vector3 = hit-BUILD_POS[slot]
-		if absf(offset.x) < 1.15 and absf(offset.z) < 1.1:
-			if build_slot != slot:
-				build_slot = slot
-				_draw_placement()
-			return
+	var point: Vector3 = hit
+	if use_drag_offset:
+		point += preview_drag_offset
+	var slot := _yard_slot_near(point)
+	if slot >= 0 and build_slot != slot:
+		build_slot = slot
+		_draw_placement()
 
 func _apply_farm_camera() -> void:
 	if not is_instance_valid(camera):
@@ -2177,9 +2211,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		var touch := event as InputEventScreenTouch
 		if touch.pressed:
 			touch_points[touch.index] = touch.position
+			if touch_points.size() == 1 and not build_kind.is_empty():
+				if _begin_preview_drag(touch.position):
+					preview_touch = touch.index
 			if touch_points.size() >= 2:
 				pinch_active = true
 				pointer_down = false
+				preview_touch = -1
+				dragging_preview = false
 				if dragging_building:
 					dragging_building = false
 					_end_placement("Move canceled.")
@@ -2197,6 +2236,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					_zoom_farm(old_distance/new_distance,(points[0]+points[1])*0.5)
 			else:
 				touch_points[drag.index] = drag.position
+				if drag.index == preview_touch and not build_kind.is_empty():
+					_preview_building_at(drag.position,true)
 		return
 	if event is InputEventMagnifyGesture:
 		var magnify := event as InputEventMagnifyGesture
@@ -2215,9 +2256,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			pointer_start = mouse.position
 			pointer_last = mouse.position
 			pointer_build_slot = _building_at_screen(mouse.position) if build_kind.is_empty() else -1
+			dragging_preview = _begin_preview_drag(mouse.position) if not build_kind.is_empty() else false
 		elif pointer_down:
 			pointer_down = false
-			if not pointer_moved:
+			if not pointer_moved and not dragging_preview:
 				_select_world_point(mouse.position)
 		return
 	if event is InputEventMouseMotion and pointer_down and not pinch_active:
@@ -2225,6 +2267,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if motion.position.distance_to(pointer_start) > 8.0:
 			pointer_moved = true
 		if pointer_moved:
+			if dragging_preview and not build_kind.is_empty():
+				_preview_building_at(motion.position,true)
+				pointer_last = motion.position
+				return
 			if pointer_build_slot >= 0 and not dragging_building and build_kind.is_empty():
 				var index := career.slot_building(pointer_build_slot)
 				if index >= 0:
@@ -3147,7 +3193,7 @@ func _draw_placement() -> void:
 	elif not build_parts.is_empty() and not build_moving:
 		build_hint.text = "Parts %d/%d · %s" % [build_parts.size(),Career.MAX_BUILD_MODULES,build_part_tip]
 	else:
-		build_hint.text = "Tap a marked spot or use Next spot."
+		build_hint.text = "Drag the preview, tap a spot or use Next spot."
 	for i in range(career.open_build_slots()):
 		var occupied := career.slot_building(i) >= 0
 		if occupied and i != build_slot:
@@ -3167,6 +3213,8 @@ func _draw_placement() -> void:
 		placement_root.add_child(model)
 
 func _end_placement(note: String = "Placement cancelled.") -> void:
+	dragging_preview = false
+	preview_touch = -1
 	dragging_building = false
 	pointer_build_slot = -1
 	pointer_down = false
@@ -5230,6 +5278,8 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
 		if not touch.pressed:
+			if preview_touch == touch.index:
+				preview_touch = -1
 			touch_points.erase(touch.index)
 			if touch_points.is_empty():
 				pinch_active = false
@@ -5250,6 +5300,7 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _clear_pointer() -> void:
+	dragging_preview = false
 	pointer_down = false
 	pointer_build_slot = -1
 	dragging_building = false
