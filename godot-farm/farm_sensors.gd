@@ -7,15 +7,26 @@ const LIDAR_RANGE := 2.0
 const WIDTH := 32
 const HEIGHT := 24
 
-static func camera_observation(target: Vector2) -> Dictionary:
+## Illustrative visibility factors for the game weather cycle.
+static func visibility(weather: int, lidar: bool) -> float:
+	if weather == 1:
+		return 0.92 if lidar else 0.65
+	if weather == 2:
+		return 0.97 if lidar else 0.90
+	return 1.0
+
+static func effective_range(weather: int, lidar: bool) -> float:
+	return (LIDAR_RANGE if lidar else CAMERA_RANGE)*visibility(weather,lidar)
+
+static func camera_observation(target: Vector2, clarity: float = 1.0) -> Dictionary:
 	var distance := target.length()
 	# The camera points 33 degrees toward the field beside the track.
 	var forward := Vector2(1.0,0.65).normalized()
 	var right := Vector2(-forward.y,forward.x)
 	var depth := target.dot(forward)
 	var side := target.dot(right)
-	if distance > CAMERA_RANGE or depth <= 0:
-		return {"found":false,"label":"Camera: target outside range."}
+	if distance > CAMERA_RANGE*clampf(clarity,0.0,1.0) or depth <= 0:
+		return {"found":false,"label":"Camera: target outside visible range."}
 	var focal := float(WIDTH) / (2.0 * tan(deg_to_rad(45.0)))
 	var center := Vector2(float(WIDTH)*0.5 + side/depth*focal,float(HEIGHT)*0.5)
 	if center.x < 0 or center.x >= WIDTH:
@@ -40,7 +51,7 @@ static func camera_observation(target: Vector2) -> Dictionary:
 	var centroid := Vector2i((total / float(count)).round())
 	return {"found":true,"label":"Camera: marker at pixel %d, %d." % [centroid.x,centroid.y]}
 
-static func lidar_observation(target: Vector2) -> Dictionary:
+static func lidar_observation(target: Vector2, clarity: float = 1.0) -> Dictionary:
 	# Intersect each scan ray with a circle representing the target post.
 	const RAYS := 96
 	const RADIUS := 0.15
@@ -56,7 +67,7 @@ static func lidar_observation(target: Vector2) -> Dictionary:
 		if discriminant < 0:
 			continue
 		var hit := maxf(0.0,projection-sqrt(discriminant))
-		if hit <= LIDAR_RANGE:
+		if hit <= LIDAR_RANGE*clampf(clarity,0.0,1.0):
 			nearest = minf(nearest,hit)
 	if is_inf(nearest):
 		return {"found":false,"label":"Lidar: no return in range."}

@@ -149,6 +149,7 @@ var field_pc := 0
 var field_step_time := 0.0
 var field_scanned := false
 var work_skipped := 0
+var work_skip_reason := ""
 var part_category := "frame"
 var part_choice := 0
 var removing := false
@@ -1811,20 +1812,20 @@ func _batch_action() -> Dictionary:
 	if career.crates > 0 and not career.holding_delivery():
 		return {}
 	var state: String = career.plots[selected]
-	if career.level() < 2 and not (state == "empty" and career.deployed_tool(2)):
+	if career.level() < 2 and not (state == "empty" and _can_rover_work(2)):
 		return {}
 	if state == "empty":
 		var plan: Array[int] = career.planting_plan(selected)
-		if plan.size() > 1 or (not plan.is_empty() and career.deployed_tool(2)):
+		if plan.size() > 1 or (not plan.is_empty() and _can_rover_work(2)):
 			var cost := 0
 			for index in plan:
 				cost += career.seed_cost(index)
-			return {"state":state,"count":plan.size(),"cost":cost,"rover":career.deployed_tool(2)}
-	elif state == "planted" and career.next_weather() != Career.RAIN and career.building_level("irrigation") < 2 and not career.has_farm_machine("pump") and not career.deployed_tool(0):
+			return {"state":state,"count":plan.size(),"cost":cost,"rover":_can_rover_work(2)}
+	elif state == "planted" and career.next_weather() != Career.RAIN and career.building_level("irrigation") < 2 and not career.has_farm_machine("pump") and not _can_rover_work(0):
 		var count: int = career.plots.count(state)
 		if count > 1:
 			return {"state":state,"count":count}
-	elif state == "ripe" and not career.has_farm_machine("harvester") and not career.deployed_tool(1):
+	elif state == "ripe" and not career.has_farm_machine("harvester") and not _can_rover_work(1):
 		var count: int = career.plots.count(state)
 		if count > 1:
 			return {"state":state,"count":count}
@@ -1873,6 +1874,10 @@ func _update_hud(note: String = "") -> void:
 	var crop_label := " · " + str(Career.CROP_NAMES[int(career.plot_crops[selected])]) if state in ["planted","watered","ripe"] else ""
 	instruction.text = "Plot %d  •  %s%s" % [selected+1,state.capitalize(),crop_label]
 	message.text = _plot_tip(state) if career.crates > 0 or (not career.crop_delivery.is_empty() and note.is_empty()) else (note if not note.is_empty() else (LESSON_NUDGES[career.lesson_step] if show_lesson and career.lesson_step < LESSON_NUDGES.size() else _plot_tip(state)))
+	if note.is_empty() and career.weather_for_day(career.day) == Career.RAIN:
+		var tool := 0 if state == "planted" else (1 if state == "ripe" else (2 if state == "empty" else -1))
+		if tool >= 0 and career.deployed_tool(tool) and not _can_rover_work(tool):
+			message.text = "Rain limits camera range. Work manually or deploy a lidar rover."
 	var busy := driving or farm_working or not pending_hint.is_empty()
 	action.disabled = busy and not farm_working
 	if is_instance_valid(reset_view_button):
@@ -1928,11 +1933,11 @@ func _update_hud(note: String = "") -> void:
 		elif career.building_level("irrigation") >= 2:
 			action.text = "Advance day · auto water"
 		else:
-			action.text = "Rover water · %d plot(s)" % _work_target_count(0) if career.deployed_tool(0) else ("Water all · pump" if career.has_farm_machine("pump") else "Water plot")
+			action.text = "Rover water · %d plot(s)" % _work_target_count(0) if _can_rover_work(0) else ("Water all · pump" if career.has_farm_machine("pump") else "Water plot")
 	elif state == "watered":
 		action.text = "Advance day  ·  pay upkeep"
 	elif state == "ripe":
-		action.text = "Rover harvest · %d plot(s)" % _work_target_count(1) if career.deployed_tool(1) else ("Harvest all · machine" if career.has_farm_machine("harvester") else "Harvest crop")
+		action.text = "Rover harvest · %d plot(s)" % _work_target_count(1) if _can_rover_work(1) else ("Harvest all · machine" if career.has_farm_machine("harvester") else "Harvest crop")
 	elif state == "locked":
 		var next := _next_locked()
 		if selected != next:
@@ -2008,13 +2013,13 @@ func _act(single_plot: bool = false) -> void:
 		_open_market()
 		return
 	if career.crates == 0 or career.holding_delivery():
-		if not single_plot and career.plots[selected] == "empty" and career.deployed_tool(2) and not career.planting_plan(selected).is_empty():
+		if not single_plot and career.plots[selected] == "empty" and _can_rover_work(2) and not career.planting_plan(selected).is_empty():
 			_start_farm_work(2,selected)
 			return
-		if career.plots[selected] == "planted" and career.next_weather() != Career.RAIN and career.building_level("irrigation") < 2 and career.deployed_tool(0):
+		if career.plots[selected] == "planted" and career.next_weather() != Career.RAIN and career.building_level("irrigation") < 2 and _can_rover_work(0):
 			_start_farm_work(0,selected)
 			return
-		if career.plots[selected] == "ripe" and career.deployed_tool(1):
+		if career.plots[selected] == "ripe" and _can_rover_work(1):
 			_start_farm_work(1,selected)
 			return
 	var note := ""
@@ -2400,14 +2405,14 @@ func _tap_plot(index: int) -> void:
 		_refresh("Rain will water this plot when you advance the day.")
 		return
 	if state == "planted" and career.building_level("irrigation") < 2:
-		if career.deployed_tool(0):
+		if _can_rover_work(0):
 			_start_farm_work(0,index)
 			return
 		if not career.has_farm_machine("pump"):
 			_quick_field_work(index,true)
 			return
 	if state == "ripe":
-		if career.deployed_tool(1):
+		if _can_rover_work(1):
 			_start_farm_work(1,index)
 			return
 		if not career.has_farm_machine("harvester"):
@@ -4387,7 +4392,7 @@ func _fill_machine_hub() -> void:
 						_fill_workshop()
 					)
 					row.add_child(option)
-			workshop_controls.add_child(_catalog_label("Steel carries more load; wide wheels add grip. Camera and lidar provide different sensor models."))
+			workshop_controls.add_child(_catalog_label("Steel carries more load; wide wheels add grip. Camera costs less; lidar can scan plots in rain."))
 		var manual := _button("Place parts myself")
 		manual.pressed.connect(func() -> void:
 			quick_hub = false
@@ -4650,7 +4655,7 @@ func _fill_quick_builder() -> void:
 			var tradeoff := Label.new()
 			var descriptions := {"frame":"Timber is light; steel carries more load.",
 				"drive":"Wide wheels add grip and torque, with extra weight.",
-				"sensor":"Camera reads color; lidar measures distance.",
+				"sensor":"Camera reads color. Lidar has longer range in rain.",
 				"tool":"Nozzles water, claws harvest, and hoppers sow selected seeds."}
 			tradeoff.text = descriptions[category]
 			tradeoff.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -5553,6 +5558,29 @@ func _draw_rover_preview(except_id: int = 0) -> void:
 		tag.position = park + Vector3.UP*0.65
 		rover_root.add_child(tag)
 
+func _rover_uses_lidar(id: int) -> bool:
+	for part in career.deployed_parts(id):
+		if part.category == "sensor" and int(part.choice) == 1:
+			return true
+	return false
+
+## The rover scans a point 0.93 units from its work position. Select a
+## machine that can see it in the current weather, if one is available.
+func _field_rover_for_tool(kind: int) -> int:
+	var weather: int = career.weather_for_day(career.day)
+	for id in career.fleet_ids:
+		var fitted := false
+		for part in career.deployed_parts(int(id)):
+			if part.category == "tool" and int(part.choice) == kind:
+				fitted = true
+				break
+		if fitted and Sensors.effective_range(weather,_rover_uses_lidar(int(id))) >= 0.93:
+			return int(id)
+	return 0
+
+func _can_rover_work(kind: int) -> bool:
+	return _field_rover_for_tool(kind) > 0
+
 func _work_target_count(kind: int) -> int:
 	return career.plots.count("planted" if kind == 0 else "ripe")
 
@@ -5571,7 +5599,7 @@ func _start_farm_work(kind: int, index: int) -> void:
 	var expected := ["planted","ripe","empty"]
 	if career.plots[index] != expected[kind] or (kind == 2 and career.planting_plan(index).is_empty()):
 		return
-	var id := career.deployed_for_tool(kind)
+	var id := _field_rover_for_tool(kind)
 	if farm_working or driving or id == 0:
 		return
 	work_design_id = id
@@ -5595,6 +5623,7 @@ func _start_farm_work(kind: int, index: int) -> void:
 	work_cursor = 0
 	work_count = 0
 	work_skipped = 0
+	work_skip_reason = ""
 	field_blocks = career.deployed_program(id)
 	_prepare_field_program()
 	work_targets = [index]
@@ -5650,14 +5679,11 @@ func _scan_field_target() -> bool:
 		return false
 	var sample := center + toward_rover.normalized()*0.55
 	var direction := sample-work_rover.position
-	var lidar := false
-	for part in career.deployed_parts(work_design_id):
-		if part.category == "sensor" and int(part.choice) == 1:
-			lidar = true
-			break
+	var lidar := _rover_uses_lidar(work_design_id)
+	var clarity := Sensors.visibility(career.weather_for_day(career.day),lidar)
 	work_rover.rotation.y = (0.0 if lidar else atan(0.65)) - atan2(direction.z,direction.x)
 	var local := work_rover.to_local(sample)
-	var observation: Dictionary = Sensors.lidar_observation(Vector2(local.x,local.z)) if lidar else Sensors.camera_observation(Vector2(local.x,local.z))
+	var observation: Dictionary = Sensors.lidar_observation(Vector2(local.x,local.z),clarity) if lidar else Sensors.camera_observation(Vector2(local.x,local.z),clarity)
 	return bool(observation.found)
 
 func _snap_rover_to_work_position() -> void:
@@ -5670,7 +5696,8 @@ func _commit_farm_work(refresh_scene: bool = true) -> void:
 		return
 	work_done = true
 	if not field_scanned or not _field_target_valid():
-		work_note = "Target changed or needs supplies. Plot skipped."
+		work_note = "Sensor could not see the plot. Plot skipped." if not field_scanned else "Target changed or needs supplies. Plot skipped."
+		work_skip_reason = work_note
 		work_skipped += 1
 		return
 	var previous: Array = career.plots.duplicate()
@@ -5707,6 +5734,10 @@ func _run_field_program(delta: float, instant: bool = false) -> bool:
 				return false
 		if block == "scan":
 			field_scanned = _scan_field_target()
+			if not instant:
+				message.text = ("Lidar" if _rover_uses_lidar(work_design_id) else "Camera") + (" found the plot." if field_scanned else " could not see the plot.")
+		elif block == "wait" and not instant:
+			message.text = "Rover paused before using its tool."
 		elif block == "work":
 			_commit_farm_work(not instant)
 		field_pc += 1
@@ -5729,7 +5760,7 @@ func _finish_farm_work() -> void:
 	var verbs := ["watered","harvested","planted"]
 	var summary := "Rover %s %d plot(s)." % [verbs[work_kind],work_count]
 	if work_skipped > 0:
-		summary += " %d target(s) skipped." % work_skipped
+		summary += " %d target(s) skipped. %s" % [work_skipped,work_skip_reason]
 	farm_working = false
 	camera_returning = true
 	work_wheels.clear()
