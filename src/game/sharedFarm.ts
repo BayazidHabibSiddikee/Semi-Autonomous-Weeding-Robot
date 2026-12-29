@@ -131,6 +131,7 @@ export function finishProjects(c: FarmCareer, now = Date.now()/1000) {
   }
 }
 export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index: number } |
+  { type: 'work'; work: FarmWork } |
   { type: 'day' | 'sell' | 'level' | 'recover' } | { type: 'crop'; crop: number } |
   { type: 'region'; region: string } |
   { type: 'offer'; crop: number } | { type: 'cancel' | 'deliver' } |
@@ -140,6 +141,20 @@ export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index
   { type: 'upgrade'; slot: number } |
   { type: 'layout'; name: string; parts: RoverPart[]; editId?: number } |
   { type: 'design'; name: string; frame: number; drive: number; sensor: number; tool: number };
+export type FarmWork = 'plant' | 'water' | 'harvest';
+/** Quote the plots that can be worked now, in map order. Planting never exceeds the balance. */
+export function workPlan(c: FarmCareer, work: FarmWork): { indices: number[]; cost: number } {
+  const indices: number[]=[];
+  const wanted={plant:'empty',water:'planted',harvest:'ripe'}[work];
+  let cost=0;
+  for(let i=0;i<c.plots.length;i++) {
+    if(c.plots[i]!==wanted) continue;
+    const price=work==='plant' ? (rules.crops[c.selected_crop]?.seed ?? Infinity)*rules.yield_units[i] : 0;
+    if(cost+price>c.coins) continue;
+    indices.push(i); cost+=price;
+  }
+  return {indices,cost};
+}
 export function applyFarmAction(source: FarmCareer, action: FarmAction): { data: FarmCareer; message: string; changed: boolean } {
   const c = structuredClone(source); finishProjects(c);
   const fail = (message: string) => ({ data: source, message, changed: false });
@@ -148,6 +163,18 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
   const i = 'index' in action ? action.index : -1;
   if ('index' in action && (!Number.isInteger(i) || i < 0 || i >= 12)) return fail('Choose a plot.');
   switch (action.type) {
+    case 'work': {
+      if (!['plant','water','harvest'].includes(action.work)) return fail('Choose a farm task.');
+      const plan=workPlan(c,action.work);
+      if (!plan.indices.length) return fail('No plots are ready for this task.');
+      for (const index of plan.indices) {
+        const result=applyFarmAction(c,{type:action.work,index});
+        if (!result.changed) return fail(result.message);
+        Object.assign(c,result.data);
+      }
+      message=`${{plant:'Planted',water:'Watered',harvest:'Harvested'}[action.work]} ${plan.indices.length} plots${plan.cost ? ` · ${plan.cost} coins` : ''}.`;
+      break;
+    }
     case 'offer':
       if (!rules.crops[action.crop] || level(c)<Math.max(2,rules.crops[action.crop].level) || delivery(c) || c.day<Number(c.delivery_next_day??1))
         return fail('No delivery is available.');

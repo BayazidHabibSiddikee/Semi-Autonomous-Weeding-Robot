@@ -6,8 +6,8 @@ import BuildingArt from './BuildingArt';
 import { yardCenter, yardMapPosition } from '../game/farmYard';
 import { isRoverPart, layoutIssue, starterLayout } from '../game/roverLayout';
 import { applyFarmAction, BUILDINGS, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
-  readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery,
-  type BuildingKind, type FarmAction, type FarmCareer } from '../game/sharedFarm';
+  readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan,
+  type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
 const button = 'min-h-11 rounded-xl bg-[#e5e9d6] px-4 py-2 font-bold text-[#203829] disabled:opacity-45';
 const primary = button + ' !bg-[#edc45e]';
@@ -35,6 +35,9 @@ function Plot({state,selected,crop}: {state:string;selected:boolean;crop:number}
       </g>)}
     </g>)}
     {locked && <path d="M-9 -2 v-6 q9 -13 18 0 v6" fill="none" stroke="#527648" strokeWidth="3"/>}
+    {state==='planted' && <path d="M34 -19 q-9 10 -9 15 a9 9 0 0 0 18 0 q0 -5 -9 -15Z" fill="#61adcf" stroke="#376c83" strokeWidth="2"/>}
+    {state==='ripe' && <g><circle cx="35" cy="-12" r="10" fill="#ffdf75" stroke="#805d2f" strokeWidth="2"/>
+      <path d="M35 -18 v12 M29 -12 h12" stroke="#805d2f" strokeWidth="2.5"/></g>}
   </>;
 }
 function FarmMap({career,selected,onPlot,onBuilding}: {career:FarmCareer;selected:number;onPlot:(i:number)=>void;onBuilding:(i:number)=>void}) {
@@ -134,6 +137,14 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   else if(state==='locked' && selected===nextLocked) {action={type:'expand',index:selected};actionText=`Expand · ${PLOT_COSTS[selected]} coins`;}
   else if(state==='locked') {action={type:'day'};actionText='Advance day';}
   const stranded=c.coins<5 && c.crates===0 && !c.plots.some(p=>['planted','watered','ripe'].includes(p));
+  const tasks=(['harvest','water','plant'] as FarmWork[]).map(work=>({work,...workPlan(c,work)})).filter(t=>t.indices.length>=2);
+  const marketAction=['level','sell','deliver'].includes(action.type);
+  function tapPlot(i:number) {
+    setHint(''); setNotice(''); setSelected(i);
+    if(c.plots[i]==='planted') {act({type:'water',index:i});return;}
+    if(c.plots[i]==='ripe') {act({type:'harvest',index:i});return;}
+    if(i===selected && c.plots[i]==='empty' && !save.conflict && save.available) act({type:'plant',index:i});
+  }
   const disabled = !save.available || save.conflict || (!stranded && (
     (action.type==='plant' && c.coins<seedCost) ||
     (action.type==='expand' && (c.coins<PLOT_COSTS[selected] || level(c)<PLOT_LEVELS[selected] || c.sales<1))));
@@ -180,21 +191,27 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <p>Your previous lightweight village is available in its original save.</p>
         <button className={button} onClick={onLegacy}>Open previous village</button>
       </section>}
-      <FarmMap career={view} selected={selected} onPlot={i=>{setSelected(i);setNotice('');}} onBuilding={slot=>{setBuildingSlot(slot);setSheet('build');}}/>
+      <FarmMap career={view} selected={selected} onPlot={i=>{if(!save.conflict && save.available) tapPlot(i);}} onBuilding={slot=>{setBuildingSlot(slot);setSheet('build');}}/>
       <section className={panel}>
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="mr-auto text-xl font-black">Plot {selected+1} · {nice(state)}</h2>
+          <h2 className="mr-auto text-xl font-black">{marketAction?'Farm market':`Plot ${selected+1} · ${nice(state)}`}</h2>
           <button className={button} onClick={()=>setSheet('build')}>Build</button>
           <button className={button} disabled={adBusy || save.conflict || !save.available} onClick={()=>void getHint()}>{adBusy?'Opening ad…':'Hint · ad'}</button>
         </div>
-        {state==='empty' && <label className="mt-2 flex items-center gap-2">Seeds
+        {!marketAction && state==='empty' && <label className="mt-2 flex items-center gap-2">Seeds
           <select className={button} value={c.selected_crop} onChange={e=>act({type:'crop',crop:Number(e.target.value)})}>
             {CROPS.map((name,i)=><option key={name} value={i} disabled={level(c)<i+1}>{name}{level(c)<i+1?' · locked':''}</option>)}
           </select></label>}
         <p className="my-2 text-sm" role="status">{notice || (state==='locked' ? `Level ${PLOT_LEVELS[selected]} · ${PLOT_COSTS[selected]} coins. Open plots in order.` :
-          state==='watered'?'Advance the day to grow your crop.':state==='planted'?'Water this plot to start growth.':'Select a plot or building on the map.')}</p>
+          state==='watered'?'Advance the day to grow your crop.':state==='planted'?'Tap a planted plot to water it.':'Tap a planted or ripe plot to work it. Select an empty plot, then tap again to plant.')}</p>
         {order && <p className="mb-2 text-sm font-semibold">Order: {c.crop_stock[String(order.crop)]??0}/{order.units} {CROPS[order.crop]} · due day {order.due}</p>}
         <button className={primary+' w-full'} disabled={disabled} onClick={()=>act(stranded?{type:'recover'}:action)}>{stranded?'Claim starter supplies · +12 coins':actionText}</button>
+        {tasks.length>0 && <div className="mt-3 flex flex-wrap gap-2" aria-label="Farm tasks">
+          {tasks.map(t=><button key={t.work} className={button} disabled={!save.available || save.conflict}
+            onClick={()=>{setHint('');act({type:'work',work:t.work});}}>
+            {{harvest:'Harvest',water:'Water',plant:'Plant'}[t.work]} {t.indices.length} plots{t.cost?` · ${t.cost} coins`:''}
+          </button>)}
+        </div>}
         {hint && <p className="mt-2 rounded-lg bg-[#e0e8c8] p-3" role="status">{hint}</p>}
       </section>
       <dialog ref={dialog} onClose={()=>{setSheet(null);setBuildingSlot(null);}} className="m-auto max-h-[85vh] w-[min(94vw,540px)] overflow-auto rounded-2xl bg-[#f5f0dc] p-5 text-[#203829] backdrop:bg-black/50">
