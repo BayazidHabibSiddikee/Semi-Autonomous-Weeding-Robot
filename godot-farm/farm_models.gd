@@ -87,6 +87,41 @@ static func field_bank(variant: int) -> ArrayMesh:
 	tool.generate_normals()
 	return tool.commit()
 
+## Cotyledons and a short stem make newly planted beds distinct from mature crops.
+static func seedling_mesh() -> ArrayMesh:
+	var result := ArrayMesh.new()
+	var stem := SurfaceTool.new()
+	stem.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_segment(stem,Vector3.ZERO,Vector3(0,0.13,0),0.012)
+	stem.commit(result)
+	result.surface_set_material(0,material(Color("#7f9b48"),0.9))
+	var leaf := SurfaceTool.new()
+	leaf.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for side in [-1.0,1.0]:
+		var base := Vector3(0,0.095,0)
+		var left := base
+		var ridge := base
+		var right := base
+		for j in range(1,5):
+			var t := float(j)/4.0
+			var center := base+Vector3(side*0.15*t,0.075*sin(t*PI*0.72),0)
+			var width := 0.052*sin(t*PI)
+			var l := center+Vector3(0,-width*0.24,-width)
+			var r := center+Vector3(0,-width*0.24,width)
+			_triangle(leaf,left,l,center)
+			_triangle(leaf,left,center,ridge)
+			_triangle(leaf,ridge,center,r)
+			_triangle(leaf,ridge,r,right)
+			left = l
+			ridge = center
+			right = r
+	leaf.generate_normals()
+	leaf.commit(result)
+	var green := material(Color("#75a344"),0.88)
+	green.cull_mode = BaseMaterial3D.CULL_DISABLED
+	result.surface_set_material(1,green)
+	return result
+
 static func crop_mesh(fruiting: bool) -> ArrayMesh:
 	var result := ArrayMesh.new()
 	var stems := SurfaceTool.new()

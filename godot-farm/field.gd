@@ -81,6 +81,8 @@ var rover_root := Node3D.new()
 var rover_preview_key := ""
 var crop_small: ArrayMesh
 var crop_ripe: ArrayMesh
+var seedling: ArrayMesh
+var wet_furrow: ArrayMesh
 var crop_small_meshes: Array[ArrayMesh] = []
 var crop_ripe_meshes: Array[ArrayMesh] = []
 var hud := CanvasLayer.new()
@@ -495,6 +497,8 @@ func _ready() -> void:
 	pale_aggregate = _aggregate_mesh(Color("#a18a69"))
 	crop_small = Models.crop_mesh(false)
 	crop_ripe = Models.crop_mesh(true)
+	seedling = Models.seedling_mesh()
+	wet_furrow = _make_wet_furrow()
 	crop_small_meshes = [crop_small,Models.bean_mesh(false),Models.rice_mesh(false)]
 	crop_ripe_meshes = [crop_ripe,Models.bean_mesh(true),Models.rice_mesh(true)]
 	add_child(plots_root)
@@ -982,6 +986,24 @@ func _aggregate_mesh(tint: Color) -> SphereMesh:
 	mesh.material = Models.material(tint, 0.98)
 	return mesh
 
+## One irregular surface reused in the low channels of every watered bed.
+func _make_wet_furrow() -> ArrayMesh:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(12):
+		var a := float(i)*TAU/12.0
+		var b := float(i+1)*TAU/12.0
+		var ra := 0.88+0.10*sin(a*3.0)+0.04*cos(a*5.0)
+		var rb := 0.88+0.10*sin(b*3.0)+0.04*cos(b*5.0)
+		for p: Vector3 in [Vector3.ZERO,Vector3(cos(b)*rb,0,sin(b)*rb),Vector3(cos(a)*ra,0,sin(a)*ra)]:
+			tool.set_normal(Vector3.UP)
+			tool.add_vertex(p)
+	var mesh := tool.commit()
+	var damp := Models.material(Color("#59402b"),0.28)
+	damp.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mesh.surface_set_material(0,damp)
+	return mesh
+
 func _create_farm_edges() -> void:
 	var wood := BoxMesh.new()
 	wood.size = Vector3.ONE
@@ -1315,6 +1337,7 @@ func _draw_plots() -> void:
 	var stones: Array[Transform3D] = []
 	var field_boards: Array[Transform3D] = []
 	var field_caps: Array[Transform3D] = []
+	var wet_channels: Array[Transform3D] = []
 	var scatter := RandomNumberGenerator.new()
 	scatter.seed = 704
 	for i in range(_visible_plot_count()):
@@ -1380,9 +1403,9 @@ func _draw_plots() -> void:
 				var multi := MultiMesh.new()
 				multi.transform_format = MultiMesh.TRANSFORM_3D
 				var crop: int = career.plot_crops[i]
-				multi.mesh = crop_ripe_meshes[crop] if state == "ripe" else crop_small_meshes[crop]
+				multi.mesh = seedling if state == "planted" else (crop_ripe_meshes[crop] if state == "ripe" else crop_small_meshes[crop])
 				multi.instance_count = 9
-				var scale_factor := 0.42 if state == "planted" else (0.68 if state == "watered" else 1.0)
+				var scale_factor := 1.0 if state == "planted" else (0.68 if state == "watered" else 1.0)
 				# Stable variation keeps each row natural as the crop grows.
 				# Seed per plot so refreshing the scene never rearranges plants.
 				var crop_rng := RandomNumberGenerator.new()
@@ -1404,6 +1427,12 @@ func _draw_plots() -> void:
 				plots_root.add_child(instance)
 				crop_motion_entries.append({"mesh":multi,"rest":rest,"crop":crop,"position":at,
 					"angle":0.0,"velocity":0.0})
+			if state == "watered":
+				for channel in [-0.41,0.41]:
+					for patch in range(3):
+						var offset := Vector3(-0.78+float(patch)*0.78,0.024,float(channel))
+						var size := Vector3(0.35+0.025*sin(float(i+patch)),1,0.065)
+						wet_channels.append(Transform3D(Basis.IDENTITY.scaled(size),at+offset))
 		var needs_task: bool = state == "ripe" or (state == "planted" and career.building_level("irrigation") < 2 and career.next_weather() != Career.RAIN)
 		if needs_task:
 			# Billboard task badges keep the next action legible at the farm camera angle.
@@ -1432,6 +1461,8 @@ func _draw_plots() -> void:
 		_instances(soil_aggregate,clods,plots_root)
 	if not stones.is_empty():
 		_instances(pale_aggregate,stones,plots_root)
+	if not wet_channels.is_empty():
+		_instances(wet_furrow,wet_channels,plots_root,false)
 	if not field_boards.is_empty():
 		if field_timber == null:
 			field_timber = BoxMesh.new()
