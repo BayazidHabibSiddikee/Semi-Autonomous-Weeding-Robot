@@ -1797,7 +1797,7 @@ func new_design() -> bool:
 	select_design(id)
 	return true
 
-## A copy buys its own parts and must pass a new drive test.
+## A copy buys its own parts. An identical tested design retains its verification.
 func duplicate_design_cost() -> int:
 	var cost := 0
 	for part in assembly:
@@ -1812,17 +1812,44 @@ func duplicate_design() -> String:
 	var cost := duplicate_design_cost()
 	if coins < cost:
 		return "Need %d more coins to copy this design." % (cost-coins)
+	var verified := can_deploy()
+	var signature := _signature(assembly,controller,program) if verified else ""
 	_sync_design()
 	var source_name := design_name(active_design_id)
+	var copy_name := (source_name.left(25) + " copy").left(32)
+	var suffix := 2
+	while _design_name_exists(copy_name):
+		copy_name = "%s copy %d" % [source_name.left(20),suffix]
+		suffix += 1
 	var copied_parts := assembly.duplicate(true)
 	var copied_program := program.duplicate()
 	var id := next_design_id
 	next_design_id += 1
 	coins -= cost
-	designs.append({"id":id,"name":("%s copy" % source_name).left(32),
+	designs.append({"id":id,"name":copy_name,"verified":signature,
 		"assembly":copied_parts,"controller":controller,"program":copied_program,"paint":design_paint(active_design_id),"jobOrder":design_job_order(active_design_id)})
 	select_design(id)
-	return "Design copied for %d coins. Customize and test the new rover." % cost
+	return "Design copied for %d coins." % cost
+
+func _design_name_exists(value: String) -> bool:
+	for design in designs:
+		if str(design.name).nocasecmp_to(value) == 0:
+			return true
+	return false
+
+## Manufacture and deploy an identical verified machine in one action.
+func build_farm_copy() -> String:
+	if not can_deploy():
+		return "Test this design before building a farm copy."
+	if fleet_ids.size() >= MAX_FLEET:
+		return "The farm has three rovers. Remove one first."
+	if designs.size() >= MAX_DESIGNS or coins < duplicate_design_cost():
+		return "Free a design slot or earn more coins first."
+	var copied := duplicate_design()
+	if not copied.begins_with("Design copied"):
+		return copied
+	var deployed := deploy_design()
+	return "Farm copy built and deployed · %d coins." % duplicate_design_cost() if deployed == "Rover deployed. Its tool can now work selected plots." else deployed
 
 func rename_design(value: String) -> void:
 	var clean := value.strip_edges().left(32)

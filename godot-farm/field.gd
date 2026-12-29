@@ -6123,6 +6123,21 @@ func _fill_finished_machine(help: Label) -> void:
 			_start_drive()
 	)
 	workshop_controls.add_child(main)
+	if verified and deployed:
+		var cost: int = career.duplicate_design_cost()
+		var copy := _button("Build another · %d coins" % cost)
+		copy.tooltip_text = "Build and deploy an identical copy of this tested design."
+		copy.disabled = career.fleet_ids.size() >= Career.MAX_FLEET or career.designs.size() >= Career.MAX_DESIGNS or career.coins < cost
+		copy.pressed.connect(func() -> void:
+			var note: String = career.build_farm_copy()
+			career.save_game()
+			_draw_rover_preview()
+			_fill_workshop()
+			_workshop_note(note)
+		)
+		workshop_controls.add_child(copy)
+		if copy.disabled:
+			workshop_controls.add_child(_catalog_label("Farm fleet full." if career.fleet_ids.size() >= Career.MAX_FLEET else ("Design library full." if career.designs.size() >= Career.MAX_DESIGNS else "Need %d more coins." % (cost-career.coins))))
 	var practice := _button("Practice steering")
 	practice.pressed.connect(func() -> void:
 		_close_workshop()
