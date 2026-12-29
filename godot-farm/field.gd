@@ -10061,8 +10061,6 @@ func _preview_input(event: InputEvent, picture: TextureRect) -> void:
 			quick_notice = ""
 			_fill_workshop()
 		return
-	if guided_slots.is_empty():
-		return
 	var nearest := -1
 	var distance := 25.0
 	for i in range(guided_slots.size()):
@@ -10076,9 +10074,17 @@ func _preview_input(event: InputEvent, picture: TextureRect) -> void:
 			nearest = i
 	if nearest >= 0:
 		guided_index = nearest
-		if socket_tap_place and quick_builder and not quick_hub and not quick_customizing and not quick_extra_tools and not quick_contracts and not quick_sale and not quick_rover_picker:
+		if socket_tap_place and quick_builder and not quick_hub and not quick_move_mode and not quick_extra_tools and not quick_contracts and not quick_sale and not quick_rover_picker:
 			_attach_guided_part(nearest)
 		else:
+			_fill_workshop()
+	elif quick_customizing and not quick_move_mode:
+		# A fitted part opens its own replacement options directly from the model.
+		var fitted := _preview_part_at(point)
+		if fitted >= 0:
+			quick_remove_index = fitted
+			quick_swap_mode = true
+			quick_notice = ""
 			_fill_workshop()
 
 func _preview_part_at(point: Vector2) -> int:
@@ -10138,7 +10144,7 @@ func _draw_snap_markers() -> void:
 		Models.cylinder(preview_pivot,0.085 if i == guided_index else 0.045,0.012,at,gold if i == guided_index else green)
 
 func _show_guided_slot(index: int) -> bool:
-	return not quick_builder or quick_customizing or guided_position_options or index == guided_index
+	return not quick_builder or quick_customizing or socket_tap_place or guided_position_options or index == guided_index
 
 func _refresh_model_preview() -> void:
 	if not is_instance_valid(preview_pivot) or not is_instance_valid(preview_view):
@@ -11437,7 +11443,7 @@ func _fill_quick_builder() -> void:
 	var help := Label.new()
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.add_theme_color_override("font_color",Color("#536444"))
-	help.text = "Run a drive test to verify the design." if finished else ("Tap a gold socket or use Attach below." if socket_tap_place else "Select a socket, then use Attach below.")
+	help.text = "Run a drive test to verify the design." if finished else ("Tap any green or gold socket to attach. Drag sideways to rotate." if socket_tap_place else "Select a socket, then use Attach below.")
 	workshop_controls.add_child(help)
 	if career.assembly.is_empty():
 		help.text = "Choose a frame below, then attach it."
@@ -11504,7 +11510,7 @@ func _fill_quick_builder() -> void:
 			workshop_controls.add_child(back)
 		elif guided_slots.is_empty():
 			help.text = "No free position for this part. Open the advanced editor to adjust your frame."
-		if guided_slots.size() > 1:
+		if guided_slots.size() > 1 and not socket_tap_place:
 			var spot := _button("Use suggested position" if guided_position_options else "Choose position")
 			spot.pressed.connect(func() -> void:
 				guided_position_options = not guided_position_options
@@ -12283,24 +12289,13 @@ func _fill_quick_customize() -> void:
 				_fill_workshop()
 			)
 			variants.add_child(pick)
-		var price: int = int(Career.PARTS[part_category][part_choice].cost)
-		if not guided_slots.is_empty():
-			var slot: Vector2i = guided_slots[guided_index]
-			price = career.part_price(part_category,part_choice,slot.x,slot.y)
-		var attach := _button("Attach part · %d coins" % price)
+		var quote := _guided_attachment_quote(guided_index)
+		var price := int(quote.get("cost",Career.PARTS[part_category][part_choice].cost))
+		var attach := _button(("Attach wheels · %d coins" if bool(quote.get("paired",false)) else "Attach part · %d coins") % price)
 		attach.disabled = guided_slots.is_empty() or career.coins < price
-		attach.pressed.connect(func() -> void:
-			if guided_slots.is_empty():
-				return
-			var slot := guided_slots[guided_index]
-			quick_notice = _edit_rover(Callable(career,"place").bind(part_category,part_choice,slot.x,slot.y))
-			career.save_game()
-			_draw_rover_preview()
-			guided_index = 0
-			_fill_workshop()
-		)
+		attach.pressed.connect(func() -> void: _attach_guided_part(guided_index))
 		workshop_controls.add_child(attach)
-		if guided_slots.size() > 1:
+		if guided_slots.size() > 1 and not socket_tap_place:
 			var spot := _button("Next position")
 			spot.pressed.connect(func() -> void:
 				guided_index = (guided_index+1)%guided_slots.size()
@@ -12308,7 +12303,7 @@ func _fill_quick_customize() -> void:
 			)
 			workshop_controls.add_child(spot)
 	var help := Label.new()
-	help.text = quick_notice if not quick_notice.is_empty() else ("Tap a part in the model to select it." if quick_remove_mode else "Tap a gold or green marker to choose a position.")
+	help.text = quick_notice if not quick_notice.is_empty() else ("Tap a part in the model to select it." if quick_remove_mode else ("Tap a socket to attach, or a fitted part to change it." if socket_tap_place else "Select a position, then attach the part."))
 	if career.active_design_id in career.fleet_ids:
 		help.text += " The farm rover keeps working until you test and update it."
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
