@@ -12,6 +12,7 @@ import gravelTexture from '../assets/farm-gravel-texture.webp';
 import { isRewardedHintAdConfigured, requestOneHintReward } from '../services/rewardedHintAdService';
 import RoverAssembler from './RoverAssembler';
 import RoverProgrammer from './RoverProgrammer';
+import RoverLibrary from './RoverLibrary';
 import BuildingArt from './BuildingArt';
 import ConstructionArt from './ConstructionArt';
 import ProjectControls from './ProjectControls';
@@ -329,7 +330,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [save,setSave]=useState(readShared);
   const [selected,setSelected]=useState(()=>recommended(save.data,0));
   const [manualPlot,setManualPlot]=useState(false);
-  const [sheet,setSheet]=useState<'build'|'customize'|'rover'|'program'|'blends'|'market'|'seeds'|'path'|'office'|'guide'|'menu'|null>(null);
+  const [sheet,setSheet]=useState<'build'|'customize'|'rover'|'library'|'program'|'blends'|'market'|'seeds'|'path'|'office'|'guide'|'menu'|null>(null);
+  const [roverSource,setRoverSource]=useState<{id:number;copy:boolean}|null>(null);
+  const [programId,setProgramId]=useState<number|undefined>();
   const [placement,setPlacement]=useState<Placement|null>(null);
   const [planName,setPlanName]=useState('');
   const [planFeedback,setPlanFeedback]=useState('');
@@ -389,8 +392,13 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   }
   function openRover() {
     if(guideStage(c)===6 && !save.conflict && save.available) act({type:'guideStudio'});
-    setNotice('');setSheet('rover');
+    setNotice('');setRoverSource(null);
+    setSheet(c.designs.some(d=>d.assembly.length>0)?'library':'rover');
   }
+  function startRover(id?:number,copy=false) {
+    setRoverSource(id===undefined?null:{id,copy});setNotice('');setSheet('rover');
+  }
+  function openProgram(id?:number) {setProgramId(id);setNotice('');setSheet('program');}
   function resolve(useLight:boolean) {
     try {resolveShared(useLight);setSave(readShared());setNotice('Save choice applied.');}
     catch {setNotice('Browser storage is unavailable.');}
@@ -448,7 +456,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   function showGuideStep() {
     if(guide===6) {openRover();return;}
     if(guide===7) {
-      if(c.designs.some(d=>d.assembly.length>0)) {setNotice('');setSheet('program');} else openRover();
+      if(c.designs.some(d=>d.assembly.length>0)) openProgram(); else openRover();
       return;
     }
     if(guide===5 && readyLevel) {setManualPlot(false);setNotice('');actionPanel.current?.scrollIntoView({block:'center'});return;}
@@ -525,10 +533,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const editQuote=editDraft ? buildingEditQuote(view,editDraft.slot,editDraft.modules,editDraft.paint) : null;
   let otherSave: Partial<FarmCareer> = {};
   if(save.conflict && save.snapshot) {try {otherSave=JSON.parse(save.snapshot) as Partial<FarmCareer>;} catch { /* Keep the comparison unavailable. */ }}
-  const activeDesign=c.designs.find(d=>d.id===c.active_design_id);
-  const editable=activeDesign && activeDesign.assembly.length>0 && !activeDesign.verified &&
-    !c.fleet_ids.includes(activeDesign.id) && !c.fleet_snapshots[String(activeDesign.id)] && !layoutIssue(activeDesign.assembly)
-    ? activeDesign : undefined;
+  const sourceDesign=roverSource ? c.designs.find(d=>d.id===roverSource.id) : undefined;
+  const editable=sourceDesign && !roverSource?.copy && !sourceDesign.verified &&
+    !c.fleet_ids.includes(sourceDesign.id) && !c.fleet_snapshots[String(sourceDesign.id)] && !layoutIssue(sourceDesign.assembly)
+    ? sourceDesign : undefined;
   return <main ref={mainPanel} className="min-h-0 flex-1 overflow-auto scroll-pb-20 bg-[#e8edd7] p-2 sm:p-4">
     <FarmGamepadNavigator root={mainPanel}/>
     <div className="mx-auto flex min-h-full max-w-[1050px] flex-col gap-3">
@@ -685,12 +693,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         else openRover();
       }}/>}
       <dialog ref={dialog} onClose={()=>{setSheet(null);setBuildingSlot(null);setEditDraft(null);}} className="m-auto max-h-[85vh] w-[min(94vw,540px)] overflow-auto rounded-2xl bg-[#f5f0dc] p-5 text-[#203829] backdrop:bg-black/50">
-        <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{ft(sheet==='build'?'Farm buildings':sheet==='customize'?'Customize building':sheet==='seeds'?'Choose seeds':sheet==='rover'?'Design a rover':sheet==='program'?'Rover behavior':sheet==='blends' || sheet==='market'?'Farm market':sheet==='path'?'Farm path':sheet==='guide'?'Farm guide':sheet==='office'?'Farm office':'Farm menu')}</h2>
+        <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{ft(sheet==='build'?'Farm buildings':sheet==='customize'?'Customize building':sheet==='seeds'?'Choose seeds':sheet==='rover'?'Design a rover':sheet==='library'?'Robot studio':sheet==='program'?'Rover behavior':sheet==='blends' || sheet==='market'?'Farm market':sheet==='path'?'Farm path':sheet==='guide'?'Farm guide':sheet==='office'?'Farm office':'Farm menu')}</h2>
           <button className={button} onClick={()=>setSheet(null)}>{ft('Close')}</button></div>
         {sheet==='menu' && <div className="grid gap-2">
           <button className={primary} onClick={onPlay3D}>{ft('Open 3D farm')}</button>
           <button className={button} onClick={openRover}>{ft('Robot studio')}</button>
-          <button className={button} onClick={()=>setSheet('program')}>Rover programs</button>
+          <button className={button} onClick={()=>openProgram()}>Rover programs</button>
           <button className={button} onClick={()=>setSheet('blends')}>{ft('Produce workshop')}</button>
           <button className={button} onClick={()=>setSheet('market')}>{ft('Crop market')}</button>
           <button className={button} onClick={()=>setSheet('path')}>{ft('Farm path')}</button>
@@ -830,13 +838,17 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             </div>
           </div>
         </div>}
+        {sheet==='library' && <RoverLibrary career={c} disabled={save.conflict || !save.available}
+          onNew={()=>startRover()} onEdit={startRover} onProgram={openProgram}
+          onDelete={id=>act({type:'designDelete',id})}/>}
         {sheet==='rover' && <RoverAssembler
-          initialName={editable?.name ?? 'My rover'}
-          initialParts={editable ? editable.assembly.filter(isRoverPart) : starterLayout()}
+          initialName={editable?.name ?? (sourceDesign ? `${sourceDesign.name.slice(0,27)} copy` : 'My rover')}
+          initialParts={(editable??sourceDesign) ? (editable??sourceDesign)!.assembly.filter(isRoverPart) : starterLayout()}
           initialEditId={editable?.id} coins={c.coins} disabled={save.conflict || !save.available}
-          onSave={(name,parts,editId)=>act({type:'layout',name,parts,editId})} onOpen3D={onPlay3D}
-          onProgram={()=>{setNotice('');setSheet('program');}} />}
-        {sheet==='program' && <RoverProgrammer career={c} disabled={save.conflict || !save.available}
+          onSave={(name,parts,editId)=>{const ok=act({type:'layout',name,parts,editId,
+            copyFrom:roverSource?.copy?roverSource.id:undefined});if(ok) setRoverSource(null);return ok;}} onOpen3D={onPlay3D}
+          onProgram={()=>openProgram()} />}
+        {sheet==='program' && <RoverProgrammer career={c} initialId={programId} disabled={save.conflict || !save.available}
           onSave={(id,blocks,controller)=>act({type:'program',id,blocks,controller})}
           onBench={(id,blocks,controller)=>act({type:'bench',id,blocks,controller})}
           onFleet={(type,id)=>{if(act({type,id})) {setSheet(null);window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));}}} onOpen3D={onPlay3D}/>}

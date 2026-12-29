@@ -220,6 +220,7 @@ export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index
   { type: 'customize'; slot: number; modules: string[]; paint: string } |
   { type: 'planSave'; plan: BuildPlan; replace?: number } | { type: 'planDelete'; index: number } |
   { type: 'program' | 'bench'; id: number; blocks: Block[]; controller: Controller } |
+  { type: 'designDelete'; id:number } |
   { type: 'deploy' | 'recall'; id: number } | { type: 'roverWork'; id: number; work: FarmWork } |
   { type: 'blendMake' | 'blendRecipe'; name: string; mix: number[] } |
   { type: 'blendSell' | 'blendDelete'; index: number } |
@@ -231,7 +232,7 @@ export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index
   { type: 'build'; kind: BuildingKind; paint: string; modules: string[]; position?: YardPoint; rotation?: number } |
   { type: 'move'; slot: number; position: YardPoint; rotation: number } |
   { type: 'upgrade'; slot: number } |
-  { type: 'layout'; name: string; parts: RoverPart[]; editId?: number } |
+  { type: 'layout'; name: string; parts: RoverPart[]; editId?: number; copyFrom?:number } |
   { type: 'design'; name: string; frame: number; drive: number; sensor: number; tool: number };
 export type FarmWork = 'plant' | 'water' | 'harvest';
 function checkedRover(value: unknown) {
@@ -383,6 +384,16 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       if (!c.fleet_ids.includes(action.id)) return fail('Rover is not deployed.');
       c.fleet_ids=c.fleet_ids.filter(id=>id!==action.id); delete c.fleet_snapshots[String(action.id)];
       c.deployed_design_id=c.fleet_ids[0]??0; message='Rover returned to the studio.'; break;
+    case 'designDelete': {
+      const index=c.designs.findIndex(d=>d.id===action.id), design=c.designs[index];
+      if(!design || !design.assembly.length || c.fleet_ids.includes(action.id) || c.fleet_snapshots[String(action.id)])
+        return fail('Recall the rover before removing its design.');
+      const refund=partCost(design.assembly.filter(isRoverPart));
+      c.coins+=refund; c.designs.splice(index,1);
+      if(!c.designs.length) c.designs.push({id:action.id,name:'Rover 1',assembly:[],controller:'steady'});
+      if(c.active_design_id===action.id) c.active_design_id=c.designs[0].id;
+      message=`Design removed. Refunded ${refund} coins.`; break;
+    }
     case 'roverWork': {
       if (!['plant','water','harvest'].includes(action.work) || !roverCanWork(c,action.id,action.work))
         return fail('Deploy a rover with the matching tool first.');
@@ -628,7 +639,11 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       const issue=layoutIssue(assembly);
       if (!action.name.trim() || issue || !layoutReady(assembly)) return fail(issue || 'Add a frame, wheels on both sides, a sensor and a farm tool.');
       const editId=action.type==='layout'?action.editId:undefined;
-      const current=editId!==undefined ? c.designs.find(d=>d.id===editId) : c.designs.find(d=>d.id===c.active_design_id && d.assembly.length===0);
+      const copyFrom=action.type==='layout'?action.copyFrom:undefined;
+      const source=copyFrom===undefined?undefined:c.designs.find(d=>d.id===copyFrom);
+      if(copyFrom!==undefined && (!source || editId!==undefined)) return fail('Source design not found.');
+      const current=editId!==undefined ? c.designs.find(d=>d.id===editId) :
+        copyFrom===undefined ? c.designs.find(d=>d.id===c.active_design_id && d.assembly.length===0) : undefined;
       if (editId!==undefined && (!current || current.verified || c.fleet_ids.includes(editId) || c.fleet_snapshots[String(editId)]))
         return fail('Only unverified drafts can be edited here.');
       if (!current && c.designs.length>=12) return fail('Design library is full.');
@@ -636,8 +651,9 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       const cost=partCost(assembly);
       if (c.coins+credit<cost) return fail('Not enough coins for parts.');
       const id=current?.id ?? c.next_design_id++;
-      const design: Design = {...current,id,name:action.name.trim().slice(0,32),assembly,controller:current?.controller??'steady',
-        program:current?.program??['drive','scan','work','stop'],paint:current?.paint??'slate',verified:'',verification_method:''};
+      const design: Design = {...current,id,name:action.name.trim().slice(0,32),assembly,controller:current?.controller??source?.controller??'steady',
+        program:current?.program??(source?cleanBlocks(source.program):['drive','scan','work','stop']),
+        paint:current?.paint??source?.paint??'slate',verified:'',verification_method:''};
       if (current) Object.assign(current,design); else c.designs.push(design);
       c.active_design_id=id; c.coins+=credit-cost; lesson(6); message='Rover draft saved. Choose its behavior and run a functional check.'; break;
     }

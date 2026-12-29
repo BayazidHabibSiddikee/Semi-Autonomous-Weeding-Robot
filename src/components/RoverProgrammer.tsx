@@ -101,10 +101,10 @@ function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen
     {!verified && <p className="text-sm">Pass the functional check or 3D drive test to deploy.</p>}
   </div>;
 }
-export default function RoverProgrammer({career,disabled,onSave,onBench,onFleet,onOpen3D}: {career:FarmCareer;disabled:boolean;onSave:Save;onBench:Save;
+export default function RoverProgrammer({career,disabled,initialId,onSave,onBench,onFleet,onOpen3D}: {career:FarmCareer;disabled:boolean;initialId?:number;onSave:Save;onBench:Save;
   onFleet:(type:'deploy'|'recall',id:number)=>void;onOpen3D:()=>void}) {
   const designs=career.designs.filter(d=>d.assembly.every(isRoverPart) && layoutReady(d.assembly.filter(isRoverPart)));
-  const [id,setId]=useState(()=>designs.find(d=>d.id===career.active_design_id)?.id ?? designs[0]?.id);
+  const [id,setId]=useState(()=>designs.find(d=>d.id===(initialId??career.active_design_id))?.id ?? designs[0]?.id);
   const design=designs.find(d=>d.id===id);
   if(!design) return <p>Save a complete rover in Robot studio first.</p>;
   return <div className="grid gap-3">

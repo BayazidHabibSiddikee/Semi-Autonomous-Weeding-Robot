@@ -63,6 +63,9 @@ const bn:Record<string,string>={
   'Sale value':'বিক্রয় মূল্য','Buyer bonus':'ক্রেতার বোনাস','Select':'বেছে নিন',
   'Today’s buyers favor':'আজ ক্রেতাদের পছন্দ','up to 12% extra on base value':'মূল্যের ওপর সর্বোচ্চ ১২% বেশি',
   'of base value':'মূল্যের ওপর','when sold':'বিক্রি করলে',
+  'Deployed':'খামারে আছে','Checked':'পরীক্ষিত','Draft':'খসড়া','Edit draft':'খসড়া সম্পাদনা',
+  'Copy design':'নকশা কপি করুন','Remove design':'নকশা সরান','Confirm removal':'সরানো নিশ্চিত করুন',
+  'Review removal':'সরানোর তথ্য দেখুন','Design library is full. Remove an unused design to make room.':'নকশার তালিকা পূর্ণ। অব্যবহৃত নকশা সরিয়ে জায়গা করুন।',
 };
 
 export function farmText(language:PlayerLanguage,text:string):string {
@@ -87,6 +90,7 @@ export function farmText(language:PlayerLanguage,text:string):string {
   if((m=text.match(/^Sell · \+(\d+) coins$/))) return `বিক্রি · +${m[1]} কয়েন`;
   if((m=text.match(/^Sell · (\d+) coins$/))) return `বিক্রি · ${m[1]} কয়েন`;
   if((m=text.match(/^Receive (\d+) coins$/))) return `পাবেন ${m[1]} কয়েন`;
+  if((m=text.match(/^Refund · (\d+) coins$/))) return `ফেরত · ${m[1]} কয়েন`;
   if((m=text.match(/^Sell selected · (\d+) crates$/))) return `${m[1]} বাক্স বিক্রি করুন`;
   return text;
 }
