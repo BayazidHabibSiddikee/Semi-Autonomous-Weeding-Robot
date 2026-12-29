@@ -83,7 +83,6 @@ var selected_yard_slot := -1
 var selected_yard_position: Variant = null
 var yard_suggested_kind := ""
 var yard_palette_expanded := false
-var yard_design_mode := false
 var palette_drag_kind := ""
 var palette_drag_pointer := -1
 var palette_drag_start := Vector2.ZERO
@@ -178,8 +177,6 @@ var seeds_button: Button
 var building_manage_button: Button
 var yard_palette: HBoxContainer
 var pinned_yard_button: Button
-var custom_yard_button: Button
-var yard_tools_row: HBoxContainer
 var building_tools_row: HFlowContainer
 var building_tools_open := false
 var building_copy_button: Button
@@ -2175,7 +2172,7 @@ func _create_yard_palette(parent: Container) -> void:
 		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		tile.add_child(picture)
 		var choice := _button("")
-		choice.add_theme_font_size_override("font_size",15)
+		choice.add_theme_font_size_override("font_size",17)
 		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		choice.pressed.connect(_preview_yard_choice.bind(str(kind)))
 		picture.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -2189,22 +2186,6 @@ func _create_yard_palette(parent: Container) -> void:
 	pinned_yard_button.pressed.connect(_preview_pinned_yard_plan)
 	pinned_yard_button.hide()
 	parent.add_child(pinned_yard_button)
-	yard_tools_row = HBoxContainer.new()
-	yard_tools_row.hide()
-	parent.add_child(yard_tools_row)
-	custom_yard_button = _button("Design here")
-	custom_yard_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	custom_yard_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	custom_yard_button.pressed.connect(_design_at_yard_spot)
-	yard_tools_row.add_child(custom_yard_button)
-	var catalog := _button("Catalog")
-	catalog.tooltip_text = "Browse buildings, saved plans and yard management"
-	catalog.pressed.connect(_open_build_catalog.bind(-1,-1,false,null,true))
-	yard_tools_row.add_child(catalog)
-	var arrange := _button("Arrange")
-	arrange.tooltip_text = "Rearrange existing buildings on the farm"
-	arrange.pressed.connect(_begin_layout_mode)
-	yard_tools_row.add_child(arrange)
 	# Layout actions stay on the farm when a building is selected.
 	building_tools_row = HFlowContainer.new()
 	building_tools_row.hide()
@@ -2378,24 +2359,12 @@ func _update_building_tools() -> void:
 	building_copy_button.disabled = pending or not clear or career.coins < cost or career.builders_available() == 0
 	building_copy_button.tooltip_text = "Finish construction first." if pending else ("Expand the yard for more space." if not clear else ("Builders are busy." if career.builders_available() == 0 else ("Need %d more coins." % (cost-career.coins) if career.coins < cost else "Place a copy with the same fittings and finish.")))
 
-func _design_at_yard_spot() -> void:
-	if selected_yard_slot < 0 or driving or farm_working or is_instance_valid(overlay):
-		return
-	# Choose the structure on the map before opening its fittings.
-	yard_design_mode = not yard_design_mode
-	yard_palette_expanded = true
-	_update_hud()
-	_fit_farm_hud()
-
 func _update_yard_palette() -> void:
 	if not is_instance_valid(yard_palette):
 		return
 	var visible_now := selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots() and career.level() >= 2
 	visible_now = visible_now and career.yard_position_valid(_selected_yard_point(),0) if visible_now else false
 	yard_palette.visible = visible_now and yard_palette_expanded
-	if is_instance_valid(yard_tools_row):
-		yard_tools_row.visible = false
-		custom_yard_button.disabled = driving or farm_working or not pending_hint.is_empty()
 	if is_instance_valid(pinned_yard_button):
 		pinned_yard_button.visible = visible_now and yard_palette_expanded and career.pinned_plan_index() >= 0
 		if pinned_yard_button.visible:
@@ -2408,7 +2377,7 @@ func _update_yard_palette() -> void:
 			pinned_yard_button.tooltip_text = "Preview your pinned design" if unlocked else "Requires a higher farm level"
 	if not visible_now:
 		return
-	var names := {"irrigation":"Water","harvest":"Harvest","workshop":"Products","silo":"Silo"}
+	var names := {"irrigation":"Water","harvest":"Harvest","workshop":"Workshop","silo":"Silo"}
 	for kind in yard_palette_buttons:
 		var choice: Button = yard_palette_buttons[kind]
 		var spec: Dictionary = Career.BUILDINGS[kind]
@@ -2417,6 +2386,7 @@ func _update_yard_palette() -> void:
 		var starter := _starter_build_plan(str(kind))
 		var total: int = career.building_quote(str(kind),starter.modules)
 		choice.text = "%s\n%d coins" % [names[kind],total] if unlocked else "%s\nLv %d" % [names[kind],int(spec.level)]
+		choice.add_theme_stylebox_override("normal",_style(Color("#edc45e") if unlocked and kind == _recommended_building() else Color("#e5e9d6"),12))
 		choice.tooltip_text = str(spec.effect)
 		if not starter.modules.is_empty():
 			choice.tooltip_text += " · Includes " + str(Career.BUILD_MODULES[kind][starter.modules[0]].name)
@@ -2430,7 +2400,7 @@ func _preview_yard_choice(kind: String) -> void:
 	if career.level() < int(spec.level) or not career.yard_position_valid(point,0):
 		return
 	var starter := _starter_build_plan(kind)
-	_start_placement(kind,false,-1,selected_yard_slot,starter,point,yard_design_mode,false)
+	_start_placement(kind,false,-1,selected_yard_slot,starter,point,false,false)
 
 func _preview_pinned_yard_plan() -> void:
 	var index: int = career.pinned_plan_index()
@@ -4348,7 +4318,7 @@ func _sync_world_action_layout() -> void:
 	if more_button.get_parent() != parent:
 		more_button.reparent(parent)
 		changed = true
-	var manage_parent: Node = instruction.get_parent() if portrait and selected_building_slot >= 0 else button_row
+	var manage_parent: Node = instruction.get_parent() if portrait and (selected_building_slot >= 0 or selected_yard_slot >= 0) else button_row
 	if is_instance_valid(building_manage_button) and building_manage_button.get_parent() != manage_parent:
 		building_manage_button.reparent(manage_parent)
 		changed = true
@@ -4532,7 +4502,6 @@ func _clear_yard_selection() -> void:
 		return
 	selected_yard_slot = -1
 	yard_palette_expanded = false
-	yard_design_mode = false
 	selected_yard_position = null
 	selected_building_slot = -1
 	_clear(yard_selection)
@@ -4581,7 +4550,6 @@ func _select_yard_slot(slot: int, focus_view: bool = false, position: Variant = 
 	selected_yard_slot = slot
 	selected_yard_position = career.snap_yard(position) if position is Vector2 else career.yard_center(slot)
 	yard_palette_expanded = true
-	yard_design_mode = false
 	var at := _yard_world(_selected_yard_point())
 	var valid := slot < career.open_build_slots() and career.yard_position_valid(_selected_yard_point(),0)
 	var marker := Models.material(Color("#285d43") if valid else Color("#783e30"),0.8)
@@ -5011,7 +4979,7 @@ func _update_hud(note: String = "") -> void:
 		_clear_yard_selection()
 	if selected_yard_slot >= 0:
 		var locked := selected_yard_slot >= career.open_build_slots()
-		instruction.text = "Building spot %d" % (selected_yard_slot+1)
+		instruction.text = "Expand yard" if locked else "Build in yard"
 		message.text = "Expand the yard to open more spots." if locked else "Choose a building for this spot."
 		action.text = "View yard expansion" if locked else "Choose building"
 		if not locked and not career.yard_position_valid(_selected_yard_point(),0):
@@ -5019,8 +4987,11 @@ func _update_hud(note: String = "") -> void:
 			action.text = "Find clear spot"
 			return
 		if is_instance_valid(yard_palette) and yard_palette.visible:
-			message.text = "Choose a building to customize before placing." if yard_design_mode else "Tap a building or drag its picture into the yard."
-			action.text = "Quick placement" if yard_design_mode else "Customize building"
+			yard_suggested_kind = _recommended_building()
+			var starter := _starter_build_plan(yard_suggested_kind)
+			var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo"}
+			message.text = "Tap any building, or drag its picture into the yard."
+			action.text = "Preview %s · %d" % [short_names[yard_suggested_kind],career.building_quote(yard_suggested_kind,starter.modules)]
 			building_manage_button.text = "Yard tools"
 			building_manage_button.tooltip_text = "Saved layouts, paths and decorations"
 			building_manage_button.show()
@@ -5303,7 +5274,7 @@ func _act(single_plot: bool = false) -> void:
 			else:
 				message.text = "No clear space remains in the yard. Expand the yard or move a building."
 		elif is_instance_valid(yard_palette) and yard_palette.visible:
-			_design_at_yard_spot()
+			_preview_yard_choice(yard_suggested_kind)
 		elif not yard_suggested_kind.is_empty():
 			var slot := selected_yard_slot
 			var kind := yard_suggested_kind
