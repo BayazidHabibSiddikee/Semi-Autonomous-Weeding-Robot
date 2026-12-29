@@ -1,4 +1,6 @@
-import { BUILDINGS, level, LEVELS, landUnits, PLOT_COSTS, PLOT_LEVELS, type FarmCareer } from '../game/sharedFarm';
+import { BUILDINGS, level, LEVELS, landUnits, PLOT_COSTS, PLOT_LEVELS, type BuildingKind, type FarmCareer } from '../game/sharedFarm';
+import BuildingArt from './BuildingArt';
+import { useFarmText } from '../i18n/farmText';
 
 const btn='min-h-11 rounded-xl bg-[#e5e9d6] px-3 py-2 font-bold text-[#203829] disabled:opacity-40';
 const extras:Record<number,string[]>={
@@ -13,15 +15,18 @@ function unlocks(rank:number):string[] {
 export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onBuild}: {
   career:FarmCareer;disabled:boolean;onLevel:()=>void;onPlot:(i:number)=>void;onMarket:()=>void;onBuild:()=>void;
 }) {
+  const ft=useFarmText();
   const rank=level(career), next=career.plots.indexOf('locked'), target=rank<7?LEVELS[rank]:0;
   const ready=rank<7 && career.sales>=target;
+  const start=LEVELS[rank-1];
+  const nextBuildings=(Object.keys(BUILDINGS) as BuildingKind[]).filter(k=>BUILDINGS[k].level===rank+1);
   return <div className="grid gap-3">
     <div className="rounded-xl bg-[#e0e8c8] p-3">
       <p className="text-xl font-black">Level {rank} · {landUnits(career)*.25} ha</p>
       <p className="text-sm">{career.plots.filter(p=>p!=='locked').length} plots · {career.sales} crates sold</p>
-      {rank<7 && <><p className="mt-2 font-bold">Next level · {Math.min(career.sales,target)}/{target} crates sold</p>
-        <div className="mt-1 h-3 overflow-hidden rounded-full bg-[#b7c99a]" role="progressbar" aria-label="Next level" aria-valuenow={Math.min(career.sales,target)} aria-valuemin={0} aria-valuemax={target}>
-          <div className="h-full rounded-full bg-[#527648]" style={{width:`${Math.min(100,career.sales/target*100)}%`}}/>
+      {rank<7 && <><p className="mt-2 font-bold">{ft('Next level')} · {Math.max(0,target-career.sales)} {ft('crates left to sell')}</p>
+        <div className="mt-1 h-3 overflow-hidden rounded-full bg-[#b7c99a]" role="progressbar" aria-label="Next level" aria-valuenow={Math.min(target-start,Math.max(0,career.sales-start))} aria-valuemin={0} aria-valuemax={target-start}>
+          <div className="h-full rounded-full bg-[#527648]" style={{width:`${Math.min(100,Math.max(0,(career.sales-start)/(target-start)*100))}%`}}/>
         </div></>}
       {rank===7 && <p className="mt-2 font-bold">Maximum farm level</p>}
     </div>
@@ -33,7 +38,16 @@ export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onBuil
       <button className={btn+' mt-2'} onClick={()=>onPlot(next)}>Show plot</button>
     </div>}
     {rank<7 && <div className="rounded-xl bg-[#e0e8c8] p-3"><p className="font-black">Level {rank+1} unlocks</p>
-      <p className="text-sm">{unlocks(rank+1).join(' · ')}</p></div>}
+      <p className="text-sm">{unlocks(rank+1).join(' · ')}</p>
+      {nextBuildings.length>0 && <div className="mt-2 grid grid-cols-2 gap-2">
+        {nextBuildings.map(kind=><div key={kind} className="rounded-xl bg-[#f5f0dc] p-2">
+          <svg viewBox="-50 -56 100 86" className="h-20 w-full rounded-lg bg-[#dce8bc]" aria-hidden="true"><BuildingArt kind={kind}/></svg>
+          <strong className="block">{ft(BUILDINGS[kind].name)}</strong>
+          <p className="text-xs">{ft(BUILDINGS[kind].effect)}</p>
+          <p className="text-xs font-bold">{BUILDINGS[kind].cost} {ft('coins')}</p>
+        </div>)}
+      </div>}
+    </div>}
     {rank>=2 && <button className={btn} onClick={onBuild}>Open building yard</button>}
     <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-black">All level unlocks</summary>
       <div className="mt-2 grid gap-2">{Array.from({length:7},(_,i)=>i+1).map(n=><div key={n} className={'rounded-lg p-2 '+(n===rank?'bg-[#f3d787]':'bg-[#f5f0dc]')}>
