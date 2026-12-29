@@ -23,8 +23,7 @@ function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen
   const [result,setResult]=useState<ReturnType<typeof previewRun>|null>(null);
   const [frame,setFrame]=useState(0), [running,setRunning]=useState(false);
   const parts=design.assembly.filter(isRoverPart), valid=validBlocks(blocks);
-  const tool=parts.find(p=>p.category==='tool');
-  const toolName=tool ? ROVER_PARTS.tool[tool.choice]?.name : 'farm tool';
+  const tools=parts.filter(p=>p.category==='tool');
   const dirty=mode!==design.controller || JSON.stringify(blocks)!==JSON.stringify(cleanBlocks(design.program));
   const preset=presets.findIndex(p=>JSON.stringify(p.blocks)===JSON.stringify(blocks));
   useEffect(()=>{
@@ -46,8 +45,11 @@ function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen
       <p className="font-black">{design.name}</p>
       <p className="text-sm">{ft(verified && !dirty?(design.verification_method==='bench'?'Functional check passed':'Drive test passed'):dirty?'Changes need a new check':'Ready for a functional check')}</p>
     </div>
-    <div className="flex items-center gap-2 rounded-xl bg-[#e0e8c8] p-2">
-      <RoverJobIcon job={tool?.choice??0}/><span className="font-bold">{ft('Fitted tool')} · {ft(toolName)}</span>
+    <div className="grid gap-1 rounded-xl bg-[#e0e8c8] p-2">
+      {tools.map(tool=><div key={tool.choice} className="flex items-center gap-2">
+        <RoverJobIcon job={tool.choice}/><span className="font-bold">{ft('Fitted tool')} · {ft(ROVER_PARTS.tool[tool.choice].name)}</span>
+      </div>)}
+      {tools.length>1 && <p className="text-xs">{ft('Daily dispatch runs harvest, water, then planting. Each job uses fuel.')}</p>}
     </div>
     <fieldset><legend className="mb-1 font-black">{ft('When should it work?')}</legend><div className="grid grid-cols-2 gap-2">
       {[0,3].map(i=><button key={presets[i].name} className={'text-left '+(preset===i?primary:btn)} aria-pressed={preset===i}

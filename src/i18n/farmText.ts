@@ -3,6 +3,10 @@ import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
   'Add parts':'অংশ যোগ করুন','Find a clear spot':'খালি জায়গা খুঁজুন',
+  'Additional farm tools':'অতিরিক্ত কৃষি সরঞ্জাম','Add frame':'ফ্রেম যোগ করুন',
+  'Daily dispatch runs harvest, water, then planting. Each job uses fuel.':'দৈনিক কাজে আগে ফসল কাটা, তারপর পানি দেওয়া ও বীজ লাগানো হয়। প্রতিটি কাজে জ্বালানি লাগে।',
+  'Each extra tool needs a free frame socket. A rover can do more than one job.':'প্রতিটি অতিরিক্ত সরঞ্জামের জন্য খালি ফ্রেম লাগবে। একটি রোভার একাধিক কাজ করতে পারে।',
+  'No free frame socket. Use Arrange parts to change the layout.':'খালি ফ্রেম নেই। অংশ সাজিয়ে বিন্যাস বদলান।',
   'Build again':'আবার তৈরি করুন','Reuse a building from your yard.':'আপনার আঙিনার একটি ভবনের নকশা আবার ব্যবহার করুন।','Basic building':'সাধারণ ভবন',
   'Show whole farm':'পুরো খামার দেখান','Pan map':'মানচিত্র সরান','Move building':'ভবন সরান',
   'Pan / zoom':'সরান / বড় করুন','Done panning':'সরানো শেষ',

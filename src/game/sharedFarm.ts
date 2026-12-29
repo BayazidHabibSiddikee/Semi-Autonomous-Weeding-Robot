@@ -1,5 +1,5 @@
 import rules from '../../godot-farm/farm_rules.json';
-import { isRoverPart, layoutIssue, layoutReady, partCost, starterLayout, type RoverPart } from './roverLayout';
+import { isRoverPart, layoutIssue, layoutReady, partCost, starterLayout, roverSupportedWork, type RoverPart } from './roverLayout';
 import { nearestYard, snapYard, yardValid, type YardPoint } from './farmYard';
 import { cleanBlocks, validBlocks, roverProfile, roverSignature, previewRun, type Block, type Controller } from './roverProgram';
 import { guideStage } from './farmGuide';
@@ -638,13 +638,12 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
         const rover=deployedRover(c,id);
         // An explicit Work block opts this rover into daily dispatch.
         if(!rover?.program.includes('work')) continue;
-        const tool=rover.assembly.find(p=>p.category==='tool');
-        const work=(['water','harvest','plant'] as FarmWork[])[tool?.choice??-1];
-        if(!work) continue;
-        const plan=roverWorkQuote(c,id,work);
-        if(!plan.indices.length) continue;
-        const result=applyFarmAction(c,{type:'roverWork',id,work});
-        if(result.changed) {Object.assign(c,result.data);automated+=plan.indices.length;fuel+=plan.fuelCost;}
+        for(const work of roverSupportedWork(rover.assembly)) {
+          const plan=roverWorkQuote(c,id,work);
+          if(!plan.indices.length) continue;
+          const result=applyFarmAction(c,{type:'roverWork',id,work});
+          if(result.changed) {Object.assign(c,result.data);automated+=plan.indices.length;fuel+=plan.fuelCost;}
+        }
       }
       message = `Day advanced · ${cost} coins upkeep.`+
         (automated ? ` Rovers worked ${automated} plots · ${fuel} fuel coins.` : '');

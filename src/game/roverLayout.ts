@@ -6,6 +6,12 @@ export const ROVER_PARTS = {
 } as const;
 export type Category = keyof typeof ROVER_PARTS;
 export type RoverPart = {category:Category; choice:number; x:number; z:number};
+/** Process ripe crops first, then water, then plant, so a new crop is not watered in the same dispatch. */
+export function roverSupportedWork(parts:RoverPart[]):('harvest'|'water'|'plant')[] {
+  const jobs=['water','harvest','plant'] as const;
+  return (['harvest','water','plant'] as const).filter(work=>
+    parts.some(p=>p.category==='tool' && jobs[p.choice]===work));
+}
 export const CATEGORIES: Category[] = ['frame','drive','sensor','tool'];
 export const CATEGORY_LABELS: Record<Category,string> = {frame:'Frame',drive:'Wheels',sensor:'Sensor',tool:'Farm tool'};
 export function isRoverPart(p: unknown): p is RoverPart {
@@ -72,6 +78,34 @@ export function starterLayout(): RoverPart[] {
   return [{category:'frame',choice:0,x:2,z:1},{category:'drive',choice:0,x:2,z:0},
     {category:'drive',choice:0,x:2,z:2},{category:'sensor',choice:0,x:2,z:1},
     {category:'tool',choice:0,x:2,z:1}];
+}
+
+/** Keep additional tools independent when changing the rover's first tool. */
+export function setPrimaryTool(parts:RoverPart[],choice:number):RoverPart[] {
+  const first=parts.findIndex(p=>p.category==='tool');
+  if(first<0) return parts;
+  const previous=parts[first].choice;
+  const other=parts.findIndex((p,i)=>i!==first && p.category==='tool' && p.choice===choice);
+  return parts.map((p,i)=>i===first?{...p,choice}:i===other?{...p,choice:previous}:p);
+}
+
+/** Find a frame socket for an additional tool, or a connected frame extension. */
+export function extraToolSocket(parts:RoverPart[],choice:number):RoverPart|null {
+  for(const frame of parts.filter(p=>p.category==='frame')) {
+    const tool:RoverPart={category:'tool',choice,x:frame.x,z:frame.z};
+    if(!placementIssue(parts,tool)) return tool;
+  }
+  return null;
+}
+export function extraFrameSocket(parts:RoverPart[]):RoverPart|null {
+  if(parts.filter(p=>p.category==='frame').length>=3) return null;
+  for(const frame of parts.filter(p=>p.category==='frame')) {
+    for(const x of [frame.x+1,frame.x-1]) {
+      const next:RoverPart={category:'frame',choice:frame.choice,x,z:frame.z};
+      if(!placementIssue(parts,next)) return next;
+    }
+  }
+  return null;
 }
 
 // Guided edits keep the complete rover connected while moving one attachment at a time.

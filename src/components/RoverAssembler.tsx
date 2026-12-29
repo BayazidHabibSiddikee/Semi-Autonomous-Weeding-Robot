@@ -4,7 +4,7 @@ import RoverJobIcon from './RoverJobIcon';
 import { useFarmText } from '../i18n/farmText';
 import { roverProfile } from '../game/roverProgram';
 import { CATEGORIES, CATEGORY_LABELS, ROVER_PARTS, layoutReady, partCost, placementIssue,
-  guidedPlacement, removePart, starterLayout, type Category, type RoverPart } from '../game/roverLayout';
+  guidedPlacement, removePart, starterLayout, setPrimaryTool, extraToolSocket, extraFrameSocket, type Category, type RoverPart } from '../game/roverLayout';
 
 const btn='min-h-11 rounded-xl bg-[#e5e9d6] px-3 py-2 font-bold text-[#203829] disabled:opacity-45';
 const active=btn+' !bg-[#edc45e]';
@@ -43,6 +43,32 @@ function RoverLoad({parts,onFix}:{parts:RoverPart[];onFix:(parts:RoverPart[])=>v
         onClick={()=>onFix(f.parts)}>{ft(f.category==='frame'?'Steel frame':'Small wheels')} · {partCost(f.parts)} {ft('coins')}</button>)}</div>
       {!fixes.length && <p>{ft('Remove some attachments or add a frame.')}</p>}</>}
   </div>;
+}
+function ExtraTools({parts,onChange}:{parts:RoverPart[];onChange:(parts:RoverPart[])=>void}) {
+  const ft=useFarmText();
+  const tools=parts.filter(p=>p.category==='tool');
+  if(!tools.length) return null;
+  const primary=tools[0].choice, socket=extraToolSocket(parts,0), frame=extraFrameSocket(parts);
+  return <details className="rounded-xl bg-[#e0e8c8] p-3">
+    <summary className="cursor-pointer font-bold">{ft('Additional farm tools')} · {tools.length-1}/2</summary>
+    <div className="mt-2 grid gap-2">
+      <p className="text-sm">{ft('Each extra tool needs a free frame socket. A rover can do more than one job.')}</p>
+      {['Water crops','Harvest crops','Plant seeds'].map((job,choice)=>{
+        if(choice===primary)return null;
+        const installed=tools.some(t=>t.choice===choice), target=extraToolSocket(parts,choice);
+        return <button key={job} type="button" className={btn} aria-pressed={installed}
+          disabled={!installed && !target} onClick={()=>{
+            if(installed) onChange(parts.filter(p=>!(p.category==='tool' && p.choice===choice)));
+            else if(target) onChange([...parts,target]);
+          }}>{ft(job)} · {installed?ft('Remove'):`+${ROVER_PARTS.tool[choice].cost} ${ft('coins')}`}</button>;
+      })}
+      {new Set(tools.map(t=>t.choice)).size<3 && !socket && <button type="button" className={btn} disabled={!frame}
+        onClick={()=>{if(frame)onChange([...parts,frame]);}}>
+        {ft('Add frame')} {frame && `· +${ROVER_PARTS.frame[frame.choice].cost} ${ft('coins')}`}
+      </button>}
+      {new Set(tools.map(t=>t.choice)).size<3 && !socket && !frame && <p className="text-sm">{ft('No free frame socket. Use Arrange parts to change the layout.')}</p>}
+    </div>
+  </details>;
 }
 export default function RoverAssembler({initialName,initialParts,initialEditId,coins,disabled,onSave,onOpen3D,onProgram}: {
   initialName:string; initialParts:RoverPart[]; initialEditId?:number; coins:number; disabled:boolean;
@@ -96,9 +122,10 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
         <p className="text-sm">{ft('Pick a tool for your rover. You can change any part before buying.')}</p></div>
       <div className="grid gap-2">{['Water crops','Harvest crops','Plant seeds'].map((job,i)=><button key={job}
         className={`flex min-h-12 items-center gap-3 rounded-xl border-2 p-2 text-left font-bold ${selected===i?'border-[#527648] bg-[#e0e8c8]':'border-[#c3d0ab] bg-[#fff8e2]'}`}
-        aria-pressed={selected===i} onClick={()=>{setParts(old=>old.map(p=>p.category==='tool'?{...p,choice:i}:p));}}>
+        aria-pressed={selected===i} onClick={()=>setParts(old=>setPrimaryTool(old,i))}>
         <RoverJobIcon job={i}/><span className="flex-1">{ft(job)}</span><span className="text-xs">{ft(ROVER_PARTS.tool[i].name)}</span>
       </button>)}</div>
+      <ExtraTools parts={parts} onChange={setParts}/>
       <details className="rounded-xl bg-[#e0e8c8] p-3">
         <summary className="cursor-pointer font-bold">{ft('Customize parts')}</summary>
         <div className="mt-3 grid gap-3">
@@ -152,7 +179,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
         <div className="grid gap-2">
           {ROVER_PARTS[current].map((spec,i)=><button key={spec.name} type="button" aria-pressed={selectedChoice===i}
             className={`flex min-h-12 items-center gap-2 rounded-xl border-2 p-3 text-left font-bold ${selectedChoice===i?'border-[#527648] bg-[#e0e8c8]':'border-[#c3d0ab] bg-[#fff8e2]'}`}
-            onClick={()=>setParts(old=>old.map(p=>p.category===current?{...p,choice:i}:p))}>
+            onClick={()=>setParts(old=>current==='tool'?setPrimaryTool(old,i):old.map(p=>p.category===current?{...p,choice:i}:p))}>
             <span className="mr-auto">{ft(spec.name)}<span className="block text-xs font-normal">{ft(partNotes[current][i])}</span></span>
             <span className="text-sm">{ft(`${spec.cost*(current==='drive'?parts.filter(p=>p.category==='drive').length:1)} coins`)}</span>
           </button>)}
@@ -160,6 +187,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
       </> : <>
         <h3 className="text-xl font-black">{ft('Review your rover')}</h3>
         <RoverLoad parts={parts} onFix={setParts}/>
+        <ExtraTools parts={parts} onChange={setParts}/>
         <label className="grid gap-1 font-bold">{ft('Rover name')}
           <input className="rounded-lg border border-[#a9bb8f] bg-white p-2" maxLength={32} value={name} onChange={e=>setName(e.target.value)}/>
         </label>
