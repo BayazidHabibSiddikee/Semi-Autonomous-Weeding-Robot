@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Box, Cpu, RotateCcw, Save, Trash2, CircleDot, Battery, Camera, CircuitBoard } from 'lucide-react';
 import { buildReadiness } from '../game/buildReadiness';
+import { suggestBuildCell, suggestGuidedStep } from '../game/roverBuildPlacement';
 import { careerEconomyStore } from '../services/careerEconomyService';
 import { canSnapAtCell, createStarterSnapGridBlocks, solveSnapGridEngineering, getSnapGridPartMinStage, SNAP_GRID_PART_CATALOG, type SnapGridBlock, type SnapGridPartId } from '../game/snapGridBuilderEngine';
 
@@ -19,6 +20,8 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
  const [part,setPart]=useState<SnapGridPartId>('frame_beam_1u');
  const [remove,setRemove]=useState(false);
  const [moreParts,setMoreParts]=useState(false);
+ const [manual,setManual]=useState(false);
+ const [guideUnlock,setGuideUnlock]=useState(false);
  const [buying,setBuying]=useState(false);
  const [layer,setLayer]=useState(1);
  const [rotation,setRotation]=useState<0|1|2|3>(0);
@@ -37,8 +40,22 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
  const requiredStage=getSnapGridPartMinStage(part);
  const checks=useMemo(()=>buildReadiness(blocks,solveSnapGridEngineering(blocks),snap.career.unlockedParts,'harvest'),[blocks,snap.career.unlockedParts]);
  const nextCheck=checks.find(check=>!check.passed);
- const suggestedPart=[...parts,...expandedParts].find(item=>item.id===nextCheck?.partId);
+ const guideStep=useMemo(()=>nextCheck ? suggestGuidedStep(blocks) : null,[blocks,!!nextCheck]);
+ const suggestedId=guideStep?.part ?? nextCheck?.partId;
+ const suggestedPart=[...parts,...expandedParts].find(item=>item.id===suggestedId);
+ const suggestedCell=useMemo(()=>guideStep?.cell ?? (suggestedId ? suggestBuildCell(blocks,suggestedId) : null),[blocks,guideStep,suggestedId]);
  function edit(next:SnapGridBlock[]) {setHistory(h=>[...h.slice(-31),blocks]);setBlocks(next);setSaved(false);setDirty(true);}
+ function addSuggested() {
+  if(!suggestedPart)return;
+  if(!snap.career.unlockedParts.includes(suggestedPart.id)) {
+   setPart(suggestedPart.id);setGuideUnlock(true);return;
+  }
+  if(!suggestedCell || blocks.length>=64)return;
+  const {x,y,z}=suggestedCell;
+  if(!canSnapAtCell(blocks,x,y,z).ok)return;
+  edit([...blocks,{id:crypto.randomUUID(),partId:suggestedPart.id,gx:x,gy:y,gz:z,rotY90:0}]);
+  setGuideUnlock(false);setMessage(suggestedPart.label+' attached.'); 
+ }
  function place(x:number,z:number) {
   const existing=blocks.find(b=>b.gx===x&&b.gz===z&&b.gy===layer);
   if(remove) {
@@ -88,21 +105,44 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
     <button autoFocus className="rounded-xl bg-white px-4 py-2 font-bold" onClick={()=>{if(!dirty || window.confirm('Discard your unsaved changes?')) onClose();}} aria-label="Close builder">✕</button></div>
    <label className="my-3 block text-sm font-bold">Your designs <select aria-label="Your designs" value={designId ?? ''} onChange={e=>openDesign(e.target.value)} className="ml-2 max-w-[70%] rounded-lg border bg-white p-2"><option value="">New rover</option>{snap.designs.filter(supported).map(d=><option key={d.designId} value={d.designId}>{d.name}</option>)}</select></label>
    <div className="my-2 flex flex-wrap items-center justify-between gap-2">
-    <p className="text-sm">Pick and rotate a part, then tap a glowing square to attach it.</p>
+    <p className="text-sm">{manual?'Pick a part, then tap a square to attach it.':'Build one part at a time. You choose what to add.'}</p>
     <button onClick={useStarter} className="rounded-xl bg-[#f4cf71] px-3 py-2 text-sm font-bold">Start with a rover</button>
    </div>
+   <div className="mb-3 flex gap-2" aria-label="Builder mode">
+    <button aria-pressed={!manual} onClick={()=>{setManual(false);setGuideUnlock(false);}} className={`rounded-xl px-3 py-2 font-bold ${!manual?'bg-[#28743b] text-white':'bg-white'}`}>Guided</button>
+    <button aria-pressed={manual} onClick={()=>{setManual(true);setGuideUnlock(false);}} className={`rounded-xl px-3 py-2 font-bold ${manual?'bg-[#28743b] text-white':'bg-white'}`}>Place manually</button>
+   </div>
+   {!manual && <section className="mb-3 grid gap-2 rounded-2xl border-2 border-[#a9bd83] bg-[#e2efc8] p-3" aria-label="Guided assembly">
+    <div className="flex items-center justify-between gap-2">
+     <p className="text-xs font-bold uppercase tracking-widest text-[#547345]">Assembly guide</p>
+     <span className="text-xs font-bold">{checks.filter(c=>c.passed).length}/{checks.length} checks</span>
+    </div>
+    <div className="h-2 overflow-hidden rounded-full bg-[#c4d6a8]" aria-hidden="true">
+     <div className="h-full rounded-full bg-[#28743b]" style={{width:`${checks.filter(c=>c.passed).length/checks.length*100}%`}}/>
+    </div>
+    <h3 className="text-xl font-black">{suggestedPart ? 'Next: '+suggestedPart.label : nextCheck?.title ?? 'Ready for a field tryout'}</h3>
+    <p className="text-sm">{guideStep ? 'Suggested layout. Add the highlighted part or switch to manual placement.' : nextCheck?.detail ?? 'Save your design, then try it in the field.'}</p>
+    {suggestedPart && <button type="button" onClick={addSuggested}
+      disabled={blocks.length>=64 || (!suggestedCell && snap.career.unlockedParts.includes(suggestedPart.id))}
+      className="min-h-11 rounded-xl bg-[#edc45e] px-4 py-2 font-bold disabled:opacity-50">
+      {snap.career.unlockedParts.includes(suggestedPart.id)?'Add '+suggestedPart.label:'Unlock '+suggestedPart.label} →
+    </button>}
+    {!suggestedCell && suggestedPart && <p className="text-sm">Use manual placement to expand the assembly.</p>}
+   </section>}
+   {manual && <>
    <div className="mb-3 flex flex-wrap items-center gap-2 text-sm"><span className="font-bold">Height</span>{[0,1,2,3].map(h=><button key={h} aria-pressed={layer===h} onClick={()=>setLayer(h)} className={`rounded-lg px-3 py-1 font-bold ${layer===h?'bg-[#28743b] text-white':'bg-white'}`}>{h+1}</button>)}<button type="button" className="ml-auto rounded-lg bg-white px-3 py-2 font-bold" onClick={()=>setRotation(((rotation+1)%4) as 0|1|2|3)} aria-label={`Rotate selected part, currently ${rotation*90} degrees`}>Rotate · {rotation*90}°</button></div>
-   <section className="mb-3 flex flex-wrap items-center gap-2 rounded-xl bg-white p-3 text-sm" aria-label="Selected part">
+   </>}
+   {(manual || guideUnlock) && <section className="mb-3 flex flex-wrap items-center gap-2 rounded-xl bg-white p-3 text-sm" aria-label="Selected part">
     <div className="min-w-0 flex-1"><p className="font-bold">{selectedSpec.shortName} {unlocked?'· Owned':`· ${selectedSpec.costFc} coins`}</p>
      <p className="text-xs text-[#52694b]">{selectedSpec.description}</p>
      {!unlocked && requiredStage>snap.career.farmStage && <p className="text-xs font-semibold text-amber-800">Requires farm stage {requiredStage}.</p>}
      {!unlocked && snap.career.coins<selectedSpec.costFc && <p className="text-xs font-semibold text-amber-800">Need {selectedSpec.costFc-snap.career.coins} more coins.</p>}
     </div>
     {!unlocked && <button disabled={buying || requiredStage>snap.career.farmStage || snap.career.coins<selectedSpec.costFc} className="rounded-lg bg-[#f4cf71] px-3 py-2 font-bold disabled:opacity-45" onClick={async()=>{
-     setBuying(true);try{const r=await careerEconomyStore.buyPart(part);setMessage(r.ok?'Part unlocked.':r.reason ?? 'Cannot buy part.');}finally{setBuying(false);}
+     setBuying(true);try{const r=await careerEconomyStore.buyPart(part);setMessage(r.ok?'Part unlocked.':r.reason ?? 'Cannot buy part.');if(r.ok)setGuideUnlock(false);}finally{setBuying(false);}
     }}>Unlock</button>}
-   </section>
-   <div className="grid gap-4 sm:grid-cols-[1fr_175px]">
+   </section>}
+   {manual && <div className="grid gap-4 sm:grid-cols-[1fr_175px]">
     <div className="order-2 rounded-2xl border-4 border-[#7b9b59] bg-[#aacb79] p-2 sm:order-1">
      <div className="grid grid-cols-7 gap-1">
       {Array.from({length:49},(_,i)=>{
@@ -123,8 +163,8 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
      {palette.map(p=><button key={p.id} onClick={()=>{setPart(p.id);setRemove(false);}} className={`flex shrink-0 items-center gap-2 rounded-xl border-2 px-3 py-2 text-left text-sm font-bold sm:w-full ${part===p.id&&!remove?'border-[#28743b] bg-[#e2efc8]':'border-transparent bg-white'}`}><p.icon size={19}/>{p.label}{!snap.career.unlockedParts.includes(p.id)&&' 🔒'}</button>)}
      <button type="button" onClick={()=>setMoreParts(!moreParts)} className="shrink-0 rounded-xl border border-[#93ac79] bg-white px-3 py-2 text-sm font-bold sm:w-full">{moreParts?'Fewer parts':'More parts'}</button>
     </div>
-   </div>
-   <svg viewBox="0 0 320 150" className="mt-3 h-32 w-full rounded-xl bg-[#dfe9cc]" aria-label="Live three dimensional design preview">
+   </div>}
+   <svg viewBox="0 0 320 150" className="mt-3 h-40 w-full rounded-xl bg-[#dfe9cc]" role="img" aria-label="Live design preview">
    {[...blocks].sort((a,b)=>(a.gx+a.gz+a.gy*2)-(b.gx+b.gz+b.gy*2)).map(b=>{
     const x=160+(b.gx-b.gz)*17, y=74+(b.gx+b.gz)*8-(b.gy-1)*16;
     const color=SNAP_GRID_PART_CATALOG[b.partId]?.colorHex ?? '#d3a550';
@@ -134,15 +174,25 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
      <path d="M-17 0 L0 -8 L17 0 L0 8Z" fill={color}/>
     </g>;
    })}
+   {!manual && suggestedCell && suggestedPart && snap.career.unlockedParts.includes(suggestedPart.id) && (()=>{
+    const {x:gx,y:gy,z:gz}=suggestedCell;
+    const x=160+(gx-gz)*17,y=74+(gx+gz)*8-(gy-1)*16;
+    return <g transform={`translate(${x} ${y})`} fill="#f4cf71" fillOpacity=".65" stroke="#916018" strokeWidth="1.5" strokeDasharray="3 2">
+     <path d="M-17 0 L0 8 L0 24 L-17 16Z"/><path d="M0 8 L17 0 L17 16 L0 24Z"/>
+     <path d="M-17 0 L0 -8 L17 0 L0 8Z"/>
+    </g>;
+   })()}
   </svg>
-  <div className="mt-3 rounded-xl bg-white p-3 text-sm" aria-label="Rover readiness">
+  {!manual && suggestedCell && suggestedPart && snap.career.unlockedParts.includes(suggestedPart.id) &&
+   <p className="text-center text-xs font-semibold text-[#52694b]">Gold shows where the next part will attach.</p>}
+  {manual && <div className="mt-3 rounded-xl bg-white p-3 text-sm" aria-label="Rover readiness">
    <p className="font-bold">{nextCheck ? 'Next step: '+nextCheck.title : 'Ready for a field tryout'}</p>
    <p className="mt-1 text-[#52694b]">{nextCheck ? nextCheck.detail : 'Your design meets the basic assembly checks. Test and program it in the simulator.'}</p>
    {suggestedPart && <button type="button" className="mt-2 rounded-lg bg-[#e2efc8] px-3 py-2 font-bold text-[#174D36]" onClick={()=>{
     setPart(suggestedPart.id);setRemove(false);if(!parts.some(p=>p.id===suggestedPart.id))setMoreParts(true);
     setMessage(snap.career.unlockedParts.includes(suggestedPart.id) ? `${suggestedPart.label} selected. Tap a glowing square.` : `${suggestedPart.label} selected. Unlock it in the parts list.`);
    }}>Select {suggestedPart.label}</button>}
-  </div>
+  </div>}
   <p role="status" className="my-3 text-sm font-semibold">{message}</p>
   {saved && <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-[#e2efc8] p-3 text-sm">
    <span className="flex-1">Your rover is saved. Open Robot Studio to inspect and program it.</span>
@@ -155,7 +205,7 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
    <button onClick={()=>{if(designId) careerEconomyStore.selectActiveBotDesign(designId);onOpenStudio();}} className="rounded-lg bg-[#174D36] px-4 py-2 font-bold text-white">Open Robot Studio</button>
   </div>}
    <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-wrap gap-2 border-t border-[#c5d5af] bg-[#f8f5e7] p-3 shadow-[0_-4px_12px_#283d1b18]">
-    <button className="rounded-xl bg-white px-3 py-2" onClick={()=>setRemove(!remove)} aria-pressed={remove}><Trash2 size={17} className="inline"/> {remove?'Finish removing':'Remove'}</button>
+    <button className="rounded-xl bg-white px-3 py-2" onClick={()=>{setManual(true);setRemove(manual?!remove:true);setGuideUnlock(false);}} aria-pressed={manual && remove}><Trash2 size={17} className="inline"/> {manual && remove?'Finish removing':'Remove'}</button>
     <button className="rounded-xl bg-white px-3 py-2 disabled:opacity-40" disabled={!history.length} onClick={()=>{setBlocks(history[history.length-1]);setHistory(history.slice(0,-1));setSaved(false);setDirty(true);}}><RotateCcw size={17} className="inline"/> Undo</button>
     <input aria-label="Design name" value={name} maxLength={64} onChange={e=>{setName(e.target.value);setSaved(false);setDirty(true);}} className="min-w-0 flex-1 rounded-xl border border-[#b7c9a0] bg-white px-3"/>
     <button disabled={saved||blocks.length<2||!name.trim()} onClick={save} className="rounded-xl bg-[#28743b] px-4 py-2 font-bold text-white disabled:opacity-50"><Save size={17} className="inline"/> {saved?'Saved':'Save design'}</button>
