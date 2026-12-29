@@ -12618,6 +12618,26 @@ func _show_drive_report(distance: float, success: bool, reading: String) -> void
 	if drive_for_contract:
 		var gap: String = career.contract_fit(quick_contract_id)
 		overlay_body.add_child(_catalog_label("Buyer: " + (gap if not gap.is_empty() else "Design meets the job requirements.")))
+	# A drive can pass without a work tool. Guide the player to the missing
+	# part before asking them to test the changed design again.
+	var needs_tool := false
+	if success and not drive_for_contract:
+		needs_tool = true
+		for part in career.assembly:
+			if part.category == "tool":
+				needs_tool = false
+				break
+		if needs_tool:
+			overlay_body.add_child(_catalog_label("The rover drives and scans. Add a farm tool before deploying it."))
+			var add_tool := _button("Add farm tool")
+			add_tool.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+			add_tool.pressed.connect(func() -> void:
+				_close_workshop()
+				_open_workshop(false)
+				quick_hub = false
+				_fill_workshop()
+			)
+			overlay_body.add_child(add_tool)
 	if success and not drive_for_contract and career.can_deploy():
 		var deployed := career.active_design_id in career.fleet_ids
 		var matches := deployed and career.deployment_matches()
@@ -12696,7 +12716,11 @@ func _show_drive_report(distance: float, success: bool, reading: String) -> void
 		metrics.add_child(_catalog_label(_balance_summary(drive_profile)))
 	if not success and not drive_for_contract and (overloaded or unstable or not detected):
 		return
-	var workshop_link := _button("Return to buyer" if drive_for_contract else "Edit machine")
+	if needs_tool:
+		return
+	var workshop_link := _button("Return to buyer" if drive_for_contract else "Edit rover")
+	if success and drive_for_contract:
+		workshop_link.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	workshop_link.pressed.connect(func() -> void:
 		var resume_buyer := drive_for_contract
 		drive_for_contract = false
