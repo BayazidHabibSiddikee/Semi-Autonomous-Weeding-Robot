@@ -2940,7 +2940,7 @@ func _yard_marker(parent: Node3D, at: Vector3, state: String, ground: bool = tru
 		parent.add_child(surface)
 
 func _draw_buildings() -> void:
-	var key := JSON.stringify(career.buildings) + str(career.level()) + str(career.yard_expansions)
+	var key := JSON.stringify(career.buildings) + str(career.level()) + str(career.yard_expansions) + JSON.stringify(career.blend_lots)
 	if key == building_key:
 		return
 	building_key = key
@@ -2973,9 +2973,13 @@ func _draw_buildings() -> void:
 			label.outline_modulate = Color("#34432d")
 			label.position = at + Vector3.UP*0.18
 			yard_markers_root.add_child(label)
+	var displayed_products := false
 	for item in career.buildings:
 		var days_left := int(item.get("days_left",0))
 		var model := Buildings.scaffold() if days_left > 0 else Buildings.create(str(item.kind),str(item.get("paint","original")))
+		if str(item.kind) == "workshop" and days_left == 0 and not displayed_products and not career.blend_lots.is_empty():
+			Buildings.add_product_display(model,career.blend_lots)
+			displayed_products = true
 		model.position = _yard_world(career.building_position(int(item.slot)))
 		model.rotation.y = float(item.rotation) * PI/2.0
 		building_root.add_child(model)

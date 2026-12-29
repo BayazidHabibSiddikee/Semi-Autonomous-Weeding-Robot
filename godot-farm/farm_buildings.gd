@@ -2,6 +2,25 @@ extends RefCounted
 ## Low polygon structures shared by the farm and the placement preview.
 const Models := preload("res://farm_models.gd")
 
+## A small crate of finished jars at the workshop entrance.
+static func add_product_display(root: Node3D, lots: Array) -> void:
+	if lots.is_empty():
+		return
+	var wood := Models.material(Color("#a77b43"),0.9)
+	var lid := Models.material(Color("#bf9a51"),0.48,0.35)
+	var colors := [Color("#c94b32"),Color("#779c3c"),Color("#dbab3b")]
+	Models.box(root,Vector3(0.75,0.10,0.36),Vector3(0,0.13,0.91),wood)
+	for i in range(mini(3,lots.size())):
+		var mix: Array = lots[i].get("mix",[1,0,0])
+		var crop := 0
+		for j in range(1,mini(3,mix.size())):
+			if int(mix[j]) > int(mix[crop]):
+				crop = j
+		var x := -0.24+float(i)*0.24
+		var body := Models.material(colors[crop],0.32)
+		Models.cylinder(root,0.085,0.22,Vector3(x,0.29,0.91),body)
+		Models.cylinder(root,0.09,0.045,Vector3(x,0.42,0.91),lid)
+
 static func scaffold() -> Node3D:
 	var root := Node3D.new()
 	var concrete := Models.surface(Models.material(Color("#b7b5a7"),0.92),"track-gravel.png","track-normal.png",0.35)
