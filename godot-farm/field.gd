@@ -170,6 +170,9 @@ var quick_notice := ""
 var quick_rover_picker := false
 var quick_hub := true
 var quick_contracts := false
+var blend_notice := ""
+var blend_draft_name := "Farm blend"
+var blend_draft_mix: Array = [1,1,0]
 var quick_sale := false
 var quick_contract_id := "water_basic"
 var drive_for_contract := false
@@ -1206,6 +1209,13 @@ func _fill_market() -> void:
 		_open_crop_orders()
 	)
 	overlay_body.add_child(orders)
+	if career.has_building("workshop") or not career.blend_lots.is_empty():
+		var blends := _button("Produce workshop")
+		blends.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_blend_workshop()
+		)
+		overlay_body.add_child(blends)
 	if career.holding_delivery():
 		overlay_body.add_child(_catalog_label("Market sales use your stored order crops too. Deliver the order first to keep its premium."))
 	var total: Dictionary = career.sale_quote()
@@ -1233,6 +1243,95 @@ func _fill_market() -> void:
 			sell_crop.pressed.connect(func() -> void: _sell_from_market(crop))
 			card.add_child(sell_crop)
 	overlay_body.add_child(_catalog_label("Estimates use current buildings and debt. Advancing the day also incurs farm expenses."))
+
+func _open_blend_workshop() -> void:
+	if not _open_panel("Produce workshop"):
+		return
+	blend_notice = ""
+	blend_draft_name = career.blend_name
+	blend_draft_mix = career.blend_mix.duplicate()
+	_fill_blend_workshop()
+
+func _fill_blend_workshop() -> void:
+	_clear(overlay_body)
+	if not blend_notice.is_empty():
+		var feedback := _catalog_label(blend_notice)
+		feedback.add_theme_color_override("font_color",Color("#365c38"))
+		overlay_body.add_child(feedback)
+	if career.has_building("workshop"):
+		overlay_body.add_child(_catalog_label("Create a blend · choose at least two crops, up to six crates."))
+		var name_field := LineEdit.new()
+		name_field.placeholder_text = "Name your blend"
+		name_field.max_length = 24
+		name_field.text = blend_draft_name
+		name_field.text_changed.connect(func(value: String) -> void: blend_draft_name = value)
+		overlay_body.add_child(name_field)
+		for crop in range(Career.CROP_NAMES.size()):
+			var row := HBoxContainer.new()
+			overlay_body.add_child(row)
+			var label := _catalog_label("%s · %d available" % [Career.CROP_NAMES[crop],career.blend_available(crop)])
+			label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(label)
+			var less := _button("−")
+			less.disabled = int(blend_draft_mix[crop]) <= 0
+			less.pressed.connect(func() -> void:
+				blend_draft_mix[crop] = int(blend_draft_mix[crop])-1
+				_fill_blend_workshop()
+			)
+			row.add_child(less)
+			row.add_child(_catalog_label(str(blend_draft_mix[crop])))
+			var more := _button("+")
+			more.disabled = int(blend_draft_mix[crop]) >= 3 or int(blend_draft_mix[crop]) >= career.blend_available(crop) or _blend_draft_units() >= Career.MAX_BLEND_UNITS
+			more.pressed.connect(func() -> void:
+				blend_draft_mix[crop] = int(blend_draft_mix[crop])+1
+				_fill_blend_workshop()
+			)
+			row.add_child(more)
+		var quote: Dictionary = career.blend_quote(blend_draft_mix)
+		if not quote.is_empty():
+			overlay_body.add_child(_catalog_label("Processing: %d coins · Estimated sale: %d after tax and debt." % [quote.fee,quote.sale.net]))
+			if not bool(quote.available):
+				overlay_body.add_child(_catalog_label("Harvest more crops or reduce the mix. Delivery crops are reserved."))
+		var make := _button("Make batch")
+		make.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		make.disabled = quote.is_empty() or not bool(quote.get("available",false)) or career.coins < int(quote.get("fee",0)) or career.blend_lots.size() >= Career.MAX_BLEND_LOTS
+		make.pressed.connect(func() -> void:
+			var note: String = career.make_blend(blend_draft_name,blend_draft_mix)
+			blend_notice = note
+			career.save_game()
+			_refresh(note)
+			_fill_blend_workshop()
+		)
+		overlay_body.add_child(make)
+		if career.blend_lots.size() >= Career.MAX_BLEND_LOTS:
+			overlay_body.add_child(_catalog_label("Storage full. Sell a batch first."))
+	else:
+		overlay_body.add_child(_catalog_label("Build a produce workshop to make new blends."))
+	if not career.blend_lots.is_empty():
+		overlay_body.add_child(_catalog_label("Finished batches · %d/%d" % [career.blend_lots.size(),Career.MAX_BLEND_LOTS]))
+		for index in range(career.blend_lots.size()):
+			var lot: Dictionary = career.blend_lots[index]
+			var sale: Dictionary = career.settle_sale(int(lot.gross),int(lot.units))
+			var ingredients: Array[String] = []
+			for crop in range(Career.CROP_NAMES.size()):
+				if int(lot.mix[crop]) > 0:
+					ingredients.append("%d %s" % [int(lot.mix[crop]),Career.CROP_NAMES[crop]])
+			overlay_body.add_child(_catalog_label("%s · %s" % [lot.name,", ".join(ingredients)]))
+			var sell := _button("Sell batch · %d coins" % int(sale.net))
+			sell.pressed.connect(func() -> void:
+				var note: String = career.sell_blend(index)
+				blend_notice = note
+				career.save_game()
+				_refresh(note)
+				_fill_blend_workshop()
+			)
+			overlay_body.add_child(sell)
+
+func _blend_draft_units() -> int:
+	var units := 0
+	for amount in blend_draft_mix:
+		units += int(amount)
+	return units
 
 func _sell_from_market(crop: int = -1) -> void:
 	var note: String = career.sell(crop)
@@ -2556,6 +2655,13 @@ func _fill_build_catalog() -> void:
 				)
 				row.add_child(cancel)
 				continue
+			if kind == "workshop":
+				var make := _button("Make products")
+				make.pressed.connect(func() -> void:
+					_close_workshop()
+					_open_blend_workshop()
+				)
+				row.add_child(make)
 			var customize := _button("Customize")
 			customize.pressed.connect(func() -> void:
 				_close_workshop()

@@ -10,7 +10,8 @@ const MACHINES := {"pump":60,"harvester":95}
 const BUILDINGS := {
 	"irrigation":{"name":"Irrigation station","cost":60,"level":2,"effect":"Water every planted plot."},
 	"harvest":{"name":"Harvest shed","cost":95,"level":2,"effect":"Harvest every ripe plot."},
-	"silo":{"name":"Grain silo","cost":75,"level":3,"effect":"Earn 10% more on crop sales."}
+	"silo":{"name":"Grain silo","cost":75,"level":3,"effect":"Earn 10% more on crop sales."},
+	"workshop":{"name":"Produce workshop","cost":90,"level":3,"effect":"Make and sell your own crop blends."}
 }
 const BUILD_MODULES := {
 	"irrigation": {
@@ -21,6 +22,8 @@ const BUILD_MODULES := {
 		"sorter":{"name":"Sorter","cost":40,"effect":"Add 3% to crop sales, up to 50% total bonus."}},
 	"silo": {
 		"dryer":{"name":"Drying fan","cost":35,"effect":"Add 3% to crop sales, up to 50% total bonus."},
+		"solar":{"name":"Solar panel","cost":25,"effect":"Reduce upkeep by 8%, at least 1 coin."}},
+	"workshop": {
 		"solar":{"name":"Solar panel","cost":25,"effect":"Reduce upkeep by 8%, at least 1 coin."}}
 }
 const BUILD_SLOTS := 8
@@ -547,6 +550,88 @@ func sell(crop: int = -1) -> String:
 	lesson_event("sell")
 	return "Sold %d crate(s): +%d coins after %d tax and %d debt." % [count,quote.net,quote.tax,quote.repayment]
 
+## A batch is made from actual stored crops and keeps its quoted market value.
+const MAX_BLEND_LOTS := 12
+const MAX_BLEND_UNITS := 6
+var blend_lots: Array = []
+var blend_name := "Farm blend"
+var blend_mix: Array = [1,1,0]
+
+func blend_available(crop: int) -> int:
+	if crop < 0 or crop >= CROP_NAMES.size():
+		return 0
+	var stock := maxi(0,int(crop_stock.get(str(crop),0)))
+	if not crop_delivery.is_empty() and int(crop_delivery.crop) == crop:
+		stock -= mini(stock,int(crop_delivery.units))
+	return stock
+
+func blend_quote(mix: Array) -> Dictionary:
+	if mix.size() != CROP_NAMES.size():
+		return {}
+	var units := 0
+	var types := 0
+	var value := 0.0
+	var available := true
+	for crop in range(mix.size()):
+		var amount := int(mix[crop])
+		if amount < 0 or amount > 3 or float(mix[crop]) != float(amount):
+			return {}
+		units += amount
+		if amount > 0:
+			types += 1
+			value += market_unit_price(crop)*amount
+			available = available and blend_available(crop) >= amount
+	if units < 2 or units > MAX_BLEND_UNITS or types < 2:
+		return {}
+	var level_value := building_level("workshop")
+	var fee := units*(2 if level_value >= 2 else 3)
+	var gross := ceili((value+fee)*(1.35 if level_value >= 3 else 1.25))
+	return {"units":units,"fee":fee,"gross":gross,"available":available,"sale":settle_sale(gross,units)}
+
+func make_blend(title: String, mix: Array) -> String:
+	if not has_building("workshop"):
+		return "Build a produce workshop first."
+	if blend_lots.size() >= MAX_BLEND_LOTS:
+		return "Sell a batch to free storage."
+	var quote := blend_quote(mix)
+	if quote.is_empty():
+		return "Choose at least two crops, up to six crates total."
+	if not bool(quote.available) or crates < int(quote.units):
+		return "Harvest more unreserved crops first."
+	if coins < int(quote.fee):
+		return "Need %d more coins for processing." % (int(quote.fee)-coins)
+	var name_value := title.strip_edges().left(24)
+	if name_value.is_empty():
+		name_value = "Farm blend"
+	coins -= int(quote.fee)
+	for crop in range(mix.size()):
+		crop_stock[str(crop)] = maxi(0,int(crop_stock.get(str(crop),0))-int(mix[crop]))
+	crates -= int(quote.units)
+	blend_name = name_value
+	blend_mix = mix.duplicate()
+	blend_lots.append({"name":name_value,"mix":mix.duplicate(),"units":int(quote.units),
+		"gross":int(quote.gross),"fee":int(quote.fee),"day":day})
+	return "%s made. Sell it from the workshop." % name_value
+
+func sell_blend(index: int) -> String:
+	if index < 0 or index >= blend_lots.size():
+		return "Batch not found."
+	var lot: Dictionary = blend_lots[index]
+	var quote := settle_sale(int(lot.gross),int(lot.units))
+	coins += int(quote.net)
+	debt -= int(quote.repayment)
+	sales += int(lot.units)
+	lesson_event("sell")
+	blend_lots.remove_at(index)
+	return "Sold %s for %d coins after tax and debt." % [lot.name,quote.net]
+
+func clean_blend_mix(value: Variant) -> Array:
+	var result: Array = [0,0,0]
+	if value is Array and value.size() == CROP_NAMES.size():
+		for crop in range(result.size()):
+			result[crop] = clampi(int(value[crop]),0,3)
+	return result
+
 ## Offers lock their gross price and quantity when accepted. Building bonuses
 ## apply to market sales; delivery premiums are paid by the buyer instead.
 func delivery_offer(crop: int) -> Dictionary:
@@ -1043,6 +1128,8 @@ func building_effect(kind: String, level_value: int) -> String:
 			return ["Harvest all ripe plots.","Collect ripe crops when advancing the day.","Earn one extra crate per harvested plot."][level_value-1]
 		"silo":
 			return ["Add 10% to crop sales.","Add 15% to crop sales.","Add 20% to crop sales."][level_value-1]
+		"workshop":
+			return ["Make custom crop blends.","Reduce processing fees to 2 coins per crate.","Increase blend sale markup to 35%."][level_value-1]
 	return ""
 
 func has_farm_machine(kind: String) -> bool:
@@ -1502,6 +1589,9 @@ func save_game() -> void:
 	var data := {"version":4,"rank_floor":rank_floor,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"fleet_snapshots":fleet_snapshots,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
 	data["production_order"] = production_order
 	data["product_receipts"] = product_receipts
+	data["blend_lots"] = blend_lots
+	data["blend_name"] = blend_name
+	data["blend_mix"] = blend_mix
 	data["crop_delivery"] = crop_delivery
 	data["delivery_next_day"] = delivery_next_day
 	data["yard_expansions"] = yard_expansions
@@ -1582,6 +1672,31 @@ func load_game() -> void:
 				if not receipt.is_empty():
 					product_receipts.append(receipt)
 				if product_receipts.size() >= MAX_PRODUCT_RECEIPTS:
+					break
+		blend_name = str(data.get("blend_name","Farm blend")).strip_edges().left(24)
+		if blend_name.is_empty():
+			blend_name = "Farm blend"
+		blend_mix = clean_blend_mix(data.get("blend_mix",[1,1,0]))
+		blend_lots = []
+		var saved_blends: Variant = data.get("blend_lots",[])
+		if saved_blends is Array:
+			for lot in saved_blends:
+				if not lot is Dictionary:
+					continue
+				var mix := clean_blend_mix(lot.get("mix",[]))
+				var units := 0
+				var types := 0
+				for amount in mix:
+					units += int(amount)
+					if int(amount) > 0:
+						types += 1
+				var gross := int(lot.get("gross",0))
+				if units < 2 or units > MAX_BLEND_UNITS or types < 2 or gross <= 0 or gross > 2000:
+					continue
+				blend_lots.append({"name":str(lot.get("name","Farm blend")).strip_edges().left(24),
+					"mix":mix,"units":units,"gross":gross,"fee":clampi(int(lot.get("fee",0)),0,18),
+					"day":clampi(int(lot.get("day",1)),1,day)})
+				if blend_lots.size() >= MAX_BLEND_LOTS:
 					break
 		plots = loaded_plots
 		plot_crops = []

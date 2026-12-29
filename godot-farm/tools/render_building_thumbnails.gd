@@ -28,7 +28,7 @@ func render() -> void:
 	viewport.add_child(camera)
 	camera.look_at(Vector3(0,0.75,0))
 	camera.current = true
-	for kind in ["irrigation","harvest","silo"]:
+	for kind in ["irrigation","harvest","silo","workshop"]:
 		var model := Buildings.create(kind)
 		viewport.add_child(model)
 		await RenderingServer.frame_post_draw

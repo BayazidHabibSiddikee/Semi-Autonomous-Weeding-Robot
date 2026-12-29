@@ -100,4 +100,19 @@ static func create(kind: String, finish: String = "original") -> Node3D:
 			mesh.position.y = 1.83
 			root.add_child(mesh)
 			Models.box(root,Vector3(0.25,0.35,0.16),Vector3(0,0.35,0.63),trim)
+		"workshop":
+			# Open sided packing shed with a mixing drum and a loading table.
+			for x in [-0.78,0.78]:
+				for z in [-0.66,0.66]:
+					Models.box(root,Vector3(0.09,1.32,0.09),Vector3(x,0.72,z),trim)
+			var roof_panel := Models.box(root,Vector3(1.95,0.12,1.82),Vector3(0,1.43,0),roof)
+			roof_panel.rotation.z = 0.10
+			Models.cylinder(root,0.33,0.79,Vector3(-0.37,0.48,-0.15),blue)
+			Models.cylinder(root,0.35,0.06,Vector3(-0.37,0.89,-0.15),steel)
+			Models.cylinder(root,0.13,0.10,Vector3(-0.37,0.97,-0.15),accent)
+			Models.box(root,Vector3(0.70,0.12,1.20),Vector3(0.42,0.50,0),wood)
+			for z in [-0.43,0.43]:
+				Models.box(root,Vector3(0.09,0.40,0.09),Vector3(0.42,0.27,z),steel)
+			Models.box(root,Vector3(0.38,0.25,0.43),Vector3(0.42,0.68,0.21),accent)
+
 	return root
