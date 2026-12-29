@@ -3,6 +3,7 @@ import { blendSettlement, buildingLevel, CROPS, type FarmAction, type FarmCareer
 import CropMarket from './CropMarket';
 import BlendWorkshop from './BlendWorkshop';
 import BlendPreview from './BlendPreview';
+import { useFarmText } from '../i18n/farmText';
 
 const tab='min-h-11 flex-1 rounded-xl bg-[#e5e9d6] px-2 font-bold text-[#203829]';
 type Section='crops'|'products'|'workshop';
@@ -10,30 +11,31 @@ type Section='crops'|'products'|'workshop';
 export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,initialSection}: {
   career:FarmCareer;disabled:boolean;onAction:(action:FarmAction)=>boolean;onBuildWorkshop:()=>void;initialSection?:Section;
 }) {
+  const ft=useFarmText();
   const lots=career.blend_lots??[], workshop=buildingLevel(career,'workshop')>0;
   const pending=career.buildings.some(b=>b.kind==='workshop' && (b.days_left??0)>0);
   const [section,setSection]=useState<Section>(()=>initialSection??(lots.length?'products':'crops'));
   return <div className="grid gap-3">
     <nav className="flex gap-1" aria-label="Market sections">
       {([['crops','Crops'],['products',`Products · ${lots.length}`],['workshop','Make']] as const).map(([id,label])=><button key={id}
-        className={tab+(section===id?' !bg-[#edc45e]':'')} aria-pressed={section===id} onClick={()=>setSection(id)}>{label}</button>)}
+        className={tab+(section===id?' !bg-[#edc45e]':'')} aria-pressed={section===id} onClick={()=>setSection(id)}>{ft(label)}</button>)}
     </nav>
     {section==='crops' && <CropMarket career={career} disabled={disabled} onSell={units=>onAction({type:'marketSell',units})}/>}
     {section==='products' && <>
-      <h3 className="text-xl font-black">Finished products</h3>
-      {!lots.length && <p className="rounded-xl bg-[#e0e8c8] p-3">Your finished batches will appear here.</p>}
+      <h3 className="text-xl font-black">{ft('Finished products')}</h3>
+      {!lots.length && <p className="rounded-xl bg-[#e0e8c8] p-3">{ft('Your finished batches will appear here.')}</p>}
       {lots.map((lot,i)=>{const quote=blendSettlement(career,lot.gross);return <article key={`${lot.name}-${lot.day}-${i}`} className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
         <div className="flex items-center gap-2"><BlendPreview mix={lot.mix} className="h-16 w-16 shrink-0"/>
           <div><h4 className="font-black">{lot.name}</h4>
           <p className="text-sm">{lot.mix.map((n,k)=>n?`${n} ${CROPS[k]}`:'').filter(Boolean).join(' · ')} · Day {lot.day}</p></div></div>
         <p className="text-xs">Gross {lot.gross} · Tax {quote.tax} · Debt {quote.repayment} coins</p>
         <button className={tab+' !bg-[#edc45e] disabled:opacity-40'} disabled={disabled} onClick={()=>onAction({type:'blendSell',index:i})}>
-          Sell · +{quote.net} coins</button>
+          {ft(`Sell · +${quote.net} coins`)}</button>
       </article>;})}
-      <button className={tab} onClick={()=>setSection('workshop')}>Make a product</button>
+      <button className={tab} onClick={()=>setSection('workshop')}>{ft('Make a product')}</button>
     </>}
     {section==='workshop' && (workshop ? <BlendWorkshop career={career} disabled={disabled} onAction={onAction} onMade={()=>setSection('products')}/> : <div className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
-      <h3 className="text-xl font-black">Produce workshop</h3>
+      <h3 className="text-xl font-black">{ft('Produce workshop')}</h3>
       <p className="text-sm">Build a workshop at level 3 to combine crops into products for sale.</p>
       <button className={tab+' !bg-[#edc45e] disabled:opacity-40'} disabled={disabled || career.rank_floor<3 || pending} onClick={onBuildWorkshop}>
         {pending?'Workshop under construction':career.rank_floor<3?'Unlocks at level 3':'Place workshop · 90 coins'}</button>

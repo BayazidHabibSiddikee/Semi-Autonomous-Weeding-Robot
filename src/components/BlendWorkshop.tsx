@@ -1,15 +1,17 @@
 import { useState } from 'react';
 import { blendAvailable, blendDemand, blendQuote, blendSettlement, CROPS, type FarmAction, type FarmCareer } from '../game/sharedFarm';
 import BlendPreview from './BlendPreview';
+import { useFarmText } from '../i18n/farmText';
 
 const control='min-h-11 rounded-xl bg-[#e5e9d6] px-3 py-2 font-bold text-[#203829] disabled:opacity-40';
 const primary=control+' !bg-[#edc45e]';
 const colors=['#d94b31','#89ad43','#dfac39'];
 type Page='make'|'stock'|'recipes';
 type Step='choose'|'edit';
-const describe=(mix:number[])=>mix.map((n,i)=>n?`${n} ${CROPS[i]}`:'').filter(Boolean).join(' · ');
+const describe=(mix:number[],ft:(s:string)=>string)=>mix.map((n,i)=>n?`${n} ${ft(CROPS[i])}`:'').filter(Boolean).join(' · ');
 
 export default function BlendWorkshop({career,disabled,onAction,onMade}: {career:FarmCareer;disabled:boolean;onAction:(a:FarmAction)=>boolean;onMade?:()=>void}) {
+  const ft=useFarmText();
   const [page,setPage]=useState<Page>('make');
   const [step,setStep]=useState<Step>('choose');
   const [name,setName]=useState(career.blend_name ?? 'Farm blend');
@@ -35,79 +37,79 @@ export default function BlendWorkshop({career,disabled,onAction,onMade}: {career
     <nav className="flex gap-1" aria-label="Workshop sections">
       {(['make','stock','recipes'] as const).map(p=><button key={p} className={(page===p?primary:control)+' flex-1'}
         aria-pressed={page===p} onClick={()=>{setPage(p);setNotice('');}}>
-        {p==='make'?'Make':p==='stock'?`Stock · ${lots.length}`:'Recipes'}</button>)}
+        {p==='make'?ft('Make'):p==='stock'?`${ft('Finished batches')} · ${lots.length}`:ft('Recipes')}</button>)}
     </nav>
     {notice && <p role="status" className="rounded-xl bg-[#e0e8c8] p-3">{notice}</p>}
     {page==='make' && step==='choose' && <>
-      <h3 className="text-xl font-black">Choose a starting mix</h3>
-      <p className="text-sm">Combine at least two crops. You can change quantities and name the product.</p>
-      <p className="rounded-xl bg-[#e0e8c8] p-3 text-sm font-bold">Today’s buyers favor {CROPS[demand.crop]} · up to 12% extra on base value</p>
+      <h3 className="text-xl font-black">{ft('Choose a starting mix')}</h3>
+      <p className="text-sm">{ft('Combine at least two crops. You can change quantities and name the product.')}</p>
+      <p className="rounded-xl bg-[#e0e8c8] p-3 text-sm font-bold">{ft('Today’s buyers favor')} {ft(CROPS[demand.crop])} · {ft('up to 12% extra on base value')}</p>
       {suggestions.map(([a,b])=>{
         const amounts=CROPS.map((_,i)=>i===a||i===b?1:0), label=`${CROPS[a]} + ${CROPS[b]}`;
         return <button key={label} className={control+' flex items-center gap-2 text-left'} onClick={()=>choose(label,amounts)}>
           <BlendPreview mix={amounts} className="h-14 w-14 shrink-0"/>
-          <span className="flex-1">{label}<span className="block text-xs font-normal">2 crates</span></span><span>→</span>
+          <span className="flex-1">{ft(CROPS[a])} + {ft(CROPS[b])}<span className="block text-xs font-normal">2 crates</span></span><span>→</span>
         </button>;
       })}
-      {!suggestions.length && <p className="rounded-xl bg-[#e0e8c8] p-3">Harvest two different crops to make a batch.</p>}
-      <button className={control} onClick={()=>choose('Farm blend',[0,0,0])}>Create a custom mix</button>
+      {!suggestions.length && <p className="rounded-xl bg-[#e0e8c8] p-3">{ft('Harvest two different crops to make a batch.')}</p>}
+      <button className={control} onClick={()=>choose('Farm blend',[0,0,0])}>{ft('Create a custom mix')}</button>
     </>}
     {page==='make' && step==='edit' && <>
       <div className="flex items-center gap-3 rounded-xl bg-[#e0e8c8] p-2">
         <BlendPreview mix={mix} className="h-24 w-20 shrink-0"/>
-        <div><h3 className="text-xl font-black">Mix your product</h3>
-          <p className="text-sm">{describe(mix)||'Add crops to fill the jar.'}</p></div>
+        <div><h3 className="text-xl font-black">{ft('Mix your product')}</h3>
+          <p className="text-sm">{describe(mix,ft)||ft('Add crops to fill the jar.')}</p></div>
       </div>
-      <label className="grid gap-1 font-bold">Product name
+      <label className="grid gap-1 font-bold">{ft('Product name')}
         <input className="min-h-11 rounded-xl border border-[#a5b392] bg-[#fff8e2] px-3" maxLength={24} value={name} onChange={e=>setName(e.target.value)}/>
       </label>
       {CROPS.map((crop,i)=><div key={crop} className="flex items-center gap-2 rounded-xl bg-[#e0e8c8] p-2">
         <span className="h-8 w-8 rounded-full border-2 border-[#6d713e]" style={{backgroundColor:colors[i]}} aria-hidden="true"/>
-        <div className="mr-auto"><strong className="block">{crop}</strong><span className="text-sm">{stock[i]} available</span></div>
+        <div className="mr-auto"><strong className="block">{ft(crop)}</strong><span className="text-sm">{stock[i]} available</span></div>
         <button className={control} aria-label={`Remove ${crop}`} disabled={mix[i]<=0} onClick={()=>change(i,-1)}>−</button>
         <span className="w-5 text-center font-bold">{mix[i]}</span>
         <button className={control} aria-label={`Add ${crop}`} disabled={mix[i]>=Math.min(3,stock[i]) || mix.reduce((a,b)=>a+b,0)>=6} onClick={()=>change(i,1)}>+</button>
       </div>)}
-      {!quote && <p className="text-sm">Choose 2–6 crates across at least two crops.</p>}
-      {quote && !quote.available && <p className="text-sm">Harvest more unreserved crops for this mix.</p>}
+      {!quote && <p className="text-sm">{ft('Choose 2–6 crates across at least two crops.')}</p>}
+      {quote && !quote.available && <p className="text-sm">{ft('Harvest more unreserved crops for this mix.')}</p>}
       {quote && <div className="rounded-xl bg-[#e0e8c8] p-3 text-sm">
-        <p>Processing fee · {quote.fee} coins</p>
-        <p>Buyer bonus · {CROPS[quote.demand.crop]} · +{quote.demand.bonus}% of base value</p>
-        <p>Sale value · {quote.gross} coins</p>
-        <p>Tax · {quote.tax} coins</p>
-        <p>Debt repayment · {quote.repayment} coins</p>
-        <p className="mt-1 text-lg font-black">Receive {quote.net} coins when sold</p>
+        <p>{ft('Processing fee')} · {ft(`${quote.fee} coins`)}</p>
+        <p>{ft('Buyer bonus')} · {ft(CROPS[quote.demand.crop])} · +{quote.demand.bonus}% {ft('of base value')}</p>
+        <p>{ft('Sale value')} · {ft(`${quote.gross} coins`)}</p>
+        <p>{ft('Tax')} · {ft(`${quote.tax} coins`)}</p>
+        <p>{ft('Debt repayment')} · {ft(`${quote.repayment} coins`)}</p>
+        <p className="mt-1 text-lg font-black">{ft(`Receive ${quote.net} coins`)} · {ft('when sold')}</p>
       </div>}
       <button className={primary} disabled={disabled || !quote || !name.trim() || !quote.available || career.coins<quote.fee || lots.length>=12} onClick={make}>
-        {quote?`Make batch · ${quote.fee} coins`:'Make batch'}</button>
-      {quote && career.coins<quote.fee && <p className="text-sm">Not enough coins for processing.</p>}
-      {lots.length>=12 && <p className="text-sm">Sell a batch to free storage.</p>}
-      <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">Save recipe</summary>
+        {ft(quote?`Make batch · ${quote.fee} coins`:'Make batch')}</button>
+      {quote && career.coins<quote.fee && <p className="text-sm">{ft('Not enough coins for processing.')}</p>}
+      {lots.length>=12 && <p className="text-sm">{ft('Sell a batch to free storage.')}</p>}
+      <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">{ft('Save recipe')}</summary>
         <button className={control+' mt-2'} disabled={disabled || !quote || !name.trim()} onClick={()=>{
           if(onAction({type:'blendRecipe',name,mix})) setNotice('Recipe saved.');
-        }}>Save this mix</button>
+        }}>{ft('Save this mix')}</button>
       </details>
-      <button className={control} onClick={()=>setStep('choose')}>Back to mixes</button>
+      <button className={control} onClick={()=>setStep('choose')}>{ft('Back to mixes')}</button>
     </>}
     {page==='stock' && <>
-      <h3 className="text-xl font-black">Finished batches</h3>
+      <h3 className="text-xl font-black">{ft('Finished batches')}</h3>
       {!lots.length && <p>No batches yet. Make a product to fill your stock.</p>}
       {lots.map((lot,i)=><div key={i} className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
         <div className="flex items-center gap-2"><BlendPreview mix={lot.mix} className="h-14 w-14"/>
-          <div><strong className="block">{lot.name}</strong><span className="text-sm">{describe(lot.mix)}</span></div></div>
+          <div><strong className="block">{lot.name}</strong><span className="text-sm">{describe(lot.mix,ft)}</span></div></div>
         <button className={primary} disabled={disabled} onClick={()=>{
           if(onAction({type:'blendSell',index:i})) setNotice(`Sold ${lot.name}.`);
-        }}>Sell · {blendSettlement(career,lot.gross).net} coins</button>
+        }}>{ft(`Sell · ${blendSettlement(career,lot.gross).net} coins`)}</button>
       </div>)}
-      <button className={control} onClick={()=>{setPage('make');setStep('choose');setNotice('');}}>Make another product</button>
+      <button className={control} onClick={()=>{setPage('make');setStep('choose');setNotice('');}}>{ft('Make another product')}</button>
     </>}
     {page==='recipes' && <>
-      <h3 className="text-xl font-black">Saved recipes</h3>
+      <h3 className="text-xl font-black">{ft('Saved recipes')}</h3>
       {!recipes.length && <p>Save a mix while editing to reuse it later.</p>}
       {recipes.map((r,i)=><div key={i} className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
-        <strong>{r.name}</strong><span className="text-sm">{describe(r.mix)}</span>
-        <div className="flex gap-2"><button className={primary} onClick={()=>choose(r.name,r.mix)}>Use recipe</button>
-          <button className={control} disabled={disabled} onClick={()=>onAction({type:'blendDelete',index:i})}>Remove</button></div>
+        <strong>{r.name}</strong><span className="text-sm">{describe(r.mix,ft)}</span>
+        <div className="flex gap-2"><button className={primary} onClick={()=>choose(r.name,r.mix)}>{ft('Use recipe')}</button>
+          <button className={control} disabled={disabled} onClick={()=>onAction({type:'blendDelete',index:i})}>{ft('Remove')}</button></div>
       </div>)}
     </>}
   </div>;

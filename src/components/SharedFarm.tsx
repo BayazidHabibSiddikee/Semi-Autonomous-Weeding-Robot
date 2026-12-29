@@ -15,6 +15,8 @@ import RoverProgrammer from './RoverProgrammer';
 import BuildingArt from './BuildingArt';
 import ConstructionArt from './ConstructionArt';
 import ProjectControls from './ProjectControls';
+import { PlayerLanguageSelect } from '../i18n/PlayerLanguage';
+import { useFarmText } from '../i18n/farmText';
 import BuildingOptions from './BuildingOptions';
 import { BUILD_MODULES } from '../game/buildingCatalog';
 import FarmMarket from './FarmMarket';
@@ -323,6 +325,7 @@ function recommended(c:FarmCareer, selected:number): number {
   return selected;
 }
 export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>void;onLearn:()=>void;onLegacy:()=>void}) {
+  const ft=useFarmText();
   const [save,setSave]=useState(readShared);
   const [selected,setSelected]=useState(()=>recommended(save.data,0));
   const [manualPlot,setManualPlot]=useState(false);
@@ -529,16 +532,17 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   return <main ref={mainPanel} className="min-h-0 flex-1 overflow-auto scroll-pb-20 bg-[#e8edd7] p-2 sm:p-4">
     <FarmGamepadNavigator root={mainPanel}/>
     <div className="mx-auto flex min-h-full max-w-[1050px] flex-col gap-3">
-      <header className="flex items-center gap-2 rounded-2xl bg-[#243c30] p-3 text-[#fff1c6]">
+      <header className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#243c30] p-3 text-[#fff1c6]">
         <div className="mr-auto"><h1 className="text-xl font-black leading-tight">AgriFarma</h1>
           <button className="block text-left text-xs font-bold" onClick={()=>{setNotice('');setSheet('path');}} aria-label={`Level ${rank}, day ${c.day}. Open farm path`}>
-            Level {rank} · Day {c.day}
+            {ft(`Level ${rank} · Day ${c.day}`)}
             <span className="mt-1 block h-1.5 w-full rounded-full bg-[#536a56]" role="progressbar" aria-label="Level progress" aria-valuenow={Math.round(progress)} aria-valuemin={0} aria-valuemax={100}>
               <span className="block h-full rounded-full bg-[#edc45e]" style={{width:`${progress}%`}}/>
             </span>
           </button></div>
-        <span className="rounded-lg bg-[#edc45e] px-3 py-1 font-black text-[#203829]">{c.coins} coins</span>
-        <button className={button} onClick={()=>setSheet('menu')}>Menu</button>
+        <span className="rounded-lg bg-[#edc45e] px-3 py-1 font-black text-[#203829]">{ft(`${c.coins} coins`)}</span>
+        <PlayerLanguageSelect/>
+        <button className={button} onClick={()=>setSheet('menu')}>{ft('Menu')}</button>
       </header>
       {save.conflict && <section role="alert" className={panel}>
         <p className="font-bold">Two farm saves changed independently. Choose which to keep.</p>
@@ -549,11 +553,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       </section>}
       {!save.available && <p role="alert" className={panel}>Browser storage is unavailable. Enable it to save and play.</p>}
       {guideVisible && <section className="flex items-center gap-3 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-3 text-[#203829]" aria-label="Farm guide">
-        <div className="min-w-0 flex-1"><button className="text-left text-xs font-bold text-[#536444] underline" onClick={()=>setSheet('guide')}>Farm guide · {guide+1}/{GUIDE_STEPS.length}</button>
-          {!guidePrimary && <p className="font-black leading-tight">{guideTitle}</p>}</div>
+        <div className="min-w-0 flex-1"><button className="text-left text-xs font-bold text-[#536444] underline" onClick={()=>setSheet('guide')}>{ft(`Farm guide · ${guide+1}/${GUIDE_STEPS.length}`)}</button>
+          {!guidePrimary && <p className="font-black leading-tight">{ft(guideTitle??'')}</p>}</div>
         {!guidePrimary && <button className={primary} disabled={save.conflict || !save.available} onClick={()=>{
           if(guideAction) act(guideAction); else showGuideStep();
-        }}>{guideButton}</button>}
+        }}>{ft(guideButton)}</button>}
       </section>}
       {legacyAvailable && !save.snapshot && !save.pending && <section className={panel}>
         <p>Your previous lightweight village is available in its original save.</p>
@@ -625,23 +629,23 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       <section ref={actionPanel} className="sticky z-[9] min-w-0 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg"
         style={{bottom:'calc(70px + env(safe-area-inset-bottom, 0px))'}} aria-label="Current farm action">
         <div className="flex items-center gap-2">
-          <h2 className="min-w-0 flex-1 text-base font-black leading-tight sm:text-xl">{guidePrimary?guideTitle:marketAction?'Farm market':batchWork?'Farm work':`Plot ${selected+1} · ${nice(state)}`}</h2>
+          <h2 className="min-w-0 flex-1 text-base font-black leading-tight sm:text-xl">{ft(guidePrimary?guideTitle??'':marketAction?'Farm market':batchWork?'Farm work':`Plot ${selected+1} · ${nice(state)}`)}</h2>
           <button data-gamepad-initial-focus className={primary+' shrink-0 text-sm sm:text-base'} disabled={guidePrimary?save.conflict || !save.available:disabled || (state==='locked' && nextLocked<0 && !marketAction)}
             onClick={()=>{if(guidePrimary){if(guideAction) act(guideAction); else showGuideStep();return;}
               if(productAction){setSheet('market');setNotice('');return;}
               if(state==='locked' && selected!==nextLocked && !marketAction){setSelected(nextLocked);setNotice('');return;}
-              act(stranded?{type:'recover'}:action);}}>{guidePrimary?guideButton:stranded?'Claim supplies · +12':actionText}</button>
+              act(stranded?{type:'recover'}:action);}}>{ft(guidePrimary?guideButton:stranded?'Claim supplies · +12':actionText)}</button>
         </div>
         {state==='empty' && level(c)>=2 && !marketAction && <button className="mt-2 rounded-lg bg-[#e0e8c8] px-3 py-2 text-sm font-bold"
-          onClick={()=>{setNotice('');setSheet('seeds');}}>Seeds · {CROPS[c.selected_crop]} ▾</button>}
+          onClick={()=>{setNotice('');setSheet('seeds');}}>{ft('Seeds')} · {ft(CROPS[c.selected_crop])} ▾</button>}
         {manualPlot && globalAction && !marketAction && <button className="mt-2 rounded-lg bg-[#e0e8c8] px-3 py-2 text-sm font-bold"
           disabled={save.conflict || !save.available} onClick={()=>{
             if(globalAction==='products') {setSheet('market');setNotice('');} else act(globalAction);
-          }}>{globalLabel}</button>}
+          }}>{ft(globalLabel)}</button>}
         {(notice || state==='locked' || state==='watered') && <p className="mt-1 text-sm" role="status">{notice || (state==='locked' ? `Level ${PLOT_LEVELS[selected]} · ${PLOT_COSTS[selected]} coins. Open plots in order.` : 'Advance the day to grow your crop.')}</p>}
         {order && <p className="mt-1 text-sm font-semibold">Order: {c.crop_stock[String(order.crop)]??0}/{order.units} {CROPS[order.crop]} · due day {order.due}</p>}
         {(batchWork || state==='empty' || hintUnlocked || hintAdsReady || c.crates>0 || tasks.length>0 || c.fleet_ids.length>0 || hint) && <details className="mt-1">
-          <summary className="cursor-pointer text-sm font-bold text-[#536444]">Farm options</summary>
+          <summary className="cursor-pointer text-sm font-bold text-[#536444]">{ft('Farm options')}</summary>
           <div className="mt-2 grid max-h-[45vh] gap-2 overflow-auto">
             {batchWork && <button className={button} disabled={disabled} onClick={()=>act(singleAction)}>
               Plot {selected+1} only · {singleLabel}</button>}
@@ -681,18 +685,18 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         else openRover();
       }}/>}
       <dialog ref={dialog} onClose={()=>{setSheet(null);setBuildingSlot(null);setEditDraft(null);}} className="m-auto max-h-[85vh] w-[min(94vw,540px)] overflow-auto rounded-2xl bg-[#f5f0dc] p-5 text-[#203829] backdrop:bg-black/50">
-        <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{sheet==='build'?'Farm buildings':sheet==='customize'?'Customize building':sheet==='seeds'?'Choose seeds':sheet==='rover'?'Design a rover':sheet==='program'?'Rover behavior':sheet==='blends' || sheet==='market'?'Farm market':sheet==='path'?'Farm path':sheet==='guide'?'Farm guide':sheet==='office'?'Farm office':'Farm menu'}</h2>
-          <button className={button} onClick={()=>setSheet(null)}>Close</button></div>
+        <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{ft(sheet==='build'?'Farm buildings':sheet==='customize'?'Customize building':sheet==='seeds'?'Choose seeds':sheet==='rover'?'Design a rover':sheet==='program'?'Rover behavior':sheet==='blends' || sheet==='market'?'Farm market':sheet==='path'?'Farm path':sheet==='guide'?'Farm guide':sheet==='office'?'Farm office':'Farm menu')}</h2>
+          <button className={button} onClick={()=>setSheet(null)}>{ft('Close')}</button></div>
         {sheet==='menu' && <div className="grid gap-2">
-          <button className={primary} onClick={onPlay3D}>Open 3D farm</button>
-          <button className={button} onClick={openRover}>Robot studio</button>
+          <button className={primary} onClick={onPlay3D}>{ft('Open 3D farm')}</button>
+          <button className={button} onClick={openRover}>{ft('Robot studio')}</button>
           <button className={button} onClick={()=>setSheet('program')}>Rover programs</button>
-          <button className={button} onClick={()=>setSheet('blends')}>Produce workshop</button>
-          <button className={button} onClick={()=>setSheet('market')}>Crop market</button>
-          <button className={button} onClick={()=>setSheet('path')}>Farm path</button>
-          <button className={button} onClick={()=>setSheet('office')}>Farm office</button>
-          <button className={button} onClick={()=>setSheet('guide')}>Farm guide</button>
-          <button className={button} onClick={onLearn}>Learning library</button>
+          <button className={button} onClick={()=>setSheet('blends')}>{ft('Produce workshop')}</button>
+          <button className={button} onClick={()=>setSheet('market')}>{ft('Crop market')}</button>
+          <button className={button} onClick={()=>setSheet('path')}>{ft('Farm path')}</button>
+          <button className={button} onClick={()=>setSheet('office')}>{ft('Farm office')}</button>
+          <button className={button} onClick={()=>setSheet('guide')}>{ft('Farm guide')}</button>
+          <button className={button} onClick={onLearn}>{ft('Learning library')}</button>
           <details className="rounded-xl bg-[#e0e8c8] p-3">
             <summary className="cursor-pointer font-bold">Controller controls</summary>
             <p className="mt-2 text-sm">Use the stick or D-pad to move focus. A selects and B closes a menu. Move through seed choices with left and right.</p>
@@ -710,7 +714,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               disabled={i===c.selected_crop || level(c)<quote.level || save.conflict || !save.available} aria-pressed={i===c.selected_crop}
               onClick={()=>{if(act({type:'crop',crop:i})) setSheet(null);}}>
               <img src={[tomatoArt,beansArt,riceArt][i]} alt="" className="h-14 w-14 object-contain"/>
-              <span><strong className="block">{name}{i===c.selected_crop?' · Selected':''}</strong>
+              <span><strong className="block">{ft(name)}{i===c.selected_crop?' · Selected':''}</strong>
                 <span className="text-sm">{level(c)<quote.level?`Unlock at level ${quote.level}`:`${quote.cost} coins for plot ${selected+1} · ${quote.days} day(s)`}</span></span>
             </button>;})}
         </div>}
@@ -720,7 +724,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           onPlot={i=>{setSelected(i);setManualPlot(true);setNotice('');setSheet(null);window.requestAnimationFrame(()=>actionPanel.current?.scrollIntoView({block:'nearest'}));}}/>}
         {sheet==='guide' && <div className="grid gap-3">
           {GUIDE_STEPS.map(([title,detail],i)=><div key={title} className={'rounded-xl p-3 '+(i===guide?'bg-[#dce8bc]':'bg-[#e9e8d5]')}>
-            <p className="font-black">{i<guide?'✓':i+1}. {title}</p>{i===guide && <p className="mt-1 text-sm">{detail}</p>}
+            <p className="font-black">{i<guide?'✓':i+1}. {ft(title)}</p>{i===guide && <p className="mt-1 text-sm">{ft(detail)}</p>}
           </div>)}
           {guide<GUIDE_STEPS.length && <button className={primary} disabled={save.conflict || !save.available} onClick={()=>{
             if(act({type:'guideVisibility',hidden:!c.lesson_hidden})) setSheet(null);
@@ -749,7 +753,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         {sheet==='build' && <div className="grid gap-3">
           {selectedBuilding && <div className={panel}>
             <svg viewBox="-50 -56 100 86" className="mx-auto h-20 w-24" aria-hidden="true"><BuildingArt kind={selectedBuilding.kind} paint={selectedBuilding.paint} modules={selectedBuilding.modules}/></svg>
-            <strong>{BUILDINGS[selectedBuilding.kind]?.name} · Level {selectedBuilding.level}</strong>
+            <strong>{ft(BUILDINGS[selectedBuilding.kind]?.name)} · Level {selectedBuilding.level}</strong>
             {(selectedBuilding.days_left??0)>0 ? <ProjectControls key={selectedBuilding.slot}
               building={selectedBuilding} coins={c.coins} disabled={save.conflict || !save.available}
               onAction={action=>{const ok=act(action);if(ok && action.type==='projectCancel' && selectedBuilding.level===0) setBuildingSlot(null);return ok;}}/>
@@ -762,12 +766,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               <button className={button} disabled={save.conflict || !save.available || !selectedUpgrade?.unlocked || !selectedUpgrade.affordable}
                 onClick={()=>act({type:'upgrade',slot:selectedBuilding.slot})}>
                 {selectedUpgrade ? `Upgrade · ${selectedUpgrade.cost} coins` : selectedBuilding.level>=3?'Max level':'Under construction'}</button>
-              <button className={button} disabled={save.conflict || !save.available} onClick={beginMove}>Move or rotate</button>
+              <button className={button} disabled={save.conflict || !save.available} onClick={beginMove}>{ft('Move or rotate')}</button>
               <button className={button} disabled={save.conflict || (selectedBuilding.days_left??0)>0 || selectedBuilding.level<1}
-                onClick={()=>{setEditDraft({slot:selectedBuilding.slot,paint:selectedBuilding.paint,modules:[...selectedParts]});setPlanName('');setNotice('');setSheet('customize');}}>Customize</button>
+                onClick={()=>{setEditDraft({slot:selectedBuilding.slot,paint:selectedBuilding.paint,modules:[...selectedParts]});setPlanName('');setNotice('');setSheet('customize');}}>{ft('Customize')}</button>
               </>}
               {selectedBuilding.kind==='workshop' && selectedBuilding.level>0 && <button className={primary} onClick={()=>setSheet('blends')}>Make products</button>}
-              <button className={button} onClick={()=>setBuildingSlot(null)}>Build another</button>
+              <button className={button} onClick={()=>setBuildingSlot(null)}>{ft('Build another')}</button>
             </div>
           </div>}
           {!selectedBuilding && <>
@@ -788,13 +792,13 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               </div>)}</div>
             </details>
           </section>}
-          <h3 className="font-black">New building</h3>
+          <h3 className="font-black">{ft('New building')}</h3>
           <div className="grid grid-cols-2 gap-2" aria-label="Choose a building">
             {(Object.entries(BUILDINGS) as [BuildingKind,typeof BUILDINGS[BuildingKind]][]).map(([id,b])=><button key={id}
               className="rounded-xl border-2 border-[#c3d0ab] bg-[#fff8e2] p-2 text-left hover:border-[#527648] disabled:opacity-50"
               disabled={level(c)<b.level || save.conflict || !save.available} onClick={()=>beginPlacement({kind:id,paint:'original',modules:[],rotation:0})}>
               <svg viewBox="-45 -52 90 82" className="mx-auto h-16 w-20" aria-hidden="true"><BuildingArt kind={id}/></svg>
-              <span className="block font-black">{b.name}</span><span className="text-sm">{level(c)<b.level?`Level ${b.level}`:`${b.cost} coins`}</span>
+              <span className="block font-black">{ft(b.name)}</span><span className="text-sm">{level(c)<b.level?`Level ${b.level}`:ft(`${b.cost} coins`)}</span>
               <span className="mt-1 block text-xs">{b.effect}</span>
             </button>)}
           </div>
@@ -836,7 +840,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           onSave={(id,blocks,controller)=>act({type:'program',id,blocks,controller})}
           onBench={(id,blocks,controller)=>act({type:'bench',id,blocks,controller})}
           onFleet={(type,id)=>{if(act({type,id})) {setSheet(null);window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));}}} onOpen3D={onPlay3D}/>}
-        {notice && <p className="mt-3 rounded-lg bg-[#e0e8c8] p-2" role="status">{notice}</p>}
+        {notice && <p className="mt-3 rounded-lg bg-[#e0e8c8] p-2" role="status">{ft(notice)}</p>}
       </dialog>
     </div>
   </main>;
