@@ -101,6 +101,11 @@ export function upgradeQuote(c:FarmCareer,b:Building) {
   const required=b.level+2, cost=b.level===2?BUILDINGS[b.kind].cost:Math.ceil(BUILDINGS[b.kind].cost/2);
   return {required,cost,unlocked:level(c)>=required,affordable:c.coins>=cost,effect:BUILD_EFFECTS[b.kind][b.level]};
 }
+export function projectQuote(b:Building,now=Date.now()/1000) {
+  if(!(Number(b.days_left??0)>0)) return null;
+  const seconds=Math.max(0,Math.ceil(Number(b.ready_at??now+Number(b.days_left)*60)-now));
+  return {seconds,rush:Math.ceil(seconds/30)*3,refund:Math.max(0,Number(b.project_paid??0))};
+}
 export const landUnits = (c: FarmCareer) => c.plots.reduce((n,p,i) => n + (p === 'locked' ? 0 : rules.yield_units[i]), 0);
 export function seedQuote(c:FarmCareer,index:number,crop=c.selected_crop) {
   const rule=rules.crops[crop];
@@ -222,6 +227,7 @@ export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index
   { type: 'region'; region: string } |
   { type: 'offer'; crop: number } | { type: 'cancel' | 'deliver' } |
   { type: 'yard' } |
+  { type: 'projectRush'; slot:number; approved:number } | { type: 'projectCancel'; slot:number } |
   { type: 'build'; kind: BuildingKind; paint: string; modules: string[]; position?: YardPoint; rotation?: number } |
   { type: 'move'; slot: number; position: YardPoint; rotation: number } |
   { type: 'upgrade'; slot: number } |
@@ -593,6 +599,23 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       if (!quote.affordable) return fail('Not enough coins.');
       c.coins -= cost; b.pending_level = b.level+1; b.days_left = b.pending_level;
       b.ready_at = Date.now()/1000+b.days_left*60; b.project_paid = cost; message = 'Upgrade started.'; break;
+    }
+    case 'projectRush': {
+      const b=c.buildings.find(x=>x.slot===action.slot), quote=b && projectQuote(b);
+      if(!b || !quote || !Number.isSafeInteger(action.approved) || quote.rush>action.approved)
+        return fail('Project finish price changed. Check the new price.');
+      if(c.coins<quote.rush) return fail('Not enough coins to finish now.');
+      c.coins-=quote.rush; b.level=b.pending_level??b.level; b.pending_level=0;
+      b.days_left=0; b.project_paid=0; delete b.ready_at;
+      message='Construction finished.'; break;
+    }
+    case 'projectCancel': {
+      const index=c.buildings.findIndex(x=>x.slot===action.slot), b=c.buildings[index], quote=b && projectQuote(b);
+      if(!b || !quote) return fail('No project to cancel.');
+      c.coins+=quote.refund;
+      if(b.level===0) c.buildings.splice(index,1);
+      else {b.days_left=0; b.pending_level=0; b.project_paid=0; delete b.ready_at;}
+      message=`Project canceled. Refunded ${quote.refund} coins.`; break;
     }
     case 'design':
     case 'layout': {

@@ -14,6 +14,7 @@ import RoverAssembler from './RoverAssembler';
 import RoverProgrammer from './RoverProgrammer';
 import BuildingArt from './BuildingArt';
 import ConstructionArt from './ConstructionArt';
+import ProjectControls from './ProjectControls';
 import BuildingOptions from './BuildingOptions';
 import { BUILD_MODULES } from '../game/buildingCatalog';
 import FarmMarket from './FarmMarket';
@@ -340,9 +341,17 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const actionPanel=useRef<HTMLElement>(null);
   const mapPanel=useRef<HTMLDivElement>(null);
   const mainPanel=useRef<HTMLElement>(null);
+  const pendingProjects=useRef(new Map<number,number>());
   const c=save.data;
   // Time based construction is displayed without loading the 3D engine.
   const view=structuredClone(c); finishProjects(view);
+  useEffect(()=>{
+    const previous=pendingProjects.current;
+    const completed=view.buildings.filter(b=>previous.has(b.slot) && b.level>=(previous.get(b.slot)??Infinity));
+    pendingProjects.current=new Map(view.buildings.filter(b=>(b.days_left??0)>0)
+      .map(b=>[b.slot,Number(b.pending_level??b.level+1)]));
+    if(completed.length) setNotice(`${BUILDINGS[completed[0].kind].name} is ready.`);
+  });
   useEffect(()=>{
     const refresh=()=>setSave(readShared());
     window.addEventListener('storage',refresh);
@@ -528,6 +537,18 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       <div ref={mapPanel} className="min-w-0"><FarmMap career={view} selected={selected} placement={placement}
         onPlacementPoint={position=>setPlacement(p=>p?{...p,position}:p)}
         onPlot={i=>{if(!save.conflict && save.available) tapPlot(i);}} onBuilding={slot=>{setBuildingSlot(slot);setSheet('build');}}/></div>
+      {view.buildings.some(b=>(b.days_left??0)>0) && <section aria-label="Construction projects" className="grid gap-1 rounded-xl bg-[#dce8bc] p-2">
+        <h2 className="text-sm font-black">Building projects</h2>
+        <div className="flex gap-2 overflow-x-auto">
+          {view.buildings.filter(b=>(b.days_left??0)>0).map(b=>{
+            const seconds=Math.max(0,Math.ceil(Number(b.ready_at??0)-Date.now()/1000));
+            return <button key={b.slot} className="min-h-11 shrink-0 rounded-xl bg-[#f5f0dc] px-3 py-2 text-left text-sm font-bold"
+              onClick={()=>{setBuildingSlot(b.slot);setSheet('build');}}>
+              {BUILDINGS[b.kind].name} · {Math.max(1,Math.ceil(seconds/60))}m
+            </button>;
+          })}
+        </div>
+      </section>}
       {placement ? (()=>{
         const moving=placement.movingSlot!==undefined;
         const cost=moving?0:BUILDINGS[placement.kind].cost+placement.modules.reduce((n,m)=>n+(BUILD_MODULES[placement.kind][m]?.cost??0),0);
@@ -703,17 +724,22 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           {selectedBuilding && <div className={panel}>
             <svg viewBox="-50 -56 100 86" className="mx-auto h-20 w-24" aria-hidden="true"><BuildingArt kind={selectedBuilding.kind} paint={selectedBuilding.paint} modules={selectedBuilding.modules}/></svg>
             <strong>{BUILDINGS[selectedBuilding.kind]?.name} · Level {selectedBuilding.level}</strong>
-            <p>{(selectedBuilding.days_left??0)>0?`Construction · ${selectedBuilding.days_left} days`:'Ready'}</p>
+            {(selectedBuilding.days_left??0)>0 ? <ProjectControls key={selectedBuilding.slot}
+              building={selectedBuilding} coins={c.coins} disabled={save.conflict || !save.available}
+              onAction={action=>{const ok=act(action);if(ok && action.type==='projectCancel' && selectedBuilding.level===0) setBuildingSlot(null);return ok;}}/>
+              : <p>Ready</p>}
             {selectedBuilding.level>0 && <p className="text-sm">{BUILD_EFFECTS[selectedBuilding.kind][selectedBuilding.level-1]}</p>}
             {selectedUpgrade && <p className="mt-2 text-sm">Next upgrade: {selectedUpgrade.effect} · {selectedUpgrade.cost} coins
               {!selectedUpgrade.unlocked && ` · Farm level ${selectedUpgrade.required}`}</p>}
             <div className="mt-2 flex flex-wrap gap-2">
+              {(selectedBuilding.days_left??0)<=0 && <>
               <button className={button} disabled={save.conflict || !save.available || !selectedUpgrade?.unlocked || !selectedUpgrade.affordable}
                 onClick={()=>act({type:'upgrade',slot:selectedBuilding.slot})}>
                 {selectedUpgrade ? `Upgrade · ${selectedUpgrade.cost} coins` : selectedBuilding.level>=3?'Max level':'Under construction'}</button>
               <button className={button} disabled={save.conflict || !save.available} onClick={beginMove}>Move or rotate</button>
               <button className={button} disabled={save.conflict || (selectedBuilding.days_left??0)>0 || selectedBuilding.level<1}
                 onClick={()=>{setEditDraft({slot:selectedBuilding.slot,paint:selectedBuilding.paint,modules:[...selectedParts]});setPlanName('');setNotice('');setSheet('customize');}}>Customize</button>
+              </>}
               {selectedBuilding.kind==='workshop' && selectedBuilding.level>0 && <button className={primary} onClick={()=>setSheet('blends')}>Make products</button>}
               <button className={button} onClick={()=>setBuildingSlot(null)}>Build another</button>
             </div>
