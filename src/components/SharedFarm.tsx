@@ -398,8 +398,11 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint,b
   </section>;
 }
 function recommended(c:FarmCareer, selected:number): number {
+  for (const s of ['ripe','planted']) {
+    const i=c.plots.indexOf(s);if(i>=0) return i;
+  }
   if (c.crates && !holdingDelivery(c)) return selected;
-  for (const s of ['ripe','planted','watered','empty']) {
+  for (const s of ['watered','empty']) {
     const i=c.plots.indexOf(s); if(i>=0) return i;
   }
   return selected;
@@ -557,7 +560,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     (c.blend_lots?.length??0)>0 && (c.crates===0 || holdingDelivery(c)) ? 'products' : null;
   const globalLabel=globalAction==='products'?'Sell products':globalAction?.type==='level'?`Level up · ${level(c)+1}`:
     globalAction?.type==='deliver'?'Deliver crop order':globalAction?.type==='sell'?`Sell ${c.crates} crates · +${q.net} coins`:'';
-  if(!manualPlot && globalAction) {
+  const readyPlot=state==='ripe' || state==='planted';
+  if(!manualPlot && globalAction && (readyLevel || deliveryReady(c) || !readyPlot)) {
     if(globalAction==='products') productAction=true; else action=globalAction;
     actionText=globalLabel;
   }
@@ -571,7 +575,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const singleAction=action;
   const singleLabel=actionText;
   let batchWork:FarmWork|null=null;
-  if(level(c)>=2 && (action.type==='plant' || action.type==='water' || action.type==='harvest')) {
+  if(!manualPlot && level(c)>=2 && (action.type==='plant' || action.type==='water' || action.type==='harvest')) {
     const work=action.type, plan=workPlan(c,work);
     if(plan.indices.length>1 && plan.indices.includes(selected)) {
       batchWork=work; action={type:'work',work};
@@ -599,12 +603,13 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const disabled = !save.available || save.conflict || (!stranded && (
     (action.type==='plant' && c.coins<seedCost) ||
     (action.type==='expand' && (c.coins<PLOT_COSTS[selected] || level(c)<PLOT_LEVELS[selected] || c.sales<1))));
-  const hintKey = productAction ? 'sell_products' : c.crates && !holdingDelivery(c) ? 'sell' : `plot_${selected}_${state}`;
+  const sellingHint=action.type==='sell' || guideAction?.type==='sell';
+  const hintKey = productAction ? 'sell_products' : sellingHint ? 'sell' : `plot_${selected}_${state}`;
   const hintUnlocked=Array.isArray(c.hints) && (c.hints as string[]).includes(hintKey);
   const hintAdsReady=isRewardedHintAdConfigured();
   async function getHint() {
     const hints=Array.isArray(c.hints)?c.hints as string[]:[];
-    const text=productAction?'Open Sell products and choose a finished batch to sell.':c.crates && !holdingDelivery(c)?'Sell stored crates using the main action.':state==='locked'?'Expand plots in order after selling crops and reaching the required level.':
+    const text=productAction?'Open Sell products and choose a finished batch to sell.':sellingHint?'Sell stored crates using the market action.':state==='locked'?'Expand plots in order after selling crops and reaching the required level.':
       state==='empty'?'Plant seeds, water the plot, then advance the day.':state==='planted'?'Water the plot, then advance the day.':
       state==='watered'?'Advance the day to grow the crop. Upkeep is charged.':'Harvest the ripe crop, then sell your crates.';
     if(hints.includes(hintKey)){setHint(text);return;}
@@ -773,7 +778,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           }}>{ft('Choose plots')}</button>}
         {state==='empty' && level(c)>=2 && !marketAction && <button className="mt-2 rounded-lg bg-[#e0e8c8] px-3 py-2 text-sm font-bold"
           onClick={()=>{setNotice('');setSheet('seeds');}}>{ft('Seeds')} · {ft(CROPS[c.selected_crop])} ▾</button>}
-        {manualPlot && globalAction && !marketAction && <button className="mt-2 rounded-lg bg-[#e0e8c8] px-3 py-2 text-sm font-bold"
+        {!guidePrimary && globalAction && !marketAction && <button className="mt-2 rounded-lg bg-[#e0e8c8] px-3 py-2 text-sm font-bold"
           disabled={save.conflict || !save.available} onClick={()=>{
             if(globalAction==='products') {setSheet('market');setNotice('');} else act(globalAction);
           }}>{ft(globalLabel)}</button>}
