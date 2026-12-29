@@ -10,6 +10,12 @@ type Draft = {kind:BuildingKind;paint:string;modules:string[];rotation:number};
 const control='min-h-11 rounded-xl bg-[#e0e8c8] px-3 py-2 font-bold text-[#203829] disabled:opacity-45';
 const primary=control+' !bg-[#edc45e]';
 
+// Start with one affordable functional part; players can remove or replace it.
+function starterDraft(kind:BuildingKind,coins:number):Draft {
+  const part=Object.entries(BUILD_MODULES[kind]).find(([,spec])=>spec.cost<=coins-BUILDINGS[kind].cost);
+  return {kind,paint:'original',modules:part?[part[0]]:[],rotation:0};
+}
+
 /** Choose a purpose, then assemble a building before choosing its yard position. */
 export default function BuildingDesigner({kinds,coins,farmLevel,suggested,initialKind,disabled,onBack,onPlace}: {
   kinds:BuildingKind[];coins:number;farmLevel:number;suggested?:BuildingKind;disabled:boolean;
@@ -17,8 +23,9 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,initia
   onPlace:(draft:Draft,name:string)=>void;
 }) {
   const ft=useFarmText();
-  const [draft,setDraft]=useState<Draft|null>(()=>initialKind?{kind:initialKind,paint:'original',modules:[],rotation:0}:null);
+  const [draft,setDraft]=useState<Draft|null>(()=>initialKind?starterDraft(initialKind,coins):null);
   const [name,setName]=useState('');
+  const [showAll,setShowAll]=useState(false);
   const heading=useRef<HTMLHeadingElement>(null);
   const returnKind=useRef<BuildingKind|null>(null);
   const cards=useRef<Partial<Record<BuildingKind,HTMLButtonElement>>>({});
@@ -29,26 +36,32 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,initia
       returnKind.current=null;
     }
   },[draft?.kind]);
-  if(!draft) return <section className="grid gap-2" aria-label={ft('New building')}>
-    <h3 className="text-lg font-black">{ft('Choose a building')}</h3>
-    <div className="grid grid-cols-2 gap-2">
-      {kinds.map(kind=><article key={kind}
-        className="flex min-w-0 flex-col rounded-2xl border-2 border-[#b9c99c] bg-[#fff8e2] p-2">
+  function buildingCard(kind:BuildingKind,featured=false) {
+    return <article key={kind}
+        className={'flex min-w-0 flex-col rounded-2xl border-2 p-2 '+(featured?'border-[#829d62] bg-[#e0e8c8]':'border-[#b9c99c] bg-[#fff8e2]')}>
         <button type="button" ref={el=>{if(el) cards.current[kind]=el;else delete cards.current[kind];}}
           disabled={disabled || farmLevel<BUILDINGS[kind].level || coins<BUILDINGS[kind].cost}
-          className="flex flex-1 flex-col items-stretch justify-start rounded-xl text-left"
-          onClick={()=>{setDraft({kind,paint:'original',modules:[],rotation:0});setName('');}}>
-          <svg viewBox="-36 -48 72 74" className="mx-auto h-24 w-full rounded-xl bg-[#dce8bc]" aria-hidden="true">
+          className={'flex flex-1 items-stretch justify-start rounded-xl text-left '+(featured?'flex-row items-center gap-3':'flex-col')}
+          onClick={()=>{setDraft(starterDraft(kind,coins));setName('');}}>
+          <svg viewBox="-36 -48 72 74" className={'mx-auto rounded-xl bg-[#dce8bc] '+(featured?'h-20 w-20 shrink-0':'h-24 w-full')} aria-hidden="true">
             <BuildingArt kind={kind}/>
           </svg>
-          <strong className="mt-1 block">{ft(BUILDINGS[kind].name)}</strong>
+          <span className="min-w-0 flex-1"><strong className="mt-1 block">{ft(BUILDINGS[kind].name)}</strong>
           <span className="block text-xs">{ft(BUILD_EFFECTS[kind][0])}</span>
           <span className="mt-1 block text-sm font-bold">{farmLevel<BUILDINGS[kind].level
             ?`${ft('Unlock at level')} ${BUILDINGS[kind].level}`: `${ft(`${BUILDINGS[kind].cost} coins`)} · →`}</span>
-          {kind===suggested && farmLevel>=BUILDINGS[kind].level && <span className="text-xs font-bold text-[#36543a]">{ft('Suggested')}</span>}
+          {featured && <span className="text-xs font-bold text-[#36543a]">{ft('Suggested')} · {ft('Design')}</span>}</span>
         </button>
-      </article>)}
-    </div>
+      </article>;
+  }
+  const featured=suggested && kinds.includes(suggested) && farmLevel>=BUILDINGS[suggested].level && coins>=BUILDINGS[suggested].cost?suggested:undefined;
+  if(!draft) return <section className="grid gap-2" aria-label={ft('New building')}>
+    <h3 className="text-lg font-black">{ft('Choose a building')}</h3>
+    {featured && buildingCard(featured,true)}
+    {featured ? <details open={showAll} onToggle={e=>setShowAll(e.currentTarget.open)} className="rounded-xl bg-[#e0e8c8] p-2">
+      <summary className="cursor-pointer font-bold">{ft('Other buildings')}</summary>
+      <div className="mt-2 grid grid-cols-2 gap-2">{kinds.filter(k=>k!==featured).map(k=>buildingCard(k))}</div>
+    </details> : <div className="grid grid-cols-2 gap-2">{kinds.map(k=>buildingCard(k))}</div>}
     {!kinds.length && <p className="text-sm">{ft('Farm buildings unlock at level 2.')}</p>}
   </section>;
   const specs=BUILD_MODULES[draft.kind];
@@ -71,12 +84,15 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,initia
         <p className="text-sm">{ft(BUILD_EFFECTS[draft.kind][0])}</p></div>
     </div>
     <section className="grid gap-3 rounded-xl bg-[#e0e8c8] p-3">
-      <h4 className="font-black">{ft('Add parts')} · {draft.modules.length}/2</h4>
+      <div><h4 className="font-black">{ft('Add parts')} · {draft.modules.length}/2</h4>
+        <p className="text-xs text-[#536444]">{ft('Change the starter parts to make this building your own.')}</p></div>
       <div className="grid gap-3">
         {suggestedParts.length>0 && <button type="button" className={control} disabled={disabled || matchesSuggestion}
           onClick={()=>setDraft({...draft,modules:suggestedParts})}>
           {ft('Suggested')} · {ft(`${BUILDINGS[draft.kind].cost+suggestedParts.reduce((n,id)=>n+specs[id].cost,0)} coins`)}
         </button>}
+        {draft.modules.length>0 && <button type="button" className={control} disabled={disabled}
+          onClick={()=>setDraft({...draft,modules:[]})}>{ft('Use basic building')} · {BUILDINGS[draft.kind].cost} {ft('coins')}</button>}
         <BuildingPartPicker kind={draft.kind} parts={draft.modules} disabled={disabled}
           onToggle={id=>setDraft(d=>d?{...d,modules:d.modules.includes(id)?d.modules.filter(m=>m!==id):[...d.modules,id]}:d)}/>
       </div>

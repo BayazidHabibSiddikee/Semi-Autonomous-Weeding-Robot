@@ -2,6 +2,8 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Other buildings':'অন্যান্য ভবন','Design':'নকশা করুন','Use basic building':'সাধারণ ভবন ব্যবহার করুন',
+  'Change the starter parts to make this building your own.':'নিজের মতো ভবন বানাতে প্রাথমিক অংশগুলো বদলান।',
   'Add parts':'অংশ যোগ করুন','Find a clear spot':'খালি জায়গা খুঁজুন',
   'Unlock at level':'যে স্তরে খুলবে','See farm progress':'খামারের অগ্রগতি দেখুন','More building options':'আরও ভবন বিকল্প',
   'Additional farm tools':'অতিরিক্ত কৃষি সরঞ্জাম','Add frame':'ফ্রেম যোগ করুন',
