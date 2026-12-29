@@ -1171,7 +1171,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           {cost>c.coins && <p role="status" className="text-sm">{ft('Not enough coins for selected plots.')}</p>}
           <button className="justify-self-start text-sm font-bold underline" onClick={()=>setBrush(null)}>{ft('Cancel')}</button>
         </section>;
-      })() : selectedBuilding ? <section aria-label="Selected building"
+      })() : selectedBuilding ? <section ref={actionPanel} aria-label="Selected building"
         className="sticky z-[9] rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg"
         style={{bottom:'calc(70px + env(safe-area-inset-bottom, 0px))'}}>
         <div className="flex items-center gap-3">
@@ -1365,7 +1365,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         else if(destination==='market') setSheet('market');
         else openStudio();
       }}/>}
-      <dialog ref={dialog} onClose={()=>{setSheet(null);setBuildingSlot(null);setBuildPoint(null);setEditDraft(null);}}
+      <dialog ref={dialog} onClose={()=>{
+        // Closing the dialog after selecting a building must retain that selection.
+        if(sheet) {setSheet(null);setBuildingSlot(null);}
+        setBuildPoint(null);setEditDraft(null);
+      }}
         className={'overflow-auto bg-[#f5f0dc] text-[#203829] '+(sheet==='build'
           ?'fixed inset-x-0 bottom-0 top-auto mx-auto mb-0 mt-0 max-h-[65dvh] w-[min(96vw,540px)] rounded-t-3xl p-4 shadow-2xl backdrop:bg-black/20'
           :'m-auto max-h-[85vh] w-[min(94vw,540px)] rounded-2xl p-5 backdrop:bg-black/50')}>
@@ -1486,6 +1490,25 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </div>}
           {!selectedBuilding && <>
           {buildPoint && <p className="text-sm text-[#536444]">{ft('Choose a building for this yard spot.')}</p>}
+          {!buildPoint && view.buildings.length>0 && <section className="grid gap-2" aria-label={ft('My buildings')}>
+            <h3 className="font-black">{ft('My buildings')} · {view.buildings.length}</h3>
+            <div className="grid grid-cols-2 gap-2">
+              {view.buildings.map(b=>{
+                const pending=(b.days_left??0)>0;
+                const remaining=projectQuote(b)?.seconds??0;
+                return <button key={b.slot} type="button" className="flex min-w-0 items-center gap-2 rounded-xl border border-[#a9bd83] bg-[#e0e8c8] p-2 text-left"
+                  onClick={()=>{setBuildingSlot(b.slot);setPreviewUpgrade(false);setSheet(null);
+                    window.requestAnimationFrame(()=>actionPanel.current?.scrollIntoView({block:'nearest'}));}}>
+                  <svg viewBox="-45 -52 90 82" className="h-14 w-14 shrink-0 rounded-lg bg-[#dce8bc]" aria-hidden="true">
+                    <BuildingArt kind={b.kind} paint={b.paint} modules={b.modules} level={Math.max(1,b.level)}/>
+                  </svg>
+                  <span className="min-w-0"><strong className="block break-words text-sm">{b.name || ft(BUILDINGS[b.kind].name)}</strong>
+                    <span className="block text-xs">{pending?`${ft('Under construction')} · ${Math.ceil(remaining/60)}m`:`${ft('Level')} ${b.level}`}</span>
+                    <span className="block text-xs font-bold text-[#36543a]">{ft('Manage')} →</span></span>
+                </button>;
+              })}
+            </div>
+          </section>}
           {level(c)<2 && <button className={primary} onClick={()=>setSheet('path')}>{ft('See farm progress')}</button>}
           <BuildingDesigner kinds={buildingChoices.map(({kind})=>kind)} coins={c.coins} farmLevel={level(c)}
             suggested={suggestedBuilding} suggestionReason={suggestionReason} disabled={save.conflict || !save.available}
