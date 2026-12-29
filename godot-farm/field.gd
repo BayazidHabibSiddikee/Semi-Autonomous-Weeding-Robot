@@ -2027,8 +2027,8 @@ func _quick_field_work(index: int, watering: bool) -> void:
 	_refresh(note)
 	_show_changes(previous,old_coins,old_crates)
 
-func _open_panel(title_text: String) -> bool:
-	if driving or farm_working or not build_kind.is_empty() or not pending_hint.is_empty() or is_instance_valid(overlay):
+func _open_panel(title_text: String, allow_placement: bool = false) -> bool:
+	if driving or farm_working or (not build_kind.is_empty() and not allow_placement) or not pending_hint.is_empty() or is_instance_valid(overlay):
 		return false
 	focus_return = get_viewport().gui_get_focus_owner()
 	top_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
@@ -2233,6 +2233,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		overlay_body.add_child(_catalog_label(intro))
 	else:
 		overlay_body.add_child(_catalog_label("Choose a building for spot %d." % (catalog_target+1)))
+	_add_saved_plans_link(catalog_target)
 	for kind in Career.BUILDINGS:
 		var spec: Dictionary = Career.BUILDINGS[kind]
 		var card := HBoxContainer.new()
@@ -2275,6 +2276,8 @@ func _fill_build_landing() -> void:
 		_fill_build_picker(true)
 	else:
 		overlay_body.add_child(_catalog_label("All open spots are occupied. Manage a building or expand the yard."))
+	if free_slot < 0:
+		_add_saved_plans_link(-1)
 	if not career.buildings.is_empty():
 		var manage := _button("Manage buildings · %d" % career.buildings.size())
 		manage.pressed.connect(func() -> void:
@@ -2421,18 +2424,12 @@ func _fill_build_catalog() -> void:
 				)
 				row.add_child(cancel)
 				continue
-			var parts := _button("Customize parts")
-			parts.pressed.connect(func() -> void:
+			var customize := _button("Customize")
+			customize.pressed.connect(func() -> void:
 				_close_workshop()
-				_open_build_modules(slot)
+				_open_build_customization(slot)
 			)
-			row.add_child(parts)
-			var paint := _button("Paint")
-			paint.pressed.connect(func() -> void:
-				_close_workshop()
-				_open_build_paint(slot)
-			)
-			row.add_child(paint)
+			row.add_child(customize)
 			if current < 3:
 				var cost := career.upgrade_cost(kind,slot)
 				var upgrade := _button("Upgrade · %d coins · %d min" % [cost,Career.BUILD_DAYS[current+1]])
@@ -2465,6 +2462,122 @@ func _fill_build_catalog() -> void:
 			)
 			row.add_child(sell)
 
+func _open_build_customization(slot: int) -> void:
+	if career.slot_building(slot) < 0 or not _open_panel("Customize building"):
+		return
+	overlay.anchor_top = 0.35 if portrait else 0.25
+	overlay.anchor_bottom = 0.78 if portrait else 0.72
+	var parts := _button("Change parts")
+	parts.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_build_modules(slot)
+	)
+	overlay_body.add_child(parts)
+	var paint := _button("Change paint")
+	paint.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_build_paint(slot)
+	)
+	overlay_body.add_child(paint)
+	var plan := _button("Save as a plan")
+	plan.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_save_build_plan(slot)
+	)
+	overlay_body.add_child(plan)
+
+func _add_saved_plans_link(target: int) -> void:
+	if career.build_plans.is_empty():
+		return
+	var plans := _button("Saved plans · %d" % career.build_plans.size())
+	plans.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_build_plans(target)
+	)
+	overlay_body.add_child(plans)
+
+func _open_save_build_plan(slot: int) -> void:
+	var index := career.slot_building(slot)
+	if index < 0:
+		return
+	var building: Dictionary = career.buildings[index]
+	_open_plan_name(str(Career.BUILDINGS[building.kind].name),func(title: String) -> String: return career.save_build_plan(slot,title))
+
+func _open_plan_name(default_name: String, save_action: Callable, placement: bool = false) -> void:
+	if not _open_panel("Save building plan",placement):
+		return
+	if placement and is_instance_valid(build_ui):
+		build_ui.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
+	overlay.anchor_top = 0.35 if portrait else 0.25
+	overlay.anchor_bottom = 0.78 if portrait else 0.72
+	overlay_body.add_child(_catalog_label("Save the parts, finish and rotation for another build. Copies cost the normal build price."))
+	var name_edit := LineEdit.new()
+	name_edit.max_length = 32
+	name_edit.text = default_name
+	name_edit.placeholder_text = "Plan name"
+	overlay_body.add_child(name_edit)
+	var status := _catalog_label("")
+	overlay_body.add_child(status)
+	var commit := func() -> void:
+		var note: String = save_action.call(name_edit.text)
+		if note == "Building plan saved.":
+			career.save_game()
+			_close_workshop()
+			if placement and is_instance_valid(build_hint):
+				build_hint.text = note
+			else:
+				_refresh(note)
+		else:
+			status.text = note
+	var save := _button("Save plan")
+	save.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	save.pressed.connect(commit)
+	name_edit.text_submitted.connect(func(_value: String) -> void: commit.call())
+	overlay_body.add_child(save)
+	name_edit.grab_focus()
+
+func _open_build_plans(target: int = -1) -> void:
+	if not _open_panel("Saved building plans"):
+		return
+	overlay.anchor_top = 0.20 if portrait else 0.18
+	overlay.anchor_bottom = 0.85 if portrait else 0.82
+	overlay_body.add_child(_catalog_label("Choose a plan to preview and place a new copy."))
+	for i in range(career.build_plans.size()):
+		var plan: Dictionary = career.build_plans[i]
+		var kind := str(plan.kind)
+		var cost: int = career.building_quote(kind,plan.modules)
+		var details := "%s · %s" % [Career.BUILDINGS[kind].name,str(plan.paint).capitalize()]
+		for module in plan.modules:
+			details += " · " + str(Career.BUILD_MODULES[kind][module].name)
+		overlay_body.add_child(_catalog_label(details))
+		var row := HBoxContainer.new()
+		overlay_body.add_child(row)
+		var use := _button("%s · %d coins" % [plan.name,cost])
+		use.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		use.disabled = career.level() < int(Career.BUILDINGS[kind].level) or career.coins < cost
+		use.pressed.connect(func() -> void:
+			_close_workshop()
+			_start_placement(kind,false,-1,target,plan)
+		)
+		row.add_child(use)
+		var remove := _button("Delete")
+		remove.pressed.connect(func() -> void:
+			var confirm := ConfirmationDialog.new()
+			confirm.title = "Delete plan?"
+			confirm.dialog_text = "Delete %s? Existing buildings will stay." % plan.name
+			confirm.confirmed.connect(func() -> void:
+				career.delete_build_plan(i)
+				career.save_game()
+				_close_workshop()
+				_open_build_plans(target)
+			)
+			confirm.canceled.connect(confirm.queue_free)
+			confirm.confirmed.connect(confirm.queue_free)
+			hud.add_child(confirm)
+			confirm.popup_centered()
+		)
+		row.add_child(remove)
+
 func _open_build_paint(slot: int) -> void:
 	var index := career.slot_building(slot)
 	if index < 0 or not _open_panel("Building finish"):
@@ -2484,7 +2597,7 @@ func _open_build_paint(slot: int) -> void:
 		)
 		overlay_body.add_child(choice)
 
-func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_slot: int = -1) -> void:
+func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_slot: int = -1, plan: Dictionary = {}) -> void:
 	if selected_yard_slot >= 0:
 		_clear_yard_selection()
 		_draw_plots()
@@ -2496,6 +2609,12 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_source_slot = source_slot
 	build_rotation = 0
 	build_paint = "original"
+	if not moving and not plan.is_empty() and str(plan.get("kind","")) == kind:
+		build_parts = plan.modules.duplicate()
+		build_paint = career.clean_build_paint(plan.get("paint","original"))
+		build_rotation = posmod(int(plan.get("rotation",0)),4)
+		if not build_parts.is_empty():
+			build_part_tip = str(Career.BUILD_MODULES[kind][build_parts.back()].effect)
 	build_slot = 0
 	if moving:
 		var index := career._building_at(kind,source_slot)
@@ -2546,6 +2665,10 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			part.add_theme_color_override("font_hover_pressed_color",Color("#203829"))
 			part.tooltip_text = str(spec.effect)
 			part.toggle_mode = true
+			if module in build_parts:
+				part.text = "✓ " + part.text
+				# Set after enabling toggle mode.
+				part.button_pressed = true
 			part.toggled.connect(func(enabled: bool) -> void:
 				part.text = "%s%s +%d\n%s" % ["✓ " if enabled else "",spec.name,spec.cost,BUILD_PART_BENEFITS.get(module,"")]
 				if enabled:
@@ -2558,7 +2681,10 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			)
 			parts_row.add_child(part)
 			build_part_buttons.append(part)
+	var confirm_row := HBoxContainer.new()
+	column.add_child(confirm_row)
 	build_confirm = _button("Move" if moving else "Place · %d coins" % int(Career.BUILDINGS[kind].cost))
+	build_confirm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	build_confirm.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	build_confirm.pressed.connect(func() -> void:
 		var note: String = career.place_building(build_kind,build_slot,build_rotation,build_moving,build_source_slot,build_parts,build_paint)
@@ -2568,7 +2694,15 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		else:
 			build_notice.text = note
 	)
-	column.add_child(build_confirm)
+	confirm_row.add_child(build_confirm)
+	if not moving:
+		var save_plan := _button("Save plan")
+		save_plan.pressed.connect(func() -> void:
+			_open_plan_name(str(Career.BUILDINGS[build_kind].name),func(title: String) -> String:
+				return career.save_build_design(build_kind,build_parts,build_paint,build_rotation,title)
+			,true)
+		)
+		confirm_row.add_child(save_plan)
 	var row := HBoxContainer.new()
 	column.add_child(row)
 	var next := _button("Next spot")
@@ -4400,9 +4534,11 @@ func _close_workshop() -> void:
 		shade.queue_free()
 		shade = null
 	if is_instance_valid(top_panel):
-		top_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
+		top_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED if not build_kind.is_empty() else Control.FOCUS_BEHAVIOR_INHERITED
 	if is_instance_valid(bottom_panel):
 		bottom_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
+	if is_instance_valid(build_ui):
+		build_ui.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
 	if is_instance_valid(focus_return) and focus_return.is_visible_in_tree() and focus_return.get_focus_mode_with_override() != Control.FOCUS_NONE:
 		focus_return.grab_focus()
 	focus_return = null
@@ -4552,7 +4688,7 @@ func _input(event: InputEvent) -> void:
 		var mouse := event as InputEventMouseButton
 		if mouse.button_index == MOUSE_BUTTON_LEFT and not mouse.pressed:
 			call_deferred("_clear_pointer")
-	if event.is_action_pressed("ui_cancel") and not build_kind.is_empty():
+	if event.is_action_pressed("ui_cancel") and not build_kind.is_empty() and not is_instance_valid(overlay):
 		_end_placement()
 		get_viewport().set_input_as_handled()
 		return

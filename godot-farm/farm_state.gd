@@ -82,6 +82,8 @@ var buildings: Array = []
 var yard_expansions := 0
 
 const MAX_BUILD_MODULES := 2
+const MAX_BUILD_PLANS := 8
+var build_plans: Array = []
 
 ## Accept the old single-part save format as well as the current list.
 func building_modules(building: Dictionary) -> Array:
@@ -1034,6 +1036,52 @@ func paint_building(slot: int, paint: String) -> String:
 	buildings[index].paint = paint
 	return "Building painted."
 
+func save_build_plan(slot: int, title: String) -> String:
+	var index := slot_building(slot)
+	if index < 0 or int(buildings[index].get("days_left",0)) > 0 or int(buildings[index].get("level",0)) < 1:
+		return "Finish construction before saving a plan."
+	var building: Dictionary = buildings[index]
+	return save_build_design(str(building.kind),building_modules(building),str(building.get("paint","original")),int(building.rotation),title)
+
+func save_build_design(kind: String, modules: Array, paint: String, rotation: int, title: String) -> String:
+	var name := title.strip_edges().left(32)
+	if not BUILDINGS.has(kind) or not valid_build_modules(kind,modules):
+		return "Choose a valid building and parts."
+	if name.is_empty():
+		return "Enter a name for the plan."
+	for plan in build_plans:
+		if str(plan.name).to_lower() == name.to_lower():
+			return "A plan with that name already exists."
+	if build_plans.size() >= MAX_BUILD_PLANS:
+		return "Plan library is full. Delete a plan to make room."
+	build_plans.append({"name":name,"kind":kind,"modules":modules.duplicate(),
+		"paint":clean_build_paint(paint),"rotation":posmod(rotation,4)})
+	return "Building plan saved."
+
+func delete_build_plan(index: int) -> void:
+	if index >= 0 and index < build_plans.size():
+		build_plans.remove_at(index)
+
+func load_build_plans(value: Variant) -> Array:
+	var plans: Array = []
+	if not value is Array:
+		return plans
+	var names: Array = []
+	for item in value:
+		if plans.size() >= MAX_BUILD_PLANS:
+			break
+		if not item is Dictionary or not BUILDINGS.has(item.get("kind")):
+			continue
+		var name := str(item.get("name","")).strip_edges().left(32)
+		var kind := str(item.kind)
+		var modules: Variant = item.get("modules",[])
+		if name.is_empty() or name.to_lower() in names or not valid_build_modules(kind,modules):
+			continue
+		names.append(name.to_lower())
+		plans.append({"name":name,"kind":kind,"modules":_module_list(modules).duplicate(),
+			"paint":clean_build_paint(item.get("paint","original")),"rotation":posmod(int(item.get("rotation",0)),4)})
+	return plans
+
 func place_building(kind: String, slot: int, rotation: int, moving: bool, source_slot: int = -1, modules: Variant = "", paint: String = "") -> String:
 	if not BUILDINGS.has(kind) or slot < 0 or slot >= BUILD_SLOTS:
 		return "Choose a valid construction spot."
@@ -1405,6 +1453,7 @@ func save_game() -> void:
 	data["crop_delivery"] = crop_delivery
 	data["delivery_next_day"] = delivery_next_day
 	data["yard_expansions"] = yard_expansions
+	data["build_plans"] = build_plans
 	var file := FileAccess.open(SAVE_PATH + ".tmp", FileAccess.WRITE)
 	if file == null:
 		push_warning("Could not open farm save.")
@@ -1470,6 +1519,7 @@ func load_game() -> void:
 		region = str(data.get("region","Bangladesh")) if REGIONS.has(data.get("region")) else "Bangladesh"
 		debt = maxi(0,int(data.get("debt",0)))
 		yard_expansions = clampi(int(data.get("yard_expansions",0)),0,YARD_EXPANSION_COSTS.size())
+		build_plans = load_build_plans(data.get("build_plans",[]))
 		production_order = {}
 		var saved_order: Variant = data.get("production_order",{})
 		if saved_order is Dictionary and saved_order.get("name") is String and int(saved_order.get("price",0)) > 0:
