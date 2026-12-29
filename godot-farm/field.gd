@@ -2581,6 +2581,9 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 			blend_draft_mix = suggested
 			blend_draft_name = _suggest_blend_name(suggested)
 			blend_name_custom = false
+		else:
+			blend_draft_mix = [0,0,0]
+			_update_blend_auto_name()
 	_fill_blend_workshop()
 
 ## Show a small set of products made from the player's unreserved harvest.
@@ -2864,21 +2867,6 @@ func _fill_blend_workshop() -> void:
 			)
 			overlay_body.add_child(fill_request)
 	if career.has_building("workshop"):
-		if not blend_design_open and not blend_choices_open:
-			_fill_quick_products()
-			var create_mix := _button("Create your own mix +")
-			create_mix.pressed.connect(func() -> void:
-				blend_draft_mix = [0,0,0]
-				blend_draft_name = "Farm blend"
-				blend_name_custom = false
-				blend_draft_pack = "standard"
-				blend_draft_process = "fresh"
-				blend_draft_label = "forest"
-				blend_design_open = true
-				blend_notice = ""
-				_fill_blend_workshop()
-			)
-			overlay_body.add_child(create_mix)
 		# Offer small, editable recipes from the player's actual inventory.
 		if blend_choices_open:
 			var milled := HFlowContainer.new()
@@ -2957,16 +2945,56 @@ func _fill_blend_workshop() -> void:
 			quick_name.text_changed.connect(func(value: String) -> void:
 				blend_draft_name = value
 				blend_name_custom = true
+				(preview_jar.get_node("ProductName") as Label).text = _jar_name(value,blend_draft_pack == "branded")
+				preview_text.text = "%s · %d crates\n%s · %s" % [value if not value.is_empty() else "Your product",_blend_draft_units(),", ".join(ingredients),("Branded jar" if blend_draft_pack == "branded" else "Standard jar") + " · " + blend_draft_process.capitalize()]
 			)
 			overlay_body.add_child(quick_name)
-		if blend_design_open and not blend_choices_open:
+		if not blend_choices_open:
 			_add_blend_ingredients()
-		var design_toggle := _button("Quick view" if blend_design_open else "Edit mix & options")
+			var mix_actions := HFlowContainer.new()
+			overlay_body.add_child(mix_actions)
+			var clear_mix := _button("Clear mix")
+			clear_mix.disabled = _blend_draft_units() == 0
+			clear_mix.pressed.connect(func() -> void:
+				blend_draft_mix = [0,0,0]
+				_update_blend_auto_name()
+				blend_notice = ""
+				_fill_blend_workshop()
+			)
+			mix_actions.add_child(clear_mix)
+			var suggest := _button("Fill from harvest")
+			var suggested: Array = career.suggest_blend_mix(blend_draft_pack,blend_draft_process,false)
+			suggest.disabled = suggested.is_empty()
+			suggest.pressed.connect(func() -> void:
+				blend_draft_mix = suggested.duplicate()
+				_update_blend_auto_name()
+				blend_notice = ""
+				_fill_blend_workshop()
+			)
+			mix_actions.add_child(suggest)
+		var design_toggle := _button("Quick view" if blend_design_open else "More options")
 		design_toggle.pressed.connect(func() -> void:
 			blend_design_open = not blend_design_open
 			blend_choices_open = false
 			_fill_blend_workshop()
 		)
+		if not blend_design_open and not blend_choices_open:
+			var process_row := HBoxContainer.new()
+			overlay_body.add_child(process_row)
+			for process in ["fresh","dried"]:
+				var option := _button("Fresh" if process == "fresh" else "Mill / dry")
+				option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				option.toggle_mode = true
+				option.button_pressed = blend_draft_process == process
+				option.add_theme_color_override("font_pressed_color",Color("#203829"))
+				option.add_theme_color_override("font_hover_pressed_color",Color("#203829"))
+				if option.button_pressed:
+					option.add_theme_stylebox_override("pressed",_style(Color("#edc45e"),12))
+				option.pressed.connect(func() -> void:
+					blend_draft_process = str(process)
+					_fill_blend_workshop()
+				)
+				process_row.add_child(option)
 		if blend_design_open:
 			var name_field := LineEdit.new()
 			name_field.placeholder_text = "Name your product"
@@ -3084,18 +3112,24 @@ func _fill_blend_workshop() -> void:
 			make.text = "Queue full · collect a batch"
 		elif quote.is_empty() or not bool(quote.get("available",false)):
 			make.text = "Adjust ingredients"
+			make.disabled = true
 		elif career.coins < int(quote.fee):
 			make.text = "Need %d more coins" % (int(quote.fee)-career.coins)
 			if int(career.blend_surplus_quote(blend_draft_mix).count) > 0:
 				var market := _button("Sell surplus for processing")
 				market.pressed.connect(_open_market_for_blend)
 				overlay_body.add_child(market)
+		var next_crop := _next_blend_crop()
 		if career.blend_jobs.size() >= 3:
 			make.disabled = false
 			make.pressed.connect(func() -> void:
 				blend_batches_open = true
 				_fill_blend_workshop()
 			)
+		elif (quote.is_empty() or not bool(quote.get("available",false))) and next_crop >= 0 and career.suggest_blend_mix(blend_draft_pack,blend_draft_process,false).is_empty():
+			make.text = "Grow %s" % Career.CROP_NAMES[next_crop]
+			make.disabled = false
+			make.pressed.connect(_plan_blend_crop.bind(next_crop))
 		elif not quote.is_empty() and bool(quote.available) and career.coins < int(quote.fee) and int(career.blend_surplus_quote(blend_draft_mix).count) > 0:
 			make.text = "Sell surplus for processing"
 			make.disabled = false
