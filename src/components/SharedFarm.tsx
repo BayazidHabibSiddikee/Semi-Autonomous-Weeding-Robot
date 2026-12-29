@@ -1010,6 +1010,16 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const marketAction=productAction || ['level','sell','deliver'].includes(action.type);
   const dayForecast=forecastCropDay(view);
   function tapPlot(i:number) {
+    // Watering and harvesting are free. Match the direct interaction in the
+    // Godot farm. Keep rover dispatch visible because it consumes fuel.
+    const freeWork=c.plots[i]==='planted'?'water':c.plots[i]==='ripe'?'harvest':null;
+    const roverAvailable=freeWork && c.fleet_ids.some(id=>roverCanWork(c,id,freeWork) &&
+      roverWorkQuote(c,id,freeWork).indices.includes(i));
+    if (!save.conflict && save.available && freeWork && !roverAvailable) {
+      setBuildingSlot(null);setHint('');setNotice('');
+      act({type:freeWork,index:i});
+      return;
+    }
     setBuildingSlot(null);setHint(''); setNotice(''); setSelected(i); setManualPlot(true);
     if(c.plots[i]==='empty' && (seedQuote(c,i)?.cost??Infinity)>c.coins)
       setNotice('Not enough coins for seeds. Sell crops to earn more.');
