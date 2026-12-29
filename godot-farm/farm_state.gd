@@ -10,9 +10,9 @@ const PLOT_LEVELS := [1, 1, 2, 2, 3, 4, 5, 6, 7, 7, 7, 7]
 const MACHINES := {"pump":60,"harvester":95}
 const BLEND_LABELS := {"forest":"#40674a","berry":"#994b64","ocean":"#376b83","sun":"#986222"}
 const BUILDINGS := {
-	"irrigation":{"name":"Irrigation station","cost":60,"level":2,"effect":"Water every planted plot."},
-	"harvest":{"name":"Harvest shed","cost":95,"level":2,"effect":"Harvest every ripe plot."},
-	"silo":{"name":"Grain silo","cost":75,"level":3,"effect":"Earn 10% more on crop sales."},
+	"irrigation":{"name":"Irrigation station","cost":60,"level":3,"effect":"Water every planted plot."},
+	"harvest":{"name":"Harvest shed","cost":95,"level":4,"effect":"Harvest every ripe plot."},
+	"silo":{"name":"Grain silo","cost":75,"level":5,"effect":"Earn 10% more on crop sales."},
 	"workshop":{"name":"Produce workshop","cost":60,"level":2,"effect":"Make and sell your own crop blends."}
 }
 const BUILD_MODULES := {

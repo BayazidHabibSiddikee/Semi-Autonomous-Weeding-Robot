@@ -14,9 +14,9 @@ export const LEVELS = [0, 3, 7, 15, 31, 63, 127];
 export const PLOT_LEVELS = [1, 1, 2, 2, 3, 4, 5, 6, 7, 7, 7, 7];
 export const PLOT_COSTS = [0, 35, 55, 80, 110, 145, 190, 250, 330, 410, 500, 600];
 export const BUILDINGS = {
-  irrigation: { name: 'Irrigation station', cost: 60, level: 2, effect: 'Water crops automatically after upgrades.' },
-  harvest: { name: 'Harvest shed', cost: 95, level: 2, effect: 'Collect ripe crops after upgrades.' },
-  silo: { name: 'Grain silo', cost: 75, level: 3, effect: 'Increase crop sale prices.' },
+  irrigation: { name: 'Irrigation station', cost: 60, level: 3, effect: 'Water crops automatically after upgrades.' },
+  harvest: { name: 'Harvest shed', cost: 95, level: 4, effect: 'Collect ripe crops after upgrades.' },
+  silo: { name: 'Grain silo', cost: 75, level: 5, effect: 'Increase crop sale prices.' },
   workshop: { name: 'Produce workshop', cost: 60, level: 2, effect: 'Make and sell crop blends.' },
 } as const;
 export type BuildingKind = keyof typeof BUILDINGS;

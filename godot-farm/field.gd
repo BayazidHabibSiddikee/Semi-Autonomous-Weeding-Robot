@@ -2071,6 +2071,12 @@ func _layout_level_notice() -> void:
 	level_notice.offset_left = 14 if portrait else -230
 	level_notice.offset_right = -14 if portrait else 230
 
+func _building_unlock(rank: int) -> String:
+	for kind in Career.BUILDINGS:
+		if int(Career.BUILDINGS[kind].level) == rank and not career.has_building(kind):
+			return str(kind)
+	return ""
+
 func _queue_level_notice(ranks: Array[int]) -> void:
 	for rank in ranks:
 		if not rank in level_notice_ranks:
@@ -2081,8 +2087,11 @@ func _queue_level_notice(ranks: Array[int]) -> void:
 	var latest: int = level_notice_ranks.back()
 	var next := _next_locked()
 	var land_ready: bool = next >= 0 and career.level() >= int(Career.PLOT_LEVELS[next])
-	level_notice_action.text = "Build" if latest == 2 else ("Seeds" if latest == 3 else ("Find land" if land_ready else "Goals"))
-	level_notice_action.icon = HUD_BUILD if latest == 2 else (HUD_CREATE if latest == 3 else null)
+	var kind := _building_unlock(latest)
+	if not kind.is_empty():
+		level_notice_label.text = "Level %d · %s" % [latest,Career.BUILDINGS[kind].name]
+	level_notice_action.text = "Design" if not kind.is_empty() else ("Find land" if land_ready else "Goals")
+	level_notice_action.icon = HUD_BUILD if not kind.is_empty() else null
 	level_notice_action.tooltip_text = "Open the next farm action"
 	level_notice_time = 8.0
 
@@ -2091,10 +2100,15 @@ func _use_level_notice(rank: int = -1) -> void:
 	level_notice_time = 0
 	level_notice_ranks.clear()
 	level_notice.hide()
-	if latest == 2:
-		_open_build_hub()
-	elif latest == 3:
-		_open_seed_picker()
+	var kind := _building_unlock(latest)
+	if not kind.is_empty():
+		var slot := _first_free_build_slot()
+		if slot >= 0:
+			var point := career.available_yard_position(career.yard_center(slot),0)
+			if career.yard_position_valid(point,0):
+				_start_placement(kind,false,-1,slot,{},point,true)
+				return
+		_open_build_catalog(-1,-1,false,null,true)
 	else:
 		var next := _next_locked()
 		if next >= 0 and career.level() >= Career.PLOT_LEVELS[next]:
@@ -2131,7 +2145,8 @@ func _open_level_unlocks() -> void:
 	level_notice_ranks.clear()
 	var next := _next_locked()
 	var land_ready: bool = next >= 0 and career.level() >= int(Career.PLOT_LEVELS[next])
-	var build := _button("Open Build" if latest == 2 else ("Choose seeds" if latest == 3 else ("Find next land" if land_ready else "Farm goals")))
+	var kind := _building_unlock(latest)
+	var build := _button("Design %s" % Career.BUILDINGS[kind].name if not kind.is_empty() else ("Find next land" if land_ready else "Farm goals"))
 	build.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	build.pressed.connect(func() -> void:
 		_close_workshop()
@@ -7905,9 +7920,10 @@ func _unbuilt_unlocked_kind() -> String:
 func _level_unlocks(rank: int) -> Array[String]:
 	var result: Array[String] = []
 	match rank:
-		2: result.append("Buildings, beans and crop delivery orders")
-		3: result.append("Rice, grain silos and yard expansion")
-		4: result.append("More farmland, the second builder and yard expansion")
+		2: result.append("Produce workshop, beans and crop delivery orders")
+		3: result.append("Irrigation station, rice and yard expansion")
+		4: result.append("Harvest shed, the second builder and yard expansion")
+		5: result.append("Grain silo")
 		6: result.append("Third builder")
 		7: result.append("Industrial farmland")
 	for slot in range(Career.PLOT_COUNT):

@@ -22,8 +22,10 @@ From level 2, the main action can plant affordable plots together, water
 planted plots or harvest ripe plots in one tap. The planting action shows
 the total cost before you spend. Use **More → Work plot only** for a single
 plot when a batch is available.
-Use **Build** to place an irrigation station or harvest shed from level 2, or a
-grain silo from level 3. Tap a yard spot or use Next spot, rotate and confirm.
+Use **Build** to place a produce workshop at level 2, an irrigation station at
+level 3, a harvest shed at level 4 and a grain silo at level 5. The level
+notice opens the newly unlocked building's design preview when space is clear.
+Tap a yard spot or use Next spot, rotate and confirm.
 Build opens the visual catalog directly, with a link to Rover studio. From level 2,
 select a structure to preview it in an available spot.
 Tap a marked empty yard pad to choose a building from the picture palette.
