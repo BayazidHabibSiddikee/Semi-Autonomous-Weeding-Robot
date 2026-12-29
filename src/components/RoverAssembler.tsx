@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState, type Dispatch, type SetStateAction } from 'react';
 import Preview, { PartArt } from './RoverPreview';
 import { useFarmText } from '../i18n/farmText';
 import { roverProfile } from '../game/roverProgram';
@@ -76,7 +76,27 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
   const ft=useFarmText();
   const [path,setPath]=useState<'choose'|'review'|'parts'>(initialEditId===undefined?'choose':'parts');
   const [name,setName]=useState(initialName);
-  const [parts,setParts]=useState<RoverPart[]>(()=>structuredClone(initialParts));
+  const [assembly,setAssembly]=useState<{parts:RoverPart[];history:RoverPart[][];future:RoverPart[][]}>(
+    ()=>({parts:structuredClone(initialParts),history:[],future:[]}));
+  const {parts,history,future}=assembly;
+  // Every part edit, including guided choices and load fixes, shares one history.
+  const setParts:Dispatch<SetStateAction<RoverPart[]>>=useCallback(update=>{
+    setAssembly(old=>{
+      const next=typeof update==='function'?update(old.parts):update;
+      if(JSON.stringify(next)===JSON.stringify(old.parts)) return old;
+      return {parts:next,history:[...old.history.slice(-31),old.parts],future:[]};
+    });
+  },[]);
+  const undo=()=>{
+    setAssembly(old=>old.history.length?{parts:old.history[old.history.length-1],
+      history:old.history.slice(0,-1),future:[old.parts,...old.future]}:old);
+    setMessage('Part change undone.');
+  };
+  const redo=()=>{
+    setAssembly(old=>old.future.length?{parts:old.future[0],history:[...old.history.slice(-31),old.parts],
+      future:old.future.slice(1)}:old);
+    setMessage('Part change restored.');
+  };
   const [editId,setEditId]=useState(initialEditId);
   const [guided,setGuided]=useState(initialEditId===undefined);
   const [step,setStep]=useState(0);
@@ -85,6 +105,10 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
   const [removing,setRemoving]=useState(false);
   const [cell,setCell]=useState({x:2,z:1});
   const [message,setMessage]=useState('');
+  const historyControls=<div className="flex flex-wrap gap-2" aria-label={ft('Part history')}>
+    <button type="button" className={btn} disabled={!history.length} onClick={undo}>{ft('Undo part change')}</button>
+    <button type="button" className={btn} disabled={!future.length} onClick={redo}>{ft('Redo')}</button>
+  </div>;
   const [credit,setCredit]=useState(()=>initialEditId===undefined?0:partCost(initialParts));
   const cost=partCost(parts), ready=layoutReady(parts), overloaded=roverProfile(parts,'steady').overloaded;
   const place=(x:number,z:number)=>{
@@ -101,7 +125,8 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
   };
   const atCell=parts.map((p,i)=>({...p,index:i})).filter(p=>p.x===cell.x&&p.z===cell.z);
   const startOver=(starter:boolean,newDesign=false)=>{
-    setParts(starter?starterLayout():[]);
+    const next=starter?starterLayout():[];
+    if(newDesign) setAssembly({parts:next,history:[],future:[]}); else setParts(next);
     if(newDesign){setEditId(undefined);setCredit(0);setName('My rover');}
     setCategory('frame');setRemoving(false);setCell({x:2,z:1});setMessage(starter?'Starter layout loaded.':'Start with the center frame.');
   };
@@ -126,6 +151,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
           aria-hidden="true">{selected===i && <span className="block text-center text-xs leading-4 text-white">✓</span>}</span>
       </button>)}</div>
       <ExtraTools parts={parts} onChange={setParts}/>
+      {historyControls}
       <details className="rounded-xl bg-[#e0e8c8] p-3">
         <summary className="cursor-pointer font-bold">{ft('Customize parts')}</summary>
         <div className="mt-3 grid gap-3">
@@ -164,6 +190,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
           else setMessage('Choose a highlighted position.');
         }:undefined}
         available={(x,z)=>!!current && !!guidedPlacement(parts,current,x,z)}/>
+      {historyControls}
       {current ? <>
         <div><p className="text-xs font-bold text-[#536444]">{ft(`Step ${step+1} of 4`)}</p>
           <h3 className="text-xl font-black">{ft(CATEGORY_LABELS[current])}</h3>
@@ -228,6 +255,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
     </>}
     <Preview parts={parts} onCell={place} selectedCell={cell} editing={removing}
       available={(x,z)=>!removing && !placementIssue(parts,{category,choice:choices[category],x,z})}/>
+    {historyControls}
     <RoverLoad parts={parts} onFix={setParts}/>
     <p className="text-sm">{removing?'Tap a part on the model to edit it.':'Tap a gold position on the model to attach the selected part.'}</p>
     <details className="rounded-xl bg-[#e0e8c8] p-2"><summary className="cursor-pointer text-sm font-bold">Select by position</summary>
