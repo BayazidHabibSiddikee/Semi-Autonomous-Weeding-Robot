@@ -32,7 +32,7 @@ import { FarmGamepadNavigator } from './FarmGamepadNavigator';
 import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, nearestYard, snapYard, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
-import { applyFarmAction, buildingEditQuote, seedQuote, BUILDINGS, BUILD_EFFECTS, upgradeQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
+import { applyFarmAction, buildingEditQuote, seedQuote, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
   readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, roverCanWork, roverWorkQuote, farmExpenses, landUnits,
   type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
@@ -974,6 +974,15 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button className={button} aria-label={ft('Close')} onClick={()=>setBuildingSlot(null)}>×</button>
         </div>
         {selectedBuilding.level>0 && <p className="mt-1 text-sm">{ft(BUILD_EFFECTS[selectedBuilding.kind][selectedBuilding.level-1])}</p>}
+        {selectedUpgrade && <div className="mt-2 rounded-xl bg-[#e0e8c8] p-2 text-sm">
+          <strong>{ft('Next upgrade')} · {ft('Level')} {selectedBuilding.level+1}</strong>
+          <p>{ft(selectedUpgrade.effect)}</p>
+          {!selectedUpgrade.unlocked && <p>{ft('Requires farm level')} {selectedUpgrade.required}</p>}
+          {selectedUpgrade.unlocked && !selectedUpgrade.affordable && <p>{ft('Need')} {selectedUpgrade.cost-c.coins} {ft('more coins')}</p>}
+        </div>}
+        {projectQuote(selectedBuilding) && <p className="mt-2 text-sm font-bold" role="status">
+          {ft('Construction remaining')} · {Math.ceil((projectQuote(selectedBuilding)?.seconds??0)/60)} {ft('min')}
+        </p>}
         <div className="mt-2 flex flex-wrap gap-2">
           {selectedBuilding.kind==='workshop' && selectedBuilding.level>0 && (selectedBuilding.days_left??0)<=0 &&
             <button className={primary} onClick={()=>setSheet('blends')}>{ft('Make products')}</button>}
@@ -983,6 +992,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             {ft('Upgrade')} · {selectedUpgrade.cost} {ft('coins')}
             {!selectedUpgrade.unlocked && ` · L${selectedUpgrade.required}`}
           </button>}
+          {selectedBuilding.level>0 && !(selectedBuilding.days_left??0) && <button className={button}
+            onClick={()=>{setEditDraft({slot:selectedBuilding.slot,paint:selectedBuilding.paint,modules:[...selectedParts]});
+              setPlanName('');setNotice('');setSheet('customize');}}>{ft('Customize')}</button>}
           <button className={button} onClick={()=>setSheet('build')}>{ft('Manage building')}</button>
         </div>
         {notice && <p className="mt-1 text-sm" role="status">{ft(notice)}</p>}
