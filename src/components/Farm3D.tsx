@@ -21,6 +21,10 @@ export default function Farm3D({ onOpenLearn, onUseLight }: { onOpenLearn: () =>
       const data: unknown = event.data;
       if (!data || typeof data !== 'object' || !('type' in data)) return;
       if (data.type === 'agrifarma-3d-ready') { setLoaded(true); setLoadError(false); return; }
+      if (data.type === 'agrifarma-3d-app-menu') {
+        if (menu.current && !menu.current.open) menu.current.showModal();
+        return;
+      }
       if (data.type === 'agrifarma-3d-error') { setLoadError(true); return; }
       if (data.type === 'agrifarma-3d-save-conflict') { setSaveConflict(true); return; }
       if (data.type === 'agrifarma-3d-pending-conflict') { setPendingConflict(true); return; }
@@ -48,26 +52,12 @@ export default function Farm3D({ onOpenLearn, onUseLight }: { onOpenLearn: () =>
     return () => window.clearTimeout(timer);
   }, [loaded, loadError, attempt]);
 
-  return <main className="flex min-h-0 flex-1 flex-col bg-[#243c30] p-1 sm:p-2">
-    <div className="mb-1 flex shrink-0 items-center gap-2 px-1 text-[#fff1c6]">
-      <button type="button" onClick={() => menu.current?.showModal()} className="rounded-lg bg-[#e5e9d6] px-3 py-2 text-sm font-bold text-[#203829]">☰ Menu</button>
-      <h1 className="min-w-0 flex-1 truncate text-base font-black sm:text-lg">AgriFarma</h1>
-      <span className="hidden text-xs text-[#dce5c5] sm:inline">3D farm · saved on this device</span>
-    </div>
-    <dialog ref={menu} aria-labelledby="farm-menu-title" className="m-auto w-[min(90vw,360px)] rounded-2xl border-0 bg-[#f5f0dc] p-5 text-[#203829] shadow-xl backdrop:bg-black/50">
-      <h2 id="farm-menu-title" className="mb-3 text-xl font-black">Farm menu</h2>
+  return <main className="flex min-h-0 flex-1 flex-col bg-[#243c30]">
+    <h1 className="sr-only">AgriFarma 3D farm</h1>
+    <dialog ref={menu} onClose={() => frame.current?.focus()} aria-labelledby="farm-menu-title" className="m-auto w-[min(90vw,360px)] rounded-2xl border-0 bg-[#f5f0dc] p-5 text-[#203829] shadow-xl backdrop:bg-black/50">
+      <h2 id="farm-menu-title" className="mb-3 text-xl font-black">App options</h2>
       <div className="flex flex-col gap-2">
         <button type="button" onClick={() => menu.current?.close()} className="min-h-11 rounded-xl bg-[#edc45e] px-4 font-bold">Resume farm</button>
-        {([
-          ['build', 'Build'],
-          ['market', 'Market'],
-          ['goals', 'Farm goals'],
-          ['studio', 'Robot studio'],
-          ['controls', 'Controls'],
-        ] as const).map(([panel, label]) => <button key={panel} type="button" disabled={!loaded} onClick={() => {
-          frame.current?.contentWindow?.postMessage({ type: 'agrifarma-3d-open-panel', panel }, window.location.origin);
-          menu.current?.close();
-        }} className="min-h-11 rounded-xl bg-[#e5e9d6] px-4 font-bold disabled:opacity-50">{label}</button>)}
         <button type="button" onClick={() => { menu.current?.close(); onUseLight(); }}
           className="min-h-11 rounded-xl bg-[#e5e9d6] px-4 font-bold">Lightweight farm</button>
         <button type="button" onClick={() => { menu.current?.close(); onOpenLearn(); }}

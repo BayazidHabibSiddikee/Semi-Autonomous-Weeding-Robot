@@ -1468,6 +1468,13 @@ func _open_more() -> void:
 		_open_controls()
 	)
 	overlay_body.add_child(controls)
+	if OS.has_feature("web") and JavaScriptBridge.eval("window.parent !== window",true):
+		var app_options := _button("App options")
+		app_options.pressed.connect(func() -> void:
+			_close_workshop()
+			JavaScriptBridge.eval("parent.postMessage({type:'agrifarma-3d-app-menu'},location.origin)",true)
+		)
+		overlay_body.add_child(app_options)
 
 func _open_forecast() -> void:
 	if not _open_panel("Farm forecast"):
