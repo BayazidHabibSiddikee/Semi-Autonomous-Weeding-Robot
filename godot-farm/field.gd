@@ -1182,6 +1182,10 @@ func _create_hud() -> void:
 	build_button.tooltip_text = "Build · B / controller X"
 	build_button.pressed.connect(_open_build_hub)
 	top_row.add_child(build_button)
+	workshop = _button("Studio")
+	workshop.tooltip_text = "Create crop products and design rovers · R / controller Y"
+	workshop.pressed.connect(_open_workshop)
+	top_row.add_child(workshop)
 	reset_view_button = _button("Reset")
 	reset_view_button.tooltip_text = "Reset view"
 	reset_view_button.visible = false
@@ -1266,11 +1270,6 @@ func _create_hud() -> void:
 	action.tooltip_text = "Work selected plot · E / controller A"
 	action.pressed.connect(_act)
 	buttons.add_child(action)
-	workshop = _button("Design bots")
-	workshop.tooltip_text = "Robot studio · R / controller Y"
-	workshop.pressed.connect(_open_workshop)
-	workshop.visible = false
-	buttons.add_child(workshop)
 	market_button = _button("Market")
 	market_button.tooltip_text = "Compare crop prices and sell selected crops"
 	market_button.pressed.connect(_open_market)
@@ -1372,6 +1371,13 @@ func _open_more() -> void:
 		return
 	overlay.anchor_top = 0.30 if portrait else 0.22
 	overlay.anchor_bottom = 0.96 if portrait else 0.72
+	if portrait:
+		var forecast := _button("Weather and forecast")
+		forecast.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_forecast()
+		)
+		overlay_body.add_child(forecast)
 	var shift := career.tend_plan()
 	var jobs := int(int(shift.harvest)>0)+int(int(shift.water)>0)+int(shift.seeds.size()>0)
 	if career.level() >= 2 and jobs > 1:
@@ -2064,6 +2070,7 @@ func _apply_layout() -> void:
 	var ratio := dimensions.x / maxf(1.0,dimensions.y)
 	var is_portrait := ratio < 1.05
 	portrait = is_portrait
+	forecast_button.visible = not portrait
 	if is_instance_valid(project_notice):
 		project_notice.anchor_left = 0.0 if portrait else 0.5
 		project_notice.anchor_right = 1.0 if portrait else 0.5
@@ -2450,7 +2457,7 @@ func _update_hud(note: String = "") -> void:
 	if is_instance_valid(forecast_button):
 		forecast_button.text = "Day %d · %s" % [career.day,["Clear","Rain","Hot"][career.weather_for_day(career.day)]] if portrait else "Forecast"
 		forecast_button.disabled = driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty()
-	heading.text = ("L%d › · %d coins" % [career.level(),career.coins]) if portrait else ("AgriFarma   •   Level %d ›   •   Day %d   •   %d coins" % [career.level(),career.day,career.coins])
+	heading.text = ("L%d › · D%d · %d coins" % [career.level(),career.day,career.coins]) if portrait else ("AgriFarma   •   Level %d ›   •   Day %d   •   %d coins" % [career.level(),career.day,career.coins])
 	var rank: int = career.level()
 	var last_rank: int = Career.LEVEL_SALES.size()
 	if is_instance_valid(level_progress):
@@ -2498,7 +2505,7 @@ func _update_hud(note: String = "") -> void:
 	action.disabled = busy and not farm_working
 	if is_instance_valid(reset_view_button):
 		reset_view_button.disabled = busy
-	workshop.disabled = busy
+	workshop.disabled = busy or not build_kind.is_empty()
 	if is_instance_valid(market_button):
 		# Selling is the primary action when crates are ready. Price comparisons
 		# remain available in the farm menu.
