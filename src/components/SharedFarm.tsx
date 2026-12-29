@@ -419,6 +419,29 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const guideTitle=guide===3 && !c.plots.includes('ripe') ?
     (c.plots.includes('planted')?'Water the crop':'Advance until crops ripen') :
     guide===5 && readyLevel ? 'Level up to expand' : GUIDE_STEPS[guide]?.[0];
+  // Perform the next available guide step directly, with its cost visible.
+  const guideEmpty=c.plots.indexOf('empty'), guidePlanted=c.plots.indexOf('planted'),
+    guideWatered=c.plots.indexOf('watered'), guideRipe=c.plots.indexOf('ripe'), guideLocked=c.plots.indexOf('locked');
+  const guideSeed=guideEmpty>=0?seedQuote(c,guideEmpty):null;
+  let guideAction:FarmAction|null=null, guideButton='Show me';
+  if(guide===0 && guideSeed && c.coins>=guideSeed.cost) {
+    guideAction={type:'plant',index:guideEmpty}; guideButton=`Plant ${CROPS[c.selected_crop]} · ${guideSeed.cost} coins`;
+  } else if((guide===1 || (guide===3 && guideRipe<0)) && guidePlanted>=0) {
+    guideAction={type:'water',index:guidePlanted}; guideButton='Water crop';
+  } else if((guide===2 || guide===3) && guideWatered>=0 && guideRipe<0) {
+    guideAction={type:'day'}; guideButton='Advance day';
+  } else if(guide===3 && guideRipe>=0) {
+    guideAction={type:'harvest',index:guideRipe}; guideButton='Harvest';
+  } else if(guide===4 && c.crates>0 && !holdingDelivery(c)) {
+    guideAction={type:'sell'}; guideButton='Sell crops';
+  } else if(guide===5 && readyLevel) {
+    guideAction={type:'level'}; guideButton='Level up';
+  } else if(guide===5 && guideLocked>=0 && c.sales>0 && level(c)>=PLOT_LEVELS[guideLocked] && c.coins>=PLOT_COSTS[guideLocked]) {
+    guideAction={type:'expand',index:guideLocked}; guideButton=`Expand · ${PLOT_COSTS[guideLocked]} coins`;
+  } else if(guide===6) guideButton='Open studio';
+  else if(guide===7) guideButton='Continue';
+  const guideVisible=guide<GUIDE_STEPS.length && !c.lesson_hidden;
+  const guidePrimary=guideVisible && !manualPlot && (!!guideAction || guide===6 || guide===7);
   function showGuideStep() {
     if(guide===6) {openRover();return;}
     if(guide===7) {
@@ -525,10 +548,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button className={button} onClick={()=>resolve(false)}>Keep 3D save</button></div>
       </section>}
       {!save.available && <p role="alert" className={panel}>Browser storage is unavailable. Enable it to save and play.</p>}
-      {guide<GUIDE_STEPS.length && !c.lesson_hidden && <section className="flex items-center gap-3 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-3 text-[#203829]" aria-label="Farm guide">
+      {guideVisible && <section className="flex items-center gap-3 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-3 text-[#203829]" aria-label="Farm guide">
         <div className="min-w-0 flex-1"><button className="text-left text-xs font-bold text-[#536444] underline" onClick={()=>setSheet('guide')}>Farm guide · {guide+1}/{GUIDE_STEPS.length}</button>
-          <p className="font-black leading-tight">{guideTitle}</p></div>
-        <button className={primary} disabled={save.conflict || !save.available} onClick={showGuideStep}>{guide===6?'Open studio':guide===7?'Continue':'Show me'}</button>
+          {!guidePrimary && <p className="font-black leading-tight">{guideTitle}</p>}</div>
+        {!guidePrimary && <button className={primary} disabled={save.conflict || !save.available} onClick={()=>{
+          if(guideAction) act(guideAction); else showGuideStep();
+        }}>{guideButton}</button>}
       </section>}
       {legacyAvailable && !save.snapshot && !save.pending && <section className={panel}>
         <p>Your previous lightweight village is available in its original save.</p>
@@ -600,11 +625,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       <section ref={actionPanel} className="sticky z-[9] min-w-0 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg"
         style={{bottom:'calc(70px + env(safe-area-inset-bottom, 0px))'}} aria-label="Current farm action">
         <div className="flex items-center gap-2">
-          <h2 className="min-w-0 flex-1 text-base font-black leading-tight sm:text-xl">{marketAction?'Farm market':batchWork?'Farm work':`Plot ${selected+1} · ${nice(state)}`}</h2>
-          <button data-gamepad-initial-focus className={primary+' shrink-0 text-sm sm:text-base'} disabled={disabled || (state==='locked' && nextLocked<0 && !marketAction)}
-            onClick={()=>{if(productAction){setSheet('market');setNotice('');return;}
+          <h2 className="min-w-0 flex-1 text-base font-black leading-tight sm:text-xl">{guidePrimary?guideTitle:marketAction?'Farm market':batchWork?'Farm work':`Plot ${selected+1} · ${nice(state)}`}</h2>
+          <button data-gamepad-initial-focus className={primary+' shrink-0 text-sm sm:text-base'} disabled={guidePrimary?save.conflict || !save.available:disabled || (state==='locked' && nextLocked<0 && !marketAction)}
+            onClick={()=>{if(guidePrimary){if(guideAction) act(guideAction); else showGuideStep();return;}
+              if(productAction){setSheet('market');setNotice('');return;}
               if(state==='locked' && selected!==nextLocked && !marketAction){setSelected(nextLocked);setNotice('');return;}
-              act(stranded?{type:'recover'}:action);}}>{stranded?'Claim supplies · +12':actionText}</button>
+              act(stranded?{type:'recover'}:action);}}>{guidePrimary?guideButton:stranded?'Claim supplies · +12':actionText}</button>
         </div>
         {state==='empty' && level(c)>=2 && !marketAction && <button className="mt-2 rounded-lg bg-[#e0e8c8] px-3 py-2 text-sm font-bold"
           onClick={()=>{setNotice('');setSheet('seeds');}}>Seeds · {CROPS[c.selected_crop]} ▾</button>}
