@@ -2067,7 +2067,7 @@ func _create_hud() -> void:
 	)
 	buttons.add_child(building_design_button)
 	building_manage_button = _button("Options")
-	building_manage_button.tooltip_text = "Move, upgrade, copy or sell this building"
+	building_manage_button.tooltip_text = "Move, upgrade, copy or sell this building. Drag the selected building to move it."
 	building_manage_button.visible = false
 	building_manage_button.pressed.connect(func() -> void:
 		if layout_editing:
@@ -3897,7 +3897,7 @@ func _open_controls() -> void:
 	if not _open_panel("Farm controls"):
 		return
 	for line in [
-		"Touch · Tap to select. Drag to pan. Hold a building, then drag to move it. Pinch to zoom. Mouse · Drag a building to move it.",
+		"Touch · Tap a building, then drag it to move. Hold an unselected building to move it directly. Drag empty ground to pan. Pinch to zoom. Mouse · Drag a building to move it.",
 		"Keyboard · E works the plot, Q selects the next plot, B opens Build, R opens Studio, M opens More. Arrow keys select a plot.",
 		"Controller · A works the plot, X opens Build, Y opens Studio, B opens More. Shoulders cycle plots. The D-pad selects a direction and the left stick pans.",
 		"Placement · Tap or drag to move. Arrows / D-pad move one grid step. E / A places, Esc / B cancels, R / X rotates, Q / Y finds the next spot. Ctrl+Z / left shoulder undoes a move."
@@ -4743,7 +4743,7 @@ func _update_hud(note: String = "") -> void:
 	if is_instance_valid(building_manage_button):
 		building_manage_button.visible = false
 		building_manage_button.text = "Options"
-		building_manage_button.tooltip_text = "Move, upgrade, copy or sell this building"
+		building_manage_button.tooltip_text = "Move, upgrade, copy or sell this building. Drag the selected building to move it."
 		building_manage_button.disabled = busy
 	var seed_tools := career.level() >= 2 and state == "empty" and selected_yard_slot < 0 and selected_building_slot < 0 and not career.can_level_up() and not career.delivery_ready()
 	var work_count: int = career.plots.count("empty") + career.plots.count("planted") + career.plots.count("ripe")
@@ -5634,7 +5634,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				building_touch = touch.index if touch_build_slot >= 0 else -1
 				touch_build_start = touch.position
 				touch_build_pressed_at = Time.get_ticks_msec()
-				touch_move_armed = false
+				# A selected building can be dragged immediately. Hold an
+				# unselected building to move it without interfering with pan.
+				touch_move_armed = touch_build_slot >= 0 and touch_build_slot == selected_building_slot
 				if _begin_yard_drag(touch.position):
 					yard_drag_touch = touch.index
 					building_touch = -1
@@ -7840,6 +7842,11 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_notice.add_theme_color_override("font_color",Color("#203829"))
 	build_notice.add_theme_font_size_override("font_size",20)
 	title_row.add_child(build_notice)
+	var rotate_preview := _button("Rotate")
+	_compact_button(rotate_preview)
+	rotate_preview.tooltip_text = "Rotate the preview · R / controller X"
+	rotate_preview.pressed.connect(_rotate_placement)
+	title_row.add_child(rotate_preview)
 	if not moving:
 		placement_toggle = _button("Design")
 		_compact_button(placement_toggle)
@@ -7876,11 +7883,6 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			_open_build_catalog(-1,slot,false,point)
 		)
 		build_tools_row.add_child(change_building)
-	var rotate_preview := _button("Rotate")
-	_compact_button(rotate_preview)
-	rotate_preview.tooltip_text = "Rotate the preview · R / controller X"
-	rotate_preview.pressed.connect(_rotate_placement)
-	build_tools_row.add_child(rotate_preview)
 	build_hint = Label.new()
 	build_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	build_hint.add_theme_color_override("font_color",Color("#536444"))
