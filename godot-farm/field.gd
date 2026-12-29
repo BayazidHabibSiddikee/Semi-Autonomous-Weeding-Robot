@@ -7,6 +7,11 @@ const Career := preload("res://farm_state.gd")
 const Buildings := preload("res://farm_buildings.gd")
 const Sensors := preload("res://farm_sensors.gd")
 const DriveStick := preload("res://drive_stick.gd")
+const HUD_COIN := preload("res://assets/ui-coin.svg")
+const HUD_BUILD := preload("res://assets/ui-build.svg")
+const HUD_CREATE := preload("res://assets/ui-create.svg")
+const HUD_SUN := preload("res://assets/ui-sun.svg")
+const HUD_RAIN := preload("res://assets/ui-rain.svg")
 const BUILD_POS := [Vector3(-4.5,0,-6.25),Vector3(-1.5,0,-6.25),Vector3(1.5,0,-6.25),Vector3(4.5,0,-6.25),
 	Vector3(-4.5,0,-9.35),Vector3(-1.5,0,-9.35),Vector3(1.5,0,-9.35),Vector3(4.5,0,-9.35)]
 const BUILD_PART_BENEFITS := {
@@ -63,6 +68,7 @@ var hud := CanvasLayer.new()
 var plot_quick_button: Button
 var plot_quick_requested := false
 var heading: Button
+var wallet_button: Button
 var level_progress: ProgressBar
 var top_panel: PanelContainer
 var focus_return: Control
@@ -1215,6 +1221,21 @@ func _button(text: String) -> Button:
 	button.add_theme_stylebox_override("focus",focus)
 	return button
 
+## Compact controls keep the farm visible on both narrow and wide screens.
+func _hud_button(text: String, symbol: Texture2D) -> Button:
+	var button := _button(text)
+	button.icon = symbol
+	button.add_theme_font_size_override("font_size",16)
+	button.add_theme_constant_override("h_separation",5)
+	for state in ["normal","hover","pressed","disabled","focus"]:
+		var box := button.get_theme_stylebox(state).duplicate() as StyleBoxFlat
+		box.content_margin_left = 8
+		box.content_margin_right = 8
+		box.content_margin_top = 7
+		box.content_margin_bottom = 7
+		button.add_theme_stylebox_override(state,box)
+	return button
+
 func _create_hud() -> void:
 	add_child(hud)
 	plot_quick_button = _button("Plant")
@@ -1243,15 +1264,19 @@ func _create_hud() -> void:
 	heading.add_theme_color_override("font_focus_color",Color("#ffe09a"))
 	heading.pressed.connect(_open_goals)
 	top_row.add_child(heading)
-	forecast_button = _button("Weather")
+	wallet_button = _hud_button("30",HUD_COIN)
+	wallet_button.tooltip_text = "Coins · open crop market"
+	wallet_button.pressed.connect(_open_market)
+	top_row.add_child(wallet_button)
+	forecast_button = _hud_button("Day 1",HUD_SUN)
 	forecast_button.tooltip_text = "Open the regional forecast"
 	forecast_button.pressed.connect(_open_forecast)
 	top_row.add_child(forecast_button)
-	build_button = _button("Build")
+	build_button = _hud_button("Build",HUD_BUILD)
 	build_button.tooltip_text = "Build · B / controller X"
 	build_button.pressed.connect(_open_build_hub)
 	top_row.add_child(build_button)
-	workshop = _button("Create")
+	workshop = _hud_button("Create",HUD_CREATE)
 	workshop.tooltip_text = "Create crop products and design rovers · R / controller Y"
 	workshop.pressed.connect(_open_workshop)
 	top_row.add_child(workshop)
@@ -2184,7 +2209,6 @@ func _apply_layout() -> void:
 	var ratio := dimensions.x / maxf(1.0,dimensions.y)
 	var is_portrait := ratio < 1.05
 	portrait = is_portrait
-	forecast_button.visible = not portrait
 	if is_instance_valid(project_notice):
 		project_notice.anchor_left = 0.0 if portrait else 0.5
 		project_notice.anchor_right = 1.0 if portrait else 0.5
@@ -2196,9 +2220,9 @@ func _apply_layout() -> void:
 		window.content_scale_size = scale_size
 	# Leave the farm visible beside the HUD on larger screens.
 	top_panel.anchor_right = 1.0 if portrait else 0.0
-	top_panel.offset_right = -14 if portrait else 690
+	top_panel.offset_right = -14 if portrait else 650
 	level_progress.anchor_right = 1.0 if portrait else 0.0
-	level_progress.offset_right = -20 if portrait else 676
+	level_progress.offset_right = -20 if portrait else 636
 	bottom_panel.anchor_right = 1.0 if portrait else 0.0
 	bottom_panel.offset_right = -14 if portrait else 540
 	# Keep the playable plots large on narrow screens; the yard remains pannable.
@@ -2564,9 +2588,15 @@ func _update_hud(note: String = "") -> void:
 		single_plot_button.hide()
 		tend_shortcut = false
 	if is_instance_valid(forecast_button):
-		forecast_button.text = "Day %d · %s" % [career.day,["Clear","Rain","Hot"][career.weather_for_day(career.day)]] if portrait else "Forecast"
+		var weather: int = career.weather_for_day(career.day)
+		forecast_button.text = "Day %d" % career.day
+		forecast_button.icon = HUD_RAIN if weather == Career.RAIN else HUD_SUN
+		forecast_button.tooltip_text = "%s · open forecast" % ["Clear","Rain","Hot"][weather]
 		forecast_button.disabled = driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty()
-	heading.text = ("L%d › · D%d · %d coins" % [career.level(),career.day,career.coins]) if portrait else ("AgriFarma   •   Level %d ›   •   Day %d   •   %d coins" % [career.level(),career.day,career.coins])
+	if is_instance_valid(wallet_button):
+		wallet_button.text = str(career.coins)
+		wallet_button.disabled = driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty()
+	heading.text = ("Lv %d ›" % career.level()) if portrait else ("AgriFarma · Lv %d ›" % career.level())
 	var rank: int = career.level()
 	var last_rank: int = Career.LEVEL_SALES.size()
 	if is_instance_valid(level_progress):
