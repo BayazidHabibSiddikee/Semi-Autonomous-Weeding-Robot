@@ -76,12 +76,10 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
   </section>;
   const specs=BUILD_MODULES[draft.kind];
   const total=BUILDINGS[draft.kind].cost+draft.modules.reduce((sum,id)=>sum+specs[id].cost,0);
-  let remaining=coins-BUILDINGS[draft.kind].cost;
-  const suggestedParts:string[]=[];
-  for(const [id,spec] of Object.entries(specs)) if(spec.cost<=remaining && suggestedParts.length<2) {
-    suggestedParts.push(id);remaining-=spec.cost;
-  }
-  const matchesSuggestion=draft.modules.length===suggestedParts.length && suggestedParts.every(id=>draft.modules.includes(id));
+  const presets=[{name:'Basic',parts:[] as string[]},
+    ...Object.entries(specs).map(([id,spec])=>({name:spec.name,parts:[id]})),
+    ...(draft.kind==='workshop'?[{name:'Production pair',parts:['mixer','packer']}]:
+      Object.keys(specs).length===2?[{name:'Both fittings',parts:Object.keys(specs)}]:[])];
   return <section className="grid gap-3" aria-label={ft('Design building')}>
     <button type="button" className={control+' justify-self-start'} onClick={()=>{
       if(onBack) onBack(); else {returnKind.current=draft.kind;setDraft(null);}
@@ -100,17 +98,23 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
         placeholder={ft(BUILDINGS[draft.kind].name)} onChange={e=>setName(e.target.value)}/>
     </label>
     <section className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
-      <div><h4 className="font-black">{ft('Add parts')} · {draft.modules.length}/2</h4>
-        <p className="text-xs text-[#536444]">{ft('Add optional parts to make this building your own.')}</p></div>
+      <div><h4 className="font-black">{ft('Quick designs')}</h4>
+        <p className="text-xs text-[#536444]">{ft('Pick a design or choose individual parts below.')}</p></div>
       <div className="grid gap-3">
-        {suggestedParts.length>0 && <button type="button" className={control} disabled={disabled || matchesSuggestion}
-          onClick={()=>setDraft({...draft,modules:suggestedParts})}>
-          {ft('Suggested')} · {ft(`${BUILDINGS[draft.kind].cost+suggestedParts.reduce((n,id)=>n+specs[id].cost,0)} coins`)}
-        </button>}
-        {draft.modules.length>0 && <button type="button" className={control} disabled={disabled}
-          onClick={()=>setDraft({...draft,modules:[]})}>{ft('Use basic building')} · {BUILDINGS[draft.kind].cost} {ft('coins')}</button>}
-        <BuildingPartPicker kind={draft.kind} parts={draft.modules} disabled={disabled}
+        <div className="grid grid-cols-2 gap-2">{presets.map(p=>{
+          const active=p.parts.length===draft.modules.length && p.parts.every(id=>draft.modules.includes(id));
+          const price=BUILDINGS[draft.kind].cost+p.parts.reduce((n,id)=>n+specs[id].cost,0);
+          return <button key={p.name} type="button" aria-pressed={active} disabled={disabled}
+            className={'min-h-12 rounded-xl border-2 p-2 text-left text-sm font-bold '+
+              (active?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
+            onClick={()=>setDraft({...draft,modules:[...p.parts]})}>
+            {ft(p.name)} <span className="block text-xs font-normal">{price} {ft('coins')}</span>
+          </button>;
+        })}</div>
+        <details><summary className="cursor-pointer text-sm font-bold">{ft('Choose individual parts')} · {draft.modules.length}/2</summary>
+        <div className="mt-2"><BuildingPartPicker kind={draft.kind} parts={draft.modules} disabled={disabled}
           onToggle={id=>setDraft(d=>d?{...d,modules:d.modules.includes(id)?d.modules.filter(m=>m!==id):[...d.modules,id]}:d)}/>
+        </div></details>
       </div>
     </section>
     <details className="rounded-xl bg-[#e0e8c8] p-3">

@@ -5,7 +5,9 @@ export const BUILD_MODULES:Record<BuildingKind,Record<string,ModuleSpec>>={
   irrigation:{solar:{name:'Solar panel',cost:25,effect:'Reduce daily upkeep.'},tank:{name:'Water tank',cost:35,effect:'Add a crate to each harvest.'}},
   harvest:{conveyor:{name:'Conveyor',cost:30,effect:'Add a crate to each harvest.'},sorter:{name:'Sorter',cost:40,effect:'Add 3% to crop sales.'}},
   silo:{dryer:{name:'Drying fan',cost:35,effect:'Add 3% to crop sales.'},solar:{name:'Solar panel',cost:25,effect:'Reduce daily upkeep.'}},
-  workshop:{solar:{name:'Solar panel',cost:25,effect:'Reduce daily upkeep.'}},
+  workshop:{solar:{name:'Solar panel',cost:25,effect:'Reduce daily upkeep.'},
+    mixer:{name:'Powered mixer',cost:40,effect:'Cut production time by 25%. One mixer bonus per farm.'},
+    packer:{name:'Packing bench',cost:35,effect:'Save 2 coins on branded packaging. One bench bonus per farm.'}},
 };
 export const BUILD_PAINTS=['original','leaf','ochre','clay','slate'] as const;
 export type BuildPlan={name:string;kind:BuildingKind;modules:string[];paint:string;rotation:number};

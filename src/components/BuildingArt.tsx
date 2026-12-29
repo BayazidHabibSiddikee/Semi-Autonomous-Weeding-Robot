@@ -17,6 +17,15 @@ const finishes: Record<string, string> = {
 };
 
 export function ModuleMark({module}: {module:string}) {
+  if(module==='mixer') return <g stroke="#455b54" strokeWidth="1.5" strokeLinejoin="round">
+    <path d="M-13 6 L0 0 13 5 0 12Z" fill="#899b8e"/><path d="M-8 -5 L-8 5 Q0 12 8 5 V-5Z" fill="#6d9294"/>
+    <ellipse cy="-5" rx="8" ry="4" fill="#b8cebd"/><path d="M0 -5 V-13 L8 -16 12 -13 5 -10 V-5Z" fill="#d2ab58"/>
+  </g>;
+  if(module==='packer') return <g stroke="#765638" strokeWidth="1.5" strokeLinejoin="round">
+    <path d="M-14 2 L0 -5 14 0 0 8Z" fill="#cba66c"/><path d="M-14 2 V7 L0 13 14 5 V0 L0 8Z" fill="#a17c4e"/>
+    <path d="M-7 -5 L0 -9 7 -6 0 -2Z M-7 -5 V1 L0 4 7 0 V-6 L0 -2Z" fill="#e1bc79"/>
+    <path d="M0 -9 V-2 L3 2" fill="none"/>
+  </g>;
   if(module==='solar') return <g><path d="M-14 4 L-5 -9 L16 -14 L8 1Z" fill="#426b86" stroke="#bdd5d2" strokeWidth="2"/>
     <path d="M-8 0 L12 -5 M-1 -10 L-8 3 M7 -12 L0 2" stroke="#9bbdc7" strokeWidth="1.5"/></g>;
   if(module==='tank') return <g><path d="M-10 -8 V7 Q0 15 10 7 V-8Z" fill="#67969a"/><ellipse cy="-8" rx="10" ry="5" fill="#a3c2bb"/></g>;
