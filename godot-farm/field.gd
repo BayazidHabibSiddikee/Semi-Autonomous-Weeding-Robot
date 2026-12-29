@@ -34,6 +34,9 @@ var crop_small_meshes: Array[ArrayMesh] = []
 var crop_ripe_meshes: Array[ArrayMesh] = []
 var hud := CanvasLayer.new()
 var heading: Label
+var level_progress: ProgressBar
+var top_panel: PanelContainer
+var focus_return: Control
 var instruction: Label
 var message: Label
 var action: Button
@@ -55,7 +58,7 @@ var more_button: Button
 var next_plot_button: Button
 var controller_device := -1
 var lesson_button: Button
-const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Open the workshop","Test and deploy a rover"]
+const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Open Studio","Test and deploy a rover"]
 const LESSON_HELP := [
 	"Tap Plant Tomato to prepare your first plot.",
 	"Tap Water plot to water the seeds.",
@@ -63,8 +66,18 @@ const LESSON_HELP := [
 	"Harvest the ripe crop to store crates.",
 	"Sell stored crates for coins after tax and expenses.",
 	"Select the next plot and expand when you have enough coins.",
-	"Open Workshop to build your own rover.",
+	"Open Studio to build your own rover.",
 	"Attach a frame, wheels, sensor and farm tool. Run the drive test, then deploy."
+]
+const LESSON_NUDGES := [
+	"Plant your first crop to start the farm.",
+	"Water the plot, or let tomorrow's rain do it.",
+	"Advance the day to grow the crop.",
+	"Harvest the ripe crop to collect crates.",
+	"Sell your crates to earn coins.",
+	"Expand the next plot with your earnings.",
+	"Open Studio to choose a machine product.",
+	"Build, test and deploy your machine."
 ]
 var pending_hint := ""
 var pending_hint_text := ""
@@ -126,6 +139,9 @@ var part_category := "frame"
 var part_choice := 0
 var removing := false
 var workshop_controls: VBoxContainer
+var studio_intro: VBoxContainer
+var preview_picture: TextureRect
+var preview_controls: HBoxContainer
 var design_library: VBoxContainer
 var preview_view: SubViewport
 var preview_pivot: Node3D
@@ -780,6 +796,7 @@ func _button(text: String) -> Button:
 func _create_hud() -> void:
 	add_child(hud)
 	var top := PanelContainer.new()
+	top_panel = top
 	top.add_theme_stylebox_override("panel",_style(Color("#243c30"),14))
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	top.offset_left = 14
@@ -814,6 +831,23 @@ func _create_hud() -> void:
 	office_button = _button("Farm office")
 	office_button.pressed.connect(_open_office)
 	top_row.add_child(office_button)
+	level_progress = ProgressBar.new()
+	level_progress.show_percentage = false
+	level_progress.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	level_progress.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	level_progress.offset_left = 20
+	level_progress.offset_right = -20
+	level_progress.offset_top = 68
+	level_progress.offset_bottom = 72
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color("#344d3a")
+	track.set_corner_radius_all(2)
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Color("#edc45e")
+	fill.set_corner_radius_all(2)
+	level_progress.add_theme_stylebox_override("background",track)
+	level_progress.add_theme_stylebox_override("fill",fill)
+	hud.add_child(level_progress)
 	var bottom := PanelContainer.new()
 	bottom_panel = bottom
 	bottom.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
@@ -851,8 +885,8 @@ func _create_hud() -> void:
 	action.tooltip_text = "Work selected plot · E / controller A"
 	action.pressed.connect(_act)
 	buttons.add_child(action)
-	workshop = _button("Workshop")
-	workshop.tooltip_text = "Machine workshop · R / controller Y"
+	workshop = _button("Studio")
+	workshop.tooltip_text = "Robot studio · R / controller Y"
 	workshop.pressed.connect(_open_workshop)
 	buttons.add_child(workshop)
 	next_plot_button = _button("Next plot")
@@ -921,8 +955,8 @@ func _open_controls() -> void:
 		return
 	for line in [
 		"Touch or mouse · Tap a plot to select it. Drag to pan. Pinch or use the wheel to zoom.",
-		"Keyboard · E works the plot, Q selects the next plot, B opens Build, R opens Workshop, M opens More. Arrow keys select a plot.",
-		"Controller · A works the plot, X opens Build, Y opens Workshop, B opens More. Shoulders cycle plots. The D-pad selects a direction and the left stick pans.",
+		"Keyboard · E works the plot, Q selects the next plot, B opens Build, R opens Studio, M opens More. Arrow keys select a plot.",
+		"Controller · A works the plot, X opens Build, Y opens Studio, B opens More. Shoulders cycle plots. The D-pad selects a direction and the left stick pans.",
 		"Placement · E / A places, Esc / B cancels, R / X rotates, Q / Y selects the next spot. In menus use the D-pad and A to select."
 	]:
 		overlay_body.add_child(_catalog_label(line))
@@ -1151,9 +1185,17 @@ func _batch_label(batch: Dictionary) -> String:
 
 func _update_hud(note: String = "") -> void:
 	if is_instance_valid(forecast_button):
-		forecast_button.text = "%s next" % ["Clear","Rain","Hot"][career.next_weather()]
+		forecast_button.text = "Day %d · %s" % [career.day,["Clear","Rain","Hot"][career.weather_for_day(career.day)]] if portrait else "Forecast"
 		forecast_button.disabled = driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty()
 	heading.text = ("L%d · %d coins" % [career.level(),career.coins]) if portrait else ("AgriFarma   •   Level %d   •   Day %d   •   %d coins" % [career.level(),career.day,career.coins])
+	var rank: int = career.level()
+	var last_rank: int = Career.LEVEL_SALES.size()
+	if is_instance_valid(level_progress):
+		var start: int = int(Career.LEVEL_SALES[mini(rank,last_rank)-1])
+		var target: int = int(Career.LEVEL_SALES[rank]) if rank < last_rank else start
+		level_progress.max_value = maxi(1,target-start)
+		level_progress.value = career.sales-start if rank < last_rank else 1
+		heading.tooltip_text = "%d / %d crates sold for level %d" % [career.sales,target,rank+1] if rank < last_rank else "Maximum farm level"
 	var state: String = career.plots[selected]
 	var show_lesson: bool = not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
 	bottom_panel.offset_top = -175 if portrait else -125
@@ -1168,7 +1210,7 @@ func _update_hud(note: String = "") -> void:
 		workshop.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),12))
 	var crop_label := " · " + str(Career.CROP_NAMES[int(career.plot_crops[selected])]) if state in ["planted","watered","ripe"] else ""
 	instruction.text = "Plot %d  •  %s%s" % [selected+1,state.capitalize(),crop_label]
-	message.text = note if not note.is_empty() else _plot_tip(state)
+	message.text = note if not note.is_empty() else (LESSON_NUDGES[career.lesson_step] if show_lesson and career.lesson_step < LESSON_NUDGES.size() else _plot_tip(state))
 	var busy := driving or farm_working or not pending_hint.is_empty()
 	action.disabled = busy and not farm_working
 	if is_instance_valid(reset_view_button):
@@ -1629,6 +1671,9 @@ func _quick_field_work(index: int, watering: bool) -> void:
 func _open_panel(title_text: String) -> bool:
 	if driving or farm_working or not build_kind.is_empty() or not pending_hint.is_empty() or is_instance_valid(overlay):
 		return false
+	focus_return = get_viewport().gui_get_focus_owner()
+	top_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
+	bottom_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
 	shade = ColorRect.new()
 	shade.color = Color(0.06,0.12,0.08,0.58)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -2177,7 +2222,7 @@ func _end_placement(note: String = "Placement cancelled.") -> void:
 	_refresh(note)
 
 func _open_workshop() -> void:
-	if not _open_panel("Machine workshop"):
+	if not _open_panel("Robot studio"):
 		return
 	career.lesson_event("workshop")
 	career.save_game()
@@ -2211,6 +2256,9 @@ func _open_workshop() -> void:
 	design_library = VBoxContainer.new()
 	left.add_child(design_library)
 	_build_design_library()
+	studio_intro = VBoxContainer.new()
+	studio_intro.add_theme_constant_override("separation",6)
+	left.add_child(studio_intro)
 	_build_model_preview(left)
 	guide_status = VBoxContainer.new()
 	left.add_child(guide_status)
@@ -2235,6 +2283,11 @@ func _open_workshop() -> void:
 	)
 	footer.add_child(drive_button)
 	_fill_workshop()
+	var first := _find_page_button(studio_intro,["Water","Harvest","Seed"][quick_tool_choice])
+	if first == null:
+		first = _find_page_button(workshop_controls,"")
+	if first != null:
+		first.grab_focus()
 
 func _open_seed_picker() -> void:
 	if not _open_panel("Choose seeds"):
@@ -2283,7 +2336,7 @@ func _open_lesson() -> void:
 	help.add_theme_color_override("font_color",Color("#536444"))
 	overlay_body.add_child(help)
 	if step >= 6:
-		var workshop_link := _button("Open workshop")
+		var workshop_link := _button("Open Studio")
 		workshop_link.pressed.connect(func() -> void:
 			_close_workshop()
 			_open_workshop()
@@ -2462,6 +2515,7 @@ func _build_design_library() -> void:
 
 func _build_model_preview(parent: Container) -> void:
 	var picture := TextureRect.new()
+	preview_picture = picture
 	picture.custom_minimum_size = Vector2(0,200)
 	picture.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -2499,6 +2553,7 @@ func _build_model_preview(parent: Container) -> void:
 	preview_pivot = Node3D.new()
 	preview_view.add_child(preview_pivot)
 	var controls := HBoxContainer.new()
+	preview_controls = controls
 	parent.add_child(controls)
 	for step in [-1,1]:
 		var rotate := _button("Rotate left" if step < 0 else "Rotate right")
@@ -2672,8 +2727,42 @@ func _update_guide_status() -> void:
 		label.add_theme_color_override("font_color",Color("#365c38") if steps[i][1] else Color("#536444"))
 		guide_status.add_child(label)
 
+## Rebuilding a page must preserve controller focus when a choice changes.
 func _fill_workshop() -> void:
+	var focused := get_viewport().gui_get_focus_owner() as Button
+	var restore := is_instance_valid(focused) and (workshop_controls.is_ancestor_of(focused) or studio_intro.is_ancestor_of(focused))
+	var previous_text := focused.text if restore else ""
+	_render_workshop()
+	if restore:
+		var target := _find_page_button(studio_intro,previous_text)
+		if target == null:
+			target = _find_page_button(workshop_controls,previous_text)
+		if target == null:
+			target = _find_page_button(workshop_controls,"")
+		if target != null:
+			target.grab_focus()
+
+func _find_page_button(parent: Node, text: String) -> Button:
+	if not is_instance_valid(parent):
+		return null
+	for child in parent.get_children():
+		if child is Button and child.is_visible_in_tree() and not child.disabled and (text.is_empty() or child.text == text):
+			return child
+		var nested := _find_page_button(child,text)
+		if nested != null:
+			return nested
+	return null
+
+func _render_workshop() -> void:
 	_clear(workshop_controls)
+	var picking_product := quick_builder and quick_hub and not program_editing and not quick_contracts and not quick_rover_picker
+	if is_instance_valid(studio_intro):
+		_clear(studio_intro)
+		studio_intro.visible = picking_product
+	if is_instance_valid(preview_picture):
+		preview_picture.custom_minimum_size.y = 180 if portrait and picking_product else 200
+	if is_instance_valid(preview_controls):
+		preview_controls.visible = not picking_product
 	_update_guide_status()
 	if is_instance_valid(design_library):
 		design_library.visible = not quick_builder
@@ -2880,22 +2969,18 @@ func _fill_workshop() -> void:
 	if is_instance_valid(drive_button):
 		drive_button.disabled = not career.ready_rover() or not career.valid_program()
 
-## Choose a job before spending coins. The preview is the same layout the kit buys.
+## Choose a product before spending coins. The preview shows the selected kit.
 func _fill_machine_hub() -> void:
 	guide_status.hide()
 	guided_slots.clear()
 	_refresh_model_preview()
 	var title := Label.new()
-	title.text = "Your machine" if not career.assembly.is_empty() else "Choose a job"
+	title.text = "Your products" if not career.assembly.is_empty() else "Choose a product"
 	title.add_theme_font_size_override("font_size",22)
 	title.add_theme_color_override("font_color",Color("#203829"))
-	workshop_controls.add_child(title)
-	var help := Label.new()
-	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	help.add_theme_color_override("font_color",Color("#536444"))
-	workshop_controls.add_child(help)
+	studio_intro.add_child(title)
 	if not career.assembly.is_empty():
-		help.text = "Continue your design or start a new machine."
+		studio_intro.add_child(_catalog_label("Continue your current design or start another."))
 		var resume := _button("Continue · %s" % career.design_name(career.active_design_id))
 		resume.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		resume.pressed.connect(func() -> void:
@@ -2903,7 +2988,7 @@ func _fill_machine_hub() -> void:
 			_fill_workshop()
 		)
 		workshop_controls.add_child(resume)
-		var fresh := _button("New machine")
+		var fresh := _button("New product")
 		fresh.disabled = career.designs.size() >= Career.MAX_DESIGNS
 		fresh.pressed.connect(func() -> void:
 			if career.new_design():
@@ -2913,14 +2998,9 @@ func _fill_machine_hub() -> void:
 		)
 		workshop_controls.add_child(fresh)
 	else:
-		var jobs := ["Water","Harvest","Seed"]
-		var descriptions := [
-			"Water nozzle · waters planted crops.",
-			"Harvest claw · collects ripe crops.",
-			"Seed hopper · plants affordable empty plots."]
-		help.text = "Choose the job for your machine. The preview updates for free."
 		var choices := HBoxContainer.new()
-		workshop_controls.add_child(choices)
+		studio_intro.add_child(choices)
+		var jobs := ["Water","Harvest","Seed"]
 		for i in range(jobs.size()):
 			var choice := _button(jobs[i])
 			choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2931,14 +3011,14 @@ func _fill_machine_hub() -> void:
 				_fill_workshop()
 			)
 			choices.add_child(choice)
-		var detail := Label.new()
-		detail.text = descriptions[quick_tool_choice]
-		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		detail.add_theme_color_override("font_color",Color("#365c38"))
-		workshop_controls.add_child(detail)
+		var descriptions := [
+			"Water nozzle · waters planted crops.",
+			"Harvest claw · collects ripe crops.",
+			"Seed hopper · plants affordable empty plots."]
+		studio_intro.add_child(_catalog_label(descriptions[quick_tool_choice]))
 		var cost: int = career.starter_rover_cost(quick_tool_choice)
+		workshop_controls.add_child(_catalog_label("Starter kit · %d coins  |  Your balance · %d" % [cost,career.coins]))
 		var kit := _button("Build starter · %d coins" % cost)
-		kit.disabled = career.coins < cost
 		kit.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		kit.pressed.connect(func() -> void:
 			var note: String = career.starter_rover(quick_tool_choice)
@@ -2948,7 +3028,15 @@ func _fill_machine_hub() -> void:
 			_fill_workshop()
 			_workshop_note(note)
 		)
-		workshop_controls.add_child(kit)
+		if career.coins < cost:
+			kit.free()
+			workshop_controls.add_child(_catalog_label("Earn %d more coins by selling crops." % (cost-career.coins)))
+			var farm := _button("Return to farm")
+			farm.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+			farm.pressed.connect(_close_workshop)
+			workshop_controls.add_child(farm)
+		else:
+			workshop_controls.add_child(kit)
 		var manual := _button("Build by hand")
 		manual.pressed.connect(func() -> void:
 			quick_hub = false
@@ -2956,17 +3044,17 @@ func _fill_machine_hub() -> void:
 			_fill_workshop()
 		)
 		workshop_controls.add_child(manual)
-		if career.coins < cost:
-			help.text = "Need %d more coins for the starter. Sell crops or build by hand." % (cost-career.coins)
-	var contracts := _button("Buyer contracts")
+	var secondary := HFlowContainer.new()
+	workshop_controls.add_child(secondary)
+	var contracts := _button("Buyer jobs")
 	contracts.pressed.connect(_open_buyer_contracts)
-	workshop_controls.add_child(contracts)
-	var library := _button("My machines")
+	secondary.add_child(contracts)
+	var library := _button("My products")
 	library.pressed.connect(func() -> void:
 		quick_rover_picker = true
 		_fill_workshop()
 	)
-	workshop_controls.add_child(library)
+	secondary.add_child(library)
 
 func _open_buyer_contracts() -> void:
 	quick_contracts = true
@@ -3730,6 +3818,13 @@ func _close_workshop() -> void:
 		hud.remove_child(shade)
 		shade.queue_free()
 		shade = null
+	if is_instance_valid(top_panel):
+		top_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
+	if is_instance_valid(bottom_panel):
+		bottom_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
+	if is_instance_valid(focus_return) and focus_return.is_visible_in_tree() and focus_return.get_focus_mode_with_override() != Control.FOCUS_NONE:
+		focus_return.grab_focus()
+	focus_return = null
 
 ## Controller input is handled before GUI focus consumes the farm shortcuts.
 ## Menus retain Godot's normal focus navigation.

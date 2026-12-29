@@ -73,6 +73,14 @@ Steps advance when the corresponding action succeeds. Tap the guide to read
 the current step or hide it; Farm office can resume it. Existing saves without
 guide progress start with the guide finished.
 
+The farm HUD shows the next guide step and a thin bar for progress toward the
+next farm level. Hover over the level and coin count for the crate target.
+Studio opens a product picker for water, harvest and seed machines. The preview
+updates with the choice, and the studio shows the kit cost and current balance.
+Players can build by hand, return to farming for more coins, or open buyer jobs
+and saved products. Modal menus keep controller focus inside the menu and
+restore the previous farm control when closed.
+
 The workshop opens with Water, Harvest and Seed jobs. Switching jobs previews
 the starter layout without spending coins. Buy the shown starter kit or build
 by hand through the frame, wheels, sensor and tool steps. Tap a dot on the 3D
