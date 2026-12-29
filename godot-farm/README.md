@@ -168,3 +168,13 @@ land. Open **More → Controls** for keyboard and controller shortcuts. On a
 controller, A works the selected plot, X opens Build, Y opens Workshop, and B
 opens More. The shoulders cycle plots and the left stick pans. During placement,
 A confirms, B cancels, X rotates, and Y selects the next open spot.
+
+## Buyer contracts
+
+Open **Workshop → Buyer contracts** to browse six repeatable jobs. Each buyer
+specifies a farm tool, minimum wheel grip, maximum mass and sometimes frame
+capacity. Edit the current design or start a new one, then run its drive test.
+A matching verified design can be made for the buyer for the quoted cost.
+The quote shows tax and profit; advance the day to receive the sale proceeds.
+Only one production order can run at a time. The accepted name and payout
+are saved with the order even if the design is edited later.

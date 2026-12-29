@@ -121,8 +121,59 @@ func expand_yard() -> String:
 	coins -= cost
 	yard_expansions += 1
 	return "Yard expanded. Two new building spots are open."
+## Repeatable buyer jobs. Requirements use the same profile as the drive test.
+const BUYER_CONTRACTS := {
+	"water_basic":{"name":"Orchard watering","tool":0,"grip":0.40,"capacity":0.0,"mass":35.0,"premium":1.15},
+	"water_wet":{"name":"Wet field watering","tool":0,"grip":0.60,"capacity":0.0,"mass":55.0,"premium":1.40},
+	"harvest_basic":{"name":"Market harvest","tool":1,"grip":0.40,"capacity":0.0,"mass":40.0,"premium":1.15},
+	"harvest_heavy":{"name":"Heavy harvest","tool":1,"grip":0.40,"capacity":42.0,"mass":80.0,"premium":1.45},
+	"seed_basic":{"name":"Orchard seeding","tool":2,"grip":0.40,"capacity":0.0,"mass":40.0,"premium":1.15},
+	"seed_wide":{"name":"Wet field seeding","tool":2,"grip":0.60,"capacity":0.0,"mass":55.0,"premium":1.40}
+}
 ## A production order holds a quote and name even if its source design changes.
 var production_order: Dictionary = {}
+
+func contract_requirements(id: String) -> String:
+	if not BUYER_CONTRACTS.has(id):
+		return ""
+	var spec: Dictionary = BUYER_CONTRACTS[id]
+	var tool: String = PARTS.tool[int(spec.tool)].name
+	var text := "%s · grip ≥ %.2f · mass ≤ %.0f kg" % [tool,float(spec.grip),float(spec.mass)]
+	if float(spec.capacity) > 0:
+		text += " · frame capacity ≥ %.0f kg" % float(spec.capacity)
+	return text
+
+## Fit is independent of verification so players can inspect a draft's gaps.
+func contract_fit(id: String) -> String:
+	if not BUYER_CONTRACTS.has(id):
+		return "Unknown contract."
+	var spec: Dictionary = BUYER_CONTRACTS[id]
+	var has_tool := false
+	for part in assembly:
+		if part.category == "tool" and int(part.choice) == int(spec.tool):
+			has_tool = true
+	if not has_tool:
+		return "Fit a %s." % str(PARTS.tool[int(spec.tool)].name).to_lower()
+	var profile := rover_profile(assembly,controller)
+	if float(profile.grip) + 0.001 < float(spec.grip):
+		return "Increase wheel grip."
+	if float(profile.capacity) < float(spec.capacity):
+		return "Increase frame capacity."
+	if float(profile.mass) > float(spec.mass):
+		return "Reduce machine mass."
+	if bool(profile.overloaded):
+		return "Frame is overloaded."
+	return ""
+
+func contract_quote(id: String) -> Dictionary:
+	if not BUYER_CONTRACTS.has(id) or not contract_fit(id).is_empty():
+		return {}
+	var base := production_quote()
+	if base.is_empty():
+		return {}
+	var gross := ceili(float(int(base.price)+int(base.tax))*float(BUYER_CONTRACTS[id].premium))
+	var tax := ceili(float(gross)*float(region_rates().tax)/100.0)
+	return {"cost":int(base.cost),"price":gross-tax,"tax":tax}
 
 func production_quote() -> Dictionary:
 	if not can_deploy():
@@ -139,16 +190,22 @@ func production_quote() -> Dictionary:
 	var tax := ceili(float(gross) * rate)
 	return {"cost":cost, "price":gross-tax, "tax":tax}
 
-func order_production() -> String:
+func order_production(contract_id: String = "") -> String:
 	if not production_order.is_empty():
 		return "A rover is already in production."
-	var quote := production_quote()
+	if not contract_id.is_empty():
+		var gap := contract_fit(contract_id)
+		if not gap.is_empty():
+			return gap
+	var quote := contract_quote(contract_id) if not contract_id.is_empty() else production_quote()
 	if quote.is_empty():
 		return "Verify this rover before producing it."
 	if coins < int(quote.cost):
 		return "Need %d more coins for production." % (int(quote.cost) - coins)
 	coins -= int(quote.cost)
 	production_order = {"name":design_name(active_design_id), "price":int(quote.price)}
+	if not contract_id.is_empty():
+		production_order["contract"] = contract_id
 	return "Production started. Advance the day to sell your rover."
 var rules: Dictionary = {}
 
@@ -1194,6 +1251,8 @@ func load_game() -> void:
 		var saved_order: Variant = data.get("production_order",{})
 		if saved_order is Dictionary and saved_order.get("name") is String and int(saved_order.get("price",0)) > 0:
 			production_order = {"name":str(saved_order.name).left(32),"price":mini(100000,int(saved_order.price))}
+			if BUYER_CONTRACTS.has(str(saved_order.get("contract",""))):
+				production_order["contract"] = str(saved_order.contract)
 		plots = loaded_plots
 		plot_crops = []
 		plot_crops.resize(PLOT_COUNT)

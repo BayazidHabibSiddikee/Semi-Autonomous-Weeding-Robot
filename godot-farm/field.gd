@@ -135,6 +135,9 @@ var quick_remove_index := 0
 var quick_notice := ""
 var quick_rover_picker := false
 var quick_hub := true
+var quick_contracts := false
+var quick_contract_id := "water_basic"
+var drive_for_contract := false
 var quick_options := false
 var guided_slots: Array[Vector2i] = []
 var guided_index := 0
@@ -2094,6 +2097,7 @@ func _open_workshop() -> void:
 	quick_remove_mode = false
 	quick_rover_picker = false
 	quick_hub = true
+	quick_contracts = false
 	quick_options = false
 	quick_notice = ""
 	program_editing = false
@@ -2586,6 +2590,9 @@ func _fill_workshop() -> void:
 	if is_instance_valid(drive_button):
 		drive_button.visible = not quick_builder
 	if quick_builder and not program_editing:
+		if quick_contracts:
+			_fill_buyer_contracts()
+			return
 		if quick_hub:
 			_fill_machine_hub()
 			return
@@ -2859,12 +2866,116 @@ func _fill_machine_hub() -> void:
 		workshop_controls.add_child(manual)
 		if career.coins < cost:
 			help.text = "Need %d more coins for the starter. Sell crops or build by hand." % (cost-career.coins)
+	var contracts := _button("Buyer contracts")
+	contracts.pressed.connect(_open_buyer_contracts)
+	workshop_controls.add_child(contracts)
 	var library := _button("My machines")
 	library.pressed.connect(func() -> void:
 		quick_rover_picker = true
 		_fill_workshop()
 	)
 	workshop_controls.add_child(library)
+
+func _open_buyer_contracts() -> void:
+	quick_contracts = true
+	if career.assembly.is_empty():
+		quick_tool_choice = int(Career.BUYER_CONTRACTS[quick_contract_id].tool)
+	_fill_workshop()
+
+func _fill_buyer_contracts() -> void:
+	guide_status.hide()
+	guided_slots.clear()
+	if career.assembly.is_empty():
+		quick_tool_choice = int(Career.BUYER_CONTRACTS[quick_contract_id].tool)
+	_refresh_model_preview()
+	var ids: Array = Career.BUYER_CONTRACTS.keys()
+	var index := ids.find(quick_contract_id)
+	var spec: Dictionary = Career.BUYER_CONTRACTS[quick_contract_id]
+	var title := Label.new()
+	title.text = "Buyer contracts"
+	title.add_theme_font_size_override("font_size",22)
+	title.add_theme_color_override("font_color",Color("#203829"))
+	workshop_controls.add_child(title)
+	workshop_controls.add_child(_catalog_label("Job %d of %d · %s" % [index+1,ids.size(),career.contract_requirements(quick_contract_id)]))
+	workshop_controls.add_child(_catalog_label("Buyer premium: +%d%% over the base quote." % roundi((float(spec.premium)-1.0)*100.0)))
+	var picker := OptionButton.new()
+	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	picker.add_theme_stylebox_override("normal",_style(Color("#e1e8cc"),10))
+	picker.add_theme_color_override("font_color",Color("#203829"))
+	for id in ids:
+		picker.add_item(str(Career.BUYER_CONTRACTS[id].name))
+	picker.select(index)
+	picker.item_selected.connect(func(chosen: int) -> void:
+		quick_contract_id = str(ids[chosen])
+		_fill_workshop()
+	)
+	workshop_controls.add_child(picker)
+	var gap: String = career.contract_fit(quick_contract_id)
+	if gap.is_empty() and career.can_deploy():
+		var quote: Dictionary = career.contract_quote(quick_contract_id)
+		workshop_controls.add_child(_catalog_label("Cost %d · receive %d after %d tax · profit %d coins." % [int(quote.cost),int(quote.price),int(quote.tax),int(quote.price)-int(quote.cost)]))
+		if career.production_order.is_empty():
+			var accept := _button("Make for buyer · %d coins" % int(quote.cost))
+			accept.disabled = career.coins < int(quote.cost)
+			accept.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+			accept.pressed.connect(func() -> void:
+				var note: String = career.order_production(quick_contract_id)
+				career.save_game()
+				_fill_workshop()
+				_workshop_note(note)
+			)
+			workshop_controls.add_child(accept)
+		else:
+			workshop_controls.add_child(_catalog_label("A production order is already running. Advance the day to deliver it."))
+	elif gap.is_empty():
+		workshop_controls.add_child(_catalog_label("This design fits. Test it before accepting the job."))
+		var test := _button("Test current design")
+		test.disabled = not career.ready_rover() or not career.valid_program() or bool(career.rover_profile(career.assembly,career.controller).overloaded)
+		test.pressed.connect(func() -> void:
+			_close_workshop()
+			_start_drive(true)
+		)
+		workshop_controls.add_child(test)
+	else:
+		workshop_controls.add_child(_catalog_label("Current design: " + gap))
+		if gap == "Increase wheel grip.":
+			workshop_controls.add_child(_catalog_label("Try wide wheels and check frame capacity."))
+		if not career.assembly.is_empty():
+			var edit := _button("Edit current design")
+			edit.pressed.connect(func() -> void:
+				quick_contracts = false
+				quick_hub = false
+				quick_customizing = true
+				quick_remove_mode = false
+				quick_move_mode = false
+				quick_move_target = false
+				quick_tool_choice = int(spec.tool)
+				part_category = "drive" if gap == "Increase wheel grip." else ("frame" if gap in ["Increase frame capacity.","Reduce machine mass.","Frame is overloaded."] else "tool")
+				part_choice = 1 if part_category == "drive" or gap in ["Increase frame capacity.","Frame is overloaded."] else (quick_tool_choice if part_category == "tool" else 0)
+				_fill_workshop()
+			)
+			workshop_controls.add_child(edit)
+	var build := _button("Build for this job")
+	build.disabled = not career.assembly.is_empty() and career.designs.size() >= Career.MAX_DESIGNS
+	build.pressed.connect(func() -> void:
+		if career.assembly.is_empty() or career.new_design():
+			quick_tool_choice = int(spec.tool)
+			quick_contracts = false
+			quick_hub = true
+			career.save_game()
+			_fill_workshop()
+	)
+	workshop_controls.add_child(build)
+	var back := _button("Back to workshop")
+	back.pressed.connect(func() -> void:
+		quick_contracts = false
+		_fill_workshop()
+	)
+	workshop_controls.add_child(back)
+	workshop_feedback = Label.new()
+	workshop_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	workshop_feedback.add_theme_color_override("font_color",Color("#365c38"))
+	workshop_controls.add_child(workshop_feedback)
 
 func _fill_quick_builder() -> void:
 	guide_status.hide()
@@ -3039,28 +3150,11 @@ func _fill_finished_machine(help: Label) -> void:
 	if full and verified:
 		help.text = "All three farm spots are occupied. Remove a machine to add another."
 	if verified:
+		var contracts := _button("Buyer contracts")
+		contracts.pressed.connect(_open_buyer_contracts)
+		workshop_controls.add_child(contracts)
 		if not career.production_order.is_empty():
-			var pending := Label.new()
-			pending.text = "%s sells when you advance the day." % career.production_order.name
-			pending.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			pending.add_theme_color_override("font_color",Color("#365c38"))
-			workshop_controls.add_child(pending)
-		else:
-			var quote: Dictionary = career.production_quote()
-			var sale := Label.new()
-			sale.text = "Sale: %d coins after %d tax · Profit %d" % [int(quote.price),int(quote.tax),int(quote.price)-int(quote.cost)]
-			sale.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			sale.add_theme_color_override("font_color",Color("#365c38"))
-			workshop_controls.add_child(sale)
-			var produce := _button("Make & sell copy · %d coins" % int(quote.cost))
-			produce.disabled = career.coins < int(quote.cost)
-			produce.pressed.connect(func() -> void:
-				var note: String = career.order_production()
-				career.save_game()
-				_fill_workshop()
-				_workshop_note(note)
-			)
-			workshop_controls.add_child(produce)
+			workshop_controls.add_child(_catalog_label("%s sells when you advance the day." % career.production_order.name))
 	var edit := _button("Close design options" if quick_options else "Design options")
 	edit.pressed.connect(func() -> void:
 		quick_options = not quick_options
@@ -4003,9 +4097,10 @@ func _tick_farm_work(delta: float) -> void:
 		for wheel in work_wheels:
 			wheel.rotate_object_local(Vector3.UP,-work_speed*delta/0.14)
 
-func _start_drive() -> void:
+func _start_drive(for_contract: bool = false) -> void:
 	if not career.ready_rover() or not career.valid_program() or driving:
 		return
+	drive_for_contract = for_contract
 	_clear(rover_root)
 	wheel_instances.clear()
 	rover_body = RigidBody3D.new()
@@ -4140,6 +4235,11 @@ func _show_drive_report(distance: float, success: bool, reading: String) -> void
 	details.text = reading if not reading.is_empty() else "No scan ran."
 	if not drive_profile.is_empty():
 		details.text += "\n%.0f kg · %.1f m/s² estimated acceleration · %.1f m/s target." % [drive_profile.mass,drive_profile.acceleration,drive_profile.speed]
+	if not drive_profile.is_empty():
+		details.text += "\nGrip %.2f · frame capacity %.0f kg." % [float(drive_profile.grip),float(drive_profile.capacity)]
+	if drive_for_contract:
+		var gap: String = career.contract_fit(quick_contract_id)
+		details.text += "\nBuyer: " + (gap if not gap.is_empty() else "Design meets the job requirements.")
 	if not success:
 		if not drive_profile.is_empty() and bool(drive_profile.overloaded):
 			details.text += "\nFrame overloaded. Add a frame or use steel."
@@ -4150,9 +4250,13 @@ func _show_drive_report(distance: float, success: bool, reading: String) -> void
 	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	details.add_theme_color_override("font_color",Color("#203829"))
 	overlay_body.add_child(details)
-	var workshop_link := _button("Return to workshop")
+	var workshop_link := _button("Return to buyer" if drive_for_contract else "Return to workshop")
 	workshop_link.pressed.connect(func() -> void:
+		var resume_buyer := drive_for_contract
+		drive_for_contract = false
 		_close_workshop()
 		_open_workshop()
+		if resume_buyer:
+			_open_buyer_contracts()
 	)
 	overlay_body.add_child(workshop_link)
