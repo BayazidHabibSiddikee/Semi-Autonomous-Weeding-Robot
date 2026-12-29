@@ -301,6 +301,7 @@ var plan_preview_view: SubViewport
 var plan_preview_root: Node3D
 var plan_edit_controls: VBoxContainer
 var plan_edit_status: Label
+var kit_build_button: Button
 var custom_modules: Array = []
 var custom_paint := "original"
 var custom_preview: Node3D
@@ -5896,6 +5897,11 @@ func _open_workshop(show_landing: bool = true) -> void:
 	workshop_columns.add_child(workshop_controls)
 	var footer := HBoxContainer.new()
 	layout.add_child(footer)
+	kit_build_button = _button("Build & test")
+	kit_build_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	kit_build_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	kit_build_button.pressed.connect(_purchase_rover_kit)
+	footer.add_child(kit_build_button)
 	program_button = _button("Program")
 	program_button.pressed.connect(func() -> void:
 		if program_editing:
@@ -6642,6 +6648,28 @@ func _render_workshop() -> void:
 		workshop_preview_column.visible = not landing
 		workshop_columns.columns = 1 if portrait or landing else 2
 	var picking_product := quick_builder and quick_hub and not landing and not program_editing and not quick_contracts and not quick_sale and not quick_rover_picker
+	if is_instance_valid(kit_build_button):
+		kit_build_button.visible = picking_product and career.assembly.is_empty()
+		if kit_build_button.visible:
+			var kit_parts: Array = career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
+			var kit_cost: int = career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
+			kit_build_button.text = "Build & test · %d coins" % kit_cost
+			var overloaded: bool = bool(career.rover_profile(kit_parts,career.controller).overloaded)
+			kit_build_button.disabled = career.coins < kit_cost or overloaded
+			if overloaded:
+				kit_build_button.text = "Frame overloaded · change parts"
+			elif career.coins < kit_cost:
+				kit_build_button.text = "Need %d more coins · %d total" % [kit_cost-career.coins,kit_cost]
+	if quick_builder and is_instance_valid(preview_picture) and is_instance_valid(studio_intro):
+		var column := preview_picture.get_parent()
+		if picking_product:
+			column.move_child(preview_picture,0)
+			column.move_child(preview_caption,1)
+			column.move_child(studio_intro,2)
+		else:
+			column.move_child(studio_intro,0)
+			column.move_child(preview_picture,1)
+			column.move_child(preview_caption,2)
 	if is_instance_valid(studio_intro):
 		_clear(studio_intro)
 		studio_intro.visible = picking_product
@@ -6971,84 +6999,26 @@ func _fill_studio_landing() -> void:
 				_fill_workshop()
 			)
 
-## Start with the job, then attach the parts in the guided builder.
-func _fill_rover_job_picker() -> void:
-	guide_status.hide()
-	_refresh_model_preview()
-	var title := Label.new()
-	title.text = "Choose a rover job"
-	title.add_theme_font_size_override("font_size",22)
-	title.add_theme_color_override("font_color",Color("#203829"))
-	workshop_controls.add_child(title)
-	workshop_controls.add_child(_catalog_label("Pick a job. You will place the frame, wheels, sensor and tool yourself."))
-	var choices := GridContainer.new()
-	choices.columns = 3
-	choices.add_theme_constant_override("h_separation",6)
-	workshop_controls.add_child(choices)
-	var jobs := ["Water","Harvest","Seed"]
-	var images := ["water","harvest","seed"]
-	for i in range(jobs.size()):
-		var tile := PanelContainer.new()
-		tile.add_theme_stylebox_override("panel",_style(Color("#edc45e") if quick_tool_choice == i else Color("#e5e9d6"),12))
-		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		choices.add_child(tile)
-		var card := VBoxContainer.new()
-		card.add_theme_constant_override("separation",3)
-		tile.add_child(card)
-		var picture := TextureRect.new()
-		picture.texture = load("res://assets/rover-%s.png" % images[i]) as Texture2D
-		picture.custom_minimum_size = Vector2(0,64 if portrait else 88)
-		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		card.add_child(picture)
-		var select_job := _button(jobs[i])
-		select_job.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		if quick_tool_choice == i:
-			select_job.text = jobs[i] + " ✓"
-		select_job.pressed.connect(func() -> void:
-			quick_tool_choice = i
-			quick_kit_extra_tools.erase(i)
-			_fill_workshop()
-		)
-		card.add_child(select_job)
-	var build := _button("Design %s rover" % jobs[quick_tool_choice].to_lower())
-	build.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	build.pressed.connect(func() -> void:
+## Purchase the previewed parts together, then run the drive test.
+func _purchase_rover_kit() -> void:
+	if not career.assembly.is_empty():
+		return
+	var note: String = career.starter_rover(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
+	if not career.assembly.is_empty():
 		quick_hub = false
 		quick_kit_options = false
 		quick_kit_tools = false
 		quick_kit_extra_tools.clear()
-		guided_index = 0
-		_fill_workshop()
-	)
-	workshop_controls.add_child(build)
-	var kit := _button("Customize a starter kit")
-	kit.pressed.connect(func() -> void:
-		quick_kit_options = true
-		_fill_workshop()
-	)
-	workshop_controls.add_child(kit)
-	var secondary := HFlowContainer.new()
-	workshop_controls.add_child(secondary)
-	var home := _button("Studio home")
-	home.pressed.connect(func() -> void:
-		studio_landing = true
-		_fill_workshop()
-	)
-	secondary.add_child(home)
-	var library := _button("My products")
-	library.pressed.connect(func() -> void:
-		quick_rover_picker = true
-		_fill_workshop()
-	)
-	secondary.add_child(library)
+		career.save_game()
+		if career.valid_program():
+			_close_workshop()
+			_start_drive()
+			return
+	_fill_workshop()
+	_workshop_note(note)
 
 ## Choose a product before spending coins. The preview shows the selected kit.
 func _fill_machine_hub() -> void:
-	if career.assembly.is_empty() and not quick_kit_options:
-		_fill_rover_job_picker()
-		return
 	guide_status.hide()
 	guided_slots.clear()
 	_refresh_model_preview()
@@ -7174,50 +7144,18 @@ func _fill_machine_hub() -> void:
 		)
 		rover_name.focus_exited.connect(career.save_game)
 		workshop_controls.add_child(rover_name)
-		var kit := _button("Build & test · %d coins" % cost if career.valid_program() else "Build rover · %d coins" % cost)
-		kit.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		kit.disabled = career.coins < cost or bool(profile.overloaded)
-		kit.pressed.connect(func() -> void:
-			var note: String = career.starter_rover(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
-			if not career.assembly.is_empty():
-				quick_hub = false
-				quick_kit_options = false
-				quick_kit_tools = false
-				quick_kit_extra_tools.clear()
-				career.save_game()
-				if career.valid_program():
-					_close_workshop()
-					_start_drive()
-					return
-			_fill_workshop()
-			_workshop_note(note)
-		)
-		workshop_controls.add_child(kit)
-		if career.coins < cost:
-			workshop_controls.add_child(_catalog_label("Need %d more coins. Sell crops on the farm to earn them." % (cost-career.coins)))
-		var options := _button("Hide options" if quick_kit_options else "Customize parts & paint")
+		var options := _button("Hide part options" if quick_kit_options else "Choose parts and paint")
 		options.pressed.connect(func() -> void:
 			quick_kit_options = not quick_kit_options
 			_fill_workshop()
 		)
 		workshop_controls.add_child(options)
 		if quick_kit_options:
-			_add_paint_picker(workshop_controls)
 			for category in ["frame","drive","sensor"]:
-				workshop_controls.add_child(_catalog_label({"frame":"Frame","drive":"Wheels","sensor":"Sensor"}[category]))
-				var row := HFlowContainer.new()
-				workshop_controls.add_child(row)
-				for i in range(Career.PARTS[category].size()):
-					var spec: Dictionary = Career.PARTS[category][i]
-					var option := _button("%s · %d" % [spec.name,int(spec.cost)])
-					if int(quick_part_choices[category]) == i:
-						option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-					option.pressed.connect(func() -> void:
-						quick_part_choices[category] = i
-						_fill_workshop()
-					)
-					row.add_child(option)
-			workshop_controls.add_child(_catalog_label("Steel carries more load; wide wheels add grip. Camera costs less; lidar can scan plots in rain."))
+				_add_kit_part_choices(workshop_controls,category)
+			_add_paint_picker(workshop_controls)
+		if career.coins < cost:
+			workshop_controls.add_child(_catalog_label("Need %d more coins. Sell crops on the farm to earn them." % (cost-career.coins)))
 		var design := _button("Place parts by hand")
 		design.pressed.connect(func() -> void:
 			quick_hub = false
@@ -7435,6 +7373,46 @@ func _attach_guided_part(index: int) -> void:
 	quick_edit_options = false
 	_fill_workshop()
 	_workshop_note(note)
+
+## Change the unbuilt kit without buying parts. The main preview updates on selection.
+func _add_kit_part_choices(parent: Container, category: String) -> void:
+	parent.add_child(_catalog_label({"frame":"Frame","drive":"Wheels","sensor":"Sensor"}[category]))
+	var choices := GridContainer.new()
+	choices.columns = 2
+	choices.add_theme_constant_override("h_separation",6)
+	parent.add_child(choices)
+	var effects := {"frame":["Light · 16 kg capacity","Strong · 42 kg capacity"],
+		"drive":["Light · lower torque","Wide · more grip and torque"],
+		"sensor":["Color scanning","Longer range in rain"]}
+	for i in range(Career.PARTS[category].size()):
+		var spec: Dictionary = Career.PARTS[category][i]
+		var selected_part: bool = int(quick_part_choices[category]) == i
+		var tile := PanelContainer.new()
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tile.add_theme_stylebox_override("panel",_style(Color("#edc45e") if selected_part else Color("#e5e9d6"),12))
+		choices.add_child(tile)
+		var card := VBoxContainer.new()
+		card.add_theme_constant_override("separation",2)
+		tile.add_child(card)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/part-%s-%d.png" % [category,i]) as Texture2D
+		picture.custom_minimum_size = Vector2(0,48 if portrait else 58)
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card.add_child(picture)
+		var option := _button(str(spec.name))
+		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_compact_button(option)
+		option.pressed.connect(func() -> void:
+			quick_part_choices[category] = i
+			_fill_workshop()
+		)
+		card.add_child(option)
+		var detail := _catalog_label("%s · %d coins%s" % [effects[category][i],int(spec.cost)," each" if category == "drive" else ""])
+		detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		detail.add_theme_font_size_override("font_size",13)
+		card.add_child(detail)
 
 ## Use the same rendered parts as the 3D preview so choices are recognizable.
 func _add_part_choices(category: String) -> void:
