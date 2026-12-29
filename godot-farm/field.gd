@@ -1392,9 +1392,27 @@ func _fill_blend_workshop() -> void:
 		name_field.text = blend_draft_name
 		name_field.text_changed.connect(func(value: String) -> void: blend_draft_name = value)
 		overlay_body.add_child(name_field)
+		var suggestion: Array = career.suggest_blend_mix()
+		var fill := _button("Fill from harvest")
+		fill.disabled = suggestion.is_empty()
+		fill.tooltip_text = "Use available crops, then adjust the amounts below."
+		fill.pressed.connect(func() -> void:
+			blend_draft_mix = suggestion.duplicate()
+			blend_notice = "Mix filled from available harvest."
+			_fill_blend_workshop()
+		)
+		overlay_body.add_child(fill)
+		var crop_images := ["tomato","beans","rice"]
 		for crop in range(Career.CROP_NAMES.size()):
 			var row := HBoxContainer.new()
 			overlay_body.add_child(row)
+			var image := TextureRect.new()
+			image.texture = load("res://assets/crop-%s.png" % crop_images[crop]) as Texture2D
+			image.custom_minimum_size = Vector2(44,40)
+			image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			image.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			row.add_child(image)
 			var label := _catalog_label("%s · %d available" % [Career.CROP_NAMES[crop],career.blend_available(crop)])
 			label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			row.add_child(label)
@@ -1421,14 +1439,13 @@ func _fill_blend_workshop() -> void:
 		var make := _button("Make batch")
 		make.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		make.disabled = quote.is_empty() or not bool(quote.get("available",false)) or career.coins < int(quote.get("fee",0)) or career.blend_lots.size() >= Career.MAX_BLEND_LOTS
-		make.pressed.connect(func() -> void:
-			var note: String = career.make_blend(blend_draft_name,blend_draft_mix)
-			blend_notice = note
-			career.save_game()
-			_refresh(note)
-			_fill_blend_workshop()
-		)
+		make.pressed.connect(_make_blend.bind(false))
 		overlay_body.add_child(make)
+		if not quote.is_empty():
+			var sell_now := _button("Make and sell · +%d coins" % (int(quote.sale.net)-int(quote.fee)))
+			sell_now.disabled = make.disabled
+			sell_now.pressed.connect(_make_blend.bind(true))
+			overlay_body.add_child(sell_now)
 		var save := _button("Save or update recipe")
 		save.disabled = quote.is_empty()
 		save.pressed.connect(func() -> void:
@@ -1460,6 +1477,16 @@ func _fill_blend_workshop() -> void:
 				_fill_blend_workshop()
 			)
 			overlay_body.add_child(sell)
+
+func _make_blend(sell_now: bool) -> void:
+	var before: int = career.blend_lots.size()
+	var note: String = career.make_blend(blend_draft_name,blend_draft_mix)
+	if sell_now and career.blend_lots.size() > before:
+		note = career.sell_blend(before)
+	blend_notice = note
+	career.save_game()
+	_refresh(note)
+	_fill_blend_workshop()
 
 func _fill_blend_library() -> void:
 	var back := _button("Back to blend")

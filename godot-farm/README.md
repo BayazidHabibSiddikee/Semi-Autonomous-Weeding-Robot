@@ -87,6 +87,12 @@ crates, so it warns when an order is active. Tax and debt are settled on
 delivery; silo bonuses apply to market sales. Canceling or completing an order
 opens new offers the next day. Expired orders carry no penalty.
 
+At level 3, build a Produce workshop to name and mix harvested crops into
+products. **Fill from harvest** suggests a mix using unreserved stock; adjust
+each amount before making it. Save recipes for reuse, make a batch for later,
+or make and sell in one action. The quoted gain includes processing fees,
+tax and debt repayment. Delivery stock stays reserved.
+
 New careers show an eight step guide from planting to deploying a rover.
 Steps advance when the corresponding action succeeds. Tap the guide to read
 the current step or hide it; Farm office can resume it. Existing saves without
