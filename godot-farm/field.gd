@@ -323,6 +323,8 @@ var sale_quantity := 1
 var drive_for_contract := false
 var quick_options := false
 var quick_edit_options := false
+var guided_part_choices_open := false
+var guided_stats_open := false
 var guided_slots: Array[Vector2i] = []
 var guided_index := 0
 var socket_tap_place := true
@@ -7273,6 +7275,8 @@ func _open_workshop(show_landing: bool = true) -> void:
 	sale_quantity = 1
 	quick_options = false
 	quick_edit_options = false
+	guided_part_choices_open = false
+	guided_stats_open = false
 	quick_notice = ""
 	program_editing = false
 	program_advanced = false
@@ -8829,6 +8833,15 @@ func _fill_machine_hub() -> void:
 		)
 		rover_name.focus_exited.connect(career.save_game)
 		workshop_controls.add_child(rover_name)
+		var design := _button("Build from parts")
+		design.pressed.connect(func() -> void:
+			quick_hub = false
+			quick_kit_options = false
+			guided_part_choices_open = false
+			guided_index = 0
+			_fill_workshop()
+		)
+		workshop_controls.add_child(design)
 		var options := _button("Hide part options" if quick_kit_options else "Choose parts and paint")
 		options.pressed.connect(func() -> void:
 			quick_kit_options = not quick_kit_options
@@ -8844,14 +8857,6 @@ func _fill_machine_hub() -> void:
 			_add_paint_picker(workshop_controls)
 		if career.coins < cost:
 			workshop_controls.add_child(_catalog_label("Need %d more coins. Sell crops on the farm to earn them." % (cost-career.coins)))
-		var design := _button("Place parts by hand")
-		design.pressed.connect(func() -> void:
-			quick_hub = false
-			quick_kit_options = false
-			guided_index = 0
-			_fill_workshop()
-		)
-		workshop_controls.add_child(design)
 	var secondary := HFlowContainer.new()
 	workshop_controls.add_child(secondary)
 	var home := _button("Studio home")
@@ -9173,11 +9178,21 @@ func _attach_guided_part(index: int) -> void:
 	career.save_game()
 	_draw_rover_preview()
 	guided_index = 0
+	guided_part_choices_open = false
+	guided_stats_open = false
 	quick_edit_options = false
 	_fill_workshop()
 	_workshop_note(note)
 
 ## Change the unbuilt kit without buying parts. The main preview updates on selection.
+## Let players tap the picture as well as the accessible button beneath it.
+func _picture_selects(picture: TextureRect, option: Button) -> void:
+	picture.mouse_filter = Control.MOUSE_FILTER_STOP
+	picture.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+			option.pressed.emit()
+	)
+
 func _add_kit_part_choices(parent: Container, category: String) -> void:
 	parent.add_child(_catalog_label({"frame":"Frame","drive":"Wheels","sensor":"Sensor"}[category]))
 	var choices := GridContainer.new()
@@ -9211,6 +9226,7 @@ func _add_kit_part_choices(parent: Container, category: String) -> void:
 			quick_part_choices[category] = i
 			_fill_workshop()
 		)
+		_picture_selects(picture,option)
 		card.add_child(option)
 		var detail := _catalog_label("%s · %d coins%s" % [effects[category][i],int(spec.cost)," each" if category == "drive" else ""])
 		detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -9252,6 +9268,7 @@ func _add_part_choices(category: String) -> void:
 			guided_index = 0
 			_fill_workshop()
 		)
+		_picture_selects(picture,option)
 		card.add_child(option)
 		var price := Label.new()
 		price.text = "%d coins%s" % [int(spec.cost)," each" if category == "drive" else ""]
@@ -9301,6 +9318,18 @@ func _fill_quick_builder() -> void:
 	title.add_theme_font_size_override("font_size",22)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	workshop_controls.add_child(title)
+	var steps := HBoxContainer.new()
+	steps.add_theme_constant_override("separation",4)
+	steps.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	workshop_controls.add_child(steps)
+	var step_index := 4 if finished else ["frame","drive","sensor","tool"].find(category)
+	for i in range(4):
+		var segment := ColorRect.new()
+		segment.color = Color("#4b985b") if i < step_index else (Color("#edc45e") if i == step_index else Color("#cbd4bb"))
+		segment.custom_minimum_size.y = 5
+		segment.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		segment.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		steps.add_child(segment)
 	var help := Label.new()
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.add_theme_color_override("font_color",Color("#536444"))
@@ -9309,8 +9338,7 @@ func _fill_quick_builder() -> void:
 	if career.assembly.is_empty():
 		help.text = "Place the frame first. You can choose the machine job and starter kit at any time."
 
-	if ready:
-
+	if ready and guided_stats_open:
 		var profile: Dictionary = career.rover_profile(career.assembly,career.controller)
 		var stats := Label.new()
 		stats.text = "%.0f kg · %.1f m/s² · Load %.0f/%.0f kg" % [profile.mass,profile.acceleration,profile.payload,profile.capacity]
@@ -9320,12 +9348,21 @@ func _fill_quick_builder() -> void:
 		workshop_controls.add_child(stats)
 		workshop_controls.add_child(_catalog_label(_balance_summary(profile)))
 		_add_balance_toggle(workshop_controls)
+	var stats_button: Button
+	if ready:
+		stats_button = _button("Hide engineering details" if guided_stats_open else "Engineering details")
+		stats_button.pressed.connect(func() -> void:
+			guided_stats_open = not guided_stats_open
+			if not guided_stats_open:
+				show_rover_balance = false
+			_fill_workshop()
+		)
 	if finished:
 		_fill_finished_machine(help)
+		workshop_controls.add_child(stats_button)
 		return
 	else:
-		if Career.PARTS[category].size() > 1:
-			_add_part_choices(category)
+		if Career.PARTS[category].size() > 1 and guided_part_choices_open:
 			var tradeoff := Label.new()
 			var descriptions := {"frame":"Timber is light; steel carries more load.",
 				"drive":"Wide wheels add grip and torque. Low drag wheels reduce rolling resistance but have less grip.",
@@ -9358,6 +9395,15 @@ func _fill_quick_builder() -> void:
 			_attach_guided_part(guided_index)
 		)
 		workshop_controls.add_child(attach)
+		if Career.PARTS[category].size() > 1:
+			var variants := _button("Hide part choices" if guided_part_choices_open else "Change part · %s" % Career.PARTS[category][part_choice].name)
+			variants.pressed.connect(func() -> void:
+				guided_part_choices_open = not guided_part_choices_open
+				_fill_workshop()
+			)
+			workshop_controls.add_child(variants)
+			if guided_part_choices_open:
+				_add_part_choices(category)
 		if career.coins < cost:
 			help.text = "Earn %d more coins by selling crops on the farm." % (cost-career.coins)
 			var back := _button("Return to farm")
@@ -9372,6 +9418,8 @@ func _fill_quick_builder() -> void:
 				_fill_workshop()
 			)
 			workshop_controls.add_child(spot)
+	if ready:
+		workshop_controls.add_child(stats_button)
 	var tools := _button("Close tools" if quick_edit_options else "Design tools")
 	tools.pressed.connect(func() -> void:
 		quick_edit_options = not quick_edit_options

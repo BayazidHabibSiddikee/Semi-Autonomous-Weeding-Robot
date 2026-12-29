@@ -155,6 +155,12 @@ lets you name, create and switch designs.
 Run the drive test and deploy from the same guided flow. Earn coins by selling
 crops when a part is out of reach. Advanced editor opens the design library,
 part variants, grid placement and program controls.
+
+Choose **Build from parts** in the product picker to assemble a rover one step
+at a time. The progress strip shows the frame, wheels, sensor and tool stages.
+Tap a gold socket to attach the previewed part, or use the priced Attach button.
+Use **Change part** to compare pictured variants; tap a picture or its button.
+Engineering details open the mass and balance view when you need them.
 Rotate the model, undo parts for a refund, or switch to the grid editor for
 detailed placement. Save and switch between up to 12 designs.
 
