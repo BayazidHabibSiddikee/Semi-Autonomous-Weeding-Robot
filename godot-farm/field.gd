@@ -4850,15 +4850,29 @@ func _recommended_building() -> String:
 	return best
 
 func _fill_build_picker(from_landing: bool = false) -> void:
-	var intro := "Choose a building to preview it on the yard. Place it when the spot is right."
+	var intro := "Choose a building to preview its spot on the farm."
 	if not from_landing:
 		intro += " · Spot %d" % (catalog_target+1)
 	if career.level() < 2:
 		intro = "Reach farm level 2 to start building."
 	overlay_body.add_child(_catalog_label(intro))
-	overlay_body.add_child(_catalog_label(_builder_status()))
+	if from_landing and career.level() < 2:
+		overlay_body.add_child(_catalog_label("Sell %d more crates to unlock buildings." % maxi(0,int(Career.LEVEL_SALES[1])-career.sales)))
+		var field := _button("Open market" if career.crates > 0 else "Return to field")
+		field.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		field.pressed.connect(func() -> void:
+			_close_workshop()
+			if career.crates > 0:
+				_open_market()
+			else:
+				_focus_next_task()
+				_refresh()
+		)
+		overlay_body.add_child(field)
+	else:
+		overlay_body.add_child(_catalog_label(_builder_status() + " · 1 min per new building"))
 	var grid := GridContainer.new()
-	grid.columns = 1 if portrait else 2
+	grid.columns = 2 if from_landing else (1 if portrait else 2)
 	grid.add_theme_constant_override("h_separation",10)
 	grid.add_theme_constant_override("v_separation",10)
 	overlay_body.add_child(grid)
@@ -4869,7 +4883,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 	for kind in Career.BUILDINGS:
 		if career.level() < int(Career.BUILDINGS[kind].level):
 			locked_count += 1
-		if catalog_show_locked or career.level() >= int(Career.BUILDINGS[kind].level):
+		if from_landing or catalog_show_locked or career.level() >= int(Career.BUILDINGS[kind].level):
 			kinds.append(kind)
 	if recommended in kinds:
 		kinds.erase(recommended)
@@ -4896,14 +4910,14 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 			tile.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 			tile.gui_input.connect(func(event: InputEvent) -> void:
 				if (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed) or (event is InputEventScreenTouch and not event.pressed):
-					_preview_catalog_building(str(kind))
+					_quick_build_catalog(str(kind),slot,point)
 			)
-		var column: Container = HBoxContainer.new() if portrait else VBoxContainer.new()
+		var column: Container = HBoxContainer.new() if portrait and not from_landing else VBoxContainer.new()
 		column.add_theme_constant_override("separation",4)
 		tile.add_child(column)
 		var thumb := TextureRect.new()
 		thumb.texture = load("res://assets/build-%s.png" % kind) as Texture2D
-		thumb.custom_minimum_size = Vector2(76,76) if portrait else Vector2(0,88)
+		thumb.custom_minimum_size = Vector2(76,76) if portrait and not from_landing else Vector2(0,68 if portrait else 88)
 		thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -4921,9 +4935,13 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		var effect := _catalog_label(str(spec.effect))
 		effect.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		info.add_child(effect)
+		if from_landing:
+			var owned: int = career.building_count(str(kind))
+			if owned > 0:
+				info.add_child(_catalog_label("Owned · %d" % owned))
 		if not available:
 			info.add_child(_catalog_label("%d coins · Level %d" % [int(spec.cost),int(spec.level)]))
-		var build := _button("Choose spot · %d" % int(spec.cost))
+		var build := _button(("Preview · %d" if from_landing else "Choose spot · %d") % int(spec.cost))
 		build.disabled = career.level() < int(spec.level) or career.coins < int(spec.cost)
 		build.disabled = build.disabled or not room or career.builders_available() == 0
 		build.tooltip_text = "Preview placement for %d coins" % int(spec.cost)
@@ -4943,7 +4961,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 			_quick_build_catalog(str(kind),slot,point)
 		)
 		info.add_child(build)
-		if not build.disabled:
+		if not build.disabled and not from_landing:
 			var position := _button("Customize parts")
 			position.flat = true
 			position.add_theme_font_size_override("font_size",15)
@@ -4951,7 +4969,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 				_preview_catalog_building(str(kind))
 			)
 			info.add_child(position)
-	if locked_count > 0:
+	if locked_count > 0 and not from_landing:
 		var show_locked := _button("Hide locked buildings" if catalog_show_locked else "Show %d locked buildings" % locked_count)
 		show_locked.pressed.connect(func() -> void:
 			catalog_show_locked = not catalog_show_locked
@@ -5003,32 +5021,34 @@ func _preview_catalog_building(kind: String) -> void:
 	_start_placement(kind,false,-1,slot,{},position,true)
 
 func _fill_build_landing() -> void:
-	var design := _button("Design a building plan")
-	design.pressed.connect(func() -> void:
-		_close_workshop()
-		_open_build_plan_editor(-1)
-	)
-	overlay_body.add_child(design)
-	_add_saved_plans_link(-1)
 	var free_slot := _first_free_build_slot()
 	if free_slot >= 0:
 		_fill_build_picker(true)
 	else:
 		overlay_body.add_child(_catalog_label("All open spots are occupied. Manage a building or expand the yard."))
+	var tools := HFlowContainer.new()
+	overlay_body.add_child(tools)
+	var design := _button("Design a building")
+	design.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_build_plan_editor(-1)
+	)
+	tools.add_child(design)
+	_add_saved_plans_link(-1)
 	if not career.buildings.is_empty():
 		var manage := _button("Manage buildings · %d" % career.buildings.size())
 		manage.pressed.connect(func() -> void:
 			catalog_manage = true
 			_fill_build_catalog()
 		)
-		overlay_body.add_child(manage)
+		tools.add_child(manage)
 	if career.level() >= 3 and career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
 		var expand := _button("Expand yard · +2 spots")
 		expand.pressed.connect(func() -> void:
 			_close_workshop()
 			_open_yard_expansion()
 		)
-		overlay_body.add_child(expand)
+		tools.add_child(expand)
 
 func _builder_status() -> String:
 	return "Builders · %d/%d free" % [career.builders_available(),career.builder_capacity()]
