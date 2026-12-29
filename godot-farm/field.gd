@@ -5792,12 +5792,13 @@ func _open_build_plans(target: int = -1) -> void:
 		row.add_child(remove)
 
 ## A plan can be designed and revised without placing or buying a building.
-func _open_build_plan_editor(index: int, target: int = -1) -> void:
+func _open_build_plan_editor(index: int, target: int = -1, initial_kind: String = "irrigation") -> void:
 	if index >= career.build_plans.size() or not _open_panel("Design building plan"):
 		return
 	plan_edit_index = index
 	plan_edit_target = target
-	plan_draft = career.build_plans[index].duplicate(true) if index >= 0 else {"name":"","kind":"irrigation","modules":[],"paint":"original","rotation":0}
+	var kind := initial_kind if Career.BUILDINGS.has(initial_kind) else "irrigation"
+	plan_draft = career.build_plans[index].duplicate(true) if index >= 0 else {"name":"","kind":kind,"modules":[],"paint":"original","rotation":0}
 	overlay.anchor_left = 0.025 if portrait else 0.10
 	overlay.anchor_right = 0.975 if portrait else 0.90
 	var picture := TextureRect.new()
@@ -7851,6 +7852,13 @@ func _fill_studio_landing() -> void:
 				elif career.builders_available() == 0:
 					action_button.text = "Builders busy"
 				action_button.disabled = pending or career.level() < int(Career.BUILDINGS.workshop.level) or career.coins < int(Career.BUILDINGS.workshop.cost) or _first_free_build_slot() < 0 or career.builders_available() == 0
+				var design_workshop := _button("Design my workshop")
+				design_workshop.tooltip_text = "Choose fittings and finish, then save or place your design."
+				design_workshop.pressed.connect(func() -> void:
+					_close_workshop()
+					_open_build_plan_editor(-1,-1,"workshop")
+				)
+				info.add_child(design_workshop)
 			action_button.pressed.connect(func() -> void:
 				if built:
 					_close_workshop()
