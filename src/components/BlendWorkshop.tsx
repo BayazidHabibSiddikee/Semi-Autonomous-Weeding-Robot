@@ -41,7 +41,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,quickStar
   const [notice,setNotice]=useState('');
   const quote=blendQuote(career,mix,pack), lots=career.blend_lots ?? [], recipes=career.blend_recipes ?? [];
   const stock=CROPS.map((_,i)=>blendAvailable(career,i));
-  const capacity=quote?Math.max(0,Math.min(12-lots.length,Math.floor(career.coins/quote.fee),
+  const capacity=quote?Math.max(0,Math.min(12,Math.floor(career.coins/quote.fee),
     Math.floor(career.crates/quote.units),...mix.map((n,i)=>n?Math.floor(stock[i]/n):12))):0;
   const batches=Math.max(1,Math.min(count,capacity));
   const demand=blendDemand(career,mix);
@@ -51,8 +51,9 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,quickStar
     setName(title);setMix([...amounts]);setPack(packaging);setLabel(cleanBlendLabel(color));setCount(1);setStep('edit');setPage('make');setNotice('');
   }
   function change(i:number,delta:number) {setMix(old=>old.map((n,k)=>k===i?n+delta:n));}
-  function make() {
-    if(onAction({type:'blendMake',name,mix,pack,label,count:batches})) {
+  function make(sellNow=false) {
+    if(onAction({type:'blendMake',name,mix,pack,label,count:batches,sellNow})) {
+      if(sellNow) {setNotice('Product made and sold.');setStep('choose');return;}
       setNotice('Batch made. Sell it from your stock when you are ready.');
       setPage('stock');setStep('choose');
       onMade?.();
@@ -142,7 +143,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,quickStar
         <button className={control} disabled={batches>=capacity} onClick={()=>setCount(capacity)}>{ft('Max')}</button>
       </div>}
       {quote && career.coins<quote.fee && <p className="text-sm">{ft('Not enough coins for processing.')}</p>}
-      {lots.length>=12 && <p className="text-sm">{ft('Sell a batch to free storage.')}</p>}
+      {lots.length+batches>12 && <p className="text-sm">{ft('Sell now or free storage to keep this batch.')}</p>}
       <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">{ft('Save recipe')}</summary>
         <button className={control+' mt-2'} disabled={disabled || !quote || !name.trim()} onClick={()=>{
           if(onAction({type:'blendRecipe',name,mix,pack,label})) setNotice('Recipe saved.');
@@ -151,8 +152,10 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,quickStar
       <button className={control} onClick={()=>setStep('choose')}>{ft('Back to mixes')}</button>
       <div className="sticky bottom-0 z-10 grid gap-1 rounded-xl border border-[#a9bd83] bg-[#f5f0dc] p-2 shadow-md">
         {quote && <p className="text-sm font-bold">{ft('Sale payout per batch')} · {ft(`${quote.net} coins`)}</p>}
-        <button className={primary} disabled={disabled || !quote || !name.trim() || capacity<1} onClick={make}>
-          {ft(quote?batches===1?`Make batch · ${quote.fee} coins`:`Make ${batches} batches · ${quote.fee*batches} coins`:'Make batch')}</button>
+        <button className={primary} disabled={disabled || !quote || !quote.available || !name.trim() || capacity<1} onClick={()=>make(true)}>
+          {ft('Make and sell')} · {batches} {ft('batches')} · {quote?.fee??0} {ft('coins')}/{ft('batch')}</button>
+        <button className={control} disabled={disabled || !quote || !quote.available || !name.trim() || capacity<1 || lots.length+batches>12} onClick={()=>make()}>
+          {ft('Make for storage')} · {quote?quote.fee*batches:0} {ft('coins')}</button>
       </div>
     </>}
     {page==='stock' && <>
