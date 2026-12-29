@@ -124,6 +124,9 @@ const MAX_BUILD_MODULES := 3
 const MAX_BUILD_PLANS := 8
 var build_plans: Array = []
 var pinned_build_plan := ""
+const MAX_YARD_LAYOUTS := 4
+const MAX_LAYOUT_BUILDINGS := 3
+var yard_layouts: Array = []
 var completed_on_load: Array[int] = []
 
 ## Each structure exposes only its own fittings; the workshop has a third mount.
@@ -2178,6 +2181,152 @@ func customize_building(slot: int, modules: Array, paint: String) -> String:
 	buildings[index].paint = paint
 	return "Building customized."
 
+## Layouts store building designs and offsets in the first building's local
+## coordinates. Placing a layout builds new structures at level one.
+func clean_yard_layout(value: Variant) -> Dictionary:
+	if not value is Dictionary or not value.get("items") is Array:
+		return {}
+	var title := clean_building_name(value.get("name",""))
+	var raw: Array = value.items
+	if title.is_empty() or raw.size() < 2 or raw.size() > MAX_LAYOUT_BUILDINGS:
+		return {}
+	var items: Array = []
+	for item in raw:
+		if not item is Dictionary or not BUILDINGS.has(item.get("kind")):
+			return {}
+		var kind := str(item.kind)
+		var offset: Variant = item.get("offset")
+		if not offset is Array or offset.size() != 2 or not valid_build_modules(kind,item.get("modules",[])):
+			return {}
+		var point := Vector2(float(offset[0]),float(offset[1]))
+		if not point.is_finite() or point.length() > 16:
+			return {}
+		items.append({"kind":kind,"offset":[point.x,point.y],"rotation":posmod(int(item.get("rotation",0)),4),
+			"modules":_module_list(item.get("modules",[])).duplicate(),"paint":clean_build_paint(item.get("paint","original")),
+			"name":clean_building_name(item.get("name",""))})
+	if Vector2(float(items[0].offset[0]),float(items[0].offset[1])).length() > 0.001 or int(items[0].rotation) != 0:
+		return {}
+	return {"name":title,"items":items}
+
+func load_yard_layouts(value: Variant) -> Array:
+	var result: Array = []
+	var names: Array = []
+	if not value is Array:
+		return result
+	for raw in value:
+		var layout := clean_yard_layout(raw)
+		if layout.is_empty() or str(layout.name).to_lower() in names:
+			continue
+		names.append(str(layout.name).to_lower())
+		result.append(layout)
+		if result.size() >= MAX_YARD_LAYOUTS:
+			break
+	return result
+
+func save_yard_layout(slots: Array, title: String) -> String:
+	var name_value := clean_building_name(title)
+	if name_value.is_empty() or slots.size() < 2 or slots.size() > MAX_LAYOUT_BUILDINGS:
+		return "Name the layout and select two or three buildings."
+	for layout in yard_layouts:
+		if str(layout.name).nocasecmp_to(name_value) == 0:
+			return "A layout with that name already exists."
+	if yard_layouts.size() >= MAX_YARD_LAYOUTS:
+		return "Layout library is full."
+	var seen: Array = []
+	var items: Array = []
+	var origin := Vector2.ZERO
+	var facing := 0
+	for value in slots:
+		var slot := int(value)
+		var index := slot_building(slot)
+		if slot in seen or index < 0 or int(buildings[index].get("level",0)) < 1 or int(buildings[index].get("days_left",0)) > 0:
+			return "Choose completed buildings."
+		seen.append(slot)
+		var building: Dictionary = buildings[index]
+		if items.is_empty():
+			origin = building_position(slot)
+			facing = int(building.rotation)
+		var offset := (building_position(slot)-origin).rotated(float(facing)*PI/2.0)
+		items.append({"kind":str(building.kind),"offset":[offset.x,offset.y],
+			"rotation":posmod(int(building.rotation)-facing,4),"modules":building_modules(building),
+			"paint":str(building.get("paint","original")),"name":str(building.get("name",""))})
+	var layout := clean_yard_layout({"name":name_value,"items":items})
+	if layout.is_empty():
+		return "These buildings are too far apart."
+	yard_layouts.append(layout)
+	return "Yard layout saved."
+
+## Quote the whole layout before spending. Geometry is also returned when
+## resources are short so the player can still position the preview.
+func yard_layout_quote(layout: Dictionary, anchor: Vector2, facing: int) -> Dictionary:
+	var clean := clean_yard_layout(layout)
+	if clean.is_empty():
+		return {"items":[],"cost":0,"fits":false,"error":"Invalid layout."}
+	var free_slots: Array[int] = []
+	for slot in range(open_build_slots()):
+		if slot_building(slot) < 0:
+			free_slots.append(slot)
+	var items: Array = []
+	var cost := 0
+	var fits := true
+	var error := ""
+	for item in clean.items:
+		var offset := Vector2(float(item.offset[0]),float(item.offset[1])).rotated(-float(facing)*PI/2.0)
+		var point := snap_yard(anchor+offset)
+		var rotation := posmod(facing+int(item.rotation),4)
+		var half := yard_half_size(rotation)
+		if not yard_position_valid(point,rotation):
+			fits = false
+		for other in items:
+			var other_point: Vector2 = other.position
+			var delta := point-other_point
+			var other_half := yard_half_size(int(other.rotation))
+			if absf(delta.x) < half.x+other_half.x+YARD_GAP and absf(delta.y) < half.y+other_half.y+YARD_GAP:
+				fits = false
+		var price := building_quote(str(item.kind),item.modules)
+		cost += price
+		if level() < int(BUILDINGS[item.kind].level):
+			error = "Reach level %d for every building." % int(BUILDINGS[item.kind].level)
+		items.append({"kind":item.kind,"position":point,"rotation":rotation,"modules":item.modules,
+			"paint":item.paint,"name":item.name,"slot":free_slots[items.size()] if items.size() < free_slots.size() else -1})
+	if not fits:
+		error = "The layout overlaps a structure or leaves the yard."
+	elif free_slots.size() < items.size():
+		error = "Expand the yard for %d free spots." % items.size()
+	elif builders_available() < items.size():
+		error = "This layout needs %d free builders." % items.size()
+	elif coins < cost:
+		error = "Need %d more coins." % (cost-coins)
+	return {"items":items,"cost":cost,"fits":fits,"error":error}
+
+func find_yard_layout_spot(layout: Dictionary) -> Dictionary:
+	for facing in range(4):
+		for row in range(9):
+			for column in range(21):
+				var point := Vector2(-5.0+float(column)*0.5,-5.75-float(row)*0.5)
+				var quote := yard_layout_quote(layout,point,facing)
+				if bool(quote.fits):
+					return {"position":point,"rotation":facing}
+	return {}
+
+func place_yard_layout(layout: Dictionary, anchor: Vector2, facing: int) -> String:
+	var quote := yard_layout_quote(layout,anchor,facing)
+	if not str(quote.error).is_empty():
+		return str(quote.error)
+	var before := buildings.duplicate(true)
+	var old_coins := coins
+	var old_daily := daily_created
+	var old_events := career_events.duplicate(true)
+	for item in quote.items:
+		var note := place_building(str(item.kind),int(item.slot),int(item.rotation),false,-1,item.modules,str(item.paint),item.position,str(item.name))
+		if not note.ends_with("started. It will finish automatically."):
+			buildings = before
+			coins = old_coins
+			daily_created = old_daily
+			career_events = old_events
+			return note
+	return "Yard layout construction started."
+
 func save_build_plan(slot: int, title: String) -> String:
 	var index := slot_building(slot)
 	if index < 0 or int(buildings[index].get("days_left",0)) > 0 or int(buildings[index].get("level",0)) < 1:
@@ -2972,6 +3121,7 @@ func save_game() -> bool:
 	data["delivery_next_day"] = delivery_next_day
 	data["yard_expansions"] = yard_expansions
 	data["build_plans"] = build_plans
+	data["yard_layouts"] = yard_layouts
 	data["pinned_build_plan"] = pinned_build_plan
 	var serialized := JSON.stringify(data)
 	# Publish the browser copy first: a failed browser write must not leave an
@@ -3107,6 +3257,7 @@ func _load_game_paths(paths: Array) -> bool:
 		debt = maxi(0,int(data.get("debt",0)))
 		yard_expansions = clampi(int(data.get("yard_expansions",0)),0,YARD_EXPANSION_COSTS.size())
 		build_plans = load_build_plans(data.get("build_plans",[]))
+		yard_layouts = load_yard_layouts(data.get("yard_layouts",[]))
 		pinned_build_plan = str(data.get("pinned_build_plan",""))
 		if pinned_plan_index() < 0:
 			pinned_build_plan = str(build_plans[0].name) if not build_plans.is_empty() else ""
