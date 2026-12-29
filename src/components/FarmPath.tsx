@@ -1,4 +1,4 @@
-import { BUILDINGS, level, LEVELS, landUnits, PLOT_COSTS, PLOT_LEVELS, type BuildingKind, type FarmCareer } from '../game/sharedFarm';
+import { BUILDINGS, level, LEVELS, landUnits, PLOT_COSTS, PLOT_LEVELS, seedQuote, upkeep, type BuildingKind, type FarmCareer } from '../game/sharedFarm';
 import BuildingArt from './BuildingArt';
 import { useFarmText } from '../i18n/farmText';
 
@@ -16,8 +16,8 @@ export function availableBuilding(career:FarmCareer):BuildingKind|undefined {
   return (['workshop','irrigation','harvest','silo'] as BuildingKind[]).find(kind=>
     BUILDINGS[kind].level<=level(career) && !career.buildings.some(b=>b.kind===kind));
 }
-export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onBuild,onBuildKind}: {
-  career:FarmCareer;disabled:boolean;onLevel:()=>void;onPlot:(i:number)=>void;onMarket:()=>void;onBuild:()=>void;onBuildKind:(kind:BuildingKind)=>void;
+export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onDay,onBuild,onBuildKind}: {
+  career:FarmCareer;disabled:boolean;onLevel:()=>void;onPlot:(i:number)=>void;onMarket:()=>void;onDay:()=>void;onBuild:()=>void;onBuildKind:(kind:BuildingKind)=>void;
 }) {
   const ft=useFarmText();
   const rank=level(career), next=career.plots.indexOf('locked'), target=rank<7?LEVELS[rank]:0;
@@ -25,6 +25,15 @@ export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onBuil
   const start=LEVELS[rank-1];
   const nextBuildings=(Object.keys(BUILDINGS) as BuildingKind[]).filter(k=>BUILDINGS[k].level===rank+1);
   const readyBuilding=availableBuilding(career);
+  const ripe=career.plots.indexOf('ripe'), planted=career.plots.indexOf('planted');
+  const growing=career.plots.indexOf('watered'), empty=career.plots.indexOf('empty');
+  const task=ready?{title:'Level up',detail:'Your crop sales meet the next level requirement.',label:`Level up to ${rank+1}`,run:onLevel}:
+    career.crates>0?{title:'Sell your crops',detail:'Turn stored crates into coins and level progress.',label:'Open crop market',run:onMarket}:
+    ripe>=0?{title:'Harvest a plot',detail:`Plot ${ripe+1} is ready to collect.`,label:'Show harvest plot',run:()=>onPlot(ripe)}:
+    planted>=0?{title:'Water a plot',detail:`Plot ${planted+1} needs water.`,label:'Show planted plot',run:()=>onPlot(planted)}:
+    growing>=0?{title:'Grow your crops',detail:`Advance the day · ${upkeep(career)} coins upkeep.${career.coins<upkeep(career)?' Unpaid upkeep becomes debt.':''}`,label:'Advance day',run:onDay}:
+    empty>=0?{title:'Plant a crop',detail:`Plot ${empty+1} · ${seedQuote(career,empty)?.cost??0} coins for seeds.`,label:'Show empty plot',run:()=>onPlot(empty)}:
+    next>=0?{title:'Expand your farm',detail:`Plot ${next+1} · level ${PLOT_LEVELS[next]} · ${PLOT_COSTS[next]} coins.`,label:'Show next plot',run:()=>onPlot(next)}:null;
   return <div className="grid gap-3">
     <div className="rounded-xl bg-[#e0e8c8] p-3">
       <p className="text-xl font-black">Level {rank} · {landUnits(career)*.25} ha</p>
@@ -35,8 +44,11 @@ export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onBuil
         </div></>}
       {rank===7 && <p className="mt-2 font-bold">Maximum farm level</p>}
     </div>
-    {ready ? <button className={btn+' !bg-[#edc45e]'} disabled={disabled} onClick={onLevel}>Level up to {rank+1}</button> : rank<7 &&
-      <button className={btn} onClick={onMarket}>Open crop market</button>}
+    {task && <section className="grid gap-2 rounded-xl border border-[#a9bd83] bg-[#f5f0dc] p-3" aria-label={ft('Next farm action')}>
+      <p className="text-xs font-bold uppercase tracking-wider text-[#536444]">{ft('Next farm action')}</p>
+      <strong className="text-lg">{ft(task.title)}</strong><p className="text-sm">{ft(task.detail)}</p>
+      <button className={btn+' !bg-[#edc45e]'} disabled={disabled} onClick={task.run}>{ft(task.label)}</button>
+    </section>}
     {next>=0 && <div className="rounded-xl bg-[#e0e8c8] p-3">
       <p className="font-black">Next plot · {PLOT_COSTS[next]} coins</p>
       <p className="text-sm">{rank<PLOT_LEVELS[next]?`Reach level ${PLOT_LEVELS[next]}.`:career.sales<1?'Sell a crop first.':career.coins<PLOT_COSTS[next]?'Earn more coins to open this plot.':'Ready to expand.'}</p>
