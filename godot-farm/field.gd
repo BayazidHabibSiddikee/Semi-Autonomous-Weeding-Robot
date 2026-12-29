@@ -6280,9 +6280,17 @@ func _select_world_point(point_in_view: Vector2) -> void:
 		if not camera.is_position_behind(expand_at) and camera.unproject_position(expand_at).distance_to(point_in_view) <= 32.0:
 			_open_yard_expansion()
 			return
+	var project_slot := _project_tag_at_screen(point_in_view)
+	if project_slot >= 0:
+		_open_project_detail(project_slot)
+		return
 	var product_slot := _product_badge_at_screen(point_in_view)
 	if product_slot >= 0:
 		_select_building(product_slot)
+		_open_blend_workshop()
+		if blend_panel_open:
+			blend_batches_open = true
+			_fill_blend_workshop()
 		return
 	var badge_plot := _task_badge_at_screen(point_in_view)
 	if badge_plot >= 0:
@@ -6349,6 +6357,25 @@ func _task_badge_at_screen(screen: Vector2) -> int:
 		var d := center.distance_to(screen)
 		if d <= radius and d < distance:
 			best = index
+			distance = d
+	return best
+
+## Construction captions are world controls too. Match their billboard position
+## so a player can inspect a project without selecting its foundation first.
+func _project_tag_at_screen(screen: Vector2) -> int:
+	if not is_instance_valid(camera):
+		return -1
+	var best := -1
+	var distance := INF
+	for slot in project_tags:
+		var tag: Label3D = project_tags[slot]
+		if not is_instance_valid(tag) or tag.is_queued_for_deletion() or camera.is_position_behind(tag.global_position):
+			continue
+		var center := camera.unproject_position(tag.global_position)
+		var d := center.distance_to(screen)
+		# The caption is wider than a square icon, especially with a timer.
+		if absf(center.x-screen.x) <= 64.0 and absf(center.y-screen.y) <= 20.0 and d < distance:
+			best = int(slot)
 			distance = d
 	return best
 
