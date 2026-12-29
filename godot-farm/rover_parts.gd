@@ -62,13 +62,18 @@ static func _frame(layers: Dictionary, steel: bool) -> void:
 	for n in range(3):
 		_box(layers,"steel" if steel else "wood",Vector3(0.012,0.008,0.115),Vector3(-0.044+n*0.044,0.056,0))
 
-static func _wheel(layers: Dictionary, wide: bool) -> void:
-	var width := 0.19 if wide else 0.10
+static func _wheel(layers: Dictionary, choice: int) -> void:
+	var width := [0.10,0.19,0.11][choice] as float
 	_cylinder(layers,"rubber",0.124,width,Vector3.ZERO,Vector3.ZERO,-1,20)
-	for n in range(14):
-		var angle := TAU*float(n)/14.0
-		var at := Vector3(cos(angle)*0.127,0,sin(angle)*0.127)
-		_box(layers,"tread",Vector3(0.031,width*0.93,0.041),at,Vector3(0,-angle,0))
+	if choice == 2:
+		# Smooth shoulder rings distinguish the low rolling resistance tire.
+		for side in [-1,1]:
+			_cylinder(layers,"tread",0.127,0.014,Vector3(0,side*width*0.32,0),Vector3.ZERO,-1,20)
+	else:
+		for n in range(14):
+			var angle := TAU*float(n)/14.0
+			var at := Vector3(cos(angle)*0.127,0,sin(angle)*0.127)
+			_box(layers,"tread",Vector3(0.031,width*0.93,0.041),at,Vector3(0,-angle,0))
 	_cylinder(layers,"steel",0.073,width+0.014,Vector3.ZERO)
 	_cylinder(layers,"dark",0.031,width+0.026,Vector3.ZERO)
 	for side in [-1,1]:
@@ -122,7 +127,7 @@ static func part_mesh(category: String, choice: int) -> ArrayMesh:
 	var layers: Dictionary = {}
 	match category:
 		"frame": _frame(layers,choice == 1)
-		"drive": _wheel(layers,choice == 1)
+		"drive": _wheel(layers,choice)
 		"axle": _axle(layers)
 		"sensor": _sensor(layers,choice == 1)
 		"tool": _tool(layers,choice)

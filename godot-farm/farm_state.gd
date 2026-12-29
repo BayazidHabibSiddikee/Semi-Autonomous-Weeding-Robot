@@ -56,7 +56,11 @@ const PAINTS := ["slate","leaf","ochre","clay"]
 const BUILD_PAINTS := ["original","leaf","ochre","clay","slate"]
 const PARTS := {
 	"frame": [{"name":"Timber frame","cost":8,"mass":12.0}, {"name":"Steel frame","cost":16,"mass":20.0}],
-	"drive": [{"name":"Small wheels","cost":6,"mass":4.0}, {"name":"Wide wheels","cost":10,"mass":7.0}],
+	"drive": [
+		{"name":"Small wheels","cost":6,"mass":4.0,"torque":1.4,"grip":0.42,"rolling":0.035,"half_width":0.05},
+		{"name":"Wide wheels","cost":10,"mass":7.0,"torque":2.4,"grip":0.65,"rolling":0.025,"half_width":0.095},
+		{"name":"Low drag wheels","cost":9,"mass":3.5,"torque":1.15,"grip":0.36,"rolling":0.018,"half_width":0.055}
+	],
 	"sensor": [{"name":"Camera","cost":10,"mass":1.0}, {"name":"Lidar","cost":18,"mass":2.0}],
 	"tool": [{"name":"Water nozzle","cost":12,"mass":2.0}, {"name":"Harvest claw","cost":18,"mass":3.0}, {"name":"Seed hopper","cost":16,"mass":3.0}]
 }
@@ -1601,7 +1605,7 @@ func _rover_support(parts: Array) -> Dictionary:
 		center += at*weight
 		mass += weight
 		if category == "drive":
-			var half_width := 0.095 if choice == 1 else 0.05
+			var half_width := float(PARTS.drive[choice].half_width)
 			for dx in [-0.09,0.09]:
 				for dz in [-half_width,half_width]:
 					contacts.append(at+Vector2(dx,dz))
@@ -1634,11 +1638,11 @@ func rover_profile(parts: Array, mode: String) -> Dictionary:
 			frame_mass += part_mass
 			capacity += 42.0 if int(part.choice) == 1 else 16.0
 		if part.category == "drive":
-			var wide := int(part.choice) == 1
+			var wheel: Dictionary = PARTS.drive[int(part.choice)]
 			wheels += 1
-			torque += 2.4 if wide else 1.4
-			grip += 0.65 if wide else 0.42
-			rolling += 0.025 if wide else 0.035
+			torque += float(wheel.torque)
+			grip += float(wheel.grip)
+			rolling += float(wheel.rolling)
 	var mass := maxf(1.0,total)
 	var gravity := mass*9.81
 	var traction := gravity*grip/maxi(1,wheels)

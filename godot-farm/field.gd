@@ -8406,7 +8406,7 @@ func _add_kit_part_choices(parent: Container, category: String) -> void:
 	choices.add_theme_constant_override("h_separation",6)
 	parent.add_child(choices)
 	var effects := {"frame":["Light · 16 kg capacity","Strong · 42 kg capacity"],
-		"drive":["Light · lower torque","Wide · more grip and torque"],
+		"drive":["Light · lower torque","Wide · more grip and torque","Low drag · less grip"],
 		"sensor":["Color scanning","Longer range in rain"]}
 	for i in range(Career.PARTS[category].size()):
 		var spec: Dictionary = Career.PARTS[category][i]
@@ -8549,7 +8549,7 @@ func _fill_quick_builder() -> void:
 			_add_part_choices(category)
 			var tradeoff := Label.new()
 			var descriptions := {"frame":"Timber is light; steel carries more load.",
-				"drive":"Wide wheels add grip and torque, with extra weight.",
+				"drive":"Wide wheels add grip and torque. Low drag wheels reduce rolling resistance but have less grip.",
 				"sensor":"Camera reads color. Lidar has longer range in rain.",
 				"tool":"Nozzles water, claws harvest, and hoppers sow selected seeds."}
 			tradeoff.text = descriptions[category]

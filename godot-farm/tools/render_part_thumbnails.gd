@@ -31,6 +31,9 @@ func render() -> void:
 	camera.current = true
 	for category in ["frame","drive","sensor","tool"]:
 		for choice in range(Career.PARTS[category].size()):
+			var requested := OS.get_cmdline_user_args()
+			if not requested.is_empty() and "%s:%d" % [category,choice] not in requested:
+				continue
 			var model := Node3D.new()
 			viewport.add_child(model)
 			Parts.instance(model,category,choice,Vector3.ZERO)
