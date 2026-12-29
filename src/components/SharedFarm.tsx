@@ -739,9 +739,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const marketAction=productAction || ['level','sell','deliver'].includes(action.type);
   function tapPlot(i:number) {
     setBuildingSlot(null);setHint(''); setNotice(''); setSelected(i); setManualPlot(true);
+    if(save.conflict || !save.available) return;
     if(c.plots[i]==='planted') {act({type:'water',index:i});return;}
     if(c.plots[i]==='ripe') {act({type:'harvest',index:i});return;}
-    if(i===selected && c.plots[i]==='empty' && !save.conflict && save.available) act({type:'plant',index:i});
+    // Selecting empty land shows its price before spending coins.
+    if(i===selected && c.plots[i]==='empty' && (seedQuote(c,i)?.cost??Infinity)<=c.coins) act({type:'plant',index:i});
   }
   const brushState={plant:'empty',water:'planted',harvest:'ripe'} as const;
   const brushWorks=(['harvest','water','plant'] as FarmWork[]).filter(work=>c.plots.filter(p=>p===brushState[work]).length>=2);
@@ -1021,6 +1023,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           disabled={save.conflict || !save.available} onClick={()=>{
             if(globalAction==='products') {setSheet('market');setNotice('');} else act(globalAction);
           }}>{ft(globalLabel)}</button>}
+        {state==='watered' && !guidePrimary && !marketAction && <p className="mt-1 text-sm">
+          {ft(CROPS[c.plot_crops[selected]])} · {ft(`${c.growth_left[selected]} days to harvest`)}
+        </p>}
         {(notice || state==='locked' || state==='watered') && <p className="mt-1 text-sm" role="status">{notice || (state==='locked' ? `Level ${PLOT_LEVELS[selected]} · ${PLOT_COSTS[selected]} coins. Open plots in order.` : 'Advance the day to grow your crop.')}</p>}
         {order && <p className="mt-1 text-sm font-semibold">Order: {c.crop_stock[String(order.crop)]??0}/{order.units} {CROPS[order.crop]} · due day {order.due}</p>}
         {(batchWork || state==='empty' || hintUnlocked || hintAdsReady || c.crates>0 || tasks.length>0 || c.fleet_ids.length>0 || hint) && <details className="mt-1">
