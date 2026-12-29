@@ -313,6 +313,9 @@ var workshop_feedback: Label
 var workshop_columns: GridContainer
 var panel_is_workshop := false
 var building_root := Node3D.new()
+var yard_apron_root := Node3D.new()
+var yard_apron_extension := Node3D.new()
+var yard_apron_rear := Node3D.new()
 var yard_markers_root: Node3D
 var placement_root := Node3D.new()
 var placement_grid: Node3D
@@ -610,7 +613,64 @@ func _create_land() -> void:
 	_scatter_land()
 	_create_farm_edges()
 	_create_landmarks()
+	_create_yard_surface()
 	_update_soil()
+
+## The construction yard has a distinct gravel apron and stone edging. The
+## extension appears with the purchased yard expansion, matching placement bounds.
+func _create_yard_surface() -> void:
+	add_child(yard_apron_root)
+	yard_apron_root.add_child(yard_apron_extension)
+	yard_apron_root.add_child(yard_apron_rear)
+	var gravel := Models.surface(Models.material(Color("#c5c2b5"),0.96),"yard-gravel.png","yard-normal.png",0.55)
+	gravel.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var stone := BoxMesh.new()
+	stone.size = Vector3.ONE
+	stone.material = Models.material(Color("#716d60"),0.92)
+	var warm_stone := BoxMesh.new()
+	warm_stone.size = Vector3.ONE
+	warm_stone.material = Models.material(Color("#827663"),0.92)
+	for section in [[yard_apron_root,-7.8,-4.7],[yard_apron_extension,-10.85,-7.8]]:
+		var parent: Node3D = section[0]
+		var back := float(section[1])
+		var front := float(section[2])
+		var tool := SurfaceTool.new()
+		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for p: Vector3 in [Vector3(-5.6,-0.055,back),Vector3(5.6,-0.055,back),Vector3(-5.6,-0.055,front),
+				Vector3(5.6,-0.055,back),Vector3(5.6,-0.055,front),Vector3(-5.6,-0.055,front)]:
+			tool.set_normal(Vector3.UP)
+			tool.set_uv(Vector2(p.x,p.z)*0.65)
+			tool.add_vertex(p)
+		var apron := MeshInstance3D.new()
+		apron.mesh = tool.commit()
+		apron.material_override = gravel
+		apron.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(apron)
+		var stones: Array[Transform3D] = []
+		var accents: Array[Transform3D] = []
+		var count := ceili((front-back)/0.38)
+		for side in [-1,1]:
+			for i in range(count):
+				var z := lerpf(back,front,(float(i)+0.5)/count)
+				var basis := Basis.from_scale(Vector3(0.13,0.08,(front-back)/count-0.025))
+				(stones if i%3 else accents).append(Transform3D(basis,Vector3(side*5.57,-0.035,z)))
+		if parent == yard_apron_root:
+			for i in range(28):
+				var x := -5.4+(float(i)+0.5)*10.8/28.0
+				var basis := Basis.from_scale(Vector3(10.8/28.0-0.025,0.08,0.13))
+				(stones if i%3 else accents).append(Transform3D(basis,Vector3(x,-0.035,front)))
+		_instances(stone,stones,parent,false)
+		_instances(warm_stone,accents,parent,false)
+	var rear: Array[Transform3D] = []
+	for i in range(28):
+		var x := -5.4+(float(i)+0.5)*10.8/28.0
+		rear.append(Transform3D(Basis.from_scale(Vector3(10.8/28.0-0.025,0.08,0.13)),Vector3(x,-0.035,-7.8)))
+	_instances(stone,rear,yard_apron_rear,false)
+	var expanded_rear: Array[Transform3D] = []
+	for i in range(28):
+		var x := -5.4+(float(i)+0.5)*10.8/28.0
+		expanded_rear.append(Transform3D(Basis.from_scale(Vector3(10.8/28.0-0.025,0.08,0.13)),Vector3(x,-0.035,-10.85)))
+	_instances(stone,expanded_rear,yard_apron_extension,false)
 
 func _track_strip(offset: float, half_width: float, height: float, mat: StandardMaterial3D) -> void:
 	var tool := SurfaceTool.new()
@@ -4519,6 +4579,11 @@ func _select_world_point(point_in_view: Vector2) -> void:
 		return
 	if plot_group_mode:
 		return
+	if career.level() >= 2 and career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
+		var expand_at := _yard_expand_sign_position()
+		if not camera.is_position_behind(expand_at) and camera.unproject_position(expand_at).distance_to(point_in_view) <= 32.0:
+			_open_yard_expansion()
+			return
 	var product_slot := _product_badge_at_screen(point_in_view)
 	if product_slot >= 0:
 		_select_building(product_slot)
@@ -4565,6 +4630,9 @@ func _select_world_point(point_in_view: Vector2) -> void:
 		if absf(delta.x) <= 1.4 and absf(delta.z) <= 1.35:
 			_tap_plot(i)
 			return
+
+func _yard_expand_sign_position() -> Vector3:
+	return Vector3(0,0.38,-11.10 if career.open_build_slots() > 4 else -8.05)
 
 ## Match the visible billboard rather than its ground projection, especially on touch.
 func _task_badge_at_screen(screen: Vector2) -> int:
@@ -4916,6 +4984,9 @@ func _ready_blend_orders() -> int:
 	return count
 
 func _draw_buildings() -> void:
+	yard_apron_root.visible = career.level() >= 2
+	yard_apron_extension.visible = career.open_build_slots() > 4
+	yard_apron_rear.visible = not yard_apron_extension.visible
 	var ready := _ready_blend_orders()
 	construction_stage_key = _construction_stages()
 	var key := JSON.stringify(career.buildings) + str(career.level()) + str(career.yard_expansions) + JSON.stringify(career.blend_lots) + JSON.stringify(career.blend_jobs) + str(ready) + construction_stage_key
@@ -4931,20 +5002,15 @@ func _draw_buildings() -> void:
 	project_tags.clear()
 	project_bars.clear()
 	if career.level() >= 2:
-		for slot in range(Career.BUILD_SLOTS):
+		for slot in range(career.open_build_slots()):
 			if career.slot_building(slot) >= 0:
 				continue
 			var at: Vector3 = BUILD_POS[slot]
-			var locked := slot >= career.open_build_slots()
-			if not locked and not career.yard_position_valid(Vector2(at.x,at.z),0):
+			if not career.yard_position_valid(Vector2(at.x,at.z),0):
 				continue
-			_yard_marker(yard_markers_root,at,"locked" if locked else "available")
+			_yard_marker(yard_markers_root,at,"available")
 			var label := Label3D.new()
-			if locked:
-				var required: int = Career.YARD_EXPANSION_LEVELS[(slot-4) >> 1]
-				label.text = "Expand" if career.level() >= required else "Lv %d" % required
-			else:
-				label.text = "+"
+			label.text = "+"
 			label.font_size = 30
 			label.pixel_size = 0.008
 			label.outline_size = 6
@@ -4953,6 +5019,17 @@ func _draw_buildings() -> void:
 			label.outline_modulate = Color("#34432d")
 			label.position = at + Vector3.UP*0.18
 			yard_markers_root.add_child(label)
+		if career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
+			var expand_sign := Label3D.new()
+			expand_sign.text = "Expand yard"
+			expand_sign.font_size = 26
+			expand_sign.pixel_size = 0.0075
+			expand_sign.outline_size = 7
+			expand_sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			expand_sign.modulate = Color("#fff1c6")
+			expand_sign.outline_modulate = Color("#34432d")
+			expand_sign.position = _yard_expand_sign_position()
+			yard_markers_root.add_child(expand_sign)
 	var displayed_products := false
 	var displayed_production := false
 	for item in career.buildings:
@@ -4971,7 +5048,7 @@ func _draw_buildings() -> void:
 			displayed_products = true
 		model.position = _yard_world(career.building_position(int(item.slot)))
 		model.rotation.y = float(item.rotation) * PI/2.0
-		_contact_shadow(model,Vector3(0,-0.105,0),Vector2(1.4,1.25))
+		_contact_shadow(model,Vector3(0,-0.045,0),Vector2(1.4,1.25))
 		building_root.add_child(model)
 		building_models[int(item.slot)] = model
 		if int(item.slot) == custom_slot:
@@ -5047,7 +5124,7 @@ func _draw_buildings() -> void:
 		if delta.length() < 0.01:
 			continue
 		var middle := (a+b)*0.5
-		var strip := Models.box(building_root,Vector3(delta.length(),0.018,0.15),Vector3(middle.x,-0.085,middle.y),route_mat)
+		var strip := Models.box(building_root,Vector3(delta.length(),0.018,0.15),Vector3(middle.x,-0.043,middle.y),route_mat)
 		strip.rotation.y = atan2(-delta.y,delta.x)
 
 ## Start building on the map. The catalog remains available from the yard tools.
