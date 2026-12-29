@@ -4464,14 +4464,21 @@ func _fill_quick_builder() -> void:
 		if not guided_slots.is_empty():
 			var slot: Vector2i = guided_slots[guided_index]
 			cost = career.part_price(part_category,part_choice,slot.x,slot.y)
-		var attach := _button("Attach %s · %d coins" % [Career.PARTS[part_category][part_choice].name,cost])
+		var wheel_quote: Dictionary = {}
+		if part_category == "drive" and not guided_slots.is_empty():
+			wheel_quote = career.wheel_pair_quote(part_choice,guided_slots[guided_index])
+		var paired: bool = not wheel_quote.is_empty() and wheel_quote.slots.size() > 1
+		if paired:
+			cost = int(wheel_quote.cost)
+			help.text = "Add a wheel to each side of the frame."
+		var attach := _button("Add both wheels · %d coins" % cost if paired else "Attach %s · %d coins" % [Career.PARTS[part_category][part_choice].name,cost])
 		attach.disabled = guided_slots.is_empty() or career.coins < cost
 		attach.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		attach.pressed.connect(func() -> void:
 			if guided_slots.is_empty():
 				return
 			var slot := guided_slots[guided_index]
-			var note: String = career.place(part_category,part_choice,slot.x,slot.y)
+			var note: String = career.place_wheel_pair(part_choice,slot) if paired else career.place(part_category,part_choice,slot.x,slot.y)
 			career.save_game()
 			_draw_rover_preview()
 			guided_index = 0

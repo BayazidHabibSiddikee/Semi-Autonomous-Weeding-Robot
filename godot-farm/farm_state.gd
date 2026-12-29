@@ -808,6 +808,52 @@ func place(category: String, choice: int, x: int, z: int) -> String:
 	assembly.append(part)
 	return "Part attached."
 
+## Snap a pair of wheels to opposite sides of a frame in one action.
+func wheel_pair_quote(choice: int, preferred: Vector2i = Vector2i(-1,-1)) -> Dictionary:
+	if choice < 0 or choice >= PARTS.drive.size():
+		return {}
+	var fallback: Dictionary = {}
+	for frame in assembly:
+		if frame.category != "frame" or int(frame.z) != 1:
+			continue
+		var x := int(frame.x)
+		var slots: Array[Vector2i] = []
+		var cost := 0
+		var valid := true
+		for z in [0,2]:
+			var index := part_at(x,z)
+			if index >= 0:
+				if assembly[index].category != "drive":
+					valid = false
+				break
+			else:
+				var error := placement_error("drive",choice,x,z)
+				if not error.is_empty() and not error.begins_with("Need "):
+					valid = false
+					break
+				slots.append(Vector2i(x,z))
+				cost += part_price("drive",choice,x,z)
+		if not valid or slots.is_empty():
+			continue
+		var quote := {"slots":slots,"cost":cost}
+		if preferred in slots:
+			return quote
+		if fallback.is_empty():
+			fallback = quote
+	return fallback if preferred == Vector2i(-1,-1) else {}
+
+func place_wheel_pair(choice: int, preferred: Vector2i) -> String:
+	var quote := wheel_pair_quote(choice,preferred)
+	if quote.is_empty():
+		return "No matching wheel positions."
+	if coins < int(quote.cost):
+		return "Need %d more coins." % (int(quote.cost)-coins)
+	for slot in quote.slots:
+		var result := place("drive",choice,slot.x,slot.y)
+		if result != "Part attached.":
+			return result
+	return "Wheels attached."
+
 func suggested_category() -> String:
 	var frames := 0
 	var wheels := 0
