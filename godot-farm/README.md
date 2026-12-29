@@ -74,6 +74,9 @@ purchased machines.
 The farm selects the next useful plot after a task and offers an affordable
 expansion after selling. Tap any plot to choose it yourself. Next plot cycles
 through all plots, including locked land. The camera follows the next task when it is outside the view.
+Suggested planting, day advance and expansion actions appear beside the selected
+plot when there is room on screen. Planting suggestions show the batch cost;
+mixed farm shifts remain on the action bar.
 Tap a watered plot or the next affordable locked plot to see its action beside
 the plot, including the upkeep or expansion price. Before building a workshop,
 the crop button sells all stock at the displayed net price. Tap the coin balance

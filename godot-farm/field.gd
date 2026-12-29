@@ -87,6 +87,9 @@ var hud := CanvasLayer.new()
 var plot_quick_button: Button
 var building_quick_button: Button
 var plot_quick_requested := false
+var plot_quick_batch := false
+var plot_caption_dirty := true
+var plot_caption_value := ""
 var plot_group_mode := false
 var plot_group: Array[int] = []
 var group_paint_touch := -1
@@ -1573,6 +1576,7 @@ func _create_hud() -> void:
 	add_child(hud)
 	plot_quick_button = _button("Plant")
 	plot_quick_button.focus_mode = Control.FOCUS_NONE
+	plot_quick_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	plot_quick_button.pressed.connect(_use_plot_quick_action)
 	plot_quick_button.hide()
 	hud.add_child(plot_quick_button)
@@ -3647,7 +3651,10 @@ func _next_locked() -> int:
 ## Choose the next useful task after a completed action. Tapping the world
 ## still selects any plot directly; this never performs a task for the player.
 func _select_plot(index: int) -> void:
-	plot_quick_requested = false
+	# Suggested tasks stay actionable on the map after the previous task ends.
+	plot_quick_requested = index >= 0 and index < career.plots.size() and career.plots[index] in ["empty","watered","locked"]
+	plot_quick_batch = true
+	plot_caption_dirty = true
 	_clear_yard_selection()
 	selected = index
 	if not is_instance_valid(camera) or not camera.is_inside_tree():
@@ -3655,7 +3662,7 @@ func _select_plot(index: int) -> void:
 	var point: Vector3 = PLOT_POS[index]
 	var screen := camera.unproject_position(point)
 	var size := get_viewport().get_visible_rect().size
-	var safe := Rect2(24,100,maxf(1,size.x-48),maxf(1,size.y-(310 if portrait else 210)))
+	var safe := _farm_world_safe_rect(size)
 	if camera.is_position_behind(point) or not safe.has_point(screen):
 		farm_focus = Vector3(clampf(point.x,-8,8),0,clampf(point.z,-12,18))
 		_apply_farm_camera()
@@ -3838,6 +3845,7 @@ func _lesson_matches_plot(state: String) -> bool:
 	return false
 
 func _update_hud(note: String = "") -> void:
+	plot_caption_dirty = true
 	if not note.is_empty():
 		hud_notice_text = note
 		hud_notice_until = Time.get_ticks_msec()+3500
@@ -4986,8 +4994,23 @@ func _update_plot_quick_button() -> void:
 	_position_world_action(plot_quick_button,screen,viewport_size,safe)
 
 func _plot_quick_caption(index: int) -> String:
+	if index != selected:
+		return _compute_plot_quick_caption(index)
+	if plot_caption_dirty:
+		plot_caption_value = _compute_plot_quick_caption(index)
+		plot_caption_dirty = false
+	return plot_caption_value
+
+func _compute_plot_quick_caption(index: int) -> String:
+	# The action bar offers a mixed shift when several kinds of work are ready.
+	if plot_quick_batch and tend_shortcut:
+		return ""
 	match career.plots[index]:
 		"empty":
+			if plot_quick_batch and index == selected:
+				var batch := _batch_action()
+				if not batch.is_empty() and batch.state == "empty":
+					return _batch_label(batch)
 			var cost: int = career.seed_cost(index)
 			if career.coins >= cost:
 				return "Plant %s · %d" % [Career.CROP_NAMES[career.selected_crop],cost]
@@ -5003,7 +5026,7 @@ func _use_plot_quick_action() -> void:
 		return
 	if selected < 0 or selected >= career.plots.size() or _must_sell_crops() or career.can_level_up() or career.delivery_ready() or _plot_quick_caption(selected).is_empty():
 		return
-	_act(true)
+	_act(not plot_quick_batch or career.plots[selected] != "empty")
 
 func _group_plot_available(index: int) -> bool:
 	return index >= 0 and index < career.plots.size() and career.plots[index] in ["empty","planted","ripe"]
@@ -5105,6 +5128,8 @@ func _tap_plot(index: int) -> void:
 	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
 		return
 	var already_selected := selected == index and selected_yard_slot < 0
+	plot_quick_batch = false
+	plot_caption_dirty = true
 	_clear_yard_selection()
 	selected = index
 	var state: String = career.plots[index]
