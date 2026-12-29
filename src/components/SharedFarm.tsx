@@ -1471,7 +1471,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </details>
           <button className={button} onClick={onLegacy}>Previous lightweight village</button>
         </div>}
-        {sheet==='studio' && <FarmStudio career={view} onProducts={()=>setSheet('blends')} onRovers={openRover}/>}
+        {sheet==='studio' && <FarmStudio career={view} disabled={save.conflict || !save.available}
+          onProducts={()=>setSheet('blends')} onRovers={openRover} onRepeat={()=>
+            !!c.blend_mix && !!c.blend_name && act({type:'blendQueue',name:c.blend_name,mix:c.blend_mix,
+              pack:c.blend_pack,label:c.blend_label})}/>}
         {(sheet==='market' || sheet==='blends' || sheet==='products') && <FarmMarket key={sheet} career={view} disabled={save.conflict || !save.available}
           initialSection={sheet==='blends'?'workshop':sheet==='products'?'products':undefined} onAction={act}
           onDone={()=>{setSheet(null);setNotice('');}}

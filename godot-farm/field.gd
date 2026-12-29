@@ -1868,6 +1868,18 @@ func _fill_blend_library() -> void:
 		overlay_body.add_child(_catalog_label("%s · %s · %s" % [recipe.name,packaging,", ".join(ingredients)]))
 		var row := HBoxContainer.new()
 		overlay_body.add_child(row)
+		var pack: String = "branded" if recipe.get("pack","") == "branded" else "standard"
+		var quote: Dictionary = career.blend_quote(recipe.mix,pack)
+		var repeat := _button("Produce · %d coins" % int(quote.get("fee",0)))
+		repeat.disabled = quote.is_empty() or not bool(quote.get("available",false)) or career.coins < int(quote.get("fee",0)) or career.blend_jobs.size() >= 3
+		repeat.tooltip_text = "Queue this saved recipe using available crops."
+		repeat.pressed.connect(func() -> void:
+			blend_notice = career.make_blend(str(recipe.name),recipe.mix,pack,str(recipe.get("label","forest")),false,true)
+			career.save_game()
+			_refresh(blend_notice)
+			_fill_blend_workshop()
+		)
+		row.add_child(repeat)
 		var use := _button("Use recipe")
 		use.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		use.pressed.connect(func() -> void:
@@ -5391,6 +5403,25 @@ func _fill_studio_landing() -> void:
 				else:
 					_start_placement("workshop",false)
 			)
+			if built and career.first_blend_started:
+				var quote: Dictionary = career.blend_quote(career.blend_mix,career.blend_pack)
+				var repeat := _button("Repeat %s" % career.blend_name)
+				repeat.disabled = quote.is_empty() or not bool(quote.get("available",false)) or career.coins < int(quote.get("fee",0)) or career.blend_jobs.size() >= 3
+				if not quote.is_empty():
+					repeat.text += " · %d coins" % int(quote.fee)
+				repeat.tooltip_text = "Queue the last product with its saved name and packaging."
+				repeat.pressed.connect(func() -> void:
+					var previous := career.blend_jobs.size()
+					var note: String = career.make_blend(career.blend_name,career.blend_mix,career.blend_pack,career.blend_label,false,true)
+					career.save_game()
+					_close_workshop()
+					_refresh(note)
+					if career.blend_jobs.size() > previous:
+						_draw_buildings()
+				)
+				info.add_child(repeat)
+				if repeat.disabled:
+					info.add_child(_catalog_label("Harvest the ingredients, collect orders or add processing coins to repeat."))
 		else:
 			action_button.pressed.connect(func() -> void:
 				studio_landing = false

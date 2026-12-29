@@ -230,12 +230,18 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
     {page==='recipes' && <>
       <h3 className="text-xl font-black">{ft('Saved recipes')}</h3>
       {!recipes.length && <p>Save a mix while editing to reuse it later.</p>}
-      {recipes.map((r,i)=><div key={i} className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
+      {recipes.map((r,i)=>{const recipeQuote=blendQuote(career,r.mix,r.pack);
+       return <div key={i} className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
         <div className="flex items-center gap-2"><BlendPreview mix={r.mix} pack={r.pack} label={r.label} name={r.name} className="h-14 w-14"/>
           <div><strong className="block">{r.name}</strong><span className="text-sm">{describe(r.mix,ft)} · {ft(r.pack==='branded'?'Branded jar':'Standard jar')}</span></div></div>
-        <div className="flex gap-2"><button className={primary} onClick={()=>choose(r.name,r.mix,r.pack,r.label)}>{ft('Use recipe')}</button>
+        <div className="flex flex-wrap gap-2">
+          <button className={primary} disabled={disabled || !recipeQuote?.available || career.coins<recipeQuote.fee || (career.blend_jobs?.length??0)>=3}
+            onClick={()=>{if(onAction({type:'blendQueue',name:r.name,mix:r.mix,pack:r.pack,label:r.label})) setNotice('Production started.');}}>
+            {ft('Produce')}{recipeQuote && <> · {recipeQuote.fee} {ft('coins')}</>}
+          </button>
+          <button className={control} onClick={()=>choose(r.name,r.mix,r.pack,r.label)}>{ft('Use recipe')}</button>
           <button className={control} disabled={disabled} onClick={()=>onAction({type:'blendDelete',index:i})}>{ft('Remove')}</button></div>
-      </div>)}
+      </div>;})}
     </>}
   </div>;
 }

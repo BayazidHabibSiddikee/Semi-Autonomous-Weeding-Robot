@@ -1,16 +1,21 @@
-import { BUILDINGS, buildingLevel, level, type FarmCareer } from '../game/sharedFarm';
+import { useState } from 'react';
+import { BUILDINGS, blendQuote, buildingLevel, level, type FarmCareer } from '../game/sharedFarm';
 import { useFarmText } from '../i18n/farmText';
 import BlendPreview from './BlendPreview';
 
 /** One entry point for player made goods and machines. */
-export default function FarmStudio({career,onProducts,onRovers}: {
-  career:FarmCareer;onProducts:()=>void;onRovers:()=>void;
+export default function FarmStudio({career,onProducts,onRovers,onRepeat,disabled}: {
+  career:FarmCareer;onProducts:()=>void;onRovers:()=>void;onRepeat:()=>boolean;disabled:boolean;
 }) {
   const ft=useFarmText();
+  const [repeated,setRepeated]=useState(false);
   const workshop=buildingLevel(career,'workshop')>0;
   const pending=career.buildings.some(b=>b.kind==='workshop' && (b.days_left??0)>0);
   const designs=career.designs.filter(d=>d.assembly.length>0).length;
   const required=BUILDINGS.workshop.level;
+  const quote=career.first_blend_started && career.blend_mix
+    ?blendQuote(career,career.blend_mix,career.blend_pack):null;
+  const canRepeat=!disabled && !!quote?.available && career.coins>=quote.fee && (career.blend_jobs?.length??0)<3;
   return <div className="grid gap-3">
     <p className="text-sm">{ft('Create products and machines for your farm.')}</p>
     <button type="button" onClick={onProducts} className="flex min-h-20 items-center gap-3 rounded-2xl border-2 border-[#a9bd83] bg-[#e0e8c8] p-3 text-left text-[#203829]">
@@ -20,6 +25,15 @@ export default function FarmStudio({career,onProducts,onRovers}: {
           level(career)<required?`Unlocks at level ${required}`:'Build a workshop to make crop blends.')}</span></span>
       <span aria-hidden="true" className="text-xl">›</span>
     </button>
+    {workshop && career.first_blend_started && <section className="grid gap-2 rounded-2xl bg-[#e0e8c8] p-3">
+      <h3 className="font-black">{ft('Last product')} · {career.blend_name}</h3>
+      <button type="button" disabled={!canRepeat} className="min-h-11 rounded-xl bg-[#edc45e] px-3 font-bold disabled:opacity-45"
+        onClick={()=>{if(onRepeat()) setRepeated(true);}}>
+        {ft('Repeat production')}{quote && <> · {quote.fee} {ft('coins')}</>}
+      </button>
+      {!canRepeat && <p className="text-sm">{ft('Check ingredients, processing coins and production slots.')}</p>}
+      {repeated && <p role="status" className="text-sm font-bold">{ft('Production started')}</p>}
+    </section>}
     <button type="button" onClick={onRovers} className="flex min-h-20 items-center gap-3 rounded-2xl border-2 border-[#a9bd83] bg-[#e0e8c8] p-3 text-left text-[#203829]">
       <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-[#c2d6a3]">
         <svg viewBox="0 0 48 48" className="h-11 w-11" fill="none" stroke="#344b3c" strokeWidth="2" aria-hidden="true">
