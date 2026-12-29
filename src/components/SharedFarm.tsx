@@ -480,6 +480,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [roverSource,setRoverSource]=useState<{id:number;copy:boolean}|null>(null);
   const [programId,setProgramId]=useState<number|undefined>();
   const [placement,setPlacement]=useState<Placement|null>(null);
+  const [placementDesign,setPlacementDesign]=useState(false);
   const [planName,setPlanName]=useState('');
   const [planFeedback,setPlanFeedback]=useState('');
   const [notice,setNotice]=useState('');
@@ -563,14 +564,14 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     const position=nearestYard(view.buildings,Number(c.yard_expansions??0)>0,draft.rotation,-1,buildPoint??undefined);
     if(!position) {setNotice('The yard is full. Expand it or move a building first.');return;}
     setPlanName(name);setPlanFeedback('');setBuildPoint(null);
-    setPlacement({...draft,modules:[...draft.modules],position});
+    setPlacementDesign(true);setPlacement({...draft,modules:[...draft.modules],position});
     setSheet(null);setNotice('');
     window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));
   }
   function beginMove() {
     if(!selectedBuilding) return;
     const b=selectedBuilding;
-    setPlacement({kind:b.kind,paint:b.paint,modules:b.modules??[],rotation:b.rotation,position:yardCenter(b),movingSlot:b.slot});
+    setPlacementDesign(false);setPlacement({kind:b.kind,paint:b.paint,modules:b.modules??[],rotation:b.rotation,position:yardCenter(b),movingSlot:b.slot});
     setSheet(null);setNotice('');
     window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));
   }
@@ -801,7 +802,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <div className="flex items-center gap-2"><p role="status" className="flex-1 text-sm">{!valid?ft('Choose a clear yard spot.'):c.coins<cost?ft('Not enough coins.'):ft('Tap or drag in the yard to position the preview.')}</p>
             <button data-placement-rotate className={button} onClick={()=>{setPlanFeedback('');setPlacement(p=>p?{...p,rotation:(p.rotation+1)%4}:p);}}>Rotate</button></div>
           <p className="controller-help text-xs text-[#536444]">{ft('Controller: stick / D-pad moves · A builds · X rotates · Y opens options · B cancels')}</p>
-          {!moving && <details className="rounded-xl bg-[#e0e8c8] p-3">
+          {!moving && <details open={placementDesign} onToggle={e=>setPlacementDesign(e.currentTarget.open)} className="rounded-xl bg-[#e0e8c8] p-3">
             <summary className="cursor-pointer font-bold">{ft('Customize building')}
               {placement.modules.length>0 && <span className="ml-2 text-xs font-normal">
                 {placement.modules.map(m=>ft(BUILD_MODULES[placement.kind][m]?.name??m)).join(' · ')}
@@ -1067,6 +1068,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               <span className="block font-black">{ft(b.name)}</span><span className="text-sm">{level(c)<b.level?`Level ${b.level}`:ft(`${b.cost} coins`)}</span>
               {index===0 && c.coins>=b.cost && <span className="mt-1 inline-block rounded-md bg-[#dce8bc] px-1 text-xs font-bold">{ft('Suggested')}</span>}
               <span className="mt-1 block text-xs">{ft(b.effect)}</span>
+              <span className="mt-2 block text-sm font-bold text-[#36543a]">{ft('Design & place')} →</span>
             </button>)}
           </div>
           {!!lockedBuildings.length && <details className="rounded-xl bg-[#e0e8c8] p-3">

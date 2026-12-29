@@ -2996,7 +2996,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		effect.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		column.add_child(effect)
 		column.add_child(_catalog_label("%d coins" % int(spec.cost)))
-		var build := _button("Place")
+		var build := _button("Design & place")
 		build.disabled = career.level() < int(spec.level) or career.coins < int(spec.cost)
 		if career.level() < int(spec.level):
 			build.text = "Level %d" % int(spec.level)
@@ -3010,7 +3010,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 			var slot := catalog_target
 			var position: Variant = catalog_position
 			_close_workshop()
-			_start_placement(kind,false,-1,slot,{},position)
+			_start_placement(kind,false,-1,slot,{},position,true)
 		)
 		column.add_child(build)
 	var browse := _button("Hide locked buildings" if catalog_show_locked else "Show locked buildings")
@@ -3513,7 +3513,7 @@ func _open_build_paint(slot: int) -> void:
 		)
 		overlay_body.add_child(choice)
 
-func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_slot: int = -1, plan: Dictionary = {}, position: Variant = null) -> void:
+func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_slot: int = -1, plan: Dictionary = {}, position: Variant = null, customize: bool = false) -> void:
 	if selected_yard_slot >= 0:
 		_clear_yard_selection()
 		_draw_plots()
@@ -3664,7 +3664,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			,true)
 		)
 		details_row.add_child(save_plan)
-	_set_placement_custom(not plan.is_empty())
+	_set_placement_custom(customize or not plan.is_empty())
 	_draw_placement()
 	_update_hud()
 	top_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
@@ -3676,7 +3676,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 func _set_placement_custom(enabled: bool) -> void:
 	placement_custom = enabled
 	placement_details.visible = enabled
-	placement_toggle.text = "Hide options" if enabled else "Customize"
+	placement_toggle.text = "Hide design" if enabled else "Design"
 	build_ui.offset_top = (-320 if portrait else -280) if enabled else (-150 if portrait else -130)
 	if not enabled:
 		placement_toggle.grab_focus()
