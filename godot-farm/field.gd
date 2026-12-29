@@ -2976,7 +2976,7 @@ func _draw_buildings() -> void:
 	var displayed_products := false
 	for item in career.buildings:
 		var days_left := int(item.get("days_left",0))
-		var model := Buildings.scaffold() if days_left > 0 else Buildings.create(str(item.kind),str(item.get("paint","original")))
+		var model := Buildings.scaffold() if days_left > 0 else Buildings.create(str(item.kind),str(item.get("paint","original")),int(item.get("level",1)))
 		if str(item.kind) == "workshop" and days_left == 0 and not displayed_products and not career.blend_lots.is_empty():
 			Buildings.add_product_display(model,career.blend_lots)
 			displayed_products = true
@@ -3510,7 +3510,7 @@ func _fill_build_editor(focus_text: String = "") -> void:
 	if is_instance_valid(custom_preview):
 		placement_root.remove_child(custom_preview)
 		custom_preview.queue_free()
-	custom_preview = Buildings.create(kind,custom_paint)
+	custom_preview = Buildings.create(kind,custom_paint,int(building.get("level",1)))
 	_add_build_fittings(custom_preview,{"kind":kind,"modules":custom_modules})
 	custom_preview.position = _yard_world(career.building_position(custom_slot))
 	custom_preview.rotation.y = float(building.rotation)*PI/2.0

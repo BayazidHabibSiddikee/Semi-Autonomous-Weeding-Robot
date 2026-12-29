@@ -71,7 +71,7 @@ static func add_module(root: Node3D, module: String, slot: int = 0) -> void:
 			Models.cylinder(root,0.25,0.14,Vector3(0,0.53,0.64),dark).rotation.x = PI/2
 			Models.cylinder(root,0.11,0.16,Vector3(0,0.53,0.65),steel).rotation.x = PI/2
 
-static func create(kind: String, finish: String = "original") -> Node3D:
+static func create(kind: String, finish: String = "original", level: int = 1) -> Node3D:
 	var root := Node3D.new()
 	var concrete := Models.material(Color("#8e9183"),0.92)
 	var wood := Models.surface(Models.material(Color.WHITE,0.86),"timber-albedo.png","wood-normal.png",0.55)
@@ -134,7 +134,57 @@ static func create(kind: String, finish: String = "original") -> Node3D:
 			Models.box(root,Vector3(0.38,0.25,0.43),Vector3(0.42,0.68,0.21),accent)
 
 	_add_details(root,kind,trim,steel,roof)
+	_add_upgrade_details(root,kind,level,steel,blue)
 	return root
+
+## Upgrade fittings are batched by material, just like the base structure.
+static func _add_upgrade_details(root: Node3D, kind: String, level: int, steel: Material, accent: Material) -> void:
+	if level < 2:
+		return
+	var metal := SurfaceTool.new()
+	var paint := SurfaceTool.new()
+	metal.begin(Mesh.PRIMITIVE_TRIANGLES)
+	paint.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var unit := BoxMesh.new()
+	match kind:
+		"irrigation":
+			# Pump guard and service panel.
+			for x in [-0.70,-0.04]:
+				_fitting(metal,unit,Vector3(0.045,0.34,0.045),Vector3(x,0.36,0.62))
+			_fitting(metal,unit,Vector3(0.70,0.045,0.045),Vector3(-0.37,0.53,0.62))
+			_fitting(paint,unit,Vector3(0.21,0.12,0.07),Vector3(-0.37,0.38,0.56))
+			if level >= 3:
+				_fitting(paint,unit,Vector3(0.27,0.21,0.09),Vector3(0.54,0.67,0.49))
+		"harvest":
+			# Loading rails at the entrance.
+			for x in [-0.52,0.52]:
+				_fitting(metal,unit,Vector3(0.05,0.38,0.05),Vector3(x,0.35,0.78))
+				_fitting(metal,unit,Vector3(0.05,0.05,0.43),Vector3(x,0.53,0.60))
+			_fitting(paint,unit,Vector3(0.30,0.06,0.18),Vector3(0,0.23,0.62))
+			if level >= 3:
+				for x in [-0.32,0,0.32]:
+					_fitting(paint,unit,Vector3(0.23,0.07,0.31),Vector3(x,0.25,0.57))
+		"silo":
+			_fitting(metal,unit,Vector3(0.15,0.15,0.32),Vector3(0.49,0.32,0.48))
+			_fitting(paint,unit,Vector3(0.23,0.07,0.22),Vector3(0.49,0.42,0.52))
+			if level >= 3:
+				_fitting(metal,unit,Vector3(0.12,0.46,0.12),Vector3(-0.56,1.68,0))
+				_fitting(paint,unit,Vector3(0.21,0.07,0.21),Vector3(-0.56,1.92,0))
+		"workshop":
+			_fitting(metal,unit,Vector3(0.18,0.30,0.18),Vector3(-0.55,1.59,-0.38))
+			_fitting(paint,unit,Vector3(0.28,0.07,0.28),Vector3(-0.55,1.77,-0.38))
+			if level >= 3:
+				_fitting(metal,unit,Vector3(0.40,0.07,0.30),Vector3(-0.36,0.21,0.52))
+				_fitting(paint,unit,Vector3(0.31,0.20,0.25),Vector3(-0.36,0.34,0.52))
+	for batch in [[metal,steel],[paint,accent]]:
+		var tool: SurfaceTool = batch[0]
+		var mesh := tool.commit()
+		if mesh == null or mesh.get_surface_count() == 0:
+			continue
+		var instance := MeshInstance3D.new()
+		instance.mesh = mesh
+		instance.material_override = batch[1]
+		root.add_child(instance)
 
 ## Batch fittings by material so small details do not add a draw call each.
 static func _fitting(tool: SurfaceTool, unit: BoxMesh, size: Vector3, at: Vector3, angle: float = 0.0) -> void:
