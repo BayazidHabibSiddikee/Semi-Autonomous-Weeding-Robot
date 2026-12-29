@@ -686,10 +686,10 @@ func delete_blend_recipe(index: int) -> String:
 	blend_recipes.remove_at(index)
 	return "%s removed." % title
 
-func make_blend(title: String, mix: Array, pack: String = "standard", label: String = "forest") -> String:
+func make_blend(title: String, mix: Array, pack: String = "standard", label: String = "forest", sell_now: bool = false) -> String:
 	if not has_building("workshop"):
 		return "Build a produce workshop first."
-	if blend_lots.size() >= MAX_BLEND_LOTS:
+	if not sell_now and blend_lots.size() >= MAX_BLEND_LOTS:
 		return "Sell a batch to free storage."
 	var quote := blend_quote(mix,pack)
 	if quote.is_empty():
@@ -709,6 +709,13 @@ func make_blend(title: String, mix: Array, pack: String = "standard", label: Str
 	blend_mix = mix.duplicate()
 	blend_pack = pack
 	blend_label = clean_blend_label(label) if pack == "branded" else "forest"
+	if sell_now:
+		var sale := settle_sale(int(quote.gross),int(quote.units))
+		coins += int(sale.net)
+		debt -= int(sale.repayment)
+		sales += int(quote.units)
+		lesson_event("sell")
+		return "Made and sold %s · +%d coins." % [name_value,int(sale.net)]
 	blend_lots.append({"name":name_value,"mix":mix.duplicate(),"pack":pack,"label":blend_label,"units":int(quote.units),
 		"gross":int(quote.gross),"fee":int(quote.fee),"day":day})
 	return "%s made. Sell it from the workshop." % name_value

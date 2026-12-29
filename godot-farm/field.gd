@@ -1638,15 +1638,15 @@ func _fill_blend_workshop() -> void:
 			if not bool(quote.available):
 				overlay_body.add_child(_catalog_label("Harvest more crops or reduce the mix. Delivery crops are reserved."))
 		var make := _button("Make batch")
-		make.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		make.disabled = quote.is_empty() or not bool(quote.get("available",false)) or career.coins < int(quote.get("fee",0)) or career.blend_lots.size() >= Career.MAX_BLEND_LOTS
 		make.pressed.connect(_make_blend.bind(false))
-		overlay_body.add_child(make)
 		if not quote.is_empty():
 			var sell_now := _button("Make and sell · +%d coins" % (int(quote.sale.net)-int(quote.fee)))
-			sell_now.disabled = make.disabled
+			sell_now.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+			sell_now.disabled = not bool(quote.available) or career.coins < int(quote.fee)
 			sell_now.pressed.connect(_make_blend.bind(true))
 			overlay_body.add_child(sell_now)
+		overlay_body.add_child(make)
 		var save := _button("Save or update recipe")
 		save.disabled = quote.is_empty()
 		save.pressed.connect(func() -> void:
@@ -1689,10 +1689,7 @@ func _focus_blend_quantity(crop: int, adding: bool) -> void:
 		target.grab_focus()
 
 func _make_blend(sell_now: bool) -> void:
-	var before: int = career.blend_lots.size()
-	var note: String = career.make_blend(blend_draft_name,blend_draft_mix,blend_draft_pack,blend_draft_label)
-	if sell_now and career.blend_lots.size() > before:
-		note = career.sell_blend(before)
+	var note: String = career.make_blend(blend_draft_name,blend_draft_mix,blend_draft_pack,blend_draft_label,sell_now)
 	blend_notice = note
 	career.save_game()
 	_refresh(note)
