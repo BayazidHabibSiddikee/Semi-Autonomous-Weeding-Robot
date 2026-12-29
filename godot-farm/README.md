@@ -26,7 +26,9 @@ Use **Build** to place an irrigation station or harvest shed from level 2, or a
 grain silo from level 3. Tap a yard spot or use Next spot, rotate and confirm.
 Build opens the visual catalog directly, with a link to Rover studio. From level 2,
 select a structure to preview it in an available spot.
-Tap a marked empty yard pad to choose what to build there instead. In placement,
+Tap a marked empty yard pad to choose a building from the picture palette.
+Select a price button to preview water, harvest, products or storage on the
+spot. **All buildings** opens the catalog. In placement,
 choose up to two different parts to preview them on the building and include
 their prices in the total. The design drawer scrolls independently; on phones
 the upper farm view stays available for dragging. The preview marks clear

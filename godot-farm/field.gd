@@ -112,6 +112,8 @@ var market_button: Button
 var next_plot_button: Button
 var seeds_button: Button
 var building_manage_button: Button
+var yard_palette: HBoxContainer
+var yard_palette_buttons: Dictionary = {}
 var building_upgrade_button: Button
 var controller_device := -1
 var lesson_button: Button
@@ -1523,6 +1525,7 @@ func _create_hud() -> void:
 	message.add_theme_color_override("font_color",Color("#536444"))
 	message.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	column.add_child(message)
+	_create_yard_palette(column)
 	var buttons := HBoxContainer.new()
 	button_row = buttons
 	column.add_child(buttons)
@@ -1565,6 +1568,58 @@ func _create_hud() -> void:
 	buttons.add_child(more_button)
 	_create_project_notice()
 	_create_level_notice()
+
+## Compact visual choices stay on the farm while a yard spot is selected.
+func _create_yard_palette(parent: Container) -> void:
+	yard_palette = HBoxContainer.new()
+	yard_palette.add_theme_constant_override("separation",6)
+	yard_palette.hide()
+	parent.add_child(yard_palette)
+	yard_palette_buttons.clear()
+	for kind in ["irrigation","harvest","workshop","silo"]:
+		var tile := VBoxContainer.new()
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tile.add_theme_constant_override("separation",2)
+		yard_palette.add_child(tile)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.custom_minimum_size.y = 42
+		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tile.add_child(picture)
+		var choice := _button("")
+		choice.add_theme_font_size_override("font_size",15)
+		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		choice.pressed.connect(_preview_yard_choice.bind(str(kind)))
+		tile.add_child(choice)
+		yard_palette_buttons[kind] = choice
+
+func _update_yard_palette() -> void:
+	if not is_instance_valid(yard_palette):
+		return
+	var visible_now := selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots() and career.level() >= 2
+	visible_now = visible_now and career.yard_position_valid(_selected_yard_point(),0) if visible_now else false
+	yard_palette.visible = visible_now
+	if not visible_now:
+		return
+	var names := {"irrigation":"Water","harvest":"Harvest","workshop":"Products","silo":"Silo"}
+	for kind in yard_palette_buttons:
+		var choice: Button = yard_palette_buttons[kind]
+		var spec: Dictionary = Career.BUILDINGS[kind]
+		var unlocked := career.level() >= int(spec.level)
+		choice.text = "%s\n%d coins" % [names[kind],int(spec.cost)] if unlocked else "%s\nLv %d" % [names[kind],int(spec.level)]
+		choice.tooltip_text = str(spec.effect)
+		choice.disabled = driving or farm_working or not pending_hint.is_empty() or not unlocked or career.coins < int(spec.cost) or career.builders_available() == 0
+
+func _preview_yard_choice(kind: String) -> void:
+	if selected_yard_slot < 0 or not Career.BUILDINGS.has(kind) or driving or farm_working:
+		return
+	var spec: Dictionary = Career.BUILDINGS[kind]
+	var point := _selected_yard_point()
+	if career.level() < int(spec.level) or career.coins < int(spec.cost) or career.builders_available() == 0 or not career.yard_position_valid(point,0):
+		return
+	_start_placement(kind,false,-1,selected_yard_slot,{},point,false)
 
 func _create_level_notice() -> void:
 	level_notice = PanelContainer.new()
@@ -3269,6 +3324,7 @@ func _lesson_matches_plot(state: String) -> bool:
 
 func _update_hud(note: String = "") -> void:
 	yard_suggested_kind = ""
+	_update_yard_palette()
 	if is_instance_valid(building_upgrade_button):
 		building_upgrade_button.hide()
 	if is_instance_valid(single_plot_button):
@@ -3441,6 +3497,10 @@ func _update_hud(note: String = "") -> void:
 		if not locked and not career.yard_position_valid(_selected_yard_point(),0):
 			message.text = "This spot overlaps a structure or the yard edge. Tap open ground."
 			action.text = "Find clear spot"
+			return
+		if is_instance_valid(yard_palette) and yard_palette.visible:
+			message.text = "Pick a building to preview it here."
+			action.text = "All buildings"
 			return
 		var suggestion := _yard_build_suggestion(selected_yard_slot) if not locked else {}
 		if not suggestion.is_empty():
@@ -4153,6 +4213,9 @@ func _select_world_point(point_in_view: Vector2) -> void:
 ## Keep the selected plot's next action in the world as the camera moves.
 func _update_building_quick_button() -> void:
 	if not is_instance_valid(building_quick_button):
+		return
+	if selected_yard_slot >= 0 and is_instance_valid(yard_palette) and yard_palette.visible:
+		building_quick_button.hide()
 		return
 	if (selected_building_slot < 0 and selected_yard_slot < 0) or driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty() or not pending_hint.is_empty() or not is_instance_valid(camera) or not is_instance_valid(action) or action.disabled:
 		building_quick_button.hide()
