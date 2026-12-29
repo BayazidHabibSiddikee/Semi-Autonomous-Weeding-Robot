@@ -1009,6 +1009,28 @@ func part_price(category: String, choice: int, x: int, z: int) -> int:
 func part_refund(part: Dictionary) -> int:
 	return 0 if _shared_farm_part(part) else int(PARTS[part.category][int(part.choice)].cost)
 
+## Change a material or attachment in place, preserving the assembly topology.
+func replacement_quote(index: int, choice: int) -> Dictionary:
+	if index < 0 or index >= assembly.size():
+		return {}
+	var part: Dictionary = assembly[index]
+	var category := str(part.category)
+	if choice < 0 or choice >= PARTS[category].size() or choice == int(part.choice):
+		return {}
+	var cost := part_price(category,choice,int(part.x),int(part.z))
+	var refund := part_refund(part)
+	return {"cost":cost,"refund":refund,"balance":coins+refund-cost}
+
+func replace_part(index: int, choice: int) -> String:
+	var quote := replacement_quote(index,choice)
+	if quote.is_empty():
+		return "Choose a different version of this part."
+	if int(quote.balance) < 0:
+		return "Need %d more coins." % -int(quote.balance)
+	coins = int(quote.balance)
+	assembly[index].choice = choice
+	return "Part changed. Test the updated machine before deploying."
+
 func _refund_detached_farm_parts(id: int, editor_parts: Array) -> void:
 	var snapshot: Dictionary = fleet_snapshots.get(str(id),{})
 	for part in snapshot.get("assembly",[]):

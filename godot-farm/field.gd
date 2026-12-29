@@ -200,6 +200,7 @@ var quick_tool_choice := 0
 var quick_kit_options := false
 var quick_part_choices := {"frame":0,"drive":0,"sensor":0}
 var quick_customizing := false
+var quick_swap_mode := false
 var quick_extra_tools := false
 var quick_remove_mode := false
 var quick_move_mode := false
@@ -4471,6 +4472,7 @@ func _open_workshop(show_landing: bool = true) -> void:
 	guided = true
 	quick_builder = true
 	quick_customizing = false
+	quick_swap_mode = false
 	quick_extra_tools = false
 	quick_remove_mode = false
 	quick_rover_picker = false
@@ -5061,7 +5063,7 @@ func _preview_input(event: InputEvent, picture: TextureRect) -> void:
 			quick_notice = ""
 			_fill_workshop()
 		return
-	if quick_customizing and quick_remove_mode:
+	if quick_customizing and (quick_remove_mode or quick_swap_mode):
 		var closest := -1
 		var distance := 25.0
 		for i in range(career.assembly.size()):
@@ -5117,7 +5119,7 @@ func _draw_snap_markers() -> void:
 			var mark := _part_marker_position(career.assembly[clampi(quick_move_index,0,career.assembly.size()-1)])
 			Models.cylinder(preview_pivot,0.075,0.035,mark,Models.material(Color("#f3bd42"),0.7))
 		return
-	if quick_customizing and quick_remove_mode:
+	if quick_customizing and (quick_remove_mode or quick_swap_mode):
 		if not career.assembly.is_empty():
 			var mark := _part_marker_position(career.assembly[clampi(quick_remove_index,0,career.assembly.size()-1)])
 			Models.cylinder(preview_pivot,0.075,0.035,mark,Models.material(Color("#f3bd42"),0.7))
@@ -6136,9 +6138,13 @@ func _fill_finished_machine(help: Label) -> void:
 		_fill_workshop()
 	)
 	workshop_controls.add_child(behavior)
-	var tools := _button("Add or remove farm tools")
+	var tools := _button("Edit rover parts")
 	tools.pressed.connect(func() -> void:
-		quick_extra_tools = true
+		quick_customizing = true
+		quick_swap_mode = true
+		quick_remove_mode = false
+		quick_move_mode = false
+		quick_remove_index = 0
 		_fill_workshop()
 	)
 	workshop_controls.add_child(tools)
@@ -6294,6 +6300,9 @@ func _fill_quick_rover_picker() -> void:
 	workshop_controls.add_child(back)
 
 func _fill_quick_customize() -> void:
+	if quick_swap_mode:
+		_fill_swap_controls()
+		return
 	if quick_move_mode:
 		_fill_move_controls()
 		return
@@ -6310,6 +6319,13 @@ func _fill_quick_customize() -> void:
 	workshop_controls.add_child(title)
 	var modes := HBoxContainer.new()
 	workshop_controls.add_child(modes)
+	var swap := _button("Change")
+	swap.pressed.connect(func() -> void:
+		quick_swap_mode = true
+		quick_remove_index = 0
+		_fill_workshop()
+	)
+	modes.add_child(swap)
 	for remove_mode in [false,true]:
 		var mode := _button("Remove" if remove_mode else "Add parts")
 		mode.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -6420,6 +6436,70 @@ func _fill_quick_customize() -> void:
 		quick_customizing = false
 		quick_notice = ""
 		guided_index = 0
+		_fill_workshop()
+	)
+	workshop_controls.add_child(done)
+
+## Pick a fitted part and change its version without rebuilding its sockets.
+func _fill_swap_controls() -> void:
+	guided_slots.clear()
+	if career.assembly.is_empty():
+		quick_swap_mode = false
+		_fill_workshop()
+		return
+	quick_remove_index = clampi(quick_remove_index,0,career.assembly.size()-1)
+	_refresh_model_preview()
+	var part: Dictionary = career.assembly[quick_remove_index]
+	var category := str(part.category)
+	workshop_controls.add_child(_catalog_label("Change a fitted part · %s" % Career.PARTS[category][int(part.choice)].name))
+	workshop_controls.add_child(_catalog_label("Tap a part in the preview or choose a category."))
+	var categories := HFlowContainer.new()
+	workshop_controls.add_child(categories)
+	for kind in ["frame","drive","sensor","tool"]:
+		var first := -1
+		for i in range(career.assembly.size()):
+			if career.assembly[i].category == kind:
+				first = i
+				break
+		if first < 0:
+			continue
+		var select := _button({"frame":"Frame","drive":"Wheels","sensor":"Sensor","tool":"Tool"}[kind])
+		if category == kind:
+			select.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		select.pressed.connect(func() -> void:
+			quick_remove_index = first
+			_fill_workshop()
+		)
+		categories.add_child(select)
+	var next := _button("Next fitted part")
+	next.pressed.connect(func() -> void:
+		quick_remove_index = (quick_remove_index+1)%career.assembly.size()
+		_fill_workshop()
+	)
+	workshop_controls.add_child(next)
+	for choice in range(Career.PARTS[category].size()):
+		var spec: Dictionary = Career.PARTS[category][choice]
+		var quote: Dictionary = career.replacement_quote(quick_remove_index,choice)
+		var option := _button("%s · fitted" % spec.name if quote.is_empty() else "%s · pay %d / refund %d" % [spec.name,quote.cost,quote.refund])
+		option.disabled = quote.is_empty() or int(quote.get("balance",-1)) < 0
+		option.pressed.connect(func() -> void:
+			quick_notice = career.replace_part(quick_remove_index,choice)
+			career.save_game()
+			_draw_rover_preview()
+			_fill_workshop()
+			_workshop_note(quick_notice)
+		)
+		workshop_controls.add_child(option)
+	var edit := _button("Add, move or remove parts")
+	edit.pressed.connect(func() -> void:
+		quick_swap_mode = false
+		_fill_workshop()
+	)
+	workshop_controls.add_child(edit)
+	var done := _button("Back to machine")
+	done.pressed.connect(func() -> void:
+		quick_swap_mode = false
+		quick_customizing = false
 		_fill_workshop()
 	)
 	workshop_controls.add_child(done)
