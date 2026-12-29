@@ -1382,17 +1382,22 @@ func _plot_surfaces(state: String) -> Array:
 	var shade := 1.0 - float(index) * 0.0048
 	var roughness := 0.98 - float(index) * 0.0028
 	var normal_strength := 0.75 - float(index) * 0.0035
+	var chroma := 1.0 - float(index) * 0.0022
 	if soil_response.size() == 101 and soil_response[index] is Dictionary:
 		shade = float(soil_response[index].get("brightness", 100)) / 100.0
 		roughness = float(soil_response[index].get("roughness", 98)) / 100.0
 		normal_strength = float(soil_response[index].get("soil_normal", 75)) / 100.0
-	var flat := soil_material.duplicate() as StandardMaterial3D
-	var ridge := row_material.duplicate() as StandardMaterial3D
-	for surface in [flat, ridge]:
-		surface.albedo_color = Color(shade, shade, shade)
-		surface.roughness = roughness
-		surface.normal_scale = normal_strength
-	var pair := [flat, ridge]
+		chroma = float(soil_response[index].get("soil_chroma", 100)) / 100.0
+	var surface := ShaderMaterial.new()
+	surface.shader = preload("res://loam.gdshader")
+	surface.set_shader_parameter("loam_color",load("res://assets/loam-albedo.png"))
+	surface.set_shader_parameter("loam_normal",load("res://assets/loam-normal.png"))
+	surface.set_shader_parameter("variation",load("res://assets/meadow-variation.png"))
+	surface.set_shader_parameter("brightness",shade)
+	surface.set_shader_parameter("chroma",chroma)
+	surface.set_shader_parameter("surface_roughness",roughness)
+	surface.set_shader_parameter("relief",normal_strength)
+	var pair := [surface, surface]
 	plot_surface_cache[index] = pair
 	return pair
 
