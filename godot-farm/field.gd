@@ -167,6 +167,7 @@ var quick_contracts := false
 var quick_contract_id := "water_basic"
 var drive_for_contract := false
 var quick_options := false
+var quick_edit_options := false
 var guided_slots: Array[Vector2i] = []
 var guided_index := 0
 var guide_status: VBoxContainer
@@ -941,6 +942,8 @@ func _create_hud() -> void:
 	top_row.add_child(reset_view_button)
 	office_button = _button("Farm office")
 	office_button.pressed.connect(_open_office)
+	# Office is available from the farm menu.
+	office_button.visible = false
 	top_row.add_child(office_button)
 	level_progress = ProgressBar.new()
 	level_progress.show_percentage = false
@@ -996,7 +999,7 @@ func _create_hud() -> void:
 	action.tooltip_text = "Work selected plot · E / controller A"
 	action.pressed.connect(_act)
 	buttons.add_child(action)
-	workshop = _button("Studio")
+	workshop = _button("Design bots")
 	workshop.tooltip_text = "Robot studio · R / controller Y"
 	workshop.pressed.connect(_open_workshop)
 	buttons.add_child(workshop)
@@ -1022,10 +1025,17 @@ func _cycle_open_plot(step: int = 1) -> void:
 			return
 
 func _open_more() -> void:
-	if not _open_panel("Farm options"):
+	if not _open_panel("Farm menu"):
 		return
-	overlay.anchor_top = 0.52 if portrait else 0.30
+	overlay.anchor_top = 0.30 if portrait else 0.22
 	overlay.anchor_bottom = 0.96 if portrait else 0.72
+	if career.open_plots() > 1:
+		var next := _button("Select next plot")
+		next.pressed.connect(func() -> void:
+			_close_workshop()
+			_cycle_open_plot()
+		)
+		overlay_body.add_child(next)
 	var market := _button("Crop market")
 	market.pressed.connect(func() -> void:
 		_close_workshop()
@@ -1038,6 +1048,12 @@ func _open_more() -> void:
 		_open_crop_orders()
 	)
 	overlay_body.add_child(orders)
+	var office := _button("Farm office · expenses and land")
+	office.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_office()
+	)
+	overlay_body.add_child(office)
 
 	if not _batch_action().is_empty():
 		var single := _button("Work plot %d only" % (selected+1))
@@ -1470,10 +1486,13 @@ func _update_hud(note: String = "") -> void:
 		reset_view_button.disabled = busy
 	workshop.disabled = busy
 	if is_instance_valid(market_button):
-		market_button.visible = career.crates > 0
+		# Selling is the primary action when crates are ready. Price comparisons
+		# remain available in the farm menu.
+		market_button.visible = false
 		market_button.disabled = busy or not build_kind.is_empty()
 	if is_instance_valid(next_plot_button):
-		next_plot_button.visible = career.open_plots() > 1
+		# Direct taps and the farm menu both select plots.
+		next_plot_button.visible = false
 		next_plot_button.disabled = busy
 	office_button.disabled = busy or not build_kind.is_empty()
 	build_button.disabled = busy or not build_kind.is_empty()
@@ -2558,6 +2577,7 @@ func _open_workshop() -> void:
 	quick_hub = true
 	quick_contracts = false
 	quick_options = false
+	quick_edit_options = false
 	quick_notice = ""
 	program_editing = false
 	program_from_quick = false
@@ -3379,10 +3399,17 @@ func _fill_machine_hub() -> void:
 			"Harvest claw · collects ripe crops.",
 			"Seed hopper · plants affordable empty plots."]
 		studio_intro.add_child(_catalog_label(descriptions[quick_tool_choice]))
+		var manual := _button("Build my design")
+		manual.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		manual.pressed.connect(func() -> void:
+			quick_hub = false
+			guided_index = 0
+			_fill_workshop()
+		)
+		workshop_controls.add_child(manual)
 		var cost: int = career.starter_rover_cost(quick_tool_choice)
-		workshop_controls.add_child(_catalog_label("Starter kit · %d coins  |  Your balance · %d" % [cost,career.coins]))
-		var kit := _button("Build starter · %d coins" % cost)
-		kit.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		var kit := _button("Use starter kit · %d coins" % cost)
+		kit.disabled = career.coins < cost
 		kit.pressed.connect(func() -> void:
 			var note: String = career.starter_rover(quick_tool_choice)
 			if not career.assembly.is_empty():
@@ -3391,22 +3418,9 @@ func _fill_machine_hub() -> void:
 			_fill_workshop()
 			_workshop_note(note)
 		)
+		workshop_controls.add_child(kit)
 		if career.coins < cost:
-			kit.free()
-			workshop_controls.add_child(_catalog_label("Earn %d more coins by selling crops." % (cost-career.coins)))
-			var farm := _button("Return to farm")
-			farm.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-			farm.pressed.connect(_close_workshop)
-			workshop_controls.add_child(farm)
-		else:
-			workshop_controls.add_child(kit)
-		var manual := _button("Build by hand")
-		manual.pressed.connect(func() -> void:
-			quick_hub = false
-			guided_index = 0
-			_fill_workshop()
-		)
-		workshop_controls.add_child(manual)
+			workshop_controls.add_child(_catalog_label("Starter kit needs %d more coins." % (cost-career.coins)))
 	var secondary := HFlowContainer.new()
 	workshop_controls.add_child(secondary)
 	var contracts := _button("Buyer jobs")
@@ -3621,6 +3635,7 @@ func _fill_quick_builder() -> void:
 			career.save_game()
 			_draw_rover_preview()
 			guided_index = 0
+			quick_edit_options = false
 			_fill_workshop()
 			_workshop_note(note)
 		)
@@ -3639,9 +3654,28 @@ func _fill_quick_builder() -> void:
 				_fill_workshop()
 			)
 			workshop_controls.add_child(spot)
+	var tools := _button("Close tools" if quick_edit_options else "Design tools")
+	tools.pressed.connect(func() -> void:
+		quick_edit_options = not quick_edit_options
+		_fill_workshop()
+	)
+	workshop_controls.add_child(tools)
+	if not quick_edit_options:
+		return
+	if not career.assembly.is_empty():
+		var undo := _button("Undo last part")
+		undo.pressed.connect(func() -> void:
+			var note: String = career.undo_last_part()
+			career.save_game()
+			_draw_rover_preview()
+			_fill_workshop()
+			_workshop_note(note)
+		)
+		workshop_controls.add_child(undo)
 	var jobs := _button("Machine jobs")
 	jobs.pressed.connect(func() -> void:
 		quick_hub = true
+		quick_edit_options = false
 		_fill_workshop()
 	)
 	workshop_controls.add_child(jobs)
@@ -3657,6 +3691,7 @@ func _fill_quick_builder() -> void:
 	var library := _button("My machines")
 	library.pressed.connect(func() -> void:
 		quick_rover_picker = true
+		quick_edit_options = false
 		_fill_workshop()
 	)
 	workshop_controls.add_child(library)
