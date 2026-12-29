@@ -22,7 +22,8 @@ the total cost before you spend. Use **More → Work plot only** for a single
 plot when a batch is available.
 Use **Build** to place an irrigation station or harvest shed from level 2, or a
 grain silo from level 3. Tap a yard spot or use Next spot, rotate and confirm.
-From level 2, Build opens the structure choices and selects a free spot automatically.
+Build opens the visual catalog directly, with a link to Rover studio. From level 2,
+select a structure to preview it in an available spot.
 Tap a marked empty yard pad to choose what to build there instead. In placement,
 choose up to two different parts to preview them on the building and include
 their prices in the total. Tap a spot or use Next spot, rotate, then confirm the cost. Parts

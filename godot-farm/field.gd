@@ -234,6 +234,7 @@ var build_moving := false
 var build_source_slot := -1
 var project_poll := 0.0
 var catalog_open := false
+var catalog_hub := false
 var project_tags: Dictionary = {}
 var catalog_project_tags: Dictionary = {}
 var catalog_rush_buttons: Dictionary = {}
@@ -2609,42 +2610,17 @@ func _draw_buildings() -> void:
 		for stripe in range(level_value):
 			Models.box(model,Vector3(0.12,0.17,0.025),Vector3(-0.75+stripe*0.12,1.17,0.67),flag_mat)
 
-## One entrance for placing farm buildings and designing machines.
+## Open the visual catalog directly from the farm.
 func _open_build_hub() -> void:
-	if not _open_panel("Build"):
-		return
-	overlay_body.add_child(_catalog_label("Choose what to create."))
-	var buildings := _button("Place a building" if career.level() >= 2 else "Buildings · Level 2")
-	buildings.disabled = career.level() < 2
-	buildings.pressed.connect(func() -> void:
-		_close_workshop()
-		_open_build_catalog()
-	)
-	var studio := _button("Rover studio")
-	studio.pressed.connect(func() -> void:
-		_close_workshop()
-		_open_workshop()
-	)
-	var first: Button = buildings if not buildings.disabled else studio
-	first.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	if career.level() >= 2:
-		overlay_body.add_child(buildings)
-		overlay_body.add_child(_catalog_label("Place, upgrade and customize farm buildings."))
-		overlay_body.add_child(studio)
-		overlay_body.add_child(_catalog_label("Design, test and deploy your own farm machines."))
-	else:
-		overlay_body.add_child(studio)
-		overlay_body.add_child(_catalog_label("Design, test and deploy your own farm machines."))
-		overlay_body.add_child(buildings)
-		overlay_body.add_child(_catalog_label("Sell crops and level up to unlock buildings."))
-	first.grab_focus()
+	_open_build_catalog(-1,-1,false,null,true)
 
-func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1, from_world: bool = false, position: Variant = null) -> void:
+func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1, from_world: bool = false, position: Variant = null, hub: bool = false) -> void:
 	if not _open_panel("Farm buildings" if focus_slot >= 0 else "Build on your farm"):
 		return
 	overlay.anchor_top = 0.12
 	overlay.anchor_bottom = 0.90
 	catalog_open = true
+	catalog_hub = hub
 	catalog_focus = focus_slot
 	catalog_target = target_slot
 	catalog_manage = focus_slot >= 0
@@ -2850,6 +2826,33 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		first.grab_focus()
 
 func _fill_build_landing() -> void:
+	if catalog_hub:
+		var entry := PanelContainer.new()
+		entry.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
+		overlay_body.add_child(entry)
+		var row := HBoxContainer.new()
+		entry.add_child(row)
+		var image := TextureRect.new()
+		image.texture = load("res://assets/rover-water.png") as Texture2D
+		image.custom_minimum_size = Vector2(80,64)
+		image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		image.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(image)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(info)
+		info.add_child(_catalog_label("Design and test your own farm machines."))
+		var studio := _button("Rover studio")
+		studio.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_workshop()
+		)
+		info.add_child(studio)
+		if career.level() < 2:
+			overlay_body.add_child(_catalog_label("Farm buildings unlock at level 2. Sell crops to level up."))
+			studio.grab_focus()
+			return
 	var free_slot := _first_free_build_slot()
 	if free_slot >= 0:
 		_fill_build_picker(true)
@@ -5440,6 +5443,7 @@ func _fill_snap_controls() -> void:
 
 func _close_workshop() -> void:
 	catalog_open = false
+	catalog_hub = false
 	catalog_project_tags.clear()
 	catalog_rush_buttons.clear()
 	panel_is_workshop = false
