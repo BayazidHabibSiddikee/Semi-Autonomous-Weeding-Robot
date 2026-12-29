@@ -28,6 +28,7 @@ const BUILD_MODULES := {
 		"solar":{"name":"Solar panel","cost":25,"effect":"Reduce upkeep by 8%, at least 1 coin."}}
 }
 const BUILD_SLOTS := 8
+const LOGISTICS_DISTANCE := 3.1
 # Yard coordinates use X/Z in world units. Slot IDs identify buildings;
 # positions can move independently on the placement grid.
 const YARD_CENTERS := [Vector2(-4.5,-6.25),Vector2(-1.5,-6.25),Vector2(1.5,-6.25),Vector2(4.5,-6.25),
@@ -675,16 +676,18 @@ func blend_quote(mix: Array, pack: String = "standard") -> Dictionary:
 	if units < 2 or units > MAX_BLEND_UNITS or types < 2:
 		return {}
 	var level_value := building_level("workshop")
-	var fee := units*(2 if level_value >= 2 else 3) + (4 if pack == "branded" else 0)
+	var route_discount := units if workshop_linked() else 0
+	var standard_fee := units*(2 if level_value >= 2 else 3) + (4 if pack == "branded" else 0)
+	var fee := standard_fee-route_discount
 	var demand := blend_demand(mix)
-	var gross := ceili(float((value+fee*10000)*((135 if level_value >= 3 else 125)+int(demand.bonus)))/1000000.0)
+	var gross := ceili(float((value+standard_fee*10000)*((135 if level_value >= 3 else 125)+int(demand.bonus)))/1000000.0)
 	if pack == "branded":
 		gross = ceili(float(gross*108)/100.0)
 	var sale := settle_sale(gross,units)
 	var raw := raw_mix_sale(mix)
 	# Debt repayment also increases the player's net value.
 	var extra := int(sale.net)+int(sale.repayment)-fee-int(raw.net)-int(raw.repayment)
-	return {"units":units,"fee":fee,"gross":gross,"demand":demand,"available":available,"sale":sale,"extra_value":extra}
+	return {"units":units,"fee":fee,"gross":gross,"demand":demand,"available":available,"sale":sale,"extra_value":extra,"route_discount":route_discount}
 
 ## Recipes are reusable designs; saving one never consumes crops or coins.
 func clean_blend_label(value: Variant) -> String:
@@ -1237,6 +1240,23 @@ func building_level(kind: String) -> int:
 		if building.kind == kind:
 			highest = maxi(highest,int(building.get("level",1)))
 	return highest
+
+## Finished workshops and silos share a short transfer route when adjacent.
+func logistics_neighbor(kind: String, point: Vector2, ignore_slot: int = -1) -> int:
+	var other := "silo" if kind == "workshop" else ("workshop" if kind == "silo" else "")
+	if other.is_empty():
+		return -1
+	for building in buildings:
+		var slot := int(building.slot)
+		if slot != ignore_slot and str(building.kind) == other and int(building.level) > 0 and building_position(slot).distance_to(point) <= LOGISTICS_DISTANCE:
+			return slot
+	return -1
+
+func workshop_linked() -> bool:
+	for building in buildings:
+		if str(building.kind) == "workshop" and int(building.level) > 0 and logistics_neighbor("workshop",building_position(int(building.slot)),int(building.slot)) >= 0:
+			return true
+	return false
 
 func upgrade_cost(kind: String, slot: int = -1) -> int:
 	var index := _building_at(kind,slot)

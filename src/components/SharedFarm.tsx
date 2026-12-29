@@ -30,7 +30,7 @@ import FarmPath from './FarmPath';
 import FarmDock from './FarmDock';
 import FarmStudio from './FarmStudio';
 import { FarmGamepadNavigator } from './FarmGamepadNavigator';
-import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, nearestYard, snapYard, type YardPoint } from '../game/farmYard';
+import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, nearestYard, snapYard, logisticsNeighbor, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
 import { applyFarmAction, buildingEditQuote, seedQuote, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
@@ -470,6 +470,12 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
     {(compact?[[22,235],[150,232],[28,334],[395,350],[170,397]]:
       [[20,221],[88,151],[592,195],[74,281],[516,286]]).map(([x,y],i)=>
         <Wildflowers key={`${x}-${y}`} x={x} y={y} flip={i%2===1}/>)}
+    {(()=>{const b=career.buildings.find(item=>item.slot===selectedBuildingSlot);
+      const neighbor=b && logisticsNeighbor(career.buildings,b);
+      if(!b || !neighbor || placement) return null;
+      const [x,y]=projectYard(yardCenter(b)),[nx,ny]=projectYard(yardCenter(neighbor));
+      return <path d={`M${x} ${y} L${nx} ${ny}`} stroke="#f4d57d" strokeWidth="4" strokeDasharray="5 4" pointerEvents="none"/>;
+    })()}
     {[...career.buildings].filter(b=>b.slot!==placement?.movingSlot).sort((a,b)=>yardCenter(a)[1]-yardCenter(b)[1]).map(b=>{
       const building=(b.days_left??0)>0;
       const workshop=b.kind==='workshop' && b.level>0 && career.buildings.find(x=>x.kind==='workshop' && x.level>0)?.slot===b.slot;
@@ -1021,6 +1027,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         const moving=placement.movingSlot!==undefined;
         const cost=moving?0:BUILDINGS[placement.kind].cost+placement.modules.reduce((n,m)=>n+(BUILD_MODULES[placement.kind][m]?.cost??0),0);
         const valid=yardValid(placement.position,placement.rotation,view.buildings,Number(c.yard_expansions??0)>0,placement.movingSlot??-1);
+        const route=logisticsNeighbor(view.buildings,{kind:placement.kind,level:1,slot:placement.movingSlot??-1,
+          rotation:placement.rotation,position:placement.position});
         const existing=(c.build_plans??[]).findIndex(p=>p.name.toLowerCase()===planName.trim().toLowerCase());
         return <section data-gamepad-placement className="sticky bottom-2 z-[9] grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg" aria-label="Place building on farm">
           <div className="flex items-center gap-2">
@@ -1036,6 +1044,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             }}>{moving?'Confirm move':`Build · ${cost} coins`}</button></div>
           <div className="flex items-center gap-2"><p role="status" className="flex-1 text-sm">{!valid?ft('Choose a clear yard spot.'):c.coins<cost?ft('Not enough coins.'):ft('Tap or drag in the yard to position the preview.')}</p>
             <button data-placement-rotate className={button} onClick={()=>{setPlanFeedback('');setPlacement(p=>p?{...p,rotation:(p.rotation+1)%4}:p);}}>Rotate</button></div>
+          {(placement.kind==='workshop' || placement.kind==='silo') && <p role="status"
+            className={'rounded-lg p-2 text-sm font-bold '+(route && valid?'bg-[#dce8bc]':'bg-[#e0e8c8]')}>
+            {route && valid ? ft('Transfer route linked · saves 1 coin per crate in processing.') :
+              ft(placement.kind==='workshop'?'Place near a grain silo to save processing coins.':'Place near a produce workshop to save processing coins.')}
+          </p>}
           {!valid && <button type="button" className={button+' justify-self-start'}
             onClick={()=>setPlacement(p=>{
               if(!p)return p;
@@ -1138,6 +1151,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button className={button} aria-label={ft('Close')} onClick={()=>setBuildingSlot(null)}>×</button>
         </div>
         {selectedBuilding.level>0 && <p className="mt-1 text-sm">{ft(BUILD_EFFECTS[selectedBuilding.kind][selectedBuilding.level-1])}</p>}
+        {(selectedBuilding.kind==='workshop' || selectedBuilding.kind==='silo') && <p className="mt-1 text-sm font-bold text-[#36543a]">
+          {logisticsNeighbor(view.buildings,selectedBuilding) ? ft('Transfer route linked · saves 1 coin per crate in processing.') :
+            ft(selectedBuilding.kind==='workshop'?'Place near a grain silo to save processing coins.':'Place near a produce workshop to save processing coins.')}
+        </p>}
         {projectQuote(selectedBuilding) && <p className="mt-2 text-sm font-bold" role="status">
           {ft('Construction remaining')} · {Math.ceil((projectQuote(selectedBuilding)?.seconds??0)/60)} {ft('min')}
         </p>}

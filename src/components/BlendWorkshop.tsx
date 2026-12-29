@@ -138,6 +138,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
       </p>}
       {quote && <details className="rounded-xl bg-[#e0e8c8] p-3 text-sm"><summary className="cursor-pointer font-bold">{ft('Price breakdown')}</summary>
         <p>{ft('Processing fee')} · {ft(`${quote.fee*batches} coins`)}</p>
+        {quote.routeDiscount>0 && <p className="font-bold text-[#36543a]">{ft('Transfer route savings')} · {quote.routeDiscount*batches} {ft('coins')}</p>}
         <p>{ft('Buyer bonus')} · {ft(CROPS[quote.demand.crop])} · +{quote.demand.bonus}% {ft('of base value')}</p>
         <p>{ft('Sale value per batch')} · {ft(`${quote.gross} coins`)}</p>
         <p>{ft('Tax')} · {ft(`${quote.tax} coins`)}</p>

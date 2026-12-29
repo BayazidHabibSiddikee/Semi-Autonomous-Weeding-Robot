@@ -2,6 +2,10 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Transfer route linked · saves 1 coin per crate in processing.':'পরিবহন পথ যুক্ত · প্রতি ঝুড়ি প্রক্রিয়ায় ১ কয়েন সাশ্রয়।',
+  'Place near a grain silo to save processing coins.':'প্রক্রিয়ার খরচ কমাতে শস্যভাণ্ডারের কাছে রাখুন।',
+  'Place near a produce workshop to save processing coins.':'প্রক্রিয়ার খরচ কমাতে কর্মশালার কাছে রাখুন।',
+  'Transfer route savings':'পরিবহন পথে সাশ্রয়',
   'Save & program':'সংরক্ষণ করে প্রোগ্রাম করুন','Suggested for your farm':'আপনার খামারের জন্য প্রস্তাবিত',
   'New building unlocked':'নতুন ভবন খুলেছে','Design building':'ভবনের নকশা করুন','Dismiss':'বন্ধ করুন',
   'Production orders':'উৎপাদনের অর্ডার','Production started':'উৎপাদন শুরু হয়েছে','Start production':'উৎপাদন শুরু করুন',

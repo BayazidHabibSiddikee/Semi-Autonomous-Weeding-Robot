@@ -1675,6 +1675,8 @@ func _fill_blend_workshop() -> void:
 		var quote: Dictionary = career.blend_quote(blend_draft_mix,blend_draft_pack)
 		if not quote.is_empty():
 			overlay_body.add_child(_catalog_label("Processing: %d coins · Estimated sale: %d after tax and debt." % [quote.fee,quote.sale.net]))
+			if int(quote.get("route_discount",0)) > 0:
+				overlay_body.add_child(_catalog_label("Transfer route saves %d coins." % int(quote.route_discount)))
 			var gain := int(quote.extra_value)
 			overlay_body.add_child(_catalog_label("%s %d coins in value compared with selling these crops raw." % ["Gain" if gain >= 0 else "Lose",absi(gain)]))
 			overlay_body.add_child(_catalog_label("Buyer bonus: +%d%% of base value." % int(quote.demand.bonus)))
@@ -2332,6 +2334,8 @@ func _update_hud(note: String = "") -> void:
 			var title := str(building.get("name",""))
 			instruction.text = "%s · Lv %d" % [title if not title.is_empty() else Career.BUILDINGS[kind].name,current]
 			message.text = _project_clock(selected_building_slot) if pending else career.building_effect(kind,current)
+			if not pending and kind in ["workshop","silo"] and career.logistics_neighbor(kind,career.building_position(selected_building_slot),selected_building_slot) >= 0:
+				message.text += " · Transfer route linked"
 			if not pending and kind == "workshop" and current > 0:
 				action.text = "Collect and sell" if _ready_blend_orders() > 0 else "Make products"
 				building_manage_button.visible = true
@@ -4069,6 +4073,9 @@ func _draw_placement() -> void:
 		build_hint.text = "Parts %d/%d · %s" % [build_parts.size(),Career.MAX_BUILD_MODULES,build_part_tip]
 	else:
 		build_hint.text = "Drag or tap the grid to position the building."
+	if valid and build_kind in ["workshop","silo"]:
+		var neighbor := career.logistics_neighbor(build_kind,build_position,build_source_slot if build_moving else -1)
+		build_hint.text += "\nTransfer route linked · saves 1 coin per crate." if neighbor >= 0 else "\nPlace near a workshop or silo to save processing coins."
 	placement_marker.position = _yard_world(build_position)
 	placement_marker.rotation.y = float(build_rotation)*PI/2.0
 	var marker := placement_marker.get_child(0) as MeshInstance3D

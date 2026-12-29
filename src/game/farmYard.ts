@@ -1,5 +1,18 @@
 export type YardPoint = [number, number];
 type Structure = { slot: number; rotation: number; position?: number[] };
+type LogisticsBuilding = Structure & {kind:string;level:number};
+// A short transfer route links adjacent workshop and silo footprints.
+export const LOGISTICS_DISTANCE=3.1;
+export function logisticsNeighbor(buildings:LogisticsBuilding[], building:LogisticsBuilding):LogisticsBuilding|undefined {
+  const other=building.kind==='workshop'?'silo':building.kind==='silo'?'workshop':null;
+  if(!other || building.level<1) return undefined;
+  const [x,z]=yardCenter(building);
+  return buildings.find(b=>b.slot!==building.slot && b.kind===other && b.level>0 &&
+    Math.hypot(yardCenter(b)[0]-x,yardCenter(b)[1]-z)<=LOGISTICS_DISTANCE);
+}
+export function workshopLinked(buildings:LogisticsBuilding[]):boolean {
+  return buildings.some(b=>b.kind==='workshop' && !!logisticsNeighbor(buildings,b));
+}
 
 const centers: YardPoint[] = [[-4.5,-6.25],[-1.5,-6.25],[1.5,-6.25],[4.5,-6.25],
   [-4.5,-9.35],[-1.5,-9.35],[1.5,-9.35],[4.5,-9.35]];

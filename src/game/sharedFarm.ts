@@ -1,6 +1,6 @@
 import rules from '../../godot-farm/farm_rules.json';
 import { isRoverPart, layoutIssue, layoutReady, partCost, starterLayout, roverJobOrder, type RoverPart } from './roverLayout';
-import { nearestYard, snapYard, yardValid, type YardPoint } from './farmYard';
+import { nearestYard, snapYard, workshopLinked, yardValid, type YardPoint } from './farmYard';
 import { cleanBlocks, validBlocks, roverProfile, roverSignature, previewRun, type Block, type Controller } from './roverProgram';
 import { guideStage } from './farmGuide';
 import { BUILD_MODULES, BUILD_PAINTS, validModules, type BuildPlan } from './buildingCatalog';
@@ -215,12 +215,14 @@ export function blendQuote(c: FarmCareer, mix: number[],pack:BlendPack='standard
   if (units<2 || units>6 || mix.filter(n=>n>0).length<2) return null;
   const zone=REGIONS.indexOf(c.region), tier=buildingLevel(c,'workshop');
   const value= mix.reduce((sum,n,i)=>sum+n*rules.regions[zone].crate*rules.crops[i].prices[zone]*rules.market[i][(c.day-1)%7],0);
-  const fee=units*(tier>=2?2:3)+(pack==='branded'?4:0), demand=blendDemand(c,mix);
-  const base=Math.ceil((value+fee*10000)*((tier>=3?135:125)+demand.bonus)/1000000);
+  const routeDiscount=workshopLinked(c.buildings)?units:0;
+  const standardFee=units*(tier>=2?2:3)+(pack==='branded'?4:0);
+  const fee=standardFee-routeDiscount, demand=blendDemand(c,mix);
+  const base=Math.ceil((value+standardFee*10000)*((tier>=3?135:125)+demand.bonus)/1000000);
   const gross=pack==='branded'?Math.ceil(base*108/100):base;
   const sale=blendSettlement(c,gross), raw=marketQuote(c,mix);
   const extraValue=raw ? sale.net+sale.repayment-fee-raw.net-raw.repayment : null;
-  return {units,fee,gross,demand,extraValue,available:mix.every((n,i)=>blendAvailable(c,i)>=n) && c.crates>=units,...sale};
+  return {units,fee,gross,demand,extraValue,routeDiscount,available:mix.every((n,i)=>blendAvailable(c,i)>=n) && c.crates>=units,...sale};
 }
 /** Find the available recipe with the greatest value over selling its crops raw. */
 export function suggestBlend(c:FarmCareer,pack:BlendPack='standard') {
