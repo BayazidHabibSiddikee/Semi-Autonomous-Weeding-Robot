@@ -2069,7 +2069,10 @@ func _create_hud() -> void:
 	building_design_button.hide()
 	building_design_button.pressed.connect(func() -> void:
 		if selected_building_slot >= 0 and not driving and not farm_working and pending_hint.is_empty():
-			_open_build_customization(selected_building_slot)
+			if _workshop_repeat_available():
+				_open_blend_workshop()
+			else:
+				_open_build_customization(selected_building_slot)
 	)
 	buttons.add_child(building_design_button)
 	building_manage_button = _button("Options")
@@ -4625,6 +4628,26 @@ func _lesson_matches_plot(state: String) -> bool:
 	return false
 
 ## Show the selected object beside its action so the card matches the map.
+## Offer one tap to make the last finished product at a selected workshop.
+func _workshop_repeat_available() -> bool:
+	var index := career.slot_building(selected_building_slot) if selected_building_slot >= 0 else -1
+	if index < 0 or str(career.buildings[index].kind) != "workshop" or int(career.buildings[index].get("days_left",0)) > 0 or int(career.buildings[index].level) < 1:
+		return false
+	if career.product_showcase.is_empty() or career.blend_jobs.size() >= 3 or career.ready_blend_batches() > 0:
+		return false
+	var product: Dictionary = career.product_showcase[0]
+	var quote := career.blend_quote(product.mix,str(product.pack),str(product.process))
+	return not quote.is_empty() and bool(quote.available) and career.coins >= int(quote.fee)
+
+func _repeat_workshop_product() -> void:
+	if not _workshop_repeat_available():
+		_update_hud()
+		return
+	var product: Dictionary = career.product_showcase[0]
+	var note: String = career.make_blend(str(product.name),product.mix,str(product.pack),str(product.label),false,true,str(product.process))
+	career.save_game()
+	_refresh(note)
+
 func _update_hud_subject() -> void:
 	if not is_instance_valid(hud_subject_icon):
 		return
@@ -4662,6 +4685,8 @@ func _update_hud(note: String = "") -> void:
 		plot_tools_button.hide()
 	if is_instance_valid(building_design_button):
 		building_design_button.hide()
+		building_design_button.text = "Design"
+		building_design_button.tooltip_text = "Change fittings and paint on this building"
 		building_design_button.disabled = driving or farm_working or not pending_hint.is_empty()
 	if is_instance_valid(single_plot_button):
 		single_plot_button.hide()
@@ -4875,6 +4900,13 @@ func _update_hud(note: String = "") -> void:
 					action.text = "Collect ready · %d" % fits if fits > 0 else "Review full storage"
 				elif ready >= 0 and career.matches_blend_request(career.blend_jobs[ready].lot) and career.blend_lots.size()+int(career.blend_jobs[ready].count) <= Career.MAX_BLEND_LOTS:
 					action.text = "Collect for buyer"
+				elif _workshop_repeat_available():
+					var product: Dictionary = career.product_showcase[0]
+					var quote := career.blend_quote(product.mix,str(product.pack),str(product.process))
+					action.text = "Make again · %d coins" % int(quote.fee)
+					message.text = "Repeat %s using the same ingredients and packaging." % str(product.name)
+					building_design_button.text = "New product"
+					building_design_button.tooltip_text = "Open the product designer"
 				else:
 					action.text = "Collect and sell" if ready >= 0 else "Make products"
 				building_manage_button.visible = true
@@ -5162,6 +5194,8 @@ func _act(single_plot: bool = false) -> void:
 				_refresh(note)
 				if buyer:
 					_open_blend_workshop()
+			elif _workshop_repeat_available():
+				_repeat_workshop_product()
 			else:
 				_open_blend_workshop()
 		elif int(building.get("days_left",0)) > 0:
