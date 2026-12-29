@@ -1,6 +1,29 @@
 extends Node3D
 
 const YardPaths := preload("res://yard_paths.gd")
+const YardDecor := preload("res://yard_decor.gd")
+var decor_root := Node3D.new()
+var decor_surface := MeshInstance3D.new()
+var decor_ghost := MeshInstance3D.new()
+var decor_ground := MeshInstance3D.new()
+var decor_good: StandardMaterial3D
+var decor_bad: StandardMaterial3D
+var decor_active := false
+var decor_mode := "planter"
+var decor_source := -1
+var decor_point: Variant = null
+var decor_rotation := 0
+var decor_pointer := -2
+var decor_pan_last := Vector2.INF
+var decor_panel: PanelContainer
+var decor_status: Label
+var decor_action: Button
+var decor_turn: Button
+var decor_choices: Dictionary = {}
+var decor_ghost_kind := ""
+var decor_styled_mode := ""
+var decor_old_focus := Vector3.ZERO
+var decor_old_zoom := 1.0
 var path_root := Node3D.new()
 var path_surface := MeshInstance3D.new()
 var path_panel: PanelContainer
@@ -582,6 +605,19 @@ func _ready() -> void:
 	path_surface.material_override = YardPaths.material()
 	path_surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_draw_yard_paths(career.yard_paths)
+	add_child(decor_root)
+	decor_root.add_child(decor_surface)
+	decor_root.add_child(decor_ghost)
+	decor_root.add_child(decor_ground)
+	var decor_material := YardDecor.material()
+	decor_good = Models.material(Color("#b2cd70"),0.9)
+	decor_bad = Models.material(Color("#d36c4e"),0.9)
+	decor_surface.material_override = decor_material
+	decor_ghost.material_override = decor_material
+	decor_ground.mesh = BoxMesh.new()
+	decor_ghost.hide()
+	decor_ground.hide()
+	_draw_yard_decor()
 	add_child(placement_root)
 	add_child(yard_selection)
 	feedback_particle.radius = 0.045
@@ -2109,8 +2145,7 @@ func _create_hud() -> void:
 			building_tools_open = not building_tools_open
 			_update_hud()
 		elif selected_yard_slot >= 0:
-			yard_palette_expanded = not yard_palette_expanded
-			_update_hud()
+			_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point(),true)
 	)
 	buttons.add_child(building_manage_button)
 	more_button = _button("More")
@@ -4986,6 +5021,9 @@ func _update_hud(note: String = "") -> void:
 		if is_instance_valid(yard_palette) and yard_palette.visible:
 			message.text = "Choose a building to customize before placing." if yard_design_mode else "Tap a building or drag its picture into the yard."
 			action.text = "Quick placement" if yard_design_mode else "Customize building"
+			building_manage_button.text = "Yard tools"
+			building_manage_button.tooltip_text = "Saved layouts, paths and decorations"
+			building_manage_button.show()
 			return
 		var suggestion := _yard_build_suggestion(selected_yard_slot) if not locked else {}
 		if not suggestion.is_empty():
@@ -5686,6 +5724,213 @@ func _zoom_farm(factor: float, anchor: Vector2) -> void:
 	if before is Vector3 and after is Vector3:
 		_move_farm_focus(before-after)
 
+func _draw_yard_decor(skip: int = -1) -> void:
+	var items: Array = []
+	for i in range(career.yard_decor.size()):
+		if i != skip:
+			items.append(career.yard_decor[i])
+	decor_surface.mesh = YardDecor.mesh_for(items)
+
+func _open_yard_decor() -> void:
+	if career.level() < 2 or decor_active or path_active:
+		return
+	if is_instance_valid(overlay):
+		_close_workshop()
+	_reset_yard_selection()
+	if overview_active:
+		_toggle_farm_overview()
+	decor_old_focus = farm_focus
+	decor_old_zoom = farm_zoom
+	decor_active = true
+	decor_mode = "planter"
+	decor_styled_mode = ""
+	decor_source = -1
+	decor_point = null
+	decor_rotation = 0
+	decor_pointer = -2
+	decor_pan_last = Vector2.INF
+	farm_focus = Vector3(0,0,-7.4)
+	farm_zoom = 0.85 if portrait else 0.72
+	_apply_farm_camera()
+	top_panel.hide()
+	level_progress.hide()
+	bottom_panel.hide()
+	plot_selection_root.hide()
+	plot_quick_button.hide()
+	if is_instance_valid(yard_markers_root):
+		yard_markers_root.hide()
+	decor_panel = PanelContainer.new()
+	decor_panel.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
+	decor_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	decor_panel.offset_left = 14
+	decor_panel.offset_right = -14
+	decor_panel.offset_bottom = -12
+	decor_panel.offset_top = -190
+	decor_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	hud.add_child(decor_panel)
+	var column := VBoxContainer.new()
+	decor_panel.add_child(column)
+	decor_status = _catalog_label("")
+	column.add_child(decor_status)
+	var choices := HFlowContainer.new()
+	column.add_child(choices)
+	decor_choices.clear()
+	for mode in ["planter","lamp","fence","move","remove","pan"]:
+		var caption := str(YardDecor.SPECS[mode].name) if YardDecor.SPECS.has(mode) else str(mode).capitalize()
+		var choice := _button(caption)
+		_compact_button(choice)
+		choice.pressed.connect(_set_decor_mode.bind(mode))
+		choices.add_child(choice)
+		decor_choices[mode] = choice
+	var actions := HBoxContainer.new()
+	column.add_child(actions)
+	var done := _button("Done")
+	done.pressed.connect(_close_yard_decor)
+	actions.add_child(done)
+	decor_turn = _button("Rotate")
+	decor_turn.pressed.connect(func() -> void:
+		decor_rotation = (decor_rotation+1)%4
+		_update_decor_preview()
+	)
+	actions.add_child(decor_turn)
+	decor_action = _button("Place")
+	decor_action.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	decor_action.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	decor_action.pressed.connect(_commit_decor)
+	actions.add_child(decor_action)
+	_update_decor_preview()
+
+func _set_decor_mode(mode: String) -> void:
+	decor_mode = mode
+	decor_source = -1
+	decor_point = null
+	decor_rotation = 0
+	decor_pan_last = Vector2.INF
+	_draw_yard_decor()
+	_update_decor_preview()
+
+func _decor_kind() -> String:
+	if YardDecor.SPECS.has(decor_mode):
+		return decor_mode
+	if decor_source >= 0 and decor_source < career.yard_decor.size():
+		return str(career.yard_decor[decor_source].kind)
+	return ""
+
+func _update_decor_preview() -> void:
+	var kind := _decor_kind()
+	var visible_now := not kind.is_empty() and decor_point is Vector2 and decor_mode != "pan"
+	decor_ghost.visible = visible_now
+	decor_ground.visible = visible_now
+	var valid := false
+	if visible_now:
+		valid = career.decor_valid(kind,decor_point,decor_rotation,decor_source if decor_mode in ["move","remove"] else -1)
+		if decor_ghost_kind != kind:
+			decor_ghost.mesh = YardDecor.mesh_for([{"kind":kind,"position":Vector2.ZERO,"rotation":0}])
+			decor_ghost_kind = kind
+		var at: Vector2 = decor_point
+		decor_ghost.position = Vector3(at.x,0,at.y)
+		decor_ghost.rotation.y = float(decor_rotation)*PI/2.0
+		var half: Vector2 = YardDecor.SPECS[kind].half
+		decor_ground.scale = Vector3(half.x*2+0.08,0.015,half.y*2+0.08)
+		decor_ground.position = Vector3(at.x,-0.015,at.y)
+		decor_ground.rotation.y = decor_ghost.rotation.y
+		decor_ground.material_override = decor_good if valid else decor_bad
+	if not is_instance_valid(decor_status):
+		return
+	if decor_styled_mode != decor_mode:
+		for mode in decor_choices:
+			var button: Button = decor_choices[mode]
+			button.add_theme_stylebox_override("normal",_style(Color("#edc45e") if mode == decor_mode else Color("#e5e9d6"),12))
+		decor_styled_mode = decor_mode
+	decor_turn.disabled = not visible_now or decor_mode == "remove"
+	var placing := YardDecor.SPECS.has(decor_mode)
+	var cost := int(YardDecor.SPECS[kind].cost) if not kind.is_empty() else 0
+	decor_action.text = "Place · %d coins" % cost if placing else ("Move" if decor_mode == "move" else "Remove")
+	decor_action.visible = decor_mode != "pan"
+	decor_action.disabled = not visible_now or (decor_mode != "remove" and not valid) or (placing and (career.coins < cost or career.yard_decor.size() >= YardDecor.LIMIT))
+	if decor_mode == "pan":
+		decor_status.text = "Drag to move the view."
+	elif decor_mode in ["move","remove"]:
+		decor_status.text = "Tap a decoration to select it." if not visible_now else ("Drag to move the preview." if decor_mode == "move" else "Remove for %d coins back." % floori(cost/2.0))
+	elif career.yard_decor.size() >= YardDecor.LIMIT:
+		decor_status.text = "Decoration limit reached · remove one to place another."
+	elif career.coins < cost:
+		decor_status.text = "Need %d more coins." % (cost-career.coins)
+	else:
+		decor_status.text = "Tap or drag to position · %d coins each." % cost
+
+func _commit_decor() -> void:
+	if not decor_active or decor_action.disabled:
+		return
+	var note: String
+	if decor_mode == "remove":
+		note = career.remove_decor(decor_source)
+	else:
+		note = career.place_decor(_decor_kind(),decor_point,decor_rotation,decor_source if decor_mode == "move" else -1)
+	career.save_game()
+	decor_source = -1
+	decor_point = null
+	_draw_yard_decor()
+	_update_decor_preview()
+	decor_status.text = note
+
+func _close_yard_decor() -> void:
+	decor_active = false
+	decor_pointer = -2
+	decor_panel.queue_free()
+	decor_panel = null
+	decor_status = null
+	decor_action = null
+	decor_turn = null
+	decor_choices.clear()
+	decor_ghost.hide()
+	decor_ground.hide()
+	_draw_yard_decor()
+	farm_focus = decor_old_focus
+	farm_zoom = decor_old_zoom
+	_apply_farm_camera()
+	top_panel.show()
+	level_progress.show()
+	bottom_panel.show()
+	plot_selection_root.show()
+	if is_instance_valid(yard_markers_root):
+		yard_markers_root.show()
+	_draw_buildings()
+	_update_hud()
+
+func _decor_pointer_to(screen: Vector2, first: bool = false) -> void:
+	if is_instance_valid(decor_panel) and decor_panel.get_global_rect().has_point(screen):
+		decor_pan_last = Vector2.INF
+		return
+	if decor_mode == "pan":
+		if decor_pan_last != Vector2.INF:
+			_pan_farm(decor_pan_last,screen)
+		decor_pan_last = screen
+		return
+	var hit: Variant = _ground_at(screen)
+	if not hit is Vector3:
+		return
+	var point := career.snap_yard(Vector2(hit.x,hit.z))
+	if decor_mode in ["move","remove"] and decor_source < 0:
+		if not first:
+			return
+		var best := INF
+		for i in range(career.yard_decor.size()):
+			var item: Dictionary = career.yard_decor[i]
+			if YardDecor.footprint(str(item.kind),item.position,int(item.rotation),0.16).has_point(Vector2(hit.x,hit.z)):
+				var distance: float = Vector2(hit.x,hit.z).distance_squared_to(item.position)
+				if distance < best:
+					best = distance
+					decor_source = i
+		if decor_source >= 0:
+			var selected_decor: Dictionary = career.yard_decor[decor_source]
+			decor_point = selected_decor.position
+			decor_rotation = int(selected_decor.rotation)
+			_draw_yard_decor(decor_source if decor_mode == "move" else -1)
+	elif decor_mode != "remove":
+		decor_point = point
+	_update_decor_preview()
+
 func _draw_yard_paths(cells: Dictionary) -> void:
 	path_surface.mesh = YardPaths.mesh_for(cells)
 
@@ -5857,6 +6102,19 @@ func _capture_path_stroke(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if decor_active:
+		if event is InputEventScreenTouch and event.pressed and decor_pointer == -2:
+			decor_pointer = event.index
+			_decor_pointer_to(event.position,true)
+			get_viewport().set_input_as_handled()
+		elif event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and event.pressed:
+			if event.button_index == MOUSE_BUTTON_LEFT and decor_pointer == -2:
+				decor_pointer = -1
+				_decor_pointer_to(event.position,true)
+			elif event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+				_zoom_farm(0.87 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.15,event.position)
+			get_viewport().set_input_as_handled()
+		return
 	if path_active:
 		if event is InputEventScreenTouch and event.pressed and path_pointer == -2:
 			path_pointer = event.index
@@ -6144,7 +6402,7 @@ func _update_plot_quick_button() -> void:
 	if not is_instance_valid(plot_quick_button):
 		return
 	# Touch uses the action card; keep the selected plot unobstructed.
-	if path_active or portrait or plot_group_mode or career.level() == 1:
+	if path_active or decor_active or portrait or plot_group_mode or career.level() == 1:
 		plot_quick_button.hide()
 		return
 	var available := not layout_editing and plot_quick_requested and is_instance_valid(camera) and not driving and not farm_working and pending_hint.is_empty() and not is_instance_valid(overlay) and build_kind.is_empty() and selected_yard_slot < 0 and selected_building_slot < 0 and selected >= 0 and selected < career.plots.size()
@@ -6443,7 +6701,7 @@ func _draw_buildings() -> void:
 	yard_apron_rear.visible = not yard_apron_extension.visible
 	var ready := _ready_blend_orders()
 	construction_stage_key = _construction_stages()
-	var key := JSON.stringify(career.buildings) + str(career.level()) + str(career.yard_expansions) + JSON.stringify(career.yard_paths) + JSON.stringify(career.product_showcase) + JSON.stringify(career.blend_jobs) + str(ready) + construction_stage_key
+	var key := JSON.stringify(career.buildings) + str(career.level()) + str(career.yard_expansions) + JSON.stringify(career.yard_paths) + str(career.yard_decor) + JSON.stringify(career.product_showcase) + JSON.stringify(career.blend_jobs) + str(ready) + construction_stage_key
 	if key == building_key:
 		return
 	building_key = key
@@ -6452,7 +6710,7 @@ func _draw_buildings() -> void:
 	building_models.clear()
 	production_rotors.clear()
 	yard_markers_root = Node3D.new()
-	yard_markers_root.visible = build_kind.is_empty() and not path_active
+	yard_markers_root.visible = build_kind.is_empty() and not path_active and not decor_active
 	building_root.add_child(yard_markers_root)
 	project_tags.clear()
 	project_bars.clear()
@@ -7113,6 +7371,10 @@ func _fill_build_choices() -> void:
 	paths.tooltip_text = "Lay brick or stone paths for 4 coins per tile."
 	paths.pressed.connect(_open_yard_paths)
 	overlay_body.add_child(paths)
+	var decorate := _button("Decorate yard")
+	decorate.tooltip_text = "Place flower planters, lamps and fences."
+	decorate.pressed.connect(_open_yard_decor)
+	overlay_body.add_child(decorate)
 	if primary != null:
 		primary.grab_focus()
 	else:
@@ -12732,6 +12994,27 @@ func _pan_camera_with_stick(stick: Vector2, delta: float) -> void:
 	_move_farm_focus((right*stick.x+down*stick.y)*delta*8.0*farm_zoom)
 
 func _input(event: InputEvent) -> void:
+	if decor_active:
+		if event.is_action_pressed("ui_cancel"):
+			_close_yard_decor()
+			get_viewport().set_input_as_handled()
+		elif decor_pointer >= 0:
+			if event is InputEventScreenDrag and event.index == decor_pointer:
+				_decor_pointer_to(event.position)
+				get_viewport().set_input_as_handled()
+			elif event is InputEventScreenTouch and event.index == decor_pointer and not event.pressed:
+				decor_pointer = -2
+				decor_pan_last = Vector2.INF
+				get_viewport().set_input_as_handled()
+		elif decor_pointer == -1:
+			if event is InputEventMouseMotion:
+				_decor_pointer_to(event.position)
+				get_viewport().set_input_as_handled()
+			elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+				decor_pointer = -2
+				decor_pan_last = Vector2.INF
+				get_viewport().set_input_as_handled()
+		return
 	if path_active:
 		if event.is_action_pressed("ui_cancel"):
 			_close_yard_paths(false)

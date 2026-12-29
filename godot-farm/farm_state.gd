@@ -4,6 +4,7 @@ extends RefCounted
 const SAVE_PATH := "user://farm-career.json"
 const Sensors := preload("res://farm_sensors.gd")
 const YardPaths := preload("res://yard_paths.gd")
+const YardDecor := preload("res://yard_decor.gd")
 const LEVEL_SALES := [0, 3, 7, 15, 31, 63, 127]
 const PLOT_COUNT := 12
 const PLOT_COSTS := [0, 35, 55, 80, 110, 145, 190, 250, 330, 410, 500, 600, 720]
@@ -121,6 +122,7 @@ var machines: Array = []
 var buildings: Array = []
 var yard_expansions := 0
 var yard_paths: Dictionary = {}
+var yard_decor: Array = []
 
 const MAX_BUILD_MODULES := 3
 const MAX_BUILD_PLANS := 8
@@ -2440,6 +2442,53 @@ func snap_yard(point: Vector2) -> Vector2:
 func yard_half_size(rotation: int) -> Vector2:
 	return Vector2(0.85,0.98) if posmod(rotation,2) == 1 else Vector2(0.98,0.85)
 
+func decor_valid(kind: String, point: Vector2, rotation: int, ignore: int = -1) -> bool:
+	if not YardDecor.SPECS.has(kind) or not point.is_finite():
+		return false
+	var area := YardDecor.footprint(kind,point,rotation)
+	var back := -10.85 if open_build_slots() > 4 else -7.8
+	if area.position.x < -5.6 or area.end.x > 5.6 or area.position.y < back or area.end.y > -4.7:
+		return false
+	for building in buildings:
+		var center := building_position(int(building.slot))
+		var half := yard_half_size(int(building.rotation))+Vector2.ONE*YARD_GAP
+		if area.intersects(Rect2(center-half,half*2)):
+			return false
+	for i in range(yard_decor.size()):
+		if i == ignore:
+			continue
+		var item: Dictionary = yard_decor[i]
+		if area.grow(0.04).intersects(YardDecor.footprint(str(item.kind),item.position,int(item.rotation))):
+			return false
+	return true
+
+func place_decor(kind: String, point: Vector2, rotation: int, moving: int = -1) -> String:
+	point = snap_yard(point)
+	if not decor_valid(kind,point,rotation,moving):
+		return "Choose clear ground inside the yard."
+	if moving >= 0:
+		if moving >= yard_decor.size() or yard_decor[moving].kind != kind:
+			return "Decoration not found."
+		yard_decor[moving].position = point
+		yard_decor[moving].rotation = posmod(rotation,4)
+		return "Decoration moved."
+	if level() < 2 or yard_decor.size() >= YardDecor.LIMIT:
+		return "Reach level 2 or remove a decoration first."
+	var cost: int = YardDecor.SPECS[kind].cost
+	if coins < cost:
+		return "Need %d more coins." % (cost-coins)
+	coins -= cost
+	yard_decor.append({"kind":kind,"position":point,"rotation":posmod(rotation,4)})
+	return "Decoration placed."
+
+func remove_decor(index: int) -> String:
+	if index < 0 or index >= yard_decor.size():
+		return "Decoration not found."
+	var refund := floori(float(YardDecor.SPECS[yard_decor[index].kind].cost)/2.0)
+	yard_decor.remove_at(index)
+	coins += refund
+	return "Decoration removed · +%d coins." % refund
+
 ## Check the entire footprint against the unlocked yard and other buildings.
 func yard_position_valid(point: Vector2, rotation: int, ignore_slot: int = -1) -> bool:
 	if not point.is_finite():
@@ -2455,6 +2504,10 @@ func yard_position_valid(point: Vector2, rotation: int, ignore_slot: int = -1) -
 		var other := building_position(slot)
 		var other_half := yard_half_size(int(building.rotation))
 		if absf(point.x-other.x) < half.x+other_half.x+YARD_GAP and absf(point.y-other.y) < half.y+other_half.y+YARD_GAP:
+			return false
+	var area := Rect2(point-half-Vector2.ONE*YARD_GAP,(half+Vector2.ONE*YARD_GAP)*2)
+	for item in yard_decor:
+		if area.intersects(YardDecor.footprint(str(item.kind),item.position,int(item.rotation))):
 			return false
 	return true
 
@@ -3138,6 +3191,11 @@ func save_game() -> bool:
 	data["delivery_next_day"] = delivery_next_day
 	data["yard_expansions"] = yard_expansions
 	data["yard_paths"] = yard_paths
+	var decor_data: Array = []
+	for item in yard_decor:
+		var at: Vector2 = item.position
+		decor_data.append({"kind":item.kind,"position":[at.x,at.y],"rotation":item.rotation})
+	data["yard_decor"] = decor_data
 	data["build_plans"] = build_plans
 	data["yard_layouts"] = yard_layouts
 	data["pinned_build_plan"] = pinned_build_plan
@@ -3274,6 +3332,7 @@ func _load_game_paths(paths: Array) -> bool:
 		region = str(data.get("region","Bangladesh")) if REGIONS.has(data.get("region")) else "Bangladesh"
 		debt = maxi(0,int(data.get("debt",0)))
 		yard_expansions = clampi(int(data.get("yard_expansions",0)),0,YARD_EXPANSION_COSTS.size())
+		yard_decor = []
 		yard_paths = YardPaths.clean(data.get("yard_paths",{}),open_build_slots() > 4)
 		build_plans = load_build_plans(data.get("build_plans",[]))
 		yard_layouts = load_yard_layouts(data.get("yard_layouts",[]))
@@ -3533,6 +3592,20 @@ func _load_game_paths(paths: Array) -> bool:
 					continue
 				buildings.append(record)
 				used_slots.append(slot)
+		var stored_decor: Variant = data.get("yard_decor",[])
+		if stored_decor is Array:
+			for item in stored_decor:
+				if yard_decor.size() >= YardDecor.LIMIT:
+					break
+				if not item is Dictionary or not YardDecor.SPECS.has(item.get("kind")):
+					continue
+				var coords: Variant = item.get("position")
+				if not coords is Array or coords.size() != 2:
+					continue
+				var at := snap_yard(Vector2(float(coords[0]),float(coords[1])))
+				var rotation := posmod(int(item.get("rotation",0)),4)
+				if decor_valid(str(item.kind),at,rotation):
+					yard_decor.append({"kind":item.kind,"position":at,"rotation":rotation})
 		var stored_machines: Variant = data.get("machines",[])
 		if stored_machines is Array:
 			machines = stored_machines.filter(func(kind: Variant) -> bool: return kind is String and MACHINES.has(kind))
