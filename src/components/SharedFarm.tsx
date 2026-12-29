@@ -149,9 +149,18 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
   const container=useRef<HTMLElement>(null);
   const svg=useRef<SVGSVGElement>(null);
   const pointers=useRef(new Map<number,{x:number;y:number}>());
+  const pointerStart=useRef({x:0,y:0});
   const dragged=useRef(false);
   const {zoom,cx,cy}=camera, w=width/zoom,h=height/zoom;
   const placing=!!placement;
+  function placeAt(el:SVGSVGElement,clientX:number,clientY:number) {
+    const matrix=el.getScreenCTM();
+    if(!matrix) return;
+    const p=new DOMPoint(clientX,clientY).matrixTransform(matrix.inverse());
+    const raw:[number,number]=compact?[(p.x-160)/.73+200,p.y-5]:[p.x,p.y];
+    const [x,z]=mapYardPosition(raw);
+    onPlacementPoint(snapYard(x,z));
+  }
   function zoomBy(factor:number) {
     setCamera(c=>{const [x,y]=plotPosition(selected);
       return cameraAt(c.zoom*factor,c.zoom===1 && factor>1?x:c.cx,c.zoom===1 && factor>1?y:c.cy,width,height);});
@@ -197,12 +206,20 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
   },[zoom,width,height]);
   return <section ref={container} className="relative overflow-hidden rounded-2xl border border-[#78945f] bg-[#a9c58a]">
     <svg ref={svg} viewBox={`${cx-w/2} ${cy-h/2} ${w} ${h}`} className="block w-full" aria-label="Farm map"
-      style={{aspectRatio:`${width} / ${height}`,maxHeight:placing?'min(48vh, 420px)':undefined,touchAction:zoom>homeZoom?'none':'pan-y'}}
-      onPointerDown={e=>{if(!pointers.current.size) dragged.current=false; pointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});}}
+      style={{aspectRatio:`${width} / ${height}`,maxHeight:placing?'min(48vh, 420px)':undefined,touchAction:placing || zoom>homeZoom?'none':'pan-y'}}
+      onPointerDown={e=>{
+        if(!pointers.current.size) {dragged.current=false;pointerStart.current={x:e.clientX,y:e.clientY};}
+        pointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
+        if(placing) e.currentTarget.setPointerCapture(e.pointerId);
+      }}
       onPointerMove={e=>{
         const old=pointers.current.get(e.pointerId); if(!old) return;
         const before=[...pointers.current.values()];
         pointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
+        if(placing && before.length===1) {
+          if(!dragged.current && Math.hypot(e.clientX-pointerStart.current.x,e.clientY-pointerStart.current.y)<4) return;
+          dragged.current=true;placeAt(e.currentTarget,e.clientX,e.clientY);return;
+        }
         if(zoom<=1) return;
         const dx=e.clientX-old.x,dy=e.clientY-old.y;
         if(Math.abs(dx)+Math.abs(dy)<2 && !dragged.current) return;
@@ -221,12 +238,7 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
         if(dragged.current){e.preventDefault();e.stopPropagation();dragged.current=false;return;}
         if(!placement) return;
         e.preventDefault();e.stopPropagation();
-        const matrix=e.currentTarget.getScreenCTM();
-        if(!matrix || e.detail===0) return;
-        const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse());
-        const raw: [number,number]=compact?[(p.x-160)/.73+200,p.y-5]:[p.x,p.y];
-        const [x,z]=mapYardPosition(raw);
-        onPlacementPoint(snapYard(x,z));
+        if(e.detail!==0) placeAt(e.currentTarget,e.clientX,e.clientY);
       }}>
     <defs>
       <CropSprites/>
@@ -429,14 +441,14 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     setPlanName(name);setPlanFeedback('');
     setPlacement({...draft,modules:[...draft.modules],position});
     setSheet(null);setNotice('');
-    window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));
+    window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));
   }
   function beginMove() {
     if(!selectedBuilding) return;
     const b=selectedBuilding;
     setPlacement({kind:b.kind,paint:b.paint,modules:b.modules??[],rotation:b.rotation,position:yardCenter(b),movingSlot:b.slot});
     setSheet(null);setNotice('');
-    window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));
+    window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));
   }
   function movePlacement(dx:number,dz:number) {
     setPlacement(p=>p ? {...p,position:snapYard(p.position[0]+dx*.5,p.position[1]+dz*.5)} : p);
@@ -613,7 +625,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         const cost=moving?0:BUILDINGS[placement.kind].cost+placement.modules.reduce((n,m)=>n+(BUILD_MODULES[placement.kind][m]?.cost??0),0);
         const valid=yardValid(placement.position,placement.rotation,view.buildings,Number(c.yard_expansions??0)>0,placement.movingSlot??-1);
         const existing=(c.build_plans??[]).findIndex(p=>p.name.toLowerCase()===planName.trim().toLowerCase());
-        return <section data-gamepad-placement className="sticky bottom-0 z-[9] grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg" aria-label="Place building on farm">
+        return <section data-gamepad-placement className="grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg" aria-label="Place building on farm">
           <div className="flex items-center gap-2"><h2 className="min-w-0 flex-1 text-lg font-black">{moving?'Move':'Place'} {BUILDINGS[placement.kind].name}</h2>
             <button data-placement-confirm className={primary} disabled={!valid || c.coins<cost || save.conflict || !save.available} onClick={()=>{
               const action:FarmAction=placement.movingSlot!==undefined
@@ -621,7 +633,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
                 : {type:'build',kind:placement.kind,paint:placement.paint,modules:placement.modules,position:placement.position,rotation:placement.rotation};
               if(act(action)) setPlacement(null);
             }}>{moving?'Confirm move':`Build · ${cost} coins`}</button></div>
-          <div className="flex items-center gap-2"><p role="status" className="flex-1 text-sm">{!valid?'Choose a clear yard spot.':c.coins<cost?'Not enough coins.':'Tap the yard to position the preview.'}</p>
+          <div className="flex items-center gap-2"><p role="status" className="flex-1 text-sm">{!valid?ft('Choose a clear yard spot.'):c.coins<cost?ft('Not enough coins.'):ft('Tap or drag in the yard to position the preview.')}</p>
             <button data-placement-rotate className={button} onClick={()=>{setPlanFeedback('');setPlacement(p=>p?{...p,rotation:(p.rotation+1)%4}:p);}}>Rotate</button></div>
           <p className="controller-help text-xs text-[#536444]">{ft('Controller: stick / D-pad moves · A builds · X rotates · Y opens options · B cancels')}</p>
           {!moving && <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">Customize building</summary>
