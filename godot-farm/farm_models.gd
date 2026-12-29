@@ -38,10 +38,10 @@ static func _triangle(tool: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> 
 static func bed_height(x: float, z: float, row: int, variant: int) -> float:
 	var center := -0.82 + row * 0.82
 	var meander := 0.018 * sin(x * 5.3 + row * 2.1 + variant)
-	var across := clampf(1.0 - absf(z - center - meander) / 0.25, 0.0, 1.0)
+	var across := clampf(1.0 - absf(z - center - meander) / 0.28, 0.0, 1.0)
 	var end := smoothstep(0.0, 0.20, 1.23 - absf(x))
 	var grain := 0.009 * sin(x * 19.0 + z * 23.0 + variant) + 0.005 * cos(x * 31.0 - z * 17.0)
-	return 0.016 + (0.092 + grain) * smoothstep(0.0, 1.0, across) * end
+	return 0.016 + (0.17 + grain) * smoothstep(0.0, 1.0, across) * end
 
 static func planting_beds(variant: int) -> ArrayMesh:
 	var tool := SurfaceTool.new()
@@ -53,7 +53,7 @@ static func planting_beds(variant: int) -> ArrayMesh:
 				for dx in range(2):
 					for dz in range(2):
 						var x := -1.23 + 2.46 * float(ix + dx) / 24.0
-						var z := -0.82 + row * 0.82 - 0.27 + 0.54 * float(iz + dz) / 6.0
+						var z := -0.82 + row * 0.82 - 0.30 + 0.60 * float(iz + dz) / 6.0
 						points.append(Vector3(x, bed_height(x, z, row, variant), z))
 				for index in [0, 2, 1, 2, 3, 1]:
 					var p: Vector3 = points[index]

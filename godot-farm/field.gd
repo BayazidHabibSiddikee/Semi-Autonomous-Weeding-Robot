@@ -150,7 +150,7 @@ var portrait := false
 var farm_camera_size := 15.5
 const HOME_ZOOM := 0.75
 var farm_zoom := HOME_ZOOM
-const FARM_HOME := Vector3(-1.6,0,-1.5)
+const FARM_HOME := Vector3(-1.6,0,-3.3)
 var farm_focus := FARM_HOME
 var camera_look := Vector3.ZERO
 var reset_view_button: Button
@@ -671,6 +671,7 @@ func _footpath_side(points: Array, index: int) -> Vector3:
 
 func _create_target() -> void:
 	target_marker.position = Vector3(-2.3,0,5.15)
+	target_marker.hide()
 	add_child(target_marker)
 	var marker := Models.material(Color("#d39a37"),0.65)
 	var base := Models.material(Color("#384339"),0.9)
@@ -683,6 +684,29 @@ func _barn_box(tool: SurfaceTool, unit: BoxMesh, size: Vector3, at: Vector3, ang
 	var basis := Basis(Vector3.BACK, angle).scaled_local(size)
 	tool.append_from(unit, 0, Transform3D(basis, at))
 
+## Fine straw on the bale faces is baked into the barn's existing batches.
+func _barn_straw_fibers(tools: Array[SurfaceTool], center: Vector3, random: RandomNumberGenerator) -> void:
+	var faces := [
+		[Vector3(0,0.161,0),Vector3.RIGHT,Vector3.BACK,Vector3.UP,0.14,0.24],
+		[Vector3(0.181,0,0),Vector3.BACK,Vector3.UP,Vector3.RIGHT,0.24,0.12],
+		[Vector3(-0.181,0,0),Vector3.BACK,Vector3.UP,Vector3.LEFT,0.24,0.12],
+		[Vector3(0,0,0.291),Vector3.RIGHT,Vector3.UP,Vector3.BACK,0.14,0.12],
+		[Vector3(0,0,-0.291),Vector3.RIGHT,Vector3.UP,Vector3.FORWARD,0.14,0.12]
+	]
+	for face in faces:
+		var origin: Vector3 = center + face[0]
+		var u: Vector3 = face[1]
+		var v: Vector3 = face[2]
+		var normal: Vector3 = face[3]
+		for strand in range(22):
+			var p := origin + u * random.randf_range(-float(face[4]),float(face[4])) + v * random.randf_range(-float(face[5]),float(face[5]))
+			var along := u * random.randf_range(0.012,0.025) + v * random.randf_range(-0.008,0.008)
+			var across := v * random.randf_range(0.0015,0.0035)
+			var tool: SurfaceTool = tools[7 + strand % 2]
+			for vertex: Vector3 in [p-along-across,p+along-across,p+along+across,p-along-across,p+along+across,p-along+across]:
+				tool.set_normal(normal)
+				tool.add_vertex(vertex)
+
 func _create_barn(at: Vector3) -> void:
 	_contact_shadow(self,Vector3(at.x,-0.105,at.z),Vector2(2.15,1.7))
 	var barn := Node3D.new()
@@ -694,11 +718,16 @@ func _create_barn(at: Vector3) -> void:
 	var dark := Models.material(Color("#493527"),0.92)
 	var stone := Models.surface(Models.material(Color("#a19c89"),0.98),"track-gravel.png","track-normal.png",0.65)
 	var glass := Models.material(Color("#82aaa8"),0.27,0.25)
-	var straw := Models.material(Color("#c9a354"),0.97)
+	var straw := Models.material(Color("#a88442"),0.97)
+	var straw_light := Models.material(Color("#d2ad66"),0.97)
+	var straw_dark := Models.material(Color("#806338"),0.97)
+	var twine := Models.material(Color("#69532f"),0.96)
+	straw_light.cull_mode = BaseMaterial3D.CULL_DISABLED
+	straw_dark.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var unit := BoxMesh.new()
 	unit.size = Vector3.ONE
 	var tools: Array[SurfaceTool] = []
-	var mats := [siding, trim, roof, dark, stone, glass, straw]
+	var mats := [siding, trim, roof, dark, stone, glass, straw, straw_light, straw_dark, twine]
 	for _i in range(mats.size()):
 		var tool := SurfaceTool.new()
 		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -740,11 +769,17 @@ func _create_barn(at: Vector3) -> void:
 		for j in range(7):
 			_barn_box(tools[2],unit,Vector3(1.64,0.035,0.025),Vector3(side*0.69,2.095,-1.02+j*0.34),-side*0.38)
 	# Bales beside the entrance give the yard a clear scale reference.
+	var straw_random := RandomNumberGenerator.new()
+	straw_random.seed = 724
 	for i in range(3):
 		var bale_at := Vector3(1.65 + float(i%2)*0.38,0.19+float(int(i/2))*0.32,0.5)
 		_barn_box(tools[6],unit,Vector3(0.36,0.32,0.58),bale_at)
-		for end in [-1,1]:
-			_barn_box(tools[3],unit,Vector3(0.37,0.33,0.025),bale_at+Vector3(0,0,end*0.18))
+		_barn_straw_fibers(tools,bale_at,straw_random)
+		for band in [-1,1]:
+			var offset := Vector3(0,0,band*0.17)
+			_barn_box(tools[9],unit,Vector3(0.365,0.009,0.018),bale_at+offset+Vector3.UP*0.162)
+			for side in [-1,1]:
+				_barn_box(tools[9],unit,Vector3(0.009,0.32,0.018),bale_at+offset+Vector3(side*0.182,0,0))
 	for i in range(mats.size()):
 		var mesh := tools[i].commit()
 		mesh.surface_set_material(0, mats[i])
@@ -1229,8 +1264,10 @@ func _draw_plots() -> void:
 					var angle := float(n)*2.4+crop_rng.randf_range(-0.35,0.35)
 					var size := scale_factor*crop_rng.randf_range(0.90,1.08)
 					var basis := Basis(Vector3.UP,angle).scaled(Vector3.ONE*size)
-					var pos := at+Vector3(-0.79+(n%3)*0.79+crop_rng.randf_range(-0.045,0.045),0.10,
-						-0.82+int(n/3)*0.82+crop_rng.randf_range(-0.045,0.045))
+					var local_x := -0.79+(n%3)*0.79+crop_rng.randf_range(-0.045,0.045)
+					var local_z := -0.82+int(n/3)*0.82+crop_rng.randf_range(-0.045,0.045)
+					var soil_y := Models.bed_height(local_x,local_z,int(n/3),i % bed_meshes.size())
+					var pos := at+Vector3(local_x,soil_y-0.015,local_z)
 					var transform := Transform3D(basis,pos)
 					rest.append(transform)
 					multi.set_instance_transform(n,transform)
@@ -1299,6 +1336,8 @@ func _draw_plot_selection() -> void:
 		Models.box(plot_selection_root,Vector3(0.055,0.025,2.65),at+Vector3(side*1.38,0.035,0),border)
 		for end in [-1,1]:
 			Models.box(plot_selection_root,Vector3(0.12,0.22,0.12),at+Vector3(side*1.36,0.10,end*1.30),border)
+	if state != "locked":
+		_add_selected_plot_sign(at,selected+1)
 	var needs_task := state == "ripe" or (state == "planted" and career.building_level("irrigation") < 2)
 	if needs_task or (state == "locked" and selected != _next_locked()):
 		var task := Label3D.new()
@@ -1314,6 +1353,27 @@ func _draw_plot_selection() -> void:
 		task.outline_modulate = Color("#33432d")
 		task.position = at + Vector3.UP*(0.52 if needs_task else 0.28)
 		plot_selection_root.add_child(task)
+
+## A single sign anchors the selected plot to its action bar at farm scale.
+func _add_selected_plot_sign(at: Vector3, number: int) -> void:
+	var sign := Node3D.new()
+	sign.position = at + Vector3(-1.25,0.03,1.38)
+	sign.rotation.y = 0.5
+	plot_selection_root.add_child(sign)
+	var timber := Models.material(Color("#705136"),0.9)
+	var face := Models.material(Color("#344d38"),0.8)
+	var rim := Models.material(Color("#e4bd61"),0.7)
+	Models.box(sign,Vector3(0.07,0.52,0.07),Vector3(0,0.26,0),timber)
+	Models.box(sign,Vector3(0.54,0.34,0.10),Vector3(0,0.53,0),rim)
+	Models.box(sign,Vector3(0.47,0.27,0.025),Vector3(0,0.53,0.057),face)
+	var label := Label3D.new()
+	label.text = str(number)
+	label.font_size = 28
+	label.pixel_size = 0.007
+	label.modulate = Color("#fff1c6")
+	label.position = Vector3(0,0.53,0.076)
+	label.outline_size = 0
+	sign.add_child(label)
 
 func _update_soil() -> void:
 	var index := clampi(roundi(soil_moisture*100.0),0,100)
@@ -1444,7 +1504,7 @@ func _create_hud() -> void:
 	build_button.tooltip_text = "Build · B / controller X"
 	build_button.pressed.connect(_open_build_hub)
 	top_row.add_child(build_button)
-	workshop = _hud_button("Create",HUD_CREATE)
+	workshop = _hud_button("Studio",HUD_CREATE)
 	workshop.tooltip_text = "Create crop products and design rovers · R / controller Y"
 	workshop.pressed.connect(_open_workshop)
 	top_row.add_child(workshop)
@@ -9835,6 +9895,7 @@ func _end_manual_drive() -> void:
 		return
 	manual_driving = false
 	driving = false
+	target_marker.hide()
 	camera_returning = true
 	wheel_instances.clear()
 	if is_instance_valid(rover_body):
@@ -9934,6 +9995,7 @@ func _start_drive(for_contract: bool = false, manual: bool = false) -> void:
 	detected = false
 	sensor_report = ""
 	driving = true
+	target_marker.show()
 	manual_driving = manual
 	_update_hud("Driving along the test track.")
 
@@ -10014,6 +10076,7 @@ func _physics_process(delta: float) -> void:
 	if finished:
 		var distance := maxf(0.0,rover_body.position.x-run_start.x)
 		driving = false
+		target_marker.hide()
 		camera_returning = true
 		wheel_instances.clear()
 		rover_root.remove_child(rover_body)
