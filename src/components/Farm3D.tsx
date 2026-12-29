@@ -93,9 +93,9 @@ export default function Farm3D({ onOpenLearn, onUseLight }: { onOpenLearn: () =>
           setLoadError(false); setLoaded(false); setAttempt(n => n + 1);
         }}>Retry</button>}
       </div>}
-      <iframe key={attempt} ref={frame} tabIndex={saveConflict ? -1 : 0} title="AgriFarma 3D farm" src={`${import.meta.env.BASE_URL}farm-game/index.html`}
+      {!loadError && <iframe key={attempt} ref={frame} tabIndex={saveConflict ? -1 : 0} title="AgriFarma 3D farm" src={`${import.meta.env.BASE_URL}farm-game/index.html`}
         className="absolute inset-0 h-full w-full border-0" allow="fullscreen; autoplay" allowFullScreen
-        onError={() => setLoadError(true)} />
+        onError={() => setLoadError(true)} />}
     </div>
   </main>;
 }
