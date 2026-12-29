@@ -606,6 +606,7 @@ const MAX_BLEND_RECIPES := 8
 var blend_recipes: Array = []
 var blend_lots: Array = []
 var blend_jobs: Array = []
+var blend_request_day := 0
 var blend_name := "Farm blend"
 var blend_mix: Array = [1,1,0]
 var blend_pack := "standard"
@@ -796,6 +797,46 @@ func sell_blend(index: int) -> String:
 	lesson_event("sell")
 	blend_lots.remove_at(index)
 	return "Sold %s for %d coins after tax and debt." % [lot.name,quote.net]
+
+## A daily buyer accepts one named product with the requested crop and jar.
+func blend_request() -> Dictionary:
+	if level() < 2 or blend_request_day == day:
+		return {}
+	return {"crop":posmod(day-1+REGIONS.find(region),3 if level() >= 3 else 2),
+		"pack":"branded" if day%2 == 0 else "standard","bonus":20}
+
+func matches_blend_request(lot: Dictionary) -> bool:
+	var request := blend_request()
+	var mix: Variant = lot.get("mix",[])
+	return not request.is_empty() and mix is Array and mix.size() > int(request.crop) and str(lot.get("pack","standard")) == str(request.pack) and int(mix[int(request.crop)]) > 0
+
+func requested_blend() -> Array:
+	var request := blend_request()
+	if request.is_empty() or blend_available(int(request.crop)) < 1:
+		return []
+	for crop in range(CROP_NAMES.size()):
+		if crop != int(request.crop) and blend_available(crop) > 0:
+			var mix: Array = [0,0,0]
+			mix[crop] = 1
+			mix[int(request.crop)] = 1
+			return mix
+	return []
+
+func blend_request_sale(lot: Dictionary) -> Dictionary:
+	return settle_sale(ceili(float(int(lot.gross)*120)/100.0),int(lot.units))
+
+func deliver_blend(index: int) -> String:
+	if index < 0 or index >= blend_lots.size() or not matches_blend_request(blend_lots[index]):
+		return "This batch does not match the buyer request."
+	var lot: Dictionary = blend_lots[index]
+	var quote := blend_request_sale(lot)
+	coins += int(quote.net)
+	debt -= int(quote.repayment)
+	sales += int(lot.units)
+	blend_request_day = day
+	blend_lots.remove_at(index)
+	lesson_event("sell")
+	return "Delivered %s · +%d coins." % [lot.name,quote.net]
 
 func clean_blend_mix(value: Variant) -> Array:
 	var result: Array = [0,0,0]
@@ -2006,6 +2047,7 @@ func save_game() -> bool:
 	data["blend_recipes"] = blend_recipes
 	data["blend_lots"] = blend_lots
 	data["blend_jobs"] = blend_jobs
+	data["blend_request_day"] = blend_request_day
 	data["blend_name"] = blend_name
 	data["blend_mix"] = blend_mix
 	data["blend_pack"] = blend_pack
@@ -2145,6 +2187,7 @@ func _load_game_paths(paths: Array) -> bool:
 				if product_receipts.size() >= MAX_PRODUCT_RECEIPTS:
 					break
 		blend_name = str(data.get("blend_name","Farm blend")).strip_edges().left(24)
+		blend_request_day = maxi(0,int(data.get("blend_request_day",0)))
 		if blend_name.is_empty():
 			blend_name = "Farm blend"
 		blend_mix = clean_blend_mix(data.get("blend_mix",[1,1,0]))

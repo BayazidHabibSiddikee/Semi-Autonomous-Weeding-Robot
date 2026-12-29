@@ -34,26 +34,28 @@ import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, near
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
 import { applyFarmAction, buildingEditQuote, seedQuote, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
-  readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, tendQuote, roverCanWork, roverWorkQuote, farmExpenses, landUnits,
+  readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, tendQuote, roverCanWork, roverWorkQuote, farmExpenses, landUnits, matchesBlendRequest,
   type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
 const button = 'min-h-11 rounded-xl bg-[#e5e9d6] px-4 py-2 font-bold text-[#203829] disabled:opacity-45';
 const primary = button + ' !bg-[#edc45e]';
 const panel = 'rounded-2xl border border-[#c3d0ab] bg-[#f5f0dc] p-4 text-[#203829]';
 const nice = (s: string) => s[0].toUpperCase()+s.slice(1);
-function ReadyProduction({career,disabled,onCollect,onStore}: {
-  career:FarmCareer;disabled:boolean;onCollect:(index:number)=>void;onStore:()=>void;
+function ReadyProduction({career,disabled,onCollect,onStore,onBuyer}: {
+  career:FarmCareer;disabled:boolean;onCollect:(index:number)=>void;onStore:(index:number)=>void;onBuyer:(index:number)=>void;
 }) {
   const ft=useFarmText();
   const index=(career.blend_jobs??[]).findIndex(job=>job.ready_at<=Date.now()/1000);
   const job=career.blend_jobs?.[index];
   if(!job) return null;
+  const buyer=matchesBlendRequest(career,job.lot), room=(career.blend_lots?.length??0)+job.count<=12;
   return <section aria-label={ft('Ready to collect')} className="flex flex-wrap items-center gap-2 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829]">
     <BlendPreview mix={job.lot.mix} pack={job.lot.pack} label={job.lot.label} className="h-14 w-14 shrink-0"/>
     <div className="min-w-0 flex-1"><p className="text-xs font-bold">{ft('Ready to collect')}</p>
       <p className="font-black">{job.lot.name} · {job.count}</p></div>
-    <button className={primary} disabled={disabled} onClick={()=>onCollect(index)}>{ft('Collect and sell')}</button>
-    <button className={button} onClick={onStore}>{ft('Collect to storage')}</button>
+    {buyer && room && <button className={primary} disabled={disabled} onClick={()=>onBuyer(index)}>{ft('Collect for buyer')}</button>}
+    <button className={buyer && room?button:primary} disabled={disabled} onClick={()=>onCollect(index)}>{ft('Collect and sell')}</button>
+    {!buyer && <button className={button} disabled={disabled || !room} onClick={()=>onStore(index)}>{ft('Collect to storage')}</button>}
   </section>;
 }
 function Interactive({x,y,label,description,onClick,onFocus,pressed,children}: {x:number;y:number;label:string;description?:string;onClick:()=>void;onFocus?:()=>void;pressed?:boolean;children:React.ReactNode}) {
@@ -1010,7 +1012,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         onYard={point=>{if(!save.conflict && save.available){setBuildPoint(point);setBuildingSlot(null);setSheet('build');}}}/></div>
       {!selectedBuilding && !guidePrimary && !sheet && !placement && !brush && <ReadyProduction career={view}
         disabled={save.conflict || !save.available} onCollect={index=>act({type:'blendCollect',index,sellNow:true})}
-        onStore={()=>setSheet('products')}/>}
+        onBuyer={index=>{if(act({type:'blendCollect',index})) setSheet('products');}}
+        onStore={index=>{if(act({type:'blendCollect',index})) setSheet('products');}}/>}
       {view.buildings.some(b=>(b.days_left??0)>0) && <section aria-label="Construction projects" className="grid gap-1 rounded-xl bg-[#dce8bc] p-2">
         <h2 className="text-sm font-black">Building projects</h2>
         <div className="flex gap-2 overflow-x-auto">
@@ -1169,7 +1172,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         </p>}
         {selectedBuilding.kind==='workshop' && selectedBuilding.level>0 && !(selectedBuilding.days_left??0) &&
           <ReadyProduction career={view} disabled={save.conflict || !save.available}
-            onCollect={index=>act({type:'blendCollect',index,sellNow:true})} onStore={()=>setSheet('products')}/>}
+            onCollect={index=>act({type:'blendCollect',index,sellNow:true})}
+            onBuyer={index=>{if(act({type:'blendCollect',index})) setSheet('products');}}
+            onStore={index=>{if(act({type:'blendCollect',index})) setSheet('products');}}/>}
         <div className="mt-2 flex flex-wrap gap-2">
           {selectedBuilding.kind==='workshop' && selectedBuilding.level>0 && (selectedBuilding.days_left??0)<=0 &&
             <button className={(c.blend_jobs??[]).some(job=>job.ready_at<=Date.now()/1000)?button:primary}

@@ -39,6 +39,7 @@ export type FarmCareer = {
   fleet_ids: number[]; fleet_snapshots: Record<string, unknown>; region: string; debt: number;
   selected_crop: number; plot_crops: number[]; growth_left: number[]; crop_stock: Record<string, number>;
   blend_recipes?: BlendRecipe[]; blend_lots?: BlendLot[]; blend_jobs?:BlendJob[]; blend_name?: string; blend_mix?: number[]; blend_pack?:BlendPack; blend_label?:BlendLabel;
+  blend_request_day?:number;
   lesson_step?: number; lesson_hidden?: boolean;
   build_plans?: BuildPlan[];
   [key: string]: unknown;
@@ -194,6 +195,26 @@ export function blendSettlement(c: FarmCareer, gross: number) {
   const repayment=Math.min(c.debt,Math.floor((gross-tax)/2));
   return {tax,repayment,net:gross-tax-repayment};
 }
+/** One buyer request per farm day. Products keep their own recipe and name. */
+export function blendRequest(c:FarmCareer) {
+  if(level(c)<2 || c.blend_request_day===c.day) return null;
+  return {crop:(c.day-1+REGIONS.indexOf(c.region))%(level(c)>=3?3:2),
+    pack:(c.day%2===0?'branded':'standard') as BlendPack, bonus:20};
+}
+export function matchesBlendRequest(c:FarmCareer,lot:Pick<BlendRecipe,'mix'|'pack'>):boolean {
+  const request=blendRequest(c);
+  return !!request && (lot.pack??'standard')===request.pack && (lot.mix[request.crop]??0)>0;
+}
+export function blendRequestSale(c:FarmCareer,lot:BlendLot) {
+  return blendSettlement(c,Math.ceil(lot.gross*120/100));
+}
+export function requestedBlend(c:FarmCareer):{mix:number[];pack:BlendPack}|null {
+  const request=blendRequest(c);
+  if(!request || blendAvailable(c,request.crop)<1) return null;
+  const other=CROPS.findIndex((_,i)=>i!==request.crop && blendAvailable(c,i)>0);
+  if(other<0) return null;
+  return {mix:CROPS.map((_,i)=>Number(i===request.crop || i===other)),pack:request.pack};
+}
 export function blendStockSettlement(c:FarmCareer) {
   let debt=c.debt, net=0, repayment=0;
   for(const lot of c.blend_lots??[]) {
@@ -260,7 +281,7 @@ export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index
   { type: 'blendMake' | 'blendQueue'; name: string; mix: number[]; count?:number; pack?:BlendPack; label?:BlendLabel; sellNow?:boolean } |
   { type:'blendCollect'; index:number; sellNow?:boolean } |
   { type: 'blendRecipe'; name: string; mix: number[]; pack?:BlendPack; label?:BlendLabel } | { type:'blendSellAll' } |
-  { type: 'blendSell' | 'blendDelete'; index: number } |
+  { type: 'blendSell' | 'blendDelete' | 'blendDeliver'; index: number } |
   { type: 'day' | 'sell' | 'level' | 'recover' } | { type: 'crop'; crop: number } |
   { type: 'region'; region: string } |
   { type: 'offer'; crop: number } | { type: 'cancel' | 'deliver' } |
@@ -545,12 +566,15 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       }
       c.blend_jobs=jobs.filter((_,index)=>index!==i);break;
     }
+    case 'blendDeliver':
     case 'blendSell': {
       const lot=c.blend_lots?.[i];
       if (!lot) return fail('Batch not found.');
-      const quote=blendSettlement(c,lot.gross);
+      if(action.type==='blendDeliver' && !matchesBlendRequest(c,lot)) return fail('This batch does not match the buyer request.');
+      const quote=action.type==='blendDeliver'?blendRequestSale(c,lot):blendSettlement(c,lot.gross);
       c.coins+=quote.net; c.debt-=quote.repayment; c.sales+=lot.units;
-      c.blend_lots?.splice(i,1); lesson(4); message=`Sold ${lot.name} · +${quote.net} coins.`; break;
+      if(action.type==='blendDeliver') c.blend_request_day=c.day;
+      c.blend_lots?.splice(i,1); lesson(4); message=`${action.type==='blendDeliver'?'Delivered':'Sold'} ${lot.name} · +${quote.net} coins.`; break;
     }
     case 'blendSellAll': {
       const lots=c.blend_lots??[];

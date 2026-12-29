@@ -1534,6 +1534,20 @@ func _fill_blend_workshop() -> void:
 	if blend_library_open:
 		_fill_blend_library()
 		return
+	var request := career.blend_request()
+	if not request.is_empty():
+		overlay_body.add_child(_catalog_label("Today's product buyer · +20%% · %s in a %s jar" % [Career.CROP_NAMES[int(request.crop)],str(request.pack).capitalize()]))
+		var requested: Array = career.requested_blend()
+		if not requested.is_empty() and career.has_building("workshop"):
+			var fill_request := _button("Use request mix")
+			fill_request.pressed.connect(func() -> void:
+				blend_draft_mix = requested.duplicate()
+				blend_draft_pack = str(request.pack)
+				blend_draft_name = _suggest_blend_name(requested)
+				blend_notice = "Request mix ready to customize."
+				_fill_blend_workshop()
+			)
+			overlay_body.add_child(fill_request)
 	for index in range(career.blend_jobs.size()):
 		var job: Dictionary = career.blend_jobs[index]
 		var seconds := maxi(0,ceili(float(job.ready_at)-Time.get_unix_time_from_system()))
@@ -1544,6 +1558,11 @@ func _fill_blend_workshop() -> void:
 		overlay_body.add_child(clock)
 		blend_job_labels.append(clock)
 		if seconds == 0:
+			if career.matches_blend_request(job.lot) and career.blend_lots.size()+int(job.count) <= Career.MAX_BLEND_LOTS:
+				var buyer := _button("Collect for buyer")
+				buyer.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+				buyer.pressed.connect(_collect_blend.bind(index,false))
+				overlay_body.add_child(buyer)
 			var sell := _button("Collect and sell")
 			sell.pressed.connect(_collect_blend.bind(index,true))
 			overlay_body.add_child(sell)
@@ -1711,6 +1730,17 @@ func _fill_blend_workshop() -> void:
 					ingredients.append("%d %s" % [int(lot.mix[crop]),Career.CROP_NAMES[crop]])
 			var packaging := "%s label" % career.clean_blend_label(lot.get("label","forest")).capitalize() if lot.get("pack","") == "branded" else "Standard jar"
 			overlay_body.add_child(_catalog_label("%s · %s · %s" % [lot.name,packaging,", ".join(ingredients)]))
+			if career.matches_blend_request(lot):
+				var deliver := _button("Deliver to buyer · %d coins" % int(career.blend_request_sale(lot).net))
+				deliver.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+				deliver.pressed.connect(func() -> void:
+					var note: String = career.deliver_blend(index)
+					blend_notice = note
+					career.save_game()
+					_refresh(note)
+					_fill_blend_workshop()
+				)
+				overlay_body.add_child(deliver)
 			var sell := _button("Sell batch · %d coins" % int(sale.net))
 			sell.pressed.connect(func() -> void:
 				var note: String = career.sell_blend(index)
@@ -2337,7 +2367,11 @@ func _update_hud(note: String = "") -> void:
 			if not pending and kind in ["workshop","silo"] and career.logistics_neighbor(kind,career.building_position(selected_building_slot),selected_building_slot) >= 0:
 				message.text += " · Transfer route linked"
 			if not pending and kind == "workshop" and current > 0:
-				action.text = "Collect and sell" if _ready_blend_orders() > 0 else "Make products"
+				var ready := _first_ready_blend()
+				if ready >= 0 and career.matches_blend_request(career.blend_jobs[ready].lot) and career.blend_lots.size()+int(career.blend_jobs[ready].count) <= Career.MAX_BLEND_LOTS:
+					action.text = "Collect for buyer"
+				else:
+					action.text = "Collect and sell" if ready >= 0 else "Make products"
 				building_manage_button.visible = true
 			elif _selected_upgrade_ready(index):
 				action.text = "Upgrade · %d coins" % career.upgrade_cost(kind,selected_building_slot)
@@ -2476,9 +2510,12 @@ func _act(single_plot: bool = false) -> void:
 		if int(building.get("days_left",0)) == 0 and kind == "workshop" and int(building.level) > 0:
 			var ready := _first_ready_blend()
 			if ready >= 0:
-				var note: String = career.collect_blend(ready,true)
+				var buyer: bool = career.matches_blend_request(career.blend_jobs[ready].lot) and career.blend_lots.size()+int(career.blend_jobs[ready].count) <= Career.MAX_BLEND_LOTS
+				var note: String = career.collect_blend(ready,not buyer)
 				career.save_game()
 				_refresh(note)
+				if buyer:
+					_open_blend_workshop()
 			else:
 				_open_blend_workshop()
 		elif _selected_upgrade_ready(index):

@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { BUILDINGS, blendSettlement, blendStockSettlement, buildingLevel, CROPS, level, type FarmAction, type FarmCareer } from '../game/sharedFarm';
+import { BUILDINGS, blendSettlement, blendStockSettlement, blendRequestSale, matchesBlendRequest, buildingLevel, CROPS, level, type FarmAction, type FarmCareer } from '../game/sharedFarm';
 import CropMarket from './CropMarket';
 import CropOrders from './CropOrders';
 import BlendWorkshop from './BlendWorkshop';
 import BlendPreview from './BlendPreview';
 import ProductionOrders from './ProductionOrders';
+import BlendBuyerRequest from './BlendBuyerRequest';
 import { useFarmText } from '../i18n/farmText';
 
 const tab='min-h-11 flex-1 rounded-xl bg-[#e5e9d6] px-2 font-bold text-[#203829]';
@@ -28,19 +29,22 @@ export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,onD
       <CropMarket career={career} disabled={disabled} onSell={units=>onAction({type:'marketSell',units})}/>
     </>}
     {section==='products' && <>
+      <BlendBuyerRequest career={career}/>
       <ProductionOrders career={career} disabled={disabled} onAction={onAction}/>
       <h3 className="text-xl font-black">{ft('Finished products')}</h3>
       {!lots.length && <p className="rounded-xl bg-[#e0e8c8] p-3">{ft('Your finished batches will appear here.')}</p>}
-      {lots.length>1 && <button className={tab+' !bg-[#edc45e] disabled:opacity-40'} disabled={disabled}
-        onClick={()=>onAction({type:'blendSellAll'})}>{ft(`Sell all ${lots.length} batches · +${blendStockSettlement(career).net} coins`)}</button>}
-      {lots.map((lot,i)=>{const quote=blendSettlement(career,lot.gross);return <article key={`${lot.name}-${lot.day}-${i}`} className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
+      {[...lots.entries()].sort((a,b)=>Number(matchesBlendRequest(career,b[1]))-Number(matchesBlendRequest(career,a[1]))).map(([i,lot])=>{const quote=blendSettlement(career,lot.gross);return <article key={`${lot.name}-${lot.day}-${i}`} className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
         <div className="flex items-center gap-2"><BlendPreview mix={lot.mix} pack={lot.pack} label={lot.label} className="h-16 w-16 shrink-0"/>
           <div><h4 className="font-black">{lot.name}</h4>
           <p className="text-sm">{lot.mix.map((n,k)=>n?`${n} ${CROPS[k]}`:'').filter(Boolean).join(' · ')} · {ft(lot.pack==='branded'?'Branded jar':'Standard jar')} · Day {lot.day}</p></div></div>
         <p className="text-xs">Gross {lot.gross} · Tax {quote.tax} · Debt {quote.repayment} coins</p>
-        <button className={tab+' !bg-[#edc45e] disabled:opacity-40'} disabled={disabled} onClick={()=>onAction({type:'blendSell',index:i})}>
+        {matchesBlendRequest(career,lot) && <button className={tab+' !bg-[#edc45e] disabled:opacity-40'} disabled={disabled}
+          onClick={()=>onAction({type:'blendDeliver',index:i})}>{ft('Deliver to buyer')} · +{blendRequestSale(career,lot).net} {ft('coins')}</button>}
+        <button className={tab+(matchesBlendRequest(career,lot)?'':' !bg-[#edc45e]')+' disabled:opacity-40'} disabled={disabled} onClick={()=>onAction({type:'blendSell',index:i})}>
           {ft(`Sell · +${quote.net} coins`)}</button>
       </article>;})}
+      {lots.length>1 && <button className={tab+' disabled:opacity-40'} disabled={disabled}
+        onClick={()=>onAction({type:'blendSellAll'})}>{ft(`Sell all ${lots.length} batches · +${blendStockSettlement(career).net} coins`)}</button>}
       <button className={tab} onClick={()=>setSection('workshop')}>{ft('Make a product')}</button>
     </>}
     {section==='workshop' && (workshop ? <>

@@ -2,6 +2,8 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Today’s product buyer':'আজকের পণ্য ক্রেতা','Deliver one blend containing this crop in the requested jar.':'এই ফসল দিয়ে চাওয়া পাত্রে একটি মিশ্র পণ্য সরবরাহ করুন।',
+  'Use request mix':'ক্রেতার মিশ্রণ ব্যবহার করুন','Deliver to buyer':'ক্রেতাকে সরবরাহ করুন','Collect for buyer':'ক্রেতার জন্য সংগ্রহ করুন',
   'Find linked spot':'সংযুক্ত জায়গা খুঁজুন',
   'No clear linked spot at this rotation. Rotate or expand the yard.':'এই ঘূর্ণনে সংযুক্ত খালি জায়গা নেই। ঘোরান বা আঙিনা বাড়ান।',
   'Transfer route linked · saves 1 coin per crate in processing.':'পরিবহন পথ যুক্ত · প্রতি ঝুড়ি প্রক্রিয়ায় ১ কয়েন সাশ্রয়।',

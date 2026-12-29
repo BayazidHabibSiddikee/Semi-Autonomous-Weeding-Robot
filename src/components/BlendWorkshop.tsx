@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
-import { blendAvailable, blendDemand, blendQuote, blendSettlement, suggestBlend, CROPS, type BlendPack, type FarmAction, type FarmCareer } from '../game/sharedFarm';
+import { blendAvailable, blendDemand, blendQuote, blendSettlement, suggestBlend, requestedBlend, CROPS, type BlendPack, type FarmAction, type FarmCareer } from '../game/sharedFarm';
 import BlendPreview from './BlendPreview';
+import BlendBuyerRequest from './BlendBuyerRequest';
 import { BLEND_LABELS, cleanBlendLabel, type BlendLabel } from '../game/blendLabels';
 import { useFarmText } from '../i18n/farmText';
 
@@ -47,6 +48,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
   const batches=Math.max(1,Math.min(count,capacity));
   const demand=blendDemand(career,mix);
   const suggestions=suggestedPairs(career);
+  const requestMix=requestedBlend(career);
   const best=useMemo(()=>suggestBlend(career,pack),[career,pack]);
   function choose(title:string,amounts:number[],packaging:BlendPack='standard',color:BlendLabel='forest') {
     setName(title);setMix([...amounts]);setPack(packaging);setLabel(cleanBlendLabel(color));setCount(1);setStep('edit');setPage('make');setNotice('');
@@ -76,6 +78,11 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
         {p==='make'?ft('Make'):p==='stock'?`${ft('Finished batches')} · ${lots.length}`:ft('Recipes')}</button>)}
     </nav>
     {notice && <p role="status" className="rounded-xl bg-[#e0e8c8] p-3">{notice}</p>}
+    {page==='make' && <BlendBuyerRequest career={career}>
+      {requestMix && <button className={primary} onClick={()=>choose(
+        requestMix.mix.map((n,i)=>n?CROPS[i]:'').filter(Boolean).join(' ')+' blend',requestMix.mix,requestMix.pack)}>
+        {ft('Use request mix')}</button>}
+    </BlendBuyerRequest>}
     {page==='make' && step==='choose' && <>
       <h3 className="text-xl font-black">{ft('Choose a starting mix')}</h3>
       <p className="text-sm">{ft('Combine at least two crops. You can change quantities and name the product.')}</p>
