@@ -303,18 +303,33 @@ static func tree_mesh() -> ArrayMesh:
 		result.surface_set_material(tone + 3, leaf_mat)
 	return result
 
-static func tuft_mesh() -> ArrayMesh:
+static func tuft_mesh(palette: Dictionary = {}) -> ArrayMesh:
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in range(5):
-		var angle := i*TAU/5.0
-		var side := Vector3(cos(angle),0,sin(angle))*0.018
-		var bend := Vector3(cos(angle),0,sin(angle))
-		var tip := bend*0.075+Vector3.UP*(0.14+0.025*(i%3))
-		_triangle(tool,-side,side,tip)
+	var base_color := Color(str(palette.get("root","#485f30")))
+	var mid_light := Color(str(palette.get("mid_light","#718847")))
+	var mid_dark := Color(str(palette.get("mid_dark","#657e3b")))
+	var tip_light := Color(str(palette.get("tip_light","#91a358")))
+	var tip_dark := Color(str(palette.get("tip_dark","#7c9348")))
+	# Curved blades catch light along the edge and darken at the root.
+	for i in range(7):
+		var angle := i*2.39996
+		var outward := Vector3(cos(angle),0,sin(angle))
+		var side := Vector3(-sin(angle),0,cos(angle))*(0.012+0.002*(i%3))
+		var root := outward*(0.012+0.006*(i%3))
+		var middle := root+outward*0.024+Vector3.UP*(0.075+0.012*(i%3))
+		var tip := root+outward*(0.055+0.014*(i%3))+Vector3.UP*(0.13+0.022*(i%3))
+		var mid_color := mid_light if i%2 == 0 else mid_dark
+		var tip_color := tip_light if i%3 == 0 else tip_dark
+		for vertex in [[root-side,base_color],[root+side,base_color],[middle-side*0.65,mid_color],
+				[root+side,base_color],[middle+side*0.65,mid_color],[middle-side*0.65,mid_color],
+				[middle-side*0.65,mid_color],[middle+side*0.65,mid_color],[tip,tip_color]]:
+			tool.set_color(vertex[1])
+			tool.add_vertex(vertex[0])
 	tool.generate_normals()
 	var mesh := tool.commit()
-	var mat := material(Color("#637e3e"),0.98)
+	var mat := material(Color.WHITE,0.98)
+	mat.vertex_color_use_as_albedo = true
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mesh.surface_set_material(0,mat)
 	return mesh

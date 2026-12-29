@@ -212,8 +212,11 @@ To regenerate Blood data with Blood 0.0.25:
 BLOOD_BIN=/path/to/blood python3 tools/build_blood.py
 ```
 
-Blood generates the soil, track and meadow appearance table, orchard material
-palette, economy rules and crop motion profiles. Workshop processing fees and
+Blood generates the soil, track and meadow appearance table, orchard and
+vegetation material palettes, economy rules and crop motion profiles. Edit
+`blood/vegetation/vegetation.blood` to tune the root, blade and tip colors.
+The farm shares one curved grass mesh across its instanced meadow clumps,
+pond reeds and unclaimed plots. Workshop processing fees and
 packaging and drying bonuses come from `blood/economy/rules.blood`; regenerate
 the data after changing them. Edit
 `blood/orchard/orchard_material.blood` to tune the orchard colors and roughness,

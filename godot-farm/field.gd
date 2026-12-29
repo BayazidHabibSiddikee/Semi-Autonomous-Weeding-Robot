@@ -51,6 +51,7 @@ var crop_motion_clock := 0.0
 var crop_motion_tick := 0.0
 var soil_material: StandardMaterial3D
 var meadow_material: ShaderMaterial
+var meadow_tuft: ArrayMesh
 var contact_shadow_mesh := PlaneMesh.new()
 var row_material: StandardMaterial3D
 var plot_surface_cache: Dictionary = {}
@@ -387,6 +388,8 @@ var placement_tints: Dictionary = {}
 var placement_toggle: Button
 
 func _ready() -> void:
+	var vegetation: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://vegetation_material.json"))
+	meadow_tuft = Models.tuft_mesh(vegetation if vegetation is Dictionary else {})
 	var motion: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://crop_motion.json"))
 	if motion is Array and motion.size() == 3:
 		crop_motion_profiles = motion
@@ -760,15 +763,21 @@ func _scatter_land() -> void:
 	random.seed = 532
 	var tufts := MultiMesh.new()
 	tufts.transform_format = MultiMesh.TRANSFORM_3D
-	tufts.mesh = Models.tuft_mesh()
+	tufts.mesh = meadow_tuft
 	var transforms: Array[Transform3D] = []
-	for i in range(1100):
-		var x := random.randf_range(-11,11)
-		var z := random.randf_range(-8,10)
-		if (absf(x) < 4.5 and z > -4.2 and z < 2.0) or (absf(x) < 4.6 and z > 5.9 and z < 8.9) or (x > 4.2 and x < 5.3 and z > 4.8 and z < 8.5) or (absf(x) < 5.7 and z > -10.5 and z < -5.2) or (z > 3.1 and z < 5.2 and absf(x) < 8.2) or (x > -8.7 and x < -5.5 and z > -3.4 and z < -0.8):
-			continue
-		var basis := Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3.ONE*random.randf_range(0.65,1.35))
-		transforms.append(Transform3D(basis,Vector3(x,-0.11,z)))
+	for cluster in range(420):
+		var center := Vector2(random.randf_range(-11,11),random.randf_range(-8,10))
+		# Denser growth follows the fence; smaller clumps dot the open meadow.
+		if cluster < 100:
+			center.x = random.randf_range(6.0,6.9)
+		var size := random.randf_range(0.65,1.25)
+		for blade_clump in range(3):
+			var x := center.x+random.randf_range(-0.23,0.23)
+			var z := center.y+random.randf_range(-0.23,0.23)
+			if (absf(x) < 4.5 and z > -4.2 and z < 2.0) or (absf(x) < 4.6 and z > 5.9 and z < 8.9) or (x > 4.2 and x < 5.3 and z > 4.8 and z < 8.5) or (absf(x) < 5.7 and z > -10.5 and z < -5.2) or (z > 3.1 and z < 5.2 and absf(x) < 8.2) or (x > -8.7 and x < -5.5 and z > -3.4 and z < -0.8):
+				continue
+			var basis := Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3.ONE*size*random.randf_range(0.80,1.15))
+			transforms.append(Transform3D(basis,Vector3(x,-0.11,z)))
 	tufts.instance_count = transforms.size()
 	for i in range(transforms.size()):
 		tufts.set_instance_transform(i,transforms[i])
@@ -976,7 +985,7 @@ func _create_pond(at: Vector3) -> void:
 			var pos := center + Vector3(random.randf_range(-0.12,0.12),0,random.randf_range(-0.12,0.12))
 			var basis := Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3.ONE*random.randf_range(1.3,2.2))
 			reeds.append(Transform3D(basis,pos))
-	_instances(Models.tuft_mesh(),reeds)
+	_instances(meadow_tuft,reeds)
 	var stones := SphereMesh.new()
 	stones.radius = 1.0
 	stones.height = 2.0
@@ -1239,7 +1248,7 @@ func _draw_plots() -> void:
 			label.position = at+Vector3(0,0.28,0)
 			plots_root.add_child(label)
 	if not wild_grass.is_empty():
-		_instances(Models.tuft_mesh(),wild_grass,plots_root)
+		_instances(meadow_tuft,wild_grass,plots_root)
 	if not clods.is_empty():
 		_instances(soil_aggregate,clods,plots_root)
 	if not stones.is_empty():
