@@ -266,6 +266,7 @@ var quick_options := false
 var quick_edit_options := false
 var guided_slots: Array[Vector2i] = []
 var guided_index := 0
+var socket_tap_place := true
 var guide_status: VBoxContainer
 var program_editing := false
 var program_advanced := false
@@ -5927,7 +5928,10 @@ func _preview_input(event: InputEvent, picture: TextureRect) -> void:
 			nearest = i
 	if nearest >= 0:
 		guided_index = nearest
-		_fill_workshop()
+		if socket_tap_place and quick_builder and not quick_hub and not quick_customizing and not quick_extra_tools and not quick_contracts and not quick_sale and not quick_rover_picker:
+			_attach_guided_part(nearest)
+		else:
+			_fill_workshop()
 
 func _preview_part_at(point: Vector2) -> int:
 	var closest := -1
@@ -6827,6 +6831,32 @@ func _fill_buyer_contracts() -> void:
 	workshop_feedback.add_theme_color_override("font_color",Color("#365c38"))
 	workshop_controls.add_child(workshop_feedback)
 
+func _guided_attachment_quote(index: int) -> Dictionary:
+	if index < 0 or index >= guided_slots.size():
+		return {}
+	var slot: Vector2i = guided_slots[index]
+	var cost: int = career.part_price(part_category,part_choice,slot.x,slot.y)
+	if part_category == "drive":
+		var pair: Dictionary = career.wheel_pair_quote(part_choice,slot)
+		if not pair.is_empty() and pair.slots.size() > 1:
+			return {"cost":int(pair.cost),"paired":true}
+	return {"cost":cost,"paired":false}
+
+## Both the socket and the button use the same price and placement rules.
+func _attach_guided_part(index: int) -> void:
+	var quote := _guided_attachment_quote(index)
+	if quote.is_empty() or career.coins < int(quote.cost):
+		_workshop_note("Not enough coins for this part.")
+		return
+	var slot: Vector2i = guided_slots[index]
+	var note: String = career.place_wheel_pair(part_choice,slot) if bool(quote.paired) else career.place(part_category,part_choice,slot.x,slot.y)
+	career.save_game()
+	_draw_rover_preview()
+	guided_index = 0
+	quick_edit_options = false
+	_fill_workshop()
+	_workshop_note(note)
+
 func _fill_quick_builder() -> void:
 	guide_status.hide()
 	if quick_extra_tools:
@@ -6871,7 +6901,7 @@ func _fill_quick_builder() -> void:
 	var help := Label.new()
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.add_theme_color_override("font_color",Color("#536444"))
-	help.text = "Run a drive test to verify the design." if finished else "The gold part shows where the next piece will go. Tap a dot to change its position."
+	help.text = "Run a drive test to verify the design." if finished else ("Tap a marked socket to attach the selected part." if socket_tap_place else "Tap a socket to select it, then press Attach.")
 	workshop_controls.add_child(help)
 	if career.assembly.is_empty():
 		help.text = "Place the frame first. You can choose the machine job and starter kit at any time."
@@ -6920,27 +6950,32 @@ func _fill_quick_builder() -> void:
 		if not guided_slots.is_empty():
 			var slot: Vector2i = guided_slots[guided_index]
 			cost = career.part_price(part_category,part_choice,slot.x,slot.y)
-		var wheel_quote: Dictionary = {}
-		if part_category == "drive" and not guided_slots.is_empty():
-			wheel_quote = career.wheel_pair_quote(part_choice,guided_slots[guided_index])
-		var paired: bool = not wheel_quote.is_empty() and wheel_quote.slots.size() > 1
+		var quote := _guided_attachment_quote(guided_index)
+		var paired: bool = bool(quote.get("paired",false))
+		if not quote.is_empty():
+			cost = int(quote.cost)
 		if paired:
-			cost = int(wheel_quote.cost)
-			help.text = "Add a wheel to each side of the frame."
+			help.text += " Wheels attach in pairs."
+		var tap_mode := CheckButton.new()
+		tap_mode.text = "Tap sockets to attach"
+		tap_mode.button_pressed = socket_tap_place
+		tap_mode.add_theme_color_override("font_color",Color("#203829"))
+		tap_mode.toggled.connect(func(enabled: bool) -> void:
+			socket_tap_place = enabled
+			_fill_workshop()
+		)
+		workshop_controls.add_child(tap_mode)
+		if socket_tap_place and not guided_slots.is_empty():
+			var max_cost := 0
+			for i in range(guided_slots.size()):
+				var socket_quote := _guided_attachment_quote(i)
+				max_cost = maxi(max_cost,int(socket_quote.get("cost",0)))
+			help.text += " Up to %d coins." % max_cost
 		var attach := _button("Add both wheels · %d coins" % cost if paired else "Attach %s · %d coins" % [Career.PARTS[part_category][part_choice].name,cost])
 		attach.disabled = guided_slots.is_empty() or career.coins < cost
 		attach.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		attach.pressed.connect(func() -> void:
-			if guided_slots.is_empty():
-				return
-			var slot := guided_slots[guided_index]
-			var note: String = career.place_wheel_pair(part_choice,slot) if paired else career.place(part_category,part_choice,slot.x,slot.y)
-			career.save_game()
-			_draw_rover_preview()
-			guided_index = 0
-			quick_edit_options = false
-			_fill_workshop()
-			_workshop_note(note)
+			_attach_guided_part(guided_index)
 		)
 		workshop_controls.add_child(attach)
 		if career.coins < cost:
