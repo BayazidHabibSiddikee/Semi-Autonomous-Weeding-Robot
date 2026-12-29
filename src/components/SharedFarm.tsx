@@ -671,6 +671,15 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       actionText=`${{plant:`Plant ${CROPS[c.selected_crop]}`,water:'Water',harvest:'Harvest'}[work]} ${plan.indices.length} plots${plan.cost?` · ${plan.cost} coins`:''}`;
     }
   }
+  // Surface a deployed machine at the point of work. Keep the manual action
+  // available and show the fuel cost before dispatching it.
+  const currentWork:FarmWork|null=action.type==='work'?action.work:
+    action.type==='plant' || action.type==='water' || action.type==='harvest'?action.type:null;
+  const dispatch=!guidePrimary && !manualPlot && currentWork ? c.fleet_ids
+    .filter(id=>roverCanWork(c,id,currentWork))
+    .map(id=>({id,quote:roverWorkQuote(c,id,currentWork)}))
+    .filter(({quote})=>quote.indices.includes(selected))
+    .sort((a,b)=>b.quote.indices.length-a.quote.indices.length || a.quote.fuelCost-b.quote.fuelCost)[0] : undefined;
   const stranded=c.coins<5 && c.crates===0 && !(c.blend_lots?.length) && !readyLevel && !c.plots.some(p=>['planted','watered','ripe'].includes(p));
   const tasks=(['harvest','water','plant'] as FarmWork[]).map(work=>({work,...workPlan(c,work)})).filter(t=>t.indices.length>=2 && t.work!==batchWork);
   const marketAction=productAction || ['level','sell','deliver'].includes(action.type);
@@ -869,13 +878,18 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       <section ref={actionPanel} className="sticky z-[9] min-w-0 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg"
         style={{bottom:'calc(70px + env(safe-area-inset-bottom, 0px))'}} aria-label="Current farm action">
         <div className="flex items-center gap-2">
-          <h2 className="min-w-0 flex-1 text-base font-black leading-tight sm:text-xl">{ft(guidePrimary?guideTitle??'':marketAction?'Farm market':batchWork?'Farm work':`Plot ${selected+1} · ${nice(state)}`)}</h2>
-          <button data-gamepad-initial-focus className={primary+' shrink-0 text-sm sm:text-base'} disabled={guidePrimary?save.conflict || !save.available:disabled || (state==='locked' && nextLocked<0 && !marketAction)}
+          <h2 className="min-w-0 flex-1 text-base font-black leading-tight sm:text-xl">{ft(guidePrimary?guideTitle??'':marketAction?'Farm market':dispatch || batchWork?'Farm work':`Plot ${selected+1} · ${nice(state)}`)}</h2>
+          <button data-gamepad-initial-focus className={primary+' shrink-0 text-sm sm:text-base'} disabled={dispatch?save.conflict || !save.available:guidePrimary?save.conflict || !save.available:disabled || (state==='locked' && nextLocked<0 && !marketAction)}
             onClick={()=>{if(guidePrimary){if(guideAction) act(guideAction); else showGuideStep();return;}
+              if(dispatch && currentWork) {act({type:'roverWork',id:dispatch.id,work:currentWork});return;}
               if(productAction){setSheet('market');setNotice('');return;}
               if(state==='locked' && selected!==nextLocked && !marketAction){setSelected(nextLocked);setNotice('');return;}
-              act(stranded?{type:'recover'}:action);}}>{ft(guidePrimary?guideButton:stranded?'Claim supplies · +12':actionText)}</button>
+              act(stranded?{type:'recover'}:action);}}>{ft(guidePrimary?guideButton:dispatch?'Send a rover':stranded?'Claim supplies · +12':actionText)}</button>
         </div>
+        {dispatch && <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-[#536444]">{c.designs.find(d=>d.id===dispatch.id)?.name ?? 'Rover'} · {ft(nice(currentWork!))} · {dispatch.quote.indices.length} {ft('plots')} · {dispatch.quote.fuelCost} {ft('fuel coins')}{dispatch.quote.seedCost>0 && <> · {dispatch.quote.seedCost} {ft('seed coins')}</>}</span>
+          <button className="font-bold underline" disabled={disabled} onClick={()=>act(action)}>{ft('Work manually')}</button>
+        </div>}
         {guidePrimary && <button className="mt-1 text-xs font-bold text-[#536444] underline" onClick={()=>setSheet('guide')}>
           {ft(`Farm guide · ${guide+1}/${GUIDE_STEPS.length}`)}
         </button>}
