@@ -64,6 +64,12 @@ var coins := 30
 var day := 1
 var sales := 0
 var rank_floor := 1
+var daily_tier := 1
+var daily_sales_start := 0
+var daily_planted := 0
+var daily_harvested := 0
+var daily_created := 0
+var daily_claimed: Dictionary = {}
 var crates := 0
 var runs := 0
 var region := "Bangladesh"
@@ -381,6 +387,35 @@ func select_crop(crop: int) -> bool:
 func level() -> int:
 	return clampi(rank_floor,1,LEVEL_SALES.size())
 
+## Jobs use the level at the start of the day so targets never move mid-day.
+func daily_goals() -> Array[Dictionary]:
+	var tier := clampi(daily_tier,1,LEVEL_SALES.size())
+	return [
+		{"id":"harvest","title":"Harvest plots","progress":daily_harvested,"target":1+int((tier-1)/3),"reward":4*tier},
+		{"id":"sell","title":"Sell crates or products","progress":maxi(0,sales-daily_sales_start),"target":tier,"reward":6*tier},
+		{"id":"plant" if tier == 1 else "build","title":"Plant plots" if tier == 1 else "Start a building or product","progress":daily_planted if tier == 1 else daily_created,"target":1,"reward":8*tier}
+	]
+
+func claimable_daily_count() -> int:
+	var count := 0
+	for goal in daily_goals():
+		if not bool(daily_claimed.get(goal.id,false)) and int(goal.progress) >= int(goal.target):
+			count += 1
+	return count
+
+func claim_daily_goal(id: String) -> String:
+	for goal in daily_goals():
+		if str(goal.id) != id:
+			continue
+		if bool(daily_claimed.get(id,false)):
+			return "Reward already claimed."
+		if int(goal.progress) < int(goal.target):
+			return "Finish the job first."
+		daily_claimed[id] = true
+		coins += int(goal.reward)
+		return "Daily job complete · +%d coins." % int(goal.reward)
+	return "Daily job not found."
+
 func can_level_up() -> bool:
 	return level() < LEVEL_SALES.size() and sales >= int(LEVEL_SALES[level()])
 
@@ -417,6 +452,7 @@ func plant(index: int) -> String:
 	if plots[index] != "empty" or coins < cost:
 		return "Not enough coins for seeds."
 	coins -= cost
+	daily_planted += 1
 	plot_crops[index] = selected_crop
 	growth_left[index] = int(crop_rule(selected_crop).days)
 	lesson_event("plant")
@@ -567,6 +603,12 @@ func advance_day() -> String:
 	coins -= paid
 	debt += upkeep - paid
 	day += 1
+	daily_tier = level()
+	daily_sales_start = sales
+	daily_planted = 0
+	daily_harvested = 0
+	daily_created = 0
+	daily_claimed.clear()
 	var product_note := ""
 	if not production_order.is_empty():
 		var revenue := int(production_order.price)
@@ -683,6 +725,7 @@ func harvest(index: int) -> String:
 	plots[index] = "empty"
 	growth_left[index] = 0
 	lesson_event("harvest")
+	daily_harvested += 1
 	crates += amount
 	return "Harvest stored. Sell your crates at the market."
 
@@ -943,6 +986,7 @@ func make_blend(title: String, mix: Array, pack: String = "standard", label: Str
 	if name_value.is_empty():
 		name_value = "Farm blend"
 	coins -= int(quote.fee)
+	daily_created += 1
 	for crop in range(mix.size()):
 		crop_stock[str(crop)] = maxi(0,int(crop_stock.get(str(crop),0))-int(mix[crop]))
 	crates -= int(quote.units)
@@ -1941,6 +1985,7 @@ func place_building(kind: String, slot: int, rotation: int, moving: bool, source
 	if not fitted.is_empty():
 		buildings.back().modules = fitted.duplicate()
 	_start_project(buildings.size()-1,1,total)
+	daily_created += 1
 	return "%s construction started. It will finish automatically." % spec.name
 
 func building_refund(kind: String, slot: int = -1) -> int:
@@ -2420,6 +2465,7 @@ func save_game() -> bool:
 	_sync_design()
 	var data := {"version":5,"rank_floor":rank_floor,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"fleet_snapshots":fleet_snapshots,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
 	data["production_order"] = production_order
+	data["daily_goals"] = {"tier":daily_tier,"sales_start":daily_sales_start,"planted":daily_planted,"harvested":daily_harvested,"created":daily_created,"claimed":daily_claimed}
 	data["lesson_mask"] = lesson_mask
 	data["product_receipts"] = product_receipts
 	data["blend_recipes"] = blend_recipes
@@ -2550,6 +2596,20 @@ func _load_game_paths(paths: Array) -> bool:
 			for index in range(LEVEL_SALES.size()):
 				if sales >= int(LEVEL_SALES[index]):
 					rank_floor = maxi(rank_floor,index+1)
+		var daily: Variant = data.get("daily_goals",{})
+		if not daily is Dictionary:
+			daily = {}
+		daily_tier = clampi(int(daily.get("tier",level())),1,LEVEL_SALES.size())
+		daily_sales_start = clampi(int(daily.get("sales_start",sales)),0,sales)
+		daily_planted = maxi(0,int(daily.get("planted",0)))
+		daily_harvested = maxi(0,int(daily.get("harvested",0)))
+		daily_created = maxi(0,int(daily.get("created",0)))
+		daily_claimed = {}
+		var claims: Variant = daily.get("claimed",{})
+		if claims is Dictionary:
+			for id in ["harvest","sell","plant","build"]:
+				if bool(claims.get(id,false)):
+					daily_claimed[id] = true
 		crates = maxi(0, int(data.get("crates", 0)))
 		runs = maxi(0, int(data.get("runs", 0)))
 		region = str(data.get("region","Bangladesh")) if REGIONS.has(data.get("region")) else "Bangladesh"

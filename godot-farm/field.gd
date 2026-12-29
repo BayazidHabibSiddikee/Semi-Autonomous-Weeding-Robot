@@ -3283,7 +3283,8 @@ func _update_hud(note: String = "") -> void:
 	if is_instance_valid(wallet_button):
 		wallet_button.text = str(career.coins)
 		wallet_button.disabled = driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty()
-	heading.text = ("Lv %d ›" % career.level()) if portrait else ("AgriFarma · Lv %d ›" % career.level())
+	var daily_mark := " •" if career.claimable_daily_count() > 0 else ""
+	heading.text = (("Lv %d" % career.level()) + daily_mark + " ›") if portrait else (("AgriFarma · Lv %d" % career.level()) + daily_mark + " ›")
 	var rank: int = career.level()
 	var last_rank: int = Career.LEVEL_SALES.size()
 	if is_instance_valid(level_progress):
@@ -6322,6 +6323,12 @@ func _open_goals() -> void:
 	title.add_theme_font_size_override("font_size",24)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	overlay_body.add_child(title)
+	var daily := _button("Daily jobs · %d rewards ready" % career.claimable_daily_count() if career.claimable_daily_count() > 0 else "Daily jobs")
+	daily.pressed.connect(func() -> void:
+		_clear(overlay_body)
+		_fill_daily_goals()
+	)
+	overlay_body.add_child(daily)
 	if rank < last:
 		var start: int = Career.LEVEL_SALES[rank-1]
 		var target: int = Career.LEVEL_SALES[rank]
@@ -6388,6 +6395,51 @@ func _open_goals() -> void:
 		_fill_level_path()
 	)
 	overlay_body.add_child(path)
+
+func _fill_daily_goals() -> void:
+	overlay_body.add_child(_catalog_label("Daily jobs · Day %d" % career.day))
+	overlay_body.add_child(_catalog_label("Optional jobs refresh when you advance the day."))
+	for goal in career.daily_goals():
+		var id: String = str(goal.id)
+		var done := int(goal.progress) >= int(goal.target)
+		var claimed := bool(career.daily_claimed.get(id,false))
+		overlay_body.add_child(_catalog_label("%s · %d/%d · +%d coins" % [goal.title,mini(int(goal.progress),int(goal.target)),goal.target,goal.reward]))
+		var action := _button("Claim reward" if done and not claimed else ("Claimed" if claimed else "Go to job"))
+		action.disabled = claimed
+		action.pressed.connect(func() -> void:
+			if done:
+				var note: String = career.claim_daily_goal(id)
+				career.save_game()
+				_close_workshop()
+				_refresh(note)
+				_open_goals()
+				_clear(overlay_body)
+				_fill_daily_goals()
+			else:
+				_go_daily_goal(id)
+		)
+		overlay_body.add_child(action)
+	var back := _button("Back to goals")
+	back.pressed.connect(func() -> void: _fill_goals_return())
+	overlay_body.add_child(back)
+
+func _go_daily_goal(id: String) -> void:
+	_close_workshop()
+	match id:
+		"sell":
+			if career.crates > 0:
+				_open_market()
+			else:
+				_focus_next_task()
+		"build":
+			_open_build_hub()
+		"harvest", "plant":
+			var plot: int = career.plots.find("ripe" if id == "harvest" else "empty")
+			if plot >= 0:
+				_select_plot(plot)
+			else:
+				_focus_next_task()
+	_refresh()
 
 func _unbuilt_unlocked_kind() -> String:
 	for kind in ["workshop","irrigation","harvest","silo"]:

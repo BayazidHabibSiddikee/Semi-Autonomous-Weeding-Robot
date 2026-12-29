@@ -283,3 +283,10 @@ once and reused across machines.
 During placement, **Place + copy** starts construction and keeps the same
 design ready for another yard spot. If builders are busy, the next preview
 waits until a builder is free. Space and coins are checked before each copy.
+
+## Daily jobs
+
+Open the farm level heading and choose **Daily jobs**. Harvest, sell and plant
+or start a building or product to earn optional coin rewards. Use **Go to job**
+to return to the relevant activity and **Claim reward** when it is ready.
+Jobs refresh when the day advances; targets stay fixed during each day.
