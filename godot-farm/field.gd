@@ -1759,7 +1759,7 @@ func _create_yard_palette(parent: Container) -> void:
 	yard_tools_row = HBoxContainer.new()
 	yard_tools_row.hide()
 	parent.add_child(yard_tools_row)
-	custom_yard_button = _button("Design my own building")
+	custom_yard_button = _button("Design here")
 	custom_yard_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	custom_yard_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	custom_yard_button.pressed.connect(_design_at_yard_spot)
@@ -1775,7 +1775,7 @@ func _design_at_yard_spot() -> void:
 	var slot := selected_yard_slot
 	var point := _selected_yard_point()
 	var kind := _recommended_building()
-	_open_build_plan_editor(-1,slot,kind,point)
+	_start_placement(kind,false,-1,slot,{},point,true)
 
 func _update_yard_palette() -> void:
 	if not is_instance_valid(yard_palette):
@@ -6593,6 +6593,34 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	placement_details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	drawer_scroll.add_child(placement_details)
 	if not moving:
+		# Choose the machine's purpose before fitting it, directly on the farm.
+		var type_label := _catalog_label("Building type")
+		placement_details.add_child(type_label)
+		var type_picker := OptionButton.new()
+		type_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		type_picker.add_theme_stylebox_override("normal",_style(Color("#e1e8cc"),10))
+		type_picker.add_theme_color_override("font_color",Color("#203829"))
+		var type_keys: Array = []
+		for type in Career.BUILDINGS:
+			var spec: Dictionary = Career.BUILDINGS[type]
+			var unlocked: bool = career.level() >= int(spec.level)
+			type_keys.append(str(type))
+			type_picker.add_item(str(spec.name) if unlocked else "%s · Lv %d" % [spec.name,int(spec.level)])
+			type_picker.set_item_disabled(type_picker.item_count-1,not unlocked)
+		type_picker.select(type_keys.find(build_kind))
+		type_picker.item_selected.connect(func(index: int) -> void:
+			var next_kind := str(type_keys[index])
+			if next_kind == build_kind or build_moving:
+				return
+			var slot := build_slot
+			var point := build_position
+			_end_placement("Building type changed.")
+			_start_placement(next_kind,false,-1,slot,{},point,true)
+		)
+		placement_details.add_child(type_picker)
+		var purpose := _catalog_label(str(Career.BUILDINGS[kind].effect))
+		purpose.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		placement_details.add_child(purpose)
 		var preset_row := HFlowContainer.new()
 		placement_details.add_child(preset_row)
 		var suggested := _button("Suggested parts")
