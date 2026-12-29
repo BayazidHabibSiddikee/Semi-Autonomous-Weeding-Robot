@@ -161,7 +161,7 @@ function Tree({x,y,scale=1}: {x:number;y:number;scale?:number}) {
   </g>;
 }
 type BrushSelection={work:FarmWork;indices:number[]};
-function FarmMap({career,selected,selectedBuildingSlot,onPlot,onBuilding,onYard,placement,onPlacementPoint,brush,brushPan,onBrushPlot}: {career:FarmCareer;selected:number;selectedBuildingSlot:number|null;
+function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onBuilding,onYard,placement,onPlacementPoint,brush,brushPan,onBrushPlot}: {career:FarmCareer;selected:number;selectedBuildingSlot:number|null;previewUpgrade:boolean;
   onPlot:(i:number)=>void;onBuilding:(i:number)=>void;onYard:(p:YardPoint)=>void;placement:Placement|null;onPlacementPoint:(p:YardPoint)=>void;
   brush:BrushSelection|null;brushPan:boolean;onBrushPlot:(i:number,add:boolean)=>void}) {
   const ft=useFarmText();
@@ -433,8 +433,12 @@ function FarmMap({career,selected,selectedBuildingSlot,onPlot,onBuilding,onYard,
         {selectedBuildingSlot===b.slot && <ellipse cy="10" rx="37" ry="15" fill="#edc45e" fillOpacity=".28"
           stroke="#f8de83" strokeWidth="3" pointerEvents="none"/>}
         <g transform={`scale(${b.rotation%2?-1:1} 1)`}>
-          {(!building || b.level>0) && <BuildingArt kind={b.kind} paint={b.paint} modules={b.modules} level={b.level}/>}
+          {(!building || b.level>0) && <BuildingArt kind={b.kind} paint={b.paint} modules={b.modules}
+            level={b.level+(previewUpgrade && selectedBuildingSlot===b.slot && !building && b.level<3?1:0)}/>}
         </g>
+        {previewUpgrade && selectedBuildingSlot===b.slot && !building && b.level<3 && <text y="-58" textAnchor="middle"
+          fontSize="11" fontWeight="bold" fill="#fff1c6" stroke="#243c30" strokeWidth="3" paintOrder="stroke"
+          pointerEvents="none">L{b.level+1}</text>}
         {building && <ConstructionArt progress={progress} remaining={remaining} upgrade={b.level>0}/>}
         {b.name && !building && <text y="27" textAnchor="middle" fontSize="10" fontWeight="bold"
           fill="#fff1c6" stroke="#243c30" strokeWidth="3" paintOrder="stroke" pointerEvents="none">{b.name}</text>}
@@ -540,6 +544,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [adBusy,setAdBusy]=useState(false);
   const [tick,setTick]=useState(0);
   const [buildingSlot,setBuildingSlot]=useState<number|null>(null);
+  const [previewUpgrade,setPreviewUpgrade]=useState(false);
+  useEffect(()=>{setPreviewUpgrade(false);},[buildingSlot]);
   const [buildPoint,setBuildPoint]=useState<YardPoint|null>(null);
   const [editDraft,setEditDraft]=useState<{slot:number;paint:string;modules:string[]}|null>(null);
   const [legacyAvailable]=useState(()=>{try{return !!localStorage.getItem('agrifarma_career_state_v1');}catch{return false;}});
@@ -587,6 +593,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     if(!result.changed) return false;
     if(!writeShared(save,result.data)) {setSave(readShared());setNotice('The save changed in another tab. Review it before continuing.');return false;}
     setSave(readShared());
+    setPreviewUpgrade(false);
     setShowInvestment(action.type==='sell' || action.type==='level' || action.type==='deliver');
     if(action.type!=='crop') {setSelected(recommended(result.data,selected));setManualPlot(false);}
     return true;
@@ -844,8 +851,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         onBrushPlot={brushPlot}
         onPlacementPoint={position=>setPlacement(p=>p?{...p,position}:p)}
         onPlot={i=>{if(brush) {if(!brushPan) brushPlot(i);} else if(!save.conflict && save.available) tapPlot(i);}}
-        selectedBuildingSlot={buildingSlot}
-        onBuilding={slot=>{if(!brush && !placement){setNotice('');setBuildPoint(null);setBuildingSlot(slot);setSheet(null);}}}
+        selectedBuildingSlot={buildingSlot} previewUpgrade={previewUpgrade}
+        onBuilding={slot=>{if(!brush && !placement){setNotice('');setBuildPoint(null);setPreviewUpgrade(false);setBuildingSlot(slot);setSheet(null);}}}
         onYard={point=>{if(!save.conflict && save.available){setBuildPoint(point);setBuildingSlot(null);setSheet('build');}}}/></div>
       {view.buildings.some(b=>(b.days_left??0)>0) && <section aria-label="Construction projects" className="grid gap-1 rounded-xl bg-[#dce8bc] p-2">
         <h2 className="text-sm font-black">Building projects</h2>
@@ -979,6 +986,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <p>{ft(selectedUpgrade.effect)}</p>
           {!selectedUpgrade.unlocked && <p>{ft('Requires farm level')} {selectedUpgrade.required}</p>}
           {selectedUpgrade.unlocked && !selectedUpgrade.affordable && <p>{ft('Need')} {selectedUpgrade.cost-c.coins} {ft('more coins')}</p>}
+          <button className="mt-2 font-bold underline" aria-pressed={previewUpgrade}
+            onClick={()=>setPreviewUpgrade(p=>!p)}>{ft(previewUpgrade?'Show current building':'Preview upgrade')}</button>
         </div>}
         {projectQuote(selectedBuilding) && <p className="mt-2 text-sm font-bold" role="status">
           {ft('Construction remaining')} · {Math.ceil((projectQuote(selectedBuilding)?.seconds??0)/60)} {ft('min')}
