@@ -190,6 +190,8 @@ const BUYER_CONTRACTS := {
 }
 ## A production order holds a quote and name even if its source design changes.
 var production_order: Dictionary = {}
+const MAX_PRODUCT_RECEIPTS := 8
+var product_receipts: Array = []
 
 func contract_requirements(id: String) -> String:
 	if not BUYER_CONTRACTS.has(id):
@@ -261,7 +263,10 @@ func order_production(contract_id: String = "") -> String:
 	if coins < int(quote.cost):
 		return "Need %d more coins for production." % (int(quote.cost) - coins)
 	coins -= int(quote.cost)
-	production_order = {"name":design_name(active_design_id), "price":int(quote.price)}
+	production_order = {"name":design_name(active_design_id),"price":int(quote.price),
+		"cost":int(quote.cost),"tax":int(quote.tax),
+		"design":{"assembly":assembly.duplicate(true),"controller":controller,
+			"program":program.duplicate(),"paint":design_paint(active_design_id)}}
 	if not contract_id.is_empty():
 		production_order["contract"] = contract_id
 	return "Production started. Advance the day to sell your rover."
@@ -438,6 +443,11 @@ func advance_day() -> String:
 		var revenue := int(production_order.price)
 		coins += revenue
 		product_note = " Sold %s for %d coins." % [production_order.name, revenue]
+		var receipt := production_order.duplicate(true)
+		receipt["day"] = day
+		product_receipts.push_front(receipt)
+		if product_receipts.size() > MAX_PRODUCT_RECEIPTS:
+			product_receipts.resize(MAX_PRODUCT_RECEIPTS)
 		production_order.clear()
 	var collected := 0
 	var dried := 0
@@ -1467,10 +1477,31 @@ func _valid_parts(parts: Variant) -> bool:
 			return false
 	return true
 
+func _clean_product_record(value: Variant) -> Dictionary:
+	if not value is Dictionary or not value.get("name") is String or int(value.get("price",0)) <= 0:
+		return {}
+	var record := {"name":str(value.name).left(32),"price":mini(100000,int(value.price))}
+	if value.has("cost"):
+		record["cost"] = clampi(int(value.cost),0,100000)
+	if value.has("tax"):
+		record["tax"] = clampi(int(value.tax),0,100000)
+	if value.has("day"):
+		record["day"] = maxi(1,int(value.day))
+	if BUYER_CONTRACTS.has(str(value.get("contract",""))):
+		record["contract"] = str(value.contract)
+	var design: Variant = value.get("design")
+	if design is Dictionary and _valid_parts(design.get("assembly")):
+		record["design"] = {"assembly":design.assembly.duplicate(true),
+			"controller":"eco" if design.get("controller") == "eco" else "steady",
+			"program":clean_program(design.get("program",DEFAULT_PROGRAM)),
+			"paint":clean_paint(design.get("paint","slate"))}
+	return record
+
 func save_game() -> void:
 	_sync_design()
 	var data := {"version":4,"rank_floor":rank_floor,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"fleet_snapshots":fleet_snapshots,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
 	data["production_order"] = production_order
+	data["product_receipts"] = product_receipts
 	data["crop_delivery"] = crop_delivery
 	data["delivery_next_day"] = delivery_next_day
 	data["yard_expansions"] = yard_expansions
@@ -1542,12 +1573,16 @@ func load_game() -> void:
 		debt = maxi(0,int(data.get("debt",0)))
 		yard_expansions = clampi(int(data.get("yard_expansions",0)),0,YARD_EXPANSION_COSTS.size())
 		build_plans = load_build_plans(data.get("build_plans",[]))
-		production_order = {}
-		var saved_order: Variant = data.get("production_order",{})
-		if saved_order is Dictionary and saved_order.get("name") is String and int(saved_order.get("price",0)) > 0:
-			production_order = {"name":str(saved_order.name).left(32),"price":mini(100000,int(saved_order.price))}
-			if BUYER_CONTRACTS.has(str(saved_order.get("contract",""))):
-				production_order["contract"] = str(saved_order.contract)
+		production_order = _clean_product_record(data.get("production_order",{}))
+		product_receipts = []
+		var saved_receipts: Variant = data.get("product_receipts",[])
+		if saved_receipts is Array:
+			for item in saved_receipts:
+				var receipt := _clean_product_record(item)
+				if not receipt.is_empty():
+					product_receipts.append(receipt)
+				if product_receipts.size() >= MAX_PRODUCT_RECEIPTS:
+					break
 		plots = loaded_plots
 		plot_crops = []
 		plot_crops.resize(PLOT_COUNT)
