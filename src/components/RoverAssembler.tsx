@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Preview from './RoverPreview';
 import { CATEGORIES, CATEGORY_LABELS, ROVER_PARTS, layoutReady, partCost, placementIssue,
   removePart, starterLayout, type Category, type RoverPart } from '../game/roverLayout';
 
@@ -18,27 +19,6 @@ const partNotes:Record<Category,readonly string[]> = {
   sensor:['Visual target scan','Range sensing for target scans'],
   tool:['Water planted crops','Collect ripe crops','Plant seeds'],
 };
-function Preview({parts}:{parts:RoverPart[]}) {
-  const project=(x:number,z:number)=>[160+(x-z-1)*25,52+(x+z)*11];
-  const ordered=[...parts].sort((a,b)=>(a.x+a.z)-(b.x+b.z) ||
-    ['frame','drive','sensor','tool'].indexOf(a.category)-['frame','drive','sensor','tool'].indexOf(b.category));
-  return <svg viewBox="0 0 320 170" className="w-full rounded-xl bg-[#dce5c5]" role="img" aria-label="Rover layout preview">
-    <ellipse cx="160" cy="115" rx="112" ry="28" fill="#a6b98c"/>
-    {ordered.map((p,i)=>{
-      const [x,y]=project(p.x,p.z), color=colors[p.category];
-      if(p.category==='drive') return <g key={i} transform={`translate(${x} ${y})`}>
-        <ellipse rx={p.choice?13:10} ry={p.choice?15:12} fill={color}/><ellipse rx="4" ry="5" fill="#aab2a4"/>
-      </g>;
-      if(p.category==='sensor'||p.category==='tool') return <g key={i} transform={`translate(${x+(p.category==='tool'?11:0)} ${y-(p.category==='sensor'?19:7)})`}>
-        <rect x="-8" y="-8" width="16" height="13" rx={p.category==='sensor'?5:2} fill={color} stroke="#405345"/>
-      </g>;
-      return <g key={i} transform={`translate(${x} ${y})`}>
-        <path d="M-23 0 L0 10 V19 L-23 9Z" fill="#735b39"/><path d="M0 10 L23 0 V9 L0 19Z" fill="#806845"/>
-        <path d="M-23 0 L0 -11 L23 0 L0 11Z" fill={p.choice?'#839293':color} stroke="#665638"/>
-      </g>;
-    })}
-  </svg>;
-}
 export default function RoverAssembler({initialName,initialParts,initialEditId,coins,disabled,onSave,onOpen3D,onProgram}: {
   initialName:string; initialParts:RoverPart[]; initialEditId?:number; coins:number; disabled:boolean;
   onSave:(name:string,parts:RoverPart[],editId?:number)=>boolean; onOpen3D:()=>void; onProgram:()=>void;
