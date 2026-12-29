@@ -2,6 +2,7 @@ extends RefCounted
 ## The local career is independent of scene nodes. Prices are game balancing values.
 
 const SAVE_PATH := "user://farm-career.json"
+const Sensors := preload("res://farm_sensors.gd")
 const LEVEL_SALES := [0, 3, 7, 15, 31, 63, 127]
 const PLOT_COUNT := 12
 const PLOT_COSTS := [0, 35, 55, 80, 110, 145, 190, 250, 330, 410, 500, 600]
@@ -526,12 +527,71 @@ func advance_day() -> String:
 	if expired:
 		crop_delivery.clear()
 		delivery_next_day = day
+	var rover_shift := _run_rover_shift()
 	var note := "Day advanced. Expenses: %d coins%s." % [upkeep, " (unpaid balance added)" if paid < upkeep else ""]
+	if int(rover_shift.count) > 0:
+		note += " Rovers worked %d plot(s) · %d fuel coins." % [rover_shift.count,rover_shift.fuel]
 	note += " Crop delivery expired." if expired else ""
 	note += " Rain watered %d plot(s)." % rain_watered if rain_watered > 0 else ""
 	note += " Heat dried %d growing plot(s)." % dried if dried > 0 else ""
 	note += " Shed collected %d plot(s)." % collected if collected > 0 else ""
 	return note + (" %d building project(s) complete." % completed if completed > 0 else "") + product_note
+
+## An explicit Work block opts a deployed machine into the daily shift.
+## Snapshot targets before dispatch so a harvested plot cannot be replanted in the same shift.
+func _run_rover_shift() -> Dictionary:
+	var targets := {"water":[],"harvest":[],"plant":[]}
+	var states := {"water":"planted","harvest":"ripe","plant":"empty"}
+	for i in range(plots.size()):
+		for job in states:
+			if plots[i] == states[job]:
+				targets[job].append(i)
+	var count := 0
+	var fuel := 0
+	for id in fleet_ids:
+		var snapshot: Dictionary = fleet_snapshots.get(str(id),{})
+		var blocks: Array = snapshot.get("program",[])
+		if not blocks.has("work"):
+			continue
+		var parts: Array = deployed_parts(int(id))
+		var lidar := false
+		var tools: Array = []
+		for part in parts:
+			if part.category == "sensor" and int(part.choice) == 1:
+				lidar = true
+			if part.category == "tool":
+				tools.append(int(part.choice))
+		if Sensors.effective_range(weather_for_day(day),lidar) < 0.93:
+			continue
+		var profile := rover_profile(parts,str(snapshot.get("controller","steady")))
+		var drives := maxi(1,blocks.count("drive"))
+		var distance := 3.5 * (drives+1)
+		var traction := 1.15 if weather_for_day(day) == RAIN else (1.35 if weather_for_day(day) == HOT else 1.0)
+		var joules := float(profile.rolling)*distance*traction + 0.5*float(profile.mass)*pow(float(profile.speed),2)*(drives+1)
+		var order := clean_job_order(snapshot.get("jobOrder"),parts)
+		for job in order:
+			var kind: int = ["water","harvest","plant"].find(job)
+			if not kind in tools:
+				continue
+			var worked := 0
+			var paid_fuel := 0
+			for index in targets[job]:
+				if plots[index] != states[job]:
+					continue
+				var next_fuel := ceili(joules*(worked+1)/250.0)
+				var seeds := seed_cost(index) if job == "plant" else 0
+				if coins < seeds + next_fuel - paid_fuel:
+					continue
+				coins -= next_fuel - paid_fuel
+				paid_fuel = next_fuel
+				match job:
+					"water": water(index)
+					"harvest": harvest(index)
+					"plant": plant(index)
+				worked += 1
+			count += worked
+			fuel += paid_fuel
+	return {"count":count,"fuel":fuel}
 
 func harvest_amount(index: int) -> int:
 	return plot_yield(index) + int(building_level("harvest") >= 3) + maxi(0,building_count("harvest")-1) + mini(3,module_count(["tank","conveyor"]))
@@ -1778,6 +1838,17 @@ func design_job_order(id: int) -> Array:
 			return clean_job_order(design.get("jobOrder"), design.assembly)
 	return []
 
+func move_design_job(from: int, to: int) -> void:
+	var order := design_job_order(active_design_id)
+	if from < 0 or to < 0 or from >= order.size() or to >= order.size():
+		return
+	var job: Variant = order.pop_at(from)
+	order.insert(to,job)
+	for design in designs:
+		if int(design.id) == active_design_id:
+			design.jobOrder = order
+			return
+
 func design_paint(id: int) -> String:
 	for design in designs:
 		if int(design.id) == id:
@@ -1926,7 +1997,7 @@ func can_deploy() -> bool:
 
 func deployment_matches() -> bool:
 	var snapshot: Dictionary = fleet_snapshots.get(str(active_design_id),{})
-	return not snapshot.is_empty() and str(snapshot.get("verified","")) == _signature(assembly,controller,program) and deployed_paint(active_design_id) == design_paint(active_design_id)
+	return not snapshot.is_empty() and str(snapshot.get("verified","")) == _signature(assembly,controller,program) and deployed_paint(active_design_id) == design_paint(active_design_id) and clean_job_order(snapshot.get("jobOrder"),assembly) == design_job_order(active_design_id)
 
 func deploy_design() -> String:
 	if not can_deploy():

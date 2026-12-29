@@ -6469,6 +6469,36 @@ func _set_behavior_preset(preset: String) -> void:
 ## for designs that need a custom sequence.
 func _fill_simple_behavior() -> void:
 	workshop_controls.add_child(_catalog_label("Choose how the machine travels and when it uses its tool. Changes require another drive test."))
+	var daily := CheckButton.new()
+	daily.text = "Work automatically each day"
+	daily.button_pressed = career.program.has("work")
+	daily.add_theme_color_override("font_color",Color("#203829"))
+	daily.toggled.connect(func(enabled: bool) -> void:
+		if enabled and not career.program.has("work"):
+			career.program.insert(career.program.size()-1,"work")
+		elif not enabled and career.program.has("work"):
+			career.program.erase("work")
+		_save_program()
+	)
+	workshop_controls.add_child(daily)
+	if career.program.has("work"):
+		workshop_controls.add_child(_catalog_label("Daily shifts use fuel coins and seed supplies. Move jobs to set their order."))
+		var order: Array = career.design_job_order(career.active_design_id)
+		for index in range(order.size()):
+			var row := HBoxContainer.new()
+			workshop_controls.add_child(row)
+			var label := Label.new()
+			label.text = "%d. %s" % [index+1,str(order[index]).capitalize()]
+			label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			label.add_theme_color_override("font_color",Color("#203829"))
+			row.add_child(label)
+			var up := _button("Up")
+			up.disabled = index == 0
+			up.pressed.connect(func() -> void:
+				career.move_design_job(index,index-1)
+				_save_program()
+			)
+			row.add_child(up)
 	workshop_controls.add_child(_catalog_label("Travel speed"))
 	var speeds := HBoxContainer.new()
 	workshop_controls.add_child(speeds)
