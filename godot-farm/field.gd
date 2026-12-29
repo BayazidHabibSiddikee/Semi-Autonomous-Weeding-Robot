@@ -1925,6 +1925,7 @@ func _create_hud() -> void:
 	)
 	buttons.add_child(building_manage_button)
 	more_button = _button("More")
+	_compact_button(more_button)
 	more_button.pressed.connect(_hud_more_action)
 	buttons.add_child(more_button)
 	_create_project_notice()
@@ -3803,7 +3804,9 @@ func _update_hud_details() -> void:
 func _sync_world_action_layout() -> void:
 	if not is_instance_valid(action) or not is_instance_valid(more_button) or not is_instance_valid(instruction):
 		return
-	var parent: Node = action_column if portrait else button_row
+	# Keep the menu beside the title on phones, leaving the full action row
+	# for the current task. A separate full-width menu wastes map space.
+	var parent: Node = instruction.get_parent() if portrait else button_row
 	var changed := not action.visible
 	action.show()
 	if more_button.get_parent() != parent:
