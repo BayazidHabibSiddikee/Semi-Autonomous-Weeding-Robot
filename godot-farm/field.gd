@@ -312,6 +312,7 @@ var plan_preview_view: SubViewport
 var plan_preview_root: Node3D
 var plan_edit_controls: VBoxContainer
 var plan_edit_status: Label
+var plan_place_button: Button
 var kit_build_button: Button
 var buyer_action_button: Button
 var show_rover_balance := false
@@ -5765,7 +5766,7 @@ func _open_build_plan_editor(index: int, target: int = -1) -> void:
 	plan_preview_root = Node3D.new()
 	plan_preview_view.add_child(plan_preview_root)
 	var name_field := LineEdit.new()
-	name_field.placeholder_text = "Plan name"
+	name_field.placeholder_text = "Plan name (optional for new plans)"
 	name_field.max_length = 32
 	name_field.text = str(plan_draft.name)
 	name_field.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
@@ -5782,9 +5783,14 @@ func _open_build_plan_editor(index: int, target: int = -1) -> void:
 	var save := _button("Save plan")
 	save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	save.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	save.pressed.connect(_save_build_plan_draft)
+	save.pressed.connect(_save_build_plan_draft.bind(false))
 	footer.add_child(save)
-	var back := _button("Back to plans")
+	plan_place_button = _button("Save & place")
+	plan_place_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	plan_place_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	plan_place_button.pressed.connect(_save_build_plan_draft.bind(true))
+	footer.add_child(plan_place_button)
+	var back := _button("Plans")
 	back.pressed.connect(func() -> void:
 		var destination := plan_edit_target
 		_close_workshop()
@@ -5873,25 +5879,58 @@ func _refresh_build_plan_editor(focus_id: String = "") -> void:
 		_refresh_build_plan_editor("RotatePlan")
 	)
 	finishes.add_child(rotate)
-	plan_edit_status.text = "Copy costs %d coins to build. Saving the plan is free." % career.building_quote(kind,modules)
+	var cost := career.building_quote(kind,modules)
+	var unlocked: bool = career.level() >= int(Career.BUILDINGS[kind].level)
+	var room := _first_free_build_slot() >= 0
+	var ready: bool = unlocked and room and career.coins >= cost and career.builders_available() > 0
+	plan_place_button.disabled = not ready
+	plan_place_button.text = "Save & place · %d" % cost
+	var reason := "Reach farm level %d to place." % int(Career.BUILDINGS[kind].level) if not unlocked else ("Yard full." if not room else ("Builders busy." if career.builders_available() == 0 else ("Need %d more coins." % (cost-career.coins) if career.coins < cost else "Choose a spot on the farm.")))
+	plan_edit_status.text = "Build: %d coins · %s Saving is free." % [cost,reason]
 	if not focus_id.is_empty():
 		var focused := plan_edit_controls.find_child(focus_id,true,false) as Button
 		if focused != null and not focused.disabled:
 			focused.grab_focus()
 
-func _save_build_plan_draft() -> void:
+func _save_build_plan_draft(place: bool = false) -> void:
+	var kind := str(plan_draft.kind)
+	var cost := career.building_quote(kind,plan_draft.modules)
+	if place and (career.level() < int(Career.BUILDINGS[kind].level) or career.coins < cost or career.builders_available() == 0 or _first_free_build_slot() < 0):
+		_refresh_build_plan_editor()
+		return
+	var title := str(plan_draft.name).strip_edges()
+	if title.is_empty() and plan_edit_index < 0:
+		var base := str(Career.BUILDINGS[kind].name)
+		title = base
+		var suffix := 2
+		while _build_plan_name_exists(title):
+			title = "%s %d" % [base,suffix]
+			suffix += 1
 	var note: String
 	if plan_edit_index >= 0:
-		note = career.update_build_plan(plan_edit_index,str(plan_draft.kind),plan_draft.modules,str(plan_draft.paint),int(plan_draft.rotation),str(plan_draft.name))
+		note = career.update_build_plan(plan_edit_index,kind,plan_draft.modules,str(plan_draft.paint),int(plan_draft.rotation),title)
 	else:
-		note = career.save_build_design(str(plan_draft.kind),plan_draft.modules,str(plan_draft.paint),int(plan_draft.rotation),str(plan_draft.name))
+		note = career.save_build_design(kind,plan_draft.modules,str(plan_draft.paint),int(plan_draft.rotation),title)
 	if note not in ["Building plan saved.","Building plan updated."]:
 		plan_edit_status.text = note
 		return
 	career.save_game()
 	var target := plan_edit_target
+	var saved: Dictionary = {}
+	if place:
+		var index := plan_edit_index if plan_edit_index >= 0 else career.build_plans.size()-1
+		saved = career.build_plans[index].duplicate(true)
 	_close_workshop()
-	_open_build_plans(target)
+	if place:
+		_start_placement(kind,false,-1,target,saved)
+	else:
+		_open_build_plans(target)
+
+func _build_plan_name_exists(title: String) -> bool:
+	for plan in career.build_plans:
+		if str(plan.name).to_lower() == title.to_lower():
+			return true
+	return false
 
 func _open_build_paint(slot: int) -> void:
 	var index := career.slot_building(slot)
