@@ -5,6 +5,8 @@ extends RefCounted
 const Models := preload("res://farm_models.gd")
 static var meshes: Dictionary = {}
 static var finishes: Dictionary = {}
+static var paints: Dictionary = {}
+const PAINT_COLORS := {"slate":"#527278","leaf":"#69934c","ochre":"#c18b32","clay":"#a85e40"}
 
 static func _init_finishes() -> void:
 	if not finishes.is_empty():
@@ -20,8 +22,11 @@ static func _init_finishes() -> void:
 		"blue":Models.material(Color("#348b9a"),0.49,0.48),
 		"amber":Models.material(Color("#d29a38"),0.51,0.45),
 		"green":Models.material(Color("#69934c"),0.60,0.35),
-		"enamel":Models.material(Color("#527278"),0.48,0.58)
+		"enamel":Models.material(Color("#527278"),0.48,0.58),
+		"paint":Models.material(Color(PAINT_COLORS.slate),0.48,0.52)
 	}
+	for key in PAINT_COLORS:
+		paints[key] = finishes.paint if key == "slate" else Models.material(Color(PAINT_COLORS[key]),0.48,0.52)
 
 static func _append(layers: Dictionary, finish: String, shape: Mesh, at: Vector3, rotation: Vector3) -> void:
 	if not layers.has(finish):
@@ -49,7 +54,7 @@ static func _frame(layers: Dictionary, steel: bool) -> void:
 	_box(layers,"enamel" if steel else "wood",Vector3(0.258,0.12,0.258),Vector3(0,-0.025,0))
 	# Side rails and a recessed service plate make the frame readable from above.
 	for side in [-1,1]:
-		_box(layers,"steel",Vector3(0.265,0.035,0.027),Vector3(0,0.044,side*0.112))
+		_box(layers,"paint",Vector3(0.265,0.035,0.027),Vector3(0,0.044,side*0.112))
 		_box(layers,"dark",Vector3(0.023,0.035,0.205),Vector3(side*0.119,-0.061,0))
 		for end in [-1,1]:
 			_cylinder(layers,"brass",0.012,0.012,Vector3(end*0.102,0.065,side*0.112),Vector3.ZERO,-1,6)
@@ -129,9 +134,13 @@ static func part_mesh(category: String, choice: int) -> ArrayMesh:
 	meshes[key] = mesh
 	return mesh
 
-static func instance(parent: Node3D, category: String, choice: int, at: Vector3) -> MeshInstance3D:
+static func instance(parent: Node3D, category: String, choice: int, at: Vector3, paint: String = "slate") -> MeshInstance3D:
 	var visual := MeshInstance3D.new()
 	visual.mesh = part_mesh(category,choice)
+	if category == "frame" and paints.has(paint):
+		for surface in range(visual.mesh.get_surface_count()):
+			if visual.mesh.surface_get_material(surface) == finishes.paint:
+				visual.set_surface_override_material(surface,paints[paint])
 	visual.position = at
 	parent.add_child(visual)
 	return visual

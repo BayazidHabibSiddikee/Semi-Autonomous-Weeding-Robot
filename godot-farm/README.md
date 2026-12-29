@@ -81,6 +81,11 @@ Players can build by hand, return to farming for more coins, or open buyer jobs
 and saved products. Modal menus keep controller focus inside the menu and
 restore the previous farm control when closed.
 
+In **Design options**, choose Slate, Leaf, Ochre or Clay for the frame rails.
+Paint is free and saved per design. Changing paint preserves the drive test;
+use **Update farm machine** to apply it to an already deployed rover. Copies
+inherit the paint and can be recolored independently.
+
 The workshop opens with Water, Harvest and Seed jobs. Switching jobs previews
 the starter layout without spending coins. Buy the shown starter kit or build
 by hand through the frame, wheels, sensor and tool steps. Tap a dot on the 3D
@@ -123,7 +128,7 @@ Choose Finish rover work now to complete
 the queue immediately. Deploy up to three designs at once with **Build another
 rover**. The first deployed rover with the matching tool handles a job. Tap a
 parked rover to open its design, change its priority or remove it from the farm.
-Editing a verified design
+Editing the parts or program of a verified design
 requires another drive test before it can work again. Deleting a design refunds
 its parts. Existing version 2 saves migrate to the design library.
 

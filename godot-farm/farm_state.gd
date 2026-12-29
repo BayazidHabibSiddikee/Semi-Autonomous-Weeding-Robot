@@ -34,6 +34,7 @@ const WEATHER_NAMES := ["Clear","Rain","Hot and dry"]
 const WEATHER_CYCLE := [[0,0,1,0,2,1,0],[0,2,0,1,0,2,1],[0,1,0,0,1,0,1]]
 const RAIN := 1
 const HOT := 2
+const PAINTS := ["slate","leaf","ochre","clay"]
 const PARTS := {
 	"frame": [{"name":"Timber frame","cost":8,"mass":12.0}, {"name":"Steel frame","cost":16,"mass":20.0}],
 	"drive": [{"name":"Small wheels","cost":6,"mass":4.0}, {"name":"Wide wheels","cost":10,"mass":7.0}],
@@ -1005,7 +1006,7 @@ func duplicate_design() -> String:
 	next_design_id += 1
 	coins -= cost
 	designs.append({"id":id,"name":("%s copy" % source_name).left(32),
-		"assembly":copied_parts,"controller":controller,"program":copied_program})
+		"assembly":copied_parts,"controller":controller,"program":copied_program,"paint":design_paint(active_design_id)})
 	select_design(id)
 	return "Design copied for %d coins. Customize and test the new rover." % cost
 
@@ -1017,6 +1018,27 @@ func rename_design(value: String) -> void:
 		if int(design.id) == active_design_id:
 			design.name = clean
 			return
+
+func clean_paint(value: Variant) -> String:
+	return str(value) if str(value) in PAINTS else "slate"
+
+func design_paint(id: int) -> String:
+	for design in designs:
+		if int(design.id) == id:
+			return clean_paint(design.get("paint","slate"))
+	return "slate"
+
+func set_design_paint(value: String) -> void:
+	if not value in PAINTS:
+		return
+	for design in designs:
+		if int(design.id) == active_design_id:
+			design.paint = value
+			return
+
+func deployed_paint(id: int) -> String:
+	var snapshot: Dictionary = fleet_snapshots.get(str(id),{})
+	return clean_paint(snapshot.get("paint","slate"))
 
 func delete_design() -> void:
 	_sync_design()
@@ -1136,7 +1158,7 @@ func can_deploy() -> bool:
 
 func deployment_matches() -> bool:
 	var snapshot: Dictionary = fleet_snapshots.get(str(active_design_id),{})
-	return not snapshot.is_empty() and str(snapshot.get("verified","")) == _signature(assembly,controller,program)
+	return not snapshot.is_empty() and str(snapshot.get("verified","")) == _signature(assembly,controller,program) and deployed_paint(active_design_id) == design_paint(active_design_id)
 
 func deploy_design() -> String:
 	if not can_deploy():
@@ -1150,7 +1172,7 @@ func deploy_design() -> String:
 		fleet_ids.append(active_design_id)
 	fleet_snapshots[str(active_design_id)] = {
 		"assembly":assembly.duplicate(true),"controller":controller,
-		"program":program.duplicate(),"verified":_signature(assembly,controller,program)}
+		"program":program.duplicate(),"verified":_signature(assembly,controller,program),"paint":design_paint(active_design_id)}
 	lesson_event("deploy")
 	deployed_design_id = int(fleet_ids[0])
 	return "Farm rover updated." if updating else "Rover deployed. Its tool can now work selected plots."
@@ -1258,7 +1280,7 @@ func load_game() -> void:
 					valid = false
 					break
 				ids.append(int(record.id))
-				loaded_designs.append({"id":int(record.id),"name":str(record.get("name","Rover")).strip_edges().left(32),"assembly":record.assembly,"controller":"eco" if record.get("controller") == "eco" else "steady","verified":str(record.get("verified","")).left(2000),"program":clean_program(record.get("program",DEFAULT_PROGRAM))})
+				loaded_designs.append({"id":int(record.id),"name":str(record.get("name","Rover")).strip_edges().left(32),"assembly":record.assembly,"controller":"eco" if record.get("controller") == "eco" else "steady","verified":str(record.get("verified","")).left(2000),"program":clean_program(record.get("program",DEFAULT_PROGRAM)),"paint":clean_paint(record.get("paint","slate"))})
 			selected = int(data.get("active_design_id",0))
 			if not selected in ids:
 				valid = false
@@ -1335,7 +1357,7 @@ func load_game() -> void:
 						continue
 					fleet_ids.append(int(id))
 					fleet_snapshots[str(int(id))] = {"assembly":snapshot.assembly.duplicate(true),
-						"controller":profile,"program":blocks,"verified":signature}
+						"controller":profile,"program":blocks,"verified":signature,"paint":clean_paint(snapshot.get("paint","slate"))}
 		deployed_design_id = int(fleet_ids[0]) if not fleet_ids.is_empty() else 0
 		for design in designs:
 			if int(design.id) == selected:

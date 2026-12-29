@@ -2415,6 +2415,46 @@ func _workshop_note(note: String) -> void:
 	if is_instance_valid(workshop_feedback):
 		workshop_feedback.text = note
 
+func _add_paint_picker(parent: Container) -> void:
+	var caption := _catalog_label("")
+	parent.add_child(caption)
+	var row := HFlowContainer.new()
+	parent.add_child(row)
+	_fill_paint_choices(row,caption)
+
+func _fill_paint_choices(row: Container, caption: Label) -> void:
+	_clear(row)
+	var selected_paint: String = career.design_paint(career.active_design_id)
+	caption.text = "Frame paint · %s" % selected_paint.capitalize()
+	for key in Career.PAINTS:
+		var swatch := _button(str(key).capitalize())
+		swatch.add_theme_font_size_override("font_size",15)
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color(RoverParts.PAINT_COLORS[key]).lerp(Color.WHITE,0.55)
+		style.set_corner_radius_all(8)
+		style.content_margin_left = 10
+		style.content_margin_right = 10
+		style.content_margin_top = 7
+		style.content_margin_bottom = 7
+		if key == selected_paint:
+			style.border_color = Color("#765b23")
+			style.set_border_width_all(3)
+		for state in ["normal","hover","pressed"]:
+			swatch.add_theme_stylebox_override(state,style)
+		swatch.pressed.connect(func() -> void:
+			career.set_design_paint(str(key))
+			career.save_game()
+			if quick_builder:
+				_fill_workshop()
+			else:
+				_fill_paint_choices(row,caption)
+				_refresh_model_preview()
+				var selected := _find_page_button(row,str(key).capitalize())
+				if selected != null:
+					selected.grab_focus()
+		)
+		row.add_child(swatch)
+
 func _build_design_library() -> void:
 	_clear(design_library)
 	var row := HBoxContainer.new()
@@ -2489,6 +2529,7 @@ func _build_design_library() -> void:
 	name_edit.text_submitted.connect(func(_value: String) -> void: commit_name.call())
 	edit_row.add_child(name_edit)
 	edit_row.add_child(save_name)
+	_add_paint_picker(details)
 	var remove_row := HBoxContainer.new()
 	details.add_child(remove_row)
 	var remove := _button("Delete design")
@@ -3358,6 +3399,7 @@ func _fill_finished_machine(help: Label) -> void:
 	save_name.pressed.connect(commit)
 	name_edit.text_submitted.connect(func(_value: String) -> void: commit.call())
 	name_row.add_child(save_name)
+	_add_paint_picker(workshop_controls)
 	var customize := _button("Customize shape")
 	customize.pressed.connect(func() -> void:
 		quick_customizing = true
@@ -3967,8 +4009,9 @@ func _clear_pointer() -> void:
 	pointer_build_slot = -1
 	dragging_building = false
 
-func _rover_visual(parent: Node3D, supplied_parts: Array = []) -> void:
+func _rover_visual(parent: Node3D, supplied_parts: Array = [], paint: String = "") -> void:
 	var parts: Array = supplied_parts if not supplied_parts.is_empty() else career.assembly
+	var finish: String = paint if not paint.is_empty() else career.design_paint(career.active_design_id)
 	for part in parts:
 		var at := Vector3((int(part.x)-2)*0.28,0,(int(part.z)-1)*0.28)
 		if part.category == "drive":
@@ -3984,7 +4027,7 @@ func _rover_visual(parent: Node3D, supplied_parts: Array = []) -> void:
 			elif parent == work_rover:
 				work_wheels.append(wheel)
 		else:
-			RoverParts.instance(parent,str(part.category),int(part.choice),at)
+			RoverParts.instance(parent,str(part.category),int(part.choice),at,finish)
 
 func _fleet_park(index: int) -> Vector3:
 	return ROVER_PARK + Vector3.RIGHT * FLEET_SPACING * index
@@ -4000,7 +4043,7 @@ func _draw_rover_preview(except_id: int = 0) -> void:
 		var preview := Node3D.new()
 		preview.position = park
 		rover_root.add_child(preview)
-		_rover_visual(preview,parts)
+		_rover_visual(preview,parts,career.deployed_paint(id))
 		var tag := Label3D.new()
 		tag.text = career.design_name(id).left(12)
 		tag.font_size = 28
@@ -4043,7 +4086,7 @@ func _start_farm_work(kind: int, index: int) -> void:
 	work_rover = Node3D.new()
 	work_rover.position = work_park
 	rover_root.add_child(work_rover)
-	_rover_visual(work_rover,career.deployed_parts(id))
+	_rover_visual(work_rover,career.deployed_parts(id),career.deployed_paint(id))
 	work_index = index
 	work_kind = kind
 	work_done = false
