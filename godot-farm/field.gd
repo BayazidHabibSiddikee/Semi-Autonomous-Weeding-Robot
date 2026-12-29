@@ -205,6 +205,8 @@ var guided := true
 var quick_builder := true
 var quick_tool_choice := 0
 var quick_kit_options := false
+var quick_kit_tools := false
+var quick_kit_extra_tools: Array[int] = []
 var quick_part_choices := {"frame":0,"drive":0,"sensor":0}
 var quick_customizing := false
 var quick_swap_mode := false
@@ -4539,6 +4541,8 @@ func _open_workshop(show_landing: bool = true) -> void:
 	quick_rover_picker = false
 	quick_hub = true
 	quick_kit_options = false
+	quick_kit_tools = false
+	quick_kit_extra_tools.clear()
 	quick_contracts = false
 	quick_sale = false
 	quick_options = false
@@ -5212,7 +5216,7 @@ func _refresh_model_preview() -> void:
 	if not is_instance_valid(preview_pivot) or not is_instance_valid(preview_view):
 		return
 	_clear(preview_pivot)
-	var preview_parts: Array = career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor)) if quick_hub and career.assembly.is_empty() else career.assembly
+	var preview_parts: Array = career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools) if quick_hub and career.assembly.is_empty() else career.assembly
 	_rover_visual(preview_pivot,preview_parts)
 	_draw_snap_markers()
 	var extent := 0.32
@@ -5616,6 +5620,8 @@ func _fill_machine_hub() -> void:
 		fresh.pressed.connect(func() -> void:
 			if career.new_design():
 				quick_hub = true
+				quick_kit_extra_tools.clear()
+				quick_kit_tools = false
 				career.save_game()
 				_fill_workshop()
 		)
@@ -5654,6 +5660,7 @@ func _fill_machine_hub() -> void:
 				choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 			choice.pressed.connect(func() -> void:
 				quick_tool_choice = i
+				quick_kit_extra_tools.erase(i)
 				_fill_workshop()
 			)
 			card.add_child(choice)
@@ -5662,9 +5669,33 @@ func _fill_machine_hub() -> void:
 			"Harvest claw · collects ripe crops.",
 			"Seed hopper · plants affordable empty plots."]
 		studio_intro.add_child(_catalog_label(descriptions[quick_tool_choice]))
-		var profile: Dictionary = career.rover_profile(career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor)),career.controller)
+		var extra := _button("Hide extra tools" if quick_kit_tools else "Add tools · %d/3 selected" % (1+quick_kit_extra_tools.size()))
+		extra.pressed.connect(func() -> void:
+			quick_kit_tools = not quick_kit_tools
+			_fill_workshop()
+		)
+		studio_intro.add_child(extra)
+		if quick_kit_tools:
+			studio_intro.add_child(_catalog_label("Each extra tool adds a frame socket and its cost to the preview."))
+			for tool in range(Career.PARTS.tool.size()):
+				if tool == quick_tool_choice:
+					continue
+				var toggle := CheckButton.new()
+				toggle.text = str(Career.PARTS.tool[tool].name)
+				toggle.button_pressed = tool in quick_kit_extra_tools
+				toggle.add_theme_color_override("font_color",Color("#203829"))
+				toggle.toggled.connect(func(enabled: bool) -> void:
+					if enabled and not tool in quick_kit_extra_tools:
+						quick_kit_extra_tools.append(tool)
+						quick_kit_extra_tools.sort()
+					elif not enabled:
+						quick_kit_extra_tools.erase(tool)
+					_fill_workshop()
+				)
+				studio_intro.add_child(toggle)
+		var profile: Dictionary = career.rover_profile(career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools),career.controller)
 		studio_intro.add_child(_catalog_label("%.0f kg · %.1f m/s² · Frame load %.0f/%.0f kg" % [profile.mass,profile.acceleration,profile.payload,profile.capacity]))
-		var cost: int = career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor))
+		var cost: int = career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 		if bool(profile.overloaded):
 			studio_intro.add_child(_catalog_label("The frame cannot carry these parts. Choose a stronger frame or lighter wheels."))
 			for fix in ["frame","drive"]:
@@ -5673,10 +5704,10 @@ func _fill_machine_hub() -> void:
 					continue
 				var frame := choice if fix == "frame" else int(quick_part_choices.frame)
 				var drive := choice if fix == "drive" else int(quick_part_choices.drive)
-				var candidate := career.starter_blueprint(quick_tool_choice,frame,drive,int(quick_part_choices.sensor))
+				var candidate := career.starter_blueprint(quick_tool_choice,frame,drive,int(quick_part_choices.sensor),quick_kit_extra_tools)
 				if bool(career.rover_profile(candidate,career.controller).overloaded):
 					continue
-				var fix_cost := career.starter_rover_cost(quick_tool_choice,frame,drive,int(quick_part_choices.sensor))
+				var fix_cost := career.starter_rover_cost(quick_tool_choice,frame,drive,int(quick_part_choices.sensor),quick_kit_extra_tools)
 				var fix_button := _button("Use %s · %d total" % [Career.PARTS[fix][choice].name,fix_cost])
 				fix_button.pressed.connect(func() -> void:
 					quick_part_choices[fix] = choice
@@ -5687,10 +5718,12 @@ func _fill_machine_hub() -> void:
 		kit.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		kit.disabled = career.coins < cost or bool(profile.overloaded)
 		kit.pressed.connect(func() -> void:
-			var note: String = career.starter_rover(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor))
+			var note: String = career.starter_rover(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 			if not career.assembly.is_empty():
 				quick_hub = false
 				quick_kit_options = false
+				quick_kit_tools = false
+				quick_kit_extra_tools.clear()
 			career.save_game()
 			_fill_workshop()
 			_workshop_note(note)
@@ -5893,6 +5926,8 @@ func _fill_buyer_contracts() -> void:
 	build.pressed.connect(func() -> void:
 		if career.assembly.is_empty() or career.new_design():
 			quick_tool_choice = int(spec.tool)
+			quick_kit_extra_tools.clear()
+			quick_kit_tools = false
 			quick_contracts = false
 			quick_hub = true
 			career.save_game()

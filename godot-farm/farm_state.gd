@@ -1940,30 +1940,42 @@ func delete_design() -> void:
 	program = clean_program(first.get("program",DEFAULT_PROGRAM))
 
 ## Preview a configurable rover without spending coins or changing the draft.
-func starter_blueprint(tool: int, frame: int = 0, drive: int = 0, sensor: int = 0) -> Array:
+func starter_blueprint(tool: int, frame: int = 0, drive: int = 0, sensor: int = 0, extras: Array = []) -> Array:
 	if tool < 0 or tool >= PARTS.tool.size() or frame < 0 or frame >= PARTS.frame.size() or drive < 0 or drive >= PARTS.drive.size() or sensor < 0 or sensor >= PARTS.sensor.size():
 		return []
-	return [
+	var tools: Array = [tool]
+	for extra in extras:
+		if not extra is int or extra < 0 or extra >= PARTS.tool.size():
+			return []
+		if not extra in tools:
+			tools.append(extra)
+	var parts: Array = [
 		{"category":"frame","choice":frame,"x":2,"z":1},
 		{"category":"drive","choice":drive,"x":2,"z":0},
-		{"category":"drive","choice":drive,"x":2,"z":2},
-		{"category":"sensor","choice":sensor,"x":2,"z":1},
-		{"category":"tool","choice":tool,"x":2,"z":1}]
+		{"category":"drive","choice":drive,"x":2,"z":2}]
+	# Each extra tool gets its own frame socket beside the center frame.
+	var sockets := [2,1,3]
+	for i in range(1,tools.size()):
+		parts.append({"category":"frame","choice":frame,"x":sockets[i],"z":1})
+	parts.append({"category":"sensor","choice":sensor,"x":2,"z":1})
+	for i in range(tools.size()):
+		parts.append({"category":"tool","choice":tools[i],"x":sockets[i],"z":1})
+	return parts
 
-func starter_rover_cost(tool: int, frame: int = 0, drive: int = 0, sensor: int = 0) -> int:
-	var parts := starter_blueprint(tool,frame,drive,sensor)
+func starter_rover_cost(tool: int, frame: int = 0, drive: int = 0, sensor: int = 0, extras: Array = []) -> int:
+	var parts := starter_blueprint(tool,frame,drive,sensor,extras)
 	var cost := 0
 	for part in parts:
 		cost += part_price(str(part.category),int(part.choice),int(part.x),int(part.z))
 	return cost
 
-func starter_rover(tool: int, frame: int = 0, drive: int = 0, sensor: int = 0) -> String:
-	var parts := starter_blueprint(tool,frame,drive,sensor)
+func starter_rover(tool: int, frame: int = 0, drive: int = 0, sensor: int = 0, extras: Array = []) -> String:
+	var parts := starter_blueprint(tool,frame,drive,sensor,extras)
 	if parts.is_empty() or not assembly.is_empty():
 		return "Choose an empty design and valid components."
 	if bool(rover_profile(parts,controller).overloaded):
 		return "The frame cannot carry these parts. Choose a stronger frame or lighter wheels."
-	var cost := starter_rover_cost(tool,frame,drive,sensor)
+	var cost := starter_rover_cost(tool,frame,drive,sensor,extras)
 	if coins < cost:
 		return "Need %d more coins for the rover." % (cost-coins)
 	var balance := coins
