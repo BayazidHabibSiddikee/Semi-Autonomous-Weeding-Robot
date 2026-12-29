@@ -30,7 +30,7 @@ import FarmPath from './FarmPath';
 import FarmDock from './FarmDock';
 import FarmStudio from './FarmStudio';
 import { FarmGamepadNavigator } from './FarmGamepadNavigator';
-import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, yardPositions, nearestYard, nextYardSpot, linkedYard, snapYard, snapClearYard, yardPartnerNeighbor, yardPartnerKind, fieldServiceLinked, type YardPoint } from '../game/farmYard';
+import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, yardPositions, nearestYard, nextYardSpot, linkedYard, snapYard, snapClearYard, yardPartnerNeighbor, yardPartnerKind, fieldServiceRoutes, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
 import { applyFarmAction, buildingEditQuote, buildersAvailable, seedQuote, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
@@ -1326,7 +1326,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <p className="text-xs text-[#536444]">{ft('Green markers show clear building centers. Rotate to update them.')}</p>
           {partner && <p role="status"
             className={'rounded-lg p-2 text-sm font-bold '+(route && valid?'bg-[#dce8bc]':'bg-[#e0e8c8]')}>
-            {route && valid ? ft(service?'Shared service route · saves up to 1 upkeep coin per day.':'Transfer route linked · saves 1 coin per crate in processing.') :
+            {route && valid ? ft(service?'Shared service route · each independent pair saves 1 upkeep coin per day.':'Transfer route linked · saves 1 coin per crate in processing.') :
               ft(`Place near a ${BUILDINGS[partner as BuildingKind].name.toLowerCase()} to save ${service?'upkeep':'processing'} coins.`)}
           </p>}
           {(!route || !valid) && partner &&
@@ -1440,7 +1440,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         {selectedBuilding.level>0 && <p className="mt-1 text-sm">{ft(BUILD_EFFECTS[selectedBuilding.kind][selectedBuilding.level-1])}</p>}
         {yardPartnerKind(selectedBuilding.kind) && <p className="mt-1 text-sm font-bold text-[#36543a]">
           {yardPartnerNeighbor(view.buildings,selectedBuilding) ? ft(selectedBuilding.kind==='irrigation' || selectedBuilding.kind==='harvest'
-            ?'Shared service route · saves up to 1 upkeep coin per day.':'Transfer route linked · saves 1 coin per crate in processing.') :
+            ?'Shared service route · each independent pair saves 1 upkeep coin per day.':'Transfer route linked · saves 1 coin per crate in processing.') :
             ft(`Place near a ${BUILDINGS[yardPartnerKind(selectedBuilding.kind) as BuildingKind].name.toLowerCase()} to save coins.`)}
         </p>}
         {projectQuote(selectedBuilding) && <p className="mt-2 text-sm font-bold" role="status">
@@ -1738,7 +1738,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             <p>Today’s upkeep · {farmExpenses(c).today} coins</p>
             <p>Daily · {farmExpenses(c).daily} coins</p>
             <p>Monthly · +{farmExpenses(c).monthly} coins on day {farmExpenses(c).nextMonthly}</p>
-            {fieldServiceLinked(c.buildings) && <p className="font-bold text-[#36543a]">{ft('Shared service route')} · {ft('up to 1 coin saved per day')}</p>}
+            {fieldServiceRoutes(view.buildings)>0 && <p className="font-bold text-[#36543a]">{ft('Shared service routes')} · {fieldServiceRoutes(view.buildings)} {ft('coins saved per day before minimum upkeep')}</p>}
             <p>Crop sales tax · {farmExpenses(c).tax}%</p>
           </div>
           <p>Next level: {level(c)<7?`${c.sales}/${LEVELS[level(c)]} crates`:'Maximum level'}</p>

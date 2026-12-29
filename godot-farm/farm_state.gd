@@ -591,7 +591,7 @@ func upkeep_today() -> int:
 	var extra_stations := maxi(0,building_count("irrigation")-1)
 	var solar := module_count(["solar"])
 	var reduction := minf(0.80,0.10*extra_stations + 0.08*solar)
-	var route_saving := 1 if field_service_linked() else 0
+	var route_saving := field_service_routes()
 	return maxi(1,mini(upkeep-solar,ceili(float(upkeep)*(1.0-reduction)))-route_saving)
 
 func advance_day() -> String:
@@ -1782,8 +1782,25 @@ func yard_link_neighbor(kind: String, point: Vector2, ignore_slot: int = -1) -> 
 	return -1
 
 func field_service_linked() -> bool:
+	return field_service_routes() > 0
+
+## Match independent crews so no station or shed is counted twice.
+func field_service_routes() -> int:
+	var matched: Dictionary = {}
 	for building in buildings:
-		if str(building.kind) == "irrigation" and int(building.level) > 0 and yard_link_neighbor("irrigation",building_position(int(building.slot)),int(building.slot)) >= 0:
+		if str(building.kind) == "irrigation" and int(building.level) > 0:
+			_match_field_service(building,{},matched)
+	return matched.size()
+
+func _match_field_service(station: Dictionary, seen: Dictionary, matched: Dictionary) -> bool:
+	var point := building_position(int(station.slot))
+	for shed in buildings:
+		var slot := int(shed.slot)
+		if str(shed.kind) != "harvest" or int(shed.level) <= 0 or seen.has(slot) or building_position(slot).distance_to(point) > LOGISTICS_DISTANCE:
+			continue
+		seen[slot] = true
+		if not matched.has(slot) or _match_field_service(matched[slot],seen,matched):
+			matched[slot] = station
 			return true
 	return false
 

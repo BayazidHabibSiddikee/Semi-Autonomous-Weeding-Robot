@@ -1,6 +1,6 @@
 import rules from '../../godot-farm/farm_rules.json';
 import { isRoverPart, layoutIssue, layoutReady, partCost, starterLayout, roverJobOrder, type RoverPart } from './roverLayout';
-import { fieldServiceLinked, nearestYard, snapYard, workshopLinked, yardValid, type YardPoint } from './farmYard';
+import { fieldServiceRoutes, nearestYard, snapYard, workshopLinked, yardValid, type YardPoint } from './farmYard';
 import { cleanBlocks, validBlocks, roverProfile, roverSignature, previewRun, type Block, type Controller } from './roverProgram';
 import { guideStage } from './farmGuide';
 import { BUILD_MODULES, BUILD_PAINTS, validModules, type BuildPlan } from './buildingCatalog';
@@ -133,7 +133,7 @@ export function upkeep(c: FarmCareer): number {
   const stations = Math.max(0, c.buildings.filter(b => b.kind === 'irrigation' && b.level > 0).length - 1);
   const solar = c.buildings.filter(b => b.level > 0 && b.modules?.includes('solar')).length;
   return Math.max(1, Math.min(base - solar, Math.ceil(base * (1 - Math.min(.8, .1 * stations + .08 * solar))))
-    - (fieldServiceLinked(c.buildings)?1:0));
+    - fieldServiceRoutes(c.buildings));
 }
 export const weather = (c: FarmCareer, day = c.day) => rules.weather[REGIONS.indexOf(c.region)][(day - 1) % 7];
 

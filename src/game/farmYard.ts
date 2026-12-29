@@ -22,7 +22,26 @@ export function serviceNeighbor(buildings:LogisticsBuilding[],building:Logistics
     Math.hypot(yardCenter(b)[0]-x,yardCenter(b)[1]-z)<=LOGISTICS_DISTANCE);
 }
 export function fieldServiceLinked(buildings:LogisticsBuilding[]):boolean {
-  return buildings.some(b=>b.kind==='irrigation' && !!serviceNeighbor(buildings,b));
+  return fieldServiceRoutes(buildings)>0;
+}
+/** Count independent crew routes. Each station or shed can serve one pair. */
+export function fieldServiceRoutes(buildings:LogisticsBuilding[]):number {
+  const stations=buildings.filter(b=>b.kind==='irrigation' && b.level>0);
+  const sheds=buildings.filter(b=>b.kind==='harvest' && b.level>0);
+  const matched=new Map<number,LogisticsBuilding>();
+  function connect(station:LogisticsBuilding,seen:Set<number>):boolean {
+    const [x,z]=yardCenter(station);
+    for(const shed of sheds) {
+      const [sx,sz]=yardCenter(shed);
+      if(seen.has(shed.slot) || Math.hypot(sx-x,sz-z)>LOGISTICS_DISTANCE) continue;
+      seen.add(shed.slot);
+      const prior=matched.get(shed.slot);
+      if(!prior || connect(prior,seen)) {matched.set(shed.slot,station);return true;}
+    }
+    return false;
+  }
+  for(const station of stations) connect(station,new Set());
+  return matched.size;
 }
 export function yardPartnerNeighbor(buildings:LogisticsBuilding[],building:LogisticsBuilding):LogisticsBuilding|undefined {
   return logisticsNeighbor(buildings,building) ?? serviceNeighbor(buildings,building);

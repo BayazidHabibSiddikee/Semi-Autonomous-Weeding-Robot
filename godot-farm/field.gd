@@ -4323,7 +4323,7 @@ func _update_hud(note: String = "") -> void:
 			if not pending and kind in ["workshop","silo"] and career.logistics_neighbor(kind,career.building_position(selected_building_slot),selected_building_slot) >= 0:
 				message.text += " · Transfer route linked"
 			if not pending and kind in ["irrigation","harvest"] and career.yard_link_neighbor(kind,career.building_position(selected_building_slot),selected_building_slot) >= 0:
-				message.text += " · Shared service saves up to 1 upkeep/day"
+				message.text += " · %d shared routes · %d upkeep saved/day before minimum" % [career.field_service_routes(),career.field_service_routes()]
 			if not pending and current > 0 and kind == "irrigation" and career.plots.count("planted") > 0:
 				action.text = "Water · %d plots" % career.plots.count("planted")
 				building_manage_button.visible = true
@@ -7675,7 +7675,7 @@ func _draw_placement() -> void:
 		build_hint.text += "\nTransfer route linked · saves 1 coin per crate." if neighbor >= 0 else "\nPlace near a workshop or silo to save processing coins."
 	elif valid and build_kind in ["irrigation","harvest"]:
 		var neighbor := career.yard_link_neighbor(build_kind,build_position,build_source_slot if build_moving else -1)
-		build_hint.text += "\nShared service route · saves up to 1 upkeep/day when ready." if neighbor >= 0 else "\nPlace near a %s to share daily service costs." % str(Career.BUILDINGS[career.yard_link_partner(build_kind)].name).to_lower()
+		build_hint.text += "\nShared service · each independent pair saves 1 upkeep/day." if neighbor >= 0 else "\nPlace near a %s to share daily service costs." % str(Career.BUILDINGS[career.yard_link_partner(build_kind)].name).to_lower()
 	placement_marker.position = _yard_world(build_position)
 	placement_marker.rotation.y = float(build_rotation)*PI/2.0
 	var marker := placement_marker.get_child(0) as MeshInstance3D
