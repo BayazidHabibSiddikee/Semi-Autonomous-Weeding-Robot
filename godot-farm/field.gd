@@ -121,6 +121,7 @@ var building_manage_button: Button
 var yard_palette: HBoxContainer
 var pinned_yard_button: Button
 var custom_yard_button: Button
+var yard_tools_row: HBoxContainer
 var yard_palette_buttons: Dictionary = {}
 var building_upgrade_button: Button
 var controller_device := -1
@@ -1691,11 +1692,18 @@ func _create_yard_palette(parent: Container) -> void:
 	pinned_yard_button.pressed.connect(_preview_pinned_yard_plan)
 	pinned_yard_button.hide()
 	parent.add_child(pinned_yard_button)
+	yard_tools_row = HBoxContainer.new()
+	yard_tools_row.hide()
+	parent.add_child(yard_tools_row)
 	custom_yard_button = _button("Design my own building")
+	custom_yard_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	custom_yard_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	custom_yard_button.pressed.connect(_design_at_yard_spot)
-	custom_yard_button.hide()
-	parent.add_child(custom_yard_button)
+	yard_tools_row.add_child(custom_yard_button)
+	var catalog := _button("Catalog")
+	catalog.tooltip_text = "Browse buildings, saved plans and yard management"
+	catalog.pressed.connect(_open_build_catalog.bind(-1,-1,false,null,true))
+	yard_tools_row.add_child(catalog)
 
 func _design_at_yard_spot() -> void:
 	if selected_yard_slot < 0 or driving or farm_working or is_instance_valid(overlay):
@@ -1711,8 +1719,8 @@ func _update_yard_palette() -> void:
 	var visible_now := selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots() and career.level() >= 2
 	visible_now = visible_now and career.yard_position_valid(_selected_yard_point(),0) if visible_now else false
 	yard_palette.visible = visible_now
-	if is_instance_valid(custom_yard_button):
-		custom_yard_button.visible = visible_now
+	if is_instance_valid(yard_tools_row):
+		yard_tools_row.visible = visible_now
 		custom_yard_button.disabled = driving or farm_working or not pending_hint.is_empty()
 	if is_instance_valid(pinned_yard_button):
 		pinned_yard_button.visible = visible_now and career.pinned_plan_index() >= 0
@@ -3746,7 +3754,7 @@ func _update_hud(note: String = "") -> void:
 			action.text = "Find clear spot"
 			return
 		if is_instance_valid(yard_palette) and yard_palette.visible:
-			message.text = "Pick a building to preview it here."
+			message.text = "Pick a building or design one. Tap another yard spot to move the preview."
 			action.text = "All buildings"
 			return
 		var suggestion := _yard_build_suggestion(selected_yard_slot) if not locked else {}
@@ -5015,8 +5023,17 @@ func _draw_buildings() -> void:
 		var strip := Models.box(building_root,Vector3(delta.length(),0.018,0.15),Vector3(middle.x,-0.085,middle.y),route_mat)
 		strip.rotation.y = atan2(-delta.y,delta.x)
 
-## Open the visual catalog directly from the farm.
+## Start building on the map. The catalog remains available from the yard tools.
 func _open_build_hub() -> void:
+	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay):
+		return
+	if career.level() >= 2:
+		var slot := _first_free_build_slot()
+		if slot >= 0:
+			var point := career.available_yard_position(career.yard_center(slot),0)
+			if career.yard_position_valid(point,0):
+				_select_yard_slot(slot,true,point)
+				return
 	_open_build_catalog(-1,-1,false,null,true)
 
 func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1, from_world: bool = false, position: Variant = null, hub: bool = false) -> void:
