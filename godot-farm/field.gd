@@ -159,6 +159,7 @@ var pointer_build_slot := -1
 var dragging_building := false
 var dragging_preview := false
 var preview_drag_offset := Vector3.ZERO
+var preview_drag_recorded := false
 var preview_touch := -1
 var touch_points: Dictionary = {}
 var building_touch := -1
@@ -320,6 +321,8 @@ var build_slot := 0
 var build_position := Vector2.ZERO
 var yard_grid_meshes: Dictionary = {}
 var build_rotation := 0
+var build_position_history: Array[Dictionary] = []
+var build_undo: Button
 var build_paint := "original"
 var build_name := ""
 var build_moving := false
@@ -2639,7 +2642,7 @@ func _open_controls() -> void:
 		"Touch or mouse · Tap a plot to select it. Drag empty ground to pan. Drag a building to move it, then confirm. Pinch or use the wheel to zoom.",
 		"Keyboard · E works the plot, Q selects the next plot, B opens Build, R opens Studio, M opens More. Arrow keys select a plot.",
 		"Controller · A works the plot, X opens Build, Y opens Studio, B opens More. Shoulders cycle plots. The D-pad selects a direction and the left stick pans.",
-		"Placement · E / A places, Esc / B cancels, R / X rotates, Q / Y selects the next spot. In menus use the D-pad and A to select."
+		"Placement · Tap or drag to move. Arrows / D-pad move one grid step. E / A places, Esc / B cancels, R / X rotates, Q / Y finds the next spot. Ctrl+Z / left shoulder undoes a move."
 	]:
 		overlay_body.add_child(_catalog_label(line))
 
@@ -3706,18 +3709,58 @@ func _begin_preview_drag(screen: Vector2) -> bool:
 	if bounds.intersects_ray(origin,direction) == null or not hit is Vector3:
 		return false
 	preview_drag_offset = _yard_world(build_position)-Vector3(hit)
+	preview_drag_recorded = false
 	return true
 
-func _set_build_position(point: Vector3) -> void:
+func _remember_build_position() -> void:
+	build_position_history.append({"position":build_position,"rotation":build_rotation})
+	if build_position_history.size() > 16:
+		build_position_history.pop_front()
+
+func _undo_build_position() -> void:
+	if build_position_history.is_empty() or build_kind.is_empty():
+		return
+	var previous: Dictionary = build_position_history.pop_back()
+	build_position = previous.position
+	build_rotation = int(previous.rotation)
+	_focus_build_position()
+	_draw_placement()
+
+func _set_build_position(point: Vector3, remember: bool = true, snap_to_clear: bool = true) -> bool:
 	var snapped: Vector2 = career.snap_yard(Vector2(point.x,point.z))
 	var ignore := build_source_slot if build_moving else -1
-	if not career.yard_position_valid(snapped,build_rotation,ignore):
+	if snap_to_clear and not career.yard_position_valid(snapped,build_rotation,ignore):
 		var nearby: Vector2 = career.available_yard_position(snapped,build_rotation,ignore)
 		if nearby.distance_to(snapped) <= 0.9 and career.yard_position_valid(nearby,build_rotation,ignore):
 			snapped = nearby
 	if snapped != build_position:
+		if remember:
+			_remember_build_position()
 		build_position = snapped
 		_draw_placement()
+		return true
+	return false
+
+## Move one grid cell in the direction seen on screen. Keep blocked positions
+## visible so a controller player can move through a crowded yard deliberately.
+func _nudge_placement(direction: Vector2) -> void:
+	if build_kind.is_empty():
+		return
+	var origin := _yard_world(build_position)
+	var screen_origin := camera.unproject_position(origin)
+	var best := Vector3.RIGHT
+	var score := -INF
+	for axis: Vector3 in [Vector3.RIGHT,Vector3.LEFT,Vector3.FORWARD,Vector3.BACK]:
+		var screen_axis := (camera.unproject_position(origin+axis)-screen_origin).normalized()
+		var alignment := screen_axis.dot(direction)
+		if alignment > score:
+			score = alignment
+			best = axis
+	var point := origin+best*Career.YARD_GRID
+	point.x = clampf(point.x,-4.5,4.5)
+	point.z = clampf(point.z,-9.75 if career.open_build_slots() > 4 else -6.75,-5.75)
+	if _set_build_position(point,true,false):
+		_focus_build_position()
 
 func _preview_building_at(screen: Vector2, use_drag_offset: bool = false) -> void:
 	var hit: Variant = _ground_at(screen)
@@ -3726,7 +3769,8 @@ func _preview_building_at(screen: Vector2, use_drag_offset: bool = false) -> voi
 	var point: Vector3 = hit
 	if use_drag_offset:
 		point += preview_drag_offset
-	_set_build_position(point)
+	if _set_build_position(point,not use_drag_offset or not preview_drag_recorded) and use_drag_offset:
+		preview_drag_recorded = true
 
 func _apply_farm_camera() -> void:
 	if not is_instance_valid(camera):
@@ -5174,6 +5218,8 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		_clear_yard_selection()
 		_draw_plots()
 	build_kind = kind
+	build_position_history.clear()
+	preview_drag_recorded = false
 	yard_markers_root.hide()
 	build_parts = []
 	build_part_buttons.clear()
@@ -5233,14 +5279,22 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	column.add_child(title_row)
 	build_notice = Label.new()
 	build_notice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	build_notice.clip_text = true
 	build_notice.add_theme_color_override("font_color",Color("#203829"))
 	build_notice.add_theme_font_size_override("font_size",20)
 	title_row.add_child(build_notice)
+	build_undo = _button("Undo")
+	_compact_button(build_undo)
+	build_undo.tooltip_text = "Undo placement move or rotation · Ctrl+Z / left shoulder"
+	build_undo.pressed.connect(_undo_build_position)
+	title_row.add_child(build_undo)
 	var rotate_preview := _button("Rotate")
+	_compact_button(rotate_preview)
 	rotate_preview.tooltip_text = "Rotate the preview · R / controller X"
 	rotate_preview.pressed.connect(_rotate_placement)
 	title_row.add_child(rotate_preview)
 	placement_toggle = _button("Customize")
+	_compact_button(placement_toggle)
 	placement_toggle.visible = not moving
 	placement_toggle.pressed.connect(func() -> void:
 		_set_placement_custom(not placement_custom)
@@ -5274,6 +5328,8 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		link.pressed.connect(func() -> void:
 			var point: Variant = career.linked_yard_position(build_kind,build_rotation,build_source_slot if build_moving else -1,build_position)
 			if point is Vector2:
+				if point != build_position:
+					_remember_build_position()
 				build_position = point
 				_focus_build_position()
 				_draw_placement()
@@ -5381,6 +5437,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 func _rotate_placement() -> void:
 	if build_kind.is_empty():
 		return
+	_remember_build_position()
 	build_rotation = (build_rotation+1)%4
 	var ignore := build_source_slot if build_moving else -1
 	if not career.yard_position_valid(build_position,build_rotation,ignore):
@@ -5430,6 +5487,7 @@ func _cycle_placement() -> void:
 					alternative = point
 					best_distance = distance
 		if best_distance < INF:
+			_remember_build_position()
 			build_position = alternative
 			_focus_build_position()
 			_draw_placement()
@@ -5444,6 +5502,7 @@ func _cycle_placement() -> void:
 	if next.distance_to(build_position) < 0.1:
 		build_hint.text = "This is the only suggested spot. Tap the grid to adjust it."
 		return
+	_remember_build_position()
 	build_position = next
 	_focus_build_position()
 	_draw_placement()
@@ -5495,6 +5554,8 @@ func _draw_placement() -> void:
 		placement_root.add_child(placement_marker)
 		_yard_marker(placement_marker,Vector3.ZERO,"selected",false)
 	var valid := career.yard_position_valid(build_position,build_rotation,build_source_slot if build_moving else -1)
+	if is_instance_valid(build_undo):
+		build_undo.visible = not build_position_history.is_empty()
 	var total := 0 if build_moving else career.building_quote(build_kind,build_parts)
 	var affordable: bool = total >= 0 and career.coins >= total
 	var builder_free := build_moving or career.builders_available() > 0
@@ -5510,7 +5571,7 @@ func _draw_placement() -> void:
 	elif not build_parts.is_empty() and not build_moving:
 		build_hint.text = "Parts %d/%d · %s" % [build_parts.size(),Career.MAX_BUILD_MODULES,build_part_tip]
 	else:
-		build_hint.text = "Tap the yard or drag the preview. Press Place to start construction."
+		build_hint.text = "Tap or drag to move · Arrows / D-pad for small steps. Press Place when ready."
 	if valid and build_kind in ["workshop","silo"]:
 		var neighbor := career.logistics_neighbor(build_kind,build_position,build_source_slot if build_moving else -1)
 		build_hint.text += "\nTransfer route linked · saves 1 coin per crate." if neighbor >= 0 else "\nPlace near a workshop or silo to save processing coins."
@@ -5551,6 +5612,8 @@ func _end_placement(note: String = "Placement cancelled.") -> void:
 		if is_instance_valid(project_bars.get(build_source_slot)):
 			project_bars[build_source_slot].get_parent().show()
 	dragging_preview = false
+	build_position_history.clear()
+	build_undo = null
 	preview_touch = -1
 	building_touch = -1
 	touch_build_slot = -1
@@ -8223,6 +8286,9 @@ func _farm_shortcut(event: InputEvent) -> bool:
 		controller_device = event.device
 	if is_instance_valid(overlay) or not pending_hint.is_empty() or driving:
 		return false
+	if not build_kind.is_empty() and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_Z and (event.ctrl_pressed or event.meta_pressed):
+		_undo_build_position()
+		return true
 	if event is InputEventJoypadButton and event.pressed:
 		var button: JoyButton = event.button_index
 		if plot_group_mode:
@@ -8248,6 +8314,11 @@ func _farm_shortcut(event: InputEvent) -> bool:
 				JOY_BUTTON_X:
 					_rotate_placement()
 				JOY_BUTTON_Y: _cycle_placement()
+				JOY_BUTTON_LEFT_SHOULDER: _undo_build_position()
+				JOY_BUTTON_DPAD_LEFT: _nudge_placement(Vector2.LEFT)
+				JOY_BUTTON_DPAD_RIGHT: _nudge_placement(Vector2.RIGHT)
+				JOY_BUTTON_DPAD_UP: _nudge_placement(Vector2.UP)
+				JOY_BUTTON_DPAD_DOWN: _nudge_placement(Vector2.DOWN)
 				_: return false
 			return true
 		if farm_working and button != JOY_BUTTON_A:
@@ -8286,6 +8357,10 @@ func _farm_shortcut(event: InputEvent) -> bool:
 				KEY_Q: _cycle_placement()
 				KEY_R:
 					_rotate_placement()
+				KEY_LEFT: _nudge_placement(Vector2.LEFT)
+				KEY_RIGHT: _nudge_placement(Vector2.RIGHT)
+				KEY_UP: _nudge_placement(Vector2.UP)
+				KEY_DOWN: _nudge_placement(Vector2.DOWN)
 				_: return false
 			return true
 		if farm_working and event.keycode != KEY_E:
