@@ -10192,10 +10192,17 @@ func _fill_move_controls() -> void:
 const BLOCK_LABELS := {"drive":"Drive 3.5 m","scan":"Scan target","wait":"Wait 0.6 s","work":"Use farm tool","stop":"Stop"}
 
 func _save_program() -> void:
+	# Keep controller focus on the same setting when the editor redraws.
+	var owner := get_viewport().gui_get_focus_owner()
+	var focus_id := str(owner.name) if owner != null else ""
 	career.save_game()
 	_draw_rover_preview()
 	_update_hud()
 	_fill_workshop()
+	if focus_id.begins_with("Behavior_") or focus_id.begins_with("Priority_"):
+		var target := workshop_controls.find_child(focus_id,true,false) as Control
+		if target != null and target.is_visible_in_tree() and target.get_focus_mode_with_override() != Control.FOCUS_NONE:
+			target.grab_focus()
 
 func _leave_program_editor() -> void:
 	program_editing = false
@@ -10237,6 +10244,7 @@ func _set_behavior_preset(preset: String) -> void:
 func _fill_simple_behavior() -> void:
 	workshop_controls.add_child(_catalog_label("Choose how the machine travels and when it uses its tool. Changes require another drive test."))
 	var daily := CheckButton.new()
+	daily.name = "Behavior_Daily"
 	daily.text = "Work automatically each day"
 	daily.button_pressed = career.program.has("work")
 	daily.disabled = not daily.button_pressed and career.program.size() >= 6
@@ -10244,28 +10252,13 @@ func _fill_simple_behavior() -> void:
 	daily.toggled.connect(_set_daily_work)
 	workshop_controls.add_child(daily)
 	if career.program.has("work"):
-		workshop_controls.add_child(_catalog_label("Daily shifts use fuel coins and seed supplies. Move jobs to set their order."))
-		var order: Array = career.design_job_order(career.active_design_id)
-		for index in range(order.size()):
-			var row := HBoxContainer.new()
-			workshop_controls.add_child(row)
-			var label := Label.new()
-			label.text = "%d. %s" % [index+1,str(order[index]).capitalize()]
-			label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			label.add_theme_color_override("font_color",Color("#203829"))
-			row.add_child(label)
-			var up := _button("Up")
-			up.disabled = index == 0
-			up.pressed.connect(func() -> void:
-				career.move_design_job(index,index-1)
-				_save_program()
-			)
-			row.add_child(up)
+		_fill_job_priorities()
 	workshop_controls.add_child(_catalog_label("Travel speed"))
 	var speeds := HBoxContainer.new()
 	workshop_controls.add_child(speeds)
 	for mode in ["steady","eco"]:
 		var speed := _button("Normal" if mode == "steady" else "Slow")
+		speed.name = "Behavior_Speed_" + str(mode)
 		speed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if career.controller == mode:
 			speed.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
@@ -10281,6 +10274,7 @@ func _fill_simple_behavior() -> void:
 	var preset := _behavior_preset()
 	for choice in ["immediate","pause"]:
 		var option := _button("Work now" if choice == "immediate" else "Pause 0.6 s")
+		option.name = "Behavior_Timing_" + str(choice)
 		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if preset == choice:
 			option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
@@ -10301,6 +10295,52 @@ func _fill_simple_behavior() -> void:
 	var back := _button("Back to build")
 	back.pressed.connect(_leave_program_editor)
 	workshop_controls.add_child(back)
+
+## Set the first job directly; the remaining tools retain their relative order.
+func _fill_job_priorities() -> void:
+	var order: Array = career.design_job_order(career.active_design_id)
+	workshop_controls.add_child(_catalog_label("Daily jobs"))
+	workshop_controls.add_child(_catalog_label("Jobs use fuel and seeds. The rover works in this order when funds are limited."))
+	var names := {"water":"Water","harvest":"Harvest","plant":"Seed"}
+	var tools := {"water":0,"harvest":1,"plant":2}
+	for index in range(order.size()):
+		var job := str(order[index])
+		var row := HBoxContainer.new()
+		workshop_controls.add_child(row)
+		var icon := TextureRect.new()
+		icon.texture = load("res://assets/part-tool-%d.png" % int(tools[job])) as Texture2D
+		icon.custom_minimum_size = Vector2(42,36)
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(icon)
+		var label := Label.new()
+		label.text = "%d. %s" % [index+1,names[job]]
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		label.add_theme_color_override("font_color",Color("#203829"))
+		row.add_child(label)
+		if index == 0:
+			var first := _catalog_label("First")
+			row.add_child(first)
+		else:
+			var priority := _button("Do first")
+			priority.name = "Priority_" + job
+			priority.tooltip_text = "Move %s to the front of the daily queue" % names[job]
+			priority.pressed.connect(func() -> void:
+				career.move_design_job(index,0)
+				_save_program()
+				var focused := workshop_controls.find_child("Priority_" + str(order[0]),true,false) as Button
+				if focused != null:
+					focused.grab_focus()
+			)
+			row.add_child(priority)
+			if index > 1:
+				var up := _button("Up")
+				up.pressed.connect(func() -> void:
+					career.move_design_job(index,index-1)
+					_save_program()
+				)
+				row.add_child(up)
 
 func _fill_program_editor() -> void:
 	var title := Label.new()
