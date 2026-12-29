@@ -1,10 +1,15 @@
 import { useEffect, useState } from 'react';
 import { isRoverPart, layoutReady } from '../game/roverLayout';
-import { BLOCK_NAMES, BLOCKS, cleanBlocks, DEFAULT_BLOCKS, previewRun, validBlocks, type Block, type Controller } from '../game/roverProgram';
+import { BLOCK_NAMES, BLOCKS, cleanBlocks, previewRun, validBlocks, type Block, type Controller } from '../game/roverProgram';
 import { designVerified, type FarmCareer } from '../game/sharedFarm';
 
 const btn='min-h-11 rounded-xl bg-[#e5e9d6] px-3 py-2 font-bold text-[#203829] disabled:opacity-40';
 const primary=btn+' !bg-[#edc45e]';
+const presets:{name:string; detail:string; blocks:Block[]}[]=[
+  {name:'Scan and work',detail:'Drive to the target, scan, then use the fitted tool.',blocks:['drive','scan','work','stop']},
+  {name:'Pause and work',detail:'Pause after scanning before using the tool.',blocks:['drive','scan','wait','work','stop']},
+  {name:'Pause before scan',detail:'Settle after driving, then scan and work.',blocks:['drive','wait','scan','work','stop']},
+];
 type Design=FarmCareer['designs'][number];
 type Save=(id:number,blocks:Block[],controller:Controller)=>boolean;
 function Editor({design,disabled,verified,deployed,onSave,onFleet,onOpen3D}: {design:Design;disabled:boolean;verified:boolean;deployed:boolean;
@@ -15,6 +20,7 @@ function Editor({design,disabled,verified,deployed,onSave,onFleet,onOpen3D}: {de
   const [frame,setFrame]=useState(0), [running,setRunning]=useState(false);
   const parts=design.assembly.filter(isRoverPart), valid=validBlocks(blocks);
   const dirty=mode!==design.controller || JSON.stringify(blocks)!==JSON.stringify(cleanBlocks(design.program));
+  const preset=presets.findIndex(p=>JSON.stringify(p.blocks)===JSON.stringify(blocks));
   useEffect(()=>{
     if(!running || !result) return;
     const timer=window.setInterval(()=>setFrame(f=>Math.min(f+2,result.trace.length-1)),100);
@@ -30,15 +36,22 @@ function Editor({design,disabled,verified,deployed,onSave,onFleet,onOpen3D}: {de
   }
   function save(open=false) {if(onSave(design.id,blocks,mode) && open) onOpen3D();}
   return <div className="grid gap-3">
+    <div className="rounded-xl bg-[#e0e8c8] p-3">
+      <p className="font-black">{design.name}</p>
+      <p className="text-sm">{verified && !dirty?'Drive test passed':dirty?'Changes need a new drive test':'Ready for a drive test'}</p>
+    </div>
+    <fieldset><legend className="mb-1 font-black">Choose a job</legend><div className="grid gap-2">
+      {presets.map((p,i)=><button key={p.name} className={(preset===i?primary:btn)+' text-left'} aria-pressed={preset===i}
+        onClick={()=>change([...p.blocks])}>
+        {p.name}<span className="block text-xs font-normal">{p.detail}</span>
+      </button>)}
+      {preset<0 && <p className="text-sm">Custom behavior</p>}
+    </div></fieldset>
     <fieldset><legend className="mb-1 font-black">Travel speed</legend><div className="flex gap-2">
       {(['steady','eco'] as const).map(m=><button key={m} className={mode===m?primary:btn} aria-pressed={mode===m}
         onClick={()=>{reset();setMode(m);}}>{m==='steady'?'Steady':'Eco'}</button>)}
     </div></fieldset>
-    <fieldset><legend className="mb-1 font-black">Behavior</legend><div className="flex flex-wrap gap-2">
-      <button className={btn} onClick={()=>change([...DEFAULT_BLOCKS])}>Scan and work</button>
-      <button className={btn} onClick={()=>change(['drive','scan','wait','work','stop'])}>Pause before work</button>
-    </div></fieldset>
-    <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">Edit blocks</summary>
+    <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">Advanced · edit blocks</summary>
       <div className="mt-2 grid gap-2">
         {blocks.map((b,i)=><div key={i} className="flex flex-wrap items-center gap-1"><span className="mr-auto font-bold">{i+1}. {BLOCK_NAMES[b]}</span>
           {b!=='stop' && <><button className={btn} aria-label={`Move block ${i+1} up`} disabled={i===0} onClick={()=>move(i,-1)}>↑</button>
@@ -49,7 +62,7 @@ function Editor({design,disabled,verified,deployed,onSave,onFleet,onOpen3D}: {de
           onClick={()=>change([...blocks.slice(0,-1),b, 'stop'])}>+ {BLOCK_NAMES[b]}</button>)}</div>
       </div>
     </details>
-    <p className="text-sm">{blocks.map(b=>BLOCK_NAMES[b]).join(' → ')}</p>
+    <p className="text-xs">{blocks.map(b=>BLOCK_NAMES[b]).join(' → ')}</p>
     {!valid && <p role="status">Drive before Scan, put Work after Scan, and finish with one Stop.</p>}
     {result && <div className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
       <svg viewBox="0 0 320 70" className="w-full rounded-lg bg-[#a9c58a]" role="img" aria-label="Estimated rover movement along the test track">
@@ -64,8 +77,8 @@ function Editor({design,disabled,verified,deployed,onSave,onFleet,onOpen3D}: {de
       <p className="text-xs">This preview estimates motion. The 3D drive test verifies the design.</p>
     </div>}
     <button className={btn} disabled={!valid || running} onClick={()=>{const r=previewRun(parts,mode,blocks);setResult(r);setFrame(0);setRunning(true);}}>Run preview</button>
-    <button className={primary} disabled={disabled || !valid} onClick={()=>save()}>Save program</button>
-    <button className={btn} disabled={disabled || !valid} onClick={()=>save(true)}>Save and open 3D test</button>
+    {(!verified || dirty) && <button className={primary} disabled={disabled || !valid} onClick={()=>save(true)}>Save and open 3D test</button>}
+    <button className={btn} disabled={disabled || !valid || !dirty} onClick={()=>save()}>Save program</button>
     {verified && !dirty && <button className={primary} disabled={disabled} onClick={()=>onFleet('deploy',design.id)}>
       {deployed?'Update farm rover':'Deploy to farm'}</button>}
     {deployed && <button className={btn} disabled={disabled} onClick={()=>onFleet('recall',design.id)}>Recall farm rover</button>}
