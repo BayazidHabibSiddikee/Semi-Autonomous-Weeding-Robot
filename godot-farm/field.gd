@@ -176,9 +176,11 @@ var web_command_poll := 0.0
 var portrait := false
 var farm_camera_size := 15.5
 const HOME_ZOOM := 0.75
-var farm_zoom := HOME_ZOOM
 const FARM_HOME := Vector3(-1.6,0,-3.3)
-var farm_focus := FARM_HOME
+const START_HOME := Vector3(-3.8,0,-1.5)
+const START_ZOOM := 0.65
+var farm_zoom := START_ZOOM
+var farm_focus := START_HOME
 var camera_look := Vector3.ZERO
 var reset_view_button: Button
 var pointer_down := false
@@ -475,6 +477,8 @@ func _ready() -> void:
 	if response is Array and response.size() == 101:
 		soil_response = response
 	career.load_game()
+	farm_zoom = _home_zoom()
+	farm_focus = _home_focus()
 	_focus_next_task()
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval("""window.__agriHintResult = 0;
@@ -1767,8 +1771,8 @@ func _create_hud() -> void:
 	reset_view_button.tooltip_text = "Reset view"
 	reset_view_button.visible = false
 	reset_view_button.pressed.connect(func() -> void:
-		farm_zoom = HOME_ZOOM
-		farm_focus = FARM_HOME
+		farm_zoom = _home_zoom()
+		farm_focus = _home_focus()
 		_apply_farm_camera()
 	)
 	top_row.add_child(reset_view_button)
@@ -4471,7 +4475,12 @@ func _upgrade_selected_building() -> void:
 func _level_up() -> void:
 	if not career.can_level_up():
 		return
+	var starter_view := career.level() == 1 and farm_focus.distance_squared_to(START_HOME) < 0.01 and absf(farm_zoom-START_ZOOM) < 0.01
 	var note: String = career.level_up()
+	if starter_view:
+		farm_zoom = _home_zoom()
+		farm_focus = _home_focus()
+		_apply_farm_camera()
 	var ranks: Array[int] = [career.level()]
 	_queue_level_notice(ranks)
 	var unlocks := _level_unlocks(career.level())
@@ -4895,6 +4904,12 @@ func _preview_building_at(screen: Vector2, use_drag_offset: bool = false) -> voi
 	if _set_build_position(point,not use_drag_offset or not preview_drag_recorded) and use_drag_offset:
 		preview_drag_recorded = true
 
+func _home_zoom() -> float:
+	return START_ZOOM if career.level() == 1 else HOME_ZOOM
+
+func _home_focus() -> Vector3:
+	return START_HOME if career.level() == 1 else FARM_HOME
+
 func _apply_farm_camera() -> void:
 	if not is_instance_valid(camera):
 		return
@@ -4903,7 +4918,7 @@ func _apply_farm_camera() -> void:
 	camera_look = farm_focus
 	camera.look_at(camera_look,Vector3.UP)
 	if is_instance_valid(reset_view_button):
-		reset_view_button.visible = absf(farm_zoom-HOME_ZOOM) > 0.01 or farm_focus.distance_squared_to(FARM_HOME) > 0.01
+		reset_view_button.visible = absf(farm_zoom-_home_zoom()) > 0.01 or farm_focus.distance_squared_to(_home_focus()) > 0.01
 
 func _move_farm_focus(delta: Vector3) -> void:
 	farm_focus.x = clampf(farm_focus.x+delta.x,-8.0,8.0)
