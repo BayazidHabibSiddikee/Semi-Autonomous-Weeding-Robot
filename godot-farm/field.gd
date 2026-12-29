@@ -13,6 +13,8 @@ const PLOT_POS := [Vector3(-3,0,-2.7), Vector3(0,0,-2.7), Vector3(3,0,-2.7),
 	Vector3(-3,0,7.4), Vector3(0,0,7.4), Vector3(3,0,7.4)]
 var career := Career.new()
 var selected := 0
+var selected_yard_slot := -1
+var yard_selection := Node3D.new()
 var soil_moisture := 0.35
 var soil_response: Array = []
 var farm_environment: Environment
@@ -237,6 +239,7 @@ func _ready() -> void:
 	add_child(infrastructure)
 	add_child(building_root)
 	add_child(placement_root)
+	add_child(yard_selection)
 	feedback_particle.radius = 0.045
 	feedback_particle.height = 0.09
 	feedback_particle.radial_segments = 6
@@ -841,7 +844,7 @@ func _draw_plots() -> void:
 			label.outline_modulate = Color("#344732")
 			label.position = at+Vector3(0,0.28,0)
 			plots_root.add_child(label)
-		if i == selected:
+		if i == selected and selected_yard_slot < 0:
 			for side in [-1,1]:
 				Models.box(plots_root,Vector3(2.78,0.025,0.055),at+Vector3(0,0.035,side*1.32),border)
 				Models.box(plots_root,Vector3(0.055,0.025,2.65),at+Vector3(side*1.38,0.035,0),border)
@@ -1036,6 +1039,18 @@ func _open_more() -> void:
 			_cycle_open_plot()
 		)
 		overlay_body.add_child(next)
+	if career.level() >= 2:
+		var yard := _button("Select building spot")
+		yard.pressed.connect(func() -> void:
+			_close_workshop()
+			var next_slot := (selected_yard_slot+1) % Career.BUILD_SLOTS
+			for offset in range(Career.BUILD_SLOTS):
+				var slot := (next_slot+offset) % Career.BUILD_SLOTS
+				if career.slot_building(slot) < 0:
+					_select_yard_slot(slot,true)
+					break
+		)
+		overlay_body.add_child(yard)
 	var market := _button("Crop market")
 	market.pressed.connect(func() -> void:
 		_close_workshop()
@@ -1389,6 +1404,7 @@ func _next_locked() -> int:
 ## Choose the next useful task after a completed action. Tapping the world
 ## still selects any plot directly; this never performs a task for the player.
 func _select_plot(index: int) -> void:
+	_clear_yard_selection()
 	selected = index
 	if not is_instance_valid(camera) or not camera.is_inside_tree():
 		return
@@ -1399,6 +1415,41 @@ func _select_plot(index: int) -> void:
 	if camera.is_position_behind(point) or not safe.has_point(screen):
 		farm_focus = Vector3(clampf(point.x,-8,8),0,clampf(point.z,-12,12))
 		_apply_farm_camera()
+
+func _clear_yard_selection() -> void:
+	if selected_yard_slot < 0:
+		return
+	selected_yard_slot = -1
+	_clear(yard_selection)
+
+func _reset_yard_selection() -> void:
+	if selected_yard_slot >= 0:
+		_clear_yard_selection()
+		_draw_plots()
+		_update_hud()
+
+## Select land in the world before opening a building catalog.
+func _select_yard_slot(slot: int, focus_view: bool = false) -> void:
+	if slot < 0 or slot >= Career.BUILD_SLOTS or career.slot_building(slot) >= 0:
+		return
+	_clear_yard_selection()
+	selected_yard_slot = slot
+	var at: Vector3 = BUILD_POS[slot]
+	var marker := Models.material(Color("#285d43"),0.8)
+	var edge := Models.material(Color("#b6e46d"),0.75)
+	for side in [-1,1]:
+		Models.box(yard_selection,Vector3(2.12,0.055,0.11),at+Vector3(0,0.075,side*0.94),marker)
+		Models.box(yard_selection,Vector3(0.11,0.055,1.88),at+Vector3(side*1.01,0.075,0),marker)
+		Models.box(yard_selection,Vector3(2.04,0.02,0.035),at+Vector3(0,0.11,side*0.94),edge)
+		Models.box(yard_selection,Vector3(0.035,0.02,1.88),at+Vector3(side*1.01,0.11,0),edge)
+	if focus_view:
+		var screen := camera.unproject_position(at)
+		var size := get_viewport().get_visible_rect().size
+		if not Rect2(24,100,maxf(1,size.x-48),maxf(1,size.y-(310 if portrait else 210))).has_point(screen):
+			farm_focus = Vector3(clampf(at.x,-8,8),0,clampf(at.z,-12,12))
+			_apply_farm_camera()
+	_draw_plots()
+	_update_hud()
 
 func _focus_next_task(after_sale: bool = false) -> void:
 	if career.crates > 0 and not career.holding_delivery():
@@ -1466,7 +1517,7 @@ func _update_hud(note: String = "") -> void:
 		level_progress.value = career.sales-start if rank < last_rank else 1
 		heading.tooltip_text = "%d / %d crates sold for level %d" % [career.sales,target,rank+1] if rank < last_rank else "Maximum farm level"
 	var state: String = career.plots[selected]
-	var show_lesson: bool = not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
+	var show_lesson: bool = selected_yard_slot < 0 and not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
 	bottom_panel.offset_top = -175 if portrait else -125
 	if is_instance_valid(lesson_button):
 		lesson_button.visible = show_lesson
@@ -1503,6 +1554,12 @@ func _update_hud(note: String = "") -> void:
 		return
 	if driving:
 		action.text = "Rover running…"
+		return
+	if selected_yard_slot >= 0:
+		var locked := selected_yard_slot >= career.open_build_slots()
+		instruction.text = "Building spot %d" % (selected_yard_slot+1)
+		message.text = "Expand the yard to open more spots." if locked else "Choose a building for this spot."
+		action.text = "View yard expansion" if locked else "Choose building"
 		return
 	if career.delivery_ready():
 		action.text = "Deliver crop order"
@@ -1577,6 +1634,12 @@ func _act(single_plot: bool = false) -> void:
 	if driving:
 		return
 	if is_instance_valid(overlay):
+		return
+	if selected_yard_slot >= 0:
+		if selected_yard_slot >= career.open_build_slots():
+			_open_yard_expansion()
+		else:
+			_open_build_catalog(-1,selected_yard_slot)
 		return
 	if career.delivery_ready():
 		_complete_crop_delivery()
@@ -1895,22 +1958,21 @@ func _select_world_point(point_in_view: Vector2) -> void:
 		var id := int(career.fleet_ids[fleet_index])
 		var park := _fleet_park(fleet_index)
 		if not career.deployed_parts(id).is_empty() and Vector2(point.x-park.x,point.z-park.z).length() < 0.65:
+			_reset_yard_selection()
 			career.select_design(id)
 			career.save_game()
 			_open_workshop()
 			return
 	var building_slot := _building_at_screen(point_in_view)
 	if building_slot >= 0:
+		_reset_yard_selection()
 		_open_build_catalog(building_slot)
 		return
 	if career.level() >= 2:
 		for slot in range(Career.BUILD_SLOTS):
 			var offset: Vector3 = point - BUILD_POS[slot]
 			if absf(offset.x) <= 1.05 and absf(offset.z) <= 0.95:
-				if slot >= career.open_build_slots():
-					_open_yard_expansion()
-				else:
-					_open_build_catalog(-1,slot)
+				_select_yard_slot(slot)
 				return
 	for i in range(_visible_plot_count()):
 		var delta: Vector3 = point - PLOT_POS[i]
@@ -1923,7 +1985,8 @@ func _select_world_point(point_in_view: Vector2) -> void:
 func _tap_plot(index: int) -> void:
 	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
 		return
-	var already_selected := selected == index
+	var already_selected := selected == index and selected_yard_slot < 0
+	_clear_yard_selection()
 	selected = index
 	var state: String = career.plots[index]
 	if state == "empty" and already_selected and career.crates == 0 and career.coins >= career.seed_cost(index):
@@ -2390,6 +2453,9 @@ func _fill_build_catalog() -> void:
 			row.add_child(sell)
 
 func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_slot: int = -1) -> void:
+	if selected_yard_slot >= 0:
+		_clear_yard_selection()
+		_draw_plots()
 	build_kind = kind
 	build_parts = []
 	build_part_buttons.clear()
@@ -4302,11 +4368,12 @@ func _farm_shortcut(event: InputEvent) -> bool:
 func _select_direction(direction: Vector2) -> void:
 	if not is_instance_valid(camera):
 		return
-	var origin := camera.unproject_position(PLOT_POS[selected])
+	var origin := camera.unproject_position(BUILD_POS[selected_yard_slot] if selected_yard_slot >= 0 else PLOT_POS[selected])
 	var best := -1
+	var best_is_yard := false
 	var best_score := INF
 	for i in range(_visible_plot_count()):
-		if i == selected:
+		if i == selected and selected_yard_slot < 0:
 			continue
 		var delta := camera.unproject_position(PLOT_POS[i])-origin
 		var forward := delta.dot(direction)
@@ -4317,9 +4384,25 @@ func _select_direction(direction: Vector2) -> void:
 		if score < best_score:
 			best_score = score
 			best = i
+	if career.level() >= 2:
+		for slot in range(Career.BUILD_SLOTS):
+			if slot == selected_yard_slot or career.slot_building(slot) >= 0:
+				continue
+			var delta := camera.unproject_position(BUILD_POS[slot])-origin
+			var forward := delta.dot(direction)
+			if forward <= 1.0:
+				continue
+			var score := forward + absf(delta.cross(direction))*2.0
+			if score < best_score:
+				best_score = score
+				best = slot
+				best_is_yard = true
 	if best >= 0:
-		_select_plot(best)
-		_refresh()
+		if best_is_yard:
+			_select_yard_slot(best,true)
+		else:
+			_select_plot(best)
+			_refresh()
 
 func _pan_with_controller(delta: float) -> void:
 	if controller_device < 0 or not is_instance_valid(camera) or not camera.is_inside_tree():
@@ -4359,6 +4442,10 @@ func _input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed("ui_cancel") and is_instance_valid(overlay):
 		_close_workshop()
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("ui_cancel") and selected_yard_slot >= 0:
+		_reset_yard_selection()
 		get_viewport().set_input_as_handled()
 
 func _clear_pointer() -> void:
