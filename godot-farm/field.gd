@@ -359,6 +359,7 @@ var farm_ready_blends := 0
 var blend_job_labels: Array[Label] = []
 var catalog_open := false
 var catalog_hub := false
+var catalog_hub_catalog := false
 var project_tags: Dictionary = {}
 var project_bars: Dictionary = {}
 var project_bar_track: QuadMesh
@@ -4761,6 +4762,7 @@ func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1, from_world
 	overlay.anchor_bottom = 0.90
 	catalog_open = true
 	catalog_hub = hub
+	catalog_hub_catalog = false
 	catalog_focus = focus_slot
 	catalog_tools_open = false
 	catalog_target = target_slot
@@ -5066,6 +5068,9 @@ func _preview_catalog_building(kind: String) -> void:
 	_start_placement(kind,false,-1,slot,{},position,true)
 
 func _fill_build_landing() -> void:
+	if catalog_hub and not catalog_hub_catalog:
+		_fill_build_choices()
+		return
 	var free_slot := _first_free_build_slot()
 	if free_slot >= 0:
 		_fill_build_picker(true)
@@ -5094,6 +5099,71 @@ func _fill_build_landing() -> void:
 			_open_yard_expansion()
 		)
 		tools.add_child(expand)
+	if catalog_hub:
+		var back := _button("‹ Build choices")
+		back.pressed.connect(func() -> void:
+			catalog_hub_catalog = false
+			_fill_build_catalog()
+		)
+		tools.add_child(back)
+
+## Start with a small choice; the full catalog and plan editor remain available.
+func _fill_build_choices() -> void:
+	overlay_body.add_child(_catalog_label("What do you want to build?"))
+	var cards := GridContainer.new()
+	cards.columns = 1 if portrait else 2
+	cards.add_theme_constant_override("h_separation",12)
+	cards.add_theme_constant_override("v_separation",10)
+	overlay_body.add_child(cards)
+	for custom in [false,true]:
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
+		cards.add_child(card)
+		var content := VBoxContainer.new()
+		card.add_child(content)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/build-workshop.png" if custom else "res://assets/build-irrigation.png") as Texture2D
+		picture.custom_minimum_size = Vector2(0,76 if portrait else 115)
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		content.add_child(picture)
+		content.add_child(_catalog_label("Choose parts, arrange modules and save your own plan." if custom else "Pick a ready building and place it in the yard."))
+		var choose := _button("Design my own" if custom else "Browse buildings")
+		choose.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		choose.pressed.connect(func() -> void:
+			if custom:
+				_close_workshop()
+				_open_build_plan_editor(-1)
+			else:
+				catalog_hub_catalog = true
+				_fill_build_catalog()
+		)
+		content.add_child(choose)
+	var links := HFlowContainer.new()
+	overlay_body.add_child(links)
+	if not career.build_plans.is_empty():
+		var plans := _button("Saved plans · %d" % career.build_plans.size())
+		plans.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_build_plans()
+		)
+		links.add_child(plans)
+	if not career.buildings.is_empty():
+		var manage := _button("Manage buildings · %d" % career.buildings.size())
+		manage.pressed.connect(func() -> void:
+			catalog_manage = true
+			_fill_build_catalog()
+		)
+		links.add_child(manage)
+	if career.level() >= 3 and career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
+		var expand := _button("Expand yard · +2 spots")
+		expand.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_yard_expansion()
+		)
+		links.add_child(expand)
 
 func _builder_status() -> String:
 	return "Builders · %d/%d free" % [career.builders_available(),career.builder_capacity()]
