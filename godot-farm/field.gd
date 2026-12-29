@@ -6455,6 +6455,18 @@ func _fill_build_landing() -> void:
 		)
 		tools.add_child(back)
 
+## Start with a useful fitting when it fits the player's current budget.
+## The placement editor lets the player change or remove it before paying.
+func _starter_build_plan(kind: String) -> Dictionary:
+	var preferred := {"workshop":["mixer","packer","solar"],"irrigation":["tank","solar"],
+		"harvest":["conveyor","sorter"],"silo":["dryer","solar"]}
+	var modules: Array = []
+	for part in preferred.get(kind,[]):
+		if career.building_quote(kind,[part]) <= career.coins:
+			modules.append(str(part))
+			break
+	return {"kind":kind,"modules":modules,"paint":"original","rotation":0}
+
 ## Show unlocked buildings as visual choices. Advanced tools stay below the palette.
 func _fill_build_choices() -> void:
 	var slot := _first_free_build_slot()
@@ -6470,7 +6482,7 @@ func _fill_build_choices() -> void:
 				kinds.append(kind)
 		overlay_body.add_child(_catalog_label("Choose a building · Place it in the yard"))
 		var grid := GridContainer.new()
-		grid.columns = 1 if portrait else 2
+		grid.columns = mini(2,kinds.size())
 		grid.add_theme_constant_override("h_separation",10)
 		grid.add_theme_constant_override("v_separation",8)
 		overlay_body.add_child(grid)
@@ -6484,39 +6496,47 @@ func _fill_build_choices() -> void:
 			card.add_theme_stylebox_override("panel",style)
 			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			grid.add_child(card)
-			var row := HBoxContainer.new()
+			var row: Container = HBoxContainer.new() if kinds.size() == 1 else VBoxContainer.new()
+			row.add_theme_constant_override("separation",4)
 			card.add_child(row)
 			var picture := TextureRect.new()
 			picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
-			picture.custom_minimum_size = Vector2(76,76) if portrait else Vector2(90,88)
+			picture.custom_minimum_size = Vector2(76,76) if kinds.size() == 1 else Vector2(0,68 if portrait else 88)
 			picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			row.add_child(picture)
 			var info := VBoxContainer.new()
 			info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			info.size_flags_vertical = Control.SIZE_EXPAND_FILL
 			row.add_child(info)
 			var title := Label.new()
 			title.text = str(spec.name)
-			title.add_theme_font_size_override("font_size",19)
+			title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			title.add_theme_font_size_override("font_size",18)
 			title.add_theme_color_override("font_color",Color("#203829"))
 			info.add_child(title)
 			info.add_child(_catalog_label(str(spec.effect)))
-			var actions := HFlowContainer.new()
-			info.add_child(actions)
-			var place := _button("Preview · %d coins" % int(spec.cost))
-			place.disabled = not career.yard_position_valid(point,0)
-			place.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-			place.pressed.connect(_quick_build_catalog.bind(str(kind),slot,point))
-			actions.add_child(place)
-			var customize := _button("Customize")
-			customize.tooltip_text = "Choose fittings and finish on the farm"
-			customize.disabled = place.disabled
-			customize.pressed.connect(func() -> void:
-				var selected_kind := str(kind)
+			var selected_kind := str(kind)
+			var starter := _starter_build_plan(selected_kind)
+			var starter_parts: Array = starter.modules
+			if not starter_parts.is_empty():
+				var fitting: Dictionary = Career.BUILD_MODULES[selected_kind][starter_parts[0]]
+				var fitted_label := _catalog_label("+ " + str(fitting.name))
+				fitted_label.tooltip_text = str(fitting.effect)
+				info.add_child(fitted_label)
+			var total: int = career.building_quote(selected_kind,starter_parts)
+			var space := Control.new()
+			space.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			info.add_child(space)
+			var design := _button("Design · %d" % total)
+			design.tooltip_text = "Total cost: %d coins. Change fittings before placing." % total
+			design.disabled = not career.yard_position_valid(point,0)
+			design.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+			design.pressed.connect(func() -> void:
 				_close_workshop()
-				_start_placement(selected_kind,false,-1,slot,{},point,true)
+				_start_placement(selected_kind,false,-1,slot,starter,point,true,false)
 			)
-			actions.add_child(customize)
+			info.add_child(design)
 	else:
 		overlay_body.add_child(_catalog_label("All building spots are occupied."))
 	var browse := _button("Browse all buildings")
