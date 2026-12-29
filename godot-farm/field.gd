@@ -267,8 +267,8 @@ func _ready() -> void:
 	_create_land()
 	crop_small = Models.crop_mesh(false)
 	crop_ripe = Models.crop_mesh(true)
-	crop_small_meshes = [crop_small,crop_small,Models.rice_mesh(false)]
-	crop_ripe_meshes = [crop_ripe,Models.bean_mesh(),Models.rice_mesh(true)]
+	crop_small_meshes = [crop_small,Models.bean_mesh(false),Models.rice_mesh(false)]
+	crop_ripe_meshes = [crop_ripe,Models.bean_mesh(true),Models.rice_mesh(true)]
 	add_child(plots_root)
 	add_child(rover_root)
 	add_child(infrastructure)
@@ -877,9 +877,16 @@ func _draw_plots() -> void:
 				multi.mesh = crop_ripe_meshes[crop] if state == "ripe" else crop_small_meshes[crop]
 				multi.instance_count = 9
 				var scale_factor := 0.42 if state == "planted" else (0.68 if state == "watered" else 1.0)
+				# Stable variation keeps each row natural as the crop grows.
+				# Seed per plot so refreshing the scene never rearranges plants.
+				var crop_rng := RandomNumberGenerator.new()
+				crop_rng.seed = 9013+i*137+crop*31
 				for n in range(9):
-					var basis := Basis(Vector3.UP, float(n)*2.4).scaled(Vector3.ONE*scale_factor)
-					var pos := at+Vector3(-0.79+(n%3)*0.79,0.10,-0.82+int(n/3)*0.82)
+					var angle := float(n)*2.4+crop_rng.randf_range(-0.35,0.35)
+					var size := scale_factor*crop_rng.randf_range(0.90,1.08)
+					var basis := Basis(Vector3.UP,angle).scaled(Vector3.ONE*size)
+					var pos := at+Vector3(-0.79+(n%3)*0.79+crop_rng.randf_range(-0.045,0.045),0.10,
+						-0.82+int(n/3)*0.82+crop_rng.randf_range(-0.045,0.045))
 					multi.set_instance_transform(n,Transform3D(basis,pos))
 				var instance := MultiMeshInstance3D.new()
 				instance.multimesh = multi

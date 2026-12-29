@@ -66,7 +66,7 @@ static func crop_mesh(fruiting: bool) -> ArrayMesh:
 			previous = [edge_l, center, edge_r]
 	leaves.generate_normals()
 	leaves.commit(result)
-	var green := material(Color("#4c823d"), 0.88)
+	var green := material(Color("#416d35"), 0.88)
 	green.cull_mode = BaseMaterial3D.CULL_DISABLED
 	result.surface_set_material(1, green)
 	if fruiting:
@@ -84,22 +84,62 @@ static func crop_mesh(fruiting: bool) -> ArrayMesh:
 		result.surface_set_material(2, material(Color("#c8442a"), 0.34))
 	return result
 
-static func bean_mesh() -> ArrayMesh:
-	var result := crop_mesh(false)
-	var pods := SurfaceTool.new()
-	pods.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var pod := SphereMesh.new()
-	pod.radius = 1.0
-	pod.height = 2.0
-	pod.radial_segments = 6
-	pod.rings = 3
-	for i in range(5):
-		var angle := i*TAU/5.0
-		var at := Vector3(cos(angle)*0.19,0.30+float(i%3)*0.10,sin(angle)*0.19)
-		var basis := Basis(Vector3.FORWARD,0.35).scaled(Vector3(0.045,0.15,0.04))
-		pods.append_from(pod,0,Transform3D(basis,at))
-	pods.commit(result)
-	result.surface_set_material(2,material(Color("#8ab84c"),0.82))
+## A broad, low bush with three leaflets per branch and hanging pods.
+## Both stages share the same silhouette; ripe plants add visible pods.
+static func bean_mesh(ripe: bool = true) -> ArrayMesh:
+	var result := ArrayMesh.new()
+	var stems := SurfaceTool.new()
+	stems.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var leaves := SurfaceTool.new()
+	leaves.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var tips: Array[Vector3] = []
+	for branch in range(4):
+		var angle := float(branch)*TAU/4.0+0.3
+		var outward := Vector3(cos(angle),0,sin(angle))
+		var tip := outward*0.23+Vector3.UP*(0.40+float(branch%2)*0.10)
+		_segment(stems,Vector3.ZERO,tip,0.018)
+		tips.append(tip)
+		for leaflet in range(3):
+			var heading := angle+float(leaflet-1)*0.90
+			var forward := Vector3(cos(heading),0.26,sin(heading)).normalized()
+			var side := Vector3(-sin(heading),0,cos(heading))
+			var base := tip-forward*0.025
+			var left := base
+			var center := base
+			var right := base
+			for step in range(1,5):
+				var t := float(step)/4.0
+				var ridge := base+forward*(0.23*t)+Vector3.UP*(0.035*sin(t*PI)-0.04*t*t)
+				var width := 0.095*sin(t*PI)
+				var l := ridge-side*width-Vector3.UP*width*0.22
+				var r := ridge+side*width-Vector3.UP*width*0.22
+				_triangle(leaves,left,l,ridge)
+				_triangle(leaves,left,ridge,center)
+				_triangle(leaves,center,ridge,r)
+				_triangle(leaves,center,r,right)
+				left = l
+				center = ridge
+				right = r
+	stems.commit(result)
+	result.surface_set_material(0,material(Color("#668043"),0.94))
+	leaves.generate_normals()
+	leaves.commit(result)
+	var green := material(Color("#487039"),0.90)
+	green.cull_mode = BaseMaterial3D.CULL_DISABLED
+	result.surface_set_material(1,green)
+	if ripe:
+		var pods := SurfaceTool.new()
+		pods.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var pod := SphereMesh.new()
+		pod.radius = 1.0
+		pod.height = 2.0
+		pod.radial_segments = 6
+		pod.rings = 3
+		for tip in tips:
+			var basis := Basis(Vector3.FORWARD,0.35).scaled(Vector3(0.035,0.13,0.035))
+			pods.append_from(pod,0,Transform3D(basis,tip+Vector3(0,-0.15,0)))
+		pods.commit(result)
+		result.surface_set_material(2,material(Color("#99b84e"),0.82))
 	return result
 
 static func rice_mesh(ripe: bool) -> ArrayMesh:
@@ -112,7 +152,7 @@ static func rice_mesh(ripe: bool) -> ArrayMesh:
 		_segment(stalks,Vector3.ZERO,tip,0.012)
 		_segment(stalks,tip*0.40,tip*0.80+Vector3(cos(angle)*0.12,0,sin(angle)*0.12),0.018)
 	stalks.commit(result)
-	result.surface_set_material(0,material(Color("#a19543") if ripe else Color("#6f963e"),0.95))
+	result.surface_set_material(0,material(Color("#86763a") if ripe else Color("#6f963e"),0.95))
 	if ripe:
 		var grains := SurfaceTool.new()
 		grains.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -127,7 +167,7 @@ static func rice_mesh(ripe: bool) -> ArrayMesh:
 			for j in range(3):
 				grains.append_from(grain,0,Transform3D(Basis.IDENTITY.scaled(Vector3(0.035,0.065,0.035)),tip+Vector3(cos(angle)*j*0.035,-j*0.04,sin(angle)*j*0.035)))
 		grains.commit(result)
-		result.surface_set_material(1,material(Color("#d2ad50"),0.88))
+		result.surface_set_material(1,material(Color("#ad8b3d"),0.88))
 	return result
 
 static func box(parent: Node3D, size: Vector3, at: Vector3, mat: Material) -> MeshInstance3D:
