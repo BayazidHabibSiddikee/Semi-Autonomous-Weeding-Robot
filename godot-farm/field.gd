@@ -453,6 +453,7 @@ var build_notice: Label
 var build_hint: Label
 var build_parts: Array = []
 var build_part_buttons: Array[Button] = []
+var placement_recipes: Array[Dictionary] = []
 var build_part_tip := ""
 var placement_custom := false
 var placement_pad_edit := false
@@ -1964,7 +1965,9 @@ func _design_at_yard_spot() -> void:
 	var slot := selected_yard_slot
 	var point := _selected_yard_point()
 	var kind := _recommended_building()
-	_open_build_plan_editor(-1,slot,kind,point)
+	# Design on the farm itself so the player can see the fittings and footprint
+	# while choosing a machine, then place it without another editor screen.
+	_start_placement(kind,false,-1,slot,{},point,true)
 
 func _update_yard_palette() -> void:
 	if not is_instance_valid(yard_palette):
@@ -6894,6 +6897,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	yard_markers_root.hide()
 	build_parts = []
 	build_part_buttons.clear()
+	placement_recipes.clear()
 	build_part_tip = ""
 	build_moving = moving
 	build_source_slot = source_slot
@@ -7054,28 +7058,28 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		var purpose := _catalog_label(str(Career.BUILDINGS[kind].effect))
 		purpose.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		placement_details.add_child(purpose)
+		placement_details.add_child(_catalog_label("Choose a design"))
 		var preset_row := HFlowContainer.new()
 		placement_details.add_child(preset_row)
-		var suggested := _button("Suggested parts")
-		suggested.tooltip_text = "Choose affordable parts for this building. You can change each part below."
-		suggested.pressed.connect(func() -> void:
-			var chosen: Array = []
-			for module in Career.BUILD_MODULES[build_kind]:
-				var trial := chosen.duplicate()
-				trial.append(str(module))
-				var quote: int = career.building_quote(build_kind,trial)
-				if trial.size() <= Career.MAX_BUILD_MODULES and quote >= 0 and quote <= career.coins:
-					chosen = trial
-			build_parts = chosen
-			_sync_placement_parts()
-		)
-		preset_row.add_child(suggested)
-		var basic := _button("No parts")
-		basic.pressed.connect(func() -> void:
-			build_parts.clear()
-			_sync_placement_parts()
-		)
-		preset_row.add_child(basic)
+		for recipe in _building_recipes(kind):
+			var parts: Array = recipe.modules
+			var preset := _button("%s · %d" % [recipe.name,career.building_quote(kind,parts)])
+			preset.toggle_mode = true
+			preset.add_theme_stylebox_override("pressed",_style(Color("#edc45e"),12))
+			preset.add_theme_color_override("font_pressed_color",Color("#203829"))
+			if not parts.is_empty():
+				_fitting_icon(preset,str(parts[0]))
+			var effects: PackedStringArray = []
+			for part in parts:
+				effects.append(str(Career.BUILD_MODULES[kind][part].effect))
+			preset.tooltip_text = " ".join(effects) if not effects.is_empty() else str(Career.BUILDINGS[kind].effect)
+			preset.pressed.connect(func() -> void:
+				build_parts = parts.duplicate()
+				_sync_placement_parts()
+			)
+			preset_row.add_child(preset)
+			placement_recipes.append({"button":preset,"parts":parts})
+		placement_details.add_child(_catalog_label("Individual fittings"))
 		var parts_row := VBoxContainer.new()
 		placement_details.add_child(parts_row)
 		for module in Career.BUILD_MODULES[kind]:
@@ -7161,6 +7165,8 @@ func _rotate_placement() -> void:
 func _sync_placement_parts() -> void:
 	if is_instance_valid(placement_drawer_title):
 		placement_drawer_title.text = "Fittings · %d/%d" % [build_parts.size(),Career.MAX_BUILD_MODULES]
+	for recipe in placement_recipes:
+		(recipe.button as Button).set_pressed_no_signal(recipe.parts == build_parts)
 	var modules: Array = Career.BUILD_MODULES[build_kind].keys()
 	for i in range(mini(modules.size(),build_part_buttons.size())):
 		var button := build_part_buttons[i]
