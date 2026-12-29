@@ -33,7 +33,7 @@ import { FarmGamepadNavigator } from './FarmGamepadNavigator';
 import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, nearestYard, linkedYard, snapYard, logisticsNeighbor, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
-import { applyFarmAction, buildingEditQuote, seedQuote, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
+import { applyFarmAction, buildingEditQuote, seedQuote, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
   readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, tendQuote, roverCanWork, roverWorkQuote, farmExpenses, landUnits, matchesBlendRequest,
   type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
@@ -232,6 +232,7 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
   const [camera,setCamera]=useState(()=>homeCamera(620,350));
   const [compact,setCompact]=useState(false);
   const [panPlacement,setPanPlacement]=useState(false);
+  const [forecastOpen,setForecastOpen]=useState(false);
   const [viewportHeight,setViewportHeight]=useState(()=>window.innerHeight);
   const width=compact?440:620,height=compact?450:350;
   const starterView=compact && career.plots.filter(p=>p!=='locked').length<=2 && career.buildings.length===0;
@@ -592,10 +593,29 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
       {conditions===1 && <rect width={width} height={height} fill="url(#farm-rain)"/>}
     </g>}
     </svg>
-    {!placing && <div className="pointer-events-none absolute left-2 top-2 flex items-center gap-1 rounded-xl bg-[#243c30]/90 px-2 py-1 text-xs font-bold text-[#fff1c6]">
+    {!placing && !brush && <button type="button" aria-label={ft('Weather forecast')} aria-expanded={forecastOpen} aria-controls="farm-forecast" onClick={()=>setForecastOpen(v=>!v)}
+      className="absolute left-2 top-2 flex min-h-9 items-center gap-1 rounded-xl bg-[#243c30]/95 px-2 py-1 text-xs font-bold text-[#fff1c6]">
       <span aria-hidden="true">{conditions===1?'☂':conditions===2?'☀':'☼'}</span>
-      {ft(conditions===1?'Rain':conditions===2?'Hot and dry':'Clear weather')}
-    </div>}
+      {ft(conditions===1?'Rain':conditions===2?'Hot and dry':'Clear weather')} ▾
+    </button>}
+    {!placing && !brush && forecastOpen && (()=>{const next=forecastCropDay(career);
+      return <section id="farm-forecast" aria-label={ft('Weather forecast')} className="absolute left-2 top-12 z-10 grid w-[min(270px,85%)] gap-2 rounded-xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-sm text-[#203829] shadow-lg">
+        <div className="flex items-center justify-between"><strong>{ft('Weather forecast')}</strong>
+          <button type="button" className="min-h-9 rounded-lg bg-[#e0e8c8] px-2 font-bold" onClick={()=>setForecastOpen(false)}>{ft('Close')}</button></div>
+        {[1,2,3].map(offset=>{const w=weather(career,career.day+offset);return <div key={offset} className="flex justify-between gap-2">
+          <span>{ft('Day')} {career.day+offset}</span><strong>{ft(w===1?'Rain':w===2?'Hot and dry':'Clear weather')}</strong>
+        </div>;})}
+        <div className="grid gap-1 rounded-lg bg-[#e0e8c8] p-2 text-xs">
+          <strong>{ft('Next day crop impact')}</strong>
+          <span>{next.cost} {ft('coins upkeep')}{next.shortfall>0?` · ${next.shortfall} ${ft('added to debt')}`:''}</span>
+          {next.rainWatered>0 && <span>{next.rainWatered} {ft('plots watered by rain')}</span>}
+          {next.ripe>0 && <span>{next.ripe} {ft('plots become ripe')}</span>}
+          {next.collected>0 && <span>{next.collected} {ft('plots collected by harvest buildings')}</span>}
+          {next.needsWater>0 && <span>{next.needsWater} {ft('plots will need water')}</span>}
+          {career.fleet_ids.length>0 && <span>{ft('Rover work runs after this forecast.')}</span>}
+        </div>
+      </section>;
+    })()}
     <div className="absolute right-2 top-2 flex items-center rounded-xl bg-[#243c30] p-0.5 text-[#fff1c6] shadow-md" aria-label="Farm view controls">
       <button className="min-h-9 min-w-9 rounded-lg font-black disabled:opacity-40" aria-label="Zoom out" disabled={zoom<=1} onClick={()=>zoomBy(1/1.4)}>−</button>
       <button className="min-h-9 min-w-10 rounded-lg" aria-label={ft('Show whole farm')} title={ft('Show whole farm')}
@@ -915,6 +935,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const stranded=c.coins<5 && c.crates===0 && !(c.blend_lots?.length) && !readyLevel && !c.plots.some(p=>['planted','watered','ripe'].includes(p));
   const tasks=(['harvest','water','plant'] as FarmWork[]).map(work=>({work,...workPlan(c,work)})).filter(t=>t.indices.length>=2 && t.work!==batchWork);
   const marketAction=productAction || ['level','sell','deliver'].includes(action.type);
+  const dayForecast=forecastCropDay(view);
   function tapPlot(i:number) {
     setBuildingSlot(null);setHint(''); setNotice(''); setSelected(i); setManualPlot(true);
     if(c.plots[i]==='empty' && (seedQuote(c,i)?.cost??Infinity)>c.coins)
@@ -1306,6 +1327,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         {manualPlot && (state==='planted' || state==='ripe') && <p className="mt-1 text-sm text-[#536444]">
           {ft(CROPS[c.plot_crops[selected]])} · {state==='ripe'?ft('Ready to harvest'):ft(`${c.growth_left[selected]} days to harvest`)}
         </p>}
+        {(guidePrimary?guideAction?.type==='day':action.type==='day' && actionText==='Advance day') &&
+          <p className="mt-1 text-sm text-[#536444]">{ft('Tomorrow')} · {ft(dayForecast.conditions===1?'Rain':dayForecast.conditions===2?'Hot and dry':'Clear weather')}
+            {' · '}{dayForecast.cost} {ft('coins upkeep')}{dayForecast.shortfall>0 && <> · {dayForecast.shortfall} {ft('added to debt')}</>}
+            {dayForecast.needsWater>0 && <> · {dayForecast.needsWater} {ft('plots need water')}</>}
+          </p>}
         {dispatch && <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
           <span className="text-[#536444]">{c.designs.find(d=>d.id===dispatch.id)?.name ?? 'Rover'} · {ft(nice(currentWork!))} · {dispatch.quote.indices.length} {ft('plots')} · {dispatch.quote.fuelCost} {ft('fuel coins')}{dispatch.quote.seedCost>0 && <> · {dispatch.quote.seedCost} {ft('seed coins')}</>}</span>
           <button className="font-bold underline" disabled={disabled} onClick={()=>act(action)}>{ft('Work manually')}</button>

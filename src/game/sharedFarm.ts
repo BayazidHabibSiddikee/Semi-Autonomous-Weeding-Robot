@@ -127,6 +127,30 @@ export function upkeep(c: FarmCareer): number {
   return Math.max(1, Math.min(base - solar, Math.ceil(base * (1 - Math.min(.8, .1 * stations + .08 * solar)))));
 }
 export const weather = (c: FarmCareer, day = c.day) => rules.weather[REGIONS.indexOf(c.region)][(day - 1) % 7];
+
+// Shared by the day simulation and forecast. Rover work happens after this step.
+function growPlot(state:string,remaining:number,conditions:number,irrigation:number) {
+  if(state==='planted' && (conditions===1 || irrigation>=2)) state='watered';
+  if(state==='watered') {
+    remaining=Math.max(0,remaining-1);
+    if(!remaining) state='ripe'; else if(conditions===2) state='planted';
+  }
+  return {state,remaining};
+}
+export function forecastCropDay(c:FarmCareer) {
+  const conditions=weather(c,c.day+1), irrigation=buildingLevel(c,'irrigation');
+  const autoHarvest=buildingLevel(c,'harvest')>=2;
+  let ripe=0,needsWater=0,rainWatered=0,collected=0;
+  c.plots.forEach((state,i)=>{
+    const next=growPlot(state,c.growth_left[i],conditions,irrigation).state;
+    if(state==='planted' && next!=='planted' && conditions===1) rainWatered++;
+    if(next==='ripe' && state!=='ripe') ripe++;
+    if(next==='planted') needsWater++;
+    if(next==='ripe' && autoHarvest) collected++;
+  });
+  const cost=upkeep(c);
+  return {conditions,ripe,needsWater,rainWatered,collected,cost,shortfall:Math.max(0,cost-c.coins)};
+}
 export type Delivery = { crop: number; units: number; gross: number; due: number; premium: number };
 export function delivery(c: FarmCareer): Delivery | null {
   const d = c.crop_delivery as Partial<Delivery> | undefined;
@@ -693,11 +717,8 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
         c.crop_delivery = {}; c.delivery_next_day = c.day;
       }
       for (let n = 0; n < 12; n++) {
-        if (c.plots[n] === 'planted' && (w === 1 || buildingLevel(c,'irrigation') >= 2)) c.plots[n] = 'watered';
-        if (c.plots[n] === 'watered') {
-          c.growth_left[n] = Math.max(0,c.growth_left[n]-1);
-          if (!c.growth_left[n]) c.plots[n] = 'ripe'; else if (w === 2) c.plots[n] = 'planted';
-        }
+        const next=growPlot(c.plots[n],c.growth_left[n],w,buildingLevel(c,'irrigation'));
+        c.plots[n]=next.state;c.growth_left[n]=next.remaining;
         if (c.plots[n] === 'ripe' && buildingLevel(c,'harvest') >= 2) {
           const result = applyFarmAction(c,{type:'harvest',index:n}); Object.assign(c,result.data);
         }
