@@ -159,6 +159,12 @@ var removing := false
 var workshop_controls: VBoxContainer
 var studio_intro: VBoxContainer
 var preview_picture: TextureRect
+var preview_pointer_down := false
+var preview_dragged := false
+var preview_scrolling := false
+var preview_pointer_start := Vector2.ZERO
+var preview_pointer_last := Vector2.ZERO
+var preview_caption: Label
 var preview_controls: HBoxContainer
 var design_library: VBoxContainer
 var preview_view: SubViewport
@@ -3896,6 +3902,8 @@ func _build_design_library() -> void:
 	remove_row.add_child(remove)
 
 func _build_model_preview(parent: Container) -> void:
+	preview_pointer_down = false
+	preview_dragged = false
 	var picture := TextureRect.new()
 	preview_picture = picture
 	picture.custom_minimum_size = Vector2(0,200)
@@ -3903,7 +3911,7 @@ func _build_model_preview(parent: Container) -> void:
 	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	parent.add_child(picture)
-	picture.mouse_filter = Control.MOUSE_FILTER_STOP
+	picture.mouse_filter = Control.MOUSE_FILTER_PASS
 	picture.gui_input.connect(func(event: InputEvent) -> void: _preview_input(event,picture))
 	preview_view = SubViewport.new()
 	preview_view.size = Vector2i(400,225)
@@ -3934,6 +3942,8 @@ func _build_model_preview(parent: Container) -> void:
 	view_camera.current = true
 	preview_pivot = Node3D.new()
 	preview_view.add_child(preview_pivot)
+	preview_caption = _catalog_label("Drag sideways to rotate · Tap a marked spot to select")
+	parent.add_child(preview_caption)
 	var controls := HBoxContainer.new()
 	preview_controls = controls
 	parent.add_child(controls)
@@ -3955,8 +3965,34 @@ func _snap_position(slot: Vector2i) -> Vector3:
 	return Vector3((slot.x-2)*0.28,height,(slot.y-1)*0.28)
 
 func _preview_input(event: InputEvent, picture: TextureRect) -> void:
+	# Godot also emits mouse events for touch by default. Drag to turn the
+	# model; a short tap selects a snap point without spending coins.
+	if event is InputEventMouseMotion and preview_pointer_down:
+		var motion := event as InputEventMouseMotion
+		var distance := motion.position - preview_pointer_start
+		if not preview_dragged and not preview_scrolling and distance.length() > 7.0:
+			preview_scrolling = absf(distance.y) > absf(distance.x)
+			preview_dragged = not preview_scrolling
+		if preview_dragged and is_instance_valid(preview_pivot):
+			preview_angle += (motion.position.x - preview_pointer_last.x) * 0.018
+			preview_pivot.rotation.y = preview_angle
+			preview_view.render_target_update_mode = SubViewport.UPDATE_ONCE
+			picture.accept_event()
+		preview_pointer_last = motion.position
+		return
 	var click := event as InputEventMouseButton
-	if not guided or program_editing or click == null or click.button_index != MOUSE_BUTTON_LEFT or not click.pressed:
+	if click == null or click.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if click.pressed:
+		preview_pointer_down = true
+		preview_dragged = false
+		preview_scrolling = false
+		preview_pointer_start = click.position
+		preview_pointer_last = click.position
+		return
+	var was_tap := preview_pointer_down and not preview_dragged and not preview_scrolling
+	preview_pointer_down = false
+	if not was_tap or not guided or program_editing:
 		return
 	if not is_instance_valid(preview_camera) or not is_instance_valid(preview_view):
 		return
@@ -4144,6 +4180,9 @@ func _render_workshop() -> void:
 	if is_instance_valid(preview_picture):
 		preview_picture.visible = not (quick_sale and (quick_hub or not career.production_order.is_empty()))
 		preview_picture.custom_minimum_size.y = 120 if program_editing else (140 if quick_sale else (180 if portrait and picking_product else 200))
+	if is_instance_valid(preview_caption):
+		preview_caption.visible = is_instance_valid(preview_picture) and preview_picture.visible
+		preview_caption.text = "Drag sideways to rotate" if quick_hub or program_editing else "Drag sideways to rotate · Tap a gold spot to select"
 	if is_instance_valid(preview_controls):
 		preview_controls.visible = not picking_product and not program_editing and not quick_sale
 	_update_guide_status()
