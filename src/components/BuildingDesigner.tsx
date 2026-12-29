@@ -10,10 +10,9 @@ type Draft = {kind:BuildingKind;paint:string;modules:string[];rotation:number};
 const control='min-h-11 rounded-xl bg-[#e0e8c8] px-3 py-2 font-bold text-[#203829] disabled:opacity-45';
 const primary=control+' !bg-[#edc45e]';
 
-// Start with one affordable functional part; players can remove or replace it.
-function starterDraft(kind:BuildingKind,coins:number):Draft {
-  const part=Object.entries(BUILD_MODULES[kind]).find(([,spec])=>spec.cost<=coins-BUILDINGS[kind].cost);
-  return {kind,paint:'original',modules:part?[part[0]]:[],rotation:0};
+// Preview the base price before offering optional fittings.
+function starterDraft(kind:BuildingKind):Draft {
+  return {kind,paint:'original',modules:[],rotation:0};
 }
 
 /** Choose a purpose, then assemble a building before choosing its yard position. */
@@ -25,7 +24,7 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
 }) {
   const ft=useFarmText();
   const [draft,setDraft]=useState<Draft|null>(()=>initialPlan?{kind:initialPlan.kind,paint:initialPlan.paint,
-    modules:[...initialPlan.modules],rotation:initialPlan.rotation}:initialKind?starterDraft(initialKind,coins):null);
+    modules:[...initialPlan.modules],rotation:initialPlan.rotation}:initialKind?starterDraft(initialKind):null);
   const [name,setName]=useState(initialPlan?.name??'');
   const [planResult,setPlanResult]=useState<'saved'|'failed'|null>(null);
   const [showAll,setShowAll]=useState(false);
@@ -46,7 +45,7 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
         <button type="button" ref={el=>{if(el) cards.current[kind]=el;else delete cards.current[kind];}}
           disabled={disabled || farmLevel<BUILDINGS[kind].level || coins<BUILDINGS[kind].cost}
           className={'flex flex-1 items-stretch justify-start rounded-xl text-left '+(featured?'flex-row items-center gap-3':'flex-col')}
-          onClick={()=>{setDraft(starterDraft(kind,coins));setName('');}}>
+          onClick={()=>{setDraft(starterDraft(kind));setName('');}}>
           <svg viewBox="-36 -48 72 74" className={'mx-auto rounded-xl bg-[#dce8bc] '+(featured?'h-20 w-20 shrink-0':'h-24 w-full')} aria-hidden="true">
             <BuildingArt kind={kind}/>
           </svg>
@@ -54,14 +53,9 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
           <span className="block text-xs">{ft(BUILD_EFFECTS[kind][0])}</span>
           <span className="mt-1 block text-sm font-bold">{farmLevel<BUILDINGS[kind].level
             ?`${ft('Unlock at level')} ${BUILDINGS[kind].level}`: `${ft(`${BUILDINGS[kind].cost} coins`)}`}</span>
-          <span className="text-xs font-bold text-[#36543a]">{featured && <>{ft('Suggested')} · </>}{ft('Design')} →</span></span>
+          <span className="text-xs font-bold text-[#36543a]">{featured && <>{ft('Suggested')} · </>}{ft('Preview')} →</span></span>
         </button>
         {featured && suggestionReason && <p className="mt-1 text-xs font-semibold text-[#36543a]">{ft(suggestionReason)}</p>}
-        <button type="button" className={primary+' mt-2'}
-          disabled={disabled || farmLevel<BUILDINGS[kind].level || coins<BUILDINGS[kind].cost}
-          onClick={()=>onPlace({kind,paint:'original',modules:[],rotation:0},'')}>
-          {ft('Place basic')} · {BUILDINGS[kind].cost} {ft('coins')}
-        </button>
       </article>;
   }
   const featured=suggested && kinds.includes(suggested) && farmLevel>=BUILDINGS[suggested].level && coins>=BUILDINGS[suggested].cost?suggested:undefined;
@@ -93,9 +87,12 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
       <div><h3 ref={heading} tabIndex={-1} className="text-xl font-black">{ft(BUILDINGS[draft.kind].name)}</h3>
         <p className="text-sm">{ft(BUILD_EFFECTS[draft.kind][0])}</p></div>
     </div>
-    <section className="grid gap-3 rounded-xl bg-[#e0e8c8] p-3">
+    <details className="rounded-xl bg-[#e0e8c8] p-3">
+      <summary className="cursor-pointer font-bold">{ft('Customize building')}</summary>
+      <div className="mt-3 grid gap-3">
+    <section className="grid gap-3">
       <div><h4 className="font-black">{ft('Add parts')} · {draft.modules.length}/2</h4>
-        <p className="text-xs text-[#536444]">{ft('Change the starter parts to make this building your own.')}</p></div>
+        <p className="text-xs text-[#536444]">{ft('Add optional parts to make this building your own.')}</p></div>
       <div className="grid gap-3">
         {suggestedParts.length>0 && <button type="button" className={control} disabled={disabled || matchesSuggestion}
           onClick={()=>setDraft({...draft,modules:suggestedParts})}>
@@ -132,6 +129,8 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
         {!name.trim() && <p className="text-xs">{ft('Enter a building name first.')}</p>}
       </div>
     </details>}
+      </div>
+    </details>
     <div className="sticky bottom-0 grid gap-1 rounded-xl bg-[#f5f0dc] p-2 shadow-md">
       {coins<total && <p role="status" className="text-sm">{ft('Not enough coins')} · {total-coins} {ft('coins')}</p>}
       <button type="button" className={primary} disabled={disabled || coins<total}
