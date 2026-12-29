@@ -5749,17 +5749,10 @@ func _draw_buildings() -> void:
 		var strip := Models.box(building_root,Vector3(delta.length(),0.018,0.15),Vector3(middle.x,-0.043,middle.y),route_mat)
 		strip.rotation.y = atan2(-delta.y,delta.x)
 
-## Open a live building preview at the next clear spot in the yard.
+## Open the visual building palette before choosing a spot.
 func _open_build_hub() -> void:
 	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay):
 		return
-	if career.level() >= 2:
-		var slot := _first_free_build_slot()
-		if slot >= 0:
-			var point := career.available_yard_position(career.yard_center(slot),0)
-			if career.yard_position_valid(point,0):
-				_start_placement(_recommended_building(),false,-1,slot,{},point,false)
-				return
 	_open_build_catalog(-1,-1,false,null,true)
 
 func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1, from_world: bool = false, position: Variant = null, hub: bool = false) -> void:
@@ -5894,10 +5887,14 @@ func _recommended_building() -> String:
 	var best_score := -1
 	for kind in Career.BUILDINGS:
 		var spec: Dictionary = Career.BUILDINGS[kind]
+		if career.level() < int(spec.level):
+			continue
 		var missing: bool = not career.has_building(kind)
 		var unlocked: bool = career.level() >= int(spec.level)
 		var affordable: bool = career.coins >= int(spec.cost)
 		var score := (16 if unlocked else 0) + (8 if affordable else 0) + (12 if missing else 0)
+		if kind == "workshop" and missing:
+			score += 2
 		if score > best_score:
 			best = kind
 			best_score = score
@@ -6121,46 +6118,57 @@ func _fill_build_landing() -> void:
 		)
 		tools.add_child(back)
 
-## Start with a small choice; the full catalog and plan editor remain available.
+## Show unlocked buildings as visual choices. Advanced tools stay below the palette.
 func _fill_build_choices() -> void:
 	var slot := _first_free_build_slot()
 	if career.level() < 2:
 		_fill_build_picker(true)
 		return
 	if slot >= 0:
-		var kind := _recommended_building()
-		var spec: Dictionary = Career.BUILDINGS[kind]
 		var point := _catalog_build_position(slot)
-		var card := PanelContainer.new()
-		card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),14))
-		overlay_body.add_child(card)
-		var row := HBoxContainer.new()
-		card.add_child(row)
-		var picture := TextureRect.new()
-		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
-		picture.custom_minimum_size = Vector2(82,82) if portrait else Vector2(112,100)
-		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		row.add_child(picture)
-		var info := VBoxContainer.new()
-		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(info)
-		info.add_child(_catalog_label("Suggested building"))
-		var title := Label.new()
-		title.text = str(spec.name)
-		title.add_theme_font_size_override("font_size",22)
-		title.add_theme_color_override("font_color",Color("#203829"))
-		info.add_child(title)
-		info.add_child(_catalog_label(str(spec.effect)))
-		var place := _button("Preview · %d coins" % int(spec.cost))
-		place.disabled = not career.yard_position_valid(point,0)
-		place.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		place.pressed.connect(_quick_build_catalog.bind(kind,slot,point))
-		info.add_child(place)
-		var customize := _button("Customize parts")
-		customize.flat = true
-		customize.pressed.connect(_preview_catalog_building.bind(kind))
-		info.add_child(customize)
+		var recommended := _recommended_building()
+		var kinds: Array = [recommended]
+		for kind in Career.BUILDINGS:
+			if kind != recommended and career.level() >= int(Career.BUILDINGS[kind].level):
+				kinds.append(kind)
+		overlay_body.add_child(_catalog_label("Choose a building · Place it in the yard"))
+		var grid := GridContainer.new()
+		grid.columns = 1 if portrait else 2
+		grid.add_theme_constant_override("h_separation",10)
+		grid.add_theme_constant_override("v_separation",8)
+		overlay_body.add_child(grid)
+		for kind in kinds:
+			var spec: Dictionary = Career.BUILDINGS[kind]
+			var card := PanelContainer.new()
+			var style := _style(Color("#dce7c7"),14)
+			if kind == recommended:
+				style.border_color = Color("#967534")
+				style.set_border_width_all(2)
+			card.add_theme_stylebox_override("panel",style)
+			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			grid.add_child(card)
+			var row := HBoxContainer.new()
+			card.add_child(row)
+			var picture := TextureRect.new()
+			picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+			picture.custom_minimum_size = Vector2(76,76) if portrait else Vector2(90,88)
+			picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			row.add_child(picture)
+			var info := VBoxContainer.new()
+			info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(info)
+			var title := Label.new()
+			title.text = str(spec.name)
+			title.add_theme_font_size_override("font_size",19)
+			title.add_theme_color_override("font_color",Color("#203829"))
+			info.add_child(title)
+			info.add_child(_catalog_label(str(spec.effect)))
+			var place := _button("Preview · %d coins" % int(spec.cost))
+			place.disabled = not career.yard_position_valid(point,0)
+			place.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+			place.pressed.connect(_quick_build_catalog.bind(str(kind),slot,point))
+			info.add_child(place)
 	else:
 		overlay_body.add_child(_catalog_label("All building spots are occupied."))
 	var browse := _button("Browse all buildings")
