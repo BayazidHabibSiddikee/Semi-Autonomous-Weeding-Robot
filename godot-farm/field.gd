@@ -3118,7 +3118,7 @@ func _update_hud(note: String = "") -> void:
 		if not suggestion.is_empty():
 			yard_suggested_kind = str(suggestion.kind)
 			var spec: Dictionary = Career.BUILDINGS[suggestion.kind]
-			action.text = "Build %s · %d" % [spec.name,spec.cost]
+			action.text = "Place %s · %d" % [spec.name,spec.cost]
 			message.text = str(spec.effect)
 			building_manage_button.text = "All buildings"
 			building_manage_button.visible = true
@@ -3306,13 +3306,9 @@ func _act(single_plot: bool = false) -> void:
 				message.text = "No clear space remains in the yard. Expand the yard or move a building."
 		elif not yard_suggested_kind.is_empty():
 			var slot := selected_yard_slot
-			var note: String = career.place_building(yard_suggested_kind,slot,0,false,-1,[],"original",_selected_yard_point())
-			if note.ends_with("started. It will finish automatically."):
-				career.save_game()
-				_clear_yard_selection()
-				_refresh(note)
-			else:
-				_refresh(note)
+			var kind := yard_suggested_kind
+			var point := _selected_yard_point()
+			_start_placement(kind,false,-1,slot,{},point,false)
 		else:
 			_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point())
 		return
@@ -4176,7 +4172,7 @@ func _recommended_building() -> String:
 	return best
 
 func _fill_build_picker(from_landing: bool = false) -> void:
-	var intro := "Build uses a clear spot automatically. Choose Position to move or customize it."
+	var intro := "Choose a building to preview it on the yard. Place it when the spot is right."
 	if not from_landing:
 		intro += " · Spot %d" % (catalog_target+1)
 	if career.level() < 2:
@@ -4247,10 +4243,10 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		var slot := catalog_target if catalog_target >= 0 else _first_free_build_slot()
 		var point := _catalog_build_position(slot)
 		var room := slot >= 0 and career.yard_position_valid(point,0)
-		var build := _button("Build · %d" % int(spec.cost))
+		var build := _button("Choose spot · %d" % int(spec.cost))
 		build.disabled = career.level() < int(spec.level) or career.coins < int(spec.cost)
 		build.disabled = build.disabled or not room or career.builders_available() == 0
-		build.tooltip_text = "Start construction in a clear spot for %d coins" % int(spec.cost)
+		build.tooltip_text = "Preview placement for %d coins" % int(spec.cost)
 		if career.level() < int(spec.level):
 			build.text = "Level %d" % int(spec.level)
 		elif career.coins < int(spec.cost):
@@ -4268,7 +4264,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		)
 		column.add_child(build)
 		if not build.disabled:
-			var position := _button("Position / customize")
+			var position := _button("Customize parts")
 			position.flat = true
 			position.add_theme_font_size_override("font_size",15)
 			position.pressed.connect(func() -> void:
@@ -4314,19 +4310,14 @@ func _catalog_build_position(slot: int) -> Vector2:
 	var preferred: Vector2 = career.yard_center(slot) if slot >= 0 else Vector2.ZERO
 	return career.available_yard_position(career.snap_yard(preferred),0)
 
-## The primary action builds at the suggested spot; the editor remains available.
+## Preview the suggested spot before committing coins.
 func _quick_build_catalog(kind: String, slot: int, point: Vector2) -> void:
 	if not is_instance_valid(overlay) or not build_kind.is_empty():
 		return
 	if slot < 0 or not career.yard_position_valid(point,0):
 		return
-	var note: String = career.place_building(kind,slot,0,false,-1,[],"original",point)
-	if note.ends_with("started. It will finish automatically."):
-		career.save_game()
-		_close_workshop()
-		_refresh(note)
-	else:
-		_fill_build_catalog()
+	_close_workshop()
+	_start_placement(kind,false,-1,slot,{},point,false)
 
 ## Open the placement editor for manual positioning and customization.
 func _preview_catalog_building(kind: String) -> void:
@@ -4338,7 +4329,7 @@ func _preview_catalog_building(kind: String) -> void:
 	var slot := catalog_target
 	var position: Variant = catalog_position
 	_close_workshop()
-	_start_placement(kind,false,-1,slot,{},position,false)
+	_start_placement(kind,false,-1,slot,{},position,true)
 
 func _fill_build_landing() -> void:
 	var free_slot := _first_free_build_slot()
@@ -4891,6 +4882,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		_focus_build_slot()
 		if position is Vector2:
 			build_position = career.snap_yard(position)
+			_focus_build_position()
 	bottom_panel.hide()
 	build_ui = PanelContainer.new()
 	build_ui.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
@@ -5183,7 +5175,7 @@ func _draw_placement() -> void:
 	elif not build_parts.is_empty() and not build_moving:
 		build_hint.text = "Parts %d/%d · %s" % [build_parts.size(),Career.MAX_BUILD_MODULES,build_part_tip]
 	else:
-		build_hint.text = "Drag or tap the grid to position the building."
+		build_hint.text = "Tap the yard or drag the preview. Press Place to start construction."
 	if valid and build_kind in ["workshop","silo"]:
 		var neighbor := career.logistics_neighbor(build_kind,build_position,build_source_slot if build_moving else -1)
 		build_hint.text += "\nTransfer route linked · saves 1 coin per crate." if neighbor >= 0 else "\nPlace near a workshop or silo to save processing coins."
@@ -6288,8 +6280,8 @@ func _fill_studio_landing() -> void:
 				if building.kind == "workshop" and int(building.get("days_left",0)) > 0:
 					pending = true
 			if not built:
-				action_button.text = "Build workshop · 60 coins"
-				info.add_child(_catalog_label("Places the workshop in a clear yard spot."))
+				action_button.text = "Place workshop · 60 coins"
+				info.add_child(_catalog_label("Choose a yard spot before starting construction."))
 				if pending:
 					action_button.text = "Workshop under construction"
 				elif career.level() < int(Career.BUILDINGS.workshop.level):
