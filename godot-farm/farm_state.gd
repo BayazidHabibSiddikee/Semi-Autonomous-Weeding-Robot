@@ -1657,6 +1657,8 @@ func starter_rover(tool: int, frame: int = 0, drive: int = 0, sensor: int = 0) -
 	var parts := starter_blueprint(tool,frame,drive,sensor)
 	if parts.is_empty() or not assembly.is_empty():
 		return "Choose an empty design and valid components."
+	if bool(rover_profile(parts,controller).overloaded):
+		return "The frame cannot carry these parts. Choose a stronger frame or lighter wheels."
 	var cost := starter_rover_cost(tool,frame,drive,sensor)
 	if coins < cost:
 		return "Need %d more coins for the rover." % (cost-coins)

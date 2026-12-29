@@ -4710,8 +4710,8 @@ func _render_workshop() -> void:
 		_clear(studio_intro)
 		studio_intro.visible = picking_product
 	if is_instance_valid(preview_picture):
-		preview_picture.visible = not landing and not (quick_sale and (quick_hub or not career.production_order.is_empty())) and not (picking_product and career.assembly.is_empty() and not quick_kit_options)
-		preview_picture.custom_minimum_size.y = 120 if program_editing else (140 if quick_sale else (180 if portrait and picking_product else 200))
+		preview_picture.visible = not landing and not (quick_sale and (quick_hub or not career.production_order.is_empty()))
+		preview_picture.custom_minimum_size.y = 120 if program_editing else (140 if quick_sale or (portrait and picking_product) else 200)
 	if is_instance_valid(preview_caption):
 		preview_caption.visible = is_instance_valid(preview_picture) and preview_picture.visible
 		preview_caption.text = "Drag sideways to rotate" if quick_hub or program_editing else "Drag sideways to rotate · Tap a gold spot to select"
@@ -5058,11 +5058,29 @@ func _fill_machine_hub() -> void:
 			"Seed hopper · plants affordable empty plots."]
 		studio_intro.add_child(_catalog_label(descriptions[quick_tool_choice]))
 		var profile: Dictionary = career.rover_profile(career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor)),career.controller)
-		studio_intro.add_child(_catalog_label("%.0f kg · %.1f m/s² · load %.0f/%.0f kg" % [profile.mass,profile.acceleration,profile.payload,profile.capacity]))
+		studio_intro.add_child(_catalog_label("%.0f kg · %.1f m/s² · Frame load %.0f/%.0f kg" % [profile.mass,profile.acceleration,profile.payload,profile.capacity]))
 		var cost: int = career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor))
+		if bool(profile.overloaded):
+			studio_intro.add_child(_catalog_label("The frame cannot carry these parts. Choose a stronger frame or lighter wheels."))
+			for fix in ["frame","drive"]:
+				var choice := 1 if fix == "frame" else 0
+				if int(quick_part_choices[fix]) == choice:
+					continue
+				var frame := choice if fix == "frame" else int(quick_part_choices.frame)
+				var drive := choice if fix == "drive" else int(quick_part_choices.drive)
+				var candidate := career.starter_blueprint(quick_tool_choice,frame,drive,int(quick_part_choices.sensor))
+				if bool(career.rover_profile(candidate,career.controller).overloaded):
+					continue
+				var fix_cost := career.starter_rover_cost(quick_tool_choice,frame,drive,int(quick_part_choices.sensor))
+				var fix_button := _button("Use %s · %d total" % [Career.PARTS[fix][choice].name,fix_cost])
+				fix_button.pressed.connect(func() -> void:
+					quick_part_choices[fix] = choice
+					_fill_workshop()
+				)
+				studio_intro.add_child(fix_button)
 		var kit := _button("Build this rover · %d coins" % cost)
 		kit.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		kit.disabled = career.coins < cost
+		kit.disabled = career.coins < cost or bool(profile.overloaded)
 		kit.pressed.connect(func() -> void:
 			var note: String = career.starter_rover(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor))
 			if not career.assembly.is_empty():
