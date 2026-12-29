@@ -5025,6 +5025,15 @@ func _update_rush_button(button: Button, slot: int) -> void:
 	button.text = "Finish now · %d coins" % cost
 	button.disabled = career.coins < cost
 
+func _fitting_sides_label(kind: String, modules: Array) -> String:
+	var front := "Empty"
+	var back := "Empty"
+	if modules.size() > 0:
+		front = str(Career.BUILD_MODULES[kind][modules[0]].name)
+	if modules.size() > 1:
+		back = str(Career.BUILD_MODULES[kind][modules[1]].name)
+	return "Front: %s · Back: %s" % [front,back]
+
 func _open_build_customization(slot: int) -> void:
 	var index := career.slot_building(slot)
 	if index < 0 or int(career.buildings[index].get("level",0)) < 1 or int(career.buildings[index].get("days_left",0)) > 0 or not _open_panel("Customize building"):
@@ -5070,6 +5079,7 @@ func _fill_build_editor(focus_text: String = "") -> void:
 	_clear(overlay_body)
 	overlay_body.add_child(_catalog_label("%s · Spot %d · Preview changes on the farm" % [Career.BUILDINGS[kind].name,custom_slot+1]))
 	overlay_body.add_child(_catalog_label("Fittings · %d/%d selected" % [custom_modules.size(),Career.MAX_BUILD_MODULES]))
+	overlay_body.add_child(_catalog_label(_fitting_sides_label(kind,custom_modules)))
 	var parts: Container = VBoxContainer.new() if portrait else HBoxContainer.new()
 	overlay_body.add_child(parts)
 	for module in Career.BUILD_MODULES[kind]:
@@ -5107,6 +5117,15 @@ func _fill_build_editor(focus_text: String = "") -> void:
 		)
 		info.add_child(choice)
 		info.add_child(_catalog_label(str(spec.effect)))
+	if custom_modules.size() == 2:
+		var swap := _button("Swap fitting sides")
+		swap.tooltip_text = "Move the two fittings to opposite sides of the building"
+		swap.pressed.connect(func() -> void:
+			custom_modules.reverse()
+			_fill_build_editor("SwapFittings")
+		)
+		swap.name = "SwapFittings"
+		overlay_body.add_child(swap)
 	overlay_body.add_child(_catalog_label("Building color"))
 	var paints := HFlowContainer.new()
 	overlay_body.add_child(paints)
@@ -5322,11 +5341,27 @@ func _open_build_plan_editor(index: int, target: int = -1) -> void:
 	overlay.anchor_left = 0.025 if portrait else 0.10
 	overlay.anchor_right = 0.975 if portrait else 0.90
 	var picture := TextureRect.new()
-	picture.custom_minimum_size = Vector2(0,150 if portrait else 180)
+	picture.custom_minimum_size = Vector2(0,140 if portrait else 170)
 	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	overlay_body.add_child(picture)
+	# Keep the model visible while the controls scroll.
+	var layout := overlay.get_child(0) as VBoxContainer
+	if portrait:
+		layout.add_child(picture)
+		layout.move_child(picture,1)
+	else:
+		var scroll := overlay_body.get_parent() as ScrollContainer
+		var editor_row := HBoxContainer.new()
+		editor_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		editor_row.add_theme_constant_override("separation",16)
+		layout.add_child(editor_row)
+		layout.move_child(editor_row,1)
+		scroll.reparent(editor_row)
+		scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		picture.custom_minimum_size = Vector2(270,190)
+		editor_row.add_child(picture)
+		editor_row.move_child(picture,0)
 	plan_preview_view = SubViewport.new()
 	plan_preview_view.size = Vector2i(320,180)
 	plan_preview_view.own_world_3d = true
@@ -5348,7 +5383,7 @@ func _open_build_plan_editor(index: int, target: int = -1) -> void:
 	plan_preview_view.add_child(light)
 	var view_camera := Camera3D.new()
 	view_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	view_camera.size = 3.6
+	view_camera.size = 3.1
 	view_camera.position = Vector3(3,2.8,4)
 	plan_preview_view.add_child(view_camera)
 	view_camera.look_at(Vector3(0,0.65,0))
@@ -5413,6 +5448,7 @@ func _refresh_build_plan_editor(focus_id: String = "") -> void:
 		)
 		types.add_child(choice)
 	plan_edit_controls.add_child(_catalog_label("Fittings · %d/%d" % [modules.size(),Career.MAX_BUILD_MODULES]))
+	plan_edit_controls.add_child(_catalog_label(_fitting_sides_label(kind,modules)))
 	var fittings := HFlowContainer.new()
 	plan_edit_controls.add_child(fittings)
 	for module in Career.BUILD_MODULES[kind]:
@@ -5432,6 +5468,15 @@ func _refresh_build_plan_editor(focus_id: String = "") -> void:
 			_refresh_build_plan_editor("Module_" + str(module))
 		)
 		fittings.add_child(choice)
+	if modules.size() == 2:
+		var swap := _button("Swap fitting sides")
+		swap.name = "SwapPlanFittings"
+		swap.tooltip_text = "Move the two fittings to opposite sides of the building"
+		swap.pressed.connect(func() -> void:
+			plan_draft.modules.reverse()
+			_refresh_build_plan_editor("SwapPlanFittings")
+		)
+		plan_edit_controls.add_child(swap)
 	plan_edit_controls.add_child(_catalog_label("Finish and rotation"))
 	var finishes := HFlowContainer.new()
 	plan_edit_controls.add_child(finishes)
