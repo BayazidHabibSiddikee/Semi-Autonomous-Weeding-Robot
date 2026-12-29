@@ -1878,7 +1878,8 @@ func _create_hud() -> void:
 		elif _offer_first_blend():
 			_open_blend_workshop()
 		else:
-			_open_goals()
+			var goal := _next_farm_goal()
+			_go_to_farm_goal(str(goal.action))
 	)
 	status_row.add_child(lesson_button)
 	harvest_progress = HBoxContainer.new()
@@ -4438,8 +4439,11 @@ func _update_hud(note: String = "") -> void:
 			lesson_button.text = "Make product"
 			lesson_button.tooltip_text = "Turn your harvested crops into your first product"
 		else:
-			lesson_button.text = "Next goal"
-			lesson_button.tooltip_text = "See your next suggested farm goal"
+			var goal := _next_farm_goal()
+			var labels := {"level":"Level up","market":"Market","build":"Manage yard","workshop":"Design workshop",
+				"blend":"Make product","seeds":"Choose seeds","rover":"Rover studio","project":"View workshop","field":"Find farm work","batches":"Product batches"}
+			lesson_button.text = str(labels.get(str(goal.action),"Next goal"))
+			lesson_button.tooltip_text = str(goal.detail)
 	if show_lesson and career.lesson_step >= 6:
 		workshop.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	else:
@@ -8333,11 +8337,16 @@ func _next_farm_goal() -> Dictionary:
 		if career.coins < int(Career.BUILDINGS.workshop.cost):
 			return {"action":"market" if career.crates > 0 else "field","button":"Sell crops" if career.crates > 0 else "Return to field","detail":"Earn coins for your first workshop."}
 		return {"action":"workshop","button":"Design workshop","detail":"Design a workshop to make your own crop products."}
+	if career.ready_blend_batches() > 0 or not career.blend_lots.is_empty():
+		return {"action":"batches","button":"Collect or sell products","detail":"Collect finished batches and sell products for coins."}
 	if not career.first_blend_started:
 		if career.suggest_blend_mix("standard","fresh",false).is_empty() and career.suggest_blend_mix("standard","dried",false).is_empty():
 			return {"action":"seeds","button":"Choose seeds","detail":"Harvest two crates to blend different crops or mill one crop."}
 		return {"action":"blend","button":"Make a product","detail":"Mix your harvest into a product in the workshop."}
 	if career.fleet_ids.is_empty():
+		var kit_cost: int = career.starter_rover_cost(0)
+		if career.coins < kit_cost:
+			return {"action":"market" if career.crates > 0 else "field","button":"Sell crops" if career.crates > 0 else "Return to field","detail":"Earn coins for your first rover."}
 		return {"action":"rover","button":"Design a rover","detail":"Build and test a rover to automate farm work."}
 	if career.crates > 0:
 		return {"action":"market","button":"Open market","detail":"Sell stored crops to progress toward the next level."}
@@ -8350,17 +8359,26 @@ func _go_to_farm_goal(action_id: String) -> void:
 		"level": _level_up()
 		"market": _open_market()
 		"build": _open_build_hub()
-		"workshop": _open_build_plan_editor(-1,-1,"workshop")
+		"workshop":
+			var slot := _first_free_build_slot()
+			if slot >= 0:
+				var point: Vector2 = career.available_yard_position(career.yard_center(slot),0)
+				if career.yard_position_valid(point,0):
+					_start_placement("workshop",false,-1,slot,{},point,true)
+				else:
+					_open_yard_expansion()
 		"blend": _open_blend_workshop()
+		"batches":
+			_open_blend_workshop()
+			if blend_panel_open:
+				blend_batches_open = true
+				_fill_blend_workshop()
 		"seeds": _open_seed_picker()
-		"rover":
-			_open_workshop(false)
-			quick_hub = false
-			_fill_workshop()
+		"rover": _open_workshop(false)
 		"project":
 			var index: int = career._building_at("workshop")
 			if index >= 0:
-				_select_building(int(career.buildings[index].slot),true)
+				_open_project_detail(int(career.buildings[index].slot))
 		_:
 			_focus_next_task()
 			_refresh()
