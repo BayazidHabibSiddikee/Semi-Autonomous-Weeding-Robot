@@ -8,25 +8,44 @@ static var finishes: Dictionary = {}
 static var paints: Dictionary = {}
 const PAINT_COLORS := {"slate":"#527278","leaf":"#69934c","ochre":"#c18b32","clay":"#a85e40"}
 
+## Shared 128 px maps keep the same finish on previews and working rovers.
+static func _equipment_surface(mat: StandardMaterial3D, surface: String, relief: float) -> StandardMaterial3D:
+	var prefix := "res://assets/equipment-" + surface
+	mat.normal_enabled = true
+	mat.normal_texture = load(prefix + "-normal.png") as Texture2D
+	mat.normal_scale = relief
+	mat.roughness_texture = load(prefix + "-roughness.png") as Texture2D
+	mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	return mat
+
 static func _init_finishes() -> void:
 	if not finishes.is_empty():
 		return
+	var response: Dictionary = {}
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://equipment_finishes.json"))
+	if parsed is Dictionary:
+		response = parsed
+	var paint_rough := float(response.get("paint_roughness",48))/100.0
+	var paint_metal := float(response.get("paint_metal",52))/100.0
+	var steel_rough := float(response.get("steel_roughness",42))/100.0
+	var steel_metal := float(response.get("steel_metal",75))/100.0
 	finishes = {
 		"wood":Models.material(Color("#a77a47"),0.88),
-		"steel":Models.material(Color("#82949a"),0.42,0.75),
+		"steel":_equipment_surface(Models.material(Color("#82949a"),steel_rough,steel_metal),"metal",0.32),
 		"dark":Models.material(Color("#38464a"),0.63,0.48),
-		"rubber":Models.material(Color("#282c29"),0.97),
-		"tread":Models.material(Color("#343b34"),0.94),
+		"rubber":_equipment_surface(Models.material(Color("#282c29"),float(response.get("rubber_roughness",97))/100.0),"rubber",0.7),
+		"tread":_equipment_surface(Models.material(Color("#343b34"),float(response.get("tread_roughness",94))/100.0),"rubber",0.7),
 		"brass":Models.material(Color("#d2a451"),0.46,0.65),
 		"glass":Models.material(Color("#214e60"),0.19,0.45),
 		"blue":Models.material(Color("#348b9a"),0.49,0.48),
 		"amber":Models.material(Color("#d29a38"),0.51,0.45),
 		"green":Models.material(Color("#69934c"),0.60,0.35),
-		"enamel":Models.material(Color("#527278"),0.48,0.58),
-		"paint":Models.material(Color(PAINT_COLORS.slate),0.48,0.52)
+		"enamel":_equipment_surface(Models.material(Color("#527278"),paint_rough,paint_metal),"metal",0.25),
+		"paint":_equipment_surface(Models.material(Color(PAINT_COLORS.slate),paint_rough,paint_metal),"metal",0.25)
 	}
 	for key in PAINT_COLORS:
-		paints[key] = finishes.paint if key == "slate" else Models.material(Color(PAINT_COLORS[key]),0.48,0.52)
+		paints[key] = finishes.paint if key == "slate" else _equipment_surface(Models.material(Color(PAINT_COLORS[key]),paint_rough,paint_metal),"metal",0.25)
 
 static func _append(layers: Dictionary, finish: String, shape: Mesh, at: Vector3, rotation: Vector3) -> void:
 	if not layers.has(finish):
