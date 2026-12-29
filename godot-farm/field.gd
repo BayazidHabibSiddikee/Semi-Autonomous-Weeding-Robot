@@ -117,8 +117,9 @@ var hint_poll := 0.0
 var web_command_poll := 0.0
 var portrait := false
 var farm_camera_size := 15.5
-var farm_zoom := 1.0
-const FARM_HOME := Vector3(-0.65,0,-1.15)
+const HOME_ZOOM := 0.82
+var farm_zoom := HOME_ZOOM
+const FARM_HOME := Vector3(-1.6,0,-1.5)
 var farm_focus := FARM_HOME
 var camera_look := Vector3.ZERO
 var reset_view_button: Button
@@ -955,6 +956,8 @@ func _draw_plots() -> void:
 	crop_motion_entries.clear()
 	var border := Models.material(Color("#eacb76"),0.7)
 	var lock_mat := Models.material(Color("#796742"),0.95)
+	var survey_mat := Models.material(Color(0.78,0.65,0.34,0.32),0.95)
+	survey_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	var next_locked := _next_locked()
 	var water_marker := Models.material(Color("#76b9d2"),0.65)
 	var harvest_marker := Models.material(Color("#e3b74f"),0.65)
@@ -974,6 +977,8 @@ func _draw_plots() -> void:
 				wild_grass.append(Transform3D(basis,pos))
 			# Survey stakes mark future land without making it look cultivated.
 			if i == next_locked or i == selected:
+				# A light survey overlay shows the footprint of the next expansion.
+				Models.box(plots_root,Vector3(2.48,0.012,2.42),at+Vector3(0,-0.082,0),survey_mat)
 				for side in [-1,1]:
 					for n in range(5):
 						var along := -1.05+float(n)*0.52
@@ -1056,7 +1061,7 @@ func _draw_plots() -> void:
 			plots_root.add_child(task)
 		if state == "locked" and (i == next_locked or i == selected):
 			var label := Label3D.new()
-			label.text = "Level %d" % Career.PLOT_LEVELS[i] if career.level() < Career.PLOT_LEVELS[i] else "+ %d" % Career.PLOT_COSTS[i]
+			label.text = "Level %d" % Career.PLOT_LEVELS[i] if career.level() < Career.PLOT_LEVELS[i] else "%d coins" % Career.PLOT_COSTS[i]
 			label.font_size = 40
 			label.pixel_size = 0.010
 			label.outline_size = 8
@@ -1190,7 +1195,7 @@ func _create_hud() -> void:
 	reset_view_button.tooltip_text = "Reset view"
 	reset_view_button.visible = false
 	reset_view_button.pressed.connect(func() -> void:
-		farm_zoom = 1.0
+		farm_zoom = HOME_ZOOM
 		farm_focus = FARM_HOME
 		_apply_farm_camera()
 	)
@@ -2959,7 +2964,7 @@ func _apply_farm_camera() -> void:
 	camera_look = farm_focus
 	camera.look_at(camera_look,Vector3.UP)
 	if is_instance_valid(reset_view_button):
-		reset_view_button.visible = absf(farm_zoom-1.0) > 0.01 or farm_focus.distance_squared_to(FARM_HOME) > 0.01
+		reset_view_button.visible = absf(farm_zoom-HOME_ZOOM) > 0.01 or farm_focus.distance_squared_to(FARM_HOME) > 0.01
 
 func _move_farm_focus(delta: Vector3) -> void:
 	farm_focus.x = clampf(farm_focus.x+delta.x,-8.0,8.0)
