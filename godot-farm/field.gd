@@ -91,6 +91,7 @@ var hud := CanvasLayer.new()
 var plot_quick_button: Button
 var plot_quick_requested := false
 var plot_quick_batch := false
+var manual_plot_selection := false
 var plot_caption_dirty := true
 var plot_caption_value := ""
 var field_timber: BoxMesh
@@ -1543,17 +1544,6 @@ func _draw_plots() -> void:
 			badge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			badge.position = at+TASK_BADGE_OFFSET
 			plots_root.add_child(badge)
-		if state == "locked" and i == next_locked and career.sales > 0:
-			var label := Label3D.new()
-			label.text = "Sell first" if career.sales < 1 else ("Level %d" % Career.PLOT_LEVELS[i] if career.level() < Career.PLOT_LEVELS[i] else "%d coins" % Career.PLOT_COSTS[i])
-			label.font_size = 40
-			label.pixel_size = 0.010
-			label.outline_size = 8
-			label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-			label.modulate = Color("#fff1c6")
-			label.outline_modulate = Color("#344732")
-			label.position = at+Vector3(0,0.28,0)
-			plots_root.add_child(label)
 	if not wild_grass.is_empty():
 		_instances(meadow_tuft,wild_grass,plots_root)
 	if not clods.is_empty():
@@ -1610,12 +1600,12 @@ func _draw_plot_selection() -> void:
 	if state != "locked":
 		_add_selected_plot_sign(at,selected+1)
 	var needs_task := state == "ripe" or (state == "planted" and career.building_level("irrigation") < 2)
-	if needs_task or (state == "locked" and selected != _next_locked()):
+	if needs_task or state == "locked":
 		var task := Label3D.new()
 		if needs_task:
 			task.text = "Harvest" if state == "ripe" else "Water"
 		else:
-			task.text = "Sell first" if career.sales < 1 else ("Level %d" % Career.PLOT_LEVELS[selected] if career.level() < Career.PLOT_LEVELS[selected] else "%d coins" % Career.PLOT_COSTS[selected])
+			task.text = "Open in order" if selected != _next_locked() else ("Sell first" if career.sales < 1 else ("Level %d" % Career.PLOT_LEVELS[selected] if career.level() < Career.PLOT_LEVELS[selected] else "%d coins" % Career.PLOT_COSTS[selected]))
 		task.font_size = 30 if needs_task else 40
 		task.pixel_size = 0.008 if needs_task else 0.010
 		task.outline_size = 7
@@ -1855,6 +1845,8 @@ func _create_hud() -> void:
 	single_plot_button.pressed.connect(func() -> void:
 		if plot_group_mode:
 			_toggle_group_plot(selected)
+		elif manual_plot_selection and single_plot_button.text.begins_with("Tend"):
+			_tend_farm()
 		else:
 			_act(true)
 	)
@@ -4016,6 +4008,7 @@ func _next_locked() -> int:
 ## still selects any plot directly; this never performs a task for the player.
 func _select_plot(index: int) -> void:
 	# Suggested tasks stay actionable on the map after the previous task ends.
+	manual_plot_selection = false
 	plot_quick_requested = index >= 0 and index < career.plots.size() and career.plots[index] in ["empty","watered","locked"]
 	plot_quick_batch = true
 	plot_caption_dirty = true
@@ -4496,11 +4489,11 @@ func _update_hud(note: String = "") -> void:
 		elif career.building_level("irrigation") >= 2:
 			action.text = "Advance day · auto water"
 		else:
-			action.text = "Rover water · %d plot(s)" % _work_target_count(0) if _can_rover_work(0) else ("Water all · pump" if career.has_farm_machine("pump") else "Water plot")
+			action.text = "Rover water · %d plot(s)" % _work_target_count(0) if not manual_plot_selection and _can_rover_work(0) else ("Water all · pump" if not manual_plot_selection and career.has_farm_machine("pump") else "Water plot")
 	elif state == "watered":
 		action.text = "Advance day  ·  pay upkeep"
 	elif state == "ripe":
-		action.text = "Rover harvest · %d plot(s)" % _work_target_count(1) if _can_rover_work(1) else ("Harvest all · machine" if career.has_farm_machine("harvester") else "Harvest crop")
+		action.text = "Rover harvest · %d plot(s)" % _work_target_count(1) if not manual_plot_selection and _can_rover_work(1) else ("Harvest all · machine" if not manual_plot_selection and career.has_farm_machine("harvester") else "Harvest crop")
 	elif state == "locked":
 		var next := _next_locked()
 		if selected != next:
@@ -4513,7 +4506,7 @@ func _update_hud(note: String = "") -> void:
 			action.text = "Find a working plot"
 		else:
 			action.text = "Expand farm  ·  %d coins" % Career.PLOT_COSTS[selected]
-	var batch := _batch_action()
+	var batch := _batch_action() if not manual_plot_selection else {}
 	if not batch.is_empty():
 		action.text = _batch_label(batch)
 		if is_instance_valid(single_plot_button):
@@ -4525,7 +4518,12 @@ func _update_hud(note: String = "") -> void:
 		var shift := career.tend_plan()
 		var jobs := int(int(shift.harvest)>0)+int(int(shift.water)>0)+int(shift.seeds.size()>0)
 		# A watered selection should not force a day change while other plots need work.
-		if (jobs > 1 or (state == "watered" and jobs > 0)) and is_instance_valid(single_plot_button):
+		if manual_plot_selection and (int(shift.harvest)+int(shift.water)+int(shift.seeds.size()) > 1 or (state == "watered" and jobs > 0)):
+			single_plot_button.text = "Tend · %d coins" % int(shift.cost) if int(shift.cost) > 0 else "Tend farm"
+			single_plot_button.tooltip_text = "Harvest %d · Water %d · Plant %d" % [shift.harvest,shift.water,shift.seeds.size()]
+			single_plot_button.show()
+			single_plot_button.disabled = false
+		elif not manual_plot_selection and (jobs > 1 or (state == "watered" and jobs > 0)) and is_instance_valid(single_plot_button):
 			tend_shortcut = true
 			action.text = "Tend farm · %d seed coins" % int(shift.cost) if int(shift.cost) > 0 else "Tend farm"
 			single_plot_button.text = "One plot"
@@ -4650,6 +4648,7 @@ func _plot_tip(state: String) -> String:
 	return "Tap a plot to select it."
 
 func _act(single_plot: bool = false) -> void:
+	single_plot = single_plot or manual_plot_selection
 	plot_quick_requested = false
 	if farm_working:
 		_finish_farm_work()
@@ -4783,7 +4782,7 @@ func _act(single_plot: bool = false) -> void:
 						_open_seed_picker()
 						return
 			"planted":
-				if not single_plot and (career.next_weather() == Career.RAIN or career.building_level("irrigation") >= 2):
+				if career.next_weather() == Career.RAIN or career.building_level("irrigation") >= 2:
 					note = career.advance_day()
 				else:
 					note = career.run_machine("pump") if not single_plot and career.has_farm_machine("pump") else career.water(selected)
@@ -4808,7 +4807,7 @@ func _act(single_plot: bool = false) -> void:
 				else:
 					note = career.unlock(selected)
 	var just_expanded: bool = before[0][selected] == "locked" and career.plots[selected] == "empty"
-	if not just_expanded and before != [career.plots,career.coins,career.crates,career.sales]:
+	if not just_expanded and before != [career.plots,career.coins,career.crates,career.sales] and (not manual_plot_selection or career.sales > int(before[3])):
 		_focus_next_task(career.sales > int(before[3]))
 	if previous_level < 2 and career.level() >= 2:
 		note += " Build, bean seeds and Crop orders in More are unlocked."
@@ -5509,6 +5508,7 @@ func _tap_plot(index: int) -> void:
 	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
 		return
 	var already_selected := selected == index and selected_yard_slot < 0
+	manual_plot_selection = true
 	plot_quick_batch = false
 	plot_caption_dirty = true
 	_clear_yard_selection()
@@ -5540,7 +5540,10 @@ func _quick_field_work(index: int, watering: bool) -> void:
 	var old_coins: int = career.coins
 	var old_crates: int = career.crates
 	var note: String = career.water(index) if watering else career.harvest(index)
-	_focus_next_task()
+	# A tap works this plot in place. Keep the camera and selection where the
+	# player put them so they can continue across neighboring plots.
+	selected = index
+	plot_quick_requested = false
 	career.save_game()
 	_refresh(note)
 	_show_changes(previous,old_coins,old_crates)
