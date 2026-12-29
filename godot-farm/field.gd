@@ -9250,6 +9250,18 @@ func _fill_quick_customize() -> void:
 			)
 			workshop_controls.add_child(cycle)
 	else:
+		var axle: Dictionary = career.chassis_extension_quote()
+		if not axle.is_empty():
+			var extend := _button("Extend chassis · %d coins" % int(axle.cost))
+			extend.disabled = career.coins < int(axle.cost)
+			extend.tooltip_text = "Add a matching frame and two wheels at the next free position."
+			extend.pressed.connect(func() -> void:
+				quick_notice = career.extend_chassis()
+				career.save_game()
+				_draw_rover_preview()
+				_fill_workshop()
+			)
+			workshop_controls.add_child(extend)
 		var categories := HFlowContainer.new()
 		workshop_controls.add_child(categories)
 		for category in ["frame","drive","sensor","tool"]:

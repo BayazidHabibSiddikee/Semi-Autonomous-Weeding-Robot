@@ -1427,6 +1427,49 @@ func place_wheel_pair(choice: int, preferred: Vector2i) -> String:
 			return result
 	return "Wheels attached."
 
+## Quote a complete axle module beside the center spine, including both wheels.
+func chassis_extension_quote() -> Dictionary:
+	for x in [3,4,1,0,2]:
+		if part_at(x,1) >= 0 or part_at(x,0) >= 0 or part_at(x,2) >= 0:
+			continue
+		var parent := -1
+		for neighbor in [x-1,x+1]:
+			if neighbor < 0 or neighbor >= 5:
+				continue
+			var index := part_at(neighbor,1)
+			if index >= 0 and assembly[index].category == "frame":
+				parent = index
+				break
+		if parent < 0:
+			continue
+		var frame_choice := int(assembly[parent].choice)
+		var wheel_choice := 0
+		for part in assembly:
+			if part.category == "drive":
+				wheel_choice = int(part.choice)
+				break
+		var cost := part_price("frame",frame_choice,x,1)
+		cost += part_price("drive",wheel_choice,x,0) + part_price("drive",wheel_choice,x,2)
+		return {"x":x,"frame":frame_choice,"wheel":wheel_choice,"cost":cost}
+	return {}
+
+func extend_chassis() -> String:
+	var quote := chassis_extension_quote()
+	if quote.is_empty():
+		return "No free center position for an axle."
+	if coins < int(quote.cost):
+		return "Need %d more coins." % (int(quote.cost)-coins)
+	var previous := assembly.duplicate(true)
+	var previous_coins := coins
+	var x := int(quote.x)
+	for spec in [["frame",int(quote.frame),1],["drive",int(quote.wheel),0],["drive",int(quote.wheel),2]]:
+		var result := place(str(spec[0]),int(spec[1]),x,int(spec[2]))
+		if result != "Part attached.":
+			assembly = previous
+			coins = previous_coins
+			return result
+	return "Chassis extended with a frame and two wheels."
+
 func suggested_category() -> String:
 	var frames := 0
 	var wheels := 0
