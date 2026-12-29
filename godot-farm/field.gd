@@ -251,6 +251,8 @@ var blend_choices_open := false
 var blend_draft_label := "forest"
 var quick_sale := false
 var studio_landing := false
+var rover_from_studio := false
+var blend_from_studio := false
 var quick_contract_id := "water_basic"
 var drive_for_contract := false
 var quick_options := false
@@ -1730,9 +1732,10 @@ func _fill_market() -> void:
 			card.add_child(sell_crop)
 	overlay_body.add_child(_catalog_label("Estimates use current buildings and debt. Advancing the day also incurs farm expenses."))
 
-func _open_blend_workshop() -> void:
+func _open_blend_workshop(from_studio: bool = false) -> void:
 	if not _open_panel("Produce workshop"):
 		return
+	blend_from_studio = from_studio
 	blend_panel_open = true
 	blend_notice = ""
 	blend_library_open = false
@@ -1819,6 +1822,13 @@ func _fill_blend_workshop() -> void:
 	_clear(overlay_body)
 	blend_job_labels.clear()
 	blend_ready_count = 0
+	if blend_from_studio:
+		var back := _button("‹ Studio")
+		back.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_workshop()
+		)
+		overlay_body.add_child(back)
 	if not blend_notice.is_empty():
 		var feedback := _catalog_label(blend_notice)
 		feedback.add_theme_color_override("font_color",Color("#365c38"))
@@ -4972,6 +4982,7 @@ func _open_workshop(show_landing: bool = true) -> void:
 	if not _open_panel("Studio" if show_landing else "Robot studio"):
 		return
 	studio_landing = show_landing
+	rover_from_studio = false
 	career.lesson_event("workshop")
 	career.save_game()
 	_update_hud()
@@ -5763,6 +5774,13 @@ func _render_workshop() -> void:
 			guide_status.hide()
 			_fill_studio_landing()
 			return
+		if rover_from_studio:
+			var back := _button("‹ Studio")
+			back.pressed.connect(func() -> void:
+				_close_workshop()
+				_open_workshop()
+			)
+			workshop_controls.add_child(back)
 		if quick_sale:
 			_fill_product_sale()
 			return
@@ -5967,7 +5985,7 @@ func _render_workshop() -> void:
 ## A short studio landing page keeps crop products and robots one tap away.
 func _fill_studio_landing() -> void:
 	var title := Label.new()
-	title.text = "Create on your farm"
+	title.text = "What would you like to make?"
 	title.add_theme_font_size_override("font_size",22)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	workshop_controls.add_child(title)
@@ -5987,7 +6005,12 @@ func _fill_studio_landing() -> void:
 		var info := VBoxContainer.new()
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(info)
-		info.add_child(_catalog_label("Mix and sell your harvest." if kind == "crop" else "Design and test a farm machine."))
+		var heading_label := Label.new()
+		heading_label.text = "Crop products" if kind == "crop" else "Farm rovers"
+		heading_label.add_theme_font_size_override("font_size",20)
+		heading_label.add_theme_color_override("font_color",Color("#203829"))
+		info.add_child(heading_label)
+		info.add_child(_catalog_label("Mix harvest into products you can sell." if kind == "crop" else "Build a machine for watering, harvesting or sowing."))
 		var action_button := _button("Make crop products" if kind == "crop" else "Design a rover")
 		action_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		info.add_child(action_button)
@@ -5999,6 +6022,7 @@ func _fill_studio_landing() -> void:
 					pending = true
 			if not built:
 				action_button.text = "Build workshop · 60 coins"
+				info.add_child(_catalog_label("Places the workshop in a clear yard spot."))
 				if pending:
 					action_button.text = "Workshop under construction"
 				elif career.level() < int(Career.BUILDINGS.workshop.level):
@@ -6007,13 +6031,19 @@ func _fill_studio_landing() -> void:
 					action_button.text = "Need %d more coins" % (int(Career.BUILDINGS.workshop.cost)-career.coins)
 				elif _first_free_build_slot() < 0:
 					action_button.text = "Yard full · expand first"
-				action_button.disabled = pending or career.level() < int(Career.BUILDINGS.workshop.level) or career.coins < int(Career.BUILDINGS.workshop.cost) or _first_free_build_slot() < 0
+				elif career.builders_available() == 0:
+					action_button.text = "Builders busy"
+				action_button.disabled = pending or career.level() < int(Career.BUILDINGS.workshop.level) or career.coins < int(Career.BUILDINGS.workshop.cost) or _first_free_build_slot() < 0 or career.builders_available() == 0
 			action_button.pressed.connect(func() -> void:
-				_close_workshop()
 				if built:
-					_open_blend_workshop()
+					_close_workshop()
+					_open_blend_workshop(true)
 				else:
-					_start_placement("workshop",false)
+					var slot := _first_free_build_slot()
+					if slot < 0:
+						return
+					var point := career.available_yard_position(career.yard_center(slot),0)
+					_quick_build_catalog("workshop",slot,point)
 			)
 			if built and career.first_blend_started:
 				var quote: Dictionary = career.blend_quote(career.blend_mix,career.blend_pack)
@@ -6037,6 +6067,7 @@ func _fill_studio_landing() -> void:
 		else:
 			action_button.pressed.connect(func() -> void:
 				studio_landing = false
+				rover_from_studio = true
 				_fill_workshop()
 			)
 
