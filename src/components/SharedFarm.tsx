@@ -6,8 +6,10 @@ import tomatoArt from '../assets/flora-tomato.webp';
 import beansArt from '../assets/flora-beans.webp';
 import riceArt from '../assets/flora-rice.webp';
 import meadowArt from '../assets/flora-meadow.webp';
+import stoneMeadowArt from '../assets/flora-stone-meadow.webp';
+import paintedMeadow from '../assets/farm-meadow-painted.webp';
+import tilledSoil from '../assets/farm-tilled-soil.webp';
 import grassTexture from '../assets/farm-meadow-texture.webp';
-import loamTexture from '../assets/farm-loam-texture.webp';
 import gravelTexture from '../assets/farm-gravel-texture.webp';
 import { isRewardedHintAdConfigured, requestOneHintReward } from '../services/rewardedHintAdService';
 import RoverAssembler from './RoverAssembler';
@@ -53,6 +55,17 @@ function CropSprites() {
 }
 function Plot({state,selected,crop,expandable}: {state:string;selected:boolean;crop:number;expandable:boolean}) {
   const locked=state==='locked';
+  if(locked && expandable) return <>
+    <path d="M-46 0 L0 23 L46 0 L0 -23Z" fill="#b8c894" fillOpacity=".3" stroke="#677c4d" strokeWidth="1.5" strokeDasharray="4 3"/>
+    {[[-44,0],[0,-22],[44,0],[0,22]].map(([x,y])=><g key={`${x}-${y}`} transform={`translate(${x} ${y})`}>
+      <ellipse cy="2" rx="5" ry="2" fill="#50613b" opacity=".35"/>
+      <path d="M-2 2 V-9 L0 -12 L3 -9 V2 L0 4Z" fill="#a77c46" stroke="#705235" strokeWidth="1"/>
+      <path d="M0 -9 V2" stroke="#d4af72" strokeWidth="1.5"/>
+    </g>)}
+    <circle r="11" fill="#edc45e" stroke="#765c32" strokeWidth="2"/>
+    <path d="M0 -5 v10 M-5 0 h10" stroke="#493b25" strokeWidth="2.5" strokeLinecap="round"/>
+    {selected && <path d="M-47 0 L0 24 L47 0 L0 -23Z" fill="none" stroke="#ffdf75" strokeWidth="2.5"/>}
+  </>;
   if(locked) return <>
     <path d="M-47 0 L0 23 L47 0 L0 -23Z" fill="#91b472" fillOpacity={expandable || selected?'.45':'.15'}
       stroke={selected?'#ffdf75':expandable?'#70935b':'#819f65'} strokeOpacity={expandable || selected?1:.55}
@@ -62,17 +75,10 @@ function Plot({state,selected,crop,expandable}: {state:string;selected:boolean;c
       <path d="M-18 1 l-3 -5 m3 5 l3 -6 M13 4 l-3 -5 m3 5 l3 -6" stroke="#6d9456" strokeWidth="2" fill="none"/>}
   </>;
   return <>
-    <path d="M-49 5 L0 31 L51 5 L47 0 L0 23 L-47 0Z" fill="#415738" opacity=".25"/>
-    <path d="M-47 0 L0 23 L47 0 V5 L0 28 L-47 5Z" fill={locked?'#638451':'#6d4931'}/>
-    <path d="M-47 0 L0 23 L47 0 L0 -23Z" fill={state==='watered'?'#684a35':'#976b46'}
-      stroke={selected?'#ffdf75':locked?'#72945a':'#b28b59'} strokeWidth={selected?5:3}/>
-    <path d="M-43 0 L0 21 L43 0 L0 -21Z" fill="url(#farm-loam)" opacity=".45" pointerEvents="none"/>
-    <path d="M-43 0 L0 21 L43 0 L0 -21Z" fill={state==='watered'?'url(#farm-wet-soil)':'url(#farm-dry-soil)'} pointerEvents="none"/>
-    <path d="M-43 1 L0 23 L43 1" stroke="#d3a577" strokeWidth="1.4" fill="none" opacity=".75"/>
-    <path d="M-39 0 L0 19 L39 0" stroke="#b78b5c" strokeWidth="2" fill="none" opacity=".8"/>
+    <image href={tilledSoil} x="-49" y="-25" width="98" height="54" preserveAspectRatio="none" pointerEvents="none"/>
+    {state==='watered' && <path d="M-44 0 L0 22 L44 0 L0 -22Z" fill="#382b23" opacity=".25" pointerEvents="none"/>}
+    {selected && <path d="M-47 0 L0 24 L47 0 L0 -23Z" fill="none" stroke="#ffdf75" strokeWidth="2.5" pointerEvents="none"/>}
     {!locked && [0,1,2].map(row=><g key={row}>
-      <path d={`M${-32+row*11} ${-5+row*5} l32 -16`} stroke={state==='watered'?'#493727':'#68482e'} strokeWidth="3" strokeLinecap="round"/>
-      <path d={`M${-32+row*11} ${-7+row*5} l32 -16`} stroke={state==='watered'?'#957557':'#ad8053'} strokeWidth="1.5" strokeLinecap="round"/>
       {state==='watered' && <path d={`M${-25+row*11} ${-9+row*5} l9 -4.5`} stroke="#bcaa89" strokeWidth="1" strokeLinecap="round" opacity=".7"/>}
       {['planted','watered','ripe'].includes(state) && [0,1,2].map(n=><use key={n}
         href={state==='ripe'?`#farm-${['tomato','beans','rice'][crop]??'tomato'}`:'#farm-seedling'}
@@ -153,6 +159,13 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
   const dragged=useRef(false);
   const {zoom,cx,cy}=camera, w=width/zoom,h=height/zoom;
   const placing=!!placement;
+  const trails=compact?[
+    'M76 100 Q101 128 151 130 L382 121 L392 132 Q248 143 141 144 Q90 139 65 113Z',
+    'M88 127 Q108 144 111 166 Q116 196 151 205 Q209 217 279 201 L283 208 Q208 226 148 213 Q108 204 103 170 Q99 146 82 132Z'
+  ]:[
+    'M130 98 Q157 130 220 136 L576 132 L585 142 Q360 148 210 148 Q150 143 117 111Z',
+    'M144 125 Q165 143 174 160 Q185 183 222 188 Q301 201 389 186 L392 192 Q301 209 218 195 Q180 190 168 165 Q159 144 139 130Z'
+  ];
   function placeAt(el:SVGSVGElement,clientX:number,clientY:number) {
     const matrix=el.getScreenCTM();
     if(!matrix) return;
@@ -245,29 +258,24 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
       <linearGradient id="farm-grass" x2=".75" y2="1"><stop stopColor="#bad395"/><stop offset="1" stopColor="#91b675"/></linearGradient>
       <linearGradient id="farm-wood" x2="1" y2=".2"><stop stopColor="#d5a96c"/><stop offset="1" stopColor="#9c7041"/></linearGradient>
       <linearGradient id="farm-water" x2=".7" y2="1"><stop stopColor="#88b8ae"/><stop offset=".55" stopColor="#57969a"/><stop offset="1" stopColor="#477e84"/></linearGradient>
-      <linearGradient id="farm-wet-soil" x2=".8" y2="1"><stop stopColor="#c5b89a" stopOpacity=".22"/><stop offset=".45" stopColor="#30291e" stopOpacity=".19"/><stop offset="1" stopColor="#33271c" stopOpacity=".34"/></linearGradient>
-      <linearGradient id="farm-dry-soil" x2=".8" y2="1"><stop stopColor="#e2bd83" stopOpacity=".20"/><stop offset=".55" stopColor="#d5a476" stopOpacity=".04"/><stop offset="1" stopColor="#513722" stopOpacity=".19"/></linearGradient>
       <pattern id="farm-grass-texture" width="210" height="210" patternUnits="userSpaceOnUse">
         <image href={grassTexture} width="210" height="210" preserveAspectRatio="none"/>
-      </pattern>
-      <pattern id="farm-loam" width="50" height="32" patternUnits="userSpaceOnUse">
-        <image href={loamTexture} width="50" height="32" preserveAspectRatio="none"/>
       </pattern>
       <pattern id="farm-gravel" width="96" height="64" patternUnits="userSpaceOnUse">
         <image href={gravelTexture} width="96" height="64" preserveAspectRatio="none"/>
       </pattern>
     </defs>
     <rect width={width} height={height} fill="url(#farm-grass)"/>
+    <image href={paintedMeadow} width={width} height={height} preserveAspectRatio="xMidYMid slice" opacity=".78" pointerEvents="none"/>
     <path d={compact?'M0 135 Q80 111 155 145 T440 123 V155 Q285 169 166 157 T0 163Z':
       'M0 121 Q100 105 209 132 T620 118 V145 Q405 157 224 145 T0 150Z'} fill="#a5bd80" opacity=".65"/>
     <path d={compact?'M0 331 Q87 308 185 337 T440 327 V367 Q314 382 188 358 T0 362Z':
       'M0 258 Q93 241 220 269 T620 250 V282 Q431 300 227 286 T0 286Z'} fill="#84a86a" opacity=".35"/>
-    <rect width={width} height={height} fill="url(#farm-grass-texture)" opacity=".38" pointerEvents="none"/>
-    <path d={compact?'M76 100 Q101 128 151 130 L382 121 L392 132 Q248 143 141 144 Q90 139 65 113Z':
-      'M130 98 Q157 130 220 136 L576 132 L585 142 Q360 148 210 148 Q150 143 117 111Z'} fill="#c7ab7d" opacity=".85"/>
-    <path d={compact?'M88 127 Q108 144 111 166 Q116 196 151 205 Q209 217 279 201 L283 208 Q208 226 148 213 Q108 204 103 170 Q99 146 82 132Z':
-      'M144 125 Q165 143 174 160 Q185 183 222 188 Q301 201 389 186 L392 192 Q301 209 218 195 Q180 190 168 165 Q159 144 139 130Z'}
-      fill="#c6a97a" opacity=".76" pointerEvents="none"/>
+    <rect width={width} height={height} fill="url(#farm-grass-texture)" opacity=".1" pointerEvents="none"/>
+    {trails.map((d,i)=><g key={`trail-${i}`} pointerEvents="none">
+      <path d={d} fill="#c7ab7d" stroke="#a48e67" strokeWidth=".8" opacity=".88"/>
+      <path d={d} fill="url(#farm-gravel)" opacity=".45"/>
+    </g>)}
     <path d={compact?'M0 423 Q115 409 220 426 T440 420 V444 Q325 456 220 446 T0 447Z':
       'M0 302 Q150 288 290 308 T620 300 V330 Q460 347 290 332 T0 333Z'} fill="#c1a377"/>
     <path d={compact?'M0 423 Q115 409 220 426 T440 420 V444 Q325 456 220 446 T0 447Z':
@@ -294,6 +302,10 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
       <image href={barnArt} x="-46" y="-60" width="92" height="90" preserveAspectRatio="xMidYMax meet" pointerEvents="none"/>
     </g>
     <Fence x={compact?151:220} y={compact?75:76} length={compact?248:350}/>
+    {(compact?[[24,160,40],[420,200,44],[24,294,43],[410,365,48],[78,413,48]]:
+      [[30,163,48],[602,182,48],[34,252,48],[574,289,53],[357,294,42]]).map(([x,y,size],i)=><image key={`stone-${x}-${y}`}
+        href={stoneMeadowArt} x={x-size/2} y={y-size*142/360} width={size} height={size*142/360}
+        transform={i%2?`translate(${2*x} 0) scale(-1 1)`:undefined} pointerEvents="none" aria-hidden="true"/>)}
     {(compact?[[28,145],[411,148],[25,211],[410,267],[23,355],[412,385]]:
       [[26,135],[203,55],[594,134],[24,205],[585,222],[40,325],[305,244],[420,300]]).map(([x,y])=><Meadow key={`${x}-${y}`} x={x} y={y}/>)}
     {[...career.buildings].filter(b=>b.slot!==placement?.movingSlot).sort((a,b)=>yardCenter(a)[1]-yardCenter(b)[1]).map(b=>{
@@ -325,7 +337,8 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
       return <Interactive key={i} x={x} y={y}
         label={`Plot ${i+1}: ${state}`} onClick={()=>onPlot(i)} onFocus={()=>focusAt(x,y)}>
         <Plot state={state} selected={selected===i} crop={career.plot_crops[i]} expandable={i===career.plots.indexOf('locked')}/>
-        {state!=='locked' && <text y="5" textAnchor="middle" fontSize="13" fontWeight="bold" fill="#fff7d9" stroke="#445536" strokeWidth="3" paintOrder="stroke">{i+1}</text>}
+        {state!=='locked' && <g pointerEvents="none"><circle cy="25" r="8" fill="#304936" stroke="#e4c875" strokeWidth="1.5"/>
+          <text y="29" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#fff7d9">{i+1}</text></g>}
       </Interactive>;
     })}
     {placement && (()=>{
