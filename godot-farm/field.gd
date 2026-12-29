@@ -355,7 +355,6 @@ var catalog_tools_open := false
 var catalog_target := -1
 var catalog_manage := false
 var catalog_show_locked := false
-var catalog_all_buildings := false
 var catalog_from_world := false
 var catalog_position: Variant = null
 var build_confirm: Button
@@ -4402,7 +4401,6 @@ func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1, from_world
 	catalog_target = target_slot
 	catalog_manage = focus_slot >= 0
 	catalog_show_locked = false
-	catalog_all_buildings = false
 	catalog_from_world = from_world
 	catalog_position = position
 	_fill_build_catalog()
@@ -4540,7 +4538,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 	overlay_body.add_child(_catalog_label(intro))
 	overlay_body.add_child(_catalog_label(_builder_status()))
 	var grid := GridContainer.new()
-	grid.columns = 2 if catalog_all_buildings else 1
+	grid.columns = 1 if portrait else 2
 	grid.add_theme_constant_override("h_separation",10)
 	grid.add_theme_constant_override("v_separation",10)
 	overlay_body.add_child(grid)
@@ -4556,12 +4554,12 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 	if recommended in kinds:
 		kinds.erase(recommended)
 		kinds.push_front(recommended)
-	var more_count := maxi(0,kinds.size()-1)
-	if not catalog_all_buildings and not kinds.is_empty():
-		kinds = [kinds[0]]
 	for kind in kinds:
 		var spec: Dictionary = Career.BUILDINGS[kind]
-		var available: bool = career.level() >= int(spec.level) and career.coins >= int(spec.cost) and career.builders_available() > 0
+		var slot := catalog_target if catalog_target >= 0 else _first_free_build_slot()
+		var point := _catalog_build_position(slot)
+		var room := slot >= 0 and career.slot_building(slot) < 0 and career.yard_position_valid(point,0)
+		var available: bool = career.level() >= int(spec.level) and career.coins >= int(spec.cost) and career.builders_available() > 0 and room
 		var tile := PanelContainer.new()
 		var tile_style := _style(Color("#e5e9d6"),14)
 		if kind == recommended and available:
@@ -4580,29 +4578,31 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 				if (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed) or (event is InputEventScreenTouch and not event.pressed):
 					_preview_catalog_building(str(kind))
 			)
-		var column := VBoxContainer.new()
+		var column: Container = HBoxContainer.new() if portrait else VBoxContainer.new()
 		column.add_theme_constant_override("separation",4)
 		tile.add_child(column)
 		var thumb := TextureRect.new()
 		thumb.texture = load("res://assets/build-%s.png" % kind) as Texture2D
-		thumb.custom_minimum_size = Vector2(0,84 if portrait else 108)
+		thumb.custom_minimum_size = Vector2(76,76) if portrait else Vector2(0,88)
 		thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		column.add_child(thumb)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.add_theme_constant_override("separation",4)
+		column.add_child(info)
 		var title := Label.new()
 		title.text = str(spec.name) + (" · Suggested" if kind == recommended and available else "")
 		title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		title.add_theme_font_size_override("font_size",20)
 		title.add_theme_color_override("font_color",Color("#203829"))
-		column.add_child(title)
+		info.add_child(title)
 		var effect := _catalog_label(str(spec.effect))
 		effect.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		column.add_child(effect)
-		column.add_child(_catalog_label("%d coins" % int(spec.cost)))
-		var slot := catalog_target if catalog_target >= 0 else _first_free_build_slot()
-		var point := _catalog_build_position(slot)
-		var room := slot >= 0 and career.yard_position_valid(point,0)
+		info.add_child(effect)
+		if not available:
+			info.add_child(_catalog_label("%d coins · Level %d" % [int(spec.cost),int(spec.level)]))
 		var build := _button("Choose spot · %d" % int(spec.cost))
 		build.disabled = career.level() < int(spec.level) or career.coins < int(spec.cost)
 		build.disabled = build.disabled or not room or career.builders_available() == 0
@@ -4622,7 +4622,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		build.pressed.connect(func() -> void:
 			_quick_build_catalog(str(kind),slot,point)
 		)
-		column.add_child(build)
+		info.add_child(build)
 		if not build.disabled:
 			var position := _button("Customize parts")
 			position.flat = true
@@ -4630,21 +4630,11 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 			position.pressed.connect(func() -> void:
 				_preview_catalog_building(str(kind))
 			)
-			column.add_child(position)
-	if more_count > 0 or catalog_all_buildings:
-		var more := _button("Show suggested building" if catalog_all_buildings else "More buildings · %d" % more_count)
-		more.pressed.connect(func() -> void:
-			catalog_all_buildings = not catalog_all_buildings
-			catalog_show_locked = false
-			_fill_build_catalog()
-		)
-		overlay_body.add_child(more)
-	if locked_count > 0 and (catalog_all_buildings or kinds.is_empty()):
+			info.add_child(position)
+	if locked_count > 0:
 		var show_locked := _button("Hide locked buildings" if catalog_show_locked else "Show %d locked buildings" % locked_count)
 		show_locked.pressed.connect(func() -> void:
 			catalog_show_locked = not catalog_show_locked
-			if catalog_show_locked:
-				catalog_all_buildings = true
 			_fill_build_catalog()
 		)
 		overlay_body.add_child(show_locked)
