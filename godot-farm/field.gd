@@ -331,7 +331,8 @@ var feedback_root := Node3D.new()
 var feedback_particle := SphereMesh.new()
 const FEEDBACK_COLORS := {
 	"plant":Color("#9cd765"),"water":Color("#69c9f0"),"ready":Color("#efc65e"),
-	"harvest":Color("#f1b74b"),"expand":Color("#a5dd82"),"sale":Color("#f4d46a")
+	"harvest":Color("#f1b74b"),"expand":Color("#a5dd82"),"sale":Color("#f4d46a"),
+	"build":Color("#edc45e")
 }
 var building_key := ""
 var construction_stage_key := ""
@@ -1759,10 +1760,12 @@ func _create_project_notice() -> void:
 	row.add_child(dismiss)
 	project_notice.hide()
 
-func _queue_project_notice(slots: Array[int]) -> void:
+func _queue_project_notice(slots: Array[int], celebrate: bool = false) -> void:
 	for slot in slots:
 		if not slot in project_notice_slots:
 			project_notice_slots.append(slot)
+		if celebrate and career.slot_building(slot) >= 0:
+			_feedback_burst(_yard_world(career.building_position(slot)),"build","Ready")
 	if project_notice_slots.is_empty():
 		return
 	var index := career.slot_building(project_notice_slots[0])
@@ -3094,7 +3097,7 @@ func _process(delta: float) -> void:
 				if index >= 0 and int(career.buildings[index].get("days_left",0)) == 0:
 					finished.append(slot)
 			if not finished.is_empty():
-				_queue_project_notice(finished)
+				_queue_project_notice(finished,true)
 			career.save_game()
 			_refresh()
 			if not build_kind.is_empty() and is_instance_valid(build_confirm):
@@ -3834,6 +3837,24 @@ func _feedback_burst(at: Vector3, kind: String, caption: String = "") -> void:
 	tween.tween_property(scatter,"scale",Vector3.ONE*1.25,0.32)
 	tween.tween_property(scatter,"position:y",0.38,0.65)
 	tween.tween_property(scatter,"scale",Vector3.ONE*0.08,0.32).set_delay(0.32)
+	if kind == "build":
+		var ring := MeshInstance3D.new()
+		var shape := TorusMesh.new()
+		shape.inner_radius = 0.54
+		shape.outer_radius = 0.58
+		shape.rings = 24
+		shape.ring_segments = 6
+		ring.mesh = shape
+		var glow := StandardMaterial3D.new()
+		glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		glow.albedo_color = Color("#edc45e")
+		ring.material_override = glow
+		ring.position.y = -0.12
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		burst.add_child(ring)
+		tween.tween_property(ring,"scale",Vector3(2.4,1,2.4),0.8).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tween.tween_property(glow,"albedo_color:a",0.0,0.55).set_delay(0.25)
 	if not caption.is_empty():
 		var label := Label3D.new()
 		label.text = caption
@@ -5124,6 +5145,10 @@ func _fill_build_catalog() -> void:
 				catalog_rush_buttons[slot] = rush
 				rush.pressed.connect(func() -> void:
 					var note: String = career.rush_project(slot,int(rush.get_meta("cost")))
+					var updated: int = career.slot_building(slot)
+					if updated >= 0 and int(career.buildings[updated].get("days_left",0)) == 0:
+						var completed: Array[int] = [slot]
+						_queue_project_notice(completed,true)
 					career.save_game()
 					_refresh(note)
 					_fill_build_catalog()
@@ -6092,6 +6117,8 @@ func _confirm_placement(repeat: bool) -> void:
 	if not note.ends_with("started. It will finish automatically.") and note != "Building moved.":
 		build_notice.text = note
 		return
+	if not build_moving:
+		_feedback_burst(_yard_world(build_position),"build","Started")
 	career.save_game()
 	if not repeat or build_moving:
 		_end_placement(note)
