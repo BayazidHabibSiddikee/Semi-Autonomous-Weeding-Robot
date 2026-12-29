@@ -128,6 +128,9 @@ var yard_tools_row: HBoxContainer
 var building_tools_row: HBoxContainer
 var building_copy_button: Button
 var building_move_button: Button
+var layout_editing := false
+var layout_history: Array = []
+const LAYOUT_HISTORY_LIMIT := 16
 var yard_palette_buttons: Dictionary = {}
 var building_upgrade_button: Button
 var controller_device := -1
@@ -1729,7 +1732,9 @@ func _create_hud() -> void:
 	building_manage_button.tooltip_text = "Move, upgrade, copy or sell this building"
 	building_manage_button.visible = false
 	building_manage_button.pressed.connect(func() -> void:
-		if plot_group_mode:
+		if layout_editing:
+			_undo_layout_move()
+		elif plot_group_mode:
 			_toggle_all_group_plots()
 		elif selected_building_slot >= 0:
 			_open_build_catalog(selected_building_slot)
@@ -1785,6 +1790,10 @@ func _create_yard_palette(parent: Container) -> void:
 	catalog.tooltip_text = "Browse buildings, saved plans and yard management"
 	catalog.pressed.connect(_open_build_catalog.bind(-1,-1,false,null,true))
 	yard_tools_row.add_child(catalog)
+	var arrange := _button("Arrange")
+	arrange.tooltip_text = "Rearrange existing buildings on the farm"
+	arrange.pressed.connect(_begin_layout_mode)
+	yard_tools_row.add_child(arrange)
 	# Layout actions stay on the farm when a building is selected.
 	building_tools_row = HBoxContainer.new()
 	building_tools_row.hide()
@@ -1797,6 +1806,41 @@ func _create_yard_palette(parent: Container) -> void:
 	building_copy_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	building_copy_button.pressed.connect(_copy_selected_building)
 	building_tools_row.add_child(building_copy_button)
+	var arrange_building := _button("Arrange")
+	arrange_building.pressed.connect(_begin_layout_mode)
+	building_tools_row.add_child(arrange_building)
+
+## Layout mode keeps the map open across moves and can undo each placement.
+func _begin_layout_mode() -> void:
+	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty() or career.buildings.is_empty():
+		return
+	layout_editing = true
+	layout_history.clear()
+	_reset_yard_selection()
+	_update_hud()
+
+func _end_layout_mode() -> void:
+	layout_editing = false
+	layout_history.clear()
+	_update_hud("Layout saved.")
+
+func _undo_layout_move() -> void:
+	if not layout_editing or layout_history.is_empty() or not build_kind.is_empty():
+		return
+	var entry: Dictionary = layout_history.back()
+	var slot := int(entry.slot)
+	var index := career.slot_building(slot)
+	if index < 0 or str(career.buildings[index].kind) != str(entry.kind):
+		layout_history.clear()
+		_update_hud("Building no longer available.")
+		return
+	var note: String = career.place_building(str(entry.kind),slot,int(entry.rotation),true,slot,[],"",entry.position)
+	if note == "Building moved.":
+		layout_history.pop_back()
+		career.save_game()
+		_refresh("Move undone.")
+	else:
+		_update_hud(note)
 
 func _move_selected_building() -> void:
 	if selected_building_slot < 0 or driving or farm_working or is_instance_valid(overlay):
@@ -1832,7 +1876,7 @@ func _update_building_tools() -> void:
 	if not is_instance_valid(building_tools_row):
 		return
 	var index := career.slot_building(selected_building_slot) if selected_building_slot >= 0 else -1
-	building_tools_row.visible = index >= 0 and not driving and not farm_working and not is_instance_valid(overlay) and build_kind.is_empty()
+	building_tools_row.visible = index >= 0 and not layout_editing and not driving and not farm_working and not is_instance_valid(overlay) and build_kind.is_empty()
 	if not building_tools_row.visible:
 		return
 	var building: Dictionary = career.buildings[index]
@@ -3440,7 +3484,7 @@ func _fit_farm_hud() -> void:
 func _update_hud_details() -> void:
 	if not is_instance_valid(message) or not is_instance_valid(hud_details_button):
 		return
-	var contextual := selected_yard_slot >= 0 or selected_building_slot >= 0 or plot_group_mode or driving or farm_working or not pending_hint.is_empty()
+	var contextual := selected_yard_slot >= 0 or selected_building_slot >= 0 or layout_editing or plot_group_mode or driving or farm_working or not pending_hint.is_empty()
 	var notice := Time.get_ticks_msec() < hud_notice_until
 	message.visible = hud_details_open or contextual or notice
 	hud_details_button.visible = not contextual
@@ -3862,6 +3906,7 @@ func _update_hud(note: String = "") -> void:
 	if is_instance_valid(building_manage_button):
 		building_manage_button.visible = false
 		building_manage_button.text = "Options"
+		building_manage_button.tooltip_text = "Move, upgrade, copy or sell this building"
 		building_manage_button.disabled = busy
 	if is_instance_valid(seeds_button):
 		seeds_button.visible = career.level() >= 2 and state == "empty" and selected_yard_slot < 0 and selected_building_slot < 0 and not career.can_level_up() and not career.delivery_ready()
@@ -3886,6 +3931,26 @@ func _update_hud(note: String = "") -> void:
 	build_button.tooltip_text = "Build · %d/%d builders free" % [career.builders_available(),career.builder_capacity()]
 	more_button.disabled = busy or not build_kind.is_empty()
 	more_button.text = "Done" if plot_group_mode else ("Close" if selected_yard_slot >= 0 or selected_building_slot >= 0 else "More")
+	more_button.visible = not layout_editing
+	if layout_editing:
+		instruction.text = "Arrange farm"
+		message.text = "Tap a building to move or rotate it. Changes save when placed."
+		action.text = "Done arranging"
+		action.disabled = false
+		seeds_button.hide()
+		lesson_button.hide()
+		building_manage_button.text = "Undo move"
+		building_manage_button.tooltip_text = "Undo the last move · Ctrl+Z / left shoulder"
+		building_manage_button.disabled = layout_history.is_empty()
+		building_manage_button.show()
+		build_button.disabled = true
+		workshop.disabled = true
+		forecast_button.disabled = true
+		wallet_button.disabled = true
+		heading.disabled = true
+		if is_instance_valid(market_button):
+			market_button.hide()
+		return
 	if plot_group_mode:
 		var plan: Dictionary = career.selected_plot_plan(plot_group)
 		var count: int = plan.harvest.size()+plan.water.size()+plan.plant.size()
@@ -4167,6 +4232,9 @@ func _act(single_plot: bool = false) -> void:
 	if driving:
 		return
 	if is_instance_valid(overlay):
+		return
+	if layout_editing:
+		_end_layout_mode()
 		return
 	if plot_group_mode:
 		_apply_plot_group()
@@ -4732,6 +4800,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		pointer_last = motion.position
 
 func _select_world_point(point_in_view: Vector2) -> void:
+	if layout_editing and build_kind.is_empty():
+		var slot := _building_at_screen(point_in_view)
+		var index := career.slot_building(slot) if slot >= 0 else -1
+		if index >= 0:
+			_start_placement(str(career.buildings[index].kind),true,slot)
+		return
 	var origin := camera.project_ray_origin(point_in_view)
 	var direction := camera.project_ray_normal(point_in_view)
 	var hit: Variant = Plane(Vector3.UP,0).intersects_ray(origin,direction)
@@ -4846,7 +4920,7 @@ func _product_badge_at_screen(screen: Vector2) -> int:
 func _update_building_quick_button() -> void:
 	if not is_instance_valid(building_quick_button):
 		return
-	if selected_yard_slot >= 0 and is_instance_valid(yard_palette) and yard_palette.visible:
+	if layout_editing or (selected_yard_slot >= 0 and is_instance_valid(yard_palette) and yard_palette.visible):
 		building_quick_button.hide()
 		return
 	if (selected_building_slot < 0 and selected_yard_slot < 0) or driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty() or not pending_hint.is_empty() or not is_instance_valid(camera) or not is_instance_valid(action) or action.disabled:
@@ -4885,7 +4959,7 @@ func _update_plot_quick_button() -> void:
 	if plot_group_mode:
 		plot_quick_button.hide()
 		return
-	var available := plot_quick_requested and is_instance_valid(camera) and not driving and not farm_working and not is_instance_valid(overlay) and build_kind.is_empty() and selected_yard_slot < 0 and selected_building_slot < 0 and selected >= 0 and selected < career.plots.size()
+	var available := not layout_editing and plot_quick_requested and is_instance_valid(camera) and not driving and not farm_working and not is_instance_valid(overlay) and build_kind.is_empty() and selected_yard_slot < 0 and selected_building_slot < 0 and selected >= 0 and selected < career.plots.size()
 	if not available or _must_sell_crops() or career.can_level_up() or career.delivery_ready():
 		plot_quick_button.hide()
 		return
@@ -5645,6 +5719,12 @@ func _fill_build_landing() -> void:
 	tools.add_child(design)
 	_add_saved_plans_link(-1)
 	if not career.buildings.is_empty():
+		var arrange := _button("Arrange farm")
+		arrange.pressed.connect(func() -> void:
+			_close_workshop()
+			_begin_layout_mode()
+		)
+		tools.add_child(arrange)
 		var manage := _button("Manage buildings · %d" % career.buildings.size())
 		manage.pressed.connect(func() -> void:
 			catalog_manage = true
@@ -5710,6 +5790,12 @@ func _fill_build_choices() -> void:
 		)
 		links.add_child(plans)
 	if not career.buildings.is_empty():
+		var arrange := _button("Arrange farm")
+		arrange.pressed.connect(func() -> void:
+			_close_workshop()
+			_begin_layout_mode()
+		)
+		links.add_child(arrange)
 		var manage := _button("Manage buildings · %d" % career.buildings.size())
 		manage.pressed.connect(func() -> void:
 			catalog_manage = true
@@ -6999,10 +7085,21 @@ func _confirm_placement(repeat: bool) -> void:
 	var plan := {"kind":kind,"modules":build_parts.duplicate(),"paint":build_paint,
 		"rotation":build_rotation,"name":build_name}
 	var preferred := career.snap_yard(build_position+Vector2(2.5,0))
+	var old_position := Vector2.ZERO
+	var old_rotation := 0
+	if layout_editing and build_moving:
+		var index := career.slot_building(build_source_slot)
+		if index >= 0:
+			old_position = career.building_position(build_source_slot)
+			old_rotation = int(career.buildings[index].rotation)
 	var note: String = career.place_building(kind,build_slot,build_rotation,build_moving,build_source_slot,build_parts,build_paint,build_position,build_name)
 	if not note.ends_with("started. It will finish automatically.") and note != "Building moved.":
 		build_notice.text = note
 		return
+	if layout_editing and build_moving and note == "Building moved." and (old_position != build_position or old_rotation != build_rotation):
+		layout_history.append({"slot":build_source_slot,"kind":kind,"position":old_position,"rotation":old_rotation})
+		if layout_history.size() > LAYOUT_HISTORY_LIMIT:
+			layout_history.pop_front()
 	if not build_moving:
 		_feedback_burst(_yard_world(build_position),"build","Started")
 	career.save_game()
@@ -10369,6 +10466,17 @@ func _close_workshop() -> void:
 ## Controller input is handled before GUI focus consumes the farm shortcuts.
 ## Menus retain Godot's normal focus navigation.
 func _farm_shortcut(event: InputEvent) -> bool:
+	if layout_editing and build_kind.is_empty():
+		if event.is_action_pressed("ui_cancel"):
+			_end_layout_mode()
+			return true
+		if event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed and event.keycode == KEY_Z:
+			_undo_layout_move()
+			return true
+		if event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_LEFT_SHOULDER:
+			_undo_layout_move()
+			return true
+		return false
 	if event is InputEventJoypadMotion:
 		if absf(event.axis_value) > 0.25:
 			controller_device = event.device
