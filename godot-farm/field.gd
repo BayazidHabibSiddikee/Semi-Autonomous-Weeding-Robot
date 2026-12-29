@@ -6438,8 +6438,11 @@ func _preview_catalog_building(kind: String) -> void:
 
 func _fill_build_landing() -> void:
 	if catalog_hub and not catalog_hub_catalog:
+		overlay.anchor_bottom = 0.52 if portrait else 0.60
 		_fill_build_choices()
 		return
+	if catalog_hub:
+		overlay.anchor_bottom = 0.90
 	var free_slot := _first_free_build_slot()
 	if free_slot >= 0:
 		_fill_build_picker(true)
@@ -6494,120 +6497,74 @@ func _starter_build_plan(kind: String) -> Dictionary:
 			break
 	return {"kind":kind,"modules":modules,"paint":"original","rotation":0}
 
-## Show unlocked buildings as visual choices. Advanced tools stay below the palette.
+## Start with one useful building. The full catalog and yard tools are one tap away.
 func _fill_build_choices() -> void:
-	var slot := _first_free_build_slot()
 	if career.level() < 2:
 		_fill_build_picker(true)
 		return
-	if slot >= 0:
-		var point := _catalog_build_position(slot)
-		var recommended := _recommended_building()
-		var kinds: Array = [recommended]
-		for kind in Career.BUILDINGS:
-			if kind != recommended and career.level() >= int(Career.BUILDINGS[kind].level):
-				kinds.append(kind)
-		overlay_body.add_child(_catalog_label("Choose a building · Place it in the yard"))
-		var grid := GridContainer.new()
-		grid.columns = mini(2,kinds.size())
-		grid.add_theme_constant_override("h_separation",10)
-		grid.add_theme_constant_override("v_separation",8)
-		overlay_body.add_child(grid)
-		for kind in kinds:
-			var spec: Dictionary = Career.BUILDINGS[kind]
-			var card := PanelContainer.new()
-			var style := _style(Color("#dce7c7"),14)
-			if kind == recommended:
-				style.border_color = Color("#967534")
-				style.set_border_width_all(2)
-			card.add_theme_stylebox_override("panel",style)
-			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			grid.add_child(card)
-			var row: Container = HBoxContainer.new() if kinds.size() == 1 else VBoxContainer.new()
-			row.add_theme_constant_override("separation",4)
-			card.add_child(row)
-			var picture := TextureRect.new()
-			picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
-			picture.custom_minimum_size = Vector2(76,76) if kinds.size() == 1 else Vector2(0,68 if portrait else 88)
-			picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			row.add_child(picture)
-			var info := VBoxContainer.new()
-			info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			info.size_flags_vertical = Control.SIZE_EXPAND_FILL
-			row.add_child(info)
-			var title := Label.new()
-			title.text = str(spec.name)
-			title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			title.add_theme_font_size_override("font_size",18)
-			title.add_theme_color_override("font_color",Color("#203829"))
-			info.add_child(title)
-			info.add_child(_catalog_label(str(spec.effect)))
-			var selected_kind := str(kind)
-			var starter := _starter_build_plan(selected_kind)
-			var starter_parts: Array = starter.modules
-			if not starter_parts.is_empty():
-				var fitting: Dictionary = Career.BUILD_MODULES[selected_kind][starter_parts[0]]
-				var fitted_label := _catalog_label("+ " + str(fitting.name))
-				fitted_label.tooltip_text = str(fitting.effect)
-				info.add_child(fitted_label)
-			var total: int = career.building_quote(selected_kind,starter_parts)
-			var space := Control.new()
-			space.size_flags_vertical = Control.SIZE_EXPAND_FILL
-			info.add_child(space)
-			var design := _button("Design · %d" % total)
-			design.tooltip_text = "Total cost: %d coins. Change fittings before placing." % total
-			design.disabled = not career.yard_position_valid(point,0)
-			design.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-			design.pressed.connect(func() -> void:
-				_close_workshop()
-				_start_placement(selected_kind,false,-1,slot,starter,point,true,false)
-			)
-			info.add_child(design)
+	var primary: Button
+	var slot := _first_free_build_slot()
+	if slot < 0:
+		overlay_body.add_child(_catalog_label("Your yard is full. Open the catalog to manage buildings or expand."))
 	else:
-		overlay_body.add_child(_catalog_label("All building spots are occupied."))
-	var browse := _button("Browse all buildings")
+		var kind := _recommended_building()
+		var spec: Dictionary = Career.BUILDINGS[kind]
+		var point := _catalog_build_position(slot)
+		var plan := _starter_build_plan(kind)
+		var total: int = career.building_quote(kind,plan.modules)
+		var card := PanelContainer.new()
+		var style := _style(Color("#dce7c7"),14)
+		style.border_color = Color("#967534")
+		style.set_border_width_all(2)
+		card.add_theme_stylebox_override("panel",style)
+		overlay_body.add_child(card)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation",12)
+		card.add_child(row)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+		picture.custom_minimum_size = Vector2(90,90) if portrait else Vector2(120,120)
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		row.add_child(picture)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(info)
+		info.add_child(_catalog_label("Suggested for your farm"))
+		var title := Label.new()
+		title.text = str(spec.name)
+		title.add_theme_font_size_override("font_size",22)
+		title.add_theme_color_override("font_color",Color("#203829"))
+		info.add_child(title)
+		info.add_child(_catalog_label(str(spec.effect)))
+		if not plan.modules.is_empty():
+			var fitting: Dictionary = Career.BUILD_MODULES[kind][plan.modules[0]]
+			info.add_child(_catalog_label("Includes: " + str(fitting.name)))
+		var place := _button("Place · %d coins" % total)
+		place.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		place.disabled = not career.yard_position_valid(point,0)
+		if career.coins < total:
+			place.text = "Preview · need %d more" % (total-career.coins)
+		elif career.builders_available() == 0:
+			place.text = "Preview · builders busy"
+		place.pressed.connect(func() -> void:
+			_close_workshop()
+			# Show the clear spot first. Parts and paint are optional in Design.
+			_start_placement(kind,false,-1,slot,plan,point,false,false)
+		)
+		overlay_body.add_child(place)
+		if not place.disabled:
+			primary = place
+	var browse := _button("Other buildings & yard tools")
 	browse.pressed.connect(func() -> void:
 		catalog_hub_catalog = true
 		_fill_build_catalog()
 	)
 	overlay_body.add_child(browse)
-	var links := HFlowContainer.new()
-	overlay_body.add_child(links)
-	var design := _button("Design a saved plan")
-	design.tooltip_text = "Create a plan without placing a building"
-	design.pressed.connect(func() -> void:
-		_close_workshop()
-		_open_build_plan_editor(-1)
-	)
-	links.add_child(design)
-	if not career.build_plans.is_empty():
-		var plans := _button("Saved plans · %d" % career.build_plans.size())
-		plans.pressed.connect(func() -> void:
-			_close_workshop()
-			_open_build_plans()
-		)
-		links.add_child(plans)
-	if not career.buildings.is_empty():
-		var arrange := _button("Arrange farm")
-		arrange.pressed.connect(func() -> void:
-			_close_workshop()
-			_begin_layout_mode()
-		)
-		links.add_child(arrange)
-		var manage := _button("Manage buildings · %d" % career.buildings.size())
-		manage.pressed.connect(func() -> void:
-			catalog_manage = true
-			_fill_build_catalog()
-		)
-		links.add_child(manage)
-	if career.level() >= 3 and career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
-		var expand := _button("Expand yard · +2 spots")
-		expand.pressed.connect(func() -> void:
-			_close_workshop()
-			_open_yard_expansion()
-		)
-		links.add_child(expand)
+	if primary != null:
+		primary.grab_focus()
+	else:
+		browse.grab_focus()
 
 func _builder_status() -> String:
 	return "Builders · %d/%d free" % [career.builders_available(),career.builder_capacity()]
