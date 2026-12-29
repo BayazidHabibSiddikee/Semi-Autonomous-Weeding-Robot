@@ -1372,7 +1372,7 @@ func _create_hud() -> void:
 	add_child(hud)
 	plot_quick_button = _button("Plant")
 	plot_quick_button.focus_mode = Control.FOCUS_NONE
-	plot_quick_button.pressed.connect(_plant_selected_plot)
+	plot_quick_button.pressed.connect(_use_plot_quick_action)
 	plot_quick_button.hide()
 	hud.add_child(plot_quick_button)
 	building_quick_button = _button("Open building")
@@ -1506,8 +1506,8 @@ func _create_hud() -> void:
 	action.pressed.connect(_act)
 	buttons.add_child(action)
 	market_button = _button("Market")
-	market_button.tooltip_text = "Compare crop prices and sell selected crops"
-	market_button.pressed.connect(_open_market)
+	market_button.tooltip_text = "Sell crops or open the market"
+	market_button.pressed.connect(_quick_sell_crops)
 	buttons.add_child(market_button)
 	next_plot_button = _button("Next plot")
 	next_plot_button.tooltip_text = "Next open plot · Q / right shoulder"
@@ -3215,8 +3215,9 @@ func _update_hud(note: String = "") -> void:
 	workshop.disabled = busy or not build_kind.is_empty()
 	if is_instance_valid(market_button):
 		market_button.visible = career.level() >= 2 and career.crates > 0 and selected_yard_slot < 0 and selected_building_slot < 0
-		market_button.text = "Market · %d" % career.crates
-		market_button.tooltip_text = "Sell crops or keep them for the workshop"
+		var keep_options: bool = career.holding_delivery() or career.has_building("workshop")
+		market_button.text = "Market · %d" % career.crates if keep_options else "Sell · +%d" % int(career.sale_quote().net)
+		market_button.tooltip_text = "Compare prices and reserve crops" if keep_options else "Sell all crops at today's price after tax and debt. Tap coins to compare prices."
 		market_button.disabled = busy or not build_kind.is_empty()
 	if is_instance_valid(next_plot_button):
 		# Direct taps and the farm menu both select plots.
@@ -3381,6 +3382,22 @@ func _update_hud(note: String = "") -> void:
 			single_plot_button.show()
 			single_plot_button.disabled = false
 			message.text = "Harvest %d · Water %d · Plant %d" % [shift.harvest,shift.water,shift.seeds.size()]
+
+## Sell directly while there is no workshop or delivery stock to preserve.
+func _quick_sell_crops() -> void:
+	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty() or career.crates <= 0:
+		return
+	if career.holding_delivery() or career.has_building("workshop"):
+		_open_market()
+		return
+	var previous: Array = career.plots.duplicate()
+	var coins_before := career.coins
+	var crates_before := career.crates
+	var note: String = career.sell()
+	career.save_game()
+	_focus_next_task(true)
+	_refresh(note)
+	_show_changes(previous,coins_before,crates_before)
 
 func _tend_farm() -> void:
 	var note := career.tend_farm()
@@ -3995,7 +4012,7 @@ func _select_world_point(point_in_view: Vector2) -> void:
 
 ## Free field work happens on the plot. Paid planting stays on the action bar
 ## until the selected plot and seed price are visible.
-## Keep the planting affordance next to the selected plot while the camera moves.
+## Keep the selected plot's next action in the world as the camera moves.
 func _update_building_quick_button() -> void:
 	if not is_instance_valid(building_quick_button):
 		return
@@ -4037,11 +4054,11 @@ func _update_plot_quick_button() -> void:
 		plot_quick_button.hide()
 		return
 	var available := plot_quick_requested and is_instance_valid(camera) and not driving and not farm_working and not is_instance_valid(overlay) and build_kind.is_empty() and selected_yard_slot < 0 and selected_building_slot < 0 and selected >= 0 and selected < career.plots.size()
-	if not available or career.plots[selected] != "empty" or _must_sell_crops() or career.can_level_up() or career.delivery_ready():
+	if not available or _must_sell_crops() or career.can_level_up() or career.delivery_ready():
 		plot_quick_button.hide()
 		return
-	var cost: int = career.seed_cost(selected)
-	if career.coins < cost:
+	var caption := _plot_quick_caption(selected)
+	if caption.is_empty():
 		plot_quick_button.hide()
 		return
 	var point: Vector3 = PLOT_POS[selected] + Vector3.UP * 0.3
@@ -4051,17 +4068,29 @@ func _update_plot_quick_button() -> void:
 	if camera.is_position_behind(point) or not safe.has_point(screen):
 		plot_quick_button.hide()
 		return
-	var caption := "Plant %s · %d" % [Career.CROP_NAMES[career.selected_crop],cost]
 	if plot_quick_button.text != caption:
 		plot_quick_button.text = caption
 		plot_quick_button.reset_size()
 	plot_quick_button.position = Vector2(clampf(screen.x-plot_quick_button.size.x*0.5, 8, maxf(8,viewport_size.x-plot_quick_button.size.x-8)), screen.y-plot_quick_button.size.y-12)
 	plot_quick_button.show()
 
-func _plant_selected_plot() -> void:
+func _plot_quick_caption(index: int) -> String:
+	match career.plots[index]:
+		"empty":
+			var cost: int = career.seed_cost(index)
+			if career.coins >= cost:
+				return "Plant %s · %d" % [Career.CROP_NAMES[career.selected_crop],cost]
+		"watered":
+			return "Advance day · %d upkeep" % career.upkeep_today()
+		"locked":
+			if index == _next_locked() and career.sales > 0 and career.level() >= Career.PLOT_LEVELS[index] and career.coins >= Career.PLOT_COSTS[index]:
+				return "Expand · %d coins" % Career.PLOT_COSTS[index]
+	return ""
+
+func _use_plot_quick_action() -> void:
 	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty() or selected_yard_slot >= 0 or selected_building_slot >= 0:
 		return
-	if selected < 0 or selected >= career.plots.size() or career.plots[selected] != "empty" or _must_sell_crops() or career.can_level_up() or career.delivery_ready() or career.coins < career.seed_cost(selected):
+	if selected < 0 or selected >= career.plots.size() or _must_sell_crops() or career.can_level_up() or career.delivery_ready() or _plot_quick_caption(selected).is_empty():
 		return
 	_act(true)
 
@@ -4168,7 +4197,7 @@ func _tap_plot(index: int) -> void:
 	_clear_yard_selection()
 	selected = index
 	var state: String = career.plots[index]
-	plot_quick_requested = state == "empty" and not already_selected
+	plot_quick_requested = (state == "empty" and not already_selected) or state in ["watered","locked"]
 	if state == "empty" and already_selected and not _must_sell_crops() and career.coins >= career.seed_cost(index):
 		_act(true)
 		return

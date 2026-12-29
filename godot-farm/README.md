@@ -66,6 +66,11 @@ purchased machines.
 The farm selects the next useful plot after a task and offers an affordable
 expansion after selling. Tap any plot to choose it yourself. Next plot cycles
 through all plots, including locked land. The camera follows the next task when it is outside the view.
+Tap a watered plot or the next affordable locked plot to see its action beside
+the plot, including the upkeep or expansion price. Before building a workshop,
+the crop button sells all stock at the displayed net price. Tap the coin balance
+to compare market prices or sell individual crops. With a workshop or a delivery
+in progress, the crop button opens the market so you can keep stock.
 The farm has nine plots; the last three open at levels 5, 6 and 7. Farm levels
 require 3, 7, 15, 31, 63 and 127 crates sold. Rover runs can unlock level 2 early. Older careers retain their level and crop
 progress when land is added.
