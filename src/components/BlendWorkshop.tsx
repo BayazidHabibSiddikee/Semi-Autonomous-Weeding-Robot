@@ -34,6 +34,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
   const [starter]=useState(()=>quickStart?quickRecipe(career):null);
   const [page,setPage]=useState<Page>('make');
   const [step,setStep]=useState<Step>(starter?'edit':'choose');
+  const [customizing,setCustomizing]=useState(false);
   const [name,setName]=useState(starter?.name ?? career.blend_name ?? 'Farm blend');
   const [mix,setMix]=useState<number[]>(()=>starter?.mix ?? (career.blend_mix?.length===3 ? [...career.blend_mix] : [1,1,0]));
   const [count,setCount]=useState(1);
@@ -50,8 +51,8 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
   const suggestions=suggestedPairs(career);
   const requestMix=requestedBlend(career);
   const best=useMemo(()=>suggestBlend(career,pack),[career,pack]);
-  function choose(title:string,amounts:number[],packaging:BlendPack='standard',color:BlendLabel='forest') {
-    setName(title);setMix([...amounts]);setPack(packaging);setLabel(cleanBlendLabel(color));setCount(1);setStep('edit');setPage('make');setNotice('');
+  function choose(title:string,amounts:number[],packaging:BlendPack='standard',color:BlendLabel='forest',edit=false) {
+    setName(title);setMix([...amounts]);setPack(packaging);setLabel(cleanBlendLabel(color));setCount(1);setStep('edit');setPage('make');setNotice('');setCustomizing(edit);
   }
   function change(i:number,delta:number) {setMix(old=>old.map((n,k)=>k===i?n+delta:n));}
   function queue() {
@@ -103,7 +104,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
         </button>;
       })}
       {!suggestions.length && <p className="rounded-xl bg-[#e0e8c8] p-3">{ft('Harvest two different crops to make a batch.')}</p>}
-      <button className={control} onClick={()=>choose('Farm blend',[0,0,0])}>{ft('Create a custom mix')}</button>
+      <button className={control} onClick={()=>choose('Farm blend',[0,0,0],'standard','forest',true)}>{ft('Create a custom mix')}</button>
     </>}
     {page==='make' && step==='edit' && <>
       <div className="flex items-center gap-3 rounded-xl bg-[#e0e8c8] p-2">
@@ -111,6 +112,9 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
         <div><h3 className="text-xl font-black">{ft('Mix your product')}</h3>
           <p className="text-sm">{describe(mix,ft)||ft('Add crops to fill the jar.')}</p></div>
       </div>
+      <button type="button" className={control} aria-expanded={customizing}
+        onClick={()=>setCustomizing(v=>!v)}>{ft(customizing?'Hide blend options':'Customize blend')}</button>
+      {customizing && <>
       {CROPS.map((crop,i)=><div key={crop} className="flex items-center gap-2 rounded-xl bg-[#e0e8c8] p-2">
         <span className="h-8 w-8 rounded-full border-2 border-[#6d713e]" style={{backgroundColor:colors[i]}} aria-hidden="true"/>
         <div className="mr-auto"><strong className="block">{ft(crop)}</strong><span className="text-sm">{stock[i]} available</span></div>
@@ -118,9 +122,11 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
         <span className="w-5 text-center font-bold">{mix[i]}</span>
         <button className={control} aria-label={`Add ${crop}`} disabled={mix[i]>=Math.min(3,stock[i]) || mix.reduce((a,b)=>a+b,0)>=6} onClick={()=>change(i,1)}>+</button>
       </div>)}
+      </>}
       <label className="grid gap-1 font-bold">{ft('Product name')}
         <input className="min-h-11 rounded-xl border border-[#a5b392] bg-[#fff8e2] px-3" maxLength={24} value={name} onChange={e=>setName(e.target.value)}/>
       </label>
+      {customizing && <>
       <details className="rounded-xl bg-[#e0e8c8] p-3">
         <summary className="cursor-pointer font-bold">{ft('Packaging')} · {ft(pack==='standard'?'Standard jar':'Branded jar')}</summary>
       <div className="mt-3 grid gap-3"><div className="grid gap-1">
@@ -138,6 +144,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
             onClick={()=>setLabel(id)}><span className="h-5 w-5 rounded-full" style={{backgroundColor:spec.color}} aria-hidden="true"/>{ft(spec.name)}</button>)}</div>
       </fieldset>}
       </div></details>
+      </>}
       {!quote && <p className="text-sm">{ft('Choose 2–6 crates across at least two crops.')}</p>}
       {quote && !quote.available && <p className="text-sm">{ft('Harvest more unreserved crops for this mix.')}</p>}
       {quote && quote.extraValue!==null && <p className="rounded-xl bg-[#e0e8c8] p-2 text-sm font-bold">
@@ -152,7 +159,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
         <p>{ft('Debt repayment')} · {ft(`${quote.repayment} coins`)}</p>
         <p className="mt-1 text-lg font-black">{ft(`Receive ${quote.net} coins`)} · {ft('per batch before further debt changes')}</p>
       </details>}
-      {capacity>1 && <div className="flex items-center gap-2 rounded-xl bg-[#e0e8c8] p-2">
+      {customizing && capacity>1 && <div className="flex items-center gap-2 rounded-xl bg-[#e0e8c8] p-2">
         <span className="mr-auto font-bold">{ft('Batches')}</span>
         <button className={control} aria-label="Fewer batches" disabled={batches<=1} onClick={()=>setCount(batches-1)}>−</button>
         <span className="font-black">{batches}</span>
