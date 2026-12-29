@@ -20,11 +20,13 @@ static func add_production_vent(root: Node3D) -> Node3D:
 	return spindle
 
 ## A small crate of finished jars at the workshop entrance.
-static func add_product_display(root: Node3D, lots: Array) -> void:
+static func add_product_display(root: Node3D, lots: Array, labels: Dictionary) -> void:
 	if lots.is_empty():
 		return
 	var wood := Models.material(Color("#a77b43"),0.9)
 	var lid := Models.material(Color("#bf9a51"),0.48,0.35)
+	var silver := Models.material(Color("#aab3ae"),0.45,0.6)
+	var paper := Models.material(Color("#e6d6ad"),0.9)
 	var colors := [Color("#c94b32"),Color("#779c3c"),Color("#dbab3b")]
 	Models.box(root,Vector3(0.75,0.10,0.36),Vector3(0,0.13,0.91),wood)
 	for i in range(mini(3,lots.size())):
@@ -35,8 +37,19 @@ static func add_product_display(root: Node3D, lots: Array) -> void:
 				crop = j
 		var x := -0.24+float(i)*0.24
 		var body := Models.material(colors[crop],0.32)
+		var branded: bool = lots[i].get("pack","") == "branded"
+		var band := Models.material(Color(str(labels.get(lots[i].get("label","forest"),"#40674a"))),0.8) if branded else paper
 		Models.cylinder(root,0.085,0.22,Vector3(x,0.29,0.91),body)
-		Models.cylinder(root,0.09,0.045,Vector3(x,0.42,0.91),lid)
+		Models.cylinder(root,0.087,0.075 if branded else 0.045,Vector3(x,0.29,0.91),band)
+		Models.cylinder(root,0.09,0.045,Vector3(x,0.42,0.91),silver if lots[i].get("process","") == "dried" else lid)
+	var sign := Label3D.new()
+	sign.text = str(lots[0].get("name","Farm blend")).left(14)
+	sign.font_size = 32
+	sign.pixel_size = 0.0035
+	sign.modulate = Color("#f6e4b7")
+	sign.outline_size = 5
+	sign.position = Vector3(0,0.10,1.105)
+	root.add_child(sign)
 
 ## Construction advances from foundation to frame to roof. Upgrades keep the
 ## original building and use an exterior scaffold instead.

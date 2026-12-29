@@ -6178,7 +6178,7 @@ func _draw_buildings() -> void:
 	yard_apron_rear.visible = not yard_apron_extension.visible
 	var ready := _ready_blend_orders()
 	construction_stage_key = _construction_stages()
-	var key := JSON.stringify(career.buildings) + str(career.level()) + str(career.yard_expansions) + JSON.stringify(career.blend_lots) + JSON.stringify(career.blend_jobs) + str(ready) + construction_stage_key
+	var key := JSON.stringify(career.buildings) + str(career.level()) + str(career.yard_expansions) + JSON.stringify(career.product_showcase) + JSON.stringify(career.blend_jobs) + str(ready) + construction_stage_key
 	if key == building_key:
 		return
 	building_key = key
@@ -6233,8 +6233,8 @@ func _draw_buildings() -> void:
 			if days_left > 0:
 				_add_build_fittings(model,item)
 				model.add_child(Buildings.scaffold(career.project_stage(item),true))
-		if str(item.kind) == "workshop" and days_left == 0 and not displayed_products and not career.blend_lots.is_empty():
-			Buildings.add_product_display(model,career.blend_lots)
+		if str(item.kind) == "workshop" and days_left == 0 and not displayed_products and not career.product_showcase.is_empty():
+			Buildings.add_product_display(model,career.product_showcase,Career.BLEND_LABELS)
 			displayed_products = true
 		model.position = _yard_world(career.building_position(int(item.slot)))
 		model.rotation.y = float(item.rotation) * PI/2.0

@@ -886,6 +886,17 @@ const MAX_BLEND_UNITS := 6
 const MAX_BLEND_RECIPES := 8
 var blend_recipes: Array = []
 var blend_lots: Array = []
+## Recent finished product designs displayed at the workshop, independent of stock.
+var product_showcase: Array = []
+
+func remember_product(lot: Dictionary) -> void:
+	var design := {"name":str(lot.get("name","Farm blend")).strip_edges().left(24),
+		"mix":clean_blend_mix(lot.get("mix",[])),"pack":"branded" if lot.get("pack","") == "branded" else "standard",
+		"label":clean_blend_label(lot.get("label","forest")),"process":clean_blend_process(lot.get("process","fresh"))}
+	product_showcase.erase(design)
+	product_showcase.push_front(design)
+	if product_showcase.size() > 3:
+		product_showcase.resize(3)
 var blend_jobs: Array = []
 var blend_repeat: Dictionary = {}
 var blend_request_day := 0
@@ -1161,6 +1172,7 @@ func make_blend(title: String, mix: Array, pack: String = "standard", label: Str
 			"gross":int(quote.gross),"fee":int(quote.fee),"day":day}
 		blend_jobs.append({"lot":lot,"count":1,"ready_at":start+int(quote.seconds)})
 		return "Production started: %s." % name_value
+	remember_product({"name":name_value,"mix":mix,"pack":pack,"label":blend_label,"process":process})
 	if sell_now:
 		var sale := settle_sale(int(quote.gross),int(quote.units))
 		coins += int(sale.net)
@@ -1242,6 +1254,7 @@ func collect_blend(index: int, sell_now: bool = false) -> String:
 	if not sell_now and blend_lots.size()+count > MAX_BLEND_LOTS:
 		return "Sell a batch to free storage."
 	var lot: Dictionary = job.lot
+	remember_product(lot)
 	var received := 0
 	for batch in range(count):
 		if sell_now:
@@ -1271,6 +1284,7 @@ func deliver_ready_blend(index: int) -> String:
 	var count := int(job.count)
 	if count < 1:
 		return "No batches to deliver."
+	remember_product(lot)
 	var received := 0
 	for batch in range(count):
 		var quote := blend_request_sale(lot) if batch == 0 else settle_sale(int(lot.gross),int(lot.units))
@@ -3108,6 +3122,7 @@ func save_game() -> bool:
 	data["product_receipts"] = product_receipts
 	data["blend_recipes"] = blend_recipes
 	data["blend_lots"] = blend_lots
+	data["product_showcase"] = product_showcase
 	data["blend_jobs"] = blend_jobs
 	data["blend_repeat"] = blend_repeat
 	data["blend_request_day"] = blend_request_day
@@ -3336,6 +3351,16 @@ func _load_game_paths(paths: Array) -> bool:
 					"day":clampi(int(lot.get("day",1)),1,day)})
 				if blend_lots.size() >= MAX_BLEND_LOTS:
 					break
+		product_showcase = []
+		var saved_showcase: Variant = data.get("product_showcase",[])
+		if saved_showcase is Array:
+			for i in range(mini(3,saved_showcase.size())-1,-1,-1):
+				var design: Variant = saved_showcase[i]
+				if design is Dictionary:
+					remember_product(design)
+		if product_showcase.is_empty():
+			for i in range(mini(3,blend_lots.size())-1,-1,-1):
+				remember_product(blend_lots[i])
 		blend_jobs = []
 		var saved_jobs: Variant = data.get("blend_jobs",[])
 		if saved_jobs is Array:
