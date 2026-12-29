@@ -748,6 +748,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [planFeedback,setPlanFeedback]=useState('');
   const [notice,setNotice]=useState('');
   const [feedback,setFeedback]=useState<MapFeedback|null>(null);
+  const [finishedSlots,setFinishedSlots]=useState<number[]>([]);
   const feedbackSerial=useRef(0);
   const [showInvestment,setShowInvestment]=useState(false);
   const [hint,setHint]=useState('');
@@ -764,7 +765,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const actionPanel=useRef<HTMLElement>(null);
   const mapPanel=useRef<HTMLDivElement>(null);
   const mainPanel=useRef<HTMLElement>(null);
-  const pendingProjects=useRef(new Map<number,number>());
   const c=save.data;
   useEffect(()=>{
     if(!feedback) return;
@@ -778,15 +778,20 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     return snapshot;
   },[c,tick]);
   useEffect(()=>{
-    const previous=pendingProjects.current;
-    const completed=view.buildings.filter(b=>previous.has(b.slot) && b.level>=(previous.get(b.slot)??Infinity));
-    pendingProjects.current=new Map(view.buildings.filter(b=>(b.days_left??0)>0)
-      .map(b=>[b.slot,Number(b.pending_level??b.level+1)]));
-    if(completed.length) {
-      setNotice(`${BUILDINGS[completed[0].kind].name} is ready.`);
-      setFeedback({serial:++feedbackSerial.current,plots:[],buildings:completed.map(b=>({slot:b.slot,label:'Ready'}))});
-    }
-  });
+    // Persist completions on return as well as during play. Other views and the
+    // 3D save bridge must see the finished buildings, not the old project state.
+    if(!save.available || save.conflict) return;
+    const completed=view.buildings.filter(b=>{
+      const before=c.buildings.find(x=>x.slot===b.slot);
+      return !!before && (before.days_left??0)>0 && (b.days_left??0)===0 && b.level>before.level;
+    });
+    if(!completed.length) return;
+    if(!writeShared(save,view)) {setSave(readShared());return;}
+    setSave(readShared());
+    setNotice(`${BUILDINGS[completed[0].kind].name} is ready.`);
+    setFinishedSlots(slots=>Array.from(new Set(slots.concat(completed.map(b=>b.slot)))));
+    setFeedback({serial:++feedbackSerial.current,plots:[],buildings:completed.map(b=>({slot:b.slot,label:'Ready'}))});
+  },[c,view,save]);
   useEffect(()=>{
     const refresh=()=>setSave(readShared());
     window.addEventListener('storage',refresh);
@@ -803,7 +808,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       const remaining=job.ready_at*1000-now;return remaining>0?[remaining]:[];
     }));
     if(!waits.length) return;
-    const timer=window.setTimeout(()=>setTick(n=>n+1),Math.min(15000,...waits)+30);
+    const timer=window.setTimeout(()=>setTick(n=>n+1),Math.min(60000,...waits)+30);
     const resume=()=>{if(document.visibilityState==='visible') setTick(n=>n+1);};
     document.addEventListener('visibilitychange',resume);
     return ()=>{window.clearTimeout(timer);document.removeEventListener('visibilitychange',resume);};
@@ -1121,6 +1126,18 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <span className="hidden sm:inline">{ft('Menu')}</span>
         </button>
       </header>
+      {finishedSlots.length>0 && <section role="status" className="flex items-center gap-2 rounded-xl bg-[#dce8bc] p-2 text-[#203829]">
+        <span className="min-w-0 flex-1 text-sm font-bold">{finishedSlots.length===1
+          ?`${view.buildings.find(b=>b.slot===finishedSlots[0])?.name || ft(BUILDINGS[view.buildings.find(b=>b.slot===finishedSlots[0])?.kind??'workshop'].name)} · ${ft('Ready')}`
+          :`${finishedSlots.length} ${ft('buildings ready')}`}</span>
+        <button type="button" className={primary} onClick={()=>{
+          setBuildingSlot(finishedSlots[0]);setBuildPoint(null);setSheet(null);
+          setFinishedSlots(slots=>slots.slice(1));
+          window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));
+        }}>{ft('View building')}</button>
+        <button type="button" className="min-h-11 px-2 font-bold" aria-label={ft('Dismiss')}
+          onClick={()=>setFinishedSlots([])}>×</button>
+      </section>}
       {save.conflict && <section role="alert" className={panel}>
         <p className="font-bold">Two farm saves changed independently. Choose which to keep.</p>
         <p className="text-sm">Lightweight: day {c.day}, {c.coins} coins · 3D: {otherSave.day ? `day ${otherSave.day}, ${otherSave.coins} coins` : 'unavailable'}</p>
