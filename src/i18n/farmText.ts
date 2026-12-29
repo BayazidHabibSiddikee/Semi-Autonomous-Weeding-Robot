@@ -2,6 +2,7 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'New building unlocked':'নতুন ভবন খুলেছে','Design building':'ভবনের নকশা করুন','Dismiss':'বন্ধ করুন',
   'Production orders':'উৎপাদনের অর্ডার','Production started':'উৎপাদন শুরু হয়েছে','Start production':'উৎপাদন শুরু করুন',
   'Production time':'উৎপাদনের সময়','Collect products':'পণ্য সংগ্রহ করুন','Ready to collect':'সংগ্রহের জন্য প্রস্তুত',
   'Collect and sell':'সংগ্রহ করে বিক্রি করুন','Collect to storage':'গুদামে সংগ্রহ করুন','Finishes in':'শেষ হতে বাকি',

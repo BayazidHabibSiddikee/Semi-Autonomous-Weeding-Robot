@@ -12,14 +12,19 @@ function unlocks(rank:number):string[] {
   const buildings=Object.values(BUILDINGS).filter(b=>b.level===rank).map(b=>b.name);
   return [...(extras[rank]??[]),...buildings,...plots];
 }
-export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onBuild}: {
-  career:FarmCareer;disabled:boolean;onLevel:()=>void;onPlot:(i:number)=>void;onMarket:()=>void;onBuild:()=>void;
+export function availableBuilding(career:FarmCareer):BuildingKind|undefined {
+  return (['workshop','irrigation','harvest','silo'] as BuildingKind[]).find(kind=>
+    BUILDINGS[kind].level<=level(career) && !career.buildings.some(b=>b.kind===kind));
+}
+export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onBuild,onBuildKind}: {
+  career:FarmCareer;disabled:boolean;onLevel:()=>void;onPlot:(i:number)=>void;onMarket:()=>void;onBuild:()=>void;onBuildKind:(kind:BuildingKind)=>void;
 }) {
   const ft=useFarmText();
   const rank=level(career), next=career.plots.indexOf('locked'), target=rank<7?LEVELS[rank]:0;
   const ready=rank<7 && career.sales>=target;
   const start=LEVELS[rank-1];
   const nextBuildings=(Object.keys(BUILDINGS) as BuildingKind[]).filter(k=>BUILDINGS[k].level===rank+1);
+  const readyBuilding=availableBuilding(career);
   return <div className="grid gap-3">
     <div className="rounded-xl bg-[#e0e8c8] p-3">
       <p className="text-xl font-black">Level {rank} · {landUnits(career)*.25} ha</p>
@@ -36,6 +41,13 @@ export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onBuil
       <p className="font-black">Next plot · {PLOT_COSTS[next]} coins</p>
       <p className="text-sm">{rank<PLOT_LEVELS[next]?`Reach level ${PLOT_LEVELS[next]}.`:career.sales<1?'Sell a crop first.':career.coins<PLOT_COSTS[next]?'Earn more coins to open this plot.':'Ready to expand.'}</p>
       <button className={btn+' mt-2'} onClick={()=>onPlot(next)}>Show plot</button>
+    </div>}
+    {readyBuilding && <div className="flex items-center gap-3 rounded-xl bg-[#e0e8c8] p-3">
+      <svg viewBox="-50 -56 100 86" className="h-20 w-20 shrink-0 rounded-lg bg-[#dce8bc]" aria-hidden="true"><BuildingArt kind={readyBuilding}/></svg>
+      <div className="min-w-0 flex-1"><strong className="block">{ft(BUILDINGS[readyBuilding].name)}</strong>
+        <p className="text-sm">{ft(BUILDINGS[readyBuilding].effect)}</p>
+        <button className={btn+' mt-2 !bg-[#edc45e]'} disabled={disabled} onClick={()=>onBuildKind(readyBuilding)}>
+          {ft('Design building')} · {BUILDINGS[readyBuilding].cost} {ft('coins')}</button></div>
     </div>}
     {rank<7 && <div className="rounded-xl bg-[#e0e8c8] p-3"><p className="font-black">Level {rank+1} unlocks</p>
       <p className="text-sm">{unlocks(rank+1).join(' · ')}</p>

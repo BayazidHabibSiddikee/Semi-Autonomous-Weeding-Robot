@@ -4282,6 +4282,19 @@ func _open_goals() -> void:
 			_refresh()
 	)
 	overlay_body.add_child(next)
+	var suggested := _unbuilt_unlocked_kind()
+	if not suggested.is_empty():
+		var spec: Dictionary = Career.BUILDINGS[suggested]
+		overlay_body.add_child(_catalog_label(str(spec.effect)))
+		var design := _button("Design %s · %d coins" % [spec.name,spec.cost])
+		design.pressed.connect(func() -> void:
+			_close_workshop()
+			if _first_free_build_slot() < 0:
+				_open_yard_expansion()
+			else:
+				_start_placement(suggested,false,-1,-1,{},null,true)
+		)
+		overlay_body.add_child(design)
 	if rank >= 2:
 		var build := _button("Open building catalog")
 		build.pressed.connect(func() -> void:
@@ -4304,6 +4317,12 @@ func _open_goals() -> void:
 		_fill_level_path()
 	)
 	overlay_body.add_child(path)
+
+func _unbuilt_unlocked_kind() -> String:
+	for kind in ["workshop","irrigation","harvest","silo"]:
+		if career.level() >= int(Career.BUILDINGS[kind].level) and not career.has_building(kind):
+			return kind
+	return ""
 
 func _level_unlocks(rank: int) -> Array[String]:
 	var result: Array[String] = []
