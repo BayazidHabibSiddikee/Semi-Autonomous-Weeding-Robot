@@ -4077,7 +4077,12 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_notice.add_theme_color_override("font_color",Color("#203829"))
 	build_notice.add_theme_font_size_override("font_size",20)
 	title_row.add_child(build_notice)
+	var rotate_preview := _button("Rotate")
+	rotate_preview.tooltip_text = "Rotate the preview · R / controller X"
+	rotate_preview.pressed.connect(_rotate_placement)
+	title_row.add_child(rotate_preview)
 	placement_toggle = _button("Customize")
+	placement_toggle.visible = not moving
 	placement_toggle.pressed.connect(func() -> void:
 		_set_placement_custom(not placement_custom)
 	)
@@ -4176,12 +4181,6 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		_sync_placement_parts()
 	var details_row := HBoxContainer.new()
 	placement_details.add_child(details_row)
-	var rotate := _button("Rotate")
-	rotate.pressed.connect(func() -> void:
-		build_rotation = (build_rotation+1)%4
-		_draw_placement()
-	)
-	details_row.add_child(rotate)
 	var paint := OptionButton.new()
 	paint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	paint.add_theme_stylebox_override("normal",_style(Color("#e1e8cc"),10))
@@ -4210,14 +4209,28 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			,true)
 		)
 		details_row.add_child(save_plan)
-	_set_placement_custom(customize or not plan.is_empty())
+	_set_placement_custom(not moving and (customize or not plan.is_empty()))
 	_draw_placement()
 	_update_hud()
 	top_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
 	if not build_confirm.disabled:
 		build_confirm.grab_focus()
+	elif moving:
+		rotate_preview.grab_focus()
 	else:
 		placement_toggle.grab_focus()
+
+## Keep a rotated preview near its current spot when the footprint changes.
+func _rotate_placement() -> void:
+	if build_kind.is_empty():
+		return
+	build_rotation = (build_rotation+1)%4
+	var ignore := build_source_slot if build_moving else -1
+	if not career.yard_position_valid(build_position,build_rotation,ignore):
+		var nearby: Vector2 = career.available_yard_position(build_position,build_rotation,ignore)
+		if nearby.distance_to(build_position) <= 0.9 and career.yard_position_valid(nearby,build_rotation,ignore):
+			build_position = nearby
+	_draw_placement()
 
 func _sync_placement_parts() -> void:
 	var modules: Array = Career.BUILD_MODULES[build_kind].keys()
@@ -4234,7 +4247,7 @@ func _set_placement_custom(enabled: bool) -> void:
 	placement_details.visible = enabled
 	placement_toggle.text = "Hide design" if enabled else "Design"
 	build_ui.offset_top = (-380 if portrait else -320) if enabled else (-150 if portrait else -130)
-	if not enabled:
+	if not enabled and not build_moving:
 		placement_toggle.grab_focus()
 
 ## Cycle through usable spots, including the source when moving a building.
@@ -6631,8 +6644,7 @@ func _farm_shortcut(event: InputEvent) -> bool:
 						build_confirm.pressed.emit()
 				JOY_BUTTON_B: _end_placement()
 				JOY_BUTTON_X:
-					build_rotation = (build_rotation+1)%4
-					_draw_placement()
+					_rotate_placement()
 				JOY_BUTTON_Y:
 					build_slot = _next_build_slot()
 					_focus_build_slot()
@@ -6665,8 +6677,7 @@ func _farm_shortcut(event: InputEvent) -> bool:
 					_focus_build_slot()
 					_draw_placement()
 				KEY_R:
-					build_rotation = (build_rotation+1)%4
-					_draw_placement()
+					_rotate_placement()
 				_: return false
 			return true
 		if farm_working and event.keycode != KEY_E:
