@@ -2554,6 +2554,7 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 
 ## Show a small set of products made from the player's unreserved harvest.
 func _fill_quick_products() -> bool:
+	overlay_body.add_child(_catalog_label("Choose a product style"))
 	var cards := HFlowContainer.new()
 	overlay_body.add_child(cards)
 	var selected_card := false
@@ -2564,7 +2565,14 @@ func _fill_quick_products() -> bool:
 			continue
 		var chosen: bool = mix == blend_draft_mix and process == blend_draft_process
 		selected_card = selected_card or chosen
-		var pick := _button("%s · %d coins" % ["Fresh" if process == "fresh" else "Milled",int(quote.fee)])
+		var card := HBoxContainer.new()
+		var picture := Control.new()
+		picture.custom_minimum_size = Vector2(34,43)
+		var jar := _blend_jar(mix,blend_draft_pack,blend_draft_label,_suggest_blend_name(mix),str(process))
+		jar.scale = Vector2.ONE * 0.5
+		picture.add_child(jar)
+		card.add_child(picture)
+		var pick := _button("%s\n%d coins" % ["Fresh" if process == "fresh" else "Milled",int(quote.fee)])
 		pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pick.tooltip_text = "%s · %+d vs selling raw" % [_suggest_blend_name(mix),int(quote.extra_value)]
 		if chosen:
@@ -2577,7 +2585,8 @@ func _fill_quick_products() -> bool:
 			blend_notice = ""
 			_fill_blend_workshop()
 		)
-		cards.add_child(pick)
+		card.add_child(pick)
+		cards.add_child(card)
 	return selected_card
 
 func _suggest_blend_name(mix: Array) -> String:

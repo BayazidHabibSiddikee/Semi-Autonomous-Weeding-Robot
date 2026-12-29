@@ -35,6 +35,19 @@ function quickRecipe(career:FarmCareer) {
   return null;
 }
 
+// Small, playable choices from unreserved stock. Keep the full editor optional.
+function quickChoices(career:FarmCareer) {
+  const choices:{name:string;mix:number[];process:BlendProcess;score:number}[]=[];
+  const best=suggestBlend(career,'standard');
+  if(best?.quote.available) choices.push({name:'Farm blend',mix:best.mix,process:best.process,score:best.quote.extraValue??0});
+  for(let i=0;i<CROPS.length;i++) {
+    const mix=CROPS.map((_,j)=>i===j?Math.min(3,blendAvailable(career,i)):0);
+    const quote=blendQuote(career,mix,'standard','dried');
+    if(quote?.available) choices.push({name:CROPS[i]+' milled',mix,process:'dried',score:quote.extraValue??0});
+  }
+  return choices.sort((a,b)=>b.score-a.score).slice(0,3);
+}
+
 export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,quickStart=false}: {career:FarmCareer;disabled:boolean;onAction:(a:FarmAction)=>boolean;onMade?:()=>void;onDone?:()=>void;quickStart?:boolean}) {
   const ft=useFarmText();
   const [starter]=useState(()=>quickStart?quickRecipe(career):null);
@@ -72,6 +85,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
   const suggestions=suggestedPairs(career);
   const requestMix=requestedBlend(career);
   const best=useMemo(()=>suggestBlend(career,pack),[career,pack]);
+  const quickPicks=useMemo(()=>quickChoices(career),[career]);
   function choose(title:string,amounts:number[],packaging:BlendPack='standard',color:BlendLabel='forest',edit=false,method:BlendProcess='fresh') {
     setName(title);setMix([...amounts]);setPack(packaging);setProcess(method);setLabel(cleanBlendLabel(color));setCount(1);setStep('edit');setPage('make');setNotice('');setCustomizing(edit);setMixExpanded(edit);
   }
@@ -151,6 +165,19 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
       <button className={control} onClick={()=>choose('Farm blend',[0,0,0],'standard','forest',true)}>{ft('Create a custom mix')}</button>
     </>}
     {page==='make' && step==='edit' && <>
+      {quickStart && !customizing && !mixExpanded && quickPicks.length>1 && <div className="grid gap-1">
+        <p className="text-sm font-bold">{ft('Choose a product')}</p>
+        <div className="grid grid-cols-3 gap-2">{quickPicks.map(pick=>{
+          const selected=process===pick.process && pack==='standard' && mix.every((n,i)=>n===pick.mix[i]);
+          return <button key={pick.name} type="button" aria-pressed={selected}
+            className={'grid justify-items-center gap-1 rounded-xl border-2 p-2 text-center text-xs font-bold '+
+              (selected?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
+            onClick={()=>{setMix([...pick.mix]);setProcess(pick.process);setPack('standard');setName(pick.name);setCount(1);setNotice('');}}>
+            <BlendPreview mix={pick.mix} className="h-12 w-10"/>
+            <span>{ft(pick.name)}</span>
+          </button>;
+        })}</div>
+      </div>}
       <div className="flex items-center gap-3 rounded-xl bg-[#e0e8c8] p-2">
         <BlendPreview mix={mix} pack={pack} label={label} name={name} className="h-24 w-20 shrink-0"/>
         <div><h3 className="text-xl font-black">{name || ft('Your product')}</h3>
@@ -227,7 +254,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
           if(onAction({type:'blendRecipe',name,mix,pack,label,process})) setNotice('Recipe saved.');
         }}>{ft('Save this mix')}</button>
       </details>
-      <button className={control} onClick={()=>setStep('choose')}>{ft('Back to mixes')}</button>
+      <button className={control} onClick={()=>setStep('choose')}>{ft('Choose another mix')}</button>
       <div className="sticky bottom-0 z-10 grid gap-1 rounded-xl border border-[#a9bd83] bg-[#f5f0dc] p-2 shadow-md">
         {quote && <p className="text-sm font-bold">{ft('Sale payout per batch')} · {ft(`${quote.net} coins`)}</p>}
         <button className={primary} disabled={disabled || !quote || !quote.available || !name.trim() || capacity<1 || (career.blend_jobs?.length??0)>=3} onClick={queue}>
