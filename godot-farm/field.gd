@@ -1505,7 +1505,7 @@ func _create_hud() -> void:
 	lesson_button.add_theme_stylebox_override("normal",_style(Color("#dce7c7"),10))
 	lesson_button.pressed.connect(func() -> void:
 		if not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size():
-			_open_lesson()
+			_follow_guide()
 		elif _offer_first_blend():
 			_open_blend_workshop()
 		else:
@@ -1796,6 +1796,15 @@ func _open_more() -> void:
 		_open_office()
 	)
 	overlay_body.add_child(office)
+	if career.lesson_step < LESSON_TITLES.size():
+		var guide := _button("Farm guide · %d/%d" % [career.lesson_step+1,LESSON_TITLES.size()])
+		guide.pressed.connect(func() -> void:
+			career.lesson_hidden = false
+			career.save_game()
+			_close_workshop()
+			_open_lesson()
+		)
+		overlay_body.add_child(guide)
 
 	if career.plots[selected] == "empty" and career.level() >= 2:
 		var seeds := _button("Choose seeds · %s" % Career.CROP_NAMES[career.selected_crop])
@@ -3206,7 +3215,19 @@ func _update_hud(note: String = "") -> void:
 	if is_instance_valid(lesson_button):
 		lesson_button.visible = show_lesson or _offer_first_blend()
 		if show_lesson:
-			lesson_button.text = "Guide %d/%d" % [career.lesson_step+1,LESSON_TITLES.size()]
+			var step: int = career.lesson_step
+			if step == 6:
+				lesson_button.text = "Open Studio"
+			elif step == 7:
+				lesson_button.text = "Rover lab"
+			elif step == 4 and career.crates > 0:
+				lesson_button.text = "Open Market"
+			elif step == 5 and not _lesson_matches_plot(state):
+				lesson_button.text = "Find plot"
+			elif not _lesson_matches_plot(state):
+				lesson_button.text = "Find task"
+			else:
+				lesson_button.text = "Guide %d/%d" % [step+1,LESSON_TITLES.size()]
 			lesson_button.tooltip_text = LESSON_TITLES[career.lesson_step]
 		elif _offer_first_blend():
 			lesson_button.text = "Make product"
@@ -6242,23 +6263,45 @@ func _fill_goals_return() -> void:
 	_close_workshop()
 	_open_goals()
 
+## Jump straight to the next task when the player has selected another part
+## of the farm. Keep the guide explanation one tap away on the selected task.
+func _follow_guide() -> void:
+	var step: int = career.lesson_step
+	if step >= LESSON_TITLES.size():
+		return
+	if step == 6:
+		_open_workshop()
+	elif step == 7:
+		_open_workshop(false)
+	elif step == 4 and career.crates > 0:
+		_open_market()
+	elif _lesson_matches_plot(str(career.plots[selected])):
+		_open_lesson()
+	else:
+		_show_lesson_action()
+
 ## Take the player to the relevant control without spending coins or working land.
 func _show_lesson_action() -> void:
 	var step: int = career.lesson_step
 	_close_workshop()
 	if step >= 6:
-		_open_workshop()
+		_open_workshop(step == 6)
 		return
 	if step == 4 and career.crates > 0:
 		_open_market()
 		return
 	if step == 5:
 		var next := _next_locked()
-		if next >= 0 and career.level() >= Career.PLOT_LEVELS[next] and career.coins >= Career.PLOT_COSTS[next]:
+		if next >= 0:
 			_select_plot(next)
 			_draw_plots()
 			_update_hud()
 			return
+	if step == 4:
+		_focus_next_task()
+		_draw_plots()
+		_update_hud()
+		return
 	var target_state: String = ["empty","planted","watered","ripe"][step] if step < 4 else ""
 	var target: int = selected if career.plots[selected] == target_state else career.plots.find(target_state)
 	if target < 0 and step == 2 and career.next_weather() == Career.RAIN:

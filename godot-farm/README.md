@@ -111,6 +111,8 @@ or make and sell in one action. The quoted gain includes processing fees,
 tax and debt repayment. Delivery stock stays reserved.
 
 New careers show an eight step guide from planting to deploying a rover.
+The guide can select the relevant plot or open Market, Studio and the rover
+lab directly. Open **More → Farm guide** to read or resume the guide.
 Steps advance when the corresponding action succeeds. Tap the guide to read
 the current step or hide it; Farm office can resume it. Existing saves without
 guide progress start with the guide finished.
