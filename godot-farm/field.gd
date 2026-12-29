@@ -7166,15 +7166,9 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			)
 			preset_row.add_child(preset)
 			placement_recipes.append({"button":preset,"parts":parts})
-		var edit_parts := _button("Edit individual fittings")
-		placement_details.add_child(edit_parts)
+		placement_details.add_child(_catalog_label("Individual fittings · tap to add or remove"))
 		var parts_row := VBoxContainer.new()
-		parts_row.hide()
 		placement_details.add_child(parts_row)
-		edit_parts.pressed.connect(func() -> void:
-			parts_row.visible = not parts_row.visible
-			edit_parts.text = "Hide individual fittings" if parts_row.visible else "Edit individual fittings"
-		)
 		for module in Career.BUILD_MODULES[kind]:
 			var spec: Dictionary = Career.BUILD_MODULES[kind][module]
 			var part := _button("%s +%d\n%s" % [spec.name,spec.cost,BUILD_PART_BENEFITS.get(module,"")])
