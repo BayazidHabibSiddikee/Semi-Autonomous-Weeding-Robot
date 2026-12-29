@@ -40,6 +40,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
   const [starter]=useState(()=>quickStart?quickRecipe(career):null);
   const [page,setPage]=useState<Page>('make');
   const [step,setStep]=useState<Step>(starter?'edit':'choose');
+  const [mixExpanded,setMixExpanded]=useState(false);
   const [customizing,setCustomizing]=useState(false);
   const [name,setName]=useState(starter?.name ?? career.blend_name ?? 'Farm blend');
   const [mix,setMix]=useState<number[]>(()=>starter?.mix ?? (career.blend_mix?.length===3 ? [...career.blend_mix] : [1,1,0]));
@@ -72,7 +73,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
   const requestMix=requestedBlend(career);
   const best=useMemo(()=>suggestBlend(career,pack),[career,pack]);
   function choose(title:string,amounts:number[],packaging:BlendPack='standard',color:BlendLabel='forest',edit=false,method:BlendProcess='fresh') {
-    setName(title);setMix([...amounts]);setPack(packaging);setProcess(method);setLabel(cleanBlendLabel(color));setCount(1);setStep('edit');setPage('make');setNotice('');setCustomizing(edit);
+    setName(title);setMix([...amounts]);setPack(packaging);setProcess(method);setLabel(cleanBlendLabel(color));setCount(1);setStep('edit');setPage('make');setNotice('');setCustomizing(edit);setMixExpanded(edit);
   }
   function change(i:number,delta:number) {setMix(old=>old.map((n,k)=>k===i?n+delta:n));}
   function queue() {
@@ -152,10 +153,12 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
     {page==='make' && step==='edit' && <>
       <div className="flex items-center gap-3 rounded-xl bg-[#e0e8c8] p-2">
         <BlendPreview mix={mix} pack={pack} label={label} name={name} className="h-24 w-20 shrink-0"/>
-        <div><h3 className="text-xl font-black">{ft('Mix your product')}</h3>
+        <div><h3 className="text-xl font-black">{name || ft('Your product')}</h3>
           <p className="text-sm">{describe(mix,ft)||ft('Add crops to fill the jar.')}</p></div>
       </div>
-      <fieldset className="grid grid-cols-3 gap-2">
+      <button type="button" className={control} aria-expanded={mixExpanded}
+        onClick={()=>setMixExpanded(v=>!v)}>{ft(mixExpanded?'Hide ingredients':'Edit ingredients')}</button>
+      {mixExpanded && <fieldset className="grid grid-cols-3 gap-2">
         <legend className="mb-2 font-bold">{ft('Ingredients')}</legend>
         {CROPS.map((crop,i)=><div key={crop} className="grid min-w-0 gap-1 rounded-xl bg-[#e0e8c8] p-2 text-center">
           <span className="mx-auto h-7 w-7 rounded-full border-2 border-[#6d713e]" style={{backgroundColor:colors[i]}} aria-hidden="true"/>
@@ -166,7 +169,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
             <button type="button" className="min-h-10 min-w-8 rounded-lg bg-[#fff8e2] font-bold disabled:opacity-40" aria-label={`${ft('Add')} ${ft(crop)}`} disabled={mix[i]>=Math.min(3,stock[i]) || mix.reduce((a,b)=>a+b,0)>=6} onClick={()=>change(i,1)}>+</button>
           </div>
         </div>)}
-      </fieldset>
+      </fieldset>}
       <button type="button" className={control} aria-expanded={customizing}
         onClick={()=>setCustomizing(v=>!v)}>{ft(customizing?'Hide options':'Processing and batch options')}</button>
       <label className="grid gap-1 font-bold">{ft('Product name')}

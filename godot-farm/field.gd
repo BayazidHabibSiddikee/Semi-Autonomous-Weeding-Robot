@@ -2812,9 +2812,9 @@ func _fill_blend_workshop() -> void:
 				blend_name_custom = true
 			)
 			overlay_body.add_child(quick_name)
-		if not blend_choices_open:
+		if blend_design_open and not blend_choices_open:
 			_add_blend_ingredients()
-		var design_toggle := _button("Quick view" if blend_design_open else "More recipe options")
+		var design_toggle := _button("Quick view" if blend_design_open else "Edit mix & options")
 		design_toggle.pressed.connect(func() -> void:
 			blend_design_open = not blend_design_open
 			blend_choices_open = false
