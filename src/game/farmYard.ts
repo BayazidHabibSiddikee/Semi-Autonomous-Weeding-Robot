@@ -39,9 +39,21 @@ export function snapYard(x: number,z: number): YardPoint {
   return [-4.5+Math.round((x+4.5)*2)/2,-6.25+Math.round((z+6.25)*2)/2];
 }
 export function nearestYard(buildings: Structure[], expanded: boolean, rotation=0, ignore=-1, preferred: YardPoint=[-4.5,-6.25]): YardPoint | null {
-  const points=yardPositions().filter(p=>yardValid(p,rotation,buildings,expanded,ignore));
-  points.sort((a,b)=>Math.hypot(a[0]-preferred[0],a[1]-preferred[1])-Math.hypot(b[0]-preferred[0],b[1]-preferred[1]));
-  return points[0] ?? null;
+  let best:YardPoint|null=null, distance=Infinity;
+  for(const point of yardPositions()) {
+    const d=(point[0]-preferred[0])**2+(point[1]-preferred[1])**2;
+    if(d<distance && yardValid(point,rotation,buildings,expanded,ignore)) {
+      best=point; distance=d;
+    }
+  }
+  return best;
+}
+
+/** Assist a map gesture only when a legal position is close to the pointer. */
+export function snapClearYard(point:YardPoint,buildings:Structure[],expanded:boolean,rotation:number,ignore=-1):YardPoint {
+  if(yardValid(point,rotation,buildings,expanded,ignore)) return point;
+  const clear=nearestYard(buildings,expanded,rotation,ignore,point);
+  return clear && Math.hypot(clear[0]-point[0],clear[1]-point[1])<=0.9 ? clear : point;
 }
 /** Find the closest legal placement that connects this building to its partner. */
 export function linkedYard(buildings:LogisticsBuilding[],kind:string,expanded:boolean,rotation:number,ignore:number,preferred:YardPoint):YardPoint|null {

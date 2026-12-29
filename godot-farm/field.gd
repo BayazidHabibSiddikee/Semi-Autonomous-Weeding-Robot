@@ -2843,6 +2843,11 @@ func _begin_preview_drag(screen: Vector2) -> bool:
 
 func _set_build_position(point: Vector3) -> void:
 	var snapped: Vector2 = career.snap_yard(Vector2(point.x,point.z))
+	var ignore := build_source_slot if build_moving else -1
+	if not career.yard_position_valid(snapped,build_rotation,ignore):
+		var nearby: Vector2 = career.available_yard_position(snapped,build_rotation,ignore)
+		if nearby.distance_to(snapped) <= 0.9 and career.yard_position_valid(nearby,build_rotation,ignore):
+			snapped = nearby
 	if snapped != build_position:
 		build_position = snapped
 		_draw_placement()
