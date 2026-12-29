@@ -3977,6 +3977,8 @@ func _update_hud_details() -> void:
 	var contextual := selected_yard_slot >= 0 or selected_building_slot >= 0 or layout_editing or plot_group_mode or driving or farm_working or not pending_hint.is_empty()
 	var notice := Time.get_ticks_msec() < hud_notice_until
 	var beginner := career.level() == 1 and not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
+	if is_instance_valid(reset_view_button):
+		reset_view_button.visible = not overview_active and selected_yard_slot < 0 and selected_building_slot < 0
 	message.visible = overview_active or hud_details_open or contextual or notice or (beginner and _lesson_matches_plot(career.plots[selected]))
 	hud_details_button.visible = not overview_active and not contextual and not beginner
 	hud_details_button.text = "Less" if hud_details_open else "Info"
@@ -5884,6 +5886,7 @@ func _draw_buildings() -> void:
 		return
 	building_key = key
 	_clear(building_root)
+	_draw_building_ground_wear()
 	building_models.clear()
 	production_rotors.clear()
 	yard_markers_root = Node3D.new()
@@ -6028,6 +6031,50 @@ func _draw_buildings() -> void:
 		var middle := (a+b)*0.5
 		var strip := Models.box(building_root,Vector3(delta.length(),0.018,0.15),Vector3(middle.x,-0.043,middle.y),route_mat)
 		strip.rotation.y = atan2(-delta.y,delta.x)
+
+## Compacted gravel follows each foundation. Batch all pads into one mesh.
+func _draw_building_ground_wear() -> void:
+	if career.level() < 2 or career.buildings.is_empty():
+		return
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for item in career.buildings:
+		var slot := int(item.slot)
+		var center: Vector2 = career.building_position(slot)
+		var angle := float(item.rotation)*PI/2.0
+		var rings: Array = [[],[]]
+		for i in range(24):
+			var t := TAU*float(i)/24.0
+			var cx := cos(t)
+			var sz := sin(t)
+			# A rounded rectangle follows the pad, with a slightly uneven edge.
+			var x := signf(cx)*pow(absf(cx),0.38)
+			var z := signf(sz)*pow(absf(sz),0.38)
+			var ripple := 0.025*sin(float(i*7+slot*3))
+			for ring in range(2):
+				var extent := Vector2(0.90,0.80) if ring == 0 else Vector2(1.23+ripple,1.10+ripple)
+				var local := Vector3(x*extent.x,0,z*extent.y).rotated(Vector3.UP,angle)
+				var px := clampf(center.x+local.x,-5.55,5.55)
+				var pz := clampf(center.y+local.z,-10.82 if career.open_build_slots()>4 else -7.77,-4.73)
+				(rings[ring] as Array).append(Vector3(px,-0.048+slot*0.0002,pz))
+		for i in range(24):
+			var j := (i+1)%24
+			for vertex in [[0,i],[1,i],[0,j],[0,j],[1,i],[1,j]]:
+				var ring: int = vertex[0]
+				var point: Vector3 = rings[ring][vertex[1]]
+				tool.set_normal(Vector3.UP)
+				tool.set_uv(Vector2(point.x,point.z)*0.65)
+				tool.set_color(Color("#a89a82") if ring == 0 else Color("#c5c2b5"))
+				tool.add_vertex(point)
+	var mat := Models.surface(Models.material(Color.WHITE,0.97),"yard-gravel.png","yard-normal.png",0.55)
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var pads := MeshInstance3D.new()
+	pads.mesh = tool.commit()
+	pads.material_override = mat
+	pads.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	building_root.add_child(pads)
 
 ## Open the visual building palette before choosing a spot.
 func _open_build_hub() -> void:
