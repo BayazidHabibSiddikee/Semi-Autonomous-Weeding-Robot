@@ -1737,7 +1737,33 @@ func _clean_product_record(value: Variant) -> Dictionary:
 			"paint":clean_paint(design.get("paint","slate"))}
 	return record
 
-func save_game() -> void:
+const WEB_SAVE_KEY := "agrifarma-career-snapshot-v1"
+const WEB_PENDING_KEY := "agrifarma-career-pending-v1"
+var web_base := ""
+var web_conflict_reported := false
+
+func _web_get(key: String) -> String:
+	if not OS.has_feature("web"):
+		return ""
+	var result: Variant = JavaScriptBridge.eval("(function(){try{return localStorage.getItem(%s)||''}catch(e){return ''}})()" % JSON.stringify(key),true)
+	return str(result) if result is String else ""
+
+func _web_set(key: String, value: String) -> bool:
+	if not OS.has_feature("web"):
+		return false
+	JavaScriptBridge.eval("(function(){try{localStorage.setItem(%s,%s)}catch(e){}})()" % [JSON.stringify(key),JSON.stringify(value)],true)
+	return _web_get(key) == value
+
+func _web_clear(key: String) -> void:
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("(function(){try{localStorage.removeItem(%s)}catch(e){}})()" % JSON.stringify(key),true)
+
+func save_game() -> bool:
+	if OS.has_feature("web") and _web_get(WEB_SAVE_KEY) != web_base:
+		if not web_conflict_reported:
+			web_conflict_reported = true
+			JavaScriptBridge.eval("if(parent!==window)parent.postMessage({type:'agrifarma-3d-save-conflict'},location.origin)",true)
+		return false
 	_sync_design()
 	var data := {"version":5,"rank_floor":rank_floor,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"fleet_snapshots":fleet_snapshots,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
 	data["production_order"] = production_order
@@ -1750,20 +1776,67 @@ func save_game() -> void:
 	data["delivery_next_day"] = delivery_next_day
 	data["yard_expansions"] = yard_expansions
 	data["build_plans"] = build_plans
+	var serialized := JSON.stringify(data)
+	# Publish the browser copy first: a failed browser write must not leave an
+	# older snapshot that would replace newer IndexedDB progress on next load.
+	if OS.has_feature("web"):
+		if not _web_set(WEB_SAVE_KEY,serialized):
+			JavaScriptBridge.eval("if(parent!==window)parent.postMessage({type:'agrifarma-3d-save-conflict'},location.origin)",true)
+			return false
+		web_base = serialized
 	var file := FileAccess.open(SAVE_PATH + ".tmp", FileAccess.WRITE)
 	if file == null:
 		push_warning("Could not open farm save.")
-		return
-	file.store_string(JSON.stringify(data))
+		return false
+	file.store_string(serialized)
 	file.close()
 	if FileAccess.file_exists(SAVE_PATH):
 		DirAccess.rename_absolute(SAVE_PATH, SAVE_PATH + ".bak")
 	if DirAccess.rename_absolute(SAVE_PATH + ".tmp", SAVE_PATH) != OK:
 		push_warning("Could not finish farm save.")
+		return false
+	# Keep a browser-readable copy for the lightweight farm. Pending edits are
+	# kept separately until they have been loaded and validated.
+	return true
+
+func _load_web_json(raw: String) -> bool:
+	var incoming := SAVE_PATH + ".incoming"
+	var file := FileAccess.open(incoming,FileAccess.WRITE)
+	if file == null:
+		return false
+	file.store_string(raw)
+	file.close()
+	var accepted := _load_game_paths([incoming])
+	DirAccess.remove_absolute(incoming)
+	return accepted
 
 func load_game() -> void:
+	if OS.has_feature("web"):
+		var pending: Variant = JSON.parse_string(_web_get(WEB_PENDING_KEY))
+		var snapshot := _web_get(WEB_SAVE_KEY)
+		web_base = snapshot
+		var native := FileAccess.get_file_as_string(SAVE_PATH) if FileAccess.file_exists(SAVE_PATH) else (FileAccess.get_file_as_string(SAVE_PATH + ".bak") if FileAccess.file_exists(SAVE_PATH + ".bak") else "")
+		var base := snapshot if not snapshot.is_empty() else native
+		if pending is Dictionary and pending.get("data") is Dictionary:
+			# A stale browser tab must never replace a newer 3D save.
+			if str(pending.get("base","")) == base and _load_web_json(JSON.stringify(pending.data)) and save_game():
+				_web_clear(WEB_PENDING_KEY)
+				return
+			JavaScriptBridge.eval("if(parent!==window)parent.postMessage({type:'agrifarma-3d-pending-conflict'},location.origin)",true)
+		# The browser snapshot can be newer than this tab's IndexedDB filesystem.
+		if not snapshot.is_empty() and _load_web_json(snapshot):
+			save_game()
+			return
+		# Refresh the snapshot even for saves made before the shared view existed.
+		var loaded := _load_game_paths([SAVE_PATH,SAVE_PATH + ".bak"])
+		if loaded or (not FileAccess.file_exists(SAVE_PATH) and not FileAccess.file_exists(SAVE_PATH + ".bak")):
+			save_game()
+		return
+	_load_game_paths([SAVE_PATH,SAVE_PATH + ".bak"])
+
+func _load_game_paths(paths: Array) -> bool:
 	completed_on_load.clear()
-	for path in [SAVE_PATH, SAVE_PATH + ".bak"]:
+	for path in paths:
 		if not FileAccess.file_exists(path):
 			continue
 		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
@@ -2002,6 +2075,7 @@ func load_game() -> void:
 			var index := slot_building(slot)
 			if index >= 0 and int(buildings[index].get("days_left",0)) == 0:
 				completed_on_load.append(slot)
-		if int(data.version) < 5 or expanded_save or migrated_projects or updated_projects > 0:
+		if path != SAVE_PATH + ".incoming" and (int(data.version) < 5 or expanded_save or migrated_projects or updated_projects > 0):
 			save_game()
-		return
+		return true
+	return false

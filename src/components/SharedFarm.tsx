@@ -1,0 +1,258 @@
+import { useEffect, useRef, useState } from 'react';
+import { requestOneHintReward } from '../services/rewardedHintAdService';
+import { applyFarmAction, BUILDINGS, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
+  readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery,
+  type BuildingKind, type FarmAction, type FarmCareer } from '../game/sharedFarm';
+
+const button = 'min-h-11 rounded-xl bg-[#e5e9d6] px-4 py-2 font-bold text-[#203829] disabled:opacity-45';
+const primary = button + ' !bg-[#edc45e]';
+const panel = 'rounded-2xl border border-[#c3d0ab] bg-[#f5f0dc] p-4 text-[#203829]';
+const modules: Record<BuildingKind, Record<string,number>> = {
+  irrigation:{solar:25,tank:35}, harvest:{conveyor:30,sorter:40},
+  silo:{dryer:35,solar:25}, workshop:{solar:25},
+};
+const nice = (s: string) => s[0].toUpperCase()+s.slice(1);
+function Interactive({x,y,label,onClick,children}: {x:number;y:number;label:string;onClick:()=>void;children:React.ReactNode}) {
+  return <g transform={`translate(${x} ${y})`} role="button" tabIndex={0} aria-label={label}
+    onClick={onClick} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onClick();}}}
+    style={{cursor:'pointer'}}>{children}</g>;
+}
+function Plot({state,selected,crop}: {state:string;selected:boolean;crop:number}) {
+  const locked=state==='locked';
+  return <>
+    <path d="M-47 0 L0 23 L47 0 L0 -23Z" fill={locked?'#81a765':'#8c603d'}
+      stroke={selected?'#ffdf75':locked?'#72945a':'#b28b59'} strokeWidth={selected?5:3}/>
+    {!locked && [0,1,2].map(row=><g key={row}>
+      <path d={`M${-32+row*11} ${-5+row*5} l32 -16`} stroke="#68482e" strokeWidth="3" strokeLinecap="round"/>
+      {['planted','watered','ripe'].includes(state) && [0,1,2].map(n=><g key={n} transform={`translate(${-29+row*11+n*12} ${-7+row*5-n*6})`}>
+        <path d="M0 0 v-12 M0 -5 q-10 -9 -12 -5 q3 7 12 5 M0 -7 q7 -9 11 -6 q-2 7 -11 6" fill="#58883a" stroke="#416c31" strokeWidth="1.5"/>
+        {state==='ripe' && <circle cy="-9" r="3.5" fill={['#d94b31','#89ad43','#dfac39'][crop]}/>}
+      </g>)}
+    </g>)}
+    {locked && <path d="M-9 -2 v-6 q9 -13 18 0 v6" fill="none" stroke="#527648" strokeWidth="3"/>}
+  </>;
+}
+function FarmMap({career,selected,onPlot,onBuilding}: {career:FarmCareer;selected:number;onPlot:(i:number)=>void;onBuilding:(i:number)=>void}) {
+  return <svg viewBox="0 0 620 350" className="block w-full rounded-2xl" aria-label="Farm map">
+    <rect width="620" height="350" rx="18" fill="#a9c58a"/>
+    <path d="M0 282 Q150 244 290 290 T620 278 V318 Q460 345 290 321 T0 320Z" fill="#c1a377"/>
+    {[25,75,545,594].map((x,i)=><g key={x} transform={`translate(${x} ${50+(i%2)*35})`}>
+      <ellipse cy="7" rx="22" ry="7" fill="#78965b"/><path d="M-3 5 l1 -24 h5 l3 24Z" fill="#775339"/>
+      <circle cx="-9" cy="-23" r="15" fill="#507b42"/><circle cx="8" cy="-25" r="16" fill="#638c49"/>
+      <circle cy="-36" r="15" fill="#78a14e"/>
+    </g>)}
+    <g transform="translate(130 81)">
+      <path d="M-39 -17 L0 2 V30 L-39 10Z" fill="#9d4933"/><path d="M0 2 L40 -19 V10 L0 30Z" fill="#c46c42"/>
+      <path d="M-44 -18 L-23 -43 L17 -61 L44 -20 L0 4Z" fill="#714431"/>
+      <path d="M9 5 l18 -9 v18 l-18 9Z" fill="#603e2c"/>
+    </g>
+    {career.buildings.map(b=><Interactive key={b.slot} x={240+(b.slot%4)*86-(b.slot>=4?24:0)} y={b.slot>=4?84:117}
+      label={BUILDINGS[b.kind]?.name ?? 'Building'} onClick={()=>onBuilding(b.slot)}>
+      <path d="M-26 -13 L0 0 V20 L-26 7Z" fill="#876c49"/><path d="M0 0 L28 -15 V5 L0 20Z" fill="#c6a46c"/>
+      <path d="M-30 -14 L-14 -32 L14 -44 L32 -16 L0 2Z" fill={{leaf:'#577b42',ochre:'#c18b38',clay:'#a65035',slate:'#596875',original:'#8e5138'}[b.paint] ?? '#8e5138'}/>
+      {(b.days_left??0)>0 && <text y="-45" fontSize="10" textAnchor="middle" fill="#203829">Building</text>}
+    </Interactive>)}
+    {career.plots.map((state,i)=>{
+      const row=Math.floor(i/4), col=i%4;
+      return <Interactive key={i} x={117+col*111+(row%2)*15} y={163+row*48}
+        label={`Plot ${i+1}: ${state}`} onClick={()=>onPlot(i)}>
+        <Plot state={state} selected={selected===i} crop={career.plot_crops[i]}/>
+        <text y="5" textAnchor="middle" fontSize="13" fontWeight="bold" fill="#fff7d9" stroke="#445536" strokeWidth="3" paintOrder="stroke">{i+1}</text>
+      </Interactive>;
+    })}
+  </svg>;
+}
+function recommended(c:FarmCareer, selected:number): number {
+  if (c.crates && !holdingDelivery(c)) return selected;
+  for (const s of ['ripe','planted','watered','empty']) {
+    const i=c.plots.indexOf(s); if(i>=0) return i;
+  }
+  return selected;
+}
+export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>void;onLearn:()=>void;onLegacy:()=>void}) {
+  const [save,setSave]=useState(readShared);
+  const [selected,setSelected]=useState(()=>recommended(save.data,0));
+  const [sheet,setSheet]=useState<'build'|'rover'|'office'|'menu'|null>(null);
+  const [kind,setKind]=useState<BuildingKind>('irrigation');
+  const [paint,setPaint]=useState('original');
+  const [parts,setParts]=useState<string[]>([]);
+  const [design,setDesign]=useState({name:'My rover',frame:0,drive:0,sensor:0,tool:0});
+  const [draftSaved,setDraftSaved]=useState(false);
+  const [notice,setNotice]=useState('');
+  const [hint,setHint]=useState('');
+  const [adBusy,setAdBusy]=useState(false);
+  const [tick,setTick]=useState(0);
+  const [buildingSlot,setBuildingSlot]=useState<number|null>(null);
+  const [legacyAvailable]=useState(()=>{try{return !!localStorage.getItem('agrifarma_career_state_v1');}catch{return false;}});
+  const dialog=useRef<HTMLDialogElement>(null);
+  const c=save.data;
+  // Time based construction is displayed without loading the 3D engine.
+  const view=structuredClone(c); finishProjects(view);
+  useEffect(()=>{
+    const refresh=()=>setSave(readShared());
+    window.addEventListener('storage',refresh);
+    const timer=window.setInterval(()=>setTick(n=>n+1),15000);
+    return ()=>{window.removeEventListener('storage',refresh);window.clearInterval(timer);};
+  },[]);
+  useEffect(()=>{
+    if(sheet && !dialog.current?.open) dialog.current?.showModal();
+    if(!sheet && dialog.current?.open) dialog.current?.close();
+  },[sheet]);
+  function act(action:FarmAction): boolean {
+    const result=applyFarmAction(c,action);
+    setNotice(result.message);
+    if(!result.changed) return false;
+    if(!writeShared(save,result.data)) {setSave(readShared());setNotice('The save changed in another tab. Review it before continuing.');return false;}
+    setSave(readShared());
+    if(action.type!=='crop') setSelected(recommended(result.data,selected));
+    return true;
+  }
+  function openRover() {setDraftSaved(false);setSheet('rover');}
+  function resolve(useLight:boolean) {
+    try {resolveShared(useLight);setSave(readShared());setNotice('Save choice applied.');}
+    catch {setNotice('Browser storage is unavailable.');}
+  }
+  const state=c.plots[selected] ?? 'empty';
+  const nextLocked=c.plots.indexOf('locked');
+  const q=sale(c);
+  const order=delivery(c);
+  const seedCost = [4,6,5][c.selected_crop] * ([1,2,4,8,16,32,64,96,128,160,192,224][selected] ?? 1);
+  const readyLevel=level(c)<7 && c.sales>=LEVELS[level(c)];
+  let action:FarmAction={type:'day'};
+  let actionText='Advance day';
+  if(readyLevel) {action={type:'level'};actionText=`Level up · ${level(c)+1}`;}
+  else if(deliveryReady(c)) {action={type:'deliver'};actionText='Deliver crop order';}
+  else if(c.crates>0 && !holdingDelivery(c)) {action={type:'sell'};actionText=`Sell ${c.crates} crates · +${q.net} coins`;}
+  else if(state==='empty') {action={type:'plant',index:selected};actionText=`Plant ${CROPS[c.selected_crop]} · ${seedCost} coins`;}
+  else if(state==='planted') {action={type:'water',index:selected};actionText='Water plot';}
+  else if(state==='ripe') {action={type:'harvest',index:selected};actionText='Harvest crop';}
+  else if(state==='locked' && selected===nextLocked) {action={type:'expand',index:selected};actionText=`Expand · ${PLOT_COSTS[selected]} coins`;}
+  else if(state==='locked') {action={type:'day'};actionText='Advance day';}
+  const stranded=c.coins<5 && c.crates===0 && !c.plots.some(p=>['planted','watered','ripe'].includes(p));
+  const disabled = !save.available || save.conflict || (!stranded && (
+    (action.type==='plant' && c.coins<seedCost) ||
+    (action.type==='expand' && (c.coins<PLOT_COSTS[selected] || level(c)<PLOT_LEVELS[selected] || c.sales<1))));
+  const hintKey = c.crates && !holdingDelivery(c) ? 'sell' : `plot_${selected}_${state}`;
+  async function getHint() {
+    const hints=Array.isArray(c.hints)?c.hints as string[]:[];
+    const text=c.crates && !holdingDelivery(c)?'Sell stored crates using the main action.':state==='locked'?'Expand plots in order after selling crops and reaching the required level.':
+      state==='empty'?'Plant seeds, water the plot, then advance the day.':state==='planted'?'Water the plot, then advance the day.':
+      state==='watered'?'Advance the day to grow the crop. Upkeep is charged.':'Harvest the ripe crop, then sell your crates.';
+    if(hints.includes(hintKey)){setHint(text);return;}
+    setAdBusy(true);setNotice('');
+    try {
+      await requestOneHintReward();
+      const updated={...c,hints:[...hints,hintKey]};
+      if(writeShared(save,updated)){setSave(readShared());setHint(text);}
+      else setNotice('Save changed. Reopen the hint to try again.');
+    } catch {setNotice('Rewarded ad unavailable. You can keep farming without it.');}
+    finally {setAdBusy(false);}
+  }
+  const selectedBuilding=view.buildings.find(b=>b.slot===buildingSlot);
+  let otherSave: Partial<FarmCareer> = {};
+  if(save.conflict && save.snapshot) {try {otherSave=JSON.parse(save.snapshot) as Partial<FarmCareer>;} catch { /* Keep the comparison unavailable. */ }}
+  const designCost=[8,16][design.frame]+2*[6,10][design.drive]+[10,18][design.sensor]+[12,18,16][design.tool];
+  return <main className="min-h-0 flex-1 overflow-auto bg-[#e8edd7] p-2 sm:p-4">
+    <div className="mx-auto max-w-4xl space-y-3">
+      <header className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#243c30] p-3 text-[#fff1c6]">
+        <h1 className="mr-auto text-xl font-black">AgriFarma</h1>
+        <span className="font-bold">Level {level(c)} · Day {c.day}</span>
+        <span className="rounded-lg bg-[#edc45e] px-3 py-1 font-black text-[#203829]">{c.coins} coins</span>
+        <button className={button} onClick={()=>setSheet('menu')}>Menu</button>
+      </header>
+      {save.conflict && <section role="alert" className={panel}>
+        <p className="font-bold">Two farm saves changed independently. Choose which to keep.</p>
+        <p className="text-sm">Lightweight: day {c.day}, {c.coins} coins · 3D: {otherSave.day ? `day ${otherSave.day}, ${otherSave.coins} coins` : 'unavailable'}</p>
+        <p className="text-sm">The other save will be replaced.</p>
+        <div className="mt-2 flex flex-wrap gap-2"><button className={primary} onClick={()=>resolve(true)}>Keep lightweight save</button>
+          <button className={button} onClick={()=>resolve(false)}>Keep 3D save</button></div>
+      </section>}
+      {!save.available && <p role="alert" className={panel}>Browser storage is unavailable. Enable it to save and play.</p>}
+      {legacyAvailable && !save.snapshot && !save.pending && <section className={panel}>
+        <p>Your previous lightweight village is available in its original save.</p>
+        <button className={button} onClick={onLegacy}>Open previous village</button>
+      </section>}
+      <FarmMap career={view} selected={selected} onPlot={i=>{setSelected(i);setNotice('');}} onBuilding={slot=>{setBuildingSlot(slot);setSheet('build');}}/>
+      <section className={panel}>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="mr-auto text-xl font-black">Plot {selected+1} · {nice(state)}</h2>
+          <button className={button} onClick={()=>setSheet('build')}>Build</button>
+          <button className={button} disabled={adBusy || save.conflict || !save.available} onClick={()=>void getHint()}>{adBusy?'Opening ad…':'Hint · ad'}</button>
+        </div>
+        {state==='empty' && <label className="mt-2 flex items-center gap-2">Seeds
+          <select className={button} value={c.selected_crop} onChange={e=>act({type:'crop',crop:Number(e.target.value)})}>
+            {CROPS.map((name,i)=><option key={name} value={i} disabled={level(c)<i+1}>{name}{level(c)<i+1?' · locked':''}</option>)}
+          </select></label>}
+        <p className="my-2 text-sm" role="status">{notice || (state==='locked' ? `Level ${PLOT_LEVELS[selected]} · ${PLOT_COSTS[selected]} coins. Open plots in order.` :
+          state==='watered'?'Advance the day to grow your crop.':state==='planted'?'Water this plot to start growth.':'Select a plot or building on the map.')}</p>
+        {order && <p className="mb-2 text-sm font-semibold">Order: {c.crop_stock[String(order.crop)]??0}/{order.units} {CROPS[order.crop]} · due day {order.due}</p>}
+        <button className={primary+' w-full'} disabled={disabled} onClick={()=>act(stranded?{type:'recover'}:action)}>{stranded?'Claim starter supplies · +12 coins':actionText}</button>
+        {hint && <p className="mt-2 rounded-lg bg-[#e0e8c8] p-3" role="status">{hint}</p>}
+      </section>
+      <dialog ref={dialog} onClose={()=>{setSheet(null);setBuildingSlot(null);}} className="m-auto max-h-[85vh] w-[min(94vw,540px)] overflow-auto rounded-2xl bg-[#f5f0dc] p-5 text-[#203829] backdrop:bg-black/50">
+        <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{sheet==='build'?'Farm buildings':sheet==='rover'?'Design a rover':sheet==='office'?'Farm office':'Farm menu'}</h2>
+          <button className={button} onClick={()=>setSheet(null)}>Close</button></div>
+        {sheet==='menu' && <div className="grid gap-2">
+          <button className={primary} onClick={onPlay3D}>Open 3D farm</button>
+          <button className={button} onClick={openRover}>Robot studio</button>
+          <button className={button} onClick={()=>setSheet('office')}>Farm office</button>
+          <button className={button} onClick={onLearn}>Learning library</button>
+          <button className={button} onClick={onLegacy}>Previous lightweight village</button>
+        </div>}
+        {sheet==='office' && <div className="grid gap-3">
+          <label>Region <select className={button} value={c.region} disabled={c.day!==1 || c.sales>0 || c.crates>0 || c.plots.filter(p=>p==='empty').length!==1 || c.designs.some(d=>d.assembly.length>0)} onChange={e=>act({type:'region',region:e.target.value})}>{REGIONS.map(r=><option key={r}>{r}</option>)}</select></label>
+          <p>Day {c.day} · {['Clear','Rain','Hot and dry'][weather(c)]} · Upkeep {upkeep(c)} coins</p>
+          <p>Debt {c.debt} · Sold {c.sales} crates</p>
+          <p>Next level: {level(c)<7?`${c.sales}/${LEVELS[level(c)]} crates`:'Maximum level'}</p>
+          <button className={button} disabled={save.conflict} onClick={()=>act({type:'day'})}>Advance day</button>
+          {order ? <button className={button} disabled={save.conflict} onClick={()=>act({type:'cancel'})}>Cancel crop order</button> : level(c)>=2 && c.day>=Number(c.delivery_next_day??1) && <fieldset className="grid gap-2">
+            <legend className="font-bold">Crop orders</legend>
+            {CROPS.map((name,i)=>{const offer=deliveryOffer(c,i);return <button key={name} className={button} disabled={save.conflict || level(c)<i+1} onClick={()=>act({type:'offer',crop:i})}>
+              {name} · {offer.units} crates · due day {offer.due}</button>;})}
+          </fieldset>}
+        </div>}
+        {sheet==='build' && <div className="grid gap-3">
+          <button className={button} onClick={openRover}>Design a rover →</button>
+          {selectedBuilding && <div className={panel}>
+            <strong>{BUILDINGS[selectedBuilding.kind]?.name} · Level {selectedBuilding.level}</strong>
+            <p>{(selectedBuilding.days_left??0)>0?`Construction · ${selectedBuilding.days_left} days`:'Ready'}</p>
+            <button className={button} disabled={save.conflict} onClick={()=>act({type:'upgrade',slot:selectedBuilding.slot})}>Upgrade</button>
+          </div>}
+          <label>Building <select className={button} value={kind} onChange={e=>{setKind(e.target.value as BuildingKind);setParts([]);}}>
+            {Object.entries(BUILDINGS).map(([id,b])=><option key={id} value={id} disabled={level(c)<b.level}>{b.name} · {b.cost} coins</option>)}
+          </select></label>
+          <p>{BUILDINGS[kind].effect}</p>
+          <label>Finish <select className={button} value={paint} onChange={e=>setPaint(e.target.value)}>{['original','leaf','ochre','clay','slate'].map(p=><option key={p} value={p}>{nice(p)}</option>)}</select></label>
+          <fieldset><legend className="font-bold">Parts</legend>{Object.entries(modules[kind]).map(([m,cost])=><label key={m} className="mr-3 inline-flex items-center gap-1">
+            <input type="checkbox" checked={parts.includes(m)} onChange={e=>setParts(e.target.checked?[...parts,m]:parts.filter(p=>p!==m))}/>{nice(m)} +{cost}</label>)}</fieldset>
+          <button className={primary} disabled={save.conflict || !save.available || level(c)<BUILDINGS[kind].level} onClick={()=>{if(act({type:'build',kind,paint,modules:parts})){setSheet(null);setBuildingSlot(null);}}}>
+            Place building · {BUILDINGS[kind].cost+parts.reduce((n,p)=>n+(modules[kind][p]??0),0)} coins</button>
+          <button className={button} onClick={()=>act({type:'yard'})} disabled={save.conflict}>Expand yard · {[110,180][Number(c.yard_expansions??0)]??'full'}</button>
+        </div>}
+        {sheet==='rover' && draftSaved && <div className="grid gap-3">
+          <p role="status">Rover draft saved. Open the 3D farm to program and drive test it.</p>
+          <button className={primary} onClick={onPlay3D}>Open 3D drive test</button>
+          <button className={button} onClick={()=>{setDraftSaved(false);setDesign({name:'My rover',frame:0,drive:0,sensor:0,tool:0});}}>Design another rover</button>
+        </div>}
+        {sheet==='rover' && !draftSaved && <div className="grid gap-3">
+          <button className={button} onClick={()=>setSheet('build')}>← Farm buildings</button>
+          <svg viewBox="0 0 260 110" className="w-full rounded-xl bg-[#dce5c5]" aria-label="Rover preview">
+            <ellipse cx="130" cy="89" rx="86" ry="13" fill="#9bb187"/>
+            <path d="M55 50 L130 22 L205 49 L130 80Z" fill={design.frame?'#768588':'#ad8754'}/>
+            <path d="M55 50 L130 80 V92 L55 63Z" fill="#63543b"/><path d="M130 80 L205 49 V62 L130 92Z" fill="#52605a"/>
+            <circle cx="79" cy="74" r={design.drive?17:13} fill="#343d37"/><circle cx="174" cy="70" r={design.drive?17:13} fill="#343d37"/>
+            <rect x="116" y="18" width="28" height="24" rx="5" fill={design.sensor?'#6b9d9a':'#46565c'}/>
+            <path d="M194 54 l30 -10 l6 12 l-32 12Z" fill={['#489fc0','#c18a39','#77974a'][design.tool]}/>
+          </svg>
+          <label>Name <input className={button} maxLength={32} value={design.name} onChange={e=>setDesign({...design,name:e.target.value})}/></label>
+          {([['frame',['Timber','Steel']],['drive',['Small wheels','Wide wheels']],['sensor',['Camera','Lidar']],['tool',['Water nozzle','Harvest claw','Seed hopper']]] as const).map(([key,opts])=>
+            <label key={key}>{nice(key)} <select className={button} value={design[key]} onChange={e=>setDesign({...design,[key]:Number(e.target.value)})}>
+              {opts.map((o,i)=><option key={o} value={i}>{o}</option>)}</select></label>)}
+          <button className={primary} disabled={save.conflict || !save.available || c.coins<designCost} onClick={()=>{if(act({type:'design',...design}))setDraftSaved(true);}}>Save rover draft · {designCost} coins</button>
+          <button className={button} onClick={onPlay3D}>Open 3D drive test</button>
+        </div>}
+        {notice && <p className="mt-3 rounded-lg bg-[#e0e8c8] p-2" role="status">{notice}</p>}
+      </dialog>
+    </div>
+  </main>;
+}

@@ -1,0 +1,290 @@
+import rules from '../../godot-farm/farm_rules.json';
+
+export const SNAPSHOT = 'agrifarma-career-snapshot-v1';
+export const PENDING = 'agrifarma-career-pending-v1';
+export const REGIONS = ['Bangladesh', 'India', 'Netherlands'];
+export const CROPS = ['Tomato', 'Beans', 'Rice'];
+export const LEVELS = [0, 3, 7, 15, 31, 63, 127];
+export const PLOT_LEVELS = [1, 1, 2, 2, 3, 4, 5, 6, 7, 7, 7, 7];
+export const PLOT_COSTS = [0, 35, 55, 80, 110, 145, 190, 250, 330, 410, 500, 600];
+export const BUILDINGS = {
+  irrigation: { name: 'Irrigation station', cost: 60, level: 2, effect: 'Water crops automatically after upgrades.' },
+  harvest: { name: 'Harvest shed', cost: 95, level: 2, effect: 'Collect ripe crops after upgrades.' },
+  silo: { name: 'Grain silo', cost: 75, level: 3, effect: 'Increase crop sale prices.' },
+  workshop: { name: 'Produce workshop', cost: 90, level: 3, effect: 'Make crop blends in the 3D farm.' },
+} as const;
+export type BuildingKind = keyof typeof BUILDINGS;
+type Building = {
+  kind: BuildingKind; slot: number; rotation: number; level: number; paint: string;
+  position?: number[]; modules?: string[]; pending_level?: number; days_left?: number;
+  ready_at?: number; project_paid?: number; [key: string]: unknown;
+};
+type Design = { id: number; name: string; assembly: unknown[]; controller: string; [key: string]: unknown };
+export type FarmCareer = {
+  version: number; rank_floor: number; coins: number; day: number; sales: number;
+  crates: number; runs: number; plots: string[]; buildings: Building[]; designs: Design[];
+  active_design_id: number; next_design_id: number; deployed_design_id: number;
+  fleet_ids: number[]; fleet_snapshots: Record<string, unknown>; region: string; debt: number;
+  selected_crop: number; plot_crops: number[]; growth_left: number[]; crop_stock: Record<string, number>;
+  [key: string]: unknown;
+};
+type Pending = { base: string; data: FarmCareer };
+export type SharedSave = { data: FarmCareer; base: string; pending: string; snapshot: string; conflict: boolean; available: boolean };
+
+export function freshFarm(): FarmCareer {
+  return { version: 5, rank_floor: 1, coins: 30, day: 1, sales: 0, crates: 0, runs: 0,
+    plots: ['empty', ...Array(11).fill('locked')], buildings: [],
+    designs: [{ id: 1, name: 'Rover 1', assembly: [], controller: 'steady' }],
+    active_design_id: 1, next_design_id: 2, deployed_design_id: 0, fleet_ids: [], fleet_snapshots: {},
+    region: 'Bangladesh', debt: 0, selected_crop: 0, plot_crops: Array(12).fill(0),
+    growth_left: Array(12).fill(0), crop_stock: {}, hints: [], machines: [], lesson_step: 0,
+    lesson_hidden: false, yard_expansions: 0 };
+}
+function valid(value: unknown): value is FarmCareer {
+  if (!value || typeof value !== 'object') return false;
+  const c = value as FarmCareer;
+  return c.version === 5 && Array.isArray(c.plots) && c.plots.length === 12 &&
+    c.plots.every(p => ['locked','empty','planted','watered','ripe'].includes(p)) &&
+    Array.isArray(c.plot_crops) && c.plot_crops.length === 12 &&
+    Array.isArray(c.growth_left) && c.growth_left.length === 12 &&
+    Array.isArray(c.designs) && c.designs.length > 0 && Array.isArray(c.buildings) &&
+    !!c.crop_stock && typeof c.crop_stock === 'object' && REGIONS.includes(c.region) &&
+    [c.coins,c.day,c.sales,c.crates,c.debt,c.rank_floor].every(n => Number.isSafeInteger(n) && n >= 0);
+}
+export function readShared(): SharedSave {
+  let snapshot = '', pending = '';
+  try {
+    snapshot = localStorage.getItem(SNAPSHOT) ?? '';
+    pending = localStorage.getItem(PENDING) ?? '';
+    const edit = pending ? JSON.parse(pending) as Pending : null;
+    const original: unknown = snapshot ? JSON.parse(snapshot) : null;
+    if (edit && typeof edit.base === 'string' && valid(edit.data))
+      return { data: edit.data, base: edit.base, pending, snapshot, conflict: edit.base !== snapshot, available: true };
+    if (valid(original)) return { data: original, base: snapshot, pending, snapshot, conflict: false, available: true };
+    return { data: freshFarm(), base: '', pending, snapshot, conflict: false, available: true };
+  } catch { return { data: freshFarm(), base: '', pending, snapshot, conflict: false, available: false }; }
+}
+export function writeShared(previous: SharedSave, data: FarmCareer): boolean {
+  try {
+    if (localStorage.getItem(PENDING) !== (previous.pending || null) ||
+        (localStorage.getItem(SNAPSHOT) ?? '') !== previous.snapshot || previous.conflict) return false;
+    localStorage.setItem(PENDING, JSON.stringify({ base: previous.base, data } satisfies Pending));
+    return true;
+  } catch { return false; }
+}
+export function resolveShared(useLight: boolean): void {
+  const state = readShared();
+  if (useLight) localStorage.setItem(PENDING, JSON.stringify({ base: state.snapshot, data: state.data }));
+  else localStorage.removeItem(PENDING);
+}
+export const level = (c: FarmCareer) => Math.max(1, Math.min(7, c.rank_floor));
+export const buildingLevel = (c: FarmCareer, kind: BuildingKind) =>
+  Math.max(0, ...c.buildings.filter(b => b.kind === kind).map(b => b.level));
+export const landUnits = (c: FarmCareer) => c.plots.reduce((n,p,i) => n + (p === 'locked' ? 0 : rules.yield_units[i]), 0);
+export function upkeep(c: FarmCareer): number {
+  const rate = rules.regions[REGIONS.indexOf(c.region)];
+  const base = (rate.daily + (c.day % 30 === 0 ? rate.monthly : 0)) * landUnits(c);
+  const stations = Math.max(0, c.buildings.filter(b => b.kind === 'irrigation' && b.level > 0).length - 1);
+  const solar = c.buildings.filter(b => b.level > 0 && b.modules?.includes('solar')).length;
+  return Math.max(1, Math.min(base - solar, Math.ceil(base * (1 - Math.min(.8, .1 * stations + .08 * solar)))));
+}
+export const weather = (c: FarmCareer, day = c.day) => rules.weather[REGIONS.indexOf(c.region)][(day - 1) % 7];
+export type Delivery = { crop: number; units: number; gross: number; due: number; premium: number };
+export function delivery(c: FarmCareer): Delivery | null {
+  const d = c.crop_delivery as Partial<Delivery> | undefined;
+  return d && typeof d.crop === 'number' && typeof d.units === 'number' && typeof d.gross === 'number' && typeof d.due === 'number' ? d as Delivery : null;
+}
+export function deliveryOffer(c: FarmCareer, crop: number): Delivery {
+  const zone=REGIONS.indexOf(c.region), terms=rules.deliveries[crop], tier=1+Math.floor(Math.max(0,level(c)-2)/2);
+  const units=terms.units*tier;
+  const numerator=rules.regions[zone].crate*rules.crops[crop].prices[zone]*rules.market[crop][(c.day-1)%7];
+  return {crop,units,gross:Math.floor(numerator*units*terms.premium/1000000),due:c.day+4,premium:terms.premium};
+}
+export function deliveryReady(c: FarmCareer): boolean {
+  const d=delivery(c); return !!d && c.day<=d.due && c.crates>=d.units && (c.crop_stock[String(d.crop)]??0)>=d.units;
+}
+export function holdingDelivery(c: FarmCareer): boolean {
+  const d=delivery(c); return !!d && c.crates>0 && (c.crop_stock[String(d.crop)]??0)>0;
+}
+export function sale(c: FarmCareer) {
+  const zone = REGIONS.indexOf(c.region), rate = rules.regions[zone];
+  let remaining = c.crates, gross = 0;
+  for (let crop = 0; crop < 3; crop++) {
+    const units = Math.min(remaining, Math.max(0, c.crop_stock[String(crop)] ?? 0));
+    remaining -= units;
+    gross += Math.floor(units * rate.crate * rules.crops[crop].prices[zone] * rules.market[crop][(c.day-1)%7] / 10000);
+  }
+  gross += Math.floor(remaining * rate.crate * rules.crops[0].prices[zone] * rules.market[0][(c.day-1)%7] / 10000);
+  const bonus = c.buildings.reduce((n,b) => n + (b.level > 0 ? (b.kind === 'silo' ? .05 + .05*b.level : 0) +
+    .03*(b.modules?.filter(m => m === 'sorter' || m === 'dryer').length ?? 0) : 0),0);
+  gross += Math.floor(gross * Math.min(.5,bonus) + 1e-8);
+  const tax = Math.ceil(gross * rate.tax / 100), repayment = Math.min(c.debt, Math.floor((gross-tax)/2));
+  return { gross, tax, repayment, net: gross-tax-repayment };
+}
+export function finishProjects(c: FarmCareer, now = Date.now()/1000) {
+  for (const b of c.buildings) if ((b.days_left ?? 0) > 0 && b.ready_at !== undefined) {
+    if (b.ready_at <= now) {
+      b.level = b.pending_level ?? b.level; b.pending_level = 0; b.days_left = 0; b.project_paid = 0; delete b.ready_at;
+    } else b.days_left = Math.min(b.days_left ?? 0,Math.ceil((b.ready_at-now)/60));
+  }
+}
+export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index: number } |
+  { type: 'day' | 'sell' | 'level' | 'recover' } | { type: 'crop'; crop: number } |
+  { type: 'region'; region: string } |
+  { type: 'offer'; crop: number } | { type: 'cancel' | 'deliver' } |
+  { type: 'yard' } |
+  { type: 'build'; kind: BuildingKind; paint: string; modules: string[] } |
+  { type: 'upgrade'; slot: number } |
+  { type: 'design'; name: string; frame: number; drive: number; sensor: number; tool: number };
+export function applyFarmAction(source: FarmCareer, action: FarmAction): { data: FarmCareer; message: string; changed: boolean } {
+  const c = structuredClone(source); finishProjects(c);
+  const fail = (message: string) => ({ data: source, message, changed: false });
+  let message = '';
+  const lesson = (step: number) => { if (c.lesson_step === step) c.lesson_step = step+1; };
+  const i = 'index' in action ? action.index : -1;
+  if ('index' in action && (!Number.isInteger(i) || i < 0 || i >= 12)) return fail('Choose a plot.');
+  switch (action.type) {
+    case 'offer':
+      if (!rules.crops[action.crop] || level(c)<Math.max(2,rules.crops[action.crop].level) || delivery(c) || c.day<Number(c.delivery_next_day??1))
+        return fail('No delivery is available.');
+      c.crop_delivery=deliveryOffer(c,action.crop); c.selected_crop=action.crop; message='Crop delivery accepted.'; break;
+    case 'cancel':
+      if (!delivery(c)) return fail('No active delivery.');
+      c.crop_delivery={}; c.delivery_next_day=c.day+1; message='Delivery canceled.'; break;
+    case 'deliver': {
+      const d=delivery(c); if (!d || !deliveryReady(c)) return fail('Harvest more crops first.');
+      const tax=Math.ceil(d.gross*rules.regions[REGIONS.indexOf(c.region)].tax/100);
+      const repayment=Math.min(c.debt,Math.floor((d.gross-tax)/2));
+      c.crop_stock[String(d.crop)]-=d.units; c.crates-=d.units; c.debt-=repayment;
+      c.coins+=d.gross-tax-repayment; c.sales+=d.units; c.crop_delivery={}; c.delivery_next_day=c.day+1;
+      lesson(4); message='Crop delivery completed.'; break;
+    }
+    case 'region':
+      if (!REGIONS.includes(action.region) || c.day !== 1 || c.sales > 0 || c.crates > 0 ||
+          c.plots.filter(p=>p==='empty').length !== 1 || c.designs.some(d=>d.assembly.length>0)) return fail('Choose a region before starting work.');
+      c.region = action.region; message = 'Region updated.'; break;
+    case 'recover':
+      if (c.coins >= 5 || c.crates > 0 || c.plots.some(p=>['planted','watered','ripe'].includes(p))) return fail('Starter supplies are only available when you cannot continue.');
+      c.coins += 12; message = 'Cooperative starter grant: 12 coins.'; break;
+    case 'crop':
+      if (!rules.crops[action.crop] || level(c) < rules.crops[action.crop].level) return fail('Crop is locked.');
+      c.selected_crop = action.crop; message = 'Seeds selected.'; break;
+    case 'plant': {
+      const crop = rules.crops[c.selected_crop], cost = crop.seed * rules.yield_units[i];
+      if (c.plots[i] !== 'empty' || c.coins < cost) return fail('Not enough coins for seeds.');
+      c.coins -= cost; c.plot_crops[i] = c.selected_crop; c.growth_left[i] = crop.days;
+      c.plots[i] = buildingLevel(c,'irrigation') >= 3 ? 'watered' : 'planted'; lesson(0);
+      message = 'Seeds planted.'; break;
+    }
+    case 'water':
+      if (c.plots[i] !== 'planted') return fail('Plant seeds first.');
+      c.plots[i] = 'watered'; lesson(1); message = 'Watered.'; break;
+    case 'harvest': {
+      if (c.plots[i] !== 'ripe') return fail('Wait for the crop to ripen.');
+      const crop = String(c.plot_crops[i]);
+      const harvests = c.buildings.filter(b => b.kind === 'harvest' && b.level > 0).length;
+      const modules = c.buildings.filter(b => b.level > 0).flatMap(b => b.modules ?? []).filter(m => m === 'tank' || m === 'conveyor').length;
+      const amount = rules.yield_units[i] + Number(buildingLevel(c,'harvest') >= 3) + Math.max(0,harvests-1) + Math.min(3,modules);
+      c.crop_stock[crop] = (c.crop_stock[crop] ?? 0) + amount; c.crates += amount;
+      c.plots[i] = 'empty'; c.growth_left[i] = 0; lesson(3); message = 'Harvest stored.'; break;
+    }
+    case 'sell': {
+      if (!c.crates) return fail('Harvest a crop first.');
+      if (holdingDelivery(c)) return fail('Deliver or cancel the active crop order first.');
+      const q = sale(c); c.coins += q.net; c.debt -= q.repayment; c.sales += c.crates;
+      c.crates = 0; c.crop_stock = {}; lesson(4); message = `Sold crops · +${q.net} coins after tax and debt.`; break;
+    }
+    case 'level':
+      if (level(c) >= 7 || c.sales < LEVELS[level(c)]) return fail('Sell more crops to level up.');
+      c.rank_floor++; message = `Farm level ${level(c)} reached!`; break;
+    case 'expand': {
+      if (i !== c.plots.filter(p => p !== 'locked').length || c.sales < 1 ||
+        level(c) < PLOT_LEVELS[i] || c.coins < PLOT_COSTS[i]) return fail('This plot is not ready to unlock.');
+      c.coins -= PLOT_COSTS[i]; c.plots[i] = 'empty'; lesson(5); message = 'Farm expanded.'; break;
+    }
+    case 'day': {
+      const w = weather(c,c.day+1), cost = upkeep(c), paid = Math.min(cost,c.coins);
+      c.coins -= paid; c.debt += cost-paid; c.day++; lesson(2);
+      const order = c.production_order as { name?: string; price?: number } | undefined;
+      if (order && typeof order.price === 'number' && order.price > 0) {
+        c.coins += order.price;
+        const receipts = Array.isArray(c.product_receipts) ? c.product_receipts : [];
+        c.product_receipts = [{...order,day:c.day},...receipts].slice(0,8); c.production_order = {};
+      }
+      const delivery = c.crop_delivery as { due?: number } | undefined;
+      if (delivery && typeof delivery.due === 'number' && c.day > delivery.due) {
+        c.crop_delivery = {}; c.delivery_next_day = c.day;
+      }
+      for (let n = 0; n < 12; n++) {
+        if (c.plots[n] === 'planted' && (w === 1 || buildingLevel(c,'irrigation') >= 2)) c.plots[n] = 'watered';
+        if (c.plots[n] === 'watered') {
+          c.growth_left[n] = Math.max(0,c.growth_left[n]-1);
+          if (!c.growth_left[n]) c.plots[n] = 'ripe'; else if (w === 2) c.plots[n] = 'planted';
+        }
+        if (c.plots[n] === 'ripe' && buildingLevel(c,'harvest') >= 2) {
+          const result = applyFarmAction(c,{type:'harvest',index:n}); Object.assign(c,result.data);
+        }
+      }
+      for (const b of c.buildings) if ((b.days_left ?? 0) > 0) {
+        b.days_left = (b.days_left ?? 0)-1; b.ready_at = (b.ready_at ?? Date.now()/1000)-60;
+        if (!b.days_left) { b.level = b.pending_level ?? b.level; b.pending_level = 0; b.project_paid = 0; delete b.ready_at; }
+      }
+      finishProjects(c,Date.now()/1000); message = `Day advanced · ${cost} coins upkeep.`; break;
+    }
+    case 'yard': {
+      const count = Number(c.yard_expansions ?? 0), costs = [110,180];
+      if (count >= 2 || level(c) < [3,4][count] || c.coins < costs[count]) return fail('Yard expansion is locked or unaffordable.');
+      c.coins -= costs[count]; c.yard_expansions = count+1; message = 'Two building spots unlocked.'; break;
+    }
+    case 'build': {
+      const spec = BUILDINGS[action.kind], slots = 4 + 2 * Number(c.yard_expansions ?? 0);
+      const slot = Array.from({length:slots},(_,n)=>n).find(n=>!c.buildings.some(b=>b.slot===n));
+      const allowed: Record<BuildingKind, Record<string,number>> = {
+        irrigation:{solar:25,tank:35}, harvest:{conveyor:30,sorter:40}, silo:{dryer:35,solar:25}, workshop:{solar:25} };
+      if (!spec || level(c)<spec.level || slot === undefined || action.modules.length>2 ||
+          new Set(action.modules).size !== action.modules.length || action.modules.some(m=>!Object.hasOwn(allowed[action.kind],m)))
+        return fail('Building or parts are unavailable.');
+      const cost = spec.cost + action.modules.reduce((n,m)=>n+allowed[action.kind][m],0);
+      if (c.coins < cost) return fail('Not enough coins.');
+      if (!['original','leaf','ochre','clay','slate'].includes(action.paint)) return fail('Choose a finish.');
+      const centers = [[-4.5,-6.25],[-1.5,-6.25],[1.5,-6.25],[4.5,-6.25],[-4.5,-9.35],[-1.5,-9.35],[1.5,-9.35],[4.5,-9.35]];
+      const origin = (b: Building) => b.position ?? centers[b.slot];
+      const candidates: number[][] = [];
+      for (let x=0;x<19;x++) for (let z=-1;z<9;z++) candidates.push([-4.5+x*.5,-6.25-z*.5]);
+      candidates.sort((a,b)=>Math.hypot(a[0]-centers[slot][0],a[1]-centers[slot][1])-Math.hypot(b[0]-centers[slot][0],b[1]-centers[slot][1]));
+      const at = candidates.find(([x,z])=>x-.98>=-5.6 && x+.98<=5.6 && z-.85>=(slots>4?-10.85:-7.8) && z+.85<=-4.7 &&
+        c.buildings.every(b=>{ const [bx,bz]=origin(b); const odd=b.rotation%2!==0;
+          return Math.abs(x-bx)>=.98+(odd ? .85 : .98)+.12 || Math.abs(z-bz)>=.85+(odd ? .98 : .85)+.12; }));
+      if (!at) return fail('No room in the building yard.');
+      c.coins -= cost;
+      c.buildings.push({kind:action.kind,slot,rotation:0,level:0,paint:action.paint,modules:action.modules,
+        position:at,pending_level:1,days_left:1,ready_at:Date.now()/1000+60,project_paid:cost});
+      message = 'Construction started.'; break;
+    }
+    case 'upgrade': {
+      const b = c.buildings.find(x=>x.slot===action.slot);
+      if (!b || b.level<1 || b.level>=3 || (b.days_left ?? 0)>0 || level(c)<b.level+2) return fail('Upgrade is locked.');
+      const cost = b.level === 2 ? BUILDINGS[b.kind].cost : Math.ceil(BUILDINGS[b.kind].cost/2);
+      if (c.coins<cost) return fail('Not enough coins.');
+      c.coins -= cost; b.pending_level = b.level+1; b.days_left = b.pending_level;
+      b.ready_at = Date.now()/1000+b.days_left*60; b.project_paid = cost; message = 'Upgrade started.'; break;
+    }
+    case 'design': {
+      const {frame,drive,sensor,tool} = action;
+      if (![frame,drive,sensor].every(x=>x===0||x===1) || ![0,1,2].includes(tool) ||
+          !action.name.trim() || c.designs.length>=12) return fail('Choose a name and valid parts.');
+      const cost = [8,16][frame]+2*[6,10][drive]+[10,18][sensor]+[12,18,16][tool];
+      if (c.coins<cost) return fail('Not enough coins for parts.');
+      const assembly = [{category:'frame',choice:frame,x:2,z:1},{category:'drive',choice:drive,x:2,z:0},
+        {category:'drive',choice:drive,x:2,z:2},{category:'sensor',choice:sensor,x:2,z:1},
+        {category:'tool',choice:tool,x:2,z:1}];
+      const current = c.designs.find(d=>d.id===c.active_design_id);
+      const id = current && current.assembly.length===0 ? current.id : c.next_design_id++;
+      const design: Design = {id,name:action.name.trim().slice(0,32),assembly,controller:'steady',
+        program:['drive','scan','stop'],paint:'slate',verified:''};
+      if (current?.id === id) Object.assign(current,design); else c.designs.push(design);
+      c.active_design_id = id; c.coins -= cost; lesson(6); message = 'Rover draft saved. Open 3D to drive test and deploy it.'; break;
+    }
+  }
+  return { data:c, message, changed:true };
+}

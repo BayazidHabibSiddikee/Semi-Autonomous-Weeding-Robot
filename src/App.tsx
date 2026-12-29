@@ -30,6 +30,7 @@ import { careerEconomyStore } from './services/careerEconomyService';
 
 const QuickBuild = lazy(() => import('./components/QuickBuild'));
 const FarmVillage = lazy(() => import('./components/FarmVillage'));
+const SharedFarm = lazy(() => import('./components/SharedFarm'));
 const NavigationWorkbench = lazy(() => import('./components/NavigationWorkbench').then((module) => ({ default: module.NavigationWorkbench })));
 const RoverEngineeringShop = lazy(() => import('./components/RoverEngineeringShop').then((module) => ({ default: module.RoverEngineeringShop })));
 const WeedVisionView = lazy(() => import('./components/WeedVisionView').then((module) => ({ default: module.WeedVisionView })));
@@ -165,12 +166,14 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('game');
   const [advancedFarm, setAdvancedFarm] = useState(false);
   const [farm3D, setFarm3D] = useState(() => preferredFarmExperience() === '3d');
+  const [legacyVillage, setLegacyVillage] = useState(false);
   const chooseFarm3D = (enabled: boolean) => {
     rememberFarmExperience(enabled ? '3d' : 'light');
+    setLegacyVillage(false);
     setFarm3D(enabled);
   };
   const [farmLearning, setFarmLearning] = useState(false);
-  const immersiveFarm = activeTab === 'game' && !advancedFarm && farm3D;
+  const immersiveFarm = activeTab === 'game' && !advancedFarm && !legacyVillage;
   const focusedLearning = farmLearning && activeTab === 'learn';
   const [quickBuild, setQuickBuild] = useState(false);
   const plannerDetails = useRef<HTMLDetailsElement>(null);
@@ -530,7 +533,7 @@ export default function App() {
 
       {quickBuild && <Suspense fallback={<LabLoading />}><QuickBuild onClose={()=>setQuickBuild(false)} onOpenStudio={()=>{setQuickBuild(false);setActiveTab('studio');}} onTryRover={()=>{setQuickBuild(false);setAdvancedFarm(true);setActiveTab('game');}} /></Suspense>}
       {/* Main Content: load each lab only when it is first opened. */}
-      {activeTab === 'game' && !advancedFarm && farm3D ? <Farm3D onOpenLearn={()=>{setFarmLearning(true);setActiveTab('learn');}} onUseLight={()=>chooseFarm3D(false)} /> : activeTab === 'game' && !advancedFarm ? <main className="flex-1 min-h-0"><Suspense fallback={<LabLoading />}><FarmVillage onPlay3D={()=>chooseFarm3D(true)} onBuild={()=>setQuickBuild(true)} onSimulator={()=>setAdvancedFarm(true)} onCareer={()=>window.dispatchEvent(new Event('agrifarma-open-career-modal'))} onMarket={()=>window.dispatchEvent(new Event('agrifarma-open-market-modal'))} onCloud={()=>setActiveTab('verified-field')} /></Suspense></main> : !sharedFleetSimulator ? simulatorLoadError ? (
+      {activeTab === 'game' && !advancedFarm && farm3D ? <Farm3D onOpenLearn={()=>{setFarmLearning(true);setActiveTab('learn');}} onUseLight={()=>chooseFarm3D(false)} /> : activeTab === 'game' && !advancedFarm && !legacyVillage ? <Suspense fallback={<LabLoading />}><SharedFarm onPlay3D={()=>chooseFarm3D(true)} onLearn={()=>{setFarmLearning(true);setActiveTab('learn');}} onLegacy={()=>setLegacyVillage(true)} /></Suspense> : activeTab === 'game' && !advancedFarm ? <main className="flex-1 min-h-0"><button className="m-2 rounded-lg bg-[#e5e9d6] px-3 py-2 font-bold" onClick={()=>setLegacyVillage(false)}>Return to shared farm</button><Suspense fallback={<LabLoading />}><FarmVillage onPlay3D={()=>chooseFarm3D(true)} onBuild={()=>setQuickBuild(true)} onSimulator={()=>setAdvancedFarm(true)} onCareer={()=>window.dispatchEvent(new Event('agrifarma-open-career-modal'))} onMarket={()=>window.dispatchEvent(new Event('agrifarma-open-market-modal'))} onCloud={()=>setActiveTab('verified-field')} /></Suspense></main> : !sharedFleetSimulator ? simulatorLoadError ? (
         <main className="flex min-h-[50vh] flex-col items-center justify-center gap-3 px-4 text-center" role="alert">
           <p className="text-sm text-rose-800">The simulator could not load. Check your connection and try again.</p>
           <button type="button" onClick={() => setSimulatorRetry((attempt) => attempt + 1)} className="rounded-lg bg-[#174D36] px-4 py-2 text-sm font-semibold text-white hover:bg-[#216343]">Retry loading</button>
