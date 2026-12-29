@@ -1781,6 +1781,7 @@ func _create_yard_palette(parent: Container) -> void:
 		choice.add_theme_font_size_override("font_size",15)
 		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		choice.pressed.connect(_preview_yard_choice.bind(str(kind)))
+		_picture_selects(picture,choice)
 		tile.add_child(choice)
 		yard_palette_buttons[kind] = choice
 	pinned_yard_button = _button("My plan")
@@ -1905,7 +1906,7 @@ func _design_at_yard_spot() -> void:
 	var slot := selected_yard_slot
 	var point := _selected_yard_point()
 	var kind := _recommended_building()
-	_start_placement(kind,false,-1,slot,{},point,true)
+	_open_build_plan_editor(-1,slot,kind,point)
 
 func _update_yard_palette() -> void:
 	if not is_instance_valid(yard_palette):
@@ -6479,11 +6480,14 @@ func _open_build_plan_editor(index: int, target: int = -1, initial_kind: String 
 	plan_place_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	plan_place_button.pressed.connect(_place_build_plan_draft)
 	footer.add_child(plan_place_button)
-	var back := _button("Plans")
+	var back := _button("Back to farm" if plan_edit_target >= 0 else "Plans")
 	back.pressed.connect(func() -> void:
 		var destination := plan_edit_target
 		_close_workshop()
-		_open_build_plans(destination)
+		if destination >= 0:
+			_refresh()
+		else:
+			_open_build_plans(destination)
 	)
 	footer.add_child(back)
 	_refresh_build_plan_editor()
@@ -6513,21 +6517,68 @@ func _refresh_build_plan_editor(focus_id: String = "") -> void:
 	plan_preview_view.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_clear(plan_edit_controls)
 	plan_edit_controls.add_child(_catalog_label("Building type"))
-	var types := HFlowContainer.new()
+	var types := GridContainer.new()
+	types.columns = 2 if portrait else 4
+	types.add_theme_constant_override("h_separation",6)
 	plan_edit_controls.add_child(types)
 	for type in Career.BUILDINGS:
+		var tile := PanelContainer.new()
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tile.add_theme_stylebox_override("panel",_style(Color("#edc45e") if type == kind else Color("#e5e9d6"),10))
+		types.add_child(tile)
+		var card := VBoxContainer.new()
+		tile.add_child(card)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/build-%s.png" % type) as Texture2D
+		picture.custom_minimum_size.y = 42 if portrait else 56
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		card.add_child(picture)
 		var choice := _button(str(Career.BUILDINGS[type].name))
 		_compact_button(choice)
 		choice.name = "Type_" + str(type)
-		if type == kind:
-			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		choice.pressed.connect(func() -> void:
 			if type != kind:
 				plan_draft.kind = str(type)
 				plan_draft.modules = []
 			_refresh_build_plan_editor("Type_" + str(type))
 		)
-		types.add_child(choice)
+		_picture_selects(picture,choice)
+		card.add_child(choice)
+		var price := _catalog_label("%d coins" % int(Career.BUILDINGS[type].cost) if career.level() >= int(Career.BUILDINGS[type].level) else "Level %d" % int(Career.BUILDINGS[type].level))
+		price.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		card.add_child(price)
+	_fill_plan_fittings(kind,modules)
+	var selected_effects: PackedStringArray = []
+	for module in modules:
+		selected_effects.append(str(Career.BUILD_MODULES[kind][module].effect))
+	var effect_label := _catalog_label(" ".join(selected_effects) if not selected_effects.is_empty() else str(Career.BUILDINGS[kind].effect))
+	effect_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	plan_edit_controls.add_child(effect_label)
+	var advanced := _button("Hide extras" if plan_advanced else "Presets, color & rotation")
+	advanced.pressed.connect(func() -> void:
+		plan_advanced = not plan_advanced
+		_refresh_build_plan_editor()
+	)
+	plan_edit_controls.add_child(advanced)
+	if plan_advanced:
+		_fill_plan_presets(kind,modules)
+		_fill_plan_appearance()
+	var cost := career.building_quote(kind,modules)
+	var unlocked: bool = career.level() >= int(Career.BUILDINGS[kind].level)
+	var room := _first_free_build_slot() >= 0
+	var clear := not plan_edit_position is Vector2 or career.yard_position_valid(plan_edit_position,int(plan_draft.rotation))
+	var ready: bool = unlocked and room and clear and career.coins >= cost and career.builders_available() > 0
+	plan_place_button.disabled = not ready
+	plan_place_button.text = "Place design · %d" % cost
+	var reason := "Reach farm level %d to place." % int(Career.BUILDINGS[kind].level) if not unlocked else ("Yard full." if not room else ("Rotate or choose a clear spot." if not clear else ("Builders busy." if career.builders_available() == 0 else ("Need %d more coins." % (cost-career.coins) if career.coins < cost else "Ready for placement."))))
+	plan_edit_status.text = "Build: %d coins · %s Saving is free." % [cost,reason]
+	if not focus_id.is_empty():
+		var focused := plan_edit_controls.find_child(focus_id,true,false) as Button
+		if focused != null and not focused.disabled:
+			focused.grab_focus()
+
+func _fill_plan_presets(kind: String, modules: Array) -> void:
 	plan_edit_controls.add_child(_catalog_label("Choose a design"))
 	var recipes := HFlowContainer.new()
 	plan_edit_controls.add_child(recipes)
@@ -6546,34 +6597,8 @@ func _refresh_build_plan_editor(focus_id: String = "") -> void:
 			_refresh_build_plan_editor()
 		)
 		recipes.add_child(recipe_button)
-	var selected_effects: PackedStringArray = []
-	for module in modules:
-		selected_effects.append(str(Career.BUILD_MODULES[kind][module].effect))
-	var effect_label := _catalog_label(" ".join(selected_effects) if not selected_effects.is_empty() else str(Career.BUILDINGS[kind].effect))
-	effect_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	plan_edit_controls.add_child(effect_label)
-	var advanced := _button("Hide custom options" if plan_advanced else "Custom fittings & appearance")
-	advanced.pressed.connect(func() -> void:
-		plan_advanced = not plan_advanced
-		_refresh_build_plan_editor()
-	)
-	plan_edit_controls.add_child(advanced)
-	if plan_advanced:
-		_fill_plan_custom_options(kind,modules)
-	var cost := career.building_quote(kind,modules)
-	var unlocked: bool = career.level() >= int(Career.BUILDINGS[kind].level)
-	var room := _first_free_build_slot() >= 0
-	var ready: bool = unlocked and room and career.coins >= cost and career.builders_available() > 0
-	plan_place_button.disabled = not ready
-	plan_place_button.text = "Place design · %d" % cost
-	var reason := "Reach farm level %d to place." % int(Career.BUILDINGS[kind].level) if not unlocked else ("Yard full." if not room else ("Builders busy." if career.builders_available() == 0 else ("Need %d more coins." % (cost-career.coins) if career.coins < cost else "Choose a spot on the farm.")))
-	plan_edit_status.text = "Build: %d coins · %s Saving is free." % [cost,reason]
-	if not focus_id.is_empty():
-		var focused := plan_edit_controls.find_child(focus_id,true,false) as Button
-		if focused != null and not focused.disabled:
-			focused.grab_focus()
 
-func _fill_plan_custom_options(kind: String, modules: Array) -> void:
+func _fill_plan_fittings(kind: String, modules: Array) -> void:
 	plan_edit_controls.add_child(_catalog_label("Fittings · %d/%d" % [modules.size(),Career.MAX_BUILD_MODULES]))
 	plan_edit_controls.add_child(_catalog_label(_fitting_sides_label(kind,modules)))
 	var fittings := HFlowContainer.new()
@@ -6581,10 +6606,12 @@ func _fill_plan_custom_options(kind: String, modules: Array) -> void:
 	for module in Career.BUILD_MODULES[kind]:
 		var spec: Dictionary = Career.BUILD_MODULES[kind][module]
 		var selected_module: bool = module in modules
-		var choice := _button(("✓ " if selected_module else "") + str(spec.name))
+		var choice := _button(("✓ " if selected_module else "") + "%s · %d" % [spec.name,int(spec.cost)])
 		_compact_button(choice)
 		choice.name = "Module_" + str(module)
 		_fitting_icon(choice,str(module))
+		if selected_module:
+			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		choice.tooltip_text = str(spec.effect)
 		choice.disabled = not selected_module and modules.size() >= Career.MAX_BUILD_MODULES
 		choice.pressed.connect(func() -> void:
@@ -6604,6 +6631,8 @@ func _fill_plan_custom_options(kind: String, modules: Array) -> void:
 			_refresh_build_plan_editor("SwapPlanFittings")
 		)
 		plan_edit_controls.add_child(swap)
+
+func _fill_plan_appearance() -> void:
 	plan_edit_controls.add_child(_catalog_label("Finish and rotation"))
 	var finishes := HFlowContainer.new()
 	plan_edit_controls.add_child(finishes)
@@ -6631,7 +6660,8 @@ func _fill_plan_custom_options(kind: String, modules: Array) -> void:
 func _place_build_plan_draft() -> void:
 	var kind := str(plan_draft.kind)
 	var cost := career.building_quote(kind,plan_draft.modules)
-	if career.level() < int(Career.BUILDINGS[kind].level) or career.coins < cost or career.builders_available() == 0 or _first_free_build_slot() < 0:
+	var clear := not plan_edit_position is Vector2 or career.yard_position_valid(plan_edit_position,int(plan_draft.rotation))
+	if not clear or career.level() < int(Career.BUILDINGS[kind].level) or career.coins < cost or career.builders_available() == 0 or _first_free_build_slot() < 0:
 		_refresh_build_plan_editor()
 		return
 	var draft := plan_draft.duplicate(true)
@@ -6662,8 +6692,14 @@ func _save_build_plan_draft() -> void:
 		return
 	career.save_game()
 	var target := plan_edit_target
+	var position: Variant = plan_edit_position
+	var saved_index := plan_edit_index if plan_edit_index >= 0 else career.build_plans.size()-1
 	_close_workshop()
-	_open_build_plans(target)
+	if target >= 0:
+		_open_build_plan_editor(saved_index,target,kind,position)
+		plan_edit_status.text = "Plan saved · %s" % title
+	else:
+		_open_build_plans(target)
 
 func _build_plan_name_exists(title: String) -> bool:
 	for plan in career.build_plans:
@@ -9214,7 +9250,7 @@ func _attach_guided_part(index: int) -> void:
 func _picture_selects(picture: TextureRect, option: Button) -> void:
 	picture.mouse_filter = Control.MOUSE_FILTER_STOP
 	picture.gui_input.connect(func(event: InputEvent) -> void:
-		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		if not option.disabled and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 			option.pressed.emit()
 	)
 

@@ -27,6 +27,10 @@ grain silo from level 3. Tap a yard spot or use Next spot, rotate and confirm.
 Build opens the visual catalog directly, with a link to Rover studio. From level 2,
 select a structure to preview it in an available spot.
 Tap a marked empty yard pad to choose a building from the picture palette.
+Tap a building picture to preview placement, or choose **Design here** to
+create a custom building at that spot. Pick its type and fittings while watching
+the model update. Color, rotation and presets are under **Presets, color & rotation**.
+Place the design directly or save it to reuse later.
 Select a price button to preview water, harvest, products or storage on the
 spot. **All buildings** opens the catalog. In placement,
 choose up to two different parts to preview them on the building and include
