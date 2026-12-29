@@ -3533,7 +3533,7 @@ func _update_hud(note: String = "") -> void:
 	var state: String = career.plots[selected]
 	var show_lesson: bool = selected_yard_slot < 0 and selected_building_slot < 0 and not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
 	if is_instance_valid(lesson_button):
-		lesson_button.visible = show_lesson or _offer_first_blend()
+		lesson_button.visible = show_lesson or _offer_first_blend() or (not career.lesson_hidden and career.lesson_step >= LESSON_TITLES.size())
 		if show_lesson:
 			var step: int = career.lesson_step
 			if step == 6:
@@ -3553,8 +3553,8 @@ func _update_hud(note: String = "") -> void:
 			lesson_button.text = "Make product"
 			lesson_button.tooltip_text = "Turn your harvested crops into your first product"
 		else:
-			lesson_button.text = "Goals"
-			lesson_button.tooltip_text = "Farm levels and unlocks"
+			lesson_button.text = "Next goal"
+			lesson_button.tooltip_text = "See your next suggested farm goal"
 	if show_lesson and career.lesson_step >= 6:
 		workshop.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	else:
@@ -6780,6 +6780,15 @@ func _open_goals() -> void:
 	title.add_theme_font_size_override("font_size",24)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	overlay_body.add_child(title)
+	var goal := _next_farm_goal()
+	overlay_body.add_child(_catalog_label(str(goal.detail)))
+	var next := _button(str(goal.button))
+	next.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	next.pressed.connect(func() -> void:
+		_close_workshop()
+		_go_to_farm_goal(str(goal.action))
+	)
+	overlay_body.add_child(next)
 	var daily := _button("Daily jobs · %d rewards ready" % career.claimable_daily_count() if career.claimable_daily_count() > 0 else "Daily jobs")
 	daily.pressed.connect(func() -> void:
 		_clear(overlay_body)
@@ -6804,19 +6813,6 @@ func _open_goals() -> void:
 			overlay_body.add_child(_catalog_label("• " + unlock))
 	else:
 		overlay_body.add_child(_catalog_label("All farm levels unlocked. Expand plots, upgrade buildings or make products."))
-	var next := _button("Level up · %d" % (rank+1) if career.can_level_up() else ("Open market" if career.crates > 0 else "Return to field"))
-	next.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	next.pressed.connect(func() -> void:
-		_close_workshop()
-		if career.can_level_up():
-			_level_up()
-		elif career.crates > 0:
-			_open_market()
-		else:
-			_focus_next_task()
-			_refresh()
-	)
-	overlay_body.add_child(next)
 	var suggested := _unbuilt_unlocked_kind()
 	if not suggested.is_empty():
 		var spec: Dictionary = Career.BUILDINGS[suggested]
@@ -6852,6 +6848,53 @@ func _open_goals() -> void:
 		_fill_level_path()
 	)
 	overlay_body.add_child(path)
+
+## One suggested action at a time, based on the player's actual farm.
+func _next_farm_goal() -> Dictionary:
+	if career.can_level_up():
+		return {"action":"level","button":"Level up","detail":"Your sales qualify for the next farm level."}
+	if career.level() < 2:
+		return {"action":"market" if career.crates > 0 else "field","button":"Sell crops" if career.crates > 0 else "Return to field","detail":"Grow and sell crops to unlock building at level 2."}
+	if not career.has_building("workshop"):
+		var index: int = career._building_at("workshop")
+		if index >= 0:
+			return {"action":"project","button":"View workshop","detail":"Your workshop is under construction."}
+		if _first_free_build_slot() < 0:
+			return {"action":"build","button":"Manage yard","detail":"Make room for a produce workshop in the yard."}
+		if career.coins < int(Career.BUILDINGS.workshop.cost):
+			return {"action":"market" if career.crates > 0 else "field","button":"Sell crops" if career.crates > 0 else "Return to field","detail":"Earn coins for your first workshop."}
+		return {"action":"workshop","button":"Design workshop","detail":"Design a workshop to make your own crop products."}
+	if not career.first_blend_started:
+		if career.suggest_blend_mix("standard","fresh",false).is_empty():
+			return {"action":"seeds","button":"Choose seeds","detail":"Grow at least two crop types for your first blend."}
+		return {"action":"blend","button":"Make a product","detail":"Mix your harvest into a product in the workshop."}
+	if career.fleet_ids.is_empty():
+		return {"action":"rover","button":"Design a rover","detail":"Build and test a rover to automate farm work."}
+	if career.crates > 0:
+		return {"action":"market","button":"Open market","detail":"Sell stored crops to progress toward the next level."}
+	if career.level() < Career.LEVEL_SALES.size():
+		return {"action":"field","button":"Return to field","detail":"Grow more crops toward the next level."}
+	return {"action":"build","button":"Open build choices","detail":"Expand your farm and refine your buildings."}
+
+func _go_to_farm_goal(action_id: String) -> void:
+	match action_id:
+		"level": _level_up()
+		"market": _open_market()
+		"build": _open_build_hub()
+		"workshop": _open_build_plan_editor(-1,-1,"workshop")
+		"blend": _open_blend_workshop()
+		"seeds": _open_seed_picker()
+		"rover":
+			_open_workshop(false)
+			quick_hub = false
+			_fill_workshop()
+		"project":
+			var index: int = career._building_at("workshop")
+			if index >= 0:
+				_select_building(int(career.buildings[index].slot),true)
+		_:
+			_focus_next_task()
+			_refresh()
 
 func _fill_daily_goals() -> void:
 	overlay_body.add_child(_catalog_label("Daily jobs · Day %d" % career.day))
