@@ -56,6 +56,7 @@ var crop_small_meshes: Array[ArrayMesh] = []
 var crop_ripe_meshes: Array[ArrayMesh] = []
 var hud := CanvasLayer.new()
 var plot_quick_button: Button
+var plot_quick_requested := false
 var heading: Label
 var level_progress: ProgressBar
 var top_panel: PanelContainer
@@ -117,7 +118,8 @@ var web_command_poll := 0.0
 var portrait := false
 var farm_camera_size := 15.5
 var farm_zoom := 1.0
-var farm_focus := Vector3.ZERO
+const FARM_HOME := Vector3(-0.65,0,-1.15)
+var farm_focus := FARM_HOME
 var camera_look := Vector3.ZERO
 var reset_view_button: Button
 var pointer_down := false
@@ -369,14 +371,15 @@ func _create_environment() -> void:
 	environment.background_color = Color("#c1dce6")
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color("#e4ebd9")
-	environment.ambient_light_energy = 0.35
+	environment.ambient_light_energy = 0.52
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	world.environment = environment
 	farm_environment = environment
 	add_child(world)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-52, -32, 0)
-	sun.light_energy = 0.58
+	sun.light_color = Color("#fff1d6")
+	sun.light_energy = 0.76
 	sun.shadow_enabled = true
 	sun_light = sun
 	add_child(sun)
@@ -422,7 +425,7 @@ func _update_weather_scene() -> void:
 	rain_clock = 0.0
 	rain_tick = 0.0
 	rain_scene.visible = weather == Career.RAIN
-	sun_light.light_energy = 0.34 if weather == Career.RAIN else (0.66 if weather == Career.HOT else 0.58)
+	sun_light.light_energy = 0.40 if weather == Career.RAIN else (0.82 if weather == Career.HOT else 0.76)
 	farm_environment.background_color = Color("#aabfc7") if weather == Career.RAIN else (Color("#d8dfc7") if weather == Career.HOT else Color("#c1dce6"))
 	farm_environment.ambient_light_color = Color("#d6e4ea") if weather == Career.RAIN else Color("#e4ebd9")
 	if rain_scene.visible:
@@ -442,7 +445,7 @@ func _create_land() -> void:
 	meadow_material.set_shader_parameter("meadow_color",load("res://assets/meadow-albedo.png"))
 	meadow_material.set_shader_parameter("meadow_normal",load("res://assets/meadow-normal.png"))
 	meadow_material.set_shader_parameter("meadow_variation",load("res://assets/meadow-variation.png"))
-	meadow_material.set_shader_parameter("tint",Color("#a9b397"))
+	meadow_material.set_shader_parameter("tint",Color("#d1dfb6"))
 	Models.box(self, Vector3(160,0.2,160), Vector3(0,-0.22,0), meadow_material)
 	soil_material = Models.surface(Models.material(Color.WHITE, 0.96),"loam-albedo.png","loam-normal.png",0.75)
 	soil_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -1170,7 +1173,7 @@ func _create_hud() -> void:
 	reset_view_button.visible = false
 	reset_view_button.pressed.connect(func() -> void:
 		farm_zoom = 1.0
-		farm_focus = Vector3.ZERO
+		farm_focus = FARM_HOME
 		_apply_farm_camera()
 	)
 	top_row.add_child(reset_view_button)
@@ -1212,6 +1215,7 @@ func _create_hud() -> void:
 	column.add_child(status_row)
 	instruction = Label.new()
 	instruction.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	instruction.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	instruction.add_theme_font_size_override("font_size",20)
 	instruction.add_theme_color_override("font_color",Color("#203829"))
 	status_row.add_child(instruction)
@@ -2028,8 +2032,15 @@ func _apply_layout() -> void:
 	var scale_size := Vector2i(540,900) if portrait else Vector2i(1024,640)
 	if window.content_scale_size != scale_size:
 		window.content_scale_size = scale_size
+	# Leave the farm visible beside the HUD on larger screens.
+	top_panel.anchor_right = 1.0 if portrait else 0.0
+	top_panel.offset_right = -14 if portrait else 690
+	level_progress.anchor_right = 1.0 if portrait else 0.0
+	level_progress.offset_right = -20 if portrait else 676
+	bottom_panel.anchor_right = 1.0 if portrait else 0.0
+	bottom_panel.offset_right = -14 if portrait else 540
 	# Keep the playable plots large on narrow screens; the yard remains pannable.
-	farm_camera_size = maxf(20.0,13.0/maxf(0.35,ratio)) if portrait else 15.5 * maxf(1.0,1.6 / maxf(0.35,ratio))
+	farm_camera_size = maxf(21.5,14.0/maxf(0.35,ratio)) if portrait else 15.5 * maxf(1.0,1.6 / maxf(0.35,ratio))
 	if not driving and not farm_working and not camera_returning:
 		_apply_farm_camera()
 	var target_parent: Node = action_column if portrait else button_row
@@ -2039,6 +2050,9 @@ func _apply_layout() -> void:
 			action_column.move_child(action,action_column.get_child_count()-2)
 		else:
 			button_row.move_child(action,0)
+	var more_parent: Node = instruction.get_parent() if portrait else button_row
+	if more_button.get_parent() != more_parent:
+		more_button.reparent(more_parent)
 	bottom_panel.offset_top = -215 if portrait else -155
 	if is_instance_valid(build_ui):
 		build_ui.offset_top = (-380 if portrait else -320) if placement_custom else (-150 if portrait else -130)
@@ -2247,6 +2261,7 @@ func _next_locked() -> int:
 ## Choose the next useful task after a completed action. Tapping the world
 ## still selects any plot directly; this never performs a task for the player.
 func _select_plot(index: int) -> void:
+	plot_quick_requested = false
 	_clear_yard_selection()
 	selected = index
 	if not is_instance_valid(camera) or not camera.is_inside_tree():
@@ -2405,7 +2420,7 @@ func _update_hud(note: String = "") -> void:
 		heading.tooltip_text = "%d / %d crates sold for level %d" % [career.sales,target,rank+1] if rank < last_rank else "Maximum farm level"
 	var state: String = career.plots[selected]
 	var show_lesson: bool = selected_yard_slot < 0 and selected_building_slot < 0 and not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
-	bottom_panel.offset_top = -175 if portrait else -125
+	bottom_panel.offset_top = -215 if portrait else -155
 	if is_instance_valid(lesson_button):
 		lesson_button.visible = true
 		if show_lesson:
@@ -2436,6 +2451,8 @@ func _update_hud(note: String = "") -> void:
 		seeds_button.visible = career.level() >= 2 and state == "empty" and career.crates == 0 and selected_yard_slot < 0 and selected_building_slot < 0 and not career.can_level_up() and not career.delivery_ready()
 		seeds_button.text = "Seeds · %s" % Career.CROP_NAMES[career.selected_crop]
 		seeds_button.disabled = busy or not build_kind.is_empty()
+		if portrait:
+			bottom_panel.offset_top = -215 if seeds_button.visible else -175
 	action.disabled = busy and not farm_working
 	if is_instance_valid(reset_view_button):
 		reset_view_button.disabled = busy
@@ -2604,6 +2621,7 @@ func _plot_tip(state: String) -> String:
 	return "Tap a plot to select it."
 
 func _act(single_plot: bool = false) -> void:
+	plot_quick_requested = false
 	if farm_working:
 		_finish_farm_work()
 		return
@@ -2892,7 +2910,7 @@ func _apply_farm_camera() -> void:
 	camera_look = farm_focus
 	camera.look_at(camera_look,Vector3.UP)
 	if is_instance_valid(reset_view_button):
-		reset_view_button.visible = absf(farm_zoom-1.0) > 0.01 or farm_focus.length_squared() > 0.01
+		reset_view_button.visible = absf(farm_zoom-1.0) > 0.01 or farm_focus.distance_squared_to(FARM_HOME) > 0.01
 
 func _move_farm_focus(delta: Vector3) -> void:
 	farm_focus.x = clampf(farm_focus.x+delta.x,-8.0,8.0)
@@ -3053,7 +3071,7 @@ func _select_world_point(point_in_view: Vector2) -> void:
 func _update_plot_quick_button() -> void:
 	if not is_instance_valid(plot_quick_button):
 		return
-	var available := is_instance_valid(camera) and not driving and not farm_working and not is_instance_valid(overlay) and build_kind.is_empty() and selected_yard_slot < 0 and selected_building_slot < 0 and selected >= 0 and selected < career.plots.size()
+	var available := plot_quick_requested and is_instance_valid(camera) and not driving and not farm_working and not is_instance_valid(overlay) and build_kind.is_empty() and selected_yard_slot < 0 and selected_building_slot < 0 and selected >= 0 and selected < career.plots.size()
 	if not available or career.plots[selected] != "empty" or career.crates > 0 or career.can_level_up() or career.delivery_ready():
 		plot_quick_button.hide()
 		return
@@ -3068,7 +3086,7 @@ func _update_plot_quick_button() -> void:
 	if camera.is_position_behind(point) or not safe.has_point(screen):
 		plot_quick_button.hide()
 		return
-	var caption := "Plant · %d" % cost
+	var caption := "Plant %s · %d" % [Career.CROP_NAMES[career.selected_crop],cost]
 	if plot_quick_button.text != caption:
 		plot_quick_button.text = caption
 		plot_quick_button.reset_size()
@@ -3089,6 +3107,7 @@ func _tap_plot(index: int) -> void:
 	_clear_yard_selection()
 	selected = index
 	var state: String = career.plots[index]
+	plot_quick_requested = state == "empty" and not already_selected
 	if state == "empty" and already_selected and career.crates == 0 and career.coins >= career.seed_cost(index):
 		_act(true)
 		return
