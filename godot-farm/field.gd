@@ -2366,7 +2366,16 @@ func _update_hud(note: String = "") -> void:
 			message.text = _project_clock(selected_building_slot) if pending else career.building_effect(kind,current)
 			if not pending and kind in ["workshop","silo"] and career.logistics_neighbor(kind,career.building_position(selected_building_slot),selected_building_slot) >= 0:
 				message.text += " · Transfer route linked"
-			if not pending and kind == "workshop" and current > 0:
+			if not pending and current > 0 and kind == "irrigation" and career.plots.count("planted") > 0:
+				action.text = "Water · %d plots" % career.plots.count("planted")
+				building_manage_button.visible = true
+			elif not pending and current > 0 and kind == "harvest" and career.plots.count("ripe") > 0:
+				action.text = "Harvest · %d plots" % career.plots.count("ripe")
+				building_manage_button.visible = true
+			elif not pending and current > 0 and kind == "silo" and career.crates > 0:
+				action.text = "Open crop market" if career.holding_delivery() else "Sell crops · +%d" % int(career.sale_quote().net)
+				building_manage_button.visible = true
+			elif not pending and kind == "workshop" and current > 0:
 				var ready := _first_ready_blend()
 				if ready >= 0 and career.matches_blend_request(career.blend_jobs[ready].lot) and career.blend_lots.size()+int(career.blend_jobs[ready].count) <= Career.MAX_BLEND_LOTS:
 					action.text = "Collect for buyer"
@@ -2507,7 +2516,19 @@ func _act(single_plot: bool = false) -> void:
 			return
 		var building: Dictionary = career.buildings[index]
 		var kind := str(building.kind)
-		if int(building.get("days_left",0)) == 0 and kind == "workshop" and int(building.level) > 0:
+		var can_use_building: bool = int(building.get("days_left",0)) == 0 and int(building.level) > 0
+		if can_use_building and ((kind == "irrigation" and career.plots.has("planted")) or (kind == "harvest" and career.plots.has("ripe"))):
+			var note: String = career.work_plots("planted" if kind == "irrigation" else "ripe")
+			career.save_game()
+			_refresh(note)
+		elif can_use_building and kind == "silo" and career.crates > 0:
+			if career.holding_delivery():
+				_open_market()
+			else:
+				var note: String = career.sell()
+				career.save_game()
+				_refresh(note)
+		elif can_use_building and kind == "workshop":
 			var ready := _first_ready_blend()
 			if ready >= 0:
 				var buyer: bool = career.matches_blend_request(career.blend_jobs[ready].lot) and career.blend_lots.size()+int(career.blend_jobs[ready].count) <= Career.MAX_BLEND_LOTS

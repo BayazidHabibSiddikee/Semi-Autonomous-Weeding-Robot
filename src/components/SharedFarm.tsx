@@ -932,6 +932,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     finally {setAdBusy(false);}
   }
   const selectedBuilding=view.buildings.find(b=>b.slot===buildingSlot);
+  const buildingTask:FarmWork|null=selectedBuilding?.kind==='irrigation'?'water':selectedBuilding?.kind==='harvest'?'harvest':null;
+  const buildingTaskCount=buildingTask?workPlan(c,buildingTask).indices.length:0;
+  const buildingReady=!!selectedBuilding && selectedBuilding.level>0 && !(selectedBuilding.days_left??0);
   const recentDesigns=recentBuildDesigns(view.buildings,c.build_plans??[]);
   const buildingChoices=(Object.entries(BUILDINGS) as [BuildingKind,typeof BUILDINGS[BuildingKind]][])
     .map(([kind,spec])=>{
@@ -1176,10 +1179,18 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             onBuyer={index=>{if(act({type:'blendCollect',index})) setSheet('products');}}
             onStore={index=>{if(act({type:'blendCollect',index})) setSheet('products');}}/>}
         <div className="mt-2 flex flex-wrap gap-2">
+          {buildingReady && buildingTask && buildingTaskCount>0 && <button className={primary}
+            disabled={save.conflict || !save.available} onClick={()=>act({type:'buildingWork',slot:selectedBuilding.slot})}>
+            {ft(buildingTask==='water'?'Water':'Harvest')} · {buildingTaskCount} {ft('plots')}</button>}
+          {buildingReady && selectedBuilding.kind==='silo' && c.crates>0 && <button className={primary}
+            disabled={save.conflict || !save.available} onClick={()=>{
+              if(holdingDelivery(c)) setSheet('market'); else act({type:'sell'});
+            }}>{holdingDelivery(c)?ft('Open crop market'):`${ft('Sell crops')} · +${q.net} ${ft('coins')}`}</button>}
           {selectedBuilding.kind==='workshop' && selectedBuilding.level>0 && (selectedBuilding.days_left??0)<=0 &&
             <button className={(c.blend_jobs??[]).some(job=>job.ready_at<=Date.now()/1000)?button:primary}
               onClick={()=>setSheet('blends')}>{ft('Make products')}</button>}
-          {selectedBuilding.kind!=='workshop' && selectedUpgrade?.unlocked && selectedUpgrade.affordable && <button className={primary}
+          {selectedBuilding.kind!=='workshop' && selectedUpgrade?.unlocked && selectedUpgrade.affordable && <button
+            className={buildingReady && (buildingTaskCount>0 || (selectedBuilding.kind==='silo' && c.crates>0))?button:primary}
             disabled={save.conflict || !save.available}
             onClick={()=>act({type:'upgrade',slot:selectedBuilding.slot})}>
             {ft('Upgrade')} · {selectedUpgrade.cost} {ft('coins')}

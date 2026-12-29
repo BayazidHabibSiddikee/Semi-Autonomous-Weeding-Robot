@@ -268,7 +268,7 @@ export function finishProjects(c: FarmCareer, now = Date.now()/1000) {
   }
 }
 export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index: number } |
-  { type:'tend' } |
+  { type:'tend' } | { type:'buildingWork'; slot:number } |
   { type: 'work'; work: FarmWork; indices?:number[] } |
   { type: 'marketSell'; units: number[] } |
   { type: 'guideVisibility'; hidden: boolean } | { type: 'guideStudio' } |
@@ -596,6 +596,12 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       }
       message=`Tended ${shift.plots} plots · ${shift.cost} seed coins.`;
       break;
+    }
+    case 'buildingWork': {
+      const building=c.buildings.find(b=>b.slot===action.slot);
+      if(!building || building.level<1 || (building.days_left??0)>0 ||
+        (building.kind!=='irrigation' && building.kind!=='harvest')) return fail('This building is not ready for farm work.');
+      return applyFarmAction(c,{type:'work',work:building.kind==='irrigation'?'water':'harvest'});
     }
     case 'work': {
       if (!['plant','water','harvest'].includes(action.work)) return fail('Choose a farm task.');
