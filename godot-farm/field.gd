@@ -259,6 +259,7 @@ var blend_draft_name := "Farm blend"
 var blend_draft_mix: Array = [1,1,0]
 var blend_draft_pack := "standard"
 var blend_draft_process := "fresh"
+var blend_run_count := 1
 var blend_options_open := false
 var blend_customize_open := false
 var blend_choices_open := false
@@ -1922,6 +1923,7 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 	blend_options_open = false
 	blend_customize_open = false
 	blend_choices_open = false
+	blend_run_count = 1
 	blend_draft_name = career.blend_name
 	blend_draft_mix = career.blend_mix.duplicate()
 	blend_draft_pack = career.blend_pack
@@ -2249,8 +2251,40 @@ func _fill_blend_workshop() -> void:
 					overlay_body.add_child(grow)
 				else:
 					overlay_body.add_child(_catalog_label("Unlock another crop to make a blend."))
-		var make := _button("Start production · %d coins" % int(quote.get("fee",0)) if not quote.is_empty() else "Start production")
-		make.disabled = quote.is_empty() or not bool(quote.get("available",false)) or career.coins < int(quote.get("fee",0)) or career.blend_jobs.size() >= 3
+		var run_limit: int = career.blend_batch_limit(blend_draft_mix,blend_draft_pack,blend_draft_process)
+		blend_run_count = clampi(blend_run_count,1,maxi(1,run_limit))
+		var run_row := HBoxContainer.new()
+		overlay_body.add_child(run_row)
+		var run_label := _catalog_label("Batches")
+		run_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		run_row.add_child(run_label)
+		var fewer := _button("−")
+		fewer.name = "FewerBatches"
+		fewer.tooltip_text = "Remove one batch"
+		fewer.disabled = blend_run_count <= 1
+		fewer.pressed.connect(func() -> void:
+			blend_run_count -= 1
+			_fill_blend_workshop()
+			_focus_blend_run(false)
+		)
+		run_row.add_child(fewer)
+		var count_label := Label.new()
+		count_label.text = str(blend_run_count)
+		count_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		count_label.add_theme_color_override("font_color",Color("#203829"))
+		run_row.add_child(count_label)
+		var more := _button("+")
+		more.name = "MoreBatches"
+		more.tooltip_text = "Add one batch"
+		more.disabled = blend_run_count >= run_limit
+		more.pressed.connect(func() -> void:
+			blend_run_count += 1
+			_fill_blend_workshop()
+			_focus_blend_run(true)
+		)
+		run_row.add_child(more)
+		var make := _button("Start %d %s · %d coins" % [blend_run_count,"batch" if blend_run_count == 1 else "batches",int(quote.get("fee",0))*blend_run_count] if not quote.is_empty() else "Start production")
+		make.disabled = run_limit < 1
 		if career.blend_jobs.size() >= 3:
 			make.text = "Queue full · collect a batch"
 		elif quote.is_empty() or not bool(quote.get("available",false)):
@@ -2261,7 +2295,7 @@ func _fill_blend_workshop() -> void:
 				var market := _button("Sell surplus for processing")
 				market.pressed.connect(_open_market_for_blend)
 				overlay_body.add_child(market)
-		make.pressed.connect(_make_blend.bind(false))
+		make.pressed.connect(_make_blend)
 		make.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		overlay_body.add_child(make)
 		overlay_body.add_child(details)
@@ -2440,6 +2474,13 @@ func _fill_blend_batches() -> void:
 			)
 			overlay_body.add_child(sell)
 
+func _focus_blend_run(adding: bool) -> void:
+	var target := overlay_body.find_child("MoreBatches" if adding else "FewerBatches",true,false) as Button
+	if target == null or target.disabled:
+		target = overlay_body.find_child("FewerBatches" if adding else "MoreBatches",true,false) as Button
+	if target != null and not target.disabled:
+		target.grab_focus()
+
 func _focus_blend_quantity(crop: int, adding: bool) -> void:
 	var target := overlay_body.find_child(("BlendAdd%d" if adding else "BlendRemove%d") % crop,true,false) as Button
 	if target == null or target.disabled:
@@ -2473,11 +2514,12 @@ func _plan_blend_crop(crop: int) -> void:
 	_select_plot(plot)
 	_refresh("Selected %s seeds for your next empty plot." % Career.CROP_NAMES[crop])
 
-func _make_blend(sell_now: bool) -> void:
+func _make_blend() -> void:
 	var previous := career.blend_jobs.size()
-	var note: String = career.make_blend(blend_draft_name,blend_draft_mix,blend_draft_pack,blend_draft_label,sell_now,true,blend_draft_process)
+	var note: String = career.queue_blend_run(blend_draft_name,blend_draft_mix,blend_draft_pack,blend_draft_label,blend_draft_process,blend_run_count)
 	if career.blend_jobs.size() > previous:
 		blend_batches_open = true
+		blend_run_count = 1
 	blend_notice = note
 	career.save_game()
 	_refresh(note)

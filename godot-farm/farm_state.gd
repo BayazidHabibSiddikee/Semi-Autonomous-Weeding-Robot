@@ -896,6 +896,28 @@ func save_blend_recipe(title: String, mix: Array, pack: String = "standard", lab
 	blend_recipes.append({"name":name_value,"mix":mix.duplicate(),"pack":pack,"label":color_id,"process":process})
 	return "Recipe saved."
 
+## Limit a production run by queue space, unreserved harvest and cash.
+func blend_batch_limit(mix: Array, pack: String, process: String) -> int:
+	var quote := blend_quote(mix,pack,process)
+	if quote.is_empty() or not has_building("workshop"):
+		return 0
+	var limit := maxi(0,3-blend_jobs.size())
+	for crop in range(mix.size()):
+		if int(mix[crop]) > 0:
+			limit = mini(limit,floori(float(blend_available(crop))/int(mix[crop])))
+	limit = mini(limit,floori(float(crates)/int(quote.units)))
+	if int(quote.fee) > 0:
+		limit = mini(limit,floori(float(coins)/int(quote.fee)))
+	return maxi(0,limit)
+
+## Reserve the whole run before starting any batch.
+func queue_blend_run(title: String, mix: Array, pack: String, label: String, process: String, count: int) -> String:
+	if count < 1 or count > blend_batch_limit(mix,pack,process):
+		return "Not enough stock, coins or queue space for this run."
+	for batch in range(count):
+		make_blend(title,mix,pack,label,false,true,process)
+	return "Production started: %s · %d batch(es)." % [title.strip_edges().left(24) if not title.strip_edges().is_empty() else "Farm blend",count]
+
 func delete_blend_recipe(index: int) -> String:
 	if index < 0 or index >= blend_recipes.size():
 		return "Recipe not found."

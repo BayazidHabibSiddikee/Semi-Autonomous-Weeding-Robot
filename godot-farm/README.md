@@ -106,8 +106,9 @@ opens new offers the next day. Expired orders carry no penalty.
 
 At level 2, build a Produce workshop to name and mix harvested crops into
 products. **Fill from harvest** suggests a mix using unreserved stock; adjust
-each amount before making it. Save recipes for reuse, make a batch for later,
-or make and sell in one action. The quoted gain includes processing fees,
+each amount before making it. Choose up to three batches per run, subject to
+stock, coins and queue space. Each batch finishes in order and can be collected
+or sold. Save recipes for reuse. The quoted gain includes processing fees,
 tax and debt repayment. Delivery stock stays reserved.
 
 New careers show an eight step guide from planting to deploying a rover.
