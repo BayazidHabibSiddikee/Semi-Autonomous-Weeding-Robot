@@ -3,9 +3,9 @@ extends RefCounted
 
 const SAVE_PATH := "user://farm-career.json"
 const LEVEL_SALES := [0, 3, 7, 15, 31, 63, 127]
-const PLOT_COUNT := 9
-const PLOT_COSTS := [0, 35, 55, 80, 110, 145, 190, 250, 330]
-const PLOT_LEVELS := [1, 1, 2, 2, 3, 4, 5, 6, 7]
+const PLOT_COUNT := 12
+const PLOT_COSTS := [0, 35, 55, 80, 110, 145, 190, 250, 330, 410, 500, 600]
+const PLOT_LEVELS := [1, 1, 2, 2, 3, 4, 5, 6, 7, 7, 7, 7]
 const MACHINES := {"pump":60,"harvester":95}
 const BUILDINGS := {
 	"irrigation":{"name":"Irrigation station","cost":60,"level":2,"effect":"Water every planted plot."},
@@ -59,11 +59,11 @@ var debt := 0
 const LESSON_EVENTS := ["plant","water","advance","harvest","sell","expand","workshop","deploy"]
 var lesson_step := 0
 var lesson_hidden := false
-var plots: Array = ["empty", "locked", "locked", "locked", "locked", "locked", "locked", "locked", "locked"]
+var plots: Array = []
 const CROP_NAMES := ["Tomato","Beans","Rice"]
 var selected_crop := 0
-var plot_crops: Array = [0,0,0,0,0,0,0,0,0]
-var growth_left: Array = [0,0,0,0,0,0,0,0,0]
+var plot_crops: Array = []
+var growth_left: Array = []
 var crop_stock: Dictionary = {}
 var crop_delivery: Dictionary = {}
 var delivery_next_day := 1
@@ -276,12 +276,19 @@ func order_production(contract_id: String = "") -> String:
 var rules: Dictionary = {}
 
 func _init() -> void:
+	plots.resize(PLOT_COUNT)
+	plots.fill("locked")
+	plots[0] = "empty"
+	plot_crops.resize(PLOT_COUNT)
+	plot_crops.fill(0)
+	growth_left.resize(PLOT_COUNT)
+	growth_left.fill(0)
 	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://farm_rules.json"))
 	if parsed is Dictionary and parsed.get("yield_units",[]).size() == PLOT_COUNT and parsed.get("regions",[]).size() == 3 and parsed.get("crops",[]).size() == 3:
 		rules = parsed
 	else:
 		push_error("Missing Blood economy rules.")
-		rules = {"yield_units":[1,2,4,8,16,32,64,96,128],"weather":WEATHER_CYCLE,"crops":[
+		rules = {"yield_units":[1,2,4,8,16,32,64,96,128,160,192,224],"weather":WEATHER_CYCLE,"crops":[
 			{"seed":4,"days":1,"level":1,"prices":[100,100,100]},
 			{"seed":6,"days":1,"level":2,"prices":[120,130,115]},
 			{"seed":5,"days":2,"level":3,"prices":[165,155,175]}],"regions":[
@@ -1693,7 +1700,7 @@ func load_game() -> void:
 		if not data is Dictionary or not int(data.get("version",0)) in [2,3,4,5]:
 			continue
 		var loaded_plots: Variant = data.get("plots")
-		if not loaded_plots is Array or not loaded_plots.size() in [6,8,PLOT_COUNT]:
+		if not loaded_plots is Array or not loaded_plots.size() in [6,8,9,PLOT_COUNT]:
 			continue
 		var expanded_save: bool = loaded_plots.size() < PLOT_COUNT
 		if expanded_save:
@@ -1810,11 +1817,11 @@ func load_game() -> void:
 		var saved_growth: Variant = data.get("growth_left",[])
 		for i in range(plots.size()):
 			if plots[i] in ["planted","watered","ripe"]:
-				if saved_crops is Array and saved_crops.size() in [6,8,PLOT_COUNT] and i < saved_crops.size():
+				if saved_crops is Array and saved_crops.size() in [6,8,9,PLOT_COUNT] and i < saved_crops.size():
 					plot_crops[i] = clampi(int(saved_crops[i]),0,CROP_NAMES.size()-1)
 				if plots[i] != "ripe":
 					var days := int(crop_rule(int(plot_crops[i])).days)
-					growth_left[i] = clampi(int(saved_growth[i]),1,days) if saved_growth is Array and saved_growth.size() in [6,8,PLOT_COUNT] and i < saved_growth.size() else 1
+					growth_left[i] = clampi(int(saved_growth[i]),1,days) if saved_growth is Array and saved_growth.size() in [6,8,9,PLOT_COUNT] and i < saved_growth.size() else 1
 		crop_stock = {}
 		var saved_stock: Variant = data.get("crop_stock",{})
 		if saved_stock is Dictionary:

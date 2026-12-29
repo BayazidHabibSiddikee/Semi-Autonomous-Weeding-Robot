@@ -2,7 +2,8 @@
 pub fn land_units(plot: u64) -> u64 {
     if plot == 0 { 1 } else if plot == 1 { 2 } else if plot == 2 { 4 }
     else if plot == 3 { 8 } else if plot == 4 { 16 } else if plot == 5 { 32 }
-    else if plot == 6 { 64 } else if plot == 7 { 96 } else { 128 }
+    else if plot == 6 { 64 } else if plot == 7 { 96 } else if plot == 8 { 128 }
+    else if plot == 9 { 160 } else if plot == 10 { 192 } else { 224 }
 }
 
 // Illustrative seven day weather cycles: 0 clear, 1 rain, 2 hot and dry.
@@ -88,7 +89,7 @@ pub fn price_percent(crop: u64, zone: u64) -> u64 {
 
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("{\"yield_units\":[")?
-    for i in 0..9 {
+    for i in 0..12 {
         if i > 0 { std.sys.Stdio.write_out(",")? }
         let units = land_units(i)
         std.sys.Stdio.write_out("$units")?

@@ -14,7 +14,8 @@ const BUILD_PART_BENEFITS := {
 }
 const PLOT_POS := [Vector3(-3,0,-2.7), Vector3(0,0,-2.7), Vector3(3,0,-2.7),
 	Vector3(-3,0,0.5), Vector3(0,0,0.5), Vector3(3,0,0.5),
-	Vector3(-3,0,7.4), Vector3(0,0,7.4), Vector3(3,0,7.4)]
+	Vector3(-3,0,7.4), Vector3(0,0,7.4), Vector3(3,0,7.4),
+	Vector3(-3,0,12.5), Vector3(0,0,12.5), Vector3(3,0,12.5)]
 var career := Career.new()
 var selected := 0
 var selected_yard_slot := -1
@@ -34,6 +35,7 @@ var track_material: StandardMaterial3D
 var rut_material: StandardMaterial3D
 var camera: Camera3D
 var expansion_root := Node3D.new()
+var industrial_root := Node3D.new()
 var plots_root := Node3D.new()
 var rover_root := Node3D.new()
 var crop_small: ArrayMesh
@@ -384,6 +386,9 @@ func _create_land() -> void:
 	add_child(expansion_root)
 	expansion_root.visible = false
 	Models.box(expansion_root, Vector3(0.8,0.10,3.1), Vector3(4.7,-0.06,6.7), road)
+	add_child(industrial_root)
+	industrial_root.visible = false
+	Models.box(industrial_root, Vector3(0.8,0.10,5.4), Vector3(4.7,-0.06,10.95), road)
 	var rut := Models.surface(Models.material(Color("#a79a83"),1.0),"track-gravel.png","track-normal.png",0.7)
 	rut_material = rut
 	rut.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -568,7 +573,7 @@ func _create_farm_edges() -> void:
 		[Vector3(-5.5,0,-11.3),Vector3(5.9,0,-11.3)],
 		[Vector3(5.9,0,-11.3),Vector3(5.9,0,2.25)],
 		[Vector3(-4.6,0,5.2),Vector3(-4.6,0,9.3)],
-		[Vector3(-4.6,0,9.3),Vector3(5.9,0,9.3)],
+		[Vector3(-4.6,0,9.3),Vector3(4.0,0,9.3)],
 		[Vector3(5.9,0,9.3),Vector3(5.9,0,5.2)]]
 	for section in range(sections.size()):
 		var segment: Array[Transform3D] = fence if section < 2 else expansion_fence
@@ -589,6 +594,24 @@ func _create_farm_edges() -> void:
 				segment.append(Transform3D(basis,at+Vector3.UP*height))
 	_instances(wood,fence)
 	_instances(wood,expansion_fence,expansion_root)
+	# Extend the perimeter at the industrial stage, leaving the access lane open.
+	var industrial_fence: Array[Transform3D] = []
+	for section in [
+		[Vector3(-4.6,0,9.3),Vector3(-4.6,0,15.4)],
+		[Vector3(-4.6,0,15.4),Vector3(5.9,0,15.4)],
+		[Vector3(5.9,0,15.4),Vector3(5.9,0,9.3)]]:
+		var a: Vector3 = section[0]
+		var b: Vector3 = section[1]
+		var count := ceili(a.distance_to(b)/1.15)
+		var direction := (b-a).normalized()
+		var rotation := Basis(Vector3.UP,atan2(-direction.z,direction.x))
+		for i in range(count):
+			var at := a.lerp(b,float(i)/count)
+			industrial_fence.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.13,0.84,0.13)),at+Vector3.UP*0.29))
+			var midpoint := a.lerp(b,(float(i)+0.5)/count)
+			for height in [0.24,0.50]:
+				industrial_fence.append(Transform3D(rotation * Basis.IDENTITY.scaled(Vector3(a.distance_to(b)/count,0.08,0.065)),midpoint+Vector3.UP*height))
+	_instances(wood,industrial_fence,industrial_root)
 	var random := RandomNumberGenerator.new()
 	random.seed = 8129
 	# A small orchard beyond the boundary gives the farm a visible horizon
@@ -808,10 +831,11 @@ func _draw_infrastructure() -> void:
 			wheel.rotation.x = PI/2
 
 func _visible_plot_count() -> int:
-	return Career.PLOT_COUNT if career.level() >= 4 else 6
+	return Career.PLOT_COUNT if career.level() >= 7 else (9 if career.level() >= 4 else 6)
 
 func _draw_plots() -> void:
 	expansion_root.visible = career.level() >= 4
+	industrial_root.visible = career.level() >= 7
 	_clear(plots_root)
 	var border := Models.material(Color("#eacb76"),0.7)
 	var grass := Models.material(Color("#a9b397"),0.97)
@@ -1702,7 +1726,7 @@ func _select_plot(index: int) -> void:
 	var size := get_viewport().get_visible_rect().size
 	var safe := Rect2(24,100,maxf(1,size.x-48),maxf(1,size.y-(310 if portrait else 210)))
 	if camera.is_position_behind(point) or not safe.has_point(screen):
-		farm_focus = Vector3(clampf(point.x,-8,8),0,clampf(point.z,-12,12))
+		farm_focus = Vector3(clampf(point.x,-8,8),0,clampf(point.z,-12,18))
 		_apply_farm_camera()
 
 func _clear_yard_selection() -> void:
@@ -1735,7 +1759,7 @@ func _select_yard_slot(slot: int, focus_view: bool = false) -> void:
 		var screen := camera.unproject_position(at)
 		var size := get_viewport().get_visible_rect().size
 		if not Rect2(24,100,maxf(1,size.x-48),maxf(1,size.y-(310 if portrait else 210))).has_point(screen):
-			farm_focus = Vector3(clampf(at.x,-8,8),0,clampf(at.z,-12,12))
+			farm_focus = Vector3(clampf(at.x,-8,8),0,clampf(at.z,-12,18))
 			_apply_farm_camera()
 	_draw_plots()
 	_update_hud()
@@ -1907,7 +1931,7 @@ func _level_up() -> void:
 	if not unlocks.is_empty():
 		note += " " + " · ".join(unlocks)
 	career.save_game()
-	_focus_next_task()
+	_focus_next_task(true)
 	_refresh(note)
 
 func _plot_tip(state: String) -> String:
@@ -2192,7 +2216,7 @@ func _apply_farm_camera() -> void:
 
 func _move_farm_focus(delta: Vector3) -> void:
 	farm_focus.x = clampf(farm_focus.x+delta.x,-8.0,8.0)
-	farm_focus.z = clampf(farm_focus.z+delta.z,-12.0,12.0)
+	farm_focus.z = clampf(farm_focus.z+delta.z,-12.0,18.0)
 	_apply_farm_camera()
 
 func _pan_farm(from: Vector2, to: Vector2) -> void:
