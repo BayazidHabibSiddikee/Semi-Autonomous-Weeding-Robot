@@ -4166,11 +4166,8 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	)
 	confirm_row.add_child(build_confirm)
 	var next := _button("Next spot")
-	next.pressed.connect(func() -> void:
-		build_slot = _next_build_slot()
-		_focus_build_slot()
-		_draw_placement()
-	)
+	next.tooltip_text = "Cycle through clear positions in the yard · Q / controller Y"
+	next.pressed.connect(_cycle_placement)
 	confirm_row.add_child(next)
 	var partner := "silo" if build_kind == "workshop" else ("workshop" if build_kind == "silo" else "")
 	if not partner.is_empty() and career.building_level(partner) > 0:
@@ -4310,13 +4307,46 @@ func _set_placement_custom(enabled: bool) -> void:
 	if not enabled and not build_moving:
 		placement_toggle.grab_focus()
 
-## Cycle through usable spots, including the source when moving a building.
-func _next_build_slot() -> int:
-	for offset in range(1,career.open_build_slots()+1):
-		var slot := (build_slot+offset)%career.open_build_slots()
-		if career.slot_building(slot) < 0 or (build_moving and slot == build_source_slot):
-			return slot
-	return build_slot
+## Cycle physical positions independently of the building's save slot.
+func _cycle_placement() -> void:
+	if build_kind.is_empty():
+		return
+	var ignore := build_source_slot if build_moving else -1
+	var spots: Array[Vector2] = []
+	for z in [-6.25,-8.75,-10.25]:
+		for x in [-4.5,-2.0,0.5,3.0,4.5]:
+			var point := Vector2(x,z)
+			if career.yard_position_valid(point,build_rotation,ignore):
+				spots.append(point)
+	if spots.size() < 2:
+		# A crowded yard may only have a narrow opening between suggested spots.
+		var alternative := build_position
+		var best_distance := INF
+		for x in range(19):
+			for z in range(-1,9):
+				var point := Vector2(-4.5+float(x)*0.5,-6.25-float(z)*0.5)
+				var distance := point.distance_squared_to(build_position)
+				if distance >= 0.24 and distance < best_distance and career.yard_position_valid(point,build_rotation,ignore):
+					alternative = point
+					best_distance = distance
+		if best_distance < INF:
+			build_position = alternative
+			_focus_build_position()
+			_draw_placement()
+		else:
+			build_hint.text = "No other clear spot at this rotation. Rotate or expand the yard."
+		return
+	var closest := 0
+	for i in range(1,spots.size()):
+		if spots[i].distance_squared_to(build_position) < spots[closest].distance_squared_to(build_position):
+			closest = i
+	var next := spots[closest] if spots[closest].distance_squared_to(build_position) > 1.0 else spots[(closest+1)%spots.size()]
+	if next.distance_to(build_position) < 0.1:
+		build_hint.text = "This is the only suggested spot. Tap the grid to adjust it."
+		return
+	build_position = next
+	_focus_build_position()
+	_draw_placement()
 
 func _focus_build_slot() -> void:
 	build_position = career.available_yard_position(career.snap_yard(career.yard_center(build_slot)),build_rotation,build_source_slot if build_moving else -1)
@@ -4385,24 +4415,22 @@ func _draw_placement() -> void:
 	placement_marker.rotation.y = float(build_rotation)*PI/2.0
 	var marker := placement_marker.get_child(0) as MeshInstance3D
 	marker.material_override = yard_mark_materials["selected" if valid else "invalid"]
-	if is_instance_valid(placement_model):
-		placement_model.visible = valid
-	if valid:
-		var index := career._building_at(build_kind,build_source_slot) if build_moving else -1
-		var scaffold := index >= 0 and int(career.buildings[index].get("days_left",0)) > 0
-		var modules: Array = career.building_modules(career.buildings[index]) if build_moving and index >= 0 else build_parts
-		var key := str([build_kind,build_paint,scaffold,modules])
-		if not is_instance_valid(placement_model) or key != placement_model_key:
-			if is_instance_valid(placement_model):
-				placement_root.remove_child(placement_model)
-				placement_model.queue_free()
-			placement_model = Buildings.scaffold() if scaffold else Buildings.create(build_kind,build_paint)
-			if not scaffold:
-				_add_build_fittings(placement_model,{"kind":build_kind,"modules":modules})
-			placement_root.add_child(placement_model)
-			placement_model_key = key
-		placement_model.position = _yard_world(build_position)+Vector3.UP*0.04
-		placement_model.rotation.y = float(build_rotation)*PI/2.0
+	# Keep the building visible while blocked so it can be dragged back.
+	var index := career._building_at(build_kind,build_source_slot) if build_moving else -1
+	var scaffold := index >= 0 and int(career.buildings[index].get("days_left",0)) > 0
+	var modules: Array = career.building_modules(career.buildings[index]) if build_moving and index >= 0 else build_parts
+	var key := str([build_kind,build_paint,scaffold,modules])
+	if not is_instance_valid(placement_model) or key != placement_model_key:
+		if is_instance_valid(placement_model):
+			placement_root.remove_child(placement_model)
+			placement_model.queue_free()
+		placement_model = Buildings.scaffold() if scaffold else Buildings.create(build_kind,build_paint)
+		if not scaffold:
+			_add_build_fittings(placement_model,{"kind":build_kind,"modules":modules})
+		placement_root.add_child(placement_model)
+		placement_model_key = key
+	placement_model.position = _yard_world(build_position)+Vector3.UP*0.04
+	placement_model.rotation.y = float(build_rotation)*PI/2.0
 
 func _end_placement(note: String = "Placement cancelled.") -> void:
 	yard_markers_root.show()
@@ -6735,10 +6763,7 @@ func _farm_shortcut(event: InputEvent) -> bool:
 				JOY_BUTTON_B: _end_placement()
 				JOY_BUTTON_X:
 					_rotate_placement()
-				JOY_BUTTON_Y:
-					build_slot = _next_build_slot()
-					_focus_build_slot()
-					_draw_placement()
+				JOY_BUTTON_Y: _cycle_placement()
 				_: return false
 			return true
 		if farm_working and button != JOY_BUTTON_A:
@@ -6762,10 +6787,7 @@ func _farm_shortcut(event: InputEvent) -> bool:
 				KEY_E:
 					if not build_confirm.disabled:
 						build_confirm.pressed.emit()
-				KEY_Q:
-					build_slot = _next_build_slot()
-					_focus_build_slot()
-					_draw_placement()
+				KEY_Q: _cycle_placement()
 				KEY_R:
 					_rotate_placement()
 				_: return false
