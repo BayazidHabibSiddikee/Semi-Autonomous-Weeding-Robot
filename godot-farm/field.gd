@@ -3388,8 +3388,8 @@ func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1, from_world
 	catalog_focus = focus_slot
 	catalog_target = target_slot
 	catalog_manage = focus_slot >= 0
-	catalog_show_locked = false
-	catalog_browse_all = false
+	catalog_show_locked = true
+	catalog_browse_all = true
 	catalog_from_world = from_world
 	catalog_position = position
 	_fill_build_catalog()
@@ -3500,14 +3500,14 @@ func _recommended_building() -> String:
 	return best
 
 func _fill_build_picker(from_landing: bool = false) -> void:
-	var intro := "Suggested next building." if not catalog_browse_all else "Choose a building to place on your farm."
+	var intro := "Choose a building to preview on your farm."
 	if not from_landing:
 		intro += " · Spot %d" % (catalog_target+1)
 	if career.level() < 2:
 		intro = "Reach farm level 2 to start building."
 	overlay_body.add_child(_catalog_label(intro))
 	var grid := GridContainer.new()
-	grid.columns = 2 if catalog_browse_all and not portrait else 1
+	grid.columns = 2
 	grid.add_theme_constant_override("h_separation",10)
 	grid.add_theme_constant_override("v_separation",10)
 	overlay_body.add_child(grid)
@@ -3538,13 +3538,13 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		tile.add_child(column)
 		var thumb := TextureRect.new()
 		thumb.texture = load("res://assets/build-%s.png" % kind) as Texture2D
-		thumb.custom_minimum_size = Vector2(0,108)
+		thumb.custom_minimum_size = Vector2(0,84 if portrait else 108)
 		thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		column.add_child(thumb)
 		var title := Label.new()
-		title.text = str(spec.name) + (" · Suggested" if kind == recommended else "")
+		title.text = str(spec.name) + (" · Suggested" if kind == recommended and career.level() >= int(spec.level) else "")
 		title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		title.add_theme_font_size_override("font_size",20)
 		title.add_theme_color_override("font_color",Color("#203829"))
@@ -3553,7 +3553,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		effect.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		column.add_child(effect)
 		column.add_child(_catalog_label("%d coins" % int(spec.cost)))
-		var build := _button("Preview building")
+		var build := _button("Preview")
 		build.disabled = career.level() < int(spec.level) or career.coins < int(spec.cost)
 		if career.level() < int(spec.level):
 			build.text = "Level %d" % int(spec.level)
@@ -3570,21 +3570,6 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 			_start_placement(kind,false,-1,slot,{},position,false)
 		)
 		column.add_child(build)
-	var browse := _button("Show suggestion" if catalog_browse_all else "Browse all buildings")
-	browse.pressed.connect(func() -> void:
-		catalog_browse_all = not catalog_browse_all
-		if not catalog_browse_all:
-			catalog_show_locked = false
-		_fill_build_catalog()
-	)
-	overlay_body.add_child(browse)
-	if catalog_browse_all:
-		var locked := _button("Hide locked buildings" if catalog_show_locked else "Show locked buildings")
-		locked.pressed.connect(func() -> void:
-			catalog_show_locked = not catalog_show_locked
-			_fill_build_catalog()
-		)
-		overlay_body.add_child(locked)
 	_add_saved_plans_link(catalog_target)
 	if not from_landing:
 		var back := _button("Back to farm" if catalog_from_world else "Building overview")
@@ -3602,33 +3587,6 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		first.grab_focus()
 
 func _fill_build_landing() -> void:
-	if catalog_hub:
-		var entry := PanelContainer.new()
-		entry.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
-		overlay_body.add_child(entry)
-		var row := HBoxContainer.new()
-		entry.add_child(row)
-		var image := TextureRect.new()
-		image.texture = load("res://assets/build-workshop.png") as Texture2D
-		image.custom_minimum_size = Vector2(80,64)
-		image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		image.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(image)
-		var info := VBoxContainer.new()
-		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(info)
-		info.add_child(_catalog_label("Create crop products and design farm machines."))
-		var studio := _button("Open Studio")
-		studio.pressed.connect(func() -> void:
-			_close_workshop()
-			_open_workshop()
-		)
-		info.add_child(studio)
-		if career.level() < 2:
-			overlay_body.add_child(_catalog_label("Farm buildings unlock at level 2. Sell crops to level up."))
-			studio.grab_focus()
-			return
 	var free_slot := _first_free_build_slot()
 	if free_slot >= 0:
 		_fill_build_picker(true)
