@@ -4,6 +4,7 @@ import { isRewardedHintAdConfigured, requestOneHintReward } from '../services/re
 import RoverAssembler from './RoverAssembler';
 import RoverProgrammer from './RoverProgrammer';
 import BuildingArt from './BuildingArt';
+import ConstructionArt from './ConstructionArt';
 import BuildingOptions from './BuildingOptions';
 import { BUILD_MODULES } from '../game/buildingCatalog';
 import BlendWorkshop from './BlendWorkshop';
@@ -258,11 +259,19 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
     <Fence x={compact?151:220} y={compact?75:76} length={compact?248:350}/>
     {(compact?[[28,145],[411,148],[25,211],[410,267],[23,355],[412,385],[157,285],[279,338],[160,405]]:
       [[26,135],[203,55],[594,134],[24,205],[585,222],[40,325],[305,244],[420,300]]).map(([x,y])=><Meadow key={`${x}-${y}`} x={x} y={y}/>)}
-    {[...career.buildings].filter(b=>b.slot!==placement?.movingSlot).sort((a,b)=>yardCenter(a)[1]-yardCenter(b)[1]).map(b=><Interactive key={b.slot} x={projectYard(yardCenter(b))[0]} y={projectYard(yardCenter(b))[1]}
-      label={BUILDINGS[b.kind]?.name ?? 'Building'} onClick={()=>onBuilding(b.slot)} onFocus={()=>focusAt(...projectYard(yardCenter(b)))}>
-      <g transform={`scale(${b.rotation%2?-1:1} 1)`}><BuildingArt kind={b.kind} paint={b.paint} modules={b.modules}/></g>
-      {(b.days_left??0)>0 && <text y="-45" fontSize="10" textAnchor="middle" fill="#203829">Building</text>}
-    </Interactive>)}
+    {[...career.buildings].filter(b=>b.slot!==placement?.movingSlot).sort((a,b)=>yardCenter(a)[1]-yardCenter(b)[1]).map(b=>{
+      const building=(b.days_left??0)>0;
+      const remaining=Math.max(0,Number(b.ready_at??(Date.now()/1000+(b.days_left??0)*60))-Date.now()/1000);
+      const progress=1-remaining/(Math.max(1,Number(b.pending_level??1))*60);
+      return <Interactive key={b.slot} x={projectYard(yardCenter(b))[0]} y={projectYard(yardCenter(b))[1]}
+        label={`${BUILDINGS[b.kind]?.name ?? 'Building'}${building?', under construction':''}`} onClick={()=>onBuilding(b.slot)} onFocus={()=>focusAt(...projectYard(yardCenter(b)))}>
+        <rect x="-31" y="-57" width="62" height="81" rx="5" fill="transparent" pointerEvents="all"/>
+        <g transform={`scale(${b.rotation%2?-1:1} 1)`}>
+          {(!building || b.level>0) && <BuildingArt kind={b.kind} paint={b.paint} modules={b.modules}/>}
+        </g>
+        {building && <ConstructionArt progress={progress} remaining={remaining} upgrade={b.level>0}/>}
+      </Interactive>;
+    })}
     {career.plots.map((state,i)=>{
       const [x,y]=plotPosition(i);
       return <Interactive key={i} x={x} y={y}
@@ -336,7 +345,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       return [remaining%60000 || 60000];
     });
     if(!waits.length) return;
-    const timer=window.setTimeout(()=>setTick(n=>n+1),Math.min(...waits)+30);
+    const timer=window.setTimeout(()=>setTick(n=>n+1),Math.min(15000,...waits)+30);
     const resume=()=>{if(document.visibilityState==='visible') setTick(n=>n+1);};
     document.addEventListener('visibilitychange',resume);
     return ()=>{window.clearTimeout(timer);document.removeEventListener('visibilitychange',resume);};
@@ -363,11 +372,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     try {resolveShared(useLight);setSave(readShared());setNotice('Save choice applied.');}
     catch {setNotice('Browser storage is unavailable.');}
   }
-  function beginPlacement() {
+  function beginPlacement(draft={kind,paint,modules:parts,rotation:buildRotation}) {
     if(view.buildings.length>=4+2*Number(c.yard_expansions??0)) {setNotice('The yard is full. Expand it first.');return;}
-    const position=nearestYard(view.buildings,Number(c.yard_expansions??0)>0,buildRotation);
+    const position=nearestYard(view.buildings,Number(c.yard_expansions??0)>0,draft.rotation);
     if(!position) {setNotice('The yard is full. Expand it or move a building first.');return;}
-    setPlacement({kind,paint,modules:[...parts],rotation:buildRotation,position});
+    setKind(draft.kind);setPaint(draft.paint);setParts([...draft.modules]);setBuildRotation(draft.rotation);
+    setPlacement({...draft,modules:[...draft.modules],position});
     setSheet(null);setNotice('');
     window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));
   }
@@ -483,7 +493,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <p>Your previous lightweight village is available in its original save.</p>
         <button className={button} onClick={onLegacy}>Open previous village</button>
       </section>}
-      <div className="grid gap-3">
       <div ref={mapPanel} className="min-w-0"><FarmMap career={view} selected={selected} placement={placement}
         onPlacementPoint={position=>setPlacement(p=>p?{...p,position}:p)}
         onPlot={i=>{if(!save.conflict && save.available) tapPlot(i);}} onBuilding={slot=>{setBuildingSlot(slot);setSheet('build');}}/></div>
@@ -491,65 +500,75 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         const moving=placement.movingSlot!==undefined;
         const cost=moving?0:BUILDINGS[placement.kind].cost+placement.modules.reduce((n,m)=>n+(BUILD_MODULES[placement.kind][m]?.cost??0),0);
         const valid=yardValid(placement.position,placement.rotation,view.buildings,Number(c.yard_expansions??0)>0,placement.movingSlot??-1);
-        return <section className={panel+' order-2 grid gap-2'} aria-label="Place building on farm">
-          <h2 className="text-xl font-black">{moving?'Move':'Place'} {BUILDINGS[placement.kind].name}</h2>
-          <p className="text-sm">Tap the yard on the farm to move the preview, or use the arrows.</p>
+        return <section className="sticky bottom-0 z-[9] grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg" aria-label="Place building on farm">
+          <div className="flex items-center gap-2"><h2 className="min-w-0 flex-1 text-lg font-black">{moving?'Move':'Place'} {BUILDINGS[placement.kind].name}</h2>
+            <button className={primary} disabled={!valid || c.coins<cost || save.conflict || !save.available} onClick={()=>{
+              const action:FarmAction=placement.movingSlot!==undefined
+                ? {type:'move',slot:placement.movingSlot,position:placement.position,rotation:placement.rotation}
+                : {type:'build',kind:placement.kind,paint:placement.paint,modules:placement.modules,position:placement.position,rotation:placement.rotation};
+              if(act(action)) setPlacement(null);
+            }}>{moving?'Confirm move':`Build · ${cost} coins`}</button></div>
+          <div className="flex items-center gap-2"><p role="status" className="flex-1 text-sm">{!valid?'Choose a clear yard spot.':c.coins<cost?'Not enough coins.':'Tap the yard to position the preview.'}</p>
+            <button className={button} onClick={()=>setPlacement(p=>p?{...p,rotation:(p.rotation+1)%4}:p)}>Rotate</button></div>
+          <details><summary className="cursor-pointer text-sm font-bold">Position and options</summary>
+          <div className="mt-2 grid max-h-[40vh] gap-2 overflow-auto">
           <div className="flex flex-wrap gap-2">
             <button className={button} aria-label="Move left" onClick={()=>movePlacement(-1,0)}>←</button>
             <button className={button} aria-label="Move back" onClick={()=>movePlacement(0,-1)}>↑</button>
             <button className={button} aria-label="Move forward" onClick={()=>movePlacement(0,1)}>↓</button>
             <button className={button} aria-label="Move right" onClick={()=>movePlacement(1,0)}>→</button>
-            <button className={button} onClick={()=>setPlacement(p=>p?{...p,rotation:(p.rotation+1)%4}:p)}>Rotate {placement.rotation*90}°</button>
           </div>
-          <p role="status" className="text-sm">{valid?'Clear spot':'Outside the yard or overlapping another building.'}{!moving && ` · ${cost} coins`}</p>
-          <button className={primary} disabled={!valid || c.coins<cost || save.conflict || !save.available} onClick={()=>{
-            const action:FarmAction=placement.movingSlot!==undefined
-              ? {type:'move',slot:placement.movingSlot,position:placement.position,rotation:placement.rotation}
-              : {type:'build',kind:placement.kind,paint:placement.paint,modules:placement.modules,position:placement.position,rotation:placement.rotation};
-            if(act(action)) setPlacement(null);
-          }}>{moving?'Confirm move':`Start construction · ${cost} coins`}</button>
-          <button className={button} onClick={()=>{setBuildingSlot(placement.movingSlot??null);setPlacement(null);setSheet('build');}}>Cancel placement</button>
+          {!moving && <BuildingOptions kind={placement.kind} paint={placement.paint} parts={placement.modules} coins={c.coins}
+            disabled={false} onPaint={paint=>setPlacement(p=>p?{...p,paint}:p)}
+            onToggle={m=>setPlacement(p=>p?{...p,modules:p.modules.includes(m)?p.modules.filter(x=>x!==m):[...p.modules,m]}:p)}/>}
+          </div></details>
+          <button className="justify-self-start text-sm font-bold underline" onClick={()=>{setBuildingSlot(placement.movingSlot??null);setPlacement(null);setSheet('build');}}>Cancel</button>
         </section>;
       })() :
-      <section ref={actionPanel} className={panel+' min-w-0 scroll-mb-20'}>
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="mr-auto text-xl font-black">{marketAction?'Farm market':`Plot ${selected+1} · ${nice(state)}`}</h2>
-          {(hintUnlocked || hintAdsReady) && <button className={button} disabled={adBusy || save.conflict || !save.available}
-            onClick={()=>void getHint()}>{adBusy?'Opening ad…':hintUnlocked?'Show hint':'Watch ad · 1 hint'}</button>}
+      <section ref={actionPanel} className="sticky z-[9] min-w-0 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg"
+        style={{bottom:'calc(70px + env(safe-area-inset-bottom, 0px))'}} aria-label="Current farm action">
+        <div className="flex items-center gap-2">
+          <h2 className="min-w-0 flex-1 text-base font-black leading-tight sm:text-xl">{marketAction?'Farm market':`Plot ${selected+1} · ${nice(state)}`}</h2>
+          <button data-gamepad-initial-focus className={primary+' shrink-0 text-sm sm:text-base'} disabled={disabled || (state==='locked' && nextLocked<0)}
+            onClick={()=>{if(state==='locked' && selected!==nextLocked && !marketAction){setSelected(nextLocked);setNotice('');return;}
+              act(stranded?{type:'recover'}:action);}}>{stranded?'Claim supplies · +12':actionText}</button>
         </div>
-        {!marketAction && state==='empty' && <label className="mt-2 flex items-center gap-2">Seeds
-          <select className={button} value={c.selected_crop} onChange={e=>act({type:'crop',crop:Number(e.target.value)})}>
-            {CROPS.map((name,i)=><option key={name} value={i} disabled={level(c)<i+1}>{name}{level(c)<i+1?' · locked':''}</option>)}
-          </select></label>}
-        {(notice || state==='locked' || state==='watered') && <p className="my-2 text-sm" role="status">{notice || (state==='locked' ? `Level ${PLOT_LEVELS[selected]} · ${PLOT_COSTS[selected]} coins. Open plots in order.` : 'Advance the day to grow your crop.')}</p>}
-        {order && <p className="mb-2 text-sm font-semibold">Order: {c.crop_stock[String(order.crop)]??0}/{order.units} {CROPS[order.crop]} · due day {order.due}</p>}
-        <button data-gamepad-initial-focus className={primary+' w-full'} disabled={disabled || (state==='locked' && nextLocked<0)}
-          onClick={()=>{if(state==='locked' && selected!==nextLocked && !marketAction){setSelected(nextLocked);setNotice('');return;}
-            act(stranded?{type:'recover'}:action);}}>{stranded?'Claim starter supplies · +12 coins':actionText}</button>
-        {c.crates>0 && <button className={button+' mt-2 w-full'} onClick={()=>{setNotice('');setSheet('market');}}>Open crop market</button>}
-        {tasks.length>0 && <div className="mt-3 flex flex-wrap gap-2" aria-label="Farm tasks">
-          {tasks.map(t=><button key={t.work} className={button} disabled={!save.available || save.conflict}
-            onClick={()=>{setHint('');act({type:'work',work:t.work});}}>
-            {{harvest:'Harvest',water:'Water',plant:'Plant'}[t.work]} {t.indices.length} plots{t.cost?` · ${t.cost} coins`:''}
-          </button>)}
-        </div>}
-        {c.fleet_ids.length>0 && <details className="mt-3 rounded-xl bg-[#e0e8c8] p-3">
-          <summary className="cursor-pointer font-bold">Send a rover</summary>
-          <p className="mt-2 text-xs">Rovers programmed for daily work also run when you advance the day.</p>
-          <div className="mt-2 grid gap-2">{c.fleet_ids.flatMap(id=>(['plant','water','harvest'] as FarmWork[])
-            .filter(work=>roverCanWork(c,id,work) && workPlan(c,work).indices.length>0)
-            .map(work=>{const quote=roverWorkQuote(c,id,work);return <div key={`${id}-${work}`}>
-              <button className={button+' w-full'} disabled={save.conflict || !save.available || !quote.indices.length}
-                onClick={()=>act({type:'roverWork',id,work})}>
-                {c.designs.find(d=>d.id===id)?.name ?? 'Rover'} · {nice(work)}</button>
-              <p className="mt-1 text-xs">{quote.reason || `${quote.indices.length} plots · ${quote.fuelCost} fuel coins${quote.seedCost?` · ${quote.seedCost} seed coins`:''} · ~${quote.seconds}s route`}</p>
-            </div>; }))}</div>
-          {!c.fleet_ids.some(id=>(['plant','water','harvest'] as FarmWork[]).some(w=>roverCanWork(c,id,w) && workPlan(c,w).indices.length>0)) &&
-            <p className="mt-2 text-sm">No matching plots are ready.</p>}
+        {(notice || state==='locked' || state==='watered') && <p className="mt-1 text-sm" role="status">{notice || (state==='locked' ? `Level ${PLOT_LEVELS[selected]} · ${PLOT_COSTS[selected]} coins. Open plots in order.` : 'Advance the day to grow your crop.')}</p>}
+        {order && <p className="mt-1 text-sm font-semibold">Order: {c.crop_stock[String(order.crop)]??0}/{order.units} {CROPS[order.crop]} · due day {order.due}</p>}
+        {((!marketAction && state==='empty') || hintUnlocked || hintAdsReady || c.crates>0 || tasks.length>0 || c.fleet_ids.length>0 || hint) && <details className="mt-1">
+          <summary className="cursor-pointer text-sm font-bold text-[#536444]">Farm options</summary>
+          <div className="mt-2 grid max-h-[45vh] gap-2 overflow-auto">
+            {!marketAction && state==='empty' && <label className="flex items-center gap-2">Seeds
+              <select className={button} value={c.selected_crop} onChange={e=>act({type:'crop',crop:Number(e.target.value)})}>
+                {CROPS.map((name,i)=><option key={name} value={i} disabled={level(c)<i+1}>{name}{level(c)<i+1?' · locked':''}</option>)}
+              </select></label>}
+            {(hintUnlocked || hintAdsReady) && <button className={button} disabled={adBusy || save.conflict || !save.available}
+              onClick={()=>void getHint()}>{adBusy?'Opening ad…':hintUnlocked?'Show hint':'Watch ad · 1 hint'}</button>}
+            {c.crates>0 && <button className={button} onClick={()=>{setNotice('');setSheet('market');}}>Open crop market</button>}
+            {tasks.length>0 && <div className="flex flex-wrap gap-2" aria-label="Farm tasks">
+              {tasks.map(t=><button key={t.work} className={button} disabled={!save.available || save.conflict}
+                onClick={()=>{setHint('');act({type:'work',work:t.work});}}>
+                {{harvest:'Harvest',water:'Water',plant:'Plant'}[t.work]} {t.indices.length} plots{t.cost?` · ${t.cost} coins`:''}
+              </button>)}
+            </div>}
+            {c.fleet_ids.length>0 && <details className="rounded-xl bg-[#e0e8c8] p-3">
+              <summary className="cursor-pointer font-bold">Send a rover</summary>
+              <p className="mt-2 text-xs">Rovers programmed for daily work also run when you advance the day.</p>
+              <div className="mt-2 grid gap-2">{c.fleet_ids.flatMap(id=>(['plant','water','harvest'] as FarmWork[])
+                .filter(work=>roverCanWork(c,id,work) && workPlan(c,work).indices.length>0)
+                .map(work=>{const quote=roverWorkQuote(c,id,work);return <div key={`${id}-${work}`}>
+                  <button className={button+' w-full'} disabled={save.conflict || !save.available || !quote.indices.length}
+                    onClick={()=>act({type:'roverWork',id,work})}>
+                    {c.designs.find(d=>d.id===id)?.name ?? 'Rover'} · {nice(work)}</button>
+                  <p className="mt-1 text-xs">{quote.reason || `${quote.indices.length} plots · ${quote.fuelCost} fuel coins${quote.seedCost?` · ${quote.seedCost} seed coins`:''} · ~${quote.seconds}s route`}</p>
+                </div>; }))}</div>
+              {!c.fleet_ids.some(id=>(['plant','water','harvest'] as FarmWork[]).some(w=>roverCanWork(c,id,w) && workPlan(c,w).indices.length>0)) &&
+                <p className="mt-2 text-sm">No matching plots are ready.</p>}
+            </details>}
+            {hint && <p className="rounded-lg bg-[#e0e8c8] p-3" role="status">{hint}</p>}
+          </div>
         </details>}
-        {hint && <p className="mt-2 rounded-lg bg-[#e0e8c8] p-3" role="status">{hint}</p>}
       </section>}
-      </div>
       {!placement && <FarmDock crates={c.crates} onSelect={destination=>{
         setNotice('');setHint('');
         if(destination==='farm') mainPanel.current?.scrollTo({top:0});
@@ -615,7 +634,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <div className="grid gap-3"><svg viewBox="-45 -52 90 82" className="mx-auto h-24 w-28" aria-hidden="true"><BuildingArt kind="workshop"/></svg>
             <p>Build a produce workshop to mix crops into products and sell batches.</p>
             <p className="text-sm">Level 3 · 90 coins</p>
-            <button className={primary} disabled={level(c)<3} onClick={()=>{setKind('workshop');setParts([]);setBuildingSlot(null);setSheet('build');}}>
+            <button className={primary} disabled={level(c)<3} onClick={()=>{setBuildingSlot(null);beginPlacement({kind:'workshop',paint:'original',modules:[],rotation:0});}}>
               {level(c)<3?'Unlock at level 3':'Build workshop'}</button></div>)}
         {sheet==='build' && <div className="grid gap-3">
           {selectedBuilding && <div className={panel}>
@@ -642,13 +661,13 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             <div className="mt-2 grid gap-2">{c.build_plans.map((p,i)=><div key={p.name} className="flex flex-wrap items-center gap-2">
               <span className="mr-auto font-bold">{p.name}</span>
               <button className={button} disabled={level(c)<BUILDINGS[p.kind].level} onClick={()=>{
-                setKind(p.kind);setPaint(p.paint);setParts([...p.modules]);setBuildRotation(p.rotation);setPlanName(p.name);setBuildStep('place');
+                setPlanName(p.name);beginPlacement({kind:p.kind,paint:p.paint,modules:p.modules,rotation:p.rotation});
               }}>Load</button><button className={button} disabled={save.conflict} onClick={()=>act({type:'planDelete',index:i})}>Remove</button>
             </div>)}</div></details>}
           <div className="grid grid-cols-2 gap-2" aria-label="Choose a building">
             {(Object.entries(BUILDINGS) as [BuildingKind,typeof BUILDINGS[BuildingKind]][]).map(([id,b])=><button key={id}
-              className={'rounded-xl border-2 p-2 text-left disabled:opacity-50 '+(kind===id?'border-[#527648] bg-[#e0e8c8]':'border-[#c3d0ab] bg-[#fff8e2]')}
-              disabled={level(c)<b.level || save.conflict || !save.available} onClick={()=>{setKind(id);setParts([]);setPaint('original');setBuildRotation(0);setPlanName('');setBuildStep('place');}}>
+              className="rounded-xl border-2 border-[#c3d0ab] bg-[#fff8e2] p-2 text-left hover:border-[#527648] disabled:opacity-50"
+              disabled={level(c)<b.level || save.conflict || !save.available} onClick={()=>beginPlacement({kind:id,paint:'original',modules:[],rotation:0})}>
               <svg viewBox="-45 -52 90 82" className="mx-auto h-16 w-20" aria-hidden="true"><BuildingArt kind={id} paint={paint}/></svg>
               <span className="block font-black">{b.name}</span><span className="text-sm">{level(c)<b.level?`Level ${b.level}`:`${b.cost} coins`}</span>
               <span className="mt-1 block text-xs">{b.effect}</span>
@@ -671,7 +690,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </details>
           <button className={primary} disabled={save.conflict || !save.available || level(c)<BUILDINGS[kind].level ||
             c.coins<BUILDINGS[kind].cost+parts.reduce((n,p)=>n+(BUILD_MODULES[kind][p]?.cost??0),0)}
-            onClick={beginPlacement}>Place on farm →</button>
+            onClick={()=>beginPlacement()}>Place on farm →</button>
           {notice && <p role="status" className="text-sm">{notice}</p>}
           <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">Save this plan</summary>
             <label className="mt-2 grid gap-1">Plan name <input className="rounded-lg bg-white p-2" value={planName} maxLength={32} onChange={e=>setPlanName(e.target.value)}/></label>
