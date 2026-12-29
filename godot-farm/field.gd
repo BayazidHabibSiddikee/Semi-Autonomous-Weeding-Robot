@@ -6,6 +6,7 @@ const RoverParts := preload("res://rover_parts.gd")
 const Career := preload("res://farm_state.gd")
 const Buildings := preload("res://farm_buildings.gd")
 const Sensors := preload("res://farm_sensors.gd")
+const DriveStick := preload("res://drive_stick.gd")
 const BUILD_POS := [Vector3(-4.5,0,-6.25),Vector3(-1.5,0,-6.25),Vector3(1.5,0,-6.25),Vector3(4.5,0,-6.25),
 	Vector3(-4.5,0,-9.35),Vector3(-1.5,0,-9.35),Vector3(1.5,0,-9.35),Vector3(4.5,0,-9.35)]
 const BUILD_PART_BENEFITS := {
@@ -65,6 +66,7 @@ var workshop: Button
 var overlay: PanelContainer
 var overlay_body: VBoxContainer
 var drive_button: Button
+var practice_button: Button
 var program_button: Button
 var office_button: Button
 var forecast_button: Button
@@ -137,6 +139,12 @@ var rover_body: RigidBody3D
 var run_elapsed := 0.0
 var run_start := Vector3.ZERO
 var driving := false
+var manual_driving := false
+var manual_ui: Control
+var manual_ground: StaticBody3D
+var manual_stick: Control
+var manual_status: Label
+var manual_yaw := 0.0
 const ROVER_PARK := Vector3(-6.3,0.31,4.1)
 const FLEET_SPACING := 1.4
 var work_park := ROVER_PARK
@@ -4314,6 +4322,12 @@ func _open_workshop(show_landing: bool = true) -> void:
 		_start_drive()
 	)
 	footer.add_child(drive_button)
+	practice_button = _button("Manual practice")
+	practice_button.pressed.connect(func() -> void:
+		_close_workshop()
+		_start_manual_drive()
+	)
+	footer.add_child(practice_button)
 	_fill_workshop()
 	var first := _find_page_button(workshop_controls,"Make crop products") if studio_landing else null
 	if first == null:
@@ -5020,6 +5034,9 @@ func _render_workshop() -> void:
 		program_button.visible = not quick_builder and not program_editing
 	if is_instance_valid(drive_button):
 		drive_button.visible = not quick_builder and not program_editing
+	if is_instance_valid(practice_button):
+		practice_button.visible = not quick_builder and not program_editing
+		practice_button.disabled = not career.ready_rover()
 	if quick_builder and not program_editing:
 		if landing:
 			guide_status.hide()
@@ -5875,6 +5892,12 @@ func _fill_finished_machine(help: Label) -> void:
 			_start_drive()
 	)
 	workshop_controls.add_child(main)
+	var practice := _button("Practice steering")
+	practice.pressed.connect(func() -> void:
+		_close_workshop()
+		_start_manual_drive()
+	)
+	workshop_controls.add_child(practice)
 	var behavior := _button("Machine behavior")
 	behavior.pressed.connect(func() -> void:
 		program_from_quick = true
@@ -6612,6 +6635,10 @@ func _pan_camera_with_stick(stick: Vector2, delta: float) -> void:
 	_move_farm_focus((right*stick.x+down*stick.y)*delta*8.0*farm_zoom)
 
 func _input(event: InputEvent) -> void:
+	if manual_driving and event.is_action_pressed("ui_cancel"):
+		_end_manual_drive()
+		get_viewport().set_input_as_handled()
+		return
 	if _farm_shortcut(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -6954,8 +6981,120 @@ func _tick_farm_work(delta: float) -> void:
 		for wheel in work_wheels:
 			wheel.rotate_object_local(Vector3.UP,-work_speed*delta/0.14)
 
-func _start_drive(for_contract: bool = false) -> void:
-	if not career.ready_rover() or not career.valid_program() or driving:
+func _start_manual_drive() -> void:
+	if not career.ready_rover() or driving:
+		return
+	_start_drive(false,true)
+	if not driving:
+		return
+	manual_yaw = 0.0
+	# The normal test track is narrow. Practice also needs support on the yard.
+	manual_ground = StaticBody3D.new()
+	var floor_shape := CollisionShape3D.new()
+	var floor_box := BoxShape3D.new()
+	floor_box.size = Vector3(4.6,0.2,4.5)
+	floor_shape.shape = floor_box
+	manual_ground.add_child(floor_shape)
+	manual_ground.position = Vector3(-6.85,-0.081,4.55)
+	add_child(manual_ground)
+	manual_ui = Control.new()
+	manual_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(manual_ui)
+	manual_ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	manual_stick = DriveStick.new()
+	manual_ui.add_child(manual_stick)
+	manual_stick.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	manual_stick.offset_left = 14
+	manual_stick.offset_right = 150
+	manual_stick.offset_top = -156
+	manual_stick.offset_bottom = -20
+	var banner := PanelContainer.new()
+	banner.add_theme_stylebox_override("panel",_style(Color("#243c30"),12))
+	manual_ui.add_child(banner)
+	banner.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	banner.offset_left = 12
+	banner.offset_right = -12
+	banner.offset_top = 10
+	var row := HBoxContainer.new()
+	banner.add_child(row)
+	manual_status = Label.new()
+	manual_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	manual_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	manual_status.text = "Steer with WASD, gamepad or touch stick"
+	row.add_child(manual_status)
+	var exit := _button("End practice")
+	exit.pressed.connect(_end_manual_drive)
+	row.add_child(exit)
+	top_panel.hide()
+	bottom_panel.hide()
+	_update_hud("Manual practice")
+
+func _end_manual_drive() -> void:
+	if not manual_driving:
+		return
+	manual_driving = false
+	driving = false
+	camera_returning = true
+	wheel_instances.clear()
+	if is_instance_valid(rover_body):
+		rover_body.queue_free()
+		rover_body = null
+	if is_instance_valid(manual_ui):
+		manual_ui.queue_free()
+	if is_instance_valid(manual_ground):
+		manual_ground.queue_free()
+	manual_ground = null
+	manual_ui = null
+	manual_stick = null
+	manual_status = null
+	top_panel.show()
+	bottom_panel.show()
+	_refresh("Practice ended. Run a drive test to verify your design.")
+
+func _manual_input() -> Vector2:
+	var stick := Vector2.ZERO
+	if is_instance_valid(manual_stick):
+		stick = manual_stick.get("value")
+	if stick.length_squared() < 0.01:
+		stick = Vector2(
+			float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)),
+			float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) - float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)))
+	if stick.length_squared() < 0.01:
+		for device in Input.get_connected_joypads():
+			var axis := Vector2(Input.get_joy_axis(device,JOY_AXIS_LEFT_X),Input.get_joy_axis(device,JOY_AXIS_LEFT_Y))
+			if axis.length() > 0.18:
+				stick = axis
+				break
+	return stick.limit_length(1.0)
+
+func _tick_manual_drive(delta: float) -> void:
+	var stick := _manual_input()
+	var forward := Vector3(cos(manual_yaw),0,-sin(manual_yaw))
+	var velocity := rover_body.linear_velocity
+	var speed := velocity.dot(forward)
+	var lateral := Vector3(velocity.x,0,velocity.z) - forward*speed
+	var target := -stick.y*float(drive_profile.speed)
+	var grip := float(drive_profile.grip)*(1.0-soil_moisture*0.45)
+	var traction := rover_body.mass*9.81*grip/maxi(1,int(drive_profile.wheels))
+	var force := clampf((target-speed)*rover_body.mass*3.0,-minf(traction,float(drive_profile.force)),minf(traction,float(drive_profile.force)))
+	rover_body.apply_central_force(forward*force-lateral*rover_body.mass*minf(5.0,grip*8.0))
+	manual_yaw -= stick.x*clampf(speed/0.7,-1.0,1.0)*delta*1.9
+	rover_body.rotation.y = manual_yaw
+	# Keep practice in the open yard, away from plots and buildings.
+	var pos := rover_body.position
+	var bounded := Vector3(clampf(pos.x,-8.8,-4.9),pos.y,clampf(pos.z,2.6,6.5))
+	if bounded != pos:
+		rover_body.position = bounded
+		velocity.x = 0 if bounded.x != pos.x else velocity.x
+		velocity.z = 0 if bounded.z != pos.z else velocity.z
+		rover_body.linear_velocity = velocity
+	for wheel in wheel_instances:
+		wheel.rotate_object_local(Vector3.UP,-speed*delta/0.14)
+	if is_instance_valid(manual_status):
+		manual_status.text = "Practice · %.1f m/s · grip %.2f" % [absf(speed),grip]
+
+func _start_drive(for_contract: bool = false, manual: bool = false) -> void:
+	if not career.ready_rover() or (not manual and not career.valid_program()) or driving:
 		return
 	drive_for_contract = for_contract
 	_clear(rover_root)
@@ -6993,6 +7132,7 @@ func _start_drive(for_contract: bool = false) -> void:
 	detected = false
 	sensor_report = ""
 	driving = true
+	manual_driving = manual
 	_update_hud("Driving along the test track.")
 
 func _physics_process(delta: float) -> void:
@@ -7012,6 +7152,14 @@ func _physics_process(delta: float) -> void:
 		return
 	run_elapsed += delta
 	var blend := 1.0 - exp(-delta*4.0)
+	if manual_driving:
+		_tick_manual_drive(delta)
+		var manual_focus := rover_body.position
+		camera.position = camera.position.lerp(manual_focus+Vector3(5,7,9),blend)
+		camera.size = lerpf(camera.size,6.5,blend)
+		camera_look = manual_focus
+		camera.look_at(camera_look,Vector3.UP)
+		return
 	var focus := rover_body.position + Vector3(0.7,0,0)
 	camera.position = camera.position.lerp(focus+Vector3(5,7,9),blend)
 	camera.size = lerpf(camera.size,6.5,blend)
