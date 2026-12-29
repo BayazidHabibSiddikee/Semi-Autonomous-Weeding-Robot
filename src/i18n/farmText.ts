@@ -2,6 +2,7 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Add parts':'অংশ যোগ করুন','Find a clear spot':'খালি জায়গা খুঁজুন',
   'Build again':'আবার তৈরি করুন','Reuse a building from your yard.':'আপনার আঙিনার একটি ভবনের নকশা আবার ব্যবহার করুন।','Basic building':'সাধারণ ভবন',
   'Show whole farm':'পুরো খামার দেখান','Pan map':'মানচিত্র সরান','Move building':'ভবন সরান',
   'Pan / zoom':'সরান / বড় করুন','Done panning':'সরানো শেষ',

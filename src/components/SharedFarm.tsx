@@ -190,6 +190,8 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
   const pinching=useRef(false);
   const {zoom,cx,cy}=camera, w=width/zoom;
   const placing=!!placement;
+  const placementPosition=useRef(placement?.position);
+  placementPosition.current=placement?.position;
   const conditions=weather(career);
   const compactHeight=Math.max(390,Math.min(520,520-Math.max(0,760-viewportHeight)*1.35));
   const canvasHeight=starterView && !placing?Math.min(400,compactHeight):compact && !placing?compactHeight:height, h=canvasHeight/zoom;
@@ -263,7 +265,7 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
   useEffect(()=>{
     setPanPlacement(false);setPanMap(false);
     if(placing) {
-      const [x,y]=projectYard([0,-6.25]);
+      const [x,y]=projectYard(placementPosition.current ?? [0,-6.25]);
       setCamera(cameraAt(1.6,x,y,width,height));
     } else setCamera(homeView());
   },[placing,width,height,homeZoom]);
@@ -889,6 +891,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             }}>{moving?'Confirm move':`Build · ${cost} coins`}</button></div>
           <div className="flex items-center gap-2"><p role="status" className="flex-1 text-sm">{!valid?ft('Choose a clear yard spot.'):c.coins<cost?ft('Not enough coins.'):ft('Tap or drag in the yard to position the preview.')}</p>
             <button data-placement-rotate className={button} onClick={()=>{setPlanFeedback('');setPlacement(p=>p?{...p,rotation:(p.rotation+1)%4}:p);}}>Rotate</button></div>
+          {!valid && <button type="button" className={button+' justify-self-start'}
+            onClick={()=>setPlacement(p=>{
+              if(!p)return p;
+              const clear=nearestYard(view.buildings,Number(c.yard_expansions??0)>0,p.rotation,p.movingSlot??-1,p.position);
+              return clear?{...p,position:clear}:p;
+            })}>{ft('Find a clear spot')}</button>}
           <p className="controller-help text-xs text-[#536444]">{ft('Controller: stick / D-pad moves · A builds · X rotates · Y opens options · B cancels')}</p>
           {!moving && <details open={placementDesign} onToggle={e=>setPlacementDesign(e.currentTarget.open)} className="rounded-xl bg-[#e0e8c8] p-3">
             <summary className="cursor-pointer font-bold">{ft('Customize building')}
