@@ -1,6 +1,7 @@
 import rules from '../../godot-farm/farm_rules.json';
 import { isRoverPart, layoutIssue, layoutReady, partCost, starterLayout, type RoverPart } from './roverLayout';
 import { nearestYard, snapYard, yardValid, type YardPoint } from './farmYard';
+import { cleanBlocks, validBlocks, roverProfile, roverSignature, type Block, type Controller } from './roverProgram';
 
 export const SNAPSHOT = 'agrifarma-career-snapshot-v1';
 export const PENDING = 'agrifarma-career-pending-v1';
@@ -153,6 +154,8 @@ export function finishProjects(c: FarmCareer, now = Date.now()/1000) {
 }
 export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index: number } |
   { type: 'work'; work: FarmWork } |
+  { type: 'program'; id: number; blocks: Block[]; controller: Controller } |
+  { type: 'deploy' | 'recall'; id: number } | { type: 'roverWork'; id: number; work: FarmWork } |
   { type: 'blendMake' | 'blendRecipe'; name: string; mix: number[] } |
   { type: 'blendSell' | 'blendDelete'; index: number } |
   { type: 'day' | 'sell' | 'level' | 'recover' } | { type: 'crop'; crop: number } |
@@ -165,6 +168,26 @@ export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index
   { type: 'layout'; name: string; parts: RoverPart[]; editId?: number } |
   { type: 'design'; name: string; frame: number; drive: number; sensor: number; tool: number };
 export type FarmWork = 'plant' | 'water' | 'harvest';
+function checkedRover(value: unknown) {
+  if (!value || typeof value!=='object') return null;
+  const d=value as {assembly?:unknown;controller?:unknown;program?:unknown;verified?:unknown};
+  if (!Array.isArray(d.assembly) || !d.assembly.every(isRoverPart) || !layoutReady(d.assembly) ||
+    (d.controller!=='steady' && d.controller!=='eco')) return null;
+  const blocks=cleanBlocks(d.program), controller=d.controller;
+  if (!validBlocks(blocks) || roverProfile(d.assembly,controller).overloaded ||
+    d.verified!==roverSignature(d.assembly,controller,blocks)) return null;
+  return {assembly:d.assembly,controller,program:blocks,verified:d.verified};
+}
+export function deployedRover(c:FarmCareer,id:number) {
+  return c.fleet_ids.includes(id) ? checkedRover(c.fleet_snapshots[String(id)]) : null;
+}
+export function roverCanWork(c:FarmCareer,id:number,work:FarmWork):boolean {
+  const rover=deployedRover(c,id), tool={water:0,harvest:1,plant:2}[work];
+  return !!rover?.assembly.some(p=>p.category==='tool' && p.choice===tool);
+}
+export function designVerified(c:FarmCareer,id:number):boolean {
+  return !!checkedRover(c.designs.find(d=>d.id===id));
+}
 /** Quote the plots that can be worked now, in map order. Planting never exceeds the balance. */
 export function workPlan(c: FarmCareer, work: FarmWork): { indices: number[]; cost: number } {
   const indices: number[]=[];
@@ -186,6 +209,45 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
   const i = 'index' in action ? action.index : -1;
   if ('index' in action && (!Number.isInteger(i) || i < 0 || i >= 12)) return fail('Choose a valid item.');
   switch (action.type) {
+    case 'deploy': {
+      const design=c.designs.find(d=>d.id===action.id), rover=checkedRover(design);
+      if (!design || !rover) return fail('Pass the 3D drive test first.');
+      if (!c.fleet_ids.includes(action.id) && c.fleet_ids.length>=3) return fail('The farm already has three rovers.');
+      const updating=c.fleet_ids.includes(action.id);
+      if (!updating) c.fleet_ids.push(action.id);
+      c.fleet_snapshots[String(action.id)]={...rover,paint:design.paint??'slate'};
+      c.active_design_id=action.id; c.deployed_design_id=c.fleet_ids[0];
+      message=updating?'Rover updated.':'Rover deployed to the farm.'; break;
+    }
+    case 'recall':
+      if (!c.fleet_ids.includes(action.id)) return fail('Rover is not deployed.');
+      c.fleet_ids=c.fleet_ids.filter(id=>id!==action.id); delete c.fleet_snapshots[String(action.id)];
+      c.deployed_design_id=c.fleet_ids[0]??0; message='Rover returned to the studio.'; break;
+    case 'roverWork': {
+      if (!['plant','water','harvest'].includes(action.work) || !roverCanWork(c,action.id,action.work))
+        return fail('Deploy a rover with the matching tool first.');
+      const rover=deployedRover(c,action.id)!;
+      const lidar=rover.assembly.some(p=>p.category==='sensor' && p.choice===1);
+      const clarity=weather(c)===1 ? (lidar ? .92 : .65) : weather(c)===2 ? (lidar ? .97 : .90) : 1;
+      if (.93>(lidar?2:1.35)*clarity) return fail('Camera visibility is too low today. Try a lidar rover or advance the day.');
+      const plan=workPlan(c,action.work);
+      if (!plan.indices.length) return fail('No plots are ready for this rover.');
+      for(const index of plan.indices) {
+        const result=applyFarmAction(c,{type:action.work,index});
+        if(!result.changed) return fail(result.message);
+        Object.assign(c,result.data);
+      }
+      message=`Rover completed ${plan.indices.length} plots.`; break;
+    }
+    case 'program': {
+      const design=c.designs.find(d=>d.id===action.id);
+      if (!design || !layoutReady(design.assembly.filter(isRoverPart)) || design.assembly.some(p=>!isRoverPart(p)) ||
+        !['steady','eco'].includes(action.controller) || !validBlocks(action.blocks)) return fail('Choose a complete rover and valid program.');
+      const changed=JSON.stringify(cleanBlocks(design.program))!==JSON.stringify(action.blocks) || design.controller!==action.controller;
+      design.program=[...action.blocks]; design.controller=action.controller;
+      if (changed) design.verified='';
+      c.active_design_id=design.id; message='Program saved. Run the 3D drive test to verify changes.'; break;
+    }
     case 'blendMake':
     case 'blendRecipe': {
       if (!buildingLevel(c,'workshop')) return fail('Build a produce workshop first.');

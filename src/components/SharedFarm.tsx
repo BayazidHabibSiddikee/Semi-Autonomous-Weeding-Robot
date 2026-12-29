@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { requestOneHintReward } from '../services/rewardedHintAdService';
 import RoverAssembler from './RoverAssembler';
+import RoverProgrammer from './RoverProgrammer';
 import YardPicker from './YardPicker';
 import BuildingArt from './BuildingArt';
 import BlendWorkshop from './BlendWorkshop';
 import { yardCenter, yardMapPosition } from '../game/farmYard';
 import { isRoverPart, layoutIssue, starterLayout } from '../game/roverLayout';
 import { applyFarmAction, BUILDINGS, buildingLevel, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
-  readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan,
+  readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, roverCanWork,
   type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
 const button = 'min-h-11 rounded-xl bg-[#e5e9d6] px-4 py-2 font-bold text-[#203829] disabled:opacity-45';
@@ -83,7 +84,7 @@ function recommended(c:FarmCareer, selected:number): number {
 export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>void;onLearn:()=>void;onLegacy:()=>void}) {
   const [save,setSave]=useState(readShared);
   const [selected,setSelected]=useState(()=>recommended(save.data,0));
-  const [sheet,setSheet]=useState<'build'|'move'|'rover'|'blends'|'office'|'menu'|null>(null);
+  const [sheet,setSheet]=useState<'build'|'move'|'rover'|'program'|'blends'|'office'|'menu'|null>(null);
   const [kind,setKind]=useState<BuildingKind>('irrigation');
   const [paint,setPaint]=useState('original');
   const [parts,setParts]=useState<string[]>([]);
@@ -213,14 +214,25 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             {{harvest:'Harvest',water:'Water',plant:'Plant'}[t.work]} {t.indices.length} plots{t.cost?` · ${t.cost} coins`:''}
           </button>)}
         </div>}
+        {c.fleet_ids.length>0 && <details className="mt-3 rounded-xl bg-[#e0e8c8] p-3">
+          <summary className="cursor-pointer font-bold">Send a rover</summary>
+          <div className="mt-2 flex flex-wrap gap-2">{c.fleet_ids.flatMap(id=>(['plant','water','harvest'] as FarmWork[])
+            .filter(work=>roverCanWork(c,id,work) && workPlan(c,work).indices.length>0)
+            .map(work=><button key={`${id}-${work}`} className={button} disabled={save.conflict || !save.available}
+              onClick={()=>act({type:'roverWork',id,work})}>
+              {c.designs.find(d=>d.id===id)?.name ?? 'Rover'} · {nice(work)}</button>))}</div>
+          {!c.fleet_ids.some(id=>(['plant','water','harvest'] as FarmWork[]).some(w=>roverCanWork(c,id,w) && workPlan(c,w).indices.length>0)) &&
+            <p className="mt-2 text-sm">No matching plots are ready.</p>}
+        </details>}
         {hint && <p className="mt-2 rounded-lg bg-[#e0e8c8] p-3" role="status">{hint}</p>}
       </section>
       <dialog ref={dialog} onClose={()=>{setSheet(null);setBuildingSlot(null);}} className="m-auto max-h-[85vh] w-[min(94vw,540px)] overflow-auto rounded-2xl bg-[#f5f0dc] p-5 text-[#203829] backdrop:bg-black/50">
-        <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{sheet==='build'?'Farm buildings':sheet==='move'?'Move building':sheet==='rover'?'Design a rover':sheet==='blends'?'Produce workshop':sheet==='office'?'Farm office':'Farm menu'}</h2>
+        <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{sheet==='build'?'Farm buildings':sheet==='move'?'Move building':sheet==='rover'?'Design a rover':sheet==='program'?'Rover behavior':sheet==='blends'?'Produce workshop':sheet==='office'?'Farm office':'Farm menu'}</h2>
           <button className={button} onClick={()=>setSheet(null)}>Close</button></div>
         {sheet==='menu' && <div className="grid gap-2">
           <button className={primary} onClick={onPlay3D}>Open 3D farm</button>
           <button className={button} onClick={openRover}>Robot studio</button>
+          <button className={button} onClick={()=>setSheet('program')}>Rover programs</button>
           <button className={button} onClick={()=>setSheet('blends')}>Produce workshop</button>
           <button className={button} onClick={()=>setSheet('office')}>Farm office</button>
           <button className={button} onClick={onLearn}>Learning library</button>
@@ -285,7 +297,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           initialName={editable?.name ?? 'My rover'}
           initialParts={editable ? editable.assembly.filter(isRoverPart) : starterLayout()}
           initialEditId={editable?.id} coins={c.coins} disabled={save.conflict || !save.available}
-          onSave={(name,parts,editId)=>act({type:'layout',name,parts,editId})} onOpen3D={onPlay3D} />}
+          onSave={(name,parts,editId)=>act({type:'layout',name,parts,editId})} onOpen3D={onPlay3D}
+          onProgram={()=>{setNotice('');setSheet('program');}} />}
+        {sheet==='program' && <RoverProgrammer career={c} disabled={save.conflict || !save.available}
+          onSave={(id,blocks,controller)=>act({type:'program',id,blocks,controller})}
+          onFleet={(type,id)=>act({type,id})} onOpen3D={onPlay3D}/>}
         {notice && <p className="mt-3 rounded-lg bg-[#e0e8c8] p-2" role="status">{notice}</p>}
       </dialog>
     </div>

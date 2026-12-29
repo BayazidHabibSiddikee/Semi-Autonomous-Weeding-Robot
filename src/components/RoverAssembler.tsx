@@ -27,9 +27,9 @@ function Preview({parts}:{parts:RoverPart[]}) {
     })}
   </svg>;
 }
-export default function RoverAssembler({initialName,initialParts,initialEditId,coins,disabled,onSave,onOpen3D}: {
+export default function RoverAssembler({initialName,initialParts,initialEditId,coins,disabled,onSave,onOpen3D,onProgram}: {
   initialName:string; initialParts:RoverPart[]; initialEditId?:number; coins:number; disabled:boolean;
-  onSave:(name:string,parts:RoverPart[],editId?:number)=>boolean; onOpen3D:()=>void;
+  onSave:(name:string,parts:RoverPart[],editId?:number)=>boolean; onOpen3D:()=>void; onProgram:()=>void;
 }) {
   const [name,setName]=useState(initialName);
   const [parts,setParts]=useState<RoverPart[]>(()=>structuredClone(initialParts));
@@ -61,8 +61,9 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
     setCategory('frame');setRemoving(false);setCell({x:2,z:1});setMessage(starter?'Starter layout loaded.':'Start with the center frame.');
   };
   if(saved) return <div className="grid gap-3">
-    <p role="status" className="rounded-xl bg-[#e0e8c8] p-3">Rover draft saved. Open 3D to program and drive test it.</p>
-    <button className={active} onClick={onOpen3D}>Open 3D drive test</button>
+    <p role="status" className="rounded-xl bg-[#e0e8c8] p-3">Rover draft saved. Set its behavior or run a 3D drive test.</p>
+    <button className={active} onClick={onProgram}>Program rover</button>
+    <button className={btn} onClick={onOpen3D}>Open 3D drive test</button>
     <button className={btn} onClick={()=>{setSaved(false);startOver(true,true);}}>Design another rover</button>
   </div>;
   return <div className="grid gap-3">
