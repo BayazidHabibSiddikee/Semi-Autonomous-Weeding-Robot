@@ -22,6 +22,7 @@ import { PlayerLanguageSelect } from '../i18n/PlayerLanguage';
 import { useFarmText } from '../i18n/farmText';
 import BuildingOptions from './BuildingOptions';
 import BuildingPartPicker from './BuildingPartPicker';
+import BuildingDesigner from './BuildingDesigner';
 import { BUILD_MODULES, recentBuildDesigns } from '../game/buildingCatalog';
 import FarmMarket from './FarmMarket';
 import FarmPath from './FarmPath';
@@ -774,6 +775,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     finally {setAdBusy(false);}
   }
   const selectedBuilding=view.buildings.find(b=>b.slot===buildingSlot);
+  const recentDesigns=recentBuildDesigns(view.buildings,c.build_plans??[]);
   const buildingChoices=(Object.entries(BUILDINGS) as [BuildingKind,typeof BUILDINGS[BuildingKind]][])
     .map(([kind,spec])=>{
       const owned=view.buildings.some(b=>b.kind===kind);
@@ -1164,6 +1166,13 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             </div>
           </div>}
           {!selectedBuilding && <>
+          {buildPoint && <p className="text-sm text-[#536444]">{ft('Choose a building for this yard spot.')}</p>}
+          <BuildingDesigner kinds={availableBuildings.map(({kind})=>kind)} coins={c.coins}
+            suggested={suggestedBuilding} disabled={save.conflict || !save.available}
+            onPlace={(draft,name)=>beginPlacement(draft,name)}/>
+          {((c.build_plans?.length??0)>0 || recentDesigns.length>0) && <details className="rounded-xl bg-[#e0e8c8] p-3">
+          <summary className="cursor-pointer font-bold">{ft('Reuse a design')}</summary>
+          <div className="mt-3 grid gap-3">
           {!!c.build_plans?.length && <section className="grid gap-2" aria-label="My designs">
             <h3 className="font-black">My designs</h3>
             <div className="flex gap-2 overflow-x-auto pb-1">
@@ -1181,7 +1190,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               </div>)}</div>
             </details>
           </section>}
-          {(()=>{const recent=recentBuildDesigns(view.buildings,c.build_plans??[]);
+          {(()=>{const recent=recentDesigns;
             return recent.length>0 && <section className="grid gap-2" aria-label={ft('Build again')}>
               <div><h3 className="font-black">{ft('Build again')}</h3>
                 <p className="text-xs text-[#536444]">{ft('Reuse a building from your yard.')}</p></div>
@@ -1197,20 +1206,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
                 </button>;
               })}</div>
             </section>;})()}
-          <h3 className="font-black">{ft('New building')}</h3>
-          {buildPoint && <p className="text-sm text-[#536444]">{ft('Choose a building for this yard spot.')}</p>}
-          {!availableBuildings.length && <p className="text-sm">{ft('Farm buildings unlock at level 2.')}</p>}
-          <div className="grid grid-cols-2 gap-2" aria-label="Choose a building">
-            {availableBuildings.map(({kind:id,spec:b})=><button key={id}
-              className="rounded-xl border-2 border-[#c3d0ab] bg-[#fff8e2] p-2 text-left hover:border-[#527648] disabled:opacity-50"
-              disabled={level(c)<b.level || save.conflict || !save.available} onClick={()=>beginPlacement({kind:id,paint:'original',modules:[],rotation:0})}>
-              <svg viewBox="-45 -52 90 82" className="mx-auto h-16 w-20" aria-hidden="true"><BuildingArt kind={id}/></svg>
-              <span className="block font-black">{ft(b.name)}</span><span className="text-sm">{level(c)<b.level?`Level ${b.level}`:ft(`${b.cost} coins`)}</span>
-              {id===suggestedBuilding && <span className="mt-1 inline-block rounded-md bg-[#dce8bc] px-1 text-xs font-bold">{ft('Suggested')}</span>}
-              <span className="mt-1 block text-xs">{ft(BUILD_EFFECTS[id][0])}</span>
-              <span className="mt-2 block text-sm font-bold text-[#36543a]">{ft('Place building')} →</span>
-            </button>)}
-          </div>
+          </div></details>}
           {!!lockedBuildings.length && <details className="rounded-xl bg-[#e0e8c8] p-3">
             <summary className="cursor-pointer text-sm font-bold">{ft('Show locked buildings')}</summary>
             <div className="mt-2 grid gap-1">{lockedBuildings.map(({kind,spec})=><p key={kind} className="text-sm">
