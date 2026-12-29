@@ -1022,8 +1022,14 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const dayForecast=forecastCropDay(view);
   function tapPlot(i:number) {
     setBuildPoint(null);
-    // Watering and harvesting are free. Match the direct interaction in the
-    // Godot farm. Keep rover dispatch visible because it consumes fuel.
+    // Paid planting requires a second tap after selecting the plot. The
+    // selected plot exposes its price, just as in the 3D farm.
+    if(c.plots[i]==='empty' && selected===i && manualPlot && !save.conflict && save.available &&
+      (seedQuote(c,i)?.cost??Infinity)<=c.coins && !c.fleet_ids.some(id=>roverCanWork(c,id,'plant') &&
+        roverWorkQuote(c,id,'plant').indices.includes(i))) {
+      setHint('');setNotice('');act({type:'plant',index:i});return;
+    }
+    // Watering and harvesting are free. Keep rover dispatch visible because it consumes fuel.
     const freeWork=c.plots[i]==='planted'?'water':c.plots[i]==='ripe'?'harvest':null;
     const roverAvailable=freeWork && c.fleet_ids.some(id=>roverCanWork(c,id,freeWork) &&
       roverWorkQuote(c,id,freeWork).indices.includes(i));
@@ -1035,8 +1041,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     setBuildingSlot(null);setHint(''); setNotice(''); setSelected(i); setManualPlot(true);
     if(c.plots[i]==='empty' && (seedQuote(c,i)?.cost??Infinity)>c.coins)
       setNotice('Not enough coins for seeds. Sell crops to earn more.');
-    // Selecting a plot never spends coins. The action panel confirms the work.
-    window.requestAnimationFrame(()=>actionPanel.current?.scrollIntoView({block:'nearest'}));
+    // Keep the plot under the player's finger for the confirmation tap.
   }
   const brushState={plant:'empty',water:'planted',harvest:'ripe'} as const;
   const brushWorks=(['harvest','water','plant'] as FarmWork[]).filter(work=>c.plots.filter(p=>p===brushState[work]).length>=2);
@@ -1164,6 +1169,13 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <p>Your previous lightweight village is available in its original save.</p>
         <button className={button} onClick={onLegacy}>Open previous village</button>
       </section>}
+      {rank>=2 && !placement && !brush && !sheet && !buildPoint && buildingSlot===null && <div
+        className="flex items-center gap-2 rounded-xl bg-[#dce8bc] p-2 text-[#203829]">
+        <button type="button" className={button+' shrink-0'} onClick={()=>{setNotice('');setSheet('seeds');}}>
+          {ft('Seeds')} · {ft(CROPS[c.selected_crop])} ▾
+        </button>
+        <p className="text-xs font-bold text-[#536444]">{ft('Select a plot, then tap again to plant. Tap ripe crops to harvest.')}</p>
+      </div>}
       <div ref={mapPanel} className="min-w-0"><FarmMap career={view} selected={selected} selectedYard={buildPoint} placement={placement} brush={brush} brushPan={brushPan}
         onMoveBuilding={beginMove}
         workDisabled={save.conflict || !save.available}
