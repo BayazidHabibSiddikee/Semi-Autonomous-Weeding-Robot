@@ -360,6 +360,7 @@ var yard_markers_root: Node3D
 var placement_root := Node3D.new()
 var placement_grid: Node3D
 var placement_marker: Node3D
+var placement_route: MeshInstance3D
 var placement_model: Node3D
 var placement_model_key := ""
 var custom_slot := -1
@@ -7612,6 +7613,8 @@ func _draw_placement() -> void:
 		footprint.position.y = 0.025
 		footprint.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		placement_marker.add_child(footprint)
+		placement_route = Models.box(placement_root,Vector3.ONE,Vector3.ZERO,Models.material(Color("#eacb76"),0.9))
+		placement_route.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		for state in ["selected","invalid"]:
 			if not placement_tints.has(state):
 				var tint := StandardMaterial3D.new()
@@ -7620,6 +7623,15 @@ func _draw_placement() -> void:
 				tint.albedo_color = Color(0.53,0.82,0.32,0.30) if state == "selected" else Color(0.9,0.22,0.12,0.38)
 				placement_tints[state] = tint
 	var valid := career.yard_position_valid(build_position,build_rotation,build_source_slot if build_moving else -1)
+	var route_slot := career.yard_link_neighbor(build_kind,build_position,build_source_slot if build_moving else -1) if valid else -1
+	placement_route.visible = route_slot >= 0
+	if route_slot >= 0:
+		var destination: Vector2 = career.building_position(route_slot)
+		var delta := destination-build_position
+		var midpoint := (destination+build_position)*0.5
+		placement_route.position = Vector3(midpoint.x,0.012,midpoint.y)
+		placement_route.rotation.y = atan2(-delta.y,delta.x)
+		placement_route.scale = Vector3(delta.length(),0.018,0.13)
 	if is_instance_valid(build_undo):
 		build_undo.visible = not build_position_history.is_empty()
 	var total := 0 if build_moving else career.building_quote(build_kind,build_parts)
@@ -7704,6 +7716,7 @@ func _end_placement(note: String = "Placement cancelled.") -> void:
 	_clear(placement_root)
 	placement_grid = null
 	placement_marker = null
+	placement_route = null
 	placement_model = null
 	placement_model_key = ""
 	if is_instance_valid(build_ui):

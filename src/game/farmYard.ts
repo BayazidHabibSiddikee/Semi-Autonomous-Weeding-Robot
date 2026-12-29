@@ -13,6 +13,23 @@ export function logisticsNeighbor(buildings:LogisticsBuilding[], building:Logist
 export function workshopLinked(buildings:LogisticsBuilding[]):boolean {
   return buildings.some(b=>b.kind==='workshop' && !!logisticsNeighbor(buildings,b));
 }
+/** Irrigation and harvest buildings share a service route when adjacent. */
+export function serviceNeighbor(buildings:LogisticsBuilding[],building:LogisticsBuilding):LogisticsBuilding|undefined {
+  const other=building.kind==='irrigation'?'harvest':building.kind==='harvest'?'irrigation':null;
+  if(!other || building.level<1) return undefined;
+  const [x,z]=yardCenter(building);
+  return buildings.find(b=>b.slot!==building.slot && b.kind===other && b.level>0 &&
+    Math.hypot(yardCenter(b)[0]-x,yardCenter(b)[1]-z)<=LOGISTICS_DISTANCE);
+}
+export function fieldServiceLinked(buildings:LogisticsBuilding[]):boolean {
+  return buildings.some(b=>b.kind==='irrigation' && !!serviceNeighbor(buildings,b));
+}
+export function yardPartnerNeighbor(buildings:LogisticsBuilding[],building:LogisticsBuilding):LogisticsBuilding|undefined {
+  return logisticsNeighbor(buildings,building) ?? serviceNeighbor(buildings,building);
+}
+export function yardPartnerKind(kind:string):string|undefined {
+  return ({workshop:'silo',silo:'workshop',irrigation:'harvest',harvest:'irrigation'} as Record<string,string>)[kind];
+}
 
 const centers: YardPoint[] = [[-4.5,-6.25],[-1.5,-6.25],[1.5,-6.25],[4.5,-6.25],
   [-4.5,-9.35],[-1.5,-9.35],[1.5,-9.35],[4.5,-9.35]];
@@ -71,7 +88,7 @@ export function linkedYard(buildings:LogisticsBuilding[],kind:string,expanded:bo
   let best:YardPoint|null=null, distance=Infinity;
   for(const point of yardPositions()) {
     const candidate={kind,level:1,slot:ignore,rotation,position:point};
-    if(!yardValid(point,rotation,buildings,expanded,ignore) || !logisticsNeighbor(buildings,candidate)) continue;
+    if(!yardValid(point,rotation,buildings,expanded,ignore) || !yardPartnerNeighbor(buildings,candidate)) continue;
     const d=Math.hypot(point[0]-preferred[0],point[1]-preferred[1]);
     if(d<distance) {best=point;distance=d;}
   }
