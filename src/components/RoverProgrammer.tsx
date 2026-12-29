@@ -6,9 +6,10 @@ import { designVerified, type FarmCareer } from '../game/sharedFarm';
 const btn='min-h-11 rounded-xl bg-[#e5e9d6] px-3 py-2 font-bold text-[#203829] disabled:opacity-40';
 const primary=btn+' !bg-[#edc45e]';
 const presets:{name:string; detail:string; blocks:Block[]}[]=[
-  {name:'Scan and work',detail:'Drive to the target, scan, then use the fitted tool.',blocks:['drive','scan','work','stop']},
+  {name:'Daily work',detail:'After deployment, use the fitted tool when you advance the day.',blocks:['drive','scan','work','stop']},
   {name:'Pause and work',detail:'Pause after scanning before using the tool.',blocks:['drive','scan','wait','work','stop']},
   {name:'Pause before scan',detail:'Settle after driving, then scan and work.',blocks:['drive','wait','scan','work','stop']},
+  {name:'Manual dispatch',detail:'Drive and scan in the test. Send the rover to work yourself.',blocks:['drive','scan','stop']},
 ];
 type Design=FarmCareer['designs'][number];
 type Save=(id:number,blocks:Block[],controller:Controller)=>boolean;
@@ -63,6 +64,9 @@ function Editor({design,disabled,verified,deployed,onSave,onFleet,onOpen3D}: {de
       </div>
     </details>
     <p className="text-xs">{blocks.map(b=>BLOCK_NAMES[b]).join(' → ')}</p>
+    <p className="text-sm">{blocks.includes('work')
+      ?'Daily work is enabled in the lightweight farm. Dispatch uses fuel coins and needs adequate visibility.'
+      :'Daily work is off. You can send this rover manually from the farm.'}</p>
     {!valid && <p role="status">Drive before Scan, put Work after Scan, and finish with one Stop.</p>}
     {result && <div className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
       <svg viewBox="0 0 320 70" className="w-full rounded-lg bg-[#a9c58a]" role="img" aria-label="Estimated rover movement along the test track">

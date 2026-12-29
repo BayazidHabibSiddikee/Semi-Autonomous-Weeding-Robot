@@ -223,7 +223,7 @@ function checkedRover(value: unknown) {
   const blocks=cleanBlocks(d.program), controller=d.controller;
   if (!validBlocks(blocks) || roverProfile(d.assembly,controller).overloaded ||
     d.verified!==roverSignature(d.assembly,controller,blocks)) return null;
-  return {assembly:d.assembly,controller,program:blocks,verified:d.verified};
+  return {assembly:d.assembly,controller:controller as Controller,program:blocks,verified:d.verified};
 }
 export function deployedRover(c:FarmCareer,id:number) {
   return c.fleet_ids.includes(id) ? checkedRover(c.fleet_snapshots[String(id)]) : null;
@@ -247,6 +247,31 @@ export function workPlan(c: FarmCareer, work: FarmWork): { indices: number[]; co
     indices.push(i); cost+=price;
   }
   return {indices,cost};
+}
+/** Estimate one out-and-back route per plot using the deployed design and its saved program. */
+export function roverWorkQuote(c:FarmCareer,id:number,work:FarmWork) {
+  const rover=deployedRover(c,id);
+  const empty={indices:[] as number[],seedCost:0,fuelCost:0,seconds:0,reason:''};
+  if(!rover || !roverCanWork(c,id,work)) return {...empty,reason:'Deploy a rover with the matching tool.'};
+  const lidar=rover.assembly.some(p=>p.category==='sensor' && p.choice===1);
+  const w=weather(c), clarity=w===1 ? (lidar ? .92 : .65) : w===2 ? (lidar ? .97 : .90) : 1;
+  if(.93>(lidar?2:1.35)*clarity) return {...empty,reason:'Camera visibility is too low today.'};
+  const profile=roverProfile(rover.assembly,rover.controller), blocks=rover.program;
+  const drives=blocks.filter(b=>b==='drive').length;
+  const distance=3.5*(drives+1); // Include the return to the yard.
+  const traction=w===1?1.15:w===2?1.35:1;
+  const joules=profile.resistance*distance*traction+0.5*profile.mass*profile.speed**2*(drives+1);
+  const seconds=distance/profile.speed+blocks.filter(b=>b!=='drive' && b!=='stop').length*.6;
+  const indices:number[]=[];
+  let seedCost=0,fuelCost=0;
+  for(const index of workPlan(c,work).indices) {
+    const nextSeed=work==='plant' ? rules.crops[c.selected_crop].seed*rules.yield_units[index] : 0;
+    const nextFuel=Math.ceil(joules*(indices.length+1)/250);
+    if(seedCost+nextSeed+nextFuel>c.coins) continue;
+    indices.push(index);seedCost+=nextSeed;fuelCost=nextFuel;
+  }
+  return {indices,seedCost,fuelCost,seconds:Math.ceil(seconds*indices.length),
+    reason:indices.length?'':'No affordable plots are ready for this rover.'};
 }
 export function applyFarmAction(source: FarmCareer, action: FarmAction): { data: FarmCareer; message: string; changed: boolean } {
   const c = structuredClone(source); finishProjects(c);
@@ -321,18 +346,15 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
     case 'roverWork': {
       if (!['plant','water','harvest'].includes(action.work) || !roverCanWork(c,action.id,action.work))
         return fail('Deploy a rover with the matching tool first.');
-      const rover=deployedRover(c,action.id)!;
-      const lidar=rover.assembly.some(p=>p.category==='sensor' && p.choice===1);
-      const clarity=weather(c)===1 ? (lidar ? .92 : .65) : weather(c)===2 ? (lidar ? .97 : .90) : 1;
-      if (.93>(lidar?2:1.35)*clarity) return fail('Camera visibility is too low today. Try a lidar rover or advance the day.');
-      const plan=workPlan(c,action.work);
-      if (!plan.indices.length) return fail('No plots are ready for this rover.');
+      const plan=roverWorkQuote(c,action.id,action.work);
+      if (!plan.indices.length) return fail(plan.reason);
+      c.coins-=plan.fuelCost;
       for(const index of plan.indices) {
         const result=applyFarmAction(c,{type:action.work,index});
         if(!result.changed) return fail(result.message);
         Object.assign(c,result.data);
       }
-      message=`Rover completed ${plan.indices.length} plots.`; break;
+      message=`Rover completed ${plan.indices.length} plots · ${plan.fuelCost} coins fuel.`; break;
     }
     case 'program': {
       const design=c.designs.find(d=>d.id===action.id);
@@ -472,7 +494,23 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
         b.days_left = (b.days_left ?? 0)-1; b.ready_at = (b.ready_at ?? Date.now()/1000)-60;
         if (!b.days_left) { b.level = b.pending_level ?? b.level; b.pending_level = 0; b.project_paid = 0; delete b.ready_at; }
       }
-      finishProjects(c,Date.now()/1000); message = `Day advanced · ${cost} coins upkeep.`; break;
+      finishProjects(c,Date.now()/1000);
+      let automated=0, fuel=0;
+      for(const id of c.fleet_ids) {
+        const rover=deployedRover(c,id);
+        // An explicit Work block opts this rover into daily dispatch.
+        if(!rover?.program.includes('work')) continue;
+        const tool=rover.assembly.find(p=>p.category==='tool');
+        const work=(['water','harvest','plant'] as FarmWork[])[tool?.choice??-1];
+        if(!work) continue;
+        const plan=roverWorkQuote(c,id,work);
+        if(!plan.indices.length) continue;
+        const result=applyFarmAction(c,{type:'roverWork',id,work});
+        if(result.changed) {Object.assign(c,result.data);automated+=plan.indices.length;fuel+=plan.fuelCost;}
+      }
+      message = `Day advanced · ${cost} coins upkeep.`+
+        (automated ? ` Rovers worked ${automated} plots · ${fuel} fuel coins.` : '');
+      break;
     }
     case 'yard': {
       const count = Number(c.yard_expansions ?? 0), costs = [110,180];

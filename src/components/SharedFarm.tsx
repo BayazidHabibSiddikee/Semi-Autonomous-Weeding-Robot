@@ -13,7 +13,7 @@ import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, near
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, starterLayout } from '../game/roverLayout';
 import { applyFarmAction, BUILDINGS, BUILD_EFFECTS, buildingLevel, upgradeQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
-  readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, roverCanWork, farmExpenses, landUnits,
+  readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, roverCanWork, roverWorkQuote, farmExpenses, landUnits,
   type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
 const button = 'min-h-11 rounded-xl bg-[#e5e9d6] px-4 py-2 font-bold text-[#203829] disabled:opacity-45';
@@ -539,11 +539,15 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         </div>}
         {c.fleet_ids.length>0 && <details className="mt-3 rounded-xl bg-[#e0e8c8] p-3">
           <summary className="cursor-pointer font-bold">Send a rover</summary>
-          <div className="mt-2 flex flex-wrap gap-2">{c.fleet_ids.flatMap(id=>(['plant','water','harvest'] as FarmWork[])
+          <p className="mt-2 text-xs">Rovers programmed for daily work also run when you advance the day.</p>
+          <div className="mt-2 grid gap-2">{c.fleet_ids.flatMap(id=>(['plant','water','harvest'] as FarmWork[])
             .filter(work=>roverCanWork(c,id,work) && workPlan(c,work).indices.length>0)
-            .map(work=><button key={`${id}-${work}`} className={button} disabled={save.conflict || !save.available}
-              onClick={()=>act({type:'roverWork',id,work})}>
-              {c.designs.find(d=>d.id===id)?.name ?? 'Rover'} · {nice(work)}</button>))}</div>
+            .map(work=>{const quote=roverWorkQuote(c,id,work);return <div key={`${id}-${work}`}>
+              <button className={button+' w-full'} disabled={save.conflict || !save.available || !quote.indices.length}
+                onClick={()=>act({type:'roverWork',id,work})}>
+                {c.designs.find(d=>d.id===id)?.name ?? 'Rover'} · {nice(work)}</button>
+              <p className="mt-1 text-xs">{quote.reason || `${quote.indices.length} plots · ${quote.fuelCost} fuel coins${quote.seedCost?` · ${quote.seedCost} seed coins`:''} · ~${quote.seconds}s route`}</p>
+            </div>; }))}</div>
           {!c.fleet_ids.some(id=>(['plant','water','harvest'] as FarmWork[]).some(w=>roverCanWork(c,id,w) && workPlan(c,w).indices.length>0)) &&
             <p className="mt-2 text-sm">No matching plots are ready.</p>}
         </details>}
