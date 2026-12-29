@@ -122,6 +122,9 @@ var yard_palette: HBoxContainer
 var pinned_yard_button: Button
 var custom_yard_button: Button
 var yard_tools_row: HBoxContainer
+var building_tools_row: HBoxContainer
+var building_copy_button: Button
+var building_move_button: Button
 var yard_palette_buttons: Dictionary = {}
 var building_upgrade_button: Button
 var controller_device := -1
@@ -1770,6 +1773,65 @@ func _create_yard_palette(parent: Container) -> void:
 	catalog.tooltip_text = "Browse buildings, saved plans and yard management"
 	catalog.pressed.connect(_open_build_catalog.bind(-1,-1,false,null,true))
 	yard_tools_row.add_child(catalog)
+	# Layout actions stay on the farm when a building is selected.
+	building_tools_row = HBoxContainer.new()
+	building_tools_row.hide()
+	parent.add_child(building_tools_row)
+	building_move_button = _button("Move building")
+	building_move_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	building_move_button.pressed.connect(_move_selected_building)
+	building_tools_row.add_child(building_move_button)
+	building_copy_button = _button("Build copy")
+	building_copy_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	building_copy_button.pressed.connect(_copy_selected_building)
+	building_tools_row.add_child(building_copy_button)
+
+func _move_selected_building() -> void:
+	if selected_building_slot < 0 or driving or farm_working or is_instance_valid(overlay):
+		return
+	var index := career.slot_building(selected_building_slot)
+	if index >= 0:
+		_start_placement(str(career.buildings[index].kind),true,selected_building_slot)
+
+func _copy_selected_building() -> void:
+	if selected_building_slot < 0 or driving or farm_working or is_instance_valid(overlay):
+		return
+	var index := career.slot_building(selected_building_slot)
+	var slot := _first_free_build_slot()
+	if index < 0 or slot < 0 or career.builders_available() == 0:
+		return
+	var building: Dictionary = career.buildings[index]
+	if int(building.get("days_left",0)) > 0 or int(building.level) < 1:
+		return
+	var kind := str(building.kind)
+	var modules: Array = career.building_modules(building)
+	var rotation := int(building.rotation)
+	if career.coins < career.building_quote(kind,modules):
+		return
+	var point: Vector2 = career.available_yard_position(career.building_position(selected_building_slot),rotation)
+	if not career.yard_position_valid(point,rotation):
+		return
+	var title := str(building.get("name",""))
+	var plan := {"kind":kind,"modules":modules,"paint":str(building.get("paint","original")),
+		"rotation":rotation,"name":title.left(25) + " copy" if not title.is_empty() else ""}
+	_start_placement(kind,false,-1,slot,plan,point,false,false)
+
+func _update_building_tools() -> void:
+	if not is_instance_valid(building_tools_row):
+		return
+	var index := career.slot_building(selected_building_slot) if selected_building_slot >= 0 else -1
+	building_tools_row.visible = index >= 0 and not driving and not farm_working and not is_instance_valid(overlay) and build_kind.is_empty()
+	if not building_tools_row.visible:
+		return
+	var building: Dictionary = career.buildings[index]
+	var cost: int = career.building_quote(str(building.kind),career.building_modules(building))
+	var free_slot := _first_free_build_slot()
+	var point: Vector2 = career.available_yard_position(career.building_position(selected_building_slot),int(building.rotation)) if free_slot >= 0 else Vector2.ZERO
+	var clear: bool = free_slot >= 0 and career.yard_position_valid(point,int(building.rotation))
+	var pending := int(building.get("days_left",0)) > 0 or int(building.level) < 1
+	building_copy_button.text = "Build copy · %d" % cost
+	building_copy_button.disabled = pending or not clear or career.coins < cost or career.builders_available() == 0
+	building_copy_button.tooltip_text = "Finish construction first." if pending else ("Expand the yard for more space." if not clear else ("Builders are busy." if career.builders_available() == 0 else ("Need %d more coins." % (cost-career.coins) if career.coins < cost else "Place a copy with the same fittings and finish.")))
 
 func _design_at_yard_spot() -> void:
 	if selected_yard_slot < 0 or driving or farm_working or is_instance_valid(overlay):
@@ -3702,6 +3764,7 @@ func _update_hud(note: String = "") -> void:
 		hud_notice_until = Time.get_ticks_msec()+3500
 	yard_suggested_kind = ""
 	_update_yard_palette()
+	_update_building_tools()
 	if is_instance_valid(building_upgrade_button):
 		building_upgrade_button.hide()
 	if is_instance_valid(single_plot_button):
