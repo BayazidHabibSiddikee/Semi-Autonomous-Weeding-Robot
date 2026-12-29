@@ -514,6 +514,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [planName,setPlanName]=useState('');
   const [planFeedback,setPlanFeedback]=useState('');
   const [notice,setNotice]=useState('');
+  const [showInvestment,setShowInvestment]=useState(false);
   const [hint,setHint]=useState('');
   const [adBusy,setAdBusy]=useState(false);
   const [tick,setTick]=useState(0);
@@ -565,6 +566,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     if(!result.changed) return false;
     if(!writeShared(save,result.data)) {setSave(readShared());setNotice('The save changed in another tab. Review it before continuing.');return false;}
     setSave(readShared());
+    setShowInvestment(action.type==='sell' || action.type==='level' || action.type==='deliver');
     if(action.type!=='crop') {setSelected(recommended(result.data,selected));setManualPlot(false);}
     return true;
   }
@@ -668,6 +670,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     setNotice('');setHint('');actionPanel.current?.scrollIntoView({block:'center'});
   }
   const nextLocked=c.plots.indexOf('locked');
+  const expansionReady=nextLocked>=0 && c.sales>0 && level(c)>=PLOT_LEVELS[nextLocked] && c.coins>=PLOT_COSTS[nextLocked];
   const q=sale(c);
   const order=delivery(c);
   let productAction=false;
@@ -978,6 +981,13 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         {guidePrimary && <button className="mt-1 text-xs font-bold text-[#536444] underline" onClick={()=>setSheet('guide')}>
           {ft(`Farm guide · ${guide+1}/${GUIDE_STEPS.length}`)}
         </button>}
+        {showInvestment && expansionReady && !guidePrimary && !manualPlot && !readyLevel && <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl bg-[#e0e8c8] p-2">
+          <div className="min-w-0 flex-1 text-sm"><strong className="block">{ft('More land is available')}</strong>
+            <span>{ft('Open the next plot')} · {PLOT_COSTS[nextLocked]} {ft('coins')}</span></div>
+          <button className={button} disabled={save.conflict || !save.available}
+            onClick={()=>act({type:'expand',index:nextLocked})}>{ft('Expand farm')}</button>
+          <button className="px-2 py-2 text-sm font-bold underline" onClick={()=>setShowInvestment(false)}>{ft('Later')}</button>
+        </div>}
         {!guidePrimary && level(c)>=2 && brushWorks.length>0 && <button className="mt-2 rounded-lg bg-[#e0e8c8] px-3 py-2 text-sm font-bold"
           disabled={save.conflict || !save.available} onClick={()=>{
             setNotice('');setBrushPan(false);setBrush({work:brushWorks[0],indices:[]});
