@@ -83,6 +83,7 @@ var building_manage_button: Button
 var controller_device := -1
 var lesson_button: Button
 var single_plot_button: Button
+var tend_shortcut := false
 const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Open Studio","Test and deploy a rover"]
 const LESSON_HELP := [
 	"Tap Plant Tomato to prepare your first plot.",
@@ -1188,7 +1189,12 @@ func _create_hud() -> void:
 	single_plot_button.add_theme_font_size_override("font_size",15)
 	single_plot_button.tooltip_text = "Work only the selected plot"
 	single_plot_button.visible = false
-	single_plot_button.pressed.connect(func() -> void: _act(true))
+	single_plot_button.pressed.connect(func() -> void:
+		if tend_shortcut:
+			_tend_farm()
+		else:
+			_act(true)
+	)
 	status_row.add_child(single_plot_button)
 	lesson_button = _button("Guide")
 	lesson_button.add_theme_font_size_override("font_size",15)
@@ -2210,6 +2216,7 @@ func _batch_label(batch: Dictionary) -> String:
 func _update_hud(note: String = "") -> void:
 	if is_instance_valid(single_plot_button):
 		single_plot_button.hide()
+		tend_shortcut = false
 	if is_instance_valid(forecast_button):
 		forecast_button.text = "Day %d · %s" % [career.day,["Clear","Rain","Hot"][career.weather_for_day(career.day)]] if portrait else "Forecast"
 		forecast_button.disabled = driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty()
@@ -2347,8 +2354,26 @@ func _update_hud(note: String = "") -> void:
 	if not batch.is_empty():
 		action.text = _batch_label(batch)
 		if is_instance_valid(single_plot_button):
+			single_plot_button.text = "One plot"
+			single_plot_button.tooltip_text = "Work only the selected plot"
 			single_plot_button.visible = selected_yard_slot < 0 and selected_building_slot < 0
 			single_plot_button.disabled = busy
+	elif career.level() >= 2 and selected_yard_slot < 0 and selected_building_slot < 0 and not busy and not career.can_level_up() and not career.delivery_ready():
+		var shift := career.tend_plan()
+		var jobs := int(int(shift.harvest)>0)+int(int(shift.water)>0)+int(shift.seeds.size()>0)
+		if jobs > 1 and is_instance_valid(single_plot_button):
+			tend_shortcut = true
+			single_plot_button.text = "Tend farm"
+			single_plot_button.tooltip_text = "Harvest %d · Water %d · Plant %d · %d seed coins" % [shift.harvest,shift.water,shift.seeds.size(),shift.cost]
+			single_plot_button.show()
+			single_plot_button.disabled = false
+			message.text = single_plot_button.tooltip_text
+
+func _tend_farm() -> void:
+	var note := career.tend_farm()
+	career.save_game()
+	_focus_next_task(true)
+	_refresh(note)
 
 func _level_up() -> void:
 	if not career.can_level_up():
