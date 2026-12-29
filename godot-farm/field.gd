@@ -145,6 +145,7 @@ var layout_history: Array = []
 const LAYOUT_HISTORY_LIMIT := 16
 var yard_palette_buttons: Dictionary = {}
 var building_upgrade_button: Button
+var building_design_button: Button
 var controller_device := -1
 var lesson_button: Button
 var harvest_progress: HBoxContainer
@@ -1947,6 +1948,14 @@ func _create_hud() -> void:
 	building_upgrade_button.visible = false
 	building_upgrade_button.pressed.connect(_upgrade_selected_building)
 	buttons.add_child(building_upgrade_button)
+	building_design_button = _button("Design")
+	building_design_button.tooltip_text = "Change fittings and paint on this building"
+	building_design_button.hide()
+	building_design_button.pressed.connect(func() -> void:
+		if selected_building_slot >= 0 and not driving and not farm_working and pending_hint.is_empty():
+			_open_build_customization(selected_building_slot)
+	)
+	buttons.add_child(building_design_button)
 	building_manage_button = _button("Options")
 	building_manage_button.tooltip_text = "Move, upgrade, copy or sell this building"
 	building_manage_button.visible = false
@@ -4442,6 +4451,9 @@ func _update_hud(note: String = "") -> void:
 	_update_building_tools()
 	if is_instance_valid(building_upgrade_button):
 		building_upgrade_button.hide()
+	if is_instance_valid(building_design_button):
+		building_design_button.hide()
+		building_design_button.disabled = driving or farm_working or not pending_hint.is_empty()
 	if is_instance_valid(single_plot_button):
 		single_plot_button.hide()
 		tend_shortcut = false
@@ -4659,6 +4671,8 @@ func _update_hud(note: String = "") -> void:
 					action.text = "Upgrade · %d coins" % career.upgrade_cost(kind,selected_building_slot)
 				else:
 					action.text = "Customize building"
+			if not pending and current > 0 and not action.text.begins_with("Customize"):
+				building_design_button.show()
 			if not pending and current > 0 and current < 3 and career.level() >= current+2 and not action.text.begins_with("Upgrade"):
 				var cost := career.upgrade_cost(kind,selected_building_slot)
 				building_upgrade_button.text = "Upgrade info" if career.level() < current+2 else "Upgrade · %d" % cost
