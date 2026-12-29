@@ -1,0 +1,29 @@
+import { BUILD_MODULES } from '../game/buildingCatalog';
+import type { BuildingKind } from '../game/sharedFarm';
+import { useFarmText } from '../i18n/farmText';
+import { ModuleMark } from './BuildingArt';
+
+/** Quick choices for the yard preview. Each part changes the building's actual output. */
+export default function BuildingPartPicker({kind,parts,disabled,onToggle}: {
+  kind:BuildingKind;parts:string[];disabled:boolean;onToggle:(id:string)=>void;
+}) {
+  const ft=useFarmText();
+  const selected=Object.entries(BUILD_MODULES[kind]).filter(([id])=>parts.includes(id));
+  return <fieldset className="grid gap-1">
+    <legend className="text-sm font-black">{ft('Add a part (optional)')}</legend>
+    <div className="grid grid-cols-2 gap-2">
+      {Object.entries(BUILD_MODULES[kind]).map(([id,spec])=>{
+        const active=parts.includes(id);
+        return <button key={id} type="button" aria-pressed={active} disabled={disabled || (!active && parts.length>=2)}
+          className={'flex min-h-12 items-center gap-1 rounded-xl border-2 px-2 py-1 text-left text-sm disabled:opacity-50 '+
+            (active?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
+          onClick={()=>onToggle(id)}>
+          <svg viewBox="-20 -18 40 36" className="h-9 w-9 shrink-0" aria-hidden="true"><ModuleMark module={id}/></svg>
+          <span className="min-w-0"><strong className="block leading-tight">{ft(spec.name)}</strong>
+            <span className="text-xs">{active?ft('Added'):`+${spec.cost} ${ft('coins')}`}</span></span>
+        </button>;
+      })}
+    </div>
+    {selected.length>0 && <p className="text-xs text-[#536444]" role="status">{selected.map(([,spec])=>ft(spec.effect)).join(' ')}</p>}
+  </fieldset>;
+}

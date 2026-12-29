@@ -2,6 +2,8 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const bn:Record<string,string>={
+  'Add a part (optional)':'যন্ত্রাংশ যোগ করুন (ঐচ্ছিক)','Added':'যোগ করা হয়েছে',
+  'Change finish':'রং বদলান','coins':'কয়েন','Move':'সরান','Place':'স্থাপন করুন',
   'Farm':'খামার','Build':'তৈরি করুন','Market':'বাজার','Rovers':'রোভার','Menu':'মেনু',
   'Close':'বন্ধ করুন','Farm guide':'খামারের নির্দেশিকা','Show me':'দেখান',
   'Plant your first crop':'প্রথম ফসল লাগান','Water the crop':'ফসলে পানি দিন',

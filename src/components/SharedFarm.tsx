@@ -21,6 +21,7 @@ import ProjectControls from './ProjectControls';
 import { PlayerLanguageSelect } from '../i18n/PlayerLanguage';
 import { useFarmText } from '../i18n/farmText';
 import BuildingOptions from './BuildingOptions';
+import BuildingPartPicker from './BuildingPartPicker';
 import { BUILD_MODULES } from '../game/buildingCatalog';
 import FarmMarket from './FarmMarket';
 import FarmPath from './FarmPath';
@@ -691,7 +692,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         const valid=yardValid(placement.position,placement.rotation,view.buildings,Number(c.yard_expansions??0)>0,placement.movingSlot??-1);
         const existing=(c.build_plans??[]).findIndex(p=>p.name.toLowerCase()===planName.trim().toLowerCase());
         return <section data-gamepad-placement className="grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg" aria-label="Place building on farm">
-          <div className="flex items-center gap-2"><h2 className="min-w-0 flex-1 text-lg font-black">{moving?'Move':'Place'} {BUILDINGS[placement.kind].name}</h2>
+          <div className="flex items-center gap-2">
+            <svg viewBox="-45 -52 90 82" className="h-14 w-14 shrink-0 rounded-lg bg-[#dce8bc]" aria-hidden="true">
+              <BuildingArt kind={placement.kind} paint={placement.paint} modules={placement.modules}/>
+            </svg>
+            <h2 className="min-w-0 flex-1 text-lg font-black">{ft(moving?'Move':'Place')} {ft(BUILDINGS[placement.kind].name)}</h2>
             <button data-placement-confirm className={primary} disabled={!valid || c.coins<cost || save.conflict || !save.available} onClick={()=>{
               const action:FarmAction=placement.movingSlot!==undefined
                 ? {type:'move',slot:placement.movingSlot,position:placement.position,rotation:placement.rotation}
@@ -701,9 +706,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <div className="flex items-center gap-2"><p role="status" className="flex-1 text-sm">{!valid?ft('Choose a clear yard spot.'):c.coins<cost?ft('Not enough coins.'):ft('Tap or drag in the yard to position the preview.')}</p>
             <button data-placement-rotate className={button} onClick={()=>{setPlanFeedback('');setPlacement(p=>p?{...p,rotation:(p.rotation+1)%4}:p);}}>Rotate</button></div>
           <p className="controller-help text-xs text-[#536444]">{ft('Controller: stick / D-pad moves · A builds · X rotates · Y opens options · B cancels')}</p>
-          {!moving && <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">Customize building</summary>
+          {!moving && <BuildingPartPicker kind={placement.kind} parts={placement.modules} disabled={save.conflict || !save.available}
+            onToggle={m=>{setPlanFeedback('');setPlacement(p=>p?{...p,modules:p.modules.includes(m)?p.modules.filter(x=>x!==m):[...p.modules,m]}:p);}}/>}
+          {!moving && <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">{ft('Change finish')}</summary>
             <div className="mt-2 max-h-[40vh] overflow-auto">
-              <BuildingOptions kind={placement.kind} paint={placement.paint} parts={placement.modules} coins={c.coins}
+              <BuildingOptions kind={placement.kind} paint={placement.paint} parts={placement.modules} coins={c.coins} showParts={false}
                 disabled={false} onPaint={paint=>{setPlanFeedback('');setPlacement(p=>p?{...p,paint}:p);}}
                 onToggle={m=>{setPlanFeedback('');setPlacement(p=>p?{...p,modules:p.modules.includes(m)?p.modules.filter(x=>x!==m):[...p.modules,m]}:p);}}/>
             </div>

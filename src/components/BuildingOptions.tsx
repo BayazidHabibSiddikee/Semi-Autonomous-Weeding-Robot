@@ -3,8 +3,9 @@ import type { BuildingKind } from '../game/sharedFarm';
 import BuildingArt, { ModuleMark } from './BuildingArt';
 import { useFarmText } from '../i18n/farmText';
 
-export default function BuildingOptions({kind,paint,parts,editing=false,disabled,onPaint,onToggle}: {
+export default function BuildingOptions({kind,paint,parts,editing=false,showParts=true,disabled,onPaint,onToggle}: {
   kind:BuildingKind; paint:string; parts:string[]; coins:number; editing?:boolean; disabled:boolean;
+  showParts?:boolean;
   onPaint:(paint:string)=>void; onToggle:(module:string)=>void;
 }) {
   const ft=useFarmText();
@@ -18,7 +19,7 @@ export default function BuildingOptions({kind,paint,parts,editing=false,disabled
         className={'min-h-10 min-w-10 rounded-lg border-2 '+(paint===p?'border-[#203829]':'border-transparent')}
         style={{backgroundColor:swatches[p]}} onClick={()=>onPaint(p)}><span className="sr-only">{p}</span></button>)}
     </div></fieldset>
-    <fieldset className="grid gap-2"><legend className="mb-1 font-black">{ft('Parts')} · {parts.length}/2</legend>
+    {showParts && <fieldset className="grid gap-2"><legend className="mb-1 font-black">{ft('Parts')} · {parts.length}/2</legend>
       {Object.entries(BUILD_MODULES[kind]).map(([id,spec])=>{const fitted=parts.includes(id), refund=Math.floor(spec.cost/2);
         return <div key={id} className="flex items-center gap-2 rounded-xl bg-[#e0e8c8] p-2">
           <svg viewBox="-20 -18 40 36" className="h-10 w-12 shrink-0" aria-hidden="true"><ModuleMark module={id}/></svg>
@@ -28,6 +29,6 @@ export default function BuildingOptions({kind,paint,parts,editing=false,disabled
             {ft(fitted?(editing?`Remove +${refund}`:'Remove'):`Add ${spec.cost}`)}</button>
         </div>;
       })}
-    </fieldset>
+    </fieldset>}
   </div>;
 }
