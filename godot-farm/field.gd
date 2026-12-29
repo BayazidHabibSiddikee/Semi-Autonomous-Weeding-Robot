@@ -377,6 +377,7 @@ var catalog_show_locked := false
 var catalog_from_world := false
 var catalog_position: Variant = null
 var build_confirm: Button
+var build_repeat_button: Button
 var build_notice: Label
 var build_hint: Label
 var build_parts: Array = []
@@ -2767,7 +2768,7 @@ func _apply_layout() -> void:
 	if more_button.get_parent() != more_parent:
 		more_button.reparent(more_parent)
 	if is_instance_valid(build_ui):
-		build_ui.offset_top = -150 if portrait else -130
+		build_ui.offset_top = -195 if portrait else -130
 	if is_instance_valid(placement_drawer):
 		_fit_placement_drawer()
 	if is_instance_valid(overlay):
@@ -5641,7 +5642,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_ui.offset_left = 14
 	build_ui.offset_right = -14
 	build_ui.offset_bottom = -12
-	build_ui.offset_top = -150 if portrait else -130
+	build_ui.offset_top = -195 if portrait else -130
 	hud.add_child(build_ui)
 	var column := VBoxContainer.new()
 	build_ui.add_child(column)
@@ -5675,20 +5676,18 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	build_hint.add_theme_color_override("font_color",Color("#536444"))
 	column.add_child(build_hint)
-	var confirm_row := HBoxContainer.new()
+	var confirm_row: Container = HFlowContainer.new() if portrait else HBoxContainer.new()
 	column.add_child(confirm_row)
 	build_confirm = _button("Move" if moving else "Place")
 	build_confirm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	build_confirm.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	build_confirm.pressed.connect(func() -> void:
-		var note: String = career.place_building(build_kind,build_slot,build_rotation,build_moving,build_source_slot,build_parts,build_paint,build_position,build_name)
-		if note.ends_with("started. It will finish automatically.") or note == "Building moved.":
-			career.save_game()
-			_end_placement(note)
-		else:
-			build_notice.text = note
-	)
+	build_confirm.pressed.connect(_confirm_placement.bind(false))
 	confirm_row.add_child(build_confirm)
+	if not moving:
+		build_repeat_button = _button("Place + copy")
+		build_repeat_button.tooltip_text = "Start this building and position another copy of the same design"
+		build_repeat_button.pressed.connect(_confirm_placement.bind(true))
+		confirm_row.add_child(build_repeat_button)
 	var next := _button("Next spot")
 	next.tooltip_text = "Cycle through clear positions in the yard · Q / controller Y"
 	next.pressed.connect(_cycle_placement)
@@ -5972,6 +5971,33 @@ func _draw_yard_grid(parent: Node3D) -> void:
 	grid.mesh = yard_grid_meshes[expanded]
 	parent.add_child(grid)
 
+## Keep the same design in hand for another placement when space and funds allow.
+func _confirm_placement(repeat: bool) -> void:
+	if build_kind.is_empty() or build_confirm.disabled:
+		return
+	var kind := build_kind
+	var plan := {"kind":kind,"modules":build_parts.duplicate(),"paint":build_paint,
+		"rotation":build_rotation,"name":build_name}
+	var preferred := career.snap_yard(build_position+Vector2(2.5,0))
+	var note: String = career.place_building(kind,build_slot,build_rotation,build_moving,build_source_slot,build_parts,build_paint,build_position,build_name)
+	if not note.ends_with("started. It will finish automatically.") and note != "Building moved.":
+		build_notice.text = note
+		return
+	career.save_game()
+	if not repeat or build_moving:
+		_end_placement(note)
+		return
+	var slot := _first_free_build_slot()
+	var point: Vector2 = career.available_yard_position(preferred,int(plan.rotation))
+	if slot < 0 or not career.yard_position_valid(point,int(plan.rotation)):
+		_end_placement(note + " Expand the yard or clear space for another copy.")
+		return
+	if career.coins < career.building_quote(kind,plan.modules):
+		_end_placement(note + " Not enough coins for another copy.")
+		return
+	_end_placement(note)
+	_start_placement(kind,false,-1,slot,plan,point,false,false)
+
 func _draw_placement() -> void:
 	# Keep the preview meshes alive while dragging. Only the transform and
 	# validity marker change as the player moves across the yard.
@@ -6003,6 +6029,8 @@ func _draw_placement() -> void:
 	var affordable: bool = total >= 0 and career.coins >= total
 	var builder_free := build_moving or career.builders_available() > 0
 	build_confirm.disabled = not valid or not affordable or not builder_free
+	if is_instance_valid(build_repeat_button):
+		build_repeat_button.disabled = build_confirm.disabled
 	build_confirm.text = "Move building" if build_moving else "Place · %d coins" % total
 	build_notice.text = "%s%s" % [Career.BUILDINGS[build_kind].name," · Blocked" if not valid else ""]
 	if not valid:
@@ -6059,6 +6087,7 @@ func _end_placement(note: String = "Placement cancelled.") -> void:
 	placement_pad_edit = false
 	build_position_history.clear()
 	build_undo = null
+	build_repeat_button = null
 	preview_touch = -1
 	building_touch = -1
 	touch_build_slot = -1

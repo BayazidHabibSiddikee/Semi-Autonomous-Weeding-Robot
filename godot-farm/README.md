@@ -279,3 +279,6 @@ sales also lets you inspect the saved 3D design of a past sale.
 Rover frames, wheel treads, sensors and tools use shared procedural meshes
 in the workshop, on the farm and during drive tests. Each part type is cached
 once and reused across machines.
+During placement, **Place + copy** starts construction and keeps the same
+design ready for another yard spot. If builders are busy, the next preview
+waits until a builder is free. Space and coins are checked before each copy.
