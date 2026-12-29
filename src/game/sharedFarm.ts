@@ -102,6 +102,11 @@ export function upgradeQuote(c:FarmCareer,b:Building) {
   return {required,cost,unlocked:level(c)>=required,affordable:c.coins>=cost,effect:BUILD_EFFECTS[b.kind][b.level]};
 }
 export const landUnits = (c: FarmCareer) => c.plots.reduce((n,p,i) => n + (p === 'locked' ? 0 : rules.yield_units[i]), 0);
+export function seedQuote(c:FarmCareer,index:number,crop=c.selected_crop) {
+  const rule=rules.crops[crop];
+  return rule && Number.isInteger(index) && index>=0 && index<rules.yield_units.length
+    ? {cost:rule.seed*rules.yield_units[index],days:rule.days,level:rule.level} : null;
+}
 export function upkeep(c: FarmCareer): number {
   const rate = rules.regions[REGIONS.indexOf(c.region)];
   const base = (rate.daily + (c.day % 30 === 0 ? rate.monthly : 0)) * landUnits(c);
