@@ -248,7 +248,11 @@ func _ready() -> void:
 			window.addEventListener('message', function(e) {
 				if (e.origin !== location.origin || e.source !== parent || !e.data) return;
 				if (e.data.type === 'agrifarma-3d-open-workshop') {
-					window.__agriFarmCommand = 'workshop';
+					window.__agriFarmCommand = 'studio';
+				}
+				if (e.data.type === 'agrifarma-3d-open-panel' &&
+				    ['build','market','goals','studio','controls'].includes(e.data.panel)) {
+					window.__agriFarmCommand = e.data.panel;
 				}
 				if (e.data.type === 'agrifarma-3d-hint-result') {
 					window.__agriHintResult = e.data.earned ? e.data.id : -e.data.id;
@@ -1647,15 +1651,21 @@ func _process(delta: float) -> void:
 		web_command_poll += delta
 		if web_command_poll >= 0.3:
 			web_command_poll = 0.0
-			if not driving and not farm_working and pending_hint.is_empty():
-				var command: Variant = JavaScriptBridge.eval("window.__agriFarmCommand || ''",true)
-				if command == "workshop":
-					JavaScriptBridge.eval("window.__agriFarmCommand = ''",true)
-					if not build_kind.is_empty():
-						_end_placement()
+			var command: Variant = JavaScriptBridge.eval("window.__agriFarmCommand || ''",true)
+			if command in ["build","market","goals","studio","controls"]:
+				JavaScriptBridge.eval("window.__agriFarmCommand = ''",true)
+				if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty():
+					JavaScriptBridge.eval("parent.postMessage({type:'agrifarma-3d-navigation-status',busy:true},location.origin)",true)
+				else:
 					if is_instance_valid(overlay):
 						_close_workshop()
-					_open_workshop()
+					match command:
+						"build": _open_build_catalog()
+						"market": _open_market()
+						"goals": _open_goals()
+						"studio": _open_workshop()
+						"controls": _open_controls()
+					JavaScriptBridge.eval("parent.postMessage({type:'agrifarma-3d-navigation-status',busy:false},location.origin)",true)
 	if pending_hint.is_empty():
 		return
 	hint_wait += delta

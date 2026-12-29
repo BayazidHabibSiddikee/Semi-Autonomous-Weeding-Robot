@@ -8,6 +8,7 @@ export default function Farm3D({ onOpenLearn }: { onOpenLearn: () => void }) {
   const [loadError, setLoadError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [adStatus, setAdStatus] = useState('');
+  const [navigationStatus, setNavigationStatus] = useState('');
 
   useEffect(() => {
     const handled = new Set<number>();
@@ -19,6 +20,10 @@ export default function Farm3D({ onOpenLearn }: { onOpenLearn: () => void }) {
       if (!data || typeof data !== 'object' || !('type' in data)) return;
       if (data.type === 'agrifarma-3d-ready') { setLoaded(true); setLoadError(false); return; }
       if (data.type === 'agrifarma-3d-error') { setLoadError(true); return; }
+      if (data.type === 'agrifarma-3d-navigation-status') {
+        setNavigationStatus('busy' in data && data.busy ? 'Finish or cancel the current activity before opening another menu.' : '');
+        return;
+      }
       if (data.type !== 'agrifarma-3d-hint-request' || !('id' in data) || typeof data.id !== 'number' || !Number.isSafeInteger(data.id) || data.id < 1) return;
       const id = data.id;
       if (handled.has(id)) return;
@@ -49,14 +54,24 @@ export default function Farm3D({ onOpenLearn }: { onOpenLearn: () => void }) {
       <h2 id="farm-menu-title" className="mb-3 text-xl font-black">Farm menu</h2>
       <div className="flex flex-col gap-2">
         <button type="button" onClick={() => menu.current?.close()} className="min-h-11 rounded-xl bg-[#edc45e] px-4 font-bold">Resume farm</button>
-        <button type="button" disabled={!loaded} onClick={() => {
-          frame.current?.contentWindow?.postMessage({ type: 'agrifarma-3d-open-workshop' }, window.location.origin);
+        {([
+          ['build', 'Build'],
+          ['market', 'Market'],
+          ['goals', 'Farm goals'],
+          ['studio', 'Robot studio'],
+          ['controls', 'Controls'],
+        ] as const).map(([panel, label]) => <button key={panel} type="button" disabled={!loaded} onClick={() => {
+          frame.current?.contentWindow?.postMessage({ type: 'agrifarma-3d-open-panel', panel }, window.location.origin);
           menu.current?.close();
-        }} className="min-h-11 rounded-xl bg-[#e5e9d6] px-4 font-bold disabled:opacity-50">Rover workshop</button>
+        }} className="min-h-11 rounded-xl bg-[#e5e9d6] px-4 font-bold disabled:opacity-50">{label}</button>)}
         <button type="button" onClick={() => { menu.current?.close(); onOpenLearn(); }}
           className="min-h-11 rounded-xl bg-[#e5e9d6] px-4 font-bold">Learning library</button>
       </div>
     </dialog>
+    {navigationStatus && <div role="status" className="mb-1 flex items-center gap-2 rounded-lg bg-[#fff4c6] p-2 text-sm text-[#203b29]">
+      <span className="flex-1">{navigationStatus}</span>
+      <button type="button" onClick={() => setNavigationStatus('')} className="rounded px-2 font-bold" aria-label="Dismiss message">×</button>
+    </div>}
     {adStatus && <p role="status" className="mb-2 rounded-lg bg-[#fff4c6] p-2 text-sm text-[#203b29]">{adStatus}</p>}
     <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl bg-[#243c30]">
       {!loaded && <div role="status" className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-[#243c30] p-4 text-center text-white">
