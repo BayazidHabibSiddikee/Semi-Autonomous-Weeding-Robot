@@ -409,6 +409,9 @@ func set_plot_seed(index: int, crop: int) -> bool:
 	plot_seed_choices[str(index)] = crop
 	return true
 
+func clear_plot_seed(index: int) -> void:
+	plot_seed_choices.erase(str(index))
+
 func set_farm_seeds(crop: int) -> bool:
 	if not select_crop(crop):
 		return false

@@ -1442,7 +1442,7 @@ func _draw_plots() -> void:
 	expansion_root.visible = career.level() >= 4
 	industrial_root.visible = career.level() >= 7
 	# Selection and camera movement do not change the crop or soil meshes.
-	var geometry_key := str(career.plots,":",career.plot_crops,":",career.level(),":",
+	var geometry_key := str(career.plots,":",career.plot_crops,":",career.plot_seed_choices,":",career.level(),":",
 		career.weather_for_day(career.day),":",career.next_weather(),":",career.building_level("irrigation"),":",career.sales > 0)
 	if geometry_key == plot_geometry_key:
 		_draw_plot_selection()
@@ -1495,6 +1495,8 @@ func _draw_plots() -> void:
 					var corner := at+Vector3(side*1.36,0.025,end*1.30)
 					field_boards.append(Transform3D(Basis.from_scale(Vector3(0.12,0.19,0.12)),corner))
 					field_caps.append(Transform3D(Basis.from_scale(Vector3(0.13,0.025,0.13)),corner+Vector3.UP*0.10))
+			if state == "empty" and career.plot_seed_choices.has(str(i)):
+				_add_plot_plan_marker(at,career.crop_for_plot(i),lock_mat)
 			var surfaces := _plot_surfaces(state)
 			Models.box(plots_root,Vector3(2.7,0.12,2.6),at+Vector3(0,-0.045,0),surfaces[0])
 			var bank := MeshInstance3D.new()
@@ -1586,6 +1588,21 @@ func _draw_plots() -> void:
 		_instances(field_timber,field_boards,plots_root)
 		_instances(field_fastener,field_caps,plots_root,false)
 	_draw_plot_selection()
+
+## A small crop sign marks a plot with an individual seed plan.
+func _add_plot_plan_marker(at: Vector3, crop: int, timber: StandardMaterial3D) -> void:
+	var corner := at + Vector3(1.12,0,-1.12)
+	Models.box(plots_root,Vector3(0.055,0.42,0.055),corner+Vector3.UP*0.21,timber)
+	var icon := Sprite3D.new()
+	icon.texture = load("res://assets/crop-%s.png" % ["tomato","beans","rice"][crop]) as Texture2D
+	icon.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	# Keep the plan readable when the farm map is zoomed out.
+	icon.fixed_size = true
+	icon.pixel_size = 0.0009
+	icon.shaded = false
+	icon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	icon.position = corner+Vector3.UP*0.57
+	plots_root.add_child(icon)
 
 ## Rebuild only the small selection layer when the player changes plots.
 func _draw_plot_selection() -> void:
@@ -8311,6 +8328,15 @@ func _open_seed_picker(prefer_plot: bool = true) -> void:
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	intro.add_theme_color_override("font_color",Color("#536444"))
 	overlay_body.add_child(intro)
+	if for_plot and career.plot_seed_choices.has(str(selected)):
+		var reset := _button("Use farm default · %s" % Career.CROP_NAMES[career.selected_crop])
+		reset.pressed.connect(func() -> void:
+			career.clear_plot_seed(selected)
+			career.save_game()
+			_close_workshop()
+			_refresh("Plot %d now uses the farm default." % (selected+1))
+		)
+		overlay_body.add_child(reset)
 	var images := ["tomato","beans","rice"]
 	var first_choice: Button
 	for crop in range(Career.CROP_NAMES.size()):

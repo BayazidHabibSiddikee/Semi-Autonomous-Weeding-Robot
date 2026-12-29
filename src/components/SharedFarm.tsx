@@ -614,6 +614,11 @@ function FarmMap({career,selected,selectedBuildingSlot,selectedYard,previewUpgra
         <g key={state} className="farm-plot-change"><Plot state={state} selected={brush?brush.indices.includes(i):selectedBuildingSlot===null && selected===i} crop={career.plot_crops[i]} growthLeft={career.growth_left[i]} growthTotal={seedQuote(career,i,career.plot_crops[i])?.days??1} expandable={i===career.plots.indexOf('locked')}
           expansionCost={PLOT_COSTS[i]??0} requiredLevel={level(career)<PLOT_LEVELS[i]?PLOT_LEVELS[i]:0}
           canExpand={career.sales>0 && level(career)>=PLOT_LEVELS[i] && career.coins>=PLOT_COSTS[i]}/></g>
+        {state==='empty' && career.plot_seed_choices?.[String(i)]!==undefined &&
+          <g transform="translate(29 -20)" pointerEvents="none" aria-hidden="true">
+            <path d="M0 0 V12" stroke="#705136" strokeWidth="2"/>
+            <image href={[tomatoArt,beansArt,riceArt][cropForPlot(career,i)]} x="-10" y="-14" width="20" height="20"/>
+          </g>}
         {state!=='locked' && <g pointerEvents="none"><circle cy="31" r="8" fill="#304936" stroke="#e4c875" strokeWidth="1.5"/>
           <text y="35" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#fff7d9">{i+1}</text></g>}
         {!mark && work && !brush && !placement && <g transform="translate(35 -17)" pointerEvents="none" aria-hidden="true">
@@ -1704,6 +1709,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </div>}
           <p className="text-sm">{seedScope==='plot' && c.plots[selected]==='empty' && level(c)>=2
             ? 'Choose what this plot grows next.' : 'Choose the default crop for all plots. This clears individual plot choices.'}</p>
+          {seedScope==='plot' && c.plots[selected]==='empty' && level(c)>=2 &&
+            c.plot_seed_choices?.[String(selected)]!==undefined &&
+            <button className={button} disabled={save.conflict || !save.available}
+              onClick={()=>{if(act({type:'cropDefault',index:selected})) setSheet(null);}}>
+              Use farm default · {ft(CROPS[c.selected_crop])}</button>}
           {CROPS.map((name,i)=>{const quote=seedQuote(c,selected,i); if(!quote) return null;
             const forPlot=seedScope==='plot' && c.plots[selected]==='empty' && level(c)>=2;
             const current=forPlot?cropForPlot(c,selected):c.selected_crop;

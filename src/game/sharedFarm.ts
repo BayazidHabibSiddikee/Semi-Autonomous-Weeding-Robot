@@ -311,7 +311,7 @@ export function finishProjects(c: FarmCareer, now = Date.now()/1000) {
     } else b.days_left = Math.min(b.days_left ?? 0,Math.ceil((b.ready_at-now)/60));
   }
 }
-export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index: number } |
+export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand' | 'cropDefault'; index: number } |
   { type:'tend' } | { type:'buildingWork'; slot:number } |
   { type: 'work'; work: FarmWork; indices?:number[] } |
   { type: 'marketSell'; units: number[] } |
@@ -688,6 +688,10 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
     case 'recover':
       if (c.coins >= 5 || c.crates > 0 || c.plots.some(p=>['planted','watered','ripe'].includes(p))) return fail('Starter supplies are only available when you cannot continue.');
       c.coins += 12; message = 'Cooperative starter grant: 12 coins.'; break;
+    case 'cropDefault':
+      if(c.plots[i]!=='empty') return fail('Choose an empty plot.');
+      if(c.plot_seed_choices) delete c.plot_seed_choices[String(i)];
+      message='Plot now uses the farm default.'; break;
     case 'crop':
       if (!rules.crops[action.crop] || level(c) < rules.crops[action.crop].level) return fail('Crop is locked.');
       if(action.index!==undefined) {
