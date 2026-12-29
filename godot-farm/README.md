@@ -71,6 +71,13 @@ watered crops that still need another growth day. Check the forecast before
 watering or sending a rover. Rain and heat also change the scene lighting.
 Weather is simulated for gameplay and does not use live weather data.
 
+The crop market uses a repeating seven day price cycle on top of each region's
+base crop prices. Open Market while holding crates, or use More → Crop market
+to compare today and tomorrow. Sell a single crop or all crates. Quotes include
+current building bonuses, tax and debt repayment; tomorrow's estimate assumes
+those stay the same. Advancing the day still incurs farm expenses. The main
+Sell action sells all crates at today's price.
+
 New careers show an eight step guide from planting to deploying a rover.
 Steps advance when the corresponding action succeeds. Tap the guide to read
 the current step or hide it; Farm office can resume it. Existing saves without

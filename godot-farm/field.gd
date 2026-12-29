@@ -55,6 +55,7 @@ var camera_returning := false
 var wind_rotor: Node3D
 var wheel_instances: Array[MeshInstance3D] = []
 var more_button: Button
+var market_button: Button
 var next_plot_button: Button
 var controller_device := -1
 var lesson_button: Button
@@ -892,6 +893,10 @@ func _create_hud() -> void:
 	workshop.tooltip_text = "Robot studio · R / controller Y"
 	workshop.pressed.connect(_open_workshop)
 	buttons.add_child(workshop)
+	market_button = _button("Market")
+	market_button.tooltip_text = "Compare crop prices and sell selected crops"
+	market_button.pressed.connect(_open_market)
+	buttons.add_child(market_button)
 	next_plot_button = _button("Next plot")
 	next_plot_button.tooltip_text = "Next open plot · Q / right shoulder"
 	next_plot_button.pressed.connect(_cycle_open_plot)
@@ -914,6 +919,12 @@ func _open_more() -> void:
 		return
 	overlay.anchor_top = 0.52 if portrait else 0.30
 	overlay.anchor_bottom = 0.96 if portrait else 0.72
+	var market := _button("Crop market")
+	market.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_market()
+	)
+	overlay_body.add_child(market)
 
 	if not _batch_action().is_empty():
 		var single := _button("Work plot %d only" % (selected+1))
@@ -952,6 +963,53 @@ func _open_forecast() -> void:
 		overlay_body.add_child(label)
 	overlay_body.add_child(_catalog_label("Rain waters all planted plots on day advance. Hot weather dries crops that still need another day. Water them again to continue."))
 	overlay_body.add_child(_catalog_label("Game forecast for %s · repeating regional weather cycle." % career.region))
+
+func _open_market() -> void:
+	if _open_panel("Crop market"):
+		_fill_market()
+
+func _fill_market() -> void:
+	_clear(overlay_body)
+	overlay_body.add_child(_catalog_label("%s · Day %d. Prices follow a repeating game cycle." % [career.region,career.day]))
+	var total: Dictionary = career.sale_quote()
+	if int(total.count) > 0:
+		var sell_all := _button("Sell all · %d coins" % int(total.net))
+		sell_all.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		sell_all.pressed.connect(func() -> void: _sell_from_market())
+		overlay_body.add_child(sell_all)
+		overlay_body.add_child(_catalog_label("All crates: %d gross · %d tax · %d debt." % [int(total.gross),int(total.tax),int(total.repayment)]))
+	for crop in range(Career.CROP_NAMES.size()):
+		var card := VBoxContainer.new()
+		card.add_theme_constant_override("separation",4)
+		overlay_body.add_child(card)
+		var title := Label.new()
+		title.text = Career.CROP_NAMES[crop]
+		title.add_theme_font_size_override("font_size",20)
+		title.add_theme_color_override("font_color",Color("#203829"))
+		card.add_child(title)
+		card.add_child(_catalog_label("Per crate before bonuses and tax: %.1f today · %.1f tomorrow" % [career.market_unit_price(crop),career.market_unit_price(crop,career.day+1)]))
+		var quote: Dictionary = career.sale_quote(crop)
+		if int(quote.count) > 0:
+			var tomorrow: Dictionary = career.sale_quote(crop,career.day+1)
+			card.add_child(_catalog_label("Stored: %d · Receive %d today · Est. %d tomorrow" % [int(quote.count),int(quote.net),int(tomorrow.net)]))
+			var sell_crop := _button("Sell %s · %d coins" % [Career.CROP_NAMES[crop],int(quote.net)])
+			sell_crop.pressed.connect(func() -> void: _sell_from_market(crop))
+			card.add_child(sell_crop)
+	overlay_body.add_child(_catalog_label("Estimates use current buildings and debt. Advancing the day also incurs farm expenses."))
+
+func _sell_from_market(crop: int = -1) -> void:
+	var note: String = career.sell(crop)
+	career.save_game()
+	if career.crates == 0:
+		_close_workshop()
+		_focus_next_task(true)
+		_refresh(note)
+	else:
+		_refresh(note)
+		_fill_market()
+		var first := _find_page_button(overlay_body,"")
+		if first != null:
+			first.grab_focus()
 
 func _open_controls() -> void:
 	if not _open_panel("Farm controls"):
@@ -1213,12 +1271,15 @@ func _update_hud(note: String = "") -> void:
 		workshop.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),12))
 	var crop_label := " · " + str(Career.CROP_NAMES[int(career.plot_crops[selected])]) if state in ["planted","watered","ripe"] else ""
 	instruction.text = "Plot %d  •  %s%s" % [selected+1,state.capitalize(),crop_label]
-	message.text = note if not note.is_empty() else (LESSON_NUDGES[career.lesson_step] if show_lesson and career.lesson_step < LESSON_NUDGES.size() else _plot_tip(state))
+	message.text = _plot_tip(state) if career.crates > 0 else (note if not note.is_empty() else (LESSON_NUDGES[career.lesson_step] if show_lesson and career.lesson_step < LESSON_NUDGES.size() else _plot_tip(state)))
 	var busy := driving or farm_working or not pending_hint.is_empty()
 	action.disabled = busy and not farm_working
 	if is_instance_valid(reset_view_button):
 		reset_view_button.disabled = busy
 	workshop.disabled = busy
+	if is_instance_valid(market_button):
+		market_button.visible = career.crates > 0
+		market_button.disabled = busy or not build_kind.is_empty()
 	if is_instance_valid(next_plot_button):
 		next_plot_button.visible = career.open_plots() > 1
 		next_plot_button.disabled = busy
@@ -1271,7 +1332,8 @@ func _update_hud(note: String = "") -> void:
 
 func _plot_tip(state: String) -> String:
 	if career.crates > 0:
-		return "Market sale includes regional tax."
+		var quote := career.sale_quote()
+		return "Sell all for %d coins after tax and debt. Compare in Market." % int(quote.net)
 	match state:
 		"empty":
 			var crop: Dictionary = career.crop_rule(career.selected_crop)
@@ -2332,13 +2394,12 @@ func _open_seed_picker() -> void:
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	intro.add_theme_color_override("font_color",Color("#536444"))
 	overlay_body.add_child(intro)
-	var zone := Career.REGIONS.find(career.region)
 	for crop in range(Career.CROP_NAMES.size()):
 		var rule: Dictionary = career.crop_rule(crop)
 		var card := VBoxContainer.new()
 		overlay_body.add_child(card)
 		var detail := Label.new()
-		var price := float(career.region_rates().crate)*float(rule.prices[zone])/100.0
+		var price: float = career.market_unit_price(crop)
 		detail.text = "%s · %d coins per land unit · %d day(s) · %.1f coins per crate" % [Career.CROP_NAMES[crop],int(rule.seed),int(rule.days),price]
 		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		detail.add_theme_color_override("font_color",Color("#203829"))

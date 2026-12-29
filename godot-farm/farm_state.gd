@@ -32,6 +32,7 @@ const BUILD_SECONDS_PER_DAY := 60
 const REGIONS := ["Bangladesh","India","Netherlands"]
 const WEATHER_NAMES := ["Clear","Rain","Hot and dry"]
 const WEATHER_CYCLE := [[0,0,1,0,2,1,0],[0,2,0,1,0,2,1],[0,1,0,0,1,0,1]]
+const MARKET_CYCLE := [[100,95,90,105,110,100,105],[100,105,110,100,95,90,105],[100,95,100,110,115,105,90]]
 const RAIN := 1
 const HOT := 2
 const PAINTS := ["slate","leaf","ochre","clay"]
@@ -245,6 +246,22 @@ func weather_for_day(day_number: int) -> int:
 func next_weather() -> int:
 	return weather_for_day(day+1)
 
+## Simulated weekly price movement, applied to the regional crop price.
+func market_percent(crop: int, on_day: int = -1) -> int:
+	var cycle: Array = rules.get("market",MARKET_CYCLE)
+	if crop < 0 or crop >= MARKET_CYCLE.size():
+		return 100
+	if crop >= cycle.size() or not cycle[crop] is Array or cycle[crop].size() != 7:
+		cycle = MARKET_CYCLE
+	return clampi(int(cycle[crop][posmod((day if on_day < 0 else on_day)-1,7)]),50,150)
+
+func market_price_numerator(crop: int, on_day: int = -1) -> int:
+	var zone := maxi(0,REGIONS.find(region))
+	return int(region_rates().crate) * int(crop_rule(crop).prices[zone]) * market_percent(crop,on_day)
+
+func market_unit_price(crop: int, on_day: int = -1) -> float:
+	return float(market_price_numerator(crop,on_day)) / 10000.0
+
 func crop_rule(crop: int) -> Dictionary:
 	return rules.crops[clampi(crop,0,CROP_NAMES.size()-1)]
 
@@ -414,36 +431,51 @@ func harvest(index: int) -> String:
 	crates += amount
 	return "Harvest stored. Sell your crates at the market."
 
-func sell() -> String:
-	if crates < 1:
-		return "Harvest a crop first."
-	var count := crates
-	var rates: Dictionary = region_rates()
+## Quotes include silo bonuses, tax and debt repayment. A future quote assumes
+## the same buildings and debt; advancing a day can change both.
+func sale_quote(crop: int = -1, on_day: int = -1) -> Dictionary:
+	var empty := {"count":0,"gross":0,"tax":0,"repayment":0,"net":0}
+	if crates <= 0 or crop < -1 or crop >= CROP_NAMES.size():
+		return empty
+	var remaining := crates
+	var count := 0
 	var gross := 0
-	var remaining := count
-	var zone := REGIONS.find(region)
-	for crop in range(CROP_NAMES.size()):
-		var units := mini(remaining,maxi(0,int(crop_stock.get(str(crop),0))))
-		var percent := int(crop_rule(crop).prices[zone])
-		gross += floori(float(units*int(rates.crate)*percent)/100.0)
+	for index in range(CROP_NAMES.size()):
+		var units := mini(remaining,maxi(0,int(crop_stock.get(str(index),0))))
 		remaining -= units
-	# Older saves and legacy machine inventory may contain untyped crates.
-	gross += remaining*int(rates.crate)
-	crop_stock.clear()
+		if crop >= 0 and index != crop:
+			continue
+		count += units
+		gross += floori(float(units*market_price_numerator(index,on_day))/10000.0)
+	# Legacy inventories can contain crates without a crop type.
+	if crop < 0:
+		count += remaining
+		gross += floori(float(remaining*market_price_numerator(0,on_day))/10000.0)
 	var silo_bonus := 0.0
 	for building in buildings:
 		if building.kind == "silo" and int(building.level) > 0:
 			silo_bonus += 0.05 + 0.05 * int(building.level)
 	silo_bonus += 0.03 * module_count(["sorter","dryer"])
 	gross += floori(float(gross)*minf(0.50,silo_bonus))
-	var tax := int(ceil(float(gross) * float(rates.tax) / 100.0))
+	var tax := ceili(float(gross)*float(region_rates().tax)/100.0)
 	var repayment := mini(debt,int((gross-tax)/2))
-	debt -= repayment
-	crates = 0
-	coins += gross - tax - repayment
+	return {"count":count,"gross":gross,"tax":tax,"repayment":repayment,"net":gross-tax-repayment}
+
+func sell(crop: int = -1) -> String:
+	var quote := sale_quote(crop)
+	var count := int(quote.count)
+	if count < 1:
+		return "Harvest a crop first."
+	if crop < 0:
+		crop_stock.clear()
+	else:
+		crop_stock[str(crop)] = maxi(0,int(crop_stock.get(str(crop),0))-count)
+	crates -= count
+	debt -= int(quote.repayment)
+	coins += int(quote.net)
 	sales += count
 	lesson_event("sell")
-	return "Sold %d crate(s): +%d coins after %d tax and %d debt." % [count,gross-tax-repayment,tax,repayment]
+	return "Sold %d crate(s): +%d coins after %d tax and %d debt." % [count,quote.net,quote.tax,quote.repayment]
 
 func unlock(index: int) -> String:
 	if plots[index] != "locked":
