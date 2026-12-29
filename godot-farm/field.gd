@@ -15,6 +15,9 @@ const HUD_SUN := preload("res://assets/ui-sun.svg")
 const HUD_RAIN := preload("res://assets/ui-rain.svg")
 const TASK_WATER := preload("res://assets/task-water.svg")
 const TASK_HARVEST := preload("res://assets/task-harvest.svg")
+const TASK_PRODUCT := preload("res://assets/task-product.svg")
+const TASK_BADGE_OFFSET := Vector3(1.02,0.88,0.88)
+const PRODUCT_BADGE_HEIGHT := 2.18
 const FITTING_ICONS := {
 	"solar":preload("res://assets/fitting-solar.svg"), "tank":preload("res://assets/fitting-tank.svg"),
 	"conveyor":preload("res://assets/fitting-conveyor.svg"), "sorter":preload("res://assets/fitting-sorter.svg"),
@@ -1298,7 +1301,7 @@ func _draw_plots() -> void:
 			badge.pixel_size = 0.0095
 			badge.shaded = false
 			badge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			badge.position = at+Vector3(1.02,0.88,0.88)
+			badge.position = at+TASK_BADGE_OFFSET
 			plots_root.add_child(badge)
 		if state == "locked" and i == next_locked:
 			var label := Label3D.new()
@@ -4436,6 +4439,14 @@ func _select_world_point(point_in_view: Vector2) -> void:
 		return
 	if plot_group_mode:
 		return
+	var product_slot := _product_badge_at_screen(point_in_view)
+	if product_slot >= 0:
+		_select_building(product_slot)
+		return
+	var badge_plot := _task_badge_at_screen(point_in_view)
+	if badge_plot >= 0:
+		_tap_plot(badge_plot)
+		return
 	for fleet_index in range(career.fleet_ids.size()):
 		var id := int(career.fleet_ids[fleet_index])
 		var park := _fleet_park(fleet_index)
@@ -4474,6 +4485,48 @@ func _select_world_point(point_in_view: Vector2) -> void:
 		if absf(delta.x) <= 1.4 and absf(delta.z) <= 1.35:
 			_tap_plot(i)
 			return
+
+## Match the visible billboard rather than its ground projection, especially on touch.
+func _task_badge_at_screen(screen: Vector2) -> int:
+	if not is_instance_valid(camera):
+		return -1
+	var best := -1
+	var distance := INF
+	for index in range(_visible_plot_count()):
+		var state: String = career.plots[index]
+		if state != "ripe" and not (state == "planted" and career.building_level("irrigation") < 2 and career.next_weather() != Career.RAIN):
+			continue
+		var world: Vector3 = PLOT_POS[index]+TASK_BADGE_OFFSET
+		if camera.is_position_behind(world):
+			continue
+		var center := camera.unproject_position(world)
+		var edge := camera.unproject_position(world+camera.global_basis.x*0.30)
+		var radius := clampf(center.distance_to(edge),18.0,36.0)
+		var d := center.distance_to(screen)
+		if d <= radius and d < distance:
+			best = index
+			distance = d
+	return best
+
+## The workshop queue is shared; its first completed workshop shows the badge.
+func _product_badge_slot() -> int:
+	if _ready_blend_orders() <= 0:
+		return -1
+	for item in career.buildings:
+		if str(item.kind) == "workshop" and int(item.get("days_left",0)) == 0 and int(item.get("level",0)) > 0:
+			return int(item.slot)
+	return -1
+
+func _product_badge_at_screen(screen: Vector2) -> int:
+	var slot := _product_badge_slot()
+	if slot < 0 or not is_instance_valid(camera):
+		return -1
+	var world := _yard_world(career.building_position(slot))+Vector3.UP*PRODUCT_BADGE_HEIGHT
+	if camera.is_position_behind(world):
+		return -1
+	var center := camera.unproject_position(world)
+	var edge := camera.unproject_position(world+camera.global_basis.x*0.30)
+	return slot if center.distance_to(screen) <= clampf(center.distance_to(edge),18.0,36.0) else -1
 
 ## Free field work happens on the plot. Paid planting stays on the action bar
 ## until the selected plot and seed price are visible.
@@ -4676,16 +4729,14 @@ func _tap_plot(index: int) -> void:
 		if _can_rover_work(0):
 			_start_farm_work(0,index)
 			return
-		if not career.has_farm_machine("pump"):
-			_quick_field_work(index,true)
-			return
+		_quick_field_work(index,true)
+		return
 	if state == "ripe":
 		if _can_rover_work(1):
 			_start_farm_work(1,index)
 			return
-		if not career.has_farm_machine("harvester"):
-			_quick_field_work(index,false)
-			return
+		_quick_field_work(index,false)
+		return
 	_refresh()
 
 func _quick_field_work(index: int, watering: bool) -> void:
@@ -4863,15 +4914,25 @@ func _draw_buildings() -> void:
 			displayed_production = true
 			if ready < career.blend_jobs.size():
 				production_rotors.append(Buildings.add_production_vent(model))
-			var status := Label3D.new()
-			status.text = "Collect" if ready > 0 else "Producing"
-			status.font_size = 30
-			status.pixel_size = 0.009
-			status.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-			status.modulate = Color("#edc45e") if ready > 0 else Color("#c1d69a")
-			status.outline_modulate = Color("#34432d")
-			status.position = model.position+Vector3.UP*1.95
-			building_root.add_child(status)
+			if ready > 0:
+				var badge := Sprite3D.new()
+				badge.texture = TASK_PRODUCT
+				badge.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+				badge.pixel_size = 0.0095
+				badge.shaded = false
+				badge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				badge.position = model.position+Vector3.UP*PRODUCT_BADGE_HEIGHT
+				building_root.add_child(badge)
+			else:
+				var status := Label3D.new()
+				status.text = "Producing"
+				status.font_size = 30
+				status.pixel_size = 0.009
+				status.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+				status.modulate = Color("#c1d69a")
+				status.outline_modulate = Color("#34432d")
+				status.position = model.position+Vector3.UP*1.95
+				building_root.add_child(status)
 		var building_name := str(item.get("name",""))
 		if not building_name.is_empty():
 			var name_tag := Label3D.new()
