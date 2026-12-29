@@ -222,6 +222,8 @@ var button_row: HBoxContainer
 var action_column: VBoxContainer
 var hud_details_button: Button
 var hud_details_open := false
+var plot_tools_open := false
+var plot_tools_button: Button
 var hud_notice_until := 0
 var hud_notice_text := ""
 var hud_fit_tick := 1.0
@@ -1970,6 +1972,16 @@ func _create_hud() -> void:
 		_fit_farm_hud()
 	)
 	status_row.add_child(hud_details_button)
+	plot_tools_button = _button("Plot tools")
+	plot_tools_button.add_theme_font_size_override("font_size",15)
+	plot_tools_button.tooltip_text = "Choose seeds or select several plots"
+	plot_tools_button.hide()
+	plot_tools_button.pressed.connect(func() -> void:
+		plot_tools_open = not plot_tools_open
+		_update_hud()
+		_fit_farm_hud()
+	)
+	status_row.add_child(plot_tools_button)
 	single_plot_button = _button("One plot")
 	single_plot_button.add_theme_font_size_override("font_size",15)
 	single_plot_button.tooltip_text = "Work only the selected plot"
@@ -4323,6 +4335,8 @@ func _next_locked() -> int:
 ## Choose the next useful task after a completed action. Tapping the world
 ## still selects any plot directly; this never performs a task for the player.
 func _select_plot(index: int) -> void:
+	if selected != index:
+		plot_tools_open = false
 	# Suggested tasks stay actionable on the map after the previous task ends.
 	manual_plot_selection = false
 	plot_quick_requested = index >= 0 and index < career.plots.size() and career.plots[index] in ["empty","watered","locked"]
@@ -4558,6 +4572,8 @@ func _update_hud(note: String = "") -> void:
 		building_upgrade_button.hide()
 	if is_instance_valid(next_plot_button):
 		next_plot_button.hide()
+	if is_instance_valid(plot_tools_button):
+		plot_tools_button.hide()
 	if is_instance_valid(building_design_button):
 		building_design_button.hide()
 		building_design_button.disabled = driving or farm_working or not pending_hint.is_empty()
@@ -4655,8 +4671,14 @@ func _update_hud(note: String = "") -> void:
 		building_manage_button.text = "Options"
 		building_manage_button.tooltip_text = "Move, upgrade, copy or sell this building"
 		building_manage_button.disabled = busy
+	var seed_tools := career.level() >= 2 and state == "empty" and selected_yard_slot < 0 and selected_building_slot < 0 and not career.can_level_up() and not career.delivery_ready()
+	var work_count: int = career.plots.count("empty") + career.plots.count("planted") + career.plots.count("ripe")
+	var group_tools := career.level() >= 2 and work_count >= 2 and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not overview_active
+	if is_instance_valid(plot_tools_button):
+		plot_tools_button.visible = portrait and (seed_tools or group_tools) and not plot_group_mode and not overview_active and not busy and build_kind.is_empty()
+		plot_tools_button.text = "Less" if plot_tools_open else "Plot tools"
 	if is_instance_valid(seeds_button):
-		seeds_button.visible = career.level() >= 2 and state == "empty" and selected_yard_slot < 0 and selected_building_slot < 0 and not career.can_level_up() and not career.delivery_ready()
+		seeds_button.visible = seed_tools and (not portrait or plot_tools_open)
 		seeds_button.text = "Seeds · %s" % Career.CROP_NAMES[career.crop_for_plot(selected)]
 		seeds_button.disabled = busy or not build_kind.is_empty()
 	action.disabled = busy and not farm_working
@@ -4670,8 +4692,7 @@ func _update_hud(note: String = "") -> void:
 		market_button.tooltip_text = "Compare prices and reserve crops" if keep_options else "Sell all crops at today's price after tax and debt. Tap coins to compare prices."
 		market_button.disabled = busy or not build_kind.is_empty()
 	if is_instance_valid(next_plot_button):
-		var work_count: int = career.plots.count("empty") + career.plots.count("planted") + career.plots.count("ripe")
-		next_plot_button.visible = career.level() >= 2 and work_count >= 2 and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not overview_active
+		next_plot_button.visible = group_tools and (not portrait or plot_tools_open)
 		next_plot_button.disabled = busy or not build_kind.is_empty()
 	office_button.disabled = busy or not build_kind.is_empty()
 	build_button.disabled = busy or not build_kind.is_empty()
@@ -5935,6 +5956,8 @@ func _tap_plot(index: int) -> void:
 		_refresh()
 		return
 	var already_selected := selected == index and selected_yard_slot < 0
+	if not already_selected:
+		plot_tools_open = false
 	manual_plot_selection = true
 	plot_quick_batch = false
 	plot_caption_dirty = true
