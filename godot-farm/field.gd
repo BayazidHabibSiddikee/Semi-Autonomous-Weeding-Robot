@@ -231,6 +231,7 @@ var catalog_focus := -1
 var catalog_target := -1
 var catalog_manage := false
 var catalog_browse := false
+var catalog_from_world := false
 var build_confirm: Button
 var build_notice: Label
 var build_hint: Label
@@ -2363,6 +2364,10 @@ func _select_world_point(point_in_view: Vector2) -> void:
 			var offset: Vector3 = point - BUILD_POS[slot]
 			if absf(offset.x) <= 1.05 and absf(offset.z) <= 0.95:
 				_select_yard_slot(slot)
+				if slot < career.open_build_slots():
+					_open_build_catalog(-1,slot,true)
+				else:
+					_open_yard_expansion()
 				return
 	for i in range(_visible_plot_count()):
 		var delta: Vector3 = point - PLOT_POS[i]
@@ -2566,7 +2571,7 @@ func _open_build_hub() -> void:
 		overlay_body.add_child(_catalog_label("Sell crops and level up to unlock buildings."))
 	first.grab_focus()
 
-func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1) -> void:
+func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1, from_world: bool = false) -> void:
 	if not _open_panel("Farm buildings" if focus_slot >= 0 else "Build on your farm"):
 		return
 	overlay.anchor_top = 0.12
@@ -2576,6 +2581,7 @@ func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1) -> void:
 	catalog_target = target_slot
 	catalog_manage = focus_slot >= 0
 	catalog_browse = false
+	catalog_from_world = from_world
 	_fill_build_catalog()
 
 func _open_yard_expansion() -> void:
@@ -2752,11 +2758,15 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 	overlay_body.add_child(browse)
 	_add_saved_plans_link(catalog_target)
 	if not from_landing:
-		var back := _button("Building overview")
+		var back := _button("Back to farm" if catalog_from_world else "Building overview")
 		back.pressed.connect(func() -> void:
-			catalog_target = -1
-			catalog_manage = true
-			_fill_build_catalog()
+			if catalog_from_world:
+				_close_workshop()
+				_reset_yard_selection()
+			else:
+				catalog_target = -1
+				catalog_manage = true
+				_fill_build_catalog()
 		)
 		overlay_body.add_child(back)
 	if first != null:
