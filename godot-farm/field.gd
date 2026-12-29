@@ -470,6 +470,8 @@ var catalog_from_world := false
 var catalog_position: Variant = null
 var build_confirm: Button
 var build_repeat_button: Button
+var build_tools_row: HFlowContainer
+var build_tools_toggle: Button
 var build_notice: Label
 var build_hint: Label
 var build_parts: Array = []
@@ -7468,11 +7470,31 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_notice.add_theme_color_override("font_color",Color("#203829"))
 	build_notice.add_theme_font_size_override("font_size",20)
 	title_row.add_child(build_notice)
+	if not moving:
+		placement_toggle = _button("Design")
+		_compact_button(placement_toggle)
+		placement_toggle.tooltip_text = "Choose building fittings and finishes"
+		placement_toggle.pressed.connect(func() -> void:
+			_set_placement_custom(not placement_custom)
+		)
+		title_row.add_child(placement_toggle)
+	build_tools_toggle = _button("Tools")
+	_compact_button(build_tools_toggle)
+	build_tools_toggle.toggle_mode = true
+	build_tools_toggle.pressed.connect(func() -> void:
+		build_tools_row.visible = build_tools_toggle.button_pressed
+		build_tools_toggle.text = "Less" if build_tools_toggle.button_pressed else "Tools"
+		_fit_placement_drawer()
+	)
+	title_row.add_child(build_tools_toggle)
+	build_tools_row = HFlowContainer.new()
+	build_tools_row.visible = false
+	column.add_child(build_tools_row)
 	build_undo = _button("Undo")
 	_compact_button(build_undo)
 	build_undo.tooltip_text = "Undo placement move or rotation · Ctrl+Z / left shoulder"
 	build_undo.pressed.connect(_undo_build_position)
-	title_row.add_child(build_undo)
+	build_tools_row.add_child(build_undo)
 	if not moving:
 		var change_building := _button("Change")
 		_compact_button(change_building)
@@ -7483,20 +7505,12 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			_end_placement()
 			_open_build_catalog(-1,slot,false,point)
 		)
-		title_row.add_child(change_building)
+		build_tools_row.add_child(change_building)
 	var rotate_preview := _button("Rotate")
 	_compact_button(rotate_preview)
 	rotate_preview.tooltip_text = "Rotate the preview · R / controller X"
 	rotate_preview.pressed.connect(_rotate_placement)
-	title_row.add_child(rotate_preview)
-	placement_toggle = _button("Customize")
-	_compact_button(placement_toggle)
-	placement_toggle.tooltip_text = "Design fittings · D / right shoulder"
-	placement_toggle.visible = not moving
-	placement_toggle.pressed.connect(func() -> void:
-		_set_placement_custom(not placement_custom)
-	)
-	title_row.add_child(placement_toggle)
+	build_tools_row.add_child(rotate_preview)
 	build_hint = Label.new()
 	build_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	build_hint.add_theme_color_override("font_color",Color("#536444"))
@@ -7512,11 +7526,11 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		build_repeat_button = _button("Place + copy")
 		build_repeat_button.tooltip_text = "Start this building and position another copy of the same design"
 		build_repeat_button.pressed.connect(_confirm_placement.bind(true))
-		confirm_row.add_child(build_repeat_button)
+		build_tools_row.add_child(build_repeat_button)
 	var next := _button("Next spot")
 	next.tooltip_text = "Cycle through clear positions in the yard · Q / controller Y"
 	next.pressed.connect(_cycle_placement)
-	confirm_row.add_child(next)
+	build_tools_row.add_child(next)
 	var partner: String = career.yard_link_partner(build_kind)
 	if not partner.is_empty() and career.building_level(partner) > 0:
 		var link := _button("Find linked spot")
@@ -7531,7 +7545,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			else:
 				build_hint.text = "No clear linked spot at this rotation. Rotate or expand the yard."
 		)
-		confirm_row.add_child(link)
+		build_tools_row.add_child(link)
 	var cancel := _button("Cancel")
 	cancel.pressed.connect(_end_placement)
 	confirm_row.add_child(cancel)
@@ -7677,7 +7691,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	if not build_confirm.disabled:
 		build_confirm.grab_focus()
 	elif moving:
-		rotate_preview.grab_focus()
+		build_tools_toggle.grab_focus()
 	else:
 		placement_toggle.grab_focus()
 
@@ -7731,7 +7745,8 @@ func _set_placement_custom(enabled: bool) -> void:
 	if not enabled:
 		placement_pad_edit = false
 	placement_drawer.visible = enabled
-	placement_toggle.text = "Hide design" if enabled else "Design"
+	if is_instance_valid(placement_toggle) and not build_moving:
+		placement_toggle.text = "Hide design" if enabled else "Design"
 	if enabled:
 		_focus_build_position()
 	if not enabled and not build_moving:
@@ -7994,6 +8009,8 @@ func _end_placement(note: String = "Placement cancelled.") -> void:
 	build_position_history.clear()
 	build_undo = null
 	build_repeat_button = null
+	build_tools_row = null
+	build_tools_toggle = null
 	preview_touch = -1
 	building_touch = -1
 	touch_build_slot = -1
