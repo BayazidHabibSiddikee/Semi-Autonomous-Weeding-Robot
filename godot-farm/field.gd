@@ -5724,7 +5724,7 @@ func _open_build_hub() -> void:
 		if slot >= 0:
 			var point := career.available_yard_position(career.yard_center(slot),0)
 			if career.yard_position_valid(point,0):
-				_start_placement(_recommended_building(),false,-1,slot,{},point,true)
+				_start_placement(_recommended_building(),false,-1,slot,{},point,false)
 				return
 	_open_build_catalog(-1,-1,false,null,true)
 
@@ -6089,40 +6089,60 @@ func _fill_build_landing() -> void:
 
 ## Start with a small choice; the full catalog and plan editor remain available.
 func _fill_build_choices() -> void:
-	overlay_body.add_child(_catalog_label("What do you want to build?"))
-	var cards := GridContainer.new()
-	cards.columns = 1 if portrait else 2
-	cards.add_theme_constant_override("h_separation",12)
-	cards.add_theme_constant_override("v_separation",10)
-	overlay_body.add_child(cards)
-	for custom in [false,true]:
+	var slot := _first_free_build_slot()
+	if career.level() < 2:
+		_fill_build_picker(true)
+		return
+	if slot >= 0:
+		var kind := _recommended_building()
+		var spec: Dictionary = Career.BUILDINGS[kind]
+		var point := _catalog_build_position(slot)
 		var card := PanelContainer.new()
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
-		cards.add_child(card)
-		var content := VBoxContainer.new()
-		card.add_child(content)
+		card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),14))
+		overlay_body.add_child(card)
+		var row := HBoxContainer.new()
+		card.add_child(row)
 		var picture := TextureRect.new()
-		picture.texture = load("res://assets/build-workshop.png" if custom else "res://assets/build-irrigation.png") as Texture2D
-		picture.custom_minimum_size = Vector2(0,76 if portrait else 115)
+		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+		picture.custom_minimum_size = Vector2(82,82) if portrait else Vector2(112,100)
 		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		content.add_child(picture)
-		content.add_child(_catalog_label("Choose parts, arrange modules and save your own plan." if custom else "Pick a ready building and place it in the yard."))
-		var choose := _button("Design my own" if custom else "Browse buildings")
-		choose.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		choose.pressed.connect(func() -> void:
-			if custom:
-				_close_workshop()
-				_open_build_plan_editor(-1)
-			else:
-				catalog_hub_catalog = true
-				_fill_build_catalog()
-		)
-		content.add_child(choose)
+		row.add_child(picture)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(info)
+		info.add_child(_catalog_label("Suggested building"))
+		var title := Label.new()
+		title.text = str(spec.name)
+		title.add_theme_font_size_override("font_size",22)
+		title.add_theme_color_override("font_color",Color("#203829"))
+		info.add_child(title)
+		info.add_child(_catalog_label(str(spec.effect)))
+		var place := _button("Preview · %d coins" % int(spec.cost))
+		place.disabled = not career.yard_position_valid(point,0)
+		place.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		place.pressed.connect(_quick_build_catalog.bind(kind,slot,point))
+		info.add_child(place)
+		var customize := _button("Customize parts")
+		customize.flat = true
+		customize.pressed.connect(_preview_catalog_building.bind(kind))
+		info.add_child(customize)
+	else:
+		overlay_body.add_child(_catalog_label("All building spots are occupied."))
+	var browse := _button("Browse all buildings")
+	browse.pressed.connect(func() -> void:
+		catalog_hub_catalog = true
+		_fill_build_catalog()
+	)
+	overlay_body.add_child(browse)
 	var links := HFlowContainer.new()
 	overlay_body.add_child(links)
+	var design := _button("Design my own")
+	design.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_build_plan_editor(-1)
+	)
+	links.add_child(design)
 	if not career.build_plans.is_empty():
 		var plans := _button("Saved plans · %d" % career.build_plans.size())
 		plans.pressed.connect(func() -> void:
@@ -7160,6 +7180,17 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_undo.tooltip_text = "Undo placement move or rotation · Ctrl+Z / left shoulder"
 	build_undo.pressed.connect(_undo_build_position)
 	title_row.add_child(build_undo)
+	if not moving:
+		var change_building := _button("Change")
+		_compact_button(change_building)
+		change_building.tooltip_text = "Choose a different building"
+		change_building.pressed.connect(func() -> void:
+			var slot := build_slot
+			var point := build_position
+			_end_placement()
+			_open_build_catalog(-1,slot,false,point)
+		)
+		title_row.add_child(change_building)
 	var rotate_preview := _button("Rotate")
 	_compact_button(rotate_preview)
 	rotate_preview.tooltip_text = "Rotate the preview · R / controller X"
