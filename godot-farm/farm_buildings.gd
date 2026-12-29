@@ -58,7 +58,7 @@ static func create(kind: String, finish: String = "original") -> Node3D:
 	var wood := Models.surface(Models.material(Color.WHITE,0.86),"timber-albedo.png","wood-normal.png",0.55)
 	var trim := Models.material(Color("#60482e"),0.88)
 	var steel := Models.material(Color("#89999a"),0.48,0.65)
-	var roof := Models.material(Color("#a3452d"),0.66,0.18)
+	var roof := Models.surface(Models.material(Color.WHITE,0.66,0.18),"roof-red-albedo.png","roof-normal.png",0.4)
 	var blue := Models.material(Color("#487e88"),0.52,0.4)
 	var finishes := {"leaf":Color("#668353"),"ochre":Color("#bf913d"),"clay":Color("#a3452d"),"slate":Color("#566c78")}
 	var accent := steel
@@ -66,9 +66,6 @@ static func create(kind: String, finish: String = "original") -> Node3D:
 		var color: Color = finishes[finish]
 		blue = Models.material(color,0.52,0.4)
 		accent = Models.material(color,0.55,0.45)
-	roof.normal_enabled = true
-	roof.normal_texture = load("res://assets/roof-normal.png")
-	roof.normal_scale = 0.4
 	Models.box(root,Vector3(1.85,0.13,1.65),Vector3(0,0.04,0),concrete)
 	match kind:
 		"irrigation":

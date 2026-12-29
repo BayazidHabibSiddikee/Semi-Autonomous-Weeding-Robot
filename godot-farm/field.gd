@@ -38,6 +38,7 @@ var crop_motion_tick := 0.0
 var soil_material: StandardMaterial3D
 var meadow_material: ShaderMaterial
 var row_material: StandardMaterial3D
+var plot_surface_cache: Dictionary = {}
 var bed_meshes: Array[ArrayMesh] = []
 var soil_aggregate: SphereMesh
 var pale_aggregate: SphereMesh
@@ -896,6 +897,32 @@ func _draw_infrastructure() -> void:
 func _visible_plot_count() -> int:
 	return Career.PLOT_COUNT if career.level() >= 7 else (9 if career.level() >= 4 else 6)
 
+## Reuse a small palette of surface materials. Watering changes the selected
+## bed immediately; rain affects every bed. The response comes from Blood.
+func _plot_surfaces(state: String) -> Array:
+	var weather: int = career.weather_for_day(career.day)
+	var wetness := 0.75 if weather == Career.RAIN else (0.12 if weather == Career.HOT else 0.25)
+	if state == "watered":
+		wetness += 0.55
+	elif state == "ripe":
+		wetness += 0.10
+	var index := clampi(roundi(wetness * 20.0) * 5, 0, 100)
+	if plot_surface_cache.has(index):
+		return plot_surface_cache[index]
+	var shade := 1.0 - float(index) * 0.0048
+	var roughness := 0.98 - float(index) * 0.0028
+	if soil_response.size() == 101 and soil_response[index] is Dictionary:
+		shade = float(soil_response[index].get("brightness", 100)) / 100.0
+		roughness = float(soil_response[index].get("roughness", 98)) / 100.0
+	var flat := soil_material.duplicate() as StandardMaterial3D
+	var ridge := row_material.duplicate() as StandardMaterial3D
+	for surface in [flat, ridge]:
+		surface.albedo_color = Color(shade, shade, shade)
+		surface.roughness = roughness
+	var pair := [flat, ridge]
+	plot_surface_cache[index] = pair
+	return pair
+
 func _draw_plots() -> void:
 	expansion_root.visible = career.level() >= 4
 	industrial_root.visible = career.level() >= 7
@@ -928,10 +955,11 @@ func _draw_plots() -> void:
 				for end in [-1,1]:
 					Models.box(plots_root,Vector3(0.11,0.28,0.11),at+Vector3(side*1.19,0.01,end*1.16),lock_mat)
 		else:
-			Models.box(plots_root,Vector3(2.7,0.12,2.6),at+Vector3(0,-0.045,0),soil_material)
+			var surfaces := _plot_surfaces(state)
+			Models.box(plots_root,Vector3(2.7,0.12,2.6),at+Vector3(0,-0.045,0),surfaces[0])
 			var beds := MeshInstance3D.new()
 			beds.mesh = bed_meshes[i % bed_meshes.size()]
-			beds.material_override = row_material
+			beds.material_override = surfaces[1]
 			beds.position = at
 			plots_root.add_child(beds)
 			# Small aggregates catch the light at the ridge and in the furrows.
@@ -1632,12 +1660,6 @@ func _fill_blend_workshop() -> void:
 	else:
 		overlay_body.add_child(_catalog_label("Build a produce workshop to make new blends."))
 
-func _focus_blend_quantity(crop: int, adding: bool) -> void:
-	var target := overlay_body.find_child(("BlendAdd%d" if adding else "BlendRemove%d") % crop,true,false) as Button
-	if target == null or target.disabled:
-		target = overlay_body.find_child(("BlendRemove%d" if adding else "BlendAdd%d") % crop,true,false) as Button
-	if target != null and not target.disabled:
-		target.grab_focus()
 	if not career.blend_lots.is_empty():
 		overlay_body.add_child(_catalog_label("Finished batches · %d/%d" % [career.blend_lots.size(),Career.MAX_BLEND_LOTS]))
 		for index in range(career.blend_lots.size()):
@@ -1658,6 +1680,13 @@ func _focus_blend_quantity(crop: int, adding: bool) -> void:
 				_fill_blend_workshop()
 			)
 			overlay_body.add_child(sell)
+
+func _focus_blend_quantity(crop: int, adding: bool) -> void:
+	var target := overlay_body.find_child(("BlendAdd%d" if adding else "BlendRemove%d") % crop,true,false) as Button
+	if target == null or target.disabled:
+		target = overlay_body.find_child(("BlendRemove%d" if adding else "BlendAdd%d") % crop,true,false) as Button
+	if target != null and not target.disabled:
+		target.grab_focus()
 
 func _make_blend(sell_now: bool) -> void:
 	var before: int = career.blend_lots.size()

@@ -49,10 +49,10 @@ def meadow_variation():
 
 
 def painted_roof():
-    """Weathered green sheet metal with sparse, muted patches of oxidation."""
+    """Weathered painted sheet metal with sparse, muted patches of oxidation."""
     rng = random.Random(682)
     layers = [noise_grid(rng, n) for n in (4, 16, 64, 128)]
-    pixels = []
+    pixels, red_pixels = [], []
     for y in range(SIZE):
         for x in range(SIZE):
             broad, medium, fine, grain = (noise(layer, x, y) for layer in layers)
@@ -60,8 +60,12 @@ def painted_roof():
             base = (84, 100, 94)
             rust = (125, 86, 61)
             rgb = tuple(round(a + (b - a) * oxidation) for a, b in zip(base, rust))
-            pixels.extend(color(rgb, 1.0 + medium * 0.055 + fine * 0.035 + grain * 0.025))
+            shade = 1.0 + medium * 0.055 + fine * 0.035 + grain * 0.025
+            pixels.extend(color(rgb, shade))
+            red = tuple(round(a + (b - a) * oxidation) for a, b in zip((163, 69, 45), (104, 65, 42)))
+            red_pixels.extend(color(red, shade))
     png(OUT / "roof-albedo.png", pixels)
+    png(OUT / "roof-red-albedo.png", red_pixels)
 
 
 def main():
