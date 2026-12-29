@@ -459,6 +459,38 @@ func tend_farm() -> String:
 		plant(index)
 	return "Tended %d plots · %d seed coins." % [total,int(plan.cost)]
 
+## Quote only the plots the player marked. No work is done if seeds are short.
+func selected_plot_plan(indices: Array) -> Dictionary:
+	var plan := {"harvest":[],"water":[],"plant":[],"cost":0}
+	var seen := {}
+	for value in indices:
+		var index := int(value)
+		if index < 0 or index >= plots.size() or seen.has(index):
+			continue
+		seen[index] = true
+		match plots[index]:
+			"ripe": plan.harvest.append(index)
+			"planted": plan.water.append(index)
+			"empty":
+				plan.plant.append(index)
+				plan.cost = int(plan.cost) + seed_cost(index)
+	return plan
+
+func work_selected_plots(indices: Array) -> String:
+	var plan := selected_plot_plan(indices)
+	if coins < int(plan.cost):
+		return "Need %d more coins for seeds." % (int(plan.cost)-coins)
+	var count: int = plan.harvest.size()+plan.water.size()+plan.plant.size()
+	if count == 0:
+		return "No selected plots need work."
+	for index in plan.harvest:
+		harvest(index)
+	for index in plan.water:
+		water(index)
+	for index in plan.plant:
+		plant(index)
+	return "Worked %d plots · %d seed coins." % [count,int(plan.cost)]
+
 func water(index: int) -> String:
 	if plots[index] != "planted":
 		return "Plant seeds first."

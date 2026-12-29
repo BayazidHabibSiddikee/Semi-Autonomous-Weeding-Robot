@@ -76,6 +76,12 @@ var hud := CanvasLayer.new()
 var plot_quick_button: Button
 var building_quick_button: Button
 var plot_quick_requested := false
+var plot_group_mode := false
+var plot_group: Array[int] = []
+var group_paint_touch := -1
+var group_paint_mouse := false
+var group_paint_add := true
+var group_paint_last := Vector2.ZERO
 var heading: Button
 var wallet_button: Button
 var level_progress: ProgressBar
@@ -1215,6 +1221,23 @@ func _draw_plots() -> void:
 
 ## Rebuild only the small selection layer when the player changes plots.
 func _draw_plot_selection() -> void:
+	if plot_group_mode:
+		var group_key := "group:" + str(plot_group,":",selected)
+		if group_key == plot_selection_key:
+			return
+		plot_selection_key = group_key
+		_clear(plot_selection_root)
+		var marked := Models.material(Color("#b6e46d"),0.8)
+		var cursor := Models.material(Color("#edc45e"),0.8)
+		for index in range(_visible_plot_count()):
+			if not index in plot_group and index != selected:
+				continue
+			var at: Vector3 = PLOT_POS[index]
+			var border := marked if index in plot_group else cursor
+			for side in [-1,1]:
+				Models.box(plot_selection_root,Vector3(2.78,0.035,0.075),at+Vector3(0,0.045,side*1.32),border)
+				Models.box(plot_selection_root,Vector3(0.075,0.035,2.65),at+Vector3(side*1.38,0.045,0),border)
+		return
 	var state := str(career.plots[selected]) if selected >= 0 and selected < career.plots.size() else ""
 	var key := str(selected,":",selected_yard_slot,":",selected_building_slot,":",state,":",career.level(),":",_next_locked(),":",career.building_level("irrigation"))
 	if key == plot_selection_key:
@@ -1435,7 +1458,10 @@ func _create_hud() -> void:
 	single_plot_button.tooltip_text = "Work only the selected plot"
 	single_plot_button.visible = false
 	single_plot_button.pressed.connect(func() -> void:
-		_act(true)
+		if plot_group_mode:
+			_toggle_group_plot(selected)
+		else:
+			_act(true)
 	)
 	status_row.add_child(single_plot_button)
 	lesson_button = _button("Guide")
@@ -1483,7 +1509,9 @@ func _create_hud() -> void:
 	building_manage_button.tooltip_text = "Move, upgrade, copy or sell this building"
 	building_manage_button.visible = false
 	building_manage_button.pressed.connect(func() -> void:
-		if selected_building_slot >= 0:
+		if plot_group_mode:
+			_toggle_all_group_plots()
+		elif selected_building_slot >= 0:
 			_open_build_catalog(selected_building_slot)
 		elif selected_yard_slot >= 0:
 			_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point())
@@ -1646,12 +1674,17 @@ func _tick_project_notice(delta: float) -> void:
 func _cycle_open_plot(step: int = 1) -> void:
 	for offset in range(1,career.plots.size()+1):
 		var index := posmod(selected+offset*step,career.plots.size())
+		if plot_group_mode and not _group_plot_available(index):
+			continue
 		if career.plots[index] != "locked":
 			_select_plot(index)
 			_refresh()
 			return
 
 func _open_more() -> void:
+	if plot_group_mode:
+		_end_plot_group()
+		return
 	if not _open_panel("Farm menu"):
 		return
 	overlay.anchor_top = 0.30 if portrait else 0.22
@@ -1692,6 +1725,12 @@ func _open_more() -> void:
 		)
 		overlay_body.add_child(next)
 	if career.level() >= 2:
+		var select_plots := _button("Select several plots")
+		select_plots.pressed.connect(func() -> void:
+			_close_workshop()
+			_begin_plot_group()
+		)
+		overlay_body.add_child(select_plots)
 		var yard := _button("Select building spot")
 		yard.pressed.connect(func() -> void:
 			_close_workshop()
@@ -3104,6 +3143,30 @@ func _update_hud(note: String = "") -> void:
 	build_button.disabled = busy or not build_kind.is_empty()
 	build_button.tooltip_text = "Build · %d/%d builders free" % [career.builders_available(),career.builder_capacity()]
 	more_button.disabled = busy or not build_kind.is_empty()
+	more_button.text = "Done" if plot_group_mode else "More"
+	if plot_group_mode:
+		var plan: Dictionary = career.selected_plot_plan(plot_group)
+		var count: int = plan.harvest.size()+plan.water.size()+plan.plant.size()
+		instruction.text = "%d plots selected" % count
+		message.text = "Harvest %d · Water %d · Plant %d" % [plan.harvest.size(),plan.water.size(),plan.plant.size()]
+		action.text = "Work selected · %d coins" % int(plan.cost)
+		action.disabled = count == 0 or career.coins < int(plan.cost)
+		if career.coins < int(plan.cost):
+			message.text += " · Need %d more coins" % (int(plan.cost)-career.coins)
+		single_plot_button.text = "Toggle cursor"
+		single_plot_button.show()
+		building_manage_button.text = "All plots" if plot_group.is_empty() else "Toggle all"
+		building_manage_button.show()
+		seeds_button.text = "Seeds · %s" % Career.CROP_NAMES[career.selected_crop]
+		seeds_button.show()
+		build_button.disabled = true
+		workshop.disabled = true
+		forecast_button.disabled = true
+		wallet_button.disabled = true
+		heading.disabled = true
+		if is_instance_valid(market_button):
+			market_button.hide()
+		return
 	if farm_working:
 		instruction.text = "Rover · plot %d  •  %d/%d" % [work_index+1,work_cursor+1,work_targets.size()]
 		action.text = "Finish rover work now"
@@ -3305,6 +3368,9 @@ func _act(single_plot: bool = false) -> void:
 	if driving:
 		return
 	if is_instance_valid(overlay):
+		return
+	if plot_group_mode:
+		_apply_plot_group()
 		return
 	if tend_shortcut and not single_plot:
 		_tend_farm()
@@ -3622,6 +3688,28 @@ func _zoom_farm(factor: float, anchor: Vector2) -> void:
 		_move_farm_focus(before-after)
 
 func _unhandled_input(event: InputEvent) -> void:
+	if plot_group_mode and not is_instance_valid(overlay):
+		if event is InputEventScreenTouch and event.pressed:
+			if group_paint_touch < 0 and _begin_group_paint(_plot_at_screen(event.position),event.position):
+				group_paint_touch = event.index
+				get_viewport().set_input_as_handled()
+				return
+		elif event is InputEventScreenDrag and event.index == group_paint_touch:
+			_paint_group_to(event.position)
+			get_viewport().set_input_as_handled()
+			return
+		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+			if event.device == InputEvent.DEVICE_ID_EMULATION:
+				get_viewport().set_input_as_handled()
+				return
+			if group_paint_touch < 0 and _begin_group_paint(_plot_at_screen(event.position),event.position):
+				group_paint_mouse = true
+				get_viewport().set_input_as_handled()
+				return
+		elif event is InputEventMouseMotion and group_paint_mouse:
+			_paint_group_to(event.position)
+			get_viewport().set_input_as_handled()
+			return
 	if driving or farm_working or not pending_hint.is_empty() or is_instance_valid(overlay):
 		return
 	if camera_returning:
@@ -3740,6 +3828,8 @@ func _select_world_point(point_in_view: Vector2) -> void:
 	if not build_kind.is_empty():
 		_set_build_position(point)
 		return
+	if plot_group_mode:
+		return
 	for fleet_index in range(career.fleet_ids.size()):
 		var id := int(career.fleet_ids[fleet_index])
 		var park := _fleet_park(fleet_index)
@@ -3819,6 +3909,9 @@ func _use_building_quick_action() -> void:
 func _update_plot_quick_button() -> void:
 	if not is_instance_valid(plot_quick_button):
 		return
+	if plot_group_mode:
+		plot_quick_button.hide()
+		return
 	var available := plot_quick_requested and is_instance_valid(camera) and not driving and not farm_working and not is_instance_valid(overlay) and build_kind.is_empty() and selected_yard_slot < 0 and selected_building_slot < 0 and selected >= 0 and selected < career.plots.size()
 	if not available or career.plots[selected] != "empty" or _must_sell_crops() or career.can_level_up() or career.delivery_ready():
 		plot_quick_button.hide()
@@ -3847,6 +3940,102 @@ func _plant_selected_plot() -> void:
 	if selected < 0 or selected >= career.plots.size() or career.plots[selected] != "empty" or _must_sell_crops() or career.can_level_up() or career.delivery_ready() or career.coins < career.seed_cost(selected):
 		return
 	_act(true)
+
+func _group_plot_available(index: int) -> bool:
+	return index >= 0 and index < career.plots.size() and career.plots[index] in ["empty","planted","ripe"]
+
+func _begin_plot_group() -> void:
+	if driving or farm_working or career.level() < 2:
+		return
+	_clear_yard_selection()
+	plot_group_mode = true
+	plot_group.clear()
+	if _group_plot_available(selected):
+		plot_group.append(selected)
+	_refresh("Tap or drag across plots to mark them.")
+
+func _end_plot_group() -> void:
+	plot_group_mode = false
+	plot_group.clear()
+	group_paint_touch = -1
+	group_paint_mouse = false
+	_refresh()
+
+func _toggle_group_plot(index: int) -> void:
+	if not _group_plot_available(index):
+		return
+	selected = index
+	if index in plot_group:
+		plot_group.erase(index)
+	else:
+		plot_group.append(index)
+	_draw_plot_selection()
+	_update_hud()
+
+func _toggle_all_group_plots() -> void:
+	var all: Array[int] = []
+	for index in range(career.plots.size()):
+		if _group_plot_available(index):
+			all.append(index)
+	if plot_group.size() == all.size():
+		plot_group.clear()
+	else:
+		plot_group.assign(all)
+	_draw_plot_selection()
+	_update_hud()
+
+func _apply_plot_group() -> void:
+	var plan: Dictionary = career.selected_plot_plan(plot_group)
+	if career.coins < int(plan.cost) or plan.harvest.size()+plan.water.size()+plan.plant.size() == 0:
+		return
+	var previous: Array = career.plots.duplicate()
+	var coins_before: int = career.coins
+	var crates_before: int = career.crates
+	var note: String = career.work_selected_plots(plot_group)
+	plot_group_mode = false
+	plot_group.clear()
+	career.save_game()
+	_refresh(note)
+	_show_changes(previous,coins_before,crates_before)
+
+func _plot_at_screen(screen: Vector2) -> int:
+	if not is_instance_valid(camera):
+		return -1
+	var hit: Variant = Plane(Vector3.UP,0).intersects_ray(camera.project_ray_origin(screen),camera.project_ray_normal(screen))
+	if not hit is Vector3:
+		return -1
+	for index in range(_visible_plot_count()):
+		var delta: Vector3 = Vector3(hit)-PLOT_POS[index]
+		if absf(delta.x) <= 1.4 and absf(delta.z) <= 1.35:
+			return index
+	return -1
+
+func _begin_group_paint(index: int, screen: Vector2) -> bool:
+	if not _group_plot_available(index):
+		return false
+	group_paint_add = not index in plot_group
+	group_paint_last = screen
+	_toggle_group_plot(index)
+	return true
+
+func _paint_group_to(screen: Vector2) -> void:
+	var steps := clampi(ceili(group_paint_last.distance_to(screen)/16.0),1,48)
+	var changed := false
+	for step in range(1,steps+1):
+		var index := _plot_at_screen(group_paint_last.lerp(screen,float(step)/steps))
+		if not _group_plot_available(index):
+			continue
+		selected = index
+		if group_paint_add and not index in plot_group:
+			plot_group.append(index)
+			changed = true
+		elif not group_paint_add and index in plot_group:
+			plot_group.erase(index)
+			changed = true
+	group_paint_last = screen
+	if changed:
+		_draw_plot_selection()
+		_update_hud()
 
 func _tap_plot(index: int) -> void:
 	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
@@ -7883,6 +8072,20 @@ func _farm_shortcut(event: InputEvent) -> bool:
 		return false
 	if event is InputEventJoypadButton and event.pressed:
 		var button: JoyButton = event.button_index
+		if plot_group_mode:
+			match button:
+				JOY_BUTTON_A: _apply_plot_group()
+				JOY_BUTTON_B: _end_plot_group()
+				JOY_BUTTON_X: _toggle_group_plot(selected)
+				JOY_BUTTON_Y: _toggle_all_group_plots()
+				JOY_BUTTON_LEFT_SHOULDER: _cycle_open_plot(-1)
+				JOY_BUTTON_RIGHT_SHOULDER: _cycle_open_plot(1)
+				JOY_BUTTON_DPAD_LEFT: _select_direction(Vector2.LEFT)
+				JOY_BUTTON_DPAD_RIGHT: _select_direction(Vector2.RIGHT)
+				JOY_BUTTON_DPAD_UP: _select_direction(Vector2.UP)
+				JOY_BUTTON_DPAD_DOWN: _select_direction(Vector2.DOWN)
+				_: return false
+			return true
 		if not build_kind.is_empty():
 			match button:
 				JOY_BUTTON_A:
@@ -7910,6 +8113,18 @@ func _farm_shortcut(event: InputEvent) -> bool:
 			_: return false
 		return true
 	if event is InputEventKey and event.pressed and not event.echo and not event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed:
+		if plot_group_mode:
+			match event.keycode:
+				KEY_E: _apply_plot_group()
+				KEY_SPACE: _toggle_group_plot(selected)
+				KEY_A: _toggle_all_group_plots()
+				KEY_Q: _cycle_open_plot()
+				KEY_LEFT: _select_direction(Vector2.LEFT)
+				KEY_RIGHT: _select_direction(Vector2.RIGHT)
+				KEY_UP: _select_direction(Vector2.UP)
+				KEY_DOWN: _select_direction(Vector2.DOWN)
+				_: return false
+			return true
 		if not build_kind.is_empty():
 			match event.keycode:
 				KEY_E:
@@ -7949,6 +8164,8 @@ func _select_direction(direction: Vector2) -> void:
 	var best_is_building := false
 	var best_score := INF
 	for i in range(_visible_plot_count()):
+		if plot_group_mode and not _group_plot_available(i):
+			continue
 		if i == selected and selected_yard_slot < 0 and selected_building_slot < 0:
 			continue
 		var delta := camera.unproject_position(PLOT_POS[i])-origin
@@ -7960,7 +8177,7 @@ func _select_direction(direction: Vector2) -> void:
 		if score < best_score:
 			best_score = score
 			best = i
-	if career.level() >= 2:
+	if career.level() >= 2 and not plot_group_mode:
 		for slot in range(Career.BUILD_SLOTS):
 			if slot == selected_yard_slot or career.slot_building(slot) >= 0:
 				continue
@@ -8015,6 +8232,19 @@ func _pan_camera_with_stick(stick: Vector2, delta: float) -> void:
 	_move_farm_focus((right*stick.x+down*stick.y)*delta*8.0*farm_zoom)
 
 func _input(event: InputEvent) -> void:
+	if plot_group_mode:
+		if event is InputEventScreenTouch and not event.pressed and event.index == group_paint_touch:
+			group_paint_touch = -1
+			get_viewport().set_input_as_handled()
+			return
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed and group_paint_mouse:
+			group_paint_mouse = false
+			get_viewport().set_input_as_handled()
+			return
+		if event.is_action_pressed("ui_cancel") and not is_instance_valid(overlay):
+			_end_plot_group()
+			get_viewport().set_input_as_handled()
+			return
 	if manual_driving and event.is_action_pressed("ui_cancel"):
 		_end_manual_drive()
 		get_viewport().set_input_as_handled()
