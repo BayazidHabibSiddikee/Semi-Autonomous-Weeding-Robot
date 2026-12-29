@@ -2446,8 +2446,8 @@ func _draw_buildings() -> void:
 func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1) -> void:
 	if not _open_panel("Farm buildings" if focus_slot >= 0 else "Build on your farm"):
 		return
-	overlay.anchor_top = 0.20 if portrait else 0.18
-	overlay.anchor_bottom = 0.80 if portrait else 0.82
+	overlay.anchor_top = 0.12
+	overlay.anchor_bottom = 0.90
 	catalog_open = true
 	catalog_focus = focus_slot
 	catalog_target = target_slot
@@ -2543,43 +2543,66 @@ func _catalog_label(text: String) -> Label:
 	label.add_theme_color_override("font_color",Color("#536444"))
 	return label
 
-## A pad opens a short list. Placement remains a separate confirmation.
+## Building models form a compact palette. Selecting one opens the free preview.
 func _fill_build_picker(from_landing: bool = false) -> void:
-	if from_landing:
-		var intro := "Choose a building. We will find an open spot for you."
-		if career.level() < 2:
-			intro = "Reach farm level 2 to start building."
-		overlay_body.add_child(_catalog_label(intro))
-	else:
-		overlay_body.add_child(_catalog_label("Choose a building for spot %d." % (catalog_target+1)))
-	_add_saved_plans_link(catalog_target)
+	var intro := "Choose a building to preview." if from_landing else "Choose a building for spot %d." % (catalog_target+1)
+	if career.level() < 2:
+		intro = "Reach farm level 2 to start building."
+	overlay_body.add_child(_catalog_label(intro))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation",10)
+	grid.add_theme_constant_override("v_separation",10)
+	overlay_body.add_child(grid)
+	var first: Button
 	for kind in Career.BUILDINGS:
 		var spec: Dictionary = Career.BUILDINGS[kind]
-		var card := HBoxContainer.new()
-		card.add_theme_constant_override("separation",12)
-		overlay_body.add_child(card)
+		var tile := PanelContainer.new()
+		var tile_style := _style(Color("#e5e9d6"),14)
+		tile_style.content_margin_left = 10
+		tile_style.content_margin_right = 10
+		tile_style.content_margin_top = 8
+		tile_style.content_margin_bottom = 10
+		tile.add_theme_stylebox_override("panel",tile_style)
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_child(tile)
+		var column := VBoxContainer.new()
+		column.add_theme_constant_override("separation",4)
+		tile.add_child(column)
 		var thumb := TextureRect.new()
 		thumb.texture = load("res://assets/build-%s.png" % kind) as Texture2D
-		thumb.custom_minimum_size = Vector2(82,68)
+		thumb.custom_minimum_size = Vector2(0,108)
 		thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		card.add_child(thumb)
-		var details := VBoxContainer.new()
-		details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.add_child(details)
-		details.add_child(_catalog_label(str(spec.effect)))
-		var build := _button("%s · %d coins" % [spec.name,spec.cost])
+		thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		column.add_child(thumb)
+		var title := Label.new()
+		title.text = str(spec.name)
+		title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		title.add_theme_font_size_override("font_size",20)
+		title.add_theme_color_override("font_color",Color("#203829"))
+		column.add_child(title)
+		var effect := _catalog_label(str(spec.effect))
+		effect.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		column.add_child(effect)
+		column.add_child(_catalog_label("%d coins" % int(spec.cost)))
+		var build := _button("Preview")
 		build.disabled = career.level() < int(spec.level) or career.coins < int(spec.cost)
 		if career.level() < int(spec.level):
-			build.text = "%s · level %d" % [spec.name,spec.level]
+			build.text = "Level %d" % int(spec.level)
 		elif career.coins < int(spec.cost):
-			build.text = "%s · need %d coins" % [spec.name,int(spec.cost)-career.coins]
+			build.text = "Need %d more" % (int(spec.cost)-career.coins)
+		else:
+			build.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+			if first == null:
+				first = build
 		build.pressed.connect(func() -> void:
 			var slot := catalog_target
 			_close_workshop()
 			_start_placement(kind,false,-1,slot)
 		)
-		details.add_child(build)
+		column.add_child(build)
+	_add_saved_plans_link(catalog_target)
 	if not from_landing:
 		var back := _button("Building overview")
 		back.pressed.connect(func() -> void:
@@ -2588,6 +2611,8 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 			_fill_build_catalog()
 		)
 		overlay_body.add_child(back)
+	if first != null:
+		first.grab_focus()
 
 func _fill_build_landing() -> void:
 	var free_slot := _first_free_build_slot()
