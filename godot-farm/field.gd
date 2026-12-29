@@ -5813,9 +5813,11 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		var point := _catalog_build_position(slot)
 		var room := slot >= 0 and career.slot_building(slot) < 0 and career.yard_position_valid(point,0)
 		var available: bool = career.level() >= int(spec.level) and career.coins >= int(spec.cost) and career.builders_available() > 0 and room
+		# Players can inspect and customize a placement before they can afford it.
+		var previewable: bool = career.level() >= int(spec.level) and room
 		var tile := PanelContainer.new()
 		var tile_style := _style(Color("#e5e9d6"),14)
-		if kind == recommended and available:
+		if kind == recommended and previewable:
 			tile_style.border_color = Color("#967534")
 			tile_style.set_border_width_all(2)
 		tile_style.content_margin_left = 10
@@ -5825,7 +5827,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		tile.add_theme_stylebox_override("panel",tile_style)
 		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		grid.add_child(tile)
-		if available:
+		if previewable:
 			tile.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 			tile.gui_input.connect(func(event: InputEvent) -> void:
 				if (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed) or (event is InputEventScreenTouch and not event.pressed):
@@ -5846,7 +5848,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		info.add_theme_constant_override("separation",4)
 		column.add_child(info)
 		var title := Label.new()
-		title.text = str(spec.name) + (" · Suggested" if kind == recommended and available else "")
+		title.text = str(spec.name) + (" · Suggested" if kind == recommended and previewable else "")
 		title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		title.add_theme_font_size_override("font_size",20)
 		title.add_theme_color_override("font_color",Color("#203829"))
@@ -5861,17 +5863,16 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		if not available:
 			info.add_child(_catalog_label("%d coins · Level %d" % [int(spec.cost),int(spec.level)]))
 		var build := _button(("Preview · %d" if from_landing else "Choose spot · %d") % int(spec.cost))
-		build.disabled = career.level() < int(spec.level) or career.coins < int(spec.cost)
-		build.disabled = build.disabled or not room or career.builders_available() == 0
+		build.disabled = not previewable
 		build.tooltip_text = "Preview placement for %d coins" % int(spec.cost)
 		if career.level() < int(spec.level):
 			build.text = "Level %d" % int(spec.level)
-		elif career.coins < int(spec.cost):
-			build.text = "Need %d more" % (int(spec.cost)-career.coins)
 		elif not room:
 			build.text = "Yard full"
+		elif career.coins < int(spec.cost):
+			build.text = "Preview · need %d more" % (int(spec.cost)-career.coins)
 		elif career.builders_available() == 0:
-			build.text = "Builders busy"
+			build.text = "Preview · builders busy"
 		else:
 			build.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 			if first == null:
@@ -5880,7 +5881,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 			_quick_build_catalog(str(kind),slot,point)
 		)
 		info.add_child(build)
-		if not build.disabled and not from_landing:
+		if previewable and not from_landing:
 			var position := _button("Customize parts")
 			position.flat = true
 			position.add_theme_font_size_override("font_size",15)
@@ -5932,7 +5933,7 @@ func _preview_catalog_building(kind: String) -> void:
 	if not is_instance_valid(overlay) or not build_kind.is_empty() or not Career.BUILDINGS.has(kind):
 		return
 	var spec: Dictionary = Career.BUILDINGS[kind]
-	if career.level() < int(spec.level) or career.coins < int(spec.cost):
+	if career.level() < int(spec.level):
 		return
 	var slot := catalog_target
 	var position: Variant = catalog_position
