@@ -251,7 +251,7 @@ export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index
   { type: 'fit' | 'unfit'; slot: number; module: string } | { type: 'paint'; slot: number; paint: string } |
   { type: 'customize'; slot: number; modules: string[]; paint: string } |
   { type: 'planSave'; plan: BuildPlan; replace?: number } | { type: 'planDelete'; index: number } |
-  { type: 'program' | 'bench'; id: number; blocks: Block[]; controller: Controller; jobOrder?:FarmWork[] } |
+  { type: 'program' | 'bench' | 'commission'; id: number; blocks: Block[]; controller: Controller; jobOrder?:FarmWork[] } |
   { type: 'designDelete'; id:number } |
   { type: 'deploy' | 'recall'; id: number } | { type: 'roverWork'; id: number; work: FarmWork; indices?:number[] } |
   { type: 'blendMake'; name: string; mix: number[]; count?:number; pack?:BlendPack; label?:BlendLabel; sellNow?:boolean } |
@@ -459,6 +459,14 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       design.verified=roverSignature(design.assembly,action.controller,action.blocks);
       design.verification_method='bench';
       c.active_design_id=design.id; message='Functional check passed. Your rover is ready to deploy.'; break;
+    }
+    case 'commission': {
+      // Commit both steps together so a failed deployment never leaves a partial change.
+      const checked=applyFarmAction(c,{...action,type:'bench'});
+      if(!checked.changed) return fail(checked.message);
+      const deployed=applyFarmAction(checked.data,{type:'deploy',id:action.id});
+      if(!deployed.changed) return fail(deployed.message);
+      return deployed;
     }
     case 'program': {
       const design=c.designs.find(d=>d.id===action.id);

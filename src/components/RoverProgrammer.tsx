@@ -15,13 +15,14 @@ const presets:{name:string; detail:string; blocks:Block[]}[]=[
 ];
 type Design=FarmCareer['designs'][number];
 type Save=(id:number,blocks:Block[],controller:Controller,jobOrder:FarmWork[])=>boolean;
-function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen3D,onEdit}: {design:Design;disabled:boolean;verified:boolean;deployed:boolean;
-  onSave:Save;onBench:Save;onFleet:(type:'deploy'|'recall',id:number)=>void;onOpen3D:()=>void;onEdit:(id:number,copy:boolean)=>void}) {
+function Editor({design,disabled,verified,deployed,onSave,onBench,onCommission,onDone,onFleet,onOpen3D,onEdit}: {design:Design;disabled:boolean;verified:boolean;deployed:boolean;
+  onSave:Save;onBench:Save;onCommission:Save;onDone:()=>void;onFleet:(type:'deploy'|'recall',id:number)=>void;onOpen3D:()=>void;onEdit:(id:number,copy:boolean)=>void}) {
   const ft=useFarmText();
   const [blocks,setBlocks]=useState<Block[]>(()=>cleanBlocks(design.program));
   const [mode,setMode]=useState<Controller>(design.controller==='eco'?'eco':'steady');
   const [result,setResult]=useState<ReturnType<typeof previewRun>|null>(null);
   const [frame,setFrame]=useState(0), [running,setRunning]=useState(false);
+  const [commissioned,setCommissioned]=useState(false);
   const parts=design.assembly.filter(isRoverPart), valid=validBlocks(blocks);
   const tools=parts.filter(p=>p.category==='tool');
   const [jobs,setJobs]=useState(()=>roverJobOrder(parts,design.jobOrder));
@@ -48,6 +49,11 @@ function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen
     if(to<0 || to>=next.length)return;
     [next[i],next[to]]=[next[to],next[i]];setJobs(next);
   }
+  if(commissioned && !running) return <section className="grid gap-3" aria-label={ft('Rover deployed')}>
+    <p role="status" className="rounded-xl bg-[#e0e8c8] p-3 font-black">{ft('Rover deployed')} · {design.name}</p>
+    <p className="text-sm">{ft('Functional check passed. Your rover is on the farm.')}</p>
+    <button className={primary} onClick={onDone}>{ft('Return to farm')}</button>
+  </section>;
   return <div className="grid gap-3">
     <div className="rounded-xl bg-[#e0e8c8] p-3">
       <p className="font-black">{design.name}</p>
@@ -77,8 +83,8 @@ function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen
       onClick={()=>save()}>{ft('Save job priority')}</button>}
     {(!verified || motionDirty) && <button className={primary} disabled={disabled || !valid || running} onClick={()=>{
       const r=previewRun(parts,mode,blocks);setResult(r);setFrame(0);setRunning(true);
-      if(r.success) onBench(design.id,blocks,mode,jobs);
-    }}>{ft('Check rover')}</button>}
+      if(r.success && onCommission(design.id,blocks,mode,jobs)) setCommissioned(true);
+    }}>{ft('Check and deploy')}</button>}
     {verified && !dirty && <button className={primary} disabled={disabled || running} onClick={()=>onFleet('deploy',design.id)}>
       {ft(running?'Checking rover…':deployed?'Update farm rover':'Deploy to farm')}</button>}
     <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">{ft('Behavior settings')}</summary>
@@ -91,6 +97,10 @@ function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen
     </div></fieldset>
     <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">{ft('Advanced · edit blocks')}</summary>
       <div className="mt-2 grid gap-2">
+        <button className={btn} disabled={disabled || !valid || running} onClick={()=>{
+          const r=previewRun(parts,mode,blocks);setResult(r);setFrame(0);setRunning(true);
+          if(r.success) onBench(design.id,blocks,mode,jobs);
+        }}>{ft('Check only')}</button>
         {blocks.map((b,i)=><div key={i} className="flex flex-wrap items-center gap-1"><span className="mr-auto font-bold">{i+1}. {BLOCK_NAMES[b]}</span>
           {b!=='stop' && <><button className={btn} aria-label={`Move block ${i+1} up`} disabled={i===0} onClick={()=>move(i,-1)}>↑</button>
           <button className={btn} aria-label={`Move block ${i+1} down`} disabled={i>=blocks.length-2} onClick={()=>move(i,1)}>↓</button>
@@ -115,6 +125,7 @@ function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen
         </g>
       </svg>
       <p role="status" className="font-bold">{running?'Preview running…':`${result.distance.toFixed(1)} m · ${result.reason}`}</p>
+      {running && <button className={btn} onClick={()=>{setFrame(result.trace.length-1);setRunning(false);}}>{ft('Skip preview')}</button>}
       <p className="text-sm">{result.profile.mass} kg · {result.profile.acceleration.toFixed(1)} m/s² estimated · {result.profile.payload}/{result.profile.capacity} kg payload</p>
       <p className="text-xs">This check estimates motion and sensor detection on a flat track. Use the 3D test to explore terrain and handling.</p>
       {!running && !result.success && <button className={btn} disabled={disabled || (dirty && !valid)} onClick={()=>{
@@ -131,7 +142,7 @@ function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen
     {!verified && <p className="text-sm">Pass the functional check or 3D drive test to deploy.</p>}
   </div>;
 }
-export default function RoverProgrammer({career,disabled,initialId,onSave,onBench,onFleet,onOpen3D,onEdit}: {career:FarmCareer;disabled:boolean;initialId?:number;onSave:Save;onBench:Save;
+export default function RoverProgrammer({career,disabled,initialId,onSave,onBench,onCommission,onDone,onFleet,onOpen3D,onEdit}: {career:FarmCareer;disabled:boolean;initialId?:number;onSave:Save;onBench:Save;onCommission:Save;onDone:()=>void;
   onFleet:(type:'deploy'|'recall',id:number)=>void;onOpen3D:()=>void;onEdit:(id:number,copy:boolean)=>void}) {
   const designs=career.designs.filter(d=>d.assembly.every(isRoverPart) && layoutReady(d.assembly.filter(isRoverPart)));
   const [id,setId]=useState(()=>designs.find(d=>d.id===(initialId??career.active_design_id))?.id ?? designs[0]?.id);
@@ -142,6 +153,6 @@ export default function RoverProgrammer({career,disabled,initialId,onSave,onBenc
       {designs.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}
     </select></label>}
     <Editor key={design.id} design={design} disabled={disabled} verified={designVerified(career,design.id)}
-      deployed={career.fleet_ids.includes(design.id)} onSave={onSave} onBench={onBench} onFleet={onFleet} onOpen3D={onOpen3D} onEdit={onEdit}/>
+      deployed={career.fleet_ids.includes(design.id)} onSave={onSave} onBench={onBench} onCommission={onCommission} onDone={onDone} onFleet={onFleet} onOpen3D={onOpen3D} onEdit={onEdit}/>
   </div>;
 }

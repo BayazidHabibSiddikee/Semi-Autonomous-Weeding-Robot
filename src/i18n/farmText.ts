@@ -2,6 +2,9 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Check and deploy':'পরীক্ষা করে মাঠে পাঠান','Check only':'শুধু পরীক্ষা করুন','Rover deployed':'রোভার মাঠে পাঠানো হয়েছে',
+  'Functional check passed. Your rover is on the farm.':'পরীক্ষা সফল। আপনার রোভার এখন খামারে আছে।',
+  'Return to farm':'খামারে ফিরুন','Skip preview':'প্রিভিউ এড়িয়ে যান',
   'Other buildings':'অন্যান্য ভবন','Design':'নকশা করুন','Use basic building':'সাধারণ ভবন ব্যবহার করুন',
   'Change the starter parts to make this building your own.':'নিজের মতো ভবন বানাতে প্রাথমিক অংশগুলো বদলান।',
   'Add parts':'অংশ যোগ করুন','Find a clear spot':'খালি জায়গা খুঁজুন',
