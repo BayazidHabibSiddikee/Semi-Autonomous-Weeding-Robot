@@ -49,6 +49,12 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .farm-map-pop { animation: farm-map-pop 1.45s ease-out both; }
+  @keyframes farm-map-pop {
+    0% { opacity: 0; transform: translateY(8px); }
+    15%, 70% { opacity: 1; transform: translateY(0); }
+    100% { opacity: 0; transform: translateY(-14px); }
+  }
   .animate-telemetry-pulse-warn {
     animation: telemetry-icon-pulse 1.45s cubic-bezier(0.4, 0, 0.6, 1) infinite;
     will-change: transform, opacity;

@@ -174,9 +174,20 @@ function Tree({x,y,scale=1}: {x:number;y:number;scale?:number}) {
   </g>;
 }
 type BrushSelection={work:FarmWork;indices:number[]};
-function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onBuilding,onYard,placement,onPlacementPoint,brush,brushPan,onBrushPlot}: {career:FarmCareer;selected:number;selectedBuildingSlot:number|null;previewUpgrade:boolean;
+type MapFeedback={serial:number;plots:{index:number;label:string}[];buildings:{slot:number;label:string}[]};
+function MapPop({x,y,label}:{x:number;y:number;label:string}) {
+  const width=Math.max(42,label.length*6+16);
+  return <g transform={`translate(${x} ${y})`} pointerEvents="none" aria-hidden="true">
+    <g className="farm-map-pop">
+      <rect x={-width/2} y="-13" width={width} height="21" rx="10" fill="#f4cf71" stroke="#72552d" strokeWidth="1.4"/>
+      <text y="1" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#283a2a">{label}</text>
+      <path d="M-15 -17l-3-4 M0 -20v-5 M15 -17l3-4" stroke="#fff0b1" strokeWidth="2" strokeLinecap="round"/>
+    </g>
+  </g>;
+}
+function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onBuilding,onYard,placement,onPlacementPoint,brush,brushPan,onBrushPlot,feedback}: {career:FarmCareer;selected:number;selectedBuildingSlot:number|null;previewUpgrade:boolean;
   onPlot:(i:number)=>void;onBuilding:(i:number)=>void;onYard:(p:YardPoint)=>void;placement:Placement|null;onPlacementPoint:(p:YardPoint)=>void;
-  brush:BrushSelection|null;brushPan:boolean;onBrushPlot:(i:number,add:boolean)=>void}) {
+  brush:BrushSelection|null;brushPan:boolean;onBrushPlot:(i:number,add:boolean)=>void;feedback:MapFeedback|null}) {
   const ft=useFarmText();
   const [camera,setCamera]=useState(()=>homeCamera(620,350));
   const [compact,setCompact]=useState(false);
@@ -482,7 +493,8 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
           preserveAspectRatio="xMidYMax meet" opacity=".85"/>
       </g>;
       const work:FarmWork|undefined=state==='empty'?'plant':state==='planted'?'water':state==='ripe'?'harvest':undefined;
-      const mark=selected===i && selectedBuildingSlot===null && !brush && !placement && work;
+      const mark=selected===i && selectedBuildingSlot===null && !brush && !placement &&
+        !feedback?.plots.some(p=>p.index===i) && work;
       const cost=work==='plant'?seedQuote(career,i)?.cost:undefined;
       return <Interactive key={i} x={x} y={y} description={mark?ft(work==='plant'?'Plant':work==='water'?'Water':'Harvest'):undefined}
         label={`Plot ${i+1}: ${state}`} pressed={brush?brush.indices.includes(i):selectedBuildingSlot===null && selected===i} onClick={()=>onPlot(i)} onFocus={()=>focusAt(x,y)}>
@@ -505,6 +517,16 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
         <g transform={`translate(${px} ${py}) scale(${rotation%2?-1:1} 1)`}><BuildingArt kind={placement.kind} paint={placement.paint} modules={placement.modules}/></g>
       </g>;
     })()}
+    {!placement && feedback && <g key={feedback.serial} pointerEvents="none" aria-hidden="true">
+      {feedback.plots.map(({index,label})=>{const [x,y]=plotPosition(index);
+        return <MapPop key={`plot-${index}`} x={x} y={y-25} label={ft(label)}/>;})}
+      {feedback.buildings.map(({slot,label})=>{
+        const b=career.buildings.find(item=>item.slot===slot);
+        if(!b) return null;
+        const [x,y]=projectYard(yardCenter(b));
+        return <MapPop key={`building-${slot}`} x={x} y={y-53} label={ft(label)}/>;
+      })}
+    </g>}
     {conditions!==0 && <g pointerEvents="none" aria-hidden="true">
       <rect width={width} height={height} fill={conditions===1?'#496e82':'url(#farm-heat)'} opacity={conditions===1?.16:1}/>
       {conditions===1 && <rect width={width} height={height} fill="url(#farm-rain)"/>}
@@ -562,6 +584,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [planName,setPlanName]=useState('');
   const [planFeedback,setPlanFeedback]=useState('');
   const [notice,setNotice]=useState('');
+  const [feedback,setFeedback]=useState<MapFeedback|null>(null);
+  const feedbackSerial=useRef(0);
   const [showInvestment,setShowInvestment]=useState(false);
   const [hint,setHint]=useState('');
   const [adBusy,setAdBusy]=useState(false);
@@ -578,6 +602,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const mainPanel=useRef<HTMLElement>(null);
   const pendingProjects=useRef(new Map<number,number>());
   const c=save.data;
+  useEffect(()=>{
+    if(!feedback) return;
+    const timer=window.setTimeout(()=>setFeedback(null),1500);
+    return ()=>window.clearTimeout(timer);
+  },[feedback]);
   // Time based construction is displayed without loading the 3D engine.
   const view=structuredClone(c); finishProjects(view);
   useEffect(()=>{
@@ -585,7 +614,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     const completed=view.buildings.filter(b=>previous.has(b.slot) && b.level>=(previous.get(b.slot)??Infinity));
     pendingProjects.current=new Map(view.buildings.filter(b=>(b.days_left??0)>0)
       .map(b=>[b.slot,Number(b.pending_level??b.level+1)]));
-    if(completed.length) setNotice(`${BUILDINGS[completed[0].kind].name} is ready.`);
+    if(completed.length) {
+      setNotice(`${BUILDINGS[completed[0].kind].name} is ready.`);
+      setFeedback({serial:++feedbackSerial.current,plots:[],buildings:completed.map(b=>({slot:b.slot,label:'Ready'}))});
+    }
   });
   useEffect(()=>{
     const refresh=()=>setSave(readShared());
@@ -615,6 +647,20 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     setNotice(result.message);
     if(!result.changed) return false;
     if(!writeShared(save,result.data)) {setSave(readShared());setNotice('The save changed in another tab. Review it before continuing.');return false;}
+    const plots=result.data.plots.flatMap((next,index)=>{
+      const before=c.plots[index];
+      if(before===next) return [];
+      const label=before==='locked'?'Land open':next==='planted'?'Planted':next==='watered'?'Watered':
+        next==='ripe'?'Ready':before==='ripe'?'Harvested':'';
+      return label?[{index,label}]:[];
+    }).slice(0,5);
+    const buildings=result.data.buildings.flatMap(b=>{
+      const before=c.buildings.find(x=>x.slot===b.slot);
+      if(!before) return [{slot:b.slot,label:'Building'}];
+      if((b.days_left??0)>0 && (before.days_left??0)===0) return [{slot:b.slot,label:'Upgrading'}];
+      return [];
+    }).slice(0,3);
+    if(plots.length || buildings.length) setFeedback({serial:++feedbackSerial.current,plots,buildings});
     setSave(readShared());
     setPreviewUpgrade(false);
     setShowInvestment(action.type==='sell' || action.type==='level' || action.type==='deliver');
@@ -878,6 +924,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <button className={button} onClick={onLegacy}>Open previous village</button>
       </section>}
       <div ref={mapPanel} className="min-w-0"><FarmMap career={view} selected={selected} placement={placement} brush={brush} brushPan={brushPan}
+        feedback={feedback}
         onBrushPlot={brushPlot}
         onPlacementPoint={position=>setPlacement(p=>p?{...p,position}:p)}
         onPlot={i=>{if(brush) {if(!brushPan) brushPlot(i);} else if(!save.conflict && save.available) tapPlot(i);}}
