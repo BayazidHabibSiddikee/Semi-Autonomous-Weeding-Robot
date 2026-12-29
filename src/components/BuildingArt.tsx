@@ -1,4 +1,5 @@
-import type { BuildingKind } from '../game/sharedFarm';
+import type { BuildingKind, BlendLot } from '../game/sharedFarm';
+import BlendPreview from './BlendPreview';
 import irrigationArt from '../assets/building-irrigation.webp';
 import harvestArt from '../assets/building-harvest.webp';
 import siloArt from '../assets/building-silo.webp';
@@ -47,7 +48,7 @@ function UpgradeFittings({kind,level}:{kind:BuildingKind;level:number}) {
     </g>}
   </g>;
 }
-export default function BuildingArt({kind,paint='original',modules=[],level=1}: {kind:BuildingKind;paint?:string;modules?:string[];level?:number}) {
+export default function BuildingArt({kind,paint='original',modules=[],level=1,stock}: {kind:BuildingKind;paint?:string;modules?:string[];level?:number;stock?:BlendLot[]}) {
   const { art, width, height } = structures[kind];
   return <g>
     <ellipse cy="18" rx={width * .48} ry="9" fill="#384b30" opacity=".28"/>
@@ -56,5 +57,12 @@ export default function BuildingArt({kind,paint='original',modules=[],level=1}: 
     {modules.slice(0,2).map((m,i)=><g key={m} transform={m==='solar'?`translate(${i?8:0} ${28-height}) scale(.8)`:
       `translate(${i?width*.38:-width*.38} ${i?12:4}) scale(.85)`}><ModuleMark module={m}/></g>)}
     <UpgradeFittings kind={kind} level={level}/>
+    {kind==='workshop' && stock && stock.length>0 && <g pointerEvents="none">
+      <path d="M-20 16l18 8 17-8-18-8Z" fill="#c49b61" stroke="#705133" strokeWidth="1.5"/>
+      <path d="M-20 16v5l18 8 17-8v-5l-17 8Z" fill="#92683c" stroke="#705133" strokeWidth="1.5"/>
+      {stock.slice(0,3).map((lot,i)=><g key={i} transform={`translate(${-19+i*9} ${3+i*2})`}>
+        <BlendPreview mix={lot.mix} pack={lot.pack} label={lot.label} className="h-5 w-5"/>
+      </g>)}
+    </g>}
   </g>;
 }
