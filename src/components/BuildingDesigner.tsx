@@ -53,9 +53,13 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
           <span className="block text-xs">{ft(BUILD_EFFECTS[kind][0])}</span>
           <span className="mt-1 block text-sm font-bold">{farmLevel<BUILDINGS[kind].level
             ?`${ft('Unlock at level')} ${BUILDINGS[kind].level}`: `${ft(`${BUILDINGS[kind].cost} coins`)}`}</span>
-          <span className="text-xs font-bold text-[#36543a]">{featured && <>{ft('Suggested')} · </>}{ft('Preview')} →</span></span>
+          <span className="text-xs font-bold text-[#36543a]">{featured && <>{ft('Suggested')} · </>}{ft(featured?'Customize':'Preview')} →</span></span>
         </button>
         {featured && suggestionReason && <p className="mt-1 text-xs font-semibold text-[#36543a]">{ft(suggestionReason)}</p>}
+        {featured && <button type="button" disabled={disabled} className={primary+' mt-2'}
+          onClick={()=>onPlace(starterDraft(kind),'')}>
+          {ft('Place building')} · {BUILDINGS[kind].cost} {ft('coins')} →
+        </button>}
       </article>;
   }
   const featured=suggested && kinds.includes(suggested) && farmLevel>=BUILDINGS[suggested].level && coins>=BUILDINGS[suggested].cost?suggested:undefined;

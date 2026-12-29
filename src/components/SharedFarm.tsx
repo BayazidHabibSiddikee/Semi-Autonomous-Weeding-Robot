@@ -1419,7 +1419,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       {!placement && !brush && <FarmDock crates={c.crates} products={(c.blend_lots?.length??0)+(c.blend_jobs??[]).filter(j=>j.ready_at<=Date.now()/1000).length} onSelect={destination=>{
         setNotice('');setHint('');
         if(destination==='farm') {setBuildingSlot(null);setManualPlot(false);mainPanel.current?.scrollTo({top:0});}
-        else if(destination==='build') {setBuildingSlot(null);setSheet('build');}
+        else if(destination==='build') {setBuildingSlot(null);setBuildPoint(null);setSheet('build');}
         else if(destination==='market') setSheet('market');
         else openStudio();
       }}/>}
@@ -1551,9 +1551,15 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </div>}
           {!selectedBuilding && <>
           {buildPoint && <p className="text-sm text-[#536444]">{ft('Choose a building for this yard spot.')}</p>}
-          {!buildPoint && view.buildings.length>0 && <section className="grid gap-2" aria-label={ft('My buildings')}>
-            <h3 className="font-black">{ft('My buildings')} · {view.buildings.length}</h3>
-            <div className="grid grid-cols-2 gap-2">
+          {level(c)<2 && <button className={primary} onClick={()=>setSheet('path')}>{ft('See farm progress')}</button>}
+          <BuildingDesigner kinds={buildingChoices.map(({kind})=>kind)} coins={c.coins} farmLevel={level(c)}
+            suggested={suggestedBuilding} suggestionReason={suggestionReason} disabled={save.conflict || !save.available}
+            plans={c.build_plans} onSavePlan={(plan,replace)=>act({type:'planSave',plan,replace})}
+            onPlace={(draft,name)=>beginPlacement(draft,name)}/>
+          {notice && <p role="status" className="rounded-xl bg-[#f4cf71] p-3 text-sm font-bold">{ft(notice)}</p>}
+          {!buildPoint && view.buildings.length>0 && <details className="rounded-xl bg-[#e0e8c8] p-3">
+            <summary className="cursor-pointer font-black">{ft('My buildings')} · {view.buildings.length}</summary>
+            <div className="mt-3 grid grid-cols-2 gap-2">
               {view.buildings.map(b=>{
                 const pending=(b.days_left??0)>0;
                 const remaining=projectQuote(b)?.seconds??0;
@@ -1569,12 +1575,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
                 </button>;
               })}
             </div>
-          </section>}
-          {level(c)<2 && <button className={primary} onClick={()=>setSheet('path')}>{ft('See farm progress')}</button>}
-          <BuildingDesigner kinds={buildingChoices.map(({kind})=>kind)} coins={c.coins} farmLevel={level(c)}
-            suggested={suggestedBuilding} suggestionReason={suggestionReason} disabled={save.conflict || !save.available}
-            plans={c.build_plans} onSavePlan={(plan,replace)=>act({type:'planSave',plan,replace})}
-            onPlace={(draft,name)=>beginPlacement(draft,name)}/>
+          </details>}
           {((c.build_plans?.length??0)>0 || recentDesigns.length>0) && <details className="rounded-xl bg-[#e0e8c8] p-3">
           <summary className="cursor-pointer font-bold">{ft('Reuse a design')}</summary>
           <div className="mt-3 grid gap-3">
