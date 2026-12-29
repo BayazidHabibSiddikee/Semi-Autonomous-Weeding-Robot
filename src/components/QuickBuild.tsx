@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Box, Cpu, RotateCcw, Save, Trash2, CircleDot, Battery, Camera, CircuitBoard } from 'lucide-react';
+import BuildAssemblyPreview from './BuildAssemblyPreview';
 import { buildReadiness } from '../game/buildReadiness';
 import { suggestBuildCell, suggestGuidedStep } from '../game/roverBuildPlacement';
 import { careerEconomyStore } from '../services/careerEconomyService';
@@ -112,6 +113,9 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
     <button aria-pressed={!manual} onClick={()=>{setManual(false);setGuideUnlock(false);}} className={`rounded-xl px-3 py-2 font-bold ${!manual?'bg-[#28743b] text-white':'bg-white'}`}>Guided</button>
     <button aria-pressed={manual} onClick={()=>{setManual(true);setGuideUnlock(false);}} className={`rounded-xl px-3 py-2 font-bold ${manual?'bg-[#28743b] text-white':'bg-white'}`}>Place manually</button>
    </div>
+   <BuildAssemblyPreview blocks={blocks}
+    next={!manual && suggestedPart && snap.career.unlockedParts.includes(suggestedPart.id) ? suggestedCell : null}
+    nextPart={suggestedPart?.id}/>
    {!manual && <section className="mb-3 grid gap-2 rounded-2xl border-2 border-[#a9bd83] bg-[#e2efc8] p-3" aria-label="Guided assembly">
     <div className="flex items-center justify-between gap-2">
      <p className="text-xs font-bold uppercase tracking-widest text-[#547345]">Assembly guide</p>
@@ -128,7 +132,21 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
       {snap.career.unlockedParts.includes(suggestedPart.id)?'Add '+suggestedPart.label:'Unlock '+suggestedPart.label} →
     </button>}
     {!suggestedCell && suggestedPart && <p className="text-sm">Use manual placement to expand the assembly.</p>}
+    {!nextCheck && <button type="button" onClick={save} disabled={saved || blocks.length<2 || !name.trim()}
+     className="min-h-11 rounded-xl bg-[#28743b] px-4 py-2 font-bold text-white disabled:opacity-50">
+     {saved?'Design saved':'Save rover'}
+    </button>}
    </section>}
+  {saved && <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-[#e2efc8] p-3 text-sm">
+   <span className="flex-1">Your rover is saved. Open Robot Studio to inspect and program it.</span>
+   <button onClick={()=>{
+    const design=careerEconomyStore.getSnapshot().designs.find(d=>d.designId===designId);
+    if(!design){setMessage('Save the design before trying it.');return;}
+    careerEconomyStore.saveBotDesign({...design,deployedToFarm:true});
+    onTryRover();
+   }} className="rounded-lg bg-[#28743b] px-4 py-2 font-bold text-white">Try rover in field</button>
+   <button onClick={()=>{if(designId) careerEconomyStore.selectActiveBotDesign(designId);onOpenStudio();}} className="rounded-lg bg-[#174D36] px-4 py-2 font-bold text-white">Open Robot Studio</button>
+  </div>}
    {manual && <>
    <div className="mb-3 flex flex-wrap items-center gap-2 text-sm"><span className="font-bold">Height</span>{[0,1,2,3].map(h=><button key={h} aria-pressed={layer===h} onClick={()=>setLayer(h)} className={`rounded-lg px-3 py-1 font-bold ${layer===h?'bg-[#28743b] text-white':'bg-white'}`}>{h+1}</button>)}<button type="button" className="ml-auto rounded-lg bg-white px-3 py-2 font-bold" onClick={()=>setRotation(((rotation+1)%4) as 0|1|2|3)} aria-label={`Rotate selected part, currently ${rotation*90} degrees`}>Rotate · {rotation*90}°</button></div>
    </>}
@@ -164,28 +182,7 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
      <button type="button" onClick={()=>setMoreParts(!moreParts)} className="shrink-0 rounded-xl border border-[#93ac79] bg-white px-3 py-2 text-sm font-bold sm:w-full">{moreParts?'Fewer parts':'More parts'}</button>
     </div>
    </div>}
-   <svg viewBox="0 0 320 150" className="mt-3 h-40 w-full rounded-xl bg-[#dfe9cc]" role="img" aria-label="Live design preview">
-   {[...blocks].sort((a,b)=>(a.gx+a.gz+a.gy*2)-(b.gx+b.gz+b.gy*2)).map(b=>{
-    const x=160+(b.gx-b.gz)*17, y=74+(b.gx+b.gz)*8-(b.gy-1)*16;
-    const color=SNAP_GRID_PART_CATALOG[b.partId]?.colorHex ?? '#d3a550';
-    return <g key={b.id} transform={`translate(${x} ${y})`} stroke="#354333" strokeWidth="1">
-     <path d="M-17 0 L0 8 L0 24 L-17 16Z" fill="#697b60"/>
-     <path d="M0 8 L17 0 L17 16 L0 24Z" fill="#839574"/>
-     <path d="M-17 0 L0 -8 L17 0 L0 8Z" fill={color}/>
-    </g>;
-   })}
-   {!manual && suggestedCell && suggestedPart && snap.career.unlockedParts.includes(suggestedPart.id) && (()=>{
-    const {x:gx,y:gy,z:gz}=suggestedCell;
-    const x=160+(gx-gz)*17,y=74+(gx+gz)*8-(gy-1)*16;
-    return <g transform={`translate(${x} ${y})`} fill="#f4cf71" fillOpacity=".65" stroke="#916018" strokeWidth="1.5" strokeDasharray="3 2">
-     <path d="M-17 0 L0 8 L0 24 L-17 16Z"/><path d="M0 8 L17 0 L17 16 L0 24Z"/>
-     <path d="M-17 0 L0 -8 L17 0 L0 8Z"/>
-    </g>;
-   })()}
-  </svg>
-  {!manual && suggestedCell && suggestedPart && snap.career.unlockedParts.includes(suggestedPart.id) &&
-   <p className="text-center text-xs font-semibold text-[#52694b]">Gold shows where the next part will attach.</p>}
-  {manual && <div className="mt-3 rounded-xl bg-white p-3 text-sm" aria-label="Rover readiness">
+   {manual && <div className="mt-3 rounded-xl bg-white p-3 text-sm" aria-label="Rover readiness">
    <p className="font-bold">{nextCheck ? 'Next step: '+nextCheck.title : 'Ready for a field tryout'}</p>
    <p className="mt-1 text-[#52694b]">{nextCheck ? nextCheck.detail : 'Your design meets the basic assembly checks. Test and program it in the simulator.'}</p>
    {suggestedPart && <button type="button" className="mt-2 rounded-lg bg-[#e2efc8] px-3 py-2 font-bold text-[#174D36]" onClick={()=>{
@@ -194,16 +191,6 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
    }}>Select {suggestedPart.label}</button>}
   </div>}
   <p role="status" className="my-3 text-sm font-semibold">{message}</p>
-  {saved && <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-[#e2efc8] p-3 text-sm">
-   <span className="flex-1">Your rover is saved. Open Robot Studio to inspect and program it.</span>
-   <button onClick={()=>{
-    const design=careerEconomyStore.getSnapshot().designs.find(d=>d.designId===designId);
-    if(!design){setMessage('Save the design before trying it.');return;}
-    careerEconomyStore.saveBotDesign({...design,deployedToFarm:true});
-    onTryRover();
-   }} className="rounded-lg bg-[#28743b] px-4 py-2 font-bold text-white">Try rover in field</button>
-   <button onClick={()=>{if(designId) careerEconomyStore.selectActiveBotDesign(designId);onOpenStudio();}} className="rounded-lg bg-[#174D36] px-4 py-2 font-bold text-white">Open Robot Studio</button>
-  </div>}
    <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-wrap gap-2 border-t border-[#c5d5af] bg-[#f8f5e7] p-3 shadow-[0_-4px_12px_#283d1b18]">
     <button className="rounded-xl bg-white px-3 py-2" onClick={()=>{setManual(true);setRemove(manual?!remove:true);setGuideUnlock(false);}} aria-pressed={manual && remove}><Trash2 size={17} className="inline"/> {manual && remove?'Finish removing':'Remove'}</button>
     <button className="rounded-xl bg-white px-3 py-2 disabled:opacity-40" disabled={!history.length} onClick={()=>{setBlocks(history[history.length-1]);setHistory(history.slice(0,-1));setSaved(false);setDirty(true);}}><RotateCcw size={17} className="inline"/> Undo</button>
