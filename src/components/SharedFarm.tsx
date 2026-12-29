@@ -895,15 +895,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const marketAction=productAction || ['level','sell','deliver'].includes(action.type);
   function tapPlot(i:number) {
     setBuildingSlot(null);setHint(''); setNotice(''); setSelected(i); setManualPlot(true);
-    if(save.conflict || !save.available) return;
-    if(c.plots[i]==='planted') {act({type:'water',index:i});return;}
-    if(c.plots[i]==='ripe') {act({type:'harvest',index:i});return;}
-    // Every empty plot shows its seed cost on the map and uses the same tap action.
-    if(c.plots[i]==='empty') {
-      const cost=seedQuote(c,i)?.cost??Infinity;
-      if(cost<=c.coins) act({type:'plant',index:i});
-      else setNotice('Not enough coins for seeds. Sell crops to earn more.');
-    }
+    if(c.plots[i]==='empty' && (seedQuote(c,i)?.cost??Infinity)>c.coins)
+      setNotice('Not enough coins for seeds. Sell crops to earn more.');
+    // Selecting a plot never spends coins. The action panel confirms the work.
+    window.requestAnimationFrame(()=>actionPanel.current?.scrollIntoView({block:'nearest'}));
   }
   const brushState={plant:'empty',water:'planted',harvest:'ripe'} as const;
   const brushWorks=(['harvest','water','plant'] as FarmWork[]).filter(work=>c.plots.filter(p=>p===brushState[work]).length>=2);
@@ -1286,6 +1281,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               if(state==='locked' && selected!==nextLocked && !marketAction){setSelected(nextLocked);setNotice('');return;}
               act(stranded?{type:'recover'}:action);}}>{ft(guidePrimary?guideButton:dispatch?'Send a rover':stranded?'Claim supplies · +12':actionText)}</button>
         </div>
+        {manualPlot && (state==='planted' || state==='ripe') && <p className="mt-1 text-sm text-[#536444]">
+          {ft(CROPS[c.plot_crops[selected]])} · {state==='ripe'?ft('Ready to harvest'):ft(`${c.growth_left[selected]} days to harvest`)}
+        </p>}
         {dispatch && <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
           <span className="text-[#536444]">{c.designs.find(d=>d.id===dispatch.id)?.name ?? 'Rover'} · {ft(nice(currentWork!))} · {dispatch.quote.indices.length} {ft('plots')} · {dispatch.quote.fuelCost} {ft('fuel coins')}{dispatch.quote.seedCost>0 && <> · {dispatch.quote.seedCost} {ft('seed coins')}</>}</span>
           <button className="font-bold underline" disabled={disabled} onClick={()=>act(action)}>{ft('Work manually')}</button>
