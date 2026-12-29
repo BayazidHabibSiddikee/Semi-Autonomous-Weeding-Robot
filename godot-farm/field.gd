@@ -93,7 +93,6 @@ var plot_quick_requested := false
 var plot_quick_batch := false
 var plot_caption_dirty := true
 var plot_caption_value := ""
-var world_action_compact := false
 var field_timber: BoxMesh
 var field_fastener: BoxMesh
 var plot_group_mode := false
@@ -3741,19 +3740,13 @@ func _update_hud_details() -> void:
 	hud_details_button.visible = not contextual and not beginner
 	hud_details_button.text = "Less" if hud_details_open else "Info"
 
-## Keep one primary action visible. Controller navigation retains the action
-## bar because the floating map buttons do not take keyboard focus.
+## Keep the primary action in the card for touch, mouse and controller users.
 func _sync_world_action_layout() -> void:
 	if not is_instance_valid(action) or not is_instance_valid(more_button) or not is_instance_valid(instruction):
 		return
-	var map_plot := is_instance_valid(plot_quick_button) and plot_quick_button.visible and plot_quick_batch
-	var map_building := is_instance_valid(building_quick_button) and building_quick_button.visible
-	var compact := (map_plot or map_building) and controller_device < 0 and not is_instance_valid(overlay) and not layout_editing
-	var parent: Node = instruction.get_parent() if compact or portrait else button_row
-	var changed := compact != world_action_compact
-	world_action_compact = compact
-	if action.visible == compact:
-		action.visible = not compact
+	var parent: Node = action_column if portrait else button_row
+	var changed := not action.visible
+	action.show()
 	if more_button.get_parent() != parent:
 		more_button.reparent(parent)
 		changed = true
@@ -5252,7 +5245,8 @@ func _use_building_quick_action() -> void:
 func _update_plot_quick_button() -> void:
 	if not is_instance_valid(plot_quick_button):
 		return
-	if plot_group_mode:
+	# The starter action lives in the card so it stays in one predictable place.
+	if plot_group_mode or career.level() == 1:
 		plot_quick_button.hide()
 		return
 	var available := not layout_editing and plot_quick_requested and is_instance_valid(camera) and not driving and not farm_working and pending_hint.is_empty() and not is_instance_valid(overlay) and build_kind.is_empty() and selected_yard_slot < 0 and selected_building_slot < 0 and selected >= 0 and selected < career.plots.size()
