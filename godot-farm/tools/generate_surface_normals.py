@@ -27,6 +27,7 @@ def main():
         ("meadow-albedo.png", "meadow-normal.png", 2.0),
         ("track-gravel.png", "track-normal.png", 3.0),
         ("barn-wood.png", "wood-normal.png", 2.5),
+        ("roof-albedo.png", "roof-normal.png", 2.0),
     ):
         bake(source, destination, strength)
     source = Image.open(ASSETS / "barn-wood.png").convert("L")

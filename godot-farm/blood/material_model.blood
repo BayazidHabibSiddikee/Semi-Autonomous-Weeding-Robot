@@ -24,6 +24,17 @@ pub fn track_roughness_percent(moisture: u64) -> u64 {
     98 - (bounded * 35 / 100)
 }
 
+// Grass retains less surface water than exposed soil.
+pub fn meadow_brightness_percent(moisture: u64) -> u64 {
+    let bounded = clamp_moisture(moisture)
+    100 - (bounded * 14 / 100)
+}
+
+pub fn meadow_roughness_percent(moisture: u64) -> u64 {
+    let bounded = clamp_moisture(moisture)
+    96 - (bounded * 18 / 100)
+}
+
 test "dry and saturated soil have bounded visual values" {
     assert soil_brightness_percent(0) == 100
     assert soil_brightness_percent(100) == 52
@@ -43,6 +54,13 @@ test "wet track darkens and becomes smoother" {
     assert track_brightness_percent(150) == 76
 }
 
+test "meadow remains rougher and lighter than wet soil" {
+    assert meadow_brightness_percent(100) == 86
+    assert meadow_roughness_percent(100) == 78
+    assert meadow_brightness_percent(150) == 86
+    assert meadow_roughness_percent(150) == 78
+}
+
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("[")?
     for i in 0..101 {
@@ -51,7 +69,9 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
         let roughness = soil_roughness_percent(i)
         let track_brightness = track_brightness_percent(i)
         let track_roughness = track_roughness_percent(i)
-        std.sys.Stdio.write_out("{\"brightness\":$brightness,\"roughness\":$roughness,\"track_brightness\":$track_brightness,\"track_roughness\":$track_roughness}")?
+        let meadow_brightness = meadow_brightness_percent(i)
+        let meadow_roughness = meadow_roughness_percent(i)
+        std.sys.Stdio.write_out("{\"brightness\":$brightness,\"roughness\":$roughness,\"track_brightness\":$track_brightness,\"track_roughness\":$track_roughness,\"meadow_brightness\":$meadow_brightness,\"meadow_roughness\":$meadow_roughness}")?
     }
     std.sys.Stdio.write_out("]\n")?
 }

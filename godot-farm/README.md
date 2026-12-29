@@ -179,7 +179,9 @@ hints without advertising.
 Open `project.godot` in Godot 4.7. The renderer uses GL Compatibility, shared
 meshes, instancing, small textures and an on-demand, single threaded web export.
 
-Soil, meadow, gravel and timber use shared baked surface maps. The 128px normal
+Soil, meadow, gravel, timber and painted roofing use shared baked surface maps.
+The meadow uses a world space detail tile and a separate broad variation mask.
+The 128px normal
 maps add detail to the lighting without runtime texture generation. To rebuild
 them after changing the source textures, install Pillow and run
 `python3 tools/generate_surface_normals.py` from this folder, then reimport
@@ -192,13 +194,13 @@ To regenerate Blood data with Blood 0.0.25:
 BLOOD_BIN=/path/to/blood python3 tools/build_blood.py
 ```
 
-Blood generates the soil and track appearance table, economy rules and crop
+Blood generates the soil, track and meadow appearance table, economy rules and crop
 motion profiles. GDScript reads the generated profiles and bends each plant
 around its root in batches at 15 Hz. The web farm also reads the profiles and
 uses a damped spring for crop movement. Edit `blood/motion/motion.blood` to tune
 the visual response, then regenerate the data and rebuild the web pack.
 
-Track appearance follows weather; soil appearance also responds to watering.
+Track and meadow appearance follow weather; soil appearance also responds to watering.
 The values are game tuning, not measured soil responses or actual country tax
 rates. The motion design uses the spring response approach explored in the
 local Live2D studio; it has no dependency on that studio at runtime.

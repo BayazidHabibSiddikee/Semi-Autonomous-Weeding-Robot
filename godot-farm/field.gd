@@ -35,6 +35,7 @@ var crop_motion_entries: Array[Dictionary] = []
 var crop_motion_clock := 0.0
 var crop_motion_tick := 0.0
 var soil_material: StandardMaterial3D
+var meadow_material: ShaderMaterial
 var row_material: StandardMaterial3D
 var bed_meshes: Array[ArrayMesh] = []
 var soil_aggregate: SphereMesh
@@ -410,11 +411,13 @@ func _update_rain_instances() -> void:
 		rain_scene.multimesh.set_instance_transform(i,Transform3D(tilt,Vector3(x,y,offset.z)))
 
 func _create_land() -> void:
-	var grass := Models.surface(Models.material(Color.WHITE, 1.0),"meadow-albedo.png","meadow-normal.png",0.45)
-	grass.albedo_color = Color("#a9b397")
-	grass.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	grass.uv1_scale = Vector3(42.67,42.67,1)
-	Models.box(self, Vector3(160,0.2,160), Vector3(0,-0.22,0), grass)
+	meadow_material = ShaderMaterial.new()
+	meadow_material.shader = preload("res://meadow.gdshader")
+	meadow_material.set_shader_parameter("meadow_color",load("res://assets/meadow-albedo.png"))
+	meadow_material.set_shader_parameter("meadow_normal",load("res://assets/meadow-normal.png"))
+	meadow_material.set_shader_parameter("meadow_variation",load("res://assets/meadow-variation.png"))
+	meadow_material.set_shader_parameter("tint",Color("#a9b397"))
+	Models.box(self, Vector3(160,0.2,160), Vector3(0,-0.22,0), meadow_material)
 	soil_material = Models.surface(Models.material(Color.WHITE, 0.96),"loam-albedo.png","loam-normal.png",0.75)
 	soil_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	soil_material.uv1_scale = Vector3(2,2,1)
@@ -499,7 +502,7 @@ func _create_barn(at: Vector3) -> void:
 	add_child(barn)
 	var siding := Models.surface(Models.material(Color.WHITE,0.87),"barn-wood.png","wood-normal.png",0.55)
 	var trim := Models.material(Color("#d1b58d"),0.86)
-	var roof := Models.material(Color("#54645e"),0.52,0.55)
+	var roof := Models.surface(Models.material(Color.WHITE,0.58,0.55),"roof-albedo.png","roof-normal.png",0.4)
 	var dark := Models.material(Color("#493527"),0.92)
 	var stone := Models.surface(Models.material(Color("#a19c89"),0.98),"track-gravel.png","track-normal.png",0.65)
 	var glass := Models.material(Color("#82aaa8"),0.27,0.25)
@@ -892,9 +895,7 @@ func _draw_plots() -> void:
 	_clear(plots_root)
 	crop_motion_entries.clear()
 	var border := Models.material(Color("#eacb76"),0.7)
-	var grass := Models.material(Color("#a9b397"),0.97)
-	grass.albedo_texture = load("res://assets/meadow-albedo.png") as Texture2D
-	grass.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	var grass := meadow_material
 	var lock_mat := Models.material(Color("#796742"),0.95)
 	var next_locked := _next_locked()
 	var water_marker := Models.material(Color("#76b9d2"),0.65)
@@ -1030,6 +1031,14 @@ func _update_track(wetness: float) -> void:
 	if soil_response.size() == 101 and soil_response[index] is Dictionary:
 		shade = float(soil_response[index].get("track_brightness",100))/100.0
 		roughness = float(soil_response[index].get("track_roughness",98))/100.0
+	if is_instance_valid(meadow_material):
+		var grass_shade := lerpf(1.0,0.86,wetness)
+		var grass_roughness := lerpf(0.96,0.78,wetness)
+		if soil_response.size() == 101 and soil_response[index] is Dictionary:
+			grass_shade = float(soil_response[index].get("meadow_brightness",100))/100.0
+			grass_roughness = float(soil_response[index].get("meadow_roughness",96))/100.0
+		meadow_material.set_shader_parameter("tint",Color("#a9b397") * Color(grass_shade,grass_shade,grass_shade,1))
+		meadow_material.set_shader_parameter("surface_roughness",grass_roughness)
 	var tint := Color(shade,shade,shade,1.0)
 	track_material.albedo_color = Color("#bdb29c") * tint
 	rut_material.albedo_color = Color("#a79a83") * tint

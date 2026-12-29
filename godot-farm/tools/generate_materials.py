@@ -34,6 +34,36 @@ def color(rgb, value):
     return [max(0, min(255, round(c * value))) for c in rgb]
 
 
+def meadow_variation():
+    """A low frequency, seamless mask for broad patches in the meadow."""
+    rng = random.Random(9321)
+    layers = [noise_grid(rng, n) for n in (4, 8, 16)]
+    pixels = []
+    for y in range(SIZE):
+        for x in range(SIZE):
+            value = sum(noise(layer, x, y) * weight
+                        for layer, weight in zip(layers, (0.60, 0.28, 0.12)))
+            shade = max(0, min(255, round(127.5 + value * 127.5)))
+            pixels.extend((shade, shade, shade))
+    png(OUT / "meadow-variation.png", pixels)
+
+
+def painted_roof():
+    """Weathered green sheet metal with sparse, muted patches of oxidation."""
+    rng = random.Random(682)
+    layers = [noise_grid(rng, n) for n in (4, 16, 64, 128)]
+    pixels = []
+    for y in range(SIZE):
+        for x in range(SIZE):
+            broad, medium, fine, grain = (noise(layer, x, y) for layer in layers)
+            oxidation = max(0.0, min(1.0, (broad * 0.7 + medium * 0.3 - 0.34) * 2.0))
+            base = (84, 100, 94)
+            rust = (125, 86, 61)
+            rgb = tuple(round(a + (b - a) * oxidation) for a, b in zip(base, rust))
+            pixels.extend(color(rgb, 1.0 + medium * 0.055 + fine * 0.035 + grain * 0.025))
+    png(OUT / "roof-albedo.png", pixels)
+
+
 def main():
     rng = random.Random(731)
     grids = [noise_grid(rng, n) for n in (4, 16, 64, 128)]
@@ -48,6 +78,8 @@ def main():
             wood.extend(color((151, 72, 46), 0.97+grain+fine+noise(grids[2], x, y)*0.08))
     png(OUT / "track-gravel.png", gravel)
     png(OUT / "barn-wood.png", wood)
+    meadow_variation()
+    painted_roof()
 
 
 if __name__ == "__main__":
