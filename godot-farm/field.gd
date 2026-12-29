@@ -3763,6 +3763,24 @@ func _fill_build_catalog() -> void:
 				_start_placement(kind,true,slot)
 			)
 			row.add_child(move)
+			var modules: Array = career.building_modules(career.buildings[index])
+			var copy_cost: int = career.building_quote(kind,modules)
+			var free_slot := _first_free_build_slot()
+			var copy := _button("Build copy · %d coins" % copy_cost)
+			copy.disabled = free_slot < 0 or career.coins < copy_cost
+			copy.tooltip_text = "Copy the parts, paint and rotation. New buildings start at level 1."
+			copy.pressed.connect(func() -> void:
+				var original_name := str(career.buildings[career.slot_building(slot)].get("name",""))
+				var plan := {"kind":kind,"modules":modules.duplicate(),
+					"paint":str(career.buildings[career.slot_building(slot)].get("paint","original")),
+					"rotation":int(career.buildings[career.slot_building(slot)].rotation),
+					"name":(original_name.left(25) + " copy") if not original_name.is_empty() else ""}
+				_close_workshop()
+				_start_placement(kind,false,-1,free_slot,plan,null,false,false)
+			)
+			row.add_child(copy)
+			if copy.disabled:
+				card.add_child(_catalog_label("Expand the yard for another spot." if free_slot < 0 else "Need %d more coins to build a copy." % (copy_cost-career.coins)))
 			if days > 0:
 				var rush := _button("Finish now")
 				rush.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
@@ -4078,7 +4096,7 @@ func _open_build_paint(slot: int) -> void:
 		)
 		overlay_body.add_child(choice)
 
-func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_slot: int = -1, plan: Dictionary = {}, position: Variant = null, customize: bool = false) -> void:
+func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_slot: int = -1, plan: Dictionary = {}, position: Variant = null, customize: bool = false, show_plan_options: bool = true) -> void:
 	if selected_yard_slot >= 0 or selected_building_slot >= 0:
 		_clear_yard_selection()
 		_draw_plots()
@@ -4271,7 +4289,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			,true)
 		)
 		details_row.add_child(save_plan)
-	_set_placement_custom(not moving and (customize or not plan.is_empty()))
+	_set_placement_custom(not moving and (customize or (show_plan_options and not plan.is_empty())))
 	_draw_placement()
 	_update_hud()
 	top_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
