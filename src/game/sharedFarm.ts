@@ -16,7 +16,7 @@ export const BUILDINGS = {
   irrigation: { name: 'Irrigation station', cost: 60, level: 2, effect: 'Water crops automatically after upgrades.' },
   harvest: { name: 'Harvest shed', cost: 95, level: 2, effect: 'Collect ripe crops after upgrades.' },
   silo: { name: 'Grain silo', cost: 75, level: 3, effect: 'Increase crop sale prices.' },
-  workshop: { name: 'Produce workshop', cost: 90, level: 3, effect: 'Make crop blends in the 3D farm.' },
+  workshop: { name: 'Produce workshop', cost: 90, level: 3, effect: 'Make and sell crop blends.' },
 } as const;
 export type BuildingKind = keyof typeof BUILDINGS;
 export type Building = {
@@ -90,6 +90,17 @@ export function resolveShared(useLight: boolean): void {
 export const level = (c: FarmCareer) => Math.max(1, Math.min(7, c.rank_floor));
 export const buildingLevel = (c: FarmCareer, kind: BuildingKind) =>
   Math.max(0, ...c.buildings.filter(b => b.kind === kind).map(b => b.level));
+export const BUILD_EFFECTS:Record<BuildingKind,string[]>={
+  irrigation:['Water all planted plots.','Water planted plots when advancing the day.','Water new seeds immediately.'],
+  harvest:['Harvest all ripe plots.','Collect ripe crops when advancing the day.','Earn one extra crate per harvested plot.'],
+  silo:['Add 10% to crop sales.','Add 15% to crop sales.','Add 20% to crop sales.'],
+  workshop:['Make custom crop blends.','Reduce processing fees to 2 coins per crate.','Increase blend sale markup to 35%.'],
+};
+export function upgradeQuote(c:FarmCareer,b:Building) {
+  if(b.level<1 || b.level>=3 || (b.days_left??0)>0) return null;
+  const required=b.level+2, cost=b.level===2?BUILDINGS[b.kind].cost:Math.ceil(BUILDINGS[b.kind].cost/2);
+  return {required,cost,unlocked:level(c)>=required,affordable:c.coins>=cost,effect:BUILD_EFFECTS[b.kind][b.level]};
+}
 export const landUnits = (c: FarmCareer) => c.plots.reduce((n,p,i) => n + (p === 'locked' ? 0 : rules.yield_units[i]), 0);
 export function upkeep(c: FarmCareer): number {
   const rate = rules.regions[REGIONS.indexOf(c.region)];
@@ -493,9 +504,10 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
     }
     case 'upgrade': {
       const b = c.buildings.find(x=>x.slot===action.slot);
-      if (!b || b.level<1 || b.level>=3 || (b.days_left ?? 0)>0 || level(c)<b.level+2) return fail('Upgrade is locked.');
-      const cost = b.level === 2 ? BUILDINGS[b.kind].cost : Math.ceil(BUILDINGS[b.kind].cost/2);
-      if (c.coins<cost) return fail('Not enough coins.');
+      const quote=b && upgradeQuote(c,b);
+      if (!b || !quote || !quote.unlocked) return fail('Upgrade is locked.');
+      const cost=quote.cost;
+      if (!quote.affordable) return fail('Not enough coins.');
       c.coins -= cost; b.pending_level = b.level+1; b.days_left = b.pending_level;
       b.ready_at = Date.now()/1000+b.days_left*60; b.project_paid = cost; message = 'Upgrade started.'; break;
     }
