@@ -31,6 +31,7 @@ const PLOT_POS := [Vector3(-3,0,-2.7), Vector3(0,0,-2.7), Vector3(3,0,-2.7),
 var career := Career.new()
 var selected := 0
 var selected_yard_slot := -1
+var selected_yard_position: Variant = null
 var yard_suggested_kind := ""
 var selected_building_slot := -1
 var yard_selection := Node3D.new()
@@ -1406,7 +1407,7 @@ func _create_hud() -> void:
 		if selected_building_slot >= 0:
 			_open_build_catalog(selected_building_slot)
 		elif selected_yard_slot >= 0:
-			_open_build_catalog(-1,selected_yard_slot)
+			_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point())
 	)
 	buttons.add_child(building_manage_button)
 	more_button = _button("More")
@@ -2620,6 +2621,7 @@ func _clear_yard_selection() -> void:
 	if selected_yard_slot < 0 and selected_building_slot < 0:
 		return
 	selected_yard_slot = -1
+	selected_yard_position = null
 	selected_building_slot = -1
 	_clear(yard_selection)
 
@@ -2652,14 +2654,21 @@ func _select_building(slot: int, focus_view: bool = false) -> void:
 	_update_hud()
 
 ## Select land in the world before opening a building catalog.
-func _select_yard_slot(slot: int, focus_view: bool = false) -> void:
+func _selected_yard_point() -> Vector2:
+	if selected_yard_position is Vector2:
+		return selected_yard_position
+	return career.yard_center(selected_yard_slot)
+
+func _select_yard_slot(slot: int, focus_view: bool = false, position: Variant = null) -> void:
 	if slot < 0 or slot >= Career.BUILD_SLOTS or career.slot_building(slot) >= 0:
 		return
 	_clear_yard_selection()
 	selected_yard_slot = slot
-	var at: Vector3 = BUILD_POS[slot]
-	var marker := Models.material(Color("#285d43"),0.8)
-	var edge := Models.material(Color("#b6e46d"),0.75)
+	selected_yard_position = career.snap_yard(position) if position is Vector2 else career.yard_center(slot)
+	var at := _yard_world(_selected_yard_point())
+	var valid := slot < career.open_build_slots() and career.yard_position_valid(_selected_yard_point(),0)
+	var marker := Models.material(Color("#285d43") if valid else Color("#783e30"),0.8)
+	var edge := Models.material(Color("#b6e46d") if valid else Color("#f09667"),0.75)
 	for side in [-1,1]:
 		Models.box(yard_selection,Vector3(2.12,0.055,0.11),at+Vector3(0,0.075,side*0.94),marker)
 		Models.box(yard_selection,Vector3(0.11,0.055,1.88),at+Vector3(side*1.01,0.075,0),marker)
@@ -2873,6 +2882,10 @@ func _update_hud(note: String = "") -> void:
 		instruction.text = "Building spot %d" % (selected_yard_slot+1)
 		message.text = "Expand the yard to open more spots." if locked else "Choose a building for this spot."
 		action.text = "View yard expansion" if locked else "Choose building"
+		if not locked and not career.yard_position_valid(_selected_yard_point(),0):
+			message.text = "This spot overlaps a structure or the yard edge. Tap open ground."
+			action.text = "Find clear spot"
+			return
 		var suggestion := _yard_build_suggestion(selected_yard_slot) if not locked else {}
 		if not suggestion.is_empty():
 			yard_suggested_kind = str(suggestion.kind)
@@ -3057,9 +3070,15 @@ func _act(single_plot: bool = false) -> void:
 	if selected_yard_slot >= 0:
 		if selected_yard_slot >= career.open_build_slots():
 			_open_yard_expansion()
+		elif not career.yard_position_valid(_selected_yard_point(),0):
+			var point := career.available_yard_position(_selected_yard_point(),0)
+			if career.yard_position_valid(point,0):
+				_select_yard_slot(selected_yard_slot,true,point)
+			else:
+				message.text = "No clear space remains in the yard. Expand the yard or move a building."
 		elif not yard_suggested_kind.is_empty():
 			var slot := selected_yard_slot
-			var note: String = career.place_building(yard_suggested_kind,slot,0,false,-1,[],"original",career.yard_center(slot))
+			var note: String = career.place_building(yard_suggested_kind,slot,0,false,-1,[],"original",_selected_yard_point())
 			if note.ends_with("started. It will finish automatically."):
 				career.save_game()
 				_clear_yard_selection()
@@ -3067,7 +3086,7 @@ func _act(single_plot: bool = false) -> void:
 			else:
 				_refresh(note)
 		else:
-			_open_build_catalog(-1,selected_yard_slot)
+			_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point())
 		return
 	if career.can_level_up():
 		_level_up()
@@ -3473,8 +3492,7 @@ func _select_world_point(point_in_view: Vector2) -> void:
 				free_slot = slot
 				nearest = distance
 		if free_slot >= 0:
-			_select_yard_slot(free_slot)
-			_open_build_catalog(-1,free_slot,true,career.snap_yard(Vector2(point.x,point.z)))
+			_select_yard_slot(free_slot,false,Vector2(point.x,point.z))
 		elif career.open_build_slots() < Career.BUILD_SLOTS:
 			_open_yard_expansion()
 		else:
@@ -3866,7 +3884,7 @@ func _catalog_label(text: String) -> Label:
 func _yard_build_suggestion(slot: int) -> Dictionary:
 	if slot < 0 or slot >= career.open_build_slots() or career.slot_building(slot) >= 0 or career.builders_available() == 0:
 		return {}
-	if not career.yard_position_valid(career.yard_center(slot),0):
+	if not career.yard_position_valid(_selected_yard_point(),0):
 		return {}
 	var best := ""
 	var best_score := -1
