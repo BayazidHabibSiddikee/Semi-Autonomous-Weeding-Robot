@@ -7,11 +7,16 @@ export function preferredFarmExperience(): FarmExperience {
     const saved = window.localStorage.getItem(STORAGE_KEY);
     if (saved === '3d' || saved === 'light') return saved;
   } catch { /* Storage can be unavailable in private browsing. */ }
-  // Start the 3D farm on desktop-sized pointer devices when memory permits.
-  // Touch devices and low-memory devices start with the lightweight farm.
-  const memory = (window.navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  // Android Chrome reports memory in coarse buckets, up to 4 GB or more.
+  // Start capable touch devices in the same 3D farm as desktop players.
+  const device = window.navigator as Navigator & {
+    deviceMemory?: number;
+    connection?: { saveData?: boolean };
+  };
+  const memory = device.deviceMemory;
+  if (device.connection?.saveData || (memory !== undefined && memory < 4)) return 'light';
   const desktop = window.matchMedia('(pointer: fine) and (hover: hover)').matches;
-  return desktop && (memory === undefined || memory >= 4) ? '3d' : 'light';
+  return desktop || (memory !== undefined && memory >= 4) ? '3d' : 'light';
 }
 
 export function rememberFarmExperience(mode: FarmExperience): void {
