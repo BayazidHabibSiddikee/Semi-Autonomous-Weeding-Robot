@@ -294,3 +294,13 @@ Open the farm level heading and choose **Daily jobs**. Harvest, sell and plant
 or start a building or product to earn optional coin rewards. Use **Go to job**
 to return to the relevant activity and **Claim reward** when it is ready.
 Jobs refresh when the day advances; targets stay fixed during each day.
+
+## Repeat product orders
+
+Save a crop recipe in the workshop, then open **Batches → Saved recipes**
+and choose **Repeat**. Each batch consumes the displayed processing fee and
+unreserved crops. Finished batches move to storage for manual sale. Repeat
+pauses when ingredients, coins, a workshop or storage are unavailable.
+Use **Stop repeat** to stop future batches; a paid batch remains in the queue.
+The order is saved and resumes when the farm is open. Offline time does not
+create extra batches.

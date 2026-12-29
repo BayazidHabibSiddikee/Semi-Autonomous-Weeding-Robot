@@ -819,6 +819,7 @@ const MAX_BLEND_RECIPES := 8
 var blend_recipes: Array = []
 var blend_lots: Array = []
 var blend_jobs: Array = []
+var blend_repeat: Dictionary = {}
 var blend_request_day := 0
 var first_blend_started := false
 var blend_name := "Farm blend"
@@ -967,6 +968,71 @@ func delete_blend_recipe(index: int) -> String:
 	var title: String = blend_recipes[index].name
 	blend_recipes.remove_at(index)
 	return "%s removed." % title
+
+## Repeat one saved recipe at a time. Finished batches go to storage for manual sale.
+func enable_blend_repeat(index: int) -> String:
+	if index < 0 or index >= blend_recipes.size() or not has_building("workshop"):
+		return "Choose a saved recipe and build a workshop first."
+	if not blend_repeat.is_empty():
+		return "Stop the current repeat order first."
+	var recipe: Dictionary = blend_recipes[index]
+	if blend_quote(recipe.mix,str(recipe.pack),str(recipe.process)).is_empty():
+		return "This recipe is invalid."
+	blend_repeat = recipe.duplicate(true)
+	sync_blend_repeat()
+	return "Repeat order enabled for %s." % str(recipe.name)
+
+func stop_blend_repeat() -> String:
+	blend_repeat.clear()
+	# A paid batch stays available for normal collection.
+	for job in blend_jobs:
+		job.erase("repeat_job")
+	return "Repeat stopped. Any paid batch remains in the queue."
+
+func blend_repeat_status() -> String:
+	if blend_repeat.is_empty():
+		return "Repeat is off."
+	for job in blend_jobs:
+		if bool(job.get("repeat_job",false)):
+			return "Waiting for storage." if float(job.ready_at) <= Time.get_unix_time_from_system() else "Producing %s." % blend_repeat.name
+	if not has_building("workshop"):
+		return "Paused · workshop required."
+	if blend_lots.size() >= MAX_BLEND_LOTS:
+		return "Paused · storage full."
+	if not blend_jobs.is_empty():
+		return "Paused · production queue busy."
+	var quote := blend_quote(blend_repeat.mix,str(blend_repeat.pack),str(blend_repeat.process))
+	if quote.is_empty() or not bool(quote.get("available",false)) or crates < int(quote.get("units",0)):
+		return "Paused · harvest more ingredients."
+	if coins < int(quote.fee):
+		return "Paused · need %d more coins." % (int(quote.fee)-coins)
+	return "Ready to produce."
+
+## Advance at most one paid batch per tick; offline time never creates extra batches.
+func sync_blend_repeat() -> bool:
+	if blend_repeat.is_empty():
+		return false
+	var changed := false
+	for index in range(blend_jobs.size()):
+		var job: Dictionary = blend_jobs[index]
+		if not bool(job.get("repeat_job",false)):
+			continue
+		if float(job.ready_at) > Time.get_unix_time_from_system() or blend_lots.size()+int(job.count) > MAX_BLEND_LOTS:
+			return false
+		collect_blend(index,false)
+		changed = true
+		break
+	if not has_building("workshop") or not blend_jobs.is_empty() or blend_lots.size() >= MAX_BLEND_LOTS:
+		return changed
+	var mix: Array = blend_repeat.mix
+	var quote := blend_quote(mix,str(blend_repeat.pack),str(blend_repeat.process))
+	if quote.is_empty() or not bool(quote.available) or crates < int(quote.units) or coins < int(quote.fee):
+		return changed
+	make_blend(str(blend_repeat.name),mix,str(blend_repeat.pack),str(blend_repeat.label),false,true,str(blend_repeat.process))
+	if not blend_jobs.is_empty():
+		blend_jobs.back()["repeat_job"] = true
+		return true
+	return changed
 
 func make_blend(title: String, mix: Array, pack: String = "standard", label: String = "forest", sell_now: bool = false, queue: bool = false, process: String = "fresh") -> String:
 	if not has_building("workshop"):
@@ -2471,6 +2537,7 @@ func save_game() -> bool:
 	data["blend_recipes"] = blend_recipes
 	data["blend_lots"] = blend_lots
 	data["blend_jobs"] = blend_jobs
+	data["blend_repeat"] = blend_repeat
 	data["blend_request_day"] = blend_request_day
 	data["first_blend_started"] = first_blend_started
 	data["blend_name"] = blend_name
@@ -2656,6 +2723,16 @@ func _load_game_paths(paths: Array) -> bool:
 						"label":clean_blend_label(recipe.get("label","forest")) if recipe.get("pack","") == "branded" else "forest"})
 				if blend_recipes.size() >= MAX_BLEND_RECIPES:
 					break
+		blend_repeat = {}
+		var repeat_data: Variant = data.get("blend_repeat",{})
+		if repeat_data is Dictionary and not repeat_data.is_empty():
+			var repeat_name := str(repeat_data.get("name","")).strip_edges().left(24)
+			var repeat_mix := clean_blend_mix(repeat_data.get("mix",[]))
+			var repeat_pack := "branded" if repeat_data.get("pack","") == "branded" else "standard"
+			var repeat_process := clean_blend_process(repeat_data.get("process","fresh"))
+			if not repeat_name.is_empty() and not blend_quote(repeat_mix,repeat_pack,repeat_process).is_empty():
+				blend_repeat = {"name":repeat_name,"mix":repeat_mix,"pack":repeat_pack,"process":repeat_process,
+					"label":clean_blend_label(repeat_data.get("label","forest")) if repeat_pack == "branded" else "forest"}
 		blend_lots = []
 		var saved_blends: Variant = data.get("blend_lots",[])
 		if saved_blends is Array:
@@ -2704,6 +2781,8 @@ func _load_game_paths(paths: Array) -> bool:
 					"label":clean_blend_label(lot.get("label","forest")) if pack == "branded" else "forest",
 					"units":units,"gross":gross,"fee":clampi(int(lot.get("fee",0)),0,34),"day":clampi(int(lot.get("day",1)),1,day)},
 					"count":count,"ready_at":ready_at})
+				if bool(job.get("repeat_job",false)) and not blend_repeat.is_empty():
+					blend_jobs.back()["repeat_job"] = true
 				if blend_jobs.size() >= 3:
 					break
 		plots = loaded_plots

@@ -2283,6 +2283,13 @@ func _fill_blend_workshop() -> void:
 		_fill_blend_workshop()
 	)
 	navigation.add_child(batches)
+	if not career.blend_repeat.is_empty():
+		var repeat_status := _button("Repeat on")
+		repeat_status.pressed.connect(func() -> void:
+			blend_library_open = true
+			_fill_blend_workshop()
+		)
+		overlay_body.add_child(repeat_status)
 	var request := career.blend_request()
 	if blend_choices_open and not request.is_empty():
 		var requested: Array = career.requested_blend()
@@ -2563,6 +2570,14 @@ func _fill_blend_batches() -> void:
 		_fill_blend_workshop()
 	)
 	overlay_body.add_child(back)
+	_add_blend_repeat_status()
+	var recipes := _button("Saved recipes")
+	recipes.pressed.connect(func() -> void:
+		blend_batches_open = false
+		blend_library_open = true
+		_fill_blend_workshop()
+	)
+	overlay_body.add_child(recipes)
 	if career.blend_jobs.is_empty() and career.blend_lots.is_empty():
 		overlay_body.add_child(_catalog_label("No batches yet. Start a product to begin production."))
 	for index in range(career.blend_jobs.size()):
@@ -2682,6 +2697,18 @@ func _collect_blend(index: int, sell_now: bool) -> void:
 	_refresh(note)
 	_fill_blend_workshop()
 
+func _add_blend_repeat_status() -> void:
+	if career.blend_repeat.is_empty():
+		return
+	overlay_body.add_child(_catalog_label("Repeat · %s · %s" % [career.blend_repeat.name,career.blend_repeat_status()]))
+	var stop := _button("Stop repeat")
+	stop.pressed.connect(func() -> void:
+		blend_notice = career.stop_blend_repeat()
+		career.save_game()
+		_fill_blend_workshop()
+	)
+	overlay_body.add_child(stop)
+
 func _fill_blend_library() -> void:
 	var back := _button("Back to blend")
 	back.pressed.connect(func() -> void:
@@ -2690,6 +2717,8 @@ func _fill_blend_library() -> void:
 		_fill_blend_workshop()
 	)
 	overlay_body.add_child(back)
+	_add_blend_repeat_status()
+	overlay_body.add_child(_catalog_label("Repeat uses crops and coins for each batch. Finished products go to storage for you to sell."))
 	if career.blend_recipes.is_empty():
 		overlay_body.add_child(_catalog_label("Save a blend in the workshop to reuse it here."))
 	for index in range(career.blend_recipes.size()):
@@ -2700,7 +2729,7 @@ func _fill_blend_library() -> void:
 				ingredients.append("%d %s" % [int(recipe.mix[crop]),Career.CROP_NAMES[crop]])
 		var packaging := "%s label" % career.clean_blend_label(recipe.get("label","forest")).capitalize() if recipe.get("pack","") == "branded" else "Standard jar"
 		overlay_body.add_child(_catalog_label("%s · %s · %s · %s" % [recipe.name,packaging,career.clean_blend_process(recipe.get("process","fresh")).capitalize(),", ".join(ingredients)]))
-		var row := HBoxContainer.new()
+		var row := HFlowContainer.new()
 		overlay_body.add_child(row)
 		var pack: String = "branded" if recipe.get("pack","") == "branded" else "standard"
 		var process: String = career.clean_blend_process(recipe.get("process","fresh"))
@@ -2728,6 +2757,16 @@ func _fill_blend_library() -> void:
 			_fill_blend_workshop()
 		)
 		row.add_child(use)
+		var repeat_order := _button("Repeat · %d coins/batch" % int(quote.get("fee",0)))
+		repeat_order.disabled = not career.blend_repeat.is_empty() or not career.has_building("workshop")
+		repeat_order.tooltip_text = "Make this recipe repeatedly using available crops and coins. Batches go to storage."
+		repeat_order.pressed.connect(func() -> void:
+			blend_notice = career.enable_blend_repeat(index)
+			career.save_game()
+			_refresh(blend_notice)
+			_fill_blend_workshop()
+		)
+		row.add_child(repeat_order)
 		var remove := _button("Remove")
 		remove.pressed.connect(func() -> void:
 			var confirm := ConfirmationDialog.new()
@@ -3129,6 +3168,11 @@ func _process(delta: float) -> void:
 	project_poll += delta
 	if project_poll >= 1.0:
 		project_poll = 0.0
+		if career.sync_blend_repeat():
+			career.save_game()
+			_refresh()
+			if blend_panel_open and (blend_batches_open or blend_library_open) and is_instance_valid(overlay_body):
+				_fill_blend_workshop()
 		var ready_blends := _ready_blend_orders()
 		if ready_blends != farm_ready_blends:
 			farm_ready_blends = ready_blends
