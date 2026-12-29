@@ -7750,14 +7750,14 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			parts_row.add_child(part)
 			build_part_buttons.append(part)
 		_sync_placement_parts()
-	var finish_toggle := _button("Finish & save")
+	var finish_toggle := _button("Paint & name" if not moving else "Paint")
 	placement_details.add_child(finish_toggle)
 	var details_row := VBoxContainer.new()
 	details_row.visible = false
 	placement_details.add_child(details_row)
 	finish_toggle.pressed.connect(func() -> void:
 		details_row.visible = not details_row.visible
-		finish_toggle.text = "Hide finish options" if details_row.visible else "Finish & save"
+		finish_toggle.text = "Hide finish options" if details_row.visible else ("Paint & name" if not moving else "Paint")
 	)
 	var paint := OptionButton.new()
 	paint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -7780,13 +7780,18 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			,true,true)
 		)
 		details_row.add_child(name_button)
-		var save_plan := _button("Save plan")
+		var save_plan := _button("Save & pin design")
+		save_plan.tooltip_text = "Save these parts and paint for quick placement on the farm."
 		save_plan.pressed.connect(func() -> void:
-			_open_plan_name(str(Career.BUILDINGS[build_kind].name),func(title: String) -> String:
-				return career.save_build_design(build_kind,build_parts,build_paint,build_rotation,title)
+			var suggested_name := build_name if not build_name.is_empty() else str(Career.BUILDINGS[build_kind].name) + " design"
+			_open_plan_name(suggested_name,func(title: String) -> String:
+				var note: String = career.save_build_design(build_kind,build_parts,build_paint,build_rotation,title)
+				if note == "Building plan saved.":
+					career.pin_build_plan(career.build_plans.size()-1)
+				return note
 			,true)
 		)
-		details_row.add_child(save_plan)
+		placement_details.add_child(save_plan)
 		var yard_tools := _button("Plans & yard")
 		yard_tools.pressed.connect(func() -> void:
 			_end_placement()
