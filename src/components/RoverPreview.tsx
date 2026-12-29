@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { RoverPart } from '../game/roverLayout';
+import { ROVER_PARTS, type RoverPart } from '../game/roverLayout';
 
 const rotate=(x:number,z:number,turn:number):[number,number] =>
   turn===1?[-z,x]:turn===2?[-x,-z]:turn===3?[z,-x]:[x,z];
@@ -55,7 +55,9 @@ function PartArt({part}:{part:RoverPart}) {
   </g>;
 }
 
-export default function RoverPreview({parts}:{parts:RoverPart[]}) {
+export default function RoverPreview({parts,onCell,selectedCell,available,editing=false}:{parts:RoverPart[];
+  onCell?:(x:number,z:number)=>void;selectedCell?:{x:number;z:number};available?:(x:number,z:number)=>boolean;editing?:boolean;
+}) {
   const [turn,setTurn]=useState(0);
   const point=(x:number,z:number)=>project(x,z,turn).join(',');
   const ordered=parts.map(p=>({p,depth:rotate(p.x-2,p.z-1,turn).reduce((a,b)=>a+b,0)}))
@@ -64,18 +66,31 @@ export default function RoverPreview({parts}:{parts:RoverPart[]}) {
     const [x,y]=project(p.x,p.z,turn);
     return {x:Math.max(e.x,Math.abs(x-160)+25),y:Math.max(e.y,Math.abs(y-86)+27)};
   },{x:1,y:1});
-  const scale=parts.length?Math.min(1.5,145/extent.x,65/extent.y):1;
+  const scale=onCell?1.05:parts.length?Math.min(1.5,145/extent.x,65/extent.y):1;
   return <div className="overflow-hidden rounded-xl border border-[#a5b392] bg-[#dce5c5]">
-    <svg viewBox="0 0 320 150" className="block w-full" role="img" aria-label={`Rover assembly, view ${turn+1} of 4`}>
+    <svg viewBox={onCell?'40 16 240 132':'0 0 320 150'} className="block w-full" role={onCell?'group':'img'} aria-label={`Rover assembly, view ${turn+1} of 4`}>
       <g transform={`translate(160 86) scale(${scale}) translate(-160 -86)`}>
       <polygon points={[[ -.5,-.5],[4.5,-.5],[4.5,2.5],[-.5,2.5]].map(([x,z])=>point(x,z)).join(' ')}
         fill="#b5c69c" stroke="#91a77c"/>
       {Array.from({length:6},(_,i)=><polyline key={i} points={`${point(i-.5,-.5)} ${point(i-.5,2.5)}`} stroke="#9caf89" fill="none"/>)}
       {Array.from({length:4},(_,i)=><polyline key={i} points={`${point(-.5,i-.5)} ${point(4.5,i-.5)}`} stroke="#9caf89" fill="none"/>)}
-      {ordered.map(({p})=>{const [x,y]=project(p.x,p.z,turn);return <g key={`${p.category}-${p.x}-${p.z}`} transform={`translate(${x} ${y})`}>
+      {ordered.map(({p})=>{const [x,y]=project(p.x,p.z,turn);return <g key={`${p.category}-${p.x}-${p.z}`} transform={`translate(${x} ${y})`}
+        onClick={onCell?()=>onCell(p.x,p.z):undefined} style={onCell?{cursor:'pointer'}:undefined}>
         <ellipse cy="9" rx="20" ry="6" fill="#536c45" opacity=".25"/>
         <g transform={turn%2?'scale(-1 1)':undefined}><PartArt part={p}/></g>
       </g>;})}
+      {onCell && Array.from({length:15},(_,n)=>{
+        const x=n%5,z=Math.floor(n/5),here=parts.filter(p=>p.x===x && p.z===z);
+        const valid=available?.(x,z)??false, selected=selectedCell?.x===x && selectedCell.z===z;
+        const corners=[[x-.5,z-.5],[x+.5,z-.5],[x+.5,z+.5],[x-.5,z+.5]].map(([a,b])=>point(a,b)).join(' ');
+        const label=`Position ${x+1}, row ${z+1}: ${here.map(p=>ROVER_PARTS[p.category][p.choice].name).join(', ')||'empty'}${valid?', available':''}`;
+        return <polygon key={n} points={corners} role="button" tabIndex={0} aria-label={label} aria-pressed={selected}
+          onClick={()=>onCell(x,z)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onCell(x,z);}}}
+          fill={selected?'#edc45e':valid?'#edc45e':'transparent'} fillOpacity={selected?.28:valid?.22:0}
+          stroke={selected?'#315a3e':valid?'#c39436':editing&&here.length?'#668254':'transparent'} strokeWidth={selected?2.5:1.5}
+          className="outline-none focus-visible:stroke-[#315a3e] focus-visible:stroke-[3]"
+          style={{cursor:'pointer',pointerEvents:'all'}}><title>{label}</title></polygon>;
+      })}
       </g>
     </svg>
     <div className="flex items-center justify-center gap-3 bg-[#c7d5ae] px-2 py-1">

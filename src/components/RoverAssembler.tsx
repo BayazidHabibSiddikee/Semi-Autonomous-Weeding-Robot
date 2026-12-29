@@ -110,10 +110,9 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
     <label className="grid gap-1 font-bold">Rover name
       <input className="rounded-lg border border-[#a9bb8f] bg-white p-2" maxLength={32} value={name} onChange={e=>setName(e.target.value)}/>
     </label>
-    <Preview parts={parts}/>
     <div className="flex flex-wrap gap-2">
-      <button className={removing?btn:active} onClick={()=>{setRemoving(false);setMessage('Tap a highlighted square to place the selected part.');}}>Place</button>
-      <button className={removing?active:btn} onClick={()=>{setRemoving(true);setMessage('Select a square to change or remove a part.');}}>Edit parts</button>
+      <button className={removing?btn:active} onClick={()=>{setRemoving(false);setMessage('Tap a gold position on the model to place the part.');}}>Place</button>
+      <button className={removing?active:btn} onClick={()=>{setRemoving(true);setMessage('Tap a part on the model to change or remove it.');}}>Edit parts</button>
     </div>
     {!removing && <>
       <div className="grid grid-cols-4 gap-1">
@@ -125,8 +124,11 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
         </select>
       </label>
     </>}
-    <p className="text-sm">{removing?'Select a square to edit its parts.':'Tap a gold square to attach the selected part. The rover preview updates as you build.'}</p>
-    <div className="grid grid-cols-5 gap-1" aria-label="Rover assembly grid">
+    <Preview parts={parts} onCell={place} selectedCell={cell} editing={removing}
+      available={(x,z)=>!removing && !placementIssue(parts,{category,choice:choices[category],x,z})}/>
+    <p className="text-sm">{removing?'Tap a part on the model to edit it.':'Tap a gold position on the model to attach the selected part.'}</p>
+    <details className="rounded-xl bg-[#e0e8c8] p-2"><summary className="cursor-pointer text-sm font-bold">Select by position</summary>
+    <div className="mt-2 grid grid-cols-5 gap-1" aria-label="Rover assembly grid">
       {Array.from({length:15},(_,n)=>{
         const x=n%5,z=Math.floor(n/5), here=parts.filter(p=>p.x===x&&p.z===z);
         const valid=!removing && !placementIssue(parts,{category,choice:choices[category],x,z});
@@ -137,7 +139,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
           <span className="flex flex-wrap justify-center gap-1">{here.length?here.map(p=><span key={p.category} className="rounded p-0.5 text-white" style={{backgroundColor:colors[p.category]}}><PartGlyph category={p.category}/></span>):<span className="text-[#637951]">{valid?'+':'·'}</span>}</span>
         </button>;
       })}
-    </div>
+    </div></details>
     {removing && <div className="grid gap-2">
       {atCell.length ? atCell.map(p=><div key={p.index} className="flex flex-wrap items-center gap-2">
         <label>{CATEGORY_LABELS[p.category]} <select className={btn+' bg-white'} value={p.choice} onChange={e=>{
