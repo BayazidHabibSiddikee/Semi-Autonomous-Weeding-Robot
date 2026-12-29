@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import barnArt from '../assets/farm-barn.webp';
 import { isRewardedHintAdConfigured, requestOneHintReward } from '../services/rewardedHintAdService';
 import RoverAssembler from './RoverAssembler';
 import RoverProgrammer from './RoverProgrammer';
@@ -252,16 +253,7 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
       .map(([x,y,s])=><Shrub key={`${x}-${y}`} x={x} y={y} scale={s}/>)}
     <g transform={compact?'translate(75 88) scale(.9)':'translate(130 81)'}>
       <path d="M-45 11 L-1 36 L52 12 L39 4 L-4 25Z" fill="#435535" opacity=".3"/>
-      <path d="M-39 -17 L0 2 V30 L-39 10Z" fill="#9d4933"/><path d="M0 2 L40 -19 V10 L0 30Z" fill="#c46c42"/>
-      <path d="M-44 -18 L-23 -43 L17 -61 L44 -20 L0 4Z" fill="#714431" stroke="#603b2a" strokeWidth="2"/>
-      <path d="M-44 -18 L-23 -43 L0 -19 L0 4Z" fill="#855039"/>
-      <path d="M-23 -43 L17 -61 L44 -20 L0 4Z" fill="#784630"/>
-      <path d="M-23 -43 L17 -61 M-16 -36 L24 -54 M-9 -25 L31 -45 M-3 -12 L38 -33 M-35 -20 L-14 -45 M-23 -14 L-2 -39 M-11 -8 L10 -33"
-        stroke="#a76b48" strokeWidth="2" opacity=".8"/>
-      <path d="M9 5 l18 -9 v18 l-18 9Z" fill="#603e2c" stroke="#9d5435" strokeWidth="2"/>
-      <path d="M12 7 l12 6 M24 -2 L12 19" stroke="#a37648" strokeWidth="1.5"/>
-      <path d="M-30 0 l12 6 v10 l-12 -6Z" fill="#e2bc72" stroke="#754c31" strokeWidth="2"/>
-      <path d="M-25 3 v10 M-38 -9 L-2 10 M-38 1 L-2 20" stroke="#713e2c" strokeWidth="1.5"/>
+      <image href={barnArt} x="-46" y="-60" width="92" height="90" preserveAspectRatio="xMidYMax meet" pointerEvents="none"/>
     </g>
     <Fence x={compact?151:220} y={compact?75:76} length={compact?248:350}/>
     {(compact?[[28,145],[411,148],[25,211],[410,267],[23,355],[412,385],[157,285],[279,338],[160,405]]:
