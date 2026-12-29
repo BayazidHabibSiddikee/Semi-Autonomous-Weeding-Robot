@@ -2641,40 +2641,42 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 			_update_blend_auto_name()
 	_fill_blend_workshop()
 
-## Show a small set of products made from the player's unreserved harvest.
+## Offer ready-to-edit products made from the player's unreserved harvest.
 func _fill_quick_products() -> bool:
-	overlay_body.add_child(_catalog_label("Choose a product style"))
-	var cards := HFlowContainer.new()
-	overlay_body.add_child(cards)
-	var selected_card := false
+	var options: Array[Dictionary] = []
 	for process in ["fresh","dried"]:
 		var mix: Array = career.suggest_blend_mix(blend_draft_pack,process,false)
 		var quote: Dictionary = career.blend_quote(mix,blend_draft_pack,process)
-		if quote.is_empty() or not bool(quote.available):
-			continue
+		if not quote.is_empty() and bool(quote.available):
+			options.append({"process":process,"mix":mix,"quote":quote})
+	if options.is_empty():
+		return false
+	overlay_body.add_child(_catalog_label("Quick recipes · choose a starting point"))
+	var cards := HBoxContainer.new()
+	cards.add_theme_constant_override("separation",6)
+	overlay_body.add_child(cards)
+	var selected_card := false
+	for option in options:
+		var mix: Array = option.mix
+		var process := str(option.process)
+		var quote: Dictionary = option.quote
 		var chosen: bool = mix == blend_draft_mix and process == blend_draft_process
 		selected_card = selected_card or chosen
-		var card := HBoxContainer.new()
-		var picture := Control.new()
-		picture.custom_minimum_size = Vector2(34,43)
-		var jar := _blend_jar(mix,blend_draft_pack,blend_draft_label,_suggest_blend_name(mix),str(process))
-		jar.scale = Vector2.ONE * 0.5
-		picture.add_child(jar)
-		card.add_child(picture)
-		var pick := _button("%s\n%d coins" % ["Fresh" if process == "fresh" else "Milled",int(quote.fee)])
-		pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		pick.tooltip_text = "%s · %+d vs selling raw" % [_suggest_blend_name(mix),int(quote.extra_value)]
+		var card := _button("%s%s\n%s · %d coins" % ["✓ " if chosen else "",
+			"Fresh blend" if process == "fresh" else "Milled product",_suggest_blend_name(mix),int(quote.fee)])
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_theme_font_size_override("font_size",15)
 		if chosen:
-			pick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		pick.pressed.connect(func() -> void:
+			card.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		card.tooltip_text = "Estimated sale %d coins · %s%d compared with selling crops raw" % [int(quote.sale.net),"+" if int(quote.extra_value) >= 0 else "−",absi(int(quote.extra_value))]
+		card.pressed.connect(func() -> void:
 			blend_draft_mix = mix.duplicate()
-			blend_draft_process = str(process)
+			blend_draft_process = process
 			blend_draft_name = _suggest_blend_name(mix)
 			blend_name_custom = false
 			blend_notice = ""
 			_fill_blend_workshop()
 		)
-		card.add_child(pick)
 		cards.add_child(card)
 	return selected_card
 
@@ -2977,6 +2979,8 @@ func _fill_blend_workshop() -> void:
 		_fill_recipe_choices()
 		return
 	if career.has_building("workshop"):
+		if not blend_design_open:
+			_fill_quick_products()
 		var preview := HBoxContainer.new()
 		overlay_body.add_child(preview)
 		var preview_jar := _blend_jar(blend_draft_mix,blend_draft_pack,blend_draft_label,blend_draft_name,blend_draft_process)
@@ -3004,7 +3008,7 @@ func _fill_blend_workshop() -> void:
 			)
 			overlay_body.add_child(quick_name)
 		if not blend_choices_open:
-			var edit := _button("Done editing" if blend_design_open else "Edit recipe")
+			var edit := _button("Done editing" if blend_design_open else "Make your own recipe")
 			edit.pressed.connect(func() -> void:
 				blend_design_open = not blend_design_open
 				blend_mix_open = blend_design_open
