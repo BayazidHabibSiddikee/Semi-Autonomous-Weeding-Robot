@@ -1021,6 +1021,27 @@ func enable_blend_repeat(index: int) -> String:
 	sync_blend_repeat()
 	return "Repeat order enabled for %s." % str(recipe.name)
 
+## Save the current design and start repeating it in one action. Never replace a
+## different saved recipe with the same name.
+func enable_draft_blend_repeat(title: String, mix: Array, pack: String, label: String, process: String) -> String:
+	if not has_building("workshop") or not blend_repeat.is_empty():
+		return "Stop the current repeat or build a workshop first."
+	var name_value := title.strip_edges().left(24)
+	if name_value.is_empty() or blend_quote(mix,pack,process).is_empty():
+		return "Name a valid recipe first."
+	var color_id := clean_blend_label(label) if pack == "branded" else "forest"
+	for index in range(blend_recipes.size()):
+		var recipe: Dictionary = blend_recipes[index]
+		if str(recipe.name).nocasecmp_to(name_value) != 0:
+			continue
+		if recipe.mix != mix or str(recipe.pack) != pack or str(recipe.process) != process or str(recipe.label) != color_id:
+			return "A different recipe has this name. Rename this product first."
+		return enable_blend_repeat(index)
+	if blend_recipes.size() >= MAX_BLEND_RECIPES:
+		return "Recipe library is full. Remove a recipe first."
+	save_blend_recipe(name_value,mix,pack,color_id,process)
+	return enable_blend_repeat(blend_recipes.size()-1)
+
 func stop_blend_repeat() -> String:
 	blend_repeat.clear()
 	# A paid batch stays available for normal collection.
@@ -1160,6 +1181,26 @@ func collect_ready_blends() -> String:
 	if collected == 0:
 		return "No ready batches fit in storage."
 	return "Collected %d batch(es) to storage." % collected
+
+## Sell only finished products. Pending jobs and raw crops stay untouched.
+func sell_finished_blends() -> String:
+	var count := 0
+	var before := coins
+	while not blend_lots.is_empty():
+		sell_blend(0)
+		count += 1
+	var index := 0
+	var now := Time.get_unix_time_from_system()
+	while index < blend_jobs.size():
+		var job: Dictionary = blend_jobs[index]
+		if float(job.ready_at) <= now:
+			count += int(job.count)
+			collect_blend(index,true)
+		else:
+			index += 1
+	if count == 0:
+		return "No finished products to sell."
+	return "Sold %d batch(es) · +%d coins after tax and debt." % [count,coins-before]
 
 func collect_blend(index: int, sell_now: bool = false) -> String:
 	if index < 0 or index >= blend_jobs.size():

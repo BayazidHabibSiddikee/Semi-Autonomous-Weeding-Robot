@@ -3249,6 +3249,20 @@ func _fill_blend_workshop() -> void:
 		)
 		save.visible = blend_design_open
 		overlay_body.add_child(save)
+		if blend_design_open:
+			var repeat := _button("Start repeat · %d coins/batch" % int(quote.get("fee",0)))
+			repeat.disabled = quote.is_empty() or not career.blend_repeat.is_empty()
+			repeat.tooltip_text = "Save this recipe and make it repeatedly while crops and coins are available. Finished batches go to storage."
+			repeat.pressed.connect(func() -> void:
+				blend_notice = career.enable_draft_blend_repeat(blend_draft_name,blend_draft_mix,blend_draft_pack,blend_draft_label,blend_draft_process)
+				career.save_game()
+				_refresh(blend_notice)
+				if not career.blend_repeat.is_empty():
+					blend_batches_open = true
+				_fill_blend_workshop()
+			)
+			overlay_body.add_child(repeat)
+			overlay_body.add_child(_catalog_label("Repeat uses crops and coins per batch. Finished products go to storage."))
 		if blend_choices_open and not career.blend_recipes.is_empty():
 			var library := _button("Saved recipes · %d" % career.blend_recipes.size())
 			library.pressed.connect(func() -> void:
@@ -3277,6 +3291,18 @@ func _fill_blend_batches() -> void:
 	)
 	overlay_body.add_child(recipes)
 	var ready: int = career.ready_blend_batches()
+	var finished: int = ready + career.blend_lots.size()
+	if finished > 0:
+		var sell_finished := _button("Sell all finished · %d" % finished)
+		sell_finished.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		sell_finished.tooltip_text = "Sell at regular market prices after tax and debt. Deliver individual batches to earn buyer bonuses."
+		sell_finished.pressed.connect(func() -> void:
+			blend_notice = career.sell_finished_blends()
+			career.save_game()
+			_refresh(blend_notice)
+			_fill_blend_workshop()
+		)
+		overlay_body.add_child(sell_finished)
 	if ready > 1:
 		var fits: int = career.collectible_blend_batches()
 		var collect_all := _button("Collect to storage · %d" % fits)
