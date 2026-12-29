@@ -1,0 +1,11 @@
+// Art direction for the orchard. Values are game material settings.
+pub fn leaf_roughness_percent() -> u64 { 91 }
+pub fn canopy_roughness_percent() -> u64 { 96 }
+pub fn fruit_roughness_percent() -> u64 { 62 }
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let leaf = leaf_roughness_percent()
+    let canopy = canopy_roughness_percent()
+    let fruit = fruit_roughness_percent()
+    std.sys.Stdio.write_out("{\"bark\":\"#694b34\",\"canopy\":\"#465d31\",\"leaf_dark\":\"#617b3b\",\"leaf_light\":\"#81964b\",\"fruit\":\"#c56937\",\"leaf_roughness\":$leaf,\"canopy_roughness\":$canopy,\"fruit_roughness\":$fruit}\n")?
+}

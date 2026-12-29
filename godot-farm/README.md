@@ -194,8 +194,12 @@ To regenerate Blood data with Blood 0.0.25:
 BLOOD_BIN=/path/to/blood python3 tools/build_blood.py
 ```
 
-Blood generates the soil, track and meadow appearance table, economy rules and crop
-motion profiles. GDScript reads the generated profiles and bends each plant
+Blood generates the soil, track and meadow appearance table, orchard material
+palette, economy rules and crop motion profiles. Edit
+`blood/orchard/orchard_material.blood` to tune the orchard colors and roughness,
+then regenerate the data and rebuild the web pack. Orchard branches, leaves and
+fruit are procedural meshes; contact shading uses a shared shader with no texture.
+GDScript reads the generated profiles and bends each plant
 around its root in batches at 15 Hz. The web farm also reads the profiles and
 uses a damped spring for crop movement. Edit `blood/motion/motion.blood` to tune
 the visual response, then regenerate the data and rebuild the web pack.

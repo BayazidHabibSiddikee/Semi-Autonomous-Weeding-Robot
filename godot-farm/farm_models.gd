@@ -321,13 +321,30 @@ static func flower_mesh(petal_color: Color) -> ArrayMesh:
 	result.surface_set_material(2,material(Color("#d89331"),0.8))
 	return result
 
-static func orchard_tree_mesh() -> ArrayMesh:
+static func orchard_tree_mesh(palette: Dictionary) -> ArrayMesh:
 	var result := ArrayMesh.new()
+	var random := RandomNumberGenerator.new()
+	random.seed = 8471
 	var trunk := SurfaceTool.new()
 	trunk.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_segment(trunk,Vector3(0,-0.1,0),Vector3(0,1.5,0),0.13)
+	_segment(trunk,Vector3(0,-0.1,0),Vector3(0.04,0.94,0),0.14)
+	_segment(trunk,Vector3(0.04,0.94,0),Vector3(0,1.83,0),0.085)
+	for i in range(5):
+		var angle := i*TAU/5.0
+		var outward := Vector3(cos(angle),0,sin(angle))
+		_segment(trunk,Vector3.UP*0.13,outward*0.27-Vector3.UP*0.08,0.05)
+		var fork := outward*0.42+Vector3.UP*(1.23+float(i%2)*0.12)
+		_segment(trunk,Vector3(0.03,0.72+float(i%3)*0.10,0),fork,0.061)
+		_segment(trunk,fork,outward*0.74+Vector3.UP*1.65,0.035)
 	trunk.commit(result)
-	result.surface_set_material(0,material(Color("#76543a"),0.96))
+	result.surface_set_material(0,material(Color(str(palette.get("bark","#694b34"))),0.96))
+	# Small overlapping masses support the leaves without a solid ball silhouette.
+	var crowns: Array[Vector3] = []
+	for i in range(15):
+		var angle := float(i)*2.39996
+		var radius := 0.70 if i < 8 else (0.43 if i < 13 else 0.16)
+		var height := (1.40 if i < 8 else (1.78 if i < 13 else 1.98)) + random.randf_range(-0.10,0.10)
+		crowns.append(Vector3(cos(angle)*radius,height,sin(angle)*radius))
 	var canopy := SurfaceTool.new()
 	canopy.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var crown := SphereMesh.new()
@@ -335,23 +352,46 @@ static func orchard_tree_mesh() -> ArrayMesh:
 	crown.height = 2.0
 	crown.radial_segments = 6
 	crown.rings = 3
-	for i in range(6):
-		var angle := i*TAU/5.0
-		var pos := Vector3(cos(angle)*0.52,1.52,sin(angle)*0.52) if i < 5 else Vector3(0,1.91,0)
-		canopy.append_from(crown,0,Transform3D(Basis.IDENTITY.scaled(Vector3(0.48,0.43,0.48)),pos))
+	for pos in crowns:
+		var size := Vector3(random.randf_range(0.25,0.34),random.randf_range(0.20,0.28),random.randf_range(0.25,0.34))
+		canopy.append_from(crown,0,Transform3D(Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(size),pos))
 	canopy.commit(result)
-	result.surface_set_material(1,material(Color("#718c4e"),0.94))
+	result.surface_set_material(1,material(Color(str(palette.get("canopy","#465d31"))),float(palette.get("canopy_roughness",96))/100.0))
+	# Folded leaf pairs break up the surface and catch light at the edges.
+	for tone in range(2):
+		var leaves := SurfaceTool.new()
+		leaves.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for pos in crowns:
+			for sprig in range(9):
+				var angle := random.randf_range(0,TAU)
+				var direction := Vector3(cos(angle),random.randf_range(-0.35,0.65),sin(angle)).normalized()
+				var side := Vector3(-sin(angle),0,cos(angle))
+				var base := pos+direction*random.randf_range(0.17,0.26)
+				var tip := base+direction*random.randf_range(0.12,0.20)
+				var mid := base.lerp(tip,0.48)+Vector3.UP*0.025
+				var left := mid-side*0.045-Vector3.UP*0.025
+				var right := mid+side*0.045-Vector3.UP*0.025
+				_triangle(leaves,base,left,mid)
+				_triangle(leaves,left,tip,mid)
+				_triangle(leaves,base,mid,right)
+				_triangle(leaves,mid,tip,right)
+		leaves.generate_normals()
+		leaves.commit(result)
+		var leaf_color := str(palette.get("leaf_dark","#617b3b")) if tone == 0 else str(palette.get("leaf_light","#81964b"))
+		var leaf_material := material(Color(leaf_color),float(palette.get("leaf_roughness",91))/100.0)
+		leaf_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		result.surface_set_material(2+tone,leaf_material)
 	var fruit := SurfaceTool.new()
 	fruit.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var apple := SphereMesh.new()
-	apple.radius = 0.10
-	apple.height = 0.18
+	apple.radius = 0.085
+	apple.height = 0.15
 	apple.radial_segments = 6
 	apple.rings = 2
-	for i in range(9):
-		var angle := i*TAU/9.0
-		var at := Vector3(cos(angle)*0.80,1.42+float(i%3)*0.13,sin(angle)*0.80)
+	for i in range(13):
+		var angle := i*2.39996
+		var at := Vector3(cos(angle)*random.randf_range(0.79,0.96),random.randf_range(1.25,1.70),sin(angle)*random.randf_range(0.79,0.96))
 		fruit.append_from(apple,0,Transform3D(Basis.IDENTITY,at))
 	fruit.commit(result)
-	result.surface_set_material(2,material(Color("#cc6937"),0.55))
+	result.surface_set_material(4,material(Color(str(palette.get("fruit","#c56937"))),float(palette.get("fruit_roughness",62))/100.0))
 	return result

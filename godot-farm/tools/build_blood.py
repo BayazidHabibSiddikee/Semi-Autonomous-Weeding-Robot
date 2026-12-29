@@ -13,6 +13,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="agrifarma-blood-") as temporary:
         for source, folder, destination in (
             ("material_model.blood", PROJECT / "blood", "soil_response.json"),
+            ("orchard_material.blood", PROJECT / "blood/orchard", "orchard_material.json"),
             ("rules.blood", PROJECT / "blood/economy", "farm_rules.json"),
             ("motion.blood", PROJECT / "blood/motion", "crop_motion.json"),
         ):

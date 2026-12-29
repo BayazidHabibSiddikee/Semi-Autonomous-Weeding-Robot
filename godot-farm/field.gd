@@ -38,6 +38,7 @@ var crop_motion_clock := 0.0
 var crop_motion_tick := 0.0
 var soil_material: StandardMaterial3D
 var meadow_material: ShaderMaterial
+var contact_shadow_mesh := PlaneMesh.new()
 var row_material: StandardMaterial3D
 var plot_surface_cache: Dictionary = {}
 var bed_meshes: Array[ArrayMesh] = []
@@ -455,6 +456,10 @@ func _update_rain_instances() -> void:
 		rain_scene.multimesh.set_instance_transform(i,Transform3D(tilt,Vector3(x,y,offset.z)))
 
 func _create_land() -> void:
+	contact_shadow_mesh.size = Vector2(2,2)
+	var contact_material := ShaderMaterial.new()
+	contact_material.shader = preload("res://contact_shadow.gdshader")
+	contact_shadow_mesh.material = contact_material
 	meadow_material = ShaderMaterial.new()
 	meadow_material.shader = preload("res://meadow.gdshader")
 	meadow_material.set_shader_parameter("meadow_color",load("res://assets/meadow-albedo.png"))
@@ -541,6 +546,7 @@ func _barn_box(tool: SurfaceTool, unit: BoxMesh, size: Vector3, at: Vector3, ang
 	tool.append_from(unit, 0, Transform3D(basis, at))
 
 func _create_barn(at: Vector3) -> void:
+	_contact_shadow(self,Vector3(at.x,-0.105,at.z),Vector2(2.15,1.7))
 	var barn := Node3D.new()
 	barn.position = at
 	add_child(barn)
@@ -613,14 +619,18 @@ func _scatter_land() -> void:
 	trees.transform_format = MultiMesh.TRANSFORM_3D
 	trees.mesh = Models.tree_mesh()
 	var positions := [Vector3(-9,0,-5),Vector3(6.1,0,-5.6),Vector3(8,0,-4.4),Vector3(8.8,0,0.2)]
+	var shadows: Array[Transform3D] = []
 	trees.instance_count = positions.size()
 	for i in range(positions.size()):
 		var scale_factor := 0.88 + float(i%3)*0.12
 		var basis := Basis(Vector3.UP,i*1.9).scaled(Vector3.ONE*scale_factor)
 		trees.set_instance_transform(i,Transform3D(basis,positions[i]))
+		var at: Vector3 = positions[i]
+		shadows.append(Transform3D(Basis.IDENTITY.scaled(Vector3(scale_factor,1,scale_factor)),Vector3(at.x,-0.105,at.z)))
 	var tree_instances := MultiMeshInstance3D.new()
 	tree_instances.multimesh = trees
 	add_child(tree_instances)
+	_instances(contact_shadow_mesh,shadows,null,false)
 	var random := RandomNumberGenerator.new()
 	random.seed = 532
 	var tufts := MultiMesh.new()
@@ -643,7 +653,15 @@ func _scatter_land() -> void:
 	add_child(tuft_instances)
 
 ## Batch static details so the farm boundary and flowers stay inexpensive.
-func _instances(mesh: Mesh, transforms: Array[Transform3D], parent: Node = null) -> void:
+func _contact_shadow(parent: Node3D, at: Vector3, radius: Vector2) -> void:
+	var shadow := MeshInstance3D.new()
+	shadow.mesh = contact_shadow_mesh
+	shadow.position = at
+	shadow.scale = Vector3(radius.x,1,radius.y)
+	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(shadow)
+
+func _instances(mesh: Mesh, transforms: Array[Transform3D], parent: Node = null, cast_shadows: bool = true) -> void:
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
 	batch.mesh = mesh
@@ -652,6 +670,8 @@ func _instances(mesh: Mesh, transforms: Array[Transform3D], parent: Node = null)
 		batch.set_instance_transform(i,transforms[i])
 	var instance := MultiMeshInstance3D.new()
 	instance.multimesh = batch
+	if not cast_shadows:
+		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	(parent if parent != null else self).add_child(instance)
 
 func _aggregate_mesh(tint: Color) -> SphereMesh:
@@ -717,13 +737,17 @@ func _create_farm_edges() -> void:
 	# A small orchard beyond the boundary gives the farm a visible horizon
 	# without adding physics bodies or competing with the playable plots.
 	var orchard: Array[Transform3D] = []
+	var orchard_shadows: Array[Transform3D] = []
 	for row in range(2):
 		for column in range(5):
 			var at := Vector3(-5.4+column*2.7+row*0.4,-0.12,-13.4-row*2.5)
 			var scale_factor := random.randf_range(0.68,0.86)
 			var basis := Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3.ONE*scale_factor)
 			orchard.append(Transform3D(basis,at))
-	_instances(Models.orchard_tree_mesh(),orchard)
+			orchard_shadows.append(Transform3D(Basis.IDENTITY.scaled(Vector3(scale_factor,1,scale_factor)),Vector3(at.x,-0.105,at.z)))
+	var palette: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://orchard_material.json"))
+	_instances(Models.orchard_tree_mesh(palette if palette is Dictionary else {}),orchard)
+	_instances(contact_shadow_mesh,orchard_shadows,null,false)
 	for color in [Color("#e8c56a"),Color("#e4dfb9")]:
 		var flowers: Array[Transform3D] = []
 		for cluster in range(12):
@@ -738,6 +762,7 @@ func _create_farm_edges() -> void:
 ## Fixed landmarks sit outside the buildable yard. Their small parts are shared
 ## meshes; the rotor is the only animated scenery.
 func _create_landmarks() -> void:
+	_contact_shadow(self,Vector3(-7.3,-0.105,-6.9),Vector2(1.05,1.05))
 	var mill := Node3D.new()
 	mill.position = Vector3(-7.3,-0.10,-6.9)
 	add_child(mill)
@@ -3388,6 +3413,7 @@ func _draw_buildings() -> void:
 			displayed_products = true
 		model.position = _yard_world(career.building_position(int(item.slot)))
 		model.rotation.y = float(item.rotation) * PI/2.0
+		_contact_shadow(model,Vector3(0,-0.105,0),Vector2(1.4,1.25))
 		building_root.add_child(model)
 		building_models[int(item.slot)] = model
 		if int(item.slot) == custom_slot:
