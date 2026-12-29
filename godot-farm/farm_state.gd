@@ -1284,8 +1284,10 @@ func valid_program() -> bool:
 		return false
 	if program.back() != "stop" or program.count("stop") != 1 or program.count("work") > 1:
 		return false
+	if program.find("drive") >= program.find("scan"):
+		return false
 	if program.has("work"):
-		return program.find("drive") < program.find("scan") and program.find("scan") < program.find("work")
+		return program.find("scan") < program.find("work")
 	return true
 
 ## Older programs omit Work; they perform it after the scan automatically.

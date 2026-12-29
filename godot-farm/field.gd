@@ -178,6 +178,7 @@ var guided_slots: Array[Vector2i] = []
 var guided_index := 0
 var guide_status: VBoxContainer
 var program_editing := false
+var program_advanced := false
 var program_from_quick := false
 var run_pc := 0
 var run_step_elapsed := 0.0
@@ -2690,6 +2691,7 @@ func _open_workshop() -> void:
 	quick_edit_options = false
 	quick_notice = ""
 	program_editing = false
+	program_advanced = false
 	program_from_quick = false
 	part_category = career.suggested_category()
 	part_choice = 0
@@ -2723,8 +2725,12 @@ func _open_workshop() -> void:
 	layout.add_child(footer)
 	program_button = _button("Program")
 	program_button.pressed.connect(func() -> void:
+		if program_editing:
+			_leave_program_editor()
+			return
 		quick_builder = false
-		program_editing = not program_editing
+		program_editing = true
+		program_advanced = false
 		_fill_workshop()
 	)
 	footer.add_child(program_button)
@@ -3253,16 +3259,16 @@ func _render_workshop() -> void:
 		_clear(studio_intro)
 		studio_intro.visible = picking_product
 	if is_instance_valid(preview_picture):
-		preview_picture.custom_minimum_size.y = 180 if portrait and picking_product else 200
+		preview_picture.custom_minimum_size.y = 120 if program_editing else (180 if portrait and picking_product else 200)
 	if is_instance_valid(preview_controls):
-		preview_controls.visible = not picking_product
+		preview_controls.visible = not picking_product and not program_editing
 	_update_guide_status()
 	if is_instance_valid(design_library):
-		design_library.visible = not quick_builder
+		design_library.visible = not quick_builder and not program_editing
 	if is_instance_valid(program_button):
-		program_button.visible = not quick_builder
+		program_button.visible = not quick_builder and not program_editing
 	if is_instance_valid(drive_button):
-		drive_button.visible = not quick_builder
+		drive_button.visible = not quick_builder and not program_editing
 	if quick_builder and not program_editing:
 		if quick_contracts:
 			_fill_buyer_contracts()
@@ -3835,6 +3841,15 @@ func _fill_finished_machine(help: Label) -> void:
 			_start_drive()
 	)
 	workshop_controls.add_child(main)
+	var behavior := _button("Machine behavior")
+	behavior.pressed.connect(func() -> void:
+		program_from_quick = true
+		quick_builder = false
+		program_editing = true
+		program_advanced = false
+		_fill_workshop()
+	)
+	workshop_controls.add_child(behavior)
 	if full and verified:
 		help.text = "All three farm spots are occupied. Remove a machine to add another."
 	if verified:
@@ -3880,14 +3895,6 @@ func _fill_finished_machine(help: Label) -> void:
 		_fill_workshop()
 	)
 	workshop_controls.add_child(customize)
-	var program := _button("Program machine")
-	program.pressed.connect(func() -> void:
-		program_from_quick = true
-		quick_builder = false
-		program_editing = true
-		_fill_workshop()
-	)
-	workshop_controls.add_child(program)
 	if deployed:
 		_add_recall_draft_button()
 	if deployed and career.fleet_ids.find(career.active_design_id) > 0:
@@ -4194,12 +4201,77 @@ func _save_program() -> void:
 	_update_hud()
 	_fill_workshop()
 
+func _leave_program_editor() -> void:
+	program_editing = false
+	program_advanced = false
+	if program_from_quick:
+		quick_builder = true
+		program_from_quick = false
+	_fill_workshop()
+
+func _behavior_preset() -> String:
+	if career.program == Career.DEFAULT_PROGRAM or career.program == ["drive","scan","work","stop"]:
+		return "immediate"
+	if career.program == ["drive","scan","wait","work","stop"]:
+		return "pause"
+	return "custom"
+
+func _set_behavior_preset(preset: String) -> void:
+	if _behavior_preset() == preset:
+		return
+	career.program = Career.DEFAULT_PROGRAM.duplicate() if preset == "immediate" else ["drive","scan","wait","work","stop"]
+	_save_program()
+
+## The common controls keep a valid sequence. The block editor remains available
+## for designs that need a custom sequence.
+func _fill_simple_behavior() -> void:
+	workshop_controls.add_child(_catalog_label("Choose how the machine travels and when it uses its tool. Changes require another drive test."))
+	workshop_controls.add_child(_catalog_label("Travel speed"))
+	var speeds := HBoxContainer.new()
+	workshop_controls.add_child(speeds)
+	for mode in ["steady","eco"]:
+		var speed := _button("Normal" if mode == "steady" else "Slow")
+		speed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if career.controller == mode:
+			speed.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		speed.pressed.connect(func() -> void:
+			if career.controller != mode:
+				career.controller = str(mode)
+				_save_program()
+		)
+		speeds.add_child(speed)
+	workshop_controls.add_child(_catalog_label("After scanning"))
+	var timing := HBoxContainer.new()
+	workshop_controls.add_child(timing)
+	var preset := _behavior_preset()
+	for choice in ["immediate","pause"]:
+		var option := _button("Work now" if choice == "immediate" else "Pause 0.6 s")
+		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if preset == choice:
+			option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		option.pressed.connect(func() -> void: _set_behavior_preset(str(choice)))
+		timing.add_child(option)
+	var summary := "Drive → Scan → Work → Stop" if preset == "immediate" else ("Drive → Scan → Wait → Work → Stop" if preset == "pause" else "Custom sequence active. Choosing a timing preset replaces it.")
+	workshop_controls.add_child(_catalog_label(summary))
+	var blocks := _button("Edit blocks")
+	blocks.pressed.connect(func() -> void:
+		program_advanced = true
+		_fill_workshop()
+	)
+	workshop_controls.add_child(blocks)
+	var back := _button("Back to build")
+	back.pressed.connect(_leave_program_editor)
+	workshop_controls.add_child(back)
+
 func _fill_program_editor() -> void:
 	var title := Label.new()
-	title.text = "Rover program"
+	title.text = "Rover program" if program_advanced else "Machine behavior"
 	title.add_theme_font_size_override("font_size",22)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	workshop_controls.add_child(title)
+	if not program_advanced:
+		_fill_simple_behavior()
+		return
 	var help := Label.new()
 	help.text = "Blocks run from top to bottom. On the farm, Drive travels to each plot, Scan checks it, and Work uses the tool. Without a Work block, the tool runs automatically after the scan."
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -4267,14 +4339,14 @@ func _fill_program_editor() -> void:
 	)
 	actions.add_child(reset)
 	var back := _button("Back to build")
-	back.pressed.connect(func() -> void:
-		program_editing = false
-		if program_from_quick:
-			quick_builder = true
-			program_from_quick = false
+	back.pressed.connect(_leave_program_editor)
+	actions.add_child(back)
+	var simple := _button("Simple controls")
+	simple.pressed.connect(func() -> void:
+		program_advanced = false
 		_fill_workshop()
 	)
-	actions.add_child(back)
+	workshop_controls.add_child(simple)
 
 func _fill_snap_controls() -> void:
 	var hint := Label.new()
