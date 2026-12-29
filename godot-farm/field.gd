@@ -3731,10 +3731,8 @@ func _update_hud(note: String = "") -> void:
 					action.text = "Customize building"
 			if not pending and current > 0 and current < 3 and not action.text.begins_with("Upgrade"):
 				var cost := career.upgrade_cost(kind,selected_building_slot)
-				building_upgrade_button.text = "Farm Lv %d" % (current+2) if career.level() < current+2 else "Upgrade · %d" % cost
-				if career.level() >= current+2 and career.builders_available() == 0:
-					building_upgrade_button.text = "Builders busy"
-				building_upgrade_button.disabled = busy or not _building_upgrade_ready(index)
+				building_upgrade_button.text = "Upgrade info" if career.level() < current+2 else "Upgrade · %d" % cost
+				building_upgrade_button.disabled = busy
 				building_upgrade_button.show()
 			return
 		_clear_yard_selection()
@@ -3861,11 +3859,40 @@ func _upgrade_selected_building() -> void:
 	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
 		return
 	var index := career.slot_building(selected_building_slot) if selected_building_slot >= 0 else -1
-	if not _building_upgrade_ready(index):
+	if index < 0:
 		return
-	var note: String = career.upgrade_building(str(career.buildings[index].kind),selected_building_slot)
-	career.save_game()
-	_refresh(note)
+	var building: Dictionary = career.buildings[index]
+	var current := int(building.level)
+	var slot := selected_building_slot
+	if current < 1 or current >= 3 or int(building.get("days_left",0)) > 0 or not _open_panel("Building upgrade"):
+		return
+	var kind := str(building.kind)
+	var cost: int = career.upgrade_cost(kind,slot)
+	overlay_body.add_child(_catalog_label("%s · Level %d → %d" % [Career.BUILDINGS[kind].name,current,current+1]))
+	overlay_body.add_child(_catalog_label("Now: %s" % career.building_effect(kind,current)))
+	overlay_body.add_child(_catalog_label("After upgrade: %s" % career.building_effect(kind,current+1)))
+	overlay_body.add_child(_catalog_label("%d coins · %d seconds · 1 builder" % [cost,int(Career.BUILD_DAYS[current+1])*Career.BUILD_SECONDS_PER_DAY]))
+	var start := _button("Start upgrade · %d coins" % cost)
+	start.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	start.disabled = not _building_upgrade_ready(index)
+	if career.level() < current+2:
+		overlay_body.add_child(_catalog_label("Reach farm level %d to upgrade." % (current+2)))
+	elif career.builders_available() == 0:
+		overlay_body.add_child(_catalog_label("All builders are busy."))
+	elif career.coins < cost:
+		overlay_body.add_child(_catalog_label("Need %d more coins." % (cost-career.coins)))
+	start.pressed.connect(func() -> void:
+		var latest := career.slot_building(slot)
+		if not _building_upgrade_ready(latest) or str(career.buildings[latest].kind) != kind or int(career.buildings[latest].level) != current or career.upgrade_cost(kind,slot) != cost:
+			_close_workshop()
+			_refresh("Upgrade availability changed.")
+			return
+		var note: String = career.upgrade_building(kind,slot)
+		career.save_game()
+		_close_workshop()
+		_refresh(note)
+	)
+	overlay_body.add_child(start)
 
 func _level_up() -> void:
 	if not career.can_level_up():
