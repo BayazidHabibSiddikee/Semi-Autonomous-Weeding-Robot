@@ -11,8 +11,8 @@ const control='min-h-11 rounded-xl bg-[#e0e8c8] px-3 py-2 font-bold text-[#20382
 const primary=control+' !bg-[#edc45e]';
 
 /** Choose a purpose, then assemble a building before choosing its yard position. */
-export default function BuildingDesigner({kinds,coins,suggested,disabled,onPlace}: {
-  kinds:BuildingKind[];coins:number;suggested?:BuildingKind;disabled:boolean;
+export default function BuildingDesigner({kinds,coins,farmLevel,suggested,disabled,onPlace}: {
+  kinds:BuildingKind[];coins:number;farmLevel:number;suggested?:BuildingKind;disabled:boolean;
   onPlace:(draft:Draft,name:string)=>void;
 }) {
   const ft=useFarmText();
@@ -23,18 +23,19 @@ export default function BuildingDesigner({kinds,coins,suggested,disabled,onPlace
     <div className="grid grid-cols-2 gap-2">
       {kinds.map(kind=><article key={kind}
         className="flex min-w-0 flex-col rounded-2xl border-2 border-[#b9c99c] bg-[#fff8e2] p-2">
-        <button type="button" disabled={disabled || coins<BUILDINGS[kind].cost}
-          className="flex-1 rounded-xl text-left disabled:opacity-55"
+        <button type="button" disabled={disabled || farmLevel<BUILDINGS[kind].level || coins<BUILDINGS[kind].cost}
+          className="flex flex-1 flex-col items-stretch justify-start rounded-xl text-left"
           onClick={()=>onPlace({kind,paint:'original',modules:[],rotation:0},'')}>
-          <svg viewBox="-50 -56 100 86" className="mx-auto h-20 w-full rounded-xl bg-[#dce8bc]" aria-hidden="true">
+          <svg viewBox="-36 -48 72 74" className="mx-auto h-24 w-full rounded-xl bg-[#dce8bc]" aria-hidden="true">
             <BuildingArt kind={kind}/>
           </svg>
           <strong className="mt-1 block">{ft(BUILDINGS[kind].name)}</strong>
           <span className="block text-xs">{ft(BUILD_EFFECTS[kind][0])}</span>
-          <span className="mt-1 block text-sm font-bold">{ft(`${BUILDINGS[kind].cost} coins`)} · →</span>
-          {kind===suggested && <span className="text-xs font-bold text-[#36543a]">{ft('Suggested')}</span>}
+          <span className="mt-1 block text-sm font-bold">{farmLevel<BUILDINGS[kind].level
+            ?`${ft('Unlock at level')} ${BUILDINGS[kind].level}`: `${ft(`${BUILDINGS[kind].cost} coins`)} · →`}</span>
+          {kind===suggested && farmLevel>=BUILDINGS[kind].level && <span className="text-xs font-bold text-[#36543a]">{ft('Suggested')}</span>}
         </button>
-        <button type="button" disabled={disabled}
+        <button type="button" disabled={disabled || farmLevel<BUILDINGS[kind].level}
           className="mt-2 min-h-10 rounded-lg bg-[#e0e8c8] px-2 text-sm font-bold disabled:opacity-45"
           onClick={()=>{setDraft({kind,paint:'original',modules:[],rotation:0});setName('');}}>
           {ft('Customize')}

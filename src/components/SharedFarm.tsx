@@ -194,7 +194,8 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
   placementPosition.current=placement?.position;
   const conditions=weather(career);
   const compactHeight=Math.max(390,Math.min(520,520-Math.max(0,760-viewportHeight)*1.35));
-  const canvasHeight=starterView && !placing?Math.min(400,compactHeight):compact && !placing?compactHeight:height, h=canvasHeight/zoom;
+  const starterHeight=Math.max(390,Math.min(560,viewportHeight-310));
+  const canvasHeight=starterView && !placing?starterHeight:compact && !placing?compactHeight:height, h=canvasHeight/zoom;
   const visibleCy=h>=height?height/2:Math.max(h/2,Math.min(height-h/2,cy));
   const trails=compact?[
     'M76 100 Q101 128 151 130 L382 121 L392 132 Q248 143 141 144 Q90 139 65 113Z',
@@ -461,6 +462,8 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
           stroke="#77975d" strokeWidth="1.2" strokeLinecap="round" fill="none" opacity=".25"/>
         {(i*7)%5<2 && <image href={meadowArt} x={-24+(i%3)*9} y={-10+(i%2)*8} width={25+(i%3)*3}
           height={17+(i%3)*2} preserveAspectRatio="xMidYMax meet"/>}
+        {i%3===0 ? <Tree x={0} y={2} scale={.72+(i%2)*.12}/> :
+          <Shrub x={0} y={2} scale={.85}/>}
       </g>;
       const work:FarmWork|undefined=state==='empty'?'plant':state==='planted'?'water':state==='ripe'?'harvest':undefined;
       const mark=selected===i && selectedBuildingSlot===null && !brush && !placement && work;
@@ -806,7 +809,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     .sort((a,b)=>b.score-a.score);
   const availableBuildings=buildingChoices.filter(({spec})=>level(c)>=spec.level);
   const suggestedBuilding=availableBuildings.find(({spec})=>c.coins>=spec.cost)?.kind;
-  const lockedBuildings=buildingChoices.filter(({spec})=>level(c)<spec.level);
   const selectedUpgrade=selectedBuilding ? upgradeQuote(view,selectedBuilding) : null;
   const selectedParts=selectedBuilding?.modules??(typeof selectedBuilding?.module==='string' && selectedBuilding.module?[selectedBuilding.module]:[]);
   const editQuote=editDraft ? buildingEditQuote(view,editDraft.slot,editDraft.modules,editDraft.paint) : null;
@@ -1122,7 +1124,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         else if(destination==='market') setSheet('market');
         else openStudio();
       }}/>}
-      <dialog ref={dialog} onClose={()=>{setSheet(null);setBuildingSlot(null);setBuildPoint(null);setEditDraft(null);}} className="m-auto max-h-[85vh] w-[min(94vw,540px)] overflow-auto rounded-2xl bg-[#f5f0dc] p-5 text-[#203829] backdrop:bg-black/50">
+      <dialog ref={dialog} onClose={()=>{setSheet(null);setBuildingSlot(null);setBuildPoint(null);setEditDraft(null);}}
+        className={'overflow-auto bg-[#f5f0dc] text-[#203829] '+(sheet==='build'
+          ?'fixed inset-x-0 bottom-0 top-auto mx-auto mb-0 mt-0 max-h-[65dvh] w-[min(96vw,540px)] rounded-t-3xl p-4 shadow-2xl backdrop:bg-black/20'
+          :'m-auto max-h-[85vh] w-[min(94vw,540px)] rounded-2xl p-5 backdrop:bg-black/50')}>
         <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{ft(sheet==='studio'?'Studio':sheet==='build'?'Farm buildings':sheet==='customize'?'Customize building':sheet==='seeds'?'Choose seeds':sheet==='rover'?'Design a rover':sheet==='library'?'Robot studio':sheet==='program'?'Rover behavior':sheet==='blends'?'Make products':sheet==='products'?'Finished products':sheet==='market'?'Farm market':sheet==='path'?'Farm path':sheet==='guide'?'Farm guide':sheet==='office'?'Farm office':'Farm menu')}</h2>
           <button className={button} onClick={()=>setSheet(null)}>{ft('Close')}</button></div>
         {sheet==='menu' && <div className="grid gap-2">
@@ -1226,7 +1231,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </div>}
           {!selectedBuilding && <>
           {buildPoint && <p className="text-sm text-[#536444]">{ft('Choose a building for this yard spot.')}</p>}
-          <BuildingDesigner kinds={availableBuildings.map(({kind})=>kind)} coins={c.coins}
+          {level(c)<2 && <button className={primary} onClick={()=>setSheet('path')}>{ft('See farm progress')}</button>}
+          <BuildingDesigner kinds={buildingChoices.map(({kind})=>kind)} coins={c.coins} farmLevel={level(c)}
             suggested={suggestedBuilding} disabled={save.conflict || !save.available}
             onPlace={(draft,name)=>beginPlacement(draft,name)}/>
           {((c.build_plans?.length??0)>0 || recentDesigns.length>0) && <details className="rounded-xl bg-[#e0e8c8] p-3">
@@ -1266,13 +1272,16 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               })}</div>
             </section>;})()}
           </div></details>}
-          {!!lockedBuildings.length && <details className="rounded-xl bg-[#e0e8c8] p-3">
-            <summary className="cursor-pointer text-sm font-bold">{ft('Show locked buildings')}</summary>
-            <div className="mt-2 grid gap-1">{lockedBuildings.map(({kind,spec})=><p key={kind} className="text-sm">
-              {ft(spec.name)} · Level {spec.level}</p>)}</div>
+          {level(c)>=2 && <details className="rounded-xl bg-[#e0e8c8] p-3">
+            <summary className="cursor-pointer font-bold">{ft('More building options')}</summary>
+            <div className="mt-2 grid gap-2">
+              <button className={button} onClick={openRover}>Design a rover →</button>
+              {Number(c.yard_expansions??0)<2 && <button className={button}
+                onClick={()=>act({type:'yard'})} disabled={save.conflict || !save.available || level(c)<[3,4][Number(c.yard_expansions??0)] ||
+                  c.coins<[110,180][Number(c.yard_expansions??0)]}>
+                Expand yard · {[110,180][Number(c.yard_expansions??0)]} coins · L{[3,4][Number(c.yard_expansions??0)]}</button>}
+            </div>
           </details>}
-          <button className={button} onClick={openRover}>Design a rover →</button>
-          <button className={button} onClick={()=>act({type:'yard'})} disabled={save.conflict || !save.available}>Expand yard · {[110,180][Number(c.yard_expansions??0)]??'full'}</button>
           </>}
         </div>}
         {sheet==='customize' && selectedBuilding && editDraft?.slot===selectedBuilding.slot && <div className="grid gap-3">
