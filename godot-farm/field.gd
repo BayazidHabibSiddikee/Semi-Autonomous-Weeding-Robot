@@ -8518,10 +8518,75 @@ func _fill_quick_rover_picker() -> void:
 	guided_slots.clear()
 	_refresh_model_preview()
 	var title := Label.new()
-	title.text = "Choose a rover"
+	title.text = "My rovers"
 	title.add_theme_font_size_override("font_size",22)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	workshop_controls.add_child(title)
+	workshop_controls.add_child(_catalog_label("Select a rover to see it in the 3D preview."))
+	var picker := OptionButton.new()
+	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	picker.add_theme_stylebox_override("normal",_style(Color("#e1e8cc"),10))
+	picker.add_theme_color_override("font_color",Color("#203829"))
+	for design in career.designs:
+		var id := int(design.id)
+		picker.add_item(str(design.name) + (" · On farm" if id in career.fleet_ids else ""),id)
+		if id == career.active_design_id:
+			picker.select(picker.item_count-1)
+	picker.item_selected.connect(func(index: int) -> void:
+		career.select_design(picker.get_item_id(index))
+		career.save_game()
+		_fill_workshop()
+	)
+	workshop_controls.add_child(picker)
+	var verified: bool = career.can_deploy()
+	var matches: bool = verified and career.deployment_matches()
+	var full: bool = not career.active_design_id in career.fleet_ids and career.fleet_ids.size() >= Career.MAX_FLEET
+	var profile: Dictionary = career.rover_profile(career.assembly,career.controller)
+	var has_tool := false
+	for part in career.assembly:
+		if part.category == "tool":
+			has_tool = true
+	var test_ready: bool = career.ready_rover() and has_tool and not bool(profile.overloaded) and bool(profile.stable)
+	var needs_behavior: bool = test_ready and not career.valid_program()
+	var primary := _button("Back to farm" if matches else ("Use on farm" if verified else ("Set behavior" if needs_behavior else ("Test rover" if test_ready else "Finish design"))))
+	primary.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	primary.disabled = verified and not matches and full
+	primary.pressed.connect(func() -> void:
+		if matches:
+			_close_workshop()
+		elif verified:
+			var note: String = career.deploy_design()
+			career.save_game()
+			_close_workshop()
+			_refresh(note)
+		elif needs_behavior:
+			_open_selected_rover_behavior()
+		elif test_ready:
+			_close_workshop()
+			_start_drive()
+		else:
+			_open_selected_rover_editor()
+	)
+	workshop_controls.add_child(primary)
+	if verified and not matches and full:
+		workshop_controls.add_child(_catalog_label("The farm has three rovers. Return one to the workshop to free a spot."))
+	var actions := HFlowContainer.new()
+	workshop_controls.add_child(actions)
+	var edit := _button("Edit parts")
+	edit.pressed.connect(_open_selected_rover_editor)
+	actions.add_child(edit)
+	var behavior := _button("Behavior")
+	behavior.pressed.connect(_open_selected_rover_behavior)
+	actions.add_child(behavior)
+	if verified:
+		var sell := _button("Production order" if not career.production_order.is_empty() else "Sell a copy")
+		sell.pressed.connect(func() -> void:
+			sale_preview_index = -1
+			quick_rover_picker = false
+			quick_sale = true
+			_fill_workshop()
+		)
+		actions.add_child(sell)
 	var rename_row := HBoxContainer.new()
 	workshop_controls.add_child(rename_row)
 	var name_edit := LineEdit.new()
@@ -8536,20 +8601,6 @@ func _fill_quick_rover_picker() -> void:
 		_fill_workshop()
 	)
 	rename_row.add_child(rename)
-	for design in career.designs:
-		var id := int(design.id)
-		var pick := _button(str(design.name) + (" · On farm" if id in career.fleet_ids else ""))
-		pick.pressed.connect(func() -> void:
-			career.select_design(id)
-			career.save_game()
-			quick_rover_picker = false
-			quick_hub = false
-			quick_customizing = false
-			quick_notice = ""
-			guided_index = 0
-			_fill_workshop()
-		)
-		workshop_controls.add_child(pick)
 	var create := _button("New machine")
 	create.disabled = career.designs.size() >= Career.MAX_DESIGNS
 	create.pressed.connect(func() -> void:
@@ -8583,6 +8634,26 @@ func _fill_quick_rover_picker() -> void:
 		_fill_workshop()
 	)
 	workshop_controls.add_child(back)
+	picker.grab_focus()
+
+func _open_selected_rover_editor() -> void:
+	quick_rover_picker = false
+	quick_hub = false
+	quick_notice = ""
+	guided_index = 0
+	quick_customizing = not career.assembly.is_empty()
+	quick_swap_mode = quick_customizing
+	quick_remove_mode = false
+	quick_move_mode = false
+	quick_remove_index = 0
+	_fill_workshop()
+
+func _open_selected_rover_behavior() -> void:
+	program_from_quick = true
+	quick_builder = false
+	program_editing = true
+	program_advanced = false
+	_fill_workshop()
 
 func _fill_quick_customize() -> void:
 	if quick_swap_mode:

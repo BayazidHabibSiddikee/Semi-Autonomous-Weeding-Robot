@@ -276,7 +276,9 @@ A matching verified design can be made for the buyer for the quoted cost.
 The quote shows tax and profit; advance the day to receive the sale proceeds.
 Only one production order can run at a time. The accepted name and payout
 are saved with the order even if the design is edited later.
-Use **Sell a copy** on a tested design to see its production quote. Product
+Open **My products** to preview saved rovers and jump to editing, testing,
+deployment or selling. Use **Sell a copy** on a tested design to see its
+production quote. Product
 sales also lets you inspect the saved 3D design of a past sale.
 
 Rover frames, wheel treads, sensors and tools use shared procedural meshes
