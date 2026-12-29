@@ -1525,15 +1525,18 @@ func project_rush_cost(slot: int, now: float = -1.0) -> int:
 	return ceili(float(project_seconds(slot,now))/RUSH_SECONDS) * RUSH_COINS
 
 ## Three visual phases share the same clock as construction completion.
-func project_stage(building: Dictionary, now: float = -1.0) -> int:
+func project_progress(building: Dictionary, now: float = -1.0) -> float:
 	if int(building.get("days_left",0)) <= 0:
-		return 2
+		return 1.0
 	if now < 0:
 		now = Time.get_unix_time_from_system()
 	var target := clampi(int(building.get("pending_level",1)),1,3)
 	var duration := float(BUILD_DAYS[target]*BUILD_SECONDS_PER_DAY)
 	var remaining := float(building.get("ready_at",now+duration))-now
-	return clampi(floori((1.0-remaining/duration)*3.0),0,2)
+	return clampf(1.0-remaining/duration,0.0,1.0)
+
+func project_stage(building: Dictionary, now: float = -1.0) -> int:
+	return clampi(floori(project_progress(building,now)*3.0),0,2)
 
 ## The player approves a maximum quote; a clock change cannot increase the charge.
 func rush_project(slot: int, approved_cost: int, now: float = -1.0) -> String:

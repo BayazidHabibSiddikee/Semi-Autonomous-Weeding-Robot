@@ -323,6 +323,11 @@ var blend_job_labels: Array[Label] = []
 var catalog_open := false
 var catalog_hub := false
 var project_tags: Dictionary = {}
+var project_bars: Dictionary = {}
+var project_bar_track: QuadMesh
+var project_bar_fill: QuadMesh
+var project_bar_track_mat: StandardMaterial3D
+var project_bar_fill_mat: StandardMaterial3D
 var catalog_project_tags: Dictionary = {}
 var catalog_rush_buttons: Dictionary = {}
 var project_notice: PanelContainer
@@ -2655,6 +2660,50 @@ func _project_tag_text(slot: int) -> String:
 		return ""
 	return "%s · %s" % [_project_phase(career.buildings[index]),_project_clock(slot)]
 
+## Two shared quads per project keep progress readable above the scaffold.
+func _add_project_bar(slot: int, at: Vector3) -> void:
+	if project_bar_track == null:
+		project_bar_track = QuadMesh.new()
+		project_bar_track.size = Vector2(0.88,0.10)
+		project_bar_fill = QuadMesh.new()
+		project_bar_fill.size = Vector2(0.80,0.055)
+		project_bar_track_mat = Models.material(Color("#34432d"),1.0)
+		project_bar_fill_mat = Models.material(Color("#edc45e"),1.0)
+		for mat in [project_bar_track_mat,project_bar_fill_mat]:
+			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+			mat.billboard_keep_scale = true
+			mat.no_depth_test = true
+		project_bar_fill_mat.render_priority = 1
+	var root := Node3D.new()
+	building_root.add_child(root)
+	var up := camera.global_transform.basis.y if is_instance_valid(camera) else Vector3.UP
+	root.position = at-up*0.15
+	var track := MeshInstance3D.new()
+	track.mesh = project_bar_track
+	track.material_override = project_bar_track_mat
+	track.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(track)
+	var fill := MeshInstance3D.new()
+	fill.mesh = project_bar_fill
+	fill.material_override = project_bar_fill_mat
+	fill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(fill)
+	project_bars[slot] = fill
+	_update_project_bar(slot)
+
+func _update_project_bar(slot: int) -> void:
+	var fill: MeshInstance3D = project_bars.get(slot)
+	var index := career.slot_building(slot)
+	if not is_instance_valid(fill) or index < 0:
+		return
+	var progress: float = career.project_progress(career.buildings[index])
+	var right := camera.global_transform.basis.x if is_instance_valid(camera) else Vector3.RIGHT
+	var front := camera.global_transform.basis.z if is_instance_valid(camera) else Vector3.FORWARD
+	fill.scale.x = maxf(0.001,progress)
+	fill.position = right*(-0.4+0.4*progress)+front*0.01
+	fill.visible = progress > 0.0
+
 func _construction_stages() -> String:
 	var now := Time.get_unix_time_from_system()
 	var key := ""
@@ -2775,6 +2824,7 @@ func _process(delta: float) -> void:
 			var tag: Label3D = project_tags[slot]
 			if is_instance_valid(tag) and not tag.is_queued_for_deletion():
 				tag.text = _project_tag_text(int(slot))
+				_update_project_bar(int(slot))
 		for slot in catalog_project_tags:
 			var tag: Label = catalog_project_tags[slot]
 			if is_instance_valid(tag) and not tag.is_queued_for_deletion():
@@ -3740,10 +3790,11 @@ func _update_building_quick_button() -> void:
 	var point: Vector3
 	if selected_building_slot >= 0:
 		var index := career.slot_building(selected_building_slot)
-		if index < 0 or int(career.buildings[index].get("days_left",0)) > 0:
+		if index < 0:
 			building_quick_button.hide()
 			return
-		point = _yard_world(career.building_position(selected_building_slot)) + Vector3.UP*2.1
+		var pending := int(career.buildings[index].get("days_left",0)) > 0
+		point = _yard_world(career.building_position(selected_building_slot)) + Vector3.UP*(1.8 if pending else 2.1)
 	else:
 		point = _yard_world(_selected_yard_point()) + Vector3.UP*0.35
 	var screen := camera.unproject_position(point)
@@ -3936,6 +3987,7 @@ func _draw_buildings() -> void:
 	yard_markers_root.visible = build_kind.is_empty()
 	building_root.add_child(yard_markers_root)
 	project_tags.clear()
+	project_bars.clear()
 	if career.level() >= 2:
 		for slot in range(Career.BUILD_SLOTS):
 			if career.slot_building(slot) >= 0:
@@ -3988,10 +4040,12 @@ func _draw_buildings() -> void:
 			project_tags[int(item.slot)] = tag
 			tag.font_size = 24
 			tag.pixel_size = 0.0075
+			tag.outline_size = 7
 			tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 			tag.modulate = Color("#fff1c6")
 			tag.position = model.position+Vector3.UP*(1.95 if current > 0 else 1.55)
 			building_root.add_child(tag)
+			_add_project_bar(int(item.slot),tag.position)
 			continue
 		_add_build_fittings(model,item)
 		if str(item.kind) == "workshop" and not displayed_production and not career.blend_jobs.is_empty():
@@ -4878,6 +4932,8 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			building_models[build_source_slot].hide()
 		if is_instance_valid(project_tags.get(build_source_slot)):
 			project_tags[build_source_slot].hide()
+		if is_instance_valid(project_bars.get(build_source_slot)):
+			project_bars[build_source_slot].get_parent().hide()
 	else:
 		_focus_build_slot()
 		if position is Vector2:
@@ -5213,6 +5269,8 @@ func _end_placement(note: String = "Placement cancelled.") -> void:
 			building_models[build_source_slot].show()
 		if is_instance_valid(project_tags.get(build_source_slot)):
 			project_tags[build_source_slot].show()
+		if is_instance_valid(project_bars.get(build_source_slot)):
+			project_bars[build_source_slot].get_parent().show()
 	dragging_preview = false
 	preview_touch = -1
 	building_touch = -1
