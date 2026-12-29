@@ -10,14 +10,26 @@ type Page='make'|'stock'|'recipes';
 type Step='choose'|'edit';
 const describe=(mix:number[],ft:(s:string)=>string)=>mix.map((n,i)=>n?`${n} ${ft(CROPS[i])}`:'').filter(Boolean).join(' · ');
 
-export default function BlendWorkshop({career,disabled,onAction,onMade}: {career:FarmCareer;disabled:boolean;onAction:(a:FarmAction)=>boolean;onMade?:()=>void}) {
+function quickRecipe(career:FarmCareer) {
+  if(career.blend_mix && career.blend_name && blendQuote(career,career.blend_mix,career.blend_pack)?.available)
+    return {name:career.blend_name,mix:[...career.blend_mix],pack:career.blend_pack??'standard'};
+  const favored=blendDemand(career).crop;
+  const available=CROPS.map((_,i)=>i).filter(i=>blendAvailable(career,i)>0)
+    .sort((a,b)=>Number(b===favored)-Number(a===favored));
+  if(available.length<2 || career.crates<2) return null;
+  const [a,b]=available;
+  return {name:`${CROPS[a]} ${CROPS[b]} blend`,mix:CROPS.map((_,i)=>i===a||i===b?1:0),pack:'standard' as BlendPack};
+}
+
+export default function BlendWorkshop({career,disabled,onAction,onMade,quickStart=false}: {career:FarmCareer;disabled:boolean;onAction:(a:FarmAction)=>boolean;onMade?:()=>void;quickStart?:boolean}) {
   const ft=useFarmText();
+  const [starter]=useState(()=>quickStart?quickRecipe(career):null);
   const [page,setPage]=useState<Page>('make');
-  const [step,setStep]=useState<Step>('choose');
-  const [name,setName]=useState(career.blend_name ?? 'Farm blend');
-  const [mix,setMix]=useState<number[]>(()=>career.blend_mix?.length===3 ? [...career.blend_mix] : [1,1,0]);
+  const [step,setStep]=useState<Step>(starter?'edit':'choose');
+  const [name,setName]=useState(starter?.name ?? career.blend_name ?? 'Farm blend');
+  const [mix,setMix]=useState<number[]>(()=>starter?.mix ?? (career.blend_mix?.length===3 ? [...career.blend_mix] : [1,1,0]));
   const [count,setCount]=useState(1);
-  const [pack,setPack]=useState<BlendPack>(career.blend_pack==='branded'?'branded':'standard');
+  const [pack,setPack]=useState<BlendPack>(starter?.pack ?? (career.blend_pack==='branded'?'branded':'standard'));
   const [notice,setNotice]=useState('');
   const quote=blendQuote(career,mix,pack), lots=career.blend_lots ?? [], recipes=career.blend_recipes ?? [];
   const stock=CROPS.map((_,i)=>blendAvailable(career,i));
@@ -39,8 +51,9 @@ export default function BlendWorkshop({career,disabled,onAction,onMade}: {career
     }
   }
   return <div className="grid gap-3">
-    <nav className="flex gap-1" aria-label="Workshop sections">
-      {(['make','stock','recipes'] as const).map(p=><button key={p} className={(page===p?primary:control)+' flex-1'}
+    <nav className="flex flex-wrap gap-1" aria-label="Workshop sections">
+      {(['make','stock','recipes'] as const).filter(p=>!quickStart || page!=='make' || p!=='make').map(p=><button key={p}
+        className={quickStart?'min-h-9 rounded-lg bg-[#e5e9d6] px-2 text-xs font-bold '+(page===p?'!bg-[#edc45e]':''):(page===p?primary:control)+' flex-1'}
         aria-pressed={page===p} onClick={()=>{setPage(p);setNotice('');}}>
         {p==='make'?ft('Make'):p==='stock'?`${ft('Finished batches')} · ${lots.length}`:ft('Recipes')}</button>)}
     </nav>
@@ -86,14 +99,14 @@ export default function BlendWorkshop({career,disabled,onAction,onMade}: {career
       </div>)}
       {!quote && <p className="text-sm">{ft('Choose 2–6 crates across at least two crops.')}</p>}
       {quote && !quote.available && <p className="text-sm">{ft('Harvest more unreserved crops for this mix.')}</p>}
-      {quote && <div className="rounded-xl bg-[#e0e8c8] p-3 text-sm">
+      {quote && <details className="rounded-xl bg-[#e0e8c8] p-3 text-sm"><summary className="cursor-pointer font-bold">{ft('Price breakdown')}</summary>
         <p>{ft('Processing fee')} · {ft(`${quote.fee*batches} coins`)}</p>
         <p>{ft('Buyer bonus')} · {ft(CROPS[quote.demand.crop])} · +{quote.demand.bonus}% {ft('of base value')}</p>
         <p>{ft('Sale value per batch')} · {ft(`${quote.gross} coins`)}</p>
         <p>{ft('Tax')} · {ft(`${quote.tax} coins`)}</p>
         <p>{ft('Debt repayment')} · {ft(`${quote.repayment} coins`)}</p>
         <p className="mt-1 text-lg font-black">{ft(`Receive ${quote.net} coins`)} · {ft('per batch before further debt changes')}</p>
-      </div>}
+      </details>}
       {capacity>1 && <div className="flex items-center gap-2 rounded-xl bg-[#e0e8c8] p-2">
         <span className="mr-auto font-bold">{ft('Batches')}</span>
         <button className={control} aria-label="Fewer batches" disabled={batches<=1} onClick={()=>setCount(batches-1)}>−</button>
@@ -101,8 +114,6 @@ export default function BlendWorkshop({career,disabled,onAction,onMade}: {career
         <button className={control} aria-label="More batches" disabled={batches>=capacity} onClick={()=>setCount(batches+1)}>+</button>
         <button className={control} disabled={batches>=capacity} onClick={()=>setCount(capacity)}>{ft('Max')}</button>
       </div>}
-      <button className={primary} disabled={disabled || !quote || !name.trim() || capacity<1} onClick={make}>
-        {ft(quote?batches===1?`Make batch · ${quote.fee} coins`:`Make ${batches} batches · ${quote.fee*batches} coins`:'Make batch')}</button>
       {quote && career.coins<quote.fee && <p className="text-sm">{ft('Not enough coins for processing.')}</p>}
       {lots.length>=12 && <p className="text-sm">{ft('Sell a batch to free storage.')}</p>}
       <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">{ft('Save recipe')}</summary>
@@ -111,6 +122,11 @@ export default function BlendWorkshop({career,disabled,onAction,onMade}: {career
         }}>{ft('Save this mix')}</button>
       </details>
       <button className={control} onClick={()=>setStep('choose')}>{ft('Back to mixes')}</button>
+      <div className="sticky bottom-0 z-10 grid gap-1 rounded-xl border border-[#a9bd83] bg-[#f5f0dc] p-2 shadow-md">
+        {quote && <p className="text-sm font-bold">{ft('Sale payout per batch')} · {ft(`${quote.net} coins`)}</p>}
+        <button className={primary} disabled={disabled || !quote || !name.trim() || capacity<1} onClick={make}>
+          {ft(quote?batches===1?`Make batch · ${quote.fee} coins`:`Make ${batches} batches · ${quote.fee*batches} coins`:'Make batch')}</button>
+      </div>
     </>}
     {page==='stock' && <>
       <h3 className="text-xl font-black">{ft('Finished batches')}</h3>

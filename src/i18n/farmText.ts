@@ -2,6 +2,7 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Price breakdown':'মূল্যের বিস্তারিত','Sale payout per batch':'প্রতি ব্যাচ বিক্রির পর পাবেন',
   'Studio':'স্টুডিও','Create products and machines for your farm.':'খামারের জন্য পণ্য ও যন্ত্র তৈরি করুন।',
   'Mix crops and name your products.':'ফসল মিশিয়ে পণ্যের নাম দিন।','Build a workshop to make crop blends.':'মিশ্র পণ্য বানাতে কর্মশালা তৈরি করুন।',
   'Design, test and deploy rovers.':'রোভার বানান, পরীক্ষা করে খামারে পাঠান।',

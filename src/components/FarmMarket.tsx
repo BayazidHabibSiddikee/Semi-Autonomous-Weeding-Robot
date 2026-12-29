@@ -14,12 +14,13 @@ export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,ini
   const ft=useFarmText();
   const lots=career.blend_lots??[], workshop=buildingLevel(career,'workshop')>0;
   const pending=career.buildings.some(b=>b.kind==='workshop' && (b.days_left??0)>0);
+  const studio=initialSection==='workshop';
   const [section,setSection]=useState<Section>(()=>initialSection??(lots.length?'products':'crops'));
   return <div className="grid gap-3">
-    <nav className="flex gap-1" aria-label="Market sections">
+    {!studio && <nav className="flex gap-1" aria-label="Market sections">
       {([['crops','Crops'],['products',`Products · ${lots.length}`],['workshop','Make']] as const).map(([id,label])=><button key={id}
         className={tab+(section===id?' !bg-[#edc45e]':'')} aria-pressed={section===id} onClick={()=>setSection(id)}>{ft(label)}</button>)}
-    </nav>
+    </nav>}
     {section==='crops' && <CropMarket career={career} disabled={disabled} onSell={units=>onAction({type:'marketSell',units})}/>}
     {section==='products' && <>
       <h3 className="text-xl font-black">{ft('Finished products')}</h3>
@@ -36,7 +37,7 @@ export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,ini
       </article>;})}
       <button className={tab} onClick={()=>setSection('workshop')}>{ft('Make a product')}</button>
     </>}
-    {section==='workshop' && (workshop ? <BlendWorkshop career={career} disabled={disabled} onAction={onAction} onMade={()=>setSection('products')}/> : <div className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
+    {section==='workshop' && (workshop ? <BlendWorkshop career={career} disabled={disabled} onAction={onAction} quickStart={studio} onMade={studio?undefined:()=>setSection('products')}/> : <div className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
       <h3 className="text-xl font-black">{ft('Produce workshop')}</h3>
       <p className="text-sm">{ft('Build a workshop to combine crops into products for sale.')}</p>
       <button className={tab+' !bg-[#edc45e] disabled:opacity-40'} disabled={disabled || level(career)<BUILDINGS.workshop.level || pending} onClick={onBuildWorkshop}>
