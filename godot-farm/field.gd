@@ -164,6 +164,7 @@ var preview_angle := 0.35
 var guided := true
 var quick_builder := true
 var quick_tool_choice := 0
+var quick_kit_options := false
 var quick_part_choices := {"frame":0,"drive":0,"sensor":0}
 var quick_customizing := false
 var quick_remove_mode := false
@@ -229,6 +230,7 @@ var project_notice_time := 0.0
 var catalog_focus := -1
 var catalog_target := -1
 var catalog_manage := false
+var catalog_browse := false
 var build_confirm: Button
 var build_notice: Label
 var build_hint: Label
@@ -2532,6 +2534,7 @@ func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1) -> void:
 	catalog_focus = focus_slot
 	catalog_target = target_slot
 	catalog_manage = focus_slot >= 0
+	catalog_browse = false
 	_fill_build_catalog()
 
 func _open_yard_expansion() -> void:
@@ -2624,18 +2627,36 @@ func _catalog_label(text: String) -> Label:
 	return label
 
 ## Building models form a compact palette. Selecting one opens the free preview.
+## Suggest the next useful building while keeping the full catalog available.
+func _recommended_building() -> String:
+	var best := "irrigation"
+	var best_score := -1
+	for kind in Career.BUILDINGS:
+		var spec: Dictionary = Career.BUILDINGS[kind]
+		var missing: bool = not career.has_building(kind)
+		var unlocked: bool = career.level() >= int(spec.level)
+		var affordable: bool = career.coins >= int(spec.cost)
+		var score := (8 if missing else 0) + (4 if unlocked else 0) + (2 if affordable else 0)
+		if score > best_score:
+			best = kind
+			best_score = score
+	return best
+
 func _fill_build_picker(from_landing: bool = false) -> void:
-	var intro := "Choose a building to preview." if from_landing else "Choose a building for spot %d." % (catalog_target+1)
+	var intro := "Recommended for your farm" if not catalog_browse else "Choose a building"
+	if not from_landing:
+		intro += " · Spot %d" % (catalog_target+1)
 	if career.level() < 2:
 		intro = "Reach farm level 2 to start building."
 	overlay_body.add_child(_catalog_label(intro))
 	var grid := GridContainer.new()
-	grid.columns = 2
+	grid.columns = 2 if catalog_browse else 1
 	grid.add_theme_constant_override("h_separation",10)
 	grid.add_theme_constant_override("v_separation",10)
 	overlay_body.add_child(grid)
 	var first: Button
-	for kind in Career.BUILDINGS:
+	var kinds: Array = Career.BUILDINGS.keys() if catalog_browse else [_recommended_building()]
+	for kind in kinds:
 		var spec: Dictionary = Career.BUILDINGS[kind]
 		var tile := PanelContainer.new()
 		var tile_style := _style(Color("#e5e9d6"),14)
@@ -2682,6 +2703,12 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 			_start_placement(kind,false,-1,slot)
 		)
 		column.add_child(build)
+	var browse := _button("Show recommendation" if catalog_browse else "Browse all buildings")
+	browse.pressed.connect(func() -> void:
+		catalog_browse = not catalog_browse
+		_fill_build_catalog()
+	)
+	overlay_body.add_child(browse)
 	_add_saved_plans_link(catalog_target)
 	if not from_landing:
 		var back := _button("Building overview")
@@ -3277,6 +3304,7 @@ func _open_workshop() -> void:
 	quick_remove_mode = false
 	quick_rover_picker = false
 	quick_hub = true
+	quick_kit_options = false
 	quick_contracts = false
 	quick_sale = false
 	quick_options = false
@@ -3871,7 +3899,7 @@ func _refresh_model_preview() -> void:
 	if not is_instance_valid(preview_pivot) or not is_instance_valid(preview_view):
 		return
 	_clear(preview_pivot)
-	var preview_parts: Array = career.starter_blueprint(quick_tool_choice) if quick_hub and career.assembly.is_empty() else career.assembly
+	var preview_parts: Array = career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor)) if quick_hub and career.assembly.is_empty() else career.assembly
 	_rover_visual(preview_pivot,preview_parts)
 	_draw_snap_markers()
 	var extent := 0.32
@@ -4211,28 +4239,53 @@ func _fill_machine_hub() -> void:
 			"Harvest claw · collects ripe crops.",
 			"Seed hopper · plants affordable empty plots."]
 		studio_intro.add_child(_catalog_label(descriptions[quick_tool_choice]))
-		var manual := _button("Build my design")
-		manual.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		var profile: Dictionary = career.rover_profile(career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor)),career.controller)
+		studio_intro.add_child(_catalog_label("%.0f kg · %.1f m/s² · load %.0f/%.0f kg" % [profile.mass,profile.acceleration,profile.payload,profile.capacity]))
+		var cost: int = career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor))
+		var kit := _button("Build this rover · %d coins" % cost)
+		kit.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		kit.disabled = career.coins < cost
+		kit.pressed.connect(func() -> void:
+			var note: String = career.starter_rover(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor))
+			if not career.assembly.is_empty():
+				quick_hub = false
+				quick_kit_options = false
+			career.save_game()
+			_fill_workshop()
+			_workshop_note(note)
+		)
+		workshop_controls.add_child(kit)
+		if career.coins < cost:
+			workshop_controls.add_child(_catalog_label("Need %d more coins. Sell crops on the farm to earn them." % (cost-career.coins)))
+		var options := _button("Hide components" if quick_kit_options else "Customize components")
+		options.pressed.connect(func() -> void:
+			quick_kit_options = not quick_kit_options
+			_fill_workshop()
+		)
+		workshop_controls.add_child(options)
+		if quick_kit_options:
+			for category in ["frame","drive","sensor"]:
+				workshop_controls.add_child(_catalog_label({"frame":"Frame","drive":"Wheels","sensor":"Sensor"}[category]))
+				var row := HFlowContainer.new()
+				workshop_controls.add_child(row)
+				for i in range(Career.PARTS[category].size()):
+					var spec: Dictionary = Career.PARTS[category][i]
+					var option := _button("%s · %d" % [spec.name,int(spec.cost)])
+					if int(quick_part_choices[category]) == i:
+						option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+					option.pressed.connect(func() -> void:
+						quick_part_choices[category] = i
+						_fill_workshop()
+					)
+					row.add_child(option)
+			workshop_controls.add_child(_catalog_label("Steel carries more load; wide wheels add grip. Camera and lidar provide different sensor models."))
+		var manual := _button("Place parts myself")
 		manual.pressed.connect(func() -> void:
 			quick_hub = false
 			guided_index = 0
 			_fill_workshop()
 		)
 		workshop_controls.add_child(manual)
-		var cost: int = career.starter_rover_cost(quick_tool_choice)
-		var kit := _button("Use starter kit · %d coins" % cost)
-		kit.disabled = career.coins < cost
-		kit.pressed.connect(func() -> void:
-			var note: String = career.starter_rover(quick_tool_choice)
-			if not career.assembly.is_empty():
-				quick_hub = false
-				career.save_game()
-			_fill_workshop()
-			_workshop_note(note)
-		)
-		workshop_controls.add_child(kit)
-		if career.coins < cost:
-			workshop_controls.add_child(_catalog_label("Starter kit needs %d more coins." % (cost-career.coins)))
 	var secondary := HFlowContainer.new()
 	workshop_controls.add_child(secondary)
 	var contracts := _button("Buyer jobs")

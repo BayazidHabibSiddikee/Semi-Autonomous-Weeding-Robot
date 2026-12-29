@@ -1481,31 +1481,39 @@ func delete_design() -> void:
 	controller = str(first.controller)
 	program = clean_program(first.get("program",DEFAULT_PROGRAM))
 
-## A preview of the parts bought by starter_rover, without changing the career.
-func starter_blueprint(tool: int) -> Array:
-	if tool < 0 or tool >= PARTS.tool.size():
+## Preview a configurable rover without spending coins or changing the draft.
+func starter_blueprint(tool: int, frame: int = 0, drive: int = 0, sensor: int = 0) -> Array:
+	if tool < 0 or tool >= PARTS.tool.size() or frame < 0 or frame >= PARTS.frame.size() or drive < 0 or drive >= PARTS.drive.size() or sensor < 0 or sensor >= PARTS.sensor.size():
 		return []
 	return [
-		{"category":"frame","choice":0,"x":2,"z":1},
-		{"category":"drive","choice":0,"x":2,"z":0},
-		{"category":"drive","choice":0,"x":2,"z":2},
-		{"category":"sensor","choice":0,"x":2,"z":1},
+		{"category":"frame","choice":frame,"x":2,"z":1},
+		{"category":"drive","choice":drive,"x":2,"z":0},
+		{"category":"drive","choice":drive,"x":2,"z":2},
+		{"category":"sensor","choice":sensor,"x":2,"z":1},
 		{"category":"tool","choice":tool,"x":2,"z":1}]
 
-func starter_rover_cost(tool: int) -> int:
-	if tool < 0 or tool >= PARTS.tool.size():
-		return 0
-	return int(PARTS.frame[0].cost) + 2*int(PARTS.drive[0].cost) + int(PARTS.sensor[0].cost) + int(PARTS.tool[tool].cost)
+func starter_rover_cost(tool: int, frame: int = 0, drive: int = 0, sensor: int = 0) -> int:
+	var parts := starter_blueprint(tool,frame,drive,sensor)
+	var cost := 0
+	for part in parts:
+		cost += part_price(str(part.category),int(part.choice),int(part.x),int(part.z))
+	return cost
 
-func starter_rover(tool: int) -> String:
-	var cost := starter_rover_cost(tool)
-	if cost <= 0 or not assembly.is_empty():
-		return "Choose an empty design and a valid tool."
+func starter_rover(tool: int, frame: int = 0, drive: int = 0, sensor: int = 0) -> String:
+	var parts := starter_blueprint(tool,frame,drive,sensor)
+	if parts.is_empty() or not assembly.is_empty():
+		return "Choose an empty design and valid components."
+	var cost := starter_rover_cost(tool,frame,drive,sensor)
 	if coins < cost:
-		return "Need %d more coins for the starter rover." % (cost-coins)
-	starter_layout()
-	var result := place("tool",tool,2,1)
-	return "Starter rover assembled. Customize it or run a drive test." if result == "Part attached." else result
+		return "Need %d more coins for the rover." % (cost-coins)
+	var balance := coins
+	for part in parts:
+		var result := place(str(part.category),int(part.choice),int(part.x),int(part.z))
+		if result != "Part attached.":
+			assembly.clear()
+			coins = balance
+			return result
+	return "Rover built. Run a drive test or customize it."
 
 func starter_layout() -> String:
 	if not assembly.is_empty():
