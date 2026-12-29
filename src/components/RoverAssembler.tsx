@@ -90,6 +90,15 @@ function ExtraTools({parts,onChange}:{parts:RoverPart[];onChange:(parts:RoverPar
     </div>
   </details>;
 }
+const buildStyles=[
+  {name:'Light',frame:0,drive:0,sensor:0,note:'Lower cost and mass'},
+  {name:'Field grip',frame:1,drive:1,sensor:0,note:'More grip and frame capacity'},
+  {name:'Range sensing',frame:1,drive:1,sensor:1,note:'Wide wheels and lidar'},
+] as const;
+function styleParts(parts:RoverPart[],style:typeof buildStyles[number]):RoverPart[] {
+  return parts.map(p=>p.category==='frame'||p.category==='drive'||p.category==='sensor'
+    ? {...p,choice:style[p.category]}:p);
+}
 export default function RoverAssembler({initialName,initialParts,initialEditId,suggestedJob,coins,disabled,onSave,onProgram}: {
   initialName:string; initialParts:RoverPart[]; initialEditId?:number; suggestedJob?:number; coins:number; disabled:boolean;
   onSave:(name:string,parts:RoverPart[],editId?:number)=>boolean; onProgram:()=>void;
@@ -183,6 +192,18 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
       {historyControls}
       <details className="rounded-xl bg-[#e0e8c8] p-3">
         <summary className="cursor-pointer font-bold">{ft('Customize parts')}</summary>
+      <section className="mt-3 grid gap-2" aria-label={ft('Build style')}>
+        <h4 className="font-black">{ft('Build style')}</h4>
+        <div className="grid gap-2 sm:grid-cols-3">{buildStyles.map(style=>{
+          const candidate=styleParts(parts,style), selectedStyle=JSON.stringify(candidate)===JSON.stringify(parts);
+          return <button key={style.name} type="button" aria-pressed={selectedStyle}
+            className={'min-h-14 rounded-xl border-2 p-2 text-left text-sm '+(selectedStyle?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
+            onClick={()=>setParts(candidate)}>
+            <strong className="block">{ft(style.name)} · {partCost(candidate)} {ft('coins')}</strong>
+            <span className="block text-xs text-[#536444]">{ft(style.note)}</span>
+          </button>;
+        })}</div>
+      </section>
         <div className="mt-3 grid gap-3">
           {(['frame','drive','sensor'] as const).map(category=><fieldset key={category} className="grid gap-1">
             <legend className="mb-1 text-sm font-bold">{ft(CATEGORY_LABELS[category])}</legend>

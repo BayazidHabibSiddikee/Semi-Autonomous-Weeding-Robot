@@ -9185,6 +9185,24 @@ func _fill_machine_hub() -> void:
 		)
 		workshop_controls.add_child(options)
 		if quick_kit_options:
+			workshop_controls.add_child(_catalog_label("Build style · choose parts together"))
+			var styles := [
+				{"name":"Light","frame":0,"drive":0,"sensor":0},
+				{"name":"Field grip","frame":1,"drive":1,"sensor":0},
+				{"name":"Range sensing","frame":1,"drive":1,"sensor":1}]
+			var style_row := HFlowContainer.new()
+			workshop_controls.add_child(style_row)
+			for style in styles:
+				var style_cost: int = career.starter_rover_cost(quick_tool_choice,int(style.frame),int(style.drive),int(style.sensor),quick_kit_extra_tools)
+				var pick := _button("%s · %d" % [style.name,style_cost])
+				if int(quick_part_choices.frame) == int(style.frame) and int(quick_part_choices.drive) == int(style.drive) and int(quick_part_choices.sensor) == int(style.sensor):
+					pick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+				pick.pressed.connect(func() -> void:
+					for category in ["frame","drive","sensor"]:
+						quick_part_choices[category] = int(style[category])
+					_fill_workshop()
+				)
+				style_row.add_child(pick)
 			workshop_controls.add_child(_catalog_label("%.0f kg · Frame load %.0f/%.0f kg" % [profile.mass,profile.payload,profile.capacity]))
 			workshop_controls.add_child(_catalog_label(_balance_summary(profile)))
 			_add_balance_toggle(workshop_controls)
