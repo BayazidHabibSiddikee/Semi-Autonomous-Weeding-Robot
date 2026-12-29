@@ -11212,18 +11212,27 @@ func _fill_quick_customize() -> void:
 			)
 			workshop_controls.add_child(cycle)
 	else:
-		var axle: Dictionary = career.chassis_extension_quote()
-		if not axle.is_empty():
-			var extend := _button("Extend chassis · %d coins" % int(axle.cost))
+		var axle_row := HFlowContainer.new()
+		var axle_positions: Array = []
+		for end in [1,-1]:
+			var axle: Dictionary = career.chassis_extension_quote(end)
+			if axle.is_empty() or int(axle.x) in axle_positions:
+				continue
+			axle_positions.append(int(axle.x))
+			var extend := _button("%s · %d" % ["Extend front" if end > 0 else "Extend rear",int(axle.cost)])
 			extend.disabled = career.coins < int(axle.cost)
-			extend.tooltip_text = "Add a matching frame and two wheels at the next free position."
+			extend.tooltip_text = "Add a frame and two wheels to this end of the rover."
 			extend.pressed.connect(func() -> void:
-				quick_notice = _edit_rover(Callable(career,"extend_chassis"))
+				quick_notice = _edit_rover(Callable(career,"extend_chassis").bind(end))
 				career.save_game()
 				_draw_rover_preview()
 				_fill_workshop()
 			)
-			workshop_controls.add_child(extend)
+			axle_row.add_child(extend)
+		if not axle_positions.is_empty():
+			workshop_controls.add_child(axle_row)
+		else:
+			axle_row.free()
 		var categories := HFlowContainer.new()
 		workshop_controls.add_child(categories)
 		for category in ["frame","drive","sensor","tool"]:
