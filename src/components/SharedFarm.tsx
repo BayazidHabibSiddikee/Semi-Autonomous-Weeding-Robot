@@ -1004,8 +1004,20 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           {selectedBuilding.level>0 && !(selectedBuilding.days_left??0) && <button className={button}
             onClick={()=>{setEditDraft({slot:selectedBuilding.slot,paint:selectedBuilding.paint,modules:[...selectedParts]});
               setPlanName('');setNotice('');setSheet('customize');}}>{ft('Customize')}</button>}
+          {selectedBuilding.level>0 && !(selectedBuilding.days_left??0) && <button className={button}
+            disabled={save.conflict || !save.available} onClick={beginMove}>{ft('Move')}</button>}
           <button className={button} onClick={()=>setSheet('build')}>{ft('Manage building')}</button>
         </div>
+        {selectedBuilding.level>0 && !(selectedBuilding.days_left??0) && <details className="mt-2">
+          <summary className="cursor-pointer text-sm font-bold text-[#536444]">{ft('Build another')}</summary>
+          <button className={button+' mt-2'} disabled={save.conflict || !save.available ||
+            view.buildings.length>=4+2*Number(c.yard_expansions??0)}
+            onClick={()=>beginPlacement({kind:selectedBuilding.kind,paint:selectedBuilding.paint,
+              modules:[...selectedParts],rotation:selectedBuilding.rotation},selectedBuilding.name??'')}>
+            {ft('Copy this design')} · {BUILDINGS[selectedBuilding.kind].cost+
+              selectedParts.reduce((sum,id)=>sum+(BUILD_MODULES[selectedBuilding.kind][id]?.cost??0),0)} {ft('coins')}
+          </button>
+        </details>}
         {notice && <p className="mt-1 text-sm" role="status">{ft(notice)}</p>}
       </section> :
       <section ref={actionPanel} className="sticky z-[9] min-w-0 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg"
