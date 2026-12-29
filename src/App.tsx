@@ -644,7 +644,7 @@ export default function App() {
       </Suspense>}
       <PrivacyFooter />
       <OfflineIndicator />
-      <GamepadDialogNavigator />
+      {!(activeTab==='game' && !advancedFarm && !farm3D && !legacyVillage) && <GamepadDialogNavigator />}
     </div>
     </ErrorBoundary>
   );

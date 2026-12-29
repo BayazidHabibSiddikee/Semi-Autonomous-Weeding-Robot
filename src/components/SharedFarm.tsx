@@ -9,6 +9,7 @@ import BlendWorkshop from './BlendWorkshop';
 import CropMarket from './CropMarket';
 import FarmPath from './FarmPath';
 import FarmDock from './FarmDock';
+import { FarmGamepadNavigator } from './FarmGamepadNavigator';
 import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, nearestYard, snapYard, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, starterLayout } from '../game/roverLayout';
@@ -460,6 +461,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     !c.fleet_ids.includes(activeDesign.id) && !c.fleet_snapshots[String(activeDesign.id)] && !layoutIssue(activeDesign.assembly)
     ? activeDesign : undefined;
   return <main ref={mainPanel} className="min-h-0 flex-1 overflow-auto bg-[#e8edd7] p-2 sm:p-4">
+    <FarmGamepadNavigator root={mainPanel}/>
     <div className="mx-auto flex min-h-full max-w-[1200px] flex-col gap-3">
       <header className="flex items-center gap-2 rounded-2xl bg-[#243c30] p-3 text-[#fff1c6]">
         <div className="mr-auto"><h1 className="text-xl font-black leading-tight">AgriFarma</h1>
@@ -530,7 +532,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <p className="my-2 text-sm" role="status">{notice || (state==='locked' ? `Level ${PLOT_LEVELS[selected]} · ${PLOT_COSTS[selected]} coins. Open plots in order.` :
           state==='watered'?'Advance the day to grow your crop.':state==='planted'?'Tap a planted plot to water it.':'Tap a planted or ripe plot to work it. Select an empty plot, then tap again to plant.')}</p>
         {order && <p className="mb-2 text-sm font-semibold">Order: {c.crop_stock[String(order.crop)]??0}/{order.units} {CROPS[order.crop]} · due day {order.due}</p>}
-        <button className={primary+' w-full'} disabled={disabled || (state==='locked' && nextLocked<0)}
+        <button data-gamepad-initial-focus className={primary+' w-full'} disabled={disabled || (state==='locked' && nextLocked<0)}
           onClick={()=>{if(state==='locked' && selected!==nextLocked && !marketAction){setSelected(nextLocked);setNotice('');return;}
             act(stranded?{type:'recover'}:action);}}>{stranded?'Claim starter supplies · +12 coins':actionText}</button>
         {c.crates>0 && <button className={button+' mt-2 w-full'} onClick={()=>{setNotice('');setSheet('market');}}>Open crop market</button>}
@@ -577,6 +579,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button className={button} onClick={()=>setSheet('office')}>Farm office</button>
           <button className={button} onClick={()=>setSheet('guide')}>Farm guide</button>
           <button className={button} onClick={onLearn}>Learning library</button>
+          <details className="rounded-xl bg-[#e0e8c8] p-3">
+            <summary className="cursor-pointer font-bold">Controller controls</summary>
+            <p className="mt-2 text-sm">Use the stick or D-pad to move focus. A selects and B closes a menu. Move through seed choices with left and right.</p>
+          </details>
           <button className={button} onClick={onLegacy}>Previous lightweight village</button>
         </div>}
         {sheet==='market' && <CropMarket career={view} disabled={save.conflict || !save.available}
