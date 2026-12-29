@@ -241,7 +241,7 @@ function MapPop({x,y,label}:{x:number;y:number;label:string}) {
     </g>
   </g>;
 }
-function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onPlotWork,workDisabled,onBuilding,onMoveBuilding,onYard,onSeeds,placement,onPlacementPoint,brush,brushPan,onBrushPlot,feedback}: {career:FarmCareer;selected:number;selectedBuildingSlot:number|null;previewUpgrade:boolean;onSeeds:()=>void;
+function FarmMap({career,selected,selectedBuildingSlot,selectedYard,previewUpgrade,onPlot,onPlotWork,workDisabled,onBuilding,onMoveBuilding,onYard,onSeeds,placement,onPlacementPoint,brush,brushPan,onBrushPlot,feedback}: {career:FarmCareer;selected:number;selectedBuildingSlot:number|null;selectedYard?:YardPoint|null;previewUpgrade:boolean;onSeeds:()=>void;
   onMoveBuilding:(slot:number)=>void;
   onPlot:(i:number)=>void;onBuilding:(i:number)=>void;onYard:(p:YardPoint)=>void;placement:Placement|null;onPlacementPoint:(p:YardPoint)=>void;
   onPlotWork:(i:number,work:FarmWork)=>void;workDisabled:boolean;
@@ -495,7 +495,7 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onP
       const expanded=Number(career.yard_expansions??0)>0;
       const free=level(career)>=2 && !placing && !brush && career.buildings.length<4+2*Number(career.yard_expansions??0)
         ? nearestYard(career.buildings,expanded) : null;
-      const marker=free ? projectYard(free) : null;
+      const marker=free ? projectYard(selectedYard??free) : null;
       const open=(point:YardPoint)=>{const nearest=nearestYard(career.buildings,expanded,0,-1,point);if(nearest) onYard(nearest);};
       if(level(career)<2 && !placing) return null;
       return <><polygon points={points} fill={level(career)>=2?'#b3a579':'#a5b57c'} stroke="#8e855b" strokeWidth="2"/>
@@ -1010,6 +1010,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const marketAction=productAction || ['level','sell','deliver'].includes(action.type);
   const dayForecast=forecastCropDay(view);
   function tapPlot(i:number) {
+    setBuildPoint(null);
     // Watering and harvesting are free. Match the direct interaction in the
     // Godot farm. Keep rover dispatch visible because it consumes fuel.
     const freeWork=c.plots[i]==='planted'?'water':c.plots[i]==='ripe'?'harvest':null;
@@ -1139,7 +1140,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <p>Your previous lightweight village is available in its original save.</p>
         <button className={button} onClick={onLegacy}>Open previous village</button>
       </section>}
-      <div ref={mapPanel} className="min-w-0"><FarmMap career={view} selected={selected} placement={placement} brush={brush} brushPan={brushPan}
+      <div ref={mapPanel} className="min-w-0"><FarmMap career={view} selected={selected} selectedYard={buildPoint} placement={placement} brush={brush} brushPan={brushPan}
         onMoveBuilding={beginMove}
         workDisabled={save.conflict || !save.available}
         onPlotWork={(index,type)=>{if(!save.conflict && save.available) {setHint('');act({type,index});}}}
@@ -1151,7 +1152,23 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         onPlot={i=>{if(brush) {if(!brushPan) brushPlot(i);} else if(!save.conflict && save.available) tapPlot(i);}}
         selectedBuildingSlot={buildingSlot} previewUpgrade={previewUpgrade}
         onBuilding={slot=>{if(!brush && !placement){setNotice('');setBuildPoint(null);setPreviewUpgrade(false);setBuildingSlot(slot);setSheet(null);}}}
-        onYard={point=>{if(!save.conflict && save.available){setBuildPoint(point);setBuildingSlot(null);setSheet('build');}}}/></div>
+        onYard={point=>{if(!save.conflict && save.available && !brush && !placement){setBuildPoint(point);setBuildingSlot(null);setSheet(null);setNotice('');}}}/></div>
+      {buildPoint && !sheet && !placement && !brush && <section aria-label={ft('Build on selected spot')}
+        className="grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-md">
+        <div className="flex items-center justify-between gap-2"><div><h2 className="font-black">{ft('Build here')}</h2>
+          <p className="text-xs text-[#536444]">{ft('Choose a building to preview on this spot.')}</p></div>
+          <button className={button} onClick={()=>setBuildPoint(null)}>{ft('Close')}</button></div>
+        <div className="grid grid-cols-2 gap-2">{(Object.keys(BUILDINGS) as BuildingKind[]).map(kind=>{
+          const spec=BUILDINGS[kind], unlocked=level(c)>=spec.level;
+          return <button key={kind} type="button" disabled={!unlocked || c.coins<spec.cost || save.conflict || !save.available}
+            className="flex min-h-16 items-center gap-2 rounded-xl border border-[#b9c99c] bg-[#e0e8c8] p-2 text-left disabled:opacity-55"
+            onClick={()=>beginPlacement({kind,paint:'original',modules:[],rotation:0})}>
+            <svg viewBox="-45 -52 90 82" className="h-12 w-12 shrink-0 rounded-lg bg-[#dce8bc]" aria-hidden="true"><BuildingArt kind={kind}/></svg>
+            <span className="min-w-0"><strong className="block text-sm">{ft(spec.name)}</strong>
+              <span className="block text-xs">{unlocked?`${spec.cost} ${ft('coins')}`:`Lv ${spec.level}`}</span></span>
+          </button>;
+        })}</div>
+      </section>}
       {!sheet && !placement && !brush && !selectedBuilding && !guidePrimary && <details className="rounded-xl bg-[#e0e8c8] px-3 py-2 text-sm font-bold text-[#203829]">
         <summary className="cursor-pointer">{ft('Select plot by number')}</summary>
         <label className="mt-2 flex items-center gap-2">
@@ -1545,7 +1562,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         </details>}
       </section>}
       {!placement && !brush && <FarmDock level={rank} crates={c.crates} products={(c.blend_lots?.length??0)+(c.blend_jobs??[]).filter(j=>j.ready_at<=Date.now()/1000).length} onSelect={destination=>{
-        setNotice('');setHint('');
+        setNotice('');setHint('');setBuildPoint(null);
         if(destination==='farm') {setBuildingSlot(null);setManualPlot(false);mainPanel.current?.scrollTo({top:0});}
         else if(destination==='build') {setBuildingSlot(null);setBuildPoint(null);setSheet('build');}
         else if(destination==='market') setSheet('market');
