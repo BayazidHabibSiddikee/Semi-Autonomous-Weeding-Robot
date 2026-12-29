@@ -3689,7 +3689,7 @@ func _process(delta: float) -> void:
 		hud_fit_tick = 0.0
 		_fit_farm_hud()
 		if is_instance_valid(placement_drawer) and is_instance_valid(build_ui):
-			var bottom := build_ui.offset_top - 8.0
+			var bottom := _placement_drawer_bottom()
 			if not is_equal_approx(placement_drawer.offset_bottom,bottom):
 				placement_drawer.offset_bottom = bottom
 	_update_plot_quick_button()
@@ -5572,7 +5572,7 @@ func _draw_buildings() -> void:
 		var strip := Models.box(building_root,Vector3(delta.length(),0.018,0.15),Vector3(middle.x,-0.043,middle.y),route_mat)
 		strip.rotation.y = atan2(-delta.y,delta.x)
 
-## Start building on the map. The catalog remains available from the yard tools.
+## Open a live building preview at the next clear spot in the yard.
 func _open_build_hub() -> void:
 	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay):
 		return
@@ -5581,7 +5581,7 @@ func _open_build_hub() -> void:
 		if slot >= 0:
 			var point := career.available_yard_position(career.yard_center(slot),0)
 			if career.yard_position_valid(point,0):
-				_select_yard_slot(slot,true,point)
+				_start_placement(_recommended_building(),false,-1,slot,{},point,true)
 				return
 	_open_build_catalog(-1,-1,false,null,true)
 
@@ -7070,6 +7070,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	placement_drawer = PanelContainer.new()
 	placement_drawer.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
 	hud.add_child(placement_drawer)
+	build_ui.resized.connect(_fit_placement_drawer)
 	_fit_placement_drawer()
 	var drawer_layout := VBoxContainer.new()
 	placement_drawer.add_child(drawer_layout)
@@ -7082,31 +7083,37 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	placement_details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	drawer_scroll.add_child(placement_details)
 	if not moving:
-		# Choose the machine's purpose before fitting it, directly on the farm.
-		var type_label := _catalog_label("Building type")
-		placement_details.add_child(type_label)
-		var type_picker := OptionButton.new()
-		type_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		type_picker.add_theme_stylebox_override("normal",_style(Color("#e1e8cc"),10))
-		type_picker.add_theme_color_override("font_color",Color("#203829"))
-		var type_keys: Array = []
+		# Pick a structure from its picture while the live model stays on the map.
+		placement_details.add_child(_catalog_label("Choose a building"))
+		var types := GridContainer.new()
+		types.columns = 2
+		types.add_theme_constant_override("h_separation",5)
+		types.add_theme_constant_override("v_separation",5)
+		placement_details.add_child(types)
 		for type in Career.BUILDINGS:
 			var spec: Dictionary = Career.BUILDINGS[type]
 			var unlocked: bool = career.level() >= int(spec.level)
-			type_keys.append(str(type))
-			type_picker.add_item(str(spec.name) if unlocked else "%s · Lv %d" % [spec.name,int(spec.level)])
-			type_picker.set_item_disabled(type_picker.item_count-1,not unlocked)
-		type_picker.select(type_keys.find(build_kind))
-		type_picker.item_selected.connect(func(index: int) -> void:
-			var next_kind := str(type_keys[index])
-			if next_kind == build_kind or build_moving:
-				return
-			var slot := build_slot
-			var point := build_position
-			_end_placement("Building type changed.")
-			_start_placement(next_kind,false,-1,slot,{},point,true)
-		)
-		placement_details.add_child(type_picker)
+			var short_names := {"irrigation":"Water","harvest":"Harvest","workshop":"Products","silo":"Silo"}
+			var price := "%d coins" % int(spec.cost) if unlocked else "Lv %d" % int(spec.level)
+			var choice := _button("%s\n%s" % [short_names[type],price])
+			choice.icon = load("res://assets/build-%s.png" % type) as Texture2D
+			choice.add_theme_constant_override("icon_max_width",32)
+			choice.add_theme_font_size_override("font_size",15)
+			choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			choice.disabled = not unlocked
+			choice.tooltip_text = str(spec.effect)
+			if str(type) == build_kind:
+				choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+			choice.pressed.connect(func() -> void:
+				var next_kind := str(type)
+				if next_kind == build_kind or build_moving:
+					return
+				var slot := build_slot
+				var point := build_position
+				_end_placement("Building type changed.")
+				_start_placement(next_kind,false,-1,slot,{},point,true)
+			)
+			types.add_child(choice)
 		var purpose := _catalog_label(str(Career.BUILDINGS[kind].effect))
 		purpose.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		placement_details.add_child(purpose)
@@ -7131,9 +7138,15 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			)
 			preset_row.add_child(preset)
 			placement_recipes.append({"button":preset,"parts":parts})
-		placement_details.add_child(_catalog_label("Individual fittings"))
+		var edit_parts := _button("Edit individual fittings")
+		placement_details.add_child(edit_parts)
 		var parts_row := VBoxContainer.new()
+		parts_row.hide()
 		placement_details.add_child(parts_row)
+		edit_parts.pressed.connect(func() -> void:
+			parts_row.visible = not parts_row.visible
+			edit_parts.text = "Hide individual fittings" if parts_row.visible else "Edit individual fittings"
+		)
 		for module in Career.BUILD_MODULES[kind]:
 			var spec: Dictionary = Career.BUILD_MODULES[kind][module]
 			var part := _button("%s +%d\n%s" % [spec.name,spec.cost,BUILD_PART_BENEFITS.get(module,"")])
@@ -7189,6 +7202,12 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			,true)
 		)
 		details_row.add_child(save_plan)
+		var yard_tools := _button("Plans & yard")
+		yard_tools.pressed.connect(func() -> void:
+			_end_placement()
+			_open_build_catalog(-1,-1,false,null,true)
+		)
+		details_row.add_child(yard_tools)
 	_set_placement_custom(not moving and (customize or (show_plan_options and not plan.is_empty())))
 	_draw_placement()
 	_update_hud()
@@ -7228,12 +7247,20 @@ func _sync_placement_parts() -> void:
 	build_part_tip = str(Career.BUILD_MODULES[build_kind][build_parts.back()].effect) if not build_parts.is_empty() else ""
 	_draw_placement()
 
+func _placement_drawer_bottom() -> float:
+	var footer_height := maxf(240.0 if portrait else 180.0,build_ui.get_combined_minimum_size().y)
+	return build_ui.offset_bottom - footer_height - 8.0
+
 func _fit_placement_drawer() -> void:
+	if not is_instance_valid(placement_drawer) or not is_instance_valid(build_ui):
+		return
 	placement_drawer.anchor_left = 0.025 if portrait else 0.69
 	placement_drawer.anchor_right = 0.975 if portrait else 0.985
 	placement_drawer.anchor_top = 0.46 if portrait else 0.13
 	placement_drawer.anchor_bottom = 1.0
-	placement_drawer.offset_bottom = build_ui.offset_top - 8.0
+	# The footer can grow beyond its requested height when controls wrap.
+	# Anchor the drawer above its actual top edge so its buttons stay reachable.
+	placement_drawer.offset_bottom = _placement_drawer_bottom()
 	placement_drawer.offset_left = 0
 	placement_drawer.offset_right = 0
 
