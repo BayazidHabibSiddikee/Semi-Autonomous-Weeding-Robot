@@ -69,7 +69,7 @@ var market_button: Button
 var next_plot_button: Button
 var controller_device := -1
 var lesson_button: Button
-const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Open Studio","Test and deploy a rover"]
+const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Open Rover studio","Test and deploy a rover"]
 const LESSON_HELP := [
 	"Tap Plant Tomato to prepare your first plot.",
 	"Tap Water plot to water the seeds.",
@@ -77,7 +77,7 @@ const LESSON_HELP := [
 	"Harvest the ripe crop to store crates.",
 	"Sell stored crates for coins after tax and expenses.",
 	"Select the next plot and expand when you have enough coins.",
-	"Open Studio to build your own rover.",
+	"Open Build, then Rover studio to build your own rover.",
 	"Attach a frame, wheels, sensor and farm tool. Run the drive test, then deploy."
 ]
 const LESSON_NUDGES := [
@@ -87,7 +87,7 @@ const LESSON_NUDGES := [
 	"Harvest the ripe crop to collect crates.",
 	"Sell your crates to earn coins.",
 	"Expand the next plot with your earnings.",
-	"Open Studio to choose a machine product.",
+	"Open Build, then Rover studio to choose a machine.",
 	"Build, test and deploy your machine."
 ]
 var pending_hint := ""
@@ -844,6 +844,9 @@ func _draw_plots() -> void:
 	grass.albedo_texture = load("res://assets/meadow-albedo.png") as Texture2D
 	grass.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	var lock_mat := Models.material(Color("#796742"),0.95)
+	var next_locked := _next_locked()
+	var water_marker := Models.material(Color("#76b9d2"),0.65)
+	var harvest_marker := Models.material(Color("#e3b74f"),0.65)
 	var wild_grass: Array[Transform3D] = []
 	var scatter := RandomNumberGenerator.new()
 	scatter.seed = 704
@@ -880,7 +883,14 @@ func _draw_plots() -> void:
 				var instance := MultiMeshInstance3D.new()
 				instance.multimesh = multi
 				plots_root.add_child(instance)
-		if state == "ripe" or (state == "planted" and career.building_level("irrigation") < 2):
+		var needs_task: bool = state == "ripe" or (state == "planted" and career.building_level("irrigation") < 2)
+		if needs_task and i != selected:
+			# Keep the crop visible. A small marker at the edge identifies work
+			# without placing a text label over every field.
+			var marker := Models.box(plots_root,Vector3(0.15,0.15,0.15),
+				at+Vector3(1.08,0.22,0.95),harvest_marker if state == "ripe" else water_marker)
+			marker.rotation = Vector3(0,PI/4,PI/4)
+		if needs_task and i == selected:
 			var task := Label3D.new()
 			task.text = "Harvest" if state == "ripe" else "Water"
 			task.font_size = 30
@@ -891,7 +901,7 @@ func _draw_plots() -> void:
 			task.outline_modulate = Color("#33432d")
 			task.position = at + Vector3.UP*0.52
 			plots_root.add_child(task)
-		if state == "locked":
+		if state == "locked" and (i == next_locked or i == selected):
 			var label := Label3D.new()
 			label.text = "Level %d" % Career.PLOT_LEVELS[i] if career.level() < Career.PLOT_LEVELS[i] else "+ %d" % Career.PLOT_COSTS[i]
 			label.font_size = 40
@@ -990,7 +1000,7 @@ func _create_hud() -> void:
 	top_row.add_child(forecast_button)
 	build_button = _button("Build")
 	build_button.tooltip_text = "Build · B / controller X"
-	build_button.pressed.connect(_open_build_catalog)
+	build_button.pressed.connect(_open_build_hub)
 	top_row.add_child(build_button)
 	reset_view_button = _button("Reset")
 	reset_view_button.tooltip_text = "Reset view"
@@ -1068,6 +1078,7 @@ func _create_hud() -> void:
 	workshop = _button("Design bots")
 	workshop.tooltip_text = "Robot studio · R / controller Y"
 	workshop.pressed.connect(_open_workshop)
+	workshop.visible = false
 	buttons.add_child(workshop)
 	market_button = _button("Market")
 	market_button.tooltip_text = "Compare crop prices and sell selected crops"
@@ -1686,7 +1697,7 @@ func _process(delta: float) -> void:
 					if is_instance_valid(overlay):
 						_close_workshop()
 					match command:
-						"build": _open_build_catalog()
+						"build": _open_build_hub()
 						"market": _open_market()
 						"goals": _open_goals()
 						"studio": _open_workshop()
@@ -2524,6 +2535,36 @@ func _draw_buildings() -> void:
 		Models.cylinder(model,0.025,1.25,Vector3(-0.82,0.67,0.67),pole_mat)
 		for stripe in range(level_value):
 			Models.box(model,Vector3(0.12,0.17,0.025),Vector3(-0.75+stripe*0.12,1.17,0.67),flag_mat)
+
+## One entrance for placing farm buildings and designing machines.
+func _open_build_hub() -> void:
+	if not _open_panel("Build"):
+		return
+	overlay_body.add_child(_catalog_label("Choose what to create."))
+	var buildings := _button("Farm buildings" if career.level() >= 2 else "Farm buildings · Level 2")
+	buildings.disabled = career.level() < 2
+	buildings.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_build_catalog()
+	)
+	var studio := _button("Rover studio")
+	studio.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_workshop()
+	)
+	var first: Button = buildings if not buildings.disabled else studio
+	first.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	if career.level() >= 2:
+		overlay_body.add_child(buildings)
+		overlay_body.add_child(_catalog_label("Place, upgrade and customize farm buildings."))
+		overlay_body.add_child(studio)
+		overlay_body.add_child(_catalog_label("Design, test and deploy your own farm machines."))
+	else:
+		overlay_body.add_child(studio)
+		overlay_body.add_child(_catalog_label("Design, test and deploy your own farm machines."))
+		overlay_body.add_child(buildings)
+		overlay_body.add_child(_catalog_label("Sell crops and level up to unlock buildings."))
+	first.grab_focus()
 
 func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1) -> void:
 	if not _open_panel("Farm buildings" if focus_slot >= 0 else "Build on your farm"):
@@ -3469,6 +3510,7 @@ func _level_unlocks(rank: int) -> Array[String]:
 		2: result.append("Buildings, beans and crop delivery orders")
 		3: result.append("Rice, grain silos, produce workshops and yard expansion")
 		4: result.append("More farmland and the second yard expansion")
+		7: result.append("Industrial farmland")
 	for slot in range(Career.PLOT_COUNT):
 		if Career.PLOT_LEVELS[slot] == rank:
 			result.append("Plot %d · %d coins" % [slot+1,Career.PLOT_COSTS[slot]])
@@ -3514,7 +3556,7 @@ func _open_lesson() -> void:
 	)
 	overlay_body.add_child(goals)
 	if step >= 6:
-		var workshop_link := _button("Open Studio")
+		var workshop_link := _button("Open Rover studio")
 		workshop_link.pressed.connect(func() -> void:
 			_close_workshop()
 			_open_workshop()
@@ -5267,7 +5309,7 @@ func _farm_shortcut(event: InputEvent) -> bool:
 		match button:
 			JOY_BUTTON_A: _act()
 			JOY_BUTTON_B: _open_more()
-			JOY_BUTTON_X: _open_build_catalog()
+			JOY_BUTTON_X: _open_build_hub()
 			JOY_BUTTON_Y: _open_workshop()
 			JOY_BUTTON_LEFT_SHOULDER: _cycle_open_plot(-1)
 			JOY_BUTTON_RIGHT_SHOULDER: _cycle_open_plot(1)
@@ -5297,7 +5339,7 @@ func _farm_shortcut(event: InputEvent) -> bool:
 		match event.keycode:
 			KEY_E: _act()
 			KEY_Q: _cycle_open_plot()
-			KEY_B: _open_build_catalog()
+			KEY_B: _open_build_hub()
 			KEY_R: _open_workshop()
 			KEY_M: _open_more()
 			KEY_LEFT: _select_direction(Vector2.LEFT)
