@@ -887,6 +887,21 @@ func _create_barn(at: Vector3) -> void:
 		_barn_box(tools[1],unit,Vector3(0.08,0.65,0.78),Vector3(side*1.26,1.13,0))
 		_barn_box(tools[5],unit,Vector3(0.09,0.51,0.64),Vector3(side*1.29,1.13,0))
 		_barn_box(tools[1],unit,Vector3(0.10,0.53,0.035),Vector3(side*1.31,1.13,0))
+		# Hinged shutters and a sill frame each side window.
+		for shutter in [-1,1]:
+			_barn_box(tools[0],unit,Vector3(0.075,0.58,0.21),Vector3(side*1.31,1.13,shutter*0.48))
+			for rail in [-1,1]:
+				_barn_box(tools[1],unit,Vector3(0.085,0.045,0.20),Vector3(side*1.35,1.13+rail*0.19,shutter*0.48))
+		_barn_box(tools[1],unit,Vector3(0.20,0.075,1.22),Vector3(side*1.30,0.79,0))
+		# Raised flower boxes flank the entrance without blocking the door.
+		var box_at := Vector3(side*0.99,0.18,1.36)
+		_barn_box(tools[0],unit,Vector3(0.52,0.25,0.37),box_at)
+		_barn_box(tools[1],unit,Vector3(0.57,0.055,0.41),box_at+Vector3.UP*0.13)
+		_barn_box(tools[3],unit,Vector3(0.46,0.02,0.31),box_at+Vector3.UP*0.16)
+	# Brass lamp beside the sliding door.
+	_barn_box(tools[9],unit,Vector3(0.08,0.22,0.09),Vector3(0.84,1.36,1.09))
+	_barn_box(tools[7],unit,Vector3(0.15,0.19,0.13),Vector3(0.84,1.33,1.17))
+	_barn_box(tools[9],unit,Vector3(0.19,0.045,0.17),Vector3(0.84,1.44,1.17))
 	_barn_box(tools[1],unit,Vector3(1.3,0.09,0.09),Vector3(0,1.57,1.1))
 	_barn_box(tools[1],unit,Vector3(2.5,0.08,0.08),Vector3(0,1.72,1.04))
 	# Loft opening under the roof ridge.
@@ -914,6 +929,12 @@ func _create_barn(at: Vector3) -> void:
 		var instance := MeshInstance3D.new()
 		instance.mesh = mesh
 		barn.add_child(instance)
+	for side in [-1,1]:
+		var blooms: Array[Transform3D] = []
+		for i in range(3):
+			var pos := Vector3(side*0.99+(i-1)*0.15,0.34,1.36+float(i%2)*0.07)
+			blooms.append(Transform3D(Basis(Vector3.UP,i*1.7).scaled(Vector3.ONE*0.70),pos))
+		_instances(Models.flower_mesh(Color("#d88957") if side < 0 else Color("#e3bf68")),blooms,barn,false)
 
 ## Low detail fields beyond the playable boundary give the farm a regional
 ## landscape. Plants are batched and do not participate in farm collisions.
