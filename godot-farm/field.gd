@@ -1406,6 +1406,8 @@ func _fill_blend_workshop() -> void:
 		name_field.text_changed.connect(func(value: String) -> void: blend_draft_name = value)
 		overlay_body.add_child(name_field)
 		var suggestion: Array = career.suggest_blend_mix()
+		var demand: Dictionary = career.blend_demand()
+		overlay_body.add_child(_catalog_label("Today's buyers favor %s · up to 12%% extra on base value." % Career.CROP_NAMES[int(demand.crop)]))
 		var fill := _button("Fill from harvest")
 		fill.disabled = suggestion.is_empty()
 		fill.tooltip_text = "Use available crops, then adjust the amounts below."
@@ -1447,6 +1449,7 @@ func _fill_blend_workshop() -> void:
 		var quote: Dictionary = career.blend_quote(blend_draft_mix)
 		if not quote.is_empty():
 			overlay_body.add_child(_catalog_label("Processing: %d coins · Estimated sale: %d after tax and debt." % [quote.fee,quote.sale.net]))
+			overlay_body.add_child(_catalog_label("Buyer bonus: +%d%% of base value." % int(quote.demand.bonus)))
 			if not bool(quote.available):
 				overlay_body.add_child(_catalog_label("Harvest more crops or reduce the mix. Delivery crops are reserved."))
 		var make := _button("Make batch")

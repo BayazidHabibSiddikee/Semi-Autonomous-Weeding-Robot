@@ -184,14 +184,21 @@ export function blendSettlement(c: FarmCareer, gross: number) {
   const repayment=Math.min(c.debt,Math.floor((gross-tax)/2));
   return {tax,repayment,net:gross-tax-repayment};
 }
+/** Buyers favor one crop each day; its share adds up to 12 points of markup. */
+export function blendDemand(c:FarmCareer,mix:number[]=[]) {
+  const crop=((c.day-1+REGIONS.indexOf(c.region))%CROPS.length+CROPS.length)%CROPS.length;
+  const units=mix.reduce((sum,n)=>sum+n,0);
+  return {crop,bonus:units>0?Math.floor(12*(mix[crop]??0)/units):0};
+}
 export function blendQuote(c: FarmCareer, mix: number[]) {
   if (!Array.isArray(mix) || mix.length!==3 || mix.some(n=>!Number.isInteger(n) || n<0 || n>3)) return null;
   const units=mix.reduce((a,b)=>a+b,0);
   if (units<2 || units>6 || mix.filter(n=>n>0).length<2) return null;
   const zone=REGIONS.indexOf(c.region), tier=buildingLevel(c,'workshop');
-  const value=mix.reduce((sum,n,i)=>sum+n*rules.regions[zone].crate*rules.crops[i].prices[zone]*rules.market[i][(c.day-1)%7]/10000,0);
-  const fee=units*(tier>=2?2:3), gross=Math.ceil((value+fee)*(tier>=3?1.35:1.25));
-  return {units,fee,gross,available:mix.every((n,i)=>blendAvailable(c,i)>=n) && c.crates>=units,...blendSettlement(c,gross)};
+  const value= mix.reduce((sum,n,i)=>sum+n*rules.regions[zone].crate*rules.crops[i].prices[zone]*rules.market[i][(c.day-1)%7],0);
+  const fee=units*(tier>=2?2:3), demand=blendDemand(c,mix);
+  const gross=Math.ceil((value+fee*10000)*((tier>=3?135:125)+demand.bonus)/1000000);
+  return {units,fee,gross,demand,available:mix.every((n,i)=>blendAvailable(c,i)>=n) && c.crates>=units,...blendSettlement(c,gross)};
 }
 export function finishProjects(c: FarmCareer, now = Date.now()/1000) {
   for (const b of c.buildings) if ((b.days_left ?? 0) > 0 && b.ready_at !== undefined) {

@@ -606,12 +606,21 @@ func suggest_blend_mix() -> Array:
 		mix[crop] = mini(3,blend_available(crop))
 	return mix
 
+## The preferred crop rotates by day and region, matching the web farm.
+func blend_demand(mix: Array = []) -> Dictionary:
+	var crop := posmod(day-1+ maxi(0,REGIONS.find(region)),CROP_NAMES.size())
+	var units := 0
+	for amount in mix:
+		units += int(amount)
+	var bonus := floori(12.0*int(mix[crop])/units) if units > 0 else 0
+	return {"crop":crop,"bonus":bonus}
+
 func blend_quote(mix: Array) -> Dictionary:
 	if mix.size() != CROP_NAMES.size():
 		return {}
 	var units := 0
 	var types := 0
-	var value := 0.0
+	var value := 0
 	var available := true
 	for crop in range(mix.size()):
 		var amount := int(mix[crop])
@@ -620,14 +629,15 @@ func blend_quote(mix: Array) -> Dictionary:
 		units += amount
 		if amount > 0:
 			types += 1
-			value += market_unit_price(crop)*amount
+			value += market_price_numerator(crop)*amount
 			available = available and blend_available(crop) >= amount
 	if units < 2 or units > MAX_BLEND_UNITS or types < 2:
 		return {}
 	var level_value := building_level("workshop")
 	var fee := units*(2 if level_value >= 2 else 3)
-	var gross := ceili((value+fee)*(1.35 if level_value >= 3 else 1.25))
-	return {"units":units,"fee":fee,"gross":gross,"available":available,"sale":settle_sale(gross,units)}
+	var demand := blend_demand(mix)
+	var gross := ceili(float((value+fee*10000)*((135 if level_value >= 3 else 125)+int(demand.bonus)))/1000000.0)
+	return {"units":units,"fee":fee,"gross":gross,"demand":demand,"available":available,"sale":settle_sale(gross,units)}
 
 ## Recipes are reusable designs; saving one never consumes crops or coins.
 func save_blend_recipe(title: String, mix: Array) -> String:

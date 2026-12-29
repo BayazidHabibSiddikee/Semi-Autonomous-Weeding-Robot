@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { blendAvailable, blendQuote, blendSettlement, CROPS, type FarmAction, type FarmCareer } from '../game/sharedFarm';
+import { blendAvailable, blendDemand, blendQuote, blendSettlement, CROPS, type FarmAction, type FarmCareer } from '../game/sharedFarm';
 import BlendPreview from './BlendPreview';
 
 const control='min-h-11 rounded-xl bg-[#e5e9d6] px-3 py-2 font-bold text-[#203829] disabled:opacity-40';
@@ -17,7 +17,9 @@ export default function BlendWorkshop({career,disabled,onAction,onMade}: {career
   const [notice,setNotice]=useState('');
   const quote=blendQuote(career,mix), lots=career.blend_lots ?? [], recipes=career.blend_recipes ?? [];
   const stock=CROPS.map((_,i)=>blendAvailable(career,i));
-  const suggestions=[[0,1],[0,2],[1,2]].filter(([a,b])=>stock[a]>0 && stock[b]>0);
+  const demand=blendDemand(career,mix);
+  const suggestions=[[0,1],[0,2],[1,2]].filter(([a,b])=>stock[a]>0 && stock[b]>0)
+    .sort((a,b)=>Number(b.includes(demand.crop))-Number(a.includes(demand.crop)));
   function choose(label:string,amounts:number[]) {
     setName(label);setMix([...amounts]);setStep('edit');setPage('make');setNotice('');
   }
@@ -39,6 +41,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade}: {career
     {page==='make' && step==='choose' && <>
       <h3 className="text-xl font-black">Choose a starting mix</h3>
       <p className="text-sm">Combine at least two crops. You can change quantities and name the product.</p>
+      <p className="rounded-xl bg-[#e0e8c8] p-3 text-sm font-bold">Today’s buyers favor {CROPS[demand.crop]} · up to 12% extra on base value</p>
       {suggestions.map(([a,b])=>{
         const amounts=CROPS.map((_,i)=>i===a||i===b?1:0), label=`${CROPS[a]} + ${CROPS[b]}`;
         return <button key={label} className={control+' flex items-center gap-2 text-left'} onClick={()=>choose(label,amounts)}>
@@ -69,6 +72,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade}: {career
       {quote && !quote.available && <p className="text-sm">Harvest more unreserved crops for this mix.</p>}
       {quote && <div className="rounded-xl bg-[#e0e8c8] p-3 text-sm">
         <p>Processing fee · {quote.fee} coins</p>
+        <p>Buyer bonus · {CROPS[quote.demand.crop]} · +{quote.demand.bonus}% of base value</p>
         <p>Sale value · {quote.gross} coins</p>
         <p>Tax · {quote.tax} coins</p>
         <p>Debt repayment · {quote.repayment} coins</p>
