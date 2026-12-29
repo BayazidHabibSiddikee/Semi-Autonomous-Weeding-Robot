@@ -782,8 +782,8 @@ func _pond_surface(at: Vector3, outer: float, inner: float, height: float, mat: 
 func _create_pond(at: Vector3) -> void:
 	var bank := Models.material(Color("#81754e"),0.98)
 	bank.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var water := Models.material(Color("#447f80"),0.27,0.15)
-	water.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var water := ShaderMaterial.new()
+	water.shader = preload("res://pond.gdshader")
 	_pond_surface(at,1.10,0.91,0.035,bank)
 	_pond_surface(at,0.93,0.0,0.025,water)
 	var reeds: Array[Transform3D] = []
@@ -917,14 +917,17 @@ func _plot_surfaces(state: String) -> Array:
 		return plot_surface_cache[index]
 	var shade := 1.0 - float(index) * 0.0048
 	var roughness := 0.98 - float(index) * 0.0028
+	var normal_strength := 0.75 - float(index) * 0.0035
 	if soil_response.size() == 101 and soil_response[index] is Dictionary:
 		shade = float(soil_response[index].get("brightness", 100)) / 100.0
 		roughness = float(soil_response[index].get("roughness", 98)) / 100.0
+		normal_strength = float(soil_response[index].get("soil_normal", 75)) / 100.0
 	var flat := soil_material.duplicate() as StandardMaterial3D
 	var ridge := row_material.duplicate() as StandardMaterial3D
 	for surface in [flat, ridge]:
 		surface.albedo_color = Color(shade, shade, shade)
 		surface.roughness = roughness
+		surface.normal_scale = normal_strength
 	var pair := [flat, ridge]
 	plot_surface_cache[index] = pair
 	return pair
@@ -1060,8 +1063,13 @@ func _update_soil() -> void:
 		roughness = float(soil_response[index].get("roughness",98))/100.0
 	soil_material.albedo_color = Color(shade,shade,shade)
 	soil_material.roughness = roughness
+	var normal_strength := 0.75 - soil_moisture * 0.35
+	if soil_response.size() == 101 and soil_response[index] is Dictionary:
+		normal_strength = float(soil_response[index].get("soil_normal", 75))/100.0
+	soil_material.normal_scale = normal_strength
 	row_material.albedo_color = soil_material.albedo_color
 	row_material.roughness = roughness
+	row_material.normal_scale = normal_strength
 
 func _update_track(wetness: float) -> void:
 	if not is_instance_valid(track_material) or not is_instance_valid(rut_material):
