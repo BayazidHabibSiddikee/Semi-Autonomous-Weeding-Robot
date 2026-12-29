@@ -288,6 +288,10 @@ var quick_move_index := 0
 var quick_remove_index := 0
 var quick_notice := ""
 var quick_rover_picker := false
+var blueprint_panel := false
+var blueprint_text := ""
+var blueprint_candidate: Dictionary = {}
+var blueprint_notice := ""
 var quick_hub := true
 var quick_contracts := false
 var blend_notice := ""
@@ -7255,6 +7259,10 @@ func _open_workshop(show_landing: bool = true) -> void:
 	quick_extra_tools = false
 	quick_remove_mode = false
 	quick_rover_picker = false
+	blueprint_panel = false
+	blueprint_text = ""
+	blueprint_candidate.clear()
+	blueprint_notice = ""
 	quick_hub = true
 	quick_kit_options = false
 	quick_kit_tools = false
@@ -8104,6 +8112,9 @@ func _refresh_model_preview() -> void:
 	_clear(preview_pivot)
 	var preview_parts: Array = career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools) if quick_hub and career.assembly.is_empty() else career.assembly
 	var preview_paint: String = career.design_paint(career.active_design_id)
+	if blueprint_panel and not blueprint_candidate.is_empty():
+		preview_parts = blueprint_candidate.parts
+		preview_paint = str(blueprint_candidate.paint)
 	if quick_sale:
 		var record: Dictionary = {}
 		if sale_preview_index >= 0 and sale_preview_index < career.product_receipts.size():
@@ -9761,7 +9772,94 @@ func _add_recall_draft_button() -> void:
 	)
 	workshop_controls.add_child(remove)
 
+## Share a portable design, or review a code before buying its components.
+func _fill_blueprints() -> void:
+	guided_slots.clear()
+	_refresh_model_preview()
+	workshop_controls.add_child(_catalog_label("Rover blueprints"))
+	var code: String = career.rover_blueprint()
+	if not code.is_empty():
+		workshop_controls.add_child(_catalog_label("Share selected design"))
+		var output := LineEdit.new()
+		output.text = code
+		output.editable = false
+		output.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		workshop_controls.add_child(output)
+		var copy := _button("Copy code")
+		copy.pressed.connect(func() -> void:
+			DisplayServer.clipboard_set(code)
+			output.grab_focus()
+			output.select_all()
+			copy.text = "Code selected"
+			copy.tooltip_text = "Copy the selected code if clipboard access is unavailable."
+		)
+		workshop_controls.add_child(copy)
+	else:
+		workshop_controls.add_child(_catalog_label("Complete a stable rover with a tool and program to share its design."))
+	workshop_controls.add_child(_catalog_label("Import a design"))
+	var input := LineEdit.new()
+	input.placeholder_text = "Paste an AFR1 code"
+	input.max_length = Career.BLUEPRINT_MAX_LENGTH
+	input.text = blueprint_text
+	workshop_controls.add_child(input)
+	var review := _button("Review blueprint")
+	workshop_controls.add_child(review)
+	var build := _button("Build from code")
+	build.visible = false
+	workshop_controls.add_child(build)
+	input.text_changed.connect(func(value: String) -> void:
+		blueprint_text = value
+		if not blueprint_candidate.is_empty():
+			blueprint_candidate.clear()
+			build.hide()
+			_refresh_model_preview()
+	)
+	review.pressed.connect(func() -> void:
+		blueprint_candidate = career.read_rover_blueprint(blueprint_text)
+		if blueprint_candidate.has("error"):
+			blueprint_notice = str(blueprint_candidate.error)
+			blueprint_candidate.clear()
+		else:
+			blueprint_notice = "%s · %d parts · %d coins. A drive test is required." % [blueprint_candidate.name,blueprint_candidate.parts.size(),blueprint_candidate.cost]
+		_fill_workshop()
+	)
+	if not blueprint_candidate.is_empty():
+		build.show()
+		build.text = "Build from code · %d coins" % int(blueprint_candidate.cost)
+		build.disabled = career.coins < int(blueprint_candidate.cost) or career.designs.size() >= Career.MAX_DESIGNS
+	build.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	build.pressed.connect(func() -> void:
+		var note: String = career.import_rover_blueprint(blueprint_text)
+		if note.begins_with("Blueprint built."):
+			career.save_game()
+			blueprint_panel = false
+			quick_rover_picker = false
+			quick_hub = false
+			quick_customizing = false
+			blueprint_candidate.clear()
+			blueprint_text = ""
+			_draw_rover_preview()
+			_fill_workshop()
+			_workshop_note(note)
+		else:
+			blueprint_notice = note
+			_fill_workshop()
+	)
+	if not blueprint_notice.is_empty():
+		workshop_controls.add_child(_catalog_label(blueprint_notice))
+	var back := _button("Back to designs")
+	back.pressed.connect(func() -> void:
+		blueprint_panel = false
+		blueprint_candidate.clear()
+		blueprint_notice = ""
+		_fill_workshop()
+	)
+	workshop_controls.add_child(back)
+
 func _fill_quick_rover_picker() -> void:
+	if blueprint_panel:
+		_fill_blueprints()
+		return
 	guided_slots.clear()
 	_refresh_model_preview()
 	var title := Label.new()
@@ -9785,6 +9883,14 @@ func _fill_quick_rover_picker() -> void:
 		_fill_workshop()
 	)
 	workshop_controls.add_child(picker)
+	var share := _button("Share or import blueprint")
+	share.pressed.connect(func() -> void:
+		blueprint_panel = true
+		blueprint_notice = ""
+		blueprint_candidate.clear()
+		_fill_workshop()
+	)
+	workshop_controls.add_child(share)
 	var verified: bool = career.can_deploy()
 	var matches: bool = verified and career.deployment_matches()
 	var full: bool = not career.active_design_id in career.fleet_ids and career.fleet_ids.size() >= Career.MAX_FLEET

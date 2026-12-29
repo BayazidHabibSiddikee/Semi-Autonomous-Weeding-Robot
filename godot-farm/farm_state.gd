@@ -2302,6 +2302,99 @@ func new_design() -> bool:
 	select_design(id)
 	return true
 
+## Portable designs contain parts and behavior only, never verification or farm state.
+const BLUEPRINT_PREFIX := "AFR1:"
+const BLUEPRINT_MAX_LENGTH := 8192
+
+func rover_blueprint() -> String:
+	if not ready_rover():
+		return ""
+	var has_tool := false
+	for part in assembly:
+		has_tool = has_tool or part.category == "tool"
+	var profile := rover_profile(assembly,controller)
+	if not has_tool or not valid_program() or bool(profile.overloaded) or not bool(profile.stable):
+		return ""
+	var data := {"version":1,"name":design_name(active_design_id),"parts":assembly,
+		"controller":controller,"program":program,"paint":design_paint(active_design_id),
+		"jobs":design_job_order(active_design_id)}
+	return BLUEPRINT_PREFIX + Marshalls.utf8_to_base64(JSON.stringify(data))
+
+## Validate imported geometry using the same placement rules as the workshop.
+func read_rover_blueprint(code: String) -> Dictionary:
+	var clean := code.strip_edges()
+	if clean.length() > BLUEPRINT_MAX_LENGTH or not clean.begins_with(BLUEPRINT_PREFIX):
+		return {"error":"Paste a valid AgriFarma rover code."}
+	var parsed: Variant = JSON.parse_string(Marshalls.base64_to_utf8(clean.substr(BLUEPRINT_PREFIX.length())))
+	if not parsed is Dictionary or parsed.get("version") != 1:
+		return {"error":"This blueprint format is not supported."}
+	var parts: Variant = parsed.get("parts")
+	var blocks: Variant = parsed.get("program")
+	if not parts is Array or parts.is_empty() or parts.size() > 45 or not blocks is Array or not program_is_valid(blocks):
+		return {"error":"The code contains invalid parts or behavior."}
+	for part in parts:
+		if not part is Dictionary or not part.get("category") is String:
+			return {"error":"The code contains invalid parts."}
+		for key in ["choice","x","z"]:
+			var value: Variant = part.get(key)
+			if not (value is int or value is float) or float(value) != floorf(float(value)):
+				return {"error":"The code contains invalid part coordinates."}
+	if not _valid_parts(parts):
+		return {"error":"The code contains invalid parts."}
+	if str(parsed.get("controller","")) not in ["steady","eco"] or str(parsed.get("paint","")) not in PAINTS:
+		return {"error":"The code contains an invalid controller or finish."}
+	var scratch = get_script().new()
+	scratch.coins = 100000
+	var pending: Array = parts.duplicate(true)
+	# Frames can be listed in any order; attach each connected frame first.
+	for category in ["frame","drive","sensor","tool"]:
+		var progress := true
+		while progress:
+			progress = false
+			for i in range(pending.size()-1,-1,-1):
+				var part: Dictionary = pending[i]
+				if str(part.category) != category:
+					continue
+				var result: String = scratch.place(category,int(part.choice),int(part.x),int(part.z))
+				if result == "Part attached.":
+					pending.remove_at(i)
+					progress = true
+	if not pending.is_empty() or not scratch.ready_rover():
+		return {"error":"The code does not form a connected rover."}
+	var has_tool := false
+	for part in scratch.assembly:
+		has_tool = has_tool or part.category == "tool"
+	var profile: Dictionary = scratch.rover_profile(scratch.assembly,str(parsed.controller))
+	if not has_tool or bool(profile.overloaded) or not bool(profile.stable):
+		return {"error":"The rover needs a tool and a stable, supported frame."}
+	var title := str(parsed.get("name","Rover")).strip_edges().left(32)
+	return {"name":title if not title.is_empty() else "Rover","parts":scratch.assembly.duplicate(true),
+		"controller":str(parsed.controller),"program":blocks.duplicate(),"paint":str(parsed.paint),
+		"jobs":scratch.clean_job_order(parsed.get("jobs"),scratch.assembly),"cost":100000-int(scratch.coins)}
+
+func import_rover_blueprint(code: String) -> String:
+	var plan := read_rover_blueprint(code)
+	if plan.has("error"):
+		return str(plan.error)
+	if designs.size() >= MAX_DESIGNS:
+		return "Design library is full."
+	if coins < int(plan.cost):
+		return "Need %d more coins for these parts." % (int(plan.cost)-coins)
+	if not new_design():
+		return "Design library is full."
+	coins -= int(plan.cost)
+	assembly.append_array(plan.parts.duplicate(true))
+	controller = str(plan.controller)
+	program = plan.program.duplicate()
+	set_design_paint(str(plan.paint))
+	for design in designs:
+		if int(design.id) == active_design_id:
+			design.name = str(plan.name)
+			design.jobOrder = plan.jobs.duplicate()
+			break
+	_sync_design()
+	return "Blueprint built. Run a drive test before deploying."
+
 ## A copy buys its own parts. An identical tested design retains its verification.
 func duplicate_design_cost() -> int:
 	var cost := 0
