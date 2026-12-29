@@ -20,6 +20,7 @@ const PLOT_POS := [Vector3(-3,0,-2.7), Vector3(0,0,-2.7), Vector3(3,0,-2.7),
 var career := Career.new()
 var selected := 0
 var selected_yard_slot := -1
+var selected_building_slot := -1
 var yard_selection := Node3D.new()
 var soil_moisture := 0.35
 var soil_response: Array = []
@@ -77,6 +78,7 @@ var more_button: Button
 var market_button: Button
 var next_plot_button: Button
 var seeds_button: Button
+var building_manage_button: Button
 var controller_device := -1
 var lesson_button: Button
 const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Open Studio","Test and deploy a rover"]
@@ -999,7 +1001,7 @@ func _draw_plots() -> void:
 			label.outline_modulate = Color("#344732")
 			label.position = at+Vector3(0,0.28,0)
 			plots_root.add_child(label)
-		if i == selected and selected_yard_slot < 0:
+		if i == selected and selected_yard_slot < 0 and selected_building_slot < 0:
 			for side in [-1,1]:
 				Models.box(plots_root,Vector3(2.78,0.025,0.055),at+Vector3(0,0.035,side*1.32),border)
 				Models.box(plots_root,Vector3(0.055,0.025,2.65),at+Vector3(side*1.38,0.035,0),border)
@@ -1191,6 +1193,13 @@ func _create_hud() -> void:
 	seeds_button.tooltip_text = "Choose the crop for the next planting"
 	seeds_button.pressed.connect(_open_seed_picker)
 	buttons.add_child(seeds_button)
+	building_manage_button = _button("Manage building")
+	building_manage_button.visible = false
+	building_manage_button.pressed.connect(func() -> void:
+		if selected_building_slot >= 0:
+			_open_build_catalog(selected_building_slot)
+	)
+	buttons.add_child(building_manage_button)
 	more_button = _button("More")
 	more_button.pressed.connect(_open_more)
 	buttons.add_child(more_button)
@@ -2008,16 +2017,46 @@ func _select_plot(index: int) -> void:
 		_apply_farm_camera()
 
 func _clear_yard_selection() -> void:
-	if selected_yard_slot < 0:
+	if selected_yard_slot < 0 and selected_building_slot < 0:
 		return
 	selected_yard_slot = -1
+	selected_building_slot = -1
 	_clear(yard_selection)
 
 func _reset_yard_selection() -> void:
-	if selected_yard_slot >= 0:
+	if selected_yard_slot >= 0 or selected_building_slot >= 0:
 		_clear_yard_selection()
 		_draw_plots()
 		_update_hud()
+
+## Select an existing building in the world and show its actions on the HUD.
+func _select_building(slot: int, focus_view: bool = false) -> void:
+	var index := career.slot_building(slot)
+	if index < 0 or driving or farm_working or is_instance_valid(overlay):
+		return
+	_clear_yard_selection()
+	selected_building_slot = slot
+	var pos := _yard_world(career.building_position(slot))
+	var half: Vector2 = career.yard_half_size(int(career.buildings[index].rotation))
+	var edge := Models.material(Color("#edc45e"),0.8)
+	for side in [-1,1]:
+		Models.box(yard_selection,Vector3(half.x*2.0,0.04,0.08),pos+Vector3(0,0.075,side*half.y),edge)
+		Models.box(yard_selection,Vector3(0.08,0.04,half.y*2.0),pos+Vector3(side*half.x,0.075,0),edge)
+	if focus_view and is_instance_valid(camera):
+		var screen := camera.unproject_position(pos)
+		var size := get_viewport().get_visible_rect().size
+		if not Rect2(24,100,maxf(1,size.x-48),maxf(1,size.y-(310 if portrait else 210))).has_point(screen):
+			farm_focus = Vector3(clampf(pos.x,-8,8),0,clampf(pos.z,-12,18))
+			_apply_farm_camera()
+	_draw_plots()
+	_update_hud()
+
+func _selected_upgrade_ready(index: int) -> bool:
+	if index < 0:
+		return false
+	var building: Dictionary = career.buildings[index]
+	var current := int(building.level)
+	return current >= 1 and current < 3 and int(building.get("days_left",0)) == 0 and career.level() >= current+2 and career.coins >= career.upgrade_cost(str(building.kind),selected_building_slot)
 
 ## Select land in the world before opening a building catalog.
 func _select_yard_slot(slot: int, focus_view: bool = false) -> void:
@@ -2108,7 +2147,7 @@ func _update_hud(note: String = "") -> void:
 		level_progress.value = clampi(career.sales-start,0,target-start) if rank < last_rank else 1
 		heading.tooltip_text = "%d / %d crates sold for level %d" % [career.sales,target,rank+1] if rank < last_rank else "Maximum farm level"
 	var state: String = career.plots[selected]
-	var show_lesson: bool = selected_yard_slot < 0 and not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
+	var show_lesson: bool = selected_yard_slot < 0 and selected_building_slot < 0 and not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
 	bottom_panel.offset_top = -175 if portrait else -125
 	if is_instance_valid(lesson_button):
 		lesson_button.visible = true
@@ -2130,8 +2169,11 @@ func _update_hud(note: String = "") -> void:
 		if tool >= 0 and career.deployed_tool(tool) and not _can_rover_work(tool):
 			message.text = "Rain limits camera range. Work manually or deploy a lidar rover."
 	var busy := driving or farm_working or not pending_hint.is_empty()
+	if is_instance_valid(building_manage_button):
+		building_manage_button.visible = false
+		building_manage_button.disabled = busy
 	if is_instance_valid(seeds_button):
-		seeds_button.visible = career.level() >= 2 and state == "empty" and career.crates == 0 and selected_yard_slot < 0 and not career.can_level_up() and not career.delivery_ready()
+		seeds_button.visible = career.level() >= 2 and state == "empty" and career.crates == 0 and selected_yard_slot < 0 and selected_building_slot < 0 and not career.can_level_up() and not career.delivery_ready()
 		seeds_button.text = "Seeds · %s" % Career.CROP_NAMES[career.selected_crop]
 		seeds_button.disabled = busy or not build_kind.is_empty()
 	action.disabled = busy and not farm_working
@@ -2157,6 +2199,25 @@ func _update_hud(note: String = "") -> void:
 	if driving:
 		action.text = "Rover running…"
 		return
+	if selected_building_slot >= 0:
+		var index := career.slot_building(selected_building_slot)
+		if index >= 0:
+			var building: Dictionary = career.buildings[index]
+			var kind := str(building.kind)
+			var current := int(building.level)
+			var pending := int(building.get("days_left",0)) > 0
+			instruction.text = "%s · Lv %d" % [Career.BUILDINGS[kind].name,current]
+			message.text = _project_clock(selected_building_slot) if pending else career.building_effect(kind,current)
+			if not pending and kind == "workshop" and current > 0:
+				action.text = "Make products"
+				building_manage_button.visible = true
+			elif _selected_upgrade_ready(index):
+				action.text = "Upgrade · %d coins" % career.upgrade_cost(kind,selected_building_slot)
+				building_manage_button.visible = true
+			else:
+				action.text = "Manage building"
+			return
+		_clear_yard_selection()
 	if selected_yard_slot >= 0:
 		var locked := selected_yard_slot >= career.open_build_slots()
 		instruction.text = "Building spot %d" % (selected_yard_slot+1)
@@ -2251,6 +2312,22 @@ func _act(single_plot: bool = false) -> void:
 	if driving:
 		return
 	if is_instance_valid(overlay):
+		return
+	if selected_building_slot >= 0:
+		var index := career.slot_building(selected_building_slot)
+		if index < 0:
+			_reset_yard_selection()
+			return
+		var building: Dictionary = career.buildings[index]
+		var kind := str(building.kind)
+		if int(building.get("days_left",0)) == 0 and kind == "workshop" and int(building.level) > 0:
+			_open_blend_workshop()
+		elif _selected_upgrade_ready(index):
+			var note: String = career.upgrade_building(kind,selected_building_slot)
+			career.save_game()
+			_refresh(note)
+		else:
+			_open_build_catalog(selected_building_slot)
 		return
 	if selected_yard_slot >= 0:
 		if selected_yard_slot >= career.open_build_slots():
@@ -2614,8 +2691,7 @@ func _select_world_point(point_in_view: Vector2) -> void:
 			return
 	var building_slot := _building_at_screen(point_in_view)
 	if building_slot >= 0:
-		_reset_yard_selection()
-		_open_build_catalog(building_slot)
+		_select_building(building_slot)
 		return
 	if career.level() >= 2 and point.x >= -5.6 and point.x <= 5.6 and point.z >= -10.85 and point.z <= -4.7:
 		if point.z < -7.8 and career.open_build_slots() <= 4:
@@ -3514,7 +3590,7 @@ func _open_build_paint(slot: int) -> void:
 		overlay_body.add_child(choice)
 
 func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_slot: int = -1, plan: Dictionary = {}, position: Variant = null, customize: bool = false) -> void:
-	if selected_yard_slot >= 0:
+	if selected_yard_slot >= 0 or selected_building_slot >= 0:
 		_clear_yard_selection()
 		_draw_plots()
 	build_kind = kind
@@ -5970,12 +6046,16 @@ func _farm_shortcut(event: InputEvent) -> bool:
 func _select_direction(direction: Vector2) -> void:
 	if not is_instance_valid(camera):
 		return
-	var origin := camera.unproject_position(BUILD_POS[selected_yard_slot] if selected_yard_slot >= 0 else PLOT_POS[selected])
+	var origin_pos: Vector3 = BUILD_POS[selected_yard_slot] if selected_yard_slot >= 0 else PLOT_POS[selected]
+	if selected_building_slot >= 0:
+		origin_pos = _yard_world(career.building_position(selected_building_slot))
+	var origin := camera.unproject_position(origin_pos)
 	var best := -1
 	var best_is_yard := false
+	var best_is_building := false
 	var best_score := INF
 	for i in range(_visible_plot_count()):
-		if i == selected and selected_yard_slot < 0:
+		if i == selected and selected_yard_slot < 0 and selected_building_slot < 0:
 			continue
 		var delta := camera.unproject_position(PLOT_POS[i])-origin
 		var forward := delta.dot(direction)
@@ -5999,8 +6079,24 @@ func _select_direction(direction: Vector2) -> void:
 				best_score = score
 				best = slot
 				best_is_yard = true
+		for building in career.buildings:
+			var slot := int(building.slot)
+			if slot == selected_building_slot:
+				continue
+			var delta := camera.unproject_position(_yard_world(career.building_position(slot)))-origin
+			var forward := delta.dot(direction)
+			if forward <= 1.0:
+				continue
+			var score := forward + absf(delta.cross(direction))*2.0
+			if score < best_score:
+				best_score = score
+				best = slot
+				best_is_yard = false
+				best_is_building = true
 	if best >= 0:
-		if best_is_yard:
+		if best_is_building:
+			_select_building(best,true)
+		elif best_is_yard:
 			_select_yard_slot(best,true)
 		else:
 			_select_plot(best)
@@ -6048,7 +6144,7 @@ func _input(event: InputEvent) -> void:
 		_close_workshop()
 		get_viewport().set_input_as_handled()
 		return
-	if event.is_action_pressed("ui_cancel") and selected_yard_slot >= 0:
+	if event.is_action_pressed("ui_cancel") and (selected_yard_slot >= 0 or selected_building_slot >= 0):
 		_reset_yard_selection()
 		get_viewport().set_input_as_handled()
 
