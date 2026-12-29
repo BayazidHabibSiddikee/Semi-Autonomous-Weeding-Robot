@@ -283,6 +283,7 @@ var blend_draft_process := "fresh"
 var blend_run_count := 1
 var blend_options_open := false
 var blend_customize_open := false
+var blend_design_open := false
 var blend_choices_open := false
 var blend_ingredients_open := false
 var blend_run_options_open := false
@@ -2218,6 +2219,7 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 	blend_batches_open = false
 	blend_options_open = false
 	blend_customize_open = false
+	blend_design_open = false
 	blend_choices_open = false
 	blend_ingredients_open = false
 	blend_run_options_open = false
@@ -2468,17 +2470,6 @@ func _fill_blend_workshop() -> void:
 			)
 			overlay_body.add_child(fill_request)
 	if career.has_building("workshop"):
-		if not blend_choices_open and not blend_ingredients_open:
-			var suggested: Array = career.suggest_blend_mix(blend_draft_pack,blend_draft_process)
-			if not suggested.is_empty() and suggested != blend_draft_mix:
-				var improve := _button("Use best affordable mix")
-				improve.pressed.connect(func() -> void:
-					blend_draft_mix = suggested.duplicate()
-					blend_draft_name = _suggest_blend_name(suggested)
-					blend_notice = "Suggested mix selected."
-					_fill_blend_workshop()
-				)
-				overlay_body.add_child(improve)
 		# Offer small, editable recipes from the player's actual inventory.
 		if blend_choices_open:
 			var milled := HFlowContainer.new()
@@ -2546,27 +2537,35 @@ func _fill_blend_workshop() -> void:
 		preview_text.text += "\n" + ", ".join(ingredients) + " · " + ("Branded jar" if blend_draft_pack == "branded" else "Standard jar") + " · " + blend_draft_process.capitalize()
 		preview_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		preview.add_child(preview_text)
-		var name_field := LineEdit.new()
-		name_field.placeholder_text = "Name your product"
-		name_field.max_length = 24
-		name_field.text = blend_draft_name
-		name_field.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
-		name_field.add_theme_color_override("font_color",Color("#203829"))
-		name_field.text_changed.connect(func(value: String) -> void:
-			blend_draft_name = value
-			(preview_jar.get_node("ProductName") as Label).text = _jar_name(value,blend_draft_pack == "branded")
-			preview_text.text = "%s · %d crates\n%s · %s" % [value if not value.is_empty() else "Your product",_blend_draft_units(),", ".join(ingredients),("Branded jar" if blend_draft_pack == "branded" else "Standard jar") + " · " + blend_draft_process.capitalize()]
-		)
-		overlay_body.add_child(name_field)
-		var edit_mix := _button("Hide ingredients" if blend_ingredients_open else "Edit ingredients")
-		edit_mix.pressed.connect(func() -> void:
-			blend_ingredients_open = not blend_ingredients_open
+		var design_toggle := _button("Hide product editor" if blend_design_open else "Customize product")
+		design_toggle.pressed.connect(func() -> void:
+			blend_design_open = not blend_design_open
 			blend_choices_open = false
+			blend_ingredients_open = blend_design_open
 			_fill_blend_workshop()
 		)
-		overlay_body.add_child(edit_mix)
-		if blend_ingredients_open:
-			_add_blend_ingredients()
+		if blend_design_open:
+			var name_field := LineEdit.new()
+			name_field.placeholder_text = "Name your product"
+			name_field.max_length = 24
+			name_field.text = blend_draft_name
+			name_field.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
+			name_field.add_theme_color_override("font_color",Color("#203829"))
+			name_field.text_changed.connect(func(value: String) -> void:
+				blend_draft_name = value
+				(preview_jar.get_node("ProductName") as Label).text = _jar_name(value,blend_draft_pack == "branded")
+				preview_text.text = "%s · %d crates\n%s · %s" % [value if not value.is_empty() else "Your product",_blend_draft_units(),", ".join(ingredients),("Branded jar" if blend_draft_pack == "branded" else "Standard jar") + " · " + blend_draft_process.capitalize()]
+			)
+			overlay_body.add_child(name_field)
+			var edit_mix := _button("Hide ingredients" if blend_ingredients_open else "Edit ingredients")
+			edit_mix.pressed.connect(func() -> void:
+				blend_ingredients_open = not blend_ingredients_open
+				blend_choices_open = false
+				_fill_blend_workshop()
+			)
+			overlay_body.add_child(edit_mix)
+			if blend_ingredients_open:
+				_add_blend_ingredients()
 		var quote: Dictionary = career.blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process)
 		var details := VBoxContainer.new()
 		if not quote.is_empty():
@@ -2606,6 +2605,8 @@ func _fill_blend_workshop() -> void:
 					overlay_body.add_child(grow)
 				else:
 					overlay_body.add_child(_catalog_label("Unlock another crop to make a blend."))
+		# The production action stays close to the preview; controls are optional.
+		overlay_body.add_child(design_toggle)
 		var run_limit: int = career.blend_batch_limit(blend_draft_mix,blend_draft_pack,blend_draft_process)
 		blend_run_count = clampi(blend_run_count,1,maxi(1,run_limit))
 		var run_row := HBoxContainer.new()
@@ -2614,8 +2615,9 @@ func _fill_blend_workshop() -> void:
 			blend_run_options_open = not blend_run_options_open
 			_fill_blend_workshop()
 		)
+		run_options.visible = blend_design_open
 		overlay_body.add_child(run_options)
-		run_row.visible = blend_run_options_open
+		run_row.visible = blend_design_open and blend_run_options_open
 		overlay_body.add_child(run_row)
 		var run_label := _catalog_label("Batches")
 		run_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2686,8 +2688,9 @@ func _fill_blend_workshop() -> void:
 			blend_choices_open = false
 			_fill_blend_workshop()
 		)
+		customize.visible = blend_design_open
 		overlay_body.add_child(customize)
-		if blend_customize_open:
+		if blend_design_open and blend_customize_open:
 			var process_row := HFlowContainer.new()
 			overlay_body.add_child(_catalog_label("Processing"))
 			overlay_body.add_child(process_row)
@@ -2755,6 +2758,7 @@ func _fill_blend_workshop() -> void:
 			career.save_game()
 			_fill_blend_workshop()
 		)
+		save.visible = blend_design_open
 		overlay_body.add_child(save)
 		if blend_choices_open and not career.blend_recipes.is_empty():
 			var library := _button("Saved recipes · %d" % career.blend_recipes.size())
