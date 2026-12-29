@@ -33,7 +33,7 @@ import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, near
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
 import { applyFarmAction, buildingEditQuote, seedQuote, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
-  readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, roverCanWork, roverWorkQuote, farmExpenses, landUnits,
+  readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, tendQuote, roverCanWork, roverWorkQuote, farmExpenses, landUnits,
   type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
 const button = 'min-h-11 rounded-xl bg-[#e5e9d6] px-4 py-2 font-bold text-[#203829] disabled:opacity-45';
@@ -743,6 +743,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     .sort((a,b)=>b.quote.indices.length-a.quote.indices.length || a.quote.fuelCost-b.quote.fuelCost)[0] : undefined;
   const stranded=c.coins<5 && c.crates===0 && !(c.blend_lots?.length) && !readyLevel && !c.plots.some(p=>['planted','watered','ripe'].includes(p));
   const tasks=(['harvest','water','plant'] as FarmWork[]).map(work=>({work,...workPlan(c,work)})).filter(t=>t.indices.length>=2 && t.work!==batchWork);
+  const shift=tendQuote(c);
   const marketAction=productAction || ['level','sell','deliver'].includes(action.type);
   function tapPlot(i:number) {
     setBuildingSlot(null);setHint(''); setNotice(''); setSelected(i); setManualPlot(true);
@@ -1050,6 +1051,13 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             setNotice('');setBrushPan(false);setBrush({work:brushWorks[0],indices:[]});
             window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));
           }}>{ft('Choose plots')}</button>}
+        {!guidePrimary && !manualPlot && level(c)>=2 && shift.jobs.length>1 && <div className="mt-2 rounded-xl bg-[#e0e8c8] p-2">
+          <button className={button+' w-full'} disabled={save.conflict || !save.available}
+            onClick={()=>act({type:'tend'})}>{ft('Tend farm')} · {shift.plots} {ft('plots')}
+            {shift.cost>0 && <> · {shift.cost} {ft('seed coins')}</>}</button>
+          <p className="mt-1 text-xs text-[#536444]">{shift.jobs.map(j=>
+            `${ft(nice(j.work))} ${j.indices.length}`).join(' · ')}</p>
+        </div>}
         {state==='empty' && level(c)>=2 && !marketAction && <button className="mt-2 rounded-lg bg-[#e0e8c8] px-3 py-2 text-sm font-bold"
           onClick={()=>{setNotice('');setSheet('seeds');}}>{ft('Seeds')} · {ft(CROPS[c.selected_crop])} ▾</button>}
         {!guidePrimary && globalAction && !marketAction && <button className="mt-2 rounded-lg bg-[#e0e8c8] px-3 py-2 text-sm font-bold"

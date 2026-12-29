@@ -244,6 +244,7 @@ export function finishProjects(c: FarmCareer, now = Date.now()/1000) {
   }
 }
 export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index: number } |
+  { type:'tend' } |
   { type: 'work'; work: FarmWork; indices?:number[] } |
   { type: 'marketSell'; units: number[] } |
   { type: 'guideVisibility'; hidden: boolean } | { type: 'guideStudio' } |
@@ -268,6 +269,11 @@ export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index
   { type: 'layout'; name: string; parts: RoverPart[]; editId?: number; copyFrom?:number } |
   { type: 'design'; name: string; frame: number; drive: number; sensor: number; tool: number };
 export type FarmWork = 'plant' | 'water' | 'harvest';
+export function tendQuote(c:FarmCareer) {
+  const jobs=(['harvest','water','plant'] as FarmWork[]).map(work=>({work,...workPlan(c,work)}))
+    .filter(job=>job.indices.length>0);
+  return {jobs,plots:jobs.reduce((n,job)=>n+job.indices.length,0),cost:jobs.reduce((n,job)=>n+job.cost,0)};
+}
 function checkedRover(value: unknown) {
   if (!value || typeof value!=='object') return null;
   const d=value as {assembly?:unknown;controller?:unknown;program?:unknown;verified?:unknown};
@@ -514,6 +520,17 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
     case 'blendDelete':
       if (!c.blend_recipes?.[i]) return fail('Recipe not found.');
       c.blend_recipes.splice(i,1); message='Recipe removed.'; break;
+    case 'tend': {
+      const shift=tendQuote(c);
+      if(!shift.plots) return fail('No affordable farm work is ready.');
+      for(const job of shift.jobs) {
+        const result=applyFarmAction(c,{type:'work',work:job.work,indices:job.indices});
+        if(!result.changed) return fail(result.message);
+        Object.assign(c,result.data);
+      }
+      message=`Tended ${shift.plots} plots · ${shift.cost} seed coins.`;
+      break;
+    }
     case 'work': {
       if (!['plant','water','harvest'].includes(action.work)) return fail('Choose a farm task.');
       if(action.indices && (!Array.isArray(action.indices) || !action.indices.length ||
