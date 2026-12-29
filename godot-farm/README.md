@@ -24,8 +24,8 @@ Use **Build** to place an irrigation station or harvest shed from level 2, or a
 grain silo from level 3. Tap a yard spot or use Next spot, rotate and confirm.
 From level 2, Build opens the structure choices and selects a free spot automatically.
 Tap a marked empty yard pad to choose what to build there instead. In placement,
-choose an optional part to preview it on the building and include its price in
-the total. Tap a spot or use Next spot, rotate, then confirm the cost. Parts
+choose up to two different parts to preview them on the building and include
+their prices in the total. Tap a spot or use Next spot, rotate, then confirm the cost. Parts
 activate when construction finishes. Canceling a project refunds the full
 payment, including the part. Manage buildings
 opens upgrades, parts, moves and sales.
@@ -46,11 +46,11 @@ or cancel. The yard starts with four spots. At levels 3 and 4, expand it by
 two spots for 110 and 180 coins respectively. Tap a marked expansion area
 or use **Build → Expand yard**. Drag open ground to pan the view. Extra stations reduce upkeep by 10% each; extra
 sheds add one crate per harvested plot. Silo bonuses stack up to 50%.
-Tap a completed building and choose **Customize** to fit one visible part.
+Tap a completed building and choose **Customize parts** to fit or remove parts.
 Stations offer solar panels or water tanks, sheds offer conveyors or sorters,
 and silos offer drying fans or solar panels. Parts change upkeep, harvest
-yield or crop sale value. Remove a part for half its cost before fitting a
-different one. Extra harvest parts add up to three crates per plot; sale
+yield or crop sale value. Each building can carry both of its available parts.
+Remove a part for half its cost. Extra harvest parts add up to three crates per plot; sale
 bonuses cap at 50% and upkeep reductions at 80%, with at least one coin due.
 Selling refunds half the total investment. Existing saves retain previously
 purchased machines.

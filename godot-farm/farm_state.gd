@@ -78,11 +78,48 @@ var machines: Array = []
 var buildings: Array = []
 var yard_expansions := 0
 
+const MAX_BUILD_MODULES := 2
+
+## Accept the old single-part save format as well as the current list.
+func building_modules(building: Dictionary) -> Array:
+	var kind := str(building.get("kind",""))
+	var raw: Variant = building.get("modules",[str(building.get("module",""))])
+	if not BUILD_MODULES.has(kind) or not raw is Array:
+		return []
+	var result: Array = []
+	for value in raw:
+		var module := str(value)
+		if BUILD_MODULES[kind].has(module) and not module in result and result.size() < MAX_BUILD_MODULES:
+			result.append(module)
+	return result
+
+func _module_list(value: Variant) -> Array:
+	if value is Array:
+		return value
+	if value is String:
+		return [] if value.is_empty() else [value]
+	return [null]
+
+func valid_build_modules(kind: String, value: Variant) -> bool:
+	if not BUILD_MODULES.has(kind):
+		return false
+	var requested := _module_list(value)
+	if requested.size() > MAX_BUILD_MODULES:
+		return false
+	var seen: Array = []
+	for module in requested:
+		if not module is String or not BUILD_MODULES[kind].has(module) or module in seen:
+			return false
+		seen.append(module)
+	return true
+
 func module_count(ids: Array) -> int:
 	var count := 0
 	for building in buildings:
-		if int(building.get("level",0)) > 0 and str(building.get("module","")) in ids:
-			count += 1
+		if int(building.get("level",0)) > 0:
+			for module in building_modules(building):
+				if module in ids:
+					count += 1
 	return count
 
 func fit_module(slot: int, module: String) -> String:
@@ -90,25 +127,32 @@ func fit_module(slot: int, module: String) -> String:
 	if index < 0 or int(buildings[index].get("level",0)) <= 0 or int(buildings[index].get("days_left",0)) > 0:
 		return "Finish construction before fitting a part."
 	var kind: String = buildings[index].kind
-	if not BUILD_MODULES[kind].has(module) or not str(buildings[index].get("module","")).is_empty():
-		return "Remove the current part first."
+	var fitted := building_modules(buildings[index])
+	if not BUILD_MODULES[kind].has(module) or module in fitted or fitted.size() >= MAX_BUILD_MODULES:
+		return "That part cannot be fitted."
 	var spec: Dictionary = BUILD_MODULES[kind][module]
 	if coins < int(spec.cost):
 		return "Need %d more coins." % (int(spec.cost)-coins)
 	coins -= int(spec.cost)
-	buildings[index].module = module
+	fitted.append(module)
+	buildings[index].modules = fitted
+	buildings[index].erase("module")
 	return "%s fitted." % spec.name
 
-func remove_module(slot: int) -> String:
+func remove_module(slot: int, module: String = "") -> String:
 	var index := slot_building(slot)
 	if index < 0 or int(buildings[index].get("days_left",0)) > 0:
 		return "Part unavailable."
 	var kind: String = buildings[index].kind
-	var module := str(buildings[index].get("module",""))
-	if not BUILD_MODULES[kind].has(module):
+	var fitted := building_modules(buildings[index])
+	if module.is_empty() and not fitted.is_empty():
+		module = str(fitted[0])
+	if not module in fitted:
 		return "No part fitted."
 	var refund := floori(float(BUILD_MODULES[kind][module].cost)/2.0)
 	coins += refund
+	fitted.erase(module)
+	buildings[index].modules = fitted
 	buildings[index].erase("module")
 	return "Part removed. Refunded %d coins." % refund
 
@@ -905,12 +949,15 @@ func has_farm_machine(kind: String) -> bool:
 	return kind in machines or (kind == "pump" and has_building("irrigation")) or (kind == "harvester" and has_building("harvest"))
 
 ## Returns -1 for an invalid building or fitting.
-func building_quote(kind: String, module: String = "") -> int:
-	if not BUILDINGS.has(kind) or (not module.is_empty() and not BUILD_MODULES[kind].has(module)):
+func building_quote(kind: String, modules: Variant = "") -> int:
+	if not BUILDINGS.has(kind) or not valid_build_modules(kind,modules):
 		return -1
-	return int(BUILDINGS[kind].cost) + (int(BUILD_MODULES[kind][module].cost) if not module.is_empty() else 0)
+	var total := int(BUILDINGS[kind].cost)
+	for module in _module_list(modules):
+		total += int(BUILD_MODULES[kind][module].cost)
+	return total
 
-func place_building(kind: String, slot: int, rotation: int, moving: bool, source_slot: int = -1, module: String = "") -> String:
+func place_building(kind: String, slot: int, rotation: int, moving: bool, source_slot: int = -1, modules: Variant = "") -> String:
 	if not BUILDINGS.has(kind) or slot < 0 or slot >= BUILD_SLOTS:
 		return "Choose a valid construction spot."
 	if slot >= open_build_slots():
@@ -926,7 +973,7 @@ func place_building(kind: String, slot: int, rotation: int, moving: bool, source
 		buildings[existing].rotation = posmod(rotation,4)
 		return "Building moved."
 	var spec: Dictionary = BUILDINGS[kind]
-	var total := building_quote(kind,module)
+	var total := building_quote(kind,modules)
 	if total < 0:
 		return "Choose a valid building part."
 	if level() < int(spec.level):
@@ -935,8 +982,9 @@ func place_building(kind: String, slot: int, rotation: int, moving: bool, source
 		return "Need %d more coins." % (total-coins)
 	coins -= total
 	buildings.append({"kind":kind,"slot":slot,"rotation":posmod(rotation,4),"level":0})
-	if not module.is_empty():
-		buildings.back().module = module
+	var fitted := _module_list(modules)
+	if not fitted.is_empty():
+		buildings.back().modules = fitted.duplicate()
 	_start_project(buildings.size()-1,1,total)
 	return "%s construction started. It will finish automatically." % spec.name
 
@@ -951,8 +999,7 @@ func building_refund(kind: String, slot: int = -1) -> int:
 		invested += ceili(float(base) / 2.0)
 	if current >= 3:
 		invested += base
-	var module := str(buildings[index].get("module",""))
-	if BUILD_MODULES[kind].has(module):
+	for module in building_modules(buildings[index]):
 		invested += int(BUILD_MODULES[kind][module].cost)
 	return floori(float(invested) / 2.0)
 
@@ -1424,15 +1471,15 @@ func load_game() -> void:
 					yard_expansions += 1
 				var current := clampi(int(item.get("level",1)),0,3)
 				var record := {"kind":item.kind,"slot":slot,"rotation":posmod(int(item.get("rotation",0)),4),"level":current}
-				var module := str(item.get("module",""))
-				if BUILD_MODULES[item.kind].has(module) and (current > 0 or int(item.get("pending_level",0)) == 1):
-					record.module = module
+				var fitted := building_modules(item)
+				if not fitted.is_empty() and (current > 0 or int(item.get("pending_level",0)) == 1):
+					record.modules = fitted
 				var target := int(item.get("pending_level",0))
 				if target == current+1 and target <= 3 and int(item.get("days_left",0)) > 0:
 					var base: int = BUILDINGS[item.kind].cost
 					record.pending_level = target
 					record.days_left = clampi(int(item.days_left),1,BUILD_DAYS[target])
-					record.project_paid = building_quote(str(item.kind),str(record.get("module",""))) if target == 1 else (base if target == 3 else ceili(float(base)/2.0))
+					record.project_paid = building_quote(str(item.kind),record.get("modules",[])) if target == 1 else (base if target == 3 else ceili(float(base)/2.0))
 					var latest := now + int(record.days_left)*BUILD_SECONDS_PER_DAY
 					record.ready_at = minf(float(item.get("ready_at",latest)),latest)
 					migrated_projects = migrated_projects or not item.has("ready_at")

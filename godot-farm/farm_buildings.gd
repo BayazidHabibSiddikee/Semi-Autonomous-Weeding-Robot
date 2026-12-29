@@ -20,7 +20,14 @@ static func scaffold() -> Node3D:
 	return root
 
 ## Attach a compact, visible fitting to the building's local coordinates.
-static func add_module(root: Node3D, module: String) -> void:
+static func add_module(root: Node3D, module: String, slot: int = 0) -> void:
+	if module.is_empty():
+		return
+	if slot > 0:
+		var mount := Node3D.new()
+		mount.rotation.y = PI
+		root.add_child(mount)
+		root = mount
 	var steel := Models.material(Color("#829392"),0.5,0.65)
 	var dark := Models.material(Color("#344849"),0.65,0.3)
 	var paint := Models.material(Color("#ce9b45"),0.7,0.2)
