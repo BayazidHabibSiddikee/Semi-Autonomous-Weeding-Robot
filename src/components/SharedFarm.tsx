@@ -8,6 +8,7 @@ import { BUILD_MODULES } from '../game/buildingCatalog';
 import BlendWorkshop from './BlendWorkshop';
 import CropMarket from './CropMarket';
 import FarmPath from './FarmPath';
+import FarmDock from './FarmDock';
 import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, nearestYard, snapYard, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, starterLayout } from '../game/roverLayout';
@@ -324,6 +325,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const dialog=useRef<HTMLDialogElement>(null);
   const actionPanel=useRef<HTMLElement>(null);
   const mapPanel=useRef<HTMLDivElement>(null);
+  const mainPanel=useRef<HTMLElement>(null);
   const c=save.data;
   // Time based construction is displayed without loading the 3D engine.
   const view=structuredClone(c); finishProjects(view);
@@ -402,7 +404,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     }
     const target=guideTarget(c,guide);
     if(target>=0) setSelected(target);
-    setNotice('');setHint('');actionPanel.current?.scrollIntoView({block:'nearest'});
+    setNotice('');setHint('');actionPanel.current?.scrollIntoView({block:'center'});
   }
   const nextLocked=c.plots.indexOf('locked');
   const q=sale(c);
@@ -455,8 +457,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const editable=activeDesign && activeDesign.assembly.length>0 && !activeDesign.verified &&
     !c.fleet_ids.includes(activeDesign.id) && !c.fleet_snapshots[String(activeDesign.id)] && !layoutIssue(activeDesign.assembly)
     ? activeDesign : undefined;
-  return <main className="min-h-0 flex-1 overflow-auto bg-[#e8edd7] p-2 sm:p-4">
-    <div className="mx-auto max-w-4xl space-y-3">
+  return <main ref={mainPanel} className="min-h-0 flex-1 overflow-auto bg-[#e8edd7] p-2 sm:p-4">
+    <div className="mx-auto flex min-h-full max-w-[1200px] flex-col gap-3">
       <header className="flex items-center gap-2 rounded-2xl bg-[#243c30] p-3 text-[#fff1c6]">
         <div className="mr-auto"><h1 className="text-xl font-black leading-tight">AgriFarma</h1>
           <button className="block text-left text-xs font-bold" onClick={()=>{setNotice('');setSheet('path');}} aria-label={`Level ${rank}, day ${c.day}. Open farm path`}>
@@ -485,14 +487,15 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <p>Your previous lightweight village is available in its original save.</p>
         <button className={button} onClick={onLegacy}>Open previous village</button>
       </section>}
-      <div ref={mapPanel}><FarmMap career={view} selected={selected} placement={placement}
+      <div className="grid gap-3 min-[900px]:grid-cols-[minmax(0,1fr)_240px] min-[900px]:items-start">
+      <div ref={mapPanel} className={'min-w-0 min-[900px]:order-1 '+(placement?'order-1':'order-2')}><FarmMap career={view} selected={selected} placement={placement}
         onPlacementPoint={position=>setPlacement(p=>p?{...p,position}:p)}
         onPlot={i=>{if(!save.conflict && save.available) tapPlot(i);}} onBuilding={slot=>{setBuildingSlot(slot);setSheet('build');}}/></div>
       {placement ? (()=>{
         const moving=placement.movingSlot!==undefined;
         const cost=moving?0:BUILDINGS[placement.kind].cost+placement.modules.reduce((n,m)=>n+(BUILD_MODULES[placement.kind][m]?.cost??0),0);
         const valid=yardValid(placement.position,placement.rotation,view.buildings,Number(c.yard_expansions??0)>0,placement.movingSlot??-1);
-        return <section className={panel+' grid gap-2'} aria-label="Place building on farm">
+        return <section className={panel+' order-2 grid gap-2'} aria-label="Place building on farm">
           <h2 className="text-xl font-black">{moving?'Move':'Place'} {BUILDINGS[placement.kind].name}</h2>
           <p className="text-sm">Tap the yard on the farm to move the preview, or use the arrows.</p>
           <div className="flex flex-wrap gap-2">
@@ -512,10 +515,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button className={button} onClick={()=>{setBuildingSlot(placement.movingSlot??null);setPlacement(null);setSheet('build');}}>Cancel placement</button>
         </section>;
       })() :
-      <section ref={actionPanel} className={panel}>
+      <section ref={actionPanel} className={panel+' order-1 min-w-0 scroll-mb-20 min-[900px]:order-2'}>
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="mr-auto text-xl font-black">{marketAction?'Farm market':`Plot ${selected+1} · ${nice(state)}`}</h2>
-          <button className={button} onClick={()=>setSheet('build')}>Build</button>
           <button className={button} disabled={adBusy || save.conflict || !save.available} onClick={()=>void getHint()}>{adBusy?'Opening ad…':'Hint · ad'}</button>
         </div>
         {!marketAction && state==='empty' && <label className="mt-2 flex items-center gap-2">Seeds
@@ -547,6 +549,14 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         </details>}
         {hint && <p className="mt-2 rounded-lg bg-[#e0e8c8] p-3" role="status">{hint}</p>}
       </section>}
+      </div>
+      {!placement && <FarmDock crates={c.crates} onSelect={destination=>{
+        setNotice('');setHint('');
+        if(destination==='farm') mainPanel.current?.scrollTo({top:0});
+        else if(destination==='build') {setBuildingSlot(null);setSheet('build');}
+        else if(destination==='market') setSheet('market');
+        else openRover();
+      }}/>}
       <dialog ref={dialog} onClose={()=>{setSheet(null);setBuildingSlot(null);}} className="m-auto max-h-[85vh] w-[min(94vw,540px)] overflow-auto rounded-2xl bg-[#f5f0dc] p-5 text-[#203829] backdrop:bg-black/50">
         <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{sheet==='build'?'Farm buildings':sheet==='customize'?'Customize building':sheet==='rover'?'Design a rover':sheet==='program'?'Rover behavior':sheet==='blends'?'Produce workshop':sheet==='market'?'Crop market':sheet==='path'?'Farm path':sheet==='guide'?'Farm guide':sheet==='office'?'Farm office':'Farm menu'}</h2>
           <button className={button} onClick={()=>setSheet(null)}>Close</button></div>
