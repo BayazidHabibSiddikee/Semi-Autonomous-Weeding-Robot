@@ -200,6 +200,7 @@ var blend_library_open := false
 var blend_draft_name := "Farm blend"
 var blend_draft_mix: Array = [1,1,0]
 var blend_draft_pack := "standard"
+var blend_options_open := false
 var blend_draft_label := "forest"
 var quick_sale := false
 var studio_landing := false
@@ -1417,6 +1418,7 @@ func _open_blend_workshop() -> void:
 		return
 	blend_notice = ""
 	blend_library_open = false
+	blend_options_open = false
 	blend_draft_name = career.blend_name
 	blend_draft_mix = career.blend_mix.duplicate()
 	blend_draft_pack = career.blend_pack
@@ -1492,49 +1494,6 @@ func _fill_blend_workshop() -> void:
 		)
 		overlay_body.add_child(library)
 		overlay_body.add_child(_catalog_label("Create a blend · choose at least two crops, up to six crates."))
-		var name_field := LineEdit.new()
-		name_field.placeholder_text = "Name your blend"
-		name_field.max_length = 24
-		name_field.text = blend_draft_name
-		name_field.text_changed.connect(func(value: String) -> void: blend_draft_name = value)
-		overlay_body.add_child(name_field)
-		var pack_row := HBoxContainer.new()
-		overlay_body.add_child(pack_row)
-		for pack in ["standard","branded"]:
-			var option := _button("Standard jar" if pack == "standard" else "Branded jar · +4 coins, +8% value")
-			option.disabled = blend_draft_pack == pack
-			option.pressed.connect(func() -> void:
-				blend_draft_pack = pack
-				_fill_blend_workshop()
-			)
-			pack_row.add_child(option)
-		if blend_draft_pack == "branded":
-			overlay_body.add_child(_catalog_label("Label color"))
-			var colors := HFlowContainer.new()
-			overlay_body.add_child(colors)
-			var group := ButtonGroup.new()
-			for color_id in Career.BLEND_LABELS:
-				var swatch := _button(str(color_id).capitalize())
-				var tint := Color(str(Career.BLEND_LABELS[color_id]))
-				swatch.toggle_mode = true
-				swatch.button_group = group
-				swatch.add_theme_stylebox_override("normal",_style(tint,12))
-				swatch.add_theme_stylebox_override("hover",_style(tint.lightened(0.12),12))
-				swatch.add_theme_stylebox_override("pressed",_style(Color("#edc45e"),12))
-				swatch.add_theme_stylebox_override("hover_pressed",_style(Color("#edc45e"),12))
-				swatch.add_theme_color_override("font_color",Color.WHITE)
-				swatch.add_theme_color_override("font_hover_color",Color.WHITE)
-				swatch.add_theme_color_override("font_pressed_color",Color("#203829"))
-				swatch.add_theme_color_override("font_hover_pressed_color",Color("#203829"))
-				swatch.button_pressed = blend_draft_label == color_id
-				swatch.pressed.connect(func() -> void:
-					blend_draft_label = str(color_id)
-					_fill_blend_workshop()
-					var target := _find_page_button(overlay_body,str(color_id).capitalize())
-					if target != null:
-						target.grab_focus()
-				)
-				colors.add_child(swatch)
 		var suggestion: Array = career.suggest_blend_mix()
 		var demand: Dictionary = career.blend_demand()
 		overlay_body.add_child(_catalog_label("Today's buyers favor %s · up to 12%% extra on base value." % Career.CROP_NAMES[int(demand.crop)]))
@@ -1547,6 +1506,9 @@ func _fill_blend_workshop() -> void:
 				blend_draft_name = _suggest_blend_name(suggestion)
 			blend_notice = "Mix filled from available harvest."
 			_fill_blend_workshop()
+			var target := _find_page_button(overlay_body,"Fill from harvest")
+			if target != null:
+				target.grab_focus()
 		)
 		overlay_body.add_child(fill)
 		var crop_images := ["tomato","beans","rice"]
@@ -1564,20 +1526,80 @@ func _fill_blend_workshop() -> void:
 			label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			row.add_child(label)
 			var less := _button("−")
+			less.name = "BlendRemove%d" % crop
+			less.tooltip_text = "Remove %s" % Career.CROP_NAMES[crop]
 			less.disabled = int(blend_draft_mix[crop]) <= 0
 			less.pressed.connect(func() -> void:
 				blend_draft_mix[crop] = int(blend_draft_mix[crop])-1
 				_fill_blend_workshop()
+				_focus_blend_quantity(crop,false)
 			)
 			row.add_child(less)
 			row.add_child(_catalog_label(str(blend_draft_mix[crop])))
 			var more := _button("+")
+			more.name = "BlendAdd%d" % crop
+			more.tooltip_text = "Add %s" % Career.CROP_NAMES[crop]
 			more.disabled = int(blend_draft_mix[crop]) >= 3 or int(blend_draft_mix[crop]) >= career.blend_available(crop) or _blend_draft_units() >= Career.MAX_BLEND_UNITS
 			more.pressed.connect(func() -> void:
 				blend_draft_mix[crop] = int(blend_draft_mix[crop])+1
 				_fill_blend_workshop()
+				_focus_blend_quantity(crop,true)
 			)
 			row.add_child(more)
+		var name_field := LineEdit.new()
+		name_field.placeholder_text = "Name your blend"
+		name_field.max_length = 24
+		name_field.text = blend_draft_name
+		name_field.text_changed.connect(func(value: String) -> void: blend_draft_name = value)
+		overlay_body.add_child(name_field)
+		var packaging := _button(("Hide packaging" if blend_options_open else "Packaging") + " · " + ("Branded jar" if blend_draft_pack == "branded" else "Standard jar"))
+		packaging.pressed.connect(func() -> void:
+			blend_options_open = not blend_options_open
+			_fill_blend_workshop()
+			var title := ("Hide packaging" if blend_options_open else "Packaging") + " · " + ("Branded jar" if blend_draft_pack == "branded" else "Standard jar")
+			var target := _find_page_button(overlay_body,title)
+			if target != null:
+				target.grab_focus()
+		)
+		overlay_body.add_child(packaging)
+		if blend_options_open:
+			var pack_row := HBoxContainer.new()
+			overlay_body.add_child(pack_row)
+			for pack in ["standard","branded"]:
+				var option := _button("Standard jar" if pack == "standard" else "Branded jar · +4 coins, +8% value")
+				option.disabled = blend_draft_pack == pack
+				option.pressed.connect(func() -> void:
+					blend_draft_pack = pack
+					_fill_blend_workshop()
+				)
+				pack_row.add_child(option)
+			if blend_draft_pack == "branded":
+				overlay_body.add_child(_catalog_label("Label color"))
+				var colors := HFlowContainer.new()
+				overlay_body.add_child(colors)
+				var group := ButtonGroup.new()
+				for color_id in Career.BLEND_LABELS:
+					var swatch := _button(str(color_id).capitalize())
+					var tint := Color(str(Career.BLEND_LABELS[color_id]))
+					swatch.toggle_mode = true
+					swatch.button_group = group
+					swatch.add_theme_stylebox_override("normal",_style(tint,12))
+					swatch.add_theme_stylebox_override("hover",_style(tint.lightened(0.12),12))
+					swatch.add_theme_stylebox_override("pressed",_style(Color("#edc45e"),12))
+					swatch.add_theme_stylebox_override("hover_pressed",_style(Color("#edc45e"),12))
+					swatch.add_theme_color_override("font_color",Color.WHITE)
+					swatch.add_theme_color_override("font_hover_color",Color.WHITE)
+					swatch.add_theme_color_override("font_pressed_color",Color("#203829"))
+					swatch.add_theme_color_override("font_hover_pressed_color",Color("#203829"))
+					swatch.button_pressed = blend_draft_label == color_id
+					swatch.pressed.connect(func() -> void:
+						blend_draft_label = str(color_id)
+						_fill_blend_workshop()
+						var target := _find_page_button(overlay_body,str(color_id).capitalize())
+						if target != null:
+							target.grab_focus()
+					)
+					colors.add_child(swatch)
 		var quote: Dictionary = career.blend_quote(blend_draft_mix,blend_draft_pack)
 		if not quote.is_empty():
 			overlay_body.add_child(_catalog_label("Processing: %d coins · Estimated sale: %d after tax and debt." % [quote.fee,quote.sale.net]))
@@ -1606,6 +1628,13 @@ func _fill_blend_workshop() -> void:
 			overlay_body.add_child(_catalog_label("Storage full. Sell a batch first."))
 	else:
 		overlay_body.add_child(_catalog_label("Build a produce workshop to make new blends."))
+
+func _focus_blend_quantity(crop: int, adding: bool) -> void:
+	var target := overlay_body.find_child(("BlendAdd%d" if adding else "BlendRemove%d") % crop,true,false) as Button
+	if target == null or target.disabled:
+		target = overlay_body.find_child(("BlendRemove%d" if adding else "BlendAdd%d") % crop,true,false) as Button
+	if target != null and not target.disabled:
+		target.grab_focus()
 	if not career.blend_lots.is_empty():
 		overlay_body.add_child(_catalog_label("Finished batches · %d/%d" % [career.blend_lots.size(),Career.MAX_BLEND_LOTS]))
 		for index in range(career.blend_lots.size()):
