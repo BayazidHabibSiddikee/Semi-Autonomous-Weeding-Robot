@@ -2865,13 +2865,33 @@ func _fill_quick_products() -> bool:
 		var quote: Dictionary = option.quote
 		var chosen: bool = mix == blend_draft_mix and process == blend_draft_process
 		selected_card = selected_card or chosen
-		var card := _button("%s%s\n%s · %d coins" % ["✓ " if chosen else "",
-			"Fresh blend" if process == "fresh" else "Milled product",_suggest_blend_name(mix),int(quote.fee)])
+		var card := _button("")
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.add_theme_font_size_override("font_size",15)
+		card.custom_minimum_size.y = 52
+		var content := HBoxContainer.new()
+		content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		content.offset_left = 6
+		content.offset_right = -6
+		content.alignment = BoxContainer.ALIGNMENT_CENTER
+		content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card.add_child(content)
+		var jar_space := Control.new()
+		jar_space.custom_minimum_size = Vector2(32,42)
+		jar_space.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		content.add_child(jar_space)
+		var jar := _blend_jar(mix,blend_draft_pack,blend_draft_label,"",process)
+		jar.scale = Vector2.ONE * 0.48
+		jar_space.add_child(jar)
+		var caption := Label.new()
+		caption.text = ("Fresh blend" if process == "fresh" else "Milled") + "\n%d coins" % int(quote.fee)
+		caption.add_theme_font_size_override("font_size",14)
+		caption.add_theme_color_override("font_color",Color("#203829"))
+		caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		content.add_child(caption)
 		if chosen:
 			card.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		card.tooltip_text = "Estimated sale %d coins · %s%d compared with selling crops raw" % [int(quote.sale.net),"+" if int(quote.extra_value) >= 0 else "−",absi(int(quote.extra_value))]
+		card.tooltip_text = "%s · Estimated sale %d coins · %s%d compared with selling crops raw" % [_suggest_blend_name(mix),int(quote.sale.net),"+" if int(quote.extra_value) >= 0 else "−",absi(int(quote.extra_value))]
 		card.pressed.connect(func() -> void:
 			blend_draft_mix = mix.duplicate()
 			blend_draft_process = process
@@ -3211,9 +3231,15 @@ func _fill_blend_workshop() -> void:
 			)
 			overlay_body.add_child(quick_name)
 		if not blend_choices_open:
-			# Let players create a recipe directly on the product card.
 			if not blend_design_open:
-				_add_blend_ingredients(true)
+				var quick_mix := _button("Hide mix" if blend_mix_open else "Edit mix")
+				quick_mix.pressed.connect(func() -> void:
+					blend_mix_open = not blend_mix_open
+					_fill_blend_workshop()
+				)
+				overlay_body.add_child(quick_mix)
+				if blend_mix_open:
+					_add_blend_ingredients(true)
 			else:
 				var ingredients_button := _button("Hide ingredients" if blend_mix_open else "Edit ingredients")
 				ingredients_button.pressed.connect(func() -> void:
@@ -3221,10 +3247,10 @@ func _fill_blend_workshop() -> void:
 					_fill_blend_workshop()
 				)
 				overlay_body.add_child(ingredients_button)
-			var edit := _button("Done with options" if blend_design_open else "More product options")
+			var edit := _button("Simple view" if blend_design_open else "More product options")
 			edit.pressed.connect(func() -> void:
 				blend_design_open = not blend_design_open
-				blend_mix_open = false
+				blend_mix_open = blend_design_open
 				blend_customize_open = false
 				blend_options_open = false
 				blend_run_options_open = false
