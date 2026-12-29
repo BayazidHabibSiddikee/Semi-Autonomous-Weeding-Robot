@@ -16,6 +16,9 @@ const HUD_RAIN := preload("res://assets/ui-rain.svg")
 const TASK_WATER := preload("res://assets/task-water.svg")
 const TASK_HARVEST := preload("res://assets/task-harvest.svg")
 const TASK_PRODUCT := preload("res://assets/task-product.svg")
+const TASK_SILO := preload("res://assets/task-silo.svg")
+const BUILD_BADGE_OFFSET := Vector3(0.96,0.78,0.84)
+const BUILD_BADGES := {"irrigation":TASK_WATER,"harvest":TASK_HARVEST,"workshop":TASK_PRODUCT,"silo":TASK_SILO}
 const TASK_BADGE_OFFSET := Vector3(1.02,0.88,0.88)
 const PRODUCT_BADGE_HEIGHT := 2.18
 const FITTING_ICONS := {
@@ -4400,6 +4403,22 @@ func _ground_at(screen: Vector2) -> Variant:
 	return Plane(Vector3.UP,0).intersects_ray(camera.project_ray_origin(screen),camera.project_ray_normal(screen))
 
 func _building_at_screen(screen: Vector2) -> int:
+	# The small type markers are tappable as well as the building itself.
+	var badge_slot := -1
+	var badge_distance := 19.0
+	for slot in range(Career.BUILD_SLOTS):
+		var model: Node3D = building_models.get(slot)
+		if not is_instance_valid(model) or not model.is_visible_in_tree() or not model.has_node("TypeBadge"):
+			continue
+		var at := model.to_global(BUILD_BADGE_OFFSET)
+		if camera.is_position_behind(at):
+			continue
+		var distance := camera.unproject_position(at).distance_to(screen)
+		if distance < badge_distance:
+			badge_distance = distance
+			badge_slot = slot
+	if badge_slot >= 0:
+		return badge_slot
 	var origin := camera.project_ray_origin(screen)
 	var direction := camera.project_ray_normal(screen)
 	var nearest := INF
@@ -5193,6 +5212,18 @@ func _draw_buildings() -> void:
 			_add_project_bar(int(item.slot),tag.position)
 			continue
 		_add_build_fittings(model,item)
+		# Compact type markers let players identify and select buildings on the map.
+		var kind := str(item.kind)
+		if BUILD_BADGES.has(kind):
+			var type_badge := Sprite3D.new()
+			type_badge.name = "TypeBadge"
+			type_badge.texture = BUILD_BADGES[kind]
+			type_badge.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			type_badge.pixel_size = 0.0075
+			type_badge.shaded = false
+			type_badge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			type_badge.position = BUILD_BADGE_OFFSET
+			model.add_child(type_badge)
 		if str(item.kind) == "workshop" and not displayed_production and not career.blend_jobs.is_empty():
 			displayed_production = true
 			if ready < career.blend_jobs.size():
