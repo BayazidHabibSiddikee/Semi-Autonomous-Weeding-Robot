@@ -22,6 +22,7 @@ export const BUILDINGS = {
 export type BuildingKind = keyof typeof BUILDINGS;
 export type Building = {
   kind: BuildingKind; slot: number; rotation: number; level: number; paint: string;
+  name?: string;
   position?: number[]; modules?: string[]; pending_level?: number; days_left?: number;
   ready_at?: number; project_paid?: number; [key: string]: unknown;
 };
@@ -218,6 +219,9 @@ export function blendQuote(c: FarmCareer, mix: number[],pack:BlendPack='standard
   const gross=pack==='branded'?Math.ceil(base*108/100):base;
   return {units,fee,gross,demand,available:mix.every((n,i)=>blendAvailable(c,i)>=n) && c.crates>=units,...blendSettlement(c,gross)};
 }
+export function cleanBuildingName(value:unknown):string {
+  return typeof value==='string'?Array.from(value,c=>c.charCodeAt(0)<32 || c.charCodeAt(0)===127?' ':c).join('').trim().slice(0,32):'';
+}
 export function finishProjects(c: FarmCareer, now = Date.now()/1000) {
   for (const b of c.buildings) if ((b.days_left ?? 0) > 0 && b.ready_at !== undefined) {
     if (b.ready_at <= now) {
@@ -243,7 +247,8 @@ export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index
   { type: 'offer'; crop: number } | { type: 'cancel' | 'deliver' } |
   { type: 'yard' } |
   { type: 'projectRush'; slot:number; approved:number } | { type: 'projectCancel'; slot:number } |
-  { type: 'build'; kind: BuildingKind; paint: string; modules: string[]; position?: YardPoint; rotation?: number } |
+  { type: 'build'; kind: BuildingKind; paint: string; modules: string[]; position?: YardPoint; rotation?: number; name?:string } |
+  { type: 'nameBuilding'; slot:number; name:string } |
   { type: 'move'; slot: number; position: YardPoint; rotation: number } |
   { type: 'upgrade'; slot: number } |
   { type: 'layout'; name: string; parts: RoverPart[]; editId?: number; copyFrom?:number } |
@@ -623,9 +628,14 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       if (!at || !yardValid(at,rotation,c.buildings,slots>4) ||
         snapYard(...at).some((v,n)=>v!==at[n])) return fail('Choose a clear spot inside the yard.');
       c.coins -= cost;
-      c.buildings.push({kind:action.kind,slot,rotation,level:0,paint:action.paint,modules:action.modules,
+      c.buildings.push({kind:action.kind,slot,rotation,level:0,paint:action.paint,modules:action.modules,name:cleanBuildingName(action.name),
         position:at,pending_level:1,days_left:1,ready_at:Date.now()/1000+60,project_paid:cost});
       message = 'Construction started.'; break;
+    }
+    case 'nameBuilding': {
+      const b=c.buildings.find(x=>x.slot===action.slot);
+      if(!b) return fail('Building not found.');
+      b.name=cleanBuildingName(action.name); message='Building name saved.'; break;
     }
     case 'move': {
       const b=c.buildings.find(x=>x.slot===action.slot), at=action.position;

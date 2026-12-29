@@ -254,6 +254,7 @@ var build_position := Vector2.ZERO
 var yard_grid_meshes: Dictionary = {}
 var build_rotation := 0
 var build_paint := "original"
+var build_name := ""
 var build_moving := false
 var build_source_slot := -1
 var project_poll := 0.0
@@ -2235,7 +2236,8 @@ func _update_hud(note: String = "") -> void:
 			var kind := str(building.kind)
 			var current := int(building.level)
 			var pending := int(building.get("days_left",0)) > 0
-			instruction.text = "%s · Lv %d" % [Career.BUILDINGS[kind].name,current]
+			var title := str(building.get("name",""))
+			instruction.text = "%s · Lv %d" % [title if not title.is_empty() else Career.BUILDINGS[kind].name,current]
 			message.text = _project_clock(selected_building_slot) if pending else career.building_effect(kind,current)
 			if not pending and kind == "workshop" and current > 0:
 				action.text = "Make products"
@@ -2918,6 +2920,18 @@ func _draw_buildings() -> void:
 			building_root.add_child(tag)
 			continue
 		_add_build_fittings(model,item)
+		var building_name := str(item.get("name",""))
+		if not building_name.is_empty():
+			var name_tag := Label3D.new()
+			name_tag.text = building_name
+			name_tag.font_size = 28
+			name_tag.pixel_size = 0.008
+			name_tag.outline_size = 7
+			name_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			name_tag.modulate = Color("#fff1c6")
+			name_tag.outline_modulate = Color("#34432d")
+			name_tag.position = model.position+Vector3.UP*1.55
+			building_root.add_child(name_tag)
 		var level_value := int(item.get("level",1))
 		var pole_mat := Models.material(Color("#74694d"),0.75,0.35)
 		var flag_mat := Models.material(Color("#edc45e") if level_value >= 3 else Color("#6b9b66"),0.8)
@@ -3297,6 +3311,13 @@ func _fill_build_catalog() -> void:
 			card.add_child(effect)
 			var row := HFlowContainer.new()
 			card.add_child(row)
+			var rename := _button("Building name")
+			rename.pressed.connect(func() -> void:
+				var title_name := str(career.buildings[career.slot_building(slot)].get("name",""))
+				_close_workshop()
+				_open_plan_name(title_name,func(title: String) -> String: return career.rename_building(slot,title),false,true)
+			)
+			row.add_child(rename)
 			var move := _button("Move")
 			move.pressed.connect(func() -> void:
 				_close_workshop()
@@ -3523,24 +3544,24 @@ func _open_save_build_plan(slot: int) -> void:
 	var building: Dictionary = career.buildings[index]
 	_open_plan_name(str(Career.BUILDINGS[building.kind].name),func(title: String) -> String: return career.save_build_plan(slot,title))
 
-func _open_plan_name(default_name: String, save_action: Callable, placement: bool = false) -> void:
-	if not _open_panel("Save building plan",placement):
+func _open_plan_name(default_name: String, save_action: Callable, placement: bool = false, naming: bool = false) -> void:
+	if not _open_panel("Building name" if naming else "Save building plan",placement):
 		return
 	if placement and is_instance_valid(build_ui):
 		build_ui.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
 	overlay.anchor_top = 0.35 if portrait else 0.25
 	overlay.anchor_bottom = 0.78 if portrait else 0.72
-	overlay_body.add_child(_catalog_label("Save the parts, finish and rotation for another build. Copies cost the normal build price."))
+	overlay_body.add_child(_catalog_label("Enter a name for this building, or leave it blank for the default." if naming else "Save the parts, finish and rotation for another build. Copies cost the normal build price."))
 	var name_edit := LineEdit.new()
 	name_edit.max_length = 32
 	name_edit.text = default_name
-	name_edit.placeholder_text = "Plan name"
+	name_edit.placeholder_text = "Building name" if naming else "Plan name"
 	overlay_body.add_child(name_edit)
 	var status := _catalog_label("")
 	overlay_body.add_child(status)
 	var commit := func() -> void:
 		var note: String = save_action.call(name_edit.text)
-		if note == "Building plan saved.":
+		if note == "Building plan saved." or note == "Building name saved.":
 			career.save_game()
 			_close_workshop()
 			if placement and is_instance_valid(build_hint):
@@ -3549,7 +3570,7 @@ func _open_plan_name(default_name: String, save_action: Callable, placement: boo
 				_refresh(note)
 		else:
 			status.text = note
-	var save := _button("Save plan")
+	var save := _button("Save name" if naming else "Save plan")
 	save.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	save.pressed.connect(commit)
 	name_edit.text_submitted.connect(func(_value: String) -> void: commit.call())
@@ -3631,7 +3652,9 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_source_slot = source_slot
 	build_rotation = 0
 	build_paint = "original"
+	build_name = ""
 	if not moving and not plan.is_empty() and str(plan.get("kind","")) == kind:
+		build_name = career.clean_building_name(plan.get("name",""))
 		build_parts = plan.modules.duplicate()
 		build_paint = career.clean_build_paint(plan.get("paint","original"))
 		build_rotation = posmod(int(plan.get("rotation",0)),4)
@@ -3695,7 +3718,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_confirm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	build_confirm.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	build_confirm.pressed.connect(func() -> void:
-		var note: String = career.place_building(build_kind,build_slot,build_rotation,build_moving,build_source_slot,build_parts,build_paint,build_position)
+		var note: String = career.place_building(build_kind,build_slot,build_rotation,build_moving,build_source_slot,build_parts,build_paint,build_position,build_name)
 		if note.ends_with("started. It will finish automatically.") or note == "Building moved.":
 			career.save_game()
 			_end_placement(note)
@@ -3762,6 +3785,14 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	)
 	details_row.add_child(paint)
 	if not moving:
+		var name_button := _button("Building name")
+		name_button.pressed.connect(func() -> void:
+			_open_plan_name(build_name,func(title: String) -> String:
+				build_name = career.clean_building_name(title)
+				return "Building name saved."
+			,true,true)
+		)
+		details_row.add_child(name_button)
 		var save_plan := _button("Save plan")
 		save_plan.pressed.connect(func() -> void:
 			_open_plan_name(str(Career.BUILDINGS[build_kind].name),func(title: String) -> String:

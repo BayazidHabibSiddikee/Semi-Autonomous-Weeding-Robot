@@ -1277,6 +1277,22 @@ func building_quote(kind: String, modules: Variant = "") -> int:
 		total += int(BUILD_MODULES[kind][module].cost)
 	return total
 
+func clean_building_name(value: Variant) -> String:
+	if not value is String:
+		return ""
+	var result := ""
+	for i in range(str(value).length()):
+		var code := str(value).unicode_at(i)
+		result += " " if code < 32 or code == 127 else str(value).substr(i,1)
+	return result.strip_edges().left(32)
+
+func rename_building(slot: int, title: String) -> String:
+	var index := slot_building(slot)
+	if index < 0:
+		return "Building not found."
+	buildings[index].name = clean_building_name(title)
+	return "Building name saved."
+
 func clean_build_paint(value: Variant) -> String:
 	return str(value) if str(value) in BUILD_PAINTS else "original"
 
@@ -1416,7 +1432,7 @@ func available_yard_position(preferred: Vector2, rotation: int, ignore_slot: int
 				distance = d
 	return best
 
-func place_building(kind: String, slot: int, rotation: int, moving: bool, source_slot: int = -1, modules: Variant = "", paint: String = "", position: Variant = null) -> String:
+func place_building(kind: String, slot: int, rotation: int, moving: bool, source_slot: int = -1, modules: Variant = "", paint: String = "", position: Variant = null, title: String = "") -> String:
 	if not BUILDINGS.has(kind) or slot < 0 or slot >= BUILD_SLOTS:
 		return "Choose a valid construction spot."
 	if slot >= open_build_slots():
@@ -1447,6 +1463,7 @@ func place_building(kind: String, slot: int, rotation: int, moving: bool, source
 		return "Need %d more coins." % (total-coins)
 	coins -= total
 	buildings.append({"kind":kind,"slot":slot,"rotation":posmod(rotation,4),"level":0,"paint":clean_build_paint(paint),"position":[at.x,at.y]})
+	buildings.back().name = clean_building_name(title)
 	var fitted := _module_list(modules)
 	if not fitted.is_empty():
 		buildings.back().modules = fitted.duplicate()
@@ -2120,6 +2137,9 @@ func _load_game_paths(paths: Array) -> bool:
 					yard_expansions += 1
 				var current := clampi(int(item.get("level",1)),0,3)
 				var record := {"kind":item.kind,"slot":slot,"rotation":posmod(int(item.get("rotation",0)),4),"level":current,"paint":clean_build_paint(item.get("paint","original"))}
+				var title := clean_building_name(item.get("name",""))
+				if not title.is_empty():
+					record.name = title
 				var saved_pos: Variant = item.get("position")
 				if saved_pos is Array and saved_pos.size() == 2:
 					var at := Vector2(float(saved_pos[0]),float(saved_pos[1]))
