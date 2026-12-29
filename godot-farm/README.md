@@ -178,3 +178,7 @@ A matching verified design can be made for the buyer for the quoted cost.
 The quote shows tax and profit; advance the day to receive the sale proceeds.
 Only one production order can run at a time. The accepted name and payout
 are saved with the order even if the design is edited later.
+
+Rover frames, wheel treads, sensors and tools use shared procedural meshes
+in the workshop, on the farm and during drive tests. Each part type is cached
+once and reused across machines.

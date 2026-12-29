@@ -2,6 +2,7 @@ extends Node3D
 ## Playable local farm career. Scene geometry is rebuilt only when state changes.
 
 const Models := preload("res://farm_models.gd")
+const RoverParts := preload("res://rover_parts.gd")
 const Career := preload("res://farm_state.gd")
 const Buildings := preload("res://farm_buildings.gd")
 const Sensors := preload("res://farm_sensors.gd")
@@ -2378,7 +2379,7 @@ func _build_model_preview(parent: Container) -> void:
 	picture.mouse_filter = Control.MOUSE_FILTER_STOP
 	picture.gui_input.connect(func(event: InputEvent) -> void: _preview_input(event,picture))
 	preview_view = SubViewport.new()
-	preview_view.size = Vector2i(320,180)
+	preview_view.size = Vector2i(400,225)
 	preview_view.own_world_3d = true
 	preview_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	picture.add_child(preview_view)
@@ -2545,7 +2546,7 @@ func _refresh_model_preview() -> void:
 		var at := _snap_position(slot)
 		extent = maxf(extent,Vector2(at.x,at.z).length()+0.12)
 	if is_instance_valid(preview_camera):
-		preview_camera.size = maxf(0.85,extent*2.15)
+		preview_camera.size = maxf(0.72,extent*1.8)
 	preview_pivot.rotation.y = preview_angle
 	preview_view.render_target_update_mode = SubViewport.UPDATE_ONCE
 
@@ -3781,47 +3782,23 @@ func _clear_pointer() -> void:
 	dragging_building = false
 
 func _rover_visual(parent: Node3D, supplied_parts: Array = []) -> void:
-	var timber := Models.material(Color("#8f6039"),0.87)
-	var steel := Models.material(Color("#78868b"),0.55,0.7)
-	var rubber := Models.material(Color("#252b29"),0.95)
-	var lens := Models.material(Color("#244859"),0.23,0.4)
 	var parts: Array = supplied_parts if not supplied_parts.is_empty() else career.assembly
 	for part in parts:
 		var at := Vector3((int(part.x)-2)*0.28,0,(int(part.z)-1)*0.28)
-		match part.category:
-			"frame":
-				Models.box(parent,Vector3(0.265,0.18,0.265),at,timber if int(part.choice) == 0 else steel)
-			"drive":
-				var width := 0.10 if int(part.choice) == 0 else 0.19
-				var wheel := Models.cylinder(parent,0.14,width,at+Vector3(0,-0.15,0),rubber)
-				wheel.rotation.x = PI/2
-				var hub := Models.cylinder(wheel,0.06,width+0.012,Vector3.ZERO,steel)
-				Models.box(wheel,Vector3(0.17,0.015,0.025),Vector3(0,width*0.5+0.008,0),steel)
-				if parent is RigidBody3D:
-					wheel_instances.append(wheel)
-				elif parent == work_rover:
-					work_wheels.append(wheel)
-			"tool":
-				var choice := int(part.choice)
-				var colors := [Color("#388d9c"),Color("#d69b39"),Color("#69904b")]
-				var tool_color := Models.material(colors[choice],0.55,0.35)
-				Models.box(parent,Vector3(0.14,0.09,0.13),at+Vector3(-0.16,0.08,0),tool_color)
-				if choice == 0:
-					Models.cylinder(parent,0.035,0.16,at+Vector3(-0.23,0.10,0),steel).rotation.z = PI/2
-				elif choice == 1:
-					for side in [-1,1]:
-						Models.box(parent,Vector3(0.14,0.035,0.035),at+Vector3(-0.25,0.08,side*0.065),steel)
-				else:
-					Models.box(parent,Vector3(0.18,0.16,0.19),at+Vector3(-0.12,0.18,0),tool_color)
-					Models.box(parent,Vector3(0.20,0.025,0.21),at+Vector3(-0.12,0.27,0),steel)
-					Models.cylinder(parent,0.035,0.12,at+Vector3(-0.22,0.05,0),steel)
-			"sensor":
-				if int(part.choice) == 0:
-					Models.box(parent,Vector3(0.18,0.15,0.20),at+Vector3(0,0.16,0),steel)
-					Models.box(parent,Vector3(0.025,0.09,0.13),at+Vector3(0.10,0.16,0),lens)
-				else:
-					Models.cylinder(parent,0.045,0.18,at+Vector3(0,0.17,0),steel)
-					Models.cylinder(parent,0.105,0.09,at+Vector3(0,0.28,0),lens)
+		if part.category == "drive":
+			for frame in parts:
+				if frame.category == "frame" and int(frame.x) == int(part.x) and abs(int(frame.z)-int(part.z)) == 1:
+					var side := signi(int(frame.z)-int(part.z))
+					RoverParts.instance(parent,"axle",0,at+Vector3(0,-0.11,side*0.14))
+					break
+			var wheel := RoverParts.instance(parent,"drive",int(part.choice),at+Vector3(0,-0.15,0))
+			wheel.rotation.x = PI/2
+			if parent is RigidBody3D:
+				wheel_instances.append(wheel)
+			elif parent == work_rover:
+				work_wheels.append(wheel)
+		else:
+			RoverParts.instance(parent,str(part.category),int(part.choice),at)
 
 func _fleet_park(index: int) -> Vector3:
 	return ROVER_PARK + Vector3.RIGHT * FLEET_SPACING * index
