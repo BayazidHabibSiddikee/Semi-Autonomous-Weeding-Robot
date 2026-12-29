@@ -15,12 +15,13 @@ export default function BuildingPartPicker({kind,parts,disabled,onToggle}: {
       {Object.entries(BUILD_MODULES[kind]).map(([id,spec])=>{
         const active=parts.includes(id);
         return <button key={id} type="button" aria-pressed={active} disabled={disabled || (!active && parts.length>=2)}
-          className={'flex min-h-12 items-center gap-1 rounded-xl border-2 px-2 py-1 text-left text-sm disabled:opacity-50 '+
+          className={'flex min-h-16 items-start gap-1 rounded-xl border-2 px-2 py-2 text-left text-sm disabled:opacity-50 '+
             (active?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
           onClick={()=>onToggle(id)}>
           <svg viewBox="-20 -18 40 36" className="h-9 w-9 shrink-0" aria-hidden="true"><ModuleMark module={id}/></svg>
           <span className="min-w-0"><strong className="block leading-tight">{ft(spec.name)}</strong>
-            <span className="text-xs">{active?ft('Added'):`+${spec.cost} ${ft('coins')}`}</span></span>
+            <span className="block text-xs">{active?ft('Added'):`+${spec.cost} ${ft('coins')}`}</span>
+            <span className="mt-1 block text-xs text-[#536444]">{ft(spec.effect)}</span></span>
         </button>;
       })}
     </div>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BUILDINGS, BUILD_EFFECTS, type BuildingKind } from '../game/sharedFarm';
 import { BUILD_MODULES } from '../game/buildingCatalog';
 import { useFarmText } from '../i18n/farmText';
@@ -18,14 +18,25 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,disabl
   const ft=useFarmText();
   const [draft,setDraft]=useState<Draft|null>(null);
   const [name,setName]=useState('');
+  const heading=useRef<HTMLHeadingElement>(null);
+  const returnKind=useRef<BuildingKind|null>(null);
+  const cards=useRef<Partial<Record<BuildingKind,HTMLButtonElement>>>({});
+  useEffect(()=>{
+    if(draft) heading.current?.focus();
+    else if(returnKind.current) {
+      cards.current[returnKind.current]?.focus();
+      returnKind.current=null;
+    }
+  },[draft?.kind]);
   if(!draft) return <section className="grid gap-2" aria-label={ft('New building')}>
     <h3 className="text-lg font-black">{ft('Choose a building')}</h3>
     <div className="grid grid-cols-2 gap-2">
       {kinds.map(kind=><article key={kind}
         className="flex min-w-0 flex-col rounded-2xl border-2 border-[#b9c99c] bg-[#fff8e2] p-2">
-        <button type="button" disabled={disabled || farmLevel<BUILDINGS[kind].level || coins<BUILDINGS[kind].cost}
+        <button type="button" ref={el=>{if(el) cards.current[kind]=el;else delete cards.current[kind];}}
+          disabled={disabled || farmLevel<BUILDINGS[kind].level || coins<BUILDINGS[kind].cost}
           className="flex flex-1 flex-col items-stretch justify-start rounded-xl text-left"
-          onClick={()=>onPlace({kind,paint:'original',modules:[],rotation:0},'')}>
+          onClick={()=>{setDraft({kind,paint:'original',modules:[],rotation:0});setName('');}}>
           <svg viewBox="-36 -48 72 74" className="mx-auto h-24 w-full rounded-xl bg-[#dce8bc]" aria-hidden="true">
             <BuildingArt kind={kind}/>
           </svg>
@@ -35,41 +46,38 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,disabl
             ?`${ft('Unlock at level')} ${BUILDINGS[kind].level}`: `${ft(`${BUILDINGS[kind].cost} coins`)} · →`}</span>
           {kind===suggested && farmLevel>=BUILDINGS[kind].level && <span className="text-xs font-bold text-[#36543a]">{ft('Suggested')}</span>}
         </button>
-        <button type="button" disabled={disabled || farmLevel<BUILDINGS[kind].level}
-          className="mt-2 min-h-10 rounded-lg bg-[#e0e8c8] px-2 text-sm font-bold disabled:opacity-45"
-          onClick={()=>{setDraft({kind,paint:'original',modules:[],rotation:0});setName('');}}>
-          {ft('Customize')}
-        </button>
       </article>)}
     </div>
     {!kinds.length && <p className="text-sm">{ft('Farm buildings unlock at level 2.')}</p>}
   </section>;
   const specs=BUILD_MODULES[draft.kind];
   const total=BUILDINGS[draft.kind].cost+draft.modules.reduce((sum,id)=>sum+specs[id].cost,0);
+  let remaining=coins-BUILDINGS[draft.kind].cost;
+  const suggestedParts:string[]=[];
+  for(const [id,spec] of Object.entries(specs)) if(spec.cost<=remaining && suggestedParts.length<2) {
+    suggestedParts.push(id);remaining-=spec.cost;
+  }
+  const matchesSuggestion=draft.modules.length===suggestedParts.length && suggestedParts.every(id=>draft.modules.includes(id));
   return <section className="grid gap-3" aria-label={ft('Design building')}>
-    <button type="button" className={control+' justify-self-start'} onClick={()=>setDraft(null)}>← {ft('Buildings')}</button>
+    <button type="button" className={control+' justify-self-start'} onClick={()=>{returnKind.current=draft.kind;setDraft(null);}}>← {ft('Buildings')}</button>
     <div className="flex items-center gap-3">
       <svg viewBox="-50 -56 100 86" className="h-24 w-28 shrink-0 rounded-xl bg-[#dce8bc]" role="img" aria-label={ft('Building preview')}>
         <BuildingArt kind={draft.kind} paint={draft.paint} modules={draft.modules}/>
       </svg>
-      <div><h3 className="text-xl font-black">{ft(BUILDINGS[draft.kind].name)}</h3>
+      <div><h3 ref={heading} tabIndex={-1} className="text-xl font-black">{ft(BUILDINGS[draft.kind].name)}</h3>
         <p className="text-sm">{ft(BUILD_EFFECTS[draft.kind][0])}</p></div>
     </div>
-    <details className="rounded-xl bg-[#e0e8c8] p-3">
-      <summary className="cursor-pointer font-bold">{ft('Add parts')} · {draft.modules.length}/2</summary>
-      <div className="mt-3 grid gap-3">
+    <section className="grid gap-3 rounded-xl bg-[#e0e8c8] p-3">
+      <h4 className="font-black">{ft('Add parts')} · {draft.modules.length}/2</h4>
+      <div className="grid gap-3">
+        {suggestedParts.length>0 && <button type="button" className={control} disabled={disabled || matchesSuggestion}
+          onClick={()=>setDraft({...draft,modules:suggestedParts})}>
+          {ft('Suggested')} · {ft(`${BUILDINGS[draft.kind].cost+suggestedParts.reduce((n,id)=>n+specs[id].cost,0)} coins`)}
+        </button>}
         <BuildingPartPicker kind={draft.kind} parts={draft.modules} disabled={disabled}
           onToggle={id=>setDraft(d=>d?{...d,modules:d.modules.includes(id)?d.modules.filter(m=>m!==id):[...d.modules,id]}:d)}/>
-        <button type="button" className={control} disabled={disabled} onClick={()=>{
-          let remaining=coins-BUILDINGS[draft.kind].cost;
-          const modules:string[]=[];
-          for(const [id,spec] of Object.entries(specs)) if(spec.cost<=remaining && modules.length<2) {
-            modules.push(id);remaining-=spec.cost;
-          }
-          setDraft({...draft,modules});
-        }}>{ft('Fit affordable parts')}</button>
       </div>
-    </details>
+    </section>
     <details className="rounded-xl bg-[#e0e8c8] p-3">
       <summary className="cursor-pointer font-bold">{ft('Finish and name')}</summary>
       <div className="mt-3 grid gap-3">
