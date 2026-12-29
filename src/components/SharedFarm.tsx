@@ -37,8 +37,9 @@ const button = 'min-h-11 rounded-xl bg-[#e5e9d6] px-4 py-2 font-bold text-[#2038
 const primary = button + ' !bg-[#edc45e]';
 const panel = 'rounded-2xl border border-[#c3d0ab] bg-[#f5f0dc] p-4 text-[#203829]';
 const nice = (s: string) => s[0].toUpperCase()+s.slice(1);
-function Interactive({x,y,label,onClick,onFocus,children}: {x:number;y:number;label:string;onClick:()=>void;onFocus?:()=>void;children:React.ReactNode}) {
+function Interactive({x,y,label,onClick,onFocus,pressed,children}: {x:number;y:number;label:string;onClick:()=>void;onFocus?:()=>void;pressed?:boolean;children:React.ReactNode}) {
   return <g transform={`translate(${x} ${y})`} role="button" tabIndex={0} aria-label={label}
+    aria-pressed={pressed}
     onClick={onClick} onFocus={onFocus} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onClick();}}}
     style={{cursor:'pointer'}}>{children}</g>;
 }
@@ -138,8 +139,10 @@ function Tree({x,y,scale=1}: {x:number;y:number;scale?:number}) {
     </g>
   </g>;
 }
-function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}: {career:FarmCareer;selected:number;
-  onPlot:(i:number)=>void;onBuilding:(i:number)=>void;placement:Placement|null;onPlacementPoint:(p:YardPoint)=>void}) {
+type BrushSelection={work:FarmWork;indices:number[]};
+function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint,brush,brushPan,onBrushPlot}: {career:FarmCareer;selected:number;
+  onPlot:(i:number)=>void;onBuilding:(i:number)=>void;placement:Placement|null;onPlacementPoint:(p:YardPoint)=>void;
+  brush:BrushSelection|null;brushPan:boolean;onBrushPlot:(i:number,add:boolean)=>void}) {
   const [camera,setCamera]=useState(()=>homeCamera(620,350));
   const [compact,setCompact]=useState(false);
   const [viewportHeight,setViewportHeight]=useState(()=>window.innerHeight);
@@ -157,6 +160,7 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
   const svg=useRef<SVGSVGElement>(null);
   const pointers=useRef(new Map<number,{x:number;y:number}>());
   const pointerStart=useRef({x:0,y:0});
+  const brushGesture=useRef<{seen:Set<number>;add:boolean|null;x:number;y:number}|null>(null);
   const dragged=useRef(false);
   const {zoom,cx,cy}=camera, w=width/zoom;
   const placing=!!placement;
@@ -177,6 +181,19 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
     const raw:[number,number]=compact?[(p.x-160)/.73+200,p.y-5]:[p.x,p.y];
     const [x,z]=mapYardPosition(raw);
     onPlacementPoint(snapYard(x,z));
+  }
+  function brushAt(el:SVGSVGElement,clientX:number,clientY:number) {
+    const gesture=brushGesture.current, matrix=el.getScreenCTM();
+    if(!gesture || !brush || !matrix) return;
+    const p=new DOMPoint(clientX,clientY).matrixTransform(matrix.inverse());
+    for(let i=0;i<career.plots.length;i++) {
+      const [x,y]=plotPosition(i);
+      if(Math.abs(p.x-x)/47+Math.abs(p.y-y)/23>1.18 || gesture.seen.has(i) ||
+        career.plots[i]!=={plant:'empty',water:'planted',harvest:'ripe'}[brush.work]) continue;
+      gesture.seen.add(i);
+      if(gesture.add===null) gesture.add=!brush.indices.includes(i);
+      onBrushPlot(i,gesture.add);break;
+    }
   }
   function zoomBy(factor:number) {
     setCamera(c=>{const [x,y]=plotPosition(selected);
@@ -227,13 +244,22 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
   },[zoom,width,height,canvasHeight]);
   return <section ref={container} className="relative overflow-hidden rounded-2xl border border-[#78945f] bg-[#a9c58a]">
     <svg ref={svg} viewBox={`${cx-w/2} ${visibleCy-h/2} ${w} ${h}`} className="block w-full" aria-label="Farm map"
-      style={{aspectRatio:`${width} / ${canvasHeight}`,maxHeight:placing?'min(48vh, 420px)':undefined,touchAction:placing || zoom>homeZoom?'none':'pan-y'}}
+      style={{aspectRatio:`${width} / ${canvasHeight}`,maxHeight:placing?'min(48vh, 420px)':undefined,touchAction:placing || brush || zoom>homeZoom?'none':'pan-y'}}
       onPointerDown={e=>{
+        if(brush && !brushPan) {
+          brushGesture.current={seen:new Set(),add:null,x:e.clientX,y:e.clientY};
+          e.currentTarget.setPointerCapture(e.pointerId);brushAt(e.currentTarget,e.clientX,e.clientY);return;
+        }
         if(!pointers.current.size) {dragged.current=false;pointerStart.current={x:e.clientX,y:e.clientY};}
         pointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
         if(placing) e.currentTarget.setPointerCapture(e.pointerId);
       }}
       onPointerMove={e=>{
+        if(brush && !brushPan && brushGesture.current) {
+          const g=brushGesture.current, dx=e.clientX-g.x,dy=e.clientY-g.y, steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/10));
+          for(let n=1;n<=steps;n++) brushAt(e.currentTarget,g.x+dx*n/steps,g.y+dy*n/steps);
+          g.x=e.clientX;g.y=e.clientY;return;
+        }
         const old=pointers.current.get(e.pointerId); if(!old) return;
         const before=[...pointers.current.values()];
         pointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
@@ -252,10 +278,11 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
           if(start>4) setCamera(c=>cameraAt(c.zoom*end/start,c.cx,c.cy,width,height));
         } else if(before.length===1) setCamera(c=>cameraAt(c.zoom,c.cx-dx/r.width*width/c.zoom,c.cy-dy/r.height*canvasHeight/c.zoom,width,height));
       }}
-      onPointerUp={e=>{pointers.current.delete(e.pointerId);}}
-      onPointerCancel={e=>{pointers.current.delete(e.pointerId);}}
+      onPointerUp={e=>{brushGesture.current=null;pointers.current.delete(e.pointerId);}}
+      onPointerCancel={e=>{brushGesture.current=null;pointers.current.delete(e.pointerId);}}
       onPointerLeave={e=>{if(!e.currentTarget.hasPointerCapture(e.pointerId)) pointers.current.delete(e.pointerId);}}
       onClickCapture={e=>{
+        if(brush && e.detail!==0) {e.preventDefault();e.stopPropagation();return;}
         if(dragged.current){e.preventDefault();e.stopPropagation();dragged.current=false;return;}
         if(!placement) return;
         e.preventDefault();e.stopPropagation();
@@ -343,8 +370,8 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
           height={17+(i%3)*2} preserveAspectRatio="xMidYMax meet"/>}
       </g>;
       return <Interactive key={i} x={x} y={y}
-        label={`Plot ${i+1}: ${state}`} onClick={()=>onPlot(i)} onFocus={()=>focusAt(x,y)}>
-        <g key={state} className="farm-plot-change"><Plot state={state} selected={selected===i} crop={career.plot_crops[i]} expandable={i===career.plots.indexOf('locked')}/></g>
+        label={`Plot ${i+1}: ${state}`} pressed={brush?brush.indices.includes(i):selected===i} onClick={()=>onPlot(i)} onFocus={()=>focusAt(x,y)}>
+        <g key={state} className="farm-plot-change"><Plot state={state} selected={brush?brush.indices.includes(i):selected===i} crop={career.plot_crops[i]} expandable={i===career.plots.indexOf('locked')}/></g>
         {state!=='locked' && <g pointerEvents="none"><circle cy="25" r="8" fill="#304936" stroke="#e4c875" strokeWidth="1.5"/>
           <text y="29" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#fff7d9">{i+1}</text></g>}
       </Interactive>;
@@ -382,6 +409,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [save,setSave]=useState(readShared);
   const [selected,setSelected]=useState(()=>recommended(save.data,0));
   const [manualPlot,setManualPlot]=useState(false);
+  const [brush,setBrush]=useState<BrushSelection|null>(null);
+  const [brushPan,setBrushPan]=useState(false);
   const [sheet,setSheet]=useState<'build'|'customize'|'rover'|'library'|'program'|'blends'|'market'|'seeds'|'path'|'office'|'guide'|'menu'|null>(null);
   const [roverSource,setRoverSource]=useState<{id:number;copy:boolean}|null>(null);
   const [programId,setProgramId]=useState<number|undefined>();
@@ -558,6 +587,15 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     if(c.plots[i]==='ripe') {act({type:'harvest',index:i});return;}
     if(i===selected && c.plots[i]==='empty' && !save.conflict && save.available) act({type:'plant',index:i});
   }
+  const brushState={plant:'empty',water:'planted',harvest:'ripe'} as const;
+  const brushWorks=(['harvest','water','plant'] as FarmWork[]).filter(work=>c.plots.filter(p=>p===brushState[work]).length>=2);
+  function brushPlot(i:number,add?:boolean) {
+    setBrush(b=>{
+      if(!b || c.plots[i]!==brushState[b.work]) return b;
+      const include=add??!b.indices.includes(i);
+      return {...b,indices:include?[...new Set([...b.indices,i])]:b.indices.filter(n=>n!==i)};
+    });
+  }
   const disabled = !save.available || save.conflict || (!stranded && (
     (action.type==='plant' && c.coins<seedCost) ||
     (action.type==='expand' && (c.coins<PLOT_COSTS[selected] || level(c)<PLOT_LEVELS[selected] || c.sales<1))));
@@ -626,9 +664,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <p>Your previous lightweight village is available in its original save.</p>
         <button className={button} onClick={onLegacy}>Open previous village</button>
       </section>}
-      <div ref={mapPanel} className="min-w-0"><FarmMap career={view} selected={selected} placement={placement}
+      <div ref={mapPanel} className="min-w-0"><FarmMap career={view} selected={selected} placement={placement} brush={brush} brushPan={brushPan}
+        onBrushPlot={brushPlot}
         onPlacementPoint={position=>setPlacement(p=>p?{...p,position}:p)}
-        onPlot={i=>{if(!save.conflict && save.available) tapPlot(i);}} onBuilding={slot=>{setBuildingSlot(slot);setSheet('build');}}/></div>
+        onPlot={i=>{if(brush) {if(!brushPan) brushPlot(i);} else if(!save.conflict && save.available) tapPlot(i);}} onBuilding={slot=>{if(!brush){setBuildingSlot(slot);setSheet('build');}}}/></div>
       {view.buildings.some(b=>(b.days_left??0)>0) && <section aria-label="Construction projects" className="grid gap-1 rounded-xl bg-[#dce8bc] p-2">
         <h2 className="text-sm font-black">Building projects</h2>
         <div className="flex gap-2 overflow-x-auto">
@@ -689,6 +728,30 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </details>}
           <button data-placement-cancel className="justify-self-start text-sm font-bold underline" onClick={()=>{setBuildingSlot(placement.movingSlot??null);setPlacement(null);setSheet('build');}}>Cancel</button>
         </section>;
+      })() : brush ? (()=>{
+        const plan=workPlan(c,brush.work,brush.indices);
+        const cost=brush.work==='plant'?brush.indices.reduce((sum,i)=>sum+(seedQuote(c,i)?.cost??0),0):0;
+        const available=c.plots.flatMap((p,i)=>p===brushState[brush.work]?[i]:[]);
+        return <section className="grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg" aria-label="Select farm plots">
+          <h2 className="text-lg font-black">{ft('Choose plots')}</h2>
+          <div className="flex gap-1">{(['plant','water','harvest'] as FarmWork[]).map(work=><button key={work}
+            data-gamepad-initial-focus={brush.work===work?'':undefined} aria-pressed={brush.work===work}
+            className={(brush.work===work?primary:button)+' flex-1'} disabled={!c.plots.includes(brushState[work])}
+            onClick={()=>setBrush({work,indices:[]})}>{ft(nice(work))}</button>)}</div>
+          <p className="text-sm">{ft(brushPan?'Drag the map to reach other plots.':'Tap or drag across plots to select them. Drag over selected plots to remove them.')}</p>
+          {brush.work==='plant' && <button className={button} onClick={()=>setSheet('seeds')}>{ft('Seeds')} · {ft(CROPS[c.selected_crop])}</button>}
+          <div className="flex flex-wrap items-center gap-2">
+            <button className={button} aria-pressed={brushPan} onClick={()=>setBrushPan(p=>!p)}>{ft(brushPan?'Select plots':'Move map')}</button>
+            <button className={button} onClick={()=>setBrush(b=>b?{...b,indices:workPlan(c,b.work).indices}:b)}>{ft('Select all')}</button>
+            <button className={button} disabled={!brush.indices.length} onClick={()=>setBrush(b=>b?{...b,indices:[]}:b)}>{ft('Clear')}</button>
+            <span className="text-sm font-bold" role="status">{brush.indices.length}/{available.length} {ft('selected')}</span>
+          </div>
+          <button className={primary} disabled={!brush.indices.length || plan.indices.length!==brush.indices.length || save.conflict || !save.available}
+            onClick={()=>{if(act({type:'work',work:brush.work,indices:brush.indices})) setBrush(null);}}>
+            {ft(`${nice(brush.work)} ${brush.indices.length} plots`)}{cost?` · ${cost} coins`:''}</button>
+          {cost>c.coins && <p role="status" className="text-sm">{ft('Not enough coins for selected plots.')}</p>}
+          <button className="justify-self-start text-sm font-bold underline" onClick={()=>setBrush(null)}>{ft('Cancel')}</button>
+        </section>;
       })() :
       <section ref={actionPanel} className="sticky z-[9] min-w-0 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg"
         style={{bottom:'calc(70px + env(safe-area-inset-bottom, 0px))'}} aria-label="Current farm action">
@@ -703,6 +766,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         {guidePrimary && <button className="mt-1 text-xs font-bold text-[#536444] underline" onClick={()=>setSheet('guide')}>
           {ft(`Farm guide · ${guide+1}/${GUIDE_STEPS.length}`)}
         </button>}
+        {!guidePrimary && level(c)>=2 && brushWorks.length>0 && <button className="mt-2 rounded-lg bg-[#e0e8c8] px-3 py-2 text-sm font-bold"
+          disabled={save.conflict || !save.available} onClick={()=>{
+            setNotice('');setBrushPan(false);setBrush({work:brushWorks[0],indices:[]});
+            window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));
+          }}>{ft('Choose plots')}</button>}
         {state==='empty' && level(c)>=2 && !marketAction && <button className="mt-2 rounded-lg bg-[#e0e8c8] px-3 py-2 text-sm font-bold"
           onClick={()=>{setNotice('');setSheet('seeds');}}>{ft('Seeds')} · {ft(CROPS[c.selected_crop])} ▾</button>}
         {manualPlot && globalAction && !marketAction && <button className="mt-2 rounded-lg bg-[#e0e8c8] px-3 py-2 text-sm font-bold"
@@ -744,7 +812,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </div>
         </details>}
       </section>}
-      {!placement && <FarmDock crates={c.crates} products={c.blend_lots?.length??0} onSelect={destination=>{
+      {!placement && !brush && <FarmDock crates={c.crates} products={c.blend_lots?.length??0} onSelect={destination=>{
         setNotice('');setHint('');
         if(destination==='farm') mainPanel.current?.scrollTo({top:0});
         else if(destination==='build') {setBuildingSlot(null);setSheet('build');}

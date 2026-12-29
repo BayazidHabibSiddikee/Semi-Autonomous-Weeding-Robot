@@ -221,7 +221,7 @@ export function finishProjects(c: FarmCareer, now = Date.now()/1000) {
   }
 }
 export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index: number } |
-  { type: 'work'; work: FarmWork } |
+  { type: 'work'; work: FarmWork; indices?:number[] } |
   { type: 'marketSell'; units: number[] } |
   { type: 'guideVisibility'; hidden: boolean } | { type: 'guideStudio' } |
   { type: 'fit' | 'unfit'; slot: number; module: string } | { type: 'paint'; slot: number; paint: string } |
@@ -265,11 +265,12 @@ export function designVerified(c:FarmCareer,id:number):boolean {
   return !!checkedRover(c.designs.find(d=>d.id===id));
 }
 /** Quote the plots that can be worked now, in map order. Planting never exceeds the balance. */
-export function workPlan(c: FarmCareer, work: FarmWork): { indices: number[]; cost: number } {
+export function workPlan(c: FarmCareer, work: FarmWork, selected?:number[]): { indices: number[]; cost: number } {
   const indices: number[]=[];
   const wanted={plant:'empty',water:'planted',harvest:'ripe'}[work];
   let cost=0;
   for(let i=0;i<c.plots.length;i++) {
+    if(selected && !selected.includes(i)) continue;
     if(c.plots[i]!==wanted) continue;
     const price=work==='plant' ? (rules.crops[c.selected_crop]?.seed ?? Infinity)*rules.yield_units[i] : 0;
     if(cost+price>c.coins) continue;
@@ -480,7 +481,11 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       c.blend_recipes.splice(i,1); message='Recipe removed.'; break;
     case 'work': {
       if (!['plant','water','harvest'].includes(action.work)) return fail('Choose a farm task.');
-      const plan=workPlan(c,action.work);
+      if(action.indices && (!Array.isArray(action.indices) || !action.indices.length ||
+        new Set(action.indices).size!==action.indices.length || action.indices.some(n=>!Number.isInteger(n) || n<0 || n>=c.plots.length)))
+        return fail('Choose valid plots.');
+      const plan=workPlan(c,action.work,action.indices);
+      if(action.indices && plan.indices.length!==action.indices.length) return fail('Selected plots changed or need more coins.');
       if (!plan.indices.length) return fail('No plots are ready for this task.');
       for (const index of plan.indices) {
         const result=applyFarmAction(c,{type:action.work,index});
