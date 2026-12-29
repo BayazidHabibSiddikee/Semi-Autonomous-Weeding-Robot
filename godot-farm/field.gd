@@ -177,6 +177,10 @@ var pinch_active := false
 var bottom_panel: PanelContainer
 var button_row: HBoxContainer
 var action_column: VBoxContainer
+var hud_details_button: Button
+var hud_details_open := false
+var hud_notice_until := 0
+var hud_notice_text := ""
 var hud_fit_tick := 1.0
 var infrastructure := Node3D.new()
 var infrastructure_key := ""
@@ -1563,6 +1567,15 @@ func _create_hud() -> void:
 	instruction.add_theme_font_size_override("font_size",20)
 	instruction.add_theme_color_override("font_color",Color("#203829"))
 	status_row.add_child(instruction)
+	hud_details_button = _button("Info")
+	hud_details_button.add_theme_font_size_override("font_size",15)
+	hud_details_button.tooltip_text = "Show or hide task details"
+	hud_details_button.pressed.connect(func() -> void:
+		hud_details_open = not hud_details_open
+		_update_hud_details()
+		_fit_farm_hud()
+	)
+	status_row.add_child(hud_details_button)
 	single_plot_button = _button("One plot")
 	single_plot_button.add_theme_font_size_override("font_size",15)
 	single_plot_button.tooltip_text = "Work only the selected plot"
@@ -3138,6 +3151,7 @@ func _update_crop_motion(delta: float) -> void:
 func _fit_farm_hud() -> void:
 	if not is_instance_valid(bottom_panel) or not is_instance_valid(action_column) or not is_instance_valid(button_row) or not bottom_panel.visible:
 		return
+	_update_hud_details()
 	var row_needed := false
 	for child in button_row.get_children():
 		if child is Control and child.visible:
@@ -3148,6 +3162,16 @@ func _fit_farm_hud() -> void:
 	var top := -12.0-height
 	if not is_equal_approx(bottom_panel.offset_top,top):
 		bottom_panel.offset_top = top
+
+## Keep the map visible. Details expand on demand and briefly after an action.
+func _update_hud_details() -> void:
+	if not is_instance_valid(message) or not is_instance_valid(hud_details_button):
+		return
+	var contextual := selected_yard_slot >= 0 or selected_building_slot >= 0 or plot_group_mode or driving or farm_working or not pending_hint.is_empty()
+	var notice := Time.get_ticks_msec() < hud_notice_until
+	message.visible = hud_details_open or contextual or notice
+	hud_details_button.visible = not contextual
+	hud_details_button.text = "Less" if hud_details_open else "Info"
 
 func _farm_world_safe_rect(viewport_size: Vector2) -> Rect2:
 	var bottom := bottom_panel.get_global_rect().position.y if is_instance_valid(bottom_panel) and bottom_panel.visible else viewport_size.y
@@ -3448,6 +3472,9 @@ func _lesson_matches_plot(state: String) -> bool:
 	return false
 
 func _update_hud(note: String = "") -> void:
+	if not note.is_empty():
+		hud_notice_text = note
+		hud_notice_until = Time.get_ticks_msec()+3500
 	yard_suggested_kind = ""
 	_update_yard_palette()
 	if is_instance_valid(building_upgrade_button):
@@ -3506,6 +3533,9 @@ func _update_hud(note: String = "") -> void:
 	var crop_label := " · " + str(Career.CROP_NAMES[int(career.plot_crops[selected])]) if state in ["planted","watered","ripe"] else ""
 	instruction.text = "Plot %d  •  %s%s" % [selected+1,state.capitalize(),crop_label]
 	message.text = _plot_tip(state) if _must_sell_crops() or (not career.crop_delivery.is_empty() and note.is_empty()) else (note if not note.is_empty() else (LESSON_NUDGES[career.lesson_step] if show_lesson and _lesson_matches_plot(state) else _plot_tip(state)))
+	if note.is_empty() and Time.get_ticks_msec() < hud_notice_until and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode:
+		message.text = hud_notice_text
+	_update_hud_details()
 	if note.is_empty() and career.weather_for_day(career.day) == Career.RAIN:
 		var tool := 0 if state == "planted" else (1 if state == "ripe" else (2 if state == "empty" else -1))
 		if tool >= 0 and career.deployed_tool(tool) and not _can_rover_work(tool):
