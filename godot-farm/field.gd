@@ -9136,7 +9136,8 @@ func _fill_machine_hub() -> void:
 		)
 		rover_name.focus_exited.connect(career.save_game)
 		workshop_controls.add_child(rover_name)
-		var design := _button("Build from parts")
+		var design := _button("Assemble my own")
+		design.tooltip_text = "Choose each part and its position on the rover."
 		design.pressed.connect(func() -> void:
 			quick_hub = false
 			quick_kit_options = false
@@ -9665,7 +9666,7 @@ func _fill_quick_builder() -> void:
 		workshop_controls.add_child(stats_button)
 		return
 	else:
-		if Career.PARTS[category].size() > 1 and guided_part_choices_open:
+		if Career.PARTS[category].size() > 1:
 			var tradeoff := Label.new()
 			var descriptions := {"frame":"Timber is light; steel carries more load.",
 				"drive":"Wide wheels add grip and torque. Low drag wheels reduce rolling resistance but have less grip.",
@@ -9675,6 +9676,7 @@ func _fill_quick_builder() -> void:
 			tradeoff.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			tradeoff.add_theme_color_override("font_color",Color("#536444"))
 			workshop_controls.add_child(tradeoff)
+			_add_part_choices(category)
 		var cost: int = Career.PARTS[part_category][part_choice].cost
 		if not guided_slots.is_empty():
 			var slot: Vector2i = guided_slots[guided_index]
@@ -9698,15 +9700,6 @@ func _fill_quick_builder() -> void:
 			_attach_guided_part(guided_index)
 		)
 		workshop_controls.add_child(attach)
-		if Career.PARTS[category].size() > 1:
-			var variants := _button("Hide part choices" if guided_part_choices_open else "Change part · %s" % Career.PARTS[category][part_choice].name)
-			variants.pressed.connect(func() -> void:
-				guided_part_choices_open = not guided_part_choices_open
-				_fill_workshop()
-			)
-			workshop_controls.add_child(variants)
-			if guided_part_choices_open:
-				_add_part_choices(category)
 		if career.coins < cost:
 			help.text = "Earn %d more coins by selling crops on the farm." % (cost-career.coins)
 			var back := _button("Return to farm")
