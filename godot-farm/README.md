@@ -78,6 +78,14 @@ current building bonuses, tax and debt repayment; tomorrow's estimate assumes
 those stay the same. Advancing the day still incurs farm expenses. The main
 Sell action sells all crates at today's price.
 
+At level 2, **More → Crop orders** offers deliveries for unlocked crops.
+Accept one to lock its quantity and gross payout until the displayed due day.
+Orders scale with farm level and pay a buyer premium. Deliver from the main
+action once enough matching crates are stored. The market can also sell those
+crates, so it warns when an order is active. Tax and debt are settled on
+delivery; silo bonuses apply to market sales. Canceling or completing an order
+opens new offers the next day. Expired orders carry no penalty.
+
 New careers show an eight step guide from planting to deploying a rover.
 Steps advance when the corresponding action succeeds. Tap the guide to read
 the current step or hide it; Farm office can resume it. Existing saves without

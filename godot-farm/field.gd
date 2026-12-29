@@ -926,6 +926,12 @@ func _open_more() -> void:
 		_open_market()
 	)
 	overlay_body.add_child(market)
+	var orders := _button("Crop orders")
+	orders.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_crop_orders()
+	)
+	overlay_body.add_child(orders)
 
 	if not _batch_action().is_empty():
 		var single := _button("Work plot %d only" % (selected+1))
@@ -972,6 +978,14 @@ func _open_market() -> void:
 func _fill_market() -> void:
 	_clear(overlay_body)
 	overlay_body.add_child(_catalog_label("%s · Day %d. Prices follow a repeating game cycle." % [career.region,career.day]))
+	var orders := _button("Crop delivery orders")
+	orders.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_crop_orders()
+	)
+	overlay_body.add_child(orders)
+	if career.holding_delivery():
+		overlay_body.add_child(_catalog_label("Market sales use your stored order crops too. Deliver the order first to keep its premium."))
 	var total: Dictionary = career.sale_quote()
 	if int(total.count) > 0:
 		var sell_all := _button("Sell all · %d coins" % int(total.net))
@@ -1011,6 +1025,77 @@ func _sell_from_market(crop: int = -1) -> void:
 		var first := _find_page_button(overlay_body,"")
 		if first != null:
 			first.grab_focus()
+
+func _open_crop_orders() -> void:
+	if not _open_panel("Crop delivery orders"):
+		return
+	if career.level() < 2:
+		overlay_body.add_child(_catalog_label("Reach farm level 2 to accept crop orders. Sell harvests to level up."))
+		return
+	if not career.crop_delivery.is_empty():
+		var order: Dictionary = career.crop_delivery
+		var crop := int(order.crop)
+		var quote: Dictionary = career.settle_sale(int(order.gross),int(order.units))
+		overlay_body.add_child(_catalog_label("%s · %d/%d crates · due day %d" % [Career.CROP_NAMES[crop],career.delivery_stock(),int(order.units),int(order.due)]))
+		overlay_body.add_child(_catalog_label("Locked price: %d gross · %d tax · %d debt · %d coins to receive." % [int(quote.gross),int(quote.tax),int(quote.repayment),int(quote.net)]))
+		var deliver := _button("Deliver order · %d coins" % int(quote.net))
+		deliver.disabled = not career.delivery_ready()
+		deliver.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		deliver.pressed.connect(func() -> void:
+			_close_workshop()
+			_complete_crop_delivery()
+		)
+		overlay_body.add_child(deliver)
+		var seeds := _button("Choose %s seeds" % Career.CROP_NAMES[crop])
+		seeds.pressed.connect(func() -> void:
+			career.select_crop(crop)
+			career.save_game()
+			_close_workshop()
+			_focus_next_task()
+			_refresh("Selected %s seeds." % Career.CROP_NAMES[crop])
+		)
+		overlay_body.add_child(seeds)
+		var cancel := _button("Cancel order")
+		cancel.pressed.connect(func() -> void:
+			var note: String = career.cancel_crop_delivery()
+			career.save_game()
+			_close_workshop()
+			_refresh(note)
+		)
+		overlay_body.add_child(cancel)
+		return
+	if career.day < career.delivery_next_day:
+		overlay_body.add_child(_catalog_label("New offers open on day %d." % career.delivery_next_day))
+		return
+	overlay_body.add_child(_catalog_label("Choose one order. Its price locks today; deliver within four farm days. Silo bonuses apply only to market sales."))
+	for crop in range(Career.CROP_NAMES.size()):
+		var offer: Dictionary = career.delivery_offer(crop)
+		var quote: Dictionary = career.settle_sale(int(offer.gross),int(offer.units))
+		var card := VBoxContainer.new()
+		overlay_body.add_child(card)
+		card.add_child(_catalog_label("%s · %d crates · +%d%% buyer premium · %d coins after tax and debt" % [Career.CROP_NAMES[crop],int(offer.units),int(offer.premium)-100,int(quote.net)]))
+		var accept := _button("Accept %s order" % Career.CROP_NAMES[crop])
+		accept.disabled = career.level() < int(career.crop_rule(crop).level)
+		if accept.disabled:
+			accept.text = "Unlock at level %d" % int(career.crop_rule(crop).level)
+		accept.pressed.connect(func() -> void:
+			var note: String = career.accept_crop_delivery(crop)
+			career.select_crop(crop)
+			career.save_game()
+			_close_workshop()
+			_focus_next_task()
+			_refresh(note)
+		)
+		card.add_child(accept)
+
+func _complete_crop_delivery() -> void:
+	var previous_level: int = career.level()
+	var note: String = career.deliver_crops()
+	if career.level() > previous_level:
+		note += " Farm level %d reached." % career.level()
+	career.save_game()
+	_focus_next_task(true)
+	_refresh(note)
 
 func _open_controls() -> void:
 	if not _open_panel("Farm controls"):
@@ -1194,7 +1279,7 @@ func _select_plot(index: int) -> void:
 		_apply_farm_camera()
 
 func _focus_next_task(after_sale: bool = false) -> void:
-	if career.crates > 0:
+	if career.crates > 0 and not career.holding_delivery():
 		return
 	var next := _next_locked()
 	if after_sale and next >= 0 and career.sales > 0 and career.level() >= Career.PLOT_LEVELS[next] and career.coins >= Career.PLOT_COSTS[next]:
@@ -1211,7 +1296,7 @@ func _focus_next_task(after_sale: bool = false) -> void:
 		_select_plot(empty)
 
 func _batch_action() -> Dictionary:
-	if career.crates > 0:
+	if career.crates > 0 and not career.holding_delivery():
 		return {}
 	var state: String = career.plots[selected]
 	if career.level() < 2 and not (state == "empty" and career.deployed_tool(2)):
@@ -1272,7 +1357,7 @@ func _update_hud(note: String = "") -> void:
 		workshop.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),12))
 	var crop_label := " · " + str(Career.CROP_NAMES[int(career.plot_crops[selected])]) if state in ["planted","watered","ripe"] else ""
 	instruction.text = "Plot %d  •  %s%s" % [selected+1,state.capitalize(),crop_label]
-	message.text = _plot_tip(state) if career.crates > 0 else (note if not note.is_empty() else (LESSON_NUDGES[career.lesson_step] if show_lesson and career.lesson_step < LESSON_NUDGES.size() else _plot_tip(state)))
+	message.text = _plot_tip(state) if career.crates > 0 or (not career.crop_delivery.is_empty() and note.is_empty()) else (note if not note.is_empty() else (LESSON_NUDGES[career.lesson_step] if show_lesson and career.lesson_step < LESSON_NUDGES.size() else _plot_tip(state)))
 	var busy := driving or farm_working or not pending_hint.is_empty()
 	action.disabled = busy and not farm_working
 	if is_instance_valid(reset_view_button):
@@ -1294,13 +1379,18 @@ func _update_hud(note: String = "") -> void:
 	if driving:
 		action.text = "Rover running…"
 		return
-	if career.crates > 0:
+	if career.delivery_ready():
+		action.text = "Deliver crop order"
+		return
+	if career.crates > 0 and not career.holding_delivery():
 		action.text = "Sell %d crate(s)" % career.crates
 	elif state == "empty":
 		var cost: int = career.seed_cost(selected)
 		action.text = "Plant %s · %d coins" % [Career.CROP_NAMES[career.selected_crop],cost]
 		if career.coins < cost:
-			if not career.plots.has("planted") and not career.plots.has("watered") and not career.plots.has("ripe"):
+			if career.holding_delivery() and not career.plots.has("planted") and not career.plots.has("watered") and not career.plots.has("ripe"):
+				action.text = "Market · sell for seed money"
+			elif not career.plots.has("planted") and not career.plots.has("watered") and not career.plots.has("ripe"):
 				action.text = "Claim starter supplies" if career.coins < 4 else "Choose cheaper seeds"
 			else:
 				action.text = "Find affordable plot"
@@ -1332,6 +1422,9 @@ func _update_hud(note: String = "") -> void:
 		action.text = _batch_label(batch)
 
 func _plot_tip(state: String) -> String:
+	if not career.crop_delivery.is_empty():
+		var order: Dictionary = career.crop_delivery
+		return "Order: %d/%d %s · due day %d" % [career.delivery_stock(),int(order.units),Career.CROP_NAMES[int(order.crop)],int(order.due)]
 	if career.crates > 0:
 		var quote := career.sale_quote()
 		return "Sell all for %d coins after tax and debt. Compare in Market." % int(quote.net)
@@ -1360,7 +1453,13 @@ func _act(single_plot: bool = false) -> void:
 		return
 	if is_instance_valid(overlay):
 		return
-	if career.crates == 0:
+	if career.delivery_ready():
+		_complete_crop_delivery()
+		return
+	if career.holding_delivery() and career.plots[selected] == "empty" and career.coins < career.seed_cost(selected) and not career.plots.has("planted") and not career.plots.has("watered") and not career.plots.has("ripe"):
+		_open_market()
+		return
+	if career.crates == 0 or career.holding_delivery():
 		if not single_plot and career.plots[selected] == "empty" and career.deployed_tool(2) and not career.planting_plan(selected).is_empty():
 			_start_farm_work(2,selected)
 			return
@@ -1379,7 +1478,7 @@ func _act(single_plot: bool = false) -> void:
 			note = career.plant_plan(selected)
 		else:
 			note = career.work_plots(batch.state)
-	elif career.crates > 0:
+	elif career.crates > 0 and not career.holding_delivery():
 		note = career.sell()
 	else:
 		match career.plots[selected]:
@@ -1429,7 +1528,7 @@ func _act(single_plot: bool = false) -> void:
 	if not just_expanded and before != [career.plots,career.coins,career.crates,career.sales]:
 		_focus_next_task(career.sales > int(before[3]))
 	if previous_level < 2 and career.level() >= 2:
-		note += " Build and bean seeds are unlocked."
+		note += " Build, bean seeds and Crop orders in More are unlocked."
 	if previous_level < 3 and career.level() >= 3:
 		note += " Rice seeds are unlocked."
 	if previous_level < career.level() and career.level() >= 5:

@@ -59,6 +59,8 @@ var selected_crop := 0
 var plot_crops: Array = [0,0,0,0,0,0,0,0,0]
 var growth_left: Array = [0,0,0,0,0,0,0,0,0]
 var crop_stock: Dictionary = {}
+var crop_delivery: Dictionary = {}
+var delivery_next_day := 1
 var assembly: Array = []
 const DEFAULT_PROGRAM := ["drive","scan","stop"]
 const BLOCKS := ["drive","scan","wait","work","stop"]
@@ -454,7 +456,12 @@ func advance_day() -> String:
 			if int(building.days_left) == 0:
 				_complete_project(building)
 				completed += 1
+	var expired := not crop_delivery.is_empty() and day > int(crop_delivery.due)
+	if expired:
+		crop_delivery.clear()
+		delivery_next_day = day
 	var note := "Day advanced. Expenses: %d coins%s." % [upkeep, " (unpaid balance added)" if paid < upkeep else ""]
+	note += " Crop delivery expired." if expired else ""
 	note += " Rain watered %d plot(s)." % rain_watered if rain_watered > 0 else ""
 	note += " Heat dried %d growing plot(s)." % dried if dried > 0 else ""
 	note += " Shed collected %d plot(s)." % collected if collected > 0 else ""
@@ -501,6 +508,9 @@ func sale_quote(crop: int = -1, on_day: int = -1) -> Dictionary:
 			silo_bonus += 0.05 + 0.05 * int(building.level)
 	silo_bonus += 0.03 * module_count(["sorter","dryer"])
 	gross += floori(float(gross)*minf(0.50,silo_bonus))
+	return settle_sale(gross,count)
+
+func settle_sale(gross: int, count: int) -> Dictionary:
 	var tax := ceili(float(gross)*float(region_rates().tax)/100.0)
 	var repayment := mini(debt,int((gross-tax)/2))
 	return {"count":count,"gross":gross,"tax":tax,"repayment":repayment,"net":gross-tax-repayment}
@@ -520,6 +530,62 @@ func sell(crop: int = -1) -> String:
 	sales += count
 	lesson_event("sell")
 	return "Sold %d crate(s): +%d coins after %d tax and %d debt." % [count,quote.net,quote.tax,quote.repayment]
+
+## Offers lock their gross price and quantity when accepted. Building bonuses
+## apply to market sales; delivery premiums are paid by the buyer instead.
+func delivery_offer(crop: int) -> Dictionary:
+	if crop < 0 or crop >= CROP_NAMES.size():
+		return {}
+	var terms: Dictionary = rules.get("deliveries",[{"units":3,"premium":115},{"units":4,"premium":125},{"units":5,"premium":135}])[crop]
+	var tier := 1 + floori(float(maxi(0,level()-2))/2.0)
+	var units := int(terms.units)*tier
+	var gross := floori(float(market_price_numerator(crop)*units*int(terms.premium))/1000000.0)
+	return {"crop":crop,"units":units,"gross":gross,"due":day+4,"premium":int(terms.premium)}
+
+func accept_crop_delivery(crop: int) -> String:
+	if level() < 2 or not crop_delivery.is_empty() or day < delivery_next_day:
+		return "No delivery is available right now."
+	var offer := delivery_offer(crop)
+	if offer.is_empty() or level() < int(crop_rule(crop).level):
+		return "Unlock this crop first."
+	crop_delivery = offer
+	return "%s delivery accepted. Due day %d." % [CROP_NAMES[crop],offer.due]
+
+func cancel_crop_delivery() -> String:
+	if crop_delivery.is_empty():
+		return "No active delivery."
+	crop_delivery.clear()
+	delivery_next_day = day+1
+	return "Delivery canceled. New offers open tomorrow."
+
+func delivery_stock() -> int:
+	if crop_delivery.is_empty():
+		return 0
+	return mini(crates,maxi(0,int(crop_stock.get(str(int(crop_delivery.crop)),0))))
+
+func delivery_ready() -> bool:
+	return not crop_delivery.is_empty() and day <= int(crop_delivery.due) and delivery_stock() >= int(crop_delivery.units)
+
+func holding_delivery() -> bool:
+	return not crop_delivery.is_empty() and delivery_stock() > 0
+
+func deliver_crops() -> String:
+	if crop_delivery.is_empty() or day > int(crop_delivery.due):
+		return "No active delivery."
+	var crop := int(crop_delivery.crop)
+	var units := int(crop_delivery.units)
+	if crates < units or int(crop_stock.get(str(crop),0)) < units:
+		return "Harvest more %s first." % CROP_NAMES[crop]
+	var quote := settle_sale(int(crop_delivery.gross),units)
+	crop_stock[str(crop)] = int(crop_stock.get(str(crop),0))-units
+	crates -= units
+	debt -= int(quote.repayment)
+	coins += int(quote.net)
+	sales += units
+	lesson_event("sell")
+	crop_delivery.clear()
+	delivery_next_day = day+1
+	return "Delivered %d %s: +%d coins after %d tax and %d debt." % [units,CROP_NAMES[crop],quote.net,quote.tax,quote.repayment]
 
 func unlock(index: int) -> String:
 	if plots[index] != "locked":
@@ -1321,6 +1387,8 @@ func save_game() -> void:
 	_sync_design()
 	var data := {"version":4,"rank_floor":rank_floor,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"fleet_snapshots":fleet_snapshots,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
 	data["production_order"] = production_order
+	data["crop_delivery"] = crop_delivery
+	data["delivery_next_day"] = delivery_next_day
 	data["yard_expansions"] = yard_expansions
 	var file := FileAccess.open(SAVE_PATH + ".tmp", FileAccess.WRITE)
 	if file == null:
@@ -1414,6 +1482,17 @@ func load_game() -> void:
 		if saved_stock is Dictionary:
 			for crop in range(CROP_NAMES.size()):
 				crop_stock[str(crop)] = maxi(0,int(saved_stock.get(str(crop),0)))
+		crop_delivery = {}
+		delivery_next_day = clampi(int(data.get("delivery_next_day",1)),1,day+1)
+		var saved_delivery: Variant = data.get("crop_delivery",{})
+		if saved_delivery is Dictionary and not saved_delivery.is_empty():
+			var crop := int(saved_delivery.get("crop",-1))
+			var units := int(saved_delivery.get("units",0))
+			var gross := int(saved_delivery.get("gross",0))
+			var due := int(saved_delivery.get("due",0))
+			var premium := int(saved_delivery.get("premium",0))
+			if crop >= 0 and crop < CROP_NAMES.size() and units > 0 and units <= 20 and gross > 0 and gross <= 100000 and due >= day and due <= day+4 and premium >= 100 and premium <= 150:
+				crop_delivery = {"crop":crop,"units":units,"gross":gross,"due":due,"premium":premium}
 		selected_crop = clampi(int(data.get("selected_crop",0)),0,CROP_NAMES.size()-1)
 		if level() < int(crop_rule(selected_crop).level):
 			selected_crop = 0
