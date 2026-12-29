@@ -7,9 +7,11 @@ export function preferredFarmExperience(): FarmExperience {
     const saved = window.localStorage.getItem(STORAGE_KEY);
     if (saved === '3d' || saved === 'light') return saved;
   } catch { /* Storage can be unavailable in private browsing. */ }
-  // The shared farm is playable immediately without loading the Godot runtime.
-  // Opening 3D is an explicit choice and is remembered on this device.
-  return 'light';
+  // Start the 3D farm on desktop-sized pointer devices when memory permits.
+  // Touch devices and low-memory devices start with the lightweight farm.
+  const memory = (window.navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  const desktop = window.matchMedia('(pointer: fine) and (hover: hover)').matches;
+  return desktop && (memory === undefined || memory >= 4) ? '3d' : 'light';
 }
 
 export function rememberFarmExperience(mode: FarmExperience): void {

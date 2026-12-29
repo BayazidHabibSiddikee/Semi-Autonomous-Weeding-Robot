@@ -1047,6 +1047,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             </span>
           </button></div>
         <span key={c.coins} className="farm-coin-change whitespace-nowrap rounded-lg bg-[#edc45e] px-2 py-1 text-sm font-black text-[#203829] sm:px-3 sm:text-base">{ft(`${c.coins} coins`)}</span>
+        <button type="button" className={button+' !px-2 sm:!px-3'} onClick={onPlay3D}
+          aria-label={ft('Open 3D farm')} title={ft('Open 3D farm')}>3D</button>
         <PlayerLanguageSelect/>
         <button className={button+' flex shrink-0 items-center justify-center !px-2 sm:!px-4'} aria-label={ft('Menu')} onClick={()=>setSheet('menu')}>
           <svg viewBox="0 0 24 24" className="h-5 w-5 sm:hidden" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M4 6h16 M4 12h16 M4 18h16"/></svg>
