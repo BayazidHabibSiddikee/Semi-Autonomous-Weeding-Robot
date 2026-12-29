@@ -2460,7 +2460,7 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 
 ## Show a small set of products made from the player's unreserved harvest.
 func _fill_quick_products() -> bool:
-	var cards := VBoxContainer.new()
+	var cards := HFlowContainer.new()
 	overlay_body.add_child(cards)
 	var selected_card := false
 	for process in ["fresh","dried"]:
@@ -2468,27 +2468,13 @@ func _fill_quick_products() -> bool:
 		var quote: Dictionary = career.blend_quote(mix,blend_draft_pack,process)
 		if quote.is_empty() or not bool(quote.available):
 			continue
-		var tile := PanelContainer.new()
 		var chosen: bool = mix == blend_draft_mix and process == blend_draft_process
 		selected_card = selected_card or chosen
-		tile.add_theme_stylebox_override("panel",_style(Color("#edc45e") if chosen else Color("#dce7c7"),12))
-		cards.add_child(tile)
-		var row := HBoxContainer.new()
-		tile.add_child(row)
-		var jar := _blend_jar(mix,blend_draft_pack,blend_draft_label,blend_draft_name if chosen else _suggest_blend_name(mix),process)
-		row.add_child(jar)
-		var info := VBoxContainer.new()
-		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(info)
-		info.add_child(_catalog_label("%s · %s" % [_suggest_blend_name(mix),"Fresh" if process == "fresh" else "Milled"]))
-		var ingredients: Array[String] = []
-		for crop in range(Career.CROP_NAMES.size()):
-			if int(mix[crop]) > 0:
-				ingredients.append("%d %s" % [int(mix[crop]),Career.CROP_NAMES[crop]])
-		info.add_child(_catalog_label(" · ".join(ingredients)))
-		info.add_child(_catalog_label("%d coins to make · %+d vs selling raw" % [int(quote.fee),int(quote.extra_value)]))
-		var pick := _button("Selected" if chosen else "Choose product")
-		pick.disabled = chosen
+		var pick := _button("%s · %d coins" % ["Fresh" if process == "fresh" else "Milled",int(quote.fee)])
+		pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pick.tooltip_text = "%s · %+d vs selling raw" % [_suggest_blend_name(mix),int(quote.extra_value)]
+		if chosen:
+			pick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		pick.pressed.connect(func() -> void:
 			blend_draft_mix = mix.duplicate()
 			blend_draft_process = str(process)
@@ -2497,7 +2483,7 @@ func _fill_quick_products() -> bool:
 			blend_notice = ""
 			_fill_blend_workshop()
 		)
-		info.add_child(pick)
+		cards.add_child(pick)
 	return selected_card
 
 func _suggest_blend_name(mix: Array) -> String:
@@ -2744,9 +2730,8 @@ func _fill_blend_workshop() -> void:
 			)
 			overlay_body.add_child(fill_request)
 	if career.has_building("workshop"):
-		var quick_selected := false
 		if not blend_design_open and not blend_choices_open:
-			quick_selected = _fill_quick_products()
+			_fill_quick_products()
 		# Offer small, editable recipes from the player's actual inventory.
 		if blend_choices_open:
 			var milled := HFlowContainer.new()
@@ -2804,7 +2789,6 @@ func _fill_blend_workshop() -> void:
 			else:
 				ideas.free()
 		var preview := HBoxContainer.new()
-		preview.visible = not quick_selected
 		overlay_body.add_child(preview)
 		var preview_jar := _blend_jar(blend_draft_mix,blend_draft_pack,blend_draft_label,blend_draft_name,blend_draft_process)
 		preview.add_child(preview_jar)
@@ -2816,7 +2800,7 @@ func _fill_blend_workshop() -> void:
 		preview_text.text += "\n" + ", ".join(ingredients) + " · " + ("Branded jar" if blend_draft_pack == "branded" else "Standard jar") + " · " + blend_draft_process.capitalize()
 		preview_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		preview.add_child(preview_text)
-		if quick_selected:
+		if not blend_design_open:
 			var quick_name := LineEdit.new()
 			quick_name.placeholder_text = "Name your product"
 			quick_name.max_length = 24
@@ -2828,7 +2812,9 @@ func _fill_blend_workshop() -> void:
 				blend_name_custom = true
 			)
 			overlay_body.add_child(quick_name)
-		var design_toggle := _button("Quick view" if blend_design_open else "Customize recipe")
+		if not blend_choices_open:
+			_add_blend_ingredients()
+		var design_toggle := _button("Quick view" if blend_design_open else "More recipe options")
 		design_toggle.pressed.connect(func() -> void:
 			blend_design_open = not blend_design_open
 			blend_choices_open = false
@@ -2848,7 +2834,6 @@ func _fill_blend_workshop() -> void:
 				preview_text.text = "%s · %d crates\n%s · %s" % [value if not value.is_empty() else "Your product",_blend_draft_units(),", ".join(ingredients),("Branded jar" if blend_draft_pack == "branded" else "Standard jar") + " · " + blend_draft_process.capitalize()]
 			)
 			overlay_body.add_child(name_field)
-			_add_blend_ingredients()
 			overlay_body.add_child(_catalog_label("Processing"))
 			var process_choices := HBoxContainer.new()
 			overlay_body.add_child(process_choices)
