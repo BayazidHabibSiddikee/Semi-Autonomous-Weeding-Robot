@@ -287,6 +287,7 @@ var catalog_focus := -1
 var catalog_target := -1
 var catalog_manage := false
 var catalog_show_locked := false
+var catalog_browse_all := false
 var catalog_from_world := false
 var catalog_position: Variant = null
 var build_confirm: Button
@@ -3219,6 +3220,7 @@ func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1, from_world
 	catalog_target = target_slot
 	catalog_manage = focus_slot >= 0
 	catalog_show_locked = false
+	catalog_browse_all = false
 	catalog_from_world = from_world
 	catalog_position = position
 	_fill_build_catalog()
@@ -3329,14 +3331,14 @@ func _recommended_building() -> String:
 	return best
 
 func _fill_build_picker(from_landing: bool = false) -> void:
-	var intro := "Choose a building to place on your farm."
+	var intro := "Suggested next building." if not catalog_browse_all else "Choose a building to place on your farm."
 	if not from_landing:
 		intro += " · Spot %d" % (catalog_target+1)
 	if career.level() < 2:
 		intro = "Reach farm level 2 to start building."
 	overlay_body.add_child(_catalog_label(intro))
 	var grid := GridContainer.new()
-	grid.columns = 2
+	grid.columns = 2 if catalog_browse_all and not portrait else 1
 	grid.add_theme_constant_override("h_separation",10)
 	grid.add_theme_constant_override("v_separation",10)
 	overlay_body.add_child(grid)
@@ -3349,6 +3351,8 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 	if recommended in kinds:
 		kinds.erase(recommended)
 		kinds.push_front(recommended)
+	if not catalog_browse_all:
+		kinds = [recommended]
 	for kind in kinds:
 		var spec: Dictionary = Career.BUILDINGS[kind]
 		var tile := PanelContainer.new()
@@ -3380,7 +3384,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		effect.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		column.add_child(effect)
 		column.add_child(_catalog_label("%d coins" % int(spec.cost)))
-		var build := _button("Design & place")
+		var build := _button("Preview building")
 		build.disabled = career.level() < int(spec.level) or career.coins < int(spec.cost)
 		if career.level() < int(spec.level):
 			build.text = "Level %d" % int(spec.level)
@@ -3394,15 +3398,24 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 			var slot := catalog_target
 			var position: Variant = catalog_position
 			_close_workshop()
-			_start_placement(kind,false,-1,slot,{},position,true)
+			_start_placement(kind,false,-1,slot,{},position,false)
 		)
 		column.add_child(build)
-	var browse := _button("Hide locked buildings" if catalog_show_locked else "Show locked buildings")
+	var browse := _button("Show suggestion" if catalog_browse_all else "Browse all buildings")
 	browse.pressed.connect(func() -> void:
-		catalog_show_locked = not catalog_show_locked
+		catalog_browse_all = not catalog_browse_all
+		if not catalog_browse_all:
+			catalog_show_locked = false
 		_fill_build_catalog()
 	)
 	overlay_body.add_child(browse)
+	if catalog_browse_all:
+		var locked := _button("Hide locked buildings" if catalog_show_locked else "Show locked buildings")
+		locked.pressed.connect(func() -> void:
+			catalog_show_locked = not catalog_show_locked
+			_fill_build_catalog()
+		)
+		overlay_body.add_child(locked)
 	_add_saved_plans_link(catalog_target)
 	if not from_landing:
 		var back := _button("Back to farm" if catalog_from_world else "Building overview")
@@ -3427,7 +3440,7 @@ func _fill_build_landing() -> void:
 		var row := HBoxContainer.new()
 		entry.add_child(row)
 		var image := TextureRect.new()
-		image.texture = load("res://assets/rover-water.png") as Texture2D
+		image.texture = load("res://assets/build-workshop.png") as Texture2D
 		image.custom_minimum_size = Vector2(80,64)
 		image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -3436,8 +3449,8 @@ func _fill_build_landing() -> void:
 		var info := VBoxContainer.new()
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(info)
-		info.add_child(_catalog_label("Design and test your own farm machines."))
-		var studio := _button("Studio")
+		info.add_child(_catalog_label("Create crop products and design farm machines."))
+		var studio := _button("Open Studio")
 		studio.pressed.connect(func() -> void:
 			_close_workshop()
 			_open_workshop()
