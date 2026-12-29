@@ -5837,7 +5837,16 @@ func _fill_machine_hub() -> void:
 					_fill_workshop()
 				)
 				studio_intro.add_child(fix_button)
-		var kit := _button("Build this rover · %d coins" % cost)
+		var rover_name := LineEdit.new()
+		rover_name.placeholder_text = "Name your rover"
+		rover_name.max_length = 32
+		rover_name.text = career.design_name(career.active_design_id)
+		rover_name.text_changed.connect(func(value: String) -> void:
+			career.rename_design(value)
+		)
+		rover_name.focus_exited.connect(career.save_game)
+		workshop_controls.add_child(rover_name)
+		var kit := _button("Build & test · %d coins" % cost if career.valid_program() else "Build rover · %d coins" % cost)
 		kit.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		kit.disabled = career.coins < cost or bool(profile.overloaded)
 		kit.pressed.connect(func() -> void:
@@ -5847,20 +5856,25 @@ func _fill_machine_hub() -> void:
 				quick_kit_options = false
 				quick_kit_tools = false
 				quick_kit_extra_tools.clear()
-			career.save_game()
+				career.save_game()
+				if career.valid_program():
+					_close_workshop()
+					_start_drive()
+					return
 			_fill_workshop()
 			_workshop_note(note)
 		)
 		workshop_controls.add_child(kit)
 		if career.coins < cost:
 			workshop_controls.add_child(_catalog_label("Need %d more coins. Sell crops on the farm to earn them." % (cost-career.coins)))
-		var options := _button("Hide parts" if quick_kit_options else "Customize parts")
+		var options := _button("Hide options" if quick_kit_options else "Customize parts & paint")
 		options.pressed.connect(func() -> void:
 			quick_kit_options = not quick_kit_options
 			_fill_workshop()
 		)
 		workshop_controls.add_child(options)
 		if quick_kit_options:
+			_add_paint_picker(workshop_controls)
 			for category in ["frame","drive","sensor"]:
 				workshop_controls.add_child(_catalog_label({"frame":"Frame","drive":"Wheels","sensor":"Sensor"}[category]))
 				var row := HFlowContainer.new()
