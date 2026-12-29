@@ -3,6 +3,7 @@ import { isRoverPart, layoutIssue, layoutReady, partCost, starterLayout, type Ro
 import { nearestYard, snapYard, yardValid, type YardPoint } from './farmYard';
 import { cleanBlocks, validBlocks, roverProfile, roverSignature, type Block, type Controller } from './roverProgram';
 import { guideStage } from './farmGuide';
+import { BUILD_MODULES, BUILD_PAINTS, validModules, type BuildPlan } from './buildingCatalog';
 
 export const SNAPSHOT = 'agrifarma-career-snapshot-v1';
 export const PENDING = 'agrifarma-career-pending-v1';
@@ -34,6 +35,7 @@ export type FarmCareer = {
   selected_crop: number; plot_crops: number[]; growth_left: number[]; crop_stock: Record<string, number>;
   blend_recipes?: BlendRecipe[]; blend_lots?: BlendLot[]; blend_name?: string; blend_mix?: number[];
   lesson_step?: number; lesson_hidden?: boolean;
+  build_plans?: BuildPlan[];
   [key: string]: unknown;
 };
 type Pending = { base: string; data: FarmCareer };
@@ -157,6 +159,8 @@ export function finishProjects(c: FarmCareer, now = Date.now()/1000) {
 export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index: number } |
   { type: 'work'; work: FarmWork } |
   { type: 'guideVisibility'; hidden: boolean } | { type: 'guideStudio' } |
+  { type: 'fit' | 'unfit'; slot: number; module: string } | { type: 'paint'; slot: number; paint: string } |
+  { type: 'planSave'; plan: BuildPlan } | { type: 'planDelete'; index: number } |
   { type: 'program'; id: number; blocks: Block[]; controller: Controller } |
   { type: 'deploy' | 'recall'; id: number } | { type: 'roverWork'; id: number; work: FarmWork } |
   { type: 'blendMake' | 'blendRecipe'; name: string; mix: number[] } |
@@ -217,6 +221,39 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
     case 'guideStudio':
       if(guideStage(c)===6) c.lesson_step=7;
       message='Robot studio opened.'; break;
+    case 'fit':
+    case 'unfit': {
+      const b=c.buildings.find(x=>x.slot===action.slot);
+      if(!b || b.level<1 || (b.days_left??0)>0) return fail('Finish construction first.');
+      const spec=BUILD_MODULES[b.kind][action.module], fitted=[...(b.modules??(typeof b.module==='string' && b.module?[b.module]:[]))];
+      if(!spec) return fail('This part does not fit.');
+      if(action.type==='fit') {
+        if(fitted.includes(action.module) || fitted.length>=2) return fail('No free part slots.');
+        if(c.coins<spec.cost) return fail('Not enough coins.');
+        c.coins-=spec.cost; fitted.push(action.module); message=`${spec.name} fitted.`;
+      } else {
+        if(!fitted.includes(action.module)) return fail('Part is not fitted.');
+        fitted.splice(fitted.indexOf(action.module),1); const refund=Math.floor(spec.cost/2); c.coins+=refund;
+        message=`Part removed · ${refund} coins refunded.`;
+      }
+      b.modules=fitted; delete b.module; break;
+    }
+    case 'paint': {
+      const b=c.buildings.find(x=>x.slot===action.slot);
+      if(!b || (b.days_left??0)>0 || !BUILD_PAINTS.some(p=>p===action.paint)) return fail('Finish construction first.');
+      b.paint=action.paint; message='Building painted.'; break;
+    }
+    case 'planSave': {
+      const p=action.plan, name=p.name.trim().slice(0,32), plans=c.build_plans??[];
+      if(!name || !validModules(p.kind,p.modules) || !BUILD_PAINTS.some(x=>x===p.paint) || !Number.isInteger(p.rotation) || p.rotation<0 || p.rotation>3)
+        return fail('Choose a valid building plan.');
+      if(plans.some(x=>x.name.toLowerCase()===name.toLowerCase())) return fail('A plan with that name already exists.');
+      if(plans.length>=8) return fail('Plan library is full. Remove a plan first.');
+      c.build_plans=[...plans,{...p,name,modules:[...p.modules]}]; message='Building plan saved.'; break;
+    }
+    case 'planDelete':
+      if(!Number.isInteger(action.index) || !c.build_plans?.[action.index]) return fail('Plan not found.');
+      c.build_plans.splice(action.index,1); message='Building plan removed.'; break;
     case 'deploy': {
       const design=c.designs.find(d=>d.id===action.id), rover=checkedRover(design);
       if (!design || !rover) return fail('Pass the 3D drive test first.');
@@ -395,12 +432,9 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
     case 'build': {
       const spec = BUILDINGS[action.kind], slots = 4 + 2 * Number(c.yard_expansions ?? 0);
       const slot = Array.from({length:slots},(_,n)=>n).find(n=>!c.buildings.some(b=>b.slot===n));
-      const allowed: Record<BuildingKind, Record<string,number>> = {
-        irrigation:{solar:25,tank:35}, harvest:{conveyor:30,sorter:40}, silo:{dryer:35,solar:25}, workshop:{solar:25} };
-      if (!spec || level(c)<spec.level || slot === undefined || action.modules.length>2 ||
-          new Set(action.modules).size !== action.modules.length || action.modules.some(m=>!Object.hasOwn(allowed[action.kind],m)))
+      if (!spec || level(c)<spec.level || slot === undefined || !validModules(action.kind,action.modules))
         return fail('Building or parts are unavailable.');
-      const cost = spec.cost + action.modules.reduce((n,m)=>n+allowed[action.kind][m],0);
+      const cost = spec.cost + action.modules.reduce((n,m)=>n+BUILD_MODULES[action.kind][m].cost,0);
       if (c.coins < cost) return fail('Not enough coins.');
       if (!['original','leaf','ochre','clay','slate'].includes(action.paint)) return fail('Choose a finish.');
       const rotation=action.rotation ?? 0;

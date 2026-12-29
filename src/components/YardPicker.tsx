@@ -5,11 +5,13 @@ import type { Building } from '../game/sharedFarm';
 const control='min-h-11 rounded-xl bg-[#e5e9d6] px-3 py-2 font-bold text-[#203829] disabled:opacity-40';
 const px=(x:number)=>(x+5.6)*50;
 const py=(z:number)=>(z+10.85)*50;
-export default function YardPicker({buildings,expanded,moving,paint,disabled,onConfirm}: {
+export default function YardPicker({buildings,expanded,moving,paint,disabled,onConfirm,rotation:chosenRotation,onRotationChange}: {
   buildings: Building[]; expanded:boolean; moving?:Building; paint:string; disabled:boolean;
+  rotation?:number; onRotationChange?:(rotation:number)=>void;
   onConfirm:(position:YardPoint,rotation:number)=>void;
 }) {
-  const [rotation,setRotation]=useState(moving?.rotation ?? 0);
+  const [localRotation,setRotation]=useState(moving?.rotation ?? 0);
+  const rotation=chosenRotation ?? localRotation;
   const [point,setPoint]=useState<YardPoint>(()=>moving ? yardCenter(moving) :
     nearestYard(buildings,expanded) ?? [-4.5,-6.25]);
   const valid=yardValid(point,rotation,buildings,expanded,moving?.slot ?? -1);
@@ -39,7 +41,7 @@ export default function YardPicker({buildings,expanded,moving,paint,disabled,onC
       <button className={control} onClick={()=>step(0,-1)} aria-label="Move back">↑</button>
       <button className={control} onClick={()=>step(0,1)} aria-label="Move forward">↓</button>
       <button className={control} onClick={()=>step(1,0)} aria-label="Move right">→</button>
-      <button className={control} onClick={()=>setRotation(r=>(r+1)%4)}>Rotate {rotation*90}°</button>
+      <button className={control} onClick={()=>{const next=(rotation+1)%4;setRotation(next);onRotationChange?.(next);}}>Rotate {rotation*90}°</button>
     </div>
     <p className="text-sm" role="status">{valid?'Clear spot':'Outside the yard or overlapping another building.'}</p>
     <button className={control+' !bg-[#edc45e]'} disabled={!valid || disabled} onClick={()=>onConfirm(point,rotation)}>
