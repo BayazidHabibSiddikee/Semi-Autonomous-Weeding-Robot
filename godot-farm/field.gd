@@ -168,6 +168,10 @@ var pointer_start := Vector2.ZERO
 var pointer_last := Vector2.ZERO
 var pointer_moved := false
 var pointer_build_slot := -1
+var yard_drag_mouse := false
+var yard_drag_touch := -1
+var yard_drag_offset := Vector2.ZERO
+var yard_drag_origin := Vector2.ZERO
 var dragging_building := false
 var dragging_preview := false
 var preview_drag_offset := Vector3.ZERO
@@ -3576,6 +3580,38 @@ func _select_yard_slot(slot: int, focus_view: bool = false, position: Variant = 
 	_draw_plots()
 	_update_hud()
 
+## Grab the selected footprint without changing the camera or spending coins.
+func _begin_yard_drag(screen: Vector2) -> bool:
+	if selected_yard_slot < 0 or selected_yard_slot >= career.open_build_slots() or not build_kind.is_empty():
+		return false
+	var hit: Variant = _ground_at(screen)
+	if hit == null:
+		return false
+	var ground: Vector2 = Vector2(hit.x,hit.z)
+	var center := _selected_yard_point()
+	var delta := ground - center
+	if absf(delta.x) > 1.1 or absf(delta.y) > 1.05 or not career.yard_position_valid(center,0):
+		return false
+	yard_drag_origin = center
+	yard_drag_offset = center - ground
+	return true
+
+func _drag_yard_to(screen: Vector2) -> void:
+	if selected_yard_slot < 0:
+		return
+	var hit: Variant = _ground_at(screen)
+	if hit == null:
+		return
+	var point: Vector2 = career.snap_yard(Vector2(hit.x,hit.z) + yard_drag_offset)
+	if point != _selected_yard_point():
+		_select_yard_slot(selected_yard_slot,false,point)
+
+func _finish_yard_drag() -> void:
+	if selected_yard_slot >= 0 and not career.yard_position_valid(_selected_yard_point(),0):
+		_select_yard_slot(selected_yard_slot,false,yard_drag_origin)
+	yard_drag_mouse = false
+	yard_drag_touch = -1
+
 func _focus_next_task(after_sale: bool = false) -> void:
 	if _must_sell_crops():
 		return
@@ -3841,7 +3877,7 @@ func _update_hud(note: String = "") -> void:
 			action.text = "Find clear spot"
 			return
 		if is_instance_valid(yard_palette) and yard_palette.visible:
-			message.text = "Pick a building or design one. Tap another yard spot to move the preview."
+			message.text = "Pick a building or design one. Drag the outline to move it."
 			action.text = "All buildings"
 			return
 		var suggestion := _yard_build_suggestion(selected_yard_slot) if not locked else {}
@@ -4471,10 +4507,15 @@ func _unhandled_input(event: InputEvent) -> void:
 				touch_build_start = touch.position
 				touch_build_pressed_at = Time.get_ticks_msec()
 				touch_move_armed = false
+				if _begin_yard_drag(touch.position):
+					yard_drag_touch = touch.index
+					building_touch = -1
 			if touch_points.size() == 1 and not build_kind.is_empty():
 				if _begin_preview_drag(touch.position):
 					preview_touch = touch.index
 			if touch_points.size() >= 2:
+				if yard_drag_touch >= 0:
+					_finish_yard_drag()
 				pinch_active = true
 				touch_moved = true
 				building_touch = -1
@@ -4516,7 +4557,10 @@ func _unhandled_input(event: InputEvent) -> void:
 					building_touch = -1
 					touch_build_slot = -1
 					_pan_farm(previous,drag.position)
-				if drag.index == preview_touch and not build_kind.is_empty():
+				if drag.index == yard_drag_touch:
+					if touch_moved:
+						_drag_yard_to(drag.position)
+				elif drag.index == preview_touch and not build_kind.is_empty():
 					_preview_building_at(drag.position,true)
 				elif touch_moved and building_touch < 0 and build_kind.is_empty():
 					_pan_farm(previous,drag.position)
@@ -4540,6 +4584,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			pointer_start = mouse.position
 			pointer_last = mouse.position
 			pointer_build_slot = _building_at_screen(mouse.position) if build_kind.is_empty() else -1
+			yard_drag_mouse = _begin_yard_drag(mouse.position)
+			if yard_drag_mouse:
+				pointer_build_slot = -1
 			dragging_preview = _begin_preview_drag(mouse.position) if not build_kind.is_empty() else false
 		elif pointer_down:
 			pointer_down = false
@@ -4551,6 +4598,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if motion.position.distance_to(pointer_start) > 8.0:
 			pointer_moved = true
 		if pointer_moved:
+			if yard_drag_mouse:
+				_drag_yard_to(motion.position)
+				pointer_last = motion.position
+				return
 			if dragging_preview and not build_kind.is_empty():
 				_preview_building_at(motion.position,true)
 				pointer_last = motion.position
@@ -10287,6 +10338,8 @@ func _input(event: InputEvent) -> void:
 		var touch := event as InputEventScreenTouch
 		if not touch.pressed:
 			var tap := touch_points.has(touch.index) and touch.index == touch_primary and not touch_moved and not pinch_active and preview_touch != touch.index
+			if yard_drag_touch == touch.index:
+				_finish_yard_drag()
 			if preview_touch == touch.index:
 				preview_touch = -1
 				dragging_building = false
@@ -10318,6 +10371,8 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _clear_pointer() -> void:
+	if yard_drag_mouse:
+		_finish_yard_drag()
 	dragging_preview = false
 	pointer_down = false
 	pointer_build_slot = -1
