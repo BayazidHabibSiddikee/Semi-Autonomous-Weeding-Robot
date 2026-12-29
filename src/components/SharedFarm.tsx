@@ -39,11 +39,29 @@ const button = 'min-h-11 rounded-xl bg-[#e5e9d6] px-4 py-2 font-bold text-[#2038
 const primary = button + ' !bg-[#edc45e]';
 const panel = 'rounded-2xl border border-[#c3d0ab] bg-[#f5f0dc] p-4 text-[#203829]';
 const nice = (s: string) => s[0].toUpperCase()+s.slice(1);
-function Interactive({x,y,label,onClick,onFocus,pressed,children}: {x:number;y:number;label:string;onClick:()=>void;onFocus?:()=>void;pressed?:boolean;children:React.ReactNode}) {
+function Interactive({x,y,label,description,onClick,onFocus,pressed,children}: {x:number;y:number;label:string;description?:string;onClick:()=>void;onFocus?:()=>void;pressed?:boolean;children:React.ReactNode}) {
   return <g transform={`translate(${x} ${y})`} role="button" tabIndex={0} aria-label={label}
-    aria-pressed={pressed}
+    aria-pressed={pressed} aria-description={description}
     onClick={onClick} onFocus={onFocus} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onClick();}}}
     style={{cursor:'pointer'}}>{children}</g>;
+}
+function PlotActionMark({work,label,cost}:{work:FarmWork;label:string;cost?:number}) {
+  const coinRadius=cost===undefined?0:Math.max(8,String(cost).length*3.2+3);
+  const width=Math.min(150,Math.max(64,label.length*6.3+28+(cost!==undefined?coinRadius*2+8:0)));
+  return <g data-plot-action={work} aria-hidden="true" transform="translate(0 -40)">
+    <path d="M-7 10 L0 17 L7 10Z" fill="#f4cb69" stroke="#72552d" strokeWidth="1.5"/>
+    <rect x={-width/2} y="-13" width={width} height="25" rx="12" fill="#f4cb69" stroke="#72552d" strokeWidth="1.5"/>
+    <g transform={`translate(${-width/2+13} 0)`} stroke="#354630" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      {work==='plant'?<><path d="M0 7 V-1 M0 3 Q-7 3 -7 -4 Q-1 -4 0 3 M0 0 Q0 -7 7 -8 Q7 -2 0 0" fill="#719544"/></>:
+        work==='water'?<path d="M0 -9 Q-7 0 -6 3 Q-5 8 0 8 Q6 8 6 3 Q7 0 0 -9Z" fill="#7aaeb9"/>:
+        <><path d="M-4 8 L4 -7 M-1 3 Q-7 1 -6 -4 Q0 -3 -1 3 M2 -2 Q1 -8 6 -9 Q7 -4 2 -2" fill="#ac8038"/></>}
+    </g>
+    <text x={-width/2+25} y="4" fontSize="11" fontWeight="bold" fill="#283a2a">{label}</text>
+    {cost!==undefined && <g transform={`translate(${width/2-coinRadius-5} 0)`}>
+      <circle r={coinRadius} fill="#dfac36" stroke="#72552d" strokeWidth="1"/>
+      <text y="3.5" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#493b23">{cost}</text>
+    </g>}
+  </g>;
 }
 function CropSprites() {
   return <>
@@ -145,6 +163,7 @@ type BrushSelection={work:FarmWork;indices:number[]};
 function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint,brush,brushPan,onBrushPlot}: {career:FarmCareer;selected:number;
   onPlot:(i:number)=>void;onBuilding:(i:number)=>void;placement:Placement|null;onPlacementPoint:(p:YardPoint)=>void;
   brush:BrushSelection|null;brushPan:boolean;onBrushPlot:(i:number,add:boolean)=>void}) {
+  const ft=useFarmText();
   const [camera,setCamera]=useState(()=>homeCamera(620,350));
   const [compact,setCompact]=useState(false);
   const [viewportHeight,setViewportHeight]=useState(()=>window.innerHeight);
@@ -270,8 +289,9 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint,b
           dragged.current=true;placeAt(e.currentTarget,e.clientX,e.clientY);return;
         }
         if(zoom<=1) return;
-        const dx=e.clientX-old.x,dy=e.clientY-old.y;
-        if(Math.abs(dx)+Math.abs(dy)<2 && !dragged.current) return;
+        const firstPan=!dragged.current && before.length===1;
+        if(firstPan && Math.hypot(e.clientX-pointerStart.current.x,e.clientY-pointerStart.current.y)<8) return;
+        const dx=e.clientX-(firstPan?pointerStart.current.x:old.x),dy=e.clientY-(firstPan?pointerStart.current.y:old.y);
         dragged.current=true; e.currentTarget.setPointerCapture(e.pointerId);
         const r=e.currentTarget.getBoundingClientRect();
         if(before.length===2) {
@@ -371,11 +391,15 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint,b
         {(i*7)%5<2 && <image href={meadowArt} x={-24+(i%3)*9} y={-10+(i%2)*8} width={25+(i%3)*3}
           height={17+(i%3)*2} preserveAspectRatio="xMidYMax meet"/>}
       </g>;
-      return <Interactive key={i} x={x} y={y}
+      const work:FarmWork|undefined=state==='empty'?'plant':state==='planted'?'water':state==='ripe'?'harvest':undefined;
+      const mark=selected===i && !brush && !placement && work;
+      const cost=work==='plant'?seedQuote(career,i)?.cost:undefined;
+      return <Interactive key={i} x={x} y={y} description={mark?ft(work==='plant'?'Plant':work==='water'?'Water':'Harvest'):undefined}
         label={`Plot ${i+1}: ${state}`} pressed={brush?brush.indices.includes(i):selected===i} onClick={()=>onPlot(i)} onFocus={()=>focusAt(x,y)}>
         <g key={state} className="farm-plot-change"><Plot state={state} selected={brush?brush.indices.includes(i):selected===i} crop={career.plot_crops[i]} expandable={i===career.plots.indexOf('locked')}/></g>
         {state!=='locked' && <g pointerEvents="none"><circle cy="25" r="8" fill="#304936" stroke="#e4c875" strokeWidth="1.5"/>
           <text y="29" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#fff7d9">{i+1}</text></g>}
+        {mark && <PlotActionMark work={work!} label={ft(work==='plant'?'Plant':work==='water'?'Water':'Harvest')} cost={cost}/>}
       </Interactive>;
     })}
     {placement && (()=>{
