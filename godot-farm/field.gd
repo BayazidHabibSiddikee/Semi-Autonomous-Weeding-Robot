@@ -89,6 +89,7 @@ var market_button: Button
 var next_plot_button: Button
 var seeds_button: Button
 var building_manage_button: Button
+var building_upgrade_button: Button
 var controller_device := -1
 var lesson_button: Button
 var single_plot_button: Button
@@ -1350,6 +1351,10 @@ func _create_hud() -> void:
 	seeds_button.tooltip_text = "Choose the crop for the next planting"
 	seeds_button.pressed.connect(_open_seed_picker)
 	buttons.add_child(seeds_button)
+	building_upgrade_button = _button("Upgrade")
+	building_upgrade_button.visible = false
+	building_upgrade_button.pressed.connect(_upgrade_selected_building)
+	buttons.add_child(building_upgrade_button)
 	building_manage_button = _button("Options")
 	building_manage_button.tooltip_text = "Move, upgrade, copy or sell this building"
 	building_manage_button.visible = false
@@ -2553,6 +2558,8 @@ func _offer_first_blend() -> bool:
 	return types >= 2
 
 func _update_hud(note: String = "") -> void:
+	if is_instance_valid(building_upgrade_button):
+		building_upgrade_button.hide()
 	if is_instance_valid(single_plot_button):
 		single_plot_button.hide()
 		tend_shortcut = false
@@ -2657,7 +2664,17 @@ func _update_hud(note: String = "") -> void:
 					action.text = "Collect and sell" if ready >= 0 else "Make products"
 				building_manage_button.visible = true
 			else:
-				action.text = "View construction" if pending else "Design building"
+				if pending:
+					action.text = "View construction"
+				elif _building_upgrade_ready(index):
+					action.text = "Upgrade · %d coins" % career.upgrade_cost(kind,selected_building_slot)
+				else:
+					action.text = "Customize building"
+			if not pending and current > 0 and current < 3 and not action.text.begins_with("Upgrade"):
+				var cost := career.upgrade_cost(kind,selected_building_slot)
+				building_upgrade_button.text = "Farm Lv %d" % (current+2) if career.level() < current+2 else "Upgrade · %d" % cost
+				building_upgrade_button.disabled = busy or not _building_upgrade_ready(index)
+				building_upgrade_button.show()
 			return
 		_clear_yard_selection()
 	if selected_yard_slot >= 0:
@@ -2732,6 +2749,24 @@ func _tend_farm() -> void:
 	var note := career.tend_farm()
 	career.save_game()
 	_focus_next_task(true)
+	_refresh(note)
+
+## Upgrades use the same construction rules as the building menu.
+func _building_upgrade_ready(index: int) -> bool:
+	if index < 0 or index >= career.buildings.size():
+		return false
+	var building: Dictionary = career.buildings[index]
+	var current := int(building.level)
+	return current > 0 and current < 3 and int(building.get("days_left",0)) == 0 and career.level() >= current+2 and career.coins >= career.upgrade_cost(str(building.kind),int(building.slot))
+
+func _upgrade_selected_building() -> void:
+	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
+		return
+	var index := career.slot_building(selected_building_slot) if selected_building_slot >= 0 else -1
+	if not _building_upgrade_ready(index):
+		return
+	var note: String = career.upgrade_building(str(career.buildings[index].kind),selected_building_slot)
+	career.save_game()
 	_refresh(note)
 
 func _level_up() -> void:
@@ -2811,6 +2846,8 @@ func _act(single_plot: bool = false) -> void:
 					_open_blend_workshop()
 			else:
 				_open_blend_workshop()
+		elif can_use_building and _building_upgrade_ready(index):
+			_upgrade_selected_building()
 		elif can_use_building:
 			_open_build_customization(selected_building_slot)
 		else:
