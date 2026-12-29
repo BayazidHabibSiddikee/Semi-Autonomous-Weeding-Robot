@@ -2,7 +2,7 @@ import { BUILD_MODULES, BUILD_PAINTS } from '../game/buildingCatalog';
 import type { BuildingKind } from '../game/sharedFarm';
 import BuildingArt, { ModuleMark } from './BuildingArt';
 
-export default function BuildingOptions({kind,paint,parts,coins,editing=false,disabled,onPaint,onToggle}: {
+export default function BuildingOptions({kind,paint,parts,editing=false,disabled,onPaint,onToggle}: {
   kind:BuildingKind; paint:string; parts:string[]; coins:number; editing?:boolean; disabled:boolean;
   onPaint:(paint:string)=>void; onToggle:(module:string)=>void;
 }) {
@@ -22,7 +22,7 @@ export default function BuildingOptions({kind,paint,parts,coins,editing=false,di
           <svg viewBox="-20 -18 40 36" className="h-10 w-12 shrink-0" aria-hidden="true"><ModuleMark module={id}/></svg>
           <div className="mr-auto"><strong className="block">{spec.name}</strong><span className="text-xs">{spec.effect}</span></div>
           <button className="min-h-11 rounded-lg bg-[#f5f0dc] px-2 font-bold disabled:opacity-40" aria-pressed={fitted}
-            disabled={disabled || (!fitted && (parts.length>=2 || (editing && coins<spec.cost)))} onClick={()=>onToggle(id)}>
+            disabled={disabled || (!fitted && parts.length>=2)} onClick={()=>onToggle(id)}>
             {fitted?(editing?`Remove +${refund}`:'Remove'):`Add ${spec.cost}`}</button>
         </div>;
       })}

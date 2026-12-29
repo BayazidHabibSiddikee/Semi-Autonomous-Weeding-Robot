@@ -23,7 +23,7 @@ import { FarmGamepadNavigator } from './FarmGamepadNavigator';
 import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, nearestYard, snapYard, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, starterLayout } from '../game/roverLayout';
-import { applyFarmAction, BUILDINGS, BUILD_EFFECTS, upgradeQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
+import { applyFarmAction, buildingEditQuote, BUILDINGS, BUILD_EFFECTS, upgradeQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
   readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, roverCanWork, roverWorkQuote, farmExpenses, landUnits,
   type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
@@ -329,6 +329,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [adBusy,setAdBusy]=useState(false);
   const [tick,setTick]=useState(0);
   const [buildingSlot,setBuildingSlot]=useState<number|null>(null);
+  const [editDraft,setEditDraft]=useState<{slot:number;paint:string;modules:string[]}|null>(null);
   const [legacyAvailable]=useState(()=>{try{return !!localStorage.getItem('agrifarma_career_state_v1');}catch{return false;}});
   const dialog=useRef<HTMLDialogElement>(null);
   const actionPanel=useRef<HTMLElement>(null);
@@ -463,6 +464,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const selectedBuilding=view.buildings.find(b=>b.slot===buildingSlot);
   const selectedUpgrade=selectedBuilding ? upgradeQuote(view,selectedBuilding) : null;
   const selectedParts=selectedBuilding?.modules??(typeof selectedBuilding?.module==='string' && selectedBuilding.module?[selectedBuilding.module]:[]);
+  const editQuote=editDraft ? buildingEditQuote(view,editDraft.slot,editDraft.modules,editDraft.paint) : null;
   let otherSave: Partial<FarmCareer> = {};
   if(save.conflict && save.snapshot) {try {otherSave=JSON.parse(save.snapshot) as Partial<FarmCareer>;} catch { /* Keep the comparison unavailable. */ }}
   const activeDesign=c.designs.find(d=>d.id===c.active_design_id);
@@ -599,7 +601,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         else if(destination==='market') setSheet('market');
         else openRover();
       }}/>}
-      <dialog ref={dialog} onClose={()=>{setSheet(null);setBuildingSlot(null);}} className="m-auto max-h-[85vh] w-[min(94vw,540px)] overflow-auto rounded-2xl bg-[#f5f0dc] p-5 text-[#203829] backdrop:bg-black/50">
+      <dialog ref={dialog} onClose={()=>{setSheet(null);setBuildingSlot(null);setEditDraft(null);}} className="m-auto max-h-[85vh] w-[min(94vw,540px)] overflow-auto rounded-2xl bg-[#f5f0dc] p-5 text-[#203829] backdrop:bg-black/50">
         <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{sheet==='build'?'Farm buildings':sheet==='customize'?'Customize building':sheet==='rover'?'Design a rover':sheet==='program'?'Rover behavior':sheet==='blends' || sheet==='market'?'Farm market':sheet==='path'?'Farm path':sheet==='guide'?'Farm guide':sheet==='office'?'Farm office':'Farm menu'}</h2>
           <button className={button} onClick={()=>setSheet(null)}>Close</button></div>
         {sheet==='menu' && <div className="grid gap-2">
@@ -667,7 +669,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
                 {selectedUpgrade ? `Upgrade · ${selectedUpgrade.cost} coins` : selectedBuilding.level>=3?'Max level':'Under construction'}</button>
               <button className={button} disabled={save.conflict || !save.available} onClick={beginMove}>Move or rotate</button>
               <button className={button} disabled={save.conflict || (selectedBuilding.days_left??0)>0 || selectedBuilding.level<1}
-                onClick={()=>{setPlanName('');setNotice('');setSheet('customize');}}>Customize</button>
+                onClick={()=>{setEditDraft({slot:selectedBuilding.slot,paint:selectedBuilding.paint,modules:[...selectedParts]});setPlanName('');setNotice('');setSheet('customize');}}>Customize</button>
               {selectedBuilding.kind==='workshop' && selectedBuilding.level>0 && <button className={primary} onClick={()=>setSheet('blends')}>Make products</button>}
               <button className={button} onClick={()=>setBuildingSlot(null)}>Build another</button>
             </div>
@@ -704,15 +706,29 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button className={button} onClick={()=>act({type:'yard'})} disabled={save.conflict || !save.available}>Expand yard · {[110,180][Number(c.yard_expansions??0)]??'full'}</button>
           </>}
         </div>}
-        {sheet==='customize' && selectedBuilding && <div className="grid gap-3">
-          <BuildingOptions kind={selectedBuilding.kind} paint={selectedBuilding.paint}
-            parts={selectedParts}
+        {sheet==='customize' && selectedBuilding && editDraft?.slot===selectedBuilding.slot && <div className="grid gap-3">
+          <BuildingOptions kind={selectedBuilding.kind} paint={editDraft.paint}
+            parts={editDraft.modules}
             coins={c.coins} editing disabled={save.conflict || !save.available || (selectedBuilding.days_left??0)>0}
-            onPaint={paint=>act({type:'paint',slot:selectedBuilding.slot,paint})}
-            onToggle={module=>act({type:selectedParts.includes(module)?'unfit':'fit',slot:selectedBuilding.slot,module})}/>
-          <label className="grid gap-1">Plan name <input className="rounded-lg bg-white p-2" value={planName} maxLength={32} onChange={e=>setPlanName(e.target.value)}/></label>
-          <button className={button} disabled={!planName.trim() || save.conflict || !save.available} onClick={()=>act({type:'planSave',plan:{
-            name:planName,kind:selectedBuilding.kind,paint:selectedBuilding.paint,modules:selectedParts,rotation:selectedBuilding.rotation}})}>Save building plan</button>
+            onPaint={paint=>setEditDraft(d=>d?{...d,paint}:d)}
+            onToggle={module=>setEditDraft(d=>d?{...d,modules:d.modules.includes(module)?d.modules.filter(m=>m!==module):[...d.modules,module]}:d)}/>
+          <details className="rounded-xl bg-[#e0e8c8] p-3">
+            <summary className="cursor-pointer font-bold">Save as a reusable plan</summary>
+            <div className="mt-2 grid gap-2">
+              <label className="grid gap-1">Plan name <input className="min-h-11 rounded-lg bg-white p-2" value={planName} maxLength={32} onChange={e=>setPlanName(e.target.value)}/></label>
+              <button className={button} disabled={!planName.trim() || save.conflict || !save.available} onClick={()=>act({type:'planSave',plan:{
+                name:planName,kind:selectedBuilding.kind,paint:editDraft.paint,modules:editDraft.modules,rotation:selectedBuilding.rotation}})}>Save design as plan</button>
+            </div>
+          </details>
+          <div className="sticky bottom-0 grid gap-2 rounded-xl bg-[#f5f0dc] py-2">
+            {editQuote && <p className="text-sm" role="status">Parts · {editQuote.cost} coins · Refund · {editQuote.refund} coins</p>}
+            <div className="flex gap-2">
+              <button className={primary+' flex-1'} disabled={!editQuote?.affordable || save.conflict || !save.available} onClick={()=>{
+                if(act({type:'customize',slot:editDraft.slot,paint:editDraft.paint,modules:editDraft.modules})) {setEditDraft(null);setSheet('build');}
+              }}>Apply changes</button>
+              <button className={button} onClick={()=>{setEditDraft(null);setNotice('');setSheet('build');}}>Cancel changes</button>
+            </div>
+          </div>
         </div>}
         {sheet==='rover' && <RoverAssembler
           initialName={editable?.name ?? 'My rover'}

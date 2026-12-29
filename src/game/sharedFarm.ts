@@ -200,6 +200,7 @@ export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index
   { type: 'marketSell'; units: number[] } |
   { type: 'guideVisibility'; hidden: boolean } | { type: 'guideStudio' } |
   { type: 'fit' | 'unfit'; slot: number; module: string } | { type: 'paint'; slot: number; paint: string } |
+  { type: 'customize'; slot: number; modules: string[]; paint: string } |
   { type: 'planSave'; plan: BuildPlan; replace?: number } | { type: 'planDelete'; index: number } |
   { type: 'program' | 'bench'; id: number; blocks: Block[]; controller: Controller } |
   { type: 'deploy' | 'recall'; id: number } | { type: 'roverWork'; id: number; work: FarmWork } |
@@ -273,6 +274,15 @@ export function roverWorkQuote(c:FarmCareer,id:number,work:FarmWork) {
   return {indices,seedCost,fuelCost,seconds:Math.ceil(seconds*indices.length),
     reason:indices.length?'':'No affordable plots are ready for this rover.'};
 }
+export function buildingEditQuote(c: FarmCareer, slot: number, modules: string[], paint: string) {
+  const b=c.buildings.find(x=>x.slot===slot);
+  if(!b || b.level<1 || (b.days_left??0)>0 || !validModules(b.kind,modules) || !BUILD_PAINTS.some(p=>p===paint)) return null;
+  const current=b.modules??(typeof b.module==='string' && b.module?[b.module]:[]);
+  const cost=modules.filter(m=>!current.includes(m)).reduce((n,m)=>n+BUILD_MODULES[b.kind][m].cost,0);
+  const refund=current.filter(m=>!modules.includes(m)).reduce((n,m)=>n+Math.floor((BUILD_MODULES[b.kind][m]?.cost??0)/2),0);
+  return {cost,refund,affordable:c.coins+refund>=cost};
+}
+
 export function applyFarmAction(source: FarmCareer, action: FarmAction): { data: FarmCareer; message: string; changed: boolean } {
   const c = structuredClone(source); finishProjects(c);
   const fail = (message: string) => ({ data: source, message, changed: false });
@@ -295,6 +305,15 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       action.units.forEach((n,i)=>{const fromStock=i===0?Math.max(0,n-untyped):n;
         c.crop_stock[String(i)]=Math.max(0,(c.crop_stock[String(i)]??0)-fromStock);});
       lesson(4); message=`Sold ${quote.count} crates · +${quote.net} coins after tax and debt.`; break;
+    }
+    case 'customize': {
+      const quote=buildingEditQuote(c,action.slot,action.modules,action.paint);
+      if(!quote) return fail('Finish construction and choose valid parts and paint.');
+      if(!quote.affordable) return fail('Not enough coins.');
+      const b=c.buildings.find(x=>x.slot===action.slot)!;
+      c.coins+=quote.refund-quote.cost;
+      b.modules=[...action.modules]; delete b.module; b.paint=action.paint;
+      message='Building customized.'; break;
     }
     case 'fit':
     case 'unfit': {
