@@ -1995,7 +1995,7 @@ func _add_blend_ingredients() -> void:
 		controls.alignment = BoxContainer.ALIGNMENT_CENTER
 		stack.add_child(controls)
 		var less := _button("−")
-		_compact_quantity_button(less)
+		_compact_button(less)
 		less.name = "BlendRemove%d" % crop
 		less.tooltip_text = "Remove %s" % Career.CROP_NAMES[crop]
 		less.disabled = int(blend_draft_mix[crop]) <= 0
@@ -2012,7 +2012,7 @@ func _add_blend_ingredients() -> void:
 		amount.add_theme_color_override("font_color",Color("#203829"))
 		controls.add_child(amount)
 		var more := _button("+")
-		_compact_quantity_button(more)
+		_compact_button(more)
 		more.name = "BlendAdd%d" % crop
 		more.tooltip_text = "Add %s" % Career.CROP_NAMES[crop]
 		more.disabled = int(blend_draft_mix[crop]) >= mini(3,career.blend_available(crop)) or _blend_draft_units() >= Career.MAX_BLEND_UNITS
@@ -2024,7 +2024,7 @@ func _add_blend_ingredients() -> void:
 		)
 		controls.add_child(more)
 
-func _compact_quantity_button(button: Button) -> void:
+func _compact_button(button: Button) -> void:
 	button.custom_minimum_size = Vector2(38,40)
 	for state in ["normal","hover","pressed","disabled"]:
 		var style := button.get_theme_stylebox(state).duplicate() as StyleBoxFlat
@@ -2059,7 +2059,7 @@ func _fill_blend_workshop() -> void:
 	overlay_body.add_child(navigation)
 	if blend_from_studio and not portrait:
 		var back := _button("‹ Studio")
-		_compact_quantity_button(back)
+		_compact_button(back)
 		back.pressed.connect(func() -> void:
 			_close_workshop()
 			_open_workshop()
@@ -2073,7 +2073,7 @@ func _fill_blend_workshop() -> void:
 	navigation.add_child(heading_label)
 	var ideas_button := _button("Ideas" if not blend_choices_open else "Hide ideas")
 	if portrait:
-		_compact_quantity_button(ideas_button)
+		_compact_button(ideas_button)
 	ideas_button.pressed.connect(func() -> void:
 		blend_choices_open = not blend_choices_open
 		blend_customize_open = false
@@ -2083,7 +2083,7 @@ func _fill_blend_workshop() -> void:
 	navigation.add_child(ideas_button)
 	var batches := _button("Batches · %d" % (career.blend_jobs.size()+career.blend_lots.size()))
 	if portrait:
-		_compact_quantity_button(batches)
+		_compact_button(batches)
 	batches.pressed.connect(func() -> void:
 		blend_batches_open = true
 		blend_notice = ""
@@ -4920,7 +4920,9 @@ func _open_build_customization(slot: int) -> void:
 		building_models[slot].hide()
 	shade.hide()
 	bottom_panel.hide()
-	overlay.anchor_top = 0.46 if portrait else 0.50
+	overlay.anchor_left = 0.025 if portrait else 0.06
+	overlay.anchor_right = 0.975 if portrait else 0.94
+	overlay.anchor_top = 0.46 if portrait else 0.48
 	overlay.anchor_bottom = 0.97
 	custom_footer = HBoxContainer.new()
 	(overlay.get_child(0) as VBoxContainer).add_child(custom_footer)
@@ -4942,45 +4944,59 @@ func _fill_build_editor(focus_text: String = "") -> void:
 	placement_root.add_child(custom_preview)
 	_clear(overlay_body)
 	overlay_body.add_child(_catalog_label("%s · Spot %d · Preview changes on the farm" % [Career.BUILDINGS[kind].name,custom_slot+1]))
-	overlay_body.add_child(_catalog_label("Fittings · %d/%d installed" % [custom_modules.size(),Career.MAX_BUILD_MODULES]))
-	var parts := VBoxContainer.new()
+	overlay_body.add_child(_catalog_label("Fittings · %d/%d selected" % [custom_modules.size(),Career.MAX_BUILD_MODULES]))
+	var parts: Container = VBoxContainer.new() if portrait else HBoxContainer.new()
 	overlay_body.add_child(parts)
 	for module in Career.BUILD_MODULES[kind]:
 		var spec: Dictionary = Career.BUILD_MODULES[kind][module]
 		var fitted: bool = module in custom_modules
-		var choice := _button("Remove %s" % spec.name if fitted else "+ %s · %d" % [spec.name,int(spec.cost)])
-		_fitting_icon(choice,str(module))
-		choice.tooltip_text = str(spec.effect)
+		var tile := PanelContainer.new()
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tile.add_theme_stylebox_override("panel",_style(Color("#d4e3b5") if fitted else Color("#e5e9d6"),12))
+		parts.add_child(tile)
+		var card: Container = HBoxContainer.new() if portrait else VBoxContainer.new()
+		tile.add_child(card)
+		if FITTING_ICONS.has(module):
+			var icon := TextureRect.new()
+			icon.texture = FITTING_ICONS[module]
+			icon.custom_minimum_size = Vector2(36,36) if portrait else Vector2(0,42)
+			icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			card.add_child(icon)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_child(info)
+		var choice := _button("✓ %s" % spec.name if fitted else "%s · %d" % [spec.name,int(spec.cost)])
+		choice.name = "Fit_" + str(module)
+		choice.tooltip_text = "Remove fitting" if fitted else "Add fitting to preview"
 		choice.disabled = not fitted and custom_modules.size() >= Career.MAX_BUILD_MODULES
-		choice.tooltip_text = str(spec.effect)
 		choice.add_theme_font_size_override("font_size",16)
-		if fitted:
-			choice.add_theme_stylebox_override("normal",_style(Color("#c7d9a2"),12))
+		_compact_button(choice)
 		choice.pressed.connect(func() -> void:
 			if module in custom_modules:
 				custom_modules.erase(module)
 			elif custom_modules.size() < Career.MAX_BUILD_MODULES:
 				custom_modules.append(module)
-			_fill_build_editor("+ %s · %d" % [spec.name,int(spec.cost)] if fitted else "Remove %s" % spec.name)
+			_fill_build_editor("Fit_" + str(module))
 		)
-		parts.add_child(choice)
-		parts.add_child(_catalog_label(str(spec.effect)))
-	if not custom_modules.is_empty():
-		var effects: Array[String] = []
-		for module in custom_modules:
-			effects.append(str(Career.BUILD_MODULES[kind][module].effect))
-		overlay_body.add_child(_catalog_label(" ".join(effects)))
+		info.add_child(choice)
+		info.add_child(_catalog_label(str(spec.effect)))
+	overlay_body.add_child(_catalog_label("Building color"))
 	var paints := HFlowContainer.new()
 	overlay_body.add_child(paints)
 	for finish in Career.BUILD_PAINTS:
 		var choice := _button(str(finish).capitalize())
 		choice.add_theme_font_size_override("font_size",15)
-		var swatch := _style(Color(BUILD_PAINT_SWATCHES[finish]),12)
+		var tint := Color(BUILD_PAINT_SWATCHES[finish])
+		var swatch := _style(tint,12)
 		if finish == custom_paint:
 			swatch.border_color = Color("#edc45e")
 			swatch.set_border_width_all(3)
 		choice.add_theme_stylebox_override("normal",swatch)
+		choice.add_theme_stylebox_override("hover",_style(tint.lightened(0.12),12))
 		choice.add_theme_color_override("font_color",Color.WHITE)
+		choice.add_theme_color_override("font_hover_color",Color.WHITE)
 		choice.pressed.connect(func() -> void:
 			custom_paint = str(finish)
 			_fill_build_editor(str(finish).capitalize())
@@ -4989,9 +5005,8 @@ func _fill_build_editor(focus_text: String = "") -> void:
 	var quote := career.customization_quote(custom_slot,custom_modules,custom_paint)
 	if quote.is_empty():
 		return
-	overlay_body.add_child(_catalog_label("Parts: %d coins · Refund: %d coins" % [quote.cost,quote.refund]))
 	_clear(custom_footer)
-	var apply := _button("Apply changes")
+	var apply := _button("Apply · %d coins" % (int(quote.cost)-int(quote.refund)) if int(quote.cost) >= int(quote.refund) else "Apply · refund %d" % (int(quote.refund)-int(quote.cost)))
 	apply.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	apply.disabled = not bool(quote.affordable)
 	apply.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
@@ -5014,7 +5029,9 @@ func _fill_build_editor(focus_text: String = "") -> void:
 		)
 	)
 	custom_footer.add_child(plan)
-	var focus := _find_page_button(overlay_body,focus_text)
+	var focus := overlay_body.find_child(focus_text,true,false) as Button if not focus_text.is_empty() else null
+	if focus == null and not focus_text.is_empty():
+		focus = _find_page_button(overlay_body,focus_text)
 	if focus != null:
 		focus.grab_focus()
 
