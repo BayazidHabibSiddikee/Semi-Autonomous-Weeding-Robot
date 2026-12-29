@@ -64,10 +64,15 @@ function Interactive({x,y,label,description,onClick,onFocus,pressed,children}: {
     onClick={onClick} onFocus={onFocus} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onClick();}}}
     style={{cursor:'pointer'}}>{children}</g>;
 }
-function PlotActionMark({work,label,cost}:{work:FarmWork;label:string;cost?:number}) {
+function PlotActionMark({work,label,cost,onAction,disabled}:{work:FarmWork;label:string;cost?:number;onAction:()=>void;disabled:boolean}) {
   const coinRadius=cost===undefined?0:Math.max(8,String(cost).length*3.2+3);
   const width=Math.min(150,Math.max(64,label.length*6.3+28+(cost!==undefined?coinRadius*2+8:0)));
-  return <g data-plot-action={work} aria-hidden="true" transform="translate(0 -40)">
+  return <g data-plot-action={work} role="button" tabIndex={disabled?-1:0} aria-disabled={disabled}
+    aria-label={cost===undefined?label:`${label} · ${cost} coins`} transform="translate(0 -40)"
+    style={{cursor:disabled?'default':'pointer',opacity:disabled ? 0.65 : 1}}
+    onClick={()=>{if(!disabled) onAction();}}
+    onKeyDown={e=>{if(!disabled && (e.key==='Enter'||e.key===' ')){e.preventDefault();onAction();}}}>
+    <rect x={-width/2-3} y="-21" width={width+6} height="38" fill="transparent"/>
     <path d="M-7 10 L0 17 L7 10Z" fill="#f4cb69" stroke="#72552d" strokeWidth="1.5"/>
     <rect x={-width/2} y="-13" width={width} height="25" rx="12" fill="#f4cb69" stroke="#72552d" strokeWidth="1.5"/>
     <g transform={`translate(${-width/2+13} 0)`} stroke="#354630" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
@@ -225,8 +230,9 @@ function MapPop({x,y,label}:{x:number;y:number;label:string}) {
     </g>
   </g>;
 }
-function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onBuilding,onYard,onSeeds,placement,onPlacementPoint,brush,brushPan,onBrushPlot,feedback}: {career:FarmCareer;selected:number;selectedBuildingSlot:number|null;previewUpgrade:boolean;onSeeds:()=>void;
+function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onPlotWork,workDisabled,onBuilding,onYard,onSeeds,placement,onPlacementPoint,brush,brushPan,onBrushPlot,feedback}: {career:FarmCareer;selected:number;selectedBuildingSlot:number|null;previewUpgrade:boolean;onSeeds:()=>void;
   onPlot:(i:number)=>void;onBuilding:(i:number)=>void;onYard:(p:YardPoint)=>void;placement:Placement|null;onPlacementPoint:(p:YardPoint)=>void;
+  onPlotWork:(i:number,work:FarmWork)=>void;workDisabled:boolean;
   brush:BrushSelection|null;brushPan:boolean;onBrushPlot:(i:number,add:boolean)=>void;feedback:MapFeedback|null}) {
   const ft=useFarmText();
   const [camera,setCamera]=useState(()=>homeCamera(620,350));
@@ -550,12 +556,11 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
       const mark=selected===i && selectedBuildingSlot===null && !brush && !placement &&
         !feedback?.plots.some(p=>p.index===i) && work;
       const cost=work==='plant'?seedQuote(career,i)?.cost:undefined;
-      return <Interactive key={i} x={x} y={y} description={work?ft(work==='plant'?`Plant · ${cost} coins`:work==='water'?'Water':'Harvest'):undefined}
+      return <g key={i}><Interactive x={x} y={y} description={work?ft(work==='plant'?`Plant · ${cost} coins`:work==='water'?'Water':'Harvest'):undefined}
         label={`Plot ${i+1}: ${state}`} pressed={brush?brush.indices.includes(i):selectedBuildingSlot===null && selected===i} onClick={()=>onPlot(i)} onFocus={()=>focusAt(x,y)}>
         <g key={state} className="farm-plot-change"><Plot state={state} selected={brush?brush.indices.includes(i):selectedBuildingSlot===null && selected===i} crop={career.plot_crops[i]} growthLeft={career.growth_left[i]} growthTotal={seedQuote(career,i,career.plot_crops[i])?.days??1} expandable={i===career.plots.indexOf('locked')}/></g>
         {state!=='locked' && <g pointerEvents="none"><circle cy="31" r="8" fill="#304936" stroke="#e4c875" strokeWidth="1.5"/>
           <text y="35" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#fff7d9">{i+1}</text></g>}
-        {mark && <PlotActionMark work={work!} label={ft(work==='plant'?'Plant':work==='water'?'Water':'Harvest')} cost={cost}/>}
         {!mark && work && !brush && !placement && <g transform="translate(35 -17)" pointerEvents="none" aria-hidden="true">
           {work==='plant'?<><rect x="-13" y="-8" width="29" height="16" rx="8" fill="#edc45e" stroke="#72552d"/>
             <text x="1" y="3.5" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#493b23">{cost}</text></>:
@@ -563,7 +568,11 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
               <path d={work==='water'?'M0 -6 Q-6 1 -4 4 Q0 8 4 4 Q6 1 0 -6Z':'M-4 5 L3 -5 M-1 2 Q-6 2 -5 -2 Q-1 -3 -1 2 M1 -1 Q1 -5 5 -5 Q5 -1 1 -1'}
                 fill={work==='water'?'#7aaeb9':'#78984d'} stroke="#354630" strokeWidth="1.2" strokeLinecap="round"/></>}
         </g>}
-      </Interactive>;
+      </Interactive>
+      {mark && work && <g transform={`translate(${x} ${y})`}>
+        <PlotActionMark work={work} label={ft(work==='plant'?'Plant':work==='water'?'Water':'Harvest')} cost={cost}
+          disabled={workDisabled || (work==='plant' && (cost===undefined || career.coins<cost))} onAction={()=>onPlotWork(i,work)}/>
+      </g>}</g>;
     })}
     {placement && (()=>{
       const {position,rotation}=placement, [x,z]=position, [hx,hz]=yardHalf(rotation);
@@ -1055,6 +1064,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <button className={button} onClick={onLegacy}>Open previous village</button>
       </section>}
       <div ref={mapPanel} className="min-w-0"><FarmMap career={view} selected={selected} placement={placement} brush={brush} brushPan={brushPan}
+        workDisabled={save.conflict || !save.available}
+        onPlotWork={(index,type)=>{if(!save.conflict && save.available) {setHint('');act({type,index});}}}
         onSeeds={()=>{setNotice('');setSheet('seeds');}}
         feedback={feedback}
         onBrushPlot={brushPlot}
