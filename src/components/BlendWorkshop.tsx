@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { blendAvailable, blendDemand, blendQuote, blendSettlement, suggestBlend, requestedBlend, CROPS, type BlendPack, type FarmAction, type FarmCareer } from '../game/sharedFarm';
 import BlendPreview from './BlendPreview';
 import BlendBuyerRequest from './BlendBuyerRequest';
@@ -42,6 +42,19 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
   const [label,setLabel]=useState<BlendLabel>(starter?.label ?? cleanBlendLabel(career.blend_label));
   const [notice,setNotice]=useState('');
   const [queued,setQueued]=useState<{name:string;mix:number[];pack:BlendPack;label:BlendLabel;count:number}|null>(null);
+  const [receipt,setReceipt]=useState('');
+  const [,setClock]=useState(0);
+  const jobIndex=queued?(career.blend_jobs??[]).reduce((found,job,i)=>
+    job.lot.name===queued.name && job.count===queued.count && job.lot.pack===queued.pack &&
+    JSON.stringify(job.lot.mix)===JSON.stringify(queued.mix)?i:found,-1):-1;
+  const queuedJob=jobIndex>=0?career.blend_jobs?.[jobIndex]:undefined;
+  useEffect(()=>{
+    if(!queuedJob) return;
+    const delay=queuedJob.ready_at*1000-Date.now();
+    if(delay<=0) return;
+    const timer=window.setTimeout(()=>setClock(n=>n+1),Math.min(delay+50,2147483647));
+    return ()=>window.clearTimeout(timer);
+  },[queuedJob?.ready_at]);
   const quote=blendQuote(career,mix,pack), lots=career.blend_lots ?? [], recipes=career.blend_recipes ?? [];
   const stock=CROPS.map((_,i)=>blendAvailable(career,i));
   const capacity=quote?Math.max(0,Math.min(12,Math.floor(career.coins/quote.fee),
@@ -60,18 +73,38 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
       setQueued({name,mix:[...mix],pack,label,count:batches});onMade?.();
     }
   }
-  if(queued) return <section className="grid gap-3" aria-label={ft('Production started')}>
+  if(queued) {
+   const seconds=queuedJob?Math.max(0,Math.ceil(queuedJob.ready_at-Date.now()/1000)):0;
+   let debt=career.debt, payout=0;
+   if(queuedJob) for(let n=0;n<queuedJob.count;n++) {
+    const sale=blendSettlement({...career,debt},queuedJob.lot.gross);
+    payout+=sale.net;debt-=sale.repayment;
+   }
+   const collect=(sellNow:boolean)=>{
+    if(jobIndex>=0 && onAction({type:'blendCollect',index:jobIndex,sellNow})) {
+     setReceipt(sellNow?'Product sold.':'Product collected to storage.');setQueued(null);
+    }
+   };
+   return <section className="grid gap-3" aria-label={ft('Production order')}>
     <div className="flex items-center gap-3 rounded-xl bg-[#e0e8c8] p-3" role="status">
       <BlendPreview mix={queued.mix} pack={queued.pack} label={queued.label} name={queued.name} className="h-24 w-20 shrink-0"/>
-      <div><p className="text-sm font-bold">{ft('Production started')}</p>
+      <div><p className="text-sm font-bold">{ft(seconds?'Production started':'Ready to collect')}</p>
         <h3 className="text-xl font-black">{queued.name}</h3>
         <p className="text-sm">{describe(queued.mix,ft)} · {queued.count} {ft('batches')}</p></div>
     </div>
-    <p className="text-sm">{ft('Collect the finished batches from your workshop when they are ready.')}</p>
+    {seconds>0 && <p role="status" className="text-sm">{ft('Finishes in')} {seconds}s</p>}
+    {queuedJob && !seconds && <>
+      <button className={primary} disabled={disabled} onClick={()=>collect(true)}>{ft('Collect and sell')} · +{payout} {ft('coins')}</button>
+      <button className={control} disabled={disabled || (career.blend_lots?.length??0)+queuedJob.count>12}
+        onClick={()=>collect(false)}>{ft('Collect to storage')}</button>
+    </>}
+    {!queuedJob && <p role="status">{ft('This order is available in production orders.')}</p>}
     <button className={primary} onClick={()=>{setQueued(null);setStep('choose');}}>{ft('Make another product')}</button>
     {onDone && <button className={control} onClick={onDone}>{ft('Return to farm')}</button>}
-  </section>;
+   </section>;
+  }
   return <div className="grid gap-3">
+    {receipt && <p role="status" className="rounded-xl bg-[#dce8bc] p-3 font-bold">{ft(receipt)}</p>}
     <nav className="flex flex-wrap gap-1" aria-label="Workshop sections">
       {(['make','stock','recipes'] as const).filter(p=>!quickStart || page!=='make' || p!=='make').map(p=><button key={p}
         className={quickStart?'min-h-9 rounded-lg bg-[#e5e9d6] px-2 text-xs font-bold '+(page===p?'!bg-[#edc45e]':''):(page===p?primary:control)+' flex-1'}
@@ -113,8 +146,8 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
           <p className="text-sm">{describe(mix,ft)||ft('Add crops to fill the jar.')}</p></div>
       </div>
       <button type="button" className={control} aria-expanded={customizing}
-        onClick={()=>setCustomizing(v=>!v)}>{ft(customizing?'Hide blend options':'Customize blend')}</button>
-      {customizing && <>
+        onClick={()=>setCustomizing(v=>!v)}>{ft(quickStart?(customizing?'Hide packaging options':'Packaging options'):(customizing?'Hide blend options':'Customize blend'))}</button>
+      {(customizing || quickStart) && <>
       {CROPS.map((crop,i)=><div key={crop} className="flex items-center gap-2 rounded-xl bg-[#e0e8c8] p-2">
         <span className="h-8 w-8 rounded-full border-2 border-[#6d713e]" style={{backgroundColor:colors[i]}} aria-hidden="true"/>
         <div className="mr-auto"><strong className="block">{ft(crop)}</strong><span className="text-sm">{stock[i]} available</span></div>
