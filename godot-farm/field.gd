@@ -2192,7 +2192,7 @@ func _create_yard_palette(parent: Container) -> void:
 		var choice := _button("")
 		choice.add_theme_font_size_override("font_size",17)
 		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		choice.pressed.connect(_preview_yard_choice.bind(str(kind)))
+		choice.pressed.connect(_place_yard_choice.bind(str(kind)))
 		picture.mouse_filter = Control.MOUSE_FILTER_STOP
 		picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		picture.tooltip_text = "Tap or drag into the yard"
@@ -2201,7 +2201,7 @@ func _create_yard_palette(parent: Container) -> void:
 		yard_palette_buttons[kind] = choice
 	pinned_yard_button = _button("My plan")
 	pinned_yard_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	pinned_yard_button.pressed.connect(_preview_pinned_yard_plan)
+	pinned_yard_button.pressed.connect(_place_pinned_yard_plan)
 	pinned_yard_button.hide()
 	parent.add_child(pinned_yard_button)
 	# Layout actions stay on the farm when a building is selected.
@@ -2392,7 +2392,7 @@ func _update_yard_palette() -> void:
 			var valid: bool = career.yard_position_valid(_selected_yard_point(),int(plan.rotation))
 			pinned_yard_button.text = "My plan · %s · %d coins" % [plan.name,cost]
 			pinned_yard_button.disabled = not unlocked or not valid or career.coins < cost or career.builders_available() == 0
-			pinned_yard_button.tooltip_text = "Preview your pinned design" if unlocked else "Requires a higher farm level"
+			pinned_yard_button.tooltip_text = "Build your pinned design at the selected spot" if unlocked else "Requires a higher farm level"
 	if not visible_now:
 		return
 	var names := {"irrigation":"Water","harvest":"Harvest","workshop":"Workshop","silo":"Silo"}
@@ -2405,10 +2405,39 @@ func _update_yard_palette() -> void:
 		var total: int = career.building_quote(str(kind),starter.modules)
 		choice.text = "%s\n%d coins" % [names[kind],total] if unlocked else "%s\nLv %d" % [names[kind],int(spec.level)]
 		choice.add_theme_stylebox_override("normal",_style(Color("#edc45e") if unlocked and kind == _recommended_building() else Color("#e5e9d6"),12))
-		choice.tooltip_text = str(spec.effect)
+		choice.tooltip_text = "Start construction here · " + str(spec.effect)
 		if not starter.modules.is_empty():
 			choice.tooltip_text += " · Includes " + str(Career.BUILD_MODULES[kind][starter.modules[0]].name)
-		choice.disabled = driving or farm_working or not pending_hint.is_empty() or not unlocked
+		choice.disabled = driving or farm_working or not pending_hint.is_empty() or not unlocked or career.coins < total or career.builders_available() == 0
+
+## Start the displayed design at the selected clear spot. Pictures still open
+## the placement editor so players can move, rotate or customize first.
+func _place_yard_plan(plan: Dictionary) -> void:
+	if selected_yard_slot < 0 or driving or farm_working or not pending_hint.is_empty() or is_instance_valid(overlay) or not build_kind.is_empty():
+		return
+	var kind := str(plan.get("kind",""))
+	if not Career.BUILDINGS.has(kind):
+		return
+	var slot := selected_yard_slot
+	var point := _selected_yard_point()
+	var note: String = career.place_building(kind,slot,int(plan.get("rotation",0)),false,-1,plan.get("modules",[]),str(plan.get("paint","original")),point,str(plan.get("name","")))
+	if not note.ends_with("started. It will finish automatically."):
+		_update_hud(note)
+		return
+	_feedback_burst(_yard_world(point),"build","Started")
+	career.save_game()
+	_clear_yard_selection()
+	_refresh(note)
+	_select_building(slot)
+
+func _place_yard_choice(kind: String) -> void:
+	if Career.BUILDINGS.has(kind):
+		_place_yard_plan(_starter_build_plan(kind))
+
+func _place_pinned_yard_plan() -> void:
+	var index: int = career.pinned_plan_index()
+	if index >= 0:
+		_place_yard_plan(career.build_plans[index])
 
 func _preview_yard_choice(kind: String) -> void:
 	if selected_yard_slot < 0 or not Career.BUILDINGS.has(kind) or driving or farm_working:
@@ -4978,8 +5007,10 @@ func _update_hud(note: String = "") -> void:
 			yard_suggested_kind = _recommended_building()
 			var starter := _starter_build_plan(yard_suggested_kind)
 			var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo"}
-			message.text = "Tap any building, or drag its picture into the yard."
-			action.text = "Preview %s · %d" % [short_names[yard_suggested_kind],career.building_quote(yard_suggested_kind,starter.modules)]
+			message.text = "Choose a building to start. Drag its picture to adjust the spot."
+			var total: int = career.building_quote(yard_suggested_kind,starter.modules)
+			action.text = "Build %s · %d" % [short_names[yard_suggested_kind],total]
+			action.disabled = career.coins < total or career.builders_available() == 0
 			building_manage_button.text = "Yard tools"
 			building_manage_button.tooltip_text = "Saved layouts, paths and decorations"
 			building_manage_button.show()
@@ -5262,12 +5293,10 @@ func _act(single_plot: bool = false) -> void:
 			else:
 				message.text = "No clear space remains in the yard. Expand the yard or move a building."
 		elif is_instance_valid(yard_palette) and yard_palette.visible:
-			_preview_yard_choice(yard_suggested_kind)
+			_place_yard_choice(yard_suggested_kind)
 		elif not yard_suggested_kind.is_empty():
-			var slot := selected_yard_slot
 			var kind := yard_suggested_kind
-			var point := _selected_yard_point()
-			_start_placement(kind,false,-1,slot,_starter_build_plan(kind),point,false,false)
+			_place_yard_choice(kind)
 		else:
 			_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point())
 		return
@@ -7062,7 +7091,7 @@ func _recommended_building() -> String:
 		var missing: bool = not career.has_building(kind)
 		var unlocked: bool = career.level() >= int(spec.level)
 		var affordable: bool = career.coins >= int(spec.cost)
-		var score := (16 if unlocked else 0) + (8 if affordable else 0) + (12 if missing else 0)
+		var score := (16 if unlocked else 0) + (32 if affordable else 0) + (12 if missing else 0)
 		if kind == "workshop" and missing:
 			score += 2
 		if score > best_score:
