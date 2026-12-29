@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { requestOneHintReward } from '../services/rewardedHintAdService';
 
-export default function Farm3D({ onOpenLearn }: { onOpenLearn: () => void }) {
+export default function Farm3D({ onOpenLearn, onUseLight }: { onOpenLearn: () => void; onUseLight: () => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const menu = useRef<HTMLDialogElement>(null);
   const [loaded, setLoaded] = useState(false);
@@ -64,6 +64,8 @@ export default function Farm3D({ onOpenLearn }: { onOpenLearn: () => void }) {
           frame.current?.contentWindow?.postMessage({ type: 'agrifarma-3d-open-panel', panel }, window.location.origin);
           menu.current?.close();
         }} className="min-h-11 rounded-xl bg-[#e5e9d6] px-4 font-bold disabled:opacity-50">{label}</button>)}
+        <button type="button" onClick={() => { menu.current?.close(); onUseLight(); }}
+          className="min-h-11 rounded-xl bg-[#e5e9d6] px-4 font-bold">Lightweight farm · separate save</button>
         <button type="button" onClick={() => { menu.current?.close(); onOpenLearn(); }}
           className="min-h-11 rounded-xl bg-[#e5e9d6] px-4 font-bold">Learning library</button>
       </div>
@@ -76,6 +78,9 @@ export default function Farm3D({ onOpenLearn }: { onOpenLearn: () => void }) {
     <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl bg-[#243c30]">
       {!loaded && <div role="status" className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-[#243c30] p-4 text-center text-white">
         <p>{loadError ? 'The 3D farm could not start on this device.' : 'Loading the 3D farm…'}</p>
+        <button type="button" className="rounded-xl bg-[#edc45e] px-4 py-2 font-bold text-[#203b29]" onClick={onUseLight}>
+          Open lightweight farm · separate save
+        </button>
         {loadError && <button type="button" className="rounded-xl bg-white px-4 py-2 font-bold text-[#203b29]" onClick={() => {
           setLoadError(false); setLoaded(false); setAttempt(n => n + 1);
         }}>Retry</button>}

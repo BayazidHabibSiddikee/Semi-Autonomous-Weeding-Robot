@@ -99,7 +99,7 @@ export default function FarmVillage({onPlay3D,onBuild,onSimulator,onCareer,onMar
  return <section className="h-full overflow-y-auto bg-[#eaf2da] text-[#203b29]">
   <div className="mx-auto max-w-[1200px] p-3 sm:p-6">
    <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-    <div><p className="text-xs font-bold uppercase tracking-widest text-[#547345]">Farm village</p><h1 className="text-2xl font-black sm:text-3xl">Your farm</h1></div>
+    <div><p className="text-xs font-bold uppercase tracking-widest text-[#547345]">Lightweight farm · separate save</p><h1 className="text-2xl font-black sm:text-3xl">Your farm</h1></div>
     <div className="flex flex-wrap gap-2"><button className={btn+' bg-[#28743b] text-white'} onClick={onPlay3D}>Play 3D farm</button><span className="rounded-full bg-[#fff1ba] px-4 py-2 font-bold">● {c.coins} coins</span>
     <button className={btn+' bg-white'} onClick={onCareer}>Level {c.careerLevel} · Upgrade</button></div>
    </div>

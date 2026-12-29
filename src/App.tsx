@@ -1,6 +1,5 @@
-import QuickBuild from './components/QuickBuild';
-import FarmVillage from './components/FarmVillage';
 import Farm3D from './components/Farm3D';
+import { preferredFarmExperience, rememberFarmExperience } from './game/farmExperiencePreference';
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -29,6 +28,8 @@ import { soundEngine } from './game/soundEngine';
 import { initializeSnapGridRoverDynamics } from './game/snapGridRoverDynamics';
 import { careerEconomyStore } from './services/careerEconomyService';
 
+const QuickBuild = lazy(() => import('./components/QuickBuild'));
+const FarmVillage = lazy(() => import('./components/FarmVillage'));
 const NavigationWorkbench = lazy(() => import('./components/NavigationWorkbench').then((module) => ({ default: module.NavigationWorkbench })));
 const RoverEngineeringShop = lazy(() => import('./components/RoverEngineeringShop').then((module) => ({ default: module.RoverEngineeringShop })));
 const WeedVisionView = lazy(() => import('./components/WeedVisionView').then((module) => ({ default: module.WeedVisionView })));
@@ -163,7 +164,11 @@ export default function App() {
     id==='verified-field' ? (import.meta.env.VITE_SERVER_ECONOMY_ENABLED==='true' ? 'verified' : 'field') : id;
   const [activeTab, setActiveTab] = useState<TabId>('game');
   const [advancedFarm, setAdvancedFarm] = useState(false);
-  const [farm3D, setFarm3D] = useState(true);
+  const [farm3D, setFarm3D] = useState(() => preferredFarmExperience() === '3d');
+  const chooseFarm3D = (enabled: boolean) => {
+    rememberFarmExperience(enabled ? '3d' : 'light');
+    setFarm3D(enabled);
+  };
   const [farmLearning, setFarmLearning] = useState(false);
   const immersiveFarm = activeTab === 'game' && !advancedFarm && farm3D;
   const focusedLearning = farmLearning && activeTab === 'learn';
@@ -382,14 +387,14 @@ export default function App() {
       {/* Strict 3-Zone Top Bar Contract */}
       {focusedLearning && <header className="flex h-14 shrink-0 items-center gap-3 border-b border-[#174D36]/15 px-3">
         <button type="button" className="min-h-10 rounded-lg bg-[#174D36] px-3 font-semibold text-white" onClick={() => {
-          setFarmLearning(false); setAdvancedFarm(false); setFarm3D(true); setActiveTab('game');
+          setFarmLearning(false); setAdvancedFarm(false); setFarm3D(preferredFarmExperience() === '3d'); setActiveTab('game');
         }}>← Back to farm</button>
         <span className="font-bold text-[#174D36]">Learning library</span>
       </header>}
       {!immersiveFarm && !focusedLearning && <header className="sticky top-0 z-50 shrink-0 bg-[#F5F2E8]/95 backdrop-blur border-b border-[#174D36]/15 px-3 sm:px-6 h-14 flex items-center justify-between gap-3 sm:gap-6">
         {/* Zone 1: Single-line brand wordmark */}
         <button
-          onClick={() => { setActiveTab('game'); setAdvancedFarm(false); setFarm3D(true); }}
+          onClick={() => { setActiveTab('game'); setAdvancedFarm(false); setFarm3D(preferredFarmExperience() === '3d'); }}
           aria-label="AgriFarma home — open Farm World"
           className="text-sm sm:text-base font-semibold tracking-tight text-[#174D36] whitespace-nowrap shrink-0 cursor-pointer"
         >
@@ -404,7 +409,7 @@ export default function App() {
             return (
               <button
                 key={item.id}
-                onClick={() => { if(item.id === 'game') {setFarm3D(true);setAdvancedFarm(false);} if(item.id === 'studio' && !advancedFarm && activeTab === 'game') setQuickBuild(true); else setActiveTab(item.id); }}
+                onClick={() => { if(item.id === 'game') {setFarm3D(preferredFarmExperience() === '3d');setAdvancedFarm(false);} if(item.id === 'studio' && !advancedFarm && activeTab === 'game') setQuickBuild(true); else setActiveTab(item.id); }}
                 className={`text-sm font-medium transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 cursor-pointer ${
                   active
                     ? 'text-[#174D36] border-[#5DAA57]'
@@ -421,7 +426,7 @@ export default function App() {
         <select
           aria-label="Open app section"
           value={activeTab}
-          onChange={(event) => { const tab=event.target.value as TabId; if(tab==='game') {setFarm3D(true);setAdvancedFarm(false);} if(tab==='studio' && activeTab==='game' && !advancedFarm && !farm3D) setQuickBuild(true); else setActiveTab(tab); }}
+          onChange={(event) => { const tab=event.target.value as TabId; if(tab==='game') {setFarm3D(preferredFarmExperience() === '3d');setAdvancedFarm(false);} if(tab==='studio' && activeTab==='game' && !advancedFarm && !farm3D) setQuickBuild(true); else setActiveTab(tab); }}
           className="sm:hidden min-w-0 max-w-[118px] flex-1 rounded-md border border-[#174D36]/20 bg-white px-2 py-1.5 text-xs font-semibold text-[#174D36]"
         >
           {NAV_ITEMS.filter(item => !farm3D || activeTab !== 'game' || item.id === 'game').map((item) => <option key={item.id} value={item.id}>{t(navText(item.id))}</option>)}
@@ -523,9 +528,9 @@ export default function App() {
         />
       </div>}
 
-      {quickBuild && <QuickBuild onClose={()=>setQuickBuild(false)} onOpenStudio={()=>{setQuickBuild(false);setActiveTab('studio');}} onTryRover={()=>{setQuickBuild(false);setAdvancedFarm(true);setActiveTab('game');}} />}
+      {quickBuild && <Suspense fallback={<LabLoading />}><QuickBuild onClose={()=>setQuickBuild(false)} onOpenStudio={()=>{setQuickBuild(false);setActiveTab('studio');}} onTryRover={()=>{setQuickBuild(false);setAdvancedFarm(true);setActiveTab('game');}} /></Suspense>}
       {/* Main Content: load each lab only when it is first opened. */}
-      {activeTab === 'game' && !advancedFarm && farm3D ? <Farm3D onOpenLearn={()=>{setFarmLearning(true);setActiveTab('learn');}} /> : activeTab === 'game' && !advancedFarm ? <main className="flex-1 min-h-0"><FarmVillage onPlay3D={()=>setFarm3D(true)} onBuild={()=>setQuickBuild(true)} onSimulator={()=>setAdvancedFarm(true)} onCareer={()=>window.dispatchEvent(new Event('agrifarma-open-career-modal'))} onMarket={()=>window.dispatchEvent(new Event('agrifarma-open-market-modal'))} onCloud={()=>setActiveTab('verified-field')} /></main> : !sharedFleetSimulator ? simulatorLoadError ? (
+      {activeTab === 'game' && !advancedFarm && farm3D ? <Farm3D onOpenLearn={()=>{setFarmLearning(true);setActiveTab('learn');}} onUseLight={()=>chooseFarm3D(false)} /> : activeTab === 'game' && !advancedFarm ? <main className="flex-1 min-h-0"><Suspense fallback={<LabLoading />}><FarmVillage onPlay3D={()=>chooseFarm3D(true)} onBuild={()=>setQuickBuild(true)} onSimulator={()=>setAdvancedFarm(true)} onCareer={()=>window.dispatchEvent(new Event('agrifarma-open-career-modal'))} onMarket={()=>window.dispatchEvent(new Event('agrifarma-open-market-modal'))} onCloud={()=>setActiveTab('verified-field')} /></Suspense></main> : !sharedFleetSimulator ? simulatorLoadError ? (
         <main className="flex min-h-[50vh] flex-col items-center justify-center gap-3 px-4 text-center" role="alert">
           <p className="text-sm text-rose-800">The simulator could not load. Check your connection and try again.</p>
           <button type="button" onClick={() => setSimulatorRetry((attempt) => attempt + 1)} className="rounded-lg bg-[#174D36] px-4 py-2 text-sm font-semibold text-white hover:bg-[#216343]">Retry loading</button>
