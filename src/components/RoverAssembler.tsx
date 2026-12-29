@@ -3,7 +3,7 @@ import Preview, { PartArt } from './RoverPreview';
 import { useFarmText } from '../i18n/farmText';
 import { roverProfile } from '../game/roverProgram';
 import { CATEGORIES, CATEGORY_LABELS, ROVER_PARTS, layoutReady, partCost, placementIssue,
-  guidedPlacement, removePart, starterLayout, setPrimaryTool, extraToolSocket, extraFrameSocket, type Category, type RoverPart } from '../game/roverLayout';
+  guidedPlacement, removePart, moveRoverPart, starterLayout, setPrimaryTool, extraToolSocket, extraFrameSocket, type Category, type RoverPart } from '../game/roverLayout';
 
 const btn='min-h-11 rounded-xl bg-[#e5e9d6] px-3 py-2 font-bold text-[#203829] disabled:opacity-45';
 const active=btn+' !bg-[#edc45e]';
@@ -90,12 +90,12 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
   const undo=()=>{
     setAssembly(old=>old.history.length?{parts:old.history[old.history.length-1],
       history:old.history.slice(0,-1),future:[old.parts,...old.future]}:old);
-    setMessage('Part change undone.');
+    setPendingMove(null);setMessage('Part change undone.');
   };
   const redo=()=>{
     setAssembly(old=>old.future.length?{parts:old.future[0],history:[...old.history.slice(-31),old.parts],
       future:old.future.slice(1)}:old);
-    setMessage('Part change restored.');
+    setPendingMove(null);setMessage('Part change restored.');
   };
   const [editId,setEditId]=useState(initialEditId);
   const [guided,setGuided]=useState(initialEditId===undefined);
@@ -103,6 +103,8 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
   const [category,setCategory]=useState<Category>('frame');
   const [choices,setChoices]=useState<Record<Category,number>>({frame:0,drive:0,sensor:0,tool:0});
   const [removing,setRemoving]=useState(false);
+  const [moving,setMoving]=useState(false);
+  const [pendingMove,setPendingMove]=useState<number|null>(null);
   const [cell,setCell]=useState({x:2,z:1});
   const [message,setMessage]=useState('');
   const historyControls=<div className="flex flex-wrap gap-2" aria-label={ft('Part history')}>
@@ -113,6 +115,12 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
   const cost=partCost(parts), ready=layoutReady(parts), overloaded=roverProfile(parts,'steady').overloaded;
   const place=(x:number,z:number)=>{
     setCell({x,z});
+    if(moving) {
+      if(pendingMove===null) return;
+      const result=moveRoverPart(parts,pendingMove,x,z);
+      if(result.issue) {setMessage(result.issue);return;}
+      setParts(result.parts);setPendingMove(null);setMessage('Part moved. Select another part or switch to Place.');return;
+    }
     if(removing)return;
     const p:RoverPart={category,choice:choices[category],x,z};
     const issue=placementIssue(parts,p);
@@ -128,7 +136,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
     const next=starter?starterLayout():[];
     if(newDesign) setAssembly({parts:next,history:[],future:[]}); else setParts(next);
     if(newDesign){setEditId(undefined);setCredit(0);setName('My rover');}
-    setCategory('frame');setRemoving(false);setCell({x:2,z:1});setMessage(starter?'Starter layout loaded.':'Start with the center frame.');
+    setCategory('frame');setRemoving(false);setMoving(false);setPendingMove(null);setCell({x:2,z:1});setMessage(starter?'Starter layout loaded.':'Start with the center frame.');
   };
   function saveAndProgram() {
     if(onSave(name,parts,editId)) onProgram();
@@ -240,10 +248,11 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
       <input className="rounded-lg border border-[#a9bb8f] bg-white p-2" maxLength={32} value={name} onChange={e=>setName(e.target.value)}/>
     </label>
     <div className="flex flex-wrap gap-2">
-      <button className={removing?btn:active} onClick={()=>{setRemoving(false);setMessage('Tap a gold position on the model to place the part.');}}>Place</button>
-      <button className={removing?active:btn} onClick={()=>{setRemoving(true);setMessage('Tap a part on the model to change or remove it.');}}>Edit parts</button>
+      <button aria-pressed={!removing && !moving} className={!removing && !moving?active:btn} onClick={()=>{setRemoving(false);setMoving(false);setPendingMove(null);setMessage('Tap a gold position on the model to place the part.');}}>Place</button>
+      <button aria-pressed={removing} className={removing?active:btn} onClick={()=>{setRemoving(true);setMoving(false);setPendingMove(null);setMessage('Tap a part on the model to change or remove it.');}}>Edit parts</button>
+      <button aria-pressed={moving} className={moving?active:btn} onClick={()=>{setMoving(true);setRemoving(false);setPendingMove(null);setMessage('Select a part, then tap its new position.');}}>Move parts</button>
     </div>
-    {!removing && <>
+    {!removing && !moving && <>
       <div className="grid grid-cols-4 gap-1">
         {CATEGORIES.map(k=><button key={k} className={category===k?active:btn} onClick={()=>{setCategory(k);setMessage('');}}>{CATEGORY_LABELS[k]}</button>)}
       </div>
@@ -253,16 +262,19 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
         </select>
       </label>
     </>}
-    <Preview parts={parts} onCell={place} selectedCell={cell} editing={removing}
-      available={(x,z)=>!removing && !placementIssue(parts,{category,choice:choices[category],x,z})}/>
+    <Preview parts={parts} onCell={place} selectedCell={cell} editing={removing || moving}
+      available={(x,z)=>moving?pendingMove!==null && !moveRoverPart(parts,pendingMove,x,z).issue:
+        !removing && !placementIssue(parts,{category,choice:choices[category],x,z})}/>
     {historyControls}
     <RoverLoad parts={parts} onFix={setParts}/>
-    <p className="text-sm">{removing?'Tap a part on the model to edit it.':'Tap a gold position on the model to attach the selected part.'}</p>
+    <p className="text-sm">{moving?'Select a part on the model, then tap a gold destination. Frames carry their attachments.':
+      removing?'Tap a part on the model to edit it.':'Tap a gold position on the model to attach the selected part.'}</p>
     <details className="rounded-xl bg-[#e0e8c8] p-2"><summary className="cursor-pointer text-sm font-bold">Select by position</summary>
     <div className="mt-2 grid grid-cols-5 gap-1" aria-label="Rover assembly grid">
       {Array.from({length:15},(_,n)=>{
         const x=n%5,z=Math.floor(n/5), here=parts.filter(p=>p.x===x&&p.z===z);
-        const valid=!removing && !placementIssue(parts,{category,choice:choices[category],x,z});
+        const valid=moving?pendingMove!==null && !moveRoverPart(parts,pendingMove,x,z).issue:
+          !removing && !placementIssue(parts,{category,choice:choices[category],x,z});
         const selected=cell.x===x&&cell.z===z;
         return <button key={n} type="button" onClick={()=>place(x,z)}
           aria-label={`Square ${x+1}, row ${z+1}: ${here.map(p=>ROVER_PARTS[p.category][p.choice].name).join(', ')||'empty'}${valid?', available':''}`}
@@ -271,6 +283,15 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
         </button>;
       })}
     </div></details>
+    {moving && (pendingMove!==null && parts[pendingMove] ? <div className="flex flex-wrap items-center gap-2 rounded-xl bg-[#e0e8c8] p-3">
+      <span className="mr-auto font-bold">Moving {ROVER_PARTS[parts[pendingMove].category][parts[pendingMove].choice].name}</span>
+      <button className={btn} onClick={()=>setPendingMove(null)}>Cancel move</button>
+    </div> : <div className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
+      <p className="text-sm font-bold">Choose a part at the selected position</p>
+      {atCell.map(p=><button key={p.index} className={btn} onClick={()=>{setPendingMove(p.index);setMessage('Tap a gold destination.');}}>
+        Move {ROVER_PARTS[p.category][p.choice].name}</button>)}
+      {!atCell.length && <p className="text-sm">Select a position containing a part.</p>}
+    </div>)}
     {removing && <div className="grid gap-2">
       {atCell.length ? atCell.map(p=><div key={p.index} className="flex flex-wrap items-center gap-2">
         <label>{CATEGORY_LABELS[p.category]} <select className={btn+' bg-white'} value={p.choice} onChange={e=>{

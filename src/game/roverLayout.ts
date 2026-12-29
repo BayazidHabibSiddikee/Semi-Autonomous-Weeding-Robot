@@ -75,6 +75,17 @@ export function removePart(parts: RoverPart[], index: number): {parts:RoverPart[
   const issue=layoutIssue(remaining);
   return issue ? {parts,issue:'Remove dependent parts first.'} : {parts:remaining,issue:''};
 }
+
+/** Move one part. A frame carries its sensor and tool; all connections must remain valid. */
+export function moveRoverPart(parts:RoverPart[],index:number,x:number,z:number):{parts:RoverPart[];issue:string} {
+  const part=parts[index];
+  if(!part || !isRoverPart({...part,x,z})) return {parts,issue:'Choose a valid part and square.'};
+  if(part.x===x && part.z===z) return {parts,issue:'Choose another square.'};
+  const next=parts.map((p,i)=>i===index || (part.category==='frame' && p.x===part.x && p.z===part.z &&
+    (p.category==='sensor' || p.category==='tool')) ? {...p,x,z}:p);
+  const issue=layoutIssue(next);
+  return issue?{parts,issue}:{parts:next,issue:''};
+}
 export function layoutReady(parts: RoverPart[]): boolean {
   const wheels=parts.filter(p=>p.category==='drive');
   return parts.some(p=>p.category==='frame') && new Set(wheels.map(p=>p.z)).size>=2 &&
