@@ -116,6 +116,36 @@ export function deliveryReady(c: FarmCareer): boolean {
 export function holdingDelivery(c: FarmCareer): boolean {
   const d=delivery(c); return !!d && c.crates>0 && (c.crop_stock[String(d.crop)]??0)>0;
 }
+function saleBonus(c:FarmCareer):number {
+  return Math.min(.5,c.buildings.reduce((n,b)=>n+(b.level>0 ? (b.kind==='silo' ? .05+.05*b.level : 0)+
+    .03*(b.modules?.filter(m=>m==='sorter' || m==='dryer').length ?? 0) : 0),0));
+}
+export function cropPrice(c:FarmCareer,crop:number,day=c.day):number {
+  const zone=REGIONS.indexOf(c.region);
+  return rules.regions[zone].crate*rules.crops[crop].prices[zone]*rules.market[crop][(day-1)%7]/10000;
+}
+export function marketStock(c:FarmCareer):number[] {
+  let remaining=c.crates;
+  const stock=Array.from({length:3},(_,i)=>{const n=Math.min(remaining,Math.max(0,c.crop_stock[String(i)]??0));remaining-=n;return n;});
+  stock[0]+=remaining; // Older saves may contain crates without a crop type.
+  const order=delivery(c);
+  if(order && order.crop>=0 && order.crop<3) stock[order.crop]-=Math.min(stock[order.crop],order.units,c.crop_stock[String(order.crop)]??0);
+  return stock;
+}
+export function marketQuote(c:FarmCareer,units:number[]) {
+  const stock=marketStock(c);
+  if(!Array.isArray(units) || units.length!==3 || units.some((n,i)=>!Number.isInteger(n) || n<0 || n>stock[i])) return null;
+  const count=units.reduce((a,b)=>a+b,0);
+  let gross=units.reduce((sum,n,i)=>sum+Math.floor(n*cropPrice(c,i)+1e-8),0);
+  gross+=Math.floor(gross*saleBonus(c)+1e-8);
+  return {count,gross,...blendSettlement(c,gross)};
+}
+export function farmExpenses(c:FarmCareer) {
+  const rate=rules.regions[REGIONS.indexOf(c.region)];
+  const daily=upkeep({...c,day:1}), monthly=Math.max(0,upkeep({...c,day:30})-daily);
+  return {today:upkeep(c),daily,monthly,
+    nextMonthly:Math.ceil(c.day/30)*30===c.day ? c.day : Math.ceil(c.day/30)*30,tax:rate.tax};
+}
 export function sale(c: FarmCareer) {
   const zone = REGIONS.indexOf(c.region), rate = rules.regions[zone];
   let remaining = c.crates, gross = 0;
@@ -125,9 +155,7 @@ export function sale(c: FarmCareer) {
     gross += Math.floor(units * rate.crate * rules.crops[crop].prices[zone] * rules.market[crop][(c.day-1)%7] / 10000);
   }
   gross += Math.floor(remaining * rate.crate * rules.crops[0].prices[zone] * rules.market[0][(c.day-1)%7] / 10000);
-  const bonus = c.buildings.reduce((n,b) => n + (b.level > 0 ? (b.kind === 'silo' ? .05 + .05*b.level : 0) +
-    .03*(b.modules?.filter(m => m === 'sorter' || m === 'dryer').length ?? 0) : 0),0);
-  gross += Math.floor(gross * Math.min(.5,bonus) + 1e-8);
+  gross += Math.floor(gross * saleBonus(c) + 1e-8);
   const tax = Math.ceil(gross * rate.tax / 100), repayment = Math.min(c.debt, Math.floor((gross-tax)/2));
   return { gross, tax, repayment, net: gross-tax-repayment };
 }
@@ -158,6 +186,7 @@ export function finishProjects(c: FarmCareer, now = Date.now()/1000) {
 }
 export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index: number } |
   { type: 'work'; work: FarmWork } |
+  { type: 'marketSell'; units: number[] } |
   { type: 'guideVisibility'; hidden: boolean } | { type: 'guideStudio' } |
   { type: 'fit' | 'unfit'; slot: number; module: string } | { type: 'paint'; slot: number; paint: string } |
   { type: 'planSave'; plan: BuildPlan } | { type: 'planDelete'; index: number } |
@@ -221,6 +250,16 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
     case 'guideStudio':
       if(guideStage(c)===6) c.lesson_step=7;
       message='Robot studio opened.'; break;
+    case 'marketSell': {
+      const quote=marketQuote(c,action.units);
+      if(!quote || !quote.count) return fail('Choose available, unreserved crops.');
+      const typed=Object.values(c.crop_stock).reduce((n,v)=>n+Math.max(0,v),0);
+      const untyped=Math.max(0,c.crates-typed);
+      c.coins+=quote.net; c.debt-=quote.repayment; c.sales+=quote.count; c.crates-=quote.count;
+      action.units.forEach((n,i)=>{const fromStock=i===0?Math.max(0,n-untyped):n;
+        c.crop_stock[String(i)]=Math.max(0,(c.crop_stock[String(i)]??0)-fromStock);});
+      lesson(4); message=`Sold ${quote.count} crates · +${quote.net} coins after tax and debt.`; break;
+    }
     case 'fit':
     case 'unfit': {
       const b=c.buildings.find(x=>x.slot===action.slot);
