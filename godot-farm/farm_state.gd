@@ -558,6 +558,8 @@ func sell(crop: int = -1) -> String:
 ## A batch is made from actual stored crops and keeps its quoted market value.
 const MAX_BLEND_LOTS := 12
 const MAX_BLEND_UNITS := 6
+const MAX_BLEND_RECIPES := 8
+var blend_recipes: Array = []
 var blend_lots: Array = []
 var blend_name := "Farm blend"
 var blend_mix: Array = [1,1,0]
@@ -592,6 +594,29 @@ func blend_quote(mix: Array) -> Dictionary:
 	var fee := units*(2 if level_value >= 2 else 3)
 	var gross := ceili((value+fee)*(1.35 if level_value >= 3 else 1.25))
 	return {"units":units,"fee":fee,"gross":gross,"available":available,"sale":settle_sale(gross,units)}
+
+## Recipes are reusable designs; saving one never consumes crops or coins.
+func save_blend_recipe(title: String, mix: Array) -> String:
+	var name_value := title.strip_edges().left(24)
+	if name_value.is_empty():
+		return "Enter a recipe name."
+	if blend_quote(mix).is_empty():
+		return "Choose at least two crops, up to six crates total."
+	for index in range(blend_recipes.size()):
+		if str(blend_recipes[index].name).nocasecmp_to(name_value) == 0:
+			blend_recipes[index] = {"name":name_value,"mix":mix.duplicate()}
+			return "Recipe updated."
+	if blend_recipes.size() >= MAX_BLEND_RECIPES:
+		return "Recipe library is full. Remove a recipe first."
+	blend_recipes.append({"name":name_value,"mix":mix.duplicate()})
+	return "Recipe saved."
+
+func delete_blend_recipe(index: int) -> String:
+	if index < 0 or index >= blend_recipes.size():
+		return "Recipe not found."
+	var title: String = blend_recipes[index].name
+	blend_recipes.remove_at(index)
+	return "%s removed." % title
 
 func make_blend(title: String, mix: Array) -> String:
 	if not has_building("workshop"):
@@ -1594,6 +1619,7 @@ func save_game() -> void:
 	var data := {"version":5,"rank_floor":rank_floor,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"fleet_snapshots":fleet_snapshots,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
 	data["production_order"] = production_order
 	data["product_receipts"] = product_receipts
+	data["blend_recipes"] = blend_recipes
 	data["blend_lots"] = blend_lots
 	data["blend_name"] = blend_name
 	data["blend_mix"] = blend_mix
@@ -1688,6 +1714,24 @@ func load_game() -> void:
 		if blend_name.is_empty():
 			blend_name = "Farm blend"
 		blend_mix = clean_blend_mix(data.get("blend_mix",[1,1,0]))
+		blend_recipes = []
+		var saved_recipes: Variant = data.get("blend_recipes",[])
+		if saved_recipes is Array:
+			for recipe in saved_recipes:
+				if not recipe is Dictionary:
+					continue
+				var title := str(recipe.get("name","")).strip_edges().left(24)
+				var mix := clean_blend_mix(recipe.get("mix",[]))
+				if title.is_empty() or blend_quote(mix).is_empty():
+					continue
+				var duplicate_name := false
+				for existing in blend_recipes:
+					if str(existing.name).nocasecmp_to(title) == 0:
+						duplicate_name = true
+				if not duplicate_name:
+					blend_recipes.append({"name":title,"mix":mix})
+				if blend_recipes.size() >= MAX_BLEND_RECIPES:
+					break
 		blend_lots = []
 		var saved_blends: Variant = data.get("blend_lots",[])
 		if saved_blends is Array:

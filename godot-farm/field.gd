@@ -171,6 +171,7 @@ var quick_rover_picker := false
 var quick_hub := true
 var quick_contracts := false
 var blend_notice := ""
+var blend_library_open := false
 var blend_draft_name := "Farm blend"
 var blend_draft_mix: Array = [1,1,0]
 var quick_sale := false
@@ -1253,6 +1254,7 @@ func _open_blend_workshop() -> void:
 	if not _open_panel("Produce workshop"):
 		return
 	blend_notice = ""
+	blend_library_open = false
 	blend_draft_name = career.blend_name
 	blend_draft_mix = career.blend_mix.duplicate()
 	_fill_blend_workshop()
@@ -1263,7 +1265,17 @@ func _fill_blend_workshop() -> void:
 		var feedback := _catalog_label(blend_notice)
 		feedback.add_theme_color_override("font_color",Color("#365c38"))
 		overlay_body.add_child(feedback)
+	if blend_library_open:
+		_fill_blend_library()
+		return
 	if career.has_building("workshop"):
+		var library := _button("Saved recipes · %d" % career.blend_recipes.size())
+		library.pressed.connect(func() -> void:
+			blend_library_open = true
+			blend_notice = ""
+			_fill_blend_workshop()
+		)
+		overlay_body.add_child(library)
 		overlay_body.add_child(_catalog_label("Create a blend · choose at least two crops, up to six crates."))
 		var name_field := LineEdit.new()
 		name_field.placeholder_text = "Name your blend"
@@ -1308,6 +1320,14 @@ func _fill_blend_workshop() -> void:
 			_fill_blend_workshop()
 		)
 		overlay_body.add_child(make)
+		var save := _button("Save or update recipe")
+		save.disabled = quote.is_empty()
+		save.pressed.connect(func() -> void:
+			blend_notice = career.save_blend_recipe(blend_draft_name,blend_draft_mix)
+			career.save_game()
+			_fill_blend_workshop()
+		)
+		overlay_body.add_child(save)
 		if career.blend_lots.size() >= Career.MAX_BLEND_LOTS:
 			overlay_body.add_child(_catalog_label("Storage full. Sell a batch first."))
 	else:
@@ -1331,6 +1351,52 @@ func _fill_blend_workshop() -> void:
 				_fill_blend_workshop()
 			)
 			overlay_body.add_child(sell)
+
+func _fill_blend_library() -> void:
+	var back := _button("Back to blend")
+	back.pressed.connect(func() -> void:
+		blend_library_open = false
+		blend_notice = ""
+		_fill_blend_workshop()
+	)
+	overlay_body.add_child(back)
+	if career.blend_recipes.is_empty():
+		overlay_body.add_child(_catalog_label("Save a blend in the workshop to reuse it here."))
+	for index in range(career.blend_recipes.size()):
+		var recipe: Dictionary = career.blend_recipes[index]
+		var ingredients: Array[String] = []
+		for crop in range(Career.CROP_NAMES.size()):
+			if int(recipe.mix[crop]) > 0:
+				ingredients.append("%d %s" % [int(recipe.mix[crop]),Career.CROP_NAMES[crop]])
+		overlay_body.add_child(_catalog_label("%s · %s" % [recipe.name,", ".join(ingredients)]))
+		var row := HBoxContainer.new()
+		overlay_body.add_child(row)
+		var use := _button("Use recipe")
+		use.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		use.pressed.connect(func() -> void:
+			blend_draft_name = str(recipe.name)
+			blend_draft_mix = recipe.mix.duplicate()
+			blend_library_open = false
+			blend_notice = "Recipe loaded."
+			_fill_blend_workshop()
+		)
+		row.add_child(use)
+		var remove := _button("Remove")
+		remove.pressed.connect(func() -> void:
+			var confirm := ConfirmationDialog.new()
+			confirm.title = "Remove recipe?"
+			confirm.dialog_text = "Remove %s from saved recipes?" % recipe.name
+			confirm.confirmed.connect(func() -> void:
+				blend_notice = career.delete_blend_recipe(index)
+				career.save_game()
+				_fill_blend_workshop()
+			)
+			confirm.canceled.connect(confirm.queue_free)
+			confirm.confirmed.connect(confirm.queue_free)
+			hud.add_child(confirm)
+			confirm.popup_centered()
+		)
+		row.add_child(remove)
 
 func _blend_draft_units() -> int:
 	var units := 0
