@@ -1942,7 +1942,7 @@ func _create_yard_palette(parent: Container) -> void:
 	yard_palette.hide()
 	parent.add_child(yard_palette)
 	yard_palette_buttons.clear()
-	for kind in ["irrigation","harvest","workshop","silo"]:
+	for kind in ["workshop","irrigation","harvest","silo"]:
 		var tile := VBoxContainer.new()
 		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tile.add_theme_constant_override("separation",2)
@@ -2100,7 +2100,7 @@ func _update_yard_palette() -> void:
 	visible_now = visible_now and career.yard_position_valid(_selected_yard_point(),0) if visible_now else false
 	yard_palette.visible = visible_now and yard_palette_expanded
 	if is_instance_valid(yard_tools_row):
-		yard_tools_row.visible = visible_now and yard_palette_expanded
+		yard_tools_row.visible = false
 		custom_yard_button.disabled = driving or farm_working or not pending_hint.is_empty()
 	if is_instance_valid(pinned_yard_button):
 		pinned_yard_button.visible = visible_now and yard_palette_expanded and career.pinned_plan_index() >= 0
@@ -2119,16 +2119,17 @@ func _update_yard_palette() -> void:
 		var choice: Button = yard_palette_buttons[kind]
 		var spec: Dictionary = Career.BUILDINGS[kind]
 		var unlocked := career.level() >= int(spec.level)
+		(choice.get_parent() as Control).visible = unlocked
 		choice.text = "%s\n%d coins" % [names[kind],int(spec.cost)] if unlocked else "%s\nLv %d" % [names[kind],int(spec.level)]
 		choice.tooltip_text = str(spec.effect)
-		choice.disabled = driving or farm_working or not pending_hint.is_empty() or not unlocked or career.coins < int(spec.cost) or career.builders_available() == 0
+		choice.disabled = driving or farm_working or not pending_hint.is_empty() or not unlocked
 
 func _preview_yard_choice(kind: String) -> void:
 	if selected_yard_slot < 0 or not Career.BUILDINGS.has(kind) or driving or farm_working:
 		return
 	var spec: Dictionary = Career.BUILDINGS[kind]
 	var point := _selected_yard_point()
-	if career.level() < int(spec.level) or career.coins < int(spec.cost) or career.builders_available() == 0 or not career.yard_position_valid(point,0):
+	if career.level() < int(spec.level) or not career.yard_position_valid(point,0):
 		return
 	_start_placement(kind,false,-1,selected_yard_slot,{},point,false)
 
@@ -4080,6 +4081,7 @@ func _select_yard_slot(slot: int, focus_view: bool = false, position: Variant = 
 	_clear_yard_selection()
 	selected_yard_slot = slot
 	selected_yard_position = career.snap_yard(position) if position is Vector2 else career.yard_center(slot)
+	yard_palette_expanded = true
 	var at := _yard_world(_selected_yard_point())
 	var valid := slot < career.open_build_slots() and career.yard_position_valid(_selected_yard_point(),0)
 	var marker := Models.material(Color("#285d43") if valid else Color("#783e30"),0.8)
@@ -4457,8 +4459,8 @@ func _update_hud(note: String = "") -> void:
 			action.text = "Find clear spot"
 			return
 		if is_instance_valid(yard_palette) and yard_palette.visible:
-			message.text = "Pick a building or design one. Drag the outline to move it."
-			action.text = "Building catalog"
+			message.text = "Choose a building or design your own. Drag the outline to move it."
+			action.text = "Design a building"
 			return
 		var suggestion := _yard_build_suggestion(selected_yard_slot) if not locked else {}
 		if not suggestion.is_empty():
@@ -4721,6 +4723,8 @@ func _act(single_plot: bool = false) -> void:
 				_select_yard_slot(selected_yard_slot,true,point)
 			else:
 				message.text = "No clear space remains in the yard. Expand the yard or move a building."
+		elif is_instance_valid(yard_palette) and yard_palette.visible:
+			_design_at_yard_spot()
 		elif not yard_suggested_kind.is_empty():
 			var slot := selected_yard_slot
 			var kind := yard_suggested_kind
