@@ -167,6 +167,7 @@ function FarmMap({career,selected,selectedBuildingSlot,onPlot,onBuilding,onYard,
   const [camera,setCamera]=useState(()=>homeCamera(620,350));
   const [compact,setCompact]=useState(false);
   const [panPlacement,setPanPlacement]=useState(false);
+  const [panMap,setPanMap]=useState(false);
   const [viewportHeight,setViewportHeight]=useState(()=>window.innerHeight);
   const width=compact?440:620,height=compact?450:350;
   const homeZoom=compact && career.plots.filter(p=>p!=='locked').length===1?1.75:compact && level(career)<=2?1.1:1;
@@ -184,6 +185,7 @@ function FarmMap({career,selected,selectedBuildingSlot,onPlot,onBuilding,onYard,
   const pointerStart=useRef({x:0,y:0});
   const brushGesture=useRef<{seen:Set<number>;add:boolean|null;x:number;y:number}|null>(null);
   const dragged=useRef(false);
+  const pinching=useRef(false);
   const {zoom,cx,cy}=camera, w=width/zoom;
   const placing=!!placement;
   const conditions=weather(career);
@@ -204,6 +206,12 @@ function FarmMap({career,selected,selectedBuildingSlot,onPlot,onBuilding,onYard,
     const raw:[number,number]=compact?[(p.x-160)/.73+200,p.y-5]:[p.x,p.y];
     const [x,z]=mapYardPosition(raw);
     return snapYard(x,z);
+  }
+  // The SVG may be letterboxed by the mobile height limit. Use its actual
+  // transform for gestures so the point under a finger stays anchored.
+  function mapPoint(el:SVGSVGElement,x:number,y:number):DOMPoint|null {
+    const matrix=el.getScreenCTM();
+    return matrix?new DOMPoint(x,y).matrixTransform(matrix.inverse()):null;
   }
   function placeAt(el:SVGSVGElement,clientX:number,clientY:number) {
     const point=yardAt(el,clientX,clientY);
@@ -251,7 +259,7 @@ function FarmMap({career,selected,selectedBuildingSlot,onPlot,onBuilding,onYard,
     focusAt(x,y);
   },[selected,width,height,homeZoom,canvasHeight]);
   useEffect(()=>{
-    setPanPlacement(false);
+    setPanPlacement(false);setPanMap(false);
     if(placing) {
       const [x,y]=projectYard([0,-6.25]);
       setCamera(cameraAt(1.6,x,y,width,height));
@@ -263,24 +271,27 @@ function FarmMap({career,selected,selectedBuildingSlot,onPlot,onBuilding,onYard,
     const wheel=(e:WheelEvent)=>{
       if(!e.ctrlKey && zoom===1 && e.deltaY>0) return;
       e.preventDefault();
-      const r=el.getBoundingClientRect(), fx=(e.clientX-r.left)/r.width-.5, fy=(e.clientY-r.top)/r.height-.5;
+      const point=mapPoint(el,e.clientX,e.clientY);
+      if(!point) return;
       setCamera(c=>{const next=Math.max(1,Math.min(2.5,c.zoom*Math.exp(-e.deltaY*.002)));
-        return cameraAt(next,c.cx+fx*(width/c.zoom-width/next),c.cy+fy*(canvasHeight/c.zoom-canvasHeight/next),width,height);});
+        const cy=canvasHeight>=height?height/2:Math.max(canvasHeight/c.zoom/2,Math.min(height-canvasHeight/c.zoom/2,c.cy));
+        return cameraAt(next,point.x-(point.x-c.cx)*c.zoom/next,point.y-(point.y-cy)*c.zoom/next,width,height);});
     };
     el.addEventListener('wheel',wheel,{passive:false});
     return ()=>el.removeEventListener('wheel',wheel);
   },[zoom,width,height,canvasHeight]);
   return <section ref={container} className="relative overflow-hidden rounded-2xl border border-[#78945f] bg-[#a9c58a]">
     <svg ref={svg} viewBox={`${cx-w/2} ${visibleCy-h/2} ${w} ${h}`} className="block w-full" aria-label="Farm map"
-      style={{aspectRatio:`${width} / ${canvasHeight}`,maxHeight:placing?'min(48vh, 420px)':undefined,touchAction:placing || brush || zoom>1?'none':'pan-y'}}
+      style={{aspectRatio:`${width} / ${canvasHeight}`,maxHeight:placing?'min(48vh, 420px)':undefined,touchAction:placing || brush || panMap?'none':'pan-y'}}
       onPointerDown={e=>{
         if(brush && !brushPan) {
           brushGesture.current={seen:new Set(),add:null,x:e.clientX,y:e.clientY};
           e.currentTarget.setPointerCapture(e.pointerId);brushAt(e.currentTarget,e.clientX,e.clientY);return;
         }
-        if(!pointers.current.size) {dragged.current=false;pointerStart.current={x:e.clientX,y:e.clientY};}
+        if(!pointers.current.size) {dragged.current=false;pinching.current=false;pointerStart.current={x:e.clientX,y:e.clientY};}
         pointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
-        if(placing && !panPlacement) e.currentTarget.setPointerCapture(e.pointerId);
+        if(pointers.current.size===2) {pinching.current=true;dragged.current=true;}
+        if(placing || panMap || pointers.current.size===2) e.currentTarget.setPointerCapture(e.pointerId);
       }}
       onPointerMove={e=>{
         if(brush && !brushPan && brushGesture.current) {
@@ -291,7 +302,7 @@ function FarmMap({career,selected,selectedBuildingSlot,onPlot,onBuilding,onYard,
         const old=pointers.current.get(e.pointerId); if(!old) return;
         const before=[...pointers.current.values()];
         pointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
-        if(placing && !panPlacement && before.length===1) {
+        if(placing && !panPlacement && before.length===1 && !pinching.current) {
           if(!dragged.current && Math.hypot(e.clientX-pointerStart.current.x,e.clientY-pointerStart.current.y)<4) return;
           dragged.current=true;placeAt(e.currentTarget,e.clientX,e.clientY);return;
         }
@@ -300,25 +311,28 @@ function FarmMap({career,selected,selectedBuildingSlot,onPlot,onBuilding,onYard,
           const start=Math.hypot(old.x-other.x,old.y-other.y);
           const end=Math.hypot(e.clientX-other.x,e.clientY-other.y);
           if(start>4 && end>4) {
-            const r=e.currentTarget.getBoundingClientRect();
-            const ox=((old.x+other.x)/2-r.left)/r.width-.5, oy=((old.y+other.y)/2-r.top)/r.height-.5;
-            const nx=((e.clientX+other.x)/2-r.left)/r.width-.5, ny=((e.clientY+other.y)/2-r.top)/r.height-.5;
+            const from=mapPoint(e.currentTarget,(old.x+other.x)/2,(old.y+other.y)/2);
+            const to=mapPoint(e.currentTarget,(e.clientX+other.x)/2,(e.clientY+other.y)/2);
+            if(!from || !to) return;
             dragged.current=true;
             setCamera(c=>{
               const next=Math.max(1,Math.min(2.5,c.zoom*end/start));
-              return cameraAt(next,c.cx+ox*width/c.zoom-nx*width/next,
-                c.cy+oy*canvasHeight/c.zoom-ny*canvasHeight/next,width,height);
+              const cy=canvasHeight>=height?height/2:Math.max(canvasHeight/c.zoom/2,Math.min(height-canvasHeight/c.zoom/2,c.cy));
+              return cameraAt(next,from.x-(to.x-c.cx)*c.zoom/next,from.y-(to.y-cy)*c.zoom/next,width,height);
             });
           }
           return;
         }
-        if(zoom<=1) return;
+        if(zoom<=1 || pinching.current) return;
         const firstPan=!dragged.current && before.length===1;
         if(firstPan && Math.hypot(e.clientX-pointerStart.current.x,e.clientY-pointerStart.current.y)<8) return;
         const dx=e.clientX-(firstPan?pointerStart.current.x:old.x),dy=e.clientY-(firstPan?pointerStart.current.y:old.y);
         dragged.current=true; e.currentTarget.setPointerCapture(e.pointerId);
-        const r=e.currentTarget.getBoundingClientRect();
-        if(before.length===1) setCamera(c=>cameraAt(c.zoom,c.cx-dx/r.width*width/c.zoom,c.cy-dy/r.height*canvasHeight/c.zoom,width,height));
+        const matrix=e.currentTarget.getScreenCTM();
+        if(before.length===1 && matrix) {
+          const inv=matrix.inverse(), a=new DOMPoint(0,0).matrixTransform(inv), b=new DOMPoint(dx,dy).matrixTransform(inv);
+          setCamera(c=>cameraAt(c.zoom,c.cx-(b.x-a.x),c.cy-(b.y-a.y),width,height));
+        }
       }}
       onPointerUp={e=>{brushGesture.current=null;pointers.current.delete(e.pointerId);}}
       onPointerCancel={e=>{brushGesture.current=null;pointers.current.delete(e.pointerId);}}
@@ -486,6 +500,12 @@ function FarmMap({career,selected,selectedBuildingSlot,onPlot,onBuilding,onYard,
         (panPlacement?'bg-[#edc45e] text-[#203829]':'bg-[#243c30] text-[#fff1c6]')}
       onClick={()=>{dragged.current=false;setPanPlacement(v=>!v);}}>
       {ft(panPlacement?'Move building':'Pan map')}
+    </button>}
+    {!placing && !brush && <button type="button" aria-pressed={panMap}
+      className={'absolute bottom-2 left-2 min-h-9 rounded-xl px-3 text-xs font-bold shadow-md '+
+        (panMap?'bg-[#edc45e] text-[#203829]':'bg-[#243c30] text-[#fff1c6]')}
+      onClick={()=>{dragged.current=false;setPanMap(v=>!v);}}>
+      {ft(panMap?'Done panning':'Pan / zoom')}
     </button>}
   </section>;
 }
