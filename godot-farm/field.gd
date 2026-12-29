@@ -55,6 +55,7 @@ var contact_shadow_mesh := PlaneMesh.new()
 var row_material: StandardMaterial3D
 var plot_surface_cache: Dictionary = {}
 var bed_meshes: Array[ArrayMesh] = []
+var bank_meshes: Array[ArrayMesh] = []
 var soil_aggregate: SphereMesh
 var pale_aggregate: SphereMesh
 var track_material: StandardMaterial3D
@@ -144,7 +145,7 @@ var hint_poll := 0.0
 var web_command_poll := 0.0
 var portrait := false
 var farm_camera_size := 15.5
-const HOME_ZOOM := 0.82
+const HOME_ZOOM := 0.75
 var farm_zoom := HOME_ZOOM
 const FARM_HOME := Vector3(-1.6,0,-1.5)
 var farm_focus := FARM_HOME
@@ -391,6 +392,7 @@ func _ready() -> void:
 	_create_land()
 	for variant in range(3):
 		bed_meshes.append(Models.planting_beds(variant))
+		bank_meshes.append(Models.field_bank(variant))
 	soil_aggregate = _aggregate_mesh(Color("#71513a"))
 	pale_aggregate = _aggregate_mesh(Color("#a18a69"))
 	crop_small = Models.crop_mesh(false)
@@ -429,7 +431,7 @@ func _create_environment() -> void:
 	environment.background_mode = Environment.BG_COLOR
 	environment.background_color = Color("#c1dce6")
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color("#e4ebd9")
+	environment.ambient_light_color = Color("#dbe8ee")
 	environment.ambient_light_energy = 0.52
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	world.environment = environment
@@ -437,7 +439,7 @@ func _create_environment() -> void:
 	add_child(world)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-52, -32, 0)
-	sun.light_color = Color("#fff1d6")
+	sun.light_color = Color("#fff4e4")
 	sun.light_energy = 0.76
 	sun.shadow_enabled = true
 	sun_light = sun
@@ -486,7 +488,7 @@ func _update_weather_scene() -> void:
 	rain_scene.visible = weather == Career.RAIN
 	sun_light.light_energy = 0.40 if weather == Career.RAIN else (0.82 if weather == Career.HOT else 0.76)
 	farm_environment.background_color = Color("#aabfc7") if weather == Career.RAIN else (Color("#d8dfc7") if weather == Career.HOT else Color("#c1dce6"))
-	farm_environment.ambient_light_color = Color("#d6e4ea") if weather == Career.RAIN else Color("#e4ebd9")
+	farm_environment.ambient_light_color = Color("#d6e4ea") if weather == Career.RAIN else Color("#dbe8ee")
 	if rain_scene.visible:
 		_update_rain_instances()
 
@@ -557,14 +559,15 @@ func _create_land() -> void:
 func _track_strip(offset: float, half_width: float, height: float, mat: StandardMaterial3D) -> void:
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in range(32):
+	for i in range(64):
 		var points: Array[Vector3] = []
 		for step in [i,i+1]:
-			var t: float = float(step)/32.0
+			var t: float = float(step)/64.0
 			var x := -8.2 + t*15.6
-			var taper := clampf(minf(t,1.0-t)*14.0,0.025,1.0)
+			var end_distance := clampf(minf(t,1.0-t)*18.0,0.0,1.0)
+			var taper := maxf(0.015,sqrt(1.0-pow(1.0-end_distance,2.0)))
 			var center := 4.1 + 0.10*sin(x*0.72) + 0.035*sin(x*2.1)
-			var width := half_width * taper * (1.0+0.035*sin(x*3.2))
+			var width := half_width * taper * (1.0+0.035*sin(x*3.2)+0.022*sin(x*8.3))
 			for side in [-1,1]:
 				points.append(Vector3(x,height,center+offset*taper+side*width))
 		for index in [0,2,1,2,3,1]:
@@ -1141,12 +1144,14 @@ func _draw_plots() -> void:
 				var flag_at := at+Vector3(-1.18,-0.10,-1.15)
 				Models.box(plots_root,Vector3(0.065,0.57,0.065),flag_at+Vector3.UP*0.23,lock_mat)
 				Models.box(plots_root,Vector3(0.28,0.16,0.035),flag_at+Vector3(0.15,0.47,0),border)
-			else:
-				Models.box(plots_root,Vector3(0.09,0.18,0.09),at+Vector3(-1.19,-0.035,-1.16),lock_mat)
-				Models.box(plots_root,Vector3(0.09,0.18,0.09),at+Vector3(1.19,-0.035,1.16),lock_mat)
 		else:
 			var surfaces := _plot_surfaces(state)
 			Models.box(plots_root,Vector3(2.7,0.12,2.6),at+Vector3(0,-0.045,0),surfaces[0])
+			var bank := MeshInstance3D.new()
+			bank.mesh = bank_meshes[i % bank_meshes.size()]
+			bank.material_override = surfaces[0]
+			bank.position = at
+			plots_root.add_child(bank)
 			var beds := MeshInstance3D.new()
 			beds.mesh = bed_meshes[i % bed_meshes.size()]
 			beds.material_override = surfaces[1]
@@ -1301,7 +1306,7 @@ func _update_track(wetness: float) -> void:
 		if soil_response.size() == 101 and soil_response[index] is Dictionary:
 			grass_shade = float(soil_response[index].get("meadow_brightness",100))/100.0
 			grass_roughness = float(soil_response[index].get("meadow_roughness",96))/100.0
-		meadow_material.set_shader_parameter("tint",Color("#a9b397") * Color(grass_shade,grass_shade,grass_shade,1))
+		meadow_material.set_shader_parameter("tint",Color("#a9bd9e") * Color(grass_shade,grass_shade,grass_shade,1))
 		meadow_material.set_shader_parameter("surface_roughness",grass_roughness)
 	var tint := Color(shade,shade,shade,1.0)
 	track_material.albedo_color = Color("#bdb29c") * tint

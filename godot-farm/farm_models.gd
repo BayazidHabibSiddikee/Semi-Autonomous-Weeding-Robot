@@ -62,6 +62,31 @@ static func planting_beds(variant: int) -> ArrayMesh:
 	tool.generate_normals()
 	return tool.commit()
 
+## A low, irregular earth berm softens the edge between field and meadow.
+static func field_bank(variant: int) -> ArrayMesh:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var corners := [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)]
+	var rings: Array = [[],[],[]]
+	for side in range(4):
+		for step in range(12):
+			var direction: Vector2 = corners[side].lerp(corners[(side+1)%4],float(step)/12.0)
+			var ripple := sin(float(side*12+step)*2.3+variant)*0.025
+			for ring in range(3):
+				var extent: Vector2 = [Vector2(1.42,1.37),Vector2(1.33,1.28),Vector2(1.21,1.17)][ring]
+				var height: float = [-0.115,0.048+ripple*0.6,0.016][ring]
+				var edge := direction * (extent + Vector2.ONE*ripple*(1.0 if ring == 0 else 0.4))
+				rings[ring].append(Vector3(edge.x,height,edge.y))
+	for ring in range(2):
+		for i in range(48):
+			var j := (i+1)%48
+			for p: Vector3 in [rings[ring][i],rings[ring+1][i],rings[ring][j],
+					rings[ring][j],rings[ring+1][i],rings[ring+1][j]]:
+				tool.set_uv(Vector2(p.x/2.46,p.z/2.46))
+				tool.add_vertex(p)
+	tool.generate_normals()
+	return tool.commit()
+
 static func crop_mesh(fruiting: bool) -> ArrayMesh:
 	var result := ArrayMesh.new()
 	var stems := SurfaceTool.new()
