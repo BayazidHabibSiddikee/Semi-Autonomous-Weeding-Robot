@@ -27,6 +27,13 @@ const BUILD_MODULES := {
 		"solar":{"name":"Solar panel","cost":25,"effect":"Reduce upkeep by 8%, at least 1 coin."}}
 }
 const BUILD_SLOTS := 8
+# Yard coordinates use X/Z in world units. Slot IDs identify buildings;
+# positions can move independently on the placement grid.
+const YARD_CENTERS := [Vector2(-4.5,-6.25),Vector2(-1.5,-6.25),Vector2(1.5,-6.25),Vector2(4.5,-6.25),
+	Vector2(-4.5,-9.35),Vector2(-1.5,-9.35),Vector2(1.5,-9.35),Vector2(4.5,-9.35)]
+const YARD_GRID := 0.5
+const YARD_GAP := 0.12
+
 const YARD_EXPANSION_COSTS := [110,180]
 const YARD_EXPANSION_LEVELS := [3,4]
 const BUILD_DAYS := [0,1,2,3]
@@ -1283,7 +1290,58 @@ func load_build_plans(value: Variant) -> Array:
 			"paint":clean_build_paint(item.get("paint","original")),"rotation":posmod(int(item.get("rotation",0)),4)})
 	return plans
 
-func place_building(kind: String, slot: int, rotation: int, moving: bool, source_slot: int = -1, modules: Variant = "", paint: String = "") -> String:
+func yard_center(slot: int) -> Vector2:
+	return YARD_CENTERS[clampi(slot,0,BUILD_SLOTS-1)]
+
+func building_position(slot: int) -> Vector2:
+	var index := slot_building(slot)
+	if index >= 0:
+		var value: Variant = buildings[index].get("position")
+		if value is Array and value.size() == 2:
+			return Vector2(float(value[0]),float(value[1]))
+	return yard_center(slot)
+
+func snap_yard(point: Vector2) -> Vector2:
+	return Vector2(-4.5+round((point.x+4.5)/YARD_GRID)*YARD_GRID,
+		-6.25+round((point.y+6.25)/YARD_GRID)*YARD_GRID)
+
+func yard_half_size(rotation: int) -> Vector2:
+	return Vector2(0.85,0.98) if posmod(rotation,2) == 1 else Vector2(0.98,0.85)
+
+## Check the entire footprint against the unlocked yard and other buildings.
+func yard_position_valid(point: Vector2, rotation: int, ignore_slot: int = -1) -> bool:
+	if not point.is_finite():
+		return false
+	var half := yard_half_size(rotation)
+	var back := -10.85 if open_build_slots() > 4 else -7.8
+	if point.x-half.x < -5.6 or point.x+half.x > 5.6 or point.y-half.y < back or point.y+half.y > -4.7:
+		return false
+	for building in buildings:
+		var slot := int(building.slot)
+		if slot == ignore_slot:
+			continue
+		var other := building_position(slot)
+		var other_half := yard_half_size(int(building.rotation))
+		if absf(point.x-other.x) < half.x+other_half.x+YARD_GAP and absf(point.y-other.y) < half.y+other_half.y+YARD_GAP:
+			return false
+	return true
+
+## Pick a nearby legal grid point when starting a placement.
+func available_yard_position(preferred: Vector2, rotation: int, ignore_slot: int = -1) -> Vector2:
+	if yard_position_valid(preferred,rotation,ignore_slot):
+		return preferred
+	var best := preferred
+	var distance := INF
+	for x in range(19):
+		for z in range(-1,9):
+			var point := Vector2(-4.5+float(x)*YARD_GRID,-6.25-float(z)*YARD_GRID)
+			var d := point.distance_squared_to(preferred)
+			if d < distance and yard_position_valid(point,rotation,ignore_slot):
+				best = point
+				distance = d
+	return best
+
+func place_building(kind: String, slot: int, rotation: int, moving: bool, source_slot: int = -1, modules: Variant = "", paint: String = "", position: Variant = null) -> String:
 	if not BUILDINGS.has(kind) or slot < 0 or slot >= BUILD_SLOTS:
 		return "Choose a valid construction spot."
 	if slot >= open_build_slots():
@@ -1292,11 +1350,15 @@ func place_building(kind: String, slot: int, rotation: int, moving: bool, source
 	var occupied := slot_building(slot)
 	if occupied >= 0 and occupied != existing:
 		return "That spot is occupied."
+	var at: Vector2 = position if position is Vector2 else (building_position(source_slot) if moving and slot == source_slot else yard_center(slot))
+	if not yard_position_valid(at,rotation,source_slot if moving else -1):
+		return "Building overlaps another structure or leaves the yard."
 	if moving:
 		if existing < 0:
 			return "Building not found."
 		buildings[existing].slot = slot
 		buildings[existing].rotation = posmod(rotation,4)
+		buildings[existing].position = [at.x,at.y]
 		if not paint.is_empty():
 			buildings[existing].paint = clean_build_paint(paint)
 		return "Building moved."
@@ -1309,7 +1371,7 @@ func place_building(kind: String, slot: int, rotation: int, moving: bool, source
 	if coins < total:
 		return "Need %d more coins." % (total-coins)
 	coins -= total
-	buildings.append({"kind":kind,"slot":slot,"rotation":posmod(rotation,4),"level":0,"paint":clean_build_paint(paint)})
+	buildings.append({"kind":kind,"slot":slot,"rotation":posmod(rotation,4),"level":0,"paint":clean_build_paint(paint),"position":[at.x,at.y]})
 	var fitted := _module_list(modules)
 	if not fitted.is_empty():
 		buildings.back().modules = fitted.duplicate()
@@ -1903,6 +1965,12 @@ func load_game() -> void:
 					yard_expansions += 1
 				var current := clampi(int(item.get("level",1)),0,3)
 				var record := {"kind":item.kind,"slot":slot,"rotation":posmod(int(item.get("rotation",0)),4),"level":current,"paint":clean_build_paint(item.get("paint","original"))}
+				var saved_pos: Variant = item.get("position")
+				if saved_pos is Array and saved_pos.size() == 2:
+					var at := Vector2(float(saved_pos[0]),float(saved_pos[1]))
+					if not yard_position_valid(at,int(record.rotation)):
+						at = available_yard_position(yard_center(slot),int(record.rotation))
+					record.position = [at.x,at.y]
 				var fitted := building_modules(item)
 				if not fitted.is_empty() and (current > 0 or int(item.get("pending_level",0)) == 1):
 					record.modules = fitted

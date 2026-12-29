@@ -198,6 +198,7 @@ var workshop_feedback: Label
 var workshop_columns: GridContainer
 var panel_is_workshop := false
 var building_root := Node3D.new()
+var yard_markers_root: Node3D
 var placement_root := Node3D.new()
 var yard_brackets := BoxMesh.new()
 var yard_surface := PlaneMesh.new()
@@ -210,10 +211,13 @@ const FEEDBACK_COLORS := {
 	"harvest":Color("#f1b74b"),"expand":Color("#a5dd82"),"sale":Color("#f4d46a")
 }
 var building_key := ""
+var building_models: Dictionary = {}
 var build_button: Button
 var build_ui: PanelContainer
 var build_kind := ""
 var build_slot := 0
+var build_position := Vector2.ZERO
+var yard_grid_meshes: Dictionary = {}
 var build_rotation := 0
 var build_paint := "original"
 var build_moving := false
@@ -232,6 +236,7 @@ var catalog_target := -1
 var catalog_manage := false
 var catalog_browse := false
 var catalog_from_world := false
+var catalog_position: Variant = null
 var build_confirm: Button
 var build_notice: Label
 var build_hint: Label
@@ -2172,7 +2177,8 @@ func _building_at_screen(screen: Vector2) -> int:
 			var index := career.slot_building(slot)
 			if index < 0:
 				continue
-			var offset: Vector3 = hit-BUILD_POS[slot]
+			var pos: Vector2 = career.building_position(slot)
+			var offset: Vector3 = hit-Vector3(pos.x,0,pos.y)
 			var rotated := int(career.buildings[index].rotation)%2 == 1
 			var half_x := 0.85 if rotated else 0.98
 			var half_z := 0.98 if rotated else 0.85
@@ -2182,36 +2188,28 @@ func _building_at_screen(screen: Vector2) -> int:
 				found = slot
 	return found
 
-## Find the pad or the visible preview under the pointer.
-func _placement_slot_at(screen: Vector2) -> int:
-	var origin := camera.project_ray_origin(screen)
-	var direction := camera.project_ray_normal(screen)
-	if not build_kind.is_empty():
-		var bounds := AABB(BUILD_POS[build_slot]+Vector3(-0.98,0,-0.88),Vector3(1.96,1.85,1.76))
-		if bounds.intersects_ray(origin,direction) != null:
-			return build_slot
-	var hit: Variant = _ground_at(screen)
-	return _yard_slot_near(hit) if hit is Vector3 else -1
+func _yard_world(pos: Vector2) -> Vector3:
+	return Vector3(pos.x,0,pos.y)
 
-func _yard_slot_near(point: Vector3) -> int:
-	for slot in range(career.open_build_slots()):
-		var offset: Vector3 = point-BUILD_POS[slot]
-		if absf(offset.x) < 1.15 and absf(offset.z) < 1.1:
-			return slot
-	return -1
-
+## Drag the preview from its current position, keeping the grab offset.
 func _begin_preview_drag(screen: Vector2) -> bool:
 	if build_kind.is_empty():
 		return false
-	var slot := _placement_slot_at(screen)
+	var origin := camera.project_ray_origin(screen)
+	var direction := camera.project_ray_normal(screen)
+	var half: Vector2 = career.yard_half_size(build_rotation)
+	var bounds := AABB(_yard_world(build_position)-Vector3(half.x,0,half.y),Vector3(half.x*2,1.85,half.y*2))
 	var hit: Variant = _ground_at(screen)
-	if slot < 0 or not hit is Vector3:
+	if bounds.intersects_ray(origin,direction) == null or not hit is Vector3:
 		return false
-	preview_drag_offset = BUILD_POS[slot]-Vector3(hit)
-	if build_slot != slot:
-		build_slot = slot
-		_draw_placement()
+	preview_drag_offset = _yard_world(build_position)-Vector3(hit)
 	return true
+
+func _set_build_position(point: Vector3) -> void:
+	var snapped: Vector2 = career.snap_yard(Vector2(point.x,point.z))
+	if snapped != build_position:
+		build_position = snapped
+		_draw_placement()
 
 func _preview_building_at(screen: Vector2, use_drag_offset: bool = false) -> void:
 	var hit: Variant = _ground_at(screen)
@@ -2220,10 +2218,7 @@ func _preview_building_at(screen: Vector2, use_drag_offset: bool = false) -> voi
 	var point: Vector3 = hit
 	if use_drag_offset:
 		point += preview_drag_offset
-	var slot := _yard_slot_near(point)
-	if slot >= 0 and build_slot != slot:
-		build_slot = slot
-		_draw_placement()
+	_set_build_position(point)
 
 func _apply_farm_camera() -> void:
 	if not is_instance_valid(camera):
@@ -2330,9 +2325,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				var index := career.slot_building(pointer_build_slot)
 				if index >= 0:
 					_start_placement(str(career.buildings[index].kind),true,pointer_build_slot)
+					_begin_preview_drag(pointer_start)
 					dragging_building = true
 			if dragging_building:
-				_preview_building_at(motion.position)
+				_preview_building_at(motion.position,true)
 			else:
 				_pan_farm(pointer_last,motion.position)
 		pointer_last = motion.position
@@ -2345,12 +2341,7 @@ func _select_world_point(point_in_view: Vector2) -> void:
 		return
 	var point: Vector3 = hit
 	if not build_kind.is_empty():
-		for i in range(career.open_build_slots()):
-			var offset: Vector3 = point-BUILD_POS[i]
-			if absf(offset.x) < 1.15 and absf(offset.z) < 1.1:
-				build_slot = i
-				_draw_placement()
-				break
+		_set_build_position(point)
 		return
 	for fleet_index in range(career.fleet_ids.size()):
 		var id := int(career.fleet_ids[fleet_index])
@@ -2366,16 +2357,27 @@ func _select_world_point(point_in_view: Vector2) -> void:
 		_reset_yard_selection()
 		_open_build_catalog(building_slot)
 		return
-	if career.level() >= 2:
-		for slot in range(Career.BUILD_SLOTS):
-			var offset: Vector3 = point - BUILD_POS[slot]
-			if absf(offset.x) <= 1.05 and absf(offset.z) <= 0.95:
-				_select_yard_slot(slot)
-				if slot < career.open_build_slots():
-					_open_build_catalog(-1,slot,true)
-				else:
-					_open_yard_expansion()
-				return
+	if career.level() >= 2 and point.x >= -5.6 and point.x <= 5.6 and point.z >= -10.85 and point.z <= -4.7:
+		if point.z < -7.8 and career.open_build_slots() <= 4:
+			_open_yard_expansion()
+			return
+		var free_slot := -1
+		var nearest := INF
+		for slot in range(career.open_build_slots()):
+			if career.slot_building(slot) >= 0:
+				continue
+			var distance: float = career.yard_center(slot).distance_squared_to(Vector2(point.x,point.z))
+			if distance < nearest:
+				free_slot = slot
+				nearest = distance
+		if free_slot >= 0:
+			_select_yard_slot(free_slot)
+			_open_build_catalog(-1,free_slot,true,career.snap_yard(Vector2(point.x,point.z)))
+		elif career.open_build_slots() < Career.BUILD_SLOTS:
+			_open_yard_expansion()
+		else:
+			_update_hud("The building yard is full.")
+		return
 	for i in range(_visible_plot_count()):
 		var delta: Vector3 = point - PLOT_POS[i]
 		if absf(delta.x) <= 1.4 and absf(delta.z) <= 1.35:
@@ -2464,7 +2466,7 @@ func _open_panel(title_text: String, allow_placement: bool = false) -> bool:
 	return true
 
 ## Reuse one mesh for the corner stakes across the yard and placement preview.
-func _yard_marker(parent: Node3D, at: Vector3, state: String, ground: bool = true) -> void:
+func _yard_marker(parent: Node3D, at: Vector3, state: String, ground: bool = true, rotation: int = 0) -> void:
 	if yard_marks.is_empty():
 		var tool := SurfaceTool.new()
 		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -2487,6 +2489,7 @@ func _yard_marker(parent: Node3D, at: Vector3, state: String, ground: bool = tru
 	marker.mesh = yard_marks[0]
 	marker.material_override = yard_mark_materials[state]
 	marker.position = at
+	marker.rotation.y = float(rotation)*PI/2.0
 	parent.add_child(marker)
 	if ground and state != "locked":
 		var surface := MeshInstance3D.new()
@@ -2501,6 +2504,10 @@ func _draw_buildings() -> void:
 		return
 	building_key = key
 	_clear(building_root)
+	building_models.clear()
+	yard_markers_root = Node3D.new()
+	yard_markers_root.visible = build_kind.is_empty()
+	building_root.add_child(yard_markers_root)
 	project_tags.clear()
 	if career.level() >= 2:
 		for slot in range(Career.BUILD_SLOTS):
@@ -2508,7 +2515,9 @@ func _draw_buildings() -> void:
 				continue
 			var at: Vector3 = BUILD_POS[slot]
 			var locked := slot >= career.open_build_slots()
-			_yard_marker(building_root,at,"locked" if locked else "available")
+			if not locked and not career.yard_position_valid(Vector2(at.x,at.z),0):
+				continue
+			_yard_marker(yard_markers_root,at,"locked" if locked else "available")
 			var label := Label3D.new()
 			if locked:
 				var required: int = Career.YARD_EXPANSION_LEVELS[(slot-4) >> 1]
@@ -2522,13 +2531,14 @@ func _draw_buildings() -> void:
 			label.modulate = Color("#fff1c6")
 			label.outline_modulate = Color("#34432d")
 			label.position = at + Vector3.UP*0.18
-			building_root.add_child(label)
+			yard_markers_root.add_child(label)
 	for item in career.buildings:
 		var days_left := int(item.get("days_left",0))
 		var model := Buildings.scaffold() if days_left > 0 else Buildings.create(str(item.kind),str(item.get("paint","original")))
-		model.position = BUILD_POS[int(item.slot)]
+		model.position = _yard_world(career.building_position(int(item.slot)))
 		model.rotation.y = float(item.rotation) * PI/2.0
 		building_root.add_child(model)
+		building_models[int(item.slot)] = model
 		if days_left > 0:
 			var tag := Label3D.new()
 			tag.text = _project_clock(int(item.slot))
@@ -2578,7 +2588,7 @@ func _open_build_hub() -> void:
 		overlay_body.add_child(_catalog_label("Sell crops and level up to unlock buildings."))
 	first.grab_focus()
 
-func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1, from_world: bool = false) -> void:
+func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1, from_world: bool = false, position: Variant = null) -> void:
 	if not _open_panel("Farm buildings" if focus_slot >= 0 else "Build on your farm"):
 		return
 	overlay.anchor_top = 0.12
@@ -2589,6 +2599,7 @@ func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1, from_world
 	catalog_manage = focus_slot >= 0
 	catalog_browse = false
 	catalog_from_world = from_world
+	catalog_position = position
 	_fill_build_catalog()
 
 func _open_yard_expansion() -> void:
@@ -2753,8 +2764,9 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 				first = build
 		build.pressed.connect(func() -> void:
 			var slot := catalog_target
+			var position: Variant = catalog_position
 			_close_workshop()
-			_start_placement(kind,false,-1,slot)
+			_start_placement(kind,false,-1,slot,{},position)
 		)
 		column.add_child(build)
 	var browse := _button("Show recommendation" if catalog_browse else "Browse all buildings")
@@ -3082,8 +3094,9 @@ func _open_build_plans(target: int = -1) -> void:
 		use.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		use.disabled = career.level() < int(Career.BUILDINGS[kind].level) or career.coins < cost
 		use.pressed.connect(func() -> void:
+			var position: Variant = catalog_position if catalog_from_world and target == catalog_target else null
 			_close_workshop()
-			_start_placement(kind,false,-1,target,plan)
+			_start_placement(kind,false,-1,target,plan,position)
 		)
 		row.add_child(use)
 		var remove := _button("Delete")
@@ -3123,11 +3136,12 @@ func _open_build_paint(slot: int) -> void:
 		)
 		overlay_body.add_child(choice)
 
-func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_slot: int = -1, plan: Dictionary = {}) -> void:
+func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_slot: int = -1, plan: Dictionary = {}, position: Variant = null) -> void:
 	if selected_yard_slot >= 0:
 		_clear_yard_selection()
 		_draw_plots()
 	build_kind = kind
+	yard_markers_root.hide()
 	build_parts = []
 	build_part_buttons.clear()
 	build_part_tip = ""
@@ -3156,8 +3170,16 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 				break
 		if target_slot >= 0 and target_slot < career.open_build_slots() and career.slot_building(target_slot) < 0:
 			build_slot = target_slot
-	if not moving:
+	if moving:
+		build_position = career.building_position(build_source_slot)
+		if is_instance_valid(building_models.get(build_source_slot)):
+			building_models[build_source_slot].hide()
+		if is_instance_valid(project_tags.get(build_source_slot)):
+			project_tags[build_source_slot].hide()
+	else:
 		_focus_build_slot()
+		if position is Vector2:
+			build_position = career.snap_yard(position)
 	bottom_panel.hide()
 	build_ui = PanelContainer.new()
 	build_ui.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
@@ -3191,7 +3213,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_confirm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	build_confirm.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	build_confirm.pressed.connect(func() -> void:
-		var note: String = career.place_building(build_kind,build_slot,build_rotation,build_moving,build_source_slot,build_parts,build_paint)
+		var note: String = career.place_building(build_kind,build_slot,build_rotation,build_moving,build_source_slot,build_parts,build_paint,build_position)
 		if note.ends_with("started. It will finish automatically.") or note == "Building moved.":
 			career.save_game()
 			_end_placement(note)
@@ -3291,34 +3313,56 @@ func _next_build_slot() -> int:
 	return build_slot
 
 func _focus_build_slot() -> void:
-	var screen_position: Vector2 = camera.unproject_position(BUILD_POS[build_slot])
+	build_position = career.available_yard_position(career.snap_yard(career.yard_center(build_slot)),build_rotation,build_source_slot if build_moving else -1)
+	var screen_position: Vector2 = camera.unproject_position(_yard_world(build_position))
 	var viewport_size := get_viewport().get_visible_rect().size
 	if screen_position.x < 30 or screen_position.x > viewport_size.x - 30 or screen_position.y < 90 or screen_position.y > viewport_size.y - 210:
-		farm_focus = Vector3(BUILD_POS[build_slot].x * 0.5,0,BUILD_POS[build_slot].z * 0.7)
+		farm_focus = Vector3(build_position.x * 0.5,0,build_position.y * 0.7)
 		_apply_farm_camera()
+
+## A single cached mesh shows the half-unit placement grid.
+func _draw_yard_grid() -> void:
+	var expanded: bool = career.open_build_slots() > 4
+	if not yard_grid_meshes.has(expanded):
+		var mesh := ImmediateMesh.new()
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = Color("#82936a")
+		mesh.surface_begin(Mesh.PRIMITIVE_LINES,mat)
+		var back := -10.75 if expanded else -7.75
+		for x in range(23):
+			var at := -5.5+float(x)*0.5
+			mesh.surface_add_vertex(Vector3(at,0.035,back))
+			mesh.surface_add_vertex(Vector3(at,0.035,-4.75))
+		var rows := 12 if expanded else 6
+		for z in range(rows+1):
+			var at := -4.75-float(z)*0.5
+			mesh.surface_add_vertex(Vector3(-5.5,0.035,at))
+			mesh.surface_add_vertex(Vector3(5.5,0.035,at))
+		mesh.surface_end()
+		yard_grid_meshes[expanded] = mesh
+	var grid := MeshInstance3D.new()
+	grid.mesh = yard_grid_meshes[expanded]
+	placement_root.add_child(grid)
 
 func _draw_placement() -> void:
 	_clear(placement_root)
-	var own := career._building_at(build_kind,build_source_slot) if build_moving else -1
-	var occupant := career.slot_building(build_slot)
-	var valid := occupant < 0 or (build_moving and occupant == own)
+	var valid := career.yard_position_valid(build_position,build_rotation,build_source_slot if build_moving else -1)
 	var total := 0 if build_moving else career.building_quote(build_kind,build_parts)
 	var affordable: bool = total >= 0 and career.coins >= total
 	build_confirm.disabled = not valid or not affordable
 	build_confirm.text = "Move building" if build_moving else "Place · %d coins" % total
-	build_notice.text = "%s · Spot %d%s" % [Career.BUILDINGS[build_kind].name,build_slot+1," · Occupied" if not valid else ""]
-	if not affordable:
+	build_notice.text = "%s%s" % [Career.BUILDINGS[build_kind].name," · Blocked" if not valid else ""]
+	if not valid:
+		build_hint.text = "Move the preview into an open part of the yard."
+	elif not affordable:
 		build_hint.text = "Need %d more coins. Choose a cheaper part or return to the farm." % maxi(0,total-career.coins)
 	elif not build_parts.is_empty() and not build_moving:
 		build_hint.text = "Parts %d/%d · %s" % [build_parts.size(),Career.MAX_BUILD_MODULES,build_part_tip]
 	else:
-		build_hint.text = "Drag the preview, tap a spot or use Next spot."
-	for i in range(career.open_build_slots()):
-		var occupied := career.slot_building(i) >= 0
-		if occupied and i != build_slot:
-			continue
-		var state := ("selected" if valid else "invalid") if i == build_slot else "available"
-		_yard_marker(placement_root,BUILD_POS[i],state,not occupied)
+		build_hint.text = "Drag or tap the grid to position the building."
+	_draw_yard_grid()
+	_yard_marker(placement_root,_yard_world(build_position),"selected" if valid else "invalid",false,build_rotation)
 	if valid:
 		var index := career._building_at(build_kind,build_source_slot) if build_moving else -1
 		var scaffold := index >= 0 and int(career.buildings[index].get("days_left",0)) > 0
@@ -3327,11 +3371,17 @@ func _draw_placement() -> void:
 			_add_build_fittings(model,career.buildings[index])
 		elif not build_moving:
 			_add_build_fittings(model,{"kind":build_kind,"modules":build_parts})
-		model.position = BUILD_POS[build_slot]+Vector3.UP*0.04
+		model.position = _yard_world(build_position)+Vector3.UP*0.04
 		model.rotation.y = float(build_rotation)*PI/2.0
 		placement_root.add_child(model)
 
 func _end_placement(note: String = "Placement cancelled.") -> void:
+	yard_markers_root.show()
+	if build_moving:
+		if is_instance_valid(building_models.get(build_source_slot)):
+			building_models[build_source_slot].show()
+		if is_instance_valid(project_tags.get(build_source_slot)):
+			project_tags[build_source_slot].show()
 	dragging_preview = false
 	preview_touch = -1
 	dragging_building = false
