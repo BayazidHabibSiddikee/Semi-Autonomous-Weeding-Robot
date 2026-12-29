@@ -368,9 +368,10 @@ var project_notice_label: Label
 var project_notice_slots: Array[int] = []
 var project_notice_time := 0.0
 var level_notice: PanelContainer
-var level_notice_label: Label
+var level_notice_label: Button
 var level_notice_ranks: Array[int] = []
 var level_notice_time := 0.0
+var level_notice_action: Button
 var catalog_focus := -1
 var catalog_tools_open := false
 var catalog_target := -1
@@ -1575,14 +1576,19 @@ func _create_level_notice() -> void:
 	hud.add_child(level_notice)
 	var row := HBoxContainer.new()
 	level_notice.add_child(row)
-	level_notice_label = Label.new()
+	level_notice_label = Button.new()
+	level_notice_label.flat = true
+	level_notice_label.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	level_notice_label.clip_text = true
+	level_notice_label.tooltip_text = "See level unlocks"
+	level_notice_label.pressed.connect(_open_level_unlocks)
 	level_notice_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	level_notice_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	level_notice_label.add_theme_color_override("font_color",Color("#fff1c6"))
+	level_notice_label.add_theme_color_override("font_hover_color",Color("#ffe09a"))
 	row.add_child(level_notice_label)
-	var view := _hud_button("Unlocks",HUD_CREATE)
-	view.pressed.connect(_open_level_unlocks)
-	row.add_child(view)
+	level_notice_action = _hud_button("Unlocks",HUD_CREATE)
+	level_notice_action.pressed.connect(_use_level_notice)
+	row.add_child(level_notice_action)
 	var dismiss := _hud_button("×",HUD_COIN)
 	dismiss.text = "×"
 	dismiss.icon = null
@@ -1611,7 +1617,31 @@ func _queue_level_notice(ranks: Array[int]) -> void:
 	if level_notice_ranks.is_empty():
 		return
 	level_notice_label.text = "Level %d unlocked" % level_notice_ranks.back()
-	level_notice_time = 20.0
+	var latest: int = level_notice_ranks.back()
+	var next := _next_locked()
+	var land_ready: bool = next >= 0 and career.level() >= int(Career.PLOT_LEVELS[next])
+	level_notice_action.text = "Build" if latest == 2 else ("Seeds" if latest == 3 else ("Find land" if land_ready else "Goals"))
+	level_notice_action.icon = HUD_BUILD if latest == 2 else (HUD_CREATE if latest == 3 else null)
+	level_notice_action.tooltip_text = "Open the next farm action"
+	level_notice_time = 8.0
+
+func _use_level_notice(rank: int = -1) -> void:
+	var latest: int = rank if rank > 0 else (level_notice_ranks.back() if not level_notice_ranks.is_empty() else career.level())
+	level_notice_time = 0
+	level_notice_ranks.clear()
+	level_notice.hide()
+	if latest == 2:
+		_open_build_hub()
+	elif latest == 3:
+		_open_seed_picker()
+	else:
+		var next := _next_locked()
+		if next >= 0 and career.level() >= Career.PLOT_LEVELS[next]:
+			_select_plot(next)
+			_draw_plots()
+			_update_hud()
+		else:
+			_open_goals()
 
 func _tick_level_notice(delta: float) -> void:
 	if not is_instance_valid(level_notice):
@@ -1638,14 +1668,13 @@ func _open_level_unlocks() -> void:
 	var latest: int = level_notice_ranks.back() if not level_notice_ranks.is_empty() else career.level()
 	level_notice_time = 0
 	level_notice_ranks.clear()
-	var build := _button("Farm office" if latest >= 4 else "Build on farm")
+	var next := _next_locked()
+	var land_ready: bool = next >= 0 and career.level() >= int(Career.PLOT_LEVELS[next])
+	var build := _button("Open Build" if latest == 2 else ("Choose seeds" if latest == 3 else ("Find next land" if land_ready else "Farm goals")))
 	build.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	build.pressed.connect(func() -> void:
 		_close_workshop()
-		if latest >= 4:
-			_open_office()
-		else:
-			_open_build_hub()
+		_use_level_notice(latest)
 	)
 	overlay_body.add_child(build)
 
