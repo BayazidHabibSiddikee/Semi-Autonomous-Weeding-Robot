@@ -189,6 +189,10 @@ var workshop_columns: GridContainer
 var panel_is_workshop := false
 var building_root := Node3D.new()
 var placement_root := Node3D.new()
+var yard_brackets := BoxMesh.new()
+var yard_surface := PlaneMesh.new()
+var yard_marks: Array[Mesh] = []
+var yard_mark_materials: Dictionary = {}
 var feedback_root := Node3D.new()
 var feedback_particle := SphereMesh.new()
 const FEEDBACK_COLORS := {
@@ -2163,6 +2167,38 @@ func _open_panel(title_text: String, allow_placement: bool = false) -> bool:
 	scroll.add_child(overlay_body)
 	return true
 
+## Reuse one mesh for the corner stakes across the yard and placement preview.
+func _yard_marker(parent: Node3D, at: Vector3, state: String, ground: bool = true) -> void:
+	if yard_marks.is_empty():
+		var tool := SurfaceTool.new()
+		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+		yard_brackets.size = Vector3.ONE
+		for x in [-1,1]:
+			for z in [-1,1]:
+				var pieces := [
+					[Vector3(0.36,0.035,0.045),Vector3(x*0.72,0.045,z*0.77)],
+					[Vector3(0.045,0.035,0.32),Vector3(x*0.88,0.045,z*0.63)],
+					[Vector3(0.065,0.17,0.065),Vector3(x*0.88,0.09,z*0.77)]]
+				for piece in pieces:
+					var basis := Basis.from_scale(piece[0])
+					tool.append_from(yard_brackets,0,Transform3D(basis,piece[1]))
+		yard_marks.append(tool.commit())
+		yard_surface.size = Vector2(1.74,1.50)
+		var colors := {"available":"#b3a079","locked":"#81795e","selected":"#a9d478","invalid":"#c35c44"}
+		for key in colors:
+			yard_mark_materials[key] = Models.material(Color(str(colors[key])),0.9)
+	var marker := MeshInstance3D.new()
+	marker.mesh = yard_marks[0]
+	marker.material_override = yard_mark_materials[state]
+	marker.position = at
+	parent.add_child(marker)
+	if ground and state != "locked":
+		var surface := MeshInstance3D.new()
+		surface.mesh = yard_surface
+		surface.material_override = track_material
+		surface.position = at + Vector3.UP*0.008
+		parent.add_child(surface)
+
 func _draw_buildings() -> void:
 	var key := JSON.stringify(career.buildings) + str(career.level()) + str(career.yard_expansions)
 	if key == building_key:
@@ -2171,29 +2207,25 @@ func _draw_buildings() -> void:
 	_clear(building_root)
 	project_tags.clear()
 	if career.level() >= 2:
-		var pad := Models.material(Color("#a99a70"),0.97)
-		var locked_pad := Models.material(Color("#777c63"),0.98)
-		var marker := Models.material(Color("#e3bd67"),0.85)
 		for slot in range(Career.BUILD_SLOTS):
 			if career.slot_building(slot) >= 0:
 				continue
 			var at: Vector3 = BUILD_POS[slot]
 			var locked := slot >= career.open_build_slots()
-			Models.box(building_root,Vector3(1.85,0.035,1.65),at+Vector3.UP*0.01,locked_pad if locked else pad)
-			for side in [-1,1]:
-				for end in [-1,1]:
-					Models.box(building_root,Vector3(0.11,0.10,0.11),at+Vector3(side*0.86,0.06,end*0.76),marker)
+			_yard_marker(building_root,at,"locked" if locked else "available")
 			var label := Label3D.new()
 			if locked:
 				var required: int = Career.YARD_EXPANSION_LEVELS[(slot-4) >> 1]
 				label.text = "Expand" if career.level() >= required else "Lv %d" % required
 			else:
 				label.text = "+"
-			label.font_size = 46
-			label.pixel_size = 0.009
+			label.font_size = 30
+			label.pixel_size = 0.008
+			label.outline_size = 6
 			label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 			label.modulate = Color("#fff1c6")
-			label.position = at + Vector3.UP*0.20
+			label.outline_modulate = Color("#34432d")
+			label.position = at + Vector3.UP*0.18
 			building_root.add_child(label)
 	for item in career.buildings:
 		var days_left := int(item.get("days_left",0))
@@ -2894,12 +2926,11 @@ func _draw_placement() -> void:
 	else:
 		build_hint.text = "Tap a marked spot or use Next spot."
 	for i in range(career.open_build_slots()):
-		var color := Color("#aa8d57") if career.slot_building(i) >= 0 else Color("#d1b765")
-		if i == build_slot:
-			color = Color("#72b76b") if valid else Color("#c35c44")
-		var mat := Models.material(color,0.9)
-		var pos: Vector3 = BUILD_POS[i]
-		Models.box(placement_root,Vector3(2.12,0.06,1.98),pos+Vector3.UP*0.02,mat)
+		var occupied := career.slot_building(i) >= 0
+		if occupied and i != build_slot:
+			continue
+		var state := ("selected" if valid else "invalid") if i == build_slot else "available"
+		_yard_marker(placement_root,BUILD_POS[i],state,not occupied)
 	if valid:
 		var index := career._building_at(build_kind,build_source_slot) if build_moving else -1
 		var scaffold := index >= 0 and int(career.buildings[index].get("days_left",0)) > 0
