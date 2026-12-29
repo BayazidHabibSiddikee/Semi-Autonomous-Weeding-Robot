@@ -1472,6 +1472,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       </section> :
       <section ref={actionPanel} className="sticky z-[9] min-w-0 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg"
         style={{bottom:'calc(70px + env(safe-area-inset-bottom, 0px))'}} aria-label="Current farm action">
+        {guidePrimary && guide<5 && <div className="mb-2 grid gap-1">
+          <p className="text-xs font-bold text-[#536444]">{ft('First harvest')} · {guide+1}/5</p>
+          <div className="flex gap-1" aria-hidden="true">{Array.from({length:5},(_,i)=><span key={i}
+            className={'h-1 flex-1 rounded-full '+(i<=guide?'bg-[#bd9340]':'bg-[#d2d8ba]')}/>)}</div>
+        </div>}
         <div className="flex items-center gap-2">
           <h2 className="min-w-0 flex-1 text-base font-black leading-tight sm:text-xl">{ft(guidePrimary?guideTitle??'':marketAction?'Farm market':dispatch || batchWork || tendPrimary?'Farm work':`Plot ${selected+1} · ${nice(state)}`)}</h2>
           <button data-gamepad-initial-focus className={primary+' shrink-0 text-sm sm:text-base'} disabled={dispatch?save.conflict || !save.available:guidePrimary?save.conflict || !save.available:disabled || (state==='locked' && nextLocked<0 && !marketAction)}

@@ -143,6 +143,7 @@ var yard_palette_buttons: Dictionary = {}
 var building_upgrade_button: Button
 var controller_device := -1
 var lesson_button: Button
+var harvest_progress: HBoxContainer
 var single_plot_button: Button
 var tend_shortcut := false
 const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Open Studio","Test and deploy a rover"]
@@ -1851,6 +1852,17 @@ func _create_hud() -> void:
 			_open_goals()
 	)
 	status_row.add_child(lesson_button)
+	harvest_progress = HBoxContainer.new()
+	harvest_progress.add_theme_constant_override("separation",4)
+	harvest_progress.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_child(harvest_progress)
+	for i in range(5):
+		var segment := ColorRect.new()
+		segment.custom_minimum_size = Vector2(0,4)
+		segment.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		segment.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		harvest_progress.add_child(segment)
+	harvest_progress.hide()
 	message = Label.new()
 	message.add_theme_color_override("font_color",Color("#536444"))
 	message.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -4171,6 +4183,13 @@ func _update_hud(note: String = "") -> void:
 		workshop.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),12))
 	var crop_label := " · " + str(Career.CROP_NAMES[int(career.plot_crops[selected])]) if state in ["planted","watered","ripe"] else ""
 	instruction.text = "Plot %d  •  %s%s" % [selected+1,state.capitalize(),crop_label]
+	if is_instance_valid(harvest_progress):
+		var first_harvest := show_lesson and career.level() == 1 and career.lesson_step < 5 and not layout_editing and not plot_group_mode
+		harvest_progress.visible = first_harvest
+		if first_harvest:
+			instruction.text = "First harvest · %d/5" % (career.lesson_step+1)
+			for i in range(5):
+				(harvest_progress.get_child(i) as ColorRect).color = Color("#bd9340") if i <= career.lesson_step else Color("#d2d8ba")
 	message.text = _plot_tip(state) if _must_sell_crops() or (not career.crop_delivery.is_empty() and note.is_empty()) else (note if not note.is_empty() else (LESSON_NUDGES[career.lesson_step] if show_lesson and _lesson_matches_plot(state) else _plot_tip(state)))
 	if note.is_empty() and Time.get_ticks_msec() < hud_notice_until and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode:
 		message.text = hud_notice_text
