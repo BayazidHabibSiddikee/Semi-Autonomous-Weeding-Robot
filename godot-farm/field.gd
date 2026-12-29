@@ -248,6 +248,7 @@ var blend_batches_open := false
 var blend_draft_name := "Farm blend"
 var blend_draft_mix: Array = [1,1,0]
 var blend_draft_pack := "standard"
+var blend_draft_process := "fresh"
 var blend_options_open := false
 var blend_customize_open := false
 var blend_choices_open := false
@@ -1812,10 +1813,11 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 	blend_draft_name = career.blend_name
 	blend_draft_mix = career.blend_mix.duplicate()
 	blend_draft_pack = career.blend_pack
+	blend_draft_process = career.blend_process
 	blend_draft_label = career.blend_label
-	var current_quote: Dictionary = career.blend_quote(blend_draft_mix,blend_draft_pack)
+	var current_quote: Dictionary = career.blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process)
 	if current_quote.is_empty() or not bool(current_quote.get("available",false)) or blend_draft_name == "Farm blend":
-		var suggested: Array = career.suggest_blend_mix()
+		var suggested: Array = career.suggest_blend_mix(blend_draft_pack,blend_draft_process)
 		if not suggested.is_empty():
 			blend_draft_mix = suggested
 			blend_draft_name = _suggest_blend_name(suggested)
@@ -1849,7 +1851,7 @@ func _jar_name(value: String, branded: bool) -> String:
 	var rest := title.substr(split+1 if space > 0 else split).strip_edges()
 	return title.left(split) + "\n" + (rest.left(width-1)+"…" if rest.length() > width else rest)
 
-func _blend_jar(mix: Array, pack: String, label: String, product_name: String = "") -> Control:
+func _blend_jar(mix: Array, pack: String, label: String, product_name: String = "", process: String = "fresh") -> Control:
 	var jar := Control.new()
 	jar.custom_minimum_size = Vector2(66,82)
 	jar.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1865,7 +1867,8 @@ func _blend_jar(mix: Array, pack: String, label: String, product_name: String = 
 			continue
 		var height := 43.0 * float(mix[crop]) / float(total)
 		bottom -= height
-		_jar_piece(jar,Vector2(16,bottom),Vector2(34,height+1),colors[crop],2)
+		var crop_color: Color = colors[crop]
+		_jar_piece(jar,Vector2(16,bottom),Vector2(34,height+1),crop_color.darkened(0.22) if process == "dried" else crop_color,2)
 	var tint := Color(str(Career.BLEND_LABELS[career.clean_blend_label(label)])) if pack == "branded" else Color("#a88a55")
 	_jar_piece(jar,Vector2(14,6),Vector2(38,12),tint,3)
 	_jar_piece(jar,Vector2(15,40),Vector2(36,15),tint if pack == "branded" else Color("#f4e6b8"),3)
@@ -1937,7 +1940,7 @@ func _fill_blend_workshop() -> void:
 	if career.has_building("workshop"):
 		# Offer small, editable recipes from the player's actual inventory.
 		if blend_choices_open:
-			var suggested := career.suggest_blend_mix(blend_draft_pack)
+			var suggested := career.suggest_blend_mix(blend_draft_pack,blend_draft_process)
 			var best := _button("Best mix today")
 			best.disabled = suggested.is_empty()
 			best.pressed.connect(func() -> void:
@@ -1976,14 +1979,14 @@ func _fill_blend_workshop() -> void:
 				ideas.free()
 		var preview := HBoxContainer.new()
 		overlay_body.add_child(preview)
-		var preview_jar := _blend_jar(blend_draft_mix,blend_draft_pack,blend_draft_label,blend_draft_name)
+		var preview_jar := _blend_jar(blend_draft_mix,blend_draft_pack,blend_draft_label,blend_draft_name,blend_draft_process)
 		preview.add_child(preview_jar)
 		var preview_text := _catalog_label("%s · %d crates" % [blend_draft_name,_blend_draft_units()])
 		var ingredients: Array[String] = []
 		for crop in range(Career.CROP_NAMES.size()):
 			if int(blend_draft_mix[crop]) > 0:
 				ingredients.append("%d %s" % [int(blend_draft_mix[crop]),Career.CROP_NAMES[crop]])
-		preview_text.text += "\n" + ", ".join(ingredients) + " · " + ("Branded jar" if blend_draft_pack == "branded" else "Standard jar")
+		preview_text.text += "\n" + ", ".join(ingredients) + " · " + ("Branded jar" if blend_draft_pack == "branded" else "Standard jar") + " · " + blend_draft_process.capitalize()
 		preview_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		preview.add_child(preview_text)
 		var name_field := LineEdit.new()
@@ -1993,10 +1996,10 @@ func _fill_blend_workshop() -> void:
 		name_field.text_changed.connect(func(value: String) -> void:
 			blend_draft_name = value
 			(preview_jar.get_node("ProductName") as Label).text = _jar_name(value,blend_draft_pack == "branded")
-			preview_text.text = "%s · %d crates\n%s · %s" % [value if not value.is_empty() else "Your product",_blend_draft_units(),", ".join(ingredients),"Branded jar" if blend_draft_pack == "branded" else "Standard jar"]
+			preview_text.text = "%s · %d crates\n%s · %s" % [value if not value.is_empty() else "Your product",_blend_draft_units(),", ".join(ingredients),("Branded jar" if blend_draft_pack == "branded" else "Standard jar") + " · " + blend_draft_process.capitalize()]
 		)
 		overlay_body.add_child(name_field)
-		var quote: Dictionary = career.blend_quote(blend_draft_mix,blend_draft_pack)
+		var quote: Dictionary = career.blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process)
 		if not quote.is_empty():
 			var gain := int(quote.extra_value)
 			overlay_body.add_child(_catalog_label("Sale: %d coins · %s %d vs raw crops" % [quote.sale.net,"+" if gain >= 0 else "−",absi(gain)]))
@@ -2019,7 +2022,7 @@ func _fill_blend_workshop() -> void:
 		overlay_body.add_child(make)
 		if blend_customize_open:
 			overlay_body.add_child(_catalog_label("Choose at least two crops, up to six crates."))
-		var suggestion: Array = career.suggest_blend_mix(blend_draft_pack)
+		var suggestion: Array = career.suggest_blend_mix(blend_draft_pack,blend_draft_process)
 		var demand: Dictionary = career.blend_demand()
 		overlay_body.add_child(_catalog_label("Today's buyers favor %s · up to 12%% extra on base value." % Career.CROP_NAMES[int(demand.crop)]))
 		var fill := _button("Suggest best mix")
@@ -2047,7 +2050,7 @@ func _fill_blend_workshop() -> void:
 					target.grab_focus()
 		)
 		overlay_body.add_child(choices)
-		var customize := _button("Hide editor" if blend_customize_open else "Customize ingredients & packaging")
+		var customize := _button("Hide editor" if blend_customize_open else "Customize product")
 		customize.pressed.connect(func() -> void:
 			blend_customize_open = not blend_customize_open
 			blend_choices_open = false
@@ -2090,6 +2093,17 @@ func _fill_blend_workshop() -> void:
 					_focus_blend_quantity(crop,true)
 				)
 				row.add_child(more)
+			var process_row := HFlowContainer.new()
+			overlay_body.add_child(_catalog_label("Processing"))
+			overlay_body.add_child(process_row)
+			for process in ["fresh","dried"]:
+				var option := _button("Fresh mix · quicker" if process == "fresh" else "Dried mix · +2 coins/crate, +18% value")
+				option.disabled = blend_draft_process == process
+				option.pressed.connect(func() -> void:
+					blend_draft_process = process
+					_fill_blend_workshop()
+				)
+				process_row.add_child(option)
 			var packaging := _button(("Hide packaging" if blend_options_open else "Packaging") + " · " + ("Branded jar" if blend_draft_pack == "branded" else "Standard jar"))
 			packaging.pressed.connect(func() -> void:
 				blend_options_open = not blend_options_open
@@ -2143,7 +2157,7 @@ func _fill_blend_workshop() -> void:
 			var save := _button("Save or update recipe")
 			save.disabled = quote.is_empty()
 			save.pressed.connect(func() -> void:
-				blend_notice = career.save_blend_recipe(blend_draft_name,blend_draft_mix,blend_draft_pack,blend_draft_label)
+				blend_notice = career.save_blend_recipe(blend_draft_name,blend_draft_mix,blend_draft_pack,blend_draft_label,blend_draft_process)
 				career.save_game()
 				_fill_blend_workshop()
 			)
@@ -2203,8 +2217,8 @@ func _fill_blend_batches() -> void:
 			var packaging := "%s label" % career.clean_blend_label(lot.get("label","forest")).capitalize() if lot.get("pack","") == "branded" else "Standard jar"
 			var product_row := HBoxContainer.new()
 			overlay_body.add_child(product_row)
-			product_row.add_child(_blend_jar(lot.mix,str(lot.get("pack","standard")),str(lot.get("label","forest")),str(lot.name)))
-			var product_caption := _catalog_label("%s · %s · %s" % [lot.name,packaging,", ".join(ingredients)])
+			product_row.add_child(_blend_jar(lot.mix,str(lot.get("pack","standard")),str(lot.get("label","forest")),str(lot.name),career.clean_blend_process(lot.get("process","fresh"))))
+			var product_caption := _catalog_label("%s · %s · %s · %s" % [lot.name,packaging,career.clean_blend_process(lot.get("process","fresh")).capitalize(),", ".join(ingredients)])
 			product_caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			product_row.add_child(product_caption)
 			if career.matches_blend_request(lot):
@@ -2237,7 +2251,7 @@ func _focus_blend_quantity(crop: int, adding: bool) -> void:
 
 func _make_blend(sell_now: bool) -> void:
 	var previous := career.blend_jobs.size()
-	var note: String = career.make_blend(blend_draft_name,blend_draft_mix,blend_draft_pack,blend_draft_label,sell_now,true)
+	var note: String = career.make_blend(blend_draft_name,blend_draft_mix,blend_draft_pack,blend_draft_label,sell_now,true,blend_draft_process)
 	if career.blend_jobs.size() > previous:
 		blend_batches_open = true
 	blend_notice = note
@@ -2269,16 +2283,17 @@ func _fill_blend_library() -> void:
 			if int(recipe.mix[crop]) > 0:
 				ingredients.append("%d %s" % [int(recipe.mix[crop]),Career.CROP_NAMES[crop]])
 		var packaging := "%s label" % career.clean_blend_label(recipe.get("label","forest")).capitalize() if recipe.get("pack","") == "branded" else "Standard jar"
-		overlay_body.add_child(_catalog_label("%s · %s · %s" % [recipe.name,packaging,", ".join(ingredients)]))
+		overlay_body.add_child(_catalog_label("%s · %s · %s · %s" % [recipe.name,packaging,career.clean_blend_process(recipe.get("process","fresh")).capitalize(),", ".join(ingredients)]))
 		var row := HBoxContainer.new()
 		overlay_body.add_child(row)
 		var pack: String = "branded" if recipe.get("pack","") == "branded" else "standard"
-		var quote: Dictionary = career.blend_quote(recipe.mix,pack)
+		var process: String = career.clean_blend_process(recipe.get("process","fresh"))
+		var quote: Dictionary = career.blend_quote(recipe.mix,pack,process)
 		var repeat := _button("Produce · %d coins" % int(quote.get("fee",0)))
 		repeat.disabled = quote.is_empty() or not bool(quote.get("available",false)) or career.coins < int(quote.get("fee",0)) or career.blend_jobs.size() >= 3
 		repeat.tooltip_text = "Queue this saved recipe using available crops."
 		repeat.pressed.connect(func() -> void:
-			blend_notice = career.make_blend(str(recipe.name),recipe.mix,pack,str(recipe.get("label","forest")),false,true)
+			blend_notice = career.make_blend(str(recipe.name),recipe.mix,pack,str(recipe.get("label","forest")),false,true,process)
 			career.save_game()
 			_refresh(blend_notice)
 			_fill_blend_workshop()
@@ -2290,6 +2305,7 @@ func _fill_blend_library() -> void:
 			blend_draft_name = str(recipe.name)
 			blend_draft_mix = recipe.mix.duplicate()
 			blend_draft_pack = "branded" if recipe.get("pack","") == "branded" else "standard"
+			blend_draft_process = process
 			blend_draft_label = career.clean_blend_label(recipe.get("label","forest"))
 			blend_library_open = false
 			blend_notice = "Recipe loaded."
@@ -6172,7 +6188,7 @@ func _fill_studio_landing() -> void:
 					_quick_build_catalog("workshop",slot,point)
 			)
 			if built and career.first_blend_started:
-				var quote: Dictionary = career.blend_quote(career.blend_mix,career.blend_pack)
+				var quote: Dictionary = career.blend_quote(career.blend_mix,career.blend_pack,career.blend_process)
 				var repeat := _button("Repeat %s" % career.blend_name)
 				repeat.disabled = quote.is_empty() or not bool(quote.get("available",false)) or career.coins < int(quote.get("fee",0)) or career.blend_jobs.size() >= 3
 				if not quote.is_empty():
@@ -6180,7 +6196,7 @@ func _fill_studio_landing() -> void:
 				repeat.tooltip_text = "Queue the last product with its saved name and packaging."
 				repeat.pressed.connect(func() -> void:
 					var previous := career.blend_jobs.size()
-					var note: String = career.make_blend(career.blend_name,career.blend_mix,career.blend_pack,career.blend_label,false,true)
+					var note: String = career.make_blend(career.blend_name,career.blend_mix,career.blend_pack,career.blend_label,false,true,career.blend_process)
 					career.save_game()
 					_close_workshop()
 					_refresh(note)
