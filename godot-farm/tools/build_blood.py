@@ -19,6 +19,7 @@ def main():
             ("vegetation.blood", PROJECT / "blood/vegetation", "vegetation_material.json"),
             ("finish.blood", PROJECT / "blood/equipment", "equipment_finishes.json"),
             ("surface.blood", PROJECT / "blood/mineral", "mineral_surfaces.json"),
+            ("water.blood", PROJECT / "blood/water", "water_surfaces.json"),
         ):
             subprocess.run([BLOOD, "check", source], cwd=folder, check=True)
             binary = Path(temporary) / destination.removesuffix(".json")

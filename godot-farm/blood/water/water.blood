@@ -1,0 +1,19 @@
+// Visual surface settings in percent; these are art presets, not fluid dynamics.
+pub fn wind_percent(weather: u64) -> u64 {
+    if weather == 1 { 85 } else if weather == 2 { 25 } else { 45 }
+}
+
+pub fn ripple_percent(weather: u64) -> u64 {
+    if weather == 1 { 85 } else { 0 }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("[")?
+    for weather in 0..3 {
+        if weather > 0 { std.sys.Stdio.write_out(",")? }
+        let wind = wind_percent(weather)
+        let ripple = ripple_percent(weather)
+        std.sys.Stdio.write_out("{\"wind\":$wind,\"ripple\":$ripple}")?
+    }
+    std.sys.Stdio.write_out("]\n")?
+}

@@ -107,6 +107,8 @@ var soil_material: StandardMaterial3D
 var meadow_material: ShaderMaterial
 var meadow_tuft: ArrayMesh
 var vegetation_palette: Dictionary = {}
+var pond_material: ShaderMaterial
+var water_profiles: Array = []
 var contact_shadow_mesh := PlaneMesh.new()
 var row_material: StandardMaterial3D
 var plot_surface_cache: Dictionary = {}
@@ -694,6 +696,7 @@ func _update_weather_scene() -> void:
 	if weather == displayed_weather:
 		return
 	displayed_weather = weather
+	_update_pond_weather(weather)
 	rain_clock = 0.0
 	rain_tick = 0.0
 	rain_scene.visible = weather == Career.RAIN
@@ -1409,7 +1412,7 @@ func _create_landmarks() -> void:
 	Models.cylinder(wind_rotor,0.12,0.18,Vector3.ZERO,trim).rotation.x = PI/2.0
 	_create_pond(Vector3(-9.0,-0.10,-9.6))
 
-func _pond_surface(at: Vector3, outer: float, inner: float, height: float, mat: Material) -> void:
+func _pond_surface(at: Vector3, outer: float, inner: float, height: float, mat: Material, outer_drop: float = 0.0) -> void:
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in range(28):
@@ -1417,12 +1420,13 @@ func _pond_surface(at: Vector3, outer: float, inner: float, height: float, mat: 
 		var b := TAU*float(i+1)/28.0
 		var pa := 1.0 + 0.10*sin(a*3.0) + 0.05*cos(a*5.0)
 		var pb := 1.0 + 0.10*sin(b*3.0) + 0.05*cos(b*5.0)
-		var v0 := Vector3(cos(a)*1.65*outer*pa,height,sin(a)*1.05*outer*pa)
-		var v1 := Vector3(cos(b)*1.65*outer*pb,height,sin(b)*1.05*outer*pb)
+		var v0 := Vector3(cos(a)*1.65*outer*pa,height-outer_drop,sin(a)*1.05*outer*pa)
+		var v1 := Vector3(cos(b)*1.65*outer*pb,height-outer_drop,sin(b)*1.05*outer*pb)
 		var v2 := Vector3(cos(a)*1.65*inner*pa,height,sin(a)*1.05*inner*pa)
 		var v3 := Vector3(cos(b)*1.65*inner*pb,height,sin(b)*1.05*inner*pb)
 		for v in [v0,v1,v2,v1,v3,v2]:
 			tool.set_normal(Vector3.UP)
+			tool.set_uv(Vector2(v.x,v.z)/0.65)
 			tool.add_vertex(v)
 	var mesh := MeshInstance3D.new()
 	mesh.mesh = tool.commit()
@@ -1431,12 +1435,26 @@ func _pond_surface(at: Vector3, outer: float, inner: float, height: float, mat: 
 	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mesh)
 
+func _update_pond_weather(weather: int) -> void:
+	if not is_instance_valid(pond_material):
+		return
+	var profile: Dictionary = {}
+	if weather >= 0 and weather < water_profiles.size() and water_profiles[weather] is Dictionary:
+		profile = water_profiles[weather]
+	pond_material.set_shader_parameter("wind",float(profile.get("wind",45))/100.0)
+	pond_material.set_shader_parameter("rain",float(profile.get("ripple",0))/100.0)
+
 func _create_pond(at: Vector3) -> void:
-	var bank := Models.material(Color("#81754e"),0.98)
+	var bank := Models.surface(Models.material(Color("#b5aa92"),0.98),"loam-albedo.png","loam-normal.png",0.7)
 	bank.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var water := ShaderMaterial.new()
 	water.shader = preload("res://pond.gdshader")
-	_pond_surface(at,1.10,0.91,0.035,bank)
+	pond_material = water
+	var profiles: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://water_surfaces.json"))
+	if profiles is Array:
+		water_profiles = profiles
+	_update_pond_weather(career.weather_for_day(career.day))
+	_pond_surface(at,1.13,0.91,0.035,bank,0.055)
 	_pond_surface(at,0.93,0.0,0.025,water)
 	var reeds: Array[Transform3D] = []
 	var random := RandomNumberGenerator.new()
@@ -1488,16 +1506,11 @@ func _create_pond(at: Vector3) -> void:
 	var dock := Node3D.new()
 	dock.position = at + Vector3(-0.45,0.07,0.90)
 	add_child(dock)
-	var plank := Models.material(Color("#9a7047"),0.93)
+	var plank := Models.surface(Models.material(Color.WHITE,0.93),"timber-albedo.png","wood-normal.png",0.35)
 	for i in range(6):
 		Models.box(dock,Vector3(0.70,0.055,0.15),Vector3(0,0,-0.42+i*0.17),plank)
 	for x in [-0.28,0.28]:
 		Models.cylinder(dock,0.035,0.32,Vector3(x,-0.10,-0.38),plank)
-	var glint := Models.material(Color("#83adab"),0.4)
-	for i in range(5):
-		var pos := at + Vector3(-0.85+i*0.39,0.038,0.22*sin(i*2.0))
-		var streak := Models.box(self,Vector3(0.28,0.008,0.025),pos,glint)
-		streak.rotation.y = 0.18
 
 func _clear(node: Node) -> void:
 	for child in node.get_children():
@@ -2876,65 +2889,6 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 			_update_blend_auto_name()
 	_fill_blend_workshop()
 
-## Offer ready-to-edit products made from the player's unreserved harvest.
-func _fill_quick_products() -> bool:
-	var options: Array[Dictionary] = []
-	for process in ["fresh","dried"]:
-		var mix: Array = career.suggest_blend_mix(blend_draft_pack,process,false)
-		var quote: Dictionary = career.blend_quote(mix,blend_draft_pack,process)
-		if not quote.is_empty() and bool(quote.available):
-			options.append({"process":process,"mix":mix,"quote":quote})
-	if options.is_empty():
-		return false
-	overlay_body.add_child(_catalog_label("Quick recipes · choose a starting point"))
-	var cards := HBoxContainer.new()
-	cards.add_theme_constant_override("separation",6)
-	overlay_body.add_child(cards)
-	var selected_card := false
-	for option in options:
-		var mix: Array = option.mix
-		var process := str(option.process)
-		var quote: Dictionary = option.quote
-		var chosen: bool = mix == blend_draft_mix and process == blend_draft_process
-		selected_card = selected_card or chosen
-		var card := _button("")
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.custom_minimum_size.y = 52
-		var content := HBoxContainer.new()
-		content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		content.offset_left = 6
-		content.offset_right = -6
-		content.alignment = BoxContainer.ALIGNMENT_CENTER
-		content.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		card.add_child(content)
-		var jar_space := Control.new()
-		jar_space.custom_minimum_size = Vector2(32,42)
-		jar_space.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		content.add_child(jar_space)
-		var jar := _blend_jar(mix,blend_draft_pack,blend_draft_label,"",process)
-		jar.scale = Vector2.ONE * 0.48
-		jar_space.add_child(jar)
-		var caption := Label.new()
-		caption.text = ("Fresh blend" if process == "fresh" else "Milled") + "\n%d coins" % int(quote.fee)
-		caption.add_theme_font_size_override("font_size",14)
-		caption.add_theme_color_override("font_color",Color("#203829"))
-		caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		content.add_child(caption)
-		if chosen:
-			card.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		card.tooltip_text = "%s · Estimated sale %d coins · %s%d compared with selling crops raw" % [_suggest_blend_name(mix),int(quote.sale.net),"+" if int(quote.extra_value) >= 0 else "−",absi(int(quote.extra_value))]
-		card.pressed.connect(func() -> void:
-			blend_draft_mix = mix.duplicate()
-			blend_draft_process = process
-			blend_draft_name = _suggest_blend_name(mix)
-			blend_name_custom = false
-			blend_notice = ""
-			_fill_blend_workshop()
-		)
-		cards.add_child(card)
-	return selected_card
-
 func _suggest_blend_name(mix: Array) -> String:
 	var names: Array[String] = []
 	for crop in range(Career.CROP_NAMES.size()):
@@ -3158,10 +3112,10 @@ func _fill_recipe_choices() -> void:
 		overlay_body.add_child(saved)
 
 func _fill_blend_workshop() -> void:
-	if portrait and is_instance_valid(overlay):
-		var compact := not blend_design_open and not blend_choices_open and not blend_library_open and not blend_batches_open
-		overlay.anchor_top = 0.16 if blend_choices_open else (0.26 if compact else 0.12)
-		overlay.anchor_bottom = 0.82 if blend_choices_open else (0.76 if compact else 0.90)
+	if is_instance_valid(overlay):
+		var simple := not (blend_design_open or blend_choices_open or blend_library_open or blend_batches_open)
+		overlay.anchor_top = 0.07 if simple else (0.16 if blend_choices_open else 0.12)
+		overlay.anchor_bottom = 0.94 if simple else (0.82 if blend_choices_open else 0.90)
 	_clear(overlay_body)
 	if is_instance_valid(blend_footer):
 		_clear(blend_footer)
@@ -3234,8 +3188,6 @@ func _fill_blend_workshop() -> void:
 		_fill_recipe_choices()
 		return
 	if career.has_building("workshop"):
-		if not blend_design_open:
-			_fill_quick_products()
 		var preview := HBoxContainer.new()
 		overlay_body.add_child(preview)
 		var preview_jar := _blend_jar(blend_draft_mix,blend_draft_pack,blend_draft_label,blend_draft_name,blend_draft_process)
@@ -3247,8 +3199,10 @@ func _fill_blend_workshop() -> void:
 				ingredients.append("%d %s" % [int(blend_draft_mix[crop]),Career.CROP_NAMES[crop]])
 		preview_text.text += "\n" + ", ".join(ingredients) + " · " + ("Branded jar" if blend_draft_pack == "branded" else "Standard jar") + " · " + blend_draft_process.capitalize()
 		preview_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		preview.add_child(preview_text)
 		if not blend_design_open:
+			var preview_info := VBoxContainer.new()
+			preview_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			preview.add_child(preview_info)
 			var quick_name := LineEdit.new()
 			quick_name.placeholder_text = "Name your product"
 			quick_name.max_length = 24
@@ -3259,19 +3213,48 @@ func _fill_blend_workshop() -> void:
 				blend_draft_name = value
 				blend_name_custom = true
 				(preview_jar.get_node("ProductName") as Label).text = _jar_name(value,blend_draft_pack == "branded")
-				preview_text.text = "%s · %d crates\n%s · %s" % [value if not value.is_empty() else "Your product",_blend_draft_units(),", ".join(ingredients),("Branded jar" if blend_draft_pack == "branded" else "Standard jar") + " · " + blend_draft_process.capitalize()]
+				preview_text.text = "%d crates · %s" % [_blend_draft_units(),"Branded jar" if blend_draft_pack == "branded" else "Standard jar"]
 			)
-			overlay_body.add_child(quick_name)
+			preview_info.add_child(quick_name)
+			preview_text.text = "%d crates · %s" % [_blend_draft_units(),"Branded jar" if blend_draft_pack == "branded" else "Standard jar"]
+			preview_info.add_child(preview_text)
+		else:
+			preview.add_child(preview_text)
 		if not blend_choices_open:
 			if not blend_design_open:
-				var quick_mix := _button("Hide mix" if blend_mix_open else "Edit mix")
-				quick_mix.pressed.connect(func() -> void:
-					blend_mix_open = not blend_mix_open
-					_fill_blend_workshop()
-				)
-				overlay_body.add_child(quick_mix)
-				if blend_mix_open:
-					_add_blend_ingredients(true)
+				# The product itself is the main interaction. Keep ingredients visible
+				# and put optional engineering controls behind More options.
+				_add_blend_ingredients(true)
+				var options := HFlowContainer.new()
+				overlay_body.add_child(options)
+				for process in ["fresh","dried"]:
+					var option := _button("Blend" if process == "fresh" else "Mill / dry")
+					option.name = "BlendProcess_" + str(process)
+					option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					if blend_draft_process == process:
+						option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+					option.pressed.connect(func() -> void:
+						blend_draft_process = str(process)
+						_fill_blend_workshop()
+						var target := overlay_body.find_child("BlendProcess_" + str(process),true,false) as Button
+						if target != null:
+							target.grab_focus()
+					)
+					options.add_child(option)
+				for pack in ["standard","branded"]:
+					var option := _button("Standard jar" if pack == "standard" else "Branded jar")
+					option.name = "BlendPack_" + str(pack)
+					option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					if blend_draft_pack == pack:
+						option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+					option.pressed.connect(func() -> void:
+						blend_draft_pack = str(pack)
+						_fill_blend_workshop()
+						var target := overlay_body.find_child("BlendPack_" + str(pack),true,false) as Button
+						if target != null:
+							target.grab_focus()
+					)
+					options.add_child(option)
 			else:
 				var ingredients_button := _button("Hide ingredients" if blend_mix_open else "Edit ingredients")
 				ingredients_button.pressed.connect(func() -> void:
@@ -3345,8 +3328,9 @@ func _fill_blend_workshop() -> void:
 		if not quote.is_empty():
 			var gain := int(quote.extra_value)
 			if is_instance_valid(blend_footer):
-				blend_footer.add_child(_catalog_label("Per batch: %d crates · %d coins to make" % [int(quote.units),int(quote.fee)]))
-				blend_footer.add_child(_catalog_label("Estimated sale: %d coins · %s%d vs raw · %ds" % [quote.sale.net,"+" if gain >= 0 else "−",absi(gain),int(quote.seconds)]))
+				blend_footer.add_child(_catalog_label("%d crates · Cost %d · Sale ~%d · %ds" % [int(quote.units),int(quote.fee),int(quote.sale.net),int(quote.seconds)]))
+				if blend_design_open or gain < 0:
+					blend_footer.add_child(_catalog_label("Value vs raw: %s%d coins" % ["+" if gain >= 0 else "−",absi(gain)]))
 			var timing := "Production · %d sec" % int(quote.seconds)
 			if int(quote.pack_discount) > 0:
 				timing += " · Packing saves %d coins" % int(quote.pack_discount)
