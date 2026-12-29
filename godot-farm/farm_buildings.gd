@@ -4,7 +4,7 @@ const Models := preload("res://farm_models.gd")
 
 static func scaffold() -> Node3D:
 	var root := Node3D.new()
-	var concrete := Models.material(Color("#8e9183"),0.92)
+	var concrete := Models.surface(Models.material(Color("#b7b5a7"),0.92),"track-gravel.png","track-normal.png",0.35)
 	var wood := Models.surface(Models.material(Color.WHITE,0.88),"timber-albedo.png","wood-normal.png",0.55)
 	var brace := Models.material(Color("#e2b45f"),0.8)
 	Models.box(root,Vector3(1.85,0.13,1.65),Vector3(0,0.04,0),concrete)
@@ -64,9 +64,11 @@ static func create(kind: String, finish: String = "original") -> Node3D:
 	var accent := steel
 	if finishes.has(finish):
 		var color: Color = finishes[finish]
-		roof = Models.material(color,0.66,0.18)
 		blue = Models.material(color,0.52,0.4)
 		accent = Models.material(color,0.55,0.45)
+	roof.normal_enabled = true
+	roof.normal_texture = load("res://assets/roof-normal.png")
+	roof.normal_scale = 0.4
 	Models.box(root,Vector3(1.85,0.13,1.65),Vector3(0,0.04,0),concrete)
 	match kind:
 		"irrigation":
@@ -115,4 +117,66 @@ static func create(kind: String, finish: String = "original") -> Node3D:
 				Models.box(root,Vector3(0.09,0.40,0.09),Vector3(0.42,0.27,z),steel)
 			Models.box(root,Vector3(0.38,0.25,0.43),Vector3(0.42,0.68,0.21),accent)
 
+	_add_details(root,kind,trim,steel,roof)
 	return root
+
+## Batch fittings by material so small details do not add a draw call each.
+static func _fitting(tool: SurfaceTool, unit: BoxMesh, size: Vector3, at: Vector3, angle: float = 0.0) -> void:
+	var basis := Basis(Vector3.BACK,angle).scaled_local(size)
+	tool.append_from(unit,0,Transform3D(basis,at))
+
+static func _add_details(root: Node3D, kind: String, trim: Material, steel: Material, roof: Material) -> void:
+	var unit := BoxMesh.new()
+	var framing := SurfaceTool.new()
+	var metal := SurfaceTool.new()
+	var seams := SurfaceTool.new()
+	for tool in [framing,metal,seams]:
+		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	match kind:
+		"harvest":
+			# Raised siding rails and diagonal braces frame the open entrance.
+			for side in [-1,1]:
+				for y in [0.28,0.98]:
+					_fitting(framing,unit,Vector3(0.07,0.07,1.38),Vector3(side*0.80,y,0))
+				_fitting(framing,unit,Vector3(0.08,0.76,0.07),Vector3(side*0.73,0.64,0.70))
+				for z in [-0.66,0.66]:
+					_fitting(metal,unit,Vector3(0.13,0.09,0.035),Vector3(side*0.73,0.24,z+0.065))
+				for z in range(7):
+					_fitting(seams,unit,Vector3(0.94,0.025,0.026),Vector3(side*0.39,1.31,-0.72+z*0.24),-side*0.35)
+			_fitting(framing,unit,Vector3(1.48,0.09,0.09),Vector3(0,1.12,0.68))
+		"silo":
+			# Ladder rails and rungs sit clear of the curved tank wall.
+			for x in [-0.16,0.16]:
+				_fitting(metal,unit,Vector3(0.035,1.50,0.035),Vector3(x,0.91,0.72))
+			for i in range(8):
+				_fitting(metal,unit,Vector3(0.34,0.026,0.035),Vector3(0,0.27+i*0.18,0.72))
+			for y in [0.42,1.38]:
+				_fitting(metal,unit,Vector3(0.40,0.045,0.14),Vector3(0,y,0.67))
+		"irrigation":
+			for i in range(4):
+				_fitting(metal,unit,Vector3(0.045,0.19,0.035),Vector3(-0.62+i*0.13,0.32,0.535))
+			_fitting(metal,unit,Vector3(0.12,0.12,0.27),Vector3(0.35,0.26,0.22))
+			_fitting(framing,unit,Vector3(0.19,0.04,0.11),Vector3(-0.38,0.61,0.21))
+		"workshop":
+			for i in range(8):
+				_fitting(seams,unit,Vector3(1.94,0.025,0.026),Vector3(0,1.505,-0.80+i*0.23),0.10)
+			for z in [-0.66,0.66]:
+				_fitting(framing,unit,Vector3(1.65,0.08,0.08),Vector3(0,1.30,z))
+				_fitting(framing,unit,Vector3(0.34,0.065,0.07),Vector3(-0.62,1.16,z),0.75)
+				_fitting(framing,unit,Vector3(0.34,0.065,0.07),Vector3(0.62,1.16,z),-0.75)
+			for z in [-0.30,0.30]:
+				_fitting(metal,unit,Vector3(0.69,0.025,0.035),Vector3(0.42,0.57,z))
+	var batches := [[metal,steel]]
+	if kind in ["harvest","irrigation","workshop"]:
+		batches.append([framing,trim])
+	if kind in ["harvest","workshop"]:
+		batches.append([seams,roof])
+	for batch in batches:
+		var tool: SurfaceTool = batch[0]
+		var mesh := tool.commit()
+		if mesh == null or mesh.get_surface_count() == 0:
+			continue
+		var instance := MeshInstance3D.new()
+		instance.mesh = mesh
+		instance.material_override = batch[1]
+		root.add_child(instance)
