@@ -2,6 +2,7 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Show whole farm':'পুরো খামার দেখান','Pan map':'মানচিত্র সরান','Move building':'ভবন সরান',
   'Plant':'লাগান','Water':'পানি দিন',
   'Price breakdown':'মূল্যের বিস্তারিত','Sale payout per batch':'প্রতি ব্যাচ বিক্রির পর পাবেন',
   'Studio':'স্টুডিও','Create products and machines for your farm.':'খামারের জন্য পণ্য ও যন্ত্র তৈরি করুন।',

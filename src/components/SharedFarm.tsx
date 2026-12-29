@@ -166,6 +166,7 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint,b
   const ft=useFarmText();
   const [camera,setCamera]=useState(()=>homeCamera(620,350));
   const [compact,setCompact]=useState(false);
+  const [panPlacement,setPanPlacement]=useState(false);
   const [viewportHeight,setViewportHeight]=useState(()=>window.innerHeight);
   const width=compact?440:620,height=compact?450:350;
   const homeZoom=compact && career.plots.filter(p=>p!=='locked').length===1?1.75:compact && level(career)<=2?1.1:1;
@@ -217,7 +218,7 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint,b
     }
   }
   function zoomBy(factor:number) {
-    setCamera(c=>{const [x,y]=plotPosition(selected);
+    setCamera(c=>{const [x,y]=placement?projectYard(placement.position):plotPosition(selected);
       return cameraAt(c.zoom*factor,c.zoom===1 && factor>1?x:c.cx,c.zoom===1 && factor>1?y:c.cy,width,height);});
   }
   function focusAt(x:number,y:number) {
@@ -245,6 +246,7 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint,b
     focusAt(x,y);
   },[selected,width,height,homeZoom,canvasHeight]);
   useEffect(()=>{
+    setPanPlacement(false);
     if(placing) {
       const [x,y]=projectYard([0,-6.25]);
       setCamera(cameraAt(1.6,x,y,width,height));
@@ -273,7 +275,7 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint,b
         }
         if(!pointers.current.size) {dragged.current=false;pointerStart.current={x:e.clientX,y:e.clientY};}
         pointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
-        if(placing) e.currentTarget.setPointerCapture(e.pointerId);
+        if(placing && !panPlacement) e.currentTarget.setPointerCapture(e.pointerId);
       }}
       onPointerMove={e=>{
         if(brush && !brushPan && brushGesture.current) {
@@ -284,7 +286,7 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint,b
         const old=pointers.current.get(e.pointerId); if(!old) return;
         const before=[...pointers.current.values()];
         pointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
-        if(placing && before.length===1) {
+        if(placing && !panPlacement && before.length===1) {
           if(!dragged.current && Math.hypot(e.clientX-pointerStart.current.x,e.clientY-pointerStart.current.y)<4) return;
           dragged.current=true;placeAt(e.currentTarget,e.clientX,e.clientY);return;
         }
@@ -308,7 +310,7 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint,b
         if(dragged.current){e.preventDefault();e.stopPropagation();dragged.current=false;return;}
         if(!placement) return;
         e.preventDefault();e.stopPropagation();
-        if(e.detail!==0) placeAt(e.currentTarget,e.clientX,e.clientY);
+        if(!panPlacement && e.detail!==0) placeAt(e.currentTarget,e.clientX,e.clientY);
       }}>
     <defs>
       <CropSprites/>
@@ -418,9 +420,20 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint,b
     </svg>
     <div className="absolute right-2 top-2 flex items-center rounded-xl bg-[#243c30] p-0.5 text-[#fff1c6] shadow-md" aria-label="Farm view controls">
       <button className="min-h-9 min-w-9 rounded-lg font-black disabled:opacity-40" aria-label="Zoom out" disabled={zoom<=1} onClick={()=>zoomBy(1/1.4)}>−</button>
-      <button className="min-h-9 min-w-10 rounded-lg text-xs font-bold" aria-label="Reset farm view" onClick={()=>setCamera(homeView())}>{Math.round(zoom/homeZoom*100)}%</button>
+      <button className="min-h-9 min-w-10 rounded-lg" aria-label={ft('Show whole farm')} title={ft('Show whole farm')}
+        onClick={()=>setCamera(homeCamera(width,height))}>
+        <svg viewBox="0 0 24 24" className="mx-auto h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+          <path d="M9 4H4v5 M15 4h5v5 M4 15v5h5 M20 15v5h-5"/>
+        </svg>
+      </button>
       <button className="min-h-9 min-w-9 rounded-lg font-black disabled:opacity-40" aria-label="Zoom in" disabled={zoom>=2.5} onClick={()=>zoomBy(1.4)}>+</button>
     </div>
+    {placing && <button type="button"
+      className={'absolute left-2 top-2 min-h-9 rounded-xl px-3 text-xs font-bold shadow-md '+
+        (panPlacement?'bg-[#edc45e] text-[#203829]':'bg-[#243c30] text-[#fff1c6]')}
+      onClick={()=>{dragged.current=false;setPanPlacement(v=>!v);}}>
+      {ft(panPlacement?'Move building':'Pan map')}
+    </button>}
   </section>;
 }
 function recommended(c:FarmCareer, selected:number): number {
