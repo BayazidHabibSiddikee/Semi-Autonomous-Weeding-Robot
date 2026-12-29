@@ -4047,7 +4047,7 @@ func _apply_layout() -> void:
 	if more_button.get_parent() != more_parent:
 		more_button.reparent(more_parent)
 	if is_instance_valid(build_ui):
-		build_ui.offset_top = -195 if portrait else -130
+		build_ui.offset_top = -145 if portrait else -105
 	if is_instance_valid(placement_drawer):
 		_fit_placement_drawer()
 	if is_instance_valid(overlay):
@@ -8550,6 +8550,8 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		if position is Vector2:
 			build_position = career.snap_yard(position)
 			_focus_build_position()
+	top_panel.hide()
+	level_progress.hide()
 	bottom_panel.hide()
 	build_ui = PanelContainer.new()
 	build_ui.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -8558,7 +8560,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_ui.offset_left = 14
 	build_ui.offset_right = -14
 	build_ui.offset_bottom = -12
-	build_ui.offset_top = -195 if portrait else -130
+	build_ui.offset_top = -145 if portrait else -105
 	hud.add_child(build_ui)
 	var column := VBoxContainer.new()
 	build_ui.add_child(column)
@@ -8623,10 +8625,11 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_confirm.pressed.connect(_confirm_placement.bind(false))
 	confirm_row.add_child(build_confirm)
 	if not moving:
-		build_repeat_button = _button("Place + copy")
-		build_repeat_button.tooltip_text = "Start this building and position another copy of the same design"
+		build_repeat_button = _button("Place & next")
+		_compact_button(build_repeat_button)
+		build_repeat_button.tooltip_text = "Start construction and keep placing this design"
 		build_repeat_button.pressed.connect(_confirm_placement.bind(true))
-		build_tools_row.add_child(build_repeat_button)
+		confirm_row.add_child(build_repeat_button)
 	var next := _button("Next spot")
 	next.tooltip_text = "Cycle through clear positions in the yard · Q / controller Y"
 	next.pressed.connect(_cycle_placement)
@@ -8647,6 +8650,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		)
 		build_tools_row.add_child(link)
 	var cancel := _button("Cancel")
+	_compact_button(cancel)
 	cancel.pressed.connect(_end_placement)
 	confirm_row.add_child(cancel)
 	placement_summary = null
@@ -9069,9 +9073,16 @@ func _draw_placement() -> void:
 	var total := int(layout_quote.cost) if not layout_quote.is_empty() else (0 if build_moving else career.building_quote(build_kind,build_parts))
 	var affordable: bool = total >= 0 and career.coins >= total
 	var builder_free := build_moving or career.builders_available() > 0
+	var show_details := placement_custom or (is_instance_valid(build_tools_toggle) and build_tools_toggle.button_pressed)
 	build_confirm.disabled = (not str(layout_quote.error).is_empty()) if not layout_quote.is_empty() else (not valid or not affordable or not builder_free)
 	if is_instance_valid(build_repeat_button):
-		build_repeat_button.disabled = build_confirm.disabled
+		build_repeat_button.visible = yard_layout_draft.is_empty()
+		var free_slots := 0
+		for slot in range(career.open_build_slots()):
+			if career.slot_building(slot) < 0:
+				free_slots += 1
+		build_repeat_button.disabled = build_confirm.disabled or free_slots < 2 or career.coins < total*2
+		build_repeat_button.tooltip_text = "Need another free building slot." if free_slots < 2 else ("Need %d more coins for two buildings." % (total*2-career.coins) if career.coins < total*2 else "Start construction and position another copy.")
 	build_confirm.text = "Move building" if build_moving else "Place · %d coins" % total
 	build_notice.text = "%s%s" % [str(yard_layout_draft.name) if not yard_layout_draft.is_empty() else Career.BUILDINGS[build_kind].name," · Blocked" if not valid else ""]
 	if not layout_quote.is_empty():
@@ -9085,16 +9096,22 @@ func _draw_placement() -> void:
 		build_hint.text = "All builders are busy. Wait for a project to finish."
 	elif placement_aligned:
 		build_hint.text = "Aligned to a nearby building · Use arrows or D-pad for exact steps."
-	elif not build_parts.is_empty() and not build_moving:
+	elif show_details and not build_parts.is_empty() and not build_moving:
 		build_hint.text = "Parts %d/%d · %s" % [build_parts.size(),career.build_module_limit(build_kind),build_part_tip]
 	else:
-		build_hint.text = "Drag to position · Arrows / D-pad for small steps."
+		build_hint.text = "Drag to position · Rotate to turn."
 	if layout_quote.is_empty() and valid and build_kind in ["workshop","silo"]:
 		var neighbor := career.logistics_neighbor(build_kind,build_position,build_source_slot if build_moving else -1)
-		build_hint.text += "\nTransfer route linked · saves 1 coin per crate." if neighbor >= 0 else "\nPlace near a workshop or silo to save processing coins."
+		if neighbor >= 0:
+			build_hint.text += " · Transfer saves 1 coin/crate."
+		elif show_details:
+			build_hint.text += "\nPlace near a workshop or silo to save processing coins."
 	elif layout_quote.is_empty() and valid and build_kind in ["irrigation","harvest"]:
 		var neighbor := career.yard_link_neighbor(build_kind,build_position,build_source_slot if build_moving else -1)
-		build_hint.text += "\nShared service · each independent pair saves 1 upkeep/day." if neighbor >= 0 else "\nPlace near a %s to share daily service costs." % str(Career.BUILDINGS[career.yard_link_partner(build_kind)].name).to_lower()
+		if neighbor >= 0:
+			build_hint.text += " · Shared service saves 1 coin/day."
+		elif show_details:
+			build_hint.text += "\nPlace near a %s to share daily service costs." % str(Career.BUILDINGS[career.yard_link_partner(build_kind)].name).to_lower()
 	placement_marker.position = _yard_world(build_position)
 	placement_marker.rotation.y = float(build_rotation)*PI/2.0
 	var marker := placement_marker.get_child(0) as MeshInstance3D
@@ -9165,6 +9182,8 @@ func _end_placement(note: String = "Placement cancelled.") -> void:
 		placement_drawer.queue_free()
 		placement_drawer = null
 	placement_summary = null
+	top_panel.show()
+	level_progress.show()
 	bottom_panel.show()
 	_refresh(note)
 	build_button.grab_focus()
