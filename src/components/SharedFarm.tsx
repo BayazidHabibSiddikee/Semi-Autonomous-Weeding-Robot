@@ -185,7 +185,7 @@ function MapPop({x,y,label}:{x:number;y:number;label:string}) {
     </g>
   </g>;
 }
-function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onBuilding,onYard,placement,onPlacementPoint,brush,brushPan,onBrushPlot,feedback}: {career:FarmCareer;selected:number;selectedBuildingSlot:number|null;previewUpgrade:boolean;
+function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onBuilding,onYard,onSeeds,placement,onPlacementPoint,brush,brushPan,onBrushPlot,feedback}: {career:FarmCareer;selected:number;selectedBuildingSlot:number|null;previewUpgrade:boolean;onSeeds:()=>void;
   onPlot:(i:number)=>void;onBuilding:(i:number)=>void;onYard:(p:YardPoint)=>void;placement:Placement|null;onPlacementPoint:(p:YardPoint)=>void;
   brush:BrushSelection|null;brushPan:boolean;onBrushPlot:(i:number,add:boolean)=>void;feedback:MapFeedback|null}) {
   const ft=useFarmText();
@@ -496,12 +496,19 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
       const mark=selected===i && selectedBuildingSlot===null && !brush && !placement &&
         !feedback?.plots.some(p=>p.index===i) && work;
       const cost=work==='plant'?seedQuote(career,i)?.cost:undefined;
-      return <Interactive key={i} x={x} y={y} description={mark?ft(work==='plant'?'Plant':work==='water'?'Water':'Harvest'):undefined}
+      return <Interactive key={i} x={x} y={y} description={work?ft(work==='plant'?`Plant · ${cost} coins`:work==='water'?'Water':'Harvest'):undefined}
         label={`Plot ${i+1}: ${state}`} pressed={brush?brush.indices.includes(i):selectedBuildingSlot===null && selected===i} onClick={()=>onPlot(i)} onFocus={()=>focusAt(x,y)}>
         <g key={state} className="farm-plot-change"><Plot state={state} selected={brush?brush.indices.includes(i):selectedBuildingSlot===null && selected===i} crop={career.plot_crops[i]} expandable={i===career.plots.indexOf('locked')}/></g>
         {state!=='locked' && <g pointerEvents="none"><circle cy="31" r="8" fill="#304936" stroke="#e4c875" strokeWidth="1.5"/>
           <text y="35" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#fff7d9">{i+1}</text></g>}
         {mark && <PlotActionMark work={work!} label={ft(work==='plant'?'Plant':work==='water'?'Water':'Harvest')} cost={cost}/>}
+        {!mark && work && !brush && !placement && <g transform="translate(35 -17)" pointerEvents="none" aria-hidden="true">
+          {work==='plant'?<><rect x="-13" y="-8" width="29" height="16" rx="8" fill="#edc45e" stroke="#72552d"/>
+            <text x="1" y="3.5" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#493b23">{cost}</text></>:
+            <><circle r="9" fill="#edc45e" stroke="#72552d"/>
+              <path d={work==='water'?'M0 -6 Q-6 1 -4 4 Q0 8 4 4 Q6 1 0 -6Z':'M-4 5 L3 -5 M-1 2 Q-6 2 -5 -2 Q-1 -3 -1 2 M1 -1 Q1 -5 5 -5 Q5 -1 1 -1'}
+                fill={work==='water'?'#7aaeb9':'#78984d'} stroke="#354630" strokeWidth="1.2" strokeLinecap="round"/></>}
+        </g>}
       </Interactive>;
     })}
     {placement && (()=>{
@@ -552,10 +559,14 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
       onClick={()=>{dragged.current=false;setPanPlacement(v=>!v);}}>
       {ft(panPlacement?'Move building':'Pan map')}
     </button>}
-    {!placing && !brush && <button type="button"
+    {!placing && !brush && zoom>1 && <button type="button"
       className="absolute bottom-2 left-2 min-h-9 rounded-xl bg-[#243c30] px-3 text-xs font-bold text-[#fff1c6] shadow-md"
       onClick={()=>{dragged.current=false;const [x,y]=plotPosition(selected);setCamera(cameraAt(Math.max(homeZoom,1.4),x,y,width,height));}}>
       {ft('Center plot')}
+    </button>}
+    {!placing && !brush && <button type="button" onClick={onSeeds}
+      className="absolute bottom-2 right-2 min-h-11 rounded-xl bg-[#243c30] px-3 text-sm font-bold text-[#fff1c6] shadow-md">
+      {ft('Seeds')} · {ft(CROPS[career.selected_crop])} ▾
     </button>}
   </section>;
 }
@@ -826,8 +837,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     if(save.conflict || !save.available) return;
     if(c.plots[i]==='planted') {act({type:'water',index:i});return;}
     if(c.plots[i]==='ripe') {act({type:'harvest',index:i});return;}
-    // Selecting empty land shows its price before spending coins.
-    if(i===selected && c.plots[i]==='empty' && (seedQuote(c,i)?.cost??Infinity)<=c.coins) act({type:'plant',index:i});
+    // Every empty plot shows its seed cost on the map and uses the same tap action.
+    if(c.plots[i]==='empty') {
+      const cost=seedQuote(c,i)?.cost??Infinity;
+      if(cost<=c.coins) act({type:'plant',index:i});
+      else setNotice('Not enough coins for seeds. Sell crops to earn more.');
+    }
   }
   const brushState={plant:'empty',water:'planted',harvest:'ripe'} as const;
   const brushWorks=(['harvest','water','plant'] as FarmWork[]).filter(work=>c.plots.filter(p=>p===brushState[work]).length>=2);
@@ -924,6 +939,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <button className={button} onClick={onLegacy}>Open previous village</button>
       </section>}
       <div ref={mapPanel} className="min-w-0"><FarmMap career={view} selected={selected} placement={placement} brush={brush} brushPan={brushPan}
+        onSeeds={()=>{setNotice('');setSheet('seeds');}}
         feedback={feedback}
         onBrushPlot={brushPlot}
         onPlacementPoint={position=>setPlacement(p=>p?{...p,position}:p)}

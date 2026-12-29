@@ -2,6 +2,8 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Tap an empty plot to plant. Gold labels show the seed cost.':'বীজ লাগাতে খালি জমিতে চাপ দিন। সোনালি চিহ্নে বীজের খরচ দেখানো হয়।',
+  'Not enough coins for seeds. Sell crops to earn more.':'বীজের জন্য যথেষ্ট কয়েন নেই। আরও কয়েন পেতে ফসল বিক্রি করুন।',
   'Check and deploy':'পরীক্ষা করে মাঠে পাঠান','Check only':'শুধু পরীক্ষা করুন','Rover deployed':'রোভার মাঠে পাঠানো হয়েছে',
   'Functional check passed. Your rover is on the farm.':'পরীক্ষা সফল। আপনার রোভার এখন খামারে আছে।',
   'Return to farm':'খামারে ফিরুন','Skip preview':'প্রিভিউ এড়িয়ে যান',

@@ -1,7 +1,7 @@
 import type { FarmCareer } from './sharedFarm';
 
 export const GUIDE_STEPS=[
-  ['Plant your first crop','Select an empty plot and plant seeds.'],
+  ['Plant your first crop','Tap an empty plot to plant. Gold labels show the seed cost.'],
   ['Water the crop','Tap a planted plot to water it.'],
   ['Advance the day','Advance the day to grow watered crops.'],
   ['Harvest the crop','Tap a ripe plot to collect its crops.'],
