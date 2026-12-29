@@ -210,6 +210,10 @@ var panel_is_workshop := false
 var building_root := Node3D.new()
 var yard_markers_root: Node3D
 var placement_root := Node3D.new()
+var placement_grid: Node3D
+var placement_marker: Node3D
+var placement_model: Node3D
+var placement_model_key := ""
 var yard_brackets := BoxMesh.new()
 var yard_surface := PlaneMesh.new()
 var yard_marks: Array[Mesh] = []
@@ -3382,7 +3386,7 @@ func _focus_build_slot() -> void:
 		_apply_farm_camera()
 
 ## A single cached mesh shows the half-unit placement grid.
-func _draw_yard_grid() -> void:
+func _draw_yard_grid(parent: Node3D) -> void:
 	var expanded: bool = career.open_build_slots() > 4
 	if not yard_grid_meshes.has(expanded):
 		var mesh := ImmediateMesh.new()
@@ -3404,10 +3408,18 @@ func _draw_yard_grid() -> void:
 		yard_grid_meshes[expanded] = mesh
 	var grid := MeshInstance3D.new()
 	grid.mesh = yard_grid_meshes[expanded]
-	placement_root.add_child(grid)
+	parent.add_child(grid)
 
 func _draw_placement() -> void:
-	_clear(placement_root)
+	# Keep the preview meshes alive while dragging. Only the transform and
+	# validity marker change as the player moves across the yard.
+	if not is_instance_valid(placement_grid):
+		placement_grid = Node3D.new()
+		placement_root.add_child(placement_grid)
+		_draw_yard_grid(placement_grid)
+		placement_marker = Node3D.new()
+		placement_root.add_child(placement_marker)
+		_yard_marker(placement_marker,Vector3.ZERO,"selected",false)
 	var valid := career.yard_position_valid(build_position,build_rotation,build_source_slot if build_moving else -1)
 	var total := 0 if build_moving else career.building_quote(build_kind,build_parts)
 	var affordable: bool = total >= 0 and career.coins >= total
@@ -3422,19 +3434,28 @@ func _draw_placement() -> void:
 		build_hint.text = "Parts %d/%d · %s" % [build_parts.size(),Career.MAX_BUILD_MODULES,build_part_tip]
 	else:
 		build_hint.text = "Drag or tap the grid to position the building."
-	_draw_yard_grid()
-	_yard_marker(placement_root,_yard_world(build_position),"selected" if valid else "invalid",false,build_rotation)
+	placement_marker.position = _yard_world(build_position)
+	placement_marker.rotation.y = float(build_rotation)*PI/2.0
+	var marker := placement_marker.get_child(0) as MeshInstance3D
+	marker.material_override = yard_mark_materials["selected" if valid else "invalid"]
+	if is_instance_valid(placement_model):
+		placement_model.visible = valid
 	if valid:
 		var index := career._building_at(build_kind,build_source_slot) if build_moving else -1
 		var scaffold := index >= 0 and int(career.buildings[index].get("days_left",0)) > 0
-		var model := Buildings.scaffold() if scaffold else Buildings.create(build_kind,build_paint)
-		if build_moving and index >= 0 and not scaffold:
-			_add_build_fittings(model,career.buildings[index])
-		elif not build_moving:
-			_add_build_fittings(model,{"kind":build_kind,"modules":build_parts})
-		model.position = _yard_world(build_position)+Vector3.UP*0.04
-		model.rotation.y = float(build_rotation)*PI/2.0
-		placement_root.add_child(model)
+		var modules: Array = career.building_modules(career.buildings[index]) if build_moving and index >= 0 else build_parts
+		var key := str([build_kind,build_paint,scaffold,modules])
+		if not is_instance_valid(placement_model) or key != placement_model_key:
+			if is_instance_valid(placement_model):
+				placement_root.remove_child(placement_model)
+				placement_model.queue_free()
+			placement_model = Buildings.scaffold() if scaffold else Buildings.create(build_kind,build_paint)
+			if not scaffold:
+				_add_build_fittings(placement_model,{"kind":build_kind,"modules":modules})
+			placement_root.add_child(placement_model)
+			placement_model_key = key
+		placement_model.position = _yard_world(build_position)+Vector3.UP*0.04
+		placement_model.rotation.y = float(build_rotation)*PI/2.0
 
 func _end_placement(note: String = "Placement cancelled.") -> void:
 	yard_markers_root.show()
@@ -3454,6 +3475,10 @@ func _end_placement(note: String = "Placement cancelled.") -> void:
 	build_part_tip = ""
 	top_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
 	_clear(placement_root)
+	placement_grid = null
+	placement_marker = null
+	placement_model = null
+	placement_model_key = ""
 	if is_instance_valid(build_ui):
 		build_ui.queue_free()
 		build_ui = null
