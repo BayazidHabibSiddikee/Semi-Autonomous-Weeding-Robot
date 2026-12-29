@@ -603,6 +603,15 @@ function recommended(c:FarmCareer, selected:number): number {
   }
   return selected;
 }
+function suggestedRoverTool(c:FarmCareer):number {
+  const jobs:FarmWork[]=['water','harvest','plant'];
+  const states=['planted','ripe','empty'];
+  const scores=jobs.map((job,i)=>{
+    const plots=c.plots.filter(p=>p===states[i]).length;
+    return plots*(c.fleet_ids.some(id=>roverCanWork(c,id,job))?1:2);
+  });
+  return scores.indexOf(Math.max(...scores));
+}
 export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>void;onLearn:()=>void;onLegacy:()=>void}) {
   const ft=useFarmText();
   const [save,setSave]=useState(readShared);
@@ -1495,10 +1504,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           onDelete={id=>act({type:'designDelete',id})}/>}
         {sheet==='rover' && <RoverAssembler
           initialName={editable?.name ?? (sourceDesign ? `${sourceDesign.name.slice(0,27)} copy` : 'My rover')}
-          initialParts={(editable??sourceDesign) ? (editable??sourceDesign)!.assembly.filter(isRoverPart) : starterLayout()}
+          initialParts={(editable??sourceDesign) ? (editable??sourceDesign)!.assembly.filter(isRoverPart) : starterLayout(suggestedRoverTool(c))}
+          suggestedJob={editable || sourceDesign ? undefined : suggestedRoverTool(c)}
           initialEditId={editable?.id} coins={c.coins} disabled={save.conflict || !save.available}
           onSave={(name,parts,editId)=>{const ok=act({type:'layout',name,parts,editId,
-            copyFrom:roverSource?.copy?roverSource.id:undefined});if(ok) setRoverSource(null);return ok;}} onOpen3D={onPlay3D}
+            copyFrom:roverSource?.copy?roverSource.id:undefined});if(ok) setRoverSource(null);return ok;}}
           onProgram={()=>openProgram()} />}
         {sheet==='program' && <RoverProgrammer career={c} initialId={programId} disabled={save.conflict || !save.available}
           onSave={(id,blocks,controller,jobOrder)=>act({type:'program',id,blocks,controller,jobOrder})}

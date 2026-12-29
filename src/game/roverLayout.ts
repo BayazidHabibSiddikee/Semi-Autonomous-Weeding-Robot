@@ -80,10 +80,10 @@ export function layoutReady(parts: RoverPart[]): boolean {
   return parts.some(p=>p.category==='frame') && new Set(wheels.map(p=>p.z)).size>=2 &&
     parts.some(p=>p.category==='sensor') && parts.some(p=>p.category==='tool') && !layoutIssue(parts);
 }
-export function starterLayout(): RoverPart[] {
+export function starterLayout(tool=0): RoverPart[] {
   return [{category:'frame',choice:0,x:2,z:1},{category:'drive',choice:0,x:2,z:0},
     {category:'drive',choice:0,x:2,z:2},{category:'sensor',choice:0,x:2,z:1},
-    {category:'tool',choice:0,x:2,z:1}];
+    {category:'tool',choice:[0,1,2].includes(tool)?tool:0,x:2,z:1}];
 }
 
 /** Keep additional tools independent when changing the rover's first tool. */

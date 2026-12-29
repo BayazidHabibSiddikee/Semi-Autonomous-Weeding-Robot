@@ -7,7 +7,7 @@ const project=(x:number,z:number,turn:number):[number,number]=>{
   const [a,b]=rotate(x-2,z-1,turn);
   return [160+(a-b)*24,86+(a+b)*10];
 };
-function PartArt({part}:{part:RoverPart}) {
+export function PartArt({part}:{part:RoverPart}) {
   if(part.category==='frame') {
     const steel=part.choice===1;
     return <g stroke={steel?'#40545a':'#675037'} strokeWidth="1.4" strokeLinejoin="round">

@@ -1,6 +1,5 @@
 import { useState } from 'react';
-import Preview from './RoverPreview';
-import RoverJobIcon from './RoverJobIcon';
+import Preview, { PartArt } from './RoverPreview';
 import { useFarmText } from '../i18n/farmText';
 import { roverProfile } from '../game/roverProgram';
 import { CATEGORIES, CATEGORY_LABELS, ROVER_PARTS, layoutReady, partCost, placementIssue,
@@ -70,9 +69,9 @@ function ExtraTools({parts,onChange}:{parts:RoverPart[];onChange:(parts:RoverPar
     </div>
   </details>;
 }
-export default function RoverAssembler({initialName,initialParts,initialEditId,coins,disabled,onSave,onOpen3D,onProgram}: {
-  initialName:string; initialParts:RoverPart[]; initialEditId?:number; coins:number; disabled:boolean;
-  onSave:(name:string,parts:RoverPart[],editId?:number)=>boolean; onOpen3D:()=>void; onProgram:()=>void;
+export default function RoverAssembler({initialName,initialParts,initialEditId,suggestedJob,coins,disabled,onSave,onProgram}: {
+  initialName:string; initialParts:RoverPart[]; initialEditId?:number; suggestedJob?:number; coins:number; disabled:boolean;
+  onSave:(name:string,parts:RoverPart[],editId?:number)=>boolean; onProgram:()=>void;
 }) {
   const ft=useFarmText();
   const [path,setPath]=useState<'choose'|'review'|'parts'>(initialEditId===undefined?'choose':'parts');
@@ -86,7 +85,6 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
   const [removing,setRemoving]=useState(false);
   const [cell,setCell]=useState({x:2,z:1});
   const [message,setMessage]=useState('');
-  const [saved,setSaved]=useState(false);
   const [credit,setCredit]=useState(()=>initialEditId===undefined?0:partCost(initialParts));
   const cost=partCost(parts), ready=layoutReady(parts), overloaded=roverProfile(parts,'steady').overloaded;
   const place=(x:number,z:number)=>{
@@ -107,23 +105,25 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
     if(newDesign){setEditId(undefined);setCredit(0);setName('My rover');}
     setCategory('frame');setRemoving(false);setCell({x:2,z:1});setMessage(starter?'Starter layout loaded.':'Start with the center frame.');
   };
-  if(saved) return <div className="grid gap-3">
-    <p role="status" className="rounded-xl bg-[#e0e8c8] p-3">{ft('Rover draft saved. Choose its behavior and run a functional check.')}</p>
-    <button className={active} onClick={onProgram}>{ft('Program rover')}</button>
-    <button className={btn} onClick={onOpen3D}>{ft('Open 3D drive test')}</button>
-    <button className={btn} onClick={()=>{setSaved(false);startOver(true,true);setGuided(true);setStep(0);setPath('choose');}}>{ft('Design another rover')}</button>
-  </div>;
+  function saveAndProgram() {
+    if(onSave(name,parts,editId)) onProgram();
+  }
   if(path==='choose') {
     const selected=parts.find(p=>p.category==='tool')?.choice??0;
     return <div className="grid gap-3">
       <Preview parts={parts}/>
-      <RoverLoad parts={parts} onFix={setParts}/>
+      {overloaded && <RoverLoad parts={parts} onFix={setParts}/>}
       <div><h3 className="text-xl font-black">{ft('Choose a rover job')}</h3>
         <p className="text-sm">{ft('Pick a tool for your rover. You can change any part before buying.')}</p></div>
       <div className="grid gap-2">{['Water crops','Harvest crops','Plant seeds'].map((job,i)=><button key={job}
-        className={`flex min-h-12 items-center gap-3 rounded-xl border-2 p-2 text-left font-bold ${selected===i?'border-[#527648] bg-[#e0e8c8]':'border-[#c3d0ab] bg-[#fff8e2]'}`}
+        className={`flex min-h-14 items-center gap-3 rounded-xl border-2 p-2 text-left font-bold ${selected===i?'border-[#527648] bg-[#e0e8c8]':'border-[#c3d0ab] bg-[#fff8e2]'}`}
         aria-pressed={selected===i} onClick={()=>setParts(old=>setPrimaryTool(old,i))}>
-        <RoverJobIcon job={i}/><span className="flex-1">{ft(job)}</span><span className="text-xs">{ft(ROVER_PARTS.tool[i].name)}</span>
+        <svg viewBox="-30 -30 60 52" className="h-12 w-12 shrink-0 rounded-lg bg-[#cbdab4]" aria-hidden="true">
+          <PartArt part={{category:'tool',choice:i,x:2,z:1}}/>
+        </svg><span className="flex-1">{ft(job)}<span className="block text-xs font-normal">{ft(ROVER_PARTS.tool[i].name)}
+          {suggestedJob===i && <> · {ft('Suggested for your farm')}</>}</span></span>
+        <span className={'h-5 w-5 rounded-full border-2 '+(selected===i?'border-[#527648] bg-[#527648]':'border-[#9daf89]')}
+          aria-hidden="true">{selected===i && <span className="block text-center text-xs leading-4 text-white">✓</span>}</span>
       </button>)}</div>
       <ExtraTools parts={parts} onChange={setParts}/>
       <details className="rounded-xl bg-[#e0e8c8] p-3">
@@ -201,7 +201,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
         }}>{ft('Back')}</button>}
         {current ? <button className={active+' flex-1'} onClick={()=>{setStep(step+1);setMessage('');}}>{ft('Next')}</button> :
           <button className={active+' flex-1'} disabled={disabled || !ready || overloaded || !name.trim() || cost>coins+credit}
-            onClick={()=>{if(onSave(name,parts,editId))setSaved(true);}}>{ft('Save rover draft')} · {ft(`${Math.max(0,cost-credit)} coins`)}</button>}
+            onClick={saveAndProgram}>{ft('Save & program')} · {ft(`${Math.max(0,cost-credit)} coins`)}</button>}
       </div>
       <button className={btn} onClick={()=>{
         if(path==='review') {setPath('parts');setStep(0);} else {setGuided(false);setMessage('');}
@@ -259,7 +259,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
     </div>
     <p className="font-bold">Parts: {cost} coins{credit>0?` · ${credit} credit from draft`:''}</p>
     <button className={active} disabled={disabled || !ready || overloaded || !name.trim() || cost>coins+credit}
-      onClick={()=>{if(onSave(name,parts,editId))setSaved(true);}}>Save rover draft · {Math.max(0,cost-credit)} coins</button>
+      onClick={saveAndProgram}>{ft('Save & program')} · {Math.max(0,cost-credit)} coins</button>
     {cost>coins+credit && <p className="text-sm">Need {cost-coins-credit} more coins.</p>}
   </div>;
 }
