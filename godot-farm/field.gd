@@ -31,6 +31,9 @@ var rain_tick := 0.0
 var displayed_weather := -1
 var soil_material: StandardMaterial3D
 var row_material: StandardMaterial3D
+var bed_meshes: Array[ArrayMesh] = []
+var soil_aggregate: SphereMesh
+var pale_aggregate: SphereMesh
 var track_material: StandardMaterial3D
 var rut_material: StandardMaterial3D
 var camera: Camera3D
@@ -271,6 +274,10 @@ func _ready() -> void:
 			});""",true)
 	_create_environment()
 	_create_land()
+	for variant in range(3):
+		bed_meshes.append(Models.planting_beds(variant))
+	soil_aggregate = _aggregate_mesh(Color("#71513a"))
+	pale_aggregate = _aggregate_mesh(Color("#a18a69"))
 	crop_small = Models.crop_mesh(false)
 	crop_ripe = Models.crop_mesh(true)
 	crop_small_meshes = [crop_small,Models.bean_mesh(false),Models.rice_mesh(false)]
@@ -572,6 +579,15 @@ func _instances(mesh: Mesh, transforms: Array[Transform3D], parent: Node = null)
 	instance.multimesh = batch
 	(parent if parent != null else self).add_child(instance)
 
+func _aggregate_mesh(tint: Color) -> SphereMesh:
+	var mesh := SphereMesh.new()
+	mesh.radius = 1.0
+	mesh.height = 2.0
+	mesh.radial_segments = 6
+	mesh.rings = 2
+	mesh.material = Models.material(tint, 0.98)
+	return mesh
+
 func _create_farm_edges() -> void:
 	var wood := BoxMesh.new()
 	wood.size = Vector3.ONE
@@ -855,6 +871,8 @@ func _draw_plots() -> void:
 	var water_marker := Models.material(Color("#76b9d2"),0.65)
 	var harvest_marker := Models.material(Color("#e3b74f"),0.65)
 	var wild_grass: Array[Transform3D] = []
+	var clods: Array[Transform3D] = []
+	var stones: Array[Transform3D] = []
 	var scatter := RandomNumberGenerator.new()
 	scatter.seed = 704
 	for i in range(_visible_plot_count()):
@@ -874,8 +892,26 @@ func _draw_plots() -> void:
 					Models.box(plots_root,Vector3(0.11,0.28,0.11),at+Vector3(side*1.19,0.01,end*1.16),lock_mat)
 		else:
 			Models.box(plots_root,Vector3(2.7,0.12,2.6),at+Vector3(0,-0.045,0),soil_material)
-			for row in range(3):
-				Models.box(plots_root,Vector3(2.38,0.09,0.42),at+Vector3(0,0.045,-0.82+row*0.82),row_material)
+			var beds := MeshInstance3D.new()
+			beds.mesh = bed_meshes[i % bed_meshes.size()]
+			beds.material_override = row_material
+			beds.position = at
+			plots_root.add_child(beds)
+			# Small aggregates catch the light at the ridge and in the furrows.
+			# Batch them across plots instead of creating a node for each pebble.
+			for n in range(36):
+				var x := scatter.randf_range(-1.17, 1.17)
+				var row := n % 3
+				var z := -0.82 + row * 0.82 + scatter.randf_range(-0.36, 0.36)
+				var height := Models.bed_height(x, z, row, i % bed_meshes.size())
+				var radius := scatter.randf_range(0.013, 0.038)
+				var basis := Basis(Vector3.UP, scatter.randf_range(0, TAU)).scaled_local(
+					Vector3(radius * 1.35, radius * 0.48, radius))
+				var detail := Transform3D(basis, at + Vector3(x, height + 0.002, z))
+				if n % 7 == 0:
+					stones.append(detail)
+				else:
+					clods.append(detail)
 			if state in ["planted","watered","ripe"]:
 				var multi := MultiMesh.new()
 				multi.transform_format = MultiMesh.TRANSFORM_3D
@@ -934,6 +970,10 @@ func _draw_plots() -> void:
 					Models.box(plots_root,Vector3(0.12,0.22,0.12),at+Vector3(side*1.36,0.10,end*1.30),border)
 	if not wild_grass.is_empty():
 		_instances(Models.tuft_mesh(),wild_grass,plots_root)
+	if not clods.is_empty():
+		_instances(soil_aggregate,clods,plots_root)
+	if not stones.is_empty():
+		_instances(pale_aggregate,stones,plots_root)
 
 func _update_soil() -> void:
 	var index := clampi(roundi(soil_moisture*100.0),0,100)

@@ -33,6 +33,35 @@ static func _triangle(tool: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> 
 	tool.add_vertex(b)
 	tool.add_vertex(c)
 
+## Rounded, uneven ridges replace box shaped planting beds. Coordinates are in
+## local metres so the same height function can place small soil aggregates.
+static func bed_height(x: float, z: float, row: int, variant: int) -> float:
+	var center := -0.82 + row * 0.82
+	var meander := 0.018 * sin(x * 5.3 + row * 2.1 + variant)
+	var across := clampf(1.0 - absf(z - center - meander) / 0.25, 0.0, 1.0)
+	var end := smoothstep(0.0, 0.20, 1.23 - absf(x))
+	var grain := 0.009 * sin(x * 19.0 + z * 23.0 + variant) + 0.005 * cos(x * 31.0 - z * 17.0)
+	return 0.016 + (0.092 + grain) * smoothstep(0.0, 1.0, across) * end
+
+static func planting_beds(variant: int) -> ArrayMesh:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for row in range(3):
+		for ix in range(24):
+			for iz in range(6):
+				var points: Array[Vector3] = []
+				for dx in range(2):
+					for dz in range(2):
+						var x := -1.23 + 2.46 * float(ix + dx) / 24.0
+						var z := -0.82 + row * 0.82 - 0.27 + 0.54 * float(iz + dz) / 6.0
+						points.append(Vector3(x, bed_height(x, z, row, variant), z))
+				for index in [0, 2, 1, 2, 3, 1]:
+					var p: Vector3 = points[index]
+					tool.set_uv(Vector2(p.x / 2.46, p.z / 2.46))
+					tool.add_vertex(p)
+	tool.generate_normals()
+	return tool.commit()
+
 static func crop_mesh(fruiting: bool) -> ArrayMesh:
 	var result := ArrayMesh.new()
 	var stems := SurfaceTool.new()
@@ -210,6 +239,7 @@ static func tree_mesh() -> ArrayMesh:
 	cluster.height = 2.0
 	cluster.radial_segments = 7
 	cluster.rings = 3
+	var crowns: Array[Vector3] = []
 	for group in range(2):
 		var leaves := SurfaceTool.new()
 		leaves.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -217,10 +247,35 @@ static func tree_mesh() -> ArrayMesh:
 			var angle := (i+group*0.5)*TAU/14.0
 			var radius := random.randf_range(0.25,0.81)
 			var pos := Vector3(cos(angle)*radius,1.55+group*0.40+random.randf_range(-0.15,0.19),sin(angle)*radius)
-			var scale_vec := Vector3(random.randf_range(0.26,0.43),random.randf_range(0.25,0.39),random.randf_range(0.26,0.43))
+			crowns.append(pos)
+			var scale_vec := Vector3(random.randf_range(0.19,0.28),random.randf_range(0.18,0.25),random.randf_range(0.19,0.28))
 			leaves.append_from(cluster,0,Transform3D(Basis.IDENTITY.scaled(scale_vec),pos))
 		leaves.commit(result)
-		result.surface_set_material(group+1,material(Color("#45683b") if group == 0 else Color("#647e45"),0.94))
+		result.surface_set_material(group+1,material(Color("#385530") if group == 0 else Color("#536d37"),0.94))
+	# Thin, folded leaves break up the crown silhouette without alpha textures.
+	# The entire tree is one mesh and is shared by the scenery instances.
+	for tone in range(2):
+		var foliage := SurfaceTool.new()
+		foliage.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for center in crowns:
+			for leaf in range(14):
+				var angle := random.randf_range(0, TAU)
+				var direction := Vector3(cos(angle), random.randf_range(-0.35, 0.65), sin(angle)).normalized()
+				var side := Vector3(-sin(angle), 0, cos(angle))
+				var base := center + direction * random.randf_range(0.13, 0.26)
+				var tip := base + direction * random.randf_range(0.10, 0.18)
+				var mid := base.lerp(tip, 0.48) + Vector3.UP * 0.018
+				var left := mid - side * 0.047 - Vector3.UP * 0.018
+				var right := mid + side * 0.047 - Vector3.UP * 0.018
+				_triangle(foliage, base, left, mid)
+				_triangle(foliage, left, tip, mid)
+				_triangle(foliage, base, mid, right)
+				_triangle(foliage, mid, tip, right)
+		foliage.generate_normals()
+		foliage.commit(result)
+		var leaf_mat := material(Color("#57743a") if tone == 0 else Color("#78904b"), 0.91)
+		leaf_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		result.surface_set_material(tone + 3, leaf_mat)
 	return result
 
 static func tuft_mesh() -> ArrayMesh:
