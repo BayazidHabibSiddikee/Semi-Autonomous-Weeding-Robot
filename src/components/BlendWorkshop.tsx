@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { blendAvailable, blendDemand, blendQuote, blendSettlement, suggestBlend, requestedBlend, CROPS, type BlendPack, type FarmAction, type FarmCareer } from '../game/sharedFarm';
+import { blendAvailable, blendDemand, blendQuote, blendSettlement, suggestBlend, requestedBlend, CROPS, type BlendPack, type BlendProcess, type FarmAction, type FarmCareer } from '../game/sharedFarm';
 import BlendPreview from './BlendPreview';
 import BlendBuyerRequest from './BlendBuyerRequest';
 import { BLEND_LABELS, cleanBlendLabel, type BlendLabel } from '../game/blendLabels';
@@ -22,11 +22,17 @@ function suggestedPairs(career:FarmCareer) {
 }
 
 function quickRecipe(career:FarmCareer) {
-  if(career.blend_mix && career.blend_name && blendQuote(career,career.blend_mix,career.blend_pack)?.available)
-    return {name:career.blend_name,mix:[...career.blend_mix],pack:career.blend_pack??'standard',label:cleanBlendLabel(career.blend_label)};
+  if(career.blend_mix && career.blend_name && blendQuote(career,career.blend_mix,career.blend_pack,career.blend_process)?.available)
+    return {name:career.blend_name,mix:[...career.blend_mix],pack:career.blend_pack??'standard',label:cleanBlendLabel(career.blend_label),process:career.blend_process??'fresh'};
   const best=suggestBlend(career);
-  if(!best || career.crates<2) return null;
-  return {name:best.mix.map((n,i)=>n?CROPS[i]:'').filter(Boolean).slice(0,2).join(' ')+' blend',mix:best.mix,pack:'standard' as BlendPack,label:'forest' as BlendLabel};
+  if(best) return {name:best.mix.map((n,i)=>n?CROPS[i]:'').filter(Boolean).slice(0,2).join(' ')+(best.process==='dried'?' milled':' blend'),mix:best.mix,pack:'standard' as BlendPack,label:'forest' as BlendLabel,process:best.process};
+  for(let i=0;i<CROPS.length;i++) {
+    const mix=CROPS.map((_,j)=>i===j?Math.min(3,blendAvailable(career,i)):0);
+    const quote=blendQuote(career,mix,'standard','dried');
+    if(quote?.available && quote.fee<=career.coins)
+      return {name:CROPS[i]+' flour',mix,pack:'standard' as BlendPack,label:'forest' as BlendLabel,process:'dried' as BlendProcess};
+  }
+  return null;
 }
 
 export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,quickStart=false}: {career:FarmCareer;disabled:boolean;onAction:(a:FarmAction)=>boolean;onMade?:()=>void;onDone?:()=>void;quickStart?:boolean}) {
@@ -39,13 +45,14 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
   const [mix,setMix]=useState<number[]>(()=>starter?.mix ?? (career.blend_mix?.length===3 ? [...career.blend_mix] : [1,1,0]));
   const [count,setCount]=useState(1);
   const [pack,setPack]=useState<BlendPack>(starter?.pack ?? (career.blend_pack==='branded'?'branded':'standard'));
+  const [process,setProcess]=useState<BlendProcess>(starter?.process ?? career.blend_process ?? 'fresh');
   const [label,setLabel]=useState<BlendLabel>(starter?.label ?? cleanBlendLabel(career.blend_label));
   const [notice,setNotice]=useState('');
-  const [queued,setQueued]=useState<{name:string;mix:number[];pack:BlendPack;label:BlendLabel;count:number}|null>(null);
+  const [queued,setQueued]=useState<{name:string;mix:number[];pack:BlendPack;label:BlendLabel;process:BlendProcess;count:number}|null>(null);
   const [receipt,setReceipt]=useState('');
   const [,setClock]=useState(0);
   const jobIndex=queued?(career.blend_jobs??[]).reduce((found,job,i)=>
-    job.lot.name===queued.name && job.count===queued.count && job.lot.pack===queued.pack &&
+    job.lot.name===queued.name && job.count===queued.count && job.lot.pack===queued.pack && (job.lot.process??'fresh')===queued.process &&
     JSON.stringify(job.lot.mix)===JSON.stringify(queued.mix)?i:found,-1):-1;
   const queuedJob=jobIndex>=0?career.blend_jobs?.[jobIndex]:undefined;
   useEffect(()=>{
@@ -55,22 +62,22 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
     const timer=window.setTimeout(()=>setClock(n=>n+1),Math.min(delay+50,2147483647));
     return ()=>window.clearTimeout(timer);
   },[queuedJob?.ready_at]);
-  const quote=blendQuote(career,mix,pack), lots=career.blend_lots ?? [], recipes=career.blend_recipes ?? [];
+  const quote=blendQuote(career,mix,pack,process), lots=career.blend_lots ?? [], recipes=career.blend_recipes ?? [];
   const stock=CROPS.map((_,i)=>blendAvailable(career,i));
   const capacity=quote?Math.max(0,Math.min(12,Math.floor(career.coins/quote.fee),
     Math.floor(career.crates/quote.units),...mix.map((n,i)=>n?Math.floor(stock[i]/n):12))):0;
   const batches=Math.max(1,Math.min(count,capacity));
-  const demand=blendDemand(career,mix);
+  const demand=blendDemand(career,mix,process);
   const suggestions=suggestedPairs(career);
   const requestMix=requestedBlend(career);
   const best=useMemo(()=>suggestBlend(career,pack),[career,pack]);
-  function choose(title:string,amounts:number[],packaging:BlendPack='standard',color:BlendLabel='forest',edit=false) {
-    setName(title);setMix([...amounts]);setPack(packaging);setLabel(cleanBlendLabel(color));setCount(1);setStep('edit');setPage('make');setNotice('');setCustomizing(edit);
+  function choose(title:string,amounts:number[],packaging:BlendPack='standard',color:BlendLabel='forest',edit=false,method:BlendProcess='fresh') {
+    setName(title);setMix([...amounts]);setPack(packaging);setProcess(method);setLabel(cleanBlendLabel(color));setCount(1);setStep('edit');setPage('make');setNotice('');setCustomizing(edit);
   }
   function change(i:number,delta:number) {setMix(old=>old.map((n,k)=>k===i?n+delta:n));}
   function queue() {
-    if(onAction({type:'blendQueue',name,mix,pack,label,count:batches})) {
-      setQueued({name,mix:[...mix],pack,label,count:batches});onMade?.();
+    if(onAction({type:'blendQueue',name,mix,pack,label,process,count:batches})) {
+      setQueued({name,mix:[...mix],pack,label,process,count:batches});onMade?.();
     }
   }
   if(queued) {
@@ -121,9 +128,9 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
       <h3 className="text-xl font-black">{ft('Choose a starting mix')}</h3>
       <p className="text-sm">{ft('Combine at least two crops. You can change quantities and name the product.')}</p>
       <p className="rounded-xl bg-[#e0e8c8] p-3 text-sm font-bold">{ft('Today’s buyers favor')} {ft(CROPS[demand.crop])} · {ft('up to 12% extra on base value')}</p>
-      {career.blend_mix && career.blend_name && <button className={primary} onClick={()=>choose(career.blend_name!,career.blend_mix!,career.blend_pack,career.blend_label)}>
+      {career.blend_mix && career.blend_name && <button className={primary} onClick={()=>choose(career.blend_name!,career.blend_mix!,career.blend_pack,career.blend_label,false,career.blend_process)}>
         {ft('Use last mix')} · {career.blend_name}</button>}
-      {best && <button className={primary+' text-left'} onClick={()=>choose('Farm blend',best.mix,pack)}>
+      {best && <button className={primary+' text-left'} onClick={()=>choose('Farm blend',best.mix,pack,'forest',false,best.process)}>
         {ft('Suggest best mix')} · {describe(best.mix,ft)}
         <span className="block text-xs font-normal">{ft('Value over raw crops')} · {best.quote.extraValue} {ft('coins')}</span>
       </button>}
@@ -136,7 +143,10 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
           </span></span>{index===0 && <span className="rounded-md bg-[#d4e5b5] px-1 text-xs">{ft('Suggested')}</span>}<span>→</span>
         </button>;
       })}
-      {!suggestions.length && <p className="rounded-xl bg-[#e0e8c8] p-3">{ft('Harvest two different crops to make a batch.')}</p>}
+      {CROPS.map((crop,i)=>blendAvailable(career,i)>=2 && <button key={crop} className={control+' text-left'}
+        onClick={()=>choose(crop+' flour',CROPS.map((_,j)=>j===i?2:0),'standard','forest',false,'dried')}>
+        {ft('Mill')} {ft(crop)} · 2 {ft('crates')}</button>)}
+      {!suggestions.length && !CROPS.some((_,i)=>blendAvailable(career,i)>=2) && <p className="rounded-xl bg-[#e0e8c8] p-3">{ft('Harvest two crates to make a product.')}</p>}
       <button className={control} onClick={()=>choose('Farm blend',[0,0,0],'standard','forest',true)}>{ft('Create a custom mix')}</button>
     </>}
     {page==='make' && step==='edit' && <>
@@ -146,8 +156,8 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
           <p className="text-sm">{describe(mix,ft)||ft('Add crops to fill the jar.')}</p></div>
       </div>
       <button type="button" className={control} aria-expanded={customizing}
-        onClick={()=>setCustomizing(v=>!v)}>{ft(quickStart?(customizing?'Hide packaging options':'Packaging options'):(customizing?'Hide blend options':'Customize blend'))}</button>
-      {(customizing || quickStart) && <>
+        onClick={()=>setCustomizing(v=>!v)}>{ft(customizing?'Hide options':'Customize product')}</button>
+      {customizing && <>
       {CROPS.map((crop,i)=><div key={crop} className="flex items-center gap-2 rounded-xl bg-[#e0e8c8] p-2">
         <span className="h-8 w-8 rounded-full border-2 border-[#6d713e]" style={{backgroundColor:colors[i]}} aria-hidden="true"/>
         <div className="mr-auto"><strong className="block">{ft(crop)}</strong><span className="text-sm">{stock[i]} available</span></div>
@@ -160,6 +170,11 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
         <input className="min-h-11 rounded-xl border border-[#a5b392] bg-[#fff8e2] px-3" maxLength={24} value={name} onChange={e=>setName(e.target.value)}/>
       </label>
       {customizing && <>
+      <fieldset className="grid grid-cols-2 gap-2 rounded-xl bg-[#e0e8c8] p-3">
+        <legend className="font-bold">{ft('Processing')}</legend>
+        {(['fresh','dried'] as const).map(method=><button key={method} className={method===process?primary:control}
+          aria-pressed={method===process} onClick={()=>setProcess(method)}>{ft(method==='fresh'?'Fresh blend':'Mill / dry')}</button>)}
+      </fieldset>
       <details className="rounded-xl bg-[#e0e8c8] p-3">
         <summary className="cursor-pointer font-bold">{ft('Packaging')} · {ft(pack==='standard'?'Standard jar':'Branded jar')}</summary>
       <div className="mt-3 grid gap-3"><div className="grid gap-1">
@@ -178,7 +193,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
       </fieldset>}
       </div></details>
       </>}
-      {!quote && <p className="text-sm">{ft('Choose 2–6 crates across at least two crops.')}</p>}
+      {!quote && <p className="text-sm">{ft('Choose 2–6 crates across two crops, or mill one crop.')}</p>}
       {quote && !quote.available && <p className="text-sm">{ft('Harvest more unreserved crops for this mix.')}</p>}
       {quote && quote.extraValue!==null && <p className="rounded-xl bg-[#e0e8c8] p-2 text-sm font-bold">
         {ft('Value over raw crops')} · {quote.extraValue>0?'+':''}{quote.extraValue} {ft('coins')}
@@ -203,7 +218,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
       {lots.length+batches>12 && <p className="text-sm">{ft('Collect and sell, or free storage before collecting.')}</p>}
       <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">{ft('Save recipe')}</summary>
         <button className={control+' mt-2'} disabled={disabled || !quote || !name.trim()} onClick={()=>{
-          if(onAction({type:'blendRecipe',name,mix,pack,label})) setNotice('Recipe saved.');
+          if(onAction({type:'blendRecipe',name,mix,pack,label,process})) setNotice('Recipe saved.');
         }}>{ft('Save this mix')}</button>
       </details>
       <button className={control} onClick={()=>setStep('choose')}>{ft('Back to mixes')}</button>
@@ -211,7 +226,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
         {quote && <p className="text-sm font-bold">{ft('Sale payout per batch')} · {ft(`${quote.net} coins`)}</p>}
         <button className={primary} disabled={disabled || !quote || !quote.available || !name.trim() || capacity<1 || (career.blend_jobs?.length??0)>=3} onClick={queue}>
           {ft('Start production')} · {batches} {ft('batches')} · {quote?quote.fee*batches:0} {ft('coins')}</button>
-        {quote && <p className="text-xs">{ft('Production time')} · {batches*(15+quote.units*5)}s</p>}
+        {quote && <p className="text-xs">{ft('Production time')} · {batches*(15+quote.units*5+(process==='dried'?10+quote.units*3:0))}s before equipment bonuses</p>}
         {(career.blend_jobs?.length??0)>=3 && <p role="status" className="text-sm">{ft('Collect a production order first.')}</p>}
       </div>
     </>}
@@ -230,16 +245,16 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
     {page==='recipes' && <>
       <h3 className="text-xl font-black">{ft('Saved recipes')}</h3>
       {!recipes.length && <p>Save a mix while editing to reuse it later.</p>}
-      {recipes.map((r,i)=>{const recipeQuote=blendQuote(career,r.mix,r.pack);
+      {recipes.map((r,i)=>{const recipeQuote=blendQuote(career,r.mix,r.pack,r.process);
        return <div key={i} className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
         <div className="flex items-center gap-2"><BlendPreview mix={r.mix} pack={r.pack} label={r.label} name={r.name} className="h-14 w-14"/>
           <div><strong className="block">{r.name}</strong><span className="text-sm">{describe(r.mix,ft)} · {ft(r.pack==='branded'?'Branded jar':'Standard jar')}</span></div></div>
         <div className="flex flex-wrap gap-2">
           <button className={primary} disabled={disabled || !recipeQuote?.available || career.coins<recipeQuote.fee || (career.blend_jobs?.length??0)>=3}
-            onClick={()=>{if(onAction({type:'blendQueue',name:r.name,mix:r.mix,pack:r.pack,label:r.label})) setNotice('Production started.');}}>
+            onClick={()=>{if(onAction({type:'blendQueue',name:r.name,mix:r.mix,pack:r.pack,label:r.label,process:r.process})) setNotice('Production started.');}}>
             {ft('Produce')}{recipeQuote && <> · {recipeQuote.fee} {ft('coins')}</>}
           </button>
-          <button className={control} onClick={()=>choose(r.name,r.mix,r.pack,r.label)}>{ft('Use recipe')}</button>
+          <button className={control} onClick={()=>choose(r.name,r.mix,r.pack,r.label,false,r.process)}>{ft('Use recipe')}</button>
           <button className={control} disabled={disabled} onClick={()=>onAction({type:'blendDelete',index:i})}>{ft('Remove')}</button></div>
       </div>;})}
     </>}

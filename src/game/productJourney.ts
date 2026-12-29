@@ -11,6 +11,6 @@ export function firstProductStage(c:FarmCareer,now=Date.now()/1000):ProductStage
     if(level(c)<2) return 'unlock';
     return 'build';
   }
-  const crops=[0,1,2].filter(i=>blendAvailable(c,i)>0);
-  return crops.length<2?'gather':'make';
+  const crates=[0,1,2].reduce((sum,i)=>sum+Math.min(3,blendAvailable(c,i)),0);
+  return crates<2?'gather':'make';
 }

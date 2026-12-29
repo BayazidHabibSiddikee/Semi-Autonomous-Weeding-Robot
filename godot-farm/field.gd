@@ -2475,7 +2475,7 @@ func _fill_quick_products() -> bool:
 		cards.add_child(tile)
 		var row := HBoxContainer.new()
 		tile.add_child(row)
-		var jar := _blend_jar(mix,blend_draft_pack,blend_draft_label,_suggest_blend_name(mix),process)
+		var jar := _blend_jar(mix,blend_draft_pack,blend_draft_label,blend_draft_name if chosen else _suggest_blend_name(mix),process)
 		row.add_child(jar)
 		var info := VBoxContainer.new()
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2816,6 +2816,18 @@ func _fill_blend_workshop() -> void:
 		preview_text.text += "\n" + ", ".join(ingredients) + " · " + ("Branded jar" if blend_draft_pack == "branded" else "Standard jar") + " · " + blend_draft_process.capitalize()
 		preview_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		preview.add_child(preview_text)
+		if quick_selected:
+			var quick_name := LineEdit.new()
+			quick_name.placeholder_text = "Name your product"
+			quick_name.max_length = 24
+			quick_name.text = blend_draft_name
+			quick_name.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
+			quick_name.add_theme_color_override("font_color",Color("#203829"))
+			quick_name.text_changed.connect(func(value: String) -> void:
+				blend_draft_name = value
+				blend_name_custom = true
+			)
+			overlay_body.add_child(quick_name)
 		var design_toggle := _button("Quick view" if blend_design_open else "Customize recipe")
 		design_toggle.pressed.connect(func() -> void:
 			blend_design_open = not blend_design_open
@@ -4011,11 +4023,10 @@ func _batch_label(batch: Dictionary) -> String:
 func _offer_first_blend() -> bool:
 	if career.first_blend_started or not career.has_building("workshop") or selected_yard_slot >= 0 or selected_building_slot >= 0:
 		return false
-	var types := 0
+	var crates := 0
 	for crop in range(Career.CROP_NAMES.size()):
-		if career.blend_available(crop) > 0:
-			types += 1
-	return types >= 2
+		crates += mini(3,career.blend_available(crop))
+	return crates >= 2
 
 ## Keep the hint beside the action it describes as players explore other plots.
 func _lesson_matches_plot(state: String) -> bool:
@@ -7835,8 +7846,8 @@ func _next_farm_goal() -> Dictionary:
 			return {"action":"market" if career.crates > 0 else "field","button":"Sell crops" if career.crates > 0 else "Return to field","detail":"Earn coins for your first workshop."}
 		return {"action":"workshop","button":"Design workshop","detail":"Design a workshop to make your own crop products."}
 	if not career.first_blend_started:
-		if career.suggest_blend_mix("standard","fresh",false).is_empty():
-			return {"action":"seeds","button":"Choose seeds","detail":"Grow at least two crop types for your first blend."}
+		if career.suggest_blend_mix("standard","fresh",false).is_empty() and career.suggest_blend_mix("standard","dried",false).is_empty():
+			return {"action":"seeds","button":"Choose seeds","detail":"Harvest two crates to blend different crops or mill one crop."}
 		return {"action":"blend","button":"Make a product","detail":"Mix your harvest into a product in the workshop."}
 	if career.fleet_ids.is_empty():
 		return {"action":"rover","button":"Design a rover","detail":"Build and test a rover to automate farm work."}

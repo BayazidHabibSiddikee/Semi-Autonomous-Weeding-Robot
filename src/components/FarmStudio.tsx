@@ -14,7 +14,7 @@ export default function FarmStudio({career,onProducts,onRovers,onRepeat,disabled
   const designs=career.designs.filter(d=>d.assembly.length>0).length;
   const required=BUILDINGS.workshop.level;
   const quote=career.first_blend_started && career.blend_mix
-    ?blendQuote(career,career.blend_mix,career.blend_pack):null;
+    ?blendQuote(career,career.blend_mix,career.blend_pack,career.blend_process):null;
   const canRepeat=!disabled && !!quote?.available && career.coins>=quote.fee && (career.blend_jobs?.length??0)<3;
   return <div className="grid gap-3">
     <p className="text-sm">{ft('Create products and machines for your farm.')}</p>

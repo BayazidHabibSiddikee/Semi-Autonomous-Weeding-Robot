@@ -4,11 +4,11 @@ import { useFarmText } from '../i18n/farmText';
 
 const step:Record<ProductStage,number>={unlock:1,build:1,gather:2,make:3,wait:4,sell:5,done:5};
 const title:Record<ProductStage,string>={unlock:'Reach farm level 2',build:'Build your workshop',
-  gather:'Harvest two different crops',make:'Design your first product',wait:'Wait for production',
+  gather:'Harvest two crates',make:'Design your first product',wait:'Wait for production',
   sell:'Collect and sell your product',done:'First product sold'};
 const detail:Record<ProductStage,string>={unlock:'Sell crops to unlock the produce workshop.',
   build:'Place a produce workshop in the yard to combine crops.',
-  gather:'Plant two crop types, water them and harvest them. Keep the crates for your mix.',
+  gather:'Keep two harvested crates. Mix different crops or mill one crop into a product.',
   make:'Choose a mix, name it and start production.',wait:'Your order is running. Collect it when the timer finishes.',
   sell:'Collect the finished batch and sell it in Products.',done:'Your product has been sold.'};
 export default function FirstProductGuide({career,onBuild,onFarm,onSeeds,onMake,onProducts}: {
