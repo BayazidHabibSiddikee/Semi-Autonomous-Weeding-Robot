@@ -452,9 +452,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const editable=activeDesign && activeDesign.assembly.length>0 && !activeDesign.verified &&
     !c.fleet_ids.includes(activeDesign.id) && !c.fleet_snapshots[String(activeDesign.id)] && !layoutIssue(activeDesign.assembly)
     ? activeDesign : undefined;
-  return <main ref={mainPanel} className="min-h-0 flex-1 overflow-auto bg-[#e8edd7] p-2 sm:p-4">
+  return <main ref={mainPanel} className="min-h-0 flex-1 overflow-auto scroll-pb-20 bg-[#e8edd7] p-2 sm:p-4">
     <FarmGamepadNavigator root={mainPanel}/>
-    <div className="mx-auto flex min-h-full max-w-[1200px] flex-col gap-3">
+    <div className="mx-auto flex min-h-full max-w-[1050px] flex-col gap-3">
       <header className="flex items-center gap-2 rounded-2xl bg-[#243c30] p-3 text-[#fff1c6]">
         <div className="mr-auto"><h1 className="text-xl font-black leading-tight">AgriFarma</h1>
           <button className="block text-left text-xs font-bold" onClick={()=>{setNotice('');setSheet('path');}} aria-label={`Level ${rank}, day ${c.day}. Open farm path`}>
@@ -483,8 +483,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <p>Your previous lightweight village is available in its original save.</p>
         <button className={button} onClick={onLegacy}>Open previous village</button>
       </section>}
-      <div className="grid gap-3 min-[900px]:grid-cols-[minmax(0,1fr)_240px] min-[900px]:items-start">
-      <div ref={mapPanel} className={'min-w-0 min-[900px]:order-1 '+(placement?'order-1':'order-2')}><FarmMap career={view} selected={selected} placement={placement}
+      <div className="grid gap-3">
+      <div ref={mapPanel} className="min-w-0"><FarmMap career={view} selected={selected} placement={placement}
         onPlacementPoint={position=>setPlacement(p=>p?{...p,position}:p)}
         onPlot={i=>{if(!save.conflict && save.available) tapPlot(i);}} onBuilding={slot=>{setBuildingSlot(slot);setSheet('build');}}/></div>
       {placement ? (()=>{
@@ -511,18 +511,17 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button className={button} onClick={()=>{setBuildingSlot(placement.movingSlot??null);setPlacement(null);setSheet('build');}}>Cancel placement</button>
         </section>;
       })() :
-      <section ref={actionPanel} className={panel+' order-1 min-w-0 scroll-mb-20 min-[900px]:order-2'}>
+      <section ref={actionPanel} className={panel+' min-w-0 scroll-mb-20'}>
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="mr-auto text-xl font-black">{marketAction?'Farm market':`Plot ${selected+1} · ${nice(state)}`}</h2>
-          <button className={button} disabled={adBusy || save.conflict || !save.available || (!hintUnlocked && !hintAdsReady)}
-            onClick={()=>void getHint()}>{adBusy?'Opening ad…':hintUnlocked?'Show hint':hintAdsReady?'Watch ad · 1 hint':'Hint ads unavailable'}</button>
+          {(hintUnlocked || hintAdsReady) && <button className={button} disabled={adBusy || save.conflict || !save.available}
+            onClick={()=>void getHint()}>{adBusy?'Opening ad…':hintUnlocked?'Show hint':'Watch ad · 1 hint'}</button>}
         </div>
         {!marketAction && state==='empty' && <label className="mt-2 flex items-center gap-2">Seeds
           <select className={button} value={c.selected_crop} onChange={e=>act({type:'crop',crop:Number(e.target.value)})}>
             {CROPS.map((name,i)=><option key={name} value={i} disabled={level(c)<i+1}>{name}{level(c)<i+1?' · locked':''}</option>)}
           </select></label>}
-        <p className="my-2 text-sm" role="status">{notice || (state==='locked' ? `Level ${PLOT_LEVELS[selected]} · ${PLOT_COSTS[selected]} coins. Open plots in order.` :
-          state==='watered'?'Advance the day to grow your crop.':state==='planted'?'Tap a planted plot to water it.':'Tap a planted or ripe plot to work it. Select an empty plot, then tap again to plant.')}</p>
+        {(notice || state==='locked' || state==='watered') && <p className="my-2 text-sm" role="status">{notice || (state==='locked' ? `Level ${PLOT_LEVELS[selected]} · ${PLOT_COSTS[selected]} coins. Open plots in order.` : 'Advance the day to grow your crop.')}</p>}
         {order && <p className="mb-2 text-sm font-semibold">Order: {c.crop_stock[String(order.crop)]??0}/{order.units} {CROPS[order.crop]} · due day {order.due}</p>}
         <button data-gamepad-initial-focus className={primary+' w-full'} disabled={disabled || (state==='locked' && nextLocked<0)}
           onClick={()=>{if(state==='locked' && selected!==nextLocked && !marketAction){setSelected(nextLocked);setNotice('');return;}
@@ -698,7 +697,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           onProgram={()=>{setNotice('');setSheet('program');}} />}
         {sheet==='program' && <RoverProgrammer career={c} disabled={save.conflict || !save.available}
           onSave={(id,blocks,controller)=>act({type:'program',id,blocks,controller})}
-          onFleet={(type,id)=>act({type,id})} onOpen3D={onPlay3D}/>}
+          onBench={(id,blocks,controller)=>act({type:'bench',id,blocks,controller})}
+          onFleet={(type,id)=>{if(act({type,id})) {setSheet(null);window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));}}} onOpen3D={onPlay3D}/>}
         {notice && <p className="mt-3 rounded-lg bg-[#e0e8c8] p-2" role="status">{notice}</p>}
       </dialog>
     </div>

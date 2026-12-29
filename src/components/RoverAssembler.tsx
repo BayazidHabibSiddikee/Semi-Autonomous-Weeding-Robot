@@ -6,7 +6,15 @@ import { CATEGORIES, CATEGORY_LABELS, ROVER_PARTS, layoutReady, partCost, placem
 const btn='min-h-11 rounded-xl bg-[#e5e9d6] px-3 py-2 font-bold text-[#203829] disabled:opacity-45';
 const active=btn+' !bg-[#edc45e]';
 const colors: Record<Category,string> = {frame:'#a88453',drive:'#46554c',sensor:'#4b899c',tool:'#bd783b'};
-const short: Record<Category,string> = {frame:'F',drive:'W',sensor:'S',tool:'T'};
+function PartGlyph({category}:{category:Category}) {
+  return <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {category==='frame'?<><path d="M3 10 12 5l9 5-9 5-9-5Z M3 10v4l9 5 9-5v-4"/><path d="m8 8 9 5"/></>:
+      category==='drive'?<><ellipse cx="12" cy="12" rx="7" ry="9"/><ellipse cx="12" cy="12" rx="3" ry="5"/></>:
+      category==='sensor'?<><rect x="3" y="7" width="18" height="12" rx="3"/><circle cx="12" cy="13" r="3"/><path d="M8 7 10 4h4l2 3"/></>:
+      <><path d="M6 20v-7l7-8 5 3-4 5 M13 5l4-2 4 4-3 1 M14 13l5 3-2 4 M14 13l-3 5"/><circle cx="6" cy="20" r="2"/></>}
+  </svg>;
+}
 const prompts:Record<Category,string> = {
   frame:'Choose the base of your rover.',
   drive:'Choose the wheels for both sides.',
@@ -55,7 +63,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
     setCategory('frame');setRemoving(false);setCell({x:2,z:1});setMessage(starter?'Starter layout loaded.':'Start with the center frame.');
   };
   if(saved) return <div className="grid gap-3">
-    <p role="status" className="rounded-xl bg-[#e0e8c8] p-3">Rover draft saved. Set its behavior or run a 3D drive test.</p>
+    <p role="status" className="rounded-xl bg-[#e0e8c8] p-3">Rover draft saved. Choose its behavior and run a functional check.</p>
     <button className={active} onClick={onProgram}>Program rover</button>
     <button className={btn} onClick={onOpen3D}>Open 3D drive test</button>
     <button className={btn} onClick={()=>{setSaved(false);startOver(true,true);setGuided(true);setStep(0);}}>Design another rover</button>
@@ -95,7 +103,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
           <button className={active+' flex-1'} disabled={disabled || !ready || !name.trim() || cost>coins+credit}
             onClick={()=>{if(onSave(name,parts,editId))setSaved(true);}}>Save rover draft · {Math.max(0,cost-credit)} coins</button>}
       </div>
-      <button className={btn} onClick={()=>{setGuided(false);setMessage('');}}>Custom layout</button>
+      <button className={btn} onClick={()=>{setGuided(false);setMessage('');}}>Arrange parts</button>
     </div>;
   }
   return <div className="grid gap-3">
@@ -117,7 +125,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
         </select>
       </label>
     </>}
-    <p className="text-sm">F frame · W wheel · S sensor · T tool. {removing?'Select a square to edit its parts.':'Tap a gold square to place the selected part.'}</p>
+    <p className="text-sm">{removing?'Select a square to edit its parts.':'Tap a gold square to attach the selected part. The rover preview updates as you build.'}</p>
     <div className="grid grid-cols-5 gap-1" aria-label="Rover assembly grid">
       {Array.from({length:15},(_,n)=>{
         const x=n%5,z=Math.floor(n/5), here=parts.filter(p=>p.x===x&&p.z===z);
@@ -126,7 +134,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
         return <button key={n} type="button" onClick={()=>place(x,z)}
           aria-label={`Square ${x+1}, row ${z+1}: ${here.map(p=>ROVER_PARTS[p.category][p.choice].name).join(', ')||'empty'}${valid?', available':''}`}
           className={`min-h-12 rounded-lg border-2 p-1 text-xs font-bold ${selected&&removing?'border-[#315a3e]':'border-transparent'} ${valid?'bg-[#f4d57d]':'bg-[#dce5c8]'}`}>
-          <span className="flex flex-wrap justify-center gap-1">{here.length?here.map(p=><span key={p.category} className="rounded px-1 text-white" style={{backgroundColor:colors[p.category]}}>{short[p.category]}</span>):<span className="text-[#637951]">·</span>}</span>
+          <span className="flex flex-wrap justify-center gap-1">{here.length?here.map(p=><span key={p.category} className="rounded p-0.5 text-white" style={{backgroundColor:colors[p.category]}}><PartGlyph category={p.category}/></span>):<span className="text-[#637951]">{valid?'+':'·'}</span>}</span>
         </button>;
       })}
     </div>

@@ -8,7 +8,7 @@ export const GUIDE_STEPS=[
   ['Sell your crops','Sell stored crates to earn coins.'],
   ['Expand your farm','Use your coins to open the next plot.'],
   ['Open Robot studio','Design a rover from a frame, wheels, sensor and tool.'],
-  ['Test and deploy a rover','Set its behavior, pass the 3D drive test, then deploy it.'],
+  ['Test and deploy a rover','Set its behavior, run the lightweight check or 3D drive test, then deploy it.'],
 ] as const;
 
 /** Recover from actions taken out of order and from saves made in either view. */

@@ -1,7 +1,7 @@
 import rules from '../../godot-farm/farm_rules.json';
 import { isRoverPart, layoutIssue, layoutReady, partCost, starterLayout, type RoverPart } from './roverLayout';
 import { nearestYard, snapYard, yardValid, type YardPoint } from './farmYard';
-import { cleanBlocks, validBlocks, roverProfile, roverSignature, type Block, type Controller } from './roverProgram';
+import { cleanBlocks, validBlocks, roverProfile, roverSignature, previewRun, type Block, type Controller } from './roverProgram';
 import { guideStage } from './farmGuide';
 import { BUILD_MODULES, BUILD_PAINTS, validModules, type BuildPlan } from './buildingCatalog';
 
@@ -201,7 +201,7 @@ export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index
   { type: 'guideVisibility'; hidden: boolean } | { type: 'guideStudio' } |
   { type: 'fit' | 'unfit'; slot: number; module: string } | { type: 'paint'; slot: number; paint: string } |
   { type: 'planSave'; plan: BuildPlan } | { type: 'planDelete'; index: number } |
-  { type: 'program'; id: number; blocks: Block[]; controller: Controller } |
+  { type: 'program' | 'bench'; id: number; blocks: Block[]; controller: Controller } |
   { type: 'deploy' | 'recall'; id: number } | { type: 'roverWork'; id: number; work: FarmWork } |
   { type: 'blendMake' | 'blendRecipe'; name: string; mix: number[] } |
   { type: 'blendSell' | 'blendDelete'; index: number } |
@@ -331,7 +331,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       c.build_plans.splice(action.index,1); message='Building plan removed.'; break;
     case 'deploy': {
       const design=c.designs.find(d=>d.id===action.id), rover=checkedRover(design);
-      if (!design || !rover) return fail('Pass the 3D drive test first.');
+      if (!design || !rover) return fail('Pass the functional check or 3D drive test first.');
       if (!c.fleet_ids.includes(action.id) && c.fleet_ids.length>=3) return fail('The farm already has three rovers.');
       const updating=c.fleet_ids.includes(action.id);
       if (!updating) c.fleet_ids.push(action.id);
@@ -356,14 +356,25 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       }
       message=`Rover completed ${plan.indices.length} plots · ${plan.fuelCost} coins fuel.`; break;
     }
+    case 'bench': {
+      const design=c.designs.find(d=>d.id===action.id);
+      if (!design || !design.assembly.every(isRoverPart) || !layoutReady(design.assembly) ||
+        !['steady','eco'].includes(action.controller) || !validBlocks(action.blocks)) return fail('Choose a complete rover and valid program.');
+      const result=previewRun(design.assembly,action.controller,action.blocks);
+      if (!result.success) return fail(result.reason);
+      design.program=[...action.blocks]; design.controller=action.controller;
+      design.verified=roverSignature(design.assembly,action.controller,action.blocks);
+      design.verification_method='bench';
+      c.active_design_id=design.id; message='Functional check passed. Your rover is ready to deploy.'; break;
+    }
     case 'program': {
       const design=c.designs.find(d=>d.id===action.id);
       if (!design || !layoutReady(design.assembly.filter(isRoverPart)) || design.assembly.some(p=>!isRoverPart(p)) ||
         !['steady','eco'].includes(action.controller) || !validBlocks(action.blocks)) return fail('Choose a complete rover and valid program.');
       const changed=JSON.stringify(cleanBlocks(design.program))!==JSON.stringify(action.blocks) || design.controller!==action.controller;
       design.program=[...action.blocks]; design.controller=action.controller;
-      if (changed) design.verified='';
-      c.active_design_id=design.id; message='Program saved. Run the 3D drive test to verify changes.'; break;
+      if (changed) {design.verified=''; design.verification_method='';}
+      c.active_design_id=design.id; message='Program saved. Run a functional check to deploy.'; break;
     }
     case 'blendMake':
     case 'blendRecipe': {
@@ -569,9 +580,9 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       if (c.coins+credit<cost) return fail('Not enough coins for parts.');
       const id=current?.id ?? c.next_design_id++;
       const design: Design = {...current,id,name:action.name.trim().slice(0,32),assembly,controller:current?.controller??'steady',
-        program:current?.program??['drive','scan','stop'],paint:current?.paint??'slate',verified:''};
+        program:current?.program??['drive','scan','work','stop'],paint:current?.paint??'slate',verified:'',verification_method:''};
       if (current) Object.assign(current,design); else c.designs.push(design);
-      c.active_design_id=id; c.coins+=credit-cost; lesson(6); message='Rover draft saved. Open 3D to drive test and deploy it.'; break;
+      c.active_design_id=id; c.coins+=credit-cost; lesson(6); message='Rover draft saved. Choose its behavior and run a functional check.'; break;
     }
   }
   c.lesson_step=Math.max(Number(c.lesson_step??8),guideStage(c));

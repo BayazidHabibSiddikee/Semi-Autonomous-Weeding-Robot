@@ -65,6 +65,6 @@ export function previewRun(parts:RoverPart[],mode:Controller,blocks:Block[]) {
     if(Math.floor(elapsed*10)>trace.length-1) trace.push(x);
   }
   const success=x>=2 && detected && !profile.overloaded && pc===blocks.length;
-  const reason=profile.overloaded?'Frame payload exceeds capacity.':!detected?'Sensor missed the target.':pc!==blocks.length?'Test timed out.':success?'Target found. Ready for the 3D drive test.':'Drive distance was too short.';
+  const reason=profile.overloaded?'Frame payload exceeds capacity.':!detected?'Sensor missed the target.':pc!==blocks.length?'Test timed out.':success?'Target found. Functional check passed.':'Drive distance was too short.';
   return {profile,trace,success,detected,distance:x,reason};
 }
