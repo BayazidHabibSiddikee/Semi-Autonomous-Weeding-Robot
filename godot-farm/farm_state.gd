@@ -70,6 +70,7 @@ var region := "Bangladesh"
 var debt := 0
 const LESSON_EVENTS := ["plant","water","advance","harvest","sell","expand","workshop","deploy"]
 var lesson_step := 0
+var lesson_mask := 0
 var lesson_hidden := false
 var plots: Array = []
 const CROP_NAMES := ["Tomato","Beans","Rice"]
@@ -379,10 +380,18 @@ func claim_levels() -> Array[int]:
 	return reached
 
 func lesson_event(event: String) -> void:
-	if lesson_step < LESSON_EVENTS.size() and LESSON_EVENTS[lesson_step] == event:
+	var index := LESSON_EVENTS.find(event)
+	if index < 0 or lesson_step >= LESSON_EVENTS.size():
+		return
+	# Remember work done out of order so the guide cannot strand a player.
+	# Opening Studio early should not skip its later introduction.
+	if index >= 6 and lesson_step < 6:
+		return
+	lesson_mask |= 1 << index
+	if event == "workshop" and not fleet_ids.is_empty():
+		lesson_mask |= 1 << 7
+	while lesson_step < LESSON_EVENTS.size() and (lesson_mask & (1 << lesson_step)) != 0:
 		lesson_step += 1
-		if event == "workshop" and not fleet_ids.is_empty():
-			lesson_step = LESSON_EVENTS.size()
 
 func plant(index: int) -> String:
 	var cost := seed_cost(index)
@@ -530,7 +539,10 @@ func advance_day() -> String:
 			if plots[i] == "planted":
 				water(i)
 				rain_watered += 1
-	lesson_event("advance")
+	if building_level("irrigation") >= 2 and plots.has("planted"):
+		lesson_event("water")
+	if plots.has("watered") or (plots.has("planted") and building_level("irrigation") >= 2):
+		lesson_event("advance")
 	var upkeep := upkeep_today()
 	var paid := mini(coins,upkeep)
 	coins -= paid
@@ -2304,6 +2316,7 @@ func save_game() -> bool:
 	_sync_design()
 	var data := {"version":5,"rank_floor":rank_floor,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"fleet_snapshots":fleet_snapshots,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
 	data["production_order"] = production_order
+	data["lesson_mask"] = lesson_mask
 	data["product_receipts"] = product_receipts
 	data["blend_recipes"] = blend_recipes
 	data["blend_lots"] = blend_lots
@@ -2565,6 +2578,23 @@ func _load_game_paths(paths: Array) -> bool:
 		if level() < int(crop_rule(selected_crop).level):
 			selected_crop = 0
 		lesson_step = clampi(int(data.get("lesson_step",LESSON_EVENTS.size())),0,LESSON_EVENTS.size())
+		lesson_mask = int(data.get("lesson_mask",(1 << lesson_step)-1)) & ((1 << LESSON_EVENTS.size())-1)
+		if not data.has("lesson_mask") and lesson_step < 6:
+			# Older saves recorded only the current step. Recover proven milestones.
+			if plots.has("planted"):
+				lesson_mask |= 1
+			if plots.has("watered") or plots.has("ripe"):
+				lesson_mask |= 3
+			if plots.has("ripe"):
+				lesson_mask |= 7
+			if crates > 0 or sales > 0:
+				lesson_mask |= 15
+			if sales > 0:
+				lesson_mask |= 16
+			if open_plots() > 1:
+				lesson_mask |= 32
+			while lesson_step < LESSON_EVENTS.size() and (lesson_mask & (1 << lesson_step)) != 0:
+				lesson_step += 1
 		lesson_hidden = bool(data.get("lesson_hidden",not data.has("lesson_step")))
 		designs = loaded_designs
 		active_design_id = selected

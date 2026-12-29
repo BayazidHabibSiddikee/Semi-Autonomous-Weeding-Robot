@@ -3073,6 +3073,18 @@ func _offer_first_blend() -> bool:
 			types += 1
 	return types >= 2
 
+## Keep the hint beside the action it describes as players explore other plots.
+func _lesson_matches_plot(state: String) -> bool:
+	match career.lesson_step:
+		0: return state == "empty"
+		1: return state == "planted"
+		2: return state == "watered" or (state == "planted" and career.next_weather() == Career.RAIN)
+		3: return state == "ripe"
+		4: return career.crates > 0
+		5: return state == "locked" and selected == _next_locked()
+		6, 7: return true
+	return false
+
 func _update_hud(note: String = "") -> void:
 	yard_suggested_kind = ""
 	if is_instance_valid(building_upgrade_button):
@@ -3117,7 +3129,7 @@ func _update_hud(note: String = "") -> void:
 		workshop.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),12))
 	var crop_label := " · " + str(Career.CROP_NAMES[int(career.plot_crops[selected])]) if state in ["planted","watered","ripe"] else ""
 	instruction.text = "Plot %d  •  %s%s" % [selected+1,state.capitalize(),crop_label]
-	message.text = _plot_tip(state) if _must_sell_crops() or (not career.crop_delivery.is_empty() and note.is_empty()) else (note if not note.is_empty() else (LESSON_NUDGES[career.lesson_step] if show_lesson and career.lesson_step < LESSON_NUDGES.size() else _plot_tip(state)))
+	message.text = _plot_tip(state) if _must_sell_crops() or (not career.crop_delivery.is_empty() and note.is_empty()) else (note if not note.is_empty() else (LESSON_NUDGES[career.lesson_step] if show_lesson and _lesson_matches_plot(state) else _plot_tip(state)))
 	if note.is_empty() and career.weather_for_day(career.day) == Career.RAIN:
 		var tool := 0 if state == "planted" else (1 if state == "ripe" else (2 if state == "empty" else -1))
 		if tool >= 0 and career.deployed_tool(tool) and not _can_rover_work(tool):
@@ -5748,6 +5760,34 @@ func _fill_goals_return() -> void:
 	_close_workshop()
 	_open_goals()
 
+## Take the player to the relevant control without spending coins or working land.
+func _show_lesson_action() -> void:
+	var step: int = career.lesson_step
+	_close_workshop()
+	if step >= 6:
+		_open_workshop()
+		return
+	if step == 4 and career.crates > 0:
+		_open_market()
+		return
+	if step == 5:
+		var next := _next_locked()
+		if next >= 0 and career.level() >= Career.PLOT_LEVELS[next] and career.coins >= Career.PLOT_COSTS[next]:
+			_select_plot(next)
+			_draw_plots()
+			_update_hud()
+			return
+	var target_state: String = ["empty","planted","watered","ripe"][step] if step < 4 else ""
+	var target: int = selected if career.plots[selected] == target_state else career.plots.find(target_state)
+	if target < 0 and step == 2 and career.next_weather() == Career.RAIN:
+		target = career.plots.find("planted")
+	if target >= 0:
+		_select_plot(target)
+	else:
+		_focus_next_task()
+	_draw_plots()
+	_update_hud()
+
 func _open_lesson() -> void:
 	if career.lesson_step >= LESSON_TITLES.size() or not _open_panel("Farm guide"):
 		return
@@ -5763,19 +5803,16 @@ func _open_lesson() -> void:
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.add_theme_color_override("font_color",Color("#536444"))
 	overlay_body.add_child(help)
+	var next := _button("Open Studio" if step >= 6 else ("Open Market" if step == 4 and career.crates > 0 else "Show next action"))
+	next.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	next.pressed.connect(_show_lesson_action)
+	overlay_body.add_child(next)
 	var goals := _button("Farm levels and unlocks")
 	goals.pressed.connect(func() -> void:
 		_close_workshop()
 		_open_goals()
 	)
 	overlay_body.add_child(goals)
-	if step >= 6:
-		var workshop_link := _button("Open Studio")
-		workshop_link.pressed.connect(func() -> void:
-			_close_workshop()
-			_open_workshop()
-		)
-		overlay_body.add_child(workshop_link)
 	var hide_guide := _button("Hide guide")
 	hide_guide.pressed.connect(func() -> void:
 		career.lesson_hidden = true
