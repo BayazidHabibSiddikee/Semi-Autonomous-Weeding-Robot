@@ -2483,6 +2483,8 @@ func _process(delta: float) -> void:
 				_queue_project_notice(finished)
 			career.save_game()
 			_refresh()
+			if not build_kind.is_empty() and is_instance_valid(build_confirm):
+				_draw_placement()
 			if catalog_open and is_instance_valid(overlay_body):
 				_fill_build_catalog()
 		for slot in project_tags:
@@ -2754,6 +2756,7 @@ func _update_hud(note: String = "") -> void:
 		next_plot_button.disabled = busy
 	office_button.disabled = busy or not build_kind.is_empty()
 	build_button.disabled = busy or not build_kind.is_empty()
+	build_button.tooltip_text = "Build · %d/%d builders free" % [career.builders_available(),career.builder_capacity()]
 	more_button.disabled = busy or not build_kind.is_empty()
 	if farm_working:
 		instruction.text = "Rover · plot %d  •  %d/%d" % [work_index+1,work_cursor+1,work_targets.size()]
@@ -2801,6 +2804,8 @@ func _update_hud(note: String = "") -> void:
 			if not pending and current > 0 and current < 3 and not action.text.begins_with("Upgrade"):
 				var cost := career.upgrade_cost(kind,selected_building_slot)
 				building_upgrade_button.text = "Farm Lv %d" % (current+2) if career.level() < current+2 else "Upgrade · %d" % cost
+				if career.level() >= current+2 and career.builders_available() == 0:
+					building_upgrade_button.text = "Builders busy"
 				building_upgrade_button.disabled = busy or not _building_upgrade_ready(index)
 				building_upgrade_button.show()
 			return
@@ -2885,7 +2890,7 @@ func _building_upgrade_ready(index: int) -> bool:
 		return false
 	var building: Dictionary = career.buildings[index]
 	var current := int(building.level)
-	return current > 0 and current < 3 and int(building.get("days_left",0)) == 0 and career.level() >= current+2 and career.coins >= career.upgrade_cost(str(building.kind),int(building.slot))
+	return current > 0 and current < 3 and int(building.get("days_left",0)) == 0 and career.level() >= current+2 and career.builders_available() > 0 and career.coins >= career.upgrade_cost(str(building.kind),int(building.slot))
 
 func _upgrade_selected_building() -> void:
 	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
@@ -3794,6 +3799,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 	if career.level() < 2:
 		intro = "Reach farm level 2 to start building."
 	overlay_body.add_child(_catalog_label(intro))
+	overlay_body.add_child(_catalog_label(_builder_status()))
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation",10)
@@ -3813,7 +3819,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		kinds.push_front(recommended)
 	for kind in kinds:
 		var spec: Dictionary = Career.BUILDINGS[kind]
-		var available: bool = career.level() >= int(spec.level) and career.coins >= int(spec.cost)
+		var available: bool = career.level() >= int(spec.level) and career.coins >= int(spec.cost) and career.builders_available() > 0
 		var tile := PanelContainer.new()
 		var tile_style := _style(Color("#e5e9d6"),14)
 		if kind == recommended and available:
@@ -3857,7 +3863,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		var room := slot >= 0 and career.yard_position_valid(point,0)
 		var build := _button("Build · %d" % int(spec.cost))
 		build.disabled = career.level() < int(spec.level) or career.coins < int(spec.cost)
-		build.disabled = build.disabled or not room
+		build.disabled = build.disabled or not room or career.builders_available() == 0
 		build.tooltip_text = "Start construction in a clear spot for %d coins" % int(spec.cost)
 		if career.level() < int(spec.level):
 			build.text = "Level %d" % int(spec.level)
@@ -3865,6 +3871,8 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 			build.text = "Need %d more" % (int(spec.cost)-career.coins)
 		elif not room:
 			build.text = "Yard full"
+		elif career.builders_available() == 0:
+			build.text = "Builders busy"
 		else:
 			build.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 			if first == null:
@@ -3959,7 +3967,11 @@ func _fill_build_landing() -> void:
 		)
 		overlay_body.add_child(expand)
 
+func _builder_status() -> String:
+	return "Builders · %d/%d free" % [career.builders_available(),career.builder_capacity()]
+
 func _fill_build_overview() -> void:
+	overlay_body.add_child(_catalog_label(_builder_status()))
 	overlay_body.add_child(_catalog_label("%d of %d spots occupied" % [career.buildings.size(),career.open_build_slots()]))
 	var free_slot := _first_free_build_slot()
 	if free_slot >= 0:
@@ -4109,7 +4121,7 @@ func _fill_build_catalog() -> void:
 			var copy_cost: int = career.building_quote(kind,modules)
 			var free_slot := _first_free_build_slot()
 			var copy := _button("Build copy · %d coins" % copy_cost)
-			copy.disabled = free_slot < 0 or career.coins < copy_cost
+			copy.disabled = free_slot < 0 or career.coins < copy_cost or career.builders_available() == 0
 			copy.tooltip_text = "Copy the parts, paint and rotation. New buildings start at level 1."
 			copy.pressed.connect(func() -> void:
 				var original_name := str(career.buildings[career.slot_building(slot)].get("name",""))
@@ -4122,7 +4134,7 @@ func _fill_build_catalog() -> void:
 			)
 			row.add_child(copy)
 			if copy.disabled:
-				card.add_child(_catalog_label("Expand the yard for another spot." if free_slot < 0 else "Need %d more coins to build a copy." % (copy_cost-career.coins)))
+				card.add_child(_catalog_label("Expand the yard for another spot." if free_slot < 0 else (_builder_status() if career.builders_available() == 0 else "Need %d more coins to build a copy." % (copy_cost-career.coins))))
 			if days > 0:
 				var rush := _button("Finish now")
 				rush.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
@@ -4148,9 +4160,11 @@ func _fill_build_catalog() -> void:
 			if current < 3:
 				var cost := career.upgrade_cost(kind,slot)
 				var upgrade := _button("Upgrade · %d coins · %d min" % [cost,Career.BUILD_DAYS[current+1]])
-				upgrade.disabled = career.level() < current+2 or career.coins < cost
+				upgrade.disabled = career.level() < current+2 or career.coins < cost or career.builders_available() == 0
 				if career.level() < current+2:
 					upgrade.text = "Farm level %d" % (current+2)
+				elif career.builders_available() == 0:
+					upgrade.text = "Builders busy"
 				upgrade.pressed.connect(func() -> void:
 					var note: String = career.upgrade_building(kind,slot)
 					career.save_game()
@@ -4749,13 +4763,16 @@ func _draw_placement() -> void:
 	var valid := career.yard_position_valid(build_position,build_rotation,build_source_slot if build_moving else -1)
 	var total := 0 if build_moving else career.building_quote(build_kind,build_parts)
 	var affordable: bool = total >= 0 and career.coins >= total
-	build_confirm.disabled = not valid or not affordable
+	var builder_free := build_moving or career.builders_available() > 0
+	build_confirm.disabled = not valid or not affordable or not builder_free
 	build_confirm.text = "Move building" if build_moving else "Place · %d coins" % total
 	build_notice.text = "%s%s" % [Career.BUILDINGS[build_kind].name," · Blocked" if not valid else ""]
 	if not valid:
 		build_hint.text = "Move the preview into an open part of the yard."
 	elif not affordable:
 		build_hint.text = "Need %d more coins. Choose a cheaper part or return to the farm." % maxi(0,total-career.coins)
+	elif not builder_free:
+		build_hint.text = "All builders are busy. Wait for a project to finish."
 	elif not build_parts.is_empty() and not build_moving:
 		build_hint.text = "Parts %d/%d · %s" % [build_parts.size(),Career.MAX_BUILD_MODULES,build_part_tip]
 	else:
@@ -5044,7 +5061,8 @@ func _level_unlocks(rank: int) -> Array[String]:
 	match rank:
 		2: result.append("Buildings, beans and crop delivery orders")
 		3: result.append("Rice, grain silos and yard expansion")
-		4: result.append("More farmland and the second yard expansion")
+		4: result.append("More farmland, the second builder and yard expansion")
+		6: result.append("Third builder")
 		7: result.append("Industrial farmland")
 	for slot in range(Career.PLOT_COUNT):
 		if Career.PLOT_LEVELS[slot] == rank:

@@ -1406,6 +1406,20 @@ func linked_yard_position(kind: String, rotation: int, ignore_slot: int, preferr
 				distance = d
 	return best
 
+## Construction slots are shared by new buildings and upgrades.
+func builder_capacity() -> int:
+	return 3 if level() >= 6 else (2 if level() >= 4 else 1)
+
+func builders_busy() -> int:
+	var count := 0
+	for building in buildings:
+		if int(building.get("days_left",0)) > 0:
+			count += 1
+	return count
+
+func builders_available() -> int:
+	return maxi(0,builder_capacity()-builders_busy())
+
 func upgrade_cost(kind: String, slot: int = -1) -> int:
 	var index := _building_at(kind,slot)
 	var current := int(buildings[index].level) if index >= 0 else 0
@@ -1422,6 +1436,8 @@ func upgrade_building(kind: String, slot: int = -1) -> String:
 		return "A project is already in progress."
 	if level() < current + 2:
 		return "Reach farm level %d to upgrade." % (current+2)
+	if builders_available() == 0:
+		return "All builders are busy. Wait for a project to finish."
 	var cost := upgrade_cost(kind,slot)
 	if coins < cost:
 		return "Need %d more coins." % (cost-coins)
@@ -1703,6 +1719,8 @@ func place_building(kind: String, slot: int, rotation: int, moving: bool, source
 		if not paint.is_empty():
 			buildings[existing].paint = clean_build_paint(paint)
 		return "Building moved."
+	if builders_available() == 0:
+		return "All builders are busy. Wait for a project to finish."
 	var spec: Dictionary = BUILDINGS[kind]
 	var total := building_quote(kind,modules)
 	if total < 0:

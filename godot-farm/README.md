@@ -37,6 +37,9 @@ three minutes. Timers continue while the game is closed. Advancing the day
 from Build or Farm office removes one minute from each project and charges
 upkeep. Scaffolding shows the remaining time; canceling
 a project refunds its payment and keeps the previous building level.
+Construction and upgrades share builders. The farm starts with one builder,
+gains a second at level 4 and a third at level 6. The Build catalog shows
+available builders; canceling or finishing a project frees its builder.
 Buildings can be moved or sold for half their cost. The station waters all
 planted plots, the shed harvests all ripe plots, and the silo adds 10% to crop
 sales before tax. Upgrade buildings at farm levels 3 and 4: the station
