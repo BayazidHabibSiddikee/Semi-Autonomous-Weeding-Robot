@@ -335,11 +335,16 @@ func select_crop(crop: int) -> bool:
 	return true
 
 func level() -> int:
-	var result := maxi(rank_floor, 2 if runs > 0 else 1)
-	for i in range(LEVEL_SALES.size()):
-		if sales >= LEVEL_SALES[i]:
-			result = maxi(result,i+1)
-	return result
+	return clampi(rank_floor,1,LEVEL_SALES.size())
+
+func can_level_up() -> bool:
+	return level() < LEVEL_SALES.size() and sales >= int(LEVEL_SALES[level()])
+
+func level_up() -> String:
+	if not can_level_up():
+		return "Sell more crates to reach the next level."
+	rank_floor = level()+1
+	return "Farm level %d reached!" % rank_floor
 
 func lesson_event(event: String) -> void:
 	if lesson_step < LESSON_EVENTS.size() and LESSON_EVENTS[lesson_step] == event:
@@ -1586,7 +1591,7 @@ func _clean_product_record(value: Variant) -> Dictionary:
 
 func save_game() -> void:
 	_sync_design()
-	var data := {"version":4,"rank_floor":rank_floor,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"fleet_snapshots":fleet_snapshots,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
+	var data := {"version":5,"rank_floor":rank_floor,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"fleet_snapshots":fleet_snapshots,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
 	data["production_order"] = production_order
 	data["product_receipts"] = product_receipts
 	data["blend_lots"] = blend_lots
@@ -1613,12 +1618,12 @@ func load_game() -> void:
 		if not FileAccess.file_exists(path):
 			continue
 		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
-		if not data is Dictionary or not int(data.get("version",0)) in [2,3,4]:
+		if not data is Dictionary or not int(data.get("version",0)) in [2,3,4,5]:
 			continue
 		var loaded_plots: Variant = data.get("plots")
-		if not loaded_plots is Array or not loaded_plots.size() in [6,PLOT_COUNT]:
+		if not loaded_plots is Array or not loaded_plots.size() in [6,8,PLOT_COUNT]:
 			continue
-		var expanded_save: bool = loaded_plots.size() == 6
+		var expanded_save: bool = loaded_plots.size() < PLOT_COUNT
 		if expanded_save:
 			loaded_plots = loaded_plots.duplicate()
 			while loaded_plots.size() < PLOT_COUNT:
@@ -1657,6 +1662,12 @@ func load_game() -> void:
 		day = maxi(1, int(data.get("day", 1)))
 		sales = maxi(0, int(data.get("sales", 0)))
 		rank_floor = clampi(int(data.get("rank_floor",1)),1,7) if int(data.version) >= 4 else mini(4,1+int(sales/3)+int(int(data.get("runs",0)) > 0))
+		# Earlier saves unlocked levels automatically. Preserve every unlocked level.
+		if int(data.version) < 5:
+			rank_floor = maxi(rank_floor,2 if int(data.get("runs",0)) > 0 else 1)
+			for index in range(LEVEL_SALES.size()):
+				if sales >= int(LEVEL_SALES[index]):
+					rank_floor = maxi(rank_floor,index+1)
 		crates = maxi(0, int(data.get("crates", 0)))
 		runs = maxi(0, int(data.get("runs", 0)))
 		region = str(data.get("region","Bangladesh")) if REGIONS.has(data.get("region")) else "Bangladesh"
@@ -1709,11 +1720,11 @@ func load_game() -> void:
 		var saved_growth: Variant = data.get("growth_left",[])
 		for i in range(plots.size()):
 			if plots[i] in ["planted","watered","ripe"]:
-				if saved_crops is Array and saved_crops.size() in [6,PLOT_COUNT] and i < saved_crops.size():
+				if saved_crops is Array and saved_crops.size() in [6,8,PLOT_COUNT] and i < saved_crops.size():
 					plot_crops[i] = clampi(int(saved_crops[i]),0,CROP_NAMES.size()-1)
 				if plots[i] != "ripe":
 					var days := int(crop_rule(int(plot_crops[i])).days)
-					growth_left[i] = clampi(int(saved_growth[i]),1,days) if saved_growth is Array and saved_growth.size() in [6,PLOT_COUNT] and i < saved_growth.size() else 1
+					growth_left[i] = clampi(int(saved_growth[i]),1,days) if saved_growth is Array and saved_growth.size() in [6,8,PLOT_COUNT] and i < saved_growth.size() else 1
 		crop_stock = {}
 		var saved_stock: Variant = data.get("crop_stock",{})
 		if saved_stock is Dictionary:
@@ -1818,6 +1829,6 @@ func load_game() -> void:
 			var index := slot_building(slot)
 			if index >= 0 and int(buildings[index].get("days_left",0)) == 0:
 				completed_on_load.append(slot)
-		if expanded_save or migrated_projects or updated_projects > 0:
+		if int(data.version) < 5 or expanded_save or migrated_projects or updated_projects > 0:
 			save_game()
 		return

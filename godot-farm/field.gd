@@ -1011,7 +1011,12 @@ func _create_hud() -> void:
 	lesson_button = _button("Guide")
 	lesson_button.add_theme_font_size_override("font_size",15)
 	lesson_button.add_theme_stylebox_override("normal",_style(Color("#dce7c7"),10))
-	lesson_button.pressed.connect(_open_lesson)
+	lesson_button.pressed.connect(func() -> void:
+		if not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size():
+			_open_lesson()
+		else:
+			_open_goals()
+	)
 	status_row.add_child(lesson_button)
 	message = Label.new()
 	message.add_theme_color_override("font_color",Color("#536444"))
@@ -1719,16 +1724,19 @@ func _update_hud(note: String = "") -> void:
 		var start: int = int(Career.LEVEL_SALES[mini(rank,last_rank)-1])
 		var target: int = int(Career.LEVEL_SALES[rank]) if rank < last_rank else start
 		level_progress.max_value = maxi(1,target-start)
-		level_progress.value = career.sales-start if rank < last_rank else 1
+		level_progress.value = clampi(career.sales-start,0,target-start) if rank < last_rank else 1
 		heading.tooltip_text = "%d / %d crates sold for level %d" % [career.sales,target,rank+1] if rank < last_rank else "Maximum farm level"
 	var state: String = career.plots[selected]
 	var show_lesson: bool = selected_yard_slot < 0 and not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
 	bottom_panel.offset_top = -175 if portrait else -125
 	if is_instance_valid(lesson_button):
-		lesson_button.visible = show_lesson
+		lesson_button.visible = true
 		if show_lesson:
 			lesson_button.text = "Guide %d/%d" % [career.lesson_step+1,LESSON_TITLES.size()]
 			lesson_button.tooltip_text = LESSON_TITLES[career.lesson_step]
+		else:
+			lesson_button.text = "Goals"
+			lesson_button.tooltip_text = "Farm levels and unlocks"
 	if show_lesson and career.lesson_step >= 6:
 		workshop.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	else:
@@ -1765,6 +1773,10 @@ func _update_hud(note: String = "") -> void:
 		instruction.text = "Building spot %d" % (selected_yard_slot+1)
 		message.text = "Expand the yard to open more spots." if locked else "Choose a building for this spot."
 		action.text = "View yard expansion" if locked else "Choose building"
+		return
+	if career.can_level_up():
+		action.text = "Level up · %d" % (career.level()+1)
+		message.text = "New farm features are ready to unlock."
 		return
 	if career.delivery_ready():
 		action.text = "Deliver crop order"
@@ -1808,6 +1820,17 @@ func _update_hud(note: String = "") -> void:
 	if not batch.is_empty():
 		action.text = _batch_label(batch)
 
+func _level_up() -> void:
+	if not career.can_level_up():
+		return
+	var note: String = career.level_up()
+	var unlocks := _level_unlocks(career.level())
+	if not unlocks.is_empty():
+		note += " " + " · ".join(unlocks)
+	career.save_game()
+	_focus_next_task()
+	_refresh(note)
+
 func _plot_tip(state: String) -> String:
 	if not career.crop_delivery.is_empty():
 		var order: Dictionary = career.crop_delivery
@@ -1845,6 +1868,9 @@ func _act(single_plot: bool = false) -> void:
 			_open_yard_expansion()
 		else:
 			_open_build_catalog(-1,selected_yard_slot)
+		return
+	if career.can_level_up():
+		_level_up()
 		return
 	if career.delivery_ready():
 		_complete_crop_delivery()
@@ -3171,6 +3197,100 @@ func _open_seed_picker() -> void:
 		)
 		card.add_child(choose)
 
+## Show the actual level thresholds and the next available action.
+func _open_goals() -> void:
+	if not _open_panel("Farm goals"):
+		return
+	var rank: int = career.level()
+	var last: int = Career.LEVEL_SALES.size()
+	var title := Label.new()
+	title.text = "Farm level %d / %d" % [rank,last]
+	title.add_theme_font_size_override("font_size",24)
+	title.add_theme_color_override("font_color",Color("#203829"))
+	overlay_body.add_child(title)
+	if rank < last:
+		var start: int = Career.LEVEL_SALES[rank-1]
+		var target: int = Career.LEVEL_SALES[rank]
+		var progress := ProgressBar.new()
+		progress.min_value = start
+		progress.max_value = target
+		progress.value = clampi(career.sales,start,target)
+		progress.custom_minimum_size.y = 20
+		progress.show_percentage = false
+		overlay_body.add_child(progress)
+		if career.can_level_up():
+			overlay_body.add_child(_catalog_label("Level %d is ready to unlock." % (rank+1)))
+		else:
+			overlay_body.add_child(_catalog_label("Sell %d more crates to reach level %d. Product batches also count." % [maxi(0,target-career.sales),rank+1]))
+		for unlock in _level_unlocks(rank+1):
+			overlay_body.add_child(_catalog_label("• " + unlock))
+	else:
+		overlay_body.add_child(_catalog_label("All farm levels unlocked. Expand plots, upgrade buildings or make products."))
+	var next := _button("Level up · %d" % (rank+1) if career.can_level_up() else ("Open market" if career.crates > 0 else "Return to field"))
+	next.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	next.pressed.connect(func() -> void:
+		_close_workshop()
+		if career.can_level_up():
+			_level_up()
+		elif career.crates > 0:
+			_open_market()
+		else:
+			_focus_next_task()
+			_refresh()
+	)
+	overlay_body.add_child(next)
+	if rank >= 2:
+		var build := _button("Open building catalog")
+		build.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_build_catalog()
+		)
+		overlay_body.add_child(build)
+	if career.lesson_step < LESSON_TITLES.size():
+		var guide := _button("Resume farm guide")
+		guide.pressed.connect(func() -> void:
+			career.lesson_hidden = false
+			career.save_game()
+			_close_workshop()
+			_open_lesson()
+		)
+		overlay_body.add_child(guide)
+	var path := _button("Level rewards")
+	path.pressed.connect(func() -> void:
+		_clear(overlay_body)
+		_fill_level_path()
+	)
+	overlay_body.add_child(path)
+
+func _level_unlocks(rank: int) -> Array[String]:
+	var result: Array[String] = []
+	match rank:
+		2: result.append("Buildings, beans and crop delivery orders")
+		3: result.append("Rice, grain silos, produce workshops and yard expansion")
+		4: result.append("More farmland and the second yard expansion")
+	for slot in range(Career.PLOT_COUNT):
+		if Career.PLOT_LEVELS[slot] == rank:
+			result.append("Plot %d · %d coins" % [slot+1,Career.PLOT_COSTS[slot]])
+	return result
+
+func _fill_level_path() -> void:
+	overlay_body.add_child(_catalog_label("Level milestones · crates sold"))
+	for index in range(Career.LEVEL_SALES.size()):
+		var mark := " · Current" if index+1 == career.level() else (" · Reached" if index+1 < career.level() else "")
+		overlay_body.add_child(_catalog_label("Level %d · %d crates%s" % [index+1,Career.LEVEL_SALES[index],mark]))
+		for unlock in _level_unlocks(index+1):
+			overlay_body.add_child(_catalog_label("  " + unlock))
+	var back := _button("Back to goals")
+	back.pressed.connect(func() -> void:
+		_clear(overlay_body)
+		_fill_goals_return()
+	)
+	overlay_body.add_child(back)
+
+func _fill_goals_return() -> void:
+	_close_workshop()
+	_open_goals()
+
 func _open_lesson() -> void:
 	if career.lesson_step >= LESSON_TITLES.size() or not _open_panel("Farm guide"):
 		return
@@ -3186,6 +3306,12 @@ func _open_lesson() -> void:
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.add_theme_color_override("font_color",Color("#536444"))
 	overlay_body.add_child(help)
+	var goals := _button("Farm levels and unlocks")
+	goals.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_goals()
+	)
+	overlay_body.add_child(goals)
 	if step >= 6:
 		var workshop_link := _button("Open Studio")
 		workshop_link.pressed.connect(func() -> void:
