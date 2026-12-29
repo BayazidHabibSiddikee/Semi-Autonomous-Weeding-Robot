@@ -1249,7 +1249,7 @@ func _create_hud() -> void:
 	build_button.tooltip_text = "Build · B / controller X"
 	build_button.pressed.connect(_open_build_hub)
 	top_row.add_child(build_button)
-	workshop = _button("Studio")
+	workshop = _button("Create")
 	workshop.tooltip_text = "Create crop products and design rovers · R / controller Y"
 	workshop.pressed.connect(_open_workshop)
 	top_row.add_child(workshop)
@@ -1461,7 +1461,7 @@ func _open_more() -> void:
 		)
 		overlay_body.add_child(tend)
 		overlay_body.add_child(_catalog_label("Harvest %d · Water %d · Plant %d" % [shift.harvest,shift.water,shift.seeds.size()]))
-	var studio := _button("Studio")
+	var studio := _button("Create products")
 	studio.pressed.connect(func() -> void:
 		_close_workshop()
 		_open_workshop()
@@ -2539,7 +2539,7 @@ func _update_hud(note: String = "") -> void:
 	var show_lesson: bool = selected_yard_slot < 0 and selected_building_slot < 0 and not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
 	bottom_panel.offset_top = -215 if portrait else -155
 	if is_instance_valid(lesson_button):
-		lesson_button.visible = true
+		lesson_button.visible = show_lesson or _offer_first_blend()
 		if show_lesson:
 			lesson_button.text = "Guide %d/%d" % [career.lesson_step+1,LESSON_TITLES.size()]
 			lesson_button.tooltip_text = LESSON_TITLES[career.lesson_step]
@@ -3571,7 +3571,7 @@ func _catalog_label(text: String) -> Label:
 	label.add_theme_color_override("font_color",Color("#536444"))
 	return label
 
-## Building models form a compact palette. Selecting one opens the free preview.
+## Building models form a compact palette with an automatic clear spot.
 ## Suggest the next useful building while keeping the full catalog available.
 func _recommended_building() -> String:
 	var best := "irrigation"
@@ -3588,7 +3588,7 @@ func _recommended_building() -> String:
 	return best
 
 func _fill_build_picker(from_landing: bool = false) -> void:
-	var intro := "Choose a building. Change its parts and paint in the preview."
+	var intro := "Build uses a clear spot automatically. Choose Position to move or customize it."
 	if not from_landing:
 		intro += " · Spot %d" % (catalog_target+1)
 	if career.level() < 2:
@@ -3652,20 +3652,35 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		effect.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		column.add_child(effect)
 		column.add_child(_catalog_label("%d coins" % int(spec.cost)))
-		var build := _button("Preview")
+		var slot := catalog_target if catalog_target >= 0 else _first_free_build_slot()
+		var point := _catalog_build_position(slot)
+		var room := slot >= 0 and career.yard_position_valid(point,0)
+		var build := _button("Build · %d" % int(spec.cost))
 		build.disabled = career.level() < int(spec.level) or career.coins < int(spec.cost)
+		build.disabled = build.disabled or not room
+		build.tooltip_text = "Start construction in a clear spot for %d coins" % int(spec.cost)
 		if career.level() < int(spec.level):
 			build.text = "Level %d" % int(spec.level)
 		elif career.coins < int(spec.cost):
 			build.text = "Need %d more" % (int(spec.cost)-career.coins)
+		elif not room:
+			build.text = "Yard full"
 		else:
 			build.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 			if first == null:
 				first = build
 		build.pressed.connect(func() -> void:
-			_preview_catalog_building(str(kind))
+			_quick_build_catalog(str(kind),slot,point)
 		)
 		column.add_child(build)
+		if not build.disabled:
+			var position := _button("Position / customize")
+			position.flat = true
+			position.add_theme_font_size_override("font_size",15)
+			position.pressed.connect(func() -> void:
+				_preview_catalog_building(str(kind))
+			)
+			column.add_child(position)
 	if locked_count > 0:
 		var show_locked := _button("Hide locked buildings" if catalog_show_locked else "Show %d locked buildings" % locked_count)
 		show_locked.pressed.connect(func() -> void:
@@ -3689,7 +3704,27 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 	if first != null:
 		first.grab_focus()
 
-## Both the picture card and its button enter the same placement preview.
+func _catalog_build_position(slot: int) -> Vector2:
+	if catalog_position is Vector2:
+		return career.snap_yard(catalog_position)
+	var preferred: Vector2 = career.yard_center(slot) if slot >= 0 else Vector2.ZERO
+	return career.available_yard_position(career.snap_yard(preferred),0)
+
+## The primary action builds at the suggested spot; the editor remains available.
+func _quick_build_catalog(kind: String, slot: int, point: Vector2) -> void:
+	if not is_instance_valid(overlay) or not build_kind.is_empty():
+		return
+	if slot < 0 or not career.yard_position_valid(point,0):
+		return
+	var note: String = career.place_building(kind,slot,0,false,-1,[],"original",point)
+	if note.ends_with("started. It will finish automatically."):
+		career.save_game()
+		_close_workshop()
+		_refresh(note)
+	else:
+		_fill_build_catalog()
+
+## Open the placement editor for manual positioning and customization.
 func _preview_catalog_building(kind: String) -> void:
 	if not is_instance_valid(overlay) or not build_kind.is_empty() or not Career.BUILDINGS.has(kind):
 		return
