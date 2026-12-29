@@ -829,7 +829,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   }
   function beginPlacement(draft:Pick<Placement,'kind'|'paint'|'modules'|'rotation'>,name='') {
     if(view.buildings.length>=4+2*Number(c.yard_expansions??0)) {setNotice('The yard is full. Expand it first.');return;}
-    const position=nearestYard(view.buildings,Number(c.yard_expansions??0)>0,draft.rotation,-1,buildPoint??undefined);
+    const expanded=Number(c.yard_expansions??0)>0;
+    const connects=draft.kind==='workshop' || draft.kind==='silo';
+    // Respect a spot chosen on the map; otherwise suggest a useful transfer route.
+    const linked=connects && !buildPoint
+      ?linkedYard(view.buildings,draft.kind,expanded,draft.rotation,-1,[-4.5,-6.25]):null;
+    const position=linked??nearestYard(view.buildings,expanded,draft.rotation,-1,buildPoint??undefined);
     if(!position) {setNotice('The yard is full. Expand it or move a building first.');return;}
     setPlanName(name);setPlanFeedback('');setBuildPoint(null);
     setPlacementDesign(false);setPlacement({...draft,modules:[...draft.modules],position,name});
