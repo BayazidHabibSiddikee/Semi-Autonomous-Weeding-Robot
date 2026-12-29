@@ -81,6 +81,7 @@ var seeds_button: Button
 var building_manage_button: Button
 var controller_device := -1
 var lesson_button: Button
+var single_plot_button: Button
 const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Open Studio","Test and deploy a rover"]
 const LESSON_HELP := [
 	"Tap Plant Tomato to prepare your first plot.",
@@ -1155,6 +1156,12 @@ func _create_hud() -> void:
 	instruction.add_theme_font_size_override("font_size",20)
 	instruction.add_theme_color_override("font_color",Color("#203829"))
 	status_row.add_child(instruction)
+	single_plot_button = _button("One plot")
+	single_plot_button.add_theme_font_size_override("font_size",15)
+	single_plot_button.tooltip_text = "Work only the selected plot"
+	single_plot_button.visible = false
+	single_plot_button.pressed.connect(func() -> void: _act(true))
+	status_row.add_child(single_plot_button)
 	lesson_button = _button("Guide")
 	lesson_button.add_theme_font_size_override("font_size",15)
 	lesson_button.add_theme_stylebox_override("normal",_style(Color("#dce7c7"),10))
@@ -1328,13 +1335,6 @@ func _open_more() -> void:
 	)
 	overlay_body.add_child(office)
 
-	if not _batch_action().is_empty():
-		var single := _button("Work plot %d only" % (selected+1))
-		single.pressed.connect(func() -> void:
-			_close_workshop()
-			_act(true)
-		)
-		overlay_body.add_child(single)
 	if career.plots[selected] == "empty" and career.level() >= 2:
 		var seeds := _button("Choose seeds · %s" % Career.CROP_NAMES[career.selected_crop])
 		seeds.pressed.connect(func() -> void:
@@ -1848,7 +1848,7 @@ func _apply_layout() -> void:
 			button_row.move_child(action,0)
 	bottom_panel.offset_top = -215 if portrait else -155
 	if is_instance_valid(build_ui):
-		build_ui.offset_top = (-320 if portrait else -280) if placement_custom else (-150 if portrait else -130)
+		build_ui.offset_top = (-380 if portrait else -320) if placement_custom else (-150 if portrait else -130)
 	if is_instance_valid(overlay):
 		overlay.anchor_left = 0.025 if portrait else (0.06 if panel_is_workshop else 0.18)
 		overlay.anchor_right = 0.975 if portrait else (0.94 if panel_is_workshop else 0.82)
@@ -2118,7 +2118,8 @@ func _focus_next_task(after_sale: bool = false) -> void:
 	if after_sale and next >= 0 and career.sales > 0 and career.level() >= Career.PLOT_LEVELS[next] and career.coins >= Career.PLOT_COSTS[next]:
 		_select_plot(next)
 		return
-	for state in ["ripe","watered","planted","empty"]:
+	# Finish existing work before advancing time or buying more seeds.
+	for state in ["ripe","planted","watered","empty"]:
 		for i in range(career.plots.size()):
 			if career.plots[i] == state and (state != "empty" or career.coins >= career.seed_cost(i)):
 				_select_plot(i)
@@ -2164,6 +2165,8 @@ func _batch_label(batch: Dictionary) -> String:
 	return ""
 
 func _update_hud(note: String = "") -> void:
+	if is_instance_valid(single_plot_button):
+		single_plot_button.hide()
 	if is_instance_valid(forecast_button):
 		forecast_button.text = "Day %d · %s" % [career.day,["Clear","Rain","Hot"][career.weather_for_day(career.day)]] if portrait else "Forecast"
 		forecast_button.disabled = driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty()
@@ -2300,6 +2303,9 @@ func _update_hud(note: String = "") -> void:
 	var batch := _batch_action()
 	if not batch.is_empty():
 		action.text = _batch_label(batch)
+		if is_instance_valid(single_plot_button):
+			single_plot_button.visible = selected_yard_slot < 0 and selected_building_slot < 0
+			single_plot_button.disabled = busy
 
 func _level_up() -> void:
 	if not career.can_level_up():
