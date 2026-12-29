@@ -87,27 +87,30 @@ async function inspect(mode) {
     for(let i=0;i<160;i++){ready=await evaluate("!!document.querySelector('iframe')?.contentWindow?.__agriFarmReady");if(ready)break;await delay(250);}
     if(!ready) throw Error('Godot Web did not start');
     await delay(1500);
-    const click=async(x,y)=>{
-      await send('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',clickCount:1});
-      await send('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',clickCount:1});
-      await delay(1800);
+    await evaluate("document.querySelector('iframe').contentDocument.querySelector('canvas').focus()");
+    const key=async(key,code,number)=>{
+      await send('Input.dispatchKeyEvent',{type:'keyDown',key,code,windowsVirtualKeyCode:number});
+      await send('Input.dispatchKeyEvent',{type:'keyUp',key,code,windowsVirtualKeyCode:number});
+      await delay(1200);
     };
+    const hint=()=>key('h','KeyH',72);
+    const close=()=>key('Escape','Escape',27);
     const calls=()=>evaluate('window.__rewardCalls');
-    await click(1000,670);
+    await hint();
     if(await calls()!==1) throw Error('First hint did not request one ad');
-    await click(850,195);
-    await click(1000,670);
+    await close();
+    await hint();
     if(await calls()!==1) throw Error('Same hint requested another ad');
-    await click(850,195);
-    await click(900,670);
+    await close();
+    await key('e','KeyE',69); // Plant the selected plot to obtain a different hint.
     await evaluate("window.__rewardMode='dismissed'");
-    await click(1000,670);
+    await hint();
     if(await calls()!==2) throw Error('Second hint did not request an ad');
     await evaluate("window.__rewardMode='earned'");
-    await click(1000,670);
+    await hint();
     if(await calls()!==3) throw Error('Dismissal unlocked a hint');
-    await click(850,195);
-    await click(1000,670);
+    await close();
+    await hint();
     if(await calls()!==3) throw Error('Earned hint requested another ad');
     console.log('PASS',mode,'one completed ad per hint; dismissal grants nothing');
   } finally {

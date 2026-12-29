@@ -1450,6 +1450,7 @@ func _open_more() -> void:
 		)
 		overlay_body.add_child(seeds)
 	var hint := _button("Hint" if not OS.has_feature("web") or _hint_offer()[0] in career.hint_keys else "Hint · watch one ad")
+	hint.tooltip_text = "Open the current hint · H"
 	hint.pressed.connect(func() -> void:
 		_close_workshop()
 		_request_hint()
@@ -6865,6 +6866,7 @@ func _farm_shortcut(event: InputEvent) -> bool:
 			KEY_B: _open_build_hub()
 			KEY_R: _open_workshop()
 			KEY_M: _open_more()
+			KEY_H: _request_hint()
 			KEY_LEFT: _select_direction(Vector2.LEFT)
 			KEY_RIGHT: _select_direction(Vector2.RIGHT)
 			KEY_UP: _select_direction(Vector2.UP)
