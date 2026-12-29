@@ -594,7 +594,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     const position=nearestYard(view.buildings,Number(c.yard_expansions??0)>0,draft.rotation,-1,buildPoint??undefined);
     if(!position) {setNotice('The yard is full. Expand it or move a building first.');return;}
     setPlanName(name);setPlanFeedback('');setBuildPoint(null);
-    setPlacementDesign(true);setPlacement({...draft,modules:[...draft.modules],position,name});
+    setPlacementDesign(false);setPlacement({...draft,modules:[...draft.modules],position,name});
     setSheet(null);setNotice('');
     window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));
   }
@@ -752,10 +752,20 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   }
   const selectedBuilding=view.buildings.find(b=>b.slot===buildingSlot);
   const buildingChoices=(Object.entries(BUILDINGS) as [BuildingKind,typeof BUILDINGS[BuildingKind]][])
-    .map(([kind,spec])=>({kind,spec,score:(level(c)>=spec.level?16:0)+(c.coins>=spec.cost?8:0)+
-      (c.buildings.some(b=>b.kind===kind)?0:4)}))
+    .map(([kind,spec])=>{
+      const owned=view.buildings.some(b=>b.kind===kind);
+      const need:Record<BuildingKind,number>={
+        irrigation:c.plots.filter(p=>p==='planted').length*3,
+        harvest:c.plots.filter(p=>p==='ripe').length*4,
+        silo:c.crates>0?5:1,
+        workshop:new Set(Object.entries(c.crop_stock).filter(([,n])=>n>0).map(([id])=>id)).size>=2?7:3,
+      };
+      return {kind,spec,score:(level(c)>=spec.level?100:0)+(c.coins>=spec.cost?50:0)+
+        (owned?0:12)+need[kind]};
+    })
     .sort((a,b)=>b.score-a.score);
   const availableBuildings=buildingChoices.filter(({spec})=>level(c)>=spec.level);
+  const suggestedBuilding=availableBuildings.find(({spec})=>c.coins>=spec.cost)?.kind;
   const lockedBuildings=buildingChoices.filter(({spec})=>level(c)<spec.level);
   const selectedUpgrade=selectedBuilding ? upgradeQuote(view,selectedBuilding) : null;
   const selectedParts=selectedBuilding?.modules??(typeof selectedBuilding?.module==='string' && selectedBuilding.module?[selectedBuilding.module]:[]);
@@ -854,6 +864,18 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
                   placeholder={ft(BUILDINGS[placement.kind].name)} value={placement.name??''}
                   onChange={e=>setPlacement(p=>p?{...p,name:e.target.value}:p)}/>
               </label>
+              <div className="flex flex-wrap gap-2">
+                <button className={button} type="button" onClick={()=>setPlacement(p=>{
+                  if(!p) return p;
+                  let remaining=c.coins-BUILDINGS[p.kind].cost;
+                  const modules:string[]=[];
+                  for(const [id,spec] of Object.entries(BUILD_MODULES[p.kind])) {
+                    if(spec.cost<=remaining && modules.length<2) {modules.push(id);remaining-=spec.cost;}
+                  }
+                  return {...p,modules};
+                })}>{ft('Suggested parts')}</button>
+                <button className={button} type="button" onClick={()=>setPlacement(p=>p?{...p,modules:[]}:p)}>{ft('No parts')}</button>
+              </div>
               <BuildingPartPicker kind={placement.kind} parts={placement.modules} disabled={save.conflict || !save.available}
                 onToggle={m=>{setPlanFeedback('');setPlacement(p=>p?{...p,modules:p.modules.includes(m)?p.modules.filter(x=>x!==m):[...p.modules,m]}:p);}}/>
               <BuildingOptions kind={placement.kind} paint={placement.paint} parts={placement.modules} coins={c.coins} showParts={false}
@@ -1149,14 +1171,14 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           {buildPoint && <p className="text-sm text-[#536444]">{ft('Choose a building for this yard spot.')}</p>}
           {!availableBuildings.length && <p className="text-sm">{ft('Farm buildings unlock at level 2.')}</p>}
           <div className="grid grid-cols-2 gap-2" aria-label="Choose a building">
-            {availableBuildings.map(({kind:id,spec:b},index)=><button key={id}
+            {availableBuildings.map(({kind:id,spec:b})=><button key={id}
               className="rounded-xl border-2 border-[#c3d0ab] bg-[#fff8e2] p-2 text-left hover:border-[#527648] disabled:opacity-50"
               disabled={level(c)<b.level || save.conflict || !save.available} onClick={()=>beginPlacement({kind:id,paint:'original',modules:[],rotation:0})}>
               <svg viewBox="-45 -52 90 82" className="mx-auto h-16 w-20" aria-hidden="true"><BuildingArt kind={id}/></svg>
               <span className="block font-black">{ft(b.name)}</span><span className="text-sm">{level(c)<b.level?`Level ${b.level}`:ft(`${b.cost} coins`)}</span>
-              {index===0 && c.coins>=b.cost && <span className="mt-1 inline-block rounded-md bg-[#dce8bc] px-1 text-xs font-bold">{ft('Suggested')}</span>}
-              <span className="mt-1 block text-xs">{ft(b.effect)}</span>
-              <span className="mt-2 block text-sm font-bold text-[#36543a]">{ft('Design & place')} →</span>
+              {id===suggestedBuilding && <span className="mt-1 inline-block rounded-md bg-[#dce8bc] px-1 text-xs font-bold">{ft('Suggested')}</span>}
+              <span className="mt-1 block text-xs">{ft(BUILD_EFFECTS[id][0])}</span>
+              <span className="mt-2 block text-sm font-bold text-[#36543a]">{ft('Place building')} →</span>
             </button>)}
           </div>
           {!!lockedBuildings.length && <details className="rounded-xl bg-[#e0e8c8] p-3">
