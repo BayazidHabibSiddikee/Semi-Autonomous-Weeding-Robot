@@ -36,6 +36,7 @@ const MARKET_CYCLE := [[100,95,90,105,110,100,105],[100,105,110,100,95,90,105],[
 const RAIN := 1
 const HOT := 2
 const PAINTS := ["slate","leaf","ochre","clay"]
+const BUILD_PAINTS := ["original","leaf","ochre","clay","slate"]
 const PARTS := {
 	"frame": [{"name":"Timber frame","cost":8,"mass":12.0}, {"name":"Steel frame","cost":16,"mass":20.0}],
 	"drive": [{"name":"Small wheels","cost":6,"mass":4.0}, {"name":"Wide wheels","cost":10,"mass":7.0}],
@@ -1023,7 +1024,17 @@ func building_quote(kind: String, modules: Variant = "") -> int:
 		total += int(BUILD_MODULES[kind][module].cost)
 	return total
 
-func place_building(kind: String, slot: int, rotation: int, moving: bool, source_slot: int = -1, modules: Variant = "") -> String:
+func clean_build_paint(value: Variant) -> String:
+	return str(value) if str(value) in BUILD_PAINTS else "original"
+
+func paint_building(slot: int, paint: String) -> String:
+	var index := slot_building(slot)
+	if index < 0 or not paint in BUILD_PAINTS or int(buildings[index].get("days_left",0)) > 0:
+		return "This building cannot be painted yet."
+	buildings[index].paint = paint
+	return "Building painted."
+
+func place_building(kind: String, slot: int, rotation: int, moving: bool, source_slot: int = -1, modules: Variant = "", paint: String = "") -> String:
 	if not BUILDINGS.has(kind) or slot < 0 or slot >= BUILD_SLOTS:
 		return "Choose a valid construction spot."
 	if slot >= open_build_slots():
@@ -1037,6 +1048,8 @@ func place_building(kind: String, slot: int, rotation: int, moving: bool, source
 			return "Building not found."
 		buildings[existing].slot = slot
 		buildings[existing].rotation = posmod(rotation,4)
+		if not paint.is_empty():
+			buildings[existing].paint = clean_build_paint(paint)
 		return "Building moved."
 	var spec: Dictionary = BUILDINGS[kind]
 	var total := building_quote(kind,modules)
@@ -1047,7 +1060,7 @@ func place_building(kind: String, slot: int, rotation: int, moving: bool, source
 	if coins < total:
 		return "Need %d more coins." % (total-coins)
 	coins -= total
-	buildings.append({"kind":kind,"slot":slot,"rotation":posmod(rotation,4),"level":0})
+	buildings.append({"kind":kind,"slot":slot,"rotation":posmod(rotation,4),"level":0,"paint":clean_build_paint(paint)})
 	var fitted := _module_list(modules)
 	if not fitted.is_empty():
 		buildings.back().modules = fitted.duplicate()
@@ -1549,7 +1562,7 @@ func load_game() -> void:
 				while slot >= open_build_slots() and yard_expansions < YARD_EXPANSION_COSTS.size():
 					yard_expansions += 1
 				var current := clampi(int(item.get("level",1)),0,3)
-				var record := {"kind":item.kind,"slot":slot,"rotation":posmod(int(item.get("rotation",0)),4),"level":current}
+				var record := {"kind":item.kind,"slot":slot,"rotation":posmod(int(item.get("rotation",0)),4),"level":current,"paint":clean_build_paint(item.get("paint","original"))}
 				var fitted := building_modules(item)
 				if not fitted.is_empty() and (current > 0 or int(item.get("pending_level",0)) == 1):
 					record.modules = fitted

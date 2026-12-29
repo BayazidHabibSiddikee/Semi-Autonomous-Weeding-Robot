@@ -52,7 +52,7 @@ static func add_module(root: Node3D, module: String, slot: int = 0) -> void:
 			Models.cylinder(root,0.25,0.14,Vector3(0,0.53,0.64),dark).rotation.x = PI/2
 			Models.cylinder(root,0.11,0.16,Vector3(0,0.53,0.65),steel).rotation.x = PI/2
 
-static func create(kind: String) -> Node3D:
+static func create(kind: String, finish: String = "original") -> Node3D:
 	var root := Node3D.new()
 	var concrete := Models.material(Color("#8e9183"),0.92)
 	var wood := Models.surface(Models.material(Color.WHITE,0.86),"timber-albedo.png","wood-normal.png",0.55)
@@ -60,6 +60,13 @@ static func create(kind: String) -> Node3D:
 	var steel := Models.material(Color("#89999a"),0.48,0.65)
 	var roof := Models.material(Color("#a3452d"),0.66,0.18)
 	var blue := Models.material(Color("#487e88"),0.52,0.4)
+	var finishes := {"leaf":Color("#668353"),"ochre":Color("#bf913d"),"clay":Color("#a3452d"),"slate":Color("#566c78")}
+	var accent := steel
+	if finishes.has(finish):
+		var color: Color = finishes[finish]
+		roof = Models.material(color,0.66,0.18)
+		blue = Models.material(color,0.52,0.4)
+		accent = Models.material(color,0.55,0.45)
 	Models.box(root,Vector3(1.85,0.13,1.65),Vector3(0,0.04,0),concrete)
 	match kind:
 		"irrigation":
@@ -89,7 +96,7 @@ static func create(kind: String) -> Node3D:
 			cap.height = 0.40
 			var mesh := MeshInstance3D.new()
 			mesh.mesh = cap
-			mesh.material_override = steel
+			mesh.material_override = accent
 			mesh.position.y = 1.83
 			root.add_child(mesh)
 			Models.box(root,Vector3(0.25,0.35,0.16),Vector3(0,0.35,0.63),trim)

@@ -8,6 +8,10 @@ const Buildings := preload("res://farm_buildings.gd")
 const Sensors := preload("res://farm_sensors.gd")
 const BUILD_POS := [Vector3(-4.5,0,-6.25),Vector3(-1.5,0,-6.25),Vector3(1.5,0,-6.25),Vector3(4.5,0,-6.25),
 	Vector3(-4.5,0,-9.35),Vector3(-1.5,0,-9.35),Vector3(1.5,0,-9.35),Vector3(4.5,0,-9.35)]
+const BUILD_PART_BENEFITS := {
+	"solar":"Less upkeep","tank":"+1 crate","conveyor":"+1 crate",
+	"sorter":"+3% sales","dryer":"+3% sales"
+}
 const PLOT_POS := [Vector3(-3,0,-2.7), Vector3(0,0,-2.7), Vector3(3,0,-2.7),
 	Vector3(-3,0,0.5), Vector3(0,0,0.5), Vector3(3,0,0.5),
 	Vector3(-3,0,7.4), Vector3(0,0,7.4), Vector3(3,0,7.4)]
@@ -195,6 +199,7 @@ var build_ui: PanelContainer
 var build_kind := ""
 var build_slot := 0
 var build_rotation := 0
+var build_paint := "original"
 var build_moving := false
 var build_source_slot := -1
 var project_poll := 0.0
@@ -1270,7 +1275,7 @@ func _apply_layout() -> void:
 			button_row.move_child(action,0)
 	bottom_panel.offset_top = -215 if portrait else -155
 	if is_instance_valid(build_ui):
-		build_ui.offset_top = -260 if portrait else -230
+		build_ui.offset_top = -300 if portrait else -260
 	if is_instance_valid(overlay):
 		overlay.anchor_left = 0.025 if portrait else (0.06 if panel_is_workshop else 0.18)
 		overlay.anchor_right = 0.975 if portrait else (0.94 if panel_is_workshop else 0.82)
@@ -2095,7 +2100,7 @@ func _draw_buildings() -> void:
 			building_root.add_child(label)
 	for item in career.buildings:
 		var days_left := int(item.get("days_left",0))
-		var model := Buildings.scaffold() if days_left > 0 else Buildings.create(str(item.kind))
+		var model := Buildings.scaffold() if days_left > 0 else Buildings.create(str(item.kind),str(item.get("paint","original")))
 		model.position = BUILD_POS[int(item.slot)]
 		model.rotation.y = float(item.rotation) * PI/2.0
 		building_root.add_child(model)
@@ -2392,6 +2397,7 @@ func _fill_build_catalog() -> void:
 			effect.text = "Building level %d." % int(career.buildings[index].pending_level) if days > 0 else career.building_effect(kind,current)
 			for fitted in career.building_modules(career.buildings[index]):
 				effect.text += " · " + str(Career.BUILD_MODULES[kind][fitted].name)
+			effect.text += " · %s finish" % str(career.buildings[index].get("paint","original")).capitalize()
 			effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			effect.add_theme_color_override("font_color",Color("#536444"))
 			card.add_child(effect)
@@ -2420,6 +2426,12 @@ func _fill_build_catalog() -> void:
 				_open_build_modules(slot)
 			)
 			row.add_child(parts)
+			var paint := _button("Paint")
+			paint.pressed.connect(func() -> void:
+				_close_workshop()
+				_open_build_paint(slot)
+			)
+			row.add_child(paint)
 			if current < 3:
 				var cost := career.upgrade_cost(kind,slot)
 				var upgrade := _button("Upgrade · %d coins · %d min" % [cost,Career.BUILD_DAYS[current+1]])
@@ -2452,6 +2464,25 @@ func _fill_build_catalog() -> void:
 			)
 			row.add_child(sell)
 
+func _open_build_paint(slot: int) -> void:
+	var index := career.slot_building(slot)
+	if index < 0 or not _open_panel("Building finish"):
+		return
+	var current := str(career.buildings[index].get("paint","original"))
+	overlay.anchor_top = 0.35 if portrait else 0.25
+	overlay.anchor_bottom = 0.85 if portrait else 0.75
+	overlay_body.add_child(_catalog_label("Choose a finish for spot %d. Paint is free." % (slot+1)))
+	for finish in Career.BUILD_PAINTS:
+		var choice := _button(str(finish).capitalize() + (" · Current" if finish == current else ""))
+		choice.disabled = finish == current
+		choice.pressed.connect(func() -> void:
+			var note: String = career.paint_building(slot,str(finish))
+			career.save_game()
+			_close_workshop()
+			_refresh(note)
+		)
+		overlay_body.add_child(choice)
+
 func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_slot: int = -1) -> void:
 	if selected_yard_slot >= 0:
 		_clear_yard_selection()
@@ -2463,6 +2494,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_moving = moving
 	build_source_slot = source_slot
 	build_rotation = 0
+	build_paint = "original"
 	build_slot = 0
 	if moving:
 		var index := career._building_at(kind,source_slot)
@@ -2470,6 +2502,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			build_slot = int(career.buildings[index].slot)
 			build_source_slot = build_slot
 			build_rotation = int(career.buildings[index].rotation)
+			build_paint = str(career.buildings[index].get("paint","original"))
 	else:
 		for i in range(career.open_build_slots()):
 			if career.slot_building(i) < 0:
@@ -2486,7 +2519,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_ui.offset_left = 14
 	build_ui.offset_right = -14
 	build_ui.offset_bottom = -12
-	build_ui.offset_top = -260 if portrait else -230
+	build_ui.offset_top = -300 if portrait else -260
 	hud.add_child(build_ui)
 	var column := VBoxContainer.new()
 	build_ui.add_child(column)
@@ -2503,7 +2536,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		column.add_child(parts_row)
 		for module in Career.BUILD_MODULES[kind]:
 			var spec: Dictionary = Career.BUILD_MODULES[kind][module]
-			var part := _button("%s +%d" % [spec.name,spec.cost])
+			var part := _button("%s +%d\n%s" % [spec.name,spec.cost,BUILD_PART_BENEFITS.get(module,"")])
 			part.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			part.add_theme_font_size_override("font_size",15)
 			part.add_theme_stylebox_override("pressed",_style(Color("#b9ce91"),12))
@@ -2513,7 +2546,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			part.tooltip_text = str(spec.effect)
 			part.toggle_mode = true
 			part.toggled.connect(func(enabled: bool) -> void:
-				part.text = "%s%s +%d" % ["✓ " if enabled else "",spec.name,spec.cost]
+				part.text = "%s%s +%d\n%s" % ["✓ " if enabled else "",spec.name,spec.cost,BUILD_PART_BENEFITS.get(module,"")]
 				if enabled:
 					build_parts.append(str(module))
 					build_part_tip = str(spec.effect)
@@ -2527,7 +2560,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_confirm = _button("Move" if moving else "Place · %d coins" % int(Career.BUILDINGS[kind].cost))
 	build_confirm.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	build_confirm.pressed.connect(func() -> void:
-		var note: String = career.place_building(build_kind,build_slot,build_rotation,build_moving,build_source_slot,build_parts)
+		var note: String = career.place_building(build_kind,build_slot,build_rotation,build_moving,build_source_slot,build_parts,build_paint)
 		if note.ends_with("started. It will finish automatically.") or note == "Building moved.":
 			career.save_game()
 			_end_placement(note)
@@ -2551,6 +2584,17 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		_draw_placement()
 	)
 	row.add_child(rotate)
+	var paint := OptionButton.new()
+	paint.add_theme_stylebox_override("normal",_style(Color("#e1e8cc"),10))
+	paint.add_theme_color_override("font_color",Color("#203829"))
+	for finish in Career.BUILD_PAINTS:
+		paint.add_item("Paint · %s" % str(finish).capitalize())
+	paint.select(Career.BUILD_PAINTS.find(build_paint))
+	paint.item_selected.connect(func(index: int) -> void:
+		build_paint = Career.BUILD_PAINTS[index]
+		_draw_placement()
+	)
+	row.add_child(paint)
 	var cancel := _button("Cancel")
 	cancel.pressed.connect(_end_placement)
 	row.add_child(cancel)
@@ -2592,7 +2636,7 @@ func _draw_placement() -> void:
 	elif not build_parts.is_empty() and not build_moving:
 		build_hint.text = "Parts %d/%d · %s" % [build_parts.size(),Career.MAX_BUILD_MODULES,build_part_tip]
 	else:
-		build_hint.text = "Choose optional parts or tap a marked spot." if not build_moving else "Tap a marked spot to move the preview."
+		build_hint.text = "Tap a spot to move the preview. Parts add benefits; paint is free." if not build_moving else "Tap a marked spot to move the preview."
 	for i in range(career.open_build_slots()):
 		var color := Color("#aa8d57") if career.slot_building(i) >= 0 else Color("#d1b765")
 		if i == build_slot:
@@ -2603,7 +2647,7 @@ func _draw_placement() -> void:
 	if valid:
 		var index := career._building_at(build_kind,build_source_slot) if build_moving else -1
 		var scaffold := index >= 0 and int(career.buildings[index].get("days_left",0)) > 0
-		var model := Buildings.scaffold() if scaffold else Buildings.create(build_kind)
+		var model := Buildings.scaffold() if scaffold else Buildings.create(build_kind,build_paint)
 		if build_moving and index >= 0 and not scaffold:
 			_add_build_fittings(model,career.buildings[index])
 		elif not build_moving:
