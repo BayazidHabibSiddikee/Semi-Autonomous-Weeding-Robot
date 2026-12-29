@@ -953,7 +953,6 @@ func _draw_plots() -> void:
 	_clear(plots_root)
 	crop_motion_entries.clear()
 	var border := Models.material(Color("#eacb76"),0.7)
-	var grass := meadow_material
 	var lock_mat := Models.material(Color("#796742"),0.95)
 	var next_locked := _next_locked()
 	var water_marker := Models.material(Color("#76b9d2"),0.65)
@@ -967,17 +966,26 @@ func _draw_plots() -> void:
 		var at: Vector3 = PLOT_POS[i]
 		var state: String = career.plots[i]
 		if state == "locked":
-			Models.box(plots_root,Vector3(2.65,0.06,2.6),at+Vector3(0,-0.08,0),grass)
 			# Untended land has grass until it is purchased and cultivated.
 			for n in range(24):
-				var pos := at + Vector3(scatter.randf_range(-1.13,1.13),-0.055,scatter.randf_range(-1.10,1.10))
+				var pos := at + Vector3(scatter.randf_range(-1.13,1.13),-0.11,scatter.randf_range(-1.10,1.10))
 				var basis := Basis(Vector3.UP,scatter.randf_range(0,TAU)).scaled(Vector3.ONE*scatter.randf_range(0.65,1.2))
 				wild_grass.append(Transform3D(basis,pos))
-			for side in [-1,1]:
-				Models.box(plots_root,Vector3(2.55,0.055,0.07),at+Vector3(0,-0.005,side*1.24),lock_mat)
-				Models.box(plots_root,Vector3(0.07,0.055,2.48),at+Vector3(side*1.27,-0.005,0),lock_mat)
-				for end in [-1,1]:
-					Models.box(plots_root,Vector3(0.11,0.28,0.11),at+Vector3(side*1.19,0.01,end*1.16),lock_mat)
+			# Survey stakes mark future land without making it look cultivated.
+			if i == next_locked or i == selected:
+				for side in [-1,1]:
+					for n in range(5):
+						var along := -1.05+float(n)*0.52
+						Models.box(plots_root,Vector3(0.30,0.025,0.045),at+Vector3(along,-0.095,side*1.23),lock_mat)
+						Models.box(plots_root,Vector3(0.045,0.025,0.30),at+Vector3(side*1.26,-0.095,along),lock_mat)
+					for end in [-1,1]:
+						Models.box(plots_root,Vector3(0.10,0.28,0.10),at+Vector3(side*1.19,0.01,end*1.16),lock_mat)
+				var flag_at := at+Vector3(-1.18,-0.10,-1.15)
+				Models.box(plots_root,Vector3(0.065,0.57,0.065),flag_at+Vector3.UP*0.23,lock_mat)
+				Models.box(plots_root,Vector3(0.28,0.16,0.035),flag_at+Vector3(0.15,0.47,0),border)
+			else:
+				Models.box(plots_root,Vector3(0.09,0.18,0.09),at+Vector3(-1.19,-0.035,-1.16),lock_mat)
+				Models.box(plots_root,Vector3(0.09,0.18,0.09),at+Vector3(1.19,-0.035,1.16),lock_mat)
 		else:
 			var surfaces := _plot_surfaces(state)
 			Models.box(plots_root,Vector3(2.7,0.12,2.6),at+Vector3(0,-0.045,0),surfaces[0])
