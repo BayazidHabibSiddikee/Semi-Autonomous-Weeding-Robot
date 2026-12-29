@@ -16,3 +16,11 @@ images; no remote image service is needed at runtime.
 The map draws these at small sizes. Building finishes use a color filter;
 installed modules remain separate overlays. The Godot farm retains its own
 meshes and materials for the interactive 3D view.
+
+## Vegetation and surfaces
+
+`flora-*.webp` contains local illustrations for trees, shrubs, ripe tomato,
+beans, rice and meadow flowers. The map reuses these images at small sizes;
+young crops remain simple vector sprites. `farm-meadow-texture.webp` is a
+generated grass surface. The loam and gravel WebP tiles are resized from the
+existing Godot textures in `godot-farm/assets/`. All are loaded locally.
