@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { requestOneHintReward } from '../services/rewardedHintAdService';
+import { isRewardedHintAdConfigured, requestOneHintReward } from '../services/rewardedHintAdService';
 import RoverAssembler from './RoverAssembler';
 import RoverProgrammer from './RoverProgrammer';
 import BuildingArt from './BuildingArt';
@@ -433,6 +433,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     (action.type==='plant' && c.coins<seedCost) ||
     (action.type==='expand' && (c.coins<PLOT_COSTS[selected] || level(c)<PLOT_LEVELS[selected] || c.sales<1))));
   const hintKey = c.crates && !holdingDelivery(c) ? 'sell' : `plot_${selected}_${state}`;
+  const hintUnlocked=Array.isArray(c.hints) && (c.hints as string[]).includes(hintKey);
+  const hintAdsReady=isRewardedHintAdConfigured();
   async function getHint() {
     const hints=Array.isArray(c.hints)?c.hints as string[]:[];
     const text=c.crates && !holdingDelivery(c)?'Sell stored crates using the main action.':state==='locked'?'Expand plots in order after selling crops and reaching the required level.':
@@ -518,7 +520,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       <section ref={actionPanel} className={panel+' order-1 min-w-0 scroll-mb-20 min-[900px]:order-2'}>
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="mr-auto text-xl font-black">{marketAction?'Farm market':`Plot ${selected+1} · ${nice(state)}`}</h2>
-          <button className={button} disabled={adBusy || save.conflict || !save.available} onClick={()=>void getHint()}>{adBusy?'Opening ad…':'Hint · ad'}</button>
+          <button className={button} disabled={adBusy || save.conflict || !save.available || (!hintUnlocked && !hintAdsReady)}
+            onClick={()=>void getHint()}>{adBusy?'Opening ad…':hintUnlocked?'Show hint':hintAdsReady?'Watch ad · 1 hint':'Hint ads unavailable'}</button>
         </div>
         {!marketAction && state==='empty' && <label className="mt-2 flex items-center gap-2">Seeds
           <select className={button} value={c.selected_crop} onChange={e=>act({type:'crop',crop:Number(e.target.value)})}>

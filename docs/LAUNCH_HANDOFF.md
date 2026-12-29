@@ -17,6 +17,14 @@ Share public identifiers and status only. Keep passwords, recovery codes, paymen
 
 An approved AdSense account alone does not establish H5 Games access. Google offers that product by application. A regular display slot cannot substitute for rewarded inventory. The Android host uses its native AdMob bridge and does not need an additional H5 WebView ad slot.
 
+### Current public configuration
+
+- AdSense publisher: `ca-pub-8111347450226500`. Site approval and H5 Games access still need confirmation.
+- Android app: `ca-app-pub-8111347450226500~2389387706`.
+- Android rewarded unit: `ca-app-pub-8111347450226500/1567260628`. Confirm the unit reward is 1 hint and the app and unit are ready in AdMob.
+- Web rewards are not enabled by the publisher ID alone. Apply for [H5 Games Ads](https://developers.google.com/ad-placement/docs/signup), or provide a Google Ad Manager rewarded ad unit path. Configure the matching provider and published consent flow before release.
+- Confirm the final website URL, developer website for `app-ads.txt`, Play package name, audience settings and published Android UMP message.
+
 ## Checks that do not build the app
 
 Run from the project root, one command at a time. These checks use existing dependencies. Browser checks use a temporary local development server with a fresh Chromium profile. The hint test substitutes provider responses and never requests paid inventory.

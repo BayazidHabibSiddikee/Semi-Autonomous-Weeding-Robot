@@ -223,3 +223,45 @@ describe('web ad to saved hint', () => {
     expect(store.setItem).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('Android bridge to saved hint', () => {
+  function nativeHost() {
+    vi.resetModules();
+    const data=new Map<string,string>();
+    const native={onmessage:null as ((event:{data:string})=>void)|null,postMessage:vi.fn()};
+    const events:boolean[]=[];
+    vi.stubGlobal('window',{agrifarmaAds:native,setTimeout,clearTimeout,addEventListener:vi.fn(),removeEventListener:vi.fn(),
+      dispatchEvent:(event:CustomEvent<{showing:boolean}>)=>{events.push(event.detail.showing);return true;}});
+    vi.stubGlobal('localStorage',{getItem:(key:string)=>data.get(key)??null,setItem:(key:string,value:string)=>data.set(key,value)});
+    const reply=(status:string)=> {
+      const request=JSON.parse(native.postMessage.mock.calls.at(-1)![0] as string);
+      native.onmessage?.({data:JSON.stringify({id:request.id,status})});
+    };
+    return {native,data,reply,events};
+  }
+  it('saves only the requested hint after an earned response, once',async()=>{
+    const host=nativeHost();
+    const {unlockHint,unlockedHints}=await import('../src/services/hintUnlocks');
+    const pending=unlockHint('lesson','rover-anatomy');
+    expect(host.native.postMessage).toHaveBeenCalledTimes(1);
+    host.reply('shown');
+    expect(unlockedHints('lesson')).toEqual([]);
+    await expect(unlockHint('career','level_2_weeds')).rejects.toThrow(/already in progress/);
+    host.reply('earned');host.reply('earned');
+    await pending;
+    await unlockHint('lesson','rover-anatomy');
+    expect(host.native.postMessage).toHaveBeenCalledTimes(1);
+    expect(unlockedHints('lesson')).toEqual(['rover-anatomy']);
+    expect(unlockedHints('career')).toEqual([]);
+    expect(host.events).toEqual([true,false]);
+  });
+  it('does not save a hint after an unavailable or dismissed native ad',async()=>{
+    const host=nativeHost();
+    const {unlockHint,unlockedHints}=await import('../src/services/hintUnlocks');
+    const pending=unlockHint('lesson','rover-anatomy').catch(e=>e.message);
+    host.reply('shown');host.reply('unavailable');host.reply('earned');
+    expect(await pending).toMatch(/did not complete/);
+    expect(unlockedHints('lesson')).toEqual([]);
+    expect(host.data.size).toBe(0);
+  });
+});
