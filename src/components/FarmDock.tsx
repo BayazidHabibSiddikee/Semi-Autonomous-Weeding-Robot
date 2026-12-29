@@ -13,11 +13,12 @@ function Icon({id}:{id:Destination}) {
      <><path d="M4 19l4-1 12-12-3-3L5 15l-1 4Z M14 6l4 4 M4 19l4-1"/><path d="M5 4l5 5 M4 3l2 1-2 2-1-2 M15 16l5 5 M17 14l5 5"/></>}
   </svg>;
 }
-export default function FarmDock({onSelect,crates,products=0}:{onSelect:(id:Destination)=>void;crates:number;products?:number}) {
+export default function FarmDock({onSelect,crates,products=0,level=1}:{onSelect:(id:Destination)=>void;crates:number;products?:number;level?:number}) {
   const ft=useFarmText();
-  return <nav aria-label="Farm actions" className="sticky bottom-0 z-10 mt-auto grid grid-cols-4 gap-1 rounded-2xl border border-[#78945f] bg-[#243c30] p-1 text-[#fff1c6] shadow-lg"
+  const destinations=items.filter(item=>level>=2 || item.id==='farm' || item.id==='market');
+  return <nav aria-label="Farm actions" className={'sticky bottom-0 z-10 mt-auto grid gap-1 rounded-2xl border border-[#78945f] bg-[#243c30] p-1 text-[#fff1c6] shadow-lg '+(level>=2?'grid-cols-4':'grid-cols-2')}
     style={{paddingBottom:'max(4px, env(safe-area-inset-bottom))'}}>
-    {items.map(item=><button key={item.id} type="button" onClick={()=>onSelect(item.id)}
+    {destinations.map(item=><button key={item.id} type="button" onClick={()=>onSelect(item.id)}
       aria-current={item.id==='farm'?'page':undefined}
       className={'relative flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-xs font-bold focus-visible:outline-2 focus-visible:outline-[#edc45e] '+
         (item.id==='farm'?'bg-[#496346]':'hover:bg-[#385341]')}>

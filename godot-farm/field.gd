@@ -1447,7 +1447,7 @@ func _draw_plots() -> void:
 			badge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			badge.position = at+TASK_BADGE_OFFSET
 			plots_root.add_child(badge)
-		if state == "locked" and i == next_locked:
+		if state == "locked" and i == next_locked and career.sales > 0:
 			var label := Label3D.new()
 			label.text = "Sell first" if career.sales < 1 else ("Level %d" % Career.PLOT_LEVELS[i] if career.level() < Career.PLOT_LEVELS[i] else "%d coins" % Career.PLOT_COSTS[i])
 			label.font_size = 40
@@ -3673,8 +3673,9 @@ func _update_hud_details() -> void:
 		return
 	var contextual := selected_yard_slot >= 0 or selected_building_slot >= 0 or layout_editing or plot_group_mode or driving or farm_working or not pending_hint.is_empty()
 	var notice := Time.get_ticks_msec() < hud_notice_until
-	message.visible = hud_details_open or contextual or notice
-	hud_details_button.visible = not contextual
+	var beginner := career.level() == 1 and not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
+	message.visible = hud_details_open or contextual or notice or (beginner and _lesson_matches_plot(career.plots[selected]))
+	hud_details_button.visible = not contextual and not beginner
 	hud_details_button.text = "Less" if hud_details_open else "Info"
 
 ## Keep one primary action visible. Controller navigation retains the action
@@ -4065,6 +4066,14 @@ func _update_hud(note: String = "") -> void:
 	var daily_mark := " •" if career.claimable_daily_count() > 0 else ""
 	heading.text = (("Lv %d" % career.level()) + daily_mark + " ›") if portrait else (("AgriFarma · Lv %d" % career.level()) + daily_mark + " ›")
 	var rank: int = career.level()
+	if not portrait:
+		# Fit the header to the controls available at the current level.
+		top_panel.offset_right = 390 if rank == 1 else 650
+		level_progress.offset_right = 376 if rank == 1 else 636
+	# Introduce the construction and studio controls after the first crop sales.
+	# Studio remains reachable from the farm menu and the guide.
+	build_button.visible = rank >= 2
+	workshop.visible = rank >= 2
 	var last_rank: int = Career.LEVEL_SALES.size()
 	if is_instance_valid(level_progress):
 		var start: int = int(Career.LEVEL_SALES[mini(rank,last_rank)-1])
