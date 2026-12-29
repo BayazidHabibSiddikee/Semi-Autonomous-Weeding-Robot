@@ -3115,7 +3115,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		effect.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		column.add_child(effect)
 		column.add_child(_catalog_label("%d coins" % int(spec.cost)))
-		var build := _button("Design & place")
+		var build := _button("Place building")
 		build.disabled = career.level() < int(spec.level) or career.coins < int(spec.cost)
 		if career.level() < int(spec.level):
 			build.text = "Level %d" % int(spec.level)
@@ -3129,7 +3129,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 			var slot := catalog_target
 			var position: Variant = catalog_position
 			_close_workshop()
-			_start_placement(kind,false,-1,slot,{},position,true)
+			_start_placement(kind,false,-1,slot,{},position)
 		)
 		column.add_child(build)
 	var browse := _button("Hide locked buildings" if catalog_show_locked else "Show locked buildings")
@@ -3692,7 +3692,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_ui.offset_left = 14
 	build_ui.offset_right = -14
 	build_ui.offset_bottom = -12
-	build_ui.offset_top = (-320 if portrait else -280) if placement_custom else (-150 if portrait else -130)
+	build_ui.offset_top = (-380 if portrait else -320) if placement_custom else (-150 if portrait else -130)
 	hud.add_child(build_ui)
 	var column := VBoxContainer.new()
 	build_ui.add_child(column)
@@ -3739,6 +3739,28 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	placement_details = VBoxContainer.new()
 	column.add_child(placement_details)
 	if not moving:
+		var preset_row := HBoxContainer.new()
+		placement_details.add_child(preset_row)
+		var suggested := _button("Suggested parts")
+		suggested.tooltip_text = "Choose affordable parts for this building. You can change each part below."
+		suggested.pressed.connect(func() -> void:
+			var chosen: Array = []
+			for module in Career.BUILD_MODULES[build_kind]:
+				var trial := chosen.duplicate()
+				trial.append(str(module))
+				var quote: int = career.building_quote(build_kind,trial)
+				if trial.size() <= Career.MAX_BUILD_MODULES and quote >= 0 and quote <= career.coins:
+					chosen = trial
+			build_parts = chosen
+			_sync_placement_parts()
+		)
+		preset_row.add_child(suggested)
+		var basic := _button("No parts")
+		basic.pressed.connect(func() -> void:
+			build_parts.clear()
+			_sync_placement_parts()
+		)
+		preset_row.add_child(basic)
 		var parts_row := HBoxContainer.new()
 		placement_details.add_child(parts_row)
 		for module in Career.BUILD_MODULES[kind]:
@@ -3760,10 +3782,11 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 				else:
 					build_parts.erase(str(module))
 					build_part_tip = str(Career.BUILD_MODULES[kind][build_parts.back()].effect) if not build_parts.is_empty() else ""
-				_draw_placement()
+				_sync_placement_parts()
 			)
 			parts_row.add_child(part)
 			build_part_buttons.append(part)
+		_sync_placement_parts()
 	var details_row := HBoxContainer.new()
 	placement_details.add_child(details_row)
 	var rotate := _button("Rotate")
@@ -3809,11 +3832,21 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	else:
 		placement_toggle.grab_focus()
 
+func _sync_placement_parts() -> void:
+	var modules: Array = Career.BUILD_MODULES[build_kind].keys()
+	for i in range(mini(modules.size(),build_part_buttons.size())):
+		var button := build_part_buttons[i]
+		var module: String = str(modules[i])
+		button.set_pressed_no_signal(module in build_parts)
+		button.disabled = not module in build_parts and build_parts.size() >= Career.MAX_BUILD_MODULES
+	build_part_tip = str(Career.BUILD_MODULES[build_kind][build_parts.back()].effect) if not build_parts.is_empty() else ""
+	_draw_placement()
+
 func _set_placement_custom(enabled: bool) -> void:
 	placement_custom = enabled
 	placement_details.visible = enabled
 	placement_toggle.text = "Hide design" if enabled else "Design"
-	build_ui.offset_top = (-320 if portrait else -280) if enabled else (-150 if portrait else -130)
+	build_ui.offset_top = (-380 if portrait else -320) if enabled else (-150 if portrait else -130)
 	if not enabled:
 		placement_toggle.grab_focus()
 
