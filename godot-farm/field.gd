@@ -314,6 +314,7 @@ var custom_slot := -1
 var plan_edit_index := -1
 var plan_edit_target := -1
 var plan_draft: Dictionary = {}
+var plan_advanced := false
 var plan_preview_view: SubViewport
 var plan_preview_root: Node3D
 var plan_edit_controls: VBoxContainer
@@ -5836,6 +5837,7 @@ func _open_build_plan_editor(index: int, target: int = -1, initial_kind: String 
 		return
 	plan_edit_index = index
 	plan_edit_target = target
+	plan_advanced = false
 	var kind := initial_kind if Career.BUILDINGS.has(initial_kind) else "irrigation"
 	plan_draft = career.build_plans[index].duplicate(true) if index >= 0 else {"name":"","kind":kind,"modules":[],"paint":"original","rotation":0}
 	overlay.anchor_left = 0.025 if portrait else 0.10
@@ -5924,6 +5926,18 @@ func _open_build_plan_editor(index: int, target: int = -1, initial_kind: String 
 	footer.add_child(back)
 	_refresh_build_plan_editor()
 
+## Ready-to-use fitting combinations; players can still edit every fitting.
+func _building_recipes(kind: String) -> Array[Dictionary]:
+	var recipes: Array[Dictionary] = [{"name":"Basic","modules":[]}]
+	for module in Career.BUILD_MODULES[kind]:
+		var spec: Dictionary = Career.BUILD_MODULES[kind][module]
+		recipes.append({"name":str(spec.name),"modules":[str(module)]})
+	if kind == "workshop":
+		recipes.append({"name":"Production pair","modules":["mixer","packer"]})
+	elif Career.BUILD_MODULES[kind].size() == 2:
+		recipes.append({"name":"Both fittings","modules":Career.BUILD_MODULES[kind].keys()})
+	return recipes
+
 func _refresh_build_plan_editor(focus_id: String = "") -> void:
 	if not is_instance_valid(plan_edit_controls) or not is_instance_valid(plan_preview_root):
 		return
@@ -5952,6 +5966,52 @@ func _refresh_build_plan_editor(focus_id: String = "") -> void:
 			_refresh_build_plan_editor("Type_" + str(type))
 		)
 		types.add_child(choice)
+	plan_edit_controls.add_child(_catalog_label("Choose a design"))
+	var recipes := HFlowContainer.new()
+	plan_edit_controls.add_child(recipes)
+	for recipe in _building_recipes(kind):
+		var recipe_modules: Array = recipe.modules
+		var recipe_button := _button("%s · %d" % [recipe.name,career.building_quote(kind,recipe_modules)])
+		_compact_button(recipe_button)
+		if modules == recipe_modules:
+			recipe_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		var effects: PackedStringArray = []
+		for module in recipe_modules:
+			effects.append(str(Career.BUILD_MODULES[kind][module].effect))
+		recipe_button.tooltip_text = " ".join(effects) if not effects.is_empty() else str(Career.BUILDINGS[kind].effect)
+		recipe_button.pressed.connect(func() -> void:
+			plan_draft.modules = recipe_modules.duplicate()
+			_refresh_build_plan_editor()
+		)
+		recipes.add_child(recipe_button)
+	var selected_effects: PackedStringArray = []
+	for module in modules:
+		selected_effects.append(str(Career.BUILD_MODULES[kind][module].effect))
+	var effect_label := _catalog_label(" ".join(selected_effects) if not selected_effects.is_empty() else str(Career.BUILDINGS[kind].effect))
+	effect_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	plan_edit_controls.add_child(effect_label)
+	var advanced := _button("Hide custom options" if plan_advanced else "Custom fittings & appearance")
+	advanced.pressed.connect(func() -> void:
+		plan_advanced = not plan_advanced
+		_refresh_build_plan_editor()
+	)
+	plan_edit_controls.add_child(advanced)
+	if plan_advanced:
+		_fill_plan_custom_options(kind,modules)
+	var cost := career.building_quote(kind,modules)
+	var unlocked: bool = career.level() >= int(Career.BUILDINGS[kind].level)
+	var room := _first_free_build_slot() >= 0
+	var ready: bool = unlocked and room and career.coins >= cost and career.builders_available() > 0
+	plan_place_button.disabled = not ready
+	plan_place_button.text = "Save & place · %d" % cost
+	var reason := "Reach farm level %d to place." % int(Career.BUILDINGS[kind].level) if not unlocked else ("Yard full." if not room else ("Builders busy." if career.builders_available() == 0 else ("Need %d more coins." % (cost-career.coins) if career.coins < cost else "Choose a spot on the farm.")))
+	plan_edit_status.text = "Build: %d coins · %s Saving is free." % [cost,reason]
+	if not focus_id.is_empty():
+		var focused := plan_edit_controls.find_child(focus_id,true,false) as Button
+		if focused != null and not focused.disabled:
+			focused.grab_focus()
+
+func _fill_plan_custom_options(kind: String, modules: Array) -> void:
 	plan_edit_controls.add_child(_catalog_label("Fittings · %d/%d" % [modules.size(),Career.MAX_BUILD_MODULES]))
 	plan_edit_controls.add_child(_catalog_label(_fitting_sides_label(kind,modules)))
 	var fittings := HFlowContainer.new()
@@ -6004,18 +6064,6 @@ func _refresh_build_plan_editor(focus_id: String = "") -> void:
 		_refresh_build_plan_editor("RotatePlan")
 	)
 	finishes.add_child(rotate)
-	var cost := career.building_quote(kind,modules)
-	var unlocked: bool = career.level() >= int(Career.BUILDINGS[kind].level)
-	var room := _first_free_build_slot() >= 0
-	var ready: bool = unlocked and room and career.coins >= cost and career.builders_available() > 0
-	plan_place_button.disabled = not ready
-	plan_place_button.text = "Save & place · %d" % cost
-	var reason := "Reach farm level %d to place." % int(Career.BUILDINGS[kind].level) if not unlocked else ("Yard full." if not room else ("Builders busy." if career.builders_available() == 0 else ("Need %d more coins." % (cost-career.coins) if career.coins < cost else "Choose a spot on the farm.")))
-	plan_edit_status.text = "Build: %d coins · %s Saving is free." % [cost,reason]
-	if not focus_id.is_empty():
-		var focused := plan_edit_controls.find_child(focus_id,true,false) as Button
-		if focused != null and not focused.disabled:
-			focused.grab_focus()
 
 func _save_build_plan_draft(place: bool = false) -> void:
 	var kind := str(plan_draft.kind)
