@@ -365,6 +365,10 @@ var plan_draft: Dictionary = {}
 var plan_advanced := false
 var plan_preview_view: SubViewport
 var plan_preview_root: Node3D
+var plan_world_preview: Node3D
+var plan_old_focus: Vector3
+var plan_old_zoom := 1.0
+var plan_old_hud: Array[bool] = []
 var plan_edit_controls: VBoxContainer
 var plan_edit_status: Label
 var plan_place_button: Button
@@ -3371,6 +3375,8 @@ func _apply_layout() -> void:
 	if is_instance_valid(overlay):
 		overlay.anchor_left = 0.025 if portrait else (0.06 if panel_is_workshop else 0.18)
 		overlay.anchor_right = 0.975 if portrait else (0.94 if panel_is_workshop else 0.82)
+		if is_instance_valid(plan_world_preview):
+			_layout_plan_world_preview()
 	if is_instance_valid(workshop_columns) and panel_is_workshop:
 		workshop_columns.columns = 1 if portrait else 2
 	_update_hud()
@@ -6475,56 +6481,73 @@ func _open_build_plan_editor(index: int, target: int = -1, initial_kind: String 
 	plan_draft = career.build_plans[index].duplicate(true) if index >= 0 else {"name":"","kind":kind,"modules":[],"paint":"original","rotation":0}
 	overlay.anchor_left = 0.025 if portrait else 0.10
 	overlay.anchor_right = 0.975 if portrait else 0.90
-	var picture := TextureRect.new()
-	picture.custom_minimum_size = Vector2(0,140 if portrait else 170)
-	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# Keep the model visible while the controls scroll.
-	var layout := overlay.get_child(0) as VBoxContainer
-	if portrait:
-		layout.add_child(picture)
-		layout.move_child(picture,1)
+	if position is Vector2:
+		# Design in context at the chosen yard spot, using the farm's existing
+		# renderer and lighting instead of allocating a second 3D viewport.
+		plan_old_focus = farm_focus
+		plan_old_zoom = farm_zoom
+		plan_old_hud = [top_panel.visible,level_progress.visible,bottom_panel.visible]
+		top_panel.hide()
+		level_progress.hide()
+		bottom_panel.hide()
+		plan_world_preview = Node3D.new()
+		plan_world_preview.position = _yard_world(position)
+		placement_root.add_child(plan_world_preview)
+		plan_preview_root = plan_world_preview
+		plan_preview_view = null
+		shade.color = Color(0.06,0.12,0.08,0.10)
+		_layout_plan_world_preview()
 	else:
-		var scroll := overlay_body.get_parent() as ScrollContainer
-		var editor_row := HBoxContainer.new()
-		editor_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		editor_row.add_theme_constant_override("separation",16)
-		layout.add_child(editor_row)
-		layout.move_child(editor_row,1)
-		scroll.reparent(editor_row)
-		scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		picture.custom_minimum_size = Vector2(270,190)
-		editor_row.add_child(picture)
-		editor_row.move_child(picture,0)
-	plan_preview_view = SubViewport.new()
-	plan_preview_view.size = Vector2i(320,180)
-	plan_preview_view.own_world_3d = true
-	plan_preview_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	picture.add_child(plan_preview_view)
-	picture.texture = plan_preview_view.get_texture()
-	var world := WorldEnvironment.new()
-	var environment := Environment.new()
-	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color("#dce5c5")
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color("#e5ebdc")
-	environment.ambient_light_energy = 0.75
-	world.environment = environment
-	plan_preview_view.add_child(world)
-	var light := DirectionalLight3D.new()
-	light.rotation_degrees = Vector3(-48,-35,0)
-	light.light_energy = 0.9
-	plan_preview_view.add_child(light)
-	var view_camera := Camera3D.new()
-	view_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	view_camera.size = 3.1
-	view_camera.position = Vector3(3,2.8,4)
-	plan_preview_view.add_child(view_camera)
-	view_camera.look_at(Vector3(0,0.65,0))
-	view_camera.current = true
-	plan_preview_root = Node3D.new()
-	plan_preview_view.add_child(plan_preview_root)
+		var picture := TextureRect.new()
+		picture.custom_minimum_size = Vector2(0,140 if portrait else 170)
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		# Keep the model visible while the controls scroll.
+		var layout := overlay.get_child(0) as VBoxContainer
+		if portrait:
+			layout.add_child(picture)
+			layout.move_child(picture,1)
+		else:
+			var scroll := overlay_body.get_parent() as ScrollContainer
+			var editor_row := HBoxContainer.new()
+			editor_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			editor_row.add_theme_constant_override("separation",16)
+			layout.add_child(editor_row)
+			layout.move_child(editor_row,1)
+			scroll.reparent(editor_row)
+			scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			picture.custom_minimum_size = Vector2(270,190)
+			editor_row.add_child(picture)
+			editor_row.move_child(picture,0)
+		plan_preview_view = SubViewport.new()
+		plan_preview_view.size = Vector2i(320,180)
+		plan_preview_view.own_world_3d = true
+		plan_preview_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		picture.add_child(plan_preview_view)
+		picture.texture = plan_preview_view.get_texture()
+		var world := WorldEnvironment.new()
+		var environment := Environment.new()
+		environment.background_mode = Environment.BG_COLOR
+		environment.background_color = Color("#dce5c5")
+		environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		environment.ambient_light_color = Color("#e5ebdc")
+		environment.ambient_light_energy = 0.75
+		world.environment = environment
+		plan_preview_view.add_child(world)
+		var light := DirectionalLight3D.new()
+		light.rotation_degrees = Vector3(-48,-35,0)
+		light.light_energy = 0.9
+		plan_preview_view.add_child(light)
+		var view_camera := Camera3D.new()
+		view_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+		view_camera.size = 3.1
+		view_camera.position = Vector3(3,2.8,4)
+		plan_preview_view.add_child(view_camera)
+		view_camera.look_at(Vector3(0,0.65,0))
+		view_camera.current = true
+		plan_preview_root = Node3D.new()
+		plan_preview_view.add_child(plan_preview_root)
 	var name_field := LineEdit.new()
 	name_field.placeholder_text = "Plan name (optional for new plans)"
 	name_field.max_length = 32
@@ -6562,6 +6585,22 @@ func _open_build_plan_editor(index: int, target: int = -1, initial_kind: String 
 	footer.add_child(back)
 	_refresh_build_plan_editor()
 
+## Frame the real yard beside the editor. The same preview stays in place as
+## fittings and paint change, including after an orientation change.
+func _layout_plan_world_preview() -> void:
+	if not is_instance_valid(plan_world_preview) or not is_instance_valid(overlay) or not plan_edit_position is Vector2:
+		return
+	overlay.anchor_left = 0.025 if portrait else 0.48
+	overlay.anchor_right = 0.975 if portrait else 0.985
+	overlay.anchor_top = 0.46 if portrait else 0.10
+	overlay.anchor_bottom = 0.97
+	farm_zoom = 0.65
+	var point := _yard_world(plan_edit_position)
+	var toward := Vector3(10,0,18).normalized()
+	var right := Vector3(18,0,-10).normalized()
+	farm_focus = point + (toward*0.20 if portrait else right*0.26)*farm_camera_size*farm_zoom
+	_apply_farm_camera()
+
 ## Ready-to-use fitting combinations; players can still edit every fitting.
 func _building_recipes(kind: String) -> Array[Dictionary]:
 	var recipes: Array[Dictionary] = [{"name":"Basic","modules":[]}]
@@ -6580,27 +6619,37 @@ func _refresh_build_plan_editor(focus_id: String = "") -> void:
 	var kind := str(plan_draft.kind)
 	var modules: Array = plan_draft.modules
 	_clear(plan_preview_root)
+	if is_instance_valid(plan_world_preview):
+		var clear := career.yard_position_valid(plan_edit_position,int(plan_draft.rotation))
+		_yard_marker(plan_world_preview,Vector3.ZERO,"selected" if clear else "invalid",true,int(plan_draft.rotation))
 	var model := Buildings.create(kind,str(plan_draft.paint),1)
 	_add_build_fittings(model,{"kind":kind,"modules":modules})
 	model.rotation.y = int(plan_draft.rotation)*PI/2.0
 	plan_preview_root.add_child(model)
-	plan_preview_view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	if is_instance_valid(plan_preview_view):
+		plan_preview_view.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_clear(plan_edit_controls)
 	plan_edit_controls.add_child(_catalog_label("Building type"))
 	var types := GridContainer.new()
-	types.columns = 2 if portrait else 4
+	types.columns = 2 if portrait or is_instance_valid(plan_world_preview) else 4
 	types.add_theme_constant_override("h_separation",6)
 	plan_edit_controls.add_child(types)
 	for type in Career.BUILDINGS:
 		var tile := PanelContainer.new()
 		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tile.add_theme_stylebox_override("panel",_style(Color("#edc45e") if type == kind else Color("#e5e9d6"),10))
+		var tile_style := _style(Color("#edc45e") if type == kind else Color("#e5e9d6"),10)
+		if is_instance_valid(plan_world_preview):
+			tile_style.content_margin_left = 5
+			tile_style.content_margin_right = 5
+			tile_style.content_margin_top = 4
+			tile_style.content_margin_bottom = 4
+		tile.add_theme_stylebox_override("panel",tile_style)
 		types.add_child(tile)
-		var card := VBoxContainer.new()
+		var card: Container = HBoxContainer.new() if is_instance_valid(plan_world_preview) else VBoxContainer.new()
 		tile.add_child(card)
 		var picture := TextureRect.new()
 		picture.texture = load("res://assets/build-%s.png" % type) as Texture2D
-		picture.custom_minimum_size.y = 42 if portrait else 56
+		picture.custom_minimum_size = Vector2(44,44) if is_instance_valid(plan_world_preview) else Vector2(0,42 if portrait else 56)
 		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		card.add_child(picture)
@@ -6614,10 +6663,14 @@ func _refresh_build_plan_editor(focus_id: String = "") -> void:
 			_refresh_build_plan_editor("Type_" + str(type))
 		)
 		_picture_selects(picture,choice)
-		card.add_child(choice)
+		var info: Container = VBoxContainer.new() if is_instance_valid(plan_world_preview) else card
+		if info != card:
+			info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			card.add_child(info)
+		info.add_child(choice)
 		var price := _catalog_label("%d coins" % int(Career.BUILDINGS[type].cost) if career.level() >= int(Career.BUILDINGS[type].level) else "Level %d" % int(Career.BUILDINGS[type].level))
 		price.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		card.add_child(price)
+		info.add_child(price)
 	_fill_plan_fittings(kind,modules)
 	var selected_effects: PackedStringArray = []
 	for module in modules:
@@ -10759,7 +10812,24 @@ func _fill_snap_controls() -> void:
 	)
 	row.add_child(attach)
 
+func _close_plan_world_preview() -> void:
+	if not is_instance_valid(plan_world_preview):
+		return
+	plan_world_preview.get_parent().remove_child(plan_world_preview)
+	plan_world_preview.queue_free()
+	plan_world_preview = null
+	plan_preview_root = null
+	farm_focus = plan_old_focus
+	farm_zoom = plan_old_zoom
+	if plan_old_hud.size() == 3:
+		top_panel.visible = plan_old_hud[0]
+		level_progress.visible = plan_old_hud[1]
+		bottom_panel.visible = plan_old_hud[2]
+	plan_old_hud.clear()
+	_apply_farm_camera()
+
 func _close_workshop() -> void:
+	_close_plan_world_preview()
 	blend_panel_open = false
 	blend_job_labels.clear()
 	_close_build_editor()
