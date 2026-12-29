@@ -372,7 +372,11 @@ var build_parts: Array = []
 var build_part_buttons: Array[Button] = []
 var build_part_tip := ""
 var placement_custom := false
+var placement_pad_edit := false
 var placement_details: VBoxContainer
+var placement_drawer: PanelContainer
+var placement_drawer_title: Label
+var placement_tints: Dictionary = {}
 var placement_toggle: Button
 
 func _ready() -> void:
@@ -2694,7 +2698,9 @@ func _apply_layout() -> void:
 	if more_button.get_parent() != more_parent:
 		more_button.reparent(more_parent)
 	if is_instance_valid(build_ui):
-		build_ui.offset_top = (-380 if portrait else -320) if placement_custom else (-150 if portrait else -130)
+		build_ui.offset_top = -150 if portrait else -130
+	if is_instance_valid(placement_drawer):
+		_fit_placement_drawer()
 	if is_instance_valid(overlay):
 		overlay.anchor_left = 0.025 if portrait else (0.06 if panel_is_workshop else 0.18)
 		overlay.anchor_right = 0.975 if portrait else (0.94 if panel_is_workshop else 0.82)
@@ -2876,6 +2882,10 @@ func _process(delta: float) -> void:
 	if hud_fit_tick >= 0.2:
 		hud_fit_tick = 0.0
 		_fit_farm_hud()
+		if is_instance_valid(placement_drawer) and is_instance_valid(build_ui):
+			var bottom := build_ui.offset_top - 8.0
+			if not is_equal_approx(placement_drawer.offset_bottom,bottom):
+				placement_drawer.offset_bottom = bottom
 	_update_plot_quick_button()
 	_update_building_quick_button()
 	for rotor in production_rotors:
@@ -5157,6 +5167,8 @@ func _open_plan_name(default_name: String, save_action: Callable, placement: boo
 		return
 	if placement and is_instance_valid(build_ui):
 		build_ui.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
+		if is_instance_valid(placement_drawer):
+			placement_drawer.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
 	overlay.anchor_top = 0.35 if portrait else 0.25
 	overlay.anchor_bottom = 0.78 if portrait else 0.72
 	overlay_body.add_child(_catalog_label("Enter a name for this building, or leave it blank for the default." if naming else "Save the parts, finish and rotation for another build. Copies cost the normal build price."))
@@ -5497,12 +5509,13 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			_focus_build_position()
 	bottom_panel.hide()
 	build_ui = PanelContainer.new()
+	build_ui.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	build_ui.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
 	build_ui.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	build_ui.offset_left = 14
 	build_ui.offset_right = -14
 	build_ui.offset_bottom = -12
-	build_ui.offset_top = (-380 if portrait else -320) if placement_custom else (-150 if portrait else -130)
+	build_ui.offset_top = -150 if portrait else -130
 	hud.add_child(build_ui)
 	var column := VBoxContainer.new()
 	build_ui.add_child(column)
@@ -5526,6 +5539,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	title_row.add_child(rotate_preview)
 	placement_toggle = _button("Customize")
 	_compact_button(placement_toggle)
+	placement_toggle.tooltip_text = "Design fittings · D / right shoulder"
 	placement_toggle.visible = not moving
 	placement_toggle.pressed.connect(func() -> void:
 		_set_placement_custom(not placement_custom)
@@ -5571,10 +5585,22 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	var cancel := _button("Cancel")
 	cancel.pressed.connect(_end_placement)
 	confirm_row.add_child(cancel)
+	placement_drawer = PanelContainer.new()
+	placement_drawer.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
+	hud.add_child(placement_drawer)
+	_fit_placement_drawer()
+	var drawer_layout := VBoxContainer.new()
+	placement_drawer.add_child(drawer_layout)
+	placement_drawer_title = _catalog_label("Fittings · 0/%d" % Career.MAX_BUILD_MODULES)
+	drawer_layout.add_child(placement_drawer_title)
+	var drawer_scroll := ScrollContainer.new()
+	drawer_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	drawer_layout.add_child(drawer_scroll)
 	placement_details = VBoxContainer.new()
-	column.add_child(placement_details)
+	placement_details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	drawer_scroll.add_child(placement_details)
 	if not moving:
-		var preset_row := HBoxContainer.new()
+		var preset_row := HFlowContainer.new()
 		placement_details.add_child(preset_row)
 		var suggested := _button("Suggested parts")
 		suggested.tooltip_text = "Choose affordable parts for this building. You can change each part below."
@@ -5596,7 +5622,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			_sync_placement_parts()
 		)
 		preset_row.add_child(basic)
-		var parts_row := HFlowContainer.new()
+		var parts_row := VBoxContainer.new()
 		placement_details.add_child(parts_row)
 		for module in Career.BUILD_MODULES[kind]:
 			var spec: Dictionary = Career.BUILD_MODULES[kind][module]
@@ -5604,8 +5630,8 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			_fitting_icon(part,str(module))
 			part.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			part.add_theme_font_size_override("font_size",15)
-			part.add_theme_stylebox_override("pressed",_style(Color("#b9ce91"),12))
-			part.add_theme_stylebox_override("hover_pressed",_style(Color("#c7d99f"),12))
+			part.add_theme_stylebox_override("pressed",_style(Color("#edc45e"),12))
+			part.add_theme_stylebox_override("hover_pressed",_style(Color("#f0d17d"),12))
 			part.add_theme_color_override("font_pressed_color",Color("#203829"))
 			part.add_theme_color_override("font_hover_pressed_color",Color("#203829"))
 			part.tooltip_text = str(spec.effect)
@@ -5623,7 +5649,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			parts_row.add_child(part)
 			build_part_buttons.append(part)
 		_sync_placement_parts()
-	var details_row := HBoxContainer.new()
+	var details_row := VBoxContainer.new()
 	placement_details.add_child(details_row)
 	var paint := OptionButton.new()
 	paint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -5678,6 +5704,8 @@ func _rotate_placement() -> void:
 	_draw_placement()
 
 func _sync_placement_parts() -> void:
+	if is_instance_valid(placement_drawer_title):
+		placement_drawer_title.text = "Fittings · %d/%d" % [build_parts.size(),Career.MAX_BUILD_MODULES]
 	var modules: Array = Career.BUILD_MODULES[build_kind].keys()
 	for i in range(mini(modules.size(),build_part_buttons.size())):
 		var button := build_part_buttons[i]
@@ -5687,13 +5715,40 @@ func _sync_placement_parts() -> void:
 	build_part_tip = str(Career.BUILD_MODULES[build_kind][build_parts.back()].effect) if not build_parts.is_empty() else ""
 	_draw_placement()
 
+func _fit_placement_drawer() -> void:
+	placement_drawer.anchor_left = 0.025 if portrait else 0.69
+	placement_drawer.anchor_right = 0.975 if portrait else 0.985
+	placement_drawer.anchor_top = 0.46 if portrait else 0.13
+	placement_drawer.anchor_bottom = 1.0
+	placement_drawer.offset_bottom = build_ui.offset_top - 8.0
+	placement_drawer.offset_left = 0
+	placement_drawer.offset_right = 0
+
 func _set_placement_custom(enabled: bool) -> void:
 	placement_custom = enabled
-	placement_details.visible = enabled
+	if not enabled:
+		placement_pad_edit = false
+	placement_drawer.visible = enabled
 	placement_toggle.text = "Hide design" if enabled else "Design"
-	build_ui.offset_top = (-380 if portrait else -320) if enabled else (-150 if portrait else -130)
+	if enabled:
+		_focus_build_position()
 	if not enabled and not build_moving:
 		placement_toggle.grab_focus()
+
+## Give the drawer normal UI focus while a controller is editing fittings.
+func _focus_placement_drawer() -> void:
+	if build_moving:
+		return
+	if placement_pad_edit:
+		_set_placement_custom(false)
+		if not build_confirm.disabled:
+			build_confirm.grab_focus()
+		return
+	_set_placement_custom(true)
+	placement_pad_edit = true
+	var first := _find_page_button(placement_details,"")
+	if first != null:
+		first.grab_focus()
 
 ## Cycle physical positions independently of the building's save slot.
 func _cycle_placement() -> void:
@@ -5748,6 +5803,23 @@ func _focus_build_position() -> void:
 	if screen_position.x < 30 or screen_position.x > viewport_size.x - 30 or screen_position.y < 90 or screen_position.y > viewport_size.y - 210:
 		farm_focus = Vector3(build_position.x * 0.5,0,build_position.y * 0.7)
 		_apply_farm_camera()
+	if placement_custom and is_instance_valid(placement_drawer) and placement_drawer.visible:
+		var point := _yard_world(build_position)
+		var screen := camera.unproject_position(point)
+		var axis := Vector3.ZERO
+		var shift := 0.0
+		if portrait and screen.y > viewport_size.y*0.39:
+			axis = Vector3(camera.global_basis.z.x,0,camera.global_basis.z.z).normalized()
+			var pixels := camera.unproject_position(point+axis).y-screen.y
+			if pixels > 0:
+				shift = (screen.y-viewport_size.y*0.39)/pixels
+		elif not portrait and screen.x > viewport_size.x*0.63:
+			axis = Vector3(camera.global_basis.x.x,0,camera.global_basis.x.z).normalized()
+			var pixels := camera.unproject_position(point+axis).x-screen.x
+			if pixels > 0:
+				shift = (screen.x-viewport_size.x*0.55)/pixels
+		if shift > 0:
+			_move_farm_focus(axis*shift)
 
 ## A single cached mesh shows the half-unit placement grid.
 func _draw_yard_grid(parent: Node3D) -> void:
@@ -5784,6 +5856,20 @@ func _draw_placement() -> void:
 		placement_marker = Node3D.new()
 		placement_root.add_child(placement_marker)
 		_yard_marker(placement_marker,Vector3.ZERO,"selected",false)
+		var footprint := MeshInstance3D.new()
+		var plane := PlaneMesh.new()
+		plane.size = Vector2(1.96,1.70)
+		footprint.mesh = plane
+		footprint.position.y = 0.025
+		footprint.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		placement_marker.add_child(footprint)
+		for state in ["selected","invalid"]:
+			if not placement_tints.has(state):
+				var tint := StandardMaterial3D.new()
+				tint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				tint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				tint.albedo_color = Color(0.53,0.82,0.32,0.30) if state == "selected" else Color(0.9,0.22,0.12,0.38)
+				placement_tints[state] = tint
 	var valid := career.yard_position_valid(build_position,build_rotation,build_source_slot if build_moving else -1)
 	if is_instance_valid(build_undo):
 		build_undo.visible = not build_position_history.is_empty()
@@ -5802,7 +5888,7 @@ func _draw_placement() -> void:
 	elif not build_parts.is_empty() and not build_moving:
 		build_hint.text = "Parts %d/%d · %s" % [build_parts.size(),Career.MAX_BUILD_MODULES,build_part_tip]
 	else:
-		build_hint.text = "Tap or drag to move · Arrows / D-pad for small steps. Press Place when ready."
+		build_hint.text = "Drag to position · Arrows / D-pad for small steps."
 	if valid and build_kind in ["workshop","silo"]:
 		var neighbor := career.logistics_neighbor(build_kind,build_position,build_source_slot if build_moving else -1)
 		build_hint.text += "\nTransfer route linked · saves 1 coin per crate." if neighbor >= 0 else "\nPlace near a workshop or silo to save processing coins."
@@ -5810,6 +5896,7 @@ func _draw_placement() -> void:
 	placement_marker.rotation.y = float(build_rotation)*PI/2.0
 	var marker := placement_marker.get_child(0) as MeshInstance3D
 	marker.material_override = yard_mark_materials["selected" if valid else "invalid"]
+	(placement_marker.get_child(1) as MeshInstance3D).material_override = placement_tints["selected" if valid else "invalid"]
 	# Keep the building visible while blocked so it can be dragged back.
 	var index := career._building_at(build_kind,build_source_slot) if build_moving else -1
 	var scaffold := index >= 0 and int(career.buildings[index].get("days_left",0)) > 0
@@ -5843,6 +5930,7 @@ func _end_placement(note: String = "Placement cancelled.") -> void:
 		if is_instance_valid(project_bars.get(build_source_slot)):
 			project_bars[build_source_slot].get_parent().show()
 	dragging_preview = false
+	placement_pad_edit = false
 	build_position_history.clear()
 	build_undo = null
 	preview_touch = -1
@@ -5864,6 +5952,9 @@ func _end_placement(note: String = "Placement cancelled.") -> void:
 	if is_instance_valid(build_ui):
 		build_ui.queue_free()
 		build_ui = null
+	if is_instance_valid(placement_drawer):
+		placement_drawer.queue_free()
+		placement_drawer = null
 	bottom_panel.show()
 	_refresh(note)
 	build_button.grab_focus()
@@ -8479,6 +8570,8 @@ func _close_workshop() -> void:
 		bottom_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
 	if is_instance_valid(build_ui):
 		build_ui.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
+	if is_instance_valid(placement_drawer):
+		placement_drawer.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
 	if is_instance_valid(focus_return) and focus_return.is_visible_in_tree() and focus_return.get_focus_mode_with_override() != Control.FOCUS_NONE:
 		focus_return.grab_focus()
 	focus_return = null
@@ -8494,6 +8587,22 @@ func _farm_shortcut(event: InputEvent) -> bool:
 		controller_device = event.device
 	if is_instance_valid(overlay) or not pending_hint.is_empty() or driving:
 		return false
+	if not build_kind.is_empty() and not build_moving:
+		if event is InputEventJoypadButton and event.pressed:
+			if event.button_index == JOY_BUTTON_RIGHT_SHOULDER or (placement_pad_edit and event.button_index == JOY_BUTTON_B):
+				_focus_placement_drawer()
+				return true
+			if placement_pad_edit:
+				return false
+		if event is InputEventKey and event.pressed and not event.echo and not event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed:
+			if event.keycode == KEY_D:
+				_focus_placement_drawer()
+				return true
+			if placement_pad_edit:
+				if event.keycode == KEY_ESCAPE:
+					_focus_placement_drawer()
+					return true
+				return false
 	if not build_kind.is_empty() and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_Z and (event.ctrl_pressed or event.meta_pressed):
 		_undo_build_position()
 		return true

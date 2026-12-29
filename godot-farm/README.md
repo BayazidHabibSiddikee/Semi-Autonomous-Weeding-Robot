@@ -28,7 +28,12 @@ Build opens the visual catalog directly, with a link to Rover studio. From level
 select a structure to preview it in an available spot.
 Tap a marked empty yard pad to choose what to build there instead. In placement,
 choose up to two different parts to preview them on the building and include
-their prices in the total. Tap a spot or use Next spot, rotate, then confirm the cost. Parts
+their prices in the total. The design drawer scrolls independently; on phones
+the upper farm view stays available for dragging. The preview marks clear
+and blocked footprints in green and red. Tap a spot or use Next spot, rotate,
+then confirm the cost. During placement, press D or the right shoulder button
+to focus the fittings drawer. Use the directional controls to browse and
+confirm to select; press D, the right shoulder, or cancel to return to placement. Parts
 activate when construction finishes. Canceling a project refunds the full
 payment, including the part. Manage buildings
 opens upgrades, parts, moves and sales.
