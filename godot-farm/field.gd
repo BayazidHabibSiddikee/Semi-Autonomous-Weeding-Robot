@@ -207,6 +207,11 @@ var project_poll := 0.0
 var catalog_open := false
 var project_tags: Dictionary = {}
 var catalog_project_tags: Dictionary = {}
+var catalog_rush_buttons: Dictionary = {}
+var project_notice: PanelContainer
+var project_notice_label: Label
+var project_notice_slots: Array[int] = []
+var project_notice_time := 0.0
 var catalog_focus := -1
 var catalog_target := -1
 var catalog_manage := false
@@ -252,6 +257,8 @@ func _ready() -> void:
 	feedback_particle.rings = 3
 	add_child(feedback_root)
 	_create_hud()
+	if not career.completed_on_load.is_empty():
+		_queue_project_notice(career.completed_on_load)
 	get_window().size_changed.connect(_apply_layout)
 	_apply_layout()
 	_select_plot(selected)
@@ -1023,6 +1030,70 @@ func _create_hud() -> void:
 	more_button = _button("More")
 	more_button.pressed.connect(_open_more)
 	buttons.add_child(more_button)
+	_create_project_notice()
+
+func _create_project_notice() -> void:
+	project_notice = PanelContainer.new()
+	project_notice.add_theme_stylebox_override("panel",_style(Color("#243c30"),12))
+	project_notice.anchor_top = 0
+	project_notice.anchor_bottom = 0
+	project_notice.offset_top = 80
+	project_notice.offset_bottom = 140
+	hud.add_child(project_notice)
+	var row := HBoxContainer.new()
+	project_notice.add_child(row)
+	project_notice_label = Label.new()
+	project_notice_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	project_notice_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	project_notice_label.add_theme_color_override("font_color",Color("#fff1c6"))
+	row.add_child(project_notice_label)
+	var view := _button("View")
+	view.pressed.connect(_view_completed_projects)
+	row.add_child(view)
+	var dismiss := _button("×")
+	dismiss.pressed.connect(func() -> void:
+		project_notice_slots.clear()
+		project_notice.hide()
+	)
+	row.add_child(dismiss)
+	project_notice.hide()
+
+func _queue_project_notice(slots: Array[int]) -> void:
+	for slot in slots:
+		if not slot in project_notice_slots:
+			project_notice_slots.append(slot)
+	if project_notice_slots.is_empty():
+		return
+	var index := career.slot_building(project_notice_slots[0])
+	if project_notice_slots.size() == 1 and index >= 0:
+		var kind := str(career.buildings[index].kind)
+		project_notice_label.text = "%s ready · Spot %d" % [Career.BUILDINGS[kind].name,project_notice_slots[0]+1]
+	else:
+		project_notice_label.text = "%d buildings ready" % project_notice_slots.size()
+	project_notice_time = 12.0
+
+func _view_completed_projects() -> void:
+	var slots := project_notice_slots.duplicate()
+	project_notice_slots.clear()
+	project_notice.hide()
+	if slots.size() == 1 and career.slot_building(slots[0]) >= 0:
+		_open_build_catalog(slots[0])
+	elif not slots.is_empty():
+		_open_build_catalog()
+		if catalog_open:
+			catalog_manage = true
+			_fill_build_catalog()
+
+func _tick_project_notice(delta: float) -> void:
+	if not is_instance_valid(project_notice):
+		return
+	var visible_now := not project_notice_slots.is_empty() and not is_instance_valid(overlay) and not driving and not farm_working and build_kind.is_empty()
+	project_notice.visible = visible_now
+	if visible_now:
+		project_notice_time -= delta
+		if project_notice_time <= 0:
+			project_notice_slots.clear()
+			project_notice.hide()
 
 ## Cycle only usable land. Locked plots can still be tapped in the world.
 func _cycle_open_plot(step: int = 1) -> void:
@@ -1259,6 +1330,11 @@ func _apply_layout() -> void:
 	var ratio := dimensions.x / maxf(1.0,dimensions.y)
 	var is_portrait := ratio < 1.05
 	portrait = is_portrait
+	if is_instance_valid(project_notice):
+		project_notice.anchor_left = 0.0 if portrait else 0.5
+		project_notice.anchor_right = 1.0 if portrait else 0.5
+		project_notice.offset_left = 14 if portrait else -220
+		project_notice.offset_right = -14 if portrait else 220
 	office_button.text = "Office" if portrait else "Farm office"
 	var scale_size := Vector2i(540,900) if portrait else Vector2i(1024,640)
 	if window.content_scale_size != scale_size:
@@ -1356,10 +1432,21 @@ func _process(delta: float) -> void:
 	project_poll += delta
 	if project_poll >= 1.0:
 		project_poll = 0.0
+		var pending: Array[int] = []
+		for building in career.buildings:
+			if int(building.get("days_left",0)) > 0:
+				pending.append(int(building.slot))
 		var changed: int = career.sync_projects()
 		if changed > 0:
+			var finished: Array[int] = []
+			for slot in pending:
+				var index := career.slot_building(slot)
+				if index >= 0 and int(career.buildings[index].get("days_left",0)) == 0:
+					finished.append(slot)
+			if not finished.is_empty():
+				_queue_project_notice(finished)
 			career.save_game()
-			_refresh("Building work progressed.")
+			_refresh()
 			if catalog_open and is_instance_valid(overlay_body):
 				_fill_build_catalog()
 		for slot in project_tags:
@@ -1370,6 +1457,11 @@ func _process(delta: float) -> void:
 			var tag: Label = catalog_project_tags[slot]
 			if is_instance_valid(tag) and not tag.is_queued_for_deletion():
 				tag.text = str(tag.get_meta("prefix")) + _project_clock(int(slot))
+		for slot in catalog_rush_buttons:
+			var button: Button = catalog_rush_buttons[slot]
+			if is_instance_valid(button) and not button.is_queued_for_deletion():
+				_update_rush_button(button,int(slot))
+	_tick_project_notice(delta)
 	if OS.has_feature("web"):
 		web_command_poll += delta
 		if web_command_poll >= 0.3:
@@ -2333,6 +2425,7 @@ func _fill_build_overview() -> void:
 
 func _fill_build_catalog() -> void:
 	catalog_project_tags.clear()
+	catalog_rush_buttons.clear()
 	_clear(overlay_body)
 	if catalog_target >= 0:
 		_fill_build_picker()
@@ -2362,18 +2455,10 @@ func _fill_build_catalog() -> void:
 			projects = true
 	if projects:
 		var progress := Label.new()
-		progress.text = "Buildings finish automatically. Advance the day to speed them up; upkeep applies."
+		progress.text = "Buildings finish automatically. Finish a project with coins if you need it sooner."
 		progress.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		progress.add_theme_color_override("font_color",Color("#536444"))
 		overlay_body.add_child(progress)
-		var advance := _button("Advance day · %d upkeep" % career.upkeep_today())
-		advance.pressed.connect(func() -> void:
-			var note: String = career.advance_day()
-			career.save_game()
-			_refresh(note)
-			_fill_build_catalog()
-		)
-		overlay_body.add_child(advance)
 	for kind in Career.BUILDINGS:
 		var spec: Dictionary = Career.BUILDINGS[kind]
 		var slots: Array[int] = []
@@ -2414,6 +2499,17 @@ func _fill_build_catalog() -> void:
 			)
 			row.add_child(move)
 			if days > 0:
+				var rush := _button("Finish now")
+				rush.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+				_update_rush_button(rush,slot)
+				catalog_rush_buttons[slot] = rush
+				rush.pressed.connect(func() -> void:
+					var note: String = career.rush_project(slot,int(rush.get_meta("cost")))
+					career.save_game()
+					_refresh(note)
+					_fill_build_catalog()
+				)
+				row.add_child(rush)
 				var cancel := _button("Cancel · refund")
 				cancel.pressed.connect(func() -> void:
 					var note: String = career.cancel_project(slot)
@@ -2461,6 +2557,12 @@ func _fill_build_catalog() -> void:
 				confirm.popup_centered()
 			)
 			row.add_child(sell)
+
+func _update_rush_button(button: Button, slot: int) -> void:
+	var cost := career.project_rush_cost(slot)
+	button.set_meta("cost",cost)
+	button.text = "Finish now · %d coins" % cost
+	button.disabled = career.coins < cost
 
 func _open_build_customization(slot: int) -> void:
 	if career.slot_building(slot) < 0 or not _open_panel("Customize building"):
@@ -4524,6 +4626,7 @@ func _fill_snap_controls() -> void:
 func _close_workshop() -> void:
 	catalog_open = false
 	catalog_project_tags.clear()
+	catalog_rush_buttons.clear()
 	panel_is_workshop = false
 	if is_instance_valid(overlay):
 		hud.remove_child(overlay)

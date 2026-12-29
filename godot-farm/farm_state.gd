@@ -28,6 +28,8 @@ const YARD_EXPANSION_COSTS := [110,180]
 const YARD_EXPANSION_LEVELS := [3,4]
 const BUILD_DAYS := [0,1,2,3]
 const BUILD_SECONDS_PER_DAY := 60
+const RUSH_SECONDS := 30
+const RUSH_COINS := 3
 # Order matches blood/economy/rules.blood.
 const REGIONS := ["Bangladesh","India","Netherlands"]
 const WEATHER_NAMES := ["Clear","Rain","Hot and dry"]
@@ -84,6 +86,7 @@ var yard_expansions := 0
 const MAX_BUILD_MODULES := 2
 const MAX_BUILD_PLANS := 8
 var build_plans: Array = []
+var completed_on_load: Array[int] = []
 
 ## Accept the old single-part save format as well as the current list.
 func building_modules(building: Dictionary) -> Array:
@@ -969,6 +972,24 @@ func project_seconds(slot: int, now: float = -1.0) -> int:
 		now = Time.get_unix_time_from_system()
 	return maxi(0,ceili(float(buildings[index].get("ready_at",now))-now))
 
+func project_rush_cost(slot: int, now: float = -1.0) -> int:
+	return ceili(float(project_seconds(slot,now))/RUSH_SECONDS) * RUSH_COINS
+
+## The player approves a maximum quote; a clock change cannot increase the charge.
+func rush_project(slot: int, approved_cost: int, now: float = -1.0) -> String:
+	var index := slot_building(slot)
+	if index < 0 or int(buildings[index].get("days_left",0)) <= 0:
+		return "No project to finish."
+	var cost := project_rush_cost(slot,now)
+	if cost > approved_cost:
+		return "The finish price changed. Check the new price."
+	if coins < cost:
+		return "Need %d more coins." % (cost-coins)
+	coins -= cost
+	var kind := str(buildings[index].kind)
+	_complete_project(buildings[index])
+	return "%s is ready." % BUILDINGS[kind].name
+
 ## Returns the number of projects whose displayed stage changed.
 func sync_projects(now: float = -1.0) -> int:
 	if now < 0:
@@ -1466,6 +1487,7 @@ func save_game() -> void:
 		push_warning("Could not finish farm save.")
 
 func load_game() -> void:
+	completed_on_load.clear()
 	for path in [SAVE_PATH, SAVE_PATH + ".bak"]:
 		if not FileAccess.file_exists(path):
 			continue
@@ -1637,7 +1659,15 @@ func load_game() -> void:
 		var stored_hints: Variant = data.get("hints",[])
 		if stored_hints is Array:
 			hint_keys = stored_hints.filter(func(key: Variant) -> bool: return key is String and key.length() < 80)
+		var pending_slots: Array[int] = []
+		for building in buildings:
+			if int(building.get("days_left",0)) > 0:
+				pending_slots.append(int(building.slot))
 		var updated_projects := sync_projects(now)
+		for slot in pending_slots:
+			var index := slot_building(slot)
+			if index >= 0 and int(buildings[index].get("days_left",0)) == 0:
+				completed_on_load.append(slot)
 		if expanded_save or migrated_projects or updated_projects > 0:
 			save_game()
 		return
