@@ -39,7 +39,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
   const [pack,setPack]=useState<BlendPack>(starter?.pack ?? (career.blend_pack==='branded'?'branded':'standard'));
   const [label,setLabel]=useState<BlendLabel>(starter?.label ?? cleanBlendLabel(career.blend_label));
   const [notice,setNotice]=useState('');
-  const [receipt,setReceipt]=useState<{name:string;mix:number[];pack:BlendPack;label:BlendLabel;count:number;received:number;fee:number}|null>(null);
+  const [queued,setQueued]=useState<{name:string;mix:number[];pack:BlendPack;label:BlendLabel;count:number}|null>(null);
   const quote=blendQuote(career,mix,pack), lots=career.blend_lots ?? [], recipes=career.blend_recipes ?? [];
   const stock=CROPS.map((_,i)=>blendAvailable(career,i));
   const capacity=quote?Math.max(0,Math.min(12,Math.floor(career.coins/quote.fee),
@@ -52,33 +52,20 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
     setName(title);setMix([...amounts]);setPack(packaging);setLabel(cleanBlendLabel(color));setCount(1);setStep('edit');setPage('make');setNotice('');
   }
   function change(i:number,delta:number) {setMix(old=>old.map((n,k)=>k===i?n+delta:n));}
-  function make(sellNow=false) {
-    let debt=career.debt, received=0;
-    if(sellNow && quote) for(let i=0;i<batches;i++) {
-      const sale=blendSettlement({...career,debt},quote.gross);
-      received+=sale.net;debt-=sale.repayment;
-    }
-    if(onAction({type:'blendMake',name,mix,pack,label,count:batches,sellNow})) {
-      if(sellNow) {
-        if(quickStart && quote) setReceipt({name,mix:[...mix],pack,label,count:batches,received,fee:quote.fee*batches});
-        else {setNotice('Product made and sold.');setStep('choose');}
-        return;
-      }
-      setNotice('Batch made. Sell it from your stock when you are ready.');
-      setPage('stock');setStep('choose');
-      onMade?.();
+  function queue() {
+    if(onAction({type:'blendQueue',name,mix,pack,label,count:batches})) {
+      setQueued({name,mix:[...mix],pack,label,count:batches});onMade?.();
     }
   }
-  if(receipt) return <section className="grid gap-3" aria-label={ft('Sale receipt')}>
+  if(queued) return <section className="grid gap-3" aria-label={ft('Production started')}>
     <div className="flex items-center gap-3 rounded-xl bg-[#e0e8c8] p-3" role="status">
-      <BlendPreview mix={receipt.mix} pack={receipt.pack} label={receipt.label} className="h-24 w-20 shrink-0"/>
-      <div><p className="text-sm font-bold">{ft('Product made and sold')}</p>
-        <h3 className="text-xl font-black">{receipt.name}</h3>
-        <p className="text-sm">{describe(receipt.mix,ft)} · {receipt.count} {ft('batches')}</p></div>
+      <BlendPreview mix={queued.mix} pack={queued.pack} label={queued.label} className="h-24 w-20 shrink-0"/>
+      <div><p className="text-sm font-bold">{ft('Production started')}</p>
+        <h3 className="text-xl font-black">{queued.name}</h3>
+        <p className="text-sm">{describe(queued.mix,ft)} · {queued.count} {ft('batches')}</p></div>
     </div>
-    <p className="rounded-xl bg-[#f4cf71] p-3 font-black">+{receipt.received} {ft('coins')}</p>
-    <p className="text-sm">{ft('After tax and debt repayment.')} {ft('Processing fee')} · {receipt.fee} {ft('coins')}</p>
-    <button className={primary} onClick={()=>{setReceipt(null);setStep('choose');}}>{ft('Make another product')}</button>
+    <p className="text-sm">{ft('Collect the finished batches from your workshop when they are ready.')}</p>
+    <button className={primary} onClick={()=>{setQueued(null);setStep('choose');}}>{ft('Make another product')}</button>
     {onDone && <button className={control} onClick={onDone}>{ft('Return to farm')}</button>}
   </section>;
   return <div className="grid gap-3">
@@ -165,7 +152,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
         <button className={control} disabled={batches>=capacity} onClick={()=>setCount(capacity)}>{ft('Max')}</button>
       </div>}
       {quote && career.coins<quote.fee && <p className="text-sm">{ft('Not enough coins for processing.')}</p>}
-      {lots.length+batches>12 && <p className="text-sm">{ft('Sell now or free storage to keep this batch.')}</p>}
+      {lots.length+batches>12 && <p className="text-sm">{ft('Collect and sell, or free storage before collecting.')}</p>}
       <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">{ft('Save recipe')}</summary>
         <button className={control+' mt-2'} disabled={disabled || !quote || !name.trim()} onClick={()=>{
           if(onAction({type:'blendRecipe',name,mix,pack,label})) setNotice('Recipe saved.');
@@ -174,10 +161,10 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
       <button className={control} onClick={()=>setStep('choose')}>{ft('Back to mixes')}</button>
       <div className="sticky bottom-0 z-10 grid gap-1 rounded-xl border border-[#a9bd83] bg-[#f5f0dc] p-2 shadow-md">
         {quote && <p className="text-sm font-bold">{ft('Sale payout per batch')} · {ft(`${quote.net} coins`)}</p>}
-        <button className={primary} disabled={disabled || !quote || !quote.available || !name.trim() || capacity<1} onClick={()=>make(true)}>
-          {ft('Make and sell')} · {batches} {ft('batches')} · {quote?.fee??0} {ft('coins')}/{ft('batch')}</button>
-        <button className={control} disabled={disabled || !quote || !quote.available || !name.trim() || capacity<1 || lots.length+batches>12} onClick={()=>make()}>
-          {ft('Make for storage')} · {quote?quote.fee*batches:0} {ft('coins')}</button>
+        <button className={primary} disabled={disabled || !quote || !quote.available || !name.trim() || capacity<1 || (career.blend_jobs?.length??0)>=3} onClick={queue}>
+          {ft('Start production')} · {batches} {ft('batches')} · {quote?quote.fee*batches:0} {ft('coins')}</button>
+        {quote && <p className="text-xs">{ft('Production time')} · {batches*(15+quote.units*5)}s</p>}
+        {(career.blend_jobs?.length??0)>=3 && <p role="status" className="text-sm">{ft('Collect a production order first.')}</p>}
       </div>
     </>}
     {page==='stock' && <>

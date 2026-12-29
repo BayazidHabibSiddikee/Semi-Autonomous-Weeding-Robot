@@ -262,6 +262,10 @@ var build_name := ""
 var build_moving := false
 var build_source_slot := -1
 var project_poll := 0.0
+var blend_panel_open := false
+var blend_ready_count := 0
+var farm_ready_blends := 0
+var blend_job_labels: Array[Label] = []
 var catalog_open := false
 var catalog_hub := false
 var project_tags: Dictionary = {}
@@ -1464,6 +1468,7 @@ func _fill_market() -> void:
 func _open_blend_workshop() -> void:
 	if not _open_panel("Produce workshop"):
 		return
+	blend_panel_open = true
 	blend_notice = ""
 	blend_library_open = false
 	blend_options_open = false
@@ -1520,6 +1525,8 @@ func _blend_jar(mix: Array, pack: String, label: String) -> Control:
 
 func _fill_blend_workshop() -> void:
 	_clear(overlay_body)
+	blend_job_labels.clear()
+	blend_ready_count = 0
 	if not blend_notice.is_empty():
 		var feedback := _catalog_label(blend_notice)
 		feedback.add_theme_color_override("font_color",Color("#365c38"))
@@ -1527,6 +1534,23 @@ func _fill_blend_workshop() -> void:
 	if blend_library_open:
 		_fill_blend_library()
 		return
+	for index in range(career.blend_jobs.size()):
+		var job: Dictionary = career.blend_jobs[index]
+		var seconds := maxi(0,ceili(float(job.ready_at)-Time.get_unix_time_from_system()))
+		if seconds == 0:
+			blend_ready_count += 1
+		overlay_body.add_child(_catalog_label("%s · %d batch(es)" % [job.lot.name,int(job.count)]))
+		var clock := _catalog_label("Ready to collect" if seconds == 0 else "Finishes in %ds" % seconds)
+		overlay_body.add_child(clock)
+		blend_job_labels.append(clock)
+		if seconds == 0:
+			var sell := _button("Collect and sell")
+			sell.pressed.connect(_collect_blend.bind(index,true))
+			overlay_body.add_child(sell)
+			var collect := _button("Collect to storage")
+			collect.disabled = career.blend_lots.size()+int(job.count) > Career.MAX_BLEND_LOTS
+			collect.pressed.connect(_collect_blend.bind(index,false))
+			overlay_body.add_child(collect)
 	if career.has_building("workshop"):
 		var preview := HBoxContainer.new()
 		overlay_body.add_child(preview)
@@ -1656,15 +1680,10 @@ func _fill_blend_workshop() -> void:
 			overlay_body.add_child(_catalog_label("Buyer bonus: +%d%% of base value." % int(quote.demand.bonus)))
 			if not bool(quote.available):
 				overlay_body.add_child(_catalog_label("Harvest more crops or reduce the mix. Delivery crops are reserved."))
-		var make := _button("Make batch")
-		make.disabled = quote.is_empty() or not bool(quote.get("available",false)) or career.coins < int(quote.get("fee",0)) or career.blend_lots.size() >= Career.MAX_BLEND_LOTS
+		var make := _button("Start production")
+		make.disabled = quote.is_empty() or not bool(quote.get("available",false)) or career.coins < int(quote.get("fee",0)) or career.blend_jobs.size() >= 3
 		make.pressed.connect(_make_blend.bind(false))
-		if not quote.is_empty():
-			var sell_now := _button("Make and sell · +%d coins" % (int(quote.sale.net)-int(quote.fee)))
-			sell_now.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-			sell_now.disabled = not bool(quote.available) or career.coins < int(quote.fee)
-			sell_now.pressed.connect(_make_blend.bind(true))
-			overlay_body.add_child(sell_now)
+		make.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		overlay_body.add_child(make)
 		var save := _button("Save or update recipe")
 		save.disabled = quote.is_empty()
@@ -1708,7 +1727,14 @@ func _focus_blend_quantity(crop: int, adding: bool) -> void:
 		target.grab_focus()
 
 func _make_blend(sell_now: bool) -> void:
-	var note: String = career.make_blend(blend_draft_name,blend_draft_mix,blend_draft_pack,blend_draft_label,sell_now)
+	var note: String = career.make_blend(blend_draft_name,blend_draft_mix,blend_draft_pack,blend_draft_label,sell_now,true)
+	blend_notice = note
+	career.save_game()
+	_refresh(note)
+	_fill_blend_workshop()
+
+func _collect_blend(index: int, sell_now: bool) -> void:
+	var note: String = career.collect_blend(index,sell_now)
 	blend_notice = note
 	career.save_game()
 	_refresh(note)
@@ -2005,6 +2031,22 @@ func _process(delta: float) -> void:
 	project_poll += delta
 	if project_poll >= 1.0:
 		project_poll = 0.0
+		var ready_blends := _ready_blend_orders()
+		if ready_blends != farm_ready_blends:
+			farm_ready_blends = ready_blends
+			_draw_buildings()
+			if selected_building_slot >= 0:
+				_refresh()
+		if blend_panel_open and not blend_library_open and is_instance_valid(overlay_body):
+			var ready_count := 0
+			for index in range(career.blend_jobs.size()):
+				var seconds := maxi(0,ceili(float(career.blend_jobs[index].ready_at)-Time.get_unix_time_from_system()))
+				if seconds == 0:
+					ready_count += 1
+				if index < blend_job_labels.size() and is_instance_valid(blend_job_labels[index]):
+					blend_job_labels[index].text = "Ready to collect" if seconds == 0 else "Finishes in %ds" % seconds
+			if ready_count != blend_ready_count:
+				_fill_blend_workshop()
 		var pending: Array[int] = []
 		for building in career.buildings:
 			if int(building.get("days_left",0)) > 0:
@@ -2291,7 +2333,7 @@ func _update_hud(note: String = "") -> void:
 			instruction.text = "%s · Lv %d" % [title if not title.is_empty() else Career.BUILDINGS[kind].name,current]
 			message.text = _project_clock(selected_building_slot) if pending else career.building_effect(kind,current)
 			if not pending and kind == "workshop" and current > 0:
-				action.text = "Make products"
+				action.text = "Collect products" if _ready_blend_orders() > 0 else "Make products"
 				building_manage_button.visible = true
 			elif _selected_upgrade_ready(index):
 				action.text = "Upgrade · %d coins" % career.upgrade_cost(kind,selected_building_slot)
@@ -2941,8 +2983,16 @@ func _yard_marker(parent: Node3D, at: Vector3, state: String, ground: bool = tru
 		surface.position = at + Vector3.UP*0.008
 		parent.add_child(surface)
 
+func _ready_blend_orders() -> int:
+	var count := 0
+	for job in career.blend_jobs:
+		if float(job.ready_at) <= Time.get_unix_time_from_system():
+			count += 1
+	return count
+
 func _draw_buildings() -> void:
-	var key := JSON.stringify(career.buildings) + str(career.level()) + str(career.yard_expansions) + JSON.stringify(career.blend_lots)
+	var ready := _ready_blend_orders()
+	var key := JSON.stringify(career.buildings) + str(career.level()) + str(career.yard_expansions) + JSON.stringify(career.blend_lots) + JSON.stringify(career.blend_jobs) + str(ready)
 	if key == building_key:
 		return
 	building_key = key
@@ -2976,6 +3026,7 @@ func _draw_buildings() -> void:
 			label.position = at + Vector3.UP*0.18
 			yard_markers_root.add_child(label)
 	var displayed_products := false
+	var displayed_production := false
 	for item in career.buildings:
 		var days_left := int(item.get("days_left",0))
 		var model := Buildings.scaffold() if days_left > 0 else Buildings.create(str(item.kind),str(item.get("paint","original")),int(item.get("level",1)))
@@ -3000,6 +3051,17 @@ func _draw_buildings() -> void:
 			building_root.add_child(tag)
 			continue
 		_add_build_fittings(model,item)
+		if str(item.kind) == "workshop" and not displayed_production and not career.blend_jobs.is_empty():
+			displayed_production = true
+			var status := Label3D.new()
+			status.text = "Collect" if ready > 0 else "Producing"
+			status.font_size = 30
+			status.pixel_size = 0.009
+			status.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			status.modulate = Color("#edc45e") if ready > 0 else Color("#c1d69a")
+			status.outline_modulate = Color("#34432d")
+			status.position = model.position+Vector3.UP*1.95
+			building_root.add_child(status)
 		var building_name := str(item.get("name",""))
 		if not building_name.is_empty():
 			var name_tag := Label3D.new()
@@ -6219,6 +6281,8 @@ func _fill_snap_controls() -> void:
 	row.add_child(attach)
 
 func _close_workshop() -> void:
+	blend_panel_open = false
+	blend_job_labels.clear()
 	_close_build_editor()
 	catalog_open = false
 	catalog_hub = false

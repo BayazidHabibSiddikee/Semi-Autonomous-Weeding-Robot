@@ -456,10 +456,13 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
         <Wildflowers key={`${x}-${y}`} x={x} y={y} flip={i%2===1}/>)}
     {[...career.buildings].filter(b=>b.slot!==placement?.movingSlot).sort((a,b)=>yardCenter(a)[1]-yardCenter(b)[1]).map(b=>{
       const building=(b.days_left??0)>0;
+      const workshop=b.kind==='workshop' && b.level>0 && career.buildings.find(x=>x.kind==='workshop' && x.level>0)?.slot===b.slot;
+      const jobs=workshop?(career.blend_jobs??[]):[];
+      const ready=jobs.some(job=>job.ready_at<=Date.now()/1000);
       const remaining=Math.max(0,Number(b.ready_at??(Date.now()/1000+(b.days_left??0)*60))-Date.now()/1000);
       const progress=1-remaining/(Math.max(1,Number(b.pending_level??1))*60);
       return <Interactive key={b.slot} x={projectYard(yardCenter(b))[0]} y={projectYard(yardCenter(b))[1]} pressed={selectedBuildingSlot===b.slot}
-        label={`${b.name || BUILDINGS[b.kind]?.name || 'Building'}${building?', under construction':''}`} onClick={()=>onBuilding(b.slot)} onFocus={()=>focusAt(...projectYard(yardCenter(b)))}>
+        label={`${b.name || BUILDINGS[b.kind]?.name || 'Building'}${building?', under construction':ready?', products ready':jobs.length?', producing':''}`} onClick={()=>onBuilding(b.slot)} onFocus={()=>focusAt(...projectYard(yardCenter(b)))}>
         <rect x="-31" y="-57" width="62" height="81" rx="5" fill="transparent" pointerEvents="all"/>
         {selectedBuildingSlot===b.slot && <ellipse cy="10" rx="37" ry="15" fill="#edc45e" fillOpacity=".28"
           stroke="#f8de83" strokeWidth="3" pointerEvents="none"/>}
@@ -473,6 +476,10 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
           fontSize="11" fontWeight="bold" fill="#fff1c6" stroke="#243c30" strokeWidth="3" paintOrder="stroke"
           pointerEvents="none">L{b.level+1}</text>}
         {building && <ConstructionArt progress={progress} remaining={remaining} upgrade={b.level>0}/>}
+        {jobs.length>0 && <g transform="translate(29 -42)" pointerEvents="none" aria-hidden="true">
+          <circle r="10" fill={ready?'#edc45e':'#a9c58a'} stroke="#354630" strokeWidth="2"/>
+          <path d={ready?'M-5 0 l4 4 6 -8':'M0 -6 v6 l4 3'} fill="none" stroke="#354630" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/>
+        </g>}
         {b.name && !building && <text y="27" textAnchor="middle" fontSize="10" fontWeight="bold"
           fill="#fff1c6" stroke="#243c30" strokeWidth="3" paintOrder="stroke" pointerEvents="none">{b.name}</text>}
       </Interactive>;
@@ -643,13 +650,15 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       const remaining=(Number(b.ready_at??0)*1000)-now;
       if(!(Number(b.days_left??0)>0) || remaining<=0) return [];
       return [remaining%60000 || 60000];
-    });
+    }).concat((c.blend_jobs??[]).flatMap(job=>{
+      const remaining=job.ready_at*1000-now;return remaining>0?[remaining]:[];
+    }));
     if(!waits.length) return;
     const timer=window.setTimeout(()=>setTick(n=>n+1),Math.min(15000,...waits)+30);
     const resume=()=>{if(document.visibilityState==='visible') setTick(n=>n+1);};
     document.addEventListener('visibilitychange',resume);
     return ()=>{window.clearTimeout(timer);document.removeEventListener('visibilitychange',resume);};
-  },[c.buildings,tick]);
+  },[c.buildings,c.blend_jobs,tick]);
   useEffect(()=>{
     if(sheet && !dialog.current?.open) dialog.current?.showModal();
     if(!sheet && dialog.current?.open) dialog.current?.close();
@@ -1086,7 +1095,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         </p>}
         <div className="mt-2 flex flex-wrap gap-2">
           {selectedBuilding.kind==='workshop' && selectedBuilding.level>0 && (selectedBuilding.days_left??0)<=0 &&
-            <button className={primary} onClick={()=>setSheet('blends')}>{ft('Make products')}</button>}
+            ((c.blend_jobs??[]).some(job=>job.ready_at<=Date.now()/1000) ?
+              <button className={primary} onClick={()=>setSheet('products')}>{ft('Collect products')}</button> :
+              <button className={primary} onClick={()=>setSheet('blends')}>{ft('Make products')}</button>)}
           {selectedBuilding.kind!=='workshop' && selectedUpgrade?.unlocked && selectedUpgrade.affordable && <button className={primary}
             disabled={save.conflict || !save.available}
             onClick={()=>act({type:'upgrade',slot:selectedBuilding.slot})}>
@@ -1235,7 +1246,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </div>
         </details>}
       </section>}
-      {!placement && !brush && <FarmDock crates={c.crates} products={c.blend_lots?.length??0} onSelect={destination=>{
+      {!placement && !brush && <FarmDock crates={c.crates} products={(c.blend_lots?.length??0)+(c.blend_jobs??[]).filter(j=>j.ready_at<=Date.now()/1000).length} onSelect={destination=>{
         setNotice('');setHint('');
         if(destination==='farm') {setBuildingSlot(null);mainPanel.current?.scrollTo({top:0});}
         else if(destination==='build') {setBuildingSlot(null);setSheet('build');}

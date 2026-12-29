@@ -2,6 +2,12 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Production orders':'উৎপাদনের অর্ডার','Production started':'উৎপাদন শুরু হয়েছে','Start production':'উৎপাদন শুরু করুন',
+  'Production time':'উৎপাদনের সময়','Collect products':'পণ্য সংগ্রহ করুন','Ready to collect':'সংগ্রহের জন্য প্রস্তুত',
+  'Collect and sell':'সংগ্রহ করে বিক্রি করুন','Collect to storage':'গুদামে সংগ্রহ করুন','Finishes in':'শেষ হতে বাকি',
+  'Collect a production order first.':'আগে একটি উৎপাদনের অর্ডার সংগ্রহ করুন।',
+  'Collect the finished batches from your workshop when they are ready.':'প্রস্তুত হলে কর্মশালা থেকে পণ্য সংগ্রহ করুন।',
+  'Collect and sell, or free storage before collecting.':'সংগ্রহ করে বিক্রি করুন অথবা গুদামে জায়গা খালি করুন।',
   'Building options':'ভবনের বিকল্প','Upgrade unlocks at level':'উন্নতি করা যাবে যে স্তরে','Save name':'নাম সংরক্ষণ করুন',
   'Tap an empty plot to plant. Gold labels show the seed cost.':'বীজ লাগাতে খালি জমিতে চাপ দিন। সোনালি চিহ্নে বীজের খরচ দেখানো হয়।',
   'Not enough coins for seeds. Sell crops to earn more.':'বীজের জন্য যথেষ্ট কয়েন নেই। আরও কয়েন পেতে ফসল বিক্রি করুন।',

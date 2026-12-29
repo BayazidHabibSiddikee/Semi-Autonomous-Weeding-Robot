@@ -4,6 +4,7 @@ import CropMarket from './CropMarket';
 import CropOrders from './CropOrders';
 import BlendWorkshop from './BlendWorkshop';
 import BlendPreview from './BlendPreview';
+import ProductionOrders from './ProductionOrders';
 import { useFarmText } from '../i18n/farmText';
 
 const tab='min-h-11 flex-1 rounded-xl bg-[#e5e9d6] px-2 font-bold text-[#203829]';
@@ -16,7 +17,7 @@ export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,onD
   const lots=career.blend_lots??[], workshop=buildingLevel(career,'workshop')>0;
   const pending=career.buildings.some(b=>b.kind==='workshop' && (b.days_left??0)>0);
   const studio=initialSection==='workshop';
-  const [section,setSection]=useState<Section>(()=>initialSection??(lots.length?'products':'crops'));
+  const [section,setSection]=useState<Section>(()=>initialSection??(lots.length || career.blend_jobs?.some(j=>j.ready_at<=Date.now()/1000)?'products':'crops'));
   return <div className="grid gap-3">
     {!studio && <nav className="flex gap-1" aria-label="Market sections">
       {([['crops','Crops'],['products',`Products · ${lots.length}`],['workshop','Make']] as const).map(([id,label])=><button key={id}
@@ -27,6 +28,7 @@ export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,onD
       <CropMarket career={career} disabled={disabled} onSell={units=>onAction({type:'marketSell',units})}/>
     </>}
     {section==='products' && <>
+      <ProductionOrders career={career} disabled={disabled} onAction={onAction}/>
       <h3 className="text-xl font-black">{ft('Finished products')}</h3>
       {!lots.length && <p className="rounded-xl bg-[#e0e8c8] p-3">{ft('Your finished batches will appear here.')}</p>}
       {lots.length>1 && <button className={tab+' !bg-[#edc45e] disabled:opacity-40'} disabled={disabled}
@@ -41,7 +43,10 @@ export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,onD
       </article>;})}
       <button className={tab} onClick={()=>setSection('workshop')}>{ft('Make a product')}</button>
     </>}
-    {section==='workshop' && (workshop ? <BlendWorkshop career={career} disabled={disabled} onAction={onAction} quickStart={studio} onDone={onDone} onMade={studio?undefined:()=>setSection('products')}/> : <div className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
+    {section==='workshop' && (workshop ? <>
+      <ProductionOrders career={career} disabled={disabled} onAction={onAction}/>
+      <BlendWorkshop career={career} disabled={disabled} onAction={onAction} quickStart={studio} onDone={onDone} onMade={studio?undefined:()=>setSection('products')}/>
+    </> : <div className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
       <h3 className="text-xl font-black">{ft('Produce workshop')}</h3>
       <p className="text-sm">{ft('Build a workshop to combine crops into products for sale.')}</p>
       <button className={tab+' !bg-[#edc45e] disabled:opacity-40'} disabled={disabled || level(career)<BUILDINGS.workshop.level || pending} onClick={onBuildWorkshop}>
