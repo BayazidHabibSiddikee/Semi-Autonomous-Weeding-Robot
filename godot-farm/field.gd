@@ -2333,7 +2333,7 @@ func _update_hud(note: String = "") -> void:
 			instruction.text = "%s · Lv %d" % [title if not title.is_empty() else Career.BUILDINGS[kind].name,current]
 			message.text = _project_clock(selected_building_slot) if pending else career.building_effect(kind,current)
 			if not pending and kind == "workshop" and current > 0:
-				action.text = "Collect products" if _ready_blend_orders() > 0 else "Make products"
+				action.text = "Collect and sell" if _ready_blend_orders() > 0 else "Make products"
 				building_manage_button.visible = true
 			elif _selected_upgrade_ready(index):
 				action.text = "Upgrade · %d coins" % career.upgrade_cost(kind,selected_building_slot)
@@ -2470,7 +2470,13 @@ func _act(single_plot: bool = false) -> void:
 		var building: Dictionary = career.buildings[index]
 		var kind := str(building.kind)
 		if int(building.get("days_left",0)) == 0 and kind == "workshop" and int(building.level) > 0:
-			_open_blend_workshop()
+			var ready := _first_ready_blend()
+			if ready >= 0:
+				var note: String = career.collect_blend(ready,true)
+				career.save_game()
+				_refresh(note)
+			else:
+				_open_blend_workshop()
 		elif _selected_upgrade_ready(index):
 			var note: String = career.upgrade_building(kind,selected_building_slot)
 			career.save_game()
@@ -2982,6 +2988,12 @@ func _yard_marker(parent: Node3D, at: Vector3, state: String, ground: bool = tru
 		surface.material_override = track_material
 		surface.position = at + Vector3.UP*0.008
 		parent.add_child(surface)
+
+func _first_ready_blend() -> int:
+	for index in range(career.blend_jobs.size()):
+		if float(career.blend_jobs[index].ready_at) <= Time.get_unix_time_from_system():
+			return index
+	return -1
 
 func _ready_blend_orders() -> int:
 	var count := 0

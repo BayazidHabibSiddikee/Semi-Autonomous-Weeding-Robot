@@ -16,6 +16,7 @@ import RoverAssembler from './RoverAssembler';
 import RoverProgrammer from './RoverProgrammer';
 import RoverLibrary from './RoverLibrary';
 import BuildingArt from './BuildingArt';
+import BlendPreview from './BlendPreview';
 import ConstructionArt from './ConstructionArt';
 import ProjectControls from './ProjectControls';
 import { PlayerLanguageSelect } from '../i18n/PlayerLanguage';
@@ -40,6 +41,21 @@ const button = 'min-h-11 rounded-xl bg-[#e5e9d6] px-4 py-2 font-bold text-[#2038
 const primary = button + ' !bg-[#edc45e]';
 const panel = 'rounded-2xl border border-[#c3d0ab] bg-[#f5f0dc] p-4 text-[#203829]';
 const nice = (s: string) => s[0].toUpperCase()+s.slice(1);
+function ReadyProduction({career,disabled,onCollect,onStore}: {
+  career:FarmCareer;disabled:boolean;onCollect:(index:number)=>void;onStore:()=>void;
+}) {
+  const ft=useFarmText();
+  const index=(career.blend_jobs??[]).findIndex(job=>job.ready_at<=Date.now()/1000);
+  const job=career.blend_jobs?.[index];
+  if(!job) return null;
+  return <section aria-label={ft('Ready to collect')} className="flex flex-wrap items-center gap-2 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829]">
+    <BlendPreview mix={job.lot.mix} pack={job.lot.pack} label={job.lot.label} className="h-14 w-14 shrink-0"/>
+    <div className="min-w-0 flex-1"><p className="text-xs font-bold">{ft('Ready to collect')}</p>
+      <p className="font-black">{job.lot.name} · {job.count}</p></div>
+    <button className={primary} disabled={disabled} onClick={()=>onCollect(index)}>{ft('Collect and sell')}</button>
+    <button className={button} onClick={onStore}>{ft('Collect to storage')}</button>
+  </section>;
+}
 function Interactive({x,y,label,description,onClick,onFocus,pressed,children}: {x:number;y:number;label:string;description?:string;onClick:()=>void;onFocus?:()=>void;pressed?:boolean;children:React.ReactNode}) {
   return <g transform={`translate(${x} ${y})`} role="button" tabIndex={0} aria-label={label}
     aria-pressed={pressed} aria-description={description}
@@ -976,6 +992,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         selectedBuildingSlot={buildingSlot} previewUpgrade={previewUpgrade}
         onBuilding={slot=>{if(!brush && !placement){setNotice('');setBuildPoint(null);setPreviewUpgrade(false);setBuildingSlot(slot);setSheet(null);}}}
         onYard={point=>{if(!save.conflict && save.available){setBuildPoint(point);setBuildingSlot(null);setSheet('build');}}}/></div>
+      {!selectedBuilding && !guidePrimary && !sheet && !placement && !brush && <ReadyProduction career={view}
+        disabled={save.conflict || !save.available} onCollect={index=>act({type:'blendCollect',index,sellNow:true})}
+        onStore={()=>setSheet('products')}/>}
       {view.buildings.some(b=>(b.days_left??0)>0) && <section aria-label="Construction projects" className="grid gap-1 rounded-xl bg-[#dce8bc] p-2">
         <h2 className="text-sm font-black">Building projects</h2>
         <div className="flex gap-2 overflow-x-auto">
@@ -1112,11 +1131,13 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         {projectQuote(selectedBuilding) && <p className="mt-2 text-sm font-bold" role="status">
           {ft('Construction remaining')} · {Math.ceil((projectQuote(selectedBuilding)?.seconds??0)/60)} {ft('min')}
         </p>}
+        {selectedBuilding.kind==='workshop' && selectedBuilding.level>0 && !(selectedBuilding.days_left??0) &&
+          <ReadyProduction career={view} disabled={save.conflict || !save.available}
+            onCollect={index=>act({type:'blendCollect',index,sellNow:true})} onStore={()=>setSheet('products')}/>}
         <div className="mt-2 flex flex-wrap gap-2">
           {selectedBuilding.kind==='workshop' && selectedBuilding.level>0 && (selectedBuilding.days_left??0)<=0 &&
-            ((c.blend_jobs??[]).some(job=>job.ready_at<=Date.now()/1000) ?
-              <button className={primary} onClick={()=>setSheet('products')}>{ft('Collect products')}</button> :
-              <button className={primary} onClick={()=>setSheet('blends')}>{ft('Make products')}</button>)}
+            <button className={(c.blend_jobs??[]).some(job=>job.ready_at<=Date.now()/1000)?button:primary}
+              onClick={()=>setSheet('blends')}>{ft('Make products')}</button>}
           {selectedBuilding.kind!=='workshop' && selectedUpgrade?.unlocked && selectedUpgrade.affordable && <button className={primary}
             disabled={save.conflict || !save.available}
             onClick={()=>act({type:'upgrade',slot:selectedBuilding.slot})}>
