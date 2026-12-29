@@ -3412,6 +3412,8 @@ func _plan_blend_crop(crop: int) -> void:
 				break
 	if plot < 0 or not career.select_crop(crop):
 		return
+	if career.plots[plot] == "empty":
+		career.set_plot_seed(plot,crop)
 	career.save_game()
 	_close_workshop()
 	_select_plot(plot)
@@ -4337,8 +4339,8 @@ func _batch_label(batch: Dictionary) -> String:
 	match batch.state:
 		"empty":
 			if bool(batch.get("rover",false)):
-				return "Rover sow %s · %d plot(s) · %d coins" % [Career.CROP_NAMES[career.selected_crop],batch.count,batch.cost]
-			return "Plant %s · %d plots · %d coins" % [Career.CROP_NAMES[career.selected_crop],batch.count,batch.cost]
+				return "Rover sow · %d plots · %d coins" % [batch.count,batch.cost]
+			return "Plant %d plots · %d coins" % [batch.count,batch.cost]
 		"planted":
 			return "Water %d plots" % batch.count
 		"ripe":
@@ -4379,7 +4381,7 @@ func _update_hud_subject() -> void:
 		elif selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots():
 			asset = "build-%s.png" % _recommended_building()
 		elif selected >= 0 and selected < career.plots.size() and career.plots[selected] != "locked":
-			var crop: int = career.selected_crop if career.plots[selected] == "empty" else int(career.plot_crops[selected])
+			var crop: int = career.crop_for_plot(selected) if career.plots[selected] == "empty" else int(career.plot_crops[selected])
 			asset = "crop-%s.png" % ["tomato","beans","rice"][clampi(crop,0,2)]
 	hud_subject_icon.visible = not asset.is_empty()
 	if not asset.is_empty():
@@ -4494,7 +4496,7 @@ func _update_hud(note: String = "") -> void:
 		building_manage_button.disabled = busy
 	if is_instance_valid(seeds_button):
 		seeds_button.visible = career.level() >= 2 and state == "empty" and selected_yard_slot < 0 and selected_building_slot < 0 and not career.can_level_up() and not career.delivery_ready()
-		seeds_button.text = "Seeds · %s" % Career.CROP_NAMES[career.selected_crop]
+		seeds_button.text = "Seeds · %s" % Career.CROP_NAMES[career.crop_for_plot(selected)]
 		seeds_button.disabled = busy or not build_kind.is_empty()
 	action.disabled = busy and not farm_working
 	if is_instance_valid(reset_view_button):
@@ -4655,7 +4657,7 @@ func _update_hud(note: String = "") -> void:
 		action.text = "Sell %d crate(s)" % career.crates
 	elif state == "empty":
 		var cost: int = career.seed_cost(selected)
-		action.text = "Plant %s · %d coins" % [Career.CROP_NAMES[career.selected_crop],cost]
+		action.text = "Plant %s · %d coins" % [Career.CROP_NAMES[career.crop_for_plot(selected)],cost]
 		if career.coins < cost:
 			if career.crates > 0:
 				action.text = "Market · sell for seed money"
@@ -4812,7 +4814,7 @@ func _plot_tip(state: String) -> String:
 		return "Sell all for %d coins after tax and debt. Compare in Market." % int(quote.net)
 	match state:
 		"empty":
-			var crop: Dictionary = career.crop_rule(career.selected_crop)
+			var crop: Dictionary = career.crop_rule(career.crop_for_plot(selected))
 			var amount: int = career.harvest_amount(selected)
 			var days := int(crop.days)
 			return "%d %s · grows in %d %s" % [amount,"crate" if amount == 1 else "crates",days,"day" if days == 1 else "days"]
@@ -5645,7 +5647,7 @@ func _compute_plot_quick_caption(index: int) -> String:
 					return _batch_label(batch)
 			var cost: int = career.seed_cost(index)
 			if career.coins >= cost:
-				return "Plant %s · %d" % [Career.CROP_NAMES[career.selected_crop],cost]
+				return "Plant %s · %d" % [Career.CROP_NAMES[career.crop_for_plot(index)],cost]
 		"watered":
 			return "Advance day · %d upkeep" % career.upkeep_today()
 		"locked":
@@ -8282,11 +8284,30 @@ func _open_workshop(show_landing: bool = true) -> void:
 	if first != null:
 		first.grab_focus()
 
-func _open_seed_picker() -> void:
+func _open_seed_picker(prefer_plot: bool = true) -> void:
 	if not _open_panel("Choose seeds"):
 		return
+	if portrait:
+		overlay.anchor_top = 0.20
+		overlay.anchor_bottom = 0.80
+	var can_scope: bool = career.level() >= 2 and selected >= 0 and selected < career.plots.size() and career.plots[selected] == "empty"
+	var for_plot := prefer_plot and can_scope
+	var current: int = career.crop_for_plot(selected) if for_plot else career.selected_crop
+	if can_scope:
+		var scopes := HBoxContainer.new()
+		overlay_body.add_child(scopes)
+		for scope in [true,false]:
+			var choice := _button("Plot %d" % (selected+1) if scope else "Whole farm")
+			choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			if scope == for_plot:
+				choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+			choice.pressed.connect(func() -> void:
+				_close_workshop()
+				_open_seed_picker(bool(scope))
+			)
+			scopes.add_child(choice)
 	var intro := Label.new()
-	intro.text = "Choose the crop for your next planting. Existing plots keep their crop."
+	intro.text = "Choose what this plot grows next." if for_plot else "Choose the default crop for all plots. This clears individual plot choices."
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	intro.add_theme_color_override("font_color",Color("#536444"))
 	overlay_body.add_child(intro)
@@ -8295,7 +8316,7 @@ func _open_seed_picker() -> void:
 	for crop in range(Career.CROP_NAMES.size()):
 		var rule: Dictionary = career.crop_rule(crop)
 		var tile := PanelContainer.new()
-		tile.add_theme_stylebox_override("panel",_style(Color("#dce7c7") if crop == career.selected_crop else Color("#e5e9d6"),12))
+		tile.add_theme_stylebox_override("panel",_style(Color("#dce7c7") if crop == current else Color("#e5e9d6"),12))
 		overlay_body.add_child(tile)
 		var row := HBoxContainer.new()
 		tile.add_child(row)
@@ -8315,15 +8336,17 @@ func _open_seed_picker() -> void:
 		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		detail.add_theme_color_override("font_color",Color("#203829"))
 		card.add_child(detail)
-		var choose := _button("Selected" if crop == career.selected_crop else "Choose %s" % Career.CROP_NAMES[crop])
-		choose.disabled = crop == career.selected_crop or career.level() < int(rule.level)
+		var already: bool = crop == current and (for_plot or career.plot_seed_choices.is_empty())
+		var choose := _button("Selected" if already else "Choose %s" % Career.CROP_NAMES[crop])
+		choose.disabled = already or career.level() < int(rule.level)
 		if career.level() < int(rule.level):
 			choose.text = "Unlock at level %d" % rule.level
 		choose.pressed.connect(func() -> void:
-			if career.select_crop(crop):
+			var changed: bool = career.set_plot_seed(selected,crop) if for_plot else career.set_farm_seeds(crop)
+			if changed:
 				career.save_game()
 				_close_workshop()
-				_refresh("Selected %s seeds." % Career.CROP_NAMES[crop])
+				_refresh("Plot %d set to %s." % [selected+1,Career.CROP_NAMES[crop]] if for_plot else "Farm seeds set to %s." % Career.CROP_NAMES[crop])
 		)
 		card.add_child(choose)
 		if first_choice == null and not choose.disabled:

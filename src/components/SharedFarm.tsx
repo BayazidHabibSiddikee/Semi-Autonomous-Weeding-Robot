@@ -33,7 +33,7 @@ import { FarmGamepadNavigator } from './FarmGamepadNavigator';
 import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, yardPositions, nearestYard, nextYardSpot, linkedYard, snapYard, snapClearYard, yardPartnerNeighbor, yardPartnerKind, fieldServiceRoutes, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
-import { applyFarmAction, buildingEditQuote, buildersAvailable, seedQuote, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
+import { applyFarmAction, buildingEditQuote, buildersAvailable, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
   readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, tendQuote, roverCanWork, roverWorkQuote, farmExpenses, landUnits, matchesBlendRequest,
   type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
@@ -731,6 +731,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [save,setSave]=useState(readShared);
   const [selected,setSelected]=useState(()=>recommended(save.data,0));
   const [manualPlot,setManualPlot]=useState(false);
+  const [seedScope,setSeedScope]=useState<'plot'|'farm'>('plot');
   const [brush,setBrush]=useState<BrushSelection|null>(null);
   const [brushPan,setBrushPan]=useState(false);
   const [sheet,setSheet]=useState<'build'|'target'|'workshop'|'customize'|'rover'|'library'|'program'|'blends'|'products'|'market'|'studio'|'seeds'|'path'|'office'|'guide'|'menu'|null>(null);
@@ -915,7 +916,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const guideSeed=guideEmpty>=0?seedQuote(c,guideEmpty):null;
   let guideAction:FarmAction|null=null, guideButton='Show me';
   if(guide===0 && guideSeed && c.coins>=guideSeed.cost) {
-    guideAction={type:'plant',index:guideEmpty}; guideButton=`Plant ${CROPS[c.selected_crop]} · ${guideSeed.cost} coins`;
+    guideAction={type:'plant',index:guideEmpty}; guideButton=`Plant ${CROPS[cropForPlot(c,guideEmpty)]} · ${guideSeed.cost} coins`;
   } else if((guide===1 || (guide===3 && guideRipe<0)) && guidePlanted>=0) {
     guideAction={type:'water',index:guidePlanted}; guideButton='Water crop';
   } else if((guide===2 || guide===3) && guideWatered>=0 && guideRipe<0) {
@@ -941,7 +942,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     else if(guidePlanted>=0) {guideAction={type:'water',index:guidePlanted};guideTitle='Water the crop';guideButton='Water crop';}
     else if(guideWatered>=0) {guideAction={type:'day'};guideTitle='Advance the day';guideButton='Advance day';}
     else if(affordable>=0) {guideAction={type:'plant',index:affordable};guideTitle='Plant your first crop';
-      guideButton=`Plant ${CROPS[c.selected_crop]} · ${seedQuote(c,affordable)?.cost} coins`;}
+      guideButton=`Plant ${CROPS[cropForPlot(c,affordable)]} · ${seedQuote(c,affordable)?.cost} coins`;}
     else if(c.coins<5 && !c.crates && !c.plots.some(p=>['planted','watered','ripe'].includes(p))) {
       guideAction={type:'recover'};guideTitle='Claim supplies';guideButton='Claim supplies · +12';
     }
@@ -978,7 +979,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     if(globalAction==='products') productAction=true; else action=globalAction;
     actionText=globalLabel;
   }
-  else if(state==='empty') {action={type:'plant',index:selected};actionText=`Plant ${CROPS[c.selected_crop]} · ${seedCost} coins`;}
+  else if(state==='empty') {action={type:'plant',index:selected};actionText=`Plant ${CROPS[cropForPlot(c,selected)]} · ${seedCost} coins`;}
   else if(state==='planted') {action={type:'water',index:selected};actionText='Water plot';}
   else if(state==='ripe') {action={type:'harvest',index:selected};actionText='Harvest crop';}
   else if(state==='locked' && selected===nextLocked) {action={type:'expand',index:selected};actionText=`Expand · ${PLOT_COSTS[selected]} coins`;}
@@ -992,7 +993,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     const work=action.type, plan=workPlan(c,work);
     if(plan.indices.length>1 && plan.indices.includes(selected)) {
       batchWork=work; action={type:'work',work};
-      actionText=`${{plant:`Plant ${CROPS[c.selected_crop]}`,water:'Water',harvest:'Harvest'}[work]} ${plan.indices.length} plots${plan.cost?` · ${plan.cost} coins`:''}`;
+      actionText=`${{plant:'Plant',water:'Water',harvest:'Harvest'}[work]} ${plan.indices.length} plots${plan.cost?` · ${plan.cost} coins`:''}`;
     }
   }
   const shift=tendQuote(c);
@@ -1601,7 +1602,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             `${ft(nice(j.work))} ${j.indices.length}`).join(' · ')}</p>
         </div>}
         {state==='empty' && level(c)>=2 && !marketAction && <button className="mt-2 rounded-lg bg-[#e0e8c8] px-3 py-2 text-sm font-bold"
-          onClick={()=>{setNotice('');setSheet('seeds');}}>{ft('Seeds')} · {ft(CROPS[c.selected_crop])} ▾</button>}
+          onClick={()=>{setNotice('');setSheet('seeds');}}>{ft('Seeds')} · {ft(CROPS[cropForPlot(c,selected)])} ▾</button>}
         {!guidePrimary && globalAction && !marketAction && <button className="mt-2 rounded-lg bg-[#e0e8c8] px-3 py-2 text-sm font-bold"
           disabled={save.conflict || !save.available} onClick={()=>{
             if(globalAction==='products') {setSheet('market');setNotice('');} else act(globalAction);
@@ -1696,14 +1697,23 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           plans={c.build_plans} onSavePlan={(plan,replace)=>act({type:'planSave',plan,replace})}
           onBack={()=>setSheet('blends')} onPlace={(draft,name)=>beginPlacement(draft,name)}/>}
         {sheet==='seeds' && <div className="grid gap-2">
-          <p className="text-sm">Choose the crop for your next planting.</p>
+          {c.plots[selected]==='empty' && level(c)>=2 && <div className="flex gap-2">
+            {(['plot','farm'] as const).map(scope=><button key={scope} className={button}
+              aria-pressed={seedScope===scope} onClick={()=>setSeedScope(scope)}>
+              {scope==='plot'?`Plot ${selected+1}`:ft('Whole farm')}</button>)}
+          </div>}
+          <p className="text-sm">{seedScope==='plot' && c.plots[selected]==='empty' && level(c)>=2
+            ? 'Choose what this plot grows next.' : 'Choose the default crop for all plots. This clears individual plot choices.'}</p>
           {CROPS.map((name,i)=>{const quote=seedQuote(c,selected,i); if(!quote) return null;
+            const forPlot=seedScope==='plot' && c.plots[selected]==='empty' && level(c)>=2;
+            const current=forPlot?cropForPlot(c,selected):c.selected_crop;
+            const already=i===current && (forPlot || !Object.keys(c.plot_seed_choices??{}).length);
             return <button key={name} className={'flex items-center gap-3 rounded-xl border-2 p-2 text-left disabled:opacity-50 '+
-              (i===c.selected_crop?'border-[#668353] bg-[#dce8bc]':'border-[#c3d0ab] bg-[#e5e9d6]')}
-              disabled={i===c.selected_crop || level(c)<quote.level || save.conflict || !save.available} aria-pressed={i===c.selected_crop}
-              onClick={()=>{if(act({type:'crop',crop:i})) setSheet(null);}}>
+              (already?'border-[#668353] bg-[#dce8bc]':'border-[#c3d0ab] bg-[#e5e9d6]')}
+              disabled={already || level(c)<quote.level || save.conflict || !save.available} aria-pressed={already}
+              onClick={()=>{if(act({type:'crop',crop:i,...(forPlot?{index:selected}:{})})) setSheet(null);}}>
               <img src={[tomatoArt,beansArt,riceArt][i]} alt="" className="h-14 w-14 object-contain"/>
-              <span><strong className="block">{ft(name)}{i===c.selected_crop?' · Selected':''}</strong>
+              <span><strong className="block">{ft(name)}{already?' · Selected':''}</strong>
                 <span className="text-sm">{level(c)<quote.level?`Unlock at level ${quote.level}`:`${quote.cost} coins for plot ${selected+1} · ${quote.days} day(s)`}</span></span>
             </button>;})}
         </div>}

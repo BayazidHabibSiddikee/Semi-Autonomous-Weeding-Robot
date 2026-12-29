@@ -95,6 +95,7 @@ var lesson_hidden := false
 var plots: Array = []
 const CROP_NAMES := ["Tomato","Beans","Rice"]
 var selected_crop := 0
+var plot_seed_choices: Dictionary = {}
 var plot_crops: Array = []
 var growth_left: Array = []
 var crop_stock: Dictionary = {}
@@ -393,8 +394,26 @@ func market_unit_price(crop: int, on_day: int = -1) -> float:
 func crop_rule(crop: int) -> Dictionary:
 	return rules.crops[clampi(crop,0,CROP_NAMES.size()-1)]
 
+## A plot can keep its own seed choice across harvests.
+func crop_for_plot(index: int) -> int:
+	return clampi(int(plot_seed_choices.get(str(index),selected_crop)),0,CROP_NAMES.size()-1)
+
 func seed_cost(index: int) -> int:
-	return int(crop_rule(selected_crop).seed)*plot_yield(index)
+	return int(crop_rule(crop_for_plot(index)).seed)*plot_yield(index)
+
+func set_plot_seed(index: int, crop: int) -> bool:
+	if index < 0 or index >= plots.size() or plots[index] != "empty":
+		return false
+	if crop < 0 or crop >= CROP_NAMES.size() or level() < int(crop_rule(crop).level):
+		return false
+	plot_seed_choices[str(index)] = crop
+	return true
+
+func set_farm_seeds(crop: int) -> bool:
+	if not select_crop(crop):
+		return false
+	plot_seed_choices.clear()
+	return true
 
 func select_crop(crop: int) -> bool:
 	if crop < 0 or crop >= CROP_NAMES.size() or level() < int(crop_rule(crop).level):
@@ -490,8 +509,9 @@ func plant(index: int) -> String:
 		return "Not enough coins for seeds."
 	coins -= cost
 	daily_planted += 1
-	plot_crops[index] = selected_crop
-	growth_left[index] = int(crop_rule(selected_crop).days)
+	var crop := crop_for_plot(index)
+	plot_crops[index] = crop
+	growth_left[index] = int(crop_rule(crop).days)
 	lesson_event("plant")
 	if building_level("irrigation") >= 3:
 		plots[index] = "watered"
@@ -2884,6 +2904,7 @@ func save_game() -> bool:
 	_sync_design()
 	var data := {"version":5,"rank_floor":rank_floor,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"fleet_snapshots":fleet_snapshots,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
 	data["career_milestones"] = {"claimed":career_claimed,"events":career_events}
+	data["plot_seed_choices"] = plot_seed_choices
 	data["production_order"] = production_order
 	data["daily_goals"] = {"tier":daily_tier,"sales_start":daily_sales_start,"planted":daily_planted,"harvested":daily_harvested,"created":daily_created,"claimed":daily_claimed}
 	data["lesson_mask"] = lesson_mask
@@ -3181,6 +3202,13 @@ func _load_game_paths(paths: Array) -> bool:
 		selected_crop = clampi(int(data.get("selected_crop",0)),0,CROP_NAMES.size()-1)
 		if level() < int(crop_rule(selected_crop).level):
 			selected_crop = 0
+		plot_seed_choices = {}
+		var seed_choices: Variant = data.get("plot_seed_choices",{})
+		if seed_choices is Dictionary:
+			for index in range(PLOT_COUNT):
+				var crop := int(seed_choices.get(str(index),-1))
+				if crop >= 0 and crop < CROP_NAMES.size() and level() >= int(crop_rule(crop).level):
+					plot_seed_choices[str(index)] = crop
 		lesson_step = clampi(int(data.get("lesson_step",LESSON_EVENTS.size())),0,LESSON_EVENTS.size())
 		lesson_mask = int(data.get("lesson_mask",(1 << lesson_step)-1)) & ((1 << LESSON_EVENTS.size())-1)
 		if not data.has("lesson_mask") and lesson_step < 6:

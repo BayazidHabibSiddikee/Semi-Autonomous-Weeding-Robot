@@ -38,7 +38,7 @@ export type FarmCareer = {
   crates: number; runs: number; plots: string[]; buildings: Building[]; designs: Design[];
   active_design_id: number; next_design_id: number; deployed_design_id: number;
   fleet_ids: number[]; fleet_snapshots: Record<string, unknown>; region: string; debt: number;
-  selected_crop: number; plot_crops: number[]; growth_left: number[]; crop_stock: Record<string, number>;
+  selected_crop: number; plot_crops: number[]; plot_seed_choices?: Record<string,number>; growth_left: number[]; crop_stock: Record<string, number>;
   blend_recipes?: BlendRecipe[]; blend_lots?: BlendLot[]; blend_jobs?:BlendJob[]; blend_name?: string; blend_mix?: number[]; blend_pack?:BlendPack; blend_label?:BlendLabel;
   blend_request_day?:number;
   blend_process?:BlendProcess;
@@ -122,7 +122,11 @@ export function projectQuote(b:Building,now=Date.now()/1000) {
   return {seconds,rush:Math.ceil(seconds/30)*3,refund:Math.max(0,Number(b.project_paid??0))};
 }
 export const landUnits = (c: FarmCareer) => c.plots.reduce((n,p,i) => n + (p === 'locked' ? 0 : rules.yield_units[i]), 0);
-export function seedQuote(c:FarmCareer,index:number,crop=c.selected_crop) {
+export function cropForPlot(c:FarmCareer,index:number):number {
+  const crop=c.plot_seed_choices?.[String(index)] ?? c.selected_crop;
+  return Number.isInteger(crop) && rules.crops[crop] && level(c)>=rules.crops[crop].level ? crop : c.selected_crop;
+}
+export function seedQuote(c:FarmCareer,index:number,crop=cropForPlot(c,index)) {
   const rule=rules.crops[crop];
   return rule && Number.isInteger(index) && index>=0 && index<rules.yield_units.length
     ? {cost:rule.seed*rules.yield_units[index],days:rule.days,level:rule.level} : null;
@@ -322,7 +326,7 @@ export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index
   { type:'blendCollect'; index:number; sellNow?:boolean } |
   { type: 'blendRecipe'; name: string; mix: number[]; pack?:BlendPack; label?:BlendLabel; process?:BlendProcess } | { type:'blendSellAll' } |
   { type: 'blendSell' | 'blendDelete' | 'blendDeliver'; index: number } |
-  { type: 'day' | 'sell' | 'level' | 'recover' } | { type: 'crop'; crop: number } |
+  { type: 'day' | 'sell' | 'level' | 'recover' } | { type: 'crop'; crop: number; index?: number } |
   { type: 'region'; region: string } |
   { type: 'offer'; crop: number } | { type: 'cancel' | 'deliver' } |
   { type: 'yard' } |
@@ -368,7 +372,7 @@ export function workPlan(c: FarmCareer, work: FarmWork, selected?:number[]): { i
   for(let i=0;i<c.plots.length;i++) {
     if(selected && !selected.includes(i)) continue;
     if(c.plots[i]!==wanted) continue;
-    const price=work==='plant' ? (rules.crops[c.selected_crop]?.seed ?? Infinity)*rules.yield_units[i] : 0;
+    const price=work==='plant' ? (rules.crops[cropForPlot(c,i)]?.seed ?? Infinity)*rules.yield_units[i] : 0;
     if(cost+price>c.coins) continue;
     indices.push(i); cost+=price;
   }
@@ -391,7 +395,7 @@ export function roverWorkQuote(c:FarmCareer,id:number,work:FarmWork,selected?:nu
   const indices:number[]=[];
   let seedCost=0,fuelCost=0;
   for(const index of workPlan(c,work,selected).indices) {
-    const nextSeed=work==='plant' ? rules.crops[c.selected_crop].seed*rules.yield_units[index] : 0;
+    const nextSeed=work==='plant' ? rules.crops[cropForPlot(c,index)].seed*rules.yield_units[index] : 0;
     const nextFuel=Math.ceil(joules*(indices.length+1)/250);
     if(seedCost+nextSeed+nextFuel>c.coins) continue;
     indices.push(index);seedCost+=nextSeed;fuelCost=nextFuel;
@@ -414,7 +418,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
   let message = '';
   const lesson = (step: number) => { if (c.lesson_step === step) c.lesson_step = step+1; };
   const productSale = (count:number) => { c.product_batches_sold=Math.max(0,Number(c.product_batches_sold)||0)+count; };
-  const i = 'index' in action ? action.index : -1;
+  const i = 'index' in action ? (action.index ?? -1) : -1;
   if ('index' in action && (!Number.isInteger(i) || i < 0 || i >= 12)) return fail('Choose a valid item.');
   switch (action.type) {
     case 'guideVisibility':
@@ -686,11 +690,17 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       c.coins += 12; message = 'Cooperative starter grant: 12 coins.'; break;
     case 'crop':
       if (!rules.crops[action.crop] || level(c) < rules.crops[action.crop].level) return fail('Crop is locked.');
-      c.selected_crop = action.crop; message = 'Seeds selected.'; break;
+      if(action.index!==undefined) {
+        if(!Number.isInteger(action.index) || c.plots[action.index]!=='empty') return fail('Choose an empty plot.');
+        c.plot_seed_choices={...c.plot_seed_choices,[String(action.index)]:action.crop};
+      } else {
+        c.selected_crop=action.crop; c.plot_seed_choices={};
+      }
+      message='Seeds selected.'; break;
     case 'plant': {
-      const crop = rules.crops[c.selected_crop], cost = crop.seed * rules.yield_units[i];
+      const cropId=cropForPlot(c,i), crop=rules.crops[cropId], cost=crop.seed * rules.yield_units[i];
       if (c.plots[i] !== 'empty' || c.coins < cost) return fail('Not enough coins for seeds.');
-      c.coins -= cost; c.plot_crops[i] = c.selected_crop; c.growth_left[i] = crop.days;
+      c.coins -= cost; c.plot_crops[i] = cropId; c.growth_left[i] = crop.days;
       c.plots[i] = buildingLevel(c,'irrigation') >= 3 ? 'watered' : 'planted'; lesson(0);
       message = 'Seeds planted.'; break;
     }
