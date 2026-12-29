@@ -108,6 +108,7 @@ var level_progress: ProgressBar
 var top_panel: PanelContainer
 var focus_return: Control
 var instruction: Label
+var hud_subject_icon: TextureRect
 var message: Label
 var action: Button
 var workshop: Button
@@ -1821,6 +1822,13 @@ func _create_hud() -> void:
 	bottom.add_child(column)
 	var status_row := HBoxContainer.new()
 	column.add_child(status_row)
+	hud_subject_icon = TextureRect.new()
+	hud_subject_icon.custom_minimum_size = Vector2(48,48)
+	hud_subject_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	hud_subject_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	hud_subject_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_subject_icon.hide()
+	status_row.add_child(hud_subject_icon)
 	instruction = Label.new()
 	instruction.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	instruction.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -4140,8 +4148,30 @@ func _lesson_matches_plot(state: String) -> bool:
 		6, 7: return true
 	return false
 
+## Show the selected object beside its action so the card matches the map.
+func _update_hud_subject() -> void:
+	if not is_instance_valid(hud_subject_icon):
+		return
+	var asset := ""
+	if career.level() >= 2 and not layout_editing and not plot_group_mode and not driving and not farm_working:
+		if selected_building_slot >= 0:
+			var index := career.slot_building(selected_building_slot)
+			if index >= 0:
+				asset = "build-%s.png" % str(career.buildings[index].kind)
+		elif selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots():
+			asset = "build-%s.png" % _recommended_building()
+		elif selected >= 0 and selected < career.plots.size() and career.plots[selected] != "locked":
+			var crop: int = career.selected_crop if career.plots[selected] == "empty" else int(career.plot_crops[selected])
+			asset = "crop-%s.png" % ["tomato","beans","rice"][clampi(crop,0,2)]
+	hud_subject_icon.visible = not asset.is_empty()
+	if not asset.is_empty():
+		var path := "res://assets/" + asset
+		if hud_subject_icon.texture == null or hud_subject_icon.texture.resource_path != path:
+			hud_subject_icon.texture = load(path) as Texture2D
+
 func _update_hud(note: String = "") -> void:
 	plot_caption_dirty = true
+	_update_hud_subject()
 	if not note.is_empty():
 		hud_notice_text = note
 		hud_notice_until = Time.get_ticks_msec()+3500
