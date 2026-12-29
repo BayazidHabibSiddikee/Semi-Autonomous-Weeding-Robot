@@ -200,6 +200,9 @@ var catalog_target := -1
 var catalog_manage := false
 var build_confirm: Button
 var build_notice: Label
+var build_hint: Label
+var build_module := ""
+var build_part_picker: OptionButton
 
 func _ready() -> void:
 	var response: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://soil_response.json"))
@@ -986,7 +989,7 @@ func _apply_layout() -> void:
 			button_row.move_child(action,0)
 	bottom_panel.offset_top = -215 if portrait else -155
 	if is_instance_valid(build_ui):
-		build_ui.offset_top = -200 if portrait else -155
+		build_ui.offset_top = -260 if portrait else -230
 	if is_instance_valid(overlay):
 		overlay.anchor_left = 0.025 if portrait else (0.06 if panel_is_workshop else 0.18)
 		overlay.anchor_right = 0.975 if portrait else (0.94 if panel_is_workshop else 0.82)
@@ -2097,6 +2100,7 @@ func _fill_build_catalog() -> void:
 
 func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_slot: int = -1) -> void:
 	build_kind = kind
+	build_module = ""
 	build_moving = moving
 	build_source_slot = source_slot
 	build_rotation = 0
@@ -2123,9 +2127,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_ui.offset_left = 14
 	build_ui.offset_right = -14
 	build_ui.offset_bottom = -12
-	build_ui.offset_top = -155
-	if portrait:
-		build_ui.offset_top = -200
+	build_ui.offset_top = -260 if portrait else -230
 	hud.add_child(build_ui)
 	var column := VBoxContainer.new()
 	build_ui.add_child(column)
@@ -2133,14 +2135,27 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_notice.add_theme_color_override("font_color",Color("#203829"))
 	build_notice.add_theme_font_size_override("font_size",20)
 	column.add_child(build_notice)
-	var hint := Label.new()
-	hint.text = "Tap a marked spot to move the preview."
-	hint.add_theme_color_override("font_color",Color("#536444"))
-	column.add_child(hint)
+	build_hint = Label.new()
+	build_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	build_hint.add_theme_color_override("font_color",Color("#536444"))
+	column.add_child(build_hint)
+	if not moving:
+		var picker := OptionButton.new()
+		build_part_picker = picker
+		picker.add_item("Part: None")
+		for module in Career.BUILD_MODULES[kind]:
+			var spec: Dictionary = Career.BUILD_MODULES[kind][module]
+			picker.add_item("%s · +%d coins" % [spec.name,spec.cost])
+			picker.set_item_metadata(picker.item_count-1,str(module))
+		picker.item_selected.connect(func(index: int) -> void:
+			build_module = str(picker.get_item_metadata(index)) if index > 0 else ""
+			_draw_placement()
+		)
+		column.add_child(picker)
 	build_confirm = _button("Move" if moving else "Place · %d coins" % int(Career.BUILDINGS[kind].cost))
 	build_confirm.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	build_confirm.pressed.connect(func() -> void:
-		var note: String = career.place_building(build_kind,build_slot,build_rotation,build_moving,build_source_slot)
+		var note: String = career.place_building(build_kind,build_slot,build_rotation,build_moving,build_source_slot,build_module)
 		if note.ends_with("started. It will finish automatically.") or note == "Building moved.":
 			career.save_game()
 			_end_placement(note)
@@ -2169,6 +2184,11 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	row.add_child(cancel)
 	_draw_placement()
 	_update_hud()
+	top_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
+	if is_instance_valid(build_part_picker):
+		build_part_picker.grab_focus()
+	elif not build_confirm.disabled:
+		build_confirm.grab_focus()
 
 ## Cycle through usable spots, including the source when moving a building.
 func _next_build_slot() -> int:
@@ -2190,8 +2210,17 @@ func _draw_placement() -> void:
 	var own := career._building_at(build_kind,build_source_slot) if build_moving else -1
 	var occupant := career.slot_building(build_slot)
 	var valid := occupant < 0 or (build_moving and occupant == own)
-	build_confirm.disabled = not valid
+	var total := 0 if build_moving else career.building_quote(build_kind,build_module)
+	var affordable: bool = total >= 0 and career.coins >= total
+	build_confirm.disabled = not valid or not affordable
+	build_confirm.text = "Move building" if build_moving else "Place · %d coins" % total
 	build_notice.text = "%s · Spot %d%s" % [Career.BUILDINGS[build_kind].name,build_slot+1," · Occupied" if not valid else ""]
+	if not affordable:
+		build_hint.text = "Need %d more coins. Choose a cheaper part or return to the farm." % maxi(0,total-career.coins)
+	elif not build_module.is_empty() and not build_moving:
+		build_hint.text = str(Career.BUILD_MODULES[build_kind][build_module].effect) + " Tap a spot to move the preview."
+	else:
+		build_hint.text = "Tap a marked spot to move the preview."
 	for i in range(career.open_build_slots()):
 		var color := Color("#aa8d57") if career.slot_building(i) >= 0 else Color("#d1b765")
 		if i == build_slot:
@@ -2205,6 +2234,8 @@ func _draw_placement() -> void:
 		var model := Buildings.scaffold() if scaffold else Buildings.create(build_kind)
 		if build_moving and index >= 0 and not scaffold:
 			Buildings.add_module(model,str(career.buildings[index].get("module","")))
+		elif not build_moving:
+			Buildings.add_module(model,build_module)
 		model.position = BUILD_POS[build_slot]+Vector3.UP*0.04
 		model.rotation.y = float(build_rotation)*PI/2.0
 		placement_root.add_child(model)
@@ -2214,12 +2245,16 @@ func _end_placement(note: String = "Placement cancelled.") -> void:
 	pointer_build_slot = -1
 	pointer_down = false
 	build_kind = ""
+	build_module = ""
+	build_part_picker = null
+	top_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
 	_clear(placement_root)
 	if is_instance_valid(build_ui):
 		build_ui.queue_free()
 		build_ui = null
 	bottom_panel.show()
 	_refresh(note)
+	build_button.grab_focus()
 
 func _open_workshop() -> void:
 	if not _open_panel("Robot studio"):

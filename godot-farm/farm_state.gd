@@ -872,7 +872,13 @@ func building_effect(kind: String, level_value: int) -> String:
 func has_farm_machine(kind: String) -> bool:
 	return kind in machines or (kind == "pump" and has_building("irrigation")) or (kind == "harvester" and has_building("harvest"))
 
-func place_building(kind: String, slot: int, rotation: int, moving: bool, source_slot: int = -1) -> String:
+## Returns -1 for an invalid building or fitting.
+func building_quote(kind: String, module: String = "") -> int:
+	if not BUILDINGS.has(kind) or (not module.is_empty() and not BUILD_MODULES[kind].has(module)):
+		return -1
+	return int(BUILDINGS[kind].cost) + (int(BUILD_MODULES[kind][module].cost) if not module.is_empty() else 0)
+
+func place_building(kind: String, slot: int, rotation: int, moving: bool, source_slot: int = -1, module: String = "") -> String:
 	if not BUILDINGS.has(kind) or slot < 0 or slot >= BUILD_SLOTS:
 		return "Choose a valid construction spot."
 	if slot >= open_build_slots():
@@ -888,13 +894,18 @@ func place_building(kind: String, slot: int, rotation: int, moving: bool, source
 		buildings[existing].rotation = posmod(rotation,4)
 		return "Building moved."
 	var spec: Dictionary = BUILDINGS[kind]
+	var total := building_quote(kind,module)
+	if total < 0:
+		return "Choose a valid building part."
 	if level() < int(spec.level):
 		return "Reach level %d to build." % spec.level
-	if coins < int(spec.cost):
-		return "Need %d more coins." % (int(spec.cost)-coins)
-	coins -= int(spec.cost)
+	if coins < total:
+		return "Need %d more coins." % (total-coins)
+	coins -= total
 	buildings.append({"kind":kind,"slot":slot,"rotation":posmod(rotation,4),"level":0})
-	_start_project(buildings.size()-1,1,int(spec.cost))
+	if not module.is_empty():
+		buildings.back().module = module
+	_start_project(buildings.size()-1,1,total)
 	return "%s construction started. It will finish automatically." % spec.name
 
 func building_refund(kind: String, slot: int = -1) -> int:
@@ -1382,14 +1393,14 @@ func load_game() -> void:
 				var current := clampi(int(item.get("level",1)),0,3)
 				var record := {"kind":item.kind,"slot":slot,"rotation":posmod(int(item.get("rotation",0)),4),"level":current}
 				var module := str(item.get("module",""))
-				if current > 0 and BUILD_MODULES[item.kind].has(module):
+				if BUILD_MODULES[item.kind].has(module) and (current > 0 or int(item.get("pending_level",0)) == 1):
 					record.module = module
 				var target := int(item.get("pending_level",0))
 				if target == current+1 and target <= 3 and int(item.get("days_left",0)) > 0:
 					var base: int = BUILDINGS[item.kind].cost
 					record.pending_level = target
 					record.days_left = clampi(int(item.days_left),1,BUILD_DAYS[target])
-					record.project_paid = base if target in [1,3] else ceili(float(base)/2.0)
+					record.project_paid = building_quote(str(item.kind),str(record.get("module",""))) if target == 1 else (base if target == 3 else ceili(float(base)/2.0))
 					var latest := now + int(record.days_left)*BUILD_SECONDS_PER_DAY
 					record.ready_at = minf(float(item.get("ready_at",latest)),latest)
 					migrated_projects = migrated_projects or not item.has("ready_at")

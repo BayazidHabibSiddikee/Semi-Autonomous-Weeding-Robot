@@ -24,7 +24,10 @@ Use **Build** to place an irrigation station or harvest shed from level 2, or a
 grain silo from level 3. Tap a yard spot or use Next spot, rotate and confirm.
 From level 2, Build opens the structure choices and selects a free spot automatically.
 Tap a marked empty yard pad to choose what to build there instead. In placement,
-tap a spot or use Next spot, rotate, then confirm the cost. Manage buildings
+choose an optional part to preview it on the building and include its price in
+the total. Tap a spot or use Next spot, rotate, then confirm the cost. Parts
+activate when construction finishes. Canceling a project refunds the full
+payment, including the part. Manage buildings
 opens upgrades, parts, moves and sales.
 New buildings take one minute; upgrades to levels 2 and 3 take two and
 three minutes. Timers continue while the game is closed. Advancing the day
