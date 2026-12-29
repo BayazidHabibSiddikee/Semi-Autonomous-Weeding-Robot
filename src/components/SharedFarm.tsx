@@ -874,6 +874,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     catch {setNotice('Browser storage is unavailable.');}
   }
   function beginPlacement(draft:Pick<Placement,'kind'|'paint'|'modules'|'rotation'>,name='') {
+    if(save.conflict || !save.available) {setNotice('Review your farm save before building.');return;}
     if(view.buildings.length>=4+2*Number(c.yard_expansions??0)) {setNotice('The yard is full. Expand it first.');return;}
     const expanded=Number(c.yard_expansions??0)>0;
     const connects=!!yardPartnerKind(draft.kind);
@@ -1277,6 +1278,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
                 <span>{ft(spec.name)}<span className="block font-normal">{unlocked?`${spec.cost} ${ft('coins')}`:`Lv ${spec.level}`}</span></span>
               </button>;
             })}
+            <button type="button" className={button+' shrink-0'} onClick={()=>{
+              setBuildPoint(placement.position);setPlacement(null);setPlacementTypesOpen(false);setSheet('build');
+            }}>{ft('Plans & yard')}</button>
           </div>}
           <div className="flex flex-wrap items-center gap-2"><p role="status" className="min-w-32 flex-1 text-sm">{!valid?ft('Choose a clear yard spot.'):c.coins<cost?`${ft('Need')} ${cost-c.coins} ${ft('more coins')}`:!moving && !freeBuilders?ft('All builders are busy. Wait for a project to finish.'):ft('Tap or drag in the yard. The preview snaps to nearby clear spots.')}</p>
             <button className={button} onClick={()=>{const point=nextYardSpot(placement.position,view.buildings,expanded,placement.rotation,placement.movingSlot??-1);
@@ -1361,7 +1365,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               {planFeedback && <p role="status" className="text-sm">{planFeedback}</p>}
             </div>
           </details>}
-          <button data-placement-cancel className="justify-self-start text-sm font-bold underline" onClick={()=>{setBuildingSlot(placement.movingSlot??null);setPlacement(null);setSheet('build');}}>Cancel</button>
+          <button data-placement-cancel className="justify-self-start text-sm font-bold underline" onClick={()=>{
+            setBuildingSlot(placement.movingSlot??null);setPlacement(null);setBuildPoint(null);setSheet(null);setNotice('');
+            window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));
+          }}>{ft('Cancel')}</button>
         </section>;
       })() : brush ? (()=>{
         const plan=workPlan(c,brush.work,brush.indices);
@@ -1604,7 +1611,14 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       {!placement && !brush && <FarmDock level={rank} crates={c.crates} products={(c.blend_lots?.length??0)+(c.blend_jobs??[]).filter(j=>j.ready_at<=Date.now()/1000).length} onSelect={destination=>{
         setNotice('');setHint('');setBuildPoint(null);
         if(destination==='farm') {setBuildingSlot(null);setManualPlot(false);mainPanel.current?.scrollTo({top:0});}
-        else if(destination==='build') {setBuildingSlot(null);setBuildPoint(null);setSheet('build');}
+        else if(destination==='build') {
+          setBuildingSlot(null);
+          if(!suggestedBuilding || view.buildings.length>=4+2*Number(c.yard_expansions??0)) {
+            setSheet('build');
+          } else {
+            beginPlacement({kind:suggestedBuilding,paint:'original',modules:[],rotation:0});
+          }
+        }
         else if(destination==='market') setSheet('market');
         else openStudio();
       }}/>}
