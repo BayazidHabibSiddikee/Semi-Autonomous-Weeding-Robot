@@ -2040,6 +2040,35 @@ func yard_position_valid(point: Vector2, rotation: int, ignore_slot: int = -1) -
 			return false
 	return true
 
+## Magnetize nearby edges and center lines to existing buildings on the yard grid.
+## Exact controller nudges bypass this helper.
+func aligned_yard_position(point: Vector2, rotation: int, ignore_slot: int = -1) -> Vector2:
+	var best := point
+	var best_distance := 0.76
+	var half := yard_half_size(rotation)
+	var already_clear := yard_position_valid(point,rotation,ignore_slot)
+	for building in buildings:
+		var slot := int(building.slot)
+		if slot == ignore_slot:
+			continue
+		var other := building_position(slot)
+		if already_clear and (absf(point.x-other.x) < 0.001 or absf(point.y-other.y) < 0.001):
+			return point
+		var other_half := yard_half_size(int(building.rotation))
+		var dx := ceilf((half.x+other_half.x+YARD_GAP)/YARD_GRID)*YARD_GRID
+		var dz := ceilf((half.y+other_half.y+YARD_GAP)/YARD_GRID)*YARD_GRID
+		var candidates := [
+			Vector2(other.x,point.y),Vector2(point.x,other.y),
+			Vector2(other.x-dx,other.y),Vector2(other.x+dx,other.y),
+			Vector2(other.x,other.y-dz),Vector2(other.x,other.y+dz)
+		]
+		for candidate: Vector2 in candidates:
+			var distance := candidate.distance_to(point)
+			if distance > 0.001 and distance < best_distance and yard_position_valid(candidate,rotation,ignore_slot):
+				best = candidate
+				best_distance = distance
+	return best
+
 ## Pick a nearby legal grid point when starting a placement.
 func available_yard_position(preferred: Vector2, rotation: int, ignore_slot: int = -1) -> Vector2:
 	if yard_position_valid(preferred,rotation,ignore_slot):

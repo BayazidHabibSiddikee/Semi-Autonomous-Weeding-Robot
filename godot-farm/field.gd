@@ -347,6 +347,7 @@ var build_slot := 0
 var build_position := Vector2.ZERO
 var yard_grid_meshes: Dictionary = {}
 var build_rotation := 0
+var placement_aligned := false
 var build_position_history: Array[Dictionary] = []
 var build_undo: Button
 var build_paint := "original"
@@ -4099,10 +4100,16 @@ func _undo_build_position() -> void:
 func _set_build_position(point: Vector3, remember: bool = true, snap_to_clear: bool = true) -> bool:
 	var snapped: Vector2 = career.snap_yard(Vector2(point.x,point.z))
 	var ignore := build_source_slot if build_moving else -1
+	placement_aligned = false
+	if snap_to_clear:
+		var aligned: Vector2 = career.aligned_yard_position(snapped,build_rotation,ignore)
+		placement_aligned = aligned != snapped
+		snapped = aligned
 	if snap_to_clear and not career.yard_position_valid(snapped,build_rotation,ignore):
 		var nearby: Vector2 = career.available_yard_position(snapped,build_rotation,ignore)
 		if nearby.distance_to(snapped) <= 0.9 and career.yard_position_valid(nearby,build_rotation,ignore):
 			snapped = nearby
+			placement_aligned = false
 	if snapped != build_position:
 		if remember:
 			_remember_build_position()
@@ -5984,6 +5991,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		_draw_plots()
 	build_kind = kind
 	build_position_history.clear()
+	placement_aligned = false
 	preview_drag_recorded = false
 	yard_markers_root.hide()
 	build_parts = []
@@ -6215,6 +6223,7 @@ func _rotate_placement() -> void:
 	if build_kind.is_empty():
 		return
 	_remember_build_position()
+	placement_aligned = false
 	build_rotation = (build_rotation+1)%4
 	var ignore := build_source_slot if build_moving else -1
 	if not career.yard_position_valid(build_position,build_rotation,ignore):
@@ -6436,6 +6445,8 @@ func _draw_placement() -> void:
 		build_hint.text = "Need %d more coins. Choose a cheaper part or return to the farm." % maxi(0,total-career.coins)
 	elif not builder_free:
 		build_hint.text = "All builders are busy. Wait for a project to finish."
+	elif placement_aligned:
+		build_hint.text = "Aligned to a nearby building · Use arrows or D-pad for exact steps."
 	elif not build_parts.is_empty() and not build_moving:
 		build_hint.text = "Parts %d/%d · %s" % [build_parts.size(),Career.MAX_BUILD_MODULES,build_part_tip]
 	else:
