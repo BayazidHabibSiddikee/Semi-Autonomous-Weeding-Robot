@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { isRoverPart, layoutReady } from '../game/roverLayout';
+import { isRoverPart, layoutReady, ROVER_PARTS } from '../game/roverLayout';
 import { BLOCK_NAMES, BLOCKS, cleanBlocks, previewRun, validBlocks, type Block, type Controller } from '../game/roverProgram';
 import { designVerified, type FarmCareer } from '../game/sharedFarm';
 
@@ -20,6 +20,8 @@ function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen
   const [result,setResult]=useState<ReturnType<typeof previewRun>|null>(null);
   const [frame,setFrame]=useState(0), [running,setRunning]=useState(false);
   const parts=design.assembly.filter(isRoverPart), valid=validBlocks(blocks);
+  const tool=parts.find(p=>p.category==='tool');
+  const toolName=tool ? ROVER_PARTS.tool[tool.choice]?.name : 'farm tool';
   const dirty=mode!==design.controller || JSON.stringify(blocks)!==JSON.stringify(cleanBlocks(design.program));
   const preset=presets.findIndex(p=>JSON.stringify(p.blocks)===JSON.stringify(blocks));
   useEffect(()=>{
@@ -44,13 +46,14 @@ function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen
     <fieldset><legend className="mb-1 font-black">Choose a job</legend><div className="grid grid-cols-2 gap-2">
       {[0,3].map(i=><button key={presets[i].name} className={preset===i?primary:btn} aria-pressed={preset===i}
         onClick={()=>change([...presets[i].blocks])}>{presets[i].name}</button>)}
-    </div><p className="mt-1 text-sm">{preset>=0?presets[preset].detail:'Custom behavior'}</p></fieldset>
+    </div><p className="mt-1 text-sm">{preset>=0?presets[preset].detail:'Custom behavior'}</p>
+      <p className="mt-1 text-xs font-semibold">Fitted tool · {toolName}</p></fieldset>
     {(!verified || dirty) && <button className={primary} disabled={disabled || !valid || running} onClick={()=>{
       const r=previewRun(parts,mode,blocks);setResult(r);setFrame(0);setRunning(true);
       if(r.success) onBench(design.id,blocks,mode);
     }}>Check rover · lightweight</button>}
-    {verified && !dirty && <button className={primary} disabled={disabled} onClick={()=>onFleet('deploy',design.id)}>
-      {deployed?'Update farm rover':'Deploy to farm'}</button>}
+    {verified && !dirty && <button className={primary} disabled={disabled || running} onClick={()=>onFleet('deploy',design.id)}>
+      {running?'Checking rover…':deployed?'Update farm rover':'Deploy to farm'}</button>}
     <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">Behavior settings</summary>
     <div className="mt-3 grid gap-3">
     <div className="grid grid-cols-2 gap-2">{[1,2].map(i=><button key={i} className={preset===i?primary:btn} aria-pressed={preset===i}

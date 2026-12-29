@@ -63,11 +63,13 @@ function Plot({state,selected,crop,expandable}: {state:string;selected:boolean;c
     <path d="M-47 0 L0 23 L47 0 L0 -23Z" fill={state==='watered'?'#684a35':'#976b46'}
       stroke={selected?'#ffdf75':locked?'#72945a':'#b28b59'} strokeWidth={selected?5:3}/>
     <path d="M-43 0 L0 21 L43 0 L0 -21Z" fill="url(#farm-loam)" opacity=".45" pointerEvents="none"/>
+    <path d="M-43 0 L0 21 L43 0 L0 -21Z" fill={state==='watered'?'url(#farm-wet-soil)':'url(#farm-dry-soil)'} pointerEvents="none"/>
     <path d="M-43 1 L0 23 L43 1" stroke="#d3a577" strokeWidth="1.4" fill="none" opacity=".75"/>
     <path d="M-39 0 L0 19 L39 0" stroke="#b78b5c" strokeWidth="2" fill="none" opacity=".8"/>
     {!locked && [0,1,2].map(row=><g key={row}>
-      <path d={`M${-32+row*11} ${-5+row*5} l32 -16`} stroke="#68482e" strokeWidth="3" strokeLinecap="round"/>
-      <path d={`M${-32+row*11} ${-7+row*5} l32 -16`} stroke="#ad8053" strokeWidth="1.5" strokeLinecap="round"/>
+      <path d={`M${-32+row*11} ${-5+row*5} l32 -16`} stroke={state==='watered'?'#493727':'#68482e'} strokeWidth="3" strokeLinecap="round"/>
+      <path d={`M${-32+row*11} ${-7+row*5} l32 -16`} stroke={state==='watered'?'#957557':'#ad8053'} strokeWidth="1.5" strokeLinecap="round"/>
+      {state==='watered' && <path d={`M${-25+row*11} ${-9+row*5} l9 -4.5`} stroke="#bcaa89" strokeWidth="1" strokeLinecap="round" opacity=".7"/>}
       {['planted','watered','ripe'].includes(state) && [0,1,2].map(n=><use key={n}
         href={state==='ripe'?`#farm-${['tomato','beans','rice'][crop]??'tomato'}`:'#farm-seedling'}
         transform={`translate(${-29+row*11+n*12} ${-7+row*5-n*6}) scale(${state==='planted'?.55:state==='watered'?.85:.72})`}/>)}
@@ -221,6 +223,8 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
       <linearGradient id="farm-grass" x2=".75" y2="1"><stop stopColor="#bad395"/><stop offset="1" stopColor="#91b675"/></linearGradient>
       <linearGradient id="farm-wood" x2="1" y2=".2"><stop stopColor="#d5a96c"/><stop offset="1" stopColor="#9c7041"/></linearGradient>
       <linearGradient id="farm-water" x2=".7" y2="1"><stop stopColor="#88b8ae"/><stop offset=".55" stopColor="#57969a"/><stop offset="1" stopColor="#477e84"/></linearGradient>
+      <linearGradient id="farm-wet-soil" x2=".8" y2="1"><stop stopColor="#c5b89a" stopOpacity=".22"/><stop offset=".45" stopColor="#30291e" stopOpacity=".19"/><stop offset="1" stopColor="#33271c" stopOpacity=".34"/></linearGradient>
+      <linearGradient id="farm-dry-soil" x2=".8" y2="1"><stop stopColor="#e2bd83" stopOpacity=".20"/><stop offset=".55" stopColor="#d5a476" stopOpacity=".04"/><stop offset="1" stopColor="#513722" stopOpacity=".19"/></linearGradient>
       <pattern id="farm-grass-texture" width="210" height="210" patternUnits="userSpaceOnUse">
         <image href={grassTexture} width="210" height="210" preserveAspectRatio="none"/>
       </pattern>
