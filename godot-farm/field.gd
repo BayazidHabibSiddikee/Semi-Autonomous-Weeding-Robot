@@ -43,6 +43,7 @@ var selected := 0
 var selected_yard_slot := -1
 var selected_yard_position: Variant = null
 var yard_suggested_kind := ""
+var yard_palette_expanded := false
 var selected_building_slot := -1
 var yard_selection := Node3D.new()
 var soil_moisture := 0.35
@@ -1910,7 +1911,8 @@ func _create_hud() -> void:
 		elif selected_building_slot >= 0:
 			_open_build_catalog(selected_building_slot)
 		elif selected_yard_slot >= 0:
-			_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point())
+			yard_palette_expanded = not yard_palette_expanded
+			_update_hud()
 	)
 	buttons.add_child(building_manage_button)
 	more_button = _button("More")
@@ -2076,12 +2078,12 @@ func _update_yard_palette() -> void:
 		return
 	var visible_now := selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots() and career.level() >= 2
 	visible_now = visible_now and career.yard_position_valid(_selected_yard_point(),0) if visible_now else false
-	yard_palette.visible = visible_now
+	yard_palette.visible = visible_now and yard_palette_expanded
 	if is_instance_valid(yard_tools_row):
-		yard_tools_row.visible = visible_now
+		yard_tools_row.visible = visible_now and yard_palette_expanded
 		custom_yard_button.disabled = driving or farm_working or not pending_hint.is_empty()
 	if is_instance_valid(pinned_yard_button):
-		pinned_yard_button.visible = visible_now and career.pinned_plan_index() >= 0
+		pinned_yard_button.visible = visible_now and yard_palette_expanded and career.pinned_plan_index() >= 0
 		if pinned_yard_button.visible:
 			var plan: Dictionary = career.build_plans[career.pinned_plan_index()]
 			var cost: int = career.building_quote(str(plan.kind),plan.modules)
@@ -3952,6 +3954,7 @@ func _clear_yard_selection() -> void:
 	if selected_yard_slot < 0 and selected_building_slot < 0:
 		return
 	selected_yard_slot = -1
+	yard_palette_expanded = false
 	selected_yard_position = null
 	selected_building_slot = -1
 	_clear(yard_selection)
@@ -4352,7 +4355,7 @@ func _update_hud(note: String = "") -> void:
 			return
 		if is_instance_valid(yard_palette) and yard_palette.visible:
 			message.text = "Pick a building or design one. Drag the outline to move it."
-			action.text = "All buildings"
+			action.text = "Building catalog"
 			return
 		var suggestion := _yard_build_suggestion(selected_yard_slot) if not locked else {}
 		if not suggestion.is_empty():
@@ -5243,7 +5246,7 @@ func _product_badge_at_screen(screen: Vector2) -> int:
 func _update_building_quick_button() -> void:
 	if not is_instance_valid(building_quick_button):
 		return
-	if layout_editing or (selected_yard_slot >= 0 and is_instance_valid(yard_palette) and yard_palette.visible):
+	if layout_editing or selected_yard_slot >= 0:
 		building_quick_button.hide()
 		return
 	if (selected_building_slot < 0 and selected_yard_slot < 0) or driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty() or not pending_hint.is_empty() or not is_instance_valid(camera) or not is_instance_valid(action) or action.disabled:

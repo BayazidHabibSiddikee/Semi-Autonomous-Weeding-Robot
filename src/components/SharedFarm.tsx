@@ -740,6 +740,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [roverSource,setRoverSource]=useState<{id:number;copy:boolean}|null>(null);
   const [programId,setProgramId]=useState<number|undefined>();
   const [placement,setPlacement]=useState<Placement|null>(null);
+  const [yardChoicesOpen,setYardChoicesOpen]=useState(false);
   const [placementDesign,setPlacementDesign]=useState(false);
   const placementDrafts=useRef<Partial<Record<BuildingKind,Pick<Placement,'paint'|'modules'|'name'>>>>({});
   const [planName,setPlanName]=useState('');
@@ -1126,7 +1127,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button className={button} onClick={()=>resolve(false)}>Keep 3D save</button></div>
       </section>}
       {!save.available && <p role="alert" className={panel}>Browser storage is unavailable. Enable it to save and play.</p>}
-      {guideVisible && !guidePrimary && <section className="flex items-center gap-3 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-3 text-[#203829]" aria-label="Farm guide">
+      {guideVisible && !guidePrimary && !buildPoint && <section className="flex items-center gap-3 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-3 text-[#203829]" aria-label="Farm guide">
         <div className="min-w-0 flex-1"><button className="text-left text-xs font-bold text-[#536444] underline" onClick={()=>setSheet('guide')}>{ft(`Farm guide · ${guide+1}/${GUIDE_STEPS.length}`)}</button>
           {!guidePrimary && <p className="font-black leading-tight">{ft(guideTitle??'')}</p>}</div>
         {!guidePrimary && <button className={primary} disabled={save.conflict || !save.available} onClick={()=>{
@@ -1156,13 +1157,21 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         onPlot={i=>{if(brush) {if(!brushPan) brushPlot(i);} else if(!save.conflict && save.available) tapPlot(i);}}
         selectedBuildingSlot={buildingSlot} previewUpgrade={previewUpgrade}
         onBuilding={slot=>{if(!brush && !placement){setNotice('');setBuildPoint(null);setPreviewUpgrade(false);setBuildingSlot(slot);setSheet(null);}}}
-        onYard={point=>{if(!save.conflict && save.available && !brush && !placement){setBuildPoint(point);setBuildingSlot(null);setSheet(null);setNotice('');}}}/></div>
+        onYard={point=>{if(!save.conflict && save.available && !brush && !placement){setYardChoicesOpen(false);setBuildPoint(point);setBuildingSlot(null);setSheet(null);setNotice('');}}}/></div>
       {buildPoint && !sheet && !placement && !brush && <section aria-label={ft('Build on selected spot')}
         className="grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-md">
         <div className="flex items-center justify-between gap-2"><div><h2 className="font-black">{ft('Build here')}</h2>
-          <p className="text-xs text-[#536444]">{ft('Choose a building to preview on this spot.')}</p></div>
+          <p className="text-xs text-[#536444]">{ft('Preview a building on this spot.')}</p></div>
           <button className={button} onClick={()=>setBuildPoint(null)}>{ft('Close')}</button></div>
-        <div className="grid grid-cols-2 gap-2">{(Object.keys(BUILDINGS) as BuildingKind[]).map(kind=>{
+        {suggestedBuilding && !yardChoicesOpen && <button type="button" disabled={c.coins<BUILDINGS[suggestedBuilding].cost || save.conflict || !save.available}
+          className="flex items-center gap-3 rounded-xl border-2 border-[#829d62] bg-[#dce8bc] p-2 text-left disabled:opacity-50"
+          onClick={()=>beginPlacement({kind:suggestedBuilding,paint:'original',modules:[],rotation:0})}>
+          <svg viewBox="-45 -52 90 82" className="h-16 w-16 shrink-0 rounded-lg bg-[#cbdab4]" aria-hidden="true"><BuildingArt kind={suggestedBuilding}/></svg>
+          <span className="min-w-0 flex-1"><strong className="block">{ft(BUILDINGS[suggestedBuilding].name)}</strong>
+            <span className="block text-sm">{ft(suggestionReason??'')}</span></span>
+          <span className="rounded-lg bg-[#edc45e] px-2 py-2 text-sm font-bold">{BUILDINGS[suggestedBuilding].cost} →</span>
+        </button>}
+        {yardChoicesOpen && <div className="grid grid-cols-2 gap-2">{(Object.keys(BUILDINGS) as BuildingKind[]).map(kind=>{
           const spec=BUILDINGS[kind], unlocked=level(c)>=spec.level;
           return <button key={kind} type="button" disabled={!unlocked || c.coins<spec.cost || save.conflict || !save.available}
             className="flex min-h-16 items-center gap-2 rounded-xl border border-[#b9c99c] bg-[#e0e8c8] p-2 text-left disabled:opacity-55"
@@ -1171,7 +1180,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             <span className="min-w-0"><strong className="block text-sm">{ft(spec.name)}</strong>
               <span className="block text-xs">{unlocked?`${spec.cost} ${ft('coins')}`:`Lv ${spec.level}`}</span></span>
           </button>;
-        })}</div>
+        })}</div>}
+        <button className="justify-self-start text-sm font-bold text-[#36543a] underline" onClick={()=>setYardChoicesOpen(v=>!v)}>
+          {ft(yardChoicesOpen?'Show suggestion':'All buildings')}
+        </button>
+        {notice && <p role="status" className="text-sm text-[#536444]">{ft(notice)}</p>}
       </section>}
       {!sheet && !placement && !brush && !selectedBuilding && !guidePrimary && <details className="rounded-xl bg-[#e0e8c8] px-3 py-2 text-sm font-bold text-[#203829]">
         <summary className="cursor-pointer">{ft('Select plot by number')}</summary>
@@ -1184,11 +1197,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         </select>
         </label>
       </details>}
-      {!selectedBuilding && !guidePrimary && !sheet && !placement && !brush && <ReadyProduction career={view}
+      {!selectedBuilding && !buildPoint && !guidePrimary && !sheet && !placement && !brush && <ReadyProduction career={view}
         disabled={save.conflict || !save.available} onCollect={index=>act({type:'blendCollect',index,sellNow:true})}
         onBuyer={index=>{if(act({type:'blendCollect',index})) setSheet('products');}}
         onStore={index=>{if(act({type:'blendCollect',index})) setSheet('products');}}/>}
-      {view.buildings.some(b=>(b.days_left??0)>0) && <section aria-label="Construction projects" className="grid gap-1 rounded-xl bg-[#dce8bc] p-2">
+      {!buildPoint && !placement && !brush && view.buildings.some(b=>(b.days_left??0)>0) && <section aria-label="Construction projects" className="grid gap-1 rounded-xl bg-[#dce8bc] p-2">
         <h2 className="text-sm font-black">Building projects</h2>
         <div className="flex gap-2 overflow-x-auto">
           {view.buildings.filter(b=>(b.days_left??0)>0).map(b=>{
@@ -1486,7 +1499,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </div>
         </details>
         {notice && <p className="mt-1 text-sm" role="status">{ft(notice)}</p>}
-      </section> :
+      </section> : buildPoint ? null :
       <section ref={actionPanel} className="sticky z-[9] min-w-0 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg"
         style={{bottom:'calc(70px + env(safe-area-inset-bottom, 0px))'}} aria-label="Current farm action">
         {guidePrimary && guide<5 && <div className="mb-2 grid gap-1">
