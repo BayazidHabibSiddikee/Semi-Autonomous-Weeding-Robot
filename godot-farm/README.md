@@ -120,6 +120,10 @@ each amount before making it. Choose up to three batches per run, subject to
 stock, coins and queue space. Each batch finishes in order and can be collected
 or sold. Save recipes for reuse. The quoted gain includes processing fees,
 tax and debt repayment. Delivery stock stays reserved.
+The product editor opens with ingredient controls ready to use. Tap a crop
+picture or use +/− to adjust the mix, choose fresh or milled processing, and
+name the product. The sale estimate and production button stay visible below
+the scrolling controls. Packaging and labels are available under the extras.
 
 New careers show an eight step guide from planting to deploying a rover.
 The guide can select the relevant plot or open Market, Studio and the rover
