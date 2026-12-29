@@ -2007,6 +2007,16 @@ func _fill_blend_workshop() -> void:
 			if int(quote.pack_discount) > 0:
 				timing += " · Packing saves %d coins" % int(quote.pack_discount)
 			overlay_body.add_child(_catalog_label(timing))
+			var preferred := str(quote.demand.process)
+			if preferred == blend_draft_process:
+				overlay_body.add_child(_catalog_label("Buyer preference · +6% base value"))
+			else:
+				var switch_process := _button("Use %s mix · buyer +6%%" % preferred)
+				switch_process.pressed.connect(func() -> void:
+					blend_draft_process = preferred
+					_fill_blend_workshop()
+				)
+				overlay_body.add_child(switch_process)
 			if not bool(quote.available):
 				overlay_body.add_child(_catalog_label("Harvest more crops or reduce the mix. Delivery crops are reserved."))
 		var make := _button("Start production · %d coins" % int(quote.get("fee",0)) if not quote.is_empty() else "Start production")

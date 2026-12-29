@@ -719,14 +719,16 @@ func raw_mix_sale(mix: Array) -> Dictionary:
 	gross += floori(float(gross)*crop_sale_bonus())
 	return settle_sale(gross,count)
 
-## The preferred crop rotates by day and region, matching the web farm.
-func blend_demand(mix: Array = []) -> Dictionary:
+## Buyers rotate their preferred crop and processing method by day and region.
+func blend_demand(mix: Array = [], process: String = "fresh") -> Dictionary:
 	var crop := posmod(day-1+ maxi(0,REGIONS.find(region)),CROP_NAMES.size())
+	var preferred := "dried" if posmod(day-1+maxi(0,REGIONS.find(region)),2) == 1 else "fresh"
 	var units := 0
 	for amount in mix:
 		units += int(amount)
-	var bonus := floori(12.0*int(mix[crop])/units) if units > 0 else 0
-	return {"crop":crop,"bonus":bonus}
+	var crop_bonus := floori(12.0*int(mix[crop])/units) if units > 0 and mix.size() == CROP_NAMES.size() else 0
+	var process_bonus := 6 if process == preferred else 0
+	return {"crop":crop,"bonus":crop_bonus+process_bonus,"process":preferred,"process_bonus":process_bonus}
 
 func clean_blend_process(value: Variant) -> String:
 	return "dried" if value == "dried" else "fresh"
@@ -761,7 +763,7 @@ func blend_quote(mix: Array, pack: String = "standard", process: String = "fresh
 	var pack_discount := 2 if pack == "branded" and module_count(["packer"]) > 0 else 0
 	var drying_fee := units*2 if process == "dried" else 0
 	var fee := standard_fee+drying_fee-route_discount-pack_discount
-	var demand := blend_demand(mix)
+	var demand := blend_demand(mix,process)
 	var gross := ceili(float((value+standard_fee*10000)*((135 if level_value >= 3 else 125)+int(demand.bonus)))/1000000.0)
 	if pack == "branded":
 		gross = ceili(float(gross*108)/100.0)
