@@ -1958,11 +1958,87 @@ func _blend_jar(mix: Array, pack: String, label: String, product_name: String = 
 	jar.add_child(printed)
 	return jar
 
+## Change ingredients directly on the product page. Each card shows stock and
+## the amount going into this recipe; reserved delivery crops stay protected.
+func _add_blend_ingredients() -> void:
+	overlay_body.add_child(_catalog_label("Ingredients · choose 2 or more crops"))
+	var cards: Container = VBoxContainer.new() if portrait else HBoxContainer.new()
+	cards.add_theme_constant_override("separation",6)
+	overlay_body.add_child(cards)
+	var images := ["tomato","beans","rice"]
+	for crop in range(Career.CROP_NAMES.size()):
+		var tile := PanelContainer.new()
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var missing: bool = int(blend_draft_mix[crop]) > career.blend_available(crop)
+		var tint := Color("#f0d6b6") if missing else (Color("#dce7c7") if int(blend_draft_mix[crop]) > 0 else Color("#e5e9d6"))
+		tile.add_theme_stylebox_override("panel",_style(tint,10))
+		cards.add_child(tile)
+		var stack: Container = HBoxContainer.new() if portrait else VBoxContainer.new()
+		stack.add_theme_constant_override("separation",2)
+		tile.add_child(stack)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/crop-%s.png" % images[crop]) as Texture2D
+		picture.custom_minimum_size = Vector2(38,38) if portrait else Vector2(0,42)
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		stack.add_child(picture)
+		var caption := Label.new()
+		caption.text = "%s · %d stock" % [Career.CROP_NAMES[crop],career.blend_available(crop)]
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		caption.add_theme_font_size_override("font_size",14)
+		caption.add_theme_color_override("font_color",Color("#36503c"))
+		stack.add_child(caption)
+		var controls := HBoxContainer.new()
+		controls.alignment = BoxContainer.ALIGNMENT_CENTER
+		stack.add_child(controls)
+		var less := _button("−")
+		_compact_quantity_button(less)
+		less.name = "BlendRemove%d" % crop
+		less.tooltip_text = "Remove %s" % Career.CROP_NAMES[crop]
+		less.disabled = int(blend_draft_mix[crop]) <= 0
+		less.pressed.connect(func() -> void:
+			blend_draft_mix[crop] = int(blend_draft_mix[crop])-1
+			blend_notice = ""
+			_fill_blend_workshop()
+			_focus_blend_quantity(crop,false)
+		)
+		controls.add_child(less)
+		var amount := Label.new()
+		amount.text = str(blend_draft_mix[crop])
+		amount.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		amount.add_theme_color_override("font_color",Color("#203829"))
+		controls.add_child(amount)
+		var more := _button("+")
+		_compact_quantity_button(more)
+		more.name = "BlendAdd%d" % crop
+		more.tooltip_text = "Add %s" % Career.CROP_NAMES[crop]
+		more.disabled = int(blend_draft_mix[crop]) >= mini(3,career.blend_available(crop)) or _blend_draft_units() >= Career.MAX_BLEND_UNITS
+		more.pressed.connect(func() -> void:
+			blend_draft_mix[crop] = int(blend_draft_mix[crop])+1
+			blend_notice = ""
+			_fill_blend_workshop()
+			_focus_blend_quantity(crop,true)
+		)
+		controls.add_child(more)
+
+func _compact_quantity_button(button: Button) -> void:
+	button.custom_minimum_size = Vector2(38,40)
+	for state in ["normal","hover","pressed","disabled"]:
+		var style := button.get_theme_stylebox(state).duplicate() as StyleBoxFlat
+		style.content_margin_left = 7
+		style.content_margin_right = 7
+		style.content_margin_top = 5
+		style.content_margin_bottom = 5
+		button.add_theme_stylebox_override(state,style)
+
 func _fill_blend_workshop() -> void:
 	_clear(overlay_body)
 	blend_job_labels.clear()
 	blend_ready_count = 0
-	if blend_from_studio:
+	if blend_from_studio and (portrait or blend_library_open or blend_batches_open):
 		var back := _button("‹ Studio")
 		back.pressed.connect(func() -> void:
 			_close_workshop()
@@ -1981,13 +2057,33 @@ func _fill_blend_workshop() -> void:
 		return
 	var navigation := HBoxContainer.new()
 	overlay_body.add_child(navigation)
+	if blend_from_studio and not portrait:
+		var back := _button("‹ Studio")
+		_compact_quantity_button(back)
+		back.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_workshop()
+		)
+		navigation.add_child(back)
 	var heading_label := Label.new()
-	heading_label.text = "Your product"
+	heading_label.text = "Product" if portrait else "Your product"
 	heading_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	heading_label.add_theme_font_size_override("font_size",22)
 	heading_label.add_theme_color_override("font_color",Color("#203829"))
 	navigation.add_child(heading_label)
+	var ideas_button := _button("Ideas" if not blend_choices_open else "Hide ideas")
+	if portrait:
+		_compact_quantity_button(ideas_button)
+	ideas_button.pressed.connect(func() -> void:
+		blend_choices_open = not blend_choices_open
+		blend_customize_open = false
+		blend_notice = ""
+		_fill_blend_workshop()
+	)
+	navigation.add_child(ideas_button)
 	var batches := _button("Batches · %d" % (career.blend_jobs.size()+career.blend_lots.size()))
+	if portrait:
+		_compact_quantity_button(batches)
 	batches.pressed.connect(func() -> void:
 		blend_batches_open = true
 		blend_notice = ""
@@ -2064,30 +2160,34 @@ func _fill_blend_workshop() -> void:
 		name_field.placeholder_text = "Name your product"
 		name_field.max_length = 24
 		name_field.text = blend_draft_name
+		name_field.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
+		name_field.add_theme_color_override("font_color",Color("#203829"))
 		name_field.text_changed.connect(func(value: String) -> void:
 			blend_draft_name = value
 			(preview_jar.get_node("ProductName") as Label).text = _jar_name(value,blend_draft_pack == "branded")
 			preview_text.text = "%s · %d crates\n%s · %s" % [value if not value.is_empty() else "Your product",_blend_draft_units(),", ".join(ingredients),("Branded jar" if blend_draft_pack == "branded" else "Standard jar") + " · " + blend_draft_process.capitalize()]
 		)
 		overlay_body.add_child(name_field)
+		_add_blend_ingredients()
 		var quote: Dictionary = career.blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process)
+		var details := VBoxContainer.new()
 		if not quote.is_empty():
 			var gain := int(quote.extra_value)
-			overlay_body.add_child(_catalog_label("Sale: %d coins · %s %d vs raw crops" % [quote.sale.net,"+" if gain >= 0 else "−",absi(gain)]))
+			overlay_body.add_child(_catalog_label("Estimated sale: %d coins · %s %d vs raw crops" % [quote.sale.net,"+" if gain >= 0 else "−",absi(gain)]))
 			var timing := "Production · %d sec" % int(quote.seconds)
 			if int(quote.pack_discount) > 0:
 				timing += " · Packing saves %d coins" % int(quote.pack_discount)
-			overlay_body.add_child(_catalog_label(timing))
+			details.add_child(_catalog_label(timing))
 			var preferred := str(quote.demand.process)
 			if preferred == blend_draft_process:
-				overlay_body.add_child(_catalog_label("Buyer preference · +6% base value"))
+				details.add_child(_catalog_label("Buyer preference · +6% base value"))
 			else:
 				var switch_process := _button("Use %s mix · buyer +6%%" % preferred)
 				switch_process.pressed.connect(func() -> void:
 					blend_draft_process = preferred
 					_fill_blend_workshop()
 				)
-				overlay_body.add_child(switch_process)
+				details.add_child(switch_process)
 			if not bool(quote.available):
 				overlay_body.add_child(_catalog_label("Harvest more crops or reduce the mix. Delivery crops are reserved."))
 		if quote.is_empty() or not bool(quote.get("available",false)):
@@ -2113,7 +2213,7 @@ func _fill_blend_workshop() -> void:
 		if career.blend_jobs.size() >= 3:
 			make.text = "Queue full · collect a batch"
 		elif quote.is_empty() or not bool(quote.get("available",false)):
-			make.text = "Need two available crops"
+			make.text = "Adjust ingredients"
 		elif career.coins < int(quote.fee):
 			make.text = "Need %d more coins" % (int(quote.fee)-career.coins)
 			if int(career.blend_surplus_quote(blend_draft_mix).count) > 0:
@@ -2123,6 +2223,7 @@ func _fill_blend_workshop() -> void:
 		make.pressed.connect(_make_blend.bind(false))
 		make.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		overlay_body.add_child(make)
+		overlay_body.add_child(details)
 		if blend_customize_open:
 			overlay_body.add_child(_catalog_label("Choose at least two crops, up to six crates."))
 		var suggestion: Array = career.suggest_blend_mix(blend_draft_pack,blend_draft_process)
@@ -2142,18 +2243,7 @@ func _fill_blend_workshop() -> void:
 				target.grab_focus()
 		)
 		overlay_body.add_child(fill)
-		var choices := _button("Hide recipe choices" if blend_choices_open else "Other recipes")
-		choices.pressed.connect(func() -> void:
-			blend_choices_open = not blend_choices_open
-			blend_customize_open = false
-			_fill_blend_workshop()
-			if blend_choices_open:
-				var target := _find_page_button(overlay_body,"Best mix today")
-				if target != null:
-					target.grab_focus()
-		)
-		overlay_body.add_child(choices)
-		var customize := _button("Hide editor" if blend_customize_open else "Customize product")
+		var customize := _button("Hide options" if blend_customize_open else "Processing & packaging")
 		customize.pressed.connect(func() -> void:
 			blend_customize_open = not blend_customize_open
 			blend_choices_open = false
@@ -2161,41 +2251,6 @@ func _fill_blend_workshop() -> void:
 		)
 		overlay_body.add_child(customize)
 		if blend_customize_open:
-			var crop_images := ["tomato","beans","rice"]
-			for crop in range(Career.CROP_NAMES.size()):
-				var row := HBoxContainer.new()
-				overlay_body.add_child(row)
-				var image := TextureRect.new()
-				image.texture = load("res://assets/crop-%s.png" % crop_images[crop]) as Texture2D
-				image.custom_minimum_size = Vector2(44,40)
-				image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-				image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-				image.mouse_filter = Control.MOUSE_FILTER_IGNORE
-				row.add_child(image)
-				var label := _catalog_label("%s · %d available" % [Career.CROP_NAMES[crop],career.blend_available(crop)])
-				label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				row.add_child(label)
-				var less := _button("−")
-				less.name = "BlendRemove%d" % crop
-				less.tooltip_text = "Remove %s" % Career.CROP_NAMES[crop]
-				less.disabled = int(blend_draft_mix[crop]) <= 0
-				less.pressed.connect(func() -> void:
-					blend_draft_mix[crop] = int(blend_draft_mix[crop])-1
-					_fill_blend_workshop()
-					_focus_blend_quantity(crop,false)
-				)
-				row.add_child(less)
-				row.add_child(_catalog_label(str(blend_draft_mix[crop])))
-				var more := _button("+")
-				more.name = "BlendAdd%d" % crop
-				more.tooltip_text = "Add %s" % Career.CROP_NAMES[crop]
-				more.disabled = int(blend_draft_mix[crop]) >= 3 or int(blend_draft_mix[crop]) >= career.blend_available(crop) or _blend_draft_units() >= Career.MAX_BLEND_UNITS
-				more.pressed.connect(func() -> void:
-					blend_draft_mix[crop] = int(blend_draft_mix[crop])+1
-					_fill_blend_workshop()
-					_focus_blend_quantity(crop,true)
-				)
-				row.add_child(more)
 			var process_row := HFlowContainer.new()
 			overlay_body.add_child(_catalog_label("Processing"))
 			overlay_body.add_child(process_row)
@@ -2256,15 +2311,14 @@ func _fill_blend_workshop() -> void:
 								target.grab_focus()
 						)
 						colors.add_child(swatch)
-		if blend_customize_open:
-			var save := _button("Save or update recipe")
-			save.disabled = quote.is_empty()
-			save.pressed.connect(func() -> void:
-				blend_notice = career.save_blend_recipe(blend_draft_name,blend_draft_mix,blend_draft_pack,blend_draft_label,blend_draft_process)
-				career.save_game()
-				_fill_blend_workshop()
-			)
-			overlay_body.add_child(save)
+		var save := _button("Save recipe")
+		save.disabled = quote.is_empty()
+		save.pressed.connect(func() -> void:
+			blend_notice = career.save_blend_recipe(blend_draft_name,blend_draft_mix,blend_draft_pack,blend_draft_label,blend_draft_process)
+			career.save_game()
+			_fill_blend_workshop()
+		)
+		overlay_body.add_child(save)
 		if blend_choices_open and not career.blend_recipes.is_empty():
 			var library := _button("Saved recipes · %d" % career.blend_recipes.size())
 			library.pressed.connect(func() -> void:
