@@ -229,8 +229,8 @@ var portrait := false
 var farm_camera_size := 15.5
 const HOME_ZOOM := 0.75
 const FARM_HOME := Vector3(-1.6,0,-3.3)
-const START_HOME := Vector3(-3.8,0,-1.5)
-const START_ZOOM := 0.65
+const START_HOME := Vector3(-2.5,0,-1.4)
+const START_ZOOM := 0.82
 var farm_zoom := START_ZOOM
 var farm_focus := START_HOME
 var overview_active := false
@@ -269,7 +269,6 @@ var button_row: HBoxContainer
 var action_column: VBoxContainer
 var hud_details_button: Button
 var hud_details_open := false
-var plot_tools_open := false
 var plot_tools_button: Button
 var hud_notice_until := 0
 var hud_notice_text := ""
@@ -492,6 +491,7 @@ var catalog_open := false
 var catalog_hub := false
 var catalog_hub_catalog := false
 var project_tags: Dictionary = {}
+var first_workshop_tag: Label3D
 var project_bars: Dictionary = {}
 var project_bar_track: QuadMesh
 var project_bar_fill: QuadMesh
@@ -1160,7 +1160,7 @@ func _create_neighbor_fields() -> void:
 	var earth := soil_material.duplicate() as StandardMaterial3D
 	earth.albedo_color = Color("#a99875")
 	earth.uv1_scale = Vector3(5,5,1)
-	var margin := Models.material(Color("#b3a17d"),1.0)
+	var margin := Models.material(Color("#756746"),1.0)
 	var crops := [_neighbor_crop_mesh(Color("#829654")),_neighbor_crop_mesh(Color("#b2a45e"))]
 	var green_plants: Array[Transform3D] = []
 	var gold_plants: Array[Transform3D] = []
@@ -1174,7 +1174,7 @@ func _create_neighbor_fields() -> void:
 		var width := float(field[2])
 		var depth := float(field[3])
 		var palette := int(field[4])
-		Models.box(self,Vector3(width+0.36,0.025,depth+0.36),center+Vector3(0,-0.108,0),margin)
+		Models.box(self,Vector3(width+0.16,0.025,depth+0.16),center+Vector3(0,-0.108,0),margin)
 		Models.box(self,Vector3(width,0.025,depth),center+Vector3(0,-0.088,0),earth)
 		var rows := floori(width/0.65)
 		var columns := floori(depth/0.48)
@@ -2046,9 +2046,11 @@ func _create_hud() -> void:
 	plot_tools_button.tooltip_text = "Choose seeds or select several plots"
 	plot_tools_button.hide()
 	plot_tools_button.pressed.connect(func() -> void:
-		plot_tools_open = not plot_tools_open
-		_update_hud()
-		_fit_farm_hud()
+		var available: int = career.plots.count("empty") + career.plots.count("planted") + career.plots.count("ripe")
+		if available >= 2:
+			_begin_plot_group()
+		else:
+			_open_seed_picker()
 	)
 	status_row.add_child(plot_tools_button)
 	single_plot_button = _button("One plot")
@@ -4480,8 +4482,6 @@ func _next_locked() -> int:
 ## Choose the next useful task after a completed action. Tapping the world
 ## still selects any plot directly; this never performs a task for the player.
 func _select_plot(index: int) -> void:
-	if selected != index:
-		plot_tools_open = false
 	# Suggested tasks stay actionable on the map after the previous task ends.
 	manual_plot_selection = false
 	plot_quick_requested = index >= 0 and index < career.plots.size() and career.plots[index] in ["empty","watered","locked"]
@@ -4759,11 +4759,11 @@ func _update_hud(note: String = "") -> void:
 	var rank: int = career.level()
 	if not portrait:
 		# Fit the header to the controls available at the current level.
-		top_panel.offset_right = 390 if rank == 1 else 650
-		level_progress.offset_right = 376 if rank == 1 else 636
+		top_panel.offset_right = 490 if rank == 1 else 650
+		level_progress.offset_right = 476 if rank == 1 else 636
 	# Introduce the construction and studio controls after the first crop sales.
 	# Studio remains reachable from the farm menu and the guide.
-	build_button.visible = rank >= 2
+	build_button.visible = true
 	workshop.visible = rank >= 2
 	var last_rank: int = Career.LEVEL_SALES.size()
 	if is_instance_valid(level_progress):
@@ -4841,9 +4841,10 @@ func _update_hud(note: String = "") -> void:
 	var group_tools := career.level() >= 2 and work_count >= 2 and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not overview_active
 	if is_instance_valid(plot_tools_button):
 		plot_tools_button.visible = portrait and (seed_tools or group_tools) and not plot_group_mode and not overview_active and not busy and build_kind.is_empty()
-		plot_tools_button.text = "Less" if plot_tools_open else "Plot tools"
+		plot_tools_button.text = "Select plots" if group_tools else "Seeds"
+		plot_tools_button.tooltip_text = "Drag across plots to select them" if group_tools else "Choose seeds for the next planting"
 	if is_instance_valid(seeds_button):
-		seeds_button.visible = seed_tools and (not portrait or plot_tools_open)
+		seeds_button.visible = seed_tools and not portrait
 		seeds_button.text = "Seeds · %s" % Career.CROP_NAMES[career.crop_for_plot(selected)]
 		seeds_button.disabled = busy or not build_kind.is_empty()
 	action.disabled = busy and not farm_working
@@ -4857,7 +4858,7 @@ func _update_hud(note: String = "") -> void:
 		market_button.tooltip_text = "Compare prices and reserve crops" if keep_options else "Sell all crops at today's price after tax and debt. Tap coins to compare prices."
 		market_button.disabled = busy or not build_kind.is_empty()
 	if is_instance_valid(next_plot_button):
-		next_plot_button.visible = group_tools and (not portrait or plot_tools_open)
+		next_plot_button.visible = group_tools and not portrait
 		next_plot_button.disabled = busy or not build_kind.is_empty()
 	office_button.disabled = busy or not build_kind.is_empty()
 	build_button.disabled = busy or not build_kind.is_empty()
@@ -6275,6 +6276,11 @@ func _select_world_point(point_in_view: Vector2) -> void:
 		return
 	if plot_group_mode:
 		return
+	if is_instance_valid(first_workshop_tag) and first_workshop_tag.is_visible_in_tree() and not camera.is_position_behind(first_workshop_tag.global_position):
+		var caption := camera.unproject_position(first_workshop_tag.global_position)
+		if absf(caption.x-point_in_view.x) <= 68.0 and absf(caption.y-point_in_view.y) <= 22.0:
+			_open_build_hub()
+			return
 	if career.level() >= 2 and career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
 		var expand_at := _yard_expand_sign_position()
 		if not camera.is_position_behind(expand_at) and camera.unproject_position(expand_at).distance_to(point_in_view) <= 32.0:
@@ -6568,8 +6574,6 @@ func _tap_plot(index: int) -> void:
 		_refresh()
 		return
 	var already_selected := selected == index and selected_yard_slot < 0
-	if not already_selected:
-		plot_tools_open = false
 	manual_plot_selection = true
 	plot_quick_batch = false
 	plot_caption_dirty = true
@@ -6707,6 +6711,7 @@ func _draw_buildings() -> void:
 		return
 	building_key = key
 	_clear(building_root)
+	first_workshop_tag = null
 	_draw_building_ground_wear()
 	building_models.clear()
 	production_rotors.clear()
@@ -6715,6 +6720,22 @@ func _draw_buildings() -> void:
 	building_root.add_child(yard_markers_root)
 	project_tags.clear()
 	project_bars.clear()
+	if career.level() == 1:
+		# Mark the first building goal without presenting it as constructed.
+		var at: Vector3 = BUILD_POS[0]
+		_yard_marker(yard_markers_root,at+Vector3.DOWN*0.10,"locked",false)
+		var outline := Buildings.workshop_outline()
+		outline.position = at+Vector3.DOWN*0.10
+		yard_markers_root.add_child(outline)
+		first_workshop_tag = Label3D.new()
+		first_workshop_tag.text = "Workshop · Lv 2"
+		first_workshop_tag.font_size = 26
+		first_workshop_tag.pixel_size = 0.012
+		first_workshop_tag.outline_size = 7
+		first_workshop_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		first_workshop_tag.modulate = Color("#fff1c6")
+		first_workshop_tag.position = at+Vector3.UP*1.65
+		yard_markers_root.add_child(first_workshop_tag)
 	if career.level() >= 2:
 		for slot in range(career.open_build_slots()):
 			if career.slot_building(slot) >= 0:
@@ -7301,7 +7322,39 @@ func _starter_build_plan(kind: String) -> Dictionary:
 ## Start with one useful building. The full catalog and yard tools are one tap away.
 func _fill_build_choices() -> void:
 	if career.level() < 2:
-		_fill_build_picker(true)
+		var card := HBoxContainer.new()
+		overlay_body.add_child(card)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/build-workshop.png") as Texture2D
+		picture.custom_minimum_size = Vector2(90,90)
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		card.add_child(picture)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_child(info)
+		info.add_child(_catalog_label("First building · Produce workshop"))
+		info.add_child(_catalog_label("Make and sell your own crop products."))
+		var progress := ProgressBar.new()
+		progress.max_value = Career.LEVEL_SALES[1]
+		progress.value = mini(career.sales,int(Career.LEVEL_SALES[1]))
+		progress.show_percentage = false
+		progress.custom_minimum_size.y = 12
+		info.add_child(progress)
+		info.add_child(_catalog_label("Level 2 · %d/%d crates sold" % [career.sales,Career.LEVEL_SALES[1]]))
+		var next := _button("Level up" if career.can_level_up() else ("Sell crops" if career.crates > 0 else "Return to farm"))
+		next.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		next.pressed.connect(func() -> void:
+			_close_workshop()
+			if career.can_level_up():
+				_level_up()
+			elif career.crates > 0:
+				_open_market()
+			else:
+				_focus_next_task()
+				_refresh()
+		)
+		overlay_body.add_child(next)
 		return
 	var primary: Button
 	var slot := _first_free_build_slot()

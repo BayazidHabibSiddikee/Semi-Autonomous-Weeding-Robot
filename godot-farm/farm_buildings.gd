@@ -2,6 +2,29 @@ extends RefCounted
 ## Low polygon structures shared by the farm and the placement preview.
 const Models := preload("res://farm_models.gd")
 
+## Lightweight outline of the first workshop shown before construction unlocks.
+static func workshop_outline() -> MeshInstance3D:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var unit := BoxMesh.new()
+	for x in [-0.78,0.78]:
+		for z in [-0.66,0.66]:
+			_fitting(tool,unit,Vector3(0.07,1.30,0.07),Vector3(x,0.70,z))
+	for z in [-0.66,0.66]:
+		_fitting(tool,unit,Vector3(1.64,0.07,0.07),Vector3(0,1.33,z),0.10)
+	for x in [-0.78,0.78]:
+		_fitting(tool,unit,Vector3(0.07,0.07,1.39),Vector3(x,1.33+x*0.10,0))
+	_fitting(tool,unit,Vector3(1.95,0.045,1.82),Vector3(0,1.43,0),0.10)
+	var ghost := StandardMaterial3D.new()
+	ghost.albedo_color = Color(0.89,0.72,0.34,0.35)
+	ghost.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ghost.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var instance := MeshInstance3D.new()
+	instance.mesh = tool.commit()
+	instance.material_override = ghost
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return instance
+
 ## A roof ventilator makes active production visible from the farm camera.
 ## The caller rotates the returned spindle while a batch is running.
 static func add_production_vent(root: Node3D) -> Node3D:
