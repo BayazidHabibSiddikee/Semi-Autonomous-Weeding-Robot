@@ -607,6 +607,7 @@ var blend_recipes: Array = []
 var blend_lots: Array = []
 var blend_jobs: Array = []
 var blend_request_day := 0
+var first_blend_started := false
 var blend_name := "Farm blend"
 var blend_mix: Array = [1,1,0]
 var blend_pack := "standard"
@@ -739,6 +740,7 @@ func make_blend(title: String, mix: Array, pack: String = "standard", label: Str
 		crop_stock[str(crop)] = maxi(0,int(crop_stock.get(str(crop),0))-int(mix[crop]))
 	crates -= int(quote.units)
 	blend_name = name_value
+	first_blend_started = true
 	blend_mix = mix.duplicate()
 	blend_pack = pack
 	blend_label = clean_blend_label(label) if pack == "branded" else "forest"
@@ -2048,6 +2050,7 @@ func save_game() -> bool:
 	data["blend_lots"] = blend_lots
 	data["blend_jobs"] = blend_jobs
 	data["blend_request_day"] = blend_request_day
+	data["first_blend_started"] = first_blend_started
 	data["blend_name"] = blend_name
 	data["blend_mix"] = blend_mix
 	data["blend_pack"] = blend_pack
@@ -2188,6 +2191,9 @@ func _load_game_paths(paths: Array) -> bool:
 					break
 		blend_name = str(data.get("blend_name","Farm blend")).strip_edges().left(24)
 		blend_request_day = maxi(0,int(data.get("blend_request_day",0)))
+		var old_jobs: Variant = data.get("blend_jobs",[])
+		var old_lots: Variant = data.get("blend_lots",[])
+		first_blend_started = bool(data.get("first_blend_started",false)) or blend_request_day > 0 or (old_jobs is Array and not old_jobs.is_empty()) or (old_lots is Array and not old_lots.is_empty())
 		if blend_name.is_empty():
 			blend_name = "Farm blend"
 		blend_mix = clean_blend_mix(data.get("blend_mix",[1,1,0]))

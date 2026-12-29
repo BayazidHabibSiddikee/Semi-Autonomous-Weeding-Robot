@@ -1222,6 +1222,8 @@ func _create_hud() -> void:
 	lesson_button.pressed.connect(func() -> void:
 		if not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size():
 			_open_lesson()
+		elif _offer_first_blend():
+			_open_blend_workshop()
 		else:
 			_open_goals()
 	)
@@ -2352,6 +2354,16 @@ func _batch_label(batch: Dictionary) -> String:
 			return "Harvest %d plots" % batch.count
 	return ""
 
+## Offer a direct route to the first product once ingredients and a workshop exist.
+func _offer_first_blend() -> bool:
+	if career.first_blend_started or not career.has_building("workshop") or selected_yard_slot >= 0 or selected_building_slot >= 0:
+		return false
+	var types := 0
+	for crop in range(Career.CROP_NAMES.size()):
+		if career.blend_available(crop) > 0:
+			types += 1
+	return types >= 2
+
 func _update_hud(note: String = "") -> void:
 	if is_instance_valid(single_plot_button):
 		single_plot_button.hide()
@@ -2376,6 +2388,9 @@ func _update_hud(note: String = "") -> void:
 		if show_lesson:
 			lesson_button.text = "Guide %d/%d" % [career.lesson_step+1,LESSON_TITLES.size()]
 			lesson_button.tooltip_text = LESSON_TITLES[career.lesson_step]
+		elif _offer_first_blend():
+			lesson_button.text = "Make product"
+			lesson_button.tooltip_text = "Turn your harvested crops into your first product"
 		else:
 			lesson_button.text = "Goals"
 			lesson_button.tooltip_text = "Farm levels and unlocks"

@@ -40,6 +40,7 @@ export type FarmCareer = {
   selected_crop: number; plot_crops: number[]; growth_left: number[]; crop_stock: Record<string, number>;
   blend_recipes?: BlendRecipe[]; blend_lots?: BlendLot[]; blend_jobs?:BlendJob[]; blend_name?: string; blend_mix?: number[]; blend_pack?:BlendPack; blend_label?:BlendLabel;
   blend_request_day?:number;
+  first_blend_started?:boolean;
   product_batches_sold?:number;
   lesson_step?: number; lesson_hidden?: boolean;
   build_plans?: BuildPlan[];
@@ -552,6 +553,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
           action.mix.some((n,i)=>blendAvailable(c,i)<n*count)) return fail('Not enough unreserved crops or processing coins.');
         c.coins-=quote.fee*count; c.crates-=quote.units*count;
         action.mix.forEach((n,crop)=>{c.crop_stock[String(crop)]=Math.max(0,(c.crop_stock[String(crop)]??0)-n*count);});
+        c.first_blend_started=true;
         c.blend_name=name; c.blend_mix=[...action.mix]; c.blend_pack=pack; c.blend_label=label;
         if(action.type==='blendQueue') {
           const jobs=c.blend_jobs??[], now=Date.now()/1000;
