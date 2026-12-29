@@ -137,12 +137,14 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
   const [camera,setCamera]=useState(()=>homeCamera(620,350));
   const [compact,setCompact]=useState(false);
   const width=compact?440:620,height=compact?450:350;
+  const homeZoom=compact && career.plots.filter(p=>p!=='locked').length===1?1.75:compact && level(career)<=2?1.1:1;
+  const homeView=()=>homeZoom>1 ? cameraAt(homeZoom,homeZoom>1.5?145:210,homeZoom>1.5?150:215,width,height) : homeCamera(width,height);
   const projectYard=(p:[number,number]):[number,number]=>{
-    const [x,y]=yardMapPosition(p); return compact ? [160+(x-200)*.73,y*.85+5] : [x,y];
+    const [x,y]=yardMapPosition(p); return compact ? [160+(x-200)*.73,y+5] : [x,y];
   };
   function plotPosition(i:number):[number,number] {
     const columns=compact?3:4,row=Math.floor(i/columns),col=i%columns;
-    return compact ? [85+col*125+(row%2)*5,170+row*70] : [140+col*105+(row%2)*10,163+row*48];
+    return compact ? [85+col*125+(row%2)*5,180+row*70] : [140+col*105+(row%2)*10,163+row*48];
   }
   const container=useRef<HTMLElement>(null);
   const svg=useRef<SVGSVGElement>(null);
@@ -169,13 +171,17 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
     });
     observer.observe(el); return ()=>observer.disconnect();
   },[]);
-  useEffect(()=>{setCamera(homeCamera(width,height));},[width,height]);
+  useEffect(()=>{setCamera(homeView());},[width,height,homeZoom]);
+  useEffect(()=>{
+    const [x,y]=plotPosition(selected);
+    focusAt(x,y);
+  },[selected,width,height,homeZoom]);
   useEffect(()=>{
     if(placing) {
       const [x,y]=projectYard([0,-6.25]);
       setCamera(cameraAt(1.6,x,y,width,height));
-    } else setCamera(homeCamera(width,height));
-  },[placing,width,height]);
+    } else setCamera(homeView());
+  },[placing,width,height,homeZoom]);
   useEffect(()=>{
     const el=svg.current;
     if(!el) return;
@@ -191,13 +197,13 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
   },[zoom,width,height]);
   return <section ref={container} className="relative overflow-hidden rounded-2xl border border-[#78945f] bg-[#a9c58a]">
     <svg ref={svg} viewBox={`${cx-w/2} ${cy-h/2} ${w} ${h}`} className="block w-full" aria-label="Farm map"
-      style={{aspectRatio:`${width} / ${height}`,maxHeight:placing?'min(48vh, 420px)':undefined,touchAction:zoom>1?'none':'pan-y'}}
+      style={{aspectRatio:`${width} / ${height}`,maxHeight:placing?'min(48vh, 420px)':undefined,touchAction:zoom>homeZoom?'none':'pan-y'}}
       onPointerDown={e=>{if(!pointers.current.size) dragged.current=false; pointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});}}
       onPointerMove={e=>{
         const old=pointers.current.get(e.pointerId); if(!old) return;
         const before=[...pointers.current.values()];
         pointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
-        if(zoom===1) return;
+        if(zoom<=1) return;
         const dx=e.clientX-old.x,dy=e.clientY-old.y;
         if(Math.abs(dx)+Math.abs(dy)<2 && !dragged.current) return;
         dragged.current=true; e.currentTarget.setPointerCapture(e.pointerId);
@@ -218,7 +224,7 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
         const matrix=e.currentTarget.getScreenCTM();
         if(!matrix || e.detail===0) return;
         const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse());
-        const raw: [number,number]=compact?[(p.x-160)/.73+200,(p.y-5)/.85]:[p.x,p.y];
+        const raw: [number,number]=compact?[(p.x-160)/.73+200,p.y-5]:[p.x,p.y];
         const [x,z]=mapYardPosition(raw);
         onPlacementPoint(snapYard(x,z));
       }}>
@@ -247,6 +253,9 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
     <rect width={width} height={height} fill="url(#farm-grass-texture)" opacity=".38" pointerEvents="none"/>
     <path d={compact?'M76 100 Q101 128 151 130 L382 121 L392 132 Q248 143 141 144 Q90 139 65 113Z':
       'M130 98 Q157 130 220 136 L576 132 L585 142 Q360 148 210 148 Q150 143 117 111Z'} fill="#c7ab7d" opacity=".85"/>
+    <path d={compact?'M88 127 Q108 144 111 166 Q116 196 151 205 Q209 217 279 201 L283 208 Q208 226 148 213 Q108 204 103 170 Q99 146 82 132Z':
+      'M144 125 Q165 143 174 160 Q185 183 222 188 Q301 201 389 186 L392 192 Q301 209 218 195 Q180 190 168 165 Q159 144 139 130Z'}
+      fill="#c6a97a" opacity=".76" pointerEvents="none"/>
     <path d={compact?'M0 423 Q115 409 220 426 T440 420 V444 Q325 456 220 446 T0 447Z':
       'M0 302 Q150 288 290 308 T620 300 V330 Q460 347 290 332 T0 333Z'} fill="#c1a377"/>
     <path d={compact?'M0 423 Q115 409 220 426 T440 420 V444 Q325 456 220 446 T0 447Z':
@@ -265,7 +274,7 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
     {(compact?[[20,48,.85],[122,46,.8],[385,42,.85],[424,87,.8],[14,310,.65],[425,315,.7]]:
       [[25,50,.9],[75,85,1],[545,50,.85],[594,85,.95],[24,245,.75],[590,260,.8]]).map(([x,y,s])=><Tree key={`${x}-${y}`} x={x} y={y} scale={s}/>)}
     <Pond x={compact?285:445} y={compact?36:35}/>
-    {(compact?[[20,120,.8],[408,120,.7],[23,382,1],[48,391,.7],[389,393,.85],[362,402,.65]]:
+    {(compact?[[20,120,.8],[408,120,.7],[23,382,1],[48,391,.7],[389,393,.85],[425,405,.65]]:
       [[22,111,.8],[51,116,.65],[594,112,.8],[32,275,.85],[58,284,.65],[562,285,.9],[587,276,.7]])
       .map(([x,y,s])=><Shrub key={`${x}-${y}`} x={x} y={y} scale={s}/>)}
     <g transform={compact?'translate(75 88) scale(.9)':'translate(130 81)'}>
@@ -273,7 +282,7 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
       <image href={barnArt} x="-46" y="-60" width="92" height="90" preserveAspectRatio="xMidYMax meet" pointerEvents="none"/>
     </g>
     <Fence x={compact?151:220} y={compact?75:76} length={compact?248:350}/>
-    {(compact?[[28,145],[411,148],[25,211],[410,267],[23,355],[412,385],[157,285],[279,338],[160,405]]:
+    {(compact?[[28,145],[411,148],[25,211],[410,267],[23,355],[412,385]]:
       [[26,135],[203,55],[594,134],[24,205],[585,222],[40,325],[305,244],[420,300]]).map(([x,y])=><Meadow key={`${x}-${y}`} x={x} y={y}/>)}
     {[...career.buildings].filter(b=>b.slot!==placement?.movingSlot).sort((a,b)=>yardCenter(a)[1]-yardCenter(b)[1]).map(b=>{
       const building=(b.days_left??0)>0;
@@ -289,10 +298,18 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
       </Interactive>;
     })}
     {career.plots.map((state,i)=>{
-      // Future plots become visible as the farm opens; keep a selected plot visible
-      // when it was chosen from the farm path.
-      if(state==='locked' && i!==career.plots.indexOf('locked') && i!==selected) return null;
       const [x,y]=plotPosition(i);
+      // Unopened land stays part of the landscape until it can be expanded.
+      if(state==='locked' && i!==career.plots.indexOf('locked') && i!==selected) return <g key={i}
+        transform={`translate(${x} ${y})`} pointerEvents="none" aria-hidden="true">
+        <path d="M-45 0 Q-22 -12 0 -21 Q24 -11 45 0 Q24 12 0 21 Q-22 12 -45 0Z"
+          fill={i%2?'#91ac70':'#a4b97d'} opacity=".22"/>
+        <path d={i%2?'M-29 1 q15 -7 27 -13 M-14 10 q17 -8 29 -15 M3 16 q15 -7 25 -13':
+          'M-28 1 q12 -6 26 -13 M-13 9 q15 -7 28 -14 M4 16 q12 -6 23 -13'}
+          stroke="#77975d" strokeWidth="1.2" strokeLinecap="round" fill="none" opacity=".25"/>
+        {(i*7)%5<2 && <image href={meadowArt} x={-24+(i%3)*9} y={-10+(i%2)*8} width={25+(i%3)*3}
+          height={17+(i%3)*2} preserveAspectRatio="xMidYMax meet"/>}
+      </g>;
       return <Interactive key={i} x={x} y={y}
         label={`Plot ${i+1}: ${state}`} onClick={()=>onPlot(i)} onFocus={()=>focusAt(x,y)}>
         <Plot state={state} selected={selected===i} crop={career.plot_crops[i]} expandable={i===career.plots.indexOf('locked')}/>
@@ -313,7 +330,7 @@ function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}:
     </svg>
     <div className="absolute right-2 top-2 flex items-center rounded-xl bg-[#243c30] p-0.5 text-[#fff1c6] shadow-md" aria-label="Farm view controls">
       <button className="min-h-9 min-w-9 rounded-lg font-black disabled:opacity-40" aria-label="Zoom out" disabled={zoom<=1} onClick={()=>zoomBy(1/1.4)}>−</button>
-      <button className="min-h-9 min-w-10 rounded-lg text-xs font-bold" aria-label="Reset farm view" onClick={()=>setCamera(homeCamera(width,height))}>{Math.round(zoom*100)}%</button>
+      <button className="min-h-9 min-w-10 rounded-lg text-xs font-bold" aria-label="Reset farm view" onClick={()=>setCamera(homeView())}>{Math.round(zoom/homeZoom*100)}%</button>
       <button className="min-h-9 min-w-9 rounded-lg font-black disabled:opacity-40" aria-label="Zoom in" disabled={zoom>=2.5} onClick={()=>zoomBy(1.4)}>+</button>
     </div>
   </section>;
@@ -539,8 +556,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     ? sourceDesign : undefined;
   return <main ref={mainPanel} className="min-h-0 flex-1 overflow-auto scroll-pb-20 bg-[#e8edd7] p-2 sm:p-4">
     <FarmGamepadNavigator root={mainPanel}/>
-    <div className="mx-auto flex min-h-full max-w-[1050px] flex-col gap-3">
-      <header className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#243c30] p-3 text-[#fff1c6]">
+    <div className="mx-auto flex min-h-full max-w-[900px] flex-col gap-3">
+      <header className="flex items-center gap-1.5 rounded-2xl bg-[#243c30] p-2 text-[#fff1c6] sm:gap-2 sm:p-3">
         <div className="mr-auto"><h1 className="text-xl font-black leading-tight">AgriFarma</h1>
           <button className="block text-left text-xs font-bold" onClick={()=>{setNotice('');setSheet('path');}} aria-label={`Level ${rank}, day ${c.day}. Open farm path`}>
             {ft(`Level ${rank} · Day ${c.day}`)}
@@ -548,9 +565,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               <span className="block h-full rounded-full bg-[#edc45e]" style={{width:`${progress}%`}}/>
             </span>
           </button></div>
-        <span className="rounded-lg bg-[#edc45e] px-3 py-1 font-black text-[#203829]">{ft(`${c.coins} coins`)}</span>
+        <span className="whitespace-nowrap rounded-lg bg-[#edc45e] px-2 py-1 text-sm font-black text-[#203829] sm:px-3 sm:text-base">{ft(`${c.coins} coins`)}</span>
         <PlayerLanguageSelect/>
-        <button className={button} onClick={()=>setSheet('menu')}>{ft('Menu')}</button>
+        <button className={button+' flex shrink-0 items-center justify-center !px-2 sm:!px-4'} aria-label={ft('Menu')} onClick={()=>setSheet('menu')}>
+          <svg viewBox="0 0 24 24" className="h-5 w-5 sm:hidden" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M4 6h16 M4 12h16 M4 18h16"/></svg>
+          <span className="hidden sm:inline">{ft('Menu')}</span>
+        </button>
       </header>
       {save.conflict && <section role="alert" className={panel}>
         <p className="font-bold">Two farm saves changed independently. Choose which to keep.</p>
@@ -560,7 +580,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button className={button} onClick={()=>resolve(false)}>Keep 3D save</button></div>
       </section>}
       {!save.available && <p role="alert" className={panel}>Browser storage is unavailable. Enable it to save and play.</p>}
-      {guideVisible && <section className="flex items-center gap-3 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-3 text-[#203829]" aria-label="Farm guide">
+      {guideVisible && !guidePrimary && <section className="flex items-center gap-3 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-3 text-[#203829]" aria-label="Farm guide">
         <div className="min-w-0 flex-1"><button className="text-left text-xs font-bold text-[#536444] underline" onClick={()=>setSheet('guide')}>{ft(`Farm guide · ${guide+1}/${GUIDE_STEPS.length}`)}</button>
           {!guidePrimary && <p className="font-black leading-tight">{ft(guideTitle??'')}</p>}</div>
         {!guidePrimary && <button className={primary} disabled={save.conflict || !save.available} onClick={()=>{
@@ -644,6 +664,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               if(state==='locked' && selected!==nextLocked && !marketAction){setSelected(nextLocked);setNotice('');return;}
               act(stranded?{type:'recover'}:action);}}>{ft(guidePrimary?guideButton:stranded?'Claim supplies · +12':actionText)}</button>
         </div>
+        {guidePrimary && <button className="mt-1 text-xs font-bold text-[#536444] underline" onClick={()=>setSheet('guide')}>
+          {ft(`Farm guide · ${guide+1}/${GUIDE_STEPS.length}`)}
+        </button>}
         {state==='empty' && level(c)>=2 && !marketAction && <button className="mt-2 rounded-lg bg-[#e0e8c8] px-3 py-2 text-sm font-bold"
           onClick={()=>{setNotice('');setSheet('seeds');}}>{ft('Seeds')} · {ft(CROPS[c.selected_crop])} ▾</button>}
         {manualPlot && globalAction && !marketAction && <button className="mt-2 rounded-lg bg-[#e0e8c8] px-3 py-2 text-sm font-bold"
