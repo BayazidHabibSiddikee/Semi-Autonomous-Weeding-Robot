@@ -159,7 +159,12 @@ export default function FarmVillage({onPlay3D,onBuild,onSimulator,onCareer,onMar
    </div>
    <div className="mt-4 grid gap-3 md:grid-cols-[1fr_auto]">
     <div className="rounded-2xl border border-[#c0d3a1] bg-[#fffdf1] p-4">
-     <p className="text-xs font-bold uppercase tracking-wider text-[#657d50]">Selected plot</p>
+     <label className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#657d50]">
+      Selected plot
+      <select aria-label="Select farm plot" value={selected} onChange={e=>choose(e.target.value)} className="min-h-10 rounded-lg border border-[#a9bb8f] bg-white px-3 text-sm font-bold normal-case text-[#203b29]">
+       {plots.filter(p=>p.minStage<=c.farmStage).map(p=><option key={p.id} value={p.id}>{p.id.replaceAll('_',' ')} · {isCropReady(c.cropBatches[p.id])?'Ready':c.cropBatches[p.id]?'Growing':'Empty'}</option>)}
+      </select>
+     </label>
      <div className="flex flex-wrap items-center gap-3">
       <h2 className="text-xl font-black capitalize">{selected.replaceAll('_',' ')}</h2>
       {!batch && <select aria-label="Crop to plant" value={crop} onChange={e=>setCrop(e.target.value)} className="rounded-lg border border-[#a9bb8f] bg-white px-3 py-2">
@@ -168,7 +173,10 @@ export default function FarmVillage({onPlay3D,onBuild,onSimulator,onCareer,onMar
       {batch && <span className="font-semibold capitalize">{batch.cropId} · {ready?'Ready to harvest':'Growing'}</span>}
      </div>
      {batch && remainingWeeds.length>0 && <p className="mt-2 text-sm font-semibold text-[#725222]">{remainingWeeds.length} weeds on this plot</p>}
-     {batch&&need&&<progress className="mt-2 h-3 w-full accent-green-700" value={batch.growth} max={need.days*need.dailyLitres}/>}
+     {batch&&need&&<div className="mt-2">
+      <progress aria-label="Crop growth" className="h-3 w-full accent-green-700" value={batch.growth} max={need.days*need.dailyLitres}/>
+      <p className="text-xs font-semibold text-[#52694b]">{ready?'Ready to harvest':Math.ceil((need.days*need.dailyLitres-batch.growth)/need.dailyLitres)+' watering steps left'}</p>
+     </div>}
      <p role="status" className="mt-1 text-sm">{notice || 'Choose a plot to grow crops, or tap the workshop to build a rover.'}</p>
     </div>
     <div className="flex flex-wrap items-center gap-2">
@@ -185,7 +193,7 @@ export default function FarmVillage({onPlay3D,onBuild,onSimulator,onCareer,onMar
       setBusy(true);try{const kind=needsSeeds?'seeds':'water';const r=await careerEconomyStore.buySupplies(kind,needsSeeds?20:250,needsSeeds?45:35);
        setNotice(r.ok ? (needsSeeds?'Seeds added.':'Water refilled.') : r.reason ?? 'Purchase unavailable.');}finally{setBusy(false);}
      }}>{needsSeeds?'Buy 20 seeds · 45 coins':'Refill water · 35 coins'}</button>}
-     {!saleQuote && <button disabled={busy || (!snap.cloudFieldReady && (needsSeeds || needsWater))} className={btn+' bg-[#28743b] text-white'} onClick={()=>void act()}>{snap.cloudFieldReady?'Open Field Lab':ready?'Harvest':batch?'Water crop':'Plant crop'}</button>}
+     <button disabled={busy || (!snap.cloudFieldReady && (needsSeeds || needsWater))} className={btn+' bg-[#28743b] text-white'} onClick={()=>void act()}>{snap.cloudFieldReady?'Open Field Lab':ready?'Harvest':batch?'Water crop':'Plant crop'}</button>
      {saleQuote && <button disabled={busy} className={btn+' bg-[#f4cf71]'} onClick={async()=>{
       setBusy(true);
       try {const ok=await careerEconomyStore.sellCropCrate(saleQuote.cropId,saleQuote.label,salePrice);

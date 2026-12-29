@@ -1013,6 +1013,14 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         selectedBuildingSlot={buildingSlot} previewUpgrade={previewUpgrade}
         onBuilding={slot=>{if(!brush && !placement){setNotice('');setBuildPoint(null);setPreviewUpgrade(false);setBuildingSlot(slot);setSheet(null);}}}
         onYard={point=>{if(!save.conflict && save.available){setBuildPoint(point);setBuildingSlot(null);setSheet('build');}}}/></div>
+      {!sheet && !placement && !brush && !selectedBuilding && !guidePrimary && <label className="flex items-center gap-2 rounded-xl bg-[#e0e8c8] px-3 py-2 text-sm font-bold text-[#203829]">
+        {ft('Select plot')}
+        <select aria-label={ft('Select plot')} value={selected} className="min-h-10 min-w-0 flex-1 rounded-lg border border-[#a9bb8f] bg-white px-2"
+          onChange={e=>{setSelected(Number(e.target.value));setManualPlot(true);setBuildingSlot(null);setNotice('');setHint('');}}>
+          {view.plots.map((state,i)=>state!=='locked' || i===view.plots.indexOf('locked')
+            ? <option key={i} value={i}>{ft('Plot')} {i+1} · {ft(nice(state))}</option> : null)}
+        </select>
+      </label>}
       {!selectedBuilding && !guidePrimary && !sheet && !placement && !brush && <ReadyProduction career={view}
         disabled={save.conflict || !save.available} onCollect={index=>act({type:'blendCollect',index,sellNow:true})}
         onBuyer={index=>{if(act({type:'blendCollect',index})) setSheet('products');}}
@@ -1340,7 +1348,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       </section>}
       {!placement && !brush && <FarmDock crates={c.crates} products={(c.blend_lots?.length??0)+(c.blend_jobs??[]).filter(j=>j.ready_at<=Date.now()/1000).length} onSelect={destination=>{
         setNotice('');setHint('');
-        if(destination==='farm') {setBuildingSlot(null);mainPanel.current?.scrollTo({top:0});}
+        if(destination==='farm') {setBuildingSlot(null);setManualPlot(false);mainPanel.current?.scrollTo({top:0});}
         else if(destination==='build') {setBuildingSlot(null);setSheet('build');}
         else if(destination==='market') setSheet('market');
         else openStudio();
