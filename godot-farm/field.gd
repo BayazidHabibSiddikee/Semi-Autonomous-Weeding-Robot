@@ -516,6 +516,11 @@ func _create_land() -> void:
 	rut.uv1_scale = Vector3(4,1,1)
 	for side in [-1,1]:
 		_track_strip(side*0.47,0.075,0.026,rut)
+	var footpath := Models.surface(Models.material(Color("#a5987e"),0.98),"track-gravel.png","track-normal.png",0.7)
+	footpath.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	footpath.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_footpath([Vector3(-7.1,-0.095,-0.85),Vector3(-5.45,-0.095,-0.65),Vector3(-5.35,-0.095,1.7),Vector3(-5.35,-0.095,4.1)],0.27,footpath,814)
+	_footpath([Vector3(-5.45,-0.095,-0.65),Vector3(-5.55,-0.095,-4.4),Vector3(-4.5,-0.095,-5.13),Vector3(4.6,-0.095,-5.13)],0.23,footpath,815)
 	var track := StaticBody3D.new()
 	track.position = Vector3(-0.4,-0.04,4.1)
 	var shape := CollisionShape3D.new()
@@ -555,6 +560,58 @@ func _track_strip(offset: float, half_width: float, height: float, mat: Standard
 	strip.material_override = mat
 	strip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(strip)
+
+## Worn footpaths use one surface and one batch of edge gravel per route.
+func _footpath(points: Array, half_width: float, mat: StandardMaterial3D, seed_value: int) -> void:
+	var random := RandomNumberGenerator.new()
+	random.seed = seed_value
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var stones: Array[Transform3D] = []
+	for segment in range(points.size()-1):
+		var a: Vector3 = points[segment]
+		var b: Vector3 = points[segment+1]
+		var side_a := _footpath_side(points,segment)
+		var side_b := _footpath_side(points,segment+1)
+		var steps := maxi(2,ceili(a.distance_to(b)*5.0))
+		var previous: Array[Vector3] = []
+		for i in range(steps+1):
+			var t := float(i)/float(steps)
+			var center := a.lerp(b,t)
+			var side := side_a.lerp(side_b,t).normalized()
+			var width := half_width * (0.93 + 0.10*sin(center.x*4.1+center.z*3.2))
+			var row: Array[Vector3] = [center-side*width,center+side*width]
+			if not previous.is_empty():
+				for vertex in [previous[0],row[0],previous[1],row[0],row[1],previous[1]]:
+					var p: Vector3 = vertex
+					tool.set_normal(Vector3.UP)
+					tool.set_uv(Vector2(p.x,p.z)*0.65)
+					tool.add_vertex(p)
+			if i > 0 and random.randf() < 0.65:
+				var pos := center + side * width * random.randf_range(0.76,1.25) * (-1.0 if random.randf() < 0.5 else 1.0)
+				var size := random.randf_range(0.018,0.045)
+				var basis := Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3(size,size*0.42,size*0.8))
+				stones.append(Transform3D(basis,pos))
+			previous = row
+	var surface := MeshInstance3D.new()
+	surface.mesh = tool.commit()
+	surface.material_override = mat
+	surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(surface)
+	var pebble := SphereMesh.new()
+	pebble.radius = 1.0
+	pebble.height = 2.0
+	pebble.radial_segments = 6
+	pebble.rings = 3
+	pebble.material = Models.material(Color("#a59a83"),0.98)
+	_instances(pebble,stones,null,false)
+
+func _footpath_side(points: Array, index: int) -> Vector3:
+	var at: Vector3 = points[index]
+	var incoming := (at-Vector3(points[index-1])).normalized() if index > 0 else (Vector3(points[1])-at).normalized()
+	var outgoing := (Vector3(points[index+1])-at).normalized() if index < points.size()-1 else incoming
+	var direction := (incoming+outgoing).normalized()
+	return Vector3(-direction.z,0,direction.x)
 
 func _create_target() -> void:
 	target_marker.position = Vector3(-2.3,0,5.15)
