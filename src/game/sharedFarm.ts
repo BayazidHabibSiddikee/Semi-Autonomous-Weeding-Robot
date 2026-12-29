@@ -22,12 +22,15 @@ export type Building = {
   ready_at?: number; project_paid?: number; [key: string]: unknown;
 };
 type Design = { id: number; name: string; assembly: unknown[]; controller: string; [key: string]: unknown };
+export type BlendRecipe = { name: string; mix: number[] };
+export type BlendLot = BlendRecipe & { units: number; gross: number; fee: number; day: number };
 export type FarmCareer = {
   version: number; rank_floor: number; coins: number; day: number; sales: number;
   crates: number; runs: number; plots: string[]; buildings: Building[]; designs: Design[];
   active_design_id: number; next_design_id: number; deployed_design_id: number;
   fleet_ids: number[]; fleet_snapshots: Record<string, unknown>; region: string; debt: number;
   selected_crop: number; plot_crops: number[]; growth_left: number[]; crop_stock: Record<string, number>;
+  blend_recipes?: BlendRecipe[]; blend_lots?: BlendLot[]; blend_name?: string; blend_mix?: number[];
   [key: string]: unknown;
 };
 type Pending = { base: string; data: FarmCareer };
@@ -123,6 +126,24 @@ export function sale(c: FarmCareer) {
   const tax = Math.ceil(gross * rate.tax / 100), repayment = Math.min(c.debt, Math.floor((gross-tax)/2));
   return { gross, tax, repayment, net: gross-tax-repayment };
 }
+export function blendAvailable(c: FarmCareer, crop: number): number {
+  const reserved=delivery(c);
+  return Math.max(0,(c.crop_stock[String(crop)] ?? 0)-(reserved?.crop===crop ? reserved.units : 0));
+}
+export function blendSettlement(c: FarmCareer, gross: number) {
+  const tax=Math.ceil(gross*rules.regions[REGIONS.indexOf(c.region)].tax/100);
+  const repayment=Math.min(c.debt,Math.floor((gross-tax)/2));
+  return {tax,repayment,net:gross-tax-repayment};
+}
+export function blendQuote(c: FarmCareer, mix: number[]) {
+  if (!Array.isArray(mix) || mix.length!==3 || mix.some(n=>!Number.isInteger(n) || n<0 || n>3)) return null;
+  const units=mix.reduce((a,b)=>a+b,0);
+  if (units<2 || units>6 || mix.filter(n=>n>0).length<2) return null;
+  const zone=REGIONS.indexOf(c.region), tier=buildingLevel(c,'workshop');
+  const value=mix.reduce((sum,n,i)=>sum+n*rules.regions[zone].crate*rules.crops[i].prices[zone]*rules.market[i][(c.day-1)%7]/10000,0);
+  const fee=units*(tier>=2?2:3), gross=Math.ceil((value+fee)*(tier>=3?1.35:1.25));
+  return {units,fee,gross,available:mix.every((n,i)=>blendAvailable(c,i)>=n) && c.crates>=units,...blendSettlement(c,gross)};
+}
 export function finishProjects(c: FarmCareer, now = Date.now()/1000) {
   for (const b of c.buildings) if ((b.days_left ?? 0) > 0 && b.ready_at !== undefined) {
     if (b.ready_at <= now) {
@@ -132,6 +153,8 @@ export function finishProjects(c: FarmCareer, now = Date.now()/1000) {
 }
 export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index: number } |
   { type: 'work'; work: FarmWork } |
+  { type: 'blendMake' | 'blendRecipe'; name: string; mix: number[] } |
+  { type: 'blendSell' | 'blendDelete'; index: number } |
   { type: 'day' | 'sell' | 'level' | 'recover' } | { type: 'crop'; crop: number } |
   { type: 'region'; region: string } |
   { type: 'offer'; crop: number } | { type: 'cancel' | 'deliver' } |
@@ -161,8 +184,40 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
   let message = '';
   const lesson = (step: number) => { if (c.lesson_step === step) c.lesson_step = step+1; };
   const i = 'index' in action ? action.index : -1;
-  if ('index' in action && (!Number.isInteger(i) || i < 0 || i >= 12)) return fail('Choose a plot.');
+  if ('index' in action && (!Number.isInteger(i) || i < 0 || i >= 12)) return fail('Choose a valid item.');
   switch (action.type) {
+    case 'blendMake':
+    case 'blendRecipe': {
+      if (!buildingLevel(c,'workshop')) return fail('Build a produce workshop first.');
+      const quote=blendQuote(c,action.mix), name=action.name.trim().slice(0,24);
+      if (!quote || !name) return fail('Name the blend and choose at least two crops, up to six crates.');
+      if (action.type==='blendRecipe') {
+        const recipes=c.blend_recipes ?? [], index=recipes.findIndex(r=>r.name.toLowerCase()===name.toLowerCase());
+        if (index<0 && recipes.length>=8) return fail('Recipe library is full. Remove a recipe first.');
+        const recipe={name,mix:[...action.mix]};
+        if (index<0) recipes.push(recipe); else recipes[index]=recipe;
+        c.blend_recipes=recipes; message='Recipe saved.';
+      } else {
+        if ((c.blend_lots?.length ?? 0)>=12) return fail('Sell a batch to free storage.');
+        if (!quote.available || c.coins<quote.fee) return fail('Not enough unreserved crops or processing coins.');
+        c.coins-=quote.fee; c.crates-=quote.units;
+        action.mix.forEach((n,crop)=>{c.crop_stock[String(crop)]=Math.max(0,(c.crop_stock[String(crop)]??0)-n);});
+        c.blend_name=name; c.blend_mix=[...action.mix];
+        c.blend_lots=[...(c.blend_lots??[]),{name,mix:[...action.mix],units:quote.units,gross:quote.gross,fee:quote.fee,day:c.day}];
+        message=`${name} made. Sell it from the workshop.`;
+      }
+      break;
+    }
+    case 'blendSell': {
+      const lot=c.blend_lots?.[i];
+      if (!lot) return fail('Batch not found.');
+      const quote=blendSettlement(c,lot.gross);
+      c.coins+=quote.net; c.debt-=quote.repayment; c.sales+=lot.units;
+      c.blend_lots?.splice(i,1); lesson(4); message=`Sold ${lot.name} · +${quote.net} coins.`; break;
+    }
+    case 'blendDelete':
+      if (!c.blend_recipes?.[i]) return fail('Recipe not found.');
+      c.blend_recipes.splice(i,1); message='Recipe removed.'; break;
     case 'work': {
       if (!['plant','water','harvest'].includes(action.work)) return fail('Choose a farm task.');
       const plan=workPlan(c,action.work);

@@ -3,9 +3,10 @@ import { requestOneHintReward } from '../services/rewardedHintAdService';
 import RoverAssembler from './RoverAssembler';
 import YardPicker from './YardPicker';
 import BuildingArt from './BuildingArt';
+import BlendWorkshop from './BlendWorkshop';
 import { yardCenter, yardMapPosition } from '../game/farmYard';
 import { isRoverPart, layoutIssue, starterLayout } from '../game/roverLayout';
-import { applyFarmAction, BUILDINGS, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
+import { applyFarmAction, BUILDINGS, buildingLevel, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
   readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan,
   type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
@@ -82,7 +83,7 @@ function recommended(c:FarmCareer, selected:number): number {
 export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>void;onLearn:()=>void;onLegacy:()=>void}) {
   const [save,setSave]=useState(readShared);
   const [selected,setSelected]=useState(()=>recommended(save.data,0));
-  const [sheet,setSheet]=useState<'build'|'move'|'rover'|'office'|'menu'|null>(null);
+  const [sheet,setSheet]=useState<'build'|'move'|'rover'|'blends'|'office'|'menu'|null>(null);
   const [kind,setKind]=useState<BuildingKind>('irrigation');
   const [paint,setPaint]=useState('original');
   const [parts,setParts]=useState<string[]>([]);
@@ -215,11 +216,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         {hint && <p className="mt-2 rounded-lg bg-[#e0e8c8] p-3" role="status">{hint}</p>}
       </section>
       <dialog ref={dialog} onClose={()=>{setSheet(null);setBuildingSlot(null);}} className="m-auto max-h-[85vh] w-[min(94vw,540px)] overflow-auto rounded-2xl bg-[#f5f0dc] p-5 text-[#203829] backdrop:bg-black/50">
-        <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{sheet==='build'?'Farm buildings':sheet==='move'?'Move building':sheet==='rover'?'Design a rover':sheet==='office'?'Farm office':'Farm menu'}</h2>
+        <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{sheet==='build'?'Farm buildings':sheet==='move'?'Move building':sheet==='rover'?'Design a rover':sheet==='blends'?'Produce workshop':sheet==='office'?'Farm office':'Farm menu'}</h2>
           <button className={button} onClick={()=>setSheet(null)}>Close</button></div>
         {sheet==='menu' && <div className="grid gap-2">
           <button className={primary} onClick={onPlay3D}>Open 3D farm</button>
           <button className={button} onClick={openRover}>Robot studio</button>
+          <button className={button} onClick={()=>setSheet('blends')}>Produce workshop</button>
           <button className={button} onClick={()=>setSheet('office')}>Farm office</button>
           <button className={button} onClick={onLearn}>Learning library</button>
           <button className={button} onClick={onLegacy}>Previous lightweight village</button>
@@ -236,6 +238,13 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               {name} · {offer.units} crates · due day {offer.due}</button>;})}
           </fieldset>}
         </div>}
+        {sheet==='blends' && (buildingLevel(view,'workshop')>0 ?
+          <BlendWorkshop career={view} disabled={save.conflict || !save.available} onAction={act}/> :
+          <div className="grid gap-3"><svg viewBox="-45 -52 90 82" className="mx-auto h-24 w-28" aria-hidden="true"><BuildingArt kind="workshop"/></svg>
+            <p>Build a produce workshop to mix crops into products and sell batches.</p>
+            <p className="text-sm">Level 3 · 90 coins</p>
+            <button className={primary} disabled={level(c)<3} onClick={()=>{setKind('workshop');setParts([]);setBuildingSlot(null);setSheet('build');}}>
+              {level(c)<3?'Unlock at level 3':'Build workshop'}</button></div>)}
         {sheet==='build' && <div className="grid gap-3">
           {selectedBuilding && <div className={panel}>
             <svg viewBox="-45 -52 90 82" className="mx-auto h-20 w-24" aria-hidden="true"><BuildingArt kind={selectedBuilding.kind} paint={selectedBuilding.paint}/></svg>
@@ -244,6 +253,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             <div className="mt-2 flex flex-wrap gap-2">
               <button className={button} disabled={save.conflict} onClick={()=>act({type:'upgrade',slot:selectedBuilding.slot})}>Upgrade</button>
               <button className={button} disabled={save.conflict} onClick={()=>setSheet('move')}>Move or rotate</button>
+              {selectedBuilding.kind==='workshop' && selectedBuilding.level>0 && <button className={primary} onClick={()=>setSheet('blends')}>Make products</button>}
               <button className={button} onClick={()=>setBuildingSlot(null)}>Build another</button>
             </div>
           </div>}
