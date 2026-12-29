@@ -9713,6 +9713,56 @@ func _purchase_rover_kit() -> void:
 	_fill_workshop()
 	_workshop_note(note)
 
+func _add_kit_styles(parent: Container) -> void:
+	parent.add_child(_catalog_label("Build style"))
+	var styles := [
+		{"name":"Light","frame":0,"drive":0,"sensor":0,"detail":"Light frame and wheels"},
+		{"name":"Grip","frame":1,"drive":1,"sensor":0,"detail":"Steel frame and wide wheels"},
+		{"name":"Lidar","frame":1,"drive":1,"sensor":1,"detail":"Wide wheels and longer range sensing"}]
+	var styles_row := HBoxContainer.new()
+	parent.add_child(styles_row)
+	var style_detail := "Custom parts"
+	for style in styles:
+		var style_cost: int = career.starter_rover_cost(quick_tool_choice,int(style.frame),int(style.drive),int(style.sensor),quick_kit_extra_tools)
+		var pick := _button("%s\n%d coins" % [style.name,style_cost])
+		pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pick.tooltip_text = str(style.detail)
+		var chosen: bool = int(quick_part_choices.frame) == int(style.frame) and int(quick_part_choices.drive) == int(style.drive) and int(quick_part_choices.sensor) == int(style.sensor)
+		if chosen:
+			style_detail = str(style.detail)
+			pick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		pick.pressed.connect(func() -> void:
+			for category in ["frame","drive","sensor"]:
+				quick_part_choices[category] = int(style[category])
+			_fill_workshop()
+		)
+		styles_row.add_child(pick)
+	parent.add_child(_catalog_label(style_detail))
+	var extra := _button("Hide extra tools" if quick_kit_tools else "Add tools · %d/3 selected" % (1+quick_kit_extra_tools.size()))
+	extra.pressed.connect(func() -> void:
+		quick_kit_tools = not quick_kit_tools
+		_fill_workshop()
+	)
+	parent.add_child(extra)
+	if quick_kit_tools:
+		parent.add_child(_catalog_label("Each extra tool adds a frame and two driven wheels."))
+		for tool in range(Career.PARTS.tool.size()):
+			if tool == quick_tool_choice:
+				continue
+			var toggle := CheckButton.new()
+			toggle.text = str(Career.PARTS.tool[tool].name)
+			toggle.button_pressed = tool in quick_kit_extra_tools
+			toggle.add_theme_color_override("font_color",Color("#203829"))
+			toggle.toggled.connect(func(enabled: bool) -> void:
+				if enabled and not tool in quick_kit_extra_tools:
+					quick_kit_extra_tools.append(tool)
+					quick_kit_extra_tools.sort()
+				elif not enabled:
+					quick_kit_extra_tools.erase(tool)
+				_fill_workshop()
+			)
+			parent.add_child(toggle)
+
 ## Choose a product before spending coins. The preview shows the selected kit.
 func _fill_machine_hub() -> void:
 	guide_status.hide()
@@ -9794,54 +9844,12 @@ func _fill_machine_hub() -> void:
 			"Harvest claw · collects ripe crops.",
 			"Seed hopper · plants affordable empty plots."]
 		studio_intro.add_child(_catalog_label(descriptions[quick_tool_choice]))
-		studio_intro.add_child(_catalog_label("Build style"))
-		var styles := [
-			{"name":"Light","frame":0,"drive":0,"sensor":0,"detail":"Light frame and wheels"},
-			{"name":"Grip","frame":1,"drive":1,"sensor":0,"detail":"Steel frame and wide wheels"},
-			{"name":"Lidar","frame":1,"drive":1,"sensor":1,"detail":"Wide wheels and longer range sensing"}]
-		var styles_row := HBoxContainer.new()
-		studio_intro.add_child(styles_row)
-		var style_detail := "Custom parts"
-		for style in styles:
-			var style_cost: int = career.starter_rover_cost(quick_tool_choice,int(style.frame),int(style.drive),int(style.sensor),quick_kit_extra_tools)
-			var pick := _button("%s\n%d coins" % [style.name,style_cost])
-			pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			pick.tooltip_text = str(style.detail)
-			var chosen: bool = int(quick_part_choices.frame) == int(style.frame) and int(quick_part_choices.drive) == int(style.drive) and int(quick_part_choices.sensor) == int(style.sensor)
-			if chosen:
-				style_detail = str(style.detail)
-				pick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-			pick.pressed.connect(func() -> void:
-				for category in ["frame","drive","sensor"]:
-					quick_part_choices[category] = int(style[category])
-				_fill_workshop()
-			)
-			styles_row.add_child(pick)
-		studio_intro.add_child(_catalog_label(style_detail))
-		var extra := _button("Hide extra tools" if quick_kit_tools else "Add tools · %d/3 selected" % (1+quick_kit_extra_tools.size()))
-		extra.pressed.connect(func() -> void:
-			quick_kit_tools = not quick_kit_tools
-			_fill_workshop()
-		)
-		studio_intro.add_child(extra)
-		if quick_kit_tools:
-			studio_intro.add_child(_catalog_label("Each extra tool adds a frame and two driven wheels."))
-			for tool in range(Career.PARTS.tool.size()):
-				if tool == quick_tool_choice:
-					continue
-				var toggle := CheckButton.new()
-				toggle.text = str(Career.PARTS.tool[tool].name)
-				toggle.button_pressed = tool in quick_kit_extra_tools
-				toggle.add_theme_color_override("font_color",Color("#203829"))
-				toggle.toggled.connect(func(enabled: bool) -> void:
-					if enabled and not tool in quick_kit_extra_tools:
-						quick_kit_extra_tools.append(tool)
-						quick_kit_extra_tools.sort()
-					elif not enabled:
-						quick_kit_extra_tools.erase(tool)
-					_fill_workshop()
-				)
-				studio_intro.add_child(toggle)
+		var style_name := "Custom"
+		if int(quick_part_choices.frame) == 0 and int(quick_part_choices.drive) == 0 and int(quick_part_choices.sensor) == 0:
+			style_name = "Light"
+		elif int(quick_part_choices.frame) == 1 and int(quick_part_choices.drive) == 1:
+			style_name = "Lidar" if int(quick_part_choices.sensor) == 1 else "Grip"
+		studio_intro.add_child(_catalog_label("Build style · " + style_name))
 		var profile: Dictionary = career.rover_profile(career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools),career.controller)
 
 		var cost: int = career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
@@ -9875,7 +9883,7 @@ func _fill_machine_hub() -> void:
 		rover_name.focus_exited.connect(career.save_game)
 		workshop_controls.add_child(rover_name)
 
-		var options := _button("Hide part options" if quick_kit_options else "Choose parts and paint")
+		var options := _button("Hide customization" if quick_kit_options else "Customize parts & tools")
 		options.pressed.connect(func() -> void:
 			quick_kit_options = not quick_kit_options
 			_fill_workshop()
@@ -9885,6 +9893,7 @@ func _fill_machine_hub() -> void:
 		hand_build.pressed.connect(_begin_rover_assembly)
 		workshop_controls.add_child(hand_build)
 		if quick_kit_options:
+			_add_kit_styles(workshop_controls)
 			_add_daily_work_control(workshop_controls)
 			workshop_controls.add_child(_catalog_label("%.0f kg · Frame load %.0f/%.0f kg" % [profile.mass,profile.payload,profile.capacity]))
 			workshop_controls.add_child(_catalog_label(_balance_summary(profile)))
