@@ -3956,7 +3956,10 @@ func _update_hud(note: String = "") -> void:
 	var state: String = career.plots[selected]
 	var show_lesson: bool = selected_yard_slot < 0 and selected_building_slot < 0 and not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
 	if is_instance_valid(lesson_button):
-		lesson_button.visible = show_lesson or _offer_first_blend() or (not career.lesson_hidden and career.lesson_step >= LESSON_TITLES.size())
+		# The main action already performs these steps. Show a shortcut only when
+		# the player needs to find something or open another screen.
+		var needs_shortcut: bool = show_lesson and (career.lesson_step >= 4 and career.lesson_step != 5 or not _lesson_matches_plot(state))
+		lesson_button.visible = needs_shortcut or _offer_first_blend() or (not career.lesson_hidden and career.lesson_step >= LESSON_TITLES.size())
 		if show_lesson:
 			var step: int = career.lesson_step
 			if step == 6:
@@ -3970,7 +3973,7 @@ func _update_hud(note: String = "") -> void:
 			elif not _lesson_matches_plot(state):
 				lesson_button.text = "Find task"
 			else:
-				lesson_button.text = "Guide %d/%d" % [step+1,LESSON_TITLES.size()]
+				lesson_button.text = "Find next action"
 			lesson_button.tooltip_text = LESSON_TITLES[career.lesson_step]
 		elif _offer_first_blend():
 			lesson_button.text = "Make product"
@@ -7820,7 +7823,7 @@ func _follow_guide() -> void:
 	elif step == 4 and career.crates > 0:
 		_open_market()
 	elif _lesson_matches_plot(str(career.plots[selected])):
-		_open_lesson()
+		_show_lesson_action()
 	else:
 		_show_lesson_action()
 
