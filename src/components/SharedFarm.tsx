@@ -2,14 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { requestOneHintReward } from '../services/rewardedHintAdService';
 import RoverAssembler from './RoverAssembler';
 import RoverProgrammer from './RoverProgrammer';
-import YardPicker from './YardPicker';
 import BuildingArt from './BuildingArt';
 import BuildingOptions from './BuildingOptions';
 import { BUILD_MODULES } from '../game/buildingCatalog';
 import BlendWorkshop from './BlendWorkshop';
 import CropMarket from './CropMarket';
 import FarmPath from './FarmPath';
-import { yardCenter, yardMapPosition } from '../game/farmYard';
+import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, nearestYard, snapYard, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, starterLayout } from '../game/roverLayout';
 import { applyFarmAction, BUILDINGS, BUILD_EFFECTS, buildingLevel, upgradeQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
@@ -109,6 +108,7 @@ function Pond({x,y}: {x:number;y:number}) {
   </g>;
 }
 type Camera={zoom:number;cx:number;cy:number};
+type Placement={kind:BuildingKind;paint:string;modules:string[];rotation:number;position:YardPoint;movingSlot?:number};
 function homeCamera(width:number,height:number):Camera {return {zoom:1,cx:width/2,cy:height/2};}
 function cameraAt(zoom:number,cx:number,cy:number,width:number,height:number):Camera {
   const z=Math.max(1,Math.min(2.5,zoom)), w=width/z,h=height/z;
@@ -125,7 +125,8 @@ function Tree({x,y,scale=1}: {x:number;y:number;scale?:number}) {
     <path d="M-3 -25 q5 -5 10 -4 M12 -22 q6 0 9 -5" fill="none" stroke="#416b3b" strokeWidth="2" strokeLinecap="round"/>
   </g>;
 }
-function FarmMap({career,selected,onPlot,onBuilding}: {career:FarmCareer;selected:number;onPlot:(i:number)=>void;onBuilding:(i:number)=>void}) {
+function FarmMap({career,selected,onPlot,onBuilding,placement,onPlacementPoint}: {career:FarmCareer;selected:number;
+  onPlot:(i:number)=>void;onBuilding:(i:number)=>void;placement:Placement|null;onPlacementPoint:(p:YardPoint)=>void}) {
   const [camera,setCamera]=useState(()=>homeCamera(620,350));
   const [compact,setCompact]=useState(false);
   const width=compact?440:620,height=compact?450:350;
@@ -141,6 +142,7 @@ function FarmMap({career,selected,onPlot,onBuilding}: {career:FarmCareer;selecte
   const pointers=useRef(new Map<number,{x:number;y:number}>());
   const dragged=useRef(false);
   const {zoom,cx,cy}=camera, w=width/zoom,h=height/zoom;
+  const placing=!!placement;
   function zoomBy(factor:number) {
     setCamera(c=>{const [x,y]=plotPosition(selected);
       return cameraAt(c.zoom*factor,c.zoom===1 && factor>1?x:c.cx,c.zoom===1 && factor>1?y:c.cy,width,height);});
@@ -162,6 +164,12 @@ function FarmMap({career,selected,onPlot,onBuilding}: {career:FarmCareer;selecte
   },[]);
   useEffect(()=>{setCamera(homeCamera(width,height));},[width,height]);
   useEffect(()=>{
+    if(placing) {
+      const [x,y]=projectYard([0,-6.25]);
+      setCamera(cameraAt(1.6,x,y,width,height));
+    } else setCamera(homeCamera(width,height));
+  },[placing,width,height]);
+  useEffect(()=>{
     const el=svg.current;
     if(!el) return;
     const wheel=(e:WheelEvent)=>{
@@ -176,7 +184,7 @@ function FarmMap({career,selected,onPlot,onBuilding}: {career:FarmCareer;selecte
   },[zoom,width,height]);
   return <section ref={container} className="relative overflow-hidden rounded-2xl border border-[#78945f] bg-[#a9c58a]">
     <svg ref={svg} viewBox={`${cx-w/2} ${cy-h/2} ${w} ${h}`} className="block w-full" aria-label="Farm map"
-      style={{aspectRatio:`${width} / ${height}`,touchAction:zoom>1?'none':'pan-y'}}
+      style={{aspectRatio:`${width} / ${height}`,maxHeight:placing?'min(48vh, 420px)':undefined,touchAction:zoom>1?'none':'pan-y'}}
       onPointerDown={e=>{if(!pointers.current.size) dragged.current=false; pointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});}}
       onPointerMove={e=>{
         const old=pointers.current.get(e.pointerId); if(!old) return;
@@ -196,7 +204,17 @@ function FarmMap({career,selected,onPlot,onBuilding}: {career:FarmCareer;selecte
       onPointerUp={e=>{pointers.current.delete(e.pointerId);}}
       onPointerCancel={e=>{pointers.current.delete(e.pointerId);}}
       onPointerLeave={e=>{if(!e.currentTarget.hasPointerCapture(e.pointerId)) pointers.current.delete(e.pointerId);}}
-      onClickCapture={e=>{if(dragged.current){e.preventDefault();e.stopPropagation();dragged.current=false;}}}>
+      onClickCapture={e=>{
+        if(dragged.current){e.preventDefault();e.stopPropagation();dragged.current=false;return;}
+        if(!placement) return;
+        e.preventDefault();e.stopPropagation();
+        const matrix=e.currentTarget.getScreenCTM();
+        if(!matrix || e.detail===0) return;
+        const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse());
+        const raw: [number,number]=compact?[(p.x-160)/.73+200,(p.y-5)/.85]:[p.x,p.y];
+        const [x,z]=mapYardPosition(raw);
+        onPlacementPoint(snapYard(x,z));
+      }}>
     <defs>
       <CropSprites/>
       <linearGradient id="farm-grass" x2=".75" y2="1"><stop stopColor="#bad395"/><stop offset="1" stopColor="#91b675"/></linearGradient>
@@ -246,9 +264,9 @@ function FarmMap({career,selected,onPlot,onBuilding}: {career:FarmCareer;selecte
     <Fence x={compact?151:220} y={compact?75:76} length={compact?248:350}/>
     {(compact?[[28,145],[411,148],[25,211],[410,267],[23,355],[412,385],[157,285],[279,338],[160,405]]:
       [[26,135],[203,55],[594,134],[24,205],[585,222],[40,325],[305,244],[420,300]]).map(([x,y])=><Meadow key={`${x}-${y}`} x={x} y={y}/>)}
-    {[...career.buildings].sort((a,b)=>yardCenter(a)[1]-yardCenter(b)[1]).map(b=><Interactive key={b.slot} x={projectYard(yardCenter(b))[0]} y={projectYard(yardCenter(b))[1]}
+    {[...career.buildings].filter(b=>b.slot!==placement?.movingSlot).sort((a,b)=>yardCenter(a)[1]-yardCenter(b)[1]).map(b=><Interactive key={b.slot} x={projectYard(yardCenter(b))[0]} y={projectYard(yardCenter(b))[1]}
       label={BUILDINGS[b.kind]?.name ?? 'Building'} onClick={()=>onBuilding(b.slot)} onFocus={()=>focusAt(...projectYard(yardCenter(b)))}>
-      <BuildingArt kind={b.kind} paint={b.paint} modules={b.modules}/>
+      <g transform={`scale(${b.rotation%2?-1:1} 1)`}><BuildingArt kind={b.kind} paint={b.paint} modules={b.modules}/></g>
       {(b.days_left??0)>0 && <text y="-45" fontSize="10" textAnchor="middle" fill="#203829">Building</text>}
     </Interactive>)}
     {career.plots.map((state,i)=>{
@@ -259,6 +277,17 @@ function FarmMap({career,selected,onPlot,onBuilding}: {career:FarmCareer;selecte
         {state!=='locked' && <text y="5" textAnchor="middle" fontSize="13" fontWeight="bold" fill="#fff7d9" stroke="#445536" strokeWidth="3" paintOrder="stroke">{i+1}</text>}
       </Interactive>;
     })}
+    {placement && (()=>{
+      const {position,rotation}=placement, [x,z]=position, [hx,hz]=yardHalf(rotation);
+      const valid=yardValid(position,rotation,career.buildings,Number(career.yard_expansions??0)>0,placement.movingSlot??-1);
+      const outline=([[x-hx,z-hz],[x+hx,z-hz],[x+hx,z+hz],[x-hx,z+hz]] as YardPoint[])
+        .map(p=>projectYard(p).join(',')).join(' ');
+      const [px,py]=projectYard(position);
+      return <g pointerEvents="none" opacity=".9">
+        <polygon points={outline} fill={valid?'#c9db88':'#ce6850'} fillOpacity=".55" stroke={valid?'#ffdf75':'#9f3029'} strokeWidth="3" strokeDasharray="5 3"/>
+        <g transform={`translate(${px} ${py}) scale(${rotation%2?-1:1} 1)`}><BuildingArt kind={placement.kind} paint={placement.paint} modules={placement.modules}/></g>
+      </g>;
+    })()}
     </svg>
     <div className="flex items-center gap-1 bg-[#243c30] px-2 text-[#fff1c6]">
       <span className="mr-auto text-xs font-semibold">{zoom>1?'Drag to explore':'Zoom to explore'}</span>
@@ -278,12 +307,13 @@ function recommended(c:FarmCareer, selected:number): number {
 export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>void;onLearn:()=>void;onLegacy:()=>void}) {
   const [save,setSave]=useState(readShared);
   const [selected,setSelected]=useState(()=>recommended(save.data,0));
-  const [sheet,setSheet]=useState<'build'|'move'|'customize'|'rover'|'program'|'blends'|'market'|'path'|'office'|'guide'|'menu'|null>(null);
+  const [sheet,setSheet]=useState<'build'|'customize'|'rover'|'program'|'blends'|'market'|'path'|'office'|'guide'|'menu'|null>(null);
   const [kind,setKind]=useState<BuildingKind>('irrigation');
   const [paint,setPaint]=useState('original');
   const [parts,setParts]=useState<string[]>([]);
   const [buildRotation,setBuildRotation]=useState(0);
   const [buildStep,setBuildStep]=useState<'choose'|'place'>('choose');
+  const [placement,setPlacement]=useState<Placement|null>(null);
   const [planName,setPlanName]=useState('');
   const [notice,setNotice]=useState('');
   const [hint,setHint]=useState('');
@@ -293,6 +323,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [legacyAvailable]=useState(()=>{try{return !!localStorage.getItem('agrifarma_career_state_v1');}catch{return false;}});
   const dialog=useRef<HTMLDialogElement>(null);
   const actionPanel=useRef<HTMLElement>(null);
+  const mapPanel=useRef<HTMLDivElement>(null);
   const c=save.data;
   // Time based construction is displayed without loading the 3D engine.
   const view=structuredClone(c); finishProjects(view);
@@ -323,6 +354,24 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   function resolve(useLight:boolean) {
     try {resolveShared(useLight);setSave(readShared());setNotice('Save choice applied.');}
     catch {setNotice('Browser storage is unavailable.');}
+  }
+  function beginPlacement() {
+    if(view.buildings.length>=4+2*Number(c.yard_expansions??0)) {setNotice('The yard is full. Expand it first.');return;}
+    const position=nearestYard(view.buildings,Number(c.yard_expansions??0)>0,buildRotation);
+    if(!position) {setNotice('The yard is full. Expand it or move a building first.');return;}
+    setPlacement({kind,paint,modules:[...parts],rotation:buildRotation,position});
+    setSheet(null);setNotice('');
+    window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));
+  }
+  function beginMove() {
+    if(!selectedBuilding) return;
+    const b=selectedBuilding;
+    setPlacement({kind:b.kind,paint:b.paint,modules:b.modules??[],rotation:b.rotation,position:yardCenter(b),movingSlot:b.slot});
+    setSheet(null);setNotice('');
+    window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));
+  }
+  function movePlacement(dx:number,dz:number) {
+    setPlacement(p=>p ? {...p,position:snapYard(p.position[0]+dx*.5,p.position[1]+dz*.5)} : p);
   }
   const state=c.plots[selected] ?? 'empty';
   const readyLevel=level(c)<7 && c.sales>=LEVELS[level(c)];
@@ -423,7 +472,33 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <p>Your previous lightweight village is available in its original save.</p>
         <button className={button} onClick={onLegacy}>Open previous village</button>
       </section>}
-      <FarmMap career={view} selected={selected} onPlot={i=>{if(!save.conflict && save.available) tapPlot(i);}} onBuilding={slot=>{setBuildingSlot(slot);setSheet('build');}}/>
+      <div ref={mapPanel}><FarmMap career={view} selected={selected} placement={placement}
+        onPlacementPoint={position=>setPlacement(p=>p?{...p,position}:p)}
+        onPlot={i=>{if(!save.conflict && save.available) tapPlot(i);}} onBuilding={slot=>{setBuildingSlot(slot);setSheet('build');}}/></div>
+      {placement ? (()=>{
+        const moving=placement.movingSlot!==undefined;
+        const cost=moving?0:BUILDINGS[placement.kind].cost+placement.modules.reduce((n,m)=>n+(BUILD_MODULES[placement.kind][m]?.cost??0),0);
+        const valid=yardValid(placement.position,placement.rotation,view.buildings,Number(c.yard_expansions??0)>0,placement.movingSlot??-1);
+        return <section className={panel+' grid gap-2'} aria-label="Place building on farm">
+          <h2 className="text-xl font-black">{moving?'Move':'Place'} {BUILDINGS[placement.kind].name}</h2>
+          <p className="text-sm">Tap the yard on the farm to move the preview, or use the arrows.</p>
+          <div className="flex flex-wrap gap-2">
+            <button className={button} aria-label="Move left" onClick={()=>movePlacement(-1,0)}>←</button>
+            <button className={button} aria-label="Move back" onClick={()=>movePlacement(0,-1)}>↑</button>
+            <button className={button} aria-label="Move forward" onClick={()=>movePlacement(0,1)}>↓</button>
+            <button className={button} aria-label="Move right" onClick={()=>movePlacement(1,0)}>→</button>
+            <button className={button} onClick={()=>setPlacement(p=>p?{...p,rotation:(p.rotation+1)%4}:p)}>Rotate {placement.rotation*90}°</button>
+          </div>
+          <p role="status" className="text-sm">{valid?'Clear spot':'Outside the yard or overlapping another building.'}{!moving && ` · ${cost} coins`}</p>
+          <button className={primary} disabled={!valid || c.coins<cost || save.conflict || !save.available} onClick={()=>{
+            const action:FarmAction=placement.movingSlot!==undefined
+              ? {type:'move',slot:placement.movingSlot,position:placement.position,rotation:placement.rotation}
+              : {type:'build',kind:placement.kind,paint:placement.paint,modules:placement.modules,position:placement.position,rotation:placement.rotation};
+            if(act(action)) setPlacement(null);
+          }}>{moving?'Confirm move':`Start construction · ${cost} coins`}</button>
+          <button className={button} onClick={()=>{setBuildingSlot(placement.movingSlot??null);setPlacement(null);setSheet('build');}}>Cancel placement</button>
+        </section>;
+      })() :
       <section ref={actionPanel} className={panel}>
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="mr-auto text-xl font-black">{marketAction?'Farm market':`Plot ${selected+1} · ${nice(state)}`}</h2>
@@ -458,9 +533,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             <p className="mt-2 text-sm">No matching plots are ready.</p>}
         </details>}
         {hint && <p className="mt-2 rounded-lg bg-[#e0e8c8] p-3" role="status">{hint}</p>}
-      </section>
+      </section>}
       <dialog ref={dialog} onClose={()=>{setSheet(null);setBuildingSlot(null);}} className="m-auto max-h-[85vh] w-[min(94vw,540px)] overflow-auto rounded-2xl bg-[#f5f0dc] p-5 text-[#203829] backdrop:bg-black/50">
-        <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{sheet==='build'?'Farm buildings':sheet==='move'?'Move building':sheet==='customize'?'Customize building':sheet==='rover'?'Design a rover':sheet==='program'?'Rover behavior':sheet==='blends'?'Produce workshop':sheet==='market'?'Crop market':sheet==='path'?'Farm path':sheet==='guide'?'Farm guide':sheet==='office'?'Farm office':'Farm menu'}</h2>
+        <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{sheet==='build'?'Farm buildings':sheet==='customize'?'Customize building':sheet==='rover'?'Design a rover':sheet==='program'?'Rover behavior':sheet==='blends'?'Produce workshop':sheet==='market'?'Crop market':sheet==='path'?'Farm path':sheet==='guide'?'Farm guide':sheet==='office'?'Farm office':'Farm menu'}</h2>
           <button className={button} onClick={()=>setSheet(null)}>Close</button></div>
         {sheet==='menu' && <div className="grid gap-2">
           <button className={primary} onClick={onPlay3D}>Open 3D farm</button>
@@ -527,7 +602,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               <button className={button} disabled={save.conflict || !save.available || !selectedUpgrade?.unlocked || !selectedUpgrade.affordable}
                 onClick={()=>act({type:'upgrade',slot:selectedBuilding.slot})}>
                 {selectedUpgrade ? `Upgrade · ${selectedUpgrade.cost} coins` : selectedBuilding.level>=3?'Max level':'Under construction'}</button>
-              <button className={button} disabled={save.conflict} onClick={()=>setSheet('move')}>Move or rotate</button>
+              <button className={button} disabled={save.conflict || !save.available} onClick={beginMove}>Move or rotate</button>
               <button className={button} disabled={save.conflict || (selectedBuilding.days_left??0)>0 || selectedBuilding.level<1}
                 onClick={()=>{setPlanName('');setNotice('');setSheet('customize');}}>Customize</button>
               {selectedBuilding.kind==='workshop' && selectedBuilding.level>0 && <button className={primary} onClick={()=>setSheet('blends')}>Make products</button>}
@@ -567,10 +642,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             <div className="mt-3"><BuildingOptions kind={kind} paint={paint} parts={parts} coins={c.coins} disabled={false} onPaint={setPaint}
               onToggle={m=>setParts(old=>old.includes(m)?old.filter(p=>p!==m):[...old,m])}/></div>
           </details>
-          <YardPicker buildings={view.buildings} expanded={Number(c.yard_expansions??0)>0} paint={paint}
-            rotation={buildRotation} onRotationChange={setBuildRotation}
-            disabled={save.conflict || !save.available || level(c)<BUILDINGS[kind].level || c.coins<BUILDINGS[kind].cost+parts.reduce((n,p)=>n+(BUILD_MODULES[kind][p]?.cost??0),0)}
-            onConfirm={(position,rotation)=>{if(act({type:'build',kind,paint,modules:parts,position,rotation})){setSheet(null);setBuildingSlot(null);}}}/>
+          <button className={primary} disabled={save.conflict || !save.available || level(c)<BUILDINGS[kind].level ||
+            c.coins<BUILDINGS[kind].cost+parts.reduce((n,p)=>n+(BUILD_MODULES[kind][p]?.cost??0),0)}
+            onClick={beginPlacement}>Place on farm →</button>
+          {notice && <p role="status" className="text-sm">{notice}</p>}
           <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">Save this plan</summary>
             <label className="mt-2 grid gap-1">Plan name <input className="rounded-lg bg-white p-2" value={planName} maxLength={32} onChange={e=>setPlanName(e.target.value)}/></label>
             <button className={button+' mt-2'} disabled={!planName.trim() || save.conflict || !save.available} onClick={()=>act({type:'planSave',plan:{name:planName,kind,paint,modules:parts,rotation:buildRotation}})}>Save plan</button>
@@ -587,9 +662,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button className={button} disabled={!planName.trim() || save.conflict || !save.available} onClick={()=>act({type:'planSave',plan:{
             name:planName,kind:selectedBuilding.kind,paint:selectedBuilding.paint,modules:selectedParts,rotation:selectedBuilding.rotation}})}>Save building plan</button>
         </div>}
-        {sheet==='move' && selectedBuilding && <YardPicker buildings={view.buildings} expanded={Number(c.yard_expansions??0)>0}
-          moving={selectedBuilding} paint={selectedBuilding.paint} disabled={save.conflict || !save.available}
-          onConfirm={(position,rotation)=>{if(act({type:'move',slot:selectedBuilding.slot,position,rotation})){setSheet(null);setBuildingSlot(null);}}}/>}
         {sheet==='rover' && <RoverAssembler
           initialName={editable?.name ?? 'My rover'}
           initialParts={editable ? editable.assembly.filter(isRoverPart) : starterLayout()}

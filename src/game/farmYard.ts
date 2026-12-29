@@ -33,3 +33,7 @@ export function nearestYard(buildings: Structure[], expanded: boolean, rotation=
 export function yardMapPosition([x,z]: YardPoint): YardPoint {
   return [240+(x+4.5)*32-(z+6.25)*8,117+(z+6.25)*11];
 }
+export function mapYardPosition([x,y]: YardPoint): YardPoint {
+  const dz=(y-117)/11;
+  return [-4.5+(x-240+dz*8)/32,-6.25+dz];
+}
