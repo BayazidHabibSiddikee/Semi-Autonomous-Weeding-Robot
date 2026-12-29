@@ -849,10 +849,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     if(action.type!=='crop') {setSelected(recommended(result.data,selected));setManualPlot(false);}
     return true;
   }
-  function openBuilding(kind:BuildingKind) {
-    setEditingPlan(null);
-    setBuildTarget(kind);setUnlockPrompt(null);setBuildingSlot(null);setBuildPoint(null);setNotice('');setSheet('target');
-  }
   function editBuildingPlan(plan:BuildPlan) {
     setEditingPlan({...plan,modules:[...plan.modules]});setBuildTarget(plan.kind);
     setBuildingSlot(null);setBuildPoint(null);setNotice('');setSheet('target');
@@ -1020,6 +1016,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const tasks=(['harvest','water','plant'] as FarmWork[]).map(work=>({work,...workPlan(c,work)})).filter(t=>t.indices.length>=2 && t.work!==batchWork);
   const marketAction=productAction || ['level','sell','deliver'].includes(action.type);
   const dayForecast=forecastCropDay(view);
+  const firstWorkshopReady=finishedSlots.length===1 && !c.first_blend_started &&
+    view.buildings.some(b=>b.slot===finishedSlots[0] && b.kind==='workshop' && b.level>0);
   function tapPlot(i:number) {
     setBuildPoint(null);
     // Paid planting requires a second tap after selecting the plot. The
@@ -1136,10 +1134,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           ?`${view.buildings.find(b=>b.slot===finishedSlots[0])?.name || ft(BUILDINGS[view.buildings.find(b=>b.slot===finishedSlots[0])?.kind??'workshop'].name)} · ${ft('Ready')}`
           :`${finishedSlots.length} ${ft('buildings ready')}`}</span>
         <button type="button" className={primary} onClick={()=>{
-          setBuildingSlot(finishedSlots[0]);setBuildPoint(null);setSheet(null);
+          setBuildingSlot(firstWorkshopReady?null:finishedSlots[0]);setBuildPoint(null);setSheet(firstWorkshopReady?'blends':null);
           setFinishedSlots(slots=>slots.slice(1));
-          window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));
-        }}>{ft('View building')}</button>
+          if(!firstWorkshopReady) window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));
+        }}>{ft(firstWorkshopReady?'Make products':'View building')}</button>
         <button type="button" className="min-h-11 px-2 font-bold" aria-label={ft('Dismiss')}
           onClick={()=>setFinishedSlots([])}>×</button>
       </section>}
@@ -1162,7 +1160,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <svg viewBox="-50 -56 100 86" className="h-14 w-16 shrink-0 rounded-lg bg-[#c8dca5]" aria-hidden="true"><BuildingArt kind={unlockPrompt}/></svg>
         <div className="min-w-0 flex-1"><p className="text-xs font-bold">{ft('New building unlocked')}</p>
           <p className="font-black">{ft(BUILDINGS[unlockPrompt].name)}</p></div>
-        <button className={primary} onClick={()=>openBuilding(unlockPrompt)}>{ft('Design')}</button>
+        <button className={primary} onClick={()=>beginPlacement({kind:unlockPrompt,paint:'original',modules:[],rotation:0})}>{ft('Design')}</button>
         <button className="min-h-11 px-2 font-bold" aria-label={ft('Dismiss')} onClick={()=>setUnlockPrompt(null)}>×</button>
       </section>}
       {legacyAvailable && !save.snapshot && !save.pending && <section className={panel}>
@@ -1678,7 +1676,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button className={button} onClick={onLegacy}>Previous lightweight village</button>
         </div>}
         {sheet==='studio' && <FarmStudio career={view} disabled={save.conflict || !save.available}
-          onWorkshop={()=>openBuilding('workshop')} onProgress={()=>setSheet('path')}
+          onWorkshop={()=>beginPlacement({kind:'workshop',paint:'original',modules:[],rotation:0})} onProgress={()=>setSheet('path')}
           onBuilding={slot=>{setBuildingSlot(slot);setSheet(null);setNotice('');
             window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));}}
           onProducts={()=>setSheet('blends')} onRovers={openRover} onRepeat={()=>
@@ -1713,7 +1711,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           onLevel={()=>act({type:'level'})} onMarket={()=>setSheet('market')}
           onDay={()=>{if(act({type:'day'})) setSheet(null);}}
           onProducts={()=>setSheet('blends')}
-          onBuildKind={openBuilding}
+          onBuildKind={kind=>{setBuildingSlot(null);beginPlacement({kind,paint:'original',modules:[],rotation:0});}}
           onBuild={()=>{setBuildingSlot(null);setSheet('build');}}
           onPlot={i=>{setSelected(i);setManualPlot(true);setNotice('');setSheet(null);window.requestAnimationFrame(()=>actionPanel.current?.scrollIntoView({block:'nearest'}));}}/>}
         {sheet==='guide' && <div className="grid gap-3">

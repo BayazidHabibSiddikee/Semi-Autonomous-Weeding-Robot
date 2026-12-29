@@ -439,6 +439,7 @@ var catalog_project_tags: Dictionary = {}
 var catalog_rush_buttons: Dictionary = {}
 var project_notice: PanelContainer
 var project_notice_label: Label
+var project_notice_action: Button
 var project_notice_slots: Array[int] = []
 var project_notice_time := 0.0
 var level_notice: PanelContainer
@@ -2275,6 +2276,7 @@ func _create_project_notice() -> void:
 	project_notice_label.add_theme_color_override("font_color",Color("#fff1c6"))
 	row.add_child(project_notice_label)
 	var view := _button("View")
+	project_notice_action = view
 	view.pressed.connect(_view_completed_projects)
 	row.add_child(view)
 	var dismiss := _button("×")
@@ -2294,9 +2296,12 @@ func _queue_project_notice(slots: Array[int], celebrate: bool = false) -> void:
 	if project_notice_slots.is_empty():
 		return
 	var index := career.slot_building(project_notice_slots[0])
+	project_notice_action.text = "View"
 	if project_notice_slots.size() == 1 and index >= 0:
 		var kind := str(career.buildings[index].kind)
 		project_notice_label.text = "%s ready · Spot %d" % [Career.BUILDINGS[kind].name,project_notice_slots[0]+1]
+		if kind == "workshop" and not career.first_blend_started:
+			project_notice_action.text = "Make products"
 	else:
 		project_notice_label.text = "%d buildings ready" % project_notice_slots.size()
 	project_notice_time = 12.0
@@ -2306,6 +2311,10 @@ func _view_completed_projects() -> void:
 	project_notice_slots.clear()
 	project_notice.hide()
 	if slots.size() == 1 and career.slot_building(slots[0]) >= 0:
+		var index := career.slot_building(slots[0])
+		if str(career.buildings[index].kind) == "workshop" and not career.first_blend_started:
+			_open_blend_workshop()
+			return
 		_open_build_catalog(slots[0])
 	elif not slots.is_empty():
 		_open_build_catalog()
