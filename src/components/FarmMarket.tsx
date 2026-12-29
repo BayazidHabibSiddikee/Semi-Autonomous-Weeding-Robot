@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { BUILDINGS, blendSettlement, blendStockSettlement, buildingLevel, CROPS, level, type FarmAction, type FarmCareer } from '../game/sharedFarm';
 import CropMarket from './CropMarket';
+import CropOrders from './CropOrders';
 import BlendWorkshop from './BlendWorkshop';
 import BlendPreview from './BlendPreview';
 import { useFarmText } from '../i18n/farmText';
@@ -21,7 +22,10 @@ export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,ini
       {([['crops','Crops'],['products',`Products · ${lots.length}`],['workshop','Make']] as const).map(([id,label])=><button key={id}
         className={tab+(section===id?' !bg-[#edc45e]':'')} aria-pressed={section===id} onClick={()=>setSection(id)}>{ft(label)}</button>)}
     </nav>}
-    {section==='crops' && <CropMarket career={career} disabled={disabled} onSell={units=>onAction({type:'marketSell',units})}/>}
+    {section==='crops' && <>
+      <CropOrders career={career} disabled={disabled} onAction={onAction}/>
+      <CropMarket career={career} disabled={disabled} onSell={units=>onAction({type:'marketSell',units})}/>
+    </>}
     {section==='products' && <>
       <h3 className="text-xl font-black">{ft('Finished products')}</h3>
       {!lots.length && <p className="rounded-xl bg-[#e0e8c8] p-3">{ft('Your finished batches will appear here.')}</p>}
