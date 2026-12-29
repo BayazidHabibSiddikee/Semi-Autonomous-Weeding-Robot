@@ -1191,10 +1191,7 @@ func _create_hud() -> void:
 	single_plot_button.tooltip_text = "Work only the selected plot"
 	single_plot_button.visible = false
 	single_plot_button.pressed.connect(func() -> void:
-		if tend_shortcut:
-			_tend_farm()
-		else:
-			_act(true)
+		_act(true)
 	)
 	status_row.add_child(single_plot_button)
 	lesson_button = _button("Guide")
@@ -2359,16 +2356,17 @@ func _update_hud(note: String = "") -> void:
 			single_plot_button.tooltip_text = "Work only the selected plot"
 			single_plot_button.visible = selected_yard_slot < 0 and selected_building_slot < 0
 			single_plot_button.disabled = busy
-	elif career.level() >= 2 and selected_yard_slot < 0 and selected_building_slot < 0 and not busy and not career.can_level_up() and not career.delivery_ready():
+	if career.level() >= 2 and selected_yard_slot < 0 and selected_building_slot < 0 and not busy and not career.can_level_up() and not career.delivery_ready() and (career.crates == 0 or career.holding_delivery()) and state in ["empty","planted","ripe"]:
 		var shift := career.tend_plan()
 		var jobs := int(int(shift.harvest)>0)+int(int(shift.water)>0)+int(shift.seeds.size()>0)
 		if jobs > 1 and is_instance_valid(single_plot_button):
 			tend_shortcut = true
-			single_plot_button.text = "Tend farm"
-			single_plot_button.tooltip_text = "Harvest %d · Water %d · Plant %d · %d seed coins" % [shift.harvest,shift.water,shift.seeds.size(),shift.cost]
+			action.text = "Tend farm · %d coins" % int(shift.cost)
+			single_plot_button.text = "One plot"
+			single_plot_button.tooltip_text = "Work only the selected plot"
 			single_plot_button.show()
 			single_plot_button.disabled = false
-			message.text = single_plot_button.tooltip_text
+			message.text = "Harvest %d · Water %d · Plant %d" % [shift.harvest,shift.water,shift.seeds.size()]
 
 func _tend_farm() -> void:
 	var note := career.tend_farm()
@@ -2419,6 +2417,9 @@ func _act(single_plot: bool = false) -> void:
 		return
 	if is_instance_valid(overlay):
 		return
+	if tend_shortcut and not single_plot:
+		_tend_farm()
+		return
 	if selected_building_slot >= 0:
 		var index := career.slot_building(selected_building_slot)
 		if index < 0:
@@ -2454,10 +2455,10 @@ func _act(single_plot: bool = false) -> void:
 		if not single_plot and career.plots[selected] == "empty" and _can_rover_work(2) and not career.planting_plan(selected).is_empty():
 			_start_farm_work(2,selected)
 			return
-		if career.plots[selected] == "planted" and career.next_weather() != Career.RAIN and career.building_level("irrigation") < 2 and _can_rover_work(0):
+		if not single_plot and career.plots[selected] == "planted" and career.next_weather() != Career.RAIN and career.building_level("irrigation") < 2 and _can_rover_work(0):
 			_start_farm_work(0,selected)
 			return
-		if career.plots[selected] == "ripe" and _can_rover_work(1):
+		if not single_plot and career.plots[selected] == "ripe" and _can_rover_work(1):
 			_start_farm_work(1,selected)
 			return
 	var note := ""
@@ -2491,14 +2492,14 @@ func _act(single_plot: bool = false) -> void:
 						_open_seed_picker()
 						return
 			"planted":
-				if career.next_weather() == Career.RAIN or career.building_level("irrigation") >= 2:
+				if not single_plot and (career.next_weather() == Career.RAIN or career.building_level("irrigation") >= 2):
 					note = career.advance_day()
 				else:
-					note = career.run_machine("pump") if career.has_farm_machine("pump") else career.water(selected)
+					note = career.run_machine("pump") if not single_plot and career.has_farm_machine("pump") else career.water(selected)
 			"watered":
 				note = career.advance_day()
 			"ripe":
-				note = career.run_machine("harvester") if career.has_farm_machine("harvester") else career.harvest(selected)
+				note = career.run_machine("harvester") if not single_plot and career.has_farm_machine("harvester") else career.harvest(selected)
 			"locked":
 				var next := _next_locked()
 				if career.sales < 1:
@@ -3194,7 +3195,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		effect.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		column.add_child(effect)
 		column.add_child(_catalog_label("%d coins" % int(spec.cost)))
-		var build := _button("Place building")
+		var build := _button("Design & place")
 		build.disabled = career.level() < int(spec.level) or career.coins < int(spec.cost)
 		if career.level() < int(spec.level):
 			build.text = "Level %d" % int(spec.level)
@@ -3208,7 +3209,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 			var slot := catalog_target
 			var position: Variant = catalog_position
 			_close_workshop()
-			_start_placement(kind,false,-1,slot,{},position)
+			_start_placement(kind,false,-1,slot,{},position,true)
 		)
 		column.add_child(build)
 	var browse := _button("Hide locked buildings" if catalog_show_locked else "Show locked buildings")
