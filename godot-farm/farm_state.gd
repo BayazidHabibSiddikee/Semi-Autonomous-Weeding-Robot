@@ -586,7 +586,8 @@ func upkeep_today() -> int:
 	var extra_stations := maxi(0,building_count("irrigation")-1)
 	var solar := module_count(["solar"])
 	var reduction := minf(0.80,0.10*extra_stations + 0.08*solar)
-	return maxi(1,mini(upkeep-solar,ceili(float(upkeep)*(1.0-reduction))))
+	var route_saving := 1 if field_service_linked() else 0
+	return maxi(1,mini(upkeep-solar,ceili(float(upkeep)*(1.0-reduction)))-route_saving)
 
 func advance_day() -> String:
 	sync_projects()
@@ -1712,6 +1713,31 @@ func logistics_neighbor(kind: String, point: Vector2, ignore_slot: int = -1) -> 
 			return slot
 	return -1
 
+## Irrigation and harvest crews share a service route when built close together.
+func yard_link_partner(kind: String) -> String:
+	match kind:
+		"irrigation": return "harvest"
+		"harvest": return "irrigation"
+		"workshop": return "silo"
+		"silo": return "workshop"
+	return ""
+
+func yard_link_neighbor(kind: String, point: Vector2, ignore_slot: int = -1) -> int:
+	var partner := yard_link_partner(kind)
+	if partner.is_empty():
+		return -1
+	for building in buildings:
+		var slot := int(building.slot)
+		if slot != ignore_slot and str(building.kind) == partner and int(building.level) > 0 and building_position(slot).distance_to(point) <= LOGISTICS_DISTANCE:
+			return slot
+	return -1
+
+func field_service_linked() -> bool:
+	for building in buildings:
+		if str(building.kind) == "irrigation" and int(building.level) > 0 and yard_link_neighbor("irrigation",building_position(int(building.slot)),int(building.slot)) >= 0:
+			return true
+	return false
+
 func workshop_linked() -> bool:
 	for building in buildings:
 		if str(building.kind) == "workshop" and int(building.level) > 0 and logistics_neighbor("workshop",building_position(int(building.slot)),int(building.slot)) >= 0:
@@ -1725,7 +1751,7 @@ func linked_yard_position(kind: String, rotation: int, ignore_slot: int, preferr
 	for x in range(19):
 		for z in range(-1,9):
 			var point := Vector2(-4.5+float(x)*0.5,-6.25-float(z)*0.5)
-			if not yard_position_valid(point,rotation,ignore_slot) or logistics_neighbor(kind,point,ignore_slot) < 0:
+			if not yard_position_valid(point,rotation,ignore_slot) or yard_link_neighbor(kind,point,ignore_slot) < 0:
 				continue
 			var d := point.distance_to(preferred)
 			if d < distance:

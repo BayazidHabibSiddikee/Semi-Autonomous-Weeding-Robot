@@ -3613,6 +3613,8 @@ func _update_hud(note: String = "") -> void:
 			building_manage_button.visible = not pending
 			if not pending and kind in ["workshop","silo"] and career.logistics_neighbor(kind,career.building_position(selected_building_slot),selected_building_slot) >= 0:
 				message.text += " · Transfer route linked"
+			if not pending and kind in ["irrigation","harvest"] and career.yard_link_neighbor(kind,career.building_position(selected_building_slot),selected_building_slot) >= 0:
+				message.text += " · Shared service saves up to 1 upkeep/day"
 			if not pending and current > 0 and kind == "irrigation" and career.plots.count("planted") > 0:
 				action.text = "Water · %d plots" % career.plots.count("planted")
 				building_manage_button.visible = true
@@ -4816,6 +4818,24 @@ func _draw_buildings() -> void:
 		Models.cylinder(model,0.025,1.25,Vector3(-0.82,0.67,0.67),pole_mat)
 		for stripe in range(level_value):
 			Models.box(model,Vector3(0.12,0.17,0.025),Vector3(-0.75+stripe*0.12,1.17,0.67),flag_mat)
+	# Ground strips show the links between operating buildings.
+	var route_mat := Models.material(Color("#b6a47c"),0.98)
+	for item in career.buildings:
+		var kind := str(item.kind)
+		if int(item.level) <= 0 or kind not in ["irrigation","workshop"]:
+			continue
+		var slot := int(item.slot)
+		var a: Vector2 = career.building_position(slot)
+		var partner: int = career.yard_link_neighbor(kind,a,slot)
+		if partner < 0:
+			continue
+		var b: Vector2 = career.building_position(partner)
+		var delta := b-a
+		if delta.length() < 0.01:
+			continue
+		var middle := (a+b)*0.5
+		var strip := Models.box(building_root,Vector3(delta.length(),0.018,0.15),Vector3(middle.x,-0.085,middle.y),route_mat)
+		strip.rotation.y = atan2(-delta.y,delta.x)
 
 ## Open the visual catalog directly from the farm.
 func _open_build_hub() -> void:
@@ -6126,7 +6146,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	next.tooltip_text = "Cycle through clear positions in the yard · Q / controller Y"
 	next.pressed.connect(_cycle_placement)
 	confirm_row.add_child(next)
-	var partner := "silo" if build_kind == "workshop" else ("workshop" if build_kind == "silo" else "")
+	var partner: String = career.yard_link_partner(build_kind)
 	if not partner.is_empty() and career.building_level(partner) > 0:
 		var link := _button("Find linked spot")
 		link.pressed.connect(func() -> void:
@@ -6485,6 +6505,9 @@ func _draw_placement() -> void:
 	if valid and build_kind in ["workshop","silo"]:
 		var neighbor := career.logistics_neighbor(build_kind,build_position,build_source_slot if build_moving else -1)
 		build_hint.text += "\nTransfer route linked · saves 1 coin per crate." if neighbor >= 0 else "\nPlace near a workshop or silo to save processing coins."
+	elif valid and build_kind in ["irrigation","harvest"]:
+		var neighbor := career.yard_link_neighbor(build_kind,build_position,build_source_slot if build_moving else -1)
+		build_hint.text += "\nShared service route · saves up to 1 upkeep/day when ready." if neighbor >= 0 else "\nPlace near a %s to share daily service costs." % str(Career.BUILDINGS[career.yard_link_partner(build_kind)].name).to_lower()
 	placement_marker.position = _yard_world(build_position)
 	placement_marker.rotation.y = float(build_rotation)*PI/2.0
 	var marker := placement_marker.get_child(0) as MeshInstance3D
@@ -6978,6 +7001,8 @@ Daily: %d coins per land unit. Monthly: %d per unit." % [career.area_hectares(),
 		order.add_theme_color_override("font_color",Color("#365c38"))
 		overlay_body.add_child(order)
 	var disclaimer := Label.new()
+	if career.field_service_linked():
+		overlay_body.add_child(_catalog_label("Shared water and harvest service · saves up to 1 coin per day. Today's expenses: %d coins." % career.upkeep_today()))
 	disclaimer.text = "Game rates are illustrative. Choose a region before starting work."
 	disclaimer.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	disclaimer.add_theme_color_override("font_color",Color("#536444"))
