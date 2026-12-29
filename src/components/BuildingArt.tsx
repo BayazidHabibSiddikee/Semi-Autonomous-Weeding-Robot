@@ -24,7 +24,30 @@ export function ModuleMark({module}: {module:string}) {
   return <g><path d="M-10 -6 V7 Q0 15 10 7 V-6Z" fill="#788b82"/><ellipse cy="-6" rx="10" ry="5" fill="#b2c0a8"/>
     <path d="M-5 -6 l10 0 M0 -9 v6" stroke="#57665d" strokeWidth="2"/></g>;
 }
-export default function BuildingArt({kind,paint='original',modules=[]}: {kind:BuildingKind;paint?:string;modules?:string[]}) {
+function UpgradeFittings({kind,level}:{kind:BuildingKind;level:number}) {
+  if(level<2) return null;
+  const steel='#879a91', edge='#43584c', brass='#d2a951';
+  return <g stroke={edge} strokeWidth="1" strokeLinejoin="round" pointerEvents="none">
+    {kind==='irrigation' ? <g>
+      <path d="M-22 9v-9l7-4 4 2-7 5v8Z" fill={steel}/>
+      <circle cx="-20" cy="1" r="3" fill={brass}/>
+      {level>=3 && <><path d="M-14 6v-10l5-3 3 2-5 3v8Z" fill={steel}/><circle cx="-9" cy="-6" r="2.5" fill={brass}/></>}
+    </g> : kind==='harvest' ? <g>
+      <path d="M-31 9l13-8 6 3-13 9Z" fill={steel}/>
+      <path d="M-27 8l5 3m0-7 5 3" fill="none"/>
+      {level>=3 && <><path d="M15 8l11-5 6 3-11 6Z" fill={steel}/><path d="M19 6l5 3m1-5 4 3" fill="none"/></>}
+    </g> : kind==='silo' ? <g>
+      <path d="M13 13V-13l4-3 3 2-3 3v23Z" fill={steel}/>
+      <path d="M13 1h5m-5 7h5" fill="none"/>
+      {level>=3 && <><path d="M-18 9v-8l5-3 5 3v8Z" fill={steel}/><circle cx="-13" cy="4" r="3" fill={brass}/></>}
+    </g> : <g>
+      <path d="M-31 7l12-7 6 3-12 8Z" fill={steel}/>
+      <path d="M-25 4v8m9-10v7" fill="none" strokeWidth="2"/>
+      {level>=3 && <><path d="M17 9V-4l5-3 6 3V8l-6 4Z" fill={steel}/><circle cx="23" cy="1" r="3" fill={brass}/></>}
+    </g>}
+  </g>;
+}
+export default function BuildingArt({kind,paint='original',modules=[],level=1}: {kind:BuildingKind;paint?:string;modules?:string[];level?:number}) {
   const { art, width, height } = structures[kind];
   return <g>
     <ellipse cy="18" rx={width * .48} ry="9" fill="#384b30" opacity=".28"/>
@@ -32,5 +55,6 @@ export default function BuildingArt({kind,paint='original',modules=[]}: {kind:Bu
       preserveAspectRatio="xMidYMax meet" style={{ filter: finishes[paint] ?? 'none' }} pointerEvents="none"/>
     {modules.slice(0,2).map((m,i)=><g key={m} transform={m==='solar'?`translate(${i?8:0} ${28-height}) scale(.8)`:
       `translate(${i?width*.38:-width*.38} ${i?12:4}) scale(.85)`}><ModuleMark module={m}/></g>)}
+    <UpgradeFittings kind={kind} level={level}/>
   </g>;
 }

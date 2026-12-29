@@ -433,7 +433,7 @@ function FarmMap({career,selected,selectedBuildingSlot,onPlot,onBuilding,onYard,
         {selectedBuildingSlot===b.slot && <ellipse cy="10" rx="37" ry="15" fill="#edc45e" fillOpacity=".28"
           stroke="#f8de83" strokeWidth="3" pointerEvents="none"/>}
         <g transform={`scale(${b.rotation%2?-1:1} 1)`}>
-          {(!building || b.level>0) && <BuildingArt kind={b.kind} paint={b.paint} modules={b.modules}/>}
+          {(!building || b.level>0) && <BuildingArt kind={b.kind} paint={b.paint} modules={b.modules} level={b.level}/>}
         </g>
         {building && <ConstructionArt progress={progress} remaining={remaining} upgrade={b.level>0}/>}
         {b.name && !building && <text y="27" textAnchor="middle" fontSize="10" fontWeight="bold"
@@ -964,7 +964,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         style={{bottom:'calc(70px + env(safe-area-inset-bottom, 0px))'}}>
         <div className="flex items-center gap-3">
           <svg viewBox="-50 -56 100 86" className="h-16 w-20 shrink-0 rounded-xl bg-[#dce8bc]" aria-hidden="true">
-            <BuildingArt kind={selectedBuilding.kind} paint={selectedBuilding.paint} modules={selectedBuilding.modules}/>
+            <BuildingArt kind={selectedBuilding.kind} paint={selectedBuilding.paint} modules={selectedBuilding.modules} level={selectedBuilding.level}/>
           </svg>
           <div className="min-w-0 flex-1">
             <h2 className="text-lg font-black">{selectedBuilding.name || ft(BUILDINGS[selectedBuilding.kind].name)}</h2>
@@ -1149,7 +1149,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         </div>}
         {sheet==='build' && <div className="grid gap-3">
           {selectedBuilding && <div className={panel}>
-            <svg viewBox="-50 -56 100 86" className="mx-auto h-20 w-24" aria-hidden="true"><BuildingArt kind={selectedBuilding.kind} paint={selectedBuilding.paint} modules={selectedBuilding.modules}/></svg>
+            <svg viewBox="-50 -56 100 86" className="mx-auto h-20 w-24" aria-hidden="true"><BuildingArt kind={selectedBuilding.kind} paint={selectedBuilding.paint} modules={selectedBuilding.modules} level={selectedBuilding.level}/></svg>
             <strong>{ft(BUILDINGS[selectedBuilding.kind]?.name)} · Level {selectedBuilding.level}</strong>
             <form key={selectedBuilding.slot} className="mt-2 flex flex-wrap items-end gap-2" onSubmit={e=>{
               e.preventDefault();
