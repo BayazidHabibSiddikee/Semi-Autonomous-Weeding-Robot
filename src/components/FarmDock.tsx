@@ -2,7 +2,7 @@ import { useFarmText } from '../i18n/farmText';
 
 type Destination='farm'|'build'|'market'|'studio';
 const items:{id:Destination;label:string}[]=[
-  {id:'farm',label:'Farm'},{id:'build',label:'Build'},{id:'market',label:'Market'},{id:'studio',label:'Rovers'}
+  {id:'farm',label:'Farm'},{id:'build',label:'Build'},{id:'market',label:'Market'},{id:'studio',label:'Studio'}
 ];
 function Icon({id}:{id:Destination}) {
   return <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8"
@@ -10,7 +10,7 @@ function Icon({id}:{id:Destination}) {
     {id==='farm' ? <><path d="M12 21V10 M12 15C5 15 3 11 3 6c6 0 9 3 9 9Z M12 11c0-5 3-8 9-9 0 6-3 9-9 9Z"/></> :
      id==='build' ? <><path d="M3 10 12 3l9 7 M5 9v11h14V9 M9 20v-7h6v7"/></> :
      id==='market' ? <><path d="M3 8h18l-2 12H5L3 8Z M3 8l4-5h10l4 5 M8 12h8 M9 16h6"/></> :
-     <><rect x="5" y="7" width="14" height="11" rx="3"/><path d="M12 7V4 M10 3h4 M8 12h1 M15 12h1 M7 18v3 M17 18v3"/></>}
+     <><path d="M4 19l4-1 12-12-3-3L5 15l-1 4Z M14 6l4 4 M4 19l4-1"/><path d="M5 4l5 5 M4 3l2 1-2 2-1-2 M15 16l5 5 M17 14l5 5"/></>}
   </svg>;
 }
 export default function FarmDock({onSelect,crates,products=0}:{onSelect:(id:Destination)=>void;crates:number;products?:number}) {

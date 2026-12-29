@@ -2,6 +2,11 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Studio':'স্টুডিও','Create products and machines for your farm.':'খামারের জন্য পণ্য ও যন্ত্র তৈরি করুন।',
+  'Mix crops and name your products.':'ফসল মিশিয়ে পণ্যের নাম দিন।','Build a workshop to make crop blends.':'মিশ্র পণ্য বানাতে কর্মশালা তৈরি করুন।',
+  'Design, test and deploy rovers.':'রোভার বানান, পরীক্ষা করে খামারে পাঠান।',
+  'Build a workshop to combine crops into products for sale.':'বিক্রির পণ্য বানাতে কর্মশালায় ফসল মেশান।',
+  'Workshop under construction':'কর্মশালা তৈরি হচ্ছে','Place workshop':'কর্মশালা স্থাপন করুন',
   'Choose a rover job':'রোভারের কাজ বেছে নিন','Pick a tool for your rover. You can change any part before buying.':'রোভারের যন্ত্র বেছে নিন। কেনার আগে যেকোনো অংশ বদলাতে পারবেন।',
   'Water crops':'ফসলে পানি দেওয়া','Harvest crops':'ফসল সংগ্রহ','Plant seeds':'বীজ লাগানো',
   'Water nozzle':'পানির নল','Harvest claw':'ফসল তোলার নখর','Seed hopper':'বীজের পাত্র',
@@ -102,6 +107,7 @@ export function farmText(language:PlayerLanguage,text:string):string {
   if(roverBn[text]) return roverBn[text];
   if(bn[text]) return bn[text];
   let m:RegExpMatchArray|null;
+  if((m=text.match(/^Unlocks at level (\d+)$/))) return `স্তর ${m[1]} এ খুলবে`;
   if((m=text.match(/^Step (\d+) of (\d+)$/))) return `ধাপ ${m[1]} / ${m[2]}`;
   if((m=text.match(/^Plant (Tomato|Beans|Rice) · (\d+) coins$/))) return `${bn[m[1]]} লাগান · ${m[2]} কয়েন`;
   if((m=text.match(/^Plant (Tomato|Beans|Rice) (\d+) plots(?: · (\d+) coins)?$/)))

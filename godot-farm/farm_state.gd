@@ -11,7 +11,7 @@ const BUILDINGS := {
 	"irrigation":{"name":"Irrigation station","cost":60,"level":2,"effect":"Water every planted plot."},
 	"harvest":{"name":"Harvest shed","cost":95,"level":2,"effect":"Harvest every ripe plot."},
 	"silo":{"name":"Grain silo","cost":75,"level":3,"effect":"Earn 10% more on crop sales."},
-	"workshop":{"name":"Produce workshop","cost":90,"level":3,"effect":"Make and sell your own crop blends."}
+	"workshop":{"name":"Produce workshop","cost":60,"level":2,"effect":"Make and sell your own crop blends."}
 }
 const BUILD_MODULES := {
 	"irrigation": {

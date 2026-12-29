@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { blendSettlement, blendStockSettlement, buildingLevel, CROPS, type FarmAction, type FarmCareer } from '../game/sharedFarm';
+import { BUILDINGS, blendSettlement, blendStockSettlement, buildingLevel, CROPS, level, type FarmAction, type FarmCareer } from '../game/sharedFarm';
 import CropMarket from './CropMarket';
 import BlendWorkshop from './BlendWorkshop';
 import BlendPreview from './BlendPreview';
@@ -38,9 +38,10 @@ export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,ini
     </>}
     {section==='workshop' && (workshop ? <BlendWorkshop career={career} disabled={disabled} onAction={onAction} onMade={()=>setSection('products')}/> : <div className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
       <h3 className="text-xl font-black">{ft('Produce workshop')}</h3>
-      <p className="text-sm">Build a workshop at level 3 to combine crops into products for sale.</p>
-      <button className={tab+' !bg-[#edc45e] disabled:opacity-40'} disabled={disabled || career.rank_floor<3 || pending} onClick={onBuildWorkshop}>
-        {pending?'Workshop under construction':career.rank_floor<3?'Unlocks at level 3':'Place workshop · 90 coins'}</button>
+      <p className="text-sm">{ft('Build a workshop to combine crops into products for sale.')}</p>
+      <button className={tab+' !bg-[#edc45e] disabled:opacity-40'} disabled={disabled || level(career)<BUILDINGS.workshop.level || pending} onClick={onBuildWorkshop}>
+        {pending?ft('Workshop under construction'):level(career)<BUILDINGS.workshop.level?ft(`Unlocks at level ${BUILDINGS.workshop.level}`):
+          `${ft('Place workshop')} · ${ft(`${BUILDINGS.workshop.cost} coins`)}`}</button>
     </div>)}
   </div>;
 }

@@ -16,7 +16,7 @@ export const BUILDINGS = {
   irrigation: { name: 'Irrigation station', cost: 60, level: 2, effect: 'Water crops automatically after upgrades.' },
   harvest: { name: 'Harvest shed', cost: 95, level: 2, effect: 'Collect ripe crops after upgrades.' },
   silo: { name: 'Grain silo', cost: 75, level: 3, effect: 'Increase crop sale prices.' },
-  workshop: { name: 'Produce workshop', cost: 90, level: 3, effect: 'Make and sell crop blends.' },
+  workshop: { name: 'Produce workshop', cost: 60, level: 2, effect: 'Make and sell crop blends.' },
 } as const;
 export type BuildingKind = keyof typeof BUILDINGS;
 export type Building = {
