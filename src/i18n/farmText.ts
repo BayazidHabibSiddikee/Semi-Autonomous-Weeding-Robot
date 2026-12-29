@@ -64,6 +64,7 @@ const roverBn:Record<string,string>={
 };
 
 const bn:Record<string,string>={
+  'Center plot':'জমির খণ্ডটি মাঝখানে আনুন',
   'Sale receipt':'বিক্রির রসিদ','Product made and sold':'পণ্য তৈরি ও বিক্রি হয়েছে',
   'After tax and debt repayment.':'কর ও ঋণ পরিশোধের পরে।','Return to farm':'খামারে ফিরুন',
   'Tend farm':'খামারের কাজ করুন',

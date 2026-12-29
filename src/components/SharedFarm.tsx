@@ -97,6 +97,9 @@ function Plot({state,selected,crop,expandable}: {state:string;selected:boolean;c
       <path d="M-18 1 l-3 -5 m3 5 l3 -6 M13 4 l-3 -5 m3 5 l3 -6" stroke="#6d9456" strokeWidth="2" fill="none"/>}
   </>;
   return <>
+    <path d="M-46 3 L0 28 L49 4 L47 0 L0 23Z" fill="#435632" opacity=".3" pointerEvents="none"/>
+    <path d="M-47 0 L0 23 L47 0 L47 5 L0 29 L-47 5Z" fill="#80532f" stroke="#69472b" strokeWidth="1.2" pointerEvents="none"/>
+    <path d="M0 23 L47 0 L47 5 L0 29Z" fill="#69472b" opacity=".7" pointerEvents="none"/>
     <image href={tilledSoil} x="-49" y="-25" width="98" height="54" preserveAspectRatio="none" pointerEvents="none"/>
     {state==='watered' && <path d="M-44 0 L0 22 L44 0 L0 -22Z" fill="#382b23" opacity=".25" pointerEvents="none"/>}
     {selected && <path d="M-47 0 L0 24 L47 0 L0 -23Z" fill="none" stroke="#ffdf75" strokeWidth="2.5" pointerEvents="none"/>}
@@ -114,6 +117,16 @@ function Plot({state,selected,crop,expandable}: {state:string;selected:boolean;c
 function Meadow({x,y}: {x:number;y:number}) {
   return <g transform={`translate(${x} ${y}) scale(${(x+y)%2?-1:1} 1)`} pointerEvents="none">
     <image href={meadowArt} x="-16" y="-18" width="32" height="21" preserveAspectRatio="xMidYMax meet"/>
+  </g>;
+}
+function Wildflowers({x,y,flip=false}: {x:number;y:number;flip?:boolean}) {
+  return <g transform={`translate(${x} ${y}) scale(${flip?-1:1} 1)`} pointerEvents="none" aria-hidden="true">
+    <ellipse cx="1" cy="2" rx="12" ry="3" fill="#637e4b" opacity=".3"/>
+    <path d="M-8 2q3-7 3-11 M-1 3q1-8 4-14 M6 2q3-5 5-8 M-4 1q-4-4-6-5"
+      fill="none" stroke="#668842" strokeWidth="1.5" strokeLinecap="round"/>
+    {[[-5,-9,'#f6dc89'],[3,-11,'#f4eac3'],[11,-6,'#dca98e']].map(([cx,cy,color])=>
+      <g key={String(cx)}><circle cx={Number(cx)} cy={Number(cy)} r="2.8" fill={String(color)}/>
+        <circle cx={Number(cx)} cy={Number(cy)} r="1" fill="#aa793b"/></g>)}
   </g>;
 }
 function Shrub({x,y,scale=1}: {x:number;y:number;scale?:number}) {
@@ -168,12 +181,11 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
   const [camera,setCamera]=useState(()=>homeCamera(620,350));
   const [compact,setCompact]=useState(false);
   const [panPlacement,setPanPlacement]=useState(false);
-  const [panMap,setPanMap]=useState(false);
   const [viewportHeight,setViewportHeight]=useState(()=>window.innerHeight);
   const width=compact?440:620,height=compact?450:350;
   const starterView=compact && career.plots.filter(p=>p!=='locked').length===1;
-  const homeZoom=starterView?1.6:compact && level(career)<=2?1.1:1;
-  const homeView=()=>homeZoom>1 ? cameraAt(homeZoom,starterView?145:210,starterView?150:215,width,height) : homeCamera(width,height);
+  const homeZoom=starterView?1.85:compact && level(career)<=2?1.1:1;
+  const homeView=()=>homeZoom>1 ? cameraAt(homeZoom,starterView?145:210,starterView?145:215,width,height) : homeCamera(width,height);
   const projectYard=(p:[number,number]):[number,number]=>{
     const [x,y]=yardMapPosition(p); return compact ? [160+(x-200)*.73,y+5] : [x,y];
   };
@@ -264,7 +276,7 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
     focusAt(x,y);
   },[selected,width,height,homeZoom,canvasHeight]);
   useEffect(()=>{
-    setPanPlacement(false);setPanMap(false);
+    setPanPlacement(false);
     if(placing) {
       const [x,y]=projectYard(placementPosition.current ?? [0,-6.25]);
       setCamera(cameraAt(1.6,x,y,width,height));
@@ -287,7 +299,7 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
   },[zoom,width,height,canvasHeight]);
   return <section ref={container} className="relative overflow-hidden rounded-2xl border border-[#78945f] bg-[#a9c58a]">
     <svg ref={svg} viewBox={`${cx-w/2} ${visibleCy-h/2} ${w} ${h}`} className="block w-full" aria-label="Farm map"
-      style={{aspectRatio:`${width} / ${canvasHeight}`,maxHeight:placing?'min(48vh, 420px)':undefined,touchAction:placing || brush || panMap?'none':'pan-y'}}
+      style={{aspectRatio:`${width} / ${canvasHeight}`,maxHeight:placing?'min(48vh, 420px)':undefined,touchAction:placing || brush || zoom>1?'none':'pan-y'}}
       onPointerDown={e=>{
         if(brush && !brushPan) {
           brushGesture.current={seen:new Set(),add:null,x:e.clientX,y:e.clientY};
@@ -296,7 +308,7 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
         if(!pointers.current.size) {dragged.current=false;pinching.current=false;pointerStart.current={x:e.clientX,y:e.clientY};}
         pointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
         if(pointers.current.size===2) {pinching.current=true;dragged.current=true;}
-        if(placing || panMap || pointers.current.size===2) e.currentTarget.setPointerCapture(e.pointerId);
+        if(placing || pointers.current.size===2) e.currentTarget.setPointerCapture(e.pointerId);
       }}
       onPointerMove={e=>{
         if(brush && !brushPan && brushGesture.current) {
@@ -394,6 +406,7 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
         ? nearestYard(career.buildings,expanded) : null;
       const marker=free ? projectYard(free) : null;
       const open=(point:YardPoint)=>{const nearest=nearestYard(career.buildings,expanded,0,-1,point);if(nearest) onYard(nearest);};
+      if(level(career)<2 && !placing) return null;
       return <><polygon points={points} fill={level(career)>=2?'#b3a579':'#a5b57c'} stroke="#8e855b" strokeWidth="2"/>
         <polygon points={points} fill={level(career)>=2?'url(#farm-gravel)':'url(#farm-grass-texture)'} opacity=".45" pointerEvents="none"/>
         {free && marker && <g role="button" tabIndex={0} aria-label={ft('Build on yard')}
@@ -427,6 +440,9 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
         transform={i%2?`translate(${2*x} 0) scale(-1 1)`:undefined} pointerEvents="none" aria-hidden="true"/>)}
     {(compact?[[28,145],[411,148],[25,211],[410,267],[23,355],[412,385]]:
       [[26,135],[203,55],[594,134],[24,205],[585,222],[40,325],[305,244],[420,300]]).map(([x,y])=><Meadow key={`${x}-${y}`} x={x} y={y}/>)}
+    {(compact?[[22,235],[150,232],[28,334],[395,350],[170,397]]:
+      [[20,221],[88,151],[592,195],[74,281],[516,286]]).map(([x,y],i)=>
+        <Wildflowers key={`${x}-${y}`} x={x} y={y} flip={i%2===1}/>)}
     {[...career.buildings].filter(b=>b.slot!==placement?.movingSlot).sort((a,b)=>yardCenter(a)[1]-yardCenter(b)[1]).map(b=>{
       const building=(b.days_left??0)>0;
       const remaining=Math.max(0,Number(b.ready_at??(Date.now()/1000+(b.days_left??0)*60))-Date.now()/1000);
@@ -462,8 +478,8 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
           stroke="#77975d" strokeWidth="1.2" strokeLinecap="round" fill="none" opacity=".25"/>
         {(i*7)%5<2 && <image href={meadowArt} x={-24+(i%3)*9} y={-10+(i%2)*8} width={25+(i%3)*3}
           height={17+(i%3)*2} preserveAspectRatio="xMidYMax meet"/>}
-        {i%3===0 ? <Tree x={0} y={2} scale={.72+(i%2)*.12}/> :
-          <Shrub x={0} y={2} scale={.85}/>}
+        <image href={meadowArt} x={-12+(i%3)*5} y={-5} width="24" height="15"
+          preserveAspectRatio="xMidYMax meet" opacity=".85"/>
       </g>;
       const work:FarmWork|undefined=state==='empty'?'plant':state==='planted'?'water':state==='ripe'?'harvest':undefined;
       const mark=selected===i && selectedBuildingSlot===null && !brush && !placement && work;
@@ -471,8 +487,8 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
       return <Interactive key={i} x={x} y={y} description={mark?ft(work==='plant'?'Plant':work==='water'?'Water':'Harvest'):undefined}
         label={`Plot ${i+1}: ${state}`} pressed={brush?brush.indices.includes(i):selectedBuildingSlot===null && selected===i} onClick={()=>onPlot(i)} onFocus={()=>focusAt(x,y)}>
         <g key={state} className="farm-plot-change"><Plot state={state} selected={brush?brush.indices.includes(i):selectedBuildingSlot===null && selected===i} crop={career.plot_crops[i]} expandable={i===career.plots.indexOf('locked')}/></g>
-        {state!=='locked' && <g pointerEvents="none"><circle cy="25" r="8" fill="#304936" stroke="#e4c875" strokeWidth="1.5"/>
-          <text y="29" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#fff7d9">{i+1}</text></g>}
+        {state!=='locked' && <g pointerEvents="none"><circle cy="31" r="8" fill="#304936" stroke="#e4c875" strokeWidth="1.5"/>
+          <text y="35" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#fff7d9">{i+1}</text></g>}
         {mark && <PlotActionMark work={work!} label={ft(work==='plant'?'Plant':work==='water'?'Water':'Harvest')} cost={cost}/>}
       </Interactive>;
     })}
@@ -514,11 +530,10 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
       onClick={()=>{dragged.current=false;setPanPlacement(v=>!v);}}>
       {ft(panPlacement?'Move building':'Pan map')}
     </button>}
-    {!placing && !brush && <button type="button" aria-pressed={panMap}
-      className={'absolute bottom-2 left-2 min-h-9 rounded-xl px-3 text-xs font-bold shadow-md '+
-        (panMap?'bg-[#edc45e] text-[#203829]':'bg-[#243c30] text-[#fff1c6]')}
-      onClick={()=>{dragged.current=false;setPanMap(v=>!v);}}>
-      {ft(panMap?'Done panning':'Pan / zoom')}
+    {!placing && !brush && <button type="button"
+      className="absolute bottom-2 left-2 min-h-9 rounded-xl bg-[#243c30] px-3 text-xs font-bold text-[#fff1c6] shadow-md"
+      onClick={()=>{dragged.current=false;const [x,y]=plotPosition(selected);setCamera(cameraAt(Math.max(homeZoom,1.4),x,y,width,height));}}>
+      {ft('Center plot')}
     </button>}
   </section>;
 }
