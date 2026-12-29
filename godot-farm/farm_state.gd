@@ -577,6 +577,7 @@ var blend_recipes: Array = []
 var blend_lots: Array = []
 var blend_name := "Farm blend"
 var blend_mix: Array = [1,1,0]
+var blend_pack := "standard"
 
 func blend_available(crop: int) -> int:
 	if crop < 0 or crop >= CROP_NAMES.size():
@@ -615,7 +616,9 @@ func blend_demand(mix: Array = []) -> Dictionary:
 	var bonus := floori(12.0*int(mix[crop])/units) if units > 0 else 0
 	return {"crop":crop,"bonus":bonus}
 
-func blend_quote(mix: Array) -> Dictionary:
+func blend_quote(mix: Array, pack: String = "standard") -> Dictionary:
+	if pack not in ["standard","branded"]:
+		return {}
 	if mix.size() != CROP_NAMES.size():
 		return {}
 	var units := 0
@@ -634,25 +637,27 @@ func blend_quote(mix: Array) -> Dictionary:
 	if units < 2 or units > MAX_BLEND_UNITS or types < 2:
 		return {}
 	var level_value := building_level("workshop")
-	var fee := units*(2 if level_value >= 2 else 3)
+	var fee := units*(2 if level_value >= 2 else 3) + (4 if pack == "branded" else 0)
 	var demand := blend_demand(mix)
 	var gross := ceili(float((value+fee*10000)*((135 if level_value >= 3 else 125)+int(demand.bonus)))/1000000.0)
+	if pack == "branded":
+		gross = ceili(float(gross*108)/100.0)
 	return {"units":units,"fee":fee,"gross":gross,"demand":demand,"available":available,"sale":settle_sale(gross,units)}
 
 ## Recipes are reusable designs; saving one never consumes crops or coins.
-func save_blend_recipe(title: String, mix: Array) -> String:
+func save_blend_recipe(title: String, mix: Array, pack: String = "standard") -> String:
 	var name_value := title.strip_edges().left(24)
 	if name_value.is_empty():
 		return "Enter a recipe name."
-	if blend_quote(mix).is_empty():
+	if blend_quote(mix,pack).is_empty():
 		return "Choose at least two crops, up to six crates total."
 	for index in range(blend_recipes.size()):
 		if str(blend_recipes[index].name).nocasecmp_to(name_value) == 0:
-			blend_recipes[index] = {"name":name_value,"mix":mix.duplicate()}
+			blend_recipes[index] = {"name":name_value,"mix":mix.duplicate(),"pack":pack}
 			return "Recipe updated."
 	if blend_recipes.size() >= MAX_BLEND_RECIPES:
 		return "Recipe library is full. Remove a recipe first."
-	blend_recipes.append({"name":name_value,"mix":mix.duplicate()})
+	blend_recipes.append({"name":name_value,"mix":mix.duplicate(),"pack":pack})
 	return "Recipe saved."
 
 func delete_blend_recipe(index: int) -> String:
@@ -662,12 +667,12 @@ func delete_blend_recipe(index: int) -> String:
 	blend_recipes.remove_at(index)
 	return "%s removed." % title
 
-func make_blend(title: String, mix: Array) -> String:
+func make_blend(title: String, mix: Array, pack: String = "standard") -> String:
 	if not has_building("workshop"):
 		return "Build a produce workshop first."
 	if blend_lots.size() >= MAX_BLEND_LOTS:
 		return "Sell a batch to free storage."
-	var quote := blend_quote(mix)
+	var quote := blend_quote(mix,pack)
 	if quote.is_empty():
 		return "Choose at least two crops, up to six crates total."
 	if not bool(quote.available) or crates < int(quote.units):
@@ -683,7 +688,8 @@ func make_blend(title: String, mix: Array) -> String:
 	crates -= int(quote.units)
 	blend_name = name_value
 	blend_mix = mix.duplicate()
-	blend_lots.append({"name":name_value,"mix":mix.duplicate(),"units":int(quote.units),
+	blend_pack = pack
+	blend_lots.append({"name":name_value,"mix":mix.duplicate(),"pack":pack,"units":int(quote.units),
 		"gross":int(quote.gross),"fee":int(quote.fee),"day":day})
 	return "%s made. Sell it from the workshop." % name_value
 
@@ -1834,6 +1840,7 @@ func save_game() -> bool:
 	data["blend_lots"] = blend_lots
 	data["blend_name"] = blend_name
 	data["blend_mix"] = blend_mix
+	data["blend_pack"] = blend_pack
 	data["crop_delivery"] = crop_delivery
 	data["delivery_next_day"] = delivery_next_day
 	data["yard_expansions"] = yard_expansions
@@ -1972,6 +1979,7 @@ func _load_game_paths(paths: Array) -> bool:
 		if blend_name.is_empty():
 			blend_name = "Farm blend"
 		blend_mix = clean_blend_mix(data.get("blend_mix",[1,1,0]))
+		blend_pack = "branded" if data.get("blend_pack","") == "branded" else "standard"
 		blend_recipes = []
 		var saved_recipes: Variant = data.get("blend_recipes",[])
 		if saved_recipes is Array:
@@ -1987,7 +1995,7 @@ func _load_game_paths(paths: Array) -> bool:
 					if str(existing.name).nocasecmp_to(title) == 0:
 						duplicate_name = true
 				if not duplicate_name:
-					blend_recipes.append({"name":title,"mix":mix})
+					blend_recipes.append({"name":title,"mix":mix,"pack":"branded" if recipe.get("pack","") == "branded" else "standard"})
 				if blend_recipes.size() >= MAX_BLEND_RECIPES:
 					break
 		blend_lots = []
@@ -2007,7 +2015,7 @@ func _load_game_paths(paths: Array) -> bool:
 				if units < 2 or units > MAX_BLEND_UNITS or types < 2 or gross <= 0 or gross > 2000:
 					continue
 				blend_lots.append({"name":str(lot.get("name","Farm blend")).strip_edges().left(24),
-					"mix":mix,"units":units,"gross":gross,"fee":clampi(int(lot.get("fee",0)),0,18),
+					"mix":mix,"pack":"branded" if lot.get("pack","") == "branded" else "standard","units":units,"gross":gross,"fee":clampi(int(lot.get("fee",0)),0,22),
 					"day":clampi(int(lot.get("day",1)),1,day)})
 				if blend_lots.size() >= MAX_BLEND_LOTS:
 					break

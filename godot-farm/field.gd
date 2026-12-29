@@ -192,6 +192,7 @@ var blend_notice := ""
 var blend_library_open := false
 var blend_draft_name := "Farm blend"
 var blend_draft_mix: Array = [1,1,0]
+var blend_draft_pack := "standard"
 var quick_sale := false
 var quick_contract_id := "water_basic"
 var drive_for_contract := false
@@ -1379,6 +1380,7 @@ func _open_blend_workshop() -> void:
 	blend_library_open = false
 	blend_draft_name = career.blend_name
 	blend_draft_mix = career.blend_mix.duplicate()
+	blend_draft_pack = career.blend_pack
 	_fill_blend_workshop()
 
 func _fill_blend_workshop() -> void:
@@ -1405,6 +1407,16 @@ func _fill_blend_workshop() -> void:
 		name_field.text = blend_draft_name
 		name_field.text_changed.connect(func(value: String) -> void: blend_draft_name = value)
 		overlay_body.add_child(name_field)
+		var pack_row := HBoxContainer.new()
+		overlay_body.add_child(pack_row)
+		for pack in ["standard","branded"]:
+			var option := _button("Standard jar" if pack == "standard" else "Branded jar · +4 coins, +8% value")
+			option.disabled = blend_draft_pack == pack
+			option.pressed.connect(func() -> void:
+				blend_draft_pack = pack
+				_fill_blend_workshop()
+			)
+			pack_row.add_child(option)
 		var suggestion: Array = career.suggest_blend_mix()
 		var demand: Dictionary = career.blend_demand()
 		overlay_body.add_child(_catalog_label("Today's buyers favor %s · up to 12%% extra on base value." % Career.CROP_NAMES[int(demand.crop)]))
@@ -1446,7 +1458,7 @@ func _fill_blend_workshop() -> void:
 				_fill_blend_workshop()
 			)
 			row.add_child(more)
-		var quote: Dictionary = career.blend_quote(blend_draft_mix)
+		var quote: Dictionary = career.blend_quote(blend_draft_mix,blend_draft_pack)
 		if not quote.is_empty():
 			overlay_body.add_child(_catalog_label("Processing: %d coins · Estimated sale: %d after tax and debt." % [quote.fee,quote.sale.net]))
 			overlay_body.add_child(_catalog_label("Buyer bonus: +%d%% of base value." % int(quote.demand.bonus)))
@@ -1465,7 +1477,7 @@ func _fill_blend_workshop() -> void:
 		var save := _button("Save or update recipe")
 		save.disabled = quote.is_empty()
 		save.pressed.connect(func() -> void:
-			blend_notice = career.save_blend_recipe(blend_draft_name,blend_draft_mix)
+			blend_notice = career.save_blend_recipe(blend_draft_name,blend_draft_mix,blend_draft_pack)
 			career.save_game()
 			_fill_blend_workshop()
 		)
@@ -1483,7 +1495,7 @@ func _fill_blend_workshop() -> void:
 			for crop in range(Career.CROP_NAMES.size()):
 				if int(lot.mix[crop]) > 0:
 					ingredients.append("%d %s" % [int(lot.mix[crop]),Career.CROP_NAMES[crop]])
-			overlay_body.add_child(_catalog_label("%s · %s" % [lot.name,", ".join(ingredients)]))
+			overlay_body.add_child(_catalog_label("%s · %s · %s" % [lot.name,"Branded jar" if lot.get("pack","") == "branded" else "Standard jar",", ".join(ingredients)]))
 			var sell := _button("Sell batch · %d coins" % int(sale.net))
 			sell.pressed.connect(func() -> void:
 				var note: String = career.sell_blend(index)
@@ -1496,7 +1508,7 @@ func _fill_blend_workshop() -> void:
 
 func _make_blend(sell_now: bool) -> void:
 	var before: int = career.blend_lots.size()
-	var note: String = career.make_blend(blend_draft_name,blend_draft_mix)
+	var note: String = career.make_blend(blend_draft_name,blend_draft_mix,blend_draft_pack)
 	if sell_now and career.blend_lots.size() > before:
 		note = career.sell_blend(before)
 	blend_notice = note
@@ -1520,7 +1532,7 @@ func _fill_blend_library() -> void:
 		for crop in range(Career.CROP_NAMES.size()):
 			if int(recipe.mix[crop]) > 0:
 				ingredients.append("%d %s" % [int(recipe.mix[crop]),Career.CROP_NAMES[crop]])
-		overlay_body.add_child(_catalog_label("%s · %s" % [recipe.name,", ".join(ingredients)]))
+		overlay_body.add_child(_catalog_label("%s · %s · %s" % [recipe.name,"Branded jar" if recipe.get("pack","") == "branded" else "Standard jar",", ".join(ingredients)]))
 		var row := HBoxContainer.new()
 		overlay_body.add_child(row)
 		var use := _button("Use recipe")
@@ -1528,6 +1540,7 @@ func _fill_blend_library() -> void:
 		use.pressed.connect(func() -> void:
 			blend_draft_name = str(recipe.name)
 			blend_draft_mix = recipe.mix.duplicate()
+			blend_draft_pack = "branded" if recipe.get("pack","") == "branded" else "standard"
 			blend_library_open = false
 			blend_notice = "Recipe loaded."
 			_fill_blend_workshop()
