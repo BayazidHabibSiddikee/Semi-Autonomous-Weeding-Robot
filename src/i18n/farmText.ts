@@ -64,6 +64,7 @@ const roverBn:Record<string,string>={
 };
 
 const bn:Record<string,string>={
+  'Tend farm':'খামারের কাজ করুন',
   'Add a part (optional)':'যন্ত্রাংশ যোগ করুন (ঐচ্ছিক)','Added':'যোগ করা হয়েছে',
   'Change finish':'রং বদলান','coins':'কয়েন','Move':'সরান','Place':'স্থাপন করুন',
   'Farm':'খামার','Build':'তৈরি করুন','Market':'বাজার','Rovers':'রোভার','Menu':'মেনু',
@@ -147,6 +148,8 @@ export function farmText(language:PlayerLanguage,text:string):string {
   if(roverBn[text]) return roverBn[text];
   if(bn[text]) return bn[text];
   let m:RegExpMatchArray|null;
+  if((m=text.match(/^Tend farm · (\d+) plots(?: · (\d+) coins)?$/)))
+    return `${m[1]} খণ্ডে কাজ করুন${m[2]?` · ${m[2]} কয়েন`:''}`;
   if((m=text.match(/^Unlocks at level (\d+)$/))) return `স্তর ${m[1]} এ খুলবে`;
   if((m=text.match(/^Step (\d+) of (\d+)$/))) return `ধাপ ${m[1]} / ${m[2]}`;
   if((m=text.match(/^Plant (Tomato|Beans|Rice) · (\d+) coins$/))) return `${bn[m[1]]} লাগান · ${m[2]} কয়েন`;

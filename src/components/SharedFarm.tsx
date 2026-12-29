@@ -740,6 +740,14 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       actionText=`${{plant:`Plant ${CROPS[c.selected_crop]}`,water:'Water',harvest:'Harvest'}[work]} ${plan.indices.length} plots${plan.cost?` · ${plan.cost} coins`:''}`;
     }
   }
+  const shift=tendQuote(c);
+  const tendPrimary=!guidePrimary && !manualPlot && level(c)>=2 && shift.jobs.length>1 &&
+    ['work','plant','water','harvest'].includes(action.type);
+  if(tendPrimary) {
+    action={type:'tend'};
+    actionText=`Tend farm · ${shift.plots} plots${shift.cost?` · ${shift.cost} coins`:''}`;
+    batchWork=null;
+  }
   // Surface a deployed machine at the point of work. Keep the manual action
   // available and show the fuel cost before dispatching it.
   const currentWork:FarmWork|null=action.type==='work'?action.work:
@@ -751,7 +759,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     .sort((a,b)=>b.quote.indices.length-a.quote.indices.length || a.quote.fuelCost-b.quote.fuelCost)[0] : undefined;
   const stranded=c.coins<5 && c.crates===0 && !(c.blend_lots?.length) && !readyLevel && !c.plots.some(p=>['planted','watered','ripe'].includes(p));
   const tasks=(['harvest','water','plant'] as FarmWork[]).map(work=>({work,...workPlan(c,work)})).filter(t=>t.indices.length>=2 && t.work!==batchWork);
-  const shift=tendQuote(c);
   const marketAction=productAction || ['level','sell','deliver'].includes(action.type);
   function tapPlot(i:number) {
     setBuildingSlot(null);setHint(''); setNotice(''); setSelected(i); setManualPlot(true);
@@ -1039,7 +1046,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       <section ref={actionPanel} className="sticky z-[9] min-w-0 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg"
         style={{bottom:'calc(70px + env(safe-area-inset-bottom, 0px))'}} aria-label="Current farm action">
         <div className="flex items-center gap-2">
-          <h2 className="min-w-0 flex-1 text-base font-black leading-tight sm:text-xl">{ft(guidePrimary?guideTitle??'':marketAction?'Farm market':dispatch || batchWork?'Farm work':`Plot ${selected+1} · ${nice(state)}`)}</h2>
+          <h2 className="min-w-0 flex-1 text-base font-black leading-tight sm:text-xl">{ft(guidePrimary?guideTitle??'':marketAction?'Farm market':dispatch || batchWork || tendPrimary?'Farm work':`Plot ${selected+1} · ${nice(state)}`)}</h2>
           <button data-gamepad-initial-focus className={primary+' shrink-0 text-sm sm:text-base'} disabled={dispatch?save.conflict || !save.available:guidePrimary?save.conflict || !save.available:disabled || (state==='locked' && nextLocked<0 && !marketAction)}
             onClick={()=>{if(guidePrimary){if(guideAction) act(guideAction); else showGuideStep();return;}
               if(dispatch && currentWork) {act({type:'roverWork',id:dispatch.id,work:currentWork});return;}
@@ -1051,6 +1058,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <span className="text-[#536444]">{c.designs.find(d=>d.id===dispatch.id)?.name ?? 'Rover'} · {ft(nice(currentWork!))} · {dispatch.quote.indices.length} {ft('plots')} · {dispatch.quote.fuelCost} {ft('fuel coins')}{dispatch.quote.seedCost>0 && <> · {dispatch.quote.seedCost} {ft('seed coins')}</>}</span>
           <button className="font-bold underline" disabled={disabled} onClick={()=>act(action)}>{ft('Work manually')}</button>
         </div>}
+        {tendPrimary && <p className="mt-1 text-xs text-[#536444]">{shift.jobs.map(j=>
+          `${ft(nice(j.work))} ${j.indices.length}`).join(' · ')}</p>}
         {guidePrimary && <button className="mt-1 text-xs font-bold text-[#536444] underline" onClick={()=>setSheet('guide')}>
           {ft(`Farm guide · ${guide+1}/${GUIDE_STEPS.length}`)}
         </button>}
@@ -1061,12 +1070,21 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             onClick={()=>act({type:'expand',index:nextLocked})}>{ft('Expand farm')}</button>
           <button className="px-2 py-2 text-sm font-bold underline" onClick={()=>setShowInvestment(false)}>{ft('Later')}</button>
         </div>}
+        {state==='watered' && !guidePrimary && !marketAction && !tendPrimary && <p className="mt-1 text-sm">
+          {ft(CROPS[c.plot_crops[selected]])} · {ft(`${c.growth_left[selected]} days to harvest`)}
+        </p>}
+        {(notice || (!tendPrimary && (state==='locked' || state==='watered'))) && <p className="mt-1 text-sm" role="status">{notice || (state==='locked' ? `Level ${PLOT_LEVELS[selected]} · ${PLOT_COSTS[selected]} coins. Open plots in order.` : 'Advance the day to grow your crop.')}</p>}
+        {order && <p className="mt-1 text-sm font-semibold">Order: {c.crop_stock[String(order.crop)]??0}/{order.units} {CROPS[order.crop]} · due day {order.due}</p>}
+        {(batchWork || state==='empty' || hintUnlocked || hintAdsReady || c.crates>0 || tasks.length>0 || c.fleet_ids.length>0 || hint ||
+          (!guidePrimary && level(c)>=2 && brushWorks.length>0) || (!guidePrimary && globalAction)) && <details className="mt-1">
+          <summary className="cursor-pointer text-sm font-bold text-[#536444]">{ft('Farm options')}</summary>
+          <div className="mt-2 grid max-h-[45vh] gap-2 overflow-auto">
         {!guidePrimary && level(c)>=2 && brushWorks.length>0 && <button className="mt-2 rounded-lg bg-[#e0e8c8] px-3 py-2 text-sm font-bold"
           disabled={save.conflict || !save.available} onClick={()=>{
             setNotice('');setBrushPan(false);setBrush({work:brushWorks[0],indices:[]});
             window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));
           }}>{ft('Choose plots')}</button>}
-        {!guidePrimary && !manualPlot && level(c)>=2 && shift.jobs.length>1 && <div className="mt-2 rounded-xl bg-[#e0e8c8] p-2">
+        {!tendPrimary && !guidePrimary && !manualPlot && level(c)>=2 && shift.jobs.length>1 && <div className="mt-2 rounded-xl bg-[#e0e8c8] p-2">
           <button className={button+' w-full'} disabled={save.conflict || !save.available}
             onClick={()=>act({type:'tend'})}>{ft('Tend farm')} · {shift.plots} {ft('plots')}
             {shift.cost>0 && <> · {shift.cost} {ft('seed coins')}</>}</button>
@@ -1079,17 +1097,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           disabled={save.conflict || !save.available} onClick={()=>{
             if(globalAction==='products') {setSheet('market');setNotice('');} else act(globalAction);
           }}>{ft(globalLabel)}</button>}
-        {state==='watered' && !guidePrimary && !marketAction && <p className="mt-1 text-sm">
-          {ft(CROPS[c.plot_crops[selected]])} · {ft(`${c.growth_left[selected]} days to harvest`)}
-        </p>}
-        {(notice || state==='locked' || state==='watered') && <p className="mt-1 text-sm" role="status">{notice || (state==='locked' ? `Level ${PLOT_LEVELS[selected]} · ${PLOT_COSTS[selected]} coins. Open plots in order.` : 'Advance the day to grow your crop.')}</p>}
-        {order && <p className="mt-1 text-sm font-semibold">Order: {c.crop_stock[String(order.crop)]??0}/{order.units} {CROPS[order.crop]} · due day {order.due}</p>}
-        {(batchWork || state==='empty' || hintUnlocked || hintAdsReady || c.crates>0 || tasks.length>0 || c.fleet_ids.length>0 || hint) && <details className="mt-1">
-          <summary className="cursor-pointer text-sm font-bold text-[#536444]">{ft('Farm options')}</summary>
-          <div className="mt-2 grid max-h-[45vh] gap-2 overflow-auto">
             {batchWork && <button className={button} disabled={disabled} onClick={()=>act(singleAction)}>
               Plot {selected+1} only · {singleLabel}</button>}
-            {state==='empty' && level(c)>=2 && <button className={button} onClick={()=>setSheet('seeds')}>Choose seeds</button>}
             {(hintUnlocked || hintAdsReady) && <button className={button} disabled={adBusy || save.conflict || !save.available}
               onClick={()=>void getHint()}>{adBusy?'Opening ad…':hintUnlocked?'Show hint':'Watch ad · 1 hint'}</button>}
             {c.crates>0 && <button className={button} onClick={()=>{setNotice('');setSheet('market');}}>Open crop market</button>}
