@@ -1250,6 +1250,33 @@ func collect_blend(index: int, sell_now: bool = false) -> String:
 	blend_jobs.remove_at(index)
 	return "Sold %s · +%d coins." % [lot.name,received] if sell_now else "Collected %s." % lot.name
 
+## Deliver a finished order directly. Only the first batch receives the daily
+## buyer bonus; any remaining batches in the run sell at the regular price.
+func deliver_ready_blend(index: int) -> String:
+	if index < 0 or index >= blend_jobs.size():
+		return "Production order not found."
+	var job: Dictionary = blend_jobs[index]
+	var lot: Dictionary = job.lot
+	if float(job.ready_at) > Time.get_unix_time_from_system():
+		return "Production is still running."
+	if not matches_blend_request(lot):
+		return "This batch does not match the buyer request."
+	var count := int(job.count)
+	if count < 1:
+		return "No batches to deliver."
+	var received := 0
+	for batch in range(count):
+		var quote := blend_request_sale(lot) if batch == 0 else settle_sale(int(lot.gross),int(lot.units))
+		coins += int(quote.net)
+		debt -= int(quote.repayment)
+		sales += int(lot.units)
+		received += int(quote.net)
+	blend_request_day = day
+	career_events["product"] = true
+	lesson_event("sell")
+	blend_jobs.remove_at(index)
+	return "Delivered %s · +%d coins%s." % [lot.name,received," (other batches sold at market price)" if count > 1 else ""]
+
 func sell_blend(index: int) -> String:
 	if index < 0 or index >= blend_lots.size():
 		return "Batch not found."
