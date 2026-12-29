@@ -469,8 +469,17 @@ var placement_drawer: PanelContainer
 var placement_drawer_title: Label
 var placement_tints: Dictionary = {}
 var placement_toggle: Button
+var compact_rendering := false
 
 func _ready() -> void:
+	# Keep the HUD at native resolution while reducing the 3D workload on touch devices.
+	compact_rendering = OS.has_feature("mobile")
+	if OS.has_feature("web"):
+		compact_rendering = compact_rendering or bool(JavaScriptBridge.eval("window.matchMedia('(pointer: coarse)').matches", true))
+	if compact_rendering:
+		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+		get_viewport().scaling_3d_scale = 0.8
+		Engine.max_fps = 30
 	var vegetation: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://vegetation_material.json"))
 	vegetation_palette = vegetation if vegetation is Dictionary else {}
 	meadow_tuft = Models.tuft_mesh(vegetation_palette)
@@ -578,7 +587,7 @@ func _create_rain_scene() -> void:
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
 	batch.mesh = streak
-	batch.instance_count = 90
+	batch.instance_count = 48 if compact_rendering else 90
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7421
 	for i in range(batch.instance_count):
@@ -1019,7 +1028,7 @@ func _scatter_land() -> void:
 	tufts.transform_format = MultiMesh.TRANSFORM_3D
 	tufts.mesh = meadow_tuft
 	var transforms: Array[Transform3D] = []
-	for cluster in range(420):
+	for cluster in range(260 if compact_rendering else 420):
 		var center := Vector2(random.randf_range(-11,11),random.randf_range(-8,10))
 		# Denser growth follows the fence; smaller clumps dot the open meadow.
 		if cluster < 100:
@@ -3745,11 +3754,11 @@ func _construction_stages() -> String:
 			key += "%d:%d;" % [int(building.slot),career.project_stage(building,now)]
 	return key
 
-## Move each plant around its own root. Update in batches at 15 Hz to limit uploads.
+## Move each plant around its own root. Limit batched uploads on touch devices.
 func _update_crop_motion(delta: float) -> void:
 	crop_motion_clock = fmod(crop_motion_clock + delta, 3600.0)
 	crop_motion_tick += delta
-	if crop_motion_tick < 1.0 / 15.0 or crop_motion_profiles.size() != 3:
+	if crop_motion_tick < 1.0 / (10.0 if compact_rendering else 15.0) or crop_motion_profiles.size() != 3:
 		return
 	var h := minf(crop_motion_tick,0.25)
 	crop_motion_tick = 0.0
