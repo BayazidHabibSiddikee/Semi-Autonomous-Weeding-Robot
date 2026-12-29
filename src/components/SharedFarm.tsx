@@ -22,7 +22,7 @@ import { PlayerLanguageSelect } from '../i18n/PlayerLanguage';
 import { useFarmText } from '../i18n/farmText';
 import BuildingOptions from './BuildingOptions';
 import BuildingPartPicker from './BuildingPartPicker';
-import { BUILD_MODULES } from '../game/buildingCatalog';
+import { BUILD_MODULES, recentBuildDesigns } from '../game/buildingCatalog';
 import FarmMarket from './FarmMarket';
 import FarmPath from './FarmPath';
 import FarmDock from './FarmDock';
@@ -978,6 +978,22 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               </div>)}</div>
             </details>
           </section>}
+          {(()=>{const recent=recentBuildDesigns(view.buildings,c.build_plans??[]);
+            return recent.length>0 && <section className="grid gap-2" aria-label={ft('Build again')}>
+              <div><h3 className="font-black">{ft('Build again')}</h3>
+                <p className="text-xs text-[#536444]">{ft('Reuse a building from your yard.')}</p></div>
+              <div className="flex gap-2 overflow-x-auto pb-2">{recent.map(p=>{
+                const cost=BUILDINGS[p.kind].cost+p.modules.reduce((n,m)=>n+(BUILD_MODULES[p.kind][m]?.cost??0),0);
+                return <button key={JSON.stringify(p)} disabled={save.conflict || !save.available || c.coins<cost}
+                  className="min-w-36 rounded-xl border-2 border-[#78945f] bg-[#e0e8c8] p-2 text-left disabled:opacity-45"
+                  onClick={()=>beginPlacement(p)}>
+                  <svg viewBox="-45 -52 90 82" className="mx-auto h-16 w-20" aria-hidden="true"><BuildingArt kind={p.kind} paint={p.paint} modules={p.modules}/></svg>
+                  <span className="block font-black">{ft(BUILDINGS[p.kind].name)}</span>
+                  <span className="block text-xs">{p.modules.map(m=>ft(BUILD_MODULES[p.kind][m].name)).join(' · ') || ft('Basic building')}</span>
+                  <span className="block text-sm font-bold">{ft(`${cost} coins`)}</span>
+                </button>;
+              })}</div>
+            </section>;})()}
           <h3 className="font-black">{ft('New building')}</h3>
           <div className="grid grid-cols-2 gap-2" aria-label="Choose a building">
             {(Object.entries(BUILDINGS) as [BuildingKind,typeof BUILDINGS[BuildingKind]][]).map(([id,b])=><button key={id}

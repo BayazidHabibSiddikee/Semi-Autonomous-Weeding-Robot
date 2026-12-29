@@ -2,6 +2,7 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Build again':'আবার তৈরি করুন','Reuse a building from your yard.':'আপনার আঙিনার একটি ভবনের নকশা আবার ব্যবহার করুন।','Basic building':'সাধারণ ভবন',
   'Show whole farm':'পুরো খামার দেখান','Pan map':'মানচিত্র সরান','Move building':'ভবন সরান',
   'Plant':'লাগান','Water':'পানি দিন',
   'Price breakdown':'মূল্যের বিস্তারিত','Sale payout per batch':'প্রতি ব্যাচ বিক্রির পর পাবেন',
