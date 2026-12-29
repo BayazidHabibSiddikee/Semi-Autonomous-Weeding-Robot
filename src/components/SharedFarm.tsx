@@ -210,9 +210,9 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
   const [panPlacement,setPanPlacement]=useState(false);
   const [viewportHeight,setViewportHeight]=useState(()=>window.innerHeight);
   const width=compact?440:620,height=compact?450:350;
-  const starterView=compact && career.plots.filter(p=>p!=='locked').length===1;
-  const homeZoom=starterView?1.85:compact && level(career)<=2?1.1:1;
-  const homeView=()=>homeZoom>1 ? cameraAt(homeZoom,starterView?145:210,starterView?145:215,width,height) : homeCamera(width,height);
+  const starterView=compact && career.plots.filter(p=>p!=='locked').length<=2 && career.buildings.length===0;
+  const homeZoom=starterView?1.65:compact && level(career)<=2?1.1:1;
+  const homeView=()=>homeZoom>1 ? cameraAt(homeZoom,starterView?150:210,starterView?150:215,width,height) : homeCamera(width,height);
   const projectYard=(p:[number,number]):[number,number]=>{
     const [x,y]=yardMapPosition(p); return compact ? [160+(x-200)*.73,y+5] : [x,y];
   };
@@ -233,8 +233,8 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
   placementPosition.current=placement?.position;
   const conditions=weather(career);
   const compactHeight=Math.max(390,Math.min(520,520-Math.max(0,760-viewportHeight)*1.35));
-  const starterHeight=Math.max(390,Math.min(560,viewportHeight-310));
-  const canvasHeight=starterView && !placing?starterHeight:compact && !placing?compactHeight:height, h=canvasHeight/zoom;
+  const starterHeight=Math.max(350,Math.min(500,viewportHeight-390));
+  const canvasHeight=starterView && !placing && zoom>1?starterHeight:starterView && !placing?height:compact && !placing?compactHeight:height, h=canvasHeight/zoom;
   const visibleCy=h>=height?height/2:Math.max(h/2,Math.min(height-h/2,cy));
   const trails=compact?[
     'M76 100 Q101 128 151 130 L382 121 L392 132 Q248 143 141 144 Q90 139 65 113Z',
@@ -297,7 +297,7 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
     const resize=()=>setViewportHeight(window.innerHeight);
     window.addEventListener('resize',resize);return ()=>window.removeEventListener('resize',resize);
   },[]);
-  useEffect(()=>{setCamera(homeView());},[width,height,homeZoom]);
+  useEffect(()=>{setCamera(homeView());},[width,height,homeZoom,starterView]);
   useEffect(()=>{
     const [x,y]=plotPosition(selected);
     focusAt(x,y);
@@ -582,12 +582,12 @@ function FarmMap({career,selected,selectedBuildingSlot,previewUpgrade,onPlot,onB
       onClick={()=>{dragged.current=false;setPanPlacement(v=>!v);}}>
       {ft(panPlacement?'Move building':'Pan map')}
     </button>}
-    {!placing && !brush && zoom>1 && <button type="button"
+    {!placing && !brush && zoom>1 && (!starterView || Math.abs(cx-150)>20 || Math.abs(visibleCy-150)>20 || zoom>homeZoom+.1) && <button type="button"
       className="absolute bottom-2 left-2 min-h-9 rounded-xl bg-[#243c30] px-3 text-xs font-bold text-[#fff1c6] shadow-md"
       onClick={()=>{dragged.current=false;const [x,y]=plotPosition(selected);setCamera(cameraAt(Math.max(homeZoom,1.4),x,y,width,height));}}>
       {ft('Center plot')}
     </button>}
-    {!placing && !brush && <button type="button" onClick={onSeeds}
+    {!placing && !brush && level(career)>=2 && <button type="button" onClick={onSeeds}
       className="absolute bottom-2 right-2 min-h-11 rounded-xl bg-[#243c30] px-3 text-sm font-bold text-[#fff1c6] shadow-md">
       {ft('Seeds')} · {ft(CROPS[career.selected_crop])} ▾
     </button>}
@@ -895,12 +895,13 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     (action.type==='plant' && c.coins<seedCost) ||
     (action.type==='expand' && (c.coins<PLOT_COSTS[selected] || level(c)<PLOT_LEVELS[selected] || c.sales<1))));
   const sellingHint=action.type==='sell' || guideAction?.type==='sell';
-  const hintKey = productAction ? 'sell_products' : sellingHint ? 'sell' : `plot_${selected}_${state}`;
+  const hintKey = guidePrimary ? `guide_${guide}` : productAction ? 'sell_products' : sellingHint ? 'sell' : `plot_${selected}_${state}`;
   const hintUnlocked=Array.isArray(c.hints) && (c.hints as string[]).includes(hintKey);
   const hintAdsReady=isRewardedHintAdConfigured();
   async function getHint() {
     const hints=Array.isArray(c.hints)?c.hints as string[]:[];
-    const text=productAction?'Open Sell products and choose a finished batch to sell.':sellingHint?'Sell stored crates using the market action.':state==='locked'?'Expand plots in order after selling crops and reaching the required level.':
+    const text=guidePrimary ? GUIDE_STEPS[guide]?.[1]??'Follow the highlighted farm action.' :
+      productAction?'Open Sell products and choose a finished batch to sell.':sellingHint?'Sell stored crates using the market action.':state==='locked'?'Expand plots in order after selling crops and reaching the required level.':
       state==='empty'?'Plant seeds, water the plot, then advance the day.':state==='planted'?'Water the plot, then advance the day.':
       state==='watered'?'Advance the day to grow the crop. Upkeep is charged.':'Harvest the ripe crop, then sell your crates.';
     if(hints.includes(hintKey)){setHint(text);return;}
@@ -1235,7 +1236,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         </p>}
         {(notice || (!tendPrimary && (state==='locked' || state==='watered'))) && <p className="mt-1 text-sm" role="status">{notice || (state==='locked' ? `Level ${PLOT_LEVELS[selected]} · ${PLOT_COSTS[selected]} coins. Open plots in order.` : 'Advance the day to grow your crop.')}</p>}
         {order && <p className="mt-1 text-sm font-semibold">Order: {c.crop_stock[String(order.crop)]??0}/{order.units} {CROPS[order.crop]} · due day {order.due}</p>}
-        {(batchWork || state==='empty' || hintUnlocked || hintAdsReady || c.crates>0 || tasks.length>0 || c.fleet_ids.length>0 || hint ||
+        {!guidePrimary && (batchWork || state==='empty' || hintUnlocked || hintAdsReady || c.crates>0 || tasks.length>0 || c.fleet_ids.length>0 || hint ||
           (!guidePrimary && level(c)>=2 && brushWorks.length>0) || (!guidePrimary && globalAction)) && <details className="mt-1">
           <summary className="cursor-pointer text-sm font-bold text-[#536444]">{ft('Farm options')}</summary>
           <div className="mt-2 grid max-h-[45vh] gap-2 overflow-auto">
@@ -1344,6 +1345,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           onBuild={()=>{setBuildingSlot(null);setSheet('build');}}
           onPlot={i=>{setSelected(i);setManualPlot(true);setNotice('');setSheet(null);window.requestAnimationFrame(()=>actionPanel.current?.scrollIntoView({block:'nearest'}));}}/>}
         {sheet==='guide' && <div className="grid gap-3">
+          {(hintUnlocked || hintAdsReady) && <button className={button} disabled={adBusy || save.conflict || !save.available}
+            onClick={()=>void getHint()}>{ft(adBusy?'Opening ad…':hintUnlocked?'Show hint':'Watch ad · 1 hint')}</button>}
+          {hint && <p role="status" className="rounded-lg bg-[#dce8bc] p-3">{ft(hint)}</p>}
+          {notice && <p role="status">{ft(notice)}</p>}
           {GUIDE_STEPS.map(([title,detail],i)=><div key={title} className={'rounded-xl p-3 '+(i===guide?'bg-[#dce8bc]':'bg-[#e9e8d5]')}>
             <p className="font-black">{i<guide?'✓':i+1}. {ft(title)}</p>{i===guide && <p className="mt-1 text-sm">{ft(detail)}</p>}
           </div>)}
