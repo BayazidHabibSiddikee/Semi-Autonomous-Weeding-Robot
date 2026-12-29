@@ -6165,6 +6165,8 @@ func _fill_finished_machine(help: Label) -> void:
 		help.text = "This machine is working on the farm. You can also sell a copy."
 	elif verified:
 		help.text = "Test passed. Use this design on the farm or sell a copy."
+	elif deployed:
+		help.text = "Test this draft, then update the farm machine. The previous version stays on the farm."
 	else:
 		help.text = "Run a drive test before using or selling this design."
 	var main := _button("Back to farm" if matches else (("Update farm machine" if deployed else "Use on farm") if verified else "Test machine"))
@@ -6184,6 +6186,52 @@ func _fill_finished_machine(help: Label) -> void:
 			_start_drive()
 	)
 	workshop_controls.add_child(main)
+	var daily := CheckButton.new()
+	daily.text = "Work each day"
+	daily.button_pressed = career.program.has("work")
+	daily.disabled = not daily.button_pressed and career.program.size() >= 6
+	daily.add_theme_color_override("font_color",Color("#203829"))
+	daily.toggled.connect(_set_daily_work)
+	workshop_controls.add_child(daily)
+	workshop_controls.add_child(_catalog_label("Daily work uses fuel and supplies. Changes need another drive test."))
+	var behavior := _button("Set behavior")
+	behavior.pressed.connect(func() -> void:
+		program_from_quick = true
+		quick_builder = false
+		program_editing = true
+		program_advanced = false
+		_fill_workshop()
+	)
+	workshop_controls.add_child(behavior)
+	var tools := _button("Edit parts")
+	tools.pressed.connect(func() -> void:
+		quick_customizing = true
+		quick_swap_mode = true
+		quick_remove_mode = false
+		quick_move_mode = false
+		quick_remove_index = 0
+		_fill_workshop()
+	)
+	workshop_controls.add_child(tools)
+	if full and verified:
+		help.text = "All three farm spots are occupied. Remove a machine to add another."
+	if verified:
+		var sell_copy := _button("Production order" if not career.production_order.is_empty() else "Sell a copy")
+		sell_copy.pressed.connect(func() -> void:
+			quick_sale = true
+			_fill_workshop()
+		)
+		workshop_controls.add_child(sell_copy)
+		if not career.production_order.is_empty():
+			workshop_controls.add_child(_catalog_label("%s sells when you advance the day." % career.production_order.name))
+	var edit := _button("Hide more options" if quick_options else "More options")
+	edit.pressed.connect(func() -> void:
+		quick_options = not quick_options
+		_fill_workshop()
+	)
+	workshop_controls.add_child(edit)
+	if not quick_options:
+		return
 	if verified and deployed:
 		var cost: int = career.duplicate_design_cost()
 		var copy := _button("Build another · %d coins" % cost)
@@ -6205,47 +6253,10 @@ func _fill_finished_machine(help: Label) -> void:
 		_start_manual_drive()
 	)
 	workshop_controls.add_child(practice)
-	var behavior := _button("Machine behavior")
-	behavior.pressed.connect(func() -> void:
-		program_from_quick = true
-		quick_builder = false
-		program_editing = true
-		program_advanced = false
-		_fill_workshop()
-	)
-	workshop_controls.add_child(behavior)
-	var tools := _button("Edit rover parts")
-	tools.pressed.connect(func() -> void:
-		quick_customizing = true
-		quick_swap_mode = true
-		quick_remove_mode = false
-		quick_move_mode = false
-		quick_remove_index = 0
-		_fill_workshop()
-	)
-	workshop_controls.add_child(tools)
-	if full and verified:
-		help.text = "All three farm spots are occupied. Remove a machine to add another."
 	if verified:
-		var sell_copy := _button("Production order" if not career.production_order.is_empty() else "Sell a copy")
-		sell_copy.pressed.connect(func() -> void:
-			quick_sale = true
-			_fill_workshop()
-		)
-		workshop_controls.add_child(sell_copy)
 		var contracts := _button("Buyer contracts")
 		contracts.pressed.connect(_open_buyer_contracts)
 		workshop_controls.add_child(contracts)
-		if not career.production_order.is_empty():
-			workshop_controls.add_child(_catalog_label("%s sells when you advance the day." % career.production_order.name))
-	var edit := _button("Close design options" if quick_options else "Design options")
-	edit.pressed.connect(func() -> void:
-		quick_options = not quick_options
-		_fill_workshop()
-	)
-	workshop_controls.add_child(edit)
-	if not quick_options:
-		return
 	var name_row := HBoxContainer.new()
 	workshop_controls.add_child(name_row)
 	var name_edit := LineEdit.new()
@@ -6664,16 +6675,30 @@ func _leave_program_editor() -> void:
 	_fill_workshop()
 
 func _behavior_preset() -> String:
-	if career.program == Career.DEFAULT_PROGRAM or career.program == ["drive","scan","work","stop"]:
+	var timing := career.program.duplicate()
+	timing.erase("work")
+	if timing == Career.DEFAULT_PROGRAM:
 		return "immediate"
-	if career.program == ["drive","scan","wait","work","stop"]:
+	if timing == ["drive","scan","wait","stop"]:
 		return "pause"
 	return "custom"
+
+func _set_daily_work(enabled: bool) -> void:
+	if enabled and not career.program.has("work") and career.program.size() < 6:
+		career.program.insert(career.program.size()-1,"work")
+	elif not enabled and career.program.has("work"):
+		career.program.erase("work")
+	else:
+		return
+	_save_program()
 
 func _set_behavior_preset(preset: String) -> void:
 	if _behavior_preset() == preset:
 		return
-	career.program = Career.DEFAULT_PROGRAM.duplicate() if preset == "immediate" else ["drive","scan","wait","work","stop"]
+	var daily := career.program.has("work")
+	career.program = Career.DEFAULT_PROGRAM.duplicate() if preset == "immediate" else ["drive","scan","wait","stop"]
+	if daily:
+		career.program.insert(career.program.size()-1,"work")
 	_save_program()
 
 ## The common controls keep a valid sequence. The block editor remains available
@@ -6683,14 +6708,9 @@ func _fill_simple_behavior() -> void:
 	var daily := CheckButton.new()
 	daily.text = "Work automatically each day"
 	daily.button_pressed = career.program.has("work")
+	daily.disabled = not daily.button_pressed and career.program.size() >= 6
 	daily.add_theme_color_override("font_color",Color("#203829"))
-	daily.toggled.connect(func(enabled: bool) -> void:
-		if enabled and not career.program.has("work"):
-			career.program.insert(career.program.size()-1,"work")
-		elif not enabled and career.program.has("work"):
-			career.program.erase("work")
-		_save_program()
-	)
+	daily.toggled.connect(_set_daily_work)
 	workshop_controls.add_child(daily)
 	if career.program.has("work"):
 		workshop_controls.add_child(_catalog_label("Daily shifts use fuel coins and seed supplies. Move jobs to set their order."))
