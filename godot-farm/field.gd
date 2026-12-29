@@ -89,7 +89,6 @@ var crop_small_meshes: Array[ArrayMesh] = []
 var crop_ripe_meshes: Array[ArrayMesh] = []
 var hud := CanvasLayer.new()
 var plot_quick_button: Button
-var building_quick_button: Button
 var plot_quick_requested := false
 var plot_quick_batch := false
 var plot_caption_dirty := true
@@ -135,7 +134,8 @@ var yard_palette: HBoxContainer
 var pinned_yard_button: Button
 var custom_yard_button: Button
 var yard_tools_row: HBoxContainer
-var building_tools_row: HBoxContainer
+var building_tools_row: HFlowContainer
+var building_tools_open := false
 var building_copy_button: Button
 var building_move_button: Button
 var layout_editing := false
@@ -1733,12 +1733,6 @@ func _create_hud() -> void:
 	plot_quick_button.pressed.connect(_use_plot_quick_action)
 	plot_quick_button.hide()
 	hud.add_child(plot_quick_button)
-	building_quick_button = _button("Open building")
-	building_quick_button.focus_mode = Control.FOCUS_NONE
-	building_quick_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	building_quick_button.pressed.connect(_use_building_quick_action)
-	building_quick_button.hide()
-	hud.add_child(building_quick_button)
 	var top := PanelContainer.new()
 	top_panel = top
 	top.add_theme_stylebox_override("panel",_style(Color("#243c30"),14))
@@ -1918,7 +1912,8 @@ func _create_hud() -> void:
 		elif plot_group_mode:
 			_toggle_all_group_plots()
 		elif selected_building_slot >= 0:
-			_open_build_catalog(selected_building_slot)
+			building_tools_open = not building_tools_open
+			_update_hud()
 		elif selected_yard_slot >= 0:
 			yard_palette_expanded = not yard_palette_expanded
 			_update_hud()
@@ -1979,7 +1974,7 @@ func _create_yard_palette(parent: Container) -> void:
 	arrange.pressed.connect(_begin_layout_mode)
 	yard_tools_row.add_child(arrange)
 	# Layout actions stay on the farm when a building is selected.
-	building_tools_row = HBoxContainer.new()
+	building_tools_row = HFlowContainer.new()
 	building_tools_row.hide()
 	parent.add_child(building_tools_row)
 	building_move_button = _button("Move building")
@@ -1993,6 +1988,12 @@ func _create_yard_palette(parent: Container) -> void:
 	var arrange_building := _button("Arrange")
 	arrange_building.pressed.connect(_begin_layout_mode)
 	building_tools_row.add_child(arrange_building)
+	var manage_building := _button("Manage / sell")
+	manage_building.pressed.connect(func() -> void:
+		if selected_building_slot >= 0:
+			_open_build_catalog(selected_building_slot)
+	)
+	building_tools_row.add_child(manage_building)
 
 ## Layout mode keeps the map open across moves and can undo each placement.
 func _begin_layout_mode() -> void:
@@ -2060,7 +2061,7 @@ func _update_building_tools() -> void:
 	if not is_instance_valid(building_tools_row):
 		return
 	var index := career.slot_building(selected_building_slot) if selected_building_slot >= 0 else -1
-	building_tools_row.visible = index >= 0 and not layout_editing and not driving and not farm_working and not is_instance_valid(overlay) and build_kind.is_empty()
+	building_tools_row.visible = building_tools_open and index >= 0 and not layout_editing and not driving and not farm_working and not is_instance_valid(overlay) and build_kind.is_empty()
 	if not building_tools_row.visible:
 		return
 	var building: Dictionary = career.buildings[index]
@@ -3812,6 +3813,10 @@ func _sync_world_action_layout() -> void:
 	if more_button.get_parent() != parent:
 		more_button.reparent(parent)
 		changed = true
+	var manage_parent: Node = instruction.get_parent() if portrait and selected_building_slot >= 0 else button_row
+	if is_instance_valid(building_manage_button) and building_manage_button.get_parent() != manage_parent:
+		building_manage_button.reparent(manage_parent)
+		changed = true
 	if changed:
 		_fit_farm_hud()
 
@@ -3846,7 +3851,6 @@ func _process(delta: float) -> void:
 			if not is_equal_approx(placement_drawer.offset_bottom,bottom):
 				placement_drawer.offset_bottom = bottom
 	_update_plot_quick_button()
-	_update_building_quick_button()
 	_sync_world_action_layout()
 	for rotor in production_rotors:
 		if is_instance_valid(rotor):
@@ -3984,6 +3988,7 @@ func _select_plot(index: int) -> void:
 		_apply_farm_camera()
 
 func _clear_yard_selection() -> void:
+	building_tools_open = false
 	if selected_yard_slot < 0 and selected_building_slot < 0:
 		return
 	selected_yard_slot = -1
@@ -5294,45 +5299,6 @@ func _product_badge_at_screen(screen: Vector2) -> int:
 	var center := camera.unproject_position(world)
 	var edge := camera.unproject_position(world+camera.global_basis.x*0.30)
 	return slot if center.distance_to(screen) <= clampf(center.distance_to(edge),18.0,36.0) else -1
-
-## Free field work happens on the plot. Paid planting stays on the action bar
-## until the selected plot and seed price are visible.
-## Keep the selected plot's next action in the world as the camera moves.
-func _update_building_quick_button() -> void:
-	if not is_instance_valid(building_quick_button):
-		return
-	if layout_editing or selected_yard_slot >= 0:
-		building_quick_button.hide()
-		return
-	if (selected_building_slot < 0 and selected_yard_slot < 0) or driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty() or not pending_hint.is_empty() or not is_instance_valid(camera) or not is_instance_valid(action) or action.disabled:
-		building_quick_button.hide()
-		return
-	var point: Vector3
-	if selected_building_slot >= 0:
-		var index := career.slot_building(selected_building_slot)
-		if index < 0:
-			building_quick_button.hide()
-			return
-		var pending := int(career.buildings[index].get("days_left",0)) > 0
-		point = _yard_world(career.building_position(selected_building_slot)) + Vector3.UP*(1.8 if pending else 2.1)
-	else:
-		point = _yard_world(_selected_yard_point()) + Vector3.UP*0.35
-	var screen := camera.unproject_position(point)
-	var viewport_size := get_viewport().get_visible_rect().size
-	var safe := _farm_world_safe_rect(viewport_size)
-	if camera.is_position_behind(point) or not safe.has_point(screen):
-		building_quick_button.hide()
-		return
-	if building_quick_button.text != action.text:
-		building_quick_button.text = action.text
-		building_quick_button.reset_size()
-	_position_world_action(building_quick_button,screen,viewport_size,safe)
-
-func _use_building_quick_action() -> void:
-	if (selected_building_slot < 0 and selected_yard_slot < 0) or driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty() or not pending_hint.is_empty() or action.disabled:
-		return
-	if selected_yard_slot >= 0 or career.slot_building(selected_building_slot) >= 0:
-		_act()
 
 func _update_plot_quick_button() -> void:
 	if not is_instance_valid(plot_quick_button):
