@@ -42,7 +42,7 @@ static func add_product_display(root: Node3D, lots: Array) -> void:
 ## original building and use an exterior scaffold instead.
 static func scaffold(stage: int = 2, upgrading: bool = false) -> Node3D:
 	var root := Node3D.new()
-	var concrete := Models.surface(Models.material(Color("#b7b5a7"),0.92),"track-gravel.png","track-normal.png",0.35)
+	var concrete := Models.mineral_surface(Color("#b7b5a7"))
 	var wood := Models.surface(Models.material(Color.WHITE,0.88),"timber-albedo.png","wood-normal.png",0.55)
 	var brace := Models.material(Color("#e2b45f"),0.8)
 	if not upgrading:
@@ -120,7 +120,7 @@ static func add_module(root: Node3D, module: String, slot: int = 0) -> void:
 
 static func create(kind: String, finish: String = "original", level: int = 1) -> Node3D:
 	var root := Node3D.new()
-	var concrete := Models.material(Color("#8e9183"),0.92)
+	var concrete := Models.mineral_surface(Color("#8e9183"))
 	var wood := Models.surface(Models.material(Color.WHITE,0.86),"timber-albedo.png","wood-normal.png",0.55)
 	var trim := Models.material(Color("#60482e"),0.88)
 	var steel := Models.material(Color("#89999a"),0.48,0.65)

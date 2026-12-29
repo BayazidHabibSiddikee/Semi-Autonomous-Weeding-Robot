@@ -8,6 +8,18 @@ static func material(color: Color, roughness: float, metal: float = 0.0) -> Stan
 	mat.metallic = metal
 	return mat
 
+## Mineral finishes share a small baked aggregate map. Blood owns the finish values.
+static var mineral_profile: Dictionary = {}
+
+static func mineral_surface(color: Color, plaster: bool = false) -> StandardMaterial3D:
+	if mineral_profile.is_empty():
+		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://mineral_surfaces.json"))
+		if data is Dictionary:
+			mineral_profile = data
+	var roughness := float(mineral_profile.get("plaster_roughness" if plaster else "concrete_roughness", 94 if plaster else 92)) / 100.0
+	var relief := float(mineral_profile.get("plaster_relief" if plaster else "concrete_relief", 40 if plaster else 65)) / 100.0
+	return surface(material(color, roughness), "mineral-albedo.png", "mineral-normal.png", relief)
+
 ## Small baked maps provide surface detail without a custom shader per object.
 static func surface(mat: StandardMaterial3D, albedo: String, normal: String, strength: float = 0.6) -> StandardMaterial3D:
 	mat.albedo_texture = load("res://assets/" + albedo) as Texture2D

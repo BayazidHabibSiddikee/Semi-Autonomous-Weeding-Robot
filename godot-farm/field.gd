@@ -1199,7 +1199,7 @@ func _create_landmarks() -> void:
 	var mill := Node3D.new()
 	mill.position = Vector3(-7.3,-0.10,-6.9)
 	add_child(mill)
-	var plaster := Models.material(Color("#d4bd8e"),0.94)
+	var plaster := Models.mineral_surface(Color("#d4bd8e"),true)
 	var timber := Models.surface(Models.material(Color("#805b39"),0.9),"barn-wood.png","wood-normal.png",0.45)
 	var roof := Models.material(Color("#8f4f37"),0.84)
 	var trim := Models.material(Color("#55402e"),0.86)
@@ -1374,7 +1374,7 @@ func _draw_infrastructure() -> void:
 	infrastructure_key = key
 	_clear(infrastructure)
 	if career.open_plots() >= 3:
-		var concrete := Models.material(Color("#8d9289"),0.9)
+		var concrete := Models.mineral_surface(Color("#8d9289"))
 		var metal := Models.material(Color("#879392"),0.42,0.7)
 		for i in range(2 if career.open_plots() >= 5 else 1):
 			var at := Vector3(7.1+i*1.35,0,-2.2)

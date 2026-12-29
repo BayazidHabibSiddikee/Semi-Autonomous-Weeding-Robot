@@ -224,7 +224,10 @@ hints without advertising.
 Open `project.godot` in Godot 4.7. The renderer uses GL Compatibility, shared
 meshes, instancing, small textures and an on-demand, single threaded web export.
 
-Soil, meadow, gravel, timber and painted roofing use shared baked surface maps.
+Soil, meadow, gravel, timber, painted roofing and mineral surfaces use shared baked surface maps.
+Concrete foundations and windmill plaster share a neutral aggregate texture.
+Edit `blood/mineral/surface.blood` to tune their roughness and relief, then
+regenerate the Blood data and rebuild the web pack.
 The meadow uses a world space detail tile and a separate broad variation mask.
 The 128px normal
 maps add detail to the lighting without runtime texture generation. To rebuild

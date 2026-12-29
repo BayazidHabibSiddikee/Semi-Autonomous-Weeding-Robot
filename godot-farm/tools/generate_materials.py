@@ -68,6 +68,20 @@ def painted_roof():
     png(OUT / "roof-red-albedo.png", red_pixels)
 
 
+def mineral_surface():
+    """Tileable fine aggregate and lime plaster; neutral so materials can tint it."""
+    rng = random.Random(417)
+    layers = [noise_grid(rng, n) for n in (4, 16, 64, 128)]
+    pixels = []
+    for y in range(SIZE):
+        for x in range(SIZE):
+            broad, medium, grain, grit = (noise(layer, x, y) for layer in layers)
+            pores = max(0.0, (grit - 0.48) * 1.9)
+            value = round(232 + 8*broad + 5*medium + 5*grain + 4*grit - 24*pores)
+            pixels.extend((value, value, value))
+    png(OUT / "mineral-albedo.png", pixels)
+
+
 def main():
     rng = random.Random(731)
     grids = [noise_grid(rng, n) for n in (4, 16, 64, 128)]
@@ -84,6 +98,7 @@ def main():
     png(OUT / "barn-wood.png", wood)
     meadow_variation()
     painted_roof()
+    mineral_surface()
 
 
 if __name__ == "__main__":
