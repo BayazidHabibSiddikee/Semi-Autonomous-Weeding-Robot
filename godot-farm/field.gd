@@ -12474,36 +12474,33 @@ func _physics_process(delta: float) -> void:
 
 		call_deferred("_show_drive_report",distance,success,sensor_report)
 
+## Explain the result in terms of the two things the test measures.
 func _show_drive_report(distance: float, success: bool, reading: String) -> void:
 	if not _open_panel("Drive report"):
 		return
 	var result := Label.new()
-	result.text = "Verified · %.1f m" % distance if success else "Test incomplete · %.1f m" % distance
+	result.text = "Test passed" if success else "Test needs attention"
 	result.add_theme_font_size_override("font_size",24)
 	result.add_theme_color_override("font_color",Color("#365c38") if success else Color("#9c4c2d"))
 	overlay_body.add_child(result)
-	var details := Label.new()
-	details.text = reading if not reading.is_empty() else "No scan ran."
-	if not drive_profile.is_empty():
-		details.text += "\n%.0f kg · %.1f m/s² estimated acceleration · %.1f m/s target." % [drive_profile.mass,drive_profile.acceleration,drive_profile.speed]
-	if not drive_profile.is_empty():
-		details.text += "\nGrip %.2f · frame capacity %.0f kg." % [float(drive_profile.grip),float(drive_profile.capacity)]
-		details.text += "\n" + _balance_summary(drive_profile)
+	overlay_body.add_child(_catalog_label("Distance · %.1f / 2 m minimum" % distance))
+	overlay_body.add_child(_catalog_label("Target detected" if detected else "Target not detected"))
+	if not reading.is_empty():
+		overlay_body.add_child(_catalog_label(reading))
+	var overloaded := not drive_profile.is_empty() and bool(drive_profile.overloaded)
+	var unstable := not drive_profile.is_empty() and not bool(drive_profile.stable)
+	if not success:
+		var advice := "Check the order of Drive and Scan, then test again."
+		if overloaded:
+			advice = "The frame is overloaded. Add a frame or choose a stronger one."
+		elif unstable:
+			advice = "Move the wheels closer to the heavy end of the rover."
+		elif not detected:
+			advice = "Check the sensor and place Scan after Drive. Lidar has more range in rain."
+		overlay_body.add_child(_catalog_label(advice))
 	if drive_for_contract:
 		var gap: String = career.contract_fit(quick_contract_id)
-		details.text += "\nBuyer: " + (gap if not gap.is_empty() else "Design meets the job requirements.")
-	if not success:
-		if not drive_profile.is_empty() and bool(drive_profile.overloaded):
-			details.text += "\nFrame overloaded. Add a frame or use steel."
-		elif not drive_profile.is_empty() and not bool(drive_profile.stable):
-			details.text += "\nPlace wheels closer to the heavy end, then test again."
-		else:
-			details.text += "\nPlace Drive before Scan and finish with Stop."
-	else:
-		details.text += "\nUse the rover on the farm when it has a farm tool."
-	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	details.add_theme_color_override("font_color",Color("#203829"))
-	overlay_body.add_child(details)
+		overlay_body.add_child(_catalog_label("Buyer: " + (gap if not gap.is_empty() else "Design meets the job requirements.")))
 	if success and not drive_for_contract and career.can_deploy():
 		var deployed := career.active_design_id in career.fleet_ids
 		var matches := deployed and career.deployment_matches()
@@ -12520,6 +12517,68 @@ func _show_drive_report(distance: float, success: bool, reading: String) -> void
 		overlay_body.add_child(deploy)
 		if deploy.disabled:
 			overlay_body.add_child(_catalog_label("All three farm spots are occupied. Remove a rover in Studio first."))
+	if not success:
+		if overloaded or unstable or not detected:
+			var parts := _button("Adjust sensor" if not detected and not overloaded and not unstable else "Adjust parts")
+			parts.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+			parts.pressed.connect(func() -> void:
+				_close_workshop()
+				_open_workshop(false)
+				quick_hub = false
+				quick_customizing = true
+				quick_swap_mode = true
+				quick_remove_mode = false
+				quick_move_mode = false
+				quick_remove_index = 0
+				var category := "frame" if overloaded else ("drive" if unstable else "sensor")
+				for i in range(career.assembly.size()):
+					if career.assembly[i].category == category:
+						quick_remove_index = i
+						break
+				_fill_workshop()
+			)
+			overlay_body.add_child(parts)
+		var behavior := _button("Edit behavior")
+		behavior.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_workshop(false)
+			program_from_quick = true
+			quick_builder = false
+			program_editing = true
+			program_advanced = false
+			_fill_workshop()
+		)
+		overlay_body.add_child(behavior)
+		var timing := career.program.duplicate()
+		timing.erase("work")
+		if timing != Career.DEFAULT_PROGRAM and not overloaded and not unstable:
+			var standard := _button("Use standard behavior & retest")
+			standard.pressed.connect(func() -> void:
+				var contract := drive_for_contract
+				var daily := career.program.has("work")
+				career.program = Career.DEFAULT_PROGRAM.duplicate()
+				if daily:
+					career.program.insert(career.program.size()-1,"work")
+				career.save_game()
+				_close_workshop()
+				_start_drive(contract)
+			)
+			overlay_body.add_child(standard)
+	var metrics := VBoxContainer.new()
+	metrics.visible = false
+	var engineering := _button("Engineering details")
+	engineering.pressed.connect(func() -> void:
+		metrics.visible = not metrics.visible
+		engineering.text = "Hide engineering details" if metrics.visible else "Engineering details"
+	)
+	overlay_body.add_child(engineering)
+	overlay_body.add_child(metrics)
+	if not drive_profile.is_empty():
+		metrics.add_child(_catalog_label("%.0f kg · %.1f m/s² estimated acceleration · %.1f m/s target." % [drive_profile.mass,drive_profile.acceleration,drive_profile.speed]))
+		metrics.add_child(_catalog_label("Grip %.2f · frame capacity %.0f kg." % [float(drive_profile.grip),float(drive_profile.capacity)]))
+		metrics.add_child(_catalog_label(_balance_summary(drive_profile)))
+	if not success and not drive_for_contract and (overloaded or unstable or not detected):
+		return
 	var workshop_link := _button("Return to buyer" if drive_for_contract else "Edit machine")
 	workshop_link.pressed.connect(func() -> void:
 		var resume_buyer := drive_for_contract
