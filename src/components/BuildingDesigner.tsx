@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { BUILDINGS, BUILD_EFFECTS, type BuildingKind } from '../game/sharedFarm';
-import { BUILD_MODULES } from '../game/buildingCatalog';
+import { BUILD_MODULES, type BuildPlan } from '../game/buildingCatalog';
 import { useFarmText } from '../i18n/farmText';
 import BuildingArt from './BuildingArt';
 import BuildingOptions from './BuildingOptions';
@@ -17,14 +17,17 @@ function starterDraft(kind:BuildingKind,coins:number):Draft {
 }
 
 /** Choose a purpose, then assemble a building before choosing its yard position. */
-export default function BuildingDesigner({kinds,coins,farmLevel,suggested,initialKind,disabled,onBack,onPlace}: {
+export default function BuildingDesigner({kinds,coins,farmLevel,suggested,initialKind,initialPlan,disabled,onBack,onPlace,onSavePlan,plans=[]}: {
   kinds:BuildingKind[];coins:number;farmLevel:number;suggested?:BuildingKind;disabled:boolean;
-  initialKind?:BuildingKind;onBack?:()=>void;
+  initialKind?:BuildingKind;initialPlan?:BuildPlan;onBack?:()=>void;
   onPlace:(draft:Draft,name:string)=>void;
+  onSavePlan?:(plan:BuildPlan,replace?:number)=>boolean; plans?:BuildPlan[];
 }) {
   const ft=useFarmText();
-  const [draft,setDraft]=useState<Draft|null>(()=>initialKind?starterDraft(initialKind,coins):null);
-  const [name,setName]=useState('');
+  const [draft,setDraft]=useState<Draft|null>(()=>initialPlan?{kind:initialPlan.kind,paint:initialPlan.paint,
+    modules:[...initialPlan.modules],rotation:initialPlan.rotation}:initialKind?starterDraft(initialKind,coins):null);
+  const [name,setName]=useState(initialPlan?.name??'');
+  const [planResult,setPlanResult]=useState<'saved'|'failed'|null>(null);
   const [showAll,setShowAll]=useState(false);
   const heading=useRef<HTMLHeadingElement>(null);
   const returnKind=useRef<BuildingKind|null>(null);
@@ -36,6 +39,7 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,initia
       returnKind.current=null;
     }
   },[draft?.kind]);
+  useEffect(()=>{setPlanResult(null);},[draft,name]);
   function buildingCard(kind:BuildingKind,featured=false) {
     return <article key={kind}
         className={'flex min-w-0 flex-col rounded-2xl border-2 p-2 '+(featured?'border-[#829d62] bg-[#e0e8c8]':'border-[#b9c99c] bg-[#fff8e2]')}>
@@ -97,17 +101,31 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,initia
           onToggle={id=>setDraft(d=>d?{...d,modules:d.modules.includes(id)?d.modules.filter(m=>m!==id):[...d.modules,id]}:d)}/>
       </div>
     </section>
+    <label className="grid gap-1 text-sm font-bold">{ft('Building name')}
+      <input className="min-h-11 rounded-lg border border-[#a9bb8f] bg-white px-3" maxLength={32} value={name}
+        placeholder={ft(BUILDINGS[draft.kind].name)} onChange={e=>setName(e.target.value)}/>
+    </label>
     <details className="rounded-xl bg-[#e0e8c8] p-3">
       <summary className="cursor-pointer font-bold">{ft('Finish and name')}</summary>
       <div className="mt-3 grid gap-3">
         <BuildingOptions kind={draft.kind} paint={draft.paint} parts={draft.modules} coins={coins}
           showParts={false} disabled={disabled} onPaint={paint=>setDraft({...draft,paint})} onToggle={()=>{}}/>
-        <label className="grid gap-1 text-sm font-bold">{ft('Building name')}
-          <input className="min-h-11 rounded-lg bg-white px-3" maxLength={32} value={name}
-            placeholder={ft(BUILDINGS[draft.kind].name)} onChange={e=>setName(e.target.value)}/>
-        </label>
       </div>
     </details>
+    {onSavePlan && <details className="rounded-xl bg-[#e0e8c8] p-3">
+      <summary className="cursor-pointer font-bold">{ft('Save reusable design')}</summary>
+      <div className="mt-2 grid gap-2">
+        <p className="text-sm">{ft('Save this name, finish and parts to build it again later.')}</p>
+        <button type="button" className={control} disabled={disabled || !name.trim()}
+          onClick={()=>{
+            const index=plans.findIndex(p=>p.name.toLowerCase()===name.trim().toLowerCase());
+            setPlanResult(onSavePlan({...draft,name:name.trim()},index<0?undefined:index)?'saved':'failed');
+          }}>{plans.some(p=>p.name.toLowerCase()===name.trim().toLowerCase())?ft('Update saved design'):ft('Save design')}</button>
+        {planResult && <p role="status" className="text-sm font-bold">{planResult==='saved'?ft('Design saved.'):
+          ft((plans.length>=8 && !plans.some(p=>p.name.toLowerCase()===name.trim().toLowerCase()))?'Design library is full. Remove a saved design first.':'Could not save the design. Try again.')}</p>}
+        {!name.trim() && <p className="text-xs">{ft('Enter a building name first.')}</p>}
+      </div>
+    </details>}
     <div className="sticky bottom-0 grid gap-1 rounded-xl bg-[#f5f0dc] p-2 shadow-md">
       {coins<total && <p role="status" className="text-sm">{ft('Not enough coins')} · {total-coins} {ft('coins')}</p>}
       <button type="button" className={primary} disabled={disabled || coins<total}
