@@ -189,9 +189,9 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
           aria-hidden="true">{selected===i && <span className="block text-center text-xs leading-4 text-white">✓</span>}</span>
       </button>)}</div>
       <ExtraTools parts={parts} onChange={setParts}/>
-      {historyControls}
       <details className="rounded-xl bg-[#e0e8c8] p-3">
         <summary className="cursor-pointer font-bold">{ft('Customize parts')}</summary>
+      <div className="mt-2">{historyControls}</div>
       <section className="mt-3 grid gap-2" aria-label={ft('Build style')}>
         <h4 className="font-black">{ft('Build style')}</h4>
         <div className="grid gap-2 sm:grid-cols-3">{buildStyles.map(style=>{
@@ -222,8 +222,16 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
       {cost>coins && <p className="rounded-lg bg-[#f4e4bb] p-2 text-sm" role="status">
         {ft('Sell crops to earn more coins.')} · {ft(`${cost-coins} coins`)}
       </p>}
-      <button className={active} onClick={()=>{setStep(4);setGuided(true);setPath('review');}}>{ft('Review rover')} · {ft(`${cost} coins`)}</button>
-      <button className={btn} onClick={()=>{setStep(0);setGuided(true);setPath('parts');}}>{ft('Place parts by hand')}</button>
+      <label className="grid gap-1 font-bold">{ft('Rover name')}
+        <input className="min-h-11 rounded-lg border border-[#a9bb8f] bg-white px-3" maxLength={32}
+          value={name} onChange={e=>setName(e.target.value)}/>
+      </label>
+      <div className="sticky bottom-0 grid gap-2 rounded-xl bg-[#f5f0dc] p-2 shadow-md">
+        <button className={active} disabled={disabled || !ready || overloaded || !name.trim() || cost>coins+credit}
+          onClick={saveAndProgram}>{ft('Build & program')} · {ft(`${Math.max(0,cost-credit)} coins`)}</button>
+        <button className={btn} onClick={()=>{setStep(4);setGuided(true);setPath('review');}}>{ft('Review design')}</button>
+        <button className={btn} onClick={()=>{setStep(0);setGuided(true);setPath('parts');}}>{ft('Place parts by hand')}</button>
+      </div>
     </div>;
   }
   if(guided) {
