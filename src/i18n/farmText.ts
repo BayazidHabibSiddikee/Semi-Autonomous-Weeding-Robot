@@ -16,6 +16,8 @@ const roverBn:Record<string,string>={
   'Water nozzle':'পানির নল','Harvest claw':'ফসল তোলার নখর','Seed hopper':'বীজের পাত্র',
   'Review rover':'রোভার দেখে নিন','Review your rover':'আপনার রোভার দেখে নিন','Rover name':'রোভারের নাম',
   'Change parts':'যন্ত্রাংশ বদলান','Arrange parts':'অংশ সাজান','Total':'মোট','Back':'ফিরুন','Next':'পরবর্তী',
+  'Customize parts':'যন্ত্রাংশ বেছে নিন','Place parts by hand':'নিজে যন্ত্রাংশ বসান',
+  'Sell crops to earn more coins.':'আরও কয়েন পেতে ফসল বিক্রি করুন।',
   'Save rover draft':'রোভারের খসড়া সংরক্ষণ','Design another rover':'আরেকটি রোভার বানান',
   'Rover draft saved. Choose its behavior and run a functional check.':'খসড়া সংরক্ষিত। কাজ বেছে রোভার পরীক্ষা করুন।',
   'Frame':'ফ্রেম','Wheels':'চাকা','Sensor':'সেন্সর','Farm tool':'কৃষির যন্ত্র',

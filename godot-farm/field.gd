@@ -4445,7 +4445,7 @@ func _render_workshop() -> void:
 		_clear(studio_intro)
 		studio_intro.visible = picking_product
 	if is_instance_valid(preview_picture):
-		preview_picture.visible = not (quick_sale and (quick_hub or not career.production_order.is_empty())) and not (picking_product and career.assembly.is_empty())
+		preview_picture.visible = not (quick_sale and (quick_hub or not career.production_order.is_empty())) and not (picking_product and career.assembly.is_empty() and not quick_kit_options)
 		preview_picture.custom_minimum_size.y = 120 if program_editing else (140 if quick_sale else (180 if portrait and picking_product else 200))
 	if is_instance_valid(preview_caption):
 		preview_caption.visible = is_instance_valid(preview_picture) and preview_picture.visible
@@ -4734,23 +4734,8 @@ func _fill_machine_hub() -> void:
 		var profile: Dictionary = career.rover_profile(career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor)),career.controller)
 		studio_intro.add_child(_catalog_label("%.0f kg · %.1f m/s² · load %.0f/%.0f kg" % [profile.mass,profile.acceleration,profile.payload,profile.capacity]))
 		var cost: int = career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor))
-		var design := _button("Design my rover")
-		design.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		design.pressed.connect(func() -> void:
-			quick_hub = false
-			quick_kit_options = false
-			guided_index = 0
-			_fill_workshop()
-		)
-		workshop_controls.add_child(design)
-		workshop_controls.add_child(_catalog_label("Choose and attach each part in four steps. Estimated total: %d coins." % cost))
-		var options := _button("Hide options" if quick_kit_options else "Components & ready kit")
-		options.pressed.connect(func() -> void:
-			quick_kit_options = not quick_kit_options
-			_fill_workshop()
-		)
-		workshop_controls.add_child(options)
-		var kit := _button("Build ready kit · %d coins" % cost)
+		var kit := _button("Build this rover · %d coins" % cost)
+		kit.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		kit.disabled = career.coins < cost
 		kit.pressed.connect(func() -> void:
 			var note: String = career.starter_rover(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor))
@@ -4761,6 +4746,15 @@ func _fill_machine_hub() -> void:
 			_fill_workshop()
 			_workshop_note(note)
 		)
+		workshop_controls.add_child(kit)
+		if career.coins < cost:
+			workshop_controls.add_child(_catalog_label("Need %d more coins. Sell crops on the farm to earn them." % (cost-career.coins)))
+		var options := _button("Hide parts" if quick_kit_options else "Customize parts")
+		options.pressed.connect(func() -> void:
+			quick_kit_options = not quick_kit_options
+			_fill_workshop()
+		)
+		workshop_controls.add_child(options)
 		if quick_kit_options:
 			for category in ["frame","drive","sensor"]:
 				workshop_controls.add_child(_catalog_label({"frame":"Frame","drive":"Wheels","sensor":"Sensor"}[category]))
@@ -4777,9 +4771,14 @@ func _fill_machine_hub() -> void:
 					)
 					row.add_child(option)
 			workshop_controls.add_child(_catalog_label("Steel carries more load; wide wheels add grip. Camera costs less; lidar can scan plots in rain."))
-			workshop_controls.add_child(kit)
-			if career.coins < cost:
-				workshop_controls.add_child(_catalog_label("Need %d more coins. Sell crops on the farm to earn them." % (cost-career.coins)))
+		var design := _button("Place parts by hand")
+		design.pressed.connect(func() -> void:
+			quick_hub = false
+			quick_kit_options = false
+			guided_index = 0
+			_fill_workshop()
+		)
+		workshop_controls.add_child(design)
 	var secondary := HFlowContainer.new()
 	workshop_controls.add_child(secondary)
 	var contracts := _button("Buyer jobs")

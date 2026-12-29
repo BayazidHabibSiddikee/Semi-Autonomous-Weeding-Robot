@@ -83,8 +83,28 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
         aria-pressed={selected===i} onClick={()=>{setParts(old=>old.map(p=>p.category==='tool'?{...p,choice:i}:p));}}>
         <RoverJobIcon job={i}/><span className="flex-1">{ft(job)}</span><span className="text-xs">{ft(ROVER_PARTS.tool[i].name)}</span>
       </button>)}</div>
-      <button className={active} onClick={()=>{setStep(4);setPath('review');}}>{ft('Review rover')} · {ft(`${cost} coins`)}</button>
-      <button className={btn} onClick={()=>{setStep(0);setGuided(true);setPath('parts');}}>{ft('Change parts')}</button>
+      <details className="rounded-xl bg-[#e0e8c8] p-3">
+        <summary className="cursor-pointer font-bold">{ft('Customize parts')}</summary>
+        <div className="mt-3 grid gap-3">
+          {(['frame','drive','sensor'] as const).map(category=><fieldset key={category} className="grid gap-1">
+            <legend className="mb-1 text-sm font-bold">{ft(CATEGORY_LABELS[category])}</legend>
+            <div className="flex flex-wrap gap-2">
+              {ROVER_PARTS[category].map((spec,i)=>{
+                const selected=parts.find(p=>p.category===category)?.choice===i;
+                return <button key={spec.name} type="button" aria-pressed={selected}
+                  className={selected?active:btn} onClick={()=>setParts(old=>old.map(p=>p.category===category?{...p,choice:i}:p))}>
+                  {ft(spec.name)} <span className="text-xs">{ft(`${spec.cost} coins`)}</span>
+                </button>;
+              })}
+            </div>
+          </fieldset>)}
+        </div>
+      </details>
+      {cost>coins && <p className="rounded-lg bg-[#f4e4bb] p-2 text-sm" role="status">
+        {ft('Sell crops to earn more coins.')} · {ft(`${cost-coins} coins`)}
+      </p>}
+      <button className={active} onClick={()=>{setStep(4);setGuided(true);setPath('review');}}>{ft('Review rover')} · {ft(`${cost} coins`)}</button>
+      <button className={btn} onClick={()=>{setStep(0);setGuided(true);setPath('parts');}}>{ft('Place parts by hand')}</button>
     </div>;
   }
   if(guided) {
