@@ -3515,7 +3515,9 @@ func _open_workshop() -> void:
 	)
 	footer.add_child(drive_button)
 	_fill_workshop()
-	var first := _find_page_button(studio_intro,["Water","Harvest","Seed"][quick_tool_choice])
+	var first := _find_page_button(workshop_controls,"Design my rover")
+	if first == null:
+		first = _find_page_button(studio_intro,["Water","Harvest","Seed"][quick_tool_choice])
 	if first == null:
 		first = _find_page_button(workshop_controls,"")
 	if first != null:
@@ -4396,8 +4398,23 @@ func _fill_machine_hub() -> void:
 		var profile: Dictionary = career.rover_profile(career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor)),career.controller)
 		studio_intro.add_child(_catalog_label("%.0f kg · %.1f m/s² · load %.0f/%.0f kg" % [profile.mass,profile.acceleration,profile.payload,profile.capacity]))
 		var cost: int = career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor))
-		var kit := _button("Build this rover · %d coins" % cost)
-		kit.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		var design := _button("Design my rover")
+		design.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		design.pressed.connect(func() -> void:
+			quick_hub = false
+			quick_kit_options = false
+			guided_index = 0
+			_fill_workshop()
+		)
+		workshop_controls.add_child(design)
+		workshop_controls.add_child(_catalog_label("Choose and attach each part in four steps. Estimated total: %d coins." % cost))
+		var options := _button("Hide options" if quick_kit_options else "Components & ready kit")
+		options.pressed.connect(func() -> void:
+			quick_kit_options = not quick_kit_options
+			_fill_workshop()
+		)
+		workshop_controls.add_child(options)
+		var kit := _button("Build ready kit · %d coins" % cost)
 		kit.disabled = career.coins < cost
 		kit.pressed.connect(func() -> void:
 			var note: String = career.starter_rover(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor))
@@ -4408,15 +4425,6 @@ func _fill_machine_hub() -> void:
 			_fill_workshop()
 			_workshop_note(note)
 		)
-		workshop_controls.add_child(kit)
-		if career.coins < cost:
-			workshop_controls.add_child(_catalog_label("Need %d more coins. Sell crops on the farm to earn them." % (cost-career.coins)))
-		var options := _button("Hide components" if quick_kit_options else "Customize components")
-		options.pressed.connect(func() -> void:
-			quick_kit_options = not quick_kit_options
-			_fill_workshop()
-		)
-		workshop_controls.add_child(options)
 		if quick_kit_options:
 			for category in ["frame","drive","sensor"]:
 				workshop_controls.add_child(_catalog_label({"frame":"Frame","drive":"Wheels","sensor":"Sensor"}[category]))
@@ -4433,13 +4441,9 @@ func _fill_machine_hub() -> void:
 					)
 					row.add_child(option)
 			workshop_controls.add_child(_catalog_label("Steel carries more load; wide wheels add grip. Camera costs less; lidar can scan plots in rain."))
-		var manual := _button("Place parts myself")
-		manual.pressed.connect(func() -> void:
-			quick_hub = false
-			guided_index = 0
-			_fill_workshop()
-		)
-		workshop_controls.add_child(manual)
+			workshop_controls.add_child(kit)
+			if career.coins < cost:
+				workshop_controls.add_child(_catalog_label("Need %d more coins. Sell crops on the farm to earn them." % (cost-career.coins)))
 	var secondary := HFlowContainer.new()
 	workshop_controls.add_child(secondary)
 	var contracts := _button("Buyer jobs")
@@ -4643,13 +4647,13 @@ func _fill_quick_builder() -> void:
 	if finished:
 		title.text = career.design_name(career.active_design_id) + (" · Verified" if career.can_deploy() else " · Test machine")
 	elif category == "frame":
-		title.text = "Step 1 · Add a frame"
+		title.text = "1 / 4 · Add a frame"
 	elif category == "drive":
-		title.text = "Step 2 · Add wheels on both sides"
+		title.text = "2 / 4 · Add wheels"
 	elif category == "sensor":
-		title.text = "Step 3 · Add a sensor"
+		title.text = "3 / 4 · Add a sensor"
 	else:
-		title.text = "Step 4 · Choose a farm tool"
+		title.text = "4 / 4 · Add a farm tool"
 	title.add_theme_font_size_override("font_size",22)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	workshop_controls.add_child(title)
