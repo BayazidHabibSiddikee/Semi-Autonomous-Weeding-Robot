@@ -2,6 +2,7 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Building options':'ভবনের বিকল্প','Upgrade unlocks at level':'উন্নতি করা যাবে যে স্তরে','Save name':'নাম সংরক্ষণ করুন',
   'Tap an empty plot to plant. Gold labels show the seed cost.':'বীজ লাগাতে খালি জমিতে চাপ দিন। সোনালি চিহ্নে বীজের খরচ দেখানো হয়।',
   'Not enough coins for seeds. Sell crops to earn more.':'বীজের জন্য যথেষ্ট কয়েন নেই। আরও কয়েন পেতে ফসল বিক্রি করুন।',
   'Check and deploy':'পরীক্ষা করে মাঠে পাঠান','Check only':'শুধু পরীক্ষা করুন','Rover deployed':'রোভার মাঠে পাঠানো হয়েছে',

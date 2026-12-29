@@ -603,7 +603,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [tick,setTick]=useState(0);
   const [buildingSlot,setBuildingSlot]=useState<number|null>(null);
   const [previewUpgrade,setPreviewUpgrade]=useState(false);
-  useEffect(()=>{setPreviewUpgrade(false);},[buildingSlot]);
+  const [buildingOptionsOpen,setBuildingOptionsOpen]=useState(false);
+  useEffect(()=>{setPreviewUpgrade(false);setBuildingOptionsOpen(false);},[buildingSlot]);
   const [buildPoint,setBuildPoint]=useState<YardPoint|null>(null);
   const [editDraft,setEditDraft]=useState<{slot:number;paint:string;modules:string[]}|null>(null);
   const [legacyAvailable]=useState(()=>{try{return !!localStorage.getItem('agrifarma_career_state_v1');}catch{return false;}});
@@ -1080,35 +1081,63 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button className={button} aria-label={ft('Close')} onClick={()=>setBuildingSlot(null)}>×</button>
         </div>
         {selectedBuilding.level>0 && <p className="mt-1 text-sm">{ft(BUILD_EFFECTS[selectedBuilding.kind][selectedBuilding.level-1])}</p>}
-        {selectedUpgrade && <div className="mt-2 rounded-xl bg-[#e0e8c8] p-2 text-sm">
-          <strong>{ft('Next upgrade')} · {ft('Level')} {selectedBuilding.level+1}</strong>
-          <p>{ft(selectedUpgrade.effect)}</p>
-          {!selectedUpgrade.unlocked && <p>{ft('Requires farm level')} {selectedUpgrade.required}</p>}
-          {selectedUpgrade.unlocked && !selectedUpgrade.affordable && <p>{ft('Need')} {selectedUpgrade.cost-c.coins} {ft('more coins')}</p>}
-          <button className="mt-2 font-bold underline" aria-pressed={previewUpgrade}
-            onClick={()=>setPreviewUpgrade(p=>!p)}>{ft(previewUpgrade?'Show current building':'Preview upgrade')}</button>
-        </div>}
         {projectQuote(selectedBuilding) && <p className="mt-2 text-sm font-bold" role="status">
           {ft('Construction remaining')} · {Math.ceil((projectQuote(selectedBuilding)?.seconds??0)/60)} {ft('min')}
         </p>}
         <div className="mt-2 flex flex-wrap gap-2">
           {selectedBuilding.kind==='workshop' && selectedBuilding.level>0 && (selectedBuilding.days_left??0)<=0 &&
             <button className={primary} onClick={()=>setSheet('blends')}>{ft('Make products')}</button>}
-          {selectedBuilding.kind==='workshop' && (c.blend_lots?.length??0)>0 &&
-            <button className={button} onClick={()=>setSheet('products')}>{ft('Sell products')} · {c.blend_lots?.length}</button>}
-          {selectedUpgrade && <button className={selectedUpgrade.unlocked && selectedUpgrade.affordable?primary:button}
-            disabled={save.conflict || !save.available || !selectedUpgrade.unlocked || !selectedUpgrade.affordable}
+          {selectedBuilding.kind!=='workshop' && selectedUpgrade?.unlocked && selectedUpgrade.affordable && <button className={primary}
+            disabled={save.conflict || !save.available}
             onClick={()=>act({type:'upgrade',slot:selectedBuilding.slot})}>
             {ft('Upgrade')} · {selectedUpgrade.cost} {ft('coins')}
-            {!selectedUpgrade.unlocked && ` · L${selectedUpgrade.required}`}
           </button>}
+          {selectedBuilding.kind==='workshop' && (c.blend_lots?.length??0)>0 &&
+            <button className={button} onClick={()=>setSheet('products')}>{ft('Sell products')} · {c.blend_lots?.length}</button>}
+        </div>
+        {selectedBuilding.kind!=='workshop' && selectedUpgrade && (!selectedUpgrade.unlocked || !selectedUpgrade.affordable) &&
+          <p className="mt-1 text-sm text-[#536444]">{!selectedUpgrade.unlocked
+            ?`${ft('Upgrade unlocks at level')} ${selectedUpgrade.required}`
+            :`${ft('Upgrade')} · ${selectedUpgrade.cost} ${ft('coins')}`}</p>}
+        <details key={selectedBuilding.slot} className="mt-2 rounded-xl bg-[#e0e8c8] p-2" onToggle={e=>{
+          setBuildingOptionsOpen(e.currentTarget.open);if(!e.currentTarget.open) setPreviewUpgrade(false);
+        }}>
+          <summary className="cursor-pointer text-sm font-bold text-[#536444]">{ft('Building options')}</summary>
+          <div className="mt-2 grid gap-2">
+          {selectedUpgrade && <div className="rounded-xl bg-[#f5f0dc] p-2 text-sm">
+            <strong>{ft('Next upgrade')} · {ft('Level')} {selectedBuilding.level+1}</strong>
+            <p>{ft(selectedUpgrade.effect)}</p>
+            {!selectedUpgrade.unlocked && <p>{ft('Requires farm level')} {selectedUpgrade.required}</p>}
+            {selectedUpgrade.unlocked && !selectedUpgrade.affordable && <p>{ft('Need')} {selectedUpgrade.cost-c.coins} {ft('more coins')}</p>}
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button className={button} disabled={save.conflict || !save.available || !selectedUpgrade.unlocked || !selectedUpgrade.affordable}
+                onClick={()=>act({type:'upgrade',slot:selectedBuilding.slot})}>{ft('Upgrade')} · {selectedUpgrade.cost} {ft('coins')}</button>
+              <button className={button} aria-pressed={previewUpgrade} onClick={()=>setPreviewUpgrade(p=>!p)}>
+                {ft(previewUpgrade?'Show current building':'Preview upgrade')}</button>
+            </div>
+          </div>}
+          {buildingOptionsOpen && projectQuote(selectedBuilding) && <ProjectControls key={selectedBuilding.slot} building={selectedBuilding} coins={c.coins}
+            disabled={save.conflict || !save.available} onAction={act}/>}
+          <div className="flex flex-wrap gap-2">
           {selectedBuilding.level>0 && !(selectedBuilding.days_left??0) && <button className={button}
             onClick={()=>{setEditDraft({slot:selectedBuilding.slot,paint:selectedBuilding.paint,modules:[...selectedParts]});
               setPlanName('');setNotice('');setSheet('customize');}}>{ft('Customize')}</button>}
           {selectedBuilding.level>0 && !(selectedBuilding.days_left??0) && <button className={button}
             disabled={save.conflict || !save.available} onClick={beginMove}>{ft('Move')}</button>}
-          <button className={button} onClick={()=>setSheet('build')}>{ft('Manage building')}</button>
-        </div>
+          </div>
+          <details className="rounded-xl bg-[#f5f0dc] p-2">
+            <summary className="cursor-pointer text-sm font-bold">{ft('Building name')}</summary>
+            <form key={selectedBuilding.slot} className="mt-2 flex flex-wrap items-end gap-2" onSubmit={e=>{
+              e.preventDefault();const name=String(new FormData(e.currentTarget).get('name')??'');
+              act({type:'nameBuilding',slot:selectedBuilding.slot,name});
+            }}>
+              <label className="grid min-w-0 flex-1 gap-1 text-sm font-bold">{ft('Building name')}
+                <input name="name" maxLength={32} defaultValue={selectedBuilding.name??''}
+                  placeholder={ft(BUILDINGS[selectedBuilding.kind].name)} className="min-h-11 min-w-0 rounded-lg bg-white px-3"/>
+              </label>
+              <button className={button} disabled={save.conflict || !save.available}>{ft('Save name')}</button>
+            </form>
+          </details>
         {selectedBuilding.level>0 && !(selectedBuilding.days_left??0) && <details className="mt-2">
           <summary className="cursor-pointer text-sm font-bold text-[#536444]">{ft('Build another')}</summary>
           <button className={button+' mt-2'} disabled={save.conflict || !save.available ||
@@ -1119,6 +1148,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               selectedParts.reduce((sum,id)=>sum+(BUILD_MODULES[selectedBuilding.kind][id]?.cost??0),0)} {ft('coins')}
           </button>
         </details>}
+          </div>
+        </details>
         {notice && <p className="mt-1 text-sm" role="status">{ft(notice)}</p>}
       </section> :
       <section ref={actionPanel} className="sticky z-[9] min-w-0 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg"
