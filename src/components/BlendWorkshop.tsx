@@ -16,18 +16,22 @@ export default function BlendWorkshop({career,disabled,onAction,onMade}: {career
   const [step,setStep]=useState<Step>('choose');
   const [name,setName]=useState(career.blend_name ?? 'Farm blend');
   const [mix,setMix]=useState<number[]>(()=>career.blend_mix?.length===3 ? [...career.blend_mix] : [1,1,0]);
+  const [count,setCount]=useState(1);
   const [notice,setNotice]=useState('');
   const quote=blendQuote(career,mix), lots=career.blend_lots ?? [], recipes=career.blend_recipes ?? [];
   const stock=CROPS.map((_,i)=>blendAvailable(career,i));
+  const capacity=quote?Math.max(0,Math.min(12-lots.length,Math.floor(career.coins/quote.fee),
+    Math.floor(career.crates/quote.units),...mix.map((n,i)=>n?Math.floor(stock[i]/n):12))):0;
+  const batches=Math.max(1,Math.min(count,capacity));
   const demand=blendDemand(career,mix);
   const suggestions=[[0,1],[0,2],[1,2]].filter(([a,b])=>stock[a]>0 && stock[b]>0)
     .sort((a,b)=>Number(b.includes(demand.crop))-Number(a.includes(demand.crop)));
   function choose(label:string,amounts:number[]) {
-    setName(label);setMix([...amounts]);setStep('edit');setPage('make');setNotice('');
+    setName(label);setMix([...amounts]);setCount(1);setStep('edit');setPage('make');setNotice('');
   }
   function change(i:number,delta:number) {setMix(old=>old.map((n,k)=>k===i?n+delta:n));}
   function make() {
-    if(onAction({type:'blendMake',name,mix})) {
+    if(onAction({type:'blendMake',name,mix,count:batches})) {
       setNotice('Batch made. Sell it from your stock when you are ready.');
       setPage('stock');setStep('choose');
       onMade?.();
@@ -44,6 +48,8 @@ export default function BlendWorkshop({career,disabled,onAction,onMade}: {career
       <h3 className="text-xl font-black">{ft('Choose a starting mix')}</h3>
       <p className="text-sm">{ft('Combine at least two crops. You can change quantities and name the product.')}</p>
       <p className="rounded-xl bg-[#e0e8c8] p-3 text-sm font-bold">{ft('Today’s buyers favor')} {ft(CROPS[demand.crop])} · {ft('up to 12% extra on base value')}</p>
+      {career.blend_mix && career.blend_name && <button className={primary} onClick={()=>choose(career.blend_name!,career.blend_mix!)}>
+        {ft('Use last mix')} · {career.blend_name}</button>}
       {suggestions.map(([a,b])=>{
         const amounts=CROPS.map((_,i)=>i===a||i===b?1:0), label=`${CROPS[a]} + ${CROPS[b]}`;
         return <button key={label} className={control+' flex items-center gap-2 text-left'} onClick={()=>choose(label,amounts)}>
@@ -73,15 +79,22 @@ export default function BlendWorkshop({career,disabled,onAction,onMade}: {career
       {!quote && <p className="text-sm">{ft('Choose 2–6 crates across at least two crops.')}</p>}
       {quote && !quote.available && <p className="text-sm">{ft('Harvest more unreserved crops for this mix.')}</p>}
       {quote && <div className="rounded-xl bg-[#e0e8c8] p-3 text-sm">
-        <p>{ft('Processing fee')} · {ft(`${quote.fee} coins`)}</p>
+        <p>{ft('Processing fee')} · {ft(`${quote.fee*batches} coins`)}</p>
         <p>{ft('Buyer bonus')} · {ft(CROPS[quote.demand.crop])} · +{quote.demand.bonus}% {ft('of base value')}</p>
-        <p>{ft('Sale value')} · {ft(`${quote.gross} coins`)}</p>
+        <p>{ft('Sale value per batch')} · {ft(`${quote.gross} coins`)}</p>
         <p>{ft('Tax')} · {ft(`${quote.tax} coins`)}</p>
         <p>{ft('Debt repayment')} · {ft(`${quote.repayment} coins`)}</p>
-        <p className="mt-1 text-lg font-black">{ft(`Receive ${quote.net} coins`)} · {ft('when sold')}</p>
+        <p className="mt-1 text-lg font-black">{ft(`Receive ${quote.net} coins`)} · {ft('per batch before further debt changes')}</p>
       </div>}
-      <button className={primary} disabled={disabled || !quote || !name.trim() || !quote.available || career.coins<quote.fee || lots.length>=12} onClick={make}>
-        {ft(quote?`Make batch · ${quote.fee} coins`:'Make batch')}</button>
+      {capacity>1 && <div className="flex items-center gap-2 rounded-xl bg-[#e0e8c8] p-2">
+        <span className="mr-auto font-bold">{ft('Batches')}</span>
+        <button className={control} aria-label="Fewer batches" disabled={batches<=1} onClick={()=>setCount(batches-1)}>−</button>
+        <span className="font-black">{batches}</span>
+        <button className={control} aria-label="More batches" disabled={batches>=capacity} onClick={()=>setCount(batches+1)}>+</button>
+        <button className={control} disabled={batches>=capacity} onClick={()=>setCount(capacity)}>{ft('Max')}</button>
+      </div>}
+      <button className={primary} disabled={disabled || !quote || !name.trim() || capacity<1} onClick={make}>
+        {ft(quote?batches===1?`Make batch · ${quote.fee} coins`:`Make ${batches} batches · ${quote.fee*batches} coins`:'Make batch')}</button>
       {quote && career.coins<quote.fee && <p className="text-sm">{ft('Not enough coins for processing.')}</p>}
       {lots.length>=12 && <p className="text-sm">{ft('Sell a batch to free storage.')}</p>}
       <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">{ft('Save recipe')}</summary>

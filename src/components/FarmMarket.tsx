@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { blendSettlement, buildingLevel, CROPS, type FarmAction, type FarmCareer } from '../game/sharedFarm';
+import { blendSettlement, blendStockSettlement, buildingLevel, CROPS, type FarmAction, type FarmCareer } from '../game/sharedFarm';
 import CropMarket from './CropMarket';
 import BlendWorkshop from './BlendWorkshop';
 import BlendPreview from './BlendPreview';
@@ -24,6 +24,8 @@ export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,ini
     {section==='products' && <>
       <h3 className="text-xl font-black">{ft('Finished products')}</h3>
       {!lots.length && <p className="rounded-xl bg-[#e0e8c8] p-3">{ft('Your finished batches will appear here.')}</p>}
+      {lots.length>1 && <button className={tab+' !bg-[#edc45e] disabled:opacity-40'} disabled={disabled}
+        onClick={()=>onAction({type:'blendSellAll'})}>{ft(`Sell all ${lots.length} batches · +${blendStockSettlement(career).net} coins`)}</button>}
       {lots.map((lot,i)=>{const quote=blendSettlement(career,lot.gross);return <article key={`${lot.name}-${lot.day}-${i}`} className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
         <div className="flex items-center gap-2"><BlendPreview mix={lot.mix} className="h-16 w-16 shrink-0"/>
           <div><h4 className="font-black">{lot.name}</h4>

@@ -189,6 +189,14 @@ export function blendSettlement(c: FarmCareer, gross: number) {
   const repayment=Math.min(c.debt,Math.floor((gross-tax)/2));
   return {tax,repayment,net:gross-tax-repayment};
 }
+export function blendStockSettlement(c:FarmCareer) {
+  let debt=c.debt, net=0, repayment=0;
+  for(const lot of c.blend_lots??[]) {
+    const sale=blendSettlement({...c,debt},lot.gross);
+    net+=sale.net;repayment+=sale.repayment;debt-=sale.repayment;
+  }
+  return {net,repayment};
+}
 /** Buyers favor one crop each day; its share adds up to 12 points of markup. */
 export function blendDemand(c:FarmCareer,mix:number[]=[]) {
   const crop=((c.day-1+REGIONS.indexOf(c.region))%CROPS.length+CROPS.length)%CROPS.length;
@@ -222,7 +230,8 @@ export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand'; index
   { type: 'program' | 'bench'; id: number; blocks: Block[]; controller: Controller } |
   { type: 'designDelete'; id:number } |
   { type: 'deploy' | 'recall'; id: number } | { type: 'roverWork'; id: number; work: FarmWork } |
-  { type: 'blendMake' | 'blendRecipe'; name: string; mix: number[] } |
+  { type: 'blendMake'; name: string; mix: number[]; count?:number } |
+  { type: 'blendRecipe'; name: string; mix: number[] } | { type:'blendSellAll' } |
   { type: 'blendSell' | 'blendDelete'; index: number } |
   { type: 'day' | 'sell' | 'level' | 'recover' } | { type: 'crop'; crop: number } |
   { type: 'region'; region: string } |
@@ -439,13 +448,16 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
         if (index<0) recipes.push(recipe); else recipes[index]=recipe;
         c.blend_recipes=recipes; message='Recipe saved.';
       } else {
-        if ((c.blend_lots?.length ?? 0)>=12) return fail('Sell a batch to free storage.');
-        if (!quote.available || c.coins<quote.fee) return fail('Not enough unreserved crops or processing coins.');
-        c.coins-=quote.fee; c.crates-=quote.units;
-        action.mix.forEach((n,crop)=>{c.crop_stock[String(crop)]=Math.max(0,(c.crop_stock[String(crop)]??0)-n);});
+        const count=action.count??1;
+        if(!Number.isSafeInteger(count) || count<1 || count>12) return fail('Choose a valid batch count.');
+        if ((c.blend_lots?.length ?? 0)+count>12) return fail('Sell a batch to free storage.');
+        if (!quote.available || c.coins<quote.fee*count || c.crates<quote.units*count ||
+          action.mix.some((n,i)=>blendAvailable(c,i)<n*count)) return fail('Not enough unreserved crops or processing coins.');
+        c.coins-=quote.fee*count; c.crates-=quote.units*count;
+        action.mix.forEach((n,crop)=>{c.crop_stock[String(crop)]=Math.max(0,(c.crop_stock[String(crop)]??0)-n*count);});
         c.blend_name=name; c.blend_mix=[...action.mix];
-        c.blend_lots=[...(c.blend_lots??[]),{name,mix:[...action.mix],units:quote.units,gross:quote.gross,fee:quote.fee,day:c.day}];
-        message=`${name} made. Sell it in the market.`;
+        c.blend_lots=[...(c.blend_lots??[]),...Array.from({length:count},()=>({name,mix:[...action.mix],units:quote.units,gross:quote.gross,fee:quote.fee,day:c.day}))];
+        message=`${count} × ${name} made. Sell in the market.`;
       }
       break;
     }
@@ -455,6 +467,13 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       const quote=blendSettlement(c,lot.gross);
       c.coins+=quote.net; c.debt-=quote.repayment; c.sales+=lot.units;
       c.blend_lots?.splice(i,1); lesson(4); message=`Sold ${lot.name} · +${quote.net} coins.`; break;
+    }
+    case 'blendSellAll': {
+      const lots=c.blend_lots??[];
+      if(!lots.length) return fail('No finished batches to sell.');
+      const quote=blendStockSettlement(c);
+      c.coins+=quote.net;c.debt-=quote.repayment;c.sales+=lots.reduce((n,lot)=>n+lot.units,0);
+      c.blend_lots=[];lesson(4);message=`Sold ${lots.length} batches · +${quote.net} coins.`;break;
     }
     case 'blendDelete':
       if (!c.blend_recipes?.[i]) return fail('Recipe not found.');
