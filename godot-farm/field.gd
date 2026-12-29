@@ -297,6 +297,7 @@ var project_notice_label: Label
 var project_notice_slots: Array[int] = []
 var project_notice_time := 0.0
 var catalog_focus := -1
+var catalog_tools_open := false
 var catalog_target := -1
 var catalog_manage := false
 var catalog_show_locked := false
@@ -1293,7 +1294,8 @@ func _create_hud() -> void:
 	seeds_button.tooltip_text = "Choose the crop for the next planting"
 	seeds_button.pressed.connect(_open_seed_picker)
 	buttons.add_child(seeds_button)
-	building_manage_button = _button("Manage building")
+	building_manage_button = _button("Options")
+	building_manage_button.tooltip_text = "Move, upgrade, copy or sell this building"
 	building_manage_button.visible = false
 	building_manage_button.pressed.connect(func() -> void:
 		if selected_building_slot >= 0:
@@ -2376,13 +2378,6 @@ func _select_building(slot: int, focus_view: bool = false) -> void:
 	_draw_plots()
 	_update_hud()
 
-func _selected_upgrade_ready(index: int) -> bool:
-	if index < 0:
-		return false
-	var building: Dictionary = career.buildings[index]
-	var current := int(building.level)
-	return current >= 1 and current < 3 and int(building.get("days_left",0)) == 0 and career.level() >= current+2 and career.coins >= career.upgrade_cost(str(building.kind),selected_building_slot)
-
 ## Select land in the world before opening a building catalog.
 func _select_yard_slot(slot: int, focus_view: bool = false) -> void:
 	if slot < 0 or slot >= Career.BUILD_SLOTS or career.slot_building(slot) >= 0:
@@ -2554,6 +2549,7 @@ func _update_hud(note: String = "") -> void:
 			var title := str(building.get("name",""))
 			instruction.text = "%s · Lv %d" % [title if not title.is_empty() else Career.BUILDINGS[kind].name,current]
 			message.text = _project_clock(selected_building_slot) if pending else career.building_effect(kind,current)
+			building_manage_button.visible = not pending
 			if not pending and kind in ["workshop","silo"] and career.logistics_neighbor(kind,career.building_position(selected_building_slot),selected_building_slot) >= 0:
 				message.text += " · Transfer route linked"
 			if not pending and current > 0 and kind == "irrigation" and career.plots.count("planted") > 0:
@@ -2572,11 +2568,8 @@ func _update_hud(note: String = "") -> void:
 				else:
 					action.text = "Collect and sell" if ready >= 0 else "Make products"
 				building_manage_button.visible = true
-			elif _selected_upgrade_ready(index):
-				action.text = "Upgrade · %d coins" % career.upgrade_cost(kind,selected_building_slot)
-				building_manage_button.visible = true
 			else:
-				action.text = "Manage building"
+				action.text = "View construction" if pending else "Design building"
 			return
 		_clear_yard_selection()
 	if selected_yard_slot >= 0:
@@ -2730,10 +2723,8 @@ func _act(single_plot: bool = false) -> void:
 					_open_blend_workshop()
 			else:
 				_open_blend_workshop()
-		elif _selected_upgrade_ready(index):
-			var note: String = career.upgrade_building(kind,selected_building_slot)
-			career.save_game()
-			_refresh(note)
+		elif can_use_building:
+			_open_build_customization(selected_building_slot)
 		else:
 			_open_build_catalog(selected_building_slot)
 		return
@@ -3427,6 +3418,7 @@ func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1, from_world
 	catalog_open = true
 	catalog_hub = hub
 	catalog_focus = focus_slot
+	catalog_tools_open = false
 	catalog_target = target_slot
 	catalog_manage = focus_slot >= 0
 	catalog_show_locked = true
@@ -3684,6 +3676,7 @@ func _fill_build_overview() -> void:
 		var manage := _button("Manage")
 		manage.pressed.connect(func() -> void:
 			catalog_focus = slot
+			catalog_tools_open = false
 			_fill_build_catalog()
 		)
 		row.add_child(manage)
@@ -3755,6 +3748,31 @@ func _fill_build_catalog() -> void:
 			effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			effect.add_theme_color_override("font_color",Color("#536444"))
 			card.add_child(effect)
+			if days == 0:
+				if kind == "workshop":
+					var make := _button("Make products")
+					make.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+					make.pressed.connect(func() -> void:
+						_close_workshop()
+						_open_blend_workshop()
+					)
+					card.add_child(make)
+				var design := _button("Design building")
+				if kind != "workshop":
+					design.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+				design.pressed.connect(func() -> void:
+					_close_workshop()
+					_open_build_customization(slot)
+				)
+				card.add_child(design)
+				var tools := _button("Hide options" if catalog_tools_open else "Move, upgrade or copy")
+				tools.pressed.connect(func() -> void:
+					catalog_tools_open = not catalog_tools_open
+					_fill_build_catalog()
+				)
+				card.add_child(tools)
+				if not catalog_tools_open:
+					continue
 			var row := HFlowContainer.new()
 			card.add_child(row)
 			var rename := _button("Building name")
@@ -3810,19 +3828,6 @@ func _fill_build_catalog() -> void:
 				)
 				row.add_child(cancel)
 				continue
-			if kind == "workshop":
-				var make := _button("Make products")
-				make.pressed.connect(func() -> void:
-					_close_workshop()
-					_open_blend_workshop()
-				)
-				row.add_child(make)
-			var customize := _button("Customize")
-			customize.pressed.connect(func() -> void:
-				_close_workshop()
-				_open_build_customization(slot)
-			)
-			row.add_child(customize)
 			if current < 3:
 				var cost := career.upgrade_cost(kind,slot)
 				var upgrade := _button("Upgrade · %d coins · %d min" % [cost,Career.BUILD_DAYS[current+1]])
