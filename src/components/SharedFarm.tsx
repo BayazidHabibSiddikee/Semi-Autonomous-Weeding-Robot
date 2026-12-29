@@ -30,7 +30,7 @@ import FarmStudio from './FarmStudio';
 import { FarmGamepadNavigator } from './FarmGamepadNavigator';
 import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, nearestYard, snapYard, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
-import { isRoverPart, layoutIssue, starterLayout } from '../game/roverLayout';
+import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
 import { applyFarmAction, buildingEditQuote, seedQuote, BUILDINGS, BUILD_EFFECTS, upgradeQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
   readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, roverCanWork, roverWorkQuote, farmExpenses, landUnits,
   type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
@@ -540,7 +540,15 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   function openRover() {
     if(guideStage(c)===6 && !save.conflict && save.available) act({type:'guideStudio'});
     setNotice('');setRoverSource(null);
-    setSheet(c.designs.some(d=>d.assembly.length>0)?'library':'rover');
+    if(c.designs.some(d=>d.assembly.every(isRoverPart) && layoutReady(d.assembly.filter(isRoverPart)))) setSheet('library');
+    else {
+      const draft=c.designs.find(d=>d.assembly.length>0 && d.assembly.every(isRoverPart) && !layoutIssue(d.assembly));
+      if(draft) startRover(draft.id); else setSheet('rover');
+    }
+  }
+  function openStudio() {
+    if(guideStage(c)===6 && !save.conflict && save.available) act({type:'guideStudio'});
+    setNotice('');setSheet('studio');
   }
   function startRover(id?:number,copy=false) {
     setRoverSource(id===undefined?null:{id,copy});setNotice('');setSheet('rover');
@@ -574,7 +582,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const rank=level(c), goal=rank<7?LEVELS[rank]:LEVELS[6], start=LEVELS[rank-1]??0;
   const progress=rank===7?100:Math.max(0,Math.min(100,(c.sales-start)/(goal-start)*100));
   const guide=guideStage(c);
-  const guideTitle=guide===3 && !c.plots.includes('ripe') ?
+  let guideTitle=guide===3 && !c.plots.includes('ripe') ?
     (c.plots.includes('planted')?'Water the crop':'Advance until crops ripen') :
     guide===5 && readyLevel ? 'Level up to expand' : GUIDE_STEPS[guide]?.[0];
   // Perform the next available guide step directly, with its cost visible.
@@ -597,13 +605,30 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   } else if(guide===5 && guideLocked>=0 && c.sales>0 && level(c)>=PLOT_LEVELS[guideLocked] && c.coins>=PLOT_COSTS[guideLocked]) {
     guideAction={type:'expand',index:guideLocked}; guideButton=`Expand · ${PLOT_COSTS[guideLocked]} coins`;
   } else if(guide===6) guideButton='Open studio';
-  else if(guide===7) guideButton='Continue';
+  else if(guide===7) guideButton=c.designs.some(d=>d.assembly.every(isRoverPart) && layoutReady(d.assembly.filter(isRoverPart)))?'Test rover':'Design a rover';
+  // If an expansion is unaffordable, keep the guide on an action that earns
+  // resources instead of directing the player to a locked plot.
+  if(guide<=5 && !guideAction) {
+    const affordable=c.plots.findIndex((p,i)=>p==='empty' && (seedQuote(c,i)?.cost??Infinity)<=c.coins);
+    if(readyLevel) {guideAction={type:'level'};guideTitle='Level up';guideButton='Level up';}
+    else if(deliveryReady(c)) {guideAction={type:'deliver'};guideTitle='Deliver crop order';guideButton='Deliver crop order';}
+    else if(guideRipe>=0) {guideAction={type:'harvest',index:guideRipe};guideTitle='Harvest the crop';guideButton='Harvest';}
+    else if(c.crates>0 && !holdingDelivery(c)) {guideAction={type:'sell'};guideTitle='Sell your crops';guideButton='Sell crops';}
+    else if(guidePlanted>=0) {guideAction={type:'water',index:guidePlanted};guideTitle='Water the crop';guideButton='Water crop';}
+    else if(guideWatered>=0) {guideAction={type:'day'};guideTitle='Advance the day';guideButton='Advance day';}
+    else if(affordable>=0) {guideAction={type:'plant',index:affordable};guideTitle='Plant your first crop';
+      guideButton=`Plant ${CROPS[c.selected_crop]} · ${seedQuote(c,affordable)?.cost} coins`;}
+    else if(c.coins<5 && !c.crates && !c.plots.some(p=>['planted','watered','ripe'].includes(p))) {
+      guideAction={type:'recover'};guideTitle='Claim supplies';guideButton='Claim supplies · +12';
+    }
+  }
   const guideVisible=guide<GUIDE_STEPS.length && !c.lesson_hidden;
   const guidePrimary=guideVisible && !manualPlot && (!!guideAction || guide===6 || guide===7);
   function showGuideStep() {
-    if(guide===6) {openRover();return;}
+    if(guide===6) {openStudio();return;}
     if(guide===7) {
-      if(c.designs.some(d=>d.assembly.length>0)) openProgram(); else openRover();
+      const ready=c.designs.find(d=>d.assembly.every(isRoverPart) && layoutReady(d.assembly.filter(isRoverPart)));
+      if(ready) openProgram(ready.id); else openRover();
       return;
     }
     if(guide===5 && readyLevel) {setManualPlot(false);setNotice('');actionPanel.current?.scrollIntoView({block:'center'});return;}
@@ -904,7 +929,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         if(destination==='farm') mainPanel.current?.scrollTo({top:0});
         else if(destination==='build') {setBuildingSlot(null);setSheet('build');}
         else if(destination==='market') setSheet('market');
-        else setSheet('studio');
+        else openStudio();
       }}/>}
       <dialog ref={dialog} onClose={()=>{setSheet(null);setBuildingSlot(null);setBuildPoint(null);setEditDraft(null);}} className="m-auto max-h-[85vh] w-[min(94vw,540px)] overflow-auto rounded-2xl bg-[#f5f0dc] p-5 text-[#203829] backdrop:bg-black/50">
         <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{ft(sheet==='studio'?'Studio':sheet==='build'?'Farm buildings':sheet==='customize'?'Customize building':sheet==='seeds'?'Choose seeds':sheet==='rover'?'Design a rover':sheet==='library'?'Robot studio':sheet==='program'?'Rover behavior':sheet==='blends'?'Make products':sheet==='market'?'Farm market':sheet==='path'?'Farm path':sheet==='guide'?'Farm guide':sheet==='office'?'Farm office':'Farm menu')}</h2>

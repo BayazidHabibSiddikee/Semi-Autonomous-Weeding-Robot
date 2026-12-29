@@ -329,7 +329,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       c.lesson_hidden=action.hidden; message=action.hidden?'Farm guide hidden.':'Farm guide shown.'; break;
     case 'guideStudio':
       if(guideStage(c)===6) c.lesson_step=7;
-      message='Robot studio opened.'; break;
+      message='Studio opened.'; break;
     case 'marketSell': {
       const quote=marketQuote(c,action.units);
       if(!quote || !quote.count) return fail('Choose available, unreserved crops.');

@@ -79,7 +79,7 @@ var next_plot_button: Button
 var seeds_button: Button
 var controller_device := -1
 var lesson_button: Button
-const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Open Rover studio","Test and deploy a rover"]
+const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Open Studio","Test and deploy a rover"]
 const LESSON_HELP := [
 	"Tap Plant Tomato to prepare your first plot.",
 	"Tap Water plot to water the seeds.",
@@ -87,7 +87,7 @@ const LESSON_HELP := [
 	"Harvest the ripe crop to store crates.",
 	"Sell stored crates for coins after tax and expenses.",
 	"Select the next plot and expand when you have enough coins.",
-	"Open Build, then Rover studio to build your own rover.",
+	"Open Studio to make crop products or design a rover.",
 	"Attach a frame, wheels, sensor and farm tool. Run the drive test, then deploy."
 ]
 const LESSON_NUDGES := [
@@ -97,7 +97,7 @@ const LESSON_NUDGES := [
 	"Harvest the ripe crop to collect crates.",
 	"Sell your crates to earn coins.",
 	"Expand the next plot with your earnings.",
-	"Open Build, then Rover studio to choose a machine.",
+	"Open Studio to choose a product or rover.",
 	"Build, test and deploy your machine."
 ]
 var pending_hint := ""
@@ -200,6 +200,7 @@ var blend_draft_mix: Array = [1,1,0]
 var blend_draft_pack := "standard"
 var blend_draft_label := "forest"
 var quick_sale := false
+var studio_landing := false
 var quick_contract_id := "water_basic"
 var drive_for_contract := false
 var quick_options := false
@@ -1272,6 +1273,12 @@ func _open_more() -> void:
 		return
 	overlay.anchor_top = 0.30 if portrait else 0.22
 	overlay.anchor_bottom = 0.96 if portrait else 0.72
+	var studio := _button("Studio")
+	studio.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_workshop()
+	)
+	overlay_body.add_child(studio)
 	if career.open_plots() > 1:
 		var next := _button("Select next plot")
 		next.pressed.connect(func() -> void:
@@ -3046,7 +3053,7 @@ func _fill_build_landing() -> void:
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(info)
 		info.add_child(_catalog_label("Design and test your own farm machines."))
-		var studio := _button("Rover studio")
+		var studio := _button("Studio")
 		studio.pressed.connect(func() -> void:
 			_close_workshop()
 			_open_workshop()
@@ -3791,9 +3798,10 @@ func _end_placement(note: String = "Placement cancelled.") -> void:
 	_refresh(note)
 	build_button.grab_focus()
 
-func _open_workshop() -> void:
-	if not _open_panel("Robot studio"):
+func _open_workshop(show_landing: bool = true) -> void:
+	if not _open_panel("Studio" if show_landing else "Robot studio"):
 		return
+	studio_landing = show_landing
 	career.lesson_event("workshop")
 	career.save_game()
 	_update_hud()
@@ -3861,7 +3869,9 @@ func _open_workshop() -> void:
 	)
 	footer.add_child(drive_button)
 	_fill_workshop()
-	var first := _find_page_button(workshop_controls,"Design my rover")
+	var first := _find_page_button(workshop_controls,"Make crop products") if studio_landing else null
+	if first == null:
+		first = _find_page_button(workshop_controls,"Design a rover")
 	if first == null:
 		first = _find_page_button(studio_intro,["Water","Harvest","Seed"][quick_tool_choice])
 	if first == null:
@@ -4035,7 +4045,7 @@ func _open_lesson() -> void:
 	)
 	overlay_body.add_child(goals)
 	if step >= 6:
-		var workshop_link := _button("Open Rover studio")
+		var workshop_link := _button("Open Studio")
 		workshop_link.pressed.connect(func() -> void:
 			_close_workshop()
 			_open_workshop()
@@ -4525,18 +4535,19 @@ func _find_page_button(parent: Node, text: String) -> Button:
 
 func _render_workshop() -> void:
 	_clear(workshop_controls)
-	var picking_product := quick_builder and quick_hub and not program_editing and not quick_contracts and not quick_sale and not quick_rover_picker
+	var landing := quick_builder and studio_landing and not program_editing
+	var picking_product := quick_builder and quick_hub and not landing and not program_editing and not quick_contracts and not quick_sale and not quick_rover_picker
 	if is_instance_valid(studio_intro):
 		_clear(studio_intro)
 		studio_intro.visible = picking_product
 	if is_instance_valid(preview_picture):
-		preview_picture.visible = not (quick_sale and (quick_hub or not career.production_order.is_empty())) and not (picking_product and career.assembly.is_empty() and not quick_kit_options)
+		preview_picture.visible = not landing and not (quick_sale and (quick_hub or not career.production_order.is_empty())) and not (picking_product and career.assembly.is_empty() and not quick_kit_options)
 		preview_picture.custom_minimum_size.y = 120 if program_editing else (140 if quick_sale else (180 if portrait and picking_product else 200))
 	if is_instance_valid(preview_caption):
 		preview_caption.visible = is_instance_valid(preview_picture) and preview_picture.visible
 		preview_caption.text = "Drag sideways to rotate" if quick_hub or program_editing else "Drag sideways to rotate · Tap a gold spot to select"
 	if is_instance_valid(preview_controls):
-		preview_controls.visible = not picking_product and not program_editing and not quick_sale
+		preview_controls.visible = not landing and not picking_product and not program_editing and not quick_sale
 	_update_guide_status()
 	if is_instance_valid(design_library):
 		design_library.visible = not quick_builder and not program_editing
@@ -4545,6 +4556,10 @@ func _render_workshop() -> void:
 	if is_instance_valid(drive_button):
 		drive_button.visible = not quick_builder and not program_editing
 	if quick_builder and not program_editing:
+		if landing:
+			guide_status.hide()
+			_fill_studio_landing()
+			return
 		if quick_sale:
 			_fill_product_sale()
 			return
@@ -4746,6 +4761,63 @@ func _render_workshop() -> void:
 	if is_instance_valid(drive_button):
 		drive_button.disabled = not career.ready_rover() or not career.valid_program()
 
+## A short studio landing page keeps crop products and robots one tap away.
+func _fill_studio_landing() -> void:
+	var title := Label.new()
+	title.text = "Create on your farm"
+	title.add_theme_font_size_override("font_size",22)
+	title.add_theme_color_override("font_color",Color("#203829"))
+	workshop_controls.add_child(title)
+	for kind in ["crop","rover"]:
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
+		workshop_controls.add_child(card)
+		var row := HBoxContainer.new()
+		card.add_child(row)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/build-workshop.png" if kind == "crop" else "res://assets/rover-water.png") as Texture2D
+		picture.custom_minimum_size = Vector2(76,64)
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(picture)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(info)
+		info.add_child(_catalog_label("Mix and sell your harvest." if kind == "crop" else "Design and test a farm machine."))
+		var action_button := _button("Make crop products" if kind == "crop" else "Design a rover")
+		action_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		info.add_child(action_button)
+		if kind == "crop":
+			var built := career.has_building("workshop")
+			var pending := false
+			for building in career.buildings:
+				if building.kind == "workshop" and int(building.get("days_left",0)) > 0:
+					pending = true
+			if not built:
+				action_button.text = "Build workshop · 60 coins"
+				if pending:
+					action_button.text = "Workshop under construction"
+				elif career.level() < int(Career.BUILDINGS.workshop.level):
+					action_button.text = "Workshop unlocks at level 2"
+				elif career.coins < int(Career.BUILDINGS.workshop.cost):
+					action_button.text = "Need %d more coins" % (int(Career.BUILDINGS.workshop.cost)-career.coins)
+				elif _first_free_build_slot() < 0:
+					action_button.text = "Yard full · expand first"
+				action_button.disabled = pending or career.level() < int(Career.BUILDINGS.workshop.level) or career.coins < int(Career.BUILDINGS.workshop.cost) or _first_free_build_slot() < 0
+			action_button.pressed.connect(func() -> void:
+				_close_workshop()
+				if built:
+					_open_blend_workshop()
+				else:
+					_start_placement("workshop",false)
+			)
+		else:
+			action_button.pressed.connect(func() -> void:
+				studio_landing = false
+				_fill_workshop()
+			)
+
 ## Choose a product before spending coins. The preview shows the selected kit.
 func _fill_machine_hub() -> void:
 	guide_status.hide()
@@ -4866,6 +4938,13 @@ func _fill_machine_hub() -> void:
 		workshop_controls.add_child(design)
 	var secondary := HFlowContainer.new()
 	workshop_controls.add_child(secondary)
+	var home := _button("Studio home")
+	home.pressed.connect(func() -> void:
+		studio_landing = true
+		quick_hub = true
+		_fill_workshop()
+	)
+	secondary.add_child(home)
 	var contracts := _button("Buyer jobs")
 	contracts.pressed.connect(_open_buyer_contracts)
 	secondary.add_child(contracts)

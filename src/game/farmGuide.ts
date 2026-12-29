@@ -7,7 +7,7 @@ export const GUIDE_STEPS=[
   ['Harvest the crop','Tap a ripe plot to collect its crops.'],
   ['Sell your crops','Sell stored crates to earn coins.'],
   ['Expand your farm','Use your coins to open the next plot.'],
-  ['Open Robot studio','Design a rover from a frame, wheels, sensor and tool.'],
+  ['Open Studio','Make crop products or design a rover for your farm.'],
   ['Test and deploy a rover','Set its behavior, run the lightweight check or 3D drive test, then deploy it.'],
 ] as const;
 
