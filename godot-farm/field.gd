@@ -253,6 +253,9 @@ var blend_options_open := false
 var blend_customize_open := false
 var blend_choices_open := false
 var blend_draft_label := "forest"
+var market_keep_mix: Array = []
+var market_from_blend := false
+var market_from_studio := false
 var quick_sale := false
 var studio_landing := false
 var rover_from_studio := false
@@ -1751,12 +1754,19 @@ func _open_forecast() -> void:
 	overlay_body.add_child(_catalog_label("Rain waters all planted plots on day advance. Hot weather dries crops that still need another day. Water them again to continue."))
 	overlay_body.add_child(_catalog_label("Game forecast for %s · repeating regional weather cycle." % career.region))
 
-func _open_market() -> void:
+func _open_market(keep_mix: Array = []) -> void:
 	if _open_panel("Crop market"):
+		market_from_blend = not keep_mix.is_empty()
+		market_from_studio = false
+		market_keep_mix = keep_mix.duplicate() if market_from_blend else career.blend_mix.duplicate()
 		_fill_market()
 
 func _fill_market() -> void:
 	_clear(overlay_body)
+	if market_from_blend:
+		var back := _button("‹ Product editor")
+		back.pressed.connect(_return_to_blend)
+		overlay_body.add_child(back)
 	overlay_body.add_child(_catalog_label("%s · Day %d. Prices follow a repeating game cycle." % [career.region,career.day]))
 	var orders := _button("Crop delivery orders")
 	orders.pressed.connect(func() -> void:
@@ -1775,8 +1785,17 @@ func _fill_market() -> void:
 		overlay_body.add_child(_catalog_label("Market sales use your stored order crops too. Deliver the order first to keep its premium."))
 	var total: Dictionary = career.sale_quote()
 	if int(total.count) > 0:
+		if career.has_building("workshop") and not career.blend_quote(market_keep_mix).is_empty():
+			var surplus: Dictionary = career.blend_surplus_quote(market_keep_mix)
+			if int(surplus.count) > 0:
+				var sell_extra := _button("Sell surplus · %d coins" % int(surplus.net))
+				sell_extra.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+				sell_extra.pressed.connect(_sell_surplus_from_market)
+				overlay_body.add_child(sell_extra)
+				overlay_body.add_child(_catalog_label("Keeps ingredients for the selected recipe and delivery orders."))
 		var sell_all := _button("Sell all · %d coins" % int(total.net))
-		sell_all.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		if not career.has_building("workshop"):
+			sell_all.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		sell_all.pressed.connect(func() -> void: _sell_from_market())
 		overlay_body.add_child(sell_all)
 		overlay_body.add_child(_catalog_label("All crates: %d gross · %d tax · %d debt." % [int(total.gross),int(total.tax),int(total.repayment)]))
@@ -2045,6 +2064,10 @@ func _fill_blend_workshop() -> void:
 			make.text = "Need two available crops"
 		elif career.coins < int(quote.fee):
 			make.text = "Need %d more coins" % (int(quote.fee)-career.coins)
+			if int(career.blend_surplus_quote(blend_draft_mix).count) > 0:
+				var market := _button("Sell surplus for processing")
+				market.pressed.connect(_open_market_for_blend)
+				overlay_body.add_child(market)
 		make.pressed.connect(_make_blend.bind(false))
 		make.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		overlay_body.add_child(make)
@@ -2389,10 +2412,39 @@ func _blend_draft_units() -> int:
 		units += int(amount)
 	return units
 
+func _open_market_for_blend() -> void:
+	var keep := blend_draft_mix.duplicate()
+	var from_studio := blend_from_studio
+	_close_workshop()
+	_open_market(keep)
+	market_from_studio = from_studio
+
+func _return_to_blend() -> void:
+	var draft_name := blend_draft_name
+	var draft_mix := blend_draft_mix.duplicate()
+	var draft_pack := blend_draft_pack
+	var draft_process := blend_draft_process
+	var draft_label := blend_draft_label
+	var from_studio := market_from_studio
+	_close_workshop()
+	_open_blend_workshop(from_studio)
+	blend_draft_name = draft_name
+	blend_draft_mix = draft_mix
+	blend_draft_pack = draft_pack
+	blend_draft_process = draft_process
+	blend_draft_label = draft_label
+	_fill_blend_workshop()
+
+func _sell_surplus_from_market() -> void:
+	var note: String = career.sell_blend_surplus(market_keep_mix)
+	career.save_game()
+	_refresh(note)
+	_fill_market()
+
 func _sell_from_market(crop: int = -1) -> void:
 	var note: String = career.sell(crop)
 	career.save_game()
-	if career.crates == 0:
+	if career.crates == 0 and not market_from_blend:
 		_close_workshop()
 		_focus_next_task(true)
 		_refresh(note)

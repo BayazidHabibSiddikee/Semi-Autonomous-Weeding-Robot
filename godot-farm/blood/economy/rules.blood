@@ -39,6 +39,11 @@ pub fn delivery_premium(crop: u64) -> u64 {
     if crop == 0 { 115 } else if crop == 1 { 125 } else { 135 }
 }
 
+// Workshop balance in coins and percentage points.
+pub fn processing_rules() -> (u64, u64, u64, u64, u64) {
+    (3, 2, 2, 8, 18)
+}
+
 test "market cycles stay within the game price bounds" {
     for crop in 0..3 {
         assert market_factor(crop,0) == 100
@@ -132,7 +137,8 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
         let premium = delivery_premium(crop)
         std.sys.Stdio.write_out("{\"units\":$units,\"premium\":$premium}")?
     }
-    std.sys.Stdio.write_out("],\"crops\":[")?
+    let (base_fee, upgraded_fee, drying_fee, packaging_bonus, drying_bonus) = processing_rules()
+    std.sys.Stdio.write_out("],\"processing\":{\"base_fee\":$base_fee,\"upgraded_fee\":$upgraded_fee,\"drying_fee\":$drying_fee,\"packaging_bonus\":$packaging_bonus,\"drying_bonus\":$drying_bonus},\"crops\":[")?
     for crop in 0..3 {
         if crop > 0 { std.sys.Stdio.write_out(",")? }
         let cost = seed_cost(crop)

@@ -314,6 +314,11 @@ func plot_yield(index: int) -> int:
 func region_rates() -> Dictionary:
 	return rules.regions[REGIONS.find(region)]
 
+## Blood supplies workshop balance; defaults keep older exports usable.
+func processing_rule(key: String, fallback: int) -> int:
+	var processing: Dictionary = rules.get("processing", {})
+	return clampi(int(processing.get(key,fallback)),0,100)
+
 ## A repeatable game forecast, not a live weather prediction.
 func weather_for_day(day_number: int) -> int:
 	var zone := maxi(0,REGIONS.find(region))
@@ -669,6 +674,38 @@ func sell(crop: int = -1) -> String:
 	lesson_event("sell")
 	return "Sold %d crate(s): +%d coins after %d tax and %d debt." % [count,quote.net,quote.tax,quote.repayment]
 
+## Keep the requested recipe quantities and delivery stock out of a surplus sale.
+func blend_surplus_quote(mix: Array) -> Dictionary:
+	if blend_quote(mix).is_empty():
+		return {"count":0,"gross":0,"tax":0,"repayment":0,"net":0,"amounts":[]}
+	var amounts: Array[int] = []
+	var count := 0
+	var gross := 0
+	for crop in range(CROP_NAMES.size()):
+		var keep := maxi(0,int(mix[crop])) if crop < mix.size() else 0
+		var units := maxi(0,blend_available(crop)-keep)
+		amounts.append(units)
+		count += units
+		gross += floori(float(units*market_price_numerator(crop))/10000.0)
+	var quote := settle_sale(gross+floori(float(gross)*crop_sale_bonus()),count)
+	quote["amounts"] = amounts
+	return quote
+
+func sell_blend_surplus(mix: Array) -> String:
+	var quote := blend_surplus_quote(mix)
+	var count := int(quote.count)
+	if count <= 0:
+		return "No surplus crops to sell."
+	for crop in range(CROP_NAMES.size()):
+		var key := str(crop)
+		crop_stock[key] = maxi(0,int(crop_stock.get(key,0))-int(quote.amounts[crop]))
+	crates -= count
+	debt -= int(quote.repayment)
+	coins += int(quote.net)
+	sales += count
+	lesson_event("sell")
+	return "Sold %d surplus crates · +%d coins." % [count,int(quote.net)]
+
 ## A batch is made from actual stored crops and keeps its quoted market value.
 const MAX_BLEND_LOTS := 12
 const MAX_BLEND_UNITS := 6
@@ -759,16 +796,16 @@ func blend_quote(mix: Array, pack: String = "standard", process: String = "fresh
 		return {}
 	var level_value := building_level("workshop")
 	var route_discount := units if workshop_linked() else 0
-	var standard_fee := units*(2 if level_value >= 2 else 3) + (4 if pack == "branded" else 0)
+	var standard_fee := units*(processing_rule("upgraded_fee",2) if level_value >= 2 else processing_rule("base_fee",3)) + (4 if pack == "branded" else 0)
 	var pack_discount := 2 if pack == "branded" and module_count(["packer"]) > 0 else 0
-	var drying_fee := units*2 if process == "dried" else 0
+	var drying_fee := units*processing_rule("drying_fee",2) if process == "dried" else 0
 	var fee := standard_fee+drying_fee-route_discount-pack_discount
 	var demand := blend_demand(mix,process)
 	var gross := ceili(float((value+standard_fee*10000)*((135 if level_value >= 3 else 125)+int(demand.bonus)))/1000000.0)
 	if pack == "branded":
-		gross = ceili(float(gross*108)/100.0)
+		gross = ceili(float(gross*(100+processing_rule("packaging_bonus",8)))/100.0)
 	if process == "dried":
-		gross = ceili(float(gross*118)/100.0)
+		gross = ceili(float(gross*(100+processing_rule("drying_bonus",18)))/100.0)
 	var sale := settle_sale(gross,units)
 	var raw := raw_mix_sale(mix)
 	# Debt repayment also increases the player's net value.

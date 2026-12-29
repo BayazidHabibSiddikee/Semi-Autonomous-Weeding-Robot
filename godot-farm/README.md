@@ -198,7 +198,9 @@ BLOOD_BIN=/path/to/blood python3 tools/build_blood.py
 ```
 
 Blood generates the soil, track and meadow appearance table, orchard material
-palette, economy rules and crop motion profiles. Edit
+palette, economy rules and crop motion profiles. Workshop processing fees and
+packaging and drying bonuses come from `blood/economy/rules.blood`; regenerate
+the data after changing them. Edit
 `blood/orchard/orchard_material.blood` to tune the orchard colors and roughness,
 then regenerate the data and rebuild the web pack. Orchard branches, leaves and
 fruit are procedural meshes; contact shading uses a shared shader with no texture.
