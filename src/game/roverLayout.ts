@@ -73,3 +73,23 @@ export function starterLayout(): RoverPart[] {
     {category:'drive',choice:0,x:2,z:2},{category:'sensor',choice:0,x:2,z:1},
     {category:'tool',choice:0,x:2,z:1}];
 }
+
+// Guided edits keep the complete rover connected while moving one attachment at a time.
+export function guidedPlacement(parts:RoverPart[],category:Category,x:number,z:number):RoverPart[]|null {
+  if(category==='frame') {
+    if(parts.filter(p=>p.category==='frame').length>=3) return null;
+    const part:RoverPart={category,choice:parts.find(p=>p.category===category)?.choice??0,x,z};
+    if(placementIssue(parts,part)) return null;
+    const next=[...parts,part];return layoutIssue(next)?null:next;
+  }
+  const candidates=parts.map((p,i)=>({p,i})).filter(({p})=>p.category===category)
+    .sort((a,b)=>Number(b.p.z===z)-Number(a.p.z===z));
+  for(const {p,i} of candidates) {
+    if(p.x===x && p.z===z) continue;
+    const rest=parts.filter((_,j)=>i!==j), part={...p,x,z};
+    if(placementIssue(rest,part)) continue;
+    const next=parts.map((q,j)=>j===i?part:q);
+    if(!layoutIssue(next)) return next;
+  }
+  return null;
+}

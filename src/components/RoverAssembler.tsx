@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import Preview from './RoverPreview';
 import { CATEGORIES, CATEGORY_LABELS, ROVER_PARTS, layoutReady, partCost, placementIssue,
-  removePart, starterLayout, type Category, type RoverPart } from '../game/roverLayout';
+  guidedPlacement, removePart, starterLayout, type Category, type RoverPart } from '../game/roverLayout';
 
 const btn='min-h-11 rounded-xl bg-[#e5e9d6] px-3 py-2 font-bold text-[#203829] disabled:opacity-45';
 const active=btn+' !bg-[#edc45e]';
@@ -75,11 +75,25 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
       <div className="flex gap-1" aria-label={step<4?`Step ${step+1} of 4`:'Review rover'}>
         {CATEGORIES.map((k,i)=><span key={k} className={`h-2 flex-1 rounded-full ${i<=step?'bg-[#78984d]':'bg-[#d2d9c0]'}`}/>)}
       </div>
-      <Preview parts={parts.filter(p=>CATEGORIES.indexOf(p.category)<=step)}/>
+      <Preview parts={parts.filter(p=>CATEGORIES.indexOf(p.category)<=step)}
+        onCell={current?(x,z)=>{
+          const next=guidedPlacement(parts,current,x,z);
+          if(next) {setParts(next);setMessage(current==='frame'?'Frame added.':'Position updated.');}
+          else setMessage('Choose a highlighted position.');
+        }:undefined}
+        available={(x,z)=>!!current && !!guidedPlacement(parts,current,x,z)}/>
       {current ? <>
         <div><p className="text-xs font-bold text-[#536444]">Step {step+1} of 4</p>
           <h3 className="text-xl font-black">{CATEGORY_LABELS[current]}</h3>
           <p className="text-sm">{prompts[current]}</p></div>
+        <p className="text-sm text-[#536444]">{current==='frame'
+          ?'Tap a highlighted square to extend the frame, or keep the compact base.'
+          :`Tap a highlighted square to move ${current==='drive'?'a wheel':`the ${current}`}. You can keep the current position.`}</p>
+        {current==='frame' && parts.filter(p=>p.category==='frame').length>1 && <button className={btn} onClick={()=>{
+          const index=parts.map(p=>p.category).lastIndexOf('frame'), result=removePart(parts,index);
+          setParts(result.parts);setMessage(result.issue||'Frame removed.');
+        }}>Remove last frame</button>}
+        {message && <p role="status" className="text-sm">{message}</p>}
         <div className="grid gap-2">
           {ROVER_PARTS[current].map((spec,i)=><button key={spec.name} type="button" aria-pressed={selectedChoice===i}
             className={`flex min-h-12 items-center gap-2 rounded-xl border-2 p-3 text-left font-bold ${selectedChoice===i?'border-[#527648] bg-[#e0e8c8]':'border-[#c3d0ab] bg-[#fff8e2]'}`}
@@ -99,7 +113,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,c
       {cost>coins+credit && <p className="text-sm">Need {cost-coins-credit} more coins. Sell crops to earn them.</p>}
       <div className="flex gap-2">
         {step>0 && <button className={btn} onClick={()=>setStep(step-1)}>Back</button>}
-        {current ? <button className={active+' flex-1'} onClick={()=>setStep(step+1)}>Next</button> :
+        {current ? <button className={active+' flex-1'} onClick={()=>{setStep(step+1);setMessage('');}}>Next</button> :
           <button className={active+' flex-1'} disabled={disabled || !ready || !name.trim() || cost>coins+credit}
             onClick={()=>{if(onSave(name,parts,editId))setSaved(true);}}>Save rover draft · {Math.max(0,cost-credit)} coins</button>}
       </div>
