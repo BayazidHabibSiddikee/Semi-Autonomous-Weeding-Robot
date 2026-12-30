@@ -67,10 +67,13 @@ export function FarmGamepadNavigator({root,onPlacementMove}:{root:RefObject<HTML
         if(back) {panel?.querySelector<HTMLElement>('[data-placement-cancel]')?.click();return;}
         if(rotate) {panel?.querySelector<HTMLElement>('[data-placement-rotate]')?.click();return;}
         if(options) {
-          optionsMode=!optionsMode;clearFocus();
-          if(optionsMode) {const first=panel && focusable(panel)[0];if(first) focus(first);}
+          const toggle=panel?.querySelector<HTMLButtonElement>('[data-placement-options]');
+          optionsMode=toggle?.getAttribute('aria-expanded')!=='true';
+          toggle?.click();clearFocus();
+          if(optionsMode && toggle) focus(toggle);
           return;
         }
+        optionsMode=panel?.querySelector('[data-placement-options]')?.getAttribute('aria-expanded')==='true';
         if(!optionsMode) {
           if(step) {lastMove=now;placementMove.current(direction==='right'?1:direction==='left'?-1:0,direction==='down'?1:direction==='up'?-1:0);}
           if(confirm) panel?.querySelector<HTMLButtonElement>('[data-placement-confirm]:not(:disabled)')?.click();

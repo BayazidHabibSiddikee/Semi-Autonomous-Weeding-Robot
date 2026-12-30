@@ -2,6 +2,11 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Options':'বিকল্প','Change building':'ভবন বদলান','Design & fittings':'নকশা ও যন্ত্রাংশ',
+  'Next spot':'পরের জায়গা','Rotate':'ঘোরান','Confirm move':'সরানো নিশ্চিত করুন',
+  'Fine position':'অবস্থান ঠিক করুন','Save design':'নকশা সংরক্ষণ করুন',
+  'Tap or drag in the yard. The preview snaps to nearby clear spots.':'আঙিনায় চাপ দিন বা টানুন। প্রিভিউ কাছের খালি জায়গায় বসবে।',
+  'Choose a clear yard spot.':'আঙিনায় খালি জায়গা বেছে নিন।',
   'Grow your farm':'খামার বড় করুন','Sell crops and reach farm level 2.':'ফসল বিক্রি করে খামারের দ্বিতীয় স্তরে যান।',
   'Open a produce workshop':'পণ্য তৈরির কর্মশালা খুলুন','Build a workshop in your yard and let construction finish.':'আঙিনায় কর্মশালা তৈরি করে নির্মাণ শেষ হতে দিন।',
   'Build your own structure':'নিজের ভবন তৈরি করুন','Design a building with at least one fitted part and place it in the yard.':'অন্তত একটি অংশ লাগিয়ে ভবন বানিয়ে আঙিনায় বসান।',
