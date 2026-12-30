@@ -749,7 +749,7 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
       onClick={()=>{dragged.current=false;const [x,y]=plotPosition(selected);setCamera(cameraAt(Math.max(homeZoom,1.4),x,y,width,height));}}>
       {ft('Center plot')}
     </button>}
-    {!placing && !brush && level(career)>=2 && <button type="button" onClick={onSeeds}
+    {!placing && !brush && !selectedYard && selectedBuildingSlot===null && level(career)>=2 && <button type="button" onClick={onSeeds}
       className="absolute bottom-2 right-2 min-h-11 rounded-xl bg-[#243c30] px-3 text-sm font-bold text-[#fff1c6] shadow-md">
       {ft('Seeds')} · {ft(CROPS[career.selected_crop])} ▾
     </button>}
@@ -1299,7 +1299,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <p className="text-xs font-bold text-[#536444]">{ft('Select a plot, then tap again to plant. Tap ripe crops to harvest.')}</p>
       </div>}
       <div ref={mapPanel} className="min-w-0"><FarmMap career={view} selected={mapSelected}
-        showPlotSelection={!guidePrimary || guidePlot>=0} guiding={guidePrimary && guide<5}
+        showPlotSelection={!buildPoint && !placement && !brush && buildingSlot===null && (!guidePrimary || guidePlot>=0)} guiding={guidePrimary && guide<5}
         selectedYard={buildPoint} placement={placement} brush={brush} brushPan={brushPan}
         onRover={openProgram}
         onMoveBuilding={beginMove}
@@ -1315,46 +1315,39 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         onBuilding={slot=>{if(!brush && !placement){setNotice('');setBuildPoint(null);setPreviewUpgrade(false);setBuildingSlot(slot);setSheet(null);}}}
         onYard={point=>{if(!save.conflict && save.available && !brush && !placement){setBuildPoint(point);setBuildingSlot(null);setSheet(null);setNotice('');}}}/></div>
       {buildPoint && !sheet && !placement && !brush && <section aria-label={ft('Build on selected spot')}
-        className="sticky bottom-2 z-[9] grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-md">
-        <div className="flex items-center justify-between gap-2"><div><h2 className="font-black">{ft('Build here')}</h2>
-          <p className="text-xs text-[#536444]">{ft('Preview a building on this spot.')}</p></div>
+        className="sticky bottom-2 z-[9] grid max-h-[52dvh] gap-2 overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-md">
+        <div className="flex items-center justify-between gap-2"><div><h2 className="font-black">{ft('Choose a building')}</h2>
+          <p className="text-xs text-[#536444]">{ft('Tap a building to preview it. Tap the yard to change the spot.')}</p></div>
           <button className={button} onClick={()=>setBuildPoint(null)}>{ft('Close')}</button></div>
         {(()=>{
           const unlocked=(Object.keys(BUILDINGS) as BuildingKind[]).filter(kind=>level(c)>=BUILDINGS[kind].level);
           const recommended=suggestedBuilding && unlocked.includes(suggestedBuilding) ? suggestedBuilding : unlocked[0];
-          const card=(kind:BuildingKind,featured=false)=>{
+          const ordered=recommended?[recommended,...unlocked.filter(k=>k!==recommended)]:unlocked;
+          const single=ordered.length===1;
+          return <div className="flex snap-x gap-2 overflow-x-auto pb-2">{ordered.map(kind=>{
             const spec=BUILDINGS[kind];
+            const featured=kind===recommended;
             return <button key={kind} type="button" disabled={save.conflict || !save.available}
               onClick={()=>beginPlacement({kind,paint:'original',modules:[],rotation:0})}
-              className={'flex min-h-16 items-center gap-3 rounded-xl border-2 p-2 text-left text-[#203829] disabled:opacity-45 '+
+              className={'shrink-0 snap-start gap-1 rounded-xl border-2 p-2 text-left text-[#203829] disabled:opacity-45 '+
+                (single?'flex w-full items-center gap-3 ':'grid w-36 content-start ')+
                 (featured?'border-[#829d62] bg-[#dce8bc]':'border-[#b9c99c] bg-[#e0e8c8]')}>
-              <svg viewBox="-45 -52 90 82" className="h-14 w-16 shrink-0 rounded-lg bg-[#cbdab4]" aria-hidden="true"><BuildingArt kind={kind}/></svg>
-              <span className="min-w-0 flex-1">
-                {featured && <span className="block text-xs font-bold text-[#536444]">{ft('Suggested for your farm')}</span>}
-                <strong className="block">{ft(spec.name)}</strong>
-                <span className="block text-xs text-[#536444]">{ft(BUILD_EFFECTS[kind][0])}</span>
+              <svg viewBox="-45 -52 90 82" className={'h-16 shrink-0 rounded-lg bg-[#cbdab4] '+(single?'w-16':'w-full')} aria-hidden="true"><BuildingArt kind={kind}/></svg>
+              <span className="grid min-w-0 gap-0.5">
+                {featured && <span className="text-xs font-bold text-[#536444]">{ft('Suggested')}</span>}
+                <strong className="text-sm">{ft(spec.name)}</strong>
+                <span className="text-xs text-[#536444]">{ft(BUILD_EFFECTS[kind][0])}</span>
+                <span className="text-sm font-bold">{spec.cost} {ft('coins')} →</span>
+                {c.coins<spec.cost && <span className="text-xs">{spec.cost-c.coins} {ft('more coins needed')}</span>}
               </span>
-              <span className="shrink-0 text-sm font-bold">{spec.cost} {ft('coins')} ›</span>
             </button>;
-          };
-          return <>
-            {recommended && card(recommended,true)}
-            {unlocked.length>1 && <details className="rounded-xl bg-[#e0e8c8] p-2">
-              <summary className="cursor-pointer text-sm font-bold">{ft('Other buildings')}</summary>
-              <div className="mt-2 grid gap-2 sm:grid-cols-2">{unlocked.filter(kind=>kind!==recommended).map(kind=>card(kind))}</div>
-            </details>}
-          </>;
+          })}</div>;
         })()}
-        {(Object.keys(BUILDINGS) as BuildingKind[]).some(kind=>level(c)<BUILDINGS[kind].level) &&
-          <details className="rounded-xl bg-[#e0e8c8] p-2">
-            <summary className="cursor-pointer text-sm font-bold">{ft('Unlock later')}</summary>
-            <div className="mt-2 grid gap-1">{(Object.keys(BUILDINGS) as BuildingKind[])
-              .filter(kind=>level(c)<BUILDINGS[kind].level).map(kind=><p key={kind} className="text-sm">
-                {ft(BUILDINGS[kind].name)} · Lv {BUILDINGS[kind].level}
-              </p>)}</div>
-          </details>}
         <YardDesignShelf plans={c.build_plans??[]} recent={recentDesigns} farmLevel={level(c)} coins={c.coins}
           disabled={save.conflict || !save.available} onSelect={design=>beginPlacement(design,design.name??'')}/>
+        <button type="button" className={button+' justify-self-start'} onClick={()=>setSheet('build')}>
+          {ft('Building catalog & upgrades')}
+        </button>
         {notice && <p role="status" className="text-sm text-[#536444]">{ft(notice)}</p>}
       </section>}
       {!sheet && !placement && !brush && !selectedBuilding && !guidePrimary && <details className="rounded-xl bg-[#e0e8c8] px-3 py-2 text-sm font-bold text-[#203829]">
@@ -1850,7 +1843,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         else if(destination==='build') {
           setBuildingSlot(null);
           setEditingPlan(null);
-          setSheet('build');
+          const full=view.buildings.length>=4+2*Number(c.yard_expansions??0);
+          const point=full?null:nearestYard(view.buildings,Number(c.yard_expansions??0)>0);
+          if(point && !save.conflict && save.available) {
+            setBuildPoint(point);setSheet(null);
+            window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));
+          } else setSheet('build');
         }
         else if(destination==='market') setSheet('market');
         else openStudio();
