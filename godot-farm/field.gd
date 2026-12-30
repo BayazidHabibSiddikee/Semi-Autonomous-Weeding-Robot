@@ -4373,6 +4373,7 @@ func _add_quick_blend_finish() -> void:
 			option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		option.pressed.connect(func() -> void:
 			blend_draft_process = str(process)
+			blend_process_custom = true
 			_refresh_blend_draft()
 		)
 		row.add_child(option)
@@ -4674,27 +4675,8 @@ func _fill_simple_product() -> void:
 	info.add_child(ingredients)
 	_add_blend_composition(info)
 	_add_blend_ingredients(true)
-	# Processing is part of making a product, so keep it beside the ingredients.
-	var process_row := HBoxContainer.new()
-	process_row.add_theme_constant_override("separation",6)
-	overlay_body.add_child(process_row)
-	for process in ["fresh","dried"]:
-		var process_quote: Dictionary = _blend_quote(blend_draft_mix,blend_draft_pack,str(process))
-		var choice := _button("Fresh blend" if process == "fresh" else "Mill / dry")
-		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		if blend_draft_process == process:
-			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		choice.disabled = process_quote.is_empty()
-		choice.tooltip_text = "Fresh blends need two different crops." if process == "fresh" else "Mill one crop or dry a mix."
-		choice.pressed.connect(func() -> void:
-			blend_draft_process = str(process)
-			blend_process_custom = true
-			blend_notice = ""
-			_refresh_blend_draft()
-		)
-		process_row.add_child(choice)
 	if _blend_draft_units() >= 2 and _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty():
-		overlay_body.add_child(_catalog_label("Add a second crop type for a fresh blend, or choose Mill / dry."))
+		overlay_body.add_child(_catalog_label("Add a second crop type or open Finish & label to choose Mill / dry."))
 	var options := HBoxContainer.new()
 	overlay_body.add_child(options)
 	var finish := _button("Hide finish" if blend_quick_finish_open else "Finish & label")
@@ -4716,7 +4698,8 @@ func _fill_simple_product() -> void:
 	if blend_quick_finish_open:
 		_add_quick_blend_finish()
 	var quote: Dictionary = _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process)
-	_add_product_market_preview(quote)
+	if blend_quick_finish_open:
+		_add_product_market_preview(quote)
 	if not is_instance_valid(blend_footer):
 		return
 	var limit := _blend_batch_limit(blend_draft_mix,blend_draft_pack,blend_draft_process)
@@ -4763,6 +4746,9 @@ func _fill_simple_product() -> void:
 		if buyer_match:
 			sale = int(career.blend_delivery_quote(quote,blend_run_count).net)
 		blend_footer.add_child(_catalog_label("%s ~%d coins · %ds per batch" % ["Buyer delivery" if buyer_match else "Sale",sale,int(quote.seconds)]))
+		if not blend_quick_finish_open:
+			var gain := int(quote.extra_value)
+			blend_footer.add_child(_catalog_label("%s%d coins per batch vs raw crops" % ["+" if gain >= 0 else "−",absi(gain)]))
 		make.text = "Make %s · %d coins" % ["product" if blend_run_count == 1 else "%d batches" % blend_run_count,int(quote.fee)*blend_run_count]
 		make.pressed.connect(_make_blend)
 	blend_footer.add_child(make)
