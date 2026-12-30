@@ -7566,6 +7566,13 @@ func _unhandled_input(event: InputEvent) -> void:
 						_drag_yard_to(drag.position)
 				elif drag.index == preview_touch and not build_kind.is_empty():
 					_preview_building_at(drag.position,true)
+				elif drag.index == touch_primary and touch_moved and not build_kind.is_empty():
+					# Start a placement drag anywhere on the farm, including beside
+					# a small preview that is hard to grab on a phone.
+					preview_touch = drag.index
+					preview_drag_offset = Vector3.ZERO
+					preview_drag_recorded = false
+					_preview_building_at(drag.position,true)
 				elif touch_moved and building_touch < 0 and build_kind.is_empty():
 					_pan_farm(previous,drag.position)
 		return
@@ -7608,6 +7615,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				pointer_last = motion.position
 				return
 			if dragging_preview and not build_kind.is_empty():
+				_preview_building_at(motion.position,true)
+				pointer_last = motion.position
+				return
+			if not build_kind.is_empty():
+				dragging_preview = true
+				preview_drag_offset = Vector3.ZERO
+				preview_drag_recorded = false
 				_preview_building_at(motion.position,true)
 				pointer_last = motion.position
 				return
@@ -8811,9 +8825,8 @@ func _fill_mobile_build_tray(column: Container) -> void:
 		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		picture.custom_minimum_size = Vector2(96,90)
-		picture.mouse_filter = Control.MOUSE_FILTER_STOP if unlocked else Control.MOUSE_FILTER_IGNORE
-		if unlocked:
-			picture.gui_input.connect(_yard_picture_input.bind(str(kind),picture))
+		# Let swipes over the thumbnail scroll the list on touch screens.
+		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row.add_child(picture)
 		var info := VBoxContainer.new()
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -8847,7 +8860,7 @@ func _fill_mobile_build_tray(column: Container) -> void:
 			actions.add_child(edit)
 		if unlocked and (first == null or kind == recommended):
 			first = place
-	column.add_child(_catalog_label("Scroll for more · Tap or drag to place"))
+	column.add_child(_catalog_label("Scroll for more · Tap Place, then drag on the farm"))
 	if first != null:
 		first.grab_focus()
 
