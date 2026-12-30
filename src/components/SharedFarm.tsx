@@ -1432,16 +1432,36 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             <button data-placement-confirm className={primary} disabled={!canConfirm} onClick={()=>confirm()}>{ft(moving?'Confirm move':`Build · ${cost} coins`)}</button></div>
           {!moving && !placementDesign && (()=>{
             const fitting:Record<BuildingKind,string>={irrigation:'tank',harvest:'conveyor',silo:'dryer',workshop:'mixer'};
-            const id=fitting[placement.kind], spec=BUILD_MODULES[placement.kind][id], fitted=placement.modules.includes(id);
-            const full=!fitted && placement.modules.length>=buildPartLimit(placement.kind);
-            return <div className="flex items-center gap-2 rounded-xl bg-[#e0e8c8] p-2">
-              <div className="min-w-0 flex-1"><strong className="block text-sm">{ft(spec.name)}</strong>
-                <span className="block text-xs text-[#536444]">{ft(spec.effect)}</span></div>
-              <button type="button" className={fitted?primary:button} aria-pressed={fitted} disabled={full || save.conflict || !save.available}
-                onClick={()=>togglePlacementFitting(id)}>
-                {fitted?'✓ '+ft('Fitted'):'+'+spec.cost+' '+ft('coins')}
-              </button>
-            </div>;
+            const id=fitting[placement.kind], spec=BUILD_MODULES[placement.kind][id];
+            const choices=[{name:'Basic',modules:[],detail:BUILD_EFFECTS[placement.kind][0]},
+              {name:'Fitted',modules:[id],detail:spec.effect}];
+            return <fieldset className="grid gap-1 rounded-xl bg-[#e0e8c8] p-2">
+              <legend className="px-1 text-sm font-black">{ft('Choose a design')}</legend>
+              <div className="grid grid-cols-2 gap-2">{choices.map(choice=>{
+                const active=choice.modules.length===placement.modules.length &&
+                  choice.modules.every(m=>placement.modules.includes(m));
+                const price=BUILDINGS[placement.kind].cost+choice.modules.reduce((sum,m)=>sum+BUILD_MODULES[placement.kind][m].cost,0);
+                return <button key={choice.name} type="button" aria-pressed={active} title={ft(choice.detail)}
+                  disabled={save.conflict || !save.available}
+                  className={'grid min-w-0 grid-cols-[3rem_1fr] items-center gap-1 rounded-xl border-2 p-1 text-left '+
+                    (active?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
+                  onClick={()=>{if(!active) updatePlacementDesign({modules:[...choice.modules]});}}>
+                  <svg viewBox="-48 -55 96 85" className="h-12 w-12" aria-hidden="true">
+                    <BuildingArt kind={placement.kind} paint={placement.paint} modules={choice.modules}/>
+                  </svg>
+                  <span className="min-w-0"><strong className="block text-sm">{ft(choice.name)}</strong>
+                    <span className="block text-xs">{price} {ft('coins')}</span></span>
+                </button>;
+              })}</div>
+              <div className="flex items-center gap-2">
+                <p role="status" className="min-w-0 flex-1 text-xs text-[#536444]">
+                  {placement.modules.length===0?ft(BUILD_EFFECTS[placement.kind][0]):
+                    placement.modules.map(m=>ft(BUILD_MODULES[placement.kind][m]?.effect??'')).join(' ')}
+                </p>
+                {designHistory.past.length>0 && <button type="button" className="min-h-10 rounded-lg bg-[#f5f0dc] px-2 text-xs font-bold"
+                  onClick={()=>stepDesign(false)}>{ft('Undo design')}</button>}
+              </div>
+            </fieldset>;
           })()}
           {placementOptions && !moving && <div className="flex flex-wrap gap-2">
             <button type="button" className={button} aria-expanded={placementTypesOpen}
@@ -1648,6 +1668,13 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           {buildingReady && <button className={button} disabled={save.conflict || !save.available}
             title={ft('You can also hold a building on the farm to move it.')}
             onClick={()=>beginMove()}>{ft('Move')}</button>}
+          {buildingReady && view.buildings.length<4+2*Number(c.yard_expansions??0) &&
+            <button className={button} disabled={save.conflict || !save.available}
+              onClick={()=>beginPlacement({kind:selectedBuilding.kind,paint:selectedBuilding.paint,
+                modules:[...selectedParts],rotation:selectedBuilding.rotation},selectedBuilding.name??'')}>
+              {ft('Build a copy')} · {BUILDINGS[selectedBuilding.kind].cost+
+                selectedParts.reduce((sum,id)=>sum+(BUILD_MODULES[selectedBuilding.kind][id]?.cost??0),0)} {ft('coins')}
+            </button>}
         </div>
         {previewUpgrade && selectedUpgrade && <section className="mt-2 grid gap-2 rounded-xl border border-[#a9bd83] bg-[#e0e8c8] p-3" aria-label={ft('Upgrade preview')}>
           <strong>{ft('Upgrade preview')} · Lv {selectedBuilding.level} → {selectedBuilding.level+1}</strong>
@@ -1702,16 +1729,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               <button className={button} disabled={save.conflict || !save.available}>{ft('Save name')}</button>
             </form>
           </details>
-        {selectedBuilding.level>0 && !(selectedBuilding.days_left??0) && <details className="mt-2">
-          <summary className="cursor-pointer text-sm font-bold text-[#536444]">{ft('Build another')}</summary>
-          <button className={button+' mt-2'} disabled={save.conflict || !save.available ||
-            view.buildings.length>=4+2*Number(c.yard_expansions??0)}
-            onClick={()=>beginPlacement({kind:selectedBuilding.kind,paint:selectedBuilding.paint,
-              modules:[...selectedParts],rotation:selectedBuilding.rotation},selectedBuilding.name??'')}>
-            {ft('Copy this design')} · {BUILDINGS[selectedBuilding.kind].cost+
-              selectedParts.reduce((sum,id)=>sum+(BUILD_MODULES[selectedBuilding.kind][id]?.cost??0),0)} {ft('coins')}
-          </button>
-        </details>}
           </div>
         </details>
         {notice && <p className="mt-1 text-sm" role="status">{ft(notice)}</p>}
