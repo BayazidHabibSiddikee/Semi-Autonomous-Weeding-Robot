@@ -433,6 +433,8 @@ var quick_move_index := 0
 var quick_remove_index := 0
 var quick_notice := ""
 var quick_rover_picker := false
+var rover_compare_open := false
+var rover_compare_id := 0
 var rover_picker_scroll := 0
 var blueprint_panel := false
 var blueprint_text := ""
@@ -17851,6 +17853,67 @@ func _rover_picker_summary(design: Dictionary) -> Dictionary:
 		status = "On farm" if same else "Farm copy differs"
 	return {"icon":icon,"tools":", ".join(tools),"status":status}
 
+## Compare saved designs without changing the active draft or deployed machine.
+func _rover_comparison_data(design: Dictionary) -> Dictionary:
+	var active := int(design.id) == career.active_design_id
+	var parts: Array = career.assembly if active else design.assembly
+	var blocks: Array = career.program if active else career.clean_program(design.get("program",Career.DEFAULT_PROGRAM))
+	var mode := career.controller if active else str(design.get("controller","steady"))
+	var profile: Dictionary = career.rover_profile(parts,mode)
+	var sensor: String = career.program_sensor(parts,blocks,career.weather_for_day(career.day))
+	var summary := _rover_picker_summary(design)
+	return {"name":str(design.name),"status":str(summary.status),"tools":str(summary.tools),
+		"mass":"%.1f kg" % float(profile.mass),
+		"speed":"%.2f m/s" % float(profile.work_speed),
+		"grip":"%.2f" % float(profile.grip),
+		"load":"%.1f / %.1f kg" % [float(profile.payload),float(profile.capacity)],
+		"scan":sensor.capitalize() if not sensor.is_empty() else "Out of range",
+		"balance":"Stable" if bool(profile.stable) and not bool(profile.overloaded) else "Needs work"}
+
+func _fill_rover_comparison() -> void:
+	var reference: Dictionary = {}
+	var candidate: Dictionary = {}
+	for design in career.designs:
+		if int(design.id) == career.active_design_id:
+			reference = design
+		elif int(design.id) == rover_compare_id:
+			candidate = design
+	if reference.is_empty() or candidate.is_empty():
+		return
+	var left := _rover_comparison_data(reference)
+	var right := _rover_comparison_data(candidate)
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation",8)
+	grid.add_theme_constant_override("v_separation",4)
+	workshop_controls.add_child(grid)
+	for heading in ["Metric",str(left.name),str(right.name)]:
+		var label := _catalog_label(heading)
+		label.add_theme_font_size_override("font_size",14)
+		label.custom_minimum_size.x = 70
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_child(label)
+	for metric in [["Mass","mass"],["Work speed","speed"],["Grip","grip"],["Payload","load"],["Scan today","scan"],["Balance","balance"]]:
+		for value in [str(metric[0]),str(left[metric[1]]),str(right[metric[1]])]:
+			var label := _catalog_label(value)
+			label.add_theme_font_size_override("font_size",14)
+			label.custom_minimum_size.x = 70
+			label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			grid.add_child(label)
+	workshop_controls.add_child(_catalog_label("Tools · %s / %s" % [
+		str(left.tools) if not str(left.tools).is_empty() else "None",
+		str(right.tools) if not str(right.tools).is_empty() else "None"]))
+	var use := _button("Select %s" % str(candidate.name))
+	use.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	use.pressed.connect(func() -> void:
+		career.select_design(int(candidate.id))
+		career.save_game()
+		rover_compare_open = false
+		_fill_workshop()
+	)
+	workshop_controls.add_child(use)
+
 func _fill_quick_rover_picker() -> void:
 	if blueprint_panel:
 		_fill_blueprints()
@@ -17862,7 +17925,21 @@ func _fill_quick_rover_picker() -> void:
 	title.add_theme_font_size_override("font_size",22)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	workshop_controls.add_child(title)
-	workshop_controls.add_child(_catalog_label("Select a card to inspect its 3D design."))
+	if career.designs.size() > 1:
+		var compare := _button("Close comparison" if rover_compare_open else "Compare designs")
+		compare.pressed.connect(func() -> void:
+			rover_compare_open = not rover_compare_open
+			if rover_compare_open:
+				for design in career.designs:
+					if int(design.id) != career.active_design_id:
+						rover_compare_id = int(design.id)
+						break
+			_fill_workshop()
+		)
+		workshop_controls.add_child(compare)
+	else:
+		rover_compare_open = false
+	workshop_controls.add_child(_catalog_label("Choose a second design to compare with the active draft." if rover_compare_open else "Select a card to inspect its 3D design."))
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.custom_minimum_size.y = minf(210.0,ceilf(float(career.designs.size())/2.0)*72.0)
@@ -17887,17 +17964,24 @@ func _fill_quick_rover_picker() -> void:
 		if not str(summary.icon).is_empty():
 			card.icon = load("res://assets/rover-%s.png" % summary.icon) as Texture2D
 			card.add_theme_constant_override("icon_max_width",38)
-		if id == career.active_design_id:
+		if (rover_compare_open and id == rover_compare_id) or (not rover_compare_open and id == career.active_design_id):
 			card.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 			selected_card = card
+		card.disabled = rover_compare_open and id == career.active_design_id
 		card.pressed.connect(func() -> void:
 			rover_picker_scroll = scroll.scroll_vertical
-			career.select_design(id)
-			career.save_game()
+			if rover_compare_open:
+				rover_compare_id = id
+			else:
+				career.select_design(id)
+				career.save_game()
 			_fill_workshop()
 		)
 		cards.add_child(card)
 	_restore_rover_picker_scroll.call_deferred(scroll,rover_picker_scroll,selected_card)
+	if rover_compare_open:
+		_fill_rover_comparison()
+		return
 	var verified: bool = career.can_deploy()
 	var matches: bool = verified and career.deployment_matches()
 	var full: bool = not career.active_design_id in career.fleet_ids and career.fleet_ids.size() >= Career.MAX_FLEET
