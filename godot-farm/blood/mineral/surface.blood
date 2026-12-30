@@ -1,4 +1,4 @@
 // Art direction for mineral surfaces; values are percentages.
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out("{\"concrete_roughness\":92,\"plaster_roughness\":94,\"concrete_relief\":65,\"plaster_relief\":40,\"galvanized_roughness\":46,\"galvanized_metal\":72,\"galvanized_relief\":28,\"silo_ribs\":14,\"silo_rib_depth_mm\":9}\n")?
+    std.sys.Stdio.write_out("{\"concrete_roughness\":92,\"plaster_roughness\":94,\"concrete_relief\":65,\"plaster_relief\":40,\"galvanized_roughness\":46,\"galvanized_metal\":72,\"galvanized_relief\":28,\"silo_ribs\":14,\"silo_rib_depth_mm\":9,\"gutter_width_mm\":85,\"downpipe_width_mm\":45,\"post_shoe_width_mm\":170}\n")?
 }

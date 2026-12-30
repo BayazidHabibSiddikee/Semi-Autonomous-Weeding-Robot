@@ -228,8 +228,8 @@ static func create(kind: String, finish: String = "original", level: int = 1) ->
 	var root := Node3D.new()
 	var concrete := Models.mineral_surface(Color("#8e9183"))
 	var wood := Models.surface(Models.material(Color.WHITE,0.86),"timber-albedo.png","wood-normal.png",0.55)
-	var trim := Models.material(Color("#60482e"),0.88)
-	var steel := Models.material(Color("#89999a"),0.48,0.65)
+	var trim := Models.surface(Models.material(Color("#b6a18a"),0.88),"timber-albedo.png","wood-normal.png",0.55)
+	var steel := Models.galvanized_surface(Color("#89999a"))
 	var roof := Models.surface(Models.material(Color.WHITE,0.66,0.18),"roof-red-albedo.png","roof-normal.png",0.4)
 	var blue := Models.material(Color("#487e88"),0.52,0.4)
 	var finishes := {"leaf":Color("#668353"),"ochre":Color("#bf913d"),"clay":Color("#a3452d"),"slate":Color("#566c78")}
@@ -375,6 +375,10 @@ static func _fitting(tool: SurfaceTool, unit: BoxMesh, size: Vector3, at: Vector
 	tool.append_from(unit,0,Transform3D(basis,at))
 
 static func _add_details(root: Node3D, kind: String, trim: Material, steel: Material, roof: Material) -> void:
+	var profile := Models.mineral_values()
+	var gutter_width := clampf(float(profile.get("gutter_width_mm",85))/1000.0,0.05,0.12)
+	var pipe_width := clampf(float(profile.get("downpipe_width_mm",45))/1000.0,0.025,0.07)
+	var shoe_width := clampf(float(profile.get("post_shoe_width_mm",170))/1000.0,0.12,0.22)
 	var unit := BoxMesh.new()
 	var framing := SurfaceTool.new()
 	var metal := SurfaceTool.new()
@@ -385,6 +389,11 @@ static func _add_details(root: Node3D, kind: String, trim: Material, steel: Mate
 		"harvest":
 			# Raised siding rails and diagonal braces frame the open entrance.
 			for side in [-1,1]:
+				# Rain channels run beneath both eaves and drain at the back.
+				_fitting(metal,unit,Vector3(gutter_width,pipe_width,1.68),Vector3(side*0.85,1.06,0))
+				_fitting(metal,unit,Vector3(0.018,0.065,1.68),Vector3(side*0.89,1.08,0))
+				_fitting(metal,unit,Vector3(pipe_width,0.86,pipe_width),Vector3(side*0.85,0.61,-0.75))
+				_fitting(metal,unit,Vector3(0.045,0.045,0.17),Vector3(side*0.85,0.20,-0.81))
 				for y in [0.28,0.98]:
 					_fitting(framing,unit,Vector3(0.07,0.07,1.38),Vector3(side*0.80,y,0))
 				_fitting(framing,unit,Vector3(0.08,0.76,0.07),Vector3(side*0.73,0.64,0.70))
@@ -407,6 +416,16 @@ static func _add_details(root: Node3D, kind: String, trim: Material, steel: Mate
 			_fitting(metal,unit,Vector3(0.12,0.12,0.27),Vector3(0.35,0.26,0.22))
 			_fitting(framing,unit,Vector3(0.19,0.04,0.11),Vector3(-0.38,0.61,0.21))
 		"workshop":
+			# The shed roof falls toward its left edge. The channel, outlet and
+			# downpipe follow that edge; post shoes bolt the frame to the slab.
+			_fitting(metal,unit,Vector3(gutter_width,pipe_width,1.84),Vector3(-0.98,1.28,0))
+			_fitting(metal,unit,Vector3(0.018,0.07,1.84),Vector3(-1.02,1.30,0))
+			_fitting(metal,unit,Vector3(pipe_width,1.06,pipe_width),Vector3(-0.91,0.72,-0.68))
+			_fitting(metal,unit,Vector3(0.18,0.045,0.045),Vector3(-0.98,0.20,-0.68))
+			for x in [-0.78,0.78]:
+				for z in [-0.66,0.66]:
+					_fitting(metal,unit,Vector3(shoe_width,0.035,shoe_width),Vector3(x,0.12,z))
+					_fitting(metal,unit,Vector3(0.105,0.13,0.105),Vector3(x,0.18,z))
 			for i in range(8):
 				_fitting(seams,unit,Vector3(1.94,0.025,0.026),Vector3(0,1.505,-0.80+i*0.23),0.10)
 			for z in [-0.66,0.66]:
