@@ -525,7 +525,7 @@ var guided_slots: Array[Vector2i] = []
 var guided_index := 0
 var guided_category := ""
 var guided_position_options := false
-var socket_tap_place := true
+var socket_tap_place := false
 var rover_drag_pointer := -1
 var rover_drag_start := Vector2.ZERO
 var rover_drag_category := ""
@@ -16507,7 +16507,9 @@ func _refresh_model_preview() -> void:
 		extent = maxf(extent,Vector2(at.x,at.z).length()+0.12)
 	if is_instance_valid(preview_camera):
 		# Leave room around socket markers while rotating the assembly.
-		var fit_scale := 2.35 if guided and not guided_slots.is_empty() and not program_editing else 1.8
+		var fit_scale := 1.65
+		if guided and not guided_slots.is_empty() and not program_editing:
+			fit_scale = 2.35 if socket_tap_place or guided_position_options else 1.65
 		preview_camera.size = maxf(1.15 if show_rover_balance and not program_editing else 0.72,extent*fit_scale)
 	preview_pivot.rotation.y = preview_angle
 	preview_view.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -18079,20 +18081,32 @@ func _fill_quick_builder() -> void:
 	steps.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	step_parent.add_child(steps)
 	var step_index := 4 if finished else ["frame","drive","sensor","tool"].find(category)
+	var step_names := ["Frame","Wheels","Sensor","Tool"]
 	for i in range(4):
-		var segment := ColorRect.new()
-		segment.color = Color("#4b985b") if i < step_index else (Color("#edc45e") if i == step_index else Color("#cbd4bb"))
-		segment.custom_minimum_size.y = 5
-		segment.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		segment.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		steps.add_child(segment)
+		var chip := PanelContainer.new()
+		chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var chip_style := _style(Color("#c5ddad") if i < step_index else (Color("#edc45e") if i == step_index else Color("#e1e5d2")),8)
+		chip_style.content_margin_left = 3
+		chip_style.content_margin_right = 3
+		chip_style.content_margin_top = 4
+		chip_style.content_margin_bottom = 4
+		chip.add_theme_stylebox_override("panel",chip_style)
+		steps.add_child(chip)
+		var caption := Label.new()
+		caption.text = ("✓ " if i < step_index else "") + step_names[i]
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		caption.add_theme_font_size_override("font_size",13 if portrait else 16)
+		caption.add_theme_color_override("font_color",Color("#203829"))
+		caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		chip.add_child(caption)
 	var help := Label.new()
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.add_theme_color_override("font_color",Color("#536444"))
-	help.text = "Run a drive test to verify the design." if finished else ("Tap a socket to preview its price, then attach below." if socket_tap_place else "Select a socket, then use Attach below.")
+	help.text = "Run a drive test to verify the design." if finished else ("Tap a socket to preview its price, then attach below." if socket_tap_place else "Choose a part below. Its suggested position is shown on the rover.")
 	workshop_controls.add_child(help)
 	if career.assembly.is_empty():
-		help.text = "Attach the selected frame, or tap a socket on the model."
+		help.text = "Attach the selected frame to start your rover." if not socket_tap_place else "Attach the frame, or tap a socket on the model."
 
 	if ready and guided_stats_open:
 		var profile: Dictionary = career.rover_profile(career.assembly,career.controller)
