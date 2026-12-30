@@ -500,6 +500,8 @@ var blend_job_labels: Array[Label] = []
 var catalog_open := false
 var catalog_hub := false
 var catalog_hub_catalog := false
+var build_choice_kind := ""
+var build_choice_index := 0
 var project_tags: Dictionary = {}
 var project_bars: Dictionary = {}
 var project_bar_track: QuadMesh
@@ -7580,6 +7582,9 @@ func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1, from_world
 	overlay.anchor_bottom = 0.90
 	catalog_open = true
 	catalog_hub = hub
+	if hub:
+		build_choice_kind = ""
+		build_choice_index = 0
 	catalog_hub_catalog = false
 	catalog_focus = focus_slot
 	catalog_tools_open = false
@@ -7892,7 +7897,7 @@ func _preview_catalog_building(kind: String) -> void:
 
 func _fill_build_landing() -> void:
 	if catalog_hub and not catalog_hub_catalog:
-		overlay.anchor_bottom = 0.52 if portrait else 0.60
+		overlay.anchor_bottom = 0.76 if portrait else 0.72
 		_fill_build_choices()
 		return
 	if catalog_hub:
@@ -7994,9 +7999,15 @@ func _fill_build_choices() -> void:
 		overlay_body.add_child(_catalog_label("Your yard is full. Open the catalog to manage buildings or expand."))
 	else:
 		var kind := _recommended_building()
+		if build_choice_kind != kind:
+			build_choice_kind = kind
+			build_choice_index = 0
 		var spec: Dictionary = Career.BUILDINGS[kind]
 		var point := _catalog_build_position(slot)
-		var plan := _starter_build_plan(kind)
+		var recipes := _building_recipes(kind)
+		build_choice_index = clampi(build_choice_index,0,recipes.size()-1)
+		var recipe: Dictionary = recipes[build_choice_index]
+		var plan := {"kind":kind,"modules":recipe.modules.duplicate(),"paint":"original","rotation":0}
 		var total: int = career.building_quote(kind,plan.modules)
 		var card := PanelContainer.new()
 		var style := _style(Color("#dce7c7"),14)
@@ -8023,9 +8034,30 @@ func _fill_build_choices() -> void:
 		title.add_theme_color_override("font_color",Color("#203829"))
 		info.add_child(title)
 		info.add_child(_catalog_label(str(spec.effect)))
-		if not plan.modules.is_empty():
-			var fitting: Dictionary = Career.BUILD_MODULES[kind][plan.modules[0]]
-			info.add_child(_catalog_label("Includes: " + str(fitting.name)))
+		var designs := HFlowContainer.new()
+		designs.add_theme_constant_override("h_separation",6)
+		designs.add_theme_constant_override("v_separation",6)
+		overlay_body.add_child(designs)
+		for i in range(recipes.size()):
+			var option: Dictionary = recipes[i]
+			var pick := _button(str(option.name))
+			pick.name = "BuildChoice%d" % i
+			_compact_button(pick)
+			pick.toggle_mode = true
+			pick.button_pressed = i == build_choice_index
+			pick.tooltip_text = "%d coins" % career.building_quote(kind,option.modules)
+			pick.pressed.connect(func() -> void:
+				build_choice_index = i
+				_fill_build_catalog()
+				var selected_choice := overlay_body.find_child("BuildChoice%d" % i,true,false) as Button
+				if selected_choice != null:
+					selected_choice.grab_focus()
+			)
+			designs.add_child(pick)
+		var effects: Array[String] = []
+		for module in plan.modules:
+			effects.append(str(Career.BUILD_MODULES[kind][module].effect))
+		overlay_body.add_child(_catalog_label(" ".join(effects) if not effects.is_empty() else "Basic building · no extra fittings."))
 		var place := _button("Place · %d coins" % total)
 		place.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		place.disabled = not career.yard_position_valid(point,0)
@@ -8035,13 +8067,18 @@ func _fill_build_choices() -> void:
 			place.text = "Preview · builders busy"
 		place.pressed.connect(func() -> void:
 			_close_workshop()
-			# Show the live design controls at the suggested clear spot.
-			_start_placement(kind,false,-1,slot,plan,point,true,false)
+			_start_placement(kind,false,-1,slot,plan,point,false,false)
 		)
 		overlay_body.add_child(place)
 		if not place.disabled:
 			primary = place
-	var browse := _button("Other buildings & yard tools")
+		var customize := _button("Customize this design")
+		customize.pressed.connect(func() -> void:
+			_close_workshop()
+			_start_placement(kind,false,-1,slot,plan,point,true,false)
+		)
+		overlay_body.add_child(customize)
+	var browse := _button("Choose another building")
 	browse.pressed.connect(func() -> void:
 		catalog_hub_catalog = true
 		_fill_build_catalog()
