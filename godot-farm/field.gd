@@ -2966,7 +2966,7 @@ func _queue_level_notice(ranks: Array[int]) -> void:
 	var kind := _building_unlock(latest)
 	if not kind.is_empty():
 		level_notice_label.text = "Level %d · %s" % [latest,Career.BUILDINGS[kind].name]
-	level_notice_action.text = "Design" if not kind.is_empty() else ("Find land" if land_ready else "Goals")
+	level_notice_action.text = "Place" if not kind.is_empty() else ("Find land" if land_ready else "Goals")
 	level_notice_action.icon = HUD_BUILD if not kind.is_empty() else null
 	level_notice_action.tooltip_text = "Open the next farm action"
 	level_notice_time = 8.0
@@ -2978,16 +2978,7 @@ func _use_level_notice(rank: int = -1) -> void:
 	level_notice.hide()
 	var kind := _building_unlock(latest)
 	if not kind.is_empty():
-		var slot := _first_free_build_slot()
-		if slot >= 0:
-			var point := career.available_yard_position(career.yard_center(slot),0)
-			if career.yard_position_valid(point,0):
-				_open_build_catalog(-1,-1,false,point,true)
-				if catalog_open:
-					build_choice_selected = kind
-					_fill_build_catalog()
-				return
-		_open_build_catalog(-1,-1,false,null,true)
+		_preview_new_building(kind)
 	else:
 		var next := _next_locked()
 		if next >= 0 and career.level() >= Career.PLOT_LEVELS[next]:
@@ -3025,7 +3016,7 @@ func _open_level_unlocks() -> void:
 	var next := _next_locked()
 	var land_ready: bool = next >= 0 and career.level() >= int(Career.PLOT_LEVELS[next])
 	var kind := _building_unlock(latest)
-	var build := _button("Design %s" % Career.BUILDINGS[kind].name if not kind.is_empty() else ("Find next land" if land_ready else "Farm goals"))
+	var build := _button("Place %s" % Career.BUILDINGS[kind].name if not kind.is_empty() else ("Find next land" if land_ready else "Farm goals"))
 	build.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	build.pressed.connect(func() -> void:
 		_close_workshop()
@@ -6092,7 +6083,7 @@ func _update_hud(note: String = "") -> void:
 			lesson_button.tooltip_text = "Turn your harvested crops into your first product"
 		else:
 			var goal := _next_farm_goal()
-			var labels := {"level":"Level up","market":"Market","build":"Manage yard","workshop":"Design workshop",
+			var labels := {"level":"Level up","market":"Market","build":"Manage yard","workshop":"Place workshop",
 				"blend":"Make product","seeds":"Choose seeds","rover":"Rover studio","project":"View workshop","field":"Find farm work","batches":"Product batches"}
 			lesson_button.text = str(goal.button) if str(goal.action) in ["construct","land"] else str(labels.get(str(goal.action),"Next goal"))
 			lesson_button.tooltip_text = str(goal.detail)
@@ -12251,7 +12242,7 @@ func _next_farm_goal() -> Dictionary:
 			return {"action":"build","button":"Manage yard","detail":"Make room for a produce workshop in the yard."}
 		if career.coins < int(Career.BUILDINGS.workshop.cost):
 			return {"action":"market" if career.crates > 0 else "field","button":"Sell crops" if career.crates > 0 else "Return to field","detail":"Earn coins for your first workshop."}
-		return {"action":"workshop","button":"Design workshop","detail":"Design a workshop to make your own crop products."}
+		return {"action":"workshop","button":"Place workshop","detail":"Place a workshop to make your own crop products."}
 	if career.ready_blend_batches() > 0 or not career.blend_lots.is_empty():
 		return {"action":"batches","button":"Collect or sell products","detail":"Collect finished batches and sell products for coins."}
 	if not career.first_blend_started:
@@ -12281,6 +12272,25 @@ func _next_farm_goal() -> Dictionary:
 		return {"action":"field","button":"Return to field","detail":"Grow more crops toward the next level."}
 	return {"action":"build","button":"Open build choices","detail":"Expand your farm and refine your buildings."}
 
+## Open the placement preview directly; players can change fittings with Design
+## before confirming the cost and location.
+func _preview_new_building(kind: String) -> void:
+	if not Career.BUILDINGS.has(kind):
+		_open_build_hub()
+		return
+	var slot := _first_free_build_slot()
+	if slot < 0:
+		if career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
+			_open_yard_expansion()
+		else:
+			_open_build_hub()
+		return
+	var point: Vector2 = career.available_yard_position(career.yard_center(slot),0)
+	if not career.yard_position_valid(point,0):
+		_open_build_hub()
+		return
+	_start_placement(kind,false,-1,slot,_starter_build_plan(kind),point,false,false)
+
 func _go_to_farm_goal(action_id: String) -> void:
 	match action_id:
 		"level": _level_up()
@@ -12288,28 +12298,17 @@ func _go_to_farm_goal(action_id: String) -> void:
 		"build": _open_build_hub()
 		"construct":
 			var kind := _next_expansion_kind()
-			var slot := _first_free_build_slot()
-			if kind.is_empty() or slot < 0:
+			if kind.is_empty():
 				_open_build_hub()
-				return
-			var point: Vector2 = career.available_yard_position(career.yard_center(slot),0)
-			if career.yard_position_valid(point,0):
-				_start_placement(kind,false,-1,slot,_starter_build_plan(kind),point,true,false)
 			else:
-				_open_yard_expansion()
+				_preview_new_building(kind)
 		"land":
 			var slot := _next_locked()
 			if slot >= 0:
 				_select_plot(slot)
 				_refresh()
 		"workshop":
-			var slot := _first_free_build_slot()
-			if slot >= 0:
-				var point: Vector2 = career.available_yard_position(career.yard_center(slot),0)
-				if career.yard_position_valid(point,0):
-					_start_placement("workshop",false,-1,slot,{},point,true)
-				else:
-					_open_yard_expansion()
+			_preview_new_building("workshop")
 		"blend": _open_blend_workshop()
 		"batches":
 			_open_blend_workshop()
