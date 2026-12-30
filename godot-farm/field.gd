@@ -103,6 +103,8 @@ var yard_palette_expanded := false
 var yard_chosen_kind := ""
 var tray_build_choice := ""
 var tray_compact := false
+var tray_palette_open := false
+var tray_palette_button: Button
 var tray_drafts: Dictionary = {}
 var tray_fold_button: Button
 var tray_library_button: Button
@@ -11343,6 +11345,8 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "") -> void
 	tray_build_choice = ""
 	tray_drafts.clear()
 	tray_compact = false
+	tray_palette_open = false
+	tray_palette_button = null
 	tray_fittings.clear()
 	tray_mount_selected = -1
 	tray_fit_undo.clear()
@@ -11356,6 +11360,7 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "") -> void
 	tray_design_open = false
 	tray_last_project_slot = -1
 	tray_reviewing_project = false
+	var recovering := not tray_recovery_plan.is_empty()
 	if not designs and not tray_recovery_plan.is_empty():
 		tray_build_choice = str(tray_recovery_plan.kind)
 		for fitting in tray_recovery_plan.modules:
@@ -11387,6 +11392,15 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "") -> void
 			tray_build_choice = preferred_kind
 		else:
 			tray_build_choice = _recommended_building()
+	# On phones, browse the building types as a visual grid before placing.
+	# A requested building or a selected yard spot still opens its preview.
+	if portrait and not designs and preferred_kind.is_empty() and selected_yard_slot < 0 and not recovering:
+		var unlocked := 0
+		for kind in Career.BUILD_KINDS:
+			if career.level() >= int(Career.BUILDINGS[kind].level):
+				unlocked += 1
+		tray_palette_open = unlocked > 1
+		tray_can_place = not tray_palette_open
 	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	panel.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
 	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
@@ -11413,6 +11427,12 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "") -> void
 	title.add_theme_font_size_override("font_size",24)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	header.add_child(title)
+	if not designs and portrait and career.level() >= 3:
+		tray_palette_button = _button("Types")
+		_compact_button(tray_palette_button)
+		tray_palette_button.tooltip_text = "Browse all building types"
+		tray_palette_button.pressed.connect(_open_tray_palette)
+		header.add_child(tray_palette_button)
 	if not designs and career.level() >= 2 and portrait:
 		tray_fold_button = _button("Map")
 		_compact_button(tray_fold_button)
@@ -11952,6 +11972,57 @@ func _undo_last_tray_build(content: Container) -> void:
 		_refresh(note)
 	_resume_tray_build(content)
 
+## Browse building types without committing a placement or spending coins.
+func _open_tray_palette() -> void:
+	if not is_instance_valid(tray_mobile_content):
+		return
+	tray_palette_open = true
+	tray_can_place = false
+	tray_compact = false
+	tray_design_open = false
+	tray_look_open = false
+	_clear_tray_build_preview()
+	_fill_mobile_build_choices.call_deferred(tray_mobile_content)
+
+func _pick_tray_palette(kind: String) -> void:
+	if not tray_palette_open or career.level() < int(Career.BUILDINGS[kind].level):
+		return
+	if kind != tray_build_choice:
+		_set_tray_build_kind(kind)
+	tray_palette_open = false
+	tray_can_place = true
+	_update_tray_build_preview(true)
+	_fill_mobile_build_choices.call_deferred(tray_mobile_content)
+
+func _fill_tray_palette(content: Container) -> void:
+	content.add_child(_catalog_label("Choose a building to preview on your farm."))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation",6)
+	grid.add_theme_constant_override("v_separation",6)
+	content.add_child(grid)
+	var names := {"workshop":"Workshop","irrigation":"Irrigation","harvest":"Harvester","silo":"Silo","nursery":"Nursery"}
+	var uses := {"workshop":"Make products","irrigation":"Water plots","harvest":"Harvest crops","silo":"Sell bonus","nursery":"Seed savings"}
+	for kind in Career.BUILD_KINDS:
+		var spec: Dictionary = Career.BUILDINGS[kind]
+		var unlocked := career.level() >= int(spec.level)
+		var card := _button("%s\n%s\n%s" % [names[kind],uses[kind],"%d coins" % int(spec.cost) if unlocked else "Lv %d" % int(spec.level)])
+		_compact_button(card)
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		card.add_theme_font_size_override("font_size",16)
+		card.icon = load("res://assets/build-%s.png" % kind) as Texture2D
+		card.add_theme_constant_override("icon_max_width",48)
+		card.add_theme_constant_override("h_separation",5)
+		card.custom_minimum_size.y = 74
+		card.disabled = not unlocked
+		card.accessibility_name = "%s · %s" % [str(spec.name),str(spec.effect)]
+		card.tooltip_text = str(spec.effect)
+		if kind == tray_build_choice and unlocked:
+			card.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+		card.pressed.connect(_pick_tray_palette.bind(str(kind)))
+		grid.add_child(card)
+
 func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!") -> void:
 	_clear(content)
 	if tray_reviewing_project:
@@ -11983,7 +12054,17 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 			available.append(str(kind))
 	if available.is_empty():
 		return
+	if is_instance_valid(tray_palette_button):
+		tray_palette_button.visible = not tray_palette_open and not tray_design_open and not tray_compact
+	if tray_palette_open:
+		if is_instance_valid(tray_fold_button):
+			tray_fold_button.hide()
+		if is_instance_valid(build_tray_panel):
+			build_tray_panel.offset_top = -390 - (60 if can_undo else 0)
+		_fill_tray_palette(content)
+		return
 	if is_instance_valid(tray_fold_button):
+		tray_fold_button.show()
 		tray_fold_button.text = "Buildings" if tray_compact else "View farm"
 	if is_instance_valid(tray_library_button):
 		tray_library_button.text = "My designs"
@@ -12009,7 +12090,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	var tabs: HBoxContainer
 	var mobile_catalog: ScrollContainer
 	var selected_tile: Control
-	if available.size() > 1:
+	if available.size() > 1 and not portrait:
 		tabs = HBoxContainer.new()
 		tabs.add_theme_constant_override("separation",6)
 		if portrait and not tray_design_open:
@@ -12023,7 +12104,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 			mobile_catalog.add_child(tabs)
 		else:
 			content.add_child(tabs)
-	for kind in (available if available.size() > 1 else []):
+	for kind in (available if available.size() > 1 and not portrait else []):
 		var tile := VBoxContainer.new()
 		if mobile_catalog != null:
 			tile.custom_minimum_size.x = 100
