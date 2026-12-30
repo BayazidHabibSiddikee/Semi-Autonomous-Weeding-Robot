@@ -427,6 +427,7 @@ var blend_run_count := 1
 var blend_options_open := false
 var blend_customize_open := false
 var blend_quick_finish_open := false
+var blend_finish_anchor: Control
 var blend_mix_open := false
 var blend_design_open := false
 var blend_choices_open := false
@@ -3641,6 +3642,16 @@ func _refresh_blend_draft(crop: int = -1, adding: bool = true) -> void:
 	if is_instance_valid(scroll) and is_instance_valid(overlay_body) and overlay_body.get_parent() == scroll:
 		scroll.scroll_vertical = previous
 
+## Opening Finish on a phone should reveal the choices immediately.
+func _scroll_to_blend_finish() -> void:
+	var anchor := blend_finish_anchor
+	await get_tree().process_frame
+	if not is_instance_valid(anchor) or not is_instance_valid(overlay_body):
+		return
+	var scroll := overlay_body.get_parent() as ScrollContainer
+	if is_instance_valid(scroll):
+		scroll.scroll_vertical = maxi(0,scroll.scroll_vertical + int(anchor.global_position.y-scroll.global_position.y) - 8)
+
 func _add_blend_ingredients(compact: bool = false) -> void:
 	if compact:
 		var heading := HBoxContainer.new()
@@ -3648,6 +3659,21 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 		var count := _catalog_label("Ingredients · %d/%d crates" % [_blend_draft_units(),Career.MAX_BLEND_UNITS])
 		count.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		heading.add_child(count)
+		var suggestion := _best_available_blend_idea()
+		var suggest := _button("Suggest")
+		_compact_button(suggest)
+		suggest.tooltip_text = "Suggest a two-crate recipe using available crops and coins."
+		suggest.disabled = suggestion.is_empty() or (suggestion.mix == blend_draft_mix and str(suggestion.process) == blend_draft_process)
+		suggest.pressed.connect(func() -> void:
+			if suggestion.is_empty():
+				return
+			blend_draft_mix = suggestion.mix.duplicate()
+			blend_draft_process = str(suggestion.process)
+			_update_blend_auto_name()
+			blend_notice = ""
+			_refresh_blend_draft()
+		)
+		heading.add_child(suggest)
 		if _blend_draft_units() > 0:
 			var clear := _button("Clear mix")
 			_compact_button(clear)
@@ -3730,6 +3756,14 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 		controls.add_child(more)
 		_picture_selects(picture,more)
 
+## Rank only recipes that can be produced with the current stock and coins.
+func _best_available_blend_idea() -> Dictionary:
+	for idea in _quick_blend_ideas():
+		var quote: Dictionary = career.blend_quote(idea.mix,blend_draft_pack,str(idea.process))
+		if not quote.is_empty() and int(quote.fee) <= career.coins:
+			return idea
+	return {}
+
 ## Each segment represents one crate in the recipe, using the jar's pigments.
 func _add_blend_composition(parent: Container) -> void:
 	var colors := [Color("#cc4931"),Color("#779c3c"),Color("#dbab3b")]
@@ -3751,11 +3785,18 @@ func _add_blend_composition(parent: Container) -> void:
 
 ## Packaging and processing are available from the simple product view.
 func _add_quick_blend_finish() -> void:
+	var heading := _catalog_label("Processing · cost per batch")
+	blend_finish_anchor = heading
+	overlay_body.add_child(heading)
 	var row := HBoxContainer.new()
 	overlay_body.add_child(row)
 	for process in ["fresh","dried"]:
-		var option := _button("Fresh" if process == "fresh" else "Mill / dry")
+		var quote: Dictionary = career.blend_quote(blend_draft_mix,blend_draft_pack,str(process))
+		var name_text := "Fresh blend" if process == "fresh" else "Mill / dry"
+		var cost_text := "\n%d coins" % int(quote.fee) if not quote.is_empty() else ("\nNeeds 2 crop types" if process == "fresh" else "\nAdd 2 crates")
+		var option := _button(name_text + cost_text)
 		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		option.tooltip_text = "Fresh blends use two crop types." if process == "fresh" else "Mill one crop type or dry a blend."
 		if blend_draft_process == process:
 			option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		option.pressed.connect(func() -> void:
@@ -3763,10 +3804,13 @@ func _add_quick_blend_finish() -> void:
 			_refresh_blend_draft()
 		)
 		row.add_child(option)
+	overlay_body.add_child(_catalog_label("Packaging · estimated sale"))
 	var packs := HBoxContainer.new()
 	overlay_body.add_child(packs)
 	for pack in ["standard","branded"]:
-		var option := _button("Standard jar" if pack == "standard" else "Branded jar")
+		var quote: Dictionary = career.blend_quote(blend_draft_mix,str(pack),blend_draft_process)
+		var name_text := "Standard jar" if pack == "standard" else "Branded jar"
+		var option := _button(name_text + ("\n%d coins" % int(quote.sale.net) if not quote.is_empty() else ""))
 		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if blend_draft_pack == pack:
 			option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
@@ -3782,12 +3826,13 @@ func _add_quick_blend_finish() -> void:
 			var option := _button(str(color_id).capitalize())
 			_compact_button(option)
 			var tint := Color(str(Career.BLEND_LABELS[color_id]))
-			option.add_theme_stylebox_override("normal",_style(tint,10))
+			var swatch := _style(tint,10)
+			if blend_draft_label == color_id:
+				swatch.border_color = Color("#edc45e")
+				swatch.set_border_width_all(3)
+			option.add_theme_stylebox_override("normal",swatch)
 			option.add_theme_color_override("font_color",Color.WHITE)
 			option.tooltip_text = "Use this label color" if blend_draft_label != color_id else "Selected label color"
-			if blend_draft_label == color_id:
-				option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
-				option.add_theme_color_override("font_color",Color("#203829"))
 			option.pressed.connect(func() -> void:
 				blend_draft_label = str(color_id)
 				_refresh_blend_draft()
@@ -4115,13 +4160,15 @@ func _fill_blend_workshop() -> void:
 					)
 					overlay_body.add_child(mill)
 					overlay_body.add_child(_catalog_label("Fresh blends need two crop types. You can also add another crop."))
-				var options := _button("Hide finish" if blend_quick_finish_open else "%s · %s" % [
+				var options := _button("Hide finish" if blend_quick_finish_open else "Finish · %s · %s" % [
 					"Mill / dry" if blend_draft_process == "dried" else "Fresh blend",
 					"Branded jar" if blend_draft_pack == "branded" else "Standard jar"])
 				options.tooltip_text = "Choose processing, packaging and label color"
 				options.pressed.connect(func() -> void:
 					blend_quick_finish_open = not blend_quick_finish_open
 					_fill_blend_workshop()
+					if blend_quick_finish_open:
+						_scroll_to_blend_finish()
 				)
 				overlay_body.add_child(options)
 				if blend_quick_finish_open:
