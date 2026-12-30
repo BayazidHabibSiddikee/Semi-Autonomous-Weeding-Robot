@@ -4230,6 +4230,130 @@ func _save_blend_design() -> void:
 	career.save_game()
 	_fill_blend_workshop()
 
+## The everyday product bench keeps the jar, ingredients and make action together.
+## Detailed controls remain available from the header.
+func _fill_simple_product() -> void:
+	var header := HBoxContainer.new()
+	overlay_body.add_child(header)
+	var title := _catalog_label("Product bench")
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size",22)
+	header.add_child(title)
+	var recipes := _button("Recipes")
+	_compact_button(recipes)
+	recipes.pressed.connect(func() -> void:
+		blend_choices_open = true
+		blend_notice = ""
+		_fill_blend_workshop()
+	)
+	header.add_child(recipes)
+	var batches := _button("Batches · %d" % (career.blend_jobs.size()+career.blend_lots.size()))
+	_compact_button(batches)
+	batches.visible = not career.blend_jobs.is_empty() or not career.blend_lots.is_empty()
+	batches.pressed.connect(func() -> void:
+		blend_batches_open = true
+		blend_notice = ""
+		_fill_blend_workshop()
+	)
+	header.add_child(batches)
+	var preview := HBoxContainer.new()
+	overlay_body.add_child(preview)
+	var jar := _blend_jar(blend_draft_mix,blend_draft_pack,blend_draft_label,blend_draft_name,blend_draft_process,1.15)
+	preview.add_child(jar)
+	var info := VBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	preview.add_child(info)
+	var name_row := HBoxContainer.new()
+	info.add_child(name_row)
+	var name_edit := LineEdit.new()
+	name_edit.text = blend_draft_name
+	name_edit.placeholder_text = "Name your product"
+	name_edit.max_length = 24
+	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_edit.add_theme_color_override("font_color",Color("#203829"))
+	name_edit.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
+	name_row.add_child(name_edit)
+	var save := _button("Update" if _saved_blend_index(blend_draft_name) >= 0 else "Save")
+	_compact_button(save)
+	save.disabled = blend_draft_name.strip_edges().is_empty() or career.blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty()
+	save.pressed.connect(_save_blend_design)
+	name_row.add_child(save)
+	name_edit.text_changed.connect(func(value: String) -> void:
+		blend_draft_name = value
+		blend_name_custom = true
+		(jar.get_node("ProductName") as Label).text = _jar_name(value,blend_draft_pack == "branded")
+		save.text = "Update" if _saved_blend_index(value) >= 0 else "Save"
+		save.disabled = value.strip_edges().is_empty() or career.blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty()
+	)
+	var ingredients := _catalog_label("%d crates · %s · %s jar" % [_blend_draft_units(),"Mill / dry" if blend_draft_process == "dried" else "Fresh blend","Branded" if blend_draft_pack == "branded" else "Standard"])
+	info.add_child(ingredients)
+	_add_blend_composition(info)
+	_add_blend_ingredients(true)
+	var options := HBoxContainer.new()
+	overlay_body.add_child(options)
+	var finish := _button("Hide finish" if blend_quick_finish_open else "Finish & label")
+	finish.pressed.connect(func() -> void:
+		blend_quick_finish_open = not blend_quick_finish_open
+		_fill_blend_workshop()
+		if blend_quick_finish_open:
+			_scroll_to_blend_finish()
+	)
+	options.add_child(finish)
+	var advanced := _button("Details")
+	advanced.pressed.connect(func() -> void:
+		blend_design_open = true
+		blend_mix_open = false
+		blend_quick_finish_open = false
+		_fill_blend_workshop()
+	)
+	options.add_child(advanced)
+	if blend_quick_finish_open:
+		_add_quick_blend_finish()
+	var quote: Dictionary = career.blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process)
+	if not is_instance_valid(blend_footer):
+		return
+	var limit := career.blend_batch_limit(blend_draft_mix,blend_draft_pack,blend_draft_process)
+	blend_run_count = clampi(blend_run_count,1,maxi(1,limit))
+	if limit > 1:
+		var quantity := HBoxContainer.new()
+		blend_footer.add_child(quantity)
+		var count := _catalog_label("Batches · %d" % blend_run_count)
+		count.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		quantity.add_child(count)
+		for change in [-1,1]:
+			var adjust := _button("−" if change < 0 else "+")
+			_compact_button(adjust)
+			adjust.disabled = blend_run_count <= 1 if change < 0 else blend_run_count >= limit
+			adjust.pressed.connect(func() -> void:
+				blend_run_count = clampi(blend_run_count+int(change),1,limit)
+				_fill_blend_workshop()
+			)
+			quantity.add_child(adjust)
+	var make := _button("Make product")
+	make.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	if career.blend_jobs.size() >= 3:
+		make.text = "Collect a batch"
+		make.pressed.connect(func() -> void:
+			blend_batches_open = true
+			_fill_blend_workshop()
+		)
+	elif quote.is_empty() or not bool(quote.get("available",false)):
+		blend_footer.add_child(_catalog_label("Choose at least two crates from your available harvest."))
+		make.disabled = true
+	elif career.coins < int(quote.fee):
+		blend_footer.add_child(_catalog_label("Need %d more coins for processing." % (int(quote.fee)-career.coins)))
+		make.text = "Sell crops"
+		make.pressed.connect(_open_market_for_blend)
+	else:
+		var sale := int(quote.sale.net)*blend_run_count
+		var buyer_match := career.matches_blend_request({"mix":blend_draft_mix,"pack":blend_draft_pack})
+		if buyer_match:
+			sale = int(career.blend_delivery_quote(quote,blend_run_count).net)
+		blend_footer.add_child(_catalog_label("%s ~%d coins · %ds per batch" % ["Buyer delivery" if buyer_match else "Sale",sale,int(quote.seconds)]))
+		make.text = "Make %s · %d coins" % ["product" if blend_run_count == 1 else "%d batches" % blend_run_count,int(quote.fee)*blend_run_count]
+		make.pressed.connect(_make_blend)
+	blend_footer.add_child(make)
+
 func _fill_blend_workshop() -> void:
 	if is_instance_valid(overlay):
 		var simple := not (blend_design_open or blend_choices_open or blend_library_open or blend_batches_open)
@@ -4263,6 +4387,9 @@ func _fill_blend_workshop() -> void:
 		return
 	if blend_batches_open:
 		_fill_blend_batches()
+		return
+	if not blend_design_open and not blend_choices_open and career.has_building("workshop"):
+		_fill_simple_product()
 		return
 	var navigation := HBoxContainer.new()
 	overlay_body.add_child(navigation)
