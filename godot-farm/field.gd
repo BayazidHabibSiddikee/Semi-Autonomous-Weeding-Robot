@@ -5150,7 +5150,7 @@ func _fill_blend_workshop() -> void:
 				var pack_row := HBoxContainer.new()
 				overlay_body.add_child(pack_row)
 				for pack in ["standard","branded"]:
-					var packaging_cost := 2 if career.module_count(["packer"]) > 0 else 4
+					var packaging_cost := 2 if career.workshop_fitting(blend_workshop_slot,"packer") else 4
 					var option := _button("Standard jar" if pack == "standard" else "Branded jar · +%d coins, +8%% value" % packaging_cost)
 					option.disabled = blend_draft_pack == pack
 					option.pressed.connect(func() -> void:
@@ -5912,9 +5912,9 @@ func _apply_layout() -> void:
 		window.content_scale_size = scale_size
 	# Leave the farm visible beside the HUD on larger screens.
 	top_panel.anchor_right = 1.0 if portrait else 0.0
-	top_panel.offset_right = -14 if portrait else 650
+	top_panel.offset_right = -14 if portrait else 560
 	level_progress.anchor_right = 1.0 if portrait else 0.0
-	level_progress.offset_right = -20 if portrait else 636
+	level_progress.offset_right = -20 if portrait else 546
 	bottom_panel.anchor_right = 1.0 if portrait else 0.0
 	bottom_panel.offset_right = -14 if portrait else 540
 	# Frame the playable plots more tightly on phones. The yard and outer
@@ -7049,14 +7049,14 @@ func _update_hud(note: String = "") -> void:
 		forecast_button.text = "Day %d" % career.day
 		forecast_button.icon = HUD_RAIN if weather == Career.RAIN else HUD_SUN
 		forecast_button.tooltip_text = "%s · open forecast" % ["Clear","Rain","Hot"][weather]
-		# The phone header prioritizes building and creation. Forecast remains in More.
-		forecast_button.visible = not portrait and career.level() >= 2
+		# The forecast is available from the farm menu on every screen.
+		forecast_button.visible = false
 		forecast_button.disabled = driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty()
 	if is_instance_valid(wallet_button):
 		wallet_button.text = str(career.coins)
 		wallet_button.disabled = driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty()
 	var daily_mark := " •" if career.claimable_daily_count() > 0 or career.career_milestone_ready() else ""
-	heading.text = (("Lv %d · D%d" % [career.level(),career.day]) + daily_mark + " ›") if portrait else (("AgriFarma · Lv %d" % career.level()) + daily_mark + " ›")
+	heading.text = (("Lv %d · D%d" % [career.level(),career.day]) + daily_mark + " ›") if portrait else (("AgriFarma · Lv %d · Day %d" % [career.level(),career.day]) + daily_mark + " ›")
 	_update_day_progress()
 	var rank: int = career.level()
 	if portrait:
@@ -7067,8 +7067,8 @@ func _update_hud(note: String = "") -> void:
 		level_progress.offset_right = 235 if rank == 1 else -20
 	else:
 		# Fit the header to the controls available at the current level.
-		top_panel.offset_right = 350 if rank == 1 else 650
-		level_progress.offset_right = 336 if rank == 1 else 636
+		top_panel.offset_right = 350 if rank == 1 else 560
+		level_progress.offset_right = 336 if rank == 1 else 546
 	# Introduce the construction and studio controls after the first crop sales.
 	# Studio remains reachable from the farm menu and the guide.
 	build_button.visible = rank >= 2
@@ -7196,7 +7196,7 @@ func _update_hud(note: String = "") -> void:
 		plot_tools_button.text = "Select" if portrait and group_tools else ("Seeds" if portrait else ("Select plots" if group_tools else "Seeds"))
 		plot_tools_button.tooltip_text = "Select several plots to harvest, water or plant together" if group_tools else "Choose seeds for the next planting"
 	if is_instance_valid(seeds_button):
-		seeds_button.visible = seed_tools and not portrait
+		seeds_button.visible = seed_tools and manual_plot_selection and not portrait
 		seeds_button.text = "Seeds · %s" % Career.CROP_NAMES[career.crop_for_plot(selected)]
 		seeds_button.disabled = busy or not build_kind.is_empty()
 	action.disabled = busy and not farm_working
@@ -7474,12 +7474,6 @@ func _update_hud(note: String = "") -> void:
 			building_manage_button.tooltip_text = "Browse buildings, saved designs and yard tools" if yard_palette_expanded else "Show building choices on the farm"
 			building_manage_button.visible = true
 		return
-		if not locked:
-			action.text = "Choose building"
-			message.text = "Browse designs to preview a building and its cost."
-			building_manage_button.text = "Other buildings"
-			building_manage_button.visible = true
-			return
 	if career.can_level_up():
 		action.text = "Level up · %d" % (career.level()+1)
 		message.text = "New farm features are ready to unlock."
