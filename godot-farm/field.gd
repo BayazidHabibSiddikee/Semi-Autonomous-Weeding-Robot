@@ -521,7 +521,7 @@ var guided_slots: Array[Vector2i] = []
 var guided_index := 0
 var guided_category := ""
 var guided_position_options := false
-var socket_tap_place := false
+var socket_tap_place := true
 var rover_drag_pointer := -1
 var rover_drag_start := Vector2.ZERO
 var rover_drag_category := ""
@@ -16779,7 +16779,7 @@ func _draw_snap_markers() -> void:
 		Models.cylinder(preview_pivot,0.085 if i == guided_index else 0.045,0.012,at,gold if i == guided_index else green)
 
 func _show_guided_slot(index: int) -> bool:
-	return not quick_builder or quick_customizing or socket_tap_place or guided_position_options or index == guided_index
+	return not quick_builder or quick_customizing or socket_tap_place or rover_drag_active or guided_position_options or index == guided_index
 
 func _refresh_model_preview() -> void:
 	if not is_instance_valid(preview_pivot) or not is_instance_valid(preview_view):
@@ -17054,27 +17054,40 @@ func _render_workshop() -> void:
 			else:
 				buyer_action_button.text = "Test design" if career.ready_rover() and career.valid_program() else "Finish design and behavior"
 				buyer_action_button.disabled = not career.ready_rover() or not career.valid_program()
+	if is_instance_valid(preview_picture) and is_instance_valid(preview_caption) and is_instance_valid(workshop_preview_column):
+		# On phones keep the model within reach while the part choices scroll.
+		# Restore it to the studio column for the other studio screens.
+		if preview_picture.get_parent() != workshop_preview_column and not (quick_builder and portrait and guided_build):
+			preview_picture.reparent(workshop_preview_column)
+			preview_caption.reparent(workshop_preview_column)
 	if quick_builder and is_instance_valid(preview_picture) and is_instance_valid(studio_intro):
 		var column := preview_picture.get_parent()
-		if picking_product:
-			column.move_child(preview_picture,0)
-			column.move_child(preview_caption,1)
-			column.move_child(studio_intro,2)
-		else:
-			column.move_child(studio_intro,0)
-			column.move_child(preview_picture,1)
-			column.move_child(preview_caption,2)
+		if column == workshop_preview_column:
+			if picking_product:
+				column.move_child(preview_picture,0)
+				column.move_child(preview_caption,1)
+				column.move_child(studio_intro,2)
+			else:
+				column.move_child(studio_intro,0)
+				column.move_child(preview_picture,1)
+				column.move_child(preview_caption,2)
+		if portrait and guided_build and column == workshop_preview_column:
+			var layout := overlay.get_child(0) as VBoxContainer
+			preview_picture.reparent(layout)
+			preview_caption.reparent(layout)
+			layout.move_child(preview_picture,1)
+			layout.move_child(preview_caption,2)
 	if is_instance_valid(studio_intro):
 		_clear(studio_intro)
 		studio_intro.visible = picking_product or guided_build
 	if is_instance_valid(preview_picture):
 		preview_picture.visible = not landing and not (quick_sale and career.assembly.is_empty() and career.production_order.is_empty() and sale_preview_index < 0)
-		preview_picture.custom_minimum_size.y = 120 if program_editing else (140 if quick_sale else (180 if portrait and picking_product else 200))
+		preview_picture.custom_minimum_size.y = 120 if program_editing else (140 if quick_sale else (175 if portrait and guided_build else (180 if portrait and picking_product else 200)))
 	if is_instance_valid(preview_caption):
 		preview_caption.visible = is_instance_valid(preview_picture) and preview_picture.visible
 		preview_caption.text = "Drag sideways to rotate" if quick_hub or program_editing else "Drag to rotate · Tap a spot to select"
 		if guided_build:
-			preview_caption.text = "Drag sideways to rotate"
+			preview_caption.text = "Drag parts onto dots · Swipe model to rotate" if socket_tap_place else "Swipe model to rotate"
 		if picking_product and career.assembly.is_empty():
 			preview_caption.text = "Suggested rover · Drag to rotate"
 		if _can_pick_finished_rover_part():
@@ -18327,7 +18340,10 @@ func _add_part_choices(category: String) -> void:
 		picture.custom_minimum_size = Vector2(0,54 if portrait else 76)
 		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		picture.mouse_filter = Control.MOUSE_FILTER_STOP
+		picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		picture.tooltip_text = "Tap to select or drag to a socket"
+		picture.gui_input.connect(_rover_part_pressed.bind(category,choice,picture))
 		card.add_child(picture)
 		var option := _button(str(["Water","Harvest","Seed"][choice]) if category == "tool" else str(spec.name))
 		option.tooltip_text = str(spec.name)
@@ -18424,7 +18440,7 @@ func _fill_quick_builder() -> void:
 	var help := Label.new()
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.add_theme_color_override("font_color",Color("#536444"))
-	help.text = "Run a drive test to verify the design." if finished else ("Tap a socket to preview its price, then attach below." if socket_tap_place else "Choose a part below. Its suggested position is shown on the rover.")
+	help.text = "Run a drive test to verify the design." if finished else ("Drag a part to a socket, or tap a socket and attach below." if socket_tap_place else "Choose a part below. Its suggested position is shown on the rover.")
 	workshop_controls.add_child(help)
 	if career.assembly.is_empty():
 		help.text = "Attach the selected frame to start your rover." if not socket_tap_place else "Attach the frame, or tap a socket on the model."
