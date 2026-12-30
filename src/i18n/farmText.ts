@@ -2,6 +2,8 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Rover performance':'রোভারের কর্মক্ষমতা','Mass':'ভর','Payload':'বহনযোগ্য ওজন',
+  'Acceleration':'ত্বরণ','Use affordable design':'সাশ্রয়ী নকশা ব্যবহার করুন',
   'Fit parts':'যন্ত্রাংশ লাগান','Close fittings':'যন্ত্রাংশের প্যানেল বন্ধ করুন',
   'Fitting preview':'যন্ত্রাংশের প্রিভিউ','Changes apply to this building.':'পরিবর্তন এই ভবনেই প্রযোজ্য হবে।',
   'Apply changes':'পরিবর্তন প্রয়োগ করুন','Refund':'ফেরত',

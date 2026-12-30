@@ -205,6 +205,10 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
   const draftWarning=!draftStorage && <p role="status" className="rounded-lg bg-[#f4e4bb] p-2 text-sm">{ft('Draft storage is unavailable on this device.')}</p>;
   if(path==='choose') {
     const selected=parts.find(p=>p.category==='tool')?.choice??0;
+    const profile=roverProfile(parts,'steady');
+    const affordableStyles=buildStyles.map(style=>({style,parts:styleParts(parts,style)}))
+      .filter(option=>partCost(option.parts)<=coins+credit && !roverProfile(option.parts,'steady').overloaded)
+      .sort((a,b)=>partCost(a.parts)-partCost(b.parts));
     return <div className="grid gap-3">
       {draftWarning}
       <div className="sticky top-0 z-10 rounded-xl bg-[#f5f0dc] pb-1">
@@ -213,25 +217,19 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
       {overloaded && <RoverLoad parts={parts} onFix={setParts}/>}
       <div><h3 className="text-xl font-black">{ft('Choose a rover job')}</h3>
         <p className="text-sm">{ft('Pick a tool for your rover. You can change any part before buying.')}</p></div>
-      <div className="grid gap-2">{['Water crops','Harvest crops','Plant seeds'].map((job,i)=><button key={job}
-        className={`flex min-h-14 items-center gap-3 rounded-xl border-2 p-2 text-left font-bold ${selected===i?'border-[#527648] bg-[#e0e8c8]':'border-[#c3d0ab] bg-[#fff8e2]'}`}
+      <div className="grid grid-cols-3 gap-2">{['Water crops','Harvest crops','Plant seeds'].map((job,i)=><button key={job}
+        className={`grid min-h-20 content-start justify-items-center gap-1 rounded-xl border-2 p-2 text-center text-sm font-bold ${selected===i?'border-[#527648] bg-[#e0e8c8]':'border-[#c3d0ab] bg-[#fff8e2]'}`}
         aria-pressed={selected===i} onClick={()=>setParts(old=>setPrimaryTool(old,i))}>
-        <svg viewBox="-30 -30 60 52" className="h-12 w-12 shrink-0 rounded-lg bg-[#cbdab4]" aria-hidden="true">
+        <svg viewBox="-30 -30 60 52" className="h-10 w-12 shrink-0 rounded-lg bg-[#cbdab4]" aria-hidden="true">
           <PartArt part={{category:'tool',choice:i,x:2,z:1}}/>
-        </svg><span className="flex-1">{ft(job)}<span className="block text-xs font-normal">{ft(ROVER_PARTS.tool[i].name)}
-          {' · '}{ROVER_PARTS.tool[i].cost} {ft('coins')}
+        </svg><span>{ft(job)}<span className="block text-xs font-normal">{ROVER_PARTS.tool[i].cost} {ft('coins')}
           {suggestedJob===i && <span className="block font-bold text-[#36543a]">{ft('Suggested for your farm')}</span>}</span></span>
-        <span className={'h-5 w-5 rounded-full border-2 '+(selected===i?'border-[#527648] bg-[#527648]':'border-[#9daf89]')}
-          aria-hidden="true">{selected===i && <span className="block text-center text-xs leading-4 text-white">✓</span>}</span>
       </button>)}</div>
-      <label className="grid gap-1 font-bold">{ft('Rover name')}
-        <input className="min-h-11 rounded-lg border border-[#a9bb8f] bg-white px-3" maxLength={32}
-          value={name} onChange={e=>setName(e.target.value)}/>
-      </label>
       <section className="grid gap-2" aria-label={ft('Build style')}>
         <h4 className="font-black">{ft('Build style')}</h4>
         <div className="grid grid-cols-3 gap-2">{buildStyles.map(style=>{
           const candidate=styleParts(parts,style), selectedStyle=JSON.stringify(candidate)===JSON.stringify(parts);
+          const performance=roverProfile(candidate,'steady');
           return <button key={style.name} type="button" aria-pressed={selectedStyle}
             className={'grid justify-items-center gap-1 rounded-xl border-2 p-2 text-center text-sm '+
               (selectedStyle?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
@@ -244,9 +242,20 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
             <strong>{ft(style.name)}</strong>
             <span className="text-xs">{partCost(candidate)} {ft('coins')}</span>
             <span className="text-xs text-[#536444]">{ft(style.note)}</span>
+            <span className="text-xs font-bold">{performance.acceleration.toFixed(1)} m/s²</span>
           </button>;
         })}</div>
       </section>
+      <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#e0e8c8] p-2 text-center" aria-label={ft('Rover performance')}>
+        <div><p className="text-xs">{ft('Mass')}</p><strong>{profile.mass} kg</strong></div>
+        <div><p className="text-xs">{ft('Payload')}</p><strong>{profile.payload}/{profile.capacity} kg</strong></div>
+        <div><p className="text-xs">{ft('Acceleration')}</p><strong>{profile.acceleration.toFixed(1)} m/s²</strong></div>
+      </div>
+      <details className="rounded-xl bg-[#e0e8c8] p-3">
+        <summary className="cursor-pointer font-bold">{ft('Rover name')} · {name}</summary>
+        <input aria-label={ft('Rover name')} className="mt-2 min-h-11 w-full rounded-lg border border-[#a9bb8f] bg-white px-3" maxLength={32}
+          value={name} onChange={e=>setName(e.target.value)}/>
+      </details>
       <ExtraTools parts={parts} onChange={setParts}/>
       <details className="rounded-xl bg-[#e0e8c8] p-3">
         <summary className="cursor-pointer font-bold">{ft('Customize parts')}</summary>
@@ -277,6 +286,10 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
         {cost>coins+credit && <p className="rounded-lg bg-[#f4e4bb] p-2 text-sm" role="status">
           {ft('Sell crops to earn more coins.')} · {ft(`${cost-coins-credit} coins`)}
         </p>}
+        {cost>coins+credit && affordableStyles.length>0 && <button type="button" className={btn}
+          onClick={()=>setParts(affordableStyles[0].parts)}>
+          {ft('Use affordable design')} · {Math.max(0,partCost(affordableStyles[0].parts)-credit)} {ft('coins')}
+        </button>}
         {!name.trim() && <p role="status" className="text-sm">{ft('Enter a rover name first.')}</p>}
         <p className="text-sm font-bold">{name} · {ft('Total')} {Math.max(0,cost-credit)} {ft('coins')}</p>
         <button className={active} disabled={disabled || !ready || overloaded || !name.trim() || cost>coins+credit}
