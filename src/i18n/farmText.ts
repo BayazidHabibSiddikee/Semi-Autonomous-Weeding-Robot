@@ -2,6 +2,9 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Tool':'যন্ত্র','Missing':'অনুপস্থিত',
+  'Add a frame, wheels on both sides, a sensor and a farm tool.':'ফ্রেম, দুই পাশের চাকা, সেন্সর ও খামারের যন্ত্র যোগ করুন।',
+  'Add missing essentials':'প্রয়োজনীয় অংশ যোগ করুন','Arrange parts manually':'নিজে যন্ত্রাংশ সাজান',
   'Adjust ingredients':'উপকরণের পরিমাণ বদলান','Prepare your ingredients':'উপকরণ প্রস্তুত করুন',
   'Collect a production order first':'আগে একটি উৎপাদনের অর্ডার সংগ্রহ করুন',
   'Your workshop has three active orders. Collect a finished batch to free a slot.':'কারখানায় তিনটি অর্ডার চলছে। জায়গা খালি করতে তৈরি পণ্য সংগ্রহ করুন।',

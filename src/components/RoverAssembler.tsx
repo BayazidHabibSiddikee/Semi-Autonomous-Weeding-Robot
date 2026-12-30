@@ -135,6 +135,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
   };
   const [editId,setEditId]=useState(initialEditId);
   const [guided,setGuided]=useState(initialEditId===undefined);
+  const [quickCategory,setQuickCategory]=useState<'frame'|'drive'|'sensor'|null>(null);
   const [step,setStep]=useState(0);
   const [category,setCategory]=useState<Category>('frame');
   const [choices,setChoices]=useState<Record<Category,number>>({frame:0,drive:0,sensor:0,tool:0});
@@ -206,6 +207,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
   if(path==='choose') {
     const selected=parts.find(p=>p.category==='tool')?.choice??0;
     const profile=roverProfile(parts,'steady');
+    const completion=!ready?completeRequired(parts):null;
     const affordableStyles=buildStyles.map(style=>({style,parts:styleParts(parts,style)}))
       .filter(option=>partCost(option.parts)<=coins+credit && !roverProfile(option.parts,'steady').overloaded)
       .sort((a,b)=>partCost(a.parts)-partCost(b.parts));
@@ -215,18 +217,69 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
         <Preview parts={parts}/>
       </div>
       {overloaded && <RoverLoad parts={parts} onFix={setParts}/>}
+      {!ready && <section className="grid gap-2 rounded-xl bg-[#f4e4bb] p-3" role="status">
+        <strong>{ft('Finish these parts before programming')}</strong>
+        <p className="text-sm">{ft('Add a frame, wheels on both sides, a sensor and a farm tool.')}</p>
+        {completion && <button type="button" className={btn} onClick={()=>setParts(completion)}>
+          {ft('Add missing essentials')} · +{partCost(completion)-cost} {ft('coins')}
+        </button>}
+        <button type="button" className={btn} onClick={()=>{setStep(0);setGuided(false);setPath('parts');}}>
+          {ft('Arrange parts manually')}
+        </button>
+      </section>}
       <div><h3 className="text-xl font-black">{ft('Choose a rover job')}</h3>
         <p className="text-sm">{ft('Pick a tool for your rover. You can change any part before buying.')}</p></div>
       <div className="grid grid-cols-3 gap-2">{['Water crops','Harvest crops','Plant seeds'].map((job,i)=><button key={job}
         className={`grid min-h-20 content-start justify-items-center gap-1 rounded-xl border-2 p-2 text-center text-sm font-bold ${selected===i?'border-[#527648] bg-[#e0e8c8]':'border-[#c3d0ab] bg-[#fff8e2]'}`}
-        aria-pressed={selected===i} onClick={()=>setParts(old=>setPrimaryTool(old,i))}>
+        aria-pressed={selected===i && parts.some(p=>p.category==='tool')}
+        disabled={!parts.some(p=>p.category==='tool')} onClick={()=>setParts(old=>setPrimaryTool(old,i))}>
         <svg viewBox="-30 -30 60 52" className="h-10 w-12 shrink-0 rounded-lg bg-[#cbdab4]" aria-hidden="true">
-          <PartArt part={{category:'tool',choice:i,x:2,z:1}}/>
-        </svg><span>{ft(job)}<span className="block text-xs font-normal">{ROVER_PARTS.tool[i].cost} {ft('coins')}
+        <PartArt part={{category:'tool',choice:i,x:2,z:1}}/>
+        </svg><span>{ft(job)}<span className="block text-xs font-normal">{ft('Tool')} · {ROVER_PARTS.tool[i].cost} {ft('coins')}
           {suggestedJob===i && <span className="block font-bold text-[#36543a]">{ft('Suggested for your farm')}</span>}</span></span>
       </button>)}</div>
-      <section className="grid gap-2" aria-label={ft('Build style')}>
-        <h4 className="font-black">{ft('Build style')}</h4>
+      <label className="grid gap-1 text-sm font-bold">{ft('Rover name')}
+        <input className="min-h-11 w-full rounded-lg border border-[#a9bb8f] bg-white px-3 text-base" maxLength={32}
+          value={name} onChange={e=>setName(e.target.value)}/>
+      </label>
+      <section className="grid gap-2" aria-label={ft('Customize parts')}>
+        <h4 className="font-black">{ft('Customize parts')}</h4>
+        <div className="grid grid-cols-3 gap-2">{(['frame','drive','sensor'] as const).map(k=>{
+          const choice=parts.find(p=>p.category===k)?.choice??0;
+          const installed=parts.some(p=>p.category===k);
+          return <button key={k} type="button" aria-expanded={quickCategory===k} disabled={!installed}
+            className={'grid justify-items-center gap-1 rounded-xl border-2 p-2 text-center text-sm '+
+              (quickCategory===k?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
+            onClick={()=>setQuickCategory(v=>v===k?null:k)}>
+            <svg viewBox="-30 -30 60 52" className="h-10 w-12" aria-hidden="true">
+              <PartArt part={{category:k,choice,x:2,z:1}}/>
+            </svg>
+            <strong>{ft(CATEGORY_LABELS[k])}</strong>
+            <span className="text-xs">{installed?ft(ROVER_PARTS[k][choice].name)+' ▾':ft('Missing')}</span>
+          </button>;
+        })}</div>
+        {quickCategory && <div className="grid gap-2 rounded-xl bg-[#e0e8c8] p-2">
+          {ROVER_PARTS[quickCategory].map((spec,i)=>{
+            const k=quickCategory, selected=parts.find(p=>p.category===k)?.choice===i;
+            const candidate=parts.map(p=>p.category===k?{...p,choice:i}:p);
+            return <button key={spec.name} type="button" aria-pressed={selected}
+              className={'flex min-h-12 items-center gap-2 rounded-xl border-2 p-2 text-left '+
+                (selected?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
+              onClick={()=>setParts(candidate)}>
+              <svg viewBox="-30 -30 60 52" className="h-10 w-12 shrink-0" aria-hidden="true">
+                <PartArt part={{category:k,choice:i,x:2,z:1}}/>
+              </svg>
+              <span className="min-w-0 flex-1"><strong className="block">{ft(spec.name)}</strong>
+                <span className="text-xs">{ft(partNotes[k][i])}</span></span>
+              <span className="text-xs font-bold">{ft('Total')} {Math.max(0,partCost(candidate)-credit)} {ft('coins')}</span>
+            </button>;
+          })}
+          {historyControls}
+        </div>}
+      </section>
+      <details className="rounded-xl bg-[#e0e8c8] p-3">
+        <summary className="cursor-pointer font-bold">{ft('Build style')}</summary>
+        <div className="mt-2">
         <div className="grid grid-cols-3 gap-2">{buildStyles.map(style=>{
           const candidate=styleParts(parts,style), selectedStyle=JSON.stringify(candidate)===JSON.stringify(parts);
           const performance=roverProfile(candidate,'steady');
@@ -245,36 +298,17 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
             <span className="text-xs font-bold">{performance.acceleration.toFixed(1)} m/s²</span>
           </button>;
         })}</div>
-      </section>
-      <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#e0e8c8] p-2 text-center" aria-label={ft('Rover performance')}>
+        </div>
+      </details>
+      <details className="rounded-xl bg-[#e0e8c8] p-2">
+      <summary className="cursor-pointer font-bold">{ft('Rover performance')}</summary>
+      <div className="mt-2 grid grid-cols-3 gap-2 text-center" aria-label={ft('Rover performance')}>
         <div><p className="text-xs">{ft('Mass')}</p><strong>{profile.mass} kg</strong></div>
         <div><p className="text-xs">{ft('Payload')}</p><strong>{profile.payload}/{profile.capacity} kg</strong></div>
         <div><p className="text-xs">{ft('Acceleration')}</p><strong>{profile.acceleration.toFixed(1)} m/s²</strong></div>
       </div>
-      <details className="rounded-xl bg-[#e0e8c8] p-3">
-        <summary className="cursor-pointer font-bold">{ft('Rover name')} · {name}</summary>
-        <input aria-label={ft('Rover name')} className="mt-2 min-h-11 w-full rounded-lg border border-[#a9bb8f] bg-white px-3" maxLength={32}
-          value={name} onChange={e=>setName(e.target.value)}/>
       </details>
       <ExtraTools parts={parts} onChange={setParts}/>
-      <details className="rounded-xl bg-[#e0e8c8] p-3">
-        <summary className="cursor-pointer font-bold">{ft('Customize parts')}</summary>
-      <div className="mt-2">{historyControls}</div>
-        <div className="mt-3 grid gap-3">
-          {(['frame','drive','sensor'] as const).map(category=><fieldset key={category} className="grid gap-1">
-            <legend className="mb-1 text-sm font-bold">{ft(CATEGORY_LABELS[category])}</legend>
-            <div className="flex flex-wrap gap-2">
-              {ROVER_PARTS[category].map((spec,i)=>{
-                const selected=parts.find(p=>p.category===category)?.choice===i;
-                return <button key={spec.name} type="button" aria-pressed={selected}
-                  className={selected?active:btn} onClick={()=>setParts(old=>old.map(p=>p.category===category?{...p,choice:i}:p))}>
-                  {ft(spec.name)} <span className="text-xs">{ft(`${spec.cost} coins`)}</span>
-                </button>;
-              })}
-            </div>
-          </fieldset>)}
-        </div>
-      </details>
       <details className="rounded-xl bg-[#e0e8c8] p-3">
         <summary className="cursor-pointer font-bold">{ft('More rover options')}</summary>
         <div className="mt-3 grid gap-2">
