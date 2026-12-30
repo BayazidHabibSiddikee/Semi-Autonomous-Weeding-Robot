@@ -2478,6 +2478,65 @@ func _preview_yard_choice(kind: String) -> void:
 	var starter := _starter_build_plan(kind)
 	_start_placement(kind,false,-1,selected_yard_slot,starter,point,false,false)
 
+## The first action on an empty spot opens the visual building chooser.
+func _open_yard_build_picker() -> void:
+	if selected_yard_slot < 0 or not _open_panel("Choose a building"):
+		return
+	overlay.anchor_bottom = 0.78 if portrait else 0.82
+	overlay_body.add_child(_catalog_label("Choose a building to preview on this spot."))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation",8)
+	grid.add_theme_constant_override("v_separation",8)
+	overlay_body.add_child(grid)
+	var recommended := _recommended_building()
+	for kind in ["workshop","irrigation","harvest","silo"]:
+		var spec: Dictionary = Career.BUILDINGS[kind]
+		var starter := _starter_build_plan(kind)
+		var cost: int = career.building_quote(kind,starter.modules)
+		var unlocked := career.level() >= int(spec.level)
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_theme_stylebox_override("panel",_style(Color("#e8d59d") if kind == recommended else Color("#dce7c7"),12))
+		grid.add_child(card)
+		var stack := VBoxContainer.new()
+		card.add_child(stack)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+		picture.custom_minimum_size.y = 70
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		stack.add_child(picture)
+		var title := _catalog_label(str(spec.name))
+		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		title.add_theme_font_size_override("font_size",18)
+		stack.add_child(title)
+		var choose := _button("Preview · %d" % cost if unlocked else "Level %d" % int(spec.level))
+		choose.add_theme_font_size_override("font_size",16)
+		choose.disabled = not unlocked
+		choose.tooltip_text = str(spec.effect)
+		choose.pressed.connect(func() -> void:
+			_close_workshop()
+			_preview_yard_choice(kind)
+		)
+		stack.add_child(choose)
+	var create := _button("Design your own")
+	create.pressed.connect(func() -> void:
+		var slot := selected_yard_slot
+		var point := _selected_yard_point()
+		_close_workshop()
+		_open_build_plan_editor(-1,slot,"irrigation",point)
+	)
+	overlay_body.add_child(create)
+	if not career.build_plans.is_empty():
+		var designs := _button("My designs · %d" % career.build_plans.size())
+		designs.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_yard_designs()
+		)
+		overlay_body.add_child(designs)
+
 ## Choose a saved design directly from the selected building spot.
 func _open_yard_designs() -> void:
 	if selected_yard_slot < 0 or not _open_panel("My building designs"):
@@ -5491,15 +5550,15 @@ func _update_hud(note: String = "") -> void:
 			yard_suggested_kind = str(suggestion.kind)
 			var spec: Dictionary = Career.BUILDINGS[suggestion.kind]
 			var starter := _starter_build_plan(yard_suggested_kind)
-			action.text = "Preview %s · %d" % [spec.name,career.building_quote(yard_suggested_kind,starter.modules)]
-			message.text = str(spec.effect)
+			action.text = "Choose building"
+			message.text = "Suggested: %s · %s" % [spec.name,str(spec.effect)]
 			if not starter.modules.is_empty():
 				message.text += " · Includes " + str(Career.BUILD_MODULES[yard_suggested_kind][starter.modules[0]].name)
 			if career.builders_available() == 0:
 				message.text += " · Builders busy"
 			elif career.coins < career.building_quote(yard_suggested_kind,starter.modules):
 				message.text += " · Save more coins to place"
-			building_manage_button.text = "All buildings"
+			building_manage_button.text = "Quick tray"
 			building_manage_button.visible = true
 		return
 	if career.can_level_up():
@@ -5786,8 +5845,7 @@ func _act(single_plot: bool = false) -> void:
 		elif is_instance_valid(yard_palette) and yard_palette.visible:
 			_preview_yard_choice(yard_suggested_kind)
 		elif not yard_suggested_kind.is_empty():
-			var kind := yard_suggested_kind
-			_preview_yard_choice(kind)
+			_open_yard_build_picker()
 		else:
 			_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point())
 		return
