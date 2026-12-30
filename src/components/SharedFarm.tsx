@@ -34,7 +34,7 @@ import { FarmGamepadNavigator } from './FarmGamepadNavigator';
 import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, yardPositions, nearestYard, nextYardSpot, linkedYard, snapYard, snapClearYard, yardPartnerNeighbor, yardPartnerKind, fieldServiceRoutes, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
-import { applyFarmAction, buildingEditQuote, buildersAvailable, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
+import { applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
   readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, tendQuote, roverCanWork, roverWorkQuote, farmExpenses, landUnits, matchesBlendRequest,
   type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
@@ -1802,6 +1802,14 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </fieldset>}
         </div>}
         {sheet==='build' && <div className="grid gap-3">
+          {!selectedBuilding && level(c)>=2 && <details className="rounded-xl bg-[#dce8bc] p-3">
+            <summary className="cursor-pointer font-bold">{ft('Builders')} · {buildersAvailable(view)}/{builderCapacity(c)} {ft('free')}</summary>
+            {(()=>{const quote=nextBuilderQuote(c);return quote ? <div className="mt-2 grid gap-2">
+              <p className="text-sm">{level(c)<quote.required ? `Reach farm level ${quote.required} to hire.` : 'Run another project at the same time. Farm levels also unlock builders for free.'}</p>
+              <button className={button} disabled={!quote.available || save.conflict || !save.available}
+                onClick={()=>act({type:'hireBuilder'})}>Hire builder · {quote.cost} {ft('coins')}</button>
+            </div> : <p className="mt-2 text-sm">All three builders are available.</p>;})()}
+          </details>}
           {selectedBuilding && <div className={panel}>
             <svg viewBox="-50 -56 100 86" className="mx-auto h-20 w-24" aria-hidden="true"><BuildingArt kind={selectedBuilding.kind} paint={selectedBuilding.paint} modules={selectedBuilding.modules} level={selectedBuilding.level}/></svg>
             <strong>{ft(BUILDINGS[selectedBuilding.kind]?.name)} · Level {selectedBuilding.level}</strong>

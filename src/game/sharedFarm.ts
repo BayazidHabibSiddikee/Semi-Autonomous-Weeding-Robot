@@ -55,6 +55,7 @@ export type FarmCareer = {
   career_milestones?:{claimed:number;events:Partial<Record<CareerEvent,boolean>>};
   lesson_step?: number; lesson_hidden?: boolean;
   region_chosen?: boolean;
+  hired_builder_capacity?: number;
   build_plans?: BuildPlan[];
   [key: string]: unknown;
 };
@@ -73,7 +74,7 @@ export function freshFarm(): FarmCareer {
 function valid(value: unknown): value is FarmCareer {
   if (!value || typeof value !== 'object') return false;
   const c = value as FarmCareer;
-  return c.version === 5 && Array.isArray(c.plots) && c.plots.length === 12 &&
+  return [5, 6].includes(c.version) && Array.isArray(c.plots) && c.plots.length === 12 &&
     c.plots.every(p => ['locked','empty','planted','watered','ripe'].includes(p)) &&
     Array.isArray(c.plot_crops) && c.plot_crops.length === 12 &&
     Array.isArray(c.growth_left) && c.growth_left.length === 12 &&
@@ -90,7 +91,10 @@ export function readShared(): SharedSave {
     const original: unknown = snapshot ? JSON.parse(snapshot) : null;
     if (edit && typeof edit.base === 'string' && valid(edit.data))
       return { data: edit.data, base: edit.base, pending, snapshot, conflict: edit.base !== snapshot, available: true };
+    // Never replace an unreadable save with a fresh farm.
+    if (pending) return { data: freshFarm(), base: snapshot, pending, snapshot, conflict: false, available: false };
     if (valid(original)) return { data: original, base: snapshot, pending, snapshot, conflict: false, available: true };
+    if (snapshot) return { data: freshFarm(), base: snapshot, pending, snapshot, conflict: false, available: false };
     return { data: freshFarm(), base: '', pending, snapshot, conflict: false, available: true };
   } catch { return { data: freshFarm(), base: '', pending, snapshot, conflict: false, available: false }; }
 }
@@ -125,9 +129,19 @@ export function careerStep(c:FarmCareer) {
 }
 export const buildingLevel = (c: FarmCareer, kind: BuildingKind) =>
   Math.max(0, ...c.buildings.filter(b => b.kind === kind).map(b => b.level));
+export function builderCapacity(c:FarmCareer):number {
+  const earned=level(c)>=6?3:level(c)>=4?2:1;
+  return Math.max(earned,Math.min(3,Math.max(1,Math.floor(Number(c.hired_builder_capacity)||1))));
+}
+export function nextBuilderQuote(c:FarmCareer) {
+  const capacity=builderCapacity(c);
+  if(capacity>=3) return null;
+  const cost=capacity===1?70:110, required=capacity===1?2:4;
+  return {cost,required,available:level(c)>=required && c.coins>=cost};
+}
 /** New builds and upgrades share the same construction crew. */
 export function buildersAvailable(c:FarmCareer):number {
-  const capacity=level(c)>=6?3:level(c)>=4?2:1;
+  const capacity=builderCapacity(c);
   return Math.max(0,capacity-c.buildings.filter(b=>(b.days_left??0)>0).length);
 }
 export const BUILD_EFFECTS:Record<BuildingKind,string[]>={
@@ -338,6 +352,7 @@ export function finishProjects(c: FarmCareer, now = Date.now()/1000) {
   c.career_milestones=careerProgress(c);
 }
 export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand' | 'cropDefault'; index: number } |
+  { type:'hireBuilder' } |
   { type:'careerClaim' } |
   { type:'tend' } | { type:'buildingWork'; slot:number } |
   { type: 'work'; work: FarmWork; indices?:number[] } |
@@ -448,6 +463,13 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
   const i = 'index' in action ? (action.index ?? -1) : -1;
   if ('index' in action && (!Number.isInteger(i) || i < 0 || i >= 12)) return fail('Choose a valid item.');
   switch (action.type) {
+    case 'hireBuilder': {
+      const quote=nextBuilderQuote(c);
+      if(!quote || !quote.available) return fail('Builder unavailable. Check the farm level and coins.');
+      c.coins-=quote.cost;
+      c.hired_builder_capacity=builderCapacity(c)+1;
+      message='Builder hired.'; break;
+    }
     case 'careerClaim': {
       const step=careerStep(c);
       if(!step?.ready) return fail('Finish the current career step first.');
