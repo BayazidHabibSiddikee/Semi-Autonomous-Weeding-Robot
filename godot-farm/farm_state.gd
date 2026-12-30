@@ -1808,7 +1808,9 @@ func place_wheel_pair(choice: int, preferred: Vector2i) -> String:
 	return "Wheels attached."
 
 ## Quote a complete axle module beside the center spine, including both wheels.
-func chassis_extension_quote(end: int = 0) -> Dictionary:
+func chassis_extension_quote(end: int = 0, frame_override: int = -1, wheel_override: int = -1) -> Dictionary:
+	if frame_override < -1 or frame_override >= PARTS.frame.size() or wheel_override < -1 or wheel_override >= PARTS.drive.size():
+		return {}
 	# Zero preserves the original automatic placement order.
 	var positions: Array = [3,4,1,0,2]
 	if end > 0:
@@ -1842,13 +1844,17 @@ func chassis_extension_quote(end: int = 0) -> Dictionary:
 			if part.category == "drive":
 				wheel_choice = int(part.choice)
 				break
+		if frame_override >= 0:
+			frame_choice = frame_override
+		if wheel_override >= 0:
+			wheel_choice = wheel_override
 		var cost := part_price("frame",frame_choice,x,1)
 		cost += part_price("drive",wheel_choice,x,0) + part_price("drive",wheel_choice,x,2)
 		return {"x":x,"frame":frame_choice,"wheel":wheel_choice,"cost":cost}
 	return {}
 
-func extend_chassis(end: int = 0) -> String:
-	var quote := chassis_extension_quote(end)
+func extend_chassis(end: int = 0, frame_override: int = -1, wheel_override: int = -1) -> String:
+	var quote := chassis_extension_quote(end,frame_override,wheel_override)
 	if quote.is_empty():
 		return "No free center position for an axle."
 	if coins < int(quote.cost):

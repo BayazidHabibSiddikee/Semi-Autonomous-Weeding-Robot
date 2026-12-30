@@ -368,6 +368,9 @@ var quick_kit_options := false
 var quick_kit_tools := false
 var quick_kit_extra_tools: Array[int] = []
 var quick_part_choices := {"frame":0,"drive":0,"sensor":0}
+var axle_options_open := false
+var axle_frame_choice := -1
+var axle_wheel_choice := -1
 var quick_customizing := false
 var quick_swap_mode := false
 var swap_preview_index := -1
@@ -14375,7 +14378,7 @@ func _fill_quick_customize() -> void:
 		var axle_row := HFlowContainer.new()
 		var axle_positions: Array = []
 		for end in [1,-1]:
-			var axle: Dictionary = career.chassis_extension_quote(end)
+			var axle: Dictionary = career.chassis_extension_quote(end,axle_frame_choice,axle_wheel_choice)
 			if axle.is_empty() or int(axle.x) in axle_positions:
 				continue
 			axle_positions.append(int(axle.x))
@@ -14383,7 +14386,7 @@ func _fill_quick_customize() -> void:
 			extend.disabled = career.coins < int(axle.cost)
 			extend.tooltip_text = "Add a frame and two wheels to this end of the rover."
 			extend.pressed.connect(func() -> void:
-				quick_notice = _edit_rover(Callable(career,"extend_chassis").bind(end))
+				quick_notice = _edit_rover(Callable(career,"extend_chassis").bind(end,axle_frame_choice,axle_wheel_choice))
 				career.save_game()
 				_draw_rover_preview()
 				_fill_workshop()
@@ -14391,6 +14394,31 @@ func _fill_quick_customize() -> void:
 			axle_row.add_child(extend)
 		if not axle_positions.is_empty():
 			workshop_controls.add_child(axle_row)
+			var options := _button("Hide axle options" if axle_options_open else "Axle options")
+			options.pressed.connect(func() -> void:
+				axle_options_open = not axle_options_open
+				_fill_workshop()
+			)
+			workshop_controls.add_child(options)
+			if axle_options_open:
+				workshop_controls.add_child(_catalog_label("Choose parts for the next extension. Prices above include all three parts."))
+				for category in ["frame","drive"]:
+					var row := HFlowContainer.new()
+					workshop_controls.add_child(row)
+					var current: int = axle_frame_choice if category == "frame" else axle_wheel_choice
+					for choice in range(-1,Career.PARTS[category].size()):
+						var caption := "Match existing" if choice < 0 else str(Career.PARTS[category][choice].name)
+						var pick := _button(caption)
+						if current == choice:
+							pick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+						pick.pressed.connect(func() -> void:
+							if category == "frame":
+								axle_frame_choice = choice
+							else:
+								axle_wheel_choice = choice
+							_fill_workshop()
+						)
+						row.add_child(pick)
 		else:
 			axle_row.free()
 		var categories := HFlowContainer.new()
