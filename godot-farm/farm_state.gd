@@ -1278,6 +1278,19 @@ func enable_blend_repeat(index: int) -> String:
 	sync_blend_repeat()
 	return "Repeat order enabled for %s." % str(recipe.name)
 
+## A recently made product can run automatically even if the recipe library is full.
+func enable_showcase_repeat(index: int) -> String:
+	if index < 0 or index >= product_showcase.size() or not has_building("workshop"):
+		return "Choose a recent product and build a workshop first."
+	if not blend_repeat.is_empty():
+		return "Stop the current repeat order first."
+	var product: Dictionary = product_showcase[index]
+	if blend_quote(product.mix,str(product.pack),str(product.process)).is_empty():
+		return "This product is invalid."
+	blend_repeat = product.duplicate(true)
+	sync_blend_repeat()
+	return "Repeat order enabled for %s." % str(product.name)
+
 ## Save the current design and start repeating it in one action. Never replace a
 ## different saved recipe with the same name.
 func enable_draft_blend_repeat(title: String, mix: Array, pack: String, label: String, process: String) -> String:

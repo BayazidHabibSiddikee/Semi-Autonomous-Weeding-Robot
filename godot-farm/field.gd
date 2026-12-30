@@ -2487,7 +2487,10 @@ func _create_hud() -> void:
 	workshop_create_quick.tooltip_text = "Open the crop product designer"
 	workshop_create_quick.pressed.connect(func() -> void:
 		if selected_building_slot >= 0 and not driving and not farm_working and pending_hint.is_empty():
-			_open_blend_workshop()
+			if workshop_create_quick.text in ["Auto repeat","Repeat on"]:
+				_open_workshop_repeat()
+			else:
+				_open_blend_workshop()
 	)
 	buttons.add_child(workshop_create_quick)
 	building_manage_button = _button("Options")
@@ -6136,6 +6139,8 @@ func _update_hud(note: String = "") -> void:
 		building_copy_quick.hide()
 	if is_instance_valid(workshop_create_quick):
 		workshop_create_quick.hide()
+		workshop_create_quick.text = "Make product"
+		workshop_create_quick.tooltip_text = "Open the crop product designer"
 	_update_hud_subject()
 	if not note.is_empty():
 		hud_notice_text = note
@@ -6465,6 +6470,12 @@ func _update_hud(note: String = "") -> void:
 						message.text = "%d recipes ready to repeat." % available.size()
 				elif batches > 0 and _next_workshop_seconds() > 0:
 					message.text = "Next batch finishes in %ds." % _next_workshop_seconds()
+				if finished == 0 and (not career.blend_repeat.is_empty() or not career.product_showcase.is_empty()):
+					workshop_create_quick.text = "Repeat on" if not career.blend_repeat.is_empty() else "Auto repeat"
+					workshop_create_quick.tooltip_text = "Manage automatic production of a saved product"
+					workshop_create_quick.show()
+					if not career.blend_repeat.is_empty():
+						message.text = "%s · %s" % [str(career.blend_repeat.name),career.blend_repeat_status()]
 				building_manage_button.visible = true
 			else:
 				if pending:
@@ -8417,6 +8428,53 @@ func _open_workshop_batches() -> void:
 	if blend_panel_open:
 		blend_batches_open = true
 		_fill_blend_workshop()
+
+## Opt in to recurring production from the farm. Each batch uses real stock
+## and coins; finished goods still need to be collected or sold by the player.
+func _open_workshop_repeat() -> void:
+	if not career.has_building("workshop") or not _open_panel("Repeat production"):
+		return
+	if not career.blend_repeat.is_empty():
+		overlay_body.add_child(_catalog_label("%s · %s" % [str(career.blend_repeat.name),career.blend_repeat_status()]))
+		var stop := _button("Stop repeat")
+		stop.pressed.connect(func() -> void:
+			var note: String = career.stop_blend_repeat()
+			career.save_game()
+			_close_workshop()
+			_refresh(note)
+		)
+		overlay_body.add_child(stop)
+		return
+	overlay_body.add_child(_catalog_label("Choose a recent product. Each batch uses the listed crops and coins. Production pauses when supplies or storage run out."))
+	for index in range(career.product_showcase.size()):
+		var product: Dictionary = career.product_showcase[index]
+		var quote: Dictionary = career.blend_quote(product.mix,str(product.pack),str(product.process))
+		if quote.is_empty():
+			continue
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
+		overlay_body.add_child(card)
+		var row := HBoxContainer.new()
+		card.add_child(row)
+		row.add_child(_blend_jar(product.mix,str(product.pack),str(product.label),str(product.name),str(product.process)))
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(info)
+		info.add_child(_catalog_label(str(product.name)))
+		var ingredients: Array[String] = []
+		for crop in range(Career.CROP_NAMES.size()):
+			if int(product.mix[crop]) > 0:
+				ingredients.append("%d %s" % [int(product.mix[crop]),Career.CROP_NAMES[crop]])
+		info.add_child(_catalog_label(", ".join(ingredients) + " · " + str(product.process).capitalize()))
+		var start := _button("Start repeat · %d coins/batch" % int(quote.fee))
+		start.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		start.pressed.connect(func() -> void:
+			var note: String = career.enable_showcase_repeat(index)
+			career.save_game()
+			_close_workshop()
+			_refresh(note)
+		)
+		info.add_child(start)
 
 func _sell_from_workshop() -> void:
 	var buyer := _workshop_buyer_batch()
