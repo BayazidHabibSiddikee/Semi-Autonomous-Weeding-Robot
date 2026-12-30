@@ -2880,7 +2880,10 @@ func _create_hud() -> void:
 		elif selected_building_slot >= 0:
 			var index := career.slot_building(selected_building_slot)
 			if index >= 0 and int(career.buildings[index].get("days_left",0)) > 0:
-				_confirm_selected_project_finish()
+				if building_manage_button.text == "Move site":
+					_move_selected_building()
+				else:
+					_confirm_selected_project_finish()
 			else:
 				building_tools_open = not building_tools_open
 				building_extra_open = false
@@ -6809,6 +6812,14 @@ func _fill_project_detail() -> void:
 		_select_building(slot,true)
 	)
 	overlay_body.add_child(locate)
+	var move_site := _button("Move site · free")
+	var site_slot := project_detail_slot
+	move_site.tooltip_text = "Move this project without losing its progress or paying again."
+	move_site.pressed.connect(func() -> void:
+		_close_workshop()
+		_start_placement(kind,true,site_slot)
+	)
+	overlay_body.add_child(move_site)
 	var other_slot := -1
 	var distance := Career.BUILD_SLOTS + 1
 	for item in career.buildings:
@@ -8133,10 +8144,10 @@ func _update_hud(note: String = "") -> void:
 			else:
 				if pending:
 					action.text = "Project details"
-					building_manage_button.text = "Finish · %d" % career.project_rush_cost(selected_building_slot)
-					building_manage_button.tooltip_text = "Finish construction early with coins"
+					building_manage_button.text = "Move site"
+					building_manage_button.tooltip_text = "Move this project for free, keeping its progress"
 					building_manage_button.visible = true
-					building_manage_button.disabled = busy or career.coins < career.project_rush_cost(selected_building_slot)
+					building_manage_button.disabled = busy
 					_update_selected_project_progress()
 				else:
 					if current > 0 and current < 3 and career.level() >= current+2:
@@ -16568,9 +16579,12 @@ func _confirm_placement(repeat: bool) -> void:
 	career.save_game()
 	if not repeat or build_moving:
 		var placed_slot := build_slot if not build_moving else -1
+		var moved_slot := build_source_slot if build_moving and not layout_editing else -1
 		_end_placement(note)
 		if placed_slot >= 0:
 			_select_building(placed_slot,true)
+		elif moved_slot >= 0:
+			_select_building(moved_slot,true)
 		return
 	var slot := _first_free_build_slot()
 	var point: Vector2 = career.available_yard_position(preferred,int(plan.rotation))
