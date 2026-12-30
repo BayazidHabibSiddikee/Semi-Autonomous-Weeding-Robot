@@ -3041,6 +3041,18 @@ func _blend_jar(mix: Array, pack: String, label: String, product_name: String = 
 
 ## Change ingredients directly on the product page. Each card shows stock and
 ## the amount going into this recipe; reserved delivery crops stay protected.
+## Keep the ingredient controls in view when their preview is rebuilt.
+func _refresh_blend_draft(crop: int = -1, adding: bool = true) -> void:
+	var scroll := overlay_body.get_parent() as ScrollContainer
+	var previous := scroll.scroll_vertical if is_instance_valid(scroll) else 0
+	_fill_blend_workshop()
+	if crop >= 0:
+		_focus_blend_quantity(crop,adding)
+	# Container sizes settle on the next frame, after the old cards are freed.
+	await get_tree().process_frame
+	if is_instance_valid(scroll) and is_instance_valid(overlay_body) and overlay_body.get_parent() == scroll:
+		scroll.scroll_vertical = previous
+
 func _add_blend_ingredients(compact: bool = false) -> void:
 	overlay_body.add_child(_catalog_label("Ingredients · tap + or −" if compact else "Ingredients · 2 crops for a blend, or 1 for milling"))
 	var cards: Container = HBoxContainer.new() if compact or not portrait else VBoxContainer.new()
@@ -3059,7 +3071,7 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 		tile.add_child(stack)
 		var picture := TextureRect.new()
 		picture.texture = load("res://assets/crop-%s.png" % images[crop]) as Texture2D
-		picture.custom_minimum_size = Vector2(0,34) if compact else (Vector2(38,38) if portrait else Vector2(0,42))
+		picture.custom_minimum_size = Vector2(0,48) if compact else (Vector2(38,38) if portrait else Vector2(0,42))
 		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3084,8 +3096,7 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 			blend_draft_mix[crop] = int(blend_draft_mix[crop])-1
 			_update_blend_auto_name()
 			blend_notice = ""
-			_fill_blend_workshop()
-			_focus_blend_quantity(crop,false)
+			_refresh_blend_draft(crop,false)
 		)
 		controls.add_child(less)
 		var amount := Label.new()
@@ -3102,8 +3113,7 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 			blend_draft_mix[crop] = int(blend_draft_mix[crop])+1
 			_update_blend_auto_name()
 			blend_notice = ""
-			_fill_blend_workshop()
-			_focus_blend_quantity(crop,true)
+			_refresh_blend_draft(crop,true)
 		)
 		controls.add_child(more)
 		_picture_selects(picture,more)
@@ -3194,7 +3204,7 @@ func _fill_blend_workshop() -> void:
 	if is_instance_valid(overlay):
 		var simple := not (blend_design_open or blend_choices_open or blend_library_open or blend_batches_open)
 		overlay.anchor_top = 0.07 if simple else (0.16 if blend_choices_open else 0.12)
-		overlay.anchor_bottom = 0.94 if simple else (0.82 if blend_choices_open else 0.90)
+		overlay.anchor_bottom = 0.79 if simple else (0.82 if blend_choices_open else 0.90)
 	_clear(overlay_body)
 	if is_instance_valid(blend_footer):
 		_clear(blend_footer)
@@ -3324,6 +3334,17 @@ func _fill_blend_workshop() -> void:
 				# The product itself is the main interaction. Keep ingredients visible
 				# and put optional engineering controls behind More options.
 				_add_blend_ingredients(true)
+				var suggested: Array = career.suggest_blend_mix(blend_draft_pack,blend_draft_process,false)
+				if not suggested.is_empty() and suggested != blend_draft_mix:
+					var suggest := _button("Suggest a mix")
+					suggest.tooltip_text = "Choose a mix from your available harvest for this process and jar."
+					suggest.pressed.connect(func() -> void:
+						blend_draft_mix = suggested.duplicate()
+						_update_blend_auto_name()
+						blend_notice = "Mix updated from available harvest."
+						_refresh_blend_draft()
+					)
+					overlay_body.add_child(suggest)
 				var options := HFlowContainer.new()
 				overlay_body.add_child(options)
 				for process in ["fresh","dried"]:
@@ -3334,7 +3355,7 @@ func _fill_blend_workshop() -> void:
 						option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 					option.pressed.connect(func() -> void:
 						blend_draft_process = str(process)
-						_fill_blend_workshop()
+						_refresh_blend_draft()
 						var target := overlay_body.find_child("BlendProcess_" + str(process),true,false) as Button
 						if target != null:
 							target.grab_focus()
@@ -3348,12 +3369,16 @@ func _fill_blend_workshop() -> void:
 						option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 					option.pressed.connect(func() -> void:
 						blend_draft_pack = str(pack)
-						_fill_blend_workshop()
+						_refresh_blend_draft()
 						var target := overlay_body.find_child("BlendPack_" + str(pack),true,false) as Button
 						if target != null:
 							target.grab_focus()
 					)
 					options.add_child(option)
+				var demand: Dictionary = career.blend_demand(blend_draft_mix,blend_draft_process)
+				var buyer_tip := _catalog_label("Buyers favor %s and %s" % [Career.CROP_NAMES[int(demand.crop)],"milling" if demand.process == "dried" else "fresh blends"])
+				buyer_tip.add_theme_color_override("font_color",Color("#536444"))
+				overlay_body.add_child(buyer_tip)
 			else:
 				var ingredients_button := _button("Hide ingredients" if blend_mix_open else "Edit ingredients")
 				ingredients_button.pressed.connect(func() -> void:
@@ -3428,8 +3453,7 @@ func _fill_blend_workshop() -> void:
 			var gain := int(quote.extra_value)
 			if is_instance_valid(blend_footer):
 				blend_footer.add_child(_catalog_label("%d crates · Cost %d · Sale ~%d · %ds" % [int(quote.units),int(quote.fee),int(quote.sale.net),int(quote.seconds)]))
-				if blend_design_open or gain < 0:
-					blend_footer.add_child(_catalog_label("Value vs raw: %s%d coins" % ["+" if gain >= 0 else "−",absi(gain)]))
+				blend_footer.add_child(_catalog_label("After cost vs raw: %s%d coins" % ["+" if gain >= 0 else "−",absi(gain)]))
 			var timing := "Production · %d sec" % int(quote.seconds)
 			if int(quote.pack_discount) > 0:
 				timing += " · Packing saves %d coins" % int(quote.pack_discount)
