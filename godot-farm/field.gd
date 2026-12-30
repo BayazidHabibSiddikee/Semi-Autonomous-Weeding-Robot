@@ -533,6 +533,7 @@ var build_quick_buttons: Array[Button] = []
 var build_quick_hint: Label
 var tray_mobile_content: Container
 var tray_fittings: Array[String] = []
+var tray_mount_selected := -1
 var tray_paint := "original"
 var tray_build_name := ""
 var tray_rotation := 0
@@ -11213,6 +11214,7 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "") -> void
 	tray_drafts.clear()
 	tray_compact = false
 	tray_fittings.clear()
+	tray_mount_selected = -1
 	tray_paint = "original"
 	tray_build_name = ""
 	tray_rotation = 0
@@ -11425,6 +11427,7 @@ func _load_tray_design(plan: Dictionary, position: Variant = null) -> void:
 		_remember_tray_draft()
 	tray_build_choice = kind
 	tray_fittings.clear()
+	tray_mount_selected = -1
 	for fitting in plan.modules:
 		tray_fittings.append(str(fitting))
 	tray_paint = career.clean_build_paint(plan.get("paint","original"))
@@ -11490,8 +11493,18 @@ func _apply_tray_setup(kind: String, parts: Array, content: Container) -> void:
 	if kind != tray_build_choice or not is_instance_valid(content) or not career.valid_build_modules(kind,parts):
 		return
 	tray_fittings = parts.duplicate()
+	tray_mount_selected = -1
 	_update_tray_build_preview()
 	_fill_mobile_build_choices.call_deferred(content)
+
+## Restore controller focus after rebuilding the fitting buttons.
+func _refresh_tray_mounts(content: Container, index: int) -> void:
+	if not is_instance_valid(content):
+		return
+	_fill_mobile_build_choices(content)
+	var mount := content.find_child("TrayMount%d" % index,true,false) as Button
+	if is_instance_valid(mount):
+		mount.grab_focus()
 
 func _toggle_tray_fitting(kind: String, fitting: String, content: Container) -> void:
 	if kind != tray_build_choice or not is_instance_valid(content):
@@ -11502,8 +11515,24 @@ func _toggle_tray_fitting(kind: String, fitting: String, content: Container) -> 
 		tray_fittings.erase(fitting)
 	elif Career.BUILD_MODULES[kind].has(fitting) and tray_fittings.size() < career.build_module_limit(kind):
 		tray_fittings.append(fitting)
+	tray_mount_selected = -1
 	_update_tray_build_preview()
 	_fill_mobile_build_choices.call_deferred(content,fitting)
+
+## Swap two fittings in the preview without changing the building price.
+func _select_tray_mount(index: int, content: Container) -> void:
+	if not is_instance_valid(content) or index < 0 or index >= tray_fittings.size():
+		return
+	if tray_mount_selected < 0 or tray_mount_selected == index:
+		tray_mount_selected = -1 if tray_mount_selected == index else index
+	else:
+		if tray_mount_selected < tray_fittings.size():
+			var previous: String = tray_fittings[tray_mount_selected]
+			tray_fittings[tray_mount_selected] = tray_fittings[index]
+			tray_fittings[index] = previous
+			_update_tray_build_preview()
+		tray_mount_selected = -1
+	_refresh_tray_mounts.call_deferred(content,index)
 
 ## Keep the design visible at a proposed spot, including blocked spots.
 func _update_tray_build_preview(reveal: bool = false) -> void:
@@ -12088,6 +12117,24 @@ func _fill_touch_build_design(content: Container, focus_fitting: String) -> void
 	var detail := _catalog_label(detail_text)
 	detail.add_theme_font_size_override("font_size",15)
 	content.add_child(detail)
+	if tray_fittings.size() > 1:
+		content.add_child(_catalog_label("Arrange · select two mounts to swap"))
+		var mounts := HBoxContainer.new()
+		mounts.add_theme_constant_override("separation",4)
+		content.add_child(mounts)
+		var mount_names := ["Front","Back","Side"]
+		for index in range(tray_fittings.size()):
+			var fitting: String = tray_fittings[index]
+			var mount := _button("%s\n%s" % [mount_names[index],str(Career.BUILD_MODULES[kind][fitting].name)])
+			mount.name = "TrayMount%d" % index
+			_compact_button(mount)
+			mount.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_fitting_icon(mount,fitting)
+			mount.add_theme_constant_override("icon_max_width",24)
+			if tray_mount_selected == index:
+				mount.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+			mount.pressed.connect(_select_tray_mount.bind(index,content))
+			mounts.add_child(mount)
 	var tools := HBoxContainer.new()
 	content.add_child(tools)
 	var map_view := _button("Map view")
