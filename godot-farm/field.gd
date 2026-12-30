@@ -2247,9 +2247,9 @@ func _create_hud() -> void:
 	build_button.tooltip_text = "Build · B / controller X"
 	build_button.pressed.connect(_open_build_hub)
 	top_row.add_child(build_button)
-	workshop = _hud_button("Studio",HUD_CREATE)
+	workshop = _hud_button("Create",HUD_CREATE)
 	workshop.tooltip_text = "Create crop products and design rovers · R / controller Y"
-	workshop.pressed.connect(_open_workshop)
+	workshop.pressed.connect(_open_create_tray)
 	top_row.add_child(workshop)
 	reset_view_button = _button("Map")
 	reset_view_button.tooltip_text = "Show the whole farm"
@@ -5941,7 +5941,7 @@ func _update_hud(note: String = "") -> void:
 	# Studio remains reachable from the farm menu and the guide.
 	build_button.visible = rank >= 2
 	workshop.visible = rank >= 2
-	workshop.text = "Create" if portrait else "Studio"
+	workshop.text = "Create"
 	var last_rank: int = Career.LEVEL_SALES.size()
 	if is_instance_valid(level_progress):
 		var start: int = int(Career.LEVEL_SALES[mini(rank,last_rank)-1])
@@ -8267,6 +8267,98 @@ func _draw_building_ground_wear() -> void:
 
 ## Go straight to a clear patch of the yard so building starts on the farm.
 ## The full catalog remains available when Build is pressed again.
+## Choose what to create while keeping the farm visible.
+func _open_create_tray() -> void:
+	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay) or is_instance_valid(build_tray):
+		return
+	build_tray = Control.new()
+	build_tray.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	build_tray.mouse_filter = Control.MOUSE_FILTER_STOP
+	hud.add_child(build_tray)
+	var panel := PanelContainer.new()
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	panel.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
+	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	panel.offset_left = 14
+	panel.offset_right = -14
+	panel.offset_bottom = -12
+	panel.offset_top = -280 if portrait else -210
+	build_tray.add_child(panel)
+	var column := VBoxContainer.new()
+	panel.add_child(column)
+	var header := HBoxContainer.new()
+	column.add_child(header)
+	var title := Label.new()
+	title.text = "Create"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size",24)
+	title.add_theme_color_override("font_color",Color("#203829"))
+	header.add_child(title)
+	var close := _button("Close")
+	_compact_button(close)
+	close.pressed.connect(_close_build_tray)
+	header.add_child(close)
+	var cards: Container = VBoxContainer.new() if portrait else HBoxContainer.new()
+	cards.add_theme_constant_override("separation",8)
+	column.add_child(cards)
+	for kind in ["crop","rover"]:
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
+		cards.add_child(card)
+		var row := HBoxContainer.new()
+		card.add_child(row)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/build-workshop.png" if kind == "crop" else "res://assets/rover-water.png") as Texture2D
+		picture.custom_minimum_size = Vector2(70,60) if portrait else Vector2(80,70)
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(picture)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(info)
+		info.add_child(_catalog_label("Crop products" if kind == "crop" else "Farm rovers"))
+		var crop_action := "Make a product" if career.has_building("workshop") else "Build a workshop"
+		if not career.has_building("workshop"):
+			for building in career.buildings:
+				if str(building.kind) == "workshop" and int(building.get("days_left",0)) > 0:
+					crop_action = "View construction"
+					break
+		var action_button := _button(crop_action if kind == "crop" else "Design a rover")
+		_compact_button(action_button)
+		action_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		if kind == "crop":
+			action_button.pressed.connect(_open_crop_creation)
+		else:
+			action_button.pressed.connect(func() -> void:
+				_close_build_tray()
+				_open_workshop(false)
+			)
+		info.add_child(action_button)
+
+func _open_crop_creation() -> void:
+	_close_build_tray()
+	if career.has_building("workshop"):
+		_open_blend_workshop()
+		return
+	for building in career.buildings:
+		if str(building.kind) == "workshop" and int(building.get("days_left",0)) > 0:
+			_select_building(int(building.slot),true)
+			return
+	if career.level() < int(Career.BUILDINGS.workshop.level):
+		_open_goals()
+		return
+	var slot := _first_free_build_slot()
+	if slot < 0:
+		_open_yard_expansion()
+		return
+	var point: Vector2 = career.available_yard_position(career.yard_center(slot),0)
+	if career.yard_position_valid(point,0):
+		_start_placement("workshop",false,-1,slot,_starter_build_plan("workshop"),point,false,false)
+	else:
+		_open_build_hub()
+
 ## The build tray keeps the farm visible and opens placement in one tap.
 func _open_build_hub(designs: bool = false) -> void:
 	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay) or is_instance_valid(build_tray):
@@ -15463,7 +15555,7 @@ func _farm_shortcut(event: InputEvent) -> bool:
 			JOY_BUTTON_A: _act()
 			JOY_BUTTON_B: _open_more()
 			JOY_BUTTON_X: _open_build_hub()
-			JOY_BUTTON_Y: _open_workshop()
+			JOY_BUTTON_Y: _open_create_tray()
 			JOY_BUTTON_LEFT_SHOULDER: _cycle_open_plot(-1)
 			JOY_BUTTON_RIGHT_SHOULDER: _cycle_open_plot(1)
 			JOY_BUTTON_DPAD_LEFT: _select_direction(Vector2.LEFT)
@@ -15505,7 +15597,7 @@ func _farm_shortcut(event: InputEvent) -> bool:
 			KEY_E: _act()
 			KEY_Q: _cycle_open_plot()
 			KEY_B: _open_build_hub()
-			KEY_R: _open_workshop()
+			KEY_R: _open_create_tray()
 			KEY_M: _open_more()
 			KEY_H: _request_hint()
 			KEY_LEFT: _select_direction(Vector2.LEFT)
