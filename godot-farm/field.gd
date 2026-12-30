@@ -7100,9 +7100,7 @@ func _act(single_plot: bool = false) -> void:
 		var kind := str(building.kind)
 		var can_use_building: bool = int(building.get("days_left",0)) == 0 and int(building.level) > 0
 		if can_use_building and ((kind == "irrigation" and career.plots.has("planted")) or (kind == "harvest" and career.plots.has("ripe"))):
-			var note: String = career.work_plots("planted" if kind == "irrigation" else "ripe")
-			career.save_game()
-			_refresh(note)
+			_run_building_field_task(selected_building_slot)
 		elif can_use_building and kind == "silo" and career.crates > 0:
 			if career.holding_delivery():
 				_open_market()
@@ -7288,7 +7286,7 @@ func _feedback_burst(at: Vector3, kind: String, caption: String = "") -> void:
 		tween.tween_property(label,"modulate:a",0.0,0.35).set_delay(0.50)
 	tween.finished.connect(burst.queue_free)
 
-func _show_changes(previous: Array, previous_coins: int, previous_crates: int) -> void:
+func _show_changes(previous: Array, previous_coins: int, previous_crates: int, origin: Variant = null) -> void:
 	var events: Array = []
 	var counts := {}
 	for i in range(mini(previous.size(),career.plots.size())):
@@ -7308,6 +7306,13 @@ func _show_changes(previous: Array, previous_coins: int, previous_crates: int) -
 		if not kind.is_empty():
 			events.append({"slot":i,"kind":kind})
 			counts[kind] = int(counts.get(kind,0))+1
+	# Building work spreads outward from the machine across the field.
+	if origin is Vector3:
+		events.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			var distance_a: float = PLOT_POS[int(a.slot)].distance_squared_to(origin)
+			var distance_b: float = PLOT_POS[int(b.slot)].distance_squared_to(origin)
+			return int(a.slot) < int(b.slot) if is_equal_approx(distance_a,distance_b) else distance_a < distance_b
+		)
 	var names := {"plant":"Planted","water":"Watered","ready":"Ready","harvest":"Harvested","expand":"Plot open"}
 	var labeled := {}
 	var wave: Tween
@@ -8457,21 +8462,27 @@ func _building_task_at_screen(screen: Vector2) -> int:
 	return -1
 
 func _run_building_field_task(slot: int) -> void:
-	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
+	if driving or farm_working or not pending_hint.is_empty() or is_instance_valid(overlay) or not build_kind.is_empty():
 		return
 	var index := career.slot_building(slot)
 	if index < 0:
 		return
-	var kind := str(career.buildings[index].kind)
-	if kind not in ["irrigation","harvest"] or _building_task_slot(kind) != slot:
+	var building: Dictionary = career.buildings[index]
+	var kind := str(building.kind)
+	if kind not in ["irrigation","harvest"] or int(building.level) < 1 or int(building.get("days_left",0)) > 0:
+		return
+	var state := "planted" if kind == "irrigation" else "ripe"
+	if not career.plots.has(state):
 		return
 	var previous: Array = career.plots.duplicate()
 	var coins_before := career.coins
 	var crates_before := career.crates
-	var note: String = career.work_plots("planted" if kind == "irrigation" else "ripe")
+	var origin := _yard_world(career.building_position(slot))
+	var note: String = career.work_plots(state)
 	career.save_game()
 	_refresh(note)
-	_show_changes(previous,coins_before,crates_before)
+	_feedback_burst(origin, "water" if kind == "irrigation" else "harvest", "Watering" if kind == "irrigation" else "Harvesting")
+	_show_changes(previous,coins_before,crates_before,origin)
 
 ## Collect completed batches into storage. Selling remains a separate choice
 ## on the selected workshop, including buyer deliveries.
