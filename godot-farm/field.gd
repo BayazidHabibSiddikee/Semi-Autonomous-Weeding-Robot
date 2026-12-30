@@ -133,7 +133,7 @@ var rover_root := Node3D.new()
 var rover_preview_key := ""
 var crop_small: ArrayMesh
 var crop_ripe: ArrayMesh
-var seedling: ArrayMesh
+var seedling_meshes: Array[ArrayMesh] = []
 var wet_furrow: ArrayMesh
 var crop_small_meshes: Array[ArrayMesh] = []
 var crop_ripe_meshes: Array[ArrayMesh] = []
@@ -635,7 +635,7 @@ func _ready() -> void:
 	pale_aggregate = _aggregate_mesh(Color("#a18a69"))
 	crop_small = Models.crop_mesh(false)
 	crop_ripe = Models.crop_mesh(true)
-	seedling = Models.seedling_mesh()
+	seedling_meshes = [Models.seedling_mesh(),Models.bean_seedling_mesh(),Models.rice_seedling_mesh()]
 	wet_furrow = _make_wet_furrow()
 	crop_small_meshes = [crop_small,Models.bean_mesh(false),Models.rice_mesh(false)]
 	crop_ripe_meshes = [crop_ripe,Models.bean_mesh(true),Models.rice_mesh(true)]
@@ -1814,7 +1814,7 @@ func _draw_plots() -> void:
 				var multi := MultiMesh.new()
 				multi.transform_format = MultiMesh.TRANSFORM_3D
 				var crop: int = career.plot_crops[i]
-				multi.mesh = seedling if state == "planted" else (crop_ripe_meshes[crop] if state == "ripe" else crop_small_meshes[crop])
+				multi.mesh = seedling_meshes[crop] if state == "planted" else (crop_ripe_meshes[crop] if state == "ripe" else crop_small_meshes[crop])
 				multi.instance_count = 9
 				var scale_factor := 1.0 if state == "planted" else (0.68 if state == "watered" else 1.0)
 				# Stable variation keeps each row natural as the crop grows.

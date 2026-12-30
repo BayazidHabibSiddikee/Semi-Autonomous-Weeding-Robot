@@ -161,6 +161,62 @@ static func seedling_mesh() -> ArrayMesh:
 	result.surface_set_material(1,green)
 	return result
 
+## Folded leaflets distinguish a bean sprout from the paired tomato cotyledons.
+static func bean_seedling_mesh() -> ArrayMesh:
+	var result := ArrayMesh.new()
+	var stem := SurfaceTool.new()
+	stem.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_segment(stem,Vector3.ZERO,Vector3(0.015,0.19,0),0.011)
+	stem.commit(result)
+	result.surface_set_material(0,material(crop_color("bean_stem","#668043"),0.94))
+	var leaves := SurfaceTool.new()
+	leaves.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(5):
+		var angle := float(i)*2.39996
+		var base := Vector3(0.01,0.075 if i < 2 else 0.16,0)
+		var direction := Vector3(cos(angle),0.42,sin(angle)).normalized()
+		var side := Vector3(-sin(angle),0,cos(angle))
+		var length := 0.14 if i < 2 else 0.11
+		var mid := base+direction*length*0.52+Vector3.UP*0.012
+		var tip := base+direction*length
+		var left := mid-side*0.038-Vector3.UP*0.012
+		var right := mid+side*0.038-Vector3.UP*0.012
+		_triangle(leaves,base,left,mid)
+		_triangle(leaves,left,tip,mid)
+		_triangle(leaves,base,mid,right)
+		_triangle(leaves,mid,tip,right)
+	leaves.generate_normals()
+	leaves.commit(result)
+	var green := material(crop_color("bean_leaf","#487039"),0.90)
+	green.cull_mode = BaseMaterial3D.CULL_DISABLED
+	result.surface_set_material(1,green)
+	return result
+
+## Narrow arching blades give young rice a different silhouette at field scale.
+static func rice_seedling_mesh() -> ArrayMesh:
+	var result := ArrayMesh.new()
+	var blades := SurfaceTool.new()
+	blades.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(6):
+		var angle := float(i)*2.39996
+		var outward := Vector3(cos(angle),0,sin(angle))
+		var side := Vector3(-sin(angle),0,cos(angle))
+		var base := outward*0.012
+		var mid := outward*0.034+Vector3.UP*(0.12+float(i%2)*0.025)
+		var tip := outward*(0.075+float(i%3)*0.018)+Vector3.UP*(0.22+float(i%2)*0.035)
+		var left := mid-side*0.012
+		var right := mid+side*0.012
+		_triangle(blades,base,left,mid)
+		_triangle(blades,base,mid,right)
+		_triangle(blades,left,tip,mid)
+		_triangle(blades,mid,tip,right)
+	blades.generate_normals()
+	blades.commit(result)
+	var green := material(crop_color("rice_green","#6f963e"),0.95)
+	green.cull_mode = BaseMaterial3D.CULL_DISABLED
+	result.surface_set_material(0,green)
+	return result
+
 static func crop_mesh(fruiting: bool) -> ArrayMesh:
 	var result := ArrayMesh.new()
 	var stems := SurfaceTool.new()
