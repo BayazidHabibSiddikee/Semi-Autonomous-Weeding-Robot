@@ -17614,7 +17614,7 @@ func _fill_quick_customize() -> void:
 			)
 			workshop_controls.add_child(spot)
 	var help := Label.new()
-	help.text = quick_notice if not quick_notice.is_empty() else ("Tap a part in the model to select it." if quick_remove_mode else ("Drag a part onto a socket, or tap a socket to attach." if socket_tap_place else "Select a position, then attach the part."))
+	help.text = quick_notice if not quick_notice.is_empty() else ("Tap a part in the model to select it." if quick_remove_mode else ("Drop a part onto a socket to attach it, or select it and use Attach." if socket_tap_place else "Select a position, then attach the part."))
 	if career.active_design_id in career.fleet_ids:
 		help.text += " The farm rover keeps working until you test and update it."
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -17704,8 +17704,26 @@ func _handle_rover_drag(event: InputEvent) -> bool:
 		rover_drag_ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		rover_drag_ghost.size = Vector2(64,64)
 		hud.add_child(rover_drag_ghost)
+		var price := Label.new()
+		price.name = "Price"
+		price.position = Vector2(-18,58)
+		price.size = Vector2(100,24)
+		price.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		price.add_theme_color_override("font_outline_color",Color("#203829"))
+		price.add_theme_constant_override("outline_size",5)
+		price.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		rover_drag_ghost.add_child(price)
 	if is_instance_valid(rover_drag_ghost):
 		rover_drag_ghost.position = point-Vector2(32,32)
+		var target := _rover_preview_point(point)
+		var socket := _rover_socket_at(target,36.0) if target != Vector2.INF else -1
+		if socket >= 0 and socket != guided_index:
+			guided_index = socket
+			_refresh_model_preview()
+		var quote := _guided_attachment_quote(socket)
+		var price := rover_drag_ghost.get_node("Price") as Label
+		price.text = "%d coins" % int(quote.cost) if not quote.is_empty() else "Find socket"
+		price.add_theme_color_override("font_color",Color("#f5f0dc") if quote.is_empty() or career.coins >= int(quote.cost) else Color("#ff987c"))
 	if released:
 		var active := rover_drag_active
 		var category := rover_drag_category
@@ -17719,8 +17737,13 @@ func _handle_rover_drag(event: InputEvent) -> bool:
 		if not active:
 			_choose_rover_part(category,choice)
 		elif socket >= 0:
-			guided_index = socket
-			_fill_workshop()
+			var quote := _guided_attachment_quote(socket)
+			if not quote.is_empty() and career.coins >= int(quote.cost):
+				_attach_guided_part(socket)
+			else:
+				guided_index = socket
+				_fill_workshop()
+				_workshop_note("Not enough coins for this part.")
 	return true
 
 ## Pick a fitted part and change its version without rebuilding its sockets.
