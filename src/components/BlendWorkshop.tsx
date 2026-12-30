@@ -214,6 +214,21 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
           <p className="mt-1 text-sm">{describe(mix,ft)||ft('Add crops to fill the jar.')}</p>
         </div>
       </div>
+      {quickStart && !customizing && <fieldset className="grid gap-1 rounded-xl bg-[#e0e8c8] p-2">
+        <legend className="px-1 text-sm font-black">{ft('Packaging')}</legend>
+        <div className="grid grid-cols-2 gap-2">{(['standard','branded'] as const).map(p=>{
+          const packQuote=blendQuote(career,mix,p,process);
+          return <button key={p} type="button" aria-pressed={pack===p}
+            className={'flex min-h-14 items-center gap-1 rounded-xl border-2 p-1 text-left '+
+              (pack===p?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
+            onClick={()=>setPack(p)}>
+            <BlendPreview mix={mix} pack={p} label={label} className="h-12 w-10 shrink-0"/>
+            <span className="min-w-0 text-sm font-bold">{ft(p==='standard'?'Standard jar':'Branded jar')}
+              {packQuote && <span className="block text-xs font-normal">{ft('Sell')} · {packQuote.net} {ft('coins')}</span>}
+            </span>
+          </button>;
+        })}</div>
+      </fieldset>}
       {quickStart && !mixExpanded && <section className="grid gap-2" aria-label={ft('Mix ingredients')}>
         <h3 className="text-sm font-black">{ft('Tap crops to mix')} · {mix.reduce((a,b)=>a+b,0)}/6</h3>
         <div className="grid grid-cols-3 gap-2">{CROPS.map((crop,i)=>{

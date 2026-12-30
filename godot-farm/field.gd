@@ -4676,21 +4676,7 @@ func _add_quick_blend_finish() -> void:
 			_refresh_blend_draft()
 		)
 		row.add_child(option)
-	overlay_body.add_child(_catalog_label("Packaging · estimated sale"))
-	var packs := HBoxContainer.new()
-	overlay_body.add_child(packs)
-	for pack in ["standard","branded"]:
-		var quote: Dictionary = _blend_quote(blend_draft_mix,str(pack),blend_draft_process)
-		var name_text := "Standard jar" if pack == "standard" else "Branded jar"
-		var option := _button(name_text + ("\n%d coins" % int(quote.sale.net) if not quote.is_empty() else ""))
-		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		if blend_draft_pack == pack:
-			option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		option.pressed.connect(func() -> void:
-			blend_draft_pack = str(pack)
-			_refresh_blend_draft()
-		)
-		packs.add_child(option)
+	_add_simple_blend_packs()
 	if blend_draft_pack == "branded":
 		var labels := HFlowContainer.new()
 		overlay_body.add_child(labels)
@@ -4711,6 +4697,24 @@ func _add_quick_blend_finish() -> void:
 			)
 			labels.add_child(option)
 		_add_custom_blend_color()
+
+## Keep packaging visible at the bench, with the sale estimate before spending.
+func _add_simple_blend_packs() -> void:
+	overlay_body.add_child(_catalog_label("Packaging · estimated sale"))
+	var packs := HBoxContainer.new()
+	overlay_body.add_child(packs)
+	for pack in ["standard","branded"]:
+		var quote: Dictionary = _blend_quote(blend_draft_mix,str(pack),blend_draft_process)
+		var name_text := "Standard jar" if pack == "standard" else "Branded jar"
+		var option := _button(name_text + ("\n%d coins" % int(quote.sale.net) if not quote.is_empty() else ""))
+		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if blend_draft_pack == pack:
+			option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		option.pressed.connect(func() -> void:
+			blend_draft_pack = str(pack)
+			_refresh_blend_draft()
+		)
+		packs.add_child(option)
 
 ## Keep the simple finish screen compact until a custom label is requested.
 func _add_custom_blend_color() -> void:
@@ -5021,6 +5025,8 @@ func _fill_simple_product() -> void:
 	else:
 		_add_simple_recipe_choices()
 	_add_blend_buyer_shortcut()
+	if not blend_quick_finish_open:
+		_add_simple_blend_packs()
 	if _blend_draft_units() >= 2 and _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty():
 		overlay_body.add_child(_catalog_label("Add a second crop type or open Finish & label to choose Mill / dry."))
 	var options := HBoxContainer.new()
