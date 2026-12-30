@@ -2626,6 +2626,7 @@ func _create_hud() -> void:
 	heading = Button.new()
 	heading.flat = true
 	heading.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	heading.clip_text = true
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	heading.add_theme_font_size_override("font_size",21)
 	heading.add_theme_color_override("font_color",Color("#fff1c6"))
@@ -6532,6 +6533,13 @@ func _apply_layout() -> void:
 	# Leave the farm visible beside the HUD on larger screens.
 	top_panel.anchor_right = 1.0 if portrait else 0.0
 	top_panel.offset_right = -14 if portrait else 560
+	# Leave room for the wallet, Build and Studio on narrow screens.
+	heading.add_theme_font_size_override("font_size",17 if portrait else 21)
+	for state in ["normal","hover","pressed","focus","disabled"]:
+		var heading_box := heading.get_theme_stylebox(state).duplicate() as StyleBox
+		heading_box.content_margin_left = 3 if portrait else 8
+		heading_box.content_margin_right = 3 if portrait else 8
+		heading.add_theme_stylebox_override(state,heading_box)
 	level_progress.anchor_right = 1.0 if portrait else 0.0
 	level_progress.offset_right = -20 if portrait else 546
 	bottom_panel.anchor_right = 1.0 if portrait else 0.0
@@ -9029,7 +9037,8 @@ func _home_zoom() -> float:
 		var size := get_window().size
 		# Frame the first bed closely enough to see its crop and tap the soil.
 		return 0.44 if size.x < size.y else START_ZOOM
-	return HOME_ZOOM
+	var size := get_window().size
+	return 0.85 if size.x < size.y else HOME_ZOOM
 
 func _home_focus() -> Vector3:
 	if career.level() == 1:
@@ -9037,7 +9046,9 @@ func _home_focus() -> Vector3:
 		# Reserve the bottom of the screen for the action card. Place the
 		# starter bed above it, within the comfortable touch area.
 		return Vector3(-2.4,0,-1.5) if size.x < size.y else START_HOME
-	return FARM_HOME
+	var size := get_window().size
+	# Center the active beds and workshop yard in the narrow phone view.
+	return Vector3(0,0,-2.7) if size.x < size.y else FARM_HOME
 
 ## Frame every visible plot, including surveyed land, and the available yard.
 func _overview_bounds() -> Rect2:
