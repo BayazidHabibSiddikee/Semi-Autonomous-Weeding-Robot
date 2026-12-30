@@ -14993,6 +14993,8 @@ func _add_kit_styles(parent: Container) -> void:
 		)
 		styles_row.add_child(pick)
 	parent.add_child(_catalog_label(style_detail))
+
+func _add_kit_extra_tools(parent: Container) -> void:
 	var extra := _button("Hide extra tools" if quick_kit_tools else "Add tools · %d/3 selected" % (1+quick_kit_extra_tools.size()))
 	extra.pressed.connect(func() -> void:
 		quick_kit_tools = not quick_kit_tools
@@ -15093,26 +15095,13 @@ func _fill_machine_hub() -> void:
 				quick_kit_extra_tools.erase(i)
 				_fill_workshop()
 			)
+			_picture_selects(thumb,choice)
 			card.add_child(choice)
 		var descriptions := [
 			"Water nozzle · waters planted crops.",
 			"Harvest claw · collects ripe crops.",
 			"Seed hopper · plants affordable empty plots."]
 		studio_intro.add_child(_catalog_label(descriptions[quick_tool_choice]))
-		studio_intro.add_child(_catalog_label("Rover behavior"))
-		var behavior_row := HBoxContainer.new()
-		studio_intro.add_child(behavior_row)
-		var daily_work: bool = career.program.has("work")
-		for automatic in [false,true]:
-			var mode := _button("On command" if not automatic else "Work each day")
-			mode.name = "Behavior_KitDaily" if automatic else "Behavior_KitCommand"
-			mode.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			if daily_work == automatic:
-				mode.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-			mode.pressed.connect(func() -> void: _set_daily_work(bool(automatic)))
-			behavior_row.add_child(mode)
-		studio_intro.add_child(_catalog_label("Uses fuel and seeds as needed on day advance." if daily_work else "Select a plot to send the rover."))
-		studio_intro.add_child(_catalog_label("Build by hand to place each part, or use the previewed quick kit."))
 		var style_name := "Custom"
 		if int(quick_part_choices.frame) == 0 and int(quick_part_choices.drive) == 0 and int(quick_part_choices.sensor) == 0:
 			style_name = "Light"
@@ -15142,24 +15131,38 @@ func _fill_machine_hub() -> void:
 				)
 				studio_intro.add_child(fix_button)
 
-		var options := _button("Hide customization" if quick_kit_options else "Customize parts & name")
+		var rover_name := LineEdit.new()
+		rover_name.placeholder_text = "Name your rover"
+		rover_name.max_length = 32
+		rover_name.text = career.design_name(career.active_design_id)
+		rover_name.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
+		rover_name.add_theme_color_override("font_color",Color("#203829"))
+		rover_name.text_changed.connect(func(value: String) -> void:
+			career.rename_design(value)
+		)
+		rover_name.focus_exited.connect(career.save_game)
+		workshop_controls.add_child(rover_name)
+		_add_kit_styles(workshop_controls)
+		var options := _button("Hide advanced options" if quick_kit_options else "Parts & behavior")
 		options.pressed.connect(func() -> void:
 			quick_kit_options = not quick_kit_options
 			_fill_workshop()
 		)
 		workshop_controls.add_child(options)
 		if quick_kit_options:
-			var rover_name := LineEdit.new()
-			rover_name.placeholder_text = "Name your rover"
-			rover_name.max_length = 32
-			rover_name.text = career.design_name(career.active_design_id)
-			rover_name.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
-			rover_name.add_theme_color_override("font_color",Color("#203829"))
-			rover_name.text_changed.connect(func(value: String) -> void:
-				career.rename_design(value)
-			)
-			rover_name.focus_exited.connect(career.save_game)
-			workshop_controls.add_child(rover_name)
+			workshop_controls.add_child(_catalog_label("Rover behavior"))
+			var behavior_row := HBoxContainer.new()
+			workshop_controls.add_child(behavior_row)
+			var daily_work: bool = career.program.has("work")
+			for automatic in [false,true]:
+				var mode := _button("On command" if not automatic else "Work each day")
+				mode.name = "Behavior_KitDaily" if automatic else "Behavior_KitCommand"
+				mode.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				if daily_work == automatic:
+					mode.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+				mode.pressed.connect(func() -> void: _set_daily_work(bool(automatic)))
+				behavior_row.add_child(mode)
+			workshop_controls.add_child(_catalog_label("Uses fuel and seeds as needed on day advance." if daily_work else "Select a plot to send the rover."))
 			# Show one part family at a time to keep the model and choices visible.
 			var categories := HBoxContainer.new()
 			categories.add_theme_constant_override("separation",6)
@@ -15181,7 +15184,7 @@ func _fill_machine_hub() -> void:
 			else:
 				_add_kit_part_choices(workshop_controls,quick_kit_category)
 			workshop_controls.add_child(_catalog_label("%.0f kg · Frame load %.0f/%.0f kg" % [profile.mass,profile.payload,profile.capacity]))
-			_add_kit_styles(workshop_controls)
+			_add_kit_extra_tools(workshop_controls)
 			_add_balance_toggle(workshop_controls)
 		if career.coins < cost:
 			workshop_controls.add_child(_catalog_label("Need %d more coins. Sell crops on the farm to earn them." % (cost-career.coins)))
