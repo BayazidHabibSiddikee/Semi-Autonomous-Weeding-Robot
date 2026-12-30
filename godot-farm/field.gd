@@ -2416,7 +2416,12 @@ func _create_hud() -> void:
 	buttons.add_child(market_button)
 	next_plot_button = _button("Select plots")
 	next_plot_button.tooltip_text = "Select or drag across plots to work them together"
-	next_plot_button.pressed.connect(_begin_plot_group)
+	next_plot_button.pressed.connect(func() -> void:
+		if plot_group_mode:
+			_select_ready_plots()
+		else:
+			_begin_plot_group()
+	)
 	buttons.add_child(next_plot_button)
 	seeds_button = _button("Seeds")
 	seeds_button.tooltip_text = "Choose the crop for the next planting"
@@ -3185,6 +3190,8 @@ func _fill_phone_farm_menu() -> void:
 	_phone_menu_tile(grid,"Day %d" % career.day,weather_icon,_open_forecast)
 	_phone_menu_tile(grid,"Farm office",preload("res://assets/ui-office.svg"),_open_office)
 	_phone_menu_tile(grid,"More tools",preload("res://assets/ui-tools.svg"),_open_more.bind(true))
+	if career.level() >= 2:
+		_phone_menu_tile(grid,"Select plots",preload("res://assets/ui-map.svg"),_begin_plot_group)
 	if career.level() >= 2 and career.plots[selected] == "empty":
 		_phone_menu_tile(grid,"Choose seeds",preload("res://assets/crop-tomato.png"),_open_seed_picker)
 
@@ -6136,6 +6143,8 @@ func _update_hud(note: String = "") -> void:
 		market_button.tooltip_text = "Compare prices and reserve crops" if keep_options else "Sell all crops at today's price after tax and debt. Tap coins to compare prices."
 		market_button.disabled = busy or not build_kind.is_empty()
 	if is_instance_valid(next_plot_button):
+		next_plot_button.text = "Select plots"
+		next_plot_button.tooltip_text = "Select or drag across plots to work them together"
 		next_plot_button.visible = group_tools and not portrait
 		next_plot_button.disabled = busy or not build_kind.is_empty()
 	office_button.disabled = busy or not build_kind.is_empty()
@@ -6176,6 +6185,10 @@ func _update_hud(note: String = "") -> void:
 		single_plot_button.show()
 		building_manage_button.text = "All plots" if plot_group.is_empty() else "Toggle all"
 		building_manage_button.show()
+		next_plot_button.text = "Select ready"
+		next_plot_button.tooltip_text = "Select planted and ripe plots, or affordable empty plots"
+		next_plot_button.show()
+		next_plot_button.disabled = busy
 		seeds_button.text = "Seeds · %s" % Career.CROP_NAMES[career.selected_crop]
 		seeds_button.show()
 		build_button.disabled = true
@@ -7952,6 +7965,23 @@ func _toggle_all_group_plots() -> void:
 		plot_group.clear()
 	else:
 		plot_group.assign(all)
+	_draw_plot_selection()
+	_update_hud()
+
+## Prefer existing crops; otherwise select only plots with affordable seeds.
+func _select_ready_plots() -> void:
+	if not plot_group_mode:
+		return
+	plot_group.clear()
+	for index in range(career.plots.size()):
+		if career.plots[index] in ["ripe","planted"]:
+			plot_group.append(index)
+	if plot_group.is_empty():
+		var budget: int = career.coins
+		for index in range(career.plots.size()):
+			if career.plots[index] == "empty" and career.seed_cost(index) <= budget:
+				plot_group.append(index)
+				budget -= career.seed_cost(index)
 	_draw_plot_selection()
 	_update_hud()
 
