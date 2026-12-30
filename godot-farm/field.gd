@@ -2631,7 +2631,9 @@ func _create_hud() -> void:
 	lesson_button.add_theme_font_size_override("font_size",15)
 	lesson_button.add_theme_stylebox_override("normal",_style(Color("#dce7c7"),10))
 	lesson_button.pressed.connect(func() -> void:
-		if career.can_level_up() and selected_yard_slot < 0 and selected_building_slot < 0:
+		if lesson_button.text.begins_with("Next ·"):
+			_open_goals()
+		elif career.can_level_up() and selected_yard_slot < 0 and selected_building_slot < 0:
 			_level_up()
 		elif career.career_milestone_ready() and selected_yard_slot < 0 and selected_building_slot < 0:
 			var note: String = career.claim_career_milestone()
@@ -7882,6 +7884,17 @@ func _update_farm_home() -> void:
 	instruction.text = "Farm · %d %s" % [plots,"plot" if plots == 1 else "plots"]
 	hud_subject_icon.hide()
 	lesson_button.hide()
+	# The level preview opens the same goals screen as the header. Keep it
+	# separate from the main farm action and hide it at the final level.
+	var rank := career.level()
+	if rank < Career.LEVEL_SALES.size():
+		var target := int(Career.LEVEL_SALES[rank])
+		var project := career.next_level_project()
+		lesson_button.text = "Next · %d/%d" % [mini(career.sales,target),target] if career.sales < target else "Next · Task"
+		lesson_button.tooltip_text = "Level %d · %d/%d sold" % [rank+1,mini(career.sales,target),target]
+		if not project.is_empty():
+			lesson_button.tooltip_text += " · " + str(project.title)
+		lesson_button.show()
 	var shift := career.tend_plan()
 	var work := int(shift.harvest)+int(shift.water)+int(shift.seeds.size())
 	var detail := ""
@@ -15642,6 +15655,30 @@ func _add_next_level_card(rank: int) -> void:
 	progress.add_theme_stylebox_override("background",_style(Color("#c2d0aa"),6))
 	progress.add_theme_stylebox_override("fill",_style(Color("#4b985b"),6))
 	stack.add_child(progress)
+	var building_rewards := 0
+	for kind in Career.BUILD_KINDS:
+		if int(Career.BUILDINGS[kind].level) != rank+1:
+			continue
+		building_rewards += 1
+		var spec: Dictionary = Career.BUILDINGS[kind]
+		var reward_row := HBoxContainer.new()
+		stack.add_child(reward_row)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+		picture.custom_minimum_size = Vector2(64,56)
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		reward_row.add_child(picture)
+		var description := VBoxContainer.new()
+		description.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		reward_row.add_child(description)
+		var name_label := _catalog_label("%s · %d coins" % [str(spec.name),int(spec.cost)])
+		name_label.add_theme_font_size_override("font_size",17)
+		description.add_child(name_label)
+		var effect := _catalog_label(str(spec.effect))
+		effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		description.add_child(effect)
 	if Career.LEVEL_PROJECTS.has(rank+1):
 		var project: Dictionary = Career.LEVEL_PROJECTS[rank+1]
 		var done := career.level_project_done(str(project.id))
@@ -15649,6 +15686,8 @@ func _add_next_level_card(rank: int) -> void:
 		if not done:
 			var destination := _level_project_goal(str(project.id))
 			var go := _button(str(destination.button))
+			go.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+			go.tooltip_text = str(destination.detail)
 			go.pressed.connect(func() -> void:
 				_close_workshop()
 				_go_to_farm_goal(str(destination.action))
@@ -15656,17 +15695,29 @@ func _add_next_level_card(rank: int) -> void:
 			stack.add_child(go)
 	if career.sales < target:
 		var sell := _button("Sell stored crops" if career.crates > 0 else "Find farm work")
+		if Career.LEVEL_PROJECTS.has(rank+1) and career.level_project_done(str(Career.LEVEL_PROJECTS[rank+1].id)):
+			sell.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		sell.pressed.connect(func() -> void:
 			_close_workshop()
 			_go_to_farm_goal("market" if career.crates > 0 else "field")
 		)
 		stack.add_child(sell)
 	var unlocks := _level_unlocks(rank+1)
-	if not unlocks.is_empty():
+	if building_rewards == 0 and not unlocks.is_empty():
 		var preview := ", ".join(unlocks.slice(0,mini(2,unlocks.size())))
 		if unlocks.size() > 2:
 			preview += " +%d more" % (unlocks.size()-2)
 		stack.add_child(_catalog_label("Unlocks · " + preview))
+	elif building_rewards > 0:
+		var extras := {2:"Beans and crop delivery orders",3:"Rice and yard expansion",4:"Second builder and yard expansion"}
+		if extras.has(rank+1):
+			stack.add_child(_catalog_label("Also unlocks · " + str(extras[rank+1])))
+		var new_plots := 0
+		for level_required in Career.PLOT_LEVELS:
+			if int(level_required) == rank+1:
+				new_plots += 1
+		if new_plots > 0:
+			stack.add_child(_catalog_label("New land available · %d %s" % [new_plots,"plot" if new_plots == 1 else "plots"]))
 
 func _open_goals() -> void:
 	if not _open_panel("Farm goals"):
