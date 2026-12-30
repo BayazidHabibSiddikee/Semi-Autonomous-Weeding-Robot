@@ -95,8 +95,12 @@ async function inspect(mode) {
     };
     const hint=()=>key('h','KeyH',72);
     const close=()=>key('Escape','Escape',27);
+    const confirm=()=>key('Enter','Enter',13);
     const calls=()=>evaluate('window.__rewardCalls');
+    await close(); // New careers may show the region picker.
     await hint();
+    if(await calls()!==0) throw Error('Hint requested an ad before opt-in');
+    await confirm();
     if(await calls()!==1) throw Error('First hint did not request one ad');
     await close();
     await hint();
@@ -105,9 +109,11 @@ async function inspect(mode) {
     await key('e','KeyE',69); // Plant the selected plot to obtain a different hint.
     await evaluate("window.__rewardMode='dismissed'");
     await hint();
+    await confirm();
     if(await calls()!==2) throw Error('Second hint did not request an ad');
     await evaluate("window.__rewardMode='earned'");
     await hint();
+    await confirm();
     if(await calls()!==3) throw Error('Dismissal unlocked a hint');
     await close();
     await hint();

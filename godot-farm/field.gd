@@ -226,6 +226,7 @@ const LESSON_NUDGES := [
 ]
 var pending_hint := ""
 var pending_hint_text := ""
+var pending_hint_destination: Dictionary = {}
 var hint_id := 0
 var hint_wait := 0.0
 var hint_poll := 0.0
@@ -4360,6 +4361,17 @@ func _apply_layout() -> void:
 	_update_hud()
 
 func _hint_offer() -> Array:
+	if selected_building_slot >= 0:
+		var index := career.slot_building(selected_building_slot)
+		if index >= 0:
+			var building: Dictionary = career.buildings[index]
+			var kind := str(building.kind)
+			var text := "Open construction to see its progress." if int(building.get("days_left",0)) > 0 else career.building_effect(kind,int(building.level)) + " Use the main action on this building."
+			return ["building_%d_%d" % [selected_building_slot,int(building.level)],text]
+	if selected_yard_slot >= 0:
+		return ["yard_%d" % selected_yard_slot,"Choose a building, preview its fittings and position, then confirm placement."]
+	if career.can_level_up():
+		return ["level_%d" % career.level(),"Your sales qualify for the next farm level. Use Level up to unlock new options."]
 	if _must_sell_crops():
 		return ["sell","Sell the stored crates using the main action. The office shows the regional tax."]
 	var state: String = career.plots[selected]
@@ -4384,27 +4396,61 @@ func _request_hint() -> void:
 	if not pending_hint.is_empty() or driving or is_instance_valid(overlay):
 		return
 	var offer := _hint_offer()
+	var destination := _hint_destination(offer)
 	if offer[0] in career.hint_keys:
-		_show_hint(str(offer[1]))
+		_show_hint(str(offer[1]),destination)
 		return
 	if not OS.has_feature("web"):
 		career.hint_keys.append(offer[0])
 		career.save_game()
-		_show_hint(str(offer[1]))
+		_show_hint(str(offer[1]),destination)
 		return
 	var embedded: Variant = JavaScriptBridge.eval("window.parent !== window",true)
 	if not embedded:
 		message.text = "Open the 3D farm inside AgriFarma to request an ad."
 		return
+	if not _open_panel("Unlock one hint"):
+		return
+	overlay_body.add_child(_catalog_label("Watch one rewarded ad to reveal this solution for the selected task. You can keep playing without it."))
+	var watch := _button("Watch 1 ad · unlock 1 hint")
+	watch.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	watch.pressed.connect(func() -> void:
+		_close_workshop()
+		_begin_hint_request(offer,destination)
+	)
+	overlay_body.add_child(watch)
+	watch.grab_focus()
+	var cancel := _button("Not now")
+	cancel.pressed.connect(_close_workshop)
+	overlay_body.add_child(cancel)
+
+func _hint_destination(offer: Array) -> Dictionary:
+	var key := str(offer[0])
+	if key.begins_with("building_"):
+		return {"kind":"building","index":selected_building_slot}
+	if key.begins_with("yard_"):
+		return {"kind":"yard","index":selected_yard_slot}
+	if key == "sell":
+		return {"kind":"market"}
+	if key == "workshop":
+		return {"kind":"studio"}
+	if key.begins_with("level_"):
+		return {"kind":"goals"}
+	return {"kind":"plot","index":selected}
+
+func _begin_hint_request(offer: Array, destination: Dictionary) -> void:
+	if not pending_hint.is_empty() or is_instance_valid(overlay):
+		return
 	pending_hint = str(offer[0])
 	pending_hint_text = str(offer[1])
+	pending_hint_destination = destination
 	hint_id += 1
 	hint_wait = 0.0
 	hint_poll = 0.0
 	_update_hud("Requesting one rewarded ad for this hint…")
 	JavaScriptBridge.eval("window.__agriHintResult = 0; parent.postMessage({type:'agrifarma-3d-hint-request',id:%d}, location.origin);" % hint_id,true)
 
-func _show_hint(text: String) -> void:
+func _show_hint(text: String, destination: Dictionary) -> void:
 	if not _open_panel("Farm hint"):
 		return
 	var hint := Label.new()
@@ -4413,6 +4459,29 @@ func _show_hint(text: String) -> void:
 	hint.add_theme_font_size_override("font_size",22)
 	hint.add_theme_color_override("font_color",Color("#203829"))
 	overlay_body.add_child(hint)
+	var go := _button("Show task")
+	go.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	go.pressed.connect(func() -> void:
+		_close_workshop()
+		match str(destination.get("kind","")):
+			"market": _open_market()
+			"studio": _open_workshop(false)
+			"goals": _open_goals()
+			"building":
+				var slot := int(destination.index)
+				if career.slot_building(slot) >= 0:
+					_select_building(slot,true)
+			"yard":
+				var slot := int(destination.index)
+				if slot >= 0 and slot < career.open_build_slots() and career.slot_building(slot) < 0:
+					_select_yard_slot(slot,true)
+			"plot":
+				var index := int(destination.index)
+				if index >= 0 and index < career.plots.size():
+					_select_plot(index)
+		_refresh()
+	)
+	overlay_body.add_child(go)
 
 func _project_clock(slot: int) -> String:
 	var seconds: int = career.project_seconds(slot)
@@ -4822,11 +4891,13 @@ func _process(delta: float) -> void:
 	elif result != -hint_id and hint_wait <= 410.0:
 		return
 	var text := pending_hint_text
+	var destination := pending_hint_destination
 	pending_hint = ""
 	pending_hint_text = ""
+	pending_hint_destination = {}
 	_update_hud("Hint unlocked." if unlocked else "Ad unavailable or incomplete. No hint was unlocked.")
 	if unlocked:
-		_show_hint(text)
+		_show_hint(text,destination)
 
 func _next_locked() -> int:
 	return career.plots.find("locked")
