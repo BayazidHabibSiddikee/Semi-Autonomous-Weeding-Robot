@@ -6093,7 +6093,9 @@ func _update_hud(note: String = "") -> void:
 			return
 		var suggestion := _yard_build_suggestion(selected_yard_slot) if not locked else {}
 		if suggestion.is_empty() and not locked:
-			suggestion = {"kind":_recommended_building()}
+			var candidate := _recommended_building()
+			if not _building_in_progress(candidate) and career.coins >= int(Career.BUILDINGS[candidate].cost):
+				suggestion = {"kind":candidate}
 		if not suggestion.is_empty():
 			yard_suggested_kind = str(suggestion.kind)
 			var spec: Dictionary = Career.BUILDINGS[suggestion.kind]
@@ -6111,6 +6113,12 @@ func _update_hud(note: String = "") -> void:
 			building_manage_button.tooltip_text = "Browse buildings, saved designs and yard tools" if yard_palette_expanded else "Show building choices on the farm"
 			building_manage_button.visible = true
 		return
+		if not locked:
+			action.text = "Choose building"
+			message.text = "Browse designs to preview a building and its cost."
+			building_manage_button.text = "Other buildings"
+			building_manage_button.visible = true
+			return
 	if career.can_level_up():
 		action.text = "Level up · %d" % (career.level()+1)
 		message.text = "New farm features are ready to unlock."
@@ -8227,11 +8235,13 @@ func _open_build_hub() -> void:
 		_compact_button(choice)
 		choice.disabled = not unlocked
 		choice.tooltip_text = str(spec.effect)
-		if kind == recommended and unlocked:
+		if kind == recommended and unlocked and not _building_in_progress(str(kind)):
 			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		choice.pressed.connect(_choose_tray_building.bind(str(kind)))
 		card.add_child(choice)
 		var effect_text: String = {"workshop":"Make products","irrigation":"Water plots","harvest":"Harvest plots","silo":"Boost crop sales"}[kind]
+		if kind == recommended and unlocked and not _building_in_progress(str(kind)):
+			effect_text = _building_suggestion_reason(str(kind))
 		if selected_yard_slot >= 0 and career.yard_link_neighbor(kind,_selected_yard_point()) >= 0:
 			effect_text += " · Link"
 		var details := HBoxContainer.new()
@@ -8449,28 +8459,59 @@ func _yard_build_suggestion(slot: int) -> Dictionary:
 	var best_score := -1
 	for kind in Career.BUILDINGS:
 		var spec: Dictionary = Career.BUILDINGS[kind]
-		if career.has_building(kind) or career.level() < int(spec.level) or career.coins < int(spec.cost):
+		if career.has_building(kind) or _building_in_progress(str(kind)) or career.level() < int(spec.level) or career.coins < int(spec.cost):
 			continue
-		# The workshop opens the player's own product recipes.
-		var score := 1 + (1 if kind == "workshop" else 0)
+		var score := _building_priority(str(kind))
 		if score > best_score:
 			best = str(kind)
 			best_score = score
 	return {"kind":best} if not best.is_empty() else {}
 
+func _building_in_progress(kind: String) -> bool:
+	for building in career.buildings:
+		if str(building.kind) == kind and int(building.get("days_left",0)) > 0:
+			return true
+	return false
+
+## Rank affordable buildings by the work currently waiting on the farm.
+func _building_priority(kind: String) -> int:
+	var spec: Dictionary = Career.BUILDINGS[kind]
+	var missing := not career.has_building(kind)
+	var score := (100 if career.coins >= int(spec.cost) else 0) + (25 if missing else 0)
+	if _building_in_progress(kind):
+		score -= 80
+	if kind == "workshop" and missing:
+		score += 45
+	elif kind == "irrigation" and missing and career.plots.count("planted") > 0:
+		score += 16
+	elif kind == "harvest" and missing and career.plots.count("ripe") > 0:
+		score += 16
+	elif kind == "silo" and missing and career.crates >= 3:
+		score += 12
+	return score
+
+func _building_suggestion_reason(kind: String) -> String:
+	if _building_in_progress(kind):
+		return "Construction in progress"
+	if not career.has_building(kind):
+		if kind == "workshop":
+			return "Create products"
+		if kind == "irrigation" and career.plots.count("planted") > 0:
+			return "Water waiting plots"
+		if kind == "harvest" and career.plots.count("ripe") > 0:
+			return "Collect ripe crops"
+		if kind == "silo" and career.crates >= 3:
+			return "Boost stored crop sales"
+	return str(Career.BUILDINGS[kind].effect)
+
 func _recommended_building() -> String:
-	var best := "irrigation"
-	var best_score := -1
+	var best := "workshop"
+	var best_score := -1000
 	for kind in Career.BUILDINGS:
 		var spec: Dictionary = Career.BUILDINGS[kind]
 		if career.level() < int(spec.level):
 			continue
-		var missing: bool = not career.has_building(kind)
-		var unlocked: bool = career.level() >= int(spec.level)
-		var affordable: bool = career.coins >= int(spec.cost)
-		var score := (16 if unlocked else 0) + (32 if affordable else 0) + (12 if missing else 0)
-		if kind == "workshop" and missing:
-			score += 2
+		var score := _building_priority(str(kind))
 		if score > best_score:
 			best = kind
 			best_score = score
@@ -8559,12 +8600,16 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		info.add_theme_constant_override("separation",4)
 		column.add_child(info)
 		var title := Label.new()
-		title.text = str(spec.name) + (" · Suggested" if kind == recommended and previewable else "")
+		title.text = str(spec.name) + (" · Suggested" if kind == recommended and previewable and not _building_in_progress(str(kind)) else "")
 		title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		title.add_theme_font_size_override("font_size",20)
 		title.add_theme_color_override("font_color",Color("#203829"))
 		info.add_child(title)
 		var effect := _catalog_label(str(spec.effect))
+		if kind == recommended and previewable and not _building_in_progress(str(kind)):
+			var reason := _building_suggestion_reason(str(kind))
+			if reason != str(spec.effect):
+				effect.text = reason + " · " + str(spec.effect)
 		effect.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		info.add_child(effect)
 		if from_landing:

@@ -41,6 +41,8 @@ Review the action and cost, then press **Work selected**. Drag open ground to pa
 Use **Build** to place a produce workshop at level 2, an irrigation station at
 level 3, a harvest shed at level 4 and a grain silo at level 5. The level
 notice opens the newly unlocked building's design preview when space is clear.
+Build suggestions consider your coins, existing projects and crops waiting
+for water or harvest. Every unlocked building remains available to preview.
 Tap a yard spot or use Next spot, rotate and confirm.
 Build opens the visual catalog directly, with a link to Rover studio. From level 2,
 select a structure to preview it in an available spot.
