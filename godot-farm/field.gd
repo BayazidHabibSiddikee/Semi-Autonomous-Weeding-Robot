@@ -586,6 +586,7 @@ const FEEDBACK_COLORS := {
 var building_key := ""
 var construction_stage_key := ""
 var construction_cranes: Dictionary = {}
+var construction_arms: Dictionary = {}
 var building_models: Dictionary = {}
 var upgrade_preview_slot := -1
 var upgrade_preview_model: Node3D
@@ -6625,6 +6626,12 @@ func _process(delta: float) -> void:
 			var boom: Node3D = construction_cranes[slot]
 			if is_instance_valid(boom):
 				boom.rotation.y = sin(clock*0.9+float(slot))*0.14
+	if not construction_arms.is_empty():
+		var clock := float(Time.get_ticks_msec())*0.001
+		for slot in construction_arms:
+			var arm: Node3D = construction_arms[slot]
+			if is_instance_valid(arm):
+				arm.rotation.z = -0.18 + (0.5+0.5*sin(clock*5.0+float(slot)))*0.95
 	_update_crop_motion(delta)
 	if is_instance_valid(rain_scene) and rain_scene.visible:
 		rain_clock += delta
@@ -9975,6 +9982,7 @@ func _draw_buildings() -> void:
 	_draw_building_ground_wear()
 	building_models.clear()
 	construction_cranes.clear()
+	construction_arms.clear()
 	production_rotors.clear()
 	yard_markers_root = Node3D.new()
 	yard_markers_root.visible = build_kind.is_empty() and not path_active and not decor_active
@@ -10017,7 +10025,9 @@ func _draw_buildings() -> void:
 		var days_left := int(item.get("days_left",0))
 		var current := int(item.get("level",0))
 		var model: Node3D
-		if days_left > 0 and current == 0:
+		if days_left > 0 and bool(item.get("queued",false)):
+			model = Buildings.queued_supplies()
+		elif days_left > 0 and current == 0:
 			var stage := career.project_stage(item)
 			model = Buildings.construction(str(item.kind),stage,str(item.get("paint","original")))
 			if stage >= 1:
@@ -10032,6 +10042,12 @@ func _draw_buildings() -> void:
 			if days_left > 0:
 				_add_build_fittings(model,item)
 				model.add_child(Buildings.scaffold(career.project_stage(item),true))
+		if days_left > 0 and not bool(item.get("queued",false)):
+			var worker := Buildings.construction_worker()
+			worker.position = Vector3(1.03,-0.10,1.03)
+			worker.rotation.y = 2.35
+			model.add_child(worker)
+			construction_arms[int(item.slot)] = worker.get_node("Arm")
 		if str(item.kind) == "workshop" and days_left == 0:
 			Buildings.add_product_display(model,career.workshop_display(int(item.slot)),Career.BLEND_LABELS)
 		model.position = _yard_world(career.building_position(int(item.slot)))

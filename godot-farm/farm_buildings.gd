@@ -6,6 +6,75 @@ static var silo_shell: ArrayMesh
 static var equipment_meshes: Dictionary = {}
 static var crane_base_mesh: ArrayMesh
 static var crane_boom_mesh: ArrayMesh
+static var worker_body: ArrayMesh
+static var worker_arm: ArrayMesh
+
+## A small shared worker mesh makes active construction visible from the farm.
+static func construction_worker() -> Node3D:
+	if worker_body == null:
+		worker_body = ArrayMesh.new()
+		worker_arm = ArrayMesh.new()
+		var unit := BoxMesh.new()
+		var head := SphereMesh.new()
+		head.radius = 0.105
+		head.height = 0.19
+		head.radial_segments = 8
+		head.rings = 4
+		var hat := CylinderMesh.new()
+		hat.top_radius = 0.10
+		hat.bottom_radius = 0.12
+		hat.height = 0.085
+		hat.radial_segments = 10
+		var clothes := SurfaceTool.new()
+		clothes.begin(Mesh.PRIMITIVE_TRIANGLES)
+		clothes.set_material(Models.material(Color("#49747b"),0.9))
+		for side in [-1,1]:
+			_fitting(clothes,unit,Vector3(0.075,0.20,0.075),Vector3(0,0.15,side*0.065))
+		_fitting(clothes,unit,Vector3(0.17,0.22,0.20),Vector3(0,0.34,0))
+		clothes.commit(worker_body)
+		var skin := SurfaceTool.new()
+		skin.begin(Mesh.PRIMITIVE_TRIANGLES)
+		skin.set_material(Models.material(Color("#b97d54"),0.9))
+		skin.append_from(head,0,Transform3D(Basis.IDENTITY,Vector3(0,0.51,0)))
+		_fitting(skin,unit,Vector3(0.065,0.15,0.065),Vector3(0,0.33,-0.14))
+		skin.commit(worker_body)
+		var helmet := SurfaceTool.new()
+		helmet.begin(Mesh.PRIMITIVE_TRIANGLES)
+		helmet.set_material(Models.material(Color("#e1ad41"),0.65))
+		helmet.append_from(hat,0,Transform3D(Basis.IDENTITY,Vector3(0,0.60,0)))
+		_fitting(helmet,unit,Vector3(0.26,0.025,0.25),Vector3(0.025,0.56,0))
+		helmet.commit(worker_body)
+		var arm := SurfaceTool.new()
+		arm.begin(Mesh.PRIMITIVE_TRIANGLES)
+		arm.set_material(Models.material(Color("#b97d54"),0.9))
+		_fitting(arm,unit,Vector3(0.18,0.065,0.065),Vector3(0.08,-0.035,0))
+		arm.commit(worker_arm)
+		var hammer := SurfaceTool.new()
+		hammer.begin(Mesh.PRIMITIVE_TRIANGLES)
+		hammer.set_material(Models.material(Color("#667475"),0.65,0.45))
+		_fitting(hammer,unit,Vector3(0.035,0.23,0.035),Vector3(0.17,0.025,0))
+		_fitting(hammer,unit,Vector3(0.08,0.06,0.15),Vector3(0.17,0.14,0))
+		hammer.commit(worker_arm)
+	var root := Node3D.new()
+	var body := MeshInstance3D.new()
+	body.mesh = worker_body
+	root.add_child(body)
+	var pivot := Node3D.new()
+	pivot.name = "Arm"
+	pivot.position = Vector3(0.04,0.41,0.12)
+	root.add_child(pivot)
+	var hand := MeshInstance3D.new()
+	hand.mesh = worker_arm
+	pivot.add_child(hand)
+	return root
+
+## A queued site stores supplies without implying a crew has started work.
+static func queued_supplies() -> Node3D:
+	var root := Node3D.new()
+	var timber := Models.surface(Models.material(Color.WHITE,0.9),"timber-albedo.png","wood-normal.png",0.55)
+	for i in range(3):
+		Models.box(root,Vector3(0.72,0.09,0.42),Vector3(0,0.02+i*0.09,0),timber)
+	return root
 
 ## Shared meshes keep active construction sites inexpensive to draw.
 static func construction_crane() -> Node3D:
