@@ -2886,14 +2886,14 @@ func _building_copy_info(slot: int) -> Dictionary:
 	var cost: int = career.building_quote(str(building.kind),career.building_modules(building))
 	var rotation := int(building.rotation)
 	var point: Vector2 = career.available_yard_position(career.building_position(slot),rotation)
-	return {"available":career.coins >= cost and career.builders_available() > 0 and career.yard_position_valid(point,rotation),
+	return {"clear":career.yard_position_valid(point,rotation),
 		"cost":cost,"point":point,"slot":free_slot}
 
 func _copy_selected_building() -> void:
-	if selected_building_slot < 0 or driving or farm_working or is_instance_valid(overlay):
+	if selected_building_slot < 0 or driving or farm_working or is_instance_valid(overlay) or is_instance_valid(build_tray) or not build_kind.is_empty():
 		return
 	var info := _building_copy_info(selected_building_slot)
-	if not bool(info.get("available",false)):
+	if not bool(info.get("clear",false)):
 		return
 	var index := career.slot_building(selected_building_slot)
 	var building: Dictionary = career.buildings[index]
@@ -2903,7 +2903,9 @@ func _copy_selected_building() -> void:
 	var title := str(building.get("name",""))
 	var plan := {"kind":kind,"modules":modules,"paint":str(building.get("paint","original")),
 		"rotation":rotation,"name":title.left(25) + " copy" if not title.is_empty() else ""}
-	_start_placement(kind,false,-1,int(info.slot),plan,info.point,false,false)
+	_clear_yard_selection()
+	_draw_plots()
+	_open_tray_design_on_map(plan,false,info.point)
 
 func _update_building_tools() -> void:
 	if not is_instance_valid(building_tools_row):
@@ -2925,9 +2927,9 @@ func _update_building_tools() -> void:
 	building_save_design_button.text = "Pin saved design" if matching_plan >= 0 else "Save design"
 	building_save_design_button.disabled = pending or (matching_plan < 0 and career.build_plans.size() >= Career.MAX_BUILD_PLANS)
 	building_save_design_button.tooltip_text = "Finish construction first." if pending else ("Design library full. Delete a saved design to make room." if building_save_design_button.disabled else "Reuse this design from the build tray.")
-	building_copy_button.text = "Build copy · %d" % cost
-	building_copy_button.disabled = pending or not clear or career.coins < cost or career.builders_available() == 0
-	building_copy_button.tooltip_text = "Finish construction first." if pending else ("Expand the yard for more space." if not clear else ("Builders are busy." if career.builders_available() == 0 else ("Need %d more coins." % (cost-career.coins) if career.coins < cost else "Place a copy with the same fittings and finish.")))
+	building_copy_button.text = "Preview copy · %d" % cost
+	building_copy_button.disabled = pending or not clear
+	building_copy_button.tooltip_text = "Finish construction first." if pending else ("Expand the yard for more space." if not clear else "Preview a copy with the same fittings, paint and rotation.")
 
 func _update_yard_palette() -> void:
 	if not is_instance_valid(yard_palette):
@@ -7063,9 +7065,9 @@ func _update_hud(note: String = "") -> void:
 					action.text = "Customize building"
 			if not pending and current > 0 and not action.text.begins_with("Customize") and not (portrait and (kind != "workshop" or building_design_button.text == "Fittings")):
 				building_design_button.show()
-			if not portrait and not pending and current > 0 and not building_tools_open and not busy and career.builders_available() > 0:
+			if not portrait and not pending and current > 0 and not building_tools_open and not busy:
 				var copy_info := _building_copy_info(selected_building_slot)
-				if bool(copy_info.get("available",false)):
+				if bool(copy_info.get("clear",false)):
 					building_copy_quick.text = "Copy · %d" % int(copy_info.cost)
 					building_copy_quick.show()
 			if not pending and current > 0 and current < 3 and action.text != "Preview upgrade":
@@ -9748,7 +9750,7 @@ func _fill_mobile_build_tray(column: Container) -> void:
 	_update_tray_build_preview(true)
 
 ## Load a saved design into the map preview without leaving the build tray.
-func _load_tray_design(plan: Dictionary) -> void:
+func _load_tray_design(plan: Dictionary, position: Variant = null) -> void:
 	if not is_instance_valid(tray_mobile_content) or not Career.BUILDINGS.has(str(plan.get("kind",""))):
 		return
 	var kind := str(plan.kind)
@@ -9761,8 +9763,8 @@ func _load_tray_design(plan: Dictionary) -> void:
 	tray_paint = career.clean_build_paint(plan.get("paint","original"))
 	tray_rotation = posmod(int(plan.get("rotation",0)),4)
 	tray_build_name = career.clean_building_name(plan.get("name",""))
-	tray_preview_position = null
-	tray_position_note = "Saved design loaded · Tap the yard to position it."
+	tray_preview_position = position if position is Vector2 else null
+	tray_position_note = "Design loaded · Tap or drag to reposition."
 	_update_tray_build_preview(true)
 	_fill_mobile_build_choices(tray_mobile_content)
 
@@ -10480,12 +10482,12 @@ func _place_tray_design() -> void:
 	var plan: Dictionary = career.build_plans[tray_design_index]
 	_open_tray_design_on_map(plan)
 
-func _open_tray_design_on_map(plan: Dictionary, customize: bool = false) -> void:
+func _open_tray_design_on_map(plan: Dictionary, customize: bool = false, position: Variant = null) -> void:
 	_close_build_tray()
 	_open_build_hub()
 	if not is_instance_valid(tray_mobile_content):
 		return
-	_load_tray_design(plan)
+	_load_tray_design(plan,position)
 	if customize:
 		tray_design_open = true
 		_update_tray_build_preview(true)
