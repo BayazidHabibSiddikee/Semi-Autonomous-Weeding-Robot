@@ -1237,15 +1237,15 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         onBuilding={slot=>{if(!brush && !placement){setNotice('');setBuildPoint(null);setPreviewUpgrade(false);setBuildingSlot(slot);setSheet(null);}}}
         onYard={point=>{if(!save.conflict && save.available && !brush && !placement){setBuildPoint(point);setBuildingSlot(null);setSheet(null);setNotice('');}}}/></div>
       {buildPoint && !sheet && !placement && !brush && <section aria-label={ft('Build on selected spot')}
-        className="grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-md">
+        className="sticky bottom-2 z-[9] grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-md">
         <div className="flex items-center justify-between gap-2"><div><h2 className="font-black">{ft('Build here')}</h2>
           <p className="text-xs text-[#536444]">{ft('Preview a building on this spot.')}</p></div>
           <button className={button} onClick={()=>setBuildPoint(null)}>{ft('Close')}</button></div>
-        <div className="grid grid-cols-2 gap-2">{(Object.keys(BUILDINGS) as BuildingKind[]).filter(kind=>level(c)>=BUILDINGS[kind].level).map(kind=>{
+        <div className="flex snap-x gap-2 overflow-x-auto pb-1">{(Object.keys(BUILDINGS) as BuildingKind[]).filter(kind=>level(c)>=BUILDINGS[kind].level).map(kind=>{
           const spec=BUILDINGS[kind];
-          return <article key={kind} className={'grid min-w-0 content-start gap-1 rounded-xl border-2 p-2 '+
+          return <article key={kind} className={'grid w-36 shrink-0 snap-start content-start gap-1 rounded-xl border-2 p-2 '+
             (kind===suggestedBuilding?'border-[#829d62] bg-[#dce8bc]':'border-[#b9c99c] bg-[#e0e8c8]')}>
-            <svg viewBox="-45 -52 90 82" className="h-16 w-full rounded-lg bg-[#cbdab4]" aria-hidden="true"><BuildingArt kind={kind}/></svg>
+            <svg viewBox="-45 -52 90 82" className="h-14 w-full rounded-lg bg-[#cbdab4]" aria-hidden="true"><BuildingArt kind={kind}/></svg>
             <strong className="text-center text-sm">{ft(spec.name)}</strong>
             <p className="text-center text-xs text-[#536444]">{ft(BUILD_EFFECTS[kind][0])}</p>
             <button type="button" className={primary+' text-sm'} disabled={save.conflict || !save.available}
@@ -1407,7 +1407,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           {placementOptions && <p className="controller-help text-xs text-[#536444]">{ft('Controller: stick / D-pad moves · A builds · X rotates · Y opens options · B cancels')}</p>}
           {placementOptions && !moving && placementDesign && <section id="placement-design" aria-label={ft('Design & fittings')} className="rounded-xl bg-[#e0e8c8] p-3">
             <div className="grid gap-3">
-              <BuildingPresets kind={placement.kind} parts={placement.modules} coins={c.coins}
+              <BuildingPresets kind={placement.kind} parts={placement.modules} paint={placement.paint} coins={c.coins} compact
                 disabled={save.conflict || !save.available}
                 onSelect={modules=>{setPlanFeedback('');setPlacement(p=>p?{...p,modules}:p);}}/>
               <details>
