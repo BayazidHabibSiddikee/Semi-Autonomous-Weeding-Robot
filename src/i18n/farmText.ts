@@ -2,6 +2,8 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Unfinished rover':'অসমাপ্ত রোভার','Resume draft':'খসড়া চালিয়ে যান','Start fresh':'নতুন করে শুরু করুন',
+  'My rover':'আমার রোভার','Draft storage is unavailable on this device.':'এই ডিভাইসে খসড়া সংরক্ষণ করা যাচ্ছে না।',
   'Career goal':'ক্যারিয়ারের লক্ষ্য','Open workshop':'কর্মশালা খুলুন',
   'Open product step':'পণ্য তৈরির ধাপে যান',
   'Arrange fittings':'যন্ত্রাংশের অবস্থান সাজান','Select two mounts to swap their fittings.':'অদলবদল করতে দুটি অবস্থান বেছে নিন।',

@@ -1,7 +1,8 @@
-import { useCallback, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import Preview, { PartArt } from './RoverPreview';
 import { useFarmText } from '../i18n/farmText';
 import { roverProfile } from '../game/roverProgram';
+import { clearRoverDraft, readRoverDraft, roverBaseline, writeRoverDraft } from '../game/roverDraft';
 import { CATEGORIES, CATEGORY_LABELS, ROVER_PARTS, layoutReady, partCost, placementIssue,
   guidedPlacement, removePart, moveRoverPart, starterLayout, setPrimaryTool, extraToolSocket, extraFrameSocket, type Category, type RoverPart } from '../game/roverLayout';
 
@@ -104,6 +105,11 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
   onSave:(name:string,parts:RoverPart[],editId?:number)=>boolean; onProgram:()=>void;
 }) {
   const ft=useFarmText();
+  const baseline=initialEditId===undefined?'':roverBaseline(initialParts);
+  const [savedDraft]=useState(()=>readRoverDraft(initialEditId,baseline));
+  const [draftChoice,setDraftChoice]=useState<'pending'|'editing'>(savedDraft?'pending':'editing');
+  const [draftStorage,setDraftStorage]=useState(true);
+  const committed=useRef(false);
   const [path,setPath]=useState<'choose'|'review'|'parts'>(initialEditId===undefined?'choose':'parts');
   const [name,setName]=useState(initialName);
   const [assembly,setAssembly]=useState<{parts:RoverPart[];history:RoverPart[][];future:RoverPart[][]}>(
@@ -143,6 +149,22 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
   </div>;
   const [credit,setCredit]=useState(()=>initialEditId===undefined?0:partCost(initialParts));
   const cost=partCost(parts), ready=layoutReady(parts), overloaded=roverProfile(parts,'steady').overloaded;
+  const initialLayout=roverBaseline(initialParts);
+  useEffect(()=>{
+    if(draftChoice!=='editing' || committed.current) return;
+    if(name===initialName && roverBaseline(parts)===initialLayout && editId===initialEditId) {
+      clearRoverDraft(initialEditId);return;
+    }
+    setDraftStorage(writeRoverDraft(initialEditId,{version:1,baseline,name,parts,forked:initialEditId!==undefined && editId===undefined}));
+  },[draftChoice,name,parts,editId,initialEditId,initialName,initialLayout,baseline]);
+  function resumeDraft() {
+    if(!savedDraft) return;
+    setName(savedDraft.name);setAssembly({parts:savedDraft.parts,history:[],future:[]});
+    if(savedDraft.forked) {setEditId(undefined);setCredit(0);}
+    if(layoutReady(savedDraft.parts)) {setPath('review');setStep(4);setGuided(true);}
+    else {setPath('parts');setGuided(false);}
+    setDraftChoice('editing');
+  }
   const place=(x:number,z:number)=>{
     setCell({x,z});
     if(moving) {
@@ -169,11 +191,22 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
     setCategory('frame');setRemoving(false);setMoving(false);setPendingMove(null);setCell({x:2,z:1});setMessage(starter?'Starter layout loaded.':'Start with the center frame.');
   };
   function saveAndProgram() {
-    if(onSave(name,parts,editId)) onProgram();
+    if(onSave(name,parts,editId)) {
+      committed.current=true;clearRoverDraft(initialEditId);onProgram();
+    }
   }
+  if(draftChoice==='pending' && savedDraft) return <section className="grid gap-3 rounded-xl bg-[#e0e8c8] p-3">
+    <h3 className="text-xl font-black">{ft('Unfinished rover')}</h3>
+    <Preview parts={savedDraft.parts}/>
+    <p className="font-bold">{savedDraft.name || ft('My rover')} · {partCost(savedDraft.parts)} {ft('coins')}</p>
+    <button type="button" className={active} onClick={resumeDraft}>{ft('Resume draft')}</button>
+    <button type="button" className={btn} onClick={()=>{clearRoverDraft(initialEditId);setDraftChoice('editing');}}>{ft('Start fresh')}</button>
+  </section>;
+  const draftWarning=!draftStorage && <p role="status" className="rounded-lg bg-[#f4e4bb] p-2 text-sm">{ft('Draft storage is unavailable on this device.')}</p>;
   if(path==='choose') {
     const selected=parts.find(p=>p.category==='tool')?.choice??0;
     return <div className="grid gap-3">
+      {draftWarning}
       <div className="sticky top-0 z-10 rounded-xl bg-[#f5f0dc] pb-1">
         <Preview parts={parts}/>
       </div>
@@ -257,6 +290,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
     const essentials=requiredParts(parts);
     const completion=!ready && CATEGORIES.some(k=>!essentials[k]) ? completeRequired(parts) : null;
     return <div className="grid gap-3">
+      {draftWarning}
       <div className="flex gap-1" aria-label={step<4?`Step ${step+1} of 4`:'Review rover'}>
         {CATEGORIES.map((k,i)=><span key={k} className={`h-2 flex-1 rounded-full ${i<=step?'bg-[#78984d]':'bg-[#d2d9c0]'}`}/>)}
       </div>
@@ -325,6 +359,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
     </div>;
   }
   return <div className="grid gap-3">
+    {draftWarning}
     <label className="grid gap-1 font-bold">Rover name
       <input className="rounded-lg border border-[#a9bb8f] bg-white p-2" maxLength={32} value={name} onChange={e=>setName(e.target.value)}/>
     </label>
