@@ -597,6 +597,11 @@ var placement_tabs: Array[Button] = []
 var placement_section := 0
 var placement_mount := 0
 var placement_mount_editing := false
+var placement_mount_row: Control
+var placement_preset_row: Control
+var placement_preset_toggle: Button
+var placement_arrange_toggle: Button
+var placement_presets_open := false
 var placement_mount_root: Control
 var placement_mount_buttons: Array[Button] = []
 var placement_mount_caption: Label
@@ -10404,6 +10409,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	drawer_layout.add_child(placement_drawer_title)
 	var drawer_scroll := ScrollContainer.new()
 	drawer_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	drawer_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	drawer_layout.add_child(drawer_scroll)
 	placement_details = VBoxContainer.new()
 	placement_details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -10432,12 +10438,19 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	var type_section := placement_sections[2]
 	placement_mount = 0
 	placement_mount_editing = false
+	placement_presets_open = false
+	placement_mount_row = null
+	placement_preset_row = null
+	placement_preset_toggle = null
+	placement_arrange_toggle = null
 	placement_mount_caption = null
 	placement_mount_help = null
 	placement_mount_left = null
 	placement_mount_right = null
 	if not moving and yard_layout_draft.is_empty():
 		var mount_row := HBoxContainer.new()
+		placement_mount_row = mount_row
+		mount_row.hide()
 		parts_section.add_child(mount_row)
 		placement_mount_caption = _catalog_label("")
 		placement_mount_caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -10473,8 +10486,27 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 				type_button.tooltip_text = "Switch building type and reset fittings"
 				type_button.pressed.connect(_change_placement_kind.bind(str(other)))
 				types.add_child(type_button)
-		parts_section.add_child(_catalog_label("Design presets · or choose individual fittings below"))
+		var part_tools := HBoxContainer.new()
+		parts_section.add_child(part_tools)
+		placement_preset_toggle = _button("Presets")
+		placement_preset_toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		placement_preset_toggle.pressed.connect(func() -> void:
+			placement_presets_open = not placement_presets_open
+			_sync_placement_parts()
+			_fit_placement_drawer()
+		)
+		part_tools.add_child(placement_preset_toggle)
+		placement_arrange_toggle = _button("Arrange")
+		placement_arrange_toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		placement_arrange_toggle.pressed.connect(func() -> void:
+			placement_mount_editing = not placement_mount_editing
+			_sync_placement_parts()
+			_fit_placement_drawer()
+		)
+		part_tools.add_child(placement_arrange_toggle)
 		var quick_row := HFlowContainer.new()
+		placement_preset_row = quick_row
+		quick_row.hide()
 		quick_row.add_theme_constant_override("separation",6)
 		parts_section.add_child(quick_row)
 		for recipe in _placement_build_presets(kind):
@@ -10511,7 +10543,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		placement_mount_help = _catalog_label("Tap a fitting to add or remove it")
 		parts_section.add_child(placement_mount_help)
 		var parts_row := GridContainer.new()
-		parts_row.columns = 1 if portrait else 3
+		parts_row.columns = mini(3,Career.BUILD_MODULES[kind].size())
 		parts_row.add_theme_constant_override("h_separation",6)
 		parts_row.add_theme_constant_override("v_separation",6)
 		parts_section.add_child(parts_row)
@@ -10521,20 +10553,21 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			tile.add_theme_stylebox_override("panel",_style(Color("#e1e8cc"),10))
 			parts_row.add_child(tile)
-			var card: Container = HBoxContainer.new() if portrait else VBoxContainer.new()
+			var card := VBoxContainer.new()
 			card.add_theme_constant_override("separation",2)
 			tile.add_child(card)
 			var picture := TextureRect.new()
 			picture.texture = FITTING_ICONS[module]
-			picture.custom_minimum_size = Vector2(46,42) if portrait else Vector2(0,54)
+			picture.custom_minimum_size = Vector2(0,42) if portrait else Vector2(0,54)
 			picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			picture.mouse_filter = Control.MOUSE_FILTER_STOP
 			picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 			card.add_child(picture)
-			var part := _button("%s · %d" % [spec.name,spec.cost])
+			var part := _button("%s\n%d coins" % [spec.name,spec.cost] if portrait else "%s · %d" % [spec.name,spec.cost])
 			part.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			part.add_theme_font_size_override("font_size",15)
+			_compact_button(part)
 			part.tooltip_text = str(spec.effect)
 			part.add_theme_stylebox_override("pressed",_style(Color("#edc45e"),12))
 			part.add_theme_stylebox_override("hover_pressed",_style(Color("#f0d17d"),12))
@@ -10559,10 +10592,10 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 				_sync_placement_parts()
 			)
 			card.add_child(part)
-			if not portrait:
-				var benefit := _catalog_label(str(BUILD_PART_BENEFITS.get(module,"")))
-				benefit.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-				card.add_child(benefit)
+			var benefit := _catalog_label(str(BUILD_PART_BENEFITS.get(module,"")))
+			benefit.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			benefit.add_theme_font_size_override("font_size",13 if portrait else 16)
+			card.add_child(benefit)
 			picture.gui_input.connect(func(event: InputEvent) -> void:
 				if not part.disabled and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 					part.button_pressed = not part.button_pressed
@@ -10619,6 +10652,7 @@ func _select_placement_section(index: int) -> void:
 	for i in range(placement_sections.size()):
 		placement_sections[i].visible = i == index
 		placement_tabs[i].set_pressed_no_signal(i == index)
+	_fit_placement_drawer()
 
 ## Keep a rotated preview near its current spot when the footprint changes.
 func _rotate_placement() -> void:
@@ -10639,6 +10673,15 @@ func _rotate_placement() -> void:
 func _sync_placement_parts() -> void:
 	var last_mount := mini(build_parts.size(),maxi(0,career.build_module_limit(build_kind)-1))
 	placement_mount = clampi(placement_mount,0,last_mount)
+	if is_instance_valid(placement_mount_row):
+		placement_mount_row.visible = placement_mount_editing
+	if is_instance_valid(placement_preset_row):
+		placement_preset_row.visible = placement_presets_open
+	if is_instance_valid(placement_preset_toggle):
+		placement_preset_toggle.text = "Hide presets" if placement_presets_open else "Presets"
+	if is_instance_valid(placement_arrange_toggle):
+		placement_arrange_toggle.text = "Done arranging" if placement_mount_editing else "Arrange"
+		placement_arrange_toggle.disabled = build_parts.is_empty()
 	if is_instance_valid(placement_mount_caption):
 		var fitting := str(Career.BUILD_MODULES[build_kind][build_parts[placement_mount]].name) if placement_mount < build_parts.size() else "Empty · choose a part"
 		placement_mount_caption.text = "Mount %d · %s" % [placement_mount+1,fitting]
@@ -10664,7 +10707,7 @@ func _sync_placement_parts() -> void:
 		placement_summary.text = (("Custom design · " if not matches_preset else "") + " ".join(effects)) if not effects.is_empty() else ""
 		placement_summary.visible = not effects.is_empty()
 	if is_instance_valid(placement_swap_button):
-		placement_swap_button.visible = build_parts.size() > 1
+		placement_swap_button.visible = placement_mount_editing and build_parts.size() > 1
 		placement_swap_button.text = "Rotate fittings"
 	for i in range(mini(placement_recipes.size(),placement_recipe_buttons.size())):
 		if is_instance_valid(placement_recipe_buttons[i]):
@@ -10677,6 +10720,7 @@ func _sync_placement_parts() -> void:
 		button.disabled = not module in build_parts and build_parts.size() >= Career.MAX_BUILD_MODULES and not (placement_mount_editing and placement_mount < build_parts.size())
 	build_part_tip = str(Career.BUILD_MODULES[build_kind][build_parts.back()].effect) if not build_parts.is_empty() else ""
 	_draw_placement()
+	_fit_placement_drawer()
 
 ## Small screen controls follow the three physical fitting mounts.
 func _create_placement_mount_markers() -> void:
@@ -10733,7 +10777,7 @@ func _update_placement_mount_markers() -> void:
 		var screen := camera.unproject_position(point)
 		var available := i <= build_parts.size()
 		var in_view := not camera.is_position_behind(point) and screen.x > 20 and screen.x < viewport_size.x-20
-		in_view = in_view and screen.y > 45 and screen.y < viewport_size.y*(0.34 if portrait else 0.75)
+		in_view = in_view and screen.y > 45 and screen.y < viewport_size.y*(placement_drawer.anchor_top-0.01 if portrait else 0.75)
 		marker.visible = available and in_view
 		marker.position = screen-Vector2(19,19)
 
@@ -10746,7 +10790,8 @@ func _fit_placement_drawer() -> void:
 		return
 	placement_drawer.anchor_left = 0.025 if portrait else 0.69
 	placement_drawer.anchor_right = 0.975 if portrait else 0.985
-	placement_drawer.anchor_top = 0.35 if portrait else 0.13
+	var compact_parts := placement_section == 0 and not placement_presets_open and not placement_mount_editing
+	placement_drawer.anchor_top = (0.43 if compact_parts else 0.35) if portrait else 0.13
 	placement_drawer.anchor_bottom = 1.0
 	# The footer can grow beyond its requested height when controls wrap.
 	# Anchor the drawer above its actual top edge so its buttons stay reachable.
