@@ -84,6 +84,7 @@ var selected_yard_slot := -1
 var selected_yard_position: Variant = null
 var yard_suggested_kind := ""
 var yard_palette_expanded := false
+var tray_build_choice := ""
 var build_tray: Control
 var region_picker_open := false
 var region_preview := "Bangladesh"
@@ -585,7 +586,6 @@ var catalog_from_world := false
 var catalog_position: Variant = null
 var build_confirm: Button
 var build_repeat_button: Button
-var build_save_button: Button
 var build_tools_row: HFlowContainer
 var build_tools_toggle: Button
 var build_notice: Label
@@ -8698,6 +8698,7 @@ func _open_crop_creation() -> void:
 func _open_build_hub(designs: bool = false) -> void:
 	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay) or is_instance_valid(build_tray):
 		return
+	tray_build_choice = ""
 	if selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots():
 		# Keep the marked spot above the tray on narrow screens.
 		var world := _yard_world(_selected_yard_point())
@@ -8847,67 +8848,85 @@ func _open_build_hub(designs: bool = false) -> void:
 	if first != null:
 		first.grab_focus()
 
-## A vertical list keeps names and actions legible on narrow screens.
+## Choose a building visually, then place or customize the selected design.
 func _fill_mobile_build_tray(column: Container) -> void:
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size.y = 280 if not _pending_build_slots().is_empty() else 350
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	column.add_child(scroll)
-	var list := VBoxContainer.new()
-	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	list.add_theme_constant_override("separation",8)
-	scroll.add_child(list)
-	var recommended := _recommended_building()
-	var first: Button
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation",6)
+	column.add_child(content)
+	if tray_build_choice.is_empty():
+		tray_build_choice = _recommended_building()
+	_fill_mobile_build_choices(content)
+
+func _fill_mobile_build_choices(content: Container) -> void:
+	_clear(content)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation",6)
+	grid.add_theme_constant_override("v_separation",6)
+	content.add_child(grid)
 	for kind in ["workshop","irrigation","harvest","silo"]:
 		var spec: Dictionary = Career.BUILDINGS[kind]
 		var unlocked := career.level() >= int(spec.level)
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation",10)
-		list.add_child(row)
+		var card := VBoxContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_theme_constant_override("separation",2)
+		grid.add_child(card)
 		var picture := TextureRect.new()
 		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
 		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		picture.custom_minimum_size = Vector2(96,90)
-		# Let swipes over the thumbnail scroll the list on touch screens.
-		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(picture)
-		var info := VBoxContainer.new()
-		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(info)
-		var name_label := Label.new()
-		name_label.text = str(spec.name) if unlocked else "%s · Lv %d" % [spec.name,spec.level]
-		name_label.add_theme_color_override("font_color",Color("#203829"))
-		name_label.add_theme_font_size_override("font_size",20)
-		info.add_child(name_label)
-		var effect := _catalog_label(_building_suggestion_reason(str(kind)) if kind == recommended and unlocked else str(spec.effect))
-		effect.add_theme_font_size_override("font_size",16)
-		info.add_child(effect)
-		var actions := HBoxContainer.new()
-		info.add_child(actions)
-		var cost := career.building_quote(kind,_starter_build_plan(kind).modules)
-		var place := _button("Place · %d" % cost if unlocked else "Locked")
-		_compact_button(place)
-		place.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		place.disabled = not unlocked
-		if kind == recommended and unlocked:
-			place.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		place.pressed.connect(_choose_tray_building.bind(str(kind)))
-		actions.add_child(place)
-		if unlocked:
-			var edit := _button("Edit")
-			_compact_button(edit)
-			edit.custom_minimum_size.x = 68
-			edit.disabled = _first_free_build_slot() < 0
-			edit.tooltip_text = "Customize fittings and finish"
-			edit.pressed.connect(_choose_tray_building.bind(str(kind),true))
-			actions.add_child(edit)
-		if unlocked and (first == null or kind == recommended):
-			first = place
-	column.add_child(_catalog_label("Scroll for more · Tap Place, then drag on the farm"))
-	if first != null:
-		first.grab_focus()
+		picture.custom_minimum_size.y = 64
+		picture.mouse_filter = Control.MOUSE_FILTER_STOP
+		picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if unlocked else Control.CURSOR_ARROW
+		picture.gui_input.connect(func(event: InputEvent) -> void:
+			if not unlocked:
+				return
+			var tapped: bool = event is InputEventScreenTouch and not event.pressed
+			var clicked: bool = event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed
+			if tapped or clicked:
+				_select_mobile_build_choice(str(kind),content)
+		)
+		card.add_child(picture)
+		var pick := _button(str(spec.name) if unlocked else "%s · Lv %d" % [spec.name,spec.level])
+		_compact_button(pick)
+		pick.add_theme_font_size_override("font_size",15)
+		pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pick.disabled = not unlocked
+		if kind == tray_build_choice:
+			pick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		pick.pressed.connect(_select_mobile_build_choice.bind(str(kind),content))
+		card.add_child(pick)
+	var kind := tray_build_choice
+	if not Career.BUILDINGS.has(kind):
+		return
+	var spec: Dictionary = Career.BUILDINGS[kind]
+	var cost := career.building_quote(kind,_starter_build_plan(kind).modules)
+	var description := _catalog_label(str(spec.effect))
+	if kind == _recommended_building():
+		description.text = _building_suggestion_reason(kind)
+	description.add_theme_font_size_override("font_size",16)
+	content.add_child(description)
+	var actions := HBoxContainer.new()
+	content.add_child(actions)
+	var place := _button("Place · %d coins" % cost)
+	place.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	place.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	place.disabled = _first_free_build_slot() < 0
+	place.pressed.connect(_choose_tray_building.bind(kind))
+	actions.add_child(place)
+	var edit := _button("Customize")
+	_compact_button(edit)
+	edit.disabled = place.disabled
+	edit.pressed.connect(_choose_tray_building.bind(kind,true))
+	actions.add_child(edit)
+	if career.coins < cost:
+		content.add_child(_catalog_label("Need %d more coins." % (cost-career.coins)))
+
+func _select_mobile_build_choice(kind: String, content: Container) -> void:
+	if kind == tray_build_choice or not is_instance_valid(content):
+		return
+	tray_build_choice = kind
+	_fill_mobile_build_choices.call_deferred(content)
 
 func _pending_build_slots() -> Array[int]:
 	var slots: Array[int] = []
@@ -11096,12 +11115,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		build_repeat_button.tooltip_text = "Start construction and keep placing this design"
 		build_repeat_button.pressed.connect(_confirm_placement.bind(true))
 		confirm_row.add_child(build_repeat_button)
-		if yard_layout_draft.is_empty():
-			build_save_button = _button("Save design")
-			_compact_button(build_save_button)
-			build_save_button.tooltip_text = "Save these fittings and finish for later without buying the building"
-			build_save_button.pressed.connect(_save_placement_design)
-			confirm_row.add_child(build_save_button)
+
 	var next := _button("Next spot")
 	next.tooltip_text = "Cycle through clear positions in the yard · Q / controller Y"
 	next.pressed.connect(_cycle_placement)
@@ -11548,8 +11562,6 @@ func _fit_placement_drawer() -> void:
 
 func _set_placement_custom(enabled: bool) -> void:
 	placement_custom = enabled
-	if is_instance_valid(build_save_button):
-		build_save_button.visible = enabled
 	if is_instance_valid(build_repeat_button):
 		build_repeat_button.visible = not enabled
 	if not enabled:
@@ -11561,21 +11573,6 @@ func _set_placement_custom(enabled: bool) -> void:
 		_focus_build_position()
 	if not enabled and not build_moving:
 		placement_toggle.grab_focus()
-
-func _save_placement_design() -> void:
-	if build_kind.is_empty() or build_moving or not yard_layout_draft.is_empty():
-		return
-	var kind := build_kind
-	var modules := build_parts.duplicate()
-	var paint := build_paint
-	var rotation := build_rotation
-	var title := build_name if not build_name.is_empty() else str(Career.BUILDINGS[kind].name) + " design"
-	_open_plan_name(title,func(name: String) -> String:
-		var note: String = career.save_build_design(kind,modules,paint,rotation,name)
-		if note == "Building plan saved.":
-			build_name = career.clean_building_name(name)
-		return note
-	,true)
 
 ## Give the drawer normal UI focus while a controller is editing fittings.
 func _focus_placement_drawer() -> void:
@@ -11908,7 +11905,6 @@ func _end_placement(note: String = "Placement cancelled.") -> void:
 	build_undo = null
 	build_link_button = null
 	build_repeat_button = null
-	build_save_button = null
 	build_tools_row = null
 	build_tools_toggle = null
 	preview_touch = -1
