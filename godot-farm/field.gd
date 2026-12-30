@@ -2733,7 +2733,14 @@ func _create_hud() -> void:
 	workshop_create_quick.hide()
 	workshop_create_quick.tooltip_text = "Open the crop product designer"
 	workshop_create_quick.pressed.connect(func() -> void:
-		if selected_building_slot >= 0 and not driving and not farm_working and pending_hint.is_empty():
+		if driving or farm_working or not pending_hint.is_empty():
+			return
+		if selected_building_slot < 0 and selected_yard_slot < 0 and not farm_home_action.is_empty():
+			if _product_hud_action() == "batches":
+				_open_workshop_batches()
+			elif _product_hud_action() == "make":
+				_open_blend_workshop()
+		elif selected_building_slot >= 0:
 			if workshop_create_quick.text in ["Auto repeat","Repeat on"]:
 				_open_workshop_repeat()
 			else:
@@ -7989,6 +7996,12 @@ func _update_farm_home() -> void:
 		else:
 			farm_home_action = "build"
 			action.text = "Build"
+	# Product work remains one tap away while the main action handles crops.
+	var product := _product_hud_action()
+	if is_instance_valid(workshop_create_quick) and farm_home_action not in ["product","batches"] and not product.is_empty():
+		workshop_create_quick.text = "Products" if product == "batches" else "Make product"
+		workshop_create_quick.tooltip_text = "Sell finished products" if product == "batches" else "Open the product bench"
+		workshop_create_quick.show()
 	if not detail.is_empty() and Time.get_ticks_msec() >= hud_notice_until:
 		message.text = detail
 		message.show()
