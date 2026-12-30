@@ -6918,11 +6918,15 @@ func _available_saved_product() -> int:
 	var available := _available_saved_products()
 	return available[0] if not available.is_empty() else -1
 
+## Quick actions use the workshop selected on the farm, just like the designer.
+func _selected_production_slot() -> int:
+	return career.production_workshop(selected_building_slot)
+
 func _available_saved_products() -> Array[int]:
 	var available: Array[int] = []
 	for i in range(career.product_showcase.size()):
 		var product: Dictionary = career.product_showcase[i]
-		var quote := career.blend_quote(product.mix,str(product.pack),str(product.process))
+		var quote := career.blend_quote(product.mix,str(product.pack),str(product.process),_selected_production_slot())
 		if not quote.is_empty() and bool(quote.available) and career.coins >= int(quote.fee):
 			available.append(i)
 	return available
@@ -6942,7 +6946,7 @@ func _repeat_workshop_product() -> void:
 	overlay_body.add_child(_catalog_label("Choose a product to queue. Crops and processing coins are used when you confirm."))
 	for i in range(career.product_showcase.size()):
 		var product: Dictionary = career.product_showcase[i]
-		var quote := career.blend_quote(product.mix,str(product.pack),str(product.process))
+		var quote := career.blend_quote(product.mix,str(product.pack),str(product.process),_selected_production_slot())
 		if quote.is_empty():
 			continue
 		var card := PanelContainer.new()
@@ -6980,7 +6984,7 @@ func _queue_product_design(product: Dictionary) -> void:
 	if not career.has_building("workshop"):
 		return
 	var previous_jobs := career.blend_jobs.size()
-	var note: String = career.make_blend(str(product.name),product.mix,str(product.pack),str(product.label),false,true,str(product.process))
+	var note: String = career.make_blend(str(product.name),product.mix,str(product.pack),str(product.label),false,true,str(product.process),_selected_production_slot())
 	career.save_game()
 	if blend_panel_open:
 		_close_workshop()
@@ -9148,7 +9152,7 @@ func _open_display_product(index: int) -> void:
 	if index < 0 or index >= career.product_showcase.size():
 		return
 	var product: Dictionary = career.product_showcase[index].duplicate(true)
-	var quote: Dictionary = career.blend_quote(product.mix,str(product.pack),str(product.process))
+	var quote: Dictionary = career.blend_quote(product.mix,str(product.pack),str(product.process),_selected_production_slot())
 	if quote.is_empty() or not _open_panel(str(product.name)):
 		return
 	var row := HBoxContainer.new()
@@ -9166,7 +9170,7 @@ func _open_display_product(index: int) -> void:
 	info.add_child(_catalog_label("Sale ~%d coins" % int(quote.sale.net)))
 	var make := _button("Make again · %d coins" % int(quote.fee))
 	make.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	make.disabled = career.blend_batch_limit(product.mix,str(product.pack),str(product.process)) < 1
+	make.disabled = career.blend_batch_limit(product.mix,str(product.pack),str(product.process),_selected_production_slot()) < 1
 	make.pressed.connect(func() -> void:
 		_close_workshop()
 		_queue_product_design(product)
