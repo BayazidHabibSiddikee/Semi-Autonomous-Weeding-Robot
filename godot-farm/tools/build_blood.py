@@ -1,4 +1,5 @@
 """Compile the Blood balance models and refresh the Godot data files."""
+import argparse
 import json
 import os
 import subprocess
@@ -10,6 +11,11 @@ BLOOD = os.environ.get("BLOOD_BIN", "blood")
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check-generated", action="store_true",
+                        help="report stale generated data without modifying it")
+    args = parser.parse_args()
+    generated = {}
     with tempfile.TemporaryDirectory(prefix="agrifarma-blood-") as temporary:
         for source, folder, destination in (
             ("material_model.blood", PROJECT / "blood", "soil_response.json"),
@@ -26,7 +32,17 @@ def main():
             subprocess.run([BLOOD, "build", "main", "-o", str(binary)], cwd=folder, check=True)
             result = subprocess.check_output([str(binary)])
             json.loads(result)
-            (PROJECT / destination).write_bytes(result)
+            generated[PROJECT / destination] = result
+
+    # Do not change any game data if a compiler or JSON validation step fails.
+    if args.check_generated:
+        stale = [str(path.relative_to(PROJECT)) for path, data in generated.items()
+                 if not path.exists() or path.read_bytes() != data]
+        if stale:
+            raise SystemExit("Stale generated data: " + ", ".join(stale))
+        return
+    for path, data in generated.items():
+        path.write_bytes(data)
 
 
 if __name__ == "__main__":
