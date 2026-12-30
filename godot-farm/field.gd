@@ -2197,7 +2197,7 @@ func _create_hud() -> void:
 				yard_palette_expanded = true
 				_update_hud()
 			else:
-				_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point(),true)
+				_open_yard_build_picker()
 	)
 	buttons.add_child(building_manage_button)
 	more_button = _button("More")
@@ -5073,14 +5073,7 @@ func _select_yard_slot(slot: int, focus_view: bool = false, position: Variant = 
 	# Start with one suggested building so the farm stays visible on phones.
 	yard_palette_expanded = false
 	var at := _yard_world(_selected_yard_point())
-	var valid := slot < career.open_build_slots() and career.yard_position_valid(_selected_yard_point(),0)
-	var marker := Models.material(Color("#285d43") if valid else Color("#783e30"),0.8)
-	var edge := Models.material(Color("#b6e46d") if valid else Color("#f09667"),0.75)
-	for side in [-1,1]:
-		Models.box(yard_selection,Vector3(2.12,0.055,0.11),at+Vector3(0,0.075,side*0.94),marker)
-		Models.box(yard_selection,Vector3(0.11,0.055,1.88),at+Vector3(side*1.01,0.075,0),marker)
-		Models.box(yard_selection,Vector3(2.04,0.02,0.035),at+Vector3(0,0.11,side*0.94),edge)
-		Models.box(yard_selection,Vector3(0.035,0.02,1.88),at+Vector3(side*1.01,0.11,0),edge)
+	_draw_yard_selection_marker()
 	if focus_view:
 		var screen := camera.unproject_position(at)
 		var size := get_viewport().get_visible_rect().size
@@ -5089,6 +5082,34 @@ func _select_yard_slot(slot: int, focus_view: bool = false, position: Variant = 
 			_apply_farm_camera()
 	_draw_plots()
 	_update_hud()
+
+func _draw_yard_selection_marker() -> void:
+	_clear(yard_selection)
+	var at := _yard_world(_selected_yard_point())
+	var valid := selected_yard_slot < career.open_build_slots() and career.yard_position_valid(_selected_yard_point(),0)
+	var marker := Models.material(Color("#285d43") if valid else Color("#783e30"),0.8)
+	var edge := Models.material(Color("#b6e46d") if valid else Color("#f09667"),0.75)
+	for side in [-1,1]:
+		Models.box(yard_selection,Vector3(2.12,0.055,0.11),at+Vector3(0,0.075,side*0.94),marker)
+		Models.box(yard_selection,Vector3(0.11,0.055,1.88),at+Vector3(side*1.01,0.075,0),marker)
+		Models.box(yard_selection,Vector3(2.04,0.02,0.035),at+Vector3(0,0.11,side*0.94),edge)
+		Models.box(yard_selection,Vector3(0.035,0.02,1.88),at+Vector3(side*1.01,0.11,0),edge)
+
+## Move the existing footprint while dragging; rebuild only when its validity changes.
+func _move_yard_selection(point: Vector2) -> void:
+	var previous := _selected_yard_point()
+	if previous == point:
+		return
+	var was_valid := selected_yard_slot < career.open_build_slots() and career.yard_position_valid(previous,0)
+	selected_yard_position = point
+	var is_valid := selected_yard_slot < career.open_build_slots() and career.yard_position_valid(point,0)
+	if was_valid != is_valid:
+		_draw_yard_selection_marker()
+	else:
+		var offset := _yard_world(point)-_yard_world(previous)
+		for child in yard_selection.get_children():
+			if child is Node3D:
+				child.position += offset
 
 ## Grab the selected footprint without changing the camera or spending coins.
 func _begin_yard_drag(screen: Vector2) -> bool:
@@ -5114,13 +5135,14 @@ func _drag_yard_to(screen: Vector2) -> void:
 		return
 	var point: Vector2 = career.snap_yard(Vector2(hit.x,hit.z) + yard_drag_offset)
 	if point != _selected_yard_point():
-		_select_yard_slot(selected_yard_slot,false,point)
+		_move_yard_selection(point)
 
 func _finish_yard_drag() -> void:
 	if selected_yard_slot >= 0 and not career.yard_position_valid(_selected_yard_point(),0):
-		_select_yard_slot(selected_yard_slot,false,yard_drag_origin)
+		_move_yard_selection(yard_drag_origin)
 	yard_drag_mouse = false
 	yard_drag_touch = -1
+	_update_hud()
 
 func _focus_next_task(after_sale: bool = false) -> void:
 	if _must_sell_crops():
@@ -5532,17 +5554,6 @@ func _update_hud(note: String = "") -> void:
 			message.text = "This spot overlaps a structure or the yard edge. Tap open ground."
 			action.text = "Find clear spot"
 			return
-		if is_instance_valid(yard_palette) and yard_palette.visible:
-			yard_suggested_kind = _recommended_building()
-			var starter := _starter_build_plan(yard_suggested_kind)
-			var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo"}
-			message.text = "Choose a building to preview it. Drag a picture to position it."
-			var total: int = career.building_quote(yard_suggested_kind,starter.modules)
-			action.text = "Preview %s · %d" % [short_names[yard_suggested_kind],total]
-			building_manage_button.text = "Yard tools"
-			building_manage_button.tooltip_text = "Saved layouts, paths and decorations"
-			building_manage_button.show()
-			return
 		var suggestion := _yard_build_suggestion(selected_yard_slot) if not locked else {}
 		if suggestion.is_empty() and not locked:
 			suggestion = {"kind":_recommended_building()}
@@ -5550,15 +5561,17 @@ func _update_hud(note: String = "") -> void:
 			yard_suggested_kind = str(suggestion.kind)
 			var spec: Dictionary = Career.BUILDINGS[suggestion.kind]
 			var starter := _starter_build_plan(yard_suggested_kind)
-			action.text = "Choose building"
-			message.text = "Suggested: %s · %s" % [spec.name,str(spec.effect)]
+			var total: int = career.building_quote(yard_suggested_kind,starter.modules)
+			action.text = "Preview %s · %d" % [spec.name,total]
+			message.text = "Suggested here · %s" % str(spec.effect)
 			if not starter.modules.is_empty():
 				message.text += " · Includes " + str(Career.BUILD_MODULES[yard_suggested_kind][starter.modules[0]].name)
 			if career.builders_available() == 0:
 				message.text += " · Builders busy"
 			elif career.coins < career.building_quote(yard_suggested_kind,starter.modules):
 				message.text += " · Save more coins to place"
-			building_manage_button.text = "Quick tray"
+			building_manage_button.text = "Yard tools" if yard_palette_expanded else "Other buildings"
+			building_manage_button.tooltip_text = "Browse buildings, saved designs and yard tools" if yard_palette_expanded else "Show building choices on the farm"
 			building_manage_button.visible = true
 		return
 	if career.can_level_up():
@@ -5842,10 +5855,8 @@ func _act(single_plot: bool = false) -> void:
 				_select_yard_slot(selected_yard_slot,true,point)
 			else:
 				message.text = "No clear space remains in the yard. Expand the yard or move a building."
-		elif is_instance_valid(yard_palette) and yard_palette.visible:
-			_preview_yard_choice(yard_suggested_kind)
 		elif not yard_suggested_kind.is_empty():
-			_open_yard_build_picker()
+			_preview_yard_choice(yard_suggested_kind)
 		else:
 			_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point())
 		return
