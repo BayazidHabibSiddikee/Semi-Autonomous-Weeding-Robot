@@ -415,6 +415,7 @@ var quick_tool_choice := 0
 var quick_tool_edit := false
 var quick_kit_options := false
 var quick_kit_category := "frame"
+var quick_kit_picker := ""
 var quick_kit_tools := false
 var quick_kit_extra_tools: Array[int] = []
 var quick_part_choices := {"frame":0,"drive":0,"sensor":0}
@@ -14532,6 +14533,7 @@ func _open_workshop(show_landing: bool = true, start_hand_build: bool = false) -
 	quick_hub = true
 	quick_kit_options = false
 	quick_kit_category = "frame"
+	quick_kit_picker = ""
 	quick_kit_tools = false
 	quick_tool_edit = false
 	quick_kit_extra_tools.clear()
@@ -16560,6 +16562,46 @@ func _add_kit_styles(parent: Container) -> void:
 		styles_row.add_child(pick)
 	parent.add_child(_catalog_label(style_detail))
 
+## Edit the core parts directly on the kit card; the model and quote update together.
+func _add_kit_quick_parts(parent: Container) -> void:
+	parent.add_child(_catalog_label("Make it yours · tap a part"))
+	var row := GridContainer.new()
+	row.columns = 2 if portrait else 4
+	row.add_theme_constant_override("h_separation",6)
+	row.add_theme_constant_override("v_separation",4)
+	parent.add_child(row)
+	var labels := {"frame":"Frame","drive":"Wheels","sensor":"Sensor","tool":"Tool"}
+	for category in ["frame","drive","sensor","tool"]:
+		var choice := quick_tool_choice if category == "tool" else int(quick_part_choices[category])
+		var tab := _button("%s · %s" % [labels[category],Career.PARTS[category][choice].name])
+		_compact_button(tab)
+		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if quick_kit_picker == category:
+			tab.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+		tab.pressed.connect(func() -> void:
+			quick_kit_picker = "" if quick_kit_picker == category else str(category)
+			_fill_workshop()
+		)
+		row.add_child(tab)
+	if quick_kit_picker in ["frame","drive","sensor"]:
+		_add_kit_part_choices(parent,quick_kit_picker)
+	elif quick_kit_picker == "tool":
+		var tools := HBoxContainer.new()
+		parent.add_child(tools)
+		for tool in range(Career.PARTS.tool.size()):
+			var option := _button(str(["Water","Harvest","Seed"][tool]))
+			option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			option.icon = load("res://assets/rover-%s.png" % ["water","harvest","seed"][tool]) as Texture2D
+			option.add_theme_constant_override("icon_max_width",32)
+			if quick_tool_choice == tool:
+				option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+			option.pressed.connect(func() -> void:
+				quick_tool_choice = tool
+				quick_kit_extra_tools.erase(tool)
+				_fill_workshop()
+			)
+			tools.add_child(option)
+
 func _add_kit_extra_tools(parent: Container) -> void:
 	var extra := _button("Hide extra tools" if quick_kit_tools else "Add tools · %d/3 selected" % (1+quick_kit_extra_tools.size()))
 	extra.pressed.connect(func() -> void:
@@ -16709,7 +16751,9 @@ func _fill_machine_hub() -> void:
 		rover_name.focus_exited.connect(career.save_game)
 		workshop_controls.add_child(rover_name)
 		_add_kit_styles(workshop_controls)
-		var options := _button("Hide advanced options" if quick_kit_options else "Parts & behavior")
+		if not quick_kit_options:
+			_add_kit_quick_parts(workshop_controls)
+		var options := _button("Hide advanced options" if quick_kit_options else "Behavior & extras")
 		options.pressed.connect(func() -> void:
 			quick_kit_options = not quick_kit_options
 			_fill_workshop()
