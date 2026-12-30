@@ -4859,7 +4859,7 @@ func _open_controls() -> void:
 	if not _open_panel("Farm controls"):
 		return
 	for line in [
-		"Touch · Tap a plot to work it. Hold a plot and drag to select several. Hold a building to move it. Drag empty ground to pan. Pinch to zoom. Mouse · Drag a building to move it.",
+		"Touch · Tap a plot to work it. Drag from the selected plot to mark several, or hold another plot first. Hold a building to move it. Drag empty ground to pan. Pinch to zoom. Mouse · Drag a building to move it.",
 		"Keyboard · E works the plot, Q selects the next plot, B opens Build, R opens Studio, M opens More. Arrow keys select a plot.",
 		"Controller · A works the plot, X opens Build, Y opens Studio, B opens More. Shoulders cycle plots. The D-pad selects a direction and the left stick pans.",
 		"Placement · Tap or drag to move. Arrows / D-pad move one grid step. E / A places, Esc / B cancels, R / X rotates, Q / Y finds the next spot. Ctrl+Z / left shoulder undoes a move."
@@ -5536,13 +5536,41 @@ func _select_plot(index: int) -> void:
 	selected = index
 	if not is_instance_valid(camera) or not camera.is_inside_tree():
 		return
-	var point: Vector3 = PLOT_POS[index]
-	var screen := camera.unproject_position(point)
-	var size := get_viewport().get_visible_rect().size
-	var safe := _farm_world_safe_rect(size)
-	if camera.is_position_behind(point) or not safe.has_point(screen):
-		farm_focus = Vector3(clampf(point.x,-8,8),0,clampf(point.z,-12,18))
-		_apply_farm_camera()
+	_reveal_farm_area(PLOT_POS[index],Vector2(1.5,1.45),0.65)
+
+## Pan only as far as needed to keep the selected object's footprint and its
+## label clear of the header and action bar. The orthographic camera makes
+## screen displacement on the ground independent of the object's position.
+func _reveal_farm_area(point: Vector3, half: Vector2, height: float) -> void:
+	if not is_instance_valid(camera) or not camera.is_inside_tree() or overview_active or camera_returning:
+		return
+	var safe := _farm_world_safe_rect(get_viewport().get_visible_rect().size).grow(-12.0)
+	if safe.size.x <= 0 or safe.size.y <= 0:
+		return
+	var bounds := Rect2()
+	var first := true
+	for x in [-1,1]:
+		for z in [-1,1]:
+			for y in [0.0,height]:
+				var corner := point + Vector3(half.x*x,y,half.y*z)
+				if camera.is_position_behind(corner):
+					return
+				var screen := camera.unproject_position(corner)
+				bounds = Rect2(screen,Vector2.ZERO) if first else bounds.expand(screen)
+				first = false
+	var shift := Vector2.ZERO
+	for axis in range(2):
+		if bounds.size[axis] > safe.size[axis]:
+			shift[axis] = safe.get_center()[axis] - bounds.get_center()[axis]
+		else:
+			shift[axis] = clampf(0.0,safe.position[axis]-bounds.position[axis],safe.end[axis]-bounds.end[axis])
+	if shift.length_squared() < 1.0:
+		return
+	var origin := safe.get_center()
+	var before: Variant = _ground_at(origin)
+	var after: Variant = _ground_at(origin+shift)
+	if before is Vector3 and after is Vector3:
+		_move_farm_focus(Vector3(before)-Vector3(after))
 
 func _clear_yard_selection() -> void:
 	building_tools_open = false
@@ -5575,11 +5603,7 @@ func _select_building(slot: int, focus_view: bool = false) -> void:
 		Models.box(yard_selection,Vector3(half.x*2.0,0.04,0.08),pos+Vector3(0,0.075,side*half.y),edge)
 		Models.box(yard_selection,Vector3(0.08,0.04,half.y*2.0),pos+Vector3(side*half.x,0.075,0),edge)
 	if focus_view and is_instance_valid(camera):
-		var screen := camera.unproject_position(pos)
-		var size := get_viewport().get_visible_rect().size
-		if not Rect2(24,100,maxf(1,size.x-48),maxf(1,size.y-(310 if portrait else 210))).has_point(screen):
-			farm_focus = Vector3(clampf(pos.x,-8,8),0,clampf(pos.z,-12,18))
-			_apply_farm_camera()
+		_reveal_farm_area(pos,half,2.0)
 	_draw_plots()
 	_update_hud()
 
@@ -5602,11 +5626,7 @@ func _select_yard_slot(slot: int, focus_view: bool = false, position: Variant = 
 	var at := _yard_world(_selected_yard_point())
 	_draw_yard_selection_marker()
 	if focus_view:
-		var screen := camera.unproject_position(at)
-		var size := get_viewport().get_visible_rect().size
-		if not Rect2(24,100,maxf(1,size.x-48),maxf(1,size.y-(310 if portrait else 210))).has_point(screen):
-			farm_focus = Vector3(clampf(at.x,-8,8),0,clampf(at.z,-12,18))
-			_apply_farm_camera()
+		_reveal_farm_area(at,Vector2(1.1,1.0),0.4)
 	_draw_plots()
 	_update_hud()
 
@@ -7788,6 +7808,7 @@ func _tap_plot(index: int) -> void:
 			return
 		_quick_field_work(index,false)
 		return
+	_reveal_farm_area(PLOT_POS[index],Vector2(1.5,1.45),0.65)
 	_refresh()
 
 func _quick_field_work(index: int, watering: bool) -> void:
