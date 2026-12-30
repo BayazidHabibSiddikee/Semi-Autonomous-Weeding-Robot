@@ -2516,8 +2516,12 @@ func _create_hud() -> void:
 		elif plot_group_mode:
 			_toggle_all_group_plots()
 		elif selected_building_slot >= 0:
-			building_tools_open = not building_tools_open
-			_update_hud()
+			var index := career.slot_building(selected_building_slot)
+			if index >= 0 and int(career.buildings[index].get("days_left",0)) > 0:
+				_confirm_selected_project_finish()
+			else:
+				building_tools_open = not building_tools_open
+				_update_hud()
 		elif selected_yard_slot >= 0:
 			if not yard_palette_expanded:
 				yard_palette_expanded = true
@@ -3201,7 +3205,7 @@ func _tick_project_notice(delta: float) -> void:
 			project_notice_label.text = "%s · %s" % [Career.BUILDINGS[kind].name,_project_clock(project_tracker_slot)] if count == 1 else "%d projects · next %s" % [count,_project_clock(project_tracker_slot)]
 			project_notice_action.text = "Track"
 	project_notice_dismiss.hide()
-	var visible_now := can_show and project_tracker_slot >= 0
+	var visible_now := can_show and project_tracker_slot >= 0 and selected_building_slot != project_tracker_slot
 	project_notice.visible = visible_now
 
 ## Cycle only usable land. Locked plots can still be tapped in the world.
@@ -5359,6 +5363,47 @@ func _project_tag_text(slot: int) -> String:
 		return ""
 	return "%s · %s" % [_project_phase(career.buildings[index]),_project_clock(slot)]
 
+## Show construction progress on the selected building's farm card.
+func _update_selected_project_progress() -> void:
+	if selected_building_slot < 0 or not is_instance_valid(harvest_progress):
+		return
+	var index := career.slot_building(selected_building_slot)
+	if index < 0 or int(career.buildings[index].get("days_left",0)) <= 0:
+		return
+	var progress := career.project_progress(career.buildings[index])
+	harvest_progress.show()
+	for i in range(harvest_progress.get_child_count()):
+		(harvest_progress.get_child(i) as ColorRect).color = Color("#bd9340") if progress*5.0 >= float(i+1) else Color("#d2d8ba")
+	message.text = _project_tag_text(selected_building_slot)
+	if is_instance_valid(building_manage_button):
+		var cost := career.project_rush_cost(selected_building_slot)
+		building_manage_button.text = "Finish · %d" % cost
+		building_manage_button.disabled = career.coins < cost or driving or farm_working or not pending_hint.is_empty()
+
+func _confirm_selected_project_finish() -> void:
+	var slot := selected_building_slot
+	var index := career.slot_building(slot)
+	if index < 0 or int(career.buildings[index].get("days_left",0)) <= 0:
+		return
+	var cost := career.project_rush_cost(slot)
+	if career.coins < cost:
+		return
+	var confirm := ConfirmationDialog.new()
+	confirm.title = "Finish construction?"
+	confirm.dialog_text = "Finish %s now for up to %d coins?" % [Career.BUILDINGS[str(career.buildings[index].kind)].name,cost]
+	confirm.confirmed.connect(func() -> void:
+		var note: String = career.rush_project(slot,cost)
+		if note.ends_with(" is ready."):
+			var finished: Array[int] = [slot]
+			_queue_project_notice(finished,true)
+		career.save_game()
+		_refresh(note)
+		confirm.queue_free()
+	)
+	confirm.canceled.connect(confirm.queue_free)
+	hud.add_child(confirm)
+	confirm.popup_centered()
+
 ## Keep a construction tap focused on this project and its next benefit.
 func _open_project_detail(slot: int) -> void:
 	if career.slot_building(slot) < 0 or not _open_panel("Construction"):
@@ -5785,6 +5830,7 @@ func _process(delta: float) -> void:
 			if is_instance_valid(tag) and not tag.is_queued_for_deletion():
 				tag.text = _project_tag_text(int(slot))
 				_update_project_bar(int(slot))
+		_update_selected_project_progress()
 		for slot in catalog_project_tags:
 			var tag: Label = catalog_project_tags[slot]
 			if is_instance_valid(tag) and not tag.is_queued_for_deletion():
@@ -6505,6 +6551,10 @@ func _update_hud(note: String = "") -> void:
 			var pending := int(building.get("days_left",0)) > 0
 			var title := str(building.get("name",""))
 			instruction.text = "%s · Lv %d" % [title if not title.is_empty() else Career.BUILDINGS[kind].name,current]
+			if pending:
+				var pending_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo"}
+				var pending_name := str(pending_names.get(kind,Career.BUILDINGS[kind].name)) if portrait and title.is_empty() else (title if not title.is_empty() else str(Career.BUILDINGS[kind].name))
+				instruction.text = "%s · %s" % [pending_name,"Building" if current == 0 else "Upgrading"]
 			message.text = _project_tag_text(selected_building_slot) if pending else career.building_effect(kind,current)
 			building_manage_button.visible = not pending
 			if not pending and kind in ["workshop","silo"] and career.logistics_neighbor(kind,career.building_position(selected_building_slot),selected_building_slot) >= 0:
@@ -6559,7 +6609,12 @@ func _update_hud(note: String = "") -> void:
 				building_manage_button.visible = true
 			else:
 				if pending:
-					action.text = "View construction"
+					action.text = "Project details"
+					building_manage_button.text = "Finish · %d" % career.project_rush_cost(selected_building_slot)
+					building_manage_button.tooltip_text = "Finish construction early with coins"
+					building_manage_button.visible = true
+					building_manage_button.disabled = busy or career.coins < career.project_rush_cost(selected_building_slot)
+					_update_selected_project_progress()
 				elif _building_upgrade_ready(index):
 					action.text = "Upgrade · %d coins" % career.upgrade_cost(kind,selected_building_slot)
 				else:
@@ -12218,7 +12273,10 @@ func _confirm_placement(repeat: bool) -> void:
 		_feedback_burst(_yard_world(build_position),"build","Started")
 	career.save_game()
 	if not repeat or build_moving:
+		var placed_slot := build_slot if not build_moving else -1
 		_end_placement(note)
+		if placed_slot >= 0:
+			_select_building(placed_slot,true)
 		return
 	var slot := _first_free_build_slot()
 	var point: Vector2 = career.available_yard_position(preferred,int(plan.rotation))
