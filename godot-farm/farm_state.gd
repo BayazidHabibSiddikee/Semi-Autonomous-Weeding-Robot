@@ -4026,9 +4026,8 @@ func deployed_for_tool(choice: int) -> int:
 				return int(id)
 	return 0
 
-## Suggest a useful first tool from current work. Daily machines and mature
-## buildings already cover their jobs; manual rovers do not count as coverage.
-func suggested_rover_job() -> Dictionary:
+## Count work not already covered by buildings or daily rover programs.
+func rover_job_demand() -> Array:
 	var counts := [0,0,0]
 	for state in plots:
 		match str(state):
@@ -4048,7 +4047,11 @@ func suggested_rover_job() -> Dictionary:
 				var tool := int(part.choice)
 				if tool >= 0 and tool < counts.size():
 					counts[tool] = 0
-	# Prefer collecting a ripe crop over planting or watering at equal demand.
+	return counts
+
+## Prefer collecting ripe crops over planting or watering at equal demand.
+func suggested_rover_job() -> Dictionary:
+	var counts := rover_job_demand()
 	var best := 1
 	for tool in [0,2]:
 		if int(counts[tool]) > int(counts[best]):

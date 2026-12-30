@@ -19344,7 +19344,7 @@ func _fill_machine_hub() -> void:
 		)
 		workshop_controls.add_child(fresh)
 	else:
-		studio_intro.add_child(_catalog_label("Choose a job, then place the parts yourself or use the suggested kit."))
+		studio_intro.add_child(_catalog_label("Choose a job. Cards show kit cost and plots without daily coverage."))
 		var suggestion: Dictionary = career.suggested_rover_job()
 		if int(suggestion.plots) > 0:
 			var suggested_name := ["Water","Harvest","Seed"][int(suggestion.tool)] as String
@@ -19355,6 +19355,7 @@ func _fill_machine_hub() -> void:
 		studio_intro.add_child(choices)
 		var jobs := ["Water","Harvest","Seed"]
 		var images := ["water","harvest","seed"]
+		var demand: Array = career.rover_job_demand()
 		for i in range(jobs.size()):
 			var tile := PanelContainer.new()
 			var tile_style := _style(Color("#edc45e") if quick_tool_choice == i else Color("#e5e9d6"),12)
@@ -19387,6 +19388,12 @@ func _fill_machine_hub() -> void:
 			)
 			_picture_selects(thumb,choice)
 			card.add_child(choice)
+			var kit_cost := career.starter_rover_cost(i,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
+			var estimate := _catalog_label("%d coins\n%d waiting" % [kit_cost,int(demand[i])])
+			estimate.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			estimate.add_theme_font_size_override("font_size",13 if portrait else 16)
+			card.add_child(estimate)
+			choice.accessibility_name = "%s rover · %d coins · %d unassigned plots" % [jobs[i],kit_cost,int(demand[i])]
 		var descriptions := [
 			"Water nozzle · waters planted crops.",
 			"Harvest claw · collects ripe crops.",
