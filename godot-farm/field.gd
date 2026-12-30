@@ -85,6 +85,15 @@ var selected := 0
 var rover_target_id := 0
 var rover_target_kind := -1
 var rover_target_plot := -1
+var field_command_pointer := -3
+var field_command_id := 0
+var field_command_start := Vector2.ZERO
+var field_command_dragging := false
+var field_command_kinds: Array[bool] = []
+var field_command_ghost: PanelContainer
+var field_command_label: Label
+var field_command_marker: Node3D
+var field_command_suppress_until := 0
 var selected_yard_slot := -1
 var selected_yard_position: Variant = null
 var yard_suggested_kind := ""
@@ -6641,6 +6650,8 @@ func _update_live_day_caption() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
 		live_focused = false
+		if field_command_pointer != -3:
+			_clear_field_command()
 		if task_swipe_pointer != -3:
 			_end_task_swipe(false)
 		if is_node_ready() and career.day_elapsed > 0:
@@ -8918,6 +8929,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 	if driving or farm_working or not pending_hint.is_empty() or is_instance_valid(overlay):
+		return
+	if event is InputEventScreenTouch and event.pressed and _begin_field_command(event.position,event.index):
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and event.button_index == MOUSE_BUTTON_LEFT and event.pressed and _begin_field_command(event.position,-2):
+		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventScreenTouch and event.pressed and _begin_task_swipe(event.position,event.index):
 		get_viewport().set_input_as_handled()
@@ -20041,6 +20058,9 @@ func _pan_camera_with_stick(stick: Vector2, delta: float) -> void:
 	_move_farm_focus((right*stick.x+down*stick.y)*delta*8.0*farm_zoom)
 
 func _input(event: InputEvent) -> void:
+	if _handle_field_command(event):
+		get_viewport().set_input_as_handled()
+		return
 	if task_swipe_pointer != -3:
 		if event.is_action_pressed("ui_cancel"):
 			_end_task_swipe(false)
@@ -20211,6 +20231,122 @@ func _parked_rover_at_screen(screen: Vector2) -> int:
 			result = id
 	return result
 
+## Drag a parked machine onto a matching plot, then confirm its work on the HUD.
+func _begin_field_command(screen: Vector2, pointer: int) -> bool:
+	if field_command_pointer != -3 or driving or farm_working or overview_active or layout_editing or plot_group_mode or rover_target_id > 0 or not build_kind.is_empty() or not pending_hint.is_empty() or is_instance_valid(overlay):
+		return false
+	var id := _parked_rover_at_screen(screen)
+	if id <= 0:
+		return false
+	field_command_kinds.clear()
+	for kind in range(3):
+		field_command_kinds.append(not _parked_rover_job(id,kind).is_empty())
+	field_command_pointer = pointer
+	field_command_id = id
+	field_command_start = screen
+	return true
+
+func _field_command_plot(screen: Vector2) -> int:
+	if top_panel.get_global_rect().has_point(screen) or bottom_panel.get_global_rect().has_point(screen):
+		return -1
+	return _plot_at_screen(screen)
+
+func _field_command_kind(index: int) -> int:
+	if index < 0 or index >= career.plots.size():
+		return -1
+	var kind: int = ["planted","ripe","empty"].find(career.plots[index])
+	if kind < 0 or kind >= field_command_kinds.size() or not field_command_kinds[kind]:
+		return -1
+	if kind == 2 and career.coins < career.seed_cost(index):
+		return -1
+	return kind
+
+func _show_field_command(screen: Vector2) -> void:
+	if not field_command_dragging and screen.distance_to(field_command_start) < 10.0:
+		return
+	if not field_command_dragging:
+		field_command_dragging = true
+		field_command_ghost = PanelContainer.new()
+		field_command_ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		field_command_ghost.add_theme_stylebox_override("panel",_style(Color("#243c30"),10))
+		field_command_label = Label.new()
+		field_command_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		field_command_label.add_theme_color_override("font_color",Color("#fff1c6"))
+		field_command_ghost.add_child(field_command_label)
+		hud.add_child(field_command_ghost)
+		field_command_marker = Node3D.new()
+		rover_root.add_child(field_command_marker)
+		var edge := Models.material(Color("#b6e46d"),0.85)
+		for side in [-1,1]:
+			Models.box(field_command_marker,Vector3(2.65,0.04,0.08),Vector3(0,0.10,side*1.30),edge)
+			Models.box(field_command_marker,Vector3(0.08,0.04,2.6),Vector3(side*1.30,0.10,0),edge)
+	var index := _field_command_plot(screen)
+	var kind := _field_command_kind(index)
+	field_command_label.text = "%s · plot %d" % [["Water","Harvest","Sow"][kind],index+1] if kind >= 0 else "Drag to a matching plot"
+	var viewport_size := get_viewport().get_visible_rect().size
+	field_command_ghost.position = Vector2(clampf(screen.x+12,0,maxf(0,viewport_size.x-field_command_ghost.size.x)),clampf(screen.y-48,0,maxf(0,viewport_size.y-field_command_ghost.size.y)))
+	field_command_marker.visible = kind >= 0
+	if kind >= 0:
+		field_command_marker.position = PLOT_POS[index]
+
+func _clear_field_command() -> void:
+	if is_instance_valid(field_command_ghost):
+		field_command_ghost.hide()
+		field_command_ghost.queue_free()
+	if is_instance_valid(field_command_marker):
+		field_command_marker.hide()
+		field_command_marker.queue_free()
+	field_command_ghost = null
+	field_command_marker = null
+	field_command_label = null
+	field_command_pointer = -3
+	field_command_id = 0
+	field_command_dragging = false
+	field_command_kinds.clear()
+
+func _finish_field_command(screen: Vector2) -> void:
+	var id := field_command_id
+	var dragged := field_command_dragging
+	var index := _field_command_plot(screen) if dragged else -1
+	var kind := _field_command_kind(index) if dragged else -1
+	if field_command_pointer >= 0:
+		field_command_suppress_until = Time.get_ticks_msec()+350
+	_clear_field_command()
+	if not dragged:
+		_open_rover_dispatch(id)
+	elif kind >= 0 and not _parked_rover_job(id,kind).is_empty():
+		rover_target_id = id
+		rover_target_kind = kind
+		rover_target_plot = index
+		_refresh("Confirm to send %s to plot %d." % [career.design_name(id),index+1])
+
+func _handle_field_command(event: InputEvent) -> bool:
+	if event is InputEventMouse and event.device == InputEvent.DEVICE_ID_EMULATION:
+		return field_command_pointer >= 0 or Time.get_ticks_msec() < field_command_suppress_until
+	if field_command_pointer == -3:
+		return false
+	if event.is_action_pressed("ui_cancel"):
+		_clear_field_command()
+		return true
+	if event is InputEventScreenTouch:
+		if event.index == field_command_pointer and not event.pressed:
+			_finish_field_command(event.position)
+			return true
+		if event.pressed and event.index != field_command_pointer:
+			_clear_field_command()
+			return false
+	if event is InputEventScreenDrag and event.index == field_command_pointer:
+		_show_field_command(event.position)
+		return true
+	if field_command_pointer == -2:
+		if event is InputEventMouseMotion:
+			_show_field_command(event.position)
+			return true
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+			_finish_field_command(event.position)
+			return true
+	return false
+
 ## Quote jobs against the deployed snapshot, not an unfinished Studio draft.
 func _parked_rover_job(id: int, kind: int) -> Dictionary:
 	if id <= 0 or kind < 0 or kind > 2 or _field_rover_for_tool(kind,id) != id:
@@ -20292,7 +20428,7 @@ func _dispatch_parked_rover(id: int, kind: int) -> void:
 func _open_rover_dispatch(id: int) -> void:
 	if career.deployed_parts(id).is_empty() or not _open_panel(career.design_name(id)):
 		return
-	overlay_body.add_child(_catalog_label("Parked rover · Choose a field job."))
+	overlay_body.add_child(_catalog_label("Choose a field job, or close and drag this rover onto a plot."))
 	var labels := ["Water","Harvest","Sow"]
 	var images := ["water","harvest","seed"]
 	var has_job := false
