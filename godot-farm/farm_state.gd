@@ -108,6 +108,7 @@ var region := "Bangladesh"
 var region_chosen := false
 var debt := 0
 const LESSON_EVENTS := ["plant","water","advance","harvest","sell","expand","workshop","make_product","sell_product","studio","deploy"]
+const LESSON_END := 9
 var lesson_step := 0
 var lesson_mask := 0
 var lesson_hidden := false
@@ -603,21 +604,25 @@ func level_up() -> String:
 	if not can_level_up():
 		return "Finish the next level requirements first."
 	rank_floor = level()+1
+	_advance_farm_guide()
 	return "Farm level %d reached!" % rank_floor
+
+## Expansion teaches land purchases early. Once level 2 is reached, the
+## workshop is the next useful lesson even if the player expanded another way.
+func _advance_farm_guide() -> void:
+	if level() >= 2 and (lesson_mask & (1 << 4)) != 0:
+		lesson_mask |= 1 << 5
+	lesson_step = 0
+	while lesson_step < LESSON_END and (lesson_mask & (1 << lesson_step)) != 0:
+		lesson_step += 1
 
 func lesson_event(event: String) -> void:
 	var index := LESSON_EVENTS.find(event)
-	if index < 0 or lesson_step >= LESSON_EVENTS.size():
+	if index < 0 or index >= LESSON_END or lesson_step >= LESSON_END:
 		return
 	# Remember work done out of order so the guide cannot strand a player.
-	# Opening Studio early should not skip its later introduction.
-	if index >= 9 and lesson_step < 9:
-		return
 	lesson_mask |= 1 << index
-	if event == "studio" and not fleet_ids.is_empty():
-		lesson_mask |= 1 << 10
-	while lesson_step < LESSON_EVENTS.size() and (lesson_mask & (1 << lesson_step)) != 0:
-		lesson_step += 1
+	_advance_farm_guide()
 
 func plant(index: int) -> String:
 	var cost := seed_cost(index)
@@ -4464,6 +4469,8 @@ func _load_game_paths(paths: Array) -> bool:
 			lesson_step = 0
 			while lesson_step < LESSON_EVENTS.size() and (lesson_mask & (1 << lesson_step)) != 0:
 				lesson_step += 1
+		# Studio remains available from the map after the farm guide ends.
+		_advance_farm_guide()
 		lesson_hidden = bool(data.get("lesson_hidden",not data.has("lesson_step")))
 		sound_enabled = bool(data.get("sound_enabled",true))
 		designs = loaded_designs

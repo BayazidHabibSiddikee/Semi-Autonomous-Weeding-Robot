@@ -278,7 +278,7 @@ var harvest_progress: HBoxContainer
 var single_plot_button: Button
 var tend_shortcut := false
 var guided_goal_action := ""
-const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Build a workshop","Make a product","Sell your product","Open Studio","Test and deploy a rover"]
+const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Build a workshop","Make a product","Sell your product"]
 const LESSON_HELP := [
 	"Tap Plant Tomato to prepare your first plot.",
 	"Tap the water marker or Water plot. Drag across water markers to water several plots.",
@@ -288,9 +288,7 @@ const LESSON_HELP := [
 	"Select the next plot and expand when you have enough coins.",
 	"Place a produce workshop in the yard. Construction finishes over time.",
 	"Open the workshop and choose crops to make your own product.",
-	"Collect and sell your finished product for coins.",
-	"Open Studio to design a rover.",
-	"Attach a frame, wheels, sensor and farm tool. Run the drive test, then deploy."
+	"Collect and sell your finished product for coins."
 ]
 const LESSON_NUDGES := [
 	"Tap the highlighted bed or Plant below.",
@@ -301,9 +299,7 @@ const LESSON_NUDGES := [
 	"Expand the next plot with your earnings.",
 	"Build a produce workshop in your yard.",
 	"Make a product from your harvested crops.",
-	"Collect and sell your finished product.",
-	"Open Studio to design a rover.",
-	"Build, test and deploy your machine."
+	"Collect and sell your finished product."
 ]
 var pending_hint := ""
 var pending_hint_text := ""
@@ -3738,7 +3734,8 @@ func _open_more(all_tools: bool = false) -> void:
 		)
 		overlay_body.add_child(region)
 	if career.lesson_step < LESSON_TITLES.size():
-		var guide := _button("Farm guide · %d/%d" % [career.lesson_step+1,LESSON_TITLES.size()])
+		var progress := _guide_progress(career.lesson_step)
+		var guide := _button("Farm guide · %d/%d" % [progress.x,progress.y])
 		guide.pressed.connect(func() -> void:
 			career.lesson_hidden = false
 			career.save_game()
@@ -7209,7 +7206,7 @@ func _lesson_matches_plot(state: String) -> bool:
 		3: return state == "ripe"
 		4: return career.crates > 0
 		5: return state == "locked" and selected == _next_locked()
-		6, 7, 8, 9, 10: return true
+		6, 7, 8: return true
 	return false
 
 ## Show the selected object beside its action so the card matches the map.
@@ -7405,7 +7402,7 @@ func _update_hud(note: String = "") -> void:
 		var reward_ready: bool = career.career_milestone_ready() and selected_yard_slot < 0 and selected_building_slot < 0
 		var level_ready: bool = career.can_level_up() and selected_yard_slot < 0 and selected_building_slot < 0
 		var product_action := _product_hud_action()
-		lesson_button.visible = level_ready or reward_ready or needs_shortcut or _offer_first_blend() or not product_action.is_empty() or (not career.lesson_hidden and career.lesson_step >= LESSON_TITLES.size())
+		lesson_button.visible = level_ready or reward_ready or needs_shortcut or _offer_first_blend() or not product_action.is_empty()
 		if level_ready:
 			lesson_button.text = "Level up"
 			lesson_button.tooltip_text = "Advance to level %d" % (career.level()+1)
@@ -7421,10 +7418,6 @@ func _update_hud(note: String = "") -> void:
 				lesson_button.text = "Make product"
 			elif step == 8:
 				lesson_button.text = "Sell product"
-			elif step == 9:
-				lesson_button.text = "Open Studio"
-			elif step == 10:
-				lesson_button.text = "Rover lab"
 			elif step == 4 and career.crates > 0:
 				lesson_button.text = "Open Market"
 			elif step == 5 and not _lesson_matches_plot(state):
@@ -7462,10 +7455,7 @@ func _update_hud(note: String = "") -> void:
 		# Keep the guide shortcut only when the player needs to find that step.
 		if career.level() == 1 and show_lesson and career.lesson_step <= 5 and _lesson_matches_plot(state) and not level_ready and not reward_ready:
 			lesson_button.hide()
-	if show_lesson and career.lesson_step >= 9:
-		workshop.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	else:
-		workshop.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),12))
+	workshop.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),12))
 	var crop_label := " · " + str(Career.CROP_NAMES[int(career.plot_crops[selected])]) if state in ["planted","watered","ripe"] else ""
 	instruction.text = "Plot %d  •  %s%s" % [selected+1,state.capitalize(),crop_label]
 	if career.level() >= 2:
@@ -15996,11 +15986,11 @@ func _show_lesson_action() -> void:
 			_preview_new_building("workshop")
 		elif step == 8 and (not career.blend_jobs.is_empty() or not career.blend_lots.is_empty()):
 			_open_workshop_batches()
+		elif step == 7 and career.suggest_blend_mix("standard","fresh",false).is_empty() and career.suggest_blend_mix("standard","dried",false).is_empty():
+			_focus_next_task()
+			_refresh("Harvest two unreserved crates to make your first product.")
 		else:
 			_open_blend_workshop()
-		return
-	if step >= 9:
-		_open_workshop(step == 9)
 		return
 	if step == 4 and career.crates > 0:
 		_open_market()
@@ -16028,12 +16018,17 @@ func _show_lesson_action() -> void:
 	_draw_plots()
 	_update_hud()
 
+func _guide_progress(step: int) -> Vector2i:
+	var skip_expansion := career.level() >= 2 and (career.lesson_mask & (1 << 4)) != 0
+	return Vector2i(step+1-int(skip_expansion and step > 5),LESSON_TITLES.size()-int(skip_expansion))
+
 func _open_lesson() -> void:
 	if career.lesson_step >= LESSON_TITLES.size() or not _open_panel("Farm guide"):
 		return
 	var step: int = career.lesson_step
 	var title := Label.new()
-	title.text = "Step %d of %d · %s" % [step+1,LESSON_TITLES.size(),LESSON_TITLES[step]]
+	var progress := _guide_progress(step)
+	title.text = "Step %d of %d · %s" % [progress.x,progress.y,LESSON_TITLES[step]]
 	title.add_theme_font_size_override("font_size",22)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -16043,7 +16038,7 @@ func _open_lesson() -> void:
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.add_theme_color_override("font_color",Color("#536444"))
 	overlay_body.add_child(help)
-	var next_labels := {6:"Build workshop",7:"Make product",8:"Sell product",9:"Open Studio",10:"Rover lab"}
+	var next_labels := {6:"Build workshop",7:"Make product",8:"Sell product"}
 	var next := _button(str(next_labels.get(step,"Open Market" if step == 4 and career.crates > 0 else "Show next action")))
 	next.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	next.pressed.connect(_show_lesson_action)
