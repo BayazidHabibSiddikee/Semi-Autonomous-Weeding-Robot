@@ -89,6 +89,7 @@ var career_events: Dictionary = {}
 var crates := 0
 var runs := 0
 var region := "Bangladesh"
+var region_chosen := false
 var debt := 0
 const LESSON_EVENTS := ["plant","water","advance","harvest","sell","expand","workshop","deploy"]
 var lesson_step := 0
@@ -370,6 +371,17 @@ func plot_yield(index: int) -> int:
 
 func region_rates() -> Dictionary:
 	return rules.regions[REGIONS.find(region)]
+
+## Regional rates are fixed once a career starts working land.
+func can_choose_region() -> bool:
+	return day == 1 and sales == 0 and crates == 0 and plots.count("empty") == 1 and assembly.is_empty()
+
+func choose_region(value: String) -> bool:
+	if not value in REGIONS or not can_choose_region():
+		return false
+	region = value
+	region_chosen = true
+	return true
 
 ## Blood supplies workshop balance; defaults keep older exports usable.
 func processing_rule(key: String, fallback: int) -> int:
@@ -3227,6 +3239,7 @@ func save_game() -> bool:
 	_sync_design()
 	var data := {"version":5,"rank_floor":rank_floor,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"fleet_snapshots":fleet_snapshots,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
 	data["career_milestones"] = {"claimed":career_claimed,"events":career_events}
+	data["region_chosen"] = region_chosen
 	data["plot_seed_choices"] = plot_seed_choices
 	data["production_order"] = production_order
 	data["daily_goals"] = {"tier":daily_tier,"sales_start":daily_sales_start,"planted":daily_planted,"harvested":daily_harvested,"created":daily_created,"claimed":daily_claimed}
@@ -3387,6 +3400,7 @@ func _load_game_paths(paths: Array) -> bool:
 		crates = maxi(0, int(data.get("crates", 0)))
 		runs = maxi(0, int(data.get("runs", 0)))
 		region = str(data.get("region","Bangladesh")) if REGIONS.has(data.get("region")) else "Bangladesh"
+		region_chosen = bool(data.get("region_chosen",true))
 		debt = maxi(0,int(data.get("debt",0)))
 		yard_expansions = clampi(int(data.get("yard_expansions",0)),0,YARD_EXPANSION_COSTS.size())
 		yard_decor = []

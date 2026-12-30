@@ -640,6 +640,8 @@ func _ready() -> void:
 	_apply_layout()
 	_select_plot(selected)
 	_refresh()
+	if not career.region_chosen and career.can_choose_region():
+		_open_region_picker.call_deferred()
 	if OS.has_feature("web"):
 		_notify_web_ready()
 
@@ -10167,6 +10169,38 @@ func _open_office() -> void:
 		return
 	_fill_office()
 
+## Choose the economy before the first crop is planted. Rates are game values.
+func _open_region_picker() -> void:
+	if not _open_panel("Choose your farm region"):
+		return
+	overlay_body.add_child(_catalog_label("Your region sets crop prices, weather and land expenses for this career."))
+	overlay_body.add_child(_catalog_label("Illustrative game rates · monthly fees apply every 30 days."))
+	for region_name in Career.REGIONS:
+		var index: int = Career.REGIONS.find(region_name)
+		var rates: Dictionary = career.rules.regions[index]
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel",_style(Color("#e1e8cc"),12))
+		overlay_body.add_child(card)
+		var content := VBoxContainer.new()
+		card.add_child(content)
+		var title := Label.new()
+		title.text = str(region_name)
+		title.add_theme_font_size_override("font_size",20)
+		title.add_theme_color_override("font_color",Color("#203829"))
+		content.add_child(title)
+		content.add_child(_catalog_label("Base crate: %d coins · Sales tax: %d%%" % [rates.crate,rates.tax]))
+		content.add_child(_catalog_label("Per 0.25 ha: %d/day · %d/month" % [rates.daily,rates.monthly]))
+		var choose := _button("Farm in %s" % region_name)
+		if region_name == career.region:
+			choose.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		choose.pressed.connect(func() -> void:
+			if career.choose_region(str(region_name)):
+				career.save_game()
+				_close_workshop()
+				_refresh("Farm region set to %s." % region_name)
+		)
+		content.add_child(choose)
+
 func _fill_office() -> void:
 	_clear(overlay_body)
 	var rates: Dictionary = career.region_rates()
@@ -10186,20 +10220,17 @@ Daily: %d coins per land unit. Monthly: %d per unit." % [career.area_hectares(),
 	var disclaimer := Label.new()
 	if career.field_service_linked():
 		overlay_body.add_child(_catalog_label("Shared water and harvest service · saves up to 1 coin per day. Today's expenses: %d coins." % career.upkeep_today()))
-	disclaimer.text = "Game rates are illustrative. Choose a region before starting work."
+	disclaimer.text = "Game rates are illustrative. Region is fixed after starting work."
 	disclaimer.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	disclaimer.add_theme_color_override("font_color",Color("#536444"))
 	overlay_body.add_child(disclaimer)
-	for region in Career.REGIONS:
-		var choice := _button(("✓ " if region == career.region else "") + str(region))
-		choice.disabled = career.day != 1 or career.sales > 0 or not career.assembly.is_empty() or career.plots.count("empty") != 1 or career.crates > 0
-		choice.pressed.connect(func() -> void:
-			career.region = region
-			career.save_game()
-			_refresh()
-			_fill_office()
-		)
-		overlay_body.add_child(choice)
+	var region_choice := _button("Choose region")
+	region_choice.disabled = not career.can_choose_region()
+	region_choice.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_region_picker()
+	)
+	overlay_body.add_child(region_choice)
 	var build := _button("Open building catalog")
 	build.pressed.connect(func() -> void:
 		_close_workshop()

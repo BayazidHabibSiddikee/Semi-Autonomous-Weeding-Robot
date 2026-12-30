@@ -45,6 +45,7 @@ export type FarmCareer = {
   first_blend_started?:boolean;
   product_batches_sold?:number;
   lesson_step?: number; lesson_hidden?: boolean;
+  region_chosen?: boolean;
   build_plans?: BuildPlan[];
   [key: string]: unknown;
 };
@@ -56,7 +57,7 @@ export function freshFarm(): FarmCareer {
     plots: ['empty', ...Array(11).fill('locked')], buildings: [],
     designs: [{ id: 1, name: 'Rover 1', assembly: [], controller: 'steady' }],
     active_design_id: 1, next_design_id: 2, deployed_design_id: 0, fleet_ids: [], fleet_snapshots: {},
-    region: 'Bangladesh', debt: 0, selected_crop: 0, plot_crops: Array(12).fill(0),
+    region: 'Bangladesh', region_chosen: false, debt: 0, selected_crop: 0, plot_crops: Array(12).fill(0),
     growth_left: Array(12).fill(0), crop_stock: {}, hints: [], machines: [], lesson_step: 0,
     lesson_hidden: false, yard_expansions: 0 };
 }
@@ -684,7 +685,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
     case 'region':
       if (!REGIONS.includes(action.region) || c.day !== 1 || c.sales > 0 || c.crates > 0 ||
           c.plots.filter(p=>p==='empty').length !== 1 || c.designs.some(d=>d.assembly.length>0)) return fail('Choose a region before starting work.');
-      c.region = action.region; message = 'Region updated.'; break;
+      c.region = action.region; c.region_chosen = true; message = 'Region updated.'; break;
     case 'recover':
       if (c.coins >= 5 || c.crates > 0 || c.plots.some(p=>['planted','watered','ripe'].includes(p))) return fail('Starter supplies are only available when you cannot continue.');
       c.coins += 12; message = 'Cooperative starter grant: 12 coins.'; break;
