@@ -1241,19 +1241,32 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <div className="flex items-center justify-between gap-2"><div><h2 className="font-black">{ft('Build here')}</h2>
           <p className="text-xs text-[#536444]">{ft('Preview a building on this spot.')}</p></div>
           <button className={button} onClick={()=>setBuildPoint(null)}>{ft('Close')}</button></div>
-        <div className="flex snap-x gap-2 overflow-x-auto pb-1">{(Object.keys(BUILDINGS) as BuildingKind[]).filter(kind=>level(c)>=BUILDINGS[kind].level).map(kind=>{
-          const spec=BUILDINGS[kind];
-          return <article key={kind} className={'grid w-36 shrink-0 snap-start content-start gap-1 rounded-xl border-2 p-2 '+
-            (kind===suggestedBuilding?'border-[#829d62] bg-[#dce8bc]':'border-[#b9c99c] bg-[#e0e8c8]')}>
-            <svg viewBox="-45 -52 90 82" className="h-14 w-full rounded-lg bg-[#cbdab4]" aria-hidden="true"><BuildingArt kind={kind}/></svg>
-            <strong className="text-center text-sm">{ft(spec.name)}</strong>
-            <p className="text-center text-xs text-[#536444]">{ft(BUILD_EFFECTS[kind][0])}</p>
-            <button type="button" className={primary+' text-sm'} disabled={save.conflict || !save.available}
-              onClick={()=>beginPlacement({kind,paint:'original',modules:[],rotation:0},'',true)}>
-              {ft('Place & design')} · {spec.cost}
-            </button>
-          </article>;
-        })}</div>
+        {(()=>{
+          const unlocked=(Object.keys(BUILDINGS) as BuildingKind[]).filter(kind=>level(c)>=BUILDINGS[kind].level);
+          const recommended=suggestedBuilding && unlocked.includes(suggestedBuilding) ? suggestedBuilding : unlocked[0];
+          const card=(kind:BuildingKind,featured=false)=>{
+            const spec=BUILDINGS[kind];
+            return <button key={kind} type="button" disabled={save.conflict || !save.available}
+              onClick={()=>beginPlacement({kind,paint:'original',modules:[],rotation:0},'',true)}
+              className={'flex min-h-16 items-center gap-3 rounded-xl border-2 p-2 text-left text-[#203829] disabled:opacity-45 '+
+                (featured?'border-[#829d62] bg-[#dce8bc]':'border-[#b9c99c] bg-[#e0e8c8]')}>
+              <svg viewBox="-45 -52 90 82" className="h-14 w-16 shrink-0 rounded-lg bg-[#cbdab4]" aria-hidden="true"><BuildingArt kind={kind}/></svg>
+              <span className="min-w-0 flex-1">
+                {featured && <span className="block text-xs font-bold text-[#536444]">{ft('Suggested for your farm')}</span>}
+                <strong className="block">{ft(spec.name)}</strong>
+                <span className="block text-xs text-[#536444]">{ft(BUILD_EFFECTS[kind][0])}</span>
+              </span>
+              <span className="shrink-0 text-sm font-bold">{spec.cost} {ft('coins')} ›</span>
+            </button>;
+          };
+          return <>
+            {recommended && card(recommended,true)}
+            {unlocked.length>1 && <details className="rounded-xl bg-[#e0e8c8] p-2">
+              <summary className="cursor-pointer text-sm font-bold">{ft('Other buildings')}</summary>
+              <div className="mt-2 grid gap-2 sm:grid-cols-2">{unlocked.filter(kind=>kind!==recommended).map(kind=>card(kind))}</div>
+            </details>}
+          </>;
+        })()}
         {(Object.keys(BUILDINGS) as BuildingKind[]).some(kind=>level(c)<BUILDINGS[kind].level) &&
           <details className="rounded-xl bg-[#e0e8c8] p-2">
             <summary className="cursor-pointer text-sm font-bold">{ft('Unlock later')}</summary>
