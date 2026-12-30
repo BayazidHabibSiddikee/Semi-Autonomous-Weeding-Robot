@@ -10966,9 +10966,10 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	if available.is_empty():
 		return
 	if is_instance_valid(tray_fold_button):
-		tray_fold_button.text = "Choices" if tray_compact else "Map"
+		tray_fold_button.text = "Buildings" if tray_compact else "View farm"
 	if is_instance_valid(tray_library_button):
-		tray_library_button.text = "Locate" if tray_compact else "Designs"
+		tray_library_button.text = "My designs"
+		tray_library_button.visible = not tray_compact
 	if is_instance_valid(build_tray_panel):
 		var base_height := (680 if tray_look_open else 590) if tray_design_open else (160 if tray_compact else (285 if portrait else (320 if available.size() == 1 else 340)))
 		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
@@ -10983,7 +10984,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		content.add_child(hint)
 		_add_tray_actions(content,tray_build_choice,compact_cost)
 		return
-	var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo","nursery":"Nursery"}
+	var short_names := {"workshop":"Workshop","irrigation":"Irrigation","harvest":"Harvester","silo":"Silo","nursery":"Nursery"}
 	var tabs: HBoxContainer
 	var mobile_catalog: ScrollContainer
 	var selected_tile: Control
@@ -11011,16 +11012,28 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		tabs.add_child(tile)
 		if kind == tray_build_choice:
 			selected_tile = tile
-		var picture := TextureRect.new()
-		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
-		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		picture.custom_minimum_size.y = 60 if portrait else 48
-		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE if mobile_catalog != null else Control.MOUSE_FILTER_STOP
-		if mobile_catalog == null:
+		var picture: Control
+		if mobile_catalog != null:
+			# The picture and its caption both select the building. A button
+			# lets the surrounding strip handle horizontal touch scrolling.
+			var image_button := TextureButton.new()
+			image_button.texture_normal = load("res://assets/build-%s.png" % kind) as Texture2D
+			image_button.ignore_texture_size = true
+			image_button.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
+			image_button.custom_minimum_size.y = 60
+			image_button.accessibility_name = "Select %s" % str(Career.BUILDINGS[kind].name)
+			image_button.pressed.connect(_select_mobile_build_choice.bind(str(kind),content))
+			picture = image_button
+		else:
+			var image_rect := TextureRect.new()
+			image_rect.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+			image_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			image_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			image_rect.custom_minimum_size.y = 60 if portrait else 48
+			picture = image_rect
 			picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 			picture.tooltip_text = "Tap to select or drag into the yard"
-			picture.gui_input.connect(_yard_picture_input.bind(str(kind),picture,content))
+			image_rect.gui_input.connect(_yard_picture_input.bind(str(kind),image_rect,content))
 		tile.add_child(picture)
 		var pick := _button("%s\n%d" % [str(short_names[kind]),int(Career.BUILDINGS[kind].cost)])
 		_compact_button(pick)
@@ -11294,7 +11307,7 @@ func _add_tray_actions(content: Container, kind: String, cost: int) -> void:
 	# Give the player a useful next action when placement is blocked.
 	var site := _tray_build_site(kind)
 	var blocker := ""
-	var place_text := "Place here · %d coins" % cost
+	var place_text := "Build · %d coins" % cost
 	if site.is_empty():
 		if tray_preview_position is Vector2:
 			blocker = "auto"
@@ -11345,9 +11358,6 @@ func _select_mobile_build_choice(kind: String, content: Container) -> void:
 	if not is_instance_valid(content):
 		return
 	if kind == tray_build_choice:
-		if portrait and not tray_design_open:
-			tray_compact = true
-			_fill_mobile_build_choices.call_deferred(content)
 		return
 	tray_build_choice = kind
 	tray_fittings.clear()
