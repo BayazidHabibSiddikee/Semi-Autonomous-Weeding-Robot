@@ -10227,7 +10227,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	if available.is_empty():
 		return
 	if is_instance_valid(build_tray_panel):
-		var base_height := (605 if tray_look_open else 525) if tray_design_open else (265 if available.size() == 1 else 340)
+		var base_height := (605 if tray_look_open else 525) if tray_design_open else (265 if available.size() == 1 else 355)
 		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
 	if not tray_build_choice in available:
 		tray_build_choice = available[0]
@@ -10255,10 +10255,10 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 				_select_mobile_build_choice(str(kind),content)
 		)
 		tile.add_child(picture)
-		var pick := _button(str(short_names[kind]))
+		var pick := _button("%s\n%d" % [str(short_names[kind]),int(Career.BUILDINGS[kind].cost)])
 		_compact_button(pick)
 		pick.add_theme_font_size_override("font_size",15)
-		pick.tooltip_text = str(Career.BUILDINGS[kind].name)
+		pick.tooltip_text = "%s · %d base coins" % [str(Career.BUILDINGS[kind].name),int(Career.BUILDINGS[kind].cost)]
 		pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if kind == tray_build_choice:
 			pick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
@@ -10286,16 +10286,19 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	building_title.add_theme_font_size_override("font_size",21)
 	building_title.add_theme_color_override("font_color",Color("#203829"))
 	info.add_child(building_title)
-	var effect := str(spec.effect)
-	if not tray_fittings.is_empty():
-		var last_part: Dictionary = Career.BUILD_MODULES[kind][tray_fittings.back()]
-		effect = str(last_part.name) + " · " + str(last_part.effect)
+	var effect := career.building_design_impact(kind,plan.modules)
 	var description := _catalog_label(effect)
 	description.add_theme_font_size_override("font_size",16)
 	info.add_child(description)
 	var position_row := HBoxContainer.new()
 	content.add_child(position_row)
-	var position_hint := _catalog_label(tray_position_note if not tray_position_note.is_empty() else "Drag the preview or tap the yard.")
+	var position_text := tray_position_note if not tray_position_note.is_empty() else "Drag the preview or tap the yard."
+	var preview_site := _tray_build_site(kind)
+	if not preview_site.is_empty():
+		var point: Vector2 = preview_site.point
+		if career.yard_link_neighbor(kind,point) >= 0:
+			position_text += " · Route linked"
+	var position_hint := _catalog_label(position_text)
 	position_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	position_hint.add_theme_font_size_override("font_size",14)
 	position_row.add_child(position_hint)
