@@ -534,6 +534,8 @@ var build_quick_hint: Label
 var tray_mobile_content: Container
 var tray_fittings: Array[String] = []
 var tray_mount_selected := -1
+var tray_fit_undo: Array[Array] = []
+var tray_fit_redo: Array[Array] = []
 var tray_paint := "original"
 var tray_build_name := ""
 var tray_rotation := 0
@@ -11215,6 +11217,8 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "") -> void
 	tray_compact = false
 	tray_fittings.clear()
 	tray_mount_selected = -1
+	tray_fit_undo.clear()
+	tray_fit_redo.clear()
 	tray_paint = "original"
 	tray_build_name = ""
 	tray_rotation = 0
@@ -11425,9 +11429,15 @@ func _load_tray_design(plan: Dictionary, position: Variant = null) -> void:
 		return
 	if kind != tray_build_choice:
 		_remember_tray_draft()
+		tray_fit_undo.clear()
+		tray_fit_redo.clear()
+	else:
+		_remember_tray_fittings()
 	tray_build_choice = kind
 	tray_fittings.clear()
 	tray_mount_selected = -1
+	tray_fit_undo.clear()
+	tray_fit_redo.clear()
 	for fitting in plan.modules:
 		tray_fittings.append(str(fitting))
 	tray_paint = career.clean_build_paint(plan.get("paint","original"))
@@ -11492,10 +11502,21 @@ func _building_setups(kind: String) -> Array:
 func _apply_tray_setup(kind: String, parts: Array, content: Container) -> void:
 	if kind != tray_build_choice or not is_instance_valid(content) or not career.valid_build_modules(kind,parts):
 		return
+	if tray_fittings == parts:
+		return
+	_remember_tray_fittings()
 	tray_fittings = parts.duplicate()
 	tray_mount_selected = -1
 	_update_tray_build_preview()
 	_fill_mobile_build_choices.call_deferred(content)
+
+func _refresh_tray_history(content: Container, redo: bool) -> void:
+	if not is_instance_valid(content):
+		return
+	_fill_mobile_build_choices(content)
+	var action := content.find_child("RedoTrayParts" if redo else "UndoTrayParts",true,false) as Button
+	if is_instance_valid(action) and not action.disabled:
+		action.grab_focus()
 
 ## Restore controller focus after rebuilding the fitting buttons.
 func _refresh_tray_mounts(content: Container, index: int) -> void:
@@ -11509,6 +11530,11 @@ func _refresh_tray_mounts(content: Container, index: int) -> void:
 func _toggle_tray_fitting(kind: String, fitting: String, content: Container) -> void:
 	if kind != tray_build_choice or not is_instance_valid(content):
 		return
+	if fitting.is_empty() and tray_fittings.is_empty():
+		return
+	if not fitting.is_empty() and not fitting in tray_fittings and (not Career.BUILD_MODULES[kind].has(fitting) or tray_fittings.size() >= career.build_module_limit(kind)):
+		return
+	_remember_tray_fittings()
 	if fitting.is_empty():
 		tray_fittings.clear()
 	elif tray_fittings.has(fitting):
@@ -11519,6 +11545,27 @@ func _toggle_tray_fitting(kind: String, fitting: String, content: Container) -> 
 	_update_tray_build_preview()
 	_fill_mobile_build_choices.call_deferred(content,fitting)
 
+func _remember_tray_fittings() -> void:
+	tray_fit_undo.append(tray_fittings.duplicate())
+	if tray_fit_undo.size() > 24:
+		tray_fit_undo.pop_front()
+	tray_fit_redo.clear()
+
+## Restore a preview only; construction and coins are unchanged.
+func _restore_tray_fittings(redo: bool, content: Container) -> void:
+	var source: Array[Array] = tray_fit_redo if redo else tray_fit_undo
+	var destination: Array[Array] = tray_fit_undo if redo else tray_fit_redo
+	if source.is_empty() or not is_instance_valid(content):
+		return
+	destination.append(tray_fittings.duplicate())
+	var previous: Array = source.pop_back()
+	tray_fittings.clear()
+	for fitting in previous:
+		tray_fittings.append(str(fitting))
+	tray_mount_selected = -1
+	_update_tray_build_preview()
+	_refresh_tray_history.call_deferred(content,redo)
+
 ## Swap two fittings in the preview without changing the building price.
 func _select_tray_mount(index: int, content: Container) -> void:
 	if not is_instance_valid(content) or index < 0 or index >= tray_fittings.size():
@@ -11527,6 +11574,7 @@ func _select_tray_mount(index: int, content: Container) -> void:
 		tray_mount_selected = -1 if tray_mount_selected == index else index
 	else:
 		if tray_mount_selected < tray_fittings.size():
+			_remember_tray_fittings()
 			var previous: String = tray_fittings[tray_mount_selected]
 			tray_fittings[tray_mount_selected] = tray_fittings[index]
 			tray_fittings[index] = previous
@@ -12073,6 +12121,16 @@ func _fill_touch_build_design(content: Container, focus_fitting: String) -> void
 	heading.add_theme_font_size_override("font_size",22)
 	content.add_child(heading)
 	_add_tray_actions(content,kind,cost)
+	var history := HBoxContainer.new()
+	content.add_child(history)
+	for redo in [false,true]:
+		var action := _button("Redo parts" if redo else "Undo parts")
+		action.name = "RedoTrayParts" if redo else "UndoTrayParts"
+		_compact_button(action)
+		action.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		action.disabled = tray_fit_redo.is_empty() if redo else tray_fit_undo.is_empty()
+		action.pressed.connect(_restore_tray_fittings.bind(redo,content))
+		history.add_child(action)
 	var presets := HBoxContainer.new()
 	presets.add_theme_constant_override("separation",4)
 	content.add_child(presets)
@@ -12260,6 +12318,9 @@ func _set_tray_build_kind(kind: String) -> void:
 	_remember_tray_draft()
 	tray_build_choice = kind
 	tray_fittings.clear()
+	tray_mount_selected = -1
+	tray_fit_undo.clear()
+	tray_fit_redo.clear()
 	tray_build_name = ""
 	tray_paint = "original"
 	tray_rotation = 0

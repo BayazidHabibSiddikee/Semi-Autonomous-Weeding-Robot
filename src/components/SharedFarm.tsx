@@ -236,6 +236,8 @@ function Pond({x,y}: {x:number;y:number}) {
 }
 type Camera={zoom:number;cx:number;cy:number};
 type Placement={kind:BuildingKind;paint:string;modules:string[];rotation:number;position:YardPoint;movingSlot?:number;name?:string};
+type DesignSnapshot=Pick<Placement,'paint'|'modules'>;
+type DesignHistory={past:DesignSnapshot[];future:DesignSnapshot[]};
 function homeCamera(width:number,height:number):Camera {return {zoom:1,cx:width/2,cy:height/2};}
 function cameraAt(zoom:number,cx:number,cy:number,width:number,height:number):Camera {
   const z=Math.max(1,Math.min(2.5,zoom)), w=width/z,h=height/z;
@@ -786,6 +788,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [roverSource,setRoverSource]=useState<{id:number;copy:boolean}|null>(null);
   const [programId,setProgramId]=useState<number|undefined>();
   const [placement,setPlacement]=useState<Placement|null>(null);
+  const [designHistory,setDesignHistory]=useState<DesignHistory>({past:[],future:[]});
   const [placementDesign,setPlacementDesign]=useState(false);
   const [placementTypesOpen,setPlacementTypesOpen]=useState(false);
   const [placementOptions,setPlacementOptions]=useState(false);
@@ -932,11 +935,38 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     const position=linked??nearestYard(view.buildings,expanded,draft.rotation,-1,buildPoint??undefined);
     if(!position) {setNotice('The yard is full. Expand it or move a building first.');return;}
     placementDrafts.current={};
+    setDesignHistory({past:[],future:[]});
     setPlanName(name);setPlanFeedback('');setBuildPoint(null);
     // Start on the map with a quick fitting, and open the full editor only on request.
     setPlacementDesign(false);setPlacementTypesOpen(false);setPlacementOptions(false);setPlacement({...draft,modules:[...draft.modules],position,name});
     setSheet(null);setNotice('');
     window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));
+  }
+  function snapshotDesign(p:Placement):DesignSnapshot {
+    return {paint:p.paint,modules:[...p.modules]};
+  }
+  function updatePlacementDesign(patch:Partial<DesignSnapshot>) {
+    if(!placement || placement.movingSlot!==undefined) return;
+    const next={...snapshotDesign(placement),...patch};
+    if(next.paint===placement.paint && JSON.stringify(next.modules)===JSON.stringify(placement.modules)) return;
+    const before=snapshotDesign(placement);
+    setDesignHistory(h=>({past:[...h.past.slice(-23),before],future:[]}));
+    setPlacement(p=>p?{...p,...next}:p);setPlanFeedback('');
+  }
+  function togglePlacementFitting(id:string) {
+    if(!placement) return;
+    const parts=placement.modules;
+    updatePlacementDesign({modules:parts.includes(id)?parts.filter(m=>m!==id):[...parts,id]});
+  }
+  function stepDesign(redo:boolean) {
+    if(!placement) return;
+    const source=redo?designHistory.future:designHistory.past;
+    const next=source[source.length-1];
+    if(!next) return;
+    const current=snapshotDesign(placement);
+    setDesignHistory(h=>redo?{past:[...h.past,current],future:h.future.slice(0,-1)}:
+      {past:h.past.slice(0,-1),future:[...h.future,current]});
+    setPlacement(p=>p?{...p,...next}:p);setPlanFeedback('');
   }
   function beginMove(slot?:number) {
     const b=slot===undefined?selectedBuilding:view.buildings.find(item=>item.slot===slot);
@@ -1389,6 +1419,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           if(!placement || placement.kind===kind || moving) return;
           placementDrafts.current[placement.kind]={paint:placement.paint,modules:[...placement.modules],name:placement.name};
           const draft=placementDrafts.current[kind]??{paint:'original',modules:[],name:''};
+          setDesignHistory({past:[],future:[]});
           setPlacement({...placement,kind,...draft,modules:[...draft.modules]});
           setPlanName(draft.name??'');setPlanFeedback('');setNotice('');
         }
@@ -1407,7 +1438,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               <div className="min-w-0 flex-1"><strong className="block text-sm">{ft(spec.name)}</strong>
                 <span className="block text-xs text-[#536444]">{ft(spec.effect)}</span></div>
               <button type="button" className={fitted?primary:button} aria-pressed={fitted} disabled={full || save.conflict || !save.available}
-                onClick={()=>{setPlanFeedback('');setPlacement(p=>p?{...p,modules:fitted?p.modules.filter(m=>m!==id):[...p.modules,id]}:p);}}>
+                onClick={()=>togglePlacementFitting(id)}>
                 {fitted?'✓ '+ft('Fitted'):'+'+spec.cost+' '+ft('coins')}
               </button>
             </div>;
@@ -1478,18 +1509,24 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           {placementOptions && <p className="controller-help text-xs text-[#536444]">{ft('Controller: stick / D-pad moves · A builds · X rotates · Y opens options · B cancels')}</p>}
           {placementOptions && !moving && placementDesign && <section id="placement-design" aria-label={ft('Design & fittings')} className="rounded-xl bg-[#e0e8c8] p-3">
             <div className="grid gap-3">
+              <div className="flex gap-2" aria-label={ft('Design history')}>
+                <button type="button" className={button+' flex-1'} disabled={!designHistory.past.length || save.conflict || !save.available}
+                  onClick={()=>stepDesign(false)}>↶ {ft('Undo design')}</button>
+                <button type="button" className={button+' flex-1'} disabled={!designHistory.future.length || save.conflict || !save.available}
+                  onClick={()=>stepDesign(true)}>↷ {ft('Redo design')}</button>
+              </div>
               <BuildingPresets kind={placement.kind} parts={placement.modules} paint={placement.paint} coins={c.coins} compact
                 disabled={save.conflict || !save.available}
-                onSelect={modules=>{setPlanFeedback('');setPlacement(p=>p?{...p,modules}:p);}}/>
+                onSelect={modules=>updatePlacementDesign({modules})}/>
               <details>
                 <summary className="cursor-pointer text-sm font-bold">{ft('Choose individual parts')} · {placement.modules.length}/{buildPartLimit(placement.kind)}</summary>
                 <div className="mt-2">
               <BuildingPartPicker kind={placement.kind} parts={placement.modules} disabled={save.conflict || !save.available}
-                onToggle={m=>{setPlanFeedback('');setPlacement(p=>p?{...p,modules:p.modules.includes(m)?p.modules.filter(x=>x!==m):[...p.modules,m]}:p);}}/>
+                onToggle={togglePlacementFitting}/>
                 </div>
               </details>
               <BuildingMounts kind={placement.kind} parts={placement.modules} disabled={save.conflict || !save.available}
-                onChange={modules=>{setPlanFeedback('');setPlacement(p=>p?{...p,modules}:p);}}/>
+                onChange={modules=>updatePlacementDesign({modules})}/>
               <details>
                 <summary className="cursor-pointer text-sm font-bold">{ft('Name & finish')}</summary>
                 <div className="mt-2 grid gap-3">
@@ -1499,8 +1536,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
                   onChange={e=>setPlacement(p=>p?{...p,name:e.target.value}:p)}/>
               </label>
               <BuildingOptions kind={placement.kind} paint={placement.paint} parts={placement.modules} coins={c.coins} showParts={false}
-                disabled={false} onPaint={paint=>{setPlanFeedback('');setPlacement(p=>p?{...p,paint}:p);}}
-                onToggle={m=>{setPlanFeedback('');setPlacement(p=>p?{...p,modules:p.modules.includes(m)?p.modules.filter(x=>x!==m):[...p.modules,m]}:p);}}/>
+                disabled={false} onPaint={paint=>updatePlacementDesign({paint})}
+                onToggle={togglePlacementFitting}/>
                 </div>
               </details>
             </div>

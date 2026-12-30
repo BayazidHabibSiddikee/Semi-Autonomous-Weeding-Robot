@@ -2,6 +2,7 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Design history':'নকশার ইতিহাস','Undo design':'নকশার পরিবর্তন ফেরান','Redo design':'পরিবর্তন আবার করুন',
   'Farm region':'খামারের অঞ্চল','Region locks when you start farm work.':'খামারের কাজ শুরু হলে অঞ্চল স্থির হবে।','Change':'বদলান',
   'Unfinished rover':'অসমাপ্ত রোভার','Resume draft':'খসড়া চালিয়ে যান','Start fresh':'নতুন করে শুরু করুন',
   'My rover':'আমার রোভার','Draft storage is unavailable on this device.':'এই ডিভাইসে খসড়া সংরক্ষণ করা যাচ্ছে না।',
