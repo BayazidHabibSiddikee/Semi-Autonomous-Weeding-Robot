@@ -85,6 +85,7 @@ var selected_yard_position: Variant = null
 var yard_suggested_kind := ""
 var yard_palette_expanded := false
 var build_tray: Control
+var region_preview := 0
 var palette_drag_kind := ""
 var palette_drag_pointer := -1
 var palette_drag_start := Vector2.ZERO
@@ -7207,7 +7208,7 @@ func _update_plot_quick_button() -> void:
 	if not is_instance_valid(plot_quick_button):
 		return
 	# Touch uses the action card; keep the selected plot unobstructed.
-	if path_active or decor_active or portrait or plot_group_mode or career.level() == 1:
+	if is_instance_valid(build_tray) or path_active or decor_active or portrait or plot_group_mode or career.level() == 1:
 		plot_quick_button.hide()
 		return
 	var available := not layout_editing and plot_quick_requested and is_instance_valid(camera) and not driving and not farm_working and pending_hint.is_empty() and not is_instance_valid(overlay) and build_kind.is_empty() and selected_yard_slot < 0 and selected_building_slot < 0 and selected >= 0 and selected < career.plots.size()
@@ -7797,7 +7798,7 @@ func _open_build_hub() -> void:
 	panel.offset_left = 14
 	panel.offset_right = -14
 	panel.offset_bottom = -12
-	panel.offset_top = -340 if portrait else -205
+	panel.offset_top = -420 if portrait else -260
 	build_tray.add_child(panel)
 	var column := VBoxContainer.new()
 	panel.add_child(column)
@@ -7851,7 +7852,7 @@ func _open_build_hub() -> void:
 		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
 		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		picture.custom_minimum_size.y = 48 if portrait else 66
+		picture.custom_minimum_size.y = 72 if portrait else 94
 		picture.mouse_filter = Control.MOUSE_FILTER_STOP if unlocked else Control.MOUSE_FILTER_IGNORE
 		if unlocked:
 			picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -7870,6 +7871,9 @@ func _open_build_hub() -> void:
 			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		choice.pressed.connect(_choose_tray_building.bind(str(kind)))
 		card.add_child(choice)
+		var effect := _catalog_label({"workshop":"Make products","irrigation":"Water plots","harvest":"Harvest plots","silo":"Boost crop sales"}[kind])
+		effect.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		card.add_child(effect)
 		if unlocked and (first == null or kind == recommended):
 			first = choice
 	var free := _first_free_build_slot()
@@ -10937,33 +10941,53 @@ func _open_office() -> void:
 func _open_region_picker() -> void:
 	if not _open_panel("Choose your farm region"):
 		return
-	overlay_body.add_child(_catalog_label("Your region sets crop prices, weather and land expenses for this career."))
-	overlay_body.add_child(_catalog_label("Illustrative game rates · monthly fees apply every 30 days."))
-	for region_name in Career.REGIONS:
-		var index: int = Career.REGIONS.find(region_name)
-		var rates: Dictionary = career.rules.regions[index]
-		var card := PanelContainer.new()
-		card.add_theme_stylebox_override("panel",_style(Color("#e1e8cc"),12))
-		overlay_body.add_child(card)
-		var content := VBoxContainer.new()
-		card.add_child(content)
-		var title := Label.new()
-		title.text = str(region_name)
-		title.add_theme_font_size_override("font_size",20)
-		title.add_theme_color_override("font_color",Color("#203829"))
-		content.add_child(title)
-		content.add_child(_catalog_label("Base crate: %d coins · Sales tax: %d%%" % [rates.crate,rates.tax]))
-		content.add_child(_catalog_label("Per 0.25 ha: %d/day · %d/month" % [rates.daily,rates.monthly]))
-		var choose := _button("Farm in %s" % region_name)
-		if region_name == career.region:
-			choose.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		choose.pressed.connect(func() -> void:
-			if career.choose_region(str(region_name)):
-				career.save_game()
-				_close_workshop()
-				_refresh("Farm region set to %s." % region_name)
+	overlay.anchor_top = 0.20 if portrait else 0.22
+	overlay.anchor_bottom = 0.82 if portrait else 0.78
+	region_preview = maxi(0,Career.REGIONS.find(career.region))
+	_fill_region_picker()
+
+## Compare regions in one card so the farm stays visible behind the choice.
+func _fill_region_picker() -> void:
+	_clear(overlay_body)
+	overlay_body.add_child(_catalog_label("Choose where to farm. Prices and land costs vary by region."))
+	var tabs := HFlowContainer.new()
+	overlay_body.add_child(tabs)
+	for i in range(Career.REGIONS.size()):
+		var tab := _button(str(Career.REGIONS[i]))
+		_compact_button(tab)
+		if i == region_preview:
+			tab.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		tab.pressed.connect(func() -> void:
+			region_preview = i
+			_fill_region_picker()
 		)
-		content.add_child(choose)
+		tabs.add_child(tab)
+		if i == region_preview:
+			tab.grab_focus()
+	var rates: Dictionary = career.rules.regions[region_preview]
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel",_style(Color("#e1e8cc"),12))
+	overlay_body.add_child(card)
+	var content := VBoxContainer.new()
+	card.add_child(content)
+	var title := Label.new()
+	title.text = str(Career.REGIONS[region_preview])
+	title.add_theme_font_size_override("font_size",22)
+	title.add_theme_color_override("font_color",Color("#203829"))
+	content.add_child(title)
+	content.add_child(_catalog_label("Crate price · %d coins    Sales tax · %d%%" % [rates.crate,rates.tax]))
+	content.add_child(_catalog_label("Per 0.25 ha · %d coins/day + %d coins/month" % [rates.daily,rates.monthly]))
+	overlay_body.add_child(_catalog_label("Game rates · Fees every 30 days. Region locks after work starts."))
+	var choose := _button("Farm in %s" % Career.REGIONS[region_preview])
+	choose.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	choose.pressed.connect(func() -> void:
+		var region_name := str(Career.REGIONS[region_preview])
+		if career.choose_region(region_name):
+			career.save_game()
+			_close_workshop()
+			_refresh("Farm region set to %s." % region_name)
+	)
+	overlay_body.add_child(choose)
 
 func _fill_office() -> void:
 	_clear(overlay_body)
