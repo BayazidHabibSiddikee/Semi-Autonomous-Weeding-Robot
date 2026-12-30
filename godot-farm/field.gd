@@ -459,6 +459,8 @@ var tray_mobile_content: Container
 var tray_fittings: Array[String] = []
 var tray_paint := "original"
 var tray_rotation := 0
+var tray_preview_position: Variant = null
+var tray_position_note := ""
 var tray_look_open := false
 var tray_design_open := false
 var tray_last_project_slot := -1
@@ -9358,6 +9360,8 @@ func _open_build_hub(designs: bool = false) -> void:
 	tray_fittings.clear()
 	tray_paint = "original"
 	tray_rotation = 0
+	tray_preview_position = null
+	tray_position_note = ""
 	tray_look_open = false
 	tray_design_open = false
 	tray_last_project_slot = -1
@@ -9531,6 +9535,10 @@ func _tray_build_site(kind: String) -> Dictionary:
 	var slot := _first_free_build_slot()
 	if slot < 0 or not Career.BUILDINGS.has(kind) or career.level() < int(Career.BUILDINGS[kind].level):
 		return {}
+	if tray_preview_position is Vector2:
+		if not career.yard_position_valid(tray_preview_position,tray_rotation):
+			return {}
+		return {"slot":slot,"point":tray_preview_position}
 	var point := career.available_yard_position(career.yard_center(slot),tray_rotation)
 	if selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots() and career.slot_building(selected_yard_slot) < 0 and career.yard_position_valid(_selected_yard_point(),tray_rotation):
 		slot = selected_yard_slot
@@ -9617,6 +9625,8 @@ func _place_tray_preview(kind: String, content: Container) -> void:
 	_feedback_burst(_yard_world(point),"build","Started")
 	tray_last_project_slot = int(site.slot)
 	career.save_game()
+	tray_preview_position = null
+	tray_position_note = "Placed. Tap the yard to move the next preview."
 	_clear_yard_selection()
 	_refresh(note)
 	if is_instance_valid(content):
@@ -9714,6 +9724,22 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	var description := _catalog_label(effect)
 	description.add_theme_font_size_override("font_size",16)
 	info.add_child(description)
+	var position_row := HBoxContainer.new()
+	content.add_child(position_row)
+	var position_hint := _catalog_label(tray_position_note if not tray_position_note.is_empty() else "Tap the yard to move the preview.")
+	position_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	position_hint.add_theme_font_size_override("font_size",14)
+	position_row.add_child(position_hint)
+	if tray_preview_position is Vector2:
+		var suggest := _button("Auto spot")
+		_compact_button(suggest)
+		suggest.pressed.connect(func() -> void:
+			tray_preview_position = null
+			tray_position_note = "Suggested spot restored."
+			_update_tray_build_preview(true)
+			_fill_mobile_build_choices.call_deferred(content)
+		)
+		position_row.add_child(suggest)
 	if tray_design_open:
 		var fittings := HBoxContainer.new()
 		fittings.add_theme_constant_override("separation",4)
@@ -9930,6 +9956,8 @@ func _open_build_projects() -> void:
 
 func _close_build_tray() -> void:
 	_clear_tray_build_preview()
+	tray_preview_position = null
+	tray_position_note = ""
 	tray_projects_button = null
 	if is_instance_valid(build_tray):
 		build_tray.hide()
@@ -9941,8 +9969,8 @@ func _close_build_tray() -> void:
 	tray_camera_touches.clear()
 	tray_camera_mouse = false
 
-## Navigate the map above the tray. A tap on clear yard ground opens the
-## placement preview; dragging and pinching only move the camera.
+## Navigate the map above the tray. Taps move the current preview;
+## dragging and pinching only move the camera.
 func _tray_world_point(point: Vector2) -> bool:
 	return is_instance_valid(build_tray_panel) and point.y > 90 and not build_tray_panel.get_global_rect().has_point(point) and Rect2(Vector2.ZERO,get_viewport().get_visible_rect().size).has_point(point)
 
@@ -9954,12 +9982,14 @@ func _tray_place_at(point: Vector2) -> void:
 		return
 	var ground: Vector3 = hit
 	var yard := career.snap_yard(Vector2(ground.x,ground.z))
-	if not career.yard_position_valid(yard,0):
-		return
-	_choose_tray_building(tray_build_choice)
-	if not build_kind.is_empty():
-		_set_build_position(ground)
-		_focus_build_position()
+	if not career.yard_position_valid(yard,tray_rotation):
+		tray_position_note = "Blocked spot · Previous preview kept."
+	else:
+		tray_preview_position = yard
+		tray_position_note = "Spot selected · Place when ready."
+	if is_instance_valid(tray_mobile_content):
+		_fill_mobile_build_choices(tray_mobile_content)
+	_update_tray_build_preview()
 
 func _handle_tray_navigation(event: InputEvent) -> bool:
 	if event is InputEventMouse and event.device == InputEvent.DEVICE_ID_EMULATION:
@@ -10218,7 +10248,9 @@ func _choose_tray_building(kind: String, customize: bool = false, saved: Diction
 		return
 	var rotation := int(saved.get("rotation",tray_rotation if tray_can_place and kind == tray_build_choice else 0))
 	var point: Vector2 = career.available_yard_position(career.yard_center(slot),rotation)
-	if selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots() and career.yard_position_valid(_selected_yard_point(),rotation):
+	if tray_can_place and kind == tray_build_choice and tray_preview_position is Vector2 and career.yard_position_valid(tray_preview_position,rotation):
+		point = tray_preview_position
+	elif selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots() and career.yard_position_valid(_selected_yard_point(),rotation):
 		slot = selected_yard_slot
 		point = _selected_yard_point()
 	if not career.yard_position_valid(point,rotation):
@@ -10228,7 +10260,7 @@ func _choose_tray_building(kind: String, customize: bool = false, saved: Diction
 	# Suggest a useful connection when choosing from the general build tray.
 	# An explicitly selected yard position remains the player's choice.
 	var partner := career.yard_link_partner(kind)
-	if selected_yard_slot < 0 and not partner.is_empty() and career.building_level(partner) > 0 and career.yard_link_neighbor(kind,point) < 0:
+	if selected_yard_slot < 0 and not tray_preview_position is Vector2 and not partner.is_empty() and career.building_level(partner) > 0 and career.yard_link_neighbor(kind,point) < 0:
 		var linked: Variant = career.linked_yard_position(kind,rotation,-1,point)
 		if linked is Vector2:
 			point = linked
