@@ -3779,6 +3779,8 @@ func _open_forecast() -> void:
 	title.add_theme_color_override("font_color",Color("#203829"))
 	details.add_child(title)
 	details.add_child(_catalog_label("Ready to harvest: %d · Auto collected: %d" % [preview.ripe,preview.collected]))
+	if int(preview.replant_cost) > 0:
+		details.add_child(_catalog_label("Replanting after collection: %d seed coins." % int(preview.replant_cost)))
 	details.add_child(_catalog_label("Watered automatically: %d · Still need water: %d" % [preview.watered,preview.waiting]))
 	if int(preview.dried) > 0:
 		details.add_child(_catalog_label("Heat will dry %d growing plots." % int(preview.dried)))
@@ -3822,6 +3824,8 @@ func _open_day_decision() -> void:
 	var summary := _catalog_label("Day %d → %d · %s" % [career.day,career.day+1,Career.WEATHER_NAMES[int(preview.weather)]])
 	overlay_body.add_child(summary)
 	overlay_body.add_child(_catalog_label("Expenses: %d coins" % int(preview.upkeep)))
+	if int(preview.replant_cost) > 0:
+		overlay_body.add_child(_catalog_label("Replanting after collection: %d seed coins." % int(preview.replant_cost)))
 	if int(preview.unpaid) > 0:
 		overlay_body.add_child(_catalog_label("%d coins will be added to your debt." % int(preview.unpaid)))
 	if int(preview.dried) > 0:
@@ -7071,7 +7075,11 @@ func _batch_action() -> Dictionary:
 	elif state == "ripe" and not career.has_farm_machine("harvester") and not _can_rover_work(1):
 		var count: int = career.plots.count(state)
 		if count > 1:
-			return {"state":state,"count":count}
+			var ripe: Array[int] = []
+			for i in range(career.plots.size()):
+				if career.plots[i] == "ripe":
+					ripe.append(i)
+			return {"state":state,"count":count,"cost":career.harvest_replant_cost(ripe,career.coins)}
 	return {}
 
 func _batch_label(batch: Dictionary) -> String:
@@ -7083,7 +7091,7 @@ func _batch_label(batch: Dictionary) -> String:
 		"planted":
 			return "Water %d plots" % batch.count
 		"ripe":
-			return "Harvest %d plots" % batch.count
+			return "Harvest %d · replant %d coins" % [batch.count,batch.cost] if int(batch.get("cost",0)) > 0 else "Harvest %d plots" % batch.count
 	return ""
 
 ## Offer a direct route to the first product once ingredients and a workshop exist.
@@ -7500,7 +7508,7 @@ func _update_hud(note: String = "") -> void:
 		if plan.harvest.is_empty() and plan.water.is_empty() and not plan.plant.is_empty():
 			action.text = "Plant %d · %d coins" % [plan.plant.size(),int(plan.cost)]
 		elif plan.plant.is_empty() and plan.water.is_empty() and not plan.harvest.is_empty():
-			action.text = "Harvest %d plots" % plan.harvest.size()
+			action.text = "Harvest %d · replant %d coins" % [plan.harvest.size(),int(plan.replant_cost)] if int(plan.replant_cost) > 0 else "Harvest %d plots" % plan.harvest.size()
 		elif plan.plant.is_empty() and plan.harvest.is_empty() and not plan.water.is_empty():
 			action.text = "Water %d plots" % plan.water.size()
 		else:
@@ -7747,7 +7755,8 @@ func _update_hud(note: String = "") -> void:
 	elif state == "watered":
 		action.text = "Grow now · %d coins" % career.upkeep_today() if career.live_days else "Advance day · %d coins" % career.upkeep_today()
 	elif state == "ripe":
-		action.text = "Rover harvest · %d plot(s)" % _work_target_count(1) if not manual_plot_selection and _can_rover_work(1) else ("Harvest all · machine" if not manual_plot_selection and career.has_farm_machine("harvester") else "Harvest crop")
+		var replant_cost := career.harvest_replant_cost([selected],career.coins)
+		action.text = "Rover harvest · %d plot(s)" % _work_target_count(1) if not manual_plot_selection and _can_rover_work(1) else ("Harvest all · machine" if not manual_plot_selection and career.has_farm_machine("harvester") else ("Harvest · replant %d coins" % replant_cost if replant_cost > 0 else "Harvest crop"))
 	elif state == "locked":
 		var next := _next_locked()
 		if selected != next:

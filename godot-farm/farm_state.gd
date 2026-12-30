@@ -630,7 +630,7 @@ func plant_plan(first: int) -> String:
 		plant(index)
 	return "Planted %d plot(s)." % plan.size() if not plan.is_empty() else "No affordable plots."
 
-func work_plots(state: String) -> String:
+func work_plots(state: String, seed_reserve: int = 0) -> String:
 	var count := 0
 	for i in range(plots.size()):
 		if plots[i] != state:
@@ -638,11 +638,22 @@ func work_plots(state: String) -> String:
 		if state == "planted":
 			water(i)
 		elif state == "ripe":
-			harvest(i)
+			harvest(i,seed_reserve)
 		else:
 			break
 		count += 1
 	return ("%s %d plot(s)." % ["Watered" if state == "planted" else "Harvested",count]) if count > 0 else "No plots need that work."
+
+## Match harvest order and reserve funds for explicitly planned planting.
+func harvest_replant_cost(indices: Array, budget: int) -> int:
+	if not auto_replant:
+		return 0
+	var cost := 0
+	for index in indices:
+		var price := seed_cost(int(index))
+		if cost + price <= budget:
+			cost += price
+	return cost
 
 ## Quote the current plots only; newly harvested plots wait for the next shift.
 func tend_plan() -> Dictionary:
@@ -657,15 +668,20 @@ func tend_plan() -> Dictionary:
 	var cost := 0
 	for index in seeds:
 		cost += seed_cost(index)
-	return {"harvest":ripe,"water":planted,"seeds":seeds,"cost":cost}
+	var ripe_indices: Array[int] = []
+	for i in range(plots.size()):
+		if plots[i] == "ripe":
+			ripe_indices.append(i)
+	var replant_cost := harvest_replant_cost(ripe_indices,coins-cost)
+	return {"harvest":ripe,"water":planted,"seeds":seeds,"plant_cost":cost,"replant_cost":replant_cost,"cost":cost+replant_cost}
 
 func tend_farm() -> String:
 	var plan := tend_plan()
 	var total := int(plan.harvest)+int(plan.water)+int(plan.seeds.size())
 	if total == 0:
 		return "No affordable farm work is ready."
-	work_plots("ripe")
 	work_plots("planted")
+	work_plots("ripe",int(plan.plant_cost))
 	for index in plan.seeds:
 		plant(index)
 	return "Tended %d plots · %d seed coins." % [total,int(plan.cost)]
@@ -685,6 +701,9 @@ func selected_plot_plan(indices: Array) -> Dictionary:
 			"empty":
 				plan.plant.append(index)
 				plan.cost = int(plan.cost) + seed_cost(index)
+	plan["plant_cost"] = int(plan.cost)
+	plan["replant_cost"] = harvest_replant_cost(plan.harvest,coins-int(plan.cost))
+	plan.cost = int(plan.cost) + int(plan.replant_cost)
 	return plan
 
 func work_selected_plots(indices: Array) -> String:
@@ -695,7 +714,7 @@ func work_selected_plots(indices: Array) -> String:
 	if count == 0:
 		return "No selected plots need work."
 	for index in plan.harvest:
-		harvest(index)
+		harvest(index,int(plan.plant_cost))
 	for index in plan.water:
 		water(index)
 	for index in plan.plant:
@@ -755,6 +774,7 @@ func next_day_preview() -> Dictionary:
 	var watered := 0
 	var ripe := 0
 	var collected := 0
+	var collected_plots: Array[int] = []
 	var dried := 0
 	var waiting := 0
 	for i in range(plots.size()):
@@ -771,12 +791,14 @@ func next_day_preview() -> Dictionary:
 		if state == "ripe":
 			if auto_harvest:
 				collected += 1
+				collected_plots.append(i)
 			else:
 				ripe += 1
 		elif state == "planted":
 			waiting += 1
 	var upkeep := upkeep_today()
 	return {"weather":weather,"watered":watered,"ripe":ripe,"collected":collected,
+		"replant_cost":harvest_replant_cost(collected_plots,maxi(0,coins-upkeep)),
 		"dried":dried,"waiting":waiting,"upkeep":upkeep,"unpaid":maxi(0,upkeep-coins)}
 
 ## Live time advances only while a crop can grow. The normal day transition
@@ -827,6 +849,7 @@ func advance_day() -> String:
 	daily_claimed.clear()
 	var product_note := ""
 	var collected := 0
+	var replant_spent := 0
 	var dried := 0
 	for i in range(plots.size()):
 		if plots[i] == "planted" and building_level("irrigation") >= 2:
@@ -839,7 +862,9 @@ func advance_day() -> String:
 				plots[i] = "planted"
 				dried += 1
 		if plots[i] == "ripe" and building_level("harvest") >= 2:
+			var before := coins
 			harvest(i)
+			replant_spent += before-coins
 			collected += 1
 	var completed := 0
 	for building in buildings:
@@ -866,10 +891,12 @@ func advance_day() -> String:
 	note += " Rain watered %d plot(s)." % rain_watered if rain_watered > 0 else ""
 	note += " Heat dried %d growing plot(s)." % dried if dried > 0 else ""
 	note += " Shed collected %d plot(s)." % collected if collected > 0 else ""
+	note += " Replanting: %d coins." % replant_spent if replant_spent > 0 else ""
+	note += " Rover replanting: %d coins." % int(rover_shift.replant) if int(rover_shift.replant) > 0 else ""
 	return note + (" %d building project(s) complete." % completed if completed > 0 else "") + product_note
 
 ## An explicit Work block opts a deployed machine into the daily shift.
-## Snapshot targets before dispatch so a harvested plot cannot be replanted in the same shift.
+## Snapshot targets so rovers do not repeat work on newly changed plots.
 func _run_rover_shift() -> Dictionary:
 	var targets := {"water":[],"harvest":[],"plant":[]}
 	var states := {"water":"planted","harvest":"ripe","plant":"empty"}
@@ -879,6 +906,7 @@ func _run_rover_shift() -> Dictionary:
 				targets[job].append(i)
 	var count := 0
 	var fuel := 0
+	var replant := 0
 	var blocked := 0
 	var paused := 0
 	for id in fleet_ids:
@@ -928,17 +956,20 @@ func _run_rover_shift() -> Dictionary:
 				paid_fuel = next_fuel
 				match job:
 					"water": water(index)
-					"harvest": harvest(index)
+					"harvest":
+						var before := coins
+						harvest(index)
+						replant += before-coins
 					"plant": plant(index)
 				worked += 1
 			count += worked
 			fuel += paid_fuel
-	return {"count":count,"fuel":fuel,"blocked":blocked,"paused":paused}
+	return {"count":count,"fuel":fuel,"replant":replant,"blocked":blocked,"paused":paused}
 
 func harvest_amount(index: int) -> int:
 	return plot_yield(index) + int(building_level("harvest") >= 3) + maxi(0,building_count("harvest")-1) + mini(3,module_count(["tank","conveyor"]))
 
-func harvest(index: int) -> String:
+func harvest(index: int, seed_reserve: int = 0) -> String:
 	if plots[index] != "ripe":
 		return "Wait for the crop to ripen."
 	var crop := int(plot_crops[index])
@@ -950,7 +981,7 @@ func harvest(index: int) -> String:
 	daily_harvested += 1
 	crates += amount
 	if auto_replant:
-		if coins >= seed_cost(index):
+		if coins - seed_cost(index) >= seed_reserve:
 			plant(index)
 			return "Harvest stored. The next selected crop was replanted."
 		return "Harvest stored. Not enough coins to replant this plot."
