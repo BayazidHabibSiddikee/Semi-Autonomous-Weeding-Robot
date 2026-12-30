@@ -35,8 +35,10 @@ Tap a building picture to preview placement, or choose **Design here** to
 create a custom building at that spot. Pick its type and fittings while watching
 the model update. Color, rotation and presets are under **Presets, color & rotation**.
 Place the design directly or save it to reuse later.
-Select a price button to preview water, harvest, products or storage on the
-spot. **All buildings** opens the catalog. In placement,
+Select a price button to build water, harvest, products or storage on the
+selected spot. Tap the picture to preview and customize before spending, or
+drag it to position the preview. Expand **Other buildings** to build a saved
+favorite directly at the spot. **All buildings** opens the catalog. In placement,
 choose up to two different parts to preview them on the building and include
 their prices in the total. The design drawer scrolls independently; on phones
 the upper farm view stays available for dragging. The preview marks clear

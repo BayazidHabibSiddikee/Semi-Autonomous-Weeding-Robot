@@ -186,6 +186,7 @@ var seeds_button: Button
 var building_manage_button: Button
 var yard_palette: HBoxContainer
 var yard_designs_button: Button
+var yard_favorite_button: Button
 var building_tools_row: HFlowContainer
 var building_fittings_button: Button
 var building_tools_open := false
@@ -2349,15 +2350,24 @@ func _create_yard_palette(parent: Container) -> void:
 		var choice := _button("")
 		choice.add_theme_font_size_override("font_size",17)
 		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		# A card opens the in-world preview so the player can fit and paint it
-		# before spending coins. The suggested action remains a quick build.
-		choice.pressed.connect(_preview_yard_choice.bind(str(kind)))
+		# The priced button builds at the selected spot. The picture opens the
+		# placement preview for players who want to move or customize it.
+		choice.pressed.connect(_place_yard_choice.bind(str(kind)))
 		picture.mouse_filter = Control.MOUSE_FILTER_STOP
 		picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		picture.tooltip_text = "Tap or drag into the yard"
+		picture.tooltip_text = "Tap to preview or drag into the yard"
 		picture.gui_input.connect(_yard_picture_input.bind(str(kind),picture))
 		tile.add_child(choice)
 		yard_palette_buttons[kind] = choice
+	yard_favorite_button = _button("Build favorite")
+	yard_favorite_button.hide()
+	yard_favorite_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	yard_favorite_button.pressed.connect(func() -> void:
+		var index := career.pinned_plan_index()
+		if index >= 0:
+			_place_yard_plan(career.build_plans[index])
+	)
+	parent.add_child(yard_favorite_button)
 	yard_designs_button = _button("My designs")
 	yard_designs_button.icon = preload("res://assets/build-workshop.png")
 	yard_designs_button.expand_icon = true
@@ -2563,6 +2573,14 @@ func _update_yard_palette() -> void:
 	var visible_now := selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots() and career.level() >= 2
 	visible_now = visible_now and career.yard_position_valid(_selected_yard_point(),0) if visible_now else false
 	yard_palette.visible = visible_now and yard_palette_expanded
+	if is_instance_valid(yard_favorite_button):
+		var favorite := career.pinned_plan_index()
+		yard_favorite_button.visible = visible_now and yard_palette_expanded and favorite >= 0
+		if favorite >= 0 and visible_now:
+			var plan: Dictionary = career.build_plans[favorite]
+			var cost: int = career.building_quote(str(plan.kind),plan.modules)
+			yard_favorite_button.text = "Build %s · %d coins" % [plan.name,cost]
+			yard_favorite_button.disabled = career.level() < int(Career.BUILDINGS[plan.kind].level) or career.coins < cost or career.builders_available() == 0 or not career.yard_position_valid(_selected_yard_point(),int(plan.rotation))
 	if is_instance_valid(yard_designs_button):
 		yard_designs_button.visible = visible_now and (yard_palette_expanded or not career.build_plans.is_empty())
 		yard_designs_button.text = "My designs · %d" % career.build_plans.size() if not career.build_plans.is_empty() else "Design your own"
@@ -2579,7 +2597,7 @@ func _update_yard_palette() -> void:
 		var total: int = career.building_quote(str(kind),starter.modules)
 		choice.text = "%s\n%d coins" % [names[kind],total] if unlocked else "%s\nLv %d" % [names[kind],int(spec.level)]
 		choice.add_theme_stylebox_override("normal",_style(Color("#edc45e") if unlocked and kind == _recommended_building() else Color("#e5e9d6"),12))
-		choice.tooltip_text = "Preview and customize here · " + str(spec.effect)
+		choice.tooltip_text = "Build at this spot · " + str(spec.effect)
 		if not starter.modules.is_empty():
 			choice.tooltip_text += " · Includes " + str(Career.BUILD_MODULES[kind][starter.modules[0]].name)
 		choice.disabled = driving or farm_working or not pending_hint.is_empty() or not unlocked or career.coins < total or career.builders_available() == 0
@@ -5925,7 +5943,7 @@ func _update_hud(note: String = "") -> void:
 			var spec: Dictionary = Career.BUILDINGS[suggestion.kind]
 			var starter := _starter_build_plan(yard_suggested_kind)
 			var total: int = career.building_quote(yard_suggested_kind,starter.modules)
-			action.text = "Preview %s · %d" % [spec.name,total]
+			action.text = "Build %s · %d" % [spec.name,total]
 			message.text = "Suggested here · %s" % str(spec.effect)
 			if not starter.modules.is_empty():
 				message.text += " · Includes " + str(Career.BUILD_MODULES[yard_suggested_kind][starter.modules[0]].name)
@@ -6212,7 +6230,7 @@ func _act(single_plot: bool = false) -> void:
 			else:
 				message.text = "No clear space remains in the yard. Expand the yard or move a building."
 		elif not yard_suggested_kind.is_empty():
-			_preview_yard_choice(yard_suggested_kind)
+			_place_yard_choice(yard_suggested_kind)
 		else:
 			_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point())
 		return
