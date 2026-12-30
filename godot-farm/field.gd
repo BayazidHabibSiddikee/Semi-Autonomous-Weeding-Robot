@@ -314,6 +314,7 @@ var harvest_progress: HBoxContainer
 var single_plot_button: Button
 var tend_shortcut := false
 var farm_home_action := ""
+var farm_home_goal_id := ""
 const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Build a workshop","Make a product","Sell your product"]
 const LESSON_HELP := [
 	"Tap Plant Tomato to prepare your first plot.",
@@ -3829,6 +3830,9 @@ func _fill_farm_menu() -> void:
 	_farm_menu_tile(grid,"Goals · Lv %d" % career.level(),preload("res://assets/ui-goals.svg"),_open_goals)
 	_farm_menu_tile(grid,"Market",HUD_COIN,_open_market)
 	_farm_menu_tile(grid,"Farm map",preload("res://assets/ui-map.svg"),_toggle_farm_overview)
+	var next_land := _next_locked()
+	if next_land >= 0 and career.sales > 0 and career.level() >= Career.PLOT_LEVELS[next_land]:
+		_farm_menu_tile(grid,"Expand land · %d" % Career.PLOT_COSTS[next_land],preload("res://assets/ui-map.svg"),_preview_next_land)
 	var weather_icon := HUD_RAIN if career.weather_for_day(career.day) == Career.RAIN else HUD_SUN
 	_farm_menu_tile(grid,"Day %d" % career.day,weather_icon,_open_forecast)
 	_farm_menu_tile(grid,"Farm office",preload("res://assets/ui-office.svg"),_open_office)
@@ -7106,6 +7110,15 @@ func _sync_world_action_layout() -> void:
 	var parent: Node = instruction.get_parent() if portrait else button_row
 	var changed := not action.visible
 	action.show()
+	# The farm overview has room for its market shortcut beside the plot count.
+	# Keep the action row to one large button on phones.
+	if is_instance_valid(market_button):
+		var market_parent: Node = instruction.get_parent() if portrait and not farm_home_action.is_empty() and market_button.visible else button_row
+		if market_button.get_parent() != market_parent:
+			market_button.reparent(market_parent)
+			if market_parent == instruction.get_parent():
+				market_parent.move_child(market_button,reset_view_button.get_index())
+			changed = true
 	if more_button.get_parent() != parent:
 		more_button.reparent(parent)
 		changed = true
@@ -7822,6 +7835,7 @@ func _update_hud(note: String = "") -> void:
 	message.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	message.custom_minimum_size.y = 0
 	farm_home_action = ""
+	farm_home_goal_id = ""
 	action.tooltip_text = "Work selected plot · E / controller A"
 	if is_instance_valid(land_expand_button):
 		land_expand_button.hide()
@@ -8394,16 +8408,17 @@ func _update_farm_home() -> void:
 	instruction.text = "%d %s" % [plots,"plot" if plots == 1 else "plots"]
 	hud_subject_icon.hide()
 	lesson_button.hide()
-	# The level preview opens the same goals screen as the header. Keep it
-	# separate from the main farm action and hide it at the final level.
+	if portrait:
+		more_button.text = "Menu"
+	# Keep the desktop level preview beside the farm action.
 	var rank := career.level()
 	var next_land := _next_locked()
-	if is_instance_valid(land_expand_button) and next_land >= 0 and career.sales > 0 and rank >= Career.PLOT_LEVELS[next_land]:
+	if not portrait and is_instance_valid(land_expand_button) and next_land >= 0 and career.sales > 0 and rank >= Career.PLOT_LEVELS[next_land]:
 		land_expand_button.text = "Expand · %d" % Career.PLOT_COSTS[next_land]
 		land_expand_button.tooltip_text = "Preview the next plot · %d coins" % Career.PLOT_COSTS[next_land]
 		land_expand_button.disabled = driving or farm_working or not build_kind.is_empty()
 		land_expand_button.show()
-	if rank < Career.LEVEL_SALES.size():
+	if not portrait and rank < Career.LEVEL_SALES.size():
 		var target := int(Career.LEVEL_SALES[rank])
 		var project := career.next_level_project()
 		lesson_button.text = "Next · %d/%d" % [mini(career.sales,target),target] if career.sales < target else "Next · Task"
@@ -8415,7 +8430,22 @@ func _update_farm_home() -> void:
 	var work := int(shift.harvest)+int(shift.water)+int(shift.seeds.size())
 	var detail := ""
 	var needs_workshop := not career.has_building("workshop") and not _building_in_progress("workshop")
-	if needs_workshop and career.coins >= int(Career.BUILDINGS.workshop.cost):
+	if portrait and career.can_level_up():
+		farm_home_action = "level"
+		action.text = "Level up · Lv %d" % (rank+1)
+	elif portrait and rank < Career.LEVEL_SALES.size() and career.sales >= int(Career.LEVEL_SALES[rank]) and not career.next_level_project().is_empty():
+		var goal := _level_project_goal(str(career.next_level_project().id))
+		farm_home_action = "goal"
+		farm_home_goal_id = str(goal.action)
+		instruction.text = "Level %d goal" % (rank+1)
+		action.text = str(goal.button)
+		action.tooltip_text = str(goal.detail)
+		if farm_home_goal_id == "market" and is_instance_valid(market_button):
+			market_button.hide()
+	elif portrait and career.career_milestone_ready():
+		farm_home_action = "claim"
+		action.text = "Claim reward · +%d" % int(career.career_milestone().reward)
+	elif needs_workshop and career.coins >= int(Career.BUILDINGS.workshop.cost):
 		farm_home_action = "workshop"
 		action.text = "Build workshop · %d" % int(Career.BUILDINGS.workshop.cost)
 	elif needs_workshop and career.crates > 0:
@@ -8460,7 +8490,7 @@ func _update_farm_home() -> void:
 			action.text = "Build"
 	# Product work remains one tap away while the main action handles crops.
 	var product := _product_hud_action()
-	if is_instance_valid(workshop_create_quick) and farm_home_action not in ["product","batches"] and not product.is_empty():
+	if not portrait and is_instance_valid(workshop_create_quick) and farm_home_action not in ["product","batches"] and not product.is_empty():
 		workshop_create_quick.text = "Products" if product == "batches" else "Make product"
 		workshop_create_quick.tooltip_text = "Sell finished products" if product == "batches" else "Open the product bench"
 		workshop_create_quick.show()
@@ -8616,6 +8646,12 @@ func _act(single_plot: bool = false) -> void:
 		return
 	if not single_plot and not farm_home_action.is_empty():
 		match farm_home_action:
+			"level": _level_up()
+			"goal": _go_to_farm_goal(farm_home_goal_id)
+			"claim":
+				var note := career.claim_career_milestone()
+				career.save_game()
+				_refresh(note)
 			"tend": _tend_farm()
 			"workshop": _open_first_workshop()
 			"market": _open_market()
