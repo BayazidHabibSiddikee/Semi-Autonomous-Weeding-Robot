@@ -422,6 +422,9 @@ var preview_pointer_start := Vector2.ZERO
 var preview_pointer_last := Vector2.ZERO
 var preview_move_candidate := -1
 var preview_part_dragging := false
+var socket_navigation := false
+var socket_navigation_button: Button
+var socket_stick_latched := false
 var preview_caption: Label
 var preview_controls: HBoxContainer
 var design_library: VBoxContainer
@@ -18972,6 +18975,7 @@ func _fill_quick_builder() -> void:
 	else:
 		_add_guided_attachment_feedback(workshop_controls)
 		_add_part_choices(category)
+		_add_socket_navigation(workshop_controls)
 		var cost: int = Career.PARTS[part_category][part_choice].cost
 		if not guided_slots.is_empty():
 			var slot: Vector2i = guided_slots[guided_index]
@@ -20044,6 +20048,7 @@ func _fill_quick_customize() -> void:
 		attach.disabled = guided_slots.is_empty() or career.coins < price
 		attach.pressed.connect(func() -> void: _attach_guided_part(guided_index))
 		workshop_controls.add_child(attach)
+		_add_socket_navigation(workshop_controls)
 		if guided_slots.size() > 1 and not socket_tap_place:
 			var spot := _button("Next position")
 			spot.pressed.connect(func() -> void:
@@ -20382,6 +20387,7 @@ func _fill_duplicate_rover_part() -> void:
 		_attach_guided_part(guided_index)
 	)
 	workshop_controls.add_child(attach)
+	_add_socket_navigation(workshop_controls)
 	if guided_slots.size() > 1:
 		var next := _button("Next socket")
 		next.pressed.connect(func() -> void:
@@ -20396,6 +20402,91 @@ func _fill_duplicate_rover_part() -> void:
 		_fill_workshop()
 	)
 	workshop_controls.add_child(cancel)
+
+## Optional focus mode keeps directional input on the model while choosing a
+## socket. Confirming the actual edit remains a separate button.
+func _add_socket_navigation(parent: Container) -> void:
+	if guided_slots.size() < 2 or not is_instance_valid(preview_camera):
+		return
+	var button := _button("Done selecting" if socket_navigation else "Navigate sockets")
+	button.tooltip_text = "Use arrow keys or the D-pad to select a socket"
+	button.pressed.connect(_set_socket_navigation.bind(not socket_navigation))
+	parent.add_child(button)
+	socket_navigation_button = button
+	if socket_navigation:
+		parent.add_child(_catalog_label("Arrows / D-pad choose a socket · A or B returns to controls."))
+
+func _set_socket_navigation(enabled: bool) -> void:
+	socket_navigation = enabled
+	socket_stick_latched = false
+	socket_navigation_button = null
+	_fill_workshop()
+	if is_instance_valid(socket_navigation_button):
+		socket_navigation_button.grab_focus()
+
+func _navigate_rover_socket(direction: Vector2) -> void:
+	if guided_index < 0 or guided_index >= guided_slots.size() or not is_instance_valid(preview_camera) or not is_instance_valid(preview_pivot):
+		return
+	var origin := preview_camera.unproject_position(preview_pivot.to_global(_snap_position(guided_slots[guided_index])))
+	var best := guided_index
+	var score := INF
+	for i in range(guided_slots.size()):
+		if i == guided_index:
+			continue
+		var point := preview_camera.unproject_position(preview_pivot.to_global(_snap_position(guided_slots[i])))
+		var delta := point-origin
+		var forward := delta.dot(direction)
+		if forward < 0.5:
+			continue
+		var distance := forward + absf(delta.cross(direction))*2.0
+		if distance < score:
+			score = distance
+			best = i
+	if best != guided_index:
+		guided_index = best
+		socket_navigation_button = null
+		_fill_workshop()
+		if is_instance_valid(socket_navigation_button):
+			socket_navigation_button.grab_focus()
+
+func _handle_socket_navigation(event: InputEvent) -> bool:
+	if not socket_navigation:
+		return false
+	if not is_instance_valid(overlay) or guided_slots.size() < 2:
+		socket_navigation = false
+		return false
+	if event.is_action_pressed("ui_cancel") or event.is_action_pressed("ui_accept"):
+		_set_socket_navigation(false)
+		return true
+	var direction := Vector2.ZERO
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_LEFT: direction = Vector2.LEFT
+			KEY_RIGHT: direction = Vector2.RIGHT
+			KEY_UP: direction = Vector2.UP
+			KEY_DOWN: direction = Vector2.DOWN
+	elif event is InputEventJoypadButton and event.pressed:
+		match event.button_index:
+			JOY_BUTTON_DPAD_LEFT: direction = Vector2.LEFT
+			JOY_BUTTON_DPAD_RIGHT: direction = Vector2.RIGHT
+			JOY_BUTTON_DPAD_UP: direction = Vector2.UP
+			JOY_BUTTON_DPAD_DOWN: direction = Vector2.DOWN
+	elif event is InputEventJoypadMotion and event.axis in [JOY_AXIS_LEFT_X,JOY_AXIS_LEFT_Y]:
+		var stick := Vector2(Input.get_joy_axis(event.device,JOY_AXIS_LEFT_X),Input.get_joy_axis(event.device,JOY_AXIS_LEFT_Y))
+		if event.axis == JOY_AXIS_LEFT_X:
+			stick.x = event.axis_value
+		else:
+			stick.y = event.axis_value
+		if stick.length() < 0.35:
+			socket_stick_latched = false
+		elif stick.length() > 0.65 and not socket_stick_latched:
+			socket_stick_latched = true
+			direction = Vector2(signf(stick.x),0) if absf(stick.x) > absf(stick.y) else Vector2(0,signf(stick.y))
+		return true
+	if direction != Vector2.ZERO:
+		_navigate_rover_socket(direction)
+		return true
+	return false
 
 func _fill_move_controls() -> void:
 	guided_slots.clear()
@@ -20430,6 +20521,7 @@ func _fill_move_controls() -> void:
 		workshop_controls.add_child(choose)
 	else:
 		workshop_controls.add_child(_catalog_label("Tap a green marker to choose a valid position." if not guided_slots.is_empty() else "This part has attachments or no valid destination."))
+		_add_socket_navigation(workshop_controls)
 		if not guided_slots.is_empty():
 			var slot := guided_slots[guided_index]
 			var cost: int = career.move_cost(quick_move_index,slot)
@@ -20934,6 +21026,9 @@ func _close_plan_world_preview() -> void:
 	_apply_farm_camera()
 
 func _close_workshop() -> void:
+	socket_navigation = false
+	socket_stick_latched = false
+	socket_navigation_button = null
 	region_picker_open = false
 	_clear_rover_drag()
 	_close_plan_world_preview()
@@ -20973,6 +21068,8 @@ func _close_workshop() -> void:
 ## Controller input is handled before GUI focus consumes the farm shortcuts.
 ## Menus retain Godot's normal focus navigation.
 func _farm_shortcut(event: InputEvent) -> bool:
+	if _handle_socket_navigation(event):
+		return true
 	if rover_target_id > 0 and not is_instance_valid(overlay):
 		if event.is_action_pressed("ui_cancel"):
 			_end_rover_target()
