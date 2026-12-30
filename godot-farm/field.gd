@@ -128,6 +128,7 @@ var palette_drag_kind := ""
 var palette_drag_pointer := -1
 var palette_drag_start := Vector2.ZERO
 var palette_drag_active := false
+var palette_scrollable := false
 var palette_select_content: Container
 var palette_touch_suppress_until := 0
 var selected_building_slot := -1
@@ -2983,7 +2984,7 @@ func _create_yard_palette(parent: Container) -> void:
 
 ## Building pictures can be dragged onto the map. The drop only positions a
 ## preview; the normal confirmation still controls spending.
-func _yard_picture_input(event: InputEvent, kind: String, picture: TextureRect, select_content: Container = null) -> void:
+func _yard_picture_input(event: InputEvent, kind: String, picture: TextureRect, select_content: Container = null, allow_scroll: bool = false) -> void:
 	if not palette_drag_kind.is_empty() or (selected_yard_slot < 0 and not is_instance_valid(build_tray)):
 		return
 	var pointer := -1
@@ -3001,13 +3002,16 @@ func _yard_picture_input(event: InputEvent, kind: String, picture: TextureRect, 
 	palette_drag_pointer = pointer
 	palette_drag_start = picture.get_global_transform_with_canvas() * local
 	palette_drag_active = false
-	picture.accept_event()
+	palette_scrollable = allow_scroll
+	if not allow_scroll:
+		picture.accept_event()
 
 func _clear_palette_drag() -> void:
 	palette_drag_kind = ""
 	palette_select_content = null
 	palette_drag_pointer = -1
 	palette_drag_active = false
+	palette_scrollable = false
 
 func _handle_palette_drag(event: InputEvent) -> bool:
 	if event is InputEventMouse and event.device == InputEvent.DEVICE_ID_EMULATION:
@@ -3040,6 +3044,16 @@ func _handle_palette_drag(event: InputEvent) -> bool:
 			return false
 	else:
 		return false
+	# On phones, horizontal swipes browse the catalog; a vertical drag
+	# pulls the building out onto the farm. Let the strip handle scrolling.
+	if palette_scrollable and palette_drag_pointer >= 0 and not palette_drag_active and not released:
+		var travel := point-palette_drag_start
+		if travel.length() <= 14.0:
+			return false
+		if absf(travel.x) > absf(travel.y):
+			palette_touch_suppress_until = Time.get_ticks_msec()+150
+			_clear_palette_drag()
+			return false
 	if not palette_drag_active and point.distance_to(palette_drag_start) > 14.0:
 		if is_instance_valid(build_tray) and tray_can_place:
 			if palette_drag_kind != tray_build_choice:
@@ -11715,16 +11729,16 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 			selected_tile = tile
 		var picture: Control
 		if mobile_catalog != null:
-			# The picture and its caption both select the building. A button
-			# lets the surrounding strip handle horizontal touch scrolling.
-			var image_button := TextureButton.new()
-			image_button.texture_normal = load("res://assets/build-%s.png" % kind) as Texture2D
-			image_button.ignore_texture_size = true
-			image_button.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
-			image_button.custom_minimum_size.y = 60
-			image_button.accessibility_name = "Select %s" % str(Career.BUILDINGS[kind].name)
-			image_button.pressed.connect(_select_mobile_build_choice.bind(str(kind),content))
-			picture = image_button
+			var image_rect := TextureRect.new()
+			image_rect.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+			image_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			image_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			image_rect.custom_minimum_size.y = 60
+			image_rect.mouse_filter = Control.MOUSE_FILTER_PASS
+			image_rect.accessibility_name = "Drag %s onto the farm" % str(Career.BUILDINGS[kind].name)
+			image_rect.tooltip_text = "Tap to select, swipe sideways to browse, or drag onto the farm."
+			image_rect.gui_input.connect(_yard_picture_input.bind(str(kind),image_rect,content,true))
+			picture = image_rect
 		else:
 			var image_rect := TextureRect.new()
 			image_rect.texture = load("res://assets/build-%s.png" % kind) as Texture2D
