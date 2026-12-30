@@ -608,6 +608,7 @@ var construction_stage_key := ""
 var construction_cranes: Dictionary = {}
 var construction_arms: Dictionary = {}
 var building_models: Dictionary = {}
+var world_delivery_actions: Dictionary = {}
 var upgrade_preview_slot := -1
 var upgrade_preview_model: Node3D
 var production_rotors: Array[Node3D] = []
@@ -7666,7 +7667,9 @@ func _update_hud(note: String = "") -> void:
 			var current := int(building.level)
 			var pending := int(building.get("days_left",0)) > 0
 			var title := str(building.get("name",""))
-			instruction.text = "%s · Lv %d" % [title if not title.is_empty() else Career.BUILDINGS[kind].name,current]
+			var short_titles := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo","nursery":"Nursery"}
+			var default_title := str(short_titles.get(kind,Career.BUILDINGS[kind].name)) if portrait else str(Career.BUILDINGS[kind].name)
+			instruction.text = "%s · Lv %d" % [title if not title.is_empty() else default_title,current]
 			if pending:
 				var pending_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo"}
 				var pending_name := str(pending_names.get(kind,Career.BUILDINGS[kind].name)) if portrait and title.is_empty() else (title if not title.is_empty() else str(Career.BUILDINGS[kind].name))
@@ -9650,6 +9653,19 @@ func _run_building_field_task(slot: int) -> void:
 ## Collect completed batches into storage. Selling remains a separate choice
 ## on the selected workshop, including buyer deliveries.
 func _collect_world_products(slot: int) -> void:
+	# A badge advertising a buyer delivery sells exactly the quoted job.
+	# Recheck the offer in case the day or the balance changed since drawing.
+	if world_delivery_actions.has(slot):
+		var offer: Dictionary = world_delivery_actions[slot]
+		var current := _ready_world_delivery(slot)
+		if current.is_empty() or current != offer:
+			_refresh("Buyer offer changed. Tap the workshop to review it.")
+			return
+		var delivered: String = career.deliver_ready_blend(int(offer.index))
+		career.save_game()
+		_feedback_burst(_yard_world(career.building_position(slot)),"sale","+%d coins" % int(offer.net))
+		_refresh(delivered)
+		return
 	_select_building(slot)
 	var note: String = career.collect_ready_blends(slot)
 	if note == "No ready batches fit in storage.":
@@ -9658,6 +9674,16 @@ func _collect_world_products(slot: int) -> void:
 	career.save_game()
 	_feedback_burst(_yard_world(career.building_position(slot)),"ready","Collected")
 	_refresh(note)
+
+## Quote the first ready job matching today's buyer for this workshop.
+func _ready_world_delivery(slot: int) -> Dictionary:
+	var buyer := _workshop_buyer_batch(slot)
+	if buyer.is_empty() or not bool(buyer.ready):
+		return {}
+	var index := int(buyer.index)
+	var job: Dictionary = career.blend_jobs[index]
+	var quote := career.blend_delivery_quote(job.lot,int(job.count))
+	return {"index":index,"lot":job.lot.duplicate(true),"count":int(job.count),"net":int(quote.net)}
 
 func _update_plot_quick_button() -> void:
 	if not is_instance_valid(plot_quick_button):
@@ -10182,6 +10208,7 @@ func _draw_buildings() -> void:
 	var ready := _ready_blend_orders()
 	construction_stage_key = _construction_stages()
 	var key := JSON.stringify(career.buildings) + str(career.level()) + str(career.yard_expansions) + JSON.stringify(career.yard_paths) + str(career.yard_decor) + JSON.stringify(career.workshop_displays) + JSON.stringify(career.blend_jobs) + str(ready) + construction_stage_key
+	key += str(career.blend_request()) + str(career.debt) + career.region
 	key += str(career.plots.has("planted")) + str(career.plots.has("ripe"))
 	if key == building_key:
 		return
@@ -10189,6 +10216,7 @@ func _draw_buildings() -> void:
 	_clear(building_root)
 	_draw_building_ground_wear()
 	building_models.clear()
+	world_delivery_actions.clear()
 	construction_cranes.clear()
 	construction_arms.clear()
 	production_rotors.clear()
@@ -10325,7 +10353,10 @@ func _draw_buildings() -> void:
 				badge.position = model.position+Vector3.UP*PRODUCT_BADGE_HEIGHT
 				building_root.add_child(badge)
 				var caption := Label3D.new()
-				caption.text = "Collect"
+				var offer := _ready_world_delivery(int(item.slot))
+				if not offer.is_empty():
+					world_delivery_actions[int(item.slot)] = offer
+				caption.text = "Deliver +%d" % int(offer.net) if not offer.is_empty() else "Collect"
 				caption.font_size = 30
 				caption.pixel_size = 0.009
 				caption.billboard = BaseMaterial3D.BILLBOARD_ENABLED
