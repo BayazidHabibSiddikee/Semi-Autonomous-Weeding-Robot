@@ -15929,6 +15929,8 @@ func _open_workshop(show_landing: bool = true, start_hand_build: bool = false) -
 	quick_kit_tools = false
 	quick_tool_edit = false
 	quick_kit_extra_tools.clear()
+	if career.assembly.is_empty() and not start_hand_build:
+		_choose_suggested_rover_job()
 	quick_contracts = false
 	quick_sale = false
 	sale_quantity = 1
@@ -18174,6 +18176,7 @@ func _fill_studio_landing() -> void:
 				var fresh := _button("New rover")
 				fresh.pressed.connect(func() -> void:
 					if career.new_design():
+						_choose_suggested_rover_job()
 						career.save_game()
 						studio_landing = false
 						rover_from_studio = true
@@ -18218,6 +18221,9 @@ func _fill_studio_landing() -> void:
 		workshop_controls.add_child(buyers)
 
 ## Begin the guided build using the chosen job and part choices.
+func _choose_suggested_rover_job() -> void:
+	quick_tool_choice = int(career.suggested_rover_job().tool)
+
 func _begin_rover_assembly() -> void:
 	if not career.assembly.is_empty():
 		return
@@ -18401,6 +18407,7 @@ func _fill_machine_hub() -> void:
 		fresh.disabled = career.designs.size() >= Career.MAX_DESIGNS
 		fresh.pressed.connect(func() -> void:
 			if career.new_design():
+				_choose_suggested_rover_job()
 				quick_hub = true
 				quick_kit_extra_tools.clear()
 				quick_kit_tools = false
@@ -18410,6 +18417,10 @@ func _fill_machine_hub() -> void:
 		workshop_controls.add_child(fresh)
 	else:
 		studio_intro.add_child(_catalog_label("Choose a job, then place the parts yourself or use the suggested kit."))
+		var suggestion: Dictionary = career.suggested_rover_job()
+		if int(suggestion.plots) > 0:
+			var suggested_name := ["Water","Harvest","Seed"][int(suggestion.tool)] as String
+			studio_intro.add_child(_catalog_label("Suggested · %s · %d plots need this work" % [suggested_name,int(suggestion.plots)]))
 		var choices := GridContainer.new()
 		choices.columns = 3
 		choices.add_theme_constant_override("h_separation",6)
@@ -20010,6 +20021,7 @@ func _fill_quick_rover_picker() -> void:
 	create.disabled = career.designs.size() >= Career.MAX_DESIGNS
 	create.pressed.connect(func() -> void:
 		if career.new_design():
+			_choose_suggested_rover_job()
 			career.save_game()
 			quick_rover_picker = false
 			quick_hub = true

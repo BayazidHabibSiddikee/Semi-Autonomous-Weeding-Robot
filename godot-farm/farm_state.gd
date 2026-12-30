@@ -3998,6 +3998,35 @@ func deployed_for_tool(choice: int) -> int:
 				return int(id)
 	return 0
 
+## Suggest a useful first tool from current work. Daily machines and mature
+## buildings already cover their jobs; manual rovers do not count as coverage.
+func suggested_rover_job() -> Dictionary:
+	var counts := [0,0,0]
+	for state in plots:
+		match str(state):
+			"planted": counts[0] += 1
+			"ripe": counts[1] += 1
+			"empty": counts[2] += 1
+	if next_weather() == RAIN or building_level("irrigation") >= 2 or "pump" in machines:
+		counts[0] = 0
+	if building_level("harvest") >= 2 or "harvester" in machines:
+		counts[1] = 0
+	for id in fleet_ids:
+		var snapshot: Dictionary = fleet_snapshots.get(str(id),{})
+		if not Array(snapshot.get("program",[])).has("work"):
+			continue
+		for part in deployed_parts(int(id)):
+			if str(part.category) == "tool":
+				var tool := int(part.choice)
+				if tool >= 0 and tool < counts.size():
+					counts[tool] = 0
+	# Prefer collecting a ripe crop over planting or watering at equal demand.
+	var best := 1
+	for tool in [0,2]:
+		if int(counts[tool]) > int(counts[best]):
+			best = tool
+	return {"tool":best,"plots":int(counts[best])}
+
 func design_name(id: int) -> String:
 	for design in designs:
 		if int(design.id) == id:
