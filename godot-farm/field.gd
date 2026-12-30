@@ -3027,10 +3027,19 @@ func _queue_level_notice(ranks: Array[int]) -> void:
 	var kind := _building_unlock(latest)
 	if not kind.is_empty():
 		level_notice_label.text = "Level %d · %s" % [latest,Career.BUILDINGS[kind].name]
-	level_notice_action.text = "Place" if not kind.is_empty() else ("Find land" if land_ready else "Goals")
+	level_notice_action.text = _unlock_action_label(kind) if not kind.is_empty() else ("Find land" if land_ready else "Goals")
 	level_notice_action.icon = HUD_BUILD if not kind.is_empty() else null
 	level_notice_action.tooltip_text = "Open the next farm action"
-	level_notice_time = 8.0
+	level_notice_time = 20.0
+
+func _unlock_action_label(kind: String) -> String:
+	if _first_free_build_slot() < 0:
+		return "Yard"
+	if career.coins < int(Career.BUILDINGS[kind].cost):
+		return "Market" if career.crates > 0 else "Farm"
+	if career.builders_available() == 0:
+		return "Projects"
+	return "Build"
 
 func _use_level_notice(rank: int = -1) -> void:
 	var latest: int = rank if rank > 0 else (level_notice_ranks.back() if not level_notice_ranks.is_empty() else career.level())
@@ -3039,7 +3048,18 @@ func _use_level_notice(rank: int = -1) -> void:
 	level_notice.hide()
 	var kind := _building_unlock(latest)
 	if not kind.is_empty():
-		_preview_new_building(kind)
+		match _unlock_action_label(kind):
+			"Yard":
+				if career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
+					_open_yard_expansion()
+				else:
+					_open_build_catalog_hub()
+			"Market": _open_market()
+			"Farm":
+				_focus_next_task()
+				_refresh()
+			"Projects": _open_build_projects()
+			_: _preview_new_building(kind)
 	else:
 		var next := _next_locked()
 		if next >= 0 and career.level() >= Career.PLOT_LEVELS[next]:
