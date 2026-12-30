@@ -675,16 +675,29 @@ func land_units() -> int:
 func area_hectares() -> float:
 	return float(land_units()) * 0.25
 
-func upkeep_today() -> int:
+## Quote the same charges used by day advancement. Future quotes assume the
+## current land, buildings and region remain unchanged.
+func upkeep_quote(on_day: int) -> Dictionary:
 	var rates: Dictionary = region_rates()
-	var upkeep: int = int(rates.daily) * land_units()
-	if day % 30 == 0:
-		upkeep += int(rates.monthly) * land_units()
+	var units := land_units()
+	var daily := int(rates.daily) * units
+	var monthly := int(rates.monthly) * units if on_day % 30 == 0 else 0
+	var upkeep := daily + monthly
 	var extra_stations := maxi(0,building_count("irrigation")-1)
 	var solar := module_count(["solar"])
 	var reduction := minf(0.80,0.10*extra_stations + 0.08*solar)
 	var route_saving := field_service_routes()
-	return maxi(1,mini(upkeep-solar,ceili(float(upkeep)*(1.0-reduction)))-route_saving)
+	var total := maxi(1,mini(upkeep-solar,ceili(float(upkeep)*(1.0-reduction)))-route_saving)
+	return {"daily":daily,"monthly":monthly,"savings":upkeep-total,"total":total}
+
+func upkeep_today() -> int:
+	return int(upkeep_quote(day).total)
+
+func next_monthly_charge() -> Dictionary:
+	var charge_day := day + posmod(-day,30)
+	var quote := upkeep_quote(charge_day)
+	var ordinary := upkeep_quote(charge_day+1)
+	return {"day":charge_day,"extra":int(quote.total)-int(ordinary.total),"total":int(quote.total)}
 
 ## Predict the crop transition before the player pays for another day.
 ## Rover programs run afterward and are shown separately in the field.

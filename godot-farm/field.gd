@@ -3308,6 +3308,26 @@ func _open_more(all_tools: bool = false) -> void:
 		)
 		overlay_body.add_child(app_options)
 
+## Keep the budget display tied to the same rates and discounts as settlement.
+func _add_expense_summary(parent: Container) -> void:
+	var monthly: Dictionary = career.next_monthly_charge()
+	var ordinary: Dictionary = career.upkeep_quote(int(monthly.day)+1)
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
+	parent.add_child(card)
+	var rows := VBoxContainer.new()
+	card.add_child(rows)
+	var title := Label.new()
+	title.text = "Farm expenses · %s" % career.region
+	title.add_theme_font_size_override("font_size",19)
+	title.add_theme_color_override("font_color",Color("#203829"))
+	rows.add_child(title)
+	rows.add_child(_catalog_label("%.2f ha · %d land units" % [career.area_hectares(),career.land_units()]))
+	rows.add_child(_catalog_label("Daily: %d coins after savings" % int(ordinary.total)))
+	rows.add_child(_catalog_label("Monthly fee: +%d coins on day %d" % [int(monthly.extra),int(monthly.day)]))
+	rows.add_child(_catalog_label("Next 30 days: about %d coins at the current farm size." % (int(ordinary.total)*30+int(monthly.extra))))
+	rows.add_child(_catalog_label("Sales tax: %d%%, deducted when selling." % int(career.region_rates().tax)))
+
 func _open_forecast() -> void:
 	if not _open_panel("Farm forecast"):
 		return
@@ -3327,6 +3347,7 @@ func _open_forecast() -> void:
 	if int(preview.dried) > 0:
 		details.add_child(_catalog_label("Heat will dry %d growing plots." % int(preview.dried)))
 	details.add_child(_catalog_label("Expenses: %d coins%s" % [preview.upkeep," · %d added to debt" % int(preview.unpaid) if int(preview.unpaid) > 0 else ""]))
+	_add_expense_summary(details)
 	if not career.production_order.is_empty():
 		details.add_child(_catalog_label("Workshop sale: %d coins when collected." % int(career.production_order.price)))
 	var advance := _button("Advance day · %d coins" % int(preview.upkeep))
@@ -12270,6 +12291,7 @@ Daily: %d coins per land unit. Monthly: %d per unit." % [career.area_hectares(),
 	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	details.add_theme_color_override("font_color",Color("#203829"))
 	overlay_body.add_child(details)
+	_add_expense_summary(overlay_body)
 	if not career.production_order.is_empty():
 		var order := Label.new()
 		order.text = "Workshop: %d × %s · %s" % [int(career.production_order.get("quantity",1)),career.production_order.name,"Ready to collect" if career.production_seconds_left() == 0 else "%ds remaining" % career.production_seconds_left()]
