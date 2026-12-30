@@ -31,6 +31,7 @@ import FarmMarket from './FarmMarket';
 import FarmPath from './FarmPath';
 import FarmDock from './FarmDock';
 import FarmStudio from './FarmStudio';
+import { readyProductIdea } from '../game/productJourney';
 import { FarmGamepadNavigator } from './FarmGamepadNavigator';
 import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, yardPositions, nearestYard, nextYardSpot, linkedYard, snapYard, snapClearYard, yardPartnerNeighbor, yardPartnerKind, fieldServiceRoutes, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
@@ -822,6 +823,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     finishProjects(snapshot);
     return snapshot;
   },[c,tick]);
+  const firstProduct=useMemo(()=>view.first_blend_started?null:readyProductIdea(view),[view]);
   useEffect(()=>{
     // Persist completions on return as well as during play. Other views and the
     // 3D save bridge must see the finished buildings, not the old project state.
@@ -1648,6 +1650,14 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               if(state==='locked' && selected!==nextLocked && !marketAction){setSelected(nextLocked);setNotice('');return;}
               act(stranded?{type:'recover'}:action);}}>{ft(guidePrimary?guideButton:dispatch?'Send a rover':stranded?'Claim supplies · +12':actionText)}</button>
         </div>
+        {firstProduct && !guidePrimary && !manualPlot && !sheet && !save.conflict && save.available && <div
+          className="mt-2 flex items-center gap-2 rounded-xl bg-[#dce8bc] p-2">
+          <BlendPreview mix={firstProduct.mix} className="h-12 w-10 shrink-0"/>
+          <div className="min-w-0 flex-1"><strong className="block text-sm">{ft('Your first product')}</strong>
+            <span className="block text-xs text-[#536444]">{firstProduct.fee} {ft('coins to process')}</span></div>
+          <button type="button" className={button+' shrink-0'} onClick={()=>{setNotice('');setSheet('blends');}}>
+            {ft('Make product')} →</button>
+        </div>}
         {manualPlot && (state==='planted' || state==='ripe') && <p className="mt-1 text-sm text-[#536444]">
           {ft(CROPS[c.plot_crops[selected]])} · {state==='ripe'?ft('Ready to harvest'):ft(`${c.growth_left[selected]} days to harvest`)}
         </p>}

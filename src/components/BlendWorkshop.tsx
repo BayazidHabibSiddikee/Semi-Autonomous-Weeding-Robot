@@ -5,6 +5,7 @@ import BlendBuyerRequest from './BlendBuyerRequest';
 import { BLEND_LABELS, cleanBlendLabel, type BlendLabel } from '../game/blendLabels';
 import { useFarmText } from '../i18n/farmText';
 import { useDeadlineClock } from '../game/useDeadlineClock';
+import { readyProductIdea } from '../game/productJourney';
 import tomatoArt from '../assets/flora-tomato.webp';
 import beansArt from '../assets/flora-beans.webp';
 import riceArt from '../assets/flora-rice.webp';
@@ -26,6 +27,11 @@ function suggestedPairs(career:FarmCareer) {
 }
 
 function quickRecipe(career:FarmCareer) {
+  if(!career.first_blend_started && (!career.blend_name || career.blend_name==='Farm blend')) {
+    const idea=readyProductIdea(career);
+    if(idea) return {name:idea.mix.map((n,i)=>n?CROPS[i]:'').filter(Boolean).join(' + ')+(idea.process==='dried'?' milled':''),
+      mix:idea.mix,pack:'standard' as BlendPack,label:'forest' as BlendLabel,process:idea.process};
+  }
   if(career.blend_mix && career.blend_name && blendQuote(career,career.blend_mix,career.blend_pack,career.blend_process)?.available)
     return {name:career.blend_name,mix:[...career.blend_mix],pack:career.blend_pack??'standard',label:cleanBlendLabel(career.blend_label),process:career.blend_process??'fresh'};
   const best=suggestBlend(career);
