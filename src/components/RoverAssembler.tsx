@@ -184,7 +184,8 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
         <svg viewBox="-30 -30 60 52" className="h-12 w-12 shrink-0 rounded-lg bg-[#cbdab4]" aria-hidden="true">
           <PartArt part={{category:'tool',choice:i,x:2,z:1}}/>
         </svg><span className="flex-1">{ft(job)}<span className="block text-xs font-normal">{ft(ROVER_PARTS.tool[i].name)}
-          {suggestedJob===i && <> · {ft('Suggested for your farm')}</>}</span></span>
+          {' · '}{ROVER_PARTS.tool[i].cost} {ft('coins')}
+          {suggestedJob===i && <span className="block font-bold text-[#36543a]">{ft('Suggested for your farm')}</span>}</span></span>
         <span className={'h-5 w-5 rounded-full border-2 '+(selected===i?'border-[#527648] bg-[#527648]':'border-[#9daf89]')}
           aria-hidden="true">{selected===i && <span className="block text-center text-xs leading-4 text-white">✓</span>}</span>
       </button>)}</div>
@@ -219,18 +220,25 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
           </fieldset>)}
         </div>
       </details>
-      {cost>coins && <p className="rounded-lg bg-[#f4e4bb] p-2 text-sm" role="status">
-        {ft('Sell crops to earn more coins.')} · {ft(`${cost-coins} coins`)}
-      </p>}
-      <label className="grid gap-1 font-bold">{ft('Rover name')}
-        <input className="min-h-11 rounded-lg border border-[#a9bb8f] bg-white px-3" maxLength={32}
-          value={name} onChange={e=>setName(e.target.value)}/>
-      </label>
+      <details className="rounded-xl bg-[#e0e8c8] p-3">
+        <summary className="cursor-pointer font-bold">{ft('More rover options')}</summary>
+        <div className="mt-3 grid gap-2">
+          <label className="grid gap-1 font-bold">{ft('Rover name')}
+            <input className="min-h-11 rounded-lg border border-[#a9bb8f] bg-white px-3" maxLength={32}
+              value={name} onChange={e=>setName(e.target.value)}/>
+          </label>
+          <button type="button" className={btn} onClick={()=>{setStep(4);setGuided(true);setPath('review');}}>{ft('Review design')}</button>
+          <button type="button" className={btn} onClick={()=>{setStep(0);setGuided(true);setPath('parts');}}>{ft('Place parts by hand')}</button>
+        </div>
+      </details>
       <div className="sticky bottom-0 grid gap-2 rounded-xl bg-[#f5f0dc] p-2 shadow-md">
+        {cost>coins+credit && <p className="rounded-lg bg-[#f4e4bb] p-2 text-sm" role="status">
+          {ft('Sell crops to earn more coins.')} · {ft(`${cost-coins-credit} coins`)}
+        </p>}
+        {!name.trim() && <p role="status" className="text-sm">{ft('Enter a rover name first.')}</p>}
+        <p className="text-sm font-bold">{name} · {ft('Total')} {Math.max(0,cost-credit)} {ft('coins')}</p>
         <button className={active} disabled={disabled || !ready || overloaded || !name.trim() || cost>coins+credit}
           onClick={saveAndProgram}>{ft('Build & program')} · {ft(`${Math.max(0,cost-credit)} coins`)}</button>
-        <button className={btn} onClick={()=>{setStep(4);setGuided(true);setPath('review');}}>{ft('Review design')}</button>
-        <button className={btn} onClick={()=>{setStep(0);setGuided(true);setPath('parts');}}>{ft('Place parts by hand')}</button>
       </div>
     </div>;
   }
