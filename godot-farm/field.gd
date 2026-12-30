@@ -8025,8 +8025,10 @@ func _update_hud(note: String = "") -> void:
 			var spec: Dictionary = Career.BUILDINGS[choice]
 			var starter := _starter_build_plan(yard_suggested_kind)
 			var total: int = career.building_quote(yard_suggested_kind,starter.modules)
-			action.text = "Place %s · %d" % [spec.name,total]
-			action.disabled = busy or career.coins < total
+			# Selecting ground should never commit a purchase. Open the live
+			# design first so the player can change parts and review the price.
+			action.text = "Preview %s · %d" % [spec.name,total]
+			action.disabled = busy
 			message.text = str(spec.effect)
 			if not starter.modules.is_empty():
 				var fitting: Dictionary = Career.BUILD_MODULES[yard_suggested_kind][starter.modules[0]]
@@ -8038,9 +8040,9 @@ func _update_hud(note: String = "") -> void:
 			building_manage_button.text = "Catalog" if yard_palette_expanded else ("Browse" if portrait else "Other buildings")
 			building_manage_button.tooltip_text = "Browse buildings, saved designs and yard tools" if yard_palette_expanded else "Show building choices on the farm"
 			building_manage_button.visible = true
-			building_design_button.text = "Customize"
-			building_design_button.tooltip_text = "Edit the preview's fittings, finish and position before building"
-			building_design_button.visible = not busy
+			# The placement preview already contains the parts editor. Keep the
+			# map focused on one primary action and the optional catalog.
+			building_design_button.hide()
 		return
 	if career.can_level_up():
 		action.text = "Level up · %d" % (career.level()+1)
@@ -8466,9 +8468,7 @@ func _act(single_plot: bool = false) -> void:
 			else:
 				message.text = "No clear space remains in the yard. Expand the yard or move a building."
 		elif not yard_suggested_kind.is_empty():
-			# The design and full price are already shown on the selected
-			# footprint. Start it here; Other buildings opens the editor.
-			_place_yard_plan(_starter_build_plan(yard_suggested_kind))
+			_preview_yard_choice(yard_suggested_kind)
 		else:
 			_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point())
 		return
@@ -14936,7 +14936,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	if not partner.is_empty() and career.building_level(partner) > 0:
 		build_link_button = _button("Link spot")
 		_compact_button(build_link_button)
-		build_link_button.tooltip_text = "Find a position that saves 1 coin per crate" if build_kind in ["workshop","silo"] else "Find a position that saves 1 coin per day"
+		build_link_button.tooltip_text = "Find a clear position near a service partner"
 		build_link_button.pressed.connect(_find_linked_placement)
 		hint_row.add_child(build_link_button)
 	var cancel := _button("Cancel")
