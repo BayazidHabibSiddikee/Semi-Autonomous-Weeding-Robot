@@ -3118,8 +3118,8 @@ func _update_yard_palette() -> void:
 		if favorite >= 0 and visible_now:
 			var plan: Dictionary = career.build_plans[favorite]
 			var cost: int = career.building_quote(str(plan.kind),plan.modules)
-			yard_favorite_button.text = "Build %s · %d coins" % [plan.name,cost]
-			yard_favorite_button.disabled = career.level() < int(Career.BUILDINGS[plan.kind].level) or career.coins < cost or career.builders_available() == 0 or not career.yard_position_valid(_selected_yard_point(),int(plan.rotation))
+			yard_favorite_button.text = "%s %s · %d coins" % ["Queue" if career.builders_available() == 0 else "Build",plan.name,cost]
+			yard_favorite_button.disabled = career.level() < int(Career.BUILDINGS[plan.kind].level) or career.coins < cost or not career.yard_position_valid(_selected_yard_point(),int(plan.rotation))
 	if is_instance_valid(yard_designs_button):
 		yard_designs_button.visible = visible_now and (yard_palette_expanded or not career.build_plans.is_empty())
 		yard_designs_button.text = "My designs · %d" % career.build_plans.size() if not career.build_plans.is_empty() else "Design your own"
@@ -3139,7 +3139,7 @@ func _update_yard_palette() -> void:
 		choice.tooltip_text = "Preview at this spot · " + str(spec.effect)
 		if not starter.modules.is_empty():
 			choice.tooltip_text += " · Includes " + str(Career.BUILD_MODULES[kind][starter.modules[0]].name)
-		choice.disabled = driving or farm_working or not pending_hint.is_empty() or not unlocked or career.coins < total or career.builders_available() == 0
+		choice.disabled = driving or farm_working or not pending_hint.is_empty() or not unlocked or career.coins < total
 
 ## Start the displayed design at the selected clear spot. Pictures still open
 ## the placement editor so players can move, rotate or customize first.
@@ -3151,11 +3151,11 @@ func _place_yard_plan(plan: Dictionary) -> void:
 		return
 	var slot := selected_yard_slot
 	var point := _selected_yard_point()
-	var note: String = career.place_building(kind,slot,int(plan.get("rotation",0)),false,-1,plan.get("modules",[]),str(plan.get("paint","original")),point,str(plan.get("name","")))
-	if not note.ends_with("started. It will finish automatically."):
+	var note: String = career.place_building(kind,slot,int(plan.get("rotation",0)),false,-1,plan.get("modules",[]),str(plan.get("paint","original")),point,str(plan.get("name","")),true)
+	if not note.ends_with("started. It will finish automatically.") and not note.ends_with("added to construction queue."):
 		_update_hud(note)
 		return
-	_feedback_burst(_yard_world(point),"build","Started")
+	_feedback_burst(_yard_world(point),"build","Queued" if note.ends_with("added to construction queue.") else "Started")
 	career.save_game()
 	_clear_yard_selection()
 	_refresh(note)
@@ -3211,8 +3211,6 @@ func _open_yard_designs() -> void:
 			reason = "Needs another spot"
 		elif career.coins < cost:
 			reason = "Need more coins"
-		elif career.builders_available() == 0:
-			reason = "Builders busy"
 		var tile := PanelContainer.new()
 		tile.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
 		overlay_body.add_child(tile)
@@ -3322,8 +3320,6 @@ func _unlock_action_label(kind: String) -> String:
 		return "Yard"
 	if career.coins < int(Career.BUILDINGS[kind].cost):
 		return "Market" if career.crates > 0 else "Farm"
-	if career.builders_available() == 0:
-		return "Projects"
 	return "Build"
 
 func _use_level_notice(rank: int = -1) -> void:
@@ -7588,11 +7584,11 @@ func _update_hud(note: String = "") -> void:
 			if career.level() < current+2:
 				message.text += " · Reach farm level %d" % (current+2)
 			elif career.builders_available() == 0:
-				message.text += " · Builders busy"
+				message.text += " · Starts when a builder is free"
 			elif career.coins < cost:
 				message.text += " · Need %d more coins" % (cost-career.coins)
 			message.show()
-			action.text = "Start upgrade · %d coins" % cost
+			action.text = "%s upgrade · %d coins" % ["Queue" if career.builders_available() == 0 else "Start",cost]
 			action.disabled = not _building_upgrade_ready(index)
 			more_button.text = "Cancel"
 			more_button.show()
@@ -7725,7 +7721,7 @@ func _update_hud(note: String = "") -> void:
 			if not starter.modules.is_empty():
 				message.text += " · Includes " + str(Career.BUILD_MODULES[yard_suggested_kind][starter.modules[0]].name)
 			if career.builders_available() == 0:
-				message.text += " · Builders busy"
+				message.text += " · Queues for next builder"
 			elif career.coins < career.building_quote(yard_suggested_kind,starter.modules):
 				message.text += " · Save more coins to place"
 			building_manage_button.text = "Yard tools" if yard_palette_expanded else "Other buildings"
@@ -7852,7 +7848,7 @@ func _building_upgrade_ready(index: int) -> bool:
 		return false
 	var building: Dictionary = career.buildings[index]
 	var current := int(building.level)
-	return current > 0 and current < 3 and int(building.get("days_left",0)) == 0 and career.level() >= current+2 and career.builders_available() > 0 and career.coins >= career.upgrade_cost(str(building.kind),int(building.slot))
+	return current > 0 and current < 3 and int(building.get("days_left",0)) == 0 and career.level() >= current+2 and career.coins >= career.upgrade_cost(str(building.kind),int(building.slot))
 
 ## Preview the next level on the farm. No coins are spent until Start.
 func _upgrade_selected_building() -> void:
@@ -10174,7 +10170,7 @@ func _draw_buildings() -> void:
 		var days_left := int(item.get("days_left",0))
 		var current := int(item.get("level",0))
 		var model: Node3D
-		if days_left > 0 and bool(item.get("queued",false)):
+		if days_left > 0 and current == 0 and bool(item.get("queued",false)):
 			model = Buildings.queued_supplies()
 		elif days_left > 0 and current == 0:
 			var stage := career.project_stage(item)
@@ -10190,7 +10186,8 @@ func _draw_buildings() -> void:
 			model = Buildings.create(str(item.kind),str(item.get("paint","original")),maxi(1,current))
 			if days_left > 0:
 				_add_build_fittings(model,item)
-				model.add_child(Buildings.scaffold(career.project_stage(item),true))
+				if not bool(item.get("queued",false)):
+					model.add_child(Buildings.scaffold(career.project_stage(item),true))
 		if days_left > 0 and not bool(item.get("queued",false)):
 			var worker := Buildings.construction_worker()
 			worker.position = Vector3(1.03,-0.10,1.03)
@@ -10652,7 +10649,7 @@ func _open_build_hub(designs: bool = false) -> void:
 		var saved_cost := career.building_quote(saved_kind,saved.modules)
 		var quick := _button("Favorite · %s · %d coins" % [saved.name,saved_cost])
 		_compact_button(quick)
-		quick.disabled = career.level() < int(Career.BUILDINGS[saved_kind].level) or career.coins < saved_cost or career.builders_available() == 0 or _first_free_build_slot() < 0
+		quick.disabled = career.level() < int(Career.BUILDINGS[saved_kind].level) or career.coins < saved_cost or _first_free_build_slot() < 0
 		quick.tooltip_text = "Place your favorite design with its saved fittings and finish"
 		quick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		quick.pressed.connect(_load_tray_design.bind(saved))
@@ -11155,7 +11152,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	if career.coins < cost:
 		content.add_child(_catalog_label("Need %d more coins." % (cost-career.coins)))
 	elif career.builders_available() == 0:
-		content.add_child(_catalog_label("All builders are busy."))
+		content.add_child(_catalog_label("This site will queue until a builder is free."))
 
 func _add_tray_actions(content: Container, kind: String, cost: int) -> void:
 	var actions := HBoxContainer.new()
@@ -11890,7 +11887,7 @@ func _suggested_yard_build(slot: int) -> Dictionary:
 	return {}
 
 func _yard_build_suggestion(slot: int) -> Dictionary:
-	if slot < 0 or slot >= career.open_build_slots() or career.slot_building(slot) >= 0 or career.builders_available() == 0:
+	if slot < 0 or slot >= career.open_build_slots() or career.slot_building(slot) >= 0:
 		return {}
 	if not career.yard_position_valid(_selected_yard_point(),0):
 		return {}
@@ -12000,7 +11997,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		var slot := catalog_target if catalog_target >= 0 else _first_free_build_slot()
 		var point := _catalog_build_position(slot)
 		var room := slot >= 0 and career.slot_building(slot) < 0 and career.yard_position_valid(point,0)
-		var available: bool = career.level() >= int(spec.level) and career.coins >= int(spec.cost) and career.builders_available() > 0 and room
+		var available: bool = career.level() >= int(spec.level) and career.coins >= int(spec.cost) and room
 		# Players can inspect and customize a placement before they can afford it.
 		var previewable: bool = career.level() >= int(spec.level) and room
 		var tile := PanelContainer.new()
@@ -12067,7 +12064,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		elif career.coins < int(spec.cost):
 			build.text = "Preview · need %d more" % (int(spec.cost)-career.coins)
 		elif career.builders_available() == 0:
-			build.text = "Preview · builders busy"
+			build.text = "Preview · queue"
 		else:
 			build.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 			if first == null:
@@ -12356,7 +12353,7 @@ func _fill_build_choices() -> void:
 		if career.coins < total:
 			place.text = "Preview · need %d more" % (total-career.coins)
 		elif career.builders_available() == 0:
-			place.text = "Preview · builders busy"
+			place.text = "Preview queue · %d" % total
 		place.pressed.connect(func() -> void:
 			_close_workshop()
 			_start_placement(kind,false,-1,slot,plan,point,false,false)
@@ -12556,8 +12553,8 @@ func _fill_build_catalog() -> void:
 			var modules: Array = career.building_modules(career.buildings[index])
 			var copy_cost: int = career.building_quote(kind,modules)
 			var free_slot := _first_free_build_slot()
-			var copy := _button("Build copy · %d coins" % copy_cost)
-			copy.disabled = free_slot < 0 or career.coins < copy_cost or career.builders_available() == 0
+			var copy := _button("%s copy · %d coins" % ["Queue" if career.builders_available() == 0 else "Build",copy_cost])
+			copy.disabled = free_slot < 0 or career.coins < copy_cost
 			copy.tooltip_text = "Copy the parts, paint and rotation. New buildings start at level 1."
 			copy.pressed.connect(func() -> void:
 				var original_name := str(career.buildings[career.slot_building(slot)].get("name",""))
@@ -12570,7 +12567,7 @@ func _fill_build_catalog() -> void:
 			)
 			row.add_child(copy)
 			if copy.disabled:
-				card.add_child(_catalog_label("Expand the yard for another spot." if free_slot < 0 else (_builder_status() if career.builders_available() == 0 else "Need %d more coins to build a copy." % (copy_cost-career.coins))))
+				card.add_child(_catalog_label("Expand the yard for another spot." if free_slot < 0 else "Need %d more coins to build a copy." % (copy_cost-career.coins)))
 			if days > 0:
 				var rush := _button("Finish now")
 				rush.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
@@ -12818,13 +12815,13 @@ func _fill_build_editor(focus_text: String = "") -> void:
 	var copy := _button("Copy · %d" % copy_cost)
 	_compact_button(copy)
 	copy.tooltip_text = "Preview a new building with the fittings and paint shown here. The original stays in place."
-	copy.disabled = copy_slot < 0 or not career.yard_position_valid(copy_point,int(building.rotation)) or career.coins < copy_cost or career.builders_available() == 0
+	copy.disabled = copy_slot < 0 or not career.yard_position_valid(copy_point,int(building.rotation)) or career.coins < copy_cost
 	if copy_slot < 0 or not career.yard_position_valid(copy_point,int(building.rotation)):
 		copy.tooltip_text = "Expand the yard to make room for another building."
 	elif career.coins < copy_cost:
 		copy.tooltip_text = "Need %d more coins to build this copy." % (copy_cost-career.coins)
 	elif career.builders_available() == 0:
-		copy.tooltip_text = "Builders are busy."
+		copy.tooltip_text = "Preview a copy to queue for the next builder."
 	copy.pressed.connect(func() -> void:
 		var title := str(building.get("name",""))
 		var draft := {"kind":kind,"modules":custom_modules.duplicate(),"paint":custom_paint,
@@ -13324,7 +13321,7 @@ func _open_build_plans(target: int = -1) -> void:
 		var use := _button("Place · %d coins" % cost)
 		_compact_button(use)
 		use.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		use.disabled = career.level() < int(Career.BUILDINGS[kind].level) or career.coins < cost or _first_free_build_slot() < 0 or career.builders_available() == 0
+		use.disabled = career.level() < int(Career.BUILDINGS[kind].level) or career.coins < cost or _first_free_build_slot() < 0
 		use.pressed.connect(func() -> void:
 			var position: Variant = catalog_position if catalog_from_world and target == catalog_target else null
 			_close_workshop()
@@ -13576,10 +13573,10 @@ func _refresh_build_plan_editor(focus_id: String = "") -> void:
 	var unlocked: bool = career.level() >= int(Career.BUILDINGS[kind].level)
 	var room := _first_free_build_slot() >= 0
 	var clear := not plan_edit_position is Vector2 or career.yard_position_valid(plan_edit_position,int(plan_draft.rotation))
-	var ready: bool = unlocked and room and clear and career.coins >= cost and career.builders_available() > 0
+	var ready: bool = unlocked and room and clear and career.coins >= cost
 	plan_place_button.disabled = not ready
-	plan_place_button.text = "Place design · %d" % cost
-	var reason := "Reach farm level %d to place." % int(Career.BUILDINGS[kind].level) if not unlocked else ("Yard full." if not room else ("Rotate or choose a clear spot." if not clear else ("Builders busy." if career.builders_available() == 0 else ("Need %d more coins." % (cost-career.coins) if career.coins < cost else "Ready for placement."))))
+	plan_place_button.text = "%s design · %d" % ["Queue" if career.builders_available() == 0 else "Place",cost]
+	var reason := "Reach farm level %d to place." % int(Career.BUILDINGS[kind].level) if not unlocked else ("Yard full." if not room else ("Rotate or choose a clear spot." if not clear else ("Need %d more coins." % (cost-career.coins) if career.coins < cost else ("Queues for the next builder." if career.builders_available() == 0 else "Ready for placement."))))
 	plan_edit_status.text = "Build: %d coins · %s Saving is free." % [cost,reason]
 	if not focus_id.is_empty():
 		var focused := plan_edit_controls.find_child(focus_id,true,false) as Button
@@ -13720,7 +13717,7 @@ func _place_build_plan_draft() -> void:
 	var kind := str(plan_draft.kind)
 	var cost := career.building_quote(kind,plan_draft.modules)
 	var clear := not plan_edit_position is Vector2 or career.yard_position_valid(plan_edit_position,int(plan_draft.rotation))
-	if not clear or career.level() < int(Career.BUILDINGS[kind].level) or career.coins < cost or career.builders_available() == 0 or _first_free_build_slot() < 0:
+	if not clear or career.level() < int(Career.BUILDINGS[kind].level) or career.coins < cost or _first_free_build_slot() < 0:
 		_refresh_build_plan_editor()
 		return
 	var draft := plan_draft.duplicate(true)
@@ -15445,8 +15442,6 @@ func _required_building_goal(kind: String) -> Dictionary:
 		return {"action":"build","button":"View buildings","detail":"%s unlocks at level %d." % [str(spec.name),int(spec.level)]}
 	if _first_free_build_slot() < 0:
 		return {"action":"build","button":"Manage yard","detail":"Make room for a %s." % str(spec.name)}
-	if career.builders_available() == 0:
-		return {"action":"construction","button":"View construction","detail":"Your builders are busy. Check their progress."}
 	if career.coins < int(spec.cost):
 		return {"action":"market" if career.crates > 0 else "field","button":"Sell crops" if career.crates > 0 else "Find farm work","detail":"Earn %d more coins for a %s." % [int(spec.cost)-career.coins,str(spec.name)]}
 	return {"action":"place:%s" % kind,"button":"Place " + str(spec.name),"detail":"Build a %s to continue this project." % str(spec.name)}
@@ -15527,8 +15522,7 @@ func _next_farm_goal() -> Dictionary:
 			return {"action":"field","button":"Find farm work","detail":"Earn %d more coins for a %s." % [int(spec.cost)-career.coins,str(spec.name)]}
 		if _first_free_build_slot() < 0:
 			return {"action":"build","button":"Manage yard","detail":"Make room for a %s in the yard." % str(spec.name)}
-		if career.builders_available() > 0:
-			return {"action":"construct","button":"Build %s" % str(spec.name),"detail":str(spec.effect)}
+		return {"action":"construct","button":"Build %s" % str(spec.name),"detail":str(spec.effect)}
 	var land := _next_locked()
 	if land >= 0 and career.sales > 0 and career.level() >= int(Career.PLOT_LEVELS[land]) and career.coins >= int(Career.PLOT_COSTS[land]):
 		return {"action":"land","button":"Expand land","detail":"Preview plot %d for %d coins." % [land+1,int(Career.PLOT_COSTS[land])]}

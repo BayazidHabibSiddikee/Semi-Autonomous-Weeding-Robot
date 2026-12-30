@@ -2538,33 +2538,52 @@ func upgrade_building(kind: String, slot: int = -1) -> String:
 		return "A project is already in progress."
 	if level() < current + 2:
 		return "Reach farm level %d to upgrade." % (current+2)
-	if builders_available() == 0:
-		return "All builders are busy. Wait for a project to finish."
 	var cost := upgrade_cost(kind,slot)
 	if coins < cost:
 		return "Need %d more coins." % (cost-coins)
 	coins -= cost
+	var waiting := builders_available() == 0
 	_start_project(index,current+1,cost)
+	if waiting:
+		_mark_project_queued(index)
+		return "%s upgrade added to construction queue." % BUILDINGS[kind].name
 	return "%s upgrade started. It will finish automatically." % BUILDINGS[kind].name
 
 func _start_project(index: int, target: int, paid: int) -> void:
 	buildings[index].erase("queued")
+	buildings[index].erase("queue_order")
 	buildings[index].pending_level = target
 	buildings[index].days_left = BUILD_DAYS[target]
 	buildings[index].project_paid = paid
 	buildings[index].ready_at = Time.get_unix_time_from_system() + BUILD_DAYS[target]*BUILD_SECONDS_PER_DAY
 
-## Reserved sites begin in placement order as soon as a builder is free.
+## A shared FIFO order covers both new sites and upgrades of older buildings.
+func _mark_project_queued(index: int) -> void:
+	var order := 0
+	for building in buildings:
+		order = maxi(order,int(building.get("queue_order",0)))
+	buildings[index]["queued"] = true
+	buildings[index]["queue_order"] = order+1
+	buildings[index].erase("ready_at")
+
+## Reserved projects begin in queue order as soon as a builder is free.
 func _start_waiting_projects(now: float = -1.0) -> int:
 	if now < 0:
 		now = Time.get_unix_time_from_system()
 	var started := 0
-	for building in buildings:
+	var waiting: Array[int] = []
+	for index in range(buildings.size()):
+		if bool(buildings[index].get("queued",false)):
+			waiting.append(index)
+	waiting.sort_custom(func(a: int, b: int) -> bool:
+		return int(buildings[a].get("queue_order",a+1)) < int(buildings[b].get("queue_order",b+1))
+	)
+	for index in waiting:
 		if builders_available() <= 0:
 			break
-		if not bool(building.get("queued",false)):
-			continue
+		var building: Dictionary = buildings[index]
 		building.erase("queued")
+		building.erase("queue_order")
 		var target := int(building.pending_level)
 		building.days_left = BUILD_DAYS[target]
 		building.ready_at = now + BUILD_DAYS[target]*BUILD_SECONDS_PER_DAY
@@ -2573,6 +2592,7 @@ func _start_waiting_projects(now: float = -1.0) -> int:
 
 func _complete_project(building: Dictionary) -> void:
 	building.erase("queued")
+	building.erase("queue_order")
 	if str(building.kind) == "workshop":
 		career_events["workshop"] = true
 		lesson_event("workshop")
@@ -2664,6 +2684,7 @@ func cancel_project(slot: int) -> String:
 		buildings[index].project_paid = 0
 		buildings[index].erase("ready_at")
 		buildings[index].erase("queued")
+		buildings[index].erase("queue_order")
 	_start_waiting_projects()
 	return "Project canceled. Refunded %d coins." % refund
 
@@ -3290,8 +3311,7 @@ func place_building(kind: String, slot: int, rotation: int, moving: bool, source
 	var waiting := builders_available() == 0
 	_start_project(buildings.size()-1,1,total)
 	if waiting:
-		buildings.back()["queued"] = true
-		buildings.back().erase("ready_at")
+		_mark_project_queued(buildings.size()-1)
 	daily_created += 1
 	if waiting:
 		return "%s added to construction queue." % spec.name
@@ -4416,8 +4436,9 @@ func _load_game_paths(paths: Array) -> bool:
 					record.pending_level = target
 					record.days_left = clampi(int(item.days_left),1,BUILD_DAYS[target])
 					record.project_paid = building_quote(str(item.kind),record.get("modules",[])) if target == 1 else (base if target == 3 else ceili(float(base)/2.0))
-					if current == 0 and bool(item.get("queued",false)):
+					if bool(item.get("queued",false)):
 						record.queued = true
+						record.queue_order = maxi(1,int(item.get("queue_order",slot+1)))
 					else:
 						var latest := now + int(record.days_left)*BUILD_SECONDS_PER_DAY
 						record.ready_at = minf(float(item.get("ready_at",latest)),latest)
