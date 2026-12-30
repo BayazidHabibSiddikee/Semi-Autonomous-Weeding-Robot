@@ -209,7 +209,6 @@ var wind_rotor: Node3D
 var wheel_instances: Array[MeshInstance3D] = []
 var more_button: Button
 var market_button: Button
-var region_setup_button: Button
 var next_plot_button: Button
 var seeds_button: Button
 var building_manage_button: Button
@@ -2469,11 +2468,6 @@ func _create_hud() -> void:
 	action.tooltip_text = "Work selected plot · E / controller A"
 	action.pressed.connect(_act)
 	buttons.add_child(action)
-	region_setup_button = _button("Region")
-	_compact_button(region_setup_button)
-	region_setup_button.tooltip_text = "Change regional prices and costs before starting farm work"
-	region_setup_button.pressed.connect(_open_region_picker)
-	buttons.add_child(region_setup_button)
 	market_button = _button("Market")
 	market_button.tooltip_text = "Sell crops or open the market"
 	market_button.pressed.connect(_quick_sell_crops)
@@ -3270,7 +3264,7 @@ func _cycle_open_plot(step: int = 1) -> void:
 			_refresh()
 			return
 
-func _phone_menu_tile(grid: GridContainer, title: String, icon: Texture2D, destination: Callable) -> void:
+func _farm_menu_tile(grid: GridContainer, title: String, icon: Texture2D, destination: Callable) -> void:
 	var tile := _button(title)
 	tile.icon = icon
 	tile.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -3286,7 +3280,7 @@ func _phone_menu_tile(grid: GridContainer, title: String, icon: Texture2D, desti
 	grid.add_child(tile)
 
 ## Keep routine destinations on one screen; detailed controls live in Farm tools.
-func _fill_phone_farm_menu() -> void:
+func _fill_farm_menu() -> void:
 	if career.career_milestone_ready():
 		var milestone: Dictionary = career.career_milestone()
 		var claim := _button("Claim %d coins · %s" % [int(milestone.reward),str(milestone.title)])
@@ -3299,21 +3293,27 @@ func _fill_phone_farm_menu() -> void:
 		)
 		overlay_body.add_child(claim)
 	var grid := GridContainer.new()
-	grid.columns = 2
+	grid.columns = 2 if portrait else 3
 	grid.add_theme_constant_override("h_separation",8)
 	grid.add_theme_constant_override("v_separation",8)
 	overlay_body.add_child(grid)
-	_phone_menu_tile(grid,"Goals · Lv %d" % career.level(),preload("res://assets/ui-goals.svg"),_open_goals)
-	_phone_menu_tile(grid,"Market",HUD_COIN,_open_market)
-	_phone_menu_tile(grid,"Farm map",preload("res://assets/ui-map.svg"),_toggle_farm_overview)
+	_farm_menu_tile(grid,"Goals · Lv %d" % career.level(),preload("res://assets/ui-goals.svg"),_open_goals)
+	_farm_menu_tile(grid,"Market",HUD_COIN,_open_market)
+	_farm_menu_tile(grid,"Farm map",preload("res://assets/ui-map.svg"),_toggle_farm_overview)
 	var weather_icon := HUD_RAIN if career.weather_for_day(career.day) == Career.RAIN else HUD_SUN
-	_phone_menu_tile(grid,"Day %d" % career.day,weather_icon,_open_forecast)
-	_phone_menu_tile(grid,"Farm office",preload("res://assets/ui-office.svg"),_open_office)
-	_phone_menu_tile(grid,"More tools",preload("res://assets/ui-tools.svg"),_open_more.bind(true))
+	_farm_menu_tile(grid,"Day %d" % career.day,weather_icon,_open_forecast)
+	_farm_menu_tile(grid,"Farm office",preload("res://assets/ui-office.svg"),_open_office)
+	if career.can_choose_region():
+		_farm_menu_tile(grid,"Region · %s" % career.region,preload("res://assets/ui-map.svg"),_open_region_picker)
 	if career.level() >= 2:
-		_phone_menu_tile(grid,"Select plots",preload("res://assets/ui-map.svg"),_begin_plot_group)
+		_farm_menu_tile(grid,"Studio",preload("res://assets/ui-create.svg"),_open_workshop)
+		if career.has_building("workshop"):
+			_farm_menu_tile(grid,"Create products",preload("res://assets/task-product.svg"),_open_blend_workshop)
+	_farm_menu_tile(grid,"More tools",preload("res://assets/ui-tools.svg"),_open_more.bind(true))
+	if career.level() >= 2:
+		_farm_menu_tile(grid,"Select plots",preload("res://assets/ui-map.svg"),_begin_plot_group)
 	if career.level() >= 2 and career.plots[selected] == "empty":
-		_phone_menu_tile(grid,"Choose seeds",preload("res://assets/crop-tomato.png"),_open_seed_picker)
+		_farm_menu_tile(grid,"Choose seeds",preload("res://assets/crop-tomato.png"),_open_seed_picker)
 
 func _open_more(all_tools: bool = false) -> void:
 	if plot_group_mode:
@@ -3321,10 +3321,10 @@ func _open_more(all_tools: bool = false) -> void:
 		return
 	if not _open_panel("Farm tools" if all_tools else "Farm menu"):
 		return
-	if portrait and not all_tools:
-		overlay.anchor_top = 0.22
-		overlay.anchor_bottom = 0.70
-		_fill_phone_farm_menu()
+	if not all_tools:
+		overlay.anchor_top = 0.22 if portrait else 0.20
+		overlay.anchor_bottom = 0.70 if portrait else 0.78
+		_fill_farm_menu()
 		return
 	overlay.anchor_top = 0.30 if portrait else 0.22
 	overlay.anchor_bottom = 0.96 if portrait else 0.72
@@ -3401,6 +3401,14 @@ func _open_more(all_tools: bool = false) -> void:
 		_open_office()
 	)
 	overlay_body.add_child(office)
+	if career.can_choose_region():
+		var region := _button("Region · %s" % career.region)
+		region.tooltip_text = "Compare regional prices and costs before starting farm work"
+		region.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_region_picker()
+		)
+		overlay_body.add_child(region)
 	if career.lesson_step < LESSON_TITLES.size():
 		var guide := _button("Farm guide · %d/%d" % [career.lesson_step+1,LESSON_TITLES.size()])
 		guide.pressed.connect(func() -> void:
@@ -6368,9 +6376,6 @@ func _update_hud_subject() -> void:
 func _update_hud(note: String = "") -> void:
 	plot_caption_dirty = true
 	guided_goal_action = ""
-	if is_instance_valid(region_setup_button):
-		region_setup_button.visible = not career.region_chosen and career.can_choose_region() and not driving and not farm_working and selected_yard_slot < 0 and selected_building_slot < 0 and not overview_active
-		region_setup_button.text = "Region · %s" % career.region
 	if is_instance_valid(building_copy_quick):
 		building_copy_quick.hide()
 	if is_instance_valid(workshop_create_quick):
