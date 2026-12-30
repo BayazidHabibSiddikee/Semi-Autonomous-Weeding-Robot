@@ -11163,9 +11163,11 @@ func _place_tray_preview(kind: String, content: Container) -> void:
 	career.save_game()
 	tray_preview_position = null
 	tray_position_note = "Placed. Drag the next preview or tap the yard."
-	# Keep the yard visible for repeated placement on a phone.
-	if portrait and not tray_design_open:
+	# Return to the map with the customized design ready for the next build.
+	if portrait:
 		tray_compact = true
+		tray_design_open = false
+		tray_look_open = false
 	_clear_yard_selection()
 	_refresh(note)
 	if is_instance_valid(content):
@@ -11603,23 +11605,32 @@ func _fill_touch_build_design(content: Container, focus_fitting: String) -> void
 			toggle.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
 		toggle.pressed.connect(_toggle_tray_fitting.bind(kind,str(fitting),content))
 		tile.add_child(toggle)
-		var label := _catalog_label(str(part.name))
+		var label := _catalog_label("%s\n+%d" % [str(part.name),int(part.cost)])
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.add_theme_font_size_override("font_size",12)
 		tile.add_child(label)
 		if str(fitting) == focus_fitting:
-			detail_text = "%s · +%d coins" % [str(part.effect),int(part.cost)]
+			detail_text = "%s · %s" % ["Fitted" if fitted else "Removed",str(part.effect)]
 	var detail := _catalog_label(detail_text)
 	detail.add_theme_font_size_override("font_size",15)
 	content.add_child(detail)
 	var tools := HBoxContainer.new()
 	content.add_child(tools)
+	var map_view := _button("Map view")
 	var look := _button("Hide look" if tray_look_open else "Name & look")
 	var save := _button("Save design")
-	for button in [look,save]:
+	for button in [map_view,look,save]:
 		_compact_button(button)
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tools.add_child(button)
+	map_view.tooltip_text = "Keep this design and position it on the farm"
+	map_view.pressed.connect(func() -> void:
+		tray_design_open = false
+		tray_look_open = false
+		tray_compact = true
+		_update_tray_build_preview(true)
+		_fill_mobile_build_choices.call_deferred(content)
+	)
 	look.pressed.connect(func() -> void:
 		tray_look_open = not tray_look_open
 		_fill_mobile_build_choices.call_deferred(content)
