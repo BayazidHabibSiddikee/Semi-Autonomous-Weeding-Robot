@@ -2218,6 +2218,16 @@ func _first_harvest_plot() -> int:
 			return i
 	return -1
 
+## Find the crop that the first growth step will advance, even if the player
+## has since selected another plot.
+func _first_growth_plot() -> int:
+	if career.level() != 1 or career.lesson_hidden or career.lesson_step != 2:
+		return -1
+	var watered: int = career.plots.find("watered")
+	if watered >= 0:
+		return watered
+	return career.plots.find("planted") if career.next_weather() == Career.RAIN else -1
+
 func _add_harvest_guide(at: Vector3, state: String) -> void:
 	var rim := Models.material(Color("#edc45e"),0.8)
 	for side in [-1,1]:
@@ -6953,6 +6963,8 @@ func _update_hud_subject() -> void:
 func _update_hud(note: String = "") -> void:
 	plot_caption_dirty = true
 	guided_goal_action = ""
+	if is_instance_valid(harvest_progress):
+		harvest_progress.hide()
 	if is_instance_valid(building_copy_quick):
 		building_copy_quick.hide()
 	if is_instance_valid(workshop_create_quick):
@@ -7101,7 +7113,8 @@ func _update_hud(note: String = "") -> void:
 		var first_harvest := show_lesson and career.level() == 1 and career.lesson_step < 5 and not layout_editing and not plot_group_mode
 		harvest_progress.visible = first_harvest
 		if first_harvest:
-			instruction.text = "First harvest · %d/5" % (career.lesson_step+1)
+			var steps := ["Plant crop","Water crop","Grow crop","Harvest crop","Sell crates"]
+			instruction.text = "%s · %d/5" % [steps[career.lesson_step],career.lesson_step+1]
 			for i in range(5):
 				(harvest_progress.get_child(i) as ColorRect).color = Color("#bd9340") if i <= career.lesson_step else Color("#d2d8ba")
 	message.text = _plot_tip(state) if _must_sell_crops() or (not career.crop_delivery.is_empty() and note.is_empty()) else (note if not note.is_empty() else (LESSON_NUDGES[career.lesson_step] if show_lesson and _lesson_matches_plot(state) else _plot_tip(state)))
@@ -7434,6 +7447,13 @@ func _update_hud(note: String = "") -> void:
 			message.show()
 			lesson_button.hide()
 			return
+	# The first growth action advances the day, regardless of the selected plot.
+	if _first_growth_plot() >= 0 and selected_yard_slot < 0 and selected_building_slot < 0 and not busy and build_kind.is_empty():
+		action.text = "Advance day · %d coins" % career.upkeep_today()
+		message.text = LESSON_NUDGES[2]
+		message.show()
+		lesson_button.hide()
+		return
 	if _must_sell_crops():
 		action.text = "Sell %d crate(s)" % career.crates
 	elif state == "empty":
@@ -7635,6 +7655,12 @@ func _act(single_plot: bool = false) -> void:
 		return
 	if is_instance_valid(overlay):
 		return
+	if not single_plot and selected_yard_slot < 0 and selected_building_slot < 0 and not layout_editing and not plot_group_mode and build_kind.is_empty():
+		var growth_plot := _first_growth_plot()
+		if growth_plot >= 0:
+			_select_plot(growth_plot)
+			_act(true)
+			return
 	# The first-harvest action follows the guide even if the camera was panned
 	# away or a different plot was selected earlier.
 	var guide := _first_harvest_plot()
