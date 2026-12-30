@@ -257,6 +257,16 @@ function Tree({x,y,scale=1}: {x:number;y:number;scale?:number}) {
 }
 type BrushSelection={work:FarmWork;indices:number[]};
 type MapFeedback={serial:number;plots:{index:number;label:string}[];buildings:{slot:number;label:string}[]};
+type BuildingQuick='water'|'harvest'|'sell'|'collect';
+function buildingQuick(b:FarmCareer['buildings'][number],career:FarmCareer):BuildingQuick|null {
+  if(b.level<1 || (b.days_left??0)>0) return null;
+  if(b.kind==='irrigation' && career.plots.includes('planted')) return 'water';
+  if(b.kind==='harvest' && career.plots.includes('ripe')) return 'harvest';
+  if(b.kind==='silo' && career.crates>0) return 'sell';
+  if(b.kind==='workshop' && career.buildings.find(x=>x.kind==='workshop' && x.level>0)?.slot===b.slot &&
+    career.blend_jobs?.some(job=>job.ready_at<=Date.now()/1000)) return 'collect';
+  return null;
+}
 function MapPop({x,y,label}:{x:number;y:number;label:string}) {
   const width=Math.max(42,label.length*6+16);
   return <g transform={`translate(${x} ${y})`} pointerEvents="none" aria-hidden="true">
@@ -267,10 +277,10 @@ function MapPop({x,y,label}:{x:number;y:number;label:string}) {
     </g>
   </g>;
 }
-function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot,selectedYard,previewUpgrade,onPlot,onPlotWork,workDisabled,onBuilding,onRover,onMoveBuilding,onYard,onSeeds,placement,onPlacementPoint,brush,brushPan,onBrushPlot,feedback}: {career:FarmCareer;selected:number;showPlotSelection:boolean;guiding:boolean;selectedBuildingSlot:number|null;selectedYard?:YardPoint|null;previewUpgrade:boolean;onSeeds:()=>void;
+function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot,selectedYard,previewUpgrade,onPlot,onPlotWork,workDisabled,onBuilding,onBuildingQuick,onRover,onMoveBuilding,onYard,onSeeds,placement,onPlacementPoint,brush,brushPan,onBrushPlot,feedback}: {career:FarmCareer;selected:number;showPlotSelection:boolean;guiding:boolean;selectedBuildingSlot:number|null;selectedYard?:YardPoint|null;previewUpgrade:boolean;onSeeds:()=>void;
   onRover:(id:number)=>void;
   onMoveBuilding:(slot:number)=>void;
-  onPlot:(i:number)=>void;onBuilding:(i:number)=>void;onYard:(p:YardPoint)=>void;placement:Placement|null;onPlacementPoint:(p:YardPoint)=>void;
+  onPlot:(i:number)=>void;onBuilding:(i:number)=>void;onBuildingQuick:(slot:number,work:BuildingQuick)=>void;onYard:(p:YardPoint)=>void;placement:Placement|null;onPlacementPoint:(p:YardPoint)=>void;
   onPlotWork:(i:number,work:FarmWork)=>void;workDisabled:boolean;
   brush:BrushSelection|null;brushPan:boolean;onBrushPlot:(i:number,add:boolean)=>void;feedback:MapFeedback|null}) {
   const ft=useFarmText();
@@ -600,11 +610,7 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
       const workshop=b.kind==='workshop' && b.level>0 && career.buildings.find(x=>x.kind==='workshop' && x.level>0)?.slot===b.slot;
       const jobs=workshop?(career.blend_jobs??[]):[];
       const ready=jobs.some(job=>job.ready_at<=Date.now()/1000);
-      const useful=b.level>0 && !building ?
-        b.kind==='irrigation' && career.plots.includes('planted')?'water':
-        b.kind==='harvest' && career.plots.includes('ripe')?'harvest':
-        b.kind==='silo' && career.crates>0?'sell':
-        b.kind==='workshop' && ready?'collect':null : null;
+      const useful=buildingQuick(b,career);
       const remaining=Math.max(0,Number(b.ready_at??(Date.now()/1000+(b.days_left??0)*60))-Date.now()/1000);
       const progress=1-remaining/(Math.max(1,Number(b.pending_level??1))*60);
       return <Interactive key={b.slot} x={projectYard(yardCenter(b))[0]} y={projectYard(yardCenter(b))[1]} pressed={selectedBuildingSlot===b.slot}
@@ -624,14 +630,6 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
           fontSize="11" fontWeight="bold" fill="#fff1c6" stroke="#243c30" strokeWidth="3" paintOrder="stroke"
           pointerEvents="none">L{b.level+1}</text>}
         {building && <ConstructionArt progress={progress} remaining={remaining} upgrade={b.level>0}/>}
-        {useful && <g transform="translate(29 -42)" pointerEvents="none" aria-hidden="true">
-          <circle r="10" fill="#edc45e" stroke="#354630" strokeWidth="2"/>
-          <path d={useful==='water'?'M0 -7 Q-7 1 -4 5 Q0 9 4 5 Q7 1 0 -7Z':
-            useful==='harvest'?'M-5 6 L4 -6 M-2 2 Q-7 2 -6 -3 Q-2 -3 -2 2 M1 -1 Q1 -6 6 -6 Q6 -1 1 -1':
-            useful==='sell'?'M0 -7 V7 M4 -4 Q-4 -8 -4 -2 Q-4 0 0 1 Q6 3 3 5 Q0 8 -4 4':
-            'M-5 0 l4 4 7 -8'} fill={useful==='water'?'#7aaeb9':'none'} stroke="#354630"
-            strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-        </g>}
         {!useful && jobs.length>0 && <g transform="translate(29 -42)" pointerEvents="none" aria-hidden="true">
           <circle r="10" fill={ready?'#edc45e':'#a9c58a'} stroke="#354630" strokeWidth="2"/>
           <path d={ready?'M-5 0 l4 4 6 -8':'M0 -6 v6 l4 3'} fill="none" stroke="#354630" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/>
@@ -713,6 +711,38 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
       <rect width={width} height={height} fill={conditions===1?'#496e82':'url(#farm-heat)'} opacity={conditions===1?.16:1}/>
       {conditions===1 && <rect width={width} height={height} fill="url(#farm-rain)"/>}
     </g>}
+    {!placing && !brush && career.buildings.map(b=>{
+      const work=buildingQuick(b,career);
+      if(!work) return null;
+      const [x,y]=projectYard(yardCenter(b));
+      const label=ft(work==='water'?'Water all planted plots':work==='harvest'?'Harvest all ripe plots':work==='sell'
+        ?holdingDelivery(career)?'Open crop market':'Sell crops':'Review finished products');
+      const actionLabel=work==='sell' && !holdingDelivery(career)?`${label} · +${sale(career).net} ${ft('coins')}`:label;
+      const count=work==='water'?career.plots.filter(p=>p==='planted').length:
+        work==='harvest'?career.plots.filter(p=>p==='ripe').length:0;
+      const activate=()=>{if(!workDisabled) onBuildingQuick(b.slot,work);};
+      return <g key={b.slot} transform={`translate(${x+29} ${y-42})`} role="button" tabIndex={workDisabled?-1:0}
+        aria-disabled={workDisabled} aria-label={`${actionLabel} · ${b.name || ft(BUILDINGS[b.kind].name)}`}
+        className="outline-none focus-visible:opacity-70" style={{cursor:workDisabled?'default':'pointer'}}
+        onClick={e=>{e.stopPropagation();activate();}}
+        onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();activate();}}}>
+        <title>{actionLabel}</title>
+        <circle r="18" fill="transparent"/>
+        <circle r="11" fill="#edc45e" stroke="#354630" strokeWidth="2"/>
+        <path d={work==='water'?'M0 -7 Q-7 1 -4 5 Q0 9 4 5 Q7 1 0 -7Z':
+          work==='harvest'?'M-5 6 L4 -6 M-2 2 Q-7 2 -6 -3 Q-2 -3 -2 2 M1 -1 Q1 -6 6 -6 Q6 -1 1 -1':
+          work==='sell'?'M0 -7 V7 M4 -4 Q-4 -8 -4 -2 Q-4 0 1 1 Q6 3 3 5 Q0 8 -4 4':'M-5 0 l4 4 7 -8'}
+          fill={work==='water'?'#7aaeb9':'none'} stroke="#354630" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+        {count>1 && <g transform="translate(11 9)" pointerEvents="none" aria-hidden="true">
+          <circle r="7" fill="#243c30" stroke="#edc45e" strokeWidth="1"/>
+          <text y="3" textAnchor="middle" fontSize="9" fontWeight="bold" fill="#fff1c6">{count}</text>
+        </g>}
+        {work==='sell' && !holdingDelivery(career) && <g transform="translate(0 -16)" pointerEvents="none" aria-hidden="true">
+          <rect x="-20" y="-7" width="40" height="14" rx="7" fill="#243c30" stroke="#edc45e"/>
+          <text y="3" textAnchor="middle" fontSize="9" fontWeight="bold" fill="#fff1c6">+{sale(career).net}</text>
+        </g>}
+      </g>;
+    })}
     </svg>
     {!placing && !brush && <button type="button" aria-label={ft('Weather forecast')} aria-expanded={forecastOpen} aria-controls="farm-forecast" onClick={()=>setForecastOpen(v=>!v)}
       className="absolute left-2 top-2 flex min-h-9 items-center gap-1 rounded-xl bg-[#243c30]/95 px-2 py-1 text-xs font-bold text-[#fff1c6]">
@@ -1348,6 +1378,17 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         onPlot={i=>{if(brush) {if(!brushPan) brushPlot(i);} else if(!save.conflict && save.available) tapPlot(i);}}
         selectedBuildingSlot={buildingSlot} previewUpgrade={previewUpgrade}
         onBuilding={slot=>{if(!brush && !placement){setNotice('');setBuildPoint(null);setPreviewUpgrade(false);setBuildingSlot(slot);setSheet(null);}}}
+        onBuildingQuick={(slot,work)=>{
+          if(brush || placement || save.conflict || !save.available) return;
+          setNotice('');setBuildPoint(null);setBuildingSlot(null);setPreviewUpgrade(false);
+          if(work==='water' || work==='harvest') {act({type:'buildingWork',slot});return;}
+          if(work==='sell') {
+            if(holdingDelivery(c)) setSheet('market'); else act({type:'sell'});
+            return;
+          }
+          setBuildingSlot(slot);setSheet(null);
+          window.requestAnimationFrame(()=>actionPanel.current?.scrollIntoView({block:'nearest'}));
+        }}
         onYard={point=>{if(!save.conflict && save.available && !brush && !placement){setBuildPoint(point);setBuildingSlot(null);setSheet(null);setNotice('');}}}/></div>
       {buildPoint && !sheet && !placement && !brush && <section aria-label={ft('Build on selected spot')}
         className="sticky bottom-2 z-[9] grid max-h-[52dvh] gap-2 overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-md">

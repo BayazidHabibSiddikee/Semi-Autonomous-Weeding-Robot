@@ -2,6 +2,8 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Water all planted plots':'সব রোপণ করা জমিতে পানি দিন','Harvest all ripe plots':'সব পাকা ফসল তুলুন',
+  'Review finished products':'তৈরি পণ্য দেখুন',
   'Building ready':'ভবন প্রস্তুত','buildings ready':'ভবন প্রস্তুত','View building':'ভবন দেখুন',
   'Tool':'যন্ত্র','Missing':'অনুপস্থিত',
   'Add a frame, wheels on both sides, a sensor and a farm tool.':'ফ্রেম, দুই পাশের চাকা, সেন্সর ও খামারের যন্ত্র যোগ করুন।',
