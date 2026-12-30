@@ -14483,7 +14483,9 @@ func _refresh_model_preview() -> void:
 		var at := _snap_position(slot)
 		extent = maxf(extent,Vector2(at.x,at.z).length()+0.12)
 	if is_instance_valid(preview_camera):
-		preview_camera.size = maxf(1.15 if show_rover_balance and not program_editing else 0.72,extent*1.8)
+		# Leave room around socket markers while rotating the assembly.
+		var fit_scale := 2.35 if guided and not guided_slots.is_empty() and not program_editing else 1.8
+		preview_camera.size = maxf(1.15 if show_rover_balance and not program_editing else 0.72,extent*fit_scale)
 	preview_pivot.rotation.y = preview_angle
 	preview_view.render_target_update_mode = SubViewport.UPDATE_ONCE
 
