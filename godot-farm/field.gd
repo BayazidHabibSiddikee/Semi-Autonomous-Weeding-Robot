@@ -138,6 +138,9 @@ var plot_quick_button: Button
 var plot_quick_requested := false
 var plot_quick_batch := false
 var manual_plot_selection := false
+var plot_hold_index := -1
+var plot_hold_pointer := -1
+var plot_hold_started := 0
 var plot_caption_dirty := true
 var plot_caption_value := ""
 var field_timber: BoxMesh
@@ -4579,6 +4582,7 @@ func _position_world_action(button: Button, screen: Vector2, viewport_size: Vect
 	return true
 
 func _process(delta: float) -> void:
+	_update_plot_hold()
 	# A short hold distinguishes moving a building from panning on touch.
 	if building_touch >= 0 and not touch_moved and not touch_move_armed and build_kind.is_empty() and not is_instance_valid(overlay):
 		if Time.get_ticks_msec()-touch_build_pressed_at >= 450:
@@ -5080,7 +5084,7 @@ func _update_hud(note: String = "") -> void:
 	if is_instance_valid(plot_tools_button):
 		plot_tools_button.visible = portrait and (seed_tools or group_tools) and not plot_group_mode and not overview_active and not busy and build_kind.is_empty()
 		plot_tools_button.text = "Select plots" if group_tools else "Seeds"
-		plot_tools_button.tooltip_text = "Drag across plots to select them" if group_tools else "Choose seeds for the next planting"
+		plot_tools_button.tooltip_text = "Select plots here, or hold a plot and drag across the field." if group_tools else "Choose seeds for the next planting"
 	if is_instance_valid(seeds_button):
 		seeds_button.visible = seed_tools and not portrait
 		seeds_button.text = "Seeds · %s" % Career.CROP_NAMES[career.crop_for_plot(selected)]
@@ -5127,7 +5131,7 @@ func _update_hud(note: String = "") -> void:
 		var plan: Dictionary = career.selected_plot_plan(plot_group)
 		var count: int = plan.harvest.size()+plan.water.size()+plan.plant.size()
 		instruction.text = "%d plots selected" % count
-		message.text = "Harvest %d · Water %d · Plant %d" % [plan.harvest.size(),plan.water.size(),plan.plant.size()]
+		message.text = "Drag to select · Harvest %d · Water %d · Plant %d" % [plan.harvest.size(),plan.water.size(),plan.plant.size()]
 		action.text = "Work selected · %d coins" % int(plan.cost)
 		action.disabled = count == 0 or career.coins < int(plan.cost)
 		if career.coins < int(plan.cost):
@@ -6382,6 +6386,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				touch_primary = touch.index
 				touch_start = touch.position
 				touch_moved = false
+				_start_plot_hold(touch.position,touch.index)
 			if touch_points.size() == 1 and build_kind.is_empty():
 				touch_build_slot = _building_at_screen(touch.position)
 				building_touch = touch.index if touch_build_slot >= 0 else -1
@@ -6465,6 +6470,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			pointer_down = true
 			pointer_moved = false
 			pointer_start = mouse.position
+			_start_plot_hold(mouse.position,-2)
 			pointer_last = mouse.position
 			pointer_build_slot = _building_at_screen(mouse.position) if build_kind.is_empty() else -1
 			yard_drag_mouse = _begin_yard_drag(mouse.position)
@@ -6712,6 +6718,48 @@ func _use_plot_quick_action() -> void:
 
 func _group_plot_available(index: int) -> bool:
 	return index >= 0 and index < career.plots.size() and career.plots[index] in ["empty","planted","ripe"]
+
+## Hold a plot to paint a selection without opening the plot tools first.
+## Moving immediately still pans the camera.
+func _start_plot_hold(screen: Vector2, pointer: int) -> void:
+	plot_hold_index = -1
+	if career.level() < 2 or overview_active or layout_editing or plot_group_mode or not build_kind.is_empty():
+		return
+	if not _farm_world_safe_rect(get_viewport().get_visible_rect().size).has_point(screen):
+		return
+	var index := _plot_at_screen(screen)
+	if _group_plot_available(index):
+		plot_hold_index = index
+		plot_hold_pointer = pointer
+		plot_hold_started = Time.get_ticks_msec()
+
+func _update_plot_hold() -> void:
+	if plot_hold_index < 0:
+		return
+	var touch := plot_hold_pointer >= 0
+	var held := touch_points.has(plot_hold_pointer) and not touch_moved and not pinch_active if touch else pointer_down and not pointer_moved
+	if not held or driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty() or plot_group_mode:
+		plot_hold_index = -1
+		return
+	if Time.get_ticks_msec()-plot_hold_started < 450:
+		return
+	var index := plot_hold_index
+	var pointer := plot_hold_pointer
+	var screen: Vector2 = touch_start if touch else pointer_start
+	plot_hold_index = -1
+	selected = index
+	_begin_plot_group()
+	group_paint_add = true
+	group_paint_last = screen
+	if touch:
+		group_paint_touch = pointer
+		touch_points.clear()
+		touch_primary = -1
+		building_touch = -1
+		touch_move_armed = false
+	else:
+		group_paint_mouse = true
+		pointer_down = false
 
 func _begin_plot_group() -> void:
 	if driving or farm_working or career.level() < 2:
