@@ -1122,6 +1122,58 @@ func save_blend_recipe(title: String, mix: Array, pack: String = "standard", lab
 	blend_recipes.append({"name":name_value,"mix":mix.duplicate(),"pack":pack,"label":color_id,"process":process})
 	return "Recipe saved."
 
+const PRODUCT_CODE_PREFIX := "AFP1:"
+const PRODUCT_CODE_LIMIT := 1024
+
+## Product codes contain the design only. Importing never buys or produces crops.
+func product_blueprint(recipe: Dictionary) -> String:
+	var data := {"version":1,"name":str(recipe.get("name","")),"mix":recipe.get("mix",[]),
+		"pack":str(recipe.get("pack","standard")),"label":str(recipe.get("label","forest")),
+		"process":str(recipe.get("process","fresh"))}
+	var code := PRODUCT_CODE_PREFIX + Marshalls.utf8_to_base64(JSON.stringify(data))
+	return code if not read_product_blueprint(code).has("error") else ""
+
+func read_product_blueprint(code: String) -> Dictionary:
+	var clean := code.strip_edges()
+	if clean.length() > PRODUCT_CODE_LIMIT or not clean.begins_with(PRODUCT_CODE_PREFIX):
+		return {"error":"Paste a valid AgriFarma product code."}
+	var payload := clean.substr(PRODUCT_CODE_PREFIX.length())
+	if payload.is_empty() or payload.length()%4 != 0:
+		return {"error":"The product code is incomplete."}
+	var padding := false
+	var pad_count := 0
+	for ch in payload:
+		if ch == "=":
+			padding = true
+			pad_count += 1
+		elif padding or not "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".contains(ch):
+			return {"error":"The product code is invalid."}
+	if pad_count > 2:
+		return {"error":"The product code is invalid."}
+	var data: Variant = JSON.parse_string(Marshalls.base64_to_utf8(payload))
+	if not data is Dictionary or data.get("version") != 1:
+		return {"error":"This product code is not supported."}
+	var mix: Variant = data.get("mix")
+	if not mix is Array or mix.size() != CROP_NAMES.size():
+		return {"error":"The code contains invalid ingredients."}
+	for amount in mix:
+		if not (amount is int or amount is float) or float(amount) != floorf(float(amount)) or float(amount) < 0 or float(amount) > 3:
+			return {"error":"The code contains invalid ingredients."}
+	var pack: Variant = data.get("pack")
+	var process: Variant = data.get("process")
+	var label: Variant = data.get("label")
+	if not pack is String or not process is String or not label is String or pack not in ["standard","branded"] or process not in ["fresh","dried"] or not BLEND_LABELS.has(label):
+		return {"error":"The code contains an invalid finish."}
+	var amounts := clean_blend_mix(mix)
+	if blend_quote(amounts,pack,process).is_empty():
+		return {"error":"The recipe needs two to six valid crates."}
+	if not data.get("name") is String:
+		return {"error":"The product needs a name."}
+	var title := str(data.name).replace("\n"," ").replace("\r"," ").replace("\t"," ").strip_edges().left(24)
+	if title.is_empty():
+		return {"error":"The product needs a name."}
+	return {"name":title,"mix":amounts,"pack":pack,"process":process,"label":label if pack == "branded" else "forest"}
+
 ## Limit a production run by queue space, unreserved harvest and cash.
 func blend_batch_limit(mix: Array, pack: String, process: String) -> int:
 	var quote := blend_quote(mix,pack,process)

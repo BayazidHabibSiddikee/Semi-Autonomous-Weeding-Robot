@@ -377,6 +377,9 @@ var blend_notice := ""
 var blend_footer: VBoxContainer
 var blend_name_custom := false
 var blend_library_open := false
+var blend_share_open := false
+var blend_share_text := ""
+var blend_share_candidate: Dictionary = {}
 var blend_grow_plan: Dictionary = {}
 var blend_batches_open := false
 var blend_draft_name := "Farm blend"
@@ -3066,6 +3069,9 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 	blend_panel_open = true
 	blend_notice = ""
 	blend_library_open = false
+	blend_share_open = false
+	blend_share_text = ""
+	blend_share_candidate.clear()
 	blend_grow_plan.clear()
 	blend_batches_open = false
 	blend_options_open = false
@@ -3445,7 +3451,7 @@ func _fill_blend_workshop() -> void:
 	_clear(overlay_body)
 	if is_instance_valid(blend_footer):
 		_clear(blend_footer)
-		blend_footer.visible = career.has_building("workshop") and not blend_library_open and not blend_batches_open and not blend_choices_open
+		blend_footer.visible = career.has_building("workshop") and not blend_library_open and not blend_share_open and not blend_batches_open and not blend_choices_open
 	blend_job_labels.clear()
 	blend_ready_count = 0
 	if not blend_grow_plan.is_empty():
@@ -3462,6 +3468,9 @@ func _fill_blend_workshop() -> void:
 		var feedback := _catalog_label(blend_notice)
 		feedback.add_theme_color_override("font_color",Color("#365c38"))
 		overlay_body.add_child(feedback)
+	if blend_share_open:
+		_fill_blend_share()
+		return
 	if blend_library_open:
 		_fill_blend_library()
 		return
@@ -3496,7 +3505,7 @@ func _fill_blend_workshop() -> void:
 		_fill_blend_workshop()
 	)
 	navigation.add_child(ideas_button)
-	if not career.blend_recipes.is_empty() and not blend_choices_open:
+	if not blend_choices_open:
 		var collection := _button("My products · %d" % career.blend_recipes.size())
 		_compact_button(collection)
 		collection.pressed.connect(func() -> void:
@@ -4146,6 +4155,85 @@ func _add_blend_repeat_status() -> void:
 	)
 	overlay_body.add_child(stop)
 
+func _open_blend_share(code: String = "") -> void:
+	blend_share_open = true
+	blend_share_text = code
+	blend_share_candidate = career.read_product_blueprint(code) if not code.is_empty() else {}
+	_fill_blend_workshop()
+
+func _fill_blend_share() -> void:
+	var back := _button("‹ My products")
+	back.pressed.connect(func() -> void:
+		blend_share_open = false
+		blend_share_candidate.clear()
+		_fill_blend_workshop()
+	)
+	overlay_body.add_child(back)
+	overlay_body.add_child(_catalog_label("Share or import a product design"))
+	overlay_body.add_child(_catalog_label("Codes contain the recipe and packaging. Importing saves a design without spending crops or coins."))
+	var input := LineEdit.new()
+	input.placeholder_text = "Paste an AFP1 product code"
+	input.max_length = Career.PRODUCT_CODE_LIMIT
+	input.text = blend_share_text
+	overlay_body.add_child(input)
+	var actions := HFlowContainer.new()
+	overlay_body.add_child(actions)
+	var copy := _button("Copy code")
+	copy.disabled = blend_share_text.is_empty()
+	copy.pressed.connect(func() -> void:
+		DisplayServer.clipboard_set(input.text)
+		input.grab_focus()
+		input.select_all()
+		copy.text = "Code selected"
+	)
+	actions.add_child(copy)
+	var review := _button("Review code")
+	review.pressed.connect(func() -> void:
+		blend_share_text = input.text
+		blend_share_candidate = career.read_product_blueprint(blend_share_text)
+		_fill_blend_workshop()
+	)
+	actions.add_child(review)
+	var preview := VBoxContainer.new()
+	overlay_body.add_child(preview)
+	if blend_share_candidate.has("error"):
+		preview.add_child(_catalog_label(str(blend_share_candidate.error)))
+	elif not blend_share_candidate.is_empty():
+		var recipe := blend_share_candidate
+		var row := HBoxContainer.new()
+		preview.add_child(row)
+		row.add_child(_blend_jar(recipe.mix,str(recipe.pack),str(recipe.label),str(recipe.name),str(recipe.process),1.35))
+		var details := VBoxContainer.new()
+		details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(details)
+		details.add_child(_catalog_label(str(recipe.name)))
+		var ingredients: Array[String] = []
+		for crop in range(Career.CROP_NAMES.size()):
+			if int(recipe.mix[crop]) > 0:
+				ingredients.append("%d %s" % [int(recipe.mix[crop]),Career.CROP_NAMES[crop]])
+		details.add_child(_catalog_label(", ".join(ingredients)))
+		details.add_child(_catalog_label("%s · %s" % [str(recipe.process).capitalize(),"Branded jar" if recipe.pack == "branded" else "Standard jar"]))
+		var existing := _saved_blend_index(str(recipe.name))
+		var save := _button("Replace saved design" if existing >= 0 else "Save to my products")
+		save.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		save.disabled = existing < 0 and career.blend_recipes.size() >= Career.MAX_BLEND_RECIPES
+		save.pressed.connect(func() -> void:
+			blend_notice = career.save_blend_recipe(str(recipe.name),recipe.mix,str(recipe.pack),str(recipe.label),str(recipe.process))
+			career.save_game()
+			blend_share_open = false
+			blend_share_candidate.clear()
+			_fill_blend_workshop()
+		)
+		preview.add_child(save)
+		if save.disabled:
+			preview.add_child(_catalog_label("Product library full. Remove a saved design first."))
+	input.text_changed.connect(func(value: String) -> void:
+		blend_share_text = value
+		blend_share_candidate.clear()
+		preview.hide()
+		copy.disabled = value.strip_edges().is_empty()
+	)
+
 func _fill_blend_library() -> void:
 	var back := _button("‹ Product editor")
 	_compact_button(back)
@@ -4156,7 +4244,12 @@ func _fill_blend_library() -> void:
 	)
 	overlay_body.add_child(back)
 	_add_blend_repeat_status()
+	if not blend_notice.is_empty():
+		overlay_body.add_child(_catalog_label(blend_notice))
 	overlay_body.add_child(_catalog_label("My products · %d saved" % career.blend_recipes.size()))
+	var import_code := _button("Import product code")
+	import_code.pressed.connect(func() -> void: _open_blend_share())
+	overlay_body.add_child(import_code)
 	if career.blend_recipes.is_empty():
 		overlay_body.add_child(_catalog_label("Save a blend in the workshop to reuse it here."))
 	for index in range(career.blend_recipes.size()):
@@ -4227,6 +4320,11 @@ func _fill_blend_library() -> void:
 			_fill_blend_workshop()
 		)
 		row.add_child(use)
+		var share := _button("Share")
+		share.pressed.connect(func() -> void:
+			_open_blend_share(career.product_blueprint(recipe))
+		)
+		row.add_child(share)
 		var more := _button("More")
 		more.pressed.connect(func() -> void:
 			extra.visible = not extra.visible
@@ -11589,7 +11687,7 @@ func _fill_studio_landing() -> void:
 		var action_button := _button("Make crop products" if kind == "crop" else "Design a rover")
 		action_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		info.add_child(action_button)
-		if kind == "crop" and career.has_building("workshop") and not career.blend_recipes.is_empty():
+		if kind == "crop" and career.has_building("workshop"):
 			var products := _button("My crop products · %d" % career.blend_recipes.size())
 			products.pressed.connect(func() -> void:
 				_close_workshop()
