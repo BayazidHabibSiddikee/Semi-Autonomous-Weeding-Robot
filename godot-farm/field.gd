@@ -502,6 +502,7 @@ var catalog_hub := false
 var catalog_hub_catalog := false
 var build_choice_kind := ""
 var build_choice_index := 0
+var build_choice_selected := ""
 var project_tags: Dictionary = {}
 var project_bars: Dictionary = {}
 var project_bar_track: QuadMesh
@@ -2482,73 +2483,11 @@ func _preview_yard_choice(kind: String) -> void:
 	# building their own before paying for construction.
 	_start_placement(kind,false,-1,selected_yard_slot,starter,point,true,false)
 
-## The first action on an empty spot opens the visual building chooser.
+## Use the same building and fitting choices from the farm and from an empty spot.
 func _open_yard_build_picker() -> void:
-	if selected_yard_slot < 0 or not _open_panel("Choose a building"):
+	if selected_yard_slot < 0:
 		return
-	overlay.anchor_bottom = 0.78 if portrait else 0.82
-	overlay_body.add_child(_catalog_label("Choose a building to preview on this spot."))
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grid.add_theme_constant_override("h_separation",8)
-	grid.add_theme_constant_override("v_separation",8)
-	overlay_body.add_child(grid)
-	var recommended := _recommended_building()
-	for kind in ["workshop","irrigation","harvest","silo"]:
-		var spec: Dictionary = Career.BUILDINGS[kind]
-		var starter := _starter_build_plan(kind)
-		var cost: int = career.building_quote(kind,starter.modules)
-		var unlocked := career.level() >= int(spec.level)
-		var card := PanelContainer.new()
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.add_theme_stylebox_override("panel",_style(Color("#e8d59d") if kind == recommended else Color("#dce7c7"),12))
-		grid.add_child(card)
-		var stack := VBoxContainer.new()
-		card.add_child(stack)
-		var picture := TextureRect.new()
-		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
-		picture.custom_minimum_size.y = 70
-		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		stack.add_child(picture)
-		var title := _catalog_label(str(spec.name))
-		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		title.add_theme_font_size_override("font_size",18)
-		stack.add_child(title)
-		var choose := _button("Design · %d" % cost if unlocked else "Level %d" % int(spec.level))
-		choose.add_theme_font_size_override("font_size",16)
-		choose.disabled = not unlocked
-		choose.tooltip_text = str(spec.effect)
-		choose.pressed.connect(func() -> void:
-			_close_workshop()
-			_preview_yard_choice(kind)
-		)
-		stack.add_child(choose)
-	var create := _button("Design your own")
-	create.pressed.connect(func() -> void:
-		var slot := selected_yard_slot
-		var point := _selected_yard_point()
-		_close_workshop()
-		_open_build_plan_editor(-1,slot,"irrigation",point)
-	)
-	overlay_body.add_child(create)
-	if not career.build_plans.is_empty():
-		var designs := _button("My designs · %d" % career.build_plans.size())
-		designs.pressed.connect(func() -> void:
-			_close_workshop()
-			_open_yard_designs()
-		)
-		overlay_body.add_child(designs)
-	var tools := _button("Yard tools")
-	tools.tooltip_text = "Saved layouts, paths, decorations and yard expansion"
-	tools.pressed.connect(func() -> void:
-		var slot := selected_yard_slot
-		var point := _selected_yard_point()
-		_close_workshop()
-		_open_build_catalog(-1,slot,true,point,true)
-	)
-	overlay_body.add_child(tools)
+	_open_build_catalog(-1,-1,true,_selected_yard_point(),true)
 
 ## Choose a saved design directly from the selected building spot.
 func _open_yard_designs() -> void:
@@ -7602,7 +7541,7 @@ func _open_build_hub() -> void:
 		return
 	if selected_yard_slot >= 0:
 		if selected_yard_slot < career.open_build_slots() and career.yard_position_valid(_selected_yard_point(),0):
-			_open_yard_build_picker()
+			_open_build_catalog(-1,-1,true,_selected_yard_point(),true)
 		else:
 			_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point(),true)
 		return
@@ -7617,7 +7556,7 @@ func _open_build_hub() -> void:
 	if overview_active:
 		_toggle_farm_overview()
 	_select_yard_slot(slot,true,point)
-	_open_yard_build_picker()
+	_open_build_catalog(-1,-1,true,point,true)
 
 func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1, from_world: bool = false, position: Variant = null, hub: bool = false) -> void:
 	if not _open_panel("Farm buildings" if focus_slot >= 0 else "Build on your farm"):
@@ -7629,6 +7568,7 @@ func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1, from_world
 	if hub:
 		build_choice_kind = ""
 		build_choice_index = 0
+		build_choice_selected = ""
 	catalog_hub_catalog = false
 	catalog_focus = focus_slot
 	catalog_tools_open = false
@@ -8043,6 +7983,8 @@ func _fill_build_choices() -> void:
 		overlay_body.add_child(_catalog_label("Your yard is full. Open the catalog to manage buildings or expand."))
 	else:
 		var kind := _recommended_building()
+		if Career.BUILDINGS.has(build_choice_selected) and career.level() >= int(Career.BUILDINGS[build_choice_selected].level):
+			kind = build_choice_selected
 		if build_choice_kind != kind:
 			build_choice_kind = kind
 			build_choice_index = 0
@@ -8053,6 +7995,37 @@ func _fill_build_choices() -> void:
 		var recipe: Dictionary = recipes[build_choice_index]
 		var plan := {"kind":kind,"modules":recipe.modules.duplicate(),"paint":"original","rotation":0}
 		var total: int = career.building_quote(kind,plan.modules)
+		# Choose the structure on the farm menu before choosing its fittings.
+		var structures := HFlowContainer.new()
+		overlay_body.add_child(structures)
+		for candidate in Career.BUILDINGS:
+			if career.level() < int(Career.BUILDINGS[candidate].level):
+				continue
+			var choose := _button(str(Career.BUILDINGS[candidate].name))
+			choose.name = "StructureChoice_" + str(candidate)
+			_compact_button(choose)
+			choose.icon = load("res://assets/build-%s.png" % candidate) as Texture2D
+			choose.add_theme_constant_override("icon_max_width",36)
+			choose.toggle_mode = true
+			choose.button_pressed = candidate == kind
+			choose.tooltip_text = str(Career.BUILDINGS[candidate].effect)
+			choose.pressed.connect(func() -> void:
+				build_choice_selected = str(candidate)
+				_fill_build_catalog()
+				var selected_choice := overlay_body.find_child("StructureChoice_" + str(candidate),true,false) as Button
+				if selected_choice != null:
+					selected_choice.grab_focus()
+			)
+			structures.add_child(choose)
+		var next_kind := ""
+		var next_level := 999
+		for candidate in Career.BUILDINGS:
+			var required := int(Career.BUILDINGS[candidate].level)
+			if required > career.level() and required < next_level:
+				next_kind = str(candidate)
+				next_level = required
+		if not next_kind.is_empty():
+			overlay_body.add_child(_catalog_label("Next unlock · %s at level %d" % [Career.BUILDINGS[next_kind].name,next_level]))
 		var card := PanelContainer.new()
 		var style := _style(Color("#dce7c7"),14)
 		style.border_color = Color("#967534")
@@ -8071,7 +8044,7 @@ func _fill_build_choices() -> void:
 		var info := VBoxContainer.new()
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(info)
-		info.add_child(_catalog_label("Suggested for your farm"))
+		info.add_child(_catalog_label("Your building" if not build_choice_selected.is_empty() else "Suggested for your farm"))
 		var title := Label.new()
 		title.text = str(spec.name)
 		title.add_theme_font_size_override("font_size",22)
