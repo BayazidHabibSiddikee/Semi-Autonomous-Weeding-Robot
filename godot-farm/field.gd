@@ -12603,6 +12603,19 @@ func _fill_machine_hub() -> void:
 			"Harvest claw · collects ripe crops.",
 			"Seed hopper · plants affordable empty plots."]
 		studio_intro.add_child(_catalog_label(descriptions[quick_tool_choice]))
+		studio_intro.add_child(_catalog_label("Rover behavior"))
+		var behavior_row := HBoxContainer.new()
+		studio_intro.add_child(behavior_row)
+		var daily_work: bool = career.program.has("work")
+		for automatic in [false,true]:
+			var mode := _button("On command" if not automatic else "Work each day")
+			mode.name = "Behavior_KitDaily" if automatic else "Behavior_KitCommand"
+			mode.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			if daily_work == automatic:
+				mode.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+			mode.pressed.connect(func() -> void: _set_daily_work(bool(automatic)))
+			behavior_row.add_child(mode)
+		studio_intro.add_child(_catalog_label("Uses fuel and seeds as needed on day advance." if daily_work else "Select a plot to send the rover."))
 		studio_intro.add_child(_catalog_label("Build by hand to place each part, or use the previewed quick kit."))
 		var style_name := "Custom"
 		if int(quick_part_choices.frame) == 0 and int(quick_part_choices.drive) == 0 and int(quick_part_choices.sensor) == 0:
@@ -12652,7 +12665,6 @@ func _fill_machine_hub() -> void:
 			rover_name.focus_exited.connect(career.save_game)
 			workshop_controls.add_child(rover_name)
 			_add_kit_styles(workshop_controls)
-			_add_daily_work_control(workshop_controls)
 			workshop_controls.add_child(_catalog_label("%.0f kg · Frame load %.0f/%.0f kg" % [profile.mass,profile.payload,profile.capacity]))
 			workshop_controls.add_child(_catalog_label(_balance_summary(profile)))
 			_add_balance_toggle(workshop_controls)
@@ -13474,6 +13486,10 @@ func _fill_finished_machine(help: Label) -> void:
 			_start_drive()
 	)
 	workshop_controls.add_child(main)
+	var program := _button("Program · daily work" if career.program.has("work") else "Program · on command")
+	program.tooltip_text = "Configure scanning, travel and tool behavior. Changes require a new test."
+	program.pressed.connect(_open_quick_behavior)
+	workshop_controls.add_child(program)
 	if verified:
 		var sell_copy := _button("Production order" if not career.production_order.is_empty() else "Sell a copy")
 		sell_copy.pressed.connect(func() -> void:
