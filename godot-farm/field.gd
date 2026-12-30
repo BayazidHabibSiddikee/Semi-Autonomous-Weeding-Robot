@@ -153,6 +153,13 @@ var plot_quick_requested := false
 var plot_quick_batch := false
 var manual_plot_selection := false
 var plot_hold_index := -1
+var task_swipe_pointer := -3
+var task_swipe_start := Vector2.ZERO
+var task_swipe_last := Vector2.ZERO
+var task_swipe_state := ""
+var task_swipe_indices: Array[int] = []
+var task_swipe_moved := false
+var task_swipe_root: Node3D
 var plot_hold_pointer := -1
 var plot_hold_started := 0
 var plot_caption_dirty := true
@@ -227,9 +234,9 @@ var tend_shortcut := false
 const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Build a workshop","Make a product","Sell your product","Open Studio","Test and deploy a rover"]
 const LESSON_HELP := [
 	"Tap Plant Tomato to prepare your first plot.",
-	"Tap Water plot to water the seeds.",
+	"Tap the water marker or Water plot. Drag across water markers to water several plots.",
 	"Advance the day to grow watered crops. Upkeep is paid when the day advances.",
-	"Harvest the ripe crop to store crates.",
+	"Tap a harvest marker to store crates. Drag across harvest markers to collect several plots.",
 	"Sell stored crates for coins after tax and expenses.",
 	"Select the next plot and expand when you have enough coins.",
 	"Place a produce workshop in the yard. Construction finishes over time.",
@@ -5615,6 +5622,8 @@ func _update_live_day_caption() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
 		live_focused = false
+		if task_swipe_pointer != -3:
+			_end_task_swipe(false)
 		if is_node_ready() and career.day_elapsed > 0:
 			career.save_game()
 	elif what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_APPLICATION_RESUMED:
@@ -5622,7 +5631,7 @@ func _notification(what: int) -> void:
 
 func _process(delta: float) -> void:
 	# Pause the farm clock during editing and while the app is in the background.
-	if live_focused and not is_instance_valid(overlay) and not is_instance_valid(build_tray) and build_kind.is_empty() and not driving and not farm_working and not layout_editing and not path_active and not decor_active and not plot_group_mode and pending_hint.is_empty():
+	if live_focused and task_swipe_pointer == -3 and not is_instance_valid(overlay) and not is_instance_valid(build_tray) and build_kind.is_empty() and not driving and not farm_working and not layout_editing and not path_active and not decor_active and not plot_group_mode and pending_hint.is_empty():
 		var previous: Array = career.plots.duplicate() if career.day_elapsed+minf(delta,0.25) >= Career.LIVE_DAY_SECONDS else []
 		var coins_before: int = career.coins
 		var crates_before: int = career.crates
@@ -7690,6 +7699,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 	if driving or farm_working or not pending_hint.is_empty() or is_instance_valid(overlay):
 		return
+	if event is InputEventScreenTouch and event.pressed and _begin_task_swipe(event.position,event.index):
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and event.button_index == MOUSE_BUTTON_LEFT and event.pressed and _begin_task_swipe(event.position,-2):
+		get_viewport().set_input_as_handled()
+		return
 	if camera_returning:
 		camera_returning = false
 		_apply_farm_camera()
@@ -7933,12 +7948,103 @@ func _task_badge_at_screen(screen: Vector2) -> int:
 			continue
 		var center := camera.unproject_position(world)
 		var edge := camera.unproject_position(world+camera.global_basis.x*0.30)
-		var radius := clampf(center.distance_to(edge),18.0,36.0)
+		# Give small phone billboards a finger-sized hit area. Pick the nearest
+		# marker when neighboring hit areas overlap.
+		var radius := clampf(center.distance_to(edge),30.0 if portrait else 18.0,42.0 if portrait else 36.0)
 		var d := center.distance_to(screen)
 		if d <= radius and d < distance:
 			best = index
 			distance = d
 	return best
+
+## Drag from a water or harvest marker to mark more tasks of the same kind.
+## Work is committed on release; starting on open ground still pans the farm.
+func _begin_task_swipe(screen: Vector2, pointer: int) -> bool:
+	if task_swipe_pointer != -3 or camera_returning or overview_active or layout_editing or plot_group_mode or not build_kind.is_empty() or _must_sell_crops() or career.can_level_up() or career.delivery_ready():
+		return false
+	if _project_tag_at_screen(screen) >= 0 or _product_badge_at_screen(screen) >= 0 or _building_task_at_screen(screen) >= 0:
+		return false
+	var index := _task_badge_at_screen(screen)
+	if index < 0:
+		return false
+	var state: String = career.plots[index]
+	var kind := 0 if state == "planted" else 1
+	# A fitted rover should handle its own work through its tested program.
+	if _can_rover_work(kind):
+		return false
+	task_swipe_pointer = pointer
+	task_swipe_start = screen
+	task_swipe_last = screen
+	task_swipe_state = state
+	task_swipe_indices = [index]
+	task_swipe_moved = false
+	return true
+
+func _mark_task_swipe(index: int) -> void:
+	if not is_instance_valid(task_swipe_root):
+		return
+	var at: Vector3 = PLOT_POS[index]
+	var tint := Models.material(Color("#75c8ed") if task_swipe_state == "planted" else Color("#edc45e"),0.8)
+	for side in [-1,1]:
+		Models.box(task_swipe_root,Vector3(2.72,0.025,0.06),at+Vector3(0,0.065,side*1.32),tint)
+		Models.box(task_swipe_root,Vector3(0.06,0.025,2.64),at+Vector3(side*1.38,0.065,0),tint)
+
+func _move_task_swipe(screen: Vector2) -> void:
+	if not task_swipe_moved and screen.distance_to(task_swipe_start) < 12.0:
+		return
+	if not task_swipe_moved:
+		task_swipe_moved = true
+		task_swipe_root = Node3D.new()
+		plot_selection_root.get_parent().add_child(task_swipe_root)
+		_mark_task_swipe(task_swipe_indices[0])
+	var steps := clampi(ceili(task_swipe_last.distance_to(screen)/12.0),1,32)
+	for step in range(1,steps+1):
+		var point := task_swipe_last.lerp(screen,float(step)/float(steps))
+		var index := _task_badge_at_screen(point)
+		if index >= 0 and career.plots[index] == task_swipe_state and not index in task_swipe_indices:
+			task_swipe_indices.append(index)
+			_mark_task_swipe(index)
+	task_swipe_last = screen
+
+func _end_task_swipe(commit: bool) -> void:
+	var indices := task_swipe_indices.duplicate()
+	var state := task_swipe_state
+	var moved := task_swipe_moved
+	task_swipe_pointer = -3
+	task_swipe_indices.clear()
+	task_swipe_state = ""
+	task_swipe_moved = false
+	if is_instance_valid(task_swipe_root):
+		task_swipe_root.hide()
+		task_swipe_root.queue_free()
+	task_swipe_root = null
+	if not commit or indices.is_empty() or driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
+		return
+	if not moved or indices.size() == 1:
+		if career.plots[indices[0]] == state:
+			_tap_plot(indices[0])
+		return
+	var previous: Array = career.plots.duplicate()
+	var old_coins: int = career.coins
+	var old_crates: int = career.crates
+	var count := 0
+	for index in indices:
+		if career.plots[index] != state:
+			continue
+		if state == "planted":
+			career.water(index)
+		else:
+			career.harvest(index)
+		count += 1
+	if count > 0:
+		_clear_yard_selection()
+		selected = indices.back()
+		manual_plot_selection = true
+		plot_quick_requested = false
+		plot_caption_dirty = true
+		career.save_game()
+		_refresh(("Watered" if state == "planted" else "Harvested") + " %d plots." % count)
+		_show_changes(previous,old_coins,old_crates)
 
 ## Construction captions are world controls too. Match their billboard position
 ## so a player can inspect a project without selecting its foundation first.
@@ -8315,13 +8421,13 @@ func _tap_plot(index: int) -> void:
 		return
 	if state == "planted" and career.building_level("irrigation") < 2:
 		if _can_rover_work(0):
-			_start_farm_work(0,index)
+			_start_farm_work(0,index,true)
 			return
 		_quick_field_work(index,true)
 		return
 	if state == "ripe":
 		if _can_rover_work(1):
-			_start_farm_work(1,index)
+			_start_farm_work(1,index,true)
 			return
 		_quick_field_work(index,false)
 		return
@@ -16690,6 +16796,32 @@ func _pan_camera_with_stick(stick: Vector2, delta: float) -> void:
 	_move_farm_focus((right*stick.x+down*stick.y)*delta*8.0*farm_zoom)
 
 func _input(event: InputEvent) -> void:
+	if task_swipe_pointer != -3:
+		if event.is_action_pressed("ui_cancel"):
+			_end_task_swipe(false)
+			get_viewport().set_input_as_handled()
+			return
+		if event is InputEventScreenDrag:
+			if event.index == task_swipe_pointer:
+				_move_task_swipe(event.position)
+			get_viewport().set_input_as_handled()
+			return
+		if event is InputEventScreenTouch:
+			if event.index == task_swipe_pointer and not event.pressed:
+				_move_task_swipe(event.position)
+				_end_task_swipe(true)
+			get_viewport().set_input_as_handled()
+			return
+		if event is InputEventMouseMotion and event.device != InputEvent.DEVICE_ID_EMULATION and task_swipe_pointer == -2:
+			_move_task_swipe(event.position)
+			get_viewport().set_input_as_handled()
+			return
+		if event is InputEventMouseButton:
+			if event.device != InputEvent.DEVICE_ID_EMULATION and task_swipe_pointer == -2 and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+				_move_task_swipe(event.position)
+				_end_task_swipe(true)
+			get_viewport().set_input_as_handled()
+			return
 	if is_instance_valid(build_tray):
 		if _handle_palette_drag(event):
 			get_viewport().set_input_as_handled()
@@ -16873,7 +17005,7 @@ func _route_to_plot(index: int, from: Vector3) -> Array[Vector3]:
 		Vector3(plot.x,ROVER_PARK.y,plot.z+1.48)
 	]
 
-func _start_farm_work(kind: int, index: int) -> void:
+func _start_farm_work(kind: int, index: int, single_plot: bool = false) -> void:
 	if kind < 0 or kind > 2 or index < 0 or index >= career.plots.size():
 		return
 	var expected := ["planted","ripe","empty"]
@@ -16909,7 +17041,7 @@ func _start_farm_work(kind: int, index: int) -> void:
 	work_targets = [index]
 	if kind == 2:
 		work_targets = career.planting_plan(index)
-	else:
+	elif not single_plot:
 		var wanted := "planted" if kind == 0 else "ripe"
 		for i in range(career.plots.size()):
 			if i != index and career.plots[i] == wanted:
