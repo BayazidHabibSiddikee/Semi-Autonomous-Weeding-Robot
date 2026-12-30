@@ -503,6 +503,7 @@ var catalog_hub_catalog := false
 var build_choice_kind := ""
 var build_choice_index := 0
 var build_choice_selected := ""
+var build_fittings_open := false
 var project_tags: Dictionary = {}
 var project_bars: Dictionary = {}
 var project_bar_track: QuadMesh
@@ -7575,6 +7576,7 @@ func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1, from_world
 		build_choice_kind = ""
 		build_choice_index = 0
 		build_choice_selected = ""
+		build_fittings_open = false
 	catalog_hub_catalog = false
 	catalog_focus = focus_slot
 	catalog_tools_open = false
@@ -7776,6 +7778,9 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 			tile.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 			tile.gui_input.connect(func(event: InputEvent) -> void:
 				if (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed) or (event is InputEventScreenTouch and not event.pressed):
+					if from_landing:
+						_select_build_choice(str(kind))
+						return
 					_quick_build_catalog(str(kind),slot,point)
 			)
 		var column: Container = HBoxContainer.new() if portrait and not from_landing else VBoxContainer.new()
@@ -7807,7 +7812,7 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 				info.add_child(_catalog_label("Owned · %d" % owned))
 		if not available:
 			info.add_child(_catalog_label("%d coins · Level %d" % [int(spec.cost),int(spec.level)]))
-		var build := _button(("Preview · %d" if from_landing else "Choose spot · %d") % int(spec.cost))
+		var build := _button(("View · %d" if from_landing else "Choose spot · %d") % int(spec.cost))
 		build.disabled = not previewable
 		build.tooltip_text = "Preview placement for %d coins" % int(spec.cost)
 		if career.level() < int(spec.level):
@@ -7823,6 +7828,9 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 			if first == null:
 				first = build
 		build.pressed.connect(func() -> void:
+			if from_landing:
+				_select_build_choice(str(kind))
+				return
 			_quick_build_catalog(str(kind),slot,point)
 		)
 		info.add_child(build)
@@ -7864,6 +7872,12 @@ func _catalog_build_position(slot: int) -> Vector2:
 	var preferred: Vector2 = career.yard_center(slot) if slot >= 0 else Vector2.ZERO
 	return career.available_yard_position(career.snap_yard(preferred),0)
 
+func _select_build_choice(kind: String) -> void:
+	build_choice_selected = kind
+	build_choice_kind = ""
+	catalog_hub_catalog = false
+	_fill_build_catalog()
+
 ## Preview the suggested spot before committing coins.
 func _quick_build_catalog(kind: String, slot: int, point: Vector2) -> void:
 	if not is_instance_valid(overlay) or not build_kind.is_empty():
@@ -7897,6 +7911,7 @@ func _fill_build_landing() -> void:
 		_fill_build_picker(true)
 	else:
 		overlay_body.add_child(_catalog_label("All open spots are occupied. Manage a building or expand the yard."))
+	_add_yard_tools()
 	var tools := HFlowContainer.new()
 	overlay_body.add_child(tools)
 	var design := _button("Design a building")
@@ -7991,38 +8006,25 @@ func _fill_build_choices() -> void:
 		var kind := _recommended_building()
 		if Career.BUILDINGS.has(build_choice_selected) and career.level() >= int(Career.BUILDINGS[build_choice_selected].level):
 			kind = build_choice_selected
-		if build_choice_kind != kind:
+		var new_choice := build_choice_kind != kind
+		if new_choice:
 			build_choice_kind = kind
 			build_choice_index = 0
+			build_fittings_open = false
 		var spec: Dictionary = Career.BUILDINGS[kind]
 		var point := _catalog_build_position(slot)
 		var recipes := _building_recipes(kind)
+		if new_choice:
+			var starter := _starter_build_plan(kind)
+			if not starter.modules.is_empty():
+				for i in range(recipes.size()):
+					if recipes[i].modules == starter.modules:
+						build_choice_index = i
+						break
 		build_choice_index = clampi(build_choice_index,0,recipes.size()-1)
 		var recipe: Dictionary = recipes[build_choice_index]
 		var plan := {"kind":kind,"modules":recipe.modules.duplicate(),"paint":"original","rotation":0}
 		var total: int = career.building_quote(kind,plan.modules)
-		# Choose the structure on the farm menu before choosing its fittings.
-		var structures := HFlowContainer.new()
-		overlay_body.add_child(structures)
-		for candidate in Career.BUILDINGS:
-			if career.level() < int(Career.BUILDINGS[candidate].level):
-				continue
-			var choose := _button(str(Career.BUILDINGS[candidate].name))
-			choose.name = "StructureChoice_" + str(candidate)
-			_compact_button(choose)
-			choose.icon = load("res://assets/build-%s.png" % candidate) as Texture2D
-			choose.add_theme_constant_override("icon_max_width",36)
-			choose.toggle_mode = true
-			choose.button_pressed = candidate == kind
-			choose.tooltip_text = str(Career.BUILDINGS[candidate].effect)
-			choose.pressed.connect(func() -> void:
-				build_choice_selected = str(candidate)
-				_fill_build_catalog()
-				var selected_choice := overlay_body.find_child("StructureChoice_" + str(candidate),true,false) as Button
-				if selected_choice != null:
-					selected_choice.grab_focus()
-			)
-			structures.add_child(choose)
 		var next_kind := ""
 		var next_level := 999
 		for candidate in Career.BUILDINGS:
@@ -8057,26 +8059,33 @@ func _fill_build_choices() -> void:
 		title.add_theme_color_override("font_color",Color("#203829"))
 		info.add_child(title)
 		info.add_child(_catalog_label(str(spec.effect)))
-		var designs := HFlowContainer.new()
-		designs.add_theme_constant_override("h_separation",6)
-		designs.add_theme_constant_override("v_separation",6)
-		overlay_body.add_child(designs)
-		for i in range(recipes.size()):
-			var option: Dictionary = recipes[i]
-			var pick := _button(str(option.name))
-			pick.name = "BuildChoice%d" % i
-			_compact_button(pick)
-			pick.toggle_mode = true
-			pick.button_pressed = i == build_choice_index
-			pick.tooltip_text = "%d coins" % career.building_quote(kind,option.modules)
-			pick.pressed.connect(func() -> void:
-				build_choice_index = i
-				_fill_build_catalog()
-				var selected_choice := overlay_body.find_child("BuildChoice%d" % i,true,false) as Button
-				if selected_choice != null:
-					selected_choice.grab_focus()
-			)
-			designs.add_child(pick)
+		var fittings := _button("Hide fittings" if build_fittings_open else "Choose fittings")
+		fittings.pressed.connect(func() -> void:
+			build_fittings_open = not build_fittings_open
+			_fill_build_catalog()
+		)
+		overlay_body.add_child(fittings)
+		if build_fittings_open:
+			var designs := HFlowContainer.new()
+			designs.add_theme_constant_override("h_separation",6)
+			designs.add_theme_constant_override("v_separation",6)
+			overlay_body.add_child(designs)
+			for i in range(recipes.size()):
+				var option: Dictionary = recipes[i]
+				var pick := _button(str(option.name))
+				pick.name = "BuildChoice%d" % i
+				_compact_button(pick)
+				pick.toggle_mode = true
+				pick.button_pressed = i == build_choice_index
+				pick.tooltip_text = "%d coins" % career.building_quote(kind,option.modules)
+				pick.pressed.connect(func() -> void:
+					build_choice_index = i
+					_fill_build_catalog()
+					var selected_choice := overlay_body.find_child("BuildChoice%d" % i,true,false) as Button
+					if selected_choice != null:
+						selected_choice.grab_focus()
+				)
+				designs.add_child(pick)
 		var effects: Array[String] = []
 		for module in plan.modules:
 			effects.append(str(Career.BUILD_MODULES[kind][module].effect))
@@ -8107,6 +8116,12 @@ func _fill_build_choices() -> void:
 		_fill_build_catalog()
 	)
 	overlay_body.add_child(browse)
+	if primary != null:
+		primary.grab_focus()
+	else:
+		browse.grab_focus()
+
+func _add_yard_tools() -> void:
 	var layouts := _button("Yard layouts · %d" % career.yard_layouts.size())
 	layouts.pressed.connect(func() -> void:
 		_close_workshop()
@@ -8121,10 +8136,6 @@ func _fill_build_choices() -> void:
 	decorate.tooltip_text = "Place flower planters, lamps and fences."
 	decorate.pressed.connect(_open_yard_decor)
 	overlay_body.add_child(decorate)
-	if primary != null:
-		primary.grab_focus()
-	else:
-		browse.grab_focus()
 
 func _builder_status() -> String:
 	return "Builders · %d/%d free" % [career.builders_available(),career.builder_capacity()]
@@ -11817,10 +11828,10 @@ func _fill_machine_hub() -> void:
 			_fill_workshop()
 		)
 		workshop_controls.add_child(options)
-		var hand_build := _button("Place parts by hand")
-		hand_build.pressed.connect(_begin_rover_assembly)
-		workshop_controls.add_child(hand_build)
 		if quick_kit_options:
+			var hand_build := _button("Place parts by hand")
+			hand_build.pressed.connect(_begin_rover_assembly)
+			workshop_controls.add_child(hand_build)
 			_add_kit_styles(workshop_controls)
 			_add_daily_work_control(workshop_controls)
 			workshop_controls.add_child(_catalog_label("%.0f kg · Frame load %.0f/%.0f kg" % [profile.mass,profile.payload,profile.capacity]))
@@ -12588,18 +12599,23 @@ func _fill_finished_machine(help: Label) -> void:
 	var matches: bool = deployed and career.deployment_matches()
 	var verified: bool = career.can_deploy()
 	var full: bool = not deployed and career.fleet_ids.size() >= Career.MAX_FLEET
+	var profile: Dictionary = career.rover_profile(career.assembly,career.controller)
+	var needs_behavior: bool = not career.valid_program()
 	if matches:
-		help.text = "This machine is working on the farm. You can also sell a copy."
+		help.text = "On the farm · Runs each day" if career.program.has("work") else "On the farm · Select a plot to send this rover"
 	elif verified:
 		help.text = "Test passed. Use this design on the farm or sell a copy."
+	elif needs_behavior:
+		help.text = "Choose how the rover moves and uses its tool before testing."
+	elif bool(profile.overloaded) or not bool(profile.stable):
+		help.text = "Adjust the parts to balance the rover before testing."
 	elif deployed:
 		help.text = "Test this draft, then update the farm machine. The previous version stays on the farm."
 	else:
 		help.text = "Run a drive test before using or selling this design."
-	_add_daily_work_control(workshop_controls)
-	var main := _button("Back to farm" if matches else (("Update farm machine" if deployed else "Use on farm") if verified else "Test machine"))
+	var main := _button("Back to farm" if matches else (("Update farm machine" if deployed else "Use on farm") if verified else ("Set behavior" if needs_behavior else "Test machine")))
 	main.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	main.disabled = (verified and full) or (not verified and (not career.valid_program() or bool(career.rover_profile(career.assembly,career.controller).overloaded)))
+	main.disabled = (verified and full) or (not verified and not needs_behavior and (bool(profile.overloaded) or not bool(profile.stable)))
 	main.pressed.connect(func() -> void:
 		if matches:
 			_close_workshop()
@@ -12609,11 +12625,32 @@ func _fill_finished_machine(help: Label) -> void:
 			_draw_rover_preview()
 			_close_workshop()
 			_refresh(note)
+		elif needs_behavior:
+			_open_quick_behavior()
 		else:
 			_close_workshop()
 			_start_drive()
 	)
 	workshop_controls.add_child(main)
+	if verified:
+		var sell_copy := _button("Production order" if not career.production_order.is_empty() else "Sell a copy")
+		sell_copy.pressed.connect(func() -> void:
+			sale_preview_index = -1
+			quick_sale = true
+			_fill_workshop()
+		)
+		workshop_controls.add_child(sell_copy)
+		if not career.production_order.is_empty():
+			workshop_controls.add_child(_catalog_label("%s sells when you advance the day." % career.production_order.name))
+	var edit := _button("Hide customization" if quick_options else "Customize rover")
+	edit.pressed.connect(func() -> void:
+		quick_options = not quick_options
+		_fill_workshop()
+	)
+	workshop_controls.add_child(edit)
+	if not quick_options:
+		return
+	_add_daily_work_control(workshop_controls)
 	var missing_tools := 0
 	for tool in quick_kit_extra_tools:
 		var fitted := false
@@ -12643,13 +12680,7 @@ func _fill_finished_machine(help: Label) -> void:
 	sensor_preview.pressed.connect(_open_sensor_preview)
 	workshop_controls.add_child(sensor_preview)
 	var behavior := _button("Set behavior")
-	behavior.pressed.connect(func() -> void:
-		program_from_quick = true
-		quick_builder = false
-		program_editing = true
-		program_advanced = false
-		_fill_workshop()
-	)
+	behavior.pressed.connect(_open_quick_behavior)
 	workshop_controls.add_child(behavior)
 	var tools := _button("Edit parts")
 	tools.pressed.connect(func() -> void:
@@ -12663,24 +12694,6 @@ func _fill_finished_machine(help: Label) -> void:
 	workshop_controls.add_child(tools)
 	if full and verified:
 		help.text = "All three farm spots are occupied. Remove a machine to add another."
-	if verified:
-		var sell_copy := _button("Production order" if not career.production_order.is_empty() else "Sell a copy")
-		sell_copy.pressed.connect(func() -> void:
-			sale_preview_index = -1
-			quick_sale = true
-			_fill_workshop()
-		)
-		workshop_controls.add_child(sell_copy)
-		if not career.production_order.is_empty():
-			workshop_controls.add_child(_catalog_label("%s sells when you advance the day." % career.production_order.name))
-	var edit := _button("Hide more options" if quick_options else "More options")
-	edit.pressed.connect(func() -> void:
-		quick_options = not quick_options
-		_fill_workshop()
-	)
-	workshop_controls.add_child(edit)
-	if not quick_options:
-		return
 	if verified and deployed:
 		var cost: int = career.duplicate_design_cost()
 		var copy := _button("Build another · %d coins" % cost)
@@ -12753,6 +12766,13 @@ func _fill_finished_machine(help: Label) -> void:
 		_fill_workshop()
 	)
 	workshop_controls.add_child(hub)
+
+func _open_quick_behavior() -> void:
+	program_from_quick = true
+	quick_builder = false
+	program_editing = true
+	program_advanced = false
+	_fill_workshop()
 
 ## Retask fitted tools directly; use the same price and farm snapshot rules as the part editor.
 func _fill_quick_tool_choices() -> void:
