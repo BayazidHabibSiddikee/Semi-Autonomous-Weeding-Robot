@@ -3110,16 +3110,21 @@ func save_yard_layout(slots: Array, title: String) -> String:
 	return save_yard_layout_design({"name":name_value,"items":items})
 
 ## Save a design made in the group editor or copied from the farm.
-func save_yard_layout_design(value: Dictionary) -> String:
+func save_yard_layout_design(value: Dictionary, replace_index: int = -1) -> String:
 	var layout := clean_yard_layout(value)
 	if layout.is_empty():
 		return "Enter a name and choose two or three valid buildings."
-	if yard_layouts.size() >= MAX_YARD_LAYOUTS:
+	if replace_index >= yard_layouts.size():
+		return "Layout no longer exists."
+	if replace_index < 0 and yard_layouts.size() >= MAX_YARD_LAYOUTS:
 		return "Layout library is full."
-	for existing in yard_layouts:
-		if str(existing.name).nocasecmp_to(str(layout.name)) == 0:
+	for index in range(yard_layouts.size()):
+		if index != replace_index and str(yard_layouts[index].name).nocasecmp_to(str(layout.name)) == 0:
 			return "A layout with that name already exists."
-	yard_layouts.append(layout)
+	if replace_index >= 0:
+		yard_layouts[replace_index] = layout
+	else:
+		yard_layouts.append(layout)
 	career_events["layout"] = true
 	return "Yard layout saved."
 

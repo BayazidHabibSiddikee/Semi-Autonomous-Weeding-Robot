@@ -50,6 +50,7 @@ const SensorView := preload("res://sensor_view.gd")
 const DriveStick := preload("res://drive_stick.gd")
 const FarmSoundCues := preload("res://farm_sound_cues.gd")
 const YardLayoutMap := preload("res://yard_layout_map.gd")
+const YardGroupMap := preload("res://yard_group_map.gd")
 const HUD_COIN := preload("res://assets/ui-coin.svg")
 const HUD_BUILD := preload("res://assets/ui-build.svg")
 const HUD_CREATE := preload("res://assets/ui-create.svg")
@@ -287,7 +288,10 @@ var yard_group_kinds: Array[String] = []
 var yard_group_parts: Array = []
 var yard_group_paints: Array[String] = []
 var yard_group_edit_index := 0
+var yard_group_saved_index := -1
 var yard_group_corner := false
+var yard_group_offsets: Array[Vector2] = []
+var yard_group_rotations: Array[int] = []
 var yard_share_open := false
 var yard_share_text := ""
 var yard_share_name := ""
@@ -14059,6 +14063,9 @@ func _fill_yard_layouts() -> void:
 		preview.tooltip_text = "Preview the complete layout in the yard"
 		preview.pressed.connect(_begin_yard_layout.bind(i))
 		row.add_child(preview)
+		var edit := _button("Edit")
+		edit.pressed.connect(_edit_yard_group.bind(i))
+		row.add_child(edit)
 		var share := _button("Share")
 		share.pressed.connect(_open_yard_share.bind(i))
 		row.add_child(share)
@@ -14095,7 +14102,10 @@ func _add_suggested_yard_groups() -> void:
 		yard_group_parts = [[],[]]
 		yard_group_paints.assign(["original","original"])
 		yard_group_edit_index = 0
+		yard_group_saved_index = -1
 		yard_group_corner = false
+		yard_group_offsets.assign([Vector2.ZERO,Vector2(2.5,0)])
+		yard_group_rotations.assign([0,0])
 		yard_layout_notice = ""
 		_fill_yard_layouts()
 	)
@@ -14132,16 +14142,38 @@ func _add_suggested_yard_groups() -> void:
 		detail.add_theme_font_size_override("font_size",14)
 		overlay_body.add_child(detail)
 
+## Open a saved group as a draft; changes are committed only on Update.
+func _edit_yard_group(index: int) -> void:
+	if index < 0 or index >= career.yard_layouts.size():
+		return
+	var layout: Dictionary = career.yard_layouts[index]
+	yard_group_kinds.clear()
+	yard_group_parts.clear()
+	yard_group_paints.clear()
+	yard_group_offsets.clear()
+	yard_group_rotations.clear()
+	for item in layout.items:
+		yard_group_kinds.append(str(item.kind))
+		yard_group_parts.append(item.modules.duplicate())
+		yard_group_paints.append(str(item.paint))
+		yard_group_offsets.append(Vector2(float(item.offset[0]),float(item.offset[1])))
+		yard_group_rotations.append(int(item.rotation))
+	yard_group_name = str(layout.name)
+	yard_group_saved_index = index
+	yard_group_edit_index = 0
+	yard_group_corner = false
+	yard_group_open = true
+	yard_layout_notice = ""
+	_fill_yard_layouts()
+
 ## Compose a group before owning any of its buildings. The preview and save
 ## paths use the same layout format as copies made from the farm.
 func _yard_group_design() -> Dictionary:
 	var items: Array = []
 	for i in range(yard_group_kinds.size()):
 		var kind := yard_group_kinds[i]
-		var offset := Vector2(float(i)*2.5,0)
-		if i == 2 and yard_group_corner:
-			offset = Vector2(0,-2.5)
-		items.append({"kind":kind,"offset":[offset.x,offset.y],"rotation":0,"modules":yard_group_parts[i].duplicate(),"paint":yard_group_paints[i],"name":""})
+		var offset := yard_group_offsets[i]
+		items.append({"kind":kind,"offset":[offset.x,offset.y],"rotation":yard_group_rotations[i],"modules":yard_group_parts[i].duplicate(),"paint":yard_group_paints[i],"name":""})
 	return {"name":yard_group_name,"items":items}
 
 func _cycle_yard_group_kind(index: int, direction: int) -> void:
@@ -14165,6 +14197,40 @@ func _refresh_yard_group() -> void:
 	if is_instance_valid(scroll):
 		scroll.scroll_vertical = previous
 
+func _yard_group_position_valid(index: int, point: Vector2, rotation: int) -> bool:
+	if absf(point.x) > 9 or absf(point.y) > 5 or point.length() > 10:
+		return false
+	var half: Vector2 = career.yard_half_size(rotation)
+	for i in range(yard_group_offsets.size()):
+		if i == index:
+			continue
+		var delta := point-yard_group_offsets[i]
+		var other: Vector2 = career.yard_half_size(yard_group_rotations[i])
+		if absf(delta.x) < half.x+other.x+0.12 and absf(delta.y) < half.y+other.y+0.12:
+			return false
+	return true
+
+func _select_yard_group_member(index: int) -> void:
+	yard_group_edit_index = index
+	_refresh_yard_group()
+
+func _move_yard_group_member(index: int, offset: Vector2) -> void:
+	if index > 0 and index < yard_group_offsets.size() and _yard_group_position_valid(index,offset,yard_group_rotations[index]):
+		yard_group_offsets[index] = offset
+		yard_group_edit_index = index
+		_refresh_yard_group()
+
+func _rotate_yard_group_member(index: int) -> void:
+	if index <= 0:
+		return
+	var rotation := (yard_group_rotations[index]+1)%4
+	if _yard_group_position_valid(index,yard_group_offsets[index],rotation):
+		yard_group_rotations[index] = rotation
+		yard_layout_notice = ""
+	else:
+		yard_layout_notice = "Move this building farther away before rotating."
+	_refresh_yard_group()
+
 func _fill_yard_group_design() -> void:
 	var back := _button("‹ Groups")
 	back.pressed.connect(func() -> void:
@@ -14184,6 +14250,17 @@ func _fill_yard_group_design() -> void:
 	title.max_length = 24
 	title.text_changed.connect(func(value: String) -> void: yard_group_name = value)
 	overlay_body.add_child(title)
+	var map_items: Array = []
+	for i in range(yard_group_kinds.size()):
+		map_items.append({"kind":yard_group_kinds[i],"offset":yard_group_offsets[i],"half":career.yard_half_size(yard_group_rotations[i]),"rotation":yard_group_rotations[i]})
+	var map := YardGroupMap.new()
+	map.custom_minimum_size.y = 170 if portrait else 210
+	map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map.configure(map_items,yard_group_edit_index)
+	map.member_selected.connect(_select_yard_group_member)
+	map.member_moved.connect(_move_yard_group_member)
+	overlay_body.add_child(map)
+	overlay_body.add_child(_catalog_label("Drag buildings 2 and 3 to arrange the group."))
 	for i in range(yard_group_kinds.size()):
 		var kind := yard_group_kinds[i]
 		var row := HBoxContainer.new()
@@ -14212,6 +14289,10 @@ func _fill_yard_group_design() -> void:
 		next.pressed.connect(_cycle_yard_group_kind.bind(i,1))
 		row.add_child(next)
 		if yard_group_edit_index == i:
+			if i > 0:
+				var rotate := _button("Rotate · %d°" % (yard_group_rotations[i]*90))
+				rotate.pressed.connect(_rotate_yard_group_member.bind(i))
+				overlay_body.add_child(rotate)
 			_fill_yard_group_fittings(i,kind)
 	var count := _button("Add third building" if yard_group_kinds.size() == 2 else "Remove third building")
 	count.pressed.connect(func() -> void:
@@ -14219,11 +14300,19 @@ func _fill_yard_group_design() -> void:
 			yard_group_kinds.append("workshop")
 			yard_group_parts.append([])
 			yard_group_paints.append("original")
+			yard_group_offsets.append(Vector2(5,0))
+			yard_group_rotations.append(0)
+			for candidate in [Vector2(5,0),Vector2(0,-2.5),Vector2(-2.5,0),Vector2(0,2.5),Vector2(2.5,-2.5)]:
+				if _yard_group_position_valid(2,candidate,0):
+					yard_group_offsets[2] = candidate
+					break
 			yard_group_edit_index = 2
 		else:
 			yard_group_kinds.pop_back()
 			yard_group_parts.pop_back()
 			yard_group_paints.pop_back()
+			yard_group_offsets.pop_back()
+			yard_group_rotations.pop_back()
 			yard_group_edit_index = mini(yard_group_edit_index,1)
 		_refresh_yard_group()
 	)
@@ -14232,6 +14321,8 @@ func _fill_yard_group_design() -> void:
 		var shape := _button("Arrange: corner" if yard_group_corner else "Arrange: row")
 		shape.pressed.connect(func() -> void:
 			yard_group_corner = not yard_group_corner
+			yard_group_offsets[1] = Vector2(2.5,0)
+			yard_group_offsets[2] = Vector2(0,-2.5) if yard_group_corner else Vector2(5,0)
 			_refresh_yard_group()
 		)
 		overlay_body.add_child(shape)
@@ -14249,10 +14340,10 @@ func _fill_yard_group_design() -> void:
 			_preview_yard_layout(_yard_group_design())
 	)
 	overlay_body.add_child(preview)
-	var save := _button("Save group design")
-	save.disabled = career.yard_layouts.size() >= Career.MAX_YARD_LAYOUTS
+	var save := _button("Update group design" if yard_group_saved_index >= 0 else "Save group design")
+	save.disabled = yard_group_saved_index < 0 and career.yard_layouts.size() >= Career.MAX_YARD_LAYOUTS
 	save.pressed.connect(func() -> void:
-		var note: String = career.save_yard_layout_design(_yard_group_design())
+		var note: String = career.save_yard_layout_design(_yard_group_design(),yard_group_saved_index)
 		yard_layout_notice = note
 		if note == "Yard layout saved.":
 			career.save_game()
