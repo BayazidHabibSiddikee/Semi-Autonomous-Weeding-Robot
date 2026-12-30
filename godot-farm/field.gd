@@ -88,6 +88,7 @@ var tray_build_choice := ""
 var tray_design_index := 0
 var build_tray: Control
 var build_tray_panel: PanelContainer
+var tray_preview_model: Node3D
 var tray_can_place := false
 var tray_camera_touches: Dictionary = {}
 var tray_camera_start := Vector2.ZERO
@@ -9316,6 +9317,56 @@ func _fill_mobile_build_tray(column: Container) -> void:
 	if tray_build_choice.is_empty():
 		tray_build_choice = _recommended_building()
 	_fill_mobile_build_choices(content)
+	_update_tray_build_preview(true)
+
+## Show the selected design at a clear yard position before placement begins.
+func _update_tray_build_preview(reveal: bool = false) -> void:
+	_clear_tray_build_preview()
+	if not portrait or not tray_can_place or not Career.BUILDINGS.has(tray_build_choice):
+		return
+	var kind := tray_build_choice
+	var slot := _first_free_build_slot()
+	if slot < 0 or career.level() < int(Career.BUILDINGS[kind].level):
+		return
+	var point := career.available_yard_position(career.yard_center(slot),0)
+	if selected_yard_slot >= 0 and career.yard_position_valid(_selected_yard_point(),0):
+		point = _selected_yard_point()
+	elif selected_yard_slot < 0:
+		var partner := career.yard_link_partner(kind)
+		if not partner.is_empty() and career.building_level(partner) > 0 and career.yard_link_neighbor(kind,point) < 0:
+			var linked: Variant = career.linked_yard_position(kind,0,-1,point)
+			if linked is Vector2:
+				point = linked
+	if not career.yard_position_valid(point,0):
+		return
+	var plan := _starter_build_plan(kind)
+	tray_preview_model = Buildings.create(kind,str(plan.paint))
+	_add_build_fittings(tray_preview_model,{"kind":kind,"modules":plan.modules})
+	tray_preview_model.position = _yard_world(point)+Vector3.UP*0.025
+	placement_root.add_child(tray_preview_model)
+	_yard_marker(tray_preview_model,Vector3.ZERO,"selected",false)
+	var tag := Label3D.new()
+	tag.text = "Preview"
+	tag.font_size = 26
+	tag.pixel_size = 0.007
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.modulate = Color("#fff1c6")
+	tag.outline_size = 7
+	tag.position.y = 2.0
+	tray_preview_model.add_child(tag)
+	if reveal and is_instance_valid(camera):
+		var screen := camera.unproject_position(_yard_world(point))
+		var size := get_viewport().get_visible_rect().size
+		if screen.x < size.x*0.12 or screen.x > size.x*0.88 or screen.y < 110 or screen.y > size.y*0.60:
+			var under: Variant = _ground_at(Vector2(size.x*0.5,size.y*0.38))
+			if under is Vector3:
+				_move_farm_focus(_yard_world(point)-Vector3(under))
+
+func _clear_tray_build_preview() -> void:
+	if is_instance_valid(tray_preview_model):
+		tray_preview_model.hide()
+		tray_preview_model.queue_free()
+	tray_preview_model = null
 
 func _fill_mobile_build_choices(content: Container) -> void:
 	_clear(content)
@@ -9386,6 +9437,7 @@ func _select_mobile_build_choice(kind: String, content: Container) -> void:
 	if kind == tray_build_choice or not is_instance_valid(content):
 		return
 	tray_build_choice = kind
+	_update_tray_build_preview()
 	_fill_mobile_build_choices.call_deferred(content)
 
 func _pending_build_slots() -> Array[int]:
@@ -9458,6 +9510,7 @@ func _open_build_projects() -> void:
 		actions.add_child(find)
 
 func _close_build_tray() -> void:
+	_clear_tray_build_preview()
 	if is_instance_valid(build_tray):
 		build_tray.hide()
 		build_tray.queue_free()
