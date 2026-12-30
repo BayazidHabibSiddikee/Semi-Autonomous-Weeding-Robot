@@ -284,7 +284,9 @@ var yard_layout_list_open := false
 var yard_group_open := false
 var yard_group_name := "My group"
 var yard_group_kinds: Array[String] = []
-var yard_group_fitted: Array[bool] = []
+var yard_group_parts: Array = []
+var yard_group_paints: Array[String] = []
+var yard_group_edit_index := 0
 var yard_group_corner := false
 var yard_share_open := false
 var yard_share_text := ""
@@ -14090,7 +14092,9 @@ func _add_suggested_yard_groups() -> void:
 		yard_group_open = true
 		yard_group_name = "My group"
 		yard_group_kinds.assign(["workshop","workshop"])
-		yard_group_fitted.assign([false,false])
+		yard_group_parts = [[],[]]
+		yard_group_paints.assign(["original","original"])
+		yard_group_edit_index = 0
 		yard_group_corner = false
 		yard_layout_notice = ""
 		_fill_yard_layouts()
@@ -14137,8 +14141,7 @@ func _yard_group_design() -> Dictionary:
 		var offset := Vector2(float(i)*2.5,0)
 		if i == 2 and yard_group_corner:
 			offset = Vector2(0,-2.5)
-		var parts: Array = _building_setups(kind)[1].parts.duplicate() if yard_group_fitted[i] else []
-		items.append({"kind":kind,"offset":[offset.x,offset.y],"rotation":0,"modules":parts,"paint":"original","name":""})
+		items.append({"kind":kind,"offset":[offset.x,offset.y],"rotation":0,"modules":yard_group_parts[i].duplicate(),"paint":yard_group_paints[i],"name":""})
 	return {"name":yard_group_name,"items":items}
 
 func _cycle_yard_group_kind(index: int, direction: int) -> void:
@@ -14149,8 +14152,18 @@ func _cycle_yard_group_kind(index: int, direction: int) -> void:
 	if unlocked.is_empty():
 		return
 	yard_group_kinds[index] = unlocked[posmod(unlocked.find(yard_group_kinds[index])+direction,unlocked.size())]
-	yard_group_fitted[index] = false
+	yard_group_parts[index] = []
+	yard_group_edit_index = index
+	_refresh_yard_group()
+
+## Keep the selected member in view as its controls are rebuilt.
+func _refresh_yard_group() -> void:
+	var scroll := overlay_body.get_parent() as ScrollContainer
+	var previous := scroll.scroll_vertical if is_instance_valid(scroll) else 0
 	_fill_yard_layouts()
+	await get_tree().process_frame
+	if is_instance_valid(scroll):
+		scroll.scroll_vertical = previous
 
 func _fill_yard_group_design() -> void:
 	var back := _button("‹ Groups")
@@ -14185,37 +14198,41 @@ func _fill_yard_group_design() -> void:
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		picture.custom_minimum_size = Vector2(54,54)
 		row.add_child(picture)
-		var label := _catalog_label("%d · %s" % [i+1,Career.BUILDINGS[kind].name])
-		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(label)
+		var select := _button("%d · %s" % [i+1,Career.BUILDINGS[kind].name])
+		select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if yard_group_edit_index == i:
+			select.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+		select.pressed.connect(func() -> void:
+			yard_group_edit_index = i
+			_refresh_yard_group()
+		)
+		row.add_child(select)
 		var next := _button("›")
 		_compact_button(next)
 		next.pressed.connect(_cycle_yard_group_kind.bind(i,1))
 		row.add_child(next)
-		var fitted := CheckButton.new()
-		fitted.text = "Add suggested fittings"
-		fitted.button_pressed = yard_group_fitted[i]
-		fitted.toggled.connect(func(enabled: bool) -> void:
-			yard_group_fitted[i] = enabled
-			_fill_yard_layouts()
-		)
-		overlay_body.add_child(fitted)
+		if yard_group_edit_index == i:
+			_fill_yard_group_fittings(i,kind)
 	var count := _button("Add third building" if yard_group_kinds.size() == 2 else "Remove third building")
 	count.pressed.connect(func() -> void:
 		if yard_group_kinds.size() == 2:
 			yard_group_kinds.append("workshop")
-			yard_group_fitted.append(false)
+			yard_group_parts.append([])
+			yard_group_paints.append("original")
+			yard_group_edit_index = 2
 		else:
 			yard_group_kinds.pop_back()
-			yard_group_fitted.pop_back()
-		_fill_yard_layouts()
+			yard_group_parts.pop_back()
+			yard_group_paints.pop_back()
+			yard_group_edit_index = mini(yard_group_edit_index,1)
+		_refresh_yard_group()
 	)
 	overlay_body.add_child(count)
 	if yard_group_kinds.size() == 3:
 		var shape := _button("Arrange: corner" if yard_group_corner else "Arrange: row")
 		shape.pressed.connect(func() -> void:
 			yard_group_corner = not yard_group_corner
-			_fill_yard_layouts()
+			_refresh_yard_group()
 		)
 		overlay_body.add_child(shape)
 	var design := _yard_group_design()
@@ -14243,6 +14260,51 @@ func _fill_yard_group_design() -> void:
 		_fill_yard_layouts()
 	)
 	overlay_body.add_child(save)
+
+## Edit one member at a time to keep the group screen usable on phones.
+func _fill_yard_group_fittings(index: int, kind: String) -> void:
+	var parts: Array = yard_group_parts[index]
+	var limit: int = career.build_module_limit(kind)
+	overlay_body.add_child(_catalog_label("Fittings · %d/%d" % [parts.size(),limit]))
+	var fittings := HFlowContainer.new()
+	overlay_body.add_child(fittings)
+	for fitting in Career.BUILD_MODULES[kind]:
+		var part: Dictionary = Career.BUILD_MODULES[kind][fitting]
+		var fitted: bool = fitting in parts
+		var toggle := _button("✓ %s" % part.name if fitted else "+ %s · %d" % [part.name,int(part.cost)])
+		_compact_button(toggle)
+		_fitting_icon(toggle,str(fitting))
+		toggle.tooltip_text = str(part.effect)
+		toggle.disabled = not fitted and parts.size() >= limit
+		if fitted:
+			toggle.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+		toggle.pressed.connect(func() -> void:
+			if str(fitting) in parts:
+				parts.erase(str(fitting))
+			elif parts.size() < limit:
+				parts.append(str(fitting))
+			_refresh_yard_group()
+		)
+		fittings.add_child(toggle)
+	var impact := _catalog_label(career.building_design_impact(kind,parts))
+	impact.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	overlay_body.add_child(impact)
+	overlay_body.add_child(_catalog_label("Paint"))
+	var paints := HFlowContainer.new()
+	overlay_body.add_child(paints)
+	for paint in ["original"] + Career.PAINTS:
+		var swatch := _button(str(paint).capitalize())
+		_compact_button(swatch)
+		var style := _style(Color(str(RoverParts.PAINT_COLORS[paint])).lerp(Color.WHITE,0.55) if paint != "original" else Color("#e5e9d6"),10)
+		if yard_group_paints[index] == paint:
+			style.border_color = Color("#765b23")
+			style.set_border_width_all(3)
+		swatch.add_theme_stylebox_override("normal",style)
+		swatch.pressed.connect(func() -> void:
+			yard_group_paints[index] = str(paint)
+			_refresh_yard_group()
+		)
+		paints.add_child(swatch)
 
 func _toggle_yard_layout_slot(slot: int) -> void:
 	var index := career.slot_building(slot)
