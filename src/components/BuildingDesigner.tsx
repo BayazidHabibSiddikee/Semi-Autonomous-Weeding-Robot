@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BUILDINGS, BUILD_EFFECTS, type BuildingKind } from '../game/sharedFarm';
+import { BUILDINGS, BUILD_EFFECTS, buildingImpact, type FarmCareer, type BuildingKind } from '../game/sharedFarm';
 import { BUILD_MODULES, buildPartLimit, type BuildPlan } from '../game/buildingCatalog';
 import { useFarmText } from '../i18n/farmText';
 import BuildingArt from './BuildingArt';
@@ -18,9 +18,9 @@ function starterDraft(kind:BuildingKind):Draft {
 }
 
 /** Choose a purpose, then assemble a building before choosing its yard position. */
-export default function BuildingDesigner({kinds,coins,farmLevel,suggested,suggestionReason,initialKind,initialPlan,disabled,onBack,onPlace,onChooseKind,onSavePlan,plans=[]}: {
+export default function BuildingDesigner({kinds,coins,farmLevel,suggested,suggestionReason,initialKind,initialPlan,career,disabled,onBack,onPlace,onChooseKind,onSavePlan,plans=[]}: {
   kinds:BuildingKind[];coins:number;farmLevel:number;suggested?:BuildingKind;suggestionReason?:string;disabled:boolean;
-  initialKind?:BuildingKind;initialPlan?:BuildPlan;onBack?:()=>void;
+  initialKind?:BuildingKind;initialPlan?:BuildPlan;career?:FarmCareer;onBack?:()=>void;
   onPlace:(draft:Draft,name:string)=>void;
   onChooseKind?:(kind:BuildingKind)=>void;
   onSavePlan?:(plan:BuildPlan,replace?:number)=>boolean; plans?:BuildPlan[];
@@ -108,6 +108,10 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
           onChange={modules=>setDraft(d=>d?{...d,modules}:d)}/>
       </div>
     </section>
+    {career && <div role="status" className="rounded-xl bg-[#dce8bc] p-3 text-sm">
+      <strong>{ft('Farm impact')}</strong>
+      <p>{buildingImpact(career,draft.kind,draft.modules).join(' · ') || ft('No additional fitting bonuses')}</p>
+    </div>}
     <details className="rounded-xl bg-[#e0e8c8] p-3">
       <summary className="cursor-pointer font-bold">{ft('Building finish')}</summary>
       <div className="mt-3 grid gap-3">

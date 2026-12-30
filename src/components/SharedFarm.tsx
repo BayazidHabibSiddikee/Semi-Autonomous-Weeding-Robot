@@ -37,7 +37,7 @@ import { FarmGamepadNavigator } from './FarmGamepadNavigator';
 import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, yardPositions, nearestYard, nextYardSpot, linkedYard, snapYard, snapClearYard, yardPartnerNeighbor, yardPartnerKind, fieldServiceRoutes, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
-import { applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS, regionRates, canChooseRegion, careerStep, CAREER_STEPS,
+import { buildingImpact, applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS, regionRates, canChooseRegion, careerStep, CAREER_STEPS,
   readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, tendQuote, roverCanWork, roverWorkQuote, farmExpenses, landUnits, matchesBlendRequest, blendRequestSale,
   type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
@@ -1525,6 +1525,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
                 onToggle={togglePlacementFitting}/>
                 </div>
               </details>
+              <div role="status" className="rounded-xl bg-[#dce8bc] p-3 text-sm">
+                <strong>{ft('Farm impact')}</strong>
+                <p>{buildingImpact(c,placement.kind,placement.modules).join(' · ') || ft('No additional fitting bonuses')}</p>
+              </div>
               <BuildingMounts kind={placement.kind} parts={placement.modules} disabled={save.conflict || !save.available}
                 onChange={modules=>updatePlacementDesign({modules})}/>
               <details>
@@ -1883,11 +1887,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           onDone={()=>{setSheet(null);setNotice('');}}
           onSeeds={()=>{setNotice('');setSheet('seeds');}}
           onBuildWorkshop={()=>{setBuildingSlot(null);setNotice('');setSheet('workshop');}}/>}
-        {sheet==='target' && <BuildingDesigner key={buildTarget+(editingPlan?.name??'')} kinds={[buildTarget]} initialKind={buildTarget} initialPlan={editingPlan??undefined}
+        {sheet==='target' && <BuildingDesigner key={buildTarget+(editingPlan?.name??'')} kinds={[buildTarget]} initialKind={buildTarget} initialPlan={editingPlan??undefined} career={c}
           coins={c.coins} farmLevel={level(c)} disabled={save.conflict || !save.available}
           plans={c.build_plans} onSavePlan={(plan,replace)=>act({type:'planSave',plan,replace})}
           onBack={()=>setSheet(buildPoint?null:'build')} onPlace={(draft,name)=>beginPlacement(draft,name)}/>}
-        {sheet==='workshop' && <BuildingDesigner kinds={['workshop']} initialKind="workshop"
+        {sheet==='workshop' && <BuildingDesigner kinds={['workshop']} initialKind="workshop" career={c}
           coins={c.coins} farmLevel={level(c)} disabled={save.conflict || !save.available}
           plans={c.build_plans} onSavePlan={(plan,replace)=>act({type:'planSave',plan,replace})}
           onBack={()=>setSheet('blends')} onPlace={(draft,name)=>beginPlacement(draft,name)}/>}
@@ -2084,6 +2088,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </>}
         </div>}
         {sheet==='customize' && selectedBuilding && editDraft?.slot===selectedBuilding.slot && <div className="grid gap-3">
+          <div role="status" className="rounded-xl bg-[#dce8bc] p-3 text-sm">
+            <strong>{ft('Farm impact')}</strong>
+            <p>{buildingImpact(c,selectedBuilding.kind,editDraft.modules,selectedBuilding.slot)
+              .join(' · ') || ft('No additional fitting bonuses')}</p>
+          </div>
           <BuildingOptions kind={selectedBuilding.kind} paint={editDraft.paint}
             parts={editDraft.modules}
             coins={c.coins} editing disabled={save.conflict || !save.available || (selectedBuilding.days_left??0)>0}

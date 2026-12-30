@@ -173,13 +173,13 @@ export function seedQuote(c:FarmCareer,index:number,crop=cropForPlot(c,index)) {
   return rule && Number.isInteger(index) && index>=0 && index<rules.yield_units.length
     ? {cost:rule.seed*rules.yield_units[index],days:rule.days,level:rule.level} : null;
 }
-export function upkeep(c: FarmCareer): number {
+export function upkeep(c: FarmCareer, routes=fieldServiceRoutes(c.buildings)): number {
   const rate = rules.regions[REGIONS.indexOf(c.region)];
   const base = (rate.daily + (c.day % 30 === 0 ? rate.monthly : 0)) * landUnits(c);
   const stations = Math.max(0, c.buildings.filter(b => b.kind === 'irrigation' && b.level > 0).length - 1);
   const solar = c.buildings.filter(b => b.level > 0 && b.modules?.includes('solar')).length;
   return Math.max(1, Math.min(base - solar, Math.ceil(base * (1 - Math.min(.8, .1 * stations + .08 * solar))))
-    - fieldServiceRoutes(c.buildings));
+    - routes);
 }
 export const weather = (c: FarmCareer, day = c.day) => rules.weather[REGIONS.indexOf(c.region)][(day - 1) % 7];
 
@@ -448,6 +448,38 @@ export function roverWorkQuote(c:FarmCareer,id:number,work:FarmWork,selected?:nu
   return {indices,seedCost,fuelCost,seconds:Math.ceil(seconds*indices.length),
     reason:indices.length?'':'No affordable plots are ready for this rover.'};
 }
+/** Compare a finished design with the current farm using the same rules as play. */
+export function buildingImpact(c:FarmCareer,kind:BuildingKind,modules:string[],slot?:number):string[] {
+  if(!validModules(kind,modules)) return [];
+  const current=slot===undefined?undefined:c.buildings.find(b=>b.slot===slot);
+  const design:Building={kind,slot:slot??-1,rotation:current?.rotation??0,position:current?.position,level:current?.level||1,paint:'original',modules};
+  const next={...c,buildings:[...c.buildings.filter(b=>b!==current),design]};
+  const harvestBonus=(farm:FarmCareer)=>{
+    const active=farm.buildings.filter(b=>b.level>0);
+    const sheds=active.filter(b=>b.kind==='harvest');
+    const parts=active.flatMap(b=>b.modules??[]).filter(m=>m==='tank'||m==='conveyor').length;
+    return Number(sheds.some(b=>b.level>=3))+Math.max(0,sheds.length-1)+Math.min(3,parts);
+  };
+  const effects:string[]=[];
+  const harvest=harvestBonus(next)-harvestBonus(c);
+  if(harvest) effects.push(`${harvest>0?'+':''}${harvest} crate per harvested plot`);
+  const sale=Math.round((saleBonus(next)-saleBonus(c))*100);
+  if(sale) effects.push(`${sale>0?'+':''}${sale}% crop sale price`);
+  // A new building has no yard position yet, so route savings are not included.
+  const saving=upkeep(c)-upkeep(next,slot===undefined?fieldServiceRoutes(c.buildings):fieldServiceRoutes(next.buildings));
+  if(saving>0) effects.push(`Save ${saving} coins on today's upkeep`);
+  if(saving<0) effects.push(`Upkeep increases by ${-saving} coins today`);
+  if(modules.includes('mixer') && !c.buildings.some(b=>b!==current && b.level>0 && b.modules?.includes('mixer')))
+    effects.push('25% less blend processing time');
+  if(modules.includes('packer') && !c.buildings.some(b=>b!==current && b.level>0 && b.modules?.includes('packer')))
+    effects.push('Save 2 coins per branded batch');
+  for(const [part,description] of [['mixer','Blend processing speed bonus removed'],['packer','Branded packaging discount removed']]) {
+    if(current?.modules?.includes(part) && !modules.includes(part) &&
+      !next.buildings.some(b=>b.level>0 && b.modules?.includes(part))) effects.push(description);
+  }
+  return effects;
+}
+
 export function buildingEditQuote(c: FarmCareer, slot: number, modules: string[], paint: string) {
   const b=c.buildings.find(x=>x.slot===slot);
   if(!b || b.level<1 || (b.days_left??0)>0 || !validModules(b.kind,modules) || !validBuildPaint(paint)) return null;
