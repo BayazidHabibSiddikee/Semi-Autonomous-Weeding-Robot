@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import barnArt from '../assets/farm-barn.webp';
 import treeArt from '../assets/flora-tree.webp';
 import shrubArt from '../assets/flora-shrub.webp';
@@ -256,7 +256,8 @@ function Tree({x,y,scale=1}: {x:number;y:number;scale?:number}) {
   </g>;
 }
 type BrushSelection={work:FarmWork;indices:number[]};
-type MapFeedback={serial:number;plots:{index:number;label:string}[];buildings:{slot:number;label:string}[]};
+type MapFeedback={serial:number;plots:{index:number;label:string}[];buildings:{slot:number;label:string}[];
+  reward?:{coins:number;plot:number;slot?:number}};
 type BuildingQuick='water'|'harvest'|'sell'|'collect';
 function buildingQuick(b:FarmCareer['buildings'][number],career:FarmCareer):BuildingQuick|null {
   if(b.level<1 || (b.days_left??0)>0) return null;
@@ -275,6 +276,22 @@ function MapPop({x,y,label}:{x:number;y:number;label:string}) {
       <text y="1" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#283a2a">{label}</text>
       <path d="M-15 -17l-3-4 M0 -20v-5 M15 -17l3-4" stroke="#fff0b1" strokeWidth="2" strokeLinecap="round"/>
     </g>
+  </g>;
+}
+function MapParticles({x,y,coins=false,crop=0}:{x:number;y:number;coins?:boolean;crop?:number}) {
+  return <g transform={`translate(${x} ${y})`} pointerEvents="none" aria-hidden="true">
+    {Array.from({length:6},(_,i)=>{
+      const dx=(i-2.5)*(coins?12:10),dy=-18-(i%3)*10;
+      const style={'--farm-dx':`${dx}px`,'--farm-dy':`${dy}px`,'--farm-delay':`${i*22}ms`} as CSSProperties;
+      return <g key={i} className="farm-particle" style={style}>
+        {coins?<><circle r="5" fill="#edc45e" stroke="#76572d" strokeWidth="1.4"/>
+          <path d="M0 -3 V3 M-2 -1 L2 1" stroke="#a57931" strokeWidth="1.1"/></>:
+          crop===0?<><circle r="4.5" fill="#d65c3f" stroke="#87432d" strokeWidth="1"/>
+            <path d="M-3 -3 L0 -1 3 -3 M0 -1 V-5" fill="none" stroke="#5d823d" strokeWidth="1.4"/></>:
+          crop===1?<path d="M-5 0 Q-3 -5 1 -4 Q6 -3 4 1 Q1 6 -3 3Z" fill="#81ad4d" stroke="#4d7736" strokeWidth="1"/>:
+          <ellipse rx="2.5" ry="5" transform={`rotate(${i*35-70})`} fill="#dcb858" stroke="#92743a" strokeWidth="1"/>}
+      </g>;
+    })}
   </g>;
 }
 function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot,selectedYard,previewUpgrade,onPlot,onPlotWork,workDisabled,onBuilding,onBuildingQuick,onRover,onMoveBuilding,onYard,onSeeds,placement,onPlacementPoint,brush,brushPan,onBrushPlot,feedback}: {career:FarmCareer;selected:number;showPlotSelection:boolean;guiding:boolean;selectedBuildingSlot:number|null;selectedYard?:YardPoint|null;previewUpgrade:boolean;onSeeds:()=>void;
@@ -699,13 +716,21 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
     })()}
     {!placement && feedback && <g key={feedback.serial} pointerEvents="none" aria-hidden="true">
       {feedback.plots.map(({index,label})=>{const [x,y]=plotPosition(index);
-        return <MapPop key={`plot-${index}`} x={x} y={y-25} label={ft(label)}/>;})}
+        return <g key={`plot-${index}`}>
+          {label==='Harvested' && <MapParticles x={x} y={y} crop={career.plot_crops[index]}/>}
+          <MapPop x={x} y={y-25} label={ft(label)}/>
+        </g>;})}
       {feedback.buildings.map(({slot,label})=>{
         const b=career.buildings.find(item=>item.slot===slot);
         if(!b) return null;
         const [x,y]=projectYard(yardCenter(b));
         return <MapPop key={`building-${slot}`} x={x} y={y-53} label={ft(label)}/>;
       })}
+      {feedback.reward && (()=>{
+        const reward=feedback.reward!, building=career.buildings.find(b=>b.slot===reward.slot);
+        const [x,y]=building?projectYard(yardCenter(building)):plotPosition(reward.plot);
+        return <><MapParticles x={x} y={y-8} coins/><MapPop x={x} y={y-42} label={`+${reward.coins} ${ft('coins')}`}/></>;
+      })()}
     </g>}
     {conditions!==0 && <g pointerEvents="none" aria-hidden="true">
       <rect width={width} height={height} fill={conditions===1?'#496e82':'url(#farm-heat)'} opacity={conditions===1?.16:1}/>
@@ -937,7 +962,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       return before && (before.days_left??0)>0 && (b.days_left??0)===0 && b.level>before.level;
     });
     if(completed.length) setFinishedSlots(slots=>Array.from(new Set([...slots,...completed.map(b=>b.slot)])));
-    if(plots.length || buildings.length) setFeedback({serial:++feedbackSerial.current,plots,buildings});
+    const earned=result.data.coins-c.coins;
+    const rewardKind=action.type.startsWith('blend')?'workshop':
+      ['sell','marketSell','deliver'].includes(action.type)?'silo':null;
+    const rewardBuilding=earned>0 && rewardKind?c.buildings.find(b=>b.level>0 && b.kind===rewardKind):undefined;
+    const reward=earned>0?{coins:earned,plot:selected,slot:rewardBuilding?.slot}:undefined;
+    if(plots.length || buildings.length || reward) setFeedback({serial:++feedbackSerial.current,plots,buildings,reward});
     setSave(readShared());
     if(action.type==='level') {
       setLevelReveal(level(result.data));

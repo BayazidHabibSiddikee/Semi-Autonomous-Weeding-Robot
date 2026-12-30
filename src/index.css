@@ -300,8 +300,19 @@
 
 .controller-help { display: none; }
 [data-controller-connected] .controller-help { display: block; }
+.farm-particle { display: none; }
 
 @media (prefers-reduced-motion: no-preference) {
+  .farm-particle {
+    display: inline;
+    animation: farm-particle-rise 950ms ease-out var(--farm-delay, 0ms) both;
+  }
+  @keyframes farm-particle-rise {
+    0% { opacity: 0; transform: translate(0, 0) scale(.6); }
+    15% { opacity: 1; }
+    65% { opacity: 1; }
+    100% { opacity: 0; transform: translate(var(--farm-dx), var(--farm-dy)) scale(.7); }
+  }
   .farm-plot-change { transform-box: fill-box; transform-origin: center; animation: farm-plot-settle 260ms ease-out; }
   .farm-coin-change { animation: farm-coin-pop 280ms ease-out; }
   @keyframes farm-plot-settle { from { transform: scale(.94); opacity: .7; } to { transform: scale(1); opacity: 1; } }
