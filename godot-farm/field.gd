@@ -19340,6 +19340,10 @@ func _fill_product_sale() -> void:
 				_workshop_note(note)
 			)
 			workshop_controls.add_child(produce)
+			var buyers := _button("Browse buyer jobs")
+			buyers.tooltip_text = "See jobs with specific design requirements and premiums"
+			buyers.pressed.connect(_open_buyer_contracts)
+			workshop_controls.add_child(buyers)
 	if not career.product_receipts.is_empty():
 		workshop_controls.add_child(_catalog_label("Recent sales"))
 		for index in range(career.product_receipts.size()):
@@ -20125,6 +20129,16 @@ func _fill_finished_machine(help: Label) -> void:
 			_start_drive()
 	)
 	workshop_controls.add_child(main)
+	if verified and not quick_options:
+		var sale_quote: Dictionary = career.production_quote()
+		if not sale_quote.is_empty():
+			var sale := _button("View production order" if not career.production_order.is_empty() else "Produce for sale")
+			sale.tooltip_text = "Review fabrication costs and sale proceeds"
+			sale.pressed.connect(_open_rover_sale)
+			workshop_controls.add_child(sale)
+			if career.production_order.is_empty():
+				workshop_controls.add_child(_catalog_label("Per copy · %d coins to make · %d coins received · %d margin" % [
+					int(sale_quote.cost),int(sale_quote.price),int(sale_quote.price)-int(sale_quote.cost)]))
 	var tools: Container = VBoxContainer.new() if portrait else HBoxContainer.new()
 	workshop_controls.add_child(tools)
 	var program := _button("Program · daily work" if career.program.has("work") else "Program · on command")
@@ -20176,6 +20190,13 @@ func _fill_finished_machine(help: Label) -> void:
 			workshop_controls.add_child(sensor)
 		"copies":
 			_fill_machine_copies(deployed, verified)
+
+func _open_rover_sale() -> void:
+	sale_preview_index = -1
+	sale_quantity = 1
+	quick_hub = false
+	quick_sale = true
+	_fill_workshop()
 
 func _fill_machine_parts() -> void:
 	var missing_tools := 0
@@ -23368,6 +23389,18 @@ func _show_drive_report(distance: float, success: bool, reading: String) -> void
 		)
 		overlay_body.add_child(deploy)
 		_add_rover_field_action(overlay_body)
+		var sale_quote: Dictionary = career.production_quote()
+		if not sale_quote.is_empty():
+			var sale := _button("View production order" if not career.production_order.is_empty() else "Produce this rover for sale")
+			sale.pressed.connect(func() -> void:
+				_close_workshop()
+				_open_workshop(false)
+				_open_rover_sale()
+			)
+			overlay_body.add_child(sale)
+			if career.production_order.is_empty():
+				overlay_body.add_child(_catalog_label("Cost %d · sale %d · margin %d coins" % [
+					int(sale_quote.cost),int(sale_quote.price),int(sale_quote.price)-int(sale_quote.cost)]))
 		if deploy.disabled:
 			overlay_body.add_child(_catalog_label("All three farm spots are occupied. Remove a rover in Studio first."))
 	if not success:
