@@ -10400,18 +10400,6 @@ func _draw_buildings() -> void:
 				status.outline_modulate = Color("#34432d")
 				status.position = model.position+Vector3.UP*1.95
 				building_root.add_child(status)
-		var building_name := str(item.get("name",""))
-		if not building_name.is_empty():
-			var name_tag := Label3D.new()
-			name_tag.text = building_name
-			name_tag.font_size = 28
-			name_tag.pixel_size = 0.008
-			name_tag.outline_size = 7
-			name_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-			name_tag.modulate = Color("#fff1c6")
-			name_tag.outline_modulate = Color("#34432d")
-			name_tag.position = model.position+Vector3.UP*1.55
-			building_root.add_child(name_tag)
 		var level_value := int(item.get("level",1))
 		var pole_mat := Models.material(Color("#74694d"),0.75,0.35)
 		var flag_mat := Models.material(Color("#edc45e") if level_value >= 3 else Color("#6b9b66"),0.8)
@@ -10891,7 +10879,7 @@ func _update_tray_build_preview(reveal: bool = false) -> void:
 	var clear := career.yard_position_valid(point,tray_rotation)
 	var plan := _tray_selected_plan(kind)
 	tray_preview_model = Buildings.create(kind,str(plan.paint))
-	_add_build_fittings(tray_preview_model,{"kind":kind,"modules":plan.modules})
+	_add_build_fittings(tray_preview_model,plan)
 	tray_preview_model.position = _yard_world(point)+Vector3.UP*0.025
 	tray_preview_model.rotation.y = float(plan.rotation)*PI/2.0
 	placement_root.add_child(tray_preview_model)
@@ -11992,7 +11980,8 @@ func _open_yard_expansion() -> void:
 func _add_build_fittings(model: Node3D, building: Dictionary) -> void:
 	var fitted: Array = career.building_modules(building)
 	for i in range(fitted.size()):
-		Buildings.add_module(model,str(fitted[i]),i)
+		Buildings.add_module(model,str(fitted[i]),i,str(building.get("kind","")))
+	Buildings.add_nameplate(model,str(building.get("kind","")),str(building.get("name","")))
 
 func _open_build_modules(slot: int) -> void:
 	var index: int = career.slot_building(slot)
@@ -12873,7 +12862,7 @@ func _fill_build_editor(focus_text: String = "") -> void:
 		placement_root.remove_child(custom_preview)
 		custom_preview.queue_free()
 	custom_preview = Buildings.create(kind,custom_paint,int(building.get("level",1)))
-	_add_build_fittings(custom_preview,{"kind":kind,"modules":custom_modules})
+	_add_build_fittings(custom_preview,{"kind":kind,"modules":custom_modules,"name":building.get("name","")})
 	custom_preview.position = _yard_world(career.building_position(custom_slot))
 	custom_preview.rotation.y = float(building.rotation)*PI/2.0
 	placement_root.add_child(custom_preview)
@@ -13705,7 +13694,7 @@ func _refresh_build_plan_editor(focus_id: String = "") -> void:
 		var clear := career.yard_position_valid(plan_edit_position,int(plan_draft.rotation))
 		_yard_marker(plan_world_preview,Vector3.ZERO,"selected" if clear else "invalid",true,int(plan_draft.rotation))
 	var model := Buildings.create(kind,str(plan_draft.paint),1)
-	_add_build_fittings(model,{"kind":kind,"modules":modules})
+	_add_build_fittings(model,plan_draft)
 	model.rotation.y = int(plan_draft.rotation)*PI/2.0
 	plan_preview_root.add_child(model)
 	if is_instance_valid(plan_preview_view):
@@ -15075,7 +15064,7 @@ func _draw_placement() -> void:
 	var current := int(career.buildings[index].get("level",1)) if index >= 0 else 1
 	var stage := career.project_stage(career.buildings[index]) if scaffold else 2
 	var modules: Array = career.building_modules(career.buildings[index]) if build_moving and index >= 0 else build_parts
-	var key := str([build_kind,build_paint,scaffold,current,stage,modules])
+	var key := str([build_kind,build_paint,build_name,scaffold,current,stage,modules])
 	if not is_instance_valid(placement_model) or key != placement_model_key:
 		if is_instance_valid(placement_model):
 			placement_root.remove_child(placement_model)
@@ -15083,10 +15072,10 @@ func _draw_placement() -> void:
 		if scaffold and current == 0:
 			placement_model = Buildings.construction(build_kind,stage,build_paint)
 			if stage >= 2:
-				_add_build_fittings(placement_model,{"kind":build_kind,"modules":modules})
+				_add_build_fittings(placement_model,{"kind":build_kind,"modules":modules,"name":build_name})
 		else:
 			placement_model = Buildings.create(build_kind,build_paint,maxi(1,current))
-			_add_build_fittings(placement_model,{"kind":build_kind,"modules":modules})
+			_add_build_fittings(placement_model,{"kind":build_kind,"modules":modules,"name":build_name})
 			if scaffold:
 				placement_model.add_child(Buildings.scaffold(stage,true))
 		placement_root.add_child(placement_model)

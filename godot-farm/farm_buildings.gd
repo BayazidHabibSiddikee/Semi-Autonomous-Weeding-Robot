@@ -8,6 +8,7 @@ static var crane_base_mesh: ArrayMesh
 static var crane_boom_mesh: ArrayMesh
 static var worker_body: ArrayMesh
 static var worker_arm: ArrayMesh
+static var solar_rack_meshes: Dictionary = {}
 
 ## A small shared worker mesh makes active construction visible from the farm.
 static func construction_worker() -> Node3D:
@@ -310,8 +311,11 @@ static func construction(kind: String, stage: int, finish: String = "original") 
 	return root
 
 ## Attach a compact, visible fitting to the building's local coordinates.
-static func add_module(root: Node3D, module: String, slot: int = 0) -> void:
+static func add_module(root: Node3D, module: String, slot: int = 0, kind: String = "") -> void:
 	if module.is_empty():
+		return
+	if module == "solar" and not kind.is_empty():
+		_add_solar_array(root,kind)
 		return
 	if slot > 0:
 		var mount := Node3D.new()
@@ -362,6 +366,64 @@ static func add_module(root: Node3D, module: String, slot: int = 0) -> void:
 			Models.box(root,Vector3(0.42,0.08,0.34),Vector3(0,0.18,0.68),steel)
 			Models.cylinder(root,0.14,0.28,Vector3(0,0.35,0.68),paint)
 			Models.box(root,Vector3(0.30,0.06,0.10),Vector3(0,0.53,0.68),dark)
+
+## Solar panels sit clear of the working faces of the other fittings.
+## Batch the cell grid into two meshes for inexpensive yard rendering.
+static func _add_solar_array(root: Node3D, kind: String) -> void:
+	var mounts := {
+		"workshop":Vector3(0.25,1.94,0.05),
+		"nursery":Vector3(0.41,1.55,0),
+		"irrigation":Vector3(-0.43,0.99,0.02),
+		"silo":Vector3(0,1.12,0.79)
+	}
+	var rack := Node3D.new()
+	rack.position = mounts.get(kind,Vector3(0,1.2,0))
+	rack.rotation.z = -0.48 if kind == "nursery" else 0.10
+	rack.rotation.x = 1.0 if kind == "silo" else (-0.24 if kind == "irrigation" else 0.0)
+	root.add_child(rack)
+	var support := 0.50 if kind in ["workshop","irrigation"] else 0.30
+	if not solar_rack_meshes.has(support):
+		solar_rack_meshes[support] = _solar_meshes(support)
+	var meshes: Array = solar_rack_meshes[support]
+	for i in range(meshes.size()):
+		var part := MeshInstance3D.new()
+		part.mesh = meshes[i]
+		part.material_override = Models.material(Color("#89999a"),0.48,0.65) if i == 0 else Models.material(Color("#254d6d"),0.28,0.38)
+		rack.add_child(part)
+
+## Share the two meshes across farm buildings and live placement previews.
+static func _solar_meshes(support: float) -> Array:
+	var frame := SurfaceTool.new()
+	var cells := SurfaceTool.new()
+	frame.begin(Mesh.PRIMITIVE_TRIANGLES)
+	cells.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var unit := BoxMesh.new()
+	_fitting(frame,unit,Vector3(0.80,0.055,0.94),Vector3.ZERO)
+	for x in [-0.28,0.28]:
+		_fitting(frame,unit,Vector3(0.055,support,0.055),Vector3(x,-support*0.5,0))
+	for x in range(3):
+		for z in range(4):
+			_fitting(cells,unit,Vector3(0.235,0.018,0.205),Vector3((x-1)*0.253,0.035,(z-1.5)*0.224))
+	return [frame.commit(),cells.commit()]
+
+## A physical sign gives a named design its identity in the yard.
+static func add_nameplate(root: Node3D, kind: String, title: String) -> void:
+	var name_text := title.strip_edges().replace("\n"," ").left(32)
+	if name_text.is_empty():
+		return
+	var height := 0.68 if kind == "irrigation" else (0.79 if kind == "silo" else 1.03)
+	var depth := 0.88 if kind in ["workshop","irrigation"] else 0.76
+	var rim := Models.material(Color("#b79862"),0.75,0.15)
+	var face := Models.material(Color("#304b40"),0.8)
+	Models.box(root,Vector3(1.22,0.30,0.065),Vector3(0,height,depth),rim)
+	Models.box(root,Vector3(1.15,0.24,0.025),Vector3(0,height,depth+0.04),face)
+	var lettering := Label3D.new()
+	lettering.text = name_text
+	lettering.font_size = 24
+	lettering.pixel_size = minf(0.0035,1.05/maxf(1.0,float(name_text.length())*14.0))
+	lettering.modulate = Color("#fff0bd")
+	lettering.position = Vector3(0,height,depth+0.057)
+	root.add_child(lettering)
 
 static func create(kind: String, finish: String = "original", level: int = 1) -> Node3D:
 	var root := Node3D.new()
