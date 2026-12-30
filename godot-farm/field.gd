@@ -9199,7 +9199,7 @@ func _open_create_tray() -> void:
 	panel.offset_left = 14
 	panel.offset_right = -14
 	panel.offset_bottom = -12
-	panel.offset_top = -280 if portrait else -210
+	panel.offset_top = -255 if portrait else -255
 	build_tray.add_child(panel)
 	var column := VBoxContainer.new()
 	panel.add_child(column)
@@ -9215,45 +9215,40 @@ func _open_create_tray() -> void:
 	_compact_button(close)
 	close.pressed.connect(_close_build_tray)
 	header.add_child(close)
-	var cards: Container = VBoxContainer.new() if portrait else HBoxContainer.new()
-	cards.add_theme_constant_override("separation",8)
-	column.add_child(cards)
-	for kind in ["crop","rover"]:
-		var card := PanelContainer.new()
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
-		cards.add_child(card)
-		var row := HBoxContainer.new()
-		card.add_child(row)
-		var picture := TextureRect.new()
-		picture.texture = load("res://assets/build-workshop.png" if kind == "crop" else "res://assets/rover-water.png") as Texture2D
-		picture.custom_minimum_size = Vector2(70,60) if portrait else Vector2(80,70)
-		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(picture)
-		var info := VBoxContainer.new()
-		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(info)
-		info.add_child(_catalog_label("Crop products" if kind == "crop" else "Farm rovers"))
-		var crop_action := "Make a product" if career.has_building("workshop") else "Build a workshop"
-		if not career.has_building("workshop"):
-			for building in career.buildings:
-				if str(building.kind) == "workshop" and int(building.get("days_left",0)) > 0:
-					crop_action = "View construction"
-					break
-		var action_button := _button(crop_action if kind == "crop" else "Design a rover")
-		_compact_button(action_button)
-		action_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		if kind == "crop":
-			action_button.pressed.connect(_open_crop_creation)
-		else:
-			action_button.text = "Build a rover" if career.assembly.is_empty() else "My rover designs"
-			action_button.pressed.connect(func() -> void:
-				_close_build_tray()
-				_open_workshop(false,career.assembly.is_empty())
-			)
-		info.add_child(action_button)
+	# One large target per activity keeps the farm visible and works with touch,
+	# mouse and controller focus. The workshop action also handles construction.
+	var crop_action := "Make a crop product" if career.has_building("workshop") else "Build a produce workshop"
+	for building in career.buildings:
+		if str(building.kind) == "workshop" and int(building.get("days_left",0)) > 0:
+			crop_action = "View workshop construction"
+			break
+	var crop := _button(crop_action + "\nMix harvest into products to sell")
+	crop.name = "CreateCropProduct"
+	crop.icon = preload("res://assets/build-workshop.png")
+	crop.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	crop.add_theme_constant_override("icon_max_width",56)
+	crop.add_theme_constant_override("h_separation",12)
+	crop.add_theme_font_size_override("font_size",16)
+	crop.custom_minimum_size.y = 74
+	crop.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	crop.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	crop.pressed.connect(_open_crop_creation)
+	column.add_child(crop)
+	var rover := _button("Design a farm rover\nChoose parts and test your machine")
+	rover.name = "CreateFarmRover"
+	rover.icon = preload("res://assets/rover-water.png")
+	rover.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	rover.add_theme_constant_override("icon_max_width",56)
+	rover.add_theme_constant_override("h_separation",12)
+	rover.add_theme_font_size_override("font_size",16)
+	rover.custom_minimum_size.y = 74
+	rover.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rover.pressed.connect(func() -> void:
+		_close_build_tray()
+		_open_workshop(false,career.assembly.is_empty())
+	)
+	column.add_child(rover)
+	crop.grab_focus()
 
 func _open_crop_creation() -> void:
 	_close_build_tray()
