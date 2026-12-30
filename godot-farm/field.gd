@@ -2178,7 +2178,8 @@ func _add_harvest_guide(at: Vector3, state: String) -> void:
 		Models.box(plot_selection_root,Vector3(2.65,0.035,0.065),at+Vector3(0,0.055,side*1.30),rim)
 		Models.box(plot_selection_root,Vector3(0.065,0.035,2.60),at+Vector3(side*1.32,0.055,0),rim)
 	var label := Label3D.new()
-	label.text = {"empty":"Plant","planted":"Water","ripe":"Harvest"}.get(state,"")
+	var plot := _first_harvest_plot()
+	label.text = "Plant · %d coins" % career.seed_cost(plot) if state == "empty" and plot >= 0 else {"planted":"Water","ripe":"Harvest"}.get(state,"")
 	label.font_size = 32
 	label.pixel_size = 0.008
 	label.outline_size = 7
@@ -2187,6 +2188,20 @@ func _add_harvest_guide(at: Vector3, state: String) -> void:
 	label.outline_modulate = Color("#33432d")
 	label.position = at + Vector3.UP*0.68
 	plot_selection_root.add_child(label)
+
+## The guide sign is an action, including its displayed seed price.
+func _harvest_guide_at_screen(screen: Vector2) -> int:
+	if selected_yard_slot >= 0 or selected_building_slot >= 0 or plot_group_mode or not is_instance_valid(camera):
+		return -1
+	var index := _first_harvest_plot()
+	if index < 0:
+		return -1
+	var sign: Vector3 = PLOT_POS[index] + Vector3.UP*0.68
+	if camera.is_position_behind(sign):
+		return -1
+	var center := camera.unproject_position(sign)
+	var width := 66.0 if portrait and career.plots[index] == "empty" else (44.0 if portrait else 36.0)
+	return index if Rect2(center-Vector2(width,24),Vector2(width*2,48)).has_point(screen) else -1
 
 ## A single sign anchors the selected plot to its action bar at farm scale.
 func _add_selected_plot_sign(at: Vector3, number: int) -> void:
@@ -6676,7 +6691,7 @@ func _update_hud(note: String = "") -> void:
 		forecast_button.icon = HUD_RAIN if weather == Career.RAIN else HUD_SUN
 		forecast_button.tooltip_text = "%s · open forecast" % ["Clear","Rain","Hot"][weather]
 		# The phone header prioritizes building and creation. Forecast remains in More.
-		forecast_button.visible = not portrait
+		forecast_button.visible = not portrait and career.level() >= 2
 		forecast_button.disabled = driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty()
 	if is_instance_valid(wallet_button):
 		wallet_button.text = str(career.coins)
@@ -6693,8 +6708,8 @@ func _update_hud(note: String = "") -> void:
 		level_progress.offset_right = 235 if rank == 1 else -20
 	else:
 		# Fit the header to the controls available at the current level.
-		top_panel.offset_right = 490 if rank == 1 else 650
-		level_progress.offset_right = 476 if rank == 1 else 636
+		top_panel.offset_right = 350 if rank == 1 else 650
+		level_progress.offset_right = 336 if rank == 1 else 636
 	# Introduce the construction and studio controls after the first crop sales.
 	# Studio remains reachable from the farm menu and the guide.
 	build_button.visible = rank >= 2
@@ -6774,6 +6789,10 @@ func _update_hud(note: String = "") -> void:
 			if lesson_button.visible and not level_ready and not reward_ready and not show_lesson and not _offer_first_blend() and product_action.is_empty():
 				var short_labels := {"workshop":"Workshop","blend":"Product","rover":"Rover","project":"Project","batches":"Batches"}
 				lesson_button.text = str(destination.button) if action_id in ["construct","land"] else str(short_labels.get(action_id,"Next"))
+		# The action card already performs the matching first-harvest step.
+		# Keep the guide shortcut only when the player needs to find that step.
+		if career.level() == 1 and show_lesson and career.lesson_step <= 5 and _lesson_matches_plot(state) and not level_ready and not reward_ready:
+			lesson_button.hide()
 	if show_lesson and career.lesson_step >= 9:
 		workshop.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	else:
@@ -8427,6 +8446,14 @@ func _select_world_point(point_in_view: Vector2) -> void:
 		_set_build_position(point)
 		return
 	if plot_group_mode:
+		return
+	var guide := _harvest_guide_at_screen(point_in_view)
+	if guide >= 0:
+		if career.plots[guide] == "empty":
+			_select_plot(guide)
+			_act(true)
+		else:
+			_tap_plot(guide)
 		return
 	if career.level() >= 2 and _first_free_build_slot() < 0 and career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
 		var expand_at := _yard_expand_sign_position()
