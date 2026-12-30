@@ -161,6 +161,7 @@ var crop_small_meshes: Array[ArrayMesh] = []
 var crop_ripe_meshes: Array[ArrayMesh] = []
 var hud := CanvasLayer.new()
 var plot_quick_button: Button
+var harvest_guide_label: Label3D
 var plot_quick_requested := false
 var plot_quick_batch := false
 var manual_plot_selection := false
@@ -2189,6 +2190,7 @@ func _add_harvest_guide(at: Vector3, state: String) -> void:
 	label.outline_modulate = Color("#33432d")
 	label.position = at + Vector3.UP*0.68
 	plot_selection_root.add_child(label)
+	harvest_guide_label = label
 
 ## The guide sign is an action, including its displayed seed price.
 func _harvest_guide_at_screen(screen: Vector2) -> int:
@@ -8856,6 +8858,25 @@ func _collect_world_products(slot: int) -> void:
 func _update_plot_quick_button() -> void:
 	if not is_instance_valid(plot_quick_button):
 		return
+	# The first harvest has one clear world action, even before a plot is tapped.
+	var guide := _first_harvest_plot()
+	var guide_available := guide >= 0 and is_instance_valid(camera) and not driving and not farm_working and pending_hint.is_empty() and not is_instance_valid(overlay) and not is_instance_valid(build_tray) and build_kind.is_empty() and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not layout_editing
+	if is_instance_valid(harvest_guide_label):
+		harvest_guide_label.visible = true
+	if guide_available:
+		var point: Vector3 = PLOT_POS[guide] + Vector3.UP*0.68
+		var screen := camera.unproject_position(point)
+		var viewport_size := get_viewport().get_visible_rect().size
+		var safe := _farm_world_safe_rect(viewport_size)
+		if not camera.is_position_behind(point) and safe.has_point(screen):
+			var caption := "Plant · %d coins" % career.seed_cost(guide) if career.plots[guide] == "empty" else ("Water crop" if career.plots[guide] == "planted" else "Harvest crop")
+			if plot_quick_button.text != caption:
+				plot_quick_button.text = caption
+				plot_quick_button.reset_size()
+			if _position_world_action(plot_quick_button,screen,viewport_size,safe):
+				if is_instance_valid(harvest_guide_label):
+					harvest_guide_label.hide()
+				return
 	# Touch uses the action card; keep the selected plot unobstructed.
 	# Suggested tasks already have a primary action in the card. Show a
 	# floating shortcut only after the player deliberately selects a plot.
@@ -8912,6 +8933,14 @@ func _compute_plot_quick_caption(index: int) -> String:
 
 func _use_plot_quick_action() -> void:
 	if driving or farm_working or not pending_hint.is_empty() or is_instance_valid(overlay) or not build_kind.is_empty() or selected_yard_slot >= 0 or selected_building_slot >= 0:
+		return
+	var guide := _first_harvest_plot()
+	if guide >= 0:
+		if career.plots[guide] == "empty":
+			_select_plot(guide)
+			_act(true)
+		else:
+			_tap_plot(guide)
 		return
 	if selected < 0 or selected >= career.plots.size() or _must_sell_crops() or career.can_level_up() or career.delivery_ready() or _plot_quick_caption(selected).is_empty():
 		return
