@@ -2392,9 +2392,7 @@ func _create_hud() -> void:
 	plot_tools_button.hide()
 	plot_tools_button.pressed.connect(func() -> void:
 		var available: int = career.plots.count("empty") + career.plots.count("planted") + career.plots.count("ripe")
-		if portrait:
-			_open_seed_picker()
-		elif available >= 2:
+		if available >= 2 and career.level() >= 2:
 			_begin_plot_group()
 		else:
 			_open_seed_picker()
@@ -5703,6 +5701,11 @@ func _sync_world_action_layout() -> void:
 	if is_instance_valid(building_manage_button) and building_manage_button.get_parent() != manage_parent:
 		building_manage_button.reparent(manage_parent)
 		changed = true
+	if is_instance_valid(next_plot_button):
+		var select_parent: Node = instruction.get_parent() if portrait and plot_group_mode else button_row
+		if next_plot_button.get_parent() != select_parent:
+			next_plot_button.reparent(select_parent)
+			changed = true
 	# On a phone, upgrades and recurring production belong in Options.
 	# Keep the primary action and useful one-tap production actions on the card.
 	if is_instance_valid(building_tools_row) and is_instance_valid(building_upgrade_button):
@@ -6471,9 +6474,9 @@ func _update_hud(note: String = "") -> void:
 	var work_count: int = career.plots.count("empty") + career.plots.count("planted") + career.plots.count("ripe")
 	var group_tools := career.level() >= 2 and work_count >= 2 and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not overview_active
 	if is_instance_valid(plot_tools_button):
-		plot_tools_button.visible = portrait and seed_tools and not plot_group_mode and not overview_active and not busy and build_kind.is_empty()
-		plot_tools_button.text = "Seeds" if portrait else ("Select plots" if group_tools else "Seeds")
-		plot_tools_button.tooltip_text = "Choose seeds, or drag from the selected plot to mark several plots" if career.level() >= 2 else "Choose seeds for the next planting"
+		plot_tools_button.visible = portrait and (seed_tools or group_tools) and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not overview_active and not busy and build_kind.is_empty()
+		plot_tools_button.text = "Select" if portrait and group_tools else ("Seeds" if portrait else ("Select plots" if group_tools else "Seeds"))
+		plot_tools_button.tooltip_text = "Select several plots to harvest, water or plant together" if group_tools else "Choose seeds for the next planting"
 	if is_instance_valid(seeds_button):
 		seeds_button.visible = seed_tools and not portrait
 		seeds_button.text = "Seeds · %s" % Career.CROP_NAMES[career.crop_for_plot(selected)]
@@ -6521,22 +6524,36 @@ func _update_hud(note: String = "") -> void:
 	if plot_group_mode:
 		var plan: Dictionary = career.selected_plot_plan(plot_group)
 		var count: int = plan.harvest.size()+plan.water.size()+plan.plant.size()
-		instruction.text = "%d plots selected" % count
-		message.text = "Drag to select · Harvest %d · Water %d · Plant %d" % [plan.harvest.size(),plan.water.size(),plan.plant.size()]
-		action.text = "Work selected · %d coins" % int(plan.cost)
+		instruction.text = "%d %s selected" % [count,"plot" if count == 1 else "plots"]
+		var jobs: Array[String] = []
+		if not plan.harvest.is_empty():
+			jobs.append("Harvest %d" % plan.harvest.size())
+		if not plan.water.is_empty():
+			jobs.append("Water %d" % plan.water.size())
+		if not plan.plant.is_empty():
+			jobs.append("Plant %d" % plan.plant.size())
+		message.text = "Tap or drag plots" + (" · " + " · ".join(jobs) if not jobs.is_empty() else "")
+		if plan.harvest.is_empty() and plan.water.is_empty() and not plan.plant.is_empty():
+			action.text = "Plant %d · %d coins" % [plan.plant.size(),int(plan.cost)]
+		elif plan.plant.is_empty() and plan.water.is_empty() and not plan.harvest.is_empty():
+			action.text = "Harvest %d plots" % plan.harvest.size()
+		elif plan.plant.is_empty() and plan.harvest.is_empty() and not plan.water.is_empty():
+			action.text = "Water %d plots" % plan.water.size()
+		else:
+			action.text = "Work selected · %d coins" % int(plan.cost)
 		action.disabled = count == 0 or career.coins < int(plan.cost)
 		if career.coins < int(plan.cost):
 			message.text += " · Need %d more coins" % (int(plan.cost)-career.coins)
 		single_plot_button.text = "Toggle cursor"
-		single_plot_button.show()
+		single_plot_button.visible = not portrait
 		building_manage_button.text = "All plots" if plot_group.is_empty() else "Toggle all"
-		building_manage_button.show()
-		next_plot_button.text = "Select ready"
+		building_manage_button.visible = not portrait
+		next_plot_button.text = "Ready" if portrait else "Select ready"
 		next_plot_button.tooltip_text = "Select planted and ripe plots, or affordable empty plots"
 		next_plot_button.show()
 		next_plot_button.disabled = busy
 		seeds_button.text = "Seeds · %s" % Career.CROP_NAMES[career.selected_crop]
-		seeds_button.show()
+		seeds_button.visible = not portrait or not plan.plant.is_empty()
 		build_button.disabled = true
 		workshop.disabled = true
 		forecast_button.disabled = true
