@@ -17409,28 +17409,41 @@ func _open_sensor_preview() -> void:
 	for part in career.assembly:
 		if part.category == "sensor" and int(part.choice) == 1:
 			fitted_lidar = true
-	var settings := {"lidar":fitted_lidar,"weather":career.weather_for_day(career.day),"distance":1.0}
+	var settings := {"lidar":fitted_lidar,"weather":career.weather_for_day(career.day),"distance":1.0,"feed":0}
 	var view = SensorView.new()
 	view.custom_minimum_size = Vector2(0,190 if portrait else 230)
 	view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	view.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	overlay_body.add_child(view)
 	var sensor := _button("")
 	overlay_body.add_child(sensor)
+	var feed := _button("Range map")
+	overlay_body.add_child(feed)
 	var result := _catalog_label("")
 	result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var refresh := func() -> void:
 		view.lidar = bool(settings.lidar)
 		view.weather = int(settings.weather)
 		view.distance = float(settings.distance)
-		view.queue_redraw()
+		view.feed_mode = int(settings.feed)
+		if settings.lidar and view.feed_mode == 2:
+			view.feed_mode = 1
+			settings.feed = 1
+		view.update_feed()
+		feed.text = "View: %s ↻" % ["Range map","Lidar returns" if settings.lidar else "Camera pixels","Camera mask"][int(settings.feed)]
 		sensor.text = "Lidar · switch to camera" if settings.lidar else "Camera · switch to lidar"
 		var target := Vector2(1.0,0.65).normalized()*float(settings.distance)
 		var clarity := Sensors.visibility(int(settings.weather),bool(settings.lidar))
 		var observation: Dictionary = Sensors.lidar_observation(target,clarity) if settings.lidar else Sensors.camera_observation(target,clarity)
 		result.text = "%.1f m target · %.2f m effective range · %s" % [float(settings.distance),Sensors.effective_range(int(settings.weather),bool(settings.lidar)),str(observation.label)]
+	feed.pressed.connect(func() -> void:
+		settings.feed = (int(settings.feed)+1) % (2 if settings.lidar else 3)
+		refresh.call()
+	)
 	sensor.pressed.connect(func() -> void:
 		settings.lidar = not bool(settings.lidar)
+		settings.feed = 0
 		refresh.call()
 	)
 	var weather_row := HBoxContainer.new()
