@@ -4298,7 +4298,11 @@ func _fill_blend_batches() -> void:
 	var finished: int = ready + career.blend_lots.size()
 	var buyer_offer := _workshop_buyer_batch()
 	if not buyer_offer.is_empty():
-		var deliver := _button("Deliver %s · +%d coins" % [buyer_offer.lot.name,int(career.blend_request_sale(buyer_offer.lot).net)])
+		var count := int(career.blend_jobs[int(buyer_offer.index)].count) if bool(buyer_offer.ready) else 1
+		var quote := career.blend_delivery_quote(buyer_offer.lot,count)
+		var deliver := _button("Deliver %s · +%d coins" % [buyer_offer.lot.name,int(quote.net)])
+		if count > 1:
+			deliver.tooltip_text = "One batch earns the buyer bonus; the rest sell at market price."
 		deliver.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		deliver.pressed.connect(func() -> void:
 			var current := _workshop_buyer_batch()
@@ -4312,9 +4316,10 @@ func _fill_blend_batches() -> void:
 		)
 		overlay_body.add_child(deliver)
 	if finished > 0:
-		var sell_finished := _button("Sell all at market · %d" % finished)
+		var sale := career.finished_blend_sale_quote()
+		var sell_finished := _button("Sell all · +%d coins" % int(sale.net))
 		sell_finished.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		sell_finished.tooltip_text = "Sell at regular market prices after tax and debt. Deliver individual batches to earn buyer bonuses."
+		sell_finished.tooltip_text = "%d batches · %d tax · %d debt. Buyer bonuses are available separately." % [finished,int(sale.tax),int(sale.repayment)]
 		sell_finished.pressed.connect(func() -> void:
 			blend_notice = career.sell_finished_blends()
 			career.save_game()
@@ -4365,7 +4370,14 @@ func _fill_blend_batches() -> void:
 					_fill_blend_workshop()
 				)
 				overlay_body.add_child(buyer)
-			var sell := _button("Collect and sell")
+			var quote := career.settle_sale(int(lot.gross),int(lot.units))
+			var balance := int(quote.repayment)
+			var net := int(quote.net)
+			for batch in range(1,int(job.count)):
+				var next := career.settle_sale(int(lot.gross),int(lot.units),career.debt-balance)
+				net += int(next.net)
+				balance += int(next.repayment)
+			var sell := _button("Collect and sell · +%d" % net)
 			sell.pressed.connect(_collect_blend.bind(index,true))
 			overlay_body.add_child(sell)
 			var collect := _button("Collect to storage")
@@ -6085,10 +6097,13 @@ func _update_hud(note: String = "") -> void:
 				building_design_button.text = "Batches · %d" % batches if batches > 0 else "Fittings"
 				building_design_button.tooltip_text = "Collect, sell or deliver products" if batches > 0 else "Customize workshop fittings and paint"
 				if finished > 0:
-					action.text = "Deliver buyer · +%d" % int(career.blend_request_sale(buyer.lot).net) if not buyer.is_empty() else "Sell finished · %d" % finished
-					building_design_button.text = "Make product"
-					building_design_button.tooltip_text = "Open the product designer"
-					message.text = "%d finished batch(es) · Open the designer for storage and individual sales." % finished
+					var sale := career.finished_blend_sale_quote()
+					var buyer_count := int(career.blend_jobs[int(buyer.index)].count) if not buyer.is_empty() and bool(buyer.ready) else 1
+					var buyer_sale := career.blend_delivery_quote(buyer.lot,buyer_count) if not buyer.is_empty() else {}
+					action.text = ("Deliver + sell · +%d" if buyer_count > 1 else "Deliver buyer · +%d") % int(buyer_sale.net) if not buyer.is_empty() else "Sell all · +%d" % int(sale.net)
+					building_design_button.text = "Batches · %d" % finished
+					building_design_button.tooltip_text = "Keep, collect or sell individual products"
+					message.text = ("%s · Buyer bonus on one batch" % str(buyer.lot.name)) if not buyer.is_empty() else "%d batches · %d tax · %d debt" % [finished,int(sale.tax),int(sale.repayment)]
 				elif batches == 0 and _workshop_repeat_available():
 					var product: Dictionary = career.product_showcase[0]
 					var quote := career.blend_quote(product.mix,str(product.pack),str(product.process))

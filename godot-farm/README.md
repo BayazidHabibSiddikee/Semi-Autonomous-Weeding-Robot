@@ -148,6 +148,10 @@ each amount before making it. Choose up to three batches per run, subject to
 stock, coins and queue space. Each batch finishes in order and can be collected
 or sold. Save recipes for reuse. The quoted gain includes processing fees,
 tax and debt repayment. Delivery stock stays reserved.
+The workshop action shows the net payout for selling finished products or
+delivering a buyer order. Open **Batches** to keep stock or sell individually.
+For a multi batch buyer delivery, one batch earns the bonus and the rest sell
+at market price.
 The product editor opens with ingredient controls ready to use. Tap a crop
 picture or use +/− to adjust the mix, choose fresh or milled processing, and
 name the product. The sale estimate and production button stay visible below

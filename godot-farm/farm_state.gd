@@ -910,9 +910,10 @@ func crop_sale_bonus() -> float:
 	silo_bonus += 0.03 * module_count(["sorter","dryer"])
 	return minf(0.50,silo_bonus)
 
-func settle_sale(gross: int, count: int) -> Dictionary:
+func settle_sale(gross: int, count: int, debt_balance: int = -1) -> Dictionary:
 	var tax := ceili(float(gross)*float(region_rates().tax)/100.0)
-	var repayment := mini(debt,int((gross-tax)/2))
+	var balance := debt if debt_balance < 0 else debt_balance
+	var repayment := mini(balance,int((gross-tax)/2))
 	return {"count":count,"gross":gross,"tax":tax,"repayment":repayment,"net":gross-tax-repayment}
 
 func sell(crop: int = -1) -> String:
@@ -1426,6 +1427,26 @@ func collect_ready_blends() -> String:
 		return "No ready batches fit in storage."
 	return "Collected %d batch(es) to storage." % collected
 
+## Quote in the same order as sell_finished_blends, reducing debt per batch.
+func finished_blend_sale_quote() -> Dictionary:
+	var lots: Array = blend_lots.duplicate()
+	var now := Time.get_unix_time_from_system()
+	for job in blend_jobs:
+		if float(job.ready_at) <= now:
+			for batch in range(int(job.count)):
+				lots.append(job.lot)
+	var balance := debt
+	var net := 0
+	var tax := 0
+	var repayment := 0
+	for lot in lots:
+		var quote := settle_sale(int(lot.gross),int(lot.units),balance)
+		net += int(quote.net)
+		tax += int(quote.tax)
+		repayment += int(quote.repayment)
+		balance -= int(quote.repayment)
+	return {"count":lots.size(),"net":net,"tax":tax,"repayment":repayment}
+
 ## Sell only finished products. Pending jobs and raw crops stay untouched.
 func sell_finished_blends() -> String:
 	var count := 0
@@ -1539,6 +1560,17 @@ func requested_blend() -> Array:
 
 func blend_request_sale(lot: Dictionary) -> Dictionary:
 	return settle_sale(ceili(float(int(lot.gross)*120)/100.0),int(lot.units))
+
+## A production run earns the buyer bonus once; the rest sell at market price.
+func blend_delivery_quote(lot: Dictionary, count: int = 1) -> Dictionary:
+	var first := blend_request_sale(lot)
+	var net := int(first.net)
+	var balance := debt - int(first.repayment)
+	for batch in range(1,maxi(1,count)):
+		var regular := settle_sale(int(lot.gross),int(lot.units),balance)
+		net += int(regular.net)
+		balance -= int(regular.repayment)
+	return {"net":net,"count":maxi(1,count)}
 
 func deliver_blend(index: int) -> String:
 	if index < 0 or index >= blend_lots.size() or not matches_blend_request(blend_lots[index]):
