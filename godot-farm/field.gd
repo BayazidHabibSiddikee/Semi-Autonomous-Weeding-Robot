@@ -2536,6 +2536,15 @@ func _open_yard_build_picker() -> void:
 			_open_yard_designs()
 		)
 		overlay_body.add_child(designs)
+	var tools := _button("Yard tools")
+	tools.tooltip_text = "Saved layouts, paths, decorations and yard expansion"
+	tools.pressed.connect(func() -> void:
+		var slot := selected_yard_slot
+		var point := _selected_yard_point()
+		_close_workshop()
+		_open_build_catalog(-1,slot,true,point,true)
+	)
+	overlay_body.add_child(tools)
 
 ## Choose a saved design directly from the selected building spot.
 func _open_yard_designs() -> void:
@@ -7546,7 +7555,10 @@ func _open_build_hub() -> void:
 	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay):
 		return
 	if selected_yard_slot >= 0:
-		_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point(),true)
+		if selected_yard_slot < career.open_build_slots() and career.yard_position_valid(_selected_yard_point(),0):
+			_open_yard_build_picker()
+		else:
+			_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point(),true)
 		return
 	var slot := _first_free_build_slot()
 	if career.level() < 2 or slot < 0:
@@ -7559,7 +7571,7 @@ func _open_build_hub() -> void:
 	if overview_active:
 		_toggle_farm_overview()
 	_select_yard_slot(slot,true,point)
-	_update_hud("Choose a building below. Press Build again for saved plans and yard options.")
+	_open_yard_build_picker()
 
 func _open_build_catalog(focus_slot: int = -1, target_slot: int = -1, from_world: bool = false, position: Variant = null, hub: bool = false) -> void:
 	if not _open_panel("Farm buildings" if focus_slot >= 0 else "Build on your farm"):

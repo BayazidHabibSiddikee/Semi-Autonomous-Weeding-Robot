@@ -27,7 +27,6 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
     modules:[...initialPlan.modules],rotation:initialPlan.rotation}:initialKind?starterDraft(initialKind):null);
   const [name,setName]=useState(initialPlan?.name??'');
   const [planResult,setPlanResult]=useState<'saved'|'failed'|null>(null);
-  const [showAll,setShowAll]=useState(false);
   const heading=useRef<HTMLHeadingElement>(null);
   const returnKind=useRef<BuildingKind|null>(null);
   const cards=useRef<Partial<Record<BuildingKind,HTMLButtonElement>>>({});
@@ -44,9 +43,9 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
         className={'flex min-w-0 flex-col rounded-2xl border-2 p-2 '+(featured?'border-[#829d62] bg-[#e0e8c8]':'border-[#b9c99c] bg-[#fff8e2]')}>
         <button type="button" ref={el=>{if(el) cards.current[kind]=el;else delete cards.current[kind];}}
           disabled={disabled || farmLevel<BUILDINGS[kind].level || coins<BUILDINGS[kind].cost}
-          className={'flex flex-1 items-stretch justify-start rounded-xl text-left '+(featured?'flex-row items-center gap-3':'flex-col')}
+          className="flex flex-1 flex-col items-stretch justify-start rounded-xl text-left"
           onClick={()=>onPlace(starterDraft(kind),'')}>
-          <svg viewBox="-36 -48 72 74" className={'mx-auto rounded-xl bg-[#dce8bc] '+(featured?'h-20 w-20 shrink-0':'h-24 w-full')} aria-hidden="true">
+          <svg viewBox="-36 -48 72 74" className="mx-auto h-24 w-full rounded-xl bg-[#dce8bc]" aria-hidden="true">
             <BuildingArt kind={kind}/>
           </svg>
           <span className="min-w-0 flex-1"><strong className="mt-1 block">{ft(BUILDINGS[kind].name)}</strong>
@@ -67,11 +66,9 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
   const featured=suggested && kinds.includes(suggested) && farmLevel>=BUILDINGS[suggested].level?suggested:undefined;
   if(!draft) return <section className="grid gap-2" aria-label={ft('New building')}>
     <h3 className="text-lg font-black">{ft('Choose a building')}</h3>
-    {featured && buildingCard(featured,true)}
-    {featured ? <details open={showAll} onToggle={e=>setShowAll(e.currentTarget.open)} className="rounded-xl bg-[#e0e8c8] p-2">
-      <summary className="cursor-pointer font-bold">{ft('Other buildings')}</summary>
-      <div className="mt-2 grid grid-cols-2 gap-2">{kinds.filter(k=>k!==featured).map(k=>buildingCard(k))}</div>
-    </details> : <div className="grid grid-cols-2 gap-2">{kinds.map(k=>buildingCard(k))}</div>}
+    <div className="grid grid-cols-2 gap-2">
+      {kinds.map(k=>buildingCard(k,k===featured))}
+    </div>
     {!kinds.length && <p className="text-sm">{ft('Farm buildings unlock at level 2.')}</p>}
   </section>;
   const specs=BUILD_MODULES[draft.kind];

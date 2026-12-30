@@ -1644,11 +1644,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         if(destination==='farm') {setBuildingSlot(null);setManualPlot(false);mainPanel.current?.scrollTo({top:0});}
         else if(destination==='build') {
           setBuildingSlot(null);
-          if(!suggestedBuilding || view.buildings.length>=4+2*Number(c.yard_expansions??0)) {
-            setSheet('build');
-          } else {
-            beginPlacement({kind:suggestedBuilding,paint:'original',modules:[],rotation:0});
-          }
+          setEditingPlan(null);
+          setSheet('build');
         }
         else if(destination==='market') setSheet('market');
         else openStudio();
