@@ -3433,22 +3433,39 @@ func _quick_blend_ideas() -> Array[Dictionary]:
 
 func _add_quick_blend_ideas() -> void:
 	var ideas := _quick_blend_ideas()
-	if ideas.is_empty():
+	if ideas.size() < 2:
 		return
-	overlay_body.add_child(_catalog_label("Quick recipes · or edit your ingredients"))
-	var row := HFlowContainer.new()
+	overlay_body.add_child(_catalog_label("Quick recipes"))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",6)
 	overlay_body.add_child(row)
 	for i in range(mini(3,ideas.size())):
 		var idea: Dictionary = ideas[i]
+		var card := VBoxContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_theme_constant_override("separation",2)
+		row.add_child(card)
+		var art := HBoxContainer.new()
+		art.alignment = BoxContainer.ALIGNMENT_CENTER
+		card.add_child(art)
+		art.add_child(_blend_jar(idea.mix,blend_draft_pack,blend_draft_label,str(idea.title),str(idea.process),0.8))
 		var pick := _button(str(idea.title))
-		_compact_button(pick)
+		pick.add_theme_font_size_override("font_size",14)
+		pick.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		pick.custom_minimum_size.x = 0
+		pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pick.toggle_mode = true
 		pick.button_pressed = blend_draft_mix == idea.mix and blend_draft_process == idea.process
+		pick.add_theme_stylebox_override("pressed",_style(Color("#edc45e"),10))
 		pick.tooltip_text = "%s · %d coins versus selling raw" % [str(idea.process).capitalize(),int(idea.gain)]
 		pick.pressed.connect(func() -> void:
 			_select_recipe_idea(idea.mix,str(idea.process),blend_draft_pack)
 		)
-		row.add_child(pick)
+		card.add_child(pick)
+		var gain := _catalog_label("%+d vs crops" % int(idea.gain))
+		gain.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		gain.add_theme_font_size_override("font_size",13)
+		card.add_child(gain)
 
 func _fill_recipe_choices() -> void:
 	if not career.has_building("workshop"):
@@ -3664,6 +3681,7 @@ func _fill_blend_workshop() -> void:
 			preview.add_child(preview_text)
 		if not blend_choices_open:
 			if not blend_design_open:
+				_add_quick_blend_ideas()
 				# Ingredients are the primary controls. Recipes remain available in Ideas.
 				_add_blend_ingredients(true)
 				var types := 0
