@@ -945,6 +945,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
     }
   }
   c.lesson_step=Math.max(Number(c.lesson_step??8),guideStage(c));
+  if(c.region_chosen===false && !canChooseRegion(c)) c.region_chosen=true;
   c.career_milestones=careerProgress(c);
   return { data:c, message, changed:true };
 }

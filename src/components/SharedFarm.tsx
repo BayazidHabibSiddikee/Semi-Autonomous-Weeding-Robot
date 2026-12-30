@@ -779,8 +779,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [seedScope,setSeedScope]=useState<'plot'|'farm'>('plot');
   const [brush,setBrush]=useState<BrushSelection|null>(null);
   const [brushPan,setBrushPan]=useState(false);
-  const [sheet,setSheet]=useState<'build'|'target'|'workshop'|'customize'|'rover'|'library'|'program'|'blends'|'products'|'market'|'studio'|'seeds'|'path'|'office'|'region'|'guide'|'menu'|null>(()=>
-    save.available && !save.conflict && save.data.region_chosen===false && canChooseRegion(save.data) ? 'region' : null);
+  const [sheet,setSheet]=useState<'build'|'target'|'workshop'|'customize'|'rover'|'library'|'program'|'blends'|'products'|'market'|'studio'|'seeds'|'path'|'office'|'region'|'guide'|'menu'|null>(null);
   const [buildTarget,setBuildTarget]=useState<BuildingKind>('workshop');
   const [editingPlan,setEditingPlan]=useState<BuildPlan|null>(null);
   const [unlockPrompt,setUnlockPrompt]=useState<BuildingKind|null>(null);
@@ -1693,6 +1692,13 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               if(state==='locked' && selected!==nextLocked && !marketAction){setSelected(nextLocked);setNotice('');return;}
               act(stranded?{type:'recover'}:action);}}>{ft(guidePrimary?guideButton:dispatch?'Send a rover':stranded?'Claim supplies · +12':actionText)}</button>
         </div>
+        {c.region_chosen===false && canChooseRegion(c) && <button type="button"
+          className="mt-2 flex min-h-11 w-full items-center gap-2 rounded-lg bg-[#e0e8c8] px-2 text-left text-sm"
+          onClick={()=>setSheet('region')}>
+          <span className="min-w-0 flex-1"><strong>{ft('Farm region')} · {ft(c.region)}</strong>
+            <span className="block text-xs text-[#536444]">{ft('Region locks when you start farm work.')}</span></span>
+          <span className="font-bold underline">{ft('Change')}</span>
+        </button>}
         {firstProduct && !guidePrimary && !manualPlot && !sheet && !save.conflict && save.available && <div
           className="mt-2 flex items-center gap-2 rounded-xl bg-[#dce8bc] p-2">
           <BlendPreview mix={firstProduct.mix} className="h-12 w-10 shrink-0"/>
