@@ -10,9 +10,16 @@ export const BUILD_MODULES:Record<BuildingKind,Record<string,ModuleSpec>>={
     packer:{name:'Packing bench',cost:35,effect:'Save 2 coins on branded packaging. One bench bonus per farm.'}},
 };
 export const BUILD_PAINTS=['original','leaf','ochre','clay','slate'] as const;
+export function validBuildPaint(paint:string):boolean {
+  return BUILD_PAINTS.some(p=>p===paint) || /^#[0-9a-f]{6}$/i.test(paint);
+}
 export type BuildPlan={name:string;kind:BuildingKind;modules:string[];paint:string;rotation:number};
+/** Match the physical mounts in the 3D farm: the workshop has three. */
+export function buildPartLimit(kind:BuildingKind):number {
+  return Math.min(3,Object.keys(BUILD_MODULES[kind]??{}).length);
+}
 export function validModules(kind:BuildingKind,modules:string[]):boolean {
-  return !!BUILD_MODULES[kind] && Array.isArray(modules) && modules.length<=2 && new Set(modules).size===modules.length &&
+  return !!BUILD_MODULES[kind] && Array.isArray(modules) && modules.length<=buildPartLimit(kind) && new Set(modules).size===modules.length &&
     modules.every(m=>Object.hasOwn(BUILD_MODULES[kind],m));
 }
 
@@ -25,7 +32,7 @@ export function recentBuildDesigns(buildings:Building[],plans:BuildPlan[]):Pick<
   for(const b of [...buildings].reverse()) {
     const modules=b.modules??(typeof b.module==='string' && b.module?[b.module]:[]);
     if(!validModules(b.kind,modules)) continue;
-    const design={kind:b.kind,modules:[...modules],paint:BUILD_PAINTS.some(p=>p===b.paint)?b.paint:'original',
+    const design={kind:b.kind,modules:[...modules],paint:validBuildPaint(b.paint)?b.paint:'original',
       rotation:Number.isInteger(b.rotation)?((b.rotation%4)+4)%4:0};
     const key=signature(design);
     if(seen.has(key)) continue;

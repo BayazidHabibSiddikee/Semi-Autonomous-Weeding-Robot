@@ -3,7 +3,7 @@ import { isRoverPart, layoutIssue, layoutReady, partCost, starterLayout, roverJo
 import { fieldServiceRoutes, nearestYard, snapYard, workshopLinked, yardValid, type YardPoint } from './farmYard';
 import { cleanBlocks, validBlocks, roverProfile, roverSignature, previewRun, type Block, type Controller } from './roverProgram';
 import { guideStage } from './farmGuide';
-import { BUILD_MODULES, BUILD_PAINTS, validModules, type BuildPlan } from './buildingCatalog';
+import { BUILD_MODULES, buildPartLimit, validBuildPaint, validModules, type BuildPlan } from './buildingCatalog';
 import { BLEND_LABELS, cleanBlendLabel, type BlendLabel } from './blendLabels';
 
 export const SNAPSHOT = 'agrifarma-career-snapshot-v1';
@@ -447,7 +447,7 @@ export function roverWorkQuote(c:FarmCareer,id:number,work:FarmWork,selected?:nu
 }
 export function buildingEditQuote(c: FarmCareer, slot: number, modules: string[], paint: string) {
   const b=c.buildings.find(x=>x.slot===slot);
-  if(!b || b.level<1 || (b.days_left??0)>0 || !validModules(b.kind,modules) || !BUILD_PAINTS.some(p=>p===paint)) return null;
+  if(!b || b.level<1 || (b.days_left??0)>0 || !validModules(b.kind,modules) || !validBuildPaint(paint)) return null;
   const current=b.modules??(typeof b.module==='string' && b.module?[b.module]:[]);
   const cost=modules.filter(m=>!current.includes(m)).reduce((n,m)=>n+BUILD_MODULES[b.kind][m].cost,0);
   const refund=current.filter(m=>!modules.includes(m)).reduce((n,m)=>n+Math.floor((BUILD_MODULES[b.kind][m]?.cost??0)/2),0);
@@ -508,7 +508,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       const spec=BUILD_MODULES[b.kind][action.module], fitted=[...(b.modules??(typeof b.module==='string' && b.module?[b.module]:[]))];
       if(!spec) return fail('This part does not fit.');
       if(action.type==='fit') {
-        if(fitted.includes(action.module) || fitted.length>=2) return fail('No free part slots.');
+        if(fitted.includes(action.module) || fitted.length>=buildPartLimit(b.kind)) return fail('No free part slots.');
         if(c.coins<spec.cost) return fail('Not enough coins.');
         c.coins-=spec.cost; fitted.push(action.module); message=`${spec.name} fitted.`;
       } else {
@@ -520,12 +520,12 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
     }
     case 'paint': {
       const b=c.buildings.find(x=>x.slot===action.slot);
-      if(!b || (b.days_left??0)>0 || !BUILD_PAINTS.some(p=>p===action.paint)) return fail('Finish construction first.');
+      if(!b || (b.days_left??0)>0 || !validBuildPaint(action.paint)) return fail('Finish construction first.');
       b.paint=action.paint; message='Building painted.'; break;
     }
     case 'planSave': {
       const p=action.plan, name=p.name.trim().slice(0,32), plans=c.build_plans??[], replace=action.replace;
-      if(!name || !validModules(p.kind,p.modules) || !BUILD_PAINTS.some(x=>x===p.paint) || !Number.isInteger(p.rotation) || p.rotation<0 || p.rotation>3)
+      if(!name || !validModules(p.kind,p.modules) || !validBuildPaint(p.paint) || !Number.isInteger(p.rotation) || p.rotation<0 || p.rotation>3)
         return fail('Choose a valid building plan.');
       if(replace!==undefined && (!Number.isInteger(replace) || !plans[replace])) return fail('Plan not found.');
       if(plans.some((x,i)=>i!==replace && x.name.toLowerCase()===name.toLowerCase())) return fail('A plan with that name already exists.');
@@ -846,7 +846,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       if(!buildersAvailable(c)) return fail('All builders are busy. Wait for a project to finish.');
       const cost = spec.cost + action.modules.reduce((n,m)=>n+BUILD_MODULES[action.kind][m].cost,0);
       if (c.coins < cost) return fail('Not enough coins.');
-      if (!['original','leaf','ochre','clay','slate'].includes(action.paint)) return fail('Choose a finish.');
+      if (!validBuildPaint(action.paint)) return fail('Choose a finish.');
       const rotation=action.rotation ?? 0;
       const at=action.position ?? nearestYard(c.buildings,slots>4,rotation,-1,[-4.5+(slot%4)*3,slot>=4?-9.25:-6.25]);
       if (!at || !yardValid(at,rotation,c.buildings,slots>4) ||

@@ -1,4 +1,4 @@
-import { BUILD_MODULES } from '../game/buildingCatalog';
+import { BUILD_MODULES, buildPartLimit } from '../game/buildingCatalog';
 import type { BuildingKind } from '../game/sharedFarm';
 import { useFarmText } from '../i18n/farmText';
 import { ModuleMark } from './BuildingArt';
@@ -14,7 +14,7 @@ export default function BuildingPartPicker({kind,parts,disabled,onToggle}: {
     <div className="grid grid-cols-2 gap-2">
       {Object.entries(BUILD_MODULES[kind]).map(([id,spec])=>{
         const active=parts.includes(id);
-        return <button key={id} type="button" aria-pressed={active} disabled={disabled || (!active && parts.length>=2)}
+        return <button key={id} type="button" aria-pressed={active} disabled={disabled || (!active && parts.length>=buildPartLimit(kind))}
           className={'flex min-h-16 items-start gap-1 rounded-xl border-2 px-2 py-2 text-left text-sm disabled:opacity-50 '+
             (active?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
           onClick={()=>onToggle(id)}>

@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import type { BuildingKind, BlendLot } from '../game/sharedFarm';
 import BlendPreview from './BlendPreview';
 import irrigationArt from '../assets/building-irrigation.webp';
@@ -59,12 +60,18 @@ function UpgradeFittings({kind,level}:{kind:BuildingKind;level:number}) {
 }
 export default function BuildingArt({kind,paint='original',modules=[],level=1,stock}: {kind:BuildingKind;paint?:string;modules?:string[];level?:number;stock?:BlendLot[]}) {
   const { art, width, height } = structures[kind];
+  const filterId=`paint-${useId().replace(/[^a-zA-Z0-9_-]/g,'')}`;
+  const custom=/^#[0-9a-f]{6}$/i.test(paint);
+  const rgb=custom?[1,3,5].map(i=>parseInt(paint.slice(i,i+2),16)/255):[];
   return <g>
+    {custom && <defs><filter id={filterId} colorInterpolationFilters="sRGB">
+      <feColorMatrix type="matrix" values={rgb.map(c=>`${c*1.5*.2126} ${c*1.5*.7152} ${c*1.5*.0722} 0 0`).join(' ')+' 0 0 0 1 0'}/>
+    </filter></defs>}
     <ellipse cy="18" rx={width * .48} ry="9" fill="#384b30" opacity=".28"/>
     <image href={art} x={-width / 2} y={22 - height} width={width} height={height}
-      preserveAspectRatio="xMidYMax meet" style={{ filter: finishes[paint] ?? 'none' }} pointerEvents="none"/>
-    {modules.slice(0,2).map((m,i)=><g key={m} transform={m==='solar'?`translate(${i?8:0} ${28-height}) scale(.8)`:
-      `translate(${i?width*.38:-width*.38} ${i?12:4}) scale(.85)`}><ModuleMark module={m}/></g>)}
+      preserveAspectRatio="xMidYMax meet" style={{ filter: custom?`url(#${filterId})`:finishes[paint] ?? 'none' }} pointerEvents="none"/>
+    {modules.slice(0,3).map((m,i)=><g key={m} transform={m==='solar'?`translate(${i?8:0} ${28-height}) scale(.8)`:
+      `translate(${i===2?0:i===1?width*.38:-width*.38} ${i===2?20:i===1?12:4}) scale(${i===2?'.65':'.85'})`}><ModuleMark module={m}/></g>)}
     <UpgradeFittings kind={kind} level={level}/>
     {kind==='workshop' && stock && stock.length>0 && <g pointerEvents="none">
       <path d="M-20 16l18 8 17-8-18-8Z" fill="#c49b61" stroke="#705133" strokeWidth="1.5"/>

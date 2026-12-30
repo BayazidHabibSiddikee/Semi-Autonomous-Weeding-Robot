@@ -25,7 +25,7 @@ import { useFarmText } from '../i18n/farmText';
 import BuildingOptions from './BuildingOptions';
 import BuildingPartPicker from './BuildingPartPicker';
 import BuildingDesigner from './BuildingDesigner';
-import { BUILD_MODULES, recentBuildDesigns, type BuildPlan } from '../game/buildingCatalog';
+import { BUILD_MODULES, buildPartLimit, recentBuildDesigns, type BuildPlan } from '../game/buildingCatalog';
 import FarmMarket from './FarmMarket';
 import FarmPath from './FarmPath';
 import FarmDock from './FarmDock';
@@ -1396,7 +1396,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
                   let remaining=c.coins-BUILDINGS[p.kind].cost;
                   const modules:string[]=[];
                   for(const [id,spec] of Object.entries(BUILD_MODULES[p.kind])) {
-                    if(spec.cost<=remaining && modules.length<2) {modules.push(id);remaining-=spec.cost;}
+                    if(spec.cost<=remaining && modules.length<buildPartLimit(p.kind)) {modules.push(id);remaining-=spec.cost;}
                   }
                   return {...p,modules};
                 })}>{ft('Suggested parts')}</button>

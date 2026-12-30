@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { BUILDINGS, BUILD_EFFECTS, type BuildingKind } from '../game/sharedFarm';
-import { BUILD_MODULES, type BuildPlan } from '../game/buildingCatalog';
+import { BUILD_MODULES, buildPartLimit, type BuildPlan } from '../game/buildingCatalog';
 import { useFarmText } from '../i18n/farmText';
 import BuildingArt, { ModuleMark } from './BuildingArt';
 import BuildingOptions from './BuildingOptions';
@@ -71,7 +71,7 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
   const total=BUILDINGS[draft.kind].cost+draft.modules.reduce((sum,id)=>sum+specs[id].cost,0);
   const presets=[{name:'Basic',parts:[] as string[]},
     ...Object.entries(specs).map(([id,spec])=>({name:spec.name,parts:[id]})),
-    ...(draft.kind==='workshop'?[{name:'Production pair',parts:['mixer','packer']}]:
+    ...(draft.kind==='workshop'?[{name:'Production pair',parts:['mixer','packer']},{name:'Full setup',parts:Object.keys(specs)}]:
       Object.keys(specs).length===2?[{name:'Both fittings',parts:Object.keys(specs)}]:[])];
   return <section className="grid gap-3" aria-label={ft('Design building')}>
     <button type="button" className={control+' justify-self-start'} onClick={()=>{
@@ -110,7 +110,7 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
             <span className="text-xs font-bold">{price} {ft('coins')}</span>
           </button>;
         })}</div>
-        <details><summary className="cursor-pointer text-sm font-bold">{ft('Choose individual parts')} · {draft.modules.length}/2</summary>
+        <details><summary className="cursor-pointer text-sm font-bold">{ft('Choose individual parts')} · {draft.modules.length}/{buildPartLimit(draft.kind)}</summary>
         <div className="mt-2"><BuildingPartPicker kind={draft.kind} parts={draft.modules} disabled={disabled}
           onToggle={id=>setDraft(d=>d?{...d,modules:d.modules.includes(id)?d.modules.filter(m=>m!==id):[...d.modules,id]}:d)}/>
         </div></details>

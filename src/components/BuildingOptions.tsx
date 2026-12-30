@@ -1,4 +1,4 @@
-import { BUILD_MODULES, BUILD_PAINTS } from '../game/buildingCatalog';
+import { BUILD_MODULES, BUILD_PAINTS, buildPartLimit } from '../game/buildingCatalog';
 import type { BuildingKind } from '../game/sharedFarm';
 import BuildingArt, { ModuleMark } from './BuildingArt';
 import { useFarmText } from '../i18n/farmText';
@@ -18,14 +18,18 @@ export default function BuildingOptions({kind,paint,parts,editing=false,showPart
       {BUILD_PAINTS.map(p=><button key={p} disabled={disabled} aria-label={`${p} finish`} aria-pressed={paint===p}
         className={'min-h-10 min-w-10 rounded-lg border-2 '+(paint===p?'border-[#203829]':'border-transparent')}
         style={{backgroundColor:swatches[p]}} onClick={()=>onPaint(p)}><span className="sr-only">{p}</span></button>)}
+      <label className="flex min-h-10 items-center gap-1 rounded-lg bg-[#e0e8c8] px-2 text-sm font-bold">Custom
+        <input type="color" aria-label="Custom building color" disabled={disabled}
+          value={paint.startsWith('#')?paint:'#98583b'} onChange={e=>onPaint(e.target.value)} />
+      </label>
     </div></fieldset>
-    {showParts && <fieldset className="grid gap-2"><legend className="mb-1 font-black">{ft('Parts')} · {parts.length}/2</legend>
+    {showParts && <fieldset className="grid gap-2"><legend className="mb-1 font-black">{ft('Parts')} · {parts.length}/{buildPartLimit(kind)}</legend>
       {Object.entries(BUILD_MODULES[kind]).map(([id,spec])=>{const fitted=parts.includes(id), refund=Math.floor(spec.cost/2);
         return <div key={id} className="flex items-center gap-2 rounded-xl bg-[#e0e8c8] p-2">
           <svg viewBox="-20 -18 40 36" className="h-10 w-12 shrink-0" aria-hidden="true"><ModuleMark module={id}/></svg>
           <div className="mr-auto"><strong className="block">{ft(spec.name)}</strong><span className="text-xs">{ft(spec.effect)}</span></div>
           <button className="min-h-11 rounded-lg bg-[#f5f0dc] px-2 font-bold disabled:opacity-40" aria-pressed={fitted}
-            disabled={disabled || (!fitted && parts.length>=2)} onClick={()=>onToggle(id)}>
+            disabled={disabled || (!fitted && parts.length>=buildPartLimit(kind))} onClick={()=>onToggle(id)}>
             {ft(fitted?(editing?`Remove +${refund}`:'Remove'):`Add ${spec.cost}`)}</button>
         </div>;
       })}
