@@ -1164,11 +1164,34 @@ func blend_demand(mix: Array = [], process: String = "fresh") -> Dictionary:
 func clean_blend_process(value: Variant) -> String:
 	return "dried" if value == "dried" else "fresh"
 
-func blend_production_seconds(units: int, process: String = "fresh") -> int:
-	var seconds := 15 + units*5 + (10+units*3 if process == "dried" else 0)
-	return ceili(float(seconds)*0.75) if module_count(["mixer"]) > 0 else seconds
+## Resolve a production station. Older saves and quick actions use the first one.
+func production_workshop(preferred: int = -1) -> int:
+	var first := -1
+	for building in buildings:
+		var slot := int(building.slot)
+		if str(building.kind) != "workshop" or int(building.get("level",0)) <= 0:
+			continue
+		if slot == preferred:
+			return slot
+		if first < 0 or slot < first:
+			first = slot
+	return first
 
-func blend_quote(mix: Array, pack: String = "standard", process: String = "fresh") -> Dictionary:
+func workshop_fitting(slot: int, fitting: String) -> bool:
+	var index := slot_building(slot)
+	return index >= 0 and str(buildings[index].kind) == "workshop" and fitting in building_modules(buildings[index])
+
+func workshop_has_jobs(slot: int) -> bool:
+	for job in blend_jobs:
+		if int(job.get("workshop_slot",production_workshop())) == slot:
+			return true
+	return false
+
+func blend_production_seconds(units: int, process: String = "fresh", workshop_slot: int = -1) -> int:
+	var seconds := 15 + units*5 + (10+units*3 if process == "dried" else 0)
+	return ceili(float(seconds)*0.75) if workshop_fitting(production_workshop(workshop_slot),"mixer") else seconds
+
+func blend_quote(mix: Array, pack: String = "standard", process: String = "fresh", workshop_slot: int = -1) -> Dictionary:
 	if pack not in ["standard","branded"] or process not in ["fresh","dried"]:
 		return {}
 	if mix.size() != CROP_NAMES.size():
@@ -1189,10 +1212,13 @@ func blend_quote(mix: Array, pack: String = "standard", process: String = "fresh
 	# Milling can turn one crop into a product; fresh blends need two crops.
 	if units < 2 or units > MAX_BLEND_UNITS or types < (1 if process == "dried" else 2):
 		return {}
-	var level_value := building_level("workshop")
-	var route_discount := units if workshop_linked() else 0
+	var station := production_workshop(workshop_slot)
+	var station_index := slot_building(station)
+	var level_value := int(buildings[station_index].level) if station_index >= 0 else 0
+	var linked := station >= 0 and logistics_neighbor("workshop",building_position(station),station) >= 0
+	var route_discount := units if linked else 0
 	var standard_fee := units*(processing_rule("upgraded_fee",2) if level_value >= 2 else processing_rule("base_fee",3)) + (4 if pack == "branded" else 0)
-	var pack_discount := 2 if pack == "branded" and module_count(["packer"]) > 0 else 0
+	var pack_discount := 2 if pack == "branded" and workshop_fitting(station,"packer") else 0
 	var drying_fee := units*processing_rule("drying_fee",2) if process == "dried" else 0
 	var fee := standard_fee+drying_fee-route_discount-pack_discount
 	var demand := blend_demand(mix,process)
@@ -1206,7 +1232,7 @@ func blend_quote(mix: Array, pack: String = "standard", process: String = "fresh
 	# Debt repayment also increases the player's net value.
 	var extra := int(sale.net)+int(sale.repayment)-fee-int(raw.net)-int(raw.repayment)
 	return {"units":units,"fee":fee,"gross":gross,"demand":demand,"available":available,"sale":sale,"extra_value":extra,"route_discount":route_discount,
-		"pack_discount":pack_discount,"drying_fee":drying_fee,"seconds":blend_production_seconds(units,process)}
+		"pack_discount":pack_discount,"drying_fee":drying_fee,"seconds":blend_production_seconds(units,process,station),"workshop_slot":station}
 
 ## Recipes are reusable designs; saving one never consumes crops or coins.
 func clean_blend_label(value: Variant) -> String:
@@ -1293,8 +1319,8 @@ func read_product_blueprint(code: String) -> Dictionary:
 	return {"name":title,"mix":amounts,"pack":pack,"process":process,"label":label if pack == "branded" else "forest"}
 
 ## Limit a production run by queue space, unreserved harvest and cash.
-func blend_batch_limit(mix: Array, pack: String, process: String) -> int:
-	var quote := blend_quote(mix,pack,process)
+func blend_batch_limit(mix: Array, pack: String, process: String, workshop_slot: int = -1) -> int:
+	var quote := blend_quote(mix,pack,process,workshop_slot)
 	if quote.is_empty() or not has_building("workshop"):
 		return 0
 	var limit := maxi(0,3-blend_jobs.size())
@@ -1307,11 +1333,11 @@ func blend_batch_limit(mix: Array, pack: String, process: String) -> int:
 	return maxi(0,limit)
 
 ## Reserve the whole run before starting any batch.
-func queue_blend_run(title: String, mix: Array, pack: String, label: String, process: String, count: int) -> String:
-	if count < 1 or count > blend_batch_limit(mix,pack,process):
+func queue_blend_run(title: String, mix: Array, pack: String, label: String, process: String, count: int, workshop_slot: int = -1) -> String:
+	if count < 1 or count > blend_batch_limit(mix,pack,process,workshop_slot):
 		return "Not enough stock, coins or queue space for this run."
 	for batch in range(count):
-		make_blend(title,mix,pack,label,false,true,process)
+		make_blend(title,mix,pack,label,false,true,process,workshop_slot)
 	return "Production started: %s · %d batch(es)." % [title.strip_edges().left(24) if not title.strip_edges().is_empty() else "Farm blend",count]
 
 func delete_blend_recipe(index: int) -> String:
@@ -1322,7 +1348,7 @@ func delete_blend_recipe(index: int) -> String:
 	return "%s removed." % title
 
 ## Repeat one saved recipe at a time. Finished batches go to storage for manual sale.
-func enable_blend_repeat(index: int) -> String:
+func enable_blend_repeat(index: int, workshop_slot: int = -1) -> String:
 	if index < 0 or index >= blend_recipes.size() or not has_building("workshop"):
 		return "Choose a saved recipe and build a workshop first."
 	if not blend_repeat.is_empty():
@@ -1331,11 +1357,12 @@ func enable_blend_repeat(index: int) -> String:
 	if blend_quote(recipe.mix,str(recipe.pack),str(recipe.process)).is_empty():
 		return "This recipe is invalid."
 	blend_repeat = recipe.duplicate(true)
+	blend_repeat["workshop_slot"] = production_workshop(workshop_slot)
 	sync_blend_repeat()
 	return "Repeat order enabled for %s." % str(recipe.name)
 
 ## A recently made product can run automatically even if the recipe library is full.
-func enable_showcase_repeat(index: int) -> String:
+func enable_showcase_repeat(index: int, workshop_slot: int = -1) -> String:
 	if index < 0 or index >= product_showcase.size() or not has_building("workshop"):
 		return "Choose a recent product and build a workshop first."
 	if not blend_repeat.is_empty():
@@ -1344,12 +1371,13 @@ func enable_showcase_repeat(index: int) -> String:
 	if blend_quote(product.mix,str(product.pack),str(product.process)).is_empty():
 		return "This product is invalid."
 	blend_repeat = product.duplicate(true)
+	blend_repeat["workshop_slot"] = production_workshop(workshop_slot)
 	sync_blend_repeat()
 	return "Repeat order enabled for %s." % str(product.name)
 
 ## Save the current design and start repeating it in one action. Never replace a
 ## different saved recipe with the same name.
-func enable_draft_blend_repeat(title: String, mix: Array, pack: String, label: String, process: String) -> String:
+func enable_draft_blend_repeat(title: String, mix: Array, pack: String, label: String, process: String, workshop_slot: int = -1) -> String:
 	if not has_building("workshop") or not blend_repeat.is_empty():
 		return "Stop the current repeat or build a workshop first."
 	var name_value := title.strip_edges().left(24)
@@ -1362,11 +1390,11 @@ func enable_draft_blend_repeat(title: String, mix: Array, pack: String, label: S
 			continue
 		if recipe.mix != mix or str(recipe.pack) != pack or str(recipe.process) != process or str(recipe.label) != color_id:
 			return "A different recipe has this name. Rename this product first."
-		return enable_blend_repeat(index)
+		return enable_blend_repeat(index,workshop_slot)
 	if blend_recipes.size() >= MAX_BLEND_RECIPES:
 		return "Recipe library is full. Remove a recipe first."
 	save_blend_recipe(name_value,mix,pack,color_id,process)
-	return enable_blend_repeat(blend_recipes.size()-1)
+	return enable_blend_repeat(blend_recipes.size()-1,workshop_slot)
 
 func stop_blend_repeat() -> String:
 	blend_repeat.clear()
@@ -1387,7 +1415,7 @@ func blend_repeat_status() -> String:
 		return "Paused · storage full."
 	if not blend_jobs.is_empty():
 		return "Paused · production queue busy."
-	var quote := blend_quote(blend_repeat.mix,str(blend_repeat.pack),str(blend_repeat.process))
+	var quote := blend_quote(blend_repeat.mix,str(blend_repeat.pack),str(blend_repeat.process),int(blend_repeat.get("workshop_slot",-1)))
 	if quote.is_empty() or not bool(quote.get("available",false)) or crates < int(quote.get("units",0)):
 		return "Paused · harvest more ingredients."
 	if coins < int(quote.fee):
@@ -1411,23 +1439,27 @@ func sync_blend_repeat() -> bool:
 	if not has_building("workshop") or not blend_jobs.is_empty() or blend_lots.size() >= MAX_BLEND_LOTS:
 		return changed
 	var mix: Array = blend_repeat.mix
-	var quote := blend_quote(mix,str(blend_repeat.pack),str(blend_repeat.process))
+	var slot := int(blend_repeat.get("workshop_slot",-1))
+	var quote := blend_quote(mix,str(blend_repeat.pack),str(blend_repeat.process),slot)
 	if quote.is_empty() or not bool(quote.available) or crates < int(quote.units) or coins < int(quote.fee):
 		return changed
-	make_blend(str(blend_repeat.name),mix,str(blend_repeat.pack),str(blend_repeat.label),false,true,str(blend_repeat.process))
+	make_blend(str(blend_repeat.name),mix,str(blend_repeat.pack),str(blend_repeat.label),false,true,str(blend_repeat.process),slot)
 	if not blend_jobs.is_empty():
 		blend_jobs.back()["repeat_job"] = true
 		return true
 	return changed
 
-func make_blend(title: String, mix: Array, pack: String = "standard", label: String = "forest", sell_now: bool = false, queue: bool = false, process: String = "fresh") -> String:
+func make_blend(title: String, mix: Array, pack: String = "standard", label: String = "forest", sell_now: bool = false, queue: bool = false, process: String = "fresh", workshop_slot: int = -1) -> String:
 	if not has_building("workshop"):
 		return "Build a produce workshop first."
 	if queue and blend_jobs.size() >= 3:
 		return "Collect a production order first."
 	if not queue and not sell_now and blend_lots.size() >= MAX_BLEND_LOTS:
 		return "Sell a batch to free storage."
-	var quote := blend_quote(mix,pack,process)
+	var station := production_workshop(workshop_slot)
+	if workshop_slot >= 0 and station != workshop_slot:
+		return "That workshop is unavailable."
+	var quote := blend_quote(mix,pack,process,station)
 	if quote.is_empty():
 		return "Choose two crops, or mill one crop; use two to six crates."
 	if not bool(quote.available) or crates < int(quote.units):
@@ -1453,10 +1485,11 @@ func make_blend(title: String, mix: Array, pack: String = "standard", label: Str
 		var now := Time.get_unix_time_from_system()
 		var start := now
 		for job in blend_jobs:
-			start = maxf(start,float(job.ready_at))
+			if int(job.get("workshop_slot",production_workshop())) == station:
+				start = maxf(start,float(job.ready_at))
 		var lot := {"name":name_value,"mix":mix.duplicate(),"pack":pack,"label":blend_label,"process":process,"units":int(quote.units),
 			"gross":int(quote.gross),"fee":int(quote.fee),"day":day}
-		blend_jobs.append({"lot":lot,"count":1,"ready_at":start+int(quote.seconds)})
+		blend_jobs.append({"lot":lot,"count":1,"ready_at":start+int(quote.seconds),"workshop_slot":station})
 		return "Production started: %s." % name_value
 	remember_product({"name":name_value,"mix":mix,"pack":pack,"label":blend_label,"process":process})
 	if sell_now:
@@ -3109,6 +3142,10 @@ func sell_building(kind: String, slot: int = -1) -> String:
 		return "Building not found."
 	if int(buildings[index].get("days_left",0)) > 0:
 		return "Cancel the project before selling."
+	if kind == "workshop" and workshop_has_jobs(int(buildings[index].slot)):
+		return "Collect this workshop's batches before selling it."
+	if kind == "workshop" and not blend_repeat.is_empty() and int(blend_repeat.get("workshop_slot",production_workshop())) == int(buildings[index].slot):
+		return "Stop this workshop's repeat order before selling it."
 	var refund := building_refund(kind,slot)
 	buildings.remove_at(index)
 	coins += refund
@@ -3940,6 +3977,7 @@ func _load_game_paths(paths: Array) -> bool:
 			var repeat_process := clean_blend_process(repeat_data.get("process","fresh"))
 			if not repeat_name.is_empty() and not blend_quote(repeat_mix,repeat_pack,repeat_process).is_empty():
 				blend_repeat = {"name":repeat_name,"mix":repeat_mix,"pack":repeat_pack,"process":repeat_process,
+					"workshop_slot":production_workshop(int(repeat_data.get("workshop_slot",-1))),
 					"label":clean_blend_label(repeat_data.get("label","forest")) if repeat_pack == "branded" else "forest"}
 		blend_lots = []
 		var saved_blends: Variant = data.get("blend_lots",[])
@@ -4000,7 +4038,7 @@ func _load_game_paths(paths: Array) -> bool:
 				blend_jobs.append({"lot":{"name":title,"mix":mix,"pack":pack,"process":clean_blend_process(lot.get("process","fresh")),
 					"label":clean_blend_label(lot.get("label","forest")) if pack == "branded" else "forest",
 					"units":units,"gross":gross,"fee":clampi(int(lot.get("fee",0)),0,34),"day":clampi(int(lot.get("day",1)),1,day)},
-					"count":count,"ready_at":ready_at})
+					"count":count,"ready_at":ready_at,"workshop_slot":int(job.get("workshop_slot",production_workshop()))})
 				if bool(job.get("repeat_job",false)) and not blend_repeat.is_empty():
 					blend_jobs.back()["repeat_job"] = true
 				if blend_jobs.size() >= 3:
