@@ -6,6 +6,11 @@ const Sensors := preload("res://farm_sensors.gd")
 const YardPaths := preload("res://yard_paths.gd")
 const YardDecor := preload("res://yard_decor.gd")
 const LEVEL_SALES := [0, 3, 7, 15, 31, 63, 127]
+const LEVEL_PROJECTS := {
+	3:{"id":"workshop","title":"Finish a produce workshop"},
+	4:{"id":"product","title":"Sell a product you made"},
+	5:{"id":"rover","title":"Deploy a rover you designed"}
+}
 const PLOT_COUNT := 12
 const PLOT_COSTS := [0, 35, 55, 80, 110, 145, 190, 250, 330, 410, 500, 600, 720]
 const PLOT_LEVELS := [1, 1, 2, 2, 3, 4, 5, 6, 7, 7, 7, 7]
@@ -528,15 +533,10 @@ func claim_daily_goal(id: String) -> String:
 
 ## Permanent achievements are remembered even if a building or rover is removed.
 func next_level_project() -> Dictionary:
-	var projects := {
-		3:{"id":"workshop","title":"Finish a produce workshop"},
-		4:{"id":"product","title":"Sell a product you made"},
-		5:{"id":"rover","title":"Deploy a rover you designed"}
-	}
 	var next_rank := level()+1
-	if not projects.has(next_rank):
+	if not LEVEL_PROJECTS.has(next_rank):
 		return {}
-	var project: Dictionary = projects[next_rank]
+	var project: Dictionary = LEVEL_PROJECTS[next_rank]
 	return {} if bool(career_events.get(str(project.id),false)) else project
 
 func can_level_up() -> bool:

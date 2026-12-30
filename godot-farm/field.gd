@@ -14092,6 +14092,55 @@ func _go_to_career_step(step: Dictionary) -> void:
 		_:
 			_go_to_farm_goal(str(step.action))
 
+## Show both requirements for the next level before the optional career rewards.
+func _add_next_level_card(rank: int) -> void:
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
+	overlay_body.add_child(card)
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation",6)
+	card.add_child(stack)
+	var heading_label := _catalog_label("Next · Level %d" % (rank+1))
+	heading_label.add_theme_font_size_override("font_size",22)
+	stack.add_child(heading_label)
+	var start: int = Career.LEVEL_SALES[rank-1]
+	var target: int = Career.LEVEL_SALES[rank]
+	stack.add_child(_catalog_label("Crops and products sold · %d / %d" % [mini(career.sales,target),target]))
+	var progress := ProgressBar.new()
+	progress.min_value = start
+	progress.max_value = target
+	progress.value = clampi(career.sales,start,target)
+	progress.show_percentage = false
+	progress.custom_minimum_size.y = 14
+	progress.add_theme_stylebox_override("background",_style(Color("#c2d0aa"),6))
+	progress.add_theme_stylebox_override("fill",_style(Color("#4b985b"),6))
+	stack.add_child(progress)
+	if Career.LEVEL_PROJECTS.has(rank+1):
+		var project: Dictionary = Career.LEVEL_PROJECTS[rank+1]
+		var done := bool(career.career_events.get(str(project.id),false))
+		stack.add_child(_catalog_label(("Complete · " if done else "Required · ") + str(project.title)))
+		if not done:
+			var destination := _level_project_goal(str(project.id))
+			var go := _button(str(destination.button))
+			go.pressed.connect(func() -> void:
+				_close_workshop()
+				_go_to_farm_goal(str(destination.action))
+			)
+			stack.add_child(go)
+	if career.sales < target:
+		var sell := _button("Sell stored crops" if career.crates > 0 else "Find farm work")
+		sell.pressed.connect(func() -> void:
+			_close_workshop()
+			_go_to_farm_goal("market" if career.crates > 0 else "field")
+		)
+		stack.add_child(sell)
+	var unlocks := _level_unlocks(rank+1)
+	if not unlocks.is_empty():
+		var preview := ", ".join(unlocks.slice(0,mini(2,unlocks.size())))
+		if unlocks.size() > 2:
+			preview += " +%d more" % (unlocks.size()-2)
+		stack.add_child(_catalog_label("Unlocks · " + preview))
+
 func _open_goals() -> void:
 	if not _open_panel("Farm goals"):
 		return
@@ -14104,12 +14153,10 @@ func _open_goals() -> void:
 	title.add_theme_font_size_override("font_size",24)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	overlay_body.add_child(title)
+	if rank < last:
+		_add_next_level_card(rank)
 	if career.can_level_up():
 		var next_rank := rank+1
-		overlay_body.add_child(_catalog_label("Ready for level %d · %d crates sold" % [next_rank,career.sales]))
-		var unlocks := _level_unlocks(next_rank)
-		if not unlocks.is_empty():
-			overlay_body.add_child(_catalog_label("Unlocks: " + " · ".join(unlocks)))
 		var advance := _button("Advance to level %d" % next_rank)
 		advance.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		advance.pressed.connect(func() -> void:
@@ -14117,17 +14164,6 @@ func _open_goals() -> void:
 			_level_up()
 		)
 		overlay_body.add_child(advance)
-	elif rank < last:
-		var requirement: Dictionary = career.next_level_project()
-		if not requirement.is_empty():
-			overlay_body.add_child(_catalog_label("Level %d project · %s" % [rank+1,requirement.title]))
-			var project_goal := _level_project_goal(str(requirement.id))
-			var project_button := _button(str(project_goal.button))
-			project_button.pressed.connect(func() -> void:
-				_close_workshop()
-				_go_to_farm_goal(str(project_goal.action))
-			)
-			overlay_body.add_child(project_button)
 	var step: Dictionary = career.career_milestone()
 	if not step.is_empty():
 		var ready: bool = career.career_milestone_ready()
@@ -14162,17 +14198,6 @@ func _open_goals() -> void:
 			_go_to_farm_goal(str(goal.action))
 		)
 		overlay_body.add_child(next)
-	if rank < last:
-		var start: int = Career.LEVEL_SALES[rank-1]
-		var target: int = Career.LEVEL_SALES[rank]
-		var progress := ProgressBar.new()
-		progress.min_value = start
-		progress.max_value = target
-		progress.value = clampi(career.sales,start,target)
-		progress.custom_minimum_size.y = 16
-		progress.show_percentage = false
-		overlay_body.add_child(progress)
-		overlay_body.add_child(_catalog_label("Level %d · %d / %d crates sold" % [rank,career.sales,target]))
 	var daily := _button("Daily jobs · %d ready" % career.claimable_daily_count() if career.claimable_daily_count() > 0 else "Daily jobs")
 	daily.pressed.connect(func() -> void:
 		overlay.anchor_top = 0.12
@@ -14410,9 +14435,8 @@ func _fill_level_path() -> void:
 	for index in range(Career.LEVEL_SALES.size()):
 		var mark := " · Current" if index+1 == career.level() else (" · Reached" if index+1 < career.level() else "")
 		overlay_body.add_child(_catalog_label("Level %d · %d crates%s" % [index+1,Career.LEVEL_SALES[index],mark]))
-		var project_names := {3:"Finish a produce workshop",4:"Sell a product you made",5:"Deploy a rover you designed"}
-		if project_names.has(index+1):
-			overlay_body.add_child(_catalog_label("  Project: " + str(project_names[index+1])))
+		if Career.LEVEL_PROJECTS.has(index+1):
+			overlay_body.add_child(_catalog_label("  Project: " + str(Career.LEVEL_PROJECTS[index+1].title)))
 		for unlock in _level_unlocks(index+1):
 			overlay_body.add_child(_catalog_label("  " + unlock))
 	var back := _button("Back to goals")
