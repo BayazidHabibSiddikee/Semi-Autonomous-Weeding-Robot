@@ -87,6 +87,13 @@ var yard_palette_expanded := false
 var tray_build_choice := ""
 var tray_design_index := 0
 var build_tray: Control
+var build_tray_panel: PanelContainer
+var tray_can_place := false
+var tray_camera_touches: Dictionary = {}
+var tray_camera_start := Vector2.ZERO
+var tray_camera_moved := false
+var tray_camera_mouse := false
+var tray_camera_touch_until := 0
 var region_picker_open := false
 var region_preview := "Bangladesh"
 var panel_close_button: Button
@@ -9057,6 +9064,8 @@ func _open_create_tray() -> void:
 	build_tray.mouse_filter = Control.MOUSE_FILTER_STOP
 	hud.add_child(build_tray)
 	var panel := PanelContainer.new()
+	build_tray_panel = panel
+	tray_can_place = false
 	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	panel.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
 	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
@@ -9160,6 +9169,10 @@ func _open_build_hub(designs: bool = false) -> void:
 	build_tray.mouse_filter = Control.MOUSE_FILTER_STOP
 	hud.add_child(build_tray)
 	var panel := PanelContainer.new()
+	build_tray_panel = panel
+	tray_can_place = not designs and portrait
+	if not designs:
+		tray_build_choice = _recommended_building()
 	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	panel.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
 	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
@@ -9350,7 +9363,7 @@ func _fill_mobile_build_choices(content: Container) -> void:
 		description.text = "%s · %s" % [spec.name,_building_suggestion_reason(kind)]
 	description.add_theme_font_size_override("font_size",16)
 	content.add_child(description)
-	var gesture := _catalog_label("Drag a building onto the farm")
+	var gesture := _catalog_label("Drag a building or tap clear yard ground")
 	gesture.add_theme_font_size_override("font_size",14)
 	content.add_child(gesture)
 	var actions := HBoxContainer.new()
@@ -9449,6 +9462,93 @@ func _close_build_tray() -> void:
 		build_tray.hide()
 		build_tray.queue_free()
 	build_tray = null
+	build_tray_panel = null
+	tray_can_place = false
+	tray_camera_touches.clear()
+	tray_camera_mouse = false
+
+## Navigate the map above the tray. A tap on clear yard ground opens the
+## placement preview; dragging and pinching only move the camera.
+func _tray_world_point(point: Vector2) -> bool:
+	return is_instance_valid(build_tray_panel) and point.y > 90 and not build_tray_panel.get_global_rect().has_point(point) and Rect2(Vector2.ZERO,get_viewport().get_visible_rect().size).has_point(point)
+
+func _tray_place_at(point: Vector2) -> void:
+	if not tray_can_place or not Career.BUILDINGS.has(tray_build_choice):
+		return
+	var hit: Variant = _ground_at(point)
+	if not hit is Vector3:
+		return
+	var ground: Vector3 = hit
+	var yard := career.snap_yard(Vector2(ground.x,ground.z))
+	if not career.yard_position_valid(yard,0):
+		return
+	_choose_tray_building(tray_build_choice)
+	if not build_kind.is_empty():
+		_set_build_position(ground)
+		_focus_build_position()
+
+func _handle_tray_navigation(event: InputEvent) -> bool:
+	if event is InputEventMouse and event.device == InputEvent.DEVICE_ID_EMULATION:
+		return Time.get_ticks_msec() < tray_camera_touch_until
+	if event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if touch.pressed:
+			if tray_camera_touches.is_empty() and not _tray_world_point(touch.position):
+				return false
+			tray_camera_touches[touch.index] = touch.position
+			if tray_camera_touches.size() == 1:
+				tray_camera_start = touch.position
+				tray_camera_moved = false
+			else:
+				tray_camera_moved = true
+			return true
+		if tray_camera_touches.has(touch.index):
+			tray_camera_touches.erase(touch.index)
+			tray_camera_touch_until = Time.get_ticks_msec()+150
+			palette_touch_suppress_until = tray_camera_touch_until
+			if tray_camera_touches.is_empty() and not tray_camera_moved:
+				_tray_place_at(touch.position)
+			return true
+	if event is InputEventScreenDrag and tray_camera_touches.has(event.index):
+		var previous: Vector2 = tray_camera_touches[event.index]
+		var old_points := tray_camera_touches.values()
+		tray_camera_touches[event.index] = event.position
+		if tray_camera_touches.size() == 2:
+			var points := tray_camera_touches.values()
+			var old_distance: float = old_points[0].distance_to(old_points[1])
+			var distance: float = points[0].distance_to(points[1])
+			if old_distance > 8 and distance > 8:
+				_zoom_farm(old_distance/distance,(Vector2(points[0])+Vector2(points[1]))*0.5)
+		elif tray_camera_touches.size() == 1:
+			tray_camera_moved = tray_camera_moved or event.position.distance_to(tray_camera_start) > 8
+			if tray_camera_moved:
+				_pan_farm(previous,event.position)
+		return true
+	if event is InputEventMagnifyGesture and _tray_world_point(event.position):
+		_zoom_farm(1.0/maxf(0.01,event.factor),event.position)
+		return true
+	if event is InputEventMouseButton:
+		var mouse := event as InputEventMouseButton
+		if mouse.pressed and _tray_world_point(mouse.position):
+			if mouse.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+				_zoom_farm(0.87 if mouse.button_index == MOUSE_BUTTON_WHEEL_UP else 1.15,mouse.position)
+				return true
+			if mouse.button_index == MOUSE_BUTTON_LEFT:
+				tray_camera_mouse = true
+				tray_camera_start = mouse.position
+				tray_camera_moved = false
+				return true
+		if tray_camera_mouse and mouse.button_index == MOUSE_BUTTON_LEFT and not mouse.pressed:
+			tray_camera_mouse = false
+			if not tray_camera_moved:
+				_tray_place_at(mouse.position)
+			return true
+	if event is InputEventMouseMotion and tray_camera_mouse:
+		tray_camera_moved = tray_camera_moved or event.position.distance_to(tray_camera_start) > 8
+		if tray_camera_moved:
+			_pan_farm(event.position-event.relative,event.position)
+		return true
+	return false
 
 ## Keep saved designs on the farm instead of sending players through the
 ## catalog. Choosing a card opens the same free placement preview.
@@ -16960,6 +17060,9 @@ func _input(event: InputEvent) -> void:
 			return
 	if is_instance_valid(build_tray):
 		if _handle_palette_drag(event):
+			get_viewport().set_input_as_handled()
+			return
+		if _handle_tray_navigation(event):
 			get_viewport().set_input_as_handled()
 			return
 		if event.is_action_pressed("ui_cancel"):
