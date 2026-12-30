@@ -2888,38 +2888,63 @@ func _cycle_open_plot(step: int = 1) -> void:
 			_refresh()
 			return
 
-func _open_more() -> void:
+func _phone_menu_tile(grid: GridContainer, title: String, icon: Texture2D, destination: Callable) -> void:
+	var tile := _button(title)
+	tile.icon = icon
+	tile.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	tile.custom_minimum_size.y = 62
+	tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tile.add_theme_constant_override("icon_max_width",32)
+	tile.add_theme_constant_override("h_separation",8)
+	tile.add_theme_font_size_override("font_size",17)
+	tile.pressed.connect(func() -> void:
+		_close_workshop()
+		destination.call()
+	)
+	grid.add_child(tile)
+
+## Keep routine destinations on one screen; detailed controls live in Farm tools.
+func _fill_phone_farm_menu() -> void:
+	if career.career_milestone_ready():
+		var milestone: Dictionary = career.career_milestone()
+		var claim := _button("Claim %d coins · %s" % [int(milestone.reward),str(milestone.title)])
+		claim.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		claim.pressed.connect(func() -> void:
+			var note: String = career.claim_career_milestone()
+			career.save_game()
+			_close_workshop()
+			_refresh(note)
+		)
+		overlay_body.add_child(claim)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation",8)
+	grid.add_theme_constant_override("v_separation",8)
+	overlay_body.add_child(grid)
+	_phone_menu_tile(grid,"Goals · Lv %d" % career.level(),preload("res://assets/ui-goals.svg"),_open_goals)
+	_phone_menu_tile(grid,"Market",HUD_COIN,_open_market)
+	_phone_menu_tile(grid,"Farm map",preload("res://assets/ui-map.svg"),_toggle_farm_overview)
+	var weather_icon := HUD_RAIN if career.weather_for_day(career.day) == Career.RAIN else HUD_SUN
+	_phone_menu_tile(grid,"Day %d" % career.day,weather_icon,_open_forecast)
+	_phone_menu_tile(grid,"Farm office",preload("res://assets/ui-office.svg"),_open_office)
+	_phone_menu_tile(grid,"More tools",preload("res://assets/ui-tools.svg"),_open_more.bind(true))
+	if career.level() >= 2 and career.plots[selected] == "empty":
+		_phone_menu_tile(grid,"Choose seeds",preload("res://assets/crop-tomato.png"),_open_seed_picker)
+
+func _open_more(all_tools: bool = false) -> void:
 	if plot_group_mode:
 		_end_plot_group()
 		return
-	if not _open_panel("Farm menu"):
+	if not _open_panel("Farm tools" if all_tools else "Farm menu"):
+		return
+	if portrait and not all_tools:
+		overlay.anchor_top = 0.22
+		overlay.anchor_bottom = 0.70
+		_fill_phone_farm_menu()
 		return
 	overlay.anchor_top = 0.30 if portrait else 0.22
 	overlay.anchor_bottom = 0.96 if portrait else 0.72
 	if portrait:
-		if career.career_milestone_ready():
-			var milestone: Dictionary = career.career_milestone()
-			var claim := _button("Claim %d coins · %s" % [int(milestone.reward),str(milestone.title)])
-			claim.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-			claim.pressed.connect(func() -> void:
-				var note: String = career.claim_career_milestone()
-				career.save_game()
-				_close_workshop()
-				_refresh(note)
-			)
-			overlay_body.add_child(claim)
-		var goals := _button("Farm goals · level %d" % career.level())
-		goals.pressed.connect(func() -> void:
-			_close_workshop()
-			_open_goals()
-		)
-		overlay_body.add_child(goals)
-		var map := _button("Show farm map")
-		map.pressed.connect(func() -> void:
-			_close_workshop()
-			_toggle_farm_overview()
-		)
-		overlay_body.add_child(map)
 		var details := _button("Hide plot details" if hud_details_open else "Show plot details")
 		details.pressed.connect(func() -> void:
 			_close_workshop()
@@ -2928,13 +2953,6 @@ func _open_more() -> void:
 			_fit_farm_hud()
 		)
 		overlay_body.add_child(details)
-		var weather: int = career.weather_for_day(career.day)
-		var forecast := _button("Day %d · %s · Forecast" % [career.day,["Clear","Rain","Hot"][weather]])
-		forecast.pressed.connect(func() -> void:
-			_close_workshop()
-			_open_forecast()
-		)
-		overlay_body.add_child(forecast)
 	var shift := career.tend_plan()
 	var jobs := int(int(shift.harvest)>0)+int(int(shift.water)>0)+int(shift.seeds.size()>0)
 	if career.level() >= 2 and jobs > 1:
