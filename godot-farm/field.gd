@@ -18036,6 +18036,9 @@ func _fill_machine_hub() -> void:
 		edit_kit.pressed.connect(_purchase_rover_kit.bind(true))
 		edit_kit.visible = quick_kit_options
 		workshop_controls.add_child(edit_kit)
+		# Set the job routine before buying or testing the kit. The same
+		# schedule is used by the simulator and the farm dispatch system.
+		_add_work_schedule_choices(workshop_controls)
 		var options := _button("Hide kit options" if quick_kit_options else "Customize kit")
 		options.pressed.connect(func() -> void:
 			quick_kit_options = not quick_kit_options
@@ -18043,19 +18046,6 @@ func _fill_machine_hub() -> void:
 		)
 		workshop_controls.add_child(options)
 		if quick_kit_options:
-			workshop_controls.add_child(_catalog_label("Rover behavior"))
-			var behavior_row := HBoxContainer.new()
-			workshop_controls.add_child(behavior_row)
-			var daily_work: bool = career.program.has("work")
-			for automatic in [false,true]:
-				var mode := _button("On command" if not automatic else "Work each day")
-				mode.name = "Behavior_KitDaily" if automatic else "Behavior_KitCommand"
-				mode.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				if daily_work == automatic:
-					mode.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-				mode.pressed.connect(func() -> void: _set_daily_work(bool(automatic)))
-				behavior_row.add_child(mode)
-			workshop_controls.add_child(_catalog_label("Uses fuel and seeds as needed on day advance." if daily_work else "Select a plot to send the rover."))
 			# Show one part family at a time to keep the model and choices visible.
 			var categories := HBoxContainer.new()
 			categories.add_theme_constant_override("separation",6)
@@ -20330,10 +20320,11 @@ func _simple_scan_mode() -> String:
 
 ## The common controls keep a valid sequence. The block editor remains available
 ## for designs that need a custom sequence.
-func _fill_simple_behavior() -> void:
-	workshop_controls.add_child(_catalog_label("When should this rover work?"))
+## Shared schedule controls for a new kit and the behavior editor.
+func _add_work_schedule_choices(parent: Container) -> void:
+	parent.add_child(_catalog_label("When should this rover work?"))
 	var modes := HBoxContainer.new()
-	workshop_controls.add_child(modes)
+	parent.add_child(modes)
 	var current := "rain" if career.program.has("work") and career.program.has("dry") else ("daily" if career.program.has("work") else "command")
 	for schedule in ["command","daily","rain"]:
 		var mode := _button({"command":"On command","daily":"Every day","rain":"Dry days"}[schedule])
@@ -20348,7 +20339,10 @@ func _fill_simple_behavior() -> void:
 		"command":"Select a plot to send the rover.",
 		"daily":"Works each day using fuel and seeds when needed.",
 		"rain":"Works each day in dry weather and pauses in rain."}
-	workshop_controls.add_child(_catalog_label(str(explanation[current]) + " Test again after changes."))
+	parent.add_child(_catalog_label(str(explanation[current])))
+
+func _fill_simple_behavior() -> void:
+	_add_work_schedule_choices(workshop_controls)
 	var details := _button("Hide settings" if behavior_details_open else "Sensors, speed & job order")
 	details.pressed.connect(func() -> void:
 		behavior_details_open = not behavior_details_open
