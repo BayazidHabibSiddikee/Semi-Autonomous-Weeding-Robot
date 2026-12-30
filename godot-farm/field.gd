@@ -5718,14 +5718,14 @@ func _sync_world_action_layout() -> void:
 		if next_plot_button.get_parent() != select_parent:
 			next_plot_button.reparent(select_parent)
 			changed = true
-	# On a phone, upgrades and recurring production belong in Options.
-	# Keep the primary action and useful one-tap production actions on the card.
+	# Keep upgrades reachable from the selected building, including on phones.
+	# Move the button into the tools tray only while that tray is open.
 	if is_instance_valid(building_tools_row) and is_instance_valid(building_upgrade_button):
 		var in_tools := portrait and selected_building_slot >= 0
-		var upgrade_parent: Node = building_tools_row if in_tools else button_row
+		var upgrade_parent: Node = building_tools_row if in_tools and building_tools_open else button_row
 		if building_upgrade_button.get_parent() != upgrade_parent:
 			building_upgrade_button.reparent(upgrade_parent)
-			if in_tools:
+			if upgrade_parent == building_tools_row:
 				building_tools_row.move_child(building_upgrade_button,0)
 			changed = true
 		var repeat_parent: Node = building_tools_row if in_tools and workshop_create_quick.text in ["Auto repeat","Repeat on"] else button_row
@@ -6698,8 +6698,8 @@ func _update_hud(note: String = "") -> void:
 					building_manage_button.visible = true
 					building_manage_button.disabled = busy or career.coins < career.project_rush_cost(selected_building_slot)
 					_update_selected_project_progress()
-				elif _building_upgrade_ready(index):
-					action.text = "Upgrade · %d coins" % career.upgrade_cost(kind,selected_building_slot)
+				elif current > 0 and current < 3:
+					action.text = "Preview upgrade"
 				else:
 					action.text = "Customize building"
 			if not pending and current > 0 and not action.text.begins_with("Customize") and not (portrait and (kind != "workshop" or building_design_button.text == "Fittings")):
@@ -6709,9 +6709,10 @@ func _update_hud(note: String = "") -> void:
 				if bool(copy_info.get("available",false)):
 					building_copy_quick.text = "Copy · %d" % int(copy_info.cost)
 					building_copy_quick.show()
-			if not pending and current > 0 and current < 3 and career.level() >= current+2 and not action.text.begins_with("Upgrade"):
+			if not pending and current > 0 and current < 3 and action.text != "Preview upgrade":
 				var cost := career.upgrade_cost(kind,selected_building_slot)
-				building_upgrade_button.text = "Upgrade info" if career.level() < current+2 else "Upgrade · %d" % cost
+				building_upgrade_button.text = "Upgrade · Lv %d" % (current+1)
+				building_upgrade_button.tooltip_text = "Preview level %d for %d coins" % [current+1,cost]
 				building_upgrade_button.disabled = busy
 				building_upgrade_button.show()
 			return
@@ -7018,7 +7019,7 @@ func _act(single_plot: bool = false) -> void:
 				_open_blend_workshop()
 		elif int(building.get("days_left",0)) > 0:
 			_open_project_detail(selected_building_slot)
-		elif can_use_building and _building_upgrade_ready(index):
+		elif can_use_building and int(building.level) < 3:
 			_upgrade_selected_building()
 		elif can_use_building:
 			_open_build_customization(selected_building_slot)
