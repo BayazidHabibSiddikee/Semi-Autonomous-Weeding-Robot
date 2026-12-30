@@ -2701,7 +2701,9 @@ func _create_hud() -> void:
 	building_design_button.tooltip_text = "Change fittings and paint on this building"
 	building_design_button.hide()
 	building_design_button.pressed.connect(func() -> void:
-		if selected_building_slot >= 0 and not driving and not farm_working and pending_hint.is_empty():
+		if selected_yard_slot >= 0 and not yard_suggested_kind.is_empty():
+			_preview_yard_choice(yard_suggested_kind,true)
+		elif selected_building_slot >= 0 and not driving and not farm_working and pending_hint.is_empty():
 			var index := career.slot_building(selected_building_slot)
 			if index >= 0 and str(career.buildings[index].kind) == "workshop":
 				if building_design_button.text.begins_with("Batches"):
@@ -3126,7 +3128,7 @@ func _update_yard_palette() -> void:
 		yard_designs_button.disabled = driving or farm_working or not pending_hint.is_empty()
 	if not visible_now:
 		return
-	var names := {"irrigation":"Water","harvest":"Harvest","workshop":"Workshop","silo":"Silo"}
+	var names := {"irrigation":"Water","harvest":"Harvest","workshop":"Workshop","silo":"Silo","nursery":"Nursery"}
 	for kind in yard_palette_buttons:
 		var choice: Button = yard_palette_buttons[kind]
 		var spec: Dictionary = Career.BUILDINGS[kind]
@@ -3161,7 +3163,7 @@ func _place_yard_plan(plan: Dictionary) -> void:
 	_refresh(note)
 	_select_building(slot)
 
-func _preview_yard_choice(kind: String) -> void:
+func _preview_yard_choice(kind: String, customize: bool = false) -> void:
 	if selected_yard_slot < 0 or not Career.BUILDINGS.has(kind) or driving or farm_working:
 		return
 	var spec: Dictionary = Career.BUILDINGS[kind]
@@ -3170,7 +3172,7 @@ func _preview_yard_choice(kind: String) -> void:
 		return
 	var starter := _starter_build_plan(kind)
 	# Keep the map visible while positioning. Design opens the fitting editor.
-	_start_placement(kind,false,-1,selected_yard_slot,starter,point,false,false)
+	_start_placement(kind,false,-1,selected_yard_slot,starter,point,customize,false)
 
 ## Use the same building and fitting choices from the farm and from an empty spot.
 func _open_yard_build_picker() -> void:
@@ -7754,7 +7756,7 @@ func _update_hud(note: String = "") -> void:
 		_clear_yard_selection()
 	if selected_yard_slot >= 0:
 		var locked := selected_yard_slot >= career.open_build_slots()
-		instruction.text = "Expand yard" if locked else "Build in yard"
+		instruction.text = "Expand yard" if locked else ("Yard spot" if portrait else "Build in yard")
 		message.text = "Expand the yard to open more spots." if locked else "Choose a building for this spot."
 		action.text = "View yard expansion" if locked else "Choose building"
 		if career.level() < 2:
@@ -7772,16 +7774,20 @@ func _update_hud(note: String = "") -> void:
 			var starter := _starter_build_plan(yard_suggested_kind)
 			var total: int = career.building_quote(yard_suggested_kind,starter.modules)
 			action.text = "Place %s · %d" % [spec.name,total]
-			message.text = "Preview on farm · %s" % str(spec.effect)
+			message.text = str(spec.effect)
 			if not starter.modules.is_empty():
-				message.text += " · Includes " + str(Career.BUILD_MODULES[yard_suggested_kind][starter.modules[0]].name)
+				var fitting: Dictionary = Career.BUILD_MODULES[yard_suggested_kind][starter.modules[0]]
+				message.text = "Includes %s · +%d coins" % [str(fitting.name),int(fitting.cost)]
 			if career.builders_available() == 0:
 				message.text += " · Queues for next builder"
 			elif career.coins < career.building_quote(yard_suggested_kind,starter.modules):
 				message.text += " · Save more coins to place"
-			building_manage_button.text = "Yard tools" if yard_palette_expanded else "Other buildings"
+			building_manage_button.text = "Yard tools" if yard_palette_expanded else ("Browse" if portrait else "Other buildings")
 			building_manage_button.tooltip_text = "Browse buildings, saved designs and yard tools" if yard_palette_expanded else "Show building choices on the farm"
 			building_manage_button.visible = true
+			building_design_button.text = "Customize"
+			building_design_button.tooltip_text = "Edit the preview's fittings, finish and position before building"
+			building_design_button.visible = not busy
 		return
 	if career.can_level_up():
 		action.text = "Level up · %d" % (career.level()+1)
@@ -8089,7 +8095,9 @@ func _act(single_plot: bool = false) -> void:
 			else:
 				message.text = "No clear space remains in the yard. Expand the yard or move a building."
 		elif not yard_suggested_kind.is_empty():
-			_preview_yard_choice(yard_suggested_kind)
+			# The design and full price are already shown on the selected
+			# footprint. Start it here; Other buildings opens the editor.
+			_place_yard_plan(_starter_build_plan(yard_suggested_kind))
 		else:
 			_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point())
 		return
