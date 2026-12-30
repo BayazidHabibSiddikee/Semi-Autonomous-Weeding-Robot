@@ -3580,7 +3580,7 @@ func _refresh_blend_draft(crop: int = -1, adding: bool = true) -> void:
 		scroll.scroll_vertical = previous
 
 func _add_blend_ingredients(compact: bool = false) -> void:
-	overlay_body.add_child(_catalog_label("Ingredients · %d/%d crates" % [_blend_draft_units(),Career.MAX_BLEND_UNITS] if compact else "Ingredients · 2 crops for a blend, or 1 for milling"))
+	overlay_body.add_child(_catalog_label("Ingredients · %d/%d crates · Tap a crop to add" % [_blend_draft_units(),Career.MAX_BLEND_UNITS] if compact else "Ingredients · 2 crops for a blend, or 1 for milling"))
 	var cards: Container = HBoxContainer.new() if compact or not portrait else VBoxContainer.new()
 	cards.add_theme_constant_override("separation",6)
 	overlay_body.add_child(cards)
@@ -3597,7 +3597,7 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 		tile.add_child(stack)
 		var picture := TextureRect.new()
 		picture.texture = load("res://assets/crop-%s.png" % images[crop]) as Texture2D
-		picture.custom_minimum_size = Vector2(0,48) if compact else (Vector2(38,38) if portrait else Vector2(0,42))
+		picture.custom_minimum_size = Vector2(0,58 if portrait else 48) if compact else (Vector2(38,38) if portrait else Vector2(0,42))
 		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3607,7 +3607,7 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		caption.add_theme_font_size_override("font_size",14)
+		caption.add_theme_font_size_override("font_size",16 if portrait else 14)
 		caption.add_theme_color_override("font_color",Color("#36503c"))
 		stack.add_child(caption)
 		var controls := HBoxContainer.new()
@@ -3615,6 +3615,9 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 		stack.add_child(controls)
 		var less := _button("−")
 		_compact_button(less)
+		if portrait:
+			less.custom_minimum_size.y = 60
+			less.add_theme_font_size_override("font_size",20)
 		less.name = "BlendRemove%d" % crop
 		less.tooltip_text = "Remove %s" % Career.CROP_NAMES[crop]
 		less.disabled = int(blend_draft_mix[crop]) <= 0
@@ -3628,10 +3631,14 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 		var amount := Label.new()
 		amount.text = str(blend_draft_mix[crop])
 		amount.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		amount.add_theme_font_size_override("font_size",20 if portrait else 16)
 		amount.add_theme_color_override("font_color",Color("#203829"))
 		controls.add_child(amount)
 		var more := _button("+")
 		_compact_button(more)
+		if portrait:
+			more.custom_minimum_size.y = 60
+			more.add_theme_font_size_override("font_size",20)
 		more.name = "BlendAdd%d" % crop
 		more.tooltip_text = "Add %s" % Career.CROP_NAMES[crop]
 		more.disabled = int(blend_draft_mix[crop]) >= mini(3,career.blend_available(crop)) or _blend_draft_units() >= Career.MAX_BLEND_UNITS
@@ -4113,8 +4120,11 @@ func _fill_blend_workshop() -> void:
 		if not quote.is_empty():
 			var gain := int(quote.extra_value)
 			if is_instance_valid(blend_footer):
-				blend_footer.add_child(_catalog_label("%d crates · Cost %d · Sale ~%d · %ds" % [int(quote.units),int(quote.fee),int(quote.sale.net),int(quote.seconds)]))
-			blend_footer.add_child(_catalog_label("Vs selling crops: %s%d coins after costs" % ["+" if gain >= 0 else "−",absi(gain)]))
+				var sale_value := _catalog_label("Estimated sale · %d coins" % int(quote.sale.net))
+				sale_value.add_theme_font_size_override("font_size",20 if portrait else 18)
+				sale_value.add_theme_color_override("font_color",Color("#203829"))
+				blend_footer.add_child(sale_value)
+				blend_footer.add_child(_catalog_label("Processing %d coins · %ds · %s%d vs selling crops" % [int(quote.fee),int(quote.seconds),"+" if gain >= 0 else "−",absi(gain)]))
 			var timing := "Production · %d sec" % int(quote.seconds)
 			if int(quote.pack_discount) > 0:
 				timing += " · Packing saves %d coins" % int(quote.pack_discount)
