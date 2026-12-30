@@ -327,6 +327,7 @@ const START_ZOOM := 0.72
 var farm_zoom := START_ZOOM
 var farm_focus := START_HOME
 var overview_active := false
+var overview_markers := Node3D.new()
 var overview_zoom_value := 1.0
 var overview_focus := Vector3.ZERO
 var previous_view_zoom := START_ZOOM
@@ -773,6 +774,8 @@ func _ready() -> void:
 				}
 			});""",true)
 	_create_environment()
+	add_child(overview_markers)
+	overview_markers.hide()
 	_create_land()
 	for variant in range(3):
 		bed_meshes.append(Models.planting_beds(variant))
@@ -1911,6 +1914,7 @@ func _refresh(note: String = "") -> void:
 	_update_track(base)
 	_update_weather_scene()
 	if overview_active:
+		_draw_overview_markers()
 		overview_focus = _overview_center()
 		farm_focus = overview_focus
 		overview_zoom_value = _overview_zoom()
@@ -2562,6 +2566,8 @@ func _create_hud() -> void:
 	workshop.pressed.connect(_open_create_tray)
 	top_row.add_child(workshop)
 	reset_view_button = _button("Map")
+	reset_view_button.icon = preload("res://assets/ui-map.svg")
+	reset_view_button.add_theme_constant_override("h_separation",4)
 	reset_view_button.tooltip_text = "Show the whole farm"
 	reset_view_button.pressed.connect(_toggle_farm_overview)
 	office_button = _button("Farm office")
@@ -6773,7 +6779,9 @@ func _update_hud_details() -> void:
 	var notice := Time.get_ticks_msec() < hud_notice_until
 	var beginner := career.level() == 1 and not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
 	if is_instance_valid(reset_view_button):
-		reset_view_button.visible = not portrait and not beginner and not overview_active and selected_yard_slot < 0 and selected_building_slot < 0
+		reset_view_button.visible = overview_active or (not contextual and build_kind.is_empty() and not farm_working and not driving)
+		reset_view_button.text = "Close" if overview_active else "Map"
+		reset_view_button.tooltip_text = "Return to the previous view" if overview_active else "Show the whole farm"
 	message.visible = overview_active or hud_details_open or contextual or notice or (beginner and _lesson_matches_plot(career.plots[selected]))
 	hud_details_button.visible = not portrait and not overview_active and not contextual and not beginner
 	hud_details_button.text = "Less" if hud_details_open else "Info"
@@ -7771,7 +7779,7 @@ func _update_hud(note: String = "") -> void:
 		return
 	if overview_active:
 		instruction.text = "Farm map"
-		message.text = "Tap the farm or open the list to find a place."
+		message.text = "Tap a numbered plot or open the list."
 		message.show()
 		hud_subject_icon.hide()
 		lesson_button.hide()
@@ -8734,22 +8742,19 @@ func _home_focus() -> Vector3:
 		return Vector3(-3.8,0,-3.6) if size.x < size.y else START_HOME
 	return FARM_HOME
 
-## Frame owned land, the next plot and the building yard at the current level.
+## Frame every visible plot, including surveyed land, and the available yard.
 func _overview_bounds() -> Rect2:
 	var low := Vector2(INF,INF)
 	var high := Vector2(-INF,-INF)
-	var next := _next_locked()
-	for i in range(career.plots.size()):
-		if career.plots[i] == "locked" and i != next:
-			continue
+	for i in range(_visible_plot_count()):
 		var point := Vector2(PLOT_POS[i].x,PLOT_POS[i].z)
 		low = low.min(point-Vector2(1.6,1.5))
 		high = high.max(point+Vector2(1.6,1.5))
-	# Keep the barn visible as a landmark when framing the playable land.
+	# Keep the homestead visible as a landmark when framing the playable land.
 	low = low.min(Vector2(-8.6,-3.3))
 	if career.level() >= 2:
-		low = low.min(Vector2(-10.0,-11.2))
-		high = high.max(Vector2(5.8,5.0))
+		low = low.min(Vector2(-10.0,-10.9 if career.open_build_slots() > 4 else -7.8))
+		high = high.max(Vector2(6.1,-4.7))
 	return Rect2(low,high-low)
 
 func _overview_center() -> Vector3:
@@ -8784,14 +8789,42 @@ func _toggle_farm_overview() -> void:
 		overview_zoom_value = _overview_zoom()
 		farm_zoom = overview_zoom_value
 		overview_active = true
+		_draw_overview_markers()
 	_apply_farm_camera()
 	_update_hud()
+
+## Number the visible plots and survey future land in the map view.
+func _draw_overview_markers() -> void:
+	_clear(overview_markers)
+	var borders: Array[Transform3D] = []
+	for index in range(_visible_plot_count()):
+		var at: Vector3 = PLOT_POS[index]
+		if career.plots[index] == "locked" and index != _next_locked():
+			for side in [-1,1]:
+				borders.append(Transform3D(Basis.from_scale(Vector3(2.5,0.025,0.045)),at+Vector3(0,-0.075,side*1.20)))
+				borders.append(Transform3D(Basis.from_scale(Vector3(0.045,0.025,2.4)),at+Vector3(side*1.25,-0.075,0)))
+		var number := Label3D.new()
+		number.text = str(index+1)
+		number.font_size = 30
+		number.pixel_size = 0.014
+		number.outline_size = 7
+		number.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		number.modulate = Color("#ffe09a") if career.plots[index] == "locked" else Color("#fff1c6")
+		number.outline_modulate = Color("#294331")
+		number.position = at+Vector3.UP*0.36
+		number.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		overview_markers.add_child(number)
+	if not borders.is_empty():
+		var unit := BoxMesh.new()
+		unit.size = Vector3.ONE
+		unit.material = Models.material(Color("#82764d"),0.95)
+		_instances(unit,borders,overview_markers,false)
 
 ## Find places even when their markers are small on a phone.
 func _open_farm_map_list() -> void:
 	if not overview_active or not _open_panel("Farm places"):
 		return
-	overlay_body.add_child(_catalog_label("Choose a place to bring it into view."))
+	overlay_body.add_child(_catalog_label("Choose a numbered plot or building to bring it into view."))
 	for state in ["ripe", "planted", "watered", "empty", "locked"]:
 		for i in range(career.plots.size()):
 			if career.plots[i] != state or (state == "locked" and i != _next_locked()):
@@ -8845,8 +8878,8 @@ func _apply_farm_camera() -> void:
 	var left_overview := overview_active and (farm_focus.distance_squared_to(overview_focus) > 0.01 or absf(farm_zoom-overview_zoom_value) > 0.01)
 	if left_overview:
 		overview_active = false
-	if is_instance_valid(reset_view_button):
-		reset_view_button.visible = not portrait and not overview_active
+		_update_hud_details()
+	overview_markers.visible = overview_active
 	if left_overview:
 		_update_hud()
 
@@ -10035,7 +10068,7 @@ func _update_plot_quick_button() -> void:
 	var guide := _first_harvest_plot()
 	var guide_available := guide >= 0 and is_instance_valid(camera) and not driving and not farm_working and pending_hint.is_empty() and not is_instance_valid(overlay) and not is_instance_valid(build_tray) and build_kind.is_empty() and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not layout_editing
 	if is_instance_valid(harvest_guide_label):
-		harvest_guide_label.visible = true
+		harvest_guide_label.visible = not overview_active
 	# When the guide is already selected, its world sign is enough. The
 	# action card supplies the large button without a duplicate floating one.
 	if guide_available and guide == selected:
