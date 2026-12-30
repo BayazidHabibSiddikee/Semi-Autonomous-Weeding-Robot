@@ -468,6 +468,7 @@ var plan_edit_status: Label
 var plan_place_button: Button
 var kit_build_button: Button
 var guided_attach_button: Button
+var hand_build_button: Button
 var buyer_action_button: Button
 var show_rover_balance := false
 var balance_good := Models.material(Color("#a4d66c"),0.75)
@@ -10782,9 +10783,14 @@ func _open_workshop(show_landing: bool = true) -> void:
 	rover_history_row.add_child(rover_redo_button)
 	var footer := HBoxContainer.new()
 	layout.add_child(footer)
+	hand_build_button = _button("Build by hand")
+	hand_build_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hand_build_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	hand_build_button.tooltip_text = "Start with an empty design and place each part yourself."
+	hand_build_button.pressed.connect(_begin_rover_assembly)
+	footer.add_child(hand_build_button)
 	kit_build_button = _button("Assemble rover")
 	kit_build_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	kit_build_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	kit_build_button.pressed.connect(_purchase_rover_kit)
 	footer.add_child(kit_build_button)
 	guided_attach_button = _button("Attach part")
@@ -11951,8 +11957,10 @@ func _render_workshop() -> void:
 			var cost := career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 			var parts: Array = career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 			var profile: Dictionary = career.rover_profile(parts,career.controller)
-			kit_build_button.text = ("Build & test · %d coins" if career.valid_program() else "Build rover · %d coins") % cost
+			kit_build_button.text = "Quick kit · %d coins" % cost
 			kit_build_button.disabled = career.coins < cost or bool(profile.overloaded) or not bool(profile.stable)
+	if is_instance_valid(hand_build_button):
+		hand_build_button.visible = picking_product and career.assembly.is_empty()
 	if is_instance_valid(buyer_action_button):
 		buyer_action_button.visible = quick_builder and quick_contracts and not program_editing
 		if buyer_action_button.visible:
@@ -11986,7 +11994,7 @@ func _render_workshop() -> void:
 		studio_intro.visible = picking_product or guided_build
 	if is_instance_valid(preview_picture):
 		preview_picture.visible = not landing and not (quick_sale and career.assembly.is_empty() and career.production_order.is_empty() and sale_preview_index < 0)
-		preview_picture.custom_minimum_size.y = 120 if program_editing else (140 if quick_sale or (portrait and picking_product) else 200)
+		preview_picture.custom_minimum_size.y = 120 if program_editing else (140 if quick_sale else (180 if portrait and picking_product else 200))
 	if is_instance_valid(preview_caption):
 		preview_caption.visible = is_instance_valid(preview_picture) and preview_picture.visible
 		preview_caption.text = "Drag sideways to rotate" if quick_hub or program_editing else ("Drag to rotate · Tap a gold spot to attach" if socket_tap_place else "Drag to rotate · Tap a spot to select")
@@ -12523,12 +12531,14 @@ func _fill_machine_hub() -> void:
 			"Harvest claw · collects ripe crops.",
 			"Seed hopper · plants affordable empty plots."]
 		studio_intro.add_child(_catalog_label(descriptions[quick_tool_choice]))
+		studio_intro.add_child(_catalog_label("Build by hand to place each part, or use the previewed quick kit."))
 		var style_name := "Custom"
 		if int(quick_part_choices.frame) == 0 and int(quick_part_choices.drive) == 0 and int(quick_part_choices.sensor) == 0:
 			style_name = "Light"
 		elif int(quick_part_choices.frame) == 1 and int(quick_part_choices.drive) == 1:
 			style_name = "Lidar" if int(quick_part_choices.sensor) == 1 else "Grip"
-		studio_intro.add_child(_catalog_label("Build style · " + style_name))
+		if quick_kit_options:
+			studio_intro.add_child(_catalog_label("Build style · " + style_name))
 		var profile: Dictionary = career.rover_profile(career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools),career.controller)
 
 		var cost: int = career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
@@ -12550,28 +12560,25 @@ func _fill_machine_hub() -> void:
 					_fill_workshop()
 				)
 				studio_intro.add_child(fix_button)
-		var rover_name := LineEdit.new()
-		rover_name.placeholder_text = "Name your rover"
-		rover_name.max_length = 32
-		rover_name.text = career.design_name(career.active_design_id)
-		rover_name.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
-		rover_name.add_theme_color_override("font_color",Color("#203829"))
-		rover_name.text_changed.connect(func(value: String) -> void:
-			career.rename_design(value)
-		)
-		rover_name.focus_exited.connect(career.save_game)
-		workshop_controls.add_child(rover_name)
 
-		var options := _button("Hide customization" if quick_kit_options else "Customize parts & tools")
+		var options := _button("Hide customization" if quick_kit_options else "Customize quick kit")
 		options.pressed.connect(func() -> void:
 			quick_kit_options = not quick_kit_options
 			_fill_workshop()
 		)
 		workshop_controls.add_child(options)
 		if quick_kit_options:
-			var hand_build := _button("Place parts by hand")
-			hand_build.pressed.connect(_begin_rover_assembly)
-			workshop_controls.add_child(hand_build)
+			var rover_name := LineEdit.new()
+			rover_name.placeholder_text = "Name your rover"
+			rover_name.max_length = 32
+			rover_name.text = career.design_name(career.active_design_id)
+			rover_name.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
+			rover_name.add_theme_color_override("font_color",Color("#203829"))
+			rover_name.text_changed.connect(func(value: String) -> void:
+				career.rename_design(value)
+			)
+			rover_name.focus_exited.connect(career.save_game)
+			workshop_controls.add_child(rover_name)
 			_add_kit_styles(workshop_controls)
 			_add_daily_work_control(workshop_controls)
 			workshop_controls.add_child(_catalog_label("%.0f kg · Frame load %.0f/%.0f kg" % [profile.mass,profile.payload,profile.capacity]))
@@ -13074,6 +13081,17 @@ func _fill_quick_builder() -> void:
 	workshop_controls.add_child(help)
 	if career.assembly.is_empty():
 		help.text = "Choose a frame below, then attach it."
+	if not finished:
+		var free_build := _button("Free build · add, move or change parts")
+		free_build.pressed.connect(func() -> void:
+			quick_customizing = true
+			quick_swap_mode = false
+			quick_move_mode = false
+			quick_remove_mode = false
+			quick_notice = ""
+			_fill_workshop()
+		)
+		workshop_controls.add_child(free_build)
 
 	if ready and guided_stats_open:
 		var profile: Dictionary = career.rover_profile(career.assembly,career.controller)
@@ -14008,7 +14026,7 @@ func _fill_quick_customize() -> void:
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.add_theme_color_override("font_color",Color("#536444"))
 	workshop_controls.add_child(help)
-	var done := _button("Done")
+	var done := _button("Done" if career.ready_rover() else "Return to guided steps")
 	done.pressed.connect(func() -> void:
 		quick_customizing = false
 		quick_notice = ""
