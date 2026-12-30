@@ -17771,8 +17771,11 @@ func _open_office() -> void:
 
 ## Choose the economy before the first crop is planted. Rates are game values.
 func _open_region_picker() -> void:
-	if not _open_panel("Choose your farm region"):
+	if not _open_panel("Farm region"):
 		return
+	var scroll := overlay_body.get_parent() as ScrollContainer
+	if scroll != null:
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	region_picker_open = true
 	region_preview = career.region
 	overlay.anchor_top = 0.12
@@ -17783,17 +17786,20 @@ func _open_region_picker() -> void:
 ## Compare regional rates before committing the choice.
 func _fill_region_picker() -> void:
 	_clear(overlay_body)
-	overlay_body.add_child(_catalog_label("Choose where to farm. Compare crop prices and running costs before planting."))
+	overlay_body.add_child(_catalog_label("Choose a country before planting. Tap to compare its rates."))
 	var choices := VBoxContainer.new()
 	choices.add_theme_constant_override("separation",5)
 	overlay_body.add_child(choices)
 	for i in range(Career.REGIONS.size()):
 		var region_name := str(Career.REGIONS[i])
 		var rate: Dictionary = career.rules.regions[i]
-		var choice := _button(("✓ " if region_preview == region_name else "") + "%s · %d coins/crate · %d%% tax" % [region_name,int(rate.crate),int(rate.tax)])
+		var choice_text := "%s · %d coins/crate · %d%% tax" % [region_name,int(rate.crate),int(rate.tax)]
+		if portrait:
+			choice_text = "%s\n%d coins/crate · %d%% tax" % [region_name,int(rate.crate),int(rate.tax)]
+		var choice := _button(("✓ " if region_preview == region_name else "") + choice_text)
 		choice.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		choice.custom_minimum_size.y = 58 if portrait else 48
-		choice.add_theme_font_size_override("font_size",23 if portrait else 20)
+		choice.custom_minimum_size.y = 62 if portrait else 48
+		choice.add_theme_font_size_override("font_size",17 if portrait else 20)
 		choice.add_theme_stylebox_override("normal",_style(Color("#edc45e") if region_preview == region_name else Color("#e1e8cc"),12))
 		choice.pressed.connect(func() -> void:
 			region_preview = region_name
@@ -17811,8 +17817,8 @@ func _fill_region_picker() -> void:
 	var rate_title := _catalog_label("%s · %d coins per crate" % [region_preview,int(rates.crate)])
 	rate_title.add_theme_font_size_override("font_size",21)
 	details.add_child(rate_title)
-	var rate_detail := _catalog_label("%d%% sales tax · %d coins daily + %d monthly per 0.25 ha" % [int(rates.tax),int(rates.daily),int(rates.monthly)])
-	rate_detail.add_theme_font_size_override("font_size",18)
+	var rate_detail := _catalog_label("%d%% sales tax\nPer 0.25 ha: %d daily, %d monthly" % [int(rates.tax),int(rates.daily),int(rates.monthly)])
+	rate_detail.add_theme_font_size_override("font_size",16 if portrait else 18)
 	details.add_child(rate_detail)
 	overlay_body.add_child(_catalog_label("Game rates. Monthly fees apply every 30 days. Region locks after you start farm work."))
 	var confirm := _button("Farm in %s" % region_preview)
