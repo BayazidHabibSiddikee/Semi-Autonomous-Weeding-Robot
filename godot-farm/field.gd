@@ -578,6 +578,7 @@ var catalog_from_world := false
 var catalog_position: Variant = null
 var build_confirm: Button
 var build_repeat_button: Button
+var build_save_button: Button
 var build_tools_row: HFlowContainer
 var build_tools_toggle: Button
 var build_notice: Label
@@ -8432,8 +8433,15 @@ func _fill_tray_designs(column: Container) -> void:
 				if career.yard_position_valid(suggested,0):
 					slot = free
 					point = suggested
+		var kind := _recommended_building()
 		_close_build_tray()
-		_open_build_plan_editor(-1,slot,_recommended_building(),point,true)
+		if slot >= 0 and point is Vector2:
+			if overview_active:
+				_toggle_farm_overview()
+			var basic := {"kind":kind,"modules":[],"paint":"original","rotation":0}
+			_start_placement(kind,false,-1,slot,basic,point,true,false)
+		else:
+			_open_build_plan_editor(-1,slot,kind,point,true)
 	)
 	actions.add_child(create)
 	if not career.build_plans.is_empty():
@@ -10513,6 +10521,12 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		build_repeat_button.tooltip_text = "Start construction and keep placing this design"
 		build_repeat_button.pressed.connect(_confirm_placement.bind(true))
 		confirm_row.add_child(build_repeat_button)
+		if yard_layout_draft.is_empty():
+			build_save_button = _button("Save design")
+			_compact_button(build_save_button)
+			build_save_button.tooltip_text = "Save these fittings and finish for later without buying the building"
+			build_save_button.pressed.connect(_save_placement_design)
+			confirm_row.add_child(build_save_button)
 	var next := _button("Next spot")
 	next.tooltip_text = "Cycle through clear positions in the yard · Q / controller Y"
 	next.pressed.connect(_cycle_placement)
@@ -10932,6 +10946,10 @@ func _fit_placement_drawer() -> void:
 
 func _set_placement_custom(enabled: bool) -> void:
 	placement_custom = enabled
+	if is_instance_valid(build_save_button):
+		build_save_button.visible = enabled
+	if is_instance_valid(build_repeat_button):
+		build_repeat_button.visible = not enabled
 	if not enabled:
 		placement_pad_edit = false
 	placement_drawer.visible = enabled
@@ -10941,6 +10959,21 @@ func _set_placement_custom(enabled: bool) -> void:
 		_focus_build_position()
 	if not enabled and not build_moving:
 		placement_toggle.grab_focus()
+
+func _save_placement_design() -> void:
+	if build_kind.is_empty() or build_moving or not yard_layout_draft.is_empty():
+		return
+	var kind := build_kind
+	var modules := build_parts.duplicate()
+	var paint := build_paint
+	var rotation := build_rotation
+	var title := build_name if not build_name.is_empty() else str(Career.BUILDINGS[kind].name) + " design"
+	_open_plan_name(title,func(name: String) -> String:
+		var note: String = career.save_build_design(kind,modules,paint,rotation,name)
+		if note == "Building plan saved.":
+			build_name = career.clean_building_name(name)
+		return note
+	,true)
 
 ## Give the drawer normal UI focus while a controller is editing fittings.
 func _focus_placement_drawer() -> void:
@@ -11180,7 +11213,7 @@ func _draw_placement() -> void:
 		for slot in range(career.open_build_slots()):
 			if career.slot_building(slot) < 0:
 				free_slots += 1
-		build_repeat_button.visible = yard_layout_draft.is_empty() and free_slots >= 2
+		build_repeat_button.visible = yard_layout_draft.is_empty() and free_slots >= 2 and not placement_custom
 		build_repeat_button.disabled = build_confirm.disabled or free_slots < 2 or career.coins < total*2
 		build_repeat_button.tooltip_text = "Need another free building slot." if free_slots < 2 else ("Need %d more coins for two buildings." % (total*2-career.coins) if career.coins < total*2 else "Start construction and position another copy.")
 	build_confirm.text = "Move building" if build_moving else "Place · %d coins" % total
@@ -11269,6 +11302,7 @@ func _end_placement(note: String = "Placement cancelled.") -> void:
 	build_undo = null
 	build_link_button = null
 	build_repeat_button = null
+	build_save_button = null
 	build_tools_row = null
 	build_tools_toggle = null
 	preview_touch = -1
