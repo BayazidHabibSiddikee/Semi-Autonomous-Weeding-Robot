@@ -5320,7 +5320,8 @@ func _apply_layout() -> void:
 		project_notice.offset_left = 14 if portrait else -220
 		project_notice.offset_right = -14 if portrait else 220
 	office_button.text = "Office" if portrait else "Farm office"
-	var scale_size := Vector2i(540,900) if portrait else Vector2i(1024,640)
+	# Use larger logical touch targets and text on narrow screens.
+	var scale_size := Vector2i(460,800) if portrait else Vector2i(1024,640)
 	if window.content_scale_size != scale_size:
 		window.content_scale_size = scale_size
 	# Leave the farm visible beside the HUD on larger screens.
