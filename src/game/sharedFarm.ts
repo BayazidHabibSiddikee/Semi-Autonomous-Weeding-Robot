@@ -365,7 +365,7 @@ export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand' | 'cro
   { type: 'designDelete'; id:number } |
   { type: 'deploy' | 'recall'; id: number } | { type: 'roverWork'; id: number; work: FarmWork; indices?:number[] } |
   { type: 'blendMake' | 'blendQueue'; name: string; mix: number[]; count?:number; pack?:BlendPack; label?:BlendLabel; process?:BlendProcess; sellNow?:boolean } |
-  { type:'blendCollect'; index:number; sellNow?:boolean } |
+  { type:'blendCollect'; index:number; sellNow?:boolean; toBuyer?:boolean } |
   { type: 'blendRecipe'; name: string; mix: number[]; pack?:BlendPack; label?:BlendLabel; process?:BlendProcess } | { type:'blendSellAll' } |
   { type: 'blendSell' | 'blendDelete' | 'blendDeliver'; index: number } |
   { type: 'day' | 'sell' | 'level' | 'recover' } | { type: 'crop'; crop: number; index?: number } |
@@ -662,8 +662,17 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       if(!job || !Number.isSafeInteger(job.count) || job.count<1 || job.count>12 || !Number.isFinite(job.ready_at))
         return fail('Production order not found.');
       if(job.ready_at>Date.now()/1000) return fail('Production is still running.');
-      if(!action.sellNow && (c.blend_lots?.length??0)+job.count>12) return fail('Sell a batch to free storage.');
-      if(action.sellNow) {
+      if(action.toBuyer && !matchesBlendRequest(c,job.lot)) return fail('This batch does not match the buyer request.');
+      const storageCount=action.toBuyer ? job.count-1 : action.sellNow ? 0 : job.count;
+      if((c.blend_lots?.length??0)+storageCount>12) return fail('Sell a batch to free storage.');
+      if(action.toBuyer) {
+        const sale=blendRequestSale(c,job.lot);
+        c.coins+=sale.net;c.debt-=sale.repayment;c.sales+=job.lot.units;
+        c.blend_request_day=c.day;
+        c.blend_lots=[...(c.blend_lots??[]),...Array.from({length:storageCount},()=>({...job.lot,mix:[...job.lot.mix]}))];
+        productSale(1);lesson(4);
+        message=`Delivered ${job.lot.name} to buyer · +${sale.net} coins.`;
+      } else if(action.sellNow) {
         let received=0;
         for(let n=0;n<job.count;n++) {
           const sale=blendSettlement(c,job.lot.gross);

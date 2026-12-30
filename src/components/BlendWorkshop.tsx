@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { blendAvailable, blendDemand, blendQuote, blendSettlement, suggestBlend, requestedBlend, CROPS, type BlendPack, type BlendProcess, type FarmAction, type FarmCareer } from '../game/sharedFarm';
 import BlendPreview from './BlendPreview';
 import BlendBuyerRequest from './BlendBuyerRequest';
 import { BLEND_LABELS, cleanBlendLabel, type BlendLabel } from '../game/blendLabels';
 import { useFarmText } from '../i18n/farmText';
+import { useDeadlineClock } from '../game/useDeadlineClock';
 import tomatoArt from '../assets/flora-tomato.webp';
 import beansArt from '../assets/flora-beans.webp';
 import riceArt from '../assets/flora-rice.webp';
@@ -67,18 +68,11 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
   const [notice,setNotice]=useState('');
   const [queued,setQueued]=useState<{name:string;mix:number[];pack:BlendPack;label:BlendLabel;process:BlendProcess;count:number}|null>(null);
   const [receipt,setReceipt]=useState('');
-  const [,setClock]=useState(0);
   const jobIndex=queued?(career.blend_jobs??[]).reduce((found,job,i)=>
     job.lot.name===queued.name && job.count===queued.count && job.lot.pack===queued.pack && (job.lot.process??'fresh')===queued.process &&
     JSON.stringify(job.lot.mix)===JSON.stringify(queued.mix)?i:found,-1):-1;
   const queuedJob=jobIndex>=0?career.blend_jobs?.[jobIndex]:undefined;
-  useEffect(()=>{
-    if(!queuedJob) return;
-    const delay=queuedJob.ready_at*1000-Date.now();
-    if(delay<=0) return;
-    const timer=window.setTimeout(()=>setClock(n=>n+1),Math.min(delay+50,2147483647));
-    return ()=>window.clearTimeout(timer);
-  },[queuedJob?.ready_at]);
+  const now=useDeadlineClock(queuedJob ? queuedJob.ready_at*1000 : undefined);
   const quote=blendQuote(career,mix,pack,process), lots=career.blend_lots ?? [], recipes=career.blend_recipes ?? [];
   const namedRecipe=recipes.find(r=>r.name.toLowerCase()===name.trim().toLowerCase());
   const sameRecipe=!!namedRecipe && namedRecipe.pack===pack && (namedRecipe.process??'fresh')===process &&
@@ -102,7 +96,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
     }
   }
   if(queued) {
-   const seconds=queuedJob?Math.max(0,Math.ceil(queuedJob.ready_at-Date.now()/1000)):0;
+   const seconds=queuedJob?Math.max(0,Math.ceil((queuedJob.ready_at*1000-now)/1000)):0;
    let debt=career.debt, payout=0;
    if(queuedJob) for(let n=0;n<queuedJob.count;n++) {
     const sale=blendSettlement({...career,debt},queuedJob.lot.gross);

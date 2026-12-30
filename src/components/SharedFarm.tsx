@@ -36,7 +36,7 @@ import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, yard
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
 import { applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
-  readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, tendQuote, roverCanWork, roverWorkQuote, farmExpenses, landUnits, matchesBlendRequest,
+  readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, tendQuote, roverCanWork, roverWorkQuote, farmExpenses, landUnits, matchesBlendRequest, blendRequestSale,
   type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
 const button = 'min-h-11 rounded-xl bg-[#e5e9d6] px-4 py-2 font-bold text-[#203829] disabled:opacity-45';
@@ -51,12 +51,13 @@ function ReadyProduction({career,disabled,onCollect,onStore,onBuyer}: {
   const job=career.blend_jobs?.[index];
   if(!job) return null;
   const buyer=matchesBlendRequest(career,job.lot), room=(career.blend_lots?.length??0)+job.count<=12;
+  const buyerRoom=(career.blend_lots?.length??0)+job.count-1<=12;
   return <section aria-label={ft('Ready to collect')} className="flex flex-wrap items-center gap-2 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829]">
     <BlendPreview mix={job.lot.mix} pack={job.lot.pack} label={job.lot.label} name={job.lot.name} className="h-14 w-14 shrink-0"/>
     <div className="min-w-0 flex-1"><p className="text-xs font-bold">{ft('Ready to collect')}</p>
       <p className="font-black">{job.lot.name} · {job.count}</p></div>
-    {buyer && room && <button className={primary} disabled={disabled} onClick={()=>onBuyer(index)}>{ft('Collect for buyer')}</button>}
-    <button className={buyer && room?button:primary} disabled={disabled} onClick={()=>onCollect(index)}>{ft('Collect and sell')}</button>
+    {buyer && <button className={primary} disabled={disabled || !buyerRoom} onClick={()=>onBuyer(index)}>{ft('Deliver 1 to buyer')} · +{blendRequestSale(career,job.lot).net}</button>}
+    <button className={buyer && buyerRoom?button:primary} disabled={disabled} onClick={()=>onCollect(index)}>{ft('Collect and sell')}</button>
     {!buyer && <button className={button} disabled={disabled || !room} onClick={()=>onStore(index)}>{ft('Collect to storage')}</button>}
   </section>;
 }
@@ -1296,7 +1297,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       </details>}
       {!selectedBuilding && !buildPoint && !guidePrimary && !sheet && !placement && !brush && <ReadyProduction career={view}
         disabled={save.conflict || !save.available} onCollect={index=>act({type:'blendCollect',index,sellNow:true})}
-        onBuyer={index=>{if(act({type:'blendCollect',index})) setSheet('products');}}
+        onBuyer={index=>{if(act({type:'blendCollect',index,toBuyer:true})) setSheet('products');}}
         onStore={index=>{if(act({type:'blendCollect',index})) setSheet('products');}}/>}
       {!buildPoint && !placement && !brush && view.buildings.some(b=>(b.days_left??0)>0) && <section aria-label="Construction projects" className="grid gap-1 rounded-xl bg-[#dce8bc] p-2">
         <h2 className="text-sm font-black">Building projects</h2>
@@ -1523,7 +1524,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         {selectedBuilding.kind==='workshop' && selectedBuilding.level>0 && !(selectedBuilding.days_left??0) &&
           <ReadyProduction career={view} disabled={save.conflict || !save.available}
             onCollect={index=>act({type:'blendCollect',index,sellNow:true})}
-            onBuyer={index=>{if(act({type:'blendCollect',index})) setSheet('products');}}
+            onBuyer={index=>{if(act({type:'blendCollect',index,toBuyer:true})) setSheet('products');}}
             onStore={index=>{if(act({type:'blendCollect',index})) setSheet('products');}}/>}
         <div className="mt-2 flex flex-wrap gap-2">
           {buildingReady && buildingTask && buildingTaskCount>0 && <button className={primary}
