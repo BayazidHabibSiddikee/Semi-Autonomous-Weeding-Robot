@@ -84,6 +84,7 @@ var selected_yard_slot := -1
 var selected_yard_position: Variant = null
 var yard_suggested_kind := ""
 var yard_palette_expanded := false
+var build_tray: Control
 var palette_drag_kind := ""
 var palette_drag_pointer := -1
 var palette_drag_start := Vector2.ZERO
@@ -6875,6 +6876,8 @@ func _capture_path_stroke(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if is_instance_valid(build_tray):
+		return
 	if decor_active:
 		if event is InputEventScreenTouch and event.pressed and decor_pointer == -2:
 			decor_pointer = event.index
@@ -7779,7 +7782,133 @@ func _draw_building_ground_wear() -> void:
 
 ## Go straight to a clear patch of the yard so building starts on the farm.
 ## The full catalog remains available when Build is pressed again.
+## The build tray keeps the farm visible and opens placement in one tap.
 func _open_build_hub() -> void:
+	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay) or is_instance_valid(build_tray):
+		return
+	build_tray = Control.new()
+	build_tray.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	build_tray.mouse_filter = Control.MOUSE_FILTER_STOP
+	hud.add_child(build_tray)
+	var panel := PanelContainer.new()
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	panel.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
+	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	panel.offset_left = 14
+	panel.offset_right = -14
+	panel.offset_bottom = -12
+	panel.offset_top = -340 if portrait else -205
+	build_tray.add_child(panel)
+	var column := VBoxContainer.new()
+	panel.add_child(column)
+	var header := HBoxContainer.new()
+	column.add_child(header)
+	var title := Label.new()
+	title.text = "Build"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size",24)
+	title.add_theme_color_override("font_color",Color("#203829"))
+	header.add_child(title)
+	var tools := _button("Plans & tools")
+	_compact_button(tools)
+	tools.pressed.connect(func() -> void:
+		_close_build_tray()
+		_open_build_catalog_hub()
+	)
+	header.add_child(tools)
+	var close := _button("Close")
+	_compact_button(close)
+	close.pressed.connect(_close_build_tray)
+	header.add_child(close)
+	if career.level() < 2:
+		column.add_child(_catalog_label("Sell %d more crates to unlock buildings." % maxi(0,int(Career.LEVEL_SALES[1])-career.sales)))
+		var market := _button("Open market" if career.crates > 0 else "Return to farm")
+		market.pressed.connect(func() -> void:
+			_close_build_tray()
+			if career.crates > 0:
+				_open_market()
+			else:
+				_focus_next_task()
+				_refresh()
+		)
+		column.add_child(market)
+		market.grab_focus()
+		return
+	var grid := GridContainer.new()
+	grid.columns = 2 if portrait else 4
+	grid.add_theme_constant_override("h_separation",8)
+	grid.add_theme_constant_override("v_separation",6)
+	column.add_child(grid)
+	var recommended := _recommended_building()
+	var first: Button
+	for kind in ["workshop","irrigation","harvest","silo"]:
+		var spec: Dictionary = Career.BUILDINGS[kind]
+		var unlocked := career.level() >= int(spec.level)
+		var card := VBoxContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_child(card)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.custom_minimum_size.y = 48 if portrait else 66
+		picture.mouse_filter = Control.MOUSE_FILTER_STOP if unlocked else Control.MOUSE_FILTER_IGNORE
+		if unlocked:
+			picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+			picture.gui_input.connect(func(event: InputEvent) -> void:
+				if (event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed) or (event is InputEventScreenTouch and not event.pressed):
+					_choose_tray_building(str(kind))
+			)
+		card.add_child(picture)
+		var plan := _starter_build_plan(kind)
+		var cost := career.building_quote(kind,plan.modules)
+		var choice := _button("%s · %d" % [spec.name,cost] if unlocked else "%s · Lv %d" % [spec.name,spec.level])
+		_compact_button(choice)
+		choice.disabled = not unlocked
+		choice.tooltip_text = str(spec.effect)
+		if kind == recommended and unlocked:
+			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		choice.pressed.connect(_choose_tray_building.bind(str(kind)))
+		card.add_child(choice)
+		if unlocked and (first == null or kind == recommended):
+			first = choice
+	var free := _first_free_build_slot()
+	if free < 0:
+		column.add_child(_catalog_label("Yard full · Open Plans & tools to expand or manage buildings."))
+	else:
+		column.add_child(_catalog_label("Choose a building to position it. Design and rotate before placing."))
+	if first != null:
+		first.grab_focus()
+
+func _close_build_tray() -> void:
+	if is_instance_valid(build_tray):
+		build_tray.hide()
+		build_tray.queue_free()
+	build_tray = null
+
+func _choose_tray_building(kind: String) -> void:
+	if not is_instance_valid(build_tray) or career.level() < int(Career.BUILDINGS[kind].level):
+		return
+	var slot := _first_free_build_slot()
+	if slot < 0:
+		_close_build_tray()
+		_open_build_catalog_hub()
+		return
+	var point: Vector2 = career.available_yard_position(career.yard_center(slot),0)
+	if selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots() and career.yard_position_valid(_selected_yard_point(),0):
+		slot = selected_yard_slot
+		point = _selected_yard_point()
+	if not career.yard_position_valid(point,0):
+		_close_build_tray()
+		_open_build_catalog_hub()
+		return
+	var plan := _starter_build_plan(kind)
+	_close_build_tray()
+	if overview_active:
+		_toggle_farm_overview()
+	_start_placement(kind,false,-1,slot,plan,point,false,false)
+
+func _open_build_catalog_hub() -> void:
 	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay):
 		return
 	if selected_yard_slot >= 0:
@@ -14406,6 +14535,11 @@ func _pan_camera_with_stick(stick: Vector2, delta: float) -> void:
 	_move_farm_focus((right*stick.x+down*stick.y)*delta*8.0*farm_zoom)
 
 func _input(event: InputEvent) -> void:
+	if is_instance_valid(build_tray):
+		if event.is_action_pressed("ui_cancel"):
+			_close_build_tray()
+			get_viewport().set_input_as_handled()
+		return
 	if _handle_rover_drag(event):
 		get_viewport().set_input_as_handled()
 		return
