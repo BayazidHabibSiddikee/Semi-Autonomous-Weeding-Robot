@@ -18019,9 +18019,9 @@ func _render_workshop() -> void:
 	if is_instance_valid(hand_build_button):
 		hand_build_button.visible = picking_product and career.assembly.is_empty()
 		hand_build_button.text = "Place parts myself"
-		hand_build_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		hand_build_button.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),12))
 		if is_instance_valid(kit_build_button):
-			kit_build_button.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),12))
+			kit_build_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	if is_instance_valid(buyer_action_button):
 		buyer_action_button.visible = quick_builder and quick_contracts and not program_editing
 		if buyer_action_button.visible:
@@ -18822,36 +18822,23 @@ func _fill_machine_hub() -> void:
 		edit_kit.pressed.connect(_purchase_rover_kit.bind(true))
 		edit_kit.visible = quick_kit_options
 		workshop_controls.add_child(edit_kit)
-		# Set the job routine before buying or testing the kit. The same
-		# schedule is used by the simulator and the farm dispatch system.
-		_add_work_schedule_choices(workshop_controls)
-		var options := _button("Hide kit options" if quick_kit_options else "Customize kit")
+		var options := _button("Hide design options" if quick_kit_options else "Customize parts & routine")
 		options.pressed.connect(func() -> void:
 			quick_kit_options = not quick_kit_options
 			_fill_workshop()
 		)
 		workshop_controls.add_child(options)
 		if quick_kit_options:
-			# Show one part family at a time to keep the model and choices visible.
-			var categories := HBoxContainer.new()
-			categories.add_theme_constant_override("separation",6)
-			workshop_controls.add_child(categories)
-			for category in ["frame","drive","sensor","finish"]:
-				var labels := {"frame":"Frame","drive":"Wheels","sensor":"Sensor","finish":"Finish"}
-				var tab := _button(str(labels[category]))
-				_compact_button(tab)
-				tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				if category == quick_kit_category:
-					tab.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-				tab.pressed.connect(func() -> void:
-					quick_kit_category = str(category)
-					_fill_workshop()
-				)
-				categories.add_child(tab)
+			_add_kit_quick_parts(workshop_controls)
+			_add_work_schedule_choices(workshop_controls)
+			var finish := _button("Hide paint" if quick_kit_category == "finish" else "Paint rover")
+			finish.pressed.connect(func() -> void:
+				quick_kit_category = "" if quick_kit_category == "finish" else "finish"
+				_fill_workshop()
+			)
+			workshop_controls.add_child(finish)
 			if quick_kit_category == "finish":
 				_add_paint_picker(workshop_controls)
-			else:
-				_add_kit_part_choices(workshop_controls,quick_kit_category)
 			workshop_controls.add_child(_catalog_label("%.0f kg · Frame load %.0f/%.0f kg" % [profile.mass,profile.payload,profile.capacity]))
 			_add_kit_extra_tools(workshop_controls)
 			_add_balance_toggle(workshop_controls)
