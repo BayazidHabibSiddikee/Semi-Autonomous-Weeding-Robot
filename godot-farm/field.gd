@@ -4017,6 +4017,30 @@ func _select_recipe_idea(mix: Array, process: String, pack: String) -> void:
 	blend_notice = ""
 	_fill_blend_workshop()
 
+## Offer a ready-to-edit buyer recipe without spending ingredients or coins.
+func _add_blend_buyer_shortcut() -> void:
+	var request := career.blend_request()
+	if request.is_empty():
+		return
+	var draft := {"mix":blend_draft_mix,"pack":blend_draft_pack}
+	if not career.blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty() and career.matches_blend_request(draft):
+		var selected := _catalog_label("Buyer match · Deliver the finished batch for +20%.")
+		selected.add_theme_color_override("font_color",Color("#365c38"))
+		overlay_body.add_child(selected)
+		return
+	var mix: Array = career.requested_blend()
+	if mix.is_empty():
+		return
+	var pack := str(request.pack)
+	var quote := career.blend_quote(mix,pack,"fresh")
+	if quote.is_empty() or not bool(quote.available) or int(quote.fee) > career.coins:
+		return
+	var sale := career.blend_delivery_quote(quote)
+	var offer := _button("Buyer request · %s\nPreview · %d to make · %d on delivery" % [Career.CROP_NAMES[int(request.crop)],int(quote.fee),int(sale.net)])
+	offer.tooltip_text = "Load this recipe for review. You can change its ingredients before production."
+	offer.pressed.connect(_select_recipe_idea.bind(mix,"fresh",pack))
+	overlay_body.add_child(offer)
+
 ## Two-crate ideas make the first choice quick; the ingredient editor supports
 ## larger, original recipes. Rank only harvests the player can actually use.
 func _quick_blend_ideas() -> Array[Dictionary]:
@@ -4293,6 +4317,8 @@ func _fill_blend_workshop() -> void:
 			_add_blend_composition(preview_info)
 		else:
 			preview.add_child(preview_text)
+		if not blend_design_open and not blend_choices_open:
+			_add_blend_buyer_shortcut()
 		if not blend_choices_open:
 			if not blend_design_open:
 				_add_blend_ingredients(true)
@@ -4398,13 +4424,18 @@ func _fill_blend_workshop() -> void:
 		var details := VBoxContainer.new()
 		details.visible = blend_design_open
 		if not quote.is_empty():
-			var gain := int(quote.extra_value)
+			var gain := int(quote.extra_value)*blend_run_count
 			if is_instance_valid(blend_footer):
+				var buyer_match: bool = career.matches_blend_request({"mix":blend_draft_mix,"pack":blend_draft_pack})
 				var sale_value := _catalog_label("Estimated sale · %d coins" % (int(quote.sale.net)*blend_run_count))
+				if buyer_match:
+					var delivery := career.blend_delivery_quote(quote,blend_run_count)
+					sale_value.text = "Buyer delivery · %d coins" % int(delivery.net)
+					gain += int(delivery.net)-int(quote.sale.net)*blend_run_count
 				sale_value.add_theme_font_size_override("font_size",20 if portrait else 18)
 				sale_value.add_theme_color_override("font_color",Color("#203829"))
 				blend_footer.add_child(sale_value)
-				blend_footer.add_child(_catalog_label("Processing %d coins · %ds/batch · %s%d vs selling crops" % [int(quote.fee)*blend_run_count,int(quote.seconds),"+" if gain >= 0 else "−",absi(gain)*blend_run_count]))
+				blend_footer.add_child(_catalog_label("Processing %d coins · %ds/batch · %s%d vs selling crops" % [int(quote.fee)*blend_run_count,int(quote.seconds),"+" if gain >= 0 else "−",absi(gain)]))
 			var timing := "Production · %d sec" % int(quote.seconds)
 			if int(quote.pack_discount) > 0:
 				timing += " · Packing saves %d coins" % int(quote.pack_discount)
