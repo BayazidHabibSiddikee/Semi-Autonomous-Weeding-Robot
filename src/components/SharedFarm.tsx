@@ -18,6 +18,7 @@ import RoverLibrary from './RoverLibrary';
 import BuildingArt from './BuildingArt';
 import BlendPreview from './BlendPreview';
 import ConstructionArt from './ConstructionArt';
+import ParkedRover from './ParkedRover';
 import ProjectControls from './ProjectControls';
 import { PlayerLanguageSelect } from '../i18n/PlayerLanguage';
 import { useFarmText } from '../i18n/farmText';
@@ -121,6 +122,23 @@ function CropSprites() {
     <g id="farm-rice"><image href={riceArt} x="-16" y="-28" width="32" height="28" preserveAspectRatio="xMidYMax meet"/></g>
   </>;
 }
+/** Raised timber edging gives each field a readable silhouette at farm zoom. */
+function PlotBorder() {
+  return <g pointerEvents="none" aria-hidden="true" strokeLinejoin="round">
+    <path d="M-47 0 L0 -23 L47 0 L0 23Z M-41 0 L0 19 L41 0 L0 -19Z"
+      fillRule="evenodd" fill="#a77a49" stroke="#674b32" strokeWidth="1.1"/>
+    <path d="M-47 0 L0 23 V27 L-47 4Z" fill="#946438" stroke="#674b32" strokeWidth="1"/>
+    <path d="M0 23 L47 0 V4 L0 27Z" fill="#795334" stroke="#674b32" strokeWidth="1"/>
+    <path d="M-44 -1 L0 -22 L44 -1 M-43 1 L-4 20 M4 20 L43 1"
+      fill="none" stroke="#dfb77a" strokeWidth="1.2" strokeLinecap="round"/>
+    <path d="M-33 5 l11 5 M13 18 l11 -5 M-21 -12 l9 -4 M22 -10 l8 4"
+      fill="none" stroke="#765238" strokeWidth=".8" opacity=".75"/>
+    {([[-46,0],[0,-22],[46,0],[0,23]] as const).map(([x,y])=><g key={x+'-'+y} transform={`translate(${x} ${y})`}>
+      <path d="M-2 -3 L1 -5 L3 -3 V2 L0 4 L-2 2Z" fill="#95663b" stroke="#65492f" strokeWidth=".8"/>
+      <path d="M-2 -3 L1 -5 L3 -3 L0 -1Z" fill="#e2bc83"/>
+    </g>)}
+  </g>;
+}
 function Plot({state,selected,crop,expandable,expansionCost,requiredLevel,canExpand,growthLeft,growthTotal}: {state:string;selected:boolean;crop:number;expandable:boolean;expansionCost:number;requiredLevel:number;canExpand:boolean;growthLeft:number;growthTotal:number}) {
   const locked=state==='locked';
   const growth=Math.max(0,Math.min(1,1-growthLeft/Math.max(1,growthTotal)));
@@ -152,7 +170,6 @@ function Plot({state,selected,crop,expandable,expansionCost,requiredLevel,canExp
     <path d="M0 23 L47 0 L47 5 L0 29Z" fill="#69472b" opacity=".7" pointerEvents="none"/>
     <image href={tilledSoil} x="-49" y="-25" width="98" height="54" preserveAspectRatio="none" pointerEvents="none"/>
     {state==='watered' && <path d="M-44 0 L0 22 L44 0 L0 -22Z" fill="#382b23" opacity=".25" pointerEvents="none"/>}
-    {selected && <path d="M-47 0 L0 24 L47 0 L0 -23Z" fill="none" stroke="#ffdf75" strokeWidth="2.5" pointerEvents="none"/>}
     {!locked && [0,1,2].map(row=><g key={row}>
       {state==='watered' && <path d={`M${-25+row*11} ${-9+row*5} l9 -4.5`} stroke="#bcaa89" strokeWidth="1" strokeLinecap="round" opacity=".7"/>}
       {['planted','watered','ripe'].includes(state) && [0,1,2].map(n=>{
@@ -165,9 +182,8 @@ function Plot({state,selected,crop,expandable,expansionCost,requiredLevel,canExp
         </g>;
       })}
     </g>)}
-    {state==='planted' && <path d="M35 -18 q-7 8 -7 12 a7 7 0 0 0 14 0 q0 -4 -7 -12Z" fill="#76b9d3" stroke="#376c83" strokeWidth="2"/>}
-    {state==='ripe' && <g><circle cx="35" cy="-12" r="10" fill="#ffdf75" stroke="#805d2f" strokeWidth="2"/>
-      <path d="M35 -18 v12 M29 -12 h12" stroke="#805d2f" strokeWidth="2.5"/></g>}
+    <PlotBorder/>
+    {selected && <path d="M-49 0 L0 28 L49 0 L0 -25Z" fill="none" stroke="#ffdf75" strokeWidth="2.5" pointerEvents="none"/>}
   </>;
 }
 function Meadow({x,y}: {x:number;y:number}) {
@@ -241,7 +257,8 @@ function MapPop({x,y,label}:{x:number;y:number;label:string}) {
     </g>
   </g>;
 }
-function FarmMap({career,selected,selectedBuildingSlot,selectedYard,previewUpgrade,onPlot,onPlotWork,workDisabled,onBuilding,onMoveBuilding,onYard,onSeeds,placement,onPlacementPoint,brush,brushPan,onBrushPlot,feedback}: {career:FarmCareer;selected:number;selectedBuildingSlot:number|null;selectedYard?:YardPoint|null;previewUpgrade:boolean;onSeeds:()=>void;
+function FarmMap({career,selected,selectedBuildingSlot,selectedYard,previewUpgrade,onPlot,onPlotWork,workDisabled,onBuilding,onRover,onMoveBuilding,onYard,onSeeds,placement,onPlacementPoint,brush,brushPan,onBrushPlot,feedback}: {career:FarmCareer;selected:number;selectedBuildingSlot:number|null;selectedYard?:YardPoint|null;previewUpgrade:boolean;onSeeds:()=>void;
+  onRover:(id:number)=>void;
   onMoveBuilding:(slot:number)=>void;
   onPlot:(i:number)=>void;onBuilding:(i:number)=>void;onYard:(p:YardPoint)=>void;placement:Placement|null;onPlacementPoint:(p:YardPoint)=>void;
   onPlotWork:(i:number,work:FarmWork)=>void;workDisabled:boolean;
@@ -526,6 +543,15 @@ function FarmMap({career,selected,selectedBuildingSlot,selectedYard,previewUpgra
       <image href={barnArt} x="-46" y="-60" width="92" height="90" preserveAspectRatio="xMidYMax meet" pointerEvents="none"/>
     </g>
     <Fence x={compact?151:220} y={compact?75:76} length={compact?248:350}/>
+    {!placing && !brush && career.fleet_ids.map((id,index)=>{
+      const x=(compact?106:162)+index*(compact?38:42), y=compact?123:101;
+      return <Interactive key={id} x={x} y={y}
+        label={career.designs.find(d=>d.id===id)?.name??`Rover ${id}`}
+        description={ft('Open robot studio')} onClick={()=>onRover(id)} onFocus={()=>focusAt(x,y)}>
+        <rect x="-20" y="-20" width="40" height="37" fill="transparent"/>
+        <ParkedRover career={career} id={id}/>
+      </Interactive>;
+    })}
     {(compact?[[24,160,40],[420,200,44],[24,294,43],[410,365,48],[78,413,48]]:
       [[30,163,48],[602,182,48],[34,252,48],[574,289,53],[357,294,42]]).map(([x,y,size],i)=><image key={`stone-${x}-${y}`}
         href={stoneMeadowArt} x={x-size/2} y={y-size*142/360} width={size} height={size*142/360}
@@ -1181,6 +1207,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <p className="text-xs font-bold text-[#536444]">{ft('Select a plot, then tap again to plant. Tap ripe crops to harvest.')}</p>
       </div>}
       <div ref={mapPanel} className="min-w-0"><FarmMap career={view} selected={selected} selectedYard={buildPoint} placement={placement} brush={brush} brushPan={brushPan}
+        onRover={openProgram}
         onMoveBuilding={beginMove}
         workDisabled={save.conflict || !save.available}
         onPlotWork={(index,type)=>{if(!save.conflict && save.available) {setHint('');act({type,index});}}}
