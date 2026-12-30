@@ -9410,51 +9410,54 @@ func _clear_tray_build_preview() -> void:
 
 func _fill_mobile_build_choices(content: Container) -> void:
 	_clear(content)
-	var grid := GridContainer.new()
-	grid.columns = 4
-	grid.add_theme_constant_override("h_separation",6)
-	grid.add_theme_constant_override("v_separation",6)
-	content.add_child(grid)
+	var available: Array[String] = []
+	var next_kind := ""
 	for kind in ["workshop","irrigation","harvest","silo"]:
 		var spec: Dictionary = Career.BUILDINGS[kind]
-		var unlocked := career.level() >= int(spec.level)
-		var card := VBoxContainer.new()
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.add_theme_constant_override("separation",2)
-		grid.add_child(card)
-		var picture := TextureRect.new()
-		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
-		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		picture.custom_minimum_size.y = 72
-		picture.mouse_filter = Control.MOUSE_FILTER_STOP
-		picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if unlocked else Control.CURSOR_ARROW
-		if unlocked:
-			picture.gui_input.connect(_yard_picture_input.bind(str(kind),picture,content))
-		card.add_child(picture)
-		var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo"}
-		var short_name := str(short_names.get(kind,spec.name))
-		var pick := _button(short_name if unlocked else "Lv %d" % spec.level)
+		if career.level() >= int(spec.level):
+			available.append(str(kind))
+		elif next_kind.is_empty():
+			next_kind = str(kind)
+	if available.is_empty():
+		return
+	if not tray_build_choice in available:
+		tray_build_choice = available[0]
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation",6)
+	content.add_child(tabs)
+	var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo"}
+	for kind in available:
+		var pick := _button(str(short_names[kind]))
 		_compact_button(pick)
 		pick.add_theme_font_size_override("font_size",15)
-		pick.tooltip_text = str(spec.name)
+		pick.tooltip_text = str(Career.BUILDINGS[kind].name)
 		pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		pick.disabled = not unlocked
 		if kind == tray_build_choice:
 			pick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		pick.pressed.connect(_select_mobile_build_choice.bind(str(kind),content))
-		card.add_child(pick)
+		tabs.add_child(pick)
 	var kind := tray_build_choice
-	if not Career.BUILDINGS.has(kind):
-		return
 	var spec: Dictionary = Career.BUILDINGS[kind]
 	var cost := career.building_quote(kind,_starter_build_plan(kind).modules)
-	var description := _catalog_label("%s · %s" % [spec.name,spec.effect])
-	if kind == _recommended_building():
-		description.text = "%s · %s" % [spec.name,_building_suggestion_reason(kind)]
+	var preview := HBoxContainer.new()
+	preview.add_theme_constant_override("separation",10)
+	content.add_child(preview)
+	var picture := TextureRect.new()
+	picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	picture.custom_minimum_size = Vector2(84,72)
+	picture.mouse_filter = Control.MOUSE_FILTER_STOP
+	picture.gui_input.connect(_yard_picture_input.bind(kind,picture,content))
+	preview.add_child(picture)
+	var info := VBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	preview.add_child(info)
+	info.add_child(_catalog_label(str(spec.name)))
+	var description := _catalog_label(str(spec.effect))
 	description.add_theme_font_size_override("font_size",16)
-	content.add_child(description)
-	var gesture := _catalog_label("Drag a building or tap clear yard ground")
+	info.add_child(description)
+	var gesture := _catalog_label("Tap clear yard ground to place." if next_kind.is_empty() else "Tap yard ground to place · More at level %d" % int(Career.BUILDINGS[next_kind].level))
 	gesture.add_theme_font_size_override("font_size",14)
 	content.add_child(gesture)
 	var actions := HBoxContainer.new()
