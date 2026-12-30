@@ -12939,7 +12939,12 @@ func _add_build_fittings(model: Node3D, building: Dictionary) -> void:
 	var fitted: Array = career.building_modules(building)
 	for i in range(fitted.size()):
 		Buildings.add_module(model,str(fitted[i]),i,str(building.get("kind","")))
-	Buildings.add_nameplate(model,str(building.get("kind","")),str(building.get("name","")))
+	var kind := str(building.get("kind",""))
+	var title := str(building.get("name",""))
+	if title.strip_edges().is_empty():
+		Buildings.add_identity_sign(model,kind)
+	else:
+		Buildings.add_nameplate(model,kind,title)
 
 func _open_build_modules(slot: int) -> void:
 	var index: int = career.slot_building(slot)

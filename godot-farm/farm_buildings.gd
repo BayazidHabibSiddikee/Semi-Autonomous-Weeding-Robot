@@ -9,6 +9,7 @@ static var crane_boom_mesh: ArrayMesh
 static var worker_body: ArrayMesh
 static var worker_arm: ArrayMesh
 static var solar_rack_meshes: Dictionary = {}
+static var identity_signs: Dictionary = {}
 
 ## A small shared worker mesh makes active construction visible from the farm.
 static func construction_worker() -> Node3D:
@@ -430,6 +431,65 @@ static func _solar_meshes(support: float) -> Array:
 	return [frame.commit(),cells.commit()]
 
 ## A physical sign gives a named design its identity in the yard.
+## A small enamel sign gives each building a recognizable silhouette at close
+## range. The rim, face and raised pictogram share one cached mesh per type.
+static func add_identity_sign(root: Node3D, kind: String) -> void:
+	# Each stroke is a pair of points in the sign's face plane.
+	var patterns := {
+		"irrigation":[[Vector2(0,0.15),Vector2(-0.12,-0.02)],[Vector2(-0.12,-0.02),Vector2(-0.08,-0.12)],
+			[Vector2(-0.08,-0.12),Vector2(0.08,-0.12)],[Vector2(0.08,-0.12),Vector2(0.12,-0.02)],[Vector2(0.12,-0.02),Vector2(0,0.15)]],
+		"harvest":[[Vector2(0,-0.14),Vector2(0,0.14)],[Vector2(0,-0.02),Vector2(-0.12,0.06)],
+			[Vector2(0,0.04),Vector2(-0.09,0.13)],[Vector2(0,-0.02),Vector2(0.12,0.06)],[Vector2(0,0.04),Vector2(0.09,0.13)]],
+		"silo":[[Vector2(-0.12,-0.12),Vector2(0.12,-0.12)],[Vector2(-0.12,-0.12),Vector2(-0.12,0.07)],
+			[Vector2(0.12,-0.12),Vector2(0.12,0.07)],[Vector2(-0.12,0.07),Vector2(0,0.15)],
+			[Vector2(0,0.15),Vector2(0.12,0.07)],[Vector2(-0.12,0),Vector2(0.12,0)]],
+		"workshop":[[Vector2(-0.09,-0.12),Vector2(0.09,-0.12)],[Vector2(-0.09,-0.12),Vector2(-0.09,0.07)],
+			[Vector2(0.09,-0.12),Vector2(0.09,0.07)],[Vector2(-0.12,0.07),Vector2(0.12,0.07)],
+			[Vector2(-0.07,0.13),Vector2(0.07,0.13)],[Vector2(-0.09,-0.02),Vector2(0.09,-0.02)]],
+		"nursery":[[Vector2(0,-0.14),Vector2(0,0.08)],[Vector2(0,-0.01),Vector2(-0.13,0.10)],
+			[Vector2(-0.13,0.10),Vector2(-0.04,0.10)],[Vector2(0,0.02),Vector2(0.13,0.14)],
+			[Vector2(0.13,0.14),Vector2(0.05,0.14)]]
+	}
+	if not patterns.has(kind):
+		return
+	if not identity_signs.has(kind):
+		var unit := BoxMesh.new()
+		var rim := SurfaceTool.new()
+		var face := SurfaceTool.new()
+		var emblem := SurfaceTool.new()
+		for tool in [rim,face,emblem]:
+			tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+		rim.set_material(Models.material(Color("#bd995e"),0.72,0.22))
+		face.set_material(Models.material(Color("#294b3c"),0.82))
+		var inks := {"irrigation":"#8ed6e1","harvest":"#f2c966","silo":"#e4cb8b","workshop":"#f2b573","nursery":"#a8d675"}
+		emblem.set_material(Models.material(Color(str(inks[kind])),0.75))
+		_fitting(rim,unit,Vector3(0.62,0.40,0.055),Vector3.ZERO)
+		_fitting(face,unit,Vector3(0.56,0.34,0.026),Vector3(0,0,0.034))
+		for stroke in patterns[kind]:
+			var start: Vector2 = stroke[0]
+			var end: Vector2 = stroke[1]
+			var direction := end-start
+			var middle := (start+end)*0.5
+			_fitting(emblem,unit,Vector3(direction.length()+0.014,0.027,0.018),
+				Vector3(middle.x,middle.y,0.055),direction.angle())
+		var mesh := ArrayMesh.new()
+		rim.commit(mesh)
+		face.commit(mesh)
+		emblem.commit(mesh)
+		identity_signs[kind] = mesh
+	var sign := MeshInstance3D.new()
+	sign.mesh = identity_signs[kind]
+	var mounts := {
+		"irrigation":Vector3(-0.36,0.68,0.83),
+		"harvest":Vector3(0,1.12,0.79),
+		"silo":Vector3(0.38,1.42,0.65),
+		"workshop":Vector3(0,1.36,0.94),
+		"nursery":Vector3(0,1.14,0.76)
+	}
+	sign.scale = Vector3(0.82,0.82,0.82)
+	sign.position = mounts[kind]
+	root.add_child(sign)
+
 static func add_nameplate(root: Node3D, kind: String, title: String) -> void:
 	var name_text := title.strip_edges().replace("\n"," ").left(32)
 	if name_text.is_empty():
