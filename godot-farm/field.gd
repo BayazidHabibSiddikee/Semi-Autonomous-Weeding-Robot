@@ -10390,16 +10390,17 @@ func _toggle_tray_fitting(kind: String, fitting: String, content: Container) -> 
 	_update_tray_build_preview()
 	_fill_mobile_build_choices.call_deferred(content,fitting)
 
-## Show the selected design at a clear yard position before placement begins.
+## Keep the design visible at a proposed spot, including blocked spots.
 func _update_tray_build_preview(reveal: bool = false) -> void:
 	_clear_tray_build_preview()
 	if not tray_can_place or not Career.BUILDINGS.has(tray_build_choice):
 		return
 	var kind := tray_build_choice
 	var site := _tray_build_site(kind)
-	if site.is_empty():
+	if site.is_empty() and (not tray_preview_position is Vector2 or _first_free_build_slot() < 0 or career.level() < int(Career.BUILDINGS[kind].level)):
 		return
-	var point: Vector2 = site.point
+	var point: Vector2 = tray_preview_position if site.is_empty() else site.point
+	var clear := career.yard_position_valid(point,tray_rotation)
 	var plan := _tray_selected_plan(kind)
 	tray_preview_model = Buildings.create(kind,str(plan.paint))
 	_add_build_fittings(tray_preview_model,{"kind":kind,"modules":plan.modules})
@@ -10408,9 +10409,9 @@ func _update_tray_build_preview(reveal: bool = false) -> void:
 	placement_root.add_child(tray_preview_model)
 	tray_preview_marker = Node3D.new()
 	tray_preview_model.add_child(tray_preview_marker)
-	_yard_marker(tray_preview_marker,Vector3.ZERO,"selected",false)
+	_yard_marker(tray_preview_marker,Vector3.ZERO,"selected" if clear else "invalid",false)
 	var tag := Label3D.new()
-	tag.text = tray_build_name.left(12) if not tray_build_name.is_empty() else "Preview"
+	tag.text = "Blocked" if not clear else (tray_build_name.left(12) if not tray_build_name.is_empty() else "Preview")
 	tag.font_size = 26
 	tag.pixel_size = 0.007
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -10583,6 +10584,8 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	var position_hint := _catalog_label(position_text)
 	position_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	position_hint.add_theme_font_size_override("font_size",14)
+	if tray_preview_position is Vector2 and preview_site.is_empty():
+		position_hint.add_theme_color_override("font_color",Color("#a54832"))
 	position_row.add_child(position_hint)
 	if tray_preview_position is Vector2:
 		var suggest := _button("Auto spot")
@@ -10683,7 +10686,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	if site.is_empty():
 		if tray_preview_position is Vector2:
 			blocker = "auto"
-			place_text = "Find a clear spot"
+			place_text = "Use suggested spot"
 		elif career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
 			blocker = "expand"
 			place_text = "Expand building yard"
@@ -10987,7 +10990,7 @@ func _begin_tray_preview_drag(screen: Vector2) -> bool:
 	var ground: Vector3 = hit
 	tray_drag_offset = Vector2(center.x-ground.x,center.z-ground.z)
 	tray_drag_point = Vector2(center.x,center.z)
-	tray_drag_valid = true
+	tray_drag_valid = career.yard_position_valid(tray_drag_point,tray_rotation)
 	tray_preview_dragging = true
 	return true
 
@@ -11011,11 +11014,9 @@ func _finish_tray_preview_drag(commit: bool) -> void:
 	if not tray_preview_dragging:
 		return
 	tray_preview_dragging = false
-	if commit and tray_drag_valid:
+	if commit:
 		tray_preview_position = tray_drag_point
-		tray_position_note = "Spot selected · Place when ready."
-	elif commit:
-		tray_position_note = "Blocked spot · Previous preview kept."
+		tray_position_note = "Spot selected · Place when ready." if tray_drag_valid else "Blocked spot · Drag to clear ground."
 	_update_tray_build_preview()
 	if is_instance_valid(tray_mobile_content):
 		_fill_mobile_build_choices(tray_mobile_content)
@@ -11028,11 +11029,8 @@ func _tray_place_at(point: Vector2) -> void:
 		return
 	var ground: Vector3 = hit
 	var yard := career.snap_yard(Vector2(ground.x,ground.z))
-	if not career.yard_position_valid(yard,tray_rotation):
-		tray_position_note = "Blocked spot · Previous preview kept."
-	else:
-		tray_preview_position = yard
-		tray_position_note = "Spot selected · Place when ready."
+	tray_preview_position = yard
+	tray_position_note = "Spot selected · Place when ready." if career.yard_position_valid(yard,tray_rotation) else "Blocked spot · Drag to clear ground."
 	if is_instance_valid(tray_mobile_content):
 		_fill_mobile_build_choices(tray_mobile_content)
 	_update_tray_build_preview()
