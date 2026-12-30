@@ -3787,6 +3787,15 @@ func _fill_recipe_choices() -> void:
 		overlay_body.add_child(_catalog_label("Build a produce workshop to make products."))
 		return
 	overlay_body.add_child(_catalog_label("Choose a recipe from your harvest, or mix your own."))
+	var custom := _button("Mix my own")
+	custom.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	custom.pressed.connect(func() -> void:
+		blend_choices_open = false
+		blend_design_open = true
+		blend_mix_open = true
+		_fill_blend_workshop()
+	)
+	overlay_body.add_child(custom)
 	var request := career.blend_request()
 	var requested: Array = career.requested_blend()
 	if not request.is_empty() and not requested.is_empty():
@@ -3800,6 +3809,7 @@ func _fill_recipe_choices() -> void:
 	grid.add_theme_constant_override("h_separation",8)
 	grid.add_theme_constant_override("v_separation",8)
 	overlay_body.add_child(grid)
+	var idea_count := 0
 	for first in range(Career.CROP_NAMES.size()):
 		for second in range(first,Career.CROP_NAMES.size()):
 			var mix: Array = [0,0,0]
@@ -3809,6 +3819,7 @@ func _fill_recipe_choices() -> void:
 			var quote: Dictionary = career.blend_quote(mix,blend_draft_pack,process)
 			if quote.is_empty() or not bool(quote.available):
 				continue
+			idea_count += 1
 			var label := "%s meal" % Career.CROP_NAMES[first] if first == second else "%s + %s" % [Career.CROP_NAMES[first],Career.CROP_NAMES[second]]
 			var card := PanelContainer.new()
 			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3819,24 +3830,18 @@ func _fill_recipe_choices() -> void:
 			var art := HBoxContainer.new()
 			art.alignment = BoxContainer.ALIGNMENT_CENTER
 			stack.add_child(art)
-			art.add_child(_blend_jar(mix,blend_draft_pack,blend_draft_label,label,process))
+			art.add_child(_blend_jar(mix,blend_draft_pack,blend_draft_label,label,process,1.25))
 			var sale := _catalog_label("Sale ~%d coins" % int(quote.sale.net))
 			sale.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			stack.add_child(sale)
-			var option := _button("%s\nChoose · %d" % [label,int(quote.fee)])
+			var option := _button("%s\nChoose · %d coins" % [label,int(quote.fee)])
 			option.add_theme_font_size_override("font_size",16)
 			option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			option.tooltip_text = "Estimated sale: %d coins" % int(quote.sale.net)
 			option.pressed.connect(_select_recipe_idea.bind(mix,process,blend_draft_pack))
 			stack.add_child(option)
-	var custom := _button("Mix my own")
-	custom.pressed.connect(func() -> void:
-		blend_choices_open = false
-		blend_design_open = true
-		blend_mix_open = true
-		_fill_blend_workshop()
-	)
-	overlay_body.add_child(custom)
+	if idea_count == 0:
+		overlay_body.add_child(_catalog_label("Harvest two unreserved crates to see recipe ideas."))
 	if not career.blend_recipes.is_empty():
 		var saved := _button("Saved recipes · %d" % career.blend_recipes.size())
 		saved.pressed.connect(func() -> void:
@@ -3917,19 +3922,18 @@ func _fill_blend_workshop() -> void:
 			_fill_blend_workshop()
 		)
 		navigation.add_child(options)
-	if blend_design_open or blend_choices_open or not career.has_building("workshop"):
-		var ideas_button := _button("Ideas" if not blend_choices_open else "‹ Product")
-		if portrait:
-			_compact_button(ideas_button)
-		ideas_button.pressed.connect(func() -> void:
-			blend_choices_open = not blend_choices_open
-			blend_customize_open = false
-			blend_mix_open = false
-			blend_design_open = false
-			blend_notice = ""
-			_fill_blend_workshop()
-		)
-		navigation.add_child(ideas_button)
+	var ideas_button := _button("Ideas" if not blend_choices_open else "‹ Product")
+	if portrait:
+		_compact_button(ideas_button)
+	ideas_button.pressed.connect(func() -> void:
+		blend_choices_open = not blend_choices_open
+		blend_customize_open = false
+		blend_mix_open = false
+		blend_design_open = false
+		blend_notice = ""
+		_fill_blend_workshop()
+	)
+	navigation.add_child(ideas_button)
 	if not blend_choices_open and blend_design_open:
 		var collection := _button("My products · %d" % career.blend_recipes.size())
 		_compact_button(collection)
