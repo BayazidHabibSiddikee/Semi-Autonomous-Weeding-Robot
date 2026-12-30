@@ -3974,6 +3974,38 @@ func _quick_blend_ideas() -> Array[Dictionary]:
 	ideas.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.gain) > int(b.gain))
 	return ideas
 
+## Keep a few usable recipes on the product screen; the full library remains in Ideas.
+func _add_quick_blend_choices() -> void:
+	var ideas := _quick_blend_ideas()
+	if ideas.size() < 2:
+		return
+	overlay_body.add_child(_catalog_label("Choose a starting product"))
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	overlay_body.add_child(scroll)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",8)
+	scroll.add_child(row)
+	for i in range(mini(3,ideas.size())):
+		var idea: Dictionary = ideas[i]
+		var quote := career.blend_quote(idea.mix,blend_draft_pack,str(idea.process))
+		var card := VBoxContainer.new()
+		row.add_child(card)
+		var art := HBoxContainer.new()
+		art.alignment = BoxContainer.ALIGNMENT_CENTER
+		card.add_child(art)
+		art.add_child(_blend_jar(idea.mix,blend_draft_pack,blend_draft_label,str(idea.title),str(idea.process)))
+		var pick := _button("%s\nSale ~%d" % [idea.title,int(quote.sale.net)])
+		if idea.mix == blend_draft_mix and str(idea.process) == blend_draft_process:
+			pick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		pick.tooltip_text = "Processing: %d coins" % int(quote.fee)
+		pick.pressed.connect(func() -> void:
+			if idea.mix != blend_draft_mix or str(idea.process) != blend_draft_process:
+				_select_recipe_idea(idea.mix,str(idea.process),blend_draft_pack)
+		)
+		card.add_child(pick)
+
 func _fill_recipe_choices() -> void:
 	if not career.has_building("workshop"):
 		overlay_body.add_child(_catalog_label("Build a produce workshop to make products."))
@@ -4202,6 +4234,7 @@ func _fill_blend_workshop() -> void:
 			preview.add_child(preview_text)
 		if not blend_choices_open:
 			if not blend_design_open:
+				_add_quick_blend_choices()
 				_add_blend_ingredients(true)
 				var types := 0
 				for amount in blend_draft_mix:
