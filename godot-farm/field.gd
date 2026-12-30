@@ -416,6 +416,14 @@ var guided_index := 0
 var guided_category := ""
 var guided_position_options := false
 var socket_tap_place := true
+var rover_drag_pointer := -1
+var rover_drag_start := Vector2.ZERO
+var rover_drag_category := ""
+var rover_drag_choice := 0
+var rover_drag_texture: Texture2D
+var rover_drag_ghost: TextureRect
+var rover_drag_active := false
+var rover_touch_suppress_until := 0
 var guide_status: VBoxContainer
 var program_editing := false
 var program_advanced := false
@@ -11088,17 +11096,7 @@ func _preview_input(event: InputEvent, picture: TextureRect) -> void:
 			quick_notice = ""
 			_fill_workshop()
 		return
-	var nearest := -1
-	var distance := 25.0
-	for i in range(guided_slots.size()):
-		if not _show_guided_slot(i):
-			continue
-		var world := preview_pivot.to_global(_snap_position(guided_slots[i]))
-		var screen := preview_camera.unproject_position(world)
-		var d := point.distance_to(screen)
-		if d < distance:
-			distance = d
-			nearest = i
+	var nearest := _rover_socket_at(point)
 	if nearest >= 0:
 		guided_index = nearest
 		if socket_tap_place and quick_builder and not quick_hub and not quick_move_mode and not quick_extra_tools and not quick_contracts and not quick_sale and not quick_rover_picker:
@@ -11114,6 +11112,31 @@ func _preview_input(event: InputEvent, picture: TextureRect) -> void:
 			quick_notice = ""
 			_fill_workshop()
 
+func _rover_socket_at(point: Vector2, radius: float = 25.0) -> int:
+	if not is_instance_valid(preview_camera) or not is_instance_valid(preview_pivot):
+		return -1
+	var nearest := -1
+	var distance := radius
+	for i in range(guided_slots.size()):
+		if not _show_guided_slot(i):
+			continue
+		var world := preview_pivot.to_global(_snap_position(guided_slots[i]))
+		var d := point.distance_to(preview_camera.unproject_position(world))
+		if d < distance:
+			distance = d
+			nearest = i
+	return nearest
+
+func _rover_preview_point(screen: Vector2) -> Vector2:
+	if not is_instance_valid(preview_picture) or not is_instance_valid(preview_view) or not preview_picture.is_visible_in_tree():
+		return Vector2.INF
+	var local := preview_picture.get_global_transform_with_canvas().affine_inverse() * screen
+	var factor := minf(preview_picture.size.x/float(preview_view.size.x),preview_picture.size.y/float(preview_view.size.y))
+	if factor <= 0:
+		return Vector2.INF
+	var drawn := Vector2(preview_view.size)*factor
+	var point := (local-(preview_picture.size-drawn)*0.5)/factor
+	return point if Rect2(Vector2.ZERO,Vector2(preview_view.size)).has_point(point) else Vector2.INF
 func _preview_part_at(point: Vector2) -> int:
 	var closest := -1
 	var distance := 25.0
@@ -13396,20 +13419,26 @@ func _fill_quick_customize() -> void:
 		workshop_controls.add_child(variants)
 		for choice in range(Career.PARTS[part_category].size()):
 			var spec: Dictionary = Career.PARTS[part_category][choice]
+			var category := part_category
+			var card := VBoxContainer.new()
+			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			variants.add_child(card)
+			var picture := TextureRect.new()
+			picture.texture = load("res://assets/part-%s-%d.png" % [category,choice]) as Texture2D
+			picture.custom_minimum_size = Vector2(48,54 if portrait else 72)
+			picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			picture.mouse_filter = Control.MOUSE_FILTER_STOP
+			picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+			picture.tooltip_text = "Tap to select or drag to a socket"
+			picture.gui_input.connect(_rover_part_pressed.bind(category,choice,picture))
+			card.add_child(picture)
 			var pick := _button("%s · %d" % [spec.name,spec.cost])
 			pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			if part_choice == choice:
 				pick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-			pick.pressed.connect(func() -> void:
-				part_choice = choice
-				if part_category == "tool":
-					quick_tool_choice = choice
-				else:
-					quick_part_choices[part_category] = choice
-				guided_index = 0
-				_fill_workshop()
-			)
-			variants.add_child(pick)
+			pick.pressed.connect(_choose_rover_part.bind(category,choice))
+			card.add_child(pick)
 		var quote := _guided_attachment_quote(guided_index)
 		var price := int(quote.get("cost",Career.PARTS[part_category][part_choice].cost))
 		var attach := _button(("Attach wheels · %d coins" if bool(quote.get("paired",false)) else "Attach part · %d coins") % price)
@@ -13424,7 +13453,7 @@ func _fill_quick_customize() -> void:
 			)
 			workshop_controls.add_child(spot)
 	var help := Label.new()
-	help.text = quick_notice if not quick_notice.is_empty() else ("Tap a part in the model to select it." if quick_remove_mode else ("Tap a socket to attach, or a fitted part to change it." if socket_tap_place else "Select a position, then attach the part."))
+	help.text = quick_notice if not quick_notice.is_empty() else ("Tap a part in the model to select it." if quick_remove_mode else ("Drag a part onto a socket, or tap a socket to attach." if socket_tap_place else "Select a position, then attach the part."))
 	if career.active_design_id in career.fleet_ids:
 		help.text += " The farm rover keeps working until you test and update it."
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -13438,6 +13467,99 @@ func _fill_quick_customize() -> void:
 		_fill_workshop()
 	)
 	workshop_controls.add_child(done)
+
+func _choose_rover_part(category: String, choice: int) -> void:
+	part_category = category
+	part_choice = choice
+	if category == "tool":
+		quick_tool_choice = choice
+	else:
+		quick_part_choices[category] = choice
+	guided_index = 0
+	quick_notice = ""
+	_fill_workshop()
+
+func _rover_part_pressed(event: InputEvent, category: String, choice: int, picture: TextureRect) -> void:
+	if rover_drag_pointer != -1:
+		return
+	var pointer := -1
+	var local := Vector2.ZERO
+	if event is InputEventScreenTouch and event.pressed:
+		pointer = event.index
+		local = event.position
+	elif event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		pointer = -2
+		local = event.position
+	else:
+		return
+	rover_drag_pointer = pointer
+	rover_drag_start = picture.get_global_transform_with_canvas() * local
+	rover_drag_category = category
+	rover_drag_choice = choice
+	rover_drag_texture = picture.texture
+	rover_drag_active = false
+	picture.accept_event()
+
+func _clear_rover_drag() -> void:
+	if is_instance_valid(rover_drag_ghost):
+		rover_drag_ghost.queue_free()
+	rover_drag_ghost = null
+	rover_drag_pointer = -1
+	rover_drag_active = false
+	rover_drag_texture = null
+
+func _handle_rover_drag(event: InputEvent) -> bool:
+	if event is InputEventMouse and event.device == InputEvent.DEVICE_ID_EMULATION:
+		return rover_drag_pointer >= 0 or Time.get_ticks_msec() < rover_touch_suppress_until
+	if rover_drag_pointer == -1:
+		return false
+	if event.is_action_pressed("ui_cancel"):
+		_clear_rover_drag()
+		return true
+	var point := Vector2.ZERO
+	var released := false
+	if rover_drag_pointer >= 0:
+		if event is InputEventScreenDrag and event.index == rover_drag_pointer:
+			point = event.position
+		elif event is InputEventScreenTouch and event.index == rover_drag_pointer and not event.pressed:
+			point = event.position
+			released = true
+		else:
+			return false
+	elif event is InputEventMouseMotion:
+		point = event.position
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+		point = event.position
+		released = true
+	else:
+		return false
+	if not rover_drag_active and point.distance_to(rover_drag_start) > 12:
+		rover_drag_active = true
+		_choose_rover_part(rover_drag_category,rover_drag_choice)
+		rover_drag_ghost = TextureRect.new()
+		rover_drag_ghost.texture = rover_drag_texture
+		rover_drag_ghost.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		rover_drag_ghost.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		rover_drag_ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		rover_drag_ghost.size = Vector2(64,64)
+		hud.add_child(rover_drag_ghost)
+	if is_instance_valid(rover_drag_ghost):
+		rover_drag_ghost.position = point-Vector2(32,32)
+	if released:
+		var active := rover_drag_active
+		var category := rover_drag_category
+		var choice := rover_drag_choice
+		var touch := rover_drag_pointer >= 0
+		var target := _rover_preview_point(point)
+		var socket := _rover_socket_at(target,36.0) if target != Vector2.INF else -1
+		_clear_rover_drag()
+		if touch:
+			rover_touch_suppress_until = Time.get_ticks_msec()+150
+		if not active:
+			_choose_rover_part(category,choice)
+		elif socket >= 0:
+			_attach_guided_part(socket)
+	return true
 
 ## Pick a fitted part and change its version without rebuilding its sockets.
 func _fill_swap_controls() -> void:
@@ -13977,6 +14099,7 @@ func _close_plan_world_preview() -> void:
 	_apply_farm_camera()
 
 func _close_workshop() -> void:
+	_clear_rover_drag()
 	_close_plan_world_preview()
 	project_detail_slot = -1
 	project_cancel_confirm = false
@@ -14223,6 +14346,9 @@ func _pan_camera_with_stick(stick: Vector2, delta: float) -> void:
 	_move_farm_focus((right*stick.x+down*stick.y)*delta*8.0*farm_zoom)
 
 func _input(event: InputEvent) -> void:
+	if _handle_rover_drag(event):
+		get_viewport().set_input_as_handled()
+		return
 	if decor_active:
 		if event.is_action_pressed("ui_cancel"):
 			_close_yard_decor()
