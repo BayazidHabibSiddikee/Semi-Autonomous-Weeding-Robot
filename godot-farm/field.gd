@@ -10420,17 +10420,12 @@ func _fill_build_catalog() -> void:
 				continue
 			if current < 3:
 				var cost := career.upgrade_cost(kind,slot)
-				var upgrade := _button("Upgrade · %d coins · %d min" % [cost,Career.BUILD_DAYS[current+1]])
-				upgrade.disabled = career.level() < current+2 or career.coins < cost or career.builders_available() == 0
-				if career.level() < current+2:
-					upgrade.text = "Farm level %d" % (current+2)
-				elif career.builders_available() == 0:
-					upgrade.text = "Builders busy"
+				var upgrade := _button("Preview upgrade · %d coins" % cost)
+				upgrade.tooltip_text = "See the next level and requirements before spending coins."
 				upgrade.pressed.connect(func() -> void:
-					var note: String = career.upgrade_building(kind,slot)
-					career.save_game()
-					_refresh(note)
-					_fill_build_catalog()
+					_close_workshop()
+					_select_building(slot,true)
+					_upgrade_selected_building()
 				)
 				row.add_child(upgrade)
 			var sell := _button("Sell")
