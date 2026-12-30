@@ -3801,24 +3801,16 @@ func _fill_farm_menu() -> void:
 		_farm_menu_tile(grid,"Seeds",preload("res://assets/crop-tomato.png"),_open_seed_picker)
 	_farm_menu_tile(grid,"More tools",preload("res://assets/ui-tools.svg"),_open_more.bind(true))
 
-## Preview a clear spot for the first workshop; payment happens on confirmation.
+## Open the same map catalog used for every building, with the workshop selected.
 func _open_first_workshop() -> void:
 	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay):
 		return
 	if career.level() < 2 or career.has_building("workshop") or _building_in_progress("workshop"):
 		_open_build_catalog_hub()
 		return
-	var slot := _first_free_build_slot()
-	if slot < 0:
-		_open_build_catalog_hub()
-		return
-	var point: Vector2 = career.available_yard_position(career.yard_center(slot),0)
-	if not career.yard_position_valid(point,0):
-		_open_build_catalog_hub()
-		return
 	if overview_active:
 		_toggle_farm_overview()
-	_start_placement("workshop",false,-1,slot,{},point,false)
+	_open_build_hub(false,"workshop")
 
 func _open_more(all_tools: bool = false) -> void:
 	if plot_group_mode:
@@ -11204,18 +11196,10 @@ func _open_crop_creation() -> void:
 	if career.level() < int(Career.BUILDINGS.workshop.level):
 		_open_goals()
 		return
-	var slot := _first_free_build_slot()
-	if slot < 0:
-		_open_yard_expansion()
-		return
-	var point: Vector2 = career.available_yard_position(career.yard_center(slot),0)
-	if career.yard_position_valid(point,0):
-		_start_placement("workshop",false,-1,slot,_starter_build_plan("workshop"),point,false,false)
-	else:
-		_open_build_hub()
+	_open_build_hub(false,"workshop")
 
 ## The build tray keeps the farm visible and opens placement in one tap.
-func _open_build_hub(designs: bool = false) -> void:
+func _open_build_hub(designs: bool = false, preferred_kind: String = "") -> void:
 	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay) or is_instance_valid(build_tray):
 		return
 	tray_build_choice = ""
@@ -11257,7 +11241,10 @@ func _open_build_hub(designs: bool = false) -> void:
 	build_tray_panel = panel
 	tray_can_place = not designs
 	if not designs and tray_build_choice.is_empty():
-		tray_build_choice = _recommended_building()
+		if Career.BUILDINGS.has(preferred_kind) and career.level() >= int(Career.BUILDINGS[preferred_kind].level):
+			tray_build_choice = preferred_kind
+		else:
+			tray_build_choice = _recommended_building()
 	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	panel.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
 	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
@@ -11350,6 +11337,10 @@ func _open_build_hub(designs: bool = false) -> void:
 		_fill_tray_designs(column)
 		return
 	var saved_choices := _available_tray_designs()
+	if not preferred_kind.is_empty():
+		# A guided action must open the requested building, even when a
+		# different design is pinned in the library.
+		saved_choices = []
 	if not saved_choices.is_empty():
 		tray_design_index = career.pinned_plan_index() if career.pinned_plan_index() in saved_choices else int(saved_choices[0])
 		var saved_row := HBoxContainer.new()
