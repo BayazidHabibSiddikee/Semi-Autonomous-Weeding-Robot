@@ -16971,6 +16971,18 @@ func _manual_input() -> Vector2:
 				break
 	return stick.limit_length(1.0)
 
+## Apply the same traction and rolling resistance limits in practice and tests.
+## The profile grip is already averaged across wheels.
+func _rover_motor_force(speed: float, target: float, mass: float, profile: Dictionary, moisture: float, delta: float) -> float:
+	var wetness := clampf(moisture,0.0,1.0)
+	var traction := mass*9.81*float(profile.grip)*(1.0-wetness*0.45)
+	var limit := minf(traction,float(profile.force))
+	var rolling := float(profile.rolling)*(1.0+wetness*0.35)
+	# Resistance opposes motion and cannot reverse the rover in one physics step.
+	var resistance := signf(speed)*minf(rolling,absf(speed)*mass/maxf(delta,0.0001))
+	var motor := clampf((target-speed)*mass*3.0+resistance,-limit,limit)
+	return motor-resistance
+
 func _tick_manual_drive(delta: float) -> void:
 	var stick := _manual_input()
 	var forward := Vector3(cos(manual_yaw),0,-sin(manual_yaw))
@@ -16979,8 +16991,7 @@ func _tick_manual_drive(delta: float) -> void:
 	var lateral := Vector3(velocity.x,0,velocity.z) - forward*speed
 	var target := -stick.y*float(drive_profile.speed)
 	var grip := float(drive_profile.grip)*(1.0-soil_moisture*0.45)
-	var traction := rover_body.mass*9.81*grip/maxi(1,int(drive_profile.wheels))
-	var force := clampf((target-speed)*rover_body.mass*3.0,-minf(traction,float(drive_profile.force)),minf(traction,float(drive_profile.force)))
+	var force := _rover_motor_force(speed,target,rover_body.mass,drive_profile,soil_moisture,delta)
 	rover_body.apply_central_force(forward*force-lateral*rover_body.mass*minf(5.0,grip*8.0))
 	manual_yaw -= stick.x*clampf(speed/0.7,-1.0,1.0)*delta*1.9
 	rover_body.rotation.y = manual_yaw
@@ -17084,10 +17095,8 @@ func _physics_process(delta: float) -> void:
 		match block:
 			"drive":
 				var target: float = drive_profile.speed
-				var rolling: float = drive_profile.rolling
-				var force := clampf((target-speed)*rover_body.mass*3.0+rolling,0.0,float(drive_profile.force))
-				var resistance := minf(rolling,maxf(0.0,speed)*rover_body.mass/delta)
-				rover_body.apply_central_force(Vector3.RIGHT * (force-resistance))
+				var force := _rover_motor_force(speed,target,rover_body.mass,drive_profile,soil_moisture,delta)
+				rover_body.apply_central_force(Vector3.RIGHT * force)
 				advance = rover_body.position.x-step_start_x >= 3.5
 			"scan","vision","lidar","wait","work","stop":
 				var velocity := rover_body.linear_velocity
@@ -17255,7 +17264,10 @@ func _show_drive_report(distance: float, success: bool, reading: String) -> void
 	overlay_body.add_child(metrics)
 	if not drive_profile.is_empty():
 		metrics.add_child(_catalog_label("%.0f kg · %.1f m/s² estimated acceleration · %.1f m/s target." % [drive_profile.mass,drive_profile.acceleration,drive_profile.speed]))
-		metrics.add_child(_catalog_label("Grip %.2f · frame capacity %.0f kg." % [float(drive_profile.grip),float(drive_profile.capacity)]))
+		metrics.add_child(_catalog_label("Grip %.2f on current soil · frame capacity %.0f kg." % [float(drive_profile.grip)*(1.0-soil_moisture*0.45),float(drive_profile.capacity)]))
+		metrics.add_child(_catalog_label("Drive limit %.0f N · rolling resistance %.0f N." % [
+			minf(float(drive_profile.force),float(drive_profile.mass)*9.81*float(drive_profile.grip)*(1.0-soil_moisture*0.45)),
+			float(drive_profile.rolling)*(1.0+soil_moisture*0.35)]))
 		metrics.add_child(_catalog_label(_balance_summary(drive_profile)))
 	if not success and not drive_for_contract and (overloaded or unstable or not detected):
 		return
