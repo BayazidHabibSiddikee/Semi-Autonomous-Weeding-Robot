@@ -195,6 +195,8 @@ var task_swipe_state := ""
 var task_swipe_indices: Array[int] = []
 var task_swipe_moved := false
 var task_swipe_root: Node3D
+var task_swipe_hint: PanelContainer
+var task_swipe_hint_label: Label
 var plot_hold_pointer := -1
 var plot_hold_started := 0
 var plot_caption_dirty := true
@@ -9531,6 +9533,8 @@ func _begin_task_swipe(screen: Vector2, pointer: int) -> bool:
 	if index < 0:
 		return false
 	var state: String = career.plots[index]
+	if state == "empty" and career.level() < 2:
+		return false
 	var kind := 0 if state == "planted" else 1
 	# A fitted rover should handle its own work through its tested program.
 	if state != "empty" and _can_rover_work(kind):
@@ -9560,6 +9564,16 @@ func _move_task_swipe(screen: Vector2) -> void:
 		task_swipe_root = Node3D.new()
 		plot_selection_root.get_parent().add_child(task_swipe_root)
 		_mark_task_swipe(task_swipe_indices[0])
+		# Keep the cost and release action visible while painting across the map.
+		task_swipe_hint = PanelContainer.new()
+		task_swipe_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		task_swipe_hint.add_theme_stylebox_override("panel",_style(Color("#243c30"),10))
+		task_swipe_hint_label = Label.new()
+		task_swipe_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		task_swipe_hint_label.add_theme_color_override("font_color",Color("#fff1c6"))
+		task_swipe_hint.add_child(task_swipe_hint_label)
+		hud.add_child(task_swipe_hint)
+	var budget_limit := false
 	var steps := clampi(ceili(task_swipe_last.distance_to(screen)/12.0),1,32)
 	for step in range(1,steps+1):
 		var point := task_swipe_last.lerp(screen,float(step)/float(steps))
@@ -9572,10 +9586,24 @@ func _move_task_swipe(screen: Vector2) -> void:
 				for marked in task_swipe_indices:
 					cost += career.seed_cost(marked)
 				if cost > career.coins:
+					budget_limit = true
 					continue
 			task_swipe_indices.append(index)
 			_mark_task_swipe(index)
 	task_swipe_last = screen
+	if is_instance_valid(task_swipe_hint):
+		var count := task_swipe_indices.size()
+		if task_swipe_state == "empty":
+			var cost := 0
+			for index in task_swipe_indices:
+				cost += career.seed_cost(index)
+			task_swipe_hint_label.text = "%d plots · %d coins\n%s" % [count,cost,"Budget limit" if budget_limit else "Release to review"]
+		else:
+			task_swipe_hint_label.text = "%s %d plots\nRelease to finish" % ["Water" if task_swipe_state == "planted" else "Harvest",count]
+		task_swipe_hint.reset_size()
+		var bounds := get_viewport().get_visible_rect().size
+		var hint_size := task_swipe_hint.get_combined_minimum_size()
+		task_swipe_hint.position = Vector2(clampf(screen.x+14,4,maxf(4,bounds.x-hint_size.x-4)),clampf(screen.y-hint_size.y-18,4,maxf(4,bounds.y-hint_size.y-4)))
 
 func _end_task_swipe(commit: bool) -> void:
 	var indices := task_swipe_indices.duplicate()
@@ -9589,6 +9617,11 @@ func _end_task_swipe(commit: bool) -> void:
 		task_swipe_root.hide()
 		task_swipe_root.queue_free()
 	task_swipe_root = null
+	if is_instance_valid(task_swipe_hint):
+		task_swipe_hint.hide()
+		task_swipe_hint.queue_free()
+	task_swipe_hint = null
+	task_swipe_hint_label = null
 	if not commit or indices.is_empty() or driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
 		return
 	if moved and state == "empty":
