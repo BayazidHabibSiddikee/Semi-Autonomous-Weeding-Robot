@@ -14176,17 +14176,37 @@ func _yard_group_design() -> Dictionary:
 		items.append({"kind":kind,"offset":[offset.x,offset.y],"rotation":yard_group_rotations[i],"modules":yard_group_parts[i].duplicate(),"paint":yard_group_paints[i],"name":""})
 	return {"name":yard_group_name,"items":items}
 
-func _cycle_yard_group_kind(index: int, direction: int) -> void:
-	var unlocked: Array[String] = []
-	for kind in Career.BUILD_KINDS:
-		if career.level() >= int(Career.BUILDINGS[kind].level):
-			unlocked.append(str(kind))
-	if unlocked.is_empty():
+func _set_yard_group_kind(index: int, kind: String) -> void:
+	if index < 0 or index >= yard_group_kinds.size() or not Career.BUILDINGS.has(kind):
 		return
-	yard_group_kinds[index] = unlocked[posmod(unlocked.find(yard_group_kinds[index])+direction,unlocked.size())]
+	if career.level() < int(Career.BUILDINGS[kind].level) or yard_group_kinds[index] == kind:
+		return
+	yard_group_kinds[index] = kind
 	yard_group_parts[index] = []
 	yard_group_edit_index = index
 	_refresh_yard_group()
+
+## Show all unlocked types for the selected member in one place.
+func _fill_yard_group_types(index: int) -> void:
+	overlay_body.add_child(_catalog_label("Building type · %d" % (index+1)))
+	var catalog := HFlowContainer.new()
+	catalog.add_theme_constant_override("h_separation",5)
+	catalog.add_theme_constant_override("v_separation",5)
+	overlay_body.add_child(catalog)
+	var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo","nursery":"Nursery"}
+	for value in Career.BUILD_KINDS:
+		var kind := str(value)
+		if career.level() < int(Career.BUILDINGS[kind].level):
+			continue
+		var choice := _button("%s · %d" % [short_names[kind],int(Career.BUILDINGS[kind].cost)])
+		_compact_button(choice)
+		choice.icon = load("res://assets/build-%s.png" % kind) as Texture2D
+		choice.add_theme_constant_override("icon_max_width",34)
+		choice.accessibility_name = str(Career.BUILDINGS[kind].name)
+		if yard_group_kinds[index] == kind:
+			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+		choice.pressed.connect(_set_yard_group_kind.bind(index,kind))
+		catalog.add_child(choice)
 
 ## Keep the selected member in view as its controls are rebuilt.
 func _refresh_yard_group() -> void:
@@ -14265,10 +14285,6 @@ func _fill_yard_group_design() -> void:
 		var kind := yard_group_kinds[i]
 		var row := HBoxContainer.new()
 		overlay_body.add_child(row)
-		var prev := _button("‹")
-		_compact_button(prev)
-		prev.pressed.connect(_cycle_yard_group_kind.bind(i,-1))
-		row.add_child(prev)
 		var picture := TextureRect.new()
 		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
 		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -14284,16 +14300,13 @@ func _fill_yard_group_design() -> void:
 			_refresh_yard_group()
 		)
 		row.add_child(select)
-		var next := _button("›")
-		_compact_button(next)
-		next.pressed.connect(_cycle_yard_group_kind.bind(i,1))
-		row.add_child(next)
-		if yard_group_edit_index == i:
-			if i > 0:
-				var rotate := _button("Rotate · %d°" % (yard_group_rotations[i]*90))
-				rotate.pressed.connect(_rotate_yard_group_member.bind(i))
-				overlay_body.add_child(rotate)
-			_fill_yard_group_fittings(i,kind)
+	var active := yard_group_edit_index
+	if active > 0:
+		var rotate := _button("Rotate building %d · %d°" % [active+1,yard_group_rotations[active]*90])
+		rotate.pressed.connect(_rotate_yard_group_member.bind(active))
+		overlay_body.add_child(rotate)
+	_fill_yard_group_types(active)
+	_fill_yard_group_fittings(active,yard_group_kinds[active])
 	var count := _button("Add third building" if yard_group_kinds.size() == 2 else "Remove third building")
 	count.pressed.connect(func() -> void:
 		if yard_group_kinds.size() == 2:
