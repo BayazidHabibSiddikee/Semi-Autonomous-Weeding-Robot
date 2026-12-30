@@ -2545,25 +2545,39 @@ func field_service_routes() -> int:
 	return _service_routes_at()
 
 ## Count the same one-to-one routes for the current yard or a placement preview.
-func _service_routes_at(kind: String = "", point: Vector2 = Vector2.ZERO, ignore_slot: int = -1) -> int:
+func _service_routes_at(kind: String = "", point: Vector2 = Vector2.ZERO, ignore_slot: int = -1, pairs: Dictionary = {}) -> int:
 	var stations: Array[Vector2] = []
 	var sheds: Array[Vector2] = []
+	var station_slots: Array[int] = []
+	var shed_slots: Array[int] = []
 	for building in buildings:
 		var slot := int(building.slot)
 		if slot == ignore_slot or int(building.level) <= 0:
 			continue
 		if str(building.kind) == "irrigation":
 			stations.append(building_position(slot))
+			station_slots.append(slot)
 		elif str(building.kind) == "harvest":
 			sheds.append(building_position(slot))
+			shed_slots.append(slot)
 	if kind == "irrigation":
 		stations.append(point)
+		station_slots.append(-1)
 	elif kind == "harvest":
 		sheds.append(point)
+		shed_slots.append(-1)
 	var matched: Dictionary = {}
 	for index in range(stations.size()):
 		_match_service_position(index,stations,sheds,{},matched)
+	for shed in matched:
+		pairs[shed_slots[int(shed)]] = station_slots[int(matched[shed])]
 	return matched.size()
+
+## Harvest slot to irrigation slot, using the same matching as upkeep.
+func field_service_pairs() -> Dictionary:
+	var pairs := {}
+	_service_routes_at("",Vector2.ZERO,-1,pairs)
+	return pairs
 
 func _match_service_position(index: int, stations: Array[Vector2], sheds: Array[Vector2], seen: Dictionary, matched: Dictionary) -> bool:
 	for slot in range(sheds.size()):

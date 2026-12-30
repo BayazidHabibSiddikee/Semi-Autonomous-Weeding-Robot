@@ -10977,13 +10977,10 @@ func _draw_yard_connections() -> void:
 	var frames: Array[Transform3D] = []
 	var pipes: Array[Transform3D] = []
 	var rollers: Array[Transform3D] = []
-	var service_pairs := {}
-	for item in career.buildings:
-		if str(item.kind) == "irrigation" and int(item.level) > 0:
-			career._match_field_service(item,{},service_pairs)
+	var service_pairs: Dictionary = career.field_service_pairs()
 	for shed in service_pairs:
-		var station: Dictionary = service_pairs[shed]
-		_append_yard_connection(career.building_position(int(station.slot)),career.building_position(int(shed)),true,frames,pipes,rollers)
+		var station := int(service_pairs[shed])
+		_append_yard_connection(career.building_position(station),career.building_position(int(shed)),true,frames,pipes,rollers)
 	for item in career.buildings:
 		var kind := str(item.kind)
 		if int(item.level) <= 0 or kind != "workshop":
