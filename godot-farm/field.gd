@@ -3073,27 +3073,57 @@ func _queue_project_notice(slots: Array[int], celebrate: bool = false) -> void:
 	if project_notice_slots.size() == 1 and index >= 0:
 		var kind := str(career.buildings[index].kind)
 		project_notice_label.text = "%s ready · Spot %d" % [Career.BUILDINGS[kind].name,project_notice_slots[0]+1]
-		if kind == "workshop" and not career.first_blend_started:
-			project_notice_action.text = "Make products"
+		project_notice_action.text = "Create" if kind == "workshop" and not career.first_blend_started else "Use"
 	else:
 		project_notice_label.text = "%d buildings ready" % project_notice_slots.size()
 	project_notice_time = 12.0
+
+## Focus a completed building so its available action is on the farm HUD.
+func _focus_completed_building(slot: int) -> void:
+	var index := career.slot_building(slot)
+	if index < 0:
+		return
+	if str(career.buildings[index].kind) == "workshop" and not career.first_blend_started:
+		_open_blend_workshop()
+	else:
+		_select_building(slot,true)
 
 func _view_completed_projects() -> void:
 	var slots := project_notice_slots.duplicate()
 	project_notice_slots.clear()
 	project_notice.hide()
-	if slots.size() == 1 and career.slot_building(slots[0]) >= 0:
-		var index := career.slot_building(slots[0])
-		if str(career.buildings[index].kind) == "workshop" and not career.first_blend_started:
-			_open_blend_workshop()
-			return
-		_open_build_catalog(slots[0])
-	elif not slots.is_empty():
-		_open_build_catalog()
-		if catalog_open:
-			catalog_manage = true
-			_fill_build_catalog()
+	if slots.size() == 1:
+		_focus_completed_building(slots[0])
+		return
+	if slots.is_empty() or not _open_panel("Buildings ready"):
+		return
+	for slot in slots:
+		var index := career.slot_building(slot)
+		if index < 0:
+			continue
+		var kind := str(career.buildings[index].kind)
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
+		overlay_body.add_child(card)
+		var row := HBoxContainer.new()
+		card.add_child(row)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+		picture.custom_minimum_size = Vector2(64,56)
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		row.add_child(picture)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(info)
+		info.add_child(_catalog_label("%s · Spot %d" % [Career.BUILDINGS[kind].name,slot+1]))
+		info.add_child(_catalog_label(career.building_effect(kind,int(career.buildings[index].level))))
+		var use := _button("Use building")
+		use.pressed.connect(func() -> void:
+			_close_workshop()
+			_focus_completed_building(slot)
+		)
+		info.add_child(use)
 
 func _tick_project_notice(delta: float) -> void:
 	if not is_instance_valid(project_notice):
