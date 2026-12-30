@@ -16589,10 +16589,14 @@ func _render_workshop() -> void:
 				kit_build_button.text = "Market · need %d coins" % (cost-career.coins) if career.crates > 0 else "Return to farm · need %d coins" % (cost-career.coins)
 				kit_build_button.disabled = false
 			else:
-				kit_build_button.text = "Build & test · %d coins" % cost if career.valid_program() else "Build rover · %d coins" % cost
+				kit_build_button.text = "Use kit & test · %d" % cost if career.valid_program() else "Use kit · %d" % cost
 				kit_build_button.disabled = bool(profile.overloaded) or not bool(profile.stable)
 	if is_instance_valid(hand_build_button):
-		hand_build_button.visible = picking_product and career.assembly.is_empty() and quick_kit_options
+		hand_build_button.visible = picking_product and career.assembly.is_empty()
+		hand_build_button.text = "Place parts myself"
+		hand_build_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		if is_instance_valid(kit_build_button):
+			kit_build_button.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),12))
 	if is_instance_valid(buyer_action_button):
 		buyer_action_button.visible = quick_builder and quick_contracts and not program_editing
 		if buyer_action_button.visible:
@@ -16632,6 +16636,8 @@ func _render_workshop() -> void:
 		preview_caption.text = "Drag sideways to rotate" if quick_hub or program_editing else "Drag to rotate · Tap a spot to select"
 		if guided_build:
 			preview_caption.text = "Drag sideways to rotate"
+		if picking_product and career.assembly.is_empty():
+			preview_caption.text = "Suggested rover · Drag to rotate"
 		if _can_pick_finished_rover_part():
 			preview_caption.text = "Drag to rotate · Tap a fitted part to change it"
 		if show_rover_balance and not program_editing:
@@ -16927,16 +16933,6 @@ func _fill_studio_landing() -> void:
 					_fill_blend_workshop()
 			)
 			card_actions.add_child(products)
-		elif studio_more and kind == "rover" and not career.assembly.is_empty():
-			var rovers := _button("My rovers · %d" % career.designs.size())
-			rovers.pressed.connect(func() -> void:
-				studio_landing = false
-				rover_from_studio = true
-				quick_rover_picker = true
-				rover_picker_scroll = 0
-				_fill_workshop()
-			)
-			card_actions.add_child(rovers)
 		if kind == "crop":
 			var built := career.has_building("workshop")
 			var ready_products := career.ready_blend_batches() + career.blend_lots.size()
@@ -17022,7 +17018,7 @@ func _fill_studio_landing() -> void:
 				if repeat.disabled:
 					card_actions.add_child(_catalog_label("Harvest the ingredients, collect orders or add processing coins to repeat."))
 		else:
-			action_button.text = "Build a rover" if career.assembly.is_empty() else "Design a rover"
+			action_button.text = "Build a rover"
 			if not career.assembly.is_empty():
 				action_button.text = "Continue · %s" % career.design_name(career.active_design_id)
 			action_button.pressed.connect(func() -> void:
@@ -17034,6 +17030,36 @@ func _fill_studio_landing() -> void:
 					quick_hub = false
 				_fill_workshop()
 			)
+			# Starting a new design preserves the current one. Go straight to
+			# the job picker instead of opening another product menu.
+			var secondary := HFlowContainer.new()
+			if not career.assembly.is_empty() and career.designs.size() < Career.MAX_DESIGNS:
+				var fresh := _button("New rover")
+				fresh.pressed.connect(func() -> void:
+					if career.new_design():
+						career.save_game()
+						studio_landing = false
+						rover_from_studio = true
+						quick_hub = true
+						quick_kit_extra_tools.clear()
+						quick_kit_tools = false
+						_fill_workshop()
+				)
+				secondary.add_child(fresh)
+			if career.designs.size() > 1:
+				var rovers := _button("My rovers · %d" % career.designs.size())
+				rovers.pressed.connect(func() -> void:
+					studio_landing = false
+					rover_from_studio = true
+					quick_rover_picker = true
+					rover_picker_scroll = 0
+					_fill_workshop()
+				)
+				secondary.add_child(rovers)
+			if secondary.get_child_count() > 0:
+				card_actions.add_child(secondary)
+			else:
+				secondary.free()
 		if portrait:
 			if action_button.text.begins_with("See farm goals"):
 				action_button.text = "Farm goals · Lv %d" % int(Career.BUILDINGS.workshop.level)
@@ -17045,6 +17071,14 @@ func _fill_studio_landing() -> void:
 		_fill_workshop()
 	)
 	workshop_controls.add_child(more)
+	if studio_more:
+		var buyers := _button("Buyer jobs")
+		buyers.pressed.connect(func() -> void:
+			studio_landing = false
+			rover_from_studio = true
+			_open_buyer_contracts()
+		)
+		workshop_controls.add_child(buyers)
 
 ## Begin the guided build using the chosen job and part choices.
 func _begin_rover_assembly() -> void:
@@ -17205,7 +17239,7 @@ func _fill_machine_hub() -> void:
 	guided_slots.clear()
 	_refresh_model_preview()
 	var title := Label.new()
-	title.text = "Your products" if not career.assembly.is_empty() else "Choose a product"
+	title.text = "Your products" if not career.assembly.is_empty() else "Choose a rover job"
 	title.add_theme_font_size_override("font_size",22)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	studio_intro.add_child(title)
@@ -17238,6 +17272,7 @@ func _fill_machine_hub() -> void:
 		)
 		workshop_controls.add_child(fresh)
 	else:
+		studio_intro.add_child(_catalog_label("Choose a job, then place the parts yourself or use the suggested kit."))
 		var choices := GridContainer.new()
 		choices.columns = 3
 		choices.add_theme_constant_override("h_separation",6)
@@ -17284,7 +17319,8 @@ func _fill_machine_hub() -> void:
 		var preview_parts := career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 		var preview_profile := career.rover_profile(preview_parts,career.controller)
 		var condition := "Overloaded" if bool(preview_profile.overloaded) else ("Unstable" if not bool(preview_profile.stable) else "Ready to assemble")
-		studio_intro.add_child(_catalog_label("%s · Load %.0f/%.0f kg · %.1f m/s²" % [condition,preview_profile.payload,preview_profile.capacity,preview_profile.acceleration]))
+		if quick_kit_options or bool(preview_profile.overloaded) or not bool(preview_profile.stable):
+			studio_intro.add_child(_catalog_label("%s · Load %.0f/%.0f kg · %.1f m/s²" % [condition,preview_profile.payload,preview_profile.capacity,preview_profile.acceleration]))
 		var style_name := "Custom"
 		if int(quick_part_choices.frame) == 0 and int(quick_part_choices.drive) == 0 and int(quick_part_choices.sensor) == 0:
 			style_name = "Light"
@@ -17324,7 +17360,10 @@ func _fill_machine_hub() -> void:
 			career.rename_design(value)
 		)
 		rover_name.focus_exited.connect(career.save_game)
-		workshop_controls.add_child(rover_name)
+		if quick_kit_options:
+			workshop_controls.add_child(rover_name)
+		else:
+			rover_name.free()
 		if quick_kit_options:
 			_add_kit_styles(workshop_controls)
 		var edit_cost := career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
@@ -17334,9 +17373,7 @@ func _fill_machine_hub() -> void:
 		edit_kit.pressed.connect(_purchase_rover_kit.bind(true))
 		edit_kit.visible = quick_kit_options
 		workshop_controls.add_child(edit_kit)
-		if not quick_kit_options:
-			_add_kit_quick_parts(workshop_controls)
-		var options := _button("Hide options" if quick_kit_options else "More options")
+		var options := _button("Hide kit options" if quick_kit_options else "Customize kit")
 		options.pressed.connect(func() -> void:
 			quick_kit_options = not quick_kit_options
 			_fill_workshop()
@@ -17382,23 +17419,25 @@ func _fill_machine_hub() -> void:
 		if career.coins < cost:
 			workshop_controls.add_child(_catalog_label("Need %d more coins. Sell crops on the farm to earn them." % (cost-career.coins)))
 	var secondary := HFlowContainer.new()
-	workshop_controls.add_child(secondary)
-	var home := _button("Studio home")
-	home.pressed.connect(func() -> void:
-		studio_landing = true
-		quick_hub = true
-		_fill_workshop()
-	)
-	secondary.add_child(home)
-	var contracts := _button("Buyer jobs")
-	contracts.pressed.connect(_open_buyer_contracts)
-	secondary.add_child(contracts)
-	var library := _button("My rovers")
-	library.pressed.connect(func() -> void:
-		quick_rover_picker = true
-		_fill_workshop()
-	)
-	secondary.add_child(library)
+	if not rover_from_studio:
+		var home := _button("Studio home")
+		home.pressed.connect(func() -> void:
+			studio_landing = true
+			quick_hub = true
+			_fill_workshop()
+		)
+		secondary.add_child(home)
+	if career.designs.size() > 1 or not career.assembly.is_empty():
+		var library := _button("My rovers")
+		library.pressed.connect(func() -> void:
+			quick_rover_picker = true
+			_fill_workshop()
+		)
+		secondary.add_child(library)
+	if secondary.get_child_count() > 0:
+		workshop_controls.add_child(secondary)
+	else:
+		secondary.free()
 	if not career.production_order.is_empty() or not career.product_receipts.is_empty():
 		var sales := _button("Product sales")
 		sales.pressed.connect(func() -> void:
