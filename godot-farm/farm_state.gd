@@ -9,7 +9,9 @@ const LEVEL_SALES := [0, 3, 7, 15, 31, 63, 127]
 const LEVEL_PROJECTS := {
 	3:{"id":"workshop","title":"Finish a produce workshop"},
 	4:{"id":"product","title":"Sell a product you made"},
-	5:{"id":"rover","title":"Deploy a rover you designed"}
+	5:{"id":"rover","title":"Deploy a rover you designed"},
+	6:{"id":"transfer","title":"Link a workshop and silo"},
+	7:{"id":"layout","title":"Save your own yard layout"}
 }
 const PLOT_COUNT := 12
 const PLOT_COSTS := [0, 35, 55, 80, 110, 145, 190, 250, 330, 410, 500, 600, 720]
@@ -560,6 +562,11 @@ func next_level_project() -> Dictionary:
 		return {}
 	var project: Dictionary = LEVEL_PROJECTS[next_rank]
 	return {} if bool(career_events.get(str(project.id),false)) else project
+
+## Remember a working transfer route even if the buildings are later moved.
+func _remember_transfer_route() -> void:
+	if workshop_linked():
+		career_events["transfer"] = true
 
 func can_level_up() -> bool:
 	return level() < LEVEL_SALES.size() and sales >= int(LEVEL_SALES[level()]) and next_level_project().is_empty()
@@ -2368,6 +2375,7 @@ func _complete_project(building: Dictionary) -> void:
 	building.days_left = 0
 	building.project_paid = 0
 	building.erase("ready_at")
+	_remember_transfer_route()
 
 func project_seconds(slot: int, now: float = -1.0) -> int:
 	var index := slot_building(slot)
@@ -2727,6 +2735,7 @@ func save_yard_layout(slots: Array, title: String) -> String:
 	if layout.is_empty():
 		return "These buildings are too far apart."
 	yard_layouts.append(layout)
+	career_events["layout"] = true
 	return "Yard layout saved."
 
 ## Quote the whole layout before spending. Geometry is also returned when
@@ -3045,6 +3054,7 @@ func place_building(kind: String, slot: int, rotation: int, moving: bool, source
 		buildings[existing].position = [at.x,at.y]
 		if not paint.is_empty():
 			buildings[existing].paint = clean_build_paint(paint)
+		_remember_transfer_route()
 		return "Building moved."
 	if builders_available() == 0:
 		return "All builders are busy. Wait for a project to finish."
@@ -4169,7 +4179,7 @@ func _load_game_paths(paths: Array) -> bool:
 		career_events = {}
 		var events: Variant = milestones.get("events",{})
 		if events is Dictionary:
-			for key in ["workshop","custom","product","rover"]:
+			for key in ["workshop","custom","product","rover","transfer","layout"]:
 				if bool(events.get(key,false)):
 					career_events[key] = true
 		if has_building("workshop"):
@@ -4181,6 +4191,9 @@ func _load_game_paths(paths: Array) -> bool:
 			career_events["product"] = true
 		if not fleet_ids.is_empty():
 			career_events["rover"] = true
+		_remember_transfer_route()
+		if not yard_layouts.is_empty():
+			career_events["layout"] = true
 		var pending_slots: Array[int] = []
 		for building in buildings:
 			if int(building.get("days_left",0)) > 0:

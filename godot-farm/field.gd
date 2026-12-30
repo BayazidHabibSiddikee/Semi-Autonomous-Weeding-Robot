@@ -7061,10 +7061,10 @@ func _update_hud(note: String = "") -> void:
 			var destination := _next_farm_goal()
 			var action_id := str(destination.action)
 			# Level up is already the main action; rewards are collected from Goals.
-			var useful := not level_ready and not reward_ready and (not product_action.is_empty() or _offer_first_blend() or needs_shortcut or action_id in ["workshop","blend","rover","project","batches","construct","land"])
+			var useful := not level_ready and not reward_ready and (not product_action.is_empty() or _offer_first_blend() or needs_shortcut or action_id in ["workshop","blend","rover","project","batches","construct","land","route","layout"])
 			lesson_button.visible = useful and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not driving and not farm_working and not layout_editing and not overview_active and pending_hint.is_empty()
 			if lesson_button.visible and not level_ready and not reward_ready and not show_lesson and not _offer_first_blend() and product_action.is_empty():
-				var short_labels := {"workshop":"Workshop","blend":"Product","rover":"Rover","project":"Project","batches":"Batches"}
+				var short_labels := {"workshop":"Workshop","blend":"Product","rover":"Rover","project":"Project","batches":"Batches","route":"Link yard","layout":"Yard layout"}
 				lesson_button.text = str(destination.button) if action_id in ["construct","land"] else str(short_labels.get(action_id,"Next"))
 		# The action card already performs the matching first-harvest step.
 		# Keep the guide shortcut only when the player needs to find that step.
@@ -14808,6 +14808,10 @@ func _next_expansion_kind() -> String:
 
 ## Resolve a level project to one reachable action using the current farm state.
 func _level_project_goal(id: String) -> Dictionary:
+	if id == "transfer":
+		return {"action":"route","button":"Link workshop and silo","detail":"Place a workshop and silo within transfer range."}
+	if id == "layout":
+		return {"action":"layout","button":"Design yard layout","detail":"Select two completed buildings and save their arrangement."}
 	if id in ["workshop","product"] and not career.has_building("workshop"):
 		if career._building_at("workshop") >= 0:
 			return {"action":"project","button":"View workshop","detail":"Your workshop is under construction."}
@@ -14894,8 +14898,58 @@ func _preview_new_building(kind: String) -> void:
 		return
 	_start_placement(kind,false,-1,slot,_starter_build_plan(kind),point,false,false)
 
+func _completed_yard_slots() -> Array[int]:
+	var slots: Array[int] = []
+	for building in career.buildings:
+		if int(building.get("level",0)) > 0 and int(building.get("days_left",0)) == 0:
+			slots.append(int(building.slot))
+	return slots
+
+## Guide the player to a real placement or move preview for the transfer route.
+func _guide_transfer_route() -> void:
+	for kind in ["workshop","silo"]:
+		if career.has_building(kind):
+			continue
+		var index: int = career._building_at(kind)
+		if index >= 0:
+			_open_project_detail(int(career.buildings[index].slot))
+		elif _first_free_build_slot() < 0:
+			_open_build_hub()
+		elif career.coins < int(Career.BUILDINGS[kind].cost):
+			if career.crates > 0:
+				_open_market()
+			else:
+				_focus_next_task()
+				_refresh("Earn coins to build the %s." % str(Career.BUILDINGS[kind].name))
+		else:
+			_preview_new_building(kind)
+		return
+	for kind in ["silo","workshop"]:
+		var index: int = career._building_at(kind)
+		if index < 0:
+			continue
+		var slot := int(career.buildings[index].slot)
+		for rotation in [int(career.buildings[index].rotation),(int(career.buildings[index].rotation)+1)%4]:
+			var point: Variant = career.linked_yard_position(kind,rotation,slot,career.building_position(slot))
+			if point is Vector2:
+				_start_placement(kind,true,slot)
+				build_rotation = rotation
+				build_position = point
+				_focus_build_position()
+				_draw_placement()
+				return
+	_refresh("No linked spot fits. Move another building or expand the yard.")
+	_open_build_hub()
+
 func _go_to_farm_goal(action_id: String) -> void:
 	match action_id:
+		"route": _guide_transfer_route()
+		"layout":
+			var slots := _completed_yard_slots()
+			if slots.size() < 2:
+				_guide_transfer_route()
+			else:
+				_open_yard_layouts(slots[0])
 		"level": _level_up()
 		"market": _open_market()
 		"build": _open_build_hub()
