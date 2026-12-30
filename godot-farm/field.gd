@@ -2347,6 +2347,9 @@ func _draw_plot_selection() -> void:
 		return
 	if guide_plot >= 0:
 		_add_harvest_guide(PLOT_POS[guide_plot],str(career.plots[guide_plot]))
+	# The overview has no selected plot until the player taps one.
+	if career.level() >= 2 and not manual_plot_selection and build_kind.is_empty():
+		return
 	var at: Vector3 = PLOT_POS[selected]
 	var border := Models.material(Color("#eacb76"),0.7)
 	for side in [-1,1]:
@@ -8309,7 +8312,7 @@ func _update_hud(note: String = "") -> void:
 ## tapped directly; this card offers one farm-wide action.
 func _update_farm_home() -> void:
 	var plots := career.open_plots()
-	instruction.text = "Farm · %d %s" % [plots,"plot" if plots == 1 else "plots"]
+	instruction.text = "%d %s" % [plots,"plot" if plots == 1 else "plots"]
 	hud_subject_icon.hide()
 	lesson_button.hide()
 	# The level preview opens the same goals screen as the header. Keep it
