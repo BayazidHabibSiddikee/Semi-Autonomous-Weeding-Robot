@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { blendAvailable, blendDemand, blendQuote, blendSettlement, suggestBlend, requestedBlend, CROPS, type BlendPack, type BlendProcess, type FarmAction, type FarmCareer } from '../game/sharedFarm';
+import { blendAvailable, blendDemand, blendQuote, blendSettlement, blendBatchSeconds, matchesBlendRequest, blendRequestSale, suggestBlend, requestedBlend, CROPS, type BlendPack, type BlendProcess, type FarmAction, type FarmCareer } from '../game/sharedFarm';
 import BlendPreview from './BlendPreview';
 import BlendBuyerRequest from './BlendBuyerRequest';
+import ProductionOrders from './ProductionOrders';
 import { BLEND_LABELS, cleanBlendLabel, type BlendLabel } from '../game/blendLabels';
 import { useFarmText } from '../i18n/farmText';
 import { useDeadlineClock } from '../game/useDeadlineClock';
@@ -58,7 +59,7 @@ function quickChoices(career:FarmCareer) {
   return choices.sort((a,b)=>b.score-a.score).slice(0,3);
 }
 
-export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,quickStart=false}: {career:FarmCareer;disabled:boolean;onAction:(a:FarmAction)=>boolean;onMade?:()=>void;onDone?:()=>void;quickStart?:boolean}) {
+export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,quickStart=false,showOrders=false}: {career:FarmCareer;disabled:boolean;onAction:(a:FarmAction)=>boolean;onMade?:()=>void;onDone?:()=>void;quickStart?:boolean;showOrders?:boolean}) {
   const ft=useFarmText();
   const [starter]=useState(()=>quickStart?quickRecipe(career):null);
   const [page,setPage]=useState<Page>('make');
@@ -94,7 +95,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
   const best=useMemo(()=>suggestBlend(career,pack),[career,pack]);
   const quickPicks=useMemo(()=>quickChoices(career),[career]);
   function choose(title:string,amounts:number[],packaging:BlendPack='standard',color:BlendLabel='forest',edit=false,method:BlendProcess='fresh') {
-    setName(title);setNameEdited(false);setMix([...amounts]);setPack(packaging);setProcess(method);setLabel(cleanBlendLabel(color));setCount(1);setStep('edit');setPage('make');setNotice('');setCustomizing(edit);setMixExpanded(edit);
+    setName(title);setNameEdited(false);setMix([...amounts]);setPack(packaging);setProcess(method);setLabel(cleanBlendLabel(color));setCount(1);setStep('edit');setPage('make');setNotice('');setCustomizing(edit);setMixExpanded(quickStart?false:edit);
   }
   function change(i:number,delta:number) {
     const next=mix.map((n,k)=>k===i?n+delta:n);
@@ -110,7 +111,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
   }
   function queue() {
     if(onAction({type:'blendQueue',name,mix,pack,label,process,count:batches})) {
-      setQueued({name,mix:[...mix],pack,label,process,count:batches});onMade?.();
+      setQueued({name,mix:[...mix],pack,label,process,count:batches});
     }
   }
   if(queued) {
@@ -120,9 +121,9 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
     const sale=blendSettlement({...career,debt},queuedJob.lot.gross);
     payout+=sale.net;debt-=sale.repayment;
    }
-   const collect=(sellNow:boolean)=>{
-    if(jobIndex>=0 && onAction({type:'blendCollect',index:jobIndex,sellNow})) {
-     setReceipt(sellNow?'Product sold.':'Product collected to storage.');setQueued(null);
+   const collect=(sellNow:boolean,toBuyer=false)=>{
+    if(jobIndex>=0 && onAction({type:'blendCollect',index:jobIndex,sellNow,toBuyer})) {
+     setReceipt(sellNow || toBuyer?'Product sold.':'Product collected to storage.');setQueued(null);
     }
    };
    return <section className="grid gap-3" aria-label={ft('Production order')}>
@@ -134,6 +135,9 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
     </div>
     {seconds>0 && <p role="status" className="text-sm">{ft('Finishes in')} {seconds}s</p>}
     {queuedJob && !seconds && <>
+      {matchesBlendRequest(career,queuedJob.lot) && <button className={primary}
+        disabled={disabled || (career.blend_lots?.length??0)+queuedJob.count-1>12} onClick={()=>collect(false,true)}>
+        {ft('Deliver 1 to buyer')} · +{blendRequestSale(career,queuedJob.lot).net} {ft('coins')}</button>}
       <button className={primary} disabled={disabled} onClick={()=>collect(true)}>{ft('Collect and sell')} · +{payout} {ft('coins')}</button>
       <button className={control} disabled={disabled || (career.blend_lots?.length??0)+queuedJob.count>12}
         onClick={()=>collect(false)}>{ft('Collect to storage')}</button>
@@ -144,7 +148,11 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
    </section>;
   }
   return <div className="grid gap-3">
-    {receipt && <p role="status" className="rounded-xl bg-[#dce8bc] p-3 font-bold">{ft(receipt)}</p>}
+    {showOrders && <ProductionOrders career={career} disabled={disabled} onAction={onAction}/>}
+    {receipt && <div className="grid gap-2 rounded-xl bg-[#dce8bc] p-3">
+      <p role="status" className="font-bold">{ft(receipt)}</p>
+      {onMade && <button className={control} onClick={onMade}>{ft('Open products')}</button>}
+    </div>}
     <nav className="flex flex-wrap gap-1" aria-label="Workshop sections">
       {(['make','stock','recipes'] as const).filter(p=>!quickStart || page!=='make' || p!=='make').map(p=><button key={p}
         className={quickStart?'min-h-9 rounded-lg bg-[#e5e9d6] px-2 text-xs font-bold '+(page===p?'!bg-[#edc45e]':''):(page===p?primary:control)+' flex-1'}
@@ -225,9 +233,9 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
           </div>;
         })}</div>
       </section>}
-      <button type="button" className={control+' flex items-center justify-between text-left'} aria-expanded={mixExpanded}
+      {!quickStart && <button type="button" className={control+' flex items-center justify-between text-left'} aria-expanded={mixExpanded}
         onClick={()=>{setMixExpanded(v=>!v);setNotice('');}}>{ft(mixExpanded?'Hide ingredients':'Customize ingredients')}
-        <span aria-hidden="true">{mixExpanded?'−':'＋'}</span></button>
+        <span aria-hidden="true">{mixExpanded?'−':'＋'}</span></button>}
       {mixExpanded && <fieldset className="grid gap-2">
         <legend className="mb-2 font-bold">{ft('Ingredients')}</legend>
         {CROPS.map((crop,i)=><div key={crop} className="flex min-w-0 items-center gap-2 rounded-xl bg-[#e0e8c8] p-2">
@@ -304,7 +312,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
         {quote && <p className="text-sm font-bold">{ft('Sale payout per batch')} · {ft(`${quote.net} coins`)}</p>}
         <button className={primary} disabled={disabled || !quote || !quote.available || !name.trim() || capacity<1 || (career.blend_jobs?.length??0)>=3} onClick={queue}>
           {ft('Start production')} · {batches} {ft('batches')} · {quote?quote.fee*batches:0} {ft('coins')}</button>
-        {quote && <p className="text-xs">{ft('Production time')} · {batches*(15+quote.units*5+(process==='dried'?10+quote.units*3:0))}s before equipment bonuses</p>}
+        {quote && <p className="text-xs">{ft('Production time')} · {batches*blendBatchSeconds(career,quote.units,process)}s</p>}
         {(career.blend_jobs?.length??0)>=3 && <p role="status" className="text-sm">{ft('Collect a production order first.')}</p>}
       </div>
     </>}

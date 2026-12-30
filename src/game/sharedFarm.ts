@@ -329,6 +329,11 @@ export function blendQuote(c: FarmCareer, mix: number[],pack:BlendPack='standard
   const extraValue=raw ? sale.net+sale.repayment-fee-raw.net-raw.repayment : null;
   return {units,fee,gross,demand,extraValue,routeDiscount,packDiscount,available:mix.every((n,i)=>blendAvailable(c,i)>=n) && c.crates>=units,...sale};
 }
+/** Duration for one batch, including the farm's installed mixer. */
+export function blendBatchSeconds(c:FarmCareer,units:number,process:BlendProcess):number {
+  const seconds=15+units*5+(process==='dried'?10+units*3:0);
+  return c.buildings.some(b=>b.level>0 && b.modules?.includes('mixer'))?Math.ceil(seconds*.75):seconds;
+}
 /** Find the available recipe with the greatest value over selling its crops raw. */
 export function suggestBlend(c:FarmCareer,pack:BlendPack='standard') {
   let best:{mix:number[];process:BlendProcess;quote:NonNullable<ReturnType<typeof blendQuote>>}|null=null;
@@ -675,8 +680,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
           }
           const start=Math.max(now,...jobs.map(j=>j.ready_at));
           const lot:BlendLot={name,mix:[...action.mix],pack,label,process,units:quote.units,gross:quote.gross,fee:quote.fee,day:c.day};
-          const seconds=15+quote.units*5+(process==='dried'?10+quote.units*3:0);
-          c.blend_jobs=[...jobs,{lot,count,ready_at:start+count*(c.buildings.some(b=>b.level>0 && b.modules?.includes('mixer'))?Math.ceil(seconds*.75):seconds)}];
+          c.blend_jobs=[...jobs,{lot,count,ready_at:start+count*blendBatchSeconds(c,quote.units,process)}];
           message=`Production started: ${count} × ${name}.`;
         } else if(action.sellNow) {
           let received=0;

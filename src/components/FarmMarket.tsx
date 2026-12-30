@@ -53,11 +53,8 @@ export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,onD
       <button className={tab} onClick={()=>setSection('workshop')}>{ft('Make a product')}</button>
     </>}
     {section==='workshop' && (workshop ? <>
-      <BlendWorkshop career={career} disabled={disabled} onAction={onAction} quickStart onDone={onDone} onMade={studio?undefined:()=>setSection('products')}/>
-      {studio ? !!career.blend_jobs?.length && <details className="rounded-xl bg-[#e0e8c8] p-3">
-        <summary className="cursor-pointer font-bold">{ft('Production orders')} · {career.blend_jobs.length}</summary>
-        <div className="mt-3"><ProductionOrders career={career} disabled={disabled} onAction={onAction}/></div>
-      </details> : <ProductionOrders career={career} disabled={disabled} onAction={onAction}/>}
+      <BlendWorkshop career={career} disabled={disabled} onAction={onAction} quickStart showOrders={studio} onDone={onDone} onMade={studio?undefined:()=>setSection('products')}/>
+      {!studio && <ProductionOrders career={career} disabled={disabled} onAction={onAction}/>}
     </> : <div className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
       <h3 className="text-xl font-black">{ft('Produce workshop')}</h3>
       <p className="text-sm">{ft('Build a workshop to combine crops into products for sale.')}</p>
