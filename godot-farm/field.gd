@@ -2476,7 +2476,9 @@ func _preview_yard_choice(kind: String) -> void:
 	if career.level() < int(spec.level) or not career.yard_position_valid(point,0):
 		return
 	var starter := _starter_build_plan(kind)
-	_start_placement(kind,false,-1,selected_yard_slot,starter,point,false,false)
+	# Open fittings beside the live farm preview so the player can make the
+	# building their own before paying for construction.
+	_start_placement(kind,false,-1,selected_yard_slot,starter,point,true,false)
 
 ## The first action on an empty spot opens the visual building chooser.
 func _open_yard_build_picker() -> void:
@@ -2512,7 +2514,7 @@ func _open_yard_build_picker() -> void:
 		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		title.add_theme_font_size_override("font_size",18)
 		stack.add_child(title)
-		var choose := _button("Preview · %d" % cost if unlocked else "Level %d" % int(spec.level))
+		var choose := _button("Design · %d" % cost if unlocked else "Level %d" % int(spec.level))
 		choose.add_theme_font_size_override("font_size",16)
 		choose.disabled = not unlocked
 		choose.tooltip_text = str(spec.effect)
@@ -8033,8 +8035,8 @@ func _fill_build_choices() -> void:
 			place.text = "Preview · builders busy"
 		place.pressed.connect(func() -> void:
 			_close_workshop()
-			# Show the clear spot first. Parts and paint are optional in Design.
-			_start_placement(kind,false,-1,slot,plan,point,false,false)
+			# Show the live design controls at the suggested clear spot.
+			_start_placement(kind,false,-1,slot,plan,point,true,false)
 		)
 		overlay_body.add_child(place)
 		if not place.disabled:
