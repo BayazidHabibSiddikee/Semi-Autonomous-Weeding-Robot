@@ -2067,7 +2067,9 @@ func _create_hud() -> void:
 	plot_tools_button.hide()
 	plot_tools_button.pressed.connect(func() -> void:
 		var available: int = career.plots.count("empty") + career.plots.count("planted") + career.plots.count("ripe")
-		if available >= 2:
+		if portrait:
+			_open_seed_picker()
+		elif available >= 2:
 			_begin_plot_group()
 		else:
 			_open_seed_picker()
@@ -2728,6 +2730,23 @@ func _open_more() -> void:
 	overlay.anchor_top = 0.30 if portrait else 0.22
 	overlay.anchor_bottom = 0.96 if portrait else 0.72
 	if portrait:
+		if career.career_milestone_ready():
+			var milestone: Dictionary = career.career_milestone()
+			var claim := _button("Claim %d coins · %s" % [int(milestone.reward),str(milestone.title)])
+			claim.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+			claim.pressed.connect(func() -> void:
+				var note: String = career.claim_career_milestone()
+				career.save_game()
+				_close_workshop()
+				_refresh(note)
+			)
+			overlay_body.add_child(claim)
+		var goals := _button("Farm goals · level %d" % career.level())
+		goals.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_goals()
+		)
+		overlay_body.add_child(goals)
 		var map := _button("Show farm map")
 		map.pressed.connect(func() -> void:
 			_close_workshop()
@@ -4184,7 +4203,7 @@ func _open_controls() -> void:
 	if not _open_panel("Farm controls"):
 		return
 	for line in [
-		"Touch · Tap a building, then drag it to move. Hold an unselected building to move it directly. Drag empty ground to pan. Pinch to zoom. Mouse · Drag a building to move it.",
+		"Touch · Tap a plot to work it. Hold a plot and drag to select several. Hold a building to move it. Drag empty ground to pan. Pinch to zoom. Mouse · Drag a building to move it.",
 		"Keyboard · E works the plot, Q selects the next plot, B opens Build, R opens Studio, M opens More. Arrow keys select a plot.",
 		"Controller · A works the plot, X opens Build, Y opens Studio, B opens More. Shoulders cycle plots. The D-pad selects a direction and the left stick pans.",
 		"Placement · Tap or drag to move. Arrows / D-pad move one grid step. E / A places, Esc / B cancels, R / X rotates, Q / Y finds the next spot. Ctrl+Z / left shoulder undoes a move."
@@ -4996,7 +5015,7 @@ func _update_hud(note: String = "") -> void:
 	if is_instance_valid(wallet_button):
 		wallet_button.text = str(career.coins)
 		wallet_button.disabled = driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty()
-	var daily_mark := " •" if career.claimable_daily_count() > 0 else ""
+	var daily_mark := " •" if career.claimable_daily_count() > 0 or career.career_milestone_ready() else ""
 	heading.text = (("Lv %d" % career.level()) + daily_mark + " ›") if portrait else (("AgriFarma · Lv %d" % career.level()) + daily_mark + " ›")
 	var rank: int = career.level()
 	if not portrait:
@@ -5050,6 +5069,10 @@ func _update_hud(note: String = "") -> void:
 				"blend":"Make product","seeds":"Choose seeds","rover":"Rover studio","project":"View workshop","field":"Find farm work","batches":"Product batches"}
 			lesson_button.text = str(labels.get(str(goal.action),"Next goal"))
 			lesson_button.tooltip_text = str(goal.detail)
+		# On phones, goals and rewards live in More or the level button.
+		# Keep the plot card focused on the work and its primary action.
+		if portrait:
+			lesson_button.hide()
 	if show_lesson and career.lesson_step >= 6:
 		workshop.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	else:
@@ -5082,9 +5105,9 @@ func _update_hud(note: String = "") -> void:
 	var work_count: int = career.plots.count("empty") + career.plots.count("planted") + career.plots.count("ripe")
 	var group_tools := career.level() >= 2 and work_count >= 2 and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not overview_active
 	if is_instance_valid(plot_tools_button):
-		plot_tools_button.visible = portrait and (seed_tools or group_tools) and not plot_group_mode and not overview_active and not busy and build_kind.is_empty()
-		plot_tools_button.text = "Select plots" if group_tools else "Seeds"
-		plot_tools_button.tooltip_text = "Select plots here, or hold a plot and drag across the field." if group_tools else "Choose seeds for the next planting"
+		plot_tools_button.visible = portrait and seed_tools and not plot_group_mode and not overview_active and not busy and build_kind.is_empty()
+		plot_tools_button.text = "Seeds" if portrait else ("Select plots" if group_tools else "Seeds")
+		plot_tools_button.tooltip_text = "Choose seeds for the next planting"
 	if is_instance_valid(seeds_button):
 		seeds_button.visible = seed_tools and not portrait
 		seeds_button.text = "Seeds · %s" % Career.CROP_NAMES[career.crop_for_plot(selected)]
