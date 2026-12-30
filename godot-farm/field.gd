@@ -4749,26 +4749,36 @@ func _add_quick_blend_finish() -> void:
 		)
 		row.add_child(option)
 	_add_simple_blend_packs()
-	if blend_draft_pack == "branded":
-		var labels := HFlowContainer.new()
-		overlay_body.add_child(labels)
-		for color_id in Career.BLEND_LABELS:
-			var option := _button(str(color_id).capitalize())
-			_compact_button(option)
-			var tint := Color(str(Career.BLEND_LABELS[color_id]))
-			var swatch := _style(tint,10)
+
+## Show branding choices at the bench as soon as a branded jar is selected.
+func _add_blend_label_choices() -> void:
+	overlay_body.add_child(_catalog_label("Label color · shown on your jar"))
+	var labels := HBoxContainer.new()
+	labels.add_theme_constant_override("separation",4)
+	overlay_body.add_child(labels)
+	for color_id in Career.BLEND_LABELS:
+		var option := _button(str(color_id).capitalize())
+		_compact_button(option)
+		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		option.add_theme_font_size_override("font_size",14 if portrait else 16)
+		var tint := Color(str(Career.BLEND_LABELS[color_id]))
+		for state in ["normal","hover","pressed"]:
+			var swatch := _style(tint.lightened(0.08) if state != "normal" else tint,10)
+			swatch.content_margin_left = 4
+			swatch.content_margin_right = 4
 			if blend_draft_label == color_id:
 				swatch.border_color = Color("#edc45e")
 				swatch.set_border_width_all(3)
-			option.add_theme_stylebox_override("normal",swatch)
-			option.add_theme_color_override("font_color",Color.WHITE)
-			option.tooltip_text = "Use this label color" if blend_draft_label != color_id else "Selected label color"
-			option.pressed.connect(func() -> void:
-				blend_draft_label = str(color_id)
-				_refresh_blend_draft()
-			)
-			labels.add_child(option)
-		_add_custom_blend_color()
+			option.add_theme_stylebox_override(state,swatch)
+		for color_state in ["font_color","font_hover_color","font_pressed_color","font_focus_color"]:
+			option.add_theme_color_override(color_state,Color.WHITE)
+		option.tooltip_text = "Use %s label" % str(color_id)
+		option.pressed.connect(func() -> void:
+			blend_draft_label = str(color_id)
+			_refresh_blend_draft()
+		)
+		labels.add_child(option)
+	_add_custom_blend_color()
 
 ## Keep packaging visible at the bench, with the sale estimate before spending.
 func _add_simple_blend_packs() -> void:
@@ -4787,6 +4797,8 @@ func _add_simple_blend_packs() -> void:
 			_refresh_blend_draft()
 		)
 		packs.add_child(option)
+	if blend_draft_pack == "branded":
+		_add_blend_label_choices()
 
 ## Keep the simple finish screen compact until a custom label is requested.
 func _add_custom_blend_color() -> void:
