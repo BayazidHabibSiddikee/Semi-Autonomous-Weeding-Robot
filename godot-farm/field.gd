@@ -8229,15 +8229,11 @@ func _select_world_point(point_in_view: Vector2) -> void:
 	if badge_plot >= 0:
 		_tap_plot(badge_plot)
 		return
-	for fleet_index in range(career.fleet_ids.size()):
-		var id := int(career.fleet_ids[fleet_index])
-		var park := _fleet_park(fleet_index)
-		if not career.deployed_parts(id).is_empty() and Vector2(point.x-park.x,point.z-park.z).length() < 0.65:
-			_reset_yard_selection()
-			career.select_design(id)
-			career.save_game()
-			_open_workshop()
-			return
+	var rover_id := _parked_rover_at_screen(point_in_view)
+	if rover_id > 0:
+		_reset_yard_selection()
+		_open_rover_dispatch(rover_id)
+		return
 	var building_slot := _building_at_screen(point_in_view)
 	if building_slot >= 0:
 		_select_building(building_slot)
@@ -17961,6 +17957,101 @@ func _rover_visual(parent: Node3D, supplied_parts: Array = [], paint: String = "
 
 func _fleet_park(index: int) -> Vector3:
 	return ROVER_PARK + Vector3.RIGHT * FLEET_SPACING * index
+
+## Hit the parked machine or its nameplate, even when the camera is zoomed out.
+func _parked_rover_at_screen(screen: Vector2) -> int:
+	if not is_instance_valid(camera):
+		return 0
+	var best := 24.0
+	var result := 0
+	for index in range(career.fleet_ids.size()):
+		var id := int(career.fleet_ids[index])
+		var park := _fleet_park(index)
+		if career.deployed_parts(id).is_empty() or camera.is_position_behind(park):
+			continue
+		var bottom := camera.unproject_position(park)
+		var top := camera.unproject_position(park+Vector3.UP*0.65)
+		var nearest := Geometry2D.get_closest_point_to_segment(screen,bottom,top)
+		var distance := screen.distance_to(nearest)
+		if distance < best:
+			best = distance
+			result = id
+	return result
+
+## Quote jobs against the deployed snapshot, not an unfinished Studio draft.
+func _parked_rover_job(id: int, kind: int) -> Dictionary:
+	if id <= 0 or kind < 0 or kind > 2 or _field_rover_for_tool(kind,id) != id:
+		return {}
+	if kind == 0 and career.next_weather() == Career.RAIN:
+		return {}
+	var state: String = ["planted","ripe","empty"][kind]
+	for index in range(career.plots.size()):
+		if career.plots[index] != state:
+			continue
+		var count: int = career.plots.count(state)
+		var cost := 0
+		if kind == 2:
+			var plan: Array[int] = career.planting_plan(index)
+			count = plan.size()
+			for plot in plan:
+				cost += career.seed_cost(plot)
+		if count > 0:
+			return {"index":index,"count":count,"cost":cost}
+	return {}
+
+func _dispatch_parked_rover(id: int, kind: int) -> void:
+	var job := _parked_rover_job(id,kind)
+	if job.is_empty():
+		_close_workshop()
+		_update_hud("That job is no longer available.")
+		return
+	_close_workshop()
+	_start_farm_work(kind,int(job.index),false,id)
+
+## Keep the farm visible in the player's mental model: tapping a rover opens
+## work commands; the design editor remains one explicit action away.
+func _open_rover_dispatch(id: int) -> void:
+	if career.deployed_parts(id).is_empty() or not _open_panel(career.design_name(id)):
+		return
+	overlay_body.add_child(_catalog_label("Parked rover · Choose a field job."))
+	var labels := ["Water","Harvest","Sow"]
+	var images := ["water","harvest","seed"]
+	var has_job := false
+	var job_count := 0
+	for kind in range(3):
+		var job := _parked_rover_job(id,kind)
+		if job.is_empty():
+			continue
+		has_job = true
+		job_count += 1
+		var row := HBoxContainer.new()
+		overlay_body.add_child(row)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/rover-%s.png" % images[kind]) as Texture2D
+		picture.custom_minimum_size = Vector2(64,54)
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(picture)
+		var send := _button("%s %d %s%s" % [labels[kind],int(job.count),"plot" if int(job.count) == 1 else "plots"," · %d coins" % int(job.cost) if kind == 2 else ""])
+		send.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		send.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		send.pressed.connect(_dispatch_parked_rover.bind(id,kind))
+		row.add_child(send)
+	if not has_job:
+		overlay_body.add_child(_catalog_label("No matching plots are ready. Camera visibility and seed funds can also limit work."))
+	var edit := _button("Edit design in Studio")
+	edit.pressed.connect(func() -> void:
+		_close_workshop()
+		career.select_design(id)
+		career.save_game()
+		_open_workshop(false)
+	)
+	overlay_body.add_child(edit)
+	# A single command needs only a small panel; leave more room for the farm.
+	var height := 0.36 + 0.10 * maxi(0,job_count-1)
+	overlay.anchor_top = (1.0-height)*0.5
+	overlay.anchor_bottom = (1.0+height)*0.5
 
 func _draw_rover_preview(except_id: int = 0) -> void:
 	var names: Array[String] = []
