@@ -5435,9 +5435,34 @@ func _upgrade_selected_building() -> void:
 		return
 	var kind := str(building.kind)
 	var cost: int = career.upgrade_cost(kind,slot)
-	overlay_body.add_child(_catalog_label("%s · Level %d → %d" % [Career.BUILDINGS[kind].name,current,current+1]))
-	overlay_body.add_child(_catalog_label("Now: %s" % career.building_effect(kind,current)))
-	overlay_body.add_child(_catalog_label("After upgrade: %s" % career.building_effect(kind,current+1)))
+	var heading_label := Label.new()
+	heading_label.text = "%s · Level %d → %d" % [Career.BUILDINGS[kind].name,current,current+1]
+	heading_label.add_theme_font_size_override("font_size",22)
+	heading_label.add_theme_color_override("font_color",Color("#203829"))
+	overlay_body.add_child(heading_label)
+	var comparison := HBoxContainer.new()
+	comparison.add_theme_constant_override("separation",8)
+	overlay_body.add_child(comparison)
+	for stage in [current,current+1]:
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_theme_stylebox_override("panel",_style(Color("#edc45e") if stage > current else Color("#e1e8cc"),12))
+		comparison.add_child(card)
+		var content := VBoxContainer.new()
+		card.add_child(content)
+		var picture := TextureRect.new()
+		var suffix := "" if stage == 1 else "-level-%d" % stage
+		picture.texture = load("res://assets/build-%s%s.png" % [kind,suffix]) as Texture2D
+		picture.custom_minimum_size.y = 80 if portrait else 110
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		content.add_child(picture)
+		var title := _catalog_label(("Current" if stage == current else "Upgrade") + " · Lv %d" % stage)
+		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		content.add_child(title)
+		var effect := _catalog_label(career.building_effect(kind,stage))
+		effect.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		content.add_child(effect)
 	overlay_body.add_child(_catalog_label("%d coins · %d seconds · 1 builder" % [cost,int(Career.BUILD_DAYS[current+1])*Career.BUILD_SECONDS_PER_DAY]))
 	var start := _button("Start upgrade · %d coins" % cost)
 	start.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))

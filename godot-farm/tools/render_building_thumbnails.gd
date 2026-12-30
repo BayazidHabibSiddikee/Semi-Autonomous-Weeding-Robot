@@ -28,12 +28,15 @@ func render() -> void:
 	viewport.add_child(camera)
 	camera.look_at(Vector3(0,0.75,0))
 	camera.current = true
+	var levels := [2,3] if "--upgrades" in OS.get_cmdline_user_args() else [1]
 	for kind in ["irrigation","harvest","silo","workshop"]:
-		var model := Buildings.create(kind)
-		viewport.add_child(model)
-		await RenderingServer.frame_post_draw
-		await RenderingServer.frame_post_draw
-		viewport.get_texture().get_image().save_png("res://assets/build-" + kind + ".png")
-		viewport.remove_child(model)
-		model.queue_free()
+		for level in levels:
+			var model := Buildings.create(kind,"original",level)
+			viewport.add_child(model)
+			await RenderingServer.frame_post_draw
+			await RenderingServer.frame_post_draw
+			var suffix := "" if level == 1 else "-level-%d" % level
+			viewport.get_texture().get_image().save_png("res://assets/build-" + kind + suffix + ".png")
+			viewport.remove_child(model)
+			model.queue_free()
 	quit()
