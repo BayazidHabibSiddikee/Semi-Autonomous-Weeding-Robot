@@ -11782,7 +11782,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		tray_library_button.text = "My designs"
 		tray_library_button.visible = not tray_compact
 	if is_instance_valid(build_tray_panel):
-		var base_height := ((430 if tray_look_open else 365) if portrait else (680 if tray_look_open else 590)) if tray_design_open else (160 if tray_compact else (285 if portrait else (320 if available.size() == 1 else 340)))
+		var base_height := ((430 if tray_look_open else 365) if portrait else (680 if tray_look_open else 590)) if tray_design_open else (160 if tray_compact else (325 if portrait else (360 if available.size() == 1 else 380)))
 		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
 	if not tray_build_choice in available:
 		tray_build_choice = available[0]
@@ -11889,23 +11889,6 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	building_title.add_theme_color_override("font_color",Color("#203829"))
 	building_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_row.add_child(building_title)
-	# A single optional fitting makes a useful custom build possible directly
-	# from the map. The full editor remains available for other combinations.
-	if not tray_design_open:
-		var preferred: Array = _building_setups(kind)[1].parts
-		if not preferred.is_empty():
-			var fitting := str(preferred[0])
-			var part: Dictionary = Career.BUILD_MODULES[kind][fitting]
-			var fitted := fitting in tray_fittings
-			var fitting_names := {"tank":"Tank","conveyor":"Belt","dryer":"Dryer","mixer":"Mixer"}
-			var fitting_name := str(fitting_names.get(fitting,part.name))
-			var toggle := _button("− %s" % fitting_name if fitted else "+ %s · %d" % [fitting_name,int(part.cost)])
-			_compact_button(toggle)
-			toggle.accessibility_name = "%s %s" % ["Remove" if fitted else "Add",str(part.name)]
-			toggle.tooltip_text = str(part.effect)
-			toggle.disabled = not fitted and tray_fittings.size() >= career.build_module_limit(kind)
-			toggle.pressed.connect(_toggle_tray_fitting.bind(kind,fitting,content))
-			title_row.add_child(toggle)
 	var effect := career.building_design_impact(kind,plan.modules) if tray_design_open else str(spec.effect)
 	if not tray_design_open and not tray_fittings.is_empty():
 		var first_fitting := str(tray_fittings[0])
@@ -11918,6 +11901,26 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	var description := _catalog_label(effect)
 	description.add_theme_font_size_override("font_size",16)
 	info.add_child(description)
+	# Combine fittings directly in the live yard preview.
+	if not tray_design_open:
+		var quick_parts := HBoxContainer.new()
+		quick_parts.add_theme_constant_override("separation",4)
+		content.add_child(quick_parts)
+		for fitting in Career.BUILD_MODULES[kind]:
+			var part: Dictionary = Career.BUILD_MODULES[kind][fitting]
+			var fitted := str(fitting) in tray_fittings
+			var toggle := _button("%s %s · %d" % ["✓" if fitted else "+",str(part.name),int(part.cost)])
+			_compact_button(toggle)
+			toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			toggle.accessibility_name = "%s %s" % ["Remove" if fitted else "Add",str(part.name)]
+			toggle.tooltip_text = str(part.effect)
+			toggle.disabled = not fitted and tray_fittings.size() >= career.build_module_limit(kind)
+			if fitted:
+				toggle.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+			toggle.pressed.connect(_toggle_tray_fitting.bind(kind,str(fitting),content))
+			quick_parts.add_child(toggle)
+			if str(fitting) == focus_fitting:
+				toggle.grab_focus.call_deferred()
 	var position_row := HBoxContainer.new()
 	content.add_child(position_row)
 	position_row.visible = not portrait or tray_design_open or tray_preview_position is Vector2
@@ -11953,29 +11956,6 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 			_fill_mobile_build_choices.call_deferred(content)
 		)
 		position_row.add_child(suggest)
-	# Offer one reversible upgrade here; keep the full parts editor in Customize.
-	if not tray_design_open and not portrait:
-		var suggested: Array = _building_setups(kind)[1].parts
-		if not suggested.is_empty():
-			var fitting := str(suggested[0])
-			var part: Dictionary = Career.BUILD_MODULES[kind][fitting]
-			if tray_fittings.is_empty() or _same_build_fittings(tray_fittings,[fitting]):
-				var fitted := not tray_fittings.is_empty()
-				var option := _button("Remove %s" % str(part.name) if fitted else "Add %s · +%d" % [str(part.name),int(part.cost)])
-				if portrait:
-					var short_part := {"solar":"Solar","tank":"Tank","conveyor":"Belt","sorter":"Sorter","dryer":"Dryer","mixer":"Mixer","packer":"Packer"}
-					option.text = "− %s" % str(short_part.get(fitting,part.name)) if fitted else "+ %s · %d" % [str(short_part.get(fitting,part.name)),int(part.cost)]
-				_compact_button(option)
-				option.accessibility_name = "%s · %s" % [str(part.name),str(part.effect)]
-				option.tooltip_text = str(part.effect)
-				option.pressed.connect(_apply_tray_setup.bind(kind,[] if fitted else [fitting],content))
-				if portrait:
-					position_row.add_child(option)
-				else:
-					content.add_child(option)
-					var benefit := _catalog_label(str(part.effect))
-					benefit.add_theme_font_size_override("font_size",14)
-					content.add_child(benefit)
 	if tray_design_open:
 		# Start with a useful configuration, then let players change individual parts.
 		var presets := HBoxContainer.new()
