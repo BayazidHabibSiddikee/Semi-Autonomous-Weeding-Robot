@@ -456,6 +456,9 @@ var build_quick_choices: Array[Dictionary] = []
 var build_quick_buttons: Array[Button] = []
 var tray_mobile_content: Container
 var tray_fittings: Array[String] = []
+var tray_paint := "original"
+var tray_rotation := 0
+var tray_look_open := false
 var rover_from_studio := false
 var blend_from_studio := false
 var quick_contract_id := "water_basic"
@@ -9213,6 +9216,9 @@ func _open_build_hub(designs: bool = false) -> void:
 		return
 	tray_build_choice = ""
 	tray_fittings.clear()
+	tray_paint = "original"
+	tray_rotation = 0
+	tray_look_open = false
 	if selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots():
 		# Keep the marked spot above the tray on narrow screens.
 		var world := _yard_world(_selected_yard_point())
@@ -9382,17 +9388,17 @@ func _tray_build_site(kind: String) -> Dictionary:
 	var slot := _first_free_build_slot()
 	if slot < 0 or not Career.BUILDINGS.has(kind) or career.level() < int(Career.BUILDINGS[kind].level):
 		return {}
-	var point := career.available_yard_position(career.yard_center(slot),0)
-	if selected_yard_slot >= 0 and career.slot_building(selected_yard_slot) < 0 and career.yard_position_valid(_selected_yard_point(),0):
+	var point := career.available_yard_position(career.yard_center(slot),tray_rotation)
+	if selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots() and career.slot_building(selected_yard_slot) < 0 and career.yard_position_valid(_selected_yard_point(),tray_rotation):
 		slot = selected_yard_slot
 		point = _selected_yard_point()
 	elif selected_yard_slot < 0:
 		var partner := career.yard_link_partner(kind)
 		if not partner.is_empty() and career.building_level(partner) > 0 and career.yard_link_neighbor(kind,point) < 0:
-			var linked: Variant = career.linked_yard_position(kind,0,-1,point)
+			var linked: Variant = career.linked_yard_position(kind,tray_rotation,-1,point)
 			if linked is Vector2:
 				point = linked
-	if not career.yard_position_valid(point,0):
+	if not career.yard_position_valid(point,tray_rotation):
 		return {}
 	return {"slot":slot,"point":point}
 
@@ -9402,7 +9408,7 @@ func _tray_selected_plan(kind: String) -> Dictionary:
 	for fitting in tray_fittings:
 		if Career.BUILD_MODULES[kind].has(fitting) and parts.size() < career.build_module_limit(kind):
 			parts.append(fitting)
-	return {"kind":kind,"modules":parts,"paint":"original","rotation":0}
+	return {"kind":kind,"modules":parts,"paint":tray_paint,"rotation":tray_rotation}
 
 ## Each tap adds or removes a physical fitting. Basic clears all mounts.
 func _toggle_tray_fitting(kind: String, fitting: String, content: Container) -> void:
@@ -9431,6 +9437,7 @@ func _update_tray_build_preview(reveal: bool = false) -> void:
 	tray_preview_model = Buildings.create(kind,str(plan.paint))
 	_add_build_fittings(tray_preview_model,{"kind":kind,"modules":plan.modules})
 	tray_preview_model.position = _yard_world(point)+Vector3.UP*0.025
+	tray_preview_model.rotation.y = float(plan.rotation)*PI/2.0
 	placement_root.add_child(tray_preview_model)
 	_yard_marker(tray_preview_model,Vector3.ZERO,"selected",false)
 	var tag := Label3D.new()
@@ -9459,7 +9466,7 @@ func _place_tray_preview(kind: String, content: Container) -> void:
 		return
 	var plan := _tray_selected_plan(kind)
 	var point: Vector2 = site.point
-	var note: String = career.place_building(kind,int(site.slot),0,false,-1,plan.modules,str(plan.paint),point)
+	var note: String = career.place_building(kind,int(site.slot),int(plan.rotation),false,-1,plan.modules,str(plan.paint),point)
 	if not note.ends_with("started. It will finish automatically."):
 		_update_hud(note)
 		return
@@ -9479,6 +9486,8 @@ func _clear_tray_build_preview() -> void:
 
 func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!") -> void:
 	_clear(content)
+	if is_instance_valid(build_tray_panel):
+		build_tray_panel.offset_top = -365 if tray_look_open else -285
 	var available: Array[String] = []
 	for kind in ["workshop","irrigation","harvest","silo"]:
 		var spec: Dictionary = Career.BUILDINGS[kind]
@@ -9569,12 +9578,51 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	edit.disabled = _tray_build_site(kind).is_empty()
 	edit.pressed.connect(_choose_tray_building.bind(kind,true,plan))
 	actions.add_child(edit)
+	var look := _button("Hide look" if tray_look_open else "Look")
+	_compact_button(look)
+	look.tooltip_text = "Choose paint and rotate the building"
+	look.pressed.connect(func() -> void:
+		tray_look_open = not tray_look_open
+		_fill_mobile_build_choices.call_deferred(content)
+	)
+	actions.add_child(look)
 	var save := _button("Save")
 	_compact_button(save)
 	save.tooltip_text = "Save and pin this design without building it"
 	save.disabled = career.build_plans.size() >= Career.MAX_BUILD_PLANS
 	save.pressed.connect(_save_tray_design.bind(plan.duplicate(true)))
 	actions.add_child(save)
+	if tray_look_open:
+		var appearance := HBoxContainer.new()
+		appearance.add_theme_constant_override("separation",4)
+		content.add_child(appearance)
+		for finish in Career.BUILD_PAINTS:
+			var swatch := _button(str(finish).capitalize())
+			_compact_button(swatch)
+			swatch.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			swatch.add_theme_font_size_override("font_size",13)
+			var tint := Color(str(BUILD_PAINT_SWATCHES[finish]))
+			var style := _style(tint,10)
+			if finish == tray_paint:
+				style.border_color = Color("#edc45e")
+				style.set_border_width_all(3)
+			swatch.add_theme_stylebox_override("normal",style)
+			swatch.add_theme_color_override("font_color",Color("#203829") if tint.get_luminance() > 0.46 else Color.WHITE)
+			swatch.pressed.connect(func() -> void:
+				tray_paint = str(finish)
+				_update_tray_build_preview()
+				_fill_mobile_build_choices.call_deferred(content)
+			)
+			appearance.add_child(swatch)
+		var rotate := _button("↻")
+		_compact_button(rotate)
+		rotate.tooltip_text = "Rotate 90 degrees"
+		rotate.pressed.connect(func() -> void:
+			tray_rotation = (tray_rotation+1)%4
+			_update_tray_build_preview(true)
+			_fill_mobile_build_choices.call_deferred(content)
+		)
+		appearance.add_child(rotate)
 	if career.coins < cost:
 		content.add_child(_catalog_label("Need %d more coins." % (cost-career.coins)))
 	elif career.builders_available() == 0:
@@ -9957,7 +10005,7 @@ func _choose_tray_building(kind: String, customize: bool = false, saved: Diction
 		_close_build_tray()
 		_open_build_catalog_hub()
 		return
-	var rotation := int(saved.get("rotation",0))
+	var rotation := int(saved.get("rotation",tray_rotation if tray_can_place and kind == tray_build_choice else 0))
 	var point: Vector2 = career.available_yard_position(career.yard_center(slot),rotation)
 	if selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots() and career.yard_position_valid(_selected_yard_point(),rotation):
 		slot = selected_yard_slot
