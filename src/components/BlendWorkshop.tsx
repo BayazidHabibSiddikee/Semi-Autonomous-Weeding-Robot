@@ -80,6 +80,9 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
     return ()=>window.clearTimeout(timer);
   },[queuedJob?.ready_at]);
   const quote=blendQuote(career,mix,pack,process), lots=career.blend_lots ?? [], recipes=career.blend_recipes ?? [];
+  const namedRecipe=recipes.find(r=>r.name.toLowerCase()===name.trim().toLowerCase());
+  const sameRecipe=!!namedRecipe && namedRecipe.pack===pack && (namedRecipe.process??'fresh')===process &&
+    (pack!=='branded' || namedRecipe.label===label) && namedRecipe.mix.every((n,i)=>n===mix[i]);
   const stock=CROPS.map((_,i)=>blendAvailable(career,i));
   const capacity=quote?Math.max(0,Math.min(12,Math.floor(career.coins/quote.fee),
     Math.floor(career.crates/quote.units),...mix.map((n,i)=>n?Math.floor(stock[i]/n):12))):0;
@@ -255,10 +258,15 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
       </div>}
       {quote && career.coins<quote.fee && <p className="text-sm">{ft('Not enough coins for processing.')}</p>}
       {lots.length+batches>12 && <p className="text-sm">{ft('Collect and sell, or free storage before collecting.')}</p>}
-      <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">{ft('Save recipe')}</summary>
+      {name.trim() && <p className="text-xs font-bold text-[#536444]">
+        {sameRecipe ? ft('Recipe already saved') : namedRecipe ? ft('This name is already saved. Rename to keep both designs.') :
+          recipes.length>=8 ? ft('Recipe library is full. Remove a recipe to save this design.') :
+          ft('Your named recipe will be saved when production starts.')}
+      </p>}
+      <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">{ft('Save recipe separately')}</summary>
         <button className={control+' mt-2'} disabled={disabled || !quote || !name.trim()} onClick={()=>{
           if(onAction({type:'blendRecipe',name,mix,pack,label,process})) setNotice('Recipe saved.');
-        }}>{ft('Save this mix')}</button>
+        }}>{ft(namedRecipe && !sameRecipe?'Replace saved recipe':'Save this mix')}</button>
       </details>
       <button className={control} onClick={()=>setStep('choose')}>{ft('Choose another mix')}</button>
       <div className="sticky bottom-0 z-10 grid gap-1 rounded-xl border border-[#a9bd83] bg-[#f5f0dc] p-2 shadow-md">

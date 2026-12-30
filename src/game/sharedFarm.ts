@@ -631,6 +631,13 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
         c.blend_name=name; c.blend_mix=[...action.mix]; c.blend_pack=pack; c.blend_label=label; c.blend_process=process;
         if(action.type==='blendQueue') {
           const jobs=c.blend_jobs??[], now=Date.now()/1000;
+          // Keep a new player design for reuse. Never replace a different recipe
+          // with the same name without the explicit save action.
+          const recipes=c.blend_recipes??[];
+          const existing=recipes.find(r=>r.name.toLowerCase()===name.toLowerCase());
+          if(!existing && recipes.length<8) {
+            c.blend_recipes=[...recipes,{name,mix:[...action.mix],pack,label,process}];
+          }
           const start=Math.max(now,...jobs.map(j=>j.ready_at));
           const lot:BlendLot={name,mix:[...action.mix],pack,label,process,units:quote.units,gross:quote.gross,fee:quote.fee,day:c.day};
           const seconds=15+quote.units*5+(process==='dried'?10+quote.units*3:0);
