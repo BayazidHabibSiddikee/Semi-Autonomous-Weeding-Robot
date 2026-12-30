@@ -2689,6 +2689,21 @@ func save_build_plan(slot: int, title: String) -> String:
 	var building: Dictionary = buildings[index]
 	return save_build_design(str(building.kind),building_modules(building),str(building.get("paint","original")),int(building.rotation),title)
 
+## Match the physical design, regardless of its location or upgrade level.
+func matching_build_plan(slot: int) -> int:
+	var index := slot_building(slot)
+	if index < 0:
+		return -1
+	var building: Dictionary = buildings[index]
+	var modules := building_modules(building)
+	var paint := clean_build_paint(building.get("paint","original"))
+	var rotation := posmod(int(building.rotation),4)
+	for i in range(build_plans.size()):
+		var plan: Dictionary = build_plans[i]
+		if str(plan.kind) == str(building.kind) and plan.modules == modules and str(plan.paint) == paint and int(plan.rotation) == rotation:
+			return i
+	return -1
+
 func save_build_design(kind: String, modules: Array, paint: String, rotation: int, title: String) -> String:
 	var name := title.strip_edges().left(32)
 	if not BUILDINGS.has(kind) or not valid_build_modules(kind,modules):

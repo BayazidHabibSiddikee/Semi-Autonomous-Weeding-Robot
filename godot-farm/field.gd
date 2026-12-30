@@ -219,6 +219,7 @@ var building_tools_row: HFlowContainer
 var building_fittings_button: Button
 var building_tools_open := false
 var building_copy_button: Button
+var building_save_design_button: Button
 var building_copy_quick: Button
 var workshop_create_quick: Button
 var building_move_button: Button
@@ -2609,6 +2610,10 @@ func _create_yard_palette(parent: Container) -> void:
 	building_copy_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	building_copy_button.pressed.connect(_copy_selected_building)
 	building_tools_row.add_child(building_copy_button)
+	building_save_design_button = _button("Save design")
+	building_save_design_button.tooltip_text = "Save these fittings, paint and rotation for another build"
+	building_save_design_button.pressed.connect(_save_selected_build_design)
+	building_tools_row.add_child(building_save_design_button)
 	building_fittings_button = _button("Fittings & finish")
 	building_fittings_button.pressed.connect(func() -> void:
 		if selected_building_slot >= 0:
@@ -2822,6 +2827,10 @@ func _update_building_tools() -> void:
 	var point: Vector2 = career.available_yard_position(career.building_position(selected_building_slot),int(building.rotation)) if free_slot >= 0 else Vector2.ZERO
 	var clear: bool = free_slot >= 0 and career.yard_position_valid(point,int(building.rotation))
 	var pending := int(building.get("days_left",0)) > 0 or int(building.level) < 1
+	var matching_plan: int = career.matching_build_plan(selected_building_slot)
+	building_save_design_button.text = "Pin saved design" if matching_plan >= 0 else "Save design"
+	building_save_design_button.disabled = pending or (matching_plan < 0 and career.build_plans.size() >= Career.MAX_BUILD_PLANS)
+	building_save_design_button.tooltip_text = "Finish construction first." if pending else ("Design library full. Delete a saved design to make room." if building_save_design_button.disabled else "Reuse this design from the build tray.")
 	building_copy_button.text = "Build copy · %d" % cost
 	building_copy_button.disabled = pending or not clear or career.coins < cost or career.builders_available() == 0
 	building_copy_button.tooltip_text = "Finish construction first." if pending else ("Expand the yard for more space." if not clear else ("Builders are busy." if career.builders_available() == 0 else ("Need %d more coins." % (cost-career.coins) if career.coins < cost else "Place a copy with the same fittings and finish.")))
@@ -10987,6 +10996,31 @@ func _open_save_build_plan(slot: int) -> void:
 		return
 	var building: Dictionary = career.buildings[index]
 	_open_plan_name(str(Career.BUILDINGS[building.kind].name),func(title: String) -> String: return career.save_build_plan(slot,title))
+
+## Save a finished building from the map and pin it for the next placement.
+func _save_selected_build_design() -> void:
+	var slot := selected_building_slot
+	var index := career.slot_building(slot)
+	if index < 0:
+		return
+	var building: Dictionary = career.buildings[index]
+	if int(building.get("level",0)) < 1 or int(building.get("days_left",0)) > 0:
+		return
+	var matching: int = career.matching_build_plan(slot)
+	if matching >= 0:
+		career.pin_build_plan(matching)
+		career.save_game()
+		_refresh("Design pinned · " + str(career.build_plans[matching].name))
+		return
+	var title := str(building.get("name",""))
+	if title.is_empty():
+		title = str(Career.BUILDINGS[building.kind].name) + " design"
+	_open_plan_name(title,func(value: String) -> String:
+		var note: String = career.save_build_plan(slot,value)
+		if note == "Building plan saved.":
+			career.pin_build_plan(career.build_plans.size()-1)
+		return note
+	)
 
 func _open_plan_name(default_name: String, save_action: Callable, placement: bool = false, naming: bool = false) -> void:
 	if not _open_panel("Building name" if naming else "Save building plan",placement):
