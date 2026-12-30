@@ -261,6 +261,34 @@ static func rice_seedling_mesh() -> ArrayMesh:
 	result.surface_set_material(0,green)
 	return result
 
+## Flattened shoulders, shallow ribs and a recessed stem make the fruit read
+## as a tomato at close range. This mesh is baked once into the shared crop.
+static func tomato_fruit_mesh() -> ArrayMesh:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rings := 6
+	var sides := 12
+	for ring in range(rings):
+		for side in range(sides):
+			var points: Array[Vector3] = []
+			for dr in range(2):
+				for ds in range(2):
+					var latitude := PI * float(ring + dr) / float(rings)
+					var longitude := TAU * float(side + ds) / float(sides)
+					var rib := 1.0 + 0.07 * cos(longitude * 6.0)
+					var radius := 0.075 * sin(latitude) * rib
+					var height := 0.067 * cos(latitude)
+					height -= 0.012 * pow(maxf(cos(latitude), 0.0), 12.0)
+					points.append(Vector3(radius * cos(longitude), height, radius * sin(longitude)))
+			if ring > 0:
+				for index in [0, 2, 1]:
+					tool.add_vertex(points[index])
+			if ring < rings - 1:
+				for index in [1, 2, 3]:
+					tool.add_vertex(points[index])
+	tool.generate_normals()
+	return tool.commit()
+
 static func crop_mesh(fruiting: bool) -> ArrayMesh:
 	var result := ArrayMesh.new()
 	var stems := SurfaceTool.new()
@@ -314,11 +342,7 @@ static func crop_mesh(fruiting: bool) -> ArrayMesh:
 	if fruiting:
 		var fruits := SurfaceTool.new()
 		fruits.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var fruit := SphereMesh.new()
-		fruit.radius = 0.075
-		fruit.height = 0.14
-		fruit.radial_segments = 8
-		fruit.rings = 4
+		var fruit := tomato_fruit_mesh()
 		for i in range(4):
 			var angle := i * 1.8
 			fruits.append_from(fruit, 0, Transform3D(Basis.IDENTITY, Vector3(cos(angle) * 0.15, 0.22 + i * 0.105, sin(angle) * 0.15)))
