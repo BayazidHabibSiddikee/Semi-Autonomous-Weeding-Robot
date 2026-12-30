@@ -386,6 +386,7 @@ var blend_draft_process := "fresh"
 var blend_run_count := 1
 var blend_options_open := false
 var blend_customize_open := false
+var blend_quick_finish_open := false
 var blend_mix_open := false
 var blend_design_open := false
 var blend_choices_open := false
@@ -3069,6 +3070,7 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 	blend_batches_open = false
 	blend_options_open = false
 	blend_customize_open = false
+	blend_quick_finish_open = false
 	blend_mix_open = false
 	blend_design_open = false
 	blend_choices_open = false
@@ -3236,6 +3238,70 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 		)
 		controls.add_child(more)
 		_picture_selects(picture,more)
+
+## Each segment represents one crate in the recipe, using the jar's pigments.
+func _add_blend_composition(parent: Container) -> void:
+	var colors := [Color("#cc4931"),Color("#779c3c"),Color("#dbab3b")]
+	var bar := HBoxContainer.new()
+	bar.add_theme_constant_override("separation",3)
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(bar)
+	var portions: Array[int] = []
+	for crop in range(Career.CROP_NAMES.size()):
+		for unit in range(int(blend_draft_mix[crop])):
+			portions.append(crop)
+	for i in range(Career.MAX_BLEND_UNITS):
+		var segment := ColorRect.new()
+		segment.custom_minimum_size.y = 9
+		segment.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		segment.color = colors[portions[i]] if i < portions.size() else Color("#cbd4bb")
+		segment.tooltip_text = str(Career.CROP_NAMES[portions[i]]) if i < portions.size() else "Empty crate slot"
+		bar.add_child(segment)
+
+## Packaging and processing are available from the simple product view.
+func _add_quick_blend_finish() -> void:
+	var row := HBoxContainer.new()
+	overlay_body.add_child(row)
+	for process in ["fresh","dried"]:
+		var option := _button("Fresh" if process == "fresh" else "Mill / dry")
+		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if blend_draft_process == process:
+			option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		option.pressed.connect(func() -> void:
+			blend_draft_process = str(process)
+			_refresh_blend_draft()
+		)
+		row.add_child(option)
+	var packs := HBoxContainer.new()
+	overlay_body.add_child(packs)
+	for pack in ["standard","branded"]:
+		var option := _button("Standard jar" if pack == "standard" else "Branded jar")
+		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if blend_draft_pack == pack:
+			option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		option.pressed.connect(func() -> void:
+			blend_draft_pack = str(pack)
+			_refresh_blend_draft()
+		)
+		packs.add_child(option)
+	if blend_draft_pack == "branded":
+		var labels := HFlowContainer.new()
+		overlay_body.add_child(labels)
+		for color_id in Career.BLEND_LABELS:
+			var option := _button(str(color_id).capitalize())
+			_compact_button(option)
+			var tint := Color(str(Career.BLEND_LABELS[color_id]))
+			option.add_theme_stylebox_override("normal",_style(tint,10))
+			option.add_theme_color_override("font_color",Color.WHITE)
+			option.tooltip_text = "Use this label color" if blend_draft_label != color_id else "Selected label color"
+			if blend_draft_label == color_id:
+				option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+				option.add_theme_color_override("font_color",Color("#203829"))
+			option.pressed.connect(func() -> void:
+				blend_draft_label = str(color_id)
+				_refresh_blend_draft()
+			)
+			labels.add_child(option)
 
 func _compact_button(button: Button) -> void:
 	button.custom_minimum_size = Vector2(38,40)
@@ -3501,6 +3567,7 @@ func _fill_blend_workshop() -> void:
 			name_row.add_child(save_design)
 			preview_text.text = (", ".join(ingredients) if not ingredients.is_empty() else "No ingredients") + " · " + ("Branded jar" if blend_draft_pack == "branded" else "Standard jar")
 			preview_info.add_child(preview_text)
+			_add_blend_composition(preview_info)
 		else:
 			preview.add_child(preview_text)
 		if not blend_choices_open:
@@ -3515,6 +3582,20 @@ func _fill_blend_workshop() -> void:
 				overlay_body.add_child(ingredients_toggle)
 				if blend_mix_open:
 					_add_blend_ingredients(true)
+					var types := 0
+					for amount in blend_draft_mix:
+						if int(amount) > 0:
+							types += 1
+					if _blend_draft_units() < 2:
+						overlay_body.add_child(_catalog_label("Add at least two crates to make a product."))
+					elif types == 1 and blend_draft_process == "fresh":
+						var mill := _button("Mill this crop instead")
+						mill.pressed.connect(func() -> void:
+							blend_draft_process = "dried"
+							_refresh_blend_draft()
+						)
+						overlay_body.add_child(mill)
+						overlay_body.add_child(_catalog_label("Fresh blends need two crop types. You can also add another crop."))
 				var suggested: Array = career.suggest_blend_mix(blend_draft_pack,blend_draft_process,false)
 				if not suggested.is_empty() and suggested != blend_draft_mix:
 					var suggest := _button("Suggest a mix")
@@ -3526,18 +3607,15 @@ func _fill_blend_workshop() -> void:
 						_refresh_blend_draft()
 					)
 					overlay_body.add_child(suggest)
-				var options := _button("%s · %s  ›" % [
-					"Blend" if blend_draft_process == "fresh" else "Mill / dry",
-					"Branded jar" if blend_draft_pack == "branded" else "Standard jar"])
-				options.tooltip_text = "Change processing, packaging and label"
+				var options := _button("Hide finish" if blend_quick_finish_open else "Finish · %s" % ("Branded jar" if blend_draft_pack == "branded" else "Standard jar"))
+				options.tooltip_text = "Choose processing, packaging and label color"
 				options.pressed.connect(func() -> void:
-					blend_design_open = true
-					blend_mix_open = false
-					blend_customize_open = true
-					blend_options_open = true
+					blend_quick_finish_open = not blend_quick_finish_open
 					_fill_blend_workshop()
 				)
 				overlay_body.add_child(options)
+				if blend_quick_finish_open:
+					_add_quick_blend_finish()
 				var demand: Dictionary = career.blend_demand(blend_draft_mix,blend_draft_process)
 				var buyer_tip := _catalog_label("Buyers favor %s and %s" % [Career.CROP_NAMES[int(demand.crop)],"milling" if demand.process == "dried" else "fresh blends"])
 				buyer_tip.add_theme_color_override("font_color",Color("#536444"))
@@ -3555,6 +3633,7 @@ func _fill_blend_workshop() -> void:
 				blend_mix_open = blend_design_open
 				blend_customize_open = false
 				blend_options_open = false
+				blend_quick_finish_open = false
 				blend_run_options_open = false
 				_fill_blend_workshop()
 			)
