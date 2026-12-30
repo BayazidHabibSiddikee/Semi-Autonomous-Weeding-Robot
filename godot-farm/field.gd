@@ -4387,7 +4387,7 @@ func _fill_blend_batches() -> void:
 			_open_workshop()
 	)
 	navigation.add_child(back)
-	var create := _button("Create another product")
+	var create := _button("Back to product")
 	_compact_button(create)
 	create.pressed.connect(func() -> void:
 		blend_batches_open = false
@@ -4468,6 +4468,7 @@ func _fill_blend_batches() -> void:
 		var clock := _catalog_label("Ready to collect" if seconds == 0 else "Finishes in %ds" % seconds)
 		status.add_child(clock)
 		blend_job_labels.append(clock)
+		_add_repeat_lot_button(status,lot)
 		if seconds == 0:
 			if career.matches_blend_request(job.lot):
 				var buyer := _button("Deliver to buyer · +%d coins" % int(career.blend_request_sale(job.lot).net) if int(job.count) == 1 else "Deliver 1, sell rest")
@@ -4508,8 +4509,11 @@ func _fill_blend_batches() -> void:
 			overlay_body.add_child(product_row)
 			product_row.add_child(_blend_jar(lot.mix,str(lot.get("pack","standard")),str(lot.get("label","forest")),str(lot.name),career.clean_blend_process(lot.get("process","fresh"))))
 			var product_caption := _catalog_label("%s · %s · %s · %s" % [lot.name,packaging,career.clean_blend_process(lot.get("process","fresh")).capitalize(),", ".join(ingredients)])
-			product_caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			product_row.add_child(product_caption)
+			var product_info := VBoxContainer.new()
+			product_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			product_row.add_child(product_info)
+			product_info.add_child(product_caption)
+			_add_repeat_lot_button(product_info,lot)
 			if career.matches_blend_request(lot):
 				var deliver := _button("Deliver to buyer · %d coins" % int(career.blend_request_sale(lot).net))
 				deliver.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
@@ -4530,6 +4534,26 @@ func _fill_blend_batches() -> void:
 				_fill_blend_workshop()
 			)
 			overlay_body.add_child(sell)
+
+## Reuse the exact product shown in a batch without rebuilding its recipe.
+func _add_repeat_lot_button(parent: Container, lot: Dictionary) -> void:
+	var mix: Array = lot.get("mix",[])
+	var pack := str(lot.get("pack","standard"))
+	var process := str(lot.get("process","fresh"))
+	var quote: Dictionary = career.blend_quote(mix,pack,process)
+	if quote.is_empty():
+		return
+	var again := _button("Make again · %d" % int(quote.fee))
+	_compact_button(again)
+	again.disabled = career.blend_batch_limit(mix,pack,process) < 1
+	again.tooltip_text = "Start another batch with the same ingredients, processing and label." if not again.disabled else "Requires ingredients, coins and a free production slot."
+	again.pressed.connect(func() -> void:
+		blend_notice = career.queue_blend_run(str(lot.name),mix,pack,str(lot.get("label","forest")),process,1)
+		career.save_game()
+		_refresh(blend_notice)
+		_fill_blend_workshop()
+	)
+	parent.add_child(again)
 
 func _focus_blend_run(adding: bool) -> void:
 	var target := overlay_body.find_child("MoreBatches" if adding else "FewerBatches",true,false) as Button
@@ -4579,6 +4603,17 @@ func _make_blend() -> void:
 	if career.blend_jobs.size() > previous:
 		blend_batches_open = true
 		blend_run_count = 1
+		# Keep a successful custom product available for the next production run.
+		# Never replace a different design that already uses the same name.
+		var existing := _saved_blend_index(blend_draft_name)
+		var label: String = career.clean_blend_label(blend_draft_label) if blend_draft_pack == "branded" else "forest"
+		if existing < 0:
+			var saved: String = career.save_blend_recipe(blend_draft_name,blend_draft_mix,blend_draft_pack,label,blend_draft_process)
+			note += " " + saved
+		else:
+			var recipe: Dictionary = career.blend_recipes[existing]
+			if recipe.mix != blend_draft_mix or str(recipe.pack) != blend_draft_pack or str(recipe.label) != label or str(recipe.process) != blend_draft_process:
+				note += " Name already saved for another recipe; use Update to replace it."
 	blend_notice = note
 	career.save_game()
 	_refresh(note)
