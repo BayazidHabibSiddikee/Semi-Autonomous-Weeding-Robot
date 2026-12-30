@@ -1231,20 +1231,27 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <div className="flex items-center justify-between gap-2"><div><h2 className="font-black">{ft('Build here')}</h2>
           <p className="text-xs text-[#536444]">{ft('Preview a building on this spot.')}</p></div>
           <button className={button} onClick={()=>setBuildPoint(null)}>{ft('Close')}</button></div>
-        <div className="grid grid-cols-2 gap-2">{(Object.keys(BUILDINGS) as BuildingKind[]).map(kind=>{
-          const spec=BUILDINGS[kind], unlocked=level(c)>=spec.level;
-          return <article key={kind} className={'grid min-w-0 gap-1 rounded-xl border-2 p-2 '+
+        <div className="grid grid-cols-2 gap-2">{(Object.keys(BUILDINGS) as BuildingKind[]).filter(kind=>level(c)>=BUILDINGS[kind].level).map(kind=>{
+          const spec=BUILDINGS[kind];
+          return <article key={kind} className={'grid min-w-0 content-start gap-1 rounded-xl border-2 p-2 '+
             (kind===suggestedBuilding?'border-[#829d62] bg-[#dce8bc]':'border-[#b9c99c] bg-[#e0e8c8]')}>
             <svg viewBox="-45 -52 90 82" className="h-16 w-full rounded-lg bg-[#cbdab4]" aria-hidden="true"><BuildingArt kind={kind}/></svg>
             <strong className="text-center text-sm">{ft(spec.name)}</strong>
-            <button type="button" className={primary+' text-sm'} disabled={!unlocked || save.conflict || !save.available}
-              onClick={()=>beginPlacement({kind,paint:'original',modules:[],rotation:0})}>
-              {unlocked?`${ft('Preview')} · ${spec.cost}`: `Lv ${spec.level}`}
+            <p className="text-center text-xs text-[#536444]">{ft(BUILD_EFFECTS[kind][0])}</p>
+            <button type="button" className={primary+' text-sm'} disabled={save.conflict || !save.available}
+              onClick={()=>beginPlacement({kind,paint:'original',modules:[],rotation:0},'',true)}>
+              {ft('Place & design')} · {spec.cost}
             </button>
-            {unlocked && <button type="button" className={button+' text-sm'} disabled={save.conflict || !save.available}
-              onClick={()=>beginPlacement({kind,paint:'original',modules:[],rotation:0},'',true)}>{ft('Design')}</button>}
           </article>;
         })}</div>
+        {(Object.keys(BUILDINGS) as BuildingKind[]).some(kind=>level(c)<BUILDINGS[kind].level) &&
+          <details className="rounded-xl bg-[#e0e8c8] p-2">
+            <summary className="cursor-pointer text-sm font-bold">{ft('Unlock later')}</summary>
+            <div className="mt-2 grid gap-1">{(Object.keys(BUILDINGS) as BuildingKind[])
+              .filter(kind=>level(c)<BUILDINGS[kind].level).map(kind=><p key={kind} className="text-sm">
+                {ft(BUILDINGS[kind].name)} · Lv {BUILDINGS[kind].level}
+              </p>)}</div>
+          </details>}
         {(c.build_plans?.length??0)>0 && <details className="rounded-xl bg-[#e0e8c8] p-2">
           <summary className="cursor-pointer text-sm font-bold">{ft('My designs')} · {c.build_plans?.length}</summary>
           <div className="mt-2 grid gap-2">{c.build_plans?.map(plan=><button key={plan.name} type="button" className={button+' text-left'}
