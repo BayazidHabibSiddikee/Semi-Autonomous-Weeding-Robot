@@ -28,6 +28,7 @@ import BuildingPresets from './BuildingPresets';
 import BuildingMounts from './BuildingMounts';
 import BuildingDesigner from './BuildingDesigner';
 import { BUILD_MODULES, buildPartLimit, recentBuildDesigns, type BuildPlan } from '../game/buildingCatalog';
+import YardDesignShelf from './YardDesignShelf';
 import FarmMarket from './FarmMarket';
 import FarmPath from './FarmPath';
 import FarmDock from './FarmDock';
@@ -1352,12 +1353,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
                 {ft(BUILDINGS[kind].name)} · Lv {BUILDINGS[kind].level}
               </p>)}</div>
           </details>}
-        {(c.build_plans?.length??0)>0 && <details className="rounded-xl bg-[#e0e8c8] p-2">
-          <summary className="cursor-pointer text-sm font-bold">{ft('My designs')} · {c.build_plans?.length}</summary>
-          <div className="mt-2 grid gap-2">{c.build_plans?.map(plan=><button key={plan.name} type="button" className={button+' text-left'}
-            disabled={level(c)<BUILDINGS[plan.kind].level || save.conflict || !save.available}
-            onClick={()=>beginPlacement(plan,plan.name)}>{plan.name} · {ft(BUILDINGS[plan.kind].name)} →</button>)}</div>
-        </details>}
+        <YardDesignShelf plans={c.build_plans??[]} recent={recentDesigns} farmLevel={level(c)} coins={c.coins}
+          disabled={save.conflict || !save.available} onSelect={design=>beginPlacement(design,design.name??'')}/>
         {notice && <p role="status" className="text-sm text-[#536444]">{ft(notice)}</p>}
       </section>}
       {!sheet && !placement && !brush && !selectedBuilding && !guidePrimary && <details className="rounded-xl bg-[#e0e8c8] px-3 py-2 text-sm font-bold text-[#203829]">
