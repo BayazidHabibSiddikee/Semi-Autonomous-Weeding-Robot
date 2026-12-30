@@ -4868,7 +4868,12 @@ func _fill_simple_product() -> void:
 		(jar.get_node("ProductName") as Label).text = _jar_name(value,blend_draft_pack == "branded")
 	)
 	info.add_child(product_title)
-	var ingredients := _catalog_label("%d crates · %s · %s jar" % [_blend_draft_units(),"Mill / dry" if blend_draft_process == "dried" else "Fresh blend","Branded" if blend_draft_pack == "branded" else "Standard"])
+	var portions: Array[String] = []
+	for crop in range(Career.CROP_NAMES.size()):
+		if int(blend_draft_mix[crop]) > 0:
+			portions.append("%d %s" % [int(blend_draft_mix[crop]),Career.CROP_NAMES[crop]])
+	var ingredients := _catalog_label((", ".join(portions) if not portions.is_empty() else "No ingredients") + "\n" +
+		("%s · %s jar" % ["Mill / dry" if blend_draft_process == "dried" else "Fresh blend","Branded" if blend_draft_pack == "branded" else "Standard"]))
 	info.add_child(ingredients)
 	_add_blend_composition(info)
 	var product_quote := _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process)
@@ -4881,10 +4886,19 @@ func _fill_simple_product() -> void:
 		var value := _catalog_label("%s ~%d · %s%d vs raw" % ["Buyer" if buyer_match else "Sale",int(sale.net),"+" if gain >= 0 else "−",absi(gain)])
 		value.add_theme_color_override("font_color",Color("#365c38") if gain >= 0 else Color("#a54832"))
 		info.add_child(value)
-	_add_blend_ingredients(true)
-	# Keep the optional buyer recipe below the ingredient controls on phones.
-	if portrait:
-		_add_blend_buyer_shortcut()
+	# Keep routine production short. Players can edit every portion in place.
+	var edit_mix := _button("Hide ingredients" if blend_mix_open else "Mix my own")
+	edit_mix.visible = not product_quote.is_empty()
+	edit_mix.pressed.connect(func() -> void:
+		blend_mix_open = not blend_mix_open
+		_fill_blend_workshop()
+	)
+	overlay_body.add_child(edit_mix)
+	if blend_mix_open or product_quote.is_empty():
+		_add_blend_ingredients(true)
+	else:
+		_add_simple_recipe_choices()
+	_add_blend_buyer_shortcut()
 	if _blend_draft_units() >= 2 and _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty():
 		overlay_body.add_child(_catalog_label("Add a second crop type or open Finish & label to choose Mill / dry."))
 	var options := HBoxContainer.new()
@@ -4974,6 +4988,26 @@ func _fill_simple_product() -> void:
 		make.text = "Make %s · %d coins" % ["product" if blend_run_count == 1 else "%d batches" % blend_run_count,int(quote.fee)*blend_run_count]
 		make.pressed.connect(_make_blend)
 	blend_footer.add_child(make)
+
+## Offer two recipes using available stock; the full recipe book remains optional.
+func _add_simple_recipe_choices() -> void:
+	var ideas := _quick_blend_ideas()
+	if ideas.is_empty():
+		return
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation",6)
+	overlay_body.add_child(row)
+	for i in range(mini(2,ideas.size())):
+		var idea: Dictionary = ideas[i]
+		var selected: bool = idea.mix == blend_draft_mix and str(idea.process) == blend_draft_process
+		var choice := _button(("✓ " if selected else "") + str(idea.title))
+		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_compact_button(choice)
+		if selected:
+			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		choice.tooltip_text = "Load this recipe for review"
+		choice.pressed.connect(_select_recipe_idea.bind(idea.mix,str(idea.process),blend_draft_pack))
+		row.add_child(choice)
 
 ## Sell finished work directly from the bench, preserving the buyer bonus.
 func _add_simple_product_sale() -> void:
