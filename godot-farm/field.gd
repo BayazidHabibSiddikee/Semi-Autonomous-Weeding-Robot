@@ -5600,7 +5600,13 @@ func _process(delta: float) -> void:
 		for slot in catalog_project_tags:
 			var tag: Label = catalog_project_tags[slot]
 			if is_instance_valid(tag) and not tag.is_queued_for_deletion():
-				tag.text = str(tag.get_meta("prefix")) + _project_clock(int(slot))
+				var index := career.slot_building(int(slot))
+				var status := "Ready" if index >= 0 and int(career.buildings[index].get("days_left",0)) == 0 else _project_clock(int(slot))
+				tag.text = str(tag.get_meta("prefix")) + status
+				if index >= 0 and tag.has_meta("bar"):
+					var bar: ProgressBar = tag.get_meta("bar") as ProgressBar
+					if is_instance_valid(bar):
+						bar.value = 100.0 if status == "Ready" else career.project_progress(career.buildings[index])*100.0
 		for slot in catalog_rush_buttons:
 			var button: Button = catalog_rush_buttons[slot]
 			if is_instance_valid(button) and not button.is_queued_for_deletion():
@@ -8688,6 +8694,15 @@ func _open_build_hub(designs: bool = false) -> void:
 	_compact_button(close)
 	close.pressed.connect(_close_build_tray)
 	header.add_child(close)
+	var pending := _pending_build_slots()
+	if not designs and not pending.is_empty():
+		var projects := _button("Construction · %d" % pending.size())
+		_compact_button(projects)
+		projects.pressed.connect(func() -> void:
+			_close_build_tray()
+			_open_build_projects()
+		)
+		column.add_child(projects)
 	if career.level() < 2:
 		column.add_child(_catalog_label("Sell %d more crates to unlock buildings." % maxi(0,int(Career.LEVEL_SALES[1])-career.sales)))
 		var market := _button("Open market" if career.crates > 0 else "Return to farm")
@@ -8785,7 +8800,7 @@ func _open_build_hub(designs: bool = false) -> void:
 ## A vertical list keeps names and actions legible on narrow screens.
 func _fill_mobile_build_tray(column: Container) -> void:
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size.y = 350
+	scroll.custom_minimum_size.y = 280 if not _pending_build_slots().is_empty() else 350
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	column.add_child(scroll)
 	var list := VBoxContainer.new()
@@ -8844,6 +8859,75 @@ func _fill_mobile_build_tray(column: Container) -> void:
 	column.add_child(_catalog_label("Scroll for more · Tap or drag to place"))
 	if first != null:
 		first.grab_focus()
+
+func _pending_build_slots() -> Array[int]:
+	var slots: Array[int] = []
+	for building in career.buildings:
+		if int(building.get("days_left",0)) > 0:
+			slots.append(int(building.slot))
+	return slots
+
+## Show active construction together so players can return to a site quickly.
+func _open_build_projects() -> void:
+	if not _open_panel("Construction"):
+		return
+	catalog_project_tags.clear()
+	overlay_body.add_child(_catalog_label(_builder_status()))
+	var slots := _pending_build_slots()
+	if slots.is_empty():
+		overlay_body.add_child(_catalog_label("No buildings under construction."))
+		return
+	for slot in slots:
+		var index := career.slot_building(slot)
+		if index < 0:
+			continue
+		var kind := str(career.buildings[index].kind)
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
+		overlay_body.add_child(card)
+		var row := HBoxContainer.new()
+		card.add_child(row)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+		picture.custom_minimum_size = Vector2(72,64)
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		row.add_child(picture)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(info)
+		var title := _catalog_label("%s · Spot %d" % [Career.BUILDINGS[kind].name,slot+1])
+		title.add_theme_font_size_override("font_size",20)
+		info.add_child(title)
+		var clock := _catalog_label(_project_clock(slot))
+		clock.set_meta("prefix","Time left · ")
+		clock.text = "Time left · " + _project_clock(slot)
+		catalog_project_tags[slot] = clock
+		info.add_child(clock)
+		var progress := ProgressBar.new()
+		progress.show_percentage = false
+		progress.custom_minimum_size.y = 12
+		progress.add_theme_stylebox_override("background",_style(Color("#c2d0aa"),6))
+		progress.add_theme_stylebox_override("fill",_style(Color("#4b985b"),6))
+		progress.value = career.project_progress(career.buildings[index])*100.0
+		info.add_child(progress)
+		clock.set_meta("bar",progress)
+		var actions := HBoxContainer.new()
+		info.add_child(actions)
+		var detail := _button("Details")
+		_compact_button(detail)
+		detail.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_project_detail(slot)
+		)
+		actions.add_child(detail)
+		var find := _button("Find")
+		_compact_button(find)
+		find.pressed.connect(func() -> void:
+			_close_workshop()
+			_select_building(slot,true)
+		)
+		actions.add_child(find)
 
 func _close_build_tray() -> void:
 	if is_instance_valid(build_tray):
