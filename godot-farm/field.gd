@@ -253,6 +253,10 @@ var next_plot_button: Button
 var seeds_button: Button
 var building_manage_button: Button
 var yard_palette: HBoxContainer
+var yard_palette_strip: HBoxContainer
+var yard_palette_prev: Button
+var yard_palette_next: Button
+var yard_palette_page := 0
 var yard_designs_button: Button
 var yard_favorite_button: Button
 var building_tools_row: HFlowContainer
@@ -2868,10 +2872,19 @@ func _create_hud() -> void:
 
 ## Compact visual choices stay on the farm while a yard spot is selected.
 func _create_yard_palette(parent: Container) -> void:
+	yard_palette_strip = HBoxContainer.new()
+	yard_palette_strip.add_theme_constant_override("separation",4)
+	yard_palette_strip.hide()
+	parent.add_child(yard_palette_strip)
+	yard_palette_prev = _button("‹")
+	yard_palette_prev.accessibility_name = "Previous buildings"
+	_compact_button(yard_palette_prev)
+	yard_palette_prev.pressed.connect(_page_yard_palette.bind(-1))
+	yard_palette_strip.add_child(yard_palette_prev)
 	yard_palette = HBoxContainer.new()
 	yard_palette.add_theme_constant_override("separation",6)
-	yard_palette.hide()
-	parent.add_child(yard_palette)
+	yard_palette.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	yard_palette_strip.add_child(yard_palette)
 	yard_palette_buttons.clear()
 	for kind in Career.BUILD_KINDS:
 		var tile := VBoxContainer.new()
@@ -2896,6 +2909,11 @@ func _create_yard_palette(parent: Container) -> void:
 		picture.gui_input.connect(_yard_picture_input.bind(str(kind),picture))
 		tile.add_child(choice)
 		yard_palette_buttons[kind] = choice
+	yard_palette_next = _button("›")
+	yard_palette_next.accessibility_name = "Next buildings"
+	_compact_button(yard_palette_next)
+	yard_palette_next.pressed.connect(_page_yard_palette.bind(1))
+	yard_palette_strip.add_child(yard_palette_next)
 	yard_favorite_button = _button("Build favorite")
 	yard_favorite_button.hide()
 	yard_favorite_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
@@ -3213,27 +3231,41 @@ func _update_yard_palette() -> void:
 		return
 	var visible_now := selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots() and career.level() >= 2
 	visible_now = visible_now and career.yard_position_valid(_selected_yard_point(),0) if visible_now else false
-	yard_palette.visible = visible_now and yard_palette_expanded
+	yard_palette_strip.visible = visible_now and yard_palette_expanded
 	if is_instance_valid(yard_favorite_button):
 		var favorite := career.pinned_plan_index()
-		yard_favorite_button.visible = visible_now and yard_palette_expanded and favorite >= 0
+		yard_favorite_button.visible = visible_now and yard_palette_expanded and favorite >= 0 and not portrait
 		if favorite >= 0 and visible_now:
 			var plan: Dictionary = career.build_plans[favorite]
 			var cost: int = career.building_quote(str(plan.kind),plan.modules)
 			yard_favorite_button.text = "%s %s · %d coins" % ["Queue" if career.builders_available() == 0 else "Build",plan.name,cost]
 			yard_favorite_button.disabled = career.level() < int(Career.BUILDINGS[plan.kind].level) or career.coins < cost or not career.yard_position_valid(_selected_yard_point(),int(plan.rotation))
 	if is_instance_valid(yard_designs_button):
-		yard_designs_button.visible = visible_now and (yard_palette_expanded or not career.build_plans.is_empty())
+		yard_designs_button.visible = visible_now and (not career.build_plans.is_empty() or (yard_palette_expanded and not portrait))
 		yard_designs_button.text = "My designs · %d" % career.build_plans.size() if not career.build_plans.is_empty() else "Design your own"
 		yard_designs_button.disabled = driving or farm_working or not pending_hint.is_empty()
 	if not visible_now:
 		return
+	var unlocked_kinds: Array[String] = []
+	for kind in Career.BUILD_KINDS:
+		if career.level() >= int(Career.BUILDINGS[kind].level):
+			unlocked_kinds.append(str(kind))
+	var page_size := 2 if portrait else maxi(1,unlocked_kinds.size())
+	var pages := maxi(1,ceili(float(unlocked_kinds.size())/page_size))
+	yard_palette_page = clampi(yard_palette_page,0,pages-1)
+	yard_palette_prev.visible = pages > 1
+	yard_palette_next.visible = pages > 1
+	yard_palette_prev.disabled = yard_palette_page == 0
+	yard_palette_next.disabled = yard_palette_page >= pages-1
+	yard_palette_prev.tooltip_text = "Previous buildings · Page %d/%d" % [yard_palette_page+1,pages]
+	yard_palette_next.tooltip_text = "Next buildings · Page %d/%d" % [yard_palette_page+1,pages]
 	var names := {"irrigation":"Water","harvest":"Harvest","workshop":"Workshop","silo":"Silo","nursery":"Nursery"}
 	for kind in yard_palette_buttons:
 		var choice: Button = yard_palette_buttons[kind]
 		var spec: Dictionary = Career.BUILDINGS[kind]
 		var unlocked := career.level() >= int(spec.level)
-		(choice.get_parent() as Control).visible = unlocked
+		var index := unlocked_kinds.find(str(kind))
+		(choice.get_parent() as Control).visible = unlocked and index >= yard_palette_page*page_size and index < (yard_palette_page+1)*page_size
 		var starter := _starter_build_plan(str(kind))
 		var total: int = career.building_quote(str(kind),starter.modules)
 		choice.text = "%s\n%d coins" % [names[kind],total] if unlocked else "%s\nLv %d" % [names[kind],int(spec.level)]
@@ -3243,6 +3275,10 @@ func _update_yard_palette() -> void:
 			choice.tooltip_text += " · Includes " + str(Career.BUILD_MODULES[kind][starter.modules[0]].name)
 		choice.disabled = driving or farm_working or not pending_hint.is_empty() or not unlocked
 
+func _page_yard_palette(direction: int) -> void:
+	yard_palette_page = maxi(0,yard_palette_page+direction)
+	_update_yard_palette()
+
 ## Compare designs on the selected footprint before committing construction.
 func _select_yard_choice(kind: String) -> void:
 	if selected_yard_slot < 0 or not Career.BUILDINGS.has(kind) or driving or farm_working or not pending_hint.is_empty():
@@ -3251,6 +3287,14 @@ func _select_yard_choice(kind: String) -> void:
 		return
 	yard_chosen_kind = kind
 	yard_palette_expanded = true
+	if portrait:
+		var unlocked: Array[String] = []
+		for entry in Career.BUILD_KINDS:
+			if career.level() >= int(Career.BUILDINGS[entry].level):
+				unlocked.append(str(entry))
+		var index := unlocked.find(kind)
+		if index >= 0:
+			yard_palette_page = floori(float(index)/2.0)
 	_draw_yard_selection_marker()
 	_update_hud()
 
@@ -7290,9 +7334,20 @@ func _select_yard_slot(slot: int, focus_view: bool = false, position: Variant = 
 	manual_plot_selection = false
 	selected_yard_slot = slot
 	selected_yard_position = career.snap_yard(position) if position is Vector2 else career.yard_center(slot)
-	# Show the visual choices on wide screens; phones can open them with Browse.
-	yard_palette_expanded = not portrait
+	# Keep a small picture strip on phones; paging preserves space for the map.
+	yard_palette_expanded = true
 	yard_chosen_kind = ""
+	yard_palette_page = 0
+	if portrait:
+		var suggested := _selected_yard_kind()
+		var unlocked_index := 0
+		for kind in Career.BUILD_KINDS:
+			if career.level() < int(Career.BUILDINGS[kind].level):
+				continue
+			if str(kind) == suggested:
+				yard_palette_page = floori(float(unlocked_index)/2.0)
+				break
+			unlocked_index += 1
 	var at := _yard_world(_selected_yard_point())
 	_draw_yard_selection_marker()
 	if focus_view:
