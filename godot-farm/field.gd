@@ -3753,7 +3753,7 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 	if compact:
 		var heading := HBoxContainer.new()
 		overlay_body.add_child(heading)
-		var count := _catalog_label("Ingredients · %d/%d crates" % [_blend_draft_units(),Career.MAX_BLEND_UNITS])
+		var count := _catalog_label("Tap crops to mix · %d/%d crates" % [_blend_draft_units(),Career.MAX_BLEND_UNITS])
 		count.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		heading.add_child(count)
 		var suggestion := _best_available_blend_idea()
@@ -3783,30 +3783,37 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 			heading.add_child(clear)
 	else:
 		overlay_body.add_child(_catalog_label("Ingredients · 2 crops for a blend, or 1 for milling"))
-	var cards: Container = HBoxContainer.new() if compact or not portrait else VBoxContainer.new()
+	# On phones each crop gets a full row so its touch controls remain
+	# reachable without horizontal scrolling.
+	var cards: Container = VBoxContainer.new() if portrait else HBoxContainer.new()
 	cards.add_theme_constant_override("separation",6)
 	overlay_body.add_child(cards)
 	var images := ["tomato","beans","rice"]
+	var next_unlock := 0
 	for crop in range(Career.CROP_NAMES.size()):
+		if compact and career.level() < int(career.crop_rule(crop).level):
+			if next_unlock == 0:
+				next_unlock = int(career.crop_rule(crop).level)
+			continue
 		var tile := PanelContainer.new()
 		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var missing: bool = int(blend_draft_mix[crop]) > career.blend_available(crop)
 		var tint := Color("#f0d6b6") if missing else (Color("#dce7c7") if int(blend_draft_mix[crop]) > 0 else Color("#e5e9d6"))
 		tile.add_theme_stylebox_override("panel",_style(tint,10))
 		cards.add_child(tile)
-		var stack: Container = HBoxContainer.new() if portrait and not compact else VBoxContainer.new()
+		var stack: Container = HBoxContainer.new() if portrait else VBoxContainer.new()
 		stack.add_theme_constant_override("separation",2)
 		tile.add_child(stack)
 		var picture := TextureRect.new()
 		picture.texture = load("res://assets/crop-%s.png" % images[crop]) as Texture2D
-		picture.custom_minimum_size = Vector2(0,58 if portrait else 48) if compact else (Vector2(38,38) if portrait else Vector2(0,42))
+		picture.custom_minimum_size = Vector2(44,44) if portrait else Vector2(0,48)
 		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		stack.add_child(picture)
 		var caption := Label.new()
 		caption.text = "%s\n%d stock" % [Career.CROP_NAMES[crop],career.blend_available(crop)] if compact else "%s · %d stock" % [Career.CROP_NAMES[crop],career.blend_available(crop)]
-		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if portrait else HORIZONTAL_ALIGNMENT_CENTER
 		caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		caption.add_theme_font_size_override("font_size",16 if portrait else 14)
@@ -3819,6 +3826,7 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 		_compact_button(less)
 		if portrait:
 			less.custom_minimum_size.y = 60
+			less.custom_minimum_size.x = 48
 			less.add_theme_font_size_override("font_size",20)
 		less.name = "BlendRemove%d" % crop
 		less.tooltip_text = "Remove %s" % Career.CROP_NAMES[crop]
@@ -3836,22 +3844,30 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 		amount.add_theme_font_size_override("font_size",20 if portrait else 16)
 		amount.add_theme_color_override("font_color",Color("#203829"))
 		controls.add_child(amount)
-		var more := _button("+")
+		var grow_crop := compact and career.blend_available(crop) == 0
+		var more := _button("Grow" if grow_crop else "+")
 		_compact_button(more)
 		if portrait:
 			more.custom_minimum_size.y = 60
+			more.custom_minimum_size.x = 48
 			more.add_theme_font_size_override("font_size",20)
 		more.name = "BlendAdd%d" % crop
 		more.tooltip_text = "Add %s" % Career.CROP_NAMES[crop]
-		more.disabled = int(blend_draft_mix[crop]) >= mini(3,career.blend_available(crop)) or _blend_draft_units() >= Career.MAX_BLEND_UNITS
-		more.pressed.connect(func() -> void:
-			blend_draft_mix[crop] = int(blend_draft_mix[crop])+1
-			_update_blend_auto_name()
-			blend_notice = ""
-			_refresh_blend_draft(crop,true)
-		)
+		if grow_crop:
+			more.tooltip_text = "Select %s seeds on the farm" % Career.CROP_NAMES[crop]
+			more.pressed.connect(_plan_blend_crop.bind(crop))
+		else:
+			more.disabled = int(blend_draft_mix[crop]) >= mini(3,career.blend_available(crop)) or _blend_draft_units() >= Career.MAX_BLEND_UNITS
+			more.pressed.connect(func() -> void:
+				blend_draft_mix[crop] = int(blend_draft_mix[crop])+1
+				_update_blend_auto_name()
+				blend_notice = ""
+				_refresh_blend_draft(crop,true)
+			)
 		controls.add_child(more)
 		_picture_selects(picture,more)
+	if compact and next_unlock > 0:
+		overlay_body.add_child(_catalog_label("More crops unlock at level %d." % next_unlock))
 
 ## Rank only recipes that can be produced with the current stock and coins.
 func _best_available_blend_idea() -> Dictionary:
@@ -4178,7 +4194,7 @@ func _fill_blend_workshop() -> void:
 	heading_label.add_theme_color_override("font_color",Color("#203829"))
 	navigation.add_child(heading_label)
 	if not blend_design_open and not blend_choices_open and career.has_building("workshop"):
-		var options := _button("Options")
+		var options := _button("Customize")
 		_compact_button(options)
 		options.pressed.connect(func() -> void:
 			blend_design_open = true
@@ -4186,7 +4202,7 @@ func _fill_blend_workshop() -> void:
 			_fill_blend_workshop()
 		)
 		navigation.add_child(options)
-	var ideas_button := _button("Ideas" if not blend_choices_open else "‹ Product")
+	var ideas_button := _button("Recipes" if not blend_choices_open else "‹ Product")
 	if portrait:
 		_compact_button(ideas_button)
 	ideas_button.pressed.connect(func() -> void:
@@ -4274,7 +4290,6 @@ func _fill_blend_workshop() -> void:
 			preview.add_child(preview_text)
 		if not blend_choices_open:
 			if not blend_design_open:
-				_add_quick_blend_choices()
 				_add_blend_ingredients(true)
 				var types := 0
 				for amount in blend_draft_mix:
@@ -4303,10 +4318,6 @@ func _fill_blend_workshop() -> void:
 				overlay_body.add_child(options)
 				if blend_quick_finish_open:
 					_add_quick_blend_finish()
-				var demand: Dictionary = career.blend_demand(blend_draft_mix,blend_draft_process)
-				var buyer_tip := _catalog_label("Buyers favor %s and %s" % [Career.CROP_NAMES[int(demand.crop)],"milling" if demand.process == "dried" else "fresh blends"])
-				buyer_tip.add_theme_color_override("font_color",Color("#536444"))
-				overlay_body.add_child(buyer_tip)
 			else:
 				var ingredients_button := _button("Hide ingredients" if blend_mix_open else "Edit ingredients")
 				ingredients_button.pressed.connect(func() -> void:
