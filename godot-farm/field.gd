@@ -48,6 +48,7 @@ const Buildings := preload("res://farm_buildings.gd")
 const Sensors := preload("res://farm_sensors.gd")
 const SensorView := preload("res://sensor_view.gd")
 const DriveStick := preload("res://drive_stick.gd")
+const FarmSoundCues := preload("res://farm_sound_cues.gd")
 const YardLayoutMap := preload("res://yard_layout_map.gd")
 const HUD_COIN := preload("res://assets/ui-coin.svg")
 const HUD_BUILD := preload("res://assets/ui-build.svg")
@@ -574,6 +575,7 @@ var yard_surface := PlaneMesh.new()
 var yard_marks: Array[Mesh] = []
 var yard_mark_materials: Dictionary = {}
 var feedback_root := Node3D.new()
+var farm_sounds := FarmSoundCues.new()
 var feedback_particle := SphereMesh.new()
 const FEEDBACK_COLORS := {
 	"plant":Color("#9cd765"),"water":Color("#69c9f0"),"ready":Color("#efc65e"),
@@ -716,6 +718,8 @@ func _ready() -> void:
 	if response is Array and response.size() == 101:
 		soil_response = response
 	career.load_game()
+	add_child(farm_sounds)
+	farm_sounds.set_enabled(career.sound_enabled)
 	farm_zoom = _home_zoom()
 	farm_focus = _home_focus()
 	_focus_next_task()
@@ -3517,6 +3521,14 @@ func _open_more(all_tools: bool = false) -> void:
 		return
 	overlay.anchor_top = 0.30 if portrait else 0.22
 	overlay.anchor_bottom = 0.96 if portrait else 0.72
+	var sound := _button("Sound effects · On" if career.sound_enabled else "Sound effects · Off")
+	sound.pressed.connect(func() -> void:
+		career.sound_enabled = not career.sound_enabled
+		farm_sounds.set_enabled(career.sound_enabled)
+		career.save_game()
+		sound.text = "Sound effects · On" if career.sound_enabled else "Sound effects · Off"
+	)
+	overlay_body.add_child(sound)
 	if portrait:
 		var details := _button("Hide plot details" if hud_details_open else "Show plot details")
 		details.pressed.connect(func() -> void:
@@ -7791,6 +7803,8 @@ func _act(single_plot: bool = false) -> void:
 func _feedback_burst(at: Vector3, kind: String, caption: String = "") -> void:
 	if not is_instance_valid(feedback_root) or not feedback_root.is_inside_tree():
 		return
+	if not caption.is_empty():
+		farm_sounds.play_cue(kind)
 	if feedback_root.get_child_count() >= 12:
 		var oldest := feedback_root.get_child(0)
 		oldest.free()

@@ -105,6 +105,7 @@ const LESSON_EVENTS := ["plant","water","advance","harvest","sell","expand","wor
 var lesson_step := 0
 var lesson_mask := 0
 var lesson_hidden := false
+var sound_enabled := true
 var plots: Array = []
 const CROP_NAMES := ["Tomato","Beans","Rice"]
 var selected_crop := 0
@@ -3717,6 +3718,7 @@ func save_game() -> bool:
 	data["production_order"] = production_order
 	data["daily_goals"] = {"tier":daily_tier,"sales_start":daily_sales_start,"planted":daily_planted,"harvested":daily_harvested,"created":daily_created,"claimed":daily_claimed}
 	data["lesson_mask"] = lesson_mask
+	data["sound_enabled"] = sound_enabled
 	data["product_receipts"] = product_receipts
 	data["blend_recipes"] = blend_recipes
 	data["blend_lots"] = blend_lots
@@ -4088,6 +4090,7 @@ func _load_game_paths(paths: Array) -> bool:
 			while lesson_step < LESSON_EVENTS.size() and (lesson_mask & (1 << lesson_step)) != 0:
 				lesson_step += 1
 		lesson_hidden = bool(data.get("lesson_hidden",not data.has("lesson_step")))
+		sound_enabled = bool(data.get("sound_enabled",true))
 		designs = loaded_designs
 		active_design_id = selected
 		next_design_id = next_id
