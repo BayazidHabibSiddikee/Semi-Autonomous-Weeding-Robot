@@ -907,7 +907,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     try {resolveShared(useLight);setSave(readShared());setNotice('Save choice applied.');}
     catch {setNotice('Browser storage is unavailable.');}
   }
-  function beginPlacement(draft:Pick<Placement,'kind'|'paint'|'modules'|'rotation'>,name='') {
+  function beginPlacement(draft:Pick<Placement,'kind'|'paint'|'modules'|'rotation'>,name='',design=false) {
     if(save.conflict || !save.available) {setNotice('Review your farm save before building.');return;}
     if(view.buildings.length>=4+2*Number(c.yard_expansions??0)) {setNotice('The yard is full. Expand it first.');return;}
     const expanded=Number(c.yard_expansions??0)>0;
@@ -919,7 +919,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     if(!position) {setNotice('The yard is full. Expand it or move a building first.');return;}
     placementDrafts.current={};
     setPlanName(name);setPlanFeedback('');setBuildPoint(null);
-    setPlacementDesign(false);setPlacementTypesOpen(false);setPlacementOptions(false);setPlacement({...draft,modules:[...draft.modules],position,name});
+    setPlacementDesign(design);setPlacementTypesOpen(false);setPlacementOptions(design);setPlacement({...draft,modules:[...draft.modules],position,name});
     setSheet(null);setNotice('');
     window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));
   }
@@ -1242,7 +1242,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               {unlocked?`${ft('Preview')} · ${spec.cost}`: `Lv ${spec.level}`}
             </button>
             {unlocked && <button type="button" className={button+' text-sm'} disabled={save.conflict || !save.available}
-              onClick={()=>{setEditingPlan(null);setBuildTarget(kind);setSheet('target');}}>{ft('Design')}</button>}
+              onClick={()=>beginPlacement({kind,paint:'original',modules:[],rotation:0},'',true)}>{ft('Design')}</button>}
           </article>;
         })}</div>
         {(c.build_plans?.length??0)>0 && <details className="rounded-xl bg-[#e0e8c8] p-2">
@@ -1327,10 +1327,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           {placementOptions && !moving && <div className="flex flex-wrap gap-2">
             <button type="button" className={button} aria-expanded={placementTypesOpen}
               aria-controls="placement-building-types" onClick={()=>{setPlacementTypesOpen(v=>!v);setPlacementDesign(false);}}>{ft('Change building')}</button>
-            <button type="button" className={button} aria-expanded={placementDesign}
-              aria-controls="placement-design" onClick={()=>{setPlacementDesign(v=>!v);setPlacementTypesOpen(false);}}>
-              {ft('Design & fittings')}{placement.modules.length?` · ${placement.modules.length}`:''}
-            </button>
           </div>}
           {placementOptions && !moving && placementTypesOpen && <div id="placement-building-types" className="flex gap-2 overflow-x-auto pb-1" aria-label={ft('Building type')}>
             {(Object.keys(BUILDINGS) as BuildingKind[]).map(kind=>{
@@ -1348,15 +1344,19 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             }}>{ft('Plans & yard')}</button>
           </div>}
           <div className="flex flex-wrap items-center gap-2"><p role="status" className="min-w-32 flex-1 text-sm">{!valid?ft('Choose a clear yard spot.'):c.coins<cost?`${ft('Need')} ${cost-c.coins} ${ft('more coins')}`:!moving && !freeBuilders?ft('All builders are busy. Wait for a project to finish.'):ft('Tap or drag in the yard. The preview snaps to nearby clear spots.')}</p>
-            <button className={button} onClick={()=>{const point=nextYardSpot(placement.position,view.buildings,expanded,placement.rotation,placement.movingSlot??-1);
+            {placementOptions && <button className={button} onClick={()=>{const point=nextYardSpot(placement.position,view.buildings,expanded,placement.rotation,placement.movingSlot??-1);
               if(point) {setPlacement(p=>p?{...p,position:point}:p);setNotice('');} else setNotice('No other clear spot at this rotation.');
-            }}>{ft('Next spot')}</button>
+            }}>{ft('Next spot')}</button>}
             <button data-placement-rotate className={button} onClick={()=>{setPlanFeedback('');setPlacement(p=>{
               if(!p) return p;
               const rotation=(p.rotation+1)%4;
               return {...p,rotation,position:snapClearYard(p.position,view.buildings,
                 Number(c.yard_expansions??0)>0,rotation,p.movingSlot??-1)};
             });}}>{ft('Rotate')}</button>
+            {!moving && <button type="button" className={button} aria-expanded={placementDesign} aria-controls="placement-design"
+              onClick={()=>{setPlacementOptions(true);setPlacementDesign(v=>!v);setPlacementTypesOpen(false);}}>
+              {ft('Design')}{placement.modules.length?` · ${placement.modules.length}`:''}
+            </button>}
             <button data-placement-options type="button" className={button} aria-expanded={placementOptions}
               onClick={()=>{setPlacementOptions(v=>!v);setPlacementDesign(false);setPlacementTypesOpen(false);}}>{ft('Options')}</button>
             {placementOptions && !moving && copyPoint && <button className={button} disabled={!canConfirm} onClick={()=>confirm(true)}
