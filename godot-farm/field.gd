@@ -11055,7 +11055,10 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_hint = Label.new()
 	build_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	build_hint.add_theme_color_override("font_color",Color("#536444"))
-	column.add_child(build_hint)
+	var hint_row := HBoxContainer.new()
+	column.add_child(hint_row)
+	build_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hint_row.add_child(build_hint)
 	var confirm_row := HBoxContainer.new()
 	column.add_child(confirm_row)
 	build_confirm = _button("Move" if moving else "Place")
@@ -11085,7 +11088,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		_compact_button(build_link_button)
 		build_link_button.tooltip_text = "Find a position that saves 1 coin per crate" if build_kind in ["workshop","silo"] else "Find a position that saves 1 coin per day"
 		build_link_button.pressed.connect(_find_linked_placement)
-		build_tools_row.add_child(build_link_button)
+		hint_row.add_child(build_link_button)
 	var cancel := _button("Cancel")
 	_compact_button(cancel)
 	cancel.pressed.connect(_end_placement)
@@ -11759,7 +11762,7 @@ func _draw_placement() -> void:
 	var valid := career.yard_position_valid(build_position,build_rotation,build_source_slot if build_moving else -1)
 	var route_slot := career.yard_link_neighbor(build_kind,build_position,build_source_slot if build_moving else -1) if valid else -1
 	if is_instance_valid(build_link_button):
-		build_link_button.visible = route_slot < 0
+		build_link_button.visible = route_slot < 0 and yard_layout_draft.is_empty()
 	placement_route.visible = route_slot >= 0
 	if route_slot >= 0:
 		var destination: Vector2 = career.building_position(route_slot)
@@ -11821,6 +11824,8 @@ func _draw_placement() -> void:
 		var neighbor := career.yard_link_neighbor(build_kind,build_position,build_source_slot if build_moving else -1)
 		if neighbor >= 0:
 			build_hint.text += " · Shared service saves 1 coin/day."
+	if layout_quote.is_empty() and valid and affordable and builder_free and route_slot < 0 and is_instance_valid(build_link_button) and build_link_button.visible:
+		build_hint.text = "Link to save 1 coin/crate." if build_kind in ["workshop","silo"] else "Link to save 1 coin/day."
 	placement_marker.position = _yard_world(build_position)
 	placement_marker.rotation.y = float(build_rotation)*PI/2.0
 	var marker := placement_marker.get_child(0) as MeshInstance3D
