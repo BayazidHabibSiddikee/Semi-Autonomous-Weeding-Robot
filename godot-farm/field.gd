@@ -461,6 +461,7 @@ var build_quick_hint: Label
 var tray_mobile_content: Container
 var tray_fittings: Array[String] = []
 var tray_paint := "original"
+var tray_build_name := ""
 var tray_rotation := 0
 var tray_preview_position: Variant = null
 var tray_position_note := ""
@@ -9441,6 +9442,7 @@ func _open_build_hub(designs: bool = false) -> void:
 	tray_build_choice = ""
 	tray_fittings.clear()
 	tray_paint = "original"
+	tray_build_name = ""
 	tray_rotation = 0
 	tray_preview_position = null
 	tray_position_note = ""
@@ -9641,7 +9643,7 @@ func _tray_selected_plan(kind: String) -> Dictionary:
 	for fitting in tray_fittings:
 		if Career.BUILD_MODULES[kind].has(fitting) and parts.size() < career.build_module_limit(kind):
 			parts.append(fitting)
-	return {"kind":kind,"modules":parts,"paint":tray_paint,"rotation":tray_rotation}
+	return {"kind":kind,"modules":parts,"paint":tray_paint,"rotation":tray_rotation,"name":tray_build_name}
 
 ## Each tap adds or removes a physical fitting. Basic clears all mounts.
 func _toggle_tray_fitting(kind: String, fitting: String, content: Container) -> void:
@@ -9674,7 +9676,7 @@ func _update_tray_build_preview(reveal: bool = false) -> void:
 	placement_root.add_child(tray_preview_model)
 	_yard_marker(tray_preview_model,Vector3.ZERO,"selected",false)
 	var tag := Label3D.new()
-	tag.text = "Preview"
+	tag.text = tray_build_name.left(12) if not tray_build_name.is_empty() else "Preview"
 	tag.font_size = 26
 	tag.pixel_size = 0.007
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -9700,7 +9702,7 @@ func _place_tray_preview(kind: String, content: Container) -> void:
 		return
 	var plan := _tray_selected_plan(kind)
 	var point: Vector2 = site.point
-	var note: String = career.place_building(kind,int(site.slot),int(plan.rotation),false,-1,plan.modules,str(plan.paint),point)
+	var note: String = career.place_building(kind,int(site.slot),int(plan.rotation),false,-1,plan.modules,str(plan.paint),point,str(plan.name))
 	if not note.ends_with("started. It will finish automatically."):
 		_update_hud(note)
 		return
@@ -9742,7 +9744,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	if not can_undo:
 		tray_last_project_slot = -1
 	if is_instance_valid(build_tray_panel):
-		var base_height := (500 if tray_look_open else 420) if tray_design_open else 285
+		var base_height := (550 if tray_look_open else 470) if tray_design_open else 285
 		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
 	if can_undo:
 		var started := HBoxContainer.new()
@@ -9869,6 +9871,18 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	)
 	actions.add_child(customize)
 	if tray_design_open:
+		var name_edit := LineEdit.new()
+		name_edit.max_length = 32
+		name_edit.placeholder_text = "Name your building (optional)"
+		name_edit.text = tray_build_name
+		name_edit.text_changed.connect(func(value: String) -> void:
+			tray_build_name = career.clean_building_name(value)
+		)
+		name_edit.focus_exited.connect(func() -> void:
+			name_edit.text = tray_build_name
+			_update_tray_build_preview()
+		)
+		content.add_child(name_edit)
 		var design_actions := HBoxContainer.new()
 		content.add_child(design_actions)
 		var edit := _button("Edit")
@@ -9876,7 +9890,9 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		edit.tooltip_text = "Adjust position, paint and individual fittings"
 		edit.disabled = _tray_build_site(kind).is_empty()
-		edit.pressed.connect(_choose_tray_building.bind(kind,true,plan))
+		edit.pressed.connect(func() -> void:
+			_choose_tray_building(kind,true,_tray_selected_plan(kind))
+		)
 		design_actions.add_child(edit)
 		var look := _button("Hide look" if tray_look_open else "Look")
 		_compact_button(look)
@@ -9893,7 +9909,9 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		save.tooltip_text = "Save and pin this design without building it"
 		save.disabled = career.build_plans.size() >= Career.MAX_BUILD_PLANS
-		save.pressed.connect(_save_tray_design.bind(plan.duplicate(true)))
+		save.pressed.connect(func() -> void:
+			_save_tray_design(_tray_selected_plan(kind))
+		)
 		design_actions.add_child(save)
 	if tray_look_open:
 		var appearance := HBoxContainer.new()
@@ -9936,13 +9954,17 @@ func _select_mobile_build_choice(kind: String, content: Container) -> void:
 		return
 	tray_build_choice = kind
 	tray_fittings.clear()
+	tray_build_name = ""
 	_update_tray_build_preview()
 	_fill_mobile_build_choices.call_deferred(content)
 
 ## Save the selected fittings without spending coins or occupying a yard spot.
 func _save_tray_design(plan: Dictionary) -> void:
 	var kind := str(plan.kind)
-	_open_plan_name(str(Career.BUILDINGS[kind].name) + " design",func(title: String) -> String:
+	var default_name := str(plan.get("name",""))
+	if default_name.is_empty():
+		default_name = str(Career.BUILDINGS[kind].name) + " design"
+	_open_plan_name(default_name,func(title: String) -> String:
 		var note: String = career.save_build_design(kind,plan.modules,str(plan.paint),int(plan.rotation),title)
 		if note == "Building plan saved.":
 			career.pin_build_plan(career.build_plans.size()-1)
