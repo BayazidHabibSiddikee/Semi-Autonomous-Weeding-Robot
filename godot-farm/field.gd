@@ -631,7 +631,8 @@ var placement_mount_row: Control
 var placement_preset_row: Control
 var placement_preset_toggle: Button
 var placement_arrange_toggle: Button
-var placement_presets_open := false
+var placement_parts_open := false
+var placement_parts_grid: GridContainer
 var placement_mount_root: Control
 var placement_mount_buttons: Array[Button] = []
 var placement_mount_caption: Label
@@ -11626,7 +11627,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	var type_section := placement_sections[2]
 	placement_mount = 0
 	placement_mount_editing = false
-	placement_presets_open = false
+	placement_parts_open = false
 	placement_mount_row = null
 	placement_preset_row = null
 	placement_preset_toggle = null
@@ -11676,10 +11677,11 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 				types.add_child(type_button)
 		var part_tools := HBoxContainer.new()
 		parts_section.add_child(part_tools)
-		placement_preset_toggle = _button("Presets")
+		placement_preset_toggle = _button("Edit parts")
 		placement_preset_toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		placement_preset_toggle.pressed.connect(func() -> void:
-			placement_presets_open = not placement_presets_open
+			placement_parts_open = not placement_parts_open
+			placement_mount_editing = false
 			_sync_placement_parts()
 			_fit_placement_drawer()
 		)
@@ -11699,13 +11701,14 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		part_tools.add_child(placement_fitting_undo)
 		var quick_row := HFlowContainer.new()
 		placement_preset_row = quick_row
-		quick_row.hide()
 		quick_row.add_theme_constant_override("separation",6)
 		parts_section.add_child(quick_row)
 		for recipe in _placement_build_presets(kind):
 			var parts: Array = recipe.modules
 			var cost := career.building_quote(kind,parts)
 			var choice := _button("%s · %d" % [recipe.name,cost])
+			choice.icon = FITTING_ICONS[parts[0]] if not parts.is_empty() else load("res://assets/build-%s.png" % kind) as Texture2D
+			choice.add_theme_constant_override("icon_max_width",28)
 			var tip := "Total cost: %d coins%s" % [cost," · Save %d more to place" % (cost-career.coins) if cost > career.coins else ""]
 			for part in parts:
 				tip += "\n" + str(Career.BUILD_MODULES[kind][part].effect)
@@ -11740,6 +11743,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		placement_mount_help = _catalog_label("Tap a fitting to add or remove it")
 		parts_section.add_child(placement_mount_help)
 		var parts_row := GridContainer.new()
+		placement_parts_grid = parts_row
 		parts_row.columns = mini(3,Career.BUILD_MODULES[kind].size())
 		parts_row.add_theme_constant_override("h_separation",6)
 		parts_row.add_theme_constant_override("v_separation",6)
@@ -11799,6 +11803,9 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 					part.button_pressed = not part.button_pressed
 			)
 			build_part_buttons.append(part)
+		# Start with visual designs; individual fittings are an optional step.
+		parts_section.move_child(part_tools,quick_row.get_index()+2)
+		parts_section.move_child(placement_summary,quick_row.get_index())
 		_sync_placement_parts()
 	var details_row := VBoxContainer.new()
 	look_section.add_child(details_row)
@@ -11890,12 +11897,19 @@ func _sync_placement_parts() -> void:
 	if is_instance_valid(placement_mount_row):
 		placement_mount_row.visible = placement_mount_editing
 	if is_instance_valid(placement_preset_row):
-		placement_preset_row.visible = placement_presets_open
+		placement_preset_row.show()
+	if is_instance_valid(placement_parts_grid):
+		placement_parts_grid.visible = placement_parts_open
 	if is_instance_valid(placement_preset_toggle):
-		placement_preset_toggle.text = "Hide presets" if placement_presets_open else "Presets"
+		placement_preset_toggle.text = "Hide parts" if placement_parts_open else "Edit parts"
 	if is_instance_valid(placement_arrange_toggle):
+		placement_arrange_toggle.visible = placement_parts_open
 		placement_arrange_toggle.text = "Done arranging" if placement_mount_editing else "Arrange"
 		placement_arrange_toggle.disabled = build_parts.is_empty()
+	if is_instance_valid(placement_fitting_undo):
+		placement_fitting_undo.visible = placement_parts_open
+	if is_instance_valid(placement_mount_help):
+		placement_mount_help.visible = placement_parts_open
 	if is_instance_valid(placement_mount_caption):
 		var fitting := str(Career.BUILD_MODULES[build_kind][build_parts[placement_mount]].name) if placement_mount < build_parts.size() else "Empty · choose a part"
 		placement_mount_caption.text = "Mount %d · %s" % [placement_mount+1,fitting]
@@ -11918,8 +11932,8 @@ func _sync_placement_parts() -> void:
 			if preset.parts == build_parts:
 				matches_preset = true
 				break
-		placement_summary.text = (("Custom design · " if not matches_preset else "") + " ".join(effects)) if not effects.is_empty() else ""
-		placement_summary.visible = not effects.is_empty()
+		placement_summary.text = (("Custom design · " if not matches_preset else "") + " ".join(effects)) if not effects.is_empty() else "Basic design · No extra fittings"
+		placement_summary.visible = true
 	if is_instance_valid(placement_swap_button):
 		placement_swap_button.visible = placement_mount_editing and build_parts.size() > 1
 		placement_swap_button.text = "Rotate fittings"
@@ -12027,7 +12041,7 @@ func _fit_placement_drawer() -> void:
 		return
 	placement_drawer.anchor_left = 0.025 if portrait else 0.69
 	placement_drawer.anchor_right = 0.975 if portrait else 0.985
-	var compact_parts := placement_section == 0 and not placement_presets_open and not placement_mount_editing
+	var compact_parts := placement_section == 0 and not placement_parts_open
 	placement_drawer.anchor_top = (0.43 if compact_parts else 0.35) if portrait else 0.13
 	placement_drawer.anchor_bottom = 1.0
 	# The footer can grow beyond its requested height when controls wrap.
@@ -12044,7 +12058,7 @@ func _set_placement_custom(enabled: bool) -> void:
 		placement_pad_edit = false
 	placement_drawer.visible = enabled
 	if is_instance_valid(placement_toggle) and not build_moving:
-		placement_toggle.text = "Hide design" if enabled else "Design"
+		placement_toggle.text = ("Done" if portrait else "Hide design") if enabled else "Design"
 	if enabled:
 		_focus_build_position()
 	if not enabled and not build_moving:
@@ -12293,6 +12307,9 @@ func _draw_placement() -> void:
 		build_repeat_button.tooltip_text = "Need another free building slot." if free_slots < 2 else ("Need %d more coins for two buildings." % (total*2-career.coins) if career.coins < total*2 else "Start construction and position another copy.")
 	build_confirm.text = "Move building" if build_moving else "Place · %d coins" % total
 	build_notice.text = "%s%s" % [str(yard_layout_draft.name) if not yard_layout_draft.is_empty() else Career.BUILDINGS[build_kind].name," · Blocked" if not valid else ""]
+	if portrait and yard_layout_draft.is_empty():
+		var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo"}
+		build_notice.text = str(short_names.get(build_kind,Career.BUILDINGS[build_kind].name)) + (" · Blocked" if not valid else "")
 	if not layout_quote.is_empty():
 		build_confirm.text = "Place %d buildings · %d coins" % [layout_quote.items.size(),total]
 		build_hint.text = str(layout_quote.error) if not str(layout_quote.error).is_empty() else "Drag the layout or rotate it. All buildings start together."
