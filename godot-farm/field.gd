@@ -572,6 +572,7 @@ var plan_edit_position: Variant = null
 var plan_return_to_tray := false
 var plan_draft: Dictionary = {}
 var plan_advanced := false
+var plan_presets_open := false
 var plan_type_open := false
 var plan_preview_view: SubViewport
 var plan_preview_root: Node3D
@@ -13993,6 +13994,7 @@ func _open_build_plan_editor(index: int, target: int = -1, initial_kind: String 
 	plan_edit_target = target
 	plan_edit_position = position
 	plan_advanced = false
+	plan_presets_open = false
 	plan_type_open = false
 	var kind := initial_kind if Career.BUILDINGS.has(initial_kind) else "irrigation"
 	plan_draft = career.build_plans[index].duplicate(true) if index >= 0 else {"name":"","kind":kind,"modules":[],"paint":"original","rotation":0}
@@ -14178,15 +14180,25 @@ func _refresh_build_plan_editor(focus_id: String = "") -> void:
 	type_row.add_child(turn)
 	if plan_type_open:
 		_fill_plan_types(kind)
-	_fill_plan_presets(kind,modules)
-	var advanced := _button("Hide custom controls" if plan_advanced else "Customize fittings & finish")
+	var impact := _catalog_label(career.building_design_impact(kind,modules))
+	impact.add_theme_color_override("font_color",Color("#315639"))
+	plan_edit_controls.add_child(impact)
+	_fill_plan_fittings(kind,modules)
+	var presets := _button("Hide quick setups" if plan_presets_open else "Quick setups")
+	presets.pressed.connect(func() -> void:
+		plan_presets_open = not plan_presets_open
+		_refresh_build_plan_editor()
+	)
+	plan_edit_controls.add_child(presets)
+	if plan_presets_open:
+		_fill_plan_presets(kind,modules)
+	var advanced := _button("Hide finish options" if plan_advanced else "Color & finish")
 	advanced.pressed.connect(func() -> void:
 		plan_advanced = not plan_advanced
 		_refresh_build_plan_editor()
 	)
 	plan_edit_controls.add_child(advanced)
 	if plan_advanced:
-		_fill_plan_fittings(kind,modules)
 		_fill_plan_appearance()
 	var cost := career.building_quote(kind,modules)
 	var unlocked: bool = career.level() >= int(Career.BUILDINGS[kind].level)
@@ -14248,15 +14260,6 @@ func _fill_plan_types(kind: String) -> void:
 		info.add_child(price)
 
 func _fill_plan_presets(kind: String, modules: Array) -> void:
-	var impact := PanelContainer.new()
-	impact.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),10))
-	plan_edit_controls.add_child(impact)
-	var details := VBoxContainer.new()
-	impact.add_child(details)
-	var title := _catalog_label("On your farm")
-	title.add_theme_color_override("font_color",Color("#315639"))
-	details.add_child(title)
-	details.add_child(_catalog_label(career.building_design_impact(kind,modules)))
 	plan_edit_controls.add_child(_catalog_label("Pick a starting setup"))
 	var recipes := GridContainer.new()
 	recipes.columns = 2 if portrait or is_instance_valid(plan_world_preview) else 3
@@ -14285,11 +14288,21 @@ func _fill_plan_presets(kind: String, modules: Array) -> void:
 func _fill_plan_fittings(kind: String, modules: Array) -> void:
 	plan_edit_controls.add_child(_catalog_label("Fittings · %d/%d" % [modules.size(),career.build_module_limit(kind)]))
 	plan_edit_controls.add_child(_catalog_label(_fitting_sides_label(kind,modules)))
-	var fittings := HFlowContainer.new()
+	var fittings := GridContainer.new()
+	fittings.columns = 2 if portrait or is_instance_valid(plan_world_preview) else 3
+	fittings.add_theme_constant_override("h_separation",6)
+	fittings.add_theme_constant_override("v_separation",6)
 	plan_edit_controls.add_child(fittings)
 	for module in Career.BUILD_MODULES[kind]:
 		var spec: Dictionary = Career.BUILD_MODULES[kind][module]
 		var selected_module: bool = module in modules
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_theme_stylebox_override("panel",_style(Color("#dce7c7") if selected_module else Color("#e5e9d6"),10))
+		fittings.add_child(card)
+		var content := VBoxContainer.new()
+		content.add_theme_constant_override("separation",3)
+		card.add_child(content)
 		var choice := _button(("✓ " if selected_module else "") + "%s · %d" % [spec.name,int(spec.cost)])
 		_compact_button(choice)
 		choice.name = "Module_" + str(module)
@@ -14305,7 +14318,11 @@ func _fill_plan_fittings(kind: String, modules: Array) -> void:
 				plan_draft.modules.append(str(module))
 			_refresh_build_plan_editor("Module_" + str(module))
 		)
-		fittings.add_child(choice)
+		content.add_child(choice)
+		var effect := _catalog_label(str(spec.effect))
+		effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		effect.add_theme_color_override("font_color",Color("#36503c"))
+		content.add_child(effect)
 	if modules.size() > 1:
 		var swap := _button("Rotate fittings")
 		swap.name = "SwapPlanFittings"
