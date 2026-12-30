@@ -7253,12 +7253,12 @@ func _update_hud(note: String = "") -> void:
 		return
 	if overview_active:
 		instruction.text = "Farm map"
-		message.text = "Tap a plot or building to focus on it."
+		message.text = "Tap the farm or open the list to find a place."
 		message.show()
 		hud_subject_icon.hide()
 		lesson_button.hide()
 		more_button.hide()
-		action.text = "Return to previous view"
+		action.text = "Farm list"
 		return
 	if upgrade_preview_slot >= 0 and selected_building_slot == upgrade_preview_slot:
 		var index := career.slot_building(upgrade_preview_slot)
@@ -7632,7 +7632,7 @@ func _act(single_plot: bool = false) -> void:
 	single_plot = single_plot or manual_plot_selection
 	plot_quick_requested = false
 	if overview_active and not is_instance_valid(overlay):
-		_toggle_farm_overview()
+		_open_farm_map_list()
 		return
 	if farm_working:
 		_finish_farm_work()
@@ -8112,6 +8112,45 @@ func _toggle_farm_overview() -> void:
 		overview_active = true
 	_apply_farm_camera()
 	_update_hud()
+
+## Find places even when their markers are small on a phone.
+func _open_farm_map_list() -> void:
+	if not overview_active or not _open_panel("Farm places"):
+		return
+	overlay_body.add_child(_catalog_label("Choose a place to bring it into view."))
+	for state in ["ripe", "planted", "watered", "empty", "locked"]:
+		for i in range(career.plots.size()):
+			if career.plots[i] != state or (state == "locked" and i != _next_locked()):
+				continue
+			var status := {"ripe":"Ready to harvest", "planted":"Needs water", "watered":"Growing", "empty":"Ready to plant", "locked":"Next expansion"}
+			var row := _button("Plot %d · %s" % [i+1, status[state]])
+			row.pressed.connect(_focus_map_plot.bind(i))
+			overlay_body.add_child(row)
+	if not career.buildings.is_empty():
+		overlay_body.add_child(_catalog_label("Buildings"))
+		for building in career.buildings:
+			var slot := int(building.slot)
+			var kind := str(building.kind)
+			var row := _button("%s · Spot %d" % [Career.BUILDINGS[kind].name, slot+1])
+			row.pressed.connect(_focus_map_building.bind(slot))
+			overlay_body.add_child(row)
+	var back := _button("Return to previous view")
+	back.pressed.connect(func() -> void:
+		_close_workshop()
+		_toggle_farm_overview()
+	)
+	overlay_body.add_child(back)
+
+func _focus_map_plot(index: int) -> void:
+	_close_workshop()
+	_focus_from_overview(PLOT_POS[index])
+	_select_plot(index)
+	_refresh()
+
+func _focus_map_building(slot: int) -> void:
+	_close_workshop()
+	_select_building(slot, true)
+	_refresh()
 
 ## A tap in the overview opens a closer view of that object.
 func _focus_from_overview(point: Vector3) -> void:
