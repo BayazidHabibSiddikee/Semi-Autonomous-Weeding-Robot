@@ -174,7 +174,9 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
   if(path==='choose') {
     const selected=parts.find(p=>p.category==='tool')?.choice??0;
     return <div className="grid gap-3">
-      <Preview parts={parts}/>
+      <div className="sticky top-0 z-10 rounded-xl bg-[#f5f0dc] pb-1">
+        <Preview parts={parts}/>
+      </div>
       {overloaded && <RoverLoad parts={parts} onFix={setParts}/>}
       <div><h3 className="text-xl font-black">{ft('Choose a rover job')}</h3>
         <p className="text-sm">{ft('Pick a tool for your rover. You can change any part before buying.')}</p></div>
@@ -189,22 +191,33 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
         <span className={'h-5 w-5 rounded-full border-2 '+(selected===i?'border-[#527648] bg-[#527648]':'border-[#9daf89]')}
           aria-hidden="true">{selected===i && <span className="block text-center text-xs leading-4 text-white">✓</span>}</span>
       </button>)}</div>
+      <label className="grid gap-1 font-bold">{ft('Rover name')}
+        <input className="min-h-11 rounded-lg border border-[#a9bb8f] bg-white px-3" maxLength={32}
+          value={name} onChange={e=>setName(e.target.value)}/>
+      </label>
+      <section className="grid gap-2" aria-label={ft('Build style')}>
+        <h4 className="font-black">{ft('Build style')}</h4>
+        <div className="grid grid-cols-3 gap-2">{buildStyles.map(style=>{
+          const candidate=styleParts(parts,style), selectedStyle=JSON.stringify(candidate)===JSON.stringify(parts);
+          return <button key={style.name} type="button" aria-pressed={selectedStyle}
+            className={'grid justify-items-center gap-1 rounded-xl border-2 p-2 text-center text-sm '+
+              (selectedStyle?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
+            onClick={()=>setParts(candidate)}>
+            <svg viewBox="-32 -25 64 50" className="h-12 w-14" aria-hidden="true">
+              <PartArt part={{category:'frame',choice:style.frame,x:2,z:1}}/>
+              <g transform="translate(-16 6) scale(.65)"><PartArt part={{category:'drive',choice:style.drive,x:2,z:1}}/></g>
+              <g transform="translate(3 -7) scale(.65)"><PartArt part={{category:'sensor',choice:style.sensor,x:2,z:1}}/></g>
+            </svg>
+            <strong>{ft(style.name)}</strong>
+            <span className="text-xs">{partCost(candidate)} {ft('coins')}</span>
+            <span className="text-xs text-[#536444]">{ft(style.note)}</span>
+          </button>;
+        })}</div>
+      </section>
       <ExtraTools parts={parts} onChange={setParts}/>
       <details className="rounded-xl bg-[#e0e8c8] p-3">
         <summary className="cursor-pointer font-bold">{ft('Customize parts')}</summary>
       <div className="mt-2">{historyControls}</div>
-      <section className="mt-3 grid gap-2" aria-label={ft('Build style')}>
-        <h4 className="font-black">{ft('Build style')}</h4>
-        <div className="grid gap-2 sm:grid-cols-3">{buildStyles.map(style=>{
-          const candidate=styleParts(parts,style), selectedStyle=JSON.stringify(candidate)===JSON.stringify(parts);
-          return <button key={style.name} type="button" aria-pressed={selectedStyle}
-            className={'min-h-14 rounded-xl border-2 p-2 text-left text-sm '+(selectedStyle?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
-            onClick={()=>setParts(candidate)}>
-            <strong className="block">{ft(style.name)} · {partCost(candidate)} {ft('coins')}</strong>
-            <span className="block text-xs text-[#536444]">{ft(style.note)}</span>
-          </button>;
-        })}</div>
-      </section>
         <div className="mt-3 grid gap-3">
           {(['frame','drive','sensor'] as const).map(category=><fieldset key={category} className="grid gap-1">
             <legend className="mb-1 text-sm font-bold">{ft(CATEGORY_LABELS[category])}</legend>
@@ -223,10 +236,6 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
       <details className="rounded-xl bg-[#e0e8c8] p-3">
         <summary className="cursor-pointer font-bold">{ft('More rover options')}</summary>
         <div className="mt-3 grid gap-2">
-          <label className="grid gap-1 font-bold">{ft('Rover name')}
-            <input className="min-h-11 rounded-lg border border-[#a9bb8f] bg-white px-3" maxLength={32}
-              value={name} onChange={e=>setName(e.target.value)}/>
-          </label>
           <button type="button" className={btn} onClick={()=>{setStep(4);setGuided(true);setPath('review');}}>{ft('Review design')}</button>
           <button type="button" className={btn} onClick={()=>{setStep(0);setGuided(true);setPath('parts');}}>{ft('Place parts by hand')}</button>
         </div>
