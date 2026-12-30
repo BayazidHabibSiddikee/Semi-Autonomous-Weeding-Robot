@@ -746,7 +746,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [roverSource,setRoverSource]=useState<{id:number;copy:boolean}|null>(null);
   const [programId,setProgramId]=useState<number|undefined>();
   const [placement,setPlacement]=useState<Placement|null>(null);
-  const [yardChoicesOpen,setYardChoicesOpen]=useState(false);
   const [placementDesign,setPlacementDesign]=useState(false);
   const [placementTypesOpen,setPlacementTypesOpen]=useState(false);
   const placementDrafts=useRef<Partial<Record<BuildingKind,Pick<Placement,'paint'|'modules'|'name'>>>>({});
@@ -1192,33 +1191,32 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         onPlot={i=>{if(brush) {if(!brushPan) brushPlot(i);} else if(!save.conflict && save.available) tapPlot(i);}}
         selectedBuildingSlot={buildingSlot} previewUpgrade={previewUpgrade}
         onBuilding={slot=>{if(!brush && !placement){setNotice('');setBuildPoint(null);setPreviewUpgrade(false);setBuildingSlot(slot);setSheet(null);}}}
-        onYard={point=>{if(!save.conflict && save.available && !brush && !placement){setYardChoicesOpen(false);setBuildPoint(point);setBuildingSlot(null);setSheet(null);setNotice('');}}}/></div>
+        onYard={point=>{if(!save.conflict && save.available && !brush && !placement){setBuildPoint(point);setBuildingSlot(null);setSheet(null);setNotice('');}}}/></div>
       {buildPoint && !sheet && !placement && !brush && <section aria-label={ft('Build on selected spot')}
         className="grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-md">
         <div className="flex items-center justify-between gap-2"><div><h2 className="font-black">{ft('Build here')}</h2>
           <p className="text-xs text-[#536444]">{ft('Preview a building on this spot.')}</p></div>
           <button className={button} onClick={()=>setBuildPoint(null)}>{ft('Close')}</button></div>
-        {suggestedBuilding && !yardChoicesOpen && <button type="button" disabled={c.coins<BUILDINGS[suggestedBuilding].cost || save.conflict || !save.available}
-          className="flex items-center gap-3 rounded-xl border-2 border-[#829d62] bg-[#dce8bc] p-2 text-left disabled:opacity-50"
-          onClick={()=>beginPlacement({kind:suggestedBuilding,paint:'original',modules:[],rotation:0})}>
-          <svg viewBox="-45 -52 90 82" className="h-16 w-16 shrink-0 rounded-lg bg-[#cbdab4]" aria-hidden="true"><BuildingArt kind={suggestedBuilding}/></svg>
-          <span className="min-w-0 flex-1"><strong className="block">{ft(BUILDINGS[suggestedBuilding].name)}</strong>
-            <span className="block text-sm">{ft(suggestionReason??'')}</span></span>
-          <span className="rounded-lg bg-[#edc45e] px-2 py-2 text-sm font-bold">{BUILDINGS[suggestedBuilding].cost} →</span>
-        </button>}
-        {yardChoicesOpen && <div className="grid grid-cols-2 gap-2">{(Object.keys(BUILDINGS) as BuildingKind[]).map(kind=>{
+        <div className="grid grid-cols-2 gap-2">{(Object.keys(BUILDINGS) as BuildingKind[]).map(kind=>{
           const spec=BUILDINGS[kind], unlocked=level(c)>=spec.level;
-          return <button key={kind} type="button" disabled={!unlocked || c.coins<spec.cost || save.conflict || !save.available}
-            className="flex min-h-16 items-center gap-2 rounded-xl border border-[#b9c99c] bg-[#e0e8c8] p-2 text-left disabled:opacity-55"
-            onClick={()=>beginPlacement({kind,paint:'original',modules:[],rotation:0})}>
-            <svg viewBox="-45 -52 90 82" className="h-12 w-12 shrink-0 rounded-lg bg-[#dce8bc]" aria-hidden="true"><BuildingArt kind={kind}/></svg>
-            <span className="min-w-0"><strong className="block text-sm">{ft(spec.name)}</strong>
-              <span className="block text-xs">{unlocked?`${spec.cost} ${ft('coins')}`:`Lv ${spec.level}`}</span></span>
-          </button>;
-        })}</div>}
-        <button className="justify-self-start text-sm font-bold text-[#36543a] underline" onClick={()=>setYardChoicesOpen(v=>!v)}>
-          {ft(yardChoicesOpen?'Show suggestion':'All buildings')}
-        </button>
+          return <article key={kind} className={'grid min-w-0 gap-1 rounded-xl border-2 p-2 '+
+            (kind===suggestedBuilding?'border-[#829d62] bg-[#dce8bc]':'border-[#b9c99c] bg-[#e0e8c8]')}>
+            <svg viewBox="-45 -52 90 82" className="h-16 w-full rounded-lg bg-[#cbdab4]" aria-hidden="true"><BuildingArt kind={kind}/></svg>
+            <strong className="text-center text-sm">{ft(spec.name)}</strong>
+            <button type="button" className={primary+' text-sm'} disabled={!unlocked || save.conflict || !save.available}
+              onClick={()=>beginPlacement({kind,paint:'original',modules:[],rotation:0})}>
+              {unlocked?`${ft('Preview')} · ${spec.cost}`: `Lv ${spec.level}`}
+            </button>
+            {unlocked && <button type="button" className={button+' text-sm'} disabled={save.conflict || !save.available}
+              onClick={()=>{setEditingPlan(null);setBuildTarget(kind);setSheet('target');}}>{ft('Design')}</button>}
+          </article>;
+        })}</div>
+        {(c.build_plans?.length??0)>0 && <details className="rounded-xl bg-[#e0e8c8] p-2">
+          <summary className="cursor-pointer text-sm font-bold">{ft('My designs')} · {c.build_plans?.length}</summary>
+          <div className="mt-2 grid gap-2">{c.build_plans?.map(plan=><button key={plan.name} type="button" className={button+' text-left'}
+            disabled={level(c)<BUILDINGS[plan.kind].level || save.conflict || !save.available}
+            onClick={()=>beginPlacement(plan,plan.name)}>{plan.name} · {ft(BUILDINGS[plan.kind].name)} →</button>)}</div>
+        </details>}
         {notice && <p role="status" className="text-sm text-[#536444]">{ft(notice)}</p>}
       </section>}
       {!sheet && !placement && !brush && !selectedBuilding && !guidePrimary && <details className="rounded-xl bg-[#e0e8c8] px-3 py-2 text-sm font-bold text-[#203829]">
@@ -1696,7 +1694,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         {sheet==='target' && <BuildingDesigner key={buildTarget+(editingPlan?.name??'')} kinds={[buildTarget]} initialKind={buildTarget} initialPlan={editingPlan??undefined}
           coins={c.coins} farmLevel={level(c)} disabled={save.conflict || !save.available}
           plans={c.build_plans} onSavePlan={(plan,replace)=>act({type:'planSave',plan,replace})}
-          onBack={()=>setSheet('build')} onPlace={(draft,name)=>beginPlacement(draft,name)}/>}
+          onBack={()=>setSheet(buildPoint?null:'build')} onPlace={(draft,name)=>beginPlacement(draft,name)}/>}
         {sheet==='workshop' && <BuildingDesigner kinds={['workshop']} initialKind="workshop"
           coins={c.coins} farmLevel={level(c)} disabled={save.conflict || !save.available}
           plans={c.build_plans} onSavePlan={(plan,replace)=>act({type:'planSave',plan,replace})}
