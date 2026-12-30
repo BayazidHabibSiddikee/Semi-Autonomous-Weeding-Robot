@@ -10852,19 +10852,61 @@ func _open_build_hub(designs: bool = false) -> void:
 	if designs:
 		_fill_tray_designs(column)
 		return
-	var favorite := career.pinned_plan_index()
-	if favorite >= 0:
-		var saved: Dictionary = career.build_plans[favorite]
-		var saved_kind := str(saved.kind)
-		var saved_cost := career.building_quote(saved_kind,saved.modules)
-		var quick := _button("Favorite · %s · %d coins" % [saved.name,saved_cost])
-		_compact_button(quick)
-		quick.disabled = career.level() < int(Career.BUILDINGS[saved_kind].level) or career.coins < saved_cost or _first_free_build_slot() < 0
-		quick.tooltip_text = "Place your favorite design with its saved fittings and finish"
-		quick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		quick.pressed.connect(_load_tray_design.bind(saved))
-		column.add_child(quick)
+	var saved_choices := _available_tray_designs()
+	if not saved_choices.is_empty():
+		tray_design_index = career.pinned_plan_index() if career.pinned_plan_index() in saved_choices else int(saved_choices[0])
+		var saved_row := HBoxContainer.new()
+		column.add_child(saved_row)
+		_fill_tray_saved_picker(saved_row)
 	_fill_mobile_build_tray(column)
+	if not saved_choices.is_empty():
+		_load_tray_design(career.build_plans[tray_design_index])
+
+## Saved plans can be previewed on the map without opening the library.
+func _available_tray_designs() -> Array[int]:
+	var result: Array[int] = []
+	for index in range(career.build_plans.size()):
+		var kind := str(career.build_plans[index].kind)
+		if Career.BUILDINGS.has(kind) and career.level() >= int(Career.BUILDINGS[kind].level):
+			result.append(index)
+	return result
+
+func _fill_tray_saved_picker(row: HBoxContainer) -> void:
+	_clear(row)
+	var choices := _available_tray_designs()
+	if choices.is_empty() or not tray_design_index in choices:
+		return
+	if choices.size() > 1:
+		var previous := _button("‹")
+		_compact_button(previous)
+		previous.tooltip_text = "Preview previous saved design"
+		previous.pressed.connect(_cycle_tray_design.bind(-1,row))
+		row.add_child(previous)
+	var plan: Dictionary = career.build_plans[tray_design_index]
+	var cost := career.building_quote(str(plan.kind),plan.modules)
+	var select_plan := _button("Saved · %s · %d" % [str(plan.name),cost])
+	_compact_button(select_plan)
+	select_plan.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	select_plan.clip_text = true
+	select_plan.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	select_plan.tooltip_text = "Preview %s on the farm" % str(plan.name)
+	select_plan.pressed.connect(func() -> void: _load_tray_design(plan,tray_preview_position))
+	row.add_child(select_plan)
+	if choices.size() > 1:
+		var next := _button("›")
+		_compact_button(next)
+		next.tooltip_text = "Preview next saved design"
+		next.pressed.connect(_cycle_tray_design.bind(1,row))
+		row.add_child(next)
+
+func _cycle_tray_design(direction: int, row: HBoxContainer) -> void:
+	var choices := _available_tray_designs()
+	if choices.is_empty() or not is_instance_valid(row):
+		return
+	var current := choices.find(tray_design_index)
+	tray_design_index = choices[posmod(current+direction,choices.size())]
+	_load_tray_design(career.build_plans[tray_design_index],tray_preview_position)
+	_fill_tray_saved_picker.call_deferred(row)
 
 ## Choose a building visually, then place or customize the selected design.
 func _fill_mobile_build_tray(column: Container) -> void:
@@ -11224,7 +11266,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		effect = str(Career.BUILD_MODULES[kind][first_fitting].effect)
 		if tray_fittings.size() > 1:
 			effect += " · %d fittings" % tray_fittings.size()
-	if not tray_design_open and not plan.modules.is_empty():
+	if not tray_design_open and not portrait and not plan.modules.is_empty():
 		for fitting in plan.modules:
 			effect += " · " + str(Career.BUILD_MODULES[kind][fitting].effect)
 	var description := _catalog_label(effect)
