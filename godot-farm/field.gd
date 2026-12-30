@@ -181,7 +181,7 @@ var next_plot_button: Button
 var seeds_button: Button
 var building_manage_button: Button
 var yard_palette: HBoxContainer
-var pinned_yard_button: Button
+var yard_designs_button: Button
 var building_tools_row: HFlowContainer
 var building_tools_open := false
 var building_copy_button: Button
@@ -2237,11 +2237,13 @@ func _create_yard_palette(parent: Container) -> void:
 		picture.gui_input.connect(_yard_picture_input.bind(str(kind),picture))
 		tile.add_child(choice)
 		yard_palette_buttons[kind] = choice
-	pinned_yard_button = _button("My plan")
-	pinned_yard_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	pinned_yard_button.pressed.connect(_place_pinned_yard_plan)
-	pinned_yard_button.hide()
-	parent.add_child(pinned_yard_button)
+	yard_designs_button = _button("My designs")
+	yard_designs_button.icon = preload("res://assets/build-workshop.png")
+	yard_designs_button.expand_icon = true
+	yard_designs_button.add_theme_constant_override("icon_max_width",32)
+	yard_designs_button.pressed.connect(_open_yard_designs)
+	yard_designs_button.hide()
+	parent.add_child(yard_designs_button)
 	# Layout actions stay on the farm when a building is selected.
 	building_tools_row = HFlowContainer.new()
 	building_tools_row.hide()
@@ -2421,16 +2423,10 @@ func _update_yard_palette() -> void:
 	var visible_now := selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots() and career.level() >= 2
 	visible_now = visible_now and career.yard_position_valid(_selected_yard_point(),0) if visible_now else false
 	yard_palette.visible = visible_now and yard_palette_expanded
-	if is_instance_valid(pinned_yard_button):
-		pinned_yard_button.visible = visible_now and yard_palette_expanded and career.pinned_plan_index() >= 0
-		if pinned_yard_button.visible:
-			var plan: Dictionary = career.build_plans[career.pinned_plan_index()]
-			var cost: int = career.building_quote(str(plan.kind),plan.modules)
-			var unlocked: bool = career.level() >= int(Career.BUILDINGS[plan.kind].level)
-			var valid: bool = career.yard_position_valid(_selected_yard_point(),int(plan.rotation))
-			pinned_yard_button.text = "My plan · %s · %d coins" % [plan.name,cost]
-			pinned_yard_button.disabled = not unlocked or not valid or career.coins < cost or career.builders_available() == 0
-			pinned_yard_button.tooltip_text = "Build your pinned design at the selected spot" if unlocked else "Requires a higher farm level"
+	if is_instance_valid(yard_designs_button):
+		yard_designs_button.visible = visible_now and (yard_palette_expanded or not career.build_plans.is_empty())
+		yard_designs_button.text = "My designs · %d" % career.build_plans.size() if not career.build_plans.is_empty() else "Design your own"
+		yard_designs_button.disabled = driving or farm_working or not pending_hint.is_empty()
 	if not visible_now:
 		return
 	var names := {"irrigation":"Water","harvest":"Harvest","workshop":"Workshop","silo":"Silo"}
@@ -2472,11 +2468,6 @@ func _place_yard_choice(kind: String) -> void:
 	if Career.BUILDINGS.has(kind):
 		_place_yard_plan(_starter_build_plan(kind))
 
-func _place_pinned_yard_plan() -> void:
-	var index: int = career.pinned_plan_index()
-	if index >= 0:
-		_place_yard_plan(career.build_plans[index])
-
 func _preview_yard_choice(kind: String) -> void:
 	if selected_yard_slot < 0 or not Career.BUILDINGS.has(kind) or driving or farm_working:
 		return
@@ -2487,17 +2478,69 @@ func _preview_yard_choice(kind: String) -> void:
 	var starter := _starter_build_plan(kind)
 	_start_placement(kind,false,-1,selected_yard_slot,starter,point,false,false)
 
-func _preview_pinned_yard_plan() -> void:
-	var index: int = career.pinned_plan_index()
-	if selected_yard_slot < 0 or index < 0 or driving or farm_working or not pending_hint.is_empty():
+## Choose a saved design directly from the selected building spot.
+func _open_yard_designs() -> void:
+	if selected_yard_slot < 0 or not _open_panel("My building designs"):
 		return
-	var plan: Dictionary = career.build_plans[index]
-	var kind := str(plan.kind)
+	var slot := selected_yard_slot
 	var point := _selected_yard_point()
-	var cost: int = career.building_quote(kind,plan.modules)
-	if career.level() < int(Career.BUILDINGS[kind].level) or career.coins < cost or career.builders_available() == 0 or not career.yard_position_valid(point,int(plan.rotation)):
-		return
-	_start_placement(kind,false,-1,selected_yard_slot,plan,point)
+	overlay_body.add_child(_catalog_label("Choose a design to preview on this spot."))
+	var create := _button("＋ Create a design")
+	create.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	create.disabled = career.build_plans.size() >= Career.MAX_BUILD_PLANS
+	create.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_build_plan_editor(-1,slot,"irrigation",point)
+	)
+	overlay_body.add_child(create)
+	var order: Array[int] = []
+	var pinned := career.pinned_plan_index()
+	if pinned >= 0:
+		order.append(pinned)
+	for i in range(career.build_plans.size()):
+		if i != pinned:
+			order.append(i)
+	for i in order:
+		var plan: Dictionary = career.build_plans[i]
+		var kind := str(plan.kind)
+		var cost: int = career.building_quote(kind,plan.modules)
+		var reason := ""
+		if career.level() < int(Career.BUILDINGS[kind].level):
+			reason = "Requires level %d" % int(Career.BUILDINGS[kind].level)
+		elif not career.yard_position_valid(point,int(plan.rotation)):
+			reason = "Needs another spot"
+		elif career.coins < cost:
+			reason = "Need more coins"
+		elif career.builders_available() == 0:
+			reason = "Builders busy"
+		var tile := PanelContainer.new()
+		tile.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
+		overlay_body.add_child(tile)
+		var row := HBoxContainer.new()
+		tile.add_child(row)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+		picture.custom_minimum_size = Vector2(76,76)
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		row.add_child(picture)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(info)
+		var title := _catalog_label(str(plan.name) + (" · Favorite" if i == pinned else ""))
+		title.add_theme_font_size_override("font_size",20)
+		info.add_child(title)
+		var description := str(Career.BUILDINGS[kind].name) + " · " + str(plan.paint).capitalize()
+		for module in plan.modules:
+			description += " · " + str(Career.BUILD_MODULES[kind][module].name)
+		info.add_child(_catalog_label(description))
+		var use := _button("Preview · %d coins" % cost if reason.is_empty() else reason)
+		use.disabled = not reason.is_empty()
+		use.pressed.connect(func() -> void:
+			_close_workshop()
+			_start_placement(kind,false,-1,slot,plan,point,false,false)
+		)
+		info.add_child(use)
 
 func _create_level_notice() -> void:
 	level_notice = PanelContainer.new()
