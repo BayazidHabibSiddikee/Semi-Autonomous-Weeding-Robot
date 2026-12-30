@@ -324,7 +324,7 @@ var farm_camera_size := 15.5
 const HOME_ZOOM := 0.75
 const FARM_HOME := Vector3(-2.0,0,-4.0)
 const START_HOME := Vector3(-2.5,0,-2.0)
-const START_ZOOM := 0.72
+const START_ZOOM := 0.58
 var farm_zoom := START_ZOOM
 var farm_focus := START_HOME
 var overview_active := false
@@ -1018,7 +1018,10 @@ func _create_starter_shelter(parent: Node3D, at: Vector3) -> void:
 		Models.surface(Models.material(Color.WHITE,0.9),"timber-albedo.png","wood-normal.png",0.5),
 		Models.surface(Models.material(Color.WHITE,0.65,0.35),"roof-albedo.png","roof-normal.png",0.4),
 		Models.material(Color("#53574c"),0.72,0.4),
-		Models.material(Color("#b69256"),0.95)
+		Models.material(Color("#b69256"),0.95),
+		Models.material(Color("#cc4931"),0.62),
+		Models.material(Color("#d6a641"),0.75),
+		Models.material(Color("#668c39"),0.85)
 	]
 	var tools: Array[SurfaceTool] = []
 	for _mat in materials:
@@ -1037,13 +1040,34 @@ func _create_starter_shelter(parent: Node3D, at: Vector3) -> void:
 		_barn_box(tools[0],unit,Vector3(1.65,0.22,0.06),Vector3(0,y,-0.62))
 	for z in [-0.62,0.62]:
 		_barn_box(tools[0],unit,Vector3(1.85,0.10,0.10),Vector3(0,1.37 if z < 0 else 1.07,z))
+	# Knee braces tie the front posts to the beam.
+	for side in [-1,1]:
+		var brace := Basis(Vector3.BACK,float(side)*PI/4.0)
+		tools[0].append_from(unit,0,Transform3D(brace.scaled_local(Vector3(0.075,0.48,0.075)),Vector3(side*0.66,0.88,0.62)))
 	var slope := Basis(Vector3.RIGHT,0.23)
 	tools[1].append_from(unit,0,Transform3D(slope.scaled_local(Vector3(2.08,0.09,1.68)),Vector3(0,1.30,0)))
 	for i in range(4):
 		tools[2].append_from(unit,0,Transform3D(slope.scaled_local(Vector3(0.035,0.025,1.67)),Vector3(-0.78+i*0.52,1.35,0)))
-	_barn_box(tools[3],unit,Vector3(0.53,0.43,0.46),Vector3(-0.37,0.23,0.22))
-	for y in [0.10,0.35]:
-		_barn_box(tools[0],unit,Vector3(0.57,0.045,0.49),Vector3(-0.37,y,0.22))
+	# Open produce crate with slatted sides and a small harvest inside.
+	var crate := Vector3(-0.37,0.04,0.22)
+	_barn_box(tools[0],unit,Vector3(0.57,0.055,0.49),crate)
+	for x in [-0.25,0.25]:
+		for z in [-0.21,0.21]:
+			_barn_box(tools[0],unit,Vector3(0.045,0.39,0.045),crate+Vector3(x,0.19,z))
+	for y in [0.10,0.22,0.34]:
+		for side in [-1,1]:
+			_barn_box(tools[3],unit,Vector3(0.53,0.08,0.035),crate+Vector3(0,y,side*0.22))
+			_barn_box(tools[3],unit,Vector3(0.035,0.08,0.42),crate+Vector3(side*0.26,y,0))
+	var fruit := SphereMesh.new()
+	fruit.radius = 0.075
+	fruit.height = 0.13
+	fruit.radial_segments = 8
+	fruit.rings = 4
+	for row in range(2):
+		for col in range(3):
+			var fruit_at := crate+Vector3(-0.16+col*0.16,0.32+float(col%2)*0.035,-0.10+row*0.20)
+			tools[4 if row == 0 else 5].append_from(fruit,0,Transform3D(Basis.IDENTITY,fruit_at))
+			_barn_box(tools[6],unit,Vector3(0.045,0.018,0.045),fruit_at+Vector3.UP*0.065)
 	for i in range(tools.size()):
 		var mesh := tools[i].commit()
 		mesh.surface_set_material(0,materials[i])
@@ -8792,7 +8816,7 @@ func _home_zoom() -> float:
 	if career.level() == 1:
 		var size := get_window().size
 		# Frame the first bed closely enough to see its crop and tap the soil.
-		return 0.60 if size.x < size.y else START_ZOOM
+		return 0.52 if size.x < size.y else START_ZOOM
 	return HOME_ZOOM
 
 func _home_focus() -> Vector3:
