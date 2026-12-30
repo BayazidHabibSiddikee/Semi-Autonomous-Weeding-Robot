@@ -6460,8 +6460,8 @@ func _sync_world_action_layout() -> void:
 	# Keep upgrades reachable from the selected building, including on phones.
 	# Move the button into the tools tray only while that tray is open.
 	if is_instance_valid(building_tools_row) and is_instance_valid(building_upgrade_button):
-		var in_tools := portrait and selected_building_slot >= 0
-		var upgrade_parent: Node = building_tools_row if in_tools and building_tools_open else button_row
+		var in_tools := selected_building_slot >= 0
+		var upgrade_parent: Node = building_tools_row if in_tools else button_row
 		if building_upgrade_button.get_parent() != upgrade_parent:
 			building_upgrade_button.reparent(upgrade_parent)
 			if upgrade_parent == building_tools_row:
@@ -7428,6 +7428,9 @@ func _update_hud(note: String = "") -> void:
 				instruction.text = "%s · %s" % [pending_name,"Building" if current == 0 else "Upgrading"]
 			message.text = _project_tag_text(selected_building_slot) if pending else career.building_effect(kind,current)
 			building_manage_button.visible = not pending
+			if not pending:
+				building_manage_button.text = "Done" if building_tools_open else "Options"
+				building_manage_button.tooltip_text = "Show or hide upgrades, movement and design tools"
 			if not pending and kind in ["workshop","silo"] and career.logistics_neighbor(kind,career.building_position(selected_building_slot),selected_building_slot) >= 0:
 				message.text += " · Transfer route linked"
 			if not pending and kind in ["irrigation","harvest"] and career.yard_link_neighbor(kind,career.building_position(selected_building_slot),selected_building_slot) >= 0:
@@ -7488,14 +7491,10 @@ func _update_hud(note: String = "") -> void:
 					_update_selected_project_progress()
 				else:
 					action.text = "Customize" if portrait else "Customize building"
-			if not pending and current > 0 and not action.text.begins_with("Customize") and not (portrait and (kind != "workshop" or building_design_button.text == "Fittings")):
+			# Keep the main task and Options on the farm. Workshop batches and
+			# repeat recipes remain one tap away; fittings live in Options.
+			if not pending and current > 0 and kind == "workshop" and building_design_button.text != "Fittings" and not action.text.begins_with("Customize"):
 				building_design_button.show()
-			if not pending and current > 0 and not building_tools_open and not busy:
-				var copy_info := _building_copy_info(selected_building_slot)
-				if bool(copy_info.get("clear",false)):
-					building_copy_quick.text = "Copy" if portrait else "Copy · %d" % int(copy_info.cost)
-					building_copy_quick.tooltip_text = "Preview a copy with the same fittings and paint · %d coins" % int(copy_info.cost)
-					building_copy_quick.show()
 			if not pending and current > 0 and current < 3 and action.text != "Preview upgrade":
 				var cost := career.upgrade_cost(kind,selected_building_slot)
 				building_upgrade_button.text = "Upgrade · %d" % cost
@@ -10637,7 +10636,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	if available.is_empty():
 		return
 	if is_instance_valid(build_tray_panel):
-		var base_height := (680 if tray_look_open else 590) if tray_design_open else (320 if available.size() == 1 else 410)
+		var base_height := (680 if tray_look_open else 590) if tray_design_open else (320 if available.size() == 1 else 340)
 		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
 	if not tray_build_choice in available:
 		tray_build_choice = available[0]
@@ -10678,14 +10677,17 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	var preview := HBoxContainer.new()
 	preview.add_theme_constant_override("separation",10)
 	content.add_child(preview)
-	var picture := TextureRect.new()
-	picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
-	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	picture.custom_minimum_size = Vector2(76,58) if not tray_design_open else Vector2(112,84)
-	picture.mouse_filter = Control.MOUSE_FILTER_STOP
-	picture.gui_input.connect(_yard_picture_input.bind(kind,picture,content))
-	preview.add_child(picture)
+	# The selection strip already shows the building. Avoid repeating its
+	# picture in the compact view; the farm preview shows the actual design.
+	if available.size() == 1 or tray_design_open:
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.custom_minimum_size = Vector2(76,58) if not tray_design_open else Vector2(112,84)
+		picture.mouse_filter = Control.MOUSE_FILTER_STOP
+		picture.gui_input.connect(_yard_picture_input.bind(kind,picture,content))
+		preview.add_child(picture)
 	var info := VBoxContainer.new()
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	preview.add_child(info)
