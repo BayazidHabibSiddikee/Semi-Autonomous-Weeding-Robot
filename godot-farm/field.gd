@@ -7176,14 +7176,12 @@ func _paint_group_to(screen: Vector2) -> void:
 func _tap_plot(index: int) -> void:
 	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
 		return
-	if overview_active:
+	var from_overview := overview_active
+	if from_overview:
 		_focus_from_overview(PLOT_POS[index])
-		_select_plot(index)
-		manual_plot_selection = true
-		plot_quick_requested = false
-		_refresh()
-		return
-	var already_selected := selected == index and selected_yard_slot < 0
+	# Work ripe or planted land directly from the overview. Empty land
+	# still requires confirmation before spending seed coins.
+	var already_selected := not from_overview and selected == index and selected_yard_slot < 0
 	manual_plot_selection = true
 	plot_quick_batch = false
 	plot_caption_dirty = true
