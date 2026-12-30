@@ -117,6 +117,10 @@ var tray_camera_moved := false
 var tray_camera_mouse := false
 var tray_camera_touch_until := 0
 var tray_preview_marker: Node3D
+var tray_footprint: MeshInstance3D
+var tray_preview_tag: Label3D
+var tray_footprint_mesh := PlaneMesh.new()
+var tray_footprint_materials: Dictionary = {}
 var tray_preview_route: MeshInstance3D
 var tray_preview_dragging := false
 var tray_drag_offset := Vector2.ZERO
@@ -11624,7 +11628,9 @@ func _update_tray_build_preview(reveal: bool = false) -> void:
 	tray_preview_marker = Node3D.new()
 	tray_preview_model.add_child(tray_preview_marker)
 	_yard_marker(tray_preview_marker,Vector3.ZERO,"selected" if clear else "invalid",false)
+	_add_tray_footprint(clear)
 	var tag := Label3D.new()
+	tray_preview_tag = tag
 	tag.text = "Blocked" if not clear else (tray_build_name.left(12) if not tray_build_name.is_empty() else "Preview")
 	tag.font_size = 26
 	tag.pixel_size = 0.007
@@ -11641,6 +11647,29 @@ func _update_tray_build_preview(reveal: bool = false) -> void:
 			var under: Variant = _ground_at(Vector2(size.x*0.5,size.y*(0.24 if tray_design_open else 0.32)))
 			if under is Vector3:
 				_move_farm_focus(_yard_world(point)-Vector3(under))
+
+## Match the placement collision rectangle in the model's local coordinates.
+func _add_tray_footprint(clear: bool) -> void:
+	if tray_footprint_materials.is_empty():
+		tray_footprint_mesh.size = career.yard_half_size(0)*2.0
+		for state in ["selected","invalid"]:
+			var mat := StandardMaterial3D.new()
+			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			mat.albedo_color = Color("#a9d478",0.24) if state == "selected" else Color("#df6048",0.32)
+			tray_footprint_materials[state] = mat
+	tray_footprint = MeshInstance3D.new()
+	tray_footprint.mesh = tray_footprint_mesh
+	tray_footprint.position.y = 0.012
+	tray_footprint.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tray_preview_model.add_child(tray_footprint)
+	_set_tray_footprint_valid(clear)
+
+func _set_tray_footprint_valid(clear: bool) -> void:
+	if is_instance_valid(tray_footprint):
+		tray_footprint.material_override = tray_footprint_materials["selected" if clear else "invalid"]
+	if is_instance_valid(tray_preview_tag):
+		tray_preview_tag.text = "Blocked" if not clear else (tray_build_name.left(12) if not tray_build_name.is_empty() else "Preview")
 
 ## Bring the placement back into view after panning or zooming the farm.
 func _focus_tray_preview() -> void:
@@ -11749,6 +11778,8 @@ func _clear_tray_build_preview() -> void:
 		tray_preview_model.queue_free()
 	tray_preview_model = null
 	tray_preview_marker = null
+	tray_footprint = null
+	tray_preview_tag = null
 	tray_preview_dragging = false
 
 ## Draw the short connection to a nearby service partner while positioning.
@@ -12579,6 +12610,7 @@ func _move_tray_preview_drag(screen: Vector2) -> void:
 		_update_tray_route(tray_drag_point,true)
 	elif is_instance_valid(tray_preview_route):
 		tray_preview_route.hide()
+	_set_tray_footprint_valid(tray_drag_valid)
 	if is_instance_valid(tray_preview_marker) and tray_preview_marker.get_child_count() > 0:
 		var bracket := tray_preview_marker.get_child(0) as MeshInstance3D
 		if bracket != null:
