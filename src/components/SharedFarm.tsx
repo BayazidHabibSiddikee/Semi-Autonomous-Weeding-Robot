@@ -293,16 +293,22 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
   const {zoom,cx,cy}=camera, w=width/zoom;
   const placing=!!placement;
   const rotation=placement?.rotation, movingSlot=placement?.movingSlot??-1;
+  const placementKind=placement?.kind;
   const expanded=Number(career.yard_expansions??0)>0;
   // One SVG path keeps the placement guide inexpensive while dragging.
   const placementDots=useMemo(()=>{
-    if(rotation===undefined) return '';
-    return yardPositions().filter(p=>yardValid(p,rotation,career.buildings,expanded,movingSlot)).map(p=>{
+    if(rotation===undefined || !placementKind) return {clear:'',linked:''};
+    const clear:string[]=[], linked:string[]=[];
+    for(const p of yardPositions()) {
+      if(!yardValid(p,rotation,career.buildings,expanded,movingSlot)) continue;
       const [rawX,rawY]=yardMapPosition(p);
       const x=compact?160+(rawX-160)*.73:rawX, y=compact?rawY+5:rawY;
-      return `M${x-2.3} ${y}l2.3 -1.5 2.3 1.5 -2.3 1.5Z`;
-    }).join('');
-  },[rotation,movingSlot,career.buildings,expanded,compact]);
+      const mark=`M${x-2.3} ${y}l2.3 -1.5 2.3 1.5 -2.3 1.5Z`;
+      if(yardPartnerNeighbor(career.buildings,{kind:placementKind,level:1,slot:movingSlot,rotation,position:p})) linked.push(mark);
+      else clear.push(mark);
+    }
+    return {clear:clear.join(''),linked:linked.join('')};
+  },[rotation,movingSlot,placementKind,career.buildings,expanded,compact]);
   const placementPosition=useRef(placement?.position);
   placementPosition.current=placement?.position;
   const conditions=weather(career);
@@ -518,7 +524,10 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
       if(level(career)<2 && !placing) return null;
       return <><polygon points={points} fill={level(career)>=2?'#b3a579':'#a5b57c'} stroke="#8e855b" strokeWidth="2"/>
         <polygon points={points} fill={level(career)>=2?'url(#farm-gravel)':'url(#farm-grass-texture)'} opacity=".45" pointerEvents="none"/>
-        {placing && <path d={placementDots} fill="#e1f4ad" stroke="#426337" strokeWidth=".5" pointerEvents="none" aria-hidden="true"/>}
+        {placing && <g pointerEvents="none" aria-hidden="true" strokeWidth=".7">
+          <path d={placementDots.clear} fill="#e1f4ad" stroke="#426337"/>
+          <path d={placementDots.linked} fill="#ffda72" stroke="#775328"/>
+        </g>}
         {free && marker && <g role="button" tabIndex={0} aria-label={ft('Build on yard')}
           className="cursor-pointer" onClick={e=>{
             const root=svg.current;
@@ -1369,7 +1378,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               onClick={()=>{setPlacementOptions(v=>!v);setPlacementDesign(false);setPlacementTypesOpen(false);}}>{ft('Options')}</button>
             {placementOptions && !moving && copyPoint && <button className={button} disabled={!canConfirm} onClick={()=>confirm(true)}
               title={ft('Start this building and preview another copy.')}>{ft('Build + copy')}</button>}</div>
-          {placementOptions && <p className="text-xs text-[#536444]">{ft('Green markers show clear building centers. Rotate to update them.')}</p>}
+          {placementOptions && <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs font-bold text-[#536444]">
+            <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rotate-45 bg-[#a2c46b]" aria-hidden="true"/>{ft('Clear spot')}</span>
+            {partner && view.buildings.some(b=>b.kind===partner && b.level>0) &&
+              <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rotate-45 bg-[#d6a23d]" aria-hidden="true"/>{ft('Linked spot')}</span>}
+            <span>{ft('Rotate to update markers.')}</span>
+          </p>}
           {placementOptions && partner && <p role="status"
             className={'rounded-lg p-2 text-sm font-bold '+(route && valid?'bg-[#dce8bc]':'bg-[#e0e8c8]')}>
             {route && valid ? ft(service?'Shared service route · each independent pair saves 1 upkeep coin per day.':'Transfer route linked · saves 1 coin per crate in processing.') :
