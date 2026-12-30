@@ -7871,6 +7871,14 @@ func _open_build_hub() -> void:
 	title.add_theme_font_size_override("font_size",24)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	header.add_child(title)
+	var design := _button("Design")
+	_compact_button(design)
+	design.tooltip_text = "Choose a building type, fittings and finish on the farm."
+	design.disabled = career.level() < 2 or _first_free_build_slot() < 0
+	design.pressed.connect(func() -> void:
+		_choose_tray_building(_recommended_building(),true)
+	)
+	header.add_child(design)
 	var tools := _button("Plans & tools")
 	_compact_button(tools)
 	tools.pressed.connect(func() -> void:
@@ -7952,7 +7960,7 @@ func _close_build_tray() -> void:
 		build_tray.queue_free()
 	build_tray = null
 
-func _choose_tray_building(kind: String) -> void:
+func _choose_tray_building(kind: String, customize: bool = false) -> void:
 	if not is_instance_valid(build_tray) or career.level() < int(Career.BUILDINGS[kind].level):
 		return
 	var slot := _first_free_build_slot()
@@ -7979,7 +7987,18 @@ func _choose_tray_building(kind: String) -> void:
 	_close_build_tray()
 	if overview_active:
 		_toggle_farm_overview()
-	_start_placement(kind,false,-1,slot,plan,point,false,false)
+	_start_placement(kind,false,-1,slot,plan,point,customize,false)
+
+## Change the shell at the current spot. Each type starts with its own fittings.
+func _change_placement_kind(kind: String) -> void:
+	if build_kind.is_empty() or build_moving or kind == build_kind or not Career.BUILDINGS.has(kind):
+		return
+	if career.level() < int(Career.BUILDINGS[kind].level):
+		return
+	var slot := build_slot
+	var point := build_position
+	_end_placement()
+	_start_placement(kind,false,-1,slot,_starter_build_plan(kind),point,true,false)
 
 func _open_build_catalog_hub() -> void:
 	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay):
@@ -9882,7 +9901,29 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	placement_details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	drawer_scroll.add_child(placement_details)
 	if not moving:
-		placement_details.add_child(_catalog_label("Quick designs · or choose your own fittings below"))
+		if yard_layout_draft.is_empty():
+			placement_details.add_child(_catalog_label("Building type"))
+			var types := HFlowContainer.new()
+			types.add_theme_constant_override("h_separation",6)
+			placement_details.add_child(types)
+			var type_group := ButtonGroup.new()
+			for other in ["workshop","irrigation","harvest","silo"]:
+				if career.level() < int(Career.BUILDINGS[other].level):
+					continue
+				var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo"}
+				var type_button := _button(str(short_names[other]))
+				_compact_button(type_button)
+				type_button.toggle_mode = true
+				type_button.button_group = type_group
+				type_button.button_pressed = other == kind
+				type_button.add_theme_stylebox_override("pressed",_style(Color("#edc45e"),10))
+				type_button.add_theme_color_override("font_pressed_color",Color("#203829"))
+				type_button.tooltip_text = "Switch building type and reset fittings"
+				type_button.pressed.connect(_change_placement_kind.bind(str(other)))
+				types.add_child(type_button)
+		var quick_row := HBoxContainer.new()
+		quick_row.add_theme_constant_override("separation",6)
+		placement_details.add_child(quick_row)
 		var suggested: Array = _starter_build_plan(kind).modules
 		for recipe in [{"name":"Basic shell","modules":[]},{"name":"Suggested design","modules":suggested}]:
 			var parts: Array = recipe.modules
@@ -9890,14 +9931,16 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 				continue
 			var cost := career.building_quote(kind,parts)
 			var label := "Basic shell" if parts.is_empty() else str(Career.BUILD_MODULES[kind][parts[0]].name)
-			var choice := _button("%s · %d coins" % [label,cost])
+			var choice := _button("%s · %d" % [label,cost])
+			_compact_button(choice)
+			choice.tooltip_text = "Total cost: %d coins" % cost
 			choice.toggle_mode = true
 			choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			choice.add_theme_stylebox_override("pressed",_style(Color("#edc45e"),12))
 			choice.add_theme_color_override("font_pressed_color",Color("#203829"))
 			if not parts.is_empty():
 				choice.tooltip_text = str(Career.BUILD_MODULES[kind][parts[0]].effect)
-			placement_details.add_child(choice)
+			quick_row.add_child(choice)
 			placement_recipes.append({"parts":parts.duplicate()})
 			placement_recipe_buttons.append(choice)
 			choice.pressed.connect(func() -> void:
