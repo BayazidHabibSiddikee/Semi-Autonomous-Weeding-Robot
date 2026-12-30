@@ -2294,6 +2294,8 @@ func _create_hud() -> void:
 			if index >= 0 and str(career.buildings[index].kind) == "workshop":
 				if building_design_button.text.begins_with("Batches"):
 					_open_workshop_batches()
+				elif building_design_button.text == "Make product":
+					_open_blend_workshop()
 				elif building_design_button.text.begins_with("Make again"):
 					_repeat_workshop_product()
 				else:
@@ -5894,10 +5896,17 @@ func _update_hud(note: String = "") -> void:
 				building_manage_button.visible = true
 			elif not pending and kind == "workshop" and current > 0:
 				var batches: int = career.blend_jobs.size() + career.blend_lots.size()
+				var finished: int = career.ready_blend_batches() + career.blend_lots.size()
+				var buyer := _workshop_buyer_batch() if finished > 0 else {}
 				action.text = "Make product"
 				building_design_button.text = "Batches · %d" % batches if batches > 0 else "Fittings"
 				building_design_button.tooltip_text = "Collect, sell or deliver products" if batches > 0 else "Customize workshop fittings and paint"
-				if batches == 0 and _workshop_repeat_available():
+				if finished > 0:
+					action.text = "Deliver buyer · +%d" % int(career.blend_request_sale(buyer.lot).net) if not buyer.is_empty() else "Sell finished · %d" % finished
+					building_design_button.text = "Make product"
+					building_design_button.tooltip_text = "Open the product designer"
+					message.text = "%d finished batch(es) · Open the designer for storage and individual sales." % finished
+				elif batches == 0 and _workshop_repeat_available():
 					var product: Dictionary = career.product_showcase[0]
 					var quote := career.blend_quote(product.mix,str(product.pack),str(product.process))
 					building_design_button.text = "Make again · %d" % int(quote.fee)
@@ -6208,7 +6217,10 @@ func _act(single_plot: bool = false) -> void:
 				career.save_game()
 				_refresh(note)
 		elif can_use_building and kind == "workshop":
-			_open_blend_workshop()
+			if career.ready_blend_batches() > 0 or not career.blend_lots.is_empty():
+				_sell_from_workshop()
+			else:
+				_open_blend_workshop()
 		elif int(building.get("days_left",0)) > 0:
 			_open_project_detail(selected_building_slot)
 		elif can_use_building and _building_upgrade_ready(index):
