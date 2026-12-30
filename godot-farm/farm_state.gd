@@ -117,7 +117,7 @@ var delivery_next_day := 1
 var assembly: Array = []
 const DEFAULT_PROGRAM := ["drive","scan","stop"]
 const SCAN_BLOCKS := ["scan","vision","lidar"]
-const BLOCKS := ["drive","scan","vision","lidar","wait","work","stop"]
+const BLOCKS := ["drive","scan","vision","lidar","wait","dry","work","stop"]
 var controller := "steady"
 var program: Array = DEFAULT_PROGRAM.duplicate()
 const MAX_DESIGNS := 12
@@ -855,6 +855,8 @@ func advance_day() -> String:
 	var note := "Day advanced. Expenses: %d coins%s." % [upkeep, " (unpaid balance added)" if paid < upkeep else ""]
 	if int(rover_shift.count) > 0:
 		note += " Rovers worked %d plot(s) · %d fuel coins." % [rover_shift.count,rover_shift.fuel]
+	if int(rover_shift.get("paused",0)) > 0:
+		note += " %d rover(s) paused for rain." % int(rover_shift.paused)
 	if int(rover_shift.blocked) > 0:
 		note += " %d rover(s) could not scan in this weather." % rover_shift.blocked
 	note += " Crop delivery expired." if expired else ""
@@ -875,6 +877,7 @@ func _run_rover_shift() -> Dictionary:
 	var count := 0
 	var fuel := 0
 	var blocked := 0
+	var paused := 0
 	for id in fleet_ids:
 		var snapshot: Dictionary = fleet_snapshots.get(str(id),{})
 		var blocks: Array = snapshot.get("program",[])
@@ -885,6 +888,13 @@ func _run_rover_shift() -> Dictionary:
 		for part in parts:
 			if part.category == "tool":
 				tools.append(int(part.choice))
+		if blocks.has("dry") and weather_for_day(day) == RAIN:
+			var jobs := ["water","harvest","plant"]
+			for tool in tools:
+				if tool >= 0 and tool < jobs.size() and not targets[jobs[tool]].is_empty():
+					paused += 1
+					break
+			continue
 		if program_sensor(parts,blocks,weather_for_day(day)).is_empty():
 			var jobs := ["water","harvest","plant"]
 			for tool in tools:
@@ -920,7 +930,7 @@ func _run_rover_shift() -> Dictionary:
 				worked += 1
 			count += worked
 			fuel += paid_fuel
-	return {"count":count,"fuel":fuel,"blocked":blocked}
+	return {"count":count,"fuel":fuel,"blocked":blocked,"paused":paused}
 
 func harvest_amount(index: int) -> int:
 	return plot_yield(index) + int(building_level("harvest") >= 3) + maxi(0,building_count("harvest")-1) + mini(3,module_count(["tank","conveyor"]))
@@ -3487,10 +3497,14 @@ func program_is_valid(blocks: Array) -> bool:
 			if first_scan < 0:
 				first_scan = index
 			last_scan = index
-	if blocks.back() != "stop" or blocks.count("stop") != 1 or blocks.count("work") > 1:
+	if blocks.back() != "stop" or blocks.count("stop") != 1 or blocks.count("work") > 1 or blocks.count("dry") > 1:
 		return false
 	if first_scan < 0 or blocks.find("drive") >= first_scan:
 		return false
+	if blocks.has("dry"):
+		var guard := blocks.find("dry")
+		if guard <= last_scan or (blocks.has("work") and guard >= blocks.find("work")):
+			return false
 	if blocks.has("work"):
 		return last_scan < blocks.find("work")
 	return true

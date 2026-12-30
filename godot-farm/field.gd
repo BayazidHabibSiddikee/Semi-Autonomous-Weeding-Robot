@@ -18621,7 +18621,7 @@ func _fill_move_controls() -> void:
 	if not quick_notice.is_empty():
 		workshop_controls.add_child(_catalog_label(quick_notice))
 
-const BLOCK_LABELS := {"drive":"Drive 3.5 m","scan":"Auto scan","vision":"Camera color scan","lidar":"Lidar range scan","wait":"Wait 0.6 s","work":"Use farm tool","stop":"Stop"}
+const BLOCK_LABELS := {"drive":"Drive 3.5 m","scan":"Auto scan","vision":"Camera color scan","lidar":"Lidar range scan","wait":"Wait 0.6 s","dry":"Only work when dry","work":"Use farm tool","stop":"Stop"}
 
 func _save_program() -> void:
 	# Keep controller focus on the same setting when the editor redraws.
@@ -18650,6 +18650,8 @@ func _behavior_preset() -> String:
 	timing.erase("work")
 	var normalized: Array = []
 	for block in timing:
+		if block == "dry":
+			continue
 		var step := "scan" if block in Career.SCAN_BLOCKS else str(block)
 		if step == "scan" and not normalized.is_empty() and normalized.back() == "scan":
 			continue
@@ -18686,6 +18688,7 @@ func _set_behavior_preset(preset: String) -> void:
 	if _behavior_preset() == preset:
 		return
 	var daily := career.program.has("work")
+	var dry_only := career.program.has("dry")
 	var scans: Array = []
 	for block in career.program:
 		if block in Career.SCAN_BLOCKS:
@@ -18696,6 +18699,8 @@ func _set_behavior_preset(preset: String) -> void:
 	next.append_array(scans)
 	if preset == "pause":
 		next.append("wait")
+	if dry_only:
+		next.append("dry")
 	if daily:
 		next.append("work")
 	next.append("stop")
@@ -18703,6 +18708,17 @@ func _set_behavior_preset(preset: String) -> void:
 		return
 	career.program = next
 	_save_program()
+
+## A rain guard pauses work without changing the fitted hardware.
+func _set_rain_guard(enabled: bool) -> void:
+	var next := career.program.duplicate()
+	next.erase("dry")
+	if enabled:
+		var index := next.find("work") if next.has("work") else next.size()-1
+		next.insert(index,"dry")
+	if next.size() <= 6 and career.program_is_valid(next) and next != career.program:
+		career.program = next
+		_save_program()
 
 func _set_scan_mode(mode: String) -> void:
 	var first := -1
@@ -18798,6 +18814,15 @@ func _fill_simple_behavior() -> void:
 		var scan_status := _catalog_label("Today · " + status)
 		scan_status.add_theme_color_override("font_color",Color("#365c38") if usable else Color("#8b4b27"))
 		workshop_controls.add_child(scan_status)
+	var rain_guard := CheckButton.new()
+	rain_guard.name = "Behavior_RainGuard"
+	rain_guard.text = "Pause work in rain"
+	rain_guard.button_pressed = career.program.has("dry")
+	rain_guard.disabled = not rain_guard.button_pressed and career.program.size() >= 6
+	rain_guard.add_theme_color_override("font_color",Color("#203829"))
+	rain_guard.toggled.connect(_set_rain_guard)
+	workshop_controls.add_child(rain_guard)
+	workshop_controls.add_child(_catalog_label("Rain stops the tool before work; the rover can work again in dry weather." if rain_guard.button_pressed else "Enable to keep the tool idle on rainy days."))
 	workshop_controls.add_child(_catalog_label("Travel speed"))
 	var speeds := HBoxContainer.new()
 	workshop_controls.add_child(speeds)
@@ -18942,7 +18967,7 @@ func _fill_program_editor() -> void:
 		row.add_child(remove)
 	var add_row := HFlowContainer.new()
 	workshop_controls.add_child(add_row)
-	for block in ["drive","scan","vision","lidar","wait","work"]:
+	for block in ["drive","scan","vision","lidar","wait","dry","work"]:
 		var add := _button("+ " + str(BLOCK_LABELS[block]))
 		add.disabled = program_draft.size() >= 6
 		add.pressed.connect(func() -> void:
@@ -19886,6 +19911,13 @@ func _run_field_program(delta: float, instant: bool = false) -> bool:
 				message.text = field_scan_reading
 		elif block == "wait" and not instant:
 			message.text = "Rover paused before using its tool."
+		elif block == "dry" and career.weather_for_day(career.day) == Career.RAIN:
+			work_done = true
+			work_skipped += 1
+			work_skip_reason = "Rain guard paused the tool."
+			if not instant:
+				message.text = work_skip_reason
+			return true
 		elif block == "work":
 			_commit_farm_work(not instant)
 		field_pc += 1
@@ -20196,17 +20228,22 @@ func _physics_process(delta: float) -> void:
 				var force := _rover_motor_force(speed,target,rover_body.mass,drive_profile,soil_moisture,delta)
 				rover_body.apply_central_force(Vector3.RIGHT * force)
 				advance = rover_body.position.x-step_start_x >= 3.5
-			"scan","vision","lidar","wait","work","stop":
+			"scan","vision","lidar","wait","dry","work","stop":
 				var velocity := rover_body.linear_velocity
 				velocity.x = move_toward(velocity.x,0.0,delta*6.0)
 				rover_body.linear_velocity = velocity
+				if block == "dry" and career.weather_for_day(career.day) == Career.RAIN:
+					sensor_report = "Rain guard: tool paused."
+					message.text = sensor_report
+					finished = true
 				if block in Career.SCAN_BLOCKS and run_step_elapsed <= delta*1.5:
 					var offset := target_marker.position-rover_body.position
 					var target := Vector2(offset.x,offset.z)
 					var sensor := career.sensor_for(career.assembly,block)
 					var observation := {"found":false,"label":"Required sensor is not fitted."}
 					if sensor != "none":
-						observation = Sensors.lidar_observation(target) if sensor == "lidar" else Sensors.camera_observation(target)
+						var clarity := Sensors.visibility(career.weather_for_day(career.day),sensor == "lidar")
+						observation = Sensors.lidar_observation(target,clarity) if sensor == "lidar" else Sensors.camera_observation(target,clarity)
 					if bool(observation.found) or not detected:
 						sensor_report = str(observation.label)
 					detected = detected or bool(observation.found)
