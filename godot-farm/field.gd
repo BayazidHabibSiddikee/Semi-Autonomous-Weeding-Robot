@@ -3251,7 +3251,7 @@ func _refresh_blend_draft(crop: int = -1, adding: bool = true) -> void:
 		scroll.scroll_vertical = previous
 
 func _add_blend_ingredients(compact: bool = false) -> void:
-	overlay_body.add_child(_catalog_label("Ingredients · tap + or −" if compact else "Ingredients · 2 crops for a blend, or 1 for milling"))
+	overlay_body.add_child(_catalog_label("Ingredients · %d/%d crates" % [_blend_draft_units(),Career.MAX_BLEND_UNITS] if compact else "Ingredients · 2 crops for a blend, or 1 for milling"))
 	var cards: Container = HBoxContainer.new() if compact or not portrait else VBoxContainer.new()
 	cards.add_theme_constant_override("separation",6)
 	overlay_body.add_child(cards)
@@ -3517,7 +3517,7 @@ func _fill_blend_workshop() -> void:
 	if is_instance_valid(overlay):
 		var simple := not (blend_design_open or blend_choices_open or blend_library_open or blend_batches_open)
 		overlay.anchor_top = 0.07 if simple else (0.16 if blend_choices_open else 0.12)
-		overlay.anchor_bottom = 0.79 if simple else (0.82 if blend_choices_open else 0.90)
+		overlay.anchor_bottom = (0.90 if portrait else 0.88) if simple else (0.82 if blend_choices_open else 0.90)
 	_clear(overlay_body)
 	if is_instance_valid(blend_footer):
 		_clear(blend_footer)
@@ -3651,30 +3651,22 @@ func _fill_blend_workshop() -> void:
 			preview.add_child(preview_text)
 		if not blend_choices_open:
 			if not blend_design_open:
-				# Start with a recipe or open the ingredient controls.
-				_add_quick_blend_ideas()
-				var ingredients_toggle := _button("Hide ingredients" if blend_mix_open else "Edit ingredients")
-				ingredients_toggle.pressed.connect(func() -> void:
-					blend_mix_open = not blend_mix_open
-					_fill_blend_workshop()
-				)
-				overlay_body.add_child(ingredients_toggle)
-				if blend_mix_open:
-					_add_blend_ingredients(true)
-					var types := 0
-					for amount in blend_draft_mix:
-						if int(amount) > 0:
-							types += 1
-					if _blend_draft_units() < 2:
-						overlay_body.add_child(_catalog_label("Add at least two crates to make a product."))
-					elif types == 1 and blend_draft_process == "fresh":
-						var mill := _button("Mill this crop instead")
-						mill.pressed.connect(func() -> void:
-							blend_draft_process = "dried"
-							_refresh_blend_draft()
-						)
-						overlay_body.add_child(mill)
-						overlay_body.add_child(_catalog_label("Fresh blends need two crop types. You can also add another crop."))
+				# Ingredients are the primary controls. Recipes remain available in Ideas.
+				_add_blend_ingredients(true)
+				var types := 0
+				for amount in blend_draft_mix:
+					if int(amount) > 0:
+						types += 1
+				if _blend_draft_units() < 2:
+					overlay_body.add_child(_catalog_label("Add at least two crates to make a product."))
+				elif types == 1 and blend_draft_process == "fresh":
+					var mill := _button("Mill this crop instead")
+					mill.pressed.connect(func() -> void:
+						blend_draft_process = "dried"
+						_refresh_blend_draft()
+					)
+					overlay_body.add_child(mill)
+					overlay_body.add_child(_catalog_label("Fresh blends need two crop types. You can also add another crop."))
 				var suggested: Array = career.suggest_blend_mix(blend_draft_pack,blend_draft_process,false)
 				if not suggested.is_empty() and suggested != blend_draft_mix:
 					var suggest := _button("Suggest a mix")
@@ -3774,7 +3766,7 @@ func _fill_blend_workshop() -> void:
 			var gain := int(quote.extra_value)
 			if is_instance_valid(blend_footer):
 				blend_footer.add_child(_catalog_label("%d crates · Cost %d · Sale ~%d · %ds" % [int(quote.units),int(quote.fee),int(quote.sale.net),int(quote.seconds)]))
-				blend_footer.add_child(_catalog_label("After cost vs raw: %s%d coins" % ["+" if gain >= 0 else "−",absi(gain)]))
+			blend_footer.add_child(_catalog_label("Vs selling crops: %s%d coins after costs" % ["+" if gain >= 0 else "−",absi(gain)]))
 			var timing := "Production · %d sec" % int(quote.seconds)
 			if int(quote.pack_discount) > 0:
 				timing += " · Packing saves %d coins" % int(quote.pack_discount)
