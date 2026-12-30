@@ -454,6 +454,7 @@ var build_quick_row: HBoxContainer
 var build_quick_choices: Array[Dictionary] = []
 var build_quick_buttons: Array[Button] = []
 var tray_mobile_content: Container
+var tray_fitting := ""
 var rover_from_studio := false
 var blend_from_studio := false
 var quick_contract_id := "water_basic"
@@ -9208,6 +9209,7 @@ func _open_build_hub(designs: bool = false) -> void:
 	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay) or is_instance_valid(build_tray):
 		return
 	tray_build_choice = ""
+	tray_fitting = ""
 	if selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots():
 		# Keep the marked spot above the tray on narrow screens.
 		var world := _yard_world(_selected_yard_point())
@@ -9391,6 +9393,11 @@ func _tray_build_site(kind: String) -> Dictionary:
 		return {}
 	return {"slot":slot,"point":point}
 
+## Mobile tray choices are explicit: the basic structure has no paid fittings.
+func _tray_selected_plan(kind: String) -> Dictionary:
+	var parts: Array = [tray_fitting] if not tray_fitting.is_empty() and Career.BUILD_MODULES[kind].has(tray_fitting) else []
+	return {"kind":kind,"modules":parts,"paint":"original","rotation":0}
+
 ## Show the selected design at a clear yard position before placement begins.
 func _update_tray_build_preview(reveal: bool = false) -> void:
 	_clear_tray_build_preview()
@@ -9401,7 +9408,7 @@ func _update_tray_build_preview(reveal: bool = false) -> void:
 	if site.is_empty():
 		return
 	var point: Vector2 = site.point
-	var plan := _starter_build_plan(kind)
+	var plan := _tray_selected_plan(kind)
 	tray_preview_model = Buildings.create(kind,str(plan.paint))
 	_add_build_fittings(tray_preview_model,{"kind":kind,"modules":plan.modules})
 	tray_preview_model.position = _yard_world(point)+Vector3.UP*0.025
@@ -9431,7 +9438,7 @@ func _place_tray_preview(kind: String, content: Container) -> void:
 	var site := _tray_build_site(kind)
 	if site.is_empty():
 		return
-	var plan := _starter_build_plan(kind)
+	var plan := _tray_selected_plan(kind)
 	var point: Vector2 = site.point
 	var note: String = career.place_building(kind,int(site.slot),0,false,-1,plan.modules,str(plan.paint),point)
 	if not note.ends_with("started. It will finish automatically."):
@@ -9481,7 +9488,8 @@ func _fill_mobile_build_choices(content: Container) -> void:
 		tabs.add_child(pick)
 	var kind := tray_build_choice
 	var spec: Dictionary = Career.BUILDINGS[kind]
-	var cost := career.building_quote(kind,_starter_build_plan(kind).modules)
+	var plan := _tray_selected_plan(kind)
+	var cost := career.building_quote(kind,plan.modules)
 	var preview := HBoxContainer.new()
 	preview.add_theme_constant_override("separation",10)
 	content.add_child(preview)
@@ -9497,9 +9505,28 @@ func _fill_mobile_build_choices(content: Container) -> void:
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	preview.add_child(info)
 	info.add_child(_catalog_label(str(spec.name)))
-	var description := _catalog_label(str(spec.effect))
+	var description := _catalog_label(str(Career.BUILD_MODULES[kind][tray_fitting].effect) if not tray_fitting.is_empty() else str(spec.effect))
 	description.add_theme_font_size_override("font_size",16)
 	info.add_child(description)
+	var fittings := HBoxContainer.new()
+	fittings.add_theme_constant_override("separation",4)
+	content.add_child(fittings)
+	var options: Array = [""]
+	options.append_array(Career.BUILD_MODULES[kind].keys())
+	for fitting in options:
+		var label := "Basic" if str(fitting).is_empty() else str(Career.BUILD_MODULES[kind][fitting].name)
+		var choice := _button(label)
+		_compact_button(choice)
+		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		choice.add_theme_font_size_override("font_size",14)
+		if str(fitting) == tray_fitting:
+			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+		choice.pressed.connect(func() -> void:
+			tray_fitting = str(fitting)
+			_update_tray_build_preview()
+			_fill_mobile_build_choices.call_deferred(content)
+		)
+		fittings.add_child(choice)
 	var gesture := _catalog_label("Place here or tap ground to adjust." if next_kind.is_empty() else "Place here or tap ground to adjust · More at level %d" % int(Career.BUILDINGS[next_kind].level))
 	gesture.add_theme_font_size_override("font_size",14)
 	content.add_child(gesture)
@@ -9514,7 +9541,7 @@ func _fill_mobile_build_choices(content: Container) -> void:
 	var edit := _button("Adjust / customize")
 	_compact_button(edit)
 	edit.disabled = _tray_build_site(kind).is_empty()
-	edit.pressed.connect(_choose_tray_building.bind(kind,true))
+	edit.pressed.connect(_choose_tray_building.bind(kind,true,plan))
 	actions.add_child(edit)
 	if career.coins < cost:
 		content.add_child(_catalog_label("Need %d more coins." % (cost-career.coins)))
@@ -9525,6 +9552,7 @@ func _select_mobile_build_choice(kind: String, content: Container) -> void:
 	if kind == tray_build_choice or not is_instance_valid(content):
 		return
 	tray_build_choice = kind
+	tray_fitting = ""
 	_update_tray_build_preview()
 	_fill_mobile_build_choices.call_deferred(content)
 
@@ -9900,7 +9928,7 @@ func _choose_tray_building(kind: String, customize: bool = false, saved: Diction
 		var linked: Variant = career.linked_yard_position(kind,rotation,-1,point)
 		if linked is Vector2:
 			point = linked
-	var plan := saved if not saved.is_empty() else _starter_build_plan(kind)
+	var plan := saved if not saved.is_empty() else (_tray_selected_plan(kind) if tray_can_place and kind == tray_build_choice else _starter_build_plan(kind))
 	_close_build_tray()
 	if overview_active:
 		_toggle_farm_overview()
