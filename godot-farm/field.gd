@@ -6153,7 +6153,7 @@ func _update_hud_details() -> void:
 	var notice := Time.get_ticks_msec() < hud_notice_until
 	var beginner := career.level() == 1 and not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
 	if is_instance_valid(reset_view_button):
-		reset_view_button.visible = not portrait and not overview_active and selected_yard_slot < 0 and selected_building_slot < 0
+		reset_view_button.visible = not portrait and not beginner and not overview_active and selected_yard_slot < 0 and selected_building_slot < 0
 	message.visible = overview_active or hud_details_open or contextual or notice or (beginner and _lesson_matches_plot(career.plots[selected]))
 	hud_details_button.visible = not portrait and not overview_active and not contextual and not beginner
 	hud_details_button.text = "Less" if hud_details_open else "Info"
@@ -7484,6 +7484,16 @@ func _act(single_plot: bool = false) -> void:
 	if driving:
 		return
 	if is_instance_valid(overlay):
+		return
+	# The first-harvest action follows the guide even if the camera was panned
+	# away or a different plot was selected earlier.
+	var guide := _first_harvest_plot()
+	if not single_plot and guide >= 0 and selected_yard_slot < 0 and selected_building_slot < 0 and rover_target_id == 0 and upgrade_preview_slot < 0 and not layout_editing and not plot_group_mode and build_kind.is_empty():
+		if career.plots[guide] == "empty":
+			_select_plot(guide)
+			_act(true)
+		else:
+			_tap_plot(guide)
 		return
 	if rover_target_id > 0:
 		_confirm_rover_target()
@@ -9008,6 +9018,11 @@ func _update_plot_quick_button() -> void:
 	var guide_available := guide >= 0 and is_instance_valid(camera) and not driving and not farm_working and pending_hint.is_empty() and not is_instance_valid(overlay) and not is_instance_valid(build_tray) and build_kind.is_empty() and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not layout_editing
 	if is_instance_valid(harvest_guide_label):
 		harvest_guide_label.visible = true
+	# When the guide is already selected, its world sign is enough. The
+	# action card supplies the large button without a duplicate floating one.
+	if guide_available and guide == selected:
+		plot_quick_button.hide()
+		return
 	if guide_available:
 		var point: Vector3 = PLOT_POS[guide] + Vector3.UP*0.68
 		var screen := camera.unproject_position(point)
