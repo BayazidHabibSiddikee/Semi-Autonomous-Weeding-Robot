@@ -4689,12 +4689,35 @@ func _fill_simple_product() -> void:
 	var info := VBoxContainer.new()
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	preview.add_child(info)
-	var product_title := _catalog_label(blend_draft_name if not blend_draft_name.is_empty() else "New product")
-	product_title.add_theme_font_size_override("font_size",20)
+	# Naming is part of making a product. Keep it beside the live jar so a
+	# player can create a named recipe without opening the settings screen.
+	var product_title := LineEdit.new()
+	product_title.text = blend_draft_name
+	product_title.placeholder_text = "Name your product"
+	product_title.accessibility_name = "Product name"
+	product_title.tooltip_text = "Tap to name your product"
+	product_title.max_length = 24
+	product_title.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
+	product_title.add_theme_color_override("font_color",Color("#203829"))
+	product_title.text_changed.connect(func(value: String) -> void:
+		blend_draft_name = value
+		blend_name_custom = not value.strip_edges().is_empty()
+		(jar.get_node("ProductName") as Label).text = _jar_name(value,blend_draft_pack == "branded")
+	)
 	info.add_child(product_title)
 	var ingredients := _catalog_label("%d crates · %s · %s jar" % [_blend_draft_units(),"Mill / dry" if blend_draft_process == "dried" else "Fresh blend","Branded" if blend_draft_pack == "branded" else "Standard"])
 	info.add_child(ingredients)
 	_add_blend_composition(info)
+	var product_quote := _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process)
+	if not product_quote.is_empty():
+		var gain := int(product_quote.extra_value)
+		var buyer_match := career.matches_blend_request({"mix":blend_draft_mix,"pack":blend_draft_pack})
+		var sale: Dictionary = career.blend_request_sale(product_quote) if buyer_match else product_quote.sale
+		if buyer_match:
+			gain += int(sale.net)+int(sale.repayment)-int(product_quote.sale.net)-int(product_quote.sale.repayment)
+		var value := _catalog_label("%s ~%d · %s%d vs raw" % ["Buyer" if buyer_match else "Sale",int(sale.net),"+" if gain >= 0 else "−",absi(gain)])
+		value.add_theme_color_override("font_color",Color("#365c38") if gain >= 0 else Color("#a54832"))
+		info.add_child(value)
 	_add_blend_ingredients(true)
 	if _blend_draft_units() >= 2 and _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty():
 		overlay_body.add_child(_catalog_label("Add a second crop type or open Finish & label to choose Mill / dry."))
@@ -4710,7 +4733,14 @@ func _fill_simple_product() -> void:
 	)
 	options.add_child(finish)
 	if blend_quick_finish_open:
-		_add_product_name_editor(jar)
+		var save := _button("Update recipe" if _saved_blend_index(blend_draft_name) >= 0 else "Save recipe")
+		save.disabled = blend_draft_name.strip_edges().is_empty() or product_quote.is_empty()
+		save.pressed.connect(_save_blend_design)
+		options.add_child(save)
+		product_title.text_changed.connect(func(value: String) -> void:
+			save.text = "Update recipe" if _saved_blend_index(value) >= 0 else "Save recipe"
+			save.disabled = value.strip_edges().is_empty() or product_quote.is_empty()
+		)
 		_add_quick_blend_finish()
 		var advanced := _button("More settings")
 		advanced.pressed.connect(func() -> void:
@@ -4771,10 +4801,10 @@ func _fill_simple_product() -> void:
 		var buyer_match := career.matches_blend_request({"mix":blend_draft_mix,"pack":blend_draft_pack})
 		if buyer_match:
 			sale = int(career.blend_delivery_quote(quote,blend_run_count).net)
-		blend_footer.add_child(_catalog_label("%s ~%d coins · %ds per batch" % ["Buyer delivery" if buyer_match else "Sale",sale,int(quote.seconds)]))
-		if not blend_quick_finish_open:
-			var gain := int(quote.extra_value)
-			blend_footer.add_child(_catalog_label("%s%d coins per batch vs raw crops" % ["+" if gain >= 0 else "−",absi(gain)]))
+		if blend_quick_finish_open and blend_run_count > 1:
+			blend_footer.add_child(_catalog_label("%s ~%d coins · %ds per batch" % ["Buyer delivery" if buyer_match else "Sale",sale,int(quote.seconds)]))
+		else:
+			blend_footer.add_child(_catalog_label("Ready in %ds" % int(quote.seconds)))
 		make.text = "Make %s · %d coins" % ["product" if blend_run_count == 1 else "%d batches" % blend_run_count,int(quote.fee)*blend_run_count]
 		make.pressed.connect(_make_blend)
 	blend_footer.add_child(make)
@@ -4804,31 +4834,6 @@ func _add_simple_product_sale() -> void:
 		_fill_blend_workshop()
 	)
 	overlay_body.add_child(button)
-
-## Naming and saving are optional; making a product also saves its recipe.
-func _add_product_name_editor(jar: Control) -> void:
-	var row := HBoxContainer.new()
-	overlay_body.add_child(row)
-	var name_edit := LineEdit.new()
-	name_edit.text = blend_draft_name
-	name_edit.placeholder_text = "Name your product"
-	name_edit.max_length = 24
-	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	name_edit.add_theme_color_override("font_color",Color("#203829"))
-	name_edit.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
-	row.add_child(name_edit)
-	var save := _button("Update" if _saved_blend_index(blend_draft_name) >= 0 else "Save")
-	_compact_button(save)
-	save.disabled = blend_draft_name.strip_edges().is_empty() or _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty()
-	save.pressed.connect(_save_blend_design)
-	row.add_child(save)
-	name_edit.text_changed.connect(func(value: String) -> void:
-		blend_draft_name = value
-		blend_name_custom = true
-		(jar.get_node("ProductName") as Label).text = _jar_name(value,blend_draft_pack == "branded")
-		save.text = "Update" if _saved_blend_index(value) >= 0 else "Save"
-		save.disabled = value.strip_edges().is_empty() or _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty()
-	)
 
 ## Show what today's market rewards while the player edits the product.
 ## Suggestions preserve batch size, processing and packaging until tapped.
