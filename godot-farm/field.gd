@@ -167,6 +167,7 @@ var seedling_meshes: Array[ArrayMesh] = []
 var wet_furrow: ArrayMesh
 var crop_small_meshes: Array[ArrayMesh] = []
 var crop_ripe_meshes: Array[ArrayMesh] = []
+var crop_maturing_meshes: Array[ArrayMesh] = []
 var hud := CanvasLayer.new()
 var plot_quick_button: Button
 var harvest_guide_label: Label3D
@@ -757,6 +758,15 @@ func _ready() -> void:
 	wet_furrow = _make_wet_furrow()
 	crop_small_meshes = [crop_small,Models.bean_mesh(false),Models.rice_mesh(false)]
 	crop_ripe_meshes = [crop_ripe,Models.bean_mesh(true),Models.rice_mesh(true)]
+	for crop in range(crop_ripe_meshes.size()):
+		# Share the ripe geometry with a green fruit or grain finish while it
+		# matures. Each plot still uses one MultiMesh for all its plants.
+		var immature := crop_ripe_meshes[crop].duplicate() as ArrayMesh
+		var pigments := ["#789442","#759741","#899747"]
+		immature.surface_set_material(immature.get_surface_count()-1,Models.material(Color(pigments[crop]),0.82))
+		if crop == 2:
+			immature.surface_set_material(0,crop_small_meshes[crop].surface_get_material(0))
+		crop_maturing_meshes.append(immature)
 	add_child(plots_root)
 	add_child(plot_selection_root)
 	add_child(rover_root)
@@ -2086,7 +2096,7 @@ func _draw_plots() -> void:
 				var instance := MultiMeshInstance3D.new()
 				instance.multimesh = multi
 				plots_root.add_child(instance)
-				crop_motion_entries.append({"mesh":multi,"rest":rest,"crop":crop,"position":at,
+				crop_motion_entries.append({"mesh":multi,"rest":rest,"crop":crop,"position":at,"maturing":false,
 					"watered":state == "watered","growth_days":int(career.crop_rule(crop).days),"growth_left":int(career.growth_left[i]),
 					"angle":0.0,"velocity":0.0})
 			if state == "watered":
@@ -6477,11 +6487,15 @@ func _update_crop_motion(delta: float) -> void:
 		entry.velocity = (float(entry.velocity) - rate * impulse * h) * decay
 		var tilt := Basis(axis,angle)
 		var growth_scale := 1.0
-		if career.live_days and bool(entry.watered):
-			var days := maxi(1,int(entry.growth_days))
-			var progress := clampf((days-int(entry.growth_left)+career.day_elapsed/Career.LIVE_DAY_SECONDS)/days,0.0,1.0)
-			growth_scale += 0.47*progress
+		var days := maxi(1,int(entry.growth_days))
+		var progress := clampf((days-int(entry.growth_left)+(career.day_elapsed/Career.LIVE_DAY_SECONDS if career.live_days else 0.0))/days,0.0,1.0)
+		var maturing := bool(entry.watered) and progress >= 0.5
 		var mesh: MultiMesh = entry.mesh
+		if maturing != bool(entry.maturing):
+			entry.maturing = maturing
+			mesh.mesh = crop_maturing_meshes[int(entry.crop)] if maturing else crop_small_meshes[int(entry.crop)]
+		if career.live_days and bool(entry.watered):
+			growth_scale += 0.47*progress
 		var rest: Array = entry.rest
 		for i in range(rest.size()):
 			var base: Transform3D = rest[i]
