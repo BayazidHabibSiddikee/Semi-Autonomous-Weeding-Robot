@@ -6083,7 +6083,7 @@ func _update_hud(note: String = "") -> void:
 	var crop_label := " · " + str(Career.CROP_NAMES[int(career.plot_crops[selected])]) if state in ["planted","watered","ripe"] else ""
 	instruction.text = "Plot %d  •  %s%s" % [selected+1,state.capitalize(),crop_label]
 	if career.level() >= 2:
-		instruction.text = "Plot %d · %s ha · %s" % [selected+1,String.num(float(career.plot_yield(selected))*0.25,2),state.capitalize()]
+		instruction.text = "Plot %d · %s" % [selected+1,state.capitalize()]
 	if is_instance_valid(harvest_progress):
 		var first_harvest := show_lesson and career.level() == 1 and career.lesson_step < 5 and not layout_editing and not plot_group_mode
 		harvest_progress.visible = first_harvest
@@ -7607,7 +7607,7 @@ func _select_world_point(point_in_view: Vector2) -> void:
 		return
 	if plot_group_mode:
 		return
-	if career.level() >= 2 and career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
+	if career.level() >= 2 and _first_free_build_slot() < 0 and career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
 		var expand_at := _yard_expand_sign_position()
 		if not camera.is_position_behind(expand_at) and camera.unproject_position(expand_at).distance_to(point_in_view) <= 32.0:
 			_open_yard_expansion()
@@ -7796,7 +7796,9 @@ func _update_plot_quick_button() -> void:
 	if not is_instance_valid(plot_quick_button):
 		return
 	# Touch uses the action card; keep the selected plot unobstructed.
-	if is_instance_valid(build_tray) or path_active or decor_active or portrait or plot_group_mode or career.level() == 1:
+	# Suggested tasks already have a primary action in the card. Show a
+	# floating shortcut only after the player deliberately selects a plot.
+	if not manual_plot_selection or is_instance_valid(build_tray) or path_active or decor_active or portrait or plot_group_mode or career.level() == 1:
 		plot_quick_button.hide()
 		return
 	var available := not layout_editing and plot_quick_requested and is_instance_valid(camera) and not driving and not farm_working and pending_hint.is_empty() and not is_instance_valid(overlay) and build_kind.is_empty() and selected_yard_slot < 0 and selected_building_slot < 0 and selected >= 0 and selected < career.plots.size()
@@ -8229,7 +8231,8 @@ func _draw_buildings() -> void:
 			var at: Vector3 = BUILD_POS[slot]
 			if not career.yard_position_valid(Vector2(at.x,at.z),0):
 				continue
-			# Keep the corner stakes, but let player paving show through.
+			# Mark the next clear spot. The rest of the yard stays readable
+			# as open ground and remains selectable.
 			_yard_marker(yard_markers_root,at,"available",false)
 			var label := Label3D.new()
 			label.text = "+"
@@ -8241,7 +8244,8 @@ func _draw_buildings() -> void:
 			label.outline_modulate = Color("#34432d")
 			label.position = at + Vector3.UP*0.18
 			yard_markers_root.add_child(label)
-		if career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
+			break
+		if _first_free_build_slot() < 0 and career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
 			var expand_sign := Label3D.new()
 			expand_sign.text = "Expand yard"
 			expand_sign.font_size = 26
