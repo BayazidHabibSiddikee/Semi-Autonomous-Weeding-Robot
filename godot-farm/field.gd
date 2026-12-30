@@ -16165,6 +16165,15 @@ func _snap_position(slot: Vector2i) -> Vector3:
 		height = 0.32
 	return Vector3((slot.x-2)*0.28,height,(slot.y-1)*0.28)
 
+## Finished machines can be edited directly from their 3D preview.
+func _can_pick_finished_rover_part() -> bool:
+	if not quick_builder or not guided or quick_hub or quick_rover_picker or quick_customizing or quick_sale or quick_extra_tools or quick_duplicate_mode or quick_contracts or program_editing or not career.ready_rover():
+		return false
+	for part in career.assembly:
+		if part.category == "tool":
+			return true
+	return false
+
 func _preview_input(event: InputEvent, picture: TextureRect) -> void:
 	# Godot also emits mouse events for touch by default. Drag to turn the
 	# model; a short tap uses the selected socket action.
@@ -16203,6 +16212,17 @@ func _preview_input(event: InputEvent, picture: TextureRect) -> void:
 	var drawn_size := Vector2(preview_view.size) * scale_factor
 	var point := (click.position - (picture.size-drawn_size)*0.5) / scale_factor
 	if not Rect2(Vector2.ZERO,Vector2(preview_view.size)).has_point(point):
+		return
+	if _can_pick_finished_rover_part():
+		var fitted := _preview_part_at(point)
+		if fitted >= 0:
+			quick_remove_index = fitted
+			quick_customizing = true
+			quick_swap_mode = true
+			quick_options = false
+			swap_preview_index = -1
+			swap_preview_choice = -1
+			_fill_workshop()
 		return
 	if quick_customizing and quick_move_mode and not quick_move_target:
 		var closest := _preview_part_at(point)
@@ -16612,6 +16632,8 @@ func _render_workshop() -> void:
 		preview_caption.text = "Drag sideways to rotate" if quick_hub or program_editing else "Drag to rotate · Tap a spot to select"
 		if guided_build:
 			preview_caption.text = "Drag sideways to rotate"
+		if _can_pick_finished_rover_part():
+			preview_caption.text = "Drag to rotate · Tap a fitted part to change it"
 		if show_rover_balance and not program_editing:
 			preview_caption.text = "Gold: mass center · Green/red: wheel support"
 		if quick_rover_picker and rover_compare_open:
