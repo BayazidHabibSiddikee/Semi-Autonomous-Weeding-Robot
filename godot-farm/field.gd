@@ -10063,7 +10063,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	if not can_undo:
 		tray_last_project_slot = -1
 	if is_instance_valid(build_tray_panel):
-		var base_height := (550 if tray_look_open else 470) if tray_design_open else 285
+		var base_height := (605 if tray_look_open else 525) if tray_design_open else 340
 		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
 	if can_undo:
 		var started := HBoxContainer.new()
@@ -10092,6 +10092,23 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	content.add_child(tabs)
 	var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo"}
 	for kind in available:
+		var tile := VBoxContainer.new()
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tile.add_theme_constant_override("separation",2)
+		tabs.add_child(tile)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.custom_minimum_size.y = 48
+		picture.mouse_filter = Control.MOUSE_FILTER_STOP
+		picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		picture.tooltip_text = str(Career.BUILDINGS[kind].name)
+		picture.gui_input.connect(func(event: InputEvent) -> void:
+			if (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed) or (event is InputEventScreenTouch and not event.pressed):
+				_select_mobile_build_choice(str(kind),content)
+		)
+		tile.add_child(picture)
 		var pick := _button(str(short_names[kind]))
 		_compact_button(pick)
 		pick.add_theme_font_size_override("font_size",15)
@@ -10100,7 +10117,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		if kind == tray_build_choice:
 			pick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		pick.pressed.connect(_select_mobile_build_choice.bind(str(kind),content))
-		tabs.add_child(pick)
+		tile.add_child(pick)
 	var kind := tray_build_choice
 	var spec: Dictionary = Career.BUILDINGS[kind]
 	var plan := _tray_selected_plan(kind)
