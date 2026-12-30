@@ -51,6 +51,8 @@ def main():
     ], check=True)
     page = OUTPUT / "index.html"
     html = page.read_text()
+    if 'href="../icon.svg"' not in html:
+        html = html.replace("</head>", '<link rel="icon" type="image/svg+xml" href="../icon.svg">\n</head>', 1)
     marker = "function displayFailureNotice(err) {"
     if marker not in html:
         raise RuntimeError("Godot HTML shell changed; review the error bridge.")
