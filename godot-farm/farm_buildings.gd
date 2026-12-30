@@ -203,6 +203,13 @@ static func create(kind: String, finish: String = "original", level: int = 1) ->
 		var color: Color = finishes[finish]
 		blue = Models.material(color,0.52,0.4)
 		accent = Models.material(color,0.55,0.45)
+		# Painted sheet metal keeps the folded surface relief. The original
+		# red albedo would shift every finish toward brown when multiplied.
+		roof = Models.material(color,0.66,0.18)
+		roof.normal_enabled = true
+		roof.normal_texture = load("res://assets/roof-normal.png") as Texture2D
+		roof.normal_scale = 0.4
+		roof.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	Models.box(root,Vector3(1.85,0.13,1.65),Vector3(0,0.04,0),concrete)
 	match kind:
 		"irrigation":
