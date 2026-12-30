@@ -396,6 +396,7 @@ var blend_options_open := false
 var blend_customize_open := false
 var blend_quick_finish_open := false
 var blend_mix_open := false
+var blend_quick_mix_open := false
 var blend_design_open := false
 var blend_choices_open := false
 var blend_run_options_open := false
@@ -3251,6 +3252,7 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 	blend_customize_open = false
 	blend_quick_finish_open = false
 	blend_mix_open = false
+	blend_quick_mix_open = false
 	blend_design_open = false
 	blend_choices_open = false
 	blend_run_options_open = false
@@ -3537,6 +3539,7 @@ func _select_recipe_idea(mix: Array, process: String, pack: String) -> void:
 	blend_draft_name = _suggest_blend_name(mix)
 	blend_name_custom = false
 	blend_choices_open = false
+	blend_quick_mix_open = false
 	blend_notice = ""
 	_fill_blend_workshop()
 
@@ -3809,8 +3812,14 @@ func _fill_blend_workshop() -> void:
 		if not blend_choices_open:
 			if not blend_design_open:
 				_add_quick_blend_ideas()
-				# Ingredients are the primary controls. Recipes remain available in Ideas.
-				_add_blend_ingredients(true)
+				var adjust := _button("Hide ingredients" if blend_quick_mix_open else "Adjust ingredients")
+				adjust.pressed.connect(func() -> void:
+					blend_quick_mix_open = not blend_quick_mix_open
+					_refresh_blend_draft()
+				)
+				overlay_body.add_child(adjust)
+				if blend_quick_mix_open:
+					_add_blend_ingredients(true)
 				var types := 0
 				for amount in blend_draft_mix:
 					if int(amount) > 0:
