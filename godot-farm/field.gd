@@ -2479,9 +2479,8 @@ func _preview_yard_choice(kind: String) -> void:
 	if career.level() < int(spec.level) or not career.yard_position_valid(point,0):
 		return
 	var starter := _starter_build_plan(kind)
-	# Open fittings beside the live farm preview so the player can make the
-	# building their own before paying for construction.
-	_start_placement(kind,false,-1,selected_yard_slot,starter,point,true,false)
+	# Keep the map visible while positioning. Design opens the fitting editor.
+	_start_placement(kind,false,-1,selected_yard_slot,starter,point,false,false)
 
 ## Use the same building and fitting choices from the farm and from an empty spot.
 func _open_yard_build_picker() -> void:
@@ -9886,6 +9885,11 @@ func _draw_placement() -> void:
 		build_hint.text = "Aligned to a nearby building · Use arrows or D-pad for exact steps."
 	elif show_details and not build_parts.is_empty() and not build_moving:
 		build_hint.text = "Parts %d/%d · %s" % [build_parts.size(),career.build_module_limit(build_kind),build_part_tip]
+	elif not build_moving and not build_parts.is_empty():
+		var names: Array[String] = []
+		for module in build_parts:
+			names.append(str(Career.BUILD_MODULES[build_kind][module].name))
+		build_hint.text = "Includes %s · Design to change · Drag to position." % ", ".join(names)
 	else:
 		build_hint.text = "Drag to position · Rotate to turn."
 	if layout_quote.is_empty() and valid and build_kind in ["workshop","silo"]:
