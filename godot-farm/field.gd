@@ -6489,7 +6489,7 @@ func _confirm_upgrade_preview() -> void:
 func _level_up() -> void:
 	if not career.can_level_up():
 		return
-	var starter_view := career.level() == 1 and farm_focus.distance_squared_to(START_HOME) < 0.01 and absf(farm_zoom-START_ZOOM) < 0.01
+	var starter_view := career.level() == 1 and farm_focus.distance_squared_to(_home_focus()) < 0.01 and absf(farm_zoom-_home_zoom()) < 0.01
 	var note: String = career.level_up()
 	if starter_view:
 		farm_zoom = _home_zoom()
@@ -6927,10 +6927,16 @@ func _preview_building_at(screen: Vector2, use_drag_offset: bool = false) -> voi
 		preview_drag_recorded = true
 
 func _home_zoom() -> float:
-	return START_ZOOM if career.level() == 1 else HOME_ZOOM
+	if career.level() == 1:
+		var size := get_window().size
+		return 0.65 if size.x < size.y else START_ZOOM
+	return HOME_ZOOM
 
 func _home_focus() -> Vector3:
-	return START_HOME if career.level() == 1 else FARM_HOME
+	if career.level() == 1:
+		var size := get_window().size
+		return START_HOME.lerp(PLOT_POS[0],0.45) if size.x < size.y else START_HOME
+	return FARM_HOME
 
 ## Frame owned land, the next plot and the building yard at the current level.
 func _overview_bounds() -> Rect2:
