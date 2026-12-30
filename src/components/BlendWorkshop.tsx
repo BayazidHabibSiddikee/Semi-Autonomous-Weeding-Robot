@@ -4,10 +4,13 @@ import BlendPreview from './BlendPreview';
 import BlendBuyerRequest from './BlendBuyerRequest';
 import { BLEND_LABELS, cleanBlendLabel, type BlendLabel } from '../game/blendLabels';
 import { useFarmText } from '../i18n/farmText';
+import tomatoArt from '../assets/flora-tomato.webp';
+import beansArt from '../assets/flora-beans.webp';
+import riceArt from '../assets/flora-rice.webp';
 
 const control='min-h-11 rounded-xl bg-[#e5e9d6] px-3 py-2 font-bold text-[#203829] disabled:opacity-40';
 const primary=control+' !bg-[#edc45e]';
-const colors=['#d94b31','#89ad43','#dfac39'];
+const cropArt=[tomatoArt,beansArt,riceArt];
 type Page='make'|'stock'|'recipes';
 type Step='choose'|'edit';
 const describe=(mix:number[],ft:(s:string)=>string)=>mix.map((n,i)=>n?`${n} ${ft(CROPS[i])}`:'').filter(Boolean).join(' · ');
@@ -178,28 +181,23 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
           </button>;
         })}</div>
       </div>}
-      {!mixExpanded && <button type="button" className={control+' flex items-center justify-between text-left'} onClick={()=>{
-        setMix([0,0,0]);setName('');setCount(1);setPack('standard');setProcess('fresh');setLabel('forest');
-        setMixExpanded(true);setNotice('');
-      }}>
-        {ft('Create your own mix')} <span aria-hidden="true" className="text-xl">＋</span>
-      </button>}
       <div className="flex items-center gap-3 rounded-xl bg-[#e0e8c8] p-2">
         <BlendPreview mix={mix} pack={pack} label={label} name={name} className="h-24 w-20 shrink-0"/>
         <div><h3 className="text-xl font-black">{name || ft('Your product')}</h3>
           <p className="text-sm">{describe(mix,ft)||ft('Add crops to fill the jar.')}</p></div>
       </div>
-      <button type="button" className={control} aria-expanded={mixExpanded}
-        onClick={()=>setMixExpanded(v=>!v)}>{ft(mixExpanded?'Hide ingredients':'Edit ingredients')}</button>
-      {mixExpanded && <fieldset className="grid grid-cols-3 gap-2">
+      <button type="button" className={control+' flex items-center justify-between text-left'} aria-expanded={mixExpanded}
+        onClick={()=>{setMixExpanded(v=>!v);setNotice('');}}>{ft(mixExpanded?'Hide ingredients':'Customize ingredients')}
+        <span aria-hidden="true">{mixExpanded?'−':'＋'}</span></button>
+      {mixExpanded && <fieldset className="grid gap-2">
         <legend className="mb-2 font-bold">{ft('Ingredients')}</legend>
-        {CROPS.map((crop,i)=><div key={crop} className="grid min-w-0 gap-1 rounded-xl bg-[#e0e8c8] p-2 text-center">
-          <span className="mx-auto h-7 w-7 rounded-full border-2 border-[#6d713e]" style={{backgroundColor:colors[i]}} aria-hidden="true"/>
-          <strong className="text-sm">{ft(crop)}</strong><span className="text-xs">{stock[i]} {ft('available')}</span>
+        {CROPS.map((crop,i)=><div key={crop} className="flex min-w-0 items-center gap-2 rounded-xl bg-[#e0e8c8] p-2">
+          <img src={cropArt[i]} alt="" className="h-11 w-11 shrink-0 object-contain"/>
+          <div className="min-w-0 flex-1"><strong className="block text-sm">{ft(crop)}</strong><span className="text-xs">{stock[i]} {ft('available')}</span></div>
           <div className="flex items-center justify-center gap-1">
-            <button type="button" className="min-h-10 min-w-8 rounded-lg bg-[#fff8e2] font-bold disabled:opacity-40" aria-label={`${ft('Remove')} ${ft(crop)}`} disabled={mix[i]<=0} onClick={()=>change(i,-1)}>−</button>
+            <button type="button" className="min-h-11 min-w-11 rounded-lg bg-[#fff8e2] font-bold disabled:opacity-40" aria-label={`${ft('Remove')} ${ft(crop)}`} disabled={mix[i]<=0} onClick={()=>change(i,-1)}>−</button>
             <span className="text-sm font-bold" aria-live="polite">{mix[i]}</span>
-            <button type="button" className="min-h-10 min-w-8 rounded-lg bg-[#fff8e2] font-bold disabled:opacity-40" aria-label={`${ft('Add')} ${ft(crop)}`} disabled={mix[i]>=Math.min(3,stock[i]) || mix.reduce((a,b)=>a+b,0)>=6} onClick={()=>change(i,1)}>+</button>
+            <button type="button" className="min-h-11 min-w-11 rounded-lg bg-[#fff8e2] font-bold disabled:opacity-40" aria-label={`${ft('Add')} ${ft(crop)}`} disabled={mix[i]>=Math.min(3,stock[i]) || mix.reduce((a,b)=>a+b,0)>=6} onClick={()=>change(i,1)}>+</button>
           </div>
         </div>)}
       </fieldset>}

@@ -2,6 +2,7 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Customize ingredients':'উপাদান সাজান','Hide ingredients':'উপাদান লুকান',
   'Options':'বিকল্প','Change building':'ভবন বদলান','Design & fittings':'নকশা ও যন্ত্রাংশ',
   'Next spot':'পরের জায়গা','Rotate':'ঘোরান','Confirm move':'সরানো নিশ্চিত করুন',
   'Fine position':'অবস্থান ঠিক করুন','Save design':'নকশা সংরক্ষণ করুন',
