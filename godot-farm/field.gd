@@ -545,6 +545,7 @@ var tray_position_note := ""
 var tray_look_open := false
 var tray_design_open := false
 var tray_last_project_slot := -1
+var tray_reviewing_project := false
 var tray_projects_button: Button
 var rover_from_studio := false
 var blend_from_studio := false
@@ -11240,6 +11241,7 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "") -> void
 	tray_look_open = false
 	tray_design_open = false
 	tray_last_project_slot = -1
+	tray_reviewing_project = false
 	if not designs and not tray_recovery_plan.is_empty():
 		tray_build_choice = str(tray_recovery_plan.kind)
 		for fitting in tray_recovery_plan.modules:
@@ -11302,6 +11304,11 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "") -> void
 		_compact_button(tray_fold_button)
 		tray_fold_button.tooltip_text = "Show compact controls for positioning on the map"
 		tray_fold_button.pressed.connect(func() -> void:
+			if tray_reviewing_project:
+				var slot := tray_last_project_slot
+				_close_build_tray()
+				_select_building(slot,true)
+				return
 			tray_compact = not tray_compact
 			if tray_compact:
 				tray_design_open = false
@@ -11637,6 +11644,11 @@ func _update_tray_build_preview(reveal: bool = false) -> void:
 
 ## Bring the placement back into view after panning or zooming the farm.
 func _focus_tray_preview() -> void:
+	if tray_reviewing_project:
+		var index := career.slot_building(tray_last_project_slot)
+		if index >= 0:
+			_reveal_farm_area(_yard_world(career.building_position(tray_last_project_slot)),career.yard_half_size(int(career.buildings[index].rotation)),2.0)
+		return
 	if not is_instance_valid(tray_preview_model) or not is_instance_valid(camera):
 		return
 	var point := tray_preview_model.global_position
@@ -11647,9 +11659,9 @@ func _focus_tray_preview() -> void:
 	if under is Vector3:
 		_move_farm_focus(point-Vector3(under))
 
-## Place the visible preview and leave the tray open for the next building.
+## Place the preview, then show the started project before offering another build.
 func _place_tray_preview(kind: String, content: Container) -> void:
-	if not is_instance_valid(build_tray) or not is_instance_valid(tray_preview_model) or kind != tray_build_choice:
+	if tray_reviewing_project or not is_instance_valid(build_tray) or not is_instance_valid(tray_preview_model) or kind != tray_build_choice:
 		return
 	var site := _tray_build_site(kind)
 	if site.is_empty():
@@ -11664,17 +11676,67 @@ func _place_tray_preview(kind: String, content: Container) -> void:
 	tray_last_project_slot = int(site.slot)
 	career.save_game()
 	tray_preview_position = null
-	tray_position_note = "Placed. Drag the next preview or tap the yard."
-	# Return to the map with the customized design ready for the next build.
-	if portrait:
-		tray_compact = true
-		tray_design_open = false
-		tray_look_open = false
+	tray_reviewing_project = true
+	tray_can_place = false
+	if is_instance_valid(tray_fold_button):
+		tray_fold_button.text = "View"
+	tray_compact = false
+	tray_design_open = false
+	tray_look_open = false
+	_clear_tray_build_preview()
 	_clear_yard_selection()
 	_refresh(note)
+	_reveal_farm_area(_yard_world(point),career.yard_half_size(int(plan.rotation)),2.0)
 	if is_instance_valid(content):
 		_fill_mobile_build_choices(content)
-		_update_tray_build_preview(true)
+
+## Return to placement with the same design after the player asks for another.
+func _resume_tray_build(content: Container) -> void:
+	tray_reviewing_project = false
+	tray_can_place = true
+	if is_instance_valid(tray_fold_button):
+		tray_fold_button.text = "Map"
+	tray_position_note = ""
+	_update_tray_build_preview(true)
+	if is_instance_valid(content):
+		_fill_mobile_build_choices(content)
+
+func _fill_tray_project_receipt(content: Container, slot: int) -> void:
+	var index := career.slot_building(slot)
+	if index < 0:
+		_resume_tray_build(content)
+		return
+	var building: Dictionary = career.buildings[index]
+	var title := str(building.get("name",""))
+	if title.is_empty():
+		title = str(Career.BUILDINGS[building.kind].name)
+	var phase := "Queued" if bool(building.get("queued",false)) else ("In construction" if int(building.get("days_left",0)) > 0 else "Ready")
+	var status := _catalog_label("%s · %s" % [title,phase])
+	status.add_theme_font_size_override("font_size",22)
+	content.add_child(status)
+	var progress := ProgressBar.new()
+	progress.show_percentage = false
+	progress.custom_minimum_size.y = 12
+	progress.value = career.project_progress(building)*100.0
+	content.add_child(progress)
+	var actions := HBoxContainer.new()
+	content.add_child(actions)
+	var view := _button("View on farm")
+	view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	view.pressed.connect(func() -> void:
+		_close_build_tray()
+		_select_building(slot,true)
+	)
+	actions.add_child(view)
+	var another := _button("Build another")
+	another.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	another.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	another.pressed.connect(_resume_tray_build.bind(content))
+	actions.add_child(another)
+	if int(building.level) == 0 and int(building.get("days_left",0)) > 0:
+		var undo := _button("Undo · refund")
+		undo.pressed.connect(_undo_last_tray_build.bind(content))
+		actions.add_child(undo)
 
 func _clear_tray_build_preview() -> void:
 	tray_fitting_rotors.clear()
@@ -11746,12 +11808,15 @@ func _undo_last_tray_build(content: Container) -> void:
 		tray_last_project_slot = -1
 		career.save_game()
 		_refresh(note)
-	_update_tray_build_preview(true)
-	if is_instance_valid(content):
-		_fill_mobile_build_choices(content)
+	_resume_tray_build(content)
 
 func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!") -> void:
 	_clear(content)
+	if tray_reviewing_project:
+		if is_instance_valid(build_tray_panel):
+			build_tray_panel.offset_top = -210 if portrait else -220
+		_fill_tray_project_receipt(content,tray_last_project_slot)
+		return
 	var last_index := career.slot_building(tray_last_project_slot) if tray_last_project_slot >= 0 else -1
 	var can_undo := last_index >= 0 and int(career.buildings[last_index].level) == 0 and int(career.buildings[last_index].get("days_left",0)) > 0
 	if not can_undo:
@@ -12426,6 +12491,7 @@ func _open_build_projects() -> void:
 		actions.add_child(find)
 
 func _close_build_tray() -> void:
+	tray_reviewing_project = false
 	_clear_tray_build_preview()
 	tray_preview_position = null
 	tray_position_note = ""
