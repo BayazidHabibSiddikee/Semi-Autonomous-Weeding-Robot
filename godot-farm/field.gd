@@ -3281,6 +3281,7 @@ func _fill_recipe_choices() -> void:
 		overlay_body.add_child(buyer)
 	var grid := GridContainer.new()
 	grid.columns = 2
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	grid.add_theme_constant_override("h_separation",8)
 	grid.add_theme_constant_override("v_separation",8)
 	overlay_body.add_child(grid)
@@ -3294,11 +3295,25 @@ func _fill_recipe_choices() -> void:
 			if quote.is_empty() or not bool(quote.available):
 				continue
 			var label := "%s meal" % Career.CROP_NAMES[first] if first == second else "%s + %s" % [Career.CROP_NAMES[first],Career.CROP_NAMES[second]]
-			var option := _button("%s\n%d coins to make" % [label,int(quote.fee)])
+			var card := PanelContainer.new()
+			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
+			grid.add_child(card)
+			var stack := VBoxContainer.new()
+			card.add_child(stack)
+			var art := HBoxContainer.new()
+			art.alignment = BoxContainer.ALIGNMENT_CENTER
+			stack.add_child(art)
+			art.add_child(_blend_jar(mix,blend_draft_pack,blend_draft_label,label,process))
+			var sale := _catalog_label("Sale ~%d coins" % int(quote.sale.net))
+			sale.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			stack.add_child(sale)
+			var option := _button("%s\nChoose · %d" % [label,int(quote.fee)])
+			option.add_theme_font_size_override("font_size",16)
 			option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			option.tooltip_text = "Estimated sale: %d coins" % int(quote.sale.net)
 			option.pressed.connect(_select_recipe_idea.bind(mix,process,blend_draft_pack))
-			grid.add_child(option)
+			stack.add_child(option)
 	var custom := _button("Mix my own")
 	custom.pressed.connect(func() -> void:
 		blend_choices_open = false
@@ -3370,7 +3385,7 @@ func _fill_blend_workshop() -> void:
 		)
 		navigation.add_child(back)
 	var heading_label := Label.new()
-	heading_label.text = "Product" if portrait else "Your product"
+	heading_label.text = "Recipes" if blend_choices_open else ("Product" if portrait else "Your product")
 	heading_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	heading_label.add_theme_font_size_override("font_size",22)
 	heading_label.add_theme_color_override("font_color",Color("#203829"))
@@ -3476,36 +3491,18 @@ func _fill_blend_workshop() -> void:
 						_refresh_blend_draft()
 					)
 					overlay_body.add_child(suggest)
-				var options := HFlowContainer.new()
+				var options := _button("%s · %s  ›" % [
+					"Blend" if blend_draft_process == "fresh" else "Mill / dry",
+					"Branded jar" if blend_draft_pack == "branded" else "Standard jar"])
+				options.tooltip_text = "Change processing, packaging and label"
+				options.pressed.connect(func() -> void:
+					blend_design_open = true
+					blend_mix_open = false
+					blend_customize_open = true
+					blend_options_open = true
+					_fill_blend_workshop()
+				)
 				overlay_body.add_child(options)
-				for process in ["fresh","dried"]:
-					var option := _button("Blend" if process == "fresh" else "Mill / dry")
-					option.name = "BlendProcess_" + str(process)
-					option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-					if blend_draft_process == process:
-						option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-					option.pressed.connect(func() -> void:
-						blend_draft_process = str(process)
-						_refresh_blend_draft()
-						var target := overlay_body.find_child("BlendProcess_" + str(process),true,false) as Button
-						if target != null:
-							target.grab_focus()
-					)
-					options.add_child(option)
-				for pack in ["standard","branded"]:
-					var option := _button("Standard jar" if pack == "standard" else "Branded jar")
-					option.name = "BlendPack_" + str(pack)
-					option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-					if blend_draft_pack == pack:
-						option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-					option.pressed.connect(func() -> void:
-						blend_draft_pack = str(pack)
-						_refresh_blend_draft()
-						var target := overlay_body.find_child("BlendPack_" + str(pack),true,false) as Button
-						if target != null:
-							target.grab_focus()
-					)
-					options.add_child(option)
 				var demand: Dictionary = career.blend_demand(blend_draft_mix,blend_draft_process)
 				var buyer_tip := _catalog_label("Buyers favor %s and %s" % [Career.CROP_NAMES[int(demand.crop)],"milling" if demand.process == "dried" else "fresh blends"])
 				buyer_tip.add_theme_color_override("font_color",Color("#536444"))
