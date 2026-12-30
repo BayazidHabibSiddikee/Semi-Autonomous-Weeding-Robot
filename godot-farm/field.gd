@@ -8757,9 +8757,10 @@ func _open_create_tray() -> void:
 		if kind == "crop":
 			action_button.pressed.connect(_open_crop_creation)
 		else:
+			action_button.text = "Build a rover" if career.assembly.is_empty() else "My rover designs"
 			action_button.pressed.connect(func() -> void:
 				_close_build_tray()
-				_open_workshop(false)
+				_open_workshop(false,career.assembly.is_empty())
 			)
 		info.add_child(action_button)
 
@@ -12028,7 +12029,7 @@ func _end_placement(note: String = "Placement cancelled.") -> void:
 	_refresh(note)
 	build_button.grab_focus()
 
-func _open_workshop(show_landing: bool = true) -> void:
+func _open_workshop(show_landing: bool = true, start_hand_build: bool = false) -> void:
 	rover_undo.clear()
 	rover_redo.clear()
 	if not _open_panel("Studio" if show_landing else "Robot studio"):
@@ -12153,7 +12154,13 @@ func _open_workshop(show_landing: bool = true) -> void:
 		_start_manual_drive()
 	)
 	footer.add_child(practice_button)
+	if start_hand_build and career.assembly.is_empty():
+		studio_landing = false
+		quick_hub = false
 	_fill_workshop()
+	if start_hand_build and guided_attach_button.visible and not guided_attach_button.disabled:
+		guided_attach_button.grab_focus()
+		return
 	var first := _find_page_button(workshop_controls,"Make crop products") if studio_landing else null
 	if first == null:
 		first = _find_page_button(workshop_controls,"Design a rover")
@@ -13753,10 +13760,14 @@ func _fill_studio_landing() -> void:
 				if repeat.disabled:
 					info.add_child(_catalog_label("Harvest the ingredients, collect orders or add processing coins to repeat."))
 		else:
+			action_button.text = "Build a rover" if career.assembly.is_empty() else "Design a rover"
 			action_button.pressed.connect(func() -> void:
 				studio_landing = false
 				rover_from_studio = true
-				_fill_workshop()
+				if career.assembly.is_empty():
+					_begin_rover_assembly()
+				else:
+					_fill_workshop()
 			)
 
 ## Begin the guided build using the chosen job and part choices.
@@ -14581,6 +14592,13 @@ func _fill_quick_builder() -> void:
 		_fill_workshop()
 	)
 	workshop_controls.add_child(tools)
+	if career.assembly.is_empty():
+		var kits := _button("Browse ready kits")
+		kits.pressed.connect(func() -> void:
+			quick_hub = true
+			_fill_workshop()
+		)
+		workshop_controls.add_child(kits)
 	if not quick_edit_options:
 		return
 	var tap_mode := CheckButton.new()
