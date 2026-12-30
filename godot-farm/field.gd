@@ -298,8 +298,8 @@ var portrait := false
 var farm_camera_size := 15.5
 const HOME_ZOOM := 0.75
 const FARM_HOME := Vector3(-2.0,0,-4.0)
-const START_HOME := Vector3(-4.0,0,-2.5)
-const START_ZOOM := 0.70
+const START_HOME := Vector3(-1.8,0,-4.0)
+const START_ZOOM := 0.88
 var farm_zoom := START_ZOOM
 var farm_focus := START_HOME
 var overview_active := false
@@ -1505,6 +1505,32 @@ func _scatter_land() -> void:
 				var basis := Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3.ONE*random.randf_range(0.78,1.20))
 				flowers.append(Transform3D(basis,Vector3(at.x,-0.11,at.y)))
 		_instances(Models.flower_mesh(Color("#e8bf58") if tone == 0 else Color("#d98761")),flowers,null,false)
+	_scatter_field_verges(random)
+
+## Short, broken grass along bed edges and stones on the track shoulders.
+## Both are batched; the working surfaces and placement area stay clear.
+func _scatter_field_verges(random: RandomNumberGenerator) -> void:
+	var grass: Array[Transform3D] = []
+	for plot in range(6):
+		var center: Vector3 = PLOT_POS[plot]
+		for edge in [-1.0,1.0]:
+			for patch in range(5):
+				var x := center.x + random.randf_range(-1.15,1.15)
+				var z := center.z + float(edge) * random.randf_range(1.43,1.52)
+				for blade in range(2):
+					var basis := Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3.ONE*random.randf_range(0.55,0.90))
+					grass.append(Transform3D(basis,Vector3(x+random.randf_range(-0.08,0.08),-0.11,z)))
+	_instances(meadow_tuft,grass,null,false)
+	var stones: Array[Transform3D] = []
+	for side in [-1.0,1.0]:
+		for cluster in range(20):
+			var x := random.randf_range(-7.6,7.0)
+			var z := 4.1 + float(side) * random.randf_range(0.72,0.95)
+			for pebble in range(3):
+				var size := random.randf_range(0.025,0.065)
+				var basis := Basis(Vector3.UP,random.randf_range(0,TAU)).scaled_local(Vector3(size,size*0.36,size*0.72))
+				stones.append(Transform3D(basis,Vector3(x+random.randf_range(-0.12,0.12),-0.093,z+random.randf_range(-0.07,0.07))))
+	_instances(_aggregate_mesh(Color("#a18a69")),stones,null,false)
 
 ## Batch static details so the farm boundary and flowers stay inexpensive.
 func _contact_shadow(parent: Node3D, at: Vector3, radius: Vector2) -> void:
