@@ -6628,7 +6628,11 @@ func _repeat_workshop_product() -> void:
 func _queue_saved_product(index: int) -> void:
 	if index < 0 or index >= career.product_showcase.size() or not career.has_building("workshop"):
 		return
-	var product: Dictionary = career.product_showcase[index]
+	_queue_product_design(career.product_showcase[index])
+
+func _queue_product_design(product: Dictionary) -> void:
+	if not career.has_building("workshop"):
+		return
 	var previous_jobs := career.blend_jobs.size()
 	var note: String = career.make_blend(str(product.name),product.mix,str(product.pack),str(product.label),false,true,str(product.process))
 	career.save_game()
@@ -8458,6 +8462,11 @@ func _select_world_point(point_in_view: Vector2) -> void:
 		else:
 			_tap_plot(guide)
 		return
+	var display := _display_product_at_screen(point_in_view)
+	if not display.is_empty():
+		_select_building(int(display.slot))
+		_open_display_product(int(display.index))
+		return
 	if career.level() >= 2 and _first_free_build_slot() < 0 and career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
 		var expand_at := _yard_expand_sign_position()
 		if not camera.is_position_behind(expand_at) and camera.unproject_position(expand_at).distance_to(point_in_view) <= 32.0:
@@ -8691,6 +8700,75 @@ func _project_tag_at_screen(screen: Vector2) -> int:
 	return best
 
 ## The workshop queue is shared; its first completed workshop shows the badge.
+## The front rack belongs to the first completed workshop, as in the yard model.
+func _display_product_at_screen(screen: Vector2) -> Dictionary:
+	if career.product_showcase.is_empty() or not is_instance_valid(camera):
+		return {}
+	for item in career.buildings:
+		if str(item.kind) != "workshop" or int(item.get("days_left",0)) > 0 or int(item.get("level",0)) < 1:
+			continue
+		var model: Node3D = building_models.get(int(item.slot))
+		if not is_instance_valid(model):
+			return {}
+		var nearest := -1
+		var distance := 27.0 if portrait else 20.0
+		for index in range(mini(3,career.product_showcase.size())):
+			var world := model.to_global(Vector3(-0.24+float(index)*0.24,0.29,0.91))
+			if camera.is_position_behind(world):
+				continue
+			var d := camera.unproject_position(world).distance_to(screen)
+			if d <= distance:
+				nearest = index
+				distance = d
+		return {"slot":int(item.slot),"index":nearest} if nearest >= 0 else {}
+	return {}
+
+## Inspect a product directly from its jar on the workshop rack.
+func _open_display_product(index: int) -> void:
+	if index < 0 or index >= career.product_showcase.size():
+		return
+	var product: Dictionary = career.product_showcase[index].duplicate(true)
+	var quote: Dictionary = career.blend_quote(product.mix,str(product.pack),str(product.process))
+	if quote.is_empty() or not _open_panel(str(product.name)):
+		return
+	var row := HBoxContainer.new()
+	overlay_body.add_child(row)
+	row.add_child(_blend_jar(product.mix,str(product.pack),str(product.label),str(product.name),str(product.process),1.3))
+	var info := VBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(info)
+	var ingredients: Array[String] = []
+	for crop in range(Career.CROP_NAMES.size()):
+		if int(product.mix[crop]) > 0:
+			ingredients.append("%d %s" % [int(product.mix[crop]),Career.CROP_NAMES[crop]])
+	info.add_child(_catalog_label(", ".join(ingredients)))
+	info.add_child(_catalog_label("%s · %s jar" % [str(product.process).capitalize(),str(product.pack).capitalize()]))
+	info.add_child(_catalog_label("Sale ~%d coins" % int(quote.sale.net)))
+	var make := _button("Make again · %d coins" % int(quote.fee))
+	make.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	make.disabled = career.blend_batch_limit(product.mix,str(product.pack),str(product.process)) < 1
+	make.pressed.connect(func() -> void:
+		_close_workshop()
+		_queue_product_design(product)
+	)
+	overlay_body.add_child(make)
+	if make.disabled:
+		overlay_body.add_child(_catalog_label("Check crop stock, coins and production queue space."))
+	var edit := _button("Edit recipe")
+	edit.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_blend_workshop()
+		if blend_panel_open:
+			blend_draft_name = str(product.name)
+			blend_name_custom = true
+			blend_draft_mix = product.mix.duplicate()
+			blend_draft_pack = str(product.pack)
+			blend_draft_label = str(product.label)
+			blend_draft_process = str(product.process)
+			_fill_blend_workshop()
+	)
+	overlay_body.add_child(edit)
+
 func _product_badge_slot() -> int:
 	if _ready_blend_orders() <= 0:
 		return -1

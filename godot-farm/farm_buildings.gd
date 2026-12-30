@@ -85,17 +85,26 @@ static func add_product_display(root: Node3D, lots: Array, labels: Dictionary) -
 	Models.box(root,Vector3(0.75,0.10,0.36),Vector3(0,0.13,0.91),wood)
 	for i in range(mini(3,lots.size())):
 		var mix: Array = lots[i].get("mix",[1,0,0])
-		var crop := 0
-		for j in range(1,mini(3,mix.size())):
-			if int(mix[j]) > int(mix[crop]):
-				crop = j
 		var x := -0.24+float(i)*0.24
-		var body := Models.material(colors[crop],0.32)
 		var branded: bool = lots[i].get("pack","") == "branded"
 		var label := str(lots[i].get("label","forest"))
 		var label_color := Color(label if label.length() == 7 and label.begins_with("#") and Color.html_is_valid(label) else str(labels.get(label,"#40674a")))
 		var band := Models.material(label_color,0.8) if branded else paper
-		Models.cylinder(root,0.085,0.22,Vector3(x,0.29,0.91),body)
+		# Match the product bench's ingredient layers on the physical rack.
+		var total := 0
+		for crop in range(mini(colors.size(),mix.size())):
+			total += maxi(0,int(mix[crop]))
+		var bottom := 0.18
+		if total > 0:
+			for crop in range(mini(colors.size(),mix.size())):
+				if int(mix[crop]) <= 0:
+					continue
+				var height := 0.22*float(mix[crop])/float(total)
+				var pigment: Color = colors[crop].darkened(0.22) if lots[i].get("process","") == "dried" else colors[crop]
+				Models.cylinder(root,0.085,height,Vector3(x,bottom+height*0.5,0.91),Models.material(pigment,0.32))
+				bottom += height
+		else:
+			Models.cylinder(root,0.085,0.22,Vector3(x,0.29,0.91),Models.material(colors[0],0.32))
 		Models.cylinder(root,0.087,0.075 if branded else 0.045,Vector3(x,0.29,0.91),band)
 		Models.cylinder(root,0.09,0.045,Vector3(x,0.42,0.91),silver if lots[i].get("process","") == "dried" else lid)
 	var sign := Label3D.new()
