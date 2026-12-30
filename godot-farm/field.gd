@@ -277,7 +277,7 @@ var lesson_button: Button
 var harvest_progress: HBoxContainer
 var single_plot_button: Button
 var tend_shortcut := false
-var guided_goal_action := ""
+var farm_home_action := ""
 const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Build a workshop","Make a product","Sell your product"]
 const LESSON_HELP := [
 	"Tap Plant Tomato to prepare your first plot.",
@@ -6125,6 +6125,10 @@ func _hud_more_action() -> void:
 		_end_plot_group()
 	elif selected_yard_slot >= 0 or selected_building_slot >= 0:
 		_reset_yard_selection()
+	elif manual_plot_selection and career.level() >= 2 and not layout_editing:
+		manual_plot_selection = false
+		plot_quick_requested = false
+		_update_hud()
 	else:
 		_open_more()
 
@@ -6624,7 +6628,7 @@ func _fit_farm_hud() -> void:
 func _update_hud_details() -> void:
 	if not is_instance_valid(message) or not is_instance_valid(hud_details_button):
 		return
-	var contextual := selected_yard_slot >= 0 or selected_building_slot >= 0 or layout_editing or plot_group_mode or driving or farm_working or not pending_hint.is_empty()
+	var contextual := selected_yard_slot >= 0 or selected_building_slot >= 0 or layout_editing or plot_group_mode or driving or farm_working or farm_home_action == "tend" or not pending_hint.is_empty()
 	var notice := Time.get_ticks_msec() < hud_notice_until
 	var beginner := career.level() == 1 and not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
 	if is_instance_valid(reset_view_button):
@@ -6925,7 +6929,7 @@ func _next_locked() -> int:
 
 ## Choose the next useful task after a completed action. Tapping the world
 ## still selects any plot directly; this never performs a task for the player.
-func _select_plot(index: int) -> void:
+func _select_plot(index: int, reveal: bool = true) -> void:
 	# Suggested tasks stay actionable on the map after the previous task ends.
 	manual_plot_selection = false
 	plot_quick_requested = index >= 0 and index < career.plots.size() and career.plots[index] in ["empty","watered","locked"]
@@ -6935,7 +6939,8 @@ func _select_plot(index: int) -> void:
 	selected = index
 	if not is_instance_valid(camera) or not camera.is_inside_tree():
 		return
-	_reveal_farm_area(PLOT_POS[index],Vector2(1.5,1.45),0.65)
+	if reveal:
+		_reveal_farm_area(PLOT_POS[index],Vector2(1.5,1.45),0.65)
 
 ## Pan only as far as needed to keep the selected object's footprint and its
 ## label clear of the header and action bar. The orthographic camera makes
@@ -6996,6 +7001,7 @@ func _select_building(slot: int, focus_view: bool = false) -> void:
 		return
 	_focus_from_overview(_yard_world(career.building_position(slot)))
 	_clear_yard_selection()
+	manual_plot_selection = false
 	selected_building_slot = slot
 	var pos := _yard_world(career.building_position(slot))
 	var half: Vector2 = career.yard_half_size(int(career.buildings[index].rotation))
@@ -7020,6 +7026,7 @@ func _select_yard_slot(slot: int, focus_view: bool = false, position: Variant = 
 	var focus_point: Vector2 = position if position is Vector2 else career.yard_center(slot)
 	_focus_from_overview(_yard_world(focus_point))
 	_clear_yard_selection()
+	manual_plot_selection = false
 	selected_yard_slot = slot
 	selected_yard_position = career.snap_yard(position) if position is Vector2 else career.yard_center(slot)
 	# Start with one suggested building so the farm stays visible on phones.
@@ -7117,18 +7124,18 @@ func _focus_next_task(after_sale: bool = false) -> void:
 		return
 	var next := _next_locked()
 	if after_sale and next >= 0 and career.sales > 0 and career.level() >= Career.PLOT_LEVELS[next] and career.coins >= Career.PLOT_COSTS[next]:
-		_select_plot(next)
+		_select_plot(next,career.level() < 2)
 		return
 	# Finish existing work before advancing time or buying more seeds.
 	for state in ["ripe","planted","watered","empty"]:
 		for i in range(career.plots.size()):
 			if career.plots[i] == state and (state != "empty" or career.coins >= career.seed_cost(i)):
-				_select_plot(i)
+				_select_plot(i,career.level() < 2)
 				return
 	# An empty starter plot lets the player claim supplies if funds ran out.
 	var empty: int = career.plots.find("empty")
 	if empty >= 0:
-		_select_plot(empty)
+		_select_plot(empty,career.level() < 2)
 
 ## The first lesson asks for a sale. Later, crops can stay in stock for products.
 func _must_sell_crops() -> bool:
@@ -7324,7 +7331,7 @@ func _update_hud_subject() -> void:
 
 func _update_hud(note: String = "") -> void:
 	plot_caption_dirty = true
-	guided_goal_action = ""
+	farm_home_action = ""
 	building_primary_upgrade = false
 	if is_instance_valid(harvest_progress):
 		harvest_progress.hide()
@@ -7522,7 +7529,7 @@ func _update_hud(note: String = "") -> void:
 	build_button.disabled = busy or not build_kind.is_empty()
 	build_button.tooltip_text = "Build in the yard · %d/%d builders free" % [career.builders_available(),career.builder_capacity()]
 	more_button.disabled = busy or not build_kind.is_empty()
-	more_button.text = "Cancel" if plot_group_mode else ("Close" if selected_yard_slot >= 0 or selected_building_slot >= 0 else "More")
+	more_button.text = "Cancel" if plot_group_mode else ("Close" if selected_yard_slot >= 0 or selected_building_slot >= 0 or (manual_plot_selection and career.level() >= 2) else "More")
 	# On phones the tools panel already has a Done button. Give the building
 	# name the space otherwise occupied by a second close control.
 	more_button.visible = not layout_editing and not (portrait and selected_building_slot >= 0 and building_tools_open)
@@ -7794,18 +7801,11 @@ func _update_hud(note: String = "") -> void:
 	if career.delivery_ready():
 		action.text = "Deliver crop order"
 		return
-	# When the field is waiting for growth, guide the player toward the next
-	# project on the farm. A manually selected plot always keeps its own action.
-	if career.level() >= 2 and not manual_plot_selection and not busy and build_kind.is_empty() and state in ["empty","watered"] and not career.plots.has("planted") and not career.plots.has("ripe"):
-		var goal := _next_farm_goal()
-		if str(goal.action) in ["workshop","construct","rover","blend","batches","project","build","seeds","construction","yard_expand"] or str(goal.action).begins_with("place:") or str(goal.action).begins_with("project:") or str(goal.action).begins_with("upgrade:"):
-			guided_goal_action = str(goal.action)
-			instruction.text = "Next project"
-			action.text = str(goal.button)
-			message.text = str(goal.detail)
-			message.show()
-			lesson_button.hide()
-			return
+	# After the first harvest, the map is home. Plot actions appear when a
+	# player selects a plot; routine work here is an explicit farm-wide action.
+	if career.level() >= 2 and not manual_plot_selection and selected_yard_slot < 0 and selected_building_slot < 0 and not busy and build_kind.is_empty():
+		_update_farm_home()
+		return
 	# The first growth action advances the day, regardless of the selected plot.
 	if _first_growth_plot() >= 0 and selected_yard_slot < 0 and selected_building_slot < 0 and not busy and build_kind.is_empty():
 		action.text = "Advance day · %d coins" % career.upkeep_today()
@@ -7874,6 +7874,58 @@ func _update_hud(note: String = "") -> void:
 			single_plot_button.show()
 			single_plot_button.disabled = false
 			message.text = "Harvest %d · Water %d · Plant %d" % [shift.harvest,shift.water,shift.seeds.size()]
+
+## Keep the farm visible between selections. Buildings and plots can still be
+## tapped directly; this card offers one farm-wide action.
+func _update_farm_home() -> void:
+	var plots := career.open_plots()
+	instruction.text = "Farm · %d %s" % [plots,"plot" if plots == 1 else "plots"]
+	hud_subject_icon.hide()
+	lesson_button.hide()
+	var shift := career.tend_plan()
+	var work := int(shift.harvest)+int(shift.water)+int(shift.seeds.size())
+	var detail := ""
+	var needs_workshop := not career.has_building("workshop") and not _building_in_progress("workshop")
+	if needs_workshop and career.coins >= int(Career.BUILDINGS.workshop.cost):
+		farm_home_action = "workshop"
+		action.text = "Build workshop · %d" % int(Career.BUILDINGS.workshop.cost)
+	elif needs_workshop and career.crates > 0:
+		farm_home_action = "market"
+		action.text = "Crop market · %d crates" % career.crates
+		if is_instance_valid(market_button):
+			market_button.hide()
+	elif work > 0:
+		farm_home_action = "tend"
+		action.text = "Tend farm · %d seed coins" % int(shift.cost) if int(shift.cost) > 0 else "Tend farm"
+		detail = "Harvest %d · Water %d · Plant %d" % [shift.harvest,shift.water,shift.seeds.size()]
+	elif _product_hud_action() == "batches":
+		farm_home_action = "batches"
+		action.text = "Collect products"
+	elif _product_hud_action() == "make":
+		farm_home_action = "product"
+		action.text = "Make a product"
+	elif career.crates > 0:
+		farm_home_action = "market"
+		action.text = "Crop market · %d crates" % career.crates
+		if is_instance_valid(market_button):
+			market_button.hide()
+	elif career.plots.has("watered") or (career.plots.has("planted") and (career.next_weather() == Career.RAIN or career.building_level("irrigation") >= 2)):
+		farm_home_action = "grow"
+		action.text = "Advance day · %d coins" % career.upkeep_today()
+	else:
+		var empty := career.plots.find("empty")
+		if empty >= 0 and career.coins < 4:
+			farm_home_action = "supplies"
+			action.text = "Claim starter supplies"
+		elif empty >= 0:
+			farm_home_action = "seeds"
+			action.text = "Choose seeds"
+		else:
+			farm_home_action = "build"
+			action.text = "Build"
+	if not detail.is_empty() and Time.get_ticks_msec() >= hud_notice_until:
+		message.text = detail
+		message.show()
 
 ## Sell directly while there is no workshop or delivery stock to preserve.
 func _quick_sell_crops() -> void:
@@ -8015,6 +8067,30 @@ func _act(single_plot: bool = false) -> void:
 		return
 	if is_instance_valid(overlay):
 		return
+	if not single_plot and not farm_home_action.is_empty():
+		match farm_home_action:
+			"tend": _tend_farm()
+			"workshop": _open_first_workshop()
+			"market": _open_market()
+			"product": _open_blend_workshop()
+			"batches": _open_workshop_batches()
+			"build": _open_build_hub()
+			"grow":
+				var growing := career.plots.find("watered")
+				if growing < 0:
+					growing = career.plots.find("planted")
+				if growing >= 0:
+					_select_plot(growing,false)
+					_act(true)
+			"supplies","seeds":
+				var empty := career.plots.find("empty")
+				if empty >= 0:
+					_select_plot(empty,false)
+					if farm_home_action == "supplies":
+						_act(true)
+					else:
+						_open_seed_picker()
+		return
 	if not single_plot and selected_yard_slot < 0 and selected_building_slot < 0 and not layout_editing and not plot_group_mode and build_kind.is_empty():
 		var growth_plot := _first_growth_plot()
 		if growth_plot >= 0:
@@ -8042,9 +8118,6 @@ func _act(single_plot: bool = false) -> void:
 		return
 	if plot_group_mode:
 		_apply_plot_group()
-		return
-	if not single_plot and not guided_goal_action.is_empty():
-		_go_to_farm_goal(guided_goal_action)
 		return
 	if tend_shortcut and not single_plot:
 		_tend_farm()
