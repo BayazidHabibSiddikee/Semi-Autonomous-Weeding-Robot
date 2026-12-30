@@ -1760,6 +1760,15 @@ func _draw_infrastructure() -> void:
 func _visible_plot_count() -> int:
 	return Career.PLOT_COUNT if career.level() >= 7 else (9 if career.level() >= 4 else 6)
 
+## Larger holdings show denser rows while keeping the same bounded mesh budget.
+func _crop_columns(plot: int) -> int:
+	var columns := 3
+	var capacity := 1
+	while capacity < career.plot_yield(plot) and columns < 6:
+		capacity *= 2
+		columns += 1
+	return columns
+
 ## Reuse a small palette of surface materials. Watering changes the selected
 ## bed immediately; rain affects every bed. The response comes from Blood.
 func _plot_surfaces(state: String) -> Array:
@@ -1888,20 +1897,23 @@ func _draw_plots() -> void:
 				multi.transform_format = MultiMesh.TRANSFORM_3D
 				var crop: int = career.plot_crops[i]
 				multi.mesh = seedling_meshes[crop] if state == "planted" else (crop_ripe_meshes[crop] if state == "ripe" else crop_small_meshes[crop])
-				multi.instance_count = 9
+				var columns := _crop_columns(i)
+				multi.instance_count = columns * 3
 				var scale_factor := 1.0 if state == "planted" else (0.68 if state == "watered" else 1.0)
 				# Stable variation keeps each row natural as the crop grows.
 				# Seed per plot so refreshing the scene never rearranges plants.
 				var crop_rng := RandomNumberGenerator.new()
 				var rest: Array[Transform3D] = []
 				crop_rng.seed = 9013+i*137+crop*31
-				for n in range(9):
+				for n in range(multi.instance_count):
 					var angle := float(n)*2.4+crop_rng.randf_range(-0.35,0.35)
 					var size := scale_factor*crop_rng.randf_range(0.90,1.08)
-					var basis := Basis(Vector3.UP,angle).scaled(Vector3.ONE*size)
-					var local_x := -0.79+(n%3)*0.79+crop_rng.randf_range(-0.045,0.045)
-					var local_z := -0.82+int(n/3)*0.82+crop_rng.randf_range(-0.045,0.045)
-					var soil_y := Models.bed_height(local_x,local_z,int(n/3),i % bed_meshes.size())
+					var spread := 3.0 / float(columns)
+					var basis := Basis(Vector3.UP,angle).scaled_local(Vector3(size*spread,size,size*spread))
+					var local_x := lerpf(-0.79,0.79,float(n%columns)/float(columns-1)) + crop_rng.randf_range(-0.035,0.035)
+					var row := int(n/columns)
+					var local_z := -0.82+row*0.82+crop_rng.randf_range(-0.045,0.045)
+					var soil_y := Models.bed_height(local_x,local_z,row,i % bed_meshes.size())
 					var pos := at+Vector3(local_x,soil_y-0.015,local_z)
 					var transform := Transform3D(basis,pos)
 					rest.append(transform)
@@ -5911,6 +5923,9 @@ func _update_hud(note: String = "") -> void:
 		level_progress.value = clampi(career.sales-start,0,target-start) if rank < last_rank else 1
 		heading.tooltip_text = "Farm goals · %d / %d crates sold for level %d" % [career.sales,target,rank+1] if rank < last_rank else "Farm goals · Maximum farm level"
 	var state: String = career.plots[selected]
+	instruction.tooltip_text = ""
+	if selected_yard_slot < 0 and selected_building_slot < 0:
+		instruction.tooltip_text = "%s ha · %d land units" % [String.num(float(career.plot_yield(selected))*0.25,2),career.plot_yield(selected)]
 	var show_lesson: bool = selected_yard_slot < 0 and selected_building_slot < 0 and not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
 	if is_instance_valid(lesson_button):
 		# The main action already performs these steps. Show a shortcut only when
@@ -5967,6 +5982,8 @@ func _update_hud(note: String = "") -> void:
 		workshop.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),12))
 	var crop_label := " · " + str(Career.CROP_NAMES[int(career.plot_crops[selected])]) if state in ["planted","watered","ripe"] else ""
 	instruction.text = "Plot %d  •  %s%s" % [selected+1,state.capitalize(),crop_label]
+	if career.level() >= 2:
+		instruction.text = "Plot %d · %s ha · %s" % [selected+1,String.num(float(career.plot_yield(selected))*0.25,2),state.capitalize()]
 	if is_instance_valid(harvest_progress):
 		var first_harvest := show_lesson and career.level() == 1 and career.lesson_step < 5 and not layout_editing and not plot_group_mode
 		harvest_progress.visible = first_harvest
