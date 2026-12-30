@@ -9,9 +9,9 @@ const LEVEL_SALES := [0, 3, 7, 15, 31, 63, 127]
 const LEVEL_PROJECTS := {
 	3:{"id":"workshop","title":"Finish a produce workshop"},
 	4:{"id":"product","title":"Sell a product you made"},
-	5:{"id":"rover","title":"Deploy a rover you designed"},
-	6:{"id":"transfer","title":"Link a workshop and silo"},
-	7:{"id":"layout","title":"Save your own yard layout"}
+	5:{"id":"custom","title":"Fit a part to a farm building"},
+	6:{"id":"upgrade","title":"Upgrade a farm building"},
+	7:{"id":"yard_expansion","title":"Expand the building yard"}
 }
 const PLOT_COUNT := 12
 const PLOT_COSTS := [0, 35, 55, 80, 110, 145, 190, 250, 330, 410, 500, 600, 720]
@@ -216,6 +216,7 @@ func fit_module(slot: int, module: String) -> String:
 	fitted.append(module)
 	buildings[index].modules = fitted
 	buildings[index].erase("module")
+	career_events["custom"] = true
 	return "%s fitted." % spec.name
 
 func remove_module(slot: int, module: String = "") -> String:
@@ -249,6 +250,7 @@ func expand_yard() -> String:
 		return "Need %d more coins to expand the yard." % (cost-coins)
 	coins -= cost
 	yard_expansions += 1
+	career_events["yard_expansion"] = true
 	return "Yard expanded. Two new building spots are open."
 ## Repeatable buyer jobs. Requirements use the same profile as the drive test.
 const BUYER_CONTRACTS := {
@@ -575,7 +577,19 @@ func next_level_project() -> Dictionary:
 	if not LEVEL_PROJECTS.has(next_rank):
 		return {}
 	var project: Dictionary = LEVEL_PROJECTS[next_rank]
-	return {} if bool(career_events.get(str(project.id),false)) else project
+	return {} if level_project_done(str(project.id)) else project
+
+## Preserve completed farm work even if a building is later sold.
+func level_project_done(id: String) -> bool:
+	if bool(career_events.get(id,false)):
+		return true
+	if id == "yard_expansion":
+		return yard_expansions > 0
+	if id == "upgrade":
+		for building in buildings:
+			if int(building.get("level",0)) >= 2:
+				return true
+	return false
 
 ## Remember a working transfer route even if the buildings are later moved.
 func _remember_transfer_route() -> void:
@@ -2669,6 +2683,10 @@ func _complete_project(building: Dictionary) -> void:
 	if str(building.kind) == "workshop":
 		career_events["workshop"] = true
 		lesson_event("workshop")
+	if int(building.get("level",0)) > 0 and int(building.pending_level) > int(building.level):
+		career_events["upgrade"] = true
+	if not building_modules(building).is_empty():
+		career_events["custom"] = true
 	building.level = int(building.pending_level)
 	building.pending_level = 0
 	building.days_left = 0
@@ -2902,6 +2920,8 @@ func customize_building(slot: int, modules: Array, paint: String) -> String:
 	buildings[index].modules = modules.duplicate()
 	buildings[index].erase("module")
 	buildings[index].paint = clean_build_paint(paint)
+	if not modules.is_empty():
+		career_events["custom"] = true
 	return "Building customized."
 
 ## Layouts store building designs and offsets in the first building's local
@@ -4555,7 +4575,7 @@ func _load_game_paths(paths: Array) -> bool:
 		career_events = {}
 		var events: Variant = milestones.get("events",{})
 		if events is Dictionary:
-			for key in ["workshop","custom","product","rover","transfer","layout"]:
+			for key in ["workshop","custom","product","rover","transfer","layout","upgrade","yard_expansion"]:
 				if bool(events.get(key,false)):
 					career_events[key] = true
 		if has_building("workshop"):
@@ -4563,6 +4583,10 @@ func _load_game_paths(paths: Array) -> bool:
 		for building in buildings:
 			if not building_modules(building).is_empty():
 				career_events["custom"] = true
+			if int(building.get("level",0)) >= 2:
+				career_events["upgrade"] = true
+		if yard_expansions > 0:
+			career_events["yard_expansion"] = true
 		if not product_receipts.is_empty():
 			career_events["product"] = true
 		if not fleet_ids.is_empty():
