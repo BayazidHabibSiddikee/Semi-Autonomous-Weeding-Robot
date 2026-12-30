@@ -19485,14 +19485,16 @@ func _fill_machine_hub() -> void:
 		edit_kit.pressed.connect(_purchase_rover_kit.bind(true))
 		edit_kit.visible = quick_kit_options
 		workshop_controls.add_child(edit_kit)
-		var options := _button("Hide design options" if quick_kit_options else "Customize parts & routine")
+		# Core hardware is editable directly from the job picker. Keep
+		# schedules, paint and extra tools in the optional settings.
+		_add_kit_quick_parts(workshop_controls)
+		var options := _button("Hide extra settings" if quick_kit_options else "Routine & extras")
 		options.pressed.connect(func() -> void:
 			quick_kit_options = not quick_kit_options
 			_fill_workshop()
 		)
 		workshop_controls.add_child(options)
 		if quick_kit_options:
-			_add_kit_quick_parts(workshop_controls)
 			_add_work_schedule_choices(workshop_controls)
 			var finish := _button("Hide paint" if quick_kit_category == "finish" else "Paint rover")
 			finish.pressed.connect(func() -> void:
