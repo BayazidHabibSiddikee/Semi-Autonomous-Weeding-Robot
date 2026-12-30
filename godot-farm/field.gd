@@ -3220,8 +3220,6 @@ func _building_copy_info(slot: int) -> Dictionary:
 	if index < 0 or free_slot < 0:
 		return {}
 	var building: Dictionary = career.buildings[index]
-	if int(building.get("days_left",0)) > 0 or int(building.level) < 1:
-		return {}
 	var cost: int = career.building_quote(str(building.kind),career.building_modules(building))
 	var rotation := int(building.rotation)
 	var point: Vector2 = career.available_yard_position(career.building_position(slot),rotation)
@@ -3229,12 +3227,16 @@ func _building_copy_info(slot: int) -> Dictionary:
 		"cost":cost,"point":point,"slot":free_slot}
 
 func _copy_selected_building() -> void:
-	if selected_building_slot < 0 or driving or farm_working or is_instance_valid(overlay) or is_instance_valid(build_tray) or not build_kind.is_empty():
+	_copy_building_at(selected_building_slot)
+
+## Copy the design even while its first site is still under construction.
+func _copy_building_at(slot: int) -> void:
+	if slot < 0 or driving or farm_working or is_instance_valid(overlay) or is_instance_valid(build_tray) or not build_kind.is_empty():
 		return
-	var info := _building_copy_info(selected_building_slot)
+	var info := _building_copy_info(slot)
 	if not bool(info.get("clear",false)):
 		return
-	var index := career.slot_building(selected_building_slot)
+	var index := career.slot_building(slot)
 	var building: Dictionary = career.buildings[index]
 	var kind := str(building.kind)
 	var modules: Array = career.building_modules(building)
@@ -6820,6 +6822,15 @@ func _fill_project_detail() -> void:
 		_start_placement(kind,true,site_slot)
 	)
 	overlay_body.add_child(move_site)
+	var copy_info := _building_copy_info(site_slot)
+	var copy_site := _button("Preview copy · %d coins" % int(copy_info.get("cost",0)) if not copy_info.is_empty() else "Preview copy")
+	copy_site.disabled = not bool(copy_info.get("clear",false))
+	copy_site.tooltip_text = "Reuse these fittings and paint at a new site." if not copy_site.disabled else "Expand the yard or clear space for another building."
+	copy_site.pressed.connect(func() -> void:
+		_close_workshop()
+		_copy_building_at(site_slot)
+	)
+	overlay_body.add_child(copy_site)
 	var other_slot := -1
 	var distance := Career.BUILD_SLOTS + 1
 	for item in career.buildings:
