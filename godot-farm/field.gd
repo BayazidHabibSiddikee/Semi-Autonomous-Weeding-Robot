@@ -14883,8 +14883,11 @@ func _fill_studio_landing() -> void:
 		card.add_theme_stylebox_override("panel",card_style)
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		cards.add_child(card)
+		var card_stack := VBoxContainer.new()
+		card.add_child(card_stack)
 		var row: Container = HBoxContainer.new() if portrait else VBoxContainer.new()
-		card.add_child(row)
+		card_stack.add_child(row)
+		var card_actions: Container = card_stack if portrait else row
 		var picture := TextureRect.new()
 		picture.texture = load("res://assets/build-workshop.png" if kind == "crop" else "res://assets/rover-water.png") as Texture2D
 		picture.custom_minimum_size = Vector2(76,64) if portrait else Vector2(0,120)
@@ -14905,7 +14908,8 @@ func _fill_studio_landing() -> void:
 		info.add_child(_catalog_label("Mix harvest into products you can sell." if kind == "crop" else "Build a machine for watering, harvesting or sowing."))
 		var action_button := _button("Make crop products" if kind == "crop" else "Design a rover")
 		action_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		info.add_child(action_button)
+		card_actions.add_child(action_button)
+		action_button.clip_text = portrait
 		if studio_more and kind == "crop" and career.has_building("workshop"):
 			var products := _button("My crop products · %d" % career.blend_recipes.size())
 			products.pressed.connect(func() -> void:
@@ -14915,7 +14919,7 @@ func _fill_studio_landing() -> void:
 					blend_library_open = true
 					_fill_blend_workshop()
 			)
-			info.add_child(products)
+			card_actions.add_child(products)
 		elif studio_more and kind == "rover" and not career.assembly.is_empty():
 			var rovers := _button("My rovers · %d" % career.designs.size())
 			rovers.pressed.connect(func() -> void:
@@ -14925,7 +14929,7 @@ func _fill_studio_landing() -> void:
 				rover_picker_scroll = 0
 				_fill_workshop()
 			)
-			info.add_child(rovers)
+			card_actions.add_child(rovers)
 		if kind == "crop":
 			var built := career.has_building("workshop")
 			var ready_products := career.ready_blend_batches() + career.blend_lots.size()
@@ -14944,7 +14948,7 @@ func _fill_studio_landing() -> void:
 				elif career.coins < int(Career.BUILDINGS.workshop.cost):
 					action_button.text = "Preview workshop · need %d more" % (int(Career.BUILDINGS.workshop.cost)-career.coins)
 				else:
-					info.add_child(_catalog_label("Choose a yard spot before starting construction."))
+					card_actions.add_child(_catalog_label("Choose a yard spot before starting construction."))
 				var design_workshop := _button("Design my workshop")
 				design_workshop.visible = pending_slot < 0 and career.level() >= int(Career.BUILDINGS.workshop.level)
 				design_workshop.tooltip_text = "Choose fittings and finish, then save or place your design."
@@ -14953,7 +14957,7 @@ func _fill_studio_landing() -> void:
 					_open_build_plan_editor(-1,-1,"workshop")
 				)
 				design_workshop.visible = studio_more
-				info.add_child(design_workshop)
+				card_actions.add_child(design_workshop)
 			elif ready_products > 0:
 				action_button.text = "Collect or sell · %d ready" % ready_products
 			action_button.pressed.connect(func() -> void:
@@ -14990,7 +14994,7 @@ func _fill_studio_landing() -> void:
 							blend_batches_open = true
 							_fill_blend_workshop()
 					)
-					info.add_child(sell_ready)
+					card_actions.add_child(sell_ready)
 			if studio_more and built and career.first_blend_started:
 				var quote: Dictionary = career.blend_quote(career.blend_mix,career.blend_pack,career.blend_process)
 				var repeat := _button("Repeat %s" % career.blend_name)
@@ -15007,9 +15011,9 @@ func _fill_studio_landing() -> void:
 					if career.blend_jobs.size() > previous:
 						_draw_buildings()
 				)
-				info.add_child(repeat)
+				card_actions.add_child(repeat)
 				if repeat.disabled:
-					info.add_child(_catalog_label("Harvest the ingredients, collect orders or add processing coins to repeat."))
+					card_actions.add_child(_catalog_label("Harvest the ingredients, collect orders or add processing coins to repeat."))
 		else:
 			action_button.text = "Build a rover" if career.assembly.is_empty() else "Design a rover"
 			if not career.assembly.is_empty():
@@ -15023,6 +15027,11 @@ func _fill_studio_landing() -> void:
 					quick_hub = false
 					_fill_workshop()
 			)
+		if portrait:
+			if action_button.text.begins_with("See farm goals"):
+				action_button.text = "Farm goals · Lv %d" % int(Career.BUILDINGS.workshop.level)
+			elif action_button.text.begins_with("Preview workshop"):
+				action_button.text = "Preview workshop"
 	var more := _button("Less" if studio_more else "More studio tools")
 	more.pressed.connect(func() -> void:
 		studio_more = not studio_more
@@ -16054,6 +16063,7 @@ func _open_sensor_preview() -> void:
 	refresh.call()
 
 func _fill_finished_machine(help: Label) -> void:
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var deployed: bool = career.active_design_id in career.fleet_ids
 	var matches: bool = deployed and career.deployment_matches()
 	var verified: bool = career.can_deploy()
@@ -16072,8 +16082,12 @@ func _fill_finished_machine(help: Label) -> void:
 		help.text = "Test this draft, then update the farm machine. The previous version stays on the farm."
 	else:
 		help.text = "Run a drive test before using or selling this design."
-	var main := _button("Back to farm" if matches else (("Update farm machine" if deployed else "Use on farm") if verified else ("Set behavior" if needs_behavior else "Test machine")))
-	main.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	var field_action := false
+	if verified and not quick_options:
+		field_action = _add_rover_field_action(workshop_controls,true)
+	var main := _button("Back to farm" if matches else (("Update only" if deployed else "Deploy only") if field_action else (("Update farm machine" if deployed else "Use on farm") if verified else ("Set behavior" if needs_behavior else "Test machine"))))
+	if not field_action:
+		main.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	main.disabled = (verified and full) or (not verified and not needs_behavior and (bool(profile.overloaded) or not bool(profile.stable)))
 	main.pressed.connect(func() -> void:
 		if matches:
@@ -16091,29 +16105,21 @@ func _fill_finished_machine(help: Label) -> void:
 			_start_drive()
 	)
 	workshop_controls.add_child(main)
-	if verified:
-		_add_rover_field_action(workshop_controls)
+	var tools: Container = VBoxContainer.new() if portrait else HBoxContainer.new()
+	workshop_controls.add_child(tools)
 	var program := _button("Program · daily work" if career.program.has("work") else "Program · on command")
+	program.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	program.tooltip_text = "Configure scanning, travel and tool behavior. Changes require a new test."
 	program.pressed.connect(_open_quick_behavior)
-	workshop_controls.add_child(program)
-	if verified:
-		var sell_copy := _button("Production order" if not career.production_order.is_empty() else "Sell a copy")
-		sell_copy.pressed.connect(func() -> void:
-			sale_preview_index = -1
-			quick_sale = true
-			_fill_workshop()
-		)
-		workshop_controls.add_child(sell_copy)
-		if not career.production_order.is_empty():
-			workshop_controls.add_child(_catalog_label("%s · %s" % [career.production_order.name,"Ready to collect" if career.production_seconds_left() == 0 else "%ds remaining" % career.production_seconds_left()]))
+	tools.add_child(program)
 	var edit := _button("Close customization" if quick_options else "Customize machine")
+	edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	edit.pressed.connect(func() -> void:
 		quick_options = not quick_options
 		machine_panel = ""
 		_fill_workshop()
 	)
-	workshop_controls.add_child(edit)
+	tools.add_child(edit)
 	if not quick_options:
 		return
 	if machine_panel.is_empty():
@@ -16232,6 +16238,15 @@ func _fill_machine_copies(deployed: bool, verified: bool) -> void:
 		if copy.disabled:
 			workshop_controls.add_child(_catalog_label("Farm fleet full." if career.fleet_ids.size() >= Career.MAX_FLEET else ("Design library full." if career.designs.size() >= Career.MAX_DESIGNS else "Need %d more coins." % (cost-career.coins))))
 	if verified:
+		var sell_copy := _button("Production order" if not career.production_order.is_empty() else "Sell a copy")
+		sell_copy.pressed.connect(func() -> void:
+			sale_preview_index = -1
+			quick_sale = true
+			_fill_workshop()
+		)
+		workshop_controls.add_child(sell_copy)
+		if not career.production_order.is_empty():
+			workshop_controls.add_child(_catalog_label("%s · %s" % [career.production_order.name,"Ready to collect" if career.production_seconds_left() == 0 else "%ds remaining" % career.production_seconds_left()]))
 		var contracts := _button("Buyer contracts")
 		contracts.pressed.connect(_open_buyer_contracts)
 		workshop_controls.add_child(contracts)
@@ -17976,19 +17991,22 @@ func _send_draft_rover_to_field() -> void:
 	_select_plot(int(job.index))
 	_start_farm_work(int(job.kind),int(job.index),false,id)
 
-func _add_rover_field_action(parent: Container) -> void:
+func _add_rover_field_action(parent: Container, primary: bool = false) -> bool:
 	var job := _draft_field_job()
 	if job.is_empty():
-		return
+		return false
 	var verb: String = ["Water","Harvest","Sow"][int(job.kind)]
 	var count := int(job.count)
 	var label := "%s %d %s" % [verb,count,"plot" if count == 1 else "plots"]
 	if not career.deployment_matches():
 		label = "Deploy & " + label.to_lower()
 	var send := _button(label)
+	if primary:
+		send.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	send.tooltip_text = "Send this tested rover to work the available plots."
 	send.pressed.connect(_send_draft_rover_to_field)
 	parent.add_child(send)
+	return true
 
 func _can_rover_work(kind: int) -> bool:
 	return _field_rover_for_tool(kind) > 0
