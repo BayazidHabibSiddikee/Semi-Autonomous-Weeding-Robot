@@ -2,6 +2,10 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Adjust ingredients':'উপকরণের পরিমাণ বদলান','Prepare your ingredients':'উপকরণ প্রস্তুত করুন',
+  'Collect a production order first':'আগে একটি উৎপাদনের অর্ডার সংগ্রহ করুন',
+  'Your workshop has three active orders. Collect a finished batch to free a slot.':'কারখানায় তিনটি অর্ডার চলছে। জায়গা খালি করতে তৈরি পণ্য সংগ্রহ করুন।',
+  'Harvest at least two unreserved crates and keep enough coins for processing.':'সংরক্ষিত নয় এমন অন্তত দুই বাক্স ফসল তুলুন এবং প্রক্রিয়াকরণের জন্য যথেষ্ট কয়েন রাখুন।',
   'Yard tools':'আঙিনার সরঞ্জাম','Expand yard':'আঙিনা বড় করুন',
   'The yard is full. Expand it first.':'আঙিনা পূর্ণ। আগে বড় করুন।',
   'Choose a building to preview it in your yard. Add fittings before you build.':'ভবন বেছে নিয়ে আঙিনায় দেখুন। তৈরির আগে যন্ত্রাংশ যোগ করতে পারেন।',

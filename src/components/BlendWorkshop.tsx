@@ -33,7 +33,8 @@ function quickRecipe(career:FarmCareer) {
     if(idea) return {name:idea.mix.map((n,i)=>n?CROPS[i]:'').filter(Boolean).join(' + ')+(idea.process==='dried'?' milled':''),
       mix:idea.mix,pack:'standard' as BlendPack,label:'forest' as BlendLabel,process:idea.process};
   }
-  if(career.blend_mix && career.blend_name && blendQuote(career,career.blend_mix,career.blend_pack,career.blend_process)?.available)
+  const saved=career.blend_mix?blendQuote(career,career.blend_mix,career.blend_pack,career.blend_process):null;
+  if(career.blend_mix && career.blend_name && saved?.available && saved.fee<=career.coins)
     return {name:career.blend_name,mix:[...career.blend_mix],pack:career.blend_pack??'standard',label:cleanBlendLabel(career.blend_label),process:career.blend_process??'fresh'};
   const best=suggestBlend(career);
   if(best) return {name:best.mix.map((n,i)=>n?CROPS[i]:'').filter(Boolean).slice(0,2).join(' ')+(best.process==='dried'?' milled':' blend'),mix:best.mix,pack:'standard' as BlendPack,label:'forest' as BlendLabel,process:best.process};
@@ -48,15 +49,17 @@ function quickRecipe(career:FarmCareer) {
 
 // Small, playable choices from unreserved stock. Keep the full editor optional.
 function quickChoices(career:FarmCareer) {
-  const choices:{name:string;mix:number[];process:BlendProcess;score:number}[]=[];
+  const choices:{name:string;mix:number[];process:BlendProcess;score:number;fee:number;net:number}[]=[];
   const best=suggestBlend(career,'standard');
-  if(best?.quote.available) choices.push({name:'Farm blend',mix:best.mix,process:best.process,score:best.quote.extraValue??0});
+  if(best?.quote.available) choices.push({name:best.mix.map((n,i)=>n?CROPS[i]:'').filter(Boolean).slice(0,2).join(' + ')+
+    (best.process==='dried'?' milled':' blend'),mix:best.mix,process:best.process,score:best.quote.extraValue??0,fee:best.quote.fee,net:best.quote.net});
   for(let i=0;i<CROPS.length;i++) {
     const mix=CROPS.map((_,j)=>i===j?Math.min(3,blendAvailable(career,i)):0);
     const quote=blendQuote(career,mix,'standard','dried');
-    if(quote?.available) choices.push({name:CROPS[i]+' milled',mix,process:'dried',score:quote.extraValue??0});
+    if(quote?.available && !choices.some(p=>p.process==='dried' && p.mix.every((n,k)=>n===mix[k])))
+      choices.push({name:CROPS[i]+' milled',mix,process:'dried',score:quote.extraValue??0,fee:quote.fee,net:quote.net});
   }
-  return choices.sort((a,b)=>b.score-a.score).slice(0,3);
+  return choices.sort((a,b)=>Number(a.fee>career.coins)-Number(b.fee>career.coins) || b.score-a.score).slice(0,3);
 }
 
 export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,initialRecipe,quickStart=false,showOrders=false}: {career:FarmCareer;disabled:boolean;onAction:(a:FarmAction)=>boolean;onMade?:()=>void;onDone?:()=>void;initialRecipe?:BlendRecipe;quickStart?:boolean;showOrders?:boolean}) {
@@ -67,6 +70,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
   const [page,setPage]=useState<Page>('make');
   const [step,setStep]=useState<Step>(starter?'edit':'choose');
   const [mixExpanded,setMixExpanded]=useState(false);
+  const [quickMixOpen,setQuickMixOpen]=useState(false);
   const [customizing,setCustomizing]=useState(!!initialRecipe);
   const [name,setName]=useState(starter?.name ?? career.blend_name ?? 'Farm blend');
   const [nameEdited,setNameEdited]=useState(!!initialRecipe);
@@ -146,9 +150,30 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
         onClick={()=>collect(false)}>{ft('Collect to storage')}</button>
     </>}
     {!queuedJob && <p role="status">{ft('This order is available in production orders.')}</p>}
-    <button className={primary} onClick={()=>{setQueued(null);setStep('choose');}}>{ft('Make another product')}</button>
+    <button className={primary} onClick={()=>{
+      setQueued(null);
+      const next=quickStart?quickRecipe(career):null;
+      if(next) choose(next.name,next.mix,next.pack,next.label,false,next.process);
+      else {setPage('make');setStep('choose');}
+    }}>{ft('Make another product')}</button>
     {onDone && <button className={control} onClick={onDone}>{ft('Return to farm')}</button>}
    </section>;
+  }
+  if(quickStart && page==='make' && step==='choose' && !quickRecipe(career)) {
+    const full=(career.blend_jobs?.length??0)>=3;
+    return <section className="grid gap-3 rounded-2xl bg-[#dce8bc] p-3 text-[#203829]">
+      <h3 className="text-lg font-black">{ft(full?'Collect a production order first':'Prepare your ingredients')}</h3>
+      <p className="text-sm">{ft(full?'Your workshop has three active orders. Collect a finished batch to free a slot.':
+        'Harvest at least two unreserved crates and keep enough coins for processing.')}</p>
+      <div className="flex flex-wrap gap-2 text-sm font-bold">{CROPS.map((crop,i)=><span key={crop} className="rounded-lg bg-[#f5f0dc] px-2 py-1">
+        {ft(crop)} · {stock[i]}</span>)}<span className="rounded-lg bg-[#f5f0dc] px-2 py-1">{career.coins} {ft('coins')}</span></div>
+      {showOrders && <ProductionOrders career={career} disabled={disabled} onAction={onAction}/>}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={control} onClick={()=>setPage('stock')}>{ft('Finished batches')} · {lots.length}</button>
+        <button type="button" className={control} onClick={()=>setPage('recipes')}>{ft('Recipes')} · {recipes.length}</button>
+      </div>
+      {onDone && <button type="button" className={primary} onClick={onDone}>{ft('Return to farm')}</button>}
+    </section>;
   }
   // Start with a playable order. The detailed editor remains one tap away.
   if(quickStart && page==='make' && step==='edit' && !customizing && !initialRecipe) {
@@ -156,9 +181,12 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
     return <section className="grid gap-3 text-[#203829]" aria-label={ft('Make a product')}>
       <div className="flex items-center gap-3 rounded-2xl bg-[#dce8bc] p-3">
         <BlendPreview mix={mix} pack={pack} label={label} name={name} className="h-20 w-16 shrink-0"/>
-        <div className="min-w-0">
-          <p className="text-xs font-bold text-[#536444]">{ft('Your product')}</p>
-          <h3 className="text-xl font-black">{name}</h3>
+        <div className="min-w-0 flex-1">
+          <label className="grid gap-1 text-xs font-bold text-[#536444]">{ft('Product name')}
+            <input className="min-h-11 w-full rounded-lg border border-[#a5b392] bg-[#fff8e2] px-2 text-base font-black text-[#203829]"
+              maxLength={24} value={name} placeholder={ft('Name your product')}
+              onChange={e=>{setName(e.target.value);setNameEdited(true);}}/>
+          </label>
           <p className="text-sm">{describe(mix,ft)}</p>
         </div>
       </div>
@@ -173,8 +201,28 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
               setName(pick.name);setNameEdited(false);setCount(1);setNotice('');}}>
             <BlendPreview mix={pick.mix} className="h-12 w-10"/>
             <span>{ft(pick.name)}</span>
+            <span className="font-normal">{pick.fee} → {pick.net} {ft('coins')}</span>
           </button>;
         })}</div>
+      </fieldset>}
+      <button type="button" className={control+' flex items-center justify-between text-left'}
+        aria-expanded={quickMixOpen} aria-controls="quick-product-ingredients"
+        onClick={()=>setQuickMixOpen(v=>!v)}>
+        {ft('Adjust ingredients')} <span aria-hidden="true">{quickMixOpen?'−':'＋'}</span>
+      </button>
+      {quickMixOpen && <fieldset id="quick-product-ingredients" className="grid gap-2">
+        <legend className="text-sm font-black">{ft('Ingredients')} · {mix.reduce((a,b)=>a+b,0)}/6</legend>
+        {CROPS.map((crop,i)=><div key={crop} className="flex items-center gap-2 rounded-xl bg-[#e0e8c8] p-2">
+          <img src={cropArt[i]} alt="" className="h-11 w-11 shrink-0 object-contain"/>
+          <div className="min-w-0 flex-1"><strong className="block text-sm">{ft(crop)}</strong>
+            <span className="text-xs">{stock[i]} {ft('available')}</span></div>
+          <button type="button" className={control+' min-w-11'} aria-label={ft('Remove')+' '+ft(crop)}
+            disabled={!mix[i]} onClick={()=>change(i,-1)}>−</button>
+          <span className="font-black" aria-live="polite">{mix[i]}</span>
+          <button type="button" className={control+' min-w-11'} aria-label={ft('Add')+' '+ft(crop)}
+            disabled={mix[i]>=Math.min(3,stock[i]) || mix.reduce((a,b)=>a+b,0)>=6}
+            onClick={()=>change(i,1)}>+</button>
+        </div>)}
       </fieldset>}
       {quote && <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#e0e8c8] p-3">
         <div><p className="text-xs">{ft('Processing fee')}</p><strong>{quote.fee} {ft('coins')}</strong></div>
@@ -186,8 +234,8 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
       {!quote?.available && <p className="text-sm">{ft('Harvest more unreserved crops for this mix.')}</p>}
       {quote && career.coins<quote.fee && <p className="text-sm">{ft('Not enough coins for processing.')}</p>}
       {full && <p className="text-sm">{ft('Collect a production order first.')}</p>}
-      <button type="button" className={control} onClick={()=>{setCustomizing(true);setMixExpanded(true);}}>
-        {ft('Customize product')} · {ft('Name, mix and packaging')}
+      <button type="button" className={control} onClick={()=>{setCustomizing(true);setMixExpanded(false);}}>
+        {ft('Packaging')} · {ft('Processing and batch options')}
       </button>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={control} onClick={()=>setPage('stock')}>{ft('Finished batches')} · {lots.length}</button>
