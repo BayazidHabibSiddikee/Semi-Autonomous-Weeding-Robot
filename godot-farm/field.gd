@@ -4310,6 +4310,26 @@ func _fill_simple_product() -> void:
 	info.add_child(ingredients)
 	_add_blend_composition(info)
 	_add_blend_ingredients(true)
+	# Processing is part of making a product, so keep it beside the ingredients.
+	var process_row := HBoxContainer.new()
+	process_row.add_theme_constant_override("separation",6)
+	overlay_body.add_child(process_row)
+	for process in ["fresh","dried"]:
+		var process_quote: Dictionary = career.blend_quote(blend_draft_mix,blend_draft_pack,str(process))
+		var choice := _button("Fresh blend" if process == "fresh" else "Mill / dry")
+		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if blend_draft_process == process:
+			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		choice.disabled = process_quote.is_empty()
+		choice.tooltip_text = "Fresh blends need two different crops." if process == "fresh" else "Mill one crop or dry a mix."
+		choice.pressed.connect(func() -> void:
+			blend_draft_process = str(process)
+			blend_notice = ""
+			_refresh_blend_draft()
+		)
+		process_row.add_child(choice)
+	if _blend_draft_units() >= 2 and career.blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty():
+		overlay_body.add_child(_catalog_label("Add a second crop type for a fresh blend, or choose Mill / dry."))
 	var options := HBoxContainer.new()
 	overlay_body.add_child(options)
 	var finish := _button("Hide finish" if blend_quick_finish_open else "Finish & label")
@@ -4358,9 +4378,15 @@ func _fill_simple_product() -> void:
 			blend_batches_open = true
 			_fill_blend_workshop()
 		)
-	elif quote.is_empty() or not bool(quote.get("available",false)):
-		blend_footer.add_child(_catalog_label("Choose at least two crates from your available harvest."))
+	elif quote.is_empty():
+		blend_footer.add_child(_catalog_label("Add two crates, then choose a valid processing method."))
 		make.disabled = true
+	elif not bool(quote.get("available",false)):
+		blend_footer.add_child(_catalog_label("This recipe needs more harvest. Reserved delivery crops are excluded."))
+		make.text = "Plan ingredient crops"
+		make.pressed.connect(func() -> void:
+			_open_blend_grow_plan(blend_draft_mix,blend_draft_name)
+		)
 	elif career.coins < int(quote.fee):
 		blend_footer.add_child(_catalog_label("Need %d more coins for processing." % (int(quote.fee)-career.coins)))
 		make.text = "Sell crops"
