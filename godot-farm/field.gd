@@ -449,6 +449,9 @@ var market_from_studio := false
 var quick_sale := false
 var studio_landing := false
 var studio_more := false
+var build_quick_row: HBoxContainer
+var build_quick_choices: Array[Dictionary] = []
+var build_quick_buttons: Array[Button] = []
 var rover_from_studio := false
 var blend_from_studio := false
 var quick_contract_id := "water_basic"
@@ -11800,6 +11803,11 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		_fit_placement_drawer()
 	)
 	title_row.add_child(build_tools_toggle)
+	build_quick_row = null
+	build_quick_choices.clear()
+	build_quick_buttons.clear()
+	if not moving and yard_layout_draft.is_empty():
+		_build_quick_setups(column,kind)
 	build_tools_row = HFlowContainer.new()
 	build_tools_row.visible = false
 	column.add_child(build_tools_row)
@@ -12131,6 +12139,44 @@ func _select_placement_section(index: int) -> void:
 		placement_tabs[i].set_pressed_no_signal(i == index)
 	_fit_placement_drawer()
 
+## Offer two immediate configurations while the model remains on the map.
+## The full design drawer still handles individual fittings and paint.
+func _build_quick_setups(parent: Container, kind: String) -> void:
+	build_quick_row = HBoxContainer.new()
+	build_quick_row.add_theme_constant_override("separation",6)
+	parent.add_child(build_quick_row)
+	var fitted: Array = _starter_build_plan(kind).modules
+	if fitted.is_empty():
+		fitted = [str(Career.BUILD_MODULES[kind].keys()[0])]
+	var fitted_name := str(Career.BUILD_MODULES[kind][fitted[0]].name)
+	for option in [{"name":"Basic","parts":[]},{"name":fitted_name,"parts":fitted}]:
+		var parts: Array = option.parts
+		var cost: int = career.building_quote(kind,parts)
+		var choice := _button("%s · %d" % [option.name,cost])
+		_compact_button(choice)
+		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		choice.toggle_mode = true
+		choice.add_theme_stylebox_override("pressed",_style(Color("#edc45e"),12))
+		choice.add_theme_color_override("font_pressed_color",Color("#203829"))
+		choice.tooltip_text = str(Career.BUILDINGS[kind].effect) if parts.is_empty() else str(Career.BUILD_MODULES[kind][parts[0]].effect)
+		choice.pressed.connect(func() -> void:
+			if build_parts != parts:
+				_remember_placement_fittings()
+				build_parts = parts.duplicate()
+				placement_mount_editing = false
+				_sync_placement_parts()
+			_sync_quick_setups()
+		)
+		build_quick_row.add_child(choice)
+		build_quick_choices.append({"parts":parts})
+		build_quick_buttons.append(choice)
+	_sync_quick_setups()
+
+func _sync_quick_setups() -> void:
+	for i in range(build_quick_buttons.size()):
+		if is_instance_valid(build_quick_buttons[i]):
+			build_quick_buttons[i].set_pressed_no_signal(build_quick_choices[i].parts == build_parts)
+
 ## Keep a rotated preview near its current spot when the footprint changes.
 func _rotate_placement() -> void:
 	if build_kind.is_empty():
@@ -12162,6 +12208,7 @@ func _undo_placement_fittings() -> void:
 	_sync_placement_parts()
 
 func _sync_placement_parts() -> void:
+	_sync_quick_setups()
 	if is_instance_valid(placement_fitting_undo):
 		placement_fitting_undo.disabled = placement_fitting_history.is_empty()
 	var last_mount := mini(build_parts.size(),maxi(0,career.build_module_limit(build_kind)-1))
@@ -12326,6 +12373,8 @@ func _fit_placement_drawer() -> void:
 
 func _set_placement_custom(enabled: bool) -> void:
 	placement_custom = enabled
+	if is_instance_valid(build_quick_row):
+		build_quick_row.visible = not enabled
 	if not enabled:
 		placement_pad_edit = false
 	placement_drawer.visible = enabled
