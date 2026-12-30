@@ -245,6 +245,9 @@ var yard_favorite_button: Button
 var building_tools_row: HFlowContainer
 var building_fittings_button: Button
 var building_tools_open := false
+var building_extra_open := false
+var building_extra_button: Button
+var building_extra_actions: Array[Button] = []
 var building_copy_button: Button
 var building_save_design_button: Button
 var building_copy_quick: Button
@@ -2743,6 +2746,7 @@ func _create_hud() -> void:
 				_confirm_selected_project_finish()
 			else:
 				building_tools_open = not building_tools_open
+				building_extra_open = false
 				_update_hud()
 		elif selected_yard_slot >= 0:
 			if not yard_palette_expanded:
@@ -2824,6 +2828,7 @@ func _create_yard_palette(parent: Container) -> void:
 	building_save_design_button.tooltip_text = "Save these fittings, paint and rotation for another build"
 	building_save_design_button.pressed.connect(_save_selected_build_design)
 	building_tools_row.add_child(building_save_design_button)
+	building_extra_actions.append(building_save_design_button)
 	building_fittings_button = _button("Fittings & finish")
 	building_fittings_button.pressed.connect(func() -> void:
 		if selected_building_slot >= 0:
@@ -2833,18 +2838,27 @@ func _create_yard_palette(parent: Container) -> void:
 	var arrange_building := _button("Arrange")
 	arrange_building.pressed.connect(_begin_layout_mode)
 	building_tools_row.add_child(arrange_building)
+	building_extra_actions.append(arrange_building)
 	var manage_building := _button("Manage / sell")
 	manage_building.pressed.connect(func() -> void:
 		if selected_building_slot >= 0:
 			_open_build_catalog(selected_building_slot)
 	)
 	building_tools_row.add_child(manage_building)
+	building_extra_actions.append(manage_building)
 	var save_layout := _button("Save layout")
 	save_layout.tooltip_text = "Save this building with other buildings as a reusable layout"
 	save_layout.pressed.connect(func() -> void:
 		_open_yard_layouts(selected_building_slot)
 	)
 	building_tools_row.add_child(save_layout)
+	building_extra_actions.append(save_layout)
+	building_extra_button = _button("More tools")
+	building_extra_button.pressed.connect(func() -> void:
+		building_extra_open = not building_extra_open
+		_update_building_tools()
+	)
+	building_tools_row.add_child(building_extra_button)
 
 ## Building pictures can be dragged onto the map. The drop only positions a
 ## preview; the normal confirmation still controls spending.
@@ -3071,6 +3085,11 @@ func _update_building_tools() -> void:
 	if not building_tools_row.visible:
 		return
 	var building: Dictionary = career.buildings[index]
+	# Keep everyday placement controls visible; library and layout actions
+	# expand only when requested, especially on a small screen.
+	for tool in building_extra_actions:
+		tool.visible = building_extra_open
+	building_extra_button.text = "Less tools" if building_extra_open else "More tools"
 	var turn := posmod(int(building.rotation)+1,4)
 	building_rotate_button.tooltip_text = "Rotate in place" if career.yard_position_valid(career.building_position(selected_building_slot),turn,selected_building_slot) else "Choose a new position for the rotated building."
 	building_fittings_button.visible = int(building.level) > 0 and int(building.get("days_left",0)) == 0
@@ -6897,6 +6916,7 @@ func _reveal_farm_area(point: Vector3, half: Vector2, height: float) -> void:
 func _clear_yard_selection() -> void:
 	_clear_upgrade_preview()
 	building_tools_open = false
+	building_extra_open = false
 	if selected_yard_slot < 0 and selected_building_slot < 0:
 		return
 	selected_yard_slot = -1
@@ -7452,7 +7472,9 @@ func _update_hud(note: String = "") -> void:
 	build_button.tooltip_text = "Build in the yard · %d/%d builders free" % [career.builders_available(),career.builder_capacity()]
 	more_button.disabled = busy or not build_kind.is_empty()
 	more_button.text = "Cancel" if plot_group_mode else ("Close" if selected_yard_slot >= 0 or selected_building_slot >= 0 else "More")
-	more_button.visible = not layout_editing
+	# On phones the tools panel already has a Done button. Give the building
+	# name the space otherwise occupied by a second close control.
+	more_button.visible = not layout_editing and not (portrait and selected_building_slot >= 0 and building_tools_open)
 	if rover_target_id > 0:
 		var valid := _rover_target_valid(rover_target_plot)
 		instruction.text = "%s · Choose plot" % ["Water","Harvest","Sow"][rover_target_kind]
