@@ -6071,7 +6071,7 @@ func _update_hud(note: String = "") -> void:
 	more_button.visible = not layout_editing
 	if layout_editing:
 		instruction.text = "Arrange farm"
-		message.text = "Tap a building to move or rotate it. Changes save when placed."
+		message.text = "Drag a building to move it, or tap to rotate. Confirm to save."
 		action.text = "Done arranging"
 		action.disabled = false
 		seeds_button.hide()
@@ -7396,9 +7396,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				building_touch = touch.index if touch_build_slot >= 0 else -1
 				touch_build_start = touch.position
 				touch_build_pressed_at = Time.get_ticks_msec()
-				# A selected building can be dragged immediately. Hold an
-				# unselected building to move it without interfering with pan.
-				touch_move_armed = touch_build_slot >= 0 and touch_build_slot == selected_building_slot
+				# Arrange mode lets every building be dragged directly.
+				touch_move_armed = touch_build_slot >= 0 and (layout_editing or touch_build_slot == selected_building_slot)
 				if _begin_yard_drag(touch.position):
 					yard_drag_touch = touch.index
 					building_touch = -1
@@ -7448,7 +7447,6 @@ func _unhandled_input(event: InputEvent) -> void:
 				elif drag.index == building_touch and not touch_move_armed and drag.position.distance_to(touch_build_start) > 8.0:
 					building_touch = -1
 					touch_build_slot = -1
-					_pan_farm(previous,drag.position)
 				if drag.index == yard_drag_touch:
 					if touch_moved:
 						_drag_yard_to(drag.position)
