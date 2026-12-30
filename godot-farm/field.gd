@@ -396,6 +396,7 @@ const ROVER_HISTORY_LIMIT := 20
 var quick_tool_choice := 0
 var quick_tool_edit := false
 var quick_kit_options := false
+var quick_kit_category := "frame"
 var quick_kit_tools := false
 var quick_kit_extra_tools: Array[int] = []
 var quick_part_choices := {"frame":0,"drive":0,"sensor":0}
@@ -12928,6 +12929,7 @@ func _open_workshop(show_landing: bool = true, start_hand_build: bool = false) -
 	blueprint_notice = ""
 	quick_hub = true
 	quick_kit_options = false
+	quick_kit_category = "frame"
 	quick_kit_tools = false
 	quick_tool_edit = false
 	quick_kit_extra_tools.clear()
@@ -14927,7 +14929,7 @@ func _fill_machine_hub() -> void:
 				)
 				studio_intro.add_child(fix_button)
 
-		var options := _button("Hide customization" if quick_kit_options else "Customize quick kit")
+		var options := _button("Hide customization" if quick_kit_options else "Customize parts & name")
 		options.pressed.connect(func() -> void:
 			quick_kit_options = not quick_kit_options
 			_fill_workshop()
@@ -14945,13 +14947,29 @@ func _fill_machine_hub() -> void:
 			)
 			rover_name.focus_exited.connect(career.save_game)
 			workshop_controls.add_child(rover_name)
-			_add_kit_styles(workshop_controls)
+			# Show one part family at a time to keep the model and choices visible.
+			var categories := HBoxContainer.new()
+			categories.add_theme_constant_override("separation",6)
+			workshop_controls.add_child(categories)
+			for category in ["frame","drive","sensor","finish"]:
+				var labels := {"frame":"Frame","drive":"Wheels","sensor":"Sensor","finish":"Finish"}
+				var tab := _button(str(labels[category]))
+				_compact_button(tab)
+				tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				if category == quick_kit_category:
+					tab.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+				tab.pressed.connect(func() -> void:
+					quick_kit_category = str(category)
+					_fill_workshop()
+				)
+				categories.add_child(tab)
+			if quick_kit_category == "finish":
+				_add_paint_picker(workshop_controls)
+			else:
+				_add_kit_part_choices(workshop_controls,quick_kit_category)
 			workshop_controls.add_child(_catalog_label("%.0f kg · Frame load %.0f/%.0f kg" % [profile.mass,profile.payload,profile.capacity]))
-			workshop_controls.add_child(_catalog_label(_balance_summary(profile)))
+			_add_kit_styles(workshop_controls)
 			_add_balance_toggle(workshop_controls)
-			for category in ["frame","drive","sensor"]:
-				_add_kit_part_choices(workshop_controls,category)
-			_add_paint_picker(workshop_controls)
 		if career.coins < cost:
 			workshop_controls.add_child(_catalog_label("Need %d more coins. Sell crops on the farm to earn them." % (cost-career.coins)))
 	var secondary := HFlowContainer.new()
