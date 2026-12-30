@@ -8677,6 +8677,9 @@ func _open_build_hub(designs: bool = false) -> void:
 		quick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		quick.pressed.connect(_choose_tray_building.bind(saved_kind,false,saved))
 		column.add_child(quick)
+	if portrait:
+		_fill_mobile_build_tray(column)
+		return
 	var grid := GridContainer.new()
 	grid.columns = 2 if portrait else 4
 	grid.add_theme_constant_override("h_separation",8)
@@ -8736,6 +8739,69 @@ func _open_build_hub(designs: bool = false) -> void:
 		column.add_child(_catalog_label("Yard full · Open Plans & tools to expand or manage buildings."))
 	else:
 		column.add_child(_catalog_label("Tap or drag a building to the marked spot." if selected_yard_slot >= 0 else "Tap or drag a building to position it."))
+	if first != null:
+		first.grab_focus()
+
+## A vertical list keeps names and actions legible on narrow screens.
+func _fill_mobile_build_tray(column: Container) -> void:
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.y = 350
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	column.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation",8)
+	scroll.add_child(list)
+	var recommended := _recommended_building()
+	var first: Button
+	for kind in ["workshop","irrigation","harvest","silo"]:
+		var spec: Dictionary = Career.BUILDINGS[kind]
+		var unlocked := career.level() >= int(spec.level)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation",10)
+		list.add_child(row)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.custom_minimum_size = Vector2(96,90)
+		picture.mouse_filter = Control.MOUSE_FILTER_STOP if unlocked else Control.MOUSE_FILTER_IGNORE
+		if unlocked:
+			picture.gui_input.connect(_yard_picture_input.bind(str(kind),picture))
+		row.add_child(picture)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(info)
+		var name_label := Label.new()
+		name_label.text = str(spec.name) if unlocked else "%s · Lv %d" % [spec.name,spec.level]
+		name_label.add_theme_color_override("font_color",Color("#203829"))
+		name_label.add_theme_font_size_override("font_size",20)
+		info.add_child(name_label)
+		var effect := _catalog_label(_building_suggestion_reason(str(kind)) if kind == recommended and unlocked else str(spec.effect))
+		effect.add_theme_font_size_override("font_size",16)
+		info.add_child(effect)
+		var actions := HBoxContainer.new()
+		info.add_child(actions)
+		var cost := career.building_quote(kind,_starter_build_plan(kind).modules)
+		var place := _button("Place · %d" % cost if unlocked else "Locked")
+		_compact_button(place)
+		place.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		place.disabled = not unlocked
+		if kind == recommended and unlocked:
+			place.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		place.pressed.connect(_choose_tray_building.bind(str(kind)))
+		actions.add_child(place)
+		if unlocked:
+			var edit := _button("Edit")
+			_compact_button(edit)
+			edit.custom_minimum_size.x = 68
+			edit.disabled = _first_free_build_slot() < 0
+			edit.tooltip_text = "Customize fittings and finish"
+			edit.pressed.connect(_choose_tray_building.bind(str(kind),true))
+			actions.add_child(edit)
+		if unlocked and (first == null or kind == recommended):
+			first = place
+	column.add_child(_catalog_label("Scroll for more · Tap or drag to place"))
 	if first != null:
 		first.grab_focus()
 
