@@ -523,12 +523,25 @@ func claim_daily_goal(id: String) -> String:
 		return "Daily job complete · +%d coins." % int(goal.reward)
 	return "Daily job not found."
 
+## Permanent achievements are remembered even if a building or rover is removed.
+func next_level_project() -> Dictionary:
+	var projects := {
+		3:{"id":"workshop","title":"Finish a produce workshop"},
+		4:{"id":"product","title":"Sell a product you made"},
+		5:{"id":"rover","title":"Deploy a rover you designed"}
+	}
+	var next_rank := level()+1
+	if not projects.has(next_rank):
+		return {}
+	var project: Dictionary = projects[next_rank]
+	return {} if bool(career_events.get(str(project.id),false)) else project
+
 func can_level_up() -> bool:
-	return level() < LEVEL_SALES.size() and sales >= int(LEVEL_SALES[level()])
+	return level() < LEVEL_SALES.size() and sales >= int(LEVEL_SALES[level()]) and next_level_project().is_empty()
 
 func level_up() -> String:
 	if not can_level_up():
-		return "Sell more crates to reach the next level."
+		return "Finish the next level requirements first."
 	rank_floor = level()+1
 	return "Farm level %d reached!" % rank_floor
 

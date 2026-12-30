@@ -6376,6 +6376,9 @@ func _update_hud(note: String = "") -> void:
 		level_progress.max_value = maxi(1,target-start)
 		level_progress.value = clampi(career.sales-start,0,target-start) if rank < last_rank else 1
 		heading.tooltip_text = "Farm goals · %d / %d crates sold for level %d" % [career.sales,target,rank+1] if rank < last_rank else "Farm goals · Maximum farm level"
+		var project: Dictionary = career.next_level_project()
+		if not project.is_empty():
+			heading.tooltip_text += " · " + str(project.title)
 	var state: String = career.plots[selected]
 	instruction.tooltip_text = ""
 	if selected_yard_slot < 0 and selected_building_slot < 0:
@@ -6750,7 +6753,7 @@ func _update_hud(note: String = "") -> void:
 	# project on the farm. A manually selected plot always keeps its own action.
 	if career.level() >= 2 and not manual_plot_selection and not busy and build_kind.is_empty() and state in ["empty","watered"] and not career.plots.has("planted") and not career.plots.has("ripe"):
 		var goal := _next_farm_goal()
-		if str(goal.action) in ["workshop","construct","rover","blend","batches"]:
+		if str(goal.action) in ["workshop","construct","rover","blend","batches","project","build","seeds"]:
 			guided_goal_action = str(goal.action)
 			instruction.text = "Next project"
 			action.text = str(goal.button)
@@ -12965,6 +12968,17 @@ func _open_goals() -> void:
 			_level_up()
 		)
 		overlay_body.add_child(advance)
+	elif rank < last:
+		var requirement: Dictionary = career.next_level_project()
+		if not requirement.is_empty():
+			overlay_body.add_child(_catalog_label("Level %d project · %s" % [rank+1,requirement.title]))
+			var project_goal := _level_project_goal(str(requirement.id))
+			var project_button := _button(str(project_goal.button))
+			project_button.pressed.connect(func() -> void:
+				_close_workshop()
+				_go_to_farm_goal(str(project_goal.action))
+			)
+			overlay_body.add_child(project_button)
 	var step: Dictionary = career.career_milestone()
 	if not step.is_empty():
 		var ready: bool = career.career_milestone_ready()
@@ -13055,9 +13069,35 @@ func _next_expansion_kind() -> String:
 			return str(kind)
 	return ""
 
+## Resolve a level project to one reachable action using the current farm state.
+func _level_project_goal(id: String) -> Dictionary:
+	if id in ["workshop","product"] and not career.has_building("workshop"):
+		if career._building_at("workshop") >= 0:
+			return {"action":"project","button":"View workshop","detail":"Your workshop is under construction."}
+		if _first_free_build_slot() < 0:
+			return {"action":"build","button":"Manage yard","detail":"Make room for a produce workshop."}
+		if career.coins < int(Career.BUILDINGS.workshop.cost):
+			return {"action":"market" if career.crates > 0 else "field","button":"Sell crops" if career.crates > 0 else "Return to field","detail":"Earn coins for your workshop."}
+		return {"action":"workshop","button":"Place workshop","detail":"Build a workshop to make your own products."}
+	if id == "product":
+		if career.ready_blend_batches() > 0 or not career.blend_lots.is_empty() or not career.blend_jobs.is_empty():
+			return {"action":"batches","button":"View production","detail":"Collect and sell a finished product."}
+		if career.suggest_blend_mix("standard","fresh",false).is_empty() and career.suggest_blend_mix("standard","dried",false).is_empty():
+			return {"action":"seeds","button":"Choose seeds","detail":"Harvest at least two crates for processing."}
+		return {"action":"blend","button":"Make a product","detail":"Create and sell a batch in the workshop."}
+	if id == "rover":
+		if career.coins < career.starter_rover_cost(0):
+			return {"action":"market" if career.crates > 0 else "field","button":"Sell crops" if career.crates > 0 else "Return to field","detail":"Earn coins for a starter rover."}
+		return {"action":"rover","button":"Design a rover","detail":"Assemble, drive and deploy your rover in Studio."}
+	return {"action":"workshop","button":"Place workshop","detail":"Build your workshop."}
+
 func _next_farm_goal() -> Dictionary:
 	if career.can_level_up():
 		return {"action":"level","button":"Level up","detail":"Your sales qualify for the next farm level."}
+	if career.level() < Career.LEVEL_SALES.size() and career.sales >= int(Career.LEVEL_SALES[career.level()]):
+		var requirement: Dictionary = career.next_level_project()
+		if not requirement.is_empty():
+			return _level_project_goal(str(requirement.id))
 	if career.level() < 2:
 		return {"action":"market" if career.crates > 0 else "field","button":"Sell crops" if career.crates > 0 else "Return to field","detail":"Grow and sell crops to unlock building at level 2."}
 	if not career.has_building("workshop"):
@@ -13221,6 +13261,9 @@ func _fill_level_path() -> void:
 	for index in range(Career.LEVEL_SALES.size()):
 		var mark := " · Current" if index+1 == career.level() else (" · Reached" if index+1 < career.level() else "")
 		overlay_body.add_child(_catalog_label("Level %d · %d crates%s" % [index+1,Career.LEVEL_SALES[index],mark]))
+		var project_names := {3:"Finish a produce workshop",4:"Sell a product you made",5:"Deploy a rover you designed"}
+		if project_names.has(index+1):
+			overlay_body.add_child(_catalog_label("  Project: " + str(project_names[index+1])))
 		for unlock in _level_unlocks(index+1):
 			overlay_body.add_child(_catalog_label("  " + unlock))
 	var back := _button("Back to goals")
