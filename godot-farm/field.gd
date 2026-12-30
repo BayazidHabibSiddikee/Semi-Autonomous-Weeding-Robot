@@ -125,6 +125,10 @@ var rut_material: StandardMaterial3D
 var camera: Camera3D
 var expansion_root := Node3D.new()
 var industrial_root := Node3D.new()
+var shelter_root := Node3D.new()
+var homestead_barn := Node3D.new()
+var homestead_pond := Node3D.new()
+var homestead_mill := Node3D.new()
 var plots_root := Node3D.new()
 var plot_selection_root := Node3D.new()
 var plot_geometry_key := ""
@@ -816,18 +820,77 @@ func _create_land() -> void:
 	shape.shape = track_shape
 	track.add_child(shape)
 	add_child(track)
-	_create_barn(Vector3(-7.1,0,-2.1))
+	for landmark in [shelter_root,homestead_barn,homestead_pond,homestead_mill]:
+		add_child(landmark)
+		landmark.hide()
+	_create_starter_shelter(shelter_root,Vector3(-7.1,0,-2.1))
 	_create_handcart(Vector3(-9.35,-0.10,-1.9))
 	_create_target()
 	_scatter_land()
 	_create_neighbor_fields()
 	_create_farm_edges()
-	_create_landmarks()
 	_create_yard_surface()
 	_update_soil()
 
-## The construction yard has a distinct gravel apron and stone edging. The
-## extension appears with the purchased yard expansion, matching placement bounds.
+## Homestead scenery grows with the career. Build the heavier landmarks only
+## when their stage is reached, keeping a new farm inexpensive to render.
+func _update_homestead_stage() -> void:
+	var rank: int = career.level()
+	shelter_root.visible = rank < 3
+	homestead_barn.visible = rank >= 3
+	homestead_pond.visible = rank >= 3
+	homestead_mill.visible = rank >= 4
+	if rank >= 3 and homestead_barn.get_child_count() == 0:
+		_create_barn(homestead_barn,Vector3(-7.1,0,-2.1))
+	if rank >= 3 and homestead_pond.get_child_count() == 0:
+		_create_pond(homestead_pond,Vector3(-9.0,-0.10,-9.6))
+	if rank >= 4 and homestead_mill.get_child_count() == 0:
+		_create_mill(homestead_mill)
+
+func _create_starter_shelter(parent: Node3D, at: Vector3) -> void:
+	var shelter := Node3D.new()
+	shelter.position = at
+	parent.add_child(shelter)
+	var materials := [
+		Models.surface(Models.material(Color.WHITE,0.9),"timber-albedo.png","wood-normal.png",0.5),
+		Models.surface(Models.material(Color.WHITE,0.65,0.35),"roof-albedo.png","roof-normal.png",0.4),
+		Models.material(Color("#53574c"),0.72,0.4),
+		Models.material(Color("#b69256"),0.95)
+	]
+	var tools: Array[SurfaceTool] = []
+	for _mat in materials:
+		var tool := SurfaceTool.new()
+		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+		tools.append(tool)
+	var unit := BoxMesh.new()
+	unit.size = Vector3.ONE
+	_contact_shadow(parent,Vector3(at.x,-0.105,at.z),Vector2(1.4,1.1))
+	for x in [-0.82,0.82]:
+		for z in [-0.62,0.62]:
+			var height := 1.38 if z < 0 else 1.08
+			_barn_box(tools[0],unit,Vector3(0.11,height,0.11),Vector3(x,height*0.5,z))
+			_barn_box(tools[2],unit,Vector3(0.17,0.13,0.17),Vector3(x,0.02,z))
+	for y in [0.31,0.58,0.85,1.12]:
+		_barn_box(tools[0],unit,Vector3(1.65,0.22,0.06),Vector3(0,y,-0.62))
+	for z in [-0.62,0.62]:
+		_barn_box(tools[0],unit,Vector3(1.85,0.10,0.10),Vector3(0,1.37 if z < 0 else 1.07,z))
+	var slope := Basis(Vector3.RIGHT,0.23)
+	tools[1].append_from(unit,0,Transform3D(slope.scaled_local(Vector3(2.08,0.09,1.68)),Vector3(0,1.30,0)))
+	for i in range(4):
+		tools[2].append_from(unit,0,Transform3D(slope.scaled_local(Vector3(0.035,0.025,1.67)),Vector3(-0.78+i*0.52,1.35,0)))
+	_barn_box(tools[3],unit,Vector3(0.53,0.43,0.46),Vector3(-0.37,0.23,0.22))
+	for y in [0.10,0.35]:
+		_barn_box(tools[0],unit,Vector3(0.57,0.045,0.49),Vector3(-0.37,y,0.22))
+	for i in range(tools.size()):
+		var mesh := tools[i].commit()
+		mesh.surface_set_material(0,materials[i])
+		var instance := MeshInstance3D.new()
+		instance.mesh = mesh
+		shelter.add_child(instance)
+	Models.cylinder(shelter,0.20,0.48,Vector3(0.40,0.24,0.08),materials[0])
+	for y in [0.10,0.39]:
+		Models.cylinder(shelter,0.205,0.045,Vector3(0.40,y,0.08),materials[2])
+
 func _create_yard_surface() -> void:
 	add_child(yard_apron_root)
 	yard_apron_root.add_child(yard_apron_extension)
@@ -1017,11 +1080,11 @@ func _barn_straw_fibers(tools: Array[SurfaceTool], center: Vector3, random: Rand
 				tool.set_normal(normal)
 				tool.add_vertex(vertex)
 
-func _create_barn(at: Vector3) -> void:
-	_contact_shadow(self,Vector3(at.x,-0.105,at.z),Vector2(2.15,1.7))
+func _create_barn(parent: Node3D, at: Vector3) -> void:
+	_contact_shadow(parent,Vector3(at.x,-0.105,at.z),Vector2(2.15,1.7))
 	var barn := Node3D.new()
 	barn.position = at
-	add_child(barn)
+	parent.add_child(barn)
 	var siding := Models.surface(Models.material(Color.WHITE,0.87),"barn-wood.png","wood-normal.png",0.55)
 	var trim := Models.material(Color("#d1b58d"),0.86)
 	var roof := Models.surface(Models.material(Color.WHITE,0.58,0.55),"roof-albedo.png","roof-normal.png",0.4)
@@ -1478,11 +1541,11 @@ func _create_farm_edges() -> void:
 
 ## Fixed landmarks sit outside the buildable yard. Their small parts are shared
 ## meshes; the rotor is the only animated scenery.
-func _create_landmarks() -> void:
-	_contact_shadow(self,Vector3(-7.3,-0.105,-6.9),Vector2(1.05,1.05))
+func _create_mill(parent: Node3D) -> void:
+	_contact_shadow(parent,Vector3(-7.3,-0.105,-6.9),Vector2(1.05,1.05))
 	var mill := Node3D.new()
 	mill.position = Vector3(-7.3,-0.10,-6.9)
-	add_child(mill)
+	parent.add_child(mill)
 	var plaster := Models.mineral_surface(Color("#d4bd8e"),true)
 	var timber := Models.surface(Models.material(Color("#805b39"),0.9),"barn-wood.png","wood-normal.png",0.45)
 	var roof := Models.material(Color("#8f4f37"),0.84)
@@ -1527,9 +1590,7 @@ func _create_landmarks() -> void:
 		for rib in range(3):
 			Models.box(sail,Vector3(0.34,0.035,0.045),Vector3(0.13,0.53+rib*0.27,0.025),timber)
 	Models.cylinder(wind_rotor,0.12,0.18,Vector3.ZERO,trim).rotation.x = PI/2.0
-	_create_pond(Vector3(-9.0,-0.10,-9.6))
-
-func _pond_surface(at: Vector3, outer: float, inner: float, height: float, mat: Material, outer_drop: float = 0.0) -> void:
+func _pond_surface(parent: Node3D, at: Vector3, outer: float, inner: float, height: float, mat: Material, outer_drop: float = 0.0) -> void:
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in range(28):
@@ -1550,7 +1611,7 @@ func _pond_surface(at: Vector3, outer: float, inner: float, height: float, mat: 
 	mesh.material_override = mat
 	mesh.position = at
 	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mesh)
+	parent.add_child(mesh)
 
 func _update_pond_weather(weather: int) -> void:
 	if not is_instance_valid(pond_material):
@@ -1561,7 +1622,7 @@ func _update_pond_weather(weather: int) -> void:
 	pond_material.set_shader_parameter("wind",float(profile.get("wind",45))/100.0)
 	pond_material.set_shader_parameter("rain",float(profile.get("ripple",0))/100.0)
 
-func _create_pond(at: Vector3) -> void:
+func _create_pond(parent: Node3D, at: Vector3) -> void:
 	var bank := Models.surface(Models.material(Color("#b5aa92"),0.98),"loam-albedo.png","loam-normal.png",0.7)
 	bank.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var water := ShaderMaterial.new()
@@ -1571,8 +1632,8 @@ func _create_pond(at: Vector3) -> void:
 	if profiles is Array:
 		water_profiles = profiles
 	_update_pond_weather(career.weather_for_day(career.day))
-	_pond_surface(at,1.13,0.91,0.035,bank,0.055)
-	_pond_surface(at,0.93,0.0,0.025,water)
+	_pond_surface(parent,at,1.13,0.91,0.035,bank,0.055)
+	_pond_surface(parent,at,0.93,0.0,0.025,water)
 	var reeds: Array[Transform3D] = []
 	var random := RandomNumberGenerator.new()
 	random.seed = 5401
@@ -1583,7 +1644,7 @@ func _create_pond(at: Vector3) -> void:
 			var pos := center + Vector3(random.randf_range(-0.12,0.12),0,random.randf_range(-0.12,0.12))
 			var basis := Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3.ONE*random.randf_range(1.3,2.2))
 			reeds.append(Transform3D(basis,pos))
-	_instances(meadow_tuft,reeds)
+	_instances(meadow_tuft,reeds,parent)
 	var stones := SphereMesh.new()
 	stones.radius = 1.0
 	stones.height = 2.0
@@ -1597,7 +1658,7 @@ func _create_pond(at: Vector3) -> void:
 		var basis := Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3(
 			random.randf_range(0.06,0.14),random.randf_range(0.035,0.08),random.randf_range(0.06,0.12)))
 		rocks.append(Transform3D(basis,pos))
-	_instances(stones,rocks)
+	_instances(stones,rocks,parent)
 	var stalk := CylinderMesh.new()
 	stalk.top_radius = 0.016
 	stalk.bottom_radius = 0.020
@@ -1618,11 +1679,11 @@ func _create_pond(at: Vector3) -> void:
 			var pos := center + Vector3(random.randf_range(-0.12,0.12),0,random.randf_range(-0.08,0.08))
 			stems.append(Transform3D(Basis.IDENTITY,pos))
 			heads.append(Transform3D(Basis.IDENTITY,pos+Vector3.UP*0.27))
-	_instances(stalk,stems)
-	_instances(seed_head,heads)
+	_instances(stalk,stems,parent)
+	_instances(seed_head,heads,parent)
 	var dock := Node3D.new()
 	dock.position = at + Vector3(-0.45,0.07,0.90)
-	add_child(dock)
+	parent.add_child(dock)
 	var plank := Models.surface(Models.material(Color.WHITE,0.93),"timber-albedo.png","wood-normal.png",0.35)
 	for i in range(6):
 		Models.box(dock,Vector3(0.70,0.055,0.15),Vector3(0,0,-0.42+i*0.17),plank)
@@ -1635,6 +1696,7 @@ func _clear(node: Node) -> void:
 		child.queue_free()
 
 func _refresh(note: String = "") -> void:
+	_update_homestead_stage()
 	if career.can_level_up():
 		note += (" · " if not note.is_empty() else "") + "Level %d ready" % (career.level()+1)
 	_draw_plots()

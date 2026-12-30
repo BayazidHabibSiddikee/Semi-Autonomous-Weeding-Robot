@@ -6,6 +6,10 @@ Its local save is separate from the legacy Farm Village and Robot Studio career.
 
 ## Play
 
+The homestead starts with a tool shelter. At level 3 the barn and pond
+appear; at level 4 the windmill joins the scenery. These landmarks are
+decorative. Functional buildings are placed and customized in the yard.
+
 Select a plot and follow the main action: plant, water, advance the day, harvest
 and sell. Drag the farm to pan; pinch or use the mouse wheel to zoom. Reset view
 returns to the starting camera. Open locked plots in order as your level and coins increase. Larger
