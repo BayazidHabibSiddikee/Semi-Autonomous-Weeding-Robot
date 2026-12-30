@@ -18245,6 +18245,18 @@ func _fill_quick_rover_picker() -> void:
 		_add_rover_field_action(workshop_controls)
 	if verified and not matches and full:
 		workshop_controls.add_child(_catalog_label("The farm has three rovers. Return one to the workshop to free a spot."))
+	var copy_cost: int = career.duplicate_design_cost()
+	var copy := _button("Copy and customize · %d coins" % copy_cost)
+	copy.disabled = career.assembly.is_empty() or career.designs.size() >= Career.MAX_DESIGNS or career.coins < copy_cost
+	copy.tooltip_text = "Buy a separate copy of these parts, then edit it."
+	copy.pressed.connect(func() -> void:
+		var note: String = career.duplicate_design()
+		career.save_game()
+		_draw_rover_preview()
+		_open_selected_rover_editor()
+		_workshop_note(note)
+	)
+	workshop_controls.add_child(copy)
 	var actions := HFlowContainer.new()
 	workshop_controls.add_child(actions)
 	var edit := _button("Edit parts")
@@ -18300,20 +18312,6 @@ func _fill_quick_rover_picker() -> void:
 			_fill_workshop()
 	)
 	workshop_controls.add_child(create)
-	var copy_cost: int = career.duplicate_design_cost()
-	var copy := _button("Copy selected design · %d coins" % copy_cost)
-	copy.disabled = career.assembly.is_empty() or career.designs.size() >= Career.MAX_DESIGNS or career.coins < copy_cost
-	copy.pressed.connect(func() -> void:
-		var note: String = career.duplicate_design()
-		career.save_game()
-		quick_rover_picker = false
-		quick_customizing = false
-		guided_index = 0
-		_draw_rover_preview()
-		_fill_workshop()
-		_workshop_note(note)
-	)
-	workshop_controls.add_child(copy)
 	var back := _button("Back to machines")
 	back.pressed.connect(func() -> void:
 		quick_rover_picker = false
@@ -18985,6 +18983,25 @@ func _set_daily_work(enabled: bool) -> void:
 		return
 	_save_program()
 
+## Build a valid schedule in one step while preserving the fitted scan sequence.
+func _schedule_program(mode: String) -> Array:
+	var next := career.program.duplicate()
+	next.erase("work")
+	next.erase("dry")
+	if next.is_empty() or next.back() != "stop":
+		return []
+	if mode == "rain":
+		next.insert(next.size()-1,"dry")
+	if mode in ["daily","rain"]:
+		next.insert(next.size()-1,"work")
+	return next if career.program_is_valid(next) else []
+
+func _set_work_schedule(mode: String) -> void:
+	var next := _schedule_program(mode)
+	if not next.is_empty() and next != career.program:
+		career.program = next
+		_save_program()
+
 ## Expose the common behavior before testing or buying a rover.
 func _add_daily_work_control(parent: Container) -> void:
 	var daily := CheckButton.new()
@@ -19075,16 +19092,21 @@ func _fill_simple_behavior() -> void:
 	workshop_controls.add_child(_catalog_label("When should this rover work?"))
 	var modes := HBoxContainer.new()
 	workshop_controls.add_child(modes)
-	for automatic in [false,true]:
-		var mode := _button("On command" if not automatic else "Every day")
-		mode.name = "Behavior_Mode_" + ("daily" if automatic else "command")
+	var current := "rain" if career.program.has("work") and career.program.has("dry") else ("daily" if career.program.has("work") else "command")
+	for schedule in ["command","daily","rain"]:
+		var mode := _button({"command":"On command","daily":"Every day","rain":"Dry days"}[schedule])
+		mode.name = "Behavior_Mode_" + str(schedule)
 		mode.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		if career.program.has("work") == automatic:
+		if current == schedule:
 			mode.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		mode.disabled = automatic and not career.program.has("work") and career.program.size() >= 6
-		mode.pressed.connect(_set_daily_work.bind(bool(automatic)))
+		mode.disabled = _schedule_program(str(schedule)).is_empty()
+		mode.pressed.connect(_set_work_schedule.bind(str(schedule)))
 		modes.add_child(mode)
-	workshop_controls.add_child(_catalog_label("Every day uses fuel and seeds when needed. Test the rover again after changing its program." if career.program.has("work") else "Select a plot to send the rover on command."))
+	var explanation := {
+		"command":"Select a plot to send the rover.",
+		"daily":"Works each day using fuel and seeds when needed.",
+		"rain":"Works each day in dry weather and pauses in rain."}
+	workshop_controls.add_child(_catalog_label(str(explanation[current]) + " Test again after changes."))
 	var details := _button("Hide settings" if behavior_details_open else "Sensors, speed & job order")
 	details.pressed.connect(func() -> void:
 		behavior_details_open = not behavior_details_open
