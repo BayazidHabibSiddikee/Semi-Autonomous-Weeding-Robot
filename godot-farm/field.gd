@@ -488,6 +488,7 @@ var blend_draft_label := "forest"
 var market_keep_mix: Array = []
 var market_from_blend := false
 var market_from_studio := false
+var market_upgrade_slot := -1
 var quick_sale := false
 var studio_landing := false
 var studio_more := false
@@ -3878,8 +3879,9 @@ func _open_day_decision() -> void:
 	overlay_body.add_child(advance)
 	work.grab_focus()
 
-func _open_market(keep_mix: Array = []) -> void:
+func _open_market(keep_mix: Array = [], upgrade_slot: int = -1) -> void:
 	if _open_panel("Crop market"):
+		market_upgrade_slot = upgrade_slot
 		market_from_blend = not keep_mix.is_empty()
 		market_from_studio = false
 		market_keep_mix = keep_mix.duplicate() if market_from_blend else career.blend_mix.duplicate()
@@ -3887,6 +3889,15 @@ func _open_market(keep_mix: Array = []) -> void:
 
 func _fill_market() -> void:
 	_clear(overlay_body)
+	if market_upgrade_slot >= 0 and career.slot_building(market_upgrade_slot) >= 0:
+		var back_upgrade := _button("‹ Back to upgrade")
+		back_upgrade.pressed.connect(func() -> void:
+			var slot := market_upgrade_slot
+			_close_workshop()
+			_select_building(slot,true)
+			_upgrade_selected_building()
+		)
+		overlay_body.add_child(back_upgrade)
 	if market_from_blend:
 		var back := _button("‹ Product editor")
 		back.pressed.connect(_return_to_blend)
@@ -6049,7 +6060,7 @@ func _sell_surplus_from_market() -> void:
 func _sell_from_market(crop: int = -1) -> void:
 	var note: String = career.sell(crop)
 	career.save_game()
-	if career.crates == 0 and not market_from_blend:
+	if career.crates == 0 and not market_from_blend and market_upgrade_slot < 0:
 		_close_workshop()
 		_focus_next_task(true)
 		_refresh(note)
@@ -7347,6 +7358,9 @@ func _update_hud_subject() -> void:
 
 func _update_hud(note: String = "") -> void:
 	plot_caption_dirty = true
+	message.autowrap_mode = TextServer.AUTOWRAP_OFF
+	message.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	message.custom_minimum_size.y = 0
 	farm_home_action = ""
 	building_primary_upgrade = false
 	if is_instance_valid(harvest_progress):
@@ -7655,17 +7669,26 @@ func _update_hud(note: String = "") -> void:
 			var kind := str(building.kind)
 			var current := int(building.level)
 			var cost := career.upgrade_cost(kind,upgrade_preview_slot)
-			instruction.text = "%s · Lv %d → %d" % [Career.BUILDINGS[kind].name,current,current+1]
-			message.text = career.building_effect(kind,current+1) + " · %ds" % (int(Career.BUILD_DAYS[current+1])*Career.BUILD_SECONDS_PER_DAY)
+			var title := str(building.get("name",""))
+			instruction.text = "%s · Lv %d → %d" % [title if not title.is_empty() else str(Career.BUILDINGS[kind].name),current,current+1]
+			message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			message.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+			message.custom_minimum_size.y = 42 if portrait else 0
+			message.text = career.building_effect(kind,current+1).trim_suffix(".") + " · %d coins · %ds" % [cost,int(Career.BUILD_DAYS[current+1])*Career.BUILD_SECONDS_PER_DAY]
 			if career.level() < current+2:
 				message.text += " · Reach farm level %d" % (current+2)
-			elif career.builders_available() == 0:
-				message.text += " · Starts when a builder is free"
 			elif career.coins < cost:
 				message.text += " · Need %d more coins" % (cost-career.coins)
+			elif career.builders_available() == 0:
+				message.text += " · Starts when a builder is free"
 			message.show()
-			action.text = "%s upgrade · %d coins" % ["Queue" if career.builders_available() == 0 else "Start",cost]
-			action.disabled = not _building_upgrade_ready(index)
+			if career.level() < current+2:
+				action.text = "View level goals"
+			elif career.coins < cost:
+				action.text = "Sell crops · need %d coins" % (cost-career.coins) if career.crates > 0 else "Find farm work · need %d coins" % (cost-career.coins)
+			else:
+				action.text = "%s upgrade · %d coins" % ["Queue" if career.builders_available() == 0 else "Start",cost]
+			action.disabled = false
 			more_button.text = "Cancel"
 			more_button.show()
 			build_button.disabled = true
@@ -7757,7 +7780,7 @@ func _update_hud(note: String = "") -> void:
 					building_manage_button.disabled = busy or career.coins < career.project_rush_cost(selected_building_slot)
 					_update_selected_project_progress()
 				else:
-					if _building_upgrade_ready(index):
+					if current > 0 and current < 3 and career.level() >= current+2:
 						building_primary_upgrade = true
 						action.text = "Preview upgrade · %d" % career.upgrade_cost(kind,selected_building_slot)
 						message.text = "Next level · " + career.building_effect(kind,current+1)
@@ -8138,7 +8161,27 @@ func _act(single_plot: bool = false) -> void:
 		_confirm_rover_target()
 		return
 	if upgrade_preview_slot >= 0:
-		_confirm_upgrade_preview()
+		var index := career.slot_building(upgrade_preview_slot)
+		if index < 0:
+			_clear_upgrade_preview()
+			_update_hud()
+			return
+		var building: Dictionary = career.buildings[index]
+		var kind := str(building.kind)
+		if career.level() < int(building.level)+2:
+			_clear_upgrade_preview()
+			_update_hud()
+			_open_goals()
+		elif career.coins < career.upgrade_cost(kind,upgrade_preview_slot):
+			_clear_upgrade_preview()
+			if career.crates > 0:
+				_update_hud()
+				_open_market([],int(building.slot))
+			else:
+				_focus_next_task(true)
+				_refresh("Harvest and sell crops to fund the upgrade.")
+		else:
+			_confirm_upgrade_preview()
 		return
 	if layout_editing:
 		_end_layout_mode()
