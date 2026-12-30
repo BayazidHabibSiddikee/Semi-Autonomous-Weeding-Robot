@@ -80,6 +80,9 @@ const PLOT_POS := [Vector3(-3,0,-2.7), Vector3(0,0,-2.7), Vector3(3,0,-2.7),
 	Vector3(-3,0,12.5), Vector3(0,0,12.5), Vector3(3,0,12.5)]
 var career := Career.new()
 var selected := 0
+var rover_target_id := 0
+var rover_target_kind := -1
+var rover_target_plot := -1
 var selected_yard_slot := -1
 var selected_yard_position: Variant = null
 var yard_suggested_kind := ""
@@ -2077,6 +2080,23 @@ func _add_plot_plan_marker(at: Vector3, crop: int, timber: StandardMaterial3D) -
 
 ## Rebuild only the small selection layer when the player changes plots.
 func _draw_plot_selection() -> void:
+	if rover_target_id > 0:
+		var target_key := "rover:%d:%d:%d:%s:%d" % [rover_target_id,rover_target_kind,rover_target_plot,str(career.plots),career.coins]
+		if target_key == plot_selection_key:
+			return
+		plot_selection_key = target_key
+		_clear(plot_selection_root)
+		var eligible := Models.material(Color("#b6e46d"),0.8)
+		var chosen := Models.material(Color("#edc45e"),0.8)
+		for index in range(_visible_plot_count()):
+			if not _rover_target_valid(index):
+				continue
+			var at: Vector3 = PLOT_POS[index]
+			var border := chosen if index == rover_target_plot else eligible
+			for side in [-1,1]:
+				Models.box(plot_selection_root,Vector3(2.78,0.035,0.075),at+Vector3(0,0.045,side*1.32),border)
+				Models.box(plot_selection_root,Vector3(0.075,0.035,2.65),at+Vector3(side*1.38,0.045,0),border)
+		return
 	if plot_group_mode:
 		var group_key := "group:" + str(plot_group,":",selected)
 		if group_key == plot_selection_key:
@@ -5328,7 +5348,9 @@ func _complete_crop_delivery() -> void:
 	_refresh(note)
 
 func _hud_more_action() -> void:
-	if upgrade_preview_slot >= 0:
+	if rover_target_id > 0:
+		_end_rover_target()
+	elif upgrade_preview_slot >= 0:
 		_clear_upgrade_preview()
 		_update_hud()
 	elif plot_group_mode:
@@ -6651,6 +6673,28 @@ func _update_hud(note: String = "") -> void:
 	more_button.disabled = busy or not build_kind.is_empty()
 	more_button.text = "Cancel" if plot_group_mode else ("Close" if selected_yard_slot >= 0 or selected_building_slot >= 0 else "More")
 	more_button.visible = not layout_editing
+	if rover_target_id > 0:
+		var valid := _rover_target_valid(rover_target_plot)
+		instruction.text = "%s · Choose plot" % ["Water","Harvest","Sow"][rover_target_kind]
+		message.text = "Tap a green plot. Gold marks your selection." if not valid else "Plot %d selected · Confirm to send the rover." % (rover_target_plot+1)
+		message.show()
+		action.text = "Choose a plot" if not valid else ("Sow plot · %d coins" % career.seed_cost(rover_target_plot) if rover_target_kind == 2 else ["Water plot","Harvest plot"][rover_target_kind])
+		action.disabled = not valid
+		more_button.text = "Cancel"
+		more_button.show()
+		lesson_button.hide()
+		seeds_button.hide()
+		build_button.disabled = true
+		workshop.disabled = true
+		forecast_button.disabled = true
+		wallet_button.disabled = true
+		heading.disabled = true
+		office_button.disabled = true
+		if is_instance_valid(market_button):
+			market_button.hide()
+		if is_instance_valid(hud_subject_icon):
+			hud_subject_icon.hide()
+		return
 	if layout_editing:
 		instruction.text = "Arrange farm"
 		message.text = "Drag a building to move it, or tap to rotate. Confirm to save."
@@ -7108,6 +7152,9 @@ func _act(single_plot: bool = false) -> void:
 	if driving:
 		return
 	if is_instance_valid(overlay):
+		return
+	if rover_target_id > 0:
+		_confirm_rover_target()
 		return
 	if upgrade_preview_slot >= 0:
 		_confirm_upgrade_preview()
@@ -8191,6 +8238,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		pointer_last = motion.position
 
 func _select_world_point(point_in_view: Vector2) -> void:
+	if rover_target_id > 0:
+		var target := _plot_at_screen(point_in_view)
+		if _rover_target_valid(target):
+			rover_target_plot = target
+			_refresh()
+		else:
+			_update_hud("Choose a green plot for this rover.")
+		return
 	if layout_editing and build_kind.is_empty():
 		var slot := _building_at_screen(point_in_view)
 		var index := career.slot_building(slot) if slot >= 0 else -1
@@ -17587,6 +17642,23 @@ func _close_workshop() -> void:
 ## Controller input is handled before GUI focus consumes the farm shortcuts.
 ## Menus retain Godot's normal focus navigation.
 func _farm_shortcut(event: InputEvent) -> bool:
+	if rover_target_id > 0 and not is_instance_valid(overlay):
+		if event.is_action_pressed("ui_cancel"):
+			_end_rover_target()
+			return true
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_Q,KEY_TAB]:
+			_cycle_rover_target()
+			return true
+		if event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_RIGHT_SHOULDER:
+			_cycle_rover_target()
+			return true
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_E:
+			_confirm_rover_target()
+			return true
+		if event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_A:
+			_confirm_rover_target()
+			return true
+		return event is InputEventKey or event is InputEventJoypadButton
 	if upgrade_preview_slot >= 0 and not is_instance_valid(overlay):
 		if event.is_action_pressed("ui_cancel"):
 			_clear_upgrade_preview()
@@ -17999,6 +18071,52 @@ func _parked_rover_job(id: int, kind: int) -> Dictionary:
 			return {"index":index,"count":count,"cost":cost}
 	return {}
 
+func _rover_target_valid(index: int) -> bool:
+	if rover_target_id <= 0 or rover_target_kind < 0 or rover_target_kind > 2 or index < 0 or index >= career.plots.size():
+		return false
+	if career.plots[index] != ["planted","ripe","empty"][rover_target_kind]:
+		return false
+	return rover_target_kind != 2 or career.coins >= career.seed_cost(index)
+
+func _begin_rover_target(id: int, kind: int) -> void:
+	var job := _parked_rover_job(id,kind)
+	_close_workshop()
+	if job.is_empty():
+		_update_hud("That job is no longer available.")
+		return
+	rover_target_id = id
+	rover_target_kind = kind
+	rover_target_plot = -1
+	var first := int(job.index)
+	_focus_from_overview(PLOT_POS[first])
+	_reveal_farm_area(PLOT_POS[first],Vector2(1.5,1.45),0.65)
+	_refresh()
+
+func _end_rover_target() -> void:
+	rover_target_id = 0
+	rover_target_kind = -1
+	rover_target_plot = -1
+	_refresh()
+
+func _cycle_rover_target() -> void:
+	for step in range(1,career.plots.size()+1):
+		var index := posmod(rover_target_plot+step,career.plots.size())
+		if _rover_target_valid(index):
+			rover_target_plot = index
+			_reveal_farm_area(PLOT_POS[index],Vector2(1.5,1.45),0.65)
+			_refresh()
+			return
+
+func _confirm_rover_target() -> void:
+	var id := rover_target_id
+	var kind := rover_target_kind
+	var index := rover_target_plot
+	if not _rover_target_valid(index) or _parked_rover_job(id,kind).is_empty():
+		_update_hud("Choose an available plot first.")
+		return
+	_end_rover_target()
+	_start_farm_work(kind,index,true,id)
+
 func _dispatch_parked_rover(id: int, kind: int) -> void:
 	var job := _parked_rover_job(id,kind)
 	if job.is_empty():
@@ -18033,11 +18151,14 @@ func _open_rover_dispatch(id: int) -> void:
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row.add_child(picture)
-		var send := _button("%s %d %s%s" % [labels[kind],int(job.count),"plot" if int(job.count) == 1 else "plots"," · %d coins" % int(job.cost) if kind == 2 else ""])
+		var send := _button("%s all · %d%s" % [labels[kind],int(job.count)," · %d coins" % int(job.cost) if kind == 2 else ""])
 		send.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		send.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		send.pressed.connect(_dispatch_parked_rover.bind(id,kind))
 		row.add_child(send)
+		var pick := _button("Pick plot")
+		pick.pressed.connect(_begin_rover_target.bind(id,kind))
+		row.add_child(pick)
 	if not has_job:
 		overlay_body.add_child(_catalog_label("No matching plots are ready. Camera visibility and seed funds can also limit work."))
 	var edit := _button("Edit design in Studio")
@@ -18213,7 +18334,7 @@ func _start_farm_work(kind: int, index: int, single_plot: bool = false, preferre
 	field_blocks = career.deployed_program(id)
 	_prepare_field_program()
 	work_targets = [index]
-	if kind == 2:
+	if kind == 2 and not single_plot:
 		work_targets = career.planting_plan(index)
 	elif not single_plot:
 		var wanted := "planted" if kind == 0 else "ripe"
