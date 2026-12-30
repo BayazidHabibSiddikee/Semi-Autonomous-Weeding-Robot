@@ -201,6 +201,7 @@ var building_copy_button: Button
 var building_copy_quick: Button
 var workshop_create_quick: Button
 var building_move_button: Button
+var building_rotate_button: Button
 var layout_editing := false
 var layout_history: Array = []
 var yard_layout_draft: Dictionary = {}
@@ -2499,6 +2500,9 @@ func _create_yard_palette(parent: Container) -> void:
 	building_move_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	building_move_button.pressed.connect(_move_selected_building)
 	building_tools_row.add_child(building_move_button)
+	building_rotate_button = _button("Rotate 90°")
+	building_rotate_button.pressed.connect(_rotate_selected_building)
+	building_tools_row.add_child(building_rotate_button)
 	building_copy_button = _button("Build copy")
 	building_copy_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	building_copy_button.pressed.connect(_copy_selected_building)
@@ -2642,6 +2646,28 @@ func _move_selected_building() -> void:
 	if index >= 0:
 		_start_placement(str(career.buildings[index].kind),true,selected_building_slot)
 
+## Rotate in place when there is room; otherwise let the player reposition it.
+func _rotate_selected_building() -> void:
+	if selected_building_slot < 0 or driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
+		return
+	var index := career.slot_building(selected_building_slot)
+	if index < 0:
+		return
+	var building: Dictionary = career.buildings[index]
+	var point: Vector2 = career.building_position(selected_building_slot)
+	var rotation := posmod(int(building.rotation)+1,4)
+	if not career.yard_position_valid(point,rotation,selected_building_slot):
+		_start_placement(str(building.kind),true,selected_building_slot)
+		build_rotation = rotation
+		_draw_placement()
+		return
+	var note: String = career.place_building(str(building.kind),selected_building_slot,rotation,true,selected_building_slot,[],"",point)
+	if note == "Building moved.":
+		career.save_game()
+		_refresh("Building rotated.")
+	else:
+		_update_hud(note)
+
 ## Quote and locate a copy without charging or starting construction.
 func _building_copy_info(slot: int) -> Dictionary:
 	var index := career.slot_building(slot)
@@ -2681,6 +2707,8 @@ func _update_building_tools() -> void:
 	if not building_tools_row.visible:
 		return
 	var building: Dictionary = career.buildings[index]
+	var turn := posmod(int(building.rotation)+1,4)
+	building_rotate_button.tooltip_text = "Rotate in place" if career.yard_position_valid(career.building_position(selected_building_slot),turn,selected_building_slot) else "Choose a new position for the rotated building."
 	building_fittings_button.visible = str(building.kind) == "workshop" and int(building.level) > 0 and int(building.get("days_left",0)) == 0
 	var cost: int = career.building_quote(str(building.kind),career.building_modules(building))
 	var free_slot := _first_free_build_slot()
