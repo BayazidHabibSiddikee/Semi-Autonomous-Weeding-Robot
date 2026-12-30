@@ -15,6 +15,9 @@ and sell. Drag the farm to pan; pinch or use the mouse wheel to zoom. Reset view
 returns to the starting camera. Open locked plots in order as your level and coins increase. Larger
 plots produce more crates and incur higher expenses. Farm office shows the
 region, area, illustrative rates, monthly costs, tax and unpaid balance.
+On a new career, tap a region card to start. Each card shows its base crate
+price, sales tax and daily and monthly costs per 0.25 ha. You can change the
+region in Farm office before working the first plot.
 When the farm suggests a plot, the camera pans just enough to reveal its
 footprint clear of the controls. Map opens a view of the whole farm.
 

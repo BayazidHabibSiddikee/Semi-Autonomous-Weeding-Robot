@@ -85,7 +85,8 @@ var selected_yard_position: Variant = null
 var yard_suggested_kind := ""
 var yard_palette_expanded := false
 var build_tray: Control
-var region_preview := 0
+var region_picker_open := false
+var panel_close_button: Button
 var palette_drag_kind := ""
 var palette_drag_pointer := -1
 var palette_drag_start := Vector2.ZERO
@@ -7888,6 +7889,7 @@ func _open_panel(title_text: String, allow_placement: bool = false) -> bool:
 	title.add_theme_color_override("font_color",Color("#203829"))
 	header.add_child(title)
 	var close := _button("Close")
+	panel_close_button = close
 	close.pressed.connect(_close_workshop)
 	header.add_child(close)
 	close.grab_focus()
@@ -11654,53 +11656,36 @@ func _open_office() -> void:
 func _open_region_picker() -> void:
 	if not _open_panel("Choose your farm region"):
 		return
-	overlay.anchor_top = 0.20 if portrait else 0.22
-	overlay.anchor_bottom = 0.70 if portrait else 0.72
-	region_preview = maxi(0,Career.REGIONS.find(career.region))
+	region_picker_open = true
+	overlay.anchor_top = 0.12
+	overlay.anchor_bottom = 0.68 if portrait else 0.88
+	# A new career needs an explicit region before its economy starts.
+	panel_close_button.visible = career.region_chosen
 	_fill_region_picker()
 
-## Compare regions in one card so the farm stays visible behind the choice.
+## Each card shows the costs and selects the region in one action.
 func _fill_region_picker() -> void:
 	_clear(overlay_body)
-	overlay_body.add_child(_catalog_label("Choose where to farm. Prices and land costs vary by region."))
-	var tabs := HFlowContainer.new()
-	overlay_body.add_child(tabs)
+	overlay_body.add_child(_catalog_label("Tap a region to farm there. Prices and expenses vary by region."))
 	for i in range(Career.REGIONS.size()):
-		var tab := _button(str(Career.REGIONS[i]))
-		_compact_button(tab)
-		if i == region_preview:
-			tab.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		tab.pressed.connect(func() -> void:
-			region_preview = i
-			_fill_region_picker()
+		var rates: Dictionary = career.rules.regions[i]
+		var region_name := str(Career.REGIONS[i])
+		var marker := (" · Current" if career.region_chosen else " · Default") if career.region == region_name else ""
+		var choice := _button("%s%s\n%d coins / crate · %d%% sales tax\nPer 0.25 ha: %d daily + %d monthly" % [region_name,marker,rates.crate,rates.tax,rates.daily,rates.monthly])
+		choice.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		choice.custom_minimum_size.y = 86
+		choice.add_theme_font_size_override("font_size",18)
+		choice.add_theme_stylebox_override("normal",_style(Color("#edc45e") if career.region == region_name else Color("#e1e8cc"),12))
+		choice.pressed.connect(func() -> void:
+			if career.choose_region(region_name):
+				career.save_game()
+				_close_workshop()
+				_refresh("Farm region set to %s." % region_name)
 		)
-		tabs.add_child(tab)
-		if i == region_preview:
-			tab.grab_focus()
-	var rates: Dictionary = career.rules.regions[region_preview]
-	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel",_style(Color("#e1e8cc"),12))
-	overlay_body.add_child(card)
-	var content := VBoxContainer.new()
-	card.add_child(content)
-	var title := Label.new()
-	title.text = str(Career.REGIONS[region_preview])
-	title.add_theme_font_size_override("font_size",22)
-	title.add_theme_color_override("font_color",Color("#203829"))
-	content.add_child(title)
-	content.add_child(_catalog_label("Crate price · %d coins    Sales tax · %d%%" % [rates.crate,rates.tax]))
-	content.add_child(_catalog_label("Per 0.25 ha · %d coins/day + %d coins/month" % [rates.daily,rates.monthly]))
-	overlay_body.add_child(_catalog_label("Game rates · Fees every 30 days. Region locks after work starts."))
-	var choose := _button("Farm in %s" % Career.REGIONS[region_preview])
-	choose.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	choose.pressed.connect(func() -> void:
-		var region_name := str(Career.REGIONS[region_preview])
-		if career.choose_region(region_name):
-			career.save_game()
-			_close_workshop()
-			_refresh("Farm region set to %s." % region_name)
-	)
-	overlay_body.add_child(choose)
+		overlay_body.add_child(choice)
+		if career.region == region_name:
+			choice.grab_focus()
+	overlay_body.add_child(_catalog_label("Game rates · Monthly fees every 30 days. Choose before working your first plot."))
 
 func _fill_office() -> void:
 	_clear(overlay_body)
@@ -15077,6 +15062,9 @@ func _close_plan_world_preview() -> void:
 	_apply_farm_camera()
 
 func _close_workshop() -> void:
+	if region_picker_open and not career.region_chosen:
+		return
+	region_picker_open = false
 	_clear_rover_drag()
 	_close_plan_world_preview()
 	project_detail_slot = -1
