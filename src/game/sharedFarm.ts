@@ -1,6 +1,7 @@
 import rules from '../../godot-farm/farm_rules.json';
 import { isRoverPart, layoutIssue, layoutReady, partCost, starterLayout, roverJobOrder, type RoverPart } from './roverLayout';
-import { fieldServiceRoutes, nearestYard, snapYard, workshopLinked, yardValid, type YardPoint } from './farmYard';
+import { fieldServiceRoutes, nearestYard, snapYard, workshopLinked, yardValid, decorValid, isYardDecor, YARD_DECOR, DECOR_LIMIT,
+  type YardPoint, type YardDecorItem } from './farmYard';
 import { cleanBlocks, validBlocks, roverProfile, roverSignature, previewRun, type Block, type Controller } from './roverProgram';
 import { guideStage } from './farmGuide';
 import { BUILD_MODULES, buildPartLimit, validBuildPaint, validModules, type BuildPlan } from './buildingCatalog';
@@ -60,6 +61,7 @@ export type FarmCareer = {
   region_chosen?: boolean;
   hired_builder_capacity?: number;
   build_plans?: BuildPlan[];
+  yard_decor?:YardDecorItem[];
   [key: string]: unknown;
 };
 type Pending = { base: string; data: FarmCareer };
@@ -83,6 +85,7 @@ function valid(value: unknown): value is FarmCareer {
     Array.isArray(c.growth_left) && c.growth_left.length === 12 &&
     Array.isArray(c.designs) && c.designs.length > 0 && Array.isArray(c.buildings) &&
     !!c.crop_stock && typeof c.crop_stock === 'object' && REGIONS.includes(c.region) &&
+    (c.yard_decor===undefined || (Array.isArray(c.yard_decor) && c.yard_decor.length<=DECOR_LIMIT && c.yard_decor.every(isYardDecor))) &&
     [c.coins,c.day,c.sales,c.crates,c.debt,c.rank_floor].every(n => Number.isSafeInteger(n) && n >= 0);
 }
 export function readShared(): SharedSave {
@@ -382,6 +385,7 @@ export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand' | 'cro
   { type: 'yard' } |
   { type: 'projectRush'; slot:number; approved:number } | { type: 'projectCancel'; slot:number } |
   { type: 'build'; kind: BuildingKind; paint: string; modules: string[]; position?: YardPoint; rotation?: number; name?:string } |
+  { type:'decorPlace'; item:YardDecorItem; decorIndex?:number } | { type:'decorRemove'; decorIndex:number } |
   { type: 'nameBuilding'; slot:number; name:string } |
   { type: 'move'; slot: number; position: YardPoint; rotation: number } |
   { type: 'upgrade'; slot: number } |
@@ -892,6 +896,28 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       if (count >= 2 || level(c) < [3,4][count] || c.coins < costs[count]) return fail('Yard expansion is locked or unaffordable.');
       c.coins -= costs[count]; c.yard_expansions = count+1; message = 'Two building spots unlocked.'; break;
     }
+    case 'decorPlace': {
+      const decor=c.yard_decor??[], index=action.decorIndex, item=action.item;
+      if(!isYardDecor(item) || snapYard(...item.position).some((v,i)=>v!==item.position[i]) ||
+        !decorValid(item,c.buildings,Number(c.yard_expansions??0)>0,decor,index??-1))
+        return fail('Choose clear ground inside the yard.');
+      if(index!==undefined) {
+        if(!Number.isInteger(index) || !decor[index] || decor[index].kind!==item.kind) return fail('Decoration not found.');
+        decor[index]=structuredClone(item); message='Decoration moved.';
+      } else {
+        if(level(c)<2 || decor.length>=DECOR_LIMIT) return fail('Reach level 2 or remove a decoration first.');
+        const cost=YARD_DECOR[item.kind].cost;
+        if(c.coins<cost) return fail('Not enough coins.');
+        c.coins-=cost;decor.push(structuredClone(item));message='Decoration placed.';
+      }
+      c.yard_decor=decor;break;
+    }
+    case 'decorRemove': {
+      const decor=c.yard_decor??[], index=action.decorIndex;
+      if(!Number.isInteger(index) || !decor[index]) return fail('Decoration not found.');
+      const refund=Math.floor(YARD_DECOR[decor[index].kind].cost/2);
+      decor.splice(index,1);c.coins+=refund;c.yard_decor=decor;message=`Decoration removed · +${refund} coins.`;break;
+    }
     case 'build': {
       const spec = BUILDINGS[action.kind], slots = 4 + 2 * Number(c.yard_expansions ?? 0);
       const slot = Array.from({length:slots},(_,n)=>n).find(n=>!c.buildings.some(b=>b.slot===n));
@@ -902,8 +928,8 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       if (c.coins < cost) return fail('Not enough coins.');
       if (!validBuildPaint(action.paint)) return fail('Choose a finish.');
       const rotation=action.rotation ?? 0;
-      const at=action.position ?? nearestYard(c.buildings,slots>4,rotation,-1,[-4.5+(slot%4)*3,slot>=4?-9.25:-6.25]);
-      if (!at || !yardValid(at,rotation,c.buildings,slots>4) ||
+      const at=action.position ?? nearestYard(c.buildings,slots>4,rotation,-1,[-4.5+(slot%4)*3,slot>=4?-9.25:-6.25],c.yard_decor);
+      if (!at || !yardValid(at,rotation,c.buildings,slots>4,-1,c.yard_decor) ||
         snapYard(...at).some((v,n)=>v!==at[n])) return fail('Choose a clear spot inside the yard.');
       c.coins -= cost;
       c.buildings.push({kind:action.kind,slot,rotation,level:0,paint:action.paint,modules:action.modules,name:cleanBuildingName(action.name),
@@ -917,7 +943,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
     }
     case 'move': {
       const b=c.buildings.find(x=>x.slot===action.slot), at=action.position;
-      if (!b || !yardValid(at,action.rotation,c.buildings,Number(c.yard_expansions??0)>0,action.slot) ||
+      if (!b || !yardValid(at,action.rotation,c.buildings,Number(c.yard_expansions??0)>0,action.slot,c.yard_decor) ||
         snapYard(...at).some((v,n)=>v!==at[n])) return fail('Choose a clear spot inside the yard.');
       b.position=at; b.rotation=action.rotation; message='Building moved.'; break;
     }

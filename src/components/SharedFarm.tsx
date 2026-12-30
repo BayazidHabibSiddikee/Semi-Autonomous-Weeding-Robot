@@ -27,6 +27,8 @@ import BuildingPartPicker from './BuildingPartPicker';
 import BuildingPresets from './BuildingPresets';
 import BuildingMounts from './BuildingMounts';
 import BuildingRetrofit from './BuildingRetrofit';
+import YardDecorArt from './YardDecorArt';
+import YardDecorEditor from './YardDecorEditor';
 import BuildingDesigner from './BuildingDesigner';
 import { BUILD_MODULES, recentBuildDesigns, type BuildPlan } from '../game/buildingCatalog';
 import YardDesignShelf from './YardDesignShelf';
@@ -307,7 +309,7 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
     if(rotation===undefined || !placementKind) return {clear:'',linked:''};
     const clear:string[]=[], linked:string[]=[];
     for(const p of yardPositions()) {
-      if(!yardValid(p,rotation,career.buildings,expanded,movingSlot)) continue;
+      if(!yardValid(p,rotation,career.buildings,expanded,movingSlot,career.yard_decor)) continue;
       const [rawX,rawY]=yardMapPosition(p);
       const x=compact?160+(rawX-160)*.73:rawX, y=compact?rawY+5:rawY;
       const mark=`M${x-2.3} ${y}l2.3 -1.5 2.3 1.5 -2.3 1.5Z`;
@@ -525,9 +527,9 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
       const points=corners.map(p=>projectYard(p).join(',')).join(' ');
       const expanded=Number(career.yard_expansions??0)>0;
       const free=level(career)>=2 && !placing && !brush && career.buildings.length<4+2*Number(career.yard_expansions??0)
-        ? nearestYard(career.buildings,expanded) : null;
+        ? nearestYard(career.buildings,expanded,0,-1,undefined,career.yard_decor) : null;
       const marker=free ? projectYard(selectedYard??free) : null;
-      const open=(point:YardPoint)=>{const nearest=nearestYard(career.buildings,expanded,0,-1,point);if(nearest) onYard(nearest);};
+      const open=(point:YardPoint)=>{const nearest=nearestYard(career.buildings,expanded,0,-1,point,career.yard_decor);if(nearest) onYard(nearest);};
       if(level(career)<2 && !placing) return null;
       return <><polygon points={points} fill={level(career)>=2?'#b3a579':'#a5b57c'} stroke="#8e855b" strokeWidth="2"/>
         <polygon points={points} fill={level(career)>=2?'url(#farm-gravel)':'url(#farm-grass-texture)'} opacity=".45" pointerEvents="none"/>
@@ -578,6 +580,12 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
     {(compact?[[22,235],[150,232],[28,334],[395,350],[170,397]]:
       [[20,221],[88,151],[592,195],[74,281],[516,286]]).map(([x,y],i)=>
         <Wildflowers key={`${x}-${y}`} x={x} y={y} flip={i%2===1}/>)}
+    {(career.yard_decor??[]).map((d,i)=>{
+      const [x,y]=projectYard(d.position);
+      return <g key={i} transform={`translate(${x} ${y})`} pointerEvents="none" aria-hidden="true">
+        <YardDecorArt kind={d.kind} rotation={d.rotation}/>
+      </g>;
+    })}
     {(()=>{const b=career.buildings.find(item=>item.slot===selectedBuildingSlot);
       const preview=placement?{kind:placement.kind,level:1,slot:placement.movingSlot??-1,
         rotation:placement.rotation,position:placement.position}:null;
@@ -680,7 +688,7 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
     })}
     {placement && (()=>{
       const {position,rotation}=placement, [x,z]=position, [hx,hz]=yardHalf(rotation);
-      const valid=yardValid(position,rotation,career.buildings,Number(career.yard_expansions??0)>0,placement.movingSlot??-1);
+      const valid=yardValid(position,rotation,career.buildings,Number(career.yard_expansions??0)>0,placement.movingSlot??-1,career.yard_decor);
       const outline=([[x-hx,z-hz],[x+hx,z-hz],[x+hx,z+hz],[x-hx,z+hz]] as YardPoint[])
         .map(p=>projectYard(p).join(',')).join(' ');
       const [px,py]=projectYard(position);
@@ -783,7 +791,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [seedScope,setSeedScope]=useState<'plot'|'farm'>('plot');
   const [brush,setBrush]=useState<BrushSelection|null>(null);
   const [brushPan,setBrushPan]=useState(false);
-  const [sheet,setSheet]=useState<'build'|'target'|'workshop'|'customize'|'rover'|'library'|'program'|'blends'|'products'|'market'|'studio'|'seeds'|'path'|'office'|'region'|'guide'|'menu'|null>(null);
+  const [sheet,setSheet]=useState<'build'|'decor'|'target'|'workshop'|'customize'|'rover'|'library'|'program'|'blends'|'products'|'market'|'studio'|'seeds'|'path'|'office'|'region'|'guide'|'menu'|null>(null);
   const [buildTarget,setBuildTarget]=useState<BuildingKind>('workshop');
   const [editingPlan,setEditingPlan]=useState<BuildPlan|null>(null);
   const [editingProduct,setEditingProduct]=useState<BlendRecipe|null>(null);
@@ -939,8 +947,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     const connects=!!yardPartnerKind(draft.kind);
     // Respect a spot chosen on the map; otherwise suggest a useful transfer route.
     const linked=connects && !buildPoint && !preferred
-      ?linkedYard(view.buildings,draft.kind,expanded,draft.rotation,-1,[-4.5,-6.25]):null;
-    const position=linked??nearestYard(view.buildings,expanded,draft.rotation,-1,preferred??buildPoint??undefined);
+      ?linkedYard(view.buildings,draft.kind,expanded,draft.rotation,-1,[-4.5,-6.25],c.yard_decor):null;
+    const position=linked??nearestYard(view.buildings,expanded,draft.rotation,-1,preferred??buildPoint??undefined,c.yard_decor);
     if(!position) {setNotice('The yard is full. Expand it or move a building first.');return;}
     placementDrafts.current={};
     setDesignHistory({past:[],future:[]});
@@ -958,8 +966,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     const [wx,wz]=mapYardPosition(map.dataset.compact==='true'?[(p.x-160)/.73+200,p.y-5]:[p.x,p.y]);
     const expanded=Number(c.yard_expansions??0)>0;
     if(wx < -5.6 || wx > 5.6 || wz < (expanded?-10.85:-7.8) || wz > -4.7) return null;
-    const point=snapClearYard(snapYard(wx,wz),view.buildings,expanded,0);
-    return yardValid(point,0,view.buildings,expanded)?point:null;
+    const point=snapClearYard(snapYard(wx,wz),view.buildings,expanded,0,-1,c.yard_decor);
+    return yardValid(point,0,view.buildings,expanded,-1,c.yard_decor)?point:null;
   }
   function snapshotDesign(p:Placement):DesignSnapshot {
     return {paint:p.paint,modules:[...p.modules]};
@@ -1325,7 +1333,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         feedback={feedback}
         onBrushPlot={brushPlot}
         onPlacementPoint={position=>{setNotice('');setPlacement(p=>p?{...p,position:snapClearYard(
-          position,view.buildings,Number(c.yard_expansions??0)>0,p.rotation,p.movingSlot??-1)}:p);}}
+          position,view.buildings,Number(c.yard_expansions??0)>0,p.rotation,p.movingSlot??-1,c.yard_decor)}:p);}}
         onPlot={i=>{if(brush) {if(!brushPan) brushPlot(i);} else if(!save.conflict && save.available) tapPlot(i);}}
         selectedBuildingSlot={buildingSlot} previewUpgrade={previewUpgrade}
         onBuilding={slot=>{if(!brush && !placement){setNotice('');setBuildPoint(null);setPreviewUpgrade(false);setBuildingSlot(slot);setSheet(null);}}}
@@ -1382,6 +1390,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <button type="button" className={button+' justify-self-start'} onClick={()=>setSheet('build')}>
           {ft('Building catalog & upgrades')}
         </button>
+        {rank>=2 && <button type="button" className={button+' justify-self-start'} onClick={()=>setSheet('decor')}>{ft('Decorate yard')}</button>}
         {notice && <p role="status" className="text-sm text-[#536444]">{ft(notice)}</p>}
       </section>}
       {!sheet && !placement && !brush && !selectedBuilding && !guidePrimary && <details className="rounded-xl bg-[#e0e8c8] px-3 py-2 text-sm font-bold text-[#203829]">
@@ -1414,14 +1423,14 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       {placement ? (()=>{
         const moving=placement.movingSlot!==undefined;
         const cost=moving?0:BUILDINGS[placement.kind].cost+placement.modules.reduce((n,m)=>n+(BUILD_MODULES[placement.kind][m]?.cost??0),0);
-        const valid=yardValid(placement.position,placement.rotation,view.buildings,Number(c.yard_expansions??0)>0,placement.movingSlot??-1);
+        const valid=yardValid(placement.position,placement.rotation,view.buildings,Number(c.yard_expansions??0)>0,placement.movingSlot??-1,c.yard_decor);
         const expanded=Number(c.yard_expansions??0)>0, freeBuilders=buildersAvailable(view);
         const slots=4+2*Number(c.yard_expansions??0);
         const freeSlot=Array.from({length:slots},(_,i)=>i).find(i=>!view.buildings.some(b=>b.slot===i));
         const nextSlot=Array.from({length:slots},(_,i)=>i).find(i=>i!==freeSlot && !view.buildings.some(b=>b.slot===i));
         const afterBuild=freeSlot===undefined?view.buildings:[...view.buildings,{slot:freeSlot,rotation:placement.rotation,position:placement.position}];
         const copyPoint=!moving && nextSlot!==undefined && c.coins>=cost*2 && valid
-          ?nearestYard(afterBuild,expanded,placement.rotation,-1,[placement.position[0]+2.5,placement.position[1]]):null;
+          ?nearestYard(afterBuild,expanded,placement.rotation,-1,[placement.position[0]+2.5,placement.position[1]],c.yard_decor):null;
         const canConfirm=valid && c.coins>=cost && (moving || freeBuilders>0) && !save.conflict && save.available;
         function confirm(copy=false) {
           if(!canConfirm || (copy && !copyPoint)) return;
@@ -1514,14 +1523,14 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             }}>{ft('Plans & yard')}</button>
           </div>}
           <div className="flex flex-wrap items-center gap-2"><p role="status" className="min-w-32 flex-1 text-sm">{!valid?ft('Choose a clear yard spot.'):c.coins<cost?`${ft('Need')} ${cost-c.coins} ${ft('more coins')}`:!moving && !freeBuilders?ft('All builders are busy. Wait for a project to finish.'):ft('Tap or drag in the yard. The preview snaps to nearby clear spots.')}</p>
-            {placementOptions && <button className={button} onClick={()=>{const point=nextYardSpot(placement.position,view.buildings,expanded,placement.rotation,placement.movingSlot??-1);
+            {placementOptions && <button className={button} onClick={()=>{const point=nextYardSpot(placement.position,view.buildings,expanded,placement.rotation,placement.movingSlot??-1,c.yard_decor);
               if(point) {setPlacement(p=>p?{...p,position:point}:p);setNotice('');} else setNotice('No other clear spot at this rotation.');
             }}>{ft('Next spot')}</button>}
             <button data-placement-rotate className={button} onClick={()=>{setPlanFeedback('');setPlacement(p=>{
               if(!p) return p;
               const rotation=(p.rotation+1)%4;
               return {...p,rotation,position:snapClearYard(p.position,view.buildings,
-                Number(c.yard_expansions??0)>0,rotation,p.movingSlot??-1)};
+                Number(c.yard_expansions??0)>0,rotation,p.movingSlot??-1,c.yard_decor)};
             });}}>{ft('Rotate')}</button>
             {!moving && <button type="button" className={button} aria-expanded={placementDesign} aria-controls="placement-design"
               onClick={()=>{setPlacementDesign(v=>!v);setPlacementTypesOpen(false);}}>
@@ -1546,7 +1555,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             view.buildings.some(b=>b.kind===partner && b.level>0) &&
             <button className={button+' justify-self-start'} onClick={()=>{
               const point=linkedYard(view.buildings,placement.kind,Number(c.yard_expansions??0)>0,
-                placement.rotation,placement.movingSlot??-1,placement.position);
+                placement.rotation,placement.movingSlot??-1,placement.position,c.yard_decor);
               if(point) {setPlacement(p=>p?{...p,position:point}:p);setNotice('');}
               else setNotice('No clear linked spot at this rotation. Rotate or expand the yard.');
             }}>{ft('Find linked spot')}</button>}
@@ -1554,7 +1563,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           {!valid && <button type="button" className={button+' justify-self-start'}
             onClick={()=>setPlacement(p=>{
               if(!p)return p;
-              const clear=nearestYard(view.buildings,Number(c.yard_expansions??0)>0,p.rotation,p.movingSlot??-1,p.position);
+              const clear=nearestYard(view.buildings,Number(c.yard_expansions??0)>0,p.rotation,p.movingSlot??-1,p.position,c.yard_decor);
               return clear?{...p,position:clear}:p;
             })}>{ft('Find a clear spot')}</button>}
           {placementOptions && <p className="controller-help text-xs text-[#536444]">{ft('Controller: stick / D-pad moves · A builds · X rotates · Y opens options · B cancels')}</p>}
@@ -1881,7 +1890,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           setBuildingSlot(null);
           setEditingPlan(null);
           const full=view.buildings.length>=4+2*Number(c.yard_expansions??0);
-          const point=full?null:nearestYard(view.buildings,Number(c.yard_expansions??0)>0);
+          const point=full?null:nearestYard(view.buildings,Number(c.yard_expansions??0)>0,0,-1,undefined,c.yard_decor);
           if(point && !save.conflict && save.available) {
             setBuildPoint(point);setSheet(null);
             window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));
@@ -1898,8 +1907,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         className={'overflow-auto bg-[#f5f0dc] text-[#203829] '+(sheet==='build'
           ?'fixed inset-x-0 bottom-0 top-auto mx-auto mb-0 mt-0 max-h-[65dvh] w-[min(96vw,540px)] rounded-t-3xl p-4 shadow-2xl backdrop:bg-black/20'
           :'m-auto max-h-[85vh] w-[min(94vw,540px)] rounded-2xl p-5 backdrop:bg-black/50')}>
-        <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{ft(sheet==='region'?'Choose your farm region':sheet==='target'?BUILDINGS[buildTarget].name:sheet==='studio'?'Studio':sheet==='build'?'Farm buildings':sheet==='workshop'?'Produce workshop':sheet==='customize'?'Customize building':sheet==='seeds'?'Choose seeds':sheet==='rover'?'Design a rover':sheet==='library'?'Robot studio':sheet==='program'?'Rover behavior':sheet==='blends'?'Make products':sheet==='products'?'Finished products':sheet==='market'?'Farm market':sheet==='path'?'Farm path':sheet==='guide'?'Farm guide':sheet==='office'?'Farm office':'Farm menu')}</h2>
+        <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{ft(sheet==='decor'?'Decorate yard':sheet==='region'?'Choose your farm region':sheet==='target'?BUILDINGS[buildTarget].name:sheet==='studio'?'Studio':sheet==='build'?'Farm buildings':sheet==='workshop'?'Produce workshop':sheet==='customize'?'Customize building':sheet==='seeds'?'Choose seeds':sheet==='rover'?'Design a rover':sheet==='library'?'Robot studio':sheet==='program'?'Rover behavior':sheet==='blends'?'Make products':sheet==='products'?'Finished products':sheet==='market'?'Farm market':sheet==='path'?'Farm path':sheet==='guide'?'Farm guide':sheet==='office'?'Farm office':'Farm menu')}</h2>
           <button className={button} onClick={()=>setSheet(null)}>{ft('Close')}</button></div>
+        {sheet==='decor' && <YardDecorEditor career={view} disabled={save.conflict || !save.available} onAction={act}/>}
         {sheet==='region' && <div className="grid gap-2">
           <p className="text-sm">{ft('Choose where to farm. Compare crop prices and running costs before planting.')}</p>
           {REGIONS.map(region=>{const rates=regionRates(region); return <button key={region} className={region===c.region?primary:button}
@@ -2018,6 +2028,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </fieldset>}
         </div>}
         {sheet==='build' && <div className="grid gap-3">
+          {level(c)>=2 && <button type="button" className={button} onClick={()=>setSheet('decor')}>{ft('Decorate yard')}</button>}
           {!selectedBuilding && level(c)>=2 && <details className="rounded-xl bg-[#dce8bc] p-3">
             <summary className="cursor-pointer font-bold">{ft('Builders')} · {buildersAvailable(view)}/{builderCapacity(c)} {ft('free')}</summary>
             {(()=>{const quote=nextBuilderQuote(c);return quote ? <div className="mt-2 grid gap-2">

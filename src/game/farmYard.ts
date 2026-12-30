@@ -1,4 +1,32 @@
 export type YardPoint = [number, number];
+export const YARD_DECOR={
+  planter:{name:'Flower planter',cost:12,half:[.34,.26]},
+  lamp:{name:'Yard lamp',cost:18,half:[.18,.18]},
+  fence:{name:'Fence',cost:8,half:[.48,.10]},
+} as const;
+export type DecorKind=keyof typeof YARD_DECOR;
+export type YardDecorItem={kind:DecorKind;position:YardPoint;rotation:number};
+export const DECOR_LIMIT=24;
+export function isYardDecor(value:unknown):value is YardDecorItem {
+  if(!value || typeof value!=='object') return false;
+  const d=value as YardDecorItem;
+  return Object.hasOwn(YARD_DECOR,d.kind) && Number.isInteger(d.rotation) && d.rotation>=0 && d.rotation<=3 &&
+    Array.isArray(d.position) && d.position.length===2 && d.position.every(Number.isFinite);
+}
+function decorHalf(kind:DecorKind,rotation:number):YardPoint {
+  const [x,z]=YARD_DECOR[kind].half;
+  return rotation%2?[z,x]:[x,z];
+}
+function overlaps(a:YardPoint,ah:YardPoint,b:YardPoint,bh:YardPoint,gap=.04) {
+  return Math.abs(a[0]-b[0])<ah[0]+bh[0]+gap && Math.abs(a[1]-b[1])<ah[1]+bh[1]+gap;
+}
+export function decorValid(item:YardDecorItem,buildings:Structure[],expanded:boolean,decor:YardDecorItem[],ignore=-1):boolean {
+  if(!isYardDecor(item)) return false;
+  const [x,z]=item.position, half=decorHalf(item.kind,item.rotation);
+  if(x-half[0]<-5.6 || x+half[0]>5.6 || z-half[1]<(expanded?-10.85:-7.8) || z+half[1]>-4.7) return false;
+  if(buildings.some(b=>overlaps(item.position,half,yardCenter(b),yardHalf(b.rotation),.12))) return false;
+  return decor.every((d,i)=>i===ignore || !overlaps(item.position,half,d.position,decorHalf(d.kind,d.rotation)));
+}
 type Structure = { slot: number; rotation: number; position?: number[] };
 type LogisticsBuilding = Structure & {kind:string;level:number};
 // A short transfer route links adjacent workshop and silo footprints.
@@ -56,11 +84,11 @@ export function yardCenter(b: Structure): YardPoint {
   return b.position?.length === 2 ? [b.position[0],b.position[1]] : centers[b.slot] ?? centers[0];
 }
 export function yardHalf(rotation: number): YardPoint { return rotation % 2 ? [.85,.98] : [.98,.85]; }
-export function yardValid(point: YardPoint, rotation: number, buildings: Structure[], expanded: boolean, ignore = -1): boolean {
+export function yardValid(point: YardPoint, rotation: number, buildings: Structure[], expanded: boolean, ignore = -1, decor:YardDecorItem[]=[]): boolean {
   const [x,z]=point, [hx,hz]=yardHalf(rotation);
   if (![x,z].every(Number.isFinite) || !Number.isInteger(rotation) || rotation<0 || rotation>3 ||
     x-hx < -5.6 || x+hx > 5.6 || z-hz < (expanded ? -10.85 : -7.8) || z+hz > -4.7) return false;
-  return buildings.every(b=>{
+  return decor.every(d=>overlaps(point,[hx,hz],d.position,decorHalf(d.kind,d.rotation),.12)===false) && buildings.every(b=>{
     if (b.slot===ignore) return true;
     const [bx,bz]=yardCenter(b), [ox,oz]=yardHalf(b.rotation);
     return Math.abs(x-bx)>=hx+ox+.12 || Math.abs(z-bz)>=hz+oz+.12;
@@ -74,11 +102,11 @@ export function yardPositions(): YardPoint[] {
 export function snapYard(x: number,z: number): YardPoint {
   return [-4.5+Math.round((x+4.5)*2)/2,-6.25+Math.round((z+6.25)*2)/2];
 }
-export function nearestYard(buildings: Structure[], expanded: boolean, rotation=0, ignore=-1, preferred: YardPoint=[-4.5,-6.25]): YardPoint | null {
+export function nearestYard(buildings: Structure[], expanded: boolean, rotation=0, ignore=-1, preferred: YardPoint=[-4.5,-6.25],decor:YardDecorItem[]=[]): YardPoint | null {
   let best:YardPoint|null=null, distance=Infinity;
   for(const point of yardPositions()) {
     const d=(point[0]-preferred[0])**2+(point[1]-preferred[1])**2;
-    if(d<distance && yardValid(point,rotation,buildings,expanded,ignore)) {
+    if(d<distance && yardValid(point,rotation,buildings,expanded,ignore,decor)) {
       best=point; distance=d;
     }
   }
@@ -86,28 +114,28 @@ export function nearestYard(buildings: Structure[], expanded: boolean, rotation=
 }
 
 /** Assist a map gesture only when a legal position is close to the pointer. */
-export function snapClearYard(point:YardPoint,buildings:Structure[],expanded:boolean,rotation:number,ignore=-1):YardPoint {
-  if(yardValid(point,rotation,buildings,expanded,ignore)) return point;
-  const clear=nearestYard(buildings,expanded,rotation,ignore,point);
+export function snapClearYard(point:YardPoint,buildings:Structure[],expanded:boolean,rotation:number,ignore=-1,decor:YardDecorItem[]=[]):YardPoint {
+  if(yardValid(point,rotation,buildings,expanded,ignore,decor)) return point;
+  const clear=nearestYard(buildings,expanded,rotation,ignore,point,decor);
   return clear && Math.hypot(clear[0]-point[0],clear[1]-point[1])<=0.9 ? clear : point;
 }
 /** Cycle through legal centers so placement also works without dragging. */
-export function nextYardSpot(point:YardPoint,buildings:Structure[],expanded:boolean,rotation:number,ignore=-1):YardPoint|null {
+export function nextYardSpot(point:YardPoint,buildings:Structure[],expanded:boolean,rotation:number,ignore=-1,decor:YardDecorItem[]=[]):YardPoint|null {
   const points=yardPositions();
   const current=points.findIndex(p=>p[0]===point[0] && p[1]===point[1]);
   for(let step=1;step<=points.length;step++) {
     const candidate=points[(current+step+points.length)%points.length];
     if(candidate[0]===point[0] && candidate[1]===point[1]) continue;
-    if(yardValid(candidate,rotation,buildings,expanded,ignore)) return candidate;
+    if(yardValid(candidate,rotation,buildings,expanded,ignore,decor)) return candidate;
   }
   return null;
 }
 /** Find the closest legal placement that connects this building to its partner. */
-export function linkedYard(buildings:LogisticsBuilding[],kind:string,expanded:boolean,rotation:number,ignore:number,preferred:YardPoint):YardPoint|null {
+export function linkedYard(buildings:LogisticsBuilding[],kind:string,expanded:boolean,rotation:number,ignore:number,preferred:YardPoint,decor:YardDecorItem[]=[]):YardPoint|null {
   let best:YardPoint|null=null, distance=Infinity;
   for(const point of yardPositions()) {
     const candidate={kind,level:1,slot:ignore,rotation,position:point};
-    if(!yardValid(point,rotation,buildings,expanded,ignore) || !yardPartnerNeighbor(buildings,candidate)) continue;
+    if(!yardValid(point,rotation,buildings,expanded,ignore,decor) || !yardPartnerNeighbor(buildings,candidate)) continue;
     const d=Math.hypot(point[0]-preferred[0],point[1]-preferred[1]);
     if(d<distance) {best=point;distance=d;}
   }

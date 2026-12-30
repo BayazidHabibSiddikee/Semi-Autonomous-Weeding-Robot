@@ -2,6 +2,10 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Decorate yard':'আঙিনা সাজান','Flower planter':'ফুলের টব','Yard lamp':'আঙিনার বাতি','Fence':'বেড়া',
+  'Choose a decoration, then tap the yard to place it.':'সাজানোর জিনিস বেছে নিয়ে আঙিনায় চাপ দিয়ে বসান।',
+  'Yard placement preview':'আঙিনায় বসানোর প্রিভিউ','Yard decorations':'আঙিনার সাজসজ্জা',
+  'Left':'বামে','Right':'ডানে','Toward rear':'পেছনে','Forward':'সামনে',
   'Rover performance':'রোভারের কর্মক্ষমতা','Mass':'ভর','Payload':'বহনযোগ্য ওজন',
   'Acceleration':'ত্বরণ','Use affordable design':'সাশ্রয়ী নকশা ব্যবহার করুন',
   'Fit parts':'যন্ত্রাংশ লাগান','Close fittings':'যন্ত্রাংশের প্যানেল বন্ধ করুন',
