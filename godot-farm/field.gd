@@ -448,6 +448,7 @@ var market_from_blend := false
 var market_from_studio := false
 var quick_sale := false
 var studio_landing := false
+var studio_more := false
 var rover_from_studio := false
 var blend_from_studio := false
 var quick_contract_id := "water_basic"
@@ -12710,6 +12711,7 @@ func _open_workshop(show_landing: bool = true, start_hand_build: bool = false) -
 	if not _open_panel("Studio" if show_landing else "Robot studio"):
 		return
 	studio_landing = show_landing
+	studio_more = false
 	rover_from_studio = false
 	career.lesson_event("studio")
 	career.save_game()
@@ -14358,8 +14360,10 @@ func _render_workshop() -> void:
 
 ## A short studio landing page keeps crop products and robots one tap away.
 func _fill_studio_landing() -> void:
+	var project: Dictionary = career.next_level_project()
+	var suggested := "rover" if str(project.get("id","")) == "rover" else "crop"
 	var title := Label.new()
-	title.text = "What would you like to make?"
+	title.text = "Create on your farm"
 	title.add_theme_font_size_override("font_size",22)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	workshop_controls.add_child(title)
@@ -14368,9 +14372,14 @@ func _fill_studio_landing() -> void:
 	cards.add_theme_constant_override("h_separation",12)
 	cards.add_theme_constant_override("v_separation",10)
 	workshop_controls.add_child(cards)
-	for kind in ["crop","rover"]:
+	var kinds := ["crop","rover"] if suggested == "crop" else ["rover","crop"]
+	for kind in kinds:
 		var card := PanelContainer.new()
-		card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
+		var card_style := _style(Color("#dce7c7") if kind == suggested else Color("#e5e9d6"),12)
+		if kind == suggested:
+			card_style.border_color = Color("#967534")
+			card_style.set_border_width_all(2)
+		card.add_theme_stylebox_override("panel",card_style)
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		cards.add_child(card)
 		var row: Container = HBoxContainer.new() if portrait else VBoxContainer.new()
@@ -14390,11 +14399,13 @@ func _fill_studio_landing() -> void:
 		heading_label.add_theme_font_size_override("font_size",20)
 		heading_label.add_theme_color_override("font_color",Color("#203829"))
 		info.add_child(heading_label)
+		if kind == suggested and not project.is_empty():
+			info.add_child(_catalog_label("Next level · " + str(project.title)))
 		info.add_child(_catalog_label("Mix harvest into products you can sell." if kind == "crop" else "Build a machine for watering, harvesting or sowing."))
 		var action_button := _button("Make crop products" if kind == "crop" else "Design a rover")
 		action_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		info.add_child(action_button)
-		if kind == "crop" and career.has_building("workshop"):
+		if studio_more and kind == "crop" and career.has_building("workshop"):
 			var products := _button("My crop products · %d" % career.blend_recipes.size())
 			products.pressed.connect(func() -> void:
 				_close_workshop()
@@ -14404,7 +14415,7 @@ func _fill_studio_landing() -> void:
 					_fill_blend_workshop()
 			)
 			info.add_child(products)
-		elif kind == "rover" and not career.assembly.is_empty():
+		elif studio_more and kind == "rover" and not career.assembly.is_empty():
 			var rovers := _button("My rovers · %d" % career.designs.size())
 			rovers.pressed.connect(func() -> void:
 				studio_landing = false
@@ -14416,6 +14427,7 @@ func _fill_studio_landing() -> void:
 			info.add_child(rovers)
 		if kind == "crop":
 			var built := career.has_building("workshop")
+			var ready_products := career.ready_blend_batches() + career.blend_lots.size()
 			var pending_slot := -1
 			for building in career.buildings:
 				if building.kind == "workshop" and int(building.level) == 0 and int(building.get("days_left",0)) > 0:
@@ -14439,11 +14451,17 @@ func _fill_studio_landing() -> void:
 					_close_workshop()
 					_open_build_plan_editor(-1,-1,"workshop")
 				)
+				design_workshop.visible = studio_more
 				info.add_child(design_workshop)
+			elif ready_products > 0:
+				action_button.text = "Collect or sell · %d ready" % ready_products
 			action_button.pressed.connect(func() -> void:
 				if built:
 					_close_workshop()
 					_open_blend_workshop(true)
+					if ready_products > 0 and blend_panel_open:
+						blend_batches_open = true
+						_fill_blend_workshop()
 				elif pending_slot >= 0:
 					_close_workshop()
 					_select_building(pending_slot,true)
@@ -14460,8 +14478,7 @@ func _fill_studio_landing() -> void:
 					var point := career.available_yard_position(career.yard_center(slot),0)
 					_quick_build_catalog("workshop",slot,point)
 			)
-			if built:
-				var ready_products := career.ready_blend_batches() + career.blend_lots.size()
+			if studio_more and built:
 				if ready_products > 0:
 					var sell_ready := _button("Collect or sell · %d ready" % ready_products)
 					sell_ready.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
@@ -14473,7 +14490,7 @@ func _fill_studio_landing() -> void:
 							_fill_blend_workshop()
 					)
 					info.add_child(sell_ready)
-			if built and career.first_blend_started:
+			if studio_more and built and career.first_blend_started:
 				var quote: Dictionary = career.blend_quote(career.blend_mix,career.blend_pack,career.blend_process)
 				var repeat := _button("Repeat %s" % career.blend_name)
 				repeat.disabled = quote.is_empty() or not bool(quote.get("available",false)) or career.coins < int(quote.get("fee",0)) or career.blend_jobs.size() >= 3
@@ -14494,14 +14511,23 @@ func _fill_studio_landing() -> void:
 					info.add_child(_catalog_label("Harvest the ingredients, collect orders or add processing coins to repeat."))
 		else:
 			action_button.text = "Build a rover" if career.assembly.is_empty() else "Design a rover"
+			if not career.assembly.is_empty():
+				action_button.text = "Continue · %s" % career.design_name(career.active_design_id)
 			action_button.pressed.connect(func() -> void:
 				studio_landing = false
 				rover_from_studio = true
 				if career.assembly.is_empty():
 					_begin_rover_assembly()
 				else:
+					quick_hub = false
 					_fill_workshop()
 			)
+	var more := _button("Less" if studio_more else "More studio tools")
+	more.pressed.connect(func() -> void:
+		studio_more = not studio_more
+		_fill_workshop()
+	)
+	workshop_controls.add_child(more)
 
 ## Begin the guided build using the chosen job and part choices.
 func _begin_rover_assembly() -> void:
