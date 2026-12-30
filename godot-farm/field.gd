@@ -2738,13 +2738,27 @@ func _handle_palette_drag(event: InputEvent) -> bool:
 	else:
 		return false
 	if not palette_drag_active and point.distance_to(palette_drag_start) > 14.0:
-		if is_instance_valid(build_tray):
+		if is_instance_valid(build_tray) and tray_can_place:
+			if palette_drag_kind != tray_build_choice:
+				tray_build_choice = palette_drag_kind
+				tray_fittings.clear()
+				tray_build_name = ""
+				tray_paint = "original"
+				tray_rotation = 0
+				tray_preview_position = null
+				_update_tray_build_preview()
+			palette_drag_active = true
+		elif is_instance_valid(build_tray):
 			_choose_tray_building(palette_drag_kind)
+			palette_drag_active = not build_kind.is_empty()
 		else:
 			_preview_yard_choice(palette_drag_kind)
-		palette_drag_active = not build_kind.is_empty()
+			palette_drag_active = not build_kind.is_empty()
 	if palette_drag_active:
-		_preview_building_at(point)
+		if is_instance_valid(build_tray) and tray_can_place:
+			_move_tray_drag_preview(point)
+		else:
+			_preview_building_at(point)
 	if released:
 		var kind := palette_drag_kind
 		var was_active := palette_drag_active
@@ -2752,7 +2766,12 @@ func _handle_palette_drag(event: InputEvent) -> bool:
 		if palette_drag_pointer >= 0:
 			palette_touch_suppress_until = Time.get_ticks_msec()+150
 		_clear_palette_drag()
-		if not was_active:
+		if was_active and is_instance_valid(build_tray) and tray_can_place:
+			if _tray_world_point(point):
+				_tray_place_at(point)
+			elif is_instance_valid(tray_mobile_content):
+				_fill_mobile_build_choices(tray_mobile_content)
+		elif not was_active:
 			if is_instance_valid(build_tray) and is_instance_valid(select_content):
 				_select_mobile_build_choice(kind,select_content)
 			elif is_instance_valid(build_tray):
@@ -2760,6 +2779,24 @@ func _handle_palette_drag(event: InputEvent) -> bool:
 			else:
 				_preview_yard_choice(kind)
 	return true
+
+## Move the existing preview while dragging; rebuild the controls only on release.
+func _move_tray_drag_preview(screen: Vector2) -> void:
+	if not _tray_world_point(screen):
+		return
+	var hit: Variant = _ground_at(screen)
+	if not hit is Vector3:
+		return
+	var ground: Vector3 = hit
+	var point := career.snap_yard(Vector2(ground.x,ground.z))
+	if not career.yard_position_valid(point,tray_rotation):
+		return
+	tray_preview_position = point
+	tray_position_note = "Spot selected · Place when ready."
+	if is_instance_valid(tray_preview_model):
+		tray_preview_model.position = _yard_world(point)+Vector3.UP*0.025
+	else:
+		_update_tray_build_preview()
 
 ## Layout mode keeps the map open across moves and can undo each placement.
 func _begin_layout_mode() -> void:
@@ -9464,7 +9501,7 @@ func _open_build_hub(designs: bool = false) -> void:
 	hud.add_child(build_tray)
 	var panel := PanelContainer.new()
 	build_tray_panel = panel
-	tray_can_place = not designs and portrait
+	tray_can_place = not designs
 	if not designs:
 		tray_build_choice = _recommended_building()
 	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -9477,6 +9514,11 @@ func _open_build_hub(designs: bool = false) -> void:
 		panel.offset_top = (-235 if career.build_plans.is_empty() else (-490 if career.build_plans.size() <= 2 else -630)) if portrait else (-310 if career.build_plans.is_empty() else -465)
 	else:
 		panel.offset_top = -285 if portrait else -310
+		if not portrait:
+			panel.anchor_left = 0.5
+			panel.anchor_right = 0.5
+			panel.offset_left = -380
+			panel.offset_right = 380
 	build_tray.add_child(panel)
 	var column := VBoxContainer.new()
 	panel.add_child(column)
@@ -9536,72 +9578,9 @@ func _open_build_hub(designs: bool = false) -> void:
 		quick.disabled = career.level() < int(Career.BUILDINGS[saved_kind].level) or career.coins < saved_cost or career.builders_available() == 0 or _first_free_build_slot() < 0
 		quick.tooltip_text = "Place your favorite design with its saved fittings and finish"
 		quick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		quick.pressed.connect(_choose_tray_building.bind(saved_kind,false,saved))
+		quick.pressed.connect(_load_tray_design.bind(saved))
 		column.add_child(quick)
-	if portrait:
-		_fill_mobile_build_tray(column)
-		return
-	var grid := GridContainer.new()
-	grid.columns = 2 if portrait else 4
-	grid.add_theme_constant_override("h_separation",8)
-	grid.add_theme_constant_override("v_separation",6)
-	column.add_child(grid)
-	var recommended := _recommended_building()
-	var first: Button
-	for kind in ["workshop","irrigation","harvest","silo"]:
-		var spec: Dictionary = Career.BUILDINGS[kind]
-		var unlocked := career.level() >= int(spec.level)
-		var card := VBoxContainer.new()
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		grid.add_child(card)
-		var picture := TextureRect.new()
-		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
-		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		picture.custom_minimum_size.y = 72 if portrait else 94
-		picture.mouse_filter = Control.MOUSE_FILTER_STOP if unlocked else Control.MOUSE_FILTER_IGNORE
-		if unlocked:
-			picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-			picture.tooltip_text = "Tap or drag onto the farm"
-			picture.gui_input.connect(_yard_picture_input.bind(str(kind),picture))
-		card.add_child(picture)
-		var plan := _starter_build_plan(kind)
-		var cost := career.building_quote(kind,plan.modules)
-		var choice := _button("%s · %d" % [spec.name,cost] if unlocked else "%s · Lv %d" % [spec.name,spec.level])
-		_compact_button(choice)
-		choice.disabled = not unlocked
-		choice.tooltip_text = str(spec.effect)
-		if kind == recommended and unlocked and not _building_in_progress(str(kind)):
-			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		choice.pressed.connect(_choose_tray_building.bind(str(kind)))
-		card.add_child(choice)
-		var effect_text: String = {"workshop":"Make products","irrigation":"Water plots","harvest":"Harvest plots","silo":"Boost crop sales"}[kind]
-		if kind == recommended and unlocked and not _building_in_progress(str(kind)):
-			effect_text = _building_suggestion_reason(str(kind))
-		if selected_yard_slot >= 0 and career.yard_link_neighbor(kind,_selected_yard_point()) >= 0:
-			effect_text += " · Link"
-		var details := HBoxContainer.new()
-		card.add_child(details)
-		var effect := _catalog_label(effect_text)
-		effect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		effect.add_theme_font_size_override("font_size",15)
-		details.add_child(effect)
-		if unlocked:
-			var edit := _button("Edit")
-			_compact_button(edit)
-			edit.tooltip_text = "Design this building's fittings and finish"
-			edit.disabled = _first_free_build_slot() < 0
-			edit.pressed.connect(_choose_tray_building.bind(str(kind),true))
-			details.add_child(edit)
-		if unlocked and (first == null or kind == recommended):
-			first = choice
-	var free := _first_free_build_slot()
-	if free < 0:
-		column.add_child(_catalog_label("Yard full · Open Plans & tools to expand or manage buildings."))
-	else:
-		column.add_child(_catalog_label("Tap or drag a building to the marked spot." if selected_yard_slot >= 0 else "Tap or drag a building to position it."))
-	if first != null:
-		first.grab_focus()
+	_fill_mobile_build_tray(column)
 
 ## Choose a building visually, then place or customize the selected design.
 func _fill_mobile_build_tray(column: Container) -> void:
@@ -9613,6 +9592,25 @@ func _fill_mobile_build_tray(column: Container) -> void:
 		tray_build_choice = _recommended_building()
 	_fill_mobile_build_choices(content)
 	_update_tray_build_preview(true)
+
+## Load a saved design into the map preview without leaving the build tray.
+func _load_tray_design(plan: Dictionary) -> void:
+	if not is_instance_valid(tray_mobile_content) or not Career.BUILDINGS.has(str(plan.get("kind",""))):
+		return
+	var kind := str(plan.kind)
+	if career.level() < int(Career.BUILDINGS[kind].level):
+		return
+	tray_build_choice = kind
+	tray_fittings.clear()
+	for fitting in plan.modules:
+		tray_fittings.append(str(fitting))
+	tray_paint = career.clean_build_paint(plan.get("paint","original"))
+	tray_rotation = posmod(int(plan.get("rotation",0)),4)
+	tray_build_name = career.clean_building_name(plan.get("name",""))
+	tray_preview_position = null
+	tray_position_note = "Saved design loaded · Tap the yard to position it."
+	_update_tray_build_preview(true)
+	_fill_mobile_build_choices(tray_mobile_content)
 
 ## Use the same spot for the map preview and the explicit Place here action.
 func _tray_build_site(kind: String) -> Dictionary:
@@ -9661,7 +9659,7 @@ func _toggle_tray_fitting(kind: String, fitting: String, content: Container) -> 
 ## Show the selected design at a clear yard position before placement begins.
 func _update_tray_build_preview(reveal: bool = false) -> void:
 	_clear_tray_build_preview()
-	if not portrait or not tray_can_place or not Career.BUILDINGS.has(tray_build_choice):
+	if not tray_can_place or not Career.BUILDINGS.has(tray_build_choice):
 		return
 	var kind := tray_build_choice
 	var site := _tray_build_site(kind)
@@ -9800,7 +9798,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	var info := VBoxContainer.new()
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	preview.add_child(info)
-	info.add_child(_catalog_label(str(spec.name)))
+	info.add_child(_catalog_label(tray_build_name if not tray_build_name.is_empty() else str(spec.name)))
 	var effect := str(spec.effect)
 	if not tray_fittings.is_empty():
 		var last_part: Dictionary = Career.BUILD_MODULES[kind][tray_fittings.back()]
@@ -9955,6 +9953,8 @@ func _select_mobile_build_choice(kind: String, content: Container) -> void:
 	tray_build_choice = kind
 	tray_fittings.clear()
 	tray_build_name = ""
+	tray_paint = "original"
+	tray_rotation = 0
 	_update_tray_build_preview()
 	_fill_mobile_build_choices.call_deferred(content)
 
@@ -10168,24 +10168,8 @@ func _fill_tray_designs(column: Container) -> void:
 	create.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	create.disabled = career.build_plans.size() >= Career.MAX_BUILD_PLANS
 	create.pressed.connect(func() -> void:
-		var slot := selected_yard_slot
-		var point: Variant = _selected_yard_point() if slot >= 0 else null
-		if slot < 0:
-			var free := _first_free_build_slot()
-			if free >= 0:
-				var suggested: Vector2 = career.available_yard_position(career.yard_center(free),0)
-				if career.yard_position_valid(suggested,0):
-					slot = free
-					point = suggested
 		var kind := _recommended_building()
-		_close_build_tray()
-		if slot >= 0 and point is Vector2:
-			if overview_active:
-				_toggle_farm_overview()
-			var basic := {"kind":kind,"modules":[],"paint":"original","rotation":0}
-			_start_placement(kind,false,-1,slot,basic,point,true,false)
-		else:
-			_open_build_plan_editor(-1,slot,kind,point,true)
+		_open_tray_design_on_map({"kind":kind,"modules":[],"paint":"original","rotation":0,"name":""},true)
 	)
 	actions.add_child(create)
 	if not career.build_plans.is_empty():
@@ -10215,7 +10199,7 @@ func _fill_tray_designs(column: Container) -> void:
 	preview_row.add_child(preview_info)
 	var caption := _catalog_label("")
 	preview_info.add_child(caption)
-	var place_preview := _button("Place design")
+	var place_preview := _button("Use on farm")
 	place_preview.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	place_preview.pressed.connect(_place_tray_design)
 	preview_info.add_child(place_preview)
@@ -10331,16 +10315,27 @@ func _show_tray_design(index: int, models: Node3D, view: SubViewport, caption: L
 	models.add_child(model)
 	var cost := career.building_quote(str(plan.kind),plan.modules)
 	caption.text = "%s\n%s" % [str(plan.name),str(Career.BUILDINGS[plan.kind].name)]
-	place.text = "Place · %d coins" % cost
-	place.disabled = career.level() < int(Career.BUILDINGS[plan.kind].level) or career.coins < cost or career.builders_available() == 0 or _first_free_build_slot() < 0
-	place.tooltip_text = "Need %d more coins" % (cost-career.coins) if career.coins < cost else "Preview placement on the farm"
+	place.text = "Use on farm · %d coins" % cost
+	place.disabled = career.level() < int(Career.BUILDINGS[plan.kind].level)
+	place.tooltip_text = "Load this design into the farm build tray"
 	view.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 func _place_tray_design() -> void:
 	if tray_design_index < 0 or tray_design_index >= career.build_plans.size():
 		return
 	var plan: Dictionary = career.build_plans[tray_design_index]
-	_choose_tray_building(str(plan.kind),false,plan)
+	_open_tray_design_on_map(plan)
+
+func _open_tray_design_on_map(plan: Dictionary, customize: bool = false) -> void:
+	_close_build_tray()
+	_open_build_hub()
+	if not is_instance_valid(tray_mobile_content):
+		return
+	_load_tray_design(plan)
+	if customize:
+		tray_design_open = true
+		_update_tray_build_preview(true)
+		_fill_mobile_build_choices(tray_mobile_content)
 
 func _choose_tray_building(kind: String, customize: bool = false, saved: Dictionary = {}) -> void:
 	if not is_instance_valid(build_tray) or career.level() < int(Career.BUILDINGS[kind].level):
