@@ -561,8 +561,8 @@ var build_notice: Label
 var build_hint: Label
 var build_parts: Array = []
 var build_part_buttons: Array[Button] = []
-var placement_preset_picker: OptionButton
 var placement_recipes: Array[Dictionary] = []
+var placement_recipe_buttons: Array[Button] = []
 var build_part_tip := ""
 var placement_custom := false
 var placement_pad_edit := false
@@ -9683,7 +9683,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_parts = []
 	build_part_buttons.clear()
 	placement_recipes.clear()
-	placement_preset_picker = null
+	placement_recipe_buttons.clear()
 	build_part_tip = ""
 	build_moving = moving
 	build_source_slot = source_slot
@@ -9813,7 +9813,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	if not partner.is_empty() and career.building_level(partner) > 0:
 		build_link_button = _button("Link spot")
 		_compact_button(build_link_button)
-		build_link_button.tooltip_text = "Find a clear position near the matching building"
+		build_link_button.tooltip_text = "Find a position that saves 1 coin per crate" if build_kind in ["workshop","silo"] else "Find a position that saves 1 coin per day"
 		build_link_button.pressed.connect(_find_linked_placement)
 		confirm_row.add_child(build_link_button)
 	var cancel := _button("Cancel")
@@ -9837,24 +9837,28 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	placement_details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	drawer_scroll.add_child(placement_details)
 	if not moving:
-		placement_details.add_child(_catalog_label("Start with a design"))
-		var preset_picker := OptionButton.new()
-		placement_preset_picker = preset_picker
-		preset_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		preset_picker.add_theme_stylebox_override("normal",_style(Color("#e1e8cc"),10))
-		preset_picker.add_theme_color_override("font_color",Color("#203829"))
-		placement_details.add_child(preset_picker)
-		for recipe in _building_recipes(kind):
+		placement_details.add_child(_catalog_label("Quick designs · or choose your own fittings below"))
+		var suggested: Array = _starter_build_plan(kind).modules
+		for recipe in [{"name":"Basic shell","modules":[]},{"name":"Suggested design","modules":suggested}]:
 			var parts: Array = recipe.modules
-			preset_picker.add_item("%s · %d coins" % [recipe.name,career.building_quote(kind,parts)])
-			placement_recipes.append({"parts":parts})
-		preset_picker.add_item("Custom fittings")
-		preset_picker.set_item_disabled(preset_picker.item_count-1,true)
-		preset_picker.item_selected.connect(func(index: int) -> void:
-			if index < placement_recipes.size():
-				build_parts = (placement_recipes[index].parts as Array).duplicate()
+			if parts.is_empty() and str(recipe.name) == "Suggested design":
+				continue
+			var cost := career.building_quote(kind,parts)
+			var label := "Basic shell" if parts.is_empty() else str(Career.BUILD_MODULES[kind][parts[0]].name)
+			var choice := _button("%s · %d coins" % [label,cost])
+			choice.toggle_mode = true
+			choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			choice.add_theme_stylebox_override("pressed",_style(Color("#edc45e"),12))
+			choice.add_theme_color_override("font_pressed_color",Color("#203829"))
+			if not parts.is_empty():
+				choice.tooltip_text = str(Career.BUILD_MODULES[kind][parts[0]].effect)
+			placement_details.add_child(choice)
+			placement_recipes.append({"parts":parts.duplicate()})
+			placement_recipe_buttons.append(choice)
+			choice.pressed.connect(func() -> void:
+				build_parts = parts.duplicate()
 				_sync_placement_parts()
-		)
+			)
 		placement_summary = _catalog_label("")
 		placement_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		placement_details.add_child(placement_summary)
@@ -10005,13 +10009,9 @@ func _sync_placement_parts() -> void:
 	if is_instance_valid(placement_swap_button):
 		placement_swap_button.visible = build_parts.size() > 1
 		placement_swap_button.text = "Rotate fittings"
-	if is_instance_valid(placement_preset_picker):
-		var selected_preset := placement_recipes.size()
-		for i in range(placement_recipes.size()):
-			if placement_recipes[i].parts == build_parts:
-				selected_preset = i
-				break
-		placement_preset_picker.select(selected_preset)
+	for i in range(mini(placement_recipes.size(),placement_recipe_buttons.size())):
+		if is_instance_valid(placement_recipe_buttons[i]):
+			placement_recipe_buttons[i].set_pressed_no_signal(placement_recipes[i].parts == build_parts)
 	var modules: Array = Career.BUILD_MODULES[build_kind].keys()
 	for i in range(mini(modules.size(),build_part_buttons.size())):
 		var button := build_part_buttons[i]
@@ -10304,8 +10304,8 @@ func _draw_placement() -> void:
 		build_hint.text = "All builders are busy. Wait for a project to finish."
 	elif placement_aligned:
 		build_hint.text = "Aligned to a nearby building · Use arrows or D-pad for exact steps."
-	elif show_details and not build_parts.is_empty() and not build_moving:
-		build_hint.text = "Parts %d/%d · %s" % [build_parts.size(),career.build_module_limit(build_kind),build_part_tip]
+	elif show_details and not build_moving:
+		build_hint.text = "Drag to position · tap Place when ready."
 	elif not build_moving and not build_parts.is_empty():
 		var names: Array[String] = []
 		for module in build_parts:
@@ -10317,14 +10317,10 @@ func _draw_placement() -> void:
 		var neighbor := career.logistics_neighbor(build_kind,build_position,build_source_slot if build_moving else -1)
 		if neighbor >= 0:
 			build_hint.text += " · Transfer saves 1 coin/crate."
-		elif show_details:
-			build_hint.text += "\nPlace near a workshop or silo to save processing coins."
 	elif layout_quote.is_empty() and valid and build_kind in ["irrigation","harvest"]:
 		var neighbor := career.yard_link_neighbor(build_kind,build_position,build_source_slot if build_moving else -1)
 		if neighbor >= 0:
 			build_hint.text += " · Shared service saves 1 coin/day."
-		elif show_details:
-			build_hint.text += "\nPlace near a %s to share daily service costs." % str(Career.BUILDINGS[career.yard_link_partner(build_kind)].name).to_lower()
 	placement_marker.position = _yard_world(build_position)
 	placement_marker.rotation.y = float(build_rotation)*PI/2.0
 	var marker := placement_marker.get_child(0) as MeshInstance3D
