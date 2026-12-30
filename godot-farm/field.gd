@@ -3339,6 +3339,43 @@ func _select_recipe_idea(mix: Array, process: String, pack: String) -> void:
 	blend_notice = ""
 	_fill_blend_workshop()
 
+## Two-crate ideas make the first choice quick; the ingredient editor supports
+## larger, original recipes. Rank only harvests the player can actually use.
+func _quick_blend_ideas() -> Array[Dictionary]:
+	var ideas: Array[Dictionary] = []
+	for first in range(Career.CROP_NAMES.size()):
+		for second in range(first,Career.CROP_NAMES.size()):
+			var mix: Array = [0,0,0]
+			mix[first] += 1
+			mix[second] += 1
+			var process := "dried" if first == second else "fresh"
+			var quote := career.blend_quote(mix,blend_draft_pack,process)
+			if quote.is_empty() or not bool(quote.available):
+				continue
+			var title := "%s meal" % Career.CROP_NAMES[first] if first == second else "%s + %s" % [Career.CROP_NAMES[first],Career.CROP_NAMES[second]]
+			ideas.append({"mix":mix,"process":process,"title":title,"gain":int(quote.extra_value)})
+	ideas.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.gain) > int(b.gain))
+	return ideas
+
+func _add_quick_blend_ideas() -> void:
+	var ideas := _quick_blend_ideas()
+	if ideas.is_empty():
+		return
+	overlay_body.add_child(_catalog_label("Quick recipes · or edit your ingredients"))
+	var row := HFlowContainer.new()
+	overlay_body.add_child(row)
+	for i in range(mini(3,ideas.size())):
+		var idea: Dictionary = ideas[i]
+		var pick := _button(str(idea.title))
+		_compact_button(pick)
+		pick.toggle_mode = true
+		pick.button_pressed = blend_draft_mix == idea.mix and blend_draft_process == idea.process
+		pick.tooltip_text = "%s · %d coins versus selling raw" % [str(idea.process).capitalize(),int(idea.gain)]
+		pick.pressed.connect(func() -> void:
+			_select_recipe_idea(idea.mix,str(idea.process),blend_draft_pack)
+		)
+		row.add_child(pick)
+
 func _fill_recipe_choices() -> void:
 	if not career.has_building("workshop"):
 		overlay_body.add_child(_catalog_label("Build a produce workshop to make products."))
@@ -3539,19 +3576,26 @@ func _fill_blend_workshop() -> void:
 				save_design.text = "Update" if _saved_blend_index(value) >= 0 else "Save"
 				save_design.disabled = value.strip_edges().is_empty() or career.blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty()
 				(preview_jar.get_node("ProductName") as Label).text = _jar_name(value,blend_draft_pack == "branded")
-				preview_text.text = "%d crates · %s" % [_blend_draft_units(),"Branded jar" if blend_draft_pack == "branded" else "Standard jar"]
+				preview_text.text = (", ".join(ingredients) if not ingredients.is_empty() else "No ingredients") + " · " + ("Branded jar" if blend_draft_pack == "branded" else "Standard jar")
 			)
 			name_row.add_child(quick_name)
 			name_row.add_child(save_design)
-			preview_text.text = "%d crates · %s" % [_blend_draft_units(),"Branded jar" if blend_draft_pack == "branded" else "Standard jar"]
+			preview_text.text = (", ".join(ingredients) if not ingredients.is_empty() else "No ingredients") + " · " + ("Branded jar" if blend_draft_pack == "branded" else "Standard jar")
 			preview_info.add_child(preview_text)
 		else:
 			preview.add_child(preview_text)
 		if not blend_choices_open:
 			if not blend_design_open:
-				# The product itself is the main interaction. Keep ingredients visible
-				# and put optional engineering controls behind More options.
-				_add_blend_ingredients(true)
+				# Start with a recipe or open the ingredient controls.
+				_add_quick_blend_ideas()
+				var ingredients_toggle := _button("Hide ingredients" if blend_mix_open else "Edit ingredients")
+				ingredients_toggle.pressed.connect(func() -> void:
+					blend_mix_open = not blend_mix_open
+					_fill_blend_workshop()
+				)
+				overlay_body.add_child(ingredients_toggle)
+				if blend_mix_open:
+					_add_blend_ingredients(true)
 				var suggested: Array = career.suggest_blend_mix(blend_draft_pack,blend_draft_process,false)
 				if not suggested.is_empty() and suggested != blend_draft_mix:
 					var suggest := _button("Suggest a mix")
