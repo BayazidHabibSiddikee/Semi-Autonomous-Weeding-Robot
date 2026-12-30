@@ -4234,13 +4234,14 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 func _add_portrait_blend_cards() -> void:
 	var heading := HBoxContainer.new()
 	overlay_body.add_child(heading)
-	var count := _catalog_label("Ingredients · %d/%d" % [_blend_draft_units(),Career.MAX_BLEND_UNITS])
+	var count := _catalog_label("Tap crops to mix · %d/%d" % [_blend_draft_units(),Career.MAX_BLEND_UNITS])
 	count.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	heading.add_child(count)
 	var suggestion := _best_available_blend_idea()
-	var suggest := _button("Suggest")
+	var suggest := _button("Best mix")
 	_compact_button(suggest)
 	suggest.disabled = suggestion.is_empty() or (suggestion.mix == blend_draft_mix and str(suggestion.process) == blend_draft_process)
+	suggest.visible = not suggest.disabled
 	suggest.pressed.connect(func() -> void:
 		if suggestion.is_empty():
 			return
@@ -4669,6 +4670,12 @@ func _fill_simple_product() -> void:
 		_fill_blend_workshop()
 	)
 	header.add_child(batches)
+	_add_simple_product_sale()
+	var seconds := _next_workshop_seconds(blend_workshop_slot)
+	if seconds > 0:
+		var progress := _catalog_label("Production finishes in %ds" % seconds)
+		progress.name = "SimpleProductProgress"
+		overlay_body.add_child(progress)
 	var preview := HBoxContainer.new()
 	overlay_body.add_child(preview)
 	var jar := _blend_jar(blend_draft_mix,blend_draft_pack,blend_draft_label,blend_draft_name,blend_draft_process,1.15)
@@ -4676,31 +4683,9 @@ func _fill_simple_product() -> void:
 	var info := VBoxContainer.new()
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	preview.add_child(info)
-	var name_row := HBoxContainer.new()
-	if portrait:
-		overlay_body.add_child(name_row)
-	else:
-		info.add_child(name_row)
-	var name_edit := LineEdit.new()
-	name_edit.text = blend_draft_name
-	name_edit.placeholder_text = "Name your product"
-	name_edit.max_length = 24
-	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	name_edit.add_theme_color_override("font_color",Color("#203829"))
-	name_edit.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
-	name_row.add_child(name_edit)
-	var save := _button("Update" if _saved_blend_index(blend_draft_name) >= 0 else "Save")
-	_compact_button(save)
-	save.disabled = blend_draft_name.strip_edges().is_empty() or _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty()
-	save.pressed.connect(_save_blend_design)
-	name_row.add_child(save)
-	name_edit.text_changed.connect(func(value: String) -> void:
-		blend_draft_name = value
-		blend_name_custom = true
-		(jar.get_node("ProductName") as Label).text = _jar_name(value,blend_draft_pack == "branded")
-		save.text = "Update" if _saved_blend_index(value) >= 0 else "Save"
-		save.disabled = value.strip_edges().is_empty() or _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty()
-	)
+	var product_title := _catalog_label(blend_draft_name if not blend_draft_name.is_empty() else "New product")
+	product_title.add_theme_font_size_override("font_size",20)
+	info.add_child(product_title)
 	var ingredients := _catalog_label("%d crates · %s · %s jar" % [_blend_draft_units(),"Mill / dry" if blend_draft_process == "dried" else "Fresh blend","Branded" if blend_draft_pack == "branded" else "Standard"])
 	info.add_child(ingredients)
 	_add_blend_composition(info)
@@ -4717,16 +4702,17 @@ func _fill_simple_product() -> void:
 			_scroll_to_blend_finish()
 	)
 	options.add_child(finish)
-	var advanced := _button("Details")
-	advanced.pressed.connect(func() -> void:
-		blend_design_open = true
-		blend_mix_open = false
-		blend_quick_finish_open = false
-		_fill_blend_workshop()
-	)
-	options.add_child(advanced)
 	if blend_quick_finish_open:
+		_add_product_name_editor(jar)
 		_add_quick_blend_finish()
+		var advanced := _button("More settings")
+		advanced.pressed.connect(func() -> void:
+			blend_design_open = true
+			blend_mix_open = false
+			blend_quick_finish_open = false
+			_fill_blend_workshop()
+		)
+		overlay_body.add_child(advanced)
 	var quote: Dictionary = _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process)
 	if blend_quick_finish_open:
 		_add_product_market_preview(quote)
@@ -4750,7 +4736,8 @@ func _fill_simple_product() -> void:
 			)
 			quantity.add_child(adjust)
 	var make := _button("Make product")
-	make.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	if int(career.finished_blend_sale_quote(blend_workshop_slot).count) == 0:
+		make.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	if career.workshop_job_count(blend_workshop_slot) >= 3:
 		make.text = "Collect a batch"
 		make.pressed.connect(func() -> void:
@@ -4782,6 +4769,57 @@ func _fill_simple_product() -> void:
 		make.text = "Make %s · %d coins" % ["product" if blend_run_count == 1 else "%d batches" % blend_run_count,int(quote.fee)*blend_run_count]
 		make.pressed.connect(_make_blend)
 	blend_footer.add_child(make)
+
+## Sell finished work directly from the bench, preserving the buyer bonus.
+func _add_simple_product_sale() -> void:
+	var sale := career.finished_blend_sale_quote(blend_workshop_slot)
+	if int(sale.count) == 0:
+		return
+	var buyer := _workshop_buyer_batch(blend_workshop_slot)
+	var button: Button
+	if not buyer.is_empty():
+		var count := int(career.blend_jobs[int(buyer.index)].count) if bool(buyer.ready) else 1
+		var offer := career.blend_delivery_quote(buyer.lot,count)
+		button = _button("Deliver %s · +%d coins" % [str(buyer.lot.name),int(offer.net)])
+	else:
+		button = _button("Sell finished products · +%d coins" % int(sale.net))
+	button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	button.pressed.connect(func() -> void:
+		var current := _workshop_buyer_batch(blend_workshop_slot)
+		if not current.is_empty():
+			blend_notice = career.deliver_ready_blend(int(current.index)) if bool(current.ready) else career.deliver_blend(int(current.index))
+		else:
+			blend_notice = career.sell_finished_blends(blend_workshop_slot)
+		career.save_game()
+		_refresh(blend_notice)
+		_fill_blend_workshop()
+	)
+	overlay_body.add_child(button)
+
+## Naming and saving are optional; making a product also saves its recipe.
+func _add_product_name_editor(jar: Control) -> void:
+	var row := HBoxContainer.new()
+	overlay_body.add_child(row)
+	var name_edit := LineEdit.new()
+	name_edit.text = blend_draft_name
+	name_edit.placeholder_text = "Name your product"
+	name_edit.max_length = 24
+	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_edit.add_theme_color_override("font_color",Color("#203829"))
+	name_edit.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
+	row.add_child(name_edit)
+	var save := _button("Update" if _saved_blend_index(blend_draft_name) >= 0 else "Save")
+	_compact_button(save)
+	save.disabled = blend_draft_name.strip_edges().is_empty() or _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty()
+	save.pressed.connect(_save_blend_design)
+	row.add_child(save)
+	name_edit.text_changed.connect(func(value: String) -> void:
+		blend_draft_name = value
+		blend_name_custom = true
+		(jar.get_node("ProductName") as Label).text = _jar_name(value,blend_draft_pack == "branded")
+		save.text = "Update" if _saved_blend_index(value) >= 0 else "Save"
+		save.disabled = value.strip_edges().is_empty() or _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty()
+	)
 
 ## Show what today's market rewards while the player edits the product.
 ## Suggestions preserve batch size, processing and packaging until tapped.
@@ -5642,7 +5680,7 @@ func _make_blend() -> void:
 	var previous := career.blend_jobs.size()
 	var note: String = career.queue_blend_run(blend_draft_name,blend_draft_mix,blend_draft_pack,blend_draft_label,blend_draft_process,blend_run_count,blend_workshop_slot)
 	if career.blend_jobs.size() > previous:
-		blend_batches_open = true
+		blend_batches_open = blend_design_open
 		blend_run_count = 1
 		# Keep a successful custom product available for the next production run.
 		# Never replace a different design that already uses the same name.
@@ -6761,6 +6799,14 @@ func _process(delta: float) -> void:
 			_draw_buildings()
 			if selected_building_slot >= 0:
 				_refresh()
+			if blend_panel_open and not (blend_design_open or blend_choices_open or blend_library_open or blend_batches_open or blend_share_open) and blend_grow_plan.is_empty() and is_instance_valid(overlay_body):
+				if blend_notice.begins_with("Production started:"):
+					blend_notice = ""
+				_fill_blend_workshop()
+		if blend_panel_open and is_instance_valid(overlay_body):
+			var progress := overlay_body.get_node_or_null("SimpleProductProgress") as Label
+			if progress != null:
+				progress.text = "Production finishes in %ds" % maxi(0,_next_workshop_seconds(blend_workshop_slot))
 		if blend_panel_open and blend_batches_open and is_instance_valid(overlay_body):
 			var ready_count := 0
 			for index in range(career.blend_jobs.size()):
