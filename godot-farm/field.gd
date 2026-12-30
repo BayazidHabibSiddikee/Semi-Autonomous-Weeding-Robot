@@ -10093,6 +10093,22 @@ func _tray_selected_plan(kind: String) -> Dictionary:
 	return {"kind":kind,"modules":parts,"paint":tray_paint,"rotation":tray_rotation,"name":tray_build_name}
 
 ## Each tap adds or removes a physical fitting. Basic clears all mounts.
+func _same_build_fittings(left: Array, right: Array) -> bool:
+	if left.size() != right.size():
+		return false
+	for fitting in left:
+		if not fitting in right:
+			return false
+	return true
+
+## Apply a configuration to the preview only; placement charges the final quote.
+func _apply_tray_setup(kind: String, parts: Array, content: Container) -> void:
+	if kind != tray_build_choice or not is_instance_valid(content) or not career.valid_build_modules(kind,parts):
+		return
+	tray_fittings = parts.duplicate()
+	_update_tray_build_preview()
+	_fill_mobile_build_choices.call_deferred(content)
+
 func _toggle_tray_fitting(kind: String, fitting: String, content: Container) -> void:
 	if kind != tray_build_choice or not is_instance_valid(content):
 		return
@@ -10227,7 +10243,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	if available.is_empty():
 		return
 	if is_instance_valid(build_tray_panel):
-		var base_height := (605 if tray_look_open else 525) if tray_design_open else (265 if available.size() == 1 else 355)
+		var base_height := (680 if tray_look_open else 590) if tray_design_open else (265 if available.size() == 1 else 355)
 		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
 	if not tray_build_choice in available:
 		tray_build_choice = available[0]
@@ -10313,6 +10329,29 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		)
 		position_row.add_child(suggest)
 	if tray_design_open:
+		# Start with a useful configuration, then let players change individual parts.
+		var presets := HBoxContainer.new()
+		presets.add_theme_constant_override("separation",4)
+		content.add_child(presets)
+		var recommended := {"workshop":["mixer","packer"],"irrigation":["tank","solar"],
+			"harvest":["conveyor","sorter"],"silo":["dryer","solar"]}
+		var full: Array = Career.BUILD_MODULES[kind].keys()
+		var setup_names := {"workshop":"Production","irrigation":"Water + solar","harvest":"Yield + sort","silo":"Dry + solar"}
+		var setups: Array = [{"name":"Basic","parts":[]},
+			{"name":setup_names[kind],"parts":recommended[kind]}]
+		if full.size() > recommended[kind].size():
+			setups.append({"name":"Full","parts":full})
+		for setup in setups:
+			var parts: Array = setup.parts
+			var preset := _button("%s · %d" % [str(setup.name),career.building_quote(kind,parts)])
+			_compact_button(preset)
+			preset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			preset.add_theme_font_size_override("font_size",14)
+			if _same_build_fittings(tray_fittings,parts):
+				preset.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+			preset.tooltip_text = career.building_design_impact(kind,parts)
+			preset.pressed.connect(_apply_tray_setup.bind(kind,parts,content))
+			presets.add_child(preset)
 		var fittings := HBoxContainer.new()
 		fittings.add_theme_constant_override("separation",4)
 		content.add_child(fittings)
@@ -10337,7 +10376,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 			fittings.add_child(choice)
 			if str(fitting) == focus_fitting:
 				choice.grab_focus()
-		var gesture := _catalog_label("Fittings %d/%d · Tap ground to adjust" % [tray_fittings.size(),career.build_module_limit(kind)])
+		var gesture := _catalog_label("Fittings %d/%d · Tap a part to add or remove it" % [tray_fittings.size(),career.build_module_limit(kind)])
 		gesture.add_theme_font_size_override("font_size",14)
 		content.add_child(gesture)
 	var actions := HBoxContainer.new()
@@ -10394,6 +10433,11 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		name_edit.max_length = 32
 		name_edit.placeholder_text = "Name your building (optional)"
 		name_edit.text = tray_build_name
+		name_edit.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
+		name_edit.add_theme_stylebox_override("focus",_style(Color("#dce7c7"),10))
+		name_edit.add_theme_color_override("font_color",Color("#203829"))
+		name_edit.add_theme_color_override("font_placeholder_color",Color("#52664e"))
+		name_edit.add_theme_color_override("caret_color",Color("#203829"))
 		name_edit.text_changed.connect(func(value: String) -> void:
 			tray_build_name = career.clean_building_name(value)
 		)
