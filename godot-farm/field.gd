@@ -293,8 +293,8 @@ const LESSON_HELP := [
 	"Attach a frame, wheels, sensor and farm tool. Run the drive test, then deploy."
 ]
 const LESSON_NUDGES := [
-	"Plant your first crop to start the farm.",
-	"Water the plot, or let tomorrow's rain do it.",
+	"Tap the highlighted bed or Plant below.",
+	"Tap the crop to water it, or wait for rain.",
 	"Advance the day to grow the crop.",
 	"Harvest the ripe crop to collect crates.",
 	"Sell your crates to earn coins.",
@@ -8378,14 +8378,14 @@ func _preview_building_at(screen: Vector2, use_drag_offset: bool = false) -> voi
 func _home_zoom() -> float:
 	if career.level() == 1:
 		var size := get_window().size
-		# Show the neighboring beds and the farmyard on a narrow screen.
-		return 0.82 if size.x < size.y else START_ZOOM
+		# Keep the starter bed and the farm shed readable on a narrow screen.
+		return 0.72 if size.x < size.y else START_ZOOM
 	return HOME_ZOOM
 
 func _home_focus() -> Vector3:
 	if career.level() == 1:
 		var size := get_window().size
-		return Vector3(-3.0,0,-3.7) if size.x < size.y else START_HOME
+		return Vector3(-4.5,0,-4.5) if size.x < size.y else START_HOME
 	return FARM_HOME
 
 ## Frame owned land, the next plot and the building yard at the current level.
