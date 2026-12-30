@@ -10456,7 +10456,7 @@ func _open_create_tray() -> void:
 	rover.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	rover.pressed.connect(func() -> void:
 		_close_build_tray()
-		_open_workshop(false,career.assembly.is_empty())
+		_open_workshop(false)
 	)
 	choices.add_child(rover)
 	crop.grab_focus()
@@ -14980,12 +14980,12 @@ func _open_workshop(show_landing: bool = true, start_hand_build: bool = false) -
 	layout.add_child(footer)
 	hand_build_button = _button("Build by hand")
 	hand_build_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hand_build_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	hand_build_button.tooltip_text = "Start with an empty design and place each part yourself."
 	hand_build_button.pressed.connect(_begin_rover_assembly)
 	footer.add_child(hand_build_button)
 	kit_build_button = _button("Assemble rover")
 	kit_build_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	kit_build_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	kit_build_button.pressed.connect(_purchase_rover_kit)
 	footer.add_child(kit_build_button)
 	guided_attach_button = _button("Attach part")
@@ -16483,10 +16483,10 @@ func _render_workshop() -> void:
 			var cost := career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 			var parts: Array = career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 			var profile: Dictionary = career.rover_profile(parts,career.controller)
-			kit_build_button.text = "Quick kit · %d coins" % cost
+			kit_build_button.text = "Build & test · %d coins" % cost if career.valid_program() else "Build rover · %d coins" % cost
 			kit_build_button.disabled = career.coins < cost or bool(profile.overloaded) or not bool(profile.stable)
 	if is_instance_valid(hand_build_button):
-		hand_build_button.visible = picking_product and career.assembly.is_empty()
+		hand_build_button.visible = picking_product and career.assembly.is_empty() and quick_kit_options
 	if is_instance_valid(buyer_action_button):
 		buyer_action_button.visible = quick_builder and quick_contracts and not program_editing
 		if buyer_action_button.visible:
@@ -16921,10 +16921,10 @@ func _fill_studio_landing() -> void:
 				studio_landing = false
 				rover_from_studio = true
 				if career.assembly.is_empty():
-					_begin_rover_assembly()
+					quick_hub = true
 				else:
 					quick_hub = false
-					_fill_workshop()
+				_fill_workshop()
 			)
 		if portrait:
 			if action_button.text.begins_with("See farm goals"):
@@ -17008,6 +17008,10 @@ func _add_kit_quick_parts(parent: Container) -> void:
 		var choice := quick_tool_choice if category == "tool" else int(quick_part_choices[category])
 		var tab := _button("%s · %s" % [labels[category],Career.PARTS[category][choice].name])
 		_compact_button(tab)
+		tab.icon = load("res://assets/part-%s-%d.png" % [category,choice]) as Texture2D
+		tab.add_theme_constant_override("icon_max_width",28)
+		tab.clip_text = true
+		tab.tooltip_text = "Choose %s · %s" % [labels[category],Career.PARTS[category][choice].name]
 		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if quick_kit_picker == category:
 			tab.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
@@ -17187,16 +17191,18 @@ func _fill_machine_hub() -> void:
 		)
 		rover_name.focus_exited.connect(career.save_game)
 		workshop_controls.add_child(rover_name)
-		_add_kit_styles(workshop_controls)
+		if quick_kit_options:
+			_add_kit_styles(workshop_controls)
 		var edit_cost := career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 		var edit_kit := _button("Build & edit layout · %d coins" % edit_cost)
 		edit_kit.disabled = career.coins < edit_cost or bool(preview_profile.overloaded) or not bool(preview_profile.stable)
 		edit_kit.tooltip_text = "Assemble this kit, then move, change or add parts before testing."
 		edit_kit.pressed.connect(_purchase_rover_kit.bind(true))
+		edit_kit.visible = quick_kit_options
 		workshop_controls.add_child(edit_kit)
 		if not quick_kit_options:
 			_add_kit_quick_parts(workshop_controls)
-		var options := _button("Hide advanced options" if quick_kit_options else "Behavior & extras")
+		var options := _button("Hide options" if quick_kit_options else "More options")
 		options.pressed.connect(func() -> void:
 			quick_kit_options = not quick_kit_options
 			_fill_workshop()
