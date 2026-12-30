@@ -2307,14 +2307,19 @@ func rename_building(slot: int, title: String) -> String:
 	buildings[index].name = clean_building_name(title)
 	return "Building name saved."
 
+## Custom finishes use a six digit RGB color and survive save and plan loading.
+func valid_build_paint(value: String) -> bool:
+	return value in BUILD_PAINTS or (value.length() == 7 and value.begins_with("#") and Color.html_is_valid(value))
+
 func clean_build_paint(value: Variant) -> String:
-	return str(value) if str(value) in BUILD_PAINTS else "original"
+	var finish := str(value).to_lower()
+	return finish if valid_build_paint(finish) else "original"
 
 func paint_building(slot: int, paint: String) -> String:
 	var index := slot_building(slot)
-	if index < 0 or not paint in BUILD_PAINTS or int(buildings[index].get("days_left",0)) > 0:
+	if index < 0 or not valid_build_paint(paint) or int(buildings[index].get("days_left",0)) > 0:
 		return "This building cannot be painted yet."
-	buildings[index].paint = paint
+	buildings[index].paint = clean_build_paint(paint)
 	return "Building painted."
 
 ## Quote a complete edit before changing the building or spending coins.
@@ -2323,7 +2328,7 @@ func customization_quote(slot: int, modules: Array, paint: String) -> Dictionary
 	if index < 0 or int(buildings[index].get("level",0)) < 1 or int(buildings[index].get("days_left",0)) > 0:
 		return {}
 	var kind := str(buildings[index].kind)
-	if not valid_build_modules(kind,modules) or not paint in BUILD_PAINTS:
+	if not valid_build_modules(kind,modules) or not valid_build_paint(paint):
 		return {}
 	var current := building_modules(buildings[index])
 	var cost := 0
@@ -2346,7 +2351,7 @@ func customize_building(slot: int, modules: Array, paint: String) -> String:
 	coins += int(quote.refund)-int(quote.cost)
 	buildings[index].modules = modules.duplicate()
 	buildings[index].erase("module")
-	buildings[index].paint = paint
+	buildings[index].paint = clean_build_paint(paint)
 	return "Building customized."
 
 ## Layouts store building designs and offsets in the first building's local

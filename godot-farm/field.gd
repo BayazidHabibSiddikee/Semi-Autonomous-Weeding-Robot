@@ -8937,26 +8937,10 @@ func _fill_build_editor(focus_text: String = "") -> void:
 		)
 		swap.name = "SwapFittings"
 		overlay_body.add_child(swap)
-	overlay_body.add_child(_catalog_label("Building color"))
-	var paints := HFlowContainer.new()
-	overlay_body.add_child(paints)
-	for finish in Career.BUILD_PAINTS:
-		var choice := _button(str(finish).capitalize())
-		choice.add_theme_font_size_override("font_size",15)
-		var tint := Color(BUILD_PAINT_SWATCHES[finish])
-		var swatch := _style(tint,12)
-		if finish == custom_paint:
-			swatch.border_color = Color("#edc45e")
-			swatch.set_border_width_all(3)
-		choice.add_theme_stylebox_override("normal",swatch)
-		choice.add_theme_stylebox_override("hover",_style(tint.lightened(0.12),12))
-		choice.add_theme_color_override("font_color",Color.WHITE)
-		choice.add_theme_color_override("font_hover_color",Color.WHITE)
-		choice.pressed.connect(func() -> void:
-			custom_paint = str(finish)
-			_fill_build_editor(str(finish).capitalize())
-		)
-		paints.add_child(choice)
+	_add_paint_choices(overlay_body,custom_paint,func(finish: String) -> void:
+		custom_paint = finish
+		_fill_build_editor()
+	)
 	var quote := career.customization_quote(custom_slot,custom_modules,custom_paint)
 	if quote.is_empty():
 		return
@@ -9643,19 +9627,10 @@ func _fill_plan_fittings(kind: String, modules: Array) -> void:
 
 func _fill_plan_appearance() -> void:
 	plan_edit_controls.add_child(_catalog_label("Finish and rotation"))
-	var finishes := HFlowContainer.new()
-	plan_edit_controls.add_child(finishes)
-	for paint in Career.BUILD_PAINTS:
-		var choice := _button(str(paint).capitalize())
-		_compact_button(choice)
-		choice.name = "Paint_" + str(paint)
-		if paint == plan_draft.paint:
-			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		choice.pressed.connect(func() -> void:
-			plan_draft.paint = str(paint)
-			_refresh_build_plan_editor("Paint_" + str(paint))
-		)
-		finishes.add_child(choice)
+	_add_paint_choices(plan_edit_controls,str(plan_draft.paint),func(finish: String) -> void:
+		plan_draft.paint = finish
+		_refresh_build_plan_editor()
+	)
 	var rotate := _button("Rotate preview")
 	_compact_button(rotate)
 	rotate.name = "RotatePlan"
@@ -9663,7 +9638,7 @@ func _fill_plan_appearance() -> void:
 		plan_draft.rotation = (int(plan_draft.rotation)+1)%4
 		_refresh_build_plan_editor("RotatePlan")
 	)
-	finishes.add_child(rotate)
+	plan_edit_controls.add_child(rotate)
 
 ## Placement works even when the optional plan library is full.
 func _place_build_plan_draft() -> void:
@@ -9716,6 +9691,73 @@ func _build_plan_name_exists(title: String) -> bool:
 			return true
 	return false
 
+## Presets and an RGB entry share the same finish used by the 3D preview.
+func _add_paint_choices(parent: Container, current: String, picked: Callable) -> void:
+	parent.add_child(_catalog_label("Building color"))
+	var swatches := HFlowContainer.new()
+	parent.add_child(swatches)
+	var buttons: Array[Button] = []
+	var finishes: Array[String] = []
+	var highlight := func(selected_finish: String) -> void:
+		for i in range(buttons.size()):
+			buttons[i].set_pressed_no_signal(finishes[i] == selected_finish)
+	for finish in Career.BUILD_PAINTS:
+		var tint := Color(str(BUILD_PAINT_SWATCHES[finish]))
+		var choice := _button(str(finish).capitalize())
+		_compact_button(choice)
+		choice.toggle_mode = true
+		choice.add_theme_stylebox_override("normal",_style(tint,10))
+		choice.add_theme_stylebox_override("hover",_style(tint.lightened(0.1),10))
+		var selected_style := _style(tint,10)
+		selected_style.border_color = Color("#edc45e")
+		selected_style.set_border_width_all(3)
+		choice.add_theme_stylebox_override("pressed",selected_style)
+		var ink := Color("#203829") if tint.get_luminance() > 0.46 else Color.WHITE
+		for state in ["font_color","font_hover_color","font_pressed_color","font_hover_pressed_color"]:
+			choice.add_theme_color_override(state,ink)
+		buttons.append(choice)
+		finishes.append(str(finish))
+		choice.pressed.connect(func() -> void:
+			highlight.call(str(finish))
+			picked.call(str(finish))
+		)
+		swatches.add_child(choice)
+	highlight.call(current)
+	var custom := _button("Custom color")
+	_compact_button(custom)
+	swatches.add_child(custom)
+	var custom_row := HBoxContainer.new()
+	custom_row.visible = current.begins_with("#")
+	parent.add_child(custom_row)
+	var hex := LineEdit.new()
+	hex.placeholder_text = "#RRGGBB"
+	hex.max_length = 7
+	hex.text = current if current.begins_with("#") else ""
+	hex.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	custom_row.add_child(hex)
+	var apply := _button("Use color")
+	_compact_button(apply)
+	custom_row.add_child(apply)
+	var error := _catalog_label("")
+	error.hide()
+	parent.add_child(error)
+	var apply_hex := func() -> void:
+		var value := hex.text.strip_edges().to_lower()
+		if not value.begins_with("#") or not career.valid_build_paint(value):
+			error.text = "Enter a color like #467a52."
+			error.show()
+			return
+		error.hide()
+		highlight.call(value)
+		picked.call(value)
+	apply.pressed.connect(apply_hex)
+	hex.text_submitted.connect(func(_value: String) -> void: apply_hex.call())
+	custom.pressed.connect(func() -> void:
+		custom_row.visible = not custom_row.visible
+		if custom_row.visible:
+			hex.grab_focus()
+	)
+
 func _open_build_paint(slot: int) -> void:
 	var index := career.slot_building(slot)
 	if index < 0 or not _open_panel("Building finish"):
@@ -9724,16 +9766,12 @@ func _open_build_paint(slot: int) -> void:
 	overlay.anchor_top = 0.35 if portrait else 0.25
 	overlay.anchor_bottom = 0.85 if portrait else 0.75
 	overlay_body.add_child(_catalog_label("Choose a finish for spot %d. Paint is free." % (slot+1)))
-	for finish in Career.BUILD_PAINTS:
-		var choice := _button(str(finish).capitalize() + (" · Current" if finish == current else ""))
-		choice.disabled = finish == current
-		choice.pressed.connect(func() -> void:
-			var note: String = career.paint_building(slot,str(finish))
-			career.save_game()
-			_close_workshop()
-			_refresh(note)
-		)
-		overlay_body.add_child(choice)
+	_add_paint_choices(overlay_body,current,func(finish: String) -> void:
+		var note: String = career.paint_building(slot,finish)
+		career.save_game()
+		_close_workshop()
+		_refresh(note)
+	)
 
 func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_slot: int = -1, plan: Dictionary = {}, position: Variant = null, customize: bool = false, show_plan_options: bool = true) -> void:
 	if selected_yard_slot >= 0 or selected_building_slot >= 0:
@@ -10019,18 +10057,10 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		details_row.visible = not details_row.visible
 		finish_toggle.text = "Hide finish options" if details_row.visible else ("Paint & name" if not moving else "Paint")
 	)
-	var paint := OptionButton.new()
-	paint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	paint.add_theme_stylebox_override("normal",_style(Color("#e1e8cc"),10))
-	paint.add_theme_color_override("font_color",Color("#203829"))
-	for finish in Career.BUILD_PAINTS:
-		paint.add_item("Paint · %s" % str(finish).capitalize())
-	paint.select(Career.BUILD_PAINTS.find(build_paint))
-	paint.item_selected.connect(func(index: int) -> void:
-		build_paint = Career.BUILD_PAINTS[index]
+	_add_paint_choices(details_row,build_paint,func(finish: String) -> void:
+		build_paint = finish
 		_draw_placement()
 	)
-	details_row.add_child(paint)
 	if not moving:
 		var name_button := _button("Building name")
 		name_button.pressed.connect(func() -> void:

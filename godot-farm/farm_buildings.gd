@@ -234,8 +234,8 @@ static func create(kind: String, finish: String = "original", level: int = 1) ->
 	var blue := Models.material(Color("#487e88"),0.52,0.4)
 	var finishes := {"leaf":Color("#668353"),"ochre":Color("#bf913d"),"clay":Color("#a3452d"),"slate":Color("#566c78")}
 	var accent := steel
-	if finishes.has(finish):
-		var color: Color = finishes[finish]
+	if finishes.has(finish) or (finish.begins_with("#") and Color.html_is_valid(finish)):
+		var color: Color = finishes[finish] if finishes.has(finish) else Color.html(finish)
 		blue = Models.material(color,0.52,0.4)
 		accent = Models.material(color,0.55,0.45)
 		# Painted sheet metal keeps the folded surface relief. The original
