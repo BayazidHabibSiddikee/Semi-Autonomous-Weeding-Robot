@@ -16393,14 +16393,20 @@ func _draw_snap_markers() -> void:
 	var gold := Models.material(Color("#f3bd42"),0.7)
 	if not guided_slots.is_empty():
 		var slot := guided_slots[guided_index]
-		var at := Vector3((slot.x-2)*0.28,0,(slot.y-1)*0.28)
-		var model := MeshInstance3D.new()
-		model.mesh = RoverParts.part_mesh(part_category,part_choice)
-		model.position = at
+		var ghosts: Array = [slot]
 		if part_category == "drive":
-			model.position.y -= 0.15
-			model.rotation.x = PI/2
-		preview_pivot.add_child(model)
+			var pair: Dictionary = career.wheel_pair_quote(part_choice,slot)
+			if not pair.is_empty():
+				ghosts = pair.slots
+		for position in ghosts:
+			var at: Vector2i = position
+			var model := MeshInstance3D.new()
+			model.mesh = RoverParts.part_mesh(part_category,part_choice)
+			model.position = Vector3((at.x-2)*0.28,0,(at.y-1)*0.28)
+			if part_category == "drive":
+				model.position.y -= 0.15
+				model.rotation.x = PI/2
+			preview_pivot.add_child(model)
 	for i in range(guided_slots.size()):
 		if not _show_guided_slot(i):
 			continue
@@ -17814,6 +17820,49 @@ func _guided_attachment_quote(index: int) -> Dictionary:
 			return {"cost":int(pair.cost),"paired":true}
 	return {"cost":cost,"paired":false}
 
+## Preview the same pair or single part that Attach will place, without spending.
+func _guided_projected_parts(index: int) -> Array:
+	var parts: Array = career.assembly.duplicate(true)
+	if index < 0 or index >= guided_slots.size():
+		return parts
+	var slot: Vector2i = guided_slots[index]
+	var slots: Array = [slot]
+	if part_category == "drive":
+		var pair: Dictionary = career.wheel_pair_quote(part_choice,slot)
+		if not pair.is_empty():
+			slots = pair.slots
+	for at in slots:
+		parts.append({"category":part_category,"choice":part_choice,"x":at.x,"z":at.y})
+	return parts
+
+## Prefer a central socket, then favor support under the projected mass.
+func _suggest_guided_socket() -> int:
+	var best := 0
+	var best_score := -INF
+	for i in range(guided_slots.size()):
+		var slot: Vector2i = guided_slots[i]
+		var score := -Vector2(slot.x-2,slot.y-1).length_squared()*0.01
+		var support: Dictionary = career._rover_support(_guided_projected_parts(i))
+		if not support.hull.is_empty():
+			score += float(support.margin)*10.0 + (1.0 if bool(support.stable) else 0.0)
+		if score > best_score:
+			best_score = score
+			best = i
+	return best
+
+## Explain the proposed attachment before the player pays for it.
+func _add_guided_attachment_feedback(parent: Container) -> void:
+	if guided_slots.is_empty():
+		return
+	var profile: Dictionary = career.rover_profile(_guided_projected_parts(guided_index),career.controller)
+	if int(profile.wheels) < 2:
+		return
+	var support: Dictionary = profile.support
+	var balance := "Unstable" if not bool(support.stable) else ("Narrow support" if float(support.margin) < 0.035 else "Stable")
+	var detail := _catalog_label("After attach · %s · %.1f m/s²" % [balance,float(profile.acceleration)])
+	detail.add_theme_color_override("font_color",Color("#365c38") if bool(support.stable) else Color("#a54832"))
+	parent.add_child(detail)
+
 ## Both the socket and the button use the same price and placement rules.
 func _attach_guided_part(index: int) -> void:
 	var quote := _guided_attachment_quote(index)
@@ -17929,6 +17978,7 @@ func _add_part_choices(category: String) -> void:
 			else:
 				quick_part_choices[category] = choice
 			guided_index = 0
+			guided_category = ""
 			_fill_workshop()
 		)
 		_picture_selects(picture,option)
@@ -17967,13 +18017,7 @@ func _fill_quick_builder() -> void:
 	if not finished:
 		guided_slots = career.snap_slots(part_category,part_choice)
 		if guided_category != category and not guided_slots.is_empty():
-			var best := INF
-			for i in range(guided_slots.size()):
-				var slot: Vector2i = guided_slots[i]
-				var distance := Vector2(slot.x-2,slot.y-1).length_squared()
-				if distance < best:
-					best = distance
-					guided_index = i
+			guided_index = _suggest_guided_socket()
 			guided_category = category
 	guided_index = clampi(guided_index,0,maxi(0,guided_slots.size()-1))
 	_refresh_model_preview()
@@ -18036,6 +18080,7 @@ func _fill_quick_builder() -> void:
 		workshop_controls.add_child(stats_button)
 		return
 	else:
+		_add_guided_attachment_feedback(workshop_controls)
 		_add_part_choices(category)
 		var cost: int = Career.PARTS[part_category][part_choice].cost
 		if not guided_slots.is_empty():
@@ -19140,6 +19185,7 @@ func _choose_rover_part(category: String, choice: int) -> void:
 	else:
 		quick_part_choices[category] = choice
 	guided_index = 0
+	guided_category = ""
 	quick_notice = ""
 	_fill_workshop()
 
