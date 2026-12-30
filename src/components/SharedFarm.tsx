@@ -32,12 +32,12 @@ import FarmMarket from './FarmMarket';
 import FarmPath from './FarmPath';
 import FarmDock from './FarmDock';
 import FarmStudio from './FarmStudio';
-import { readyProductIdea } from '../game/productJourney';
+import { firstProductStage, readyProductIdea } from '../game/productJourney';
 import { FarmGamepadNavigator } from './FarmGamepadNavigator';
 import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, yardPositions, nearestYard, nextYardSpot, linkedYard, snapYard, snapClearYard, yardPartnerNeighbor, yardPartnerKind, fieldServiceRoutes, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
-import { applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS, regionRates, canChooseRegion,
+import { applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS, regionRates, canChooseRegion, careerStep, CAREER_STEPS,
   readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, tendQuote, roverCanWork, roverWorkQuote, farmExpenses, landUnits, matchesBlendRequest, blendRequestSale,
   type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
@@ -1155,6 +1155,35 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const selectedUpgrade=selectedBuilding ? upgradeQuote(view,selectedBuilding) : null;
   const selectedParts=selectedBuilding?.modules??(typeof selectedBuilding?.module==='string' && selectedBuilding.module?[selectedBuilding.module]:[]);
   const editQuote=editDraft ? buildingEditQuote(view,editDraft.slot,editDraft.modules,editDraft.paint) : null;
+  const careerGoal=careerStep(view);
+  function openCareerGoal() {
+    if(!careerGoal) return;
+    setNotice('');
+    if(careerGoal.ready) {act({type:'careerClaim'});return;}
+    switch(careerGoal.id) {
+      case 'level': setSheet('market');break;
+      case 'workshop': {
+        const workshop=view.buildings.find(b=>b.kind==='workshop');
+        if(workshop) {setBuildingSlot(workshop.slot);setSheet(null);}
+        else beginPlacement({kind:'workshop',paint:'original',modules:[],rotation:0});
+        break;
+      }
+      case 'custom': setBuildingSlot(null);setSheet('build');break;
+      case 'product': {
+        const stage=firstProductStage(view);
+        if(stage==='build') beginPlacement({kind:'workshop',paint:'original',modules:[],rotation:0});
+        else if(stage==='gather' || stage==='unlock') {
+          setBuildingSlot(null);setManualPlot(false);setSheet(null);
+          window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));
+        } else setSheet(stage==='make'?'blends':'products');
+        break;
+      }
+      case 'rover': openStudio();break;
+    }
+  }
+  const careerGoalLabel=careerGoal?.ready?`Claim +${careerGoal.reward} coins`:
+    careerGoal?.id==='level'?'Open crop market':careerGoal?.id==='workshop'?'Open workshop':
+    careerGoal?.id==='custom'?'Design building':careerGoal?.id==='product'?'Open product step':'Open robot studio';
   let otherSave: Partial<FarmCareer> = {};
   if(save.conflict && save.snapshot) {try {otherSave=JSON.parse(save.snapshot) as Partial<FarmCareer>;} catch { /* Keep the comparison unavailable. */ }}
   const sourceDesign=roverSource ? c.designs.find(d=>d.id===roverSource.id) : undefined;
@@ -1181,6 +1210,17 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <span className="hidden sm:inline">{ft('Menu')}</span>
         </button>
       </header>
+      {careerGoal && !guideVisible && !sheet && !placement && !brush && !buildPoint && buildingSlot===null && !unlockPrompt &&
+        <section className="flex items-center gap-2 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829]" aria-label={ft('Career goal')}>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-bold text-[#536444]">{ft('Career goal')} · {careerGoal.index+1}/{CAREER_STEPS.length}</p>
+            <p className="font-black leading-tight">{ft(careerGoal.title)}</p>
+            <div className="mt-1 flex gap-1" aria-hidden="true">{CAREER_STEPS.map((_,i)=><span key={i}
+              className={'h-1 flex-1 rounded-full '+(i<=careerGoal.index?'bg-[#527648]':'bg-[#b5c99a]')}/>)}</div>
+          </div>
+          <button type="button" className={primary+' !px-2 text-sm'} disabled={save.conflict || !save.available}
+            onClick={openCareerGoal}>{ft(careerGoalLabel)} →</button>
+        </section>}
       {finishedSlots.length>0 && <section role="status" className="flex items-center gap-2 rounded-xl bg-[#dce8bc] p-2 text-[#203829]">
         <span className="min-w-0 flex-1 text-sm font-bold">{finishedSlots.length===1
           ?`${view.buildings.find(b=>b.slot===finishedSlots[0])?.name || ft(BUILDINGS[view.buildings.find(b=>b.slot===finishedSlots[0])?.kind??'workshop'].name)} · ${ft('Ready')}`
