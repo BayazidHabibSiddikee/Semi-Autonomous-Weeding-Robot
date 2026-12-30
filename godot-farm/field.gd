@@ -2808,6 +2808,28 @@ func _open_more() -> void:
 func _open_forecast() -> void:
 	if not _open_panel("Farm forecast"):
 		return
+	var preview: Dictionary = career.next_day_preview()
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
+	overlay_body.add_child(card)
+	var details := VBoxContainer.new()
+	card.add_child(details)
+	var title := Label.new()
+	title.text = "Next day · %s" % Career.WEATHER_NAMES[int(preview.weather)]
+	title.add_theme_font_size_override("font_size",22)
+	title.add_theme_color_override("font_color",Color("#203829"))
+	details.add_child(title)
+	details.add_child(_catalog_label("Ready to harvest: %d · Auto collected: %d" % [preview.ripe,preview.collected]))
+	details.add_child(_catalog_label("Watered automatically: %d · Still need water: %d" % [preview.watered,preview.waiting]))
+	if int(preview.dried) > 0:
+		details.add_child(_catalog_label("Heat will dry %d growing plots." % int(preview.dried)))
+	details.add_child(_catalog_label("Expenses: %d coins%s" % [preview.upkeep," · %d added to debt" % int(preview.unpaid) if int(preview.unpaid) > 0 else ""]))
+	if not career.production_order.is_empty():
+		details.add_child(_catalog_label("Product order pays %d coins on advance." % int(career.production_order.price)))
+	var advance := _button("Advance day · %d coins" % int(preview.upkeep))
+	advance.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	advance.pressed.connect(_advance_from_forecast)
+	details.add_child(advance)
 	for offset in range(4):
 		var date: int = career.day + offset
 		var condition: int = career.weather_for_day(date)
@@ -2815,6 +2837,18 @@ func _open_forecast() -> void:
 		overlay_body.add_child(label)
 	overlay_body.add_child(_catalog_label("Rain waters all planted plots on day advance. Hot weather dries crops that still need another day. Water them again to continue."))
 	overlay_body.add_child(_catalog_label("Game forecast for %s · repeating regional weather cycle." % career.region))
+
+func _advance_from_forecast() -> void:
+	var previous: Array = career.plots.duplicate()
+	var coins_before := career.coins
+	var crates_before := career.crates
+	var note: String = career.advance_day()
+	career.save_game()
+	_close_workshop()
+	_reset_yard_selection()
+	_focus_next_task()
+	_refresh(note)
+	_show_changes(previous,coins_before,crates_before)
 
 func _open_market(keep_mix: Array = []) -> void:
 	if _open_panel("Crop market"):
@@ -5161,7 +5195,7 @@ func _update_hud(note: String = "") -> void:
 		else:
 			action.text = "Rover water · %d plot(s)" % _work_target_count(0) if not manual_plot_selection and _can_rover_work(0) else ("Water all · pump" if not manual_plot_selection and career.has_farm_machine("pump") else "Water plot")
 	elif state == "watered":
-		action.text = "Advance day  ·  pay upkeep"
+		action.text = "Advance day · %d coins" % career.upkeep_today()
 	elif state == "ripe":
 		action.text = "Rover harvest · %d plot(s)" % _work_target_count(1) if not manual_plot_selection and _can_rover_work(1) else ("Harvest all · machine" if not manual_plot_selection and career.has_farm_machine("harvester") else "Harvest crop")
 	elif state == "locked":
@@ -5309,7 +5343,10 @@ func _plot_tip(state: String) -> String:
 		"planted": return "Rain will water all plots tomorrow." if career.next_weather() == Career.RAIN else "Water to start growing."
 		"watered":
 			var days := int(career.growth_left[selected])
-			return "%d %s to harvest · %d coins upkeep" % [days,"day" if days == 1 else "days",career.upkeep_today()]
+			var preview: Dictionary = career.next_day_preview()
+			if int(preview.dried) > 0:
+				return "Heat dries %d plots next day · %d upkeep" % [preview.dried,preview.upkeep]
+			return "%d %s to harvest · %d ready next day · %d upkeep" % [days,"day" if days == 1 else "days",preview.ripe,preview.upkeep]
 		"ripe":
 			var amount: int = career.harvest_amount(selected)
 			return "Harvest %d %s." % [amount,"crate" if amount == 1 else "crates"]

@@ -658,6 +658,39 @@ func upkeep_today() -> int:
 	var route_saving := field_service_routes()
 	return maxi(1,mini(upkeep-solar,ceili(float(upkeep)*(1.0-reduction)))-route_saving)
 
+## Predict the crop transition before the player pays for another day.
+## Rover programs run afterward and are shown separately in the field.
+func next_day_preview() -> Dictionary:
+	var weather := next_weather()
+	var irrigation := building_level("irrigation") >= 2
+	var auto_harvest := building_level("harvest") >= 2
+	var watered := 0
+	var ripe := 0
+	var collected := 0
+	var dried := 0
+	var waiting := 0
+	for i in range(plots.size()):
+		var state: String = plots[i]
+		if state == "planted" and (weather == RAIN or irrigation):
+			state = "watered"
+			watered += 1
+		if state == "watered":
+			if int(growth_left[i]) <= 1:
+				state = "ripe"
+			elif weather == HOT:
+				state = "planted"
+				dried += 1
+		if state == "ripe":
+			if auto_harvest:
+				collected += 1
+			else:
+				ripe += 1
+		elif state == "planted":
+			waiting += 1
+	var upkeep := upkeep_today()
+	return {"weather":weather,"watered":watered,"ripe":ripe,"collected":collected,
+		"dried":dried,"waiting":waiting,"upkeep":upkeep,"unpaid":maxi(0,upkeep-coins)}
+
 func advance_day() -> String:
 	sync_projects()
 	var weather := next_weather()
