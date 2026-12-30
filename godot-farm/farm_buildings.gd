@@ -343,18 +343,31 @@ static func add_module(root: Node3D, module: String, slot: int = 0, kind: String
 			Models.box(root,Vector3(0.58,0.12,0.72),Vector3(0,0.28,0.65),dark)
 			for i in range(4):
 				Models.box(root,Vector3(0.53,0.035,0.045),Vector3(0,0.36,0.37+i*0.18),steel)
+			var roller_mount := Node3D.new()
+			roller_mount.position = Vector3(0.30,0.29,0.91)
+			roller_mount.rotation.z = -PI/2
+			root.add_child(roller_mount)
+			_fitting_rotor(roller_mount,0.095,steel,paint)
 		"sorter":
 			Models.box(root,Vector3(0.46,0.45,0.42),Vector3(0,0.44,0.63),paint)
 			Models.box(root,Vector3(0.30,0.10,0.05),Vector3(0,0.50,0.86),dark)
 		"dryer":
 			Models.cylinder(root,0.25,0.14,Vector3(0,0.53,0.64),dark).rotation.x = PI/2
-			Models.cylinder(root,0.11,0.16,Vector3(0,0.53,0.65),steel).rotation.x = PI/2
+			var fan_mount := Node3D.new()
+			fan_mount.position = Vector3(0,0.53,0.73)
+			fan_mount.rotation.x = PI/2
+			root.add_child(fan_mount)
+			_fitting_rotor(fan_mount,0.20,steel,paint)
 		"mixer":
 			Models.box(root,Vector3(0.50,0.10,0.45),Vector3(0,0.17,0.65),steel)
 			Models.cylinder(root,0.22,0.39,Vector3(0,0.40,0.65),dark)
 			Models.cylinder(root,0.24,0.06,Vector3(0,0.62,0.65),steel)
 			Models.box(root,Vector3(0.14,0.50,0.14),Vector3(-0.22,0.44,0.65),paint)
 			Models.box(root,Vector3(0.34,0.12,0.19),Vector3(-0.08,0.72,0.65),paint)
+			var mixer_mount := Node3D.new()
+			mixer_mount.position = Vector3(0.12,0.70,0.65)
+			root.add_child(mixer_mount)
+			_fitting_rotor(mixer_mount,0.12,steel,paint)
 		"packer":
 			Models.box(root,Vector3(0.60,0.10,0.38),Vector3(0.36,0.48,0.72),paint)
 			for x in [0.12,0.60]:
@@ -366,6 +379,16 @@ static func add_module(root: Node3D, module: String, slot: int = 0, kind: String
 			Models.box(root,Vector3(0.42,0.08,0.34),Vector3(0,0.18,0.68),steel)
 			Models.cylinder(root,0.14,0.28,Vector3(0,0.35,0.68),paint)
 			Models.box(root,Vector3(0.30,0.06,0.10),Vector3(0,0.53,0.68),dark)
+
+## Local Y is the shaft axis. Only the rotor turns; its mount stays fixed.
+static func _fitting_rotor(mount: Node3D, radius: float, steel: Material, accent: Material) -> void:
+	var rotor := Node3D.new()
+	rotor.name = "FittingMotion"
+	mount.add_child(rotor)
+	Models.cylinder(rotor,radius*0.28,0.055,Vector3.ZERO,accent)
+	for i in range(3):
+		var blade := Models.box(rotor,Vector3(radius*1.65,0.018,radius*0.24),Vector3(0,0.01,0),steel)
+		blade.rotation.y = float(i)*PI/3.0
 
 ## Solar panels sit clear of the working faces of the other fittings.
 ## Batch the cell grid into two meshes for inexpensive yard rendering.

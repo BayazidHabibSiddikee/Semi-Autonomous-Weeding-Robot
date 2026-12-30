@@ -631,6 +631,10 @@ var world_delivery_actions: Dictionary = {}
 var upgrade_preview_slot := -1
 var upgrade_preview_model: Node3D
 var production_rotors: Array[Node3D] = []
+var fitting_rotors: Array[Dictionary] = []
+var running_fitting_slots: Dictionary = {}
+var placement_fitting_rotors: Array[Node] = []
+var tray_fitting_rotors: Array[Node] = []
 var build_button: Button
 var build_ui: PanelContainer
 var build_kind := ""
@@ -7005,6 +7009,19 @@ func _process(delta: float) -> void:
 	for rotor in production_rotors:
 		if is_instance_valid(rotor):
 			rotor.rotation.y = fmod(rotor.rotation.y + delta*2.4,TAU)
+	# Show working mechanisms on active buildings and demonstrate them in the
+	# design preview. Idle buildings keep their fittings still.
+	for fitting in fitting_rotors:
+		var rotor: Variant = fitting.node
+		var slot := int(fitting.slot)
+		if is_instance_valid(rotor) and rotor.is_visible_in_tree() and (slot == selected_building_slot or running_fitting_slots.has(slot)):
+			rotor.rotation.y = fmod(rotor.rotation.y + delta*3.0,TAU)
+	for rotor in placement_fitting_rotors:
+		if is_instance_valid(rotor) and rotor.is_visible_in_tree():
+			rotor.rotation.y = fmod(rotor.rotation.y + delta*2.0,TAU)
+	for rotor in tray_fitting_rotors:
+		if is_instance_valid(rotor) and rotor.is_visible_in_tree():
+			rotor.rotation.y = fmod(rotor.rotation.y + delta*2.0,TAU)
 	if not construction_cranes.is_empty():
 		var clock := float(Time.get_ticks_msec())*0.001
 		for slot in construction_cranes:
@@ -10699,6 +10716,8 @@ func _draw_buildings() -> void:
 	construction_cranes.clear()
 	construction_arms.clear()
 	production_rotors.clear()
+	fitting_rotors.clear()
+	running_fitting_slots.clear()
 	yard_markers_root = Node3D.new()
 	yard_markers_root.visible = build_kind.is_empty() and not path_active and not decor_active
 	building_root.add_child(yard_markers_root)
@@ -10789,6 +10808,8 @@ func _draw_buildings() -> void:
 		_add_build_fittings(model,item)
 		# Compact type markers let players identify and select buildings on the map.
 		var kind := str(item.kind)
+		for rotor in model.find_children("FittingMotion","Node3D",true,false):
+			fitting_rotors.append({"node":rotor,"slot":int(item.slot)})
 		if BUILD_BADGES.has(kind):
 			var type_badge := Sprite3D.new()
 			type_badge.name = "TypeBadge"
@@ -10821,6 +10842,7 @@ func _draw_buildings() -> void:
 		if str(item.kind) == "workshop":
 			var jobs: Dictionary = career.workshop_job_summary(int(item.slot))
 			if int(jobs.running) > 0:
+				running_fitting_slots[int(item.slot)] = true
 				production_rotors.append(Buildings.add_production_vent(model))
 			if int(jobs.ready) > 0 or int(item.slot) == make_slot:
 				var badge := Sprite3D.new()
@@ -11379,6 +11401,7 @@ func _update_tray_build_preview(reveal: bool = false) -> void:
 	var plan := _tray_selected_plan(kind)
 	tray_preview_model = Buildings.create(kind,str(plan.paint))
 	_add_build_fittings(tray_preview_model,plan)
+	tray_fitting_rotors = tray_preview_model.find_children("FittingMotion","Node3D",true,false)
 	tray_preview_model.position = _yard_world(point)+Vector3.UP*0.025
 	tray_preview_model.rotation.y = float(plan.rotation)*PI/2.0
 	placement_root.add_child(tray_preview_model)
@@ -11446,6 +11469,7 @@ func _place_tray_preview(kind: String, content: Container) -> void:
 		_update_tray_build_preview(true)
 
 func _clear_tray_build_preview() -> void:
+	tray_fitting_rotors.clear()
 	if is_instance_valid(tray_preview_route):
 		tray_preview_route.hide()
 		tray_preview_route.queue_free()
@@ -15833,11 +15857,13 @@ func _draw_placement() -> void:
 			if scaffold:
 				placement_model.add_child(Buildings.scaffold(stage,true))
 		placement_root.add_child(placement_model)
+		placement_fitting_rotors = placement_model.find_children("FittingMotion","Node3D",true,false)
 		placement_model_key = key
 	placement_model.position = _yard_world(build_position)+Vector3.UP*0.04
 	placement_model.rotation.y = float(build_rotation)*PI/2.0
 
 func _end_placement(note: String = "Placement cancelled.") -> void:
+	placement_fitting_rotors.clear()
 	if is_instance_valid(placement_mount_root):
 		placement_mount_root.hide()
 		placement_mount_root.queue_free()
