@@ -312,6 +312,9 @@ To rebuild the web export with Godot 4.7 and its web export template installed:
 
 ```bash
 GODOT_BIN=/path/to/godot python3 tools/export_web.py
+
+# Refresh game resources using the existing Godot 4.7.2 web runtime:
+GODOT_BIN=/path/to/godot python3 tools/export_web.py --pack-only
 ```
 
 The web build requires the host's configured rewarded ad provider and consent
