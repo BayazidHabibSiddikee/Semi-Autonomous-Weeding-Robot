@@ -11997,26 +11997,18 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	var description := _catalog_label(effect)
 	description.add_theme_font_size_override("font_size",16)
 	info.add_child(description)
-	# Combine fittings directly in the live yard preview.
+	# Keep the first view focused on the building. Individual fittings live in
+	# Customize; a priced preset gives new players a one-tap starting point.
 	if not tray_design_open:
-		var quick_parts := HBoxContainer.new()
-		quick_parts.add_theme_constant_override("separation",4)
-		content.add_child(quick_parts)
-		for fitting in Career.BUILD_MODULES[kind]:
-			var part: Dictionary = Career.BUILD_MODULES[kind][fitting]
-			var fitted := str(fitting) in tray_fittings
-			var toggle := _button("%s %s · %d" % ["✓" if fitted else "+",str(part.name),int(part.cost)])
-			_compact_button(toggle)
-			toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			toggle.accessibility_name = "%s %s" % ["Remove" if fitted else "Add",str(part.name)]
-			toggle.tooltip_text = str(part.effect)
-			toggle.disabled = not fitted and tray_fittings.size() >= career.build_module_limit(kind)
-			if fitted:
-				toggle.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
-			toggle.pressed.connect(_toggle_tray_fitting.bind(kind,str(fitting),content))
-			quick_parts.add_child(toggle)
-			if str(fitting) == focus_fitting:
-				toggle.grab_focus.call_deferred()
+		var recommended: Array = _building_setups(kind)[1].parts
+		if career.valid_build_modules(kind,recommended) and not _same_build_fittings(tray_fittings,recommended):
+			var kit_cost := career.building_quote(kind,recommended)
+			var kit := _button("Recommended kit · %d coins" % kit_cost)
+			_compact_button(kit)
+			kit.tooltip_text = career.building_design_impact(kind,recommended)
+			kit.disabled = kit_cost > career.coins
+			kit.pressed.connect(_apply_tray_setup.bind(kind,recommended,content))
+			content.add_child(kit)
 	var position_row := HBoxContainer.new()
 	content.add_child(position_row)
 	position_row.visible = not portrait or tray_design_open or tray_preview_position is Vector2
