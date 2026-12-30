@@ -236,6 +236,10 @@ var yard_layout_selection: Array = []
 var yard_layout_title := ""
 var yard_layout_notice := ""
 var yard_layout_delete := -1
+var yard_share_open := false
+var yard_share_text := ""
+var yard_share_name := ""
+var yard_share_candidate: Dictionary = {}
 const LAYOUT_HISTORY_LIMIT := 16
 var yard_palette_buttons: Dictionary = {}
 var building_upgrade_button: Button
@@ -11886,12 +11890,19 @@ func _open_yard_layouts(first_slot: int = -1) -> void:
 	yard_layout_title = ""
 	yard_layout_notice = ""
 	yard_layout_delete = -1
+	yard_share_open = false
 	_fill_yard_layouts()
 
 func _fill_yard_layouts() -> void:
 	_clear(overlay_body)
+	if yard_share_open:
+		_fill_yard_share()
+		return
 	if not yard_layout_notice.is_empty():
 		overlay_body.add_child(_catalog_label(yard_layout_notice))
+	var import_code := _button("Import layout code")
+	import_code.pressed.connect(_open_yard_share.bind(-1))
+	overlay_body.add_child(import_code)
 	overlay_body.add_child(_catalog_label("Save a group of 2–3 completed buildings. Copies use their original fittings and spacing."))
 	var title := LineEdit.new()
 	title.placeholder_text = "Layout name"
@@ -11935,6 +11946,9 @@ func _fill_yard_layouts() -> void:
 		preview.tooltip_text = "Preview the complete layout in the yard"
 		preview.pressed.connect(_begin_yard_layout.bind(i))
 		row.add_child(preview)
+		var share := _button("Share")
+		share.pressed.connect(_open_yard_share.bind(i))
+		row.add_child(share)
 		var delete := _button("Confirm delete" if yard_layout_delete == i else "Delete")
 		delete.pressed.connect(func() -> void:
 			if yard_layout_delete != i:
@@ -11947,6 +11961,145 @@ func _fill_yard_layouts() -> void:
 			_fill_yard_layouts()
 		)
 		row.add_child(delete)
+
+func _open_yard_share(index: int) -> void:
+	yard_share_open = true
+	yard_layout_notice = ""
+	yard_share_text = ""
+	yard_share_name = ""
+	yard_share_candidate.clear()
+	if index >= 0 and index < career.yard_layouts.size():
+		yard_share_text = career.yard_blueprint(career.yard_layouts[index])
+		if not yard_share_text.is_empty():
+			yard_share_candidate = career.read_yard_blueprint(yard_share_text)
+			yard_share_name = str(yard_share_candidate.get("name",""))
+	_fill_yard_layouts()
+
+func _fill_yard_share() -> void:
+	var reviewed_code := yard_share_text
+	var back := _button("‹ Yard layouts")
+	back.pressed.connect(func() -> void:
+		yard_share_open = false
+		yard_layout_notice = ""
+		_fill_yard_layouts()
+	)
+	overlay_body.add_child(back)
+	overlay_body.add_child(_catalog_label("Share or import a yard layout"))
+	overlay_body.add_child(_catalog_label("Codes include building fittings, colors and spacing. Importing saves a plan; placing it still costs coins and builders."))
+	if not yard_layout_notice.is_empty():
+		overlay_body.add_child(_catalog_label(yard_layout_notice))
+	var input := LineEdit.new()
+	input.placeholder_text = "Paste an AFY1 layout code"
+	input.max_length = Career.YARD_CODE_LIMIT
+	input.text = yard_share_text
+	input.text_changed.connect(func(value: String) -> void: yard_share_text = value)
+	overlay_body.add_child(input)
+	var actions := HFlowContainer.new()
+	overlay_body.add_child(actions)
+	var copy := _button("Copy code")
+	copy.disabled = yard_share_text.is_empty()
+	copy.pressed.connect(func() -> void:
+		DisplayServer.clipboard_set(input.text)
+		input.grab_focus()
+		input.select_all()
+		copy.text = "Code selected"
+	)
+	actions.add_child(copy)
+	var review := _button("Review layout")
+	review.pressed.connect(func() -> void:
+		yard_share_text = input.text
+		yard_share_candidate = career.read_yard_blueprint(yard_share_text)
+		yard_share_name = str(yard_share_candidate.get("name",""))
+		yard_layout_notice = ""
+		_fill_yard_layouts()
+	)
+	actions.add_child(review)
+	if yard_share_candidate.has("error"):
+		overlay_body.add_child(_catalog_label(str(yard_share_candidate.error)))
+	elif not yard_share_candidate.is_empty():
+		var cost := 0
+		var number := 0
+		_add_yard_share_map(yard_share_candidate.items)
+		for item in yard_share_candidate.items:
+			number += 1
+			var kind := str(item.kind)
+			cost += career.building_quote(kind,item.modules)
+			var row := HBoxContainer.new()
+			overlay_body.add_child(row)
+			var picture := TextureRect.new()
+			picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+			picture.custom_minimum_size = Vector2(64,52)
+			picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			row.add_child(picture)
+			var details := VBoxContainer.new()
+			row.add_child(details)
+			var item_name := str(item.name) if not str(item.name).is_empty() else str(Career.BUILDINGS[kind].name)
+			details.add_child(_catalog_label("%d · %s" % [number,item_name]))
+			var fittings: Array[String] = []
+			for module in item.modules:
+				fittings.append(str(Career.BUILD_MODULES[kind][module].name))
+			details.add_child(_catalog_label(", ".join(fittings) if not fittings.is_empty() else "Basic structure"))
+		overlay_body.add_child(_catalog_label("Build cost · %d coins · %d builders" % [cost,yard_share_candidate.items.size()]))
+		var title := LineEdit.new()
+		title.placeholder_text = "Layout name"
+		title.max_length = 32
+		title.text = yard_share_name
+		title.text_changed.connect(func(value: String) -> void: yard_share_name = value)
+		overlay_body.add_child(title)
+		var save := _button("Save to yard layouts")
+		save.disabled = career.yard_layouts.size() >= Career.MAX_YARD_LAYOUTS
+		save.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		save.pressed.connect(func() -> void:
+			if input.text.strip_edges() != reviewed_code.strip_edges():
+				yard_share_text = input.text
+				yard_share_candidate = career.read_yard_blueprint(yard_share_text)
+				yard_share_name = str(yard_share_candidate.get("name",""))
+				yard_layout_notice = "Review the updated layout before saving."
+				_fill_yard_layouts()
+				return
+			yard_layout_notice = career.import_yard_blueprint(yard_share_text,yard_share_name)
+			if yard_layout_notice == "Layout imported.":
+				career.save_game()
+				yard_share_open = false
+			_fill_yard_layouts()
+		)
+		overlay_body.add_child(save)
+		if save.disabled:
+			overlay_body.add_child(_catalog_label("Delete a saved layout to make room."))
+
+## A flat plan view keeps imported spacing legible without another 3D viewport.
+func _add_yard_share_map(items: Array) -> void:
+	if items.is_empty():
+		return
+	var bounds := Rect2()
+	for i in range(items.size()):
+		var item: Dictionary = items[i]
+		var point := Vector2(float(item.offset[0]),float(item.offset[1]))
+		var half := career.yard_half_size(int(item.rotation))
+		var rect := Rect2(point-half,half*2)
+		bounds = rect if i == 0 else bounds.merge(rect)
+	var map := Control.new()
+	map.custom_minimum_size.y = 120
+	map.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay_body.add_child(map)
+	var scale_factor := minf(190.0/maxf(1,bounds.size.x),104.0/maxf(1,bounds.size.y))
+	for i in range(items.size()):
+		var item: Dictionary = items[i]
+		var point := Vector2(float(item.offset[0]),float(item.offset[1]))
+		var half := career.yard_half_size(int(item.rotation))
+		var tile := PanelContainer.new()
+		tile.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),6))
+		tile.position = Vector2(12,8)+(point-half-bounds.position)*scale_factor
+		tile.size = half*2*scale_factor
+		tile.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		map.add_child(tile)
+		var number := Label.new()
+		number.text = str(i+1)
+		number.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		number.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		number.add_theme_color_override("font_color",Color("#203829"))
+		tile.add_child(number)
 
 func _begin_yard_layout(index: int) -> void:
 	if index < 0 or index >= career.yard_layouts.size():

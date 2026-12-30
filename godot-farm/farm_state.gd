@@ -136,6 +136,8 @@ var build_plans: Array = []
 var pinned_build_plan := ""
 const MAX_YARD_LAYOUTS := 4
 const MAX_LAYOUT_BUILDINGS := 3
+const YARD_CODE_PREFIX := "AFY1:"
+const YARD_CODE_LIMIT := 2048
 var yard_layouts: Array = []
 var completed_on_load: Array[int] = []
 
@@ -2597,6 +2599,80 @@ func load_yard_layouts(value: Variant) -> Array:
 		if result.size() >= MAX_YARD_LAYOUTS:
 			break
 	return result
+
+## Layout codes carry designs and relative positions, never farm balances.
+func yard_blueprint(layout: Dictionary) -> String:
+	var clean := clean_yard_layout(layout)
+	if clean.is_empty():
+		return ""
+	var code := YARD_CODE_PREFIX + Marshalls.utf8_to_base64(JSON.stringify({"version":1,"layout":clean}))
+	return code if not read_yard_blueprint(code).has("error") else ""
+
+func read_yard_blueprint(code: String) -> Dictionary:
+	var clean := code.strip_edges()
+	if clean.length() > YARD_CODE_LIMIT or not clean.begins_with(YARD_CODE_PREFIX):
+		return {"error":"Paste a valid AgriFarma yard code."}
+	var payload := clean.substr(YARD_CODE_PREFIX.length())
+	if payload.is_empty() or payload.length()%4 != 0:
+		return {"error":"The yard code is incomplete."}
+	var padding := false
+	var pad_count := 0
+	for ch in payload:
+		if ch == "=":
+			padding = true
+			pad_count += 1
+		elif padding or not "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".contains(ch):
+			return {"error":"The yard code is invalid."}
+	if pad_count > 2:
+		return {"error":"The yard code is invalid."}
+	var data: Variant = JSON.parse_string(Marshalls.base64_to_utf8(payload))
+	if not data is Dictionary or data.get("version") != 1 or not data.get("layout") is Dictionary:
+		return {"error":"This yard code is not supported."}
+	var raw: Dictionary = data.layout
+	if not raw.get("items") is Array:
+		return {"error":"The code contains invalid buildings."}
+	for item in raw.items:
+		if not item is Dictionary or not item.get("offset") is Array or item.offset.size() != 2:
+			return {"error":"The code contains invalid positions."}
+		for coordinate in item.offset:
+			if not (coordinate is int or coordinate is float) or not is_finite(float(coordinate)):
+				return {"error":"The code contains invalid positions."}
+		var rotation: Variant = item.get("rotation")
+		if not (rotation is int or rotation is float) or float(rotation) != floorf(float(rotation)) or float(rotation) < 0 or float(rotation) > 3:
+			return {"error":"The code contains invalid rotations."}
+	var layout := clean_yard_layout(raw)
+	if layout.is_empty():
+		return {"error":"The code contains invalid buildings or fittings."}
+	var placed: Array = []
+	for item in layout.items:
+		var point := Vector2(float(item.offset[0]),float(item.offset[1]))
+		if not point.is_equal_approx(point.snapped(Vector2.ONE*YARD_GRID)):
+			return {"error":"The layout is off the yard grid."}
+		var half := yard_half_size(int(item.rotation))
+		for other in placed:
+			var delta: Vector2 = point-Vector2(other.point)
+			var other_half: Vector2 = other.half
+			if absf(delta.x) < half.x+other_half.x+YARD_GAP or absf(delta.y) < half.y+other_half.y+YARD_GAP:
+				return {"error":"The buildings overlap."}
+		placed.append({"point":point,"half":half})
+	return layout
+
+## Importing adds a reusable plan; building it still uses the placement quote.
+func import_yard_blueprint(code: String, title: String) -> String:
+	var layout := read_yard_blueprint(code)
+	if layout.has("error"):
+		return str(layout.error)
+	var name_value := clean_building_name(title)
+	if name_value.is_empty():
+		return "Name the layout first."
+	if yard_layouts.size() >= MAX_YARD_LAYOUTS:
+		return "Layout library is full."
+	for existing in yard_layouts:
+		if str(existing.name).nocasecmp_to(name_value) == 0:
+			return "A layout with that name already exists."
+	layout.name = name_value
+	yard_layouts.append(layout)
+	return "Layout imported."
 
 func save_yard_layout(slots: Array, title: String) -> String:
 	var name_value := clean_building_name(title)
