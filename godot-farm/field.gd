@@ -6708,13 +6708,26 @@ func _show_changes(previous: Array, previous_coins: int, previous_crates: int) -
 			counts[kind] = int(counts.get(kind,0))+1
 	var names := {"plant":"Planted","water":"Watered","ready":"Ready","harvest":"Harvested","expand":"Plot open"}
 	var labeled := {}
+	var wave: Tween
+	if events.size() > 1:
+		wave = create_tween()
+	var beat := 0
 	for event in events:
 		var kind: String = event.kind
 		var caption := ""
 		if not labeled.has(kind):
 			caption = str(names[kind]) + (" ×%d" % counts[kind] if counts[kind] > 1 else "")
 			labeled[kind] = true
-		_feedback_burst(PLOT_POS[int(event.slot)],kind,caption)
+		var at: Vector3 = PLOT_POS[int(event.slot)]
+		if beat == 0:
+			_feedback_burst(at,kind,caption)
+		else:
+			# A short wave makes bulk work readable without delaying the actual
+			# farm operation or creating a timer for each plot.
+			if beat <= 8:
+				wave.tween_interval(0.065)
+			wave.tween_callback(_feedback_burst.bind(at,kind,caption))
+		beat += 1
 	if previous_crates > 0 and career.crates == 0:
 		_feedback_burst(PLOT_POS[selected],"sale","+%d coins" % maxi(0,career.coins-previous_coins))
 
