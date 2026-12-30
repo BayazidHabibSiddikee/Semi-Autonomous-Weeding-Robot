@@ -3360,7 +3360,8 @@ func _load_web_json(raw: String) -> bool:
 
 func load_game() -> void:
 	if OS.has_feature("web"):
-		var pending: Variant = JSON.parse_string(_web_get(WEB_PENDING_KEY))
+		var pending_raw := _web_get(WEB_PENDING_KEY)
+		var pending: Variant = JSON.parse_string(pending_raw) if not pending_raw.is_empty() else null
 		var snapshot := _web_get(WEB_SAVE_KEY)
 		web_base = snapshot
 		var native := FileAccess.get_file_as_string(SAVE_PATH) if FileAccess.file_exists(SAVE_PATH) else (FileAccess.get_file_as_string(SAVE_PATH + ".bak") if FileAccess.file_exists(SAVE_PATH + ".bak") else "")
