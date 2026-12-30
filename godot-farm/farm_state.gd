@@ -2390,6 +2390,55 @@ func building_quote(kind: String, modules: Variant = "") -> int:
 		total += int(BUILD_MODULES[kind][module].cost)
 	return total
 
+## Describe the marginal benefits of adding this design to the current farm.
+## These are the same caps and bonuses used by harvesting, sales and upkeep.
+func building_design_impact(kind: String, modules: Array) -> String:
+	if not valid_build_modules(kind,modules):
+		return "Choose valid fittings."
+	var effects: Array[String] = []
+	var crates := mini(3,module_count(["tank","conveyor"]))
+	var extra_crates := mini(3,module_count(["tank","conveyor"]) + int("tank" in modules) + int("conveyor" in modules)) - crates
+	var bonus := crop_sale_bonus()
+	var sale_after := minf(0.50,bonus + (0.10 if kind == "silo" else 0.0) + 0.03 * (int("sorter" in modules) + int("dryer" in modules)))
+	match kind:
+		"irrigation":
+			effects.append("Water all planted plots.")
+		"harvest":
+			effects.append("Harvest all ripe plots.")
+			if building_count("harvest") > 0:
+				effects.append("+1 crate per plot from another shed.")
+		"silo":
+			pass
+		"workshop":
+			effects.append("Create and sell crop products.")
+	if extra_crates > 0:
+		effects.append("+%d crate per harvested plot." % extra_crates)
+	elif "tank" in modules or "conveyor" in modules:
+		effects.append("Extra crate bonus is already at its cap.")
+	if sale_after > bonus:
+		effects.append("+%d%% crop sale bonus." % roundi((sale_after-bonus)*100.0))
+	elif kind == "silo" or "sorter" in modules or "dryer" in modules:
+		effects.append("Crop sale bonus is already at its cap.")
+	var solar := module_count(["solar"])
+	var stations := maxi(0,building_count("irrigation")-1)
+	if "solar" in modules or kind == "irrigation":
+		var quote := upkeep_quote(day)
+		var upkeep := int(quote.daily) + int(quote.monthly)
+		var next_solar := solar + int("solar" in modules)
+		var next_stations := stations + int(kind == "irrigation" and building_count("irrigation") > 0)
+		var reduction := minf(0.80,0.10*next_stations + 0.08*next_solar)
+		var next_total := maxi(1,mini(upkeep-next_solar,ceili(float(upkeep)*(1.0-reduction)))-field_service_routes())
+		var saving := int(quote.total)-next_total
+		if saving > 0:
+			effects.append("Save %d coins on today's upkeep." % saving)
+		elif "solar" in modules:
+			effects.append("No further upkeep saving today.")
+	if "mixer" in modules:
+		effects.append("25% less production time." if module_count(["mixer"]) == 0 else "Mixer bonus already active.")
+	if "packer" in modules:
+		effects.append("Save 2 coins on branded packaging." if module_count(["packer"]) == 0 else "Packing bonus already active.")
+	return " ".join(effects)
+
 func clean_building_name(value: Variant) -> String:
 	if not value is String:
 		return ""

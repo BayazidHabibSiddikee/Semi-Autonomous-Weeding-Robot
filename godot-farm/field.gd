@@ -10779,7 +10779,7 @@ func _open_build_plan_editor(index: int, target: int = -1, initial_kind: String 
 	(overlay.get_child(0) as VBoxContainer).add_child(footer)
 	var save := _button("Save plan")
 	save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	save.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	save.tooltip_text = "Keep this design for later without spending coins"
 	save.pressed.connect(_save_build_plan_draft)
 	footer.add_child(save)
 	plan_place_button = _button("Place design")
@@ -10945,13 +10945,21 @@ func _fill_plan_types(kind: String) -> void:
 		info.add_child(price)
 
 func _fill_plan_presets(kind: String, modules: Array) -> void:
-	plan_edit_controls.add_child(_catalog_label("Choose what this building does"))
+	var impact := PanelContainer.new()
+	impact.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),10))
+	plan_edit_controls.add_child(impact)
+	var details := VBoxContainer.new()
+	impact.add_child(details)
+	var title := _catalog_label("On your farm")
+	title.add_theme_color_override("font_color",Color("#315639"))
+	details.add_child(title)
+	details.add_child(_catalog_label(career.building_design_impact(kind,modules)))
+	plan_edit_controls.add_child(_catalog_label("Pick a starting setup"))
 	var recipes := GridContainer.new()
 	recipes.columns = 2 if portrait or is_instance_valid(plan_world_preview) else 3
 	recipes.add_theme_constant_override("h_separation",6)
 	recipes.add_theme_constant_override("v_separation",6)
 	plan_edit_controls.add_child(recipes)
-	var selected_detail := str(Career.BUILDINGS[kind].effect)
 	for recipe in _building_recipes(kind):
 		var recipe_modules: Array = recipe.modules
 		var recipe_button := _button("%s\n%d coins" % [recipe.name,career.building_quote(kind,recipe_modules)])
@@ -10965,21 +10973,11 @@ func _fill_plan_presets(kind: String, modules: Array) -> void:
 		for module in recipe_modules:
 			effects.append(str(Career.BUILD_MODULES[kind][module].effect))
 		recipe_button.tooltip_text = " ".join(effects) if not effects.is_empty() else str(Career.BUILDINGS[kind].effect)
-		if modules == recipe_modules:
-			selected_detail = recipe_button.tooltip_text
 		recipe_button.pressed.connect(func() -> void:
 			plan_draft.modules = recipe_modules.duplicate()
 			_refresh_build_plan_editor()
 		)
 		recipes.add_child(recipe_button)
-	if not modules.is_empty():
-		var effects: PackedStringArray = []
-		for module in modules:
-			effects.append(str(Career.BUILD_MODULES[kind][module].effect))
-		selected_detail = " ".join(effects)
-	var description := _catalog_label(selected_detail)
-	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	plan_edit_controls.add_child(description)
 
 func _fill_plan_fittings(kind: String, modules: Array) -> void:
 	plan_edit_controls.add_child(_catalog_label("Fittings · %d/%d" % [modules.size(),career.build_module_limit(kind)]))
