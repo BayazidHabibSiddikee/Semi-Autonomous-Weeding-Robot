@@ -2,6 +2,9 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Fit parts':'যন্ত্রাংশ লাগান','Close fittings':'যন্ত্রাংশের প্যানেল বন্ধ করুন',
+  'Fitting preview':'যন্ত্রাংশের প্রিভিউ','Changes apply to this building.':'পরিবর্তন এই ভবনেই প্রযোজ্য হবে।',
+  'Apply changes':'পরিবর্তন প্রয়োগ করুন','Refund':'ফেরত',
   'Your product':'আপনার পণ্য','Choose a product':'পণ্য বেছে নিন',
   'Customize product':'পণ্য সাজান','Name, mix and packaging':'নাম, মিশ্রণ ও মোড়ক',
   'Design history':'নকশার ইতিহাস','Undo design':'নকশার পরিবর্তন ফেরান','Redo design':'পরিবর্তন আবার করুন',

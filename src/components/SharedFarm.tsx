@@ -26,6 +26,7 @@ import BuildingOptions from './BuildingOptions';
 import BuildingPartPicker from './BuildingPartPicker';
 import BuildingPresets from './BuildingPresets';
 import BuildingMounts from './BuildingMounts';
+import BuildingRetrofit from './BuildingRetrofit';
 import BuildingDesigner from './BuildingDesigner';
 import { BUILD_MODULES, recentBuildDesigns, type BuildPlan } from '../game/buildingCatalog';
 import YardDesignShelf from './YardDesignShelf';
@@ -1644,7 +1645,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button className="justify-self-start text-sm font-bold underline" onClick={()=>setBrush(null)}>{ft('Cancel')}</button>
         </section>;
       })() : selectedBuilding ? <section ref={actionPanel} aria-label="Selected building"
-        className="sticky z-[9] rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg"
+        className="sticky z-[9] max-h-[65dvh] overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg"
         style={{bottom:'calc(70px + env(safe-area-inset-bottom, 0px))'}}>
         <div className="flex items-center gap-3">
           <svg viewBox="-50 -56 100 86" className="h-16 w-20 shrink-0 rounded-xl bg-[#dce8bc]" aria-hidden="true">
@@ -1701,6 +1702,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
                 selectedParts.reduce((sum,id)=>sum+(BUILD_MODULES[selectedBuilding.kind][id]?.cost??0),0)} {ft('coins')}
             </button>}
         </div>
+        {buildingReady && <BuildingRetrofit key={selectedBuilding.slot} career={view} building={selectedBuilding}
+          disabled={save.conflict || !save.available}
+          onApply={modules=>act({type:'customize',slot:selectedBuilding.slot,paint:selectedBuilding.paint,modules})}/>}
         {previewUpgrade && selectedUpgrade && <section className="mt-2 grid gap-2 rounded-xl border border-[#a9bd83] bg-[#e0e8c8] p-3" aria-label={ft('Upgrade preview')}>
           <strong>{ft('Upgrade preview')} · Lv {selectedBuilding.level} → {selectedBuilding.level+1}</strong>
           <p className="text-sm">{ft(selectedUpgrade.effect)} · {(selectedBuilding.level+1)} {ft('min construction')}</p>
