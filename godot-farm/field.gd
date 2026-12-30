@@ -335,6 +335,7 @@ var field_blocks: Array = []
 var field_pc := 0
 var field_step_time := 0.0
 var field_scanned := false
+var field_scan_reading := ""
 var work_skipped := 0
 var work_skip_reason := ""
 var part_category := "frame"
@@ -15420,9 +15421,13 @@ func _leave_program_editor() -> void:
 func _behavior_preset() -> String:
 	var timing := career.program.duplicate()
 	timing.erase("work")
-	for index in range(timing.size()):
-		if timing[index] in Career.SCAN_BLOCKS:
-			timing[index] = "scan"
+	var normalized: Array = []
+	for block in timing:
+		var step := "scan" if block in Career.SCAN_BLOCKS else str(block)
+		if step == "scan" and not normalized.is_empty() and normalized.back() == "scan":
+			continue
+		normalized.append(step)
+	timing = normalized
 	if timing == Career.DEFAULT_PROGRAM:
 		return "immediate"
 	if timing == ["drive","scan","wait","stop"]:
@@ -15454,24 +15459,59 @@ func _set_behavior_preset(preset: String) -> void:
 	if _behavior_preset() == preset:
 		return
 	var daily := career.program.has("work")
-	var scan := "scan"
+	var scans: Array = []
 	for block in career.program:
 		if block in Career.SCAN_BLOCKS:
-			scan = str(block)
-			break
-	career.program = Career.DEFAULT_PROGRAM.duplicate() if preset == "immediate" else ["drive","scan","wait","stop"]
-	career.program[1] = scan
+			scans.append(str(block))
+	if scans.is_empty():
+		scans.append("scan")
+	var next: Array = ["drive"]
+	next.append_array(scans)
+	if preset == "pause":
+		next.append("wait")
 	if daily:
-		career.program.insert(career.program.size()-1,"work")
+		next.append("work")
+	next.append("stop")
+	if not career.program_is_valid(next):
+		return
+	career.program = next
 	_save_program()
 
 func _set_scan_mode(mode: String) -> void:
-	for index in range(career.program.size()):
-		if career.program[index] in Career.SCAN_BLOCKS:
-			if career.program[index] != mode:
-				career.program[index] = mode
-				_save_program()
+	var first := -1
+	var next: Array = []
+	for block in career.program:
+		if block in Career.SCAN_BLOCKS:
+			if first < 0:
+				first = next.size()
+		else:
+			next.append(block)
+	if first < 0:
+		return
+	var scans: Array = ["vision","lidar"] if mode == "both" else [mode]
+	for block in scans:
+		if career.sensor_for(career.assembly,str(block)) == "none":
 			return
+	for i in range(scans.size()):
+		next.insert(first+i,scans[i])
+	if next != career.program and career.program_is_valid(next):
+		career.program = next
+		_save_program()
+
+## Keep the simple controls for a single scan or a consecutive camera/lidar
+## pair. More complex sequences stay in the block editor.
+func _simple_scan_mode() -> String:
+	var scans: Array = []
+	var positions: Array = []
+	for i in range(career.program.size()):
+		if career.program[i] in Career.SCAN_BLOCKS:
+			scans.append(career.program[i])
+			positions.append(i)
+	if scans.size() == 1:
+		return str(scans[0])
+	if scans.size() == 2 and positions[1] == positions[0]+1 and scans.has("vision") and scans.has("lidar"):
+		return "both"
+	return ""
 
 ## The common controls keep a valid sequence. The block editor remains available
 ## for designs that need a custom sequence.
@@ -15487,31 +15527,32 @@ func _fill_simple_behavior() -> void:
 	workshop_controls.add_child(daily)
 	if career.program.has("work"):
 		_fill_job_priorities()
-	var scans := 0
-	var current_scan := ""
-	for block in career.program:
-		if block in Career.SCAN_BLOCKS:
-			scans += 1
-			current_scan = str(block)
-	if scans == 1:
+	var scan_mode := _simple_scan_mode()
+	if not scan_mode.is_empty():
 		workshop_controls.add_child(_catalog_label("Scan sensor"))
 		var sensors := HFlowContainer.new()
 		workshop_controls.add_child(sensors)
-		for mode in ["scan","vision","lidar"]:
-			var option := _button({"scan":"Auto","vision":"Camera","lidar":"Lidar"}[mode])
+		for mode in ["scan","vision","lidar","both"]:
+			var option := _button({"scan":"Auto","vision":"Camera","lidar":"Lidar","both":"Both"}[mode])
 			option.name = "Behavior_Sensor_" + str(mode)
-			option.disabled = career.sensor_for(career.assembly,mode) == "none"
-			if current_scan == mode:
+			if mode == "both":
+				option.disabled = career.sensor_for(career.assembly,"vision") == "none" or career.sensor_for(career.assembly,"lidar") == "none" or (scan_mode != "both" and career.program.size() >= 6)
+			else:
+				option.disabled = career.sensor_for(career.assembly,mode) == "none"
+			if scan_mode == mode:
 				option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 			option.pressed.connect(func() -> void: _set_scan_mode(str(mode)))
 			sensors.add_child(option)
-		workshop_controls.add_child(_catalog_label("Auto prefers lidar. Cameras read color; lidar measures distance."))
+		workshop_controls.add_child(_catalog_label("Both scans in order. Either detection can authorize work." if scan_mode == "both" else "Auto prefers lidar. Cameras read color; lidar measures distance."))
 		var weather: int = career.weather_for_day(career.day)
-		var fitted := career.sensor_for(career.assembly,current_scan)
+		var fitted := career.sensor_for(career.assembly,scan_mode) if scan_mode != "both" else "lidar"
 		var usable := not career.program_sensor(career.assembly,career.program,weather).is_empty()
 		var status := "No matching sensor fitted." if fitted == "none" else ("%s range %.2f m · %s" % [
 			fitted.capitalize(),Sensors.effective_range(weather,fitted == "lidar"),
 			"Can scan plots" if usable else "Too short to scan plots"])
+		if scan_mode == "both":
+			status = "Camera %.2f m · Lidar %.2f m · %s" % [Sensors.effective_range(weather,false),Sensors.effective_range(weather,true),
+				"Can scan plots" if usable else "Too short to scan plots"]
 		var scan_status := _catalog_label("Today · " + status)
 		scan_status.add_theme_color_override("font_color",Color("#365c38") if usable else Color("#8b4b27"))
 		workshop_controls.add_child(scan_status)
@@ -16265,6 +16306,7 @@ func _prepare_field_program() -> void:
 	field_pc = 0
 	field_step_time = 0.0
 	field_scanned = false
+	field_scan_reading = ""
 	work_done = false
 
 func _field_target_valid() -> bool:
@@ -16275,6 +16317,7 @@ func _field_target_valid() -> bool:
 
 ## Aim the fitted sensor at the near edge of the selected plot.
 func _scan_field_target(block: String) -> bool:
+	field_scan_reading = "Target unavailable."
 	if not _field_target_valid() or not is_instance_valid(work_rover):
 		return false
 	var center: Vector3 = PLOT_POS[work_index]
@@ -16286,12 +16329,14 @@ func _scan_field_target(block: String) -> bool:
 	var direction := sample-work_rover.position
 	var sensor := _field_sensor(work_design_id,block)
 	if sensor == "none":
+		field_scan_reading = "No matching sensor fitted."
 		return false
 	var lidar := sensor == "lidar"
 	var clarity := Sensors.visibility(career.weather_for_day(career.day),lidar)
 	work_rover.rotation.y = (0.0 if lidar else atan(0.65)) - atan2(direction.z,direction.x)
 	var local := work_rover.to_local(sample)
 	var observation: Dictionary = Sensors.lidar_observation(Vector2(local.x,local.z),clarity) if lidar else Sensors.camera_observation(Vector2(local.x,local.z),clarity)
+	field_scan_reading = str(observation.label)
 	return bool(observation.found)
 
 func _snap_rover_to_work_position() -> void:
@@ -16344,8 +16389,7 @@ func _run_field_program(delta: float, instant: bool = false) -> bool:
 			var found := _scan_field_target(block)
 			field_scanned = field_scanned or found
 			if not instant:
-				var sensor := _field_sensor(work_design_id,block)
-				message.text = ("No fitted sensor for this block." if sensor == "none" else sensor.capitalize() + (" found the plot." if found else " could not see the plot."))
+				message.text = field_scan_reading
 		elif block == "wait" and not instant:
 			message.text = "Rover paused before using its tool."
 		elif block == "work":
