@@ -737,6 +737,14 @@ var placement_parts_open := false
 var placement_parts_grid: GridContainer
 var placement_mount_root: Control
 var placement_mount_buttons: Array[Button] = []
+var fitting_drag_pointer := -1
+var fitting_drag_start := Vector2.ZERO
+var fitting_drag_module := ""
+var fitting_drag_mount := -1
+var fitting_drag_target := -1
+var fitting_drag_ghost: TextureRect
+var fitting_drag_active := false
+var fitting_touch_suppress_until := 0
 var placement_mount_caption: Label
 var placement_mount_help: Label
 var placement_mount_left: Button
@@ -6962,6 +6970,8 @@ func _update_live_day_caption() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
 		live_focused = false
+		if fitting_drag_pointer != -1:
+			_clear_fitting_drag()
 		if field_command_pointer != -3:
 			_clear_field_command()
 		if task_swipe_pointer != -3:
@@ -15123,7 +15133,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			_sync_placement_parts()
 		)
 		parts_section.add_child(placement_swap_button)
-		placement_mount_help = _catalog_label("Tap a fitting to add or remove it")
+		placement_mount_help = _catalog_label("Drag a part to a numbered mount, or tap to add it.")
 		parts_section.add_child(placement_mount_help)
 		var parts_row := GridContainer.new()
 		placement_parts_grid = parts_row
@@ -15147,6 +15157,8 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			picture.mouse_filter = Control.MOUSE_FILTER_STOP
 			picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+			picture.tooltip_text = "Drag onto a mount or tap to toggle"
+			picture.gui_input.connect(_begin_fitting_picture_drag.bind(str(module),picture))
 			card.add_child(picture)
 			var part := _button("%s\n%d coins" % [spec.name,spec.cost] if portrait else "%s · %d" % [spec.name,spec.cost])
 			part.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -15160,22 +15172,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			part.tooltip_text = str(spec.effect)
 			part.toggle_mode = true
 			part.button_pressed = module in build_parts
-			part.toggled.connect(func(enabled: bool) -> void:
-				_remember_placement_fittings()
-				if enabled:
-					if placement_mount_editing and placement_mount < build_parts.size():
-						build_parts[placement_mount] = str(module)
-					else:
-						build_parts.append(str(module))
-						placement_mount = build_parts.size()-1
-					build_part_tip = str(spec.effect)
-				else:
-					build_parts.erase(str(module))
-					placement_mount = mini(placement_mount,maxi(0,build_parts.size()-1))
-					build_part_tip = str(Career.BUILD_MODULES[kind][build_parts.back()].effect) if not build_parts.is_empty() else ""
-				placement_mount_editing = false
-				_sync_placement_parts()
-			)
+			part.toggled.connect(_set_placement_part.bind(str(module)))
 			card.add_child(part)
 			var benefit := _catalog_label(str(BUILD_PART_BENEFITS.get(module,"")))
 			benefit.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -15380,7 +15377,7 @@ func _sync_placement_parts() -> void:
 		placement_mount_left.disabled = placement_mount <= 0 or placement_mount >= build_parts.size()
 		placement_mount_right.disabled = placement_mount >= build_parts.size()-1
 		if is_instance_valid(placement_mount_help):
-			placement_mount_help.text = ("Choose a replacement below." if placement_mount < build_parts.size() else "Choose a fitting for this mount.") if placement_mount_editing else "Tap a fitting to add or remove it"
+			placement_mount_help.text = ("Choose a replacement below." if placement_mount < build_parts.size() else "Choose a fitting for this mount.") if placement_mount_editing else "Drag a part to a mount, or tap to add or remove it."
 		for i in range(placement_mount_buttons.size()):
 			var marker := placement_mount_buttons[i]
 			marker.text = str(i+1) if i < build_parts.size() else "+"
@@ -15435,6 +15432,175 @@ func _create_placement_mount_markers() -> void:
 		marker.pressed.connect(_select_placement_mount.bind(i))
 		placement_mount_root.add_child(marker)
 		placement_mount_buttons.append(marker)
+
+func _set_placement_part(enabled: bool, module: String) -> void:
+	if not Career.BUILD_MODULES.has(build_kind) or not Career.BUILD_MODULES[build_kind].has(module):
+		return
+	if enabled == (module in build_parts):
+		return
+	if enabled and build_parts.size() >= career.build_module_limit(build_kind) and not placement_mount_editing:
+		return
+	_remember_placement_fittings()
+	if enabled:
+		if placement_mount_editing and placement_mount < build_parts.size():
+			build_parts[placement_mount] = module
+		else:
+			build_parts.append(module)
+	else:
+		build_parts.erase(module)
+	placement_mount_editing = false
+	_sync_placement_parts()
+
+func _begin_fitting_picture_drag(event: InputEvent, module: String, picture: TextureRect) -> void:
+	var pointer := -1
+	var local := Vector2.ZERO
+	if event is InputEventScreenTouch and event.pressed:
+		pointer = event.index
+		local = event.position
+	elif event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		pointer = -2
+		local = event.position
+	if pointer == -1 or fitting_drag_pointer != -1:
+		return
+	fitting_drag_pointer = pointer
+	fitting_drag_start = picture.get_global_transform_with_canvas()*local
+	fitting_drag_module = module
+	fitting_drag_mount = -1
+	picture.accept_event()
+
+func _fitting_mount_at(point: Vector2) -> int:
+	if not is_instance_valid(placement_mount_root) or not placement_mount_root.visible:
+		return -1
+	for i in range(placement_mount_buttons.size()):
+		var marker := placement_mount_buttons[i]
+		if not marker.visible:
+			continue
+		var center := marker.get_global_transform_with_canvas()*(marker.size*0.5)
+		if center.distance_to(point) <= 30:
+			return i
+	return -1
+
+func _clear_fitting_drag() -> void:
+	if is_instance_valid(fitting_drag_ghost):
+		fitting_drag_ghost.queue_free()
+	fitting_drag_ghost = null
+	for marker in placement_mount_buttons:
+		if is_instance_valid(marker):
+			marker.modulate = Color.WHITE
+	fitting_drag_pointer = -1
+	fitting_drag_module = ""
+	fitting_drag_mount = -1
+	fitting_drag_target = -1
+	fitting_drag_active = false
+
+## Drop a part onto a mount, or drag an occupied mount to exchange positions.
+## All edits remain previews until the player confirms construction.
+func _drop_fitting(module: String, source: int, target: int) -> void:
+	if target < 0 or target > build_parts.size() or not Career.BUILD_MODULES.has(build_kind):
+		return
+	var existing := source if source >= 0 and source < build_parts.size() and build_parts[source] == module else build_parts.find(module)
+	if existing == target:
+		return
+	if existing < 0 and target == build_parts.size() and build_parts.size() >= career.build_module_limit(build_kind):
+		return
+	_remember_placement_fittings()
+	if existing >= 0:
+		if target == build_parts.size():
+			build_parts.remove_at(existing)
+			build_parts.append(module)
+		else:
+			var other: Variant = build_parts[target]
+			build_parts[target] = module
+			build_parts[existing] = other
+	elif target < build_parts.size():
+		build_parts[target] = module
+	else:
+		build_parts.append(module)
+	placement_mount = target
+	placement_mount_editing = false
+	_sync_placement_parts()
+
+## Capture the pointer before GUI controls so a drag can cross the drawer.
+func _handle_fitting_drag(event: InputEvent) -> bool:
+	if build_kind.is_empty():
+		return false
+	if event is InputEventMouse and event.device == InputEvent.DEVICE_ID_EMULATION:
+		return fitting_drag_pointer >= 0 or Time.get_ticks_msec() < fitting_touch_suppress_until
+	if fitting_drag_pointer == -1:
+		var press := false
+		var pointer := -1
+		var point := Vector2.ZERO
+		if event is InputEventScreenTouch and event.pressed:
+			press = true
+			pointer = event.index
+			point = event.position
+		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+			press = true
+			pointer = -2
+			point = event.position
+		if not press:
+			return false
+		var mount := _fitting_mount_at(point)
+		if mount < 0:
+			return false
+		fitting_drag_pointer = pointer
+		fitting_drag_start = point
+		fitting_drag_mount = mount
+		fitting_drag_module = str(build_parts[mount]) if mount < build_parts.size() else ""
+		return true
+	if event.is_action_pressed("ui_cancel"):
+		_clear_fitting_drag()
+		return true
+	var point := Vector2.ZERO
+	var released := false
+	if fitting_drag_pointer >= 0:
+		if event is InputEventScreenDrag and event.index == fitting_drag_pointer:
+			point = event.position
+		elif event is InputEventScreenTouch and event.index == fitting_drag_pointer and not event.pressed:
+			point = event.position
+			released = true
+		else:
+			return false
+	elif event is InputEventMouseMotion:
+		point = event.position
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+		point = event.position
+		released = true
+	else:
+		return false
+	if not fitting_drag_active and point.distance_to(fitting_drag_start) > 12:
+		fitting_drag_active = true
+		if not fitting_drag_module.is_empty():
+			fitting_drag_ghost = TextureRect.new()
+			fitting_drag_ghost.texture = FITTING_ICONS[fitting_drag_module]
+			fitting_drag_ghost.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			fitting_drag_ghost.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			fitting_drag_ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			fitting_drag_ghost.size = Vector2(56,56)
+			hud.add_child(fitting_drag_ghost)
+	if fitting_drag_active:
+		fitting_drag_target = _fitting_mount_at(point)
+		if is_instance_valid(fitting_drag_ghost):
+			fitting_drag_ghost.position = point-Vector2(28,28)
+		for i in range(placement_mount_buttons.size()):
+			placement_mount_buttons[i].modulate = Color("#ffdb82") if i == fitting_drag_target else Color.WHITE
+	if released:
+		var active := fitting_drag_active
+		var module := fitting_drag_module
+		var source := fitting_drag_mount
+		var target := fitting_drag_target
+		var touch := fitting_drag_pointer >= 0
+		_clear_fitting_drag()
+		if touch:
+			fitting_touch_suppress_until = Time.get_ticks_msec()+150
+		if active:
+			if not module.is_empty():
+				_drop_fitting(module,source,target)
+		elif source >= 0:
+			_select_placement_mount(source)
+		elif not module.is_empty():
+			_set_placement_part(not module in build_parts,module)
+	return true
 
 func _select_placement_mount(index: int) -> void:
 	# Fittings occupy consecutive mounts; the next empty mount accepts a new part.
@@ -15863,6 +16029,7 @@ func _draw_placement() -> void:
 	placement_model.rotation.y = float(build_rotation)*PI/2.0
 
 func _end_placement(note: String = "Placement cancelled.") -> void:
+	_clear_fitting_drag()
 	placement_fitting_rotors.clear()
 	if is_instance_valid(placement_mount_root):
 		placement_mount_root.hide()
@@ -21522,6 +21689,9 @@ func _pan_camera_with_stick(stick: Vector2, delta: float) -> void:
 	_move_farm_focus((right*stick.x+down*stick.y)*delta*8.0*farm_zoom)
 
 func _input(event: InputEvent) -> void:
+	if _handle_fitting_drag(event):
+		get_viewport().set_input_as_handled()
+		return
 	if _handle_blend_drag(event):
 		get_viewport().set_input_as_handled()
 		return
