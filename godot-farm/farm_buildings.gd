@@ -92,7 +92,9 @@ static func add_product_display(root: Node3D, lots: Array, labels: Dictionary) -
 		var x := -0.24+float(i)*0.24
 		var body := Models.material(colors[crop],0.32)
 		var branded: bool = lots[i].get("pack","") == "branded"
-		var band := Models.material(Color(str(labels.get(lots[i].get("label","forest"),"#40674a"))),0.8) if branded else paper
+		var label := str(lots[i].get("label","forest"))
+		var label_color := Color(label if label.length() == 7 and label.begins_with("#") and Color.html_is_valid(label) else str(labels.get(label,"#40674a")))
+		var band := Models.material(label_color,0.8) if branded else paper
 		Models.cylinder(root,0.085,0.22,Vector3(x,0.29,0.91),body)
 		Models.cylinder(root,0.087,0.075 if branded else 0.045,Vector3(x,0.29,0.91),band)
 		Models.cylinder(root,0.09,0.045,Vector3(x,0.42,0.91),silver if lots[i].get("process","") == "dried" else lid)

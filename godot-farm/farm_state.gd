@@ -1104,7 +1104,19 @@ func blend_quote(mix: Array, pack: String = "standard", process: String = "fresh
 
 ## Recipes are reusable designs; saving one never consumes crops or coins.
 func clean_blend_label(value: Variant) -> String:
-	return str(value) if value is String and BLEND_LABELS.has(value) else "forest"
+	if value is String:
+		var label := str(value).to_lower()
+		if BLEND_LABELS.has(label) or (label.length() == 7 and label.begins_with("#") and Color.html_is_valid(label)):
+			return label
+	return "forest"
+
+func blend_label_color(value: Variant) -> Color:
+	var label := clean_blend_label(value)
+	return Color(label if label.begins_with("#") else str(BLEND_LABELS[label]))
+
+func blend_label_name(value: Variant) -> String:
+	var label := clean_blend_label(value)
+	return "Custom" if label.begins_with("#") else label.capitalize()
 
 func save_blend_recipe(title: String, mix: Array, pack: String = "standard", label: String = "forest", process: String = "fresh") -> String:
 	var name_value := title.strip_edges().left(24)
@@ -1162,7 +1174,7 @@ func read_product_blueprint(code: String) -> Dictionary:
 	var pack: Variant = data.get("pack")
 	var process: Variant = data.get("process")
 	var label: Variant = data.get("label")
-	if not pack is String or not process is String or not label is String or pack not in ["standard","branded"] or process not in ["fresh","dried"] or not BLEND_LABELS.has(label):
+	if not pack is String or not process is String or not label is String or pack not in ["standard","branded"] or process not in ["fresh","dried"] or clean_blend_label(label) != label:
 		return {"error":"The code contains an invalid finish."}
 	var amounts := clean_blend_mix(mix)
 	if blend_quote(amounts,pack,process).is_empty():

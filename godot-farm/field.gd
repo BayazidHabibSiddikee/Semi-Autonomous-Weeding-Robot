@@ -3260,7 +3260,7 @@ func _blend_jar(mix: Array, pack: String, label: String, product_name: String = 
 	jar.art_scale = art_scale
 	jar.mix = mix.duplicate()
 	jar.dried = process == "dried"
-	var tint := Color(str(Career.BLEND_LABELS[career.clean_blend_label(label)])) if pack == "branded" else Color("#a88a55")
+	var tint := career.blend_label_color(label) if pack == "branded" else Color("#a88a55")
 	jar.lid_color = tint
 	jar.label_color = tint if pack == "branded" else Color("#f4e6b8")
 	jar.custom_minimum_size = Vector2(66,82)*art_scale
@@ -3423,6 +3423,43 @@ func _add_quick_blend_finish() -> void:
 				_refresh_blend_draft()
 			)
 			labels.add_child(option)
+		_add_custom_blend_color()
+
+## Keep the simple finish screen compact until a custom label is requested.
+func _add_custom_blend_color() -> void:
+	var custom := _button("Custom label color" if not blend_draft_label.begins_with("#") else "Edit custom color")
+	_compact_button(custom)
+	overlay_body.add_child(custom)
+	var row := HBoxContainer.new()
+	row.visible = blend_draft_label.begins_with("#")
+	overlay_body.add_child(row)
+	var hex := LineEdit.new()
+	hex.placeholder_text = "#RRGGBB"
+	hex.max_length = 7
+	hex.text = blend_draft_label if blend_draft_label.begins_with("#") else ""
+	hex.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(hex)
+	var apply := _button("Use color")
+	_compact_button(apply)
+	row.add_child(apply)
+	var error := _catalog_label("")
+	error.hide()
+	overlay_body.add_child(error)
+	var apply_color := func() -> void:
+		var value := hex.text.strip_edges().to_lower()
+		if value.length() != 7 or not value.begins_with("#") or not Color.html_is_valid(value):
+			error.text = "Enter a color like #467a52."
+			error.show()
+			return
+		blend_draft_label = value
+		_refresh_blend_draft()
+	apply.pressed.connect(apply_color)
+	hex.text_submitted.connect(func(_value: String) -> void: apply_color.call())
+	custom.pressed.connect(func() -> void:
+		row.visible = not row.visible
+		if row.visible:
+			hex.grab_focus()
+	)
 
 func _compact_button(button: Button) -> void:
 	button.custom_minimum_size = Vector2(38,40)
@@ -4033,6 +4070,7 @@ func _fill_blend_workshop() -> void:
 								target.grab_focus()
 						)
 						colors.add_child(swatch)
+					_add_custom_blend_color()
 		var save := _button("Save recipe")
 		save.disabled = quote.is_empty()
 		save.pressed.connect(_save_blend_design)
@@ -4180,7 +4218,7 @@ func _fill_blend_batches() -> void:
 			for crop in range(Career.CROP_NAMES.size()):
 				if int(lot.mix[crop]) > 0:
 					ingredients.append("%d %s" % [int(lot.mix[crop]),Career.CROP_NAMES[crop]])
-			var packaging := "%s label" % career.clean_blend_label(lot.get("label","forest")).capitalize() if lot.get("pack","") == "branded" else "Standard jar"
+			var packaging := "%s label" % career.blend_label_name(lot.get("label","forest")) if lot.get("pack","") == "branded" else "Standard jar"
 			var product_row := HBoxContainer.new()
 			overlay_body.add_child(product_row)
 			product_row.add_child(_blend_jar(lot.mix,str(lot.get("pack","standard")),str(lot.get("label","forest")),str(lot.name),career.clean_blend_process(lot.get("process","fresh"))))
@@ -4383,7 +4421,7 @@ func _fill_blend_library() -> void:
 		for crop in range(Career.CROP_NAMES.size()):
 			if int(recipe.mix[crop]) > 0:
 				ingredients.append("%d %s" % [int(recipe.mix[crop]),Career.CROP_NAMES[crop]])
-		var packaging := "%s label" % career.clean_blend_label(recipe.get("label","forest")).capitalize() if recipe.get("pack","") == "branded" else "Standard jar"
+		var packaging := "%s label" % career.blend_label_name(recipe.get("label","forest")) if recipe.get("pack","") == "branded" else "Standard jar"
 		var pack: String = "branded" if recipe.get("pack","") == "branded" else "standard"
 		var process: String = career.clean_blend_process(recipe.get("process","fresh"))
 		var quote: Dictionary = career.blend_quote(recipe.mix,pack,process)
