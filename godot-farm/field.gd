@@ -2407,7 +2407,7 @@ func _create_hud() -> void:
 	build_button.tooltip_text = "Build · B / controller X"
 	build_button.pressed.connect(_open_build_hub)
 	top_row.add_child(build_button)
-	workshop = _hud_button("Create",HUD_CREATE)
+	workshop = _hud_button("Studio",HUD_CREATE)
 	workshop.tooltip_text = "Create crop products and design rovers · R / controller Y"
 	workshop.pressed.connect(_open_create_tray)
 	top_row.add_child(workshop)
@@ -3481,6 +3481,8 @@ func _fill_farm_menu() -> void:
 	var weather_icon := HUD_RAIN if career.weather_for_day(career.day) == Career.RAIN else HUD_SUN
 	_farm_menu_tile(grid,"Day %d" % career.day,weather_icon,_open_forecast)
 	_farm_menu_tile(grid,"Farm office",preload("res://assets/ui-office.svg"),_open_office)
+	if career.level() >= 2:
+		_farm_menu_tile(grid,"Seeds",preload("res://assets/crop-tomato.png"),_open_seed_picker)
 	_farm_menu_tile(grid,"More tools",preload("res://assets/ui-tools.svg"),_open_more.bind(true))
 
 ## Preview a clear spot for the first workshop; payment happens on confirmation.
@@ -6994,7 +6996,7 @@ func _update_hud(note: String = "") -> void:
 	# Studio remains reachable from the farm menu and the guide.
 	build_button.visible = rank >= 2
 	workshop.visible = rank >= 2
-	workshop.text = "Create"
+	workshop.text = "Studio"
 	var last_rank: int = Career.LEVEL_SALES.size()
 	if is_instance_valid(level_progress):
 		var start: int = int(Career.LEVEL_SALES[mini(rank,last_rank)-1])
@@ -7110,7 +7112,9 @@ func _update_hud(note: String = "") -> void:
 	var work_count: int = career.plots.count("empty") + career.plots.count("planted") + career.plots.count("ripe")
 	var group_tools := career.level() >= 2 and work_count >= 2 and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not overview_active
 	if is_instance_valid(plot_tools_button):
-		plot_tools_button.visible = portrait and (seed_tools or group_tools) and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not overview_active and not busy and build_kind.is_empty()
+		# Routine work has a primary action. Show plot tools on phones when
+		# the player explicitly selects a plot; they also live in the farm menu.
+		plot_tools_button.visible = portrait and manual_plot_selection and (seed_tools or group_tools) and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not overview_active and not busy and build_kind.is_empty()
 		plot_tools_button.text = "Select" if portrait and group_tools else ("Seeds" if portrait else ("Select plots" if group_tools else "Seeds"))
 		plot_tools_button.tooltip_text = "Select several plots to harvest, water or plant together" if group_tools else "Choose seeds for the next planting"
 	if is_instance_valid(seeds_button):
@@ -10053,7 +10057,7 @@ func _open_create_tray() -> void:
 	var header := HBoxContainer.new()
 	column.add_child(header)
 	var title := Label.new()
-	title.text = "Create"
+	title.text = "Studio"
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_size_override("font_size",24)
 	title.add_theme_color_override("font_color",Color("#203829"))
