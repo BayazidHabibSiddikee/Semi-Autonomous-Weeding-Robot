@@ -633,6 +633,7 @@ var project_detail_rush: Button
 var project_cancel_confirm := false
 var level_notice: PanelContainer
 var level_notice_label: Button
+var level_notice_picture: TextureRect
 var level_notice_ranks: Array[int] = []
 var level_notice_time := 0.0
 var level_notice_action: Button
@@ -3090,6 +3091,12 @@ func _create_level_notice() -> void:
 	hud.add_child(level_notice)
 	var row := HBoxContainer.new()
 	level_notice.add_child(row)
+	level_notice_picture = TextureRect.new()
+	level_notice_picture.custom_minimum_size = Vector2(48,40)
+	level_notice_picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	level_notice_picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	level_notice_picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(level_notice_picture)
 	level_notice_label = Button.new()
 	level_notice_label.flat = true
 	level_notice_label.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -3141,6 +3148,7 @@ func _queue_level_notice(ranks: Array[int]) -> void:
 	var next := _next_locked()
 	var land_ready: bool = next >= 0 and career.level() >= int(Career.PLOT_LEVELS[next])
 	var kind := _building_unlock(latest)
+	level_notice_picture.texture = (load("res://assets/build-%s.png" % kind) as Texture2D) if not kind.is_empty() else HUD_BUILD
 	if not kind.is_empty():
 		level_notice_label.text = "Level %d · %s" % [latest,Career.BUILDINGS[kind].name]
 	level_notice_action.text = _unlock_action_label(kind) if not kind.is_empty() else ("Find land" if land_ready else "Goals")
@@ -3205,6 +3213,27 @@ func _open_level_unlocks() -> void:
 		title.add_theme_font_size_override("font_size",22)
 		title.add_theme_color_override("font_color",Color("#203829"))
 		overlay_body.add_child(title)
+		for kind in Career.BUILDINGS:
+			var spec: Dictionary = Career.BUILDINGS[kind]
+			if int(spec.level) != rank:
+				continue
+			var card := PanelContainer.new()
+			card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
+			overlay_body.add_child(card)
+			var row := HBoxContainer.new()
+			card.add_child(row)
+			var picture := TextureRect.new()
+			picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+			picture.custom_minimum_size = Vector2(90,72)
+			picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			row.add_child(picture)
+			var details := VBoxContainer.new()
+			details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(details)
+			details.add_child(_catalog_label("%s · %d coins" % [str(spec.name),int(spec.cost)]))
+			details.add_child(_catalog_label(str(spec.effect)))
 		for unlock in _level_unlocks(rank):
 			overlay_body.add_child(_catalog_label("• " + unlock))
 	var latest: int = level_notice_ranks.back() if not level_notice_ranks.is_empty() else career.level()
@@ -3213,13 +3242,14 @@ func _open_level_unlocks() -> void:
 	var next := _next_locked()
 	var land_ready: bool = next >= 0 and career.level() >= int(Career.PLOT_LEVELS[next])
 	var kind := _building_unlock(latest)
-	var build := _button("Place %s" % Career.BUILDINGS[kind].name if not kind.is_empty() else ("Find next land" if land_ready else "Farm goals"))
+	var build := _button(_unlock_action_label(kind) if not kind.is_empty() else ("Find next land" if land_ready else "Farm goals"))
 	build.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	build.pressed.connect(func() -> void:
 		_close_workshop()
 		_use_level_notice(latest)
 	)
 	overlay_body.add_child(build)
+	build.grab_focus()
 
 func _create_project_notice() -> void:
 	project_notice = PanelContainer.new()
