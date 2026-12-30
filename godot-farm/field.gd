@@ -16842,7 +16842,7 @@ func _begin_rover_assembly() -> void:
 	_fill_workshop()
 
 ## Purchase the previewed parts together, then run the drive test.
-func _purchase_rover_kit() -> void:
+func _purchase_rover_kit(edit_layout: bool = false) -> void:
 	if not career.assembly.is_empty():
 		return
 	var note: String = career.starter_rover(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
@@ -16852,6 +16852,10 @@ func _purchase_rover_kit() -> void:
 		quick_kit_tools = false
 		quick_kit_extra_tools.clear()
 		career.save_game()
+		if edit_layout:
+			_open_selected_rover_editor(true)
+			_workshop_note("Kit assembled. Select a part to move it.")
+			return
 		if career.valid_program():
 			_close_workshop()
 			_start_drive()
@@ -17033,6 +17037,10 @@ func _fill_machine_hub() -> void:
 			"Harvest claw · collects ripe crops.",
 			"Seed hopper · plants affordable empty plots."]
 		studio_intro.add_child(_catalog_label(descriptions[quick_tool_choice]))
+		var preview_parts := career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
+		var preview_profile := career.rover_profile(preview_parts,career.controller)
+		var condition := "Overloaded" if bool(preview_profile.overloaded) else ("Unstable" if not bool(preview_profile.stable) else "Ready to assemble")
+		studio_intro.add_child(_catalog_label("%s · Load %.0f/%.0f kg · %.1f m/s²" % [condition,preview_profile.payload,preview_profile.capacity,preview_profile.acceleration]))
 		var style_name := "Custom"
 		if int(quick_part_choices.frame) == 0 and int(quick_part_choices.drive) == 0 and int(quick_part_choices.sensor) == 0:
 			style_name = "Light"
@@ -17074,6 +17082,12 @@ func _fill_machine_hub() -> void:
 		rover_name.focus_exited.connect(career.save_game)
 		workshop_controls.add_child(rover_name)
 		_add_kit_styles(workshop_controls)
+		var edit_cost := career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
+		var edit_kit := _button("Build & edit layout · %d coins" % edit_cost)
+		edit_kit.disabled = career.coins < edit_cost or bool(preview_profile.overloaded) or not bool(preview_profile.stable)
+		edit_kit.tooltip_text = "Assemble this kit, then move, change or add parts before testing."
+		edit_kit.pressed.connect(_purchase_rover_kit.bind(true))
+		workshop_controls.add_child(edit_kit)
 		if not quick_kit_options:
 			_add_kit_quick_parts(workshop_controls)
 		var options := _button("Hide advanced options" if quick_kit_options else "Behavior & extras")
@@ -18541,15 +18555,17 @@ func _restore_rover_picker_scroll(scroll: ScrollContainer, value: int, selected_
 	if is_instance_valid(selected_card):
 		selected_card.grab_focus()
 
-func _open_selected_rover_editor() -> void:
+func _open_selected_rover_editor(layout: bool = false) -> void:
 	quick_rover_picker = false
 	quick_hub = false
 	quick_notice = ""
 	guided_index = 0
 	quick_customizing = not career.assembly.is_empty()
-	quick_swap_mode = quick_customizing
+	quick_swap_mode = quick_customizing and not layout
 	quick_remove_mode = false
-	quick_move_mode = false
+	quick_move_mode = quick_customizing and layout
+	quick_move_target = false
+	quick_move_index = 0
 	quick_remove_index = 0
 	_fill_workshop()
 
