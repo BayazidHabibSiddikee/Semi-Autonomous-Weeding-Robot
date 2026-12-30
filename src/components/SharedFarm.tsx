@@ -39,7 +39,7 @@ import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
 import { buildingImpact, applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS, regionRates, canChooseRegion, careerStep, CAREER_STEPS,
   readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, tendQuote, roverCanWork, roverWorkQuote, farmExpenses, landUnits, matchesBlendRequest, blendRequestSale,
-  type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
+  type BlendRecipe, type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
 const button = 'min-h-11 rounded-xl bg-[#e5e9d6] px-4 py-2 font-bold text-[#203829] disabled:opacity-45';
 const primary = button + ' !bg-[#edc45e]';
@@ -784,6 +784,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [sheet,setSheet]=useState<'build'|'target'|'workshop'|'customize'|'rover'|'library'|'program'|'blends'|'products'|'market'|'studio'|'seeds'|'path'|'office'|'region'|'guide'|'menu'|null>(null);
   const [buildTarget,setBuildTarget]=useState<BuildingKind>('workshop');
   const [editingPlan,setEditingPlan]=useState<BuildPlan|null>(null);
+  const [editingProduct,setEditingProduct]=useState<BlendRecipe|null>(null);
+  useEffect(()=>{if(sheet!=='blends') setEditingProduct(null);},[sheet]);
   const [unlockPrompt,setUnlockPrompt]=useState<BuildingKind|null>(null);
   const [roverSource,setRoverSource]=useState<{id:number;copy:boolean}|null>(null);
   const [programId,setProgramId]=useState<number|undefined>();
@@ -1898,8 +1900,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));}}
           onProducts={()=>setSheet('blends')} onRovers={openRover} onRepeat={()=>
             !!c.blend_mix && !!c.blend_name && act({type:'blendQueue',name:c.blend_name,mix:c.blend_mix,
-              pack:c.blend_pack,label:c.blend_label,process:c.blend_process})}/>}
+              pack:c.blend_pack,label:c.blend_label,process:c.blend_process})}
+          onProduce={recipe=>act({type:'blendQueue',...recipe})}
+          onEditProduct={recipe=>{setEditingProduct(recipe);setSheet('blends');}}/>}
         {(sheet==='market' || sheet==='blends' || sheet==='products') && <FarmMarket key={sheet} career={view} disabled={save.conflict || !save.available}
+          initialRecipe={sheet==='blends'?editingProduct??undefined:undefined}
           initialSection={sheet==='blends'?'workshop':sheet==='products'?'products':undefined} onAction={act}
           onDone={()=>{setSheet(null);setNotice('');}}
           onSeeds={()=>{setNotice('');setSheet('seeds');}}

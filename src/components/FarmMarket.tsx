@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BUILDINGS, blendSettlement, blendStockSettlement, blendRequestSale, matchesBlendRequest, buildingLevel, CROPS, level, type FarmAction, type FarmCareer } from '../game/sharedFarm';
+import { BUILDINGS, blendSettlement, blendStockSettlement, blendRequestSale, matchesBlendRequest, buildingLevel, CROPS, level, type BlendRecipe, type FarmAction, type FarmCareer } from '../game/sharedFarm';
 import CropMarket from './CropMarket';
 import CropOrders from './CropOrders';
 import BlendWorkshop from './BlendWorkshop';
@@ -12,8 +12,8 @@ import { useFarmText } from '../i18n/farmText';
 const tab='min-h-11 flex-1 rounded-xl bg-[#e5e9d6] px-2 font-bold text-[#203829]';
 type Section='crops'|'products'|'workshop';
 
-export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,onDone,onSeeds,initialSection}: {
-  career:FarmCareer;disabled:boolean;onAction:(action:FarmAction)=>boolean;onBuildWorkshop:()=>void;onDone?:()=>void;onSeeds?:()=>void;initialSection?:Section;
+export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,onDone,onSeeds,initialSection,initialRecipe}: {
+  career:FarmCareer;disabled:boolean;onAction:(action:FarmAction)=>boolean;onBuildWorkshop:()=>void;onDone?:()=>void;onSeeds?:()=>void;initialSection?:Section;initialRecipe?:BlendRecipe;
 }) {
   const ft=useFarmText();
   const lots=career.blend_lots??[], workshop=buildingLevel(career,'workshop')>0;
@@ -53,7 +53,7 @@ export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,onD
       <button className={tab} onClick={()=>setSection('workshop')}>{ft('Make a product')}</button>
     </>}
     {section==='workshop' && (workshop ? <>
-      <BlendWorkshop career={career} disabled={disabled} onAction={onAction} quickStart showOrders={studio} onDone={onDone} onMade={studio?undefined:()=>setSection('products')}/>
+      <BlendWorkshop career={career} disabled={disabled} onAction={onAction} quickStart initialRecipe={initialRecipe} showOrders={studio} onDone={onDone} onMade={studio?undefined:()=>setSection('products')}/>
       {!studio && <ProductionOrders career={career} disabled={disabled} onAction={onAction}/>}
     </> : <div className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
       <h3 className="text-xl font-black">{ft('Produce workshop')}</h3>

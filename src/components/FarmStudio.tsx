@@ -1,15 +1,17 @@
 import { useState } from 'react';
-import { BUILDINGS, blendQuote, buildingLevel, level, type FarmCareer } from '../game/sharedFarm';
+import { BUILDINGS, CROPS, blendQuote, buildingLevel, level, type BlendRecipe, type FarmCareer } from '../game/sharedFarm';
 import { useFarmText } from '../i18n/farmText';
 import BlendPreview from './BlendPreview';
 
 /** One entry point for player made goods and machines. */
-export default function FarmStudio({career,onProducts,onWorkshop,onBuilding,onProgress,onRovers,onRepeat,disabled}: {
+export default function FarmStudio({career,onProducts,onWorkshop,onBuilding,onProgress,onRovers,onRepeat,onProduce,onEditProduct,disabled}: {
   career:FarmCareer;onProducts:()=>void;onWorkshop:()=>void;onBuilding:(slot:number)=>void;onProgress:()=>void;
-  onRovers:()=>void;onRepeat:()=>boolean;disabled:boolean;
+  onRovers:()=>void;onRepeat:()=>boolean;onProduce:(recipe:BlendRecipe)=>boolean;onEditProduct:(recipe:BlendRecipe)=>void;disabled:boolean;
 }) {
   const ft=useFarmText();
   const [repeated,setRepeated]=useState(false);
+  const [produced,setProduced]=useState('');
+  const [allProducts,setAllProducts]=useState(false);
   const workshop=buildingLevel(career,'workshop')>0;
   const pending=career.buildings.find(b=>b.kind==='workshop' && b.level===0 && (b.days_left??0)>0);
   const designs=career.designs.filter(d=>d.assembly.length>0).length;
@@ -28,7 +30,36 @@ export default function FarmStudio({career,onProducts,onWorkshop,onBuilding,onPr
           level(career)<required?`Unlocks at level ${required}`:`${BUILDINGS.workshop.cost} coins · Make crop blends.`)}</span></span>
       <span aria-hidden="true" className="text-xl">›</span>
     </button>
-    {workshop && career.first_blend_started && <section className="grid gap-2 rounded-2xl bg-[#e0e8c8] p-3">
+    {workshop && !!career.blend_recipes?.length && <section className="grid gap-2 rounded-2xl bg-[#e0e8c8] p-3" aria-label={ft('My products')}>
+      <h3 className="text-lg font-black">{ft('My products')}</h3>
+      {(allProducts?career.blend_recipes:career.blend_recipes.slice(-3)).map(recipe=>{
+        const quote=blendQuote(career,recipe.mix,recipe.pack,recipe.process);
+        const reason=!quote?.available?ft('Harvest the required crops'):
+          career.coins<quote.fee?ft('More processing coins needed'):
+          (career.blend_jobs?.length??0)>=3?ft('Collect a production order first'):'';
+        return <article key={recipe.name} className="flex flex-wrap items-center gap-2 rounded-xl bg-[#f5f0dc] p-2">
+          <BlendPreview mix={recipe.mix} pack={recipe.pack} label={recipe.label} name={recipe.name} className="h-16 w-12 shrink-0"/>
+          <div className="min-w-0 flex-1">
+            <h4 className="font-black">{recipe.name}</h4>
+            <p className="text-xs">{recipe.mix.map((n,i)=>n?`${n} ${ft(CROPS[i])}`:'').filter(Boolean).join(' · ')}</p>
+            {quote && <p className="text-xs">{ft('Sale')} · {quote.net} {ft('coins')}</p>}
+            {reason && <p className="text-xs font-bold">{reason}</p>}
+          </div>
+          <button type="button" disabled={disabled || !!reason} className="min-h-11 rounded-xl bg-[#edc45e] px-3 font-bold disabled:opacity-45"
+            onClick={()=>{if(onProduce(recipe)) setProduced(recipe.name);}}>
+            {ft('Produce')}{quote && <> · {quote.fee} {ft('coins')}</>}
+          </button>
+          <button type="button" className="min-h-11 rounded-xl bg-[#e5e9d6] px-3 font-bold"
+            onClick={()=>onEditProduct(recipe)}>{ft('Edit')}</button>
+        </article>;
+      })}
+      {career.blend_recipes.length>3 && <button type="button" className="min-h-11 rounded-xl bg-[#f5f0dc] px-3 font-bold"
+        aria-expanded={allProducts} onClick={()=>setAllProducts(v=>!v)}>
+        {ft(allProducts?'Show fewer':'All products')} · {career.blend_recipes.length}
+      </button>}
+      {produced && <p role="status" className="text-sm font-bold">{produced} · {ft('Production started')}</p>}
+    </section>}
+    {workshop && career.first_blend_started && !career.blend_recipes?.length && <section className="grid gap-2 rounded-2xl bg-[#e0e8c8] p-3">
       <h3 className="font-black">{ft('Last product')} · {career.blend_name}</h3>
       <button type="button" disabled={!canRepeat} className="min-h-11 rounded-xl bg-[#edc45e] px-3 font-bold disabled:opacity-45"
         onClick={()=>{if(onRepeat()) setRepeated(true);}}>

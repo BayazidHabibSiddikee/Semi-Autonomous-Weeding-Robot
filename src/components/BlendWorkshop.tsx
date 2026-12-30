@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { blendAvailable, blendDemand, blendQuote, blendSettlement, blendBatchSeconds, matchesBlendRequest, blendRequestSale, suggestBlend, requestedBlend, CROPS, type BlendPack, type BlendProcess, type FarmAction, type FarmCareer } from '../game/sharedFarm';
+import { blendAvailable, blendDemand, blendQuote, blendSettlement, blendBatchSeconds, matchesBlendRequest, blendRequestSale, suggestBlend, requestedBlend, CROPS, type BlendPack, type BlendProcess, type BlendRecipe, type FarmAction, type FarmCareer } from '../game/sharedFarm';
 import BlendPreview from './BlendPreview';
 import BlendBuyerRequest from './BlendBuyerRequest';
 import ProductionOrders from './ProductionOrders';
@@ -59,15 +59,17 @@ function quickChoices(career:FarmCareer) {
   return choices.sort((a,b)=>b.score-a.score).slice(0,3);
 }
 
-export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,quickStart=false,showOrders=false}: {career:FarmCareer;disabled:boolean;onAction:(a:FarmAction)=>boolean;onMade?:()=>void;onDone?:()=>void;quickStart?:boolean;showOrders?:boolean}) {
+export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,initialRecipe,quickStart=false,showOrders=false}: {career:FarmCareer;disabled:boolean;onAction:(a:FarmAction)=>boolean;onMade?:()=>void;onDone?:()=>void;initialRecipe?:BlendRecipe;quickStart?:boolean;showOrders?:boolean}) {
   const ft=useFarmText();
-  const [starter]=useState(()=>quickStart?quickRecipe(career):null);
+  const [starter]=useState(()=>initialRecipe?{...initialRecipe,mix:[...initialRecipe.mix],
+    pack:initialRecipe.pack??'standard',label:cleanBlendLabel(initialRecipe.label),process:initialRecipe.process??'fresh'}:
+    quickStart?quickRecipe(career):null);
   const [page,setPage]=useState<Page>('make');
   const [step,setStep]=useState<Step>(starter?'edit':'choose');
   const [mixExpanded,setMixExpanded]=useState(false);
   const [customizing,setCustomizing]=useState(false);
   const [name,setName]=useState(starter?.name ?? career.blend_name ?? 'Farm blend');
-  const [nameEdited,setNameEdited]=useState(false);
+  const [nameEdited,setNameEdited]=useState(!!initialRecipe);
   const [mix,setMix]=useState<number[]>(()=>starter?.mix ?? (career.blend_mix?.length===3 ? [...career.blend_mix] : [1,1,0]));
   const [count,setCount]=useState(1);
   const [pack,setPack]=useState<BlendPack>(starter?.pack ?? (career.blend_pack==='branded'?'branded':'standard'));
@@ -322,6 +324,10 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
           if(onAction({type:'blendRecipe',name,mix,pack,label,process})) setNotice('Recipe saved.');
         }}>{ft(namedRecipe && !sameRecipe?'Replace saved recipe':'Save this mix')}</button>
       </details>
+      {initialRecipe && <button type="button" className={control} disabled={disabled || !quote || !name.trim() || sameRecipe}
+        onClick={()=>{if(onAction({type:'blendRecipe',name,mix,pack,label,process})) setNotice(ft('Recipe saved.'));}}>
+        {ft(namedRecipe?'Update saved recipe':'Save as new recipe')}
+      </button>}
       <button className={control} onClick={()=>setStep('choose')}>{ft('Choose another mix')}</button>
       <div className="sticky bottom-0 z-10 grid gap-1 rounded-xl border border-[#a9bd83] bg-[#f5f0dc] p-2 shadow-md">
         {quote && <p className="text-sm font-bold">{ft('Sale payout per batch')} · {ft(`${quote.net} coins`)}</p>}

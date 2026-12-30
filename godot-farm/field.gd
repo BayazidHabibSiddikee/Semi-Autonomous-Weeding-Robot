@@ -19017,6 +19017,8 @@ func _fill_studio_landing() -> void:
 				action_button.text = "Farm goals · Lv %d" % int(Career.BUILDINGS.workshop.level)
 			elif action_button.text.begins_with("Preview workshop"):
 				action_button.text = "Preview workshop"
+	if career.has_building("workshop") and not career.blend_recipes.is_empty():
+		_add_studio_product_shelf()
 	var more := _button("Less" if studio_more else "More studio tools")
 	more.pressed.connect(func() -> void:
 		studio_more = not studio_more
@@ -19031,6 +19033,74 @@ func _fill_studio_landing() -> void:
 			_open_buyer_contracts()
 		)
 		workshop_controls.add_child(buyers)
+
+## Show the player's named products at the studio entrance.
+func _add_studio_product_shelf() -> void:
+	workshop_controls.add_child(_catalog_label("My products"))
+	var station := career.production_workshop(selected_building_slot)
+	var first := maxi(0,career.blend_recipes.size()-3)
+	for index in range(first,career.blend_recipes.size()):
+		var recipe: Dictionary = career.blend_recipes[index]
+		var pack := "branded" if recipe.get("pack","") == "branded" else "standard"
+		var process := career.clean_blend_process(recipe.get("process","fresh"))
+		var quote: Dictionary = career.blend_quote(recipe.mix,pack,process,station)
+		var row := HBoxContainer.new()
+		workshop_controls.add_child(row)
+		row.add_child(_blend_jar(recipe.mix,pack,str(recipe.get("label","forest")),str(recipe.name),process,0.8))
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(info)
+		info.add_child(_catalog_label(str(recipe.name)))
+		var ready := not quote.is_empty() and bool(quote.get("available",false))
+		if not quote.is_empty():
+			info.add_child(_catalog_label("Sale ~%d coins" % int(quote.sale.net)))
+		var produce := _button("Produce · %d coins" % int(quote.get("fee",0)))
+		produce.disabled = not ready or career.coins < int(quote.get("fee",0)) or career.workshop_job_count(station) >= 3
+		if not ready:
+			info.add_child(_catalog_label("Harvest the required crops"))
+		elif career.coins < int(quote.get("fee",0)):
+			info.add_child(_catalog_label("More processing coins needed"))
+		elif career.workshop_job_count(station) >= 3:
+			info.add_child(_catalog_label("Collect a production order first"))
+		produce.pressed.connect(func() -> void:
+			var previous := career.blend_jobs.size()
+			var note: String = career.make_blend(str(recipe.name),recipe.mix,pack,str(recipe.get("label","forest")),false,true,process,station)
+			career.save_game()
+			_refresh(note)
+			if career.blend_jobs.size() > previous:
+				_close_workshop()
+				_open_blend_workshop(true)
+				if blend_panel_open:
+					blend_batches_open = true
+					_fill_blend_workshop()
+		)
+		info.add_child(produce)
+		var edit := _button("Edit product")
+		edit.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_blend_workshop(true)
+			if not blend_panel_open:
+				return
+			blend_draft_name = str(recipe.name)
+			blend_name_custom = true
+			blend_draft_mix = recipe.mix.duplicate()
+			blend_draft_pack = pack
+			blend_draft_process = process
+			blend_process_custom = true
+			blend_draft_label = career.clean_blend_label(recipe.get("label","forest"))
+			_fill_blend_workshop()
+		)
+		info.add_child(edit)
+	if career.blend_recipes.size() > 3:
+		var all := _button("All products · %d" % career.blend_recipes.size())
+		all.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_blend_workshop(true)
+			if blend_panel_open:
+				blend_library_open = true
+				_fill_blend_workshop()
+		)
+		workshop_controls.add_child(all)
 
 ## Begin the guided build using the chosen job and part choices.
 func _choose_suggested_rover_job() -> void:
