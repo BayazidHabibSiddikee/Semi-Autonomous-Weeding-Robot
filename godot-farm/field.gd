@@ -197,6 +197,7 @@ var building_tools_row: HFlowContainer
 var building_fittings_button: Button
 var building_tools_open := false
 var building_copy_button: Button
+var building_copy_quick: Button
 var building_move_button: Button
 var layout_editing := false
 var layout_history: Array = []
@@ -2387,6 +2388,11 @@ func _create_hud() -> void:
 				_open_build_customization(selected_building_slot)
 	)
 	buttons.add_child(building_design_button)
+	building_copy_quick = _button("Copy")
+	building_copy_quick.hide()
+	building_copy_quick.tooltip_text = "Preview a level 1 copy with the same fittings and paint"
+	building_copy_quick.pressed.connect(_copy_selected_building)
+	buttons.add_child(building_copy_quick)
 	building_manage_button = _button("Options")
 	building_manage_button.tooltip_text = "Move, upgrade, copy or sell this building. Drag the selected building to move it."
 	building_manage_button.visible = false
@@ -2611,28 +2617,36 @@ func _move_selected_building() -> void:
 	if index >= 0:
 		_start_placement(str(career.buildings[index].kind),true,selected_building_slot)
 
+## Quote and locate a copy without charging or starting construction.
+func _building_copy_info(slot: int) -> Dictionary:
+	var index := career.slot_building(slot)
+	var free_slot := _first_free_build_slot()
+	if index < 0 or free_slot < 0:
+		return {}
+	var building: Dictionary = career.buildings[index]
+	if int(building.get("days_left",0)) > 0 or int(building.level) < 1:
+		return {}
+	var cost: int = career.building_quote(str(building.kind),career.building_modules(building))
+	var rotation := int(building.rotation)
+	var point: Vector2 = career.available_yard_position(career.building_position(slot),rotation)
+	return {"available":career.coins >= cost and career.builders_available() > 0 and career.yard_position_valid(point,rotation),
+		"cost":cost,"point":point,"slot":free_slot}
+
 func _copy_selected_building() -> void:
 	if selected_building_slot < 0 or driving or farm_working or is_instance_valid(overlay):
 		return
+	var info := _building_copy_info(selected_building_slot)
+	if not bool(info.get("available",false)):
+		return
 	var index := career.slot_building(selected_building_slot)
-	var slot := _first_free_build_slot()
-	if index < 0 or slot < 0 or career.builders_available() == 0:
-		return
 	var building: Dictionary = career.buildings[index]
-	if int(building.get("days_left",0)) > 0 or int(building.level) < 1:
-		return
 	var kind := str(building.kind)
 	var modules: Array = career.building_modules(building)
 	var rotation := int(building.rotation)
-	if career.coins < career.building_quote(kind,modules):
-		return
-	var point: Vector2 = career.available_yard_position(career.building_position(selected_building_slot),rotation)
-	if not career.yard_position_valid(point,rotation):
-		return
 	var title := str(building.get("name",""))
 	var plan := {"kind":kind,"modules":modules,"paint":str(building.get("paint","original")),
 		"rotation":rotation,"name":title.left(25) + " copy" if not title.is_empty() else ""}
-	_start_placement(kind,false,-1,slot,plan,point,false,false)
+	_start_placement(kind,false,-1,int(info.slot),plan,info.point,false,false)
 
 func _update_building_tools() -> void:
 	if not is_instance_valid(building_tools_row):
@@ -5812,6 +5826,8 @@ func _update_hud_subject() -> void:
 
 func _update_hud(note: String = "") -> void:
 	plot_caption_dirty = true
+	if is_instance_valid(building_copy_quick):
+		building_copy_quick.hide()
 	_update_hud_subject()
 	if not note.is_empty():
 		hud_notice_text = note
@@ -6091,6 +6107,11 @@ func _update_hud(note: String = "") -> void:
 					action.text = "Customize building"
 			if not pending and current > 0 and not action.text.begins_with("Customize"):
 				building_design_button.show()
+			if not pending and current > 0 and not building_tools_open and not busy and career.builders_available() > 0:
+				var copy_info := _building_copy_info(selected_building_slot)
+				if bool(copy_info.get("available",false)):
+					building_copy_quick.text = "Copy · %d" % int(copy_info.cost)
+					building_copy_quick.show()
 			if not pending and current > 0 and current < 3 and career.level() >= current+2 and not action.text.begins_with("Upgrade"):
 				var cost := career.upgrade_cost(kind,selected_building_slot)
 				building_upgrade_button.text = "Upgrade info" if career.level() < current+2 else "Upgrade · %d" % cost

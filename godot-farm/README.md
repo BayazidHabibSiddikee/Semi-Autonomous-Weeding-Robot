@@ -93,6 +93,8 @@ sheds add one crate per harvested plot. Silo bonuses stack up to 50%.
 Tap a completed building and choose **Customize** to preview parts and paint
 on the farm. **Apply changes** charges or refunds the quoted amount; closing
 the editor discards the draft. Save a draft as a named plan to reuse it.
+When coins, space and a builder are available, **Copy** opens a placement
+preview with the same fittings and paint. Copies start at building level 1.
 Stations offer solar panels or water tanks, sheds offer conveyors or sorters,
 and silos offer drying fans or solar panels. Parts change upkeep, harvest
 yield or crop sale value. Each building can carry both of its available parts.
