@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Box, Cpu, RotateCcw, Save, Trash2, CircleDot, Battery, Camera, CircuitBoard } from 'lucide-react';
 import BuildAssemblyPreview from './BuildAssemblyPreview';
-import { buildReadiness } from '../game/buildReadiness';
+import { buildReadiness, type BuildMission } from '../game/buildReadiness';
+import { computeEffectiveEnvironment } from '../game/farmCareerCatalog';
 import { suggestBuildCell, suggestGuidedStep } from '../game/roverBuildPlacement';
 import { careerEconomyStore } from '../services/careerEconomyService';
 import { canSnapAtCell, createStarterSnapGridBlocks, solveSnapGridEngineering, getSnapGridPartMinStage, SNAP_GRID_PART_CATALOG, type SnapGridBlock, type SnapGridPartId } from '../game/snapGridBuilderEngine';
@@ -22,6 +23,7 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
  const [remove,setRemove]=useState(false);
  const [moreParts,setMoreParts]=useState(false);
  const [manual,setManual]=useState(false);
+ const [mission,setMission]=useState<BuildMission>('harvest');
  const [guideUnlock,setGuideUnlock]=useState(false);
  const [buying,setBuying]=useState(false);
  const [layer,setLayer]=useState(1);
@@ -39,9 +41,12 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
  const unlocked=snap.career.unlockedParts.includes(part);
  const selectedSpec=SNAP_GRID_PART_CATALOG[part];
  const requiredStage=getSnapGridPartMinStage(part);
- const checks=useMemo(()=>buildReadiness(blocks,solveSnapGridEngineering(blocks),snap.career.unlockedParts,'harvest'),[blocks,snap.career.unlockedParts]);
+ const environment=useMemo(()=>computeEffectiveEnvironment(snap.career.activeRegion,snap.career.activeSeason,snap.career.activeHazard),
+  [snap.career.activeRegion,snap.career.activeSeason,snap.career.activeHazard]);
+ const checks=useMemo(()=>buildReadiness(blocks,solveSnapGridEngineering(blocks,environment),snap.career.unlockedParts,mission),
+  [blocks,environment,snap.career.unlockedParts,mission]);
  const nextCheck=checks.find(check=>!check.passed);
- const guideStep=useMemo(()=>nextCheck ? suggestGuidedStep(blocks) : null,[blocks,!!nextCheck]);
+ const guideStep=useMemo(()=>nextCheck ? suggestGuidedStep(blocks,mission) : null,[blocks,mission,!!nextCheck]);
  const suggestedId=guideStep?.part ?? nextCheck?.partId;
  const suggestedPart=[...parts,...expandedParts].find(item=>item.id===suggestedId);
  const suggestedCell=useMemo(()=>guideStep?.cell ?? (suggestedId ? suggestBuildCell(blocks,suggestedId) : null),[blocks,guideStep,suggestedId]);
@@ -113,6 +118,14 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
     <button aria-pressed={!manual} onClick={()=>{setManual(false);setGuideUnlock(false);}} className={`rounded-xl px-3 py-2 font-bold ${!manual?'bg-[#28743b] text-white':'bg-white'}`}>Guided</button>
     <button aria-pressed={manual} onClick={()=>{setManual(true);setGuideUnlock(false);}} className={`rounded-xl px-3 py-2 font-bold ${manual?'bg-[#28743b] text-white':'bg-white'}`}>Place manually</button>
    </div>
+   <fieldset className="mb-3 flex flex-wrap gap-2" aria-label="Rover job">
+    <legend className="mb-1 text-sm font-bold">What should your rover do?</legend>
+    {(['harvest','patrol'] as const).map(job=><button key={job} type="button" aria-pressed={mission===job}
+      onClick={()=>{setMission(job);setGuideUnlock(false);}}
+      className={`min-h-11 rounded-xl px-4 py-2 font-bold ${mission===job?'bg-[#28743b] text-white':'bg-white'}`}>
+      {job==='harvest'?'Harvest':'Patrol'}
+    </button>)}
+   </fieldset>
    <BuildAssemblyPreview blocks={blocks}
     next={!manual && suggestedPart && snap.career.unlockedParts.includes(suggestedPart.id) ? suggestedCell : null}
     nextPart={suggestedPart?.id}/>

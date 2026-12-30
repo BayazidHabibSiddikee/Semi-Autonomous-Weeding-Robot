@@ -1,4 +1,5 @@
 import { canSnapAtCell, type SnapGridBlock, type SnapGridPartId } from './snapGridBuilderEngine';
+import type { BuildMission } from './buildReadiness';
 
 export type BuildCell = { x: number; y: number; z: number };
 
@@ -13,12 +14,14 @@ const guideLayout: {part: SnapGridPartId; cell: BuildCell}[] = [
   {part:'laser_zapper_head',cell:{x:0,y:0,z:1}},
 ];
 
-export function suggestGuidedStep(blocks: SnapGridBlock[]): {part: SnapGridPartId; cell: BuildCell} | null {
+export function suggestGuidedStep(blocks: SnapGridBlock[], mission: BuildMission = 'harvest'): {part: SnapGridPartId; cell: BuildCell} | null {
+  const layout = guideLayout.map(step => step.part === 'laser_zapper_head' && mission === 'patrol'
+    ? { ...step, part: 'deterrent_horn_beacon' as const } : step);
   // Preserve custom layouts; use the general socket suggestion once a player
   // has departed from the suggested layout.
-  if (blocks.some(b=>b.partId!=='chassis_core_hub' && !guideLayout.some(s=>
+  if (blocks.some(b=>b.partId!=='chassis_core_hub' && !layout.some(s=>
     s.part===b.partId && s.cell.x===b.gx && s.cell.y===b.gy && s.cell.z===b.gz))) return null;
-  for (const step of guideLayout) {
+  for (const step of layout) {
     const {x,y,z}=step.cell;
     if (blocks.some(b=>b.gx===x && b.gy===y && b.gz===z && b.partId===step.part)) continue;
     if (canSnapAtCell(blocks,x,y,z).ok) return step;
@@ -46,7 +49,7 @@ export function suggestBuildCell(blocks: SnapGridBlock[], part: SnapGridPartId):
       if (wheels.some(b => b.gx === -x && b.gz === z && b.gy === y)) score += 10;
     } else if (part.startsWith('battery_')) {
       score -= y * 5;
-    } else if (part === 'laser_zapper_head') {
+    } else if (part === 'laser_zapper_head' || part === 'deterrent_horn_beacon') {
       score += z * 3 - y * 2;
     }
     if (score > bestScore) { bestScore = score; best = { x, y, z }; }
