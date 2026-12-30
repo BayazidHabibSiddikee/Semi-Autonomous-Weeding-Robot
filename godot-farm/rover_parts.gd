@@ -31,12 +31,13 @@ static func _init_finishes() -> void:
 	var steel_rough := float(response.get("steel_roughness",42))/100.0
 	var steel_metal := float(response.get("steel_metal",75))/100.0
 	finishes = {
-		"wood":Models.material(Color("#a77a47"),0.88),
+		# Use the same grain as the farm buildings, including on wooden frames.
+		"wood":Models.surface(Models.material(Color.WHITE,0.88),"timber-albedo.png","wood-normal.png",0.55),
 		"steel":_equipment_surface(Models.material(Color("#82949a"),steel_rough,steel_metal),"metal",0.32),
 		"dark":Models.material(Color("#38464a"),0.63,0.48),
 		"rubber":_equipment_surface(Models.material(Color("#282c29"),float(response.get("rubber_roughness",97))/100.0),"rubber",0.7),
 		"tread":_equipment_surface(Models.material(Color("#343b34"),float(response.get("tread_roughness",94))/100.0),"rubber",0.7),
-		"brass":Models.material(Color("#d2a451"),0.46,0.65),
+		"brass":_equipment_surface(Models.material(Color("#d2a451"),0.46,0.65),"metal",0.22),
 		"glass":Models.material(Color("#214e60"),0.19,0.45),
 		"blue":Models.material(Color("#348b9a"),0.49,0.48),
 		"amber":Models.material(Color("#d29a38"),0.51,0.45),
