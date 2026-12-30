@@ -14149,6 +14149,17 @@ func _refresh_build_plan_editor(focus_id: String = "") -> void:
 	_add_build_fittings(model,plan_draft)
 	model.rotation.y = int(plan_draft.rotation)*PI/2.0
 	plan_preview_root.add_child(model)
+	if is_instance_valid(plan_world_preview) and plan_edit_position is Vector2:
+		var neighbor := career.yard_link_neighbor(kind,plan_edit_position)
+		if neighbor >= 0:
+			var destination: Vector3 = _yard_world(career.building_position(neighbor)) - _yard_world(plan_edit_position)
+			var length := destination.length()
+			if length > 0.01:
+				var route := Node3D.new()
+				plan_world_preview.add_child(route)
+				route.position = destination * 0.5 + Vector3.UP * 0.08
+				route.rotation.y = atan2(destination.x,destination.z)
+				Models.box(route,Vector3(0.09,0.025,length),Vector3.ZERO,Models.material(Color("#a5d76f"),0.8))
 	if is_instance_valid(plan_preview_view):
 		plan_preview_view.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_clear(plan_edit_controls)
@@ -14180,6 +14191,7 @@ func _refresh_build_plan_editor(focus_id: String = "") -> void:
 	type_row.add_child(turn)
 	if plan_type_open:
 		_fill_plan_types(kind)
+	_add_plan_route_controls(kind)
 	var impact := _catalog_label(career.building_design_impact(kind,modules))
 	impact.add_theme_color_override("font_color",Color("#315639"))
 	plan_edit_controls.add_child(impact)
@@ -14213,6 +14225,41 @@ func _refresh_build_plan_editor(focus_id: String = "") -> void:
 		var focused := plan_edit_controls.find_child(focus_id,true,false) as Button
 		if focused != null and not focused.disabled:
 			focused.grab_focus()
+
+## Show the same route rule used by production and field service. Moving the
+## free preview never places a building or spends coins.
+func _add_plan_route_controls(kind: String) -> void:
+	if not is_instance_valid(plan_world_preview) or not plan_edit_position is Vector2:
+		return
+	var partner := career.yard_link_partner(kind)
+	if partner.is_empty():
+		return
+	var neighbor := career.yard_link_neighbor(kind,plan_edit_position)
+	var benefit := "1 coin per crate" if kind in ["workshop","silo"] else "up to 1 coin per day"
+	var title := str(Career.BUILDINGS[partner].name)
+	if neighbor >= 0:
+		var linked := _catalog_label("Linked to %s · route saves %s" % [title,benefit])
+		linked.add_theme_color_override("font_color",Color("#315639"))
+		plan_edit_controls.add_child(linked)
+		return
+	var row := HBoxContainer.new()
+	plan_edit_controls.add_child(row)
+	var explanation := _catalog_label("Near %s: save %s" % [title,benefit])
+	explanation.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(explanation)
+	var find := _button("Find link spot")
+	_compact_button(find)
+	find.pressed.connect(func() -> void:
+		var spot: Variant = career.linked_yard_position(kind,int(plan_draft.rotation),-1,plan_edit_position)
+		if not spot is Vector2:
+			plan_edit_status.text = "No free linked spot. Finish a partner building or free space in the yard."
+			return
+		plan_edit_position = spot
+		plan_world_preview.position = _yard_world(spot)
+		_layout_plan_world_preview()
+		_refresh_build_plan_editor()
+	)
+	row.add_child(find)
 
 func _fill_plan_types(kind: String) -> void:
 	plan_edit_controls.add_child(_catalog_label("Building type"))
