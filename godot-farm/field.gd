@@ -21983,7 +21983,7 @@ func _show_drive_report(distance: float, success: bool, reading: String) -> void
 	overlay_body.add_child(result)
 	overlay_body.add_child(_catalog_label("Distance · %.1f / 2 m minimum" % distance))
 	overlay_body.add_child(_catalog_label("Target detected" if detected else "Target not detected"))
-	if not reading.is_empty():
+	if not reading.is_empty() and reading != "Target detected":
 		overlay_body.add_child(_catalog_label(reading))
 	var overloaded := not drive_profile.is_empty() and bool(drive_profile.overloaded)
 	var unstable := not drive_profile.is_empty() and not bool(drive_profile.stable)
@@ -21999,6 +21999,26 @@ func _show_drive_report(distance: float, success: bool, reading: String) -> void
 	if drive_for_contract:
 		var gap: String = career.contract_fit(quick_contract_id)
 		overlay_body.add_child(_catalog_label("Buyer: " + (gap if not gap.is_empty() else "Design meets the job requirements.")))
+		if success and gap.is_empty() and career.can_deploy():
+			var quote: Dictionary = career.contract_quote(quick_contract_id)
+			if not quote.is_empty():
+				overlay_body.add_child(_catalog_label("Produce %s · cost %d · sale %d · profit %d coins" % [
+					career.design_name(career.active_design_id),int(quote.cost),int(quote.price),int(quote.price)-int(quote.cost)]))
+				var accept := _button("Accept buyer job · %d coins" % int(quote.cost))
+				accept.disabled = not career.production_order.is_empty() or career.coins < int(quote.cost)
+				accept.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+				accept.pressed.connect(func() -> void:
+					var note: String = career.order_production(quick_contract_id)
+					career.save_game()
+					drive_for_contract = false
+					_close_workshop()
+					_refresh(note)
+				)
+				overlay_body.add_child(accept)
+				if not career.production_order.is_empty():
+					overlay_body.add_child(_catalog_label("Collect the current production order first."))
+				elif career.coins < int(quote.cost):
+					overlay_body.add_child(_catalog_label("Need %d more coins to produce." % (int(quote.cost)-career.coins)))
 	# A drive can pass without a work tool. Guide the player to the missing
 	# part before asking them to test the changed design again.
 	var needs_tool := false
@@ -22104,8 +22124,6 @@ func _show_drive_report(distance: float, success: bool, reading: String) -> void
 	if needs_tool:
 		return
 	var workshop_link := _button("Return to buyer" if drive_for_contract else "Edit rover")
-	if success and drive_for_contract:
-		workshop_link.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	workshop_link.pressed.connect(func() -> void:
 		var resume_buyer := drive_for_contract
 		drive_for_contract = false
