@@ -470,6 +470,7 @@ var custom_slot := -1
 var plan_edit_index := -1
 var plan_edit_target := -1
 var plan_edit_position: Variant = null
+var plan_return_to_tray := false
 var plan_draft: Dictionary = {}
 var plan_advanced := false
 var plan_type_open := false
@@ -8266,7 +8267,7 @@ func _draw_building_ground_wear() -> void:
 ## Go straight to a clear patch of the yard so building starts on the farm.
 ## The full catalog remains available when Build is pressed again.
 ## The build tray keeps the farm visible and opens placement in one tap.
-func _open_build_hub() -> void:
+func _open_build_hub(designs: bool = false) -> void:
 	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay) or is_instance_valid(build_tray):
 		return
 	if selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots():
@@ -8289,23 +8290,26 @@ func _open_build_hub() -> void:
 	panel.offset_left = 14
 	panel.offset_right = -14
 	panel.offset_bottom = -12
-	panel.offset_top = -480 if portrait else -310
+	if designs:
+		panel.offset_top = (-235 if career.build_plans.is_empty() else (-340 if career.build_plans.size() <= 2 else -480)) if portrait else -310
+	else:
+		panel.offset_top = -480 if portrait else -310
 	build_tray.add_child(panel)
 	var column := VBoxContainer.new()
 	panel.add_child(column)
 	var header := HBoxContainer.new()
 	column.add_child(header)
 	var title := Label.new()
-	title.text = "Build here" if selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots() else "Build"
+	title.text = "My designs" if designs else ("Build here" if selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots() else "Build")
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_size_override("font_size",24)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	header.add_child(title)
-	var tools := _button("Plans & tools")
+	var tools := _button("Buildings" if designs else "My designs")
 	_compact_button(tools)
 	tools.pressed.connect(func() -> void:
 		_close_build_tray()
-		_open_build_catalog_hub()
+		_open_build_hub(not designs)
 	)
 	header.add_child(tools)
 	var close := _button("Close")
@@ -8325,6 +8329,9 @@ func _open_build_hub() -> void:
 		)
 		column.add_child(market)
 		market.grab_focus()
+		return
+	if designs:
+		_fill_tray_designs(column)
 		return
 	var favorite := career.pinned_plan_index()
 	if favorite >= 0:
@@ -8405,6 +8412,102 @@ func _close_build_tray() -> void:
 		build_tray.hide()
 		build_tray.queue_free()
 	build_tray = null
+
+## Keep saved designs on the farm instead of sending players through the
+## catalog. Choosing a card opens the same free placement preview.
+func _fill_tray_designs(column: Container) -> void:
+	var actions := HBoxContainer.new()
+	column.add_child(actions)
+	var create := _button("Design new")
+	create.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	create.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	create.disabled = career.build_plans.size() >= Career.MAX_BUILD_PLANS
+	create.pressed.connect(func() -> void:
+		var slot := selected_yard_slot
+		var point: Variant = _selected_yard_point() if slot >= 0 else null
+		if slot < 0:
+			var free := _first_free_build_slot()
+			if free >= 0:
+				var suggested: Vector2 = career.available_yard_position(career.yard_center(free),0)
+				if career.yard_position_valid(suggested,0):
+					slot = free
+					point = suggested
+		_close_build_tray()
+		_open_build_plan_editor(-1,slot,_recommended_building(),point,true)
+	)
+	actions.add_child(create)
+	if not career.build_plans.is_empty():
+		var manage := _button("Manage")
+		manage.pressed.connect(func() -> void:
+			var slot := selected_yard_slot
+			_close_build_tray()
+			_open_build_plans(slot)
+		)
+		actions.add_child(manage)
+	if career.build_plans.is_empty():
+		column.add_child(_catalog_label("Choose a building, fit parts and paint it. Save the design to reuse it here."))
+		create.grab_focus()
+		return
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.y = (190 if career.build_plans.size() <= 2 else 290) if portrait else 175
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	column.add_child(scroll)
+	var grid := GridContainer.new()
+	grid.columns = 2 if portrait else 4
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation",8)
+	grid.add_theme_constant_override("v_separation",6)
+	scroll.add_child(grid)
+	var first: Button
+	for plan in career.build_plans:
+		var kind := str(plan.kind)
+		var cost := career.building_quote(kind,plan.modules)
+		var card := VBoxContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_child(card)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.custom_minimum_size.y = 62
+		card.add_child(picture)
+		var title := Label.new()
+		title.text = str(plan.name)
+		title.clip_text = true
+		title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		title.add_theme_color_override("font_color",Color("#203829"))
+		title.add_theme_font_size_override("font_size",17)
+		card.add_child(title)
+		var swatches := HBoxContainer.new()
+		card.add_child(swatches)
+		var paint := ColorRect.new()
+		paint.color = Color(str(BUILD_PAINT_SWATCHES.get(str(plan.paint),BUILD_PAINT_SWATCHES.original)))
+		paint.custom_minimum_size = Vector2(22,22)
+		paint.tooltip_text = str(plan.paint).capitalize()
+		swatches.add_child(paint)
+		var parts: Array[String] = []
+		for module in plan.modules:
+			parts.append(str(Career.BUILD_MODULES[kind][module].name))
+			var icon := TextureRect.new()
+			icon.texture = FITTING_ICONS[module]
+			icon.custom_minimum_size = Vector2(24,22)
+			icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			swatches.add_child(icon)
+		var detail := _catalog_label(", ".join(parts) if not parts.is_empty() else str(Career.BUILDINGS[kind].name))
+		detail.add_theme_font_size_override("font_size",14)
+		card.add_child(detail)
+		var use := _button("Place · %d" % cost)
+		_compact_button(use)
+		use.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		use.disabled = career.level() < int(Career.BUILDINGS[kind].level) or career.coins < cost or career.builders_available() == 0 or _first_free_build_slot() < 0
+		use.tooltip_text = "Preview %s · %s" % [str(plan.name),", ".join(parts)]
+		use.pressed.connect(_choose_tray_building.bind(kind,false,plan))
+		card.add_child(use)
+		if first == null:
+			first = use
+	if first != null:
+		first.grab_focus()
 
 func _choose_tray_building(kind: String, customize: bool = false, saved: Dictionary = {}) -> void:
 	if not is_instance_valid(build_tray) or career.level() < int(Career.BUILDINGS[kind].level):
@@ -9791,10 +9894,11 @@ func _open_build_plans(target: int = -1) -> void:
 		row.add_child(remove)
 
 ## A plan can be designed and revised without placing or buying a building.
-func _open_build_plan_editor(index: int, target: int = -1, initial_kind: String = "irrigation", position: Variant = null) -> void:
+func _open_build_plan_editor(index: int, target: int = -1, initial_kind: String = "irrigation", position: Variant = null, return_to_tray: bool = false) -> void:
 	if index >= career.build_plans.size() or not _open_panel("Design building plan"):
 		return
 	plan_edit_index = index
+	plan_return_to_tray = return_to_tray
 	plan_edit_target = target
 	plan_edit_position = position
 	plan_advanced = false
@@ -9895,11 +9999,14 @@ func _open_build_plan_editor(index: int, target: int = -1, initial_kind: String 
 	plan_place_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	plan_place_button.pressed.connect(_place_build_plan_draft)
 	footer.add_child(plan_place_button)
-	var back := _button("Back to farm" if plan_edit_target >= 0 else "Plans")
+	var back := _button("My designs" if plan_return_to_tray else ("Back to farm" if plan_edit_target >= 0 else "Plans"))
 	back.pressed.connect(func() -> void:
 		var destination := plan_edit_target
+		var tray := plan_return_to_tray
 		_close_workshop()
-		if destination >= 0:
+		if tray:
+			_open_build_hub(true)
+		elif destination >= 0:
 			_refresh()
 		else:
 			_open_build_plans(destination)
@@ -10172,9 +10279,13 @@ func _save_build_plan_draft() -> void:
 	career.save_game()
 	var target := plan_edit_target
 	var position: Variant = plan_edit_position
+	var tray := plan_return_to_tray
 	var saved_index := plan_edit_index if plan_edit_index >= 0 else career.build_plans.size()-1
 	_close_workshop()
-	if target >= 0:
+	if tray:
+		_open_build_hub(true)
+		_update_hud("Design saved · %s" % title)
+	elif target >= 0:
 		_open_build_plan_editor(saved_index,target,kind,position)
 		plan_edit_status.text = "Plan saved · %s" % title
 	else:
