@@ -233,8 +233,8 @@ var web_command_poll := 0.0
 var portrait := false
 var farm_camera_size := 15.5
 const HOME_ZOOM := 0.75
-const FARM_HOME := Vector3(-1.6,0,-3.3)
-const START_HOME := Vector3(-2.5,0,-1.4)
+const FARM_HOME := Vector3(-2.0,0,-4.0)
+const START_HOME := Vector3(-4.0,0,-2.5)
 const START_ZOOM := 0.82
 var farm_zoom := START_ZOOM
 var farm_focus := START_HOME
@@ -497,7 +497,6 @@ var catalog_open := false
 var catalog_hub := false
 var catalog_hub_catalog := false
 var project_tags: Dictionary = {}
-var first_workshop_tag: Label3D
 var project_bars: Dictionary = {}
 var project_bar_track: QuadMesh
 var project_bar_fill: QuadMesh
@@ -1240,6 +1239,22 @@ func _scatter_land() -> void:
 	tuft_instances.multimesh = tufts
 	tuft_instances.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(tuft_instances)
+	# Flower drifts along the verge give the farm a colorful edge. Keep them
+	# outside the working beds and road, and batch each color into one instance.
+	var drifts := [Vector2(-4.25,2.55),Vector2(-1.5,2.65),Vector2(2.3,2.65),
+		Vector2(-3.8,5.55),Vector2(1.2,5.55),Vector2(-8.5,-3.7),Vector2(6.5,-2.6)]
+	for tone in range(2):
+		var flowers: Array[Transform3D] = []
+		for drift in range(drifts.size()):
+			if drift % 2 != tone:
+				continue
+			var center: Vector2 = drifts[drift]
+			for stem in range(10 if compact_rendering else 16):
+				var offset := Vector2(random.randf_range(-0.52,0.52),random.randf_range(-0.22,0.22))
+				var at := center+offset
+				var basis := Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3.ONE*random.randf_range(0.78,1.20))
+				flowers.append(Transform3D(basis,Vector3(at.x,-0.11,at.y)))
+		_instances(Models.flower_mesh(Color("#e8bf58") if tone == 0 else Color("#d98761")),flowers,null,false)
 
 ## Batch static details so the farm boundary and flowers stay inexpensive.
 func _contact_shadow(parent: Node3D, at: Vector3, radius: Vector2) -> void:
@@ -4235,8 +4250,9 @@ func _apply_layout() -> void:
 	level_progress.offset_right = -20 if portrait else 636
 	bottom_panel.anchor_right = 1.0 if portrait else 0.0
 	bottom_panel.offset_right = -14 if portrait else 540
-	# Keep the playable plots large on narrow screens; the yard remains pannable.
-	farm_camera_size = maxf(21.5,14.0/maxf(0.35,ratio)) if portrait else 15.5 * maxf(1.0,1.6 / maxf(0.35,ratio))
+	# Frame the playable plots more tightly on phones. The yard and outer
+	# fields remain reachable by panning or opening the farm map.
+	farm_camera_size = maxf(19.5,12.2/maxf(0.35,ratio)) if portrait else 15.5 * maxf(1.0,1.6 / maxf(0.35,ratio))
 	if overview_active:
 		overview_focus = _overview_center()
 		farm_focus = overview_focus
@@ -6548,11 +6564,6 @@ func _select_world_point(point_in_view: Vector2) -> void:
 		return
 	if plot_group_mode:
 		return
-	if is_instance_valid(first_workshop_tag) and first_workshop_tag.is_visible_in_tree() and not camera.is_position_behind(first_workshop_tag.global_position):
-		var caption := camera.unproject_position(first_workshop_tag.global_position)
-		if absf(caption.x-point_in_view.x) <= 68.0 and absf(caption.y-point_in_view.y) <= 22.0:
-			_open_build_hub()
-			return
 	if career.level() >= 2 and career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
 		var expand_at := _yard_expand_sign_position()
 		if not camera.is_position_behind(expand_at) and camera.unproject_position(expand_at).distance_to(point_in_view) <= 32.0:
@@ -7061,7 +7072,6 @@ func _draw_buildings() -> void:
 		return
 	building_key = key
 	_clear(building_root)
-	first_workshop_tag = null
 	_draw_building_ground_wear()
 	building_models.clear()
 	production_rotors.clear()
@@ -7070,22 +7080,6 @@ func _draw_buildings() -> void:
 	building_root.add_child(yard_markers_root)
 	project_tags.clear()
 	project_bars.clear()
-	if career.level() == 1:
-		# Mark the first building goal without presenting it as constructed.
-		var at: Vector3 = BUILD_POS[0]
-		_yard_marker(yard_markers_root,at+Vector3.DOWN*0.10,"locked",false)
-		var outline := Buildings.workshop_outline()
-		outline.position = at+Vector3.DOWN*0.10
-		yard_markers_root.add_child(outline)
-		first_workshop_tag = Label3D.new()
-		first_workshop_tag.text = "Workshop · Lv 2"
-		first_workshop_tag.font_size = 26
-		first_workshop_tag.pixel_size = 0.012
-		first_workshop_tag.outline_size = 7
-		first_workshop_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		first_workshop_tag.modulate = Color("#fff1c6")
-		first_workshop_tag.position = at+Vector3.UP*1.65
-		yard_markers_root.add_child(first_workshop_tag)
 	if career.level() >= 2:
 		for slot in range(career.open_build_slots()):
 			if career.slot_building(slot) >= 0:
