@@ -35,7 +35,7 @@ import { FarmGamepadNavigator } from './FarmGamepadNavigator';
 import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, yardPositions, nearestYard, nextYardSpot, linkedYard, snapYard, snapClearYard, yardPartnerNeighbor, yardPartnerKind, fieldServiceRoutes, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
-import { applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS,
+import { applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS, regionRates, canChooseRegion,
   readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, tendQuote, roverCanWork, roverWorkQuote, farmExpenses, landUnits, matchesBlendRequest, blendRequestSale,
   type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
@@ -777,7 +777,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [seedScope,setSeedScope]=useState<'plot'|'farm'>('plot');
   const [brush,setBrush]=useState<BrushSelection|null>(null);
   const [brushPan,setBrushPan]=useState(false);
-  const [sheet,setSheet]=useState<'build'|'target'|'workshop'|'customize'|'rover'|'library'|'program'|'blends'|'products'|'market'|'studio'|'seeds'|'path'|'office'|'guide'|'menu'|null>(null);
+  const [sheet,setSheet]=useState<'build'|'target'|'workshop'|'customize'|'rover'|'library'|'program'|'blends'|'products'|'market'|'studio'|'seeds'|'path'|'office'|'region'|'guide'|'menu'|null>(()=>
+    save.available && !save.conflict && save.data.region_chosen===false && canChooseRegion(save.data) ? 'region' : null);
   const [buildTarget,setBuildTarget]=useState<BuildingKind>('workshop');
   const [editingPlan,setEditingPlan]=useState<BuildPlan|null>(null);
   const [unlockPrompt,setUnlockPrompt]=useState<BuildingKind|null>(null);
@@ -1732,8 +1733,18 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         className={'overflow-auto bg-[#f5f0dc] text-[#203829] '+(sheet==='build'
           ?'fixed inset-x-0 bottom-0 top-auto mx-auto mb-0 mt-0 max-h-[65dvh] w-[min(96vw,540px)] rounded-t-3xl p-4 shadow-2xl backdrop:bg-black/20'
           :'m-auto max-h-[85vh] w-[min(94vw,540px)] rounded-2xl p-5 backdrop:bg-black/50')}>
-        <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{ft(sheet==='target'?BUILDINGS[buildTarget].name:sheet==='studio'?'Studio':sheet==='build'?'Farm buildings':sheet==='workshop'?'Produce workshop':sheet==='customize'?'Customize building':sheet==='seeds'?'Choose seeds':sheet==='rover'?'Design a rover':sheet==='library'?'Robot studio':sheet==='program'?'Rover behavior':sheet==='blends'?'Make products':sheet==='products'?'Finished products':sheet==='market'?'Farm market':sheet==='path'?'Farm path':sheet==='guide'?'Farm guide':sheet==='office'?'Farm office':'Farm menu')}</h2>
+        <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{ft(sheet==='region'?'Choose your farm region':sheet==='target'?BUILDINGS[buildTarget].name:sheet==='studio'?'Studio':sheet==='build'?'Farm buildings':sheet==='workshop'?'Produce workshop':sheet==='customize'?'Customize building':sheet==='seeds'?'Choose seeds':sheet==='rover'?'Design a rover':sheet==='library'?'Robot studio':sheet==='program'?'Rover behavior':sheet==='blends'?'Make products':sheet==='products'?'Finished products':sheet==='market'?'Farm market':sheet==='path'?'Farm path':sheet==='guide'?'Farm guide':sheet==='office'?'Farm office':'Farm menu')}</h2>
           <button className={button} onClick={()=>setSheet(null)}>{ft('Close')}</button></div>
+        {sheet==='region' && <div className="grid gap-2">
+          <p className="text-sm">{ft('Choose where to farm. Compare crop prices and running costs before planting.')}</p>
+          {REGIONS.map(region=>{const rates=regionRates(region); return <button key={region} className={region===c.region?primary:button}
+            disabled={save.conflict || !save.available} onClick={()=>{if(act({type:'region',region})) setSheet(null);}}>
+            <span className="block">{ft(region)}{region===c.region?' · '+ft('Current'):''}</span>
+            <span className="block text-xs font-medium">{rates.crate} {ft('coins per crate')} · {rates.tax}% {ft('sales tax')}<br/>
+              {rates.daily} {ft('daily')} + {rates.monthly} {ft('monthly per 0.25 ha')}</span>
+          </button>;})}
+          <p className="text-xs">{ft('Game rates. Region locks after you start farm work.')}</p>
+        </div>}
         {sheet==='menu' && <div className="grid gap-2">
           <button className={primary} onClick={onPlay3D}>{ft('Open 3D farm')}</button>
           <button className={button} onClick={openRover}>{ft('Robot studio')}</button>
@@ -1818,7 +1829,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           }}>{c.lesson_hidden?'Show guide':'Hide guide'}</button>}
         </div>}
         {sheet==='office' && <div className="grid gap-3">
-          <label>Region <select className={button} value={c.region} disabled={c.day!==1 || c.sales>0 || c.crates>0 || c.plots.filter(p=>p==='empty').length!==1 || c.designs.some(d=>d.assembly.length>0)} onChange={e=>act({type:'region',region:e.target.value})}>{REGIONS.map(r=><option key={r}>{r}</option>)}</select></label>
+          <button className={button} disabled={!canChooseRegion(c)} onClick={()=>setSheet('region')}>{ft('Region')} · {ft(c.region)}</button>
           <p>Day {c.day} · {['Clear','Rain','Hot and dry'][weather(c)]} · Upkeep {upkeep(c)} coins</p>
           <p>Debt {c.debt} · Sold {c.sales} crates</p>
           <p>Farm area · {landUnits(c)*.25} ha</p>

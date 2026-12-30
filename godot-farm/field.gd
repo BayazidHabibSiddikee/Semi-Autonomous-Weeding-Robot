@@ -882,8 +882,16 @@ func _ready() -> void:
 	_apply_layout()
 	_select_plot(selected)
 	_refresh()
+	if not career.region_chosen and career.can_choose_region():
+		call_deferred("_offer_first_region")
 	if OS.has_feature("web"):
 		_notify_web_ready()
+
+## Offer the regional economy before the first planting. Closing leaves the
+## default playable and offers the choice again on the next visit.
+func _offer_first_region() -> void:
+	if not career.region_chosen and career.can_choose_region() and not is_instance_valid(overlay):
+		_open_region_picker()
 
 func _notify_web_ready() -> void:
 	await RenderingServer.frame_post_draw
@@ -17576,20 +17584,21 @@ func _open_region_picker() -> void:
 	region_picker_open = true
 	region_preview = career.region
 	overlay.anchor_top = 0.12
-	overlay.anchor_bottom = 0.72 if portrait else 0.88
+	overlay.anchor_bottom = 0.92 if portrait else 0.88
 	panel_close_button.visible = true
 	_fill_region_picker()
 
 ## Compare regional rates before committing the choice.
 func _fill_region_picker() -> void:
 	_clear(overlay_body)
-	overlay_body.add_child(_catalog_label("Choose a region to compare its prices and farm costs."))
+	overlay_body.add_child(_catalog_label("Choose where to farm. Compare crop prices and running costs before planting."))
 	var choices := VBoxContainer.new()
 	choices.add_theme_constant_override("separation",5)
 	overlay_body.add_child(choices)
 	for i in range(Career.REGIONS.size()):
 		var region_name := str(Career.REGIONS[i])
-		var choice := _button(("> " if region_preview == region_name else "") + region_name)
+		var rate: Dictionary = career.rules.regions[i]
+		var choice := _button(("✓ " if region_preview == region_name else "") + "%s · %d coins/crate · %d%% tax" % [region_name,int(rate.crate),int(rate.tax)])
 		choice.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		choice.custom_minimum_size.y = 58 if portrait else 48
 		choice.add_theme_font_size_override("font_size",23 if portrait else 20)

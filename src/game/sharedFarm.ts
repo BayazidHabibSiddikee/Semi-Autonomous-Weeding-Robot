@@ -9,6 +9,9 @@ import { BLEND_LABELS, cleanBlendLabel, type BlendLabel } from './blendLabels';
 export const SNAPSHOT = 'agrifarma-career-snapshot-v1';
 export const PENDING = 'agrifarma-career-pending-v1';
 export const REGIONS = ['Bangladesh', 'India', 'Netherlands'];
+export const regionRates = (region: string) => rules.regions[REGIONS.indexOf(region)];
+export const canChooseRegion = (c: FarmCareer) => c.day===1 && c.sales===0 && c.crates===0 &&
+  c.plots.filter(p=>p==='empty').length===1 && !c.designs.some(d=>d.assembly.length>0);
 export const CROPS = ['Tomato', 'Beans', 'Rice'];
 export const LEVELS = [0, 3, 7, 15, 31, 63, 127];
 export const PLOT_LEVELS = [1, 1, 2, 2, 3, 4, 5, 6, 7, 7, 7, 7];
@@ -754,8 +757,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       lesson(4); message='Crop delivery completed.'; break;
     }
     case 'region':
-      if (!REGIONS.includes(action.region) || c.day !== 1 || c.sales > 0 || c.crates > 0 ||
-          c.plots.filter(p=>p==='empty').length !== 1 || c.designs.some(d=>d.assembly.length>0)) return fail('Choose a region before starting work.');
+      if (!REGIONS.includes(action.region) || !canChooseRegion(c)) return fail('Choose a region before starting work.');
       c.region = action.region; c.region_chosen = true; message = 'Region updated.'; break;
     case 'recover':
       if (c.coins >= 5 || c.crates > 0 || c.plots.some(p=>['planted','watered','ripe'].includes(p))) return fail('Starter supplies are only available when you cannot continue.');
