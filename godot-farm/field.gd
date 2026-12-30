@@ -9560,11 +9560,18 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	place.disabled = _tray_build_site(kind).is_empty() or career.coins < cost or career.builders_available() == 0
 	place.pressed.connect(_place_tray_preview.bind(kind,content))
 	actions.add_child(place)
-	var edit := _button("Adjust / customize")
+	var edit := _button("Edit")
 	_compact_button(edit)
+	edit.tooltip_text = "Adjust position, paint and individual fittings"
 	edit.disabled = _tray_build_site(kind).is_empty()
 	edit.pressed.connect(_choose_tray_building.bind(kind,true,plan))
 	actions.add_child(edit)
+	var save := _button("Save")
+	_compact_button(save)
+	save.tooltip_text = "Save and pin this design without building it"
+	save.disabled = career.build_plans.size() >= Career.MAX_BUILD_PLANS
+	save.pressed.connect(_save_tray_design.bind(plan.duplicate(true)))
+	actions.add_child(save)
 	if career.coins < cost:
 		content.add_child(_catalog_label("Need %d more coins." % (cost-career.coins)))
 	elif career.builders_available() == 0:
@@ -9577,6 +9584,19 @@ func _select_mobile_build_choice(kind: String, content: Container) -> void:
 	tray_fittings.clear()
 	_update_tray_build_preview()
 	_fill_mobile_build_choices.call_deferred(content)
+
+## Save the selected fittings without spending coins or occupying a yard spot.
+func _save_tray_design(plan: Dictionary) -> void:
+	var kind := str(plan.kind)
+	_open_plan_name(str(Career.BUILDINGS[kind].name) + " design",func(title: String) -> String:
+		var note: String = career.save_build_design(kind,plan.modules,str(plan.paint),int(plan.rotation),title)
+		if note == "Building plan saved.":
+			career.pin_build_plan(career.build_plans.size()-1)
+		return note
+	,false,false,func() -> void:
+		_close_build_tray()
+		_open_build_hub(true)
+	)
 
 func _pending_build_slots() -> Array[int]:
 	var slots: Array[int] = []
@@ -11072,7 +11092,7 @@ func _save_selected_build_design() -> void:
 		return note
 	)
 
-func _open_plan_name(default_name: String, save_action: Callable, placement: bool = false, naming: bool = false) -> void:
+func _open_plan_name(default_name: String, save_action: Callable, placement: bool = false, naming: bool = false, after_save: Callable = Callable()) -> void:
 	if not _open_panel("Building name" if naming else "Save building plan",placement):
 		return
 	if placement and is_instance_valid(build_ui):
@@ -11098,6 +11118,8 @@ func _open_plan_name(default_name: String, save_action: Callable, placement: boo
 				build_hint.text = note
 			else:
 				_refresh(note)
+			if after_save.is_valid():
+				after_save.call()
 		else:
 			status.text = note
 	var save := _button("Save name" if naming else "Save plan")
