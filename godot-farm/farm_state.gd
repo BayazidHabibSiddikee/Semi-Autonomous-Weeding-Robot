@@ -2542,23 +2542,44 @@ func field_service_linked() -> bool:
 
 ## Match independent crews so no station or shed is counted twice.
 func field_service_routes() -> int:
-	var matched: Dictionary = {}
+	return _service_routes_at()
+
+## Count the same one-to-one routes for the current yard or a placement preview.
+func _service_routes_at(kind: String = "", point: Vector2 = Vector2.ZERO, ignore_slot: int = -1) -> int:
+	var stations: Array[Vector2] = []
+	var sheds: Array[Vector2] = []
 	for building in buildings:
-		if str(building.kind) == "irrigation" and int(building.level) > 0:
-			_match_field_service(building,{},matched)
+		var slot := int(building.slot)
+		if slot == ignore_slot or int(building.level) <= 0:
+			continue
+		if str(building.kind) == "irrigation":
+			stations.append(building_position(slot))
+		elif str(building.kind) == "harvest":
+			sheds.append(building_position(slot))
+	if kind == "irrigation":
+		stations.append(point)
+	elif kind == "harvest":
+		sheds.append(point)
+	var matched: Dictionary = {}
+	for index in range(stations.size()):
+		_match_service_position(index,stations,sheds,{},matched)
 	return matched.size()
 
-func _match_field_service(station: Dictionary, seen: Dictionary, matched: Dictionary) -> bool:
-	var point := building_position(int(station.slot))
-	for shed in buildings:
-		var slot := int(shed.slot)
-		if str(shed.kind) != "harvest" or int(shed.level) <= 0 or seen.has(slot) or building_position(slot).distance_to(point) > LOGISTICS_DISTANCE:
+func _match_service_position(index: int, stations: Array[Vector2], sheds: Array[Vector2], seen: Dictionary, matched: Dictionary) -> bool:
+	for slot in range(sheds.size()):
+		if seen.has(slot) or sheds[slot].distance_to(stations[index]) > LOGISTICS_DISTANCE:
 			continue
 		seen[slot] = true
-		if not matched.has(slot) or _match_field_service(matched[slot],seen,matched):
-			matched[slot] = station
+		if not matched.has(slot) or _match_service_position(int(matched[slot]),stations,sheds,seen,matched):
+			matched[slot] = index
 			return true
 	return false
+
+## Preview the change in shared crews without charging or changing the yard.
+func service_route_change(kind: String, point: Vector2, ignore_slot: int = -1) -> int:
+	if kind not in ["irrigation","harvest"]:
+		return 0
+	return _service_routes_at(kind,point,ignore_slot)-field_service_routes()
 
 func workshop_linked() -> bool:
 	for building in buildings:

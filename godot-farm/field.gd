@@ -116,6 +116,7 @@ var tray_camera_moved := false
 var tray_camera_mouse := false
 var tray_camera_touch_until := 0
 var tray_preview_marker: Node3D
+var tray_preview_route: MeshInstance3D
 var tray_preview_dragging := false
 var tray_drag_offset := Vector2.ZERO
 var tray_drag_point := Vector2.ZERO
@@ -3061,8 +3062,11 @@ func _move_tray_drag_preview(screen: Vector2) -> void:
 		# a valid position and explicit confirmation.
 		tray_preview_model.position = _yard_world(point)+Vector3.UP*0.025
 		tray_preview_model.visible = true
+		_update_tray_route(point,valid)
 	else:
 		tray_preview_model.visible = false
+		if is_instance_valid(tray_preview_route):
+			tray_preview_route.hide()
 	if is_instance_valid(tray_preview_marker) and tray_preview_marker.get_child_count() > 0:
 		var bracket := tray_preview_marker.get_child(0) as MeshInstance3D
 		if bracket != null:
@@ -11378,6 +11382,7 @@ func _update_tray_build_preview(reveal: bool = false) -> void:
 	tray_preview_model.position = _yard_world(point)+Vector3.UP*0.025
 	tray_preview_model.rotation.y = float(plan.rotation)*PI/2.0
 	placement_root.add_child(tray_preview_model)
+	_update_tray_route(point,clear)
 	tray_preview_marker = Node3D.new()
 	tray_preview_model.add_child(tray_preview_marker)
 	_yard_marker(tray_preview_marker,Vector3.ZERO,"selected" if clear else "invalid",false)
@@ -11441,12 +11446,63 @@ func _place_tray_preview(kind: String, content: Container) -> void:
 		_update_tray_build_preview(true)
 
 func _clear_tray_build_preview() -> void:
+	if is_instance_valid(tray_preview_route):
+		tray_preview_route.hide()
+		tray_preview_route.queue_free()
+	tray_preview_route = null
 	if is_instance_valid(tray_preview_model):
 		tray_preview_model.hide()
 		tray_preview_model.queue_free()
 	tray_preview_model = null
 	tray_preview_marker = null
 	tray_preview_dragging = false
+
+## Draw the short connection to a nearby service partner while positioning.
+func _update_tray_route(point: Vector2, valid: bool) -> void:
+	var neighbor := career.yard_link_neighbor(tray_build_choice,point) if valid else -1
+	if neighbor < 0:
+		if is_instance_valid(tray_preview_route):
+			tray_preview_route.hide()
+		return
+	if not is_instance_valid(tray_preview_route):
+		tray_preview_route = Models.box(placement_root,Vector3.ONE,Vector3.ZERO,Models.material(Color("#eacb76"),0.9))
+		tray_preview_route.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var other := career.building_position(neighbor)
+	var delta := other-point
+	var middle := (other+point)*0.5
+	tray_preview_route.position = Vector3(middle.x,0.012,middle.y)
+	tray_preview_route.rotation.y = atan2(-delta.y,delta.x)
+	tray_preview_route.scale = Vector3(delta.length(),0.018,0.13)
+	tray_preview_route.show()
+
+func _route_effect_text(kind: String, point: Vector2, ignore_slot: int = -1) -> String:
+	if kind in ["irrigation","harvest"]:
+		var change := career.service_route_change(kind,point,ignore_slot)
+		if change > 0:
+			return "Shared crews · +%d route · saves up to %d coins/day" % [change,change]
+		if change < 0:
+			return "Loses %d shared route" % absi(change)
+		if career.yard_link_neighbor(kind,point,ignore_slot) >= 0:
+			return "Nearby partner · no additional shared route"
+	elif kind in ["workshop","silo"] and career.logistics_neighbor(kind,point,ignore_slot) >= 0:
+		return "Workshop transfer route · saves 1 coin/crate"
+	return ""
+
+func _find_tray_link_spot(kind: String, content: Container) -> void:
+	if kind != tray_build_choice:
+		return
+	var site := _tray_build_site(kind)
+	if site.is_empty():
+		return
+	var point: Variant = career.linked_yard_position(kind,tray_rotation,-1,site.point)
+	if point is Vector2:
+		tray_preview_position = point
+		tray_position_note = "Linked spot selected."
+		_update_tray_build_preview(true)
+	else:
+		tray_position_note = "No clear spot near a partner."
+	if is_instance_valid(content):
+		_fill_mobile_build_choices.call_deferred(content)
 
 ## Cancel only the new building started from this open tray.
 func _undo_last_tray_build(content: Container) -> void:
@@ -11637,14 +11693,24 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	var preview_site := _tray_build_site(kind)
 	if not preview_site.is_empty():
 		var point: Vector2 = preview_site.point
-		if career.yard_link_neighbor(kind,point) >= 0:
-			position_text += " · Route linked"
+		var route_effect := _route_effect_text(kind,point)
+		if not route_effect.is_empty():
+			position_text = route_effect
+			position_row.visible = true
 	var position_hint := _catalog_label(position_text)
 	position_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	position_hint.add_theme_font_size_override("font_size",14)
 	if tray_preview_position is Vector2 and preview_site.is_empty():
 		position_hint.add_theme_color_override("font_color",Color("#a54832"))
 	position_row.add_child(position_hint)
+	var partner: String = career.yard_link_partner(kind)
+	if not preview_site.is_empty() and not partner.is_empty() and career.building_level(partner) > 0 and career.yard_link_neighbor(kind,preview_site.point) < 0:
+		var link := _button("Link spot")
+		_compact_button(link)
+		link.tooltip_text = "Find a clear spot near a service partner"
+		link.pressed.connect(_find_tray_link_spot.bind(kind,content))
+		position_row.add_child(link)
+		position_row.visible = true
 	if tray_preview_position is Vector2:
 		var suggest := _button("Auto spot")
 		_compact_button(suggest)
@@ -12200,6 +12266,10 @@ func _move_tray_preview_drag(screen: Vector2) -> void:
 			tray_drag_point = career.snap_yard(Vector2(ground.x,ground.z)+tray_drag_offset)
 			tray_drag_valid = career.yard_position_valid(tray_drag_point,tray_rotation)
 			tray_preview_model.position = _yard_world(tray_drag_point)+Vector3.UP*0.025
+	if tray_drag_valid:
+		_update_tray_route(tray_drag_point,true)
+	elif is_instance_valid(tray_preview_route):
+		tray_preview_route.hide()
 	if is_instance_valid(tray_preview_marker) and tray_preview_marker.get_child_count() > 0:
 		var bracket := tray_preview_marker.get_child(0) as MeshInstance3D
 		if bracket != null:
@@ -15731,16 +15801,12 @@ func _draw_placement() -> void:
 		build_hint.text = " ".join(effects)
 	else:
 		build_hint.text = "Tap ground or drag to position."
-	if layout_quote.is_empty() and valid and build_kind in ["workshop","silo"]:
-		var neighbor := career.logistics_neighbor(build_kind,build_position,build_source_slot if build_moving else -1)
-		if neighbor >= 0:
-			build_hint.text += " · Transfer saves 1 coin/crate."
-	elif layout_quote.is_empty() and valid and build_kind in ["irrigation","harvest"]:
-		var neighbor := career.yard_link_neighbor(build_kind,build_position,build_source_slot if build_moving else -1)
-		if neighbor >= 0:
-			build_hint.text += " · Shared service saves 1 coin/day."
+	if layout_quote.is_empty() and valid:
+		var route_effect := _route_effect_text(build_kind,build_position,build_source_slot if build_moving else -1)
+		if not route_effect.is_empty():
+			build_hint.text += " · " + route_effect
 	if layout_quote.is_empty() and valid and affordable and route_slot < 0 and is_instance_valid(build_link_button) and build_link_button.visible:
-		build_hint.text = "Link to save 1 coin/crate." if build_kind in ["workshop","silo"] else "Link to save 1 coin/day."
+		build_hint.text = "Try Link spot to find a nearby service partner."
 	placement_marker.position = _yard_world(build_position)
 	placement_marker.rotation.y = float(build_rotation)*PI/2.0
 	var marker := placement_marker.get_child(0) as MeshInstance3D
