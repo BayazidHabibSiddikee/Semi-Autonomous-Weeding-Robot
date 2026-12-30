@@ -197,6 +197,12 @@ var task_swipe_moved := false
 var task_swipe_root: Node3D
 var task_swipe_hint: PanelContainer
 var task_swipe_hint_label: Label
+var blend_drop_jar: Control
+var blend_drag_button: Button
+var blend_drag_source: Control
+var blend_drag_pointer := -3
+var blend_drag_start := Vector2.ZERO
+var blend_drag_ghost: Label
 var plot_hold_pointer := -1
 var plot_hold_started := 0
 var plot_caption_dirty := true
@@ -4265,7 +4271,7 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 func _add_portrait_blend_cards() -> void:
 	var heading := HBoxContainer.new()
 	overlay_body.add_child(heading)
-	var count := _catalog_label("Tap crops to mix · %d/%d" % [_blend_draft_units(),Career.MAX_BLEND_UNITS])
+	var count := _catalog_label("Tap or drag crops · %d/%d" % [_blend_draft_units(),Career.MAX_BLEND_UNITS])
 	count.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	heading.add_child(count)
 	var suggestion := _best_available_blend_idea()
@@ -4375,9 +4381,74 @@ func _add_portrait_blend_cards() -> void:
 				_refresh_blend_draft(crop,true)
 			)
 		controls.add_child(more)
-		_picture_selects(picture,more)
+		_bind_blend_drag(picture,more,career.blend_available(crop) > 0)
 	if next_unlock > 0:
 		overlay_body.add_child(_catalog_label("More crops unlock at level %d." % next_unlock))
+
+## Pictures support a tap or a drag into the live jar.
+func _bind_blend_drag(picture: Control, button: Button, can_drag: bool) -> void:
+	if not can_drag:
+		_picture_selects(picture,button)
+		return
+	picture.mouse_filter = Control.MOUSE_FILTER_STOP
+	picture.gui_input.connect(func(event: InputEvent) -> void:
+		if button.disabled or blend_drag_pointer != -3:
+			return
+		var touch: bool = event is InputEventScreenTouch and event.pressed
+		var mouse: bool = event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and event.button_index == MOUSE_BUTTON_LEFT and event.pressed
+		if touch or mouse:
+			picture.accept_event()
+			blend_drag_pointer = event.index if touch else -2
+			blend_drag_start = picture.get_global_transform_with_canvas() * event.position
+			blend_drag_button = button
+			blend_drag_source = picture
+	)
+
+func _clear_blend_drag() -> void:
+	if is_instance_valid(blend_drag_ghost):
+		blend_drag_ghost.hide()
+		blend_drag_ghost.queue_free()
+	if is_instance_valid(blend_drop_jar):
+		blend_drop_jar.modulate = Color.WHITE
+	blend_drag_ghost = null
+	blend_drag_button = null
+	blend_drag_source = null
+	blend_drag_pointer = -3
+
+func _handle_blend_drag(event: InputEvent) -> bool:
+	if blend_drag_pointer == -3:
+		return false
+	if not is_instance_valid(blend_drag_source) or not is_instance_valid(blend_drag_button) or not is_instance_valid(blend_drop_jar):
+		_clear_blend_drag()
+		return false
+	if event.is_action_pressed("ui_cancel"):
+		_clear_blend_drag()
+		return true
+	if event is InputEventMouse and event.device == InputEvent.DEVICE_ID_EMULATION:
+		return true
+	var motion: bool = (event is InputEventScreenDrag and event.index == blend_drag_pointer) or (event is InputEventMouseMotion and blend_drag_pointer == -2)
+	var release: bool = (event is InputEventScreenTouch and event.index == blend_drag_pointer and not event.pressed) or (event is InputEventMouseButton and blend_drag_pointer == -2 and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed)
+	if not motion and not release:
+		return false
+	var point: Vector2 = event.position
+	var moved := point.distance_to(blend_drag_start) >= 12.0 or is_instance_valid(blend_drag_ghost)
+	if motion and moved:
+		if not is_instance_valid(blend_drag_ghost):
+			blend_drag_ghost = Label.new()
+			blend_drag_ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			blend_drag_ghost.text = "+ Ingredient"
+			blend_drag_ghost.add_theme_color_override("font_color",Color("#fff1c6"))
+			blend_drag_ghost.add_theme_stylebox_override("normal",_style(Color("#243c30"),10))
+			hud.add_child(blend_drag_ghost)
+		blend_drag_ghost.position = point + Vector2(12,-36)
+		blend_drop_jar.modulate = Color("#b9ef87") if blend_drop_jar.get_global_rect().has_point(point) else Color.WHITE
+	if release:
+		var button := blend_drag_button
+		var apply := blend_drop_jar.get_global_rect().has_point(point) if moved else blend_drag_source.get_global_rect().has_point(point)
+		_clear_blend_drag()
+		if apply and not button.disabled:
+			button.pressed.emit()
+	return true
 
 func _compact_blend_card_button(button: Button) -> void:
 	button.custom_minimum_size = Vector2(36,44)
@@ -4720,6 +4791,7 @@ func _fill_simple_product() -> void:
 	var preview := HBoxContainer.new()
 	bench.add_child(preview)
 	var jar := _blend_jar(blend_draft_mix,blend_draft_pack,blend_draft_label,blend_draft_name,blend_draft_process,1.15)
+	blend_drop_jar = jar
 	preview.add_child(jar)
 	var info := VBoxContainer.new()
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -20958,6 +21030,9 @@ func _pan_camera_with_stick(stick: Vector2, delta: float) -> void:
 	_move_farm_focus((right*stick.x+down*stick.y)*delta*8.0*farm_zoom)
 
 func _input(event: InputEvent) -> void:
+	if _handle_blend_drag(event):
+		get_viewport().set_input_as_handled()
+		return
 	if _handle_field_command(event):
 		get_viewport().set_input_as_handled()
 		return
