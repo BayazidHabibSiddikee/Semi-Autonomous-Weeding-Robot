@@ -7076,7 +7076,8 @@ func _update_hud(note: String = "") -> void:
 			var goal := _next_farm_goal()
 			var labels := {"level":"Level up","market":"Market","build":"Manage yard","workshop":"Place workshop",
 				"blend":"Make product","seeds":"Choose seeds","rover":"Rover studio","project":"View workshop","field":"Find farm work","batches":"Product batches"}
-			lesson_button.text = str(goal.button) if str(goal.action) in ["construct","land"] else str(labels.get(str(goal.action),"Next goal"))
+			var goal_action := str(goal.action)
+			lesson_button.text = str(goal.button) if goal_action in ["construct","land","construction"] or goal_action.begins_with("place:") or goal_action.begins_with("project:") else str(labels.get(goal_action,"Next goal"))
 			lesson_button.tooltip_text = str(goal.detail)
 		# On phones, expose only the next meaningful career destination. Routine
 		# plot work stays on the main action, and the map stays visible.
@@ -7084,11 +7085,11 @@ func _update_hud(note: String = "") -> void:
 			var destination := _next_farm_goal()
 			var action_id := str(destination.action)
 			# Level up is already the main action; rewards are collected from Goals.
-			var useful := not level_ready and not reward_ready and (not product_action.is_empty() or _offer_first_blend() or needs_shortcut or action_id in ["workshop","blend","rover","project","batches","construct","land","route","layout"])
+			var useful := not level_ready and not reward_ready and (not product_action.is_empty() or _offer_first_blend() or needs_shortcut or action_id in ["workshop","blend","rover","project","batches","construct","land","route","layout","construction"] or action_id.begins_with("place:") or action_id.begins_with("project:"))
 			lesson_button.visible = useful and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not driving and not farm_working and not layout_editing and not overview_active and pending_hint.is_empty()
 			if lesson_button.visible and not level_ready and not reward_ready and not show_lesson and not _offer_first_blend() and product_action.is_empty():
 				var short_labels := {"workshop":"Workshop","blend":"Product","rover":"Rover","project":"Project","batches":"Batches","route":"Link yard","layout":"Yard layout"}
-				lesson_button.text = str(destination.button) if action_id in ["construct","land"] else str(short_labels.get(action_id,"Next"))
+				lesson_button.text = str(destination.button) if action_id in ["construct","land","construction"] or action_id.begins_with("place:") or action_id.begins_with("project:") else str(short_labels.get(action_id,"Next"))
 		# The action card already performs the matching first-harvest step.
 		# Keep the guide shortcut only when the player needs to find that step.
 		if career.level() == 1 and show_lesson and career.lesson_step <= 5 and _lesson_matches_plot(state) and not level_ready and not reward_ready:
@@ -7428,7 +7429,7 @@ func _update_hud(note: String = "") -> void:
 	# project on the farm. A manually selected plot always keeps its own action.
 	if career.level() >= 2 and not manual_plot_selection and not busy and build_kind.is_empty() and state in ["empty","watered"] and not career.plots.has("planted") and not career.plots.has("ripe"):
 		var goal := _next_farm_goal()
-		if str(goal.action) in ["workshop","construct","rover","blend","batches","project","build","seeds"]:
+		if str(goal.action) in ["workshop","construct","rover","blend","batches","project","build","seeds","construction"] or str(goal.action).begins_with("place:") or str(goal.action).begins_with("project:"):
 			guided_goal_action = str(goal.action)
 			instruction.text = "Next project"
 			action.text = str(goal.button)
@@ -10542,8 +10543,8 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		if focus_fitting != "!":
 			var detail_text := "Extra fittings removed."
 			if not focus_fitting.is_empty():
-				var spec: Dictionary = Career.BUILD_MODULES[kind][focus_fitting]
-				detail_text = "+%d coins · %s" % [int(spec.cost),str(spec.effect)]
+				var focused_spec: Dictionary = Career.BUILD_MODULES[kind][focus_fitting]
+				detail_text = "+%d coins · %s" % [int(focused_spec.cost),str(focused_spec.effect)]
 			var detail := _catalog_label(detail_text)
 			detail.add_theme_font_size_override("font_size",15)
 			detail.add_theme_color_override("font_color",Color("#365c38"))
@@ -14847,11 +14848,38 @@ func _next_expansion_kind() -> String:
 			return str(kind)
 	return ""
 
+## Resolve missing buildings before offering a project that uses them.
+func _required_building_goal(kind: String) -> Dictionary:
+	if career.has_building(kind):
+		return {}
+	var spec: Dictionary = Career.BUILDINGS[kind]
+	var index: int = career._building_at(kind)
+	if index >= 0:
+		return {"action":"project:%d" % int(career.buildings[index].slot),"button":"View " + str(spec.name),"detail":"Your %s is under construction." % str(spec.name)}
+	if career.level() < int(spec.level):
+		return {"action":"build","button":"View buildings","detail":"%s unlocks at level %d." % [str(spec.name),int(spec.level)]}
+	if _first_free_build_slot() < 0:
+		return {"action":"build","button":"Manage yard","detail":"Make room for a %s." % str(spec.name)}
+	if career.builders_available() == 0:
+		return {"action":"construction","button":"View construction","detail":"Your builders are busy. Check their progress."}
+	if career.coins < int(spec.cost):
+		return {"action":"market" if career.crates > 0 else "field","button":"Sell crops" if career.crates > 0 else "Find farm work","detail":"Earn %d more coins for a %s." % [int(spec.cost)-career.coins,str(spec.name)]}
+	return {"action":"place:%s" % kind,"button":"Place " + str(spec.name),"detail":"Build a %s to continue this project." % str(spec.name)}
+
 ## Resolve a level project to one reachable action using the current farm state.
 func _level_project_goal(id: String) -> Dictionary:
 	if id == "transfer":
+		for kind in ["workshop","silo"]:
+			var prerequisite := _required_building_goal(kind)
+			if not prerequisite.is_empty():
+				return prerequisite
 		return {"action":"route","button":"Link workshop and silo","detail":"Place a workshop and silo within transfer range."}
 	if id == "layout":
+		if _completed_yard_slots().size() < 2:
+			for kind in ["workshop","irrigation","harvest","silo"]:
+				if career.level() >= int(Career.BUILDINGS[kind].level) and not career.has_building(kind):
+					return _required_building_goal(kind)
+			return {"action":"construction","button":"View construction","detail":"Finish two buildings before saving a yard layout."}
 		return {"action":"layout","button":"Design yard layout","detail":"Select two completed buildings and save their arrangement."}
 	if id in ["workshop","product"] and not career.has_building("workshop"):
 		if career._building_at("workshop") >= 0:
@@ -14862,6 +14890,9 @@ func _level_project_goal(id: String) -> Dictionary:
 			return {"action":"market" if career.crates > 0 else "field","button":"Sell crops" if career.crates > 0 else "Return to field","detail":"Earn coins for your workshop."}
 		return {"action":"workshop","button":"Place workshop","detail":"Build a workshop to make your own products."}
 	if id == "product":
+		var workshop_goal := _required_building_goal("workshop")
+		if not workshop_goal.is_empty():
+			return workshop_goal
 		if career.ready_blend_batches() > 0 or not career.blend_lots.is_empty() or not career.blend_jobs.is_empty():
 			return {"action":"batches","button":"View production","detail":"Collect and sell a finished product."}
 		if career.suggest_blend_mix("standard","fresh",false).is_empty() and career.suggest_blend_mix("standard","dried",false).is_empty():
@@ -14983,7 +15014,14 @@ func _guide_transfer_route() -> void:
 	_open_build_hub()
 
 func _go_to_farm_goal(action_id: String) -> void:
+	if action_id.begins_with("place:"):
+		_preview_new_building(action_id.trim_prefix("place:"))
+		return
+	if action_id.begins_with("project:"):
+		_open_project_detail(action_id.trim_prefix("project:").to_int())
+		return
 	match action_id:
+		"construction": _open_build_projects()
 		"route": _guide_transfer_route()
 		"layout":
 			var slots := _completed_yard_slots()
