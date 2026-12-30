@@ -5072,25 +5072,46 @@ func _fill_simple_product() -> void:
 		make.pressed.connect(_make_blend)
 	blend_footer.add_child(make)
 
-## Offer two recipes using available stock; the full recipe book remains optional.
+## Show the product and its economics before loading a suggested recipe.
 func _add_simple_recipe_choices() -> void:
 	var ideas := _quick_blend_ideas()
 	if ideas.is_empty():
 		return
-	var row := HFlowContainer.new()
+	overlay_body.add_child(_catalog_label("Quick recipes · from your harvest"))
+	var row := HBoxContainer.new()
 	row.add_theme_constant_override("h_separation",6)
 	overlay_body.add_child(row)
 	for i in range(mini(2,ideas.size())):
 		var idea: Dictionary = ideas[i]
 		var selected: bool = idea.mix == blend_draft_mix and str(idea.process) == blend_draft_process
-		var choice := _button(("✓ " if selected else "") + str(idea.title))
+		var quote := _blend_quote(idea.mix,blend_draft_pack,str(idea.process))
+		if quote.is_empty():
+			continue
+		var tile := PanelContainer.new()
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tile.add_theme_stylebox_override("panel",_style(Color("#dce7c7") if selected else Color("#e5e9d6"),10))
+		row.add_child(tile)
+		var stack := VBoxContainer.new()
+		stack.add_theme_constant_override("separation",3)
+		tile.add_child(stack)
+		var art := HBoxContainer.new()
+		art.alignment = BoxContainer.ALIGNMENT_CENTER
+		stack.add_child(art)
+		art.add_child(_blend_jar(idea.mix,blend_draft_pack,blend_draft_label,str(idea.title),str(idea.process),0.8))
+		var title := _catalog_label(str(idea.title))
+		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		stack.add_child(title)
+		var value := _catalog_label("Cost %d · sell ~%d" % [int(quote.fee),int(quote.sale.net)])
+		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		value.add_theme_font_size_override("font_size",14)
+		stack.add_child(value)
+		var choice := _button("Selected" if selected else "Preview")
 		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_compact_button(choice)
-		if selected:
-			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		choice.tooltip_text = "Load this recipe for review"
+		choice.disabled = selected
+		choice.tooltip_text = "Load this recipe for review without spending"
 		choice.pressed.connect(_select_recipe_idea.bind(idea.mix,str(idea.process),blend_draft_pack))
-		row.add_child(choice)
+		stack.add_child(choice)
 
 ## Sell finished work directly from the bench, preserving the buyer bonus.
 func _add_simple_product_sale() -> void:
