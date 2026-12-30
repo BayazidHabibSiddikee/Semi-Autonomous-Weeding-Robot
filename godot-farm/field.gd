@@ -86,6 +86,7 @@ var yard_suggested_kind := ""
 var yard_palette_expanded := false
 var build_tray: Control
 var region_picker_open := false
+var region_preview := "Bangladesh"
 var panel_close_button: Button
 var palette_drag_kind := ""
 var palette_drag_pointer := -1
@@ -12299,35 +12300,57 @@ func _open_region_picker() -> void:
 	if not _open_panel("Choose your farm region"):
 		return
 	region_picker_open = true
+	region_preview = career.region
 	overlay.anchor_top = 0.12
-	overlay.anchor_bottom = 0.68 if portrait else 0.88
+	overlay.anchor_bottom = 0.72 if portrait else 0.88
 	# A new career needs an explicit region before its economy starts.
 	panel_close_button.visible = career.region_chosen
 	_fill_region_picker()
 
-## Each card shows the costs and selects the region in one action.
+## Compare regional rates before committing the choice.
 func _fill_region_picker() -> void:
 	_clear(overlay_body)
-	overlay_body.add_child(_catalog_label("Tap a region to farm there. Prices and expenses vary by region."))
+	overlay_body.add_child(_catalog_label("Choose a region to compare its prices and farm costs."))
+	var choices := VBoxContainer.new()
+	choices.add_theme_constant_override("separation",5)
+	overlay_body.add_child(choices)
 	for i in range(Career.REGIONS.size()):
-		var rates: Dictionary = career.rules.regions[i]
 		var region_name := str(Career.REGIONS[i])
-		var marker := (" · Current" if career.region_chosen else " · Default") if career.region == region_name else ""
-		var choice := _button("%s%s\n%d coins / crate · %d%% sales tax\nPer 0.25 ha: %d daily + %d monthly" % [region_name,marker,rates.crate,rates.tax,rates.daily,rates.monthly])
+		var choice := _button(("✓ " if region_preview == region_name else "") + region_name)
 		choice.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		choice.custom_minimum_size.y = 86
-		choice.add_theme_font_size_override("font_size",18)
-		choice.add_theme_stylebox_override("normal",_style(Color("#edc45e") if career.region == region_name else Color("#e1e8cc"),12))
+		choice.custom_minimum_size.y = 58 if portrait else 48
+		choice.add_theme_font_size_override("font_size",23 if portrait else 20)
+		choice.add_theme_stylebox_override("normal",_style(Color("#edc45e") if region_preview == region_name else Color("#e1e8cc"),12))
 		choice.pressed.connect(func() -> void:
-			if career.choose_region(region_name):
-				career.save_game()
-				_close_workshop()
-				_refresh("Farm region set to %s." % region_name)
+			region_preview = region_name
+			_fill_region_picker()
 		)
-		overlay_body.add_child(choice)
-		if career.region == region_name:
+		choices.add_child(choice)
+		if region_preview == region_name:
 			choice.grab_focus()
-	overlay_body.add_child(_catalog_label("Game rates · Monthly fees every 30 days. Choose before working your first plot."))
+	var rates: Dictionary = career.rules.regions[Career.REGIONS.find(region_preview)]
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
+	overlay_body.add_child(card)
+	var details := VBoxContainer.new()
+	card.add_child(details)
+	var rate_title := _catalog_label("%s · %d coins per crate" % [region_preview,int(rates.crate)])
+	rate_title.add_theme_font_size_override("font_size",21)
+	details.add_child(rate_title)
+	var rate_detail := _catalog_label("%d%% sales tax · %d coins daily + %d monthly per 0.25 ha" % [int(rates.tax),int(rates.daily),int(rates.monthly)])
+	rate_detail.add_theme_font_size_override("font_size",18)
+	details.add_child(rate_detail)
+	overlay_body.add_child(_catalog_label("Game rates. Monthly fees apply every 30 days. Region locks after you start farm work."))
+	var confirm := _button("Farm in %s" % region_preview)
+	confirm.custom_minimum_size.y = 58 if portrait else 48
+	confirm.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	confirm.pressed.connect(func() -> void:
+		if career.choose_region(region_preview):
+			career.save_game()
+			_close_workshop()
+			_refresh("Farm region set to %s." % career.region)
+	)
+	overlay_body.add_child(confirm)
 
 func _fill_office() -> void:
 	_clear(overlay_body)
