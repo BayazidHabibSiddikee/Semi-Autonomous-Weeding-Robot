@@ -10507,26 +10507,47 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		options.append_array(Career.BUILD_MODULES[kind].keys())
 		for fitting in options:
 			var label := "Basic" if str(fitting).is_empty() else str(Career.BUILD_MODULES[kind][fitting].name)
-			var choice := _button(label)
+			var tile := VBoxContainer.new()
+			tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			tile.add_theme_constant_override("separation",1)
+			fittings.add_child(tile)
+			var choice := _button(label if str(fitting).is_empty() else "")
 			_compact_button(choice)
 			choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			choice.add_theme_font_size_override("font_size",14)
 			var fitted := str(fitting) in tray_fittings
 			if fitted or (str(fitting).is_empty() and tray_fittings.is_empty()):
 				choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
 			if not str(fitting).is_empty():
 				var part: Dictionary = Career.BUILD_MODULES[kind][fitting]
+				_fitting_icon(choice,str(fitting))
+				choice.add_theme_constant_override("icon_max_width",26)
+				choice.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 				choice.tooltip_text = "%s · +%d coins" % [str(part.effect),int(part.cost)]
 				choice.disabled = not fitted and tray_fittings.size() >= career.build_module_limit(kind)
+				choice.accessibility_name = label
 			else:
 				choice.tooltip_text = "Remove all extra fittings"
 			choice.pressed.connect(_toggle_tray_fitting.bind(kind,str(fitting),content))
-			fittings.add_child(choice)
+			tile.add_child(choice)
+			if not str(fitting).is_empty():
+				var caption := _catalog_label(label)
+				caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				caption.add_theme_font_size_override("font_size",12)
+				tile.add_child(caption)
 			if str(fitting) == focus_fitting:
 				choice.grab_focus()
-		var gesture := _catalog_label("Fittings %d/%d · Tap a part to add or remove it" % [tray_fittings.size(),career.build_module_limit(kind)])
+		var gesture := _catalog_label("Fittings %d/%d · Tap to add or remove." % [tray_fittings.size(),career.build_module_limit(kind)])
 		gesture.add_theme_font_size_override("font_size",14)
 		content.add_child(gesture)
+		if focus_fitting != "!":
+			var detail_text := "Extra fittings removed."
+			if not focus_fitting.is_empty():
+				var spec: Dictionary = Career.BUILD_MODULES[kind][focus_fitting]
+				detail_text = "+%d coins · %s" % [int(spec.cost),str(spec.effect)]
+			var detail := _catalog_label(detail_text)
+			detail.add_theme_font_size_override("font_size",15)
+			detail.add_theme_color_override("font_color",Color("#365c38"))
+			content.add_child(detail)
 	var actions := HBoxContainer.new()
 	content.add_child(actions)
 	# Give the player a useful next action when placement is blocked.
