@@ -2047,7 +2047,7 @@ func _draw_plots() -> void:
 	industrial_root.visible = career.level() >= 7
 	# Selection and camera movement do not change the crop or soil meshes.
 	var geometry_key := str(career.plots,":",career.plot_crops,":",career.growth_left,":",career.plot_seed_choices,":",career.level(),":",
-		career.weather_for_day(career.day),":",career.next_weather(),":",career.building_level("irrigation"),":",career.sales > 0)
+		career.weather_for_day(career.day),":",career.next_weather(),":",career.building_level("irrigation"),":",career.sales > 0,":",_first_harvest_plot())
 	if geometry_key == plot_geometry_key:
 		_draw_plot_selection()
 		return
@@ -2318,7 +2318,8 @@ func _draw_plot_selection() -> void:
 		seed.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		seed.position = at+TASK_BADGE_OFFSET
 		plot_selection_root.add_child(seed)
-	var needs_task := state == "ripe" or (state == "planted" and career.building_level("irrigation") < 2)
+	# The guide or a job badge already identifies this task on the bed.
+	var needs_task := (state == "ripe" or (state == "planted" and career.building_level("irrigation") < 2)) and guide_plot != selected and not selected in _task_badge_indices()
 	if needs_task or state == "locked":
 		var task := Label3D.new()
 		if needs_task:
@@ -8618,7 +8619,20 @@ func _feedback_burst(at: Vector3, kind: String, caption: String = "") -> void:
 		tween.tween_property(ring,"scale",Vector3(2.4,1,2.4),0.8).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 		tween.tween_property(glow,"albedo_color:a",0.0,0.55).set_delay(0.25)
 	if not caption.is_empty():
+		# Rapid actions on the same bed should replace the previous caption.
+		# Keep its particles alive, but avoid stacking unreadable world text.
+		if is_instance_valid(camera):
+			var screen_at := camera.unproject_position(burst.position + Vector3.UP*0.65)
+			for previous in feedback_root.get_children():
+				if previous == burst:
+					continue
+				var old_caption := previous.get_node_or_null("Caption") as Label3D
+				if is_instance_valid(old_caption) and old_caption.visible:
+					var old_screen := camera.unproject_position(old_caption.global_position)
+					if old_screen.distance_to(screen_at) < 105.0:
+						old_caption.hide()
 		var label := Label3D.new()
+		label.name = "Caption"
 		label.text = caption
 		label.font_size = 28
 		label.pixel_size = 0.012
@@ -9679,6 +9693,9 @@ func _yard_expand_sign_position() -> Vector3:
 ## Show the first available plot for each job; other beds remain directly tappable.
 func _task_badge_indices() -> Array[int]:
 	var markers: Array[int] = []
+	# The first harvest guide supplies its own interactive badge.
+	if _first_harvest_plot() >= 0:
+		return markers
 	var ripe := false
 	var dry := false
 	for index in range(_visible_plot_count()):
