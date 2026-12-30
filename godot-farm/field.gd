@@ -461,6 +461,8 @@ var tray_paint := "original"
 var tray_rotation := 0
 var tray_look_open := false
 var tray_design_open := false
+var tray_last_project_slot := -1
+var tray_projects_button: Button
 var rover_from_studio := false
 var blend_from_studio := false
 var quick_contract_id := "water_basic"
@@ -1780,6 +1782,7 @@ func _clear(node: Node) -> void:
 		child.queue_free()
 
 func _refresh(note: String = "") -> void:
+	_sync_tray_projects_button()
 	_update_homestead_stage()
 	if career.can_level_up():
 		note += (" · " if not note.is_empty() else "") + "Level %d ready" % (career.level()+1)
@@ -9346,6 +9349,7 @@ func _open_build_hub(designs: bool = false) -> void:
 	tray_rotation = 0
 	tray_look_open = false
 	tray_design_open = false
+	tray_last_project_slot = -1
 	if selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots():
 		# Keep the marked spot above the tray on narrow screens.
 		var world := _yard_world(_selected_yard_point())
@@ -9399,6 +9403,7 @@ func _open_build_hub(designs: bool = false) -> void:
 	var pending := _pending_build_slots()
 	if not designs and career.level() >= 2:
 		var projects := _button("Construction · %d" % pending.size() if not pending.is_empty() else _builder_status())
+		tray_projects_button = projects
 		_compact_button(projects)
 		projects.pressed.connect(func() -> void:
 			_close_build_tray()
@@ -9599,6 +9604,7 @@ func _place_tray_preview(kind: String, content: Container) -> void:
 		_update_hud(note)
 		return
 	_feedback_burst(_yard_world(point),"build","Started")
+	tray_last_project_slot = int(site.slot)
 	career.save_game()
 	_clear_yard_selection()
 	_refresh(note)
@@ -9612,10 +9618,42 @@ func _clear_tray_build_preview() -> void:
 		tray_preview_model.queue_free()
 	tray_preview_model = null
 
+## Cancel only the new building started from this open tray.
+func _undo_last_tray_build(content: Container) -> void:
+	var index := career.slot_building(tray_last_project_slot)
+	if index < 0 or int(career.buildings[index].level) != 0 or int(career.buildings[index].get("days_left",0)) <= 0:
+		tray_last_project_slot = -1
+	else:
+		var note: String = career.cancel_project(tray_last_project_slot)
+		tray_last_project_slot = -1
+		career.save_game()
+		_refresh(note)
+	_update_tray_build_preview(true)
+	if is_instance_valid(content):
+		_fill_mobile_build_choices(content)
+
 func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!") -> void:
 	_clear(content)
+	var last_index := career.slot_building(tray_last_project_slot) if tray_last_project_slot >= 0 else -1
+	var can_undo := last_index >= 0 and int(career.buildings[last_index].level) == 0 and int(career.buildings[last_index].get("days_left",0)) > 0
+	if not can_undo:
+		tray_last_project_slot = -1
 	if is_instance_valid(build_tray_panel):
-		build_tray_panel.offset_top = (-500 if tray_look_open else -420) if tray_design_open else -285
+		var base_height := (500 if tray_look_open else 420) if tray_design_open else 285
+		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
+	if can_undo:
+		var started := HBoxContainer.new()
+		content.add_child(started)
+		var kind := str(career.buildings[last_index].kind)
+		var status := _catalog_label("Started · " + str(Career.BUILDINGS[kind].name))
+		status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		started.add_child(status)
+		var refund := int(career.buildings[last_index].get("project_paid",0))
+		var undo := _button("Undo · +%d" % refund)
+		_compact_button(undo)
+		undo.tooltip_text = "Cancel this unfinished building and refund its cost"
+		undo.pressed.connect(_undo_last_tray_build.bind(content))
+		started.add_child(undo)
 	var available: Array[String] = []
 	for kind in ["workshop","irrigation","harvest","silo"]:
 		var spec: Dictionary = Career.BUILDINGS[kind]
@@ -9881,6 +9919,7 @@ func _open_build_projects() -> void:
 
 func _close_build_tray() -> void:
 	_clear_tray_build_preview()
+	tray_projects_button = null
 	if is_instance_valid(build_tray):
 		build_tray.hide()
 		build_tray.queue_free()
@@ -10845,6 +10884,12 @@ func _add_yard_tools() -> void:
 
 func _builder_status() -> String:
 	return "Builders · %d/%d free" % [career.builders_available(),career.builder_capacity()]
+
+func _sync_tray_projects_button() -> void:
+	if not is_instance_valid(tray_projects_button) or tray_projects_button.is_queued_for_deletion():
+		return
+	var pending := _pending_build_slots()
+	tray_projects_button.text = "Construction · %d" % pending.size() if not pending.is_empty() else _builder_status()
 
 func _fill_build_overview() -> void:
 	overlay_body.add_child(_catalog_label(_builder_status()))
