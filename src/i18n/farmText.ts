@@ -2,6 +2,14 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Grow your farm':'খামার বড় করুন','Sell crops and reach farm level 2.':'ফসল বিক্রি করে খামারের দ্বিতীয় স্তরে যান।',
+  'Open a produce workshop':'পণ্য তৈরির কর্মশালা খুলুন','Build a workshop in your yard and let construction finish.':'আঙিনায় কর্মশালা তৈরি করে নির্মাণ শেষ হতে দিন।',
+  'Build your own structure':'নিজের ভবন তৈরি করুন','Design a building with at least one fitted part and place it in the yard.':'অন্তত একটি অংশ লাগিয়ে ভবন বানিয়ে আঙিনায় বসান।',
+  'Sell your own product':'নিজের পণ্য বিক্রি করুন','Make a product in the workshop and sell a batch.':'কর্মশালায় পণ্য বানিয়ে একটি ব্যাচ বিক্রি করুন।',
+  'Deploy your own rover':'নিজের রোভার পাঠান','Assemble a rover, drive it in the studio and deploy it to the farm.':'রোভার বানিয়ে স্টুডিওতে চালান এবং খামারে পাঠান।',
+  'Career complete':'ক্যারিয়ার সম্পূর্ণ','All career rewards claimed.':'সব ক্যারিয়ার পুরস্কার নেওয়া হয়েছে।',
+  'Open crop market':'ফসলের বাজার খুলুন','View buildings':'ভবন দেখুন','Build workshop':'কর্মশালা তৈরি করুন',
+  'Open building yard':'ভবনের আঙিনা খুলুন','Open products':'পণ্য খুলুন','Open robot studio':'রোবট স্টুডিও খুলুন',
   'Build copy':'অনুলিপি তৈরি করুন','Expand the yard to make room for another building.':'আরেকটি ভবনের জন্য আঙিনা বাড়ান।',
   'more coins needed':'আরও কয়েন প্রয়োজন','Builders are busy.':'নির্মাণকর্মীরা ব্যস্ত।',
   'Preview':'প্রিভিউ','Build here':'এখানে তৈরি করুন','Preview a building on this spot.':'এই জায়গায় ভবনের প্রিভিউ দেখুন।',
@@ -179,6 +187,8 @@ export function farmText(language:PlayerLanguage,text:string):string {
   if(roverBn[text]) return roverBn[text];
   if(bn[text]) return bn[text];
   let m:RegExpMatchArray|null;
+  if((m=text.match(/^Career step (\d+) \/ (\d+)$/))) return `ক্যারিয়ারের ধাপ ${m[1]} / ${m[2]}`;
+  if((m=text.match(/^Claim \+(\d+) coins$/))) return `নিন +${m[1]} কয়েন`;
   if((m=text.match(/^Tend farm · (\d+) plots(?: · (\d+) coins)?$/)))
     return `${m[1]} খণ্ডে কাজ করুন${m[2]?` · ${m[2]} কয়েন`:''}`;
   if((m=text.match(/^Unlocks at level (\d+)$/))) return `স্তর ${m[1]} এ খুলবে`;

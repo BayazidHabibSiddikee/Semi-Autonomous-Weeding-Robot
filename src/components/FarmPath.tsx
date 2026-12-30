@@ -1,4 +1,4 @@
-import { BUILDINGS, level, LEVELS, landUnits, PLOT_COSTS, PLOT_LEVELS, seedQuote, upkeep, type BuildingKind, type FarmCareer } from '../game/sharedFarm';
+import { BUILDINGS, CAREER_STEPS, careerStep, level, LEVELS, landUnits, PLOT_COSTS, PLOT_LEVELS, seedQuote, upkeep, type BuildingKind, type FarmCareer } from '../game/sharedFarm';
 import BuildingArt from './BuildingArt';
 import { useFarmText } from '../i18n/farmText';
 import { firstProductStage } from '../game/productJourney';
@@ -17,8 +17,8 @@ export function availableBuilding(career:FarmCareer):BuildingKind|undefined {
   return (['workshop','irrigation','harvest','silo'] as BuildingKind[]).find(kind=>
     BUILDINGS[kind].level<=level(career) && !career.buildings.some(b=>b.kind===kind));
 }
-export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onDay,onBuild,onBuildKind,onProducts}: {
-  career:FarmCareer;disabled:boolean;onLevel:()=>void;onPlot:(i:number)=>void;onMarket:()=>void;onDay:()=>void;onBuild:()=>void;onBuildKind:(kind:BuildingKind)=>void;onProducts:()=>void;
+export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onDay,onBuild,onBuildKind,onProducts,onClaimCareer,onStudio}: {
+  career:FarmCareer;disabled:boolean;onLevel:()=>void;onPlot:(i:number)=>void;onMarket:()=>void;onDay:()=>void;onBuild:()=>void;onBuildKind:(kind:BuildingKind)=>void;onProducts:()=>void;onClaimCareer:()=>void;onStudio:()=>void;
 }) {
   const ft=useFarmText();
   const rank=level(career), next=career.plots.indexOf('locked'), target=rank<7?LEVELS[rank]:0;
@@ -26,6 +26,25 @@ export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onDay,
   const start=LEVELS[rank-1];
   const nextBuildings=(Object.keys(BUILDINGS) as BuildingKind[]).filter(k=>BUILDINGS[k].level===rank+1);
   const readyBuilding=availableBuilding(career);
+  const milestone=careerStep(career);
+  function openMilestone() {
+    if(!milestone) return;
+    if(milestone.ready) {onClaimCareer();return;}
+    switch(milestone.id) {
+      case 'level': onMarket();break;
+      case 'workshop':
+        if(career.buildings.some(b=>b.kind==='workshop')) onBuild();
+        else onBuildKind('workshop');
+        break;
+      case 'custom': onBuild();break;
+      case 'product': onProducts();break;
+      case 'rover': onStudio();break;
+    }
+  }
+  const milestoneAction=milestone?.ready?`Claim +${milestone.reward} coins`:
+    milestone?.id==='level'?'Open crop market':
+    milestone?.id==='workshop'?(career.buildings.some(b=>b.kind==='workshop')?'View buildings':'Build workshop'):
+    milestone?.id==='custom'?'Open building yard':milestone?.id==='product'?'Open products':'Open robot studio';
   const ripe=career.plots.indexOf('ripe'), planted=career.plots.indexOf('planted');
   const growing=career.plots.indexOf('watered'), empty=career.plots.indexOf('empty');
   const task=ready?{title:'Level up',detail:'Your crop sales meet the next level requirement.',label:`Level up to ${rank+1}`,run:onLevel}:
@@ -45,6 +64,16 @@ export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onDay,
         </div></>}
       {rank===7 && <p className="mt-2 font-bold">Maximum farm level</p>}
     </div>
+    <section className="grid gap-2 rounded-xl border border-[#a9bd83] bg-[#e0e8c8] p-3" aria-label="Career rewards">
+      <p className="text-xs font-bold uppercase tracking-wider text-[#536444]">
+        {milestone?`Career step ${milestone.index+1} / ${CAREER_STEPS.length}`:'Career complete'}
+      </p>
+      {milestone ? <>
+        <strong className="text-lg">{ft(milestone.title)}</strong>
+        <p className="text-sm">{ft(milestone.detail)}</p>
+        <button className={btn+' !bg-[#edc45e]'} disabled={disabled} onClick={openMilestone}>{ft(milestoneAction)}</button>
+      </> : <p className="font-bold">All career rewards claimed.</p>}
+    </section>
     {task && <section className="grid gap-2 rounded-xl border border-[#a9bd83] bg-[#f5f0dc] p-3" aria-label={ft('Next farm action')}>
       <p className="text-xs font-bold uppercase tracking-wider text-[#536444]">{ft('Next farm action')}</p>
       <strong className="text-lg">{ft(task.title)}</strong><p className="text-sm">{ft(task.detail)}</p>

@@ -1723,6 +1723,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             </button>;})}
         </div>}
         {sheet==='path' && <FarmPath career={view} disabled={save.conflict || !save.available}
+          onClaimCareer={()=>{act({type:'careerClaim'});}}
+          onStudio={openStudio}
           onLevel={()=>act({type:'level'})} onMarket={()=>setSheet('market')}
           onDay={()=>{if(act({type:'day'})) setSheet(null);}}
           onProducts={()=>setSheet('blends')}

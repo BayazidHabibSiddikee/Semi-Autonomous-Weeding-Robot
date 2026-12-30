@@ -33,6 +33,14 @@ export const BLEND_PACKS:BlendPack[]=['standard','branded'];
 export type BlendRecipe = { name: string; mix: number[]; pack?:BlendPack; label?:BlendLabel; process?:BlendProcess };
 export type BlendLot = BlendRecipe & { units: number; gross: number; fee: number; day: number };
 export type BlendJob = { lot:BlendLot; count:number; ready_at:number };
+export type CareerEvent = 'workshop'|'custom'|'product'|'rover';
+export const CAREER_STEPS = [
+  {id:'level',title:'Grow your farm',detail:'Sell crops and reach farm level 2.',reward:12},
+  {id:'workshop',title:'Open a produce workshop',detail:'Build a workshop in your yard and let construction finish.',reward:20},
+  {id:'custom',title:'Build your own structure',detail:'Design a building with at least one fitted part and place it in the yard.',reward:20},
+  {id:'product',title:'Sell your own product',detail:'Make a product in the workshop and sell a batch.',reward:30},
+  {id:'rover',title:'Deploy your own rover',detail:'Assemble a rover, drive it in the studio and deploy it to the farm.',reward:40},
+] as const;
 export type FarmCareer = {
   version: number; rank_floor: number; coins: number; day: number; sales: number;
   crates: number; runs: number; plots: string[]; buildings: Building[]; designs: Design[];
@@ -44,6 +52,7 @@ export type FarmCareer = {
   blend_process?:BlendProcess;
   first_blend_started?:boolean;
   product_batches_sold?:number;
+  career_milestones?:{claimed:number;events:Partial<Record<CareerEvent,boolean>>};
   lesson_step?: number; lesson_hidden?: boolean;
   region_chosen?: boolean;
   build_plans?: BuildPlan[];
@@ -99,6 +108,21 @@ export function resolveShared(useLight: boolean): void {
   else localStorage.removeItem(PENDING);
 }
 export const level = (c: FarmCareer) => Math.max(1, Math.min(7, c.rank_floor));
+export function careerProgress(c:FarmCareer) {
+  const stored=c.career_milestones;
+  const events:Partial<Record<CareerEvent,boolean>>={};
+  for(const key of ['workshop','custom','product','rover'] as const)
+    if(stored?.events?.[key]) events[key]=true;
+  if(c.buildings.some(b=>b.kind==='workshop' && b.level>0)) events.workshop=true;
+  if(c.buildings.some(b=>(b.modules?.length??0)>0 || (typeof b.module==='string' && !!b.module))) events.custom=true;
+  if((c.product_batches_sold??0)>0 || (Array.isArray(c.product_receipts) && c.product_receipts.length>0)) events.product=true;
+  if(c.fleet_ids.length>0) events.rover=true;
+  return {claimed:Math.max(0,Math.min(CAREER_STEPS.length,Math.floor(Number(stored?.claimed)||0))),events};
+}
+export function careerStep(c:FarmCareer) {
+  const progress=careerProgress(c), step=CAREER_STEPS[progress.claimed];
+  return step ? {...step,ready:step.id==='level'?level(c)>=2:!!progress.events[step.id],index:progress.claimed} : null;
+}
 export const buildingLevel = (c: FarmCareer, kind: BuildingKind) =>
   Math.max(0, ...c.buildings.filter(b => b.kind === kind).map(b => b.level));
 /** New builds and upgrades share the same construction crew. */
@@ -311,8 +335,10 @@ export function finishProjects(c: FarmCareer, now = Date.now()/1000) {
       b.level = b.pending_level ?? b.level; b.pending_level = 0; b.days_left = 0; b.project_paid = 0; delete b.ready_at;
     } else b.days_left = Math.min(b.days_left ?? 0,Math.ceil((b.ready_at-now)/60));
   }
+  c.career_milestones=careerProgress(c);
 }
 export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand' | 'cropDefault'; index: number } |
+  { type:'careerClaim' } |
   { type:'tend' } | { type:'buildingWork'; slot:number } |
   { type: 'work'; work: FarmWork; indices?:number[] } |
   { type: 'marketSell'; units: number[] } |
@@ -422,6 +448,13 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
   const i = 'index' in action ? (action.index ?? -1) : -1;
   if ('index' in action && (!Number.isInteger(i) || i < 0 || i >= 12)) return fail('Choose a valid item.');
   switch (action.type) {
+    case 'careerClaim': {
+      const step=careerStep(c);
+      if(!step?.ready) return fail('Finish the current career step first.');
+      const progress=careerProgress(c);
+      progress.claimed++; c.career_milestones=progress; c.coins+=step.reward;
+      message=`Career step complete · +${step.reward} coins.`; break;
+    }
     case 'guideVisibility':
       c.lesson_hidden=action.hidden; message=action.hidden?'Farm guide hidden.':'Farm guide shown.'; break;
     case 'guideStudio':
@@ -872,5 +905,6 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
     }
   }
   c.lesson_step=Math.max(Number(c.lesson_step??8),guideStage(c));
+  c.career_milestones=careerProgress(c);
   return { data:c, message, changed:true };
 }
