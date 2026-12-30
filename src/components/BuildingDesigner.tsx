@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { BUILDINGS, BUILD_EFFECTS, type BuildingKind } from '../game/sharedFarm';
 import { BUILD_MODULES, type BuildPlan } from '../game/buildingCatalog';
 import { useFarmText } from '../i18n/farmText';
-import BuildingArt from './BuildingArt';
+import BuildingArt, { ModuleMark } from './BuildingArt';
 import BuildingOptions from './BuildingOptions';
 import BuildingPartPicker from './BuildingPartPicker';
 
@@ -44,7 +44,7 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
         <button type="button" ref={el=>{if(el) cards.current[kind]=el;else delete cards.current[kind];}}
           disabled={disabled || farmLevel<BUILDINGS[kind].level || coins<BUILDINGS[kind].cost}
           className="flex flex-1 flex-col items-stretch justify-start rounded-xl text-left"
-          onClick={()=>onPlace(starterDraft(kind),'')}>
+          onClick={()=>{setDraft(starterDraft(kind));setName('');}}>
           <svg viewBox="-36 -48 72 74" className="mx-auto h-24 w-full rounded-xl bg-[#dce8bc]" aria-hidden="true">
             <BuildingArt kind={kind}/>
           </svg>
@@ -52,15 +52,11 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
           <span className="block text-xs">{ft(BUILD_EFFECTS[kind][0])}</span>
           <span className="mt-1 block text-sm font-bold">{farmLevel<BUILDINGS[kind].level
             ?`${ft('Unlock at level')} ${BUILDINGS[kind].level}`: `${ft(`${BUILDINGS[kind].cost} coins`)}`}</span>
-          <span className="text-xs font-bold text-[#36543a]">{featured && <>{ft('Suggested')} · </>}{ft('Preview placement')} →</span>
+          <span className="mt-1 text-sm font-bold text-[#36543a]">{featured && <>{ft('Suggested')} · </>}{ft('Design')} →</span>
           {coins<BUILDINGS[kind].cost && farmLevel>=BUILDINGS[kind].level && <span className="block text-xs">
             {ft(`${BUILDINGS[kind].cost-coins} more coins needed`)}</span>}</span>
         </button>
         {featured && suggestionReason && <p className="mt-1 text-xs font-semibold text-[#36543a]">{ft(suggestionReason)}</p>}
-        {farmLevel>=BUILDINGS[kind].level && <button type="button" disabled={disabled} className={control+' mt-2'}
-          onClick={()=>{setDraft(starterDraft(kind));setName('');}}>
-          {ft('Customize parts')}
-        </button>}
       </article>;
   }
   const featured=suggested && kinds.includes(suggested) && farmLevel>=BUILDINGS[suggested].level?suggested:undefined;
@@ -102,10 +98,16 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
           const active=p.parts.length===draft.modules.length && p.parts.every(id=>draft.modules.includes(id));
           const price=BUILDINGS[draft.kind].cost+p.parts.reduce((n,id)=>n+specs[id].cost,0);
           return <button key={p.name} type="button" aria-pressed={active} disabled={disabled}
-            className={'min-h-12 rounded-xl border-2 p-2 text-left text-sm font-bold '+
+            className={'grid min-h-16 content-start gap-1 rounded-xl border-2 p-2 text-left text-sm font-bold '+
               (active?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
             onClick={()=>setDraft({...draft,modules:[...p.parts]})}>
-            {ft(p.name)} <span className="block text-xs font-normal">{price} {ft('coins')}</span>
+            <span className="flex h-10 items-center gap-1" aria-hidden="true">
+              {p.parts.length ? p.parts.map(id=><svg key={id} viewBox="-20 -20 40 38" className="h-10 w-10 rounded-lg bg-[#dce8bc]"><ModuleMark module={id}/></svg>) :
+                <svg viewBox="-36 -48 72 74" className="h-10 w-10 rounded-lg bg-[#dce8bc]"><BuildingArt kind={draft.kind}/></svg>}
+            </span>
+            {ft(p.name)}
+            {p.parts.length>0 && <span className="text-xs font-normal">{p.parts.map(id=>ft(specs[id].effect)).join(' · ')}</span>}
+            <span className="text-xs font-bold">{price} {ft('coins')}</span>
           </button>;
         })}</div>
         <details><summary className="cursor-pointer text-sm font-bold">{ft('Choose individual parts')} · {draft.modules.length}/2</summary>
