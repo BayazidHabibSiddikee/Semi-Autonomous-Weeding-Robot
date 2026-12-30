@@ -253,6 +253,7 @@ var yard_share_candidate: Dictionary = {}
 const LAYOUT_HISTORY_LIMIT := 16
 var yard_palette_buttons: Dictionary = {}
 var building_upgrade_button: Button
+var building_primary_upgrade := false
 var building_design_button: Button
 var controller_device := -1
 var lesson_button: Button
@@ -7192,6 +7193,7 @@ func _update_hud_subject() -> void:
 func _update_hud(note: String = "") -> void:
 	plot_caption_dirty = true
 	guided_goal_action = ""
+	building_primary_upgrade = false
 	if is_instance_valid(harvest_progress):
 		harvest_progress.hide()
 	if is_instance_valid(building_copy_quick):
@@ -7603,12 +7605,17 @@ func _update_hud(note: String = "") -> void:
 					building_manage_button.disabled = busy or career.coins < career.project_rush_cost(selected_building_slot)
 					_update_selected_project_progress()
 				else:
-					action.text = "Customize" if portrait else "Customize building"
+					if _building_upgrade_ready(index):
+						building_primary_upgrade = true
+						action.text = "Preview upgrade · %d" % career.upgrade_cost(kind,selected_building_slot)
+						message.text = "Next level · " + career.building_effect(kind,current+1)
+					else:
+						action.text = "Customize" if portrait else "Customize building"
 			# Keep the main task and Options on the farm. Workshop batches and
 			# repeat recipes remain one tap away; fittings live in Options.
 			if not pending and current > 0 and kind == "workshop" and building_design_button.text != "Fittings" and not action.text.begins_with("Customize"):
 				building_design_button.show()
-			if not pending and current > 0 and current < 3 and action.text != "Preview upgrade":
+			if not pending and current > 0 and current < 3 and not building_primary_upgrade:
 				var cost := career.upgrade_cost(kind,selected_building_slot)
 				building_upgrade_button.text = "Upgrade · %d" % cost
 				building_upgrade_button.tooltip_text = "Preview level %d for %d coins" % [current+1,cost]
@@ -7912,6 +7919,9 @@ func _act(single_plot: bool = false) -> void:
 		var index := career.slot_building(selected_building_slot)
 		if index < 0:
 			_reset_yard_selection()
+			return
+		if building_primary_upgrade:
+			_upgrade_selected_building()
 			return
 		var building: Dictionary = career.buildings[index]
 		var kind := str(building.kind)
