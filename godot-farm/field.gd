@@ -11802,7 +11802,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	title_row.add_child(building_title)
 	# A single optional fitting makes a useful custom build possible directly
 	# from the map. The full editor remains available for other combinations.
-	if portrait and not tray_design_open:
+	if not tray_design_open:
 		var preferred: Array = _building_setups(kind)[1].parts
 		if not preferred.is_empty():
 			var fitting := str(preferred[0])
@@ -11818,7 +11818,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 			toggle.pressed.connect(_toggle_tray_fitting.bind(kind,fitting,content))
 			title_row.add_child(toggle)
 	var effect := career.building_design_impact(kind,plan.modules) if tray_design_open else str(spec.effect)
-	if portrait and not tray_design_open and not tray_fittings.is_empty():
+	if not tray_design_open and not tray_fittings.is_empty():
 		var first_fitting := str(tray_fittings[0])
 		effect = str(Career.BUILD_MODULES[kind][first_fitting].effect)
 		if tray_fittings.size() > 1:

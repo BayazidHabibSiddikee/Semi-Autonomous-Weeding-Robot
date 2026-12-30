@@ -60,6 +60,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
   const [mixExpanded,setMixExpanded]=useState(false);
   const [customizing,setCustomizing]=useState(false);
   const [name,setName]=useState(starter?.name ?? career.blend_name ?? 'Farm blend');
+  const [nameEdited,setNameEdited]=useState(false);
   const [mix,setMix]=useState<number[]>(()=>starter?.mix ?? (career.blend_mix?.length===3 ? [...career.blend_mix] : [1,1,0]));
   const [count,setCount]=useState(1);
   const [pack,setPack]=useState<BlendPack>(starter?.pack ?? (career.blend_pack==='branded'?'branded':'standard'));
@@ -87,9 +88,20 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
   const best=useMemo(()=>suggestBlend(career,pack),[career,pack]);
   const quickPicks=useMemo(()=>quickChoices(career),[career]);
   function choose(title:string,amounts:number[],packaging:BlendPack='standard',color:BlendLabel='forest',edit=false,method:BlendProcess='fresh') {
-    setName(title);setMix([...amounts]);setPack(packaging);setProcess(method);setLabel(cleanBlendLabel(color));setCount(1);setStep('edit');setPage('make');setNotice('');setCustomizing(edit);setMixExpanded(edit);
+    setName(title);setNameEdited(false);setMix([...amounts]);setPack(packaging);setProcess(method);setLabel(cleanBlendLabel(color));setCount(1);setStep('edit');setPage('make');setNotice('');setCustomizing(edit);setMixExpanded(edit);
   }
-  function change(i:number,delta:number) {setMix(old=>old.map((n,k)=>k===i?n+delta:n));}
+  function change(i:number,delta:number) {
+    const next=mix.map((n,k)=>k===i?n+delta:n);
+    const kinds=next.filter(n=>n>0).length;
+    setMix(next);
+    if(kinds<=1) setProcess('dried');
+    else if(mix.filter(n=>n>0).length<=1) setProcess('fresh');
+    if(!nameEdited) {
+      const crops=CROPS.filter((_,k)=>next[k]>0);
+      setName(crops.length===0?'Farm blend':crops.length===1?crops[0]+' milled':crops.slice(0,2).join(' + '));
+    }
+    setNotice('');
+  }
   function queue() {
     if(onAction({type:'blendQueue',name,mix,pack,label,process,count:batches})) {
       setQueued({name,mix:[...mix],pack,label,process,count:batches});onMade?.();
@@ -165,29 +177,48 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
       <button className={control} onClick={()=>choose('Farm blend',[0,0,0],'standard','forest',true)}>{ft('Create a custom mix')}</button>
     </>}
     {page==='make' && step==='edit' && <>
-      {quickStart && !customizing && !mixExpanded && quickPicks.length>1 && <div className="grid gap-1">
-        <p className="text-sm font-bold">{ft('Choose a product')}</p>
+      {quickStart && !customizing && !mixExpanded && quickPicks.length>0 && <details className="rounded-xl bg-[#e0e8c8] p-2">
+        <summary className="cursor-pointer text-sm font-bold">{ft('Suggested products')}</summary>
         <div className="grid grid-cols-3 gap-2">{quickPicks.map(pick=>{
           const selected=process===pick.process && pack==='standard' && mix.every((n,i)=>n===pick.mix[i]);
           return <button key={pick.name} type="button" aria-pressed={selected}
             className={'grid justify-items-center gap-1 rounded-xl border-2 p-2 text-center text-xs font-bold '+
               (selected?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
-            onClick={()=>{setMix([...pick.mix]);setProcess(pick.process);setPack('standard');setName(pick.name);setCount(1);setNotice('');}}>
+            onClick={()=>{setMix([...pick.mix]);setProcess(pick.process);setPack('standard');setName(pick.name);setNameEdited(false);setCount(1);setNotice('');}}>
             <BlendPreview mix={pick.mix} className="h-12 w-10"/>
             <span>{ft(pick.name)}</span>
           </button>;
         })}</div>
-      </div>}
+      </details>}
       <div className="flex items-center gap-3 rounded-xl bg-[#e0e8c8] p-2">
         <BlendPreview mix={mix} pack={pack} label={label} name={name} className="h-24 w-20 shrink-0"/>
         <div className="min-w-0 flex-1">
           <label className="grid gap-1 text-xs font-bold text-[#536444]">{ft('Product name')}
             <input className="min-h-11 w-full rounded-lg border border-[#a5b392] bg-[#fff8e2] px-2 text-lg font-black text-[#203829]"
-              maxLength={24} placeholder={ft('Name your product')} value={name} onChange={e=>setName(e.target.value)}/>
+              maxLength={24} placeholder={ft('Name your product')} value={name} onChange={e=>{setName(e.target.value);setNameEdited(true);}}/>
           </label>
           <p className="mt-1 text-sm">{describe(mix,ft)||ft('Add crops to fill the jar.')}</p>
         </div>
       </div>
+      {quickStart && !mixExpanded && <section className="grid gap-2" aria-label={ft('Mix ingredients')}>
+        <h3 className="text-sm font-black">{ft('Tap crops to mix')} · {mix.reduce((a,b)=>a+b,0)}/6</h3>
+        <div className="grid grid-cols-3 gap-2">{CROPS.map((crop,i)=>{
+          const canAdd=mix[i]<Math.min(3,stock[i]) && mix.reduce((a,b)=>a+b,0)<6;
+          return <div key={crop} className={'grid gap-1 rounded-xl border-2 p-2 text-center '+
+            (mix[i]?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}>
+            <button type="button" className="grid min-h-14 justify-items-center gap-1 font-bold disabled:opacity-50" disabled={!canAdd}
+              aria-label={`${ft('Add')} ${ft(crop)}`} onClick={()=>change(i,1)}>
+              <img src={cropArt[i]} alt="" className="h-12 w-12 object-contain"/>{ft(crop)}
+            </button>
+            <div className="flex items-center justify-center gap-1">
+              <button type="button" className="min-h-11 min-w-11 rounded-lg bg-[#e5e9d6] font-bold disabled:opacity-40" disabled={!mix[i]}
+                aria-label={`${ft('Remove')} ${ft(crop)}`} onClick={()=>change(i,-1)}>−</button>
+              <span className="font-black" aria-live="polite">{mix[i]}</span>
+            </div>
+            <span className="text-xs">{stock[i]} {ft('available')}</span>
+          </div>;
+        })}</div>
+      </section>}
       <button type="button" className={control+' flex items-center justify-between text-left'} aria-expanded={mixExpanded}
         onClick={()=>{setMixExpanded(v=>!v);setNotice('');}}>{ft(mixExpanded?'Hide ingredients':'Customize ingredients')}
         <span aria-hidden="true">{mixExpanded?'−':'＋'}</span></button>
