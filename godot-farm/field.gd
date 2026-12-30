@@ -85,6 +85,7 @@ var selected_yard_position: Variant = null
 var yard_suggested_kind := ""
 var yard_palette_expanded := false
 var tray_build_choice := ""
+var tray_design_index := 0
 var build_tray: Control
 var region_picker_open := false
 var region_preview := "Bangladesh"
@@ -8829,7 +8830,7 @@ func _open_build_hub(designs: bool = false) -> void:
 	panel.offset_right = -14
 	panel.offset_bottom = -12
 	if designs:
-		panel.offset_top = (-235 if career.build_plans.is_empty() else (-340 if career.build_plans.size() <= 2 else -480)) if portrait else -310
+		panel.offset_top = (-235 if career.build_plans.is_empty() else (-490 if career.build_plans.size() <= 2 else -630)) if portrait else (-310 if career.build_plans.is_empty() else -465)
 	else:
 		panel.offset_top = -480 if portrait else -310
 	build_tray.add_child(panel)
@@ -9154,6 +9155,54 @@ func _fill_tray_designs(column: Container) -> void:
 		column.add_child(_catalog_label("Choose a building, fit parts and paint it. Save the design to reuse it here."))
 		create.grab_focus()
 		return
+	# One small, on-demand viewport previews the actual saved fittings and paint.
+	# The cards below remain cheap static images even with a large collection.
+	var preview_row := HBoxContainer.new()
+	column.add_child(preview_row)
+	var preview := TextureRect.new()
+	preview.custom_minimum_size = Vector2(150,105) if portrait else Vector2(210,120)
+	preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	preview_row.add_child(preview)
+	var preview_info := VBoxContainer.new()
+	preview_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	preview_row.add_child(preview_info)
+	var caption := _catalog_label("")
+	preview_info.add_child(caption)
+	var place_preview := _button("Place design")
+	place_preview.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	place_preview.pressed.connect(_place_tray_design)
+	preview_info.add_child(place_preview)
+	var view := SubViewport.new()
+	view.size = Vector2i(256,144)
+	view.own_world_3d = true
+	view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	preview.add_child(view)
+	preview.texture = view.get_texture()
+	var world := WorldEnvironment.new()
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color("#dce5c5")
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color("#e5ebdc")
+	environment.ambient_light_energy = 0.75
+	world.environment = environment
+	view.add_child(world)
+	var light := DirectionalLight3D.new()
+	light.rotation_degrees = Vector3(-48,-35,0)
+	light.light_energy = 0.9
+	view.add_child(light)
+	var cam := Camera3D.new()
+	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+	cam.size = 3.1
+	cam.position = Vector3(3,2.8,4)
+	view.add_child(cam)
+	cam.look_at(Vector3(0,0.65,0))
+	cam.current = true
+	var models := Node3D.new()
+	view.add_child(models)
+	_show_tray_design(clampi(tray_design_index,0,career.build_plans.size()-1),models,view,caption,place_preview)
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size.y = (190 if career.build_plans.size() <= 2 else 290) if portrait else 175
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -9165,7 +9214,8 @@ func _fill_tray_designs(column: Container) -> void:
 	grid.add_theme_constant_override("v_separation",6)
 	scroll.add_child(grid)
 	var first: Button
-	for plan in career.build_plans:
+	for index in range(career.build_plans.size()):
+		var plan: Dictionary = career.build_plans[index]
 		var kind := str(plan.kind)
 		var cost := career.building_quote(kind,plan.modules)
 		var card := VBoxContainer.new()
@@ -9176,6 +9226,10 @@ func _fill_tray_designs(column: Container) -> void:
 		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		picture.custom_minimum_size.y = 62
+		picture.mouse_filter = Control.MOUSE_FILTER_STOP
+		picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		picture.tooltip_text = "Preview this design"
+		picture.gui_input.connect(_tray_design_input.bind(index,models,view,caption,place_preview))
 		card.add_child(picture)
 		var title := Label.new()
 		title.text = str(plan.name)
@@ -9203,17 +9257,45 @@ func _fill_tray_designs(column: Container) -> void:
 		var detail := _catalog_label(", ".join(parts) if not parts.is_empty() else str(Career.BUILDINGS[kind].name))
 		detail.add_theme_font_size_override("font_size",14)
 		card.add_child(detail)
-		var use := _button("Place · %d" % cost)
+		var use := _button("Preview · %d" % cost)
 		_compact_button(use)
 		use.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		use.disabled = career.level() < int(Career.BUILDINGS[kind].level) or career.coins < cost or career.builders_available() == 0 or _first_free_build_slot() < 0
 		use.tooltip_text = "Preview %s · %s" % [str(plan.name),", ".join(parts)]
-		use.pressed.connect(_choose_tray_building.bind(kind,false,plan))
+		use.pressed.connect(_show_tray_design.bind(index,models,view,caption,place_preview))
 		card.add_child(use)
 		if first == null:
 			first = use
 	if first != null:
 		first.grab_focus()
+
+func _tray_design_input(event: InputEvent, index: int, models: Node3D, view: SubViewport, caption: Label, place: Button) -> void:
+	var touch: bool = event is InputEventScreenTouch and not event.pressed
+	var click: bool = event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed
+	if touch or click:
+		_show_tray_design(index,models,view,caption,place)
+
+func _show_tray_design(index: int, models: Node3D, view: SubViewport, caption: Label, place: Button) -> void:
+	if index < 0 or index >= career.build_plans.size() or not is_instance_valid(models):
+		return
+	tray_design_index = index
+	var plan: Dictionary = career.build_plans[index]
+	_clear(models)
+	var model := Buildings.create(str(plan.kind),str(plan.paint),1)
+	_add_build_fittings(model,plan)
+	model.rotation.y = int(plan.rotation)*PI/2.0
+	models.add_child(model)
+	var cost := career.building_quote(str(plan.kind),plan.modules)
+	caption.text = "%s\n%s" % [str(plan.name),str(Career.BUILDINGS[plan.kind].name)]
+	place.text = "Place · %d coins" % cost
+	place.disabled = career.level() < int(Career.BUILDINGS[plan.kind].level) or career.coins < cost or career.builders_available() == 0 or _first_free_build_slot() < 0
+	place.tooltip_text = "Need %d more coins" % (cost-career.coins) if career.coins < cost else "Preview placement on the farm"
+	view.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+func _place_tray_design() -> void:
+	if tray_design_index < 0 or tray_design_index >= career.build_plans.size():
+		return
+	var plan: Dictionary = career.build_plans[tray_design_index]
+	_choose_tray_building(str(plan.kind),false,plan)
 
 func _choose_tray_building(kind: String, customize: bool = false, saved: Dictionary = {}) -> void:
 	if not is_instance_valid(build_tray) or career.level() < int(Career.BUILDINGS[kind].level):
