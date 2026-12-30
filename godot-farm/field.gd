@@ -1550,13 +1550,8 @@ func _clear(node: Node) -> void:
 		child.queue_free()
 
 func _refresh(note: String = "") -> void:
-	var reached := career.claim_levels()
-	if not reached.is_empty():
-		career.save_game()
-		_queue_level_notice(reached)
-		if selected_yard_slot < 0 and selected_building_slot < 0:
-			_focus_next_task(true)
-		note += (" · " if not note.is_empty() else "") + "Level %d unlocked" % reached.back()
+	if career.can_level_up():
+		note += (" · " if not note.is_empty() else "") + "Level %d ready" % (career.level()+1)
 	_draw_plots()
 	_draw_infrastructure()
 	_draw_buildings()
@@ -2117,7 +2112,9 @@ func _create_hud() -> void:
 	lesson_button.add_theme_font_size_override("font_size",15)
 	lesson_button.add_theme_stylebox_override("normal",_style(Color("#dce7c7"),10))
 	lesson_button.pressed.connect(func() -> void:
-		if career.career_milestone_ready() and selected_yard_slot < 0 and selected_building_slot < 0:
+		if career.can_level_up() and selected_yard_slot < 0 and selected_building_slot < 0:
+			_level_up()
+		elif career.career_milestone_ready() and selected_yard_slot < 0 and selected_building_slot < 0:
 			var note: String = career.claim_career_milestone()
 			career.save_game()
 			_refresh(note)
@@ -2631,7 +2628,10 @@ func _use_level_notice(rank: int = -1) -> void:
 		if slot >= 0:
 			var point := career.available_yard_position(career.yard_center(slot),0)
 			if career.yard_position_valid(point,0):
-				_start_placement(kind,false,-1,slot,{},point,true)
+				_open_build_catalog(-1,-1,false,point,true)
+				if catalog_open:
+					build_choice_selected = kind
+					_fill_build_catalog()
 				return
 		_open_build_catalog(-1,-1,false,null,true)
 	else:
@@ -5297,8 +5297,12 @@ func _update_hud(note: String = "") -> void:
 		# the player needs to find something or open another screen.
 		var needs_shortcut: bool = show_lesson and (career.lesson_step >= 4 and career.lesson_step != 5 or not _lesson_matches_plot(state))
 		var reward_ready: bool = career.career_milestone_ready() and selected_yard_slot < 0 and selected_building_slot < 0
-		lesson_button.visible = reward_ready or needs_shortcut or _offer_first_blend() or (not career.lesson_hidden and career.lesson_step >= LESSON_TITLES.size())
-		if reward_ready:
+		var level_ready: bool = career.can_level_up() and selected_yard_slot < 0 and selected_building_slot < 0
+		lesson_button.visible = level_ready or reward_ready or needs_shortcut or _offer_first_blend() or (not career.lesson_hidden and career.lesson_step >= LESSON_TITLES.size())
+		if level_ready:
+			lesson_button.text = "Level up"
+			lesson_button.tooltip_text = "Advance to level %d" % (career.level()+1)
+		elif reward_ready:
 			var step: Dictionary = career.career_milestone()
 			lesson_button.text = "Claim +%d" % int(step.reward)
 			lesson_button.tooltip_text = str(step.title)
@@ -5331,9 +5335,9 @@ func _update_hud(note: String = "") -> void:
 		if portrait:
 			var destination := _next_farm_goal()
 			var action_id := str(destination.action)
-			var useful := reward_ready or _offer_first_blend() or needs_shortcut or action_id in ["workshop","blend","rover","project","batches"]
+			var useful := level_ready or reward_ready or _offer_first_blend() or needs_shortcut or action_id in ["workshop","blend","rover","project","batches"]
 			lesson_button.visible = useful and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not driving and not farm_working and not layout_editing and not overview_active and pending_hint.is_empty()
-			if lesson_button.visible and not reward_ready and not show_lesson and not _offer_first_blend():
+			if lesson_button.visible and not level_ready and not reward_ready and not show_lesson and not _offer_first_blend():
 				var short_labels := {"workshop":"Workshop","blend":"Product","rover":"Rover","project":"Project","batches":"Batches"}
 				lesson_button.text = str(short_labels.get(action_id,"Next"))
 	if show_lesson and career.lesson_step >= 6:
@@ -10194,6 +10198,11 @@ func _open_seed_picker(prefer_plot: bool = true) -> void:
 ## Show the actual level thresholds and the next available action.
 func _go_to_career_step(step: Dictionary) -> void:
 	match str(step.id):
+		"level":
+			if career.can_level_up():
+				_level_up()
+			else:
+				_go_to_farm_goal("market" if career.crates > 0 else "field")
 		"workshop":
 			var index: int = career._building_at("workshop")
 			if index >= 0:
@@ -10220,6 +10229,19 @@ func _open_goals() -> void:
 	title.add_theme_font_size_override("font_size",24)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	overlay_body.add_child(title)
+	if career.can_level_up():
+		var next_rank := rank+1
+		overlay_body.add_child(_catalog_label("Ready for level %d · %d crates sold" % [next_rank,career.sales]))
+		var unlocks := _level_unlocks(next_rank)
+		if not unlocks.is_empty():
+			overlay_body.add_child(_catalog_label("Unlocks: " + " · ".join(unlocks)))
+		var advance := _button("Advance to level %d" % next_rank)
+		advance.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		advance.pressed.connect(func() -> void:
+			_close_workshop()
+			_level_up()
+		)
+		overlay_body.add_child(advance)
 	var step: Dictionary = career.career_milestone()
 	if not step.is_empty():
 		var ready: bool = career.career_milestone_ready()
@@ -10227,6 +10249,8 @@ func _open_goals() -> void:
 		overlay_body.add_child(_catalog_label(str(step.detail)))
 		var actions := {"level":"Level up","workshop":"Build workshop","custom":"Design building","product":"Make product","rover":"Open rover studio"}
 		var action_text := str(actions.get(str(step.id),"Continue"))
+		if str(step.id) == "level" and not career.can_level_up():
+			action_text = "Sell crops" if career.crates > 0 else "Find farm work"
 		if str(step.id) == "workshop" and career._building_at("workshop") >= 0:
 			action_text = "View construction"
 		var next := _button("Claim +%d coins" % int(step.reward) if ready else action_text)

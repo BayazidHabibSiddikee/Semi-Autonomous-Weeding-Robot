@@ -508,14 +508,6 @@ func level_up() -> String:
 	rank_floor = level()+1
 	return "Farm level %d reached!" % rank_floor
 
-## Sales unlock levels immediately, including multiple milestones in one sale.
-func claim_levels() -> Array[int]:
-	var reached: Array[int] = []
-	while can_level_up():
-		level_up()
-		reached.append(level())
-	return reached
-
 func lesson_event(event: String) -> void:
 	var index := LESSON_EVENTS.find(event)
 	if index < 0 or lesson_step >= LESSON_EVENTS.size():

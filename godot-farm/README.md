@@ -11,6 +11,8 @@ and sell. Drag the farm to pan; pinch or use the mouse wheel to zoom. Reset view
 returns to the starting camera. Open locked plots in order as your level and coins increase. Larger
 plots produce more crates and incur higher expenses. Farm office shows the
 region, area, illustrative rates, monthly costs, tax and unpaid balance.
+When enough crates have been sold, choose **Level up** on the farm or advance
+from **Farm goals**. Each action unlocks one level, even after a large sale.
 Tomatoes are available at level 1, beans at level 2 and rice at level 3.
 Use **More → Choose seeds** on an empty plot to choose the next crop. Rice takes two days
 after watering; tomatoes and beans take one. Seed costs scale with plot area,
