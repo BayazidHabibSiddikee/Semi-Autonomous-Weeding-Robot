@@ -540,6 +540,7 @@ var tray_mobile_content: Container
 var tray_fittings: Array[String] = []
 var tray_mount_selected := -1
 var tray_fit_undo: Array[Array] = []
+var tray_inspected_fitting := ""
 var tray_fit_redo: Array[Array] = []
 var tray_paint := "original"
 var tray_build_name := ""
@@ -12241,6 +12242,10 @@ func _fill_touch_build_design(content: Container, focus_fitting: String) -> void
 	var kind := tray_build_choice
 	var plan := _tray_selected_plan(kind)
 	var cost := career.building_quote(kind,plan.modules)
+	if Career.BUILD_MODULES[kind].has(focus_fitting):
+		tray_inspected_fitting = focus_fitting
+	if not Career.BUILD_MODULES[kind].has(tray_inspected_fitting):
+		tray_inspected_fitting = str(Career.BUILD_MODULES[kind].keys()[0])
 	var heading := _catalog_label(tray_build_name if not tray_build_name.is_empty() else str(Career.BUILDINGS[kind].name))
 	heading.add_theme_font_size_override("font_size",22)
 	content.add_child(heading)
@@ -12271,7 +12276,8 @@ func _fill_touch_build_design(content: Container, focus_fitting: String) -> void
 	var fittings := HBoxContainer.new()
 	fittings.add_theme_constant_override("separation",4)
 	content.add_child(fittings)
-	var detail_text := "Tap parts to add or remove · %d/%d fitted" % [tray_fittings.size(),career.build_module_limit(kind)]
+	var inspected: Dictionary = Career.BUILD_MODULES[kind][tray_inspected_fitting]
+	var detail_text := "%s · %s\n%s" % [str(inspected.name),"Fitted" if tray_inspected_fitting in tray_fittings else "Tap icon to fit",str(inspected.effect)]
 	for fitting in Career.BUILD_MODULES[kind]:
 		var part: Dictionary = Career.BUILD_MODULES[kind][fitting]
 		var fitted: bool = fitting in tray_fittings
@@ -12290,12 +12296,18 @@ func _fill_touch_build_design(content: Container, focus_fitting: String) -> void
 			toggle.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
 		toggle.pressed.connect(_toggle_tray_fitting.bind(kind,str(fitting),content))
 		tile.add_child(toggle)
-		var label := _catalog_label("%s\n+%d" % [str(part.name),int(part.cost)])
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		# Names inspect a fitting without changing the design. Icons fit or remove it.
+		var label := _button("%s\n+%d" % [str(part.name),int(part.cost)])
+		label.custom_minimum_size = Vector2(0,36)
 		label.add_theme_font_size_override("font_size",12)
+		label.tooltip_text = "Inspect %s" % str(part.name)
+		if fitting == tray_inspected_fitting:
+			label.add_theme_stylebox_override("normal",_style(Color("#dce7c7"),8))
+		label.pressed.connect(func() -> void:
+			tray_inspected_fitting = str(fitting)
+			_fill_mobile_build_choices.call_deferred(content)
+		)
 		tile.add_child(label)
-		if str(fitting) == focus_fitting:
-			detail_text = "%s · %s" % ["Fitted" if fitted else "Removed",str(part.effect)]
 	var detail := _catalog_label(detail_text)
 	detail.add_theme_font_size_override("font_size",15)
 	content.add_child(detail)
