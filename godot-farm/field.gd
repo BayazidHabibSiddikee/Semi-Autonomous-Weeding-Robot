@@ -231,6 +231,7 @@ var lesson_button: Button
 var harvest_progress: HBoxContainer
 var single_plot_button: Button
 var tend_shortcut := false
+var guided_goal_action := ""
 const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Build a workshop","Make a product","Sell your product","Open Studio","Test and deploy a rover"]
 const LESSON_HELP := [
 	"Tap Plant Tomato to prepare your first plot.",
@@ -6212,6 +6213,7 @@ func _update_hud_subject() -> void:
 
 func _update_hud(note: String = "") -> void:
 	plot_caption_dirty = true
+	guided_goal_action = ""
 	if is_instance_valid(building_copy_quick):
 		building_copy_quick.hide()
 	if is_instance_valid(workshop_create_quick):
@@ -6623,6 +6625,18 @@ func _update_hud(note: String = "") -> void:
 	if career.delivery_ready():
 		action.text = "Deliver crop order"
 		return
+	# When the field is waiting for growth, guide the player toward the next
+	# project on the farm. A manually selected plot always keeps its own action.
+	if career.level() >= 2 and not manual_plot_selection and not busy and build_kind.is_empty() and state in ["empty","watered"] and not career.plots.has("planted") and not career.plots.has("ripe"):
+		var goal := _next_farm_goal()
+		if str(goal.action) in ["workshop","construct","rover","blend","batches"]:
+			guided_goal_action = str(goal.action)
+			instruction.text = "Next project"
+			action.text = str(goal.button)
+			message.text = str(goal.detail)
+			message.show()
+			lesson_button.hide()
+			return
 	if _must_sell_crops():
 		action.text = "Sell %d crate(s)" % career.crates
 	elif state == "empty":
@@ -6832,6 +6846,9 @@ func _act(single_plot: bool = false) -> void:
 		return
 	if plot_group_mode:
 		_apply_plot_group()
+		return
+	if not single_plot and not guided_goal_action.is_empty():
+		_go_to_farm_goal(guided_goal_action)
 		return
 	if tend_shortcut and not single_plot:
 		_tend_farm()
