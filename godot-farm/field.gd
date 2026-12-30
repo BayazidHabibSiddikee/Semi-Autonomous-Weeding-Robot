@@ -7436,7 +7436,7 @@ func _update_hud(note: String = "") -> void:
 	if is_instance_valid(next_plot_button):
 		next_plot_button.text = "Select plots"
 		next_plot_button.tooltip_text = "Select or drag across plots to work them together"
-		next_plot_button.visible = group_tools and not portrait
+		next_plot_button.visible = group_tools and manual_plot_selection and not portrait
 		next_plot_button.disabled = busy or not build_kind.is_empty()
 	office_button.disabled = busy or not build_kind.is_empty()
 	build_button.disabled = busy or not build_kind.is_empty()
@@ -10395,7 +10395,7 @@ func _open_create_tray() -> void:
 	panel.offset_left = 14
 	panel.offset_right = -14
 	panel.offset_bottom = -12
-	panel.offset_top = -255 if portrait else -255
+	panel.offset_top = -255 if portrait else -185
 	build_tray.add_child(panel)
 	var column := VBoxContainer.new()
 	panel.add_child(column)
@@ -10411,6 +10411,10 @@ func _open_create_tray() -> void:
 	_compact_button(close)
 	close.pressed.connect(_close_build_tray)
 	header.add_child(close)
+	var choices: Container = VBoxContainer.new() if portrait else HBoxContainer.new()
+	choices.add_theme_constant_override("separation",10)
+	choices.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	column.add_child(choices)
 	# One large target per activity keeps the farm visible and works with touch,
 	# mouse and controller focus. The workshop action also handles construction.
 	var crop_action := "Make a crop product" if career.has_building("workshop") else "Build a produce workshop"
@@ -10422,28 +10426,30 @@ func _open_create_tray() -> void:
 	crop.name = "CreateCropProduct"
 	crop.icon = preload("res://assets/build-workshop.png")
 	crop.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	crop.add_theme_constant_override("icon_max_width",56)
+	crop.add_theme_constant_override("icon_max_width",56 if portrait else 82)
 	crop.add_theme_constant_override("h_separation",12)
 	crop.add_theme_font_size_override("font_size",16)
-	crop.custom_minimum_size.y = 74
+	crop.custom_minimum_size.y = 74 if portrait else 100
 	crop.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	crop.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	crop.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	crop.pressed.connect(_open_crop_creation)
-	column.add_child(crop)
+	choices.add_child(crop)
 	var rover := _button("Design a farm rover\nChoose parts and test your machine")
 	rover.name = "CreateFarmRover"
 	rover.icon = preload("res://assets/rover-water.png")
 	rover.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	rover.add_theme_constant_override("icon_max_width",56)
+	rover.add_theme_constant_override("icon_max_width",56 if portrait else 82)
 	rover.add_theme_constant_override("h_separation",12)
 	rover.add_theme_font_size_override("font_size",16)
-	rover.custom_minimum_size.y = 74
+	rover.custom_minimum_size.y = 74 if portrait else 100
 	rover.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rover.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	rover.pressed.connect(func() -> void:
 		_close_build_tray()
 		_open_workshop(false,career.assembly.is_empty())
 	)
-	column.add_child(rover)
+	choices.add_child(rover)
 	crop.grab_focus()
 
 func _open_crop_creation() -> void:
