@@ -98,6 +98,7 @@ var selected_yard_slot := -1
 var selected_yard_position: Variant = null
 var yard_suggested_kind := ""
 var yard_palette_expanded := false
+var yard_chosen_kind := ""
 var tray_build_choice := ""
 var tray_compact := false
 var tray_fold_button: Button
@@ -2848,10 +2849,10 @@ func _create_yard_palette(parent: Container) -> void:
 		choice.add_theme_font_size_override("font_size",17)
 		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		# Open the same preview from the picture and the priced button.
-		choice.pressed.connect(_preview_yard_choice.bind(str(kind)))
+		choice.pressed.connect(_select_yard_choice.bind(str(kind)))
 		picture.mouse_filter = Control.MOUSE_FILTER_STOP
 		picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		picture.tooltip_text = "Tap to preview or drag into the yard"
+		picture.tooltip_text = "Tap to preview on this spot or drag into the yard"
 		picture.gui_input.connect(_yard_picture_input.bind(str(kind),picture))
 		tile.add_child(choice)
 		yard_palette_buttons[kind] = choice
@@ -3021,7 +3022,7 @@ func _handle_palette_drag(event: InputEvent) -> bool:
 			elif is_instance_valid(build_tray):
 				_choose_tray_building(kind)
 			else:
-				_preview_yard_choice(kind)
+				_select_yard_choice(kind)
 	return true
 
 ## Move the existing preview while dragging; rebuild the controls only on release.
@@ -3197,11 +3198,28 @@ func _update_yard_palette() -> void:
 		var starter := _starter_build_plan(str(kind))
 		var total: int = career.building_quote(str(kind),starter.modules)
 		choice.text = "%s\n%d coins" % [names[kind],total] if unlocked else "%s\nLv %d" % [names[kind],int(spec.level)]
-		choice.add_theme_stylebox_override("normal",_style(Color("#edc45e") if unlocked and kind == _recommended_building() else Color("#e5e9d6"),12))
+		choice.add_theme_stylebox_override("normal",_style(Color("#edc45e") if unlocked and kind == _selected_yard_kind() else Color("#e5e9d6"),12))
 		choice.tooltip_text = "Preview at this spot · " + str(spec.effect)
 		if not starter.modules.is_empty():
 			choice.tooltip_text += " · Includes " + str(Career.BUILD_MODULES[kind][starter.modules[0]].name)
-		choice.disabled = driving or farm_working or not pending_hint.is_empty() or not unlocked or career.coins < total
+		choice.disabled = driving or farm_working or not pending_hint.is_empty() or not unlocked
+
+## Compare designs on the selected footprint before committing construction.
+func _select_yard_choice(kind: String) -> void:
+	if selected_yard_slot < 0 or not Career.BUILDINGS.has(kind) or driving or farm_working or not pending_hint.is_empty():
+		return
+	if career.level() < int(Career.BUILDINGS[kind].level) or not career.yard_position_valid(_selected_yard_point(),0):
+		return
+	yard_chosen_kind = kind
+	yard_palette_expanded = true
+	_draw_yard_selection_marker()
+	_update_hud()
+
+func _selected_yard_kind() -> String:
+	if Career.BUILDINGS.has(yard_chosen_kind):
+		return yard_chosen_kind
+	var suggestion := _suggested_yard_build(selected_yard_slot)
+	return str(suggestion.kind) if not suggestion.is_empty() else ""
 
 ## Start the displayed design at the selected clear spot. Pictures still open
 ## the placement editor so players can move, rotate or customize first.
@@ -7138,6 +7156,7 @@ func _clear_yard_selection() -> void:
 		return
 	selected_yard_slot = -1
 	yard_palette_expanded = false
+	yard_chosen_kind = ""
 	selected_yard_position = null
 	selected_building_slot = -1
 	_clear(yard_selection)
@@ -7183,8 +7202,9 @@ func _select_yard_slot(slot: int, focus_view: bool = false, position: Variant = 
 	manual_plot_selection = false
 	selected_yard_slot = slot
 	selected_yard_position = career.snap_yard(position) if position is Vector2 else career.yard_center(slot)
-	# Start with one suggested building so the farm stays visible on phones.
-	yard_palette_expanded = false
+	# Show the visual choices on wide screens; phones can open them with Browse.
+	yard_palette_expanded = not portrait
+	yard_chosen_kind = ""
 	var at := _yard_world(_selected_yard_point())
 	_draw_yard_selection_marker()
 	if focus_view:
@@ -7206,16 +7226,15 @@ func _draw_yard_selection_marker() -> void:
 	# Show the same starting design offered by the action card. It moves with
 	# the footprint and disappears when the player cancels or chooses a design.
 	if valid and career.level() >= 2:
-		var suggestion := _suggested_yard_build(selected_yard_slot)
-		if not suggestion.is_empty():
-			var kind := str(suggestion.kind)
+		var kind := _selected_yard_kind()
+		if not kind.is_empty():
 			var plan := _starter_build_plan(kind)
 			var preview := Buildings.create(kind,str(plan.paint))
 			_add_build_fittings(preview,{"kind":kind,"modules":plan.modules})
 			preview.position = at + Vector3.UP*0.025
 			yard_selection.add_child(preview)
 			var tag := Label3D.new()
-			tag.text = "Preview"
+			tag.text = str(Career.BUILDINGS[kind].name) + " · Preview"
 			tag.font_size = 26
 			tag.pixel_size = 0.007
 			tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -7940,13 +7959,14 @@ func _update_hud(note: String = "") -> void:
 			message.text = "This spot overlaps a structure or the yard edge. Tap open ground."
 			action.text = "Find clear spot"
 			return
-		var suggestion := _suggested_yard_build(selected_yard_slot) if not locked else {}
-		if not suggestion.is_empty():
-			yard_suggested_kind = str(suggestion.kind)
-			var spec: Dictionary = Career.BUILDINGS[suggestion.kind]
+		var choice := _selected_yard_kind() if not locked else ""
+		if not choice.is_empty():
+			yard_suggested_kind = choice
+			var spec: Dictionary = Career.BUILDINGS[choice]
 			var starter := _starter_build_plan(yard_suggested_kind)
 			var total: int = career.building_quote(yard_suggested_kind,starter.modules)
 			action.text = "Place %s · %d" % [spec.name,total]
+			action.disabled = busy or career.coins < total
 			message.text = str(spec.effect)
 			if not starter.modules.is_empty():
 				var fitting: Dictionary = Career.BUILD_MODULES[yard_suggested_kind][starter.modules[0]]
@@ -7955,7 +7975,7 @@ func _update_hud(note: String = "") -> void:
 				message.text += " · Queues for next builder"
 			elif career.coins < career.building_quote(yard_suggested_kind,starter.modules):
 				message.text += " · Save more coins to place"
-			building_manage_button.text = "Yard tools" if yard_palette_expanded else ("Browse" if portrait else "Other buildings")
+			building_manage_button.text = "Catalog" if yard_palette_expanded else ("Browse" if portrait else "Other buildings")
 			building_manage_button.tooltip_text = "Browse buildings, saved designs and yard tools" if yard_palette_expanded else "Show building choices on the farm"
 			building_manage_button.visible = true
 			building_design_button.text = "Customize"
