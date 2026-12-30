@@ -16714,7 +16714,10 @@ func _attach_guided_part(index: int) -> void:
 func _picture_selects(picture: TextureRect, option: Button) -> void:
 	picture.mouse_filter = Control.MOUSE_FILTER_STOP
 	picture.gui_input.connect(func(event: InputEvent) -> void:
-		if not option.disabled and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		var mouse_click: bool = event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and event.button_index == MOUSE_BUTTON_LEFT and event.pressed
+		var touch_release: bool = event is InputEventScreenTouch and not event.pressed
+		if not option.disabled and (mouse_click or touch_release):
+			picture.accept_event()
 			option.pressed.emit()
 	)
 
@@ -18003,6 +18006,27 @@ func _handle_rover_drag(event: InputEvent) -> bool:
 				_workshop_note("Not enough coins for this part.")
 	return true
 
+## Describe the effect of changing this socket using the simulation's own profile.
+func _part_swap_effect(index: int, choice: int, baseline: Dictionary) -> String:
+	var part: Dictionary = career.assembly[index]
+	var category := str(part.category)
+	if category == "frame" or category == "drive":
+		var proposed: Array = career.assembly.duplicate(true)
+		proposed[index].choice = choice
+		var profile: Dictionary = career.rover_profile(proposed,career.controller)
+		if bool(profile.overloaded):
+			return "Overloaded"
+		if not bool(profile.stable):
+			return "Unstable"
+		if category == "frame":
+			var capacity_delta := float(profile.capacity)-float(baseline.capacity)
+			return "%s%.0f kg load" % ["+" if capacity_delta >= 0 else "",capacity_delta]
+		var pull_delta := float(profile.acceleration)-float(baseline.acceleration)
+		return "%s%.1f m/s² pull" % ["+" if pull_delta >= 0 else "",pull_delta]
+	if category == "sensor":
+		return "Color scan" if choice == 0 else "Lidar scan"
+	return ["Water crops","Harvest crops","Sow seeds"][choice]
+
 ## Pick a fitted part and change its version without rebuilding its sockets.
 func _fill_swap_controls() -> void:
 	guided_slots.clear()
@@ -18042,7 +18066,6 @@ func _fill_swap_controls() -> void:
 		quick_remove_index = (quick_remove_index+1)%career.assembly.size()
 		_fill_workshop()
 	)
-	workshop_controls.add_child(next)
 	var duplicate := _button("Add another %s" % str(Career.PARTS[category][int(part.choice)].name))
 	duplicate.disabled = career.snap_slots(category,int(part.choice)).is_empty()
 	duplicate.tooltip_text = "Choose a free socket and review the cost before attaching."
@@ -18059,18 +18082,21 @@ func _fill_swap_controls() -> void:
 		quick_notice = ""
 		_fill_workshop()
 	)
-	workshop_controls.add_child(duplicate)
 	var choices := GridContainer.new()
 	choices.columns = mini(3,Career.PARTS[category].size())
 	choices.add_theme_constant_override("h_separation",6)
 	workshop_controls.add_child(choices)
+	var baseline: Dictionary = career.rover_profile(career.assembly,career.controller)
 	for choice in range(Career.PARTS[category].size()):
 		var spec: Dictionary = Career.PARTS[category][choice]
 		var quote: Dictionary = career.replacement_quote(quick_remove_index,choice)
 		var tile := PanelContainer.new()
 		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var selected := choice == swap_preview_choice if swap_preview_index == quick_remove_index else choice == int(part.choice)
-		tile.add_theme_stylebox_override("panel",_style(Color("#edc45e") if selected else Color("#e5e9d6"),12))
+		var tile_style := _style(Color("#edc45e") if selected else Color("#e5e9d6"),12)
+		tile_style.content_margin_left = 5
+		tile_style.content_margin_right = 5
+		tile.add_theme_stylebox_override("panel",tile_style)
 		choices.add_child(tile)
 		var card := VBoxContainer.new()
 		card.add_theme_constant_override("separation",2)
@@ -18083,7 +18109,7 @@ func _fill_swap_controls() -> void:
 		card.add_child(picture)
 		var option := _button(str(spec.name))
 		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_compact_button(option)
+		_compact_blend_card_button(option)
 		option.pressed.connect(func() -> void:
 			swap_preview_index = quick_remove_index
 			swap_preview_choice = choice
@@ -18091,9 +18117,15 @@ func _fill_swap_controls() -> void:
 		)
 		_picture_selects(picture,option)
 		card.add_child(option)
-		var price := _catalog_label("Fitted" if quote.is_empty() else "%d coins" % (int(quote.cost)-int(quote.refund)))
+		var net := int(quote.get("cost",0))-int(quote.get("refund",0))
+		var price := _catalog_label("Fitted" if quote.is_empty() else ("%d coins" % net if net >= 0 else "%d refund" % -net))
 		price.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		card.add_child(price)
+		var impact := _catalog_label(_part_swap_effect(quick_remove_index,choice,baseline))
+		impact.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		impact.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		impact.add_theme_font_size_override("font_size",13)
+		card.add_child(impact)
 	if swap_preview_index == quick_remove_index and swap_preview_choice >= 0:
 		var quote: Dictionary = career.replacement_quote(quick_remove_index,swap_preview_choice)
 		if not quote.is_empty():
@@ -18118,6 +18150,14 @@ func _fill_swap_controls() -> void:
 			workshop_controls.add_child(apply)
 			if apply.disabled:
 				workshop_controls.add_child(_catalog_label("Need %d more coins." % -int(quote.balance)))
+	var part_actions := HBoxContainer.new()
+	workshop_controls.add_child(part_actions)
+	_compact_button(next)
+	_compact_button(duplicate)
+	next.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	duplicate.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	part_actions.add_child(next)
+	part_actions.add_child(duplicate)
 	var edit := _button("Add, move or remove parts")
 	edit.pressed.connect(func() -> void:
 		quick_swap_mode = false
