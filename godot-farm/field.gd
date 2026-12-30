@@ -429,6 +429,7 @@ var sale_preview_index := -1
 var sale_quantity := 1
 var drive_for_contract := false
 var quick_options := false
+var machine_panel := ""
 var quick_edit_options := false
 var guided_part_choices_open := false
 var guided_stats_open := false
@@ -11972,6 +11973,7 @@ func _open_workshop(show_landing: bool = true) -> void:
 	quick_sale = false
 	sale_quantity = 1
 	quick_options = false
+	machine_panel = ""
 	quick_edit_options = false
 	guided_part_choices_open = false
 	guided_stats_open = false
@@ -14736,15 +14738,51 @@ func _fill_finished_machine(help: Label) -> void:
 		workshop_controls.add_child(sell_copy)
 		if not career.production_order.is_empty():
 			workshop_controls.add_child(_catalog_label("%s · %s" % [career.production_order.name,"Ready to collect" if career.production_seconds_left() == 0 else "%ds remaining" % career.production_seconds_left()]))
-	var edit := _button("Hide customization" if quick_options else "Customize rover")
+	var edit := _button("Close customization" if quick_options else "Customize machine")
 	edit.pressed.connect(func() -> void:
 		quick_options = not quick_options
+		machine_panel = ""
 		_fill_workshop()
 	)
 	workshop_controls.add_child(edit)
 	if not quick_options:
 		return
-	_add_daily_work_control(workshop_controls)
+	if machine_panel.is_empty():
+		var menu := GridContainer.new()
+		menu.columns = 2
+		workshop_controls.add_child(menu)
+		for item in [["parts","Parts & shape"],["look","Name & paint"],["work","Work routine"],["copies","Copies & sales"]]:
+			var option := _button(str(item[1]))
+			option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			option.pressed.connect(func() -> void:
+				machine_panel = str(item[0])
+				_fill_workshop()
+			)
+			menu.add_child(option)
+		return
+	var back := _button("‹ Customization menu")
+	back.pressed.connect(func() -> void:
+		machine_panel = ""
+		_fill_workshop()
+	)
+	workshop_controls.add_child(back)
+	match machine_panel:
+		"parts":
+			_fill_machine_parts()
+		"look":
+			_fill_machine_appearance()
+		"work":
+			_add_daily_work_control(workshop_controls)
+			var behavior := _button("Edit program")
+			behavior.pressed.connect(_open_quick_behavior)
+			workshop_controls.add_child(behavior)
+			var sensor := _button("Preview sensor")
+			sensor.pressed.connect(_open_sensor_preview)
+			workshop_controls.add_child(sensor)
+		"copies":
+			_fill_machine_copies(deployed, verified)
+
+func _fill_machine_parts() -> void:
 	var missing_tools := 0
 	for tool in quick_kit_extra_tools:
 		var fitted := false
@@ -14762,7 +14800,6 @@ func _fill_finished_machine(help: Label) -> void:
 	)
 	workshop_controls.add_child(extra_tools)
 	var retask := _button("Hide tool choices" if quick_tool_edit else "Change farm tool")
-	retask.tooltip_text = "Replace a fitted tool without rebuilding the rover."
 	retask.pressed.connect(func() -> void:
 		quick_tool_edit = not quick_tool_edit
 		_fill_workshop()
@@ -14770,49 +14807,27 @@ func _fill_finished_machine(help: Label) -> void:
 	workshop_controls.add_child(retask)
 	if quick_tool_edit:
 		_fill_quick_tool_choices()
-	var sensor_preview := _button("Preview sensor")
-	sensor_preview.pressed.connect(_open_sensor_preview)
-	workshop_controls.add_child(sensor_preview)
-	var behavior := _button("Set behavior")
-	behavior.pressed.connect(_open_quick_behavior)
-	workshop_controls.add_child(behavior)
-	var tools := _button("Edit parts")
-	tools.pressed.connect(func() -> void:
+	var shape := _button("Edit shape and parts")
+	shape.pressed.connect(func() -> void:
 		quick_customizing = true
-		quick_swap_mode = true
-		quick_remove_mode = false
 		quick_move_mode = false
-		quick_remove_index = 0
+		quick_swap_mode = false
+		quick_remove_mode = false
+		quick_notice = ""
+		part_category = "frame"
+		part_choice = int(quick_part_choices.frame)
+		guided_index = 0
 		_fill_workshop()
 	)
-	workshop_controls.add_child(tools)
-	if full and verified:
-		help.text = "All three farm spots are occupied. Remove a machine to add another."
-	if verified and deployed:
-		var cost: int = career.duplicate_design_cost()
-		var copy := _button("Build another · %d coins" % cost)
-		copy.tooltip_text = "Build and deploy an identical copy of this tested design."
-		copy.disabled = career.fleet_ids.size() >= Career.MAX_FLEET or career.designs.size() >= Career.MAX_DESIGNS or career.coins < cost
-		copy.pressed.connect(func() -> void:
-			var note: String = career.build_farm_copy()
-			career.save_game()
-			_draw_rover_preview()
-			_fill_workshop()
-			_workshop_note(note)
-		)
-		workshop_controls.add_child(copy)
-		if copy.disabled:
-			workshop_controls.add_child(_catalog_label("Farm fleet full." if career.fleet_ids.size() >= Career.MAX_FLEET else ("Design library full." if career.designs.size() >= Career.MAX_DESIGNS else "Need %d more coins." % (cost-career.coins))))
+	workshop_controls.add_child(shape)
 	var practice := _button("Practice steering")
 	practice.pressed.connect(func() -> void:
 		_close_workshop()
 		_start_manual_drive()
 	)
 	workshop_controls.add_child(practice)
-	if verified:
-		var contracts := _button("Buyer contracts")
-		contracts.pressed.connect(_open_buyer_contracts)
-		workshop_controls.add_child(contracts)
+
+func _fill_machine_appearance() -> void:
 	var name_row := HBoxContainer.new()
 	workshop_controls.add_child(name_row)
 	var name_edit := LineEdit.new()
@@ -14829,19 +14844,28 @@ func _fill_finished_machine(help: Label) -> void:
 	name_edit.text_submitted.connect(func(_value: String) -> void: commit.call())
 	name_row.add_child(save_name)
 	_add_paint_picker(workshop_controls)
-	var customize := _button("Customize shape")
-	customize.pressed.connect(func() -> void:
-		quick_customizing = true
-		quick_move_mode = false
-		quick_move_target = false
-		quick_remove_mode = false
-		quick_notice = ""
-		part_category = "frame"
-		part_choice = int(quick_part_choices.frame)
-		guided_index = 0
-		_fill_workshop()
-	)
-	workshop_controls.add_child(customize)
+
+func _fill_machine_copies(deployed: bool, verified: bool) -> void:
+	if not verified:
+		workshop_controls.add_child(_catalog_label("Test this design to unlock copies and buyer orders."))
+	if verified and deployed:
+		var cost: int = career.duplicate_design_cost()
+		var copy := _button("Build another · %d coins" % cost)
+		copy.disabled = career.fleet_ids.size() >= Career.MAX_FLEET or career.designs.size() >= Career.MAX_DESIGNS or career.coins < cost
+		copy.pressed.connect(func() -> void:
+			var note: String = career.build_farm_copy()
+			career.save_game()
+			_draw_rover_preview()
+			_fill_workshop()
+			_workshop_note(note)
+		)
+		workshop_controls.add_child(copy)
+		if copy.disabled:
+			workshop_controls.add_child(_catalog_label("Farm fleet full." if career.fleet_ids.size() >= Career.MAX_FLEET else ("Design library full." if career.designs.size() >= Career.MAX_DESIGNS else "Need %d more coins." % (cost-career.coins))))
+	if verified:
+		var contracts := _button("Buyer contracts")
+		contracts.pressed.connect(_open_buyer_contracts)
+		workshop_controls.add_child(contracts)
 	if deployed:
 		_add_recall_draft_button()
 	if deployed and career.fleet_ids.find(career.active_design_id) > 0:
@@ -14854,12 +14878,6 @@ func _fill_finished_machine(help: Label) -> void:
 			_workshop_note(note)
 		)
 		workshop_controls.add_child(priority)
-	var hub := _button("Machine jobs")
-	hub.pressed.connect(func() -> void:
-		quick_hub = true
-		_fill_workshop()
-	)
-	workshop_controls.add_child(hub)
 
 func _open_quick_behavior() -> void:
 	program_from_quick = true
