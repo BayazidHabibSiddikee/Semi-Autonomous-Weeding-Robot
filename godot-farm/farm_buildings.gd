@@ -2,6 +2,37 @@ extends RefCounted
 ## Low polygon structures shared by the farm and the placement preview.
 const Models := preload("res://farm_models.gd")
 
+static var silo_shell: ArrayMesh
+
+## A single shared mesh catches light across the rolled steel corrugations.
+## Four samples per rib keep the silhouette inexpensive on the web.
+static func _silo_shell_mesh() -> ArrayMesh:
+	if silo_shell != null:
+		return silo_shell
+	var profile := Models.mineral_values()
+	var ribs := clampi(int(profile.get("silo_ribs",14)),4,24)
+	var depth := clampf(float(profile.get("silo_rib_depth_mm",9))/1000.0,0.001,0.02)
+	var height := 1.55
+	var sides := 24
+	var rows := ribs * 4
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for row in range(rows):
+		for side in range(sides):
+			for corner in [Vector2i(0,0),Vector2i(1,0),Vector2i(0,1),
+					Vector2i(1,0),Vector2i(1,1),Vector2i(0,1)]:
+				var u := float(side+corner.x)/sides
+				var v := float(row+corner.y)/rows
+				var angle := u*TAU
+				var phase := v*TAU*ribs
+				var radius := 0.65 + depth*sin(phase)
+				var slope := depth*TAU*ribs*cos(phase)/height
+				tool.set_normal(Vector3(cos(angle),-slope,sin(angle)).normalized())
+				tool.set_uv(Vector2(u*3.0,v*2.0))
+				tool.add_vertex(Vector3(radius*cos(angle),0.095+v*height,radius*sin(angle)))
+	silo_shell = tool.commit()
+	return silo_shell
+
 ## Lightweight outline of the first workshop shown before construction unlocks.
 static func workshop_outline() -> MeshInstance3D:
 	var tool := SurfaceTool.new()
@@ -192,9 +223,12 @@ static func create(kind: String, finish: String = "original", level: int = 1) ->
 				panel.rotation.z = -side*0.35
 			Models.box(root,Vector3(0.05,0.72,0.04),Vector3(-0.58,0.57,0.70),trim)
 		"silo":
-			Models.cylinder(root,0.65,1.55,Vector3(0,0.87,0),steel)
+			var shell := MeshInstance3D.new()
+			shell.mesh = _silo_shell_mesh()
+			shell.material_override = Models.galvanized_surface(Color("#a6b1ae"))
+			root.add_child(shell)
 			for y in [0.30,0.62,0.94,1.26,1.58]:
-				Models.cylinder(root,0.665,0.045,Vector3(0,y,0),trim)
+				Models.cylinder(root,0.675,0.035,Vector3(0,y,0),steel)
 			var cap := CylinderMesh.new()
 			cap.top_radius = 0.04
 			cap.bottom_radius = 0.68
@@ -204,6 +238,7 @@ static func create(kind: String, finish: String = "original", level: int = 1) ->
 			mesh.material_override = accent
 			mesh.position.y = 1.83
 			root.add_child(mesh)
+			_add_silo_roof_seams(root,steel)
 			Models.box(root,Vector3(0.25,0.35,0.16),Vector3(0,0.35,0.63),trim)
 		"workshop":
 			# Open sided packing shed with a mixing drum and a loading table.
@@ -223,6 +258,25 @@ static func create(kind: String, finish: String = "original", level: int = 1) ->
 	_add_details(root,kind,trim,steel,roof)
 	_add_upgrade_details(root,kind,level,steel,blue)
 	return root
+
+## Folded roof seams share one draw call around the conical cap.
+static func _add_silo_roof_seams(root: Node3D, steel: Material) -> void:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var unit := BoxMesh.new()
+	for i in range(12):
+		var angle := TAU*float(i)/12.0
+		var radial := Vector3(cos(angle),0,sin(angle))
+		var a := radial*0.08 + Vector3.UP*2.015
+		var b := radial*0.67 + Vector3.UP*1.64
+		var direction := b-a
+		var basis := Basis(Quaternion(Vector3.RIGHT,direction.normalized()))
+		tool.append_from(unit,0,Transform3D(basis.scaled_local(Vector3(direction.length(),0.018,0.022)),(a+b)*0.5))
+	var seams := MeshInstance3D.new()
+	seams.mesh = tool.commit()
+	seams.material_override = steel
+	root.add_child(seams)
+	Models.cylinder(root,0.09,0.08,Vector3(0,2.04,0),steel)
 
 ## Upgrade fittings are batched by material, just like the base structure.
 static func _add_upgrade_details(root: Node3D, kind: String, level: int, steel: Material, accent: Material) -> void:
