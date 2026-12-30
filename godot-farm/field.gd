@@ -523,6 +523,8 @@ var yard_grid_meshes: Dictionary = {}
 var build_rotation := 0
 var placement_aligned := false
 var build_position_history: Array[Dictionary] = []
+var placement_fitting_history: Array[Array] = []
+var placement_fitting_undo: Button
 var build_undo: Button
 var build_link_button: Button
 var build_paint := "original"
@@ -10508,6 +10510,8 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		_draw_plots()
 	build_kind = kind
 	build_position_history.clear()
+	placement_fitting_history.clear()
+	placement_fitting_undo = null
 	placement_aligned = false
 	preview_drag_recorded = false
 	yard_markers_root.hide()
@@ -10764,6 +10768,11 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			_fit_placement_drawer()
 		)
 		part_tools.add_child(placement_arrange_toggle)
+		placement_fitting_undo = _button("Undo parts")
+		placement_fitting_undo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		placement_fitting_undo.tooltip_text = "Restore the previous fitting arrangement"
+		placement_fitting_undo.pressed.connect(_undo_placement_fittings)
+		part_tools.add_child(placement_fitting_undo)
 		var quick_row := HFlowContainer.new()
 		placement_preset_row = quick_row
 		quick_row.hide()
@@ -10785,8 +10794,11 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			placement_recipes.append({"parts":parts.duplicate()})
 			placement_recipe_buttons.append(choice)
 			choice.pressed.connect(func() -> void:
+				if build_parts == parts:
+					return
 				placement_mount_editing = false
 				placement_mount = 0
+				_remember_placement_fittings()
 				build_parts = parts.duplicate()
 				_sync_placement_parts()
 			)
@@ -10796,6 +10808,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		placement_swap_button = _button("Rotate fittings")
 		placement_swap_button.tooltip_text = "Move fittings to the next mount in the preview."
 		placement_swap_button.pressed.connect(func() -> void:
+			_remember_placement_fittings()
 			_rotate_fittings(build_parts)
 			_sync_placement_parts()
 		)
@@ -10837,6 +10850,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			part.toggle_mode = true
 			part.button_pressed = module in build_parts
 			part.toggled.connect(func(enabled: bool) -> void:
+				_remember_placement_fittings()
 				if enabled:
 					if placement_mount_editing and placement_mount < build_parts.size():
 						build_parts[placement_mount] = str(module)
@@ -10930,7 +10944,23 @@ func _rotate_placement() -> void:
 	if not yard_layout_draft.is_empty():
 		_focus_yard_layout()
 
+func _remember_placement_fittings() -> void:
+	if placement_fitting_history.is_empty() or placement_fitting_history.back() != build_parts:
+		placement_fitting_history.append(build_parts.duplicate())
+	if placement_fitting_history.size() > 16:
+		placement_fitting_history.pop_front()
+
+func _undo_placement_fittings() -> void:
+	if placement_fitting_history.is_empty():
+		return
+	build_parts = placement_fitting_history.pop_back()
+	placement_mount_editing = false
+	placement_mount = 0
+	_sync_placement_parts()
+
 func _sync_placement_parts() -> void:
+	if is_instance_valid(placement_fitting_undo):
+		placement_fitting_undo.disabled = placement_fitting_history.is_empty()
 	var last_mount := mini(build_parts.size(),maxi(0,career.build_module_limit(build_kind)-1))
 	placement_mount = clampi(placement_mount,0,last_mount)
 	if is_instance_valid(placement_mount_row):
@@ -11015,6 +11045,7 @@ func _move_selected_mount(direction: int) -> void:
 	var target := placement_mount+direction
 	if placement_mount >= build_parts.size() or target < 0 or target >= build_parts.size():
 		return
+	_remember_placement_fittings()
 	var part: Variant = build_parts[placement_mount]
 	build_parts[placement_mount] = build_parts[target]
 	build_parts[target] = part
@@ -11414,6 +11445,8 @@ func _end_placement(note: String = "Placement cancelled.") -> void:
 	dragging_preview = false
 	placement_pad_edit = false
 	build_position_history.clear()
+	placement_fitting_history.clear()
+	placement_fitting_undo = null
 	build_undo = null
 	build_link_button = null
 	build_repeat_button = null
