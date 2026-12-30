@@ -10996,11 +10996,36 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	var info := VBoxContainer.new()
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	preview.add_child(info)
+	var title_row := HBoxContainer.new()
+	info.add_child(title_row)
 	var building_title := _catalog_label(tray_build_name if not tray_build_name.is_empty() else str(spec.name))
 	building_title.add_theme_font_size_override("font_size",21)
 	building_title.add_theme_color_override("font_color",Color("#203829"))
-	info.add_child(building_title)
+	building_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_row.add_child(building_title)
+	# A single optional fitting makes a useful custom build possible directly
+	# from the map. The full editor remains available for other combinations.
+	if portrait and not tray_design_open:
+		var preferred: Array = _building_setups(kind)[1].parts
+		if not preferred.is_empty():
+			var fitting := str(preferred[0])
+			var part: Dictionary = Career.BUILD_MODULES[kind][fitting]
+			var fitted := fitting in tray_fittings
+			var fitting_names := {"tank":"Tank","conveyor":"Belt","dryer":"Dryer","mixer":"Mixer"}
+			var fitting_name := str(fitting_names.get(fitting,part.name))
+			var toggle := _button("− %s" % fitting_name if fitted else "+ %s · %d" % [fitting_name,int(part.cost)])
+			_compact_button(toggle)
+			toggle.accessibility_name = "%s %s" % ["Remove" if fitted else "Add",str(part.name)]
+			toggle.tooltip_text = str(part.effect)
+			toggle.disabled = not fitted and tray_fittings.size() >= career.build_module_limit(kind)
+			toggle.pressed.connect(_toggle_tray_fitting.bind(kind,fitting,content))
+			title_row.add_child(toggle)
 	var effect := career.building_design_impact(kind,plan.modules) if tray_design_open else str(spec.effect)
+	if portrait and not tray_design_open and not tray_fittings.is_empty():
+		var first_fitting := str(tray_fittings[0])
+		effect = str(Career.BUILD_MODULES[kind][first_fitting].effect)
+		if tray_fittings.size() > 1:
+			effect += " · %d fittings" % tray_fittings.size()
 	if not tray_design_open and not plan.modules.is_empty():
 		for fitting in plan.modules:
 			effect += " · " + str(Career.BUILD_MODULES[kind][fitting].effect)
