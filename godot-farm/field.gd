@@ -571,6 +571,8 @@ var placement_details: VBoxContainer
 var placement_drawer: PanelContainer
 var placement_drawer_title: Label
 var placement_summary: Label
+var placement_sections: Array[VBoxContainer] = []
+var placement_tabs: Array[Button] = []
 var placement_swap_button: Button
 var placement_tints: Dictionary = {}
 var placement_toggle: Button
@@ -9976,12 +9978,34 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	placement_details = VBoxContainer.new()
 	placement_details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	drawer_scroll.add_child(placement_details)
+	placement_sections.clear()
+	placement_tabs.clear()
+	var tabs := HBoxContainer.new()
+	placement_details.add_child(tabs)
+	for section_name in ["Parts","Look","Type"]:
+		var tab := _button(section_name)
+		_compact_button(tab)
+		tab.toggle_mode = true
+		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tab.add_theme_stylebox_override("pressed",_style(Color("#edc45e"),10))
+		tab.add_theme_color_override("font_pressed_color",Color("#203829"))
+		var section := VBoxContainer.new()
+		section.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		placement_sections.append(section)
+		placement_tabs.append(tab)
+		tabs.add_child(tab)
+		placement_details.add_child(section)
+		tab.pressed.connect(_select_placement_section.bind(placement_sections.size()-1))
+	_select_placement_section(0)
+	var parts_section := placement_sections[0]
+	var look_section := placement_sections[1]
+	var type_section := placement_sections[2]
 	if not moving:
 		if yard_layout_draft.is_empty():
-			placement_details.add_child(_catalog_label("Building type"))
+			type_section.add_child(_catalog_label("Change building type"))
 			var types := HFlowContainer.new()
 			types.add_theme_constant_override("h_separation",6)
-			placement_details.add_child(types)
+			type_section.add_child(types)
 			var type_group := ButtonGroup.new()
 			for other in ["workshop","irrigation","harvest","silo"]:
 				if career.level() < int(Career.BUILDINGS[other].level):
@@ -9999,7 +10023,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 				types.add_child(type_button)
 		var quick_row := HBoxContainer.new()
 		quick_row.add_theme_constant_override("separation",6)
-		placement_details.add_child(quick_row)
+		parts_section.add_child(quick_row)
 		var suggested: Array = _starter_build_plan(kind).modules
 		for recipe in [{"name":"Basic shell","modules":[]},{"name":"Suggested design","modules":suggested}]:
 			var parts: Array = recipe.modules
@@ -10025,32 +10049,32 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			)
 		placement_summary = _catalog_label("")
 		placement_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		placement_details.add_child(placement_summary)
+		parts_section.add_child(placement_summary)
 		placement_swap_button = _button("Rotate fittings")
 		placement_swap_button.tooltip_text = "Move fittings to the next mount in the preview."
 		placement_swap_button.pressed.connect(func() -> void:
 			_rotate_fittings(build_parts)
 			_sync_placement_parts()
 		)
-		placement_details.add_child(placement_swap_button)
-		placement_details.add_child(_catalog_label("Make it yours · tap fittings to add or remove"))
+		parts_section.add_child(placement_swap_button)
+		parts_section.add_child(_catalog_label("Tap a fitting to add or remove it"))
 		var parts_row := GridContainer.new()
-		parts_row.columns = 2 if portrait else 3
+		parts_row.columns = 1 if portrait else 3
 		parts_row.add_theme_constant_override("h_separation",6)
 		parts_row.add_theme_constant_override("v_separation",6)
-		placement_details.add_child(parts_row)
+		parts_section.add_child(parts_row)
 		for module in Career.BUILD_MODULES[kind]:
 			var spec: Dictionary = Career.BUILD_MODULES[kind][module]
 			var tile := PanelContainer.new()
 			tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			tile.add_theme_stylebox_override("panel",_style(Color("#e1e8cc"),10))
 			parts_row.add_child(tile)
-			var card := VBoxContainer.new()
+			var card: Container = HBoxContainer.new() if portrait else VBoxContainer.new()
 			card.add_theme_constant_override("separation",2)
 			tile.add_child(card)
 			var picture := TextureRect.new()
 			picture.texture = FITTING_ICONS[module]
-			picture.custom_minimum_size.y = 42 if portrait else 54
+			picture.custom_minimum_size = Vector2(46,42) if portrait else Vector2(0,54)
 			picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			picture.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -10077,24 +10101,18 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 				_sync_placement_parts()
 			)
 			card.add_child(part)
-			var benefit := _catalog_label(str(BUILD_PART_BENEFITS.get(module,"")))
-			benefit.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			card.add_child(benefit)
+			if not portrait:
+				var benefit := _catalog_label(str(BUILD_PART_BENEFITS.get(module,"")))
+				benefit.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				card.add_child(benefit)
 			picture.gui_input.connect(func(event: InputEvent) -> void:
 				if not part.disabled and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 					part.button_pressed = not part.button_pressed
 			)
 			build_part_buttons.append(part)
 		_sync_placement_parts()
-	var finish_toggle := _button("Paint & name" if not moving else "Paint")
-	placement_details.add_child(finish_toggle)
 	var details_row := VBoxContainer.new()
-	details_row.visible = false
-	placement_details.add_child(details_row)
-	finish_toggle.pressed.connect(func() -> void:
-		details_row.visible = not details_row.visible
-		finish_toggle.text = "Hide finish options" if details_row.visible else ("Paint & name" if not moving else "Paint")
-	)
+	look_section.add_child(details_row)
 	_add_paint_choices(details_row,build_paint,func(finish: String) -> void:
 		build_paint = finish
 		_draw_placement()
@@ -10119,13 +10137,13 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 				return note
 			,true)
 		)
-		placement_details.add_child(save_plan)
+		look_section.add_child(save_plan)
 		var yard_tools := _button("Plans & yard")
 		yard_tools.pressed.connect(func() -> void:
 			_end_placement()
 			_open_build_catalog(-1,-1,false,null,true)
 		)
-		details_row.add_child(yard_tools)
+		type_section.add_child(yard_tools)
 	_set_placement_custom(not moving and (customize or (show_plan_options and not plan.is_empty())))
 	_draw_placement()
 	_update_hud()
@@ -10136,6 +10154,12 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		build_tools_toggle.grab_focus()
 	else:
 		placement_toggle.grab_focus()
+
+## Show one group of design controls at a time.
+func _select_placement_section(index: int) -> void:
+	for i in range(placement_sections.size()):
+		placement_sections[i].visible = i == index
+		placement_tabs[i].set_pressed_no_signal(i == index)
 
 ## Keep a rotated preview near its current spot when the footprint changes.
 func _rotate_placement() -> void:
