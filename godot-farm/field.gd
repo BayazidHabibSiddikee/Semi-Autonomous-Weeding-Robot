@@ -122,7 +122,8 @@ var bank_meshes: Array[ArrayMesh] = []
 var soil_aggregate: SphereMesh
 var pale_aggregate: SphereMesh
 var track_material: StandardMaterial3D
-var rut_material: StandardMaterial3D
+var farm_track_surface: ShaderMaterial
+var footpath_surface: ShaderMaterial
 var camera: Camera3D
 var expansion_root := Node3D.new()
 var industrial_root := Node3D.new()
@@ -802,25 +803,25 @@ func _create_land() -> void:
 	track_material = road
 	road.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	road.uv1_scale = Vector3(4,1,1)
-	# A tapered, gently winding track blends into the meadow.
-	_track_strip(0.0,0.91,0.021,road)
+	# Blend the road shoulders and wheel ruts into the same meadow surface.
+	farm_track_surface = ShaderMaterial.new()
+	farm_track_surface.shader = preload("res://farm_track.gdshader")
+	farm_track_surface.set_shader_parameter("meadow_color",load("res://assets/meadow-albedo.png"))
+	farm_track_surface.set_shader_parameter("meadow_normal",load("res://assets/meadow-normal.png"))
+	farm_track_surface.set_shader_parameter("variation",load("res://assets/meadow-variation.png"))
+	farm_track_surface.set_shader_parameter("gravel_color",load("res://assets/track-gravel.png"))
+	farm_track_surface.set_shader_parameter("gravel_normal",load("res://assets/track-normal.png"))
+	_track_strip(0.0,0.91,0.021,farm_track_surface)
 	add_child(expansion_root)
 	expansion_root.visible = false
 	Models.box(expansion_root, Vector3(0.8,0.10,3.1), Vector3(4.7,-0.06,6.7), road)
 	add_child(industrial_root)
 	industrial_root.visible = false
 	Models.box(industrial_root, Vector3(0.8,0.10,5.4), Vector3(4.7,-0.06,10.95), road)
-	var rut := Models.surface(Models.material(Color("#a79a83"),1.0),"track-gravel.png","track-normal.png",0.7)
-	rut_material = rut
-	rut.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	rut.uv1_scale = Vector3(4,1,1)
-	for side in [-1,1]:
-		_track_strip(side*0.47,0.075,0.026,rut)
-	var footpath := Models.surface(Models.material(Color("#a5987e"),0.98),"track-gravel.png","track-normal.png",0.7)
-	footpath.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	footpath.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_footpath([Vector3(-7.1,-0.095,-0.85),Vector3(-5.45,-0.095,-0.65),Vector3(-5.35,-0.095,1.7),Vector3(-5.35,-0.095,4.1)],0.27,footpath,814)
-	_footpath([Vector3(-5.45,-0.095,-0.65),Vector3(-5.55,-0.095,-4.4),Vector3(-4.5,-0.095,-5.13),Vector3(4.6,-0.095,-5.13)],0.23,footpath,815)
+	footpath_surface = farm_track_surface.duplicate() as ShaderMaterial
+	footpath_surface.set_shader_parameter("footpath",true)
+	_footpath([Vector3(-7.1,-0.095,-0.85),Vector3(-5.45,-0.095,-0.65),Vector3(-5.35,-0.095,1.7),Vector3(-5.35,-0.095,4.1)],0.27,footpath_surface,814)
+	_footpath([Vector3(-5.45,-0.095,-0.65),Vector3(-5.55,-0.095,-4.4),Vector3(-4.5,-0.095,-5.13),Vector3(4.6,-0.095,-5.13)],0.23,footpath_surface,815)
 	var track := StaticBody3D.new()
 	track.position = Vector3(-0.4,-0.04,4.1)
 	var shape := CollisionShape3D.new()
@@ -973,7 +974,7 @@ func _append_yard_growth(batch: Array[Transform3D], x: float, z: float, rng: Ran
 		batch.append(Transform3D(basis,Vector3(px,height,pz)))
 
 
-func _track_strip(offset: float, half_width: float, height: float, mat: StandardMaterial3D) -> void:
+func _track_strip(offset: float, half_width: float, height: float, mat: Material) -> void:
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in range(64):
@@ -994,13 +995,26 @@ func _track_strip(offset: float, half_width: float, height: float, mat: Standard
 			tool.add_vertex(p)
 	var strip := MeshInstance3D.new()
 	strip.mesh = tool.commit()
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	strip.material_override = mat
 	strip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(strip)
 
 ## Worn footpaths use one surface and one batch of edge gravel per route.
-func _footpath(points: Array, half_width: float, mat: StandardMaterial3D, seed_value: int) -> void:
+func _footpath(points: Array, half_width: float, mat: Material, seed_value: int) -> void:
+	# Round the corners before building the ribbon.
+	var rounded: Array = [points[0]]
+	for i in range(1,points.size()-1):
+		var corner: Vector3 = points[i]
+		var before: Vector3 = points[i-1]
+		var after: Vector3 = points[i+1]
+		var radius := minf(0.42,minf(corner.distance_to(before),corner.distance_to(after))*0.25)
+		var entry := corner.move_toward(before,radius)
+		var exit := corner.move_toward(after,radius)
+		for step in range(5):
+			var t := float(step)/4.0
+			rounded.append(entry.lerp(corner,t).lerp(corner.lerp(exit,t),t))
+	rounded.append(points.back())
+	points = rounded
 	var random := RandomNumberGenerator.new()
 	random.seed = seed_value
 	var tool := SurfaceTool.new()
@@ -1020,10 +1034,15 @@ func _footpath(points: Array, half_width: float, mat: StandardMaterial3D, seed_v
 			var width := half_width * (0.93 + 0.10*sin(center.x*4.1+center.z*3.2))
 			var row: Array[Vector3] = [center-side*width,center+side*width]
 			if not previous.is_empty():
-				for vertex in [previous[0],row[0],previous[1],row[0],row[1],previous[1]]:
+				var vertices := [previous[0],row[0],previous[1],row[0],row[1],previous[1]]
+				var sides := [-1.0,-1.0,1.0,-1.0,1.0,1.0]
+				var times := [float(i-1),float(i),float(i-1),float(i),float(i),float(i-1)]
+				for v in range(vertices.size()):
+					var vertex: Vector3 = vertices[v]
 					var p: Vector3 = vertex
 					tool.set_normal(Vector3.UP)
 					tool.set_uv(Vector2(p.x,p.z)*0.65)
+					tool.set_uv2(Vector2(sides[v],(float(segment)+times[v]/float(steps))/float(points.size()-1)))
 					tool.add_vertex(p)
 			if i > 0 and random.randf() < 0.65:
 				var pos := center + side * width * random.randf_range(0.76,1.25) * (-1.0 if random.randf() < 0.5 else 1.0)
@@ -2101,7 +2120,7 @@ func _update_soil() -> void:
 	row_material.normal_scale = normal_strength
 
 func _update_track(wetness: float) -> void:
-	if not is_instance_valid(track_material) or not is_instance_valid(rut_material):
+	if not is_instance_valid(track_material) or not is_instance_valid(farm_track_surface):
 		return
 	var index := clampi(roundi(wetness*100.0),0,100)
 	var shade := lerpf(1.0,0.76,wetness)
@@ -2122,15 +2141,21 @@ func _update_track(wetness: float) -> void:
 			grass_roughness = float(soil_response[index].get("meadow_roughness",96))/100.0
 		meadow_material.set_shader_parameter("tint",Color("#a9bd9e") * Color(grass_shade,grass_shade,grass_shade,1))
 		meadow_material.set_shader_parameter("surface_roughness",grass_roughness)
+		farm_track_surface.set_shader_parameter("meadow_tint",Color("#a9bd9e") * Color(grass_shade,grass_shade,grass_shade,1))
+		if is_instance_valid(footpath_surface):
+			footpath_surface.set_shader_parameter("meadow_tint",Color("#a9bd9e") * Color(grass_shade,grass_shade,grass_shade,1))
 		if is_instance_valid(yard_gravel_material):
 			yard_gravel_material.set_shader_parameter("meadow_tint",Color("#a9bd9e") * Color(grass_shade,grass_shade,grass_shade,1))
 			yard_gravel_material.set_shader_parameter("meadow_roughness",grass_roughness)
 			yard_gravel_material.set_shader_parameter("yard_back",-10.85 if career.open_build_slots() > 4 else -7.8)
 	var tint := Color(shade,shade,shade,1.0)
 	track_material.albedo_color = Color("#bdb29c") * tint
-	rut_material.albedo_color = Color("#a79a83") * tint
 	track_material.roughness = roughness
-	rut_material.roughness = roughness
+	farm_track_surface.set_shader_parameter("gravel_tint",Color("#bdb29c") * tint)
+	farm_track_surface.set_shader_parameter("gravel_roughness",roughness)
+	if is_instance_valid(footpath_surface):
+		footpath_surface.set_shader_parameter("gravel_tint",Color("#a5987e") * tint)
+		footpath_surface.set_shader_parameter("gravel_roughness",roughness)
 
 func _style(background: Color, radius: int) -> StyleBoxFlat:
 	var box := StyleBoxFlat.new()
