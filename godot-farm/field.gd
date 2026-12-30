@@ -455,6 +455,7 @@ var studio_more := false
 var build_quick_row: HBoxContainer
 var build_quick_choices: Array[Dictionary] = []
 var build_quick_buttons: Array[Button] = []
+var build_quick_hint: Label
 var tray_mobile_content: Container
 var tray_fittings: Array[String] = []
 var tray_paint := "original"
@@ -10522,6 +10523,8 @@ func _placement_build_presets(kind: String) -> Array[Dictionary]:
 	for module in Career.BUILD_MODULES[kind]:
 		all_parts.append(str(module))
 		presets.append({"name":str(roles.get(module,Career.BUILD_MODULES[kind][module].name)),"modules":[str(module)]})
+	if kind == "workshop":
+		presets.append({"name":"Production pair","modules":["mixer","packer"]})
 	if all_parts.size() > 1 and all_parts.size() <= career.build_module_limit(kind):
 		presets.append({"name":"Full setup","modules":all_parts})
 	return presets
@@ -12351,7 +12354,7 @@ func _select_placement_section(index: int) -> void:
 		placement_tabs[i].set_pressed_no_signal(i == index)
 	_fit_placement_drawer()
 
-## Offer two immediate configurations while the model remains on the map.
+## Offer priced configurations while the model remains on the map.
 ## The full design drawer still handles individual fittings and paint.
 func _build_quick_setups(parent: Container, kind: String) -> void:
 	# Keep the map visible while offering every fitting as a ready starting point.
@@ -12362,16 +12365,17 @@ func _build_quick_setups(parent: Container, kind: String) -> void:
 	build_quick_row = HBoxContainer.new()
 	build_quick_row.add_theme_constant_override("separation",6)
 	scroller.add_child(build_quick_row)
-	var options: Array = [{"name":"Basic","parts":[]}]
-	for module in Career.BUILD_MODULES[kind]:
-		options.append({"name":str(Career.BUILD_MODULES[kind][module].name),"parts":[str(module)]})
-	var all_parts: Array = Career.BUILD_MODULES[kind].keys()
-	if all_parts.size() > 1 and all_parts.size() <= career.build_module_limit(kind):
-		options.append({"name":"Full setup","parts":all_parts})
-	for option in options:
-		var parts: Array = option.parts
+	build_quick_hint = _catalog_label("")
+	build_quick_hint.add_theme_font_size_override("font_size",14)
+	build_quick_hint.clip_text = true
+	build_quick_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	parent.add_child(build_quick_hint)
+	for option in _placement_build_presets(kind):
+		var parts: Array = option.modules
 		var cost: int = career.building_quote(kind,parts)
 		var choice := _button("%s · %d" % [option.name,cost])
+		choice.icon = FITTING_ICONS[parts[0]] if not parts.is_empty() else load("res://assets/build-%s.png" % kind) as Texture2D
+		choice.add_theme_constant_override("icon_max_width",28)
 		_compact_button(choice)
 		choice.toggle_mode = true
 		choice.add_theme_stylebox_override("pressed",_style(Color("#edc45e"),12))
@@ -12389,14 +12393,24 @@ func _build_quick_setups(parent: Container, kind: String) -> void:
 			_sync_quick_setups()
 		)
 		build_quick_row.add_child(choice)
-		build_quick_choices.append({"parts":parts})
+		build_quick_choices.append({"parts":parts,"hint":choice.tooltip_text})
 		build_quick_buttons.append(choice)
 	_sync_quick_setups()
 
 func _sync_quick_setups() -> void:
+	if not Career.BUILDINGS.has(build_kind):
+		return
 	for i in range(build_quick_buttons.size()):
 		if is_instance_valid(build_quick_buttons[i]):
-			build_quick_buttons[i].set_pressed_no_signal(build_quick_choices[i].parts == build_parts)
+			var selected: bool = build_quick_choices[i].parts == build_parts
+			build_quick_buttons[i].set_pressed_no_signal(selected)
+	if is_instance_valid(build_quick_hint):
+		var benefits: Array[String] = []
+		for part in build_parts:
+			benefits.append(str(BUILD_PART_BENEFITS.get(part,part)))
+		var benefit := " · ".join(benefits) if not benefits.is_empty() else "Basic building"
+		build_quick_hint.text = "%s · %d coins" % [benefit,career.building_quote(build_kind,build_parts)]
+		build_quick_hint.tooltip_text = career.building_design_impact(build_kind,build_parts)
 
 ## Keep a rotated preview near its current spot when the footprint changes.
 func _rotate_placement() -> void:
@@ -12607,6 +12621,8 @@ func _set_placement_custom(enabled: bool) -> void:
 	placement_custom = enabled
 	if is_instance_valid(build_quick_row):
 		(build_quick_row.get_parent() as Control).visible = not enabled
+	if is_instance_valid(build_quick_hint):
+		build_quick_hint.visible = not enabled
 	if not enabled:
 		placement_pad_edit = false
 	placement_drawer.visible = enabled
