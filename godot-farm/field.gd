@@ -5380,6 +5380,34 @@ func _fill_blend_batches() -> void:
 			)
 			overlay_body.add_child(sell)
 
+## Open a separate design from a batch or saved recipe. The original stays intact.
+func _open_product_variant(lot: Dictionary) -> void:
+	var original := str(lot.get("name","Farm blend")).strip_edges()
+	var candidate := ""
+	for version in range(2,Career.MAX_BLEND_RECIPES + career.product_showcase.size() + 4):
+		var suffix := " v%d" % version
+		candidate = original.left(24-suffix.length()).strip_edges() + suffix
+		var taken := _saved_blend_index(candidate) >= 0 or candidate.nocasecmp_to(original) == 0
+		for product in career.product_showcase:
+			taken = taken or str(product.name).nocasecmp_to(candidate) == 0
+		if not taken:
+			break
+	blend_draft_name = candidate
+	blend_name_custom = true
+	blend_draft_mix = lot.get("mix",[]).duplicate()
+	blend_draft_pack = "branded" if lot.get("pack","") == "branded" else "standard"
+	blend_draft_process = career.clean_blend_process(lot.get("process","fresh"))
+	blend_draft_label = career.clean_blend_label(lot.get("label","forest"))
+	blend_batches_open = false
+	blend_library_open = false
+	blend_choices_open = false
+	blend_design_open = false
+	blend_customize_open = false
+	blend_quick_finish_open = false
+	blend_run_count = 1
+	blend_notice = "Variant ready. Change ingredients or packaging, then save or make it."
+	_fill_blend_workshop()
+
 ## Reuse the exact product shown in a batch without rebuilding its recipe.
 func _add_repeat_lot_button(parent: Container, lot: Dictionary) -> void:
 	var mix: Array = lot.get("mix",[])
@@ -5398,7 +5426,14 @@ func _add_repeat_lot_button(parent: Container, lot: Dictionary) -> void:
 		_refresh(blend_notice)
 		_fill_blend_workshop()
 	)
-	parent.add_child(again)
+	var actions := HBoxContainer.new()
+	parent.add_child(actions)
+	actions.add_child(again)
+	var variant := _button("Make variant")
+	_compact_button(variant)
+	variant.tooltip_text = "Copy this product into the editor with a new name."
+	variant.pressed.connect(_open_product_variant.bind(lot))
+	actions.add_child(variant)
 
 func _focus_blend_run(adding: bool) -> void:
 	var target := overlay_body.find_child("MoreBatches" if adding else "FewerBatches",true,false) as Button
@@ -5659,6 +5694,9 @@ func _fill_blend_library() -> void:
 			more.text = "Less" if extra.visible else "More"
 		)
 		row.add_child(more)
+		var variant := _button("Make variant")
+		variant.pressed.connect(_open_product_variant.bind(recipe))
+		extra.add_child(variant)
 		var repeat_order := _button("Repeat · %d coins/batch" % int(quote.get("fee",0)))
 		repeat_order.disabled = not career.blend_repeat.is_empty() or not career.has_building("workshop")
 		repeat_order.tooltip_text = "Make this recipe repeatedly using available crops and coins. Batches go to storage."
