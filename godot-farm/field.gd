@@ -7516,11 +7516,7 @@ func _select_world_point(point_in_view: Vector2) -> void:
 		return
 	var product_slot := _product_badge_at_screen(point_in_view)
 	if product_slot >= 0:
-		_select_building(product_slot)
-		_open_blend_workshop()
-		if blend_panel_open:
-			blend_batches_open = true
-			_fill_blend_workshop()
+		_collect_world_products(product_slot)
 		return
 	var badge_plot := _task_badge_at_screen(point_in_view)
 	if badge_plot >= 0:
@@ -7629,7 +7625,21 @@ func _product_badge_at_screen(screen: Vector2) -> int:
 		return -1
 	var center := camera.unproject_position(world)
 	var edge := camera.unproject_position(world+camera.global_basis.x*0.30)
-	return slot if center.distance_to(screen) <= clampf(center.distance_to(edge),18.0,36.0) else -1
+	var radius := clampf(center.distance_to(edge),18.0,36.0)
+	var caption := camera.unproject_position(world+Vector3.UP*0.50)
+	return slot if center.distance_to(screen) <= radius or caption.distance_to(screen) <= radius*0.7 else -1
+
+## Collect completed batches into storage. Selling remains a separate choice
+## on the selected workshop, including buyer deliveries.
+func _collect_world_products(slot: int) -> void:
+	_select_building(slot)
+	if career.collectible_blend_batches() <= 0:
+		_open_workshop_batches()
+		return
+	var note: String = career.collect_ready_blends()
+	career.save_game()
+	_feedback_burst(_yard_world(career.building_position(slot)),"ready","Collected")
+	_refresh(note)
 
 func _update_plot_quick_button() -> void:
 	if not is_instance_valid(plot_quick_button):
@@ -8152,6 +8162,16 @@ func _draw_buildings() -> void:
 				badge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				badge.position = model.position+Vector3.UP*PRODUCT_BADGE_HEIGHT
 				building_root.add_child(badge)
+				var caption := Label3D.new()
+				caption.text = "Collect"
+				caption.font_size = 30
+				caption.pixel_size = 0.009
+				caption.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+				caption.modulate = Color("#fff0bd")
+				caption.outline_modulate = Color("#284639")
+				caption.outline_size = 5
+				caption.position = badge.position+Vector3.UP*0.50
+				building_root.add_child(caption)
 			else:
 				var status := Label3D.new()
 				status.text = "Producing"
