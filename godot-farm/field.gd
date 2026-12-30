@@ -9277,8 +9277,8 @@ func _open_build_hub(designs: bool = false) -> void:
 	close.pressed.connect(_close_build_tray)
 	header.add_child(close)
 	var pending := _pending_build_slots()
-	if not designs and not pending.is_empty():
-		var projects := _button("Construction · %d" % pending.size())
+	if not designs and career.level() >= 2:
+		var projects := _button("Construction · %d" % pending.size() if not pending.is_empty() else _builder_status())
 		_compact_button(projects)
 		projects.pressed.connect(func() -> void:
 			_close_build_tray()
@@ -9669,6 +9669,21 @@ func _open_build_projects() -> void:
 		return
 	catalog_project_tags.clear()
 	overlay_body.add_child(_catalog_label(_builder_status()))
+	var capacity := career.builder_capacity()
+	if capacity < 3:
+		var required := 2 if capacity == 1 else 4
+		var cost := career.next_builder_cost()
+		var hire := _button("Hire builder · %d coins" % cost)
+		hire.disabled = not career.can_hire_builder()
+		hire.pressed.connect(func() -> void:
+			var note := career.hire_builder()
+			career.save_game()
+			_close_workshop()
+			_refresh(note)
+			_open_build_projects()
+		)
+		overlay_body.add_child(hire)
+		overlay_body.add_child(_catalog_label("Run another project at the same time. %s" % ("Reach farm level %d to hire." % required if career.level() < required else ("Need %d more coins." % maxi(0,cost-career.coins) if career.coins < cost else "Farm levels also unlock builders for free."))))
 	var slots := _pending_build_slots()
 	if slots.is_empty():
 		overlay_body.add_child(_catalog_label("No buildings under construction."))

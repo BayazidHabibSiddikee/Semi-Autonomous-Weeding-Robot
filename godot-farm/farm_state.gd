@@ -125,6 +125,7 @@ var fleet_snapshots: Dictionary = {}
 var hint_keys: Array = []
 var machines: Array = []
 var buildings: Array = []
+var hired_builder_capacity := 1
 var yard_expansions := 0
 var yard_paths: Dictionary = {}
 var yard_decor: Array = []
@@ -2270,9 +2271,28 @@ func linked_yard_position(kind: String, rotation: int, ignore_slot: int, preferr
 				distance = d
 	return best
 
-## Construction slots are shared by new buildings and upgrades.
+## Farm levels unlock crews for free; hiring can unlock them earlier.
 func builder_capacity() -> int:
-	return 3 if level() >= 6 else (2 if level() >= 4 else 1)
+	var earned := 3 if level() >= 6 else (2 if level() >= 4 else 1)
+	return maxi(earned,hired_builder_capacity)
+
+func next_builder_cost() -> int:
+	var capacity := builder_capacity()
+	return 70 if capacity == 1 else (110 if capacity == 2 else 0)
+
+func can_hire_builder() -> bool:
+	var capacity := builder_capacity()
+	return capacity < 3 and level() >= (2 if capacity == 1 else 4) and coins >= next_builder_cost()
+
+func hire_builder() -> String:
+	if not can_hire_builder():
+		return "Builder unavailable. Check the farm level and coins."
+	var cost := next_builder_cost()
+	hired_builder_capacity = builder_capacity()+1
+	coins -= cost
+	return "Builder hired. %d projects can run at once." % builder_capacity()
+
+## Construction slots are shared by new buildings and upgrades.
 
 func builders_busy() -> int:
 	var count := 0
@@ -3570,6 +3590,7 @@ func save_game() -> bool:
 	data["live_days"] = live_days
 	data["day_elapsed"] = day_elapsed
 	data["region_chosen"] = region_chosen
+	data["hired_builder_capacity"] = hired_builder_capacity
 	data["plot_seed_choices"] = plot_seed_choices
 	data["production_order"] = production_order
 	data["daily_goals"] = {"tier":daily_tier,"sales_start":daily_sales_start,"planted":daily_planted,"harvested":daily_harvested,"created":daily_created,"claimed":daily_claimed}
@@ -3710,6 +3731,7 @@ func _load_game_paths(paths: Array) -> bool:
 		live_days = bool(data.get("live_days",false))
 		day_elapsed = clampf(float(data.get("day_elapsed",0.0)),0.0,LIVE_DAY_SECONDS-0.01) if live_days else 0.0
 		sales = maxi(0, int(data.get("sales", 0)))
+		hired_builder_capacity = clampi(int(data.get("hired_builder_capacity",1)),1,3)
 		rank_floor = clampi(int(data.get("rank_floor",1)),1,7) if int(data.version) >= 4 else mini(4,1+int(sales/3)+int(int(data.get("runs",0)) > 0))
 		# Earlier saves unlocked levels automatically. Preserve every unlocked level.
 		if int(data.version) < 5:
