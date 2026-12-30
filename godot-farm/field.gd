@@ -101,6 +101,7 @@ var yard_palette_expanded := false
 var yard_chosen_kind := ""
 var tray_build_choice := ""
 var tray_compact := false
+var tray_drafts: Dictionary = {}
 var tray_fold_button: Button
 var tray_library_button: Button
 var tray_design_index := 0
@@ -3010,11 +3011,7 @@ func _handle_palette_drag(event: InputEvent) -> bool:
 	if not palette_drag_active and point.distance_to(palette_drag_start) > 14.0:
 		if is_instance_valid(build_tray) and tray_can_place:
 			if palette_drag_kind != tray_build_choice:
-				tray_build_choice = palette_drag_kind
-				tray_fittings.clear()
-				tray_build_name = ""
-				tray_paint = "original"
-				tray_rotation = 0
+				_set_tray_build_kind(palette_drag_kind)
 				tray_preview_position = null
 				_update_tray_build_preview()
 			palette_drag_active = true
@@ -11076,6 +11073,7 @@ func _open_build_hub(designs: bool = false) -> void:
 	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay) or is_instance_valid(build_tray):
 		return
 	tray_build_choice = ""
+	tray_drafts.clear()
 	tray_compact = false
 	tray_fittings.clear()
 	tray_paint = "original"
@@ -11279,6 +11277,8 @@ func _load_tray_design(plan: Dictionary, position: Variant = null) -> void:
 	var kind := str(plan.kind)
 	if career.level() < int(Career.BUILDINGS[kind].level):
 		return
+	if kind != tray_build_choice:
+		_remember_tray_draft()
 	tray_build_choice = kind
 	tray_fittings.clear()
 	for fitting in plan.modules:
@@ -11988,18 +11988,33 @@ func _select_mobile_build_choice(kind: String, content: Container) -> void:
 	if not is_instance_valid(content):
 		return
 	if kind == tray_build_choice:
-		if portrait and not tray_design_open:
-			tray_compact = true
-			_fill_mobile_build_choices.call_deferred(content)
 		return
+	_set_tray_build_kind(kind)
+	# Keep the building strip open for comparison. View farm collapses it.
+	_update_tray_build_preview()
+	_fill_mobile_build_choices.call_deferred(content)
+
+## Keep each building's temporary fittings while comparing types in this tray.
+func _remember_tray_draft() -> void:
+	if Career.BUILDINGS.has(tray_build_choice):
+		tray_drafts[tray_build_choice] = _tray_selected_plan(tray_build_choice).duplicate(true)
+
+func _set_tray_build_kind(kind: String) -> void:
+	if not Career.BUILDINGS.has(kind) or kind == tray_build_choice:
+		return
+	_remember_tray_draft()
 	tray_build_choice = kind
 	tray_fittings.clear()
 	tray_build_name = ""
 	tray_paint = "original"
 	tray_rotation = 0
-	tray_compact = portrait and not tray_design_open
-	_update_tray_build_preview()
-	_fill_mobile_build_choices.call_deferred(content)
+	if tray_drafts.has(kind):
+		var draft: Dictionary = tray_drafts[kind]
+		for fitting in draft.modules:
+			tray_fittings.append(str(fitting))
+		tray_build_name = str(draft.name)
+		tray_paint = str(draft.paint)
+		tray_rotation = int(draft.rotation)
 
 ## Save the selected fittings without spending coins or occupying a yard spot.
 func _save_tray_design(plan: Dictionary) -> void:
