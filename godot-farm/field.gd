@@ -594,6 +594,10 @@ var catalog_from_world := false
 var catalog_position: Variant = null
 var build_confirm: Button
 var build_repeat_button: Button
+var build_cancel_button: Button
+var build_rotate_button: Button
+var build_title_row: HBoxContainer
+var build_confirm_row: HBoxContainer
 var build_tools_row: HFlowContainer
 var build_tools_toggle: Button
 var build_notice: Label
@@ -5150,6 +5154,7 @@ func _apply_layout() -> void:
 		more_button.reparent(more_parent)
 	if is_instance_valid(build_ui):
 		build_ui.offset_top = -145 if portrait else -105
+		_sync_placement_controls()
 	if is_instance_valid(placement_drawer):
 		_fit_placement_drawer()
 	if is_instance_valid(overlay):
@@ -11252,6 +11257,10 @@ func _open_build_paint(slot: int) -> void:
 	)
 
 func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_slot: int = -1, plan: Dictionary = {}, position: Variant = null, customize: bool = false, show_plan_options: bool = true) -> void:
+	build_repeat_button = null
+	build_cancel_button = null
+	build_title_row = null
+	build_confirm_row = null
 	if selected_yard_slot >= 0 or selected_building_slot >= 0:
 		_clear_yard_selection()
 		_draw_plots()
@@ -11322,6 +11331,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	var column := VBoxContainer.new()
 	build_ui.add_child(column)
 	var title_row := HBoxContainer.new()
+	build_title_row = title_row
 	column.add_child(title_row)
 	build_notice = Label.new()
 	build_notice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -11330,6 +11340,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_notice.add_theme_font_size_override("font_size",20)
 	title_row.add_child(build_notice)
 	var rotate_preview := _button("Rotate")
+	build_rotate_button = rotate_preview
 	_compact_button(rotate_preview)
 	rotate_preview.tooltip_text = "Rotate the preview · R / controller X"
 	rotate_preview.pressed.connect(_rotate_placement)
@@ -11378,6 +11389,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hint_row.add_child(build_hint)
 	var confirm_row := HBoxContainer.new()
+	build_confirm_row = confirm_row
 	column.add_child(confirm_row)
 	build_confirm = _button("Move" if moving else "Place")
 	build_confirm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -11406,6 +11418,8 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	_compact_button(cancel)
 	cancel.pressed.connect(_end_placement)
 	confirm_row.add_child(cancel)
+	build_cancel_button = cancel
+	_sync_placement_controls()
 	placement_summary = null
 	placement_drawer = PanelContainer.new()
 	placement_drawer.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
@@ -11820,6 +11834,28 @@ func _update_placement_mount_markers() -> void:
 func _placement_drawer_bottom() -> float:
 	var footer_height := maxf(195.0 if portrait else 130.0,build_ui.get_combined_minimum_size().y)
 	return build_ui.offset_bottom - footer_height - 8.0
+
+## Phones keep one confirmation action in the footer. Repeat placement remains
+## available in Tools, and the close button never competes with confirmation.
+func _sync_placement_controls() -> void:
+	if not is_instance_valid(build_cancel_button) or not is_instance_valid(build_title_row) or not is_instance_valid(build_confirm_row):
+		return
+	var cancel_parent: Node = build_title_row if portrait else build_confirm_row
+	if build_cancel_button.get_parent() != cancel_parent:
+		build_cancel_button.reparent(cancel_parent)
+	build_cancel_button.text = "×" if portrait else "Cancel"
+	build_cancel_button.tooltip_text = "Cancel placement"
+	build_rotate_button.text = "↻" if portrait else "Rotate"
+	build_cancel_button.custom_minimum_size = Vector2(60,60) if portrait else Vector2.ZERO
+	build_rotate_button.custom_minimum_size = Vector2(60,60) if portrait else Vector2.ZERO
+	build_cancel_button.add_theme_font_size_override("font_size",24 if portrait else 16)
+	build_rotate_button.add_theme_font_size_override("font_size",24 if portrait else 16)
+	if is_instance_valid(build_repeat_button):
+		var repeat_parent: Node = build_tools_row if portrait else build_confirm_row
+		if build_repeat_button.get_parent() != repeat_parent:
+			build_repeat_button.reparent(repeat_parent)
+	if not portrait:
+		build_confirm_row.move_child(build_cancel_button,build_confirm_row.get_child_count()-1)
 
 func _fit_placement_drawer() -> void:
 	if not is_instance_valid(placement_drawer) or not is_instance_valid(build_ui):
