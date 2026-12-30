@@ -483,6 +483,7 @@ var rover_touch_suppress_until := 0
 var guide_status: VBoxContainer
 var program_editing := false
 var program_advanced := false
+var behavior_details_open := false
 var program_draft: Array = []
 var program_draft_controller := "steady"
 var program_from_quick := false
@@ -12943,6 +12944,7 @@ func _open_workshop(show_landing: bool = true, start_hand_build: bool = false) -
 	quick_notice = ""
 	program_editing = false
 	program_advanced = false
+	behavior_details_open = false
 	program_from_quick = false
 	part_category = career.suggested_category()
 	part_choice = 0
@@ -16766,6 +16768,7 @@ func _save_program() -> void:
 func _leave_program_editor() -> void:
 	program_editing = false
 	program_advanced = false
+	behavior_details_open = false
 	if program_from_quick:
 		quick_builder = true
 		program_from_quick = false
@@ -16869,15 +16872,30 @@ func _simple_scan_mode() -> String:
 ## The common controls keep a valid sequence. The block editor remains available
 ## for designs that need a custom sequence.
 func _fill_simple_behavior() -> void:
-	workshop_controls.add_child(_catalog_label("Choose how the machine travels and when it uses its tool. Changes require another drive test."))
-	var daily := CheckButton.new()
-	daily.name = "Behavior_Daily"
-	daily.text = "Work automatically each day"
-	daily.button_pressed = career.program.has("work")
-	daily.disabled = not daily.button_pressed and career.program.size() >= 6
-	daily.add_theme_color_override("font_color",Color("#203829"))
-	daily.toggled.connect(_set_daily_work)
-	workshop_controls.add_child(daily)
+	workshop_controls.add_child(_catalog_label("When should this rover work?"))
+	var modes := HBoxContainer.new()
+	workshop_controls.add_child(modes)
+	for automatic in [false,true]:
+		var mode := _button("On command" if not automatic else "Every day")
+		mode.name = "Behavior_Mode_" + ("daily" if automatic else "command")
+		mode.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if career.program.has("work") == automatic:
+			mode.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		mode.disabled = automatic and not career.program.has("work") and career.program.size() >= 6
+		mode.pressed.connect(_set_daily_work.bind(bool(automatic)))
+		modes.add_child(mode)
+	workshop_controls.add_child(_catalog_label("Every day uses fuel and seeds when needed. Test the rover again after changing its program." if career.program.has("work") else "Select a plot to send the rover on command."))
+	var details := _button("Hide settings" if behavior_details_open else "Sensors, speed & job order")
+	details.pressed.connect(func() -> void:
+		behavior_details_open = not behavior_details_open
+		_fill_workshop()
+	)
+	workshop_controls.add_child(details)
+	if not behavior_details_open:
+		var back := _button("Back to build")
+		back.pressed.connect(_leave_program_editor)
+		workshop_controls.add_child(back)
+		return
 	if career.program.has("work"):
 		_fill_job_priorities()
 	var scan_mode := _simple_scan_mode()
