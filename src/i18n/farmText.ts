@@ -2,6 +2,7 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Building ready':'ভবন প্রস্তুত','buildings ready':'ভবন প্রস্তুত','View building':'ভবন দেখুন',
   'Tool':'যন্ত্র','Missing':'অনুপস্থিত',
   'Add a frame, wheels on both sides, a sensor and a farm tool.':'ফ্রেম, দুই পাশের চাকা, সেন্সর ও খামারের যন্ত্র যোগ করুন।',
   'Add missing essentials':'প্রয়োজনীয় অংশ যোগ করুন','Arrange parts manually':'নিজে যন্ত্রাংশ সাজান',

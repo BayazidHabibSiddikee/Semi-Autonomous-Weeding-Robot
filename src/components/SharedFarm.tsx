@@ -902,6 +902,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       if((b.days_left??0)>0 && (before.days_left??0)===0) return [{slot:b.slot,label:'Upgrading'}];
       return [];
     }).slice(0,3);
+    const completed=result.data.buildings.filter(b=>{
+      const before=c.buildings.find(x=>x.slot===b.slot);
+      return before && (before.days_left??0)>0 && (b.days_left??0)===0 && b.level>before.level;
+    });
+    if(completed.length) setFinishedSlots(slots=>Array.from(new Set([...slots,...completed.map(b=>b.slot)])));
     if(plots.length || buildings.length) setFeedback({serial:++feedbackSerial.current,plots,buildings});
     setSave(readShared());
     if(action.type==='level') {
@@ -1124,8 +1129,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const tasks=(['harvest','water','plant'] as FarmWork[]).map(work=>({work,...workPlan(c,work)})).filter(t=>t.indices.length>=2 && t.work!==batchWork);
   const marketAction=productAction || ['level','sell','deliver'].includes(action.type);
   const dayForecast=forecastCropDay(view);
-  const firstWorkshopReady=finishedSlots.length===1 && !c.first_blend_started &&
-    view.buildings.some(b=>b.slot===finishedSlots[0] && b.kind==='workshop' && b.level>0);
+  const finishedBuilding=finishedSlots.map(slot=>view.buildings.find(b=>b.slot===slot && b.level>0)).find(b=>!!b);
   function tapPlot(i:number) {
     setBuildPoint(null);
     // Paid planting requires a second tap after selecting the plot. The
@@ -1277,17 +1281,24 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button type="button" className={primary+' !px-2 text-sm'} disabled={save.conflict || !save.available}
             onClick={openCareerGoal}>{ft(careerGoalLabel)} →</button>
         </section>}
-      {finishedSlots.length>0 && <section role="status" className="flex items-center gap-2 rounded-xl bg-[#dce8bc] p-2 text-[#203829]">
-        <span className="min-w-0 flex-1 text-sm font-bold">{finishedSlots.length===1
-          ?`${view.buildings.find(b=>b.slot===finishedSlots[0])?.name || ft(BUILDINGS[view.buildings.find(b=>b.slot===finishedSlots[0])?.kind??'workshop'].name)} · ${ft('Ready')}`
-          :`${finishedSlots.length} ${ft('buildings ready')}`}</span>
+      {finishedBuilding && <section aria-label={ft('Building ready')} className="flex flex-wrap items-center gap-2 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829]">
+        <svg viewBox="-45 -52 90 82" className="h-16 w-16 shrink-0 rounded-lg bg-[#c2d6a3]" aria-hidden="true">
+          <BuildingArt kind={finishedBuilding.kind} paint={finishedBuilding.paint} modules={finishedBuilding.modules} level={finishedBuilding.level}/>
+        </svg>
+        <div role="status" className="min-w-0 flex-1">
+          <p className="text-xs font-bold text-[#536444]">{ft('Building ready')} · Lv {finishedBuilding.level}
+            {finishedSlots.length>1 && <> · {finishedSlots.length} {ft('buildings ready')}</>}</p>
+          <p className="font-black">{finishedBuilding.name || ft(BUILDINGS[finishedBuilding.kind].name)}</p>
+          <p className="text-sm">{ft(BUILD_EFFECTS[finishedBuilding.kind][finishedBuilding.level-1])}</p>
+        </div>
         <button type="button" className={primary} onClick={()=>{
-          setBuildingSlot(firstWorkshopReady?null:finishedSlots[0]);setBuildPoint(null);setSheet(firstWorkshopReady?'blends':null);
-          setFinishedSlots(slots=>slots.slice(1));
-          if(!firstWorkshopReady) window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));
-        }}>{ft(firstWorkshopReady?'Make products':'View building')}</button>
+          const workshop=finishedBuilding.kind==='workshop';
+          setBuildingSlot(workshop?null:finishedBuilding.slot);setBuildPoint(null);setSheet(workshop?'blends':null);
+          setFinishedSlots(slots=>slots.filter(slot=>slot!==finishedBuilding.slot));
+          if(!workshop) window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));
+        }}>{ft(finishedBuilding.kind==='workshop'?'Make products':'View building')}</button>
         <button type="button" className="min-h-11 px-2 font-bold" aria-label={ft('Dismiss')}
-          onClick={()=>setFinishedSlots([])}>×</button>
+          onClick={()=>setFinishedSlots(slots=>slots.filter(slot=>slot!==finishedBuilding.slot))}>×</button>
       </section>}
       {save.conflict && <section role="alert" className={panel}>
         <p className="font-bold">Two farm saves changed independently. Choose which to keep.</p>
