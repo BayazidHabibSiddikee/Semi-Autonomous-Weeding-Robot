@@ -224,7 +224,7 @@ var lesson_button: Button
 var harvest_progress: HBoxContainer
 var single_plot_button: Button
 var tend_shortcut := false
-const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Open Studio","Test and deploy a rover"]
+const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Build a workshop","Make a product","Sell your product","Open Studio","Test and deploy a rover"]
 const LESSON_HELP := [
 	"Tap Plant Tomato to prepare your first plot.",
 	"Tap Water plot to water the seeds.",
@@ -232,7 +232,10 @@ const LESSON_HELP := [
 	"Harvest the ripe crop to store crates.",
 	"Sell stored crates for coins after tax and expenses.",
 	"Select the next plot and expand when you have enough coins.",
-	"Open Studio to make crop products or design a rover.",
+	"Place a produce workshop in the yard. Construction finishes over time.",
+	"Open the workshop and choose crops to make your own product.",
+	"Collect and sell your finished product for coins.",
+	"Open Studio to design a rover.",
 	"Attach a frame, wheels, sensor and farm tool. Run the drive test, then deploy."
 ]
 const LESSON_NUDGES := [
@@ -242,7 +245,10 @@ const LESSON_NUDGES := [
 	"Harvest the ripe crop to collect crates.",
 	"Sell your crates to earn coins.",
 	"Expand the next plot with your earnings.",
-	"Open Studio to choose a product or rover.",
+	"Build a produce workshop in your yard.",
+	"Make a product from your harvested crops.",
+	"Collect and sell your finished product.",
+	"Open Studio to design a rover.",
 	"Build, test and deploy your machine."
 ]
 var pending_hint := ""
@@ -2395,7 +2401,7 @@ func _create_hud() -> void:
 			var note: String = career.claim_career_milestone()
 			career.save_game()
 			_refresh(note)
-		elif not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size():
+		elif not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size() and selected_yard_slot < 0 and selected_building_slot < 0:
 			_follow_guide()
 		elif _product_hud_action() == "batches":
 			_open_workshop_batches()
@@ -6021,7 +6027,7 @@ func _lesson_matches_plot(state: String) -> bool:
 		3: return state == "ripe"
 		4: return career.crates > 0
 		5: return state == "locked" and selected == _next_locked()
-		6, 7: return true
+		6, 7, 8, 9, 10: return true
 	return false
 
 ## Show the selected object beside its action so the card matches the map.
@@ -6211,8 +6217,14 @@ func _update_hud(note: String = "") -> void:
 		elif show_lesson:
 			var step: int = career.lesson_step
 			if step == 6:
-				lesson_button.text = "Open Studio"
+				lesson_button.text = "Build workshop"
 			elif step == 7:
+				lesson_button.text = "Make product"
+			elif step == 8:
+				lesson_button.text = "Sell product"
+			elif step == 9:
+				lesson_button.text = "Open Studio"
+			elif step == 10:
 				lesson_button.text = "Rover lab"
 			elif step == 4 and career.crates > 0:
 				lesson_button.text = "Open Market"
@@ -6246,7 +6258,7 @@ func _update_hud(note: String = "") -> void:
 			if lesson_button.visible and not level_ready and not reward_ready and not show_lesson and not _offer_first_blend() and product_action.is_empty():
 				var short_labels := {"workshop":"Workshop","blend":"Product","rover":"Rover","project":"Project","batches":"Batches"}
 				lesson_button.text = str(destination.button) if action_id in ["construct","land"] else str(short_labels.get(action_id,"Next"))
-	if show_lesson and career.lesson_step >= 6:
+	if show_lesson and career.lesson_step >= 9:
 		workshop.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	else:
 		workshop.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),12))
@@ -12133,7 +12145,7 @@ func _open_workshop(show_landing: bool = true, start_hand_build: bool = false) -
 		return
 	studio_landing = show_landing
 	rover_from_studio = false
-	career.lesson_event("workshop")
+	career.lesson_event("studio")
 	career.save_game()
 	_update_hud()
 	guided = true
@@ -12669,23 +12681,41 @@ func _follow_guide() -> void:
 	var step: int = career.lesson_step
 	if step >= LESSON_TITLES.size():
 		return
-	if step == 6:
-		_open_workshop()
-	elif step == 7:
-		_open_workshop(false)
-	elif step == 4 and career.crates > 0:
-		_open_market()
-	elif _lesson_matches_plot(str(career.plots[selected])):
-		_show_lesson_action()
-	else:
-		_show_lesson_action()
+	_show_lesson_action()
 
 ## Take the player to the relevant control without spending coins or working land.
 func _show_lesson_action() -> void:
 	var step: int = career.lesson_step
 	_close_workshop()
-	if step >= 6:
-		_open_workshop(step == 6)
+	if step == 6:
+		var workshop: int = career._building_at("workshop")
+		if workshop >= 0 and int(career.buildings[workshop].get("days_left",0)) > 0:
+			_open_project_detail(int(career.buildings[workshop].slot))
+		elif career.has_building("workshop"):
+			career.lesson_event("workshop")
+			career.save_game()
+			_refresh()
+		elif career.level() < 2:
+			_open_goals()
+		elif career.coins < int(Career.BUILDINGS.workshop.cost):
+			if career.crates > 0:
+				_open_market()
+			else:
+				_focus_next_task()
+				_refresh("Sell crops to fund your workshop.")
+		else:
+			_preview_new_building("workshop")
+		return
+	if step in [7,8]:
+		if not career.has_building("workshop"):
+			_preview_new_building("workshop")
+		elif step == 8 and (not career.blend_jobs.is_empty() or not career.blend_lots.is_empty()):
+			_open_workshop_batches()
+		else:
+			_open_blend_workshop()
+		return
+	if step >= 9:
+		_open_workshop(step == 9)
 		return
 	if step == 4 and career.crates > 0:
 		_open_market()
@@ -12728,7 +12758,8 @@ func _open_lesson() -> void:
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.add_theme_color_override("font_color",Color("#536444"))
 	overlay_body.add_child(help)
-	var next := _button("Open Studio" if step >= 6 else ("Open Market" if step == 4 and career.crates > 0 else "Show next action"))
+	var next_labels := {6:"Build workshop",7:"Make product",8:"Sell product",9:"Open Studio",10:"Rover lab"}
+	var next := _button(str(next_labels.get(step,"Open Market" if step == 4 and career.crates > 0 else "Show next action")))
 	next.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	next.pressed.connect(_show_lesson_action)
 	overlay_body.add_child(next)

@@ -94,7 +94,7 @@ var runs := 0
 var region := "Bangladesh"
 var region_chosen := false
 var debt := 0
-const LESSON_EVENTS := ["plant","water","advance","harvest","sell","expand","workshop","deploy"]
+const LESSON_EVENTS := ["plant","water","advance","harvest","sell","expand","workshop","make_product","sell_product","studio","deploy"]
 var lesson_step := 0
 var lesson_mask := 0
 var lesson_hidden := false
@@ -538,11 +538,11 @@ func lesson_event(event: String) -> void:
 		return
 	# Remember work done out of order so the guide cannot strand a player.
 	# Opening Studio early should not skip its later introduction.
-	if index >= 6 and lesson_step < 6:
+	if index >= 9 and lesson_step < 9:
 		return
 	lesson_mask |= 1 << index
-	if event == "workshop" and not fleet_ids.is_empty():
-		lesson_mask |= 1 << 7
+	if event == "studio" and not fleet_ids.is_empty():
+		lesson_mask |= 1 << 10
 	while lesson_step < LESSON_EVENTS.size() and (lesson_mask & (1 << lesson_step)) != 0:
 		lesson_step += 1
 
@@ -1375,6 +1375,7 @@ func make_blend(title: String, mix: Array, pack: String = "standard", label: Str
 	crates -= int(quote.units)
 	blend_name = name_value
 	first_blend_started = true
+	lesson_event("make_product")
 	blend_mix = mix.duplicate()
 	blend_pack = pack
 	blend_process = process
@@ -1396,6 +1397,7 @@ func make_blend(title: String, mix: Array, pack: String = "standard", label: Str
 		sales += int(quote.units)
 		lesson_event("sell")
 		career_events["product"] = true
+		lesson_event("sell_product")
 		return "Made and sold %s · +%d coins." % [name_value,int(sale.net)]
 	blend_lots.append({"name":name_value,"mix":mix.duplicate(),"pack":pack,"label":blend_label,"process":process,"units":int(quote.units),
 		"gross":int(quote.gross),"fee":int(quote.fee),"day":day})
@@ -1500,6 +1502,7 @@ func collect_blend(index: int, sell_now: bool = false) -> String:
 			sales += int(lot.units)
 			received += int(sale.net)
 			career_events["product"] = true
+			lesson_event("sell_product")
 			lesson_event("sell")
 		else:
 			blend_lots.append(lot.duplicate(true))
@@ -1530,6 +1533,7 @@ func deliver_ready_blend(index: int) -> String:
 		received += int(quote.net)
 	blend_request_day = day
 	career_events["product"] = true
+	lesson_event("sell_product")
 	lesson_event("sell")
 	blend_jobs.remove_at(index)
 	return "Delivered %s · +%d coins%s." % [lot.name,received," (other batches sold at market price)" if count > 1 else ""]
@@ -1544,6 +1548,7 @@ func sell_blend(index: int) -> String:
 	sales += int(lot.units)
 	lesson_event("sell")
 	career_events["product"] = true
+	lesson_event("sell_product")
 	blend_lots.remove_at(index)
 	return "Sold %s for %d coins after tax and debt." % [lot.name,quote.net]
 
@@ -1595,8 +1600,10 @@ func deliver_blend(index: int) -> String:
 	sales += int(lot.units)
 	blend_request_day = day
 	career_events["product"] = true
+	lesson_event("sell_product")
 	blend_lots.remove_at(index)
 	lesson_event("sell")
+	lesson_event("sell_product")
 	return "Delivered %s · +%d coins." % [lot.name,quote.net]
 
 func clean_blend_mix(value: Variant) -> Array:
@@ -2285,6 +2292,7 @@ func _start_project(index: int, target: int, paid: int) -> void:
 func _complete_project(building: Dictionary) -> void:
 	if str(building.kind) == "workshop":
 		career_events["workshop"] = true
+		lesson_event("workshop")
 	building.level = int(building.pending_level)
 	building.pending_level = 0
 	building.days_left = 0
@@ -3513,7 +3521,7 @@ func save_game() -> bool:
 			JavaScriptBridge.eval("if(parent!==window)parent.postMessage({type:'agrifarma-3d-save-conflict'},location.origin)",true)
 		return false
 	_sync_design()
-	var data := {"version":5,"rank_floor":rank_floor,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"fleet_snapshots":fleet_snapshots,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
+	var data := {"version":6,"rank_floor":rank_floor,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"fleet_snapshots":fleet_snapshots,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
 	data["career_milestones"] = {"claimed":career_claimed,"events":career_events}
 	data["live_days"] = live_days
 	data["day_elapsed"] = day_elapsed
@@ -3612,7 +3620,7 @@ func _load_game_paths(paths: Array) -> bool:
 		if not FileAccess.file_exists(path):
 			continue
 		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
-		if not data is Dictionary or not int(data.get("version",0)) in [2,3,4,5]:
+		if not data is Dictionary or not int(data.get("version",0)) in [2,3,4,5,6]:
 			continue
 		var loaded_plots: Variant = data.get("plots")
 		if not loaded_plots is Array or not loaded_plots.size() in [6,8,9,PLOT_COUNT]:
@@ -3849,7 +3857,9 @@ func _load_game_paths(paths: Array) -> bool:
 				var crop := int(seed_choices.get(str(index),-1))
 				if crop >= 0 and crop < CROP_NAMES.size() and level() >= int(crop_rule(crop).level):
 					plot_seed_choices[str(index)] = crop
-		lesson_step = clampi(int(data.get("lesson_step",LESSON_EVENTS.size())),0,LESSON_EVENTS.size())
+		var old_guide := int(data.version) < 6
+		var guide_size := 8 if old_guide else LESSON_EVENTS.size()
+		lesson_step = clampi(int(data.get("lesson_step",guide_size)),0,guide_size)
 		lesson_mask = int(data.get("lesson_mask",(1 << lesson_step)-1)) & ((1 << LESSON_EVENTS.size())-1)
 		if not data.has("lesson_mask") and lesson_step < 6:
 			# Older saves recorded only the current step. Recover proven milestones.
@@ -3865,6 +3875,28 @@ func _load_game_paths(paths: Array) -> bool:
 				lesson_mask |= 16
 			if open_plots() > 1:
 				lesson_mask |= 32
+			while lesson_step < LESSON_EVENTS.size() and (lesson_mask & (1 << lesson_step)) != 0:
+				lesson_step += 1
+		if old_guide:
+			# Preserve finished guides and translate the old Studio/rover bits.
+			var previous_mask := lesson_mask
+			if lesson_step >= 8:
+				lesson_mask = (1 << LESSON_EVENTS.size())-1
+			else:
+				lesson_mask = previous_mask & 63
+				if previous_mask & 64:
+					lesson_mask |= 1 << 9
+				if previous_mask & 128:
+					lesson_mask |= 1 << 10
+				var milestones: Variant = data.get("career_milestones",{})
+				var events: Dictionary = milestones.get("events",{}) if milestones is Dictionary else {}
+				if bool(events.get("workshop",false)):
+					lesson_mask |= 1 << 6
+				if bool(data.get("first_blend_started",false)):
+					lesson_mask |= 1 << 7
+				if bool(events.get("product",false)):
+					lesson_mask |= 1 << 8
+			lesson_step = 0
 			while lesson_step < LESSON_EVENTS.size() and (lesson_mask & (1 << lesson_step)) != 0:
 				lesson_step += 1
 		lesson_hidden = bool(data.get("lesson_hidden",not data.has("lesson_step")))
@@ -3994,7 +4026,7 @@ func _load_game_paths(paths: Array) -> bool:
 			var index := slot_building(slot)
 			if index >= 0 and int(buildings[index].get("days_left",0)) == 0:
 				completed_on_load.append(slot)
-		if path != SAVE_PATH + ".incoming" and (int(data.version) < 5 or expanded_save or migrated_projects or updated_projects > 0):
+		if path != SAVE_PATH + ".incoming" and (int(data.version) < 6 or expanded_save or migrated_projects or updated_projects > 0):
 			save_game()
 		return true
 	return false
