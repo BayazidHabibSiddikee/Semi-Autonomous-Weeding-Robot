@@ -186,6 +186,7 @@ var building_manage_button: Button
 var yard_palette: HBoxContainer
 var yard_designs_button: Button
 var building_tools_row: HFlowContainer
+var building_fittings_button: Button
 var building_tools_open := false
 var building_copy_button: Button
 var building_move_button: Button
@@ -2254,6 +2255,8 @@ func _create_hud() -> void:
 			if index >= 0 and str(career.buildings[index].kind) == "workshop":
 				if building_design_button.text.begins_with("Batches"):
 					_open_workshop_batches()
+				elif building_design_button.text.begins_with("Make again"):
+					_repeat_workshop_product()
 				else:
 					_open_build_customization(selected_building_slot)
 			else:
@@ -2336,6 +2339,12 @@ func _create_yard_palette(parent: Container) -> void:
 	building_copy_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	building_copy_button.pressed.connect(_copy_selected_building)
 	building_tools_row.add_child(building_copy_button)
+	building_fittings_button = _button("Workshop fittings")
+	building_fittings_button.pressed.connect(func() -> void:
+		if selected_building_slot >= 0:
+			_open_build_customization(selected_building_slot)
+	)
+	building_tools_row.add_child(building_fittings_button)
 	var arrange_building := _button("Arrange")
 	arrange_building.pressed.connect(_begin_layout_mode)
 	building_tools_row.add_child(arrange_building)
@@ -2500,6 +2509,7 @@ func _update_building_tools() -> void:
 	if not building_tools_row.visible:
 		return
 	var building: Dictionary = career.buildings[index]
+	building_fittings_button.visible = str(building.kind) == "workshop" and int(building.level) > 0 and int(building.get("days_left",0)) == 0
 	var cost: int = career.building_quote(str(building.kind),career.building_modules(building))
 	var free_slot := _first_free_build_slot()
 	var point: Vector2 = career.available_yard_position(career.building_position(selected_building_slot),int(building.rotation)) if free_slot >= 0 else Vector2.ZERO
@@ -5790,7 +5800,13 @@ func _update_hud(note: String = "") -> void:
 				action.text = "Make product"
 				building_design_button.text = "Batches · %d" % batches if batches > 0 else "Fittings"
 				building_design_button.tooltip_text = "Collect, sell or deliver products" if batches > 0 else "Customize workshop fittings and paint"
-				if batches > 0 and _next_workshop_seconds() > 0:
+				if batches == 0 and _workshop_repeat_available():
+					var product: Dictionary = career.product_showcase[0]
+					var quote := career.blend_quote(product.mix,str(product.pack),str(product.process))
+					building_design_button.text = "Make again · %d" % int(quote.fee)
+					building_design_button.tooltip_text = "Queue %s for %d coins" % [str(product.name),int(quote.fee)]
+					message.text = "Make %s again · %d crates." % [str(product.name),int(quote.units)]
+				elif batches > 0 and _next_workshop_seconds() > 0:
 					message.text = "Next batch finishes in %ds." % _next_workshop_seconds()
 				building_manage_button.visible = true
 			else:
