@@ -9169,7 +9169,7 @@ func _open_build_hub(designs: bool = false) -> void:
 	if designs:
 		panel.offset_top = (-235 if career.build_plans.is_empty() else (-490 if career.build_plans.size() <= 2 else -630)) if portrait else (-310 if career.build_plans.is_empty() else -465)
 	else:
-		panel.offset_top = -480 if portrait else -310
+		panel.offset_top = -285 if portrait else -310
 	build_tray.add_child(panel)
 	var column := VBoxContainer.new()
 	panel.add_child(column)
@@ -9307,7 +9307,7 @@ func _fill_mobile_build_tray(column: Container) -> void:
 func _fill_mobile_build_choices(content: Container) -> void:
 	_clear(content)
 	var grid := GridContainer.new()
-	grid.columns = 2
+	grid.columns = 4
 	grid.add_theme_constant_override("h_separation",6)
 	grid.add_theme_constant_override("v_separation",6)
 	content.add_child(grid)
@@ -9322,15 +9322,18 @@ func _fill_mobile_build_choices(content: Container) -> void:
 		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
 		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		picture.custom_minimum_size.y = 64
+		picture.custom_minimum_size.y = 72
 		picture.mouse_filter = Control.MOUSE_FILTER_STOP
 		picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if unlocked else Control.CURSOR_ARROW
 		if unlocked:
 			picture.gui_input.connect(_yard_picture_input.bind(str(kind),picture,content))
 		card.add_child(picture)
-		var pick := _button(str(spec.name) if unlocked else "%s · Lv %d" % [spec.name,spec.level])
+		var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo"}
+		var short_name := str(short_names.get(kind,spec.name))
+		var pick := _button(short_name if unlocked else "Lv %d" % spec.level)
 		_compact_button(pick)
 		pick.add_theme_font_size_override("font_size",15)
+		pick.tooltip_text = str(spec.name)
 		pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pick.disabled = not unlocked
 		if kind == tray_build_choice:
@@ -9342,12 +9345,12 @@ func _fill_mobile_build_choices(content: Container) -> void:
 		return
 	var spec: Dictionary = Career.BUILDINGS[kind]
 	var cost := career.building_quote(kind,_starter_build_plan(kind).modules)
-	var description := _catalog_label(str(spec.effect))
+	var description := _catalog_label("%s · %s" % [spec.name,spec.effect])
 	if kind == _recommended_building():
-		description.text = _building_suggestion_reason(kind)
+		description.text = "%s · %s" % [spec.name,_building_suggestion_reason(kind)]
 	description.add_theme_font_size_override("font_size",16)
 	content.add_child(description)
-	var gesture := _catalog_label("Tap to select · Drag a picture onto the farm")
+	var gesture := _catalog_label("Drag a building onto the farm")
 	gesture.add_theme_font_size_override("font_size",14)
 	content.add_child(gesture)
 	var actions := HBoxContainer.new()
