@@ -6080,6 +6080,13 @@ func _sync_world_action_layout() -> void:
 	if is_instance_valid(building_manage_button) and building_manage_button.get_parent() != manage_parent:
 		building_manage_button.reparent(manage_parent)
 		changed = true
+	# On phones, copying a selected structure belongs beside its name.
+	# The placement preview shows the full cost before any coins are spent.
+	if is_instance_valid(building_copy_quick):
+		var copy_parent: Node = instruction.get_parent() if portrait and selected_building_slot >= 0 else button_row
+		if building_copy_quick.get_parent() != copy_parent:
+			building_copy_quick.reparent(copy_parent)
+			changed = true
 	if is_instance_valid(next_plot_button):
 		var select_parent: Node = instruction.get_parent() if portrait and plot_group_mode else button_row
 		if next_plot_button.get_parent() != select_parent:
@@ -7103,10 +7110,11 @@ func _update_hud(note: String = "") -> void:
 					action.text = "Customize building"
 			if not pending and current > 0 and not action.text.begins_with("Customize") and not (portrait and (kind != "workshop" or building_design_button.text == "Fittings")):
 				building_design_button.show()
-			if not portrait and not pending and current > 0 and not building_tools_open and not busy:
+			if not pending and current > 0 and not building_tools_open and not busy:
 				var copy_info := _building_copy_info(selected_building_slot)
 				if bool(copy_info.get("clear",false)):
-					building_copy_quick.text = "Copy · %d" % int(copy_info.cost)
+					building_copy_quick.text = "Copy" if portrait else "Copy · %d" % int(copy_info.cost)
+					building_copy_quick.tooltip_text = "Preview a copy with the same fittings and paint · %d coins" % int(copy_info.cost)
 					building_copy_quick.show()
 			if not pending and current > 0 and current < 3 and action.text != "Preview upgrade":
 				var cost := career.upgrade_cost(kind,selected_building_slot)
