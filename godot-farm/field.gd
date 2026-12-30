@@ -7922,14 +7922,6 @@ func _open_build_hub() -> void:
 	title.add_theme_font_size_override("font_size",24)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	header.add_child(title)
-	var design := _button("Design")
-	_compact_button(design)
-	design.tooltip_text = "Choose a building type, fittings and finish on the farm."
-	design.disabled = career.level() < 2 or _first_free_build_slot() < 0
-	design.pressed.connect(func() -> void:
-		_choose_tray_building(_recommended_building(),true)
-	)
-	header.add_child(design)
 	var tools := _button("Plans & tools")
 	_compact_button(tools)
 	tools.pressed.connect(func() -> void:
@@ -7992,9 +7984,19 @@ func _open_build_hub() -> void:
 		var effect_text: String = {"workshop":"Make products","irrigation":"Water plots","harvest":"Harvest plots","silo":"Boost crop sales"}[kind]
 		if selected_yard_slot >= 0 and career.yard_link_neighbor(kind,_selected_yard_point()) >= 0:
 			effect_text += " · Link"
+		var details := HBoxContainer.new()
+		card.add_child(details)
 		var effect := _catalog_label(effect_text)
-		effect.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		card.add_child(effect)
+		effect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		effect.add_theme_font_size_override("font_size",15)
+		details.add_child(effect)
+		if unlocked:
+			var edit := _button("Edit")
+			_compact_button(edit)
+			edit.tooltip_text = "Design this building's fittings and finish"
+			edit.disabled = _first_free_build_slot() < 0
+			edit.pressed.connect(_choose_tray_building.bind(str(kind),true))
+			details.add_child(edit)
 		if unlocked and (first == null or kind == recommended):
 			first = choice
 	var free := _first_free_build_slot()
@@ -9945,7 +9947,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	build_hint.add_theme_color_override("font_color",Color("#536444"))
 	column.add_child(build_hint)
-	var confirm_row: Container = HFlowContainer.new() if portrait else HBoxContainer.new()
+	var confirm_row := HBoxContainer.new()
 	column.add_child(confirm_row)
 	build_confirm = _button("Move" if moving else "Place")
 	build_confirm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -9957,7 +9959,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		_compact_button(build_repeat_button)
 		build_repeat_button.tooltip_text = "Start construction and keep placing this design"
 		build_repeat_button.pressed.connect(_confirm_placement.bind(true))
-		build_tools_row.add_child(build_repeat_button)
+		confirm_row.add_child(build_repeat_button)
 	var next := _button("Next spot")
 	next.tooltip_text = "Cycle through clear positions in the yard · Q / controller Y"
 	next.pressed.connect(_cycle_placement)
@@ -9968,7 +9970,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		_compact_button(build_link_button)
 		build_link_button.tooltip_text = "Find a position that saves 1 coin per crate" if build_kind in ["workshop","silo"] else "Find a position that saves 1 coin per day"
 		build_link_button.pressed.connect(_find_linked_placement)
-		confirm_row.add_child(build_link_button)
+		build_tools_row.add_child(build_link_button)
 	var cancel := _button("Cancel")
 	_compact_button(cancel)
 	cancel.pressed.connect(_end_placement)
@@ -10578,11 +10580,11 @@ func _draw_placement() -> void:
 	var show_details := placement_custom or (is_instance_valid(build_tools_toggle) and build_tools_toggle.button_pressed)
 	build_confirm.disabled = (not str(layout_quote.error).is_empty()) if not layout_quote.is_empty() else (not valid or not affordable or not builder_free)
 	if is_instance_valid(build_repeat_button):
-		build_repeat_button.visible = yard_layout_draft.is_empty()
 		var free_slots := 0
 		for slot in range(career.open_build_slots()):
 			if career.slot_building(slot) < 0:
 				free_slots += 1
+		build_repeat_button.visible = yard_layout_draft.is_empty() and free_slots >= 2
 		build_repeat_button.disabled = build_confirm.disabled or free_slots < 2 or career.coins < total*2
 		build_repeat_button.tooltip_text = "Need another free building slot." if free_slots < 2 else ("Need %d more coins for two buildings." % (total*2-career.coins) if career.coins < total*2 else "Start construction and position another copy.")
 	build_confirm.text = "Move building" if build_moving else "Place · %d coins" % total
