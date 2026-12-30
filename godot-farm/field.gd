@@ -2442,7 +2442,7 @@ func _create_hud() -> void:
 					_open_workshop_batches()
 				elif building_design_button.text == "Make product":
 					_open_blend_workshop()
-				elif building_design_button.text.begins_with("Make again"):
+				elif building_design_button.text.begins_with("Make again") or building_design_button.text == "Repeat recipe":
 					_repeat_workshop_product()
 				else:
 					_open_build_customization(selected_building_slot)
@@ -5906,16 +5906,27 @@ func _workshop_repeat_available() -> bool:
 	return _available_saved_product() >= 0
 
 func _available_saved_product() -> int:
+	var available := _available_saved_products()
+	return available[0] if not available.is_empty() else -1
+
+func _available_saved_products() -> Array[int]:
+	var available: Array[int] = []
 	for i in range(career.product_showcase.size()):
 		var product: Dictionary = career.product_showcase[i]
 		var quote := career.blend_quote(product.mix,str(product.pack),str(product.process))
 		if not quote.is_empty() and bool(quote.available) and career.coins >= int(quote.fee):
-			return i
-	return -1
+			available.append(i)
+	return available
 
 func _repeat_workshop_product() -> void:
 	if not _workshop_repeat_available():
 		_update_hud()
+		return
+	var available := _available_saved_products()
+	# The farm action already shows the fee and the product name. Queue it
+	# directly when there is only one affordable recipe to choose from.
+	if available.size() == 1:
+		_queue_saved_product(available[0])
 		return
 	if not _open_panel("Make a saved product"):
 		return
@@ -5955,9 +5966,13 @@ func _queue_saved_product(index: int) -> void:
 	if index < 0 or index >= career.product_showcase.size() or not career.has_building("workshop"):
 		return
 	var product: Dictionary = career.product_showcase[index]
+	var previous_jobs := career.blend_jobs.size()
 	var note: String = career.make_blend(str(product.name),product.mix,str(product.pack),str(product.label),false,true,str(product.process))
 	career.save_game()
-	_close_workshop()
+	if blend_panel_open:
+		_close_workshop()
+	elif selected_building_slot >= 0 and career.blend_jobs.size() > previous_jobs:
+		_feedback_burst(_yard_world(career.building_position(selected_building_slot)),"ready","Queued")
 	_refresh(note)
 
 func _update_hud_subject() -> void:
@@ -6292,11 +6307,17 @@ func _update_hud(note: String = "") -> void:
 					building_design_button.tooltip_text = "Keep, collect or sell individual products"
 					message.text = ("%s · Buyer bonus on one batch" % str(buyer.lot.name)) if not buyer.is_empty() else "%d batches · %d tax · %d debt" % [finished,int(sale.tax),int(sale.repayment)]
 				elif batches == 0 and _workshop_repeat_available():
-					var product: Dictionary = career.product_showcase[_available_saved_product()]
+					var available := _available_saved_products()
+					var product: Dictionary = career.product_showcase[available[0]]
 					var quote := career.blend_quote(product.mix,str(product.pack),str(product.process))
-					building_design_button.text = "Make again · %d" % int(quote.fee)
-					building_design_button.tooltip_text = "Queue %s for %d coins" % [str(product.name),int(quote.fee)]
-					message.text = "Make %s again · %d crates." % [str(product.name),int(quote.units)]
+					if available.size() == 1:
+						building_design_button.text = "Make again · %d" % int(quote.fee)
+						building_design_button.tooltip_text = "Queue %s for %d coins" % [str(product.name),int(quote.fee)]
+						message.text = "Make %s again · %d crates." % [str(product.name),int(quote.units)]
+					else:
+						building_design_button.text = "Repeat recipe"
+						building_design_button.tooltip_text = "Choose an affordable recipe to queue"
+						message.text = "%d recipes ready to repeat." % available.size()
 				elif batches > 0 and _next_workshop_seconds() > 0:
 					message.text = "Next batch finishes in %ds." % _next_workshop_seconds()
 				building_manage_button.visible = true
