@@ -23,6 +23,29 @@ static func crop_roughness(key: String, fallback: float) -> float:
 
 ## Mineral finishes share a small baked aggregate map. Blood owns the finish values.
 static var mineral_profile: Dictionary = {}
+static var equipment_profile: Dictionary = {}
+static var equipment_materials: Dictionary = {}
+
+## Blood supplies the finish response used on machines and building equipment.
+static func equipment_material(color: Color, painted: bool = true) -> StandardMaterial3D:
+	var key := color.to_html() + ("-paint" if painted else "-steel")
+	if equipment_materials.has(key):
+		return equipment_materials[key]
+	if equipment_profile.is_empty():
+		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://equipment_finishes.json"))
+		if data is Dictionary:
+			equipment_profile = data
+	var roughness := float(equipment_profile.get("paint_roughness" if painted else "steel_roughness",48 if painted else 42))/100.0
+	var metallic := float(equipment_profile.get("paint_metal" if painted else "steel_metal",52 if painted else 75))/100.0
+	var mat := material(color,roughness,metallic)
+	mat.normal_enabled = true
+	mat.normal_texture = load("res://assets/equipment-metal-normal.png") as Texture2D
+	mat.normal_scale = 0.25 if painted else 0.32
+	mat.roughness_texture = load("res://assets/equipment-metal-roughness.png") as Texture2D
+	mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	equipment_materials[key] = mat
+	return mat
 
 static func mineral_values() -> Dictionary:
 	if mineral_profile.is_empty():

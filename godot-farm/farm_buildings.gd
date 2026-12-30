@@ -3,6 +3,7 @@ extends RefCounted
 const Models := preload("res://farm_models.gd")
 
 static var silo_shell: ArrayMesh
+static var equipment_meshes: Dictionary = {}
 
 ## A single shared mesh catches light across the rolled steel corrugations.
 ## Four samples per rib keep the silhouette inexpensive on the web.
@@ -158,7 +159,7 @@ static func construction(kind: String, stage: int, finish: String = "original") 
 		return finished
 	var root := scaffold(stage)
 	var steel := Models.material(Color("#89999a"),0.48,0.65)
-	var blue := Models.material(Color("#487e88"),0.52,0.4)
+	var blue := Models.equipment_material(Color("#487e88"))
 	var timber := Models.surface(Models.material(Color.WHITE,0.86),"timber-albedo.png","wood-normal.png",0.55)
 	var colors := {"leaf":Color("#668353"),"ochre":Color("#bf913d"),"clay":Color("#a3452d"),"slate":Color("#566c78")}
 	var paint := Models.material(colors.get(finish,Color("#487e88")),0.55,0.4)
@@ -242,13 +243,13 @@ static func create(kind: String, finish: String = "original", level: int = 1) ->
 	var trim := Models.surface(Models.material(Color("#b6a18a"),0.88),"timber-albedo.png","wood-normal.png",0.55)
 	var steel := Models.galvanized_surface(Color("#89999a"))
 	var roof := Models.surface(Models.material(Color.WHITE,0.66,0.18),"roof-red-albedo.png","roof-normal.png",0.4)
-	var blue := Models.material(Color("#487e88"),0.52,0.4)
+	var blue := Models.equipment_material(Color("#487e88"))
 	var finishes := {"leaf":Color("#668353"),"ochre":Color("#bf913d"),"clay":Color("#a3452d"),"slate":Color("#566c78")}
 	var accent := steel
 	if finishes.has(finish) or (finish.begins_with("#") and Color.html_is_valid(finish)):
 		var color: Color = finishes[finish] if finishes.has(finish) else Color.html(finish)
-		blue = Models.material(color,0.52,0.4)
-		accent = Models.material(color,0.55,0.45)
+		blue = Models.equipment_material(color)
+		accent = Models.equipment_material(color)
 		# Painted sheet metal keeps the folded surface relief. The original
 		# red albedo would shift every finish toward brown when multiplied.
 		roof = Models.material(color,0.66,0.18)
@@ -309,8 +310,77 @@ static func create(kind: String, finish: String = "original", level: int = 1) ->
 			Models.box(root,Vector3(0.38,0.25,0.43),Vector3(0.42,0.68,0.21),accent)
 
 	_add_details(root,kind,trim,steel,roof)
+	_add_operating_equipment(root,kind,steel,blue,trim)
 	_add_upgrade_details(root,kind,level,steel,blue)
 	return root
+
+## Reuse the same batched machinery meshes in the yard and placement previews.
+## The front of each structure faces +Z.
+static func _add_operating_equipment(root: Node3D, kind: String, steel: Material, accent: Material, timber: Material) -> void:
+	if not equipment_meshes.has(kind):
+		var metal := SurfaceTool.new()
+		var paint := SurfaceTool.new()
+		var wood := SurfaceTool.new()
+		for tool in [metal,paint,wood]:
+			tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var box := BoxMesh.new()
+		match kind:
+			"workshop":
+				# Mixing vessel bands, a feed pipe and a control panel.
+				for y in [0.36,0.70]:
+					_fitting(metal,box,Vector3(0.48,0.035,0.035),Vector3(-0.37,y,0.15))
+				_fitting(metal,box,Vector3(0.08,0.42,0.08),Vector3(-0.63,0.42,0.17))
+				_fitting(paint,box,Vector3(0.32,0.23,0.10),Vector3(-0.37,0.49,0.22))
+				for x in [-0.46,-0.35,-0.24]:
+					_fitting(metal,box,Vector3(0.055,0.055,0.045),Vector3(x,0.52,0.29))
+				# Slatted packing trays on the work table.
+				for z in [-0.40,-0.24,-0.08]:
+					_fitting(wood,box,Vector3(0.46,0.045,0.10),Vector3(0.42,0.59,z))
+			"irrigation":
+				# Motor cooling fins and a pressure manifold.
+				for i in range(5):
+					_fitting(metal,box,Vector3(0.045,0.30,0.47),Vector3(-0.65+i*0.14,0.34,0.21))
+				_fitting(metal,box,Vector3(0.72,0.09,0.09),Vector3(-0.29,0.22,0.59))
+				for x in [-0.54,-0.22]:
+					_fitting(paint,box,Vector3(0.16,0.055,0.055),Vector3(x,0.34,0.59))
+				_fitting(metal,box,Vector3(0.10,0.20,0.10),Vector3(0.35,0.24,0.32))
+			"harvest":
+				# A short roller table and slatted bins in the open shed.
+				for x in [-0.33,0.33]:
+					_fitting(metal,box,Vector3(0.07,0.09,0.72),Vector3(x,0.33,0.40))
+				var roller := CylinderMesh.new()
+				roller.top_radius = 0.055
+				roller.bottom_radius = 0.055
+				roller.height = 0.63
+				roller.radial_segments = 8
+				roller.rings = 0
+				for z in [0.12,0.29,0.46,0.63]:
+					metal.append_from(roller,0,Transform3D(Basis(Vector3.BACK,PI/2),Vector3(0,0.37,z)))
+				for y in [0.24,0.36,0.48]:
+					_fitting(wood,box,Vector3(0.35,0.075,0.38),Vector3(-0.48,y,-0.26))
+			"silo":
+				# Outlet chute and inspection hatch below the ladder.
+				_fitting(metal,box,Vector3(0.32,0.10,0.30),Vector3(0.42,0.23,0.54))
+				_fitting(paint,box,Vector3(0.23,0.16,0.08),Vector3(0.42,0.34,0.64))
+		var built_meshes: Array = []
+		var tools := [metal,paint,wood]
+		for i in range(tools.size()):
+			if i == 2 and kind not in ["workshop","harvest"]:
+				built_meshes.append(null)
+				continue
+			var tool: SurfaceTool = tools[i]
+			var mesh: ArrayMesh = tool.commit()
+			built_meshes.append(mesh if mesh != null and mesh.get_surface_count() > 0 else null)
+		equipment_meshes[kind] = built_meshes
+	var materials := [steel,accent,timber]
+	var meshes: Array = equipment_meshes[kind]
+	for i in range(meshes.size()):
+		if meshes[i] == null:
+			continue
+		var part := MeshInstance3D.new()
+		part.mesh = meshes[i]
+		part.material_override = materials[i]
+		root.add_child(part)
 
 ## Folded roof seams share one draw call around the conical cap.
 static func _add_silo_roof_seams(root: Node3D, steel: Material) -> void:
