@@ -3297,6 +3297,8 @@ func _fill_farm_menu() -> void:
 	grid.add_theme_constant_override("h_separation",8)
 	grid.add_theme_constant_override("v_separation",8)
 	overlay_body.add_child(grid)
+	if career.level() >= 2 and not career.has_building("workshop") and not _building_in_progress("workshop"):
+		_farm_menu_tile(grid,"Build workshop",preload("res://assets/build-workshop.png"),_open_first_workshop)
 	_farm_menu_tile(grid,"Goals · Lv %d" % career.level(),preload("res://assets/ui-goals.svg"),_open_goals)
 	_farm_menu_tile(grid,"Market",HUD_COIN,_open_market)
 	_farm_menu_tile(grid,"Farm map",preload("res://assets/ui-map.svg"),_toggle_farm_overview)
@@ -3314,6 +3316,25 @@ func _fill_farm_menu() -> void:
 		_farm_menu_tile(grid,"Select plots",preload("res://assets/ui-map.svg"),_begin_plot_group)
 	if career.level() >= 2 and career.plots[selected] == "empty":
 		_farm_menu_tile(grid,"Choose seeds",preload("res://assets/crop-tomato.png"),_open_seed_picker)
+
+## Preview a clear spot for the first workshop; payment happens on confirmation.
+func _open_first_workshop() -> void:
+	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay):
+		return
+	if career.level() < 2 or career.has_building("workshop") or _building_in_progress("workshop"):
+		_open_build_catalog_hub()
+		return
+	var slot := _first_free_build_slot()
+	if slot < 0:
+		_open_build_catalog_hub()
+		return
+	var point: Vector2 = career.available_yard_position(career.yard_center(slot),0)
+	if not career.yard_position_valid(point,0):
+		_open_build_catalog_hub()
+		return
+	if overview_active:
+		_toggle_farm_overview()
+	_start_placement("workshop",false,-1,slot,{},point,false)
 
 func _open_more(all_tools: bool = false) -> void:
 	if plot_group_mode:
