@@ -281,7 +281,7 @@ var farm_camera_size := 15.5
 const HOME_ZOOM := 0.75
 const FARM_HOME := Vector3(-2.0,0,-4.0)
 const START_HOME := Vector3(-4.0,0,-2.5)
-const START_ZOOM := 0.82
+const START_ZOOM := 0.70
 var farm_zoom := START_ZOOM
 var farm_focus := START_HOME
 var overview_active := false
@@ -2097,7 +2097,7 @@ func _draw_plot_selection() -> void:
 	_clear(plot_selection_root)
 	if selected_yard_slot >= 0 or selected_building_slot >= 0 or state.is_empty():
 		return
-	if guide_plot >= 0 and guide_plot != selected:
+	if guide_plot >= 0:
 		_add_harvest_guide(PLOT_POS[guide_plot],str(career.plots[guide_plot]))
 	var at: Vector3 = PLOT_POS[selected]
 	var border := Models.material(Color("#eacb76"),0.7)
