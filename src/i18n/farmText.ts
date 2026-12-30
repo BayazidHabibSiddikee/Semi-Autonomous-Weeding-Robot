@@ -2,6 +2,8 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Your product':'আপনার পণ্য','Choose a product':'পণ্য বেছে নিন',
+  'Customize product':'পণ্য সাজান','Name, mix and packaging':'নাম, মিশ্রণ ও মোড়ক',
   'Design history':'নকশার ইতিহাস','Undo design':'নকশার পরিবর্তন ফেরান','Redo design':'পরিবর্তন আবার করুন',
   'Farm region':'খামারের অঞ্চল','Region locks when you start farm work.':'খামারের কাজ শুরু হলে অঞ্চল স্থির হবে।','Change':'বদলান',
   'Unfinished rover':'অসমাপ্ত রোভার','Resume draft':'খসড়া চালিয়ে যান','Start fresh':'নতুন করে শুরু করুন',

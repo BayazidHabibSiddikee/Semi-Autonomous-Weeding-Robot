@@ -67,7 +67,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
   const [page,setPage]=useState<Page>('make');
   const [step,setStep]=useState<Step>(starter?'edit':'choose');
   const [mixExpanded,setMixExpanded]=useState(false);
-  const [customizing,setCustomizing]=useState(false);
+  const [customizing,setCustomizing]=useState(!!initialRecipe);
   const [name,setName]=useState(starter?.name ?? career.blend_name ?? 'Farm blend');
   const [nameEdited,setNameEdited]=useState(!!initialRecipe);
   const [mix,setMix]=useState<number[]>(()=>starter?.mix ?? (career.blend_mix?.length===3 ? [...career.blend_mix] : [1,1,0]));
@@ -111,9 +111,10 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
     }
     setNotice('');
   }
-  function queue() {
-    if(onAction({type:'blendQueue',name,mix,pack,label,process,count:batches})) {
-      setQueued({name,mix:[...mix],pack,label,process,count:batches});
+  function queue(single=false) {
+    const quantity=single?1:batches;
+    if(onAction({type:'blendQueue',name,mix,pack,label,process,count:quantity})) {
+      setQueued({name,mix:[...mix],pack,label,process,count:quantity});
     }
   }
   if(queued) {
@@ -148,6 +149,55 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
     <button className={primary} onClick={()=>{setQueued(null);setStep('choose');}}>{ft('Make another product')}</button>
     {onDone && <button className={control} onClick={onDone}>{ft('Return to farm')}</button>}
    </section>;
+  }
+  // Start with a playable order. The detailed editor remains one tap away.
+  if(quickStart && page==='make' && step==='edit' && !customizing && !initialRecipe) {
+    const full=(career.blend_jobs?.length??0)>=3;
+    return <section className="grid gap-3 text-[#203829]" aria-label={ft('Make a product')}>
+      <div className="flex items-center gap-3 rounded-2xl bg-[#dce8bc] p-3">
+        <BlendPreview mix={mix} pack={pack} label={label} name={name} className="h-20 w-16 shrink-0"/>
+        <div className="min-w-0">
+          <p className="text-xs font-bold text-[#536444]">{ft('Your product')}</p>
+          <h3 className="text-xl font-black">{name}</h3>
+          <p className="text-sm">{describe(mix,ft)}</p>
+        </div>
+      </div>
+      {quickPicks.length>0 && <fieldset className="grid gap-2">
+        <legend className="mb-1 text-sm font-black">{ft('Choose a product')}</legend>
+        <div className="grid grid-cols-3 gap-2">{quickPicks.map(pick=>{
+          const selected=process===pick.process && pack==='standard' && mix.every((n,i)=>n===pick.mix[i]);
+          return <button key={pick.name} type="button" aria-pressed={selected}
+            className={'grid min-h-20 justify-items-center gap-1 rounded-xl border-2 p-2 text-center text-xs font-bold '+
+              (selected?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
+            onClick={()=>{setMix([...pick.mix]);setProcess(pick.process);setPack('standard');
+              setName(pick.name);setNameEdited(false);setCount(1);setNotice('');}}>
+            <BlendPreview mix={pick.mix} className="h-12 w-10"/>
+            <span>{ft(pick.name)}</span>
+          </button>;
+        })}</div>
+      </fieldset>}
+      {quote && <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#e0e8c8] p-3">
+        <div><p className="text-xs">{ft('Processing fee')}</p><strong>{quote.fee} {ft('coins')}</strong></div>
+        <div><p className="text-xs">{ft('Sale payout per batch')}</p><strong>{quote.net} {ft('coins')}</strong></div>
+        <p className="col-span-2 text-xs">{ft('Production time')} · {blendBatchSeconds(career,quote.units,process)}s</p>
+      </div>}
+      <button type="button" className={primary} disabled={disabled || !quote?.available || career.coins<(quote?.fee??0) || full || !name.trim()}
+        onClick={()=>{setCount(1);queue(true);}}>{ft('Start production')}{quote && <> · {quote.fee} {ft('coins')}</>}</button>
+      {!quote?.available && <p className="text-sm">{ft('Harvest more unreserved crops for this mix.')}</p>}
+      {quote && career.coins<quote.fee && <p className="text-sm">{ft('Not enough coins for processing.')}</p>}
+      {full && <p className="text-sm">{ft('Collect a production order first.')}</p>}
+      <button type="button" className={control} onClick={()=>{setCustomizing(true);setMixExpanded(true);}}>
+        {ft('Customize product')} · {ft('Name, mix and packaging')}
+      </button>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={control} onClick={()=>setPage('stock')}>{ft('Finished batches')} · {lots.length}</button>
+        <button type="button" className={control} onClick={()=>setPage('recipes')}>{ft('Recipes')} · {recipes.length}</button>
+      </div>
+      {showOrders && <details className="rounded-xl bg-[#e0e8c8] p-2">
+        <summary className="cursor-pointer font-bold">{ft('Production orders')}</summary>
+        <ProductionOrders career={career} disabled={disabled} onAction={onAction}/>
+      </details>}
+    </section>;
   }
   return <div className="grid gap-3">
     {showOrders && <ProductionOrders career={career} disabled={disabled} onAction={onAction}/>}
@@ -331,7 +381,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
       <button className={control} onClick={()=>setStep('choose')}>{ft('Choose another mix')}</button>
       <div className="sticky bottom-0 z-10 grid gap-1 rounded-xl border border-[#a9bd83] bg-[#f5f0dc] p-2 shadow-md">
         {quote && <p className="text-sm font-bold">{ft('Sale payout per batch')} · {ft(`${quote.net} coins`)}</p>}
-        <button className={primary} disabled={disabled || !quote || !quote.available || !name.trim() || capacity<1 || (career.blend_jobs?.length??0)>=3} onClick={queue}>
+        <button className={primary} disabled={disabled || !quote || !quote.available || !name.trim() || capacity<1 || (career.blend_jobs?.length??0)>=3} onClick={()=>queue()}>
           {ft('Start production')} · {batches} {ft('batches')} · {quote?quote.fee*batches:0} {ft('coins')}</button>
         {quote && <p className="text-xs">{ft('Production time')} · {batches*blendBatchSeconds(career,quote.units,process)}s</p>}
         {(career.blend_jobs?.length??0)>=3 && <p role="status" className="text-sm">{ft('Collect a production order first.')}</p>}
