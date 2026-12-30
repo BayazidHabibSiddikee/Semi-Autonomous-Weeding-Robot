@@ -462,6 +462,7 @@ var quick_hub := true
 var quick_contracts := false
 var blend_notice := ""
 var blend_footer: VBoxContainer
+var blend_pinned_preview: VBoxContainer
 var blend_name_custom := false
 var blend_library_open := false
 var blend_share_open := false
@@ -4651,8 +4652,18 @@ func _save_blend_design() -> void:
 ## The everyday product bench keeps the jar, ingredients and make action together.
 ## Detailed controls remain available from the header.
 func _fill_simple_product() -> void:
+	var bench: Container = overlay_body
+	if portrait:
+		# Keep the named jar and live sale estimate visible while ingredients
+		# scroll. Rebuild this small section with each recipe change.
+		blend_pinned_preview = VBoxContainer.new()
+		blend_pinned_preview.add_theme_constant_override("separation",4)
+		var layout := overlay.get_child(0) as VBoxContainer
+		layout.add_child(blend_pinned_preview)
+		layout.move_child(blend_pinned_preview,1)
+		bench = blend_pinned_preview
 	var header := HBoxContainer.new()
-	overlay_body.add_child(header)
+	bench.add_child(header)
 	var title := _catalog_label("Product bench")
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_size_override("font_size",22)
@@ -4675,17 +4686,13 @@ func _fill_simple_product() -> void:
 	)
 	header.add_child(batches)
 	_add_simple_product_sale()
-	# Put an actionable buyer opportunity beside the product editor, so
-	# players can choose a profitable recipe without opening Recipes.
-	if portrait:
-		_add_blend_buyer_shortcut()
 	var seconds := _next_workshop_seconds(blend_workshop_slot)
 	if seconds > 0:
 		var progress := _catalog_label("Production finishes in %ds" % seconds)
 		progress.name = "SimpleProductProgress"
 		overlay_body.add_child(progress)
 	var preview := HBoxContainer.new()
-	overlay_body.add_child(preview)
+	bench.add_child(preview)
 	var jar := _blend_jar(blend_draft_mix,blend_draft_pack,blend_draft_label,blend_draft_name,blend_draft_process,1.15)
 	preview.add_child(jar)
 	var info := VBoxContainer.new()
@@ -4721,6 +4728,9 @@ func _fill_simple_product() -> void:
 		value.add_theme_color_override("font_color",Color("#365c38") if gain >= 0 else Color("#a54832"))
 		info.add_child(value)
 	_add_blend_ingredients(true)
+	# Keep the optional buyer recipe below the ingredient controls on phones.
+	if portrait:
+		_add_blend_buyer_shortcut()
 	if _blend_draft_units() >= 2 and _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty():
 		overlay_body.add_child(_catalog_label("Add a second crop type or open Finish & label to choose Mill / dry."))
 	var options := HBoxContainer.new()
@@ -4906,6 +4916,10 @@ func _add_production_workshop_picker() -> void:
 
 func _fill_blend_workshop() -> void:
 	if is_instance_valid(overlay):
+		if is_instance_valid(blend_pinned_preview):
+			blend_pinned_preview.hide()
+			blend_pinned_preview.queue_free()
+			blend_pinned_preview = null
 		var simple := not (blend_design_open or blend_choices_open or blend_library_open or blend_batches_open)
 		overlay.anchor_top = 0.07 if simple else (0.16 if blend_choices_open else 0.12)
 		overlay.anchor_bottom = (0.90 if portrait else 0.88) if simple else (0.82 if blend_choices_open else 0.90)
