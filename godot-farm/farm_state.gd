@@ -801,10 +801,68 @@ func next_day_preview() -> Dictionary:
 		"replant_cost":harvest_replant_cost(collected_plots,maxi(0,coins-upkeep)),
 		"dried":dried,"waiting":waiting,"upkeep":upkeep,"unpaid":maxi(0,upkeep-coins)}
 
-## Live time advances only while a crop can grow. The normal day transition
-## handles weather, expenses, machines and contracts for both clock modes.
+## Predict the state seen by a rover after weather and building automation.
+func _next_shift_state(index: int, weather: int, irrigation: int, harvest_level: int) -> String:
+	var state := str(plots[index])
+	if state == "planted" and (weather == RAIN or irrigation >= 2):
+		state = "watered"
+	if state == "watered":
+		if int(growth_left[index]) <= 1:
+			state = "ripe"
+		elif weather == HOT:
+			state = "planted"
+	if state == "ripe" and harvest_level >= 2:
+		if auto_replant and coins-upkeep_today() >= seed_cost(index):
+			return "watered" if irrigation >= 3 else "planted"
+		return "empty"
+	return state
+
+## A daily rover can also start the clock when no crop is currently growing,
+## such as when a harvest is ready or a seeder has empty land.
+var _shift_check_second := -1
+var _shift_check_result := false
+
+func rover_shift_available(refresh: bool = false) -> bool:
+	# The live clock queries this each frame. Recalculate at most once per
+	# second; edits become visible on the next clock tick.
+	var second := floori(float(Time.get_ticks_msec())/1000.0)
+	if refresh or second != _shift_check_second:
+		_shift_check_second = second
+		_shift_check_result = _check_rover_shift_available()
+	return _shift_check_result
+
+func _check_rover_shift_available() -> bool:
+	if fleet_ids.is_empty():
+		return false
+	var weather := next_weather()
+	var budget := maxi(0,coins-upkeep_today())
+	if budget == 0:
+		return false
+	var irrigation := building_level("irrigation")
+	var harvest_level := building_level("harvest")
+	var states: Array[String] = []
+	for index in range(plots.size()):
+		states.append(_next_shift_state(index,weather,irrigation,harvest_level))
+	for id in fleet_ids:
+		var snapshot: Dictionary = fleet_snapshots.get(str(id),{})
+		var blocks: Array = snapshot.get("program",[])
+		var parts: Array = snapshot.get("assembly",[])
+		if not blocks.has("work") or (blocks.has("dry") and weather == RAIN) or program_sensor(parts,blocks,weather).is_empty():
+			continue
+		var profile := rover_profile(parts,str(snapshot.get("controller","steady")))
+		var fuel := ceili(_shift_energy(profile,blocks,weather)/250.0)
+		for part in parts:
+			if part.category != "tool":
+				continue
+			var kind := int(part.choice)
+			for index in range(states.size()):
+				if states[index] == ["planted","ripe","empty"][kind] and budget >= fuel + (seed_cost(index) if kind == 2 else 0):
+					return true
+	return false
+
+## The normal transition handles weather, expenses and machine work in both modes.
 func live_day_active() -> bool:
-	return live_days and (plots.has("watered") or (plots.has("planted") and (next_weather() == RAIN or building_level("irrigation") >= 2)))
+	return live_days and (plots.has("watered") or (plots.has("planted") and (next_weather() == RAIN or building_level("irrigation") >= 2)) or rover_shift_available())
 
 func live_day_seconds_left() -> int:
 	return maxi(0,ceili(LIVE_DAY_SECONDS-day_elapsed))
@@ -895,6 +953,12 @@ func advance_day() -> String:
 	note += " Rover replanting: %d coins." % int(rover_shift.replant) if int(rover_shift.replant) > 0 else ""
 	return note + (" %d building project(s) complete." % completed if completed > 0 else "") + product_note
 
+## Energy estimate shared by the shift preview and execution.
+func _shift_energy(profile: Dictionary, blocks: Array, weather: int) -> float:
+	var drives := maxi(1,blocks.count("drive"))
+	var traction := 1.15 if weather == RAIN else (1.35 if weather == HOT else 1.0)
+	return float(profile.rolling)*3.5*(drives+1)*traction + 0.5*float(profile.mass)*pow(float(profile.speed),2)*(drives+1)
+
 ## An explicit Work block opts a deployed machine into the daily shift.
 ## Snapshot targets so rovers do not repeat work on newly changed plots.
 func _run_rover_shift() -> Dictionary:
@@ -934,10 +998,7 @@ func _run_rover_shift() -> Dictionary:
 					break
 			continue
 		var profile := rover_profile(parts,str(snapshot.get("controller","steady")))
-		var drives := maxi(1,blocks.count("drive"))
-		var distance := 3.5 * (drives+1)
-		var traction := 1.15 if weather_for_day(day) == RAIN else (1.35 if weather_for_day(day) == HOT else 1.0)
-		var joules := float(profile.rolling)*distance*traction + 0.5*float(profile.mass)*pow(float(profile.speed),2)*(drives+1)
+		var joules := _shift_energy(profile,blocks,weather_for_day(day))
 		var order := clean_job_order(snapshot.get("jobOrder"),parts)
 		for job in order:
 			var kind: int = ["water","harvest","plant"].find(job)

@@ -3810,6 +3810,8 @@ func _open_forecast() -> void:
 	if int(preview.replant_cost) > 0:
 		details.add_child(_catalog_label("Replanting after collection: %d seed coins." % int(preview.replant_cost)))
 	details.add_child(_catalog_label("Watered automatically: %d · Still need water: %d" % [preview.watered,preview.waiting]))
+	if career.rover_shift_available(true):
+		details.add_child(_catalog_label("A programmed rover has work after the next day transition. Fuel and seeds are charged when it works."))
 	if int(preview.dried) > 0:
 		details.add_child(_catalog_label("Heat will dry %d growing plots." % int(preview.dried)))
 	details.add_child(_catalog_label("Expenses: %d coins%s" % [preview.upkeep," · %d added to debt" % int(preview.unpaid) if int(preview.unpaid) > 0 else ""]))
@@ -20715,6 +20717,9 @@ func _dispatch_parked_rover(id: int, kind: int) -> void:
 func _open_rover_dispatch(id: int) -> void:
 	if career.deployed_parts(id).is_empty() or not _open_panel(career.design_name(id)):
 		return
+	var snapshot: Dictionary = career.fleet_snapshots.get(str(id),{})
+	var daily: bool = Array(snapshot.get("program",[])).has("work")
+	overlay_body.add_child(_catalog_label("Daily shift enabled · Fuel and seeds are charged per job." if daily else "On command · Send this rover to a plot when needed."))
 	overlay_body.add_child(_catalog_label("Choose a field job, or close and drag this rover onto a plot."))
 	var labels := ["Water","Harvest","Sow"]
 	var images := ["water","harvest","seed"]
@@ -20753,8 +20758,18 @@ func _open_rover_dispatch(id: int) -> void:
 		_open_workshop(false)
 	)
 	overlay_body.add_child(edit)
+	var schedule := _button("Work schedule")
+	schedule.tooltip_text = "Change daily work in Studio, then test and update the farm rover."
+	schedule.pressed.connect(func() -> void:
+		_close_workshop()
+		career.select_design(id)
+		_open_workshop(false)
+		if is_instance_valid(overlay):
+			_open_quick_behavior()
+	)
+	overlay_body.add_child(schedule)
 	# A single command needs only a small panel; leave more room for the farm.
-	var height := 0.36 + 0.10 * maxi(0,job_count-1)
+	var height := 0.46 + 0.10 * maxi(0,job_count-1)
 	overlay.anchor_top = (1.0-height)*0.5
 	overlay.anchor_bottom = (1.0+height)*0.5
 
