@@ -5903,7 +5903,7 @@ func _update_hud(note: String = "") -> void:
 	if is_instance_valid(plot_tools_button):
 		plot_tools_button.visible = portrait and seed_tools and not plot_group_mode and not overview_active and not busy and build_kind.is_empty()
 		plot_tools_button.text = "Seeds" if portrait else ("Select plots" if group_tools else "Seeds")
-		plot_tools_button.tooltip_text = "Choose seeds for the next planting"
+		plot_tools_button.tooltip_text = "Choose seeds, or drag from the selected plot to mark several plots" if career.level() >= 2 else "Choose seeds for the next planting"
 	if is_instance_valid(seeds_button):
 		seeds_button.visible = seed_tools and not portrait
 		seeds_button.text = "Seeds · %s" % Career.CROP_NAMES[career.crop_for_plot(selected)]
@@ -7595,7 +7595,7 @@ func _begin_plot_group() -> void:
 	plot_group.clear()
 	if _group_plot_available(selected):
 		plot_group.append(selected)
-	_refresh("Tap or drag across plots to mark them.")
+	_refresh("Drag across plots to mark them. Review the cost, then work selected.")
 
 func _end_plot_group() -> void:
 	plot_group_mode = false
@@ -7659,6 +7659,40 @@ func _begin_group_paint(index: int, screen: Vector2) -> bool:
 	group_paint_add = not index in plot_group
 	group_paint_last = screen
 	_toggle_group_plot(index)
+	return true
+
+## Dragging from the selected plot starts the same priced selection used by
+## the group tool. Drag open ground to pan instead.
+func _start_direct_plot_paint(event: InputEvent) -> bool:
+	if plot_hold_index < 0 or plot_hold_index != selected or plot_group_mode or driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty() or layout_editing or selected_yard_slot >= 0 or selected_building_slot >= 0:
+		return false
+	var screen := Vector2.ZERO
+	var start := Vector2.ZERO
+	var pointer := plot_hold_pointer
+	if event is InputEventScreenDrag and event.index == pointer and touch_points.size() == 1 and not pinch_active:
+		screen = event.position
+		start = touch_start
+	elif event is InputEventMouseMotion and event.device != InputEvent.DEVICE_ID_EMULATION and pointer == -2 and pointer_down:
+		screen = event.position
+		start = pointer_start
+	else:
+		return false
+	if screen.distance_to(start) < 14.0:
+		return false
+	plot_hold_index = -1
+	_begin_plot_group()
+	group_paint_add = true
+	group_paint_last = start
+	if pointer >= 0:
+		group_paint_touch = pointer
+		touch_points.clear()
+		touch_primary = -1
+		building_touch = -1
+		touch_move_armed = false
+	else:
+		group_paint_mouse = true
+		pointer_down = false
+	_paint_group_to(screen)
 	return true
 
 func _paint_group_to(screen: Vector2) -> void:
@@ -15180,6 +15214,9 @@ func _input(event: InputEvent) -> void:
 			_capture_path_stroke(event)
 		return
 	if _handle_palette_drag(event):
+		get_viewport().set_input_as_handled()
+		return
+	if _start_direct_plot_paint(event):
 		get_viewport().set_input_as_handled()
 		return
 	if plot_group_mode:

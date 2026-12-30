@@ -34,6 +34,8 @@ From level 2, the main action can plant affordable plots together, water
 planted plots or harvest ripe plots in one tap. The planting action shows
 the total cost before you spend. Use **More → Work plot only** for a single
 plot when a batch is available.
+From level 2, drag from the selected plot across other plots to mark a group.
+Review the action and cost, then press **Work selected**. Drag open ground to pan.
 Use **Build** to place a produce workshop at level 2, an irrigation station at
 level 3, a harvest shed at level 4 and a grain silo at level 5. The level
 notice opens the newly unlocked building's design preview when space is clear.
