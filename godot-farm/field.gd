@@ -2194,7 +2194,9 @@ func _create_yard_palette(parent: Container) -> void:
 		var choice := _button("")
 		choice.add_theme_font_size_override("font_size",17)
 		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		choice.pressed.connect(_place_yard_choice.bind(str(kind)))
+		# A card opens the in-world preview so the player can fit and paint it
+		# before spending coins. The suggested action remains a quick build.
+		choice.pressed.connect(_preview_yard_choice.bind(str(kind)))
 		picture.mouse_filter = Control.MOUSE_FILTER_STOP
 		picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		picture.tooltip_text = "Tap or drag into the yard"
@@ -2407,7 +2409,7 @@ func _update_yard_palette() -> void:
 		var total: int = career.building_quote(str(kind),starter.modules)
 		choice.text = "%s\n%d coins" % [names[kind],total] if unlocked else "%s\nLv %d" % [names[kind],int(spec.level)]
 		choice.add_theme_stylebox_override("normal",_style(Color("#edc45e") if unlocked and kind == _recommended_building() else Color("#e5e9d6"),12))
-		choice.tooltip_text = "Start construction here · " + str(spec.effect)
+		choice.tooltip_text = "Preview and customize here · " + str(spec.effect)
 		if not starter.modules.is_empty():
 			choice.tooltip_text += " · Includes " + str(Career.BUILD_MODULES[kind][starter.modules[0]].name)
 		choice.disabled = driving or farm_working or not pending_hint.is_empty() or not unlocked or career.coins < total or career.builders_available() == 0
@@ -8903,12 +8905,16 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	placement_details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	drawer_scroll.add_child(placement_details)
 	if not moving:
-		var purpose := _catalog_label(str(Career.BUILDINGS[kind].effect))
-		purpose.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		placement_details.add_child(purpose)
-		placement_details.add_child(_catalog_label("Choose a design"))
+		var quick_designs := _button("Ready designs")
+		quick_designs.toggle_mode = true
+		placement_details.add_child(quick_designs)
 		var preset_row := HFlowContainer.new()
+		preset_row.visible = false
 		placement_details.add_child(preset_row)
+		quick_designs.pressed.connect(func() -> void:
+			preset_row.visible = quick_designs.button_pressed
+			quick_designs.text = "Hide ready designs" if quick_designs.button_pressed else "Ready designs"
+		)
 		for recipe in _building_recipes(kind):
 			var parts: Array = recipe.modules
 			var preset := _button("%s · %d" % [recipe.name,career.building_quote(kind,parts)])
@@ -8937,18 +8943,12 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			_sync_placement_parts()
 		)
 		placement_details.add_child(placement_swap_button)
-		var edit_fittings := _button("Edit individual fittings")
-		placement_details.add_child(edit_fittings)
+		placement_details.add_child(_catalog_label("Tap fittings to add or remove"))
 		var parts_row := VBoxContainer.new()
-		parts_row.visible = false
 		placement_details.add_child(parts_row)
-		edit_fittings.pressed.connect(func() -> void:
-			parts_row.visible = not parts_row.visible
-			edit_fittings.text = "Hide individual fittings" if parts_row.visible else "Edit individual fittings"
-		)
 		for module in Career.BUILD_MODULES[kind]:
 			var spec: Dictionary = Career.BUILD_MODULES[kind][module]
-			var part := _button("%s +%d\n%s" % [spec.name,spec.cost,BUILD_PART_BENEFITS.get(module,"")])
+			var part := _button("%s · %d\n%s" % [spec.name,spec.cost,BUILD_PART_BENEFITS.get(module,"")])
 			_fitting_icon(part,str(module))
 			part.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			part.add_theme_font_size_override("font_size",15)
@@ -8970,6 +8970,9 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			)
 			parts_row.add_child(part)
 			build_part_buttons.append(part)
+		# Put optional combinations after the individual parts players can fit.
+		placement_details.move_child(quick_designs,-1)
+		placement_details.move_child(preset_row,-1)
 		_sync_placement_parts()
 	var finish_toggle := _button("Paint & name" if not moving else "Paint")
 	placement_details.add_child(finish_toggle)
@@ -9053,7 +9056,8 @@ func _sync_placement_parts() -> void:
 		var effects: Array[String] = []
 		for module in build_parts:
 			effects.append(str(Career.BUILD_MODULES[build_kind][module].effect))
-		placement_summary.text = " ".join(effects) if not effects.is_empty() else str(Career.BUILDINGS[build_kind].effect)
+		placement_summary.text = " ".join(effects) if not effects.is_empty() else ""
+		placement_summary.visible = not effects.is_empty()
 	if is_instance_valid(placement_swap_button):
 		placement_swap_button.visible = build_parts.size() > 1
 		placement_swap_button.text = "Rotate fittings"
