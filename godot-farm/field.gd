@@ -14137,6 +14137,7 @@ func _add_part_choices(category: String) -> void:
 			else:
 				quick_part_choices[category] = choice
 			guided_index = 0
+			guided_part_choices_open = false
 			_fill_workshop()
 		)
 		_picture_selects(picture,option)
@@ -14217,18 +14218,7 @@ func _fill_quick_builder() -> void:
 	help.text = "Run a drive test to verify the design." if finished else ("Tap any green or gold socket to attach. Drag sideways to rotate." if socket_tap_place else "Select a socket, then use Attach below.")
 	workshop_controls.add_child(help)
 	if career.assembly.is_empty():
-		help.text = "Choose a frame below, then attach it."
-	if not finished:
-		var free_build := _button("Free build · add, move or change parts")
-		free_build.pressed.connect(func() -> void:
-			quick_customizing = true
-			quick_swap_mode = false
-			quick_move_mode = false
-			quick_remove_mode = false
-			quick_notice = ""
-			_fill_workshop()
-		)
-		workshop_controls.add_child(free_build)
+		help.text = "Attach the selected frame, or tap a socket on the model."
 
 	if ready and guided_stats_open:
 		var profile: Dictionary = career.rover_profile(career.assembly,career.controller)
@@ -14254,16 +14244,26 @@ func _fill_quick_builder() -> void:
 		workshop_controls.add_child(stats_button)
 		return
 	else:
-		if Career.PARTS[category].size() > 1:
-			var tradeoff := Label.new()
-			var descriptions := {"frame":"Timber is light; steel carries more load.",
-				"drive":"Wide wheels add grip and torque. Low drag wheels reduce rolling resistance but have less grip.",
-				"sensor":"Camera reads color. Lidar has longer range in rain.",
-				"tool":"Nozzles water, claws harvest, and hoppers sow selected seeds."}
-			tradeoff.text = descriptions[category]
-			tradeoff.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			tradeoff.add_theme_color_override("font_color",Color("#536444"))
-			workshop_controls.add_child(tradeoff)
+		var descriptions := {
+			"frame":["Light frame · lower carrying capacity", "Strong frame · higher carrying capacity"],
+			"drive":["Small wheels · light and compact", "Wide wheels · more grip and torque", "Low drag wheels · less resistance, less grip"],
+			"sensor":["Camera · reads crop color", "Lidar · longer range in rain"],
+			"tool":["Nozzle · waters crops", "Claw · collects ripe crops", "Hopper · plants seeds"]}
+		var selected: Dictionary = Career.PARTS[category][part_choice]
+		var selector := HBoxContainer.new()
+		workshop_controls.add_child(selector)
+		var current := _catalog_label("Selected · %s" % str(selected.name))
+		current.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		selector.add_child(current)
+		var change := _button("Done" if guided_part_choices_open else "Change part")
+		_compact_button(change)
+		change.pressed.connect(func() -> void:
+			guided_part_choices_open = not guided_part_choices_open
+			_fill_workshop()
+		)
+		selector.add_child(change)
+		workshop_controls.add_child(_catalog_label(str(descriptions[category][part_choice])))
+		if guided_part_choices_open:
 			_add_part_choices(category)
 		var cost: int = Career.PARTS[part_category][part_choice].cost
 		if not guided_slots.is_empty():
@@ -14301,7 +14301,7 @@ func _fill_quick_builder() -> void:
 			workshop_controls.add_child(spot)
 	if ready:
 		workshop_controls.add_child(stats_button)
-	var tools := _button("Close tools" if quick_edit_options else "Design tools")
+	var tools := _button("Less options" if quick_edit_options else "More options")
 	tools.pressed.connect(func() -> void:
 		quick_edit_options = not quick_edit_options
 		_fill_workshop()
@@ -14318,6 +14318,16 @@ func _fill_quick_builder() -> void:
 		_fill_workshop()
 	)
 	workshop_controls.add_child(tap_mode)
+	var free_build := _button("Free build · add, move or change parts")
+	free_build.pressed.connect(func() -> void:
+		quick_customizing = true
+		quick_swap_mode = false
+		quick_move_mode = false
+		quick_remove_mode = false
+		quick_notice = ""
+		_fill_workshop()
+	)
+	workshop_controls.add_child(free_build)
 	var jobs := _button("Machine jobs")
 	jobs.pressed.connect(func() -> void:
 		quick_hub = true
