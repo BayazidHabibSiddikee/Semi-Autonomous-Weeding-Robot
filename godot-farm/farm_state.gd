@@ -2163,6 +2163,26 @@ func move_cost(index: int, slot: Vector2i) -> int:
 	var part: Dictionary = assembly[index]
 	return part_price(str(part.category),int(part.choice),slot.x,slot.y) - part_refund(part)
 
+## Find a legal single-part move that improves the support margin. The player
+## previews and confirms the move through the normal editor before spending.
+func balance_move_suggestion() -> Dictionary:
+	var current := _rover_support(assembly)
+	var best_margin := float(current.margin) + 0.005
+	var best: Dictionary = {}
+	for index in range(assembly.size()):
+		for slot in move_slots(index):
+			var cost := move_cost(index,slot)
+			if cost > coins:
+				continue
+			var candidate := assembly.duplicate(true)
+			candidate[index].x = slot.x
+			candidate[index].z = slot.y
+			var support := _rover_support(candidate)
+			if float(support.margin) > best_margin:
+				best_margin = float(support.margin)
+				best = {"index":index,"slot":slot,"margin":best_margin,"cost":cost}
+	return best
+
 func move_part(index: int, slot: Vector2i) -> String:
 	if index < 0 or index >= assembly.size():
 		return "Choose a part to move."

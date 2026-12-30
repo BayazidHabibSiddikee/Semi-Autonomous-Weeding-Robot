@@ -16110,6 +16110,33 @@ func _add_balance_toggle(parent: Container) -> void:
 	)
 	parent.add_child(toggle)
 
+## Offer a preview of a legal move when the wheel support is narrow.
+func _add_balance_fix(parent: Container, profile: Dictionary) -> void:
+	if float(profile.support.margin) >= 0.035 or profile.support.hull.is_empty():
+		return
+	var suggestion := career.balance_move_suggestion()
+	if suggestion.is_empty():
+		return
+	var index := int(suggestion.index)
+	var slot: Vector2i = suggestion.slot
+	var part: Dictionary = career.assembly[index]
+	var part_name := str(Career.PARTS[part.category][int(part.choice)].name)
+	var fix := _button("Preview moving %s" % part_name)
+	fix.tooltip_text = "Balance margin %.0f → %.0f mm · confirm in the move editor" % [float(profile.support.margin)*1000.0,float(suggestion.margin)*1000.0]
+	fix.pressed.connect(func() -> void:
+		quick_customizing = true
+		quick_swap_mode = false
+		quick_remove_mode = false
+		quick_duplicate_mode = false
+		quick_move_mode = true
+		quick_move_target = true
+		quick_move_index = index
+		guided_index = maxi(0,career.move_slots(index).find(slot))
+		quick_notice = "Balance preview · %.0f mm support margin." % (float(suggestion.margin)*1000.0)
+		_fill_workshop()
+	)
+	parent.add_child(fix)
+
 func _update_guide_status() -> void:
 	if not is_instance_valid(guide_status):
 		return
@@ -18446,7 +18473,9 @@ func _fill_quick_customize() -> void:
 	title.add_theme_color_override("font_color",Color("#203829"))
 	workshop_controls.add_child(title)
 	if not career.assembly.is_empty():
-		workshop_controls.add_child(_catalog_label(_balance_summary(career.rover_profile(career.assembly,career.controller))))
+		var profile := career.rover_profile(career.assembly,career.controller)
+		workshop_controls.add_child(_catalog_label(_balance_summary(profile)))
+		_add_balance_fix(workshop_controls,profile)
 		_add_balance_toggle(workshop_controls)
 	var modes := HBoxContainer.new()
 	workshop_controls.add_child(modes)
