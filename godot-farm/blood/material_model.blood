@@ -1,4 +1,30 @@
-// Visual material response only. Values are percentages, not calibrated soil measurements.
+// Surface response percentages for gameplay and rendering; not calibrated soil measurements.
+// Illustrative traction retention and rolling load for each surface.
+// Moisture is a percentage; these are game tuning values, not field measurements.
+pub fn soil_grip_percent(moisture: u64) -> u64 {
+    82 - (clamp_moisture(moisture) * 37 / 100)
+}
+
+pub fn track_grip_percent(moisture: u64) -> u64 {
+    100 - (clamp_moisture(moisture) * 25 / 100)
+}
+
+pub fn meadow_grip_percent(moisture: u64) -> u64 {
+    94 - (clamp_moisture(moisture) * 38 / 100)
+}
+
+pub fn soil_rolling_percent(moisture: u64) -> u64 {
+    130 + (clamp_moisture(moisture) * 45 / 100)
+}
+
+pub fn track_rolling_percent(moisture: u64) -> u64 {
+    78 + (clamp_moisture(moisture) * 20 / 100)
+}
+
+pub fn meadow_rolling_percent(moisture: u64) -> u64 {
+    108 + (clamp_moisture(moisture) * 30 / 100)
+}
+
 pub fn clamp_moisture(moisture: u64) -> u64 {
     if moisture > 100 { 100 } else { moisture }
 }
@@ -95,7 +121,14 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
         let track_roughness = track_roughness_percent(i)
         let meadow_brightness = meadow_brightness_percent(i)
         let meadow_roughness = meadow_roughness_percent(i)
-        std.sys.Stdio.write_out("{\"brightness\":$brightness,\"roughness\":$roughness,\"soil_normal\":$normal,\"soil_chroma\":$chroma,\"soil_film\":$film,\"track_brightness\":$track_brightness,\"track_roughness\":$track_roughness,\"meadow_brightness\":$meadow_brightness,\"meadow_roughness\":$meadow_roughness}")?
+        std.sys.Stdio.write_out("{\"brightness\":$brightness,\"roughness\":$roughness,\"soil_normal\":$normal,\"soil_chroma\":$chroma,\"soil_film\":$film,\"track_brightness\":$track_brightness,\"track_roughness\":$track_roughness,\"meadow_brightness\":$meadow_brightness,\"meadow_roughness\":$meadow_roughness,")?
+        let sg = soil_grip_percent(i)
+        let tg = track_grip_percent(i)
+        let mg = meadow_grip_percent(i)
+        let sr = soil_rolling_percent(i)
+        let tr = track_rolling_percent(i)
+        let mr = meadow_rolling_percent(i)
+        std.sys.Stdio.write_out("\"soil_grip\":$sg,\"track_grip\":$tg,\"meadow_grip\":$mg,\"soil_rolling\":$sr,\"track_rolling\":$tr,\"meadow_rolling\":$mr}")?
     }
     std.sys.Stdio.write_out("]\n")?
 }
