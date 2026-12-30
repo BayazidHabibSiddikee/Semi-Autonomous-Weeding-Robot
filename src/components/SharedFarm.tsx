@@ -27,7 +27,7 @@ import BuildingPartPicker from './BuildingPartPicker';
 import BuildingPresets from './BuildingPresets';
 import BuildingMounts from './BuildingMounts';
 import BuildingDesigner from './BuildingDesigner';
-import { BUILD_MODULES, buildPartLimit, recentBuildDesigns, type BuildPlan } from '../game/buildingCatalog';
+import { BUILD_MODULES, recentBuildDesigns, type BuildPlan } from '../game/buildingCatalog';
 import YardDesignShelf from './YardDesignShelf';
 import FarmMarket from './FarmMarket';
 import FarmPath from './FarmPath';
@@ -1439,6 +1439,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         const partner=yardPartnerKind(placement.kind);
         const service=placement.kind==='irrigation' || placement.kind==='harvest';
         const existing=(c.build_plans??[]).findIndex(p=>p.name.toLowerCase()===planName.trim().toLowerCase());
+        function savePlacementDesign() {
+          if(!placement || !planName.trim()) return;
+          const ok=act({type:'planSave',plan:{name:planName,kind:placement.kind,paint:placement.paint,
+            modules:placement.modules,rotation:placement.rotation},...(existing>=0?{replace:existing}:{})});
+          setPlanFeedback(ok?(existing>=0?'Design updated.':'Design saved.'):'Could not save. Check the design name and plan library.');
+        }
         function switchBuilding(kind:BuildingKind) {
           setPlacementTypesOpen(false);
           if(!placement || placement.kind===kind || moving) return;
@@ -1448,7 +1454,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           setPlacement({...placement,kind,...draft,modules:[...draft.modules]});
           setPlanName(draft.name??'');setPlanFeedback('');setNotice('');
         }
-        return <section data-gamepad-placement className={'sticky bottom-2 z-[9] grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg '+(placementOptions?'max-h-[55dvh] overflow-y-auto':'')} aria-label="Place building on farm">
+        return <section data-gamepad-placement className={'sticky bottom-2 z-[9] grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg '+(placementOptions || placementDesign?'max-h-[55dvh] overflow-y-auto':'')} aria-label="Place building on farm">
           <div className="sticky top-0 z-10 flex items-center gap-2 rounded-xl bg-[#f5f0dc]">
             <svg viewBox="-45 -52 90 82" className="h-14 w-14 shrink-0 rounded-lg bg-[#dce8bc]" aria-hidden="true">
               <BuildingArt kind={placement.kind} paint={placement.paint} modules={placement.modules}/>
@@ -1456,22 +1462,21 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             <h2 className="min-w-0 flex-1 text-lg font-black">{ft(moving?'Move':'Place')} {ft(BUILDINGS[placement.kind].name)}</h2>
             <button data-placement-confirm className={primary} disabled={!canConfirm} onClick={()=>confirm()}>{ft(moving?'Confirm move':`Build · ${cost} coins`)}</button></div>
           {!moving && !placementDesign && (()=>{
-            const fitting:Record<BuildingKind,string>={irrigation:'tank',harvest:'conveyor',silo:'dryer',workshop:'mixer'};
-            const id=fitting[placement.kind], spec=BUILD_MODULES[placement.kind][id];
-            const choices=[{name:'Basic',modules:[],detail:BUILD_EFFECTS[placement.kind][0]},
-              {name:'Fitted',modules:[id],detail:spec.effect}];
+            const specs=BUILD_MODULES[placement.kind];
+            const choices=[{name:'Basic',modules:[] as string[],detail:BUILD_EFFECTS[placement.kind][0]},
+              ...Object.entries(specs).map(([id,spec])=>({name:spec.name,modules:[id],detail:spec.effect}))];
             return <fieldset className="grid gap-1 rounded-xl bg-[#e0e8c8] p-2">
               <legend className="px-1 text-sm font-black">{ft('Choose a design')}</legend>
-              <div className="grid grid-cols-2 gap-2">{choices.map(choice=>{
+              <div className="flex snap-x gap-2 overflow-x-auto pb-1">{choices.map(choice=>{
                 const active=choice.modules.length===placement.modules.length &&
                   choice.modules.every(m=>placement.modules.includes(m));
                 const price=BUILDINGS[placement.kind].cost+choice.modules.reduce((sum,m)=>sum+BUILD_MODULES[placement.kind][m].cost,0);
                 return <button key={choice.name} type="button" aria-pressed={active} title={ft(choice.detail)}
                   disabled={save.conflict || !save.available}
-                  className={'grid min-w-0 grid-cols-[3rem_1fr] items-center gap-1 rounded-xl border-2 p-1 text-left '+
+                  className={'grid w-28 shrink-0 snap-start content-start gap-1 rounded-xl border-2 p-2 text-left '+
                     (active?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
                   onClick={()=>{if(!active) updatePlacementDesign({modules:[...choice.modules]});}}>
-                  <svg viewBox="-48 -55 96 85" className="h-12 w-12" aria-hidden="true">
+                  <svg viewBox="-48 -55 96 85" className="h-14 w-full rounded-lg bg-[#dce8bc]" aria-hidden="true">
                     <BuildingArt kind={placement.kind} paint={placement.paint} modules={choice.modules}/>
                   </svg>
                   <span className="min-w-0"><strong className="block text-sm">{ft(choice.name)}</strong>
@@ -1518,7 +1523,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
                 Number(c.yard_expansions??0)>0,rotation,p.movingSlot??-1)};
             });}}>{ft('Rotate')}</button>
             {!moving && <button type="button" className={button} aria-expanded={placementDesign} aria-controls="placement-design"
-              onClick={()=>{setPlacementOptions(true);setPlacementDesign(v=>!v);setPlacementTypesOpen(false);}}>
+              onClick={()=>{setPlacementDesign(v=>!v);setPlacementTypesOpen(false);}}>
               {ft('Design')}{placement.modules.length?` · ${placement.modules.length}`:''}
             </button>}
             <button data-placement-options type="button" className={button} aria-expanded={placementOptions}
@@ -1552,7 +1557,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               return clear?{...p,position:clear}:p;
             })}>{ft('Find a clear spot')}</button>}
           {placementOptions && <p className="controller-help text-xs text-[#536444]">{ft('Controller: stick / D-pad moves · A builds · X rotates · Y opens options · B cancels')}</p>}
-          {placementOptions && !moving && placementDesign && <section id="placement-design" aria-label={ft('Design & fittings')} className="rounded-xl bg-[#e0e8c8] p-3">
+          {!moving && placementDesign && <section id="placement-design" aria-label={ft('Design & fittings')} className="rounded-xl bg-[#e0e8c8] p-3">
             <div className="grid gap-3">
               <div className="flex gap-2" aria-label={ft('Design history')}>
                 <button type="button" className={button+' flex-1'} disabled={!designHistory.past.length || save.conflict || !save.available}
@@ -1563,27 +1568,25 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               <BuildingPresets kind={placement.kind} parts={placement.modules} paint={placement.paint} coins={c.coins} compact
                 disabled={save.conflict || !save.available}
                 onSelect={modules=>updatePlacementDesign({modules})}/>
-              <details>
-                <summary className="cursor-pointer text-sm font-bold">{ft('Choose individual parts')} · {placement.modules.length}/{buildPartLimit(placement.kind)}</summary>
-                <div className="mt-2">
               <BuildingPartPicker kind={placement.kind} parts={placement.modules} disabled={save.conflict || !save.available}
                 onToggle={togglePlacementFitting}/>
-                </div>
-              </details>
               <div role="status" className="rounded-xl bg-[#dce8bc] p-3 text-sm">
                 <strong>{ft('Farm impact')}</strong>
                 <p>{buildingImpact(c,placement.kind,placement.modules).join(' · ') || ft('No additional fitting bonuses')}</p>
               </div>
               <BuildingMounts kind={placement.kind} parts={placement.modules} disabled={save.conflict || !save.available}
                 onChange={modules=>updatePlacementDesign({modules})}/>
-              <details>
-                <summary className="cursor-pointer text-sm font-bold">{ft('Name & finish')}</summary>
-                <div className="mt-2 grid gap-3">
               <label className="grid gap-1 text-sm font-bold">{ft('Building name')}
                 <input className="min-h-11 rounded-lg border border-[#a9bb8f] bg-white px-3" maxLength={32}
                   placeholder={ft(BUILDINGS[placement.kind].name)} value={placement.name??''}
-                  onChange={e=>setPlacement(p=>p?{...p,name:e.target.value}:p)}/>
+                  onChange={e=>{setPlanName(e.target.value);setPlanFeedback('');setPlacement(p=>p?{...p,name:e.target.value}:p);}}/>
               </label>
+              <button type="button" className={button+' justify-self-start'} disabled={!planName.trim() || save.conflict || !save.available}
+                onClick={savePlacementDesign}>{ft(existing>=0?'Update saved design':'Save design')}</button>
+              {planFeedback && <p role="status" className="text-sm font-bold">{ft(planFeedback)}</p>}
+              <details>
+                <summary className="cursor-pointer text-sm font-bold">{ft('Building finish')}</summary>
+                <div className="mt-2">
               <BuildingOptions kind={placement.kind} paint={placement.paint} parts={placement.modules} coins={c.coins} showParts={false}
                 disabled={false} onPaint={paint=>updatePlacementDesign({paint})}
                 onToggle={togglePlacementFitting}/>
@@ -1606,11 +1609,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
                 <input className="min-h-11 rounded-lg border border-[#a9bb8f] bg-white px-3" maxLength={32} value={planName}
                   onChange={e=>{setPlanName(e.target.value);setPlanFeedback('');}} placeholder="Name your design"/>
               </label>
-              <button className={button} disabled={!planName.trim() || save.conflict || !save.available} onClick={()=>{
-                const ok=act({type:'planSave',plan:{name:planName,kind:placement.kind,paint:placement.paint,
-                  modules:placement.modules,rotation:placement.rotation},...(existing>=0?{replace:existing}:{})});
-                setPlanFeedback(ok?(existing>=0?'Design updated.':'Design saved.'):'Could not save. Check the design name and plan library.');
-              }}>{existing>=0?'Update design':'Save to my designs'}</button>
+              <button className={button} disabled={!planName.trim() || save.conflict || !save.available}
+                onClick={savePlacementDesign}>{existing>=0?'Update design':'Save to my designs'}</button>
               {planFeedback && <p role="status" className="text-sm">{planFeedback}</p>}
             </div>
           </details>}
