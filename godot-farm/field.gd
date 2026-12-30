@@ -9549,8 +9549,32 @@ func _product_badge_at_screen(screen: Vector2) -> int:
 			best_distance = distance
 	return nearest
 
-## Only the first completed building of each type offers the shared field job.
+## Point to an idle workshop that can actually make a product with current stock.
+## Show one invitation at a time so the farm stays readable.
+func _workshop_make_slot() -> int:
+	if career.crates < 2:
+		return -1
+	for item in career.buildings:
+		if str(item.kind) != "workshop" or int(item.get("level",0)) < 1 or int(item.get("days_left",0)) > 0:
+			continue
+		var slot := int(item.slot)
+		var jobs: Dictionary = career.workshop_job_summary(slot)
+		if int(jobs.ready) > 0 or int(jobs.running) > 0:
+			continue
+		for first in range(Career.CROP_NAMES.size()):
+			for second in range(first,Career.CROP_NAMES.size()):
+				var mix: Array = [0,0,0]
+				mix[first] += 1
+				mix[second] += 1
+				var process := "dried" if first == second else "fresh"
+				if career.blend_batch_limit(mix,"standard",process,slot) > 0:
+					return slot
+	return -1
+
+## Shared field jobs use the first completed station of each type.
 func _building_task_slot(kind: String) -> int:
+	if kind == "workshop":
+		return _workshop_make_slot()
 	if kind == "irrigation" and not career.plots.has("planted"):
 		return -1
 	if kind == "harvest" and not career.plots.has("ripe"):
@@ -9563,7 +9587,7 @@ func _building_task_slot(kind: String) -> int:
 func _building_task_at_screen(screen: Vector2) -> int:
 	if not is_instance_valid(camera):
 		return -1
-	for kind in ["irrigation","harvest"]:
+	for kind in ["irrigation","harvest","workshop"]:
 		var slot := _building_task_slot(kind)
 		if slot < 0:
 			continue
@@ -9572,7 +9596,7 @@ func _building_task_at_screen(screen: Vector2) -> int:
 			continue
 		var center := camera.unproject_position(world)
 		var edge := camera.unproject_position(world+camera.global_basis.x*0.30)
-		var radius := clampf(center.distance_to(edge),18.0,36.0)
+		var radius := clampf(center.distance_to(edge),30.0 if portrait else 18.0,42.0 if portrait else 36.0)
 		if center.distance_to(screen) <= radius or camera.unproject_position(world+Vector3.UP*0.50).distance_to(screen) <= radius*0.7:
 			return slot
 	return -1
@@ -9629,6 +9653,10 @@ func _run_building_field_task(slot: int) -> void:
 		return
 	var building: Dictionary = career.buildings[index]
 	var kind := str(building.kind)
+	if kind == "workshop" and slot == _workshop_make_slot():
+		_select_building(slot)
+		_open_blend_workshop()
+		return
 	if kind not in ["irrigation","harvest"] or int(building.level) < 1 or int(building.get("days_left",0)) > 0:
 		return
 	var state := "planted" if kind == "irrigation" else "ripe"
@@ -10201,10 +10229,12 @@ func _draw_buildings() -> void:
 	yard_apron_extension.visible = career.open_build_slots() > 4
 	yard_apron_rear.visible = not yard_apron_extension.visible
 	var ready := _ready_blend_orders()
+	var make_slot := _workshop_make_slot()
 	construction_stage_key = _construction_stages()
 	var key := JSON.stringify(career.buildings) + str(career.level()) + str(career.yard_expansions) + JSON.stringify(career.yard_paths) + str(career.yard_decor) + JSON.stringify(career.workshop_displays) + JSON.stringify(career.blend_jobs) + str(ready) + construction_stage_key
 	key += str(career.blend_request()) + str(career.debt) + career.region
 	key += str(career.plots.has("planted")) + str(career.plots.has("ripe"))
+	key += str(make_slot)
 	if key == building_key:
 		return
 	building_key = key
@@ -10338,7 +10368,7 @@ func _draw_buildings() -> void:
 			var jobs: Dictionary = career.workshop_job_summary(int(item.slot))
 			if int(jobs.running) > 0:
 				production_rotors.append(Buildings.add_production_vent(model))
-			if int(jobs.ready) > 0:
+			if int(jobs.ready) > 0 or int(item.slot) == make_slot:
 				var badge := Sprite3D.new()
 				badge.texture = TASK_PRODUCT
 				badge.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -10348,10 +10378,10 @@ func _draw_buildings() -> void:
 				badge.position = model.position+Vector3.UP*PRODUCT_BADGE_HEIGHT
 				building_root.add_child(badge)
 				var caption := Label3D.new()
-				var offer := _ready_world_delivery(int(item.slot))
+				var offer := _ready_world_delivery(int(item.slot)) if int(jobs.ready) > 0 else {}
 				if not offer.is_empty():
 					world_delivery_actions[int(item.slot)] = offer
-				caption.text = "Deliver +%d" % int(offer.net) if not offer.is_empty() else "Collect"
+				caption.text = "Make" if int(jobs.ready) == 0 else ("Deliver +%d" % int(offer.net) if not offer.is_empty() else "Collect")
 				caption.font_size = 30
 				caption.pixel_size = 0.009
 				caption.billboard = BaseMaterial3D.BILLBOARD_ENABLED
