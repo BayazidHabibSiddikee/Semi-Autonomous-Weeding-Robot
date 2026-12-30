@@ -2090,7 +2090,7 @@ func _draw_plot_selection() -> void:
 		return
 	var state := str(career.plots[selected]) if selected >= 0 and selected < career.plots.size() else ""
 	var guide_plot := _first_harvest_plot()
-	var key := str(selected,":",selected_yard_slot,":",selected_building_slot,":",state,":",career.level(),":",_next_locked(),":",career.building_level("irrigation"),":",career.sales > 0,":",guide_plot,":",career.lesson_step)
+	var key := str(selected,":",selected_yard_slot,":",selected_building_slot,":",state,":",career.level(),":",_next_locked(),":",career.building_level("irrigation"),":",career.sales > 0,":",guide_plot,":",career.lesson_step,":",manual_plot_selection)
 	if key == plot_selection_key:
 		return
 	plot_selection_key = key
@@ -2107,6 +2107,16 @@ func _draw_plot_selection() -> void:
 			Models.box(plot_selection_root,Vector3(0.055,0.035,0.38),at+Vector3(side*1.48,0.045,end*1.25),border)
 	if state != "locked":
 		_add_selected_plot_sign(at,selected+1)
+	if state == "empty" and manual_plot_selection and career.level() >= 2:
+		# The selected bed exposes a seed handle for painting a planting plan.
+		var seed := Sprite3D.new()
+		seed.texture = load("res://assets/crop-%s.png" % ["tomato","beans","rice"][career.crop_for_plot(selected)]) as Texture2D
+		seed.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		seed.pixel_size = 0.0038
+		seed.shaded = false
+		seed.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		seed.position = at+TASK_BADGE_OFFSET
+		plot_selection_root.add_child(seed)
 	var needs_task := state == "ripe" or (state == "planted" and career.building_level("irrigation") < 2)
 	if needs_task or state == "locked":
 		var task := Label3D.new()
@@ -6544,6 +6554,8 @@ func _update_hud(note: String = "") -> void:
 			for i in range(5):
 				(harvest_progress.get_child(i) as ColorRect).color = Color("#bd9340") if i <= career.lesson_step else Color("#d2d8ba")
 	message.text = _plot_tip(state) if _must_sell_crops() or (not career.crop_delivery.is_empty() and note.is_empty()) else (note if not note.is_empty() else (LESSON_NUDGES[career.lesson_step] if show_lesson and _lesson_matches_plot(state) else _plot_tip(state)))
+	if note.is_empty() and manual_plot_selection and state == "empty" and career.level() >= 2 and not _must_sell_crops() and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode:
+		message.text = "Tap the crop marker to plant, or drag it across empty beds to plan a batch."
 	if note.is_empty() and Time.get_ticks_msec() < hud_notice_until and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode:
 		message.text = hud_notice_text
 	_update_hud_details()
@@ -8231,6 +8243,27 @@ func _task_badge_at_screen(screen: Vector2) -> int:
 			distance = d
 	return best
 
+## Match the projected seed handle, including nearby empty beds during a drag.
+func _seed_handle_at_screen(screen: Vector2, selected_only: bool = true) -> int:
+	if not is_instance_valid(camera) or career.level() < 2:
+		return -1
+	var best := -1
+	var distance := INF
+	for index in range(_visible_plot_count()):
+		if career.plots[index] != "empty" or (selected_only and index != selected):
+			continue
+		var world: Vector3 = PLOT_POS[index]+TASK_BADGE_OFFSET
+		if camera.is_position_behind(world):
+			continue
+		var center := camera.unproject_position(world)
+		var edge := camera.unproject_position(world+camera.global_basis.x*0.30)
+		var radius := clampf(center.distance_to(edge),30.0 if portrait else 18.0,42.0 if portrait else 36.0)
+		var d := center.distance_to(screen)
+		if d <= radius and d < distance:
+			best = index
+			distance = d
+	return best
+
 ## Drag from a water or harvest marker to mark more tasks of the same kind.
 ## Work is committed on release; starting on open ground still pans the farm.
 func _begin_task_swipe(screen: Vector2, pointer: int) -> bool:
@@ -8239,12 +8272,16 @@ func _begin_task_swipe(screen: Vector2, pointer: int) -> bool:
 	if _project_tag_at_screen(screen) >= 0 or _product_badge_at_screen(screen) >= 0 or _building_task_at_screen(screen) >= 0:
 		return false
 	var index := _task_badge_at_screen(screen)
+	if index < 0 and manual_plot_selection and selected_yard_slot < 0 and selected_building_slot < 0:
+		index = _seed_handle_at_screen(screen)
+		if index >= 0 and career.coins < career.seed_cost(index):
+			return false
 	if index < 0:
 		return false
 	var state: String = career.plots[index]
 	var kind := 0 if state == "planted" else 1
 	# A fitted rover should handle its own work through its tested program.
-	if _can_rover_work(kind):
+	if state != "empty" and _can_rover_work(kind):
 		return false
 	task_swipe_pointer = pointer
 	task_swipe_start = screen
@@ -8258,7 +8295,7 @@ func _mark_task_swipe(index: int) -> void:
 	if not is_instance_valid(task_swipe_root):
 		return
 	var at: Vector3 = PLOT_POS[index]
-	var tint := Models.material(Color("#75c8ed") if task_swipe_state == "planted" else Color("#edc45e"),0.8)
+	var tint := Models.material(Color("#b6e46d") if task_swipe_state == "empty" else (Color("#75c8ed") if task_swipe_state == "planted" else Color("#edc45e")),0.8)
 	for side in [-1,1]:
 		Models.box(task_swipe_root,Vector3(2.72,0.025,0.06),at+Vector3(0,0.065,side*1.32),tint)
 		Models.box(task_swipe_root,Vector3(0.06,0.025,2.64),at+Vector3(side*1.38,0.065,0),tint)
@@ -8274,8 +8311,14 @@ func _move_task_swipe(screen: Vector2) -> void:
 	var steps := clampi(ceili(task_swipe_last.distance_to(screen)/12.0),1,32)
 	for step in range(1,steps+1):
 		var point := task_swipe_last.lerp(screen,float(step)/float(steps))
-		var index := _task_badge_at_screen(point)
+		var index := _seed_handle_at_screen(point,false) if task_swipe_state == "empty" else _task_badge_at_screen(point)
 		if index >= 0 and career.plots[index] == task_swipe_state and not index in task_swipe_indices:
+			if task_swipe_state == "empty":
+				var cost := career.seed_cost(index)
+				for marked in task_swipe_indices:
+					cost += career.seed_cost(marked)
+				if cost > career.coins:
+					continue
 			task_swipe_indices.append(index)
 			_mark_task_swipe(index)
 	task_swipe_last = screen
@@ -8293,6 +8336,14 @@ func _end_task_swipe(commit: bool) -> void:
 		task_swipe_root.queue_free()
 	task_swipe_root = null
 	if not commit or indices.is_empty() or driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
+		return
+	if moved and state == "empty":
+		# Seed spending requires the same explicit cost review as plot selection.
+		if career.level() >= 2:
+			_begin_plot_group()
+			plot_group.assign(indices)
+			_draw_plot_selection()
+			_update_hud()
 		return
 	if not moved or indices.size() == 1:
 		if career.plots[indices[0]] == state:
