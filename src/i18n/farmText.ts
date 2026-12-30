@@ -2,6 +2,9 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Build copy':'অনুলিপি তৈরি করুন','Expand the yard to make room for another building.':'আরেকটি ভবনের জন্য আঙিনা বাড়ান।',
+  'more coins needed':'আরও কয়েন প্রয়োজন','Builders are busy.':'নির্মাণকর্মীরা ব্যস্ত।',
+  'Preview':'প্রিভিউ','Build here':'এখানে তৈরি করুন','Preview a building on this spot.':'এই জায়গায় ভবনের প্রিভিউ দেখুন।',
   'Today’s product buyer':'আজকের পণ্য ক্রেতা','Deliver one blend containing this crop in the requested jar.':'এই ফসল দিয়ে চাওয়া পাত্রে একটি মিশ্র পণ্য সরবরাহ করুন।',
   'Use request mix':'ক্রেতার মিশ্রণ ব্যবহার করুন','Deliver to buyer':'ক্রেতাকে সরবরাহ করুন','Collect for buyer':'ক্রেতার জন্য সংগ্রহ করুন',
   'Find linked spot':'সংযুক্ত জায়গা খুঁজুন',

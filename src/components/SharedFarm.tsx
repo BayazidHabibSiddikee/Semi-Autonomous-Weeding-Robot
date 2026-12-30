@@ -1896,6 +1896,22 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </details>
           <div className="sticky bottom-0 grid gap-2 rounded-xl bg-[#f5f0dc] py-2">
             {editQuote && <p className="text-sm" role="status">Parts · {editQuote.cost} coins · Refund · {editQuote.refund} coins</p>}
+            {(()=>{
+              const cost=BUILDINGS[selectedBuilding.kind].cost+editDraft.modules.reduce(
+                (sum,id)=>sum+(BUILD_MODULES[selectedBuilding.kind][id]?.cost??0),0);
+              const full=view.buildings.length>=4+2*Number(c.yard_expansions??0);
+              return <div className="grid gap-1">
+                <button className={button} disabled={save.conflict || !save.available || full ||
+                  c.coins<cost || buildersAvailable(view)===0}
+                  onClick={()=>beginPlacement({kind:selectedBuilding.kind,paint:editDraft.paint,
+                    modules:[...editDraft.modules],rotation:selectedBuilding.rotation},selectedBuilding.name??'')}>
+                  {ft('Build copy')} · {cost} {ft('coins')}
+                </button>
+                {full && <p className="text-sm">{ft('Expand the yard to make room for another building.')}</p>}
+                {!full && c.coins<cost && <p className="text-sm">{cost-c.coins} {ft('more coins needed')}</p>}
+                {!full && buildersAvailable(view)===0 && <p className="text-sm">{ft('Builders are busy.')}</p>}
+              </div>;
+            })()}
             <div className="flex gap-2">
               <button className={primary+' flex-1'} disabled={!editQuote?.affordable || save.conflict || !save.available} onClick={()=>{
                 if(act({type:'customize',slot:editDraft.slot,paint:editDraft.paint,modules:editDraft.modules})) {setEditDraft(null);setSheet('build');}
