@@ -7388,7 +7388,10 @@ func _draw_buildings() -> void:
 		var current := int(item.get("level",0))
 		var model: Node3D
 		if days_left > 0 and current == 0:
-			model = Buildings.scaffold(career.project_stage(item))
+			var stage := career.project_stage(item)
+			model = Buildings.construction(str(item.kind),stage,str(item.get("paint","original")))
+			if stage >= 2:
+				_add_build_fittings(model,item)
 		else:
 			model = Buildings.create(str(item.kind),str(item.get("paint","original")),maxi(1,current))
 			if days_left > 0:
@@ -9914,7 +9917,9 @@ func _draw_placement() -> void:
 			placement_root.remove_child(placement_model)
 			placement_model.queue_free()
 		if scaffold and current == 0:
-			placement_model = Buildings.scaffold(stage)
+			placement_model = Buildings.construction(build_kind,stage,build_paint)
+			if stage >= 2:
+				_add_build_fittings(placement_model,{"kind":build_kind,"modules":modules})
 		else:
 			placement_model = Buildings.create(build_kind,build_paint,maxi(1,current))
 			_add_build_fittings(placement_model,{"kind":build_kind,"modules":modules})

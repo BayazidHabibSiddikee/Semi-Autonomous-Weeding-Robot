@@ -139,6 +139,41 @@ static func scaffold(stage: int = 2, upgrading: bool = false) -> Node3D:
 			Models.box(root,Vector3(0.20,0.06,edge_z*2.0),Vector3(x,1.15,0),brace)
 	return root
 
+## Show the foundation, installed equipment and final structure in order.
+static func construction(kind: String, stage: int, finish: String = "original") -> Node3D:
+	if stage >= 2:
+		var finished := create(kind,finish)
+		finished.add_child(scaffold(2,true))
+		return finished
+	var root := scaffold(stage)
+	var steel := Models.material(Color("#89999a"),0.48,0.65)
+	var blue := Models.material(Color("#487e88"),0.52,0.4)
+	var timber := Models.surface(Models.material(Color.WHITE,0.86),"timber-albedo.png","wood-normal.png",0.55)
+	var colors := {"leaf":Color("#668353"),"ochre":Color("#bf913d"),"clay":Color("#a3452d"),"slate":Color("#566c78")}
+	var paint := Models.material(colors.get(finish,Color("#487e88")),0.55,0.4)
+	if stage == 0:
+		Models.box(root,Vector3(0.60,0.27,0.38),Vector3(0,0.25,0.49),timber)
+		Models.box(root,Vector3(0.62,0.05,0.40),Vector3(0,0.32,0.49),paint)
+		return root
+	match kind:
+		"workshop":
+			Models.cylinder(root,0.33,0.79,Vector3(-0.37,0.48,-0.15),blue)
+			Models.cylinder(root,0.35,0.06,Vector3(-0.37,0.89,-0.15),steel)
+			Models.box(root,Vector3(0.70,0.12,1.20),Vector3(0.42,0.50,0),timber)
+		"irrigation":
+			Models.cylinder(root,0.36,1.25,Vector3(0.35,0.75,-0.20),paint)
+			Models.cylinder(root,0.38,0.08,Vector3(0.35,1.37,-0.20),steel)
+			Models.box(root,Vector3(0.75,0.42,0.62),Vector3(-0.36,0.31,0.21),blue)
+		"harvest":
+			Models.box(root,Vector3(1.55,0.55,0.12),Vector3(0,0.40,-0.64),timber)
+			for side in [-1,1]:
+				Models.box(root,Vector3(0.12,0.55,1.38),Vector3(side*0.73,0.40,0),timber)
+		"silo":
+			Models.cylinder(root,0.65,0.70,Vector3(0,0.44,0),steel)
+			for y in [0.20,0.52,0.77]:
+				Models.cylinder(root,0.68,0.035,Vector3(0,y,0),paint)
+	return root
+
 ## Attach a compact, visible fitting to the building's local coordinates.
 static func add_module(root: Node3D, module: String, slot: int = 0) -> void:
 	if module.is_empty():
