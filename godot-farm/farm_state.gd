@@ -769,6 +769,8 @@ func advance_day() -> String:
 	var note := "Day advanced. Expenses: %d coins%s." % [upkeep, " (unpaid balance added)" if paid < upkeep else ""]
 	if int(rover_shift.count) > 0:
 		note += " Rovers worked %d plot(s) · %d fuel coins." % [rover_shift.count,rover_shift.fuel]
+	if int(rover_shift.blocked) > 0:
+		note += " %d rover(s) could not scan in this weather." % rover_shift.blocked
 	note += " Crop delivery expired." if expired else ""
 	note += " Rain watered %d plot(s)." % rain_watered if rain_watered > 0 else ""
 	note += " Heat dried %d growing plot(s)." % dried if dried > 0 else ""
@@ -786,20 +788,23 @@ func _run_rover_shift() -> Dictionary:
 				targets[job].append(i)
 	var count := 0
 	var fuel := 0
+	var blocked := 0
 	for id in fleet_ids:
 		var snapshot: Dictionary = fleet_snapshots.get(str(id),{})
 		var blocks: Array = snapshot.get("program",[])
 		if not blocks.has("work"):
 			continue
 		var parts: Array = deployed_parts(int(id))
-		var lidar := false
 		var tools: Array = []
 		for part in parts:
-			if part.category == "sensor" and int(part.choice) == 1:
-				lidar = true
 			if part.category == "tool":
 				tools.append(int(part.choice))
-		if Sensors.effective_range(weather_for_day(day),lidar) < 0.93:
+		if program_sensor(parts,blocks,weather_for_day(day)).is_empty():
+			var jobs := ["water","harvest","plant"]
+			for tool in tools:
+				if tool >= 0 and tool < jobs.size() and not targets[jobs[tool]].is_empty():
+					blocked += 1
+					break
 			continue
 		var profile := rover_profile(parts,str(snapshot.get("controller","steady")))
 		var drives := maxi(1,blocks.count("drive"))
@@ -829,7 +834,7 @@ func _run_rover_shift() -> Dictionary:
 				worked += 1
 			count += worked
 			fuel += paid_fuel
-	return {"count":count,"fuel":fuel}
+	return {"count":count,"fuel":fuel,"blocked":blocked}
 
 func harvest_amount(index: int) -> int:
 	return plot_yield(index) + int(building_level("harvest") >= 3) + maxi(0,building_count("harvest")-1) + mini(3,module_count(["tank","conveyor"]))
@@ -3131,6 +3136,23 @@ func sensor_for(parts: Array, block: String) -> String:
 	if block == "scan":
 		return "lidar" if lidar else ("camera" if camera else "none")
 	return "none"
+
+## Resolve the programmed scan, including weather, for the same near-edge
+## target used by the interactive field rover. An unused sensor cannot help.
+func program_sensor(parts: Array, blocks: Array, weather: int) -> String:
+	var best := ""
+	var best_range := 0.0
+	for block in blocks:
+		if not block in SCAN_BLOCKS:
+			continue
+		var sensor := sensor_for(parts,str(block))
+		if sensor == "none":
+			continue
+		var reach := Sensors.effective_range(weather,sensor == "lidar")
+		if reach >= 0.93 and reach > best_range:
+			best = sensor
+			best_range = reach
+	return best
 
 ## Older programs omit Work; they perform it after the scan automatically.
 func deployed_program(id: int) -> Array:

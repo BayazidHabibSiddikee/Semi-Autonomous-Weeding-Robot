@@ -13509,6 +13509,15 @@ func _fill_simple_behavior() -> void:
 			option.pressed.connect(func() -> void: _set_scan_mode(str(mode)))
 			sensors.add_child(option)
 		workshop_controls.add_child(_catalog_label("Auto prefers lidar. Cameras read color; lidar measures distance."))
+		var weather: int = career.weather_for_day(career.day)
+		var fitted := career.sensor_for(career.assembly,current_scan)
+		var usable := not career.program_sensor(career.assembly,career.program,weather).is_empty()
+		var status := "No matching sensor fitted." if fitted == "none" else ("%s range %.2f m · %s" % [
+			fitted.capitalize(),Sensors.effective_range(weather,fitted == "lidar"),
+			"Can scan plots" if usable else "Too short to scan plots"])
+		var scan_status := _catalog_label("Today · " + status)
+		scan_status.add_theme_color_override("font_color",Color("#365c38") if usable else Color("#8b4b27"))
+		workshop_controls.add_child(scan_status)
 	workshop_controls.add_child(_catalog_label("Travel speed"))
 	var speeds := HBoxContainer.new()
 	workshop_controls.add_child(speeds)
@@ -14143,11 +14152,8 @@ func _field_rover_for_tool(kind: int) -> int:
 				fitted = true
 				break
 		if fitted:
-			for block in career.deployed_program(int(id)):
-				if block in Career.SCAN_BLOCKS:
-					var sensor := _field_sensor(int(id),str(block))
-					if sensor != "none" and Sensors.effective_range(weather,sensor == "lidar") >= 0.93:
-						return int(id)
+			if not career.program_sensor(career.deployed_parts(int(id)),career.deployed_program(int(id)),weather).is_empty():
+				return int(id)
 	return 0
 
 func _can_rover_work(kind: int) -> bool:
