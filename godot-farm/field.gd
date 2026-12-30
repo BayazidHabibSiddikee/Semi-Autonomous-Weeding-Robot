@@ -8433,7 +8433,31 @@ func _fill_build_editor(focus_text: String = "") -> void:
 			_refresh(note)
 	)
 	custom_footer.add_child(apply)
-	var plan := _button("Save design as plan")
+	_compact_button(apply)
+	var copy_cost: int = career.building_quote(kind,custom_modules)
+	var copy_slot := _first_free_build_slot()
+	var copy_point: Vector2 = career.available_yard_position(career.building_position(custom_slot),int(building.rotation)) if copy_slot >= 0 else Vector2.ZERO
+	var copy := _button("Copy · %d" % copy_cost)
+	_compact_button(copy)
+	copy.tooltip_text = "Preview a new building with the fittings and paint shown here. The original stays in place."
+	copy.disabled = copy_slot < 0 or not career.yard_position_valid(copy_point,int(building.rotation)) or career.coins < copy_cost or career.builders_available() == 0
+	if copy_slot < 0 or not career.yard_position_valid(copy_point,int(building.rotation)):
+		copy.tooltip_text = "Expand the yard to make room for another building."
+	elif career.coins < copy_cost:
+		copy.tooltip_text = "Need %d more coins to build this copy." % (copy_cost-career.coins)
+	elif career.builders_available() == 0:
+		copy.tooltip_text = "Builders are busy."
+	copy.pressed.connect(func() -> void:
+		var title := str(building.get("name",""))
+		var draft := {"kind":kind,"modules":custom_modules.duplicate(),"paint":custom_paint,
+			"rotation":int(building.rotation),"name":title.left(25) + " copy" if not title.is_empty() else ""}
+		_close_workshop()
+		_start_placement(kind,false,-1,copy_slot,draft,copy_point,false,false)
+	)
+	custom_footer.add_child(copy)
+	var plan := _button("Save plan")
+	_compact_button(plan)
+	plan.tooltip_text = "Save these fittings and paint for reuse."
 	plan.pressed.connect(func() -> void:
 		var modules := custom_modules.duplicate()
 		var paint := custom_paint
