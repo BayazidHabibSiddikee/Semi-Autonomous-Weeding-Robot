@@ -48,6 +48,7 @@ const Buildings := preload("res://farm_buildings.gd")
 const Sensors := preload("res://farm_sensors.gd")
 const SensorView := preload("res://sensor_view.gd")
 const DriveStick := preload("res://drive_stick.gd")
+const YardLayoutMap := preload("res://yard_layout_map.gd")
 const HUD_COIN := preload("res://assets/ui-coin.svg")
 const HUD_BUILD := preload("res://assets/ui-build.svg")
 const HUD_CREATE := preload("res://assets/ui-create.svg")
@@ -242,6 +243,7 @@ var yard_layout_selection: Array = []
 var yard_layout_title := ""
 var yard_layout_notice := ""
 var yard_layout_delete := -1
+var yard_layout_list_open := false
 var yard_share_open := false
 var yard_share_text := ""
 var yard_share_name := ""
@@ -12372,6 +12374,7 @@ func _open_yard_layouts(first_slot: int = -1) -> void:
 	yard_layout_title = ""
 	yard_layout_notice = ""
 	yard_layout_delete = -1
+	yard_layout_list_open = false
 	yard_share_open = false
 	_fill_yard_layouts()
 
@@ -12382,31 +12385,55 @@ func _fill_yard_layouts() -> void:
 		return
 	if not yard_layout_notice.is_empty():
 		overlay_body.add_child(_catalog_label(yard_layout_notice))
-	var import_code := _button("Import layout code")
-	import_code.pressed.connect(_open_yard_share.bind(-1))
-	overlay_body.add_child(import_code)
-	overlay_body.add_child(_catalog_label("Save a group of 2–3 completed buildings. Copies use their original fittings and spacing."))
+	overlay_body.add_child(_catalog_label("Tap 2–3 completed buildings on the map. Copies keep their fittings and spacing."))
+	var map := YardLayoutMap.new()
+	map.custom_minimum_size.y = 190 if portrait else 240
+	map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var map_items: Array = []
+	for building in career.buildings:
+		var slot := int(building.slot)
+		map_items.append({"slot":slot,"kind":str(building.kind),"position":career.building_position(slot),
+			"rotation":int(building.rotation),"ready":int(building.get("level",0)) > 0 and int(building.get("days_left",0)) == 0})
+	map.configure(map_items,yard_layout_selection,career.open_build_slots() > 4)
+	map.slot_selected.connect(_toggle_yard_layout_slot)
+	overlay_body.add_child(map)
+	var list := _button("Hide building list" if yard_layout_list_open else "Select from list")
+	list.pressed.connect(func() -> void:
+		yard_layout_list_open = not yard_layout_list_open
+		_fill_yard_layouts()
+	)
+	overlay_body.add_child(list)
 	var title := LineEdit.new()
 	title.placeholder_text = "Layout name"
 	title.max_length = 32
 	title.text = yard_layout_title
+	title.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
+	title.add_theme_color_override("font_color",Color("#203829"))
+	title.add_theme_color_override("font_placeholder_color",Color("#52664e"))
 	title.text_changed.connect(func(value: String) -> void: yard_layout_title = value)
 	overlay_body.add_child(title)
-	for building in career.buildings:
+	var selected_names: Array[String] = []
+	var total := 0
+	for slot in yard_layout_selection:
+		var index := career.slot_building(int(slot))
+		if index < 0:
+			continue
+		var building: Dictionary = career.buildings[index]
+		var kind := str(building.kind)
+		selected_names.append(str(Career.BUILDINGS[kind].name))
+		total += career.building_quote(kind,career.building_modules(building))
+	if not selected_names.is_empty():
+		var summary := _catalog_label("%s · %d coins to rebuild" % [" → ".join(selected_names),total])
+		summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		overlay_body.add_child(summary)
+	for building in (career.buildings if yard_layout_list_open else []):
 		if int(building.get("level",0)) < 1 or int(building.get("days_left",0)) > 0:
 			continue
 		var slot := int(building.slot)
 		var selected_index := yard_layout_selection.find(slot)
 		var choice := _button("%s%s · Spot %d" % ["✓ " if selected_index >= 0 else "",Career.BUILDINGS[building.kind].name,slot+1])
 		choice.disabled = selected_index < 0 and yard_layout_selection.size() >= Career.MAX_LAYOUT_BUILDINGS
-		choice.pressed.connect(func() -> void:
-			if slot in yard_layout_selection:
-				yard_layout_selection.erase(slot)
-			else:
-				yard_layout_selection.append(slot)
-			yard_layout_notice = ""
-			_fill_yard_layouts()
-		)
+		choice.pressed.connect(_toggle_yard_layout_slot.bind(slot))
 		overlay_body.add_child(choice)
 	var save := _button("Save selected layout · %d" % yard_layout_selection.size())
 	save.disabled = yard_layout_selection.size() < 2 or career.yard_layouts.size() >= Career.MAX_YARD_LAYOUTS
@@ -12419,6 +12446,9 @@ func _fill_yard_layouts() -> void:
 		_fill_yard_layouts()
 	)
 	overlay_body.add_child(save)
+	var import_code := _button("Import layout code")
+	import_code.pressed.connect(_open_yard_share.bind(-1))
+	overlay_body.add_child(import_code)
 	overlay_body.add_child(_catalog_label("Saved layouts · %d/%d" % [career.yard_layouts.size(),Career.MAX_YARD_LAYOUTS]))
 	for i in range(career.yard_layouts.size()):
 		var layout: Dictionary = career.yard_layouts[i]
@@ -12443,6 +12473,21 @@ func _fill_yard_layouts() -> void:
 			_fill_yard_layouts()
 		)
 		row.add_child(delete)
+
+func _toggle_yard_layout_slot(slot: int) -> void:
+	var index := career.slot_building(slot)
+	if index < 0 or int(career.buildings[index].get("level",0)) < 1 or int(career.buildings[index].get("days_left",0)) > 0:
+		return
+	if slot in yard_layout_selection:
+		yard_layout_selection.erase(slot)
+	elif yard_layout_selection.size() < Career.MAX_LAYOUT_BUILDINGS:
+		yard_layout_selection.append(slot)
+	else:
+		yard_layout_notice = "Choose up to three buildings."
+		_fill_yard_layouts()
+		return
+	yard_layout_notice = ""
+	_fill_yard_layouts()
 
 func _open_yard_share(index: int) -> void:
 	yard_share_open = true
