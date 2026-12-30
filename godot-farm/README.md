@@ -11,6 +11,12 @@ and sell. Drag the farm to pan; pinch or use the mouse wheel to zoom. Reset view
 returns to the starting camera. Open locked plots in order as your level and coins increase. Larger
 plots produce more crates and incur higher expenses. Farm office shows the
 region, area, illustrative rates, monthly costs, tax and unpaid balance.
+
+New careers use live farm days. Watered crops grow as the 60 second day runs;
+the day transition applies weather, upkeep and automated rover jobs. Menus,
+placement and backgrounding pause the clock. Use **Grow now** to advance early,
+or change **Live farm days** in Farm office. Existing careers retain manual days
+until the player enables live time.
 When enough crates have been sold, choose **Level up** on the farm or advance
 from **Farm goals**. Each action unlocks one level, even after a large sale.
 Tomatoes are available at level 1, beans at level 2 and rice at level 3.

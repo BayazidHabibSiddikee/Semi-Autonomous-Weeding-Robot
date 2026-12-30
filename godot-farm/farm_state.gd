@@ -45,6 +45,7 @@ const YARD_EXPANSION_COSTS := [110,180]
 const YARD_EXPANSION_LEVELS := [3,4]
 const BUILD_DAYS := [0,1,2,3]
 const BUILD_SECONDS_PER_DAY := 60
+const LIVE_DAY_SECONDS := 60.0
 const RUSH_SECONDS := 30
 const RUSH_COINS := 3
 # Order matches blood/economy/rules.blood.
@@ -68,6 +69,8 @@ const PARTS := {
 }
 var coins := 30
 var day := 1
+var live_days := true
+var day_elapsed := 0.0
 var sales := 0
 var rank_floor := 1
 var daily_tier := 1
@@ -657,7 +660,7 @@ func water(index: int) -> String:
 		return "Plant seeds first."
 	plots[index] = "watered"
 	lesson_event("water")
-	return "Watered. Advance the day to grow the crop."
+	return "Watered. Crops grow in live time or when you advance the day." if live_days else "Watered. Advance the day to grow the crop."
 
 func open_plots() -> int:
 	return plots.size() - plots.count("locked")
@@ -716,7 +719,29 @@ func next_day_preview() -> Dictionary:
 	return {"weather":weather,"watered":watered,"ripe":ripe,"collected":collected,
 		"dried":dried,"waiting":waiting,"upkeep":upkeep,"unpaid":maxi(0,upkeep-coins)}
 
+## Live time advances only while a crop can grow. The normal day transition
+## handles weather, expenses, machines and contracts for both clock modes.
+func live_day_active() -> bool:
+	return live_days and (plots.has("watered") or (plots.has("planted") and (next_weather() == RAIN or building_level("irrigation") >= 2)))
+
+func live_day_seconds_left() -> int:
+	return maxi(0,ceili(LIVE_DAY_SECONDS-day_elapsed))
+
+func tick_live_day(delta: float) -> String:
+	if not live_day_active():
+		day_elapsed = 0.0
+		return ""
+	day_elapsed += clampf(delta,0.0,0.25)
+	if day_elapsed < LIVE_DAY_SECONDS:
+		return ""
+	return advance_day()
+
+func set_live_days(enabled: bool) -> void:
+	live_days = enabled
+	day_elapsed = 0.0
+
 func advance_day() -> String:
+	day_elapsed = 0.0
 	sync_projects()
 	var weather := next_weather()
 	var rain_watered := 0
@@ -3390,6 +3415,8 @@ func save_game() -> bool:
 	_sync_design()
 	var data := {"version":5,"rank_floor":rank_floor,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"fleet_snapshots":fleet_snapshots,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
 	data["career_milestones"] = {"claimed":career_claimed,"events":career_events}
+	data["live_days"] = live_days
+	data["day_elapsed"] = day_elapsed
 	data["region_chosen"] = region_chosen
 	data["plot_seed_choices"] = plot_seed_choices
 	data["production_order"] = production_order
@@ -3527,6 +3554,9 @@ func _load_game_paths(paths: Array) -> bool:
 			continue
 		coins = maxi(0, int(data.get("coins", 30)))
 		day = maxi(1, int(data.get("day", 1)))
+		# Existing careers retain manual days until the player opts in.
+		live_days = bool(data.get("live_days",false))
+		day_elapsed = clampf(float(data.get("day_elapsed",0.0)),0.0,LIVE_DAY_SECONDS-0.01) if live_days else 0.0
 		sales = maxi(0, int(data.get("sales", 0)))
 		rank_floor = clampi(int(data.get("rank_floor",1)),1,7) if int(data.version) >= 4 else mini(4,1+int(sales/3)+int(int(data.get("runs",0)) > 0))
 		# Earlier saves unlocked levels automatically. Preserve every unlocked level.

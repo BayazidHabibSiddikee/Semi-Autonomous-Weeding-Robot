@@ -514,6 +514,8 @@ var build_name := ""
 var build_moving := false
 var build_source_slot := -1
 var project_poll := 0.0
+var live_clock_save := 0.0
+var live_focused := true
 var rover_sale_status: Label
 var rover_sale_collect: Button
 var blend_panel_open := false
@@ -1732,7 +1734,7 @@ func _draw_plots() -> void:
 	expansion_root.visible = career.level() >= 4
 	industrial_root.visible = career.level() >= 7
 	# Selection and camera movement do not change the crop or soil meshes.
-	var geometry_key := str(career.plots,":",career.plot_crops,":",career.plot_seed_choices,":",career.level(),":",
+	var geometry_key := str(career.plots,":",career.plot_crops,":",career.growth_left,":",career.plot_seed_choices,":",career.level(),":",
 		career.weather_for_day(career.day),":",career.next_weather(),":",career.building_level("irrigation"),":",career.sales > 0)
 	if geometry_key == plot_geometry_key:
 		_draw_plot_selection()
@@ -1841,6 +1843,7 @@ func _draw_plots() -> void:
 				instance.multimesh = multi
 				plots_root.add_child(instance)
 				crop_motion_entries.append({"mesh":multi,"rest":rest,"crop":crop,"position":at,
+					"watered":state == "watered","growth_days":int(career.crop_rule(crop).days),"growth_left":int(career.growth_left[i]),
 					"angle":0.0,"velocity":0.0})
 			if state == "watered":
 				for channel in [-0.41,0.41]:
@@ -5174,11 +5177,16 @@ func _update_crop_motion(delta: float) -> void:
 		entry.angle = angle
 		entry.velocity = (float(entry.velocity) - rate * impulse * h) * decay
 		var tilt := Basis(axis,angle)
+		var growth_scale := 1.0
+		if career.live_days and bool(entry.watered):
+			var days := maxi(1,int(entry.growth_days))
+			var progress := clampf((days-int(entry.growth_left)+career.day_elapsed/Career.LIVE_DAY_SECONDS)/days,0.0,1.0)
+			growth_scale += 0.47*progress
 		var mesh: MultiMesh = entry.mesh
 		var rest: Array = entry.rest
 		for i in range(rest.size()):
 			var base: Transform3D = rest[i]
-			mesh.set_instance_transform(i,Transform3D(tilt * base.basis,base.origin))
+			mesh.set_instance_transform(i,Transform3D((tilt * base.basis).scaled(Vector3.ONE*growth_scale),base.origin))
 
 ## Size the action bar to its visible controls, leaving more of the farm visible.
 func _fit_farm_hud() -> void:
@@ -5243,7 +5251,42 @@ func _position_world_action(button: Button, screen: Vector2, viewport_size: Vect
 	button.show()
 	return true
 
+func _update_live_day_caption() -> void:
+	if not career.live_day_active() or not is_instance_valid(instruction) or is_instance_valid(overlay) or not build_kind.is_empty() or selected_yard_slot >= 0 or selected_building_slot >= 0 or driving or farm_working or layout_editing or plot_group_mode or overview_active:
+		return
+	if selected < 0 or selected >= career.plots.size():
+		return
+	var state: String = career.plots[selected]
+	if state == "watered":
+		instruction.text = "Plot %d · Growing · %ds" % [selected+1,career.live_day_seconds_left()]
+	elif state == "planted" and (career.next_weather() == Career.RAIN or career.building_level("irrigation") >= 2):
+		instruction.text = "Plot %d · Water in %ds" % [selected+1,career.live_day_seconds_left()]
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
+		live_focused = false
+		if is_node_ready() and career.day_elapsed > 0:
+			career.save_game()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_APPLICATION_RESUMED:
+		live_focused = true
+
 func _process(delta: float) -> void:
+	# Pause the farm clock during editing and while the app is in the background.
+	if live_focused and not is_instance_valid(overlay) and not is_instance_valid(build_tray) and build_kind.is_empty() and not driving and not farm_working and not layout_editing and not path_active and not decor_active and not plot_group_mode and pending_hint.is_empty():
+		var previous: Array = career.plots.duplicate() if career.day_elapsed+minf(delta,0.25) >= Career.LIVE_DAY_SECONDS else []
+		var coins_before: int = career.coins
+		var crates_before: int = career.crates
+		var note: String = career.tick_live_day(delta)
+		if not note.is_empty():
+			career.save_game()
+			_focus_next_task()
+			_refresh(note)
+			_show_changes(previous,coins_before,crates_before)
+		elif career.live_day_active():
+			live_clock_save += delta
+			if live_clock_save >= 10.0:
+				live_clock_save = 0.0
+				career.save_game()
 	_update_placement_mount_markers()
 	_update_plot_hold()
 	# A short hold distinguishes moving a building from panning on touch.
@@ -5278,6 +5321,7 @@ func _process(delta: float) -> void:
 	project_poll += delta
 	if project_poll >= 1.0:
 		project_poll = 0.0
+		_update_live_day_caption()
 		if quick_sale and sale_preview_index < 0 and is_instance_valid(rover_sale_status) and not rover_sale_status.is_queued_for_deletion() and not career.production_order.is_empty():
 			_update_rover_sale_status()
 		if is_instance_valid(action) and action.text == "View production" and selected_building_slot >= 0:
@@ -6000,7 +6044,7 @@ func _update_hud(note: String = "") -> void:
 		else:
 			action.text = "Rover water · %d plot(s)" % _work_target_count(0) if not manual_plot_selection and _can_rover_work(0) else ("Water all · pump" if not manual_plot_selection and career.has_farm_machine("pump") else "Water plot")
 	elif state == "watered":
-		action.text = "Advance day · %d coins" % career.upkeep_today()
+		action.text = "Grow now · %d coins" % career.upkeep_today() if career.live_days else "Advance day · %d coins" % career.upkeep_today()
 	elif state == "ripe":
 		action.text = "Rover harvest · %d plot(s)" % _work_target_count(1) if not manual_plot_selection and _can_rover_work(1) else ("Harvest all · machine" if not manual_plot_selection and career.has_farm_machine("harvester") else "Harvest crop")
 	elif state == "locked":
@@ -11435,6 +11479,18 @@ Daily: %d coins per land unit. Monthly: %d per unit." % [career.area_hectares(),
 	disclaimer.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	disclaimer.add_theme_color_override("font_color",Color("#536444"))
 	overlay_body.add_child(disclaimer)
+	var live := CheckButton.new()
+	live.text = "Live farm days"
+	live.button_pressed = career.live_days
+	live.add_theme_color_override("font_color",Color("#203829"))
+	live.toggled.connect(func(enabled: bool) -> void:
+		career.set_live_days(enabled)
+		career.save_game()
+		_refresh()
+		_fill_office()
+	)
+	overlay_body.add_child(live)
+	overlay_body.add_child(_catalog_label("Growing crops advance the day after 60 seconds on the farm. Menus pause the clock. You can still advance manually." if career.live_days else "Advance days manually to grow crops and pay expenses."))
 	var region_choice := _button("Choose region")
 	region_choice.disabled = not career.can_choose_region()
 	region_choice.pressed.connect(func() -> void:
