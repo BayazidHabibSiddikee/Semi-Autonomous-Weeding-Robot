@@ -8984,13 +8984,15 @@ func _home_zoom() -> float:
 	if career.level() == 1:
 		var size := get_window().size
 		# Frame the first bed closely enough to see its crop and tap the soil.
-		return 0.52 if size.x < size.y else START_ZOOM
+		return 0.44 if size.x < size.y else START_ZOOM
 	return HOME_ZOOM
 
 func _home_focus() -> Vector3:
 	if career.level() == 1:
 		var size := get_window().size
-		return Vector3(-3.8,0,-3.6) if size.x < size.y else START_HOME
+		# Reserve the bottom of the screen for the action card. Place the
+		# starter bed above it, within the comfortable touch area.
+		return Vector3(-2.4,0,-1.5) if size.x < size.y else START_HOME
 	return FARM_HOME
 
 ## Frame every visible plot, including surveyed land, and the available yard.
