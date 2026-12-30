@@ -3571,7 +3571,24 @@ func _refresh_blend_draft(crop: int = -1, adding: bool = true) -> void:
 		scroll.scroll_vertical = previous
 
 func _add_blend_ingredients(compact: bool = false) -> void:
-	overlay_body.add_child(_catalog_label("Ingredients · %d/%d crates · Tap a crop to add" % [_blend_draft_units(),Career.MAX_BLEND_UNITS] if compact else "Ingredients · 2 crops for a blend, or 1 for milling"))
+	if compact:
+		var heading := HBoxContainer.new()
+		overlay_body.add_child(heading)
+		var count := _catalog_label("Ingredients · %d/%d crates" % [_blend_draft_units(),Career.MAX_BLEND_UNITS])
+		count.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		heading.add_child(count)
+		if _blend_draft_units() > 0:
+			var clear := _button("Clear mix")
+			_compact_button(clear)
+			clear.pressed.connect(func() -> void:
+				blend_draft_mix = [0,0,0]
+				_update_blend_auto_name()
+				blend_notice = ""
+				_refresh_blend_draft()
+			)
+			heading.add_child(clear)
+	else:
+		overlay_body.add_child(_catalog_label("Ingredients · 2 crops for a blend, or 1 for milling"))
 	var cards: Container = HBoxContainer.new() if compact or not portrait else VBoxContainer.new()
 	cards.add_theme_constant_override("separation",6)
 	overlay_body.add_child(cards)
@@ -3761,6 +3778,8 @@ func _select_recipe_idea(mix: Array, process: String, pack: String) -> void:
 	blend_draft_name = _suggest_blend_name(mix)
 	blend_name_custom = false
 	blend_choices_open = false
+	blend_design_open = false
+	blend_mix_open = false
 	blend_notice = ""
 	_fill_blend_workshop()
 
@@ -3791,8 +3810,8 @@ func _fill_recipe_choices() -> void:
 	custom.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	custom.pressed.connect(func() -> void:
 		blend_choices_open = false
-		blend_design_open = true
-		blend_mix_open = true
+		blend_design_open = false
+		blend_mix_open = false
 		_fill_blend_workshop()
 	)
 	overlay_body.add_child(custom)
