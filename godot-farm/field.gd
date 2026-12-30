@@ -460,6 +460,7 @@ var tray_fittings: Array[String] = []
 var tray_paint := "original"
 var tray_rotation := 0
 var tray_look_open := false
+var tray_design_open := false
 var rover_from_studio := false
 var blend_from_studio := false
 var quick_contract_id := "water_basic"
@@ -9333,6 +9334,7 @@ func _open_build_hub(designs: bool = false) -> void:
 	tray_paint = "original"
 	tray_rotation = 0
 	tray_look_open = false
+	tray_design_open = false
 	if selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots():
 		# Keep the marked spot above the tray on narrow screens.
 		var world := _yard_world(_selected_yard_point())
@@ -9566,8 +9568,9 @@ func _update_tray_build_preview(reveal: bool = false) -> void:
 	if reveal and is_instance_valid(camera):
 		var screen := camera.unproject_position(_yard_world(point))
 		var size := get_viewport().get_visible_rect().size
-		if screen.x < size.x*0.12 or screen.x > size.x*0.88 or screen.y < 110 or screen.y > size.y*0.60:
-			var under: Variant = _ground_at(Vector2(size.x*0.5,size.y*0.38))
+		var preview_limit := 0.35 if tray_design_open else 0.60
+		if screen.x < size.x*0.12 or screen.x > size.x*0.88 or screen.y < 110 or screen.y > size.y*preview_limit:
+			var under: Variant = _ground_at(Vector2(size.x*0.5,size.y*(0.24 if tray_design_open else 0.38)))
 			if under is Vector3:
 				_move_farm_focus(_yard_world(point)-Vector3(under))
 
@@ -9601,7 +9604,7 @@ func _clear_tray_build_preview() -> void:
 func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!") -> void:
 	_clear(content)
 	if is_instance_valid(build_tray_panel):
-		build_tray_panel.offset_top = -365 if tray_look_open else -285
+		build_tray_panel.offset_top = (-500 if tray_look_open else -420) if tray_design_open else -285
 	var available: Array[String] = []
 	for kind in ["workshop","irrigation","harvest","silo"]:
 		var spec: Dictionary = Career.BUILDINGS[kind]
@@ -9651,33 +9654,34 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	var description := _catalog_label(effect)
 	description.add_theme_font_size_override("font_size",16)
 	info.add_child(description)
-	var fittings := HBoxContainer.new()
-	fittings.add_theme_constant_override("separation",4)
-	content.add_child(fittings)
-	var options: Array = [""]
-	options.append_array(Career.BUILD_MODULES[kind].keys())
-	for fitting in options:
-		var label := "Basic" if str(fitting).is_empty() else str(Career.BUILD_MODULES[kind][fitting].name)
-		var choice := _button(label)
-		_compact_button(choice)
-		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		choice.add_theme_font_size_override("font_size",14)
-		var fitted := str(fitting) in tray_fittings
-		if fitted or (str(fitting).is_empty() and tray_fittings.is_empty()):
-			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
-		if not str(fitting).is_empty():
-			var part: Dictionary = Career.BUILD_MODULES[kind][fitting]
-			choice.tooltip_text = "%s · +%d coins" % [str(part.effect),int(part.cost)]
-			choice.disabled = not fitted and tray_fittings.size() >= career.build_module_limit(kind)
-		else:
-			choice.tooltip_text = "Remove all extra fittings"
-		choice.pressed.connect(_toggle_tray_fitting.bind(kind,str(fitting),content))
-		fittings.add_child(choice)
-		if str(fitting) == focus_fitting:
-			choice.grab_focus()
-	var gesture := _catalog_label("Fittings %d/%d · Tap ground to adjust" % [tray_fittings.size(),career.build_module_limit(kind)])
-	gesture.add_theme_font_size_override("font_size",14)
-	content.add_child(gesture)
+	if tray_design_open:
+		var fittings := HBoxContainer.new()
+		fittings.add_theme_constant_override("separation",4)
+		content.add_child(fittings)
+		var options: Array = [""]
+		options.append_array(Career.BUILD_MODULES[kind].keys())
+		for fitting in options:
+			var label := "Basic" if str(fitting).is_empty() else str(Career.BUILD_MODULES[kind][fitting].name)
+			var choice := _button(label)
+			_compact_button(choice)
+			choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			choice.add_theme_font_size_override("font_size",14)
+			var fitted := str(fitting) in tray_fittings
+			if fitted or (str(fitting).is_empty() and tray_fittings.is_empty()):
+				choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+			if not str(fitting).is_empty():
+				var part: Dictionary = Career.BUILD_MODULES[kind][fitting]
+				choice.tooltip_text = "%s · +%d coins" % [str(part.effect),int(part.cost)]
+				choice.disabled = not fitted and tray_fittings.size() >= career.build_module_limit(kind)
+			else:
+				choice.tooltip_text = "Remove all extra fittings"
+			choice.pressed.connect(_toggle_tray_fitting.bind(kind,str(fitting),content))
+			fittings.add_child(choice)
+			if str(fitting) == focus_fitting:
+				choice.grab_focus()
+		var gesture := _catalog_label("Fittings %d/%d · Tap ground to adjust" % [tray_fittings.size(),career.build_module_limit(kind)])
+		gesture.add_theme_font_size_override("font_size",14)
+		content.add_child(gesture)
 	var actions := HBoxContainer.new()
 	content.add_child(actions)
 	var place := _button("Place here · %d coins" % cost)
@@ -9686,26 +9690,43 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	place.disabled = _tray_build_site(kind).is_empty() or career.coins < cost or career.builders_available() == 0
 	place.pressed.connect(_place_tray_preview.bind(kind,content))
 	actions.add_child(place)
-	var edit := _button("Edit")
-	_compact_button(edit)
-	edit.tooltip_text = "Adjust position, paint and individual fittings"
-	edit.disabled = _tray_build_site(kind).is_empty()
-	edit.pressed.connect(_choose_tray_building.bind(kind,true,plan))
-	actions.add_child(edit)
-	var look := _button("Hide look" if tray_look_open else "Look")
-	_compact_button(look)
-	look.tooltip_text = "Choose paint and rotate the building"
-	look.pressed.connect(func() -> void:
-		tray_look_open = not tray_look_open
+	var customize := _button("Done" if tray_design_open else "Customize")
+	_compact_button(customize)
+	customize.pressed.connect(func() -> void:
+		tray_design_open = not tray_design_open
+		if not tray_design_open:
+			tray_look_open = false
+		_update_tray_build_preview(true)
 		_fill_mobile_build_choices.call_deferred(content)
 	)
-	actions.add_child(look)
-	var save := _button("Save")
-	_compact_button(save)
-	save.tooltip_text = "Save and pin this design without building it"
-	save.disabled = career.build_plans.size() >= Career.MAX_BUILD_PLANS
-	save.pressed.connect(_save_tray_design.bind(plan.duplicate(true)))
-	actions.add_child(save)
+	actions.add_child(customize)
+	if tray_design_open:
+		var design_actions := HBoxContainer.new()
+		content.add_child(design_actions)
+		var edit := _button("Edit")
+		_compact_button(edit)
+		edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		edit.tooltip_text = "Adjust position, paint and individual fittings"
+		edit.disabled = _tray_build_site(kind).is_empty()
+		edit.pressed.connect(_choose_tray_building.bind(kind,true,plan))
+		design_actions.add_child(edit)
+		var look := _button("Hide look" if tray_look_open else "Look")
+		_compact_button(look)
+		look.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		look.tooltip_text = "Choose paint and rotate the building"
+		look.pressed.connect(func() -> void:
+			tray_look_open = not tray_look_open
+			_update_tray_build_preview(true)
+			_fill_mobile_build_choices.call_deferred(content)
+		)
+		design_actions.add_child(look)
+		var save := _button("Save")
+		_compact_button(save)
+		save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		save.tooltip_text = "Save and pin this design without building it"
+		save.disabled = career.build_plans.size() >= Career.MAX_BUILD_PLANS
+		save.pressed.connect(_save_tray_design.bind(plan.duplicate(true)))
+		design_actions.add_child(save)
 	if tray_look_open:
 		var appearance := HBoxContainer.new()
 		appearance.add_theme_constant_override("separation",4)
