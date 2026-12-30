@@ -7718,6 +7718,7 @@ func _update_hud(note: String = "") -> void:
 	message.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	message.custom_minimum_size.y = 0
 	farm_home_action = ""
+	action.tooltip_text = "Work selected plot · E / controller A"
 	if is_instance_valid(land_expand_button):
 		land_expand_button.hide()
 	building_primary_upgrade = false
@@ -8175,9 +8176,12 @@ func _update_hud(note: String = "") -> void:
 			var spec: Dictionary = Career.BUILDINGS[choice]
 			var starter := _starter_build_plan(yard_suggested_kind)
 			var total: int = career.building_quote(yard_suggested_kind,starter.modules)
-			# Selecting ground should never commit a purchase. Open the live
-			# design first so the player can change parts and review the price.
-			action.text = "Preview %s · %d" % [spec.name,total]
+			# The selected footprint already shows the exact starting design.
+			# The explicit Build action commits it; Edit parts opens the editor.
+			action.text = "%s %s · %d" % ["Queue" if career.builders_available() == 0 else "Build",spec.name,total]
+			if career.coins < total:
+				action.text = "Earn %d more coins" % (total-career.coins)
+			action.tooltip_text = "Start the displayed design at the selected spot"
 			action.disabled = busy
 			message.text = str(spec.effect)
 			if not starter.modules.is_empty():
@@ -8625,7 +8629,17 @@ func _act(single_plot: bool = false) -> void:
 			else:
 				message.text = "No clear space remains in the yard. Expand the yard or move a building."
 		elif not yard_suggested_kind.is_empty():
-			_preview_yard_choice(yard_suggested_kind)
+			var plan := _starter_build_plan(yard_suggested_kind)
+			var total := career.building_quote(yard_suggested_kind,plan.modules)
+			if career.coins < total:
+				if career.crates > 0:
+					_open_market()
+				else:
+					_clear_yard_selection()
+					_focus_next_task()
+					_refresh("Earn coins by harvesting and selling crops.")
+			else:
+				_place_yard_plan(plan)
 		else:
 			_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point())
 		return
