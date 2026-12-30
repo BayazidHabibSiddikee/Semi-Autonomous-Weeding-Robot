@@ -573,6 +573,15 @@ var placement_drawer_title: Label
 var placement_summary: Label
 var placement_sections: Array[VBoxContainer] = []
 var placement_tabs: Array[Button] = []
+var placement_section := 0
+var placement_mount := 0
+var placement_mount_editing := false
+var placement_mount_root: Control
+var placement_mount_buttons: Array[Button] = []
+var placement_mount_caption: Label
+var placement_mount_help: Label
+var placement_mount_left: Button
+var placement_mount_right: Button
 var placement_swap_button: Button
 var placement_tints: Dictionary = {}
 var placement_toggle: Button
@@ -5179,6 +5188,7 @@ func _position_world_action(button: Button, screen: Vector2, viewport_size: Vect
 	return true
 
 func _process(delta: float) -> void:
+	_update_placement_mount_markers()
 	_update_plot_hold()
 	# A short hold distinguishes moving a building from panning on touch.
 	if building_touch >= 0 and not touch_moved and not touch_move_armed and build_kind.is_empty() and not is_instance_valid(overlay):
@@ -10000,6 +10010,28 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	var parts_section := placement_sections[0]
 	var look_section := placement_sections[1]
 	var type_section := placement_sections[2]
+	placement_mount = 0
+	placement_mount_editing = false
+	placement_mount_caption = null
+	placement_mount_help = null
+	placement_mount_left = null
+	placement_mount_right = null
+	if not moving and yard_layout_draft.is_empty():
+		var mount_row := HBoxContainer.new()
+		parts_section.add_child(mount_row)
+		placement_mount_caption = _catalog_label("")
+		placement_mount_caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mount_row.add_child(placement_mount_caption)
+		placement_mount_left = _button("←")
+		placement_mount_right = _button("→")
+		for arrow in [placement_mount_left,placement_mount_right]:
+			_compact_button(arrow)
+			mount_row.add_child(arrow)
+		placement_mount_left.tooltip_text = "Move fitting to the previous mount"
+		placement_mount_right.tooltip_text = "Move fitting to the next mount"
+		placement_mount_left.pressed.connect(_move_selected_mount.bind(-1))
+		placement_mount_right.pressed.connect(_move_selected_mount.bind(1))
+		_create_placement_mount_markers()
 	if not moving:
 		if yard_layout_draft.is_empty():
 			type_section.add_child(_catalog_label("Change building type"))
@@ -10044,6 +10076,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			placement_recipes.append({"parts":parts.duplicate()})
 			placement_recipe_buttons.append(choice)
 			choice.pressed.connect(func() -> void:
+				placement_mount_editing = false
 				build_parts = parts.duplicate()
 				_sync_placement_parts()
 			)
@@ -10057,7 +10090,8 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			_sync_placement_parts()
 		)
 		parts_section.add_child(placement_swap_button)
-		parts_section.add_child(_catalog_label("Tap a fitting to add or remove it"))
+		placement_mount_help = _catalog_label("Tap a fitting to add or remove it")
+		parts_section.add_child(placement_mount_help)
 		var parts_row := GridContainer.new()
 		parts_row.columns = 1 if portrait else 3
 		parts_row.add_theme_constant_override("h_separation",6)
@@ -10093,11 +10127,17 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			part.button_pressed = module in build_parts
 			part.toggled.connect(func(enabled: bool) -> void:
 				if enabled:
-					build_parts.append(str(module))
+					if placement_mount_editing and placement_mount < build_parts.size():
+						build_parts[placement_mount] = str(module)
+					else:
+						build_parts.append(str(module))
+						placement_mount = build_parts.size()-1
 					build_part_tip = str(spec.effect)
 				else:
 					build_parts.erase(str(module))
+					placement_mount = mini(placement_mount,maxi(0,build_parts.size()-1))
 					build_part_tip = str(Career.BUILD_MODULES[kind][build_parts.back()].effect) if not build_parts.is_empty() else ""
+				placement_mount_editing = false
 				_sync_placement_parts()
 			)
 			card.add_child(part)
@@ -10157,6 +10197,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 
 ## Show one group of design controls at a time.
 func _select_placement_section(index: int) -> void:
+	placement_section = index
 	for i in range(placement_sections.size()):
 		placement_sections[i].visible = i == index
 		placement_tabs[i].set_pressed_no_signal(i == index)
@@ -10178,6 +10219,19 @@ func _rotate_placement() -> void:
 		_focus_yard_layout()
 
 func _sync_placement_parts() -> void:
+	var last_mount := mini(build_parts.size(),maxi(0,career.build_module_limit(build_kind)-1))
+	placement_mount = clampi(placement_mount,0,last_mount)
+	if is_instance_valid(placement_mount_caption):
+		var fitting := str(Career.BUILD_MODULES[build_kind][build_parts[placement_mount]].name) if placement_mount < build_parts.size() else "Empty · choose a part"
+		placement_mount_caption.text = "Mount %d · %s" % [placement_mount+1,fitting]
+		placement_mount_left.disabled = placement_mount <= 0 or placement_mount >= build_parts.size()
+		placement_mount_right.disabled = placement_mount >= build_parts.size()-1
+		if is_instance_valid(placement_mount_help):
+			placement_mount_help.text = ("Choose a replacement below." if placement_mount < build_parts.size() else "Choose a fitting for this mount.") if placement_mount_editing else "Tap a fitting to add or remove it"
+		for i in range(placement_mount_buttons.size()):
+			var marker := placement_mount_buttons[i]
+			marker.text = str(i+1) if i < build_parts.size() else "+"
+			marker.set_pressed_no_signal(i == placement_mount)
 	if is_instance_valid(placement_drawer_title):
 		placement_drawer_title.text = "Fittings · %d/%d" % [build_parts.size(),career.build_module_limit(build_kind)]
 	if is_instance_valid(placement_summary):
@@ -10197,9 +10251,68 @@ func _sync_placement_parts() -> void:
 		var button := build_part_buttons[i]
 		var module: String = str(modules[i])
 		button.set_pressed_no_signal(module in build_parts)
-		button.disabled = not module in build_parts and build_parts.size() >= Career.MAX_BUILD_MODULES
+		button.disabled = not module in build_parts and build_parts.size() >= Career.MAX_BUILD_MODULES and not (placement_mount_editing and placement_mount < build_parts.size())
 	build_part_tip = str(Career.BUILD_MODULES[build_kind][build_parts.back()].effect) if not build_parts.is_empty() else ""
 	_draw_placement()
+
+## Small screen controls follow the three physical fitting mounts.
+func _create_placement_mount_markers() -> void:
+	if is_instance_valid(placement_mount_root):
+		placement_mount_root.queue_free()
+	placement_mount_buttons.clear()
+	placement_mount_root = Control.new()
+	placement_mount_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	placement_mount_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(placement_mount_root)
+	for i in range(career.build_module_limit(build_kind)):
+		var marker := _button(str(i+1))
+		marker.toggle_mode = true
+		marker.custom_minimum_size = Vector2(38,38)
+		marker.add_theme_stylebox_override("normal",_style(Color("#f5f0dc"),18))
+		marker.add_theme_stylebox_override("pressed",_style(Color("#edc45e"),18))
+		marker.add_theme_color_override("font_color",Color("#203829"))
+		marker.add_theme_color_override("font_pressed_color",Color("#203829"))
+		marker.tooltip_text = "Select fitting mount"
+		marker.pressed.connect(_select_placement_mount.bind(i))
+		placement_mount_root.add_child(marker)
+		placement_mount_buttons.append(marker)
+
+func _select_placement_mount(index: int) -> void:
+	# Fittings occupy consecutive mounts; the next empty mount accepts a new part.
+	placement_mount = index
+	placement_mount_editing = true
+	_select_placement_section(0)
+	_sync_placement_parts()
+
+func _move_selected_mount(direction: int) -> void:
+	var target := placement_mount+direction
+	if placement_mount >= build_parts.size() or target < 0 or target >= build_parts.size():
+		return
+	var part: Variant = build_parts[placement_mount]
+	build_parts[placement_mount] = build_parts[target]
+	build_parts[target] = part
+	placement_mount = target
+	placement_mount_editing = false
+	_sync_placement_parts()
+
+func _update_placement_mount_markers() -> void:
+	if not is_instance_valid(placement_mount_root):
+		return
+	var active := placement_custom and placement_section == 0 and is_instance_valid(placement_model)
+	placement_mount_root.visible = active
+	if not active:
+		return
+	var mounts := [Vector3(0,0.52,0.65),Vector3(0,0.52,-0.65),Vector3(0.81,0.52,0)]
+	var viewport_size := get_viewport().get_visible_rect().size
+	for i in range(placement_mount_buttons.size()):
+		var marker := placement_mount_buttons[i]
+		var point: Vector3 = placement_model.to_global(mounts[i])
+		var screen := camera.unproject_position(point)
+		var available := i <= build_parts.size()
+		var in_view := not camera.is_position_behind(point) and screen.x > 20 and screen.x < viewport_size.x-20
+		in_view = in_view and screen.y > 45 and screen.y < viewport_size.y*(0.34 if portrait else 0.75)
+		marker.visible = available and in_view
+		marker.position = screen-Vector2(19,19)
 
 func _placement_drawer_bottom() -> float:
 	var footer_height := maxf(195.0 if portrait else 130.0,build_ui.get_combined_minimum_size().y)
@@ -10532,6 +10645,15 @@ func _draw_placement() -> void:
 	placement_model.rotation.y = float(build_rotation)*PI/2.0
 
 func _end_placement(note: String = "Placement cancelled.") -> void:
+	if is_instance_valid(placement_mount_root):
+		placement_mount_root.hide()
+		placement_mount_root.queue_free()
+	placement_mount_root = null
+	placement_mount_buttons.clear()
+	placement_mount_caption = null
+	placement_mount_help = null
+	placement_mount_left = null
+	placement_mount_right = null
 	yard_layout_draft.clear()
 	yard_layout_ghosts.clear()
 	yard_markers_root.show()
