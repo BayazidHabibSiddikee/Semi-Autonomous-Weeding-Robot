@@ -4675,7 +4675,7 @@ func _fill_simple_product() -> void:
 			quantity.add_child(adjust)
 	var make := _button("Make product")
 	make.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	if career.blend_jobs.size() >= 3:
+	if career.workshop_job_count(blend_workshop_slot) >= 3:
 		make.text = "Collect a batch"
 		make.pressed.connect(func() -> void:
 			blend_batches_open = true
@@ -4866,7 +4866,7 @@ func _fill_blend_workshop() -> void:
 	)
 	batches.visible = not career.blend_jobs.is_empty() or not career.blend_lots.is_empty()
 	navigation.add_child(batches)
-	if not career.blend_repeat.is_empty():
+	if not career.blend_repeat_for(blend_workshop_slot).is_empty():
 		var repeat_status := _button("Repeat on")
 		repeat_status.pressed.connect(func() -> void:
 			blend_library_open = true
@@ -5137,7 +5137,7 @@ func _fill_blend_workshop() -> void:
 					)
 					quantity.add_child(adjust)
 		make.disabled = run_limit < 1
-		if career.blend_jobs.size() >= 3:
+		if career.workshop_job_count(blend_workshop_slot) >= 3:
 			make.text = "Queue full · collect a batch"
 		elif quote.is_empty() or not bool(quote.get("available",false)):
 			make.text = "Adjust ingredients"
@@ -5152,7 +5152,7 @@ func _fill_blend_workshop() -> void:
 				market.pressed.connect(_open_market_for_blend)
 				overlay_body.add_child(market)
 		var next_crop := _next_blend_crop()
-		if career.blend_jobs.size() >= 3:
+		if career.workshop_job_count(blend_workshop_slot) >= 3:
 			make.disabled = false
 			make.pressed.connect(func() -> void:
 				blend_batches_open = true
@@ -5264,13 +5264,13 @@ func _fill_blend_workshop() -> void:
 		overlay_body.add_child(save)
 		if blend_design_open:
 			var repeat := _button("Start repeat · %d coins/batch" % int(quote.get("fee",0)))
-			repeat.disabled = quote.is_empty() or not career.blend_repeat.is_empty()
+			repeat.disabled = quote.is_empty() or not career.blend_repeat_for(blend_workshop_slot).is_empty()
 			repeat.tooltip_text = "Save this recipe and make it repeatedly while crops and coins are available. Finished batches go to storage."
 			repeat.pressed.connect(func() -> void:
 				blend_notice = career.enable_draft_blend_repeat(blend_draft_name,blend_draft_mix,blend_draft_pack,blend_draft_label,blend_draft_process,blend_workshop_slot)
 				career.save_game()
 				_refresh(blend_notice)
-				if not career.blend_repeat.is_empty():
+				if not career.blend_repeat_for(blend_workshop_slot).is_empty():
 					blend_batches_open = true
 				_fill_blend_workshop()
 			)
@@ -5578,12 +5578,13 @@ func _collect_blend(index: int, sell_now: bool) -> void:
 	_fill_blend_workshop()
 
 func _add_blend_repeat_status() -> void:
-	if career.blend_repeat.is_empty():
+	var order := career.blend_repeat_for(blend_workshop_slot)
+	if order.is_empty():
 		return
-	overlay_body.add_child(_catalog_label("Repeat · %s · %s" % [career.blend_repeat.name,career.blend_repeat_status()]))
+	overlay_body.add_child(_catalog_label("Repeat · %s · %s" % [order.name,career.blend_repeat_status(blend_workshop_slot)]))
 	var stop := _button("Stop repeat")
 	stop.pressed.connect(func() -> void:
-		blend_notice = career.stop_blend_repeat()
+		blend_notice = career.stop_blend_repeat(blend_workshop_slot)
 		career.save_game()
 		_fill_blend_workshop()
 	)
@@ -5722,7 +5723,7 @@ func _fill_blend_library() -> void:
 		contents.add_child(extra)
 		var repeat := _button("Produce · %d coins" % int(quote.get("fee",0)))
 		repeat.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		repeat.disabled = quote.is_empty() or not bool(quote.get("available",false)) or career.coins < int(quote.get("fee",0)) or career.blend_jobs.size() >= 3
+		repeat.disabled = quote.is_empty() or not bool(quote.get("available",false)) or career.coins < int(quote.get("fee",0)) or career.workshop_job_count(blend_workshop_slot) >= 3
 		repeat.tooltip_text = "Queue this saved recipe using available crops."
 		repeat.pressed.connect(func() -> void:
 			blend_notice = career.make_blend(str(recipe.name),recipe.mix,pack,str(recipe.get("label","forest")),false,true,process,blend_workshop_slot)
@@ -5769,7 +5770,7 @@ func _fill_blend_library() -> void:
 		variant.pressed.connect(_open_product_variant.bind(recipe))
 		extra.add_child(variant)
 		var repeat_order := _button("Repeat · %d coins/batch" % int(quote.get("fee",0)))
-		repeat_order.disabled = not career.blend_repeat.is_empty() or not career.has_building("workshop")
+		repeat_order.disabled = not career.blend_repeat_for(blend_workshop_slot).is_empty() or not career.has_building("workshop")
 		repeat_order.tooltip_text = "Make this recipe repeatedly using available crops and coins. Batches go to storage."
 		repeat_order.pressed.connect(func() -> void:
 			blend_notice = career.enable_blend_repeat(index,blend_workshop_slot)
@@ -7006,7 +7007,7 @@ func _product_hud_action() -> String:
 		return ""
 	if career.ready_blend_batches() > 0 or not career.blend_lots.is_empty():
 		return "batches"
-	if career.blend_jobs.size() >= 3:
+	if career.workshop_job_count(_selected_production_slot()) >= 3:
 		return ""
 	# Two crates can be blended, or milled if they are the same crop.
 	for first in range(Career.CROP_NAMES.size()):
@@ -7038,7 +7039,7 @@ func _workshop_repeat_available() -> bool:
 	var index := career.slot_building(selected_building_slot) if selected_building_slot >= 0 else -1
 	if index < 0 or str(career.buildings[index].kind) != "workshop" or int(career.buildings[index].get("days_left",0)) > 0 or int(career.buildings[index].level) < 1:
 		return false
-	if career.blend_jobs.size() >= 3 or career.ready_blend_batches() > 0:
+	if career.workshop_job_count(_selected_production_slot()) >= 3:
 		return false
 	return _available_saved_product() >= 0
 
@@ -7094,7 +7095,7 @@ func _repeat_workshop_product() -> void:
 		info.add_child(_catalog_label(", ".join(ingredients) + " · " + str(product.process).capitalize()))
 		info.add_child(_catalog_label("Fee: %d · %ds · Est. sale: %d coins" % [int(quote.fee),int(quote.seconds),int(quote.sale.net)]))
 		var make := _button("Queue · %d coins" % int(quote.fee))
-		make.disabled = not bool(quote.available) or career.coins < int(quote.fee) or career.blend_jobs.size() >= 3
+		make.disabled = not bool(quote.available) or career.coins < int(quote.fee) or career.workshop_job_count(_selected_production_slot()) >= 3
 		if not bool(quote.available):
 			info.add_child(_catalog_label("Harvest more ingredients first."))
 		elif career.coins < int(quote.fee):
@@ -7537,12 +7538,13 @@ func _update_hud(note: String = "") -> void:
 						message.text = "%d recipes ready to repeat." % available.size()
 				elif batches > 0 and _next_workshop_seconds() > 0:
 					message.text = "Next batch finishes in %ds." % _next_workshop_seconds()
-				if finished == 0 and (not career.blend_repeat.is_empty() or not career.product_showcase.is_empty()):
-					workshop_create_quick.text = "Repeat on" if not career.blend_repeat.is_empty() else "Auto repeat"
+				var repeat := career.blend_repeat_for(selected_building_slot)
+				if finished == 0 and (not repeat.is_empty() or not career.product_showcase.is_empty()):
+					workshop_create_quick.text = "Repeat on" if not repeat.is_empty() else "Auto repeat"
 					workshop_create_quick.tooltip_text = "Manage automatic production of a saved product"
 					workshop_create_quick.show()
-					if not career.blend_repeat.is_empty():
-						message.text = "%s · %s" % [str(career.blend_repeat.name),career.blend_repeat_status()]
+					if not repeat.is_empty():
+						message.text = "%s · %s" % [str(repeat.name),career.blend_repeat_status(selected_building_slot)]
 				building_manage_button.visible = true
 			else:
 				if pending:
@@ -9908,11 +9910,13 @@ func _open_workshop_batches() -> void:
 func _open_workshop_repeat() -> void:
 	if not career.has_building("workshop") or not _open_panel("Repeat production"):
 		return
-	if not career.blend_repeat.is_empty():
-		overlay_body.add_child(_catalog_label("%s · %s" % [str(career.blend_repeat.name),career.blend_repeat_status()]))
+	var slot := _selected_production_slot()
+	var order := career.blend_repeat_for(slot)
+	if not order.is_empty():
+		overlay_body.add_child(_catalog_label("%s · %s" % [str(order.name),career.blend_repeat_status(slot)]))
 		var stop := _button("Stop repeat")
 		stop.pressed.connect(func() -> void:
-			var note: String = career.stop_blend_repeat()
+			var note: String = career.stop_blend_repeat(slot)
 			career.save_game()
 			_close_workshop()
 			_refresh(note)
@@ -9943,7 +9947,7 @@ func _open_workshop_repeat() -> void:
 		var start := _button("Start repeat · %d coins/batch" % int(quote.fee))
 		start.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		start.pressed.connect(func() -> void:
-			var note: String = career.enable_showcase_repeat(index)
+			var note: String = career.enable_showcase_repeat(index,slot)
 			career.save_game()
 			_close_workshop()
 			_refresh(note)
@@ -16727,7 +16731,7 @@ func _fill_studio_landing() -> void:
 			if studio_more and built and career.first_blend_started:
 				var quote: Dictionary = career.blend_quote(career.blend_mix,career.blend_pack,career.blend_process)
 				var repeat := _button("Repeat %s" % career.blend_name)
-				repeat.disabled = quote.is_empty() or not bool(quote.get("available",false)) or career.coins < int(quote.get("fee",0)) or career.blend_jobs.size() >= 3
+				repeat.disabled = quote.is_empty() or not bool(quote.get("available",false)) or career.coins < int(quote.get("fee",0)) or career.workshop_job_count() >= 3
 				if not quote.is_empty():
 					repeat.text += " · %d coins" % int(quote.fee)
 				repeat.tooltip_text = "Queue the last product with its saved name and packaging."
