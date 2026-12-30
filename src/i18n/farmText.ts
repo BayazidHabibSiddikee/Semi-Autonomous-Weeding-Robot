@@ -2,6 +2,8 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Expansion forecast':'জমি বাড়ানোর হিসাব','Total area':'মোট জমি','Daily upkeep':'দৈনিক খরচ',
+  'Monthly extra':'মাসিক অতিরিক্ত খরচ','sales tax':'বিক্রয় কর',
   'Show next action':'পরের কাজ দেখুন',
   'Level rewards':'স্তরের পুরস্কার','Farm level':'খামারের স্তর','New crop':'নতুন ফসল','Open plot':'জমি খুলুন',
   'Water all planted plots':'সব রোপণ করা জমিতে পানি দিন','Harvest all ripe plots':'সব পাকা ফসল তুলুন',

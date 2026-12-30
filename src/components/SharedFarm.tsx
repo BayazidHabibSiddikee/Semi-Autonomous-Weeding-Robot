@@ -34,6 +34,7 @@ import { BUILD_MODULES, recentBuildDesigns, type BuildPlan } from '../game/build
 import YardDesignShelf from './YardDesignShelf';
 import FarmMarket from './FarmMarket';
 import FarmPath from './FarmPath';
+import PlotExpansionPreview from './PlotExpansionPreview';
 import FarmDock from './FarmDock';
 import FarmStudio from './FarmStudio';
 import { firstProductStage, readyProductIdea } from '../game/productJourney';
@@ -1396,10 +1397,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             <button className={button} onClick={()=>beginPlacement({kind:unlocked,paint:'original',modules:[],rotation:0})}>
               {ft('Preview')} · {BUILDINGS[unlocked].cost} {ft('coins')}</button>
           </div>}
-          {canOpen && <button className={primary} disabled={save.conflict || !save.available || c.coins<PLOT_COSTS[plot]}
-            onClick={()=>act({type:'expand',index:plot})}>
-            {ft('Open plot')} {plot+1} · {PLOT_COSTS[plot]} {ft('coins')}
-          </button>}
+          {canOpen && <><PlotExpansionPreview career={view} index={plot}/>
+            <button className={primary} disabled={save.conflict || !save.available || c.coins<PLOT_COSTS[plot]}
+              onClick={()=>act({type:'expand',index:plot})}>
+              {ft('Open plot')} {plot+1} · {PLOT_COSTS[plot]} {ft('coins')}
+            </button></>}
         </section>;
       })()}
       {legacyAvailable && !save.snapshot && !save.pending && <section className={panel}>
@@ -1922,12 +1924,15 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         {guidePrimary && <button className="mt-1 text-xs font-bold text-[#536444] underline" onClick={()=>setSheet('guide')}>
           {ft(`Farm guide · ${guide+1}/${GUIDE_STEPS.length}`)}
         </button>}
+        {guidePrimary && guideAction?.type==='expand' && <div className="mt-2"><PlotExpansionPreview career={view} index={guideAction.index}/></div>}
+        {!guidePrimary && action.type==='expand' && <div className="mt-2"><PlotExpansionPreview career={view} index={action.index}/></div>}
         {showInvestment && expansionReady && !guidePrimary && !manualPlot && !readyLevel && <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl bg-[#e0e8c8] p-2">
           <div className="min-w-0 flex-1 text-sm"><strong className="block">{ft('More land is available')}</strong>
             <span>{ft('Open the next plot')} · {PLOT_COSTS[nextLocked]} {ft('coins')}</span></div>
           <button className={button} disabled={save.conflict || !save.available}
             onClick={()=>act({type:'expand',index:nextLocked})}>{ft('Expand farm')}</button>
           <button className="px-2 py-2 text-sm font-bold underline" onClick={()=>setShowInvestment(false)}>{ft('Later')}</button>
+          <div className="w-full"><PlotExpansionPreview career={view} index={nextLocked}/></div>
         </div>}
         {state==='watered' && !guidePrimary && !marketAction && !tendPrimary && <p className="mt-1 text-sm">
           {ft(CROPS[c.plot_crops[selected]])} · {ft(`${c.growth_left[selected]} days to harvest`)}

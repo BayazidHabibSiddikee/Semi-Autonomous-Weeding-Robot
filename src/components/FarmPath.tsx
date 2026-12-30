@@ -1,5 +1,6 @@
 import { BUILDINGS, CAREER_STEPS, careerStep, level, LEVELS, landUnits, PLOT_COSTS, PLOT_LEVELS, seedQuote, upkeep, type BuildingKind, type FarmCareer } from '../game/sharedFarm';
 import BuildingArt from './BuildingArt';
+import PlotExpansionPreview from './PlotExpansionPreview';
 import { useFarmText } from '../i18n/farmText';
 import { firstProductStage } from '../game/productJourney';
 
@@ -88,6 +89,7 @@ export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onDay,
     {next>=0 && <div className="rounded-xl bg-[#e0e8c8] p-3">
       <p className="font-black">Next plot · {PLOT_COSTS[next]} coins</p>
       <p className="text-sm">{rank<PLOT_LEVELS[next]?`Reach level ${PLOT_LEVELS[next]}.`:career.sales<1?'Sell a crop first.':career.coins<PLOT_COSTS[next]?'Earn more coins to open this plot.':'Ready to expand.'}</p>
+      <div className="mt-2"><PlotExpansionPreview career={career} index={next}/></div>
       <button className={btn+' mt-2'} onClick={()=>onPlot(next)}>Show plot</button>
     </div>}
     {readyBuilding && <div className="flex items-center gap-3 rounded-xl bg-[#e0e8c8] p-3">

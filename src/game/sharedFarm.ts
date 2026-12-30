@@ -256,6 +256,17 @@ export function farmExpenses(c:FarmCareer) {
   return {today:upkeep(c),daily,monthly,
     nextMonthly:Math.ceil(c.day/30)*30===c.day ? c.day : Math.ceil(c.day/30)*30,tax:rate.tax};
 }
+/** Quote the next plot using the same expense rules applied when the day advances. */
+export function plotExpansionQuote(c:FarmCareer,index:number) {
+  if(!Number.isInteger(index) || index<0 || index>=c.plots.length || c.plots[index]!=='locked' || c.plots.indexOf('locked')!==index) return null;
+  const plots=[...c.plots];plots[index]='empty';
+  const before=farmExpenses(c), after=farmExpenses({...c,plots});
+  return {index,cost:PLOT_COSTS[index],requiredLevel:PLOT_LEVELS[index],
+    area:rules.yield_units[index]*.25,totalArea:landUnits({...c,plots})*.25,
+    daily:after.daily,dailyIncrease:after.daily-before.daily,
+    monthly:after.monthly,monthlyIncrease:after.monthly-before.monthly,tax:after.tax,
+    available:c.sales>0 && level(c)>=PLOT_LEVELS[index] && c.coins>=PLOT_COSTS[index]};
+}
 export function sale(c: FarmCareer) {
   const zone = REGIONS.indexOf(c.region), rate = rules.regions[zone];
   let remaining = c.crates, gross = 0;
