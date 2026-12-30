@@ -10399,9 +10399,9 @@ func _update_tray_build_preview(reveal: bool = false) -> void:
 	if reveal and is_instance_valid(camera):
 		var screen := camera.unproject_position(_yard_world(point))
 		var size := get_viewport().get_visible_rect().size
-		var preview_limit := 0.35 if tray_design_open else 0.60
+		var preview_limit := 0.35 if tray_design_open else 0.52
 		if screen.x < size.x*0.12 or screen.x > size.x*0.88 or screen.y < 110 or screen.y > size.y*preview_limit:
-			var under: Variant = _ground_at(Vector2(size.x*0.5,size.y*(0.24 if tray_design_open else 0.38)))
+			var under: Variant = _ground_at(Vector2(size.x*0.5,size.y*(0.24 if tray_design_open else 0.32)))
 			if under is Vector3:
 				_move_farm_focus(_yard_world(point)-Vector3(under))
 
@@ -10490,7 +10490,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	if available.is_empty():
 		return
 	if is_instance_valid(build_tray_panel):
-		var base_height := (680 if tray_look_open else 590) if tray_design_open else (265 if available.size() == 1 else 355)
+		var base_height := (680 if tray_look_open else 590) if tray_design_open else (320 if available.size() == 1 else 410)
 		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
 	if not tray_build_choice in available:
 		tray_build_choice = available[0]
@@ -10572,6 +10572,22 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 			_fill_mobile_build_choices.call_deferred(content)
 		)
 		position_row.add_child(suggest)
+	# Offer a useful fitted design directly on the placement card. Players can
+	# still choose individual parts in Customize.
+	if not tray_design_open:
+		var setups := HBoxContainer.new()
+		setups.add_theme_constant_override("separation",6)
+		content.add_child(setups)
+		for setup in _building_setups(kind).slice(0,2):
+			var parts: Array = setup.parts
+			var option := _button("%s · %d" % [str(setup.name),career.building_quote(kind,parts)])
+			_compact_button(option)
+			option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			option.tooltip_text = career.building_design_impact(kind,parts)
+			if _same_build_fittings(tray_fittings,parts):
+				option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+			option.pressed.connect(_apply_tray_setup.bind(kind,parts,content))
+			setups.add_child(option)
 	if tray_design_open:
 		# Start with a useful configuration, then let players change individual parts.
 		var presets := HBoxContainer.new()
