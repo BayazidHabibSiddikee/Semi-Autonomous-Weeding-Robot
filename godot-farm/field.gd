@@ -449,7 +449,6 @@ var drive_for_contract := false
 var quick_options := false
 var machine_panel := ""
 var quick_edit_options := false
-var guided_part_choices_open := false
 var guided_stats_open := false
 var guided_slots: Array[Vector2i] = []
 var guided_index := 0
@@ -12522,7 +12521,6 @@ func _open_workshop(show_landing: bool = true, start_hand_build: bool = false) -
 	quick_options = false
 	machine_panel = ""
 	quick_edit_options = false
-	guided_part_choices_open = false
 	guided_stats_open = false
 	quick_notice = ""
 	program_editing = false
@@ -14254,7 +14252,6 @@ func _begin_rover_assembly() -> void:
 		return
 	quick_hub = false
 	quick_kit_options = false
-	guided_part_choices_open = false
 	guided_index = 0
 	_fill_workshop()
 
@@ -14812,7 +14809,6 @@ func _attach_guided_part(index: int) -> void:
 	guided_index = 0
 	guided_category = ""
 	guided_position_options = false
-	guided_part_choices_open = false
 	guided_stats_open = false
 	quick_edit_options = false
 	_fill_workshop()
@@ -14869,6 +14865,11 @@ func _add_kit_part_choices(parent: Container, category: String) -> void:
 
 ## Use the same rendered parts as the 3D preview so choices are recognizable.
 func _add_part_choices(category: String) -> void:
+	var descriptions := {
+		"frame":["Light · lower carrying capacity", "Strong · higher carrying capacity"],
+		"drive":["Small · light and compact", "Wide · more grip and torque", "Low drag · less resistance, less grip"],
+		"sensor":["Camera · reads crop color", "Lidar · longer range in rain"],
+		"tool":["Nozzle · waters crops", "Claw · collects ripe crops", "Hopper · plants seeds"]}
 	var choices := GridContainer.new()
 	choices.columns = Career.PARTS[category].size()
 	choices.add_theme_constant_override("h_separation",6)
@@ -14900,13 +14901,13 @@ func _add_part_choices(category: String) -> void:
 			else:
 				quick_part_choices[category] = choice
 			guided_index = 0
-			guided_part_choices_open = false
 			_fill_workshop()
 		)
 		_picture_selects(picture,option)
 		card.add_child(option)
 		var price := Label.new()
-		price.text = "%d coins%s" % [int(spec.cost)," each" if category == "drive" else ""]
+		price.text = "%s\n%d coins%s" % [descriptions[category][choice],int(spec.cost)," each" if category == "drive" else ""]
+		price.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		price.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		price.add_theme_font_size_override("font_size",14)
 		price.add_theme_color_override("font_color",Color("#36503c"))
@@ -15007,27 +15008,7 @@ func _fill_quick_builder() -> void:
 		workshop_controls.add_child(stats_button)
 		return
 	else:
-		var descriptions := {
-			"frame":["Light frame · lower carrying capacity", "Strong frame · higher carrying capacity"],
-			"drive":["Small wheels · light and compact", "Wide wheels · more grip and torque", "Low drag wheels · less resistance, less grip"],
-			"sensor":["Camera · reads crop color", "Lidar · longer range in rain"],
-			"tool":["Nozzle · waters crops", "Claw · collects ripe crops", "Hopper · plants seeds"]}
-		var selected: Dictionary = Career.PARTS[category][part_choice]
-		var selector := HBoxContainer.new()
-		workshop_controls.add_child(selector)
-		var current := _catalog_label("Selected · %s" % str(selected.name))
-		current.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		selector.add_child(current)
-		var change := _button("Done" if guided_part_choices_open else "Change part")
-		_compact_button(change)
-		change.pressed.connect(func() -> void:
-			guided_part_choices_open = not guided_part_choices_open
-			_fill_workshop()
-		)
-		selector.add_child(change)
-		workshop_controls.add_child(_catalog_label(str(descriptions[category][part_choice])))
-		if guided_part_choices_open:
-			_add_part_choices(category)
+		_add_part_choices(category)
 		var cost: int = Career.PARTS[part_category][part_choice].cost
 		if not guided_slots.is_empty():
 			var slot: Vector2i = guided_slots[guided_index]
