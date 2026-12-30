@@ -4,6 +4,7 @@ import { BLOCK_NAMES, BLOCKS, cleanBlocks, previewRun, validBlocks, type Block, 
 import { designVerified, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 import { useFarmText } from '../i18n/farmText';
 import RoverJobIcon from './RoverJobIcon';
+import RoverPreview, { RoverTrackPreview } from './RoverPreview';
 
 const btn='min-h-11 rounded-xl bg-[#e5e9d6] px-3 py-2 font-bold text-[#203829] disabled:opacity-40';
 const primary=btn+' !bg-[#edc45e]';
@@ -50,6 +51,7 @@ function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen
     [next[i],next[to]]=[next[to],next[i]];setJobs(next);
   }
   return <div className="grid gap-3">
+    {!result && <RoverPreview parts={parts}/>}
     <div className="rounded-xl bg-[#e0e8c8] p-3">
       <p className="font-black">{design.name}</p>
       <p className="text-sm">{ft(verified && !motionDirty?(design.verification_method==='bench'?'Functional check passed':'Drive test passed'):dirty?'Changes need a new check':'Ready for a functional check')}</p>
@@ -74,6 +76,17 @@ function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen
         onClick={()=>change([...presets[i].blocks])}>{ft(presets[i].name)}
         <span className="mt-1 block text-xs font-normal">{ft(presets[i].detail)}</span></button>)}
     </div>{preset<0 && <p className="mt-1 text-sm">{ft('Custom behavior')}</p>}</fieldset>
+    {result && <div className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
+      <RoverTrackPreview parts={parts} progress={(result.trace[frame]??0)/4.3}/>
+      <p role="status" className="font-bold">{running?'Preview running…':`${result.distance.toFixed(1)} m · ${result.reason}`}</p>
+      {!running && !checkSaved && <p role="alert" className="text-sm">{ft('The check could not be saved. Try again before deploying.')}</p>}
+      {running && <button className={btn} onClick={()=>{setFrame(result.trace.length-1);setRunning(false);}}>{ft('Skip preview')}</button>}
+      <p className="text-sm">{result.profile.mass} kg · {result.profile.acceleration.toFixed(1)} m/s² estimated · {result.profile.payload}/{result.profile.capacity} kg payload</p>
+      <p className="text-xs">This check estimates motion and sensor detection on a flat track. Use the 3D test to explore terrain and handling.</p>
+      {!running && !result.success && <button className={btn} disabled={disabled || (dirty && !valid)} onClick={()=>{
+        if(!dirty || onSave(design.id,blocks,mode,jobs)) onEdit(design.id,verified || deployed);
+      }}>{ft(dirty?'Save program and edit parts':'Edit rover parts')}</button>}
+    </div>}
     {verified && orderDirty && !motionDirty && <button className={primary} disabled={disabled || running}
       onClick={()=>save()}>{ft('Save job priority')}</button>}
     {(!verified || motionDirty) && <button className={primary} disabled={disabled || !valid || running} onClick={()=>{
@@ -112,23 +125,6 @@ function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen
       :'Daily work is off. You can send this rover manually from the farm.'}</p>
     </div></details>
     {!valid && <p role="status">Drive before Scan, put Work after Scan, and finish with one Stop.</p>}
-    {result && <div className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
-      <svg viewBox="0 0 320 70" className="w-full rounded-lg bg-[#a9c58a]" role="img" aria-label="Estimated rover movement along the test track">
-        <path d="M12 44 H308" stroke="#b69a6e" strokeWidth="24" strokeLinecap="round"/>
-        <circle cx="268" cy="17" r="7" fill="#d97c38"/>
-        <g transform={`translate(${20+Math.min(1,(result.trace[frame]??0)/4.3)*260} 42)`}>
-          <rect x="-12" y="-12" width="24" height="15" rx="4" fill="#596875"/><circle cx="-8" cy="5" r="5" fill="#34443a"/><circle cx="8" cy="5" r="5" fill="#34443a"/>
-        </g>
-      </svg>
-      <p role="status" className="font-bold">{running?'Preview running…':`${result.distance.toFixed(1)} m · ${result.reason}`}</p>
-      {!running && !checkSaved && <p role="alert" className="text-sm">{ft('The check could not be saved. Try again before deploying.')}</p>}
-      {running && <button className={btn} onClick={()=>{setFrame(result.trace.length-1);setRunning(false);}}>{ft('Skip preview')}</button>}
-      <p className="text-sm">{result.profile.mass} kg · {result.profile.acceleration.toFixed(1)} m/s² estimated · {result.profile.payload}/{result.profile.capacity} kg payload</p>
-      <p className="text-xs">This check estimates motion and sensor detection on a flat track. Use the 3D test to explore terrain and handling.</p>
-      {!running && !result.success && <button className={btn} disabled={disabled || (dirty && !valid)} onClick={()=>{
-        if(!dirty || onSave(design.id,blocks,mode,jobs)) onEdit(design.id,verified || deployed);
-      }}>{ft(dirty?'Save program and edit parts':'Edit rover parts')}</button>}
-    </div>}
     <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">More test options</summary>
       <div className="mt-2 grid gap-2">
         <button className={btn} disabled={disabled || !valid || running} onClick={()=>{if(onSave(design.id,blocks,mode,jobs)) onOpen3D();}}>Open 3D drive test</button>

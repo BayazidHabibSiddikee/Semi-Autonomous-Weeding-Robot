@@ -55,6 +55,26 @@ export function PartArt({part}:{part:RoverPart}) {
   </g>;
 }
 
+/** Lightweight view of the actual assembled parts moving along the check track. */
+export function RoverTrackPreview({parts,progress}:{parts:RoverPart[];progress:number}) {
+  const position=24+Math.max(0,Math.min(1,progress))*250;
+  const ordered=[...parts].sort((a,b)=>(a.x+a.z)-(b.x+b.z) ||
+    ['frame','drive','sensor','tool'].indexOf(a.category)-['frame','drive','sensor','tool'].indexOf(b.category));
+  return <svg viewBox="0 0 320 100" className="w-full rounded-lg bg-[#a9c58a]" role="img"
+    aria-label="Estimated movement of the assembled rover along the check track">
+    <path d="M0 55 H320" stroke="#96794f" strokeWidth="35"/>
+    <path d="M0 55 H320" stroke="#bda179" strokeWidth="29"/>
+    <path d="M0 55 H320" stroke="#e2cda2" strokeWidth="1.5" strokeDasharray="6 8"/>
+    <path d="M284 32 V61" stroke="#70563a" strokeWidth="3"/>
+    <path d="M285 32 H303 L299 39 H285Z" fill="#e7b34e" stroke="#70563a"/>
+    <ellipse cx={position} cy="63" rx="21" ry="5" fill="#536c45" opacity=".35"/>
+    <g transform={`translate(${position} 50) scale(.55) translate(-160 -86)`}>
+      {ordered.map(p=>{const [x,y]=project(p.x,p.z,0);return <g key={`${p.category}-${p.x}-${p.z}`}
+        transform={`translate(${x} ${y})`}><PartArt part={p}/></g>;})}
+    </g>
+  </svg>;
+}
+
 export default function RoverPreview({parts,onCell,selectedCell,available,editing=false}:{parts:RoverPart[];
   onCell?:(x:number,z:number)=>void;selectedCell?:{x:number;z:number};available?:(x:number,z:number)=>boolean;editing?:boolean;
 }) {
