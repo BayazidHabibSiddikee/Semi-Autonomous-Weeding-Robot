@@ -2569,9 +2569,8 @@ func _create_yard_palette(parent: Container) -> void:
 		var choice := _button("")
 		choice.add_theme_font_size_override("font_size",17)
 		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		# The priced button builds at the selected spot. The picture opens the
-		# placement preview for players who want to move or customize it.
-		choice.pressed.connect(_place_yard_choice.bind(str(kind)))
+		# Open the same preview from the picture and the priced button.
+		choice.pressed.connect(_preview_yard_choice.bind(str(kind)))
 		picture.mouse_filter = Control.MOUSE_FILTER_STOP
 		picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		picture.tooltip_text = "Tap to preview or drag into the yard"
@@ -2856,7 +2855,7 @@ func _update_yard_palette() -> void:
 		var total: int = career.building_quote(str(kind),starter.modules)
 		choice.text = "%s\n%d coins" % [names[kind],total] if unlocked else "%s\nLv %d" % [names[kind],int(spec.level)]
 		choice.add_theme_stylebox_override("normal",_style(Color("#edc45e") if unlocked and kind == _recommended_building() else Color("#e5e9d6"),12))
-		choice.tooltip_text = "Build at this spot · " + str(spec.effect)
+		choice.tooltip_text = "Preview at this spot · " + str(spec.effect)
 		if not starter.modules.is_empty():
 			choice.tooltip_text += " · Includes " + str(Career.BUILD_MODULES[kind][starter.modules[0]].name)
 		choice.disabled = driving or farm_working or not pending_hint.is_empty() or not unlocked or career.coins < total or career.builders_available() == 0
@@ -2880,10 +2879,6 @@ func _place_yard_plan(plan: Dictionary) -> void:
 	_clear_yard_selection()
 	_refresh(note)
 	_select_building(slot)
-
-func _place_yard_choice(kind: String) -> void:
-	if Career.BUILDINGS.has(kind):
-		_place_yard_plan(_starter_build_plan(kind))
 
 func _preview_yard_choice(kind: String) -> void:
 	if selected_yard_slot < 0 or not Career.BUILDINGS.has(kind) or driving or farm_working:
@@ -6728,7 +6723,7 @@ func _update_hud(note: String = "") -> void:
 			var spec: Dictionary = Career.BUILDINGS[suggestion.kind]
 			var starter := _starter_build_plan(yard_suggested_kind)
 			var total: int = career.building_quote(yard_suggested_kind,starter.modules)
-			action.text = "Build %s · %d" % [spec.name,total]
+			action.text = "Preview %s · %d" % [spec.name,total]
 			message.text = "Suggested here · %s" % str(spec.effect)
 			if not starter.modules.is_empty():
 				message.text += " · Includes " + str(Career.BUILD_MODULES[yard_suggested_kind][starter.modules[0]].name)
@@ -7026,7 +7021,7 @@ func _act(single_plot: bool = false) -> void:
 			else:
 				message.text = "No clear space remains in the yard. Expand the yard or move a building."
 		elif not yard_suggested_kind.is_empty():
-			_place_yard_choice(yard_suggested_kind)
+			_preview_yard_choice(yard_suggested_kind)
 		else:
 			_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point())
 		return
@@ -12552,8 +12547,17 @@ func _confirm_placement(repeat: bool) -> void:
 	if career.coins < career.building_quote(kind,plan.modules):
 		_end_placement(note + " Not enough coins for another copy.")
 		return
-	_end_placement(note)
-	_start_placement(kind,false,-1,slot,plan,point,false,false)
+	# Keep the placement editor and its preview alive for the next copy.
+	# Only the completed site and the position need to change.
+	build_slot = slot
+	build_position = point
+	build_position_history.clear()
+	placement_aligned = false
+	_draw_buildings()
+	_draw_infrastructure()
+	_focus_build_position()
+	_draw_placement()
+	build_hint.text = "Construction started. Place another copy or cancel to return to the farm."
 
 func _find_linked_placement() -> void:
 	if build_kind.is_empty():
