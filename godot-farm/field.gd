@@ -5879,19 +5879,63 @@ func _workshop_repeat_available() -> bool:
 	var index := career.slot_building(selected_building_slot) if selected_building_slot >= 0 else -1
 	if index < 0 or str(career.buildings[index].kind) != "workshop" or int(career.buildings[index].get("days_left",0)) > 0 or int(career.buildings[index].level) < 1:
 		return false
-	if career.product_showcase.is_empty() or career.blend_jobs.size() >= 3 or career.ready_blend_batches() > 0:
+	if career.blend_jobs.size() >= 3 or career.ready_blend_batches() > 0:
 		return false
-	var product: Dictionary = career.product_showcase[0]
-	var quote := career.blend_quote(product.mix,str(product.pack),str(product.process))
-	return not quote.is_empty() and bool(quote.available) and career.coins >= int(quote.fee)
+	return _available_saved_product() >= 0
+
+func _available_saved_product() -> int:
+	for i in range(career.product_showcase.size()):
+		var product: Dictionary = career.product_showcase[i]
+		var quote := career.blend_quote(product.mix,str(product.pack),str(product.process))
+		if not quote.is_empty() and bool(quote.available) and career.coins >= int(quote.fee):
+			return i
+	return -1
 
 func _repeat_workshop_product() -> void:
 	if not _workshop_repeat_available():
 		_update_hud()
 		return
-	var product: Dictionary = career.product_showcase[0]
+	if not _open_panel("Make a saved product"):
+		return
+	overlay_body.add_child(_catalog_label("Choose a product to queue. Crops and processing coins are used when you confirm."))
+	for i in range(career.product_showcase.size()):
+		var product: Dictionary = career.product_showcase[i]
+		var quote := career.blend_quote(product.mix,str(product.pack),str(product.process))
+		if quote.is_empty():
+			continue
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
+		overlay_body.add_child(card)
+		var row := HBoxContainer.new()
+		card.add_child(row)
+		row.add_child(_blend_jar(product.mix,str(product.pack),str(product.label),str(product.name),str(product.process)))
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(info)
+		info.add_child(_catalog_label(str(product.name)))
+		var ingredients: Array[String] = []
+		for crop in range(Career.CROP_NAMES.size()):
+			if int(product.mix[crop]) > 0:
+				ingredients.append("%d %s" % [int(product.mix[crop]),Career.CROP_NAMES[crop]])
+		info.add_child(_catalog_label(", ".join(ingredients) + " · " + str(product.process).capitalize()))
+		info.add_child(_catalog_label("Fee: %d · %ds · Est. sale: %d coins" % [int(quote.fee),int(quote.seconds),int(quote.sale.net)]))
+		var make := _button("Queue · %d coins" % int(quote.fee))
+		make.disabled = not bool(quote.available) or career.coins < int(quote.fee) or career.blend_jobs.size() >= 3
+		if not bool(quote.available):
+			info.add_child(_catalog_label("Harvest more ingredients first."))
+		elif career.coins < int(quote.fee):
+			info.add_child(_catalog_label("Need %d more coins." % (int(quote.fee)-career.coins)))
+		make.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		make.pressed.connect(_queue_saved_product.bind(i))
+		info.add_child(make)
+
+func _queue_saved_product(index: int) -> void:
+	if index < 0 or index >= career.product_showcase.size() or not career.has_building("workshop"):
+		return
+	var product: Dictionary = career.product_showcase[index]
 	var note: String = career.make_blend(str(product.name),product.mix,str(product.pack),str(product.label),false,true,str(product.process))
 	career.save_game()
+	_close_workshop()
 	_refresh(note)
 
 func _update_hud_subject() -> void:
@@ -6220,7 +6264,7 @@ func _update_hud(note: String = "") -> void:
 					building_design_button.tooltip_text = "Keep, collect or sell individual products"
 					message.text = ("%s · Buyer bonus on one batch" % str(buyer.lot.name)) if not buyer.is_empty() else "%d batches · %d tax · %d debt" % [finished,int(sale.tax),int(sale.repayment)]
 				elif batches == 0 and _workshop_repeat_available():
-					var product: Dictionary = career.product_showcase[0]
+					var product: Dictionary = career.product_showcase[_available_saved_product()]
 					var quote := career.blend_quote(product.mix,str(product.pack),str(product.process))
 					building_design_button.text = "Make again · %d" % int(quote.fee)
 					building_design_button.tooltip_text = "Queue %s for %d coins" % [str(product.name),int(quote.fee)]
