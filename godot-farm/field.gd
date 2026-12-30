@@ -375,6 +375,7 @@ var blend_notice := ""
 var blend_footer: VBoxContainer
 var blend_name_custom := false
 var blend_library_open := false
+var blend_grow_plan: Dictionary = {}
 var blend_batches_open := false
 var blend_draft_name := "Farm blend"
 var blend_draft_mix: Array = [1,1,0]
@@ -3008,6 +3009,7 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 	blend_panel_open = true
 	blend_notice = ""
 	blend_library_open = false
+	blend_grow_plan.clear()
 	blend_batches_open = false
 	blend_options_open = false
 	blend_customize_open = false
@@ -3293,6 +3295,9 @@ func _fill_blend_workshop() -> void:
 		blend_footer.visible = career.has_building("workshop") and not blend_library_open and not blend_batches_open and not blend_choices_open
 	blend_job_labels.clear()
 	blend_ready_count = 0
+	if not blend_grow_plan.is_empty():
+		_fill_blend_grow_plan()
+		return
 	if blend_from_studio and not blend_batches_open and (portrait or blend_library_open):
 		var back := _button("‹ Studio")
 		back.pressed.connect(func() -> void:
@@ -3552,6 +3557,11 @@ func _fill_blend_workshop() -> void:
 				details.add_child(switch_process)
 			if not bool(quote.available):
 				overlay_body.add_child(_catalog_label("Harvest more crops or reduce the mix. Delivery crops are reserved."))
+				var grow_plan := _button("Plan ingredient crops")
+				grow_plan.pressed.connect(func() -> void:
+					_open_blend_grow_plan(blend_draft_mix,blend_draft_name)
+				)
+				overlay_body.add_child(grow_plan)
 		if quote.is_empty() or not bool(quote.get("available",false)):
 			var available_mix := career.suggest_blend_mix(blend_draft_pack,blend_draft_process,false)
 			if not available_mix.is_empty():
@@ -4042,6 +4052,12 @@ func _fill_blend_library() -> void:
 			_fill_blend_workshop()
 		)
 		row.add_child(repeat)
+		if not bool(quote.get("available",false)):
+			var grow := _button("Plan crops")
+			grow.pressed.connect(func() -> void:
+				_open_blend_grow_plan(recipe.mix,str(recipe.name))
+			)
+			row.add_child(grow)
 		var use := _button("Edit")
 		use.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		use.pressed.connect(func() -> void:
@@ -4088,6 +4104,61 @@ func _fill_blend_library() -> void:
 			confirm.popup_centered()
 		)
 		extra.add_child(remove)
+
+
+## Connect a product recipe to empty plots without spending or replacing plans.
+func _open_blend_grow_plan(mix: Array, title: String) -> void:
+	blend_grow_plan = {"mix":mix.duplicate(),"name":title}
+	_fill_blend_workshop()
+
+func _fill_blend_grow_plan() -> void:
+	var mix: Array = blend_grow_plan.mix
+	var plan: Dictionary = career.blend_grow_plan(mix)
+	var back := _button("‹ Back to product")
+	back.pressed.connect(func() -> void:
+		blend_grow_plan.clear()
+		_fill_blend_workshop()
+	)
+	overlay_body.add_child(back)
+	var heading_label := Label.new()
+	heading_label.text = "Grow for %s" % str(blend_grow_plan.name)
+	heading_label.add_theme_font_size_override("font_size",22)
+	heading_label.add_theme_color_override("font_color",Color("#203829"))
+	heading_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	overlay_body.add_child(heading_label)
+	overlay_body.add_child(_catalog_label("Existing harvest and growing crops count toward this plan. Seed choices are free to set; planting costs coins."))
+	if plan.is_empty():
+		return
+	for assignment in plan.assignments:
+		overlay_body.add_child(_catalog_label("Plot %d · %s · ~%d crates · %d seed coins" % [
+			int(assignment.plot)+1,Career.CROP_NAMES[int(assignment.crop)],assignment.yield,assignment.cost]))
+	for crop in range(Career.CROP_NAMES.size()):
+		var missing := int(plan.missing[crop])
+		if missing > 0:
+			var reason := "Unlock at level %d" % int(career.crop_rule(crop).level) if career.level() < int(career.crop_rule(crop).level) else "Need more free land"
+			overlay_body.add_child(_catalog_label("%s · %d crates still missing · %s" % [Career.CROP_NAMES[crop],missing,reason]))
+	if plan.assignments.is_empty():
+		overlay_body.add_child(_catalog_label("No new plots can be planned right now. Harvest growing crops or open more land."))
+		return
+	var apply := _button("Set seeds on %d plots · %d coins when planted" % [plan.assignments.size(),plan.cost])
+	apply.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	apply.pressed.connect(func() -> void:
+		var updated: Dictionary = career.apply_blend_grow_plan(mix)
+		if updated.is_empty() or updated.assignments.is_empty():
+			_fill_blend_workshop()
+			return
+		var first := int(updated.assignments[0].plot)
+		career.save_game()
+		blend_grow_plan.clear()
+		_close_workshop()
+		_select_plot(first)
+		_begin_plot_group()
+		plot_group.clear()
+		for assignment in updated.assignments:
+			plot_group.append(int(assignment.plot))
+		_refresh("Product plots selected. Review the seed cost before planting.")
+	)
+	overlay_body.add_child(apply)
 
 
 func _blend_draft_units() -> int:

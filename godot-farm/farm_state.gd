@@ -965,6 +965,61 @@ func blend_available(crop: int) -> int:
 		stock -= mini(stock,int(crop_delivery.units))
 	return stock
 
+## Plan a recipe's missing ingredients without buying seeds or changing plots.
+## Existing crops and explicit seed plans count toward the target.
+func blend_grow_plan(mix: Array) -> Dictionary:
+	if clean_blend_mix(mix) != mix:
+		return {}
+	var needed: Array[int] = []
+	for crop in range(CROP_NAMES.size()):
+		needed.append(maxi(0,int(mix[crop])-blend_available(crop)))
+	var available_plots: Array[int] = []
+	for index in range(plots.size()):
+		var state := str(plots[index])
+		if state in ["planted","watered","ripe"]:
+			var crop := int(plot_crops[index])
+			needed[crop] = maxi(0,needed[crop]-harvest_amount(index))
+		elif state == "empty":
+			if plot_seed_choices.has(str(index)):
+				var crop := crop_for_plot(index)
+				needed[crop] = maxi(0,needed[crop]-harvest_amount(index))
+			else:
+				available_plots.append(index)
+	var assignments: Array[Dictionary] = []
+	var cost := 0
+	for crop in range(CROP_NAMES.size()):
+		if level() < int(crop_rule(crop).level):
+			continue
+		while needed[crop] > 0 and not available_plots.is_empty():
+			var best := -1
+			var best_score := INF
+			for index in available_plots:
+				var yield_count := harvest_amount(index)
+				# Prefer a small plot that covers the deficit; otherwise take
+				# the largest available yield to reduce the number of plots.
+				var score := float(yield_count-needed[crop]) if yield_count >= needed[crop] else 100000.0-float(yield_count)
+				if score < best_score:
+					best_score = score
+					best = index
+			if best < 0:
+				break
+			var amount := harvest_amount(best)
+			var seed_coins := int(crop_rule(crop).seed)*plot_yield(best)
+			assignments.append({"plot":best,"crop":crop,"yield":amount,"cost":seed_coins})
+			cost += seed_coins
+			needed[crop] = maxi(0,needed[crop]-amount)
+			available_plots.erase(best)
+	return {"assignments":assignments,"missing":needed,"cost":cost}
+
+## Commit only seed choices. Planting still charges the normal seed price.
+func apply_blend_grow_plan(mix: Array) -> Dictionary:
+	var plan := blend_grow_plan(mix)
+	if plan.is_empty():
+		return {}
+	for assignment in plan.assignments:
+		set_plot_seed(int(assignment.plot),int(assignment.crop))
+	return plan
+
 ## Compare every available recipe with selling the same crops directly.
 func suggest_blend_mix(pack: String = "standard", process: String = "fresh", require_affordable: bool = true) -> Array:
 	var best: Array = []
