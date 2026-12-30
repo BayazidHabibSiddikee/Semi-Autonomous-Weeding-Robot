@@ -5087,10 +5087,16 @@ func _update_hud(note: String = "") -> void:
 				"blend":"Make product","seeds":"Choose seeds","rover":"Rover studio","project":"View workshop","field":"Find farm work","batches":"Product batches"}
 			lesson_button.text = str(labels.get(str(goal.action),"Next goal"))
 			lesson_button.tooltip_text = str(goal.detail)
-		# On phones, goals and rewards live in More or the level button.
-		# Keep the plot card focused on the work and its primary action.
+		# On phones, expose only the next meaningful career destination. Routine
+		# plot work stays on the main action, and the map stays visible.
 		if portrait:
-			lesson_button.hide()
+			var destination := _next_farm_goal()
+			var action_id := str(destination.action)
+			var useful := reward_ready or _offer_first_blend() or needs_shortcut or action_id in ["workshop","blend","rover","project","batches"]
+			lesson_button.visible = useful and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not driving and not farm_working and not layout_editing and not overview_active and pending_hint.is_empty()
+			if lesson_button.visible and not reward_ready and not show_lesson and not _offer_first_blend():
+				var short_labels := {"workshop":"Workshop","blend":"Product","rover":"Rover","project":"Project","batches":"Batches"}
+				lesson_button.text = str(short_labels.get(action_id,"Next"))
 	if show_lesson and career.lesson_step >= 6:
 		workshop.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	else:
