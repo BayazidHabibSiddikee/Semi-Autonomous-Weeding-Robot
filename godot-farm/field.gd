@@ -359,6 +359,7 @@ var quick_move_index := 0
 var quick_remove_index := 0
 var quick_notice := ""
 var quick_rover_picker := false
+var rover_picker_scroll := 0
 var blueprint_panel := false
 var blueprint_text := ""
 var blueprint_candidate: Dictionary = {}
@@ -10616,6 +10617,9 @@ func _render_workshop() -> void:
 		if quick_contracts:
 			_fill_buyer_contracts()
 			return
+		if quick_rover_picker:
+			_fill_quick_rover_picker()
+			return
 		if quick_hub:
 			_fill_machine_hub()
 			return
@@ -10846,6 +10850,26 @@ func _fill_studio_landing() -> void:
 		var action_button := _button("Make crop products" if kind == "crop" else "Design a rover")
 		action_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		info.add_child(action_button)
+		if kind == "crop" and career.has_building("workshop") and not career.blend_recipes.is_empty():
+			var products := _button("My crop products · %d" % career.blend_recipes.size())
+			products.pressed.connect(func() -> void:
+				_close_workshop()
+				_open_blend_workshop(true)
+				if blend_panel_open:
+					blend_library_open = true
+					_fill_blend_workshop()
+			)
+			info.add_child(products)
+		elif kind == "rover" and not career.assembly.is_empty():
+			var rovers := _button("My rovers · %d" % career.designs.size())
+			rovers.pressed.connect(func() -> void:
+				studio_landing = false
+				rover_from_studio = true
+				quick_rover_picker = true
+				rover_picker_scroll = 0
+				_fill_workshop()
+			)
+			info.add_child(rovers)
 		if kind == "crop":
 			var built := career.has_building("workshop")
 			var pending_slot := -1
@@ -11161,7 +11185,7 @@ func _fill_machine_hub() -> void:
 	var contracts := _button("Buyer jobs")
 	contracts.pressed.connect(_open_buyer_contracts)
 	secondary.add_child(contracts)
-	var library := _button("My products")
+	var library := _button("My rovers")
 	library.pressed.connect(func() -> void:
 		quick_rover_picker = true
 		_fill_workshop()
@@ -12206,6 +12230,31 @@ func _fill_blueprints() -> void:
 	)
 	workshop_controls.add_child(back)
 
+## Summarize a design without selecting it or changing the farm copy.
+func _rover_picker_summary(design: Dictionary) -> Dictionary:
+	var id := int(design.id)
+	var parts: Array = career.assembly if id == career.active_design_id else design.assembly
+	var blocks: Array = career.program if id == career.active_design_id else career.clean_program(design.get("program",Career.DEFAULT_PROGRAM))
+	var mode := career.controller if id == career.active_design_id else str(design.get("controller","steady"))
+	var tools: Array[String] = []
+	var icon := ""
+	for part in parts:
+		if str(part.category) == "tool":
+			var choice := int(part.choice)
+			if choice >= 0 and choice < Career.PARTS.tool.size():
+				tools.append(str(Career.PARTS.tool[choice].name))
+				if icon.is_empty():
+					icon = ["water","harvest","seed"][choice]
+	var signature: String = career._signature(parts,mode,blocks)
+	var verified := not str(design.get("verified","")).is_empty() and str(design.verified) == signature
+	var on_farm: bool = id in career.fleet_ids
+	var status := "Empty draft" if parts.is_empty() else ("Tested" if verified else "Needs test")
+	if on_farm:
+		var snapshot: Dictionary = career.fleet_snapshots.get(str(id),{})
+		var same: bool = str(snapshot.get("verified","")) == signature and str(snapshot.get("paint","slate")) == career.design_paint(id) and career.clean_job_order(snapshot.get("jobOrder"),parts) == career.design_job_order(id)
+		status = "On farm" if same else "Farm copy differs"
+	return {"icon":icon,"tools":", ".join(tools),"status":status}
+
 func _fill_quick_rover_picker() -> void:
 	if blueprint_panel:
 		_fill_blueprints()
@@ -12217,30 +12266,42 @@ func _fill_quick_rover_picker() -> void:
 	title.add_theme_font_size_override("font_size",22)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	workshop_controls.add_child(title)
-	workshop_controls.add_child(_catalog_label("Select a rover to see it in the 3D preview."))
-	var picker := OptionButton.new()
-	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	picker.add_theme_stylebox_override("normal",_style(Color("#e1e8cc"),10))
-	picker.add_theme_color_override("font_color",Color("#203829"))
+	workshop_controls.add_child(_catalog_label("Select a card to inspect its 3D design."))
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size.y = minf(210.0,ceilf(float(career.designs.size())/2.0)*72.0)
+	workshop_controls.add_child(scroll)
+	var cards := GridContainer.new()
+	cards.columns = 2
+	cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cards.add_theme_constant_override("h_separation",6)
+	cards.add_theme_constant_override("v_separation",6)
+	scroll.add_child(cards)
+	var selected_card: Button
 	for design in career.designs:
 		var id := int(design.id)
-		picker.add_item(str(design.name) + (" · On farm" if id in career.fleet_ids else ""),id)
+		var summary := _rover_picker_summary(design)
+		var card := _button("%s\n%s" % [design.name,summary.status])
+		card.custom_minimum_size.y = 62
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		card.add_theme_font_size_override("font_size",15)
+		card.clip_text = true
+		card.tooltip_text = str(summary.tools) if not str(summary.tools).is_empty() else "No farm tools fitted"
+		if not str(summary.icon).is_empty():
+			card.icon = load("res://assets/rover-%s.png" % summary.icon) as Texture2D
+			card.add_theme_constant_override("icon_max_width",38)
 		if id == career.active_design_id:
-			picker.select(picker.item_count-1)
-	picker.item_selected.connect(func(index: int) -> void:
-		career.select_design(picker.get_item_id(index))
-		career.save_game()
-		_fill_workshop()
-	)
-	workshop_controls.add_child(picker)
-	var share := _button("Share or import blueprint")
-	share.pressed.connect(func() -> void:
-		blueprint_panel = true
-		blueprint_notice = ""
-		blueprint_candidate.clear()
-		_fill_workshop()
-	)
-	workshop_controls.add_child(share)
+			card.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+			selected_card = card
+		card.pressed.connect(func() -> void:
+			rover_picker_scroll = scroll.scroll_vertical
+			career.select_design(id)
+			career.save_game()
+			_fill_workshop()
+		)
+		cards.add_child(card)
+	_restore_rover_picker_scroll.call_deferred(scroll,rover_picker_scroll,selected_card)
 	var verified: bool = career.can_deploy()
 	var matches: bool = verified and career.deployment_matches()
 	var full: bool = not career.active_design_id in career.fleet_ids and career.fleet_ids.size() >= Career.MAX_FLEET
@@ -12281,6 +12342,15 @@ func _fill_quick_rover_picker() -> void:
 	var behavior := _button("Behavior")
 	behavior.pressed.connect(_open_selected_rover_behavior)
 	actions.add_child(behavior)
+	var share := _button("Blueprints")
+	share.tooltip_text = "Share or import a rover blueprint"
+	share.pressed.connect(func() -> void:
+		blueprint_panel = true
+		blueprint_notice = ""
+		blueprint_candidate.clear()
+		_fill_workshop()
+	)
+	actions.add_child(share)
 	if verified:
 		var sell := _button("Production order" if not career.production_order.is_empty() else "Sell a copy")
 		sell.pressed.connect(func() -> void:
@@ -12296,6 +12366,8 @@ func _fill_quick_rover_picker() -> void:
 	name_edit.text = career.design_name(career.active_design_id)
 	name_edit.max_length = 32
 	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_edit.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
+	name_edit.add_theme_color_override("font_color",Color("#203829"))
 	rename_row.add_child(name_edit)
 	var rename := _button("Save name")
 	rename.pressed.connect(func() -> void:
@@ -12331,13 +12403,20 @@ func _fill_quick_rover_picker() -> void:
 		_workshop_note(note)
 	)
 	workshop_controls.add_child(copy)
-	var back := _button("Back")
+	var back := _button("Back to machines")
 	back.pressed.connect(func() -> void:
 		quick_rover_picker = false
+		quick_hub = true
 		_fill_workshop()
 	)
 	workshop_controls.add_child(back)
-	picker.grab_focus()
+
+func _restore_rover_picker_scroll(scroll: ScrollContainer, value: int, selected_card: Button) -> void:
+	if not is_instance_valid(scroll):
+		return
+	scroll.scroll_vertical = value
+	if is_instance_valid(selected_card):
+		selected_card.grab_focus()
 
 func _open_selected_rover_editor() -> void:
 	quick_rover_picker = false
