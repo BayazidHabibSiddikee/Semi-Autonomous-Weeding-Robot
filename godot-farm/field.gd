@@ -94,6 +94,7 @@ var palette_drag_kind := ""
 var palette_drag_pointer := -1
 var palette_drag_start := Vector2.ZERO
 var palette_drag_active := false
+var palette_select_content: Container
 var palette_touch_suppress_until := 0
 var selected_building_slot := -1
 var yard_selection := Node3D.new()
@@ -2622,7 +2623,7 @@ func _create_yard_palette(parent: Container) -> void:
 
 ## Building pictures can be dragged onto the map. The drop only positions a
 ## preview; the normal confirmation still controls spending.
-func _yard_picture_input(event: InputEvent, kind: String, picture: TextureRect) -> void:
+func _yard_picture_input(event: InputEvent, kind: String, picture: TextureRect, select_content: Container = null) -> void:
 	if not palette_drag_kind.is_empty() or (selected_yard_slot < 0 and not is_instance_valid(build_tray)):
 		return
 	var pointer := -1
@@ -2636,6 +2637,7 @@ func _yard_picture_input(event: InputEvent, kind: String, picture: TextureRect) 
 	else:
 		return
 	palette_drag_kind = kind
+	palette_select_content = select_content
 	palette_drag_pointer = pointer
 	palette_drag_start = picture.get_global_transform_with_canvas() * local
 	palette_drag_active = false
@@ -2643,6 +2645,7 @@ func _yard_picture_input(event: InputEvent, kind: String, picture: TextureRect) 
 
 func _clear_palette_drag() -> void:
 	palette_drag_kind = ""
+	palette_select_content = null
 	palette_drag_pointer = -1
 	palette_drag_active = false
 
@@ -2688,11 +2691,14 @@ func _handle_palette_drag(event: InputEvent) -> bool:
 	if released:
 		var kind := palette_drag_kind
 		var was_active := palette_drag_active
+		var select_content := palette_select_content
 		if palette_drag_pointer >= 0:
 			palette_touch_suppress_until = Time.get_ticks_msec()+150
 		_clear_palette_drag()
 		if not was_active:
-			if is_instance_valid(build_tray):
+			if is_instance_valid(build_tray) and is_instance_valid(select_content):
+				_select_mobile_build_choice(kind,select_content)
+			elif is_instance_valid(build_tray):
 				_choose_tray_building(kind)
 			else:
 				_preview_yard_choice(kind)
@@ -9319,14 +9325,8 @@ func _fill_mobile_build_choices(content: Container) -> void:
 		picture.custom_minimum_size.y = 64
 		picture.mouse_filter = Control.MOUSE_FILTER_STOP
 		picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if unlocked else Control.CURSOR_ARROW
-		picture.gui_input.connect(func(event: InputEvent) -> void:
-			if not unlocked:
-				return
-			var tapped: bool = event is InputEventScreenTouch and not event.pressed
-			var clicked: bool = event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed
-			if tapped or clicked:
-				_select_mobile_build_choice(str(kind),content)
-		)
+		if unlocked:
+			picture.gui_input.connect(_yard_picture_input.bind(str(kind),picture,content))
 		card.add_child(picture)
 		var pick := _button(str(spec.name) if unlocked else "%s · Lv %d" % [spec.name,spec.level])
 		_compact_button(pick)
@@ -9347,6 +9347,9 @@ func _fill_mobile_build_choices(content: Container) -> void:
 		description.text = _building_suggestion_reason(kind)
 	description.add_theme_font_size_override("font_size",16)
 	content.add_child(description)
+	var gesture := _catalog_label("Tap to select · Drag a picture onto the farm")
+	gesture.add_theme_font_size_override("font_size",14)
+	content.add_child(gesture)
 	var actions := HBoxContainer.new()
 	content.add_child(actions)
 	var place := _button("Place · %d coins" % cost)
