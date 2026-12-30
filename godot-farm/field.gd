@@ -435,6 +435,7 @@ var quick_notice := ""
 var quick_rover_picker := false
 var rover_compare_open := false
 var rover_compare_id := 0
+var rover_compare_show_candidate := true
 var rover_picker_scroll := 0
 var blueprint_panel := false
 var blueprint_text := ""
@@ -15748,7 +15749,7 @@ func _part_marker_position(part: Dictionary) -> Vector3:
 	return Vector3((int(part.x)-2)*0.28,height,(int(part.z)-1)*0.28)
 
 func _draw_snap_markers() -> void:
-	if not guided or program_editing or quick_hub or quick_sale:
+	if not guided or program_editing or quick_hub or quick_sale or (quick_rover_picker and rover_compare_open):
 		return
 	if quick_customizing and quick_move_mode and not quick_move_target:
 		if not career.assembly.is_empty():
@@ -15811,8 +15812,14 @@ func _refresh_model_preview() -> void:
 		if not design.is_empty():
 			preview_parts = design.get("assembly",[])
 			preview_paint = str(design.get("paint","slate"))
+	if quick_rover_picker and rover_compare_open and rover_compare_show_candidate:
+		for design in career.designs:
+			if int(design.id) == rover_compare_id:
+				preview_parts = design.assembly
+				preview_paint = career.design_paint(rover_compare_id)
+				break
 	_rover_visual(preview_pivot,preview_parts,preview_paint)
-	if show_rover_balance and not program_editing and not quick_sale and not preview_parts.is_empty():
+	if show_rover_balance and not program_editing and not quick_sale and not (quick_rover_picker and rover_compare_open) and not preview_parts.is_empty():
 		_draw_rover_balance(preview_parts)
 	_draw_snap_markers()
 	var extent := 0.32
@@ -16040,6 +16047,9 @@ func _render_workshop() -> void:
 			preview_caption.text = "Drag sideways to rotate"
 		if show_rover_balance and not program_editing:
 			preview_caption.text = "Gold: mass center · Green/red: wheel support"
+		if quick_rover_picker and rover_compare_open:
+			var preview_id := rover_compare_id if rover_compare_show_candidate else career.active_design_id
+			preview_caption.text = "Preview · %s · Drag to rotate" % career.design_name(preview_id)
 		if quick_sale:
 			preview_caption.text = "Drag to rotate the sale preview"
 	if is_instance_valid(preview_controls):
@@ -17930,6 +17940,7 @@ func _fill_quick_rover_picker() -> void:
 		compare.pressed.connect(func() -> void:
 			rover_compare_open = not rover_compare_open
 			if rover_compare_open:
+				rover_compare_show_candidate = true
 				for design in career.designs:
 					if int(design.id) != career.active_design_id:
 						rover_compare_id = int(design.id)
@@ -17940,6 +17951,20 @@ func _fill_quick_rover_picker() -> void:
 	else:
 		rover_compare_open = false
 	workshop_controls.add_child(_catalog_label("Choose a second design to compare with the active draft." if rover_compare_open else "Select a card to inspect its 3D design."))
+	if rover_compare_open:
+		var preview_choices := HBoxContainer.new()
+		workshop_controls.add_child(preview_choices)
+		for candidate in [false,true]:
+			var preview_id := rover_compare_id if candidate else career.active_design_id
+			var choice := _button("Preview %s" % career.design_name(preview_id))
+			choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			if rover_compare_show_candidate == candidate:
+				choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+			choice.pressed.connect(func() -> void:
+				rover_compare_show_candidate = bool(candidate)
+				_fill_workshop()
+			)
+			preview_choices.add_child(choice)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.custom_minimum_size.y = minf(210.0,ceilf(float(career.designs.size())/2.0)*72.0)
@@ -17972,6 +17997,7 @@ func _fill_quick_rover_picker() -> void:
 			rover_picker_scroll = scroll.scroll_vertical
 			if rover_compare_open:
 				rover_compare_id = id
+				rover_compare_show_candidate = true
 			else:
 				career.select_design(id)
 				career.save_game()
