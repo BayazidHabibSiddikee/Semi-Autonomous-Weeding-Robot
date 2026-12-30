@@ -3638,6 +3638,37 @@ func _advance_from_forecast() -> void:
 	_refresh(note)
 	_show_changes(previous,coins_before,crates_before)
 
+## Warn before spending a day when work or money would be lost.
+func _day_needs_decision() -> bool:
+	var preview: Dictionary = career.next_day_preview()
+	return int(preview.unpaid) > 0 or int(preview.dried) > 0 or (career.level() >= 2 and career.plots.has("ripe") and career.building_level("harvest") < 2)
+
+func _open_day_decision() -> void:
+	if not _open_panel("Before advancing"):
+		return
+	var preview: Dictionary = career.next_day_preview()
+	var summary := _catalog_label("Day %d → %d · %s" % [career.day,career.day+1,Career.WEATHER_NAMES[int(preview.weather)]])
+	overlay_body.add_child(summary)
+	overlay_body.add_child(_catalog_label("Expenses: %d coins" % int(preview.upkeep)))
+	if int(preview.unpaid) > 0:
+		overlay_body.add_child(_catalog_label("%d coins will be added to your debt." % int(preview.unpaid)))
+	if int(preview.dried) > 0:
+		overlay_body.add_child(_catalog_label("Heat will dry %d growing plots. Water them again afterward." % int(preview.dried)))
+	if career.plots.has("ripe") and career.building_level("harvest") < 2:
+		overlay_body.add_child(_catalog_label("Your ripe crops are ready to harvest now."))
+	var work := _button("Return to farm")
+	work.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	work.pressed.connect(func() -> void:
+		_close_workshop()
+		_focus_next_task()
+		_refresh()
+	)
+	overlay_body.add_child(work)
+	var advance := _button("Advance anyway · %d coins" % int(preview.upkeep))
+	advance.pressed.connect(_advance_from_forecast)
+	overlay_body.add_child(advance)
+	work.grab_focus()
+
 func _open_market(keep_mix: Array = []) -> void:
 	if _open_panel("Crop market"):
 		market_from_blend = not keep_mix.is_empty()
@@ -7474,6 +7505,11 @@ func _act(single_plot: bool = false) -> void:
 		if not single_plot and career.plots[selected] == "ripe" and _can_rover_work(1):
 			_start_farm_work(1,selected)
 			return
+	var state: String = career.plots[selected]
+	var advances_day := state == "watered" or (state == "planted" and (career.next_weather() == Career.RAIN or career.building_level("irrigation") >= 2))
+	if advances_day and _day_needs_decision():
+		_open_day_decision()
+		return
 	var note := ""
 	var previous_level: int = career.level()
 	var before := [career.plots.duplicate(),career.coins,career.crates,career.sales]
@@ -14767,12 +14803,10 @@ Daily: %d coins per land unit. Monthly: %d per unit." % [career.area_hectares(),
 			_open_lesson()
 		)
 		overlay_body.add_child(guide)
-	var next_day := _button("Advance day")
+	var next_day := _button("Review next day")
 	next_day.pressed.connect(func() -> void:
-		var note := career.advance_day()
-		career.save_game()
-		_refresh(note)
-		_fill_office()
+		_close_workshop()
+		_open_forecast()
 	)
 	overlay_body.add_child(next_day)
 
