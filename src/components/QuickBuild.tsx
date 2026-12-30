@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { Box, Cpu, RotateCcw, Save, Trash2, CircleDot, Battery, Camera, CircuitBoard } from 'lucide-react';
 import BuildAssemblyPreview from './BuildAssemblyPreview';
+import GuidedSocketPicker from './GuidedSocketPicker';
 import { buildReadiness, type BuildMission } from '../game/buildReadiness';
 import { computeEffectiveEnvironment } from '../game/farmCareerCatalog';
-import { suggestBuildCell, suggestGuidedStep } from '../game/roverBuildPlacement';
+import { suggestBuildCell, suggestGuidedStep, type BuildCell } from '../game/roverBuildPlacement';
 import { careerEconomyStore } from '../services/careerEconomyService';
 import { canSnapAtCell, createStarterSnapGridBlocks, solveSnapGridEngineering, getSnapGridPartMinStage, SNAP_GRID_PART_CATALOG, type SnapGridBlock, type SnapGridPartId } from '../game/snapGridBuilderEngine';
 
@@ -25,6 +26,8 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
  const [manual,setManual]=useState(false);
  const [mission,setMission]=useState<BuildMission>('harvest');
  const [guideUnlock,setGuideUnlock]=useState(false);
+ const [choosingSocket,setChoosingSocket]=useState(false);
+ const [chosenSocket,setChosenSocket]=useState<BuildCell | null>(null);
  const [buying,setBuying]=useState(false);
  const [layer,setLayer]=useState(1);
  const [rotation,setRotation]=useState<0|1|2|3>(0);
@@ -49,8 +52,10 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
  const guideStep=useMemo(()=>nextCheck ? suggestGuidedStep(blocks,mission) : null,[blocks,mission,!!nextCheck]);
  const suggestedId=guideStep?.part ?? nextCheck?.partId;
  const suggestedPart=[...parts,...expandedParts].find(item=>item.id===suggestedId);
- const suggestedCell=useMemo(()=>guideStep?.cell ?? (suggestedId ? suggestBuildCell(blocks,suggestedId) : null),[blocks,guideStep,suggestedId]);
- function edit(next:SnapGridBlock[]) {setHistory(h=>[...h.slice(-31),blocks]);setBlocks(next);setSaved(false);setDirty(true);}
+ const recommendedCell=useMemo(()=>guideStep?.cell ?? (suggestedId ? suggestBuildCell(blocks,suggestedId) : null),[blocks,guideStep,suggestedId]);
+ const suggestedCell=chosenSocket ?? recommendedCell;
+ function resetSocket() {setChosenSocket(null);setChoosingSocket(false);}
+ function edit(next:SnapGridBlock[]) {setHistory(h=>[...h.slice(-31),blocks]);setBlocks(next);setSaved(false);setDirty(true);resetSocket();}
  function addSuggested() {
   if(!suggestedPart)return;
   if(!snap.career.unlockedParts.includes(suggestedPart.id)) {
@@ -84,7 +89,7 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
  function useStarter(){
   if(dirty && !window.confirm('Replace this unsaved design with the starter rover?')) return;
   setBlocks(createStarterSnapGridBlocks().map(b=>({...b,id:crypto.randomUUID()})));
-  setName('My farm rover');setDesignId(null);setHistory([]);setLayer(1);setSaved(false);setDirty(true);
+  setName('My farm rover');setDesignId(null);setHistory([]);setLayer(1);setSaved(false);setDirty(true);resetSocket();
   setMessage('Starter rover ready. Change its parts, then save your own version.');
  }
  function save(){
@@ -102,7 +107,7 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
    if(!design)return;
    setBlocks(design.blocks.map(b=>({...b})));setName(design.name);setDesignId(id);setSaved(true);
   }
-  setHistory([]);setLayer(1);setDirty(false);setMessage(id?'Design opened.':'Choose a part, then tap a glowing square.');
+  setHistory([]);setLayer(1);setDirty(false);resetSocket();setMessage(id?'Design opened.':'Choose a part, then tap a glowing square.');
  }
  const supported=(d:typeof snap.activeDesign)=>d.blocks.some(b=>b.partId==='chassis_core_hub') && d.blocks.every(b=>Math.abs(b.gx)<=3 && Math.abs(b.gz)<=3 && b.gy>=0 && b.gy<=3);
  return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-[#173528]/75 p-2 sm:p-5" role="dialog" aria-modal="true" aria-label="Build your rover">
@@ -116,12 +121,12 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
    </div>
    <div className="mb-3 flex gap-2" aria-label="Builder mode">
     <button aria-pressed={!manual} onClick={()=>{setManual(false);setGuideUnlock(false);}} className={`rounded-xl px-3 py-2 font-bold ${!manual?'bg-[#28743b] text-white':'bg-white'}`}>Guided</button>
-    <button aria-pressed={manual} onClick={()=>{setManual(true);setGuideUnlock(false);}} className={`rounded-xl px-3 py-2 font-bold ${manual?'bg-[#28743b] text-white':'bg-white'}`}>Place manually</button>
+    <button aria-pressed={manual} onClick={()=>{setManual(true);setGuideUnlock(false);resetSocket();}} className={`rounded-xl px-3 py-2 font-bold ${manual?'bg-[#28743b] text-white':'bg-white'}`}>Place manually</button>
    </div>
    <fieldset className="mb-3 flex flex-wrap gap-2" aria-label="Rover job">
     <legend className="mb-1 text-sm font-bold">What should your rover do?</legend>
     {(['harvest','patrol'] as const).map(job=><button key={job} type="button" aria-pressed={mission===job}
-      onClick={()=>{setMission(job);setGuideUnlock(false);}}
+      onClick={()=>{setMission(job);setGuideUnlock(false);resetSocket();}}
       className={`min-h-11 rounded-xl px-4 py-2 font-bold ${mission===job?'bg-[#28743b] text-white':'bg-white'}`}>
       {job==='harvest'?'Harvest':'Patrol'}
     </button>)}
@@ -139,6 +144,14 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
     </div>
     <h3 className="text-xl font-black">{suggestedPart ? 'Next: '+suggestedPart.label : nextCheck?.title ?? 'Ready for a field tryout'}</h3>
     <p className="text-sm">{guideStep ? 'Suggested layout. Add the highlighted part or switch to manual placement.' : nextCheck?.detail ?? 'Save your design, then try it in the field.'}</p>
+    {suggestedPart && snap.career.unlockedParts.includes(suggestedPart.id) && <>
+      {choosingSocket ? <GuidedSocketPicker blocks={blocks} recommended={recommendedCell} selected={chosenSocket}
+        onSelect={cell=>setChosenSocket(cell)} onClose={()=>setChoosingSocket(false)} />
+        : <button type="button" onClick={()=>setChoosingSocket(true)} className="min-h-10 rounded-xl bg-white px-3 py-2 font-bold">
+          {chosenSocket ? 'Change position' : 'Choose my own position'}
+        </button>}
+      {chosenSocket && <button type="button" onClick={()=>setChosenSocket(null)} className="text-left text-sm font-semibold underline">Use suggested position</button>}
+    </>}
     {suggestedPart && <button type="button" onClick={addSuggested}
       disabled={blocks.length>=64 || (!suggestedCell && snap.career.unlockedParts.includes(suggestedPart.id))}
       className="min-h-11 rounded-xl bg-[#edc45e] px-4 py-2 font-bold disabled:opacity-50">
@@ -206,7 +219,7 @@ export default function QuickBuild({onClose,onOpenStudio,onTryRover}:{onClose:()
   <p role="status" className="my-3 text-sm font-semibold">{message}</p>
    <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-wrap gap-2 border-t border-[#c5d5af] bg-[#f8f5e7] p-3 shadow-[0_-4px_12px_#283d1b18]">
     <button className="rounded-xl bg-white px-3 py-2" onClick={()=>{setManual(true);setRemove(manual?!remove:true);setGuideUnlock(false);}} aria-pressed={manual && remove}><Trash2 size={17} className="inline"/> {manual && remove?'Finish removing':'Remove'}</button>
-    <button className="rounded-xl bg-white px-3 py-2 disabled:opacity-40" disabled={!history.length} onClick={()=>{setBlocks(history[history.length-1]);setHistory(history.slice(0,-1));setSaved(false);setDirty(true);}}><RotateCcw size={17} className="inline"/> Undo</button>
+    <button className="rounded-xl bg-white px-3 py-2 disabled:opacity-40" disabled={!history.length} onClick={()=>{setBlocks(history[history.length-1]);setHistory(history.slice(0,-1));setSaved(false);setDirty(true);resetSocket();}}><RotateCcw size={17} className="inline"/> Undo</button>
     <input aria-label="Design name" value={name} maxLength={64} onChange={e=>{setName(e.target.value);setSaved(false);setDirty(true);}} className="min-w-0 flex-1 rounded-xl border border-[#b7c9a0] bg-white px-3"/>
     <button disabled={saved||blocks.length<2||!name.trim()} onClick={save} className="rounded-xl bg-[#28743b] px-4 py-2 font-bold text-white disabled:opacity-50"><Save size={17} className="inline"/> {saved?'Saved':'Save design'}</button>
    </div>
