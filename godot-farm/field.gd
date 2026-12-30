@@ -8309,24 +8309,73 @@ func _draw_buildings() -> void:
 		Models.cylinder(model,0.025,1.25,Vector3(-0.82,0.67,0.67),pole_mat)
 		for stripe in range(level_value):
 			Models.box(model,Vector3(0.12,0.17,0.025),Vector3(-0.75+stripe*0.12,1.17,0.67),flag_mat)
-	# Ground strips show the links between operating buildings.
-	var route_mat := Models.material(Color("#b6a47c"),0.98)
+	_draw_yard_connections()
+
+## Show the working links as pipes and roller conveyors. Batch the repeated
+## pieces so the yard stays inexpensive on phones.
+func _draw_yard_connections() -> void:
+	var frames: Array[Transform3D] = []
+	var pipes: Array[Transform3D] = []
+	var rollers: Array[Transform3D] = []
+	var service_pairs := {}
+	for item in career.buildings:
+		if str(item.kind) == "irrigation" and int(item.level) > 0:
+			career._match_field_service(item,{},service_pairs)
+	for shed in service_pairs:
+		var station: Dictionary = service_pairs[shed]
+		_append_yard_connection(career.building_position(int(station.slot)),career.building_position(int(shed)),true,frames,pipes,rollers)
 	for item in career.buildings:
 		var kind := str(item.kind)
-		if int(item.level) <= 0 or kind not in ["irrigation","workshop"]:
+		if int(item.level) <= 0 or kind != "workshop":
 			continue
 		var slot := int(item.slot)
 		var a: Vector2 = career.building_position(slot)
-		var partner: int = career.yard_link_neighbor(kind,a,slot)
-		if partner < 0:
-			continue
-		var b: Vector2 = career.building_position(partner)
-		var delta := b-a
-		if delta.length() < 0.01:
-			continue
-		var middle := (a+b)*0.5
-		var strip := Models.box(building_root,Vector3(delta.length(),0.018,0.15),Vector3(middle.x,-0.043,middle.y),route_mat)
-		strip.rotation.y = atan2(-delta.y,delta.x)
+		var partner: int = career.logistics_neighbor(kind,a,slot)
+		if partner >= 0:
+			_append_yard_connection(a,career.building_position(partner),false,frames,pipes,rollers)
+	if not frames.is_empty():
+		var box := BoxMesh.new()
+		box.size = Vector3.ONE
+		box.material = Models.material(Color("#596b58"),0.72,0.35)
+		_instances(box,frames,building_root)
+	var cylinder := CylinderMesh.new()
+	cylinder.top_radius = 0.5
+	cylinder.bottom_radius = 0.5
+	cylinder.height = 1.0
+	cylinder.radial_segments = 8
+	cylinder.rings = 1
+	if not pipes.is_empty():
+		cylinder.material = Models.material(Color("#518d8a"),0.48,0.4)
+		_instances(cylinder,pipes,building_root)
+	if not rollers.is_empty():
+		var metal := cylinder.duplicate() as CylinderMesh
+		metal.material = Models.material(Color("#b8a47b"),0.52,0.55)
+		_instances(metal,rollers,building_root)
+
+func _append_yard_connection(a: Vector2, b: Vector2, service: bool, frames: Array[Transform3D], pipes: Array[Transform3D], rollers: Array[Transform3D]) -> void:
+	var delta := b-a
+	var length := delta.length()-1.5
+	if length <= 0.05:
+		return
+	var direction := delta.normalized()
+	var basis := Basis(Vector3.UP,atan2(-direction.y,direction.x))
+	var mid := (a+b)*0.5
+	var center := Vector3(mid.x,0,mid.y)
+	if service:
+		var along := basis * Basis(Vector3.BACK,-PI/2.0)
+		pipes.append(Transform3D(along.scaled_local(Vector3(0.15,length,0.15)),center+Vector3.UP*0.21))
+		for side in [-1.0,1.0]:
+			var foot := center+basis*Vector3(side*length*0.36,0.10,0)
+			frames.append(Transform3D(basis.scaled_local(Vector3(0.14,0.20,0.20)),foot))
+	else:
+		frames.append(Transform3D(basis.scaled_local(Vector3(length,0.08,0.48)),center+Vector3.UP*0.16))
+		for side in [-1.0,1.0]:
+			frames.append(Transform3D(basis.scaled_local(Vector3(length,0.12,0.05)),center+basis*Vector3(0,0.22,side*0.24)))
+		var across := basis * Basis(Vector3.RIGHT,PI/2.0)
+		var count := maxi(2,roundi(length/0.20))
+		for i in range(count):
+			var offset := lerpf(-length*0.43,length*0.43,float(i)/float(count-1))
+			rollers.append(Transform3D(across.scaled_local(Vector3(0.09,0.42,0.09)),center+basis*Vector3(offset,0.23,0)))
 
 ## Compacted gravel follows each foundation. Batch all pads into one mesh.
 func _draw_building_ground_wear() -> void:
