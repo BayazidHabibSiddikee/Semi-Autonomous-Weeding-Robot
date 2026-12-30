@@ -19931,6 +19931,26 @@ func _add_kit_part_choices(parent: Container, category: String) -> void:
 		detail.add_theme_font_size_override("font_size",13)
 		card.add_child(detail)
 
+## Estimate the result of attaching a choice without changing the design or wallet.
+func _guided_choice_profile(category: String, choice: int) -> Dictionary:
+	var slots: Array[Vector2i] = career.snap_slots(category,choice)
+	if slots.is_empty():
+		return {}
+	var preferred := guided_slots[guided_index] if not guided_slots.is_empty() and guided_index < guided_slots.size() else Vector2i(2,1)
+	var at: Vector2i = slots[0]
+	for slot in slots:
+		if slot.distance_squared_to(preferred) < at.distance_squared_to(preferred):
+			at = slot
+	var positions: Array = [at]
+	if category == "drive":
+		var pair: Dictionary = career.wheel_pair_quote(choice,at)
+		if not pair.is_empty():
+			positions = pair.slots
+	var projected: Array = career.assembly.duplicate(true)
+	for position in positions:
+		projected.append({"category":category,"choice":choice,"x":position.x,"z":position.y})
+	return career.rover_profile(projected,career.controller)
+
 ## Use the same rendered parts as the 3D preview so choices are recognizable.
 func _add_part_choices(category: String) -> void:
 	var descriptions := {
@@ -19984,6 +20004,20 @@ func _add_part_choices(category: String) -> void:
 		price.add_theme_font_size_override("font_size",14)
 		price.add_theme_color_override("font_color",Color("#36503c"))
 		card.add_child(price)
+		var profile := _guided_choice_profile(category,choice)
+		if not profile.is_empty():
+			var effect := "Example · %.1f kg total" % float(profile.mass)
+			if category == "frame":
+				effect += "\n%.0f kg capacity" % float(profile.capacity)
+			elif category == "sensor":
+				var lidar := choice == 1
+				effect += "\n%.1f m range today" % Sensors.effective_range(career.weather_for_day(career.day),lidar)
+			elif int(profile.wheels) >= 2:
+				effect += "\n%.1f m/s² · %s" % [float(profile.acceleration),"Overloaded" if bool(profile.overloaded) else ("Stable" if bool(profile.stable) else "Unstable")]
+			var impact := _catalog_label(effect)
+			impact.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			impact.add_theme_font_size_override("font_size",13)
+			card.add_child(impact)
 
 func _fill_quick_builder() -> void:
 	guide_status.hide()
