@@ -257,7 +257,7 @@ function MapPop({x,y,label}:{x:number;y:number;label:string}) {
     </g>
   </g>;
 }
-function FarmMap({career,selected,selectedBuildingSlot,selectedYard,previewUpgrade,onPlot,onPlotWork,workDisabled,onBuilding,onRover,onMoveBuilding,onYard,onSeeds,placement,onPlacementPoint,brush,brushPan,onBrushPlot,feedback}: {career:FarmCareer;selected:number;selectedBuildingSlot:number|null;selectedYard?:YardPoint|null;previewUpgrade:boolean;onSeeds:()=>void;
+function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot,selectedYard,previewUpgrade,onPlot,onPlotWork,workDisabled,onBuilding,onRover,onMoveBuilding,onYard,onSeeds,placement,onPlacementPoint,brush,brushPan,onBrushPlot,feedback}: {career:FarmCareer;selected:number;showPlotSelection:boolean;guiding:boolean;selectedBuildingSlot:number|null;selectedYard?:YardPoint|null;previewUpgrade:boolean;onSeeds:()=>void;
   onRover:(id:number)=>void;
   onMoveBuilding:(slot:number)=>void;
   onPlot:(i:number)=>void;onBuilding:(i:number)=>void;onYard:(p:YardPoint)=>void;placement:Placement|null;onPlacementPoint:(p:YardPoint)=>void;
@@ -632,12 +632,13 @@ function FarmMap({career,selected,selectedBuildingSlot,selectedYard,previewUpgra
           preserveAspectRatio="xMidYMax meet" opacity=".85"/>
       </g>;
       const work:FarmWork|undefined=state==='empty'?'plant':state==='planted'?'water':state==='ripe'?'harvest':undefined;
-      const mark=selected===i && selectedBuildingSlot===null && !brush && !placement &&
+      const marked=showPlotSelection && selectedBuildingSlot===null && selected===i;
+      const mark=marked && !brush && !placement &&
         !feedback?.plots.some(p=>p.index===i) && work;
       const cost=work==='plant'?seedQuote(career,i)?.cost:undefined;
       return <g key={i}><Interactive x={x} y={y} description={work?ft(work==='plant'?`Plant · ${cost} coins`:work==='water'?'Water':'Harvest'):undefined}
-        label={`Plot ${i+1}: ${state}`} pressed={brush?brush.indices.includes(i):selectedBuildingSlot===null && selected===i} onClick={()=>onPlot(i)} onFocus={()=>focusAt(x,y)}>
-        <g key={state} className="farm-plot-change"><Plot state={state} selected={brush?brush.indices.includes(i):selectedBuildingSlot===null && selected===i} crop={career.plot_crops[i]} growthLeft={career.growth_left[i]} growthTotal={seedQuote(career,i,career.plot_crops[i])?.days??1} expandable={i===career.plots.indexOf('locked')}
+        label={`Plot ${i+1}: ${state}`} pressed={brush?brush.indices.includes(i):marked} onClick={()=>onPlot(i)} onFocus={()=>focusAt(x,y)}>
+        <g key={state} className="farm-plot-change"><Plot state={state} selected={brush?brush.indices.includes(i):marked} crop={career.plot_crops[i]} growthLeft={career.growth_left[i]} growthTotal={seedQuote(career,i,career.plot_crops[i])?.days??1} expandable={i===career.plots.indexOf('locked')}
           expansionCost={PLOT_COSTS[i]??0} requiredLevel={level(career)<PLOT_LEVELS[i]?PLOT_LEVELS[i]:0}
           canExpand={career.sales>0 && level(career)>=PLOT_LEVELS[i] && career.coins>=PLOT_COSTS[i]}/></g>
         {state==='empty' && career.plot_seed_choices?.[String(i)]!==undefined &&
@@ -647,7 +648,7 @@ function FarmMap({career,selected,selectedBuildingSlot,selectedYard,previewUpgra
           </g>}
         {state!=='locked' && <g pointerEvents="none"><circle cy="31" r="8" fill="#304936" stroke="#e4c875" strokeWidth="1.5"/>
           <text y="35" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#fff7d9">{i+1}</text></g>}
-        {!mark && work && !brush && !placement && <g transform="translate(35 -17)" pointerEvents="none" aria-hidden="true">
+        {!mark && work && !guiding && !brush && !placement && <g transform="translate(35 -17)" pointerEvents="none" aria-hidden="true">
           {work==='plant'?<><rect x="-13" y="-8" width="29" height="16" rx="8" fill="#edc45e" stroke="#72552d"/>
             <text x="1" y="3.5" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#493b23">{cost}</text></>:
             <><circle r="9" fill="#edc45e" stroke="#72552d"/>
@@ -980,6 +981,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   }
   const guideVisible=guide<GUIDE_STEPS.length && !c.lesson_hidden;
   const guidePrimary=guideVisible && !manualPlot && (!!guideAction || guide===6 || guide===7);
+  const guidePlot=guidePrimary && guideAction && 'index' in guideAction && typeof guideAction.index==='number'
+    ? guideAction.index : guidePrimary && guideAction?.type==='day' ? guideWatered : -1;
+  const mapSelected=guidePlot>=0?guidePlot:selected;
   function showGuideStep() {
     if(guide===6) {openStudio();return;}
     if(guide===7) {
@@ -1206,7 +1210,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         </button>
         <p className="text-xs font-bold text-[#536444]">{ft('Select a plot, then tap again to plant. Tap ripe crops to harvest.')}</p>
       </div>}
-      <div ref={mapPanel} className="min-w-0"><FarmMap career={view} selected={selected} selectedYard={buildPoint} placement={placement} brush={brush} brushPan={brushPan}
+      <div ref={mapPanel} className="min-w-0"><FarmMap career={view} selected={mapSelected}
+        showPlotSelection={!guidePrimary || guidePlot>=0} guiding={guidePrimary && guide<5}
+        selectedYard={buildPoint} placement={placement} brush={brush} brushPan={brushPan}
         onRover={openProgram}
         onMoveBuilding={beginMove}
         workDisabled={save.conflict || !save.available}
@@ -1576,7 +1582,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       <section ref={actionPanel} className="sticky z-[9] min-w-0 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg"
         style={{bottom:'calc(70px + env(safe-area-inset-bottom, 0px))'}} aria-label="Current farm action">
         {guidePrimary && guide<5 && <div className="mb-2 grid gap-1">
-          <p className="text-xs font-bold text-[#536444]">{ft('First harvest')} · {guide+1}/5</p>
+          <p className="text-xs font-bold text-[#536444]">{ft('First harvest')} · {guide+1}/5
+            {guidePlot>=0 && <> · {ft('Plot')} {guidePlot+1}</>}</p>
           <div className="flex gap-1" aria-hidden="true">{Array.from({length:5},(_,i)=><span key={i}
             className={'h-1 flex-1 rounded-full '+(i<=guide?'bg-[#bd9340]':'bg-[#d2d8ba]')}/>)}</div>
         </div>}
