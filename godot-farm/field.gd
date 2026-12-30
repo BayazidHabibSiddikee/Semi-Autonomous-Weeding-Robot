@@ -9126,6 +9126,50 @@ func _building_task_at_screen(screen: Vector2) -> int:
 			return slot
 	return -1
 
+## Show the service moving between its building and the plots it actually changed.
+## One short lived batch keeps the effect inexpensive on phones.
+func _field_service_trails(origin: Vector3, previous: Array, kind: String) -> void:
+	if not is_instance_valid(feedback_root) or not feedback_root.is_inside_tree():
+		return
+	var paths: Array[Vector3] = []
+	var wanted := "planted" if kind == "irrigation" else "ripe"
+	for i in range(mini(previous.size(),career.plots.size())):
+		if previous[i] != wanted or career.plots[i] == wanted:
+			continue
+		var plot: Vector3 = PLOT_POS[i] + Vector3.UP*0.22
+		var station := origin + Vector3.UP*0.75
+		paths.append(station if kind == "irrigation" else plot)
+		paths.append(plot if kind == "irrigation" else station)
+		if paths.size() >= 16:
+			break
+	if paths.is_empty():
+		return
+	if feedback_root.get_child_count() >= 12:
+		feedback_root.get_child(0).free()
+	var effect := MultiMeshInstance3D.new()
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.mesh = feedback_particle
+	batch.instance_count = int(paths.size()/2)*5
+	effect.multimesh = batch
+	effect.material_override = Models.material(Color("#75c8ed") if kind == "irrigation" else Color("#edc45e"),0.55)
+	effect.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	feedback_root.add_child(effect)
+	_animate_service_trails(0.0,batch,paths,kind)
+	var tween := effect.create_tween()
+	tween.tween_method(_animate_service_trails.bind(batch,paths,kind),0.0,1.0,0.85)
+	tween.finished.connect(effect.queue_free)
+
+func _animate_service_trails(progress: float, batch: MultiMesh, paths: Array[Vector3], kind: String) -> void:
+	for i in range(batch.instance_count):
+		var path := int(i/5)
+		var t := clampf(progress*1.35-float(i%5)*0.075,0.0,1.0)
+		var point := paths[path*2].lerp(paths[path*2+1],t)
+		point.y += sin(t*PI)*minf(1.6,0.65+paths[path*2].distance_to(paths[path*2+1])*0.055)
+		var size := maxf(0.001,1.8*sin(t*PI))
+		var shape := Vector3(0.8,1.6,0.8) if kind == "irrigation" else Vector3.ONE
+		batch.set_instance_transform(i,Transform3D(Basis.IDENTITY.scaled(shape*size),point))
+
 func _run_building_field_task(slot: int) -> void:
 	if driving or farm_working or not pending_hint.is_empty() or is_instance_valid(overlay) or not build_kind.is_empty():
 		return
@@ -9147,6 +9191,7 @@ func _run_building_field_task(slot: int) -> void:
 	career.save_game()
 	_refresh(note)
 	_feedback_burst(origin, "water" if kind == "irrigation" else "harvest", "Watering" if kind == "irrigation" else "Harvesting")
+	_field_service_trails(origin,previous,kind)
 	_show_changes(previous,coins_before,crates_before,origin)
 
 ## Collect completed batches into storage. Selling remains a separate choice

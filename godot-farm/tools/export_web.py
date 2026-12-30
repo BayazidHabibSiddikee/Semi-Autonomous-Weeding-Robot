@@ -11,6 +11,18 @@ PROJECT = Path(__file__).resolve().parents[1]
 OUTPUT = PROJECT.parent / "public" / "farm-game"
 
 
+def compile_game_scripts(engine: str) -> None:
+    """Reject invalid runtime scripts before replacing the published web files."""
+    for script in sorted(PROJECT.glob("*.gd")):
+        result = subprocess.run([
+            engine, "--headless", "--path", str(PROJECT),
+            "--check-only", "--script", f"res://{script.name}",
+        ], text=True, capture_output=True)
+        output = result.stdout + result.stderr
+        if result.returncode or "SCRIPT ERROR:" in output or "ERROR:" in output:
+            raise RuntimeError(f"Cannot compile {script.name}:\n{output}")
+
+
 def export_pack(engine: str) -> None:
     """Refresh game resources for the existing Godot 4.7.2 web runtime."""
     version = subprocess.check_output([engine, "--version"], text=True).strip()
@@ -38,6 +50,7 @@ def main():
     OUTPUT.mkdir(parents=True, exist_ok=True)
     engine = os.environ.get("GODOT_BIN", "godot")
     if args.pack_only:
+        compile_game_scripts(engine)
         export_pack(engine)
         return
     for args in (["--editor", "--import"], ["--quit-after", "3"]):
@@ -45,6 +58,7 @@ def main():
                                 text=True, capture_output=True)
         if result.returncode or "SCRIPT ERROR:" in result.stderr or "ERROR:" in result.stderr:
             raise RuntimeError(result.stdout + result.stderr)
+    compile_game_scripts(engine)
     subprocess.run([
         engine, "--headless", "--path", str(PROJECT),
         "--export-release", "Web", str(OUTPUT / "index.html"),
