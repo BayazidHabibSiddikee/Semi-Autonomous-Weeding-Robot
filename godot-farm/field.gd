@@ -1845,13 +1845,16 @@ func _draw_plot_selection() -> void:
 				Models.box(plot_selection_root,Vector3(0.075,0.035,2.65),at+Vector3(side*1.38,0.045,0),border)
 		return
 	var state := str(career.plots[selected]) if selected >= 0 and selected < career.plots.size() else ""
-	var key := str(selected,":",selected_yard_slot,":",selected_building_slot,":",state,":",career.level(),":",_next_locked(),":",career.building_level("irrigation"),":",career.sales > 0)
+	var guide_plot := _first_harvest_plot()
+	var key := str(selected,":",selected_yard_slot,":",selected_building_slot,":",state,":",career.level(),":",_next_locked(),":",career.building_level("irrigation"),":",career.sales > 0,":",guide_plot,":",career.lesson_step)
 	if key == plot_selection_key:
 		return
 	plot_selection_key = key
 	_clear(plot_selection_root)
 	if selected_yard_slot >= 0 or selected_building_slot >= 0 or state.is_empty():
 		return
+	if guide_plot >= 0 and guide_plot != selected:
+		_add_harvest_guide(PLOT_POS[guide_plot],str(career.plots[guide_plot]))
 	var at: Vector3 = PLOT_POS[selected]
 	var border := Models.material(Color("#eacb76"),0.7)
 	for side in [-1,1]:
@@ -1875,6 +1878,34 @@ func _draw_plot_selection() -> void:
 		task.outline_modulate = Color("#33432d")
 		task.position = at + Vector3.UP*(0.52 if needs_task else 0.28)
 		plot_selection_root.add_child(task)
+
+## Mark one useful plot while the player explores during the first harvest.
+func _first_harvest_plot() -> int:
+	if career.level() != 1 or career.lesson_hidden or career.lesson_step > 3:
+		return -1
+	var wanted := ["empty","planted","","ripe"][career.lesson_step] as String
+	if wanted.is_empty() or (wanted == "planted" and career.next_weather() == Career.RAIN):
+		return -1
+	for i in range(career.plots.size()):
+		if career.plots[i] == wanted and (wanted != "empty" or career.coins >= career.seed_cost(i)):
+			return i
+	return -1
+
+func _add_harvest_guide(at: Vector3, state: String) -> void:
+	var rim := Models.material(Color("#edc45e"),0.8)
+	for side in [-1,1]:
+		Models.box(plot_selection_root,Vector3(2.65,0.035,0.065),at+Vector3(0,0.055,side*1.30),rim)
+		Models.box(plot_selection_root,Vector3(0.065,0.035,2.60),at+Vector3(side*1.32,0.055,0),rim)
+	var label := Label3D.new()
+	label.text = {"empty":"Plant","planted":"Water","ripe":"Harvest"}.get(state,"")
+	label.font_size = 32
+	label.pixel_size = 0.008
+	label.outline_size = 7
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.modulate = Color("#ffe29a")
+	label.outline_modulate = Color("#33432d")
+	label.position = at + Vector3.UP*0.68
+	plot_selection_root.add_child(label)
 
 ## A single sign anchors the selected plot to its action bar at farm scale.
 func _add_selected_plot_sign(at: Vector3, number: int) -> void:
