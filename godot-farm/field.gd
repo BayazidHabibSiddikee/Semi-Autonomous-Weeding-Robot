@@ -2252,7 +2252,10 @@ func _create_hud() -> void:
 		if selected_building_slot >= 0 and not driving and not farm_working and pending_hint.is_empty():
 			var index := career.slot_building(selected_building_slot)
 			if index >= 0 and str(career.buildings[index].kind) == "workshop":
-				_open_blend_workshop()
+				if building_design_button.text.begins_with("Batches"):
+					_open_workshop_batches()
+				else:
+					_open_build_customization(selected_building_slot)
 			else:
 				_open_build_customization(selected_building_slot)
 	)
@@ -2925,7 +2928,8 @@ func _open_more() -> void:
 			_fit_farm_hud()
 		)
 		overlay_body.add_child(details)
-		var forecast := _button("Weather and forecast")
+		var weather: int = career.weather_for_day(career.day)
+		var forecast := _button("Day %d · %s · Forecast" % [career.day,["Clear","Rain","Hot"][weather]])
 		forecast.pressed.connect(func() -> void:
 			_close_workshop()
 			_open_forecast()
@@ -5541,6 +5545,8 @@ func _update_hud(note: String = "") -> void:
 		forecast_button.text = "Day %d" % career.day
 		forecast_button.icon = HUD_RAIN if weather == Career.RAIN else HUD_SUN
 		forecast_button.tooltip_text = "%s · open forecast" % ["Clear","Rain","Hot"][weather]
+		# The phone header prioritizes building and creation. Forecast remains in More.
+		forecast_button.visible = not portrait
 		forecast_button.disabled = driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty()
 	if is_instance_valid(wallet_button):
 		wallet_button.text = str(career.coins)
@@ -5548,14 +5554,21 @@ func _update_hud(note: String = "") -> void:
 	var daily_mark := " •" if career.claimable_daily_count() > 0 or career.career_milestone_ready() else ""
 	heading.text = (("Lv %d" % career.level()) + daily_mark + " ›") if portrait else (("AgriFarma · Lv %d" % career.level()) + daily_mark + " ›")
 	var rank: int = career.level()
-	if not portrait:
+	if portrait:
+		# Before building unlocks, keep the header around the two useful controls.
+		top_panel.anchor_right = 0.0 if rank == 1 else 1.0
+		top_panel.offset_right = 245 if rank == 1 else -14
+		level_progress.anchor_right = 0.0 if rank == 1 else 1.0
+		level_progress.offset_right = 235 if rank == 1 else -20
+	else:
 		# Fit the header to the controls available at the current level.
 		top_panel.offset_right = 490 if rank == 1 else 650
 		level_progress.offset_right = 476 if rank == 1 else 636
 	# Introduce the construction and studio controls after the first crop sales.
 	# Studio remains reachable from the farm menu and the guide.
-	build_button.visible = true
+	build_button.visible = rank >= 2
 	workshop.visible = rank >= 2
+	workshop.text = "Create" if portrait else "Studio"
 	var last_rank: int = Career.LEVEL_SALES.size()
 	if is_instance_valid(level_progress):
 		var start: int = int(Career.LEVEL_SALES[mini(rank,last_rank)-1])
@@ -5608,7 +5621,8 @@ func _update_hud(note: String = "") -> void:
 		if portrait:
 			var destination := _next_farm_goal()
 			var action_id := str(destination.action)
-			var useful := level_ready or reward_ready or _offer_first_blend() or needs_shortcut or action_id in ["workshop","blend","rover","project","batches"]
+			# Level up is already the main action; rewards are collected from Goals.
+			var useful := not level_ready and not reward_ready and (_offer_first_blend() or needs_shortcut or action_id in ["workshop","blend","rover","project","batches"])
 			lesson_button.visible = useful and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not driving and not farm_working and not layout_editing and not overview_active and pending_hint.is_empty()
 			if lesson_button.visible and not level_ready and not reward_ready and not show_lesson and not _offer_first_blend():
 				var short_labels := {"workshop":"Workshop","blend":"Product","rover":"Rover","project":"Project","batches":"Batches"}
@@ -5754,26 +5768,12 @@ func _update_hud(note: String = "") -> void:
 				action.text = "Open crop market" if career.holding_delivery() else "Sell crops · +%d" % int(career.sale_quote().net)
 				building_manage_button.visible = true
 			elif not pending and kind == "workshop" and current > 0:
-				var buyer := _workshop_buyer_batch()
-				var finished: int = career.ready_blend_batches() + career.blend_lots.size()
-				building_design_button.text = "New product"
-				building_design_button.tooltip_text = "Open the product designer"
-				if not buyer.is_empty():
-					action.text = "Deliver · +%d" % int(career.blend_request_sale(buyer.lot).net)
-					message.text = "Buyer bonus for %s. Other batches in the run sell at market price." % str(buyer.lot.name) if bool(buyer.ready) else "Buyer bonus for %s." % str(buyer.lot.name)
-				elif finished > 0:
-					action.text = "Sell finished · %d" % finished
-					message.text = "Sell ready and stored products at market prices after tax and debt."
-				elif _next_workshop_seconds() >= 0:
-					action.text = "View production"
+				var batches: int = career.blend_jobs.size() + career.blend_lots.size()
+				action.text = "Make product"
+				building_design_button.text = "Batches · %d" % batches if batches > 0 else "Fittings"
+				building_design_button.tooltip_text = "Collect, sell or deliver products" if batches > 0 else "Customize workshop fittings and paint"
+				if batches > 0 and _next_workshop_seconds() > 0:
 					message.text = "Next batch finishes in %ds." % _next_workshop_seconds()
-				elif _workshop_repeat_available():
-					var product: Dictionary = career.product_showcase[0]
-					var quote := career.blend_quote(product.mix,str(product.pack),str(product.process))
-					action.text = "Make again · %d coins" % int(quote.fee)
-					message.text = "Repeat %s using the same ingredients and packaging." % str(product.name)
-				else:
-					action.text = "Make products"
 				building_manage_button.visible = true
 			else:
 				if pending:
@@ -6077,14 +6077,7 @@ func _act(single_plot: bool = false) -> void:
 				career.save_game()
 				_refresh(note)
 		elif can_use_building and kind == "workshop":
-			if not _workshop_buyer_batch().is_empty() or career.ready_blend_batches() > 0 or not career.blend_lots.is_empty():
-				_sell_from_workshop()
-			elif _next_workshop_seconds() >= 0:
-				_open_workshop_batches()
-			elif _workshop_repeat_available():
-				_repeat_workshop_product()
-			else:
-				_open_blend_workshop()
+			_open_blend_workshop()
 		elif int(building.get("days_left",0)) > 0:
 			_open_project_detail(selected_building_slot)
 		elif can_use_building and _building_upgrade_ready(index):
@@ -10994,7 +10987,7 @@ func _open_region_picker() -> void:
 	if not _open_panel("Choose your farm region"):
 		return
 	overlay.anchor_top = 0.20 if portrait else 0.22
-	overlay.anchor_bottom = 0.82 if portrait else 0.78
+	overlay.anchor_bottom = 0.70 if portrait else 0.72
 	region_preview = maxi(0,Career.REGIONS.find(career.region))
 	_fill_region_picker()
 
