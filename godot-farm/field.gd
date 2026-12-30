@@ -511,6 +511,8 @@ const FEEDBACK_COLORS := {
 var building_key := ""
 var construction_stage_key := ""
 var building_models: Dictionary = {}
+var upgrade_preview_slot := -1
+var upgrade_preview_model: Node3D
 var production_rotors: Array[Node3D] = []
 var build_button: Button
 var build_ui: PanelContainer
@@ -4923,7 +4925,10 @@ func _complete_crop_delivery() -> void:
 	_refresh(note)
 
 func _hud_more_action() -> void:
-	if plot_group_mode:
+	if upgrade_preview_slot >= 0:
+		_clear_upgrade_preview()
+		_update_hud()
+	elif plot_group_mode:
 		_end_plot_group()
 	elif selected_yard_slot >= 0 or selected_building_slot >= 0:
 		_reset_yard_selection()
@@ -5648,6 +5653,7 @@ func _reveal_farm_area(point: Vector3, half: Vector2, height: float) -> void:
 		_move_farm_focus(Vector3(before)-Vector3(after))
 
 func _clear_yard_selection() -> void:
+	_clear_upgrade_preview()
 	building_tools_open = false
 	if selected_yard_slot < 0 and selected_building_slot < 0:
 		return
@@ -6121,6 +6127,35 @@ func _update_hud(note: String = "") -> void:
 		more_button.hide()
 		action.text = "Return to previous view"
 		return
+	if upgrade_preview_slot >= 0 and selected_building_slot == upgrade_preview_slot:
+		var index := career.slot_building(upgrade_preview_slot)
+		if index >= 0:
+			var building: Dictionary = career.buildings[index]
+			var kind := str(building.kind)
+			var current := int(building.level)
+			var cost := career.upgrade_cost(kind,upgrade_preview_slot)
+			instruction.text = "%s · Lv %d → %d" % [Career.BUILDINGS[kind].name,current,current+1]
+			message.text = career.building_effect(kind,current+1) + " · %ds" % (int(Career.BUILD_DAYS[current+1])*Career.BUILD_SECONDS_PER_DAY)
+			if career.level() < current+2:
+				message.text += " · Reach farm level %d" % (current+2)
+			elif career.builders_available() == 0:
+				message.text += " · Builders busy"
+			elif career.coins < cost:
+				message.text += " · Need %d more coins" % (cost-career.coins)
+			message.show()
+			action.text = "Start upgrade · %d coins" % cost
+			action.disabled = not _building_upgrade_ready(index)
+			more_button.text = "Cancel"
+			more_button.show()
+			build_button.disabled = true
+			workshop.disabled = true
+			forecast_button.disabled = true
+			wallet_button.disabled = true
+			heading.disabled = true
+			office_button.disabled = true
+			if is_instance_valid(hud_subject_icon):
+				hud_subject_icon.texture = load("res://assets/build-%s-level-%d.png" % [kind,current+1]) as Texture2D
+			return
 	if selected_building_slot >= 0:
 		var index := career.slot_building(selected_building_slot)
 		if index >= 0:
@@ -6334,6 +6369,7 @@ func _building_upgrade_ready(index: int) -> bool:
 	var current := int(building.level)
 	return current > 0 and current < 3 and int(building.get("days_left",0)) == 0 and career.level() >= current+2 and career.builders_available() > 0 and career.coins >= career.upgrade_cost(str(building.kind),int(building.slot))
 
+## Preview the next level on the farm. No coins are spent until Start.
 func _upgrade_selected_building() -> void:
 	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
 		return
@@ -6342,61 +6378,44 @@ func _upgrade_selected_building() -> void:
 		return
 	var building: Dictionary = career.buildings[index]
 	var current := int(building.level)
-	var slot := selected_building_slot
-	if current < 1 or current >= 3 or int(building.get("days_left",0)) > 0 or not _open_panel("Building upgrade"):
+	if current < 1 or current >= 3 or int(building.get("days_left",0)) > 0:
 		return
+	_clear_upgrade_preview()
+	upgrade_preview_slot = selected_building_slot
+	building_tools_open = false
 	var kind := str(building.kind)
-	var cost: int = career.upgrade_cost(kind,slot)
-	var heading_label := Label.new()
-	heading_label.text = "%s · Level %d → %d" % [Career.BUILDINGS[kind].name,current,current+1]
-	heading_label.add_theme_font_size_override("font_size",22)
-	heading_label.add_theme_color_override("font_color",Color("#203829"))
-	overlay_body.add_child(heading_label)
-	var comparison := HBoxContainer.new()
-	comparison.add_theme_constant_override("separation",8)
-	overlay_body.add_child(comparison)
-	for stage in [current,current+1]:
-		var card := PanelContainer.new()
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.add_theme_stylebox_override("panel",_style(Color("#edc45e") if stage > current else Color("#e1e8cc"),12))
-		comparison.add_child(card)
-		var content := VBoxContainer.new()
-		card.add_child(content)
-		var picture := TextureRect.new()
-		var suffix := "" if stage == 1 else "-level-%d" % stage
-		picture.texture = load("res://assets/build-%s%s.png" % [kind,suffix]) as Texture2D
-		picture.custom_minimum_size.y = 80 if portrait else 110
-		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		content.add_child(picture)
-		var title := _catalog_label(("Current" if stage == current else "Upgrade") + " · Lv %d" % stage)
-		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		content.add_child(title)
-		var effect := _catalog_label(career.building_effect(kind,stage))
-		effect.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		content.add_child(effect)
-	overlay_body.add_child(_catalog_label("%d coins · %d seconds · 1 builder" % [cost,int(Career.BUILD_DAYS[current+1])*Career.BUILD_SECONDS_PER_DAY]))
-	var start := _button("Start upgrade · %d coins" % cost)
-	start.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	start.disabled = not _building_upgrade_ready(index)
-	if career.level() < current+2:
-		overlay_body.add_child(_catalog_label("Reach farm level %d to upgrade." % (current+2)))
-	elif career.builders_available() == 0:
-		overlay_body.add_child(_catalog_label("All builders are busy."))
-	elif career.coins < cost:
-		overlay_body.add_child(_catalog_label("Need %d more coins." % (cost-career.coins)))
-	start.pressed.connect(func() -> void:
-		var latest := career.slot_building(slot)
-		if not _building_upgrade_ready(latest) or str(career.buildings[latest].kind) != kind or int(career.buildings[latest].level) != current or career.upgrade_cost(kind,slot) != cost:
-			_close_workshop()
-			_refresh("Upgrade availability changed.")
-			return
-		var note: String = career.upgrade_building(kind,slot)
-		career.save_game()
-		_close_workshop()
-		_refresh(note)
-	)
-	overlay_body.add_child(start)
+	upgrade_preview_model = Buildings.create(kind,str(building.get("paint","original")),current+1)
+	_add_build_fittings(upgrade_preview_model,building)
+	upgrade_preview_model.position = _yard_world(career.building_position(upgrade_preview_slot))
+	upgrade_preview_model.rotation.y = float(building.rotation)*PI/2.0
+	_contact_shadow(upgrade_preview_model,Vector3(0,-0.045,0),Vector2(1.4,1.25))
+	placement_root.add_child(upgrade_preview_model)
+	if is_instance_valid(building_models.get(upgrade_preview_slot)):
+		building_models[upgrade_preview_slot].hide()
+	_update_hud()
+
+func _clear_upgrade_preview() -> void:
+	if upgrade_preview_slot < 0:
+		return
+	if is_instance_valid(upgrade_preview_model):
+		upgrade_preview_model.hide()
+		upgrade_preview_model.queue_free()
+	upgrade_preview_model = null
+	if is_instance_valid(building_models.get(upgrade_preview_slot)) and custom_slot != upgrade_preview_slot:
+		building_models[upgrade_preview_slot].show()
+	upgrade_preview_slot = -1
+
+func _confirm_upgrade_preview() -> void:
+	var slot := upgrade_preview_slot
+	var index := career.slot_building(slot) if slot >= 0 else -1
+	if index < 0 or not _building_upgrade_ready(index):
+		_update_hud()
+		return
+	var kind := str(career.buildings[index].kind)
+	var note: String = career.upgrade_building(kind,slot)
+	_clear_upgrade_preview()
+	career.save_game()
+	_refresh(note)
 
 func _level_up() -> void:
 	if not career.can_level_up():
@@ -6455,6 +6474,9 @@ func _act(single_plot: bool = false) -> void:
 	if driving:
 		return
 	if is_instance_valid(overlay):
+		return
+	if upgrade_preview_slot >= 0:
+		_confirm_upgrade_preview()
 		return
 	if layout_editing:
 		_end_layout_mode()
@@ -7930,6 +7952,9 @@ func _quick_field_work(index: int, watering: bool) -> void:
 func _open_panel(title_text: String, allow_placement: bool = false) -> bool:
 	if driving or farm_working or (not build_kind.is_empty() and not allow_placement) or not pending_hint.is_empty() or is_instance_valid(overlay):
 		return false
+	if upgrade_preview_slot >= 0:
+		_clear_upgrade_preview()
+		_update_hud()
 	focus_return = get_viewport().gui_get_focus_owner()
 	top_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
 	bottom_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
@@ -8123,7 +8148,7 @@ func _draw_buildings() -> void:
 		_contact_shadow(model,Vector3(0,-0.045,0),Vector2(1.4,1.25))
 		building_root.add_child(model)
 		building_models[int(item.slot)] = model
-		if int(item.slot) == custom_slot:
+		if int(item.slot) == custom_slot or int(item.slot) == upgrade_preview_slot:
 			model.hide()
 		if days_left > 0:
 			var tag := Label3D.new()
@@ -15479,6 +15504,18 @@ func _close_workshop() -> void:
 ## Controller input is handled before GUI focus consumes the farm shortcuts.
 ## Menus retain Godot's normal focus navigation.
 func _farm_shortcut(event: InputEvent) -> bool:
+	if upgrade_preview_slot >= 0 and not is_instance_valid(overlay):
+		if event.is_action_pressed("ui_cancel"):
+			_clear_upgrade_preview()
+			_update_hud()
+			return true
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_E:
+			_confirm_upgrade_preview()
+			return true
+		if event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_A:
+			_confirm_upgrade_preview()
+			return true
+		return event is InputEventKey or event is InputEventJoypadButton
 	if layout_editing and build_kind.is_empty():
 		if event.is_action_pressed("ui_cancel"):
 			_end_layout_mode()
