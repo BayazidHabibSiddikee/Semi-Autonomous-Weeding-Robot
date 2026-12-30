@@ -4155,17 +4155,34 @@ func _compact_button(button: Button) -> void:
 		button.add_theme_stylebox_override(state,style)
 
 ## Choose from recipes that can be made with unreserved harvest.
-func _select_recipe_idea(mix: Array, process: String, pack: String) -> void:
+func _select_recipe_idea(mix: Array, process: String, pack: String, keep_name: bool = false) -> void:
 	blend_draft_mix = mix.duplicate()
 	blend_draft_process = process
 	blend_draft_pack = pack
-	blend_draft_name = _suggest_blend_name(mix)
-	blend_name_custom = false
+	if not keep_name:
+		blend_draft_name = _suggest_blend_name(mix)
+		blend_name_custom = false
 	blend_choices_open = false
 	blend_design_open = false
 	blend_mix_open = false
 	blend_notice = ""
 	_fill_blend_workshop()
+
+## Cycle through recipes the player can make from current stock.
+func _next_blend_idea() -> Dictionary:
+	var ideas := _quick_blend_ideas()
+	if ideas.is_empty():
+		return {}
+	var current := -1
+	for i in range(ideas.size()):
+		if ideas[i].mix == blend_draft_mix and str(ideas[i].process) == blend_draft_process:
+			current = i
+			break
+	for offset in range(1,ideas.size()+1):
+		var idea: Dictionary = ideas[posmod(current+offset,ideas.size())]
+		if idea.mix != blend_draft_mix or str(idea.process) != blend_draft_process:
+			return idea
+	return {}
 
 ## Offer a ready-to-edit buyer recipe without spending ingredients or coins.
 func _add_blend_buyer_shortcut() -> void:
@@ -4380,6 +4397,12 @@ func _fill_simple_product() -> void:
 	var ingredients := _catalog_label("%d crates · %s · %s jar" % [_blend_draft_units(),"Mill / dry" if blend_draft_process == "dried" else "Fresh blend","Branded" if blend_draft_pack == "branded" else "Standard"])
 	info.add_child(ingredients)
 	_add_blend_composition(info)
+	var alternative := _next_blend_idea()
+	if not alternative.is_empty():
+		var swap := _button("Try mix · %s" % str(alternative.title))
+		swap.tooltip_text = "Replace the ingredients with this available recipe"
+		swap.pressed.connect(_select_recipe_idea.bind(alternative.mix,str(alternative.process),blend_draft_pack,blend_name_custom))
+		overlay_body.add_child(swap)
 	_add_blend_ingredients(true)
 	# Processing is part of making a product, so keep it beside the ingredients.
 	var process_row := HBoxContainer.new()
@@ -4468,6 +4491,9 @@ func _fill_simple_product() -> void:
 		if buyer_match:
 			sale = int(career.blend_delivery_quote(quote,blend_run_count).net)
 		blend_footer.add_child(_catalog_label("%s ~%d coins · %ds per batch" % ["Buyer delivery" if buyer_match else "Sale",sale,int(quote.seconds)]))
+		if not buyer_match:
+			var gain := int(quote.extra_value)*blend_run_count
+			blend_footer.add_child(_catalog_label("%s%d coins vs selling the crops raw" % ["+" if gain >= 0 else "−",absi(gain)]))
 		make.text = "Make %s · %d coins" % ["product" if blend_run_count == 1 else "%d batches" % blend_run_count,int(quote.fee)*blend_run_count]
 		make.pressed.connect(_make_blend)
 	blend_footer.add_child(make)
