@@ -7477,8 +7477,8 @@ func _update_hud(note: String = "") -> void:
 	more_button.visible = not layout_editing and not (portrait and selected_building_slot >= 0 and building_tools_open)
 	if rover_target_id > 0:
 		var valid := _rover_target_valid(rover_target_plot)
-		instruction.text = "%s · Choose plot" % ["Water","Harvest","Sow"][rover_target_kind]
-		message.text = "Tap a green plot. Gold marks your selection." if not valid else "Plot %d selected · Confirm to send the rover." % (rover_target_plot+1)
+		instruction.text = "%s · Plot %d" % [["Water","Harvest","Sow"][rover_target_kind],rover_target_plot+1] if valid else "%s · Choose plot" % ["Water","Harvest","Sow"][rover_target_kind]
+		message.text = "Tap a green plot. Gold marks your selection." if not valid else "Tap another green plot to change, or confirm."
 		message.show()
 		action.text = "Choose a plot" if not valid else ("Sow plot · %d coins" % career.seed_cost(rover_target_plot) if rover_target_kind == 2 else ["Water plot","Harvest plot"][rover_target_kind])
 		action.disabled = not valid
@@ -20451,7 +20451,23 @@ func _handle_field_command(event: InputEvent) -> bool:
 func _parked_rover_job(id: int, kind: int) -> Dictionary:
 	if id <= 0 or kind < 0 or kind > 2 or _field_rover_for_tool(kind,id) != id:
 		return {}
-	if kind == 0 and career.next_weather() == Career.RAIN:
+	return _plan_rover_field_job(kind,career.deployed_parts(id),career.deployed_program(id))
+
+## Quote the same field work for a draft or a deployed machine. The rain guard
+## uses today's weather, matching the field program interpreter.
+func _field_program_available(parts: Array, blocks: Array) -> bool:
+	var weather: int = career.weather_for_day(career.day)
+	return not (blocks.has("dry") and weather == Career.RAIN) and not career.program_sensor(parts,blocks,weather).is_empty()
+
+func _plan_rover_field_job(kind: int, parts: Array, blocks: Array) -> Dictionary:
+	if kind < 0 or kind > 2 or not _field_program_available(parts,blocks):
+		return {}
+	var fitted := false
+	for part in parts:
+		if part.category == "tool" and int(part.choice) == kind:
+			fitted = true
+			break
+	if not fitted or (kind == 0 and career.next_weather() == Career.RAIN):
 		return {}
 	var state: String = ["planted","ripe","empty"][kind]
 	for index in range(career.plots.size()):
@@ -20468,6 +20484,18 @@ func _parked_rover_job(id: int, kind: int) -> Dictionary:
 			return {"index":index,"count":count,"cost":cost}
 	return {}
 
+func _rover_dispatch_block_reason(id: int) -> String:
+	var parts: Array = career.deployed_parts(id)
+	var blocks: Array = career.deployed_program(id)
+	var weather: int = career.weather_for_day(career.day)
+	if blocks.has("dry") and weather == Career.RAIN:
+		return "Rain guard has paused this rover. Edit its program or advance the day."
+	if career.program_sensor(parts,blocks,weather).is_empty():
+		return "The programmed sensor cannot see in this weather. Edit the sensor or scan block."
+	if career.plots.has("empty") and career.coins <= 0:
+		return "Sell crops to buy seeds, or wait for a matching plot."
+	return "No matching plots are ready. Rain can water crops when the day advances."
+
 func _rover_target_valid(index: int) -> bool:
 	if rover_target_id <= 0 or rover_target_kind < 0 or rover_target_kind > 2 or index < 0 or index >= career.plots.size():
 		return false
@@ -20483,8 +20511,10 @@ func _begin_rover_target(id: int, kind: int) -> void:
 		return
 	rover_target_id = id
 	rover_target_kind = kind
-	rover_target_plot = -1
 	var first := int(job.index)
+	# Start with a valid suggestion. Players can tap another green plot before
+	# confirming, without having to hunt for the first available bed.
+	rover_target_plot = first
 	_focus_from_overview(PLOT_POS[first])
 	_reveal_farm_area(PLOT_POS[first],Vector2(1.5,1.45),0.65)
 	_refresh()
@@ -20557,7 +20587,7 @@ func _open_rover_dispatch(id: int) -> void:
 		pick.pressed.connect(_begin_rover_target.bind(id,kind))
 		row.add_child(pick)
 	if not has_job:
-		overlay_body.add_child(_catalog_label("No matching plots are ready. Camera visibility and seed funds can also limit work."))
+		overlay_body.add_child(_catalog_label(_rover_dispatch_block_reason(id)))
 	var edit := _button("Edit design in Studio")
 	edit.pressed.connect(func() -> void:
 		_close_workshop()
@@ -20606,7 +20636,6 @@ func _field_sensor(id: int, block: String) -> String:
 ## The rover scans a point 0.93 units from its work position. Select a
 ## machine that can see it in the current weather, if one is available.
 func _field_rover_for_tool(kind: int, preferred_id: int = 0) -> int:
-	var weather: int = career.weather_for_day(career.day)
 	for id in career.fleet_ids:
 		if preferred_id > 0 and int(id) != preferred_id:
 			continue
@@ -20616,7 +20645,7 @@ func _field_rover_for_tool(kind: int, preferred_id: int = 0) -> int:
 				fitted = true
 				break
 		if fitted:
-			if not career.program_sensor(career.deployed_parts(int(id)),career.deployed_program(int(id)),weather).is_empty():
+			if _field_program_available(career.deployed_parts(int(id)),career.deployed_program(int(id))):
 				return int(id)
 	return 0
 
@@ -20627,26 +20656,12 @@ func _draft_field_job() -> Dictionary:
 	var deployed: bool = career.active_design_id in career.fleet_ids
 	if not deployed and career.fleet_ids.size() >= Career.MAX_FLEET:
 		return {}
-	var weather: int = career.weather_for_day(career.day)
-	if career.program_sensor(career.assembly,career.program,weather).is_empty():
-		return {}
-	var tools: Array[int] = []
-	for part in career.assembly:
-		if part.category == "tool":
-			tools.append(int(part.choice))
 	# Harvest first, then water, then sow affordable plots.
 	for kind in [1,0,2]:
-		if not kind in tools:
-			continue
-		var state: String = ["planted","ripe","empty"][kind]
-		for index in range(career.plots.size()):
-			if career.plots[index] != state:
-				continue
-			var count: int = career.plots.count(state)
-			if kind == 2:
-				count = career.planting_plan(index).size()
-			if count > 0:
-				return {"kind":kind,"index":index,"count":count}
+		var job := _plan_rover_field_job(kind,career.assembly,career.program)
+		if not job.is_empty():
+			job["kind"] = kind
+			return job
 	return {}
 
 ## Deploy the tested design and send this exact rover to the available job.
@@ -20672,6 +20687,8 @@ func _add_rover_field_action(parent: Container, primary: bool = false) -> bool:
 	var verb: String = ["Water","Harvest","Sow"][int(job.kind)]
 	var count := int(job.count)
 	var label := "%s %d %s" % [verb,count,"plot" if count == 1 else "plots"]
+	if int(job.kind) == 2:
+		label += " · %d coins" % int(job.cost)
 	if not career.deployment_matches():
 		label = "Deploy & " + label.to_lower()
 	var send := _button(label)
