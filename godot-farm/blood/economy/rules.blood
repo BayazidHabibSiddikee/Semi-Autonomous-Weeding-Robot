@@ -44,6 +44,11 @@ pub fn processing_rules() -> (u64, u64, u64, u64, u64) {
     (3, 2, 2, 8, 18)
 }
 
+// Maximum discount per seed unit and the contribution of a seed press.
+pub fn nursery_rules() -> (u64, u64) {
+    (4, 1)
+}
+
 test "market cycles stay within the game price bounds" {
     for crop in 0..3 {
         assert market_factor(crop,0) == 100
@@ -137,8 +142,10 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
         let premium = delivery_premium(crop)
         std.sys.Stdio.write_out("{\"units\":$units,\"premium\":$premium}")?
     }
+    let (seed_cap, press_saving) = nursery_rules()
+    std.sys.Stdio.write_out("],\"nursery\":{\"discount_cap\":$seed_cap,\"press_saving\":$press_saving}")?
     let (base_fee, upgraded_fee, drying_fee, packaging_bonus, drying_bonus) = processing_rules()
-    std.sys.Stdio.write_out("],\"processing\":{\"base_fee\":$base_fee,\"upgraded_fee\":$upgraded_fee,\"drying_fee\":$drying_fee,\"packaging_bonus\":$packaging_bonus,\"drying_bonus\":$drying_bonus},\"crops\":[")?
+    std.sys.Stdio.write_out(",\"processing\":{\"base_fee\":$base_fee,\"upgraded_fee\":$upgraded_fee,\"drying_fee\":$drying_fee,\"packaging_bonus\":$packaging_bonus,\"drying_bonus\":$drying_bonus},\"crops\":[")?
     for crop in 0..3 {
         if crop > 0 { std.sys.Stdio.write_out(",")? }
         let cost = seed_cost(crop)

@@ -301,6 +301,12 @@ static func construction(kind: String, stage: int, finish: String = "original") 
 			Models.cylinder(root,0.65,0.70,Vector3(0,0.44,0),steel)
 			for y in [0.20,0.52,0.77]:
 				Models.cylinder(root,0.68,0.035,Vector3(0,y,0),paint)
+		"nursery":
+			for x in [-0.75,0.75]:
+				for z in [-0.65,0.65]:
+					Models.box(root,Vector3(0.08,1.0,0.08),Vector3(x,0.58,z),steel)
+			for z in [-0.42,0,0.42]:
+				Models.box(root,Vector3(1.4,0.10,0.33),Vector3(0,0.30,z),paint)
 	return root
 
 ## Attach a compact, visible fitting to the building's local coordinates.
@@ -352,6 +358,10 @@ static func add_module(root: Node3D, module: String, slot: int = 0) -> void:
 			for x in [0.20,0.48]:
 				Models.box(root,Vector3(0.21,0.23,0.25),Vector3(x,0.65,0.72),dark)
 				Models.box(root,Vector3(0.06,0.015,0.25),Vector3(x,0.77,0.72),steel)
+		"seed_press":
+			Models.box(root,Vector3(0.42,0.08,0.34),Vector3(0,0.18,0.68),steel)
+			Models.cylinder(root,0.14,0.28,Vector3(0,0.35,0.68),paint)
+			Models.box(root,Vector3(0.30,0.06,0.10),Vector3(0,0.53,0.68),dark)
 
 static func create(kind: String, finish: String = "original", level: int = 1) -> Node3D:
 	var root := Node3D.new()
@@ -376,6 +386,8 @@ static func create(kind: String, finish: String = "original", level: int = 1) ->
 		roof.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	Models.box(root,Vector3(1.85,0.13,1.65),Vector3(0,0.04,0),concrete)
 	match kind:
+		"nursery":
+			_add_nursery(root,steel,accent)
 		"irrigation":
 			Models.box(root,Vector3(0.75,0.42,0.62),Vector3(-0.36,0.31,0.21),blue)
 			Models.cylinder(root,0.36,1.25,Vector3(0.35,0.75,-0.20),blue)
@@ -426,10 +438,43 @@ static func create(kind: String, finish: String = "original", level: int = 1) ->
 				Models.box(root,Vector3(0.09,0.40,0.09),Vector3(0.42,0.27,z),steel)
 			Models.box(root,Vector3(0.38,0.25,0.43),Vector3(0.42,0.68,0.21),accent)
 
-	_add_details(root,kind,trim,steel,roof)
-	_add_operating_equipment(root,kind,steel,blue,trim)
+	if kind != "nursery":
+		_add_details(root,kind,trim,steel,roof)
+		_add_operating_equipment(root,kind,steel,blue,trim)
 	_add_upgrade_details(root,kind,level,steel,blue)
 	return root
+
+## Batch the frame, roof panels and seedlings to keep the greenhouse light.
+static func _add_nursery(root: Node3D, steel: Material, accent: Material) -> void:
+	var frame := SurfaceTool.new()
+	var glass := SurfaceTool.new()
+	var plants := SurfaceTool.new()
+	for tool in [frame,glass,plants]:
+		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var unit := BoxMesh.new()
+	for x in [-0.78,0.78]:
+		for z in [-0.66,0,0.66]:
+			_fitting(frame,unit,Vector3(0.065,1.10,0.065),Vector3(x,0.61,z))
+		_fitting(frame,unit,Vector3(0.07,0.07,1.42),Vector3(x,1.15,0))
+	for side in [-1,1]:
+		for z in [-0.69,0,0.69]:
+			_fitting(frame,unit,Vector3(0.98,0.045,0.045),Vector3(side*0.39,1.405,z),-side*0.48)
+		_fitting(glass,unit,Vector3(0.90,0.045,1.40),Vector3(side*0.39,1.37,0),-side*0.48)
+		_fitting(glass,unit,Vector3(0.035,0.28,1.30),Vector3(side*0.78,0.97,0))
+		_fitting(frame,unit,Vector3(0.05,0.05,1.40),Vector3(side*0.78,0.82,0))
+	_fitting(frame,unit,Vector3(0.07,0.07,1.48),Vector3(0,1.60,0))
+	for z in [-0.44,0,0.44]:
+		_fitting(frame,unit,Vector3(1.35,0.14,0.33),Vector3(0,0.30,z))
+		for x in [-0.50,-0.25,0,0.25,0.50]:
+			_fitting(plants,unit,Vector3(0.035,0.17,0.035),Vector3(x,0.43,z))
+			_fitting(plants,unit,Vector3(0.13,0.045,0.07),Vector3(x-0.045,0.49,z),-0.55)
+			_fitting(plants,unit,Vector3(0.13,0.045,0.07),Vector3(x+0.045,0.51,z),0.55)
+	for batch in [[frame,steel],[glass,Models.material(Color("#8bc2aa"),0.27,0.12)],[plants,Models.material(Color("#69a343"),0.85)]]:
+		var tool: SurfaceTool = batch[0]
+		var part := MeshInstance3D.new()
+		part.mesh = tool.commit()
+		part.material_override = batch[1]
+		root.add_child(part)
 
 ## Reuse the same batched machinery meshes in the yard and placement previews.
 ## The front of each structure faces +Z.
@@ -528,6 +573,12 @@ static func _add_upgrade_details(root: Node3D, kind: String, level: int, steel: 
 	paint.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var unit := BoxMesh.new()
 	match kind:
+		"nursery":
+			_fitting(metal,unit,Vector3(0.08,0.30,1.30),Vector3(-0.69,0.92,0))
+			_fitting(paint,unit,Vector3(0.30,0.12,0.24),Vector3(0,1.66,-0.35))
+			if level >= 3:
+				_fitting(paint,unit,Vector3(0.24,0.20,0.22),Vector3(0.66,0.36,0.63))
+				_fitting(metal,unit,Vector3(0.09,0.10,0.60),Vector3(0.66,0.48,0.34))
 		"irrigation":
 			# Pump guard and service panel.
 			for x in [-0.70,-0.04]:

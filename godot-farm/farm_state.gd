@@ -22,8 +22,10 @@ const BUILDINGS := {
 	"irrigation":{"name":"Irrigation station","cost":60,"level":3,"effect":"Water every planted plot."},
 	"harvest":{"name":"Harvest shed","cost":95,"level":4,"effect":"Harvest every ripe plot."},
 	"silo":{"name":"Grain silo","cost":75,"level":5,"effect":"Earn 10% more on crop sales."},
-	"workshop":{"name":"Produce workshop","cost":60,"level":2,"effect":"Make and sell your own crop blends."}
+	"workshop":{"name":"Produce workshop","cost":60,"level":2,"effect":"Make and sell your own crop blends."},
+	"nursery":{"name":"Seed nursery","cost":85,"level":5,"effect":"Reduce seed costs for every plot."}
 }
+const BUILD_KINDS := ["workshop","irrigation","harvest","silo","nursery"]
 const BUILD_MODULES := {
 	"irrigation": {
 		"solar":{"name":"Solar panel","cost":25,"effect":"Reduce upkeep by 8%, at least 1 coin."},
@@ -33,6 +35,9 @@ const BUILD_MODULES := {
 		"sorter":{"name":"Sorter","cost":40,"effect":"Add 3% to crop sales, up to 50% total bonus."}},
 	"silo": {
 		"dryer":{"name":"Drying fan","cost":35,"effect":"Add 3% to crop sales, up to 50% total bonus."},
+		"solar":{"name":"Solar panel","cost":25,"effect":"Reduce upkeep by 8%, at least 1 coin."}},
+	"nursery": {
+		"seed_press":{"name":"Seed press","cost":30,"effect":"Save 1 coin per seed unit, up to 4 coins total."},
 		"solar":{"name":"Solar panel","cost":25,"effect":"Reduce upkeep by 8%, at least 1 coin."}},
 	"workshop": {
 		"solar":{"name":"Solar panel","cost":25,"effect":"Reduce upkeep by 8%, at least 1 coin."},
@@ -458,8 +463,15 @@ func crop_rule(crop: int) -> Dictionary:
 func crop_for_plot(index: int) -> int:
 	return clampi(int(plot_seed_choices.get(str(index),selected_crop)),0,CROP_NAMES.size()-1)
 
+func seed_discount() -> int:
+	var spec: Dictionary = rules.get("nursery",{})
+	return mini(int(spec.get("discount_cap",4)),building_level("nursery") + int(spec.get("press_saving",1))*module_count(["seed_press"]))
+
+func seed_unit_price(crop: int) -> int:
+	return maxi(1,int(crop_rule(crop).seed)-seed_discount())
+
 func seed_cost(index: int) -> int:
-	return int(crop_rule(crop_for_plot(index)).seed)*plot_yield(index)
+	return seed_unit_price(crop_for_plot(index))*plot_yield(index)
 
 func set_plot_seed(index: int, crop: int) -> bool:
 	if index < 0 or index >= plots.size() or plots[index] != "empty":
@@ -480,7 +492,7 @@ func group_seed_quote(indices: Array, crop: int) -> Dictionary:
 		if index < 0 or index >= plots.size() or plots[index] != "empty" or index in beds:
 			continue
 		beds.append(index)
-		cost += int(crop_rule(crop).seed)*plot_yield(index)
+		cost += seed_unit_price(crop)*plot_yield(index)
 	return {"beds":beds,"cost":cost}
 
 func set_group_seeds(indices: Array, crop: int) -> int:
@@ -1235,7 +1247,7 @@ func blend_grow_plan(mix: Array) -> Dictionary:
 			if best < 0:
 				break
 			var amount := harvest_amount(best)
-			var seed_coins := int(crop_rule(crop).seed)*plot_yield(best)
+			var seed_coins := seed_unit_price(crop)*plot_yield(best)
 			assignments.append({"plot":best,"crop":crop,"yield":amount,"cost":seed_coins})
 			cost += seed_coins
 			needed[crop] = maxi(0,needed[crop]-amount)
@@ -2759,6 +2771,8 @@ func building_effect(kind: String, level_value: int) -> String:
 			return ["Add 10% to crop sales.","Add 15% to crop sales.","Add 20% to crop sales."][level_value-1]
 		"workshop":
 			return ["Make custom crop blends.","Reduce processing fees to 2 coins per crate.","Increase blend sale markup to 35%."][level_value-1]
+		"nursery":
+			return ["Save 1 coin per seed unit.","Save 2 coins per seed unit.","Save 3 coins per seed unit."][level_value-1] + " Maximum 4; seeds cost at least 1."
 	return ""
 
 func has_farm_machine(kind: String) -> bool:
@@ -2794,6 +2808,11 @@ func building_design_impact(kind: String, modules: Array) -> String:
 			pass
 		"workshop":
 			effects.append("Create and sell crop products.")
+		"nursery":
+			var nursery_spec: Dictionary = rules.get("nursery",{})
+			var press := int(nursery_spec.get("press_saving",1))
+			var saving := mini(int(nursery_spec.get("discount_cap",4)), maxi(1,building_level("nursery")) + press*(module_count(["seed_press"]) + int("seed_press" in modules))) - seed_discount()
+			effects.append("Save %d coin(s) per seed unit." % saving if saving > 0 else "Seed discount is already at its cap.")
 	if extra_crates > 0:
 		effects.append("+%d crate per harvested plot." % extra_crates)
 	elif "tank" in modules or "conveyor" in modules:

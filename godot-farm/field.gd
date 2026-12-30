@@ -60,20 +60,20 @@ const TASK_HARVEST := preload("res://assets/task-harvest.svg")
 const TASK_PRODUCT := preload("res://assets/task-product.svg")
 const TASK_SILO := preload("res://assets/task-silo.svg")
 const BUILD_BADGE_OFFSET := Vector3(0.96,0.78,0.84)
-const BUILD_BADGES := {"irrigation":TASK_WATER,"harvest":TASK_HARVEST,"workshop":TASK_PRODUCT,"silo":TASK_SILO}
+const BUILD_BADGES := {"irrigation":TASK_WATER,"harvest":TASK_HARVEST,"workshop":TASK_PRODUCT,"silo":TASK_SILO,"nursery":preload("res://assets/fitting-seed_press.svg")}
 const TASK_BADGE_OFFSET := Vector3(1.02,0.88,0.88)
 const PRODUCT_BADGE_HEIGHT := 2.18
 const FITTING_ICONS := {
 	"solar":preload("res://assets/fitting-solar.svg"), "tank":preload("res://assets/fitting-tank.svg"),
 	"conveyor":preload("res://assets/fitting-conveyor.svg"), "sorter":preload("res://assets/fitting-sorter.svg"),
 	"dryer":preload("res://assets/fitting-dryer.svg"), "mixer":preload("res://assets/fitting-mixer.svg"),
-	"packer":preload("res://assets/fitting-packer.svg")
+	"packer":preload("res://assets/fitting-packer.svg"), "seed_press":preload("res://assets/fitting-seed_press.svg")
 }
 const BUILD_POS := [Vector3(-4.5,0,-6.25),Vector3(-1.5,0,-6.25),Vector3(1.5,0,-6.25),Vector3(4.5,0,-6.25),
 	Vector3(-4.5,0,-9.35),Vector3(-1.5,0,-9.35),Vector3(1.5,0,-9.35),Vector3(4.5,0,-9.35)]
 const BUILD_PART_BENEFITS := {
 	"solar":"Less upkeep","tank":"+1 crate","conveyor":"+1 crate",
-	"sorter":"+3% sales","dryer":"+3% sales","mixer":"Faster batches","packer":"Cheaper jars"
+	"sorter":"+3% sales","dryer":"+3% sales","mixer":"Faster batches","packer":"Cheaper jars","seed_press":"Cheaper seeds"
 }
 const BUILD_PAINT_SWATCHES := {"original":"#a3452d","leaf":"#668353","ochre":"#bf913d","clay":"#a85e40","slate":"#566c78"}
 const PLOT_POS := [Vector3(-3,0,-2.7), Vector3(0,0,-2.7), Vector3(3,0,-2.7),
@@ -2770,7 +2770,7 @@ func _create_yard_palette(parent: Container) -> void:
 	yard_palette.hide()
 	parent.add_child(yard_palette)
 	yard_palette_buttons.clear()
-	for kind in ["workshop","irrigation","harvest","silo"]:
+	for kind in Career.BUILD_KINDS:
 		var tile := VBoxContainer.new()
 		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tile.add_theme_constant_override("separation",2)
@@ -10779,8 +10779,8 @@ func _same_build_fittings(left: Array, right: Array) -> bool:
 
 func _building_setups(kind: String) -> Array:
 	var recommended := {"workshop":["mixer","packer"],"irrigation":["tank","solar"],
-		"harvest":["conveyor","sorter"],"silo":["dryer","solar"]}
-	var names := {"workshop":"Production","irrigation":"Water + solar","harvest":"Yield + sort","silo":"Dry + solar"}
+		"harvest":["conveyor","sorter"],"silo":["dryer","solar"],"nursery":["seed_press","solar"]}
+	var names := {"workshop":"Production","irrigation":"Water + solar","harvest":"Yield + sort","silo":"Dry + solar","nursery":"Press + solar"}
 	var full: Array = Career.BUILD_MODULES[kind].keys()
 	var setups: Array = [{"name":"Basic","parts":[]},{"name":names[kind],"parts":recommended[kind]}]
 	if full.size() > recommended[kind].size():
@@ -10923,7 +10923,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		undo.pressed.connect(_undo_last_tray_build.bind(content))
 		started.add_child(undo)
 	var available: Array[String] = []
-	for kind in ["workshop","irrigation","harvest","silo"]:
+	for kind in Career.BUILD_KINDS:
 		var spec: Dictionary = Career.BUILDINGS[kind]
 		if career.level() >= int(spec.level):
 			available.append(str(kind))
@@ -10947,7 +10947,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		content.add_child(hint)
 		_add_tray_actions(content,tray_build_choice,compact_cost)
 		return
-	var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo"}
+	var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo","nursery":"Nursery"}
 	var tabs: HBoxContainer
 	if available.size() > 1:
 		tabs = HBoxContainer.new()
@@ -12273,7 +12273,7 @@ func _fill_build_landing() -> void:
 ## The placement editor lets the player change or remove it before paying.
 func _starter_build_plan(kind: String) -> Dictionary:
 	var preferred := {"workshop":["mixer","packer","solar"],"irrigation":["tank","solar"],
-		"harvest":["conveyor","sorter"],"silo":["dryer","solar"]}
+		"harvest":["conveyor","sorter"],"silo":["dryer","solar"],"nursery":["seed_press","solar"]}
 	var modules: Array = []
 	for part in preferred.get(kind,[]):
 		if career.building_quote(kind,[part]) <= career.coins:
@@ -12284,7 +12284,7 @@ func _starter_build_plan(kind: String) -> Dictionary:
 ## Offer concrete, priced starting designs. Individual fittings remain editable.
 func _placement_build_presets(kind: String) -> Array[Dictionary]:
 	var presets: Array[Dictionary] = [{"name":"Basic","modules":[]}]
-	var roles := {"solar":"Efficient","tank":"Yield","conveyor":"Yield","sorter":"Sorting",
+	var roles := {"seed_press":"Seed savings","solar":"Efficient","tank":"Yield","conveyor":"Yield","sorter":"Sorting",
 		"dryer":"Drying","mixer":"Fast batches","packer":"Packaging"}
 	var all_parts: Array = []
 	for module in Career.BUILD_MODULES[kind]:
@@ -14171,10 +14171,10 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			types.add_theme_constant_override("h_separation",6)
 			type_section.add_child(types)
 			var type_group := ButtonGroup.new()
-			for other in ["workshop","irrigation","harvest","silo"]:
+			for other in Career.BUILD_KINDS:
 				if career.level() < int(Career.BUILDINGS[other].level):
 					continue
-				var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo"}
+				var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo","nursery":"Nursery"}
 				var type_button := _button(str(short_names[other]))
 				_compact_button(type_button)
 				type_button.toggle_mode = true
@@ -14925,7 +14925,7 @@ func _draw_placement() -> void:
 	build_confirm.text = "Move building" if build_moving else ("Queue build · %d coins" % total if career.builders_available() == 0 and yard_layout_draft.is_empty() else "Place · %d coins" % total)
 	build_notice.text = "%s%s" % [str(yard_layout_draft.name) if not yard_layout_draft.is_empty() else Career.BUILDINGS[build_kind].name," · Blocked" if not valid else ""]
 	if portrait and yard_layout_draft.is_empty():
-		var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo"}
+		var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo","nursery":"Nursery"}
 		build_notice.text = str(short_names.get(build_kind,Career.BUILDINGS[build_kind].name)) + (" · Blocked" if not valid else "")
 	if not layout_quote.is_empty():
 		build_confirm.text = "Place %d buildings · %d coins" % [layout_quote.items.size(),total]
@@ -15503,7 +15503,7 @@ func _fill_progress_options() -> void:
 ## One suggested action at a time, based on the player's actual farm.
 ## The next unlocked building gives the farm a visible expansion path.
 func _next_expansion_kind() -> String:
-	for kind in ["workshop","irrigation","harvest","silo"]:
+	for kind in Career.BUILD_KINDS:
 		if career.level() >= int(Career.BUILDINGS[kind].level) and not career.has_building(kind) and not _building_in_progress(kind):
 			return str(kind)
 	return ""
@@ -15534,7 +15534,7 @@ func _level_project_goal(id: String) -> Dictionary:
 		return {"action":"route","button":"Link workshop and silo","detail":"Place a workshop and silo within transfer range."}
 	if id == "layout":
 		if _completed_yard_slots().size() < 2:
-			for kind in ["workshop","irrigation","harvest","silo"]:
+			for kind in Career.BUILD_KINDS:
 				if career.level() >= int(Career.BUILDINGS[kind].level) and not career.has_building(kind):
 					return _required_building_goal(kind)
 			return {"action":"construction","button":"View construction","detail":"Finish two buildings before saving a yard layout."}
@@ -15764,7 +15764,7 @@ func _go_daily_goal(id: String) -> void:
 	_refresh()
 
 func _unbuilt_unlocked_kind() -> String:
-	for kind in ["workshop","irrigation","harvest","silo"]:
+	for kind in Career.BUILD_KINDS:
 		if career.level() >= int(Career.BUILDINGS[kind].level) and not career.has_building(kind):
 			return kind
 	return ""
@@ -15775,7 +15775,7 @@ func _level_unlocks(rank: int) -> Array[String]:
 		2: result.append("Produce workshop, beans and crop delivery orders")
 		3: result.append("Irrigation station, rice and yard expansion")
 		4: result.append("Harvest shed, the second builder and yard expansion")
-		5: result.append("Grain silo")
+		5: result.append("Grain silo and seed nursery")
 		6: result.append("Third builder")
 		7: result.append("Industrial farmland")
 	for slot in range(Career.PLOT_COUNT):

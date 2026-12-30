@@ -29,7 +29,11 @@ func render() -> void:
 	camera.look_at(Vector3(0,0.75,0))
 	camera.current = true
 	var levels := [2,3] if "--upgrades" in OS.get_cmdline_user_args() else [1]
-	for kind in ["irrigation","harvest","silo","workshop"]:
+	var kinds := ["irrigation","harvest","silo","workshop","nursery"]
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--kind="):
+			kinds = [arg.trim_prefix("--kind=")]
+	for kind in kinds:
 		for level in levels:
 			var model := Buildings.create(kind,"original",level)
 			viewport.add_child(model)
