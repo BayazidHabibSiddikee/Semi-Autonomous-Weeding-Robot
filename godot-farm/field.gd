@@ -4252,16 +4252,18 @@ func _fill_blend_workshop() -> void:
 				)
 				process_choices.add_child(option)
 		var quote: Dictionary = career.blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process)
+		var run_limit: int = career.blend_batch_limit(blend_draft_mix,blend_draft_pack,blend_draft_process)
+		blend_run_count = clampi(blend_run_count,1,maxi(1,run_limit))
 		var details := VBoxContainer.new()
 		details.visible = blend_design_open
 		if not quote.is_empty():
 			var gain := int(quote.extra_value)
 			if is_instance_valid(blend_footer):
-				var sale_value := _catalog_label("Estimated sale · %d coins" % int(quote.sale.net))
+				var sale_value := _catalog_label("Estimated sale · %d coins" % (int(quote.sale.net)*blend_run_count))
 				sale_value.add_theme_font_size_override("font_size",20 if portrait else 18)
 				sale_value.add_theme_color_override("font_color",Color("#203829"))
 				blend_footer.add_child(sale_value)
-				blend_footer.add_child(_catalog_label("Processing %d coins · %ds · %s%d vs selling crops" % [int(quote.fee),int(quote.seconds),"+" if gain >= 0 else "−",absi(gain)]))
+				blend_footer.add_child(_catalog_label("Processing %d coins · %ds/batch · %s%d vs selling crops" % [int(quote.fee)*blend_run_count,int(quote.seconds),"+" if gain >= 0 else "−",absi(gain)*blend_run_count]))
 			var timing := "Production · %d sec" % int(quote.seconds)
 			if int(quote.pack_discount) > 0:
 				timing += " · Packing saves %d coins" % int(quote.pack_discount)
@@ -4302,8 +4304,6 @@ func _fill_blend_workshop() -> void:
 					overlay_body.add_child(grow)
 				else:
 					overlay_body.add_child(_catalog_label("Unlock another crop to make a blend."))
-		var run_limit: int = career.blend_batch_limit(blend_draft_mix,blend_draft_pack,blend_draft_process)
-		blend_run_count = clampi(blend_run_count,1,maxi(1,run_limit))
 		var run_row := HBoxContainer.new()
 		var run_options := _button("Batch quantity · %d" % blend_run_count)
 		run_options.pressed.connect(func() -> void:
@@ -4344,7 +4344,22 @@ func _fill_blend_workshop() -> void:
 		run_row.add_child(more)
 		var make := _button("Start %d %s · %d coins" % [blend_run_count,"batch" if blend_run_count == 1 else "batches",int(quote.get("fee",0))*blend_run_count] if not quote.is_empty() else "Start production")
 		if not blend_design_open and not quote.is_empty():
-			make.text = "Make product · %d coins" % int(quote.fee)
+			make.text = "Make product · %d coins" % int(quote.fee) if blend_run_count == 1 else "Make %d batches · %d coins" % [blend_run_count,int(quote.fee)*blend_run_count]
+			if run_limit > 1 and is_instance_valid(blend_footer):
+				var quantity := HBoxContainer.new()
+				blend_footer.add_child(quantity)
+				var caption := _catalog_label("Batches · %d" % blend_run_count)
+				caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				quantity.add_child(caption)
+				for change in [-1,1]:
+					var adjust := _button("−" if change < 0 else "+")
+					_compact_button(adjust)
+					adjust.disabled = blend_run_count <= 1 if change < 0 else blend_run_count >= run_limit
+					adjust.pressed.connect(func() -> void:
+						blend_run_count = clampi(blend_run_count+int(change),1,run_limit)
+						_fill_blend_workshop()
+					)
+					quantity.add_child(adjust)
 		make.disabled = run_limit < 1
 		if career.blend_jobs.size() >= 3:
 			make.text = "Queue full · collect a batch"
