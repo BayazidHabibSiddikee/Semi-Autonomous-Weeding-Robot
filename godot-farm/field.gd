@@ -512,6 +512,8 @@ var build_name := ""
 var build_moving := false
 var build_source_slot := -1
 var project_poll := 0.0
+var rover_sale_status: Label
+var rover_sale_collect: Button
 var blend_panel_open := false
 var blend_ready_count := 0
 var farm_ready_blends := 0
@@ -3121,7 +3123,7 @@ func _open_forecast() -> void:
 		details.add_child(_catalog_label("Heat will dry %d growing plots." % int(preview.dried)))
 	details.add_child(_catalog_label("Expenses: %d coins%s" % [preview.upkeep," · %d added to debt" % int(preview.unpaid) if int(preview.unpaid) > 0 else ""]))
 	if not career.production_order.is_empty():
-		details.add_child(_catalog_label("Product order pays %d coins on advance." % int(career.production_order.price)))
+		details.add_child(_catalog_label("Workshop sale: %d coins when collected." % int(career.production_order.price)))
 	var advance := _button("Advance day · %d coins" % int(preview.upkeep))
 	advance.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	advance.pressed.connect(_advance_from_forecast)
@@ -5247,6 +5249,8 @@ func _process(delta: float) -> void:
 	project_poll += delta
 	if project_poll >= 1.0:
 		project_poll = 0.0
+		if quick_sale and sale_preview_index < 0 and is_instance_valid(rover_sale_status) and not rover_sale_status.is_queued_for_deletion() and not career.production_order.is_empty():
+			_update_rover_sale_status()
 		if is_instance_valid(action) and action.text == "View production" and selected_building_slot >= 0:
 			var seconds := _next_workshop_seconds()
 			if seconds >= 0:
@@ -11368,7 +11372,7 @@ Daily: %d coins per land unit. Monthly: %d per unit." % [career.area_hectares(),
 	overlay_body.add_child(details)
 	if not career.production_order.is_empty():
 		var order := Label.new()
-		order.text = "Workshop: %d × %s sells when you advance the day." % [int(career.production_order.get("quantity",1)),career.production_order.name]
+		order.text = "Workshop: %d × %s · %s" % [int(career.production_order.get("quantity",1)),career.production_order.name,"Ready to collect" if career.production_seconds_left() == 0 else "%ds remaining" % career.production_seconds_left()]
 		order.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		order.add_theme_color_override("font_color",Color("#365c38"))
 		overlay_body.add_child(order)
@@ -12641,7 +12645,15 @@ func _fill_machine_hub() -> void:
 		)
 		secondary.add_child(sales)
 
+func _update_rover_sale_status() -> void:
+	var seconds: int = career.production_seconds_left()
+	rover_sale_status.text = "Ready to collect" if seconds == 0 else "Fabrication finishes in %ds" % seconds
+	if is_instance_valid(rover_sale_collect):
+		rover_sale_collect.disabled = seconds > 0
+
 func _fill_product_sale() -> void:
+	rover_sale_status = null
+	rover_sale_collect = null
 	guide_status.hide()
 	guided_slots.clear()
 	_refresh_model_preview()
@@ -12661,11 +12673,15 @@ func _fill_product_sale() -> void:
 		workshop_controls.add_child(current)
 	elif not career.production_order.is_empty():
 		var order: Dictionary = career.production_order
-		workshop_controls.add_child(_catalog_label("%d × %s in production. Advance the day to receive %d coins." % [int(order.get("quantity",1)),order.name,int(order.price)]))
-		var deliver := _button("Advance day · %d upkeep" % career.upkeep_today())
+		workshop_controls.add_child(_catalog_label("%d × %s · sale pays %d coins." % [int(order.get("quantity",1)),order.name,int(order.price)]))
+		rover_sale_status = _catalog_label("")
+		workshop_controls.add_child(rover_sale_status)
+		var deliver := _button("Collect sale · +%d coins" % int(order.price))
+		rover_sale_collect = deliver
+		_update_rover_sale_status()
 		deliver.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		deliver.pressed.connect(func() -> void:
-			var note: String = career.advance_day()
+			var note: String = career.collect_production()
 			career.save_game()
 			_focus_next_task()
 			_refresh(note)
@@ -12707,7 +12723,7 @@ func _fill_product_sale() -> void:
 			var total_tax := int(quote.tax)*sale_quantity
 			workshop_controls.add_child(_catalog_label("Fabrication %d · tax %d · receive %d · margin %d coins before upkeep." % [
 				total_cost,total_tax,total_price,total_price-total_cost]))
-			workshop_controls.add_child(_catalog_label("Production uses a copy of your design. Advance the day to receive payment."))
+			workshop_controls.add_child(_catalog_label("Fabrication takes %ds. Collect payment here when it finishes." % (20 * sale_quantity)))
 			var produce := _button("Produce %d · %d coins" % [sale_quantity,total_cost])
 			produce.disabled = career.coins < total_cost
 			produce.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
@@ -13424,7 +13440,7 @@ func _fill_finished_machine(help: Label) -> void:
 		)
 		workshop_controls.add_child(sell_copy)
 		if not career.production_order.is_empty():
-			workshop_controls.add_child(_catalog_label("%s sells when you advance the day." % career.production_order.name))
+			workshop_controls.add_child(_catalog_label("%s · %s" % [career.production_order.name,"Ready to collect" if career.production_seconds_left() == 0 else "%ds remaining" % career.production_seconds_left()]))
 	var edit := _button("Hide customization" if quick_options else "Customize rover")
 	edit.pressed.connect(func() -> void:
 		quick_options = not quick_options

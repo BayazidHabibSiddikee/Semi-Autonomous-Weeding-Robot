@@ -337,12 +337,33 @@ func order_production(contract_id: String = "", quantity: int = 1) -> String:
 		return "Need %d more coins for production." % (cost - coins)
 	coins -= cost
 	production_order = {"name":design_name(active_design_id),"price":int(quote.price)*quantity,
+		"ready_at":Time.get_unix_time_from_system() + 20 * quantity,
 		"cost":cost,"tax":int(quote.tax)*quantity,"quantity":quantity,
 		"design":{"assembly":assembly.duplicate(true),"controller":controller,
 			"program":program.duplicate(),"paint":design_paint(active_design_id)}}
 	if not contract_id.is_empty():
 		production_order["contract"] = contract_id
-	return "Production started. Advance the day to sell %d rover(s)." % quantity
+	return "Production started. Collect your sale in %ds." % (20 * quantity)
+
+func production_seconds_left() -> int:
+	if production_order.is_empty():
+		return 0
+	return maxi(0, ceili(float(production_order.get("ready_at", 0)) - Time.get_unix_time_from_system()))
+
+func collect_production() -> String:
+	if production_order.is_empty() or production_seconds_left() > 0:
+		return "No rover sale is ready yet."
+	var revenue := int(production_order.price)
+	coins += revenue
+	var note := "Sold %d × %s for %d coins." % [int(production_order.get("quantity",1)),production_order.name,revenue]
+	var receipt := production_order.duplicate(true)
+	receipt.erase("ready_at")
+	receipt["day"] = day
+	product_receipts.push_front(receipt)
+	if product_receipts.size() > MAX_PRODUCT_RECEIPTS:
+		product_receipts.resize(MAX_PRODUCT_RECEIPTS)
+	production_order.clear()
+	return note
 var rules: Dictionary = {}
 
 func _init() -> void:
@@ -720,16 +741,6 @@ func advance_day() -> String:
 	daily_created = 0
 	daily_claimed.clear()
 	var product_note := ""
-	if not production_order.is_empty():
-		var revenue := int(production_order.price)
-		coins += revenue
-		product_note = " Sold %d × %s for %d coins." % [int(production_order.get("quantity",1)),production_order.name,revenue]
-		var receipt := production_order.duplicate(true)
-		receipt["day"] = day
-		product_receipts.push_front(receipt)
-		if product_receipts.size() > MAX_PRODUCT_RECEIPTS:
-			product_receipts.resize(MAX_PRODUCT_RECEIPTS)
-		production_order.clear()
 	var collected := 0
 	var dried := 0
 	for i in range(plots.size()):
@@ -3337,6 +3348,8 @@ func _clean_product_record(value: Variant) -> Dictionary:
 		record["quantity"] = clampi(int(value.quantity),1,3)
 	if value.has("day"):
 		record["day"] = maxi(1,int(value.day))
+	if value.has("ready_at"):
+		record["ready_at"] = maxf(0.0,float(value.ready_at))
 	if BUYER_CONTRACTS.has(str(value.get("contract",""))):
 		record["contract"] = str(value.contract)
 	var design: Variant = value.get("design")
