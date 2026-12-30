@@ -63,6 +63,7 @@ const TASK_SILO := preload("res://assets/task-silo.svg")
 const BUILD_BADGE_OFFSET := Vector3(0.96,0.78,0.84)
 const BUILD_BADGES := {"irrigation":TASK_WATER,"harvest":TASK_HARVEST,"workshop":TASK_PRODUCT,"silo":TASK_SILO,"nursery":preload("res://assets/fitting-seed_press.svg")}
 const TASK_BADGE_OFFSET := Vector3(1.02,0.88,0.88)
+const HARVEST_GUIDE_OFFSET := Vector3(1.20,0.68,-1.10)
 const PRODUCT_BADGE_HEIGHT := 2.18
 const FITTING_ICONS := {
 	"solar":preload("res://assets/fitting-solar.svg"), "tank":preload("res://assets/fitting-tank.svg"),
@@ -2432,16 +2433,16 @@ func _add_harvest_guide(at: Vector3, state: String) -> void:
 		label.texture = load("res://assets/crop-%s.png" % ["tomato","beans","rice"][career.crop_for_plot(plot)]) as Texture2D
 	else:
 		label.texture = TASK_WATER if state == "planted" else TASK_HARVEST
-	label.pixel_size = 0.56 / maxf(1.0,float(label.texture.get_width()))
+	label.pixel_size = 0.36 / maxf(1.0,float(label.texture.get_width()))
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.shaded = false
 	label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	label.render_priority = 2
-	label.position = at + Vector3.UP*0.68
+	label.position = at + HARVEST_GUIDE_OFFSET
 	plot_selection_root.add_child(label)
 	var backing := Sprite3D.new()
 	backing.texture = _guide_badge_texture()
-	backing.pixel_size = 0.78 / 96.0
+	backing.pixel_size = 0.50 / 96.0
 	backing.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	backing.shaded = false
 	backing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -2471,11 +2472,11 @@ func _harvest_guide_at_screen(screen: Vector2) -> int:
 	var index := _first_harvest_plot()
 	if index < 0:
 		return -1
-	var sign: Vector3 = PLOT_POS[index] + Vector3.UP*0.68
+	var sign: Vector3 = PLOT_POS[index] + HARVEST_GUIDE_OFFSET
 	if camera.is_position_behind(sign):
 		return -1
 	var center := camera.unproject_position(sign)
-	var width := 66.0 if portrait and career.plots[index] == "empty" else (44.0 if portrait else 36.0)
+	var width := 28.0 if portrait else 24.0
 	return index if Rect2(center-Vector2(width,24),Vector2(width*2,48)).has_point(screen) else -1
 
 ## A single sign anchors the selected plot to its action bar at farm scale.
@@ -10335,7 +10336,7 @@ func _update_plot_quick_button() -> void:
 		plot_quick_button.hide()
 		return
 	if guide_available:
-		var point: Vector3 = PLOT_POS[guide] + Vector3.UP*0.68
+		var point: Vector3 = PLOT_POS[guide] + HARVEST_GUIDE_OFFSET
 		var screen := camera.unproject_position(point)
 		var viewport_size := get_viewport().get_visible_rect().size
 		var safe := _farm_world_safe_rect(viewport_size)
