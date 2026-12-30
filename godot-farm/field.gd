@@ -1948,6 +1948,7 @@ func _draw_plots() -> void:
 	var survey_mat := Models.material(Color(0.78,0.65,0.34,0.32),0.95)
 	survey_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	var next_locked := _next_locked()
+	var task_markers := _task_badge_indices()
 	var soil_groups: Dictionary = {}
 	if plot_base_mesh == null:
 		plot_base_mesh = BoxMesh.new()
@@ -2065,9 +2066,8 @@ func _draw_plots() -> void:
 						var offset := Vector3(-0.78+float(patch)*0.78,0.024,float(channel))
 						var size := Vector3(0.35+0.025*sin(float(i+patch)),1,0.065)
 						wet_channels.append(Transform3D(Basis.IDENTITY.scaled(size),at+offset))
-		var needs_task: bool = state == "ripe" or (state == "planted" and career.building_level("irrigation") < 2 and career.next_weather() != Career.RAIN)
-		if needs_task:
-			# Billboard task badges keep the next action legible at the farm camera angle.
+		if i in task_markers:
+			# One marker per job keeps a large farm readable.
 			var badge := Sprite3D.new()
 			badge.texture = TASK_HARVEST if state == "ripe" else TASK_WATER
 			badge.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -2076,6 +2076,18 @@ func _draw_plots() -> void:
 			badge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			badge.position = at+TASK_BADGE_OFFSET
 			plots_root.add_child(badge)
+			var count: int = career.plots.count(state)
+			if count > 1:
+				var amount := Label3D.new()
+				amount.text = "×%d" % count
+				amount.font_size = 26
+				amount.pixel_size = 0.007
+				amount.outline_size = 6
+				amount.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+				amount.modulate = Color("#fff1c6")
+				amount.outline_modulate = Color("#34432d")
+				amount.position = badge.position+Vector3.UP*0.32
+				plots_root.add_child(amount)
 	for group in soil_groups.values():
 		var transforms: Array[Transform3D] = []
 		transforms.assign(group.transforms)
@@ -8984,16 +8996,28 @@ func _select_world_point(point_in_view: Vector2) -> void:
 func _yard_expand_sign_position() -> Vector3:
 	return Vector3(0,0.38,-11.10 if career.open_build_slots() > 4 else -8.05)
 
+## Show the first available plot for each job; other beds remain directly tappable.
+func _task_badge_indices() -> Array[int]:
+	var markers: Array[int] = []
+	var ripe := false
+	var dry := false
+	for index in range(_visible_plot_count()):
+		var state: String = career.plots[index]
+		if state == "ripe" and not ripe:
+			markers.append(index)
+			ripe = true
+		elif state == "planted" and not dry and career.building_level("irrigation") < 2 and career.next_weather() != Career.RAIN:
+			markers.append(index)
+			dry = true
+	return markers
+
 ## Match the visible billboard rather than its ground projection, especially on touch.
 func _task_badge_at_screen(screen: Vector2) -> int:
 	if not is_instance_valid(camera):
 		return -1
 	var best := -1
 	var distance := INF
-	for index in range(_visible_plot_count()):
-		var state: String = career.plots[index]
-		if state != "ripe" and not (state == "planted" and career.building_level("irrigation") < 2 and career.next_weather() != Career.RAIN):
-			continue
+	for index in _task_badge_indices():
 		var world: Vector3 = PLOT_POS[index]+TASK_BADGE_OFFSET
 		if camera.is_position_behind(world):
 			continue
@@ -9077,6 +9101,8 @@ func _move_task_swipe(screen: Vector2) -> void:
 	for step in range(1,steps+1):
 		var point := task_swipe_last.lerp(screen,float(step)/float(steps))
 		var index := _seed_handle_at_screen(point,false) if task_swipe_state == "empty" else _task_badge_at_screen(point)
+		if index < 0 and task_swipe_state != "empty":
+			index = _plot_at_screen(point)
 		if index >= 0 and career.plots[index] == task_swipe_state and not index in task_swipe_indices:
 			if task_swipe_state == "empty":
 				var cost := career.seed_cost(index)
