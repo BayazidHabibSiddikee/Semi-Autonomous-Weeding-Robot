@@ -4700,7 +4700,8 @@ func _fill_simple_product() -> void:
 		overlay_body.add_child(_catalog_label("Add a second crop type or open Finish & label to choose Mill / dry."))
 	var options := HBoxContainer.new()
 	overlay_body.add_child(options)
-	var finish := _button("Hide finish" if blend_quick_finish_open else "Finish & label")
+	var finish := _button("Hide options" if blend_quick_finish_open else "Finish & options")
+	finish.tooltip_text = "Change the name, packaging, processing and batch count"
 	finish.pressed.connect(func() -> void:
 		blend_quick_finish_open = not blend_quick_finish_open
 		_fill_blend_workshop()
@@ -4726,7 +4727,9 @@ func _fill_simple_product() -> void:
 		return
 	var limit := _blend_batch_limit(blend_draft_mix,blend_draft_pack,blend_draft_process)
 	blend_run_count = clampi(blend_run_count,1,maxi(1,limit))
-	if limit > 1:
+	# One batch is the default. Keep production controls out of the main
+	# ingredient flow until the player opens product options.
+	if limit > 1 and blend_quick_finish_open:
 		var quantity := HBoxContainer.new()
 		blend_footer.add_child(quantity)
 		var count := _catalog_label("Batches · %d" % blend_run_count)
