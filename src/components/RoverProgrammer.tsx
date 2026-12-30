@@ -16,8 +16,8 @@ const presets:{name:string; detail:string; blocks:Block[]}[]=[
 ];
 type Design=FarmCareer['designs'][number];
 type Save=(id:number,blocks:Block[],controller:Controller,jobOrder:FarmWork[])=>boolean;
-function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen3D,onEdit}: {design:Design;disabled:boolean;verified:boolean;deployed:boolean;
-  onSave:Save;onBench:Save;onFleet:(type:'deploy'|'recall',id:number)=>void;onOpen3D:()=>void;onEdit:(id:number,copy:boolean)=>void}) {
+function Editor({design,disabled,verified,deployed,fleetFull,onSave,onBench,onCommission,onFleet,onOpen3D,onEdit}: {design:Design;disabled:boolean;verified:boolean;deployed:boolean;
+  fleetFull:boolean;onSave:Save;onBench:Save;onCommission:Save;onFleet:(type:'deploy'|'recall',id:number)=>void;onOpen3D:()=>void;onEdit:(id:number,copy:boolean)=>void}) {
   const ft=useFarmText();
   const [blocks,setBlocks]=useState<Block[]>(()=>cleanBlocks(design.program));
   const [mode,setMode]=useState<Controller>(design.controller==='eco'?'eco':'steady');
@@ -89,11 +89,21 @@ function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen
     </div>}
     {verified && orderDirty && !motionDirty && <button className={primary} disabled={disabled || running}
       onClick={()=>save()}>{ft('Save job priority')}</button>}
-    {(!verified || motionDirty) && <button className={primary} disabled={disabled || !valid || running} onClick={()=>{
+    {(!verified || dirty) && <button className={primary} disabled={disabled || !valid || running || (fleetFull && !deployed)} onClick={()=>{
+      const check=previewRun(parts,mode,blocks);
+      if(check.success) {
+        if(onCommission(design.id,blocks,mode,jobs)) return;
+        setResult(check);setFrame(check.trace.length-1);setRunning(false);
+      } else {
+        setResult(check);setFrame(0);setRunning(true);
+      }
+    }}>{ft('Check & deploy')}</button>}
+    {fleetFull && !deployed && <p role="status" className="text-sm">{ft('The farm already has three rovers. Recall one to deploy another.')}</p>}
+    {(!verified || motionDirty) && <button className={btn} disabled={disabled || !valid || running} onClick={()=>{
       const r=previewRun(parts,mode,blocks);setResult(r);setFrame(0);setRunning(true);
       setCheckSaved(!r.success || onBench(design.id,blocks,mode,jobs));
     }}>{ft('Check rover')}</button>}
-    {verified && !dirty && <button className={primary} disabled={disabled || running} onClick={()=>onFleet('deploy',design.id)}>
+    {verified && !dirty && <button className={primary} disabled={disabled || running || (fleetFull && !deployed)} onClick={()=>onFleet('deploy',design.id)}>
       {ft(running?'Checking rover…':deployed?'Update farm rover':'Deploy to farm')}</button>}
     {verified && !dirty && !running && <p className="text-sm text-[#36543a]">{ft('Check passed. Deploy when you are ready to use this program on the farm.')}</p>}
     <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">{ft('Behavior settings')}</summary>
@@ -135,7 +145,7 @@ function Editor({design,disabled,verified,deployed,onSave,onBench,onFleet,onOpen
     {!verified && <p className="text-sm">Pass the functional check or 3D drive test to deploy.</p>}
   </div>;
 }
-export default function RoverProgrammer({career,disabled,initialId,onSave,onBench,onFleet,onOpen3D,onEdit}: {career:FarmCareer;disabled:boolean;initialId?:number;onSave:Save;onBench:Save;
+export default function RoverProgrammer({career,disabled,initialId,onSave,onBench,onCommission,onFleet,onOpen3D,onEdit}: {career:FarmCareer;disabled:boolean;initialId?:number;onSave:Save;onBench:Save;onCommission:Save;
   onFleet:(type:'deploy'|'recall',id:number)=>void;onOpen3D:()=>void;onEdit:(id:number,copy:boolean)=>void}) {
   const designs=career.designs.filter(d=>d.assembly.every(isRoverPart) && layoutReady(d.assembly.filter(isRoverPart)));
   const [id,setId]=useState(()=>designs.find(d=>d.id===(initialId??career.active_design_id))?.id ?? designs[0]?.id);
@@ -146,6 +156,6 @@ export default function RoverProgrammer({career,disabled,initialId,onSave,onBenc
       {designs.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}
     </select></label>}
     <Editor key={design.id} design={design} disabled={disabled} verified={designVerified(career,design.id)}
-      deployed={career.fleet_ids.includes(design.id)} onSave={onSave} onBench={onBench} onFleet={onFleet} onOpen3D={onOpen3D} onEdit={onEdit}/>
+      deployed={career.fleet_ids.includes(design.id)} fleetFull={career.fleet_ids.length>=3} onSave={onSave} onBench={onBench} onCommission={onCommission} onFleet={onFleet} onOpen3D={onOpen3D} onEdit={onEdit}/>
   </div>;
 }

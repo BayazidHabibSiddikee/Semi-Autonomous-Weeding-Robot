@@ -553,6 +553,7 @@ var buyer_design_picker := false
 var sale_preview_index := -1
 var sale_quantity := 1
 var drive_for_contract := false
+var drive_deploy_after_test := false
 var quick_options := false
 var machine_panel := ""
 var quick_edit_options := false
@@ -20752,7 +20753,8 @@ func _fill_quick_rover_picker() -> void:
 			has_tool = true
 	var test_ready: bool = career.ready_rover() and has_tool and not bool(profile.overloaded) and bool(profile.stable)
 	var needs_behavior: bool = test_ready and not career.valid_program()
-	var primary := _button("Back to farm" if matches else ("Use on farm" if verified else ("Set behavior" if needs_behavior else ("Test rover" if test_ready else "Finish design"))))
+	var test_and_deploy := test_ready and not full and not needs_behavior
+	var primary := _button("Back to farm" if matches else ("Use on farm" if verified else ("Set behavior" if needs_behavior else ("Test & deploy" if test_and_deploy else ("Test rover" if test_ready else "Finish design")))))
 	primary.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	primary.disabled = verified and not matches and full
 	primary.pressed.connect(func() -> void:
@@ -20767,7 +20769,7 @@ func _fill_quick_rover_picker() -> void:
 			_open_selected_rover_behavior()
 		elif test_ready:
 			_close_workshop()
-			_start_drive()
+			_start_drive(false,false,test_and_deploy)
 		else:
 			_open_selected_rover_editor()
 	)
@@ -23293,10 +23295,11 @@ func _tick_manual_drive(delta: float) -> void:
 	if is_instance_valid(manual_status):
 		manual_status.text = "%.1f m/s · %s · grip %.2f" % [absf(speed),str(surface.kind).capitalize(),grip]
 
-func _start_drive(for_contract: bool = false, manual: bool = false) -> void:
+func _start_drive(for_contract: bool = false, manual: bool = false, deploy_after_test: bool = false) -> void:
 	if not career.ready_rover() or (not manual and not career.valid_program()) or driving:
 		return
 	drive_for_contract = for_contract
+	drive_deploy_after_test = deploy_after_test and not for_contract
 	rover_preview_key = ""
 	_clear(rover_root)
 	wheel_instances.clear()
@@ -23427,8 +23430,11 @@ func _physics_process(delta: float) -> void:
 		if success:
 			career.runs += 1
 			career.mark_tested()
+			var deployment := ""
+			if drive_deploy_after_test and career.can_deploy():
+				deployment = career.deploy_design()
 			career.save_game()
-			_refresh("Verified %.1f m. %s Open Workshop to deploy." % [distance,sensor_report])
+			_refresh(deployment if not deployment.is_empty() else "Verified %.1f m. %s Open Workshop to deploy." % [distance,sensor_report])
 		else:
 			_refresh("Drive failed (%.1f m). %s Check block order." % [distance,sensor_report])
 
@@ -23439,7 +23445,7 @@ func _show_drive_report(distance: float, success: bool, reading: String) -> void
 	if not _open_panel("Drive report"):
 		return
 	var result := Label.new()
-	result.text = "Test passed" if success else "Test needs attention"
+	result.text = ("Test passed · Rover deployed" if drive_deploy_after_test and career.deployment_matches() else "Test passed") if success else "Test needs attention"
 	result.add_theme_font_size_override("font_size",24)
 	result.add_theme_color_override("font_color",Color("#365c38") if success else Color("#9c4c2d"))
 	overlay_body.add_child(result)
