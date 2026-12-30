@@ -12437,13 +12437,15 @@ func _create_placement_mount_markers() -> void:
 		marker.add_theme_stylebox_override("pressed",_style(Color("#edc45e"),18))
 		marker.add_theme_color_override("font_color",Color("#203829"))
 		marker.add_theme_color_override("font_pressed_color",Color("#203829"))
-		marker.tooltip_text = "Select fitting mount"
+		marker.tooltip_text = "Select or add a fitting on this building"
 		marker.pressed.connect(_select_placement_mount.bind(i))
 		placement_mount_root.add_child(marker)
 		placement_mount_buttons.append(marker)
 
 func _select_placement_mount(index: int) -> void:
 	# Fittings occupy consecutive mounts; the next empty mount accepts a new part.
+	if not placement_custom:
+		_set_placement_custom(true)
 	placement_mount = index
 	placement_mount_editing = true
 	_select_placement_section(0)
@@ -12464,20 +12466,29 @@ func _move_selected_mount(direction: int) -> void:
 func _update_placement_mount_markers() -> void:
 	if not is_instance_valid(placement_mount_root):
 		return
-	var active := placement_custom and placement_section == 0 and is_instance_valid(placement_model)
+	var active := (not placement_custom or placement_section == 0) and is_instance_valid(placement_model)
 	placement_mount_root.visible = active
 	if not active:
 		return
 	var mounts := [Vector3(0,0.52,0.65),Vector3(0,0.52,-0.65),Vector3(0.81,0.52,0)]
 	var viewport_size := get_viewport().get_visible_rect().size
+	var occupied: Array[Rect2] = []
 	for i in range(placement_mount_buttons.size()):
 		var marker := placement_mount_buttons[i]
 		var point: Vector3 = placement_model.to_global(mounts[i])
 		var screen := camera.unproject_position(point)
 		var available := i <= build_parts.size()
 		var in_view := not camera.is_position_behind(point) and screen.x > 20 and screen.x < viewport_size.x-20
-		in_view = in_view and screen.y > 45 and screen.y < viewport_size.y*(placement_drawer.anchor_top-0.01 if portrait else 0.75)
+		var bottom_limit := viewport_size.y*(placement_drawer.anchor_top-0.01 if portrait else 0.75) if placement_custom else viewport_size.y-build_ui.get_combined_minimum_size().y-30
+		in_view = in_view and screen.y > 45 and screen.y < bottom_limit
+		var hit_rect := Rect2(screen-Vector2(19,19),Vector2(38,38))
+		for other in occupied:
+			if hit_rect.intersects(other):
+				in_view = false
+		marker.text = "+" if not placement_custom and i == build_parts.size() else str(i+1)
 		marker.visible = available and in_view
+		if marker.visible:
+			occupied.append(hit_rect)
 		marker.position = screen-Vector2(19,19)
 
 func _placement_drawer_bottom() -> float:
