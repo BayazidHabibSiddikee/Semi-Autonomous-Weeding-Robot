@@ -460,7 +460,6 @@ var blend_run_count := 1
 var blend_options_open := false
 var blend_customize_open := false
 var blend_quick_finish_open := false
-var blend_suggestions_open := false
 var blend_finish_anchor: Control
 var blend_mix_open := false
 var blend_design_open := false
@@ -4371,51 +4370,29 @@ func _quick_blend_ideas() -> Array[Dictionary]:
 	ideas.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.gain) > int(b.gain))
 	return ideas
 
-## Show available starting mixes without spending ingredients or coins.
+## Show two ready-to-edit ideas; the recipe library contains the full list.
 func _add_quick_blend_choices() -> void:
 	var ideas := _quick_blend_ideas()
 	if ideas.is_empty():
 		return
-	var toggle := _button("Hide mixes" if blend_suggestions_open else "Choose a mix · %d" % ideas.size())
-	toggle.pressed.connect(func() -> void:
-		blend_suggestions_open = not blend_suggestions_open
-		_fill_blend_workshop()
-	)
-	overlay_body.add_child(toggle)
-	if not blend_suggestions_open:
-		return
-	var grid := GridContainer.new()
-	grid.columns = 2 if portrait else 3
-	grid.add_theme_constant_override("h_separation",8)
-	grid.add_theme_constant_override("v_separation",8)
-	overlay_body.add_child(grid)
-	for idea in ideas:
+	overlay_body.add_child(_catalog_label("Quick ideas · choose one or change the ingredients below"))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",6)
+	overlay_body.add_child(row)
+	for idea in ideas.slice(0,2):
 		var quote: Dictionary = career.blend_quote(idea.mix,blend_draft_pack,str(idea.process))
 		var chosen: bool = idea.mix == blend_draft_mix and str(idea.process) == blend_draft_process
-		var card := PanelContainer.new()
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.add_theme_stylebox_override("panel",_style(Color("#dce7c7") if chosen else Color("#e5e9d6"),10))
-		grid.add_child(card)
-		var stack := VBoxContainer.new()
-		stack.add_theme_constant_override("separation",3)
-		card.add_child(stack)
-		var art := HBoxContainer.new()
-		art.alignment = BoxContainer.ALIGNMENT_CENTER
-		stack.add_child(art)
-		art.add_child(_blend_jar(idea.mix,blend_draft_pack,blend_draft_label,str(idea.title),str(idea.process),0.72))
-		var numbers := _catalog_label("%d cost · ~%d sale" % [int(quote.fee),int(quote.sale.net)])
-		numbers.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		numbers.add_theme_font_size_override("font_size",13)
-		stack.add_child(numbers)
-		var pick := _button("Selected" if chosen else str(idea.title))
+		var pick := _button("%s\n~%d sale" % [str(idea.title),int(quote.sale.net)])
 		pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_compact_button(pick)
-		pick.disabled = chosen
+		pick.custom_minimum_size.y = 48
+		pick.tooltip_text = "Processing fee: %d coins" % int(quote.fee)
+		if chosen:
+			pick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
 		pick.pressed.connect(func() -> void:
-			blend_suggestions_open = false
 			_select_recipe_idea(idea.mix,str(idea.process),blend_draft_pack,blend_name_custom)
 		)
-		stack.add_child(pick)
+		row.add_child(pick)
 
 func _fill_recipe_choices() -> void:
 	if not career.has_building("workshop"):
