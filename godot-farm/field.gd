@@ -7937,7 +7937,7 @@ func _open_build_hub() -> void:
 	panel.offset_left = 14
 	panel.offset_right = -14
 	panel.offset_bottom = -12
-	panel.offset_top = -420 if portrait else -260
+	panel.offset_top = -480 if portrait else -310
 	build_tray.add_child(panel)
 	var column := VBoxContainer.new()
 	panel.add_child(column)
@@ -7974,6 +7974,18 @@ func _open_build_hub() -> void:
 		column.add_child(market)
 		market.grab_focus()
 		return
+	var favorite := career.pinned_plan_index()
+	if favorite >= 0:
+		var saved: Dictionary = career.build_plans[favorite]
+		var saved_kind := str(saved.kind)
+		var saved_cost := career.building_quote(saved_kind,saved.modules)
+		var quick := _button("Favorite · %s · %d coins" % [saved.name,saved_cost])
+		_compact_button(quick)
+		quick.disabled = career.level() < int(Career.BUILDINGS[saved_kind].level) or career.coins < saved_cost or career.builders_available() == 0 or _first_free_build_slot() < 0
+		quick.tooltip_text = "Place your favorite design with its saved fittings and finish"
+		quick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		quick.pressed.connect(_choose_tray_building.bind(saved_kind,false,saved))
+		column.add_child(quick)
 	var grid := GridContainer.new()
 	grid.columns = 2 if portrait else 4
 	grid.add_theme_constant_override("h_separation",8)
@@ -8040,7 +8052,7 @@ func _close_build_tray() -> void:
 		build_tray.queue_free()
 	build_tray = null
 
-func _choose_tray_building(kind: String, customize: bool = false) -> void:
+func _choose_tray_building(kind: String, customize: bool = false, saved: Dictionary = {}) -> void:
 	if not is_instance_valid(build_tray) or career.level() < int(Career.BUILDINGS[kind].level):
 		return
 	var slot := _first_free_build_slot()
@@ -8048,11 +8060,12 @@ func _choose_tray_building(kind: String, customize: bool = false) -> void:
 		_close_build_tray()
 		_open_build_catalog_hub()
 		return
-	var point: Vector2 = career.available_yard_position(career.yard_center(slot),0)
-	if selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots() and career.yard_position_valid(_selected_yard_point(),0):
+	var rotation := int(saved.get("rotation",0))
+	var point: Vector2 = career.available_yard_position(career.yard_center(slot),rotation)
+	if selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots() and career.yard_position_valid(_selected_yard_point(),rotation):
 		slot = selected_yard_slot
 		point = _selected_yard_point()
-	if not career.yard_position_valid(point,0):
+	if not career.yard_position_valid(point,rotation):
 		_close_build_tray()
 		_open_build_catalog_hub()
 		return
@@ -8060,10 +8073,10 @@ func _choose_tray_building(kind: String, customize: bool = false) -> void:
 	# An explicitly selected yard position remains the player's choice.
 	var partner := career.yard_link_partner(kind)
 	if selected_yard_slot < 0 and not partner.is_empty() and career.building_level(partner) > 0 and career.yard_link_neighbor(kind,point) < 0:
-		var linked: Variant = career.linked_yard_position(kind,0,-1,point)
+		var linked: Variant = career.linked_yard_position(kind,rotation,-1,point)
 		if linked is Vector2:
 			point = linked
-	var plan := _starter_build_plan(kind)
+	var plan := saved if not saved.is_empty() else _starter_build_plan(kind)
 	_close_build_tray()
 	if overview_active:
 		_toggle_farm_overview()
