@@ -2837,21 +2837,24 @@ func _handle_palette_drag(event: InputEvent) -> bool:
 
 ## Move the existing preview while dragging; rebuild the controls only on release.
 func _move_tray_drag_preview(screen: Vector2) -> void:
-	if not _tray_world_point(screen):
+	if not is_instance_valid(tray_preview_model):
 		return
-	var hit: Variant = _ground_at(screen)
-	if not hit is Vector3:
-		return
-	var ground: Vector3 = hit
-	var point := career.snap_yard(Vector2(ground.x,ground.z))
-	if not career.yard_position_valid(point,tray_rotation):
-		return
-	tray_preview_position = point
-	tray_position_note = "Spot selected · Place when ready."
-	if is_instance_valid(tray_preview_model):
+	var hit: Variant = _ground_at(screen) if _tray_world_point(screen) else null
+	var valid := false
+	if hit is Vector3:
+		var ground: Vector3 = hit
+		var point := career.snap_yard(Vector2(ground.x,ground.z))
+		valid = career.yard_position_valid(point,tray_rotation)
+		# Show the proposed location even when blocked; spending still requires
+		# a valid position and explicit confirmation.
 		tray_preview_model.position = _yard_world(point)+Vector3.UP*0.025
+		tray_preview_model.visible = true
 	else:
-		_update_tray_build_preview()
+		tray_preview_model.visible = false
+	if is_instance_valid(tray_preview_marker) and tray_preview_marker.get_child_count() > 0:
+		var bracket := tray_preview_marker.get_child(0) as MeshInstance3D
+		if bracket != null:
+			bracket.material_override = yard_mark_materials["selected" if valid else "invalid"]
 
 ## Layout mode keeps the map open across moves and can undo each placement.
 func _begin_layout_mode() -> void:
@@ -10421,11 +10424,8 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		picture.custom_minimum_size.y = 48
 		picture.mouse_filter = Control.MOUSE_FILTER_STOP
 		picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		picture.tooltip_text = str(Career.BUILDINGS[kind].name)
-		picture.gui_input.connect(func(event: InputEvent) -> void:
-			if (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed) or (event is InputEventScreenTouch and not event.pressed):
-				_select_mobile_build_choice(str(kind),content)
-		)
+		picture.tooltip_text = "Tap to select or drag into the yard"
+		picture.gui_input.connect(_yard_picture_input.bind(str(kind),picture,content))
 		tile.add_child(picture)
 		var pick := _button("%s\n%d" % [str(short_names[kind]),int(Career.BUILDINGS[kind].cost)])
 		_compact_button(pick)
