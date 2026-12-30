@@ -108,6 +108,7 @@ var crop_motion_clock := 0.0
 var crop_motion_tick := 0.0
 var soil_material: StandardMaterial3D
 var meadow_material: ShaderMaterial
+var yard_gravel_material: ShaderMaterial
 var meadow_tuft: ArrayMesh
 var vegetation_palette: Dictionary = {}
 var pond_material: ShaderMaterial
@@ -825,55 +826,74 @@ func _create_yard_surface() -> void:
 	add_child(yard_apron_root)
 	yard_apron_root.add_child(yard_apron_extension)
 	yard_apron_root.add_child(yard_apron_rear)
-	var gravel := Models.surface(Models.material(Color("#c5c2b5"),0.96),"yard-gravel.png","yard-normal.png",0.55)
-	gravel.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var stone := BoxMesh.new()
-	stone.size = Vector3.ONE
-	stone.material = Models.material(Color("#716d60"),0.92)
-	var warm_stone := BoxMesh.new()
-	warm_stone.size = Vector3.ONE
-	warm_stone.material = Models.material(Color("#827663"),0.92)
+	yard_gravel_material = ShaderMaterial.new()
+	yard_gravel_material.shader = preload("res://yard_gravel.gdshader")
+	yard_gravel_material.set_shader_parameter("gravel_color",load("res://assets/yard-gravel.png"))
+	yard_gravel_material.set_shader_parameter("gravel_normal",load("res://assets/yard-normal.png"))
+	yard_gravel_material.set_shader_parameter("meadow_color",load("res://assets/meadow-albedo.png"))
+	yard_gravel_material.set_shader_parameter("meadow_normal",load("res://assets/meadow-normal.png"))
+	yard_gravel_material.set_shader_parameter("meadow_variation",load("res://assets/meadow-variation.png"))
+	yard_gravel_material.set_shader_parameter("gravel_tint",Color("#b3a38a"))
+	# Two joined surfaces let the yard expand without drawing the locked area.
 	for section in [[yard_apron_root,-7.8,-4.7],[yard_apron_extension,-10.85,-7.8]]:
 		var parent: Node3D = section[0]
 		var back := float(section[1])
 		var front := float(section[2])
 		var tool := SurfaceTool.new()
 		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-		for p: Vector3 in [Vector3(-5.6,-0.055,back),Vector3(5.6,-0.055,back),Vector3(-5.6,-0.055,front),
+		for point: Vector3 in [Vector3(-5.6,-0.055,back),Vector3(5.6,-0.055,back),Vector3(-5.6,-0.055,front),
 				Vector3(5.6,-0.055,back),Vector3(5.6,-0.055,front),Vector3(-5.6,-0.055,front)]:
 			tool.set_normal(Vector3.UP)
-			tool.set_uv(Vector2(p.x,p.z)*0.65)
-			tool.add_vertex(p)
+			tool.add_vertex(point)
 		var apron := MeshInstance3D.new()
 		apron.mesh = tool.commit()
-		apron.material_override = gravel
+		apron.material_override = yard_gravel_material
 		apron.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		parent.add_child(apron)
+		# Loose stones break up the edge without making the yard a concrete slab.
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 1791 if parent == yard_apron_root else 1792
 		var stones: Array[Transform3D] = []
-		var accents: Array[Transform3D] = []
-		var count := ceili((front-back)/0.38)
-		for side in [-1,1]:
-			for i in range(count):
-				var z := lerpf(back,front,(float(i)+0.5)/count)
-				var basis := Basis.from_scale(Vector3(0.13,0.08,(front-back)/count-0.025))
-				(stones if i%3 else accents).append(Transform3D(basis,Vector3(side*5.57,-0.035,z)))
-		if parent == yard_apron_root:
-			for i in range(28):
-				var x := -5.4+(float(i)+0.5)*10.8/28.0
-				var basis := Basis.from_scale(Vector3(10.8/28.0-0.025,0.08,0.13))
-				(stones if i%3 else accents).append(Transform3D(basis,Vector3(x,-0.035,front)))
-		_instances(stone,stones,parent,false)
-		_instances(warm_stone,accents,parent,false)
-	var rear: Array[Transform3D] = []
-	for i in range(28):
-		var x := -5.4+(float(i)+0.5)*10.8/28.0
-		rear.append(Transform3D(Basis.from_scale(Vector3(10.8/28.0-0.025,0.08,0.13)),Vector3(x,-0.035,-7.8)))
-	_instances(stone,rear,yard_apron_rear,false)
-	var expanded_rear: Array[Transform3D] = []
-	for i in range(28):
-		var x := -5.4+(float(i)+0.5)*10.8/28.0
-		expanded_rear.append(Transform3D(Basis.from_scale(Vector3(10.8/28.0-0.025,0.08,0.13)),Vector3(x,-0.035,-10.85)))
-	_instances(stone,expanded_rear,yard_apron_extension,false)
+		for i in range(56):
+			var x := rng.randf_range(-5.45,5.45)
+			var z := rng.randf_range(back+0.08,front-0.08)
+			if i < 30:
+				x = (1.0 if i % 2 == 0 else -1.0) * rng.randf_range(5.20,5.53)
+			elif i < 42 and parent == yard_apron_root:
+				z = rng.randf_range(front-0.37,front-0.05)
+			var radius := rng.randf_range(0.018,0.050)
+			var basis := Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled_local(Vector3(radius*1.4,radius*0.55,radius))
+			stones.append(Transform3D(basis,Vector3(x,-0.054,z)))
+		_instances(_aggregate_mesh(Color("#98866c")),stones,parent,false)
+		var growth: Array[Transform3D] = []
+		for cluster in range(24):
+			var x := (1.0 if cluster % 2 == 0 else -1.0) * rng.randf_range(5.48,5.78)
+			var z := rng.randf_range(back,front)
+			if parent == yard_apron_root and cluster >= 14:
+				x = rng.randf_range(-5.5,5.5)
+				z = rng.randf_range(front-0.12,front+0.18)
+			_append_yard_growth(growth,x,z,rng)
+		_instances(meadow_tuft,growth,parent,false)
+	var rear_growth: Array[Transform3D] = []
+	var rear_rng := RandomNumberGenerator.new()
+	rear_rng.seed = 1793
+	for cluster in range(16):
+		_append_yard_growth(rear_growth,rear_rng.randf_range(-5.5,5.5),rear_rng.randf_range(-7.93,-7.68),rear_rng)
+	_instances(meadow_tuft,rear_growth,yard_apron_rear,false)
+	var end_growth: Array[Transform3D] = []
+	for cluster in range(16):
+		_append_yard_growth(end_growth,rear_rng.randf_range(-5.5,5.5),rear_rng.randf_range(-10.96,-10.73),rear_rng)
+	_instances(meadow_tuft,end_growth,yard_apron_extension,false)
+
+func _append_yard_growth(batch: Array[Transform3D], x: float, z: float, rng: RandomNumberGenerator) -> void:
+	for blade in range(rng.randi_range(2,4)):
+		var px := x+rng.randf_range(-0.065,0.065)
+		var pz := z+rng.randf_range(-0.065,0.065)
+		var on_gravel := absf(px) < 5.6 and pz < -4.7 and pz > -10.85
+		var height := -0.057 if on_gravel else -0.11
+		var basis := Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(Vector3.ONE*rng.randf_range(0.45,0.85))
+		batch.append(Transform3D(basis,Vector3(px,height,pz)))
+
 
 func _track_strip(offset: float, half_width: float, height: float, mat: StandardMaterial3D) -> void:
 	var tool := SurfaceTool.new()
@@ -2012,6 +2032,10 @@ func _update_track(wetness: float) -> void:
 			grass_roughness = float(soil_response[index].get("meadow_roughness",96))/100.0
 		meadow_material.set_shader_parameter("tint",Color("#a9bd9e") * Color(grass_shade,grass_shade,grass_shade,1))
 		meadow_material.set_shader_parameter("surface_roughness",grass_roughness)
+		if is_instance_valid(yard_gravel_material):
+			yard_gravel_material.set_shader_parameter("meadow_tint",Color("#a9bd9e") * Color(grass_shade,grass_shade,grass_shade,1))
+			yard_gravel_material.set_shader_parameter("meadow_roughness",grass_roughness)
+			yard_gravel_material.set_shader_parameter("yard_back",-10.85 if career.open_build_slots() > 4 else -7.8)
 	var tint := Color(shade,shade,shade,1.0)
 	track_material.albedo_color = Color("#bdb29c") * tint
 	rut_material.albedo_color = Color("#a79a83") * tint
@@ -7705,8 +7729,7 @@ func _draw_buildings() -> void:
 			if not career.yard_position_valid(Vector2(at.x,at.z),0):
 				continue
 			# Keep the corner stakes, but let player paving show through.
-			var footprint := Rect2(Vector2(at.x,at.z)-Vector2(0.87,0.75),Vector2(1.74,1.50))
-			_yard_marker(yard_markers_root,at,"available",not YardPaths.overlaps(career.yard_paths,footprint))
+			_yard_marker(yard_markers_root,at,"available",false)
 			var label := Label3D.new()
 			label.text = "+"
 			label.font_size = 30
