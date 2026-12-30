@@ -2182,6 +2182,8 @@ func _style(background: Color, radius: int) -> StyleBoxFlat:
 func _button(text: String) -> Button:
 	var button := Button.new()
 	button.text = text
+	if portrait:
+		button.custom_minimum_size.y = 60
 	button.add_theme_font_size_override("font_size", 18)
 	button.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),12))
 	button.add_theme_stylebox_override("hover",_style(Color("#d2dfb6"),12))
@@ -3737,7 +3739,7 @@ func _add_custom_blend_color() -> void:
 	)
 
 func _compact_button(button: Button) -> void:
-	button.custom_minimum_size = Vector2(38,40)
+	button.custom_minimum_size = Vector2(48,60) if portrait else Vector2(38,40)
 	for state in ["normal","hover","pressed","disabled"]:
 		var style := button.get_theme_stylebox(state).duplicate() as StyleBoxFlat
 		style.content_margin_left = 7
@@ -4979,6 +4981,10 @@ func _apply_layout() -> void:
 	var ratio := dimensions.x / maxf(1.0,dimensions.y)
 	var is_portrait := ratio < 1.05
 	portrait = is_portrait
+	# The main action is created before the first layout pass. Give it a
+	# comfortable touch target in portrait and restore its size on desktop.
+	action.custom_minimum_size.y = 64 if portrait else 0
+	more_button.custom_minimum_size.y = 56 if portrait else 0
 	_layout_level_notice()
 	if is_instance_valid(project_notice):
 		project_notice.anchor_left = 0.0 if portrait else 0.5
