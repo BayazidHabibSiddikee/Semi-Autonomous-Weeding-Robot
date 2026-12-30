@@ -512,6 +512,8 @@ var blend_grow_plan: Dictionary = {}
 var blend_batches_open := false
 var blend_draft_name := "Farm blend"
 var blend_draft_mix: Array = [1,1,0]
+var blend_mix_undo: Array[Dictionary] = []
+var blend_mix_redo: Array[Dictionary] = []
 var blend_draft_pack := "standard"
 var blend_draft_process := "fresh"
 var blend_run_count := 1
@@ -4193,6 +4195,8 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 	blend_run_count = 1
 	blend_draft_name = career.blend_name
 	blend_draft_mix = career.blend_mix.duplicate()
+	blend_mix_undo.clear()
+	blend_mix_redo.clear()
 	blend_name_custom = blend_draft_name != "Farm blend" and blend_draft_name != _suggest_blend_name(blend_draft_mix)
 	blend_draft_pack = career.blend_pack
 	blend_draft_process = career.blend_process
@@ -4257,6 +4261,7 @@ func _sync_blend_process() -> void:
 func _choose_milled_crop(crop: int) -> void:
 	if career.blend_available(crop) < 2:
 		return
+	_remember_blend_mix()
 	blend_draft_mix = [0,0,0]
 	blend_draft_mix[crop] = mini(3,career.blend_available(crop))
 	blend_draft_process = "dried"
@@ -4305,6 +4310,42 @@ func _blend_jar(mix: Array, pack: String, label: String, product_name: String = 
 ## Change ingredients directly on the product page. Each card shows stock and
 ## the amount going into this recipe; reserved delivery crops stay protected.
 ## Keep the ingredient controls in view when their preview is rebuilt.
+## Recipe edits are previews. History never spends stock or coins.
+func _blend_mix_snapshot() -> Dictionary:
+	return {"mix":blend_draft_mix.duplicate(),"process":blend_draft_process,"custom":blend_process_custom}
+
+func _remember_blend_mix() -> void:
+	blend_mix_undo.append(_blend_mix_snapshot())
+	if blend_mix_undo.size() > 24:
+		blend_mix_undo.pop_front()
+	blend_mix_redo.clear()
+
+func _restore_blend_mix(redo: bool) -> void:
+	var source: Array[Dictionary] = blend_mix_redo if redo else blend_mix_undo
+	var destination: Array[Dictionary] = blend_mix_undo if redo else blend_mix_redo
+	if source.is_empty():
+		return
+	destination.append(_blend_mix_snapshot())
+	var previous: Dictionary = source.pop_back()
+	blend_draft_mix = previous.mix.duplicate()
+	blend_draft_process = str(previous.process)
+	blend_process_custom = bool(previous.custom)
+	_update_blend_auto_name()
+	blend_notice = ""
+	_refresh_blend_draft()
+
+func _add_blend_history_buttons(row: Container) -> void:
+	for redo in [false,true]:
+		var button := _button("Redo" if redo else "Undo")
+		_compact_button(button)
+		if portrait:
+			_compact_blend_card_button(button)
+		button.tooltip_text = "Redo mix edit" if redo else "Undo mix edit"
+		button.accessibility_name = button.tooltip_text
+		button.disabled = blend_mix_redo.is_empty() if redo else blend_mix_undo.is_empty()
+		button.pressed.connect(_restore_blend_mix.bind(redo))
+		row.add_child(button)
+
 func _refresh_blend_draft(crop: int = -1, adding: bool = true) -> void:
 	var scroll := overlay_body.get_parent() as ScrollContainer
 	var previous := scroll.scroll_vertical if is_instance_valid(scroll) else 0
@@ -4336,6 +4377,7 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 		var count := _catalog_label("Tap crops to mix · %d/%d crates" % [_blend_draft_units(),Career.MAX_BLEND_UNITS])
 		count.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		heading.add_child(count)
+		_add_blend_history_buttons(heading)
 		var suggestion := _best_available_blend_idea()
 		var suggest := _button("Suggest")
 		_compact_button(suggest)
@@ -4344,6 +4386,7 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 		suggest.pressed.connect(func() -> void:
 			if suggestion.is_empty():
 				return
+			_remember_blend_mix()
 			blend_draft_mix = suggestion.mix.duplicate()
 			blend_draft_process = str(suggestion.process)
 			blend_process_custom = false
@@ -4356,6 +4399,7 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 			var clear := _button("Clear mix")
 			_compact_button(clear)
 			clear.pressed.connect(func() -> void:
+				_remember_blend_mix()
 				blend_draft_mix = [0,0,0]
 				blend_process_custom = false
 				_sync_blend_process()
@@ -4415,6 +4459,7 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 		less.tooltip_text = "Remove %s" % Career.CROP_NAMES[crop]
 		less.disabled = int(blend_draft_mix[crop]) <= 0
 		less.pressed.connect(func() -> void:
+			_remember_blend_mix()
 			blend_draft_mix[crop] = int(blend_draft_mix[crop])-1
 			_sync_blend_process()
 			_update_blend_auto_name()
@@ -4443,6 +4488,7 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 		else:
 			more.disabled = int(blend_draft_mix[crop]) >= mini(3,career.blend_available(crop)) or _blend_draft_units() >= Career.MAX_BLEND_UNITS
 			more.pressed.connect(func() -> void:
+				_remember_blend_mix()
 				blend_draft_mix[crop] = int(blend_draft_mix[crop])+1
 				_sync_blend_process()
 				_update_blend_auto_name()
@@ -4458,9 +4504,10 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 func _add_portrait_blend_cards() -> void:
 	var heading := HBoxContainer.new()
 	overlay_body.add_child(heading)
-	var count := _catalog_label("Tap or drag crops · %d/%d" % [_blend_draft_units(),Career.MAX_BLEND_UNITS])
+	var count := _catalog_label("Mix · %d/%d" % [_blend_draft_units(),Career.MAX_BLEND_UNITS])
 	count.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	heading.add_child(count)
+	_add_blend_history_buttons(heading)
 	var suggestion := _best_available_blend_idea()
 	var suggest := _button("Best mix")
 	_compact_button(suggest)
@@ -4469,6 +4516,7 @@ func _add_portrait_blend_cards() -> void:
 	suggest.pressed.connect(func() -> void:
 		if suggestion.is_empty():
 			return
+		_remember_blend_mix()
 		blend_draft_mix = suggestion.mix.duplicate()
 		blend_draft_process = str(suggestion.process)
 		blend_process_custom = false
@@ -4482,6 +4530,7 @@ func _add_portrait_blend_cards() -> void:
 		_compact_button(clear)
 		clear.tooltip_text = "Start a new mix without spending crops or coins"
 		clear.pressed.connect(func() -> void:
+			_remember_blend_mix()
 			blend_draft_mix = [0,0,0]
 			blend_process_custom = false
 			_sync_blend_process()
@@ -4541,6 +4590,7 @@ func _add_portrait_blend_cards() -> void:
 		less.disabled = int(blend_draft_mix[crop]) == 0
 		less.tooltip_text = "Remove %s" % Career.CROP_NAMES[crop]
 		less.pressed.connect(func() -> void:
+			_remember_blend_mix()
 			blend_draft_mix[crop] = int(blend_draft_mix[crop])-1
 			_sync_blend_process()
 			_update_blend_auto_name()
@@ -4561,6 +4611,7 @@ func _add_portrait_blend_cards() -> void:
 		else:
 			more.disabled = int(blend_draft_mix[crop]) >= mini(3,career.blend_available(crop)) or _blend_draft_units() >= Career.MAX_BLEND_UNITS
 			more.pressed.connect(func() -> void:
+				_remember_blend_mix()
 				blend_draft_mix[crop] = int(blend_draft_mix[crop])+1
 				_sync_blend_process()
 				_update_blend_auto_name()
@@ -4783,6 +4834,8 @@ func _compact_button(button: Button) -> void:
 
 ## Choose from recipes that can be made with unreserved harvest.
 func _select_recipe_idea(mix: Array, process: String, pack: String, keep_name: bool = false) -> void:
+	if mix != blend_draft_mix or process != blend_draft_process:
+		_remember_blend_mix()
 	blend_draft_mix = mix.duplicate()
 	blend_draft_process = process
 	blend_process_custom = true
@@ -4922,6 +4975,8 @@ func _fill_recipe_choices() -> void:
 
 ## Start a fresh draft without spending ingredients or coins.
 func _start_custom_mix() -> void:
+	if _blend_draft_units() > 0:
+		_remember_blend_mix()
 	blend_draft_mix = [0,0,0]
 	blend_draft_process = "dried"
 	blend_process_custom = false
@@ -5220,6 +5275,7 @@ func _add_product_market_preview(quote: Dictionary) -> void:
 	var adjust := _button("Try a better mix · +%d coins" % improvement)
 	adjust.tooltip_text = "Use available crops to improve value at the same batch size and finish."
 	adjust.pressed.connect(func() -> void:
+		_remember_blend_mix()
 		blend_draft_mix = alternative.mix.duplicate()
 		_update_blend_auto_name()
 		blend_notice = ""
