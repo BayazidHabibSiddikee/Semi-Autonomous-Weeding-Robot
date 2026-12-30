@@ -573,6 +573,7 @@ const FEEDBACK_COLORS := {
 }
 var building_key := ""
 var construction_stage_key := ""
+var construction_cranes: Dictionary = {}
 var building_models: Dictionary = {}
 var upgrade_preview_slot := -1
 var upgrade_preview_model: Node3D
@@ -6291,6 +6292,12 @@ func _process(delta: float) -> void:
 	for rotor in production_rotors:
 		if is_instance_valid(rotor):
 			rotor.rotation.y = fmod(rotor.rotation.y + delta*2.4,TAU)
+	if not construction_cranes.is_empty():
+		var clock := float(Time.get_ticks_msec())*0.001
+		for slot in construction_cranes:
+			var boom: Node3D = construction_cranes[slot]
+			if is_instance_valid(boom):
+				boom.rotation.y = sin(clock*0.9+float(slot))*0.14
 	_update_crop_motion(delta)
 	if is_instance_valid(rain_scene) and rain_scene.visible:
 		rain_clock += delta
@@ -9510,6 +9517,7 @@ func _draw_buildings() -> void:
 	_clear(building_root)
 	_draw_building_ground_wear()
 	building_models.clear()
+	construction_cranes.clear()
 	production_rotors.clear()
 	yard_markers_root = Node3D.new()
 	yard_markers_root.visible = build_kind.is_empty() and not path_active and not decor_active
@@ -9557,6 +9565,11 @@ func _draw_buildings() -> void:
 		if days_left > 0 and current == 0:
 			var stage := career.project_stage(item)
 			model = Buildings.construction(str(item.kind),stage,str(item.get("paint","original")))
+			if stage >= 1:
+				var crane := Buildings.construction_crane()
+				crane.position = Vector3(1.02,0,-0.58)
+				model.add_child(crane)
+				construction_cranes[int(item.slot)] = crane.get_node("Boom")
 			if stage >= 2:
 				_add_build_fittings(model,item)
 		else:

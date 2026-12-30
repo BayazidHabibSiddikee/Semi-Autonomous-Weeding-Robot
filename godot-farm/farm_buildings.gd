@@ -4,6 +4,54 @@ const Models := preload("res://farm_models.gd")
 
 static var silo_shell: ArrayMesh
 static var equipment_meshes: Dictionary = {}
+static var crane_base_mesh: ArrayMesh
+static var crane_boom_mesh: ArrayMesh
+
+## Shared meshes keep active construction sites inexpensive to draw.
+static func construction_crane() -> Node3D:
+	if crane_base_mesh == null:
+		var unit := BoxMesh.new()
+		crane_base_mesh = ArrayMesh.new()
+		crane_boom_mesh = ArrayMesh.new()
+		var yellow := Models.material(Color("#dca844"),0.65,0.25)
+		var steel := Models.material(Color("#465556"),0.65,0.55)
+		var base := SurfaceTool.new()
+		base.begin(Mesh.PRIMITIVE_TRIANGLES)
+		base.set_material(yellow)
+		_fitting(base,unit,Vector3(0.32,0.10,0.32),Vector3(0,0.15,0))
+		for x in [-0.09,0.09]:
+			for z in [-0.09,0.09]:
+				_fitting(base,unit,Vector3(0.035,1.32,0.035),Vector3(x,0.83,z))
+		for y in [0.38,0.72,1.06,1.40]:
+			for z in [-0.09,0.09]:
+				_fitting(base,unit,Vector3(0.25,0.025,0.025),Vector3(0,y,z),0.55)
+		base.commit(crane_base_mesh)
+		var boom := SurfaceTool.new()
+		boom.begin(Mesh.PRIMITIVE_TRIANGLES)
+		boom.set_material(yellow)
+		_fitting(boom,unit,Vector3(1.18,0.045,0.045),Vector3(-0.48,0.18,0),-0.34)
+		_fitting(boom,unit,Vector3(0.24,0.14,0.20),Vector3(0.13,0,0))
+		for i in range(5):
+			_fitting(boom,unit,Vector3(0.19,0.025,0.025),Vector3(-0.12-i*0.19,0.04+i*0.066,0),0.65)
+		boom.commit(crane_boom_mesh)
+		var cable := SurfaceTool.new()
+		cable.begin(Mesh.PRIMITIVE_TRIANGLES)
+		cable.set_material(steel)
+		_fitting(cable,unit,Vector3(0.025,0.63,0.025),Vector3(-1.02,0.07,0))
+		_fitting(cable,unit,Vector3(0.10,0.09,0.08),Vector3(-1.02,-0.26,0))
+		cable.commit(crane_boom_mesh)
+	var root := Node3D.new()
+	var base_instance := MeshInstance3D.new()
+	base_instance.mesh = crane_base_mesh
+	root.add_child(base_instance)
+	var pivot := Node3D.new()
+	pivot.name = "Boom"
+	pivot.position.y = 1.48
+	root.add_child(pivot)
+	var boom_instance := MeshInstance3D.new()
+	boom_instance.mesh = crane_boom_mesh
+	pivot.add_child(boom_instance)
+	return root
 
 ## A single shared mesh catches light across the rolled steel corrugations.
 ## Four samples per rib keep the silhouette inexpensive on the web.
