@@ -7555,6 +7555,10 @@ func _select_world_point(point_in_view: Vector2) -> void:
 	if product_slot >= 0:
 		_collect_world_products(product_slot)
 		return
+	var field_task_slot := _building_task_at_screen(point_in_view)
+	if field_task_slot >= 0:
+		_run_building_field_task(field_task_slot)
+		return
 	var badge_plot := _task_badge_at_screen(point_in_view)
 	if badge_plot >= 0:
 		_tap_plot(badge_plot)
@@ -7665,6 +7669,51 @@ func _product_badge_at_screen(screen: Vector2) -> int:
 	var radius := clampf(center.distance_to(edge),18.0,36.0)
 	var caption := camera.unproject_position(world+Vector3.UP*0.50)
 	return slot if center.distance_to(screen) <= radius or caption.distance_to(screen) <= radius*0.7 else -1
+
+## Only the first completed building of each type offers the shared field job.
+func _building_task_slot(kind: String) -> int:
+	if kind == "irrigation" and not career.plots.has("planted"):
+		return -1
+	if kind == "harvest" and not career.plots.has("ripe"):
+		return -1
+	for item in career.buildings:
+		if str(item.kind) == kind and int(item.get("days_left",0)) == 0 and int(item.get("level",0)) > 0:
+			return int(item.slot)
+	return -1
+
+func _building_task_at_screen(screen: Vector2) -> int:
+	if not is_instance_valid(camera):
+		return -1
+	for kind in ["irrigation","harvest"]:
+		var slot := _building_task_slot(kind)
+		if slot < 0:
+			continue
+		var world := _yard_world(career.building_position(slot))+Vector3.UP*PRODUCT_BADGE_HEIGHT
+		if camera.is_position_behind(world):
+			continue
+		var center := camera.unproject_position(world)
+		var edge := camera.unproject_position(world+camera.global_basis.x*0.30)
+		var radius := clampf(center.distance_to(edge),18.0,36.0)
+		if center.distance_to(screen) <= radius or camera.unproject_position(world+Vector3.UP*0.50).distance_to(screen) <= radius*0.7:
+			return slot
+	return -1
+
+func _run_building_field_task(slot: int) -> void:
+	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
+		return
+	var index := career.slot_building(slot)
+	if index < 0:
+		return
+	var kind := str(career.buildings[index].kind)
+	if kind not in ["irrigation","harvest"] or _building_task_slot(kind) != slot:
+		return
+	var previous: Array = career.plots.duplicate()
+	var coins_before := career.coins
+	var crates_before := career.crates
+	var note: String = career.work_plots("planted" if kind == "irrigation" else "ripe")
+	career.save_game()
+	_refresh(note)
+	_show_changes(previous,coins_before,crates_before)
 
 ## Collect completed batches into storage. Selling remains a separate choice
 ## on the selected workshop, including buyer deliveries.
@@ -8095,6 +8144,7 @@ func _draw_buildings() -> void:
 	var ready := _ready_blend_orders()
 	construction_stage_key = _construction_stages()
 	var key := JSON.stringify(career.buildings) + str(career.level()) + str(career.yard_expansions) + JSON.stringify(career.yard_paths) + str(career.yard_decor) + JSON.stringify(career.product_showcase) + JSON.stringify(career.blend_jobs) + str(ready) + construction_stage_key
+	key += str(career.plots.has("planted")) + str(career.plots.has("ripe"))
 	if key == building_key:
 		return
 	building_key = key
@@ -8189,6 +8239,25 @@ func _draw_buildings() -> void:
 			type_badge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			type_badge.position = BUILD_BADGE_OFFSET
 			model.add_child(type_badge)
+		if kind in ["irrigation","harvest"] and _building_task_slot(kind) == int(item.slot):
+			var task_badge := Sprite3D.new()
+			task_badge.texture = TASK_WATER if kind == "irrigation" else TASK_HARVEST
+			task_badge.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			task_badge.pixel_size = 0.0095
+			task_badge.shaded = false
+			task_badge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			task_badge.position = model.position+Vector3.UP*PRODUCT_BADGE_HEIGHT
+			building_root.add_child(task_badge)
+			var task_label := Label3D.new()
+			task_label.text = "Water all" if kind == "irrigation" else "Harvest all"
+			task_label.font_size = 28
+			task_label.pixel_size = 0.008
+			task_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			task_label.modulate = Color("#fff1c6")
+			task_label.outline_modulate = Color("#284639")
+			task_label.outline_size = 6
+			task_label.position = task_badge.position+Vector3.UP*0.50
+			building_root.add_child(task_label)
 		if str(item.kind) == "workshop" and not displayed_production and not career.blend_jobs.is_empty():
 			displayed_production = true
 			if ready < career.blend_jobs.size():
