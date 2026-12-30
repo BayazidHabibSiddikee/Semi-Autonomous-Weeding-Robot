@@ -236,6 +236,7 @@ var wind_rotor: Node3D
 var wheel_instances: Array[MeshInstance3D] = []
 var more_button: Button
 var market_button: Button
+var land_expand_button: Button
 var next_plot_button: Button
 var seeds_button: Button
 var building_manage_button: Button
@@ -2681,6 +2682,10 @@ func _create_hud() -> void:
 	market_button.tooltip_text = "Sell crops or open the market"
 	market_button.pressed.connect(_quick_sell_crops)
 	buttons.add_child(market_button)
+	land_expand_button = _button("Expand land")
+	land_expand_button.visible = false
+	land_expand_button.pressed.connect(_preview_next_land)
+	buttons.add_child(land_expand_button)
 	next_plot_button = _button("Select plots")
 	next_plot_button.tooltip_text = "Select or drag across plots to work them together"
 	next_plot_button.pressed.connect(func() -> void:
@@ -7362,6 +7367,8 @@ func _update_hud(note: String = "") -> void:
 	message.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	message.custom_minimum_size.y = 0
 	farm_home_action = ""
+	if is_instance_valid(land_expand_button):
+		land_expand_button.hide()
 	building_primary_upgrade = false
 	if is_instance_valid(harvest_progress):
 		harvest_progress.hide()
@@ -7878,6 +7885,9 @@ func _update_hud(note: String = "") -> void:
 		action.text = "Rover harvest · %d plot(s)" % _work_target_count(1) if not manual_plot_selection and _can_rover_work(1) else ("Harvest all · machine" if not manual_plot_selection and career.has_farm_machine("harvester") else ("Harvest · replant %d coins" % replant_cost if replant_cost > 0 else "Harvest crop"))
 	elif state == "locked":
 		var next := _next_locked()
+		if selected == next:
+			message.text = "New farmland · %d coins · Level %d required" % [Career.PLOT_COSTS[selected],Career.PLOT_LEVELS[selected]]
+			message.show()
 		if selected != next:
 			action.text = "Select next plot"
 		elif career.sales < 1:
@@ -7885,7 +7895,7 @@ func _update_hud(note: String = "") -> void:
 		elif career.level() < Career.PLOT_LEVELS[selected]:
 			action.text = "Find farm work"
 		elif career.coins < Career.PLOT_COSTS[selected]:
-			action.text = "Find a working plot"
+			action.text = "Sell crops · need %d coins" % (Career.PLOT_COSTS[selected] - career.coins) if career.crates > 0 else "Find farm work · need %d coins" % (Career.PLOT_COSTS[selected] - career.coins)
 		else:
 			action.text = "Expand farm  ·  %d coins" % Career.PLOT_COSTS[selected]
 	var batch := _batch_action() if not manual_plot_selection else {}
@@ -7924,6 +7934,12 @@ func _update_farm_home() -> void:
 	# The level preview opens the same goals screen as the header. Keep it
 	# separate from the main farm action and hide it at the final level.
 	var rank := career.level()
+	var next_land := _next_locked()
+	if is_instance_valid(land_expand_button) and next_land >= 0 and career.sales > 0 and rank >= Career.PLOT_LEVELS[next_land]:
+		land_expand_button.text = "Expand · %d" % Career.PLOT_COSTS[next_land]
+		land_expand_button.tooltip_text = "Preview the next plot · %d coins" % Career.PLOT_COSTS[next_land]
+		land_expand_button.disabled = driving or farm_working or not build_kind.is_empty()
+		land_expand_button.show()
 	if rank < Career.LEVEL_SALES.size():
 		var target := int(Career.LEVEL_SALES[rank])
 		var project := career.next_level_project()
@@ -7976,6 +7992,12 @@ func _update_farm_home() -> void:
 	if not detail.is_empty() and Time.get_ticks_msec() >= hud_notice_until:
 		message.text = detail
 		message.show()
+
+## Select the next parcel without spending coins until the player confirms.
+func _preview_next_land() -> void:
+	var next := _next_locked()
+	if next >= 0:
+		_tap_plot(next)
 
 ## Sell directly while there is no workshop or delivery stock to preserve.
 func _quick_sell_crops() -> void:
@@ -8247,6 +8269,13 @@ func _act(single_plot: bool = false) -> void:
 		return
 	if career.delivery_ready():
 		_complete_crop_delivery()
+		return
+	if career.plots[selected] == "locked" and selected == _next_locked() and career.sales > 0 and career.level() >= Career.PLOT_LEVELS[selected] and career.coins < Career.PLOT_COSTS[selected]:
+		if career.crates > 0:
+			_open_market()
+		else:
+			_focus_next_task(true)
+			_refresh("Harvest and sell crops to fund the next plot.")
 		return
 	if career.crates > 0 and career.plots[selected] == "empty" and career.coins < career.seed_cost(selected) and not _must_sell_crops():
 		_open_market()
