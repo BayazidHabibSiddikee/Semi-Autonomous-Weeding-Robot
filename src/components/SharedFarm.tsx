@@ -1414,7 +1414,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         className="sticky bottom-2 z-[9] grid max-h-[52dvh] gap-2 overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-md">
         <div className="flex items-center justify-between gap-2"><div><h2 className="font-black">{ft('Choose a building')}</h2>
           <p className="text-xs text-[#536444]">{ft('Tap a building to preview it. Tap the yard to change the spot.')}</p></div>
-          <button className={button} onClick={()=>setBuildPoint(null)}>{ft('Close')}</button></div>
+          <button data-gamepad-back className={button} onClick={()=>setBuildPoint(null)}>{ft('Close')}</button></div>
         {(()=>{
           const unlocked=(Object.keys(BUILDINGS) as BuildingKind[]).filter(kind=>level(c)>=BUILDINGS[kind].level);
           const recommended=suggestedBuilding && unlocked.includes(suggestedBuilding) ? suggestedBuilding : unlocked[0];
@@ -1604,7 +1604,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               return {...p,rotation,position:snapClearYard(p.position,view.buildings,
                 Number(c.yard_expansions??0)>0,rotation,p.movingSlot??-1,c.yard_decor)};
             });}}>{ft('Rotate')}</button>
-            {!moving && <button type="button" className={button} aria-expanded={placementDesign} aria-controls="placement-design"
+            {!moving && <button data-placement-design type="button" className={button} aria-expanded={placementDesign} aria-controls="placement-design"
               onClick={()=>{setPlacementDesign(v=>!v);setPlacementTypesOpen(false);}}>
               {ft('Design')}{placement.modules.length?` · ${placement.modules.length}`:''}
             </button>}
@@ -1723,7 +1723,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             onClick={()=>{if(act({type:'work',work:brush.work,indices:brush.indices})) setBrush(null);}}>
             {ft(`${nice(brush.work)} ${brush.indices.length} plots`)}{cost?` · ${cost} coins`:''}</button>
           {cost>c.coins && <p role="status" className="text-sm">{ft('Not enough coins for selected plots.')}</p>}
-          <button className="justify-self-start text-sm font-bold underline" onClick={()=>setBrush(null)}>{ft('Cancel')}</button>
+          <button data-gamepad-back className="justify-self-start text-sm font-bold underline" onClick={()=>setBrush(null)}>{ft('Cancel')}</button>
         </section>;
       })() : selectedBuilding ? <section ref={actionPanel} aria-label="Selected building"
         className="sticky z-[9] max-h-[65dvh] overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg"
@@ -1737,7 +1737,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             <p className="text-sm">{selectedBuilding.name && <>{ft(BUILDINGS[selectedBuilding.kind].name)} · </>}
               {(selectedBuilding.days_left??0)>0?ft('Under construction'):`${ft('Level')} ${selectedBuilding.level}`}</p>
           </div>
-          <button className={button} aria-label={ft('Close')} onClick={()=>setBuildingSlot(null)}>×</button>
+          <button data-gamepad-back className={button} aria-label={ft('Close')} onClick={()=>setBuildingSlot(null)}>×</button>
         </div>
         {selectedBuilding.level>0 && <p className="mt-1 text-sm">{ft(BUILD_EFFECTS[selectedBuilding.kind][selectedBuilding.level-1])}</p>}
         {yardPartnerKind(selectedBuilding.kind) && <p className="mt-1 text-sm font-bold text-[#36543a]">
@@ -1975,7 +1975,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           ?'fixed inset-x-0 bottom-0 top-auto mx-auto mb-0 mt-0 max-h-[65dvh] w-[min(96vw,540px)] rounded-t-3xl p-4 shadow-2xl backdrop:bg-black/20'
           :'m-auto max-h-[85vh] w-[min(94vw,540px)] rounded-2xl p-5 backdrop:bg-black/50')}>
         <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{ft(sheet==='decor'?'Decorate yard':sheet==='region'?'Choose your farm region':sheet==='target'?BUILDINGS[buildTarget].name:sheet==='studio'?'Studio':sheet==='build'?'Farm buildings':sheet==='workshop'?'Produce workshop':sheet==='customize'?'Customize building':sheet==='seeds'?'Choose seeds':sheet==='rover'?'Design a rover':sheet==='library'?'Robot studio':sheet==='program'?'Rover behavior':sheet==='blends'?'Make products':sheet==='products'?'Finished products':sheet==='market'?'Farm market':sheet==='path'?'Farm path':sheet==='guide'?'Farm guide':sheet==='office'?'Farm office':'Farm menu')}</h2>
-          <button className={button} onClick={()=>setSheet(null)}>{ft('Close')}</button></div>
+          <button data-gamepad-back className={button} onClick={()=>setSheet(null)}>{ft('Close')}</button></div>
         {sheet==='decor' && <YardDecorEditor career={view} disabled={save.conflict || !save.available} onAction={act}/>}
         {sheet==='region' && <div className="grid gap-2">
           <p className="text-sm">{ft('Choose where to farm. Compare crop prices and running costs before planting.')}</p>

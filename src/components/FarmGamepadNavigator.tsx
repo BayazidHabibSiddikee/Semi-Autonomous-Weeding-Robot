@@ -35,16 +35,15 @@ export function FarmGamepadNavigator({root,onPlacementMove}:{root:RefObject<HTML
   const placementMove=useRef(onPlacementMove);
   placementMove.current=onPlacementMove;
   useEffect(()=>{
-    let frame=0,lastPoll=0,lastMove=0,lastDirection='',previous:boolean[]=[];
+    let timer=0,lastMove=0,lastDirection='',previous:boolean[]=[];
     let scope:Element|null=null, placementMode=false, optionsMode=false;
+    let returnFocus:Focusable|null=null;
     const pads=()=>{try{return Array.from(navigator.getGamepads?.()??[]).filter(p=>p?.connected && p.mapping==='standard');}catch{return [];}};
     const tick=(now:number)=>{
-      frame=0;
+      timer=0;
       const pad=pads()[0];
       if(!pad) {root.current?.removeAttribute('data-controller-connected');previous=[];lastDirection='';scope=null;clearFocus();return;}
-      frame=requestAnimationFrame(tick);
-      if(now-lastPoll<90) return;
-      lastPoll=now;
+      timer=window.setTimeout(()=>tick(performance.now()),90);
       const host=root.current;
       if(!host) return;
       host.setAttribute('data-controller-connected','');
@@ -52,7 +51,15 @@ export function FarmGamepadNavigator({root,onPlacementMove}:{root:RefObject<HTML
       const nextScope=dialog??host;
       const placing=!dialog && !!host.querySelector('[data-gamepad-placement]');
       if(scope!==nextScope || placing!==placementMode) {
+        const closedDialog=scope instanceof HTMLDialogElement && !dialog;
         scope=nextScope;placementMode=placing;optionsMode=false;clearFocus();
+        if(closedDialog && !placing && returnFocus?.isConnected && host.contains(returnFocus)) focus(returnFocus);
+        if(closedDialog) returnFocus=null;
+        if(dialog) {
+          const first=dialog.querySelector<Focusable>('[data-gamepad-initial-focus]') ??
+            focusable(dialog).find(el=>!el.hasAttribute('data-gamepad-back'));
+          if(first) focus(first);
+        }
       }
       const buttons=pad.buttons.map(b=>b.pressed), pressed=(i:number)=>buttons[i] && !previous[i];
       const x=pad.axes[0]??0,y=pad.axes[1]??0;
@@ -64,7 +71,14 @@ export function FarmGamepadNavigator({root,onPlacementMove}:{root:RefObject<HTML
       previous=buttons;lastDirection=direction;
       if(placing) {
         const panel=host.querySelector<HTMLElement>('[data-gamepad-placement]');
-        if(back) {panel?.querySelector<HTMLElement>('[data-placement-cancel]')?.click();return;}
+        if(back) {
+          const design=panel?.querySelector<HTMLButtonElement>('[data-placement-design][aria-expanded="true"]');
+          const expanded=panel?.querySelector<HTMLButtonElement>('[data-placement-options][aria-expanded="true"]');
+          if(design) {design.click();focus(design);}
+          else if(expanded) {expanded.click();clearFocus();}
+          else panel?.querySelector<HTMLElement>('[data-placement-cancel]')?.click();
+          return;
+        }
         if(rotate) {panel?.querySelector<HTMLElement>('[data-placement-rotate]')?.click();return;}
         if(options) {
           const toggle=panel?.querySelector<HTMLButtonElement>('[data-placement-options]');
@@ -87,6 +101,7 @@ export function FarmGamepadNavigator({root,onPlacementMove}:{root:RefObject<HTML
         else dialog.querySelector<HTMLElement>('[data-gamepad-cancel], [aria-label*="close" i], button[title*="close" i]')?.click();
         return;
       }
+      if(back && !dialog) {host.querySelector<HTMLElement>('[data-gamepad-back]')?.click();return;}
       if(!items.length) return;
       const current=items.find(el=>el===document.activeElement);
       if(!current) {
@@ -105,18 +120,20 @@ export function FarmGamepadNavigator({root,onPlacementMove}:{root:RefObject<HTML
         } else move(items,current,direction==='right'?1:direction==='left'?-1:0,direction==='down'?1:direction==='up'?-1:0);
       }
       if(confirm) {
+        if(!dialog && !placing) returnFocus=current;
         if(current instanceof HTMLElement) current.click();
         else current.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
       }
     };
-    const start=()=>{if(!frame && pads().length) frame=requestAnimationFrame(tick);};
+    const start=()=>{if(!timer && pads().length) timer=window.setTimeout(()=>tick(performance.now()),0);};
+    const pointer=()=>{returnFocus=null;clearFocus();};
     window.addEventListener('gamepadconnected',start);
-    window.addEventListener('pointerdown',clearFocus,true);
+    window.addEventListener('pointerdown',pointer,true);
     start();
     return ()=>{
-      if(frame) cancelAnimationFrame(frame);
+      if(timer) window.clearTimeout(timer);
       window.removeEventListener('gamepadconnected',start);
-      window.removeEventListener('pointerdown',clearFocus,true);root.current?.removeAttribute('data-controller-connected');clearFocus();
+      window.removeEventListener('pointerdown',pointer,true);root.current?.removeAttribute('data-controller-connected');clearFocus();
     };
   },[root]);
   return null;
