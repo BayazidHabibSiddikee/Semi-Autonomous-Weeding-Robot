@@ -842,12 +842,13 @@ func advance_day() -> String:
 			collected += 1
 	var completed := 0
 	for building in buildings:
-		if int(building.get("days_left",0)) > 0:
+		if int(building.get("days_left",0)) > 0 and not bool(building.get("queued",false)):
 			building.days_left = int(building.days_left)-1
 			building.ready_at = float(building.get("ready_at",Time.get_unix_time_from_system())) - BUILD_SECONDS_PER_DAY
 			if int(building.days_left) == 0:
 				_complete_project(building)
 				completed += 1
+	_start_waiting_projects()
 	var expired := not crop_delivery.is_empty() and day > int(crop_delivery.due)
 	if expired:
 		crop_delivery.clear()
@@ -2404,7 +2405,7 @@ func hire_builder() -> String:
 func builders_busy() -> int:
 	var count := 0
 	for building in buildings:
-		if int(building.get("days_left",0)) > 0:
+		if int(building.get("days_left",0)) > 0 and not bool(building.get("queued",false)):
 			count += 1
 	return count
 
@@ -2437,12 +2438,31 @@ func upgrade_building(kind: String, slot: int = -1) -> String:
 	return "%s upgrade started. It will finish automatically." % BUILDINGS[kind].name
 
 func _start_project(index: int, target: int, paid: int) -> void:
+	buildings[index].erase("queued")
 	buildings[index].pending_level = target
 	buildings[index].days_left = BUILD_DAYS[target]
 	buildings[index].project_paid = paid
 	buildings[index].ready_at = Time.get_unix_time_from_system() + BUILD_DAYS[target]*BUILD_SECONDS_PER_DAY
 
+## Reserved sites begin in placement order as soon as a builder is free.
+func _start_waiting_projects(now: float = -1.0) -> int:
+	if now < 0:
+		now = Time.get_unix_time_from_system()
+	var started := 0
+	for building in buildings:
+		if builders_available() <= 0:
+			break
+		if not bool(building.get("queued",false)):
+			continue
+		building.erase("queued")
+		var target := int(building.pending_level)
+		building.days_left = BUILD_DAYS[target]
+		building.ready_at = now + BUILD_DAYS[target]*BUILD_SECONDS_PER_DAY
+		started += 1
+	return started
+
 func _complete_project(building: Dictionary) -> void:
+	building.erase("queued")
 	if str(building.kind) == "workshop":
 		career_events["workshop"] = true
 		lesson_event("workshop")
@@ -2457,6 +2477,8 @@ func project_seconds(slot: int, now: float = -1.0) -> int:
 	var index := slot_building(slot)
 	if index < 0 or int(buildings[index].get("days_left",0)) <= 0:
 		return 0
+	if bool(buildings[index].get("queued",false)):
+		return 0
 	if now < 0:
 		now = Time.get_unix_time_from_system()
 	return maxi(0,ceili(float(buildings[index].get("ready_at",now))-now))
@@ -2466,6 +2488,8 @@ func project_rush_cost(slot: int, now: float = -1.0) -> int:
 
 ## Three visual phases share the same clock as construction completion.
 func project_progress(building: Dictionary, now: float = -1.0) -> float:
+	if bool(building.get("queued",false)):
+		return 0.0
 	if int(building.get("days_left",0)) <= 0:
 		return 1.0
 	if now < 0:
@@ -2483,6 +2507,8 @@ func rush_project(slot: int, approved_cost: int, now: float = -1.0) -> String:
 	var index := slot_building(slot)
 	if index < 0 or int(buildings[index].get("days_left",0)) <= 0:
 		return "No project to finish."
+	if bool(buildings[index].get("queued",false)):
+		return "This project is waiting for a builder."
 	var cost := project_rush_cost(slot,now)
 	if cost > approved_cost:
 		return "The finish price changed. Check the new price."
@@ -2491,6 +2517,7 @@ func rush_project(slot: int, approved_cost: int, now: float = -1.0) -> String:
 	coins -= cost
 	var kind := str(buildings[index].kind)
 	_complete_project(buildings[index])
+	_start_waiting_projects(now)
 	return "%s is ready." % BUILDINGS[kind].name
 
 ## Returns the number of projects whose displayed stage changed.
@@ -2500,7 +2527,7 @@ func sync_projects(now: float = -1.0) -> int:
 	var changed := 0
 	for building in buildings:
 		var days := int(building.get("days_left",0))
-		if days <= 0:
+		if days <= 0 or bool(building.get("queued",false)):
 			continue
 		var remaining := float(building.get("ready_at",now + days*BUILD_SECONDS_PER_DAY)) - now
 		var next_days := clampi(ceili(remaining / BUILD_SECONDS_PER_DAY),0,days)
@@ -2511,7 +2538,7 @@ func sync_projects(now: float = -1.0) -> int:
 			_complete_project(building)
 		else:
 			building.days_left = next_days
-	return changed
+	return changed + _start_waiting_projects(now)
 
 func cancel_project(slot: int) -> String:
 	var index := slot_building(slot)
@@ -2526,6 +2553,8 @@ func cancel_project(slot: int) -> String:
 		buildings[index].pending_level = 0
 		buildings[index].project_paid = 0
 		buildings[index].erase("ready_at")
+		buildings[index].erase("queued")
+	_start_waiting_projects()
 	return "Project canceled. Refunded %d coins." % refund
 
 func building_effect(kind: String, level_value: int) -> String:
@@ -3110,7 +3139,7 @@ func available_yard_position(preferred: Vector2, rotation: int, ignore_slot: int
 				distance = d
 	return best
 
-func place_building(kind: String, slot: int, rotation: int, moving: bool, source_slot: int = -1, modules: Variant = "", paint: String = "", position: Variant = null, title: String = "") -> String:
+func place_building(kind: String, slot: int, rotation: int, moving: bool, source_slot: int = -1, modules: Variant = "", paint: String = "", position: Variant = null, title: String = "", queue_if_busy: bool = false) -> String:
 	if not BUILDINGS.has(kind) or slot < 0 or slot >= BUILD_SLOTS:
 		return "Choose a valid construction spot."
 	if slot >= open_build_slots():
@@ -3132,7 +3161,7 @@ func place_building(kind: String, slot: int, rotation: int, moving: bool, source
 			buildings[existing].paint = clean_build_paint(paint)
 		_remember_transfer_route()
 		return "Building moved."
-	if builders_available() == 0:
+	if builders_available() == 0 and not queue_if_busy:
 		return "All builders are busy. Wait for a project to finish."
 	var spec: Dictionary = BUILDINGS[kind]
 	var total := building_quote(kind,modules)
@@ -3149,8 +3178,14 @@ func place_building(kind: String, slot: int, rotation: int, moving: bool, source
 	if not fitted.is_empty():
 		buildings.back().modules = fitted.duplicate()
 		career_events["custom"] = true
+	var waiting := builders_available() == 0
 	_start_project(buildings.size()-1,1,total)
+	if waiting:
+		buildings.back()["queued"] = true
+		buildings.back().erase("ready_at")
 	daily_created += 1
+	if waiting:
+		return "%s added to construction queue." % spec.name
 	return "%s construction started. It will finish automatically." % spec.name
 
 func building_refund(kind: String, slot: int = -1) -> int:
@@ -4258,9 +4293,12 @@ func _load_game_paths(paths: Array) -> bool:
 					record.pending_level = target
 					record.days_left = clampi(int(item.days_left),1,BUILD_DAYS[target])
 					record.project_paid = building_quote(str(item.kind),record.get("modules",[])) if target == 1 else (base if target == 3 else ceili(float(base)/2.0))
-					var latest := now + int(record.days_left)*BUILD_SECONDS_PER_DAY
-					record.ready_at = minf(float(item.get("ready_at",latest)),latest)
-					migrated_projects = migrated_projects or not item.has("ready_at")
+					if current == 0 and bool(item.get("queued",false)):
+						record.queued = true
+					else:
+						var latest := now + int(record.days_left)*BUILD_SECONDS_PER_DAY
+						record.ready_at = minf(float(item.get("ready_at",latest)),latest)
+						migrated_projects = migrated_projects or not item.has("ready_at")
 				elif current == 0:
 					continue
 				buildings.append(record)

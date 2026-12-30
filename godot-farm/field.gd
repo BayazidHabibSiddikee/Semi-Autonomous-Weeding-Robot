@@ -3432,6 +3432,8 @@ func _tick_project_notice(delta: float) -> void:
 			if int(building.get("days_left",0)) <= 0:
 				continue
 			count += 1
+			if bool(building.get("queued",false)):
+				continue
 			var slot := int(building.slot)
 			var seconds := career.project_seconds(slot)
 			if seconds < remaining:
@@ -6125,10 +6127,15 @@ func _show_hint(text: String, destination: Dictionary) -> void:
 	overlay_body.add_child(go)
 
 func _project_clock(slot: int) -> String:
+	var index := career.slot_building(slot)
+	if index >= 0 and bool(career.buildings[index].get("queued",false)):
+		return "Queued"
 	var seconds: int = career.project_seconds(slot)
 	return "%d:%02d" % [floori(float(seconds)/60.0),seconds%60]
 
 func _project_phase(building: Dictionary) -> String:
+	if bool(building.get("queued",false)):
+		return "Waiting for builder"
 	var names := ["Setup","Fitting","Finishing"] if int(building.get("level",0)) > 0 else ["Foundation","Frame","Finishing"]
 	return names[career.project_stage(building)]
 
@@ -6136,6 +6143,8 @@ func _project_tag_text(slot: int) -> String:
 	var index := career.slot_building(slot)
 	if index < 0:
 		return ""
+	if bool(career.buildings[index].get("queued",false)):
+		return "Waiting for builder"
 	return "%s · %s" % [_project_phase(career.buildings[index]),_project_clock(slot)]
 
 ## Show construction progress on the selected building's farm card.
@@ -6151,6 +6160,9 @@ func _update_selected_project_progress() -> void:
 		(harvest_progress.get_child(i) as ColorRect).color = Color("#bd9340") if progress*5.0 >= float(i+1) else Color("#d2d8ba")
 	message.text = _project_tag_text(selected_building_slot)
 	if is_instance_valid(building_manage_button):
+		if bool(career.buildings[index].get("queued",false)):
+			building_manage_button.hide()
+			return
 		var cost := career.project_rush_cost(selected_building_slot)
 		building_manage_button.text = "Finish · %d" % cost
 		building_manage_button.disabled = career.coins < cost or driving or farm_working or not pending_hint.is_empty()
@@ -6159,6 +6171,9 @@ func _confirm_selected_project_finish() -> void:
 	var slot := selected_building_slot
 	var index := career.slot_building(slot)
 	if index < 0 or int(career.buildings[index].get("days_left",0)) <= 0:
+		return
+	if bool(career.buildings[index].get("queued",false)):
+		_open_project_detail(slot)
 		return
 	var cost := career.project_rush_cost(slot)
 	if career.coins < cost:
@@ -10558,11 +10573,11 @@ func _place_tray_preview(kind: String, content: Container) -> void:
 		return
 	var plan := _tray_selected_plan(kind)
 	var point: Vector2 = site.point
-	var note: String = career.place_building(kind,int(site.slot),int(plan.rotation),false,-1,plan.modules,str(plan.paint),point,str(plan.name))
-	if not note.ends_with("started. It will finish automatically."):
+	var note: String = career.place_building(kind,int(site.slot),int(plan.rotation),false,-1,plan.modules,str(plan.paint),point,str(plan.name),true)
+	if not note.ends_with("started. It will finish automatically.") and not note.ends_with("added to construction queue."):
 		_update_hud(note)
 		return
-	_feedback_burst(_yard_world(point),"build","Started")
+	_feedback_burst(_yard_world(point),"build","Queued" if note.ends_with("added to construction queue.") else "Started")
 	tray_last_project_slot = int(site.slot)
 	career.save_game()
 	tray_preview_position = null
@@ -10804,12 +10819,11 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		else:
 			blocker = "space"
 			place_text = "Return to yard"
-	elif career.builders_available() == 0:
-		blocker = "builders"
-		place_text = "View construction"
 	elif career.coins < cost:
 		blocker = "coins"
 		place_text = "Earn coins · need %d more" % (cost-career.coins)
+	elif career.builders_available() == 0:
+		place_text = "Queue build · %d coins" % cost
 	var place := _button(place_text)
 	place.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	place.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
@@ -12321,6 +12335,11 @@ func _fill_build_catalog() -> void:
 			row.add_child(sell)
 
 func _update_rush_button(button: Button, slot: int) -> void:
+	var index := career.slot_building(slot)
+	if index >= 0 and bool(career.buildings[index].get("queued",false)):
+		button.text = "Waiting for builder"
+		button.disabled = true
+		return
 	var cost := career.project_rush_cost(slot)
 	button.set_meta("cost",cost)
 	button.text = "Finish now · %d coins" % cost
@@ -14404,8 +14423,8 @@ func _confirm_placement(repeat: bool) -> void:
 		if index >= 0:
 			old_position = career.building_position(build_source_slot)
 			old_rotation = int(career.buildings[index].rotation)
-	var note: String = career.place_building(kind,build_slot,build_rotation,build_moving,build_source_slot,build_parts,build_paint,build_position,build_name)
-	if not note.ends_with("started. It will finish automatically.") and note != "Building moved.":
+	var note: String = career.place_building(kind,build_slot,build_rotation,build_moving,build_source_slot,build_parts,build_paint,build_position,build_name,true)
+	if not note.ends_with("started. It will finish automatically.") and not note.ends_with("added to construction queue.") and note != "Building moved.":
 		build_notice.text = note
 		return
 	if layout_editing and build_moving and note == "Building moved." and (old_position != build_position or old_rotation != build_rotation):
@@ -14413,7 +14432,7 @@ func _confirm_placement(repeat: bool) -> void:
 		if layout_history.size() > LAYOUT_HISTORY_LIMIT:
 			layout_history.pop_front()
 	if not build_moving:
-		_feedback_burst(_yard_world(build_position),"build","Started")
+		_feedback_burst(_yard_world(build_position),"build","Queued" if note.ends_with("added to construction queue.") else "Started")
 	career.save_game()
 	if not repeat or build_moving:
 		var placed_slot := build_slot if not build_moving else -1
@@ -14439,7 +14458,7 @@ func _confirm_placement(repeat: bool) -> void:
 	_draw_infrastructure()
 	_focus_build_position()
 	_draw_placement()
-	build_hint.text = "Construction started. Place another copy or cancel to return to the farm."
+	build_hint.text = "Site reserved. Place another copy or cancel to return to the farm."
 
 func _find_linked_placement() -> void:
 	if build_kind.is_empty():
@@ -14504,9 +14523,8 @@ func _draw_placement() -> void:
 			yard_layout_ghosts[i].rotation.y = float(item.rotation)*PI/2.0
 	var total := int(layout_quote.cost) if not layout_quote.is_empty() else (0 if build_moving else career.building_quote(build_kind,build_parts))
 	var affordable: bool = total >= 0 and career.coins >= total
-	var builder_free := build_moving or career.builders_available() > 0
 	var show_details := placement_custom or (is_instance_valid(build_tools_toggle) and build_tools_toggle.button_pressed)
-	build_confirm.disabled = (not str(layout_quote.error).is_empty()) if not layout_quote.is_empty() else (not valid or not affordable or not builder_free)
+	build_confirm.disabled = (not str(layout_quote.error).is_empty()) if not layout_quote.is_empty() else (not valid or not affordable)
 	if is_instance_valid(build_repeat_button):
 		var free_slots := 0
 		for slot in range(career.open_build_slots()):
@@ -14515,7 +14533,7 @@ func _draw_placement() -> void:
 		build_repeat_button.visible = yard_layout_draft.is_empty() and free_slots >= 2
 		build_repeat_button.disabled = build_confirm.disabled or free_slots < 2 or career.coins < total*2
 		build_repeat_button.tooltip_text = "Need another free building slot." if free_slots < 2 else ("Need %d more coins for two buildings." % (total*2-career.coins) if career.coins < total*2 else "Start construction and position another copy.")
-	build_confirm.text = "Move building" if build_moving else "Place · %d coins" % total
+	build_confirm.text = "Move building" if build_moving else ("Queue build · %d coins" % total if career.builders_available() == 0 and yard_layout_draft.is_empty() else "Place · %d coins" % total)
 	build_notice.text = "%s%s" % [str(yard_layout_draft.name) if not yard_layout_draft.is_empty() else Career.BUILDINGS[build_kind].name," · Blocked" if not valid else ""]
 	if portrait and yard_layout_draft.is_empty():
 		var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo"}
@@ -14527,8 +14545,8 @@ func _draw_placement() -> void:
 		build_hint.text = "Move the preview into an open part of the yard."
 	elif not affordable:
 		build_hint.text = "Need %d more coins. Choose a cheaper part or return to the farm." % maxi(0,total-career.coins)
-	elif not builder_free:
-		build_hint.text = "All builders are busy. Wait for a project to finish."
+	elif not build_moving and career.builders_available() == 0:
+		build_hint.text = "Builders are busy. Queue this site to start when one is free."
 	elif placement_aligned:
 		build_hint.text = "Aligned to a nearby building · Use arrows or D-pad for exact steps."
 	elif show_details and not build_moving:
@@ -14548,7 +14566,7 @@ func _draw_placement() -> void:
 		var neighbor := career.yard_link_neighbor(build_kind,build_position,build_source_slot if build_moving else -1)
 		if neighbor >= 0:
 			build_hint.text += " · Shared service saves 1 coin/day."
-	if layout_quote.is_empty() and valid and affordable and builder_free and route_slot < 0 and is_instance_valid(build_link_button) and build_link_button.visible:
+	if layout_quote.is_empty() and valid and affordable and route_slot < 0 and is_instance_valid(build_link_button) and build_link_button.visible:
 		build_hint.text = "Link to save 1 coin/crate." if build_kind in ["workshop","silo"] else "Link to save 1 coin/day."
 	placement_marker.position = _yard_world(build_position)
 	placement_marker.rotation.y = float(build_rotation)*PI/2.0
