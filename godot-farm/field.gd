@@ -3972,8 +3972,8 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 	blend_run_options_open = false
 	blend_run_count = 1
 	blend_draft_name = career.blend_name
-	blend_name_custom = blend_draft_name != "Farm blend"
 	blend_draft_mix = career.blend_mix.duplicate()
+	blend_name_custom = blend_draft_name != "Farm blend" and blend_draft_name != _suggest_blend_name(blend_draft_mix)
 	blend_draft_pack = career.blend_pack
 	blend_draft_process = career.blend_process
 	blend_process_custom = career.blend_process == "dried" and _blend_crop_types() >= 2
@@ -4559,7 +4559,7 @@ func _quick_blend_ideas() -> Array[Dictionary]:
 			var quote := _blend_quote(mix,blend_draft_pack,process)
 			if quote.is_empty() or not bool(quote.available):
 				continue
-			var title := "%s meal" % Career.CROP_NAMES[first] if first == second else "%s + %s" % [Career.CROP_NAMES[first],Career.CROP_NAMES[second]]
+			var title := _suggest_blend_name(mix) if first == second else "%s + %s" % [Career.CROP_NAMES[first],Career.CROP_NAMES[second]]
 			ideas.append({"mix":mix,"process":process,"title":title,"gain":int(quote.extra_value)})
 	ideas.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.gain) > int(b.gain))
 	return ideas
@@ -4585,44 +4585,46 @@ func _fill_recipe_choices() -> void:
 		buyer.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		buyer.pressed.connect(_select_recipe_idea.bind(requested,"fresh",str(request.pack)))
 		overlay_body.add_child(buyer)
+	overlay_body.add_child(_catalog_label("Added value includes processing costs compared with selling the raw crops."))
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	grid.add_theme_constant_override("h_separation",8)
 	grid.add_theme_constant_override("v_separation",8)
 	overlay_body.add_child(grid)
-	var idea_count := 0
-	for first in range(Career.CROP_NAMES.size()):
-		for second in range(first,Career.CROP_NAMES.size()):
-			var mix: Array = [0,0,0]
-			mix[first] += 1
-			mix[second] += 1
-			var process := "dried" if first == second else "fresh"
-			var quote: Dictionary = _blend_quote(mix,blend_draft_pack,process)
-			if quote.is_empty() or not bool(quote.available):
-				continue
-			idea_count += 1
-			var label := "%s meal" % Career.CROP_NAMES[first] if first == second else "%s + %s" % [Career.CROP_NAMES[first],Career.CROP_NAMES[second]]
-			var card := PanelContainer.new()
-			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
-			grid.add_child(card)
-			var stack := VBoxContainer.new()
-			card.add_child(stack)
-			var art := HBoxContainer.new()
-			art.alignment = BoxContainer.ALIGNMENT_CENTER
-			stack.add_child(art)
-			art.add_child(_blend_jar(mix,blend_draft_pack,blend_draft_label,label,process,1.25))
-			var sale := _catalog_label("Sale ~%d coins" % int(quote.sale.net))
-			sale.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			stack.add_child(sale)
-			var option := _button("%s\nChoose · %d coins" % [label,int(quote.fee)])
-			option.add_theme_font_size_override("font_size",16)
-			option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			option.tooltip_text = "Estimated sale: %d coins" % int(quote.sale.net)
-			option.pressed.connect(_select_recipe_idea.bind(mix,process,blend_draft_pack))
-			stack.add_child(option)
-	if idea_count == 0:
+	var ideas := _quick_blend_ideas()
+	for idea_index in range(ideas.size()):
+		var idea: Dictionary = ideas[idea_index]
+		var mix: Array = idea.mix
+		var process := str(idea.process)
+		var label := str(idea.title)
+		var quote: Dictionary = _blend_quote(mix,blend_draft_pack,process)
+		if quote.is_empty():
+			continue
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
+		grid.add_child(card)
+		var stack := VBoxContainer.new()
+		card.add_child(stack)
+		var art := HBoxContainer.new()
+		art.alignment = BoxContainer.ALIGNMENT_CENTER
+		stack.add_child(art)
+		art.add_child(_blend_jar(mix,blend_draft_pack,blend_draft_label,label,process,1.25))
+		var sale := _catalog_label("Sale ~%d coins" % int(quote.sale.net))
+		sale.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		stack.add_child(sale)
+		var gain := int(quote.extra_value)
+		var value := _catalog_label("%s%d coins vs raw" % ["+" if gain >= 0 else "−",absi(gain)])
+		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		stack.add_child(value)
+		var option := _button("%s\nChoose · %d coins" % [label,int(quote.fee)])
+		option.add_theme_font_size_override("font_size",16)
+		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		option.tooltip_text = "Preview and edit this recipe. Estimated sale: %d coins." % int(quote.sale.net)
+		option.pressed.connect(_select_recipe_idea.bind(mix,process,blend_draft_pack))
+		stack.add_child(option)
+	if ideas.is_empty():
 		overlay_body.add_child(_catalog_label("Harvest two unreserved crates to see recipe ideas."))
 	if not career.blend_recipes.is_empty():
 		var saved := _button("Saved recipes · %d" % career.blend_recipes.size())
