@@ -2581,7 +2581,7 @@ func _create_yard_palette(parent: Container) -> void:
 	building_copy_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	building_copy_button.pressed.connect(_copy_selected_building)
 	building_tools_row.add_child(building_copy_button)
-	building_fittings_button = _button("Workshop fittings")
+	building_fittings_button = _button("Fittings & finish")
 	building_fittings_button.pressed.connect(func() -> void:
 		if selected_building_slot >= 0:
 			_open_build_customization(selected_building_slot)
@@ -2783,7 +2783,7 @@ func _update_building_tools() -> void:
 	var building: Dictionary = career.buildings[index]
 	var turn := posmod(int(building.rotation)+1,4)
 	building_rotate_button.tooltip_text = "Rotate in place" if career.yard_position_valid(career.building_position(selected_building_slot),turn,selected_building_slot) else "Choose a new position for the rotated building."
-	building_fittings_button.visible = str(building.kind) == "workshop" and int(building.level) > 0 and int(building.get("days_left",0)) == 0
+	building_fittings_button.visible = int(building.level) > 0 and int(building.get("days_left",0)) == 0
 	var cost: int = career.building_quote(str(building.kind),career.building_modules(building))
 	var free_slot := _first_free_build_slot()
 	var point: Vector2 = career.available_yard_position(career.building_position(selected_building_slot),int(building.rotation)) if free_slot >= 0 else Vector2.ZERO
@@ -5549,6 +5549,22 @@ func _sync_world_action_layout() -> void:
 	if is_instance_valid(building_manage_button) and building_manage_button.get_parent() != manage_parent:
 		building_manage_button.reparent(manage_parent)
 		changed = true
+	# On a phone, upgrades and recurring production belong in Options.
+	# Keep the primary action and useful one-tap production actions on the card.
+	if is_instance_valid(building_tools_row) and is_instance_valid(building_upgrade_button):
+		var in_tools := portrait and selected_building_slot >= 0
+		var upgrade_parent: Node = building_tools_row if in_tools else button_row
+		if building_upgrade_button.get_parent() != upgrade_parent:
+			building_upgrade_button.reparent(upgrade_parent)
+			if in_tools:
+				building_tools_row.move_child(building_upgrade_button,0)
+			changed = true
+		var repeat_parent: Node = building_tools_row if in_tools and workshop_create_quick.text in ["Auto repeat","Repeat on"] else button_row
+		if workshop_create_quick.get_parent() != repeat_parent:
+			workshop_create_quick.reparent(repeat_parent)
+			if repeat_parent == building_tools_row:
+				building_tools_row.move_child(workshop_create_quick,0)
+			changed = true
 	if changed:
 		_fit_farm_hud()
 
@@ -6484,9 +6500,9 @@ func _update_hud(note: String = "") -> void:
 					action.text = "Upgrade · %d coins" % career.upgrade_cost(kind,selected_building_slot)
 				else:
 					action.text = "Customize building"
-			if not pending and current > 0 and not action.text.begins_with("Customize"):
+			if not pending and current > 0 and not action.text.begins_with("Customize") and not (portrait and (kind != "workshop" or building_design_button.text == "Fittings")):
 				building_design_button.show()
-			if not pending and current > 0 and not building_tools_open and not busy and career.builders_available() > 0 and not (portrait and kind == "workshop" and (career.ready_blend_batches() > 0 or not career.blend_lots.is_empty())):
+			if not portrait and not pending and current > 0 and not building_tools_open and not busy and career.builders_available() > 0:
 				var copy_info := _building_copy_info(selected_building_slot)
 				if bool(copy_info.get("available",false)):
 					building_copy_quick.text = "Copy · %d" % int(copy_info.cost)
