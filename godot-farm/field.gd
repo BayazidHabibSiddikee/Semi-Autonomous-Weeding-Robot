@@ -539,6 +539,7 @@ var build_notice: Label
 var build_hint: Label
 var build_parts: Array = []
 var build_part_buttons: Array[Button] = []
+var placement_preset_picker: OptionButton
 var placement_recipes: Array[Dictionary] = []
 var build_part_tip := ""
 var placement_custom := false
@@ -8915,6 +8916,7 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	build_parts = []
 	build_part_buttons.clear()
 	placement_recipes.clear()
+	placement_preset_picker = null
 	build_part_tip = ""
 	build_moving = moving
 	build_source_slot = source_slot
@@ -9076,34 +9078,24 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	placement_details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	drawer_scroll.add_child(placement_details)
 	if not moving:
-		var quick_designs := _button("Ready designs")
-		quick_designs.toggle_mode = true
-		placement_details.add_child(quick_designs)
-		var preset_row := HFlowContainer.new()
-		preset_row.visible = false
-		placement_details.add_child(preset_row)
-		quick_designs.pressed.connect(func() -> void:
-			preset_row.visible = quick_designs.button_pressed
-			quick_designs.text = "Hide ready designs" if quick_designs.button_pressed else "Ready designs"
-		)
+		placement_details.add_child(_catalog_label("Start with a design"))
+		var preset_picker := OptionButton.new()
+		placement_preset_picker = preset_picker
+		preset_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		preset_picker.add_theme_stylebox_override("normal",_style(Color("#e1e8cc"),10))
+		preset_picker.add_theme_color_override("font_color",Color("#203829"))
+		placement_details.add_child(preset_picker)
 		for recipe in _building_recipes(kind):
 			var parts: Array = recipe.modules
-			var preset := _button("%s · %d" % [recipe.name,career.building_quote(kind,parts)])
-			preset.toggle_mode = true
-			preset.add_theme_stylebox_override("pressed",_style(Color("#edc45e"),12))
-			preset.add_theme_color_override("font_pressed_color",Color("#203829"))
-			if not parts.is_empty():
-				_fitting_icon(preset,str(parts[0]))
-			var effects: PackedStringArray = []
-			for part in parts:
-				effects.append(str(Career.BUILD_MODULES[kind][part].effect))
-			preset.tooltip_text = " ".join(effects) if not effects.is_empty() else str(Career.BUILDINGS[kind].effect)
-			preset.pressed.connect(func() -> void:
-				build_parts = parts.duplicate()
+			preset_picker.add_item("%s · %d coins" % [recipe.name,career.building_quote(kind,parts)])
+			placement_recipes.append({"parts":parts})
+		preset_picker.add_item("Custom fittings")
+		preset_picker.set_item_disabled(preset_picker.item_count-1,true)
+		preset_picker.item_selected.connect(func(index: int) -> void:
+			if index < placement_recipes.size():
+				build_parts = (placement_recipes[index].parts as Array).duplicate()
 				_sync_placement_parts()
-			)
-			preset_row.add_child(preset)
-			placement_recipes.append({"button":preset,"parts":parts})
+		)
 		placement_summary = _catalog_label("")
 		placement_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		placement_details.add_child(placement_summary)
@@ -9114,15 +9106,33 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 			_sync_placement_parts()
 		)
 		placement_details.add_child(placement_swap_button)
-		placement_details.add_child(_catalog_label("Tap fittings to add or remove"))
-		var parts_row := VBoxContainer.new()
+		placement_details.add_child(_catalog_label("Make it yours · tap fittings to add or remove"))
+		var parts_row := GridContainer.new()
+		parts_row.columns = 2 if portrait else 3
+		parts_row.add_theme_constant_override("h_separation",6)
+		parts_row.add_theme_constant_override("v_separation",6)
 		placement_details.add_child(parts_row)
 		for module in Career.BUILD_MODULES[kind]:
 			var spec: Dictionary = Career.BUILD_MODULES[kind][module]
-			var part := _button("%s · %d\n%s" % [spec.name,spec.cost,BUILD_PART_BENEFITS.get(module,"")])
-			_fitting_icon(part,str(module))
+			var tile := PanelContainer.new()
+			tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			tile.add_theme_stylebox_override("panel",_style(Color("#e1e8cc"),10))
+			parts_row.add_child(tile)
+			var card := VBoxContainer.new()
+			card.add_theme_constant_override("separation",2)
+			tile.add_child(card)
+			var picture := TextureRect.new()
+			picture.texture = FITTING_ICONS[module]
+			picture.custom_minimum_size.y = 42 if portrait else 54
+			picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			picture.mouse_filter = Control.MOUSE_FILTER_STOP
+			picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+			card.add_child(picture)
+			var part := _button("%s · %d" % [spec.name,spec.cost])
 			part.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			part.add_theme_font_size_override("font_size",15)
+			part.tooltip_text = str(spec.effect)
 			part.add_theme_stylebox_override("pressed",_style(Color("#edc45e"),12))
 			part.add_theme_stylebox_override("hover_pressed",_style(Color("#f0d17d"),12))
 			part.add_theme_color_override("font_pressed_color",Color("#203829"))
@@ -9139,11 +9149,15 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 					build_part_tip = str(Career.BUILD_MODULES[kind][build_parts.back()].effect) if not build_parts.is_empty() else ""
 				_sync_placement_parts()
 			)
-			parts_row.add_child(part)
+			card.add_child(part)
+			var benefit := _catalog_label(str(BUILD_PART_BENEFITS.get(module,"")))
+			benefit.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			card.add_child(benefit)
+			picture.gui_input.connect(func(event: InputEvent) -> void:
+				if not part.disabled and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+					part.button_pressed = not part.button_pressed
+			)
 			build_part_buttons.append(part)
-		# Put optional combinations after the individual parts players can fit.
-		placement_details.move_child(quick_designs,-1)
-		placement_details.move_child(preset_row,-1)
 		_sync_placement_parts()
 	var finish_toggle := _button("Paint & name" if not moving else "Paint")
 	placement_details.add_child(finish_toggle)
@@ -9232,8 +9246,13 @@ func _sync_placement_parts() -> void:
 	if is_instance_valid(placement_swap_button):
 		placement_swap_button.visible = build_parts.size() > 1
 		placement_swap_button.text = "Rotate fittings"
-	for recipe in placement_recipes:
-		(recipe.button as Button).set_pressed_no_signal(recipe.parts == build_parts)
+	if is_instance_valid(placement_preset_picker):
+		var selected_preset := placement_recipes.size()
+		for i in range(placement_recipes.size()):
+			if placement_recipes[i].parts == build_parts:
+				selected_preset = i
+				break
+		placement_preset_picker.select(selected_preset)
 	var modules: Array = Career.BUILD_MODULES[build_kind].keys()
 	for i in range(mini(modules.size(),build_part_buttons.size())):
 		var button := build_part_buttons[i]
@@ -9345,11 +9364,12 @@ func _focus_build_position() -> void:
 		var screen := camera.unproject_position(point)
 		var axis := Vector3.ZERO
 		var shift := 0.0
-		if portrait and screen.y > viewport_size.y*0.39:
+		# Keep the building above the fitting drawer, including its base.
+		if portrait and screen.y > viewport_size.y*0.23:
 			axis = Vector3(camera.global_basis.z.x,0,camera.global_basis.z.z).normalized()
 			var pixels := camera.unproject_position(point+axis).y-screen.y
 			if pixels > 0:
-				shift = (screen.y-viewport_size.y*0.39)/pixels
+				shift = (screen.y-viewport_size.y*0.23)/pixels
 		elif not portrait and screen.x > viewport_size.x*0.63:
 			axis = Vector3(camera.global_basis.x.x,0,camera.global_basis.x.z).normalized()
 			var pixels := camera.unproject_position(point+axis).x-screen.x
