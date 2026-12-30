@@ -281,6 +281,11 @@ var yard_layout_title := ""
 var yard_layout_notice := ""
 var yard_layout_delete := -1
 var yard_layout_list_open := false
+var yard_group_open := false
+var yard_group_name := "My group"
+var yard_group_kinds: Array[String] = []
+var yard_group_fitted: Array[bool] = []
+var yard_group_corner := false
 var yard_share_open := false
 var yard_share_text := ""
 var yard_share_name := ""
@@ -12517,6 +12522,13 @@ func _handle_tray_navigation(event: InputEvent) -> bool:
 ## Keep saved designs on the farm instead of sending players through the
 ## catalog. Choosing a card opens the same free placement preview.
 func _fill_tray_designs(column: Container) -> void:
+	var groups := _button("Building groups · plan a yard")
+	groups.tooltip_text = "Preview and place several connected buildings together"
+	groups.pressed.connect(func() -> void:
+		_close_build_tray()
+		_open_yard_layouts()
+	)
+	column.add_child(groups)
 	var actions := HBoxContainer.new()
 	column.add_child(actions)
 	var create := _button("Design new")
@@ -13957,6 +13969,7 @@ func _open_yard_layouts(first_slot: int = -1) -> void:
 	yard_layout_delete = -1
 	yard_layout_list_open = false
 	yard_share_open = false
+	yard_group_open = false
 	_fill_yard_layouts()
 
 func _fill_yard_layouts() -> void:
@@ -13964,8 +13977,13 @@ func _fill_yard_layouts() -> void:
 	if yard_share_open:
 		_fill_yard_share()
 		return
+	if yard_group_open:
+		_fill_yard_group_design()
+		return
 	if not yard_layout_notice.is_empty():
 		overlay_body.add_child(_catalog_label(yard_layout_notice))
+	_add_suggested_yard_groups()
+	overlay_body.add_child(_catalog_label("Or copy buildings already on your farm"))
 	overlay_body.add_child(_catalog_label("Tap 2–3 completed buildings on the map. Copies keep their fittings and spacing."))
 	var map := YardLayoutMap.new()
 	map.custom_minimum_size.y = 190 if portrait else 240
@@ -14054,6 +14072,177 @@ func _fill_yard_layouts() -> void:
 			_fill_yard_layouts()
 		)
 		row.add_child(delete)
+
+## Start a connected group before owning its buildings. Players can place the
+## group together or make their own layout from completed structures below.
+func _add_suggested_yard_groups() -> void:
+	var groups := [
+		{"name":"Field crew","kinds":["irrigation","harvest"],"detail":"Shared crews reduce daily upkeep."},
+		{"name":"Produce line","kinds":["workshop","silo"],"detail":"A transfer link saves a coin per crate."},
+		{"name":"Seed supply","kinds":["nursery","irrigation"],"detail":"Reduce seed and water costs with separate facilities."}
+	]
+	var heading := _catalog_label("Build a group")
+	heading.add_theme_font_size_override("font_size",22)
+	overlay_body.add_child(heading)
+	var create := _button("Design my own group")
+	create.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	create.pressed.connect(func() -> void:
+		yard_group_open = true
+		yard_group_name = "My group"
+		yard_group_kinds.assign(["workshop","workshop"])
+		yard_group_fitted.assign([false,false])
+		yard_group_corner = false
+		yard_layout_notice = ""
+		_fill_yard_layouts()
+	)
+	overlay_body.add_child(create)
+	for group in groups:
+		var items: Array = []
+		var cost := 0
+		var unlocked := true
+		for i in range(group.kinds.size()):
+			var kind := str(group.kinds[i])
+			unlocked = unlocked and career.level() >= int(Career.BUILDINGS[kind].level)
+			cost += career.building_quote(kind,[])
+			items.append({"kind":kind,"offset":[float(i)*2.5,0.0],"rotation":0,"modules":[],"paint":"original","name":""})
+		if not unlocked:
+			continue
+		var layout := {"name":str(group.name),"items":items}
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation",6)
+		overlay_body.add_child(row)
+		for item in items:
+			var picture := TextureRect.new()
+			picture.texture = load("res://assets/build-%s.png" % item.kind) as Texture2D
+			picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			picture.custom_minimum_size = Vector2(48,48)
+			picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			row.add_child(picture)
+		var pick := _button("%s · %d coins" % [group.name,cost])
+		pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pick.tooltip_text = str(group.detail)
+		pick.pressed.connect(_preview_yard_layout.bind(layout))
+		row.add_child(pick)
+		var detail := _catalog_label(str(group.detail))
+		detail.add_theme_font_size_override("font_size",14)
+		overlay_body.add_child(detail)
+
+## Compose a group before owning any of its buildings. The preview and save
+## paths use the same layout format as copies made from the farm.
+func _yard_group_design() -> Dictionary:
+	var items: Array = []
+	for i in range(yard_group_kinds.size()):
+		var kind := yard_group_kinds[i]
+		var offset := Vector2(float(i)*2.5,0)
+		if i == 2 and yard_group_corner:
+			offset = Vector2(0,-2.5)
+		var parts: Array = _building_setups(kind)[1].parts.duplicate() if yard_group_fitted[i] else []
+		items.append({"kind":kind,"offset":[offset.x,offset.y],"rotation":0,"modules":parts,"paint":"original","name":""})
+	return {"name":yard_group_name,"items":items}
+
+func _cycle_yard_group_kind(index: int, direction: int) -> void:
+	var unlocked: Array[String] = []
+	for kind in Career.BUILD_KINDS:
+		if career.level() >= int(Career.BUILDINGS[kind].level):
+			unlocked.append(str(kind))
+	if unlocked.is_empty():
+		return
+	yard_group_kinds[index] = unlocked[posmod(unlocked.find(yard_group_kinds[index])+direction,unlocked.size())]
+	yard_group_fitted[index] = false
+	_fill_yard_layouts()
+
+func _fill_yard_group_design() -> void:
+	var back := _button("‹ Groups")
+	back.pressed.connect(func() -> void:
+		yard_group_open = false
+		yard_layout_notice = ""
+		_fill_yard_layouts()
+	)
+	overlay_body.add_child(back)
+	var heading := _catalog_label("Design a building group")
+	heading.add_theme_font_size_override("font_size",22)
+	overlay_body.add_child(heading)
+	if not yard_layout_notice.is_empty():
+		overlay_body.add_child(_catalog_label(yard_layout_notice))
+	var title := LineEdit.new()
+	title.text = yard_group_name
+	title.placeholder_text = "Group name"
+	title.max_length = 24
+	title.text_changed.connect(func(value: String) -> void: yard_group_name = value)
+	overlay_body.add_child(title)
+	for i in range(yard_group_kinds.size()):
+		var kind := yard_group_kinds[i]
+		var row := HBoxContainer.new()
+		overlay_body.add_child(row)
+		var prev := _button("‹")
+		_compact_button(prev)
+		prev.pressed.connect(_cycle_yard_group_kind.bind(i,-1))
+		row.add_child(prev)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.custom_minimum_size = Vector2(54,54)
+		row.add_child(picture)
+		var label := _catalog_label("%d · %s" % [i+1,Career.BUILDINGS[kind].name])
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(label)
+		var next := _button("›")
+		_compact_button(next)
+		next.pressed.connect(_cycle_yard_group_kind.bind(i,1))
+		row.add_child(next)
+		var fitted := CheckButton.new()
+		fitted.text = "Add suggested fittings"
+		fitted.button_pressed = yard_group_fitted[i]
+		fitted.toggled.connect(func(enabled: bool) -> void:
+			yard_group_fitted[i] = enabled
+			_fill_yard_layouts()
+		)
+		overlay_body.add_child(fitted)
+	var count := _button("Add third building" if yard_group_kinds.size() == 2 else "Remove third building")
+	count.pressed.connect(func() -> void:
+		if yard_group_kinds.size() == 2:
+			yard_group_kinds.append("workshop")
+			yard_group_fitted.append(false)
+		else:
+			yard_group_kinds.pop_back()
+			yard_group_fitted.pop_back()
+		_fill_yard_layouts()
+	)
+	overlay_body.add_child(count)
+	if yard_group_kinds.size() == 3:
+		var shape := _button("Arrange: corner" if yard_group_corner else "Arrange: row")
+		shape.pressed.connect(func() -> void:
+			yard_group_corner = not yard_group_corner
+			_fill_yard_layouts()
+		)
+		overlay_body.add_child(shape)
+	var design := _yard_group_design()
+	var cost := 0
+	for item in design.items:
+		cost += career.building_quote(str(item.kind),item.modules)
+	var preview := _button("Preview group · %d coins" % cost)
+	preview.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	preview.pressed.connect(func() -> void:
+		if yard_group_name.strip_edges().is_empty():
+			yard_layout_notice = "Enter a group name first."
+			_fill_yard_layouts()
+		else:
+			_preview_yard_layout(_yard_group_design())
+	)
+	overlay_body.add_child(preview)
+	var save := _button("Save group design")
+	save.disabled = career.yard_layouts.size() >= Career.MAX_YARD_LAYOUTS
+	save.pressed.connect(func() -> void:
+		var note: String = career.save_yard_layout_design(_yard_group_design())
+		yard_layout_notice = note
+		if note == "Yard layout saved.":
+			career.save_game()
+			yard_group_open = false
+		_fill_yard_layouts()
+	)
+	overlay_body.add_child(save)
 
 func _toggle_yard_layout_slot(slot: int) -> void:
 	var index := career.slot_building(slot)
@@ -14212,7 +14401,13 @@ func _add_yard_share_map(items: Array) -> void:
 func _begin_yard_layout(index: int) -> void:
 	if index < 0 or index >= career.yard_layouts.size():
 		return
-	var layout: Dictionary = career.yard_layouts[index].duplicate(true)
+	_preview_yard_layout(career.yard_layouts[index].duplicate(true))
+
+## Both suggested groups and saved layouts use the same placement quote.
+func _preview_yard_layout(layout: Dictionary) -> void:
+	layout = career.clean_yard_layout(layout)
+	if layout.is_empty():
+		return
 	var spot: Dictionary = career.find_yard_layout_spot(layout)
 	if spot.is_empty():
 		yard_layout_notice = "No clear space for this layout. Move buildings or expand the yard."

@@ -3107,9 +3107,18 @@ func save_yard_layout(slots: Array, title: String) -> String:
 		items.append({"kind":str(building.kind),"offset":[offset.x,offset.y],
 			"rotation":posmod(int(building.rotation)-facing,4),"modules":building_modules(building),
 			"paint":str(building.get("paint","original")),"name":str(building.get("name",""))})
-	var layout := clean_yard_layout({"name":name_value,"items":items})
+	return save_yard_layout_design({"name":name_value,"items":items})
+
+## Save a design made in the group editor or copied from the farm.
+func save_yard_layout_design(value: Dictionary) -> String:
+	var layout := clean_yard_layout(value)
 	if layout.is_empty():
-		return "These buildings are too far apart."
+		return "Enter a name and choose two or three valid buildings."
+	if yard_layouts.size() >= MAX_YARD_LAYOUTS:
+		return "Layout library is full."
+	for existing in yard_layouts:
+		if str(existing.name).nocasecmp_to(str(layout.name)) == 0:
+			return "A layout with that name already exists."
 	yard_layouts.append(layout)
 	career_events["layout"] = true
 	return "Yard layout saved."
