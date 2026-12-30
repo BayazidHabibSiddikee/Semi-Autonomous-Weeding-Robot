@@ -99,6 +99,9 @@ var selected_yard_position: Variant = null
 var yard_suggested_kind := ""
 var yard_palette_expanded := false
 var tray_build_choice := ""
+var tray_compact := false
+var tray_fold_button: Button
+var tray_library_button: Button
 var tray_design_index := 0
 var build_tray: Control
 var build_tray_panel: PanelContainer
@@ -10492,6 +10495,7 @@ func _open_build_hub(designs: bool = false) -> void:
 	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay) or is_instance_valid(build_tray):
 		return
 	tray_build_choice = ""
+	tray_compact = false
 	tray_fittings.clear()
 	tray_paint = "original"
 	tray_build_name = ""
@@ -10555,15 +10559,33 @@ func _open_build_hub(designs: bool = false) -> void:
 	title.add_theme_font_size_override("font_size",24)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	header.add_child(title)
-	if not designs and career.level() >= 2:
+	if not designs and career.level() >= 2 and portrait:
+		tray_fold_button = _button("Fold")
+		_compact_button(tray_fold_button)
+		tray_fold_button.tooltip_text = "Switch between building choices and compact placement controls"
+		tray_fold_button.pressed.connect(func() -> void:
+			tray_compact = not tray_compact
+			if tray_compact:
+				tray_design_open = false
+				tray_look_open = false
+			if is_instance_valid(tray_mobile_content):
+				_fill_mobile_build_choices(tray_mobile_content)
+		)
+		header.add_child(tray_fold_button)
+	elif not designs and career.level() >= 2:
 		var locate := _button("Locate")
 		_compact_button(locate)
 		locate.tooltip_text = "Center the map on the building preview"
 		locate.pressed.connect(_focus_tray_preview)
 		header.add_child(locate)
 	var tools := _button("Buildings" if designs else "My designs")
+	if not designs:
+		tray_library_button = tools
 	_compact_button(tools)
 	tools.pressed.connect(func() -> void:
+		if tray_compact and not designs:
+			_focus_tray_preview()
+			return
 		_close_build_tray()
 		_open_build_hub(not designs)
 	)
@@ -10835,11 +10857,24 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 			available.append(str(kind))
 	if available.is_empty():
 		return
+	if is_instance_valid(tray_fold_button):
+		tray_fold_button.text = "Buildings" if tray_compact else "Fold"
+	if is_instance_valid(tray_library_button):
+		tray_library_button.text = "Locate" if tray_compact else "My designs"
 	if is_instance_valid(build_tray_panel):
-		var base_height := (680 if tray_look_open else 590) if tray_design_open else (320 if available.size() == 1 else 340)
+		var base_height := (680 if tray_look_open else 590) if tray_design_open else (160 if tray_compact else (285 if portrait else (320 if available.size() == 1 else 340)))
 		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
 	if not tray_build_choice in available:
 		tray_build_choice = available[0]
+	if tray_compact and not tray_design_open:
+		var compact_plan := _tray_selected_plan(tray_build_choice)
+		var compact_cost := career.building_quote(tray_build_choice,compact_plan.modules)
+		var title := tray_build_name if not tray_build_name.is_empty() else str(Career.BUILDINGS[tray_build_choice].name)
+		var hint := _catalog_label("%s · Drag or tap the yard" % title)
+		hint.add_theme_font_size_override("font_size",16)
+		content.add_child(hint)
+		_add_tray_actions(content,tray_build_choice,compact_cost)
+		return
 	var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo"}
 	var tabs: HBoxContainer
 	if available.size() > 1:
@@ -10855,7 +10890,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
 		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		picture.custom_minimum_size.y = 48
+		picture.custom_minimum_size.y = 60 if portrait else 48
 		picture.mouse_filter = Control.MOUSE_FILTER_STOP
 		picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		picture.tooltip_text = "Tap to select or drag into the yard"
@@ -10897,13 +10932,14 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	info.add_child(building_title)
 	var effect := career.building_design_impact(kind,plan.modules) if tray_design_open else str(spec.effect)
 	if not tray_design_open and not plan.modules.is_empty():
-		effect += " · %d fitting(s)" % plan.modules.size()
+		for fitting in plan.modules:
+			effect += " · " + str(Career.BUILD_MODULES[kind][fitting].effect)
 	var description := _catalog_label(effect)
 	description.add_theme_font_size_override("font_size",16)
 	info.add_child(description)
 	var position_row := HBoxContainer.new()
 	content.add_child(position_row)
-	var position_text := tray_position_note if not tray_position_note.is_empty() else "Drag the preview or tap the yard."
+	var position_text := tray_position_note if not tray_position_note.is_empty() else "Drag or tap yard" if portrait else "Drag the preview or tap the yard."
 	var preview_site := _tray_build_site(kind)
 	if not preview_site.is_empty():
 		var point: Vector2 = preview_site.point
@@ -10934,13 +10970,20 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 			if tray_fittings.is_empty() or _same_build_fittings(tray_fittings,[fitting]):
 				var fitted := not tray_fittings.is_empty()
 				var option := _button("Remove %s" % str(part.name) if fitted else "Add %s · +%d" % [str(part.name),int(part.cost)])
+				if portrait:
+					var short_part := {"solar":"Solar","tank":"Tank","conveyor":"Belt","sorter":"Sorter","dryer":"Dryer","mixer":"Mixer","packer":"Packer"}
+					option.text = "− %s" % str(short_part.get(fitting,part.name)) if fitted else "+ %s · %d" % [str(short_part.get(fitting,part.name)),int(part.cost)]
 				_compact_button(option)
+				option.accessibility_name = "%s · %s" % [str(part.name),str(part.effect)]
 				option.tooltip_text = str(part.effect)
 				option.pressed.connect(_apply_tray_setup.bind(kind,[] if fitted else [fitting],content))
-				content.add_child(option)
-				var benefit := _catalog_label(str(part.effect))
-				benefit.add_theme_font_size_override("font_size",14)
-				content.add_child(benefit)
+				if portrait:
+					position_row.add_child(option)
+				else:
+					content.add_child(option)
+					var benefit := _catalog_label(str(part.effect))
+					benefit.add_theme_font_size_override("font_size",14)
+					content.add_child(benefit)
 	if tray_design_open:
 		# Start with a useful configuration, then let players change individual parts.
 		var presets := HBoxContainer.new()
@@ -11005,54 +11048,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 			detail.add_theme_font_size_override("font_size",15)
 			detail.add_theme_color_override("font_color",Color("#365c38"))
 			content.add_child(detail)
-	var actions := HBoxContainer.new()
-	content.add_child(actions)
-	# Give the player a useful next action when placement is blocked.
-	var site := _tray_build_site(kind)
-	var blocker := ""
-	var place_text := "Place here · %d coins" % cost
-	if site.is_empty():
-		if tray_preview_position is Vector2:
-			blocker = "auto"
-			place_text = "Use suggested spot"
-		elif career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
-			blocker = "expand"
-			place_text = "Expand building yard"
-		else:
-			blocker = "space"
-			place_text = "Return to yard"
-	elif career.coins < cost:
-		blocker = "coins"
-		place_text = "Earn coins · need %d more" % (cost-career.coins)
-	elif career.builders_available() == 0:
-		place_text = "Queue build · %d coins" % cost
-	var place := _button(place_text)
-	place.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	place.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	if blocker.is_empty():
-		place.pressed.connect(_place_tray_preview.bind(kind,content))
-	else:
-		place.pressed.connect(_recover_tray_placement.bind(blocker,content))
-	actions.add_child(place)
-	var turn := _button("↻" if portrait else "Rotate ↻")
-	_compact_button(turn)
-	turn.tooltip_text = "Rotate the building 90 degrees"
-	turn.pressed.connect(func() -> void:
-		tray_rotation = (tray_rotation+1)%4
-		_update_tray_build_preview(true)
-		_fill_mobile_build_choices.call_deferred(content)
-	)
-	actions.add_child(turn)
-	var customize := _button("Done" if tray_design_open else "Customize")
-	_compact_button(customize)
-	customize.pressed.connect(func() -> void:
-		tray_design_open = not tray_design_open
-		if not tray_design_open:
-			tray_look_open = false
-		_update_tray_build_preview(true)
-		_fill_mobile_build_choices.call_deferred(content)
-	)
-	actions.add_child(customize)
+	_add_tray_actions(content,kind,cost)
 	if tray_design_open:
 		var name_edit := LineEdit.new()
 		name_edit.max_length = 32
@@ -11137,14 +11133,72 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	elif career.builders_available() == 0:
 		content.add_child(_catalog_label("All builders are busy."))
 
+func _add_tray_actions(content: Container, kind: String, cost: int) -> void:
+	var actions := HBoxContainer.new()
+	content.add_child(actions)
+	# Give the player a useful next action when placement is blocked.
+	var site := _tray_build_site(kind)
+	var blocker := ""
+	var place_text := "Place here · %d coins" % cost
+	if site.is_empty():
+		if tray_preview_position is Vector2:
+			blocker = "auto"
+			place_text = "Use suggested spot"
+		elif career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
+			blocker = "expand"
+			place_text = "Expand building yard"
+		else:
+			blocker = "space"
+			place_text = "Return to yard"
+	elif career.coins < cost:
+		blocker = "coins"
+		place_text = "Earn coins · need %d more" % (cost-career.coins)
+	elif career.builders_available() == 0:
+		place_text = "Queue build · %d coins" % cost
+	var place := _button(place_text)
+	place.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	place.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	if blocker.is_empty():
+		place.pressed.connect(_place_tray_preview.bind(kind,content))
+	else:
+		place.pressed.connect(_recover_tray_placement.bind(blocker,content))
+	actions.add_child(place)
+	var turn := _button("↻" if portrait else "Rotate ↻")
+	_compact_button(turn)
+	turn.tooltip_text = "Rotate the building 90 degrees"
+	turn.pressed.connect(func() -> void:
+		tray_rotation = (tray_rotation+1)%4
+		_update_tray_build_preview(true)
+		_fill_mobile_build_choices.call_deferred(content)
+	)
+	actions.add_child(turn)
+	var customize := _button("Done" if tray_design_open else "Customize")
+	_compact_button(customize)
+	customize.pressed.connect(func() -> void:
+		tray_compact = false
+		tray_design_open = not tray_design_open
+		if not tray_design_open:
+			tray_look_open = false
+			tray_compact = portrait
+		_update_tray_build_preview(true)
+		_fill_mobile_build_choices.call_deferred(content)
+	)
+	actions.add_child(customize)
+
 func _select_mobile_build_choice(kind: String, content: Container) -> void:
-	if kind == tray_build_choice or not is_instance_valid(content):
+	if not is_instance_valid(content):
+		return
+	if kind == tray_build_choice:
+		if portrait and not tray_design_open:
+			tray_compact = true
+			_fill_mobile_build_choices.call_deferred(content)
 		return
 	tray_build_choice = kind
 	tray_fittings.clear()
 	tray_build_name = ""
 	tray_paint = "original"
 	tray_rotation = 0
+	tray_compact = portrait and not tray_design_open
 	_update_tray_build_preview()
 	_fill_mobile_build_choices.call_deferred(content)
 
@@ -11355,6 +11409,8 @@ func _tray_place_at(point: Vector2) -> void:
 	if not hit is Vector3:
 		return
 	var ground: Vector3 = hit
+	if portrait and not tray_design_open:
+		tray_compact = true
 	var yard := career.snap_yard(Vector2(ground.x,ground.z))
 	tray_preview_position = yard
 	tray_position_note = "Spot selected · Place when ready." if career.yard_position_valid(yard,tray_rotation) else "Blocked spot · Drag to clear ground."
