@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { BUILDINGS, BUILD_EFFECTS, type BuildingKind } from '../game/sharedFarm';
 import { BUILD_MODULES, buildPartLimit, type BuildPlan } from '../game/buildingCatalog';
 import { useFarmText } from '../i18n/farmText';
-import BuildingArt, { ModuleMark } from './BuildingArt';
+import BuildingArt from './BuildingArt';
+import BuildingPresets from './BuildingPresets';
 import BuildingOptions from './BuildingOptions';
 import BuildingPartPicker from './BuildingPartPicker';
 
@@ -69,10 +70,6 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
   </section>;
   const specs=BUILD_MODULES[draft.kind];
   const total=BUILDINGS[draft.kind].cost+draft.modules.reduce((sum,id)=>sum+specs[id].cost,0);
-  const presets=[{name:'Basic',parts:[] as string[]},
-    ...Object.entries(specs).map(([id,spec])=>({name:spec.name,parts:[id]})),
-    ...(draft.kind==='workshop'?[{name:'Production pair',parts:['mixer','packer']},{name:'Full setup',parts:Object.keys(specs)}]:
-      Object.keys(specs).length===2?[{name:'Both fittings',parts:Object.keys(specs)}]:[])];
   return <section className="grid gap-3" aria-label={ft('Design building')}>
     <button type="button" className={control+' justify-self-start'} onClick={()=>{
       if(onBack) onBack(); else {returnKind.current=draft.kind;setDraft(null);}
@@ -91,25 +88,10 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
         placeholder={ft(BUILDINGS[draft.kind].name)} onChange={e=>setName(e.target.value)}/>
     </label>
     <section className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
-      <div><h4 className="font-black">{ft('Quick designs')}</h4>
-        <p className="text-xs text-[#536444]">{ft('Pick a design or choose individual parts below.')}</p></div>
+      <p className="text-xs text-[#536444]">{ft('Pick a design or choose individual parts below.')}</p>
       <div className="grid gap-3">
-        <div className="grid grid-cols-2 gap-2">{presets.map(p=>{
-          const active=p.parts.length===draft.modules.length && p.parts.every(id=>draft.modules.includes(id));
-          const price=BUILDINGS[draft.kind].cost+p.parts.reduce((n,id)=>n+specs[id].cost,0);
-          return <button key={p.name} type="button" aria-pressed={active} disabled={disabled}
-            className={'grid min-h-16 content-start gap-1 rounded-xl border-2 p-2 text-left text-sm font-bold '+
-              (active?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
-            onClick={()=>setDraft({...draft,modules:[...p.parts]})}>
-            <span className="flex h-10 items-center gap-1" aria-hidden="true">
-              {p.parts.length ? p.parts.map(id=><svg key={id} viewBox="-20 -20 40 38" className="h-10 w-10 rounded-lg bg-[#dce8bc]"><ModuleMark module={id}/></svg>) :
-                <svg viewBox="-36 -48 72 74" className="h-10 w-10 rounded-lg bg-[#dce8bc]"><BuildingArt kind={draft.kind}/></svg>}
-            </span>
-            {ft(p.name)}
-            {p.parts.length>0 && <span className="text-xs font-normal">{p.parts.map(id=>ft(specs[id].effect)).join(' · ')}</span>}
-            <span className="text-xs font-bold">{price} {ft('coins')}</span>
-          </button>;
-        })}</div>
+        <BuildingPresets kind={draft.kind} parts={draft.modules} coins={coins} disabled={disabled}
+          onSelect={modules=>setDraft({...draft,modules})}/>
         <details><summary className="cursor-pointer text-sm font-bold">{ft('Choose individual parts')} · {draft.modules.length}/{buildPartLimit(draft.kind)}</summary>
         <div className="mt-2"><BuildingPartPicker kind={draft.kind} parts={draft.modules} disabled={disabled}
           onToggle={id=>setDraft(d=>d?{...d,modules:d.modules.includes(id)?d.modules.filter(m=>m!==id):[...d.modules,id]}:d)}/>

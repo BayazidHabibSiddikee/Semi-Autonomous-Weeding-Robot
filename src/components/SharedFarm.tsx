@@ -24,6 +24,7 @@ import { PlayerLanguageSelect } from '../i18n/PlayerLanguage';
 import { useFarmText } from '../i18n/farmText';
 import BuildingOptions from './BuildingOptions';
 import BuildingPartPicker from './BuildingPartPicker';
+import BuildingPresets from './BuildingPresets';
 import BuildingDesigner from './BuildingDesigner';
 import { BUILD_MODULES, buildPartLimit, recentBuildDesigns, type BuildPlan } from '../game/buildingCatalog';
 import FarmMarket from './FarmMarket';
@@ -1325,7 +1326,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           setPlanName(draft.name??'');setPlanFeedback('');setNotice('');
         }
         return <section data-gamepad-placement className={'sticky bottom-2 z-[9] grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg '+(placementOptions?'max-h-[55dvh] overflow-y-auto':'')} aria-label="Place building on farm">
-          <div className="flex items-center gap-2">
+          <div className="sticky top-0 z-10 flex items-center gap-2 rounded-xl bg-[#f5f0dc]">
             <svg viewBox="-45 -52 90 82" className="h-14 w-14 shrink-0 rounded-lg bg-[#dce8bc]" aria-hidden="true">
               <BuildingArt kind={placement.kind} paint={placement.paint} modules={placement.modules}/>
             </svg>
@@ -1392,28 +1393,29 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           {placementOptions && <p className="controller-help text-xs text-[#536444]">{ft('Controller: stick / D-pad moves · A builds · X rotates · Y opens options · B cancels')}</p>}
           {placementOptions && !moving && placementDesign && <section id="placement-design" aria-label={ft('Design & fittings')} className="rounded-xl bg-[#e0e8c8] p-3">
             <div className="grid gap-3">
+              <BuildingPresets kind={placement.kind} parts={placement.modules} coins={c.coins}
+                disabled={save.conflict || !save.available}
+                onSelect={modules=>{setPlanFeedback('');setPlacement(p=>p?{...p,modules}:p);}}/>
+              <details>
+                <summary className="cursor-pointer text-sm font-bold">{ft('Choose individual parts')} · {placement.modules.length}/{buildPartLimit(placement.kind)}</summary>
+                <div className="mt-2">
+              <BuildingPartPicker kind={placement.kind} parts={placement.modules} disabled={save.conflict || !save.available}
+                onToggle={m=>{setPlanFeedback('');setPlacement(p=>p?{...p,modules:p.modules.includes(m)?p.modules.filter(x=>x!==m):[...p.modules,m]}:p);}}/>
+                </div>
+              </details>
+              <details>
+                <summary className="cursor-pointer text-sm font-bold">{ft('Name & finish')}</summary>
+                <div className="mt-2 grid gap-3">
               <label className="grid gap-1 text-sm font-bold">{ft('Building name')}
                 <input className="min-h-11 rounded-lg border border-[#a9bb8f] bg-white px-3" maxLength={32}
                   placeholder={ft(BUILDINGS[placement.kind].name)} value={placement.name??''}
                   onChange={e=>setPlacement(p=>p?{...p,name:e.target.value}:p)}/>
               </label>
-              <div className="flex flex-wrap gap-2">
-                <button className={button} type="button" onClick={()=>setPlacement(p=>{
-                  if(!p) return p;
-                  let remaining=c.coins-BUILDINGS[p.kind].cost;
-                  const modules:string[]=[];
-                  for(const [id,spec] of Object.entries(BUILD_MODULES[p.kind])) {
-                    if(spec.cost<=remaining && modules.length<buildPartLimit(p.kind)) {modules.push(id);remaining-=spec.cost;}
-                  }
-                  return {...p,modules};
-                })}>{ft('Suggested parts')}</button>
-                <button className={button} type="button" onClick={()=>setPlacement(p=>p?{...p,modules:[]}:p)}>{ft('No parts')}</button>
-              </div>
-              <BuildingPartPicker kind={placement.kind} parts={placement.modules} disabled={save.conflict || !save.available}
-                onToggle={m=>{setPlanFeedback('');setPlacement(p=>p?{...p,modules:p.modules.includes(m)?p.modules.filter(x=>x!==m):[...p.modules,m]}:p);}}/>
               <BuildingOptions kind={placement.kind} paint={placement.paint} parts={placement.modules} coins={c.coins} showParts={false}
                 disabled={false} onPaint={paint=>{setPlanFeedback('');setPlacement(p=>p?{...p,paint}:p);}}
                 onToggle={m=>{setPlanFeedback('');setPlacement(p=>p?{...p,modules:p.modules.includes(m)?p.modules.filter(x=>x!==m):[...p.modules,m]}:p);}}/>
+                </div>
+              </details>
             </div>
           </section>}
           {placementOptions && <details><summary className="cursor-pointer text-sm font-bold">Fine position</summary>
