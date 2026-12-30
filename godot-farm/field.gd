@@ -9973,6 +9973,12 @@ func _open_build_hub(designs: bool = false) -> void:
 	title.add_theme_font_size_override("font_size",24)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	header.add_child(title)
+	if not designs and career.level() >= 2:
+		var locate := _button("Locate")
+		_compact_button(locate)
+		locate.tooltip_text = "Center the map on the building preview"
+		locate.pressed.connect(_focus_tray_preview)
+		header.add_child(locate)
 	var tools := _button("Buildings" if designs else "My designs")
 	_compact_button(tools)
 	tools.pressed.connect(func() -> void:
@@ -10135,6 +10141,18 @@ func _update_tray_build_preview(reveal: bool = false) -> void:
 			var under: Variant = _ground_at(Vector2(size.x*0.5,size.y*(0.24 if tray_design_open else 0.38)))
 			if under is Vector3:
 				_move_farm_focus(_yard_world(point)-Vector3(under))
+
+## Bring the placement back into view after panning or zooming the farm.
+func _focus_tray_preview() -> void:
+	if not is_instance_valid(tray_preview_model) or not is_instance_valid(camera):
+		return
+	var point := tray_preview_model.global_position
+	farm_zoom = minf(farm_zoom,0.68 if portrait else 0.72)
+	_apply_farm_camera()
+	var size := get_viewport().get_visible_rect().size
+	var under: Variant = _ground_at(Vector2(size.x*0.5,size.y*(0.32 if portrait else 0.36)))
+	if under is Vector3:
+		_move_farm_focus(point-Vector3(under))
 
 ## Place the visible preview and leave the tray open for the next building.
 func _place_tray_preview(kind: String, content: Container) -> void:
