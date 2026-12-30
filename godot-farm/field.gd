@@ -11161,6 +11161,9 @@ func _place_tray_preview(kind: String, content: Container) -> void:
 	career.save_game()
 	tray_preview_position = null
 	tray_position_note = "Placed. Drag the next preview or tap the yard."
+	# Keep the yard visible for repeated placement on a phone.
+	if portrait and not tray_design_open:
+		tray_compact = true
 	_clear_yard_selection()
 	_refresh(note)
 	if is_instance_valid(content):
@@ -11706,13 +11709,16 @@ func _select_mobile_build_choice(kind: String, content: Container) -> void:
 	if not is_instance_valid(content):
 		return
 	if kind == tray_build_choice:
+		if portrait and not tray_design_open:
+			tray_compact = true
+			_fill_mobile_build_choices.call_deferred(content)
 		return
 	tray_build_choice = kind
 	tray_fittings.clear()
 	tray_build_name = ""
 	tray_paint = "original"
 	tray_rotation = 0
-	tray_compact = false
+	tray_compact = portrait and not tray_design_open
 	_update_tray_build_preview()
 	_fill_mobile_build_choices.call_deferred(content)
 
