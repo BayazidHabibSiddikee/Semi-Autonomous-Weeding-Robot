@@ -8,6 +8,19 @@ static func material(color: Color, roughness: float, metal: float = 0.0) -> Stan
 	mat.metallic = metal
 	return mat
 
+## Blood generates these presets at build time; load once for all instanced crops.
+static var crop_palette: Dictionary = {}
+
+static func crop_color(key: String, fallback: String) -> Color:
+	if crop_palette.is_empty():
+		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://crop_materials.json"))
+		if data is Dictionary:
+			crop_palette = data
+	return Color(str(crop_palette.get(key, fallback)))
+
+static func crop_roughness(key: String, fallback: float) -> float:
+	return float(crop_palette.get(key, fallback * 100.0)) / 100.0
+
 ## Mineral finishes share a small baked aggregate map. Blood owns the finish values.
 static var mineral_profile: Dictionary = {}
 
@@ -159,7 +172,7 @@ static func crop_mesh(fruiting: bool) -> ArrayMesh:
 		var outward := Vector3(cos(angle), 0.4, sin(angle)).normalized()
 		_segment(stems, start, start + outward * 0.19, 0.009)
 	stems.commit(result)
-	result.surface_set_material(0, material(Color("#637e3c"), 0.92))
+	result.surface_set_material(0, material(crop_color("tomato_stem","#637e3c"), 0.92))
 	var leaves := SurfaceTool.new()
 	leaves.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in range(10):
@@ -179,9 +192,23 @@ static func crop_mesh(fruiting: bool) -> ArrayMesh:
 			_triangle(leaves, previous[1], center, edge_r)
 			_triangle(leaves, previous[1], edge_r, previous[2])
 			previous = [edge_l, center, edge_r]
+	if fruiting:
+		# Five pointed sepals sit on each tomato. They share the leaf surface
+		# rather than adding nodes or draw calls for individual fruits.
+		for i in range(4):
+			var angle := i * 1.8
+			var crown := Vector3(cos(angle)*0.15, 0.285+i*0.105, sin(angle)*0.15)
+			for petal in range(5):
+				var heading := float(petal)*TAU/5.0+angle
+				var out := Vector3(cos(heading),0,sin(heading))
+				var side := Vector3(-sin(heading),0,cos(heading))
+				var shoulder := crown+out*0.026+Vector3.UP*0.006
+				var tip := crown+out*0.064-Vector3.UP*0.014
+				_triangle(leaves,crown,shoulder-side*0.012,tip)
+				_triangle(leaves,crown,tip,shoulder+side*0.012)
 	leaves.generate_normals()
 	leaves.commit(result)
-	var green := material(Color("#416d35"), 0.88)
+	var green := material(crop_color("tomato_leaf","#416d35"), crop_roughness("leaf_roughness",0.88))
 	green.cull_mode = BaseMaterial3D.CULL_DISABLED
 	result.surface_set_material(1, green)
 	if fruiting:
@@ -196,7 +223,7 @@ static func crop_mesh(fruiting: bool) -> ArrayMesh:
 			var angle := i * 1.8
 			fruits.append_from(fruit, 0, Transform3D(Basis.IDENTITY, Vector3(cos(angle) * 0.15, 0.22 + i * 0.105, sin(angle) * 0.15)))
 		fruits.commit(result)
-		result.surface_set_material(2, material(Color("#c8442a"), 0.34))
+		result.surface_set_material(2, material(crop_color("tomato_fruit","#c8442a"), crop_roughness("fruit_roughness",0.34)))
 	return result
 
 ## A broad, low bush with three leaflets per branch and hanging pods.
@@ -236,10 +263,10 @@ static func bean_mesh(ripe: bool = true) -> ArrayMesh:
 				center = ridge
 				right = r
 	stems.commit(result)
-	result.surface_set_material(0,material(Color("#668043"),0.94))
+	result.surface_set_material(0,material(crop_color("bean_stem","#668043"),0.94))
 	leaves.generate_normals()
 	leaves.commit(result)
-	var green := material(Color("#487039"),0.90)
+	var green := material(crop_color("bean_leaf","#487039"),crop_roughness("leaf_roughness",0.90))
 	green.cull_mode = BaseMaterial3D.CULL_DISABLED
 	result.surface_set_material(1,green)
 	if ripe:
@@ -254,7 +281,7 @@ static func bean_mesh(ripe: bool = true) -> ArrayMesh:
 			var basis := Basis(Vector3.FORWARD,0.35).scaled(Vector3(0.035,0.13,0.035))
 			pods.append_from(pod,0,Transform3D(basis,tip+Vector3(0,-0.15,0)))
 		pods.commit(result)
-		result.surface_set_material(2,material(Color("#99b84e"),0.82))
+		result.surface_set_material(2,material(crop_color("bean_pod","#99b84e"),0.82))
 	return result
 
 static func rice_mesh(ripe: bool) -> ArrayMesh:
@@ -267,7 +294,7 @@ static func rice_mesh(ripe: bool) -> ArrayMesh:
 		_segment(stalks,Vector3.ZERO,tip,0.012)
 		_segment(stalks,tip*0.40,tip*0.80+Vector3(cos(angle)*0.12,0,sin(angle)*0.12),0.018)
 	stalks.commit(result)
-	result.surface_set_material(0,material(Color("#86763a") if ripe else Color("#6f963e"),0.95))
+	result.surface_set_material(0,material(crop_color("rice_ripe","#86763a") if ripe else crop_color("rice_green","#6f963e"),0.95))
 	if ripe:
 		var grains := SurfaceTool.new()
 		grains.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -282,7 +309,7 @@ static func rice_mesh(ripe: bool) -> ArrayMesh:
 			for j in range(3):
 				grains.append_from(grain,0,Transform3D(Basis.IDENTITY.scaled(Vector3(0.035,0.065,0.035)),tip+Vector3(cos(angle)*j*0.035,-j*0.04,sin(angle)*j*0.035)))
 		grains.commit(result)
-		result.surface_set_material(1,material(Color("#ad8b3d"),0.88))
+		result.surface_set_material(1,material(crop_color("rice_grain","#ad8b3d"),0.88))
 	return result
 
 static func box(parent: Node3D, size: Vector3, at: Vector3, mat: Material) -> MeshInstance3D:

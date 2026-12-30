@@ -1,0 +1,9 @@
+// Visual crop pigments and surface finish. These are art presets, not measurements.
+pub fn leaf_roughness() -> u64 { 88 }
+pub fn fruit_roughness() -> u64 { 34 }
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let leaf = leaf_roughness()
+    let fruit = fruit_roughness()
+    std.sys.Stdio.write_out("{\"tomato_stem\":\"#637e3c\",\"tomato_leaf\":\"#416d35\",\"tomato_fruit\":\"#c8442a\",\"bean_stem\":\"#668043\",\"bean_leaf\":\"#487039\",\"bean_pod\":\"#99b84e\",\"rice_green\":\"#6f963e\",\"rice_ripe\":\"#86763a\",\"rice_grain\":\"#ad8b3d\",\"leaf_roughness\":$leaf,\"fruit_roughness\":$fruit}\n")?
+}
