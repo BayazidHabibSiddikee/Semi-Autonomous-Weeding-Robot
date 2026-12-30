@@ -2919,11 +2919,10 @@ func yard_layout_quote(layout: Dictionary, anchor: Vector2, facing: int) -> Dict
 		error = "The layout overlaps a structure or leaves the yard."
 	elif free_slots.size() < items.size():
 		error = "Expand the yard for %d free spots." % items.size()
-	elif builders_available() < items.size():
-		error = "This layout needs %d free builders." % items.size()
 	elif coins < cost:
 		error = "Need %d more coins." % (cost-coins)
-	return {"items":items,"cost":cost,"fits":fits,"error":error}
+	var immediate := mini(builders_available(),items.size())
+	return {"items":items,"cost":cost,"fits":fits,"error":error,"immediate":immediate,"queued":items.size()-immediate}
 
 func find_yard_layout_spot(layout: Dictionary) -> Dictionary:
 	for facing in range(4):
@@ -2944,8 +2943,8 @@ func place_yard_layout(layout: Dictionary, anchor: Vector2, facing: int) -> Stri
 	var old_daily := daily_created
 	var old_events := career_events.duplicate(true)
 	for item in quote.items:
-		var note := place_building(str(item.kind),int(item.slot),int(item.rotation),false,-1,item.modules,str(item.paint),item.position,str(item.name))
-		if not note.ends_with("started. It will finish automatically."):
+		var note := place_building(str(item.kind),int(item.slot),int(item.rotation),false,-1,item.modules,str(item.paint),item.position,str(item.name),true)
+		if not note.ends_with("started. It will finish automatically.") and not note.ends_with("added to construction queue."):
 			buildings = before
 			coins = old_coins
 			daily_created = old_daily

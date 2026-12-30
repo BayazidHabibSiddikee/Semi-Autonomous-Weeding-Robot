@@ -12881,7 +12881,7 @@ func _fill_yard_share() -> void:
 	)
 	overlay_body.add_child(back)
 	overlay_body.add_child(_catalog_label("Share or import a yard layout"))
-	overlay_body.add_child(_catalog_label("Codes include building fittings, colors and spacing. Importing saves a plan; placing it still costs coins and builders."))
+	overlay_body.add_child(_catalog_label("Codes include building fittings, colors and spacing. Placing a saved plan costs coins; busy builders finish queued sites in order."))
 	if not yard_layout_notice.is_empty():
 		overlay_body.add_child(_catalog_label(yard_layout_notice))
 	var input := LineEdit.new()
@@ -12936,7 +12936,7 @@ func _fill_yard_share() -> void:
 			for module in item.modules:
 				fittings.append(str(Career.BUILD_MODULES[kind][module].name))
 			details.add_child(_catalog_label(", ".join(fittings) if not fittings.is_empty() else "Basic structure"))
-		overlay_body.add_child(_catalog_label("Build cost · %d coins · %d builders" % [cost,yard_share_candidate.items.size()]))
+		overlay_body.add_child(_catalog_label("Build cost · %d coins · %d sites" % [cost,yard_share_candidate.items.size()]))
 		var title := LineEdit.new()
 		title.placeholder_text = "Layout name"
 		title.max_length = 32
@@ -14614,7 +14614,12 @@ func _draw_placement() -> void:
 		build_notice.text = str(short_names.get(build_kind,Career.BUILDINGS[build_kind].name)) + (" · Blocked" if not valid else "")
 	if not layout_quote.is_empty():
 		build_confirm.text = "Place %d buildings · %d coins" % [layout_quote.items.size(),total]
-		build_hint.text = str(layout_quote.error) if not str(layout_quote.error).is_empty() else "Drag the layout or rotate it. All buildings start together."
+		if not str(layout_quote.error).is_empty():
+			build_hint.text = str(layout_quote.error)
+		elif int(layout_quote.queued) > 0:
+			build_hint.text = "%d start now · %d queued. Drag or rotate the layout." % [int(layout_quote.immediate),int(layout_quote.queued)]
+		else:
+			build_hint.text = "All sites start now. Drag or rotate the layout."
 	elif not valid:
 		build_hint.text = "Move the preview into an open part of the yard."
 	elif not affordable:
