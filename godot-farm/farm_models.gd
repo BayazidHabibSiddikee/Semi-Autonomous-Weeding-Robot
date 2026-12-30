@@ -391,6 +391,55 @@ static func tree_mesh() -> ArrayMesh:
 		result.surface_set_material(tone + 3, leaf_mat)
 	return result
 
+## A compact hedge segment with woody stems and folded leaves for field boundaries.
+static func hedge_mesh(palette: Dictionary) -> ArrayMesh:
+	var result := ArrayMesh.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 674
+	var stems := SurfaceTool.new()
+	stems.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(4):
+		var x := -0.48+float(i)*0.32
+		_segment(stems,Vector3(x,-0.07,0),Vector3(x+0.05,0.42,0),0.028)
+	stems.commit(result)
+	result.surface_set_material(0,material(Color("#70503a"),0.98))
+	var crown := SphereMesh.new()
+	crown.radius = 1.0
+	crown.height = 2.0
+	crown.radial_segments = 6
+	crown.rings = 2
+	var centers: Array[Vector3] = []
+	var mass := SurfaceTool.new()
+	mass.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(9):
+		var pos := Vector3(-0.51+float(i%5)*0.25,rng.randf_range(0.27,0.37) if i < 5 else rng.randf_range(0.44,0.51),rng.randf_range(-0.12,0.12))
+		centers.append(pos)
+		mass.append_from(crown,0,Transform3D(Basis.IDENTITY.scaled(Vector3(0.22,0.19,0.21)),pos))
+	mass.commit(result)
+	result.surface_set_material(1,material(Color(str(palette.get("canopy","#465d31"))),0.96))
+	var leaves := SurfaceTool.new()
+	leaves.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for center in centers:
+		for j in range(8):
+			var angle := rng.randf_range(0,TAU)
+			var outward := Vector3(cos(angle),rng.randf_range(-0.25,0.85),sin(angle)).normalized()
+			var side := Vector3(-sin(angle),0,cos(angle))
+			var base := center+outward*0.14
+			var tip := base+outward*rng.randf_range(0.08,0.13)
+			var mid := base.lerp(tip,0.5)+Vector3.UP*0.014
+			var left := mid-side*0.032-Vector3.UP*0.014
+			var right := mid+side*0.032-Vector3.UP*0.014
+			_triangle(leaves,base,left,mid)
+			_triangle(leaves,left,tip,mid)
+			_triangle(leaves,base,mid,right)
+			_triangle(leaves,mid,tip,right)
+	leaves.generate_normals()
+	leaves.commit(result)
+	var leaf_mat := material(Color(str(palette.get("leaf_light","#81964b"))),0.92)
+	leaf_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	result.surface_set_material(2,leaf_mat)
+	return result
+
 static func tuft_mesh(palette: Dictionary = {}) -> ArrayMesh:
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)

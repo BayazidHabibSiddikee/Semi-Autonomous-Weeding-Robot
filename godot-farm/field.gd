@@ -1332,9 +1332,14 @@ func _make_wet_furrow() -> ArrayMesh:
 func _create_farm_edges() -> void:
 	var wood := BoxMesh.new()
 	wood.size = Vector3.ONE
-	wood.material = Models.material(Color("#957049"),0.95)
+	wood.material = Models.surface(Models.material(Color("#d7b88b"),0.94),"barn-wood.png","wood-normal.png",0.5)
+	var hardware := BoxMesh.new()
+	hardware.size = Vector3.ONE
+	hardware.material = Models.material(Color("#645d4d"),0.67,0.55)
 	var fence: Array[Transform3D] = []
 	var expansion_fence: Array[Transform3D] = []
+	var fixings: Array[Transform3D] = []
+	var expansion_fixings: Array[Transform3D] = []
 	var sections := [
 		[Vector3(-5.5,0,-11.3),Vector3(5.9,0,-11.3)],
 		[Vector3(5.9,0,-11.3),Vector3(5.9,0,2.25)],
@@ -1343,6 +1348,7 @@ func _create_farm_edges() -> void:
 		[Vector3(5.9,0,9.3),Vector3(5.9,0,5.2)]]
 	for section in range(sections.size()):
 		var segment: Array[Transform3D] = fence if section < 2 else expansion_fence
+		var bolts: Array[Transform3D] = fixings if section < 2 else expansion_fixings
 		var a: Vector3 = sections[section][0]
 		var b: Vector3 = sections[section][1]
 		var count := ceili(a.distance_to(b)/1.15)
@@ -1353,13 +1359,25 @@ func _create_farm_edges() -> void:
 				continue
 			var at := a.lerp(b,float(i)/count)
 			segment.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.13,0.84,0.13)),at+Vector3.UP*0.29))
+			# A cap and two visible bolt heads distinguish posts from rails.
+			segment.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.17,0.045,0.17)),at+Vector3.UP*0.72))
+			for height in [0.24,0.50]:
+				bolts.append(Transform3D(rotation * Basis.IDENTITY.scaled(Vector3(0.045,0.045,0.035)),
+					at + rotation*Vector3(0,height,0.075)))
 		for i in range(count):
 			var at := a.lerp(b,(float(i)+0.5)/count)
 			for height in [0.24,0.50]:
 				var basis := rotation * Basis.IDENTITY.scaled(Vector3(a.distance_to(b)/count,0.08,0.065))
 				segment.append(Transform3D(basis,at+Vector3.UP*height))
+			# Brace end bays and occasional long runs of fence.
+			if i == 0 or i == count-1 or i%4 == 0:
+				var brace := rotation * Basis(Vector3.BACK,0.31 if i%2 == 0 else -0.31)
+				segment.append(Transform3D(brace * Basis.IDENTITY.scaled(Vector3(a.distance_to(b)/count*0.92,0.055,0.055)),
+					at+Vector3.UP*0.37+rotation*Vector3(0,0,-0.04)))
 	_instances(wood,fence)
 	_instances(wood,expansion_fence,expansion_root)
+	_instances(hardware,fixings,null,false)
+	_instances(hardware,expansion_fixings,expansion_root,false)
 	# Extend the perimeter at the industrial stage, leaving the access lane open.
 	var industrial_fence: Array[Transform3D] = []
 	for section in [
@@ -1394,6 +1412,17 @@ func _create_farm_edges() -> void:
 	var palette: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://orchard_material.json"))
 	_instances(Models.orchard_tree_mesh(palette if palette is Dictionary else {}),orchard)
 	_instances(contact_shadow_mesh,orchard_shadows,null,false)
+	# A broken hedgerow behind the fence separates the farm from the orchard.
+	# All segments share one mesh and do not need physics or shadow passes.
+	var hedge: Array[Transform3D] = []
+	for i in range(15):
+		if i in [3,10]:
+			continue
+		var at := Vector3(-5.15+float(i)*0.74,-0.11,-11.86+random.randf_range(-0.07,0.07))
+		var size := Vector3(random.randf_range(0.90,1.07),random.randf_range(0.86,1.15),random.randf_range(0.90,1.08))
+		var basis := Basis(Vector3.UP,random.randf_range(-0.12,0.12)).scaled(size)
+		hedge.append(Transform3D(basis,at))
+	_instances(Models.hedge_mesh(vegetation_palette),hedge,null,false)
 	for color in [Color("#e8c56a"),Color("#e4dfb9")]:
 		var flowers: Array[Transform3D] = []
 		for cluster in range(12):
