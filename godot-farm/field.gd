@@ -10581,9 +10581,9 @@ func _open_build_hub(designs: bool = false) -> void:
 	title.add_theme_color_override("font_color",Color("#203829"))
 	header.add_child(title)
 	if not designs and career.level() >= 2 and portrait:
-		tray_fold_button = _button("Fold")
+		tray_fold_button = _button("Map")
 		_compact_button(tray_fold_button)
-		tray_fold_button.tooltip_text = "Switch between building choices and compact placement controls"
+		tray_fold_button.tooltip_text = "Show compact controls for positioning on the map"
 		tray_fold_button.pressed.connect(func() -> void:
 			tray_compact = not tray_compact
 			if tray_compact:
@@ -10599,7 +10599,7 @@ func _open_build_hub(designs: bool = false) -> void:
 		locate.tooltip_text = "Center the map on the building preview"
 		locate.pressed.connect(_focus_tray_preview)
 		header.add_child(locate)
-	var tools := _button("Buildings" if designs else "My designs")
+	var tools := _button("Buildings" if designs else "Designs")
 	if not designs:
 		tray_library_button = tools
 	_compact_button(tools)
@@ -10612,6 +10612,9 @@ func _open_build_hub(designs: bool = false) -> void:
 	)
 	header.add_child(tools)
 	var close := _button("Close")
+	if portrait and not designs:
+		close.text = "×"
+		close.accessibility_name = "Close build menu"
 	_compact_button(close)
 	close.pressed.connect(_close_build_tray)
 	header.add_child(close)
@@ -10879,9 +10882,9 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	if available.is_empty():
 		return
 	if is_instance_valid(tray_fold_button):
-		tray_fold_button.text = "Buildings" if tray_compact else "Fold"
+		tray_fold_button.text = "Choices" if tray_compact else "Map"
 	if is_instance_valid(tray_library_button):
-		tray_library_button.text = "Locate" if tray_compact else "My designs"
+		tray_library_button.text = "Locate" if tray_compact else "Designs"
 	if is_instance_valid(build_tray_panel):
 		var base_height := (680 if tray_look_open else 590) if tray_design_open else (160 if tray_compact else (285 if portrait else (320 if available.size() == 1 else 340)))
 		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
@@ -10960,6 +10963,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	info.add_child(description)
 	var position_row := HBoxContainer.new()
 	content.add_child(position_row)
+	position_row.visible = not portrait or tray_design_open or tray_preview_position is Vector2
 	var position_text := tray_position_note if not tray_position_note.is_empty() else "Drag or tap yard" if portrait else "Drag the preview or tap the yard."
 	var preview_site := _tray_build_site(kind)
 	if not preview_site.is_empty():
@@ -10983,7 +10987,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		)
 		position_row.add_child(suggest)
 	# Offer one reversible upgrade here; keep the full parts editor in Customize.
-	if not tray_design_open:
+	if not tray_design_open and not portrait:
 		var suggested: Array = _building_setups(kind)[1].parts
 		if not suggested.is_empty():
 			var fitting := str(suggested[0])
@@ -11184,15 +11188,16 @@ func _add_tray_actions(content: Container, kind: String, cost: int) -> void:
 	else:
 		place.pressed.connect(_recover_tray_placement.bind(blocker,content))
 	actions.add_child(place)
-	var turn := _button("↻" if portrait else "Rotate ↻")
-	_compact_button(turn)
-	turn.tooltip_text = "Rotate the building 90 degrees"
-	turn.pressed.connect(func() -> void:
-		tray_rotation = (tray_rotation+1)%4
-		_update_tray_build_preview(true)
-		_fill_mobile_build_choices.call_deferred(content)
-	)
-	actions.add_child(turn)
+	if not portrait or tray_design_open:
+		var turn := _button("↻" if portrait else "Rotate ↻")
+		_compact_button(turn)
+		turn.tooltip_text = "Rotate the building 90 degrees"
+		turn.pressed.connect(func() -> void:
+			tray_rotation = (tray_rotation+1)%4
+			_update_tray_build_preview(true)
+			_fill_mobile_build_choices.call_deferred(content)
+		)
+		actions.add_child(turn)
 	var customize := _button("Done" if tray_design_open else "Customize")
 	_compact_button(customize)
 	customize.pressed.connect(func() -> void:
@@ -11219,7 +11224,7 @@ func _select_mobile_build_choice(kind: String, content: Container) -> void:
 	tray_build_name = ""
 	tray_paint = "original"
 	tray_rotation = 0
-	tray_compact = portrait and not tray_design_open
+	tray_compact = false
 	_update_tray_build_preview()
 	_fill_mobile_build_choices.call_deferred(content)
 
