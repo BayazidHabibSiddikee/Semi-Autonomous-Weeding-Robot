@@ -162,6 +162,8 @@ var group_paint_last := Vector2.ZERO
 var heading: Button
 var wallet_button: Button
 var level_progress: ProgressBar
+var day_progress: ColorRect
+var day_progress_fill: ColorRect
 var top_panel: PanelContainer
 var focus_return: Control
 var instruction: Label
@@ -2224,6 +2226,21 @@ func _create_hud() -> void:
 	level_progress.add_theme_stylebox_override("background",track)
 	level_progress.add_theme_stylebox_override("fill",fill)
 	hud.add_child(level_progress)
+	# A second, thin track shows the growing day while live time is running.
+	# Parenting it to the level track keeps it hidden with the farm header.
+	day_progress = ColorRect.new()
+	day_progress.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	day_progress.anchor_right = 1.0
+	day_progress.offset_top = 5
+	day_progress.offset_bottom = 8
+	day_progress.color = Color("#344d3a")
+	day_progress_fill = ColorRect.new()
+	day_progress_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	day_progress_fill.color = Color("#71c6d6")
+	day_progress_fill.anchor_bottom = 1.0
+	day_progress.add_child(day_progress_fill)
+	day_progress.hide()
+	level_progress.add_child(day_progress)
 	var bottom := PanelContainer.new()
 	bottom_panel = bottom
 	# Keep the lower edge anchored while the action column changes height.
@@ -5313,6 +5330,19 @@ func _position_world_action(button: Button, screen: Vector2, viewport_size: Vect
 	button.show()
 	return true
 
+## Show the farm clock independently of the selected plot.
+func _update_day_progress() -> void:
+	if not is_instance_valid(day_progress):
+		return
+	var active := career.live_day_active()
+	day_progress.visible = active
+	if active:
+		day_progress_fill.anchor_right = clampf(career.day_elapsed / Career.LIVE_DAY_SECONDS,0.0,1.0)
+	if is_instance_valid(forecast_button):
+		var weather: int = career.weather_for_day(career.day)
+		var detail := " · %ds to next day" % career.live_day_seconds_left() if active else ""
+		forecast_button.tooltip_text = "%s%s · open forecast" % [["Clear","Rain","Hot"][weather],detail]
+
 func _update_live_day_caption() -> void:
 	if not career.live_day_active() or not is_instance_valid(instruction) or is_instance_valid(overlay) or not build_kind.is_empty() or selected_yard_slot >= 0 or selected_building_slot >= 0 or driving or farm_working or layout_editing or plot_group_mode or overview_active:
 		return
@@ -5383,6 +5413,7 @@ func _process(delta: float) -> void:
 	project_poll += delta
 	if project_poll >= 1.0:
 		project_poll = 0.0
+		_update_day_progress()
 		_update_live_day_caption()
 		if quick_sale and sale_preview_index < 0 and is_instance_valid(rover_sale_status) and not rover_sale_status.is_queued_for_deletion() and not career.production_order.is_empty():
 			_update_rover_sale_status()
@@ -5794,7 +5825,8 @@ func _update_hud(note: String = "") -> void:
 		wallet_button.text = str(career.coins)
 		wallet_button.disabled = driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty()
 	var daily_mark := " •" if career.claimable_daily_count() > 0 or career.career_milestone_ready() else ""
-	heading.text = (("Lv %d" % career.level()) + daily_mark + " ›") if portrait else (("AgriFarma · Lv %d" % career.level()) + daily_mark + " ›")
+	heading.text = (("Lv %d · D%d" % [career.level(),career.day]) + daily_mark + " ›") if portrait else (("AgriFarma · Lv %d" % career.level()) + daily_mark + " ›")
+	_update_day_progress()
 	var rank: int = career.level()
 	if portrait:
 		# Before building unlocks, keep the header around the two useful controls.

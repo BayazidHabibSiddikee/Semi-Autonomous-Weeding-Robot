@@ -21,6 +21,8 @@ the day transition applies weather, upkeep and automated rover jobs. Menus,
 placement and backgrounding pause the clock. Use **Grow now** to advance early,
 or change **Live farm days** in Farm office. Existing careers retain manual days
 until the player enables live time.
+The blue line below the level bar shows live day progress across the farm;
+the phone header shows the current day beside the level.
 When enough crates have been sold, choose **Level up** on the farm or advance
 from **Farm goals**. Each action unlocks one level, even after a large sale.
 Tomatoes are available at level 1, beans at level 2 and rice at level 3.
