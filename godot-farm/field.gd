@@ -2,6 +2,7 @@ extends Node3D
 
 const YardPaths := preload("res://yard_paths.gd")
 const YardDecor := preload("res://yard_decor.gd")
+const BlendJarArt := preload("res://blend_jar_art.gd")
 var decor_root := Node3D.new()
 var decor_surface := MeshInstance3D.new()
 var decor_ghost := MeshInstance3D.new()
@@ -3121,17 +3122,6 @@ func _choose_milled_crop(crop: int) -> void:
 	blend_notice = "Milled product selected."
 	_fill_blend_workshop()
 
-func _jar_piece(parent: Control, at: Vector2, extent: Vector2, color: Color, radius: int) -> Panel:
-	var piece := Panel.new()
-	piece.position = at
-	piece.size = extent
-	piece.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var style := _style(color,radius)
-	style.set_content_margin_all(0)
-	piece.add_theme_stylebox_override("panel",style)
-	parent.add_child(piece)
-	return piece
-
 func _jar_name(value: String, branded: bool) -> String:
 	var title := value.strip_edges().replace("\n"," ")
 	var width := 9 if branded else 6
@@ -3142,37 +3132,27 @@ func _jar_name(value: String, branded: bool) -> String:
 	var rest := title.substr(split+1 if space > 0 else split).strip_edges()
 	return title.left(split) + "\n" + (rest.left(width-1)+"…" if rest.length() > width else rest)
 
-func _blend_jar(mix: Array, pack: String, label: String, product_name: String = "", process: String = "fresh") -> Control:
-	var jar := Control.new()
-	jar.custom_minimum_size = Vector2(66,82)
-	jar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_jar_piece(jar,Vector2(12,14),Vector2(42,65),Color("#a9c0ad"),8)
-	var colors := [Color("#cc4931"),Color("#779c3c"),Color("#dbab3b")]
-	var total := 0
-	for amount in mix:
-		total += int(amount)
-	total = maxi(1,total)
-	var bottom := 72.0
-	for crop in range(mini(mix.size(),colors.size())):
-		if int(mix[crop]) <= 0:
-			continue
-		var height := 43.0 * float(mix[crop]) / float(total)
-		bottom -= height
-		var crop_color: Color = colors[crop]
-		_jar_piece(jar,Vector2(16,bottom),Vector2(34,height+1),crop_color.darkened(0.22) if process == "dried" else crop_color,2)
+func _blend_jar(mix: Array, pack: String, label: String, product_name: String = "", process: String = "fresh", art_scale: float = 1.0) -> Control:
+	var jar := BlendJarArt.new()
+	jar.art_scale = art_scale
+	jar.mix = mix.duplicate()
+	jar.dried = process == "dried"
 	var tint := Color(str(Career.BLEND_LABELS[career.clean_blend_label(label)])) if pack == "branded" else Color("#a88a55")
-	_jar_piece(jar,Vector2(14,6),Vector2(38,12),tint,3)
-	_jar_piece(jar,Vector2(15,40),Vector2(36,15),tint if pack == "branded" else Color("#f4e6b8"),3)
+	jar.lid_color = tint
+	jar.label_color = tint if pack == "branded" else Color("#f4e6b8")
+	jar.custom_minimum_size = Vector2(66,82)*art_scale
+	jar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	jar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var printed := Label.new()
 	printed.name = "ProductName"
-	printed.position = Vector2(16,40)
-	printed.size = Vector2(34,15)
+	printed.position = Vector2(16,40)*art_scale
+	printed.size = Vector2(34,15)*art_scale
 	printed.text = _jar_name(product_name,pack == "branded")
 	printed.clip_text = true
 	printed.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	printed.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	printed.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	printed.add_theme_font_size_override("font_size",6)
+	printed.add_theme_font_size_override("font_size",roundi(6*art_scale))
 	printed.add_theme_color_override("font_color",Color("#fff1c6") if pack == "branded" else Color("#534527"))
 	printed.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	jar.add_child(printed)
@@ -3482,7 +3462,7 @@ func _fill_blend_workshop() -> void:
 	if career.has_building("workshop"):
 		var preview := HBoxContainer.new()
 		overlay_body.add_child(preview)
-		var preview_jar := _blend_jar(blend_draft_mix,blend_draft_pack,blend_draft_label,blend_draft_name,blend_draft_process)
+		var preview_jar := _blend_jar(blend_draft_mix,blend_draft_pack,blend_draft_label,blend_draft_name,blend_draft_process,1.35)
 		preview.add_child(preview_jar)
 		var preview_text := _catalog_label("%s · %d crates" % [blend_draft_name,_blend_draft_units()])
 		var ingredients: Array[String] = []
