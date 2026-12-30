@@ -1553,7 +1553,7 @@ func make_blend(title: String, mix: Array, pack: String = "standard", label: Str
 			if int(job.get("workshop_slot",production_workshop())) == station:
 				start = maxf(start,float(job.ready_at))
 		var lot := {"name":name_value,"mix":mix.duplicate(),"pack":pack,"label":blend_label,"process":process,"units":int(quote.units),
-			"gross":int(quote.gross),"fee":int(quote.fee),"day":day}
+			"gross":int(quote.gross),"fee":int(quote.fee),"day":day,"workshop_slot":station}
 		blend_jobs.append({"lot":lot,"count":1,"ready_at":start+int(quote.seconds),"workshop_slot":station})
 		return "Production started: %s." % name_value
 	remember_product({"name":name_value,"mix":mix,"pack":pack,"label":blend_label,"process":process},station)
@@ -1567,24 +1567,26 @@ func make_blend(title: String, mix: Array, pack: String = "standard", label: Str
 		lesson_event("sell_product")
 		return "Made and sold %s · +%d coins." % [name_value,int(sale.net)]
 	blend_lots.append({"name":name_value,"mix":mix.duplicate(),"pack":pack,"label":blend_label,"process":process,"units":int(quote.units),
-		"gross":int(quote.gross),"fee":int(quote.fee),"day":day})
+		"gross":int(quote.gross),"fee":int(quote.fee),"day":day,"workshop_slot":station})
 	return "%s made. Sell it from the workshop." % name_value
 
 ## Count completed batches that fit in storage, in queue order.
-func ready_blend_batches(now: float = -1.0) -> int:
+func ready_blend_batches(now: float = -1.0, workshop_slot: int = -1) -> int:
 	if now < 0:
 		now = Time.get_unix_time_from_system()
 	var total := 0
 	for job in blend_jobs:
-		if float(job.ready_at) <= now:
+		if float(job.ready_at) <= now and (workshop_slot < 0 or int(job.get("workshop_slot",production_workshop())) == workshop_slot):
 			total += int(job.count)
 	return total
 
-func collectible_blend_batches() -> int:
+func collectible_blend_batches(workshop_slot: int = -1) -> int:
 	var space := MAX_BLEND_LOTS - blend_lots.size()
 	var total := 0
 	var now := Time.get_unix_time_from_system()
 	for job in blend_jobs:
+		if workshop_slot >= 0 and int(job.get("workshop_slot",production_workshop())) != workshop_slot:
+			continue
 		var count := int(job.count)
 		if float(job.ready_at) <= now and count <= space:
 			total += count
@@ -1612,12 +1614,22 @@ func collect_ready_blends(workshop_slot: int = -1) -> String:
 		return "No ready batches fit in storage."
 	return "Collected %d batch(es) to storage." % collected
 
+func stored_blend_count(workshop_slot: int = -1) -> int:
+	var count := 0
+	for lot in blend_lots:
+		if workshop_slot < 0 or int(lot.get("workshop_slot",production_workshop())) == workshop_slot:
+			count += 1
+	return count
+
 ## Quote in the same order as sell_finished_blends, reducing debt per batch.
-func finished_blend_sale_quote() -> Dictionary:
-	var lots: Array = blend_lots.duplicate()
+func finished_blend_sale_quote(workshop_slot: int = -1) -> Dictionary:
+	var lots: Array = []
+	for lot in blend_lots:
+		if workshop_slot < 0 or int(lot.get("workshop_slot",production_workshop())) == workshop_slot:
+			lots.append(lot)
 	var now := Time.get_unix_time_from_system()
 	for job in blend_jobs:
-		if float(job.ready_at) <= now:
+		if float(job.ready_at) <= now and (workshop_slot < 0 or int(job.get("workshop_slot",production_workshop())) == workshop_slot):
 			for batch in range(int(job.count)):
 				lots.append(job.lot)
 	var balance := debt
@@ -1633,17 +1645,21 @@ func finished_blend_sale_quote() -> Dictionary:
 	return {"count":lots.size(),"net":net,"tax":tax,"repayment":repayment}
 
 ## Sell only finished products. Pending jobs and raw crops stay untouched.
-func sell_finished_blends() -> String:
+func sell_finished_blends(workshop_slot: int = -1) -> String:
 	var count := 0
 	var before := coins
-	while not blend_lots.is_empty():
-		sell_blend(0)
-		count += 1
 	var index := 0
+	while index < blend_lots.size():
+		if workshop_slot < 0 or int(blend_lots[index].get("workshop_slot",production_workshop())) == workshop_slot:
+			sell_blend(index)
+			count += 1
+		else:
+			index += 1
+	index = 0
 	var now := Time.get_unix_time_from_system()
 	while index < blend_jobs.size():
 		var job: Dictionary = blend_jobs[index]
-		if float(job.ready_at) <= now:
+		if float(job.ready_at) <= now and (workshop_slot < 0 or int(job.get("workshop_slot",production_workshop())) == workshop_slot):
 			count += int(job.count)
 			collect_blend(index,true)
 		else:
@@ -1675,7 +1691,9 @@ func collect_blend(index: int, sell_now: bool = false) -> String:
 			lesson_event("sell_product")
 			lesson_event("sell")
 		else:
-			blend_lots.append(lot.duplicate(true))
+			var stored := lot.duplicate(true)
+			stored["workshop_slot"] = int(job.get("workshop_slot",production_workshop()))
+			blend_lots.append(stored)
 	blend_jobs.remove_at(index)
 	return "Sold %s · +%d coins." % [lot.name,received] if sell_now else "Collected %s." % lot.name
 
@@ -4135,7 +4153,7 @@ func _load_game_paths(paths: Array) -> bool:
 					"mix":mix,"process":clean_blend_process(lot.get("process","fresh")),"pack":"branded" if lot.get("pack","") == "branded" else "standard",
 					"label":clean_blend_label(lot.get("label","forest")) if lot.get("pack","") == "branded" else "forest",
 					"units":units,"gross":gross,"fee":clampi(int(lot.get("fee",0)),0,34),
-					"day":clampi(int(lot.get("day",1)),1,day)})
+					"day":clampi(int(lot.get("day",1)),1,day),"workshop_slot":production_workshop(int(lot.get("workshop_slot",-1)))})
 				if blend_lots.size() >= MAX_BLEND_LOTS:
 					break
 		product_showcase = []

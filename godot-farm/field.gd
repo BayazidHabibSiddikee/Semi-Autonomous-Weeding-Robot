@@ -5288,6 +5288,7 @@ func _fill_blend_workshop() -> void:
 		overlay_body.add_child(_catalog_label("Build a produce workshop to make new blends."))
 
 func _fill_blend_batches() -> void:
+	_add_production_workshop_picker()
 	var navigation := HFlowContainer.new()
 	overlay_body.add_child(navigation)
 	var back := _button("Back to Studio" if blend_from_studio else "Back to farm")
@@ -5317,9 +5318,10 @@ func _fill_blend_batches() -> void:
 		_fill_blend_workshop()
 	)
 	navigation.add_child(recipes)
-	var ready: int = career.ready_blend_batches()
-	var finished: int = ready + career.blend_lots.size()
-	var buyer_offer := _workshop_buyer_batch()
+	var ready: int = career.ready_blend_batches(-1.0,blend_workshop_slot)
+	var stored: int = career.stored_blend_count(blend_workshop_slot)
+	var finished: int = ready + stored
+	var buyer_offer := _workshop_buyer_batch(blend_workshop_slot)
 	if not buyer_offer.is_empty():
 		var count := int(career.blend_jobs[int(buyer_offer.index)].count) if bool(buyer_offer.ready) else 1
 		var quote := career.blend_delivery_quote(buyer_offer.lot,count)
@@ -5328,7 +5330,7 @@ func _fill_blend_batches() -> void:
 			deliver.tooltip_text = "One batch earns the buyer bonus; the rest sell at market price."
 		deliver.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		deliver.pressed.connect(func() -> void:
-			var current := _workshop_buyer_batch()
+			var current := _workshop_buyer_batch(blend_workshop_slot)
 			if current.is_empty():
 				_fill_blend_workshop()
 				return
@@ -5339,34 +5341,36 @@ func _fill_blend_batches() -> void:
 		)
 		overlay_body.add_child(deliver)
 	if finished > 0:
-		var sale := career.finished_blend_sale_quote()
+		var sale := career.finished_blend_sale_quote(blend_workshop_slot)
 		var sell_finished := _button("Sell all · +%d coins" % int(sale.net))
 		sell_finished.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		sell_finished.tooltip_text = "%d batches · %d tax · %d debt. Buyer bonuses are available separately." % [finished,int(sale.tax),int(sale.repayment)]
 		sell_finished.pressed.connect(func() -> void:
-			blend_notice = career.sell_finished_blends()
+			blend_notice = career.sell_finished_blends(blend_workshop_slot)
 			career.save_game()
 			_refresh(blend_notice)
 			_fill_blend_workshop()
 		)
 		overlay_body.add_child(sell_finished)
 	if ready > 1:
-		var fits: int = career.collectible_blend_batches()
+		var fits: int = career.collectible_blend_batches(blend_workshop_slot)
 		var collect_all := _button("Collect to storage · %d" % fits)
 		collect_all.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		collect_all.disabled = fits == 0
 		collect_all.pressed.connect(func() -> void:
-			blend_notice = career.collect_ready_blends()
+			blend_notice = career.collect_ready_blends(blend_workshop_slot)
 			career.save_game()
 			_refresh(blend_notice)
 			_fill_blend_workshop()
 		)
 		overlay_body.add_child(collect_all)
 		overlay_body.add_child(_catalog_label("Ready · %d / Storage free · %d" % [ready,Career.MAX_BLEND_LOTS-career.blend_lots.size()]))
-	if career.blend_jobs.is_empty() and career.blend_lots.is_empty():
-		overlay_body.add_child(_catalog_label("No batches yet. Start a product to begin production."))
+	if career.workshop_job_count(blend_workshop_slot) == 0 and stored == 0:
+		overlay_body.add_child(_catalog_label("No batches at this workshop yet. Start a product to begin production."))
 	for index in range(career.blend_jobs.size()):
 		var job: Dictionary = career.blend_jobs[index]
+		if blend_workshop_slot >= 0 and int(job.get("workshop_slot",career.production_workshop())) != blend_workshop_slot:
+			continue
 		var seconds := maxi(0,ceili(float(job.ready_at)-Time.get_unix_time_from_system()))
 		if seconds == 0:
 			blend_ready_count += 1
@@ -5411,10 +5415,12 @@ func _fill_blend_batches() -> void:
 			collect.disabled = career.blend_lots.size()+int(job.count) > Career.MAX_BLEND_LOTS
 			collect.pressed.connect(_collect_blend.bind(index,false))
 			overlay_body.add_child(collect)
-	if not career.blend_lots.is_empty():
-		overlay_body.add_child(_catalog_label("Finished batches · %d/%d" % [career.blend_lots.size(),Career.MAX_BLEND_LOTS]))
+	if stored > 0:
+		overlay_body.add_child(_catalog_label("Finished here · %d / Shared storage %d/%d" % [stored,career.blend_lots.size(),Career.MAX_BLEND_LOTS]))
 		for index in range(career.blend_lots.size()):
 			var lot: Dictionary = career.blend_lots[index]
+			if blend_workshop_slot >= 0 and int(lot.get("workshop_slot",career.production_workshop())) != blend_workshop_slot:
+				continue
 			var sale: Dictionary = career.settle_sale(int(lot.gross),int(lot.units))
 			var ingredients: Array[String] = []
 			for crop in range(Career.CROP_NAMES.size()):
@@ -7509,15 +7515,15 @@ func _update_hud(note: String = "") -> void:
 				action.text = "Open crop market" if career.holding_delivery() else "Sell crops · +%d" % int(career.sale_quote().net)
 				building_manage_button.visible = true
 			elif not pending and kind == "workshop" and current > 0:
-				var batches: int = career.blend_jobs.size() + career.blend_lots.size()
-				var finished: int = career.ready_blend_batches() + career.blend_lots.size()
-				var buyer := _workshop_buyer_batch() if finished > 0 else {}
+				var batches: int = career.workshop_job_count(selected_building_slot) + career.stored_blend_count(selected_building_slot)
+				var finished: int = career.ready_blend_batches(-1.0,selected_building_slot) + career.stored_blend_count(selected_building_slot)
+				var buyer := _workshop_buyer_batch(selected_building_slot) if finished > 0 else {}
 				action.text = "Make product"
 				building_design_button.text = "Batches · %d" % batches if batches > 0 else "Fittings"
 				building_design_button.tooltip_text = "Collect, sell or deliver products" if batches > 0 else "Customize workshop fittings and paint"
 				if finished > 0:
 					workshop_create_quick.show()
-					var sale := career.finished_blend_sale_quote()
+					var sale := career.finished_blend_sale_quote(selected_building_slot)
 					var buyer_count := int(career.blend_jobs[int(buyer.index)].count) if not buyer.is_empty() and bool(buyer.ready) else 1
 					var buyer_sale := career.blend_delivery_quote(buyer.lot,buyer_count) if not buyer.is_empty() else {}
 					action.text = ("Deliver + sell · +%d" if buyer_count > 1 else "Deliver buyer · +%d") % int(buyer_sale.net) if not buyer.is_empty() else "Sell all · +%d" % int(sale.net)
@@ -7536,8 +7542,8 @@ func _update_hud(note: String = "") -> void:
 						building_design_button.text = "Repeat recipe"
 						building_design_button.tooltip_text = "Choose an affordable recipe to queue"
 						message.text = "%d recipes ready to repeat." % available.size()
-				elif batches > 0 and _next_workshop_seconds() > 0:
-					message.text = "Next batch finishes in %ds." % _next_workshop_seconds()
+				elif batches > 0 and _next_workshop_seconds(selected_building_slot) > 0:
+					message.text = "Next batch finishes in %ds." % _next_workshop_seconds(selected_building_slot)
 				var repeat := career.blend_repeat_for(selected_building_slot)
 				if finished == 0 and (not repeat.is_empty() or not career.product_showcase.is_empty()):
 					workshop_create_quick.text = "Repeat on" if not repeat.is_empty() else "Auto repeat"
@@ -7882,8 +7888,8 @@ func _act(single_plot: bool = false) -> void:
 				career.save_game()
 				_refresh(note)
 		elif can_use_building and kind == "workshop":
-			if career.ready_blend_batches() > 0 or not career.blend_lots.is_empty():
-				_sell_from_workshop()
+			if career.ready_blend_batches(-1.0,selected_building_slot) > 0 or career.stored_blend_count(selected_building_slot) > 0:
+				_sell_from_workshop(selected_building_slot)
 			else:
 				_open_blend_workshop()
 		elif int(building.get("days_left",0)) > 0:
@@ -9880,22 +9886,28 @@ func _first_ready_blend() -> int:
 	return -1
 
 ## Prefer a buyer's bonus before offering a regular market sale.
-func _workshop_buyer_batch() -> Dictionary:
+func _workshop_buyer_batch(workshop_slot: int = -1) -> Dictionary:
 	var now := Time.get_unix_time_from_system()
 	for index in range(career.blend_jobs.size()):
 		var job: Dictionary = career.blend_jobs[index]
+		if workshop_slot >= 0 and int(job.get("workshop_slot",career.production_workshop())) != workshop_slot:
+			continue
 		if float(job.ready_at) <= now and career.matches_blend_request(job.lot):
 			return {"index":index,"ready":true,"lot":job.lot}
 	for index in range(career.blend_lots.size()):
 		var lot: Dictionary = career.blend_lots[index]
+		if workshop_slot >= 0 and int(lot.get("workshop_slot",career.production_workshop())) != workshop_slot:
+			continue
 		if career.matches_blend_request(lot):
 			return {"index":index,"ready":false,"lot":lot}
 	return {}
 
-func _next_workshop_seconds() -> int:
+func _next_workshop_seconds(workshop_slot: int = -1) -> int:
 	var now := Time.get_unix_time_from_system()
 	var seconds := 2147483647
 	for job in career.blend_jobs:
+		if workshop_slot >= 0 and int(job.get("workshop_slot",career.production_workshop())) != workshop_slot:
+			continue
 		seconds = mini(seconds,maxi(0,ceili(float(job.ready_at)-now)))
 	return -1 if seconds == 2147483647 else seconds
 
@@ -9954,13 +9966,13 @@ func _open_workshop_repeat() -> void:
 		)
 		info.add_child(start)
 
-func _sell_from_workshop() -> void:
-	var buyer := _workshop_buyer_batch()
+func _sell_from_workshop(workshop_slot: int = -1) -> void:
+	var buyer := _workshop_buyer_batch(workshop_slot)
 	var note: String
 	if not buyer.is_empty():
 		note = career.deliver_ready_blend(int(buyer.index)) if bool(buyer.ready) else career.deliver_blend(int(buyer.index))
 	else:
-		note = career.sell_finished_blends()
+		note = career.sell_finished_blends(workshop_slot)
 	career.save_game()
 	_refresh(note)
 
