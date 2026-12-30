@@ -164,6 +164,7 @@ var rover_preview_key := ""
 var crop_small: ArrayMesh
 var crop_ripe: ArrayMesh
 var seedling_meshes: Array[ArrayMesh] = []
+var seedling_preview_meshes: Array[ArrayMesh] = []
 var wet_furrow: ArrayMesh
 var crop_small_meshes: Array[ArrayMesh] = []
 var crop_ripe_meshes: Array[ArrayMesh] = []
@@ -300,8 +301,8 @@ var portrait := false
 var farm_camera_size := 15.5
 const HOME_ZOOM := 0.75
 const FARM_HOME := Vector3(-2.0,0,-4.0)
-const START_HOME := Vector3(-1.8,0,-4.0)
-const START_ZOOM := 0.88
+const START_HOME := Vector3(-2.5,0,-2.0)
+const START_ZOOM := 0.72
 var farm_zoom := START_ZOOM
 var farm_focus := START_HOME
 var overview_active := false
@@ -755,6 +756,16 @@ func _ready() -> void:
 	crop_small = Models.crop_mesh(false)
 	crop_ripe = Models.crop_mesh(true)
 	seedling_meshes = [Models.seedling_mesh(),Models.bean_seedling_mesh(),Models.rice_seedling_mesh()]
+	for seedling in seedling_meshes:
+		var preview := seedling.duplicate() as ArrayMesh
+		for surface in range(preview.get_surface_count()):
+			var original := preview.surface_get_material(surface) as StandardMaterial3D
+			if original:
+				var tint := original.duplicate() as StandardMaterial3D
+				tint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				tint.albedo_color.a = 0.58
+				preview.surface_set_material(surface,tint)
+		seedling_preview_meshes.append(preview)
 	wet_furrow = _make_wet_furrow()
 	crop_small_meshes = [crop_small,Models.bean_mesh(false),Models.rice_mesh(false)]
 	crop_ripe_meshes = [crop_ripe,Models.bean_mesh(true),Models.rice_mesh(true)]
@@ -2216,6 +2227,8 @@ func _draw_plot_selection() -> void:
 	var state := str(career.plots[selected]) if selected >= 0 and selected < career.plots.size() else ""
 	var guide_plot := _first_harvest_plot()
 	var key := str(selected,":",selected_yard_slot,":",selected_building_slot,":",state,":",career.level(),":",_next_locked(),":",career.building_level("irrigation"),":",career.sales > 0,":",guide_plot,":",career.lesson_step,":",manual_plot_selection)
+	if state == "empty":
+		key += ":%d:%s" % [career.crop_for_plot(selected),str(career.coins >= career.seed_cost(selected))]
 	if key == plot_selection_key:
 		return
 	plot_selection_key = key
@@ -2232,6 +2245,8 @@ func _draw_plot_selection() -> void:
 			Models.box(plot_selection_root,Vector3(0.055,0.035,0.38),at+Vector3(side*1.48,0.045,end*1.25),border)
 	if state != "locked":
 		_add_selected_plot_sign(at,selected+1)
+	if state == "empty" and career.coins >= career.seed_cost(selected):
+		_add_planting_preview(at,selected)
 	if state == "empty" and manual_plot_selection and career.level() >= 2:
 		# The selected bed exposes a seed handle for painting a planting plan.
 		var seed := Sprite3D.new()
@@ -2257,6 +2272,22 @@ func _draw_plot_selection() -> void:
 		task.outline_modulate = Color("#33432d")
 		task.position = at + Vector3.UP*(0.52 if needs_task else 0.28)
 		plot_selection_root.add_child(task)
+
+## A translucent preview uses the same spacing and crop mesh as planting.
+func _add_planting_preview(at: Vector3, plot: int) -> void:
+	var crop := career.crop_for_plot(plot)
+	if crop >= seedling_preview_meshes.size():
+		return
+	var transforms: Array[Transform3D] = []
+	var columns := _crop_columns(plot)
+	for row in range(3):
+		for column in range(columns):
+			var x := lerpf(-0.79,0.79,float(column)/float(columns-1))
+			var z := -0.82+row*0.82
+			var y := Models.bed_height(x,z,row,plot % bed_meshes.size())
+			var basis := Basis(Vector3.UP,float(row*columns+column)*2.4).scaled_local(Vector3(3.0/columns,1.0,3.0/columns))
+			transforms.append(Transform3D(basis,at+Vector3(x,y-0.015,z)))
+	_instances(seedling_preview_meshes[crop],transforms,plot_selection_root,false)
 
 ## Mark one useful plot while the player explores during the first harvest.
 func _first_harvest_plot() -> int:
