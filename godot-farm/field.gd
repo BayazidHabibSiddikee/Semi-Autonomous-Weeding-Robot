@@ -8622,14 +8622,14 @@ func _preview_building_at(screen: Vector2, use_drag_offset: bool = false) -> voi
 func _home_zoom() -> float:
 	if career.level() == 1:
 		var size := get_window().size
-		# Keep the starter bed and the farm shed readable on a narrow screen.
-		return 0.72 if size.x < size.y else START_ZOOM
+		# Frame the first bed closely enough to see its crop and tap the soil.
+		return 0.60 if size.x < size.y else START_ZOOM
 	return HOME_ZOOM
 
 func _home_focus() -> Vector3:
 	if career.level() == 1:
 		var size := get_window().size
-		return Vector3(-4.5,0,-4.5) if size.x < size.y else START_HOME
+		return Vector3(-3.8,0,-3.6) if size.x < size.y else START_HOME
 	return FARM_HOME
 
 ## Frame owned land, the next plot and the building yard at the current level.
@@ -9439,9 +9439,11 @@ func _select_world_point(point_in_view: Vector2) -> void:
 				free_slot = slot
 				nearest = distance
 		if free_slot >= 0:
-			# Select land first. The action card offers the recommended building,
-			# while Other buildings opens the choices without covering the farm.
+			# On touch, tapping empty yard opens the building choices at that
+			# location. The player chooses a design before spending anything.
 			_select_yard_slot(free_slot,true,Vector2(point.x,point.z))
+			if portrait and career.yard_position_valid(_selected_yard_point(),0):
+				_open_build_hub()
 		elif career.open_build_slots() < Career.BUILD_SLOTS:
 			_open_yard_expansion()
 		else:
