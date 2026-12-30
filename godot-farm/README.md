@@ -153,6 +153,8 @@ or sold. Save recipes for reuse. The quoted gain includes processing fees,
 tax and debt repayment. Delivery stock stays reserved.
 The workshop action shows the net payout for selling finished products or
 delivering a buyer order. Open **Batches** to keep stock or sell individually.
+Use **Make product** on the selected workshop to start another design while
+finished batches are waiting.
 For a multi batch buyer delivery, one batch earns the bonus and the rest sell
 at market price.
 The product editor opens with ingredient controls ready to use. Tap a crop

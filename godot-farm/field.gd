@@ -199,6 +199,7 @@ var building_fittings_button: Button
 var building_tools_open := false
 var building_copy_button: Button
 var building_copy_quick: Button
+var workshop_create_quick: Button
 var building_move_button: Button
 var layout_editing := false
 var layout_history: Array = []
@@ -2394,6 +2395,14 @@ func _create_hud() -> void:
 	building_copy_quick.tooltip_text = "Preview a level 1 copy with the same fittings and paint"
 	building_copy_quick.pressed.connect(_copy_selected_building)
 	buttons.add_child(building_copy_quick)
+	workshop_create_quick = _button("Make product")
+	workshop_create_quick.hide()
+	workshop_create_quick.tooltip_text = "Open the crop product designer"
+	workshop_create_quick.pressed.connect(func() -> void:
+		if selected_building_slot >= 0 and not driving and not farm_working and pending_hint.is_empty():
+			_open_blend_workshop()
+	)
+	buttons.add_child(workshop_create_quick)
 	building_manage_button = _button("Options")
 	building_manage_button.tooltip_text = "Move, upgrade, copy or sell this building. Drag the selected building to move it."
 	building_manage_button.visible = false
@@ -5841,6 +5850,8 @@ func _update_hud(note: String = "") -> void:
 	plot_caption_dirty = true
 	if is_instance_valid(building_copy_quick):
 		building_copy_quick.hide()
+	if is_instance_valid(workshop_create_quick):
+		workshop_create_quick.hide()
 	_update_hud_subject()
 	if not note.is_empty():
 		hud_notice_text = note
@@ -6098,6 +6109,7 @@ func _update_hud(note: String = "") -> void:
 				building_design_button.text = "Batches · %d" % batches if batches > 0 else "Fittings"
 				building_design_button.tooltip_text = "Collect, sell or deliver products" if batches > 0 else "Customize workshop fittings and paint"
 				if finished > 0:
+					workshop_create_quick.show()
 					var sale := career.finished_blend_sale_quote()
 					var buyer_count := int(career.blend_jobs[int(buyer.index)].count) if not buyer.is_empty() and bool(buyer.ready) else 1
 					var buyer_sale := career.blend_delivery_quote(buyer.lot,buyer_count) if not buyer.is_empty() else {}
@@ -6123,7 +6135,7 @@ func _update_hud(note: String = "") -> void:
 					action.text = "Customize building"
 			if not pending and current > 0 and not action.text.begins_with("Customize"):
 				building_design_button.show()
-			if not pending and current > 0 and not building_tools_open and not busy and career.builders_available() > 0:
+			if not pending and current > 0 and not building_tools_open and not busy and career.builders_available() > 0 and not (portrait and kind == "workshop" and (career.ready_blend_batches() > 0 or not career.blend_lots.is_empty())):
 				var copy_info := _building_copy_info(selected_building_slot)
 				if bool(copy_info.get("available",false)):
 					building_copy_quick.text = "Copy · %d" % int(copy_info.cost)
