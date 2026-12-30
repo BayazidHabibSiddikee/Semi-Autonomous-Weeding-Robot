@@ -8180,9 +8180,10 @@ func _update_hud(note: String = "") -> void:
 			building_manage_button.text = "Catalog" if yard_palette_expanded else ("Browse" if portrait else "Other buildings")
 			building_manage_button.tooltip_text = "Browse buildings, saved designs and yard tools" if yard_palette_expanded else "Show building choices on the farm"
 			building_manage_button.visible = true
-			# The placement preview already contains the parts editor. Keep the
-			# map focused on one primary action and the optional catalog.
-			building_design_button.hide()
+			# Enter the fitting editor directly from the selected footprint.
+			building_design_button.text = "Edit parts"
+			building_design_button.tooltip_text = "Choose fittings and finish before placing this building"
+			building_design_button.visible = not busy
 		return
 	if career.can_level_up():
 		action.text = "Level up · %d" % (career.level()+1)
@@ -9812,11 +9813,9 @@ func _select_world_point(point_in_view: Vector2) -> void:
 				free_slot = slot
 				nearest = distance
 		if free_slot >= 0:
-			# On touch, tapping empty yard opens the building choices at that
-			# location. The player chooses a design before spending anything.
+			# Keep the camera and building palette visible after a tap. The
+			# player can compare footprints before opening the placement editor.
 			_select_yard_slot(free_slot,true,Vector2(point.x,point.z))
-			if portrait and career.yard_position_valid(_selected_yard_point(),0):
-				_open_build_hub()
 		elif career.open_build_slots() < Career.BUILD_SLOTS:
 			_open_yard_expansion()
 		else:
