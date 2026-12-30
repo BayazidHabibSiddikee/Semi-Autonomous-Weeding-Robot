@@ -30,7 +30,7 @@ import BuildingRetrofit from './BuildingRetrofit';
 import YardDecorArt from './YardDecorArt';
 import YardDecorEditor from './YardDecorEditor';
 import BuildingDesigner from './BuildingDesigner';
-import { BUILD_MODULES, recentBuildDesigns, type BuildPlan } from '../game/buildingCatalog';
+import { BUILD_MODULES, recentBuildDesigns, validModules, type BuildPlan } from '../game/buildingCatalog';
 import YardDesignShelf from './YardDesignShelf';
 import FarmMarket from './FarmMarket';
 import FarmPath from './FarmPath';
@@ -1577,24 +1577,25 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             <button data-placement-confirm className={primary} disabled={!canConfirm} onClick={()=>confirm()}>{ft(moving?'Confirm move':`Build · ${cost} coins`)}</button></div>
           {!moving && !placementDesign && (()=>{
             const specs=BUILD_MODULES[placement.kind];
-            const choices=[{name:'Basic',modules:[] as string[],detail:BUILD_EFFECTS[placement.kind][0]},
-              ...Object.entries(specs).map(([id,spec])=>({name:spec.name,modules:[id],detail:spec.effect}))];
+            const choices=[{name:'Basic',id:null,detail:BUILD_EFFECTS[placement.kind][0]},
+              ...Object.entries(specs).map(([id,spec])=>({name:spec.name,id,detail:spec.effect}))];
             return <fieldset className="grid gap-1 rounded-xl bg-[#e0e8c8] p-2">
-              <legend className="px-1 text-sm font-black">{ft('Choose a design')}</legend>
+              <legend className="px-1 text-sm font-black">{ft('Choose fittings')}</legend>
+              <p className="text-xs text-[#536444]">{ft('Tap fittings to add or remove them. You can combine parts.')}</p>
               <div className="flex snap-x gap-2 overflow-x-auto pb-1">{choices.map(choice=>{
-                const active=choice.modules.length===placement.modules.length &&
-                  choice.modules.every(m=>placement.modules.includes(m));
-                const price=BUILDINGS[placement.kind].cost+choice.modules.reduce((sum,m)=>sum+BUILD_MODULES[placement.kind][m].cost,0);
+                const active=choice.id===null?placement.modules.length===0:placement.modules.includes(choice.id);
+                const price=choice.id===null?BUILDINGS[placement.kind].cost:specs[choice.id].cost;
+                const modules=choice.id===null?[]:active?placement.modules.filter(m=>m!==choice.id):[...placement.modules,choice.id];
                 return <button key={choice.name} type="button" aria-pressed={active} title={ft(choice.detail)}
-                  disabled={save.conflict || !save.available}
+                  disabled={save.conflict || !save.available || !validModules(placement.kind,modules)}
                   className={'grid w-28 shrink-0 snap-start content-start gap-1 rounded-xl border-2 p-2 text-left '+
                     (active?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
-                  onClick={()=>{if(!active) updatePlacementDesign({modules:[...choice.modules]});}}>
+                  onClick={()=>{if(!active || choice.id!==null) updatePlacementDesign({modules});}}>
                   <svg viewBox="-48 -55 96 85" className="h-14 w-full rounded-lg bg-[#dce8bc]" aria-hidden="true">
-                    <BuildingArt kind={placement.kind} paint={placement.paint} modules={choice.modules}/>
+                    <BuildingArt kind={placement.kind} paint={placement.paint} modules={choice.id===null?[]:[choice.id]}/>
                   </svg>
                   <span className="min-w-0"><strong className="block text-sm">{ft(choice.name)}</strong>
-                    <span className="block text-xs">{price} {ft('coins')}</span></span>
+                    <span className="block text-xs">{choice.id!==null?'+':''}{price} {ft('coins')}{active?' ✓':''}</span></span>
                 </button>;
               })}</div>
               <div className="flex items-center gap-2">

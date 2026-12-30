@@ -2,6 +2,8 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Choose fittings':'যন্ত্রাংশ বেছে নিন',
+  'Tap fittings to add or remove them. You can combine parts.':'যোগ বা বাদ দিতে যন্ত্রাংশে চাপ দিন। একাধিক অংশ একসঙ্গে ব্যবহার করতে পারেন।',
   'Expansion forecast':'জমি বাড়ানোর হিসাব','Total area':'মোট জমি','Daily upkeep':'দৈনিক খরচ',
   'Monthly extra':'মাসিক অতিরিক্ত খরচ','sales tax':'বিক্রয় কর',
   'Show next action':'পরের কাজ দেখুন',
