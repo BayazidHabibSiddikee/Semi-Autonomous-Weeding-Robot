@@ -503,6 +503,7 @@ var build_rotation := 0
 var placement_aligned := false
 var build_position_history: Array[Dictionary] = []
 var build_undo: Button
+var build_link_button: Button
 var build_paint := "original"
 var build_name := ""
 var build_moving := false
@@ -7898,6 +7899,13 @@ func _choose_tray_building(kind: String) -> void:
 		_close_build_tray()
 		_open_build_catalog_hub()
 		return
+	# Suggest a useful connection when choosing from the general build tray.
+	# An explicitly selected yard position remains the player's choice.
+	var partner := career.yard_link_partner(kind)
+	if selected_yard_slot < 0 and not partner.is_empty() and career.building_level(partner) > 0 and career.yard_link_neighbor(kind,point) < 0:
+		var linked: Variant = career.linked_yard_position(kind,0,-1,point)
+		if linked is Vector2:
+			point = linked
 	var plan := _starter_build_plan(kind)
 	_close_build_tray()
 	if overview_active:
@@ -9772,26 +9780,18 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 		_compact_button(build_repeat_button)
 		build_repeat_button.tooltip_text = "Start construction and keep placing this design"
 		build_repeat_button.pressed.connect(_confirm_placement.bind(true))
-		confirm_row.add_child(build_repeat_button)
+		build_tools_row.add_child(build_repeat_button)
 	var next := _button("Next spot")
 	next.tooltip_text = "Cycle through clear positions in the yard · Q / controller Y"
 	next.pressed.connect(_cycle_placement)
 	build_tools_row.add_child(next)
 	var partner: String = career.yard_link_partner(build_kind)
 	if not partner.is_empty() and career.building_level(partner) > 0:
-		var link := _button("Find linked spot")
-		link.pressed.connect(func() -> void:
-			var point: Variant = career.linked_yard_position(build_kind,build_rotation,build_source_slot if build_moving else -1,build_position)
-			if point is Vector2:
-				if point != build_position:
-					_remember_build_position()
-				build_position = point
-				_focus_build_position()
-				_draw_placement()
-			else:
-				build_hint.text = "No clear linked spot at this rotation. Rotate or expand the yard."
-		)
-		build_tools_row.add_child(link)
+		build_link_button = _button("Link spot")
+		_compact_button(build_link_button)
+		build_link_button.tooltip_text = "Find a clear position near the matching building"
+		build_link_button.pressed.connect(_find_linked_placement)
+		confirm_row.add_child(build_link_button)
 	var cancel := _button("Cancel")
 	_compact_button(cancel)
 	cancel.pressed.connect(_end_placement)
@@ -10089,11 +10089,17 @@ func _focus_build_slot() -> void:
 	_focus_build_position()
 
 func _focus_build_position() -> void:
-	var screen_position: Vector2 = camera.unproject_position(_yard_world(build_position))
+	var world := _yard_world(build_position)
+	var screen_position: Vector2 = camera.unproject_position(world)
 	var viewport_size := get_viewport().get_visible_rect().size
-	if screen_position.x < 30 or screen_position.x > viewport_size.x - 30 or screen_position.y < 90 or screen_position.y > viewport_size.y - 210:
-		farm_focus = Vector3(build_position.x * 0.5,0,build_position.y * 0.7)
-		_apply_farm_camera()
+	# Frame the whole structure, including its roof, above the placement controls.
+	var margin := maxf(80.0,viewport_size.x*0.20) if portrait else 100.0
+	var bottom := viewport_size.y*(0.65 if portrait else 0.68)
+	if screen_position.x < margin or screen_position.x > viewport_size.x-margin or screen_position.y < 150 or screen_position.y > bottom:
+		var desired := Vector2(viewport_size.x*0.5,viewport_size.y*(0.38 if portrait else 0.44))
+		var under: Variant = _ground_at(desired)
+		if under is Vector3:
+			_move_farm_focus(world-Vector3(under))
 	if placement_custom and is_instance_valid(placement_drawer) and placement_drawer.visible:
 		var point := _yard_world(build_position)
 		var screen := camera.unproject_position(point)
@@ -10187,6 +10193,19 @@ func _confirm_placement(repeat: bool) -> void:
 	_end_placement(note)
 	_start_placement(kind,false,-1,slot,plan,point,false,false)
 
+func _find_linked_placement() -> void:
+	if build_kind.is_empty():
+		return
+	var point: Variant = career.linked_yard_position(build_kind,build_rotation,build_source_slot if build_moving else -1,build_position)
+	if point is Vector2:
+		if point != build_position:
+			_remember_build_position()
+		build_position = point
+		_focus_build_position()
+		_draw_placement()
+	else:
+		build_hint.text = "No clear linked spot. Rotate or expand the yard."
+
 func _draw_placement() -> void:
 	# Keep the preview meshes alive while dragging. Only the transform and
 	# validity marker change as the player moves across the yard.
@@ -10215,6 +10234,8 @@ func _draw_placement() -> void:
 				placement_tints[state] = tint
 	var valid := career.yard_position_valid(build_position,build_rotation,build_source_slot if build_moving else -1)
 	var route_slot := career.yard_link_neighbor(build_kind,build_position,build_source_slot if build_moving else -1) if valid else -1
+	if is_instance_valid(build_link_button):
+		build_link_button.visible = route_slot < 0
 	placement_route.visible = route_slot >= 0
 	if route_slot >= 0:
 		var destination: Vector2 = career.building_position(route_slot)
@@ -10265,9 +10286,9 @@ func _draw_placement() -> void:
 		var names: Array[String] = []
 		for module in build_parts:
 			names.append(str(Career.BUILD_MODULES[build_kind][module].name))
-		build_hint.text = "Includes %s · Design to change · Drag to position." % ", ".join(names)
+		build_hint.text = "Tap ground or drag · Includes %s" % ", ".join(names)
 	else:
-		build_hint.text = "Drag to position · Rotate to turn."
+		build_hint.text = "Tap ground or drag to position."
 	if layout_quote.is_empty() and valid and build_kind in ["workshop","silo"]:
 		var neighbor := career.logistics_neighbor(build_kind,build_position,build_source_slot if build_moving else -1)
 		if neighbor >= 0:
@@ -10325,6 +10346,7 @@ func _end_placement(note: String = "Placement cancelled.") -> void:
 	placement_pad_edit = false
 	build_position_history.clear()
 	build_undo = null
+	build_link_button = null
 	build_repeat_button = null
 	build_tools_row = null
 	build_tools_toggle = null
