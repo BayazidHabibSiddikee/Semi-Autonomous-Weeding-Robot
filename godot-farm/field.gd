@@ -466,6 +466,7 @@ var tray_paint := "original"
 var tray_build_name := ""
 var tray_rotation := 0
 var tray_preview_position: Variant = null
+var tray_recovery_plan: Dictionary = {}
 var tray_position_note := ""
 var tray_look_open := false
 var tray_design_open := false
@@ -9750,6 +9751,14 @@ func _open_build_hub(designs: bool = false) -> void:
 	tray_look_open = false
 	tray_design_open = false
 	tray_last_project_slot = -1
+	if not designs and not tray_recovery_plan.is_empty():
+		tray_build_choice = str(tray_recovery_plan.kind)
+		for fitting in tray_recovery_plan.modules:
+			tray_fittings.append(str(fitting))
+		tray_paint = str(tray_recovery_plan.paint)
+		tray_build_name = str(tray_recovery_plan.name)
+		tray_rotation = int(tray_recovery_plan.rotation)
+		tray_recovery_plan.clear()
 	if selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots():
 		# Keep the marked spot above the tray on narrow screens.
 		var world := _yard_world(_selected_yard_point())
@@ -9766,7 +9775,7 @@ func _open_build_hub(designs: bool = false) -> void:
 	var panel := PanelContainer.new()
 	build_tray_panel = panel
 	tray_can_place = not designs
-	if not designs:
+	if not designs and tray_build_choice.is_empty():
 		tray_build_choice = _recommended_building()
 	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	panel.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
@@ -10116,11 +10125,33 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		content.add_child(gesture)
 	var actions := HBoxContainer.new()
 	content.add_child(actions)
-	var place := _button("Place here · %d coins" % cost)
+	# Give the player a useful next action when placement is blocked.
+	var site := _tray_build_site(kind)
+	var blocker := ""
+	var place_text := "Place here · %d coins" % cost
+	if site.is_empty():
+		if tray_preview_position is Vector2:
+			blocker = "auto"
+			place_text = "Find a clear spot"
+		elif career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
+			blocker = "expand"
+			place_text = "Expand building yard"
+		else:
+			blocker = "space"
+			place_text = "Return to yard"
+	elif career.builders_available() == 0:
+		blocker = "builders"
+		place_text = "View construction"
+	elif career.coins < cost:
+		blocker = "coins"
+		place_text = "Earn coins · need %d more" % (cost-career.coins)
+	var place := _button(place_text)
 	place.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	place.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	place.disabled = _tray_build_site(kind).is_empty() or career.coins < cost or career.builders_available() == 0
-	place.pressed.connect(_place_tray_preview.bind(kind,content))
+	if blocker.is_empty():
+		place.pressed.connect(_place_tray_preview.bind(kind,content))
+	else:
+		place.pressed.connect(_recover_tray_placement.bind(blocker,content))
 	actions.add_child(place)
 	var customize := _button("Done" if tray_design_open else "Customize")
 	_compact_button(customize)
@@ -10336,6 +10367,33 @@ func _close_build_tray() -> void:
 	tray_can_place = false
 	tray_camera_touches.clear()
 	tray_camera_mouse = false
+
+## Keep the draft when opening another screen to resolve a blocked placement.
+func _recover_tray_placement(blocker: String, content: Container) -> void:
+	if blocker != "auto" and Career.BUILDINGS.has(tray_build_choice):
+		tray_recovery_plan = _tray_selected_plan(tray_build_choice)
+	match blocker:
+		"auto":
+			tray_preview_position = null
+			tray_position_note = "Suggested spot restored."
+			_update_tray_build_preview(true)
+			_fill_mobile_build_choices.call_deferred(content)
+		"expand":
+			_close_build_tray()
+			_open_yard_expansion()
+		"builders":
+			_close_build_tray()
+			_open_build_projects()
+		"coins":
+			_close_build_tray()
+			if career.crates > 0 or not career.blend_lots.is_empty():
+				_open_market()
+			else:
+				_focus_next_task()
+				_refresh("Harvest and sell crops to earn building coins.")
+		"space":
+			_close_build_tray()
+			_refresh("The yard is full. Move an existing building to clear space.")
 
 ## Navigate the map above the tray. Taps move the current preview;
 ## dragging and pinching only move the camera.
