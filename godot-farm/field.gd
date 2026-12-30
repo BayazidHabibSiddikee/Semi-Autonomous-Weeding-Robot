@@ -8320,6 +8320,12 @@ func _update_farm_home() -> void:
 		action.text = "Crop market · %d crates" % career.crates
 		if is_instance_valid(market_button):
 			market_button.hide()
+	elif _offer_first_blend():
+		# Make the first player-created product the next career step as soon
+		# as a workshop and enough unreserved ingredients are available.
+		farm_home_action = "product"
+		action.text = "Make your first product"
+		detail = "Choose a recipe, change the ingredients, then make it."
 	elif work > 0:
 		farm_home_action = "tend"
 		action.text = "Tend farm · %d seed coins" % int(shift.cost) if int(shift.cost) > 0 else "Tend farm"
