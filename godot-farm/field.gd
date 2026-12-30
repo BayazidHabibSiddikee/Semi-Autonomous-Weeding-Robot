@@ -719,6 +719,7 @@ var placement_recipes: Array[Dictionary] = []
 var placement_recipe_buttons: Array[Button] = []
 var build_part_tip := ""
 var placement_custom := false
+var placement_saved_zoom := -1.0
 var placement_pad_edit := false
 var placement_details: VBoxContainer
 var placement_drawer: PanelContainer
@@ -14966,6 +14967,11 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 	next.tooltip_text = "Cycle through clear positions in the yard · Q / controller Y"
 	next.pressed.connect(_cycle_placement)
 	build_tools_row.add_child(next)
+	var focus_design := _button("Focus")
+	_compact_button(focus_design)
+	focus_design.tooltip_text = "Frame the building above the controls"
+	focus_design.pressed.connect(_frame_placement_design)
+	build_tools_row.add_child(focus_design)
 	var partner: String = career.yard_link_partner(build_kind)
 	if not partner.is_empty() and career.building_level(partner) > 0:
 		build_link_button = _button("Link spot")
@@ -15694,6 +15700,7 @@ func _fit_placement_drawer() -> void:
 	placement_drawer.offset_right = 0
 
 func _set_placement_custom(enabled: bool) -> void:
+	var was_custom := placement_custom
 	placement_custom = enabled
 	if is_instance_valid(build_quick_row):
 		build_quick_row.visible = not enabled
@@ -15704,10 +15711,36 @@ func _set_placement_custom(enabled: bool) -> void:
 	placement_drawer.visible = enabled
 	if is_instance_valid(placement_toggle) and not build_moving:
 		placement_toggle.text = ("Done" if portrait else "Hide design") if enabled else "Design"
-	if enabled:
-		_focus_build_position()
+	if enabled and not was_custom:
+		_frame_placement_design()
+	elif not enabled and was_custom:
+		_restore_placement_zoom()
 	if not enabled and not build_moving:
 		placement_toggle.grab_focus()
+
+## Frame the model in the unobscured part of the screen so touch targets
+## remain usable when the fitting drawer opens from a distant farm view.
+func _frame_placement_design() -> void:
+	if not is_instance_valid(camera) or build_kind.is_empty():
+		return
+	if placement_saved_zoom < 0:
+		placement_saved_zoom = farm_zoom
+	farm_zoom = minf(farm_zoom,0.55)
+	_apply_farm_camera()
+	var size := get_viewport().get_visible_rect().size
+	var target := Vector2(size.x*(0.5 if portrait else (0.35 if placement_custom else 0.5)),size.y*(0.24 if portrait and placement_custom else 0.45))
+	var under: Variant = _ground_at(target)
+	if under is Vector3:
+		_move_farm_focus(_yard_world(build_position)-Vector3(under))
+
+func _restore_placement_zoom() -> void:
+	if placement_saved_zoom < 0:
+		return
+	# Preserve an intentional zoom adjustment made while editing.
+	if is_equal_approx(farm_zoom,0.55):
+		farm_zoom = placement_saved_zoom
+		_apply_farm_camera()
+	placement_saved_zoom = -1.0
 
 ## Give the drawer normal UI focus while a controller is editing fittings.
 func _focus_placement_drawer() -> void:
@@ -16030,6 +16063,8 @@ func _draw_placement() -> void:
 
 func _end_placement(note: String = "Placement cancelled.") -> void:
 	_clear_fitting_drag()
+	_restore_placement_zoom()
+	placement_custom = false
 	placement_fitting_rotors.clear()
 	if is_instance_valid(placement_mount_root):
 		placement_mount_root.hide()
