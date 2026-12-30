@@ -3907,6 +3907,9 @@ func _scroll_to_blend_finish() -> void:
 		scroll.scroll_vertical = maxi(0,scroll.scroll_vertical + int(anchor.global_position.y-scroll.global_position.y) - 8)
 
 func _add_blend_ingredients(compact: bool = false) -> void:
+	if compact and portrait:
+		_add_portrait_blend_cards()
+		return
 	if compact:
 		var heading := HBoxContainer.new()
 		overlay_body.add_child(heading)
@@ -4025,6 +4028,116 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 		_picture_selects(picture,more)
 	if compact and next_unlock > 0:
 		overlay_body.add_child(_catalog_label("More crops unlock at level %d." % next_unlock))
+
+## The phone bench keeps the whole recipe visible in a row of touch cards.
+func _add_portrait_blend_cards() -> void:
+	var heading := HBoxContainer.new()
+	overlay_body.add_child(heading)
+	var count := _catalog_label("Ingredients · %d/%d" % [_blend_draft_units(),Career.MAX_BLEND_UNITS])
+	count.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.add_child(count)
+	var suggestion := _best_available_blend_idea()
+	var suggest := _button("Suggest")
+	_compact_button(suggest)
+	suggest.disabled = suggestion.is_empty() or (suggestion.mix == blend_draft_mix and str(suggestion.process) == blend_draft_process)
+	suggest.pressed.connect(func() -> void:
+		if suggestion.is_empty():
+			return
+		blend_draft_mix = suggestion.mix.duplicate()
+		blend_draft_process = str(suggestion.process)
+		_update_blend_auto_name()
+		blend_notice = ""
+		_refresh_blend_draft()
+	)
+	heading.add_child(suggest)
+	var cards := HBoxContainer.new()
+	cards.add_theme_constant_override("separation",6)
+	overlay_body.add_child(cards)
+	var images := ["tomato","beans","rice"]
+	var next_unlock := 0
+	for crop in range(Career.CROP_NAMES.size()):
+		var unlock_level := int(career.crop_rule(crop).level)
+		if career.level() < unlock_level:
+			if next_unlock == 0:
+				next_unlock = unlock_level
+			continue
+		var tile := PanelContainer.new()
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var tile_style := _style(Color("#dce7c7") if int(blend_draft_mix[crop]) > 0 else Color("#e5e9d6"),10)
+		tile_style.content_margin_left = 5
+		tile_style.content_margin_right = 5
+		tile.add_theme_stylebox_override("panel",tile_style)
+		cards.add_child(tile)
+		var column := VBoxContainer.new()
+		column.add_theme_constant_override("separation",3)
+		tile.add_child(column)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/crop-%s.png" % images[crop]) as Texture2D
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.custom_minimum_size.y = 48
+		column.add_child(picture)
+		var caption := Label.new()
+		caption.text = "%s · %d" % [Career.CROP_NAMES[crop],career.blend_available(crop)]
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		caption.add_theme_font_size_override("font_size",13)
+		caption.add_theme_color_override("font_color",Color("#203829"))
+		column.add_child(caption)
+		var amount := Label.new()
+		amount.text = "%d in mix" % int(blend_draft_mix[crop])
+		amount.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		amount.add_theme_font_size_override("font_size",14)
+		amount.add_theme_color_override("font_color",Color("#36503c"))
+		column.add_child(amount)
+		var controls := HBoxContainer.new()
+		controls.add_theme_constant_override("separation",3)
+		column.add_child(controls)
+		var less := _button("−")
+		_compact_button(less)
+		_compact_blend_card_button(less)
+		less.name = "BlendRemove%d" % crop
+		less.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		less.custom_minimum_size.y = 44
+		less.disabled = int(blend_draft_mix[crop]) == 0
+		less.tooltip_text = "Remove %s" % Career.CROP_NAMES[crop]
+		less.pressed.connect(func() -> void:
+			blend_draft_mix[crop] = int(blend_draft_mix[crop])-1
+			_update_blend_auto_name()
+			blend_notice = ""
+			_refresh_blend_draft(crop,false)
+		)
+		controls.add_child(less)
+		var grow := career.blend_available(crop) == 0
+		var more := _button("Grow" if grow else "+")
+		_compact_button(more)
+		_compact_blend_card_button(more)
+		more.name = "BlendAdd%d" % crop
+		more.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		more.custom_minimum_size.y = 44
+		more.tooltip_text = "%s %s" % ["Grow" if grow else "Add",Career.CROP_NAMES[crop]]
+		if grow:
+			more.pressed.connect(_plan_blend_crop.bind(crop))
+		else:
+			more.disabled = int(blend_draft_mix[crop]) >= mini(3,career.blend_available(crop)) or _blend_draft_units() >= Career.MAX_BLEND_UNITS
+			more.pressed.connect(func() -> void:
+				blend_draft_mix[crop] = int(blend_draft_mix[crop])+1
+				_update_blend_auto_name()
+				blend_notice = ""
+				_refresh_blend_draft(crop,true)
+			)
+		controls.add_child(more)
+		_picture_selects(picture,more)
+	if next_unlock > 0:
+		overlay_body.add_child(_catalog_label("More crops unlock at level %d." % next_unlock))
+
+func _compact_blend_card_button(button: Button) -> void:
+	button.custom_minimum_size = Vector2(36,44)
+	button.add_theme_font_size_override("font_size",14)
+	for state in ["normal","hover","pressed","disabled"]:
+		var style := button.get_theme_stylebox(state).duplicate() as StyleBoxFlat
+		style.content_margin_left = 3
+		style.content_margin_right = 3
+		button.add_theme_stylebox_override(state,style)
 
 ## Rank only recipes that can be produced with the current stock and coins.
 func _best_available_blend_idea() -> Dictionary:
@@ -4375,7 +4488,10 @@ func _fill_simple_product() -> void:
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	preview.add_child(info)
 	var name_row := HBoxContainer.new()
-	info.add_child(name_row)
+	if portrait:
+		overlay_body.add_child(name_row)
+	else:
+		info.add_child(name_row)
 	var name_edit := LineEdit.new()
 	name_edit.text = blend_draft_name
 	name_edit.placeholder_text = "Name your product"
