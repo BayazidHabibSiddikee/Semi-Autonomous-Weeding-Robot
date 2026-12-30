@@ -505,6 +505,9 @@ var catalog_rush_buttons: Dictionary = {}
 var project_notice: PanelContainer
 var project_notice_label: Label
 var project_notice_action: Button
+var project_notice_dismiss: Button
+var project_tracker_slot := -1
+var project_tracker_second := -1
 var project_notice_slots: Array[int] = []
 var project_notice_time := 0.0
 var project_detail_slot := -1
@@ -2613,9 +2616,15 @@ func _create_project_notice() -> void:
 	row.add_child(project_notice_label)
 	var view := _button("View")
 	project_notice_action = view
-	view.pressed.connect(_view_completed_projects)
+	view.pressed.connect(func() -> void:
+		if not project_notice_slots.is_empty():
+			_view_completed_projects()
+		elif project_tracker_slot >= 0:
+			_open_project_detail(project_tracker_slot)
+	)
 	row.add_child(view)
 	var dismiss := _button("×")
+	project_notice_dismiss = dismiss
 	dismiss.pressed.connect(func() -> void:
 		project_notice_slots.clear()
 		project_notice.hide()
@@ -2661,13 +2670,40 @@ func _view_completed_projects() -> void:
 func _tick_project_notice(delta: float) -> void:
 	if not is_instance_valid(project_notice):
 		return
-	var visible_now := level_notice_time <= 0 and not project_notice_slots.is_empty() and not is_instance_valid(overlay) and not driving and not farm_working and build_kind.is_empty()
+	var can_show := level_notice_time <= 0 and not is_instance_valid(overlay) and not driving and not farm_working and build_kind.is_empty()
+	if not project_notice_slots.is_empty():
+		project_notice_dismiss.show()
+		project_notice.visible = can_show
+		if can_show:
+			project_notice_time -= delta
+			if project_notice_time <= 0:
+				project_notice_slots.clear()
+				project_notice.hide()
+		return
+	# Show the nearest completion while the player continues working the farm.
+	var second := floori(Time.get_unix_time_from_system())
+	if second != project_tracker_second:
+		project_tracker_second = second
+		project_tracker_slot = -1
+		var remaining := 2147483647
+		var count := 0
+		for building in career.buildings:
+			if int(building.get("days_left",0)) <= 0:
+				continue
+			count += 1
+			var slot := int(building.slot)
+			var seconds := career.project_seconds(slot)
+			if seconds < remaining:
+				remaining = seconds
+				project_tracker_slot = slot
+		if project_tracker_slot >= 0:
+			var index := career.slot_building(project_tracker_slot)
+			var kind := str(career.buildings[index].kind)
+			project_notice_label.text = "%s · %s" % [Career.BUILDINGS[kind].name,_project_clock(project_tracker_slot)] if count == 1 else "%d projects · next %s" % [count,_project_clock(project_tracker_slot)]
+			project_notice_action.text = "Track"
+	project_notice_dismiss.hide()
+	var visible_now := can_show and project_tracker_slot >= 0
 	project_notice.visible = visible_now
-	if visible_now:
-		project_notice_time -= delta
-		if project_notice_time <= 0:
-			project_notice_slots.clear()
-			project_notice.hide()
 
 ## Cycle only usable land. Locked plots can still be tapped in the world.
 func _cycle_open_plot(step: int = 1) -> void:
@@ -4324,10 +4360,32 @@ func _fill_project_detail() -> void:
 	project_detail_bar.add_theme_stylebox_override("background",_style(Color("#d2d8ba"),8))
 	project_detail_bar.add_theme_stylebox_override("fill",_style(Color("#edc45e"),8))
 	overlay_body.add_child(project_detail_bar)
-	var wait := _button("Keep building")
+	var wait := _button("Back to farm")
 	wait.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	wait.pressed.connect(_close_workshop)
 	overlay_body.add_child(wait)
+	var locate := _button("Find on farm")
+	locate.pressed.connect(func() -> void:
+		var slot := project_detail_slot
+		_close_workshop()
+		_select_building(slot,true)
+	)
+	overlay_body.add_child(locate)
+	var other_slot := -1
+	var distance := Career.BUILD_SLOTS + 1
+	for item in career.buildings:
+		if int(item.slot) != project_detail_slot and int(item.get("days_left",0)) > 0:
+			var step := posmod(int(item.slot)-project_detail_slot,Career.BUILD_SLOTS)
+			if step < distance:
+				distance = step
+				other_slot = int(item.slot)
+	if other_slot >= 0:
+		var next := _button("Other project")
+		next.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_project_detail(other_slot)
+		)
+		overlay_body.add_child(next)
 	project_detail_rush = _button("Finish now")
 	project_detail_rush.pressed.connect(func() -> void:
 		if not is_instance_valid(project_detail_rush):
