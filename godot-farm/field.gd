@@ -2352,7 +2352,7 @@ func _create_yard_palette(parent: Container) -> void:
 ## Building pictures can be dragged onto the map. The drop only positions a
 ## preview; the normal confirmation still controls spending.
 func _yard_picture_input(event: InputEvent, kind: String, picture: TextureRect) -> void:
-	if not palette_drag_kind.is_empty() or selected_yard_slot < 0:
+	if not palette_drag_kind.is_empty() or (selected_yard_slot < 0 and not is_instance_valid(build_tray)):
 		return
 	var pointer := -1
 	var local := Vector2.ZERO
@@ -2380,6 +2380,12 @@ func _handle_palette_drag(event: InputEvent) -> bool:
 		return palette_drag_pointer >= 0 or Time.get_ticks_msec() < palette_touch_suppress_until
 	if palette_drag_kind.is_empty():
 		return false
+	if event.is_action_pressed("ui_cancel"):
+		var was_placing := palette_drag_active
+		_clear_palette_drag()
+		if was_placing and not build_kind.is_empty():
+			_end_placement()
+		return true
 	var point := Vector2.ZERO
 	var released := false
 	if palette_drag_pointer >= 0:
@@ -2401,7 +2407,10 @@ func _handle_palette_drag(event: InputEvent) -> bool:
 	else:
 		return false
 	if not palette_drag_active and point.distance_to(palette_drag_start) > 14.0:
-		_preview_yard_choice(palette_drag_kind)
+		if is_instance_valid(build_tray):
+			_choose_tray_building(palette_drag_kind)
+		else:
+			_preview_yard_choice(palette_drag_kind)
 		palette_drag_active = not build_kind.is_empty()
 	if palette_drag_active:
 		_preview_building_at(point)
@@ -2412,7 +2421,10 @@ func _handle_palette_drag(event: InputEvent) -> bool:
 			palette_touch_suppress_until = Time.get_ticks_msec()+150
 		_clear_palette_drag()
 		if not was_active:
-			_preview_yard_choice(kind)
+			if is_instance_valid(build_tray):
+				_choose_tray_building(kind)
+			else:
+				_preview_yard_choice(kind)
 	return true
 
 ## Layout mode keeps the map open across moves and can undo each placement.
@@ -7122,6 +7134,8 @@ func _select_world_point(point_in_view: Vector2) -> void:
 				nearest = distance
 		if free_slot >= 0:
 			_select_yard_slot(free_slot,false,Vector2(point.x,point.z))
+			if career.yard_position_valid(_selected_yard_point(),0):
+				_open_build_hub()
 		elif career.open_build_slots() < Career.BUILD_SLOTS:
 			_open_yard_expansion()
 		else:
@@ -7780,6 +7794,15 @@ func _draw_building_ground_wear() -> void:
 func _open_build_hub() -> void:
 	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay) or is_instance_valid(build_tray):
 		return
+	if selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots():
+		# Keep the marked spot above the tray on narrow screens.
+		var world := _yard_world(_selected_yard_point())
+		var screen := camera.unproject_position(world)
+		var size := get_viewport().get_visible_rect().size
+		if screen.y > size.y*0.46 or screen.x < size.x*0.15 or screen.x > size.x*0.85:
+			var under: Variant = _ground_at(Vector2(size.x*0.5,size.y*0.34))
+			if under is Vector3:
+				_move_farm_focus(world-Vector3(under))
 	build_tray = Control.new()
 	build_tray.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	build_tray.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -7798,7 +7821,7 @@ func _open_build_hub() -> void:
 	var header := HBoxContainer.new()
 	column.add_child(header)
 	var title := Label.new()
-	title.text = "Build"
+	title.text = "Build here" if selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots() else "Build"
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_size_override("font_size",24)
 	title.add_theme_color_override("font_color",Color("#203829"))
@@ -7849,10 +7872,8 @@ func _open_build_hub() -> void:
 		picture.mouse_filter = Control.MOUSE_FILTER_STOP if unlocked else Control.MOUSE_FILTER_IGNORE
 		if unlocked:
 			picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-			picture.gui_input.connect(func(event: InputEvent) -> void:
-				if (event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed) or (event is InputEventScreenTouch and not event.pressed):
-					_choose_tray_building(str(kind))
-			)
+			picture.tooltip_text = "Tap or drag onto the farm"
+			picture.gui_input.connect(_yard_picture_input.bind(str(kind),picture))
 		card.add_child(picture)
 		var plan := _starter_build_plan(kind)
 		var cost := career.building_quote(kind,plan.modules)
@@ -7864,7 +7885,10 @@ func _open_build_hub() -> void:
 			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		choice.pressed.connect(_choose_tray_building.bind(str(kind)))
 		card.add_child(choice)
-		var effect := _catalog_label({"workshop":"Make products","irrigation":"Water plots","harvest":"Harvest plots","silo":"Boost crop sales"}[kind])
+		var effect_text: String = {"workshop":"Make products","irrigation":"Water plots","harvest":"Harvest plots","silo":"Boost crop sales"}[kind]
+		if selected_yard_slot >= 0 and career.yard_link_neighbor(kind,_selected_yard_point()) >= 0:
+			effect_text += " · Link"
+		var effect := _catalog_label(effect_text)
 		effect.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		card.add_child(effect)
 		if unlocked and (first == null or kind == recommended):
@@ -7873,7 +7897,7 @@ func _open_build_hub() -> void:
 	if free < 0:
 		column.add_child(_catalog_label("Yard full · Open Plans & tools to expand or manage buildings."))
 	else:
-		column.add_child(_catalog_label("Choose a building to position it. Design and rotate before placing."))
+		column.add_child(_catalog_label("Tap or drag a building to the marked spot." if selected_yard_slot >= 0 else "Tap or drag a building to position it."))
 	if first != null:
 		first.grab_focus()
 
@@ -14574,6 +14598,9 @@ func _pan_camera_with_stick(stick: Vector2, delta: float) -> void:
 
 func _input(event: InputEvent) -> void:
 	if is_instance_valid(build_tray):
+		if _handle_palette_drag(event):
+			get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("ui_cancel"):
 			_close_build_tray()
 			get_viewport().set_input_as_handled()
