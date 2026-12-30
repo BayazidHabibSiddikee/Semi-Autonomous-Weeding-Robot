@@ -5998,7 +5998,7 @@ func _update_hud(note: String = "") -> void:
 			var goal := _next_farm_goal()
 			var labels := {"level":"Level up","market":"Market","build":"Manage yard","workshop":"Design workshop",
 				"blend":"Make product","seeds":"Choose seeds","rover":"Rover studio","project":"View workshop","field":"Find farm work","batches":"Product batches"}
-			lesson_button.text = str(labels.get(str(goal.action),"Next goal"))
+			lesson_button.text = str(goal.button) if str(goal.action) in ["construct","land"] else str(labels.get(str(goal.action),"Next goal"))
 			lesson_button.tooltip_text = str(goal.detail)
 		# On phones, expose only the next meaningful career destination. Routine
 		# plot work stays on the main action, and the map stays visible.
@@ -6006,11 +6006,11 @@ func _update_hud(note: String = "") -> void:
 			var destination := _next_farm_goal()
 			var action_id := str(destination.action)
 			# Level up is already the main action; rewards are collected from Goals.
-			var useful := not level_ready and not reward_ready and (_offer_first_blend() or needs_shortcut or action_id in ["workshop","blend","rover","project","batches"])
+			var useful := not level_ready and not reward_ready and (_offer_first_blend() or needs_shortcut or action_id in ["workshop","blend","rover","project","batches","construct","land"])
 			lesson_button.visible = useful and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not driving and not farm_working and not layout_editing and not overview_active and pending_hint.is_empty()
 			if lesson_button.visible and not level_ready and not reward_ready and not show_lesson and not _offer_first_blend():
 				var short_labels := {"workshop":"Workshop","blend":"Product","rover":"Rover","project":"Project","batches":"Batches"}
-				lesson_button.text = str(short_labels.get(action_id,"Next"))
+				lesson_button.text = str(destination.button) if action_id in ["construct","land"] else str(short_labels.get(action_id,"Next"))
 	if show_lesson and career.lesson_step >= 6:
 		workshop.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	else:
@@ -11827,6 +11827,13 @@ func _fill_progress_options() -> void:
 	overlay_body.add_child(back)
 
 ## One suggested action at a time, based on the player's actual farm.
+## The next unlocked building gives the farm a visible expansion path.
+func _next_expansion_kind() -> String:
+	for kind in ["workshop","irrigation","harvest","silo"]:
+		if career.level() >= int(Career.BUILDINGS[kind].level) and not career.has_building(kind) and not _building_in_progress(kind):
+			return str(kind)
+	return ""
+
 func _next_farm_goal() -> Dictionary:
 	if career.can_level_up():
 		return {"action":"level","button":"Level up","detail":"Your sales qualify for the next farm level."}
@@ -11854,6 +11861,18 @@ func _next_farm_goal() -> Dictionary:
 		return {"action":"rover","button":"Design a rover","detail":"Build and test a rover to automate farm work."}
 	if career.crates > 0:
 		return {"action":"market","button":"Open market","detail":"Sell stored crops to progress toward the next level."}
+	var expansion := _next_expansion_kind()
+	if not expansion.is_empty():
+		var spec: Dictionary = Career.BUILDINGS[expansion]
+		if career.coins < int(spec.cost):
+			return {"action":"field","button":"Find farm work","detail":"Earn %d more coins for a %s." % [int(spec.cost)-career.coins,str(spec.name)]}
+		if _first_free_build_slot() < 0:
+			return {"action":"build","button":"Manage yard","detail":"Make room for a %s in the yard." % str(spec.name)}
+		if career.builders_available() > 0:
+			return {"action":"construct","button":"Build %s" % str(spec.name),"detail":str(spec.effect)}
+	var land := _next_locked()
+	if land >= 0 and career.sales > 0 and career.level() >= int(Career.PLOT_LEVELS[land]) and career.coins >= int(Career.PLOT_COSTS[land]):
+		return {"action":"land","button":"Expand land","detail":"Preview plot %d for %d coins." % [land+1,int(Career.PLOT_COSTS[land])]}
 	if career.level() < Career.LEVEL_SALES.size():
 		return {"action":"field","button":"Return to field","detail":"Grow more crops toward the next level."}
 	return {"action":"build","button":"Open build choices","detail":"Expand your farm and refine your buildings."}
@@ -11863,6 +11882,22 @@ func _go_to_farm_goal(action_id: String) -> void:
 		"level": _level_up()
 		"market": _open_market()
 		"build": _open_build_hub()
+		"construct":
+			var kind := _next_expansion_kind()
+			var slot := _first_free_build_slot()
+			if kind.is_empty() or slot < 0:
+				_open_build_hub()
+				return
+			var point: Vector2 = career.available_yard_position(career.yard_center(slot),0)
+			if career.yard_position_valid(point,0):
+				_start_placement(kind,false,-1,slot,_starter_build_plan(kind),point,true,false)
+			else:
+				_open_yard_expansion()
+		"land":
+			var slot := _next_locked()
+			if slot >= 0:
+				_select_plot(slot)
+				_refresh()
 		"workshop":
 			var slot := _first_free_build_slot()
 			if slot >= 0:
