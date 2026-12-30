@@ -408,6 +408,7 @@ var axle_frame_choice := -1
 var axle_wheel_choice := -1
 var quick_customizing := false
 var quick_swap_mode := false
+var quick_duplicate_mode := false
 var swap_preview_index := -1
 var swap_preview_choice := -1
 var quick_extra_tools := false
@@ -13507,6 +13508,7 @@ func _open_workshop(show_landing: bool = true, start_hand_build: bool = false) -
 	quick_builder = true
 	quick_customizing = false
 	quick_swap_mode = false
+	quick_duplicate_mode = false
 	swap_preview_index = -1
 	swap_preview_choice = -1
 	quick_extra_tools = false
@@ -16902,6 +16904,9 @@ func _open_selected_rover_behavior() -> void:
 	_fill_workshop()
 
 func _fill_quick_customize() -> void:
+	if quick_duplicate_mode:
+		_fill_duplicate_rover_part()
+		return
 	if quick_swap_mode:
 		_fill_swap_controls()
 		return
@@ -17222,6 +17227,23 @@ func _fill_swap_controls() -> void:
 		_fill_workshop()
 	)
 	workshop_controls.add_child(next)
+	var duplicate := _button("Add another %s" % str(Career.PARTS[category][int(part.choice)].name))
+	duplicate.disabled = career.snap_slots(category,int(part.choice)).is_empty()
+	duplicate.tooltip_text = "Choose a free socket and review the cost before attaching."
+	duplicate.pressed.connect(func() -> void:
+		part_category = category
+		part_choice = int(part.choice)
+		guided_index = 0
+		quick_swap_mode = false
+		quick_remove_mode = false
+		quick_move_mode = false
+		swap_preview_index = -1
+		swap_preview_choice = -1
+		quick_duplicate_mode = true
+		quick_notice = ""
+		_fill_workshop()
+	)
+	workshop_controls.add_child(duplicate)
 	var choices := GridContainer.new()
 	choices.columns = mini(3,Career.PARTS[category].size())
 	choices.add_theme_constant_override("h_separation",6)
@@ -17293,6 +17315,52 @@ func _fill_swap_controls() -> void:
 		_fill_workshop()
 	)
 	workshop_controls.add_child(done)
+
+## Copy a fitted part onto a free socket using the normal placement rules.
+func _fill_duplicate_rover_part() -> void:
+	guided_slots = career.snap_slots(part_category,part_choice)
+	guided_index = clampi(guided_index,0,maxi(0,guided_slots.size()-1))
+	_refresh_model_preview()
+	var spec: Dictionary = Career.PARTS[part_category][part_choice]
+	workshop_controls.add_child(_catalog_label("Add another %s" % spec.name))
+	workshop_controls.add_child(_catalog_label("Tap a green socket on the model. Gold is the selected position." if not guided_slots.is_empty() else "No free socket fits this part."))
+	var quote := _guided_attachment_quote(guided_index)
+	if not quote.is_empty():
+		var slot: Vector2i = guided_slots[guided_index]
+		var slots: Array = [slot]
+		if bool(quote.paired):
+			var pair: Dictionary = career.wheel_pair_quote(part_choice,slot)
+			slots = pair.slots
+		var proposed: Array = career.assembly.duplicate(true)
+		for socket in slots:
+			proposed.append({"category":part_category,"choice":part_choice,"x":socket.x,"z":socket.y})
+		var profile: Dictionary = career.rover_profile(proposed,career.controller)
+		workshop_controls.add_child(_catalog_label("After attachment · %.0f kg / %.0f kg capacity" % [float(profile.mass),float(profile.capacity)]))
+		if bool(profile.overloaded) or not bool(profile.stable):
+			workshop_controls.add_child(_catalog_label("This position may overload or unbalance the rover. Try another socket."))
+	var attach := _button(("Attach wheels · %d coins" if bool(quote.get("paired",false)) else "Attach part · %d coins") % int(quote.get("cost",0)))
+	attach.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	attach.disabled = quote.is_empty() or career.coins < int(quote.get("cost",0))
+	attach.pressed.connect(func() -> void:
+		quick_duplicate_mode = false
+		quick_swap_mode = true
+		_attach_guided_part(guided_index)
+	)
+	workshop_controls.add_child(attach)
+	if guided_slots.size() > 1:
+		var next := _button("Next socket")
+		next.pressed.connect(func() -> void:
+			guided_index = (guided_index+1)%guided_slots.size()
+			_fill_workshop()
+		)
+		workshop_controls.add_child(next)
+	var cancel := _button("Cancel")
+	cancel.pressed.connect(func() -> void:
+		quick_duplicate_mode = false
+		quick_swap_mode = true
+		_fill_workshop()
+	)
+	workshop_controls.add_child(cancel)
 
 func _fill_move_controls() -> void:
 	guided_slots.clear()
