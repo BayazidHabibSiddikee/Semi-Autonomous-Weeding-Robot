@@ -1264,6 +1264,25 @@ func blend_quote(mix: Array, pack: String = "standard", process: String = "fresh
 	return {"units":units,"fee":fee,"gross":gross,"demand":demand,"available":available,"sale":sale,"extra_value":extra,"route_discount":route_discount,
 		"pack_discount":pack_discount,"drying_fee":drying_fee,"seconds":blend_production_seconds(units,process,station),"workshop_slot":station}
 
+## Compare recipes with the same batch size and finish. Extra value accounts
+## for the crops' raw sale value, so expensive ingredients are not free profit.
+func best_blend_adjustment(units: int, pack: String, process: String, workshop_slot: int = -1) -> Dictionary:
+	if units < 2 or units > MAX_BLEND_UNITS or CROP_NAMES.size() != 3:
+		return {}
+	var best: Dictionary = {}
+	for a in range(4):
+		for b in range(4):
+			var c := units - a - b
+			if c < 0 or c > 3:
+				continue
+			var mix := [a,b,c]
+			var quote := blend_quote(mix,pack,process,workshop_slot)
+			if quote.is_empty() or not bool(quote.available) or int(quote.fee) > coins:
+				continue
+			if best.is_empty() or int(quote.extra_value) > int(best.quote.extra_value):
+				best = {"mix":mix,"quote":quote}
+	return best
+
 ## Recipes are reusable designs; saving one never consumes crops or coins.
 func clean_blend_label(value: Variant) -> String:
 	if value is String:

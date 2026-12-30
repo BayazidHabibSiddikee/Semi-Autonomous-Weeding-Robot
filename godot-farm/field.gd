@@ -4626,6 +4626,7 @@ func _fill_simple_product() -> void:
 	if blend_quick_finish_open:
 		_add_quick_blend_finish()
 	var quote: Dictionary = _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process)
+	_add_product_market_preview(quote)
 	if not is_instance_valid(blend_footer):
 		return
 	var limit := _blend_batch_limit(blend_draft_mix,blend_draft_pack,blend_draft_process)
@@ -4672,12 +4673,41 @@ func _fill_simple_product() -> void:
 		if buyer_match:
 			sale = int(career.blend_delivery_quote(quote,blend_run_count).net)
 		blend_footer.add_child(_catalog_label("%s ~%d coins · %ds per batch" % ["Buyer delivery" if buyer_match else "Sale",sale,int(quote.seconds)]))
-		if not buyer_match:
-			var gain := int(quote.extra_value)*blend_run_count
-			blend_footer.add_child(_catalog_label("%s%d coins vs selling the crops raw" % ["+" if gain >= 0 else "−",absi(gain)]))
 		make.text = "Make %s · %d coins" % ["product" if blend_run_count == 1 else "%d batches" % blend_run_count,int(quote.fee)*blend_run_count]
 		make.pressed.connect(_make_blend)
 	blend_footer.add_child(make)
+
+## Show what today's market rewards while the player edits the product.
+## Suggestions preserve batch size, processing and packaging until tapped.
+func _add_product_market_preview(quote: Dictionary) -> void:
+	var demand := career.blend_demand(blend_draft_mix,blend_draft_process)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
+	overlay_body.add_child(panel)
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation",4)
+	panel.add_child(stack)
+	var headline := _catalog_label("Today's market · %s preferred" % Career.CROP_NAMES[int(demand.crop)])
+	headline.add_theme_color_override("font_color",Color("#284834"))
+	stack.add_child(headline)
+	stack.add_child(_catalog_label("Buyers prefer %s processing." % ("milling" if demand.process == "dried" else "fresh blends")))
+	if quote.is_empty():
+		return
+	var gain := int(quote.extra_value)
+	stack.add_child(_catalog_label("%s%d coins per batch vs selling raw · %d%% demand bonus" % ["+" if gain >= 0 else "−",absi(gain),int(demand.bonus)]))
+	var alternative := career.best_blend_adjustment(int(quote.units),blend_draft_pack,blend_draft_process,blend_workshop_slot)
+	if alternative.is_empty() or int(alternative.quote.extra_value) <= gain:
+		return
+	var improvement := int(alternative.quote.extra_value)-gain
+	var adjust := _button("Try a better mix · +%d coins" % improvement)
+	adjust.tooltip_text = "Use available crops to improve value at the same batch size and finish."
+	adjust.pressed.connect(func() -> void:
+		blend_draft_mix = alternative.mix.duplicate()
+		_update_blend_auto_name()
+		blend_notice = ""
+		_refresh_blend_draft()
+	)
+	stack.add_child(adjust)
 
 ## Each workshop has its own level, fittings and nearby silo connection.
 func _add_production_workshop_picker() -> void:
