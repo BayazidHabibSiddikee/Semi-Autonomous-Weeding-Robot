@@ -10606,7 +10606,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
 	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	picture.custom_minimum_size = Vector2(112,84)
+	picture.custom_minimum_size = Vector2(76,58) if not tray_design_open else Vector2(112,84)
 	picture.mouse_filter = Control.MOUSE_FILTER_STOP
 	picture.gui_input.connect(_yard_picture_input.bind(kind,picture,content))
 	preview.add_child(picture)
@@ -10617,7 +10617,9 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	building_title.add_theme_font_size_override("font_size",21)
 	building_title.add_theme_color_override("font_color",Color("#203829"))
 	info.add_child(building_title)
-	var effect := career.building_design_impact(kind,plan.modules)
+	var effect := career.building_design_impact(kind,plan.modules) if tray_design_open else str(spec.effect)
+	if not tray_design_open and not plan.modules.is_empty():
+		effect += " · %d fitting(s)" % plan.modules.size()
 	var description := _catalog_label(effect)
 	description.add_theme_font_size_override("font_size",16)
 	info.add_child(description)
@@ -10645,22 +10647,22 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 			_fill_mobile_build_choices.call_deferred(content)
 		)
 		position_row.add_child(suggest)
-	# Offer a useful fitted design directly on the placement card. Players can
-	# still choose individual parts in Customize.
+	# Offer one reversible upgrade here; keep the full parts editor in Customize.
 	if not tray_design_open:
-		var setups := HBoxContainer.new()
-		setups.add_theme_constant_override("separation",6)
-		content.add_child(setups)
-		for setup in _building_setups(kind).slice(0,2):
-			var parts: Array = setup.parts
-			var option := _button("%s · %d" % [str(setup.name),career.building_quote(kind,parts)])
-			_compact_button(option)
-			option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			option.tooltip_text = career.building_design_impact(kind,parts)
-			if _same_build_fittings(tray_fittings,parts):
-				option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
-			option.pressed.connect(_apply_tray_setup.bind(kind,parts,content))
-			setups.add_child(option)
+		var suggested: Array = _building_setups(kind)[1].parts
+		if not suggested.is_empty():
+			var fitting := str(suggested[0])
+			var part: Dictionary = Career.BUILD_MODULES[kind][fitting]
+			if tray_fittings.is_empty() or _same_build_fittings(tray_fittings,[fitting]):
+				var fitted := not tray_fittings.is_empty()
+				var option := _button("Remove %s" % str(part.name) if fitted else "Add %s · +%d" % [str(part.name),int(part.cost)])
+				_compact_button(option)
+				option.tooltip_text = str(part.effect)
+				option.pressed.connect(_apply_tray_setup.bind(kind,[] if fitted else [fitting],content))
+				content.add_child(option)
+				var benefit := _catalog_label(str(part.effect))
+				benefit.add_theme_font_size_override("font_size",14)
+				content.add_child(benefit)
 	if tray_design_open:
 		# Start with a useful configuration, then let players change individual parts.
 		var presets := HBoxContainer.new()

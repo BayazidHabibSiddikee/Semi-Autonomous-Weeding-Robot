@@ -36,8 +36,8 @@ const BUILD_MODULES := {
 		"solar":{"name":"Solar panel","cost":25,"effect":"Reduce upkeep by 8%, at least 1 coin."}},
 	"workshop": {
 		"solar":{"name":"Solar panel","cost":25,"effect":"Reduce upkeep by 8%, at least 1 coin."},
-		"mixer":{"name":"Powered mixer","cost":40,"effect":"Cut production time by 25%. One mixer bonus per farm."},
-		"packer":{"name":"Packing bench","cost":35,"effect":"Save 2 coins on branded packaging. One bench bonus per farm."}}
+		"mixer":{"name":"Powered mixer","cost":40,"effect":"Cut this workshop's production time by 25%."},
+		"packer":{"name":"Packing bench","cost":35,"effect":"Save 2 coins on branded batches in this workshop."}}
 }
 const BUILD_SLOTS := 8
 const LOGISTICS_DISTANCE := 3.1
@@ -2564,9 +2564,9 @@ func building_design_impact(kind: String, modules: Array) -> String:
 		elif "solar" in modules:
 			effects.append("No further upkeep saving today.")
 	if "mixer" in modules:
-		effects.append("25% less production time." if module_count(["mixer"]) == 0 else "Mixer bonus already active.")
+		effects.append("25% less production time in this workshop.")
 	if "packer" in modules:
-		effects.append("Save 2 coins on branded packaging." if module_count(["packer"]) == 0 else "Packing bonus already active.")
+		effects.append("Save 2 coins per branded batch here.")
 	return " ".join(effects)
 
 func clean_building_name(value: Variant) -> String:
