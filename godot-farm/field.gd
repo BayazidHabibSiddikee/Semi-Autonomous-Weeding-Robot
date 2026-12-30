@@ -8788,6 +8788,19 @@ func _starter_build_plan(kind: String) -> Dictionary:
 			break
 	return {"kind":kind,"modules":modules,"paint":"original","rotation":0}
 
+## Offer concrete, priced starting designs. Individual fittings remain editable.
+func _placement_build_presets(kind: String) -> Array[Dictionary]:
+	var presets: Array[Dictionary] = [{"name":"Basic","modules":[]}]
+	var roles := {"solar":"Efficient","tank":"Yield","conveyor":"Yield","sorter":"Sorting",
+		"dryer":"Drying","mixer":"Fast batches","packer":"Packaging"}
+	var all_parts: Array = []
+	for module in Career.BUILD_MODULES[kind]:
+		all_parts.append(str(module))
+		presets.append({"name":str(roles.get(module,Career.BUILD_MODULES[kind][module].name)),"modules":[str(module)]})
+	if all_parts.size() > 1 and all_parts.size() <= career.build_module_limit(kind):
+		presets.append({"name":"Full setup","modules":all_parts})
+	return presets
+
 ## Start with one useful building. The full catalog and yard tools are one tap away.
 func _fill_build_choices() -> void:
 	if career.level() < 2:
@@ -10373,30 +10386,28 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 				type_button.tooltip_text = "Switch building type and reset fittings"
 				type_button.pressed.connect(_change_placement_kind.bind(str(other)))
 				types.add_child(type_button)
-		var quick_row := HBoxContainer.new()
+		parts_section.add_child(_catalog_label("Design presets · or choose individual fittings below"))
+		var quick_row := HFlowContainer.new()
 		quick_row.add_theme_constant_override("separation",6)
 		parts_section.add_child(quick_row)
-		var suggested: Array = _starter_build_plan(kind).modules
-		for recipe in [{"name":"Basic shell","modules":[]},{"name":"Suggested design","modules":suggested}]:
+		for recipe in _placement_build_presets(kind):
 			var parts: Array = recipe.modules
-			if parts.is_empty() and str(recipe.name) == "Suggested design":
-				continue
 			var cost := career.building_quote(kind,parts)
-			var label := "Basic shell" if parts.is_empty() else str(Career.BUILD_MODULES[kind][parts[0]].name)
-			var choice := _button("%s · %d" % [label,cost])
-			_compact_button(choice)
-			choice.tooltip_text = "Total cost: %d coins" % cost
+			var choice := _button("%s · %d" % [recipe.name,cost])
+			var tip := "Total cost: %d coins%s" % [cost," · Save %d more to place" % (cost-career.coins) if cost > career.coins else ""]
+			for part in parts:
+				tip += "\n" + str(Career.BUILD_MODULES[kind][part].effect)
+			choice.tooltip_text = tip
 			choice.toggle_mode = true
-			choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			choice.add_theme_stylebox_override("pressed",_style(Color("#edc45e"),12))
 			choice.add_theme_color_override("font_pressed_color",Color("#203829"))
-			if not parts.is_empty():
-				choice.tooltip_text = str(Career.BUILD_MODULES[kind][parts[0]].effect)
+			_compact_button(choice)
 			quick_row.add_child(choice)
 			placement_recipes.append({"parts":parts.duplicate()})
 			placement_recipe_buttons.append(choice)
 			choice.pressed.connect(func() -> void:
 				placement_mount_editing = false
+				placement_mount = 0
 				build_parts = parts.duplicate()
 				_sync_placement_parts()
 			)
@@ -10558,7 +10569,12 @@ func _sync_placement_parts() -> void:
 		var effects: Array[String] = []
 		for module in build_parts:
 			effects.append(str(Career.BUILD_MODULES[build_kind][module].effect))
-		placement_summary.text = " ".join(effects) if not effects.is_empty() else ""
+		var matches_preset := false
+		for preset in placement_recipes:
+			if preset.parts == build_parts:
+				matches_preset = true
+				break
+		placement_summary.text = (("Custom design · " if not matches_preset else "") + " ".join(effects)) if not effects.is_empty() else ""
 		placement_summary.visible = not effects.is_empty()
 	if is_instance_valid(placement_swap_button):
 		placement_swap_button.visible = build_parts.size() > 1

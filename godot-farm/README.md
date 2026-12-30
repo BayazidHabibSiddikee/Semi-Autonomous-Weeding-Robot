@@ -51,7 +51,9 @@ select a structure to preview it in an available spot.
 Tap a marked empty yard pad to choose a building from the picture palette.
 Tap a building picture to preview placement, or choose **Design here** to
 create a custom building at that spot. Pick its type and fittings while watching
-the model update. Color, rotation and presets are under **Presets, color & rotation**.
+the model update. In **Design → Parts**, pick a priced preset or combine
+individual fittings. Use **Look** for paint and a saved design name, and
+**Type** to change the building. Rotate from the placement bar.
 Place the design directly or save it to reuse later.
 Select a price button to build water, harvest, products or storage on the
 selected spot. Tap the picture to preview and customize before spending, or
