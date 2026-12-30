@@ -12284,23 +12284,32 @@ func _select_placement_section(index: int) -> void:
 ## Offer two immediate configurations while the model remains on the map.
 ## The full design drawer still handles individual fittings and paint.
 func _build_quick_setups(parent: Container, kind: String) -> void:
+	# Keep the map visible while offering every fitting as a ready starting point.
+	var scroller := ScrollContainer.new()
+	scroller.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroller.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	parent.add_child(scroller)
 	build_quick_row = HBoxContainer.new()
 	build_quick_row.add_theme_constant_override("separation",6)
-	parent.add_child(build_quick_row)
-	var fitted: Array = _starter_build_plan(kind).modules
-	if fitted.is_empty():
-		fitted = [str(Career.BUILD_MODULES[kind].keys()[0])]
-	var fitted_name := str(Career.BUILD_MODULES[kind][fitted[0]].name)
-	for option in [{"name":"Basic","parts":[]},{"name":fitted_name,"parts":fitted}]:
+	scroller.add_child(build_quick_row)
+	var options: Array = [{"name":"Basic","parts":[]}]
+	for module in Career.BUILD_MODULES[kind]:
+		options.append({"name":str(Career.BUILD_MODULES[kind][module].name),"parts":[str(module)]})
+	var all_parts: Array = Career.BUILD_MODULES[kind].keys()
+	if all_parts.size() > 1 and all_parts.size() <= career.build_module_limit(kind):
+		options.append({"name":"Full setup","parts":all_parts})
+	for option in options:
 		var parts: Array = option.parts
 		var cost: int = career.building_quote(kind,parts)
 		var choice := _button("%s · %d" % [option.name,cost])
 		_compact_button(choice)
-		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		choice.toggle_mode = true
 		choice.add_theme_stylebox_override("pressed",_style(Color("#edc45e"),12))
 		choice.add_theme_color_override("font_pressed_color",Color("#203829"))
-		choice.tooltip_text = str(Career.BUILDINGS[kind].effect) if parts.is_empty() else str(Career.BUILD_MODULES[kind][parts[0]].effect)
+		var effects: Array[String] = []
+		for part in parts:
+			effects.append(str(Career.BUILD_MODULES[kind][part].effect))
+		choice.tooltip_text = str(Career.BUILDINGS[kind].effect) if parts.is_empty() else " ".join(effects)
 		choice.pressed.connect(func() -> void:
 			if build_parts != parts:
 				_remember_placement_fittings()
@@ -12516,7 +12525,7 @@ func _fit_placement_drawer() -> void:
 func _set_placement_custom(enabled: bool) -> void:
 	placement_custom = enabled
 	if is_instance_valid(build_quick_row):
-		build_quick_row.visible = not enabled
+		(build_quick_row.get_parent() as Control).visible = not enabled
 	if not enabled:
 		placement_pad_edit = false
 	placement_drawer.visible = enabled
@@ -12799,10 +12808,10 @@ func _draw_placement() -> void:
 	elif show_details and not build_moving:
 		build_hint.text = "Drag to position · tap Place when ready."
 	elif not build_moving and not build_parts.is_empty():
-		var names: Array[String] = []
+		var effects: Array[String] = []
 		for module in build_parts:
-			names.append(str(Career.BUILD_MODULES[build_kind][module].name))
-		build_hint.text = "Tap ground or drag · Includes %s" % ", ".join(names)
+			effects.append(str(Career.BUILD_MODULES[build_kind][module].effect))
+		build_hint.text = " ".join(effects)
 	else:
 		build_hint.text = "Tap ground or drag to position."
 	if layout_quote.is_empty() and valid and build_kind in ["workshop","silo"]:
