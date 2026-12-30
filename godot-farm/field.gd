@@ -12102,9 +12102,11 @@ func _sync_placement_controls() -> void:
 	build_cancel_button.add_theme_font_size_override("font_size",24 if portrait else 16)
 	build_rotate_button.add_theme_font_size_override("font_size",24 if portrait else 16)
 	if is_instance_valid(build_repeat_button):
-		var repeat_parent: Node = build_tools_row if portrait else build_confirm_row
+		# Repeated placement is a core building action on touch as well.
+		var repeat_parent: Node = build_confirm_row
 		if build_repeat_button.get_parent() != repeat_parent:
 			build_repeat_button.reparent(repeat_parent)
+		build_repeat_button.text = "Place + next" if portrait else "Place & next"
 	if not portrait:
 		build_confirm_row.move_child(build_cancel_button,build_confirm_row.get_child_count()-1)
 
@@ -12124,8 +12126,6 @@ func _fit_placement_drawer() -> void:
 
 func _set_placement_custom(enabled: bool) -> void:
 	placement_custom = enabled
-	if is_instance_valid(build_repeat_button):
-		build_repeat_button.visible = not enabled
 	if not enabled:
 		placement_pad_edit = false
 	placement_drawer.visible = enabled
@@ -12377,7 +12377,7 @@ func _draw_placement() -> void:
 		for slot in range(career.open_build_slots()):
 			if career.slot_building(slot) < 0:
 				free_slots += 1
-		build_repeat_button.visible = yard_layout_draft.is_empty() and free_slots >= 2 and not placement_custom
+		build_repeat_button.visible = yard_layout_draft.is_empty() and free_slots >= 2
 		build_repeat_button.disabled = build_confirm.disabled or free_slots < 2 or career.coins < total*2
 		build_repeat_button.tooltip_text = "Need another free building slot." if free_slots < 2 else ("Need %d more coins for two buildings." % (total*2-career.coins) if career.coins < total*2 else "Start construction and position another copy.")
 	build_confirm.text = "Move building" if build_moving else "Place · %d coins" % total
