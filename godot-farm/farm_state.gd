@@ -1041,15 +1041,44 @@ var blend_recipes: Array = []
 var blend_lots: Array = []
 ## Recent finished product designs displayed at the workshop, independent of stock.
 var product_showcase: Array = []
+## Each workshop keeps its own recent products on its display rack.
+var workshop_displays: Dictionary = {}
 
-func remember_product(lot: Dictionary) -> void:
-	var design := {"name":str(lot.get("name","Farm blend")).strip_edges().left(24),
+func _product_design(lot: Dictionary) -> Dictionary:
+	return {"name":str(lot.get("name","Farm blend")).strip_edges().left(24),
 		"mix":clean_blend_mix(lot.get("mix",[])),"pack":"branded" if lot.get("pack","") == "branded" else "standard",
 		"label":clean_blend_label(lot.get("label","forest")),"process":clean_blend_process(lot.get("process","fresh"))}
+
+func remember_product(lot: Dictionary, workshop_slot: int = -1) -> void:
+	var design := _product_design(lot)
 	product_showcase.erase(design)
 	product_showcase.push_front(design)
 	if product_showcase.size() > 3:
 		product_showcase.resize(3)
+	if workshop_slot >= 0:
+		var key := str(workshop_slot)
+		var display: Array = workshop_displays.get(key,[]).duplicate(true)
+		display.erase(design)
+		display.push_front(design)
+		if display.size() > 3:
+			display.resize(3)
+		workshop_displays[key] = display
+
+func workshop_display(slot: int) -> Array:
+	return workshop_displays.get(str(slot),[])
+
+func workshop_job_summary(slot: int) -> Dictionary:
+	var ready := 0
+	var running := 0
+	var now := Time.get_unix_time_from_system()
+	for job in blend_jobs:
+		if int(job.get("workshop_slot",production_workshop())) != slot:
+			continue
+		if float(job.ready_at) <= now:
+			ready += int(job.count)
+		else:
+			running += int(job.count)
+	return {"ready":ready,"running":running}
 var blend_jobs: Array = []
 var blend_repeat: Dictionary = {}
 var blend_request_day := 0
@@ -1491,7 +1520,7 @@ func make_blend(title: String, mix: Array, pack: String = "standard", label: Str
 			"gross":int(quote.gross),"fee":int(quote.fee),"day":day}
 		blend_jobs.append({"lot":lot,"count":1,"ready_at":start+int(quote.seconds),"workshop_slot":station})
 		return "Production started: %s." % name_value
-	remember_product({"name":name_value,"mix":mix,"pack":pack,"label":blend_label,"process":process})
+	remember_product({"name":name_value,"mix":mix,"pack":pack,"label":blend_label,"process":process},station)
 	if sell_now:
 		var sale := settle_sale(int(quote.gross),int(quote.units))
 		coins += int(sale.net)
@@ -1526,13 +1555,16 @@ func collectible_blend_batches() -> int:
 			space -= count
 	return total
 
-func collect_ready_blends() -> String:
+func collect_ready_blends(workshop_slot: int = -1) -> String:
 	var collected := 0
 	var index := 0
 	var now := Time.get_unix_time_from_system()
 	while index < blend_jobs.size():
 		var job: Dictionary = blend_jobs[index]
 		var count := int(job.count)
+		if workshop_slot >= 0 and int(job.get("workshop_slot",production_workshop())) != workshop_slot:
+			index += 1
+			continue
 		if float(job.ready_at) <= now and blend_lots.size()+count <= MAX_BLEND_LOTS:
 			var before := blend_lots.size()
 			collect_blend(index,false)
@@ -1594,7 +1626,7 @@ func collect_blend(index: int, sell_now: bool = false) -> String:
 	if not sell_now and blend_lots.size()+count > MAX_BLEND_LOTS:
 		return "Sell a batch to free storage."
 	var lot: Dictionary = job.lot
-	remember_product(lot)
+	remember_product(lot,int(job.get("workshop_slot",production_workshop())))
 	var received := 0
 	for batch in range(count):
 		if sell_now:
@@ -1625,7 +1657,7 @@ func deliver_ready_blend(index: int) -> String:
 	var count := int(job.count)
 	if count < 1:
 		return "No batches to deliver."
-	remember_product(lot)
+	remember_product(lot,int(job.get("workshop_slot",production_workshop())))
 	var received := 0
 	for batch in range(count):
 		var quote := blend_request_sale(lot) if batch == 0 else settle_sale(int(lot.gross),int(lot.units))
@@ -3147,6 +3179,8 @@ func sell_building(kind: String, slot: int = -1) -> String:
 	if kind == "workshop" and not blend_repeat.is_empty() and int(blend_repeat.get("workshop_slot",production_workshop())) == int(buildings[index].slot):
 		return "Stop this workshop's repeat order before selling it."
 	var refund := building_refund(kind,slot)
+	if kind == "workshop":
+		workshop_displays.erase(str(int(buildings[index].slot)))
 	buildings.remove_at(index)
 	coins += refund
 	return "Building sold for %d coins." % refund
@@ -3760,6 +3794,7 @@ func save_game() -> bool:
 	data["blend_recipes"] = blend_recipes
 	data["blend_lots"] = blend_lots
 	data["product_showcase"] = product_showcase
+	data["workshop_displays"] = workshop_displays
 	data["blend_jobs"] = blend_jobs
 	data["blend_repeat"] = blend_repeat
 	data["blend_request_day"] = blend_request_day
@@ -4013,6 +4048,30 @@ func _load_game_paths(paths: Array) -> bool:
 		if product_showcase.is_empty():
 			for i in range(mini(3,blend_lots.size())-1,-1,-1):
 				remember_product(blend_lots[i])
+		workshop_displays = {}
+		var saved_displays: Variant = data.get("workshop_displays",null)
+		if saved_displays is Dictionary:
+			for building in buildings:
+				if str(building.kind) != "workshop":
+					continue
+				var key := str(int(building.slot))
+				var display: Variant = saved_displays.get(key,[])
+				if not display is Array:
+					continue
+				var designs_here: Array = []
+				for entry in display:
+					if not entry is Dictionary:
+						continue
+					var design := _product_design(entry)
+					if not str(design.name).is_empty() and not blend_quote(design.mix,str(design.pack),str(design.process)).is_empty() and not design in designs_here:
+						designs_here.append(design)
+					if designs_here.size() >= 3:
+						break
+				if not designs_here.is_empty():
+					workshop_displays[key] = designs_here
+		elif production_workshop() >= 0 and not product_showcase.is_empty():
+			# Older saves had a single farm wide rack.
+			workshop_displays[str(production_workshop())] = product_showcase.duplicate(true)
 		blend_jobs = []
 		var saved_jobs: Variant = data.get("blend_jobs",[])
 		if saved_jobs is Array:

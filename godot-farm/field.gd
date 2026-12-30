@@ -8921,7 +8921,7 @@ func _select_world_point(point_in_view: Vector2) -> void:
 	var display := _display_product_at_screen(point_in_view)
 	if not display.is_empty():
 		_select_building(int(display.slot))
-		_open_display_product(int(display.index))
+		_open_display_product(display.product)
 		return
 	if career.level() >= 2 and _first_free_build_slot() < 0 and career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
 		var expand_at := _yard_expand_sign_position()
@@ -9158,32 +9158,31 @@ func _project_tag_at_screen(screen: Vector2) -> int:
 ## The workshop queue is shared; its first completed workshop shows the badge.
 ## The front rack belongs to the first completed workshop, as in the yard model.
 func _display_product_at_screen(screen: Vector2) -> Dictionary:
-	if career.product_showcase.is_empty() or not is_instance_valid(camera):
+	if not is_instance_valid(camera):
 		return {}
+	var nearest: Dictionary = {}
+	var distance := 27.0 if portrait else 20.0
 	for item in career.buildings:
 		if str(item.kind) != "workshop" or int(item.get("days_left",0)) > 0 or int(item.get("level",0)) < 1:
 			continue
-		var model: Node3D = building_models.get(int(item.slot))
+		var slot := int(item.slot)
+		var model: Node3D = building_models.get(slot)
 		if not is_instance_valid(model):
-			return {}
-		var nearest := -1
-		var distance := 27.0 if portrait else 20.0
-		for index in range(mini(3,career.product_showcase.size())):
+			continue
+		var display: Array = career.workshop_display(slot)
+		for index in range(display.size()):
 			var world := model.to_global(Vector3(-0.24+float(index)*0.24,0.29,0.91))
 			if camera.is_position_behind(world):
 				continue
 			var d := camera.unproject_position(world).distance_to(screen)
 			if d <= distance:
-				nearest = index
+				nearest = {"slot":slot,"product":display[index]}
 				distance = d
-		return {"slot":int(item.slot),"index":nearest} if nearest >= 0 else {}
-	return {}
+	return nearest
 
 ## Inspect a product directly from its jar on the workshop rack.
-func _open_display_product(index: int) -> void:
-	if index < 0 or index >= career.product_showcase.size():
-		return
-	var product: Dictionary = career.product_showcase[index].duplicate(true)
+func _open_display_product(design: Dictionary) -> void:
+	var product := design.duplicate(true)
 	var quote: Dictionary = career.blend_quote(product.mix,str(product.pack),str(product.process),_selected_production_slot())
 	if quote.is_empty() or not _open_panel(str(product.name)):
 		return
@@ -9225,26 +9224,29 @@ func _open_display_product(index: int) -> void:
 	)
 	overlay_body.add_child(edit)
 
-func _product_badge_slot() -> int:
-	if _ready_blend_orders() <= 0:
-		return -1
-	for item in career.buildings:
-		if str(item.kind) == "workshop" and int(item.get("days_left",0)) == 0 and int(item.get("level",0)) > 0:
-			return int(item.slot)
-	return -1
-
 func _product_badge_at_screen(screen: Vector2) -> int:
-	var slot := _product_badge_slot()
-	if slot < 0 or not is_instance_valid(camera):
+	if not is_instance_valid(camera):
 		return -1
-	var world := _yard_world(career.building_position(slot))+Vector3.UP*PRODUCT_BADGE_HEIGHT
-	if camera.is_position_behind(world):
-		return -1
-	var center := camera.unproject_position(world)
-	var edge := camera.unproject_position(world+camera.global_basis.x*0.30)
-	var radius := clampf(center.distance_to(edge),18.0,36.0)
-	var caption := camera.unproject_position(world+Vector3.UP*0.50)
-	return slot if center.distance_to(screen) <= radius or caption.distance_to(screen) <= radius*0.7 else -1
+	var nearest := -1
+	var best_distance := INF
+	for item in career.buildings:
+		if str(item.kind) != "workshop" or int(item.get("days_left",0)) > 0 or int(item.get("level",0)) < 1:
+			continue
+		var slot := int(item.slot)
+		if int(career.workshop_job_summary(slot).ready) <= 0:
+			continue
+		var world := _yard_world(career.building_position(slot))+Vector3.UP*PRODUCT_BADGE_HEIGHT
+		if camera.is_position_behind(world):
+			continue
+		var center := camera.unproject_position(world)
+		var edge := camera.unproject_position(world+camera.global_basis.x*0.30)
+		var radius := clampf(center.distance_to(edge),18.0,36.0)
+		var caption := camera.unproject_position(world+Vector3.UP*0.50)
+		var distance := minf(center.distance_to(screen),caption.distance_to(screen))
+		if distance <= radius and distance < best_distance:
+			nearest = slot
+			best_distance = distance
+	return nearest
 
 ## Only the first completed building of each type offers the shared field job.
 func _building_task_slot(kind: String) -> int:
@@ -9346,10 +9348,10 @@ func _run_building_field_task(slot: int) -> void:
 ## on the selected workshop, including buyer deliveries.
 func _collect_world_products(slot: int) -> void:
 	_select_building(slot)
-	if career.collectible_blend_batches() <= 0:
+	var note: String = career.collect_ready_blends(slot)
+	if note == "No ready batches fit in storage.":
 		_open_workshop_batches()
 		return
-	var note: String = career.collect_ready_blends()
 	career.save_game()
 	_feedback_burst(_yard_world(career.building_position(slot)),"ready","Collected")
 	_refresh(note)
@@ -9868,7 +9870,7 @@ func _draw_buildings() -> void:
 	yard_apron_rear.visible = not yard_apron_extension.visible
 	var ready := _ready_blend_orders()
 	construction_stage_key = _construction_stages()
-	var key := JSON.stringify(career.buildings) + str(career.level()) + str(career.yard_expansions) + JSON.stringify(career.yard_paths) + str(career.yard_decor) + JSON.stringify(career.product_showcase) + JSON.stringify(career.blend_jobs) + str(ready) + construction_stage_key
+	var key := JSON.stringify(career.buildings) + str(career.level()) + str(career.yard_expansions) + JSON.stringify(career.yard_paths) + str(career.yard_decor) + JSON.stringify(career.workshop_displays) + JSON.stringify(career.blend_jobs) + str(ready) + construction_stage_key
 	key += str(career.plots.has("planted")) + str(career.plots.has("ripe"))
 	if key == building_key:
 		return
@@ -9915,8 +9917,6 @@ func _draw_buildings() -> void:
 			expand_sign.outline_modulate = Color("#34432d")
 			expand_sign.position = _yard_expand_sign_position()
 			yard_markers_root.add_child(expand_sign)
-	var displayed_products := false
-	var displayed_production := false
 	for item in career.buildings:
 		var days_left := int(item.get("days_left",0))
 		var current := int(item.get("level",0))
@@ -9936,9 +9936,8 @@ func _draw_buildings() -> void:
 			if days_left > 0:
 				_add_build_fittings(model,item)
 				model.add_child(Buildings.scaffold(career.project_stage(item),true))
-		if str(item.kind) == "workshop" and days_left == 0 and not displayed_products and not career.product_showcase.is_empty():
-			Buildings.add_product_display(model,career.product_showcase,Career.BLEND_LABELS)
-			displayed_products = true
+		if str(item.kind) == "workshop" and days_left == 0:
+			Buildings.add_product_display(model,career.workshop_display(int(item.slot)),Career.BLEND_LABELS)
 		model.position = _yard_world(career.building_position(int(item.slot)))
 		model.rotation.y = float(item.rotation) * PI/2.0
 		_contact_shadow(model,Vector3(0,-0.045,0),Vector2(1.4,1.25))
@@ -9991,11 +9990,11 @@ func _draw_buildings() -> void:
 			task_label.outline_size = 6
 			task_label.position = task_badge.position+Vector3.UP*0.50
 			building_root.add_child(task_label)
-		if str(item.kind) == "workshop" and not displayed_production and not career.blend_jobs.is_empty():
-			displayed_production = true
-			if ready < career.blend_jobs.size():
+		if str(item.kind) == "workshop":
+			var jobs: Dictionary = career.workshop_job_summary(int(item.slot))
+			if int(jobs.running) > 0:
 				production_rotors.append(Buildings.add_production_vent(model))
-			if ready > 0:
+			if int(jobs.ready) > 0:
 				var badge := Sprite3D.new()
 				badge.texture = TASK_PRODUCT
 				badge.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -10014,7 +10013,7 @@ func _draw_buildings() -> void:
 				caption.outline_size = 5
 				caption.position = badge.position+Vector3.UP*0.50
 				building_root.add_child(caption)
-			else:
+			elif int(jobs.running) > 0:
 				var status := Label3D.new()
 				status.text = "Producing"
 				status.font_size = 30
