@@ -183,7 +183,8 @@ var crop_ripe_meshes: Array[ArrayMesh] = []
 var crop_maturing_meshes: Array[ArrayMesh] = []
 var hud := CanvasLayer.new()
 var plot_quick_button: Button
-var harvest_guide_label: Label3D
+var harvest_guide_label: Sprite3D
+var guide_badge_texture: ImageTexture
 var plot_quick_requested := false
 var plot_quick_batch := false
 var manual_plot_selection := false
@@ -1187,9 +1188,9 @@ func _footpath(points: Array, half_width: float, mat: Material, seed_value: int)
 					tool.set_uv(Vector2(p.x,p.z)*0.65)
 					tool.set_uv2(Vector2(sides[v],(float(segment)+times[v]/float(steps))/float(points.size()-1)))
 					tool.add_vertex(p)
-			if i > 0 and random.randf() < 0.65:
+			if i > 0 and random.randf() < 0.35:
 				var pos := center + side * width * random.randf_range(0.76,1.25) * (-1.0 if random.randf() < 0.5 else 1.0)
-				var size := random.randf_range(0.018,0.045)
+				var size := random.randf_range(0.012,0.029)
 				var basis := Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3(size,size*0.42,size*0.8))
 				stones.append(Transform3D(basis,pos))
 			previous = row
@@ -1203,7 +1204,7 @@ func _footpath(points: Array, half_width: float, mat: Material, seed_value: int)
 	pebble.height = 2.0
 	pebble.radial_segments = 6
 	pebble.rings = 3
-	pebble.material = Models.material(Color("#a59a83"),0.98)
+	pebble.material = Models.material(Color("#827660"),0.98)
 	_instances(pebble,stones,null,false)
 
 func _footpath_side(points: Array, index: int) -> Vector3:
@@ -2342,20 +2343,45 @@ func _add_harvest_guide(at: Vector3, state: String) -> void:
 	for side in [-1,1]:
 		Models.box(plot_selection_root,Vector3(2.65,0.035,0.065),at+Vector3(0,0.055,side*1.30),rim)
 		Models.box(plot_selection_root,Vector3(0.065,0.035,2.60),at+Vector3(side*1.32,0.055,0),rim)
-	var label := Label3D.new()
+	var label := Sprite3D.new()
 	var plot := _first_harvest_plot()
-	label.text = "Plant · %d coins" % career.seed_cost(plot) if state == "empty" and plot >= 0 else {"planted":"Water","ripe":"Harvest"}.get(state,"")
-	label.font_size = 32
-	label.pixel_size = 0.008
-	label.outline_size = 7
+	if state == "empty" and plot >= 0:
+		label.texture = load("res://assets/crop-%s.png" % ["tomato","beans","rice"][career.crop_for_plot(plot)]) as Texture2D
+	else:
+		label.texture = TASK_WATER if state == "planted" else TASK_HARVEST
+	label.pixel_size = 0.56 / maxf(1.0,float(label.texture.get_width()))
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	label.modulate = Color("#ffe29a")
-	label.outline_modulate = Color("#33432d")
+	label.shaded = false
+	label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	label.render_priority = 2
 	label.position = at + Vector3.UP*0.68
 	plot_selection_root.add_child(label)
+	var backing := Sprite3D.new()
+	backing.texture = _guide_badge_texture()
+	backing.pixel_size = 0.78 / 96.0
+	backing.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	backing.shaded = false
+	backing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	backing.render_priority = 1
+	label.add_child(backing)
 	harvest_guide_label = label
 
-## The guide sign is an action, including its displayed seed price.
+## Cache the small map badge so changing plots does not allocate textures.
+func _guide_badge_texture() -> ImageTexture:
+	if guide_badge_texture != null:
+		return guide_badge_texture
+	var image := Image.create(96,96,false,Image.FORMAT_RGBA8)
+	for y in range(96):
+		for x in range(96):
+			var radius := Vector2(float(x)-47.5,float(y)-47.5).length()
+			var alpha := 1.0 - smoothstep(45.5,47.5,radius)
+			var tint := Color("#edc45e") if radius > 39.0 else Color("#294331")
+			tint.a = alpha
+			image.set_pixel(x,y,tint)
+	guide_badge_texture = ImageTexture.create_from_image(image)
+	return guide_badge_texture
+
+## The guide badge selects the action shown in the farm card.
 func _harvest_guide_at_screen(screen: Vector2) -> int:
 	if selected_yard_slot >= 0 or selected_building_slot >= 0 or plot_group_mode or not is_instance_valid(camera):
 		return -1
