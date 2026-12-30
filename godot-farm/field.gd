@@ -410,7 +410,6 @@ var blend_options_open := false
 var blend_customize_open := false
 var blend_quick_finish_open := false
 var blend_mix_open := false
-var blend_quick_mix_open := false
 var blend_design_open := false
 var blend_choices_open := false
 var blend_run_options_open := false
@@ -3426,7 +3425,6 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 	blend_customize_open = false
 	blend_quick_finish_open = false
 	blend_mix_open = false
-	blend_quick_mix_open = false
 	blend_design_open = false
 	blend_choices_open = false
 	blend_run_options_open = false
@@ -3439,7 +3437,16 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 	blend_draft_label = career.blend_label
 	var current_quote: Dictionary = career.blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process)
 	if current_quote.is_empty() or not bool(current_quote.get("available",false)) or blend_draft_name == "Farm blend":
-		var suggested: Array = career.suggest_blend_mix(blend_draft_pack,blend_draft_process)
+		# Start with a small recipe so the player can add their own ingredients.
+		var suggested: Array = []
+		for idea in _quick_blend_ideas():
+			var quote: Dictionary = career.blend_quote(idea.mix,blend_draft_pack,str(idea.process))
+			if int(quote.fee) <= career.coins:
+				suggested = idea.mix.duplicate()
+				blend_draft_process = str(idea.process)
+				break
+		if suggested.is_empty():
+			suggested = career.suggest_blend_mix(blend_draft_pack,blend_draft_process)
 		if suggested.is_empty():
 			suggested = career.suggest_blend_mix(blend_draft_pack,"dried",false)
 			if not suggested.is_empty():
@@ -3713,7 +3720,6 @@ func _select_recipe_idea(mix: Array, process: String, pack: String) -> void:
 	blend_draft_name = _suggest_blend_name(mix)
 	blend_name_custom = false
 	blend_choices_open = false
-	blend_quick_mix_open = false
 	blend_notice = ""
 	_fill_blend_workshop()
 
@@ -3734,42 +3740,6 @@ func _quick_blend_ideas() -> Array[Dictionary]:
 			ideas.append({"mix":mix,"process":process,"title":title,"gain":int(quote.extra_value)})
 	ideas.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.gain) > int(b.gain))
 	return ideas
-
-func _add_quick_blend_ideas() -> void:
-	var ideas := _quick_blend_ideas()
-	if ideas.size() < 2:
-		return
-	overlay_body.add_child(_catalog_label("Quick recipes"))
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation",6)
-	overlay_body.add_child(row)
-	for i in range(mini(3,ideas.size())):
-		var idea: Dictionary = ideas[i]
-		var card := VBoxContainer.new()
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.add_theme_constant_override("separation",2)
-		row.add_child(card)
-		var art := HBoxContainer.new()
-		art.alignment = BoxContainer.ALIGNMENT_CENTER
-		card.add_child(art)
-		art.add_child(_blend_jar(idea.mix,blend_draft_pack,blend_draft_label,str(idea.title),str(idea.process),0.8))
-		var pick := _button(str(idea.title))
-		pick.add_theme_font_size_override("font_size",14)
-		pick.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		pick.custom_minimum_size.x = 0
-		pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		pick.toggle_mode = true
-		pick.button_pressed = blend_draft_mix == idea.mix and blend_draft_process == idea.process
-		pick.add_theme_stylebox_override("pressed",_style(Color("#edc45e"),10))
-		pick.tooltip_text = "%s · %d coins versus selling raw" % [str(idea.process).capitalize(),int(idea.gain)]
-		pick.pressed.connect(func() -> void:
-			_select_recipe_idea(idea.mix,str(idea.process),blend_draft_pack)
-		)
-		card.add_child(pick)
-		var gain := _catalog_label("%+d vs crops" % int(idea.gain))
-		gain.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		gain.add_theme_font_size_override("font_size",13)
-		card.add_child(gain)
 
 func _fill_recipe_choices() -> void:
 	if not career.has_building("workshop"):
@@ -3897,19 +3867,29 @@ func _fill_blend_workshop() -> void:
 	heading_label.add_theme_font_size_override("font_size",22)
 	heading_label.add_theme_color_override("font_color",Color("#203829"))
 	navigation.add_child(heading_label)
-	var ideas_button := _button("Ideas" if not blend_choices_open else "‹ Product")
-	if portrait:
-		_compact_button(ideas_button)
-	ideas_button.pressed.connect(func() -> void:
-		blend_choices_open = not blend_choices_open
-		blend_customize_open = false
-		blend_mix_open = false
-		blend_design_open = false
-		blend_notice = ""
-		_fill_blend_workshop()
-	)
-	navigation.add_child(ideas_button)
-	if not blend_choices_open:
+	if not blend_design_open and not blend_choices_open and career.has_building("workshop"):
+		var options := _button("Options")
+		_compact_button(options)
+		options.pressed.connect(func() -> void:
+			blend_design_open = true
+			blend_mix_open = false
+			_fill_blend_workshop()
+		)
+		navigation.add_child(options)
+	if blend_design_open or blend_choices_open or not career.has_building("workshop"):
+		var ideas_button := _button("Ideas" if not blend_choices_open else "‹ Product")
+		if portrait:
+			_compact_button(ideas_button)
+		ideas_button.pressed.connect(func() -> void:
+			blend_choices_open = not blend_choices_open
+			blend_customize_open = false
+			blend_mix_open = false
+			blend_design_open = false
+			blend_notice = ""
+			_fill_blend_workshop()
+		)
+		navigation.add_child(ideas_button)
+	if not blend_choices_open and blend_design_open:
 		var collection := _button("My products · %d" % career.blend_recipes.size())
 		_compact_button(collection)
 		collection.pressed.connect(func() -> void:
@@ -3985,15 +3965,7 @@ func _fill_blend_workshop() -> void:
 			preview.add_child(preview_text)
 		if not blend_choices_open:
 			if not blend_design_open:
-				_add_quick_blend_ideas()
-				var adjust := _button("Hide ingredients" if blend_quick_mix_open else "Adjust ingredients")
-				adjust.pressed.connect(func() -> void:
-					blend_quick_mix_open = not blend_quick_mix_open
-					_refresh_blend_draft()
-				)
-				overlay_body.add_child(adjust)
-				if blend_quick_mix_open:
-					_add_blend_ingredients(true)
+				_add_blend_ingredients(true)
 				var types := 0
 				for amount in blend_draft_mix:
 					if int(amount) > 0:
@@ -4008,18 +3980,9 @@ func _fill_blend_workshop() -> void:
 					)
 					overlay_body.add_child(mill)
 					overlay_body.add_child(_catalog_label("Fresh blends need two crop types. You can also add another crop."))
-				var suggested: Array = career.suggest_blend_mix(blend_draft_pack,blend_draft_process,false)
-				if not suggested.is_empty() and suggested != blend_draft_mix:
-					var suggest := _button("Suggest a mix")
-					suggest.tooltip_text = "Choose a mix from your available harvest for this process and jar."
-					suggest.pressed.connect(func() -> void:
-						blend_draft_mix = suggested.duplicate()
-						_update_blend_auto_name()
-						blend_notice = "Mix updated from available harvest."
-						_refresh_blend_draft()
-					)
-					overlay_body.add_child(suggest)
-				var options := _button("Hide finish" if blend_quick_finish_open else "Finish · %s" % ("Branded jar" if blend_draft_pack == "branded" else "Standard jar"))
+				var options := _button("Hide finish" if blend_quick_finish_open else "%s · %s" % [
+					"Mill / dry" if blend_draft_process == "dried" else "Fresh blend",
+					"Branded jar" if blend_draft_pack == "branded" else "Standard jar"])
 				options.tooltip_text = "Choose processing, packaging and label color"
 				options.pressed.connect(func() -> void:
 					blend_quick_finish_open = not blend_quick_finish_open
@@ -4049,7 +4012,8 @@ func _fill_blend_workshop() -> void:
 				blend_run_options_open = false
 				_fill_blend_workshop()
 			)
-			overlay_body.add_child(edit)
+			if blend_design_open:
+				overlay_body.add_child(edit)
 		if not blend_choices_open and blend_design_open and blend_mix_open:
 			_add_blend_ingredients()
 			var mix_actions := HFlowContainer.new()
