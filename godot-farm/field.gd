@@ -452,6 +452,7 @@ var studio_more := false
 var build_quick_row: HBoxContainer
 var build_quick_choices: Array[Dictionary] = []
 var build_quick_buttons: Array[Button] = []
+var tray_mobile_content: Container
 var rover_from_studio := false
 var blend_from_studio := false
 var quick_contract_id := "water_basic"
@@ -5872,6 +5873,9 @@ func _process(delta: float) -> void:
 				_draw_placement()
 			if catalog_open and is_instance_valid(overlay_body):
 				_fill_build_catalog()
+			if is_instance_valid(tray_mobile_content) and is_instance_valid(build_tray):
+				_fill_mobile_build_choices(tray_mobile_content)
+				_update_tray_build_preview()
 		_update_project_detail()
 		if _construction_stages() != construction_stage_key:
 			_draw_buildings()
@@ -9351,6 +9355,7 @@ func _open_build_hub(designs: bool = false) -> void:
 ## Choose a building visually, then place or customize the selected design.
 func _fill_mobile_build_tray(column: Container) -> void:
 	var content := VBoxContainer.new()
+	tray_mobile_content = content
 	content.add_theme_constant_override("separation",6)
 	column.add_child(content)
 	if tray_build_choice.is_empty():
@@ -9358,17 +9363,14 @@ func _fill_mobile_build_tray(column: Container) -> void:
 	_fill_mobile_build_choices(content)
 	_update_tray_build_preview(true)
 
-## Show the selected design at a clear yard position before placement begins.
-func _update_tray_build_preview(reveal: bool = false) -> void:
-	_clear_tray_build_preview()
-	if not portrait or not tray_can_place or not Career.BUILDINGS.has(tray_build_choice):
-		return
-	var kind := tray_build_choice
+## Use the same spot for the map preview and the explicit Place here action.
+func _tray_build_site(kind: String) -> Dictionary:
 	var slot := _first_free_build_slot()
-	if slot < 0 or career.level() < int(Career.BUILDINGS[kind].level):
-		return
+	if slot < 0 or not Career.BUILDINGS.has(kind) or career.level() < int(Career.BUILDINGS[kind].level):
+		return {}
 	var point := career.available_yard_position(career.yard_center(slot),0)
-	if selected_yard_slot >= 0 and career.yard_position_valid(_selected_yard_point(),0):
+	if selected_yard_slot >= 0 and career.slot_building(selected_yard_slot) < 0 and career.yard_position_valid(_selected_yard_point(),0):
+		slot = selected_yard_slot
 		point = _selected_yard_point()
 	elif selected_yard_slot < 0:
 		var partner := career.yard_link_partner(kind)
@@ -9377,7 +9379,19 @@ func _update_tray_build_preview(reveal: bool = false) -> void:
 			if linked is Vector2:
 				point = linked
 	if not career.yard_position_valid(point,0):
+		return {}
+	return {"slot":slot,"point":point}
+
+## Show the selected design at a clear yard position before placement begins.
+func _update_tray_build_preview(reveal: bool = false) -> void:
+	_clear_tray_build_preview()
+	if not portrait or not tray_can_place or not Career.BUILDINGS.has(tray_build_choice):
 		return
+	var kind := tray_build_choice
+	var site := _tray_build_site(kind)
+	if site.is_empty():
+		return
+	var point: Vector2 = site.point
 	var plan := _starter_build_plan(kind)
 	tray_preview_model = Buildings.create(kind,str(plan.paint))
 	_add_build_fittings(tray_preview_model,{"kind":kind,"modules":plan.modules})
@@ -9400,6 +9414,27 @@ func _update_tray_build_preview(reveal: bool = false) -> void:
 			var under: Variant = _ground_at(Vector2(size.x*0.5,size.y*0.38))
 			if under is Vector3:
 				_move_farm_focus(_yard_world(point)-Vector3(under))
+
+## Place the visible preview and leave the tray open for the next building.
+func _place_tray_preview(kind: String, content: Container) -> void:
+	if not is_instance_valid(build_tray) or not is_instance_valid(tray_preview_model) or kind != tray_build_choice:
+		return
+	var site := _tray_build_site(kind)
+	if site.is_empty():
+		return
+	var plan := _starter_build_plan(kind)
+	var point: Vector2 = site.point
+	var note: String = career.place_building(kind,int(site.slot),0,false,-1,plan.modules,str(plan.paint),point)
+	if not note.ends_with("started. It will finish automatically."):
+		_update_hud(note)
+		return
+	_feedback_burst(_yard_world(point),"build","Started")
+	career.save_game()
+	_clear_yard_selection()
+	_refresh(note)
+	if is_instance_valid(content):
+		_fill_mobile_build_choices(content)
+		_update_tray_build_preview(true)
 
 func _clear_tray_build_preview() -> void:
 	if is_instance_valid(tray_preview_model):
@@ -9456,24 +9491,26 @@ func _fill_mobile_build_choices(content: Container) -> void:
 	var description := _catalog_label(str(spec.effect))
 	description.add_theme_font_size_override("font_size",16)
 	info.add_child(description)
-	var gesture := _catalog_label("Tap clear yard ground to place." if next_kind.is_empty() else "Tap yard ground to place · More at level %d" % int(Career.BUILDINGS[next_kind].level))
+	var gesture := _catalog_label("Place here or tap ground to adjust." if next_kind.is_empty() else "Place here or tap ground to adjust · More at level %d" % int(Career.BUILDINGS[next_kind].level))
 	gesture.add_theme_font_size_override("font_size",14)
 	content.add_child(gesture)
 	var actions := HBoxContainer.new()
 	content.add_child(actions)
-	var place := _button("Place · %d coins" % cost)
+	var place := _button("Place here · %d coins" % cost)
 	place.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	place.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	place.disabled = _first_free_build_slot() < 0
-	place.pressed.connect(_choose_tray_building.bind(kind))
+	place.disabled = _tray_build_site(kind).is_empty() or career.coins < cost or career.builders_available() == 0
+	place.pressed.connect(_place_tray_preview.bind(kind,content))
 	actions.add_child(place)
-	var edit := _button("Customize")
+	var edit := _button("Adjust / customize")
 	_compact_button(edit)
-	edit.disabled = place.disabled
+	edit.disabled = _tray_build_site(kind).is_empty()
 	edit.pressed.connect(_choose_tray_building.bind(kind,true))
 	actions.add_child(edit)
 	if career.coins < cost:
 		content.add_child(_catalog_label("Need %d more coins." % (cost-career.coins)))
+	elif career.builders_available() == 0:
+		content.add_child(_catalog_label("All builders are busy."))
 
 func _select_mobile_build_choice(kind: String, content: Container) -> void:
 	if kind == tray_build_choice or not is_instance_valid(content):
@@ -9558,6 +9595,7 @@ func _close_build_tray() -> void:
 		build_tray.queue_free()
 	build_tray = null
 	build_tray_panel = null
+	tray_mobile_content = null
 	tray_can_place = false
 	tray_camera_touches.clear()
 	tray_camera_mouse = false
