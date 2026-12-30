@@ -91,6 +91,7 @@ var tray_build_choice := ""
 var tray_design_index := 0
 var build_tray: Control
 var build_tray_panel: PanelContainer
+var tray_previous_bottom_visible := true
 var tray_preview_model: Node3D
 var tray_can_place := false
 var tray_camera_touches: Dictionary = {}
@@ -9817,6 +9818,8 @@ func _open_create_tray() -> void:
 	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay) or is_instance_valid(build_tray):
 		return
 	build_tray = Control.new()
+	tray_previous_bottom_visible = bottom_panel.visible
+	bottom_panel.hide()
 	build_tray.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	build_tray.mouse_filter = Control.MOUSE_FILTER_STOP
 	hud.add_child(build_tray)
@@ -9934,6 +9937,8 @@ func _open_build_hub(designs: bool = false) -> void:
 			if under is Vector3:
 				_move_farm_focus(world-Vector3(under))
 	build_tray = Control.new()
+	tray_previous_bottom_visible = bottom_panel.visible
+	bottom_panel.hide()
 	build_tray.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	build_tray.mouse_filter = Control.MOUSE_FILTER_STOP
 	hud.add_child(build_tray)
@@ -9980,7 +9985,7 @@ func _open_build_hub(designs: bool = false) -> void:
 	close.pressed.connect(_close_build_tray)
 	header.add_child(close)
 	var pending := _pending_build_slots()
-	if not designs and career.level() >= 2:
+	if not designs and career.level() >= 2 and (not pending.is_empty() or career.builders_available() == 0):
 		var projects := _button("Construction · %d" % pending.size() if not pending.is_empty() else _builder_status())
 		tray_projects_button = projects
 		_compact_button(projects)
@@ -10183,9 +10188,6 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	var can_undo := last_index >= 0 and int(career.buildings[last_index].level) == 0 and int(career.buildings[last_index].get("days_left",0)) > 0
 	if not can_undo:
 		tray_last_project_slot = -1
-	if is_instance_valid(build_tray_panel):
-		var base_height := (605 if tray_look_open else 525) if tray_design_open else 340
-		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
 	if can_undo:
 		var started := HBoxContainer.new()
 		content.add_child(started)
@@ -10206,13 +10208,18 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 			available.append(str(kind))
 	if available.is_empty():
 		return
+	if is_instance_valid(build_tray_panel):
+		var base_height := (605 if tray_look_open else 525) if tray_design_open else (265 if available.size() == 1 else 340)
+		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
 	if not tray_build_choice in available:
 		tray_build_choice = available[0]
-	var tabs := HBoxContainer.new()
-	tabs.add_theme_constant_override("separation",6)
-	content.add_child(tabs)
 	var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo"}
-	for kind in available:
+	var tabs: HBoxContainer
+	if available.size() > 1:
+		tabs = HBoxContainer.new()
+		tabs.add_theme_constant_override("separation",6)
+		content.add_child(tabs)
+	for kind in (available if available.size() > 1 else []):
 		var tile := VBoxContainer.new()
 		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tile.add_theme_constant_override("separation",2)
@@ -10250,14 +10257,17 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
 	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	picture.custom_minimum_size = Vector2(84,72)
+	picture.custom_minimum_size = Vector2(112,84)
 	picture.mouse_filter = Control.MOUSE_FILTER_STOP
 	picture.gui_input.connect(_yard_picture_input.bind(kind,picture,content))
 	preview.add_child(picture)
 	var info := VBoxContainer.new()
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	preview.add_child(info)
-	info.add_child(_catalog_label(tray_build_name if not tray_build_name.is_empty() else str(spec.name)))
+	var building_title := _catalog_label(tray_build_name if not tray_build_name.is_empty() else str(spec.name))
+	building_title.add_theme_font_size_override("font_size",21)
+	building_title.add_theme_color_override("font_color",Color("#203829"))
+	info.add_child(building_title)
 	var effect := str(spec.effect)
 	if not tray_fittings.is_empty():
 		var last_part: Dictionary = Career.BUILD_MODULES[kind][tray_fittings.back()]
@@ -10339,6 +10349,15 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	else:
 		place.pressed.connect(_recover_tray_placement.bind(blocker,content))
 	actions.add_child(place)
+	var turn := _button("↻" if portrait else "Rotate ↻")
+	_compact_button(turn)
+	turn.tooltip_text = "Rotate the building 90 degrees"
+	turn.pressed.connect(func() -> void:
+		tray_rotation = (tray_rotation+1)%4
+		_update_tray_build_preview(true)
+		_fill_mobile_build_choices.call_deferred(content)
+	)
+	actions.add_child(turn)
 	var customize := _button("Done" if tray_design_open else "Customize")
 	_compact_button(customize)
 	customize.pressed.connect(func() -> void:
@@ -10547,6 +10566,8 @@ func _close_build_tray() -> void:
 	if is_instance_valid(build_tray):
 		build_tray.hide()
 		build_tray.queue_free()
+		if is_instance_valid(bottom_panel):
+			bottom_panel.visible = tray_previous_bottom_visible
 	build_tray = null
 	build_tray_panel = null
 	tray_mobile_content = null
