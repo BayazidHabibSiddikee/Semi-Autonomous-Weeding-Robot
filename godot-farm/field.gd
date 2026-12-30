@@ -98,6 +98,11 @@ var tray_camera_start := Vector2.ZERO
 var tray_camera_moved := false
 var tray_camera_mouse := false
 var tray_camera_touch_until := 0
+var tray_preview_marker: Node3D
+var tray_preview_dragging := false
+var tray_drag_offset := Vector2.ZERO
+var tray_drag_point := Vector2.ZERO
+var tray_drag_valid := false
 var region_picker_open := false
 var region_preview := "Bangladesh"
 var panel_close_button: Button
@@ -9984,7 +9989,9 @@ func _update_tray_build_preview(reveal: bool = false) -> void:
 	tray_preview_model.position = _yard_world(point)+Vector3.UP*0.025
 	tray_preview_model.rotation.y = float(plan.rotation)*PI/2.0
 	placement_root.add_child(tray_preview_model)
-	_yard_marker(tray_preview_model,Vector3.ZERO,"selected",false)
+	tray_preview_marker = Node3D.new()
+	tray_preview_model.add_child(tray_preview_marker)
+	_yard_marker(tray_preview_marker,Vector3.ZERO,"selected",false)
 	var tag := Label3D.new()
 	tag.text = tray_build_name.left(12) if not tray_build_name.is_empty() else "Preview"
 	tag.font_size = 26
@@ -10020,7 +10027,7 @@ func _place_tray_preview(kind: String, content: Container) -> void:
 	tray_last_project_slot = int(site.slot)
 	career.save_game()
 	tray_preview_position = null
-	tray_position_note = "Placed. Tap the yard to move the next preview."
+	tray_position_note = "Placed. Drag the next preview or tap the yard."
 	_clear_yard_selection()
 	_refresh(note)
 	if is_instance_valid(content):
@@ -10032,6 +10039,8 @@ func _clear_tray_build_preview() -> void:
 		tray_preview_model.hide()
 		tray_preview_model.queue_free()
 	tray_preview_model = null
+	tray_preview_marker = null
+	tray_preview_dragging = false
 
 ## Cancel only the new building started from this open tray.
 func _undo_last_tray_build(content: Container) -> void:
@@ -10120,7 +10129,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	info.add_child(description)
 	var position_row := HBoxContainer.new()
 	content.add_child(position_row)
-	var position_hint := _catalog_label(tray_position_note if not tray_position_note.is_empty() else "Tap the yard to move the preview.")
+	var position_hint := _catalog_label(tray_position_note if not tray_position_note.is_empty() else "Drag the preview or tap the yard.")
 	position_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	position_hint.add_theme_font_size_override("font_size",14)
 	position_row.add_child(position_hint)
@@ -10434,10 +10443,63 @@ func _recover_tray_placement(blocker: String, content: Container) -> void:
 			_close_build_tray()
 			_refresh("The yard is full. Move an existing building to clear space.")
 
-## Navigate the map above the tray. Taps move the current preview;
-## dragging and pinching only move the camera.
+## Navigate the map above the tray. Drag a preview to move it; drag open
+## ground to pan the camera. A two finger gesture always controls the camera.
 func _tray_world_point(point: Vector2) -> bool:
 	return is_instance_valid(build_tray_panel) and point.y > 90 and not build_tray_panel.get_global_rect().has_point(point) and Rect2(Vector2.ZERO,get_viewport().get_visible_rect().size).has_point(point)
+
+func _begin_tray_preview_drag(screen: Vector2) -> bool:
+	if not tray_can_place or not is_instance_valid(tray_preview_model) or not _tray_world_point(screen):
+		return false
+	var center := tray_preview_model.position
+	if camera.is_position_behind(center):
+		return false
+	var half: Vector2 = career.yard_half_size(tray_rotation)
+	var bounds := Rect2(camera.unproject_position(center),Vector2.ZERO)
+	for x in [-half.x,half.x]:
+		for z in [-half.y,half.y]:
+			for y in [0.0,2.1]:
+				bounds = bounds.expand(camera.unproject_position(center+Vector3(x,y,z)))
+	if not bounds.grow(5).has_point(screen):
+		return false
+	var hit: Variant = _ground_at(screen)
+	if not hit is Vector3:
+		return false
+	var ground: Vector3 = hit
+	tray_drag_offset = Vector2(center.x-ground.x,center.z-ground.z)
+	tray_drag_point = Vector2(center.x,center.z)
+	tray_drag_valid = true
+	tray_preview_dragging = true
+	return true
+
+func _move_tray_preview_drag(screen: Vector2) -> void:
+	if not tray_preview_dragging or not is_instance_valid(tray_preview_model):
+		return
+	tray_drag_valid = false
+	if _tray_world_point(screen):
+		var hit: Variant = _ground_at(screen)
+		if hit is Vector3:
+			var ground: Vector3 = hit
+			tray_drag_point = career.snap_yard(Vector2(ground.x,ground.z)+tray_drag_offset)
+			tray_drag_valid = career.yard_position_valid(tray_drag_point,tray_rotation)
+			tray_preview_model.position = _yard_world(tray_drag_point)+Vector3.UP*0.025
+	if is_instance_valid(tray_preview_marker) and tray_preview_marker.get_child_count() > 0:
+		var bracket := tray_preview_marker.get_child(0) as MeshInstance3D
+		if bracket != null:
+			bracket.material_override = yard_mark_materials["selected" if tray_drag_valid else "invalid"]
+
+func _finish_tray_preview_drag(commit: bool) -> void:
+	if not tray_preview_dragging:
+		return
+	tray_preview_dragging = false
+	if commit and tray_drag_valid:
+		tray_preview_position = tray_drag_point
+		tray_position_note = "Spot selected · Place when ready."
+	elif commit:
+		tray_position_note = "Blocked spot · Previous preview kept."
+	_update_tray_build_preview()
+	if is_instance_valid(tray_mobile_content):
+		_fill_mobile_build_choices(tray_mobile_content)
 
 func _tray_place_at(point: Vector2) -> void:
 	if not tray_can_place or not Career.BUILDINGS.has(tray_build_choice):
@@ -10468,14 +10530,20 @@ func _handle_tray_navigation(event: InputEvent) -> bool:
 			if tray_camera_touches.size() == 1:
 				tray_camera_start = touch.position
 				tray_camera_moved = false
+				_begin_tray_preview_drag(touch.position)
 			else:
+				# A second finger switches to camera navigation.
+				_finish_tray_preview_drag(false)
 				tray_camera_moved = true
 			return true
 		if tray_camera_touches.has(touch.index):
 			tray_camera_touches.erase(touch.index)
 			tray_camera_touch_until = Time.get_ticks_msec()+150
 			palette_touch_suppress_until = tray_camera_touch_until
-			if tray_camera_touches.is_empty() and not tray_camera_moved:
+			if tray_preview_dragging:
+				_move_tray_preview_drag(touch.position)
+				_finish_tray_preview_drag(tray_camera_moved)
+			elif tray_camera_touches.is_empty() and not tray_camera_moved:
 				_tray_place_at(touch.position)
 			return true
 	if event is InputEventScreenDrag and tray_camera_touches.has(event.index):
@@ -10491,7 +10559,10 @@ func _handle_tray_navigation(event: InputEvent) -> bool:
 		elif tray_camera_touches.size() == 1:
 			tray_camera_moved = tray_camera_moved or event.position.distance_to(tray_camera_start) > 8
 			if tray_camera_moved:
-				_pan_farm(previous,event.position)
+				if tray_preview_dragging:
+					_move_tray_preview_drag(event.position)
+				else:
+					_pan_farm(previous,event.position)
 		return true
 	if event is InputEventMagnifyGesture and _tray_world_point(event.position):
 		_zoom_farm(1.0/maxf(0.01,event.factor),event.position)
@@ -10506,16 +10577,23 @@ func _handle_tray_navigation(event: InputEvent) -> bool:
 				tray_camera_mouse = true
 				tray_camera_start = mouse.position
 				tray_camera_moved = false
+				_begin_tray_preview_drag(mouse.position)
 				return true
 		if tray_camera_mouse and mouse.button_index == MOUSE_BUTTON_LEFT and not mouse.pressed:
 			tray_camera_mouse = false
-			if not tray_camera_moved:
+			if tray_preview_dragging:
+				_move_tray_preview_drag(mouse.position)
+				_finish_tray_preview_drag(tray_camera_moved)
+			elif not tray_camera_moved:
 				_tray_place_at(mouse.position)
 			return true
 	if event is InputEventMouseMotion and tray_camera_mouse:
 		tray_camera_moved = tray_camera_moved or event.position.distance_to(tray_camera_start) > 8
 		if tray_camera_moved:
-			_pan_farm(event.position-event.relative,event.position)
+			if tray_preview_dragging:
+				_move_tray_preview_drag(event.position)
+			else:
+				_pan_farm(event.position-event.relative,event.position)
 		return true
 	return false
 
