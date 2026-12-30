@@ -4673,6 +4673,10 @@ func _fill_simple_product() -> void:
 	)
 	header.add_child(batches)
 	_add_simple_product_sale()
+	# Put an actionable buyer opportunity beside the product editor, so
+	# players can choose a profitable recipe without opening Recipes.
+	if portrait:
+		_add_blend_buyer_shortcut()
 	var seconds := _next_workshop_seconds(blend_workshop_slot)
 	if seconds > 0:
 		var progress := _catalog_label("Production finishes in %ds" % seconds)
@@ -10949,24 +10953,42 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		return
 	var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo","nursery":"Nursery"}
 	var tabs: HBoxContainer
+	var mobile_catalog: ScrollContainer
+	var selected_tile: Control
 	if available.size() > 1:
 		tabs = HBoxContainer.new()
 		tabs.add_theme_constant_override("separation",6)
-		content.add_child(tabs)
+		if portrait and not tray_design_open:
+			# Keep each building large enough to recognize and tap. The strip
+			# scrolls when more buildings unlock, leaving the farm visible.
+			mobile_catalog = ScrollContainer.new()
+			mobile_catalog.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+			mobile_catalog.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+			mobile_catalog.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			content.add_child(mobile_catalog)
+			mobile_catalog.add_child(tabs)
+		else:
+			content.add_child(tabs)
 	for kind in (available if available.size() > 1 else []):
 		var tile := VBoxContainer.new()
-		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if mobile_catalog != null:
+			tile.custom_minimum_size.x = 100
+		else:
+			tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tile.add_theme_constant_override("separation",2)
 		tabs.add_child(tile)
+		if kind == tray_build_choice:
+			selected_tile = tile
 		var picture := TextureRect.new()
 		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
 		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		picture.custom_minimum_size.y = 60 if portrait else 48
-		picture.mouse_filter = Control.MOUSE_FILTER_STOP
-		picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		picture.tooltip_text = "Tap to select or drag into the yard"
-		picture.gui_input.connect(_yard_picture_input.bind(str(kind),picture,content))
+		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE if mobile_catalog != null else Control.MOUSE_FILTER_STOP
+		if mobile_catalog == null:
+			picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+			picture.tooltip_text = "Tap to select or drag into the yard"
+			picture.gui_input.connect(_yard_picture_input.bind(str(kind),picture,content))
 		tile.add_child(picture)
 		var pick := _button("%s\n%d" % [str(short_names[kind]),int(Career.BUILDINGS[kind].cost)])
 		_compact_button(pick)
@@ -10977,6 +10999,9 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 			pick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		pick.pressed.connect(_select_mobile_build_choice.bind(str(kind),content))
 		tile.add_child(pick)
+	if mobile_catalog != null and selected_tile != null:
+		# Selection rebuilds the strip. Keep the chosen building in view.
+		mobile_catalog.ensure_control_visible.call_deferred(selected_tile)
 	var kind := tray_build_choice
 	var spec: Dictionary = Career.BUILDINGS[kind]
 	var plan := _tray_selected_plan(kind)
