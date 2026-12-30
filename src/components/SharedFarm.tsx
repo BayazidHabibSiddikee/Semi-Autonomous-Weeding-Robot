@@ -25,6 +25,7 @@ import { useFarmText } from '../i18n/farmText';
 import BuildingOptions from './BuildingOptions';
 import BuildingPartPicker from './BuildingPartPicker';
 import BuildingPresets from './BuildingPresets';
+import BuildingMounts from './BuildingMounts';
 import BuildingDesigner from './BuildingDesigner';
 import { BUILD_MODULES, buildPartLimit, recentBuildDesigns, type BuildPlan } from '../game/buildingCatalog';
 import FarmMarket from './FarmMarket';
@@ -1448,6 +1449,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
                 onToggle={m=>{setPlanFeedback('');setPlacement(p=>p?{...p,modules:p.modules.includes(m)?p.modules.filter(x=>x!==m):[...p.modules,m]}:p);}}/>
                 </div>
               </details>
+              <BuildingMounts kind={placement.kind} parts={placement.modules} disabled={save.conflict || !save.available}
+                onChange={modules=>{setPlanFeedback('');setPlacement(p=>p?{...p,modules}:p);}}/>
               <details>
                 <summary className="cursor-pointer text-sm font-bold">{ft('Name & finish')}</summary>
                 <div className="mt-2 grid gap-3">
@@ -2002,6 +2005,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             parts={editDraft.modules}
             coins={c.coins} editing disabled={save.conflict || !save.available || (selectedBuilding.days_left??0)>0}
             onPaint={paint=>setEditDraft(d=>d?{...d,paint}:d)}
+            onReorder={modules=>setEditDraft(d=>d?{...d,modules}:d)}
             onToggle={module=>setEditDraft(d=>d?{...d,modules:d.modules.includes(module)?d.modules.filter(m=>m!==module):[...d.modules,module]}:d)}/>
           <details className="rounded-xl bg-[#e0e8c8] p-3">
             <summary className="cursor-pointer font-bold">Save as a reusable plan</summary>

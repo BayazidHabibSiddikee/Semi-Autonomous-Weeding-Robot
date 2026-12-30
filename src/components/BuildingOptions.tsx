@@ -1,12 +1,14 @@
 import { BUILD_MODULES, BUILD_PAINTS, buildPartLimit } from '../game/buildingCatalog';
 import type { BuildingKind } from '../game/sharedFarm';
 import BuildingArt, { ModuleMark } from './BuildingArt';
+import BuildingMounts from './BuildingMounts';
 import { useFarmText } from '../i18n/farmText';
 
-export default function BuildingOptions({kind,paint,parts,editing=false,showParts=true,showPreview=true,disabled,onPaint,onToggle}: {
+export default function BuildingOptions({kind,paint,parts,editing=false,showParts=true,showPreview=true,disabled,onPaint,onToggle,onReorder}: {
   kind:BuildingKind; paint:string; parts:string[]; coins:number; editing?:boolean; disabled:boolean;
   showParts?:boolean;showPreview?:boolean;
   onPaint:(paint:string)=>void; onToggle:(module:string)=>void;
+  onReorder?:(parts:string[])=>void;
 }) {
   const ft=useFarmText();
   const swatches:Record<string,string>={original:'#98583b',leaf:'#577b42',ochre:'#c18b38',clay:'#a65035',slate:'#596875'};
@@ -34,5 +36,6 @@ export default function BuildingOptions({kind,paint,parts,editing=false,showPart
         </div>;
       })}
     </fieldset>}
+    {showParts && onReorder && <BuildingMounts kind={kind} parts={parts} disabled={disabled} onChange={onReorder}/>}
   </div>;
 }

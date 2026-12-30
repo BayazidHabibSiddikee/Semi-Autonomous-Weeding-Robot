@@ -6,6 +6,7 @@ import BuildingArt from './BuildingArt';
 import BuildingPresets from './BuildingPresets';
 import BuildingOptions from './BuildingOptions';
 import BuildingPartPicker from './BuildingPartPicker';
+import BuildingMounts from './BuildingMounts';
 
 type Draft = {kind:BuildingKind;paint:string;modules:string[];rotation:number};
 const control='min-h-11 rounded-xl bg-[#e0e8c8] px-3 py-2 font-bold text-[#203829] disabled:opacity-45';
@@ -103,6 +104,8 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
         <div className="mt-2"><BuildingPartPicker kind={draft.kind} parts={draft.modules} disabled={disabled}
           onToggle={id=>setDraft(d=>d?{...d,modules:d.modules.includes(id)?d.modules.filter(m=>m!==id):[...d.modules,id]}:d)}/>
         </div></details>
+        <BuildingMounts kind={draft.kind} parts={draft.modules} disabled={disabled}
+          onChange={modules=>setDraft(d=>d?{...d,modules}:d)}/>
       </div>
     </section>
     <details className="rounded-xl bg-[#e0e8c8] p-3">

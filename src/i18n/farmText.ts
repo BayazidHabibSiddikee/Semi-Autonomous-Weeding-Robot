@@ -2,6 +2,8 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Arrange fittings':'যন্ত্রাংশের অবস্থান সাজান','Select two mounts to swap their fittings.':'অদলবদল করতে দুটি অবস্থান বেছে নিন।',
+  'Front':'সামনে','Back':'পেছনে','Side':'পাশে','Empty':'খালি','Fittings swapped.':'যন্ত্রাংশ অদলবদল হয়েছে।',
   'Customize ingredients':'উপাদান সাজান','Hide ingredients':'উপাদান লুকান',
   'Options':'বিকল্প','Change building':'ভবন বদলান','Design & fittings':'নকশা ও যন্ত্রাংশ',
   'Next spot':'পরের জায়গা','Rotate':'ঘোরান','Confirm move':'সরানো নিশ্চিত করুন',
