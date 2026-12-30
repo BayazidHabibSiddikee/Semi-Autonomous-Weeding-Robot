@@ -15066,6 +15066,18 @@ func _open_group_seed_picker() -> void:
 		row.add_child(choose)
 		_picture_selects(picture,choose)
 
+func _add_replant_control(parent: Container) -> void:
+	var replant := CheckButton.new()
+	replant.text = "Replant after harvest"
+	replant.button_pressed = career.auto_replant
+	replant.add_theme_color_override("font_color",Color("#203829"))
+	replant.toggled.connect(func(enabled: bool) -> void:
+		career.auto_replant = enabled
+		career.save_game()
+	)
+	parent.add_child(replant)
+	parent.add_child(_catalog_label("Uses each plot's selected seed and charges its normal cost. Plots stay empty if coins run out."))
+
 func _open_seed_picker(prefer_plot: bool = true) -> void:
 	if plot_group_mode:
 		_open_group_seed_picker()
@@ -15096,6 +15108,7 @@ func _open_seed_picker(prefer_plot: bool = true) -> void:
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	intro.add_theme_color_override("font_color",Color("#536444"))
 	overlay_body.add_child(intro)
+	_add_replant_control(overlay_body)
 	if for_plot and career.plot_seed_choices.has(str(selected)):
 		var reset := _button("Use farm default · %s" % Career.CROP_NAMES[career.selected_crop])
 		reset.pressed.connect(func() -> void:
@@ -15819,6 +15832,7 @@ Daily: %d coins per land unit. Monthly: %d per unit." % [career.area_hectares(),
 	)
 	overlay_body.add_child(live)
 	overlay_body.add_child(_catalog_label("Growing crops advance the day after 60 seconds on the farm. Menus pause the clock. You can still advance manually." if career.live_days else "Advance days manually to grow crops and pay expenses."))
+	_add_replant_control(overlay_body)
 	var region_choice := _button("Choose region")
 	region_choice.disabled = not career.can_choose_region()
 	region_choice.pressed.connect(func() -> void:

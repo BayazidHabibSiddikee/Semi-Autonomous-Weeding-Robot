@@ -77,6 +77,7 @@ const PARTS := {
 var coins := 30
 var day := 1
 var live_days := true
+var auto_replant := false
 var day_elapsed := 0.0
 var sales := 0
 var rank_floor := 1
@@ -948,6 +949,11 @@ func harvest(index: int) -> String:
 	lesson_event("harvest")
 	daily_harvested += 1
 	crates += amount
+	if auto_replant:
+		if coins >= seed_cost(index):
+			plant(index)
+			return "Harvest stored. The next selected crop was replanted."
+		return "Harvest stored. Not enough coins to replant this plot."
 	return "Harvest stored. Sell your crates at the market."
 
 ## Quotes include silo bonuses, tax and debt repayment. A future quote assumes
@@ -3889,6 +3895,7 @@ func save_game() -> bool:
 	var data := {"version":6,"rank_floor":rank_floor,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"fleet_snapshots":fleet_snapshots,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
 	data["career_milestones"] = {"claimed":career_claimed,"events":career_events}
 	data["live_days"] = live_days
+	data["auto_replant"] = auto_replant
 	data["day_elapsed"] = day_elapsed
 	data["region_chosen"] = region_chosen
 	data["hired_builder_capacity"] = hired_builder_capacity
@@ -4032,6 +4039,7 @@ func _load_game_paths(paths: Array) -> bool:
 		day = maxi(1, int(data.get("day", 1)))
 		# Existing careers retain manual days until the player opts in.
 		live_days = bool(data.get("live_days",false))
+		auto_replant = bool(data.get("auto_replant",false))
 		day_elapsed = clampf(float(data.get("day_elapsed",0.0)),0.0,LIVE_DAY_SECONDS-0.01) if live_days else 0.0
 		sales = maxi(0, int(data.get("sales", 0)))
 		hired_builder_capacity = clampi(int(data.get("hired_builder_capacity",1)),1,3)
