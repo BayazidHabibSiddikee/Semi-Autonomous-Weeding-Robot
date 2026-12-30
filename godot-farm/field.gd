@@ -209,6 +209,7 @@ var wind_rotor: Node3D
 var wheel_instances: Array[MeshInstance3D] = []
 var more_button: Button
 var market_button: Button
+var region_setup_button: Button
 var next_plot_button: Button
 var seeds_button: Button
 var building_manage_button: Button
@@ -752,8 +753,6 @@ func _ready() -> void:
 	_apply_layout()
 	_select_plot(selected)
 	_refresh()
-	if not career.region_chosen and career.can_choose_region():
-		_open_region_picker.call_deferred()
 	if OS.has_feature("web"):
 		_notify_web_ready()
 
@@ -2469,6 +2468,11 @@ func _create_hud() -> void:
 	action.tooltip_text = "Work selected plot · E / controller A"
 	action.pressed.connect(_act)
 	buttons.add_child(action)
+	region_setup_button = _button("Region")
+	_compact_button(region_setup_button)
+	region_setup_button.tooltip_text = "Change regional prices and costs before starting farm work"
+	region_setup_button.pressed.connect(_open_region_picker)
+	buttons.add_child(region_setup_button)
 	market_button = _button("Market")
 	market_button.tooltip_text = "Sell crops or open the market"
 	market_button.pressed.connect(_quick_sell_crops)
@@ -6330,6 +6334,9 @@ func _update_hud_subject() -> void:
 func _update_hud(note: String = "") -> void:
 	plot_caption_dirty = true
 	guided_goal_action = ""
+	if is_instance_valid(region_setup_button):
+		region_setup_button.visible = not career.region_chosen and career.can_choose_region() and not driving and not farm_working and selected_yard_slot < 0 and selected_building_slot < 0 and not overview_active
+		region_setup_button.text = "Region · %s" % career.region
 	if is_instance_valid(building_copy_quick):
 		building_copy_quick.hide()
 	if is_instance_valid(workshop_create_quick):
@@ -13668,8 +13675,7 @@ func _open_region_picker() -> void:
 	region_preview = career.region
 	overlay.anchor_top = 0.12
 	overlay.anchor_bottom = 0.72 if portrait else 0.88
-	# A new career needs an explicit region before its economy starts.
-	panel_close_button.visible = career.region_chosen
+	panel_close_button.visible = true
 	_fill_region_picker()
 
 ## Compare regional rates before committing the choice.
@@ -13681,7 +13687,7 @@ func _fill_region_picker() -> void:
 	overlay_body.add_child(choices)
 	for i in range(Career.REGIONS.size()):
 		var region_name := str(Career.REGIONS[i])
-		var choice := _button(("✓ " if region_preview == region_name else "") + region_name)
+		var choice := _button(("> " if region_preview == region_name else "") + region_name)
 		choice.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		choice.custom_minimum_size.y = 58 if portrait else 48
 		choice.add_theme_font_size_override("font_size",23 if portrait else 20)
@@ -17234,8 +17240,6 @@ func _close_plan_world_preview() -> void:
 	_apply_farm_camera()
 
 func _close_workshop() -> void:
-	if region_picker_open and not career.region_chosen:
-		return
 	region_picker_open = false
 	_clear_rover_drag()
 	_close_plan_world_preview()
