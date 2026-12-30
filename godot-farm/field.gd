@@ -557,6 +557,8 @@ var balance_bad := Models.material(Color("#e86b46"),0.75)
 var balance_center := Models.material(Color("#ffd36a"),0.65)
 var custom_modules: Array = []
 var custom_paint := "original"
+var custom_parts_open := false
+var custom_paint_open := false
 var custom_preview: Node3D
 var custom_footer: HBoxContainer
 var custom_old_focus := Vector3.ZERO
@@ -7331,10 +7333,8 @@ func _update_hud(note: String = "") -> void:
 					building_manage_button.visible = true
 					building_manage_button.disabled = busy or career.coins < career.project_rush_cost(selected_building_slot)
 					_update_selected_project_progress()
-				elif current > 0 and current < 3:
-					action.text = "Preview upgrade"
 				else:
-					action.text = "Customize building"
+					action.text = "Customize" if portrait else "Customize building"
 			if not pending and current > 0 and not action.text.begins_with("Customize") and not (portrait and (kind != "workshop" or building_design_button.text == "Fittings")):
 				building_design_button.show()
 			if not pending and current > 0 and not building_tools_open and not busy:
@@ -7345,7 +7345,7 @@ func _update_hud(note: String = "") -> void:
 					building_copy_quick.show()
 			if not pending and current > 0 and current < 3 and action.text != "Preview upgrade":
 				var cost := career.upgrade_cost(kind,selected_building_slot)
-				building_upgrade_button.text = "Upgrade · Lv %d" % (current+1)
+				building_upgrade_button.text = "Upgrade · %d" % cost
 				building_upgrade_button.tooltip_text = "Preview level %d for %d coins" % [current+1,cost]
 				building_upgrade_button.disabled = busy
 				building_upgrade_button.show()
@@ -7664,8 +7664,6 @@ func _act(single_plot: bool = false) -> void:
 				_open_blend_workshop()
 		elif int(building.get("days_left",0)) > 0:
 			_open_project_detail(selected_building_slot)
-		elif can_use_building and int(building.level) < 3:
-			_upgrade_selected_building()
 		elif can_use_building:
 			_open_build_customization(selected_building_slot)
 		else:
@@ -10227,6 +10225,16 @@ func _same_build_fittings(left: Array, right: Array) -> bool:
 			return false
 	return true
 
+func _building_setups(kind: String) -> Array:
+	var recommended := {"workshop":["mixer","packer"],"irrigation":["tank","solar"],
+		"harvest":["conveyor","sorter"],"silo":["dryer","solar"]}
+	var names := {"workshop":"Production","irrigation":"Water + solar","harvest":"Yield + sort","silo":"Dry + solar"}
+	var full: Array = Career.BUILD_MODULES[kind].keys()
+	var setups: Array = [{"name":"Basic","parts":[]},{"name":names[kind],"parts":recommended[kind]}]
+	if full.size() > recommended[kind].size():
+		setups.append({"name":"Full","parts":full})
+	return setups
+
 ## Apply a configuration to the preview only; placement charges the final quote.
 func _apply_tray_setup(kind: String, parts: Array, content: Container) -> void:
 	if kind != tray_build_choice or not is_instance_valid(content) or not career.valid_build_modules(kind,parts):
@@ -10459,15 +10467,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		var presets := HBoxContainer.new()
 		presets.add_theme_constant_override("separation",4)
 		content.add_child(presets)
-		var recommended := {"workshop":["mixer","packer"],"irrigation":["tank","solar"],
-			"harvest":["conveyor","sorter"],"silo":["dryer","solar"]}
-		var full: Array = Career.BUILD_MODULES[kind].keys()
-		var setup_names := {"workshop":"Production","irrigation":"Water + solar","harvest":"Yield + sort","silo":"Dry + solar"}
-		var setups: Array = [{"name":"Basic","parts":[]},
-			{"name":setup_names[kind],"parts":recommended[kind]}]
-		if full.size() > recommended[kind].size():
-			setups.append({"name":"Full","parts":full})
-		for setup in setups:
+		for setup in _building_setups(kind):
 			var parts: Array = setup.parts
 			var preset := _button("%s · %d" % [str(setup.name),career.building_quote(kind,parts)])
 			_compact_button(preset)
@@ -12073,6 +12073,8 @@ func _open_build_customization(slot: int) -> void:
 	custom_slot = slot
 	custom_modules = career.building_modules(building)
 	custom_paint = str(building.get("paint","original"))
+	custom_parts_open = false
+	custom_paint_open = false
 	custom_old_focus = farm_focus
 	custom_old_zoom = farm_zoom
 	var at := career.building_position(slot)
@@ -12099,6 +12101,8 @@ func _fill_build_editor(focus_text: String = "") -> void:
 		return
 	var building: Dictionary = career.buildings[index]
 	var kind := str(building.kind)
+	if portrait:
+		overlay.anchor_top = 0.46 if custom_parts_open or custom_paint_open else 0.55
 	if is_instance_valid(custom_preview):
 		placement_root.remove_child(custom_preview)
 		custom_preview.queue_free()
@@ -12109,65 +12113,106 @@ func _fill_build_editor(focus_text: String = "") -> void:
 	placement_root.add_child(custom_preview)
 	_clear(overlay_body)
 	overlay_body.add_child(_catalog_label("%s · Spot %d · Preview changes on the farm" % [Career.BUILDINGS[kind].name,custom_slot+1]))
-	overlay_body.add_child(_catalog_label("Fittings · %d/%d selected" % [custom_modules.size(),career.build_module_limit(kind)]))
-	overlay_body.add_child(_catalog_label(_fitting_sides_label(kind,custom_modules)))
-	var parts: Container = VBoxContainer.new() if portrait else HBoxContainer.new()
-	overlay_body.add_child(parts)
-	for module in Career.BUILD_MODULES[kind]:
-		var spec: Dictionary = Career.BUILD_MODULES[kind][module]
-		var fitted: bool = module in custom_modules
-		var tile := PanelContainer.new()
-		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tile.add_theme_stylebox_override("panel",_style(Color("#d4e3b5") if fitted else Color("#e5e9d6"),12))
-		parts.add_child(tile)
-		var card: Container = HBoxContainer.new() if portrait else VBoxContainer.new()
-		tile.add_child(card)
-		if FITTING_ICONS.has(module):
-			var icon := TextureRect.new()
-			icon.texture = FITTING_ICONS[module]
-			icon.custom_minimum_size = Vector2(36,36) if portrait else Vector2(0,42)
-			icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			card.add_child(icon)
-		var info := VBoxContainer.new()
-		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.add_child(info)
-		var choice := _button("✓ %s" % spec.name if fitted else "%s · %d" % [spec.name,int(spec.cost)])
-		choice.name = "Fit_" + str(module)
-		choice.tooltip_text = "Remove fitting" if fitted else "Add fitting to preview"
-		choice.disabled = not fitted and custom_modules.size() >= Career.MAX_BUILD_MODULES
-		choice.add_theme_font_size_override("font_size",16)
-		_compact_button(choice)
-		choice.pressed.connect(func() -> void:
-			if module in custom_modules:
-				custom_modules.erase(module)
-			elif custom_modules.size() < Career.MAX_BUILD_MODULES:
-				custom_modules.append(module)
-			_fill_build_editor("Fit_" + str(module))
+	var setups := HBoxContainer.new()
+	setups.add_theme_constant_override("separation",4)
+	overlay_body.add_child(setups)
+	for setup in _building_setups(kind):
+		var parts_for_setup: Array = setup.parts
+		var price: Dictionary = career.customization_quote(custom_slot,parts_for_setup,custom_paint)
+		var net := int(price.get("cost",0))-int(price.get("refund",0))
+		var pick := _button("%s\n%s" % [str(setup.name),("%d coins" % net if net >= 0 else "%d refund" % -net)])
+		_compact_button(pick)
+		pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pick.add_theme_font_size_override("font_size",14)
+		if _same_build_fittings(custom_modules,parts_for_setup):
+			pick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+		pick.pressed.connect(func() -> void:
+			custom_modules = parts_for_setup.duplicate()
+			_fill_build_editor()
 		)
-		info.add_child(choice)
-		info.add_child(_catalog_label(str(spec.effect)))
-	if custom_modules.size() > 1:
-		var swap := _button("Rotate fittings")
-		swap.tooltip_text = "Move fittings to the next mount"
-		swap.pressed.connect(func() -> void:
-			_rotate_fittings(custom_modules)
-			_fill_build_editor("SwapFittings")
+		setups.add_child(pick)
+	var fitted_names: Array[String] = []
+	for module in custom_modules:
+		fitted_names.append(str(Career.BUILD_MODULES[kind][module].name))
+	overlay_body.add_child(_catalog_label("Fittings: " + (", ".join(fitted_names) if not fitted_names.is_empty() else "Basic")))
+	for module in custom_modules:
+		var effect := _catalog_label(str(Career.BUILD_MODULES[kind][module].effect))
+		effect.add_theme_font_size_override("font_size",14)
+		overlay_body.add_child(effect)
+	var options := HBoxContainer.new()
+	overlay_body.add_child(options)
+	for section in ["parts","paint"]:
+		var toggle := _button(("Hide parts" if custom_parts_open else "Individual parts") if section == "parts" else ("Hide paint" if custom_paint_open else "Paint"))
+		_compact_button(toggle)
+		toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		toggle.pressed.connect(func() -> void:
+			if section == "parts":
+				custom_parts_open = not custom_parts_open
+			else:
+				custom_paint_open = not custom_paint_open
+			_fill_build_editor()
 		)
-		swap.name = "SwapFittings"
-		overlay_body.add_child(swap)
-	_add_paint_choices(overlay_body,custom_paint,func(finish: String) -> void:
-		custom_paint = finish
-		_fill_build_editor()
-	)
+		options.add_child(toggle)
+	if custom_parts_open:
+		overlay_body.add_child(_catalog_label(_fitting_sides_label(kind,custom_modules)))
+		var parts: Container = VBoxContainer.new() if portrait else HBoxContainer.new()
+		overlay_body.add_child(parts)
+		for module in Career.BUILD_MODULES[kind]:
+			var spec: Dictionary = Career.BUILD_MODULES[kind][module]
+			var fitted: bool = module in custom_modules
+			var tile := PanelContainer.new()
+			tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			tile.add_theme_stylebox_override("panel",_style(Color("#d4e3b5") if fitted else Color("#e5e9d6"),12))
+			parts.add_child(tile)
+			var card: Container = HBoxContainer.new() if portrait else VBoxContainer.new()
+			tile.add_child(card)
+			if FITTING_ICONS.has(module):
+				var icon := TextureRect.new()
+				icon.texture = FITTING_ICONS[module]
+				icon.custom_minimum_size = Vector2(36,36) if portrait else Vector2(0,42)
+				icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+				icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				card.add_child(icon)
+			var info := VBoxContainer.new()
+			info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			card.add_child(info)
+			var choice := _button("✓ %s" % spec.name if fitted else "%s · %d" % [spec.name,int(spec.cost)])
+			choice.name = "Fit_" + str(module)
+			choice.tooltip_text = "Remove fitting" if fitted else "Add fitting to preview"
+			choice.disabled = not fitted and custom_modules.size() >= Career.MAX_BUILD_MODULES
+			choice.add_theme_font_size_override("font_size",16)
+			_compact_button(choice)
+			choice.pressed.connect(func() -> void:
+				if module in custom_modules:
+					custom_modules.erase(module)
+				elif custom_modules.size() < Career.MAX_BUILD_MODULES:
+					custom_modules.append(module)
+				_fill_build_editor("Fit_" + str(module))
+			)
+			info.add_child(choice)
+			info.add_child(_catalog_label(str(spec.effect)))
+		if custom_modules.size() > 1:
+			var swap := _button("Rotate fittings")
+			swap.tooltip_text = "Move fittings to the next mount"
+			swap.pressed.connect(func() -> void:
+				_rotate_fittings(custom_modules)
+				_fill_build_editor("SwapFittings")
+			)
+			swap.name = "SwapFittings"
+			overlay_body.add_child(swap)
+	if custom_paint_open:
+		_add_paint_choices(overlay_body,custom_paint,func(finish: String) -> void:
+			custom_paint = finish
+			_fill_build_editor()
+		)
 	var quote := career.customization_quote(custom_slot,custom_modules,custom_paint)
 	if quote.is_empty():
 		return
 	_clear(custom_footer)
 	var apply := _button("Apply · %d coins" % (int(quote.cost)-int(quote.refund)) if int(quote.cost) >= int(quote.refund) else "Apply · refund %d" % (int(quote.refund)-int(quote.cost)))
 	apply.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	apply.disabled = not bool(quote.affordable)
+	apply.disabled = not bool(quote.affordable) or (custom_modules == career.building_modules(building) and custom_paint == str(building.get("paint","original")))
 	apply.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	apply.pressed.connect(func() -> void:
 		var note: String = career.customize_building(custom_slot,custom_modules,custom_paint)
