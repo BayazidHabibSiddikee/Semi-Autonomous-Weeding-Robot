@@ -580,6 +580,7 @@ var hand_build_button: Button
 var buyer_action_button: Button
 var show_rover_balance := false
 var balance_good := Models.material(Color("#a4d66c"),0.75)
+var proposed_part_material: StandardMaterial3D
 var balance_bad := Models.material(Color("#e86b46"),0.75)
 var balance_center := Models.material(Color("#ffd36a"),0.65)
 var custom_modules: Array = []
@@ -16962,6 +16963,11 @@ func _draw_snap_markers() -> void:
 	var green := Models.material(Color("#4b985b"),0.8)
 	var gold := Models.material(Color("#f3bd42"),0.7)
 	if not guided_slots.is_empty():
+		if proposed_part_material == null:
+			proposed_part_material = StandardMaterial3D.new()
+			proposed_part_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			proposed_part_material.albedo_color = Color(1.0,0.76,0.28,0.62)
+			proposed_part_material.roughness = 0.65
 		var slot := guided_slots[guided_index]
 		var ghosts: Array = [slot]
 		if part_category == "drive":
@@ -16970,9 +16976,18 @@ func _draw_snap_markers() -> void:
 				ghosts = pair.slots
 		for position in ghosts:
 			var at: Vector2i = position
+			var origin := Vector3((at.x-2)*0.28,0,(at.y-1)*0.28)
+			if part_category == "drive":
+				for frame in career.assembly:
+					if frame.category == "frame" and int(frame.x) == at.x and absi(int(frame.z)-at.y) == 1:
+						var side := signi(int(frame.z)-at.y)
+						var axle := RoverParts.instance(preview_pivot,"axle",0,origin+Vector3(0,-0.11,side*0.14))
+						axle.material_override = proposed_part_material
+						break
 			var model := MeshInstance3D.new()
 			model.mesh = RoverParts.part_mesh(part_category,part_choice)
-			model.position = Vector3((at.x-2)*0.28,0,(at.y-1)*0.28)
+			model.material_override = proposed_part_material
+			model.position = origin
 			if part_category == "drive":
 				model.position.y -= 0.15
 				model.rotation.x = PI/2
@@ -17298,7 +17313,7 @@ func _render_workshop() -> void:
 		preview_caption.visible = is_instance_valid(preview_picture) and preview_picture.visible
 		preview_caption.text = "Drag sideways to rotate" if quick_hub or program_editing else "Drag to rotate · Tap a spot to select"
 		if guided_build:
-			preview_caption.text = "Drag parts onto dots · Swipe model to rotate" if socket_tap_place else "Swipe model to rotate"
+			preview_caption.text = "Gold = preview · Drag a part to a dot" if socket_tap_place else "Gold = preview · Swipe to rotate"
 		if picking_product and career.assembly.is_empty():
 			preview_caption.text = "Suggested rover · Drag to rotate"
 		if _can_pick_finished_rover_part():
@@ -18431,11 +18446,12 @@ func _add_guided_attachment_feedback(parent: Container) -> void:
 		return
 	var profile: Dictionary = career.rover_profile(_guided_projected_parts(guided_index),career.controller)
 	if int(profile.wheels) < 2:
+		parent.add_child(_catalog_label("After attach · %.1f kg total" % float(profile.mass)))
 		return
 	var support: Dictionary = profile.support
 	var balance := "Unstable" if not bool(support.stable) else ("Narrow support" if float(support.margin) < 0.035 else "Stable")
-	var detail := _catalog_label("After attach · %s · %.1f m/s²" % [balance,float(profile.acceleration)])
-	detail.add_theme_color_override("font_color",Color("#365c38") if bool(support.stable) else Color("#a54832"))
+	var detail := _catalog_label("After attach · Over frame capacity" if bool(profile.overloaded) else "After attach · %s · %.1f m/s²" % [balance,float(profile.acceleration)])
+	detail.add_theme_color_override("font_color",Color("#365c38") if bool(support.stable) and not bool(profile.overloaded) else Color("#a54832"))
 	parent.add_child(detail)
 
 ## Both the socket and the button use the same price and placement rules.
