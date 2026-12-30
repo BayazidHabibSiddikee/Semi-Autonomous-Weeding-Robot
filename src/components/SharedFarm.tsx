@@ -1651,12 +1651,13 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rotate-45 bg-[#d6a23d]" aria-hidden="true"/>{ft('Linked spot')}</span>}
             <span>{ft('Rotate to update markers.')}</span>
           </p>}
-          {placementOptions && partner && <p role="status"
+          {partner && (placementOptions || (route && valid) ||
+            view.buildings.some(b=>b.kind===partner && b.level>0)) && <p role="status"
             className={'rounded-lg p-2 text-sm font-bold '+(route && valid?'bg-[#dce8bc]':'bg-[#e0e8c8]')}>
             {route && valid ? ft(service?'Shared service route · each independent pair saves 1 upkeep coin per day.':'Transfer route linked · saves 1 coin per crate in processing.') :
               ft(`Place near a ${BUILDINGS[partner as BuildingKind].name.toLowerCase()} to save ${service?'upkeep':'processing'} coins.`)}
           </p>}
-          {placementOptions && (!route || !valid) && partner &&
+          {(!route || !valid) && partner &&
             view.buildings.some(b=>b.kind===partner && b.level>0) &&
             <button className={button+' justify-self-start'} onClick={()=>{
               const point=linkedYard(view.buildings,placement.kind,Number(c.yard_expansions??0)>0,
