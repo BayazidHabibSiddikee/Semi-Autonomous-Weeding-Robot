@@ -122,6 +122,7 @@ var plot_surface_cache: Dictionary = {}
 var bed_meshes: Array[ArrayMesh] = []
 var bank_meshes: Array[ArrayMesh] = []
 var soil_aggregate: SphereMesh
+var mulch_detail: ArrayMesh
 var pale_aggregate: SphereMesh
 var track_material: StandardMaterial3D
 var farm_track_surface: ShaderMaterial
@@ -665,6 +666,7 @@ func _ready() -> void:
 		bed_meshes.append(Models.planting_beds(variant))
 		bank_meshes.append(Models.field_bank(variant))
 	soil_aggregate = _aggregate_mesh(Color("#71513a"))
+	mulch_detail = Models.mulch_mesh()
 	pale_aggregate = _aggregate_mesh(Color("#a18a69"))
 	crop_small = Models.crop_mesh(false)
 	crop_ripe = Models.crop_mesh(true)
@@ -1861,6 +1863,7 @@ func _draw_plots() -> void:
 	var next_locked := _next_locked()
 	var wild_grass: Array[Transform3D] = []
 	var clods: Array[Transform3D] = []
+	var mulch: Array[Transform3D] = []
 	var stones: Array[Transform3D] = []
 	var field_boards: Array[Transform3D] = []
 	var field_caps: Array[Transform3D] = []
@@ -1929,6 +1932,18 @@ func _draw_plots() -> void:
 				else:
 					clods.append(detail)
 			if state in ["planted","watered","ripe"]:
+				# Residue lies on the soil between plants. Keep its random stream
+				# separate so adding detail never rearranges the rest of the field.
+				var residue_rng := RandomNumberGenerator.new()
+				residue_rng.seed = 8143 + i * 29
+				for n in range(12):
+					var row := n % 3
+					var x := residue_rng.randf_range(-1.12, 1.12)
+					var z := -0.82 + row * 0.82 + residue_rng.randf_range(-0.20, 0.20)
+					var y := Models.bed_height(x, z, row, i % bed_meshes.size())
+					var basis := Basis(Vector3.UP, residue_rng.randf_range(0, TAU)).scaled_local(
+						Vector3.ONE * residue_rng.randf_range(0.72, 1.18))
+					mulch.append(Transform3D(basis, at + Vector3(x, y + 0.003, z)))
 				var multi := MultiMesh.new()
 				multi.transform_format = MultiMesh.TRANSFORM_3D
 				var crop: int = career.plot_crops[i]
@@ -1981,6 +1996,8 @@ func _draw_plots() -> void:
 		_instances(meadow_tuft,wild_grass,plots_root)
 	if not clods.is_empty():
 		_instances(soil_aggregate,clods,plots_root)
+	if not mulch.is_empty():
+		_instances(mulch_detail,mulch,plots_root,false)
 	if not stones.is_empty():
 		_instances(pale_aggregate,stones,plots_root)
 	if not wet_channels.is_empty():

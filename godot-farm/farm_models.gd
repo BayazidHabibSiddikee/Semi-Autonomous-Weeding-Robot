@@ -72,6 +72,27 @@ static func _triangle(tool: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> 
 	tool.add_vertex(b)
 	tool.add_vertex(c)
 
+## Three bent, tapered pieces of crop residue, shared across all planted beds.
+static func mulch_mesh() -> ArrayMesh:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for n in range(3):
+		var angle := float(n) * 1.8 + 0.3
+		var along := Vector3(cos(angle), 0, sin(angle))
+		var side := Vector3(-sin(angle), 0, cos(angle)) * 0.009
+		var center := Vector3(float(n - 1) * 0.046, 0.012, float(n % 2) * 0.035)
+		var start := center - along * (0.085 + n * 0.012)
+		var middle := center + Vector3.UP * 0.014
+		var end := center + along * (0.09 + n * 0.012)
+		_triangle(tool, start, middle + side, middle - side)
+		_triangle(tool, middle - side, middle + side, end)
+	tool.generate_normals()
+	var mesh := tool.commit()
+	var mat := material(Color("#bda66e"), 0.98)
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mesh.surface_set_material(0, mat)
+	return mesh
+
 ## Rounded, uneven ridges replace box shaped planting beds. Coordinates are in
 ## local metres so the same height function can place small soil aggregates.
 static func bed_height(x: float, z: float, row: int, variant: int) -> float:
