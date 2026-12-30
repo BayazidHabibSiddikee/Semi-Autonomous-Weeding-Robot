@@ -14347,10 +14347,9 @@ func _preview_input(event: InputEvent, picture: TextureRect) -> void:
 	var nearest := _rover_socket_at(point)
 	if nearest >= 0:
 		guided_index = nearest
-		if socket_tap_place and quick_builder and not quick_hub and not quick_move_mode and not quick_extra_tools and not quick_contracts and not quick_sale and not quick_rover_picker:
-			_attach_guided_part(nearest)
-		else:
-			_fill_workshop()
+		# Selecting a socket updates the price and preview. The footer confirms
+		# the purchase, so exploring positions never spends coins.
+		_fill_workshop()
 	elif quick_customizing and not quick_move_mode:
 		# A fitted part opens its own replacement options directly from the model.
 		var fitted := _preview_part_at(point)
@@ -14690,7 +14689,7 @@ func _render_workshop() -> void:
 		preview_picture.custom_minimum_size.y = 120 if program_editing else (140 if quick_sale else (180 if portrait and picking_product else 200))
 	if is_instance_valid(preview_caption):
 		preview_caption.visible = is_instance_valid(preview_picture) and preview_picture.visible
-		preview_caption.text = "Drag sideways to rotate" if quick_hub or program_editing else ("Drag to rotate · Tap a gold spot to attach" if socket_tap_place else "Drag to rotate · Tap a spot to select")
+		preview_caption.text = "Drag sideways to rotate" if quick_hub or program_editing else "Drag to rotate · Tap a spot to select"
 		if guided_build:
 			preview_caption.text = "Drag sideways to rotate"
 		if show_rover_balance and not program_editing:
@@ -15746,7 +15745,7 @@ func _add_part_choices(category: String) -> void:
 		"sensor":["Camera · reads crop color", "Lidar · longer range in rain"],
 		"tool":["Nozzle · waters crops", "Claw · collects ripe crops", "Hopper · plants seeds"]}
 	var choices := GridContainer.new()
-	choices.columns = Career.PARTS[category].size()
+	choices.columns = mini(2,Career.PARTS[category].size()) if portrait else Career.PARTS[category].size()
 	choices.add_theme_constant_override("h_separation",6)
 	workshop_controls.add_child(choices)
 	for choice in range(Career.PARTS[category].size()):
@@ -15854,7 +15853,7 @@ func _fill_quick_builder() -> void:
 	var help := Label.new()
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.add_theme_color_override("font_color",Color("#536444"))
-	help.text = "Run a drive test to verify the design." if finished else ("Tap any green or gold socket to attach. Drag sideways to rotate." if socket_tap_place else "Select a socket, then use Attach below.")
+	help.text = "Run a drive test to verify the design." if finished else ("Tap a socket to preview its price, then attach below." if socket_tap_place else "Select a socket, then use Attach below.")
 	workshop_controls.add_child(help)
 	if career.assembly.is_empty():
 		help.text = "Attach the selected frame, or tap a socket on the model."
@@ -15936,7 +15935,7 @@ func _fill_quick_builder() -> void:
 	if not quick_edit_options:
 		return
 	var tap_mode := CheckButton.new()
-	tap_mode.text = "Tap sockets to attach"
+	tap_mode.text = "Show all selectable sockets"
 	tap_mode.button_pressed = socket_tap_place
 	tap_mode.add_theme_color_override("font_color",Color("#203829"))
 	tap_mode.toggled.connect(func(enabled: bool) -> void:
@@ -16953,7 +16952,8 @@ func _handle_rover_drag(event: InputEvent) -> bool:
 		if not active:
 			_choose_rover_part(category,choice)
 		elif socket >= 0:
-			_attach_guided_part(socket)
+			guided_index = socket
+			_fill_workshop()
 	return true
 
 ## Pick a fitted part and change its version without rebuilding its sockets.

@@ -5,6 +5,7 @@ config/name="AgriFarma 3D Farm"
 boot_splash/show_image=false
 boot_splash/bg_color=Color(0.1412, 0.2353, 0.1882, 1)
 run/main_scene="res://field.tscn"
+run/max_fps=30
 config/features=PackedStringArray("4.7", "GL Compatibility")
 [display]
 window/size/viewport_width=1024
