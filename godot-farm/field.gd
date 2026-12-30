@@ -2114,7 +2114,7 @@ func _draw_plot_selection() -> void:
 				Models.box(plot_selection_root,Vector3(0.075,0.035,2.65),at+Vector3(side*1.38,0.045,0),border)
 		return
 	if plot_group_mode:
-		var group_key := "group:" + str(plot_group,":",selected)
+		var group_key := "group:" + str(plot_group,":",selected,":",career.plot_seed_choices,":",career.selected_crop)
 		if group_key == plot_selection_key:
 			return
 		plot_selection_key = group_key
@@ -2129,6 +2129,15 @@ func _draw_plot_selection() -> void:
 			for side in [-1,1]:
 				Models.box(plot_selection_root,Vector3(2.78,0.035,0.075),at+Vector3(0,0.045,side*1.32),border)
 				Models.box(plot_selection_root,Vector3(0.075,0.035,2.65),at+Vector3(side*1.38,0.045,0),border)
+			if index in plot_group and career.plots[index] == "empty":
+				var seed := Sprite3D.new()
+				seed.texture = load("res://assets/crop-%s.png" % ["tomato","beans","rice"][career.crop_for_plot(index)]) as Texture2D
+				seed.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+				seed.pixel_size = 0.0038
+				seed.shaded = false
+				seed.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				seed.position = at+TASK_BADGE_OFFSET
+				plot_selection_root.add_child(seed)
 		return
 	var state := str(career.plots[selected]) if selected >= 0 and selected < career.plots.size() else ""
 	var guide_plot := _first_harvest_plot()
@@ -7193,7 +7202,8 @@ func _update_hud(note: String = "") -> void:
 		next_plot_button.tooltip_text = "Select planted and ripe plots, or affordable empty plots"
 		next_plot_button.show()
 		next_plot_button.disabled = busy
-		seeds_button.text = "Seeds · %s" % Career.CROP_NAMES[career.selected_crop]
+		seeds_button.text = "Choose crops"
+		seeds_button.tooltip_text = "Assign a crop to the selected empty plots"
 		seeds_button.visible = not portrait or not plan.plant.is_empty()
 		build_button.disabled = true
 		workshop.disabled = true
@@ -14409,7 +14419,52 @@ func _open_workshop(show_landing: bool = true, start_hand_build: bool = false) -
 	if first != null:
 		first.grab_focus()
 
+## Set the next crop on the selected empty beds without planting or spending.
+func _open_group_seed_picker() -> void:
+	if not _open_panel("Crop layout"):
+		return
+	if portrait:
+		overlay.anchor_top = 0.20
+		overlay.anchor_bottom = 0.72
+	var empty := 0
+	for index in plot_group:
+		if career.plots[index] == "empty":
+			empty += 1
+	overlay_body.add_child(_catalog_label("%d empty plots selected. Choose a crop for these beds." % empty))
+	var images := ["tomato","beans","rice"]
+	for crop in range(Career.CROP_NAMES.size()):
+		var rule: Dictionary = career.crop_rule(crop)
+		var quote := career.group_seed_quote(plot_group,crop)
+		var row := HBoxContainer.new()
+		overlay_body.add_child(row)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/crop-%s.png" % images[crop]) as Texture2D
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.custom_minimum_size = Vector2(56,56)
+		row.add_child(picture)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(info)
+		info.add_child(_catalog_label(str(Career.CROP_NAMES[crop])))
+		var detail := _catalog_label("%d coins · %d days" % [int(quote.get("cost",0)),int(rule.days)] if not quote.is_empty() else "Unlock at level %d" % int(rule.level))
+		info.add_child(detail)
+		var choose := _button("Set")
+		_compact_button(choose)
+		choose.disabled = quote.is_empty() or empty == 0
+		choose.pressed.connect(func() -> void:
+			var changed: int = career.set_group_seeds(plot_group,crop)
+			career.save_game()
+			_close_workshop()
+			_refresh("%d plots set to %s. Plant when ready." % [changed,Career.CROP_NAMES[crop]])
+		)
+		row.add_child(choose)
+		_picture_selects(picture,choose)
+
 func _open_seed_picker(prefer_plot: bool = true) -> void:
+	if plot_group_mode:
+		_open_group_seed_picker()
+		return
 	if not _open_panel("Choose seeds"):
 		return
 	if portrait:

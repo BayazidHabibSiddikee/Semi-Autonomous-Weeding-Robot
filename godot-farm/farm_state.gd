@@ -465,6 +465,28 @@ func set_plot_seed(index: int, crop: int) -> bool:
 	plot_seed_choices[str(index)] = crop
 	return true
 
+## Quote and assign only empty beds. Choosing seeds never spends coins.
+func group_seed_quote(indices: Array, crop: int) -> Dictionary:
+	if crop < 0 or crop >= CROP_NAMES.size() or level() < int(crop_rule(crop).level):
+		return {}
+	var beds: Array[int] = []
+	var cost := 0
+	for value in indices:
+		var index := int(value)
+		if index < 0 or index >= plots.size() or plots[index] != "empty" or index in beds:
+			continue
+		beds.append(index)
+		cost += int(crop_rule(crop).seed)*plot_yield(index)
+	return {"beds":beds,"cost":cost}
+
+func set_group_seeds(indices: Array, crop: int) -> int:
+	var quote := group_seed_quote(indices,crop)
+	if quote.is_empty():
+		return 0
+	for index in quote.beds:
+		set_plot_seed(index,crop)
+	return quote.beds.size()
+
 func clear_plot_seed(index: int) -> void:
 	plot_seed_choices.erase(str(index))
 
