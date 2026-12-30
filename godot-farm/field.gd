@@ -419,6 +419,7 @@ var quick_tool_edit := false
 var quick_kit_options := false
 var quick_kit_category := "frame"
 var quick_kit_picker := ""
+var kit_parts_anchor: Control
 var quick_kit_tools := false
 var quick_kit_extra_tools: Array[int] = []
 var quick_part_choices := {"frame":0,"drive":0,"sensor":0}
@@ -14972,7 +14973,7 @@ func _open_workshop(show_landing: bool = true, start_hand_build: bool = false) -
 	kit_build_button = _button("Assemble rover")
 	kit_build_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	kit_build_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	kit_build_button.pressed.connect(_purchase_rover_kit)
+	kit_build_button.pressed.connect(_kit_primary_action)
 	footer.add_child(kit_build_button)
 	guided_attach_button = _button("Attach part")
 	guided_attach_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -16469,8 +16470,12 @@ func _render_workshop() -> void:
 			var cost := career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 			var parts: Array = career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 			var profile: Dictionary = career.rover_profile(parts,career.controller)
-			kit_build_button.text = "Build & test · %d coins" % cost if career.valid_program() else "Build rover · %d coins" % cost
-			kit_build_button.disabled = career.coins < cost or bool(profile.overloaded) or not bool(profile.stable)
+			if career.coins < cost:
+				kit_build_button.text = "Market · need %d coins" % (cost-career.coins) if career.crates > 0 else "Return to farm · need %d coins" % (cost-career.coins)
+				kit_build_button.disabled = false
+			else:
+				kit_build_button.text = "Build & test · %d coins" % cost if career.valid_program() else "Build rover · %d coins" % cost
+				kit_build_button.disabled = bool(profile.overloaded) or not bool(profile.stable)
 	if is_instance_valid(hand_build_button):
 		hand_build_button.visible = picking_product and career.assembly.is_empty() and quick_kit_options
 	if is_instance_valid(buyer_action_button):
@@ -16933,6 +16938,18 @@ func _begin_rover_assembly() -> void:
 	guided_index = 0
 	_fill_workshop()
 
+func _kit_primary_action() -> void:
+	var cost := career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
+	if career.coins < cost:
+		_close_workshop()
+		if career.crates > 0:
+			_open_market()
+		else:
+			_focus_next_task(true)
+			_refresh("Earn coins by harvesting and selling crops.")
+		return
+	_purchase_rover_kit()
+
 ## Purchase the previewed parts together, then run the drive test.
 func _purchase_rover_kit(edit_layout: bool = false) -> void:
 	if not career.assembly.is_empty():
@@ -16985,6 +17002,7 @@ func _add_kit_styles(parent: Container) -> void:
 func _add_kit_quick_parts(parent: Container) -> void:
 	parent.add_child(_catalog_label("Make it yours · tap a part"))
 	var row := GridContainer.new()
+	kit_parts_anchor = row
 	row.columns = 2 if portrait else 4
 	row.add_theme_constant_override("h_separation",6)
 	row.add_theme_constant_override("v_separation",4)
@@ -16992,7 +17010,8 @@ func _add_kit_quick_parts(parent: Container) -> void:
 	var labels := {"frame":"Frame","drive":"Wheels","sensor":"Sensor","tool":"Tool"}
 	for category in ["frame","drive","sensor","tool"]:
 		var choice := quick_tool_choice if category == "tool" else int(quick_part_choices[category])
-		var tab := _button("%s · %s" % [labels[category],Career.PARTS[category][choice].name])
+		var short_names := {"frame":["Timber","Steel"],"drive":["Small","Wide","Low drag"],"sensor":["Camera","Lidar"],"tool":["Water","Harvest","Seed"]}
+		var tab := _button("%s · %s" % [labels[category],short_names[category][choice]])
 		_compact_button(tab)
 		tab.icon = load("res://assets/part-%s-%d.png" % [category,choice]) as Texture2D
 		tab.add_theme_constant_override("icon_max_width",28)
@@ -17004,12 +17023,14 @@ func _add_kit_quick_parts(parent: Container) -> void:
 		tab.pressed.connect(func() -> void:
 			quick_kit_picker = "" if quick_kit_picker == category else str(category)
 			_fill_workshop()
+			_reveal_kit_parts()
 		)
 		row.add_child(tab)
 	if quick_kit_picker in ["frame","drive","sensor"]:
 		_add_kit_part_choices(parent,quick_kit_picker)
 	elif quick_kit_picker == "tool":
 		var tools := HBoxContainer.new()
+		kit_parts_anchor = tools
 		parent.add_child(tools)
 		for tool in range(Career.PARTS.tool.size()):
 			var option := _button(str(["Water","Harvest","Seed"][tool]))
@@ -17021,9 +17042,19 @@ func _add_kit_quick_parts(parent: Container) -> void:
 			option.pressed.connect(func() -> void:
 				quick_tool_choice = tool
 				quick_kit_extra_tools.erase(tool)
+				quick_kit_picker = ""
 				_fill_workshop()
+				_reveal_kit_parts()
 			)
 			tools.add_child(option)
+
+func _reveal_kit_parts() -> void:
+	await get_tree().process_frame
+	if not is_instance_valid(kit_parts_anchor) or not kit_parts_anchor.is_inside_tree():
+		return
+	var scroll := overlay_body.get_parent() as ScrollContainer
+	if is_instance_valid(scroll):
+		scroll.ensure_control_visible(kit_parts_anchor)
 
 func _add_kit_extra_tools(parent: Container) -> void:
 	var extra := _button("Hide extra tools" if quick_kit_tools else "Add tools · %d/3 selected" % (1+quick_kit_extra_tools.size()))
@@ -17591,6 +17622,8 @@ func _add_kit_part_choices(parent: Container, category: String) -> void:
 	choices.columns = 2
 	choices.add_theme_constant_override("h_separation",6)
 	parent.add_child(choices)
+	if quick_kit_picker == category and not quick_kit_options:
+		kit_parts_anchor = choices
 	var effects := {"frame":["Light · 16 kg capacity","Strong · 42 kg capacity"],
 		"drive":["Light · lower torque","Wide · more grip and torque","Low drag · less grip"],
 		"sensor":["Color scanning","Longer range in rain"]}
@@ -17616,7 +17649,12 @@ func _add_kit_part_choices(parent: Container, category: String) -> void:
 		_compact_button(option)
 		option.pressed.connect(func() -> void:
 			quick_part_choices[category] = i
+			var close_picker := quick_kit_picker == category and not quick_kit_options
+			if close_picker:
+				quick_kit_picker = ""
 			_fill_workshop()
+			if close_picker:
+				_reveal_kit_parts()
 		)
 		_picture_selects(picture,option)
 		card.add_child(option)
