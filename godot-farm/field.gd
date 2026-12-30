@@ -6891,6 +6891,26 @@ func _draw_yard_selection_marker() -> void:
 		Models.box(yard_selection,Vector3(0.11,0.055,1.88),at+Vector3(side*1.01,0.075,0),marker)
 		Models.box(yard_selection,Vector3(2.04,0.02,0.035),at+Vector3(0,0.11,side*0.94),edge)
 		Models.box(yard_selection,Vector3(0.035,0.02,1.88),at+Vector3(side*1.01,0.11,0),edge)
+	# Show the same starting design offered by the action card. It moves with
+	# the footprint and disappears when the player cancels or chooses a design.
+	if valid and career.level() >= 2:
+		var suggestion := _suggested_yard_build(selected_yard_slot)
+		if not suggestion.is_empty():
+			var kind := str(suggestion.kind)
+			var plan := _starter_build_plan(kind)
+			var preview := Buildings.create(kind,str(plan.paint))
+			_add_build_fittings(preview,{"kind":kind,"modules":plan.modules})
+			preview.position = at + Vector3.UP*0.025
+			yard_selection.add_child(preview)
+			var tag := Label3D.new()
+			tag.text = "Preview"
+			tag.font_size = 26
+			tag.pixel_size = 0.007
+			tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			tag.modulate = Color("#fff1c6")
+			tag.outline_size = 7
+			tag.position.y = 2.1
+			preview.add_child(tag)
 
 ## Move the existing footprint while dragging; rebuild only when its validity changes.
 func _move_yard_selection(point: Vector2) -> void:
@@ -7587,18 +7607,14 @@ func _update_hud(note: String = "") -> void:
 			message.text = "This spot overlaps a structure or the yard edge. Tap open ground."
 			action.text = "Find clear spot"
 			return
-		var suggestion := _yard_build_suggestion(selected_yard_slot) if not locked else {}
-		if suggestion.is_empty() and not locked:
-			var candidate := _recommended_building()
-			if not _building_in_progress(candidate) and career.coins >= int(Career.BUILDINGS[candidate].cost):
-				suggestion = {"kind":candidate}
+		var suggestion := _suggested_yard_build(selected_yard_slot) if not locked else {}
 		if not suggestion.is_empty():
 			yard_suggested_kind = str(suggestion.kind)
 			var spec: Dictionary = Career.BUILDINGS[suggestion.kind]
 			var starter := _starter_build_plan(yard_suggested_kind)
 			var total: int = career.building_quote(yard_suggested_kind,starter.modules)
-			action.text = "Preview %s · %d" % [spec.name,total]
-			message.text = "Suggested here · %s" % str(spec.effect)
+			action.text = "Place %s · %d" % [spec.name,total]
+			message.text = "Preview on farm · %s" % str(spec.effect)
 			if not starter.modules.is_empty():
 				message.text += " · Includes " + str(Career.BUILD_MODULES[yard_suggested_kind][starter.modules[0]].name)
 			if career.builders_available() == 0:
@@ -9064,9 +9080,9 @@ func _select_world_point(point_in_view: Vector2) -> void:
 				free_slot = slot
 				nearest = distance
 		if free_slot >= 0:
-			_select_yard_slot(free_slot,false,Vector2(point.x,point.z))
-			if career.yard_position_valid(_selected_yard_point(),0):
-				_open_build_hub()
+			# Select land first. The action card offers the recommended building,
+			# while Other buildings opens the choices without covering the farm.
+			_select_yard_slot(free_slot,true,Vector2(point.x,point.z))
 		elif career.open_build_slots() < Career.BUILD_SLOTS:
 			_open_yard_expansion()
 		else:
@@ -11687,6 +11703,16 @@ func _catalog_label(text: String) -> Label:
 ## Building models form a compact palette with an automatic clear spot.
 ## Suggest the next useful building while keeping the full catalog available.
 ## Offer one affordable, missing building directly on a selected empty spot.
+## Share the recommendation between the map preview and its action card.
+func _suggested_yard_build(slot: int) -> Dictionary:
+	var suggestion := _yard_build_suggestion(slot)
+	if not suggestion.is_empty():
+		return suggestion
+	var candidate := _recommended_building()
+	if not _building_in_progress(candidate) and career.coins >= int(Career.BUILDINGS[candidate].cost):
+		return {"kind":candidate}
+	return {}
+
 func _yard_build_suggestion(slot: int) -> Dictionary:
 	if slot < 0 or slot >= career.open_build_slots() or career.slot_building(slot) >= 0 or career.builders_available() == 0:
 		return {}
