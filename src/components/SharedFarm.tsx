@@ -1889,12 +1889,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         else if(destination==='build') {
           setBuildingSlot(null);
           setEditingPlan(null);
-          const full=view.buildings.length>=4+2*Number(c.yard_expansions??0);
-          const point=full?null:nearestYard(view.buildings,Number(c.yard_expansions??0)>0,0,-1,undefined,c.yard_decor);
-          if(point && !save.conflict && save.available) {
-            setBuildPoint(point);setSheet(null);
-            window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));
-          } else setSheet('build');
+          setSheet('build');
         }
         else if(destination==='market') setSheet('market');
         else openStudio();
@@ -2074,8 +2069,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           {!selectedBuilding && <>
           {buildPoint && <p className="text-sm text-[#536444]">{ft('Choose a building for this yard spot.')}</p>}
           {level(c)<2 && <button className={primary} onClick={()=>setSheet('path')}>{ft('See farm progress')}</button>}
+          {view.buildings.length>=4+2*Number(c.yard_expansions??0) &&
+            <p role="status" className="rounded-xl bg-[#edc45e] p-2 text-sm font-bold">{ft('The yard is full. Expand it first.')}</p>}
           <BuildingDesigner kinds={buildingChoices.map(({kind})=>kind)} coins={c.coins} farmLevel={level(c)}
-            suggested={suggestedBuilding} suggestionReason={suggestionReason} disabled={save.conflict || !save.available}
+            suggested={suggestedBuilding} suggestionReason={suggestionReason}
+            disabled={save.conflict || !save.available || view.buildings.length>=4+2*Number(c.yard_expansions??0)}
             plans={c.build_plans} onSavePlan={(plan,replace)=>act({type:'planSave',plan,replace})}
             onChooseKind={kind=>beginPlacement({kind,paint:'original',modules:[],rotation:0})}
             onPlace={(draft,name)=>beginPlacement(draft,name)}/>
@@ -2140,16 +2138,17 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               })}</div>
             </section>;})()}
           </div></details>}
-          {level(c)>=2 && <details className="rounded-xl bg-[#e0e8c8] p-3">
-            <summary className="cursor-pointer font-bold">{ft('More building options')}</summary>
-            <div className="mt-2 grid gap-2">
-              <button className={button} onClick={openRover}>Design a rover →</button>
+          {level(c)>=2 && <section className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
+            <h3 className="font-black">{ft('Yard tools')}</h3>
+            <div className="grid grid-cols-2 gap-2">
+              <button className={button} onClick={()=>setSheet('decor')}>{ft('Decorate yard')}</button>
+              <button className={button} onClick={openRover}>{ft('Design a rover')}</button>
               {Number(c.yard_expansions??0)<2 && <button className={button}
                 onClick={()=>act({type:'yard'})} disabled={save.conflict || !save.available || level(c)<[3,4][Number(c.yard_expansions??0)] ||
                   c.coins<[110,180][Number(c.yard_expansions??0)]}>
-                Expand yard · {[110,180][Number(c.yard_expansions??0)]} coins · L{[3,4][Number(c.yard_expansions??0)]}</button>}
+                {ft('Expand yard')} · {[110,180][Number(c.yard_expansions??0)]} {ft('coins')} · L{[3,4][Number(c.yard_expansions??0)]}</button>}
             </div>
-          </details>}
+          </section>}
           </>}
         </div>}
         {sheet==='customize' && selectedBuilding && editDraft?.slot===selectedBuilding.slot && <div className="grid gap-3">

@@ -2,6 +2,9 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Yard tools':'আঙিনার সরঞ্জাম','Expand yard':'আঙিনা বড় করুন',
+  'The yard is full. Expand it first.':'আঙিনা পূর্ণ। আগে বড় করুন।',
+  'Choose a building to preview it in your yard. Add fittings before you build.':'ভবন বেছে নিয়ে আঙিনায় দেখুন। তৈরির আগে যন্ত্রাংশ যোগ করতে পারেন।',
   'Decorate yard':'আঙিনা সাজান','Flower planter':'ফুলের টব','Yard lamp':'আঙিনার বাতি','Fence':'বেড়া',
   'Choose a decoration, then tap the yard to place it.':'সাজানোর জিনিস বেছে নিয়ে আঙিনায় চাপ দিয়ে বসান।',
   'Yard placement preview':'আঙিনায় বসানোর প্রিভিউ','Yard decorations':'আঙিনার সাজসজ্জা',

@@ -55,7 +55,7 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
           <span className="block text-xs">{ft(BUILD_EFFECTS[kind][0])}</span>
           <span className="mt-1 block text-sm font-bold">{farmLevel<BUILDINGS[kind].level
             ?`${ft('Unlock at level')} ${BUILDINGS[kind].level}`: `${ft(`${BUILDINGS[kind].cost} coins`)}`}</span>
-          <span className="mt-1 text-sm font-bold text-[#36543a]">{featured && <>{ft('Suggested')} · </>}{ft(onChooseKind?'Place & design':'Design')} →</span>
+          <span className="mt-1 text-sm font-bold text-[#36543a]">{featured && <>{ft('Suggested')} · </>}{ft(onChooseKind?'Preview':'Design')} →</span>
           {coins<BUILDINGS[kind].cost && farmLevel>=BUILDINGS[kind].level && <span className="block text-xs">
             {ft(`${BUILDINGS[kind].cost-coins} more coins needed`)}</span>}</span>
         </button>
@@ -65,6 +65,7 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
   const featured=suggested && kinds.includes(suggested) && farmLevel>=BUILDINGS[suggested].level?suggested:undefined;
   if(!draft) return <section className="grid gap-2" aria-label={ft('New building')}>
     <h3 className="text-lg font-black">{ft('Choose a building')}</h3>
+    {onChooseKind && <p className="text-sm text-[#536444]">{ft('Choose a building to preview it in your yard. Add fittings before you build.')}</p>}
     <div className="grid grid-cols-2 gap-2">
       {kinds.filter(k=>!onChooseKind || farmLevel>=BUILDINGS[k].level).map(k=>buildingCard(k,k===featured))}
     </div>
