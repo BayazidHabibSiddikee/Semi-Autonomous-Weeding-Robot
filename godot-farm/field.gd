@@ -184,6 +184,7 @@ var plot_hold_pointer := -1
 var plot_hold_started := 0
 var plot_caption_dirty := true
 var plot_caption_value := ""
+var plot_base_mesh: BoxMesh
 var field_timber: BoxMesh
 var field_fastener: BoxMesh
 var plot_group_mode := false
@@ -1505,7 +1506,7 @@ func _contact_shadow(parent: Node3D, at: Vector3, radius: Vector2) -> void:
 	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(shadow)
 
-func _instances(mesh: Mesh, transforms: Array[Transform3D], parent: Node = null, cast_shadows: bool = true) -> void:
+func _instances(mesh: Mesh, transforms: Array[Transform3D], parent: Node = null, cast_shadows: bool = true, material: Material = null) -> void:
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
 	batch.mesh = mesh
@@ -1514,6 +1515,7 @@ func _instances(mesh: Mesh, transforms: Array[Transform3D], parent: Node = null,
 		batch.set_instance_transform(i,transforms[i])
 	var instance := MultiMeshInstance3D.new()
 	instance.multimesh = batch
+	instance.material_override = material
 	if not cast_shadows:
 		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	(parent if parent != null else self).add_child(instance)
@@ -1913,6 +1915,13 @@ func _plot_surfaces(state: String) -> Array:
 	plot_surface_cache[index] = pair
 	return pair
 
+# Share draw calls for soil pieces with the same mesh and moisture material.
+func _queue_plot_surface(groups: Dictionary, mesh: Mesh, material: Material, transform: Transform3D) -> void:
+	var key := str(mesh.get_instance_id()) + ":" + str(material.get_instance_id())
+	if not groups.has(key):
+		groups[key] = {"mesh": mesh, "material": material, "transforms": []}
+	groups[key].transforms.append(transform)
+
 func _draw_plots() -> void:
 	expansion_root.visible = career.level() >= 4
 	industrial_root.visible = career.level() >= 7
@@ -1930,6 +1939,10 @@ func _draw_plots() -> void:
 	var survey_mat := Models.material(Color(0.78,0.65,0.34,0.32),0.95)
 	survey_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	var next_locked := _next_locked()
+	var soil_groups: Dictionary = {}
+	if plot_base_mesh == null:
+		plot_base_mesh = BoxMesh.new()
+		plot_base_mesh.size = Vector3.ONE
 	var wild_grass: Array[Transform3D] = []
 	var clods: Array[Transform3D] = []
 	var mulch: Array[Transform3D] = []
@@ -1974,17 +1987,10 @@ func _draw_plots() -> void:
 			if state == "empty" and career.plot_seed_choices.has(str(i)):
 				_add_plot_plan_marker(at,career.crop_for_plot(i),lock_mat)
 			var surfaces := _plot_surfaces(state)
-			Models.box(plots_root,Vector3(2.7,0.12,2.6),at+Vector3(0,-0.045,0),surfaces[0])
-			var bank := MeshInstance3D.new()
-			bank.mesh = bank_meshes[i % bank_meshes.size()]
-			bank.material_override = surfaces[0]
-			bank.position = at
-			plots_root.add_child(bank)
-			var beds := MeshInstance3D.new()
-			beds.mesh = bed_meshes[i % bed_meshes.size()]
-			beds.material_override = surfaces[1]
-			beds.position = at
-			plots_root.add_child(beds)
+			_queue_plot_surface(soil_groups,plot_base_mesh,surfaces[0],
+				Transform3D(Basis.from_scale(Vector3(2.7,0.12,2.6)),at+Vector3(0,-0.045,0)))
+			_queue_plot_surface(soil_groups,bank_meshes[i % bank_meshes.size()],surfaces[0],Transform3D(Basis.IDENTITY,at))
+			_queue_plot_surface(soil_groups,bed_meshes[i % bed_meshes.size()],surfaces[1],Transform3D(Basis.IDENTITY,at))
 			# Small aggregates catch the light at the ridge and in the furrows.
 			# Batch them across plots instead of creating a node for each pebble.
 			for n in range(36):
@@ -2061,6 +2067,10 @@ func _draw_plots() -> void:
 			badge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			badge.position = at+TASK_BADGE_OFFSET
 			plots_root.add_child(badge)
+	for group in soil_groups.values():
+		var transforms: Array[Transform3D] = []
+		transforms.assign(group.transforms)
+		_instances(group.mesh,transforms,plots_root,true,group.material)
 	if not wild_grass.is_empty():
 		_instances(meadow_tuft,wild_grass,plots_root)
 	if not clods.is_empty():
