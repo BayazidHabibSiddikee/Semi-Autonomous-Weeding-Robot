@@ -354,6 +354,8 @@ var quick_kit_extra_tools: Array[int] = []
 var quick_part_choices := {"frame":0,"drive":0,"sensor":0}
 var quick_customizing := false
 var quick_swap_mode := false
+var swap_preview_index := -1
+var swap_preview_choice := -1
 var quick_extra_tools := false
 var quick_remove_mode := false
 var quick_move_mode := false
@@ -9602,6 +9604,8 @@ func _open_workshop(show_landing: bool = true) -> void:
 	quick_builder = true
 	quick_customizing = false
 	quick_swap_mode = false
+	swap_preview_index = -1
+	swap_preview_choice = -1
 	quick_extra_tools = false
 	quick_remove_mode = false
 	quick_rover_picker = false
@@ -10551,6 +10555,11 @@ func _refresh_model_preview() -> void:
 	_clear(preview_pivot)
 	var preview_parts: Array = career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools) if quick_hub and career.assembly.is_empty() else career.assembly
 	var preview_paint: String = career.design_paint(career.active_design_id)
+	if quick_swap_mode and swap_preview_index == quick_remove_index and swap_preview_index >= 0 and swap_preview_index < preview_parts.size():
+		var category := str(preview_parts[swap_preview_index].category)
+		if swap_preview_choice >= 0 and swap_preview_choice < Career.PARTS[category].size():
+			preview_parts = preview_parts.duplicate(true)
+			preview_parts[swap_preview_index].choice = swap_preview_choice
 	if blueprint_panel and not blueprint_candidate.is_empty():
 		preview_parts = blueprint_candidate.parts
 		preview_paint = str(blueprint_candidate.paint)
@@ -12645,6 +12654,8 @@ func _fill_quick_customize() -> void:
 	if quick_swap_mode:
 		_fill_swap_controls()
 		return
+	swap_preview_index = -1
+	swap_preview_choice = -1
 	if quick_move_mode:
 		_fill_move_controls()
 		return
@@ -12803,6 +12814,9 @@ func _fill_swap_controls() -> void:
 		_fill_workshop()
 		return
 	quick_remove_index = clampi(quick_remove_index,0,career.assembly.size()-1)
+	if swap_preview_index != quick_remove_index:
+		swap_preview_index = -1
+		swap_preview_choice = -1
 	_refresh_model_preview()
 	var part: Dictionary = career.assembly[quick_remove_index]
 	var category := str(part.category)
@@ -12832,19 +12846,64 @@ func _fill_swap_controls() -> void:
 		_fill_workshop()
 	)
 	workshop_controls.add_child(next)
+	var choices := GridContainer.new()
+	choices.columns = mini(3,Career.PARTS[category].size())
+	choices.add_theme_constant_override("h_separation",6)
+	workshop_controls.add_child(choices)
 	for choice in range(Career.PARTS[category].size()):
 		var spec: Dictionary = Career.PARTS[category][choice]
 		var quote: Dictionary = career.replacement_quote(quick_remove_index,choice)
-		var option := _button("%s · fitted" % spec.name if quote.is_empty() else "%s · pay %d / refund %d" % [spec.name,quote.cost,quote.refund])
-		option.disabled = quote.is_empty() or int(quote.get("balance",-1)) < 0
+		var tile := PanelContainer.new()
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var selected := choice == swap_preview_choice if swap_preview_index == quick_remove_index else choice == int(part.choice)
+		tile.add_theme_stylebox_override("panel",_style(Color("#edc45e") if selected else Color("#e5e9d6"),12))
+		choices.add_child(tile)
+		var card := VBoxContainer.new()
+		card.add_theme_constant_override("separation",2)
+		tile.add_child(card)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/part-%s-%d.png" % [category,choice]) as Texture2D
+		picture.custom_minimum_size.y = 48 if portrait else 64
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		card.add_child(picture)
+		var option := _button(str(spec.name))
+		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_compact_button(option)
 		option.pressed.connect(func() -> void:
-			quick_notice = _edit_rover(Callable(career,"replace_part").bind(quick_remove_index,choice))
-			career.save_game()
-			_draw_rover_preview()
+			swap_preview_index = quick_remove_index
+			swap_preview_choice = choice
 			_fill_workshop()
-			_workshop_note(quick_notice)
 		)
-		workshop_controls.add_child(option)
+		_picture_selects(picture,option)
+		card.add_child(option)
+		var price := _catalog_label("Fitted" if quote.is_empty() else "%d coins" % (int(quote.cost)-int(quote.refund)))
+		price.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		card.add_child(price)
+	if swap_preview_index == quick_remove_index and swap_preview_choice >= 0:
+		var quote: Dictionary = career.replacement_quote(quick_remove_index,swap_preview_choice)
+		if not quote.is_empty():
+			var proposed: Array = career.assembly.duplicate(true)
+			proposed[quick_remove_index].choice = swap_preview_choice
+			var profile: Dictionary = career.rover_profile(proposed,career.controller)
+			workshop_controls.add_child(_catalog_label("Preview · %.0f kg · %.1f m/s²" % [profile.mass,profile.acceleration]))
+			if bool(profile.overloaded) or not bool(profile.stable):
+				workshop_controls.add_child(_catalog_label("This change overloads the frame or makes the rover unstable."))
+			var apply := _button("Fit part · pay %d, refund %d" % [quote.cost,quote.refund])
+			apply.disabled = int(quote.balance) < 0
+			apply.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+			apply.pressed.connect(func() -> void:
+				quick_notice = _edit_rover(Callable(career,"replace_part").bind(quick_remove_index,swap_preview_choice))
+				swap_preview_index = -1
+				swap_preview_choice = -1
+				career.save_game()
+				_draw_rover_preview()
+				_fill_workshop()
+				_workshop_note(quick_notice)
+			)
+			workshop_controls.add_child(apply)
+			if apply.disabled:
+				workshop_controls.add_child(_catalog_label("Need %d more coins." % -int(quote.balance)))
 	var edit := _button("Add, move or remove parts")
 	edit.pressed.connect(func() -> void:
 		quick_swap_mode = false
