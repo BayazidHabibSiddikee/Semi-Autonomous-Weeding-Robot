@@ -454,7 +454,7 @@ var build_quick_row: HBoxContainer
 var build_quick_choices: Array[Dictionary] = []
 var build_quick_buttons: Array[Button] = []
 var tray_mobile_content: Container
-var tray_fitting := ""
+var tray_fittings: Array[String] = []
 var rover_from_studio := false
 var blend_from_studio := false
 var quick_contract_id := "water_basic"
@@ -9209,7 +9209,7 @@ func _open_build_hub(designs: bool = false) -> void:
 	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay) or is_instance_valid(build_tray):
 		return
 	tray_build_choice = ""
-	tray_fitting = ""
+	tray_fittings.clear()
 	if selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots():
 		# Keep the marked spot above the tray on narrow screens.
 		var world := _yard_world(_selected_yard_point())
@@ -9395,8 +9395,24 @@ func _tray_build_site(kind: String) -> Dictionary:
 
 ## Mobile tray choices are explicit: the basic structure has no paid fittings.
 func _tray_selected_plan(kind: String) -> Dictionary:
-	var parts: Array = [tray_fitting] if not tray_fitting.is_empty() and Career.BUILD_MODULES[kind].has(tray_fitting) else []
+	var parts: Array = []
+	for fitting in tray_fittings:
+		if Career.BUILD_MODULES[kind].has(fitting) and parts.size() < career.build_module_limit(kind):
+			parts.append(fitting)
 	return {"kind":kind,"modules":parts,"paint":"original","rotation":0}
+
+## Each tap adds or removes a physical fitting. Basic clears all mounts.
+func _toggle_tray_fitting(kind: String, fitting: String, content: Container) -> void:
+	if kind != tray_build_choice or not is_instance_valid(content):
+		return
+	if fitting.is_empty():
+		tray_fittings.clear()
+	elif tray_fittings.has(fitting):
+		tray_fittings.erase(fitting)
+	elif Career.BUILD_MODULES[kind].has(fitting) and tray_fittings.size() < career.build_module_limit(kind):
+		tray_fittings.append(fitting)
+	_update_tray_build_preview()
+	_fill_mobile_build_choices.call_deferred(content,fitting)
 
 ## Show the selected design at a clear yard position before placement begins.
 func _update_tray_build_preview(reveal: bool = false) -> void:
@@ -9458,16 +9474,13 @@ func _clear_tray_build_preview() -> void:
 		tray_preview_model.queue_free()
 	tray_preview_model = null
 
-func _fill_mobile_build_choices(content: Container) -> void:
+func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!") -> void:
 	_clear(content)
 	var available: Array[String] = []
-	var next_kind := ""
 	for kind in ["workshop","irrigation","harvest","silo"]:
 		var spec: Dictionary = Career.BUILDINGS[kind]
 		if career.level() >= int(spec.level):
 			available.append(str(kind))
-		elif next_kind.is_empty():
-			next_kind = str(kind)
 	if available.is_empty():
 		return
 	if not tray_build_choice in available:
@@ -9505,7 +9518,11 @@ func _fill_mobile_build_choices(content: Container) -> void:
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	preview.add_child(info)
 	info.add_child(_catalog_label(str(spec.name)))
-	var description := _catalog_label(str(Career.BUILD_MODULES[kind][tray_fitting].effect) if not tray_fitting.is_empty() else str(spec.effect))
+	var effect := str(spec.effect)
+	if not tray_fittings.is_empty():
+		var last_part: Dictionary = Career.BUILD_MODULES[kind][tray_fittings.back()]
+		effect = str(last_part.name) + " · " + str(last_part.effect)
+	var description := _catalog_label(effect)
 	description.add_theme_font_size_override("font_size",16)
 	info.add_child(description)
 	var fittings := HBoxContainer.new()
@@ -9519,15 +9536,20 @@ func _fill_mobile_build_choices(content: Container) -> void:
 		_compact_button(choice)
 		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		choice.add_theme_font_size_override("font_size",14)
-		if str(fitting) == tray_fitting:
+		var fitted := str(fitting) in tray_fittings
+		if fitted or (str(fitting).is_empty() and tray_fittings.is_empty()):
 			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
-		choice.pressed.connect(func() -> void:
-			tray_fitting = str(fitting)
-			_update_tray_build_preview()
-			_fill_mobile_build_choices.call_deferred(content)
-		)
+		if not str(fitting).is_empty():
+			var part: Dictionary = Career.BUILD_MODULES[kind][fitting]
+			choice.tooltip_text = "%s · +%d coins" % [str(part.effect),int(part.cost)]
+			choice.disabled = not fitted and tray_fittings.size() >= career.build_module_limit(kind)
+		else:
+			choice.tooltip_text = "Remove all extra fittings"
+		choice.pressed.connect(_toggle_tray_fitting.bind(kind,str(fitting),content))
 		fittings.add_child(choice)
-	var gesture := _catalog_label("Place here or tap ground to adjust." if next_kind.is_empty() else "Place here or tap ground to adjust · More at level %d" % int(Career.BUILDINGS[next_kind].level))
+		if str(fitting) == focus_fitting:
+			choice.grab_focus()
+	var gesture := _catalog_label("Fittings %d/%d · Tap ground to adjust" % [tray_fittings.size(),career.build_module_limit(kind)])
 	gesture.add_theme_font_size_override("font_size",14)
 	content.add_child(gesture)
 	var actions := HBoxContainer.new()
@@ -9552,7 +9574,7 @@ func _select_mobile_build_choice(kind: String, content: Container) -> void:
 	if kind == tray_build_choice or not is_instance_valid(content):
 		return
 	tray_build_choice = kind
-	tray_fitting = ""
+	tray_fittings.clear()
 	_update_tray_build_preview()
 	_fill_mobile_build_choices.call_deferred(content)
 
