@@ -5017,18 +5017,9 @@ func _fill_simple_product() -> void:
 		var value := _catalog_label("%s ~%d · %s%d vs raw" % ["Buyer" if buyer_match else "Sale",int(sale.net),"+" if gain >= 0 else "−",absi(gain)])
 		value.add_theme_color_override("font_color",Color("#365c38") if gain >= 0 else Color("#a54832"))
 		info.add_child(value)
-	# Keep routine production short. Players can edit every portion in place.
-	var edit_mix := _button("Hide ingredients" if blend_mix_open else "Edit my mix")
-	edit_mix.visible = not product_quote.is_empty()
-	edit_mix.pressed.connect(func() -> void:
-		blend_mix_open = not blend_mix_open
-		_fill_blend_workshop()
-	)
-	overlay_body.add_child(edit_mix)
-	if blend_mix_open or product_quote.is_empty():
-		_add_blend_ingredients(true)
-	else:
-		_add_simple_recipe_choices()
+	# The bench is a live editor: change a portion directly and watch the
+	# jar and sale estimate update. Saved suggestions are in Recipes.
+	_add_blend_ingredients(true)
 	_add_blend_buyer_shortcut()
 	if not blend_quick_finish_open:
 		_add_simple_blend_packs()
