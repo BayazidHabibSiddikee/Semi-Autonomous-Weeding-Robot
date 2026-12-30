@@ -420,6 +420,8 @@ var preview_dragged := false
 var preview_scrolling := false
 var preview_pointer_start := Vector2.ZERO
 var preview_pointer_last := Vector2.ZERO
+var preview_move_candidate := -1
+var preview_part_dragging := false
 var preview_caption: Label
 var preview_controls: HBoxContainer
 var design_library: VBoxContainer
@@ -16976,6 +16978,8 @@ func _build_design_library() -> void:
 func _build_model_preview(parent: Container) -> void:
 	preview_pointer_down = false
 	preview_dragged = false
+	preview_move_candidate = -1
+	preview_part_dragging = false
 	var picture := TextureRect.new()
 	preview_picture = picture
 	picture.custom_minimum_size = Vector2(0,200)
@@ -17051,6 +17055,26 @@ func _preview_input(event: InputEvent, picture: TextureRect) -> void:
 	if event is InputEventMouseMotion and preview_pointer_down:
 		var motion := event as InputEventMouseMotion
 		var distance := motion.position - preview_pointer_start
+		if not preview_dragged and not preview_scrolling and preview_move_candidate >= 0 and distance.length() > 9.0:
+			var slots: Array[Vector2i] = career.move_slots(preview_move_candidate)
+			if not slots.is_empty():
+				quick_move_index = preview_move_candidate
+				quick_move_target = true
+				part_category = str(career.assembly[quick_move_index].category)
+				part_choice = int(career.assembly[quick_move_index].choice)
+				guided_slots = slots
+				guided_index = 0
+				preview_part_dragging = true
+				preview_dragged = true
+				_refresh_model_preview()
+			preview_move_candidate = -1
+		if preview_part_dragging:
+			var socket := _rover_socket_at(_preview_local_point(picture,motion.position))
+			if socket >= 0 and socket != guided_index:
+				guided_index = socket
+				_refresh_model_preview()
+			picture.accept_event()
+			return
 		if not preview_dragged and not preview_scrolling and distance.length() > 7.0:
 			preview_scrolling = absf(distance.y) > absf(distance.x)
 			preview_dragged = not preview_scrolling
@@ -17070,9 +17094,20 @@ func _preview_input(event: InputEvent, picture: TextureRect) -> void:
 		preview_scrolling = false
 		preview_pointer_start = click.position
 		preview_pointer_last = click.position
+		preview_part_dragging = false
+		preview_move_candidate = -1
+		if quick_customizing and quick_move_mode and not quick_move_target:
+			var point := _preview_local_point(picture,click.position)
+			if point != Vector2.INF:
+				preview_move_candidate = _preview_part_at(point)
 		return
 	var was_tap := preview_pointer_down and not preview_dragged and not preview_scrolling
 	preview_pointer_down = false
+	preview_move_candidate = -1
+	if preview_part_dragging:
+		preview_part_dragging = false
+		_fill_workshop()
+		return
 	if not was_tap or not guided or program_editing:
 		return
 	if not is_instance_valid(preview_camera) or not is_instance_valid(preview_view):
@@ -17130,6 +17165,16 @@ func _preview_input(event: InputEvent, picture: TextureRect) -> void:
 			quick_swap_mode = true
 			quick_notice = ""
 			_fill_workshop()
+
+func _preview_local_point(picture: TextureRect, local: Vector2) -> Vector2:
+	if not is_instance_valid(preview_view):
+		return Vector2.INF
+	var factor := minf(picture.size.x / float(preview_view.size.x),picture.size.y / float(preview_view.size.y))
+	if factor <= 0:
+		return Vector2.INF
+	var drawn := Vector2(preview_view.size)*factor
+	var point := (local-(picture.size-drawn)*0.5)/factor
+	return point if Rect2(Vector2.ZERO,Vector2(preview_view.size)).has_point(point) else Vector2.INF
 
 func _rover_socket_at(point: Vector2, radius: float = 25.0) -> int:
 	if not is_instance_valid(preview_camera) or not is_instance_valid(preview_pivot):
@@ -17198,7 +17243,7 @@ func _draw_snap_markers() -> void:
 			proposed_part_material.roughness = 0.65
 		var slot := guided_slots[guided_index]
 		var ghosts: Array = [slot]
-		if part_category == "drive":
+		if part_category == "drive" and not (quick_move_mode and quick_move_target):
 			var pair: Dictionary = career.wheel_pair_quote(part_choice,slot)
 			if not pair.is_empty():
 				ghosts = pair.slots
@@ -17265,9 +17310,14 @@ func _refresh_model_preview() -> void:
 				preview_parts = design.assembly
 				preview_paint = career.design_paint(rover_compare_id)
 				break
-	_rover_visual(preview_pivot,preview_parts,preview_paint)
-	if show_rover_balance and not program_editing and not quick_sale and not (quick_rover_picker and rover_compare_open) and not preview_parts.is_empty():
-		_draw_rover_balance(preview_parts)
+	var balance_parts := preview_parts
+	if quick_customizing and quick_move_mode and quick_move_target and guided_index >= 0 and guided_index < guided_slots.size() and quick_move_index >= 0 and quick_move_index < preview_parts.size():
+		balance_parts = _guided_projected_parts(guided_index)
+		preview_parts = preview_parts.duplicate(true)
+		preview_parts.remove_at(quick_move_index)
+	RoverParts.assembly(preview_pivot,preview_parts,preview_paint)
+	if show_rover_balance and not program_editing and not quick_sale and not (quick_rover_picker and rover_compare_open) and not balance_parts.is_empty():
+		_draw_rover_balance(balance_parts)
 	_draw_snap_markers()
 	var extent := 0.32
 	for part in preview_parts:
@@ -17553,6 +17603,8 @@ func _render_workshop() -> void:
 			preview_caption.text = "Preview · %s · Drag to rotate" % career.design_name(preview_id)
 		if quick_sale:
 			preview_caption.text = "Drag to rotate the sale preview"
+		if quick_customizing and quick_move_mode:
+			preview_caption.text = "Gold = destination · Confirm to move" if quick_move_target else "Drag a part to a socket · Swipe empty space to rotate"
 	if is_instance_valid(preview_controls):
 		preview_controls.visible = not landing and not picking_product and not program_editing and not quick_sale and (not portrait or quick_customizing or quick_edit_options)
 	_update_guide_status()
@@ -18644,6 +18696,10 @@ func _guided_projected_parts(index: int) -> Array:
 	if index < 0 or index >= guided_slots.size():
 		return parts
 	var slot: Vector2i = guided_slots[index]
+	if quick_customizing and quick_move_mode and quick_move_target and quick_move_index >= 0 and quick_move_index < parts.size():
+		parts[quick_move_index].x = slot.x
+		parts[quick_move_index].z = slot.y
+		return parts
 	var slots: Array = [slot]
 	if part_category == "drive":
 		var pair: Dictionary = career.wheel_pair_quote(part_choice,slot)
@@ -20358,7 +20414,7 @@ func _fill_move_controls() -> void:
 	var title := _catalog_label("Move %s" % Career.PARTS[part_category][part_choice].name)
 	workshop_controls.add_child(title)
 	if not quick_move_target:
-		workshop_controls.add_child(_catalog_label("Tap a part in the model, or select the next part."))
+		workshop_controls.add_child(_catalog_label("Drag a part to a green socket, or tap a part to select it."))
 		var cycle := _button("Next part")
 		cycle.pressed.connect(func() -> void:
 			quick_move_index = (quick_move_index+1)%career.assembly.size()
@@ -20377,6 +20433,8 @@ func _fill_move_controls() -> void:
 		if not guided_slots.is_empty():
 			var slot := guided_slots[guided_index]
 			var cost: int = career.move_cost(quick_move_index,slot)
+			var projected := career.rover_profile(_guided_projected_parts(guided_index),career.controller)
+			workshop_controls.add_child(_catalog_label("After move · %s" % _balance_summary(projected)))
 			var confirm := _button("Move · %d coins" % cost if cost > 0 else ("Move · refund %d" % -cost if cost < 0 else "Move · free"))
 			confirm.disabled = career.coins < cost
 			confirm.pressed.connect(func() -> void:
