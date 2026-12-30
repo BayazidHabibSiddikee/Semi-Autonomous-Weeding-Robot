@@ -7863,7 +7863,7 @@ func _update_hud(note: String = "") -> void:
 				(harvest_progress.get_child(i) as ColorRect).color = Color("#bd9340") if i <= career.lesson_step else Color("#d2d8ba")
 	message.text = _plot_tip(state) if _must_sell_crops() or (not career.crop_delivery.is_empty() and note.is_empty()) else (note if not note.is_empty() else (LESSON_NUDGES[career.lesson_step] if show_lesson and _lesson_matches_plot(state) else _plot_tip(state)))
 	if note.is_empty() and manual_plot_selection and state == "empty" and career.level() >= 2 and not _must_sell_crops() and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode:
-		message.text = "Tap the crop marker to plant, or drag it across empty beds to plan a batch."
+		message.text = "Tap to plant, or swipe across empty beds to plan a batch."
 	if note.is_empty() and Time.get_ticks_msec() < hud_notice_until and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode:
 		message.text = hud_notice_text
 	_update_hud_details()
@@ -9903,12 +9903,17 @@ func _begin_task_swipe(screen: Vector2, pointer: int) -> bool:
 	var index := _task_badge_at_screen(screen)
 	if index < 0 and manual_plot_selection and selected_yard_slot < 0 and selected_building_slot < 0:
 		index = _seed_handle_at_screen(screen)
-		if index >= 0 and career.coins < career.seed_cost(index):
-			return false
+	# Start on any working bed at level two; open ground still pans.
+	if index < 0 and career.level() >= 2:
+		index = _plot_at_screen(screen)
 	if index < 0:
 		return false
 	var state: String = career.plots[index]
-	if state == "empty" and career.level() < 2:
+	if state not in ["empty","planted","ripe"]:
+		return false
+	if state == "empty" and (career.level() < 2 or career.coins < career.seed_cost(index)):
+		return false
+	if state == "planted" and (career.next_weather() == Career.RAIN or career.building_level("irrigation") >= 2):
 		return false
 	var kind := 0 if state == "planted" else 1
 	# A fitted rover should handle its own work through its tested program.
@@ -9953,7 +9958,7 @@ func _move_task_swipe(screen: Vector2) -> void:
 	for step in range(1,steps+1):
 		var point := task_swipe_last.lerp(screen,float(step)/float(steps))
 		var index := _seed_handle_at_screen(point,false) if task_swipe_state == "empty" else _task_badge_at_screen(point)
-		if index < 0 and task_swipe_state != "empty":
+		if index < 0:
 			index = _plot_at_screen(point)
 		if index >= 0 and career.plots[index] == task_swipe_state and not index in task_swipe_indices:
 			if task_swipe_state == "empty":
@@ -10002,6 +10007,7 @@ func _end_task_swipe(commit: bool) -> void:
 	if moved and state == "empty":
 		# Seed spending requires the same explicit cost review as plot selection.
 		if career.level() >= 2:
+			selected = indices[0]
 			_begin_plot_group()
 			plot_group.assign(indices)
 			_draw_plot_selection()
