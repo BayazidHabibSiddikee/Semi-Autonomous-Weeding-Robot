@@ -2,6 +2,8 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Show next action':'পরের কাজ দেখুন',
+  'Level rewards':'স্তরের পুরস্কার','Farm level':'খামারের স্তর','New crop':'নতুন ফসল','Open plot':'জমি খুলুন',
   'Water all planted plots':'সব রোপণ করা জমিতে পানি দিন','Harvest all ripe plots':'সব পাকা ফসল তুলুন',
   'Review finished products':'তৈরি পণ্য দেখুন',
   'Building ready':'ভবন প্রস্তুত','buildings ready':'ভবন প্রস্তুত','View building':'ভবন দেখুন',

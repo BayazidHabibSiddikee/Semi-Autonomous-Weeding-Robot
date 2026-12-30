@@ -826,7 +826,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [editingPlan,setEditingPlan]=useState<BuildPlan|null>(null);
   const [editingProduct,setEditingProduct]=useState<BlendRecipe|null>(null);
   useEffect(()=>{if(sheet!=='blends') setEditingProduct(null);},[sheet]);
-  const [unlockPrompt,setUnlockPrompt]=useState<BuildingKind|null>(null);
+  const [levelReveal,setLevelReveal]=useState<number|null>(null);
   const [roverSource,setRoverSource]=useState<{id:number;copy:boolean}|null>(null);
   const [programId,setProgramId]=useState<number|undefined>();
   const [placement,setPlacement]=useState<Placement|null>(null);
@@ -940,11 +940,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     if(plots.length || buildings.length) setFeedback({serial:++feedbackSerial.current,plots,buildings});
     setSave(readShared());
     if(action.type==='level') {
-      const unlocked=(['workshop','irrigation','harvest','silo'] as BuildingKind[]).find(kind=>
-        BUILDINGS[kind].level===level(result.data) && !result.data.buildings.some(b=>b.kind===kind));
-      setUnlockPrompt(unlocked??null);
+      setLevelReveal(level(result.data));
     }
-    if(action.type==='build' && action.kind===unlockPrompt) setUnlockPrompt(null);
+    if(action.type==='build' || action.type==='expand') setLevelReveal(null);
     setPreviewUpgrade(false);
     setShowInvestment(action.type==='sell' || action.type==='level' || action.type==='deliver');
     if(action.type!=='crop') {setSelected(recommended(result.data,selected));setManualPlot(false);}
@@ -1251,7 +1249,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     setNotice('');
     if(careerGoal.ready) {act({type:'careerClaim'});return;}
     switch(careerGoal.id) {
-      case 'level': setSheet('market');break;
+      case 'level':
+        if(readyLevel) act({type:'level'});
+        else if(c.crates>0) setSheet('market');
+        else {setBuildingSlot(null);setManualPlot(false);setSheet(null);
+          window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));}
+        break;
       case 'workshop': {
         const workshop=view.buildings.find(b=>b.kind==='workshop');
         if(workshop) {setBuildingSlot(workshop.slot);setSheet(null);}
@@ -1272,7 +1275,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     }
   }
   const careerGoalLabel=careerGoal?.ready?`Claim +${careerGoal.reward} coins`:
-    careerGoal?.id==='level'?'Open crop market':careerGoal?.id==='workshop'?'Open workshop':
+    careerGoal?.id==='level'?(readyLevel?'Level up':c.crates>0?'Open crop market':'Return to farm'):careerGoal?.id==='workshop'?'Open workshop':
     careerGoal?.id==='custom'?'Design building':careerGoal?.id==='product'?'Open product step':'Open robot studio';
   let otherSave: Partial<FarmCareer> = {};
   if(save.conflict && save.snapshot) {try {otherSave=JSON.parse(save.snapshot) as Partial<FarmCareer>;} catch { /* Keep the comparison unavailable. */ }}
@@ -1300,7 +1303,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <span className="hidden sm:inline">{ft('Menu')}</span>
         </button>
       </header>
-      {careerGoal && !guideVisible && !sheet && !placement && !brush && !buildPoint && buildingSlot===null && !unlockPrompt &&
+      {careerGoal && !guideVisible && !sheet && !placement && !brush && !buildPoint && buildingSlot===null && !levelReveal &&
         <section className="flex items-center gap-2 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829]" aria-label={ft('Career goal')}>
           <div className="min-w-0 flex-1">
             <p className="text-xs font-bold text-[#536444]">{ft('Career goal')} · {careerGoal.index+1}/{CAREER_STEPS.length}</p>
@@ -1345,13 +1348,30 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           if(guideAction) act(guideAction); else showGuideStep();
         }}>{ft(guideButton)}</button>}
       </section>}
-      {unlockPrompt && !guidePrimary && !sheet && !placement && !brush && <section className="flex items-center gap-2 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829]" aria-label={ft('New building unlocked')}>
-        <svg viewBox="-50 -56 100 86" className="h-14 w-16 shrink-0 rounded-lg bg-[#c8dca5]" aria-hidden="true"><BuildingArt kind={unlockPrompt}/></svg>
-        <div className="min-w-0 flex-1"><p className="text-xs font-bold">{ft('New building unlocked')}</p>
-          <p className="font-black">{ft(BUILDINGS[unlockPrompt].name)}</p></div>
-        <button className={primary} onClick={()=>beginPlacement({kind:unlockPrompt,paint:'original',modules:[],rotation:0})}>{ft('Place & design')}</button>
-        <button className="min-h-11 px-2 font-bold" aria-label={ft('Dismiss')} onClick={()=>setUnlockPrompt(null)}>×</button>
-      </section>}
+      {levelReveal && !sheet && !placement && !brush && (()=>{
+        const unlocked=(Object.keys(BUILDINGS) as BuildingKind[]).find(k=>BUILDINGS[k].level===levelReveal);
+        const crop=levelReveal===2?'Beans':levelReveal===3?'Rice':null;
+        const plot=c.plots.indexOf('locked'), canOpen=plot>=0 && PLOT_LEVELS[plot]<=levelReveal;
+        return <section className="grid gap-2 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-3 text-[#203829]" aria-label={ft('Level rewards')}>
+          <div className="flex items-center gap-2"><div className="min-w-0 flex-1" role="status">
+            <p className="text-xs font-bold text-[#536444]">{ft('Level rewards')}</p>
+            <h2 className="text-lg font-black">{ft('Farm level')} {levelReveal}</h2>
+          </div><button className="min-h-11 px-2 font-bold" aria-label={ft('Dismiss')} onClick={()=>setLevelReveal(null)}>×</button></div>
+          {crop && <p className="text-sm font-bold">{ft('New crop')} · {ft(crop)}</p>}
+          {unlocked && <div className="flex items-center gap-2">
+            <svg viewBox="-50 -56 100 86" className="h-14 w-16 shrink-0 rounded-lg bg-[#c8dca5]" aria-hidden="true"><BuildingArt kind={unlocked}/></svg>
+            <div className="min-w-0 flex-1"><p className="text-xs font-bold">{ft('New building unlocked')}</p>
+              <p className="font-black">{ft(BUILDINGS[unlocked].name)}</p>
+              <p className="text-xs">{ft(BUILDINGS[unlocked].effect)}</p></div>
+            <button className={button} onClick={()=>beginPlacement({kind:unlocked,paint:'original',modules:[],rotation:0})}>
+              {ft('Preview')} · {BUILDINGS[unlocked].cost} {ft('coins')}</button>
+          </div>}
+          {canOpen && <button className={primary} disabled={save.conflict || !save.available || c.coins<PLOT_COSTS[plot]}
+            onClick={()=>act({type:'expand',index:plot})}>
+            {ft('Open plot')} {plot+1} · {PLOT_COSTS[plot]} {ft('coins')}
+          </button>}
+        </section>;
+      })()}
       {legacyAvailable && !save.snapshot && !save.pending && <section className={panel}>
         <p>Your previous lightweight village is available in its original save.</p>
         <button className={button} onClick={onLegacy}>Open previous village</button>
@@ -2035,7 +2055,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         {sheet==='path' && <FarmPath career={view} disabled={save.conflict || !save.available}
           onClaimCareer={()=>{act({type:'careerClaim'});}}
           onStudio={openStudio}
-          onLevel={()=>act({type:'level'})} onMarket={()=>setSheet('market')}
+          onLevel={()=>{if(act({type:'level'})) setSheet(null);}} onMarket={()=>setSheet('market')}
           onDay={()=>{if(act({type:'day'})) setSheet(null);}}
           onProducts={()=>setSheet('blends')}
           onBuildKind={kind=>{setBuildingSlot(null);beginPlacement({kind,paint:'original',modules:[],rotation:0});}}

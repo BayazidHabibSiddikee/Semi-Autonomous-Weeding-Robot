@@ -31,7 +31,7 @@ export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onDay,
     if(!milestone) return;
     if(milestone.ready) {onClaimCareer();return;}
     switch(milestone.id) {
-      case 'level': onMarket();break;
+      case 'level': if(ready) onLevel(); else if(career.crates>0) onMarket(); else if(task) task.run(); else onMarket();break;
       case 'workshop':
         if(career.buildings.some(b=>b.kind==='workshop')) onBuild();
         else onBuildKind('workshop');
@@ -42,7 +42,7 @@ export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onDay,
     }
   }
   const milestoneAction=milestone?.ready?`Claim +${milestone.reward} coins`:
-    milestone?.id==='level'?'Open crop market':
+    milestone?.id==='level'?(ready?'Level up':career.crates>0?'Open crop market':'Show next action'):
     milestone?.id==='workshop'?(career.buildings.some(b=>b.kind==='workshop')?'View buildings':'Build workshop'):
     milestone?.id==='custom'?'Open building yard':milestone?.id==='product'?'Open products':'Open robot studio';
   const ripe=career.plots.indexOf('ripe'), planted=career.plots.indexOf('planted');
