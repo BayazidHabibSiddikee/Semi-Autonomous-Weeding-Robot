@@ -17,10 +17,11 @@ function starterDraft(kind:BuildingKind):Draft {
 }
 
 /** Choose a purpose, then assemble a building before choosing its yard position. */
-export default function BuildingDesigner({kinds,coins,farmLevel,suggested,suggestionReason,initialKind,initialPlan,disabled,onBack,onPlace,onSavePlan,plans=[]}: {
+export default function BuildingDesigner({kinds,coins,farmLevel,suggested,suggestionReason,initialKind,initialPlan,disabled,onBack,onPlace,onChooseKind,onSavePlan,plans=[]}: {
   kinds:BuildingKind[];coins:number;farmLevel:number;suggested?:BuildingKind;suggestionReason?:string;disabled:boolean;
   initialKind?:BuildingKind;initialPlan?:BuildPlan;onBack?:()=>void;
   onPlace:(draft:Draft,name:string)=>void;
+  onChooseKind?:(kind:BuildingKind)=>void;
   onSavePlan?:(plan:BuildPlan,replace?:number)=>boolean; plans?:BuildPlan[];
 }) {
   const ft=useFarmText();
@@ -43,9 +44,9 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
     return <article key={kind}
         className={'flex min-w-0 flex-col rounded-2xl border-2 p-2 '+(featured?'border-[#829d62] bg-[#e0e8c8]':'border-[#b9c99c] bg-[#fff8e2]')}>
         <button type="button" ref={el=>{if(el) cards.current[kind]=el;else delete cards.current[kind];}}
-          disabled={disabled || farmLevel<BUILDINGS[kind].level || coins<BUILDINGS[kind].cost}
+          disabled={disabled || farmLevel<BUILDINGS[kind].level || (!onChooseKind && coins<BUILDINGS[kind].cost)}
           className="flex flex-1 flex-col items-stretch justify-start rounded-xl text-left"
-          onClick={()=>{setDraft(starterDraft(kind));setName('');}}>
+          onClick={()=>{if(onChooseKind) onChooseKind(kind); else {setDraft(starterDraft(kind));setName('');}}}>
           <svg viewBox="-36 -48 72 74" className="mx-auto h-24 w-full rounded-xl bg-[#dce8bc]" aria-hidden="true">
             <BuildingArt kind={kind}/>
           </svg>
@@ -53,7 +54,7 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
           <span className="block text-xs">{ft(BUILD_EFFECTS[kind][0])}</span>
           <span className="mt-1 block text-sm font-bold">{farmLevel<BUILDINGS[kind].level
             ?`${ft('Unlock at level')} ${BUILDINGS[kind].level}`: `${ft(`${BUILDINGS[kind].cost} coins`)}`}</span>
-          <span className="mt-1 text-sm font-bold text-[#36543a]">{featured && <>{ft('Suggested')} · </>}{ft('Design')} →</span>
+          <span className="mt-1 text-sm font-bold text-[#36543a]">{featured && <>{ft('Suggested')} · </>}{ft(onChooseKind?'Place & design':'Design')} →</span>
           {coins<BUILDINGS[kind].cost && farmLevel>=BUILDINGS[kind].level && <span className="block text-xs">
             {ft(`${BUILDINGS[kind].cost-coins} more coins needed`)}</span>}</span>
         </button>
@@ -64,8 +65,14 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
   if(!draft) return <section className="grid gap-2" aria-label={ft('New building')}>
     <h3 className="text-lg font-black">{ft('Choose a building')}</h3>
     <div className="grid grid-cols-2 gap-2">
-      {kinds.map(k=>buildingCard(k,k===featured))}
+      {kinds.filter(k=>!onChooseKind || farmLevel>=BUILDINGS[k].level).map(k=>buildingCard(k,k===featured))}
     </div>
+    {onChooseKind && kinds.some(k=>farmLevel<BUILDINGS[k].level) && <details className="rounded-xl bg-[#e0e8c8] p-3">
+      <summary className="cursor-pointer font-bold">{ft('Unlock later')}</summary>
+      <div className="mt-2 grid gap-1">{kinds.filter(k=>farmLevel<BUILDINGS[k].level).map(k=><p key={k} className="text-sm">
+        {ft(BUILDINGS[k].name)} · Lv {BUILDINGS[k].level}
+      </p>)}</div>
+    </details>}
     {!kinds.length && <p className="text-sm">{ft('Farm buildings unlock at level 2.')}</p>}
   </section>;
   const specs=BUILD_MODULES[draft.kind];

@@ -183,8 +183,13 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
       </div>}
       <div className="flex items-center gap-3 rounded-xl bg-[#e0e8c8] p-2">
         <BlendPreview mix={mix} pack={pack} label={label} name={name} className="h-24 w-20 shrink-0"/>
-        <div><h3 className="text-xl font-black">{name || ft('Your product')}</h3>
-          <p className="text-sm">{describe(mix,ft)||ft('Add crops to fill the jar.')}</p></div>
+        <div className="min-w-0 flex-1">
+          <label className="grid gap-1 text-xs font-bold text-[#536444]">{ft('Product name')}
+            <input className="min-h-11 w-full rounded-lg border border-[#a5b392] bg-[#fff8e2] px-2 text-lg font-black text-[#203829]"
+              maxLength={24} placeholder={ft('Name your product')} value={name} onChange={e=>setName(e.target.value)}/>
+          </label>
+          <p className="mt-1 text-sm">{describe(mix,ft)||ft('Add crops to fill the jar.')}</p>
+        </div>
       </div>
       <button type="button" className={control+' flex items-center justify-between text-left'} aria-expanded={mixExpanded}
         onClick={()=>{setMixExpanded(v=>!v);setNotice('');}}>{ft(mixExpanded?'Hide ingredients':'Customize ingredients')}
@@ -203,10 +208,6 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,qu
       </fieldset>}
       <button type="button" className={control} aria-expanded={customizing}
         onClick={()=>setCustomizing(v=>!v)}>{ft(customizing?'Hide options':'Processing and batch options')}</button>
-      <label className="grid gap-1 font-bold">{ft('Product name')}
-        <input className="min-h-11 rounded-xl border border-[#a5b392] bg-[#fff8e2] px-3" maxLength={24}
-          placeholder={ft('Name your product')} value={name} onChange={e=>setName(e.target.value)}/>
-      </label>
       {customizing && <>
       <fieldset className="grid grid-cols-2 gap-2 rounded-xl bg-[#e0e8c8] p-3">
         <legend className="font-bold">{ft('Processing')}</legend>

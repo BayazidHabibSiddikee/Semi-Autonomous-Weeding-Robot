@@ -1197,7 +1197,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <svg viewBox="-50 -56 100 86" className="h-14 w-16 shrink-0 rounded-lg bg-[#c8dca5]" aria-hidden="true"><BuildingArt kind={unlockPrompt}/></svg>
         <div className="min-w-0 flex-1"><p className="text-xs font-bold">{ft('New building unlocked')}</p>
           <p className="font-black">{ft(BUILDINGS[unlockPrompt].name)}</p></div>
-        <button className={primary} onClick={()=>beginPlacement({kind:unlockPrompt,paint:'original',modules:[],rotation:0})}>{ft('Design')}</button>
+        <button className={primary} onClick={()=>beginPlacement({kind:unlockPrompt,paint:'original',modules:[],rotation:0},'',true)}>{ft('Place & design')}</button>
         <button className="min-h-11 px-2 font-bold" aria-label={ft('Dismiss')} onClick={()=>setUnlockPrompt(null)}>×</button>
       </section>}
       {legacyAvailable && !save.snapshot && !save.pending && <section className={panel}>
@@ -1774,7 +1774,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           onLevel={()=>act({type:'level'})} onMarket={()=>setSheet('market')}
           onDay={()=>{if(act({type:'day'})) setSheet(null);}}
           onProducts={()=>setSheet('blends')}
-          onBuildKind={kind=>{setBuildingSlot(null);beginPlacement({kind,paint:'original',modules:[],rotation:0});}}
+          onBuildKind={kind=>{setBuildingSlot(null);beginPlacement({kind,paint:'original',modules:[],rotation:0},'',true);}}
           onBuild={()=>{setBuildingSlot(null);setSheet('build');}}
           onPlot={i=>{setSelected(i);setManualPlot(true);setNotice('');setSheet(null);window.requestAnimationFrame(()=>actionPanel.current?.scrollIntoView({block:'nearest'}));}}/>}
         {sheet==='guide' && <div className="grid gap-3">
@@ -1859,6 +1859,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <BuildingDesigner kinds={buildingChoices.map(({kind})=>kind)} coins={c.coins} farmLevel={level(c)}
             suggested={suggestedBuilding} suggestionReason={suggestionReason} disabled={save.conflict || !save.available}
             plans={c.build_plans} onSavePlan={(plan,replace)=>act({type:'planSave',plan,replace})}
+            onChooseKind={kind=>beginPlacement({kind,paint:'original',modules:[],rotation:0},'',true)}
             onPlace={(draft,name)=>beginPlacement(draft,name)}/>
           {notice && <p role="status" className="rounded-xl bg-[#f4cf71] p-3 text-sm font-bold">{ft(notice)}</p>}
           {!buildPoint && view.buildings.length>0 && <details className="rounded-xl bg-[#e0e8c8] p-3">
