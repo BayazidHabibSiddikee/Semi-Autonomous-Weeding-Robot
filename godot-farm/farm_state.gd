@@ -3359,12 +3359,16 @@ func remove_decor(index: int) -> String:
 
 ## Check the entire footprint against the unlocked yard and other buildings.
 func yard_position_valid(point: Vector2, rotation: int, ignore_slot: int = -1) -> bool:
+	return yard_position_issue(point,rotation,ignore_slot).is_empty()
+
+## Explain the same footprint checks used to accept construction.
+func yard_position_issue(point: Vector2, rotation: int, ignore_slot: int = -1) -> String:
 	if not point.is_finite():
-		return false
+		return "Choose a yard spot"
 	var half := yard_half_size(rotation)
 	var back := -10.85 if open_build_slots() > 4 else -7.8
 	if point.x-half.x < -5.6 or point.x+half.x > 5.6 or point.y-half.y < back or point.y+half.y > -4.7:
-		return false
+		return "Outside yard"
 	for building in buildings:
 		var slot := int(building.slot)
 		if slot == ignore_slot:
@@ -3372,12 +3376,15 @@ func yard_position_valid(point: Vector2, rotation: int, ignore_slot: int = -1) -
 		var other := building_position(slot)
 		var other_half := yard_half_size(int(building.rotation))
 		if absf(point.x-other.x) < half.x+other_half.x+YARD_GAP and absf(point.y-other.y) < half.y+other_half.y+YARD_GAP:
-			return false
+			var title := str(building.get("name",""))
+			if title.is_empty():
+				title = str(BUILDINGS[str(building.kind)].name)
+			return "Too close to %s" % title
 	var area := Rect2(point-half-Vector2.ONE*YARD_GAP,(half+Vector2.ONE*YARD_GAP)*2)
 	for item in yard_decor:
 		if area.intersects(YardDecor.footprint(str(item.kind),item.position,int(item.rotation))):
-			return false
-	return true
+			return "Blocked by yard decor"
+	return ""
 
 ## Magnetize nearby edges and center lines to existing buildings on the yard grid.
 ## Exact controller nudges bypass this helper.

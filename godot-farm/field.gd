@@ -3128,9 +3128,11 @@ func _move_tray_drag_preview(screen: Vector2) -> void:
 		return
 	var hit: Variant = _ground_at(screen) if _tray_world_point(screen) else null
 	var valid := false
+	var preview_point: Variant = null
 	if hit is Vector3:
 		var ground: Vector3 = hit
 		var point := career.snap_yard(Vector2(ground.x,ground.z))
+		preview_point = point
 		valid = career.yard_position_valid(point,tray_rotation)
 		# Show the proposed location even when blocked; spending still requires
 		# a valid position and explicit confirmation.
@@ -3141,6 +3143,7 @@ func _move_tray_drag_preview(screen: Vector2) -> void:
 		tray_preview_model.visible = false
 		if is_instance_valid(tray_preview_route):
 			tray_preview_route.hide()
+	_set_tray_footprint_valid(valid,preview_point)
 	if is_instance_valid(tray_preview_marker) and tray_preview_marker.get_child_count() > 0:
 		var bracket := tray_preview_marker.get_child(0) as MeshInstance3D
 		if bracket != null:
@@ -11631,7 +11634,7 @@ func _update_tray_build_preview(reveal: bool = false) -> void:
 	_add_tray_footprint(clear)
 	var tag := Label3D.new()
 	tray_preview_tag = tag
-	tag.text = "Blocked" if not clear else (tray_build_name.left(12) if not tray_build_name.is_empty() else "Preview")
+	tag.text = career.yard_position_issue(point,tray_rotation) if not clear else (tray_build_name.left(12) if not tray_build_name.is_empty() else "Preview")
 	tag.font_size = 26
 	tag.pixel_size = 0.007
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -11665,11 +11668,12 @@ func _add_tray_footprint(clear: bool) -> void:
 	tray_preview_model.add_child(tray_footprint)
 	_set_tray_footprint_valid(clear)
 
-func _set_tray_footprint_valid(clear: bool) -> void:
+func _set_tray_footprint_valid(clear: bool, point: Variant = null) -> void:
 	if is_instance_valid(tray_footprint):
 		tray_footprint.material_override = tray_footprint_materials["selected" if clear else "invalid"]
 	if is_instance_valid(tray_preview_tag):
-		tray_preview_tag.text = "Blocked" if not clear else (tray_build_name.left(12) if not tray_build_name.is_empty() else "Preview")
+		var issue := career.yard_position_issue(point,tray_rotation) if not clear and point is Vector2 else ""
+		tray_preview_tag.text = (issue if not issue.is_empty() else "Blocked") if not clear else (tray_build_name.left(12) if not tray_build_name.is_empty() else "Preview")
 
 ## Bring the placement back into view after panning or zooming the farm.
 func _focus_tray_preview() -> void:
@@ -12602,7 +12606,7 @@ func _move_tray_preview_drag(screen: Vector2) -> void:
 		_update_tray_route(tray_drag_point,true)
 	elif is_instance_valid(tray_preview_route):
 		tray_preview_route.hide()
-	_set_tray_footprint_valid(tray_drag_valid)
+	_set_tray_footprint_valid(tray_drag_valid,tray_drag_point)
 	if is_instance_valid(tray_preview_marker) and tray_preview_marker.get_child_count() > 0:
 		var bracket := tray_preview_marker.get_child(0) as MeshInstance3D
 		if bracket != null:
