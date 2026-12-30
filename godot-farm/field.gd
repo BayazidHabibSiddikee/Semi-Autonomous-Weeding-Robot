@@ -2379,7 +2379,9 @@ func _create_hud() -> void:
 			_refresh(note)
 		elif not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size():
 			_follow_guide()
-		elif _offer_first_blend():
+		elif _product_hud_action() == "batches":
+			_open_workshop_batches()
+		elif _offer_first_blend() or _product_hud_action() == "make":
 			_open_blend_workshop()
 		else:
 			var goal := _next_farm_goal()
@@ -5942,6 +5944,26 @@ func _offer_first_blend() -> bool:
 		crates += mini(3,career.blend_available(crop))
 	return crates >= 2
 
+## Surface one product action on the farm when it can be used immediately.
+func _product_hud_action() -> String:
+	if not career.has_building("workshop") or selected_yard_slot >= 0 or selected_building_slot >= 0 or plot_group_mode or driving or farm_working or layout_editing or not pending_hint.is_empty():
+		return ""
+	if career.ready_blend_batches() > 0 or not career.blend_lots.is_empty():
+		return "batches"
+	if career.blend_jobs.size() >= 3:
+		return ""
+	# Two crates can be blended, or milled if they are the same crop.
+	for first in range(Career.CROP_NAMES.size()):
+		for second in range(first, Career.CROP_NAMES.size()):
+			var mix: Array = [0,0,0]
+			mix[first] += 1
+			mix[second] += 1
+			var process := "dried" if first == second else "fresh"
+			var quote: Dictionary = career.blend_quote(mix,"standard",process)
+			if not quote.is_empty() and bool(quote.available) and career.coins >= int(quote.fee):
+				return "make"
+	return ""
+
 ## Keep the hint beside the action it describes as players explore other plots.
 func _lesson_matches_plot(state: String) -> bool:
 	match career.lesson_step:
@@ -6129,7 +6151,8 @@ func _update_hud(note: String = "") -> void:
 		var needs_shortcut: bool = show_lesson and (career.lesson_step >= 4 and career.lesson_step != 5 or not _lesson_matches_plot(state))
 		var reward_ready: bool = career.career_milestone_ready() and selected_yard_slot < 0 and selected_building_slot < 0
 		var level_ready: bool = career.can_level_up() and selected_yard_slot < 0 and selected_building_slot < 0
-		lesson_button.visible = level_ready or reward_ready or needs_shortcut or _offer_first_blend() or (not career.lesson_hidden and career.lesson_step >= LESSON_TITLES.size())
+		var product_action := _product_hud_action()
+		lesson_button.visible = level_ready or reward_ready or needs_shortcut or _offer_first_blend() or not product_action.is_empty() or (not career.lesson_hidden and career.lesson_step >= LESSON_TITLES.size())
 		if level_ready:
 			lesson_button.text = "Level up"
 			lesson_button.tooltip_text = "Advance to level %d" % (career.level()+1)
@@ -6152,9 +6175,12 @@ func _update_hud(note: String = "") -> void:
 			else:
 				lesson_button.text = "Find next action"
 			lesson_button.tooltip_text = LESSON_TITLES[career.lesson_step]
-		elif _offer_first_blend():
+		elif product_action == "batches":
+			lesson_button.text = "Sell products"
+			lesson_button.tooltip_text = "Collect, deliver or sell finished batches"
+		elif _offer_first_blend() or product_action == "make":
 			lesson_button.text = "Make product"
-			lesson_button.tooltip_text = "Turn your harvested crops into your first product"
+			lesson_button.tooltip_text = "Turn your harvested crops into a product"
 		else:
 			var goal := _next_farm_goal()
 			var labels := {"level":"Level up","market":"Market","build":"Manage yard","workshop":"Place workshop",
@@ -6167,9 +6193,9 @@ func _update_hud(note: String = "") -> void:
 			var destination := _next_farm_goal()
 			var action_id := str(destination.action)
 			# Level up is already the main action; rewards are collected from Goals.
-			var useful := not level_ready and not reward_ready and (_offer_first_blend() or needs_shortcut or action_id in ["workshop","blend","rover","project","batches","construct","land"])
+			var useful := not level_ready and not reward_ready and (not product_action.is_empty() or _offer_first_blend() or needs_shortcut or action_id in ["workshop","blend","rover","project","batches","construct","land"])
 			lesson_button.visible = useful and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not driving and not farm_working and not layout_editing and not overview_active and pending_hint.is_empty()
-			if lesson_button.visible and not level_ready and not reward_ready and not show_lesson and not _offer_first_blend():
+			if lesson_button.visible and not level_ready and not reward_ready and not show_lesson and not _offer_first_blend() and product_action.is_empty():
 				var short_labels := {"workshop":"Workshop","blend":"Product","rover":"Rover","project":"Project","batches":"Batches"}
 				lesson_button.text = str(destination.button) if action_id in ["construct","land"] else str(short_labels.get(action_id,"Next"))
 	if show_lesson and career.lesson_step >= 6:
