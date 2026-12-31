@@ -730,6 +730,7 @@ var project_detail_rush: Button
 var project_cancel_confirm := false
 var level_notice: PanelContainer
 var level_notice_label: Button
+var level_notice_detail: Label
 var level_notice_picture: TextureRect
 var level_notice_ranks: Array[int] = []
 var level_notice_time := 0.0
@@ -3526,10 +3527,12 @@ func _create_level_notice() -> void:
 	level_notice.anchor_top = 0
 	level_notice.anchor_bottom = 0
 	level_notice.offset_top = 80
-	level_notice.offset_bottom = 140
+	level_notice.offset_bottom = 194 if portrait else 174
 	hud.add_child(level_notice)
+	var stack := VBoxContainer.new()
+	level_notice.add_child(stack)
 	var row := HBoxContainer.new()
-	level_notice.add_child(row)
+	stack.add_child(row)
 	level_notice_picture = TextureRect.new()
 	level_notice_picture.custom_minimum_size = Vector2(48,40)
 	level_notice_picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -3546,9 +3549,6 @@ func _create_level_notice() -> void:
 	level_notice_label.add_theme_color_override("font_color",Color("#fff1c6"))
 	level_notice_label.add_theme_color_override("font_hover_color",Color("#ffe09a"))
 	row.add_child(level_notice_label)
-	level_notice_action = _hud_button("Unlocks",HUD_CREATE)
-	level_notice_action.pressed.connect(_use_level_notice)
-	row.add_child(level_notice_action)
 	var dismiss := _hud_button("×",HUD_COIN)
 	dismiss.text = "×"
 	dismiss.icon = null
@@ -3559,6 +3559,12 @@ func _create_level_notice() -> void:
 		level_notice.hide()
 	)
 	row.add_child(dismiss)
+	level_notice_detail = _catalog_label("")
+	level_notice_detail.add_theme_color_override("font_color",Color("#d4e2bf"))
+	stack.add_child(level_notice_detail)
+	level_notice_action = _hud_button("Unlocks",HUD_CREATE)
+	level_notice_action.pressed.connect(_use_level_notice)
+	stack.add_child(level_notice_action)
 	level_notice.hide()
 	_layout_level_notice()
 
@@ -3569,6 +3575,8 @@ func _layout_level_notice() -> void:
 	level_notice.anchor_right = 1.0 if portrait else 0.5
 	level_notice.offset_left = 14 if portrait else -230
 	level_notice.offset_right = -14 if portrait else 230
+	level_notice.offset_top = 80
+	level_notice.offset_bottom = 194 if portrait else 174
 
 func _building_unlock(rank: int) -> String:
 	for kind in Career.BUILDINGS:
@@ -3590,6 +3598,9 @@ func _queue_level_notice(ranks: Array[int]) -> void:
 	level_notice_picture.texture = (load("res://assets/build-%s.png" % kind) as Texture2D) if not kind.is_empty() else HUD_BUILD
 	if not kind.is_empty():
 		level_notice_label.text = "Level %d · %s" % [latest,Career.BUILDINGS[kind].name]
+		level_notice_detail.text = "%s · %d coins to build" % [str(Career.BUILDINGS[kind].effect),int(Career.BUILDINGS[kind].cost)]
+	else:
+		level_notice_detail.text = "New farmland is ready to preview." if land_ready else " · ".join(_level_unlocks(latest))
 	level_notice_action.text = _unlock_action_label(kind) if not kind.is_empty() else ("Find land" if land_ready else "Goals")
 	level_notice_action.icon = HUD_BUILD if not kind.is_empty() else null
 	level_notice_action.tooltip_text = "Open the next farm action"
@@ -3620,7 +3631,7 @@ func _use_level_notice(rank: int = -1) -> void:
 				_focus_next_task()
 				_refresh()
 			"Projects": _open_build_projects()
-			_: _open_build_hub(false,kind,true)
+			_: _preview_new_building(kind)
 	else:
 		var next := _next_locked()
 		if next >= 0 and career.level() >= Career.PLOT_LEVELS[next]:
