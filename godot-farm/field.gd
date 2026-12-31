@@ -2316,7 +2316,10 @@ func _draw_plots() -> void:
 					var soil_y := Models.bed_height(local_x,local_z,row,i % bed_meshes.size())
 					var pos := at+Vector3(local_x,soil_y-0.015,local_z)
 					var transform := Transform3D(basis,pos)
-					rest.append(transform)
+					# Compact devices keep transforms in the MultiMesh only.
+					# The desktop wind simulation also needs the original transforms.
+					if not compact_rendering:
+						rest.append(transform)
 					multi.set_instance_transform(n,transform)
 					multi.set_instance_color(n,Models.crop_tint(tint_rng.randf(),tint_rng.randf()))
 				var instance := MultiMeshInstance3D.new()
@@ -7684,7 +7687,24 @@ func _construction_stages() -> String:
 func _update_crop_motion(delta: float) -> void:
 	crop_motion_clock = fmod(crop_motion_clock + delta, 3600.0)
 	crop_motion_tick += delta
-	if crop_motion_tick < 1.0 / (10.0 if compact_rendering else 15.0) or crop_motion_profiles.size() != 3:
+	if compact_rendering:
+		if crop_motion_tick < 1.0:
+			return
+		crop_motion_tick = 0.0
+		# Update growth stages without rewriting every plant transform for wind.
+		for entry in crop_motion_entries:
+			if not bool(entry.watered):
+				continue
+			var days := maxi(1,int(entry.growth_days))
+			var progress := clampf((days-int(entry.growth_left)+(career.day_elapsed/Career.LIVE_DAY_SECONDS if career.live_days else 0.0))/days,0.0,1.0)
+			var stage := 2 if progress >= 0.78 else (1 if progress >= 0.5 else 0)
+			if stage != int(entry.stage):
+				entry.stage = stage
+				var crop := int(entry.crop)
+				var mesh: MultiMesh = entry.mesh
+				mesh.mesh = crop_turning_meshes[crop] if stage == 2 else (crop_maturing_meshes[crop] if stage == 1 else crop_small_meshes[crop])
+		return
+	if crop_motion_tick < 1.0 / 15.0 or crop_motion_profiles.size() != 3:
 		return
 	var h := minf(crop_motion_tick,0.25)
 	crop_motion_tick = 0.0
