@@ -11496,9 +11496,9 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "") -> void
 			tray_build_choice = preferred_kind
 		else:
 			tray_build_choice = _recommended_building()
-	# On phones, browse the building types as a visual grid before placing.
+	# Browse building types as a visual grid before placing.
 	# A requested building or a selected yard spot still opens its preview.
-	if portrait and not designs and preferred_kind.is_empty() and selected_yard_slot < 0 and not recovering:
+	if not designs and preferred_kind.is_empty() and selected_yard_slot < 0 and not recovering:
 		var unlocked := 0
 		for kind in Career.BUILD_KINDS:
 			if career.level() >= int(Career.BUILDINGS[kind].level):
@@ -11531,7 +11531,7 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "") -> void
 	title.add_theme_font_size_override("font_size",24)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	header.add_child(title)
-	if not designs and portrait and career.level() >= 3:
+	if not designs and career.level() >= 3:
 		tray_palette_button = _button("Types")
 		_compact_button(tray_palette_button)
 		tray_palette_button.tooltip_text = "Browse all building types"
@@ -11607,19 +11607,9 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "") -> void
 	if designs:
 		_fill_tray_designs(column)
 		return
-	var saved_choices := _available_tray_designs()
-	if portrait or not preferred_kind.is_empty():
-		# A guided action must open the requested building, even when a
-		# different design is pinned. Phones browse saved plans in Designs.
-		saved_choices = []
-	if not saved_choices.is_empty():
-		tray_design_index = career.pinned_plan_index() if career.pinned_plan_index() in saved_choices else int(saved_choices[0])
-		var saved_row := HBoxContainer.new()
-		column.add_child(saved_row)
-		_fill_tray_saved_picker(saved_row)
+	# Open the visual chooser on desktop as well as touch. Guided actions
+	# retain their requested type; saved plans are available through Designs.
 	_fill_mobile_build_tray(column)
-	if not saved_choices.is_empty():
-		_load_tray_design(career.build_plans[tray_design_index])
 
 ## Saved plans can be previewed on the map without opening the library.
 func _available_tray_designs() -> Array[int]:
