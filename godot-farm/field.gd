@@ -7614,7 +7614,7 @@ func _sync_world_action_layout() -> void:
 	if not is_instance_valid(action) or not is_instance_valid(more_button) or not is_instance_valid(instruction):
 		return
 	if is_instance_valid(farm_nav_dock):
-		farm_nav_dock.visible = career.level() >= 2 and top_panel.visible and bottom_panel.visible and not is_instance_valid(overlay) and not is_instance_valid(build_tray) and build_kind.is_empty() and not driving and not farm_working and not overview_active and not layout_editing and not plot_group_mode and not path_active and not decor_active
+		farm_nav_dock.visible = career.level() >= 2 and top_panel.visible and bottom_panel.visible and selected_building_slot < 0 and selected_yard_slot < 0 and not is_instance_valid(overlay) and not is_instance_valid(build_tray) and build_kind.is_empty() and not driving and not farm_working and not overview_active and not layout_editing and not plot_group_mode and not path_active and not decor_active
 	# Keep the menu beside the title on phones, leaving the full action row
 	# for the current task. A separate full-width menu wastes map space.
 	var parent: Node = instruction.get_parent() if portrait else button_row
@@ -7658,11 +7658,15 @@ func _sync_world_action_layout() -> void:
 	# The tools tray may be closed, so it cannot host this shortcut.
 	if is_instance_valid(building_tools_row) and is_instance_valid(building_upgrade_button):
 		var in_tools := selected_building_slot >= 0
-		var upgrade_parent: Node = button_row
+		var upgrade_parent: Node = building_tools_row if in_tools and building_tools_open else button_row
 		if building_upgrade_button.get_parent() != upgrade_parent:
 			building_upgrade_button.reparent(upgrade_parent)
 			changed = true
-		var repeat_parent: Node = building_tools_row if in_tools and workshop_create_quick.text in ["Auto repeat","Repeat on"] else button_row
+		var design_parent: Node = building_tools_row if in_tools and building_tools_open else button_row
+		if building_design_button.get_parent() != design_parent:
+			building_design_button.reparent(design_parent)
+			changed = true
+		var repeat_parent: Node = building_tools_row if in_tools and building_tools_open else button_row
 		if workshop_create_quick.get_parent() != repeat_parent:
 			workshop_create_quick.reparent(repeat_parent)
 			if repeat_parent == building_tools_row:
@@ -8796,14 +8800,6 @@ func _update_hud(note: String = "") -> void:
 			var kind := str(building.kind)
 			var current := int(building.level)
 			var pending := int(building.get("days_left",0)) > 0
-			# Reuse the actual fitted design directly from the selected building.
-			# Copy opens a movable preview; construction still requires confirmation.
-			if not busy and not layout_editing and is_instance_valid(building_copy_quick):
-				var copy_info := _building_copy_info(selected_building_slot)
-				if bool(copy_info.get("clear",false)):
-					building_copy_quick.text = "Copy · %d" % int(copy_info.cost)
-					building_copy_quick.tooltip_text = "Preview another %s with the same fittings, paint and rotation" % str(Career.BUILDINGS[kind].name)
-					building_copy_quick.show()
 			var title := str(building.get("name",""))
 			var short_titles := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo","nursery":"Nursery"}
 			var default_title := str(short_titles.get(kind,Career.BUILDINGS[kind].name)) if portrait else str(Career.BUILDINGS[kind].name)
@@ -8907,6 +8903,13 @@ func _update_hud(note: String = "") -> void:
 				building_upgrade_button.tooltip_text = "Preview level %d for %d coins" % [current+1,cost]
 				building_upgrade_button.disabled = busy
 				building_upgrade_button.show()
+			# Keep the farm card focused on the building's main action. The
+			# optional tools remain available in the expanded Options row.
+			if not pending:
+				building_copy_quick.hide()
+				building_design_button.visible = building_tools_open and building_design_button.visible
+				building_upgrade_button.visible = building_tools_open and building_upgrade_button.visible
+				workshop_create_quick.visible = building_tools_open and workshop_create_quick.visible
 			return
 		_clear_yard_selection()
 	if selected_yard_slot >= 0:
