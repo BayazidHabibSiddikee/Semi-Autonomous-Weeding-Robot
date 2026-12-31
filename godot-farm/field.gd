@@ -13980,20 +13980,23 @@ func _fill_build_choices() -> void:
 		for module in plan.modules:
 			effects.append(str(Career.BUILD_MODULES[kind][module].effect))
 		overlay_body.add_child(_catalog_label(" ".join(effects) if not effects.is_empty() else "Basic building · no extra fittings."))
-		var place := _button("Place · %d coins" % total)
+		var place := _button("%s · %d coins" % ["Queue here" if career.builders_available() == 0 else "Build here",total])
 		place.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		place.disabled = not career.yard_position_valid(point,0)
+		place.disabled = not career.yard_position_valid(point,0) or career.coins < total
 		if career.coins < total:
-			place.text = "Preview · need %d more" % (total-career.coins)
-		elif career.builders_available() == 0:
-			place.text = "Preview queue · %d" % total
+			place.text = "Need %d more coins" % (total-career.coins)
 		place.pressed.connect(func() -> void:
-			_close_workshop()
-			_start_placement(kind,false,-1,slot,plan,point,false,false)
+			_build_catalog_here(kind,slot,plan,point)
 		)
 		overlay_body.add_child(place)
 		if not place.disabled:
 			primary = place
+		var position := _button("Move or rotate first")
+		position.pressed.connect(func() -> void:
+			_close_workshop()
+			_start_placement(kind,false,-1,slot,plan,point,false,false)
+		)
+		overlay_body.add_child(position)
 		var customize := _button("Customize this design")
 		customize.pressed.connect(func() -> void:
 			_close_workshop()
@@ -14010,6 +14013,22 @@ func _fill_build_choices() -> void:
 		primary.grab_focus()
 	else:
 		browse.grab_focus()
+
+## Commit the priced design to the selected clear site. Position editing remains
+## available before spending coins through the placement editor.
+func _build_catalog_here(kind: String, slot: int, plan: Dictionary, point: Vector2) -> void:
+	if not is_instance_valid(overlay) or not build_kind.is_empty():
+		return
+	var note: String = career.place_building(kind,slot,int(plan.get("rotation",0)),false,-1,plan.get("modules",[]),str(plan.get("paint","original")),point,str(plan.get("name","")),true)
+	if not note.ends_with("started. It will finish automatically.") and not note.ends_with("added to construction queue."):
+		overlay_body.add_child(_catalog_label(note))
+		return
+	_feedback_burst(_yard_world(point),"build","Queued" if note.ends_with("added to construction queue.") else "Started")
+	career.save_game()
+	_close_workshop()
+	_clear_yard_selection()
+	_refresh(note)
+	_select_building(slot,true)
 
 func _add_yard_tools() -> void:
 	var layouts := _button("Yard layouts · %d" % career.yard_layouts.size())
