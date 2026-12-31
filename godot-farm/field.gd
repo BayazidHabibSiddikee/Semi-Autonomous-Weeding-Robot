@@ -3992,6 +3992,23 @@ func _fill_farm_menu() -> void:
 	_farm_menu_tile(grid,"Goals · Lv %d" % career.level(),preload("res://assets/ui-goals.svg"),_open_goals)
 	_farm_menu_tile(grid,"Market",HUD_COIN,_open_market)
 	_farm_menu_tile(grid,"Farm map",preload("res://assets/ui-map.svg"),_toggle_farm_overview)
+	if career.level() >= 2:
+		_farm_menu_tile(grid,"Studio",HUD_CREATE,_open_workshop)
+	var weather_icon := HUD_RAIN if career.weather_for_day(career.day) == Career.RAIN else HUD_SUN
+	_farm_menu_tile(grid,"Day %d" % career.day,weather_icon,_open_forecast)
+	_farm_menu_tile(grid,"Manage farm",preload("res://assets/ui-office.svg"),_open_farm_management)
+
+## Keep occasional controls together so the everyday menu stays short.
+func _open_farm_management() -> void:
+	if not _open_panel("Manage farm"):
+		return
+	overlay.anchor_top = 0.12
+	overlay.anchor_bottom = 0.90
+	var grid := GridContainer.new()
+	grid.columns = 2 if portrait else 3
+	grid.add_theme_constant_override("h_separation",8)
+	grid.add_theme_constant_override("v_separation",8)
+	overlay_body.add_child(grid)
 	if not career.buildings.is_empty():
 		_farm_menu_tile(grid,"Arrange farm",preload("res://assets/ui-tools.svg"),_begin_layout_mode)
 	if not _upgrade_candidates().is_empty():
@@ -3999,8 +4016,6 @@ func _fill_farm_menu() -> void:
 	var next_land := _next_locked()
 	if next_land >= 0 and career.sales > 0 and career.level() >= Career.PLOT_LEVELS[next_land]:
 		_farm_menu_tile(grid,"Expand land · %d" % Career.PLOT_COSTS[next_land],preload("res://assets/ui-map.svg"),_preview_next_land)
-	var weather_icon := HUD_RAIN if career.weather_for_day(career.day) == Career.RAIN else HUD_SUN
-	_farm_menu_tile(grid,"Day %d" % career.day,weather_icon,_open_forecast)
 	_farm_menu_tile(grid,"Farm office",preload("res://assets/ui-office.svg"),_open_office)
 	if career.ready_blend_batches() > 0 or not career.blend_lots.is_empty():
 		_farm_menu_tile(grid,"Finished products",preload("res://assets/build-workshop.png"),_open_workshop_batches)
@@ -4008,7 +4023,13 @@ func _fill_farm_menu() -> void:
 		_farm_menu_tile(grid,"Choose region",preload("res://assets/ui-map.svg"),_open_region_picker)
 	if career.level() >= 2:
 		_farm_menu_tile(grid,"Seeds",preload("res://assets/crop-tomato.png"),_open_seed_picker)
-	_farm_menu_tile(grid,"More tools",preload("res://assets/ui-tools.svg"),_open_more.bind(true))
+	_farm_menu_tile(grid,"Tools & settings",preload("res://assets/ui-tools.svg"),_open_more.bind(true))
+	var back := _button("Back to farm menu")
+	back.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_more()
+	)
+	overlay_body.add_child(back)
 
 ## Open the same map catalog used for every building, with the workshop selected.
 func _open_first_workshop() -> void:
@@ -4028,8 +4049,8 @@ func _open_more(all_tools: bool = false) -> void:
 	if not _open_panel("Farm tools" if all_tools else "Farm menu"):
 		return
 	if not all_tools:
-		overlay.anchor_top = 0.16 if portrait else 0.16
-		overlay.anchor_bottom = 0.84 if portrait else 0.82
+		overlay.anchor_top = 0.14 if portrait else 0.16
+		overlay.anchor_bottom = (0.82 if not _home_repeat_offer().is_empty() else 0.74) if portrait else 0.82
 		_fill_farm_menu()
 		return
 	overlay.anchor_top = 0.30 if portrait else 0.22
