@@ -887,6 +887,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [brush,setBrush]=useState<BrushSelection|null>(null);
   const [brushPan,setBrushPan]=useState(false);
   const [yardCatalogOpen,setYardCatalogOpen]=useState(false);
+  const [yardQuickKind,setYardQuickKind]=useState<BuildingKind|null>(null);
+  const [yardQuickParts,setYardQuickParts]=useState<Partial<Record<BuildingKind,string[]>>>({});
   const [sheet,setSheet]=useState<'build'|'decor'|'target'|'workshop'|'customize'|'rover'|'library'|'program'|'blends'|'products'|'market'|'studio'|'seeds'|'path'|'office'|'region'|'guide'|'menu'|'work'|null>(null);
   const [buildTarget,setBuildTarget]=useState<BuildingKind>('workshop');
   const [editingPlan,setEditingPlan]=useState<BuildPlan|null>(null);
@@ -1497,31 +1499,37 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           setBuildingSlot(slot);setSheet(null);
           window.requestAnimationFrame(()=>actionPanel.current?.scrollIntoView({block:'nearest'}));
         }}
-        onYard={point=>{if(!save.conflict && save.available && !brush && !placement){setYardCatalogOpen(false);setBuildPoint(point);setBuildingSlot(null);setSheet(null);setNotice('');}}}/></div>
+        onYard={point=>{if(!save.conflict && save.available && !brush && !placement){setYardCatalogOpen(false);setYardQuickKind(null);setYardQuickParts({});setBuildPoint(point);setBuildingSlot(null);setSheet(null);setNotice('');}}}/></div>
       {buildPoint && !sheet && !placement && !brush && <section aria-label={ft('Build on selected spot')}
         className="sticky bottom-2 z-[9] grid max-h-[52dvh] gap-2 overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-md">
         <div className="flex items-center justify-between gap-2"><div><h2 className="font-black">{ft('Choose a building')}</h2>
-          <p className="text-xs text-[#536444]">{ft('Build at the selected spot, or customize first. Tap the yard to change the spot.')}</p></div>
+          <p className="text-xs text-[#536444]">{ft('Choose a design and build here. Tap the yard to change the spot.')}</p></div>
           <button data-gamepad-back className={button} onClick={()=>setBuildPoint(null)}>{ft('Close')}</button></div>
         {(()=>{
           const unlocked=(Object.keys(BUILDINGS) as BuildingKind[]).filter(kind=>level(c)>=BUILDINGS[kind].level);
           const recommended=suggestedBuilding && unlocked.includes(suggestedBuilding) ? suggestedBuilding : unlocked[0];
+          const active=yardQuickKind && unlocked.includes(yardQuickKind)?yardQuickKind:recommended;
           const ordered=yardCatalogOpen || !recommended
-            ?recommended?[recommended,...unlocked.filter(k=>k!==recommended)]:unlocked
-            :[recommended];
+            ?active?[active,...unlocked.filter(k=>k!==active)]:unlocked
+            :[active];
           const single=ordered.length===1;
-          return <div className="flex snap-x gap-2 overflow-x-auto pb-2">{ordered.map(kind=>{
+          const parts=active?yardQuickParts[active]??[]:[];
+          return <><div className="flex snap-x gap-2 overflow-x-auto pb-2">{ordered.map(kind=>{
             const spec=BUILDINGS[kind];
             const featured=kind===recommended;
+            const selected=kind===active;
+            const fittings=yardQuickParts[kind]??[];
+            const price=spec.cost+fittings.reduce((sum,id)=>sum+(BUILD_MODULES[kind][id]?.cost??0),0);
             const full=view.buildings.length>=4+2*Number(c.yard_expansions??0);
             return <article key={kind} className={'shrink-0 '+(single?'w-full':'w-36')}>
-              <button type="button" disabled={save.conflict || !save.available || full || c.coins<spec.cost}
+              <button type="button" disabled={save.conflict || !save.available || (selected && (full || c.coins<price))}
               onClick={e=>{if(suppressBuildingClick.current && e.detail!==0){suppressBuildingClick.current=false;return;}
                 suppressBuildingClick.current=false;
-                buildAt(kind,buildPoint!);}}
+                if(!selected) {setYardQuickKind(kind);return;}
+                buildAt(kind,buildPoint!,{paint:'original',modules:fittings,rotation:0,name:''});}}
               className={'w-full snap-start gap-1 rounded-xl border-2 p-2 text-left text-[#203829] disabled:opacity-60 '+
                 (single?'flex items-center gap-3 ':'grid content-start ')+
-                (featured?'border-[#829d62] bg-[#dce8bc]':'border-[#b9c99c] bg-[#e0e8c8]')}>
+                (selected?'border-[#829d62] bg-[#dce8bc]':'border-[#b9c99c] bg-[#e0e8c8]')}>
               <svg viewBox="-45 -52 90 82" style={{touchAction:'none'}}
                 className={'h-16 shrink-0 cursor-grab rounded-lg bg-[#cbdab4] active:cursor-grabbing '+(single?'w-16':'w-full')} aria-hidden="true"
                 onPointerDown={e=>{if(e.button!==0)return;suppressBuildingClick.current=false;
@@ -1537,7 +1545,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
                     window.setTimeout(()=>{suppressBuildingClick.current=false;},0);
                     const point=dragBuildingPoint(e.clientX,e.clientY);
                     if(point && yardValid(point,0,view.buildings,Number(c.yard_expansions??0)>0,-1,c.yard_decor))
-                      beginPlacement({kind,paint:'original',modules:[],rotation:0},'',point);
+                      beginPlacement({kind,paint:'original',modules:fittings,rotation:0},'',point);
                     else if(point) setNotice('Choose a clear yard spot.');
                   }}}
                 onPointerCancel={()=>{buildingDrag.current=null;setDragPreview(null);suppressBuildingClick.current=false;}}>
@@ -1546,21 +1554,24 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
                 {featured && <span className="text-xs font-bold text-[#536444]">{ft('Suggested')}</span>}
                 <strong className="text-sm">{ft(spec.name)}</strong>
                 <span className="text-xs text-[#536444]">{ft(featured && suggestionReason?suggestionReason:BUILD_EFFECTS[kind][0])}</span>
-                <span className="text-sm font-bold">{full?ft('Yard full'):`${ft(buildersAvailable(view)>0?'Build here':'Queue here')} · ${spec.cost} ${ft('coins')}`}</span>
-                {c.coins<spec.cost && <span className="text-xs">{spec.cost-c.coins} {ft('more coins needed')}</span>}
+                <span className="text-sm font-bold">{!selected?`${ft('Select')} · ${price} ${ft('coins')}`:full?ft('Yard full'):`${ft(buildersAvailable(view)>0?'Build here':'Queue here')} · ${price} ${ft('coins')}`}</span>
+                {c.coins<price && <span className="text-xs">{price-c.coins} {ft('more coins needed')}</span>}
               </span>
               </button>
               <button type="button" className="min-h-10 w-full text-sm font-bold text-[#36543a] underline"
                 disabled={save.conflict || !save.available || full}
-                onClick={()=>beginPlacement({kind,paint:'original',modules:[],rotation:0},'',buildPoint!,true)}>
+                onClick={()=>beginPlacement({kind,paint:'original',modules:fittings,rotation:0},'',buildPoint!,true)}>
                 {ft('Move or customize')}
               </button>
             </article>;
-          })}</div>;
+          })}</div>
+          {active && <BuildingPresets kind={active} parts={parts} coins={c.coins} compact
+            disabled={save.conflict || !save.available} onSelect={next=>setYardQuickParts(old=>({...old,[active]:next}))}/>}
+          </>;
         })()}
         {(Object.keys(BUILDINGS) as BuildingKind[]).filter(kind=>level(c)>=BUILDINGS[kind].level).length>1 &&
           <button type="button" className="min-h-10 justify-self-start text-sm font-bold text-[#36543a] underline"
-            aria-expanded={yardCatalogOpen} onClick={()=>setYardCatalogOpen(v=>!v)}>
+            aria-expanded={yardCatalogOpen} onClick={()=>{if(yardCatalogOpen) setYardQuickKind(null);setYardCatalogOpen(v=>!v);}}>
             {ft(yardCatalogOpen?'Show suggested building':'Other buildings')}
           </button>}
         {((c.build_plans?.length??0)>0 || recentDesigns.length>0) && <details className="rounded-xl bg-[#e0e8c8] p-2">
