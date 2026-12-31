@@ -72,6 +72,21 @@ def main():
         raise RuntimeError("Godot HTML shell changed; review the error bridge.")
     html = html.replace(marker, marker + """
 		if (parent !== window) parent.postMessage({type:'agrifarma-3d-error'}, location.origin);""", 1)
+    status_marker = "const statusOverlay = document.getElementById('status');"
+    if status_marker not in html:
+        raise RuntimeError("Godot HTML shell changed; review the context loss bridge.")
+    html = html.replace(status_marker, """document.getElementById('canvas').addEventListener('webglcontextlost', () => {
+		if (parent !== window) {
+			parent.postMessage({type:'agrifarma-3d-error'}, location.origin);
+		} else {
+			const notice = document.createElement('button');
+			notice.textContent = '3D view paused. Reload farm';
+			notice.style.cssText = 'position:fixed;inset:40% 10% auto;padding:1rem;z-index:10';
+			notice.onclick = () => location.reload();
+			document.body.appendChild(notice);
+		}
+	});
+	const statusOverlay = document.getElementById('status');""", 1)
     page.write_text(html)
     for license_file in (PROJECT / "licenses").glob("*.txt"):
         shutil.copy2(license_file, OUTPUT / license_file.name)

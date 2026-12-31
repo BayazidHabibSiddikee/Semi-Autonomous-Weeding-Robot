@@ -1,11 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
 import { requestOneHintReward } from '../services/rewardedHintAdService';
 
+// Release the probe context immediately so the game can use the GPU slot.
+function hasWebGL2(): boolean {
+  if (typeof document === 'undefined') return false;
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2', { powerPreference: 'low-power' });
+    if (!gl) return false;
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export default function Farm3D({ onOpenLearn, onUseLight }: { onOpenLearn: () => void; onUseLight: () => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const menu = useRef<HTMLDialogElement>(null);
   const [loaded, setLoaded] = useState(false);
-  const [loadError, setLoadError] = useState(false);
+  const [webglAvailable, setWebglAvailable] = useState(hasWebGL2);
+  const [loadError, setLoadError] = useState(!webglAvailable);
   const [attempt, setAttempt] = useState(0);
   const [adStatus, setAdStatus] = useState('');
   const [navigationStatus, setNavigationStatus] = useState('');
@@ -25,7 +39,7 @@ export default function Farm3D({ onOpenLearn, onUseLight }: { onOpenLearn: () =>
         if (menu.current && !menu.current.open) menu.current.showModal();
         return;
       }
-      if (data.type === 'agrifarma-3d-error') { setLoadError(true); return; }
+      if (data.type === 'agrifarma-3d-error') { setLoaded(false); setLoadError(true); return; }
       if (data.type === 'agrifarma-3d-save-conflict') { setSaveConflict(true); return; }
       if (data.type === 'agrifarma-3d-pending-conflict') { setPendingConflict(true); return; }
       if (data.type === 'agrifarma-3d-navigation-status') {
@@ -85,17 +99,18 @@ export default function Farm3D({ onOpenLearn, onUseLight }: { onOpenLearn: () =>
         <img src={`${import.meta.env.BASE_URL}farm-game/farm-loading.svg`} alt=""
           className="max-h-[36%] w-full max-w-md object-contain"/>
         <h2 className="text-2xl font-black text-[#fff1c6]">AgriFarma</h2>
-        <p>{loadError ? 'The 3D farm could not start on this device.' : 'Loading the 3D farm…'}</p>
+        <p>{loadError ? (webglAvailable ? 'The 3D farm could not start on this device.' : 'This browser cannot run WebGL 2. You can play the lightweight farm instead.') : 'Loading the 3D farm…'}</p>
         <button type="button" className="rounded-xl bg-[#edc45e] px-4 py-2 font-bold text-[#203b29]" onClick={onUseLight}>
           Open lightweight farm
         </button>
         {loadError && <button type="button" className="rounded-xl bg-white px-4 py-2 font-bold text-[#203b29]" onClick={() => {
-          setLoadError(false); setLoaded(false); setAttempt(n => n + 1);
+          const available = hasWebGL2();
+          setWebglAvailable(available); setLoadError(!available); setLoaded(false); setAttempt(n => n + 1);
         }}>Retry</button>}
       </div>}
       {!loadError && <iframe key={attempt} ref={frame} tabIndex={saveConflict ? -1 : 0} title="AgriFarma 3D farm" src={`${import.meta.env.BASE_URL}farm-game/index.html`}
         className="absolute inset-0 h-full w-full border-0" allow="fullscreen; autoplay" allowFullScreen
-        onError={() => setLoadError(true)} />}
+        onError={() => { setLoaded(false); setLoadError(true); }} />}
     </div>
   </main>;
 }
