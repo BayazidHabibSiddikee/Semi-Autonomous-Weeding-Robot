@@ -583,6 +583,7 @@ var tray_inspected_fitting := ""
 var tray_fit_redo: Array[Array] = []
 var tray_paint := "original"
 var tray_build_name := ""
+var tray_save_notice := ""
 var tray_rotation := 0
 var tray_preview_position: Variant = null
 var tray_recovery_plan: Dictionary = {}
@@ -12496,6 +12497,7 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "", design_
 	tray_fit_redo.clear()
 	tray_paint = "original"
 	tray_build_name = ""
+	tray_save_notice = ""
 	tray_rotation = 0
 	tray_preview_position = null
 	tray_position_note = ""
@@ -13787,7 +13789,8 @@ func _fill_touch_build_design(content: Container, focus_fitting: String) -> void
 	var tools := HBoxContainer.new()
 	content.add_child(tools)
 	var look := _button("Name & look")
-	var save := _button("Save design")
+	var matching := _matching_tray_design(plan)
+	var save := _button("Saved" if matching >= 0 else "Save design")
 	var arrange := _button("Edit parts")
 	for button in [look,arrange,save]:
 		_compact_button(button)
@@ -13802,8 +13805,11 @@ func _fill_touch_build_design(content: Container, focus_fitting: String) -> void
 		tray_parts_open = true
 		_fill_mobile_build_choices.call_deferred(content)
 	)
-	save.disabled = career.build_plans.size() >= Career.MAX_BUILD_PLANS
+	save.disabled = matching < 0 and career.build_plans.size() >= Career.MAX_BUILD_PLANS
+	save.tooltip_text = "Pin this design in Plans" if matching >= 0 else "Save this design to Plans without leaving placement"
 	save.pressed.connect(func() -> void: _save_tray_design(_tray_selected_plan(kind)))
+	if not tray_save_notice.is_empty() and (not tray_save_notice.begins_with("Saved to Plans") or matching >= 0):
+		content.add_child(_catalog_label(tray_save_notice))
 
 func _fill_touch_build_details(content: Container, display: Container, focus_fitting: String) -> void:
 	var kind := tray_build_choice
@@ -13894,7 +13900,8 @@ func _fill_touch_build_details(content: Container, display: Container, focus_fit
 	display.add_child(tools)
 	var map_view := _button("Map view")
 	var look := _button("Hide look" if tray_look_open else "Name & look")
-	var save := _button("Save design")
+	var matching := _matching_tray_design(_tray_selected_plan(kind))
+	var save := _button("Saved" if matching >= 0 else "Save design")
 	for button in [map_view,look,save]:
 		_compact_button(button)
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -13911,8 +13918,11 @@ func _fill_touch_build_details(content: Container, display: Container, focus_fit
 		tray_look_open = not tray_look_open
 		_fill_mobile_build_choices.call_deferred(content)
 	)
-	save.disabled = career.build_plans.size() >= Career.MAX_BUILD_PLANS
+	save.disabled = matching < 0 and career.build_plans.size() >= Career.MAX_BUILD_PLANS
+	save.tooltip_text = "Pin this design in Plans" if matching >= 0 else "Save this design to Plans without leaving placement"
 	save.pressed.connect(func() -> void: _save_tray_design(_tray_selected_plan(kind)))
+	if not tray_save_notice.is_empty() and (not tray_save_notice.begins_with("Saved to Plans") or matching >= 0):
+		display.add_child(_catalog_label(tray_save_notice))
 	if tray_look_open:
 		var name_edit := LineEdit.new()
 		name_edit.placeholder_text = "Building name (optional)"
@@ -14202,21 +14212,39 @@ func _set_tray_build_kind(kind: String) -> void:
 		tray_paint = str(draft.paint)
 		tray_rotation = int(draft.rotation)
 
-## Save the selected fittings without spending coins or occupying a yard spot.
+## Match a design before saving so repeated saves reuse the same plan.
+func _matching_tray_design(plan: Dictionary) -> int:
+	for index in range(career.build_plans.size()):
+		var saved: Dictionary = career.build_plans[index]
+		if str(saved.kind) == str(plan.kind) and saved.modules == plan.modules and str(saved.paint) == str(plan.paint) and int(saved.rotation) == int(plan.rotation):
+			return index
+	return -1
+
+## Save from the placement tray and keep the preview and its position open.
 func _save_tray_design(plan: Dictionary) -> void:
-	var kind := str(plan.kind)
-	var default_name := str(plan.get("name",""))
-	if default_name.is_empty():
-		default_name = str(Career.BUILDINGS[kind].name) + " design"
-	_open_plan_name(default_name,func(title: String) -> String:
-		var note: String = career.save_build_design(kind,plan.modules,str(plan.paint),int(plan.rotation),title)
-		if note == "Building plan saved.":
-			career.pin_build_plan(career.build_plans.size()-1)
-		return note
-	,false,false,func() -> void:
-		_close_build_tray()
-		_open_build_hub(true)
-	)
+	var index := _matching_tray_design(plan)
+	if index < 0:
+		var base := str(plan.get("name",""))
+		if base.is_empty():
+			base = str(Career.BUILDINGS[str(plan.kind)].name) + " design"
+		var title := base.left(32)
+		var suffix := 2
+		while career.build_plans.any(func(saved: Dictionary) -> bool: return str(saved.name).nocasecmp_to(title) == 0):
+			var tail := " %d" % suffix
+			title = base.left(32-tail.length()) + tail
+			suffix += 1
+		var note := career.save_build_design(str(plan.kind),plan.modules,str(plan.paint),int(plan.rotation),title)
+		if note != "Building plan saved.":
+			tray_save_notice = note
+			if is_instance_valid(tray_mobile_content):
+				_fill_mobile_build_choices.call_deferred(tray_mobile_content)
+			return
+		index = career.build_plans.size()-1
+	career.pin_build_plan(index)
+	career.save_game()
+	tray_save_notice = "Saved to Plans · " + str(career.build_plans[index].name)
+	if is_instance_valid(tray_mobile_content):
+		_fill_mobile_build_choices.call_deferred(tray_mobile_content)
 
 func _pending_build_slots() -> Array[int]:
 	var slots: Array[int] = []
