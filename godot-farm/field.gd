@@ -3903,6 +3903,8 @@ func _fill_farm_menu() -> void:
 	var weather_icon := HUD_RAIN if career.weather_for_day(career.day) == Career.RAIN else HUD_SUN
 	_farm_menu_tile(grid,"Day %d" % career.day,weather_icon,_open_forecast)
 	_farm_menu_tile(grid,"Farm office",preload("res://assets/ui-office.svg"),_open_office)
+	if career.ready_blend_batches() > 0 or not career.blend_lots.is_empty():
+		_farm_menu_tile(grid,"Finished products",preload("res://assets/build-workshop.png"),_open_workshop_batches)
 	if career.can_choose_region() and (portrait or not region_button.visible):
 		_farm_menu_tile(grid,"Choose region",preload("res://assets/ui-map.svg"),_open_region_picker)
 	if career.level() >= 2:
@@ -7812,6 +7814,35 @@ func _offer_first_blend() -> bool:
 	return crates >= 2
 
 ## Surface one product action on the farm when it can be used immediately.
+## Quote the same sale that the farm's primary button will execute.
+func _home_product_offer() -> Dictionary:
+	var buyer := _workshop_buyer_batch()
+	if not buyer.is_empty():
+		var count := int(career.blend_jobs[int(buyer.index)].count) if bool(buyer.ready) else 1
+		var quote := career.blend_delivery_quote(buyer.lot,count)
+		return {"title":"Deliver buyer order · +%d" % int(quote.net),"buyer":true,
+			"index":int(buyer.index),"ready":bool(buyer.ready)}
+	var sale := career.finished_blend_sale_quote()
+	if int(sale.count) > 0:
+		return {"title":"Sell products · +%d" % int(sale.net),"buyer":false}
+	return {}
+
+## Recheck the quote before selling if a batch became ready while playing.
+func _sell_home_products() -> void:
+	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
+		return
+	var offer := _home_product_offer()
+	if offer.is_empty() or action.text != str(offer.title):
+		_refresh("Product offer changed. Review the updated sale.")
+		return
+	var note: String
+	if bool(offer.buyer):
+		note = career.deliver_ready_blend(int(offer.index)) if bool(offer.ready) else career.deliver_blend(int(offer.index))
+	else:
+		note = career.sell_finished_blends()
+	career.save_game()
+	_refresh(note)
+
 func _product_hud_action() -> String:
 	if not career.has_building("workshop") or selected_yard_slot >= 0 or selected_building_slot >= 0 or plot_group_mode or driving or farm_working or layout_editing or not pending_hint.is_empty():
 		return ""
@@ -8584,10 +8615,13 @@ func _update_farm_home() -> void:
 		action.text = "Make your first product"
 		detail = "Choose a recipe, change the ingredients, then make it."
 	elif _product_hud_action() == "batches":
-		# Finished goods should remain reachable even while other plots need work.
-		farm_home_action = "batches"
-		action.text = "Collect products"
-		detail = "Collect finished batches and sell them from the workshop."
+		# A finished product can be sold directly from the farm. Keep buyer
+		# bonuses available before offering the regular market sale.
+		var offer := _home_product_offer()
+		if not offer.is_empty():
+			farm_home_action = "sell_products"
+			action.text = str(offer.title)
+			detail = "Deliver the matching buyer order for its bonus." if bool(offer.buyer) else "Sell all finished products after tax and debt. Pending batches stay in production."
 	elif work > 0:
 		farm_home_action = "tend"
 		action.text = "Tend farm · %d seed coins" % int(shift.cost) if int(shift.cost) > 0 else "Tend farm"
@@ -8790,6 +8824,7 @@ func _act(single_plot: bool = false) -> void:
 			"market": _open_market()
 			"product": _open_blend_workshop()
 			"batches": _open_workshop_batches()
+			"sell_products": _sell_home_products()
 			"build": _open_build_hub()
 			"grow":
 				var growing := career.plots.find("watered")
