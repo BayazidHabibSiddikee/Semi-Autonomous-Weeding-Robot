@@ -474,6 +474,7 @@ var quick_tool_edit := false
 var quick_kit_options := false
 var quick_kit_category := "frame"
 var quick_kit_picker := ""
+var quick_kit_parts_open := false
 var kit_parts_anchor: Control
 var quick_kit_tools := false
 var quick_kit_extra_tools: Array[int] = []
@@ -17288,6 +17289,7 @@ func _open_workshop(show_landing: bool = true, start_hand_build: bool = false) -
 	quick_kit_options = false
 	quick_kit_category = "frame"
 	quick_kit_picker = ""
+	quick_kit_parts_open = false
 	quick_kit_tools = false
 	quick_tool_edit = false
 	quick_kit_extra_tools.clear()
@@ -19720,6 +19722,8 @@ func _purchase_rover_kit(edit_layout: bool = false) -> void:
 	if not career.assembly.is_empty():
 		quick_hub = false
 		quick_kit_options = false
+		quick_kit_parts_open = false
+		quick_kit_picker = ""
 		quick_kit_tools = false
 		quick_kit_extra_tools.clear()
 		career.save_game()
@@ -19759,6 +19763,29 @@ func _add_kit_styles(parent: Container) -> void:
 		)
 		styles_row.add_child(pick)
 	parent.add_child(_catalog_label(style_detail))
+
+## Keep the job picker short until the player wants to change hardware.
+func _add_kit_customization(parent: Container) -> void:
+	var summary := HBoxContainer.new()
+	parent.add_child(summary)
+	var names := {"frame":["Timber","Steel"],"drive":["Small","Wide","Low drag"],"sensor":["Camera","Lidar"]}
+	var description := _catalog_label("%s frame · %s wheels · %s" % [
+		names.frame[int(quick_part_choices.frame)],names.drive[int(quick_part_choices.drive)],
+		names.sensor[int(quick_part_choices.sensor)]])
+	description.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	summary.add_child(description)
+	var customize := _button("Done" if quick_kit_parts_open else "Customize parts")
+	customize.pressed.connect(func() -> void:
+		quick_kit_parts_open = not quick_kit_parts_open
+		quick_kit_picker = ""
+		_fill_workshop()
+		_reveal_kit_parts()
+	)
+	summary.add_child(customize)
+	kit_parts_anchor = summary
+	if quick_kit_parts_open:
+		_add_kit_styles(parent)
+		_add_kit_quick_parts(parent)
 
 ## Edit the core parts directly on the kit card; the model and quote update together.
 func _add_kit_quick_parts(parent: Container) -> void:
@@ -19858,6 +19885,8 @@ func _fill_machine_hub() -> void:
 			if career.new_design():
 				_choose_suggested_rover_job()
 				quick_hub = true
+				quick_kit_parts_open = false
+				quick_kit_picker = ""
 				quick_kit_extra_tools.clear()
 				quick_kit_tools = false
 				career.save_game()
@@ -19965,8 +19994,6 @@ func _fill_machine_hub() -> void:
 		)
 		rover_name.focus_exited.connect(career.save_game)
 		workshop_controls.add_child(rover_name)
-		if quick_kit_options:
-			_add_kit_styles(workshop_controls)
 		var edit_cost := career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 		var edit_kit := _button("Build & edit layout · %d coins" % edit_cost)
 		edit_kit.disabled = career.coins < edit_cost or bool(preview_profile.overloaded) or not bool(preview_profile.stable)
@@ -19974,9 +20001,7 @@ func _fill_machine_hub() -> void:
 		edit_kit.pressed.connect(_purchase_rover_kit.bind(true))
 		edit_kit.visible = quick_kit_options
 		workshop_controls.add_child(edit_kit)
-		# Core hardware is editable directly from the job picker. Keep
-		# schedules, paint and extra tools in the optional settings.
-		_add_kit_quick_parts(workshop_controls)
+		_add_kit_customization(workshop_controls)
 		var options := _button("Hide extra settings" if quick_kit_options else "Routine & extras")
 		options.pressed.connect(func() -> void:
 			quick_kit_options = not quick_kit_options
@@ -20437,7 +20462,7 @@ func _add_kit_part_choices(parent: Container, category: String) -> void:
 	choices.columns = 2
 	choices.add_theme_constant_override("h_separation",6)
 	parent.add_child(choices)
-	if quick_kit_picker == category and not quick_kit_options:
+	if quick_kit_picker == category:
 		kit_parts_anchor = choices
 	for i in range(Career.PARTS[category].size()):
 		var spec: Dictionary = Career.PARTS[category][i]
@@ -20466,7 +20491,7 @@ func _add_kit_part_choices(parent: Container, category: String) -> void:
 				quick_kit_extra_tools.erase(i)
 			else:
 				quick_part_choices[category] = i
-			var close_picker := quick_kit_picker == category and not quick_kit_options
+			var close_picker := quick_kit_picker == category
 			if close_picker:
 				quick_kit_picker = ""
 			_fill_workshop()
