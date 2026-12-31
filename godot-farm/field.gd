@@ -22602,8 +22602,44 @@ func _add_work_schedule_choices(parent: Container) -> void:
 		"rain":"Works each day in dry weather and pauses in rain."}
 	parent.add_child(_catalog_label(str(explanation[current])))
 
+## Show the saved routine in reading order without exposing block editing.
+func _add_behavior_preview(parent: Container) -> void:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel",_style(Color("#dce6ca"),14))
+	parent.add_child(panel)
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation",6)
+	panel.add_child(body)
+	var heading := Label.new()
+	heading.text = "Rover routine"
+	heading.add_theme_color_override("font_color",Color("#203829"))
+	heading.add_theme_font_size_override("font_size",18)
+	body.add_child(heading)
+	var steps := HFlowContainer.new()
+	steps.add_theme_constant_override("h_separation",5)
+	steps.add_theme_constant_override("v_separation",5)
+	body.add_child(steps)
+	var names := {"drive":"Drive","scan":"Auto scan","vision":"Camera","lidar":"Lidar","wait":"Wait","dry":"Check rain","work":"Work","stop":"Stop"}
+	for i in range(career.program.size()):
+		var block := str(career.program[i])
+		var chip := Label.new()
+		chip.text = "%d  %s" % [i+1,names.get(block,block)]
+		chip.add_theme_stylebox_override("normal",_style(Color("#f4edcf") if block == "work" else Color("#eaf0dd"),9))
+		chip.add_theme_color_override("font_color",Color("#294331"))
+		steps.add_child(chip)
+	var weather: int = career.weather_for_day(career.day)
+	var message := "Select a plot to start." if not career.program.has("work") else "Runs when the day advances."
+	if career.program.has("dry") and weather == Career.RAIN:
+		message = "Rain today: the tool pauses."
+	elif career.program_sensor(career.assembly,career.program,weather).is_empty():
+		message = "No usable scan today. Check the fitted sensor."
+	var status := _catalog_label(message)
+	status.add_theme_color_override("font_color",Color("#365c38"))
+	body.add_child(status)
+
 func _fill_simple_behavior() -> void:
 	_add_work_schedule_choices(workshop_controls)
+	_add_behavior_preview(workshop_controls)
 	var details := _button("Hide settings" if behavior_details_open else "Sensors, speed & job order")
 	details.pressed.connect(func() -> void:
 		behavior_details_open = not behavior_details_open
