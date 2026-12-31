@@ -182,10 +182,10 @@ static func add_production_vent(root: Node3D) -> Node3D:
 	var steel := Models.material(Color("#839799"),0.48,0.6)
 	var dark := Models.material(Color("#354c50"),0.65,0.3)
 	var brass := Models.material(Color("#d4aa55"),0.5,0.4)
-	Models.cylinder(root,0.19,0.22,Vector3(-0.42,1.59,-0.22),dark)
-	Models.cylinder(root,0.21,0.045,Vector3(-0.42,1.69,-0.22),steel)
+	Models.cylinder(root,0.19,0.22,Vector3(-0.42,1.71,-0.22),dark)
+	Models.cylinder(root,0.21,0.045,Vector3(-0.42,1.81,-0.22),steel)
 	var spindle := Node3D.new()
-	spindle.position = Vector3(-0.42,1.74,-0.22)
+	spindle.position = Vector3(-0.42,1.86,-0.22)
 	root.add_child(spindle)
 	Models.cylinder(spindle,0.065,0.09,Vector3.ZERO,brass)
 	for angle in [0.0,PI/2]:
@@ -402,7 +402,7 @@ static func _add_solar_array(root: Node3D, kind: String) -> void:
 	}
 	var rack := Node3D.new()
 	rack.position = mounts.get(kind,Vector3(0,1.2,0))
-	rack.rotation.z = -0.48 if kind == "nursery" else 0.10
+	rack.rotation.z = -0.48 if kind == "nursery" else (-0.40 if kind == "workshop" else 0.10)
 	rack.rotation.x = 1.0 if kind == "silo" else (-0.24 if kind == "irrigation" else 0.0)
 	root.add_child(rack)
 	var support := 0.50 if kind in ["workshop","irrigation"] else 0.30
@@ -573,8 +573,10 @@ static func create(kind: String, finish: String = "original", level: int = 1) ->
 			for x in [-0.78,0.78]:
 				for z in [-0.66,0.66]:
 					Models.box(root,Vector3(0.09,1.32,0.09),Vector3(x,0.72,z),trim)
-			var roof_panel := Models.box(root,Vector3(1.95,0.12,1.82),Vector3(0,1.43,0),roof)
-			roof_panel.rotation.z = 0.10
+			# A pitched roof gives the workshop a distinct silhouette on the map.
+			for side in [-1,1]:
+				var roof_panel := Models.box(root,Vector3(1.12,0.09,1.88),Vector3(side*0.48,1.54,0),roof)
+				roof_panel.rotation.z = -side*0.40
 			Models.cylinder(root,0.33,0.79,Vector3(-0.37,0.48,-0.15),blue)
 			Models.cylinder(root,0.35,0.06,Vector3(-0.37,0.89,-0.15),steel)
 			Models.cylinder(root,0.13,0.10,Vector3(-0.37,0.97,-0.15),accent)
@@ -765,16 +767,16 @@ static func _add_upgrade_details(root: Node3D, kind: String, level: int, steel: 
 				_fitting(metal,unit,Vector3(0.12,0.12,0.62),Vector3(-0.40,1.95,0))
 				_fitting(paint,unit,Vector3(0.24,0.12,0.24),Vector3(0,2.12,0))
 		"workshop":
-			_fitting(metal,unit,Vector3(0.18,0.30,0.18),Vector3(-0.55,1.59,-0.38))
-			_fitting(paint,unit,Vector3(0.28,0.07,0.28),Vector3(-0.55,1.77,-0.38))
+			_fitting(metal,unit,Vector3(0.18,0.30,0.18),Vector3(-0.55,1.66,-0.38))
+			_fitting(paint,unit,Vector3(0.28,0.07,0.28),Vector3(-0.55,1.84,-0.38))
 			# A raised roof monitor identifies the powered processing tier.
-			_fitting(paint,unit,Vector3(0.58,0.20,0.78),Vector3(0.30,1.65,-0.20),0.10)
-			_fitting(metal,unit,Vector3(0.68,0.06,0.88),Vector3(0.30,1.78,-0.20),0.10)
+			_fitting(paint,unit,Vector3(0.58,0.20,0.78),Vector3(0.30,1.72,-0.20),-0.40)
+			_fitting(metal,unit,Vector3(0.68,0.06,0.88),Vector3(0.30,1.85,-0.20),-0.40)
 			if level >= 3:
 				_fitting(metal,unit,Vector3(0.40,0.07,0.30),Vector3(-0.36,0.21,0.52))
 				_fitting(paint,unit,Vector3(0.31,0.20,0.25),Vector3(-0.36,0.34,0.52))
 				for z in [0.23,0.55]:
-					_fitting(paint,unit,Vector3(0.75,0.07,0.27),Vector3(-0.30,1.62,z),0.10)
+					_fitting(paint,unit,Vector3(0.75,0.07,0.27),Vector3(-0.30,1.72,z),0.40)
 	for batch in [[metal,steel],[paint,accent]]:
 		var tool: SurfaceTool = batch[0]
 		var mesh := tool.commit()
@@ -832,20 +834,23 @@ static func _add_details(root: Node3D, kind: String, trim: Material, steel: Mate
 			_fitting(metal,unit,Vector3(0.12,0.12,0.27),Vector3(0.35,0.26,0.22))
 			_fitting(framing,unit,Vector3(0.19,0.04,0.11),Vector3(-0.38,0.61,0.21))
 		"workshop":
-			# The shed roof falls toward its left edge. The channel, outlet and
-			# downpipe follow that edge; post shoes bolt the frame to the slab.
-			_fitting(metal,unit,Vector3(gutter_width,pipe_width,1.84),Vector3(-0.98,1.28,0))
-			_fitting(metal,unit,Vector3(0.018,0.07,1.84),Vector3(-1.02,1.30,0))
+			# Both eaves drain toward the rear; folded seams follow each pitch.
+			for side in [-1,1]:
+				_fitting(metal,unit,Vector3(gutter_width,pipe_width,1.84),Vector3(side*0.98,1.29,0))
+				_fitting(metal,unit,Vector3(0.018,0.07,1.84),Vector3(side*1.02,1.31,0))
+				for i in range(8):
+					_fitting(seams,unit,Vector3(1.12,0.025,0.026),Vector3(side*0.48,1.595,-0.84+i*0.24),-side*0.40)
+			_fitting(seams,unit,Vector3(0.17,0.055,1.90),Vector3(0,1.79,0))
 			_fitting(metal,unit,Vector3(pipe_width,1.06,pipe_width),Vector3(-0.91,0.72,-0.68))
 			_fitting(metal,unit,Vector3(0.18,0.045,0.045),Vector3(-0.98,0.20,-0.68))
 			for x in [-0.78,0.78]:
 				for z in [-0.66,0.66]:
 					_fitting(metal,unit,Vector3(shoe_width,0.035,shoe_width),Vector3(x,0.12,z))
 					_fitting(metal,unit,Vector3(0.105,0.13,0.105),Vector3(x,0.18,z))
-			for i in range(8):
-				_fitting(seams,unit,Vector3(1.94,0.025,0.026),Vector3(0,1.505,-0.80+i*0.23),0.10)
 			for z in [-0.66,0.66]:
 				_fitting(framing,unit,Vector3(1.65,0.08,0.08),Vector3(0,1.30,z))
+				for side in [-1,1]:
+					_fitting(framing,unit,Vector3(0.88,0.065,0.07),Vector3(side*0.38,1.55,z),-side*0.40)
 				_fitting(framing,unit,Vector3(0.34,0.065,0.07),Vector3(-0.62,1.16,z),0.75)
 				_fitting(framing,unit,Vector3(0.34,0.065,0.07),Vector3(0.62,1.16,z),-0.75)
 			for z in [-0.30,0.30]:
