@@ -249,6 +249,7 @@ var practice_button: Button
 var program_button: Button
 var office_button: Button
 var forecast_button: Button
+var region_button: Button
 var shade: ColorRect
 var detected := false
 var sensor_report := ""
@@ -902,16 +903,8 @@ func _ready() -> void:
 	_apply_layout()
 	_select_plot(selected)
 	_refresh()
-	if not career.region_chosen and career.can_choose_region():
-		call_deferred("_offer_first_region")
 	if OS.has_feature("web"):
 		_notify_web_ready()
-
-## Offer the regional economy before the first planting. Closing leaves the
-## default playable and offers the choice again on the next visit.
-func _offer_first_region() -> void:
-	if not career.region_chosen and career.can_choose_region() and not is_instance_valid(overlay):
-		_open_region_picker()
 
 func _notify_web_ready() -> void:
 	await RenderingServer.frame_post_draw
@@ -2767,6 +2760,10 @@ func _create_hud() -> void:
 	instruction.add_theme_font_size_override("font_size",20)
 	instruction.add_theme_color_override("font_color",Color("#203829"))
 	status_row.add_child(instruction)
+	region_button = _button("Region")
+	region_button.add_theme_font_size_override("font_size",15)
+	region_button.pressed.connect(_open_region_picker)
+	top_row.add_child(region_button)
 	reset_view_button.add_theme_font_size_override("font_size",15)
 	status_row.add_child(reset_view_button)
 	hud_details_button = _button("Info")
@@ -7995,16 +7992,20 @@ func _update_hud(note: String = "") -> void:
 	heading.text = (("Lv %d · D%d" % [career.level(),career.day]) + daily_mark + " ›") if portrait else (("AgriFarma · Lv %d · Day %d" % [career.level(),career.day]) + daily_mark + " ›")
 	_update_day_progress()
 	var rank: int = career.level()
+	if is_instance_valid(region_button):
+		region_button.visible = career.can_choose_region() and not driving and not farm_working and not plot_group_mode and selected_yard_slot < 0 and selected_building_slot < 0 and build_kind.is_empty()
+		region_button.tooltip_text = "Farm region · %s · change prices and taxes before planting" % career.region
 	if portrait:
-		# Before building unlocks, keep the header around the two useful controls.
-		top_panel.anchor_right = 0.0 if rank == 1 else 1.0
-		top_panel.offset_right = 245 if rank == 1 else -14
-		level_progress.anchor_right = 0.0 if rank == 1 else 1.0
-		level_progress.offset_right = 235 if rank == 1 else -20
+		# Leave room for the region choice before the first planting.
+		var small_header := rank == 1 and not region_button.visible
+		top_panel.anchor_right = 0.0 if small_header else 1.0
+		top_panel.offset_right = 245 if small_header else -14
+		level_progress.anchor_right = 0.0 if small_header else 1.0
+		level_progress.offset_right = 235 if small_header else -20
 	else:
 		# Fit the header to the controls available at the current level.
-		top_panel.offset_right = 405 if rank == 1 else 560
-		level_progress.offset_right = 391 if rank == 1 else 546
+		top_panel.offset_right = 405 if rank == 1 and not region_button.visible else 560
+		level_progress.offset_right = 391 if rank == 1 and not region_button.visible else 546
 	# Introduce the construction and studio controls after the first crop sales.
 	# Studio remains reachable from the farm menu and the guide.
 	build_button.visible = rank >= 2
@@ -8099,6 +8100,8 @@ func _update_hud(note: String = "") -> void:
 			for i in range(5):
 				(harvest_progress.get_child(i) as ColorRect).color = Color("#bd9340") if i <= career.lesson_step else Color("#d2d8ba")
 	message.text = _plot_tip(state) if _must_sell_crops() or (not career.crop_delivery.is_empty() and note.is_empty()) else (note if not note.is_empty() else (LESSON_NUDGES[career.lesson_step] if show_lesson and _lesson_matches_plot(state) else _plot_tip(state)))
+	if note.is_empty() and career.can_choose_region() and career.lesson_step == 0:
+		message.text = "Region: %s · Change it before planting." % career.region
 	if note.is_empty() and manual_plot_selection and state == "empty" and career.level() >= 2 and not _must_sell_crops() and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode:
 		message.text = "Tap to plant, or swipe across empty beds to plan a batch."
 	if note.is_empty() and Time.get_ticks_msec() < hud_notice_until and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode:

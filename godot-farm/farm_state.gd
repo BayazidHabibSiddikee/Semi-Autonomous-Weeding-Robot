@@ -628,6 +628,9 @@ func plant(index: int) -> String:
 	var cost := seed_cost(index)
 	if plots[index] != "empty" or coins < cost:
 		return "Not enough coins for seeds."
+	# The visible default becomes the career's region on the first successful planting.
+	if not region_chosen and can_choose_region():
+		choose_region(region)
 	coins -= cost
 	daily_planted += 1
 	var crop := crop_for_plot(index)
