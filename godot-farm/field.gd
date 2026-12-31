@@ -12167,7 +12167,7 @@ func _open_create_tray() -> void:
 	rover.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	rover.pressed.connect(func() -> void:
 		_close_build_tray()
-		_open_workshop(false)
+		_open_workshop(false,career.assembly.is_empty())
 	)
 	choices.add_child(rover)
 	crop.grab_focus()
@@ -20585,17 +20585,17 @@ func _fill_studio_landing() -> void:
 				if repeat.disabled:
 					card_actions.add_child(_catalog_label("Harvest the ingredients, collect orders or add processing coins to repeat."))
 		else:
-			action_button.text = "Build a rover"
+			action_button.text = "Build step by step"
 			if not career.assembly.is_empty():
 				action_button.text = "Continue · %s" % career.design_name(career.active_design_id)
 			action_button.pressed.connect(func() -> void:
 				studio_landing = false
 				rover_from_studio = true
 				if career.assembly.is_empty():
-					quick_hub = true
+					_begin_rover_assembly()
 				else:
 					quick_hub = false
-				_fill_workshop()
+					_fill_workshop()
 			)
 			_add_rover_production_shortcut(card_actions)
 			var scratch := _button("New free build" if not career.assembly.is_empty() else "Build from scratch")
@@ -20614,10 +20614,9 @@ func _fill_studio_landing() -> void:
 						career.save_game()
 						studio_landing = false
 						rover_from_studio = true
-						quick_hub = true
 						quick_kit_extra_tools.clear()
 						quick_kit_tools = false
-						_fill_workshop()
+						_begin_rover_assembly()
 				)
 				secondary.add_child(fresh)
 			if career.designs.size() > 1:
