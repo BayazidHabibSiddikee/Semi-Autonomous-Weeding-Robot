@@ -160,7 +160,7 @@ function PlotBorder() {
     </g>)}
   </g>;
 }
-function Plot({state,selected,crop,expandable,expansionCost,requiredLevel,canExpand,growthLeft,growthTotal}: {state:string;selected:boolean;crop:number;expandable:boolean;expansionCost:number;requiredLevel:number;canExpand:boolean;growthLeft:number;growthTotal:number}) {
+function Plot({state,selected,crop,expandable,expansionCost,requiredLevel,needsSale,canExpand,growthLeft,growthTotal}: {state:string;selected:boolean;crop:number;expandable:boolean;expansionCost:number;requiredLevel:number;needsSale:boolean;canExpand:boolean;growthLeft:number;growthTotal:number}) {
   const locked=state==='locked';
   const growth=Math.max(0,Math.min(1,1-growthLeft/Math.max(1,growthTotal)));
   const cropSprite=['tomato','beans','rice'][crop]??'tomato';
@@ -171,9 +171,13 @@ function Plot({state,selected,crop,expandable,expansionCost,requiredLevel,canExp
       <path d="M-2 2 V-9 L0 -12 L3 -9 V2 L0 4Z" fill="#a77c46" stroke="#705235" strokeWidth="1"/>
       <path d="M0 -9 V2" stroke="#d4af72" strokeWidth="1.5"/>
     </g>)}
-    <rect x="-22" y="-9" width="44" height="18" rx="9" fill={canExpand?'#edc45e':'#d4d8a8'} stroke="#765c32" strokeWidth="1.5"/>
-    <text y="4" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#493b25">
-      {requiredLevel>0?`Lv ${requiredLevel}`:`+${expansionCost}`}
+    <rect x="-29" y="-10" width="58" height="20" rx="10" fill={canExpand?'#edc45e':'#d4d8a8'} stroke="#765c32" strokeWidth="1.5"/>
+    {requiredLevel===0 && !needsSale && <g transform="translate(-17 0)">
+      <circle r="6" fill="#edc45e" stroke="#765c32" strokeWidth="1.2"/>
+      <path d="M0 -3.5 V3.5" stroke="#91632d" strokeWidth="1.5"/>
+    </g>}
+    <text x={requiredLevel>0 || needsSale?0:5} y="4" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#493b25">
+      {requiredLevel>0?`Lv ${requiredLevel}`:needsSale?'Sell first':expansionCost}
     </text>
     {selected && <path d="M-47 0 L0 24 L47 0 L0 -23Z" fill="none" stroke="#ffdf75" strokeWidth="2.5"/>}
   </>;
@@ -709,9 +713,11 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
         !feedback?.plots.some(p=>p.index===i) && work;
       const cost=work==='plant'?seedQuote(career,i)?.cost:undefined;
       return <g key={i} className="farm-plot-target"><Interactive x={x} y={y} description={work?ft(work==='plant'?`Plant · ${cost} coins`:work==='water'?'Water':'Harvest'):undefined}
-        label={`Plot ${i+1}: ${state}`} pressed={brush?brush.indices.includes(i):marked} onClick={()=>onPlot(i)} onFocus={()=>focusAt(x,y)}>
+        label={state==='locked' && i===career.plots.indexOf('locked')
+          ?`${ft('Plot')} ${i+1}: ${ft('Unlock plot')} · ${PLOT_COSTS[i]} ${ft('coins')} · ${ft('Level')} ${PLOT_LEVELS[i]}${career.sales===0?' · '+ft('Sell crops first'):''}`
+          :`Plot ${i+1}: ${state}`} pressed={brush?brush.indices.includes(i):marked} onClick={()=>onPlot(i)} onFocus={()=>focusAt(x,y)}>
         <g key={state} className="farm-plot-change"><Plot state={state} selected={brush?brush.indices.includes(i):marked} crop={career.plot_crops[i]} growthLeft={career.growth_left[i]} growthTotal={seedQuote(career,i,career.plot_crops[i])?.days??1} expandable={i===career.plots.indexOf('locked')}
-          expansionCost={PLOT_COSTS[i]??0} requiredLevel={level(career)<PLOT_LEVELS[i]?PLOT_LEVELS[i]:0}
+          expansionCost={PLOT_COSTS[i]??0} requiredLevel={level(career)<PLOT_LEVELS[i]?PLOT_LEVELS[i]:0} needsSale={career.sales===0}
           canExpand={career.sales>0 && level(career)>=PLOT_LEVELS[i] && career.coins>=PLOT_COSTS[i]}/></g>
         {state==='empty' && career.plot_seed_choices?.[String(i)]!==undefined &&
           <g transform="translate(29 -20)" pointerEvents="none" aria-hidden="true">
@@ -1271,7 +1277,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   }
   const disabled = !save.available || save.conflict || (!stranded && (
     (action.type==='plant' && c.coins<seedCost) ||
-    (action.type==='expand' && (c.coins<PLOT_COSTS[selected] || level(c)<PLOT_LEVELS[selected] || c.sales<1))));
+    (action.type==='expand' && (c.coins<PLOT_COSTS[action.index] || level(c)<PLOT_LEVELS[action.index] || c.sales<1))));
   const sellingHint=action.type==='sell' || guideAction?.type==='sell';
   const hintKey = guidePrimary ? `guide_${guide}` : productAction ? 'sell_products' : sellingHint ? 'sell' : `plot_${selected}_${state}`;
   const hintUnlocked=Array.isArray(c.hints) && (c.hints as string[]).includes(hintKey);
