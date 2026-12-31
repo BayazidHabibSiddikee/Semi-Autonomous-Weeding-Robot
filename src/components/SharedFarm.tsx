@@ -350,11 +350,12 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
   placementPosition.current=placement?.position;
   const conditions=weather(career);
   const compactHeight=Math.max(390,Math.min(520,520-Math.max(0,760-viewportHeight)*1.35));
-  // Use the space above the action bar for the farm on tall phones. The SVG
-  // coordinate height is converted from screen pixels to preserve its scale.
-  const starterHeight=Math.max(350,Math.min(650,(viewportHeight-320)*width/Math.max(320,mapWidth)));
-  const canvasHeight=starterView && !placing && zoom>1
-    ?(mapHeight>0?mapHeight*width/Math.max(320,mapWidth):starterHeight)
+  // Keep the farm as the main play surface at every level on phones.
+  // Convert the rendered height to map coordinates for camera and touch input.
+  const fillMap=compact && !placing && !brush;
+  const mapFitHeight=Math.max(350,Math.min(750,(viewportHeight-300)*width/Math.max(320,mapWidth)));
+  const canvasHeight=fillMap
+    ?(mapHeight>0?mapHeight*width/Math.max(320,mapWidth):mapFitHeight)
     :starterView && !placing?height:compact && !placing?compactHeight:height, h=canvasHeight/zoom;
   const visibleCy=h>=height?height/2:Math.max(h/2,Math.min(height-h/2,cy));
   const trails=compact?[
@@ -447,11 +448,10 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
     el.addEventListener('wheel',wheel,{passive:false});
     return ()=>el.removeEventListener('wheel',wheel);
   },[zoom,width,height,canvasHeight]);
-  const fillStarter=starterView && zoom>1 && !placing;
   return <section ref={container} className="relative overflow-hidden rounded-2xl border border-[#78945f] bg-[#a9c58a]"
-    style={fillStarter?{height:'clamp(320px, calc(100dvh - 300px), 620px)'}:undefined}>
+    style={fillMap?{height:'clamp(320px, calc(100dvh - 300px), 620px)'}:undefined}>
     <svg ref={svg} viewBox={`${cx-w/2} ${visibleCy-h/2} ${w} ${h}`} className="block w-full" aria-label="Farm map" data-compact={compact ? 'true' : 'false'}
-      style={{aspectRatio:`${width} / ${canvasHeight}`,height:fillStarter?'100%':undefined,maxHeight:placing?'min(48vh, 420px)':undefined,touchAction:placing || brush || zoom>1?'none':'pan-y'}}
+      style={{aspectRatio:`${width} / ${canvasHeight}`,height:fillMap?'100%':undefined,maxHeight:placing?'min(48vh, 420px)':undefined,touchAction:placing || brush || zoom>1?'none':'pan-y'}}
       onPointerDown={e=>{
         if(brush && !brushPan) {
           brushGesture.current={seen:new Set(),add:null,x:e.clientX,y:e.clientY};
@@ -529,6 +529,10 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
         <image href={gravelTexture} width="96" height="64" preserveAspectRatio="none"/>
       </pattern>
     </defs>
+    {compact && <g pointerEvents="none">
+      <rect x="-440" y="-300" width="1320" height={height+600} fill="url(#farm-grass)"/>
+      <rect x="-440" y="-300" width="1320" height={height+600} fill="url(#farm-grass-texture)" opacity=".1"/>
+    </g>}
     <rect y={compact?-40:0} width={width} height={compact?height+80:height} fill="url(#farm-grass)"/>
     <image href={paintedMeadow} y={compact?-40:0} width={width} height={compact?height+80:height} preserveAspectRatio="xMidYMid slice" opacity=".78" pointerEvents="none"/>
     <path d={compact?'M0 135 Q80 111 155 145 T440 123 V155 Q285 169 166 157 T0 163Z':
