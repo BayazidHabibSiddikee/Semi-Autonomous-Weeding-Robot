@@ -137,6 +137,7 @@ var region_preview := "Bangladesh"
 var region_confirm_button: Button
 var panel_close_button: Button
 var palette_drag_kind := ""
+var palette_drag_plan_index := -1
 var palette_drag_pointer := -1
 var palette_drag_start := Vector2.ZERO
 var palette_drag_active := false
@@ -3179,7 +3180,7 @@ func _create_yard_palette(parent: Container) -> void:
 
 ## Building pictures can be dragged onto the map. The drop only positions a
 ## preview; the normal confirmation still controls spending.
-func _yard_picture_input(event: InputEvent, kind: String, picture: TextureRect, select_content: Container = null, allow_scroll: bool = false) -> void:
+func _yard_picture_input(event: InputEvent, kind: String, picture: TextureRect, select_content: Container = null, allow_scroll: bool = false, plan_index: int = -1) -> void:
 	if not palette_drag_kind.is_empty() or (selected_yard_slot < 0 and not is_instance_valid(build_tray)):
 		return
 	var pointer := -1
@@ -3193,6 +3194,7 @@ func _yard_picture_input(event: InputEvent, kind: String, picture: TextureRect, 
 	else:
 		return
 	palette_drag_kind = kind
+	palette_drag_plan_index = plan_index
 	palette_select_content = select_content
 	palette_drag_pointer = pointer
 	palette_drag_start = picture.get_global_transform_with_canvas() * local
@@ -3203,6 +3205,7 @@ func _yard_picture_input(event: InputEvent, kind: String, picture: TextureRect, 
 
 func _clear_palette_drag() -> void:
 	palette_drag_kind = ""
+	palette_drag_plan_index = -1
 	palette_select_content = null
 	palette_drag_pointer = -1
 	palette_drag_active = false
@@ -3251,8 +3254,10 @@ func _handle_palette_drag(event: InputEvent) -> bool:
 			return false
 	if not palette_drag_active and point.distance_to(palette_drag_start) > 14.0:
 		if is_instance_valid(build_tray) and tray_palette_open:
-			# Keep the tray open while pulling a type onto the map.
-			_pick_tray_palette(palette_drag_kind)
+			if palette_drag_plan_index >= 0:
+				_pick_tray_saved_design(palette_drag_plan_index)
+			else:
+				_pick_tray_palette(palette_drag_kind)
 			palette_drag_active = tray_can_place
 		elif is_instance_valid(build_tray) and tray_can_place:
 			if palette_drag_kind != tray_build_choice:
@@ -3273,13 +3278,17 @@ func _handle_palette_drag(event: InputEvent) -> bool:
 			_preview_building_at(point)
 	if released:
 		var kind := palette_drag_kind
+		var plan_index := palette_drag_plan_index
 		var was_active := palette_drag_active
 		var select_content := palette_select_content
 		if palette_drag_pointer >= 0:
 			palette_touch_suppress_until = Time.get_ticks_msec()+150
 		_clear_palette_drag()
 		if not was_active and is_instance_valid(build_tray) and tray_palette_open:
-			_pick_tray_palette(kind)
+			if plan_index >= 0:
+				_pick_tray_saved_design(plan_index)
+			else:
+				_pick_tray_palette(kind)
 		elif was_active and is_instance_valid(build_tray) and tray_can_place:
 			if _tray_world_point(point):
 				_tray_place_at(point)
@@ -12856,6 +12865,19 @@ func _pick_tray_palette(kind: String) -> void:
 	_update_tray_build_preview(true)
 	_fill_mobile_build_choices.call_deferred(tray_mobile_content)
 
+## Load the complete saved design before positioning it on the farm.
+func _pick_tray_saved_design(index: int) -> void:
+	if not tray_palette_open or index < 0 or index >= career.build_plans.size():
+		return
+	var plan: Dictionary = career.build_plans[index]
+	var kind := str(plan.kind)
+	if not Career.BUILDINGS.has(kind) or career.level() < int(Career.BUILDINGS[kind].level):
+		return
+	tray_palette_open = false
+	tray_can_place = true
+	tray_design_index = index
+	_load_tray_design(plan,tray_preview_position)
+
 func _fill_tray_palette(content: Container) -> void:
 	if not career.build_plans.is_empty():
 		var tabs := HBoxContainer.new()
@@ -12902,20 +12924,24 @@ func _fill_tray_palette(content: Container) -> void:
 			picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			picture.custom_minimum_size.y = 68
+			var unlocked := career.level() >= int(Career.BUILDINGS[kind].level)
+			if unlocked:
+				picture.mouse_filter = Control.MOUSE_FILTER_STOP
+				picture.mouse_default_cursor_shape = Control.CURSOR_DRAG
+				picture.tooltip_text = "Drag this design onto the farm"
+				picture.gui_input.connect(_yard_picture_input.bind(kind,picture,content,false,index))
 			row.add_child(picture)
 			var title := _catalog_label(str(plan.name))
 			title.add_theme_font_size_override("font_size",18)
 			row.add_child(title)
-			row.add_child(_catalog_label("%s · %d parts" % [str(Career.BUILDINGS[kind].name),plan.modules.size()]))
+			var parts: Array[String] = []
+			for module in plan.modules:
+				parts.append(str(Career.BUILD_MODULES[kind][module].name))
+			row.add_child(_catalog_label("%s · %s" % [str(Career.BUILDINGS[kind].name),", ".join(parts) if not parts.is_empty() else "Basic"]))
 			var cost := career.building_quote(kind,plan.modules)
 			var preview := _button("Preview · %d" % cost)
-			preview.disabled = career.level() < int(Career.BUILDINGS[kind].level)
-			preview.pressed.connect(func() -> void:
-				tray_palette_open = false
-				tray_can_place = true
-				tray_design_index = index
-				_load_tray_design(plan,tray_preview_position)
-			)
+			preview.disabled = not unlocked
+			preview.pressed.connect(_pick_tray_saved_design.bind(index))
 			row.add_child(preview)
 		return
 	var names := {"workshop":"Workshop","irrigation":"Irrigation","harvest":"Harvester","silo":"Silo","nursery":"Nursery"}
