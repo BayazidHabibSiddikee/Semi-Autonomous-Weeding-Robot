@@ -331,7 +331,7 @@ function MapParticles({x,y,coins=false,crop=0}:{x:number;y:number;coins?:boolean
     })}
   </g>;
 }
-function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot,selectedYard,previewUpgrade,onPlot,onPlotWork,workDisabled,onBuilding,onBuildingQuick,onRover,onMoveBuilding,onYard,onSeeds,onMarket,placement,dragPreview,onPlacementPoint,brush,brushPan,onBrushPlot,feedback}: {career:FarmCareer;selected:number;showPlotSelection:boolean;guiding:boolean;selectedBuildingSlot:number|null;selectedYard?:YardPoint|null;previewUpgrade:boolean;onSeeds:()=>void;onMarket:()=>void;dragPreview:{kind:BuildingKind;position:YardPoint}|null;
+function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot,selectedYard,yardPreview,previewUpgrade,onPlot,onPlotWork,workDisabled,onBuilding,onBuildingQuick,onRover,onMoveBuilding,onYard,onSeeds,onMarket,placement,dragPreview,onPlacementPoint,brush,brushPan,onBrushPlot,feedback}: {career:FarmCareer;selected:number;showPlotSelection:boolean;guiding:boolean;selectedBuildingSlot:number|null;selectedYard?:YardPoint|null;yardPreview?:{kind:BuildingKind;modules:string[]};previewUpgrade:boolean;onSeeds:()=>void;onMarket:()=>void;dragPreview:{kind:BuildingKind;position:YardPoint}|null;
   onRover:(id:number)=>void;
   onMoveBuilding:(slot:number)=>void;
   onPlot:(i:number)=>void;onBuilding:(i:number)=>void;onBuildingQuick:(slot:number,work:BuildingQuick)=>void;onYard:(p:YardPoint)=>void;placement:Placement|null;onPlacementPoint:(p:YardPoint)=>void;
@@ -614,8 +614,10 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
           <polygon points={points} fill="transparent"/>
           <g transform={`translate(${marker[0]} ${marker[1]})`} pointerEvents="none">
             <ellipse rx="25" ry="10" fill="#d8c88c" stroke="#f3e2a2" strokeWidth="2" strokeDasharray="4 3"/>
-            <circle cy="-9" r="11" fill="#365840" stroke="#f7df91" strokeWidth="2"/>
-            <path d="M-5 -9H5 M0 -14V-4" stroke="#fff1c6" strokeWidth="2.5" strokeLinecap="round"/>
+            {selectedYard && yardPreview ? <g opacity=".82" aria-hidden="true">
+              <BuildingArt kind={yardPreview.kind} modules={yardPreview.modules}/>
+            </g> : <><circle cy="-9" r="11" fill="#365840" stroke="#f7df91" strokeWidth="2"/>
+              <path d="M-5 -9H5 M0 -14V-4" stroke="#fff1c6" strokeWidth="2.5" strokeLinecap="round"/></>}
           </g>
         </g>}
       </>;})()}
@@ -1381,6 +1383,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     .sort((a,b)=>b.score-a.score);
   const availableBuildings=buildingChoices.filter(({spec})=>level(c)>=spec.level);
   const suggestedBuilding=(availableBuildings.find(({spec})=>c.coins>=spec.cost)??availableBuildings[0])?.kind;
+  const yardPreviewKind=yardQuickKind && level(c)>=BUILDINGS[yardQuickKind].level?yardQuickKind:suggestedBuilding;
   const suggestionReason=suggestedBuilding ? ({
     irrigation:c.plots.includes('planted')?'Water your planted crops together.':'Water several plots with one action.',
     harvest:c.plots.includes('ripe')?'Collect your ripe crops together.':'Collect ripe plots with one action.',
@@ -1551,7 +1554,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       </section>}
       <div ref={mapPanel} className="min-w-0"><FarmMap career={view} selected={mapSelected}
         showPlotSelection={!buildPoint && !placement && !brush && buildingSlot===null && (!guidePrimary || guidePlot>=0)} guiding={guidePrimary && guide<5}
-        selectedYard={buildPoint} placement={placement} dragPreview={dragPreview} brush={brush} brushPan={brushPan}
+        selectedYard={buildPoint} yardPreview={buildPoint && yardPreviewKind
+          ?{kind:yardPreviewKind,modules:yardQuickParts[yardPreviewKind]??[]}:undefined}
+        placement={placement} dragPreview={dragPreview} brush={brush} brushPan={brushPan}
         onRover={openProgram}
         onMoveBuilding={beginMove}
         workDisabled={save.conflict || !save.available}
@@ -1576,7 +1581,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           setBuildingSlot(slot);setSheet(null);
           window.requestAnimationFrame(()=>actionPanel.current?.scrollIntoView({block:'nearest'}));
         }}
-        onYard={point=>{if(!save.conflict && save.available && !brush && !placement){setYardCatalogOpen(false);setYardQuickKind(null);setYardQuickParts({});setBuildPoint(point);setBuildingSlot(null);setSheet(null);setNotice('');}}}/></div>
+        onYard={point=>{if(!save.conflict && save.available && !brush && !placement){
+          if(!buildPoint) {setYardCatalogOpen(false);setYardQuickKind(null);setYardQuickParts({});}
+          setBuildPoint(point);setBuildingSlot(null);setSheet(null);setNotice('');
+        }}}/></div>
       {buildPoint && !sheet && !placement && !brush && <section ref={hudPanel} aria-label={ft('Build on selected spot')}
         style={{bottom:'calc(var(--farm-dock-height, 64px) + 4px)'}}
         className="fixed inset-x-2 z-[19] mx-auto grid max-h-[52dvh] max-w-[900px] gap-2 overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-md sm:inset-x-4">
@@ -1588,19 +1596,19 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           const recommended=suggestedBuilding && unlocked.includes(suggestedBuilding) ? suggestedBuilding : unlocked[0];
           const active=yardQuickKind && unlocked.includes(yardQuickKind)?yardQuickKind:recommended;
           const ordered=yardCatalogOpen || !recommended
-            ?active?[active,...unlocked.filter(k=>k!==active)]:unlocked
+            ?unlocked
             :[active];
           const single=ordered.length===1;
           const parts=active?yardQuickParts[active]??[]:[];
           const total=active?BUILDINGS[active].cost+parts.reduce((sum,id)=>sum+(BUILD_MODULES[active][id]?.cost??0),0):0;
           const full=view.buildings.length>=4+2*Number(c.yard_expansions??0);
-          return <><div className="flex snap-x gap-2 overflow-x-auto pb-2">{ordered.map(kind=>{
+          return <><div className={single?'':'grid grid-cols-2 gap-2'}>{ordered.map(kind=>{
             const spec=BUILDINGS[kind];
             const featured=kind===recommended;
             const selected=kind===active;
             const fittings=yardQuickParts[kind]??[];
             const price=spec.cost+fittings.reduce((sum,id)=>sum+(BUILD_MODULES[kind][id]?.cost??0),0);
-            return <article key={kind} className={'shrink-0 '+(single?'w-full':'w-36')}>
+            return <article key={kind} className="min-w-0">
               <button type="button" disabled={save.conflict || !save.available}
               aria-pressed={selected}
               onClick={e=>{if(suppressBuildingClick.current && e.detail!==0){suppressBuildingClick.current=false;return;}
@@ -1639,6 +1647,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               </button>
             </article>;
           })}</div>
+          {unlocked.length>1 && <button type="button" className="min-h-10 justify-self-start text-sm font-bold text-[#36543a] underline"
+            aria-expanded={yardCatalogOpen} onClick={()=>{if(yardCatalogOpen) setYardQuickKind(null);setYardCatalogOpen(v=>!v);}}>
+            {ft(yardCatalogOpen?'Show suggested building':'Other buildings')}
+          </button>}
           {active && <>
           <button type="button" className={primary+' sticky bottom-0 z-10 shadow-md'} disabled={save.conflict || !save.available || full || c.coins<total}
             onClick={()=>buildAt(active,buildPoint!,{paint:'original',modules:parts,rotation:0,name:''})}>
@@ -1664,11 +1676,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </div></details></>}
           </>;
         })()}
-        {(Object.keys(BUILDINGS) as BuildingKind[]).filter(kind=>level(c)>=BUILDINGS[kind].level).length>1 &&
-          <button type="button" className="min-h-10 justify-self-start text-sm font-bold text-[#36543a] underline"
-            aria-expanded={yardCatalogOpen} onClick={()=>{if(yardCatalogOpen) setYardQuickKind(null);setYardCatalogOpen(v=>!v);}}>
-            {ft(yardCatalogOpen?'Show suggested building':'Other buildings')}
-          </button>}
         {((c.build_plans?.length??0)>0 || recentDesigns.length>0) && <details className="rounded-xl bg-[#e0e8c8] p-2">
         <summary className="cursor-pointer font-bold">{ft('Your designs')}</summary>
         <YardDesignShelf plans={c.build_plans??[]} recent={recentDesigns} farmLevel={level(c)} coins={c.coins}
