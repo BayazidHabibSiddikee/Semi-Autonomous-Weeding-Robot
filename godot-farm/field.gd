@@ -12423,9 +12423,9 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "", design_
 	tray_build_choice = ""
 	tray_drafts.clear()
 	tray_compact = false
-	# A general Build tap opens the visual catalog once there are choices.
-	# Guided builds, copies and selected yard spots retain their chosen type.
-	tray_palette_open = not designs and preferred_kind.is_empty() and not design_first and initial_parts.is_empty() and tray_recovery_plan.is_empty() and selected_yard_slot < 0 and career.level() >= 3
+	# Start on the suggested building in the farm. Types opens the catalog when
+	# the player wants a different structure; guided builds retain their type.
+	tray_palette_open = false
 	tray_saved_palette_open = false
 	tray_locked_open = false
 	tray_palette_button = null
