@@ -4308,6 +4308,7 @@ func _open_forecast() -> void:
 	advance.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	advance.pressed.connect(_advance_from_forecast)
 	details.add_child(advance)
+	_add_rover_shift_report(overlay_body)
 	for offset in range(4):
 		var date: int = career.day + offset
 		var condition: int = career.weather_for_day(date)
@@ -4315,6 +4316,34 @@ func _open_forecast() -> void:
 		overlay_body.add_child(label)
 	overlay_body.add_child(_catalog_label("Rain waters all planted plots on day advance. Hot weather dries crops that still need another day. Water them again to continue."))
 	overlay_body.add_child(_catalog_label("Game forecast for %s · repeating regional weather cycle." % career.region))
+
+## Show what the deployed programs actually did during the last day transition.
+func _add_rover_shift_report(parent: Container, only_id: int = 0) -> void:
+	var shift: Dictionary = career.last_rover_shift
+	if shift.is_empty():
+		return
+	var entries: Array = shift.get("rovers",[])
+	var heading := false
+	for entry in entries:
+		var id := int(entry.id)
+		if only_id != 0 and id != only_id:
+			continue
+		if not heading:
+			parent.add_child(_catalog_label("Last rover shift · Day %d" % int(shift.day)))
+			heading = true
+		var jobs: Dictionary = entry.jobs
+		var summary := "%s · Water %d · Harvest %d · Sow %d" % [career.design_name(id),int(jobs.get("water",0)),int(jobs.get("harvest",0)),int(jobs.get("plant",0))]
+		parent.add_child(_catalog_label(summary))
+		parent.add_child(_catalog_label("Fuel %d · Seeds %d coins" % [int(entry.fuel),int(entry.seeds)]))
+		if not str(entry.reason).is_empty():
+			parent.add_child(_catalog_label(str(entry.reason)))
+			if only_id == 0 and id in career.fleet_ids:
+				var inspect := _button("Inspect %s" % career.design_name(id))
+				inspect.pressed.connect(func() -> void:
+					_close_workshop()
+					_open_rover_dispatch(id)
+				)
+				parent.add_child(inspect)
 
 func _advance_from_forecast() -> void:
 	var previous: Array = career.plots.duplicate()
@@ -24588,6 +24617,7 @@ func _open_rover_dispatch(id: int) -> void:
 		row.add_child(pick)
 	if not has_job:
 		overlay_body.add_child(_catalog_label(_rover_dispatch_block_reason(id)))
+	_add_rover_shift_report(overlay_body,id)
 	var edit := _button("Edit design in Studio")
 	edit.pressed.connect(func() -> void:
 		_close_workshop()

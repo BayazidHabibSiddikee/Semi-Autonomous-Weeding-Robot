@@ -137,6 +137,8 @@ const MAX_FLEET := 3
 var fleet_ids: Array = []
 # Tested copies keep farm machines independent of workshop edits.
 var fleet_snapshots: Dictionary = {}
+## Results of the most recent day transition, keyed by the deployed design.
+var last_rover_shift: Dictionary = {}
 var hint_keys: Array = []
 var machines: Array = []
 var buildings: Array = []
@@ -1007,11 +1009,14 @@ func _run_rover_shift() -> Dictionary:
 	var replant := 0
 	var blocked := 0
 	var paused := 0
+	var reports: Array = []
 	for id in fleet_ids:
 		var snapshot: Dictionary = fleet_snapshots.get(str(id),{})
 		var blocks: Array = snapshot.get("program",[])
 		if not blocks.has("work"):
 			continue
+		var report := {"id":int(id),"jobs":{},"fuel":0,"seeds":0,"reason":""}
+		reports.append(report)
 		var parts: Array = deployed_parts(int(id))
 		var tools: Array = []
 		for part in parts:
@@ -1022,14 +1027,20 @@ func _run_rover_shift() -> Dictionary:
 			for tool in tools:
 				if tool >= 0 and tool < jobs.size() and not targets[jobs[tool]].is_empty():
 					paused += 1
+					report.reason = "Rain guard paused work."
 					break
+			if str(report.reason).is_empty():
+				report.reason = "No matching plots."
 			continue
 		if program_sensor(parts,blocks,weather_for_day(day)).is_empty():
 			var jobs := ["water","harvest","plant"]
 			for tool in tools:
 				if tool >= 0 and tool < jobs.size() and not targets[jobs[tool]].is_empty():
 					blocked += 1
+					report.reason = "Sensor could not scan in this weather."
 					break
+			if str(report.reason).is_empty():
+				report.reason = "No matching plots."
 			continue
 		var profile := rover_profile(parts,str(snapshot.get("controller","steady")))
 		var joules := _shift_energy(profile,blocks,weather_for_day(day))
@@ -1046,8 +1057,10 @@ func _run_rover_shift() -> Dictionary:
 				var next_fuel := ceili(joules*(worked+1)/250.0)
 				var seeds := seed_cost(index) if job == "plant" else 0
 				if coins < seeds + next_fuel - paid_fuel:
+					report.reason = "Some plots need more fuel or seed coins."
 					continue
 				coins -= next_fuel - paid_fuel
+				report.seeds += seeds
 				paid_fuel = next_fuel
 				match job:
 					"water": water(index)
@@ -1055,10 +1068,20 @@ func _run_rover_shift() -> Dictionary:
 						var before := coins
 						harvest(index)
 						replant += before-coins
+						report.seeds += before-coins
 					"plant": plant(index)
 				worked += 1
 			count += worked
 			fuel += paid_fuel
+			report.jobs[job] = worked
+			report.fuel += paid_fuel
+		if str(report.reason).is_empty():
+			var performed := 0
+			for amount in report.jobs.values():
+				performed += int(amount)
+			if performed == 0:
+				report.reason = "No matching plots."
+	last_rover_shift = {"day":day,"rovers":reports} if not reports.is_empty() else {}
 	return {"count":count,"fuel":fuel,"replant":replant,"blocked":blocked,"paused":paused}
 
 func harvest_amount(index: int) -> int:
@@ -4213,6 +4236,7 @@ func save_game() -> bool:
 	data["blend_label"] = blend_label
 	data["crop_delivery"] = crop_delivery
 	data["delivery_next_day"] = delivery_next_day
+	data["last_rover_shift"] = last_rover_shift
 	data["yard_expansions"] = yard_expansions
 	data["yard_paths"] = yard_paths
 	var decor_data: Array = []
@@ -4705,6 +4729,27 @@ func _load_game_paths(paths: Array) -> bool:
 				var rotation := posmod(int(item.get("rotation",0)),4)
 				if decor_valid(str(item.kind),at,rotation):
 					yard_decor.append({"kind":item.kind,"position":at,"rotation":rotation})
+		last_rover_shift = {}
+		var saved_shift: Variant = data.get("last_rover_shift",{})
+		if saved_shift is Dictionary and int(saved_shift.get("day",0)) == day and saved_shift.get("rovers",[]) is Array:
+			var entries: Array = []
+			for entry in saved_shift.rovers:
+				if entries.size() >= MAX_FLEET or not entry is Dictionary:
+					break
+				var id := int(entry.get("id",0))
+				if id <= 0 or id >= next_design_id:
+					continue
+				var jobs := {}
+				var stored_jobs: Variant = entry.get("jobs",{})
+				if stored_jobs is Dictionary:
+					for job in ["water","harvest","plant"]:
+						jobs[job] = clampi(int(stored_jobs.get(job,0)),0,PLOT_COUNT)
+				var reason := str(entry.get("reason",""))
+				if not reason in ["","Rain guard paused work.","Sensor could not scan in this weather.","Some plots need more fuel or seed coins.","No matching plots."]:
+					reason = ""
+				entries.append({"id":id,"jobs":jobs,"fuel":clampi(int(entry.get("fuel",0)),0,10000),"seeds":clampi(int(entry.get("seeds",0)),0,10000),"reason":reason})
+			if not entries.is_empty():
+				last_rover_shift = {"day":day,"rovers":entries}
 		var stored_machines: Variant = data.get("machines",[])
 		if stored_machines is Array:
 			machines = stored_machines.filter(func(kind: Variant) -> bool: return kind is String and MACHINES.has(kind))
