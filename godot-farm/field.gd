@@ -264,6 +264,9 @@ var market_button: Button
 var land_expand_button: Button
 var next_plot_button: Button
 var seeds_button: Button
+var plot_seed_choices: HBoxContainer
+var plot_seed_buttons: Array[Button] = []
+var plot_seed_inline_index := -1
 var building_manage_button: Button
 var layout_redo_button: Button
 var yard_palette: HBoxContainer
@@ -2878,6 +2881,19 @@ func _create_hud() -> void:
 	message.add_theme_color_override("font_color",Color("#536444"))
 	message.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	column.add_child(message)
+	plot_seed_choices = HBoxContainer.new()
+	plot_seed_choices.add_theme_constant_override("separation",5)
+	column.add_child(plot_seed_choices)
+	for crop in range(Career.CROP_NAMES.size()):
+		var choice := _button("")
+		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		choice.add_theme_font_size_override("font_size",15)
+		choice.icon = load("res://assets/crop-%s.png" % ["tomato","beans","rice"][crop]) as Texture2D
+		choice.add_theme_constant_override("icon_max_width",24)
+		choice.pressed.connect(_choose_inline_plot_seed.bind(crop))
+		plot_seed_choices.add_child(choice)
+		plot_seed_buttons.append(choice)
+	plot_seed_choices.hide()
 	_create_yard_palette(column)
 	var buttons := HBoxContainer.new()
 	button_row = buttons
@@ -2907,7 +2923,7 @@ func _create_hud() -> void:
 	buttons.add_child(next_plot_button)
 	seeds_button = _button("Seeds")
 	seeds_button.tooltip_text = "Choose the crop for the next planting"
-	seeds_button.pressed.connect(_open_seed_picker)
+	seeds_button.pressed.connect(_open_plot_seed_choices)
 	buttons.add_child(seeds_button)
 	building_upgrade_button = _button("Upgrade")
 	building_upgrade_button.visible = false
@@ -7348,7 +7364,7 @@ func _update_hud_details() -> void:
 	var notice := Time.get_ticks_msec() < hud_notice_until
 	var beginner := career.level() == 1 and not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
 	if is_instance_valid(reset_view_button):
-		reset_view_button.visible = overview_active or (not contextual and build_kind.is_empty() and not farm_working and not driving)
+		reset_view_button.visible = overview_active or (not contextual and build_kind.is_empty() and not farm_working and not driving and not (portrait and manual_plot_selection))
 		reset_view_button.text = "Close" if overview_active else "Map"
 		reset_view_button.tooltip_text = "Return to the previous view" if overview_active else "Show the whole farm"
 	message.visible = overview_active or hud_details_open or contextual or notice or (beginner and _lesson_matches_plot(career.plots[selected]))
@@ -7391,6 +7407,13 @@ func _sync_world_action_layout() -> void:
 		var select_parent: Node = instruction.get_parent() if portrait and plot_group_mode else button_row
 		if next_plot_button.get_parent() != select_parent:
 			next_plot_button.reparent(select_parent)
+			changed = true
+	if is_instance_valid(seeds_button):
+		var seed_parent: Node = instruction.get_parent() if portrait and manual_plot_selection and not plot_group_mode else button_row
+		if seeds_button.get_parent() != seed_parent:
+			seeds_button.reparent(seed_parent)
+			if seed_parent == instruction.get_parent():
+				seed_parent.move_child(seeds_button,more_button.get_index())
 			changed = true
 	# A selected building exposes its upgrade beside its everyday action.
 	# The tools tray may be closed, so it cannot host this shortcut.
@@ -7671,6 +7694,7 @@ func _next_locked() -> int:
 ## still selects any plot directly; this never performs a task for the player.
 func _select_plot(index: int, reveal: bool = true) -> void:
 	# Suggested tasks stay actionable on the map after the previous task ends.
+	plot_seed_inline_index = -1
 	manual_plot_selection = false
 	plot_quick_requested = index >= 0 and index < career.plots.size() and career.plots[index] in ["empty","watered","locked"]
 	plot_quick_batch = true
@@ -8232,6 +8256,7 @@ func _update_hud(note: String = "") -> void:
 			heading.tooltip_text += " · " + str(project.title)
 	var state: String = career.plots[selected]
 	instruction.tooltip_text = ""
+	_update_inline_plot_seeds()
 	if selected_yard_slot < 0 and selected_building_slot < 0:
 		instruction.tooltip_text = "%s ha · %d land units" % [String.num(float(career.plot_yield(selected))*0.25,2),career.plot_yield(selected)]
 	var show_lesson: bool = selected_yard_slot < 0 and selected_building_slot < 0 and not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
@@ -8333,12 +8358,14 @@ func _update_hud(note: String = "") -> void:
 	if is_instance_valid(plot_tools_button):
 		# Routine work has a primary action. Show plot tools on phones when
 		# the player explicitly selects a plot; they also live in the farm menu.
-		plot_tools_button.visible = portrait and manual_plot_selection and (seed_tools or group_tools) and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not overview_active and not busy and build_kind.is_empty()
+		plot_tools_button.visible = portrait and manual_plot_selection and group_tools and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not overview_active and not busy and build_kind.is_empty()
 		plot_tools_button.text = "Select" if portrait and group_tools else ("Seeds" if portrait else ("Select plots" if group_tools else "Seeds"))
 		plot_tools_button.tooltip_text = "Select several plots to harvest, water or plant together" if group_tools else "Choose seeds for the next planting"
 	if is_instance_valid(seeds_button):
-		seeds_button.visible = seed_tools and manual_plot_selection and not portrait
-		seeds_button.text = "Seeds · %s" % Career.CROP_NAMES[career.crop_for_plot(selected)]
+		seeds_button.visible = seed_tools and manual_plot_selection and (not portrait or not plot_group_mode)
+		seeds_button.text = "Seeds" if portrait else "Seeds · %s" % Career.CROP_NAMES[career.crop_for_plot(selected)]
+		if portrait:
+			seeds_button.add_theme_stylebox_override("normal",_style(Color("#dce7c7") if plot_seed_inline_index == selected else Color("#e5e9d6"),10))
 		seeds_button.disabled = busy or not build_kind.is_empty()
 	action.disabled = busy and not farm_working
 	if is_instance_valid(reset_view_button):
@@ -11171,11 +11198,12 @@ func _tap_plot(index: int) -> void:
 	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
 		return
 	var from_overview := overview_active
+	plot_seed_inline_index = -1
 	if from_overview:
 		_focus_from_overview(PLOT_POS[index])
 	# Work ripe or planted land directly from the overview. Empty land
 	# still requires confirmation before spending seed coins.
-	var already_selected := not from_overview and selected == index and selected_yard_slot < 0
+	var already_selected := manual_plot_selection and not from_overview and selected == index and selected_yard_slot < 0
 	manual_plot_selection = true
 	plot_quick_batch = false
 	plot_caption_dirty = true
@@ -17926,6 +17954,45 @@ func _add_replant_control(parent: Container) -> void:
 	)
 	parent.add_child(replant)
 	parent.add_child(_catalog_label("Uses each plot's selected seed and charges its normal cost. Plots stay empty if coins run out."))
+
+## On touch, choose a crop without leaving the selected bed on the map.
+func _open_plot_seed_choices() -> void:
+	if portrait and not plot_group_mode and manual_plot_selection and selected >= 0 and selected < career.plots.size() and career.plots[selected] == "empty":
+		plot_seed_inline_index = -1 if plot_seed_inline_index == selected else selected
+		_update_hud()
+		return
+	_open_seed_picker()
+
+func _update_inline_plot_seeds() -> void:
+	if not is_instance_valid(plot_seed_choices):
+		return
+	var valid: bool = portrait and manual_plot_selection and career.level() >= 2 and selected >= 0 and selected < career.plots.size() and career.plots[selected] == "empty" and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not layout_editing and not driving and not farm_working and build_kind.is_empty() and pending_hint.is_empty()
+	if not valid or plot_seed_inline_index != selected:
+		plot_seed_inline_index = -1
+		plot_seed_choices.hide()
+		return
+	for crop in range(plot_seed_buttons.size()):
+		var choice := plot_seed_buttons[crop]
+		var rule: Dictionary = career.crop_rule(crop)
+		var unlocked := career.level() >= int(rule.level)
+		var cost := career.seed_unit_price(crop)*career.plot_yield(selected)
+		choice.text = "%s\n%d coins" % [Career.CROP_NAMES[crop],cost] if unlocked else "Level %d" % int(rule.level)
+		choice.disabled = not unlocked
+		choice.tooltip_text = "%s · %d growth days" % [Career.CROP_NAMES[crop],int(rule.days)] if unlocked else "Unlock at farm level %d" % int(rule.level)
+		choice.accessibility_name = "%s · %d seed coins for plot %d" % [Career.CROP_NAMES[crop],cost,selected+1]
+		var active := unlocked and career.crop_for_plot(selected) == crop
+		choice.add_theme_stylebox_override("normal",_style(Color("#edc45e") if active else Color("#e5e9d6"),10))
+		choice.add_theme_color_override("font_color",Color("#203829"))
+		choice.add_theme_color_override("font_disabled_color",Color("#536444"))
+		choice.add_theme_stylebox_override("disabled",_style(Color("#d5d9c4"),10))
+	plot_seed_choices.show()
+
+func _choose_inline_plot_seed(crop: int) -> void:
+	if plot_seed_inline_index != selected or not career.set_plot_seed(selected,crop):
+		return
+	plot_seed_inline_index = -1
+	career.save_game()
+	_refresh("Plot %d · %s seeds selected." % [selected+1,Career.CROP_NAMES[crop]])
 
 func _open_seed_picker(prefer_plot: bool = true) -> void:
 	if plot_group_mode:
