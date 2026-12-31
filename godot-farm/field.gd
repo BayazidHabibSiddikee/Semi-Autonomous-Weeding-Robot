@@ -8520,9 +8520,9 @@ func _update_hud(note: String = "") -> void:
 	workshop.disabled = busy or not build_kind.is_empty()
 	if is_instance_valid(market_button):
 		market_button.visible = career.level() >= 2 and career.crates > 0 and selected_yard_slot < 0 and selected_building_slot < 0
-		var keep_options: bool = career.holding_delivery() or career.has_building("workshop")
-		market_button.text = "Market · %d" % career.crates if keep_options else "Sell · +%d" % int(career.sale_quote().net)
-		market_button.tooltip_text = "Compare prices and reserve crops" if keep_options else "Sell all crops at today's price after tax and debt. Tap coins to compare prices."
+		var sale := _home_crop_sale_offer()
+		market_button.text = "Market · %d" % career.crates if sale.is_empty() else (("Sell extra · +%d" if bool(sale.surplus) else "Sell · +%d") % int(sale.net))
+		market_button.tooltip_text = "Compare prices and delivery orders" if sale.is_empty() else ("Sell surplus, keeping your recipe and delivery crops" if bool(sale.surplus) else "Sell all crops after tax and debt")
 		market_button.disabled = busy or not build_kind.is_empty()
 	if is_instance_valid(next_plot_button):
 		next_plot_button.text = "Select plots"
@@ -9034,9 +9034,14 @@ func _update_farm_home() -> void:
 		action.text = "Build workshop · %d" % int(Career.BUILDINGS.workshop.cost)
 		detail = "Place a workshop to make and sell your own crop products."
 	elif needs_workshop and career.crates > 0:
-		farm_home_action = "market"
-		action.text = "Crop market · %d crates" % career.crates
-		detail = "Sell harvests to fund your workshop."
+		var sale := _home_crop_sale_offer()
+		if sale.is_empty():
+			farm_home_action = "market"
+			action.text = "Crop market · %d crates" % career.crates
+		else:
+			farm_home_action = "sell_crops"
+			action.text = "Sell crops · +%d" % int(sale.net)
+		detail = "Sell your harvest to fund the workshop."
 		if is_instance_valid(market_button):
 			market_button.hide()
 	elif _offer_first_blend():
@@ -9063,8 +9068,14 @@ func _update_farm_home() -> void:
 			farm_home_action = "product"
 			action.text = "Make a product"
 	elif career.crates > 0:
-		farm_home_action = "market"
-		action.text = "Crop market · %d crates" % career.crates
+		var sale := _home_crop_sale_offer()
+		if sale.is_empty():
+			farm_home_action = "market"
+			action.text = "Crop market · %d crates" % career.crates
+		else:
+			farm_home_action = "sell_crops"
+			action.text = "Sell %d %s · +%d" % [int(sale.count),"extra crates" if bool(sale.surplus) else "crates",int(sale.net)]
+			detail = "Sale proceeds after tax and debt. " + ("Recipe and delivery crops stay in storage." if bool(sale.surplus) else "Use the coins for your next build.")
 		if is_instance_valid(market_button):
 			market_button.hide()
 	elif career.plots.has("watered") or (career.plots.has("planted") and (career.next_weather() == Career.RAIN or career.building_level("irrigation") >= 2)):
@@ -9109,16 +9120,35 @@ func _preview_next_land() -> void:
 		_tap_plot(next)
 
 ## Sell directly while there is no workshop or delivery stock to preserve.
+## Offer a one-tap sale only when it leaves reserved crops untouched.
+func _home_crop_sale_offer() -> Dictionary:
+	if career.crates <= 0:
+		return {}
+	if career.has_building("workshop"):
+		var surplus: Dictionary = career.blend_surplus_quote(career.blend_mix)
+		if int(surplus.count) <= 0:
+			return {}
+		surplus["surplus"] = true
+		return surplus
+	if career.holding_delivery():
+		return {}
+	var quote: Dictionary = career.sale_quote()
+	if int(quote.count) <= 0:
+		return {}
+	quote["surplus"] = false
+	return quote
+
 func _quick_sell_crops() -> void:
 	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty() or career.crates <= 0:
 		return
-	if career.holding_delivery() or career.has_building("workshop"):
+	var sale := _home_crop_sale_offer()
+	if sale.is_empty():
 		_open_market()
 		return
 	var previous: Array = career.plots.duplicate()
 	var coins_before := career.coins
 	var crates_before := career.crates
-	var note: String = career.sell()
+	var note: String = career.sell_blend_surplus(career.blend_mix) if bool(sale.surplus) else career.sell()
 	career.save_game()
 	_focus_next_task(true)
 	_refresh(note)
@@ -18960,6 +18990,7 @@ func _go_to_farm_goal(action_id: String) -> void:
 				_open_yard_layouts(slots[0])
 		"level": _level_up()
 		"market": _open_market()
+		"sell_crops": _quick_sell_crops()
 		"build": _open_build_hub()
 		"construct":
 			var kind := _next_expansion_kind()
