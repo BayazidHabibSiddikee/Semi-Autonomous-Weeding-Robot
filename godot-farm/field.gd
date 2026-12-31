@@ -11504,7 +11504,6 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "") -> void
 	tray_parts_open = false
 	tray_last_project_slot = -1
 	tray_reviewing_project = false
-	var recovering := not tray_recovery_plan.is_empty()
 	if not designs and not tray_recovery_plan.is_empty():
 		tray_build_choice = str(tray_recovery_plan.kind)
 		for fitting in tray_recovery_plan.modules:
@@ -11536,15 +11535,8 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "") -> void
 			tray_build_choice = preferred_kind
 		else:
 			tray_build_choice = _recommended_building()
-	# Browse building types as a visual grid before placing.
-	# A requested building or a selected yard spot still opens its preview.
-	if not designs and preferred_kind.is_empty() and selected_yard_slot < 0 and not recovering:
-		var unlocked := 0
-		for kind in Career.BUILD_KINDS:
-			if career.level() >= int(Career.BUILDINGS[kind].level):
-				unlocked += 1
-		tray_palette_open = unlocked > 1
-		tray_can_place = not tray_palette_open
+	# Start on the suggested building in the farm. Types opens the full catalog.
+	# Requested buildings and recovered designs use the same placement flow.
 	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	panel.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
 	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
@@ -12230,69 +12222,6 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		content.add_child(hint)
 		_add_tray_actions(content,tray_build_choice,compact_cost)
 		return
-	var short_names := {"workshop":"Workshop","irrigation":"Irrigation","harvest":"Harvester","silo":"Silo","nursery":"Nursery"}
-	var tabs: HBoxContainer
-	var mobile_catalog: ScrollContainer
-	var selected_tile: Control
-	if available.size() > 1 and not portrait:
-		tabs = HBoxContainer.new()
-		tabs.add_theme_constant_override("separation",6)
-		if portrait and not tray_design_open:
-			# Keep each building large enough to recognize and tap. The strip
-			# scrolls when more buildings unlock, leaving the farm visible.
-			mobile_catalog = ScrollContainer.new()
-			mobile_catalog.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-			mobile_catalog.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-			mobile_catalog.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			content.add_child(mobile_catalog)
-			mobile_catalog.add_child(tabs)
-		else:
-			content.add_child(tabs)
-	for kind in (available if available.size() > 1 and not portrait else []):
-		var tile := VBoxContainer.new()
-		if mobile_catalog != null:
-			tile.custom_minimum_size.x = 100
-		else:
-			tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tile.add_theme_constant_override("separation",2)
-		tabs.add_child(tile)
-		if kind == tray_build_choice:
-			selected_tile = tile
-		var picture: Control
-		if mobile_catalog != null:
-			var image_rect := TextureRect.new()
-			image_rect.texture = load("res://assets/build-%s.png" % kind) as Texture2D
-			image_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			image_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			image_rect.custom_minimum_size.y = 60
-			image_rect.mouse_filter = Control.MOUSE_FILTER_PASS
-			image_rect.accessibility_name = "Drag %s onto the farm" % str(Career.BUILDINGS[kind].name)
-			image_rect.tooltip_text = "Tap to select, swipe sideways to browse, or drag onto the farm."
-			image_rect.gui_input.connect(_yard_picture_input.bind(str(kind),image_rect,content,true))
-			picture = image_rect
-		else:
-			var image_rect := TextureRect.new()
-			image_rect.texture = load("res://assets/build-%s.png" % kind) as Texture2D
-			image_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			image_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			image_rect.custom_minimum_size.y = 60 if portrait else 48
-			picture = image_rect
-			picture.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-			picture.tooltip_text = "Tap to select or drag into the yard"
-			image_rect.gui_input.connect(_yard_picture_input.bind(str(kind),image_rect,content))
-		tile.add_child(picture)
-		var pick := _button("%s\n%d" % [str(short_names[kind]),int(Career.BUILDINGS[kind].cost)])
-		_compact_button(pick)
-		pick.add_theme_font_size_override("font_size",15)
-		pick.tooltip_text = "%s · %d base coins" % [str(Career.BUILDINGS[kind].name),int(Career.BUILDINGS[kind].cost)]
-		pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		if kind == tray_build_choice:
-			pick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-		pick.pressed.connect(_select_mobile_build_choice.bind(str(kind),content))
-		tile.add_child(pick)
-	if mobile_catalog != null and selected_tile != null:
-		# Selection rebuilds the strip. Keep the chosen building in view.
-		mobile_catalog.ensure_control_visible.call_deferred(selected_tile)
 	var kind := tray_build_choice
 	var spec: Dictionary = Career.BUILDINGS[kind]
 	var plan := _tray_selected_plan(kind)
@@ -12300,9 +12229,8 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	var preview := HBoxContainer.new()
 	preview.add_theme_constant_override("separation",10)
 	content.add_child(preview)
-	# The selection strip already shows the building. Avoid repeating its
-	# picture in the compact view; the farm preview shows the actual design.
-	if available.size() == 1 or tray_design_open:
+	# Show one recognizable building. Types opens the catalog on demand.
+	if not tray_compact:
 		var picture := TextureRect.new()
 		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
 		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
