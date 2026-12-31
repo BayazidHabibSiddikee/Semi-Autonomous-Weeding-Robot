@@ -555,6 +555,7 @@ var tray_recovery_plan: Dictionary = {}
 var tray_position_note := ""
 var tray_look_open := false
 var tray_design_open := false
+var tray_parts_open := false
 var tray_last_project_slot := -1
 var tray_reviewing_project := false
 var tray_projects_button: Button
@@ -11406,6 +11407,7 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "") -> void
 	tray_position_note = ""
 	tray_look_open = false
 	tray_design_open = false
+	tray_parts_open = false
 	tray_last_project_slot = -1
 	tray_reviewing_project = false
 	var recovering := not tray_recovery_plan.is_empty()
@@ -12114,7 +12116,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		tray_library_button.text = "My designs"
 		tray_library_button.visible = not tray_compact
 	if is_instance_valid(build_tray_panel):
-		var base_height := ((430 if tray_look_open else 365) if portrait else (680 if tray_look_open else 590)) if tray_design_open else (160 if tray_compact else (325 if portrait else (360 if available.size() == 1 else 380)))
+		var base_height := ((430 if tray_look_open or tray_parts_open else 365) if portrait else (680 if tray_look_open else 590)) if tray_design_open else (160 if tray_compact else (325 if portrait else (360 if available.size() == 1 else 380)))
 		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
 	if not tray_build_choice in available:
 		tray_build_choice = available[0]
@@ -12433,17 +12435,75 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 func _fill_touch_build_design(content: Container, focus_fitting: String) -> void:
 	var kind := tray_build_choice
 	var plan := _tray_selected_plan(kind)
-	var cost := career.building_quote(kind,plan.modules)
+	var heading := _catalog_label(tray_build_name if not tray_build_name.is_empty() else str(Career.BUILDINGS[kind].name))
+	heading.add_theme_font_size_override("font_size",22)
+	content.add_child(heading)
+	_add_tray_actions(content,kind,career.building_quote(kind,plan.modules))
+	var mode := _button("Simple designs" if tray_parts_open else "Edit individual parts")
+	_compact_button(mode)
+	mode.pressed.connect(func() -> void:
+		tray_parts_open = not tray_parts_open
+		if not tray_parts_open:
+			tray_look_open = false
+		_fill_mobile_build_choices.call_deferred(content)
+	)
+	content.add_child(mode)
+	if tray_parts_open:
+		content.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		var scroll := ScrollContainer.new()
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		content.add_child(scroll)
+		var display := VBoxContainer.new()
+		display.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		display.add_theme_constant_override("separation",6)
+		scroll.add_child(display)
+		_fill_touch_build_details(content,display,focus_fitting)
+		return
+	content.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	var prompt := _catalog_label("Choose a design")
+	prompt.add_theme_font_size_override("font_size",16)
+	content.add_child(prompt)
+	var presets := HBoxContainer.new()
+	presets.add_theme_constant_override("separation",4)
+	content.add_child(presets)
+	for setup in _building_setups(kind):
+		var parts: Array = setup.parts
+		var price := career.building_quote(kind,parts)
+		var choice := _button("%s\n%d coins" % [str(setup.name),price])
+		_compact_button(choice)
+		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if _same_build_fittings(tray_fittings,parts):
+			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+		choice.pressed.connect(_apply_tray_setup.bind(kind,parts,content))
+		presets.add_child(choice)
+	var impact := _catalog_label(career.building_design_impact(kind,plan.modules))
+	impact.add_theme_font_size_override("font_size",16)
+	content.add_child(impact)
+	var tools := HBoxContainer.new()
+	content.add_child(tools)
+	var look := _button("Name & look")
+	var save := _button("Save design")
+	for button in [look,save]:
+		_compact_button(button)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tools.add_child(button)
+	look.pressed.connect(func() -> void:
+		tray_parts_open = true
+		tray_look_open = true
+		_fill_mobile_build_choices.call_deferred(content)
+	)
+	save.disabled = career.build_plans.size() >= Career.MAX_BUILD_PLANS
+	save.pressed.connect(func() -> void: _save_tray_design(_tray_selected_plan(kind)))
+
+func _fill_touch_build_details(content: Container, display: Container, focus_fitting: String) -> void:
+	var kind := tray_build_choice
 	if Career.BUILD_MODULES[kind].has(focus_fitting):
 		tray_inspected_fitting = focus_fitting
 	if not Career.BUILD_MODULES[kind].has(tray_inspected_fitting):
 		tray_inspected_fitting = str(Career.BUILD_MODULES[kind].keys()[0])
-	var heading := _catalog_label(tray_build_name if not tray_build_name.is_empty() else str(Career.BUILDINGS[kind].name))
-	heading.add_theme_font_size_override("font_size",22)
-	content.add_child(heading)
-	_add_tray_actions(content,kind,cost)
 	var history := HBoxContainer.new()
-	content.add_child(history)
+	display.add_child(history)
 	for redo in [false,true]:
 		var action := _button("Redo parts" if redo else "Undo parts")
 		action.name = "RedoTrayParts" if redo else "UndoTrayParts"
@@ -12454,7 +12514,7 @@ func _fill_touch_build_design(content: Container, focus_fitting: String) -> void
 		history.add_child(action)
 	var presets := HBoxContainer.new()
 	presets.add_theme_constant_override("separation",4)
-	content.add_child(presets)
+	display.add_child(presets)
 	for setup in _building_setups(kind):
 		var parts: Array = setup.parts
 		var choice := _button(str(setup.name))
@@ -12467,7 +12527,7 @@ func _fill_touch_build_design(content: Container, focus_fitting: String) -> void
 		presets.add_child(choice)
 	var fittings := HBoxContainer.new()
 	fittings.add_theme_constant_override("separation",4)
-	content.add_child(fittings)
+	display.add_child(fittings)
 	var inspected: Dictionary = Career.BUILD_MODULES[kind][tray_inspected_fitting]
 	var detail_text := "%s · %s\n%s" % [str(inspected.name),"Fitted" if tray_inspected_fitting in tray_fittings else "Tap icon to fit",str(inspected.effect)]
 	for fitting in Career.BUILD_MODULES[kind]:
@@ -12502,12 +12562,12 @@ func _fill_touch_build_design(content: Container, focus_fitting: String) -> void
 		tile.add_child(label)
 	var detail := _catalog_label(detail_text)
 	detail.add_theme_font_size_override("font_size",15)
-	content.add_child(detail)
+	display.add_child(detail)
 	if tray_fittings.size() > 1:
-		content.add_child(_catalog_label("Arrange · select two mounts to swap"))
+		display.add_child(_catalog_label("Arrange · select two mounts to swap"))
 		var mounts := HBoxContainer.new()
 		mounts.add_theme_constant_override("separation",4)
-		content.add_child(mounts)
+		display.add_child(mounts)
 		var mount_names := ["Front","Back","Side"]
 		for index in range(tray_fittings.size()):
 			var fitting: String = tray_fittings[index]
@@ -12522,7 +12582,7 @@ func _fill_touch_build_design(content: Container, focus_fitting: String) -> void
 			mount.pressed.connect(_select_tray_mount.bind(index,content))
 			mounts.add_child(mount)
 	var tools := HBoxContainer.new()
-	content.add_child(tools)
+	display.add_child(tools)
 	var map_view := _button("Map view")
 	var look := _button("Hide look" if tray_look_open else "Name & look")
 	var save := _button("Save design")
@@ -12556,9 +12616,9 @@ func _fill_touch_build_design(content: Container, focus_fitting: String) -> void
 		name_edit.add_theme_color_override("caret_color",Color("#203829"))
 		name_edit.text_changed.connect(func(value: String) -> void: tray_build_name = career.clean_building_name(value))
 		name_edit.focus_exited.connect(func() -> void: _update_tray_build_preview())
-		content.add_child(name_edit)
+		display.add_child(name_edit)
 		var colors := HBoxContainer.new()
-		content.add_child(colors)
+		display.add_child(colors)
 		for finish in Career.BUILD_PAINTS:
 			var swatch := _button(str(finish).capitalize())
 			_compact_button(swatch)
@@ -12617,6 +12677,7 @@ func _add_tray_actions(content: Container, kind: String, cost: int) -> void:
 	customize.pressed.connect(func() -> void:
 		tray_compact = false
 		tray_design_open = not tray_design_open
+		tray_parts_open = false
 		if not tray_design_open:
 			tray_look_open = false
 			tray_compact = false
