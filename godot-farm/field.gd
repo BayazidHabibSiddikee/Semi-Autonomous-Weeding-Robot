@@ -3099,7 +3099,11 @@ func _handle_palette_drag(event: InputEvent) -> bool:
 			_clear_palette_drag()
 			return false
 	if not palette_drag_active and point.distance_to(palette_drag_start) > 14.0:
-		if is_instance_valid(build_tray) and tray_can_place:
+		if is_instance_valid(build_tray) and tray_palette_open:
+			# Keep the tray open while pulling a type onto the map.
+			_pick_tray_palette(palette_drag_kind)
+			palette_drag_active = tray_can_place
+		elif is_instance_valid(build_tray) and tray_can_place:
 			if palette_drag_kind != tray_build_choice:
 				_set_tray_build_kind(palette_drag_kind)
 				tray_preview_position = null
@@ -3123,7 +3127,9 @@ func _handle_palette_drag(event: InputEvent) -> bool:
 		if palette_drag_pointer >= 0:
 			palette_touch_suppress_until = Time.get_ticks_msec()+150
 		_clear_palette_drag()
-		if was_active and is_instance_valid(build_tray) and tray_can_place:
+		if not was_active and is_instance_valid(build_tray) and tray_palette_open:
+			_pick_tray_palette(kind)
+		elif was_active and is_instance_valid(build_tray) and tray_can_place:
 			if _tray_world_point(point):
 				_tray_place_at(point)
 			elif is_instance_valid(tray_mobile_content):
@@ -12056,7 +12062,7 @@ func _pick_tray_palette(kind: String) -> void:
 	_fill_mobile_build_choices.call_deferred(tray_mobile_content)
 
 func _fill_tray_palette(content: Container) -> void:
-	content.add_child(_catalog_label("Choose a building to preview on your farm."))
+	content.add_child(_catalog_label("Tap a building or drag its picture into the yard."))
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation",6)
@@ -12067,14 +12073,28 @@ func _fill_tray_palette(content: Container) -> void:
 	for kind in Career.BUILD_KINDS:
 		var spec: Dictionary = Career.BUILDINGS[kind]
 		var unlocked := career.level() >= int(spec.level)
+		var row := HBoxContainer.new()
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_theme_constant_override("separation",4)
+		grid.add_child(row)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.custom_minimum_size = Vector2(44,64)
+		picture.mouse_filter = Control.MOUSE_FILTER_STOP
+		picture.mouse_default_cursor_shape = Control.CURSOR_DRAG if unlocked else Control.CURSOR_ARROW
+		picture.tooltip_text = "Drag to the yard" if unlocked else "Unlocks at level %d" % int(spec.level)
+		if unlocked:
+			picture.gui_input.connect(_yard_picture_input.bind(str(kind),picture,content))
+		else:
+			picture.modulate = Color(0.65,0.65,0.65,0.8)
+		row.add_child(picture)
 		var card := _button("%s\n%s\n%s" % [names[kind],uses[kind],"%d coins" % int(spec.cost) if unlocked else "Lv %d" % int(spec.level)])
 		_compact_button(card)
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		card.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		card.add_theme_font_size_override("font_size",16)
-		card.icon = load("res://assets/build-%s.png" % kind) as Texture2D
-		card.add_theme_constant_override("icon_max_width",48)
-		card.add_theme_constant_override("h_separation",5)
+		card.add_theme_font_size_override("font_size",15)
 		card.custom_minimum_size.y = 74
 		card.disabled = not unlocked
 		card.accessibility_name = "%s · %s" % [str(spec.name),str(spec.effect)]
@@ -12082,7 +12102,7 @@ func _fill_tray_palette(content: Container) -> void:
 		if kind == tray_build_choice and unlocked:
 			card.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
 		card.pressed.connect(_pick_tray_palette.bind(str(kind)))
-		grid.add_child(card)
+		row.add_child(card)
 
 func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!") -> void:
 	_clear(content)
