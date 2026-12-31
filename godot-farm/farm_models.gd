@@ -21,6 +21,19 @@ static func crop_color(key: String, fallback: String) -> Color:
 static func crop_roughness(key: String, fallback: float) -> float:
 	return float(crop_palette.get(key, fallback * 100.0)) / 100.0
 
+## Blood controls the bounds; one tint per plant preserves the shared draw call.
+static func crop_tint(shade: float, warmth: float) -> Color:
+	var value := lerpf(float(crop_palette.get("shade_floor",84))/100.0,1.0,shade)
+	var red := lerpf(float(crop_palette.get("red_floor",92))/100.0,1.0,warmth)
+	var blue := lerpf(1.0,float(crop_palette.get("blue_floor",87))/100.0,warmth)
+	return Color(value*red,value,value*blue,1.0)
+
+static func enable_crop_tint(mesh: ArrayMesh) -> void:
+	for surface in range(mesh.get_surface_count()):
+		var mat := mesh.surface_get_material(surface) as StandardMaterial3D
+		if mat:
+			mat.vertex_color_use_as_albedo = true
+
 ## Mineral finishes share a small baked aggregate map. Blood owns the finish values.
 static var mineral_profile: Dictionary = {}
 static var equipment_profile: Dictionary = {}

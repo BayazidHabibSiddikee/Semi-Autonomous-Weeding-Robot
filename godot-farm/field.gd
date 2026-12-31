@@ -866,6 +866,9 @@ func _ready() -> void:
 		if crop == 2:
 			immature.surface_set_material(0,crop_small_meshes[crop].surface_get_material(0))
 		crop_maturing_meshes.append(immature)
+	for group in [seedling_meshes,crop_small_meshes,crop_ripe_meshes,crop_maturing_meshes]:
+		for mesh in group:
+			Models.enable_crop_tint(mesh)
 	add_child(plots_root)
 	add_child(plot_selection_root)
 	add_child(rover_root)
@@ -2222,6 +2225,7 @@ func _draw_plots() -> void:
 					mulch.append(Transform3D(basis, at + Vector3(x, y + 0.003, z)))
 				var multi := MultiMesh.new()
 				multi.transform_format = MultiMesh.TRANSFORM_3D
+				multi.use_colors = true
 				var crop: int = career.plot_crops[i]
 				multi.mesh = seedling_meshes[crop] if state == "planted" else (crop_ripe_meshes[crop] if state == "ripe" else crop_small_meshes[crop])
 				var columns := _crop_columns(i)
@@ -2230,8 +2234,10 @@ func _draw_plots() -> void:
 				# Stable variation keeps each row natural as the crop grows.
 				# Seed per plot so refreshing the scene never rearranges plants.
 				var crop_rng := RandomNumberGenerator.new()
+				var tint_rng := RandomNumberGenerator.new()
 				var rest: Array[Transform3D] = []
 				crop_rng.seed = 9013+i*137+crop*31
+				tint_rng.seed = 17011+i*137+crop*31
 				for n in range(multi.instance_count):
 					var angle := float(n)*2.4+crop_rng.randf_range(-0.35,0.35)
 					var size := scale_factor*crop_rng.randf_range(0.90,1.08)
@@ -2245,6 +2251,7 @@ func _draw_plots() -> void:
 					var transform := Transform3D(basis,pos)
 					rest.append(transform)
 					multi.set_instance_transform(n,transform)
+					multi.set_instance_color(n,Models.crop_tint(tint_rng.randf(),tint_rng.randf()))
 				var instance := MultiMeshInstance3D.new()
 				instance.multimesh = multi
 				plots_root.add_child(instance)
