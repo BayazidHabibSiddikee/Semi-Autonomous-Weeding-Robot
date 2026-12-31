@@ -2615,6 +2615,11 @@ func _update_track(wetness: float) -> void:
 			grass_roughness = float(soil_response[index].get("meadow_roughness",96))/100.0
 		meadow_material.set_shader_parameter("tint",Color("#a9bd9e") * Color(grass_shade,grass_shade,grass_shade,1))
 		meadow_material.set_shader_parameter("surface_roughness",grass_roughness)
+		# Blood supplies the visual tuning; interpolate only when moisture changes.
+		var relief := lerpf(float(vegetation_palette.get("meadow_relief_dry",78)),float(vegetation_palette.get("meadow_relief_wet",48)),wetness)/100.0
+		var patches := lerpf(float(vegetation_palette.get("meadow_patch_dry",100)),float(vegetation_palette.get("meadow_patch_wet",72)),wetness)/100.0
+		meadow_material.set_shader_parameter("surface_relief",relief)
+		meadow_material.set_shader_parameter("patch_strength",patches)
 		farm_track_surface.set_shader_parameter("meadow_tint",Color("#a9bd9e") * Color(grass_shade,grass_shade,grass_shade,1))
 		if is_instance_valid(footpath_surface):
 			footpath_surface.set_shader_parameter("meadow_tint",Color("#a9bd9e") * Color(grass_shade,grass_shade,grass_shade,1))
@@ -11929,7 +11934,9 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "", design_
 		locate.tooltip_text = "Center the map on the building preview"
 		locate.pressed.connect(_focus_tray_preview)
 		header.add_child(locate)
-	var tools := _button("Buildings" if designs else "Designs")
+	var tools := _button(("Build" if designs else "Plans") if portrait else ("Buildings" if designs else "Designs"))
+	tools.accessibility_name = "Browse buildings" if designs else "My saved designs"
+	tools.tooltip_text = tools.accessibility_name
 	if not designs:
 		tray_library_button = tools
 	_compact_button(tools)
@@ -11942,7 +11949,7 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "", design_
 	)
 	header.add_child(tools)
 	var close := _button("Close")
-	if portrait and not designs:
+	if portrait:
 		close.text = "×"
 		close.accessibility_name = "Close build menu"
 	_compact_button(close)
@@ -12558,12 +12565,12 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		return
 	if is_instance_valid(tray_fold_button):
 		tray_fold_button.show()
-		tray_fold_button.text = "Buildings" if tray_compact else "View farm"
+		tray_fold_button.text = ("Build" if portrait else "Buildings") if tray_compact else ("Map" if portrait else "View farm")
 	if is_instance_valid(tray_library_button):
-		tray_library_button.text = "My designs"
+		tray_library_button.text = "Plans" if portrait else "My designs"
 		tray_library_button.visible = not tray_compact
 	if is_instance_valid(build_tray_panel):
-		var base_height := (430 if portrait else (680 if tray_look_open else 590)) if tray_design_open else (160 if tray_compact else (365 if portrait else 400))
+		var base_height := (430 if portrait else (680 if tray_look_open else 590)) if tray_design_open else (160 if tray_compact else (305 if portrait else 400))
 		if career.level() >= 3 and not tray_design_open and not tray_compact:
 			base_height += 60
 		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
@@ -12623,7 +12630,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	description.add_theme_font_size_override("font_size",16)
 	info.add_child(description)
 	# Fit parts directly on the farm preview. Nothing is charged until placement.
-	if not tray_design_open:
+	if not tray_design_open and not portrait:
 		var prompt := _catalog_label("Fittings · %d/%d" % [tray_fittings.size(),career.build_module_limit(kind)])
 		prompt.add_theme_font_size_override("font_size",15)
 		content.add_child(prompt)
@@ -12657,6 +12664,10 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 			kits.add_child(kit)
 			if str(fitting) == focus_fitting:
 				strip.ensure_control_visible.call_deferred(kit)
+	elif not tray_design_open:
+		var fittings_note := _catalog_label("Basic design · Add fittings in Design" if tray_fittings.is_empty() else "%d fittings · Edit in Design" % tray_fittings.size())
+		fittings_note.add_theme_font_size_override("font_size",15)
+		content.add_child(fittings_note)
 	var position_row := HBoxContainer.new()
 	content.add_child(position_row)
 	position_row.visible = not portrait or tray_design_open or tray_preview_position is Vector2
@@ -13172,7 +13183,11 @@ func _add_tray_actions(content: Container, kind: String, cost: int) -> void:
 		place_text = "Earn coins · need %d more" % (cost-career.coins)
 	elif career.builders_available() == 0:
 		place_text = "Queue build · %d coins" % cost
+	if portrait and blocker.is_empty() and career.builders_available() > 0:
+		place_text = "Build · %d" % cost
 	var place := _button(place_text)
+	place.accessibility_name = "Build %s for %d coins" % [str(Career.BUILDINGS[kind].name),cost] if blocker.is_empty() else place_text
+	place.tooltip_text = place.accessibility_name
 	place.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	place.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	if blocker.is_empty():
@@ -13181,7 +13196,8 @@ func _add_tray_actions(content: Container, kind: String, cost: int) -> void:
 		place.pressed.connect(_recover_tray_placement.bind(blocker,content))
 	actions.add_child(place)
 	if tray_can_place and career.level() >= 2 and _first_free_build_slot() >= 0:
-		var spot := _button("Next spot")
+		var spot := _button("Spot" if portrait else "Next spot")
+		spot.accessibility_name = "Next clear spot"
 		_compact_button(spot)
 		spot.tooltip_text = "Preview another clear yard location without spending coins"
 		spot.pressed.connect(_suggest_next_tray_spot.bind(kind,content))
@@ -13196,7 +13212,9 @@ func _add_tray_actions(content: Container, kind: String, cost: int) -> void:
 			_fill_mobile_build_choices.call_deferred(content)
 		)
 		actions.add_child(turn)
-	var customize := _button("Back" if tray_design_open else "Customize")
+	var customize := _button("Back" if tray_design_open else ("Design" if portrait else "Customize"))
+	customize.accessibility_name = "Back to placement" if tray_design_open else "Customize building design"
+	customize.tooltip_text = customize.accessibility_name
 	_compact_button(customize)
 	customize.pressed.connect(func() -> void:
 		tray_compact = false
