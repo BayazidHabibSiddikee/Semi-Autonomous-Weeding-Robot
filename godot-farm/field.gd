@@ -18085,6 +18085,8 @@ func _open_region_picker() -> void:
 ## Compare regional rates before committing the choice.
 func _fill_region_picker() -> void:
 	_clear(overlay_body)
+	if not career.region_chosen:
+		_add_farm_start_path()
 	overlay_body.add_child(_catalog_label("Choose a country before planting. Tap to compare its rates."))
 	var choices := VBoxContainer.new()
 	choices.add_theme_constant_override("separation",5)
@@ -18130,6 +18132,38 @@ func _fill_region_picker() -> void:
 			_refresh("Farm region set to %s." % career.region)
 	)
 	overlay_body.add_child(confirm)
+
+## Introduce the play loop with the same art used by the farm and workshop.
+func _add_farm_start_path() -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",6)
+	overlay_body.add_child(row)
+	var stages := [
+		{"name":"1 · Grow","art":preload("res://assets/crop-tomato.png")},
+		{"name":"2 · Build","art":preload("res://assets/build-workshop.png")},
+		{"name":"3 · Create","art":HUD_CREATE}]
+	for stage in stages:
+		var tile := PanelContainer.new()
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tile.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),10))
+		row.add_child(tile)
+		var stack := VBoxContainer.new()
+		stack.add_theme_constant_override("separation",2)
+		tile.add_child(stack)
+		var art := TextureRect.new()
+		art.texture = stage.art
+		art.custom_minimum_size.y = 42 if portrait else 52
+		art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		stack.add_child(art)
+		var caption := _catalog_label(str(stage.name))
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		caption.add_theme_font_size_override("font_size",15 if portrait else 18)
+		stack.add_child(caption)
+	var intro := _catalog_label("Sell crops to level up. Build a workshop to make and sell your own products.")
+	intro.add_theme_font_size_override("font_size",15 if portrait else 18)
+	overlay_body.add_child(intro)
 
 func _fill_office() -> void:
 	_clear(overlay_body)
