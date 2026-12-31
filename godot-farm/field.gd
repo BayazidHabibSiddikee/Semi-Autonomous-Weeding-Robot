@@ -23248,9 +23248,13 @@ func _add_behavior_preview(parent: Container) -> void:
 	var status := _catalog_label(message)
 	status.add_theme_color_override("font_color",Color("#365c38"))
 	body.add_child(status)
+	if career.active_design_id in career.fleet_ids and not career.deployment_matches():
+		body.add_child(_catalog_label("Draft changed. Update the farm rover from the build screen to apply it."))
 
 func _fill_simple_behavior() -> void:
 	_add_work_schedule_choices(workshop_controls)
+	if career.program.has("work"):
+		_add_behavior_job_choices(workshop_controls)
 	_add_behavior_preview(workshop_controls)
 	var details := _button("Hide settings" if behavior_details_open else "Sensors, speed & job order")
 	details.pressed.connect(func() -> void:
@@ -23263,7 +23267,7 @@ func _fill_simple_behavior() -> void:
 		back.pressed.connect(_leave_program_editor)
 		workshop_controls.add_child(back)
 		return
-	if career.program.has("work"):
+	if career.program.has("work") and career.design_job_order(career.active_design_id).size() > 2:
 		_fill_job_priorities()
 	var scan_mode := _simple_scan_mode()
 	if not scan_mode.is_empty():
@@ -23345,6 +23349,37 @@ func _fill_simple_behavior() -> void:
 	var back := _button("Back to build")
 	back.pressed.connect(_leave_program_editor)
 	workshop_controls.add_child(back)
+
+## Choose the first daily job from the tools actually fitted to this rover.
+func _add_behavior_job_choices(parent: Container) -> void:
+	var order: Array = career.design_job_order(career.active_design_id)
+	if order.is_empty():
+		return
+	var names := {"water":"Water","harvest":"Harvest","plant":"Plant"}
+	var tools := {"water":0,"harvest":1,"plant":2}
+	parent.add_child(_catalog_label("First daily job" if order.size() > 1 else "Fitted job"))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",5)
+	parent.add_child(row)
+	for i in range(order.size()):
+		var job := str(order[i])
+		var choice := _button(str(names[job]))
+		_compact_button(choice)
+		choice.name = "Behavior_Job_" + job
+		choice.icon = load("res://assets/part-tool-%d.png" % int(tools[job])) as Texture2D
+		choice.add_theme_constant_override("icon_max_width",28)
+		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		choice.tooltip_text = "Run %s first when daily jobs compete for resources" % str(names[job]).to_lower()
+		if i == 0:
+			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		if order.size() == 1:
+			choice.disabled = true
+		choice.pressed.connect(func() -> void:
+			if i > 0:
+				career.move_design_job(i,0)
+				_save_program()
+		)
+		row.add_child(choice)
 
 ## Set the first job directly; the remaining tools retain their relative order.
 func _fill_job_priorities() -> void:
