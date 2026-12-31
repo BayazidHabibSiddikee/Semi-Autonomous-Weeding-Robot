@@ -13662,14 +13662,14 @@ func _add_tray_actions(content: Container, kind: String, cost: int, simple: bool
 	else:
 		place.pressed.connect(_recover_tray_placement.bind(blocker,content))
 	actions.add_child(place)
-	if not simple and tray_can_place and career.level() >= 2 and _first_free_build_slot() >= 0:
+	if tray_can_place and career.level() >= 2 and _first_free_build_slot() >= 0:
 		var spot := _button("Spot" if portrait else "Next spot")
 		spot.accessibility_name = "Next clear spot"
 		_compact_button(spot)
 		spot.tooltip_text = "Preview another clear yard location without spending coins"
 		spot.pressed.connect(_suggest_next_tray_spot.bind(kind,content))
 		actions.add_child(spot)
-	if tray_can_place and not simple:
+	if tray_can_place:
 		var turn := _button("↻" if portrait else "Rotate ↻")
 		_compact_button(turn)
 		turn.accessibility_name = "Rotate building 90 degrees"
