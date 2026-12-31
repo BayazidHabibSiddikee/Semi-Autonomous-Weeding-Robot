@@ -1966,8 +1966,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       <section ref={actionPanel} className="sticky z-[9] min-w-0 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg"
         style={{bottom:'calc(70px + env(safe-area-inset-bottom, 0px))'}} aria-label="Current farm action">
         {guidePrimary && guide<5 && <div className="mb-2 grid gap-1">
-          <p className="text-xs font-bold text-[#536444]">{ft('First harvest')} · {guide+1}/5
-            {guidePlot>=0 && <> · {ft('Plot')} {guidePlot+1}</>}</p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-bold text-[#536444]">{ft('First harvest')} · {guide+1}/5
+              {guidePlot>=0 && <> · {ft('Plot')} {guidePlot+1}</>}</p>
+            <button type="button" className="min-h-9 text-xs font-bold text-[#536444] underline"
+              onClick={()=>setSheet('guide')}>{ft('Farm guide')}</button>
+          </div>
           <div className="flex gap-1" aria-hidden="true">{Array.from({length:5},(_,i)=><span key={i}
             className={'h-1 flex-1 rounded-full '+(i<=guide?'bg-[#bd9340]':'bg-[#d2d8ba]')}/>)}</div>
         </div>}
@@ -1981,10 +1985,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               act(stranded?{type:'recover'}:action);}}>{ft(guidePrimary?guideButton:dispatch?'Send a rover':stranded?'Claim supplies · +12':actionText)}</button>
         </div>
         {c.region_chosen===false && canChooseRegion(c) && <button type="button"
-          className="mt-2 flex min-h-11 w-full items-center gap-2 rounded-lg bg-[#e0e8c8] px-2 text-left text-sm"
+          className="mt-2 flex min-h-10 w-full items-center justify-between gap-2 rounded-lg bg-[#e0e8c8] px-2 text-left text-sm"
+          title={ft('Region locks when you start farm work.')}
           onClick={()=>setSheet('region')}>
-          <span className="min-w-0 flex-1"><strong>{ft('Farm region')} · {ft(c.region)}</strong>
-            <span className="block text-xs text-[#536444]">{ft('Region locks when you start farm work.')}</span></span>
+          <strong className="min-w-0">{ft('Farm region')} · {ft(c.region)}</strong>
           <span className="font-bold underline">{ft('Change')}</span>
         </button>}
         {firstProduct && !guidePrimary && !manualPlot && !sheet && !save.conflict && save.available && <div
@@ -2009,7 +2013,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         </div>}
         {tendPrimary && <p className="mt-1 text-xs text-[#536444]">{shift.jobs.map(j=>
           `${ft(nice(j.work))} ${j.indices.length}`).join(' · ')}</p>}
-        {guidePrimary && <button className="mt-1 text-xs font-bold text-[#536444] underline" onClick={()=>setSheet('guide')}>
+        {guidePrimary && guide>=5 && <button className="mt-1 min-h-9 text-xs font-bold text-[#536444] underline" onClick={()=>setSheet('guide')}>
           {ft(`Farm guide · ${guide+1}/${GUIDE_STEPS.length}`)}
         </button>}
         {guidePrimary && guideAction?.type==='expand' && <div className="mt-2"><PlotExpansionPreview career={view} index={guideAction.index}/></div>}
