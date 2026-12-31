@@ -1465,13 +1465,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <p>Your previous lightweight village is available in its original save.</p>
         <button className={button} onClick={onLegacy}>Open previous village</button>
       </section>}
-      {rank>=2 && !placement && !brush && !sheet && !buildPoint && buildingSlot===null && <div
-        className="flex items-center gap-2 rounded-xl bg-[#dce8bc] p-2 text-[#203829]">
-        <button type="button" className={button+' shrink-0'} onClick={()=>{setNotice('');setSheet('seeds');}}>
-          {ft('Seeds')} · {ft(CROPS[c.selected_crop])} ▾
-        </button>
-        <p className="text-xs font-bold text-[#536444]">{ft('Select a plot, then tap again to plant. Tap ripe crops to harvest.')}</p>
-      </div>}
       <div ref={mapPanel} className="min-w-0"><FarmMap career={view} selected={mapSelected}
         showPlotSelection={!buildPoint && !placement && !brush && buildingSlot===null && (!guidePrimary || guidePlot>=0)} guiding={guidePrimary && guide<5}
         selectedYard={buildPoint} placement={placement} dragPreview={dragPreview} brush={brush} brushPan={brushPan}

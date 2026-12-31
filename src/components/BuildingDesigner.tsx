@@ -29,6 +29,7 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
   const [draft,setDraft]=useState<Draft|null>(()=>initialPlan?{kind:initialPlan.kind,paint:initialPlan.paint,
     modules:[...initialPlan.modules],rotation:initialPlan.rotation}:initialKind?starterDraft(initialKind):null);
   const [name,setName]=useState(initialPlan?.name??'');
+  const [showAll,setShowAll]=useState(false);
   const [planResult,setPlanResult]=useState<'saved'|'failed'|null>(null);
   const heading=useRef<HTMLHeadingElement>(null);
   const returnKind=useRef<BuildingKind|null>(null);
@@ -42,13 +43,14 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
   },[draft?.kind]);
   useEffect(()=>{setPlanResult(null);},[draft,name]);
   function buildingCard(kind:BuildingKind,featured=false) {
+    const hero=featured && !!onChooseKind;
     return <article key={kind}
-        className={'flex min-w-0 flex-col rounded-2xl border-2 p-2 '+(featured?'border-[#829d62] bg-[#e0e8c8]':'border-[#b9c99c] bg-[#fff8e2]')}>
+        className={'flex min-w-0 flex-col rounded-2xl border-2 p-2 '+(hero?'col-span-2 border-[#829d62] bg-[#dce8bc]':featured?'border-[#829d62] bg-[#e0e8c8]':'border-[#b9c99c] bg-[#fff8e2]')}>
         <button type="button" ref={el=>{if(el) cards.current[kind]=el;else delete cards.current[kind];}}
           disabled={disabled || farmLevel<BUILDINGS[kind].level || (!onChooseKind && coins<BUILDINGS[kind].cost)}
-          className="flex flex-1 flex-col items-stretch justify-start rounded-xl text-left"
+          className={'flex flex-1 justify-start rounded-xl text-left '+(hero?'items-center gap-3':'flex-col items-stretch')}
           onClick={()=>{if(onChooseKind) onChooseKind(kind); else {setDraft(starterDraft(kind));setName('');}}}>
-          <svg viewBox="-36 -48 72 74" className="mx-auto h-24 w-full rounded-xl bg-[#dce8bc]" aria-hidden="true">
+          <svg viewBox="-36 -48 72 74" className={hero?'h-24 w-24 shrink-0 rounded-xl bg-[#c9dca9]':'mx-auto h-24 w-full rounded-xl bg-[#dce8bc]'} aria-hidden="true">
             <BuildingArt kind={kind}/>
           </svg>
           <span className="min-w-0 flex-1"><strong className="mt-1 block">{ft(BUILDINGS[kind].name)}</strong>
@@ -62,13 +64,20 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
         {featured && suggestionReason && <p className="mt-1 text-xs font-semibold text-[#36543a]">{ft(suggestionReason)}</p>}
       </article>;
   }
-  const featured=suggested && kinds.includes(suggested) && farmLevel>=BUILDINGS[suggested].level?suggested:undefined;
+  const unlocked=kinds.filter(k=>farmLevel>=BUILDINGS[k].level);
+  const featured=suggested && unlocked.includes(suggested)?suggested:onChooseKind?unlocked[0]:undefined;
   if(!draft) return <section className="grid gap-2" aria-label={ft('New building')}>
     <h3 className="text-lg font-black">{ft('Choose a building')}</h3>
     {onChooseKind && <p className="text-sm text-[#536444]">{ft('Choose a building to preview it in your yard. Add fittings before you build.')}</p>}
     <div className="grid grid-cols-2 gap-2">
-      {kinds.filter(k=>!onChooseKind || farmLevel>=BUILDINGS[k].level).map(k=>buildingCard(k,k===featured))}
+      {onChooseKind && featured && buildingCard(featured,true)}
+      {(!onChooseKind || showAll) && (onChooseKind?unlocked.filter(k=>k!==featured):kinds)
+        .map(k=>buildingCard(k,k===featured))}
     </div>
+    {onChooseKind && unlocked.length>1 && <button type="button" className={control}
+      aria-expanded={showAll} onClick={()=>setShowAll(v=>!v)}>
+      {ft(showAll?'Show suggested building':'All buildings')} {showAll?'▴':'▾'}
+    </button>}
     {onChooseKind && kinds.some(k=>farmLevel<BUILDINGS[k].level) && <details className="rounded-xl bg-[#e0e8c8] p-3">
       <summary className="cursor-pointer font-bold">{ft('Unlock later')}</summary>
       <div className="mt-2 grid gap-1">{kinds.filter(k=>farmLevel<BUILDINGS[k].level).map(k=><p key={k} className="text-sm">
