@@ -507,6 +507,7 @@ var blend_notice := ""
 var blend_footer: VBoxContainer
 var blend_pinned_preview: VBoxContainer
 var blend_name_custom := false
+var blend_ideas_inline := false
 var blend_library_open := false
 var blend_share_open := false
 var blend_share_text := ""
@@ -4198,6 +4199,7 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 	blend_mix_open = false
 	blend_design_open = false
 	blend_choices_open = false
+	blend_ideas_inline = false
 	blend_run_options_open = false
 	blend_run_count = 1
 	blend_draft_name = career.blend_name
@@ -4853,6 +4855,7 @@ func _compact_button(button: Button) -> void:
 
 ## Choose from recipes that can be made with unreserved harvest.
 func _select_recipe_idea(mix: Array, process: String, pack: String, keep_name: bool = false) -> void:
+	blend_ideas_inline = false
 	if mix != blend_draft_mix or process != blend_draft_process:
 		_remember_blend_mix()
 	blend_draft_mix = mix.duplicate()
@@ -5040,11 +5043,11 @@ func _fill_simple_product() -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_size_override("font_size",22)
 	header.add_child(title)
-	var recipes := _button("Recipes")
+	var recipes := _button("Hide ideas" if blend_ideas_inline else "Ideas")
 	_compact_button(recipes)
+	recipes.tooltip_text = "Preview recipes made from your available harvest"
 	recipes.pressed.connect(func() -> void:
-		blend_choices_open = true
-		blend_notice = ""
+		blend_ideas_inline = not blend_ideas_inline
 		_fill_blend_workshop()
 	)
 	header.add_child(recipes)
@@ -5107,6 +5110,18 @@ func _fill_simple_product() -> void:
 		info.add_child(value)
 	# The bench is a live editor: change a portion directly and watch the
 	# jar and sale estimate update. Saved suggestions are in Recipes.
+	if blend_ideas_inline:
+		if _quick_blend_ideas().is_empty():
+			overlay_body.add_child(_catalog_label("Harvest two crates to unlock recipe ideas."))
+		else:
+			_add_simple_recipe_choices()
+		var library := _button("All recipes & saved designs")
+		library.pressed.connect(func() -> void:
+			blend_choices_open = true
+			blend_ideas_inline = false
+			_fill_blend_workshop()
+		)
+		overlay_body.add_child(library)
 	_add_blend_ingredients(true)
 	_add_blend_buyer_shortcut()
 	if not blend_quick_finish_open:
@@ -5207,7 +5222,7 @@ func _add_simple_recipe_choices() -> void:
 	var ideas := _quick_blend_ideas()
 	if ideas.is_empty():
 		return
-	overlay_body.add_child(_catalog_label("Quick recipes · from your harvest"))
+	overlay_body.add_child(_catalog_label("Starting ideas · pick one, then edit the mix"))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("h_separation",6)
 	overlay_body.add_child(row)
@@ -5231,11 +5246,11 @@ func _add_simple_recipe_choices() -> void:
 		var title := _catalog_label(str(idea.title))
 		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		stack.add_child(title)
-		var value := _catalog_label("Cost %d · sell ~%d" % [int(quote.fee),int(quote.sale.net)])
+		var value := _catalog_label("Make %d · sell ~%d" % [int(quote.fee),int(quote.sale.net)])
 		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		value.add_theme_font_size_override("font_size",14)
 		stack.add_child(value)
-		var choice := _button("Selected" if selected else "Preview")
+		var choice := _button("Selected" if selected else "Use idea")
 		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_compact_button(choice)
 		choice.disabled = selected
