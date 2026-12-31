@@ -264,6 +264,7 @@ var land_expand_button: Button
 var next_plot_button: Button
 var seeds_button: Button
 var building_manage_button: Button
+var layout_redo_button: Button
 var yard_palette: HBoxContainer
 var yard_palette_strip: HBoxContainer
 var yard_palette_prev: Button
@@ -286,6 +287,7 @@ var building_rotate_button: Button
 var layout_editing := false
 var layout_from_overview := false
 var layout_history: Array = []
+var layout_redo: Array = []
 var yard_layout_draft: Dictionary = {}
 var yard_layout_ghosts: Array[Node3D] = []
 var yard_layout_selection: Array = []
@@ -2958,6 +2960,11 @@ func _create_hud() -> void:
 				_open_tray_palette()
 	)
 	buttons.add_child(building_manage_button)
+	layout_redo_button = _button("Redo")
+	layout_redo_button.tooltip_text = "Redo the last undone move · Ctrl+Y / right shoulder"
+	layout_redo_button.pressed.connect(_redo_layout_move)
+	layout_redo_button.hide()
+	buttons.add_child(layout_redo_button)
 	more_button = _button("Menu")
 	_compact_button(more_button)
 	more_button.pressed.connect(_hud_more_action)
@@ -3231,12 +3238,14 @@ func _begin_layout_mode() -> void:
 		_apply_farm_camera()
 	layout_editing = true
 	layout_history.clear()
+	layout_redo.clear()
 	_reset_yard_selection()
 	_update_hud()
 
 func _end_layout_mode() -> void:
 	layout_editing = false
 	layout_history.clear()
+	layout_redo.clear()
 	if layout_from_overview:
 		layout_from_overview = false
 		farm_focus = previous_view_focus
@@ -3245,6 +3254,7 @@ func _end_layout_mode() -> void:
 	_update_hud("Layout saved.")
 
 func _remember_layout_move(slot: int, kind: String, position: Vector2, rotation: int) -> void:
+	layout_redo.clear()
 	layout_history.append({"slot":slot,"kind":kind,"position":position,"rotation":rotation})
 	if layout_history.size() > LAYOUT_HISTORY_LIMIT:
 		layout_history.pop_front()
@@ -3278,20 +3288,34 @@ func _finish_layout_drag() -> void:
 		_end_placement("That spot is blocked. Building returned to its original position.")
 
 func _undo_layout_move() -> void:
-	if not layout_editing or layout_history.is_empty() or not build_kind.is_empty():
+	_restore_layout_move(false)
+
+func _redo_layout_move() -> void:
+	_restore_layout_move(true)
+
+## Swap the current building transform with the requested history entry.
+func _restore_layout_move(redo: bool) -> void:
+	var source: Array = layout_redo if redo else layout_history
+	var destination: Array = layout_history if redo else layout_redo
+	if not layout_editing or source.is_empty() or not build_kind.is_empty():
 		return
-	var entry: Dictionary = layout_history.back()
+	var entry: Dictionary = source.back()
 	var slot := int(entry.slot)
 	var index := career.slot_building(slot)
 	if index < 0 or str(career.buildings[index].kind) != str(entry.kind):
-		layout_history.clear()
+		source.clear()
 		_update_hud("Building no longer available.")
 		return
+	var current := {"slot":slot,"kind":str(entry.kind),"position":career.building_position(slot),
+		"rotation":int(career.buildings[index].rotation)}
 	var note: String = career.place_building(str(entry.kind),slot,int(entry.rotation),true,slot,[],"",entry.position)
 	if note == "Building moved.":
-		layout_history.pop_back()
+		source.pop_back()
+		destination.append(current)
+		if destination.size() > LAYOUT_HISTORY_LIMIT:
+			destination.pop_front()
 		career.save_game()
-		_refresh("Move undone.")
+		_refresh("Move redone." if redo else "Move undone.")
 	else:
 		_update_hud(note)
 
@@ -8032,6 +8056,8 @@ func _update_hud_subject() -> void:
 
 func _update_hud(note: String = "") -> void:
 	plot_caption_dirty = true
+	if is_instance_valid(layout_redo_button):
+		layout_redo_button.hide()
 	message.autowrap_mode = TextServer.AUTOWRAP_OFF
 	message.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	message.custom_minimum_size.y = 0
@@ -8273,7 +8299,7 @@ func _update_hud(note: String = "") -> void:
 		return
 	if layout_editing:
 		instruction.text = "Arrange farm"
-		message.text = "Drag to move · tap to rotate · Undo reverses changes."
+		message.text = "Drag to move · tap to rotate · Undo or redo changes."
 		action.text = "Done arranging"
 		action.disabled = false
 		seeds_button.hide()
@@ -8282,6 +8308,8 @@ func _update_hud(note: String = "") -> void:
 		building_manage_button.tooltip_text = "Undo the last move · Ctrl+Z / left shoulder"
 		building_manage_button.disabled = layout_history.is_empty()
 		building_manage_button.show()
+		layout_redo_button.disabled = layout_redo.is_empty()
+		layout_redo_button.show()
 		build_button.disabled = true
 		workshop.disabled = true
 		forecast_button.disabled = true
@@ -23170,11 +23198,18 @@ func _farm_shortcut(event: InputEvent) -> bool:
 		if event.is_action_pressed("ui_cancel"):
 			_end_layout_mode()
 			return true
-		if event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed and event.keycode == KEY_Z:
-			_undo_layout_move()
-			return true
+		if event is InputEventKey and event.pressed and not event.echo and (event.ctrl_pressed or event.meta_pressed):
+			if event.keycode == KEY_Y or (event.keycode == KEY_Z and event.shift_pressed):
+				_redo_layout_move()
+				return true
+			if event.keycode == KEY_Z:
+				_undo_layout_move()
+				return true
 		if event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_LEFT_SHOULDER:
 			_undo_layout_move()
+			return true
+		if event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_RIGHT_SHOULDER:
+			_redo_layout_move()
 			return true
 		return false
 	if event is InputEventJoypadMotion:
