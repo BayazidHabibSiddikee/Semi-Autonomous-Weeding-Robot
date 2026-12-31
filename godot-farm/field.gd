@@ -12085,8 +12085,9 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "", design_
 	tray_build_choice = ""
 	tray_drafts.clear()
 	tray_compact = false
-	var recovering := not tray_recovery_plan.is_empty()
-	tray_palette_open = not designs and preferred_kind.is_empty() and initial_parts.is_empty() and not recovering and career.level() >= 3
+	# Open the map preview immediately. The full catalog remains available
+	# through Types when the player wants to browse locked buildings.
+	tray_palette_open = false
 	tray_locked_open = false
 	tray_palette_button = null
 	tray_fittings.clear()
@@ -13475,6 +13476,8 @@ func _fill_quick_build_card(content: Container) -> void:
 	var kind := tray_build_choice
 	var spec: Dictionary = Career.BUILDINGS[kind]
 	var plan := _tray_selected_plan(kind)
+	if career.level() >= 3:
+		_add_tray_build_switcher(content)
 	var card := HBoxContainer.new()
 	card.add_theme_constant_override("separation",10)
 	content.add_child(card)
