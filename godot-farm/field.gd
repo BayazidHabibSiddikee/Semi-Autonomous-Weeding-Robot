@@ -20335,7 +20335,7 @@ func _render_workshop() -> void:
 				kit_build_button.text = "Market · need %d coins" % (cost-career.coins) if career.crates > 0 else "Return to farm · need %d coins" % (cost-career.coins)
 				kit_build_button.disabled = false
 			else:
-				kit_build_button.text = "Build & test · %d coins" % cost if career.valid_program() else "Build · %d coins" % cost
+				kit_build_button.text = "Build rover · %d coins" % cost
 				kit_build_button.disabled = bool(profile.overloaded) or not bool(profile.stable)
 	if is_instance_valid(hand_build_button):
 		hand_build_button.visible = picking_product and career.assembly.is_empty()
@@ -20386,7 +20386,7 @@ func _render_workshop() -> void:
 			layout.move_child(preview_caption,2)
 	if is_instance_valid(studio_intro):
 		_clear(studio_intro)
-		studio_intro.visible = picking_product or guided_build
+		studio_intro.visible = guided_build or (picking_product and not portrait)
 	if is_instance_valid(preview_picture):
 		preview_picture.visible = not landing and not (quick_sale and career.assembly.is_empty() and career.production_order.is_empty() and sale_preview_index < 0)
 		preview_picture.custom_minimum_size.y = 120 if program_editing else (140 if quick_sale else (175 if portrait and guided_build else (180 if portrait and picking_product else 200)))
@@ -20720,7 +20720,7 @@ func _fill_studio_landing() -> void:
 				design_workshop.tooltip_text = "Choose fittings and finish, then save or place your design."
 				design_workshop.pressed.connect(func() -> void:
 					_close_workshop()
-					_open_build_plan_editor(-1,-1,"workshop")
+					_open_build_hub(false,"workshop",true)
 				)
 				design_workshop.visible = studio_more
 				card_actions.add_child(design_workshop)
@@ -20743,11 +20743,8 @@ func _fill_studio_landing() -> void:
 					_close_workshop()
 					_open_yard_expansion()
 				else:
-					var slot := _first_free_build_slot()
-					if slot < 0:
-						return
-					var point := career.available_yard_position(career.yard_center(slot),0)
-					_quick_build_catalog("workshop",slot,point)
+					_close_workshop()
+					_open_build_hub(false,"workshop")
 			)
 			if studio_more and built:
 				if ready_products > 0:
@@ -20781,14 +20778,14 @@ func _fill_studio_landing() -> void:
 				if repeat.disabled:
 					card_actions.add_child(_catalog_label("Harvest the ingredients, collect orders or add processing coins to repeat."))
 		else:
-			action_button.text = "Build step by step"
+			action_button.text = "Design a rover"
 			if not career.assembly.is_empty():
 				action_button.text = "Continue · %s" % career.design_name(career.active_design_id)
 			action_button.pressed.connect(func() -> void:
 				studio_landing = false
 				rover_from_studio = true
 				if career.assembly.is_empty():
-					_begin_rover_assembly()
+					_open_suggested_rover_kit()
 				else:
 					quick_hub = false
 					_fill_workshop()
@@ -20812,7 +20809,7 @@ func _fill_studio_landing() -> void:
 						rover_from_studio = true
 						quick_kit_extra_tools.clear()
 						quick_kit_tools = false
-						_begin_rover_assembly()
+						_open_suggested_rover_kit()
 				)
 				secondary.add_child(fresh)
 			if career.designs.size() > 1:
@@ -20959,6 +20956,19 @@ func _add_studio_product_shelf() -> void:
 func _choose_suggested_rover_job() -> void:
 	quick_tool_choice = int(career.suggested_rover_job().tool)
 
+## Start with a usable assembly that can be changed before spending coins.
+func _open_suggested_rover_kit() -> void:
+	if not career.assembly.is_empty():
+		return
+	_choose_suggested_rover_job()
+	quick_hub = true
+	quick_kit_options = false
+	quick_kit_parts_open = false
+	quick_kit_picker = ""
+	quick_kit_extra_tools.clear()
+	quick_kit_tools = false
+	_fill_workshop()
+
 func _begin_rover_assembly() -> void:
 	if not career.assembly.is_empty():
 		return
@@ -20998,10 +21008,7 @@ func _purchase_rover_kit(edit_layout: bool = false) -> void:
 			_open_selected_rover_editor(true)
 			_workshop_note("Kit assembled. Select a part to move it.")
 			return
-		if career.valid_program():
-			_close_workshop()
-			_start_drive()
-			return
+		# Review the assembled design and its work program before testing.
 	_fill_workshop()
 	_workshop_note(note)
 
@@ -21128,9 +21135,9 @@ func _fill_machine_hub() -> void:
 	title.text = "Your products" if not career.assembly.is_empty() else "Choose a rover job"
 	title.add_theme_font_size_override("font_size",22)
 	title.add_theme_color_override("font_color",Color("#203829"))
-	studio_intro.add_child(title)
+	workshop_controls.add_child(title)
 	if not career.assembly.is_empty():
-		studio_intro.add_child(_catalog_label("Continue your current design or start another."))
+		workshop_controls.add_child(_catalog_label("Continue your current design or start another."))
 		var resume := _button("Continue · %s" % career.design_name(career.active_design_id))
 		resume.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		resume.pressed.connect(func() -> void:
@@ -21161,6 +21168,18 @@ func _fill_machine_hub() -> void:
 		)
 		workshop_controls.add_child(fresh)
 	else:
+		if not portrait:
+			var summary := PanelContainer.new()
+			summary.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
+			studio_intro.add_child(summary)
+			var details := VBoxContainer.new()
+			summary.add_child(details)
+			var job_names := ["Water","Harvest","Seed"]
+			var descriptions := ["Waters planted crops.","Collects ripe crops.","Plants affordable empty plots."]
+			details.add_child(_catalog_label("Selected · " + str(job_names[quick_tool_choice])))
+			details.add_child(_catalog_label(str(descriptions[quick_tool_choice])))
+			var cost := career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
+			details.add_child(_catalog_label("Total build cost · %d coins" % cost))
 		# Keep the product name beside the preview and job choices on phones.
 		var rover_name := LineEdit.new()
 		rover_name.placeholder_text = "Name your rover"
@@ -21173,15 +21192,15 @@ func _fill_machine_hub() -> void:
 			career.rename_design(value)
 		)
 		rover_name.focus_exited.connect(career.save_game)
-		studio_intro.add_child(rover_name)
+		workshop_controls.add_child(rover_name)
 		var suggestion: Dictionary = career.suggested_rover_job()
 		if int(suggestion.plots) > 0:
 			var suggested_name := ["Water","Harvest","Seed"][int(suggestion.tool)] as String
-			studio_intro.add_child(_catalog_label("Suggested · %s · %d plots need this work" % [suggested_name,int(suggestion.plots)]))
+			workshop_controls.add_child(_catalog_label("Suggested · %s · %d %s" % [suggested_name,int(suggestion.plots),"plot needs work" if int(suggestion.plots) == 1 else "plots need work"]))
 		var choices := GridContainer.new()
 		choices.columns = 3
 		choices.add_theme_constant_override("h_separation",6)
-		studio_intro.add_child(choices)
+		workshop_controls.add_child(choices)
 		var jobs := ["Water","Harvest","Seed"]
 		var images := ["water","harvest","seed"]
 		var demand: Array = career.rover_job_demand()
@@ -21227,27 +21246,27 @@ func _fill_machine_hub() -> void:
 			"Water nozzle · waters planted crops.",
 			"Harvest claw · collects ripe crops.",
 			"Seed hopper · plants affordable empty plots."]
-		studio_intro.add_child(_catalog_label(descriptions[quick_tool_choice]))
+		workshop_controls.add_child(_catalog_label(descriptions[quick_tool_choice]))
 		# Keep the editable kit beside the job picker so players can change
 		# hardware while watching the preview and the total price.
-		_add_kit_customization(studio_intro)
+		_add_kit_customization(workshop_controls)
 		var preview_parts := career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 		var preview_profile := career.rover_profile(preview_parts,career.controller)
 		var condition := "Overloaded" if bool(preview_profile.overloaded) else ("Unstable" if not bool(preview_profile.stable) else "Ready to assemble")
 		if quick_kit_options or bool(preview_profile.overloaded) or not bool(preview_profile.stable):
-			studio_intro.add_child(_catalog_label("%s · Load %.0f/%.0f kg · %.1f m/s²" % [condition,preview_profile.payload,preview_profile.capacity,preview_profile.acceleration]))
+			workshop_controls.add_child(_catalog_label("%s · Load %.0f/%.0f kg · %.1f m/s²" % [condition,preview_profile.payload,preview_profile.capacity,preview_profile.acceleration]))
 		var style_name := "Custom"
 		if int(quick_part_choices.frame) == 0 and int(quick_part_choices.drive) == 0 and int(quick_part_choices.sensor) == 0:
 			style_name = "Light"
 		elif int(quick_part_choices.frame) == 1 and int(quick_part_choices.drive) == 1:
 			style_name = "Lidar" if int(quick_part_choices.sensor) == 1 else "Grip"
 		if quick_kit_options:
-			studio_intro.add_child(_catalog_label("Build style · " + style_name))
+			workshop_controls.add_child(_catalog_label("Build style · " + style_name))
 		var profile: Dictionary = career.rover_profile(career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools),career.controller)
 
 		var cost: int = career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 		if bool(profile.overloaded):
-			studio_intro.add_child(_catalog_label("The frame cannot carry these parts. Choose a stronger frame or lighter wheels."))
+			workshop_controls.add_child(_catalog_label("The frame cannot carry these parts. Choose a stronger frame or lighter wheels."))
 			for fix in ["frame","drive"]:
 				var choice := 1 if fix == "frame" else 0
 				if int(quick_part_choices[fix]) == choice:
@@ -21263,14 +21282,16 @@ func _fill_machine_hub() -> void:
 					quick_part_choices[fix] = choice
 					_fill_workshop()
 				)
-				studio_intro.add_child(fix_button)
+				workshop_controls.add_child(fix_button)
 
 		var edit_cost := career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 		var edit_kit := _button("Build & arrange parts · %d coins" % edit_cost)
+		edit_kit.visible = quick_kit_options
 		edit_kit.disabled = career.coins < edit_cost or bool(preview_profile.overloaded) or not bool(preview_profile.stable)
 		edit_kit.tooltip_text = "Assemble this kit, then move, change or add parts before testing."
 		edit_kit.pressed.connect(_purchase_rover_kit.bind(true))
 		workshop_controls.add_child(edit_kit)
+		workshop_controls.add_child(_catalog_label("After building, review the parts and work program before testing."))
 		var options := _button("Hide extra settings" if quick_kit_options else "Paint & routine")
 		options.pressed.connect(func() -> void:
 			quick_kit_options = not quick_kit_options
@@ -21945,7 +21966,7 @@ func _fill_quick_builder() -> void:
 		title.text = "4 / 4 · Add a farm tool"
 	title.add_theme_font_size_override("font_size",22)
 	title.add_theme_color_override("font_color",Color("#203829"))
-	var step_parent: Container = studio_intro if is_instance_valid(studio_intro) and studio_intro.visible else workshop_controls
+	var step_parent: Container = workshop_controls if is_instance_valid(workshop_controls) and workshop_controls.visible else workshop_controls
 	var heading := HBoxContainer.new()
 	step_parent.add_child(heading)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
