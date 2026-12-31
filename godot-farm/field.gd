@@ -271,6 +271,7 @@ var plot_seed_inline_index := -1
 var building_manage_button: Button
 var layout_redo_button: Button
 var layout_library_button: Button
+var quick_move_undo: Dictionary = {}
 var yard_palette: HBoxContainer
 var yard_palette_strip: HBoxContainer
 var yard_palette_prev: Button
@@ -3010,7 +3011,12 @@ func _create_hud() -> void:
 	buttons.add_child(building_manage_button)
 	layout_redo_button = _button("Redo")
 	layout_redo_button.tooltip_text = "Redo the last undone move · Ctrl+Y / right shoulder"
-	layout_redo_button.pressed.connect(_redo_layout_move)
+	layout_redo_button.pressed.connect(func() -> void:
+		if layout_editing:
+			_redo_layout_move()
+		else:
+			_undo_quick_move()
+	)
 	layout_redo_button.hide()
 	buttons.add_child(layout_redo_button)
 	layout_library_button = _button("Layouts")
@@ -3333,12 +3339,37 @@ func _rotate_layout_building(slot: int) -> void:
 		_update_hud(note)
 
 func _finish_layout_drag() -> void:
-	if not layout_editing or not build_moving or not dragging_building or build_kind.is_empty():
+	if not build_moving or not dragging_building or build_kind.is_empty():
 		return
 	if career.yard_position_valid(build_position,build_rotation,build_source_slot) and not build_confirm.disabled:
 		_confirm_placement(false)
 	else:
 		_end_placement("That spot is blocked. Building returned to its original position.")
+
+## A direct drag can be reversed from the selected building's action card.
+func _quick_move_undo_available() -> bool:
+	if quick_move_undo.is_empty():
+		return false
+	var slot := int(quick_move_undo.slot)
+	var index := career.slot_building(slot)
+	return index >= 0 and str(career.buildings[index].kind) == str(quick_move_undo.kind) and career.building_position(slot) == quick_move_undo.destination and int(career.buildings[index].rotation) == int(quick_move_undo.destination_rotation)
+
+func _undo_quick_move() -> void:
+	if not _quick_move_undo_available():
+		quick_move_undo.clear()
+		_update_hud()
+		return
+	var entry := quick_move_undo.duplicate()
+	if not career.yard_position_valid(entry.position,int(entry.rotation),int(entry.slot)):
+		_update_hud("The original spot is now blocked.")
+		return
+	var note: String = career.place_building(str(entry.kind),int(entry.slot),int(entry.rotation),true,int(entry.slot),[],"",entry.position)
+	if note == "Building moved.":
+		quick_move_undo.clear()
+		career.save_game()
+		_refresh("Move undone.")
+	else:
+		_update_hud(note)
 
 func _undo_layout_move() -> void:
 	_restore_layout_move(false)
@@ -7551,7 +7582,7 @@ func _process(delta: float) -> void:
 		if Time.get_ticks_msec()-touch_build_pressed_at >= 450:
 			touch_move_armed = true
 			_select_building(touch_build_slot)
-			message.text = "Drag to move this building · release to preview."
+			message.text = "Drag to move · release to place."
 	hud_fit_tick += delta
 	if hud_fit_tick >= 0.2:
 		hud_fit_tick = 0.0
@@ -8214,6 +8245,8 @@ func _update_hud(note: String = "") -> void:
 		layout_library_button.hide()
 	if is_instance_valid(layout_redo_button):
 		layout_redo_button.hide()
+		layout_redo_button.text = "Redo"
+		layout_redo_button.tooltip_text = "Redo the last undone move · Ctrl+Y / right shoulder"
 	message.autowrap_mode = TextServer.AUTOWRAP_OFF
 	message.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	message.custom_minimum_size.y = 0
@@ -8580,6 +8613,11 @@ func _update_hud(note: String = "") -> void:
 	if selected_building_slot >= 0:
 		var index := career.slot_building(selected_building_slot)
 		if index >= 0:
+			if _quick_move_undo_available() and int(quick_move_undo.slot) == selected_building_slot:
+				layout_redo_button.text = "Undo move"
+				layout_redo_button.tooltip_text = "Return this building to its previous spot"
+				layout_redo_button.disabled = false
+				layout_redo_button.show()
 			var building: Dictionary = career.buildings[index]
 			var kind := str(building.kind)
 			var current := int(building.level)
@@ -17716,7 +17754,7 @@ func _confirm_placement(repeat: bool) -> void:
 	var preferred := career.snap_yard(build_position+Vector2(2.5,0))
 	var old_position := Vector2.ZERO
 	var old_rotation := 0
-	if layout_editing and build_moving:
+	if build_moving and (layout_editing or dragging_building):
 		var index := career.slot_building(build_source_slot)
 		if index >= 0:
 			old_position = career.building_position(build_source_slot)
@@ -17727,6 +17765,9 @@ func _confirm_placement(repeat: bool) -> void:
 		return
 	if layout_editing and build_moving and note == "Building moved." and (old_position != build_position or old_rotation != build_rotation):
 		_remember_layout_move(build_source_slot,kind,old_position,old_rotation)
+	elif dragging_building and build_moving and note == "Building moved." and (old_position != build_position or old_rotation != build_rotation):
+		quick_move_undo = {"slot":build_source_slot,"kind":kind,"position":old_position,
+			"rotation":old_rotation,"destination":build_position,"destination_rotation":build_rotation}
 	if not build_moving:
 		_feedback_burst(_yard_world(build_position),"build","Queued" if note.ends_with("added to construction queue.") else "Started")
 	career.save_game()
