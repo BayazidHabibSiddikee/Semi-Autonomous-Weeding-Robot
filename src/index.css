@@ -1,5 +1,15 @@
 @import "tailwindcss";
 
+/* Keep field numbers and seed prices available on focus without covering the crops. */
+.farm-plot-number, .farm-plot-cue { visibility: hidden; }
+.farm-plot-number.is-visible,
+.farm-plot-target:focus-within .farm-plot-number,
+.farm-plot-target:focus-within .farm-plot-cue { visibility: visible; }
+@media (hover: hover) {
+  .farm-plot-target:hover .farm-plot-number,
+  .farm-plot-target:hover .farm-plot-cue { visibility: visible; }
+}
+
 @theme {
   --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;

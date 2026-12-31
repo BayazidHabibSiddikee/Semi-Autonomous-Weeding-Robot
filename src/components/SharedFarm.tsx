@@ -708,7 +708,7 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
       const mark=marked && !brush && !placement &&
         !feedback?.plots.some(p=>p.index===i) && work;
       const cost=work==='plant'?seedQuote(career,i)?.cost:undefined;
-      return <g key={i}><Interactive x={x} y={y} description={work?ft(work==='plant'?`Plant · ${cost} coins`:work==='water'?'Water':'Harvest'):undefined}
+      return <g key={i} className="farm-plot-target"><Interactive x={x} y={y} description={work?ft(work==='plant'?`Plant · ${cost} coins`:work==='water'?'Water':'Harvest'):undefined}
         label={`Plot ${i+1}: ${state}`} pressed={brush?brush.indices.includes(i):marked} onClick={()=>onPlot(i)} onFocus={()=>focusAt(x,y)}>
         <g key={state} className="farm-plot-change"><Plot state={state} selected={brush?brush.indices.includes(i):marked} crop={career.plot_crops[i]} growthLeft={career.growth_left[i]} growthTotal={seedQuote(career,i,career.plot_crops[i])?.days??1} expandable={i===career.plots.indexOf('locked')}
           expansionCost={PLOT_COSTS[i]??0} requiredLevel={level(career)<PLOT_LEVELS[i]?PLOT_LEVELS[i]:0}
@@ -718,9 +718,9 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
             <path d="M0 0 V12" stroke="#705136" strokeWidth="2"/>
             <image href={[tomatoArt,beansArt,riceArt][cropForPlot(career,i)]} x="-10" y="-14" width="20" height="20"/>
           </g>}
-        {state!=='locked' && <g pointerEvents="none"><circle cy="31" r="8" fill="#304936" stroke="#e4c875" strokeWidth="1.5"/>
+        {state!=='locked' && <g className={'farm-plot-number'+(marked || brush?' is-visible':'')} pointerEvents="none" aria-hidden="true"><circle cy="31" r="8" fill="#304936" stroke="#e4c875" strokeWidth="1.5"/>
           <text y="35" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#fff7d9">{i+1}</text></g>}
-        {!mark && work && !guiding && !brush && !placement && <g transform="translate(35 -17)" pointerEvents="none" aria-hidden="true">
+        {!mark && work && !guiding && !brush && !placement && <g className={work==='plant'?'farm-plot-cue':''} transform="translate(35 -17)" pointerEvents="none" aria-hidden="true">
           {work==='plant'?<><rect x="-13" y="-8" width="29" height="16" rx="8" fill="#edc45e" stroke="#72552d"/>
             <text x="1" y="3.5" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#493b23">{cost}</text></>:
             <><circle r="9" fill="#edc45e" stroke="#72552d"/>
