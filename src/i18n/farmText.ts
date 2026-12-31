@@ -2,6 +2,7 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Skip guide':'নির্দেশিকা এড়িয়ে যান',
   'Customize rover':'রোভার সাজান','Your rover parts':'আপনার রোভারের যন্ত্রাংশ',
   'Choose fittings':'যন্ত্রাংশ বেছে নিন',
   'Tap fittings to add or remove them. You can combine parts.':'যোগ বা বাদ দিতে যন্ত্রাংশে চাপ দিন। একাধিক অংশ একসঙ্গে ব্যবহার করতে পারেন।',

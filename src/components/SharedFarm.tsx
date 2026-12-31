@@ -1221,7 +1221,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     }
   }
   const guideVisible=guide<GUIDE_STEPS.length && !c.lesson_hidden;
-  const guidePrimary=guideVisible && !manualPlot && (!!guideAction || guide===6 || guide===7);
+  // The first harvest teaches the controls. After expansion, building and
+  // robotics are player choices and must not take over the farm action bar.
+  const guidePrimary=guideVisible && guide<6 && !manualPlot && !!guideAction;
   const guidePlot=guidePrimary && guideAction && 'index' in guideAction && typeof guideAction.index==='number'
     ? guideAction.index : guidePrimary && guideAction?.type==='day' ? guideWatered : -1;
   const mapSelected=guidePlot>=0?guidePlot:selected;
@@ -1479,7 +1481,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <span className="hidden sm:inline">{ft('Menu')}</span>
         </button>
       </header>
-      {careerGoal && !guideVisible && !sheet && !placement && !brush && !buildPoint && buildingSlot===null && !levelReveal &&
+      {careerGoal && (!guideVisible || guide>=6) && !sheet && !placement && !brush && !buildPoint && buildingSlot===null && !levelReveal &&
         <section className="flex items-center gap-2 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829]" aria-label={ft('Career goal')}>
           <div className="min-w-0 flex-1">
             <p className="text-xs font-bold text-[#536444]">{ft('Next goal')} · {careerGoal.index+1}/{CAREER_STEPS.length}</p>
@@ -1516,7 +1518,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button className={button} onClick={()=>resolve(false)}>Keep 3D save</button></div>
       </section>}
       {!save.available && <p role="alert" className={panel}>Browser storage is unavailable. Enable it to save and play.</p>}
-      {guideVisible && !guidePrimary && !buildPoint && <section className="flex items-center gap-3 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-3 text-[#203829]" aria-label="Farm guide">
+      {guideVisible && guide<6 && !guidePrimary && !buildPoint && <section className="flex items-center gap-3 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-3 text-[#203829]" aria-label="Farm guide">
         <div className="min-w-0 flex-1"><button className="text-left text-xs font-bold text-[#536444] underline" onClick={()=>setSheet('guide')}>{ft(`Farm guide · ${guide+1}/${GUIDE_STEPS.length}`)}</button>
           {!guidePrimary && <p className="font-black leading-tight">{ft(guideTitle??'')}</p>}</div>
         {!guidePrimary && <button className={primary} disabled={save.conflict || !save.available} onClick={()=>{
@@ -2058,7 +2060,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             <p className="text-xs font-bold text-[#536444]">{ft('First harvest')} · {guide+1}/5
               {guidePlot>=0 && <> · {ft('Plot')} {guidePlot+1}</>}</p>
             <button type="button" className="min-h-9 text-xs font-bold text-[#536444] underline"
-              onClick={()=>setSheet('guide')}>{ft('Farm guide')}</button>
+              disabled={save.conflict || !save.available}
+              onClick={()=>act({type:'guideVisibility',hidden:true})}>{ft('Skip guide')}</button>
           </div>
           <div className="flex gap-1" aria-hidden="true">{Array.from({length:5},(_,i)=><span key={i}
             className={'h-1 flex-1 rounded-full '+(i<=guide?'bg-[#bd9340]':'bg-[#d2d8ba]')}/>)}</div>
