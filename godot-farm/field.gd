@@ -5400,6 +5400,7 @@ func _save_blend_design() -> void:
 ## The everyday product bench keeps the jar, ingredients and make action together.
 ## Detailed controls remain available from the header.
 func _fill_simple_product() -> void:
+	var units := _blend_draft_units()
 	var bench: Container = overlay_body
 	if portrait:
 		# Keep the named jar and live sale estimate visible while ingredients
@@ -5417,6 +5418,7 @@ func _fill_simple_product() -> void:
 	title.add_theme_font_size_override("font_size",22)
 	header.add_child(title)
 	var new_mix := _button("New mix")
+	new_mix.visible = units > 0
 	_compact_button(new_mix)
 	new_mix.tooltip_text = "Start your own recipe without spending crops or coins"
 	new_mix.pressed.connect(_start_custom_mix)
@@ -5473,7 +5475,13 @@ func _fill_simple_product() -> void:
 			if is_instance_valid(action):
 				action.disabled = value.strip_edges().is_empty()
 	)
-	info.add_child(product_title)
+	if units > 0:
+		info.add_child(product_title)
+	else:
+		var empty_title := _catalog_label("Your new product")
+		empty_title.add_theme_font_size_override("font_size",20)
+		info.add_child(empty_title)
+		info.add_child(_catalog_label("Add crops to fill the jar."))
 	var portions: Array[String] = []
 	for crop in range(Career.CROP_NAMES.size()):
 		if int(blend_draft_mix[crop]) > 0:
@@ -5494,10 +5502,12 @@ func _fill_simple_product() -> void:
 		info.add_child(value)
 	# The bench opens with an editable mix. Recipes can be loaded from the
 	# header; New mix clears the draft without spending anything.
-	if _blend_draft_units() == 0:
-		overlay_body.add_child(_catalog_label("1. Add at least 2 crates · 2. Name your product · 3. Make it"))
+	if units == 0:
+		overlay_body.add_child(_catalog_label("Choose crops · tap + to add a crate"))
+	elif units == 1:
+		overlay_body.add_child(_catalog_label("Add one more crate to make a product."))
 	else:
-		overlay_body.add_child(_catalog_label("Mix your crops · tap + or − to change the recipe."))
+		overlay_body.add_child(_catalog_label("Adjust the mix or name your product above."))
 	_add_blend_cards()
 	_add_blend_buyer_shortcut()
 	if _blend_draft_units() >= 2 and _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty():
@@ -5505,6 +5515,7 @@ func _fill_simple_product() -> void:
 	var options := HBoxContainer.new()
 	overlay_body.add_child(options)
 	var finish := _button("Hide options" if blend_quick_finish_open else "Finish & options")
+	options.visible = units >= 2
 	finish.tooltip_text = "Change the name, packaging, processing and batch count"
 	finish.pressed.connect(func() -> void:
 		blend_quick_finish_open = not blend_quick_finish_open
@@ -5523,7 +5534,7 @@ func _fill_simple_product() -> void:
 			save.text = "Update recipe" if _saved_blend_index(value) >= 0 else "Save recipe"
 			save.disabled = value.strip_edges().is_empty() or product_quote.is_empty()
 		)
-	if blend_quick_finish_open:
+	if blend_quick_finish_open and units >= 2:
 		_add_quick_blend_finish()
 		var advanced := _button("More settings")
 		advanced.pressed.connect(func() -> void:
@@ -5534,7 +5545,7 @@ func _fill_simple_product() -> void:
 		)
 		overlay_body.add_child(advanced)
 	var quote: Dictionary = _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process)
-	if blend_quick_finish_open:
+	if blend_quick_finish_open and units >= 2:
 		_add_product_market_preview(quote)
 	if not is_instance_valid(blend_footer):
 		return
@@ -5567,7 +5578,7 @@ func _fill_simple_product() -> void:
 			_fill_blend_workshop()
 		)
 	elif quote.is_empty():
-		blend_footer.add_child(_catalog_label("Add two crates, then choose a valid processing method."))
+		make.text = "Add %d crate%s" % [2-units,"" if units == 1 else "s"] if units < 2 else "Choose processing"
 		make.disabled = true
 	elif not bool(quote.get("available",false)):
 		blend_footer.add_child(_catalog_label("This recipe needs more harvest. Reserved delivery crops are excluded."))
@@ -8798,6 +8809,12 @@ func _update_hud(note: String = "") -> void:
 			# Keep the main task and Options on the farm. Workshop batches and
 			# repeat recipes remain one tap away; fittings live in Options.
 			if not pending and current > 0 and kind == "workshop" and building_design_button.text != "Fittings" and not action.text.begins_with("Customize"):
+				building_design_button.show()
+			# Keep the building's design one tap away while its main action
+			# handles work or an upgrade. The editor owns all part changes.
+			if not pending and current > 0 and kind != "workshop" and not action.text.begins_with("Customize"):
+				building_design_button.text = "Design"
+				building_design_button.tooltip_text = "Change this building's fittings, name and finish"
 				building_design_button.show()
 			if not pending and current > 0 and current < 3 and career.level() >= current+2 and not building_primary_upgrade:
 				var cost := career.upgrade_cost(kind,selected_building_slot)
