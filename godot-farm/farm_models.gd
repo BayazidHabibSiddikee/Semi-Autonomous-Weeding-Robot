@@ -451,6 +451,46 @@ static func rice_mesh(ripe: bool) -> ArrayMesh:
 		result.surface_set_material(1,material(crop_color("rice_grain","#ad8b3d"),0.88))
 	return result
 
+## A shared trellis for climbing crops. End posts, diagonal braces and thin
+## tension wires are baked once and instanced across the field.
+static func trellis_mesh() -> ArrayMesh:
+	var result := ArrayMesh.new()
+	var wood := SurfaceTool.new()
+	wood.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var wire := SurfaceTool.new()
+	wire.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for row in range(3):
+		var z := -0.82+float(row)*0.82+0.10
+		for side in [-1.0,1.0]:
+			var x: float = side*1.15
+			_segment(wood,Vector3(x,0.02,z),Vector3(x,0.92,z),0.025)
+			_segment(wood,Vector3(x,0.51,z),Vector3(x-side*0.28,0.09,z),0.018)
+		for height in [0.49,0.78]:
+			_segment(wire,Vector3(-1.15,height,z),Vector3(1.15,height,z),0.008)
+	wood.commit(result)
+	result.surface_set_material(0,surface(material(Color("#b99a70"),0.94),"timber-albedo.png","wood-normal.png",0.4))
+	wire.commit(result)
+	result.surface_set_material(1,material(Color("#897b59"),0.92))
+	return result
+
+## Drip tubing and emitters appear once an irrigation station is installed.
+static func drip_line_mesh() -> ArrayMesh:
+	var result := ArrayMesh.new()
+	var tubing := SurfaceTool.new()
+	tubing.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var emitters := SurfaceTool.new()
+	emitters.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for row in range(3):
+		var z := -0.82+float(row)*0.82+0.12
+		_segment(tubing,Vector3(-1.18,0.15,z),Vector3(1.18,0.15,z),0.024)
+		for x in [-0.79,0.0,0.79]:
+			_segment(emitters,Vector3(x-0.035,0.155,z),Vector3(x+0.035,0.155,z),0.033)
+	tubing.commit(result)
+	result.surface_set_material(0,material(Color("#363b35"),0.83))
+	emitters.commit(result)
+	result.surface_set_material(1,material(Color("#b88642"),0.77))
+	return result
+
 static func box(parent: Node3D, size: Vector3, at: Vector3, mat: Material) -> MeshInstance3D:
 	var mesh := BoxMesh.new()
 	mesh.size = size

@@ -227,6 +227,8 @@ var plot_caption_value := ""
 var plot_base_mesh: BoxMesh
 var field_timber: BoxMesh
 var field_fastener: BoxMesh
+var field_trellis: ArrayMesh
+var field_drip_line: ArrayMesh
 var plot_group_mode := false
 var plot_group: Array[int] = []
 var group_paint_touch := -1
@@ -861,6 +863,8 @@ func _ready() -> void:
 		bank_meshes.append(Models.field_bank(variant))
 	soil_aggregate = _aggregate_mesh(Color("#71513a"))
 	mulch_detail = Models.mulch_mesh()
+	field_trellis = Models.trellis_mesh()
+	field_drip_line = Models.drip_line_mesh()
 	pale_aggregate = _aggregate_mesh(Color("#a18a69"))
 	crop_small = Models.crop_mesh(false)
 	crop_ripe = Models.crop_mesh(true)
@@ -2195,6 +2199,8 @@ func _draw_plots() -> void:
 	var field_boards: Array[Transform3D] = []
 	var field_caps: Array[Transform3D] = []
 	var wet_channels: Array[Transform3D] = []
+	var trellises: Array[Transform3D] = []
+	var drip_lines: Array[Transform3D] = []
 	var scatter := RandomNumberGenerator.new()
 	scatter.seed = 704
 	for i in range(_visible_plot_count()):
@@ -2221,6 +2227,8 @@ func _draw_plots() -> void:
 				Models.box(plots_root,Vector3(0.065,0.57,0.065),flag_at+Vector3.UP*0.23,lock_mat)
 				Models.box(plots_root,Vector3(0.28,0.16,0.035),flag_at+Vector3(0.15,0.47,0),border)
 		else:
+			if career.building_level("irrigation") >= 1:
+				drip_lines.append(Transform3D(Basis.IDENTITY,at))
 			# Batch the timber edging and corner caps across owned beds.
 			for side in [-1,1]:
 				field_boards.append(Transform3D(Basis.from_scale(Vector3(2.72,0.105,0.075)),at+Vector3(0,0.012,side*1.30)))
@@ -2252,6 +2260,8 @@ func _draw_plots() -> void:
 				else:
 					clods.append(detail)
 			if state in ["planted","watered","ripe"]:
+				if int(career.plot_crops[i]) in [0,1]:
+					trellises.append(Transform3D(Basis.IDENTITY,at))
 				# Residue lies on the soil between plants. Keep its random stream
 				# separate so adding detail never rearranges the rest of the field.
 				var residue_rng := RandomNumberGenerator.new()
@@ -2341,6 +2351,10 @@ func _draw_plots() -> void:
 		_instances(pale_aggregate,stones,plots_root)
 	if not wet_channels.is_empty():
 		_instances(wet_furrow,wet_channels,plots_root,false)
+	if not trellises.is_empty():
+		_instances(field_trellis,trellises,plots_root,false)
+	if not drip_lines.is_empty():
+		_instances(field_drip_line,drip_lines,plots_root,false)
 	if not field_boards.is_empty():
 		if field_timber == null:
 			field_timber = BoxMesh.new()
