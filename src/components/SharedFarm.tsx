@@ -2145,7 +2145,14 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         else if(destination==='build') {
           setBuildingSlot(null);
           setEditingPlan(null);
-          setSheet('build');
+          const spot=nearestYard(view.buildings,Number(c.yard_expansions??0)>0,0,-1,undefined,c.yard_decor);
+          if(!spot || view.buildings.length>=4+2*Number(c.yard_expansions??0)) {
+            setSheet('build');
+          } else {
+            setYardQuickKind(null);setYardQuickParts({});setYardCatalogOpen(true);
+            setBuildPoint(spot);setSheet(null);
+            window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));
+          }
         }
         else if(destination==='market') setSheet('market');
         else openStudio();
