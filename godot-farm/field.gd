@@ -20712,6 +20712,21 @@ func _add_part_choices(category: String) -> void:
 			impact.add_theme_font_size_override("font_size",13)
 			card.add_child(impact)
 
+## Revisit a completed stage directly from the guided build strip.
+func _edit_guided_stage(category: String) -> void:
+	for index in range(career.assembly.size()):
+		if career.assembly[index].category != category:
+			continue
+		quick_remove_index = index
+		quick_customizing = true
+		quick_swap_mode = true
+		quick_remove_mode = false
+		quick_move_mode = false
+		swap_preview_index = -1
+		swap_preview_choice = -1
+		_fill_workshop()
+		return
+
 func _fill_quick_builder() -> void:
 	guide_status.hide()
 	if quick_extra_tools:
@@ -20764,23 +20779,28 @@ func _fill_quick_builder() -> void:
 	var step_index := 4 if finished else ["frame","drive","sensor","tool"].find(category)
 	var step_names := ["Frame","Wheels","Sensor","Tool"]
 	for i in range(4):
-		var chip := PanelContainer.new()
+		var stage: String = ["frame","drive","sensor","tool"][i]
+		var fitted := false
+		for part in career.assembly:
+			if part.category == stage:
+				fitted = true
+				break
+		var chip := _button(("✓ " if fitted else "") + step_names[i])
 		chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var chip_style := _style(Color("#c5ddad") if i < step_index else (Color("#edc45e") if i == step_index else Color("#e1e5d2")),8)
+		chip.add_theme_font_size_override("font_size",13 if portrait else 16)
+		var chip_style := _style(Color("#c5ddad") if fitted else (Color("#edc45e") if i == step_index else Color("#e1e5d2")),8)
 		chip_style.content_margin_left = 3
 		chip_style.content_margin_right = 3
 		chip_style.content_margin_top = 4
 		chip_style.content_margin_bottom = 4
-		chip.add_theme_stylebox_override("panel",chip_style)
+		chip.add_theme_stylebox_override("normal",chip_style)
+		chip.add_theme_stylebox_override("disabled",chip_style)
+		chip.add_theme_color_override("font_disabled_color",Color("#536444"))
+		chip.disabled = not fitted
+		chip.tooltip_text = "Change fitted %s" % step_names[i] if fitted else "Complete earlier steps to add %s" % step_names[i]
+		if fitted:
+			chip.pressed.connect(_edit_guided_stage.bind(stage))
 		steps.add_child(chip)
-		var caption := Label.new()
-		caption.text = ("✓ " if i < step_index else "") + step_names[i]
-		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		caption.add_theme_font_size_override("font_size",13 if portrait else 16)
-		caption.add_theme_color_override("font_color",Color("#203829"))
-		caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		chip.add_child(caption)
 	var help := Label.new()
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.add_theme_color_override("font_color",Color("#536444"))
