@@ -58,6 +58,7 @@
     "test:farm-budget-browser": "node scripts/test-farm-budget-browser.mjs",
     "release:bundle": "python3 scripts/package-web-release.py",
     "test:village-loop": "node scripts/test-village-loop.mjs",
+    "test:fresh-farm-browser": "node scripts/test-fresh-farm-progression.mjs dist",
     "test:3d-rewards": "node scripts/test-farm-3d-rewards.mjs"
   },
   "dependencies": {
