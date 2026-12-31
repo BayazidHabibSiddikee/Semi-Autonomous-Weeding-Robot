@@ -2,6 +2,7 @@ extends Node
 ## Short, quiet action cues. Two shared players bound the cost during bulk work.
 
 const CUES := {
+	"plant_mode": preload("res://assets/sounds/plant_mode.wav"),
 	"plant": preload("res://assets/sounds/plant.wav"),
 	"water": preload("res://assets/sounds/water.wav"),
 	"harvest": preload("res://assets/sounds/harvest.wav"),

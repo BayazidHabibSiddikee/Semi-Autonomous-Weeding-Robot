@@ -207,6 +207,7 @@ var plot_quick_requested := false
 var plot_quick_batch := false
 var manual_plot_selection := false
 var plot_hold_index := -1
+var plant_brush_crop := -1
 var task_swipe_pointer := -3
 var task_swipe_start := Vector2.ZERO
 var task_swipe_last := Vector2.ZERO
@@ -7045,7 +7046,9 @@ func _complete_crop_delivery() -> void:
 	_refresh(note)
 
 func _hud_more_action() -> void:
-	if overview_active:
+	if plant_brush_crop >= 0:
+		_stop_plant_brush()
+	elif overview_active:
 		_open_farm_map_list()
 	elif rover_target_id > 0:
 		_end_rover_target()
@@ -7614,7 +7617,7 @@ func _sync_world_action_layout() -> void:
 	if not is_instance_valid(action) or not is_instance_valid(more_button) or not is_instance_valid(instruction):
 		return
 	if is_instance_valid(farm_nav_dock):
-		farm_nav_dock.visible = career.level() >= 2 and top_panel.visible and bottom_panel.visible and selected_building_slot < 0 and selected_yard_slot < 0 and not is_instance_valid(overlay) and not is_instance_valid(build_tray) and build_kind.is_empty() and not driving and not farm_working and not overview_active and not layout_editing and not plot_group_mode and not path_active and not decor_active
+		farm_nav_dock.visible = career.level() >= 2 and top_panel.visible and bottom_panel.visible and selected_building_slot < 0 and selected_yard_slot < 0 and not is_instance_valid(overlay) and not is_instance_valid(build_tray) and build_kind.is_empty() and not driving and not farm_working and not overview_active and not layout_editing and not plot_group_mode and not path_active and not decor_active and plant_brush_crop < 0
 	# Keep the menu beside the title on phones, leaving the full action row
 	# for the current task. A separate full-width menu wastes map space.
 	var parent: Node = instruction.get_parent() if portrait else button_row
@@ -8646,6 +8649,26 @@ func _update_hud(note: String = "") -> void:
 	# On phones the tools panel already has a Done button. Give the building
 	# name the space otherwise occupied by a second close control.
 	more_button.visible = not layout_editing and not (portrait and selected_building_slot >= 0 and building_tools_open)
+	if plant_brush_crop >= 0 and not driving and not farm_working and build_kind.is_empty() and not plot_group_mode and not layout_editing:
+		instruction.text = "Plant · %s" % Career.CROP_NAMES[plant_brush_crop]
+		message.text = "Tap empty beds or drag across them · %d coins per land unit." % career.seed_unit_price(plant_brush_crop)
+		message.show()
+		if is_instance_valid(farm_nav_dock):
+			farm_nav_dock.hide()
+		action.text = "Done planting"
+		action.disabled = false
+		more_button.text = "Done"
+		lesson_button.hide()
+		seeds_button.hide()
+		build_button.disabled = true
+		workshop.disabled = true
+		forecast_button.disabled = true
+		wallet_button.disabled = true
+		heading.disabled = true
+		office_button.disabled = true
+		if is_instance_valid(market_button):
+			market_button.hide()
+		return
 	if rover_target_id > 0:
 		var valid := _rover_target_valid(rover_target_plot)
 		instruction.text = "%s · Plot %d" % [["Water","Harvest","Sow"][rover_target_kind],rover_target_plot+1] if valid else "%s · Choose plot" % ["Water","Harvest","Sow"][rover_target_kind]
@@ -9475,6 +9498,9 @@ func _act(single_plot: bool = false) -> void:
 	if driving:
 		return
 	if is_instance_valid(overlay):
+		return
+	if plant_brush_crop >= 0:
+		_stop_plant_brush()
 		return
 	if not single_plot and not farm_home_action.is_empty():
 		match farm_home_action:
@@ -10918,7 +10944,7 @@ func _seed_handle_at_screen(screen: Vector2, selected_only: bool = true) -> int:
 ## Drag from a water or harvest marker to mark more tasks of the same kind.
 ## Work is committed on release; starting on open ground still pans the farm.
 func _begin_task_swipe(screen: Vector2, pointer: int) -> bool:
-	if task_swipe_pointer != -3 or camera_returning or overview_active or layout_editing or plot_group_mode or not build_kind.is_empty() or _must_sell_crops() or career.can_level_up() or career.delivery_ready():
+	if task_swipe_pointer != -3 or camera_returning or overview_active or layout_editing or plot_group_mode or not build_kind.is_empty() or (plant_brush_crop < 0 and (_must_sell_crops() or career.can_level_up() or career.delivery_ready())):
 		return false
 	if _project_tag_at_screen(screen) >= 0 or _ready_building_at_screen(screen) >= 0 or _product_badge_at_screen(screen) >= 0 or _building_task_at_screen(screen) >= 0:
 		return false
@@ -10933,7 +10959,11 @@ func _begin_task_swipe(screen: Vector2, pointer: int) -> bool:
 	var state: String = career.plots[index]
 	if state not in ["empty","planted","ripe"]:
 		return false
-	if state == "empty" and (career.level() < 2 or career.coins < career.seed_cost(index)):
+	if state == "empty":
+		var seed_price: int = career.seed_unit_price(plant_brush_crop)*career.plot_yield(index) if plant_brush_crop >= 0 else career.seed_cost(index)
+		if career.level() < 2 or career.coins < seed_price:
+			return false
+	elif plant_brush_crop >= 0:
 		return false
 	if state == "planted" and (career.next_weather() == Career.RAIN or career.building_level("irrigation") >= 2):
 		return false
@@ -10984,9 +11014,9 @@ func _move_task_swipe(screen: Vector2) -> void:
 			index = _plot_at_screen(point)
 		if index >= 0 and career.plots[index] == task_swipe_state and not index in task_swipe_indices:
 			if task_swipe_state == "empty":
-				var cost := career.seed_cost(index)
+				var cost := career.seed_unit_price(plant_brush_crop)*career.plot_yield(index) if plant_brush_crop >= 0 else career.seed_cost(index)
 				for marked in task_swipe_indices:
-					cost += career.seed_cost(marked)
+					cost += career.seed_unit_price(plant_brush_crop)*career.plot_yield(marked) if plant_brush_crop >= 0 else career.seed_cost(marked)
 				if cost > career.coins:
 					budget_limit = true
 					continue
@@ -10998,8 +11028,8 @@ func _move_task_swipe(screen: Vector2) -> void:
 		if task_swipe_state == "empty":
 			var cost := 0
 			for index in task_swipe_indices:
-				cost += career.seed_cost(index)
-			task_swipe_hint_label.text = "%d plots · %d coins\n%s" % [count,cost,"Budget limit" if budget_limit else "Release to review"]
+				cost += career.seed_unit_price(plant_brush_crop)*career.plot_yield(index) if plant_brush_crop >= 0 else career.seed_cost(index)
+			task_swipe_hint_label.text = "%d plots · %d coins\n%s" % [count,cost,"Budget limit" if budget_limit else ("Release to plant" if plant_brush_crop >= 0 else "Release to review")]
 		else:
 			task_swipe_hint_label.text = "%s %d plots\nRelease to finish" % ["Water" if task_swipe_state == "planted" else "Harvest",count]
 		task_swipe_hint.reset_size()
@@ -11025,6 +11055,9 @@ func _end_task_swipe(commit: bool) -> void:
 	task_swipe_hint = null
 	task_swipe_hint_label = null
 	if not commit or indices.is_empty() or driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
+		return
+	if plant_brush_crop >= 0 and state == "empty":
+		_brush_plant(indices)
 		return
 	if moved and state == "empty":
 		# Seed spending requires the same explicit cost review as plot selection.
@@ -11622,6 +11655,12 @@ func _paint_group_to(screen: Vector2) -> void:
 func _tap_plot(index: int) -> void:
 	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
 		return
+	if plant_brush_crop >= 0:
+		if career.plots[index] == "empty":
+			_brush_plant([index])
+		else:
+			_refresh("Choose an empty bed, or finish planting.")
+		return
 	var from_overview := overview_active
 	plot_seed_inline_index = -1
 	if from_overview:
@@ -11673,6 +11712,9 @@ func _quick_field_work(index: int, watering: bool) -> void:
 func _open_panel(title_text: String, allow_placement: bool = false) -> bool:
 	if driving or farm_working or (not build_kind.is_empty() and not allow_placement) or not pending_hint.is_empty() or is_instance_valid(overlay):
 		return false
+	if plant_brush_crop >= 0:
+		plant_brush_crop = -1
+		_update_hud()
 	if upgrade_preview_slot >= 0:
 		_clear_upgrade_preview()
 		_update_hud()
@@ -18692,6 +18734,41 @@ func _choose_inline_plot_seed(crop: int) -> void:
 	career.save_game()
 	_refresh("Plot %d · %s seeds selected." % [selected+1,Career.CROP_NAMES[crop]])
 
+## Planting mode is explicitly selected in the seed picker. Each bed shows
+## its price on the map; a drag plants only the beds within the coin budget.
+func _start_plant_brush(crop: int) -> void:
+	if career.group_seed_quote([],crop).is_empty():
+		return
+	_close_workshop()
+	_clear_yard_selection()
+	manual_plot_selection = false
+	plant_brush_crop = crop
+	farm_sounds.play_cue("plant_mode")
+	_refresh()
+
+func _stop_plant_brush() -> void:
+	plant_brush_crop = -1
+	_refresh("Planting mode closed.")
+
+func _brush_plant(indices: Array) -> void:
+	var quote := career.group_seed_quote(indices,plant_brush_crop)
+	if quote.is_empty():
+		return
+	var previous: Array = career.plots.duplicate()
+	var coins_before: int = career.coins
+	var crates_before: int = career.crates
+	var count := 0
+	for index in quote.beds:
+		var cost: int = career.seed_unit_price(plant_brush_crop)*career.plot_yield(index)
+		if cost > career.coins:
+			break
+		if career.set_plot_seed(index,plant_brush_crop):
+			career.plant(index)
+			count += 1
+	career.save_game()
+	_refresh("Planted %d beds." % count if count > 0 else "Not enough coins for this crop.")
+	_show_changes(previous,coins_before,crates_before)
+
 func _open_seed_picker(prefer_plot: bool = true) -> void:
 	if plot_group_mode:
 		_open_group_seed_picker()
@@ -18781,6 +18858,11 @@ func _open_seed_picker(prefer_plot: bool = true) -> void:
 				_refresh("Plot %d set to %s." % [selected+1,Career.CROP_NAMES[crop]] if for_plot else "Farm seeds set to %s." % Career.CROP_NAMES[crop])
 		)
 		card.add_child(choose)
+		if career.level() >= 2 and career.level() >= int(rule.level):
+			var brush := _button("Plant on map")
+			brush.tooltip_text = "Tap or drag across empty beds · %d coins per land unit" % career.seed_unit_price(crop)
+			brush.pressed.connect(_start_plant_brush.bind(crop))
+			card.add_child(brush)
 		if first_choice == null and not choose.disabled:
 			first_choice = choose
 	if first_choice != null:

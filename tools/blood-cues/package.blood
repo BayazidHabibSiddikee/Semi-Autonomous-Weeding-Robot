@@ -1,0 +1,4 @@
+Package {
+    name: "farm_cues"
+    entry: "farm_cues.main"
+}
