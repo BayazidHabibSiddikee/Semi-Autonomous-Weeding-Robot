@@ -326,6 +326,8 @@ var single_plot_button: Button
 var tend_shortcut := false
 var farm_home_action := ""
 var farm_home_goal_id := ""
+var home_goal_action := ""
+var home_goal_id := ""
 const LESSON_TITLES := ["Plant your first crop","Water the crop","Advance the day","Harvest the crop","Sell your crates","Expand your farm","Build a workshop","Make a product","Sell your product"]
 const LESSON_HELP := [
 	"Tap Plant Tomato to prepare your first plot.",
@@ -2851,7 +2853,9 @@ func _create_hud() -> void:
 	lesson_button.add_theme_font_size_override("font_size",15)
 	lesson_button.add_theme_stylebox_override("normal",_style(Color("#dce7c7"),10))
 	lesson_button.pressed.connect(func() -> void:
-		if lesson_button.text.begins_with("Next ·"):
+		if not home_goal_action.is_empty():
+			_run_home_goal()
+		elif lesson_button.text.begins_with("Next ·"):
 			_open_goals()
 		elif career.can_level_up() and selected_yard_slot < 0 and selected_building_slot < 0:
 			_level_up()
@@ -8217,6 +8221,8 @@ func _update_hud(note: String = "") -> void:
 	message.custom_minimum_size.y = 0
 	farm_home_action = ""
 	farm_home_goal_id = ""
+	home_goal_action = ""
+	home_goal_id = ""
 	action.tooltip_text = "Work selected plot · E / controller A"
 	if is_instance_valid(land_expand_button):
 		land_expand_button.hide()
@@ -8787,6 +8793,51 @@ func _update_hud(note: String = "") -> void:
 
 ## Keep the farm visible between selections. Buildings and plots can still be
 ## tapped directly; this card offers one farm-wide action.
+## Keep career progress available alongside routine work.
+func _offer_home_goal(rank: int, needs_workshop: bool) -> void:
+	if career.can_level_up():
+		home_goal_action = "level"
+		lesson_button.text = "Level up"
+		lesson_button.tooltip_text = "Unlock farm level %d" % (rank+1)
+	elif rank < Career.LEVEL_SALES.size() and career.sales >= int(Career.LEVEL_SALES[rank]) and not career.next_level_project().is_empty():
+		var goal := _level_project_goal(str(career.next_level_project().id))
+		home_goal_action = "goal"
+		home_goal_id = str(goal.action)
+		lesson_button.text = "Goal"
+		lesson_button.tooltip_text = str(goal.detail)
+	elif career.career_milestone_ready():
+		home_goal_action = "claim"
+		lesson_button.text = "Reward"
+		lesson_button.tooltip_text = str(career.career_milestone().title)
+	elif needs_workshop and career.coins >= int(Career.BUILDINGS.workshop.cost):
+		home_goal_action = "workshop"
+		lesson_button.text = "Workshop"
+		lesson_button.tooltip_text = "Place a workshop to make products"
+	elif _offer_first_blend():
+		home_goal_action = "product"
+		lesson_button.text = "Product"
+		lesson_button.tooltip_text = "Make your first crop product"
+	elif _product_hud_action() == "batches":
+		var offer := _home_product_offer()
+		if not offer.is_empty():
+			home_goal_action = "sell"
+			lesson_button.text = "Products"
+			lesson_button.tooltip_text = str(offer.title)
+	if not home_goal_action.is_empty():
+		lesson_button.show()
+
+func _run_home_goal() -> void:
+	match home_goal_action:
+		"level": _level_up()
+		"goal": _go_to_farm_goal(home_goal_id)
+		"claim":
+			var note := career.claim_career_milestone()
+			career.save_game()
+			_refresh(note)
+		"workshop": _open_first_workshop()
+		"product": _open_blend_workshop()
+		"sell": _sell_home_products()
+
 func _update_farm_home() -> void:
 	var plots := career.open_plots()
 	instruction.text = "%d %s" % [plots,"plot" if plots == 1 else "plots"]
@@ -8821,7 +8872,18 @@ func _update_farm_home() -> void:
 	var work := int(shift.harvest)+int(shift.water)+int(shift.seeds.size())
 	var detail := ""
 	var needs_workshop := not career.has_building("workshop") and not _building_in_progress("workshop")
-	if career.can_level_up():
+	if work > 0:
+		farm_home_action = "tend"
+		action.text = "Tend farm · %d seed coins" % int(shift.cost) if int(shift.cost) > 0 else "Tend farm"
+		detail = "Harvest %d · Water %d · Plant %d" % [shift.harvest,shift.water,shift.seeds.size()]
+		_offer_home_goal(rank,needs_workshop)
+		if not shift.seeds.is_empty() and int(shift.harvest)+int(shift.water) > 0:
+			var existing := career.tend_plan(false)
+			single_plot_button.text = "Skip empty · %d" % int(existing.cost) if int(existing.cost) > 0 else "Skip empty plots"
+			single_plot_button.tooltip_text = "Harvest %d and water %d. Skip new planting; automatic replanting still applies. Cost: %d coins." % [existing.harvest,existing.water,existing.cost]
+			single_plot_button.show()
+			single_plot_button.disabled = false
+	elif career.can_level_up():
 		farm_home_action = "level"
 		action.text = "Level up · Lv %d" % (rank+1)
 		detail = "Your sales and farm goals are complete. Unlock the next level."
@@ -8863,16 +8925,6 @@ func _update_farm_home() -> void:
 			farm_home_action = "sell_products"
 			action.text = str(offer.title)
 			detail = "Deliver the matching buyer order for its bonus." if bool(offer.buyer) else "Sell all finished products after tax and debt. Pending batches stay in production."
-	elif work > 0:
-		farm_home_action = "tend"
-		action.text = "Tend farm · %d seed coins" % int(shift.cost) if int(shift.cost) > 0 else "Tend farm"
-		detail = "Harvest %d · Water %d · Plant %d" % [shift.harvest,shift.water,shift.seeds.size()]
-		if not shift.seeds.is_empty() and int(shift.harvest)+int(shift.water) > 0:
-			var existing := career.tend_plan(false)
-			single_plot_button.text = "Skip empty · %d" % int(existing.cost) if int(existing.cost) > 0 else "Skip empty plots"
-			single_plot_button.tooltip_text = "Harvest %d and water %d. Skip new planting; automatic replanting still applies. Cost: %d coins." % [existing.harvest,existing.water,existing.cost]
-			single_plot_button.show()
-			single_plot_button.disabled = false
 	elif _product_hud_action() == "make":
 		var repeat := _home_repeat_offer()
 		if not repeat.is_empty():
