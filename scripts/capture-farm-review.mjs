@@ -45,9 +45,11 @@ try {
   if(!await evaluate("!!document.querySelector(\"nav[aria-label='Farm actions']\")")) throw new Error('Farm actions did not render.');
   const reports=[];
   let cropReloadPassed=false;
-  for(const device of [{name:'desktop',width:1440,height:1000,mobile:false},{name:'mobile',width:390,height:844,mobile:true}]) {
+  for(const device of [{name:'desktop',width:1440,height:1000,mobile:false},
+    {name:'mobile-portrait',width:390,height:844,mobile:true},
+    {name:'mobile-landscape',width:844,height:390,mobile:true}]) {
     await send('Emulation.setDeviceMetricsOverride',{width:device.width,height:device.height,deviceScaleFactor:1,mobile:device.mobile});
-    if(device.name==='mobile') {
+    if(device.name==='mobile-portrait') {
       await send('Network.enable'); await send('Network.setBypassServiceWorker',{bypass:true});
       await send('Network.clearBrowserCache'); await send('Page.reload');
       for(let i=0;i<100;i++){if(await evaluate("!!document.querySelector(\"nav[aria-label='Farm actions']\")"))break;await delay(100);}
@@ -74,7 +76,7 @@ try {
       await delay(250);
       const visible=await evaluate(`document.body.innerText.includes(${JSON.stringify(expected)})`);
       if(!visible) throw new Error(`${device.name}: ${label} did not open ${expected}.`);
-      if(label==='Build' && device.name==='mobile' && !await evaluate("document.body.innerText.includes('Buildings unlock at level 2.')"))
+      if(label==='Build' && device.name==='mobile-portrait' && !await evaluate("document.body.innerText.includes('Buildings unlock at level 2.')"))
         throw new Error('Level 1 build view does not explain its building unlock.');
       await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true}).then(r=>writeFile(join(output,`${device.name}-${file}.png`),Buffer.from(r.data,'base64')));
       await evaluate("document.querySelector('[data-gamepad-back]')?.click() || document.querySelector('dialog[open] button')?.click() || document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
