@@ -411,7 +411,8 @@ var pinch_active := false
 var bottom_panel: PanelContainer
 var button_row: HBoxContainer
 var hud_top_row: HBoxContainer
-var farm_nav_row: HBoxContainer
+var farm_nav_row: VBoxContainer
+var farm_nav_dock: PanelContainer
 var action_column: VBoxContainer
 var hud_details_button: Button
 var hud_details_open := false
@@ -3058,12 +3059,29 @@ func _create_hud() -> void:
 	_compact_button(more_button)
 	more_button.pressed.connect(_hud_more_action)
 	buttons.add_child(more_button)
-	# On phones, keep construction and creation beside the farm action.
-	# On wider screens the same controls live in the header.
-	farm_nav_row = HBoxContainer.new()
-	farm_nav_row.add_theme_constant_override("separation",8)
+	# A persistent game dock keeps building and creation separate from the
+	# resource bar and the contextual action card.
+	farm_nav_dock = PanelContainer.new()
+	var dock_style := _style(Color("#243c30"),16)
+	dock_style.content_margin_left = 5
+	dock_style.content_margin_right = 5
+	dock_style.content_margin_top = 5
+	dock_style.content_margin_bottom = 5
+	farm_nav_dock.add_theme_stylebox_override("panel",dock_style)
+	farm_nav_dock.anchor_left = 1.0
+	farm_nav_dock.anchor_right = 1.0
+	farm_nav_dock.anchor_top = 0.5
+	farm_nav_dock.anchor_bottom = 0.5
+	farm_nav_dock.offset_left = -134
+	farm_nav_dock.offset_right = -12
+	farm_nav_dock.offset_top = -62
+	farm_nav_dock.offset_bottom = 62
+	farm_nav_dock.hide()
+	hud.add_child(farm_nav_dock)
+	farm_nav_row = VBoxContainer.new()
+	farm_nav_row.add_theme_constant_override("separation",6)
 	farm_nav_row.hide()
-	column.add_child(farm_nav_row)
+	farm_nav_dock.add_child(farm_nav_row)
 	_create_project_notice()
 	_create_level_notice()
 
@@ -7047,8 +7065,8 @@ func _apply_layout() -> void:
 		window.content_scale_size = scale_size
 	# Leave the farm visible beside the HUD on larger screens.
 	top_panel.anchor_right = 1.0 if portrait else 0.0
-	top_panel.offset_right = -14 if portrait else 560
-	# Leave room for the wallet, Build and Studio on narrow screens.
+	top_panel.offset_right = -14 if portrait else 405
+	# The header holds farm resources; construction lives in the dock.
 	heading.add_theme_font_size_override("font_size",17 if portrait else 21)
 	for state in ["normal","hover","pressed","focus","disabled"]:
 		var heading_box := heading.get_theme_stylebox(state).duplicate() as StyleBox
@@ -7056,7 +7074,7 @@ func _apply_layout() -> void:
 		heading_box.content_margin_right = 3 if portrait else 8
 		heading.add_theme_stylebox_override(state,heading_box)
 	level_progress.anchor_right = 1.0 if portrait else 0.0
-	level_progress.offset_right = -20 if portrait else 546
+	level_progress.offset_right = -20 if portrait else 391
 	bottom_panel.anchor_right = 1.0 if portrait else 0.0
 	bottom_panel.offset_right = -14 if portrait else 540
 	# Frame the playable plots more tightly on phones. The yard and outer
@@ -7076,13 +7094,19 @@ func _apply_layout() -> void:
 			action_column.move_child(action,button_row.get_index())
 		else:
 			button_row.move_child(action,0)
-	var nav_parent: Node = farm_nav_row if portrait else hud_top_row
+	var nav_parent: Node = farm_nav_row
 	for destination in [build_button,workshop]:
 		if destination.get_parent() != nav_parent:
 			destination.reparent(nav_parent)
-		destination.size_flags_horizontal = Control.SIZE_EXPAND_FILL if portrait else Control.SIZE_SHRINK_BEGIN
-		destination.custom_minimum_size.y = 50 if portrait else 0
-	farm_nav_row.visible = portrait and career.level() >= 2
+		destination.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		destination.custom_minimum_size.y = 48
+		destination.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		destination.add_theme_constant_override("icon_max_width",20 if portrait else 24)
+		destination.add_theme_font_size_override("font_size",15 if portrait else 17)
+	build_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	farm_nav_row.visible = career.level() >= 2
+	farm_nav_dock.offset_left = -112 if portrait else -134
+	farm_nav_dock.offset_right = -8 if portrait else -12
 	var more_parent: Node = instruction.get_parent() if portrait else button_row
 	if more_button.get_parent() != more_parent:
 		more_button.reparent(more_parent)
@@ -7539,21 +7563,24 @@ func _fit_farm_hud() -> void:
 func _update_hud_details() -> void:
 	if not is_instance_valid(message) or not is_instance_valid(hud_details_button):
 		return
-	var contextual := selected_yard_slot >= 0 or selected_building_slot >= 0 or layout_editing or plot_group_mode or driving or farm_working or farm_home_action in ["harvest","water","plant"] or not pending_hint.is_empty()
+	var home_action := not farm_home_action.is_empty() and selected_yard_slot < 0 and selected_building_slot < 0 and not overview_active
+	var contextual := selected_yard_slot >= 0 or selected_building_slot >= 0 or layout_editing or plot_group_mode or driving or farm_working or farm_home_action in ["harvest","water","plant","tend"] or not pending_hint.is_empty()
 	var notice := Time.get_ticks_msec() < hud_notice_until
 	var beginner := career.level() == 1 and not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
 	if is_instance_valid(reset_view_button):
-		reset_view_button.visible = overview_active or (not contextual and build_kind.is_empty() and not farm_working and not driving and not (portrait and manual_plot_selection))
+		reset_view_button.visible = overview_active or (not home_action and not contextual and build_kind.is_empty() and not farm_working and not driving and not (portrait and manual_plot_selection))
 		reset_view_button.text = "Close" if overview_active else "Map"
 		reset_view_button.tooltip_text = "Return to the previous view" if overview_active else "Show the whole farm"
 	message.visible = overview_active or hud_details_open or contextual or notice or (beginner and _lesson_matches_plot(career.plots[selected]))
-	hud_details_button.visible = not portrait and not overview_active and not contextual and not beginner
+	hud_details_button.visible = not home_action and not portrait and not overview_active and not contextual and not beginner
 	hud_details_button.text = "Less" if hud_details_open else "Info"
 
 ## Keep the primary action in the card for touch, mouse and controller users.
 func _sync_world_action_layout() -> void:
 	if not is_instance_valid(action) or not is_instance_valid(more_button) or not is_instance_valid(instruction):
 		return
+	if is_instance_valid(farm_nav_dock):
+		farm_nav_dock.visible = career.level() >= 2 and top_panel.visible and bottom_panel.visible and not is_instance_valid(overlay) and not is_instance_valid(build_tray) and build_kind.is_empty() and not driving and not farm_working and not overview_active and not layout_editing and not plot_group_mode and not path_active and not decor_active
 	# Keep the menu beside the title on phones, leaving the full action row
 	# for the current task. A separate full-width menu wastes map space.
 	var parent: Node = instruction.get_parent() if portrait else button_row
@@ -7612,7 +7639,8 @@ func _sync_world_action_layout() -> void:
 
 func _farm_world_safe_rect(viewport_size: Vector2) -> Rect2:
 	var bottom := bottom_panel.get_global_rect().position.y if is_instance_valid(bottom_panel) and bottom_panel.visible else viewport_size.y
-	return Rect2(24,100,maxf(1,viewport_size.x-48),maxf(1,bottom-112))
+	var right_margin := (120.0 if portrait else 142.0) if is_instance_valid(farm_nav_dock) and farm_nav_dock.visible else 24.0
+	return Rect2(24,100,maxf(1,viewport_size.x-24-right_margin),maxf(1,bottom-112))
 
 ## Keep world actions fully inside the playable area, including their button height.
 func _position_world_action(button: Button, screen: Vector2, viewport_size: Vector2, safe: Rect2) -> bool:
@@ -8417,22 +8445,21 @@ func _update_hud(note: String = "") -> void:
 		region_button.tooltip_text = "Farm region · %s · change prices and taxes before planting" % career.region
 	if portrait:
 		# Leave room for the region choice before the first planting.
-		var small_header := rank == 1 and not region_button.visible
+		var small_header := not region_button.visible
 		top_panel.anchor_right = 0.0 if small_header else 1.0
 		top_panel.offset_right = 245 if small_header else -14
 		level_progress.anchor_right = 0.0 if small_header else 1.0
 		level_progress.offset_right = 235 if small_header else -20
 	else:
-		# Fit the header to the controls available at the current level.
-		top_panel.offset_right = 405 if rank == 1 and not region_button.visible else 560
-		level_progress.offset_right = 391 if rank == 1 and not region_button.visible else 546
+		top_panel.offset_right = 500 if region_button.visible else 405
+		level_progress.offset_right = 486 if region_button.visible else 391
 	# Introduce the construction and studio controls after the first crop sales.
 	# Studio remains reachable from the farm menu and the guide.
 	build_button.visible = rank >= 2
 	workshop.visible = rank >= 2
-	workshop.text = "Create" if portrait else "Studio"
+	workshop.text = "Create"
 	if is_instance_valid(farm_nav_row):
-		farm_nav_row.visible = portrait and rank >= 2
+		farm_nav_row.visible = rank >= 2
 	var last_rank: int = Career.LEVEL_SALES.size()
 	if is_instance_valid(level_progress):
 		var start: int = int(Career.LEVEL_SALES[mini(rank,last_rank)-1])
@@ -9016,27 +9043,15 @@ func _update_farm_home() -> void:
 	lesson_button.hide()
 	if portrait:
 		more_button.text = "Menu"
-	# Keep the desktop level preview beside the farm action.
+	# Keep occasional tools in Manage farm; the home card stays focused on work.
 	var rank := career.level()
-	var next_land := _next_locked()
-	if not portrait and is_instance_valid(land_expand_button) and next_land >= 0 and career.sales > 0 and rank >= Career.PLOT_LEVELS[next_land]:
-		land_expand_button.text = "Expand · %d" % Career.PLOT_COSTS[next_land]
-		land_expand_button.tooltip_text = "Preview the next plot · %d coins" % Career.PLOT_COSTS[next_land]
-		land_expand_button.disabled = driving or farm_working or not build_kind.is_empty()
-		land_expand_button.show()
-	if not portrait and rank < Career.LEVEL_SALES.size():
-		var target := int(Career.LEVEL_SALES[rank])
-		var project := career.next_level_project()
-		lesson_button.text = "Next · %d/%d" % [mini(career.sales,target),target] if career.sales < target else "Next · Task"
-		lesson_button.tooltip_text = "Level %d · %d/%d sold" % [rank+1,mini(career.sales,target),target]
-		if not project.is_empty():
-			lesson_button.tooltip_text += " · " + str(project.title)
-		lesson_button.show()
+	if is_instance_valid(land_expand_button):
+		land_expand_button.hide()
 	var shift := career.tend_plan()
 	# Farm defaults are useful before tending or replanting. Individual plots
 	# can still keep their own seed choices.
 	if is_instance_valid(seeds_button):
-		seeds_button.visible = career.plots.has("empty") or (career.auto_replant and career.plots.has("ripe"))
+		seeds_button.hide()
 		seeds_button.text = "Seeds"
 		seeds_button.tooltip_text = "Choose the farm's default crop"
 		seeds_button.disabled = false
@@ -9060,14 +9075,20 @@ func _update_farm_home() -> void:
 		else:
 			farm_home_action = "plant"
 			action.text = "Plant %d plots · %d coins" % [shift.seeds.size(),int(shift.plant_cost)]
-		detail = "Ready · Harvest %d · Water %d · Plant %d" % [shift.harvest,shift.water,shift.seeds.size()]
+		var tasks: Array[String] = []
+		if int(shift.harvest) > 0:
+			tasks.append("Harvest %d" % int(shift.harvest))
+		if int(shift.water) > 0:
+			tasks.append("Water %d" % int(shift.water))
+		if not shift.seeds.is_empty():
+			tasks.append("Plant %d" % shift.seeds.size())
+		detail = " · ".join(tasks)
 		_offer_home_goal(rank,needs_workshop)
 		var kinds := int(int(shift.harvest) > 0)+int(int(shift.water) > 0)+int(not shift.seeds.is_empty())
 		if kinds > 1:
-			single_plot_button.text = "Tend all · %d" % int(shift.cost) if int(shift.cost) > 0 else "Tend all"
-			single_plot_button.tooltip_text = "Harvest %d, water %d, plant %d · %d seed coins" % [shift.harvest,shift.water,shift.seeds.size(),shift.cost]
-			single_plot_button.show()
-			single_plot_button.disabled = false
+			farm_home_action = "tend"
+			action.text = "Tend farm · %d coins" % int(shift.cost) if int(shift.cost) > 0 else "Tend farm"
+			action.tooltip_text = "Harvest %d, water %d, plant %d · %d seed coins" % [shift.harvest,shift.water,shift.seeds.size(),shift.cost]
 	elif career.can_level_up():
 		farm_home_action = "level"
 		action.text = "Level up · Lv %d" % (rank+1)
@@ -9150,16 +9171,8 @@ func _update_farm_home() -> void:
 		else:
 			farm_home_action = "build"
 			action.text = "Build"
-	# Keep the next level visible during routine work, including on phones.
-	# The progress button opens Goals; ready actions keep their own shortcut.
-	if home_goal_action.is_empty() and rank < Career.LEVEL_SALES.size() and farm_home_action not in ["level","goal","claim"]:
-		var target := int(Career.LEVEL_SALES[rank])
-		var project := career.next_level_project()
-		lesson_button.text = "Next · %d/%d" % [mini(career.sales,target),target] if career.sales < target else "Next · Task"
-		lesson_button.tooltip_text = "Level %d · %d/%d sold" % [rank+1,mini(career.sales,target),target]
-		if not project.is_empty():
-			lesson_button.tooltip_text += " · " + str(project.title)
-		lesson_button.show()
+	# Goals remain available from the farm title and menu. Only ready
+	# milestones and useful next actions need a second button here.
 	# Product work remains one tap away while the main action handles crops.
 	var product := _product_hud_action()
 	if not portrait and is_instance_valid(workshop_create_quick) and farm_home_action not in ["product","batches"] and not product.is_empty():
@@ -24603,7 +24616,7 @@ func _begin_field_command(screen: Vector2, pointer: int) -> bool:
 	return true
 
 func _field_command_plot(screen: Vector2) -> int:
-	if top_panel.get_global_rect().has_point(screen) or bottom_panel.get_global_rect().has_point(screen):
+	if top_panel.get_global_rect().has_point(screen) or bottom_panel.get_global_rect().has_point(screen) or (is_instance_valid(farm_nav_dock) and farm_nav_dock.visible and farm_nav_dock.get_global_rect().has_point(screen)):
 		return -1
 	return _plot_at_screen(screen)
 
