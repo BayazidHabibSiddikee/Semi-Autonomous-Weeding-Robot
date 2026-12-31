@@ -246,6 +246,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
                 <PartArt part={{category:'tool',choice:i,x:2,z:1}}/>
               </svg>
               {ft(job)}
+              {suggestedJob===i && <span className="text-xs font-semibold text-[#36543a]">{ft('Suggested for your farm')}</span>}
             </button>)}
         </div>
       </fieldset>
@@ -256,9 +257,9 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
             maxLength={32} value={name} onChange={e=>setName(e.target.value)}/>
         </label>
       </details>
-      <section className="grid gap-2" aria-label={ft('Your rover parts')}>
-        <h4 className="font-black">{ft('Your rover parts')}</h4>
-        <div className="grid grid-cols-2 gap-2">{CATEGORIES.map((k,index)=>{
+      <details className="rounded-xl bg-[#e0e8c8] p-2">
+        <summary className="cursor-pointer font-bold">{ft('Your rover parts')}</summary>
+        <div className="mt-2 grid grid-cols-2 gap-2">{CATEGORIES.map((k,index)=>{
           const installed=parts.filter(p=>p.category===k), spec=installed[0] && ROVER_PARTS[k][installed[0].choice];
           const complete=requiredParts(parts)[k];
           return <button key={k} type="button" className="flex min-h-16 min-w-0 items-center gap-2 rounded-xl border-2 border-[#b9c99c] bg-[#e0e8c8] p-2 text-left"
@@ -271,9 +272,10 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
               <span className="block text-xs font-bold text-[#36543a]">{ft('Change')} →</span></span>
           </button>;
         })}</div>
-        <button type="button" className="justify-self-start text-sm font-bold text-[#36543a] underline"
-          onClick={()=>setCustomizing(true)}>{ft('More part options')}</button>
-      </section>
+      </details>
+      <button type="button" className={btn+' text-left'} onClick={()=>setCustomizing(true)}>
+        {ft('Customize rover')} →
+      </button>
       {!ready && <section className="grid gap-2 rounded-xl bg-[#f4e4bb] p-3">
         <p role="status">{ft('Add a frame, wheels on both sides, a sensor and a farm tool.')}</p>
         {completeRequired(parts) && <button className={btn} onClick={()=>{const next=completeRequired(parts);if(next) setParts(next);}}>
