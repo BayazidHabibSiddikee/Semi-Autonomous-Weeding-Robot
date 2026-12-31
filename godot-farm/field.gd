@@ -735,6 +735,7 @@ var build_choice_index := 0
 var build_choice_selected := ""
 var build_fittings_open := false
 var project_tags: Dictionary = {}
+var ready_building_tags: Dictionary = {}
 var project_bars: Dictionary = {}
 var project_bar_track: QuadMesh
 var project_bar_fill: QuadMesh
@@ -3975,8 +3976,11 @@ func _queue_project_notice(slots: Array[int], celebrate: bool = false) -> void:
 func _acknowledge_project_notices(slots: Array) -> void:
 	for slot in slots:
 		career.ready_project_slots.erase(int(slot))
-	project_notice_slots.clear()
+	project_notice_slots.assign(career.ready_project_slots)
+	if not project_notice_slots.is_empty():
+		_queue_project_notice([])
 	career.save_game()
+	_draw_buildings()
 
 ## Focus a completed building so its available action is on the farm HUD.
 func _focus_completed_building(slot: int) -> void:
@@ -10781,6 +10785,11 @@ func _select_world_point(point_in_view: Vector2) -> void:
 	if project_slot >= 0:
 		_open_project_detail(project_slot)
 		return
+	var ready_slot := _ready_building_at_screen(point_in_view)
+	if ready_slot >= 0:
+		_acknowledge_project_notices([ready_slot])
+		_focus_completed_building(ready_slot)
+		return
 	var product_slot := _product_badge_at_screen(point_in_view)
 	if product_slot >= 0:
 		_collect_world_products(product_slot)
@@ -10908,7 +10917,7 @@ func _seed_handle_at_screen(screen: Vector2, selected_only: bool = true) -> int:
 func _begin_task_swipe(screen: Vector2, pointer: int) -> bool:
 	if task_swipe_pointer != -3 or camera_returning or overview_active or layout_editing or plot_group_mode or not build_kind.is_empty() or _must_sell_crops() or career.can_level_up() or career.delivery_ready():
 		return false
-	if _project_tag_at_screen(screen) >= 0 or _product_badge_at_screen(screen) >= 0 or _building_task_at_screen(screen) >= 0:
+	if _project_tag_at_screen(screen) >= 0 or _ready_building_at_screen(screen) >= 0 or _product_badge_at_screen(screen) >= 0 or _building_task_at_screen(screen) >= 0:
 		return false
 	var index := _task_badge_at_screen(screen)
 	if index < 0 and manual_plot_selection and selected_yard_slot < 0 and selected_building_slot < 0:
@@ -11067,6 +11076,22 @@ func _project_tag_at_screen(screen: Vector2) -> int:
 			best = int(slot)
 			distance = d
 	return best
+
+## Finished building labels are map controls as well as status indicators.
+func _ready_building_at_screen(screen: Vector2) -> int:
+	if not is_instance_valid(camera):
+		return -1
+	var nearest := -1
+	var distance := 36.0 if portrait else 25.0
+	for slot in ready_building_tags:
+		var tag: Label3D = ready_building_tags[slot]
+		if not is_instance_valid(tag) or not tag.is_visible_in_tree() or camera.is_position_behind(tag.global_position):
+			continue
+		var d := camera.unproject_position(tag.global_position).distance_to(screen)
+		if d < distance:
+			nearest = int(slot)
+			distance = d
+	return nearest
 
 ## The workshop queue is shared; its first completed workshop shows the badge.
 ## The front rack belongs to the first completed workshop, as in the yard model.
@@ -11865,6 +11890,7 @@ func _draw_buildings() -> void:
 	var key := JSON.stringify(career.buildings) + str(career.level()) + str(career.yard_expansions) + JSON.stringify(career.yard_paths) + str(career.yard_decor) + JSON.stringify(career.workshop_displays) + JSON.stringify(career.blend_jobs) + str(ready) + construction_stage_key
 	key += str(career.blend_request()) + str(career.debt) + career.region
 	key += str(career.plots.has("planted")) + str(career.plots.has("ripe"))
+	key += str(career.ready_project_slots)
 	key += str(make_slot)
 	if key == building_key:
 		return
@@ -11884,6 +11910,7 @@ func _draw_buildings() -> void:
 	yard_markers_root.visible = build_kind.is_empty() and not path_active and not decor_active
 	building_root.add_child(yard_markers_root)
 	project_tags.clear()
+	ready_building_tags.clear()
 	project_bars.clear()
 	if career.level() >= 2:
 		for slot in range(career.open_build_slots()):
@@ -11976,6 +12003,18 @@ func _draw_buildings() -> void:
 			_add_project_bar(int(item.slot),tag.position)
 			continue
 		_add_build_fittings(model,item)
+		if int(item.slot) in career.ready_project_slots:
+			var ready_tag := Label3D.new()
+			ready_tag.text = "Ready"
+			ready_tag.font_size = 30
+			ready_tag.pixel_size = 0.009
+			ready_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			ready_tag.modulate = Color("#ffdc77")
+			ready_tag.outline_modulate = Color("#284639")
+			ready_tag.outline_size = 8
+			ready_tag.position = model.position+Vector3.UP*3.18
+			building_root.add_child(ready_tag)
+			ready_building_tags[int(item.slot)] = ready_tag
 		# Compact type markers let players identify and select buildings on the map.
 		var kind := str(item.kind)
 		for rotor in model.find_children("FittingMotion","Node3D",true,false):
