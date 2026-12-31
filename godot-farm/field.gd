@@ -8420,10 +8420,16 @@ func _update_hud(note: String = "") -> void:
 		if not choice.is_empty():
 			yard_suggested_kind = choice
 			var spec: Dictionary = Career.BUILDINGS[choice]
-			action.text = "Build here"
-			action.tooltip_text = "Design a building and review its price on this spot"
+			var plan := _starter_build_plan(choice)
+			var cost := career.building_quote(choice,plan.modules)
+			action.text = "Place · %d coins" % cost if career.coins >= cost else "Adjust design · %d coins" % cost
+			action.tooltip_text = "Start construction at the selected spot"
 			action.disabled = busy
-			message.text = "Suggested: %s · From %d coins" % [str(spec.name),career.building_quote(choice,[])]
+			var fitting := str(Career.BUILD_MODULES[choice][plan.modules[0]].name) if not plan.modules.is_empty() else "Basic"
+			message.text = "%s · %s" % [str(spec.name),fitting]
+			building_design_button.text = "Design"
+			building_design_button.tooltip_text = "Change fittings and paint before placing"
+			building_design_button.show()
 			building_manage_button.text = "Types"
 			building_manage_button.tooltip_text = "Choose a different building type"
 			building_manage_button.visible = career.level() >= 3
@@ -8894,7 +8900,11 @@ func _act(single_plot: bool = false) -> void:
 			else:
 				message.text = "No clear space remains in the yard. Expand the yard or move a building."
 		elif not yard_suggested_kind.is_empty():
-			_open_build_hub(false,yard_suggested_kind,true)
+			var plan := _starter_build_plan(yard_suggested_kind)
+			if career.coins >= career.building_quote(yard_suggested_kind,plan.modules):
+				_place_yard_plan(plan)
+			else:
+				_preview_yard_choice(yard_suggested_kind,true)
 		else:
 			_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point())
 		return
