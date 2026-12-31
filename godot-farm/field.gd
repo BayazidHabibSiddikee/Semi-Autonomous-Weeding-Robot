@@ -20125,6 +20125,9 @@ func _fill_machine_hub() -> void:
 			"Harvest claw · collects ripe crops.",
 			"Seed hopper · plants affordable empty plots."]
 		studio_intro.add_child(_catalog_label(descriptions[quick_tool_choice]))
+		# Keep the editable kit beside the job picker so players can change
+		# hardware while watching the preview and the total price.
+		_add_kit_customization(studio_intro)
 		var preview_parts := career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 		var preview_profile := career.rover_profile(preview_parts,career.controller)
 		var condition := "Overloaded" if bool(preview_profile.overloaded) else ("Unstable" if not bool(preview_profile.stable) else "Ready to assemble")
@@ -20159,17 +20162,6 @@ func _fill_machine_hub() -> void:
 				)
 				studio_intro.add_child(fix_button)
 
-		var rover_name := LineEdit.new()
-		rover_name.placeholder_text = "Name your rover"
-		rover_name.max_length = 32
-		rover_name.text = career.design_name(career.active_design_id)
-		rover_name.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
-		rover_name.add_theme_color_override("font_color",Color("#203829"))
-		rover_name.text_changed.connect(func(value: String) -> void:
-			career.rename_design(value)
-		)
-		rover_name.focus_exited.connect(career.save_game)
-		workshop_controls.add_child(rover_name)
 		var edit_cost := career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 		var edit_kit := _button("Build & edit layout · %d coins" % edit_cost)
 		edit_kit.disabled = career.coins < edit_cost or bool(preview_profile.overloaded) or not bool(preview_profile.stable)
@@ -20177,14 +20169,24 @@ func _fill_machine_hub() -> void:
 		edit_kit.pressed.connect(_purchase_rover_kit.bind(true))
 		edit_kit.visible = quick_kit_options
 		workshop_controls.add_child(edit_kit)
-		_add_kit_customization(workshop_controls)
-		var options := _button("Hide extra settings" if quick_kit_options else "Routine & extras")
+		var options := _button("Hide extra settings" if quick_kit_options else "Name, paint & routine")
 		options.pressed.connect(func() -> void:
 			quick_kit_options = not quick_kit_options
 			_fill_workshop()
 		)
 		workshop_controls.add_child(options)
 		if quick_kit_options:
+			var rover_name := LineEdit.new()
+			rover_name.placeholder_text = "Name your rover"
+			rover_name.max_length = 32
+			rover_name.text = career.design_name(career.active_design_id)
+			rover_name.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
+			rover_name.add_theme_color_override("font_color",Color("#203829"))
+			rover_name.text_changed.connect(func(value: String) -> void:
+				career.rename_design(value)
+			)
+			rover_name.focus_exited.connect(career.save_game)
+			workshop_controls.add_child(rover_name)
 			_add_work_schedule_choices(workshop_controls)
 			var finish := _button("Hide paint" if quick_kit_category == "finish" else "Paint rover")
 			finish.pressed.connect(func() -> void:
