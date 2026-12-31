@@ -157,6 +157,8 @@ const YARD_CODE_PREFIX := "AFY1:"
 const YARD_CODE_LIMIT := 2048
 var yard_layouts: Array = []
 var completed_on_load: Array[int] = []
+## Completed construction stays here until the player opens or dismisses it.
+var ready_project_slots: Array[int] = []
 
 ## Each structure exposes only its own fittings; the workshop has a third mount.
 func build_module_limit(kind: String) -> int:
@@ -2705,6 +2707,7 @@ func upgrade_building(kind: String, slot: int = -1) -> String:
 	return "%s upgrade started. It will finish automatically." % BUILDINGS[kind].name
 
 func _start_project(index: int, target: int, paid: int) -> void:
+	ready_project_slots.erase(int(buildings[index].slot))
 	buildings[index].erase("queued")
 	buildings[index].erase("queue_order")
 	buildings[index].pending_level = target
@@ -2714,6 +2717,7 @@ func _start_project(index: int, target: int, paid: int) -> void:
 
 ## A shared FIFO order covers both new sites and upgrades of older buildings.
 func _mark_project_queued(index: int) -> void:
+	ready_project_slots.erase(int(buildings[index].slot))
 	var order := 0
 	for building in buildings:
 		order = maxi(order,int(building.get("queue_order",0)))
@@ -2746,6 +2750,9 @@ func _start_waiting_projects(now: float = -1.0) -> int:
 	return started
 
 func _complete_project(building: Dictionary) -> void:
+	var slot := int(building.slot)
+	if not slot in ready_project_slots:
+		ready_project_slots.append(slot)
 	building.erase("queued")
 	building.erase("queue_order")
 	if str(building.kind) == "workshop":
@@ -3578,6 +3585,7 @@ func sell_building(kind: String, slot: int = -1) -> String:
 	if kind == "workshop" and not blend_repeat_for(int(buildings[index].slot)).is_empty():
 		return "Stop this workshop's repeat order before selling it."
 	var refund := building_refund(kind,slot)
+	ready_project_slots.erase(int(buildings[index].slot))
 	if kind == "workshop":
 		workshop_displays.erase(str(int(buildings[index].slot)))
 	buildings.remove_at(index)
@@ -4217,6 +4225,7 @@ func save_game() -> bool:
 	data["day_elapsed"] = day_elapsed
 	data["region_chosen"] = region_chosen
 	data["hired_builder_capacity"] = hired_builder_capacity
+	data["ready_project_slots"] = ready_project_slots
 	data["plot_seed_choices"] = plot_seed_choices
 	data["production_order"] = production_order
 	data["daily_goals"] = {"tier":daily_tier,"sales_start":daily_sales_start,"planted":daily_planted,"harvested":daily_harvested,"created":daily_created,"claimed":daily_claimed}
@@ -4717,6 +4726,14 @@ func _load_game_paths(paths: Array) -> bool:
 					continue
 				buildings.append(record)
 				used_slots.append(slot)
+		ready_project_slots.clear()
+		var saved_ready: Variant = data.get("ready_project_slots",[])
+		if saved_ready is Array:
+			for value in saved_ready:
+				var slot := int(value)
+				var index := slot_building(slot)
+				if index >= 0 and int(buildings[index].get("level",0)) > 0 and int(buildings[index].get("days_left",0)) == 0 and not slot in ready_project_slots:
+					ready_project_slots.append(slot)
 		var stored_decor: Variant = data.get("yard_decor",[])
 		if stored_decor is Array:
 			for item in stored_decor:

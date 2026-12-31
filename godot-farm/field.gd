@@ -749,7 +749,6 @@ var project_notice_dismiss: Button
 var project_tracker_slot := -1
 var project_tracker_second := -1
 var project_notice_slots: Array[int] = []
-var project_notice_time := 0.0
 var project_detail_slot := -1
 var project_detail_label: Label
 var project_detail_bar: ProgressBar
@@ -947,8 +946,8 @@ func _ready() -> void:
 	feedback_particle.rings = 3
 	add_child(feedback_root)
 	_create_hud()
-	if not career.completed_on_load.is_empty():
-		_queue_project_notice(career.completed_on_load)
+	if not career.ready_project_slots.is_empty():
+		_queue_project_notice(career.ready_project_slots)
 	get_window().size_changed.connect(_apply_layout)
 	_apply_layout()
 	_select_plot(selected)
@@ -3950,7 +3949,7 @@ func _create_project_notice() -> void:
 	var dismiss := _button("×")
 	project_notice_dismiss = dismiss
 	dismiss.pressed.connect(func() -> void:
-		project_notice_slots.clear()
+		_acknowledge_project_notices(project_notice_slots.duplicate())
 		project_notice.hide()
 	)
 	row.add_child(dismiss)
@@ -3958,10 +3957,9 @@ func _create_project_notice() -> void:
 
 func _queue_project_notice(slots: Array[int], celebrate: bool = false) -> void:
 	for slot in slots:
-		if not slot in project_notice_slots:
-			project_notice_slots.append(slot)
 		if celebrate and career.slot_building(slot) >= 0:
 			_feedback_burst(_yard_world(career.building_position(slot)),"build","Ready")
+	project_notice_slots.assign(career.ready_project_slots)
 	if project_notice_slots.is_empty():
 		return
 	var index := career.slot_building(project_notice_slots[0])
@@ -3972,21 +3970,26 @@ func _queue_project_notice(slots: Array[int], celebrate: bool = false) -> void:
 		project_notice_action.text = "Create" if kind == "workshop" and not career.first_blend_started else "Use"
 	else:
 		project_notice_label.text = "%d buildings ready" % project_notice_slots.size()
-	project_notice_time = 12.0
+
+## Opening or dismissing the notice acknowledges it across sessions.
+func _acknowledge_project_notices(slots: Array) -> void:
+	for slot in slots:
+		career.ready_project_slots.erase(int(slot))
+	project_notice_slots.clear()
+	career.save_game()
 
 ## Focus a completed building so its available action is on the farm HUD.
 func _focus_completed_building(slot: int) -> void:
 	var index := career.slot_building(slot)
 	if index < 0:
 		return
+	_select_building(slot,true)
 	if str(career.buildings[index].kind) == "workshop" and not career.first_blend_started:
 		_open_blend_workshop()
-	else:
-		_select_building(slot,true)
 
 func _view_completed_projects() -> void:
 	var slots := project_notice_slots.duplicate()
-	project_notice_slots.clear()
+	_acknowledge_project_notices(slots)
 	project_notice.hide()
 	if slots.size() == 1:
 		_focus_completed_building(slots[0])
@@ -4021,18 +4024,15 @@ func _view_completed_projects() -> void:
 		)
 		info.add_child(use)
 
-func _tick_project_notice(delta: float) -> void:
+func _tick_project_notice(_delta: float) -> void:
 	if not is_instance_valid(project_notice):
 		return
-	var can_show := level_notice_time <= 0 and not is_instance_valid(overlay) and not driving and not farm_working and build_kind.is_empty()
+	if project_notice_slots != career.ready_project_slots:
+		_queue_project_notice([])
+	var can_show := level_notice_time <= 0 and not is_instance_valid(overlay) and not is_instance_valid(build_tray) and not driving and not farm_working and not layout_editing and build_kind.is_empty()
 	if not project_notice_slots.is_empty():
 		project_notice_dismiss.show()
 		project_notice.visible = can_show
-		if can_show:
-			project_notice_time -= delta
-			if project_notice_time <= 0:
-				project_notice_slots.clear()
-				project_notice.hide()
 		return
 	# Show the nearest completion while the player continues working the farm.
 	var second := floori(Time.get_unix_time_from_system())
