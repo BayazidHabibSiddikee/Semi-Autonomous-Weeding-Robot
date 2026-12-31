@@ -19155,7 +19155,7 @@ func _render_workshop() -> void:
 				kit_build_button.text = "Market · need %d coins" % (cost-career.coins) if career.crates > 0 else "Return to farm · need %d coins" % (cost-career.coins)
 				kit_build_button.disabled = false
 			else:
-				kit_build_button.text = "Use kit & test · %d" % cost if career.valid_program() else "Use kit · %d" % cost
+				kit_build_button.text = "Build & test · %d coins" % cost if career.valid_program() else "Build · %d coins" % cost
 				kit_build_button.disabled = bool(profile.overloaded) or not bool(profile.stable)
 	if is_instance_valid(hand_build_button):
 		hand_build_button.visible = picking_product and career.assembly.is_empty()
@@ -19832,27 +19832,8 @@ func _add_kit_quick_parts(parent: Container) -> void:
 			_reveal_kit_parts()
 		)
 		row.add_child(tab)
-	if quick_kit_picker in ["frame","drive","sensor"]:
+	if quick_kit_picker in ["frame","drive","sensor","tool"]:
 		_add_kit_part_choices(parent,quick_kit_picker)
-	elif quick_kit_picker == "tool":
-		var tools := HBoxContainer.new()
-		kit_parts_anchor = tools
-		parent.add_child(tools)
-		for tool in range(Career.PARTS.tool.size()):
-			var option := _button(str(["Water","Harvest","Seed"][tool]))
-			option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			option.icon = load("res://assets/rover-%s.png" % ["water","harvest","seed"][tool]) as Texture2D
-			option.add_theme_constant_override("icon_max_width",32)
-			if quick_tool_choice == tool:
-				option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
-			option.pressed.connect(func() -> void:
-				quick_tool_choice = tool
-				quick_kit_extra_tools.erase(tool)
-				quick_kit_picker = ""
-				_fill_workshop()
-				_reveal_kit_parts()
-			)
-			tools.add_child(option)
 
 func _reveal_kit_parts() -> void:
 	await get_tree().process_frame
@@ -20027,10 +20008,7 @@ func _fill_machine_hub() -> void:
 			career.rename_design(value)
 		)
 		rover_name.focus_exited.connect(career.save_game)
-		if quick_kit_options:
-			workshop_controls.add_child(rover_name)
-		else:
-			rover_name.free()
+		workshop_controls.add_child(rover_name)
 		if quick_kit_options:
 			_add_kit_styles(workshop_controls)
 		var edit_cost := career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
@@ -20458,7 +20436,6 @@ func _attach_guided_part(index: int) -> void:
 	_fill_workshop()
 	_workshop_note(note)
 
-## Change the unbuilt kit without buying parts. The main preview updates on selection.
 ## Let players tap the picture as well as the accessible button beneath it.
 func _picture_selects(picture: TextureRect, option: Button) -> void:
 	picture.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -20470,20 +20447,46 @@ func _picture_selects(picture: TextureRect, option: Button) -> void:
 			option.pressed.emit()
 	)
 
+## Quote a complete kit with this choice, without changing the draft or wallet.
+func _kit_choice_summary(category: String, choice: int) -> Dictionary:
+	var frame := choice if category == "frame" else int(quick_part_choices.frame)
+	var drive := choice if category == "drive" else int(quick_part_choices.drive)
+	var sensor := choice if category == "sensor" else int(quick_part_choices.sensor)
+	var tool := choice if category == "tool" else quick_tool_choice
+	var extras: Array = quick_kit_extra_tools.duplicate()
+	extras.erase(tool)
+	var parts := career.starter_blueprint(tool,frame,drive,sensor,extras)
+	var profile := career.rover_profile(parts,career.controller)
+	var detail := ""
+	match category:
+		"frame":
+			detail = "%.0f kg capacity" % float(profile.capacity)
+		"drive":
+			detail = "%.1f m/s² · %.2f grip" % [float(profile.acceleration),float(profile.grip)]
+		"sensor":
+			detail = "%.1f m range today" % Sensors.effective_range(career.weather_for_day(career.day),sensor == 1)
+		"tool":
+			detail = ["Waters planted crops","Collects ripe crops","Plants empty plots"][tool]
+	if bool(profile.overloaded):
+		detail += " · Overloaded"
+	elif not bool(profile.stable):
+		detail += " · Unstable"
+	return {"cost":career.starter_rover_cost(tool,frame,drive,sensor,extras),"detail":detail,
+		"safe":not bool(profile.overloaded) and bool(profile.stable)}
+
+## Change the unbuilt kit without buying parts. The main preview updates on selection.
 func _add_kit_part_choices(parent: Container, category: String) -> void:
-	parent.add_child(_catalog_label({"frame":"Frame","drive":"Wheels","sensor":"Sensor"}[category]))
+	parent.add_child(_catalog_label({"frame":"Frame","drive":"Wheels","sensor":"Sensor","tool":"Farm tool"}[category]))
 	var choices := GridContainer.new()
 	choices.columns = 2
 	choices.add_theme_constant_override("h_separation",6)
 	parent.add_child(choices)
 	if quick_kit_picker == category and not quick_kit_options:
 		kit_parts_anchor = choices
-	var effects := {"frame":["Light · 16 kg capacity","Strong · 42 kg capacity"],
-		"drive":["Light · lower torque","Wide · more grip and torque","Low drag · less grip"],
-		"sensor":["Color scanning","Longer range in rain"]}
 	for i in range(Career.PARTS[category].size()):
 		var spec: Dictionary = Career.PARTS[category][i]
-		var selected_part: bool = int(quick_part_choices[category]) == i
+		var selected_part: bool = (quick_tool_choice if category == "tool" else int(quick_part_choices[category])) == i
+		var summary := _kit_choice_summary(category,i)
 		var tile := PanelContainer.new()
 		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tile.add_theme_stylebox_override("panel",_style(Color("#edc45e") if selected_part else Color("#e5e9d6"),12))
@@ -20498,11 +20501,15 @@ func _add_kit_part_choices(parent: Container, category: String) -> void:
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		card.add_child(picture)
-		var option := _button(str(spec.name))
+		var option := _button(("✓ " if selected_part else "") + str(spec.name))
 		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_compact_button(option)
 		option.pressed.connect(func() -> void:
-			quick_part_choices[category] = i
+			if category == "tool":
+				quick_tool_choice = i
+				quick_kit_extra_tools.erase(i)
+			else:
+				quick_part_choices[category] = i
 			var close_picker := quick_kit_picker == category and not quick_kit_options
 			if close_picker:
 				quick_kit_picker = ""
@@ -20512,10 +20519,15 @@ func _add_kit_part_choices(parent: Container, category: String) -> void:
 		)
 		_picture_selects(picture,option)
 		card.add_child(option)
-		var detail := _catalog_label("%s · %d coins%s" % [effects[category][i],int(spec.cost)," each" if category == "drive" else ""])
+		var detail := _catalog_label(str(summary.detail))
 		detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		detail.add_theme_font_size_override("font_size",13)
 		card.add_child(detail)
+		var total := _catalog_label("%d coins total" % int(summary.cost))
+		total.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		total.add_theme_color_override("font_color",Color("#365c38") if bool(summary.safe) and int(summary.cost) <= career.coins else Color("#a54832"))
+		total.add_theme_font_size_override("font_size",14)
+		card.add_child(total)
 
 ## Estimate the result of attaching a choice without changing the design or wallet.
 func _guided_choice_profile(category: String, choice: int) -> Dictionary:
@@ -20584,7 +20596,6 @@ func _add_part_choices(category: String) -> void:
 		_picture_selects(picture,option)
 		card.add_child(option)
 		var price := Label.new()
-		price.text = "%s\n%d coins%s" % [descriptions[category][choice],int(spec.cost)," each" if category == "drive" else ""]
 		price.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		price.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		price.add_theme_font_size_override("font_size",14)
