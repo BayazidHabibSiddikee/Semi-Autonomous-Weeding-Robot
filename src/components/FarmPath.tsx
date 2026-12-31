@@ -18,8 +18,8 @@ export function availableBuilding(career:FarmCareer):BuildingKind|undefined {
   return (['workshop','irrigation','harvest','silo'] as BuildingKind[]).find(kind=>
     BUILDINGS[kind].level<=level(career) && !career.buildings.some(b=>b.kind===kind));
 }
-export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onDay,onBuild,onBuildKind,onProducts,onClaimCareer,onStudio}: {
-  career:FarmCareer;disabled:boolean;onLevel:()=>void;onPlot:(i:number)=>void;onMarket:()=>void;onDay:()=>void;onBuild:()=>void;onBuildKind:(kind:BuildingKind)=>void;onProducts:()=>void;onClaimCareer:()=>void;onStudio:()=>void;
+export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onDay,onBuild,onBuildKind,onDesign,onWorkshop,onProducts,onClaimCareer,onStudio}: {
+  career:FarmCareer;disabled:boolean;onLevel:()=>void;onPlot:(i:number)=>void;onMarket:()=>void;onDay:()=>void;onBuild:()=>void;onBuildKind:(kind:BuildingKind)=>void;onDesign:()=>void;onWorkshop:()=>void;onProducts:()=>void;onClaimCareer:()=>void;onStudio:()=>void;
 }) {
   const ft=useFarmText();
   const rank=level(career), next=career.plots.indexOf('locked'), target=rank<7?LEVELS[rank]:0;
@@ -33,19 +33,16 @@ export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onDay,
     if(milestone.ready) {onClaimCareer();return;}
     switch(milestone.id) {
       case 'level': if(ready) onLevel(); else if(career.crates>0) onMarket(); else if(task) task.run(); else onMarket();break;
-      case 'workshop':
-        if(career.buildings.some(b=>b.kind==='workshop')) onBuild();
-        else onBuildKind('workshop');
-        break;
-      case 'custom': onBuild();break;
+      case 'workshop': onWorkshop();break;
+      case 'custom': onDesign();break;
       case 'product': onProducts();break;
       case 'rover': onStudio();break;
     }
   }
   const milestoneAction=milestone?.ready?`Claim +${milestone.reward} coins`:
     milestone?.id==='level'?(ready?'Level up':career.crates>0?'Open crop market':'Show next action'):
-    milestone?.id==='workshop'?(career.buildings.some(b=>b.kind==='workshop')?'View buildings':'Build workshop'):
-    milestone?.id==='custom'?'Open building yard':milestone?.id==='product'?'Open products':'Open robot studio';
+    milestone?.id==='workshop'?(career.buildings.some(b=>b.kind==='workshop')?'View workshop':'Build workshop'):
+    milestone?.id==='custom'?'Add fittings':milestone?.id==='product'?'Open product step':'Open robot studio';
   const ripe=career.plots.indexOf('ripe'), planted=career.plots.indexOf('planted');
   const growing=career.plots.indexOf('watered'), empty=career.plots.indexOf('empty');
   const task=ready?{title:'Level up',detail:'Your crop sales meet the next level requirement.',label:`Level up to ${rank+1}`,run:onLevel}:

@@ -1042,14 +1042,14 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   }
   function beginPlacement(draft:Pick<Placement,'kind'|'paint'|'modules'|'rotation'>,name='',preferred?:YardPoint,openDesign=false) {
     if(save.conflict || !save.available) {setNotice('Review your farm save before building.');return;}
-    if(view.buildings.length>=4+2*Number(c.yard_expansions??0)) {setNotice('The yard is full. Expand it first.');return;}
+    if(view.buildings.length>=4+2*Number(c.yard_expansions??0)) {setSheet('build');setNotice('The yard is full. Expand it first.');return;}
     const expanded=Number(c.yard_expansions??0)>0;
     const connects=!!yardPartnerKind(draft.kind);
     // Respect a spot chosen on the map; otherwise suggest a useful transfer route.
     const linked=connects && !buildPoint && !preferred
       ?linkedYard(view.buildings,draft.kind,expanded,draft.rotation,-1,[-4.5,-6.25],c.yard_decor):null;
     const position=linked??nearestYard(view.buildings,expanded,draft.rotation,-1,preferred??buildPoint??undefined,c.yard_decor);
-    if(!position) {setNotice('The yard is full. Expand it or move a building first.');return;}
+    if(!position) {setSheet('build');setNotice('The yard is full. Expand it or move a building first.');return;}
     placementDrafts.current={};
     setDesignHistory({past:[],future:[]});
     setPlanName(name);setPlanFeedback('');setBuildPoint(null);
@@ -1327,6 +1327,15 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const selectedParts=selectedBuilding?.modules??(typeof selectedBuilding?.module==='string' && selectedBuilding.module?[selectedBuilding.module]:[]);
   const editQuote=editDraft ? buildingEditQuote(view,editDraft.slot,editDraft.modules,editDraft.paint) : null;
   const careerGoal=careerStep(view);
+  function openCustomGoal() {
+    setBuildingSlot(null);setSheet(null);
+    beginPlacement({kind:suggestedBuilding??'irrigation',paint:'original',modules:[],rotation:0},'',undefined,true);
+  }
+  function openWorkshopGoal() {
+    const workshop=view.buildings.find(b=>b.kind==='workshop');
+    if(workshop) {setBuildingSlot(workshop.slot);setSheet(null);}
+    else {setSheet(null);beginPlacement({kind:'workshop',paint:'original',modules:[],rotation:0});}
+  }
   function openCareerGoal() {
     if(!careerGoal) return;
     setNotice('');
@@ -1338,16 +1347,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         else {setBuildingSlot(null);setManualPlot(false);setSheet(null);
           window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));}
         break;
-      case 'workshop': {
-        const workshop=view.buildings.find(b=>b.kind==='workshop');
-        if(workshop) {setBuildingSlot(workshop.slot);setSheet(null);}
-        else beginPlacement({kind:'workshop',paint:'original',modules:[],rotation:0});
-        break;
-      }
-      case 'custom': setBuildingSlot(null);setSheet('build');break;
+      case 'workshop': openWorkshopGoal();break;
+      case 'custom': openCustomGoal();break;
       case 'product': {
         const stage=firstProductStage(view);
-        if(stage==='build') beginPlacement({kind:'workshop',paint:'original',modules:[],rotation:0});
+        if(stage==='build') openWorkshopGoal();
         else if(stage==='gather' || stage==='unlock') {
           setBuildingSlot(null);setManualPlot(false);setSheet(null);
           window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));
@@ -1359,7 +1363,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   }
   const careerGoalLabel=careerGoal?.ready?`Claim +${careerGoal.reward} coins`:
     careerGoal?.id==='level'?(readyLevel?'Level up':c.crates>0?'Open crop market':'Return to farm'):careerGoal?.id==='workshop'?'Open workshop':
-    careerGoal?.id==='custom'?'Design building':careerGoal?.id==='product'?'Open product step':'Open robot studio';
+    careerGoal?.id==='custom'?'Add fittings':careerGoal?.id==='product'?'Open product step':'Open robot studio';
   let otherSave: Partial<FarmCareer> = {};
   if(save.conflict && save.snapshot) {try {otherSave=JSON.parse(save.snapshot) as Partial<FarmCareer>;} catch { /* Keep the comparison unavailable. */ }}
   const sourceDesign=roverSource ? c.designs.find(d=>d.id===roverSource.id) : undefined;
@@ -1391,6 +1395,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <div className="min-w-0 flex-1">
             <p className="text-xs font-bold text-[#536444]">{ft('Career goal')} · {careerGoal.index+1}/{CAREER_STEPS.length}</p>
             <p className="font-black leading-tight">{ft(careerGoal.title)}</p>
+            <p className="text-xs text-[#536444]">{ft(careerGoal.ready?'Reward ready':careerGoal.detail)} · +{careerGoal.reward} {ft('coins')}</p>
             <div className="mt-1 flex gap-1" aria-hidden="true">{CAREER_STEPS.map((_,i)=><span key={i}
               className={'h-1 flex-1 rounded-full '+(i<=careerGoal.index?'bg-[#527648]':'bg-[#b5c99a]')}/>)}</div>
           </div>
@@ -2162,7 +2167,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           onLevel={()=>{if(act({type:'level'})) setSheet(null);}} onMarket={()=>setSheet('market')}
           onDay={()=>{if(act({type:'day'})) setSheet(null);}}
           onProducts={()=>setSheet('blends')}
-          onBuildKind={kind=>{setBuildingSlot(null);beginPlacement({kind,paint:'original',modules:[],rotation:0});}}
+          onBuildKind={kind=>{setBuildingSlot(null);setSheet(null);beginPlacement({kind,paint:'original',modules:[],rotation:0});}}
+          onDesign={openCustomGoal}
+          onWorkshop={openWorkshopGoal}
           onBuild={()=>{setBuildingSlot(null);setSheet('build');}}
           onPlot={i=>{setSelected(i);setManualPlot(true);setNotice('');setSheet(null);window.requestAnimationFrame(()=>actionPanel.current?.scrollIntoView({block:'nearest'}));}}/>}
         {sheet==='guide' && <div className="grid gap-3">
