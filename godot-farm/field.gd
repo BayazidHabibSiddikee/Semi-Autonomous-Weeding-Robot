@@ -13440,7 +13440,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	if is_instance_valid(build_tray_panel):
 		var base_height := (430 if portrait else (540 if tray_parts_open else 385)) if tray_design_open else (160 if tray_compact else (305 if portrait else 400))
 		if not tray_design_open and not tray_compact:
-			base_height = (420 if available.size() > 1 else 365) if portrait else 370
+			base_height = (455 if available.size() > 1 else 365) if portrait else 405
 			if is_instance_valid(tray_projects_button):
 				base_height += 44
 		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
@@ -14174,12 +14174,12 @@ func _add_tray_actions(content: Container, kind: String, cost: int, simple: bool
 	)
 	actions.add_child(customize)
 
-## Switch buildings without leaving the placement map. The catalog also shows locked types.
+## Tap a building to preview it, or drag its picture onto the farm.
 func _add_tray_build_switcher(content: Container) -> void:
 	var strip := ScrollContainer.new()
 	strip.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	strip.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	strip.custom_minimum_size.y = 54
+	strip.custom_minimum_size.y = 92
 	content.add_child(strip)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation",6)
@@ -14189,18 +14189,29 @@ func _add_tray_build_switcher(content: Container) -> void:
 		if career.level() < int(Career.BUILDINGS[kind].level):
 			continue
 		var selected_kind := str(kind) == tray_build_choice
+		var tile := VBoxContainer.new()
+		tile.add_theme_constant_override("separation",2)
+		row.add_child(tile)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.custom_minimum_size = Vector2(76,36)
+		picture.mouse_filter = Control.MOUSE_FILTER_STOP
+		picture.mouse_default_cursor_shape = Control.CURSOR_DRAG
+		picture.tooltip_text = "Tap to preview or drag onto the farm"
+		picture.gui_input.connect(_yard_picture_input.bind(str(kind),picture,content,true))
+		tile.add_child(picture)
 		var choice := _button(str(names[kind]))
 		_compact_button(choice)
-		choice.icon = load("res://assets/build-%s.png" % kind) as Texture2D
-		choice.add_theme_constant_override("icon_max_width",38)
 		choice.tooltip_text = str(Career.BUILDINGS[kind].effect)
 		choice.accessibility_name = str(Career.BUILDINGS[kind].name)
 		if selected_kind:
 			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
 		choice.pressed.connect(_select_mobile_build_choice.bind(str(kind),content))
-		row.add_child(choice)
+		tile.add_child(choice)
 		if selected_kind:
-			strip.ensure_control_visible.call_deferred(choice)
+			strip.ensure_control_visible.call_deferred(tile)
 
 func _select_mobile_build_choice(kind: String, content: Container) -> void:
 	if not is_instance_valid(content):
