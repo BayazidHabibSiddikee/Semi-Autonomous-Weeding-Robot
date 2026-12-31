@@ -4421,7 +4421,7 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 	blend_customize_open = false
 	blend_quick_finish_open = false
 	blend_mix_open = false
-	simple_mix_editor_open = false
+	simple_mix_editor_open = true
 	blend_design_open = false
 	blend_choices_open = false
 	blend_ideas_inline = false
@@ -4760,10 +4760,13 @@ func _add_blend_cards() -> void:
 	)
 	heading.add_child(suggest)
 	if _blend_draft_units() > 0:
-		var clear := _button("Clear")
+		var clear := _button("New mix" if simple_mix_editor_open and not blend_design_open else "Clear")
 		_compact_button(clear)
 		clear.tooltip_text = "Start a new mix without spending crops or coins"
 		clear.pressed.connect(func() -> void:
+			if simple_mix_editor_open and not blend_design_open:
+				_start_custom_mix()
+				return
 			_remember_blend_mix()
 			blend_draft_mix = [0,0,0]
 			blend_process_custom = false
@@ -5116,7 +5119,7 @@ func _compact_button(button: Button) -> void:
 ## Choose from recipes that can be made with unreserved harvest.
 func _select_recipe_idea(mix: Array, process: String, pack: String, keep_name: bool = false) -> void:
 	blend_ideas_inline = false
-	simple_mix_editor_open = false
+	simple_mix_editor_open = true
 	if mix != blend_draft_mix or process != blend_draft_process:
 		_remember_blend_mix()
 	blend_draft_mix = mix.duplicate()
@@ -5390,27 +5393,13 @@ func _fill_simple_product() -> void:
 		var value := _catalog_label("%s ~%d · %s%d vs raw" % ["Buyer" if buyer_match else "Sale",int(sale.net),"+" if gain >= 0 else "−",absi(gain)])
 		value.add_theme_color_override("font_color",Color("#365c38") if gain >= 0 else Color("#a54832"))
 		info.add_child(value)
-	# Start with a few usable products. The ingredient editor stays on this
-	# bench for players who want to make their own recipe.
-	if not simple_mix_editor_open:
-		_add_simple_recipe_choices()
-		var create := _button("Create my own product")
-		create.tooltip_text = "Start with an empty recipe and choose your crops"
-		create.pressed.connect(_start_custom_mix)
-		overlay_body.add_child(create)
-	var edit_mix := _button("Done editing ingredients" if simple_mix_editor_open else "Edit ingredients")
-	edit_mix.tooltip_text = "Adjust each crop in your own recipe"
-	edit_mix.pressed.connect(func() -> void:
-		simple_mix_editor_open = not simple_mix_editor_open
-		_fill_blend_workshop()
-	)
-	overlay_body.add_child(edit_mix)
-	if simple_mix_editor_open:
-		if _blend_draft_units() == 0:
-			overlay_body.add_child(_catalog_label("Tap + on a crop to add it to your jar. Use at least two crates."))
-		_add_blend_cards()
-		if not blend_quick_finish_open and _blend_draft_units() >= 2:
-			_add_inline_blend_finish()
+	# The bench opens with an editable mix. Recipes can be loaded from the
+	# header; New mix clears the draft without spending anything.
+	if _blend_draft_units() == 0:
+		overlay_body.add_child(_catalog_label("Tap + on a crop to add it to your jar. Use at least two crates."))
+	_add_blend_cards()
+	if not blend_quick_finish_open and _blend_draft_units() >= 2:
+		_add_inline_blend_finish()
 	_add_blend_buyer_shortcut()
 	if _blend_draft_units() >= 2 and _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty():
 		overlay_body.add_child(_catalog_label("Add a second crop type or open Finish & label to choose Mill / dry."))
