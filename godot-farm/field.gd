@@ -20365,7 +20365,19 @@ func _fill_machine_hub() -> void:
 		)
 		workshop_controls.add_child(fresh)
 	else:
-		studio_intro.add_child(_catalog_label("Choose a job. Cards show kit cost and plots without daily coverage."))
+		# Keep the product name beside the preview and job choices on phones.
+		var rover_name := LineEdit.new()
+		rover_name.placeholder_text = "Name your rover"
+		rover_name.accessibility_name = "Rover product name"
+		rover_name.max_length = 32
+		rover_name.text = career.design_name(career.active_design_id)
+		rover_name.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
+		rover_name.add_theme_color_override("font_color",Color("#203829"))
+		rover_name.text_changed.connect(func(value: String) -> void:
+			career.rename_design(value)
+		)
+		rover_name.focus_exited.connect(career.save_game)
+		studio_intro.add_child(rover_name)
 		var suggestion: Dictionary = career.suggested_rover_job()
 		if int(suggestion.plots) > 0:
 			var suggested_name := ["Water","Harvest","Seed"][int(suggestion.tool)] as String
@@ -20392,7 +20404,7 @@ func _fill_machine_hub() -> void:
 			tile.add_child(card)
 			var thumb := TextureRect.new()
 			thumb.texture = load("res://assets/rover-%s.png" % images[i]) as Texture2D
-			thumb.custom_minimum_size = Vector2(0,80 if portrait else 112)
+			thumb.custom_minimum_size = Vector2(0,60 if portrait else 112)
 			thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -20458,30 +20470,18 @@ func _fill_machine_hub() -> void:
 				studio_intro.add_child(fix_button)
 
 		var edit_cost := career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
-		var edit_kit := _button("Build & edit layout · %d coins" % edit_cost)
+		var edit_kit := _button("Build & arrange parts · %d coins" % edit_cost)
 		edit_kit.disabled = career.coins < edit_cost or bool(preview_profile.overloaded) or not bool(preview_profile.stable)
 		edit_kit.tooltip_text = "Assemble this kit, then move, change or add parts before testing."
 		edit_kit.pressed.connect(_purchase_rover_kit.bind(true))
-		edit_kit.visible = quick_kit_options
 		workshop_controls.add_child(edit_kit)
-		var options := _button("Hide extra settings" if quick_kit_options else "Name, paint & routine")
+		var options := _button("Hide extra settings" if quick_kit_options else "Paint & routine")
 		options.pressed.connect(func() -> void:
 			quick_kit_options = not quick_kit_options
 			_fill_workshop()
 		)
 		workshop_controls.add_child(options)
 		if quick_kit_options:
-			var rover_name := LineEdit.new()
-			rover_name.placeholder_text = "Name your rover"
-			rover_name.max_length = 32
-			rover_name.text = career.design_name(career.active_design_id)
-			rover_name.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
-			rover_name.add_theme_color_override("font_color",Color("#203829"))
-			rover_name.text_changed.connect(func(value: String) -> void:
-				career.rename_design(value)
-			)
-			rover_name.focus_exited.connect(career.save_game)
-			workshop_controls.add_child(rover_name)
 			_add_work_schedule_choices(workshop_controls)
 			var finish := _button("Hide paint" if quick_kit_category == "finish" else "Paint rover")
 			finish.pressed.connect(func() -> void:
