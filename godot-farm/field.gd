@@ -2188,8 +2188,9 @@ func _draw_plots() -> void:
 	expansion_root.visible = career.level() >= 4
 	industrial_root.visible = career.level() >= 7
 	# Selection and camera movement do not change the crop or soil meshes.
+	var task_markers := _task_badge_indices()
 	var geometry_key := str(career.plots,":",career.plot_crops,":",career.growth_left,":",career.plot_seed_choices,":",career.level(),":",
-		career.weather_for_day(career.day),":",career.next_weather(),":",career.building_level("irrigation"),":",career.sales > 0,":",_first_harvest_plot())
+		career.weather_for_day(career.day),":",career.next_weather(),":",career.building_level("irrigation"),":",career.sales > 0,":",_first_harvest_plot(),":",task_markers)
 	if geometry_key == plot_geometry_key:
 		_draw_plot_selection()
 		return
@@ -2201,7 +2202,6 @@ func _draw_plots() -> void:
 	var survey_mat := Models.material(Color(0.78,0.65,0.34,0.32),0.95)
 	survey_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	var next_locked := _next_locked()
-	var task_markers := _task_badge_indices()
 	var soil_groups: Dictionary = {}
 	if plot_base_mesh == null:
 		plot_base_mesh = BoxMesh.new()
@@ -2332,15 +2332,28 @@ func _draw_plots() -> void:
 		if i in task_markers:
 			# One marker per job keeps a large farm readable.
 			var badge := Sprite3D.new()
-			badge.texture = TASK_HARVEST if state == "ripe" else TASK_WATER
+			if state == "empty":
+				var crop: int = career.crop_for_plot(i)
+				badge.texture = load("res://assets/crop-%s.png" % ["tomato","beans","rice"][crop]) as Texture2D
+			else:
+				badge.texture = TASK_HARVEST if state == "ripe" else TASK_WATER
 			badge.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-			badge.pixel_size = 0.0095
+			badge.pixel_size = 0.56 / maxf(1.0,float(badge.texture.get_width())) if state == "empty" else 0.0095
 			badge.shaded = false
 			badge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			badge.position = at+TASK_BADGE_OFFSET
 			plots_root.add_child(badge)
+			if state == "empty":
+				var backing := Sprite3D.new()
+				backing.texture = _guide_badge_texture()
+				backing.pixel_size = 0.72 / 96.0
+				backing.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+				backing.shaded = false
+				backing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				backing.render_priority = -1
+				badge.add_child(backing)
 			var count: int = career.plots.count(state)
-			if count > 1:
+			if count > 1 and state != "empty":
 				var amount := Label3D.new()
 				amount.text = "×%d" % count
 				amount.font_size = 26
@@ -2467,7 +2480,7 @@ func _draw_plot_selection() -> void:
 		_add_selected_plot_sign(at,selected+1)
 	if state == "empty" and career.coins >= career.seed_cost(selected):
 		_add_planting_preview(at,selected)
-	if state == "empty" and manual_plot_selection and career.level() >= 2:
+	if state == "empty" and manual_plot_selection and career.level() >= 2 and not selected in _task_badge_indices():
 		# The selected bed exposes a seed handle for painting a planting plan.
 		var seed := Sprite3D.new()
 		seed.texture = load("res://assets/crop-%s.png" % ["tomato","beans","rice"][career.crop_for_plot(selected)]) as Texture2D
@@ -10992,6 +11005,13 @@ func _task_badge_indices() -> Array[int]:
 		elif state == "planted" and not dry and career.building_level("irrigation") < 2 and career.next_weather() != Career.RAIN:
 			markers.append(index)
 			dry = true
+	# When there is no harvest or watering to do, mark one affordable bed.
+	# Tapping selects it; dragging its seed marker can plant neighboring beds.
+	if markers.is_empty() and career.level() >= 2:
+		for index in range(_visible_plot_count()):
+			if career.plots[index] == "empty" and career.coins >= career.seed_cost(index):
+				markers.append(index)
+				break
 	return markers
 
 ## Match the visible billboard rather than its ground projection, especially on touch.
