@@ -407,6 +407,8 @@ var touch_primary := -1
 var pinch_active := false
 var bottom_panel: PanelContainer
 var button_row: HBoxContainer
+var hud_top_row: HBoxContainer
+var farm_nav_row: HBoxContainer
 var action_column: VBoxContainer
 var hud_details_button: Button
 var hud_details_open := false
@@ -2728,6 +2730,7 @@ func _create_hud() -> void:
 	top.offset_bottom = 68
 	hud.add_child(top)
 	var top_row := HBoxContainer.new()
+	hud_top_row = top_row
 	top.add_child(top_row)
 	heading = Button.new()
 	heading.flat = true
@@ -3050,6 +3053,12 @@ func _create_hud() -> void:
 	_compact_button(more_button)
 	more_button.pressed.connect(_hud_more_action)
 	buttons.add_child(more_button)
+	# On phones, keep construction and creation beside the farm action.
+	# On wider screens the same controls live in the header.
+	farm_nav_row = HBoxContainer.new()
+	farm_nav_row.add_theme_constant_override("separation",8)
+	farm_nav_row.hide()
+	column.add_child(farm_nav_row)
 	_create_project_notice()
 	_create_level_notice()
 
@@ -7023,9 +7032,16 @@ func _apply_layout() -> void:
 	if action.get_parent() != target_parent:
 		action.reparent(target_parent)
 		if portrait:
-			action_column.move_child(action,action_column.get_child_count()-2)
+			action_column.move_child(action,button_row.get_index())
 		else:
 			button_row.move_child(action,0)
+	var nav_parent: Node = farm_nav_row if portrait else hud_top_row
+	for destination in [build_button,workshop]:
+		if destination.get_parent() != nav_parent:
+			destination.reparent(nav_parent)
+		destination.size_flags_horizontal = Control.SIZE_EXPAND_FILL if portrait else Control.SIZE_SHRINK_BEGIN
+		destination.custom_minimum_size.y = 50 if portrait else 0
+	farm_nav_row.visible = portrait and career.level() >= 2
 	var more_parent: Node = instruction.get_parent() if portrait else button_row
 	if more_button.get_parent() != more_parent:
 		more_button.reparent(more_parent)
@@ -8372,7 +8388,9 @@ func _update_hud(note: String = "") -> void:
 	# Studio remains reachable from the farm menu and the guide.
 	build_button.visible = rank >= 2
 	workshop.visible = rank >= 2
-	workshop.text = "Studio"
+	workshop.text = "Create" if portrait else "Studio"
+	if is_instance_valid(farm_nav_row):
+		farm_nav_row.visible = portrait and rank >= 2
 	var last_rank: int = Career.LEVEL_SALES.size()
 	if is_instance_valid(level_progress):
 		var start: int = int(Career.LEVEL_SALES[mini(rank,last_rank)-1])
