@@ -2880,6 +2880,7 @@ function evaluateBotLogicGraph(graph, capabilities, sensorFrame) {
   };
   let axleThrottle = 0;
   let steerNorm = 0;
+  let avoidanceActive = false;
   let hingeDeployDeg = 0;
   let fireLaser = false;
   let irrigateActive = false;
@@ -2887,6 +2888,7 @@ function evaluateBotLogicGraph(graph, capabilities, sensorFrame) {
   let deterrentActive = false;
   for (const node of graph.nodes) {
     const out = evalNode(node.id, 0);
+    if (node.kind === "sensor_lidar" && Boolean(out.hazardClose)) avoidanceActive = true;
     if (node.kind === "act_axle_drive" && typeof out.throttleCmd === "number") {
       axleThrottle = out.throttleCmd;
     }
@@ -2912,6 +2914,7 @@ function evaluateBotLogicGraph(graph, capabilities, sensorFrame) {
   return {
     axleThrottle,
     steerNorm,
+    avoidanceActive,
     hingeDeployDeg,
     fireLaser,
     irrigateActive,
@@ -3315,6 +3318,8 @@ function solveSnapGridEngineering(blocks, env) {
   let solarChargeW = 0;
   let batteryCapacityWh = 0;
   let poweredAxleCount = 0;
+  let trackCount = 0;
+  let armDofCount = 0;
   let wheelCount = 0;
   let hingeCount = 0;
   let availableTorqueNm = 0;
@@ -3337,6 +3342,8 @@ function solveSnapGridEngineering(blocks, env) {
     if (spec.solarChargeW) solarChargeW += spec.solarChargeW;
     if (spec.batteryWh) batteryCapacityWh += spec.batteryWh;
     if (spec.jointKind === "hinge") hingeCount += 1;
+    if (spec.id === "tool_arm_hinge") armDofCount += 1;
+    if (spec.id === "heavy_track_pod") trackCount += 1;
     if (spec.id === "powered_axle") {
       poweredAxleCount += 1;
       availableTorqueNm += spec.torqueNm ?? 14;
@@ -3429,6 +3436,9 @@ function solveSnapGridEngineering(blocks, env) {
     isStable,
     disconnectedBlockIds,
     poweredAxleCount,
+    trackedBaseCount: trackCount > 0 ? 1 : 0,
+    trackCount,
+    armDofCount,
     wheelCount,
     hingeCount,
     availableTorqueNm: Number(availableTorqueNm.toFixed(1)),

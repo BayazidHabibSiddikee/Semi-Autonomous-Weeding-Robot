@@ -405,10 +405,9 @@ export function stepAvoidanceLoopSimulation(
 
   const nextTime = Number((state.timeSec + dt).toFixed(2));
   const lidarNode = graph.nodes.find((n) => n.kind === 'sensor_lidar');
-  const sonarNode = graph.nodes.find((n) => n.kind === 'sensor_ultrasonic');
   const lidarRangeM = Number(lidarNode?.params.scanRangeM ?? 4.5);
-  const sonarRangeM = Number(sonarNode?.params.maxRangeM ?? 3.2);
-  const sonarTrigM = Number(sonarNode?.params.minTriggerM ?? 1.25);
+  const sonarRangeM = Number(lidarNode?.params.ultrasonicRangeM ?? 3.2);
+  const sonarTrigM = Number(lidarNode?.params.ultrasonicTriggerM ?? 1.25);
 
   const scan = simulateFieldLidarAndUltrasonic(
     state.roverX,
@@ -424,9 +423,6 @@ export function stepAvoidanceLoopSimulation(
     }
   );
 
-  const crossTrackErrM = state.roverY - state.targetRowY;
-  const headingErrRad = normalizeAngle(state.roverHeadingRad - 0);
-
   const sensorFrame: SensorRuntimeFrame = {
     timeSec: nextTime,
     batteryPct: 86,
@@ -436,18 +432,10 @@ export function stepAvoidanceLoopSimulation(
     weedConfidencePct: Math.round(90 * envPhysics.sensorClarityFactor),
     frontObstacleDistM: scan.frontDistM,
     clearSteer: scan.clearSteer,
-    leftSectorDistM: scan.leftSectorDistM,
-    rightSectorDistM: scan.rightSectorDistM,
-    ultrasonicLeftDistM: scan.ultrasonicLeftDistM,
-    ultrasonicCenterDistM: scan.ultrasonicCenterDistM,
-    ultrasonicRightDistM: scan.ultrasonicRightDistM,
-    crossTrackErrorM: crossTrackErrM,
-    headingErrorRad: headingErrRad,
     intruderAlert: false,
     intruderBearing: 0,
     soilMoisturePct: 45,
     cropReady: false,
-    slopeDeg: envPhysics.slopeDeg,
   };
 
   const logicEval = evaluateBotLogicGraph(graph, capabilities, sensorFrame);

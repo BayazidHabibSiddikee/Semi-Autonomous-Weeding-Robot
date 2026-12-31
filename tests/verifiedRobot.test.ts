@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { loadMechaCore, type MechaCoreRuntime } from '../mechacore/wasm.mjs';
 import { createStarterSnapGridBlocks, solveSnapGridEngineering } from '../src/game/snapGridBuilderEngine';
-import { createStarterWeederGraph, createSurveillanceGuardGraph, createVerifiedHarvestGraph } from '../src/game/botLogicGraphEngine';
+import { createLidarSafePatrolGraph, createStarterWeederGraph, createSurveillanceGuardGraph, createVerifiedHarvestGraph, evaluateBotLogicGraph } from '../src/game/botLogicGraphEngine';
 import { validateVerifiedRobot, type VerifiedRobotMode } from '../src/game/verifiedRobot';
 import { VERIFIED_CROP_CATALOG } from '../src/game/farmCareerCatalog';
 import { VerifiedField, replayVerifiedField } from '../src/game/verifiedField';
@@ -19,6 +19,24 @@ let physics: MechaCoreRuntime;
 beforeAll(async () => { physics = await loadMechaCore(readFileSync('public/mechacore-v3.wasm')); });
 
 describe('verified Studio robots', () => {
+  it('reports track and articulated tool counts and exposes lidar avoidance state', () => {
+    const report = solveSnapGridEngineering([
+      ...blocks(),
+      { id:'track_test', partId:'heavy_track_pod', gx:4, gy:1, gz:0, rotY90:0 },
+      { id:'arm_test', partId:'tool_arm_hinge', gx:4, gy:2, gz:0, rotY90:0 },
+    ]);
+    expect(report.trackCount).toBe(1);
+    expect(report.trackedBaseCount).toBe(1);
+    expect(report.armDofCount).toBe(1);
+    const frame = {
+      timeSec:1, batteryPct:90, speedMps:0.4, weedDetected:false, weedOffsetX:0,
+      weedConfidencePct:90, frontObstacleDistM:0.8, clearSteer:0.7,
+      intruderAlert:false, intruderBearing:0, soilMoisturePct:45, cropReady:false,
+    };
+    expect(evaluateBotLogicGraph(createLidarSafePatrolGraph(),['lidar','opencv','axles'],frame).avoidanceActive).toBe(true);
+    expect(evaluateBotLogicGraph(createLidarSafePatrolGraph(),['lidar','opencv','axles'],{...frame,frontObstacleDistM:3}).avoidanceActive).toBe(false);
+  });
+
   it('recalculates a connected, owned design and validates typed programs', () => {
     const r = robot('program');
     expect(solveSnapGridEngineering(r.blocks).isStable).toBe(true);

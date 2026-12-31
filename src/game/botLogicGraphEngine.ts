@@ -362,6 +362,7 @@ export interface SensorRuntimeFrame {
 export interface EvaluatedActuatorCommands {
   axleThrottle: number;
   steerNorm: number;
+  avoidanceActive: boolean;
   hingeDeployDeg: number;
   fireLaser: boolean;
   irrigateActive: boolean;
@@ -764,6 +765,7 @@ export function evaluateBotLogicGraph(
 
   let axleThrottle = 0;
   let steerNorm = 0;
+  let avoidanceActive = false;
   let hingeDeployDeg = 0;
   let fireLaser = false;
   let irrigateActive = false;
@@ -772,6 +774,7 @@ export function evaluateBotLogicGraph(
 
   for (const node of graph.nodes) {
     const out = evalNode(node.id, 0);
+    if (node.kind === 'sensor_lidar' && Boolean(out.hazardClose)) avoidanceActive = true;
     if (node.kind === 'act_axle_drive' && typeof out.throttleCmd === 'number') {
       axleThrottle = out.throttleCmd;
     }
@@ -798,6 +801,7 @@ export function evaluateBotLogicGraph(
   return {
     axleThrottle,
     steerNorm,
+    avoidanceActive,
     hingeDeployDeg,
     fireLaser,
     irrigateActive,

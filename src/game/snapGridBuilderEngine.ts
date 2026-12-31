@@ -460,6 +460,9 @@ export interface SnapGridEngineeringReport {
   isStable: boolean;
   disconnectedBlockIds: string[];
   poweredAxleCount: number;
+  trackedBaseCount: number;
+  trackCount: number;
+  armDofCount: number;
   wheelCount: number;
   hingeCount: number;
   availableTorqueNm: number;
@@ -578,6 +581,8 @@ export function solveSnapGridEngineering(
   let solarChargeW = 0;
   let batteryCapacityWh = 0;
   let poweredAxleCount = 0;
+  let trackCount = 0;
+  let armDofCount = 0;
   let wheelCount = 0;
   let hingeCount = 0;
   let availableTorqueNm = 0;
@@ -605,6 +610,8 @@ export function solveSnapGridEngineering(
     if (spec.solarChargeW) solarChargeW += spec.solarChargeW;
     if (spec.batteryWh) batteryCapacityWh += spec.batteryWh;
     if (spec.jointKind === 'hinge') hingeCount += 1;
+    if (spec.id === 'tool_arm_hinge') armDofCount += 1;
+    if (spec.id === 'heavy_track_pod') trackCount += 1;
 
     if (spec.id === 'powered_axle') {
       poweredAxleCount += 1;
@@ -724,6 +731,9 @@ export function solveSnapGridEngineering(
     isStable,
     disconnectedBlockIds,
     poweredAxleCount,
+    trackedBaseCount: trackCount > 0 ? 1 : 0,
+    trackCount,
+    armDofCount,
     wheelCount,
     hingeCount,
     availableTorqueNm: Number(availableTorqueNm.toFixed(1)),
