@@ -1028,7 +1028,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     try {resolveShared(useLight);setSave(readShared());setNotice('Save choice applied.');}
     catch {setNotice('Browser storage is unavailable.');}
   }
-  function beginPlacement(draft:Pick<Placement,'kind'|'paint'|'modules'|'rotation'>,name='',preferred?:YardPoint) {
+  function beginPlacement(draft:Pick<Placement,'kind'|'paint'|'modules'|'rotation'>,name='',preferred?:YardPoint,openDesign=false) {
     if(save.conflict || !save.available) {setNotice('Review your farm save before building.');return;}
     if(view.buildings.length>=4+2*Number(c.yard_expansions??0)) {setNotice('The yard is full. Expand it first.');return;}
     const expanded=Number(c.yard_expansions??0)>0;
@@ -1042,9 +1042,19 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     setDesignHistory({past:[],future:[]});
     setPlanName(name);setPlanFeedback('');setBuildPoint(null);
     // Start on the map with a quick fitting, and open the full editor only on request.
-    setPlacementDesign(false);setPlacementTypesOpen(false);setPlacementOptions(false);setPlacement({...draft,modules:[...draft.modules],position,name});
+    setPlacementDesign(openDesign);setPlacementTypesOpen(false);setPlacementOptions(false);setPlacement({...draft,modules:[...draft.modules],position,name});
     setSheet(null);setNotice('');
     window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));
+  }
+  function buildAt(kind:BuildingKind,point:YardPoint,design?:Pick<BuildPlan,'paint'|'modules'|'rotation'|'name'>) {
+    const slots=4+2*Number(c.yard_expansions??0);
+    const slot=Array.from({length:slots},(_,i)=>i).find(i=>!c.buildings.some(b=>b.slot===i));
+    if(slot===undefined) {setNotice('The yard is full. Expand it first.');return;}
+    if(act({type:'build',kind,paint:design?.paint??'original',modules:design?.modules??[],
+      rotation:design?.rotation??0,name:design?.name,position:point})) {
+      setBuildPoint(null);setBuildingSlot(slot);
+      window.requestAnimationFrame(()=>actionPanel.current?.scrollIntoView({block:'nearest'}));
+    }
   }
   function dragBuildingPoint(x:number,y:number):YardPoint|null {
     const map=mapPanel.current?.querySelector<SVGSVGElement>('svg[aria-label="Farm map"]');
@@ -1475,7 +1485,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       {buildPoint && !sheet && !placement && !brush && <section aria-label={ft('Build on selected spot')}
         className="sticky bottom-2 z-[9] grid max-h-[52dvh] gap-2 overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-md">
         <div className="flex items-center justify-between gap-2"><div><h2 className="font-black">{ft('Choose a building')}</h2>
-          <p className="text-xs text-[#536444]">{ft('Tap a building to preview it. Tap the yard to change the spot.')} Drag its picture to place it.</p></div>
+          <p className="text-xs text-[#536444]">{ft('Build at the selected spot, or customize first. Tap the yard to change the spot.')}</p></div>
           <button data-gamepad-back className={button} onClick={()=>setBuildPoint(null)}>{ft('Close')}</button></div>
         {(()=>{
           const unlocked=(Object.keys(BUILDINGS) as BuildingKind[]).filter(kind=>level(c)>=BUILDINGS[kind].level);
@@ -1487,12 +1497,14 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           return <div className="flex snap-x gap-2 overflow-x-auto pb-2">{ordered.map(kind=>{
             const spec=BUILDINGS[kind];
             const featured=kind===recommended;
-            return <button key={kind} type="button" disabled={save.conflict || !save.available}
+            const full=view.buildings.length>=4+2*Number(c.yard_expansions??0);
+            return <article key={kind} className={'shrink-0 '+(single?'w-full':'w-36')}>
+              <button type="button" disabled={save.conflict || !save.available || full || c.coins<spec.cost}
               onClick={e=>{if(suppressBuildingClick.current && e.detail!==0){suppressBuildingClick.current=false;return;}
                 suppressBuildingClick.current=false;
-                beginPlacement({kind,paint:'original',modules:[],rotation:0});}}
-              className={'shrink-0 snap-start gap-1 rounded-xl border-2 p-2 text-left text-[#203829] disabled:opacity-45 '+
-                (single?'flex w-full items-center gap-3 ':'grid w-36 content-start ')+
+                buildAt(kind,buildPoint!);}}
+              className={'w-full snap-start gap-1 rounded-xl border-2 p-2 text-left text-[#203829] disabled:opacity-60 '+
+                (single?'flex items-center gap-3 ':'grid content-start ')+
                 (featured?'border-[#829d62] bg-[#dce8bc]':'border-[#b9c99c] bg-[#e0e8c8]')}>
               <svg viewBox="-45 -52 90 82" style={{touchAction:'none'}}
                 className={'h-16 shrink-0 cursor-grab rounded-lg bg-[#cbdab4] active:cursor-grabbing '+(single?'w-16':'w-full')} aria-hidden="true"
@@ -1518,10 +1530,16 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
                 {featured && <span className="text-xs font-bold text-[#536444]">{ft('Suggested')}</span>}
                 <strong className="text-sm">{ft(spec.name)}</strong>
                 <span className="text-xs text-[#536444]">{ft(featured && suggestionReason?suggestionReason:BUILD_EFFECTS[kind][0])}</span>
-                <span className="text-sm font-bold">{spec.cost} {ft('coins')} →</span>
+                <span className="text-sm font-bold">{full?ft('Yard full'):`${ft(buildersAvailable(view)>0?'Build here':'Queue here')} · ${spec.cost} ${ft('coins')}`}</span>
                 {c.coins<spec.cost && <span className="text-xs">{spec.cost-c.coins} {ft('more coins needed')}</span>}
               </span>
-            </button>;
+              </button>
+              <button type="button" className="min-h-10 w-full text-sm font-bold text-[#36543a] underline"
+                disabled={save.conflict || !save.available || full}
+                onClick={()=>beginPlacement({kind,paint:'original',modules:[],rotation:0},'',buildPoint!,true)}>
+                {ft('Move or customize')}
+              </button>
+            </article>;
           })}</div>;
         })()}
         {(Object.keys(BUILDINGS) as BuildingKind[]).filter(kind=>level(c)>=BUILDINGS[kind].level).length>1 &&
@@ -1532,7 +1550,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         {((c.build_plans?.length??0)>0 || recentDesigns.length>0) && <details className="rounded-xl bg-[#e0e8c8] p-2">
         <summary className="cursor-pointer font-bold">{ft('Your designs')}</summary>
         <YardDesignShelf plans={c.build_plans??[]} recent={recentDesigns} farmLevel={level(c)} coins={c.coins}
-          disabled={save.conflict || !save.available} onSelect={design=>beginPlacement(design,design.name??'')}/>
+          disabled={save.conflict || !save.available} onSelect={design=>beginPlacement(design,design.name??'')}
+          canBuild={rotation=>view.buildings.length<4+2*Number(c.yard_expansions??0) &&
+            yardValid(buildPoint!,rotation,view.buildings,Number(c.yard_expansions??0)>0,-1,c.yard_decor)}
+          onBuild={design=>buildAt(design.kind,buildPoint!,{...design,name:design.name??''})}/>
         </details>}
         <button type="button" className={button+' justify-self-start'} onClick={()=>setSheet('build')}>
           {ft('Building catalog & upgrades')}
