@@ -4567,6 +4567,7 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 		blend_draft_name = "Farm blend"
 		blend_draft_process = "dried"
 		blend_name_custom = false
+		blend_ideas_inline = not _quick_blend_ideas().is_empty()
 	elif current_quote.is_empty() or not bool(current_quote.get("available",false)) or blend_draft_name == "Farm blend":
 		# Start with a small recipe so the player can add their own ingredients.
 		var suggested: Array = []
@@ -5396,6 +5397,7 @@ func _fill_recipe_choices() -> void:
 
 ## Start a fresh draft without spending ingredients or coins.
 func _start_custom_mix() -> void:
+	blend_ideas_inline = false
 	simple_mix_editor_open = true
 	if _blend_draft_units() > 0:
 		_remember_blend_mix()
@@ -5432,6 +5434,16 @@ func _save_blend_design() -> void:
 ## Detailed controls remain available from the header.
 func _fill_simple_product() -> void:
 	var units := _blend_draft_units()
+	if blend_ideas_inline:
+		var title := _catalog_label("Make your first product")
+		title.add_theme_font_size_override("font_size",22)
+		overlay_body.add_child(title)
+		overlay_body.add_child(_catalog_label("Choose a starting mix from your harvest, then change its ingredients and name."))
+		_add_simple_recipe_choices()
+		var custom := _button("Mix my own")
+		custom.pressed.connect(_start_custom_mix)
+		overlay_body.add_child(custom)
+		return
 	var bench: Container = overlay_body
 	if portrait:
 		# Keep the named jar and live sale estimate visible while ingredients
@@ -5665,11 +5677,19 @@ func _add_simple_recipe_choices() -> void:
 		var title := _catalog_label(str(idea.title))
 		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		stack.add_child(title)
-		var value := _catalog_label("Make %d · sell ~%d" % [int(quote.fee),int(quote.sale.net)])
+		var portions: Array[String] = []
+		for crop in range(Career.CROP_NAMES.size()):
+			if int(idea.mix[crop]) > 0:
+				portions.append("%d %s" % [int(idea.mix[crop]),Career.CROP_NAMES[crop]])
+		var ingredients := _catalog_label(", ".join(portions) + " · " + ("Milled" if idea.process == "dried" else "Fresh"))
+		ingredients.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		ingredients.add_theme_font_size_override("font_size",14)
+		stack.add_child(ingredients)
+		var value := _catalog_label("Cost %d · sell ~%d coins" % [int(quote.fee),int(quote.sale.net)])
 		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		value.add_theme_font_size_override("font_size",14)
 		stack.add_child(value)
-		var choice := _button("Selected" if selected else "Use idea")
+		var choice := _button("Selected" if selected else "Edit this mix")
 		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_compact_button(choice)
 		choice.disabled = selected
@@ -5783,7 +5803,7 @@ func _fill_blend_workshop() -> void:
 	_clear(overlay_body)
 	if is_instance_valid(blend_footer):
 		_clear(blend_footer)
-		blend_footer.visible = career.has_building("workshop") and not blend_library_open and not blend_share_open and not blend_batches_open and not blend_choices_open
+		blend_footer.visible = career.has_building("workshop") and not blend_ideas_inline and not blend_library_open and not blend_share_open and not blend_batches_open and not blend_choices_open
 	blend_job_labels.clear()
 	blend_ready_count = 0
 	if not blend_grow_plan.is_empty():
