@@ -12587,10 +12587,10 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "", design_
 	title.add_theme_color_override("font_color",Color("#203829"))
 	header.add_child(title)
 	if not designs and career.level() >= 3:
-		tray_palette_button = _button("Types")
+		tray_palette_button = _button("Unlocks")
 		_compact_button(tray_palette_button)
-		tray_palette_button.tooltip_text = "Browse all building types"
-		tray_palette_button.pressed.connect(_open_tray_palette)
+		tray_palette_button.tooltip_text = "See available and upcoming buildings"
+		tray_palette_button.pressed.connect(_open_tray_palette.bind(true))
 		header.add_child(tray_palette_button)
 	if not designs and career.level() >= 2 and portrait:
 		tray_fold_button = _button("Map")
@@ -12621,6 +12621,7 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "", design_
 	tools.tooltip_text = tools.accessibility_name
 	if not designs:
 		tray_library_button = tools
+		tools.visible = not career.build_plans.is_empty()
 	_compact_button(tools)
 	tools.pressed.connect(func() -> void:
 		if tray_compact and not designs:
@@ -13207,12 +13208,12 @@ func _undo_last_tray_build(content: Container) -> void:
 	_resume_tray_build(content)
 
 ## Browse building types without committing a placement or spending coins.
-func _open_tray_palette() -> void:
+func _open_tray_palette(show_locked: bool = false) -> void:
 	if not is_instance_valid(tray_mobile_content):
 		return
 	tray_palette_open = true
 	tray_saved_palette_open = false
-	tray_locked_open = false
+	tray_locked_open = show_locked
 	tray_can_place = false
 	tray_compact = false
 	tray_design_open = false
@@ -13436,7 +13437,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		tray_fold_button.text = ("Build" if portrait else "Buildings") if tray_compact else ("Map" if portrait else "View farm")
 	if is_instance_valid(tray_library_button):
 		tray_library_button.text = "Plans" if portrait else "My designs"
-		tray_library_button.visible = not tray_compact
+		tray_library_button.visible = not tray_compact and not career.build_plans.is_empty()
 	if is_instance_valid(build_tray_panel):
 		var base_height := (430 if portrait else (540 if tray_parts_open else 385)) if tray_design_open else (160 if tray_compact else (305 if portrait else 400))
 		if not tray_design_open and not tray_compact:
