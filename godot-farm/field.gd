@@ -12573,6 +12573,10 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 func _fill_touch_build_design(content: Container, focus_fitting: String) -> void:
 	var kind := tray_build_choice
 	var plan := _tray_selected_plan(kind)
+	if Career.BUILD_MODULES[kind].has(focus_fitting):
+		tray_inspected_fitting = focus_fitting
+	if not Career.BUILD_MODULES[kind].has(tray_inspected_fitting):
+		tray_inspected_fitting = str(Career.BUILD_MODULES[kind].keys()[0])
 	var first_workshop := kind == "workshop" and career._building_at("workshop") < 0
 	var heading := _catalog_label("Design your workshop" if first_workshop else (tray_build_name if not tray_build_name.is_empty() else str(Career.BUILDINGS[kind].name)))
 	heading.add_theme_font_size_override("font_size",22)
@@ -12629,10 +12633,10 @@ func _fill_touch_build_design(content: Container, focus_fitting: String) -> void
 		tile.add_theme_constant_override("separation",1)
 		fittings.add_child(tile)
 		var fitted: bool = fitting in tray_fittings
-		var toggle := _button(("✓ " if fitted else "") + str(part.name))
+		var toggle := _button("✓" if fitted else "+")
 		_compact_button(toggle)
 		_fitting_icon(toggle,str(fitting))
-		toggle.add_theme_constant_override("icon_max_width",22)
+		toggle.add_theme_constant_override("icon_max_width",28)
 		toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		toggle.accessibility_name = "%s · %d coins" % [str(part.name),int(part.cost)]
 		toggle.tooltip_text = str(part.effect)
@@ -12643,16 +12647,22 @@ func _fill_touch_build_design(content: Container, focus_fitting: String) -> void
 		tile.add_child(toggle)
 		if str(fitting) == focus_fitting and not Input.get_connected_joypads().is_empty():
 			toggle.grab_focus.call_deferred()
-		var price := _catalog_label("+%d coins" % int(part.cost))
-		price.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		price.add_theme_font_size_override("font_size",13)
-		tile.add_child(price)
-	var impact_text := career.building_design_impact(kind,plan.modules)
-	if Career.BUILD_MODULES[kind].has(focus_fitting):
-		var inspected: Dictionary = Career.BUILD_MODULES[kind][focus_fitting]
-		impact_text = "%s · %s" % ["Fitted" if focus_fitting in tray_fittings else "Removed",str(inspected.effect)]
+		# Inspect the effect without changing the design, even when all mounts are full.
+		var caption := _button("%s\n+%d" % [str(part.name),int(part.cost)])
+		caption.add_theme_font_size_override("font_size",13)
+		caption.custom_minimum_size.y = 38
+		caption.tooltip_text = "Inspect %s" % str(part.name)
+		if fitting == tray_inspected_fitting:
+			caption.add_theme_stylebox_override("normal",_style(Color("#dce7c7"),8))
+		caption.pressed.connect(func() -> void:
+			tray_inspected_fitting = str(fitting)
+			_fill_mobile_build_choices.call_deferred(content)
+		)
+		tile.add_child(caption)
+	var inspected: Dictionary = Career.BUILD_MODULES[kind][tray_inspected_fitting]
+	var impact_text := "%s · %s\n%s" % [str(inspected.name),"Fitted" if tray_inspected_fitting in tray_fittings else "Available",str(inspected.effect)]
 	var impact := _catalog_label(impact_text)
-	impact.add_theme_font_size_override("font_size",16)
+	impact.add_theme_font_size_override("font_size",15)
 	content.add_child(impact)
 	var tools := HBoxContainer.new()
 	content.add_child(tools)
