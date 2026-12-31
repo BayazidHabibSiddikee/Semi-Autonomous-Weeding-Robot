@@ -7451,7 +7451,7 @@ func _sync_world_action_layout() -> void:
 			next_plot_button.reparent(select_parent)
 			changed = true
 	if is_instance_valid(seeds_button):
-		var seed_parent: Node = instruction.get_parent() if portrait and manual_plot_selection and not plot_group_mode else button_row
+		var seed_parent: Node = instruction.get_parent() if portrait and not plot_group_mode and (manual_plot_selection or not farm_home_action.is_empty()) else button_row
 		if seeds_button.get_parent() != seed_parent:
 			seeds_button.reparent(seed_parent)
 			if seed_parent == instruction.get_parent():
@@ -8811,6 +8811,13 @@ func _update_farm_home() -> void:
 			lesson_button.tooltip_text += " · " + str(project.title)
 		lesson_button.show()
 	var shift := career.tend_plan()
+	# Farm defaults are useful before tending or replanting. Individual plots
+	# can still keep their own seed choices.
+	if is_instance_valid(seeds_button):
+		seeds_button.visible = career.plots.has("empty") or (career.auto_replant and career.plots.has("ripe"))
+		seeds_button.text = "Seeds"
+		seeds_button.tooltip_text = "Choose the farm's default crop"
+		seeds_button.disabled = false
 	var work := int(shift.harvest)+int(shift.water)+int(shift.seeds.size())
 	var detail := ""
 	var needs_workshop := not career.has_building("workshop") and not _building_in_progress("workshop")
@@ -18047,6 +18054,9 @@ func _add_replant_control(parent: Container) -> void:
 
 ## On touch, choose a crop without leaving the selected bed on the map.
 func _open_plot_seed_choices() -> void:
+	if not manual_plot_selection and not plot_group_mode and selected_yard_slot < 0 and selected_building_slot < 0:
+		_open_seed_picker(false)
+		return
 	if portrait and not plot_group_mode and manual_plot_selection and selected >= 0 and selected < career.plots.size() and career.plots[selected] == "empty":
 		plot_seed_inline_index = -1 if plot_seed_inline_index == selected else selected
 		_update_hud()
@@ -18110,11 +18120,21 @@ func _open_seed_picker(prefer_plot: bool = true) -> void:
 			)
 			scopes.add_child(choice)
 	var intro := Label.new()
-	intro.text = "Choose what this plot grows next." if for_plot else "Choose the default crop for all plots. This clears individual plot choices."
+	intro.text = "Choose what this plot grows next." if for_plot else "Choose the default for future planting. Plots with their own seeds keep them."
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	intro.add_theme_color_override("font_color",Color("#536444"))
 	overlay_body.add_child(intro)
 	_add_replant_control(overlay_body)
+	if not for_plot and not career.plot_seed_choices.is_empty():
+		var reset_all := _button("Use default on all plots")
+		reset_all.tooltip_text = "Clear individual seed choices. Existing crops stay planted."
+		reset_all.pressed.connect(func() -> void:
+			career.set_farm_seeds(career.selected_crop)
+			career.save_game()
+			_close_workshop()
+			_refresh("All plots now use the farm default.")
+		)
+		overlay_body.add_child(reset_all)
 	if for_plot and career.plot_seed_choices.has(str(selected)):
 		var reset := _button("Use farm default · %s" % Career.CROP_NAMES[career.selected_crop])
 		reset.pressed.connect(func() -> void:
@@ -18145,17 +18165,18 @@ func _open_seed_picker(prefer_plot: bool = true) -> void:
 		row.add_child(card)
 		var detail := Label.new()
 		var price: float = career.market_unit_price(crop)
-		detail.text = "%s · %d coins for plot %d\n%d day(s) · %.1f coins per crate" % [Career.CROP_NAMES[crop],int(rule.seed)*career.plot_yield(selected),selected+1,int(rule.days),price]
+		var seed_detail := "%d coins for plot %d" % [career.seed_unit_price(crop)*career.plot_yield(selected),selected+1] if for_plot else "%d coins per seed unit" % career.seed_unit_price(crop)
+		detail.text = "%s · %s\n%d day(s) · %.1f coins per crate" % [Career.CROP_NAMES[crop],seed_detail,int(rule.days),price]
 		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		detail.add_theme_color_override("font_color",Color("#203829"))
 		card.add_child(detail)
-		var already: bool = crop == current and (for_plot or career.plot_seed_choices.is_empty())
-		var choose := _button("Selected" if already else "Choose %s" % Career.CROP_NAMES[crop])
+		var already: bool = crop == current
+		var choose := _button("Selected" if already else ("Choose %s" if for_plot else "Set default · %s") % Career.CROP_NAMES[crop])
 		choose.disabled = already or career.level() < int(rule.level)
 		if career.level() < int(rule.level):
 			choose.text = "Unlock at level %d" % rule.level
 		choose.pressed.connect(func() -> void:
-			var changed: bool = career.set_plot_seed(selected,crop) if for_plot else career.set_farm_seeds(crop)
+			var changed: bool = career.set_plot_seed(selected,crop) if for_plot else career.select_crop(crop)
 			if changed:
 				career.save_game()
 				_close_workshop()
