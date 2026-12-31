@@ -11552,9 +11552,9 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "") -> void
 		_fill_tray_designs(column)
 		return
 	var saved_choices := _available_tray_designs()
-	if not preferred_kind.is_empty():
+	if portrait or not preferred_kind.is_empty():
 		# A guided action must open the requested building, even when a
-		# different design is pinned in the library.
+		# different design is pinned. Phones browse saved plans in Designs.
 		saved_choices = []
 	if not saved_choices.is_empty():
 		tray_design_index = career.pinned_plan_index() if career.pinned_plan_index() in saved_choices else int(saved_choices[0])
@@ -11683,12 +11683,8 @@ func _tray_selected_plan(kind: String) -> Dictionary:
 
 ## Each tap adds or removes a physical fitting. Basic clears all mounts.
 func _same_build_fittings(left: Array, right: Array) -> bool:
-	if left.size() != right.size():
-		return false
-	for fitting in left:
-		if not fitting in right:
-			return false
-	return true
+	# Mount order changes the physical position of each fitting.
+	return left == right
 
 func _building_setups(kind: String) -> Array:
 	var recommended := {"workshop":["mixer","packer"],"irrigation":["tank","solar"],
@@ -13017,6 +13013,17 @@ func _fill_tray_designs(column: Container) -> void:
 	place_preview.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	place_preview.pressed.connect(_place_tray_design)
 	preview_info.add_child(place_preview)
+	var variant := _button("Make variant")
+	_compact_button(variant)
+	variant.disabled = career.build_plans.size() >= Career.MAX_BUILD_PLANS
+	variant.pressed.connect(func() -> void:
+		if tray_design_index < 0 or tray_design_index >= career.build_plans.size():
+			return
+		var source: Dictionary = career.build_plans[tray_design_index]
+		_close_build_tray()
+		_open_build_plan_editor(-1,-1,str(source.kind),null,true,_building_plan_variant(source))
+	)
+	preview_info.add_child(variant)
 	var view := SubViewport.new()
 	view.size = Vector2i(256,144)
 	view.own_world_3d = true
@@ -15138,6 +15145,14 @@ func _open_build_plans(target: int = -1) -> void:
 			_open_build_plan_editor(i,target)
 		)
 		row.add_child(edit)
+		var variant := _button("Variant")
+		_compact_button(variant)
+		variant.disabled = career.build_plans.size() >= Career.MAX_BUILD_PLANS
+		variant.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_build_plan_editor(-1,target,kind,null,false,_building_plan_variant(plan))
+		)
+		row.add_child(variant)
 		var pin := _button("Pinned" if career.pinned_plan_index() == i else "Pin to farm")
 		_compact_button(pin)
 		pin.disabled = career.pinned_plan_index() == i
@@ -15168,10 +15183,24 @@ func _open_build_plans(target: int = -1) -> void:
 		)
 		row.add_child(remove)
 
+## Start a separate editable plan, preserving the original and its mount order.
+func _building_plan_variant(source: Dictionary) -> Dictionary:
+	var draft := source.duplicate(true)
+	var base := str(source.get("name","Building")).strip_edges()
+	for version in range(2,Career.MAX_BUILD_PLANS+3):
+		var suffix := " v%d" % version
+		var candidate := base.left(32-suffix.length()).strip_edges() + suffix
+		if not _build_plan_name_exists(candidate):
+			draft.name = candidate
+			break
+	return draft
+
 ## A plan can be designed and revised without placing or buying a building.
-func _open_build_plan_editor(index: int, target: int = -1, initial_kind: String = "irrigation", position: Variant = null, return_to_tray: bool = false) -> void:
+func _open_build_plan_editor(index: int, target: int = -1, initial_kind: String = "irrigation", position: Variant = null, return_to_tray: bool = false, initial_plan: Dictionary = {}) -> void:
 	if index >= career.build_plans.size() or not _open_panel("Design building plan"):
 		return
+	if portrait:
+		(overlay_body.get_parent() as ScrollContainer).horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	plan_edit_index = index
 	plan_return_to_tray = return_to_tray
 	plan_edit_target = target
@@ -15181,6 +15210,8 @@ func _open_build_plan_editor(index: int, target: int = -1, initial_kind: String 
 	plan_type_open = false
 	var kind := initial_kind if Career.BUILDINGS.has(initial_kind) else "irrigation"
 	plan_draft = career.build_plans[index].duplicate(true) if index >= 0 else {"name":"","kind":kind,"modules":[],"paint":"original","rotation":0}
+	if index < 0 and not initial_plan.is_empty():
+		plan_draft = initial_plan.duplicate(true)
 	overlay.anchor_left = 0.025 if portrait else 0.10
 	overlay.anchor_right = 0.975 if portrait else 0.90
 	if position is Vector2:
@@ -15266,16 +15297,22 @@ func _open_build_plan_editor(index: int, target: int = -1, initial_kind: String 
 	var footer := HBoxContainer.new()
 	(overlay.get_child(0) as VBoxContainer).add_child(footer)
 	var save := _button("Save plan")
+	if portrait:
+		_compact_button(save)
 	save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	save.tooltip_text = "Keep this design for later without spending coins"
 	save.pressed.connect(_save_build_plan_draft)
 	footer.add_child(save)
 	plan_place_button = _button("Place design")
+	if portrait:
+		_compact_button(plan_place_button)
 	plan_place_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	plan_place_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	plan_place_button.pressed.connect(_place_build_plan_draft)
 	footer.add_child(plan_place_button)
-	var back := _button("My designs" if plan_return_to_tray else ("Back to farm" if plan_edit_target >= 0 else "Plans"))
+	var back := _button("Back" if portrait else ("My designs" if plan_return_to_tray else ("Back to farm" if plan_edit_target >= 0 else "Plans")))
+	if portrait:
+		_compact_button(back)
 	back.pressed.connect(func() -> void:
 		var destination := plan_edit_target
 		var tray := plan_return_to_tray
@@ -15358,13 +15395,17 @@ func _refresh_build_plan_editor(focus_id: String = "") -> void:
 	type_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	type_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	type_row.add_child(type_label)
-	var change_type := _button("Change type" if not plan_type_open else "Hide types")
+	var change_type := _button("Type" if portrait else ("Change type" if not plan_type_open else "Hide types"))
+	if portrait:
+		_compact_button(change_type)
 	change_type.pressed.connect(func() -> void:
 		plan_type_open = not plan_type_open
 		_refresh_build_plan_editor()
 	)
 	type_row.add_child(change_type)
 	var turn := _button("↻")
+	if portrait:
+		_compact_button(turn)
 	turn.custom_minimum_size = Vector2(44,44)
 	turn.tooltip_text = "Rotate building preview"
 	turn.pressed.connect(func() -> void:
@@ -15401,7 +15442,7 @@ func _refresh_build_plan_editor(focus_id: String = "") -> void:
 	var clear := not plan_edit_position is Vector2 or career.yard_position_valid(plan_edit_position,int(plan_draft.rotation))
 	var ready: bool = unlocked and room and clear and career.coins >= cost
 	plan_place_button.disabled = not ready
-	plan_place_button.text = "%s design · %d" % ["Queue" if career.builders_available() == 0 else "Place",cost]
+	plan_place_button.text = "%s · %d" % ["Queue" if career.builders_available() == 0 else "Place",cost] if portrait else "%s design · %d" % ["Queue" if career.builders_available() == 0 else "Place",cost]
 	var reason := "Reach farm level %d to place." % int(Career.BUILDINGS[kind].level) if not unlocked else ("Yard full." if not room else ("Rotate or choose a clear spot." if not clear else ("Need %d more coins." % (cost-career.coins) if career.coins < cost else ("Queues for the next builder." if career.builders_available() == 0 else "Ready for placement."))))
 	plan_edit_status.text = "Build: %d coins · %s Saving is free." % [cost,reason]
 	if not focus_id.is_empty():
@@ -15519,7 +15560,7 @@ func _fill_plan_fittings(kind: String, modules: Array) -> void:
 	plan_edit_controls.add_child(_catalog_label("Fittings · %d/%d" % [modules.size(),career.build_module_limit(kind)]))
 	plan_edit_controls.add_child(_catalog_label(_fitting_sides_label(kind,modules)))
 	var fittings := GridContainer.new()
-	fittings.columns = 2 if portrait or is_instance_valid(plan_world_preview) else 3
+	fittings.columns = 1 if portrait else (2 if is_instance_valid(plan_world_preview) else 3)
 	fittings.add_theme_constant_override("h_separation",6)
 	fittings.add_theme_constant_override("v_separation",6)
 	plan_edit_controls.add_child(fittings)
@@ -15619,6 +15660,7 @@ func _save_build_plan_draft() -> void:
 	var saved_index := plan_edit_index if plan_edit_index >= 0 else career.build_plans.size()-1
 	_close_workshop()
 	if tray:
+		tray_design_index = saved_index
 		_open_build_hub(true)
 		_update_hud("Design saved · %s" % title)
 	elif target >= 0:
