@@ -2,6 +2,9 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Shared service route · saves 1 upkeep coin per day':'যৌথ সেবা পথ · প্রতিদিন রক্ষণাবেক্ষণে ১ কয়েন সাশ্রয়',
+  'Transfer route linked · saves 1 coin per processed crate':'পরিবহন পথ যুক্ত · প্রতি বাক্স প্রক্রিয়াকরণে ১ কয়েন সাশ্রয়',
+  'No clear spot adds another route saving.':'অতিরিক্ত পথের সাশ্রয় দেয় এমন খালি জায়গা নেই।',
   'Skip guide':'নির্দেশিকা এড়িয়ে যান',
   'Customize rover':'রোভার সাজান','Your rover parts':'আপনার রোভারের যন্ত্রাংশ',
   'Choose fittings':'যন্ত্রাংশ বেছে নিন',

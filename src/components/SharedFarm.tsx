@@ -40,7 +40,7 @@ import FarmStudio from './FarmStudio';
 import { firstProductStage, readyProductIdea } from '../game/productJourney';
 import { useDeadlineClock } from '../game/useDeadlineClock';
 import { FarmGamepadNavigator } from './FarmGamepadNavigator';
-import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, yardPositions, nearestYard, nextYardSpot, linkedYard, snapYard, snapClearYard, yardPartnerNeighbor, yardPartnerKind, fieldServiceRoutes, yardActiveLinks, type YardPoint } from '../game/farmYard';
+import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, yardPositions, nearestYard, nextYardSpot, linkedYard, snapYard, snapClearYard, yardPartnerNeighbor, yardPartnerKind, fieldServiceRoutes, yardActiveLinks, placementRouteBenefit, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
 import { buildingImpact, applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS, regionRates, canChooseRegion, careerStep, CAREER_STEPS, blendBatchSettlement,
@@ -697,6 +697,15 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
             strokeWidth={selected?3:2} strokeDasharray="4 3" strokeLinecap="round"/>
         </g>;
       });
+    })()}
+    {selectedYard && yardPreview && !placement && (()=>{
+      const benefit=placementRouteBenefit(career.buildings,yardPreview.kind,selectedYard);
+      if(!benefit.service && !benefit.transfer) return null;
+      const neighbor=yardPartnerNeighbor(career.buildings,{kind:yardPreview.kind,level:1,slot:-1,rotation:0,position:selectedYard});
+      if(!neighbor) return null;
+      const [x,y]=projectYard(selectedYard),[nx,ny]=projectYard(yardCenter(neighbor));
+      return <path d={`M${x} ${y} L${nx} ${ny}`} stroke={benefit.service?'#9de0c4':'#f4d57d'}
+        strokeWidth="4" strokeDasharray="5 4" pointerEvents="none" aria-hidden="true"/>;
     })()}
     {placement && (()=>{
       const source={kind:placement.kind,level:1,slot:placement.movingSlot??-1,
@@ -1604,6 +1613,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           const parts=active?yardQuickParts[active]??[]:[];
           const total=active?BUILDINGS[active].cost+parts.reduce((sum,id)=>sum+(BUILD_MODULES[active][id]?.cost??0),0):0;
           const full=view.buildings.length>=4+2*Number(c.yard_expansions??0);
+          const benefit=active?placementRouteBenefit(view.buildings,active,buildPoint!):null;
+          const partner=active?yardPartnerKind(active):undefined;
+          const hasPartner=!!partner && view.buildings.some(b=>b.kind===partner && b.level>0);
           return <><div className={single?'':'grid grid-cols-2 gap-2'}>{ordered.map(kind=>{
             const spec=BUILDINGS[kind];
             const featured=kind===recommended;
@@ -1654,6 +1666,19 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             {ft(yardCatalogOpen?'Show suggested building':'Other buildings')}
           </button>}
           {active && <>
+          {!!benefit && (benefit.service>0 || benefit.transfer) && <p role="status"
+            className="rounded-lg bg-[#dce8bc] p-2 text-sm font-bold text-[#36543a]">
+            {ft(benefit.service?'Shared service route · saves 1 upkeep coin per day':
+              'Transfer route linked · saves 1 coin per processed crate')}
+          </p>}
+          {hasPartner && !benefit?.service && !benefit?.transfer && <button type="button"
+            className="min-h-10 justify-self-start text-sm font-bold text-[#36543a] underline"
+            onClick={()=>{
+              const point=linkedYard(view.buildings,active,Number(c.yard_expansions??0)>0,0,-1,buildPoint!,c.yard_decor,true);
+              const effect=point?placementRouteBenefit(view.buildings,active,point):null;
+              if(point && (effect?.service || effect?.transfer)) {setBuildPoint(point);setNotice('');}
+              else setNotice('No clear spot adds another route saving.');
+            }}>{ft('Find linked spot')}</button>}
           <button type="button" className={primary+' sticky bottom-0 z-10 shadow-md'} disabled={save.conflict || !save.available || full || c.coins<total}
             onClick={()=>buildAt(active,buildPoint!,{paint:'original',modules:parts,rotation:0,name:''})}>
             {ft(full?'Yard full':buildersAvailable(view)>0?'Build here':'Queue here')} · {total} {ft('coins')}

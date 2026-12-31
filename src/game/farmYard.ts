@@ -91,6 +91,15 @@ export function yardPartnerKind(kind:string):string|undefined {
   return ({workshop:'silo',silo:'workshop',irrigation:'harvest',harvest:'irrigation'} as Record<string,string>)[kind];
 }
 
+/** Marginal economy benefit after the proposed building finishes. */
+export function placementRouteBenefit(buildings:LogisticsBuilding[],kind:string,position:YardPoint,rotation=0) {
+  const next=[...buildings,{kind,position,rotation,slot:-1,level:1}];
+  return {
+    service:Math.max(0,fieldServiceRoutes(next)-fieldServiceRoutes(buildings)),
+    transfer:!workshopLinked(buildings) && workshopLinked(next),
+  };
+}
+
 const centers: YardPoint[] = [[-4.5,-6.25],[-1.5,-6.25],[1.5,-6.25],[4.5,-6.25],
   [-4.5,-9.35],[-1.5,-9.35],[1.5,-9.35],[4.5,-9.35]];
 export function yardCenter(b: Structure): YardPoint {
@@ -144,12 +153,17 @@ export function nextYardSpot(point:YardPoint,buildings:Structure[],expanded:bool
   return null;
 }
 /** Find the closest legal placement that connects this building to its partner. */
-export function linkedYard(buildings:LogisticsBuilding[],kind:string,expanded:boolean,rotation:number,ignore:number,preferred:YardPoint,decor:YardDecorItem[]=[]):YardPoint|null {
+export function linkedYard(buildings:LogisticsBuilding[],kind:string,expanded:boolean,rotation:number,ignore:number,preferred:YardPoint,decor:YardDecorItem[]=[],requireBenefit=false):YardPoint|null {
   let best:YardPoint|null=null, distance=Infinity;
   for(const point of yardPositions()) {
+    const d=Math.hypot(point[0]-preferred[0],point[1]-preferred[1]);
+    if(d>=distance) continue;
     const candidate={kind,level:1,slot:ignore,rotation,position:point};
     if(!yardValid(point,rotation,buildings,expanded,ignore,decor) || !yardPartnerNeighbor(buildings,candidate)) continue;
-    const d=Math.hypot(point[0]-preferred[0],point[1]-preferred[1]);
+    if(requireBenefit) {
+      const next=[...buildings.filter(b=>b.slot!==ignore),candidate];
+      if(fieldServiceRoutes(next)<=fieldServiceRoutes(buildings) && (workshopLinked(buildings) || !workshopLinked(next))) continue;
+    }
     if(d<distance) {best=point;distance=d;}
   }
   return best;
