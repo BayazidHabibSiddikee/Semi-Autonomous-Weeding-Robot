@@ -2891,6 +2891,8 @@ func _create_hud() -> void:
 	single_plot_button.pressed.connect(func() -> void:
 		if plot_group_mode:
 			_toggle_group_plot(selected)
+		elif farm_home_action in ["level","goal"] and single_plot_button.text.begins_with("Tend"):
+			_tend_farm()
 		elif farm_home_action in ["harvest","water","plant"] and single_plot_button.text.begins_with("Tend all"):
 			_tend_farm()
 		elif manual_plot_selection and single_plot_button.text.begins_with("Tend"):
@@ -9261,7 +9263,22 @@ func _update_farm_home() -> void:
 	var work := int(shift.harvest)+int(shift.water)+int(shift.seeds.size())
 	var detail := ""
 	var needs_workshop := not career.has_building("workshop") and not _building_in_progress("workshop")
-	if work > 0:
+	# Offer the next level as soon as its requirements are met.
+	if career.can_level_up():
+		farm_home_action = "level"
+		action.text = "Level up · Lv %d" % (rank+1)
+		detail = "Your sales and farm goals are complete. Unlock the next level."
+	elif rank < Career.LEVEL_SALES.size() and career.sales >= int(Career.LEVEL_SALES[rank]) and not career.next_level_project().is_empty():
+		var goal := _level_project_goal(str(career.next_level_project().id))
+		farm_home_action = "goal"
+		farm_home_goal_id = str(goal.action)
+		instruction.text = "Level %d goal" % (rank+1)
+		action.text = str(goal.button)
+		action.tooltip_text = str(goal.detail)
+		detail = str(goal.detail)
+		if farm_home_goal_id == "market" and is_instance_valid(market_button):
+			market_button.hide()
+	elif work > 0:
 		if int(shift.harvest) > 0:
 			farm_home_action = "harvest"
 			action.text = "Harvest %d %s" % [int(shift.harvest),"plot" if int(shift.harvest) == 1 else "plots"]
@@ -9296,20 +9313,6 @@ func _update_farm_home() -> void:
 			single_plot_button.tooltip_text = "Harvest %d, water %d, plant %d · %d seed coins" % [shift.harvest,shift.water,shift.seeds.size(),shift.cost]
 			single_plot_button.disabled = false
 			single_plot_button.show()
-	elif career.can_level_up():
-		farm_home_action = "level"
-		action.text = "Level up · Lv %d" % (rank+1)
-		detail = "Your sales and farm goals are complete. Unlock the next level."
-	elif rank < Career.LEVEL_SALES.size() and career.sales >= int(Career.LEVEL_SALES[rank]) and not career.next_level_project().is_empty():
-		var goal := _level_project_goal(str(career.next_level_project().id))
-		farm_home_action = "goal"
-		farm_home_goal_id = str(goal.action)
-		instruction.text = "Level %d goal" % (rank+1)
-		action.text = str(goal.button)
-		action.tooltip_text = str(goal.detail)
-		detail = str(goal.detail)
-		if farm_home_goal_id == "market" and is_instance_valid(market_button):
-			market_button.hide()
 	elif career.career_milestone_ready():
 		farm_home_action = "claim"
 		action.text = "Claim reward · +%d" % int(career.career_milestone().reward)
@@ -9378,6 +9381,11 @@ func _update_farm_home() -> void:
 		else:
 			farm_home_action = "build"
 			action.text = "Build"
+	if farm_home_action in ["level","goal"] and work > 0:
+		single_plot_button.text = "Tend farm · %d coins" % int(shift.cost) if int(shift.cost) > 0 else "Tend farm"
+		single_plot_button.tooltip_text = "Harvest %d · Water %d · Plant %d" % [shift.harvest,shift.water,shift.seeds.size()]
+		single_plot_button.disabled = false
+		single_plot_button.show()
 	# Goals remain available from the farm title and menu. Only ready
 	# milestones and useful next actions need a second button here.
 	# Product work remains one tap away while the main action handles crops.
