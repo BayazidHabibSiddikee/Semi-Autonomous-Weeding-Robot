@@ -44,12 +44,30 @@ try {
   for(let i=0;i<150;i++){if(await evaluate("!!document.querySelector(\"nav[aria-label='Farm actions']\")"))break;await delay(100);}
   if(!await evaluate("!!document.querySelector(\"nav[aria-label='Farm actions']\")")) throw new Error('Farm actions did not render.');
   const reports=[];
+  let cropReloadPassed=false;
   for(const device of [{name:'desktop',width:1440,height:1000,mobile:false},{name:'mobile',width:390,height:844,mobile:true}]) {
     await send('Emulation.setDeviceMetricsOverride',{width:device.width,height:device.height,deviceScaleFactor:1,mobile:device.mobile});
+    if(device.name==='mobile') {
+      await send('Network.enable'); await send('Network.setBypassServiceWorker',{bypass:true});
+      await send('Network.clearBrowserCache'); await send('Page.reload');
+      for(let i=0;i<100;i++){if(await evaluate("!!document.querySelector(\"nav[aria-label='Farm actions']\")"))break;await delay(100);}
+    }
     await delay(2200);
     const baseline=await evaluate(`(()=>{const n=performance.getEntriesByType('navigation')[0];return {title:document.title,viewport:[innerWidth,innerHeight],scrollWidth:document.documentElement.scrollWidth,layoutOverflow:document.documentElement.scrollWidth>innerWidth,loadMs:Math.round(n?.loadEventEnd||0),domContentLoadedMs:Math.round(n?.domContentLoadedEventEnd||0),transferBytes:performance.getEntriesByType('resource').reduce((s,r)=>s+(r.transferSize||0),0),heapBytes:performance.memory?.usedJSHeapSize??null,longTasks:window.__farmLongTasks??[],buttons:[...document.querySelectorAll(\"nav[aria-label='Farm actions'] button\")].map(b=>b.innerText.trim())}})()`);
     reports.push({device:device.name,...baseline});
     await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true}).then(r=>writeFile(join(output,`${device.name}-farm.png`),Buffer.from(r.data,'base64')));
+    if(device.name==='desktop') {
+      const planted=await evaluate("(()=>{const b=[...document.querySelectorAll('button')].find(x=>x.innerText.trim().startsWith('Plant Tomato'));if(!b)return false;b.click();return true})()");
+      if(!planted) throw new Error('Level 1 starter crop action is missing.');
+      for(let i=0;i<30;i++){if(await evaluate("JSON.parse(localStorage.getItem('agrifarma-career-pending-v1')||'{}').data?.plots?.includes('planted')"))break;await delay(100);}
+      if(!await evaluate("JSON.parse(localStorage.getItem('agrifarma-career-pending-v1')||'{}').data?.plots?.includes('planted')"))
+        throw new Error('Starter crop did not save.');
+      await send('Page.reload');
+      for(let i=0;i<100;i++){if(await evaluate("!!document.querySelector(\"nav[aria-label='Farm actions']\") && JSON.parse(localStorage.getItem('agrifarma-career-pending-v1')||'{}').data?.plots?.includes('planted')"))break;await delay(100);}
+      cropReloadPassed=await evaluate("JSON.parse(localStorage.getItem('agrifarma-career-pending-v1')||'{}').data?.plots?.includes('planted')===true");
+      if(!cropReloadPassed) throw new Error('Starter crop did not persist after reload.');
+      await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true}).then(r=>writeFile(join(output,'desktop-crop-saved.png'),Buffer.from(r.data,'base64')));
+    }
     for(const [label,expected,file] of [['Build','Choose a building','build'],['Create','Create products','create'],['Market','Farm market','market'],['Goals','Farm path','goals']]) {
       const clicked=await evaluate(`(()=>{const n=document.querySelector(\"nav[aria-label='Farm actions']\");const b=[...n.querySelectorAll('button')].find(x=>x.innerText.trim()==${JSON.stringify(label)});if(!b)return false;b.click();return true})()`);
       if(!clicked) throw new Error(`${device.name}: ${label} action is missing.`);
@@ -63,6 +81,6 @@ try {
       await delay(150);
     }
   }
-  await writeFile(join(output,'metrics.json'),JSON.stringify(reports,null,2)+'\n');
-  console.log(JSON.stringify({output,reports},null,2));
+  await writeFile(join(output,'metrics.json'),JSON.stringify({reports,cropReloadPassed,actions:['Build','Create','Market','Goals']},null,2)+'\n');
+  console.log(JSON.stringify({output,reports,cropReloadPassed,actions:['Build','Create','Market','Goals']},null,2));
 } finally { socket?.close(); browser.kill(); server.close(); await delay(250); await rm(profile,{recursive:true,force:true}).catch(()=>{}); }
