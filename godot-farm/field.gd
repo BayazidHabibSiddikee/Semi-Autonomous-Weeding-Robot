@@ -12193,9 +12193,9 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "", design_
 	tray_build_choice = ""
 	tray_drafts.clear()
 	tray_compact = false
-	# Open the map preview immediately. The full catalog remains available
-	# through Types when the player wants to browse locked buildings.
-	tray_palette_open = false
+	# A general Build tap opens the visual catalog once there are choices.
+	# Guided builds, copies and selected yard spots retain their chosen type.
+	tray_palette_open = not designs and preferred_kind.is_empty() and not design_first and initial_parts.is_empty() and tray_recovery_plan.is_empty() and selected_yard_slot < 0 and career.level() >= 3
 	tray_locked_open = false
 	tray_palette_button = null
 	tray_fittings.clear()
@@ -12843,14 +12843,14 @@ func _pick_tray_palette(kind: String) -> void:
 	_fill_mobile_build_choices.call_deferred(tray_mobile_content)
 
 func _fill_tray_palette(content: Container) -> void:
-	content.add_child(_catalog_label("Choose a building · drag its picture to the yard"))
+	content.add_child(_catalog_label("Choose a building to preview on the farm"))
 	var locked_count := 0
 	for kind in Career.BUILD_KINDS:
 		if career.level() < int(Career.BUILDINGS[kind].level):
 			locked_count += 1
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.custom_minimum_size.y = minf(270.0 if tray_locked_open else 160.0,get_viewport().get_visible_rect().size.y * 0.44) if portrait else 190.0
+	scroll.custom_minimum_size.y = minf(320.0 if tray_locked_open else 250.0,get_viewport().get_visible_rect().size.y * 0.38) if portrait else 260.0
 	content.add_child(scroll)
 	var grid := GridContainer.new()
 	grid.columns = 2 if portrait else 3
@@ -12953,7 +12953,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		if is_instance_valid(tray_fold_button):
 			tray_fold_button.hide()
 		if is_instance_valid(build_tray_panel):
-			var palette_height := minf(475.0 if tray_locked_open else 340.0,get_viewport().get_visible_rect().size.y * 0.66) if portrait else 350.0
+			var palette_height := minf(475.0 if tray_locked_open else 400.0,get_viewport().get_visible_rect().size.y * 0.66) if portrait else 400.0
 			build_tray_panel.offset_top = -palette_height - (60 if can_undo else 0)
 		_fill_tray_palette(content)
 		return
