@@ -2801,6 +2801,8 @@ func _create_hud() -> void:
 	single_plot_button.pressed.connect(func() -> void:
 		if plot_group_mode:
 			_toggle_group_plot(selected)
+		elif farm_home_action == "tend" and single_plot_button.text.begins_with("Skip empty"):
+			_tend_farm(false)
 		elif manual_plot_selection and single_plot_button.text.begins_with("Tend"):
 			_tend_farm()
 		else:
@@ -8564,6 +8566,12 @@ func _update_farm_home() -> void:
 		farm_home_action = "tend"
 		action.text = "Tend farm · %d seed coins" % int(shift.cost) if int(shift.cost) > 0 else "Tend farm"
 		detail = "Harvest %d · Water %d · Plant %d" % [shift.harvest,shift.water,shift.seeds.size()]
+		if not shift.seeds.is_empty() and int(shift.harvest)+int(shift.water) > 0:
+			var existing := career.tend_plan(false)
+			single_plot_button.text = "Skip empty · %d" % int(existing.cost) if int(existing.cost) > 0 else "Skip empty plots"
+			single_plot_button.tooltip_text = "Harvest %d and water %d. Skip new planting; automatic replanting still applies. Cost: %d coins." % [existing.harvest,existing.water,existing.cost]
+			single_plot_button.show()
+			single_plot_button.disabled = false
 	elif _product_hud_action() == "make":
 		farm_home_action = "product"
 		action.text = "Make a product"
@@ -8619,11 +8627,11 @@ func _quick_sell_crops() -> void:
 	_refresh(note)
 	_show_changes(previous,coins_before,crates_before)
 
-func _tend_farm() -> void:
+func _tend_farm(include_empty: bool = true) -> void:
 	var previous: Array = career.plots.duplicate()
 	var coins_before := career.coins
 	var crates_before := career.crates
-	var note := career.tend_farm()
+	var note := career.tend_farm(include_empty)
 	career.save_game()
 	_focus_next_task(true)
 	_refresh(note)

@@ -690,7 +690,7 @@ func harvest_replant_cost(indices: Array, budget: int) -> int:
 	return cost
 
 ## Quote the current plots only; newly harvested plots wait for the next shift.
-func tend_plan() -> Dictionary:
+func tend_plan(include_empty: bool = true) -> Dictionary:
 	var ripe: int = plots.count("ripe")
 	var planted: int = plots.count("planted")
 	var first := -1
@@ -698,7 +698,7 @@ func tend_plan() -> Dictionary:
 		if plots[i] == "empty" and seed_cost(i) <= coins:
 			first = i
 			break
-	var seeds: Array[int] = planting_plan(first)
+	var seeds: Array[int] = planting_plan(first) if include_empty else []
 	var cost := 0
 	for index in seeds:
 		cost += seed_cost(index)
@@ -709,8 +709,8 @@ func tend_plan() -> Dictionary:
 	var replant_cost := harvest_replant_cost(ripe_indices,coins-cost)
 	return {"harvest":ripe,"water":planted,"seeds":seeds,"plant_cost":cost,"replant_cost":replant_cost,"cost":cost+replant_cost}
 
-func tend_farm() -> String:
-	var plan := tend_plan()
+func tend_farm(include_empty: bool = true) -> String:
+	var plan := tend_plan(include_empty)
 	var total := int(plan.harvest)+int(plan.water)+int(plan.seeds.size())
 	if total == 0:
 		return "No affordable farm work is ready."
