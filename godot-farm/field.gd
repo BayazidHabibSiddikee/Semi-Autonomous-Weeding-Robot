@@ -412,7 +412,7 @@ var pinch_active := false
 var bottom_panel: PanelContainer
 var button_row: HBoxContainer
 var hud_top_row: HBoxContainer
-var farm_nav_row: VBoxContainer
+var farm_nav_row: BoxContainer
 var farm_nav_dock: PanelContainer
 var action_column: VBoxContainer
 var hud_details_button: Button
@@ -3085,7 +3085,8 @@ func _create_hud() -> void:
 	farm_nav_dock.offset_bottom = 62
 	farm_nav_dock.hide()
 	hud.add_child(farm_nav_dock)
-	farm_nav_row = VBoxContainer.new()
+	farm_nav_row = BoxContainer.new()
+	farm_nav_row.vertical = true
 	farm_nav_row.add_theme_constant_override("separation",6)
 	farm_nav_row.hide()
 	farm_nav_dock.add_child(farm_nav_row)
@@ -7188,8 +7189,14 @@ func _apply_layout() -> void:
 		destination.add_theme_font_size_override("font_size",15 if portrait else 17)
 	build_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	farm_nav_row.visible = career.level() >= 2
-	farm_nav_dock.offset_left = -112 if portrait else -134
-	farm_nav_dock.offset_right = -8 if portrait else -12
+	farm_nav_row.vertical = not portrait
+	farm_nav_dock.anchor_top = 1.0 if portrait else 0.5
+	farm_nav_dock.anchor_bottom = 1.0 if portrait else 0.5
+	farm_nav_dock.offset_left = -238 if portrait else -134
+	farm_nav_dock.offset_right = -14 if portrait else -12
+	if not portrait:
+		farm_nav_dock.offset_top = -62
+		farm_nav_dock.offset_bottom = 62
 	var more_parent: Node = instruction.get_parent() if portrait else button_row
 	if more_button.get_parent() != more_parent:
 		more_button.reparent(more_parent)
@@ -7676,6 +7683,11 @@ func _fit_farm_hud() -> void:
 	var top := -12.0-height
 	if not is_equal_approx(bottom_panel.offset_top,top):
 		bottom_panel.offset_top = top
+	# On phones, place the two main destinations above the action card so the
+	# middle of the farm stays clear for tapping and dragging.
+	if portrait and is_instance_valid(farm_nav_dock):
+		farm_nav_dock.offset_bottom = top-8.0
+		farm_nav_dock.offset_top = top-68.0
 
 ## Keep the map visible. Details expand on demand and briefly after an action.
 func _update_hud_details() -> void:
@@ -7761,7 +7773,10 @@ func _sync_world_action_layout() -> void:
 
 func _farm_world_safe_rect(viewport_size: Vector2) -> Rect2:
 	var bottom := bottom_panel.get_global_rect().position.y if is_instance_valid(bottom_panel) and bottom_panel.visible else viewport_size.y
-	var right_margin := (120.0 if portrait else 142.0) if is_instance_valid(farm_nav_dock) and farm_nav_dock.visible else 24.0
+	var dock_visible := is_instance_valid(farm_nav_dock) and farm_nav_dock.visible
+	if portrait and dock_visible:
+		bottom = minf(bottom,farm_nav_dock.get_global_rect().position.y)
+	var right_margin := 142.0 if dock_visible and not portrait else 24.0
 	return Rect2(24,100,maxf(1,viewport_size.x-24-right_margin),maxf(1,bottom-112))
 
 ## Keep world actions fully inside the playable area, including their button height.
