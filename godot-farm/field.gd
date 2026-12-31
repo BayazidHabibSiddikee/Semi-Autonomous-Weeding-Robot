@@ -105,6 +105,7 @@ var yard_chosen_kind := ""
 var tray_build_choice := ""
 var tray_compact := false
 var tray_palette_open := false
+var tray_saved_palette_open := false
 var tray_locked_open := false
 var tray_palette_button: Button
 var tray_drafts: Dictionary = {}
@@ -8442,7 +8443,9 @@ func _update_hud(note: String = "") -> void:
 	if is_instance_valid(lesson_button):
 		# The main action already performs these steps. Show a shortcut only when
 		# the player needs to find something or open another screen.
-		var needs_shortcut: bool = show_lesson and (career.lesson_step >= 4 and career.lesson_step != 5 or not _lesson_matches_plot(state))
+		# The first harvest action already finds its guided plot. Avoid a
+		# second navigation button for the same planting and watering steps.
+		var needs_shortcut: bool = show_lesson and career.lesson_step >= 4 and (career.lesson_step != 5 or not _lesson_matches_plot(state))
 		var reward_ready: bool = career.career_milestone_ready() and selected_yard_slot < 0 and selected_building_slot < 0
 		var level_ready: bool = career.can_level_up() and selected_yard_slot < 0 and selected_building_slot < 0
 		var product_action := _product_hud_action()
@@ -11266,30 +11269,15 @@ func _ready_world_delivery(slot: int) -> Dictionary:
 func _update_plot_quick_button() -> void:
 	if not is_instance_valid(plot_quick_button):
 		return
-	# The first harvest has one clear world action, even before a plot is tapped.
+	# The world sign identifies the first harvest plot; the action card
+	# performs the guided step even when another plot is selected.
 	var guide := _first_harvest_plot()
 	var guide_available := guide >= 0 and is_instance_valid(camera) and not driving and not farm_working and pending_hint.is_empty() and not is_instance_valid(overlay) and not is_instance_valid(build_tray) and build_kind.is_empty() and selected_yard_slot < 0 and selected_building_slot < 0 and not plot_group_mode and not layout_editing
 	if is_instance_valid(harvest_guide_label):
 		harvest_guide_label.visible = not overview_active
-	# When the guide is already selected, its world sign is enough. The
-	# action card supplies the large button without a duplicate floating one.
-	if guide_available and guide == selected:
+	if guide_available:
 		plot_quick_button.hide()
 		return
-	if guide_available:
-		var point: Vector3 = PLOT_POS[guide] + HARVEST_GUIDE_OFFSET
-		var screen := camera.unproject_position(point)
-		var viewport_size := get_viewport().get_visible_rect().size
-		var safe := _farm_world_safe_rect(viewport_size)
-		if not camera.is_position_behind(point) and safe.has_point(screen):
-			var caption := "Plant · %d coins" % career.seed_cost(guide) if career.plots[guide] == "empty" else ("Water crop" if career.plots[guide] == "planted" else "Harvest crop")
-			if plot_quick_button.text != caption:
-				plot_quick_button.text = caption
-				plot_quick_button.reset_size()
-			if _position_world_action(plot_quick_button,screen,viewport_size,safe):
-				if is_instance_valid(harvest_guide_label):
-					harvest_guide_label.hide()
-				return
 	# Touch uses the action card; keep the selected plot unobstructed.
 	# Suggested tasks already have a primary action in the card. Show a
 	# floating shortcut only after the player deliberately selects a plot.
@@ -12220,6 +12208,7 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "", design_
 	# A general Build tap opens the visual catalog once there are choices.
 	# Guided builds, copies and selected yard spots retain their chosen type.
 	tray_palette_open = not designs and preferred_kind.is_empty() and not design_first and initial_parts.is_empty() and tray_recovery_plan.is_empty() and selected_yard_slot < 0 and career.level() >= 3
+	tray_saved_palette_open = false
 	tray_locked_open = false
 	tray_palette_button = null
 	tray_fittings.clear()
@@ -12848,6 +12837,7 @@ func _open_tray_palette() -> void:
 	if not is_instance_valid(tray_mobile_content):
 		return
 	tray_palette_open = true
+	tray_saved_palette_open = false
 	tray_locked_open = false
 	tray_can_place = false
 	tray_compact = false
@@ -12867,7 +12857,20 @@ func _pick_tray_palette(kind: String) -> void:
 	_fill_mobile_build_choices.call_deferred(tray_mobile_content)
 
 func _fill_tray_palette(content: Container) -> void:
-	content.add_child(_catalog_label("Choose a building to preview on the farm"))
+	if not career.build_plans.is_empty():
+		var tabs := HBoxContainer.new()
+		content.add_child(tabs)
+		for saved in [false,true]:
+			var tab := _button("My designs · %d" % career.build_plans.size() if saved else "Buildings")
+			tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			tab.toggle_mode = true
+			tab.button_pressed = tray_saved_palette_open == saved
+			tab.pressed.connect(func() -> void:
+				tray_saved_palette_open = saved
+				_fill_mobile_build_choices(content)
+			)
+			tabs.add_child(tab)
+	content.add_child(_catalog_label("Choose a saved design to preview" if tray_saved_palette_open else "Choose a building to preview on the farm"))
 	var locked_count := 0
 	for kind in Career.BUILD_KINDS:
 		if career.level() < int(Career.BUILDINGS[kind].level):
@@ -12882,6 +12885,39 @@ func _fill_tray_palette(content: Container) -> void:
 	grid.add_theme_constant_override("h_separation",8)
 	grid.add_theme_constant_override("v_separation",8)
 	scroll.add_child(grid)
+	if tray_saved_palette_open:
+		for index in range(career.build_plans.size()):
+			var plan: Dictionary = career.build_plans[index]
+			var kind := str(plan.kind)
+			if not Career.BUILDINGS.has(kind):
+				continue
+			var tile := PanelContainer.new()
+			tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			tile.add_theme_stylebox_override("panel",_style(Color("#e5e9d6"),12))
+			grid.add_child(tile)
+			var row := VBoxContainer.new()
+			tile.add_child(row)
+			var picture := TextureRect.new()
+			picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+			picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			picture.custom_minimum_size.y = 68
+			row.add_child(picture)
+			var title := _catalog_label(str(plan.name))
+			title.add_theme_font_size_override("font_size",18)
+			row.add_child(title)
+			row.add_child(_catalog_label("%s · %d parts" % [str(Career.BUILDINGS[kind].name),plan.modules.size()]))
+			var cost := career.building_quote(kind,plan.modules)
+			var preview := _button("Preview · %d" % cost)
+			preview.disabled = career.level() < int(Career.BUILDINGS[kind].level)
+			preview.pressed.connect(func() -> void:
+				tray_palette_open = false
+				tray_can_place = true
+				tray_design_index = index
+				_load_tray_design(plan,tray_preview_position)
+			)
+			row.add_child(preview)
+		return
 	var names := {"workshop":"Workshop","irrigation":"Irrigation","harvest":"Harvester","silo":"Silo","nursery":"Nursery"}
 	var uses := {"workshop":"Make products","irrigation":"Water plots","harvest":"Harvest crops","silo":"Sell bonus","nursery":"Seed savings"}
 	# Put useful, affordable choices first. Keep locked buildings ordered by
