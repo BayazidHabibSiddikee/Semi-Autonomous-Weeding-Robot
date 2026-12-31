@@ -28,7 +28,7 @@ export type Building = {
   kind: BuildingKind; slot: number; rotation: number; level: number; paint: string;
   name?: string;
   position?: number[]; modules?: string[]; pending_level?: number; days_left?: number;
-  ready_at?: number; project_paid?: number; [key: string]: unknown;
+  ready_at?: number; project_paid?: number; queued?:boolean; queue_order?:number; [key: string]: unknown;
 };
 type Design = { id: number; name: string; assembly: unknown[]; controller: string; [key: string]: unknown };
 export type BlendPack = 'standard'|'branded';
@@ -148,7 +148,7 @@ export function nextBuilderQuote(c:FarmCareer) {
 /** New builds and upgrades share the same construction crew. */
 export function buildersAvailable(c:FarmCareer):number {
   const capacity=builderCapacity(c);
-  return Math.max(0,capacity-c.buildings.filter(b=>(b.days_left??0)>0).length);
+  return Math.max(0,capacity-c.buildings.filter(b=>(b.days_left??0)>0 && !b.queued).length);
 }
 export const BUILD_EFFECTS:Record<BuildingKind,string[]>={
   irrigation:['Water all planted plots.','Water planted plots when advancing the day.','Water new seeds immediately.'],
@@ -163,8 +163,9 @@ export function upgradeQuote(c:FarmCareer,b:Building) {
 }
 export function projectQuote(b:Building,now=Date.now()/1000) {
   if(!(Number(b.days_left??0)>0)) return null;
+  if(b.queued) return {seconds:0,rush:0,refund:Math.max(0,Number(b.project_paid??0)),queued:true};
   const seconds=Math.max(0,Math.ceil(Number(b.ready_at??now+Number(b.days_left)*60)-now));
-  return {seconds,rush:Math.ceil(seconds/30)*3,refund:Math.max(0,Number(b.project_paid??0))};
+  return {seconds,rush:Math.ceil(seconds/30)*3,refund:Math.max(0,Number(b.project_paid??0)),queued:false};
 }
 export const landUnits = (c: FarmCareer) => c.plots.reduce((n,p,i) => n + (p === 'locked' ? 0 : rules.yield_units[i]), 0);
 export function cropForPlot(c:FarmCareer,index:number):number {
@@ -365,12 +366,32 @@ export function suggestBlend(c:FarmCareer,pack:BlendPack='standard') {
 export function cleanBuildingName(value:unknown):string {
   return typeof value==='string'?Array.from(value,c=>c.charCodeAt(0)<32 || c.charCodeAt(0)===127?' ':c).join('').trim().slice(0,32):'';
 }
+function startWaitingProjects(c:FarmCareer,now:number) {
+  const waiting=c.buildings.filter(b=>b.queued && (b.days_left??0)>0)
+    .sort((a,b)=>(a.queue_order??a.slot+1)-(b.queue_order??b.slot+1));
+  for(const b of waiting) {
+    if(!buildersAvailable(c)) break;
+    delete b.queued;delete b.queue_order;
+    b.ready_at=now+Math.max(1,b.pending_level??1)*60;
+  }
+}
+function scheduleProject(c:FarmCareer,b:Building,target:number,paid:number,now=Date.now()/1000) {
+  const available=buildersAvailable(c)>0;
+  b.pending_level=target;b.days_left=target;b.project_paid=paid;
+  if(available) {
+    delete b.queued;delete b.queue_order;b.ready_at=now+target*60;
+  } else {
+    b.queued=true;b.queue_order=1+Math.max(0,...c.buildings.map(x=>x.queue_order??0));
+    delete b.ready_at;
+  }
+}
 export function finishProjects(c: FarmCareer, now = Date.now()/1000) {
-  for (const b of c.buildings) if ((b.days_left ?? 0) > 0 && b.ready_at !== undefined) {
+  for (const b of c.buildings) if ((b.days_left ?? 0) > 0 && !b.queued && b.ready_at !== undefined) {
     if (b.ready_at <= now) {
       b.level = b.pending_level ?? b.level; b.pending_level = 0; b.days_left = 0; b.project_paid = 0; delete b.ready_at;
     } else b.days_left = Math.min(b.days_left ?? 0,Math.ceil((b.ready_at-now)/60));
   }
+  startWaitingProjects(c,now);
   c.career_milestones=careerProgress(c);
 }
 export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand' | 'cropDefault'; index: number } |
@@ -523,6 +544,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       if(!quote || !quote.available) return fail('Builder unavailable. Check the farm level and coins.');
       c.coins-=quote.cost;
       c.hired_builder_capacity=builderCapacity(c)+1;
+      startWaitingProjects(c,Date.now()/1000);
       message='Builder hired.'; break;
     }
     case 'careerClaim': {
@@ -879,7 +901,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
           const result = applyFarmAction(c,{type:'harvest',index:n}); Object.assign(c,result.data);
         }
       }
-      for (const b of c.buildings) if ((b.days_left ?? 0) > 0) {
+      for (const b of c.buildings) if ((b.days_left ?? 0) > 0 && !b.queued) {
         b.days_left = (b.days_left ?? 0)-1; b.ready_at = (b.ready_at ?? Date.now()/1000)-60;
         if (!b.days_left) { b.level = b.pending_level ?? b.level; b.pending_level = 0; b.project_paid = 0; delete b.ready_at; }
       }
@@ -934,7 +956,6 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       const slot = Array.from({length:slots},(_,n)=>n).find(n=>!c.buildings.some(b=>b.slot===n));
       if (!spec || level(c)<spec.level || slot === undefined || !validModules(action.kind,action.modules))
         return fail('Building or parts are unavailable.');
-      if(!buildersAvailable(c)) return fail('All builders are busy. Wait for a project to finish.');
       const cost = spec.cost + action.modules.reduce((n,m)=>n+BUILD_MODULES[action.kind][m].cost,0);
       if (c.coins < cost) return fail('Not enough coins.');
       if (!validBuildPaint(action.paint)) return fail('Choose a finish.');
@@ -943,9 +964,11 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       if (!at || !yardValid(at,rotation,c.buildings,slots>4,-1,c.yard_decor) ||
         snapYard(...at).some((v,n)=>v!==at[n])) return fail('Choose a clear spot inside the yard.');
       c.coins -= cost;
-      c.buildings.push({kind:action.kind,slot,rotation,level:0,paint:action.paint,modules:action.modules,name:cleanBuildingName(action.name),
-        position:at,pending_level:1,days_left:1,ready_at:Date.now()/1000+60,project_paid:cost});
-      message = 'Construction started.'; break;
+      const project:Building={kind:action.kind,slot,rotation,level:0,paint:action.paint,modules:action.modules,
+        name:cleanBuildingName(action.name),position:at};
+      scheduleProject(c,project,1,cost);
+      c.buildings.push(project);
+      message = project.queued?'Building added to construction queue.':'Construction started.'; break;
     }
     case 'nameBuilding': {
       const b=c.buildings.find(x=>x.slot===action.slot);
@@ -962,19 +985,21 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       const b = c.buildings.find(x=>x.slot===action.slot);
       const quote=b && upgradeQuote(c,b);
       if (!b || !quote || !quote.unlocked) return fail('Upgrade is locked.');
-      if(!buildersAvailable(c)) return fail('All builders are busy. Wait for a project to finish.');
       const cost=quote.cost;
       if (!quote.affordable) return fail('Not enough coins.');
-      c.coins -= cost; b.pending_level = b.level+1; b.days_left = b.pending_level;
-      b.ready_at = Date.now()/1000+b.days_left*60; b.project_paid = cost; message = 'Upgrade started.'; break;
+      c.coins -= cost;
+      scheduleProject(c,b,b.level+1,cost);
+      message = b.queued?'Upgrade added to construction queue.':'Upgrade started.'; break;
     }
     case 'projectRush': {
       const b=c.buildings.find(x=>x.slot===action.slot), quote=b && projectQuote(b);
       if(!b || !quote || !Number.isSafeInteger(action.approved) || quote.rush>action.approved)
         return fail('Project finish price changed. Check the new price.');
+      if(b.queued) return fail('This project is waiting for a builder.');
       if(c.coins<quote.rush) return fail('Not enough coins to finish now.');
       c.coins-=quote.rush; b.level=b.pending_level??b.level; b.pending_level=0;
       b.days_left=0; b.project_paid=0; delete b.ready_at;
+      startWaitingProjects(c,Date.now()/1000);
       message='Construction finished.'; break;
     }
     case 'projectCancel': {
@@ -982,7 +1007,8 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       if(!b || !quote) return fail('No project to cancel.');
       c.coins+=quote.refund;
       if(b.level===0) c.buildings.splice(index,1);
-      else {b.days_left=0; b.pending_level=0; b.project_paid=0; delete b.ready_at;}
+      else {b.days_left=0; b.pending_level=0; b.project_paid=0; delete b.ready_at; delete b.queued; delete b.queue_order;}
+      startWaitingProjects(c,Date.now()/1000);
       message=`Project canceled. Refunded ${quote.refund} coins.`; break;
     }
     case 'design':
