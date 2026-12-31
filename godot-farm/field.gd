@@ -9091,11 +9091,14 @@ func _update_hud(note: String = "") -> void:
 				building_upgrade_button.tooltip_text = "Preview level %d for %d coins" % [current+1,cost]
 				building_upgrade_button.disabled = busy
 				building_upgrade_button.show()
-			# Keep the farm card focused on the building's main action. The
-			# optional tools remain available in the expanded Options row.
+			# Keep design one tap away from the building's everyday action.
+			# The expanded row retains workshop batches and other tools.
 			if not pending:
 				building_copy_quick.hide()
-				building_design_button.visible = building_tools_open and building_design_button.visible
+				if kind == "workshop" and current > 0 and not building_tools_open:
+					building_design_button.text = "Design"
+					building_design_button.tooltip_text = "Change workshop fittings, name and finish"
+					building_design_button.show()
 				building_upgrade_button.visible = building_tools_open and building_upgrade_button.visible
 				workshop_create_quick.visible = building_tools_open and workshop_create_quick.visible
 			return
