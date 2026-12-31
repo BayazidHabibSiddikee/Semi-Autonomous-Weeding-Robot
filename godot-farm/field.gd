@@ -335,6 +335,7 @@ var harvest_progress: HBoxContainer
 var single_plot_button: Button
 var tend_shortcut := false
 var farm_home_action := ""
+var home_routine_detail := false
 var farm_home_goal_id := ""
 var home_goal_action := ""
 var home_goal_id := ""
@@ -7150,7 +7151,7 @@ func _apply_layout() -> void:
 	# Leave the farm visible beside the HUD on larger screens.
 	top_panel.anchor_right = 1.0 if portrait else 0.0
 	top_panel.offset_right = -14 if portrait else 405
-	# The header holds farm resources; construction lives in the dock.
+	# The header holds resources and the main destinations on phones.
 	heading.add_theme_font_size_override("font_size",17 if portrait else 21)
 	for state in ["normal","hover","pressed","focus","disabled"]:
 		var heading_box := heading.get_theme_stylebox(state).duplicate() as StyleBox
@@ -7178,25 +7179,21 @@ func _apply_layout() -> void:
 			action_column.move_child(action,button_row.get_index())
 		else:
 			button_row.move_child(action,0)
-	var nav_parent: Node = farm_nav_row
+	var nav_parent: Node = hud_top_row if portrait else farm_nav_row
 	for destination in [build_button,workshop]:
 		if destination.get_parent() != nav_parent:
 			destination.reparent(nav_parent)
-		destination.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		destination.custom_minimum_size.y = 48
-		destination.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		destination.size_flags_horizontal = Control.SIZE_SHRINK_CENTER if portrait else Control.SIZE_EXPAND_FILL
+		destination.custom_minimum_size.y = 40 if portrait else 48
+		destination.alignment = HORIZONTAL_ALIGNMENT_CENTER if portrait else HORIZONTAL_ALIGNMENT_LEFT
 		destination.add_theme_constant_override("icon_max_width",20 if portrait else 24)
 		destination.add_theme_font_size_override("font_size",15 if portrait else 17)
-	build_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	build_button.add_theme_stylebox_override("normal",_style(Color("#dce7c7") if portrait else Color("#edc45e"),12))
 	farm_nav_row.visible = career.level() >= 2
-	farm_nav_row.vertical = not portrait
-	farm_nav_dock.anchor_top = 1.0 if portrait else 0.5
-	farm_nav_dock.anchor_bottom = 1.0 if portrait else 0.5
-	farm_nav_dock.offset_left = -238 if portrait else -134
-	farm_nav_dock.offset_right = -14 if portrait else -12
-	if not portrait:
-		farm_nav_dock.offset_top = -62
-		farm_nav_dock.offset_bottom = 62
+	farm_nav_dock.offset_left = -134
+	farm_nav_dock.offset_right = -12
+	farm_nav_dock.offset_top = -62
+	farm_nav_dock.offset_bottom = 62
 	var more_parent: Node = instruction.get_parent() if portrait else button_row
 	if more_button.get_parent() != more_parent:
 		more_button.reparent(more_parent)
@@ -7683,11 +7680,6 @@ func _fit_farm_hud() -> void:
 	var top := -12.0-height
 	if not is_equal_approx(bottom_panel.offset_top,top):
 		bottom_panel.offset_top = top
-	# On phones, place the two main destinations above the action card so the
-	# middle of the farm stays clear for tapping and dragging.
-	if portrait and is_instance_valid(farm_nav_dock):
-		farm_nav_dock.offset_bottom = top-8.0
-		farm_nav_dock.offset_top = top-68.0
 
 ## Keep the map visible. Details expand on demand and briefly after an action.
 func _update_hud_details() -> void:
@@ -7701,7 +7693,8 @@ func _update_hud_details() -> void:
 		reset_view_button.visible = overview_active or (not home_action and not contextual and build_kind.is_empty() and not farm_working and not driving and not (portrait and manual_plot_selection))
 		reset_view_button.text = "Close" if overview_active else "Map"
 		reset_view_button.tooltip_text = "Return to the previous view" if overview_active else "Show the whole farm"
-	message.visible = overview_active or hud_details_open or contextual or notice or (beginner and _lesson_matches_plot(career.plots[selected]))
+	var routine := farm_home_action in ["harvest","water","plant","tend"]
+	message.visible = overview_active or hud_details_open or (contextual and (not routine or home_routine_detail)) or notice or (beginner and _lesson_matches_plot(career.plots[selected]))
 	hud_details_button.visible = not home_action and not portrait and not overview_active and not contextual and not beginner
 	hud_details_button.text = "Less" if hud_details_open else "Info"
 
@@ -7710,7 +7703,7 @@ func _sync_world_action_layout() -> void:
 	if not is_instance_valid(action) or not is_instance_valid(more_button) or not is_instance_valid(instruction):
 		return
 	if is_instance_valid(farm_nav_dock):
-		farm_nav_dock.visible = career.level() >= 2 and top_panel.visible and bottom_panel.visible and selected_building_slot < 0 and selected_yard_slot < 0 and not is_instance_valid(overlay) and not is_instance_valid(build_tray) and build_kind.is_empty() and not driving and not farm_working and not overview_active and not layout_editing and not plot_group_mode and not path_active and not decor_active and plant_brush_crop < 0
+		farm_nav_dock.visible = not portrait and career.level() >= 2 and top_panel.visible and bottom_panel.visible and selected_building_slot < 0 and selected_yard_slot < 0 and not is_instance_valid(overlay) and not is_instance_valid(build_tray) and build_kind.is_empty() and not driving and not farm_working and not overview_active and not layout_editing and not path_active and not decor_active and plant_brush_crop < 0
 	# Keep the menu beside the title on phones, leaving the full action row
 	# for the current task. A separate full-width menu wastes map space.
 	var parent: Node = instruction.get_parent() if portrait else button_row
@@ -7774,8 +7767,6 @@ func _sync_world_action_layout() -> void:
 func _farm_world_safe_rect(viewport_size: Vector2) -> Rect2:
 	var bottom := bottom_panel.get_global_rect().position.y if is_instance_valid(bottom_panel) and bottom_panel.visible else viewport_size.y
 	var dock_visible := is_instance_valid(farm_nav_dock) and farm_nav_dock.visible
-	if portrait and dock_visible:
-		bottom = minf(bottom,farm_nav_dock.get_global_rect().position.y)
 	var right_margin := 142.0 if dock_visible and not portrait else 24.0
 	return Rect2(24,100,maxf(1,viewport_size.x-24-right_margin),maxf(1,bottom-112))
 
@@ -8524,6 +8515,7 @@ func _update_hud(note: String = "") -> void:
 	message.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	message.custom_minimum_size.y = 0
 	farm_home_action = ""
+	home_routine_detail = false
 	farm_home_goal_id = ""
 	home_goal_action = ""
 	home_goal_id = ""
@@ -8582,7 +8574,7 @@ func _update_hud(note: String = "") -> void:
 		region_button.tooltip_text = "Farm region · %s · change prices and taxes before planting" % career.region
 	if portrait:
 		# Leave room for the region choice before the first planting.
-		var small_header := not region_button.visible
+		var small_header := not region_button.visible and rank < 2
 		top_panel.anchor_right = 0.0 if small_header else 1.0
 		top_panel.offset_right = 245 if small_header else -14
 		level_progress.anchor_right = 0.0 if small_header else 1.0
@@ -9244,6 +9236,7 @@ func _update_farm_home() -> void:
 		detail = " · ".join(tasks)
 		_offer_home_goal(rank,needs_workshop)
 		var kinds := int(int(shift.harvest) > 0)+int(int(shift.water) > 0)+int(not shift.seeds.is_empty())
+		home_routine_detail = kinds > 1
 		if kinds > 1:
 			# The main action names the next job. Players can still opt into
 			# the whole shift, with its seed cost visible before spending.
