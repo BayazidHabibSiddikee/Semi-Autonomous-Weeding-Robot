@@ -9,6 +9,7 @@ uniform sampler2D gravel_normal : hint_normal, repeat_enable, filter_linear_mipm
 uniform vec4 meadow_tint : source_color = vec4(1.0);
 uniform vec4 gravel_tint : source_color = vec4(1.0);
 uniform float gravel_roughness = 0.98;
+uniform float surface_wetness : hint_range(0.0, 1.0) = 0.0;
 uniform bool footpath = false;
 varying vec3 world_position;
 
@@ -42,12 +43,17 @@ void fragment() {
 	vec2 gravel_uv = p * 0.45;
 	vec3 gravel = texture(gravel_color, gravel_uv).rgb * gravel_tint.rgb;
 	gravel *= 1.0 - rut * (0.12 + edge_noise * 0.12);
-	ALBEDO = mix(grass, gravel, edge);
+	// Water gathers in the wheel ruts and low pockets after rain.
+	float low_pocket = smoothstep(0.48, 0.73, 1.0 - edge_noise);
+	float film = smoothstep(0.22, 0.85, surface_wetness) * low_pocket;
+	film *= mix(0.28, 1.0, rut) * edge;
+	ALBEDO = mix(grass, gravel * (1.0 - film * 0.22), edge);
 	vec3 alternate_normal = texture(meadow_normal, alternate_uv).rgb;
 	alternate_normal.xy = vec2(alternate_normal.y, 1.0 - alternate_normal.x);
 	vec3 grass_normal = mix(texture(meadow_normal, grass_uv).rgb, alternate_normal, blend);
 	vec3 gravel_n = texture(gravel_normal, gravel_uv).rgb;
 	NORMAL_MAP = mix(grass_normal, gravel_n, edge);
-	NORMAL_MAP_DEPTH = mix(0.45, 0.7, edge);
-	ROUGHNESS = mix(0.96, gravel_roughness, edge);
+	NORMAL_MAP_DEPTH = mix(0.45, 0.7, edge) * (1.0 - film * 0.65);
+	ROUGHNESS = mix(mix(0.96, gravel_roughness, edge), 0.22, film);
+	SPECULAR = mix(0.35, 0.55, film);
 }

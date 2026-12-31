@@ -2400,6 +2400,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         </div>}
         {sheet==='library' && <RoverLibrary career={c} disabled={save.conflict || !save.available}
           onNew={()=>startRover()} onEdit={startRover} onProgram={openProgram}
+          onProduce={(id,quantity)=>act({type:'roverProduce',id,quantity})}
+          onCollect={()=>act({type:'roverCollect'})}
           onDelete={id=>act({type:'designDelete',id})}/>}
         {sheet==='rover' && <RoverAssembler
           initialName={editable?.name ?? (sourceDesign ? `${sourceDesign.name.slice(0,27)} copy` : 'My rover')}

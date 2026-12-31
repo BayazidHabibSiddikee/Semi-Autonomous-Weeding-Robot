@@ -415,6 +415,7 @@ export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand' | 'cro
   { type: 'planSave'; plan: BuildPlan; replace?: number } | { type: 'planDelete'; index: number } |
   { type: 'program' | 'bench' | 'commission'; id: number; blocks: Block[]; controller: Controller; jobOrder?:FarmWork[] } |
   { type: 'designDelete'; id:number } |
+  { type:'roverProduce'; id:number; quantity:number } | { type:'roverCollect' } |
   { type: 'deploy' | 'recall'; id: number } | { type: 'roverWork'; id: number; work: FarmWork; indices?:number[] } |
   { type: 'blendMake' | 'blendQueue'; name: string; mix: number[]; count?:number; pack?:BlendPack; label?:BlendLabel; process?:BlendProcess; sellNow?:boolean } |
   { type:'blendCollect'; index:number; sellNow?:boolean; toBuyer?:boolean } |
@@ -451,6 +452,29 @@ function checkedRover(value: unknown) {
 }
 export function deployedRover(c:FarmCareer,id:number) {
   return c.fleet_ids.includes(id) ? checkedRover(c.fleet_snapshots[String(id)]) : null;
+}
+export type RoverProductionOrder = {
+  name:string; price:number; ready_at:number; cost:number; tax:number; quantity:number;
+  design:{assembly:RoverPart[];controller:Controller;program:Block[];paint:string};
+};
+/** Saved orders also come from Godot, which represents an empty order as {}. */
+export function activeRoverOrder(c:FarmCareer):RoverProductionOrder|null {
+  const value=c.production_order;
+  if(!value || typeof value!=='object') return null;
+  const order=value as Partial<RoverProductionOrder>;
+  return typeof order.name==='string' && typeof order.price==='number' && Number.isFinite(order.price) &&
+    typeof order.ready_at==='number' && Number.isFinite(order.ready_at) &&
+    typeof order.quantity==='number' && order.quantity>=1 && order.quantity<=3
+    ? order as RoverProductionOrder : null;
+}
+export function roverProductionQuote(c:FarmCareer,id:number) {
+  const rover=checkedRover(c.designs.find(d=>d.id===id));
+  if(!rover) return null;
+  const parts=partCost(rover.assembly), cost=parts+Math.max(4,Math.ceil(parts*0.25));
+  const margin=Math.max(8,Math.min(24,Math.round(roverProfile(rover.assembly,rover.controller).acceleration*4)));
+  const rate=regionRates(c.region).tax/100;
+  const gross=Math.ceil((cost+margin)/(1-rate)), tax=Math.ceil(gross*rate);
+  return {cost,price:gross-tax,tax};
 }
 export function roverCanWork(c:FarmCareer,id:number,work:FarmWork):boolean {
   const rover=deployedRover(c,id), tool={water:0,harvest:1,plant:2}[work];
@@ -646,6 +670,32 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       if(!c.designs.length) c.designs.push({id:action.id,name:'Rover 1',assembly:[],controller:'steady'});
       if(c.active_design_id===action.id) c.active_design_id=c.designs[0].id;
       message=`Design removed. Refunded ${refund} coins.`; break;
+    }
+    case 'roverProduce': {
+      if(activeRoverOrder(c)) return fail('A rover is already in production.');
+      if(!Number.isInteger(action.quantity) || action.quantity<1 || action.quantity>3)
+        return fail('Choose one to three copies.');
+      const design=c.designs.find(d=>d.id===action.id), rover=checkedRover(design);
+      const quote=roverProductionQuote(c,action.id);
+      if(!design || !rover || !quote) return fail('Verify this rover before producing it.');
+      const cost=quote.cost*action.quantity;
+      if(c.coins<cost) return fail(`Need ${cost-c.coins} more coins for production.`);
+      c.coins-=cost;
+      c.production_order={name:design.name,price:quote.price*action.quantity,
+        ready_at:Date.now()/1000+20*action.quantity,cost,tax:quote.tax*action.quantity,
+        quantity:action.quantity,design:{assembly:rover.assembly.map(p=>({...p})),
+          controller:rover.controller,program:[...rover.program],paint:typeof design.paint==='string'?design.paint:'slate'}};
+      message='Production started. Collect the sale when it is ready.'; break;
+    }
+    case 'roverCollect': {
+      const order=activeRoverOrder(c);
+      if(!order || order.ready_at>Date.now()/1000) return fail('No rover sale is ready yet.');
+      c.coins+=order.price;
+      const {ready_at: _deadline,...receipt}=order;
+      const receipts=Array.isArray(c.product_receipts)?c.product_receipts:[];
+      c.product_receipts=[{...receipt,day:c.day},...receipts].slice(0,8);
+      c.production_order={};
+      message=`Sold ${order.quantity} × ${order.name} for ${order.price} coins.`; break;
     }
     case 'roverWork': {
       if (!['plant','water','harvest'].includes(action.work) || !roverCanWork(c,action.id,action.work))
@@ -890,12 +940,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
     case 'day': {
       const w = weather(c,c.day+1), cost = upkeep(c), paid = Math.min(cost,c.coins);
       c.coins -= paid; c.debt += cost-paid; c.day++; lesson(2);
-      const order = c.production_order as { name?: string; price?: number } | undefined;
-      if (order && typeof order.price === 'number' && order.price > 0) {
-        c.coins += order.price;
-        const receipts = Array.isArray(c.product_receipts) ? c.product_receipts : [];
-        c.product_receipts = [{...order,day:c.day},...receipts].slice(0,8); c.production_order = {};
-      }
+
       const delivery = c.crop_delivery as { due?: number } | undefined;
       if (delivery && typeof delivery.due === 'number' && c.day > delivery.due) {
         c.crop_delivery = {}; c.delivery_next_day = c.day;

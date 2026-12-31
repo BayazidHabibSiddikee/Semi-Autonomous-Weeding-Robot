@@ -2559,6 +2559,15 @@ func _update_track(wetness: float) -> void:
 	var index := clampi(roundi(wetness*100.0),0,100)
 	var shade := lerpf(1.0,0.76,wetness)
 	var roughness := lerpf(0.98,0.63,wetness)
+	# Share the Blood moisture response used by the cultivated soil.
+	var film := maxf(0.0,(float(index)-15.0)/85.0)
+	if soil_response.size() == 101 and soil_response[index] is Dictionary:
+		film = float(soil_response[index].get("soil_film",film*100.0))/100.0
+	farm_track_surface.set_shader_parameter("surface_wetness",film)
+	if is_instance_valid(footpath_surface):
+		footpath_surface.set_shader_parameter("surface_wetness",film)
+	if is_instance_valid(yard_gravel_material):
+		yard_gravel_material.set_shader_parameter("surface_wetness",film)
 	if is_instance_valid(meadow_tuft):
 		var grass := meadow_tuft.surface_get_material(0) as ShaderMaterial
 		if grass:

@@ -9,6 +9,7 @@ uniform vec4 meadow_tint : source_color = vec4(1.0);
 uniform float meadow_roughness = 0.96;
 uniform vec4 gravel_tint : source_color = vec4(1.0);
 uniform float gravel_roughness = 0.96;
+uniform float surface_wetness : hint_range(0.0, 1.0) = 0.0;
 uniform float yard_back = -7.8;
 varying vec3 world_position;
 
@@ -37,8 +38,12 @@ void fragment() {
 	float gravel = smoothstep(0.015, 0.48, edge - ragged * 0.19);
 	vec2 gravel_uv = p * 0.65;
 	vec3 grit = texture(gravel_color, gravel_uv).rgb * gravel_tint.rgb;
-	ALBEDO = mix(grass, grit, gravel);
+	// Damp depressions remain fixed in world space as the camera moves.
+	float pockets = smoothstep(0.48, 0.73, 1.0 - ragged);
+	float film = smoothstep(0.22, 0.85, surface_wetness) * pockets * gravel * 0.65;
+	ALBEDO = mix(grass, grit * (1.0 - film * 0.20), gravel);
 	NORMAL_MAP = mix(grass_normal, texture(gravel_normal, gravel_uv).rgb, gravel);
-	NORMAL_MAP_DEPTH = mix(0.45, 0.55, gravel);
-	ROUGHNESS = mix(meadow_roughness, gravel_roughness, gravel);
+	NORMAL_MAP_DEPTH = mix(0.45, 0.55, gravel) * (1.0 - film * 0.65);
+	ROUGHNESS = mix(mix(meadow_roughness, gravel_roughness, gravel), 0.25, film);
+	SPECULAR = mix(0.35, 0.55, film);
 }
