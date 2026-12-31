@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { blendAvailable, blendDemand, blendQuote, blendSettlement, blendBatchSeconds, matchesBlendRequest, blendRequestSale, suggestBlend, requestedBlend, CROPS, type BlendPack, type BlendProcess, type BlendRecipe, type FarmAction, type FarmCareer } from '../game/sharedFarm';
+import { blendAvailable, blendDemand, blendQuote, blendSettlement, blendBatchSettlement, blendBatchSeconds, matchesBlendRequest, blendRequestSale, suggestBlend, requestedBlend, CROPS, type BlendPack, type BlendProcess, type BlendRecipe, type FarmAction, type FarmCareer } from '../game/sharedFarm';
 import BlendPreview from './BlendPreview';
 import BlendBuyerRequest from './BlendBuyerRequest';
 import ProductionOrders from './ProductionOrders';
@@ -123,11 +123,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
   }
   if(queued) {
    const seconds=queuedJob?Math.max(0,Math.ceil((queuedJob.ready_at*1000-now)/1000)):0;
-   let debt=career.debt, payout=0;
-   if(queuedJob) for(let n=0;n<queuedJob.count;n++) {
-    const sale=blendSettlement({...career,debt},queuedJob.lot.gross);
-    payout+=sale.net;debt-=sale.repayment;
-   }
+   const payout=queuedJob?blendBatchSettlement(career,queuedJob.lot.gross,queuedJob.count).net:0;
    const collect=(sellNow:boolean,toBuyer=false)=>{
     if(jobIndex>=0 && onAction({type:'blendCollect',index:jobIndex,sellNow,toBuyer})) {
      setReceipt(sellNow || toBuyer?'Product sold.':'Product collected to storage.');setQueued(null);

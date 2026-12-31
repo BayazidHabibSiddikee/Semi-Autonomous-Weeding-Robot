@@ -38,11 +38,12 @@ import PlotExpansionPreview from './PlotExpansionPreview';
 import FarmDock from './FarmDock';
 import FarmStudio from './FarmStudio';
 import { firstProductStage, readyProductIdea } from '../game/productJourney';
+import { useDeadlineClock } from '../game/useDeadlineClock';
 import { FarmGamepadNavigator } from './FarmGamepadNavigator';
 import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, yardPositions, nearestYard, nextYardSpot, linkedYard, snapYard, snapClearYard, yardPartnerNeighbor, yardPartnerKind, fieldServiceRoutes, yardActiveLinks, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
-import { buildingImpact, applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS, regionRates, canChooseRegion, careerStep, CAREER_STEPS,
+import { buildingImpact, applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS, regionRates, canChooseRegion, careerStep, CAREER_STEPS, blendBatchSettlement,
   readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, tendQuote, roverCanWork, roverWorkQuote, farmExpenses, landUnits, matchesBlendRequest, blendRequestSale,
   type BlendRecipe, type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
@@ -50,22 +51,33 @@ const button = 'min-h-11 rounded-xl bg-[#e5e9d6] px-4 py-2 font-bold text-[#2038
 const primary = button + ' !bg-[#edc45e]';
 const panel = 'rounded-2xl border border-[#c3d0ab] bg-[#f5f0dc] p-4 text-[#203829]';
 const nice = (s: string) => s[0].toUpperCase()+s.slice(1);
-function ReadyProduction({career,disabled,onCollect,onStore,onBuyer}: {
-  career:FarmCareer;disabled:boolean;onCollect:(index:number)=>void;onStore:(index:number)=>void;onBuyer:(index:number)=>void;
+function ReadyProduction({career,disabled,onCollect,onStore,onBuyer,onOrders}: {
+  career:FarmCareer;disabled:boolean;onCollect:(index:number)=>void;onStore:(index:number)=>void;onBuyer:(index:number)=>void;onOrders:()=>void;
 }) {
   const ft=useFarmText();
-  const index=(career.blend_jobs??[]).findIndex(job=>job.ready_at<=Date.now()/1000);
+  const jobs=career.blend_jobs??[];
+  const next=jobs.filter(job=>job.ready_at*1000>Date.now()).sort((a,b)=>a.ready_at-b.ready_at)[0];
+  const hasReady=jobs.some(job=>job.ready_at*1000<=Date.now());
+  const now=useDeadlineClock(!hasReady && next ? next.ready_at*1000:undefined);
+  const index=jobs.findIndex(job=>job.ready_at*1000<=Math.max(now,Date.now()));
   const job=career.blend_jobs?.[index];
-  if(!job) return null;
+  if(!job) return next ? <section className="flex items-center gap-2 rounded-xl bg-[#e0e8c8] p-2 text-[#203829]" aria-label={ft('Production in progress')}>
+    <BlendPreview mix={next.lot.mix} pack={next.lot.pack} label={next.lot.label} name={next.lot.name} className="h-12 w-12 shrink-0"/>
+    <div className="min-w-0 flex-1"><strong className="block text-sm">{next.lot.name}</strong>
+      <span className="text-xs">{ft('Finishes in')} {Math.max(0,Math.ceil((next.ready_at*1000-now)/1000))}s</span></div>
+    <button className={button} onClick={onOrders}>{ft('Orders')} · {jobs.length}</button>
+  </section> : null;
   const buyer=matchesBlendRequest(career,job.lot), room=(career.blend_lots?.length??0)+job.count<=12;
   const buyerRoom=(career.blend_lots?.length??0)+job.count-1<=12;
+  const payout=blendBatchSettlement(career,job.lot.gross,job.count).net;
   return <section aria-label={ft('Ready to collect')} className="flex flex-wrap items-center gap-2 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829]">
     <BlendPreview mix={job.lot.mix} pack={job.lot.pack} label={job.lot.label} name={job.lot.name} className="h-14 w-14 shrink-0"/>
     <div className="min-w-0 flex-1"><p className="text-xs font-bold">{ft('Ready to collect')}</p>
       <p className="font-black">{job.lot.name} · {job.count}</p></div>
     {buyer && <button className={primary} disabled={disabled || !buyerRoom} onClick={()=>onBuyer(index)}>{ft('Deliver 1 to buyer')} · +{blendRequestSale(career,job.lot).net}</button>}
-    <button className={buyer && buyerRoom?button:primary} disabled={disabled} onClick={()=>onCollect(index)}>{ft('Collect and sell')}</button>
+    <button className={buyer && buyerRoom?button:primary} disabled={disabled} onClick={()=>onCollect(index)}>{ft('Collect and sell')} · +{payout} {ft('coins')}</button>
     {!buyer && <button className={button} disabled={disabled || !room} onClick={()=>onStore(index)}>{ft('Collect to storage')}</button>}
+    {jobs.length>1 && <button className={button} onClick={onOrders}>{ft('Orders')} · {jobs.length}</button>}
   </section>;
 }
 function Interactive({x,y,label,description,onClick,onFocus,onHold,pressed,children}: {x:number;y:number;label:string;description?:string;onClick:()=>void;onFocus?:()=>void;onHold?:()=>void;pressed?:boolean;children:React.ReactNode}) {
@@ -1573,7 +1585,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         </label>
       </details>}
       {!selectedBuilding && !buildPoint && !guidePrimary && !sheet && !placement && !brush && <ReadyProduction career={view}
-        disabled={save.conflict || !save.available} onCollect={index=>act({type:'blendCollect',index,sellNow:true})}
+        disabled={save.conflict || !save.available} onOrders={()=>setSheet('products')} onCollect={index=>act({type:'blendCollect',index,sellNow:true})}
         onBuyer={index=>{if(act({type:'blendCollect',index,toBuyer:true})) setSheet('products');}}
         onStore={index=>{if(act({type:'blendCollect',index})) setSheet('products');}}/>}
       {!buildPoint && !placement && !brush && view.buildings.some(b=>(b.days_left??0)>0) && <section aria-label="Construction projects" className="grid gap-1 rounded-xl bg-[#dce8bc] p-2">
@@ -1826,6 +1838,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         </p>}
         {!previewUpgrade && selectedBuilding.kind==='workshop' && selectedBuilding.level>0 && !(selectedBuilding.days_left??0) &&
           <ReadyProduction career={view} disabled={save.conflict || !save.available}
+            onOrders={()=>setSheet('products')}
             onCollect={index=>act({type:'blendCollect',index,sellNow:true})}
             onBuyer={index=>{if(act({type:'blendCollect',index,toBuyer:true})) setSheet('products');}}
             onStore={index=>{if(act({type:'blendCollect',index})) setSheet('products');}}/>}

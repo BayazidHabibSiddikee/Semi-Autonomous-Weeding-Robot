@@ -290,6 +290,15 @@ export function blendSettlement(c: FarmCareer, gross: number) {
   const repayment=Math.min(c.debt,Math.floor((gross-tax)/2));
   return {tax,repayment,net:gross-tax-repayment};
 }
+/** Quote the same sequential debt repayments used when selling a whole order. */
+export function blendBatchSettlement(c:FarmCareer,gross:number,count:number) {
+  let debt=c.debt, net=0, tax=0, repayment=0;
+  for(let i=0;i<count;i++) {
+    const sale=blendSettlement({...c,debt},gross);
+    net+=sale.net;tax+=sale.tax;repayment+=sale.repayment;debt-=sale.repayment;
+  }
+  return {net,tax,repayment};
+}
 /** One buyer request per farm day. Products keep their own recipe and name. */
 export function blendRequest(c:FarmCareer) {
   if(level(c)<2 || c.blend_request_day===c.day) return null;
@@ -749,12 +758,9 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
         productSale(1);lesson(4);
         message=`Delivered ${job.lot.name} to buyer · +${sale.net} coins.`;
       } else if(action.sellNow) {
-        let received=0;
-        for(let n=0;n<job.count;n++) {
-          const sale=blendSettlement(c,job.lot.gross);
-          c.coins+=sale.net;c.debt-=sale.repayment;c.sales+=job.lot.units;received+=sale.net;
-        }
-        productSale(job.count);lesson(4);message=`Sold ${job.count} × ${job.lot.name} · +${received} coins.`;
+        const sale=blendBatchSettlement(c,job.lot.gross,job.count);
+        c.coins+=sale.net;c.debt-=sale.repayment;c.sales+=job.lot.units*job.count;
+        productSale(job.count);lesson(4);message=`Sold ${job.count} × ${job.lot.name} · +${sale.net} coins.`;
       } else {
         c.blend_lots=[...(c.blend_lots??[]),...Array.from({length:job.count},()=>({...job.lot,mix:[...job.lot.mix]}))];
         message=`Collected ${job.count} × ${job.lot.name}.`;
