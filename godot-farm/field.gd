@@ -8477,27 +8477,32 @@ func _update_farm_home() -> void:
 	var work := int(shift.harvest)+int(shift.water)+int(shift.seeds.size())
 	var detail := ""
 	var needs_workshop := not career.has_building("workshop") and not _building_in_progress("workshop")
-	if portrait and career.can_level_up():
+	if career.can_level_up():
 		farm_home_action = "level"
 		action.text = "Level up · Lv %d" % (rank+1)
-	elif portrait and rank < Career.LEVEL_SALES.size() and career.sales >= int(Career.LEVEL_SALES[rank]) and not career.next_level_project().is_empty():
+		detail = "Your sales and farm goals are complete. Unlock the next level."
+	elif rank < Career.LEVEL_SALES.size() and career.sales >= int(Career.LEVEL_SALES[rank]) and not career.next_level_project().is_empty():
 		var goal := _level_project_goal(str(career.next_level_project().id))
 		farm_home_action = "goal"
 		farm_home_goal_id = str(goal.action)
 		instruction.text = "Level %d goal" % (rank+1)
 		action.text = str(goal.button)
 		action.tooltip_text = str(goal.detail)
+		detail = str(goal.detail)
 		if farm_home_goal_id == "market" and is_instance_valid(market_button):
 			market_button.hide()
-	elif portrait and career.career_milestone_ready():
+	elif career.career_milestone_ready():
 		farm_home_action = "claim"
 		action.text = "Claim reward · +%d" % int(career.career_milestone().reward)
+		detail = str(career.career_milestone().title)
 	elif needs_workshop and career.coins >= int(Career.BUILDINGS.workshop.cost):
 		farm_home_action = "workshop"
 		action.text = "Build workshop · %d" % int(Career.BUILDINGS.workshop.cost)
+		detail = "Place a workshop to make and sell your own crop products."
 	elif needs_workshop and career.crates > 0:
 		farm_home_action = "market"
 		action.text = "Crop market · %d crates" % career.crates
+		detail = "Sell harvests to fund your workshop."
 		if is_instance_valid(market_button):
 			market_button.hide()
 	elif _offer_first_blend():
@@ -8506,13 +8511,15 @@ func _update_farm_home() -> void:
 		farm_home_action = "product"
 		action.text = "Make your first product"
 		detail = "Choose a recipe, change the ingredients, then make it."
+	elif _product_hud_action() == "batches":
+		# Finished goods should remain reachable even while other plots need work.
+		farm_home_action = "batches"
+		action.text = "Collect products"
+		detail = "Collect finished batches and sell them from the workshop."
 	elif work > 0:
 		farm_home_action = "tend"
 		action.text = "Tend farm · %d seed coins" % int(shift.cost) if int(shift.cost) > 0 else "Tend farm"
 		detail = "Harvest %d · Water %d · Plant %d" % [shift.harvest,shift.water,shift.seeds.size()]
-	elif _product_hud_action() == "batches":
-		farm_home_action = "batches"
-		action.text = "Collect products"
 	elif _product_hud_action() == "make":
 		farm_home_action = "product"
 		action.text = "Make a product"
@@ -8524,6 +8531,7 @@ func _update_farm_home() -> void:
 	elif career.plots.has("watered") or (career.plots.has("planted") and (career.next_weather() == Career.RAIN or career.building_level("irrigation") >= 2)):
 		farm_home_action = "grow"
 		action.text = "Advance day · %d coins" % career.upkeep_today()
+		detail = "Advance time to grow crops. Daily costs are charged when the day advances."
 	else:
 		var empty := career.plots.find("empty")
 		if empty >= 0 and career.coins < 4:
