@@ -5077,7 +5077,11 @@ func _fill_recipe_choices() -> void:
 func _start_custom_mix() -> void:
 	if _blend_draft_units() > 0:
 		_remember_blend_mix()
+	blend_batches_open = false
+	blend_library_open = false
 	blend_draft_mix = [0,0,0]
+	blend_draft_pack = "standard"
+	blend_draft_label = "forest"
 	blend_draft_process = "dried"
 	blend_process_custom = false
 	blend_name_custom = false
@@ -5984,6 +5988,10 @@ func _fill_blend_batches() -> void:
 		_fill_blend_workshop()
 	)
 	navigation.add_child(create)
+	var fresh := _button("New mix")
+	_compact_button(fresh)
+	fresh.pressed.connect(_start_custom_mix)
+	navigation.add_child(fresh)
 	_add_blend_repeat_status()
 	var recipes := _button("Saved recipes")
 	_compact_button(recipes)
@@ -6154,10 +6162,12 @@ func _open_product_variant(lot: Dictionary) -> void:
 	blend_library_open = false
 	blend_choices_open = false
 	blend_design_open = false
+	blend_mix_open = true
+	blend_process_custom = true
 	blend_customize_open = false
 	blend_quick_finish_open = false
 	blend_run_count = 1
-	blend_notice = "Variant ready. Change ingredients or packaging, then save or make it."
+	blend_notice = "Variant ready. Change ingredients or packaging, then make it."
 	_fill_blend_workshop()
 
 ## Reuse the exact product shown in a batch without rebuilding its recipe.
@@ -6233,7 +6243,7 @@ func _make_blend() -> void:
 	var previous := career.blend_jobs.size()
 	var note: String = career.queue_blend_run(blend_draft_name,blend_draft_mix,blend_draft_pack,blend_draft_label,blend_draft_process,blend_run_count,blend_workshop_slot)
 	if career.blend_jobs.size() > previous:
-		blend_batches_open = blend_design_open
+		blend_batches_open = true
 		blend_run_count = 1
 		# Keep a successful custom product available for the next production run.
 		# Never replace a different design that already uses the same name.
@@ -6432,7 +6442,9 @@ func _fill_blend_library() -> void:
 			blend_draft_process = process
 			blend_draft_label = career.clean_blend_label(recipe.get("label","forest"))
 			blend_library_open = false
-			blend_notice = "Recipe loaded."
+			blend_mix_open = true
+			blend_process_custom = true
+			blend_notice = "Recipe loaded for editing."
 			_fill_blend_workshop()
 		)
 		row.add_child(use)
@@ -6441,15 +6453,15 @@ func _fill_blend_library() -> void:
 			_open_blend_share(career.product_blueprint(recipe))
 		)
 		row.add_child(share)
+		var variant := _button("Make variant")
+		variant.pressed.connect(_open_product_variant.bind(recipe))
+		row.add_child(variant)
 		var more := _button("More")
 		more.pressed.connect(func() -> void:
 			extra.visible = not extra.visible
 			more.text = "Less" if extra.visible else "More"
 		)
 		row.add_child(more)
-		var variant := _button("Make variant")
-		variant.pressed.connect(_open_product_variant.bind(recipe))
-		extra.add_child(variant)
 		var repeat_order := _button("Repeat · %d coins/batch" % int(quote.get("fee",0)))
 		repeat_order.disabled = not career.blend_repeat_for(blend_workshop_slot).is_empty() or not career.has_building("workshop")
 		repeat_order.tooltip_text = "Make this recipe repeatedly using available crops and coins. Batches go to storage."
