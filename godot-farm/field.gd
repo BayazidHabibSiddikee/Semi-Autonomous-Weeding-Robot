@@ -5603,7 +5603,15 @@ func _fill_simple_product() -> void:
 	# needed for the current step.
 	if blend_product_step == 0:
 		if units == 0:
-			overlay_body.add_child(_catalog_label("Tap + to add crops from your harvest."))
+			var suggestion := _best_available_blend_idea()
+			if not suggestion.is_empty():
+				var quote := _blend_quote(suggestion.mix,blend_draft_pack,str(suggestion.process))
+				var start := _button("Start with %s · %d coins" % [str(suggestion.title),int(quote.fee)])
+				start.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+				start.tooltip_text = "Load this mix for editing. No crops or coins are spent yet."
+				start.pressed.connect(_select_recipe_idea.bind(suggestion.mix,str(suggestion.process),blend_draft_pack))
+				overlay_body.add_child(start)
+			overlay_body.add_child(_catalog_label("Or tap + to add crops from your harvest." if not suggestion.is_empty() else "Tap + to add crops from your harvest."))
 		elif units == 1:
 			overlay_body.add_child(_catalog_label("Add one more crate to continue."))
 		_add_blend_cards()
