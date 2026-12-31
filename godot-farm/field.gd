@@ -52,6 +52,7 @@ const FarmSoundCues := preload("res://farm_sound_cues.gd")
 const YardLayoutMap := preload("res://yard_layout_map.gd")
 const YardGroupMap := preload("res://yard_group_map.gd")
 const HUD_COIN := preload("res://assets/ui-coin.svg")
+const HUD_BRAND := preload("res://assets/ui-agrifarma.svg")
 const HUD_BUILD := preload("res://assets/ui-build.svg")
 const HUD_CREATE := preload("res://assets/ui-create.svg")
 const HUD_SUN := preload("res://assets/ui-sun.svg")
@@ -1101,6 +1102,10 @@ func _create_starter_shelter(parent: Node3D, at: Vector3) -> void:
 		tools[0].append_from(unit,0,Transform3D(brace.scaled_local(Vector3(0.075,0.48,0.075)),Vector3(side*0.66,0.88,0.62)))
 	var slope := Basis(Vector3.RIGHT,0.23)
 	tools[1].append_from(unit,0,Transform3D(slope.scaled_local(Vector3(2.08,0.09,1.68)),Vector3(0,1.30,0)))
+	# Shallow ribs catch the light on the corrugated sheet. Bake them into
+	# the roof surface so the starter shelter keeps the same draw-call count.
+	for rib in range(13):
+		tools[1].append_from(unit,0,Transform3D(slope.scaled_local(Vector3(0.025,0.024,1.63)),Vector3(-0.96+float(rib)*0.16,1.353,0)))
 	for i in range(4):
 		tools[2].append_from(unit,0,Transform3D(slope.scaled_local(Vector3(0.035,0.025,1.67)),Vector3(-0.78+i*0.52,1.35,0)))
 	# Open produce crate with slatted sides and a small harvest inside.
@@ -7985,7 +7990,9 @@ func _update_hud(note: String = "") -> void:
 		wallet_button.text = str(career.coins)
 		wallet_button.disabled = driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty()
 	var daily_mark := " •" if career.claimable_daily_count() > 0 or career.career_milestone_ready() else ""
-	heading.text = (("Lv %d · D%d" % [career.level(),career.day]) + daily_mark + " ›") if portrait else (("AgriFarma · Lv %d · Day %d" % [career.level(),career.day]) + daily_mark + " ›")
+	heading.icon = HUD_BRAND if career.level() == 1 or not portrait else null
+	heading.add_theme_constant_override("icon_max_width",26)
+	heading.text = (("AgriFarma" if career.level() == 1 else "Lv %d · D%d" % [career.level(),career.day]) + daily_mark + " ›") if portrait else (("AgriFarma · Lv %d · Day %d" % [career.level(),career.day]) + daily_mark + " ›")
 	_update_day_progress()
 	var rank: int = career.level()
 	if is_instance_valid(region_button):
