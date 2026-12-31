@@ -13427,7 +13427,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	if is_instance_valid(build_tray_panel):
 		var base_height := (430 if portrait else (540 if tray_parts_open else 385)) if tray_design_open else (160 if tray_compact else (305 if portrait else 400))
 		if not tray_design_open and not tray_compact:
-			base_height = 365 if portrait else 320
+			base_height = (420 if available.size() > 1 else 365) if portrait else 370
 			if is_instance_valid(tray_projects_button):
 				base_height += 44
 		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
@@ -14019,6 +14019,13 @@ func _fill_quick_build_card(content: Container) -> void:
 	var kind := tray_build_choice
 	var spec: Dictionary = Career.BUILDINGS[kind]
 	var plan := _tray_selected_plan(kind)
+	# Keep unlocked buildings one tap away while previewing a site.
+	var unlocked := 0
+	for building_kind in Career.BUILD_KINDS:
+		if career.level() >= int(Career.BUILDINGS[building_kind].level):
+			unlocked += 1
+	if unlocked > 1:
+		_add_tray_build_switcher(content)
 	var card := HBoxContainer.new()
 	card.add_theme_constant_override("separation",10)
 	content.add_child(card)
@@ -21573,10 +21580,6 @@ func _fill_machine_hub() -> void:
 			_fill_workshop()
 		)
 		secondary.add_child(library)
-	if secondary.get_child_count() > 0:
-		workshop_controls.add_child(secondary)
-	else:
-		secondary.free()
 	if not career.production_order.is_empty() or not career.product_receipts.is_empty():
 		var sales := _button("Product sales")
 		sales.pressed.connect(func() -> void:
@@ -21585,6 +21588,10 @@ func _fill_machine_hub() -> void:
 			_fill_workshop()
 		)
 		secondary.add_child(sales)
+	if secondary.get_child_count() > 0:
+		workshop_controls.add_child(secondary)
+	else:
+		secondary.free()
 
 ## Preview a complete, editable design before buying any components.
 func _fill_rover_design_steps() -> void:
