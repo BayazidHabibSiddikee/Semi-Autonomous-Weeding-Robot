@@ -1656,6 +1656,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button data-gamepad-back className={button} onClick={()=>setBuildPoint(null)}>{ft('Close')}</button></div>
         {(()=>{
           const unlocked=(Object.keys(BUILDINGS) as BuildingKind[]).filter(kind=>level(c)>=BUILDINGS[kind].level);
+          if(unlocked.length===0) return <div className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3 text-sm">
+            <p className="font-bold">{ft('Buildings unlock at level 2. Sell crops and check Goals to see your progress.')}</p>
+            <button type="button" className={primary+' justify-self-start'} onClick={()=>{setBuildPoint(null);setSheet('path');}}>{ft('Open Goals')}</button>
+          </div>;
           const recommended=suggestedBuilding && unlocked.includes(suggestedBuilding) ? suggestedBuilding : unlocked[0];
           const active=yardQuickKind && unlocked.includes(yardQuickKind)?yardQuickKind:recommended;
           const ordered=yardCatalogOpen || !recommended
@@ -2222,7 +2226,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           (!guidePrimary && level(c)>=2 && brushWorks.length>0) || (!guidePrimary && globalAction)) && <button type="button" className="mt-2 min-h-10 text-sm font-bold text-[#536444] underline"
           onClick={()=>setSheet('work')}>{ft('Farm options')}</button>}
       </section>}
-      {showFarmDock && <div ref={dockPanel} className="fixed inset-x-2 bottom-0 z-20 mx-auto max-w-[900px] sm:inset-x-4"><FarmDock level={rank} crates={c.crates} products={(c.blend_lots?.length??0)+(c.blend_jobs??[]).filter(j=>j.ready_at<=Date.now()/1000).length} onSelect={destination=>{
+      {showFarmDock && <div ref={dockPanel} className="fixed inset-x-2 bottom-0 z-20 mx-auto max-w-[900px] sm:inset-x-4"><FarmDock crates={c.crates} products={(c.blend_lots?.length??0)+(c.blend_jobs??[]).filter(j=>j.ready_at<=Date.now()/1000).length} onSelect={destination=>{
         setNotice('');setHint('');setBuildPoint(null);
         if(destination==='farm') {setBuildingSlot(null);setManualPlot(false);mainPanel.current?.scrollTo({top:0});}
         else if(destination==='build') {
@@ -2238,6 +2242,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           }
         }
         else if(destination==='market') setSheet('market');
+        else if(destination==='goals') setSheet('path');
         else openStudio();
       }}/></div>}
       <dialog ref={dialog} onClose={()=>{

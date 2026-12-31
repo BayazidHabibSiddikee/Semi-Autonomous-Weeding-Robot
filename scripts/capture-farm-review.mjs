@@ -1,0 +1,68 @@
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { extname, join, resolve } from 'node:path';
+import { homedir } from 'node:os';
+
+const root = resolve(process.argv[2] ?? 'dist');
+const output = resolve(process.argv[3] ?? 'artifacts/farm-review');
+const mime = { '.html':'text/html', '.js':'text/javascript', '.css':'text/css', '.json':'application/json',
+  '.wasm':'application/wasm', '.svg':'image/svg+xml', '.png':'image/png', '.webmanifest':'application/manifest+json',
+  '.webp':'image/webp', '.woff2':'font/woff2' };
+const server = createServer(async (req, res) => {
+  try {
+    const pathname = new URL(req.url, 'http://localhost').pathname;
+    const file = resolve(root, '.' + (pathname === '/' ? '/index.html' : decodeURIComponent(pathname)));
+    if (!file.startsWith(root + '/')) throw new Error('outside root');
+    res.writeHead(200, { 'Content-Type': mime[extname(file)] ?? 'application/octet-stream' });
+    res.end(await readFile(file));
+  } catch { res.writeHead(404).end(); }
+});
+await mkdir(output, { recursive: true });
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const url = `http://127.0.0.1:${server.address().port}`;
+const profile = await mkdtemp(join(homedir(), '.agrifarma-review-'));
+const browser = spawn(process.env.CHROMIUM_PATH ?? 'chromium', ['--headless','--no-sandbox','--disable-dev-shm-usage',
+  '--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'], { stdio:'ignore' });
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+let socket;
+try {
+  let port;
+  for (let i=0;i<100;i++) { try { port=(await readFile(join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0]; break; } catch { await delay(100); } }
+  if (!port) throw new Error('Chromium did not start its debugging endpoint.');
+  const target = await (await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`, { method:'PUT' })).json();
+  socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve,reject) => { socket.onopen=resolve; socket.onerror=reject; });
+  let nextId=0;
+  const pending=new Map();
+  socket.onmessage=event=>{const msg=JSON.parse(event.data),entry=pending.get(msg.id);if(!entry)return;pending.delete(msg.id);msg.error?entry.reject(new Error(msg.error.message)):entry.resolve(msg.result);};
+  const send=(method,params={})=>new Promise((resolve,reject)=>{const id=++nextId;pending.set(id,{resolve,reject});socket.send(JSON.stringify({id,method,params}));});
+  const evaluate=async expression=>{const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw new Error(r.exceptionDetails.text);return r.result.value;};
+  await send('Page.enable'); await send('Runtime.enable');
+  await send('Page.addScriptToEvaluateOnNewDocument',{source:`window.__farmLongTasks=[];new PerformanceObserver(list=>window.__farmLongTasks.push(...list.getEntries().map(e=>e.duration))).observe({type:'longtask',buffered:true});`});
+  await send('Page.navigate',{url});
+  for(let i=0;i<150;i++){if(await evaluate("!!document.querySelector(\"nav[aria-label='Farm actions']\")"))break;await delay(100);}
+  if(!await evaluate("!!document.querySelector(\"nav[aria-label='Farm actions']\")")) throw new Error('Farm actions did not render.');
+  const reports=[];
+  for(const device of [{name:'desktop',width:1440,height:1000,mobile:false},{name:'mobile',width:390,height:844,mobile:true}]) {
+    await send('Emulation.setDeviceMetricsOverride',{width:device.width,height:device.height,deviceScaleFactor:1,mobile:device.mobile});
+    await delay(2200);
+    const baseline=await evaluate(`(()=>{const n=performance.getEntriesByType('navigation')[0];return {title:document.title,viewport:[innerWidth,innerHeight],scrollWidth:document.documentElement.scrollWidth,layoutOverflow:document.documentElement.scrollWidth>innerWidth,loadMs:Math.round(n?.loadEventEnd||0),domContentLoadedMs:Math.round(n?.domContentLoadedEventEnd||0),transferBytes:performance.getEntriesByType('resource').reduce((s,r)=>s+(r.transferSize||0),0),heapBytes:performance.memory?.usedJSHeapSize??null,longTasks:window.__farmLongTasks??[],buttons:[...document.querySelectorAll(\"nav[aria-label='Farm actions'] button\")].map(b=>b.innerText.trim())}})()`);
+    reports.push({device:device.name,...baseline});
+    await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true}).then(r=>writeFile(join(output,`${device.name}-farm.png`),Buffer.from(r.data,'base64')));
+    for(const [label,expected,file] of [['Build','Choose a building','build'],['Create','Create products','create'],['Market','Farm market','market'],['Goals','Farm path','goals']]) {
+      const clicked=await evaluate(`(()=>{const n=document.querySelector(\"nav[aria-label='Farm actions']\");const b=[...n.querySelectorAll('button')].find(x=>x.innerText.trim()==${JSON.stringify(label)});if(!b)return false;b.click();return true})()`);
+      if(!clicked) throw new Error(`${device.name}: ${label} action is missing.`);
+      await delay(250);
+      const visible=await evaluate(`document.body.innerText.includes(${JSON.stringify(expected)})`);
+      if(!visible) throw new Error(`${device.name}: ${label} did not open ${expected}.`);
+      if(label==='Build' && device.name==='mobile' && !await evaluate("document.body.innerText.includes('Buildings unlock at level 2.')"))
+        throw new Error('Level 1 build view does not explain its building unlock.');
+      await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true}).then(r=>writeFile(join(output,`${device.name}-${file}.png`),Buffer.from(r.data,'base64')));
+      await evaluate("document.querySelector('[data-gamepad-back]')?.click() || document.querySelector('dialog[open] button')?.click() || document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
+      await delay(150);
+    }
+  }
+  await writeFile(join(output,'metrics.json'),JSON.stringify(reports,null,2)+'\n');
+  console.log(JSON.stringify({output,reports},null,2));
+} finally { socket?.close(); browser.kill(); server.close(); await delay(250); await rm(profile,{recursive:true,force:true}).catch(()=>{}); }
