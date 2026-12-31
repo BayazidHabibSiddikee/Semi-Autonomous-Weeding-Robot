@@ -8323,7 +8323,7 @@ func _update_hud(note: String = "") -> void:
 				building_design_button.show()
 			if not pending and current > 0 and current < 3 and not building_primary_upgrade:
 				var cost := career.upgrade_cost(kind,selected_building_slot)
-				building_upgrade_button.text = "Upgrade · %d" % cost
+				building_upgrade_button.text = "Preview upgrade · %d" % cost
 				building_upgrade_button.tooltip_text = "Preview level %d for %d coins" % [current+1,cost]
 				building_upgrade_button.disabled = busy
 				building_upgrade_button.show()

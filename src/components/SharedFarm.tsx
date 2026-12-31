@@ -1277,6 +1277,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     workshop:'Turn crops into products you can name and sell.',
   } as Record<BuildingKind,string>)[suggestedBuilding] : undefined;
   const selectedUpgrade=selectedBuilding ? upgradeQuote(view,selectedBuilding) : null;
+  const upgradeAvailable=!!selectedUpgrade;
+  useEffect(()=>{if(!upgradeAvailable) setPreviewUpgrade(false);},[upgradeAvailable]);
   const selectedParts=selectedBuilding?.modules??(typeof selectedBuilding?.module==='string' && selectedBuilding.module?[selectedBuilding.module]:[]);
   const editQuote=editDraft ? buildingEditQuote(view,editDraft.slot,editDraft.modules,editDraft.paint) : null;
   const careerGoal=careerStep(view);
@@ -1767,12 +1769,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         {projectQuote(selectedBuilding) && <p className="mt-2 text-sm font-bold" role="status">
           {ft('Construction remaining')} · {Math.ceil((projectQuote(selectedBuilding)?.seconds??0)/60)} {ft('min')}
         </p>}
-        {selectedBuilding.kind==='workshop' && selectedBuilding.level>0 && !(selectedBuilding.days_left??0) &&
+        {!previewUpgrade && selectedBuilding.kind==='workshop' && selectedBuilding.level>0 && !(selectedBuilding.days_left??0) &&
           <ReadyProduction career={view} disabled={save.conflict || !save.available}
             onCollect={index=>act({type:'blendCollect',index,sellNow:true})}
             onBuyer={index=>{if(act({type:'blendCollect',index,toBuyer:true})) setSheet('products');}}
             onStore={index=>{if(act({type:'blendCollect',index})) setSheet('products');}}/>}
-        <div className="mt-2 flex flex-wrap gap-2">
+        {!previewUpgrade && <div className="mt-2 flex flex-wrap gap-2">
           {buildingReady && buildingTask && buildingTaskCount>0 && <button className={primary}
             disabled={save.conflict || !save.available} onClick={()=>act({type:'buildingWork',slot:selectedBuilding.slot})}>
             {ft(buildingTask==='water'?'Water':'Harvest')} · {buildingTaskCount} {ft('plots')}</button>}
@@ -1783,11 +1785,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           {selectedBuilding.kind==='workshop' && selectedBuilding.level>0 && (selectedBuilding.days_left??0)<=0 &&
             <button className={(c.blend_jobs??[]).some(job=>job.ready_at<=Date.now()/1000)?button:primary}
               onClick={()=>setSheet('blends')}>{ft('Make products')}</button>}
-          {selectedUpgrade?.unlocked && selectedUpgrade.affordable && !previewUpgrade && <button
+          {selectedUpgrade && <button
             className={buildingReady && (buildingTaskCount>0 || (selectedBuilding.kind==='silo' && c.crates>0))?button:primary}
-            disabled={save.conflict || !save.available || !buildersAvailable(view)}
+            disabled={save.conflict || !save.available}
             onClick={()=>setPreviewUpgrade(true)}>
-            {ft('Upgrade')} · {selectedUpgrade.cost} {ft('coins')}
+            {ft('Preview upgrade')} · {selectedUpgrade.cost} {ft('coins')}
           </button>}
           {selectedBuilding.kind==='workshop' && (c.blend_lots?.length??0)>0 &&
             <button className={button} onClick={()=>setSheet('products')}>{ft('Sell products')} · {c.blend_lots?.length}</button>}
@@ -1801,26 +1803,38 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               {ft('Build a copy')} · {BUILDINGS[selectedBuilding.kind].cost+
                 selectedParts.reduce((sum,id)=>sum+(BUILD_MODULES[selectedBuilding.kind][id]?.cost??0),0)} {ft('coins')}
             </button>}
-        </div>
-        {buildingReady && <BuildingRetrofit key={selectedBuilding.slot} career={view} building={selectedBuilding}
+        </div>}
+        {buildingReady && !previewUpgrade && <BuildingRetrofit key={selectedBuilding.slot} career={view} building={selectedBuilding}
           disabled={save.conflict || !save.available}
           onApply={modules=>act({type:'customize',slot:selectedBuilding.slot,paint:selectedBuilding.paint,modules})}/>}
         {previewUpgrade && selectedUpgrade && <section className="mt-2 grid gap-2 rounded-xl border border-[#a9bd83] bg-[#e0e8c8] p-3" aria-label={ft('Upgrade preview')}>
-          <strong>{ft('Upgrade preview')} · Lv {selectedBuilding.level} → {selectedBuilding.level+1}</strong>
+          <strong>{ft('Upgrade preview')}</strong>
+          <div className="grid grid-cols-2 gap-2">
+            {[selectedBuilding.level,selectedBuilding.level+1].map((lv,i)=><div key={lv}
+              className={'rounded-xl border-2 p-2 text-center '+(i?'border-[#829d62] bg-[#dce8bc]':'border-[#c3d0ab] bg-[#f5f0dc]')}>
+              <svg viewBox="-50 -56 100 86" className="mx-auto h-20 w-full" aria-hidden="true">
+                <BuildingArt kind={selectedBuilding.kind} paint={selectedBuilding.paint} modules={selectedParts} level={lv}/>
+              </svg>
+              <span className="text-sm font-bold">{ft(i?'Next level':'Current level')} · {lv}</span>
+            </div>)}
+          </div>
           <p className="text-sm">{ft(selectedUpgrade.effect)} · {(selectedBuilding.level+1)} {ft('min construction')}</p>
+          {!selectedUpgrade.unlocked && <p role="status" className="text-sm">{ft('Requires farm level')} {selectedUpgrade.required}</p>}
+          {selectedUpgrade.unlocked && !selectedUpgrade.affordable && <p role="status" className="text-sm">
+            {ft('Need')} {selectedUpgrade.cost-c.coins} {ft('more coins')}</p>}
           <div className="flex flex-wrap gap-2">
             <button className={primary} disabled={save.conflict || !save.available || !selectedUpgrade.unlocked || !selectedUpgrade.affordable || !buildersAvailable(view)}
-              onClick={()=>act({type:'upgrade',slot:selectedBuilding.slot})}>{ft('Start upgrade')} · {selectedUpgrade.cost} {ft('coins')}</button>
+              onClick={()=>{if(act({type:'upgrade',slot:selectedBuilding.slot})) setPreviewUpgrade(false);}}>{ft('Start upgrade')} · {selectedUpgrade.cost} {ft('coins')}</button>
             <button className={button} onClick={()=>setPreviewUpgrade(false)}>{ft('Cancel')}</button>
           </div>
           {!buildersAvailable(view) && <p className="text-sm" role="status">{ft('All builders are busy.')}</p>}
         </section>}
-        {buildingReady && <p className="mt-1 text-xs text-[#536444]">{ft('Hold a building on the farm to move it.')}</p>}
-        {selectedUpgrade && (!selectedUpgrade.unlocked || !selectedUpgrade.affordable) &&
+        {buildingReady && !previewUpgrade && <p className="mt-1 text-xs text-[#536444]">{ft('Hold a building on the farm to move it.')}</p>}
+        {!previewUpgrade && selectedUpgrade && (!selectedUpgrade.unlocked || !selectedUpgrade.affordable) &&
           <p className="mt-1 text-sm text-[#536444]">{!selectedUpgrade.unlocked
             ?`${ft('Upgrade unlocks at level')} ${selectedUpgrade.required}`
             :`${ft('Upgrade')} · ${selectedUpgrade.cost} ${ft('coins')}`}</p>}
-        <details key={selectedBuilding.slot} className="mt-2 rounded-xl bg-[#e0e8c8] p-2" onToggle={e=>{
+        {!previewUpgrade && <details key={selectedBuilding.slot} className="mt-2 rounded-xl bg-[#e0e8c8] p-2" onToggle={e=>{
           setBuildingOptionsOpen(e.currentTarget.open);if(!e.currentTarget.open) setPreviewUpgrade(false);
         }}>
           <summary className="cursor-pointer text-sm font-bold text-[#536444]">{ft('Building options')}</summary>
@@ -1859,7 +1873,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             </form>
           </details>
           </div>
-        </details>
+        </details>}
         {notice && <p className="mt-1 text-sm" role="status">{ft(notice)}</p>}
       </section> : buildPoint ? null :
       <section ref={actionPanel} className="sticky z-[9] min-w-0 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg"
