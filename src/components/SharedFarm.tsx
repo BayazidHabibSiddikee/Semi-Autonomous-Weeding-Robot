@@ -295,7 +295,7 @@ function MapParticles({x,y,coins=false,crop=0}:{x:number;y:number;coins?:boolean
     })}
   </g>;
 }
-function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot,selectedYard,previewUpgrade,onPlot,onPlotWork,workDisabled,onBuilding,onBuildingQuick,onRover,onMoveBuilding,onYard,onSeeds,placement,onPlacementPoint,brush,brushPan,onBrushPlot,feedback}: {career:FarmCareer;selected:number;showPlotSelection:boolean;guiding:boolean;selectedBuildingSlot:number|null;selectedYard?:YardPoint|null;previewUpgrade:boolean;onSeeds:()=>void;
+function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot,selectedYard,previewUpgrade,onPlot,onPlotWork,workDisabled,onBuilding,onBuildingQuick,onRover,onMoveBuilding,onYard,onSeeds,placement,dragPreview,onPlacementPoint,brush,brushPan,onBrushPlot,feedback}: {career:FarmCareer;selected:number;showPlotSelection:boolean;guiding:boolean;selectedBuildingSlot:number|null;selectedYard?:YardPoint|null;previewUpgrade:boolean;onSeeds:()=>void;dragPreview:{kind:BuildingKind;position:YardPoint}|null;
   onRover:(id:number)=>void;
   onMoveBuilding:(slot:number)=>void;
   onPlot:(i:number)=>void;onBuilding:(i:number)=>void;onBuildingQuick:(slot:number,work:BuildingQuick)=>void;onYard:(p:YardPoint)=>void;placement:Placement|null;onPlacementPoint:(p:YardPoint)=>void;
@@ -706,9 +706,11 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
           disabled={workDisabled || (work==='plant' && (cost===undefined || career.coins<cost))} onAction={()=>onPlotWork(i,work)}/>
       </g>}</g>;
     })}
-    {placement && (()=>{
-      const {position,rotation}=placement, [x,z]=position, [hx,hz]=yardHalf(rotation);
-      const valid=yardValid(position,rotation,career.buildings,Number(career.yard_expansions??0)>0,placement.movingSlot??-1,career.yard_decor);
+    {(placement || dragPreview) && (()=>{
+      const preview=placement ?? (dragPreview ? {kind:dragPreview.kind,position:dragPreview.position,rotation:0,paint:'original',modules:[],movingSlot:-1} : null);
+      if(!preview) return null;
+      const {position,rotation}=preview, [x,z]=position, [hx,hz]=yardHalf(rotation);
+      const valid=yardValid(position,rotation,career.buildings,Number(career.yard_expansions??0)>0,preview.movingSlot??-1,career.yard_decor);
       const outline=([[x-hx,z-hz],[x+hx,z-hz],[x+hx,z+hz],[x-hx,z+hz]] as YardPoint[])
         .map(p=>projectYard(p).join(',')).join(' ');
       const [px,py]=projectYard(position);
@@ -716,7 +718,7 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
         aria-label={`Building preview, position ${position.join(', ')}, ${rotation*90} degrees, ${valid?'available':'blocked'}`}
         pointerEvents="none" opacity=".9">
         <polygon points={outline} fill={valid?'#c9db88':'#ce6850'} fillOpacity=".55" stroke={valid?'#ffdf75':'#9f3029'} strokeWidth="3" strokeDasharray="5 3"/>
-        <g transform={`translate(${px} ${py}) scale(${rotation%2?-1:1} 1)`}><BuildingArt kind={placement.kind} paint={placement.paint} modules={placement.modules}/></g>
+        <g transform={`translate(${px} ${py}) scale(${rotation%2?-1:1} 1)`}><BuildingArt kind={preview.kind} paint={preview.paint} modules={preview.modules}/></g>
       </g>;
     })()}
     {!placement && feedback && <g key={feedback.serial} pointerEvents="none" aria-hidden="true">
@@ -887,7 +889,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const mapPanel=useRef<HTMLDivElement>(null);
   const buildingDrag=useRef<{id:number;x:number;y:number;moved:boolean;point:YardPoint|null}|null>(null);
   const suppressBuildingClick=useRef(false);
-  const [dragPoint,setDragPoint]=useState<YardPoint|null>(null);
+  const [dragPreview,setDragPreview]=useState<{kind:BuildingKind;position:YardPoint}|null>(null);
   useEffect(()=>()=>{buildingDrag.current=null;},[]);
   const mainPanel=useRef<HTMLElement>(null);
   const c=save.data;
@@ -1034,8 +1036,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     const [wx,wz]=mapYardPosition(map.dataset.compact==='true'?[(p.x-160)/.73+200,p.y-5]:[p.x,p.y]);
     const expanded=Number(c.yard_expansions??0)>0;
     if(wx < -5.6 || wx > 5.6 || wz < (expanded?-10.85:-7.8) || wz > -4.7) return null;
-    const point=snapClearYard(snapYard(wx,wz),view.buildings,expanded,0,-1,c.yard_decor);
-    return yardValid(point,0,view.buildings,expanded,-1,c.yard_decor)?point:null;
+    return snapYard(wx,wz);
   }
   function snapshotDesign(p:Placement):DesignSnapshot {
     return {paint:p.paint,modules:[...p.modules]};
@@ -1421,7 +1422,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       </div>}
       <div ref={mapPanel} className="min-w-0"><FarmMap career={view} selected={mapSelected}
         showPlotSelection={!buildPoint && !placement && !brush && buildingSlot===null && (!guidePrimary || guidePlot>=0)} guiding={guidePrimary && guide<5}
-        selectedYard={dragPoint??buildPoint} placement={placement} brush={brush} brushPan={brushPan}
+        selectedYard={buildPoint} placement={placement} dragPreview={dragPreview} brush={brush} brushPan={brushPan}
         onRover={openProgram}
         onMoveBuilding={beginMove}
         workDisabled={save.conflict || !save.available}
@@ -1449,7 +1450,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       {buildPoint && !sheet && !placement && !brush && <section aria-label={ft('Build on selected spot')}
         className="sticky bottom-2 z-[9] grid max-h-[52dvh] gap-2 overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-md">
         <div className="flex items-center justify-between gap-2"><div><h2 className="font-black">{ft('Choose a building')}</h2>
-          <p className="text-xs text-[#536444]">{ft('Tap a building to preview it. Tap the yard to change the spot.')}</p></div>
+          <p className="text-xs text-[#536444]">{ft('Tap a building to preview it. Tap the yard to change the spot.')} Drag its picture to place it.</p></div>
           <button data-gamepad-back className={button} onClick={()=>setBuildPoint(null)}>{ft('Close')}</button></div>
         {(()=>{
           const unlocked=(Object.keys(BUILDINGS) as BuildingKind[]).filter(kind=>level(c)>=BUILDINGS[kind].level);
@@ -1473,15 +1474,18 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
                   e.currentTarget.setPointerCapture(e.pointerId);}}
                 onPointerMove={e=>{const drag=buildingDrag.current;if(!drag || drag.id!==e.pointerId)return;
                   if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>10) drag.moved=true;
-                  if(drag.moved){drag.point=dragBuildingPoint(e.clientX,e.clientY);setDragPoint(drag.point);}}}
+                  if(drag.moved){drag.point=dragBuildingPoint(e.clientX,e.clientY);
+                    setDragPreview(drag.point?{kind,position:drag.point}:null);}}}
                 onPointerUp={e=>{const drag=buildingDrag.current;if(!drag || drag.id!==e.pointerId)return;
-                  buildingDrag.current=null;setDragPoint(null);
+                  buildingDrag.current=null;setDragPreview(null);
                   if(drag.moved){suppressBuildingClick.current=true;
                     window.setTimeout(()=>{suppressBuildingClick.current=false;},0);
                     const point=dragBuildingPoint(e.clientX,e.clientY);
-                    if(point) beginPlacement({kind,paint:'original',modules:[],rotation:0},'',point);
+                    if(point && yardValid(point,0,view.buildings,Number(c.yard_expansions??0)>0,-1,c.yard_decor))
+                      beginPlacement({kind,paint:'original',modules:[],rotation:0},'',point);
+                    else if(point) setNotice('Choose a clear yard spot.');
                   }}}
-                onPointerCancel={()=>{buildingDrag.current=null;setDragPoint(null);suppressBuildingClick.current=false;}}>
+                onPointerCancel={()=>{buildingDrag.current=null;setDragPreview(null);suppressBuildingClick.current=false;}}>
                 <BuildingArt kind={kind}/></svg>
               <span className="grid min-w-0 gap-0.5">
                 {featured && <span className="text-xs font-bold text-[#536444]">{ft('Suggested')}</span>}
