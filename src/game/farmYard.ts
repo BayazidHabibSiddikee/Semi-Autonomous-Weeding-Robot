@@ -54,6 +54,10 @@ export function fieldServiceLinked(buildings:LogisticsBuilding[]):boolean {
 }
 /** Count independent crew routes. Each station or shed can serve one pair. */
 export function fieldServiceRoutes(buildings:LogisticsBuilding[]):number {
+  return fieldServicePairs(buildings).length;
+}
+/** The same independent crew pairs used for upkeep, exposed for the map. */
+export function fieldServicePairs(buildings:LogisticsBuilding[]):[number,number][] {
   const stations=buildings.filter(b=>b.kind==='irrigation' && b.level>0);
   const sheds=buildings.filter(b=>b.kind==='harvest' && b.level>0);
   const matched=new Map<number,LogisticsBuilding>();
@@ -69,10 +73,19 @@ export function fieldServiceRoutes(buildings:LogisticsBuilding[]):number {
     return false;
   }
   for(const station of stations) connect(station,new Set());
-  return matched.size;
+  return [...matched.entries()].map(([shed,station]):[number,number]=>[station.slot,shed]);
 }
 export function yardPartnerNeighbor(buildings:LogisticsBuilding[],building:LogisticsBuilding):LogisticsBuilding|undefined {
   return logisticsNeighbor(buildings,building) ?? serviceNeighbor(buildings,building);
+}
+/** Active links for the map, using the same matching and transfer rules as the economy. */
+export function yardActiveLinks(buildings:LogisticsBuilding[]):{a:number;b:number;service:boolean}[] {
+  const links=fieldServicePairs(buildings).map(([a,b])=>({a,b,service:true}));
+  for(const workshop of buildings.filter(b=>b.kind==='workshop' && b.level>0)) {
+    const silo=logisticsNeighbor(buildings,workshop);
+    if(silo) links.push({a:workshop.slot,b:silo.slot,service:false});
+  }
+  return links;
 }
 export function yardPartnerKind(kind:string):string|undefined {
   return ({workshop:'silo',silo:'workshop',irrigation:'harvest',harvest:'irrigation'} as Record<string,string>)[kind];

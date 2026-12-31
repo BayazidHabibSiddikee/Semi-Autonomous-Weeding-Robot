@@ -11060,6 +11060,38 @@ func _ready_blend_orders() -> int:
 			count += 1
 	return count
 
+## Draw only routes that actually contribute to the farm economy.
+func _draw_yard_service_routes() -> void:
+	var links: Array = []
+	var pairs := career.field_service_pairs()
+	for shed in pairs:
+		links.append([int(pairs[shed]),int(shed),true])
+	for building in career.buildings:
+		if str(building.kind) != "workshop" or int(building.level) <= 0:
+			continue
+		var slot := int(building.slot)
+		var silo := career.logistics_neighbor("workshop",career.building_position(slot),slot)
+		if silo >= 0:
+			links.append([slot,silo,false])
+	if links.is_empty():
+		return
+	var edge := Models.material(Color("#796244"),0.95)
+	var service := Models.material(Color("#8bc7ae"),0.9)
+	var transfer := Models.material(Color("#e8c76d"),0.9)
+	for link in links:
+		var a := career.building_position(int(link[0]))
+		var b := career.building_position(int(link[1]))
+		var delta := b-a
+		if delta.length() < 0.01:
+			continue
+		var midpoint := (a+b)*0.5
+		for stripe in [false,true]:
+			var line := Models.box(building_root,Vector3(delta.length(),0.012,0.18 if not stripe else 0.065),
+				Vector3(midpoint.x,0.014 if not stripe else 0.023,midpoint.y),
+				(service if bool(link[2]) else transfer) if stripe else edge)
+			line.rotation.y = atan2(-delta.y,delta.x)
+			line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
 func _draw_buildings() -> void:
 	yard_apron_root.visible = career.level() >= 2
 	yard_apron_extension.visible = career.open_build_slots() > 4
@@ -11075,6 +11107,7 @@ func _draw_buildings() -> void:
 		return
 	building_key = key
 	_clear(building_root)
+	_draw_yard_service_routes()
 	_draw_building_ground_wear()
 	building_models.clear()
 	world_delivery_actions.clear()

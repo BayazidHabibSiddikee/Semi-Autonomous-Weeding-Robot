@@ -39,7 +39,7 @@ import FarmDock from './FarmDock';
 import FarmStudio from './FarmStudio';
 import { firstProductStage, readyProductIdea } from '../game/productJourney';
 import { FarmGamepadNavigator } from './FarmGamepadNavigator';
-import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, yardPositions, nearestYard, nextYardSpot, linkedYard, snapYard, snapClearYard, yardPartnerNeighbor, yardPartnerKind, fieldServiceRoutes, type YardPoint } from '../game/farmYard';
+import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, yardPositions, nearestYard, nextYardSpot, linkedYard, snapYard, snapClearYard, yardPartnerNeighbor, yardPartnerKind, fieldServiceRoutes, yardActiveLinks, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
 import { buildingImpact, applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS, regionRates, canChooseRegion, careerStep, CAREER_STEPS,
@@ -618,13 +618,26 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
         <YardDecorArt kind={d.kind} rotation={d.rotation}/>
       </g>;
     })}
-    {(()=>{const b=career.buildings.find(item=>item.slot===selectedBuildingSlot);
-      const preview=placement?{kind:placement.kind,level:1,slot:placement.movingSlot??-1,
-        rotation:placement.rotation,position:placement.position}:null;
-      const source=preview??b;
-      const neighbor=source && yardPartnerNeighbor(career.buildings,source);
-      if(!source || !neighbor) return null;
-      const [x,y]=projectYard(yardCenter(source)),[nx,ny]=projectYard(yardCenter(neighbor));
+    {!placement && !dragPreview && (()=>{
+      const links=yardActiveLinks(career.buildings);
+      return links.map(({a,b,service})=>{
+        const from=career.buildings.find(item=>item.slot===a),to=career.buildings.find(item=>item.slot===b);
+        if(!from || !to) return null;
+        const [x,y]=projectYard(yardCenter(from)),[nx,ny]=projectYard(yardCenter(to));
+        const selected=selectedBuildingSlot===a || selectedBuildingSlot===b;
+        return <g key={`route-${a}-${b}`} pointerEvents="none" aria-hidden="true" opacity={selected?1:.65}>
+          <path d={`M${x} ${y} L${nx} ${ny}`} stroke="#705e3e" strokeWidth={selected?6:4} strokeLinecap="round"/>
+          <path d={`M${x} ${y} L${nx} ${ny}`} stroke={service?'#9de0c4':'#f4d57d'}
+            strokeWidth={selected?3:2} strokeDasharray="4 3" strokeLinecap="round"/>
+        </g>;
+      });
+    })()}
+    {placement && (()=>{
+      const source={kind:placement.kind,level:1,slot:placement.movingSlot??-1,
+        rotation:placement.rotation,position:placement.position};
+      const neighbor=yardPartnerNeighbor(career.buildings,source);
+      if(!neighbor) return null;
+      const [x,y]=projectYard(placement.position),[nx,ny]=projectYard(yardCenter(neighbor));
       return <path d={`M${x} ${y} L${nx} ${ny}`} stroke="#f4d57d" strokeWidth="4" strokeDasharray="5 4" pointerEvents="none"/>;
     })()}
     {[...career.buildings].filter(b=>b.slot!==placement?.movingSlot).sort((a,b)=>yardCenter(a)[1]-yardCenter(b)[1]).map(b=>{
@@ -1277,6 +1290,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     workshop:'Turn crops into products you can name and sell.',
   } as Record<BuildingKind,string>)[suggestedBuilding] : undefined;
   const selectedUpgrade=selectedBuilding ? upgradeQuote(view,selectedBuilding) : null;
+  const selectedLink=selectedBuilding ? yardActiveLinks(view.buildings).find(link=>
+    link.a===selectedBuilding.slot || link.b===selectedBuilding.slot) : undefined;
   const upgradeAvailable=!!selectedUpgrade;
   useEffect(()=>{if(!upgradeAvailable) setPreviewUpgrade(false);},[upgradeAvailable]);
   const selectedParts=selectedBuilding?.modules??(typeof selectedBuilding?.module==='string' && selectedBuilding.module?[selectedBuilding.module]:[]);
@@ -1762,9 +1777,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         </div>
         {selectedBuilding.level>0 && <p className="mt-1 text-sm">{ft(BUILD_EFFECTS[selectedBuilding.kind][selectedBuilding.level-1])}</p>}
         {yardPartnerKind(selectedBuilding.kind) && <p className="mt-1 text-sm font-bold text-[#36543a]">
-          {yardPartnerNeighbor(view.buildings,selectedBuilding) ? ft(selectedBuilding.kind==='irrigation' || selectedBuilding.kind==='harvest'
+          {selectedLink ? ft(selectedBuilding.kind==='irrigation' || selectedBuilding.kind==='harvest'
             ?'Shared service route · each independent pair saves 1 upkeep coin per day.':'Transfer route linked · saves 1 coin per crate in processing.') :
-            ft(`Place near a ${BUILDINGS[yardPartnerKind(selectedBuilding.kind) as BuildingKind].name.toLowerCase()} to save coins.`)}
+            yardPartnerNeighbor(view.buildings,selectedBuilding) ? ft('Nearby partner · no additional active route.') :
+              ft(`Place near a ${BUILDINGS[yardPartnerKind(selectedBuilding.kind) as BuildingKind].name.toLowerCase()} to save coins.`)}
         </p>}
         {projectQuote(selectedBuilding) && <p className="mt-2 text-sm font-bold" role="status">
           {ft('Construction remaining')} · {Math.ceil((projectQuote(selectedBuilding)?.seconds??0)/60)} {ft('min')}
