@@ -12615,6 +12615,8 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		tray_library_button.visible = not tray_compact
 	if is_instance_valid(build_tray_panel):
 		var base_height := (430 if portrait else (680 if tray_look_open else 590)) if tray_design_open else (160 if tray_compact else (305 if portrait else 400))
+		if portrait and not tray_design_open and not tray_compact:
+			base_height += 42
 		if career.level() >= 3 and not tray_design_open and not tray_compact:
 			base_height += 60
 		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
@@ -12661,7 +12663,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	building_title.add_theme_color_override("font_color",Color("#203829"))
 	building_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_row.add_child(building_title)
-	var effect := career.building_design_impact(kind,plan.modules) if tray_design_open else str(spec.effect)
+	var effect := career.building_design_impact(kind,plan.modules) if tray_design_open or not plan.modules.is_empty() else str(spec.effect)
 	if not tray_design_open and Career.BUILD_MODULES[kind].has(focus_fitting):
 		var inspected: Dictionary = Career.BUILD_MODULES[kind][focus_fitting]
 		effect = "%s · %s" % ["Fitted" if focus_fitting in tray_fittings else "Removed",str(inspected.effect)]
@@ -12709,9 +12711,25 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 			if str(fitting) == focus_fitting:
 				strip.ensure_control_visible.call_deferred(kit)
 	elif not tray_design_open:
-		var fittings_note := _catalog_label("Basic design · Add fittings in Design" if tray_fittings.is_empty() else "%d fittings · Edit in Design" % tray_fittings.size())
-		fittings_note.add_theme_font_size_override("font_size",15)
-		content.add_child(fittings_note)
+		# On touch, offer useful configurations directly on the placement map.
+		# The Design button still opens individual fittings and arrangement.
+		var presets := HBoxContainer.new()
+		presets.add_theme_constant_override("separation",5)
+		content.add_child(presets)
+		var setups := _building_setups(kind)
+		for i in range(mini(2,setups.size())):
+			var setup: Dictionary = setups[i]
+			var parts: Array = setup.parts
+			var selected := _same_build_fittings(tray_fittings,parts)
+			var option := _button("%s · %d" % [str(setup.name),career.building_quote(kind,parts)])
+			_compact_button(option)
+			option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			option.add_theme_font_size_override("font_size",15)
+			option.tooltip_text = career.building_design_impact(kind,parts)
+			if selected:
+				option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+			option.pressed.connect(_apply_tray_setup.bind(kind,parts,content))
+			presets.add_child(option)
 	var position_row := HBoxContainer.new()
 	content.add_child(position_row)
 	position_row.visible = not portrait or tray_design_open or tray_preview_position is Vector2
@@ -13246,9 +13264,10 @@ func _add_tray_actions(content: Container, kind: String, cost: int) -> void:
 		spot.tooltip_text = "Preview another clear yard location without spending coins"
 		spot.pressed.connect(_suggest_next_tray_spot.bind(kind,content))
 		actions.add_child(spot)
-	if not portrait or tray_design_open:
+	if tray_can_place:
 		var turn := _button("↻" if portrait else "Rotate ↻")
 		_compact_button(turn)
+		turn.accessibility_name = "Rotate building 90 degrees"
 		turn.tooltip_text = "Rotate the building 90 degrees"
 		turn.pressed.connect(func() -> void:
 			tray_rotation = (tray_rotation+1)%4
