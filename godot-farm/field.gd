@@ -20312,6 +20312,11 @@ func _fill_studio_landing() -> void:
 				_fill_workshop()
 			)
 			_add_rover_production_shortcut(card_actions)
+			var scratch := _button("New free build" if not career.assembly.is_empty() else "Build from scratch")
+			scratch.tooltip_text = "Place, move and change individual parts on the rover."
+			scratch.disabled = not career.assembly.is_empty() and career.designs.size() >= Career.MAX_DESIGNS
+			scratch.pressed.connect(_start_free_rover)
+			card_actions.add_child(scratch)
 			# Starting a new design preserves the current one. Go straight to
 			# the job picker instead of opening another product menu.
 			var secondary := HFlowContainer.new()
@@ -22448,6 +22453,28 @@ func _restore_rover_picker_scroll(scroll: ScrollContainer, value: int, selected_
 	scroll.scroll_vertical = value
 	if is_instance_valid(selected_card):
 		selected_card.grab_focus()
+
+## Start an empty design without requiring a kit or the guided checklist.
+func _start_free_rover() -> void:
+	if not career.assembly.is_empty():
+		if not career.new_design():
+			return
+		career.save_game()
+	studio_landing = false
+	rover_from_studio = true
+	quick_hub = false
+	quick_rover_picker = false
+	quick_customizing = true
+	quick_swap_mode = false
+	quick_remove_mode = false
+	quick_move_mode = false
+	quick_move_target = false
+	quick_duplicate_mode = false
+	quick_notice = ""
+	part_category = "frame"
+	part_choice = int(quick_part_choices.frame)
+	guided_index = 0
+	_fill_workshop()
 
 func _open_selected_rover_editor(layout: bool = false) -> void:
 	quick_rover_picker = false
