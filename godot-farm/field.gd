@@ -12223,6 +12223,8 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		tray_library_button.visible = not tray_compact
 	if is_instance_valid(build_tray_panel):
 		var base_height := (430 if portrait else (680 if tray_look_open else 590)) if tray_design_open else (160 if tray_compact else (365 if portrait else 400))
+		if career.level() >= 3 and not tray_design_open and not tray_compact:
+			base_height += 60
 		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
 	if not tray_build_choice in available:
 		tray_build_choice = available[0]
@@ -12238,6 +12240,8 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		content.add_child(hint)
 		_add_tray_actions(content,tray_build_choice,compact_cost)
 		return
+	if career.level() >= 3 and not tray_design_open:
+		_add_tray_build_switcher(content)
 	var kind := tray_build_choice
 	var spec: Dictionary = Career.BUILDINGS[kind]
 	var plan := _tray_selected_plan(kind)
@@ -12791,6 +12795,34 @@ func _add_tray_actions(content: Container, kind: String, cost: int) -> void:
 		_fill_mobile_build_choices.call_deferred(content)
 	)
 	actions.add_child(customize)
+
+## Switch buildings without leaving the placement map. The catalog also shows locked types.
+func _add_tray_build_switcher(content: Container) -> void:
+	var strip := ScrollContainer.new()
+	strip.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	strip.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	strip.custom_minimum_size.y = 54
+	content.add_child(strip)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",6)
+	strip.add_child(row)
+	var names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo","nursery":"Nursery"}
+	for kind in Career.BUILD_KINDS:
+		if career.level() < int(Career.BUILDINGS[kind].level):
+			continue
+		var selected_kind := str(kind) == tray_build_choice
+		var choice := _button(str(names[kind]))
+		_compact_button(choice)
+		choice.icon = load("res://assets/build-%s.png" % kind) as Texture2D
+		choice.add_theme_constant_override("icon_max_width",38)
+		choice.tooltip_text = str(Career.BUILDINGS[kind].effect)
+		choice.accessibility_name = str(Career.BUILDINGS[kind].name)
+		if selected_kind:
+			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+		choice.pressed.connect(_select_mobile_build_choice.bind(str(kind),content))
+		row.add_child(choice)
+		if selected_kind:
+			strip.ensure_control_visible.call_deferred(choice)
 
 func _select_mobile_build_choice(kind: String, content: Container) -> void:
 	if not is_instance_valid(content):
