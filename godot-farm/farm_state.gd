@@ -700,7 +700,9 @@ func tend_plan(include_empty: bool = true) -> Dictionary:
 		if plots[i] == "empty" and seed_cost(i) <= coins:
 			first = i
 			break
-	var seeds: Array[int] = planting_plan(first) if include_empty else []
+	var seeds: Array[int] = []
+	if include_empty:
+		seeds = planting_plan(first)
 	var cost := 0
 	for index in seeds:
 		cost += seed_cost(index)
