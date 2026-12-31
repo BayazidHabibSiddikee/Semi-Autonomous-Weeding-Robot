@@ -12435,6 +12435,7 @@ func _open_create_tray() -> void:
 			crop_action = "View workshop construction"
 			break
 	var crop := _button(crop_action + "\nMix harvest into products to sell")
+	var suggest_rover := str(career.next_level_project().get("id","")) == "rover"
 	crop.name = "CreateCropProduct"
 	crop.icon = preload("res://assets/build-workshop.png")
 	crop.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -12444,7 +12445,7 @@ func _open_create_tray() -> void:
 	crop.custom_minimum_size.y = 74 if portrait else 100
 	crop.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	crop.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	crop.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	crop.add_theme_stylebox_override("normal",_style(Color("#e5e9d6") if suggest_rover else Color("#edc45e"),12))
 	crop.pressed.connect(_open_crop_creation)
 	choices.add_child(crop)
 	var rover := _button("Design a farm rover\nChoose parts and test your machine")
@@ -12457,12 +12458,16 @@ func _open_create_tray() -> void:
 	rover.custom_minimum_size.y = 74 if portrait else 100
 	rover.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rover.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rover.add_theme_stylebox_override("normal",_style(Color("#edc45e") if suggest_rover else Color("#e5e9d6"),12))
 	rover.pressed.connect(func() -> void:
 		_close_build_tray()
-		_open_workshop(false,career.assembly.is_empty())
+		_open_workshop(false)
 	)
 	choices.add_child(rover)
-	crop.grab_focus()
+	if suggest_rover:
+		rover.grab_focus()
+	else:
+		crop.grab_focus()
 
 func _open_crop_creation() -> void:
 	_close_build_tray()
