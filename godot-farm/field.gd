@@ -12857,7 +12857,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	if is_instance_valid(build_tray_panel):
 		var base_height := (430 if portrait else (680 if tray_look_open else 590)) if tray_design_open else (160 if tray_compact else (305 if portrait else 400))
 		if not tray_design_open and not tray_compact:
-			base_height = 245 if portrait else 245
+			base_height = 310 if portrait else 300
 		if portrait and not tray_design_open and not tray_compact:
 			base_height += 42
 		if career.level() >= 3 and not tray_design_open and not tray_compact:
@@ -13495,6 +13495,28 @@ func _fill_quick_build_card(content: Container) -> void:
 	effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	effect.add_theme_font_size_override("font_size",15)
 	copy.add_child(effect)
+	# Fit the building where it is previewed, including on touch screens.
+	# Each choice updates the model and quote without starting construction.
+	var fittings := HBoxContainer.new()
+	fittings.add_theme_constant_override("separation",5)
+	content.add_child(fittings)
+	for key in Career.BUILD_MODULES[kind]:
+		var fitting := str(key)
+		var part: Dictionary = Career.BUILD_MODULES[kind][fitting]
+		var fitted := fitting in tray_fittings
+		var choice := _button("%s %s" % ["✓" if fitted else "+",str(part.name)])
+		_compact_button(choice)
+		_fitting_icon(choice,fitting)
+		choice.add_theme_constant_override("icon_max_width",24)
+		choice.add_theme_font_size_override("font_size",14)
+		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		choice.tooltip_text = "%s · +%d coins" % [str(part.effect),int(part.cost)]
+		choice.accessibility_name = "%s %s · %d coins" % ["Remove" if fitted else "Fit",str(part.name),int(part.cost)]
+		choice.disabled = not fitted and tray_fittings.size() >= career.build_module_limit(kind)
+		if fitted:
+			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+		choice.pressed.connect(_toggle_tray_fitting.bind(kind,fitting,content))
+		fittings.add_child(choice)
 	var site := _tray_build_site(kind)
 	var hint_text := "Tap the yard to move the preview"
 	if site.is_empty():
