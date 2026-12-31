@@ -824,7 +824,8 @@ static func _add_details(root: Node3D, kind: String, trim: Material, steel: Mate
 	var framing := SurfaceTool.new()
 	var metal := SurfaceTool.new()
 	var seams := SurfaceTool.new()
-	for tool in [framing,metal,seams]:
+	var glazing := SurfaceTool.new()
+	for tool in [framing,metal,seams,glazing]:
 		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	match kind:
 		"harvest":
@@ -868,6 +869,18 @@ static func _add_details(root: Node3D, kind: String, trim: Material, steel: Mate
 			_fitting(framing,unit,Vector3(0.19,0.04,0.11),Vector3(-0.38,0.61,0.21))
 		"workshop":
 			# Both eaves drain toward the rear; folded seams follow each pitch.
+			# Rear cladding and battens leave the loading side open. The roof
+			# lights use opaque glass to stay inexpensive on mobile renderers.
+			for board in range(5):
+				_fitting(framing,unit,Vector3(1.48,0.135,0.055),Vector3(0,0.23+board*0.15,-0.66))
+			for x in [-0.70,0,0.70]:
+				_fitting(framing,unit,Vector3(0.065,0.89,0.075),Vector3(x,0.55,-0.61))
+			for x in [-0.36,0.36]:
+				_fitting(framing,unit,Vector3(0.82,0.055,0.065),Vector3(x,0.57,-0.57),0.72 if x < 0 else -0.72)
+			_fitting(metal,unit,Vector3(1.40,0.045,0.16),Vector3(0,0.15,0.75))
+			for side in [-1,1]:
+				_fitting(metal,unit,Vector3(0.49,0.035,0.70),Vector3(side*0.48,1.63,-0.28),-side*0.40)
+				_fitting(glazing,unit,Vector3(0.41,0.025,0.61),Vector3(side*0.48,1.66,-0.28),-side*0.40)
 			for side in [-1,1]:
 				_fitting(metal,unit,Vector3(gutter_width,pipe_width,1.84),Vector3(side*0.98,1.29,0))
 				_fitting(metal,unit,Vector3(0.018,0.07,1.84),Vector3(side*1.02,1.31,0))
@@ -894,6 +907,8 @@ static func _add_details(root: Node3D, kind: String, trim: Material, steel: Mate
 	if kind in ["harvest","workshop","irrigation"]:
 		var seam_material: Material = Models.material(Color("#80c4d2"),0.35,0.15) if kind == "irrigation" else roof
 		batches.append([seams,seam_material])
+	if kind == "workshop":
+		batches.append([glazing,Models.material(Color("#638e98"),0.28,0.38)])
 	for batch in batches:
 		var tool: SurfaceTool = batch[0]
 		var mesh := tool.commit()
