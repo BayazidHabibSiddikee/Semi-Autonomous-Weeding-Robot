@@ -621,6 +621,7 @@ var yard_apron_root := Node3D.new()
 var yard_apron_extension := Node3D.new()
 var yard_apron_rear := Node3D.new()
 var yard_markers_root: Node3D
+var yard_build_hint_slot := -1
 var placement_root := Node3D.new()
 var placement_grid: Node3D
 var placement_marker: Node3D
@@ -10475,6 +10476,11 @@ func _select_world_point(point_in_view: Vector2) -> void:
 		if not camera.is_position_behind(expand_at) and camera.unproject_position(expand_at).distance_to(point_in_view) <= 32.0:
 			_open_yard_expansion()
 			return
+	var build_hint := _yard_build_hint_at_screen(point_in_view)
+	if build_hint >= 0:
+		_select_yard_slot(build_hint)
+		_open_build_hub(false,_selected_yard_kind())
+		return
 	var project_slot := _project_tag_at_screen(point_in_view)
 	if project_slot >= 0:
 		_open_project_detail(project_slot)
@@ -10530,6 +10536,16 @@ func _select_world_point(point_in_view: Vector2) -> void:
 
 func _yard_expand_sign_position() -> Vector3:
 	return Vector3(0,0.38,-11.10 if career.open_build_slots() > 4 else -8.05)
+
+## The single build badge opens the suggested building directly on the map.
+func _yard_build_hint_at_screen(screen: Vector2) -> int:
+	if yard_build_hint_slot < 0 or not is_instance_valid(yard_markers_root) or not yard_markers_root.is_visible_in_tree():
+		return -1
+	var at: Vector3 = BUILD_POS[yard_build_hint_slot] + Vector3.UP*0.62
+	if camera.is_position_behind(at):
+		return -1
+	var radius := 24.0 if portrait else 20.0
+	return yard_build_hint_slot if camera.unproject_position(at).distance_to(screen) <= radius else -1
 
 ## Show the first available plot for each job; other beds remain directly tappable.
 func _task_badge_indices() -> Array[int]:
@@ -11583,6 +11599,7 @@ func _draw_buildings() -> void:
 	fitting_rotors.clear()
 	running_fitting_slots.clear()
 	yard_markers_root = Node3D.new()
+	yard_build_hint_slot = -1
 	yard_markers_root.visible = build_kind.is_empty() and not path_active and not decor_active
 	building_root.add_child(yard_markers_root)
 	project_tags.clear()
@@ -11597,16 +11614,24 @@ func _draw_buildings() -> void:
 			# Mark the next clear spot. The rest of the yard stays readable
 			# as open ground and remains selectable.
 			_yard_marker(yard_markers_root,at,"available",false)
-			var label := Label3D.new()
-			label.text = "+"
-			label.font_size = 30
-			label.pixel_size = 0.008
-			label.outline_size = 6
-			label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-			label.modulate = Color("#fff1c6")
-			label.outline_modulate = Color("#34432d")
-			label.position = at + Vector3.UP*0.18
-			yard_markers_root.add_child(label)
+			yard_build_hint_slot = slot
+			var badge := Sprite3D.new()
+			badge.texture = HUD_BUILD
+			badge.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			badge.pixel_size = 0.29 / float(HUD_BUILD.get_width())
+			badge.shaded = false
+			badge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			badge.render_priority = 2
+			badge.position = at + Vector3.UP*0.62
+			yard_markers_root.add_child(badge)
+			var backing := Sprite3D.new()
+			backing.texture = _guide_badge_texture()
+			backing.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			backing.pixel_size = 0.42 / 96.0
+			backing.shaded = false
+			backing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			backing.render_priority = 1
+			badge.add_child(backing)
 			break
 		if _first_free_build_slot() < 0 and career.yard_expansions < Career.YARD_EXPANSION_COSTS.size():
 			var expand_sign := Label3D.new()
