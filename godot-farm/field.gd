@@ -12736,6 +12736,8 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		tray_library_button.visible = not tray_compact
 	if is_instance_valid(build_tray_panel):
 		var base_height := (430 if portrait else (680 if tray_look_open else 590)) if tray_design_open else (160 if tray_compact else (305 if portrait else 400))
+		if not tray_design_open and not tray_compact:
+			base_height = 245 if portrait else 245
 		if portrait and not tray_design_open and not tray_compact:
 			base_height += 42
 		if career.level() >= 3 and not tray_design_open and not tray_compact:
@@ -12753,7 +12755,10 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		var hint := _catalog_label("%s · Drag or tap the yard" % title)
 		hint.add_theme_font_size_override("font_size",16)
 		content.add_child(hint)
-		_add_tray_actions(content,tray_build_choice,compact_cost)
+		_add_tray_actions(content,tray_build_choice,compact_cost,true)
+		return
+	if not tray_design_open:
+		_fill_quick_build_card(content)
 		return
 	if career.level() >= 3 and not tray_design_open:
 		_add_tray_build_switcher(content)
@@ -13344,7 +13349,43 @@ func _suggest_next_tray_spot(kind: String, content: Container) -> void:
 	if is_instance_valid(content):
 		_fill_mobile_build_choices(content)
 
-func _add_tray_actions(content: Container, kind: String, cost: int) -> void:
+## Keep the first build decision on the farm: see the product, then place it.
+## Fittings, paint and names remain in Design for players who want them.
+func _fill_quick_build_card(content: Container) -> void:
+	var kind := tray_build_choice
+	var spec: Dictionary = Career.BUILDINGS[kind]
+	var plan := _tray_selected_plan(kind)
+	var card := HBoxContainer.new()
+	card.add_theme_constant_override("separation",10)
+	content.add_child(card)
+	var image := TextureRect.new()
+	image.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+	image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	image.custom_minimum_size = Vector2(76,58)
+	image.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_child(image)
+	var copy := VBoxContainer.new()
+	copy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.add_child(copy)
+	var title := _catalog_label(tray_build_name if not tray_build_name.is_empty() else str(spec.name))
+	title.add_theme_font_size_override("font_size",21)
+	copy.add_child(title)
+	var effect := _catalog_label(career.building_design_impact(kind,plan.modules) if not plan.modules.is_empty() else str(spec.effect))
+	effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	effect.add_theme_font_size_override("font_size",15)
+	copy.add_child(effect)
+	var site := _tray_build_site(kind)
+	var hint_text := "Tap the yard to move the preview"
+	if site.is_empty():
+		hint_text = "Tap clear ground" if tray_preview_position is Vector2 else "No clear spot · Expand the yard"
+	var hint := _catalog_label(hint_text)
+	hint.add_theme_font_size_override("font_size",14)
+	hint.add_theme_color_override("font_color",Color("#a54832") if site.is_empty() else Color("#52664e"))
+	content.add_child(hint)
+	_add_tray_actions(content,kind,career.building_quote(kind,plan.modules),true)
+
+func _add_tray_actions(content: Container, kind: String, cost: int, simple: bool = false) -> void:
 	var actions := HBoxContainer.new()
 	content.add_child(actions)
 	# Give the player a useful next action when placement is blocked.
@@ -13378,14 +13419,14 @@ func _add_tray_actions(content: Container, kind: String, cost: int) -> void:
 	else:
 		place.pressed.connect(_recover_tray_placement.bind(blocker,content))
 	actions.add_child(place)
-	if tray_can_place and career.level() >= 2 and _first_free_build_slot() >= 0:
+	if not simple and tray_can_place and career.level() >= 2 and _first_free_build_slot() >= 0:
 		var spot := _button("Spot" if portrait else "Next spot")
 		spot.accessibility_name = "Next clear spot"
 		_compact_button(spot)
 		spot.tooltip_text = "Preview another clear yard location without spending coins"
 		spot.pressed.connect(_suggest_next_tray_spot.bind(kind,content))
 		actions.add_child(spot)
-	if tray_can_place:
+	if tray_can_place and not simple:
 		var turn := _button("↻" if portrait else "Rotate ↻")
 		_compact_button(turn)
 		turn.accessibility_name = "Rotate building 90 degrees"
