@@ -515,6 +515,13 @@ static func create(kind: String, finish: String = "original", level: int = 1) ->
 	var trim := Models.surface(Models.material(Color("#b6a18a"),0.88),"timber-albedo.png","wood-normal.png",0.55)
 	var steel := Models.galvanized_surface(Color("#89999a"))
 	var roof := Models.surface(Models.material(Color.WHITE,0.66,0.18),"roof-red-albedo.png","roof-normal.png",0.4)
+	if kind == "harvest" and finish == "original":
+		# Keep the harvest shed legible beside the red workshop roof.
+		roof = Models.material(Color("#b48c43"),0.68,0.22)
+		roof.normal_enabled = true
+		roof.normal_texture = load("res://assets/roof-normal.png") as Texture2D
+		roof.normal_scale = 0.4
+		roof.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	var blue := Models.equipment_material(Color("#487e88"))
 	var finishes := {"leaf":Color("#668353"),"ochre":Color("#bf913d"),"clay":Color("#a3452d"),"slate":Color("#566c78")}
 	var accent := steel
@@ -535,9 +542,23 @@ static func create(kind: String, finish: String = "original", level: int = 1) ->
 			_add_nursery(root,steel,accent)
 		"irrigation":
 			Models.box(root,Vector3(0.75,0.42,0.62),Vector3(-0.36,0.31,0.21),blue)
-			Models.cylinder(root,0.36,1.25,Vector3(0.35,0.75,-0.20),blue)
-			Models.cylinder(root,0.38,0.08,Vector3(0.35,1.37,-0.20),steel)
-			for y in [0.42,1.05]:
+			# Raised tank, pressure pump and domed cap read as a water station
+			# from the farm camera. Leave the pipework visible below the tank.
+			var tank_paint := Models.equipment_material(Color("#659eac"))
+			Models.cylinder(root,0.36,0.96,Vector3(0.35,0.99,-0.20),tank_paint)
+			Models.cylinder(root,0.38,0.08,Vector3(0.35,1.47,-0.20),steel)
+			var cap := CylinderMesh.new()
+			cap.top_radius = 0.10
+			cap.bottom_radius = 0.38
+			cap.height = 0.18
+			cap.radial_segments = 16
+			var cap_mesh := MeshInstance3D.new()
+			cap_mesh.mesh = cap
+			cap_mesh.material_override = tank_paint
+			cap_mesh.position = Vector3(0.35,1.59,-0.20)
+			root.add_child(cap_mesh)
+			Models.cylinder(root,0.09,0.10,Vector3(0.35,1.71,-0.20),steel)
+			for y in [0.56,0.88,1.28]:
 				Models.cylinder(root,0.37,0.045,Vector3(0.35,y,-0.20),steel)
 			Models.box(root,Vector3(0.16,0.16,0.65),Vector3(-0.17,0.28,-0.22),steel)
 			Models.box(root,Vector3(0.22,0.07,0.22),Vector3(-0.38,0.56,0.21),roof)
@@ -616,7 +637,9 @@ static func _add_nursery(root: Node3D, steel: Material, accent: Material) -> voi
 			_fitting(plants,unit,Vector3(0.035,0.17,0.035),Vector3(x,0.43,z))
 			_fitting(plants,unit,Vector3(0.13,0.045,0.07),Vector3(x-0.045,0.49,z),-0.55)
 			_fitting(plants,unit,Vector3(0.13,0.045,0.07),Vector3(x+0.045,0.51,z),0.55)
-	for batch in [[frame,steel],[glass,Models.material(Color("#8bc2aa"),0.27,0.12)],[plants,Models.material(Color("#69a343"),0.85)]]:
+	var glazing := Models.material(Color(0.55,0.77,0.68,0.42),0.27,0.12)
+	glazing.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	for batch in [[frame,steel],[glass,glazing],[plants,Models.material(Color("#69a343"),0.85)]]:
 		var tool: SurfaceTool = batch[0]
 		var part := MeshInstance3D.new()
 		part.mesh = tool.commit()
@@ -829,6 +852,16 @@ static func _add_details(root: Node3D, kind: String, trim: Material, steel: Mate
 			for y in [0.42,1.38]:
 				_fitting(metal,unit,Vector3(0.40,0.045,0.14),Vector3(0,y,0.67))
 		"irrigation":
+			# Tank legs, mounting shoes, level gauge and outlet pipe.
+			for x in [0.11,0.59]:
+				for z in [-0.44,0.04]:
+					_fitting(metal,unit,Vector3(0.07,0.47,0.07),Vector3(x,0.34,z))
+					_fitting(metal,unit,Vector3(0.15,0.045,0.15),Vector3(x,0.13,z))
+			_fitting(metal,unit,Vector3(0.15,0.66,0.055),Vector3(0.35,1.02,0.16))
+			for y in [0.77,0.94,1.11,1.28]:
+				_fitting(seams,unit,Vector3(0.075,0.025,0.018),Vector3(0.35,y,0.194))
+			_fitting(metal,unit,Vector3(0.08,0.39,0.08),Vector3(0.69,0.42,-0.20))
+			_fitting(metal,unit,Vector3(0.31,0.08,0.08),Vector3(0.55,0.25,-0.20))
 			for i in range(4):
 				_fitting(metal,unit,Vector3(0.045,0.19,0.035),Vector3(-0.62+i*0.13,0.32,0.535))
 			_fitting(metal,unit,Vector3(0.12,0.12,0.27),Vector3(0.35,0.26,0.22))
@@ -858,8 +891,9 @@ static func _add_details(root: Node3D, kind: String, trim: Material, steel: Mate
 	var batches := [[metal,steel]]
 	if kind in ["harvest","irrigation","workshop"]:
 		batches.append([framing,trim])
-	if kind in ["harvest","workshop"]:
-		batches.append([seams,roof])
+	if kind in ["harvest","workshop","irrigation"]:
+		var seam_material: Material = Models.material(Color("#80c4d2"),0.35,0.15) if kind == "irrigation" else roof
+		batches.append([seams,seam_material])
 	for batch in batches:
 		var tool: SurfaceTool = batch[0]
 		var mesh := tool.commit()
