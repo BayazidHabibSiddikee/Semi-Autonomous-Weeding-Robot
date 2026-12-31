@@ -271,6 +271,7 @@ var plot_seed_inline_index := -1
 var building_manage_button: Button
 var layout_redo_button: Button
 var layout_library_button: Button
+var layout_group_button: Button
 var quick_move_undo: Dictionary = {}
 var yard_palette: HBoxContainer
 var yard_palette_strip: HBoxContainer
@@ -296,6 +297,8 @@ var layout_from_overview := false
 var layout_history: Array = []
 var layout_redo: Array = []
 var yard_layout_draft: Dictionary = {}
+var yard_group_move_slots: Array = []
+var yard_move_select := false
 var yard_layout_ghosts: Array[Node3D] = []
 var yard_layout_selection: Array = []
 var yard_layout_title := ""
@@ -3024,6 +3027,11 @@ func _create_hud() -> void:
 	layout_library_button.pressed.connect(func() -> void: _open_yard_layouts())
 	layout_library_button.hide()
 	buttons.add_child(layout_library_button)
+	layout_group_button = _button("Move group")
+	layout_group_button.tooltip_text = "Select buildings to move together"
+	layout_group_button.pressed.connect(func() -> void: _open_yard_layouts(-1,true))
+	layout_group_button.hide()
+	buttons.add_child(layout_group_button)
 	more_button = _button("Menu")
 	_compact_button(more_button)
 	more_button.pressed.connect(_hud_more_action)
@@ -8243,6 +8251,8 @@ func _update_hud(note: String = "") -> void:
 	plot_caption_dirty = true
 	if is_instance_valid(layout_library_button):
 		layout_library_button.hide()
+	if is_instance_valid(layout_group_button):
+		layout_group_button.hide()
 	if is_instance_valid(layout_redo_button):
 		layout_redo_button.hide()
 		layout_redo_button.text = "Redo"
@@ -8505,6 +8515,7 @@ func _update_hud(note: String = "") -> void:
 		layout_redo_button.disabled = layout_redo.is_empty()
 		layout_redo_button.show()
 		layout_library_button.show()
+		layout_group_button.show()
 		build_button.disabled = true
 		workshop.disabled = true
 		forecast_button.disabled = true
@@ -9654,7 +9665,13 @@ func _undo_build_position() -> void:
 	_draw_placement()
 
 func _set_build_position(point: Vector3, remember: bool = true, snap_to_clear: bool = true) -> bool:
+	if not yard_group_move_slots.is_empty():
+		snap_to_clear = false
 	var snapped: Vector2 = career.snap_yard(Vector2(point.x,point.z))
+	if not yard_group_move_slots.is_empty():
+		var origin: Vector2 = career.building_position(int(yard_group_move_slots[0]))
+		var delta := Vector2(point.x,point.z)-origin
+		snapped = origin + (delta / Career.YARD_GRID).round() * Career.YARD_GRID
 	var ignore := build_source_slot if build_moving else -1
 	placement_aligned = false
 	if snap_to_clear:
@@ -15345,9 +15362,10 @@ func _open_plan_name(default_name: String, save_action: Callable, placement: boo
 	name_edit.grab_focus()
 
 ## Save a group of completed buildings, or place a saved group as one preview.
-func _open_yard_layouts(first_slot: int = -1) -> void:
-	if not _open_panel("Yard layouts"):
+func _open_yard_layouts(first_slot: int = -1, move_only: bool = false) -> void:
+	if not _open_panel("Move buildings" if move_only else "Yard layouts"):
 		return
+	yard_move_select = move_only
 	yard_layout_selection = [first_slot] if first_slot >= 0 else []
 	yard_layout_title = ""
 	yard_layout_notice = ""
@@ -15367,9 +15385,10 @@ func _fill_yard_layouts() -> void:
 		return
 	if not yard_layout_notice.is_empty():
 		overlay_body.add_child(_catalog_label(yard_layout_notice))
-	_add_suggested_yard_groups()
-	overlay_body.add_child(_catalog_label("Or copy buildings already on your farm"))
-	overlay_body.add_child(_catalog_label("Tap 2–3 completed buildings on the map. Copies keep their fittings and spacing."))
+	if not yard_move_select:
+		_add_suggested_yard_groups()
+		overlay_body.add_child(_catalog_label("Or copy buildings already on your farm"))
+	overlay_body.add_child(_catalog_label("Select 2–3 completed buildings to move together." if yard_move_select else "Tap 2–3 completed buildings on the map. Copies keep their fittings and spacing."))
 	var map := YardLayoutMap.new()
 	map.custom_minimum_size.y = 190 if portrait else 240
 	map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -15387,6 +15406,13 @@ func _fill_yard_layouts() -> void:
 		_fill_yard_layouts()
 	)
 	overlay_body.add_child(list)
+	if yard_move_select:
+		var move := _button("Move selected · %d" % yard_layout_selection.size())
+		move.disabled = yard_layout_selection.size() < 2
+		move.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		move.pressed.connect(_move_selected_yard_group)
+		overlay_body.add_child(move)
+		return
 	var title := LineEdit.new()
 	title.placeholder_text = "Layout name"
 	title.max_length = 32
@@ -15430,6 +15456,11 @@ func _fill_yard_layouts() -> void:
 		_fill_yard_layouts()
 	)
 	overlay_body.add_child(save)
+	var move := _button("Move selected · %d" % yard_layout_selection.size())
+	move.disabled = yard_layout_selection.size() < 2
+	move.tooltip_text = "Move these buildings together without rebuilding them"
+	move.pressed.connect(_move_selected_yard_group)
+	overlay_body.add_child(move)
 	var import_code := _button("Import layout code")
 	import_code.pressed.connect(_open_yard_share.bind(-1))
 	overlay_body.add_child(import_code)
@@ -15948,6 +15979,17 @@ func _begin_yard_layout(index: int) -> void:
 		return
 	_preview_yard_layout(career.yard_layouts[index].duplicate(true))
 
+func _move_selected_yard_group() -> void:
+	var slots := yard_layout_selection.duplicate()
+	var layout: Dictionary = career.yard_move_layout(slots)
+	if layout.is_empty():
+		yard_layout_notice = "Choose two or three completed buildings."
+		_fill_yard_layouts()
+		return
+	var index: int = career.slot_building(int(slots[0]))
+	_show_yard_layout_preview(layout,{"position":career.building_position(int(slots[0])),
+		"rotation":int(career.buildings[index].rotation)},slots)
+
 ## Both suggested groups and saved layouts use the same placement quote.
 func _preview_yard_layout(layout: Dictionary) -> void:
 	layout = career.clean_yard_layout(layout)
@@ -15958,17 +16000,30 @@ func _preview_yard_layout(layout: Dictionary) -> void:
 		yard_layout_notice = "No clear space for this layout. Move buildings or expand the yard."
 		_fill_yard_layouts()
 		return
+	_show_yard_layout_preview(layout,spot)
+
+func _show_yard_layout_preview(layout: Dictionary, spot: Dictionary, move_slots: Array = []) -> void:
 	var first: Dictionary = layout.items[0]
 	_close_workshop()
 	var plan := {"kind":first.kind,"modules":first.modules,"paint":first.paint,"name":first.name,"rotation":spot.rotation}
 	_start_placement(str(first.kind),false,-1,-1,plan,spot.position,false,false)
 	yard_layout_draft = layout
+	yard_group_move_slots = move_slots.duplicate()
+	if not move_slots.is_empty():
+		build_position = spot.position
+	for slot in yard_group_move_slots:
+		if is_instance_valid(building_models.get(int(slot))):
+			building_models[int(slot)].hide()
 	if is_instance_valid(placement_toggle):
 		placement_toggle.hide()
 	build_tools_toggle.hide()
 	for i in range(1,layout.items.size()):
 		var item: Dictionary = layout.items[i]
-		var model := Buildings.create(str(item.kind),str(item.paint),1)
+		var level_value := 1
+		if not move_slots.is_empty():
+			var index: int = career.slot_building(int(move_slots[i]))
+			level_value = int(career.buildings[index].level)
+		var model := Buildings.create(str(item.kind),str(item.paint),level_value)
 		_add_build_fittings(model,item)
 		placement_root.add_child(model)
 		yard_layout_ghosts.append(model)
@@ -15979,7 +16034,7 @@ func _preview_yard_layout(layout: Dictionary) -> void:
 func _focus_yard_layout() -> void:
 	if yard_layout_draft.is_empty() or not is_instance_valid(camera):
 		return
-	var quote: Dictionary = career.yard_layout_quote(yard_layout_draft,build_position,build_rotation)
+	var quote: Dictionary = career.yard_layout_quote(yard_layout_draft,build_position,build_rotation,yard_group_move_slots)
 	if quote.items.is_empty():
 		return
 	var center := Vector2.ZERO
@@ -17208,7 +17263,7 @@ func _rotate_placement() -> void:
 	placement_aligned = false
 	build_rotation = (build_rotation+1)%4
 	var ignore := build_source_slot if build_moving else -1
-	if not career.yard_position_valid(build_position,build_rotation,ignore):
+	if yard_group_move_slots.is_empty() and not career.yard_position_valid(build_position,build_rotation,ignore):
 		var nearby: Vector2 = career.available_yard_position(build_position,build_rotation,ignore)
 		if nearby.distance_to(build_position) <= 0.9 and career.yard_position_valid(nearby,build_rotation,ignore):
 			build_position = nearby
@@ -17740,7 +17795,11 @@ func _confirm_placement(repeat: bool) -> void:
 	if build_kind.is_empty() or build_confirm.disabled:
 		return
 	if not yard_layout_draft.is_empty():
-		var result: String = career.place_yard_layout(yard_layout_draft,build_position,build_rotation)
+		var result: String = career.move_yard_layout(yard_layout_draft,build_position,build_rotation,yard_group_move_slots) if not yard_group_move_slots.is_empty() else career.place_yard_layout(yard_layout_draft,build_position,build_rotation)
+		if result == "Buildings moved.":
+			career.save_game()
+			_end_placement(result)
+			return
 		if result != "Yard layout construction started.":
 			build_hint.text = result
 			return
@@ -17855,7 +17914,7 @@ func _draw_placement() -> void:
 		build_undo.visible = not build_position_history.is_empty()
 	var layout_quote: Dictionary = {}
 	if not yard_layout_draft.is_empty():
-		layout_quote = career.yard_layout_quote(yard_layout_draft,build_position,build_rotation)
+		layout_quote = career.yard_layout_quote(yard_layout_draft,build_position,build_rotation,yard_group_move_slots)
 		valid = bool(layout_quote.fits)
 		for i in range(mini(yard_layout_ghosts.size(),layout_quote.items.size()-1)):
 			var item: Dictionary = layout_quote.items[i+1]
@@ -17873,15 +17932,17 @@ func _draw_placement() -> void:
 		build_repeat_button.visible = yard_layout_draft.is_empty() and free_slots >= 2
 		build_repeat_button.disabled = build_confirm.disabled or free_slots < 2 or career.coins < total*2
 		build_repeat_button.tooltip_text = "Need another free building slot." if free_slots < 2 else ("Need %d more coins for two buildings." % (total*2-career.coins) if career.coins < total*2 else "Start construction and position another copy.")
-	build_confirm.text = "Move building" if build_moving else ("Queue build · %d coins" % total if career.builders_available() == 0 and yard_layout_draft.is_empty() else "Place · %d coins" % total)
+	build_confirm.text = "Move group" if not yard_group_move_slots.is_empty() else ("Move building" if build_moving else ("Queue build · %d coins" % total if career.builders_available() == 0 and yard_layout_draft.is_empty() else "Place · %d coins" % total))
 	build_notice.text = "%s%s" % [str(yard_layout_draft.name) if not yard_layout_draft.is_empty() else Career.BUILDINGS[build_kind].name," · Blocked" if not valid else ""]
 	if portrait and yard_layout_draft.is_empty():
 		var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo","nursery":"Nursery"}
 		build_notice.text = str(short_names.get(build_kind,Career.BUILDINGS[build_kind].name)) + (" · Blocked" if not valid else "")
 	if not layout_quote.is_empty():
-		build_confirm.text = "Place %d buildings · %d coins" % [layout_quote.items.size(),total]
+		build_confirm.text = "Move %d buildings" % layout_quote.items.size() if not yard_group_move_slots.is_empty() else "Place %d buildings · %d coins" % [layout_quote.items.size(),total]
 		if not str(layout_quote.error).is_empty():
 			build_hint.text = str(layout_quote.error)
+		elif not yard_group_move_slots.is_empty():
+			build_hint.text = "Drag or rotate the group · Move preserves upgrades and production."
 		elif int(layout_quote.queued) > 0:
 			build_hint.text = "%d start now · %d queued. Drag or rotate the layout." % [int(layout_quote.immediate),int(layout_quote.queued)]
 		else:
@@ -17916,6 +17977,8 @@ func _draw_placement() -> void:
 	(placement_marker.get_child(1) as MeshInstance3D).material_override = placement_tints["selected" if valid else "invalid"]
 	# Keep the building visible while blocked so it can be dragged back.
 	var index := career._building_at(build_kind,build_source_slot) if build_moving else -1
+	if not yard_group_move_slots.is_empty():
+		index = career.slot_building(int(yard_group_move_slots[0]))
 	var scaffold := index >= 0 and int(career.buildings[index].get("days_left",0)) > 0
 	var current := int(career.buildings[index].get("level",1)) if index >= 0 else 1
 	var stage := career.project_stage(career.buildings[index]) if scaffold else 2
@@ -17954,6 +18017,10 @@ func _end_placement(note: String = "Placement cancelled.") -> void:
 	placement_mount_help = null
 	placement_mount_left = null
 	placement_mount_right = null
+	for slot in yard_group_move_slots:
+		if is_instance_valid(building_models.get(int(slot))):
+			building_models[int(slot)].show()
+	yard_group_move_slots.clear()
 	yard_layout_draft.clear()
 	yard_layout_ghosts.clear()
 	yard_markers_root.show()

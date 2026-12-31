@@ -3112,6 +3112,30 @@ func save_yard_layout(slots: Array, title: String) -> String:
 			"paint":str(building.get("paint","original")),"name":str(building.get("name",""))})
 	return save_yard_layout_design({"name":name_value,"items":items})
 
+## Make a temporary layout from existing buildings without saving a blueprint.
+func yard_move_layout(slots: Array) -> Dictionary:
+	if slots.size() < 2 or slots.size() > MAX_LAYOUT_BUILDINGS:
+		return {}
+	var items: Array = []
+	var seen: Array = []
+	var origin := Vector2.ZERO
+	var facing := 0
+	for value in slots:
+		var slot := int(value)
+		var index := slot_building(slot)
+		if slot in seen or index < 0 or int(buildings[index].get("level",0)) < 1 or int(buildings[index].get("days_left",0)) > 0:
+			return {}
+		seen.append(slot)
+		var building: Dictionary = buildings[index]
+		if items.is_empty():
+			origin = building_position(slot)
+			facing = int(building.rotation)
+		var offset := (building_position(slot)-origin).rotated(float(facing)*PI/2.0)
+		items.append({"kind":str(building.kind),"offset":[offset.x,offset.y],
+			"rotation":posmod(int(building.rotation)-facing,4),"modules":building_modules(building),
+			"paint":str(building.get("paint","original")),"name":str(building.get("name",""))})
+	return clean_yard_layout({"name":"Move buildings","items":items})
+
 ## Save a design made in the group editor or copied from the farm.
 func save_yard_layout_design(value: Dictionary, replace_index: int = -1) -> String:
 	var layout := clean_yard_layout(value)
@@ -3133,10 +3157,16 @@ func save_yard_layout_design(value: Dictionary, replace_index: int = -1) -> Stri
 
 ## Quote the whole layout before spending. Geometry is also returned when
 ## resources are short so the player can still position the preview.
-func yard_layout_quote(layout: Dictionary, anchor: Vector2, facing: int) -> Dictionary:
+func yard_layout_quote(layout: Dictionary, anchor: Vector2, facing: int, move_slots: Array = []) -> Dictionary:
 	var clean := clean_yard_layout(layout)
 	if clean.is_empty():
 		return {"items":[],"cost":0,"fits":false,"error":"Invalid layout."}
+	if not move_slots.is_empty():
+		if yard_move_layout(move_slots).is_empty() or move_slots.size() != clean.items.size():
+			return {"items":[],"cost":0,"fits":false,"error":"Choose completed buildings."}
+		for i in range(move_slots.size()):
+			if str(buildings[slot_building(int(move_slots[i]))].kind) != str(clean.items[i].kind):
+				return {"items":[],"cost":0,"fits":false,"error":"A building has changed."}
 	var free_slots: Array[int] = []
 	for slot in range(open_build_slots()):
 		if slot_building(slot) < 0:
@@ -3147,10 +3177,10 @@ func yard_layout_quote(layout: Dictionary, anchor: Vector2, facing: int) -> Dict
 	var error := ""
 	for item in clean.items:
 		var offset := Vector2(float(item.offset[0]),float(item.offset[1])).rotated(-float(facing)*PI/2.0)
-		var point := snap_yard(anchor+offset)
+		var point := snap_yard(anchor+offset) if move_slots.is_empty() else anchor+offset
 		var rotation := posmod(facing+int(item.rotation),4)
 		var half := yard_half_size(rotation)
-		if not yard_position_valid(point,rotation):
+		if not yard_position_valid(point,rotation,-1,move_slots):
 			fits = false
 		for other in items:
 			var other_point: Vector2 = other.position
@@ -3159,19 +3189,35 @@ func yard_layout_quote(layout: Dictionary, anchor: Vector2, facing: int) -> Dict
 			if absf(delta.x) < half.x+other_half.x+YARD_GAP and absf(delta.y) < half.y+other_half.y+YARD_GAP:
 				fits = false
 		var price := building_quote(str(item.kind),item.modules)
-		cost += price
+		cost += price if move_slots.is_empty() else 0
 		if level() < int(BUILDINGS[item.kind].level):
 			error = "Reach level %d for every building." % int(BUILDINGS[item.kind].level)
 		items.append({"kind":item.kind,"position":point,"rotation":rotation,"modules":item.modules,
-			"paint":item.paint,"name":item.name,"slot":free_slots[items.size()] if items.size() < free_slots.size() else -1})
+			"paint":item.paint,"name":item.name,"slot":int(move_slots[items.size()]) if not move_slots.is_empty() else (free_slots[items.size()] if items.size() < free_slots.size() else -1)})
 	if not fits:
 		error = "The layout overlaps a structure or leaves the yard."
-	elif free_slots.size() < items.size():
+	elif move_slots.is_empty() and free_slots.size() < items.size():
 		error = "Expand the yard for %d free spots." % items.size()
 	elif coins < cost:
 		error = "Need %d more coins." % (cost-coins)
-	var immediate := mini(builders_available(),items.size())
-	return {"items":items,"cost":cost,"fits":fits,"error":error,"immediate":immediate,"queued":items.size()-immediate}
+	var immediate := mini(builders_available(),items.size()) if move_slots.is_empty() else 0
+	return {"items":items,"cost":cost,"fits":fits,"error":error,"immediate":immediate,"queued":items.size()-immediate if move_slots.is_empty() else 0}
+
+## Move all transforms together after validating the final arrangement.
+## Building records retain upgrades, jobs and fittings.
+func move_yard_layout(layout: Dictionary, anchor: Vector2, facing: int, slots: Array) -> String:
+	if slots.is_empty():
+		return "Choose completed buildings."
+	var quote := yard_layout_quote(layout,anchor,facing,slots)
+	if not str(quote.error).is_empty():
+		return str(quote.error)
+	for item in quote.items:
+		var index := slot_building(int(item.slot))
+		var point: Vector2 = item.position
+		buildings[index].position = [point.x,point.y]
+		buildings[index].rotation = int(item.rotation)
+	_remember_transfer_route()
+	return "Buildings moved."
 
 func find_yard_layout_spot(layout: Dictionary) -> Dictionary:
 	for facing in range(4):
@@ -3361,11 +3407,11 @@ func remove_decor(index: int) -> String:
 	return "Decoration removed · +%d coins." % refund
 
 ## Check the entire footprint against the unlocked yard and other buildings.
-func yard_position_valid(point: Vector2, rotation: int, ignore_slot: int = -1) -> bool:
-	return yard_position_issue(point,rotation,ignore_slot).is_empty()
+func yard_position_valid(point: Vector2, rotation: int, ignore_slot: int = -1, ignore_slots: Array = []) -> bool:
+	return yard_position_issue(point,rotation,ignore_slot,ignore_slots).is_empty()
 
 ## Explain the same footprint checks used to accept construction.
-func yard_position_issue(point: Vector2, rotation: int, ignore_slot: int = -1) -> String:
+func yard_position_issue(point: Vector2, rotation: int, ignore_slot: int = -1, ignore_slots: Array = []) -> String:
 	if not point.is_finite():
 		return "Choose a yard spot"
 	var half := yard_half_size(rotation)
@@ -3374,7 +3420,7 @@ func yard_position_issue(point: Vector2, rotation: int, ignore_slot: int = -1) -
 		return "Outside yard"
 	for building in buildings:
 		var slot := int(building.slot)
-		if slot == ignore_slot:
+		if slot == ignore_slot or slot in ignore_slots:
 			continue
 		var other := building_position(slot)
 		var other_half := yard_half_size(int(building.rotation))
