@@ -5346,6 +5346,7 @@ func _fill_simple_product() -> void:
 	var product_title := LineEdit.new()
 	product_title.text = blend_draft_name
 	product_title.placeholder_text = "Name your product"
+	product_title.select_all_on_focus = true
 	product_title.accessibility_name = "Product name"
 	product_title.tooltip_text = "Tap to name your product"
 	product_title.max_length = 24
@@ -5383,6 +5384,10 @@ func _fill_simple_product() -> void:
 	# bench for players who want to make their own recipe.
 	if not simple_mix_editor_open:
 		_add_simple_recipe_choices()
+		var create := _button("Create my own product")
+		create.tooltip_text = "Start with an empty recipe and choose your crops"
+		create.pressed.connect(_start_custom_mix)
+		overlay_body.add_child(create)
 	var edit_mix := _button("Done editing ingredients" if simple_mix_editor_open else "Edit ingredients")
 	edit_mix.tooltip_text = "Adjust each crop in your own recipe"
 	edit_mix.pressed.connect(func() -> void:
@@ -5391,7 +5396,11 @@ func _fill_simple_product() -> void:
 	)
 	overlay_body.add_child(edit_mix)
 	if simple_mix_editor_open:
+		if _blend_draft_units() == 0:
+			overlay_body.add_child(_catalog_label("Tap + on a crop to add it to your jar. Use at least two crates."))
 		_add_blend_cards()
+		if not blend_quick_finish_open and _blend_draft_units() >= 2:
+			_add_inline_blend_finish()
 	_add_blend_buyer_shortcut()
 	if _blend_draft_units() >= 2 and _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty():
 		overlay_body.add_child(_catalog_label("Add a second crop type or open Finish & label to choose Mill / dry."))
@@ -6551,6 +6560,10 @@ func _fill_blend_library() -> void:
 		_fill_blend_workshop()
 	)
 	overlay_body.add_child(back)
+	var create := _button("Create my own product")
+	create.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	create.pressed.connect(_start_custom_mix)
+	overlay_body.add_child(create)
 	_add_blend_repeat_status()
 	if not blend_notice.is_empty():
 		overlay_body.add_child(_catalog_label(blend_notice))
