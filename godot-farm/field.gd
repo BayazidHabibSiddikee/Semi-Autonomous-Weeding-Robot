@@ -12206,7 +12206,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		tray_library_button.text = "My designs"
 		tray_library_button.visible = not tray_compact
 	if is_instance_valid(build_tray_panel):
-		var base_height := ((430 if tray_look_open or tray_parts_open else 365) if portrait else (680 if tray_look_open else 590)) if tray_design_open else (160 if tray_compact else (325 if portrait else (360 if available.size() == 1 else 380)))
+		var base_height := ((430 if tray_look_open or tray_parts_open else 365) if portrait else (680 if tray_look_open else 590)) if tray_design_open else (160 if tray_compact else (365 if portrait else 400))
 		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
 	if not tray_build_choice in available:
 		tray_build_choice = available[0]
@@ -12250,36 +12250,52 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	building_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_row.add_child(building_title)
 	var effect := career.building_design_impact(kind,plan.modules) if tray_design_open else str(spec.effect)
-	if not tray_design_open and not tray_fittings.is_empty():
+	if not tray_design_open and Career.BUILD_MODULES[kind].has(focus_fitting):
+		var inspected: Dictionary = Career.BUILD_MODULES[kind][focus_fitting]
+		effect = "%s · %s" % ["Fitted" if focus_fitting in tray_fittings else "Removed",str(inspected.effect)]
+	elif not tray_design_open and not tray_fittings.is_empty():
 		var first_fitting := str(tray_fittings[0])
 		effect = str(Career.BUILD_MODULES[kind][first_fitting].effect)
 		if tray_fittings.size() > 1:
 			effect += " · %d fittings" % tray_fittings.size()
-	if not tray_design_open and not portrait and not plan.modules.is_empty():
-		for fitting in plan.modules:
-			effect += " · " + str(Career.BUILD_MODULES[kind][fitting].effect)
 	var description := _catalog_label(effect)
 	description.add_theme_font_size_override("font_size",16)
 	info.add_child(description)
-	# Offer complete designs before placement; individual fittings remain
-	# available in Customize. Selecting a kit only changes the preview.
+	# Fit parts directly on the farm preview. Nothing is charged until placement.
 	if not tray_design_open:
+		var prompt := _catalog_label("Fittings · %d/%d" % [tray_fittings.size(),career.build_module_limit(kind)])
+		prompt.add_theme_font_size_override("font_size",15)
+		content.add_child(prompt)
+		var strip := ScrollContainer.new()
+		strip.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		strip.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		strip.custom_minimum_size.y = 52
+		content.add_child(strip)
 		var kits := HBoxContainer.new()
 		kits.add_theme_constant_override("separation",4)
-		content.add_child(kits)
-		for setup in _building_setups(kind):
-			var parts: Array = setup.parts
-			if not career.valid_build_modules(kind,parts):
-				continue
-			var kit_cost := career.building_quote(kind,parts)
-			var kit := _button("%s · %d" % [str(setup.name),kit_cost])
+		strip.add_child(kits)
+		var basic := _button("Basic")
+		_compact_button(basic)
+		if tray_fittings.is_empty():
+			basic.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+		basic.pressed.connect(_apply_tray_setup.bind(kind,[],content))
+		kits.add_child(basic)
+		for fitting in Career.BUILD_MODULES[kind]:
+			var part: Dictionary = Career.BUILD_MODULES[kind][fitting]
+			var kit := _button("%s\n+%d" % [str(part.name),int(part.cost)])
 			_compact_button(kit)
-			kit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			kit.tooltip_text = career.building_design_impact(kind,parts)
-			if _same_build_fittings(tray_fittings,parts):
+			_fitting_icon(kit,str(fitting))
+			kit.add_theme_constant_override("icon_max_width",24)
+			kit.tooltip_text = str(part.effect)
+			kit.accessibility_name = "%s · %d coins" % [str(part.name),int(part.cost)]
+			var fitted: bool = fitting in tray_fittings
+			kit.disabled = not fitted and tray_fittings.size() >= career.build_module_limit(kind)
+			if fitted:
 				kit.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
-			kit.pressed.connect(_apply_tray_setup.bind(kind,parts,content))
+			kit.pressed.connect(_toggle_tray_fitting.bind(kind,str(fitting),content))
 			kits.add_child(kit)
+			if str(fitting) == focus_fitting:
+				strip.ensure_control_visible.call_deferred(kit)
 	var position_row := HBoxContainer.new()
 	content.add_child(position_row)
 	position_row.visible = not portrait or tray_design_open or tray_preview_position is Vector2
