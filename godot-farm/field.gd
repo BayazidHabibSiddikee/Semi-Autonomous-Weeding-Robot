@@ -12516,26 +12516,34 @@ func _pick_tray_palette(kind: String) -> void:
 	_fill_mobile_build_choices.call_deferred(tray_mobile_content)
 
 func _fill_tray_palette(content: Container) -> void:
-	content.add_child(_catalog_label("Tap a building or drag its picture into the yard."))
+	content.add_child(_catalog_label("Choose a building · drag its picture to the yard"))
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size.y = minf(330.0,get_viewport().get_visible_rect().size.y * 0.44) if portrait else 270.0
+	content.add_child(scroll)
 	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation",6)
-	grid.add_theme_constant_override("v_separation",6)
-	content.add_child(grid)
+	grid.columns = 2 if portrait else 3
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation",8)
+	grid.add_theme_constant_override("v_separation",8)
+	scroll.add_child(grid)
 	var names := {"workshop":"Workshop","irrigation":"Irrigation","harvest":"Harvester","silo":"Silo","nursery":"Nursery"}
 	var uses := {"workshop":"Make products","irrigation":"Water plots","harvest":"Harvest crops","silo":"Sell bonus","nursery":"Seed savings"}
 	for kind in Career.BUILD_KINDS:
 		var spec: Dictionary = Career.BUILDINGS[kind]
 		var unlocked := career.level() >= int(spec.level)
-		var row := HBoxContainer.new()
-		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_theme_constant_override("separation",4)
-		grid.add_child(row)
+		var tile := PanelContainer.new()
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tile.add_theme_stylebox_override("panel",_style(Color("#dce7c7") if kind == tray_build_choice and unlocked else Color("#e5e9d6"),12))
+		grid.add_child(tile)
+		var row := VBoxContainer.new()
+		row.add_theme_constant_override("separation",2)
+		tile.add_child(row)
 		var picture := TextureRect.new()
 		picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
 		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		picture.custom_minimum_size = Vector2(44,64)
+		picture.custom_minimum_size = Vector2(0,68)
 		picture.mouse_filter = Control.MOUSE_FILTER_STOP
 		picture.mouse_default_cursor_shape = Control.CURSOR_DRAG if unlocked else Control.CURSOR_ARROW
 		picture.tooltip_text = "Drag to the yard" if unlocked else "Unlocks at level %d" % int(spec.level)
@@ -12544,12 +12552,12 @@ func _fill_tray_palette(content: Container) -> void:
 		else:
 			picture.modulate = Color(0.65,0.65,0.65,0.8)
 		row.add_child(picture)
-		var card := _button("%s\n%s\n%s" % [names[kind],uses[kind],"%d coins" % int(spec.cost) if unlocked else "Lv %d" % int(spec.level)])
+		var card := _button("%s · %s\n%s" % [names[kind],"%d coins" % int(spec.cost) if unlocked else "Lv %d" % int(spec.level),uses[kind]])
 		_compact_button(card)
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		card.alignment = HORIZONTAL_ALIGNMENT_CENTER
 		card.add_theme_font_size_override("font_size",15)
-		card.custom_minimum_size.y = 74
+		card.custom_minimum_size.y = 52
 		card.disabled = not unlocked
 		card.accessibility_name = "%s · %s" % [str(spec.name),str(spec.effect)]
 		card.tooltip_text = str(spec.effect)
@@ -12604,7 +12612,8 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		if is_instance_valid(tray_fold_button):
 			tray_fold_button.hide()
 		if is_instance_valid(build_tray_panel):
-			build_tray_panel.offset_top = -390 - (60 if can_undo else 0)
+			var palette_height := minf(475.0,get_viewport().get_visible_rect().size.y * 0.66) if portrait else 410.0
+			build_tray_panel.offset_top = -palette_height - (60 if can_undo else 0)
 		_fill_tray_palette(content)
 		return
 	if is_instance_valid(tray_fold_button):
