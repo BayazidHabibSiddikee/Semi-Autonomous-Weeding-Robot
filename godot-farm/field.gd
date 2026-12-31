@@ -2097,12 +2097,14 @@ func _plot_surfaces(state: String) -> Array:
 	var normal_strength := 0.75 - float(index) * 0.0035
 	var chroma := 1.0 - float(index) * 0.0022
 	var film := maxf(0.0,(float(index)-15.0)/85.0)
+	var pool := maxf(0.0,(float(index)-55.0)/45.0)
 	if soil_response.size() == 101 and soil_response[index] is Dictionary:
 		shade = float(soil_response[index].get("brightness", 100)) / 100.0
 		roughness = float(soil_response[index].get("roughness", 98)) / 100.0
 		normal_strength = float(soil_response[index].get("soil_normal", 75)) / 100.0
 		chroma = float(soil_response[index].get("soil_chroma", 100)) / 100.0
 		film = float(soil_response[index].get("soil_film", film*100.0)) / 100.0
+		pool = float(soil_response[index].get("soil_pool", pool*100.0)) / 100.0
 	var surface := ShaderMaterial.new()
 	surface.shader = preload("res://loam.gdshader")
 	surface.set_shader_parameter("loam_color",load("res://assets/loam-albedo.png"))
@@ -2113,6 +2115,7 @@ func _plot_surfaces(state: String) -> Array:
 	surface.set_shader_parameter("surface_roughness",roughness)
 	surface.set_shader_parameter("relief",normal_strength)
 	surface.set_shader_parameter("wetness",film)
+	surface.set_shader_parameter("pooling",pool)
 	var pair := [surface, surface]
 	plot_surface_cache[index] = pair
 	return pair

@@ -8,6 +8,7 @@ uniform float chroma = 1.0;
 uniform float surface_roughness = 0.98;
 uniform float relief = 0.75;
 uniform float wetness : hint_range(0.0, 1.0) = 0.0;
+uniform float pooling : hint_range(0.0, 1.0) = 0.0;
 varying vec3 world_position;
 
 void vertex() {
@@ -29,11 +30,15 @@ void fragment() {
 	// the effect stays stable across frames and needs no extra texture reads.
 	float damp_pocket = smoothstep(0.48, 0.70, 1.0 - patches + (0.5 - luminance) * 0.3);
 	float film = wetness * damp_pocket;
-	ALBEDO = earth * tint * brightness * (1.0 - film * 0.16);
+	// Standing water expands from the darkest pockets as the soil saturates.
+	float pool = smoothstep(0.70 - pooling * 0.20, 0.78 - pooling * 0.20,
+		1.0 - patches + (0.5 - luminance) * 0.3) * pooling;
+	ALBEDO = earth * tint * brightness * (1.0 - film * 0.16 - pool * 0.12);
 	vec3 alternate_normal = texture(loam_normal, alternate_uv).rgb;
 	alternate_normal.xy = vec2(alternate_normal.y, 1.0 - alternate_normal.x);
-	NORMAL_MAP = mix(texture(loam_normal, uv).rgb, alternate_normal, blend);
+	NORMAL_MAP = mix(mix(texture(loam_normal, uv).rgb, alternate_normal, blend),
+		vec3(0.5, 0.5, 1.0), pool * 0.85);
 	NORMAL_MAP_DEPTH = relief * (1.0 - film * 0.30);
-	ROUGHNESS = clamp(surface_roughness - (1.0 - patches) * 0.045 - film * 0.24, 0.40, 1.0);
-	SPECULAR = mix(0.35, 0.55, film);
+	ROUGHNESS = clamp(surface_roughness - (1.0 - patches) * 0.045 - film * 0.24 - pool * 0.22, 0.20, 1.0);
+	SPECULAR = mix(mix(0.35, 0.55, film), 0.65, pool);
 }
