@@ -2938,11 +2938,9 @@ func _create_hud() -> void:
 				building_extra_open = false
 				_update_hud()
 		elif selected_yard_slot >= 0:
-			if not yard_palette_expanded:
-				yard_palette_expanded = true
-				_update_hud()
-			else:
-				_open_yard_build_picker()
+			_open_build_hub(false,_selected_yard_kind(),true)
+			if is_instance_valid(tray_mobile_content):
+				_open_tray_palette()
 	)
 	buttons.add_child(building_manage_button)
 	more_button = _button("More")
@@ -7615,8 +7613,8 @@ func _select_yard_slot(slot: int, focus_view: bool = false, position: Variant = 
 	manual_plot_selection = false
 	selected_yard_slot = slot
 	selected_yard_position = career.snap_yard(position) if position is Vector2 else career.yard_center(slot)
-	# Keep a small picture strip on phones; paging preserves space for the map.
-	yard_palette_expanded = true
+	# Keep the map clear until the player opens the building chooser.
+	yard_palette_expanded = false
 	yard_chosen_kind = ""
 	yard_palette_page = 0
 	if portrait:
@@ -8389,13 +8387,13 @@ func _update_hud(note: String = "") -> void:
 		if not choice.is_empty():
 			yard_suggested_kind = choice
 			var spec: Dictionary = Career.BUILDINGS[choice]
-			action.text = "Design %s" % str(spec.name)
-			action.tooltip_text = "Choose fittings and review the price on this spot"
+			action.text = "Build here"
+			action.tooltip_text = "Design a building and review its price on this spot"
 			action.disabled = busy
-			message.text = "%s · From %d coins" % [str(spec.effect),career.building_quote(choice,[])]
-			building_manage_button.text = "Catalog" if yard_palette_expanded else ("Browse" if portrait else "Other buildings")
-			building_manage_button.tooltip_text = "Browse buildings, saved designs and yard tools" if yard_palette_expanded else "Show building choices on the farm"
-			building_manage_button.visible = true
+			message.text = "Suggested: %s · From %d coins" % [str(spec.name),career.building_quote(choice,[])]
+			building_manage_button.text = "Types"
+			building_manage_button.tooltip_text = "Choose a different building type"
+			building_manage_button.visible = career.level() >= 3
 		return
 	if career.can_level_up():
 		action.text = "Level up · %d" % (career.level()+1)
