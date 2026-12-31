@@ -9002,6 +9002,16 @@ func _update_farm_home() -> void:
 		else:
 			farm_home_action = "build"
 			action.text = "Build"
+	# Keep the next level visible during routine work, including on phones.
+	# The progress button opens Goals; ready actions keep their own shortcut.
+	if home_goal_action.is_empty() and rank < Career.LEVEL_SALES.size() and farm_home_action not in ["level","goal","claim"]:
+		var target := int(Career.LEVEL_SALES[rank])
+		var project := career.next_level_project()
+		lesson_button.text = "Next · %d/%d" % [mini(career.sales,target),target] if career.sales < target else "Next · Task"
+		lesson_button.tooltip_text = "Level %d · %d/%d sold" % [rank+1,mini(career.sales,target),target]
+		if not project.is_empty():
+			lesson_button.tooltip_text += " · " + str(project.title)
+		lesson_button.show()
 	# Product work remains one tap away while the main action handles crops.
 	var product := _product_hud_action()
 	if not portrait and is_instance_valid(workshop_create_quick) and farm_home_action not in ["product","batches"] and not product.is_empty():
