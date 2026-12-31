@@ -366,6 +366,7 @@ var hint_wait := 0.0
 var hint_poll := 0.0
 var web_command_poll := 0.0
 var portrait := false
+var workshop_quick_product_index := -1
 var farm_camera_size := 15.5
 const HOME_ZOOM := 0.75
 const FARM_HOME := Vector3(-2.0,0,-4.0)
@@ -2971,6 +2972,8 @@ func _create_hud() -> void:
 			if index >= 0 and str(career.buildings[index].kind) == "workshop":
 				if building_design_button.text.begins_with("Batches"):
 					_open_workshop_batches()
+				elif building_design_button.text == "New product":
+					_open_blend_workshop()
 				elif building_design_button.text == "Make product":
 					_open_blend_workshop()
 				elif building_design_button.text.begins_with("Make again") or building_design_button.text == "Repeat recipe":
@@ -8332,6 +8335,7 @@ func _update_hud_subject() -> void:
 			hud_subject_icon.texture = load(path) as Texture2D
 
 func _update_hud(note: String = "") -> void:
+	workshop_quick_product_index = -1
 	plot_caption_dirty = true
 	if is_instance_valid(layout_library_button):
 		layout_library_button.hide()
@@ -8769,6 +8773,14 @@ func _update_hud(note: String = "") -> void:
 					building_design_button.text = "Batches · %d" % finished
 					building_design_button.tooltip_text = "Keep, collect or sell individual products"
 					message.text = ("%s · Buyer bonus on one batch" % str(buyer.lot.name)) if not buyer.is_empty() else "%d batches · %d tax · %d debt" % [finished,int(sale.tax),int(sale.repayment)]
+				elif _workshop_repeat_available() and _available_saved_products().size() == 1:
+					workshop_quick_product_index = _available_saved_product()
+					var product: Dictionary = career.product_showcase[workshop_quick_product_index]
+					var quote := career.blend_quote(product.mix,str(product.pack),str(product.process),_selected_production_slot())
+					action.text = "Make again · %d" % int(quote.fee)
+					message.text = "%s · %d crates · %ds" % [str(product.name),int(quote.units),int(quote.seconds)]
+					building_design_button.text = "New product"
+					building_design_button.tooltip_text = "Design a different product"
 				elif batches == 0 and _workshop_repeat_available():
 					var available := _available_saved_products()
 					var product: Dictionary = career.product_showcase[available[0]]
@@ -9507,6 +9519,8 @@ func _act(single_plot: bool = false) -> void:
 		elif can_use_building and kind == "workshop":
 			if career.ready_blend_batches(-1.0,selected_building_slot) > 0 or career.stored_blend_count(selected_building_slot) > 0:
 				_sell_from_workshop(selected_building_slot)
+			elif workshop_quick_product_index >= 0 and _available_saved_products().has(workshop_quick_product_index) and _workshop_repeat_available():
+				_queue_saved_product(workshop_quick_product_index)
 			else:
 				_open_blend_workshop()
 		elif int(building.get("days_left",0)) > 0:
