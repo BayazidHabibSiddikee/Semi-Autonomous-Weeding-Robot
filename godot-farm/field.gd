@@ -4800,6 +4800,41 @@ func _add_quick_blend_finish() -> void:
 		row.add_child(option)
 	_add_simple_blend_packs()
 
+## Change the two main product choices directly from the phone bench.
+func _add_inline_blend_finish() -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",6)
+	overlay_body.add_child(row)
+	var next_process := "fresh" if blend_draft_process == "dried" else "dried"
+	var process_quote := _blend_quote(blend_draft_mix,blend_draft_pack,next_process)
+	var process := _button("Use fresh blend" if next_process == "fresh" else "Use milling")
+	process.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	process.disabled = process_quote.is_empty()
+	if not process_quote.is_empty():
+		process.text += " · %d" % int(process_quote.fee)
+	process.tooltip_text = "Switch to %s · %d coins per batch" % [
+		"fresh blend" if next_process == "fresh" else "milling",int(process_quote.get("fee",0))]
+	process.pressed.connect(func() -> void:
+		_remember_blend_mix()
+		blend_draft_process = next_process
+		blend_process_custom = true
+		_refresh_blend_draft()
+	)
+	row.add_child(process)
+	var next_pack := "standard" if blend_draft_pack == "branded" else "branded"
+	var pack_quote := _blend_quote(blend_draft_mix,next_pack,blend_draft_process)
+	var pack := _button("Use standard jar" if next_pack == "standard" else "Use branded jar")
+	pack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pack.disabled = pack_quote.is_empty()
+	if not pack_quote.is_empty():
+		pack.text += " · %d" % int(pack_quote.fee)
+	pack.tooltip_text = "Switch to %s jar · %d coins per batch" % [next_pack,int(pack_quote.get("fee",0))]
+	pack.pressed.connect(func() -> void:
+		blend_draft_pack = next_pack
+		_refresh_blend_draft()
+	)
+	row.add_child(pack)
+
 ## Show branding choices at the bench as soon as a branded jar is selected.
 func _add_blend_label_choices() -> void:
 	overlay_body.add_child(_catalog_label("Label color · shown on your jar"))
@@ -5131,6 +5166,10 @@ func _fill_simple_product() -> void:
 		blend_draft_name = value
 		blend_name_custom = not value.strip_edges().is_empty()
 		(jar.get_node("ProductName") as Label).text = _jar_name(value,blend_draft_pack == "branded")
+		if is_instance_valid(blend_footer):
+			var action := blend_footer.find_child("MakeNamedProduct",true,false) as Button
+			if is_instance_valid(action):
+				action.disabled = value.strip_edges().is_empty()
 	)
 	info.add_child(product_title)
 	var portions: Array[String] = []
@@ -5151,15 +5190,19 @@ func _fill_simple_product() -> void:
 		var value := _catalog_label("%s ~%d · %s%d vs raw" % ["Buyer" if buyer_match else "Sale",int(sale.net),"+" if gain >= 0 else "−",absi(gain)])
 		value.add_theme_color_override("font_color",Color("#365c38") if gain >= 0 else Color("#a54832"))
 		info.add_child(value)
-	# Keep the recipe summary and the action visible first. Players can open
-	# the ingredient controls to create their own mix at any time.
-	var edit_mix := _button("Done editing mix" if blend_mix_open else "Edit ingredients")
-	edit_mix.tooltip_text = "Change the amount of each crop in your product"
-	edit_mix.pressed.connect(func() -> void:
-		blend_mix_open = not blend_mix_open
-		_fill_blend_workshop()
-	)
-	overlay_body.add_child(edit_mix)
+	# On phones, the crop cards are the primary design controls. The jar
+	# and sale estimate stay pinned above them as ingredients change.
+	if portrait:
+		_add_portrait_blend_cards()
+		_add_inline_blend_finish()
+	else:
+		var edit_mix := _button("Done editing mix" if blend_mix_open else "Edit ingredients")
+		edit_mix.tooltip_text = "Change the amount of each crop in your product"
+		edit_mix.pressed.connect(func() -> void:
+			blend_mix_open = not blend_mix_open
+			_fill_blend_workshop()
+		)
+		overlay_body.add_child(edit_mix)
 	if blend_ideas_inline:
 		if _quick_blend_ideas().is_empty():
 			overlay_body.add_child(_catalog_label("Harvest two crates to unlock recipe ideas."))
@@ -5172,7 +5215,7 @@ func _fill_simple_product() -> void:
 			_fill_blend_workshop()
 		)
 		overlay_body.add_child(library)
-	if blend_mix_open:
+	if blend_mix_open and not portrait:
 		_add_blend_ingredients(true)
 	_add_blend_buyer_shortcut()
 	if _blend_draft_units() >= 2 and _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty():
@@ -5188,7 +5231,7 @@ func _fill_simple_product() -> void:
 			_scroll_to_blend_finish()
 	)
 	options.add_child(finish)
-	if blend_mix_open or blend_quick_finish_open:
+	if (blend_mix_open and not portrait) or blend_quick_finish_open:
 		var save := _button("Update recipe" if _saved_blend_index(blend_draft_name) >= 0 else "Save recipe")
 		save.disabled = blend_draft_name.strip_edges().is_empty() or product_quote.is_empty()
 		save.tooltip_text = "Keep this named mix in your recipe library. No crops or coins are spent."
@@ -5264,6 +5307,8 @@ func _fill_simple_product() -> void:
 		else:
 			blend_footer.add_child(_catalog_label("Ready in %ds" % int(quote.seconds)))
 		make.text = "Make %s · %d coins" % ["product" if blend_run_count == 1 else "%d batches" % blend_run_count,int(quote.fee)*blend_run_count]
+		make.name = "MakeNamedProduct"
+		make.disabled = blend_draft_name.strip_edges().is_empty()
 		make.pressed.connect(_make_blend)
 	blend_footer.add_child(make)
 
