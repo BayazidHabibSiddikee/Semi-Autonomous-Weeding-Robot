@@ -3816,6 +3816,9 @@ func _queue_level_notice(ranks: Array[int]) -> void:
 	else:
 		level_notice_detail.text = "New farmland is ready to preview." if land_ready else " · ".join(_level_unlocks(latest))
 	level_notice_action.text = _unlock_action_label(kind) if not kind.is_empty() else ("Find land" if land_ready else "Goals")
+	if not kind.is_empty() and level_notice_action.text == "Build":
+		var short_names := {"workshop":"workshop","irrigation":"irrigation","harvest":"harvester","silo":"silo","nursery":"nursery"}
+		level_notice_action.text = "Place %s" % str(short_names.get(kind,kind))
 	level_notice_action.icon = HUD_BUILD if not kind.is_empty() else null
 	level_notice_action.tooltip_text = "Open the next farm action"
 	level_notice_time = 20.0
@@ -3896,6 +3899,13 @@ func _open_level_unlocks() -> void:
 			row.add_child(details)
 			details.add_child(_catalog_label("%s · %d coins" % [str(spec.name),int(spec.cost)]))
 			details.add_child(_catalog_label(str(spec.effect)))
+			var preview := _button("Preview on farm")
+			_compact_button(preview)
+			preview.pressed.connect(func() -> void:
+				_close_workshop()
+				_preview_new_building(str(kind))
+			)
+			details.add_child(preview)
 		for unlock in _level_unlocks(rank):
 			overlay_body.add_child(_catalog_label("• " + unlock))
 	var latest: int = level_notice_ranks.back() if not level_notice_ranks.is_empty() else career.level()
@@ -19096,11 +19106,8 @@ func _preview_new_building(kind: String) -> void:
 		else:
 			_open_build_hub()
 		return
-	var point: Vector2 = career.available_yard_position(career.yard_center(slot),0)
-	if not career.yard_position_valid(point,0):
-		_open_build_hub()
-		return
-	_start_placement(kind,false,-1,slot,_starter_build_plan(kind),point,false,false)
+	# Use the same map preview and confirmation as the main Build dock.
+	_open_build_hub(false,kind)
 
 func _completed_yard_slots() -> Array[int]:
 	var slots: Array[int] = []
@@ -19288,6 +19295,26 @@ func _fill_level_path(full_path: bool = false) -> void:
 			progress.add_theme_stylebox_override("fill",_style(Color("#4b985b"),6))
 			overlay_body.add_child(progress)
 			overlay_body.add_child(_catalog_label("%d / %d crates sold" % [mini(career.sales,target),target]))
+			for kind in Career.BUILD_KINDS:
+				var spec: Dictionary = Career.BUILDINGS[kind]
+				if int(spec.level) != rank+1:
+					continue
+				var card := PanelContainer.new()
+				card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
+				overlay_body.add_child(card)
+				var row := HBoxContainer.new()
+				card.add_child(row)
+				var picture := TextureRect.new()
+				picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+				picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+				picture.custom_minimum_size = Vector2(76,60)
+				row.add_child(picture)
+				var info := VBoxContainer.new()
+				info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				row.add_child(info)
+				info.add_child(_catalog_label("Unlocks · %s" % str(spec.name)))
+				info.add_child(_catalog_label("%s · %d coins to build" % [str(spec.effect),int(spec.cost)]))
 			var project := career.next_level_project()
 			if not project.is_empty():
 				overlay_body.add_child(_catalog_label("Farm task · " + str(project.title)))
