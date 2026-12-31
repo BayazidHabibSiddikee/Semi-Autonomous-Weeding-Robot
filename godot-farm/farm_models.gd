@@ -108,6 +108,22 @@ static func _triangle(tool: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> 
 	tool.add_vertex(b)
 	tool.add_vertex(c)
 
+## Shade the folded midrib and the base of each leaf in vertex colors. The
+## canopy remains a single instanced mesh; no leaf textures or nodes are needed.
+static func _leaf_strip(tool: SurfaceTool, previous: Array, current: Array, start_t: float, end_t: float) -> void:
+	var root_floor := float(crop_palette.get("leaf_root_floor", 68))/100.0
+	var vein := float(crop_palette.get("leaf_vein_light", 12))/100.0
+	for corner: Vector2i in [Vector2i(0,0),Vector2i(1,0),Vector2i(1,1),
+			Vector2i(0,0),Vector2i(1,1),Vector2i(0,1),
+			Vector2i(0,1),Vector2i(1,1),Vector2i(1,2),
+			Vector2i(0,1),Vector2i(1,2),Vector2i(0,2)]:
+		var t := start_t if corner.x == 0 else end_t
+		var value := lerpf(root_floor, 1.0 - vein, smoothstep(0.0, 0.65, t))
+		if corner.y == 1:
+			value += vein * sin(t * PI)
+		tool.set_color(Color(value, value, value, 1.0))
+		tool.add_vertex(previous[corner.y] if corner.x == 0 else current[corner.y])
+
 ## Three bent, tapered pieces of crop residue, shared across all planted beds.
 static func mulch_mesh() -> ArrayMesh:
 	var tool := SurfaceTool.new()
@@ -330,12 +346,10 @@ static func crop_mesh(fruiting: bool) -> ArrayMesh:
 			var width := sin(t * PI) * 0.082 * (0.78 if j % 2 == 0 else 1.0)
 			var edge_l := center - side * width - Vector3.UP * width * 0.24
 			var edge_r := center + side * width - Vector3.UP * width * 0.24
-			_triangle(leaves, previous[0], edge_l, center)
-			_triangle(leaves, previous[0], center, previous[1])
-			_triangle(leaves, previous[1], center, edge_r)
-			_triangle(leaves, previous[1], edge_r, previous[2])
+			_leaf_strip(leaves, previous, [edge_l, center, edge_r], float(j-1)/6.0, t)
 			previous = [edge_l, center, edge_r]
 	if fruiting:
+		leaves.set_color(Color.WHITE)
 		# Five pointed sepals sit on each tomato. They share the leaf surface
 		# rather than adding nodes or draw calls for individual fruits.
 		for i in range(4):
@@ -394,10 +408,7 @@ static func bean_mesh(ripe: bool = true) -> ArrayMesh:
 				var width := 0.095*sin(t*PI)
 				var l := ridge-side*width-Vector3.UP*width*0.22
 				var r := ridge+side*width-Vector3.UP*width*0.22
-				_triangle(leaves,left,l,ridge)
-				_triangle(leaves,left,ridge,center)
-				_triangle(leaves,center,ridge,r)
-				_triangle(leaves,center,r,right)
+				_leaf_strip(leaves,[left,center,right],[l,ridge,r],float(step-1)/4.0,t)
 				left = l
 				center = ridge
 				right = r

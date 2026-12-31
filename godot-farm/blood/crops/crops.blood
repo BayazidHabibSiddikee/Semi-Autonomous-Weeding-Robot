@@ -5,6 +5,8 @@ pub fn fruit_roughness() -> u64 { 34 }
 pub fn shade_floor() -> u64 { 84 }
 pub fn red_floor() -> u64 { 92 }
 pub fn blue_floor() -> u64 { 87 }
+pub fn leaf_root_floor() -> u64 { 68 }
+pub fn leaf_vein_light() -> u64 { 12 }
 
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     let leaf = leaf_roughness()
@@ -12,5 +14,7 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     let shade = shade_floor()
     let red = red_floor()
     let blue = blue_floor()
-    std.sys.Stdio.write_out("{\"tomato_stem\":\"#637e3c\",\"tomato_leaf\":\"#416d35\",\"tomato_fruit\":\"#c8442a\",\"bean_stem\":\"#668043\",\"bean_leaf\":\"#487039\",\"bean_pod\":\"#99b84e\",\"rice_green\":\"#6f963e\",\"rice_ripe\":\"#86763a\",\"rice_grain\":\"#ad8b3d\",\"leaf_roughness\":$leaf,\"fruit_roughness\":$fruit,\"shade_floor\":$shade,\"red_floor\":$red,\"blue_floor\":$blue}\n")?
+    let root = leaf_root_floor()
+    let vein = leaf_vein_light()
+    std.sys.Stdio.write_out("{\"tomato_stem\":\"#637e3c\",\"tomato_leaf\":\"#416d35\",\"tomato_fruit\":\"#c8442a\",\"bean_stem\":\"#668043\",\"bean_leaf\":\"#487039\",\"bean_pod\":\"#99b84e\",\"rice_green\":\"#6f963e\",\"rice_ripe\":\"#86763a\",\"rice_grain\":\"#ad8b3d\",\"leaf_roughness\":$leaf,\"fruit_roughness\":$fruit,\"shade_floor\":$shade,\"red_floor\":$red,\"blue_floor\":$blue,\"leaf_root_floor\":$root,\"leaf_vein_light\":$vein}\n")?
 }

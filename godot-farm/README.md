@@ -287,6 +287,8 @@ Blood generates the soil, track and meadow appearance table, orchard and
 vegetation and crop material palettes, economy rules and crop motion profiles. Edit
 `blood/vegetation/vegetation.blood` to tune the root, blade and tip colors.
 Edit `blood/crops/crops.blood` for tomato, bean and rice pigments and finishes.
+Its `leaf_root_floor` and `leaf_vein_light` values control the shaded leaf
+bases and brighter midribs on the instanced tomato and bean meshes.
 Regenerate the data and rebuild the web pack after changing these presets.
 The same file supplies breeze displacement in millimetres for clear and rainy
 weather. A shared vertex shader bends grass tips while keeping roots fixed.
