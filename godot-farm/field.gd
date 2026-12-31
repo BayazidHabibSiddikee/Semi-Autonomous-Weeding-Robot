@@ -639,6 +639,8 @@ var yard_apron_rear := Node3D.new()
 var yard_markers_root: Node3D
 var yard_build_hint_slot := -1
 var placement_root := Node3D.new()
+var tray_site_guide: MultiMeshInstance3D
+var tray_site_guide_key := ""
 var placement_grid: Node3D
 var placement_marker: Node3D
 var placement_route: MeshInstance3D
@@ -12802,6 +12804,7 @@ func _update_tray_build_preview(reveal: bool = false) -> void:
 	tray_preview_model.position = _yard_world(point)+Vector3.UP*0.025
 	tray_preview_model.rotation.y = float(plan.rotation)*PI/2.0
 	placement_root.add_child(tray_preview_model)
+	_update_tray_site_guide()
 	_update_tray_route(point,clear)
 	tray_preview_marker = Node3D.new()
 	tray_preview_model.add_child(tray_preview_marker)
@@ -12825,6 +12828,52 @@ func _update_tray_build_preview(reveal: bool = false) -> void:
 			var under: Variant = _ground_at(Vector2(size.x*0.5,size.y*(0.24 if tray_design_open else 0.32)))
 			if under is Vector3:
 				_move_farm_focus(_yard_world(point)-Vector3(under))
+
+## Mark clear building centers on the same half-unit grid used by placement.
+## One instanced mesh keeps the guide inexpensive on phones.
+func _update_tray_site_guide() -> void:
+	if not tray_can_place or not Career.BUILDINGS.has(tray_build_choice):
+		return
+	var occupied: Array = []
+	for building in career.buildings:
+		var slot := int(building.slot)
+		occupied.append([slot,career.building_position(slot),int(building.rotation),int(building.level),str(building.kind)])
+	var key := str(tray_build_choice,":",tray_rotation,":",career.open_build_slots(),":",occupied,":",career.yard_decor)
+	if is_instance_valid(tray_site_guide) and key == tray_site_guide_key:
+		tray_site_guide.show()
+		return
+	if not is_instance_valid(tray_site_guide):
+		tray_site_guide = MultiMeshInstance3D.new()
+		tray_site_guide.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		placement_root.add_child(tray_site_guide)
+	tray_site_guide_key = key
+	var points: Array[Vector2] = []
+	var colors: Array[Color] = []
+	for x in range(23):
+		for z in range(13):
+			var point := Vector2(-5.5+float(x)*0.5,-5.25-float(z)*0.5)
+			if not career.yard_position_valid(point,tray_rotation):
+				continue
+			points.append(point)
+			var linked := career.yard_link_neighbor(tray_build_choice,point) >= 0
+			colors.append(Color(0.96,0.74,0.27,0.85) if linked else Color(0.55,0.83,0.35,0.65))
+	var mesh := PlaneMesh.new()
+	mesh.size = Vector2(0.15,0.15)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.vertex_color_use_as_albedo = true
+	mesh.material = mat
+	var instances := MultiMesh.new()
+	instances.transform_format = MultiMesh.TRANSFORM_3D
+	instances.use_colors = true
+	instances.mesh = mesh
+	instances.instance_count = points.size()
+	for i in range(points.size()):
+		instances.set_instance_transform(i,Transform3D(Basis.IDENTITY,_yard_world(points[i])+Vector3.UP*0.045))
+		instances.set_instance_color(i,colors[i])
+	tray_site_guide.multimesh = instances
+	tray_site_guide.show()
 
 ## Match the placement collision rectangle in the model's local coordinates.
 func _add_tray_footprint(clear: bool) -> void:
@@ -12959,6 +13008,8 @@ func _fill_tray_project_receipt(content: Container, slot: int) -> void:
 		actions.add_child(undo)
 
 func _clear_tray_build_preview() -> void:
+	if is_instance_valid(tray_site_guide):
+		tray_site_guide.hide()
 	tray_fitting_rotors.clear()
 	if is_instance_valid(tray_preview_route):
 		tray_preview_route.hide()
@@ -13871,9 +13922,15 @@ func _fill_quick_build_card(content: Container) -> void:
 	effect.add_theme_font_size_override("font_size",15)
 	copy.add_child(effect)
 	var site := _tray_build_site(kind)
-	var hint_text := "Tap the yard or drag the preview to move it"
+	var partner := career.yard_link_partner(kind)
+	var linked_option := not partner.is_empty() and career.building_level(partner) > 0
+	var hint_text := "Green: clear spot · Gold: near partner" if linked_option else "Green dots: clear spots · Tap to move"
+	if not site.is_empty():
+		var route := _route_effect_text(kind,site.point)
+		if not route.is_empty():
+			hint_text = route
 	if site.is_empty():
-		hint_text = "Choose clear ground" if tray_preview_position is Vector2 else "No clear spot · Expand the yard"
+		hint_text = career.yard_position_issue(tray_preview_position,tray_rotation) if tray_preview_position is Vector2 else "No clear spot · Expand the yard"
 	var hint := _catalog_label(hint_text)
 	hint.add_theme_font_size_override("font_size",14)
 	hint.add_theme_color_override("font_color",Color("#a54832") if site.is_empty() else Color("#52664e"))
@@ -14123,6 +14180,10 @@ func _open_build_projects() -> void:
 func _close_build_tray() -> void:
 	tray_reviewing_project = false
 	_clear_tray_build_preview()
+	if is_instance_valid(tray_site_guide):
+		tray_site_guide.queue_free()
+	tray_site_guide = null
+	tray_site_guide_key = ""
 	tray_preview_position = null
 	tray_position_note = ""
 	tray_projects_button = null
