@@ -195,6 +195,7 @@ var wet_furrow: ArrayMesh
 var crop_small_meshes: Array[ArrayMesh] = []
 var crop_ripe_meshes: Array[ArrayMesh] = []
 var crop_maturing_meshes: Array[ArrayMesh] = []
+var crop_turning_meshes: Array[ArrayMesh] = []
 var hud := CanvasLayer.new()
 var plot_quick_button: Button
 var harvest_guide_label: Sprite3D
@@ -871,7 +872,23 @@ func _ready() -> void:
 		if crop == 2:
 			immature.surface_set_material(0,crop_small_meshes[crop].surface_get_material(0))
 		crop_maturing_meshes.append(immature)
-	for group in [seedling_meshes,crop_small_meshes,crop_ripe_meshes,crop_maturing_meshes]:
+		# A final color stage shows the crop ripening without extra instances
+		# or per-plant materials.
+		var turning := immature.duplicate() as ArrayMesh
+		var surface := turning.get_surface_count()-1
+		var green := immature.surface_get_material(surface) as StandardMaterial3D
+		var ripe := crop_ripe_meshes[crop].surface_get_material(surface) as StandardMaterial3D
+		var color := green.duplicate() as StandardMaterial3D
+		color.albedo_color = green.albedo_color.lerp(ripe.albedo_color,0.62)
+		color.roughness = lerpf(green.roughness,ripe.roughness,0.62)
+		turning.surface_set_material(surface,color)
+		if crop == 2:
+			var stem := (immature.surface_get_material(0) as StandardMaterial3D).duplicate() as StandardMaterial3D
+			var ripe_stem := crop_ripe_meshes[crop].surface_get_material(0) as StandardMaterial3D
+			stem.albedo_color = stem.albedo_color.lerp(ripe_stem.albedo_color,0.62)
+			turning.surface_set_material(0,stem)
+		crop_turning_meshes.append(turning)
+	for group in [seedling_meshes,crop_small_meshes,crop_ripe_meshes,crop_maturing_meshes,crop_turning_meshes]:
 		for mesh in group:
 			Models.enable_crop_tint(mesh)
 	add_child(plots_root)
@@ -2264,7 +2281,7 @@ func _draw_plots() -> void:
 				var instance := MultiMeshInstance3D.new()
 				instance.multimesh = multi
 				plots_root.add_child(instance)
-				crop_motion_entries.append({"mesh":multi,"rest":rest,"crop":crop,"position":at,"maturing":false,
+				crop_motion_entries.append({"mesh":multi,"rest":rest,"crop":crop,"position":at,"stage":0,
 					"watered":state == "watered","growth_days":int(career.crop_rule(crop).days),"growth_left":int(career.growth_left[i]),
 					"angle":0.0,"velocity":0.0})
 			if state == "watered":
@@ -7256,12 +7273,13 @@ func _update_crop_motion(delta: float) -> void:
 		var growth_scale := 1.0
 		var days := maxi(1,int(entry.growth_days))
 		var progress := clampf((days-int(entry.growth_left)+(career.day_elapsed/Career.LIVE_DAY_SECONDS if career.live_days else 0.0))/days,0.0,1.0)
-		var maturing := bool(entry.watered) and progress >= 0.5
+		var stage := (2 if progress >= 0.78 else (1 if progress >= 0.5 else 0)) if bool(entry.watered) else 0
 		var mesh: MultiMesh = entry.mesh
-		if maturing != bool(entry.maturing):
-			entry.maturing = maturing
-			mesh.mesh = crop_maturing_meshes[int(entry.crop)] if maturing else crop_small_meshes[int(entry.crop)]
-		if career.live_days and bool(entry.watered):
+		if stage != int(entry.stage):
+			entry.stage = stage
+			var crop := int(entry.crop)
+			mesh.mesh = crop_turning_meshes[crop] if stage == 2 else (crop_maturing_meshes[crop] if stage == 1 else crop_small_meshes[crop])
+		if bool(entry.watered):
 			growth_scale += 0.47*progress
 		var rest: Array = entry.rest
 		for i in range(rest.size()):
