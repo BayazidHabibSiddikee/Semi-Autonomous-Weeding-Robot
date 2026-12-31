@@ -13474,7 +13474,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	if is_instance_valid(build_tray_panel):
 		var base_height := (430 if portrait else (540 if tray_parts_open else 385)) if tray_design_open else (160 if tray_compact else (305 if portrait else 400))
 		if not tray_design_open and not tray_compact:
-			base_height = (455 if available.size() > 1 else 365) if portrait else 405
+			base_height = (475 if available.size() > 1 else 365) if portrait else 425
 			if is_instance_valid(tray_projects_button):
 				base_height += 44
 		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
@@ -14213,16 +14213,19 @@ func _add_tray_build_switcher(content: Container) -> void:
 	var strip := ScrollContainer.new()
 	strip.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	strip.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	strip.custom_minimum_size.y = 92
+	strip.custom_minimum_size.y = 108
 	content.add_child(strip)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation",6)
 	strip.add_child(row)
 	var names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo","nursery":"Nursery"}
+	var uses := {"workshop":"Products","irrigation":"Water plots","harvest":"Harvest crops","silo":"Sale bonus","nursery":"Seed savings"}
 	for kind in Career.BUILD_KINDS:
 		if career.level() < int(Career.BUILDINGS[kind].level):
 			continue
 		var selected_kind := str(kind) == tray_build_choice
+		var price := career.building_quote(str(kind),[])
+		var affordable := career.coins >= price
 		var tile := VBoxContainer.new()
 		tile.add_theme_constant_override("separation",2)
 		row.add_child(tile)
@@ -14234,11 +14237,16 @@ func _add_tray_build_switcher(content: Container) -> void:
 		picture.mouse_filter = Control.MOUSE_FILTER_STOP
 		picture.mouse_default_cursor_shape = Control.CURSOR_DRAG
 		picture.tooltip_text = "Tap to preview or drag onto the farm"
+		if not affordable:
+			picture.modulate = Color(0.75,0.75,0.75)
 		picture.gui_input.connect(_yard_picture_input.bind(str(kind),picture,content,true))
 		tile.add_child(picture)
-		var choice := _button(str(names[kind]))
+		var choice := _button("%s · %d\n%s" % [str(names[kind]),price,str(uses[kind])])
 		_compact_button(choice)
+		choice.add_theme_font_size_override("font_size",14)
 		choice.tooltip_text = str(Career.BUILDINGS[kind].effect)
+		if not affordable:
+			choice.tooltip_text += " · Need %d more coins" % (price-career.coins)
 		choice.accessibility_name = str(Career.BUILDINGS[kind].name)
 		if selected_kind:
 			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
