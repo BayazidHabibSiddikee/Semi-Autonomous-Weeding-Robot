@@ -70,7 +70,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
   const [page,setPage]=useState<Page>('make');
   const [step,setStep]=useState<Step>(starter?'edit':'choose');
   const [mixExpanded,setMixExpanded]=useState(false);
-  const [quickMixOpen,setQuickMixOpen]=useState(false);
+  const [quickPicksOpen,setQuickPicksOpen]=useState(false);
   const [customizing,setCustomizing]=useState(!!initialRecipe);
   const [name,setName]=useState(starter?.name ?? career.blend_name ?? 'Farm blend');
   const [nameEdited,setNameEdited]=useState(!!initialRecipe);
@@ -186,7 +186,29 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
           <p className="text-sm">{describe(mix,ft)}</p>
         </div>
       </div>
-      {quickPicks.length>0 && <fieldset className="grid gap-2">
+      <fieldset className="grid gap-2">
+        <legend className="mb-1 text-sm font-black">{ft('Ingredients')} · {mix.reduce((a,b)=>a+b,0)}/6</legend>
+        <div className="grid grid-cols-3 gap-2">{CROPS.map((crop,i)=><div key={crop}
+          className={'grid min-w-0 justify-items-center gap-1 rounded-xl border-2 p-1.5 '+
+            (mix[i]?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}>
+          <img src={cropArt[i]} alt="" className="h-12 w-12 object-contain"/>
+          <strong className="text-sm">{ft(crop)}</strong>
+          <span className="text-xs text-[#536444]">{stock[i]} {ft('available')}</span>
+          <div className="flex w-full items-center justify-between gap-1">
+            <button type="button" className={control+' min-w-0 flex-1 !px-1'} aria-label={ft('Remove')+' '+ft(crop)}
+              disabled={!mix[i]} onClick={()=>change(i,-1)}>−</button>
+            <span className="font-black" aria-live="polite">{mix[i]}</span>
+            <button type="button" className={control+' min-w-0 flex-1 !px-1'} aria-label={ft('Add')+' '+ft(crop)}
+              disabled={mix[i]>=Math.min(3,stock[i]) || mix.reduce((a,b)=>a+b,0)>=6}
+              onClick={()=>change(i,1)}>+</button>
+          </div>
+        </div>)}</div>
+      </fieldset>
+      {quickPicks.length>0 && <button type="button" className={control+' flex items-center justify-between text-left'}
+        aria-expanded={quickPicksOpen} aria-controls="product-suggestions" onClick={()=>setQuickPicksOpen(v=>!v)}>
+        {ft('Suggested products')} <span aria-hidden="true">{quickPicksOpen?'−':'＋'}</span>
+      </button>}
+      {quickPicksOpen && quickPicks.length>0 && <fieldset id="product-suggestions" className="grid gap-2">
         <legend className="mb-1 text-sm font-black">{ft('Choose a product')}</legend>
         <div className="grid grid-cols-3 gap-2">{quickPicks.map(pick=>{
           const selected=process===pick.process && pack==='standard' && mix.every((n,i)=>n===pick.mix[i]);
@@ -201,33 +223,18 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
           </button>;
         })}</div>
       </fieldset>}
-      <button type="button" className={control+' flex items-center justify-between text-left'}
-        aria-expanded={quickMixOpen} aria-controls="quick-product-ingredients"
-        onClick={()=>setQuickMixOpen(v=>!v)}>
-        {ft('Adjust ingredients')} <span aria-hidden="true">{quickMixOpen?'−':'＋'}</span>
-      </button>
-      {quickMixOpen && <fieldset id="quick-product-ingredients" className="grid gap-2">
-        <legend className="text-sm font-black">{ft('Ingredients')} · {mix.reduce((a,b)=>a+b,0)}/6</legend>
-        {CROPS.map((crop,i)=><div key={crop} className="flex items-center gap-2 rounded-xl bg-[#e0e8c8] p-2">
-          <img src={cropArt[i]} alt="" className="h-11 w-11 shrink-0 object-contain"/>
-          <div className="min-w-0 flex-1"><strong className="block text-sm">{ft(crop)}</strong>
-            <span className="text-xs">{stock[i]} {ft('available')}</span></div>
-          <button type="button" className={control+' min-w-11'} aria-label={ft('Remove')+' '+ft(crop)}
-            disabled={!mix[i]} onClick={()=>change(i,-1)}>−</button>
-          <span className="font-black" aria-live="polite">{mix[i]}</span>
-          <button type="button" className={control+' min-w-11'} aria-label={ft('Add')+' '+ft(crop)}
-            disabled={mix[i]>=Math.min(3,stock[i]) || mix.reduce((a,b)=>a+b,0)>=6}
-            onClick={()=>change(i,1)}>+</button>
-        </div>)}
-      </fieldset>}
       {quote && <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#e0e8c8] p-3">
         <div><p className="text-xs">{ft('Processing fee')}</p><strong>{quote.fee} {ft('coins')}</strong></div>
         <div><p className="text-xs">{ft('Sale payout per batch')}</p><strong>{quote.net} {ft('coins')}</strong></div>
-        <p className="col-span-2 text-xs">{ft('Production time')} · {blendBatchSeconds(career,quote.units,process)}s</p>
+        {quote.extraValue!==null && <p className="col-span-2 text-sm font-bold">
+          {ft('Compared with selling crops')} · {quote.extraValue>0?'+':''}{quote.extraValue} {ft('coins')}
+        </p>}
+        <p className="col-span-2 text-xs">{ft(process==='dried'?'Milled':'Fresh blend')} · {ft('Production time')} · {blendBatchSeconds(career,quote.units,process)}s</p>
       </div>}
       <button type="button" className={primary} disabled={disabled || !quote?.available || career.coins<(quote?.fee??0) || full || !name.trim()}
         onClick={()=>{setCount(1);queue(true);}}>{ft('Start production')}{quote && <> · {quote.fee} {ft('coins')}</>}</button>
-      {!quote?.available && <p className="text-sm">{ft('Harvest more unreserved crops for this mix.')}</p>}
+      {!quote ? <p className="text-sm" role="status">{ft('Add at least 2 crates to make a product.')}</p>:
+        !quote.available && <p className="text-sm" role="status">{ft('Harvest more unreserved crops for this mix.')}</p>}
       {quote && career.coins<quote.fee && <p className="text-sm">{ft('Not enough coins for processing.')}</p>}
       {full && <p className="text-sm">{ft('Collect a production order first.')}</p>}
       <button type="button" className={control} onClick={()=>{setCustomizing(true);setMixExpanded(false);}}>
