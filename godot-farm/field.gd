@@ -12010,17 +12010,29 @@ func _place_tray_preview(kind: String, content: Container) -> void:
 	tray_last_project_slot = int(site.slot)
 	career.save_game()
 	tray_preview_position = null
-	tray_reviewing_project = true
-	tray_can_place = false
+	# Keep the same design in hand while another affordable site is available.
+	# The next ghost is only a preview; each placement still needs a tap.
+	var next_slot := _first_free_build_slot()
+	var next_point := career.available_yard_position(point+Vector2(2.5,0),int(plan.rotation))
+	var repeat := next_slot >= 0 and career.coins >= career.building_quote(kind,plan.modules) and career.yard_position_valid(next_point,int(plan.rotation))
+	tray_reviewing_project = not repeat
+	tray_can_place = repeat
+	if repeat:
+		tray_preview_position = next_point
+		tray_position_note = "Placed · Choose the next spot."
 	if is_instance_valid(tray_fold_button):
-		tray_fold_button.text = "View"
-	tray_compact = false
+		tray_fold_button.text = "Map" if repeat else "View"
+	if not repeat:
+		tray_compact = false
 	tray_design_open = false
 	tray_look_open = false
 	_clear_tray_build_preview()
 	_clear_yard_selection()
 	_refresh(note)
-	_reveal_farm_area(_yard_world(point),career.yard_half_size(int(plan.rotation)),2.0)
+	if repeat:
+		_update_tray_build_preview(true)
+	else:
+		_reveal_farm_area(_yard_world(point),career.yard_half_size(int(plan.rotation)),2.0)
 	if is_instance_valid(content):
 		_fill_mobile_build_choices(content)
 
@@ -12229,6 +12241,15 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		var status := _catalog_label("Started · " + str(Career.BUILDINGS[kind].name))
 		status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		started.add_child(status)
+		var view := _button("View")
+		_compact_button(view)
+		view.tooltip_text = "Inspect the building just placed"
+		view.pressed.connect(func() -> void:
+			var slot := tray_last_project_slot
+			_close_build_tray()
+			_select_building(slot,true)
+		)
+		started.add_child(view)
 		var refund := int(career.buildings[last_index].get("project_paid",0))
 		var undo := _button("Undo · +%d" % refund)
 		_compact_button(undo)
