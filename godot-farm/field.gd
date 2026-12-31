@@ -13137,11 +13137,9 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	if is_instance_valid(build_tray_panel):
 		var base_height := (430 if portrait else (540 if tray_parts_open else 385)) if tray_design_open else (160 if tray_compact else (305 if portrait else 400))
 		if not tray_design_open and not tray_compact:
-			base_height = 310 if portrait else 300
-		if portrait and not tray_design_open and not tray_compact:
-			base_height += 42
-		if career.level() >= 3 and not tray_design_open and not tray_compact:
-			base_height += 60
+			base_height = 300 if portrait else 260
+			if is_instance_valid(tray_projects_button):
+				base_height += 44
 		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
 	if not tray_build_choice in available:
 		tray_build_choice = available[0]
@@ -13723,8 +13721,6 @@ func _fill_quick_build_card(content: Container) -> void:
 	var kind := tray_build_choice
 	var spec: Dictionary = Career.BUILDINGS[kind]
 	var plan := _tray_selected_plan(kind)
-	if career.level() >= 3:
-		_add_tray_build_switcher(content)
 	var card := HBoxContainer.new()
 	card.add_theme_constant_override("separation",10)
 	content.add_child(card)
@@ -13745,32 +13741,10 @@ func _fill_quick_build_card(content: Container) -> void:
 	effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	effect.add_theme_font_size_override("font_size",15)
 	copy.add_child(effect)
-	# Fit the building where it is previewed, including on touch screens.
-	# Each choice updates the model and quote without starting construction.
-	var fittings := HBoxContainer.new()
-	fittings.add_theme_constant_override("separation",5)
-	content.add_child(fittings)
-	for key in Career.BUILD_MODULES[kind]:
-		var fitting := str(key)
-		var part: Dictionary = Career.BUILD_MODULES[kind][fitting]
-		var fitted := fitting in tray_fittings
-		var choice := _button("%s %s" % ["✓" if fitted else "+",str(part.name)])
-		_compact_button(choice)
-		_fitting_icon(choice,fitting)
-		choice.add_theme_constant_override("icon_max_width",24)
-		choice.add_theme_font_size_override("font_size",14)
-		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		choice.tooltip_text = "%s · +%d coins" % [str(part.effect),int(part.cost)]
-		choice.accessibility_name = "%s %s · %d coins" % ["Remove" if fitted else "Fit",str(part.name),int(part.cost)]
-		choice.disabled = not fitted and tray_fittings.size() >= career.build_module_limit(kind)
-		if fitted:
-			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
-		choice.pressed.connect(_toggle_tray_fitting.bind(kind,fitting,content))
-		fittings.add_child(choice)
 	var site := _tray_build_site(kind)
-	var hint_text := "Tap the yard to move the preview"
+	var hint_text := "Tap the yard or drag the preview to move it"
 	if site.is_empty():
-		hint_text = "Tap clear ground" if tray_preview_position is Vector2 else "No clear spot · Expand the yard"
+		hint_text = "Choose clear ground" if tray_preview_position is Vector2 else "No clear spot · Expand the yard"
 	var hint := _catalog_label(hint_text)
 	hint.add_theme_font_size_override("font_size",14)
 	hint.add_theme_color_override("font_color",Color("#a54832") if site.is_empty() else Color("#52664e"))
@@ -13813,6 +13787,13 @@ func _add_tray_actions(content: Container, kind: String, cost: int, simple: bool
 	actions.add_child(place)
 	if simple and tray_design_open:
 		return
+	if simple:
+		# Positioning and editing are optional. Keep the purchase button
+		# full width and put these tools on their own row.
+		if tray_compact:
+			return
+		actions = HBoxContainer.new()
+		content.add_child(actions)
 	if tray_can_place and career.level() >= 2 and _first_free_build_slot() >= 0:
 		var spot := _button("Spot" if portrait else "Next spot")
 		spot.accessibility_name = "Next clear spot"
