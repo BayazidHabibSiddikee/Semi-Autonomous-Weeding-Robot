@@ -3894,7 +3894,7 @@ func _open_first_workshop() -> void:
 		return
 	if overview_active:
 		_toggle_farm_overview()
-	_open_build_hub(false,"workshop")
+	_open_build_hub(false,"workshop",true)
 
 func _open_more(all_tools: bool = false) -> void:
 	if plot_group_mode:
@@ -11536,10 +11536,10 @@ func _open_crop_creation() -> void:
 	if career.level() < int(Career.BUILDINGS.workshop.level):
 		_open_goals()
 		return
-	_open_build_hub(false,"workshop")
+	_open_first_workshop()
 
 ## The build tray keeps the farm visible and opens placement in one tap.
-func _open_build_hub(designs: bool = false, preferred_kind: String = "") -> void:
+func _open_build_hub(designs: bool = false, preferred_kind: String = "", design_first: bool = false) -> void:
 	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay) or is_instance_valid(build_tray):
 		return
 	tray_build_choice = ""
@@ -11557,7 +11557,7 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "") -> void
 	tray_preview_position = null
 	tray_position_note = ""
 	tray_look_open = false
-	tray_design_open = false
+	tray_design_open = design_first and not designs
 	tray_parts_open = false
 	tray_last_project_slot = -1
 	tray_reviewing_project = false
@@ -12541,9 +12541,12 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 func _fill_touch_build_design(content: Container, focus_fitting: String) -> void:
 	var kind := tray_build_choice
 	var plan := _tray_selected_plan(kind)
-	var heading := _catalog_label(tray_build_name if not tray_build_name.is_empty() else str(Career.BUILDINGS[kind].name))
+	var first_workshop := kind == "workshop" and career._building_at("workshop") < 0
+	var heading := _catalog_label("Design your workshop" if first_workshop else (tray_build_name if not tray_build_name.is_empty() else str(Career.BUILDINGS[kind].name)))
 	heading.add_theme_font_size_override("font_size",22)
 	content.add_child(heading)
+	if first_workshop:
+		content.add_child(_catalog_label("Choose a mixer for faster batches, a packing bench for cheaper branded jars, or solar to reduce upkeep."))
 	_add_tray_actions(content,kind,career.building_quote(kind,plan.modules))
 	if tray_parts_open:
 		var mode := _button("Simple design")
@@ -12782,7 +12785,7 @@ func _add_tray_actions(content: Container, kind: String, cost: int) -> void:
 	# Give the player a useful next action when placement is blocked.
 	var site := _tray_build_site(kind)
 	var blocker := ""
-	var place_text := "Build · %d coins" % cost
+	var place_text := ("Build workshop · %d coins" if kind == "workshop" and career._building_at("workshop") < 0 else "Build · %d coins") % cost
 	if site.is_empty():
 		if tray_preview_position is Vector2:
 			blocker = "auto"
@@ -17998,7 +18001,11 @@ func _go_to_farm_goal(action_id: String) -> void:
 		_upgrade_selected_building()
 		return
 	if action_id.begins_with("place:"):
-		_preview_new_building(action_id.trim_prefix("place:"))
+		var kind := action_id.trim_prefix("place:")
+		if Career.BUILDINGS.has(kind) and _first_free_build_slot() >= 0:
+			_open_build_hub(false,kind,true)
+		else:
+			_preview_new_building(kind)
 		return
 	if action_id.begins_with("project:"):
 		_open_project_detail(action_id.trim_prefix("project:").to_int())
