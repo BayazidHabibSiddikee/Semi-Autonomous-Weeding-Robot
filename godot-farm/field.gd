@@ -9081,7 +9081,7 @@ func _update_farm_home() -> void:
 	if work > 0:
 		if int(shift.harvest) > 0:
 			farm_home_action = "harvest"
-			action.text = "Harvest %d plots" % int(shift.harvest)
+			action.text = "Harvest %d %s" % [int(shift.harvest),"plot" if int(shift.harvest) == 1 else "plots"]
 			var ripe_indices: Array[int] = []
 			for index in range(career.plots.size()):
 				if career.plots[index] == "ripe":
@@ -9091,10 +9091,10 @@ func _update_farm_home() -> void:
 				action.text += " · replant %d coins" % replant_cost
 		elif int(shift.water) > 0:
 			farm_home_action = "water"
-			action.text = "Water %d plots" % int(shift.water)
+			action.text = "Water %d %s" % [int(shift.water),"plot" if int(shift.water) == 1 else "plots"]
 		else:
 			farm_home_action = "plant"
-			action.text = "Plant %d plots · %d coins" % [shift.seeds.size(),int(shift.plant_cost)]
+			action.text = "Plant %d %s · %d coins" % [shift.seeds.size(),"plot" if shift.seeds.size() == 1 else "plots",int(shift.plant_cost)]
 		var tasks: Array[String] = []
 		if int(shift.harvest) > 0:
 			tasks.append("Harvest %d" % int(shift.harvest))
@@ -9106,9 +9106,12 @@ func _update_farm_home() -> void:
 		_offer_home_goal(rank,needs_workshop)
 		var kinds := int(int(shift.harvest) > 0)+int(int(shift.water) > 0)+int(not shift.seeds.is_empty())
 		if kinds > 1:
-			farm_home_action = "tend"
-			action.text = "Tend farm · %d coins" % int(shift.cost) if int(shift.cost) > 0 else "Tend farm"
-			action.tooltip_text = "Harvest %d, water %d, plant %d · %d seed coins" % [shift.harvest,shift.water,shift.seeds.size(),shift.cost]
+			# The main action names the next job. Players can still opt into
+			# the whole shift, with its seed cost visible before spending.
+			single_plot_button.text = "Tend all · %d coins" % int(shift.cost) if int(shift.cost) > 0 else "Tend all"
+			single_plot_button.tooltip_text = "Harvest %d, water %d, plant %d · %d seed coins" % [shift.harvest,shift.water,shift.seeds.size(),shift.cost]
+			single_plot_button.disabled = false
+			single_plot_button.show()
 	elif career.can_level_up():
 		farm_home_action = "level"
 		action.text = "Level up · Lv %d" % (rank+1)
