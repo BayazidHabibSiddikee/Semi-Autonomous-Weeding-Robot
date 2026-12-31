@@ -763,6 +763,7 @@ var project_detail_bar: ProgressBar
 var project_detail_rush: Button
 var project_detail_help: Button
 var project_cancel_confirm := false
+var project_tools_open := false
 var level_notice: PanelContainer
 var level_notice_label: Button
 var level_notice_detail: Label
@@ -7445,6 +7446,7 @@ func _open_project_detail(slot: int) -> void:
 		return
 	project_detail_slot = slot
 	project_cancel_confirm = false
+	project_tools_open = false
 	_fill_project_detail()
 
 func _fill_project_detail() -> void:
@@ -7453,6 +7455,8 @@ func _fill_project_detail() -> void:
 	_clear(overlay_body)
 	project_detail_rush = null
 	project_detail_help = null
+	project_detail_bar = null
+	project_detail_label = null
 	var index := career.slot_building(project_detail_slot)
 	if index < 0:
 		overlay_body.add_child(_catalog_label("This project is no longer available."))
@@ -7461,8 +7465,21 @@ func _fill_project_detail() -> void:
 	var kind := str(building.kind)
 	var pending := int(building.get("days_left",0)) > 0
 	var target := int(building.get("pending_level",0)) if pending else int(building.level)
-	overlay_body.add_child(_catalog_label("%s · Level %d" % [Career.BUILDINGS[kind].name,target]))
-	overlay_body.add_child(_catalog_label(career.building_effect(kind,target)))
+	var summary := HBoxContainer.new()
+	summary.add_theme_constant_override("separation",10)
+	overlay_body.add_child(summary)
+	var picture := TextureRect.new()
+	picture.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	picture.custom_minimum_size = Vector2(72,58)
+	picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	summary.add_child(picture)
+	var description := VBoxContainer.new()
+	description.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	summary.add_child(description)
+	description.add_child(_catalog_label("%s · Level %d" % [Career.BUILDINGS[kind].name,target]))
+	description.add_child(_catalog_label(career.building_effect(kind,target)))
 	if not pending:
 		overlay_body.add_child(_catalog_label("Construction complete."))
 		var view := _button("Make products" if kind == "workshop" else "View building")
@@ -7492,17 +7509,25 @@ func _fill_project_detail() -> void:
 		project_detail_help.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		project_detail_help.pressed.connect(func() -> void: _help_project_at(project_detail_slot))
 		overlay_body.add_child(project_detail_help)
-	var wait := _button("Back to farm")
-	wait.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	wait.pressed.connect(_close_workshop)
-	overlay_body.add_child(wait)
-	var locate := _button("Find on farm")
+	var locate := _button("View on farm")
+	if help_seconds == 0:
+		locate.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	locate.pressed.connect(func() -> void:
 		var slot := project_detail_slot
 		_close_workshop()
 		_select_building(slot,true)
 	)
 	overlay_body.add_child(locate)
+	var tools := _button("Hide project options" if project_tools_open else "Project options")
+	tools.pressed.connect(func() -> void:
+		project_tools_open = not project_tools_open
+		project_cancel_confirm = false
+		_fill_project_detail()
+	)
+	overlay_body.add_child(tools)
+	if not project_tools_open:
+		_update_project_detail()
+		return
 	var move_site := _button("Move site · free")
 	var site_slot := project_detail_slot
 	move_site.tooltip_text = "Move this project without losing its progress or paying again."
@@ -7574,7 +7599,7 @@ func _update_project_detail() -> void:
 		return
 	var building: Dictionary = career.buildings[index]
 	if int(building.get("days_left",0)) == 0:
-		if is_instance_valid(project_detail_rush):
+		if is_instance_valid(project_detail_bar):
 			_fill_project_detail()
 		return
 	if is_instance_valid(project_detail_label) and is_instance_valid(project_detail_bar):
