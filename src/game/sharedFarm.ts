@@ -419,7 +419,7 @@ export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand' | 'cro
   { type: 'deploy' | 'recall'; id: number } | { type: 'roverWork'; id: number; work: FarmWork; indices?:number[] } |
   { type: 'blendMake' | 'blendQueue'; name: string; mix: number[]; count?:number; pack?:BlendPack; label?:BlendLabel; process?:BlendProcess; sellNow?:boolean } |
   { type:'blendCollect'; index:number; sellNow?:boolean; toBuyer?:boolean } |
-  { type: 'blendRecipe'; name: string; mix: number[]; pack?:BlendPack; label?:BlendLabel; process?:BlendProcess } | { type:'blendSellAll' } |
+  { type: 'blendRecipe'; name: string; mix: number[]; pack?:BlendPack; label?:BlendLabel; process?:BlendProcess; previousName?:string } | { type:'blendSellAll' } |
   { type: 'blendSell' | 'blendDelete' | 'blendDeliver'; index: number } |
   { type: 'day' | 'sell' | 'level' | 'recover' } | { type: 'crop'; crop: number; index?: number } |
   { type: 'region'; region: string } |
@@ -749,7 +749,13 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       const label=pack==='branded'?cleanBlendLabel(action.label):'forest';
       if (!quote || !name) return fail('Name the product and use two crops, or mill one crop, with two to six crates.');
       if (action.type==='blendRecipe') {
-        const recipes=c.blend_recipes ?? [], index=recipes.findIndex(r=>r.name.toLowerCase()===name.toLowerCase());
+        const recipes=c.blend_recipes ?? [];
+        const namedIndex=recipes.findIndex(r=>r.name.toLowerCase()===name.toLowerCase());
+        const index=action.previousName===undefined?namedIndex:
+          recipes.findIndex(r=>r.name.toLowerCase()===action.previousName!.trim().toLowerCase());
+        if(action.previousName!==undefined && index<0) return fail('Saved recipe not found.');
+        if(action.previousName!==undefined && namedIndex>=0 && namedIndex!==index)
+          return fail('Another saved recipe already uses this name.');
         if (index<0 && recipes.length>=8) return fail('Recipe library is full. Remove a recipe first.');
         const recipe={name,mix:[...action.mix],pack,label,process} satisfies BlendRecipe;
         if (index<0) recipes.push(recipe); else recipes[index]=recipe;

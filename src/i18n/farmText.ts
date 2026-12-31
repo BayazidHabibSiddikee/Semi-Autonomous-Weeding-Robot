@@ -41,6 +41,8 @@ const roverBn:Record<string,string>={
   'Fitting preview':'যন্ত্রাংশের প্রিভিউ','Changes apply to this building.':'পরিবর্তন এই ভবনেই প্রযোজ্য হবে।',
   'Apply changes':'পরিবর্তন প্রয়োগ করুন','Refund':'ফেরত',
   'Your product':'আপনার পণ্য','Choose a product':'পণ্য বেছে নিন',
+  'Save changes':'পরিবর্তন সংরক্ষণ করুন',
+  'Another saved recipe already uses this name.':'অন্য একটি সংরক্ষিত রেসিপিতে এই নামটি আছে।',
   'Customize product':'পণ্য সাজান','Name, mix and packaging':'নাম, মিশ্রণ ও মোড়ক',
   'Design history':'নকশার ইতিহাস','Undo design':'নকশার পরিবর্তন ফেরান','Redo design':'পরিবর্তন আবার করুন',
   'Farm region':'খামারের অঞ্চল','Region locks when you start farm work.':'খামারের কাজ শুরু হলে অঞ্চল স্থির হবে।','Change':'বদলান',

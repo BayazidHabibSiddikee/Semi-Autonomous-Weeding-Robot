@@ -73,7 +73,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
   const [quickPicksOpen,setQuickPicksOpen]=useState(false);
   const [quickIngredientsOpen,setQuickIngredientsOpen]=useState(false);
   const [quickPackagingOpen,setQuickPackagingOpen]=useState(false);
-  const [customizing,setCustomizing]=useState(!!initialRecipe);
+  const [customizing,setCustomizing]=useState(false);
   const [name,setName]=useState(starter?.name ?? career.blend_name ?? 'Farm blend');
   const [nameEdited,setNameEdited]=useState(!!initialRecipe);
   const [mix,setMix]=useState<number[]>(()=>starter?.mix ?? (career.blend_mix?.length===3 ? [...career.blend_mix] : [1,1,0]));
@@ -93,6 +93,18 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
   const namedRecipe=recipes.find(r=>r.name.toLowerCase()===name.trim().toLowerCase());
   const sameRecipe=!!namedRecipe && namedRecipe.pack===pack && (namedRecipe.process??'fresh')===process &&
     (pack!=='branded' || namedRecipe.label===label) && namedRecipe.mix.every((n,i)=>n===mix[i]);
+  const recipeChanged=!!initialRecipe && (name.trim()!==initialRecipe.name ||
+    pack!==(initialRecipe.pack??'standard') || process!==(initialRecipe.process??'fresh') ||
+    (pack==='branded' && label!==cleanBlendLabel(initialRecipe.label)) ||
+    mix.some((n,i)=>n!==initialRecipe.mix[i]));
+  const nameCollision=!!initialRecipe && !!namedRecipe &&
+    namedRecipe.name.toLowerCase()!==initialRecipe.name.toLowerCase();
+  function saveEditedRecipe() {
+    if(!initialRecipe || !quote || !name.trim() || nameCollision) return;
+    if(onAction({type:'blendRecipe',name,mix,pack,label,process,previousName:initialRecipe.name})) {
+      setNotice(ft('Recipe saved.'));onDone?.();
+    }
+  }
   const stock=CROPS.map((_,i)=>blendAvailable(career,i));
   const capacity=quote?Math.max(0,Math.min(12,Math.floor(career.coins/quote.fee),
     Math.floor(career.crates/quote.units),...mix.map((n,i)=>n?Math.floor(stock[i]/n):12))):0;
@@ -197,7 +209,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
     </section>;
   }
   // Start with a playable order. The detailed editor remains one tap away.
-  if(quickStart && page==='make' && step==='edit' && !customizing && !initialRecipe) {
+  if(quickStart && page==='make' && step==='edit' && !customizing) {
     const full=(career.blend_jobs?.length??0)>=3;
     return <section className="grid gap-3 text-[#203829]" aria-label={ft('Make a product')}>
       <div className="flex items-center gap-3 rounded-2xl bg-[#dce8bc] p-3">
@@ -285,8 +297,12 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
         </p>}
         <p className="col-span-2 text-xs">{ft(process==='dried'?'Milled':'Fresh blend')} · {ft('Production time')} · {blendBatchSeconds(career,quote.units,process)}s</p>
       </div>}
-      <button type="button" className={primary} disabled={disabled || !quote?.available || career.coins<(quote?.fee??0) || full || !name.trim()}
-        onClick={()=>{setCount(1);queue(true);}}>{ft('Start production')}{quote && <> · {quote.fee} {ft('coins')}</>}</button>
+      {initialRecipe && recipeChanged ? <>
+        <button type="button" className={primary} disabled={disabled || !quote || !name.trim() || nameCollision}
+          onClick={saveEditedRecipe}>{ft('Save changes')}</button>
+        {nameCollision && <p role="status" className="text-sm">{ft('Another saved recipe already uses this name.')}</p>}
+      </> : <button type="button" className={primary} disabled={disabled || !quote?.available || career.coins<(quote?.fee??0) || full || !name.trim()}
+        onClick={()=>{setCount(1);queue(true);}}>{ft('Start production')}{quote && <> · {quote.fee} {ft('coins')}</>}</button>}
       {!quote ? <p className="text-sm" role="status">{ft('Add at least 2 crates to make a product.')}</p>:
         !quote.available && <p className="text-sm" role="status">{ft('Harvest more unreserved crops for this mix.')}</p>}
       {quote && career.coins<quote.fee && <p className="text-sm">{ft('Not enough coins for processing.')}</p>}
@@ -470,14 +486,14 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
           recipes.length>=8 ? ft('Recipe library is full. Remove a recipe to save this design.') :
           ft('Your named recipe will be saved when production starts.')}
       </p>}
-      <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">{ft('Save recipe separately')}</summary>
+      {!initialRecipe && <details className="rounded-xl bg-[#e0e8c8] p-3"><summary className="cursor-pointer font-bold">{ft('Save recipe separately')}</summary>
         <button className={control+' mt-2'} disabled={disabled || !quote || !name.trim()} onClick={()=>{
           if(onAction({type:'blendRecipe',name,mix,pack,label,process})) setNotice('Recipe saved.');
         }}>{ft(namedRecipe && !sameRecipe?'Replace saved recipe':'Save this mix')}</button>
-      </details>
-      {initialRecipe && <button type="button" className={control} disabled={disabled || !quote || !name.trim() || sameRecipe}
-        onClick={()=>{if(onAction({type:'blendRecipe',name,mix,pack,label,process})) setNotice(ft('Recipe saved.'));}}>
-        {ft(namedRecipe?'Update saved recipe':'Save as new recipe')}
+      </details>}
+      {initialRecipe && <button type="button" className={control} disabled={disabled || !quote || !name.trim() || !recipeChanged || nameCollision}
+        onClick={saveEditedRecipe}>
+        {ft('Save changes')}
       </button>}
       <button className={control} onClick={()=>setStep('choose')}>{ft('Choose another mix')}</button>
       <div className="sticky bottom-0 z-10 grid gap-1 rounded-xl border border-[#a9bd83] bg-[#f5f0dc] p-2 shadow-md">
