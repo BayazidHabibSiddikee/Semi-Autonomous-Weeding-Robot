@@ -5139,8 +5139,15 @@ func _fill_simple_product() -> void:
 		var value := _catalog_label("%s ~%d · %s%d vs raw" % ["Buyer" if buyer_match else "Sale",int(sale.net),"+" if gain >= 0 else "−",absi(gain)])
 		value.add_theme_color_override("font_color",Color("#365c38") if gain >= 0 else Color("#a54832"))
 		info.add_child(value)
-	# The bench is a live editor: change a portion directly and watch the
-	# jar and sale estimate update. Saved suggestions are in Recipes.
+	# Keep the recipe summary and the action visible first. Players can open
+	# the ingredient controls to create their own mix at any time.
+	var edit_mix := _button("Done editing mix" if blend_mix_open else "Edit ingredients")
+	edit_mix.tooltip_text = "Change the amount of each crop in your product"
+	edit_mix.pressed.connect(func() -> void:
+		blend_mix_open = not blend_mix_open
+		_fill_blend_workshop()
+	)
+	overlay_body.add_child(edit_mix)
 	if blend_ideas_inline:
 		if _quick_blend_ideas().is_empty():
 			overlay_body.add_child(_catalog_label("Harvest two crates to unlock recipe ideas."))
@@ -5153,10 +5160,9 @@ func _fill_simple_product() -> void:
 			_fill_blend_workshop()
 		)
 		overlay_body.add_child(library)
-	_add_blend_ingredients(true)
+	if blend_mix_open:
+		_add_blend_ingredients(true)
 	_add_blend_buyer_shortcut()
-	if not blend_quick_finish_open:
-		_add_simple_blend_packs()
 	if _blend_draft_units() >= 2 and _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty():
 		overlay_body.add_child(_catalog_label("Add a second crop type or open Finish & label to choose Mill / dry."))
 	var options := HBoxContainer.new()
@@ -5170,15 +5176,16 @@ func _fill_simple_product() -> void:
 			_scroll_to_blend_finish()
 	)
 	options.add_child(finish)
-	var save := _button("Update recipe" if _saved_blend_index(blend_draft_name) >= 0 else "Save recipe")
-	save.disabled = blend_draft_name.strip_edges().is_empty() or product_quote.is_empty()
-	save.tooltip_text = "Keep this named mix in your recipe library. No crops or coins are spent."
-	save.pressed.connect(_save_blend_design)
-	options.add_child(save)
-	product_title.text_changed.connect(func(value: String) -> void:
-		save.text = "Update recipe" if _saved_blend_index(value) >= 0 else "Save recipe"
-		save.disabled = value.strip_edges().is_empty() or product_quote.is_empty()
-	)
+	if blend_mix_open or blend_quick_finish_open:
+		var save := _button("Update recipe" if _saved_blend_index(blend_draft_name) >= 0 else "Save recipe")
+		save.disabled = blend_draft_name.strip_edges().is_empty() or product_quote.is_empty()
+		save.tooltip_text = "Keep this named mix in your recipe library. No crops or coins are spent."
+		save.pressed.connect(_save_blend_design)
+		options.add_child(save)
+		product_title.text_changed.connect(func(value: String) -> void:
+			save.text = "Update recipe" if _saved_blend_index(value) >= 0 else "Save recipe"
+			save.disabled = value.strip_edges().is_empty() or product_quote.is_empty()
+		)
 	if blend_quick_finish_open:
 		_add_quick_blend_finish()
 		var advanced := _button("More settings")
