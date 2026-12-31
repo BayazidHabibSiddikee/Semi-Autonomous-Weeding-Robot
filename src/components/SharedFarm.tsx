@@ -346,7 +346,8 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
   const [forecastOpen,setForecastOpen]=useState(false);
   const [viewportHeight,setViewportHeight]=useState(()=>window.innerHeight);
   const width=compact?440:620,height=compact?450:350;
-  const starterView=compact && career.plots.filter(p=>p!=='locked').length<=2 && career.buildings.length===0;
+  const starterFarm=career.plots.filter(p=>p!=='locked').length<=2 && career.buildings.length===0;
+  const starterView=compact && starterFarm;
   const homeZoom=starterView?1.35:compact && level(career)<=2?1.1:1;
   const homeView=()=>homeZoom>1 ? cameraAt(homeZoom,starterView?165:210,starterView?150:215,width,height) : homeCamera(width,height);
   const projectYard=(p:[number,number]):[number,number]=>{
@@ -659,6 +660,13 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
       <Tree x={329} y={314} scale={.75}/>
       <Wildflowers x={72} y={286}/><Wildflowers x={283} y={284} flip/>
       <Meadow x={116} y={304}/><Meadow x={252} y={313}/>
+    </g>}
+    {!compact && starterFarm && <g pointerEvents="none" aria-hidden="true">
+      <FarmCart x={181} y={115}/>
+      <Shrub x={91} y={136} scale={.8}/><Shrub x={505} y={112} scale={.85}/>
+      <Wildflowers x={101} y={209}/><Wildflowers x={406} y={222} flip/>
+      <Meadow x={204} y={253}/><Meadow x={463} y={248}/>
+      <Tree x={42} y={292} scale={.85}/><Tree x={578} y={294} scale={.9}/>
     </g>}
     {!placing && !brush && career.fleet_ids.map((id,index)=>{
       const x=(compact?106:162)+index*(compact?38:42), y=compact?123:101;
@@ -1320,6 +1328,14 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const finishedBuilding=finishedSlots.map(slot=>view.buildings.find(b=>b.slot===slot && b.level>0)).find(b=>!!b);
   function tapPlot(i:number) {
     setBuildPoint(null);
+    // During the guided harvest the highlighted plot performs the same action
+    // as the visible button, including the displayed seed cost.
+    if(guidePrimary && guideAction &&
+      (guideAction.type==='plant' || guideAction.type==='water' || guideAction.type==='harvest') &&
+      guideAction.index===i) {
+      if(!save.conflict && save.available) {setHint('');setNotice('');setManualPlot(false);act(guideAction);}
+      return;
+    }
     // Paid planting requires a second tap after selecting the plot. The
     // selected plot exposes its price, just as in the 3D farm.
     if(c.plots[i]==='empty' && selected===i && manualPlot && !save.conflict && save.available &&
@@ -2090,6 +2106,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </div>
           <div className="flex gap-1" aria-hidden="true">{Array.from({length:5},(_,i)=><span key={i}
             className={'h-1 flex-1 rounded-full '+(i<=guide?'bg-[#bd9340]':'bg-[#d2d8ba]')}/>)}</div>
+          {guidePlot>=0 && guideAction?.type!=='day' && <p className="text-xs text-[#536444]">
+            {ft('Tap the highlighted plot or use the button.')}
+          </p>}
         </div>}
         <div className="flex items-center gap-2">
           <h2 className="min-w-0 flex-1 text-base font-black leading-tight sm:text-xl">{collectProduct?readyProduct?.lot.name:ft(makeFirstProduct?'Make your first product':guidePrimary?guideTitle??'':marketAction?'Farm market':dispatch || batchWork || tendPrimary?'Farm work':`Plot ${selected+1} · ${nice(state)}`)}</h2>

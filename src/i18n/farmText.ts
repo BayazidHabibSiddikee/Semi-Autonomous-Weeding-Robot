@@ -2,6 +2,7 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Tap the highlighted plot or use the button.':'চিহ্নিত জমিতে চাপ দিন অথবা বোতাম ব্যবহার করুন।',
   'Shared service route · saves 1 upkeep coin per day':'যৌথ সেবা পথ · প্রতিদিন রক্ষণাবেক্ষণে ১ কয়েন সাশ্রয়',
   'Transfer route linked · saves 1 coin per processed crate':'পরিবহন পথ যুক্ত · প্রতি বাক্স প্রক্রিয়াকরণে ১ কয়েন সাশ্রয়',
   'No clear spot adds another route saving.':'অতিরিক্ত পথের সাশ্রয় দেয় এমন খালি জায়গা নেই।',
