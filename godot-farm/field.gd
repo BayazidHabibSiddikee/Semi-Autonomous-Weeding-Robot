@@ -270,6 +270,7 @@ var plot_seed_buttons: Array[Button] = []
 var plot_seed_inline_index := -1
 var building_manage_button: Button
 var layout_redo_button: Button
+var layout_library_button: Button
 var yard_palette: HBoxContainer
 var yard_palette_strip: HBoxContainer
 var yard_palette_prev: Button
@@ -3011,6 +3012,11 @@ func _create_hud() -> void:
 	layout_redo_button.pressed.connect(_redo_layout_move)
 	layout_redo_button.hide()
 	buttons.add_child(layout_redo_button)
+	layout_library_button = _button("Layouts")
+	layout_library_button.tooltip_text = "Save or place a group of buildings"
+	layout_library_button.pressed.connect(func() -> void: _open_yard_layouts())
+	layout_library_button.hide()
+	buttons.add_child(layout_library_button)
 	more_button = _button("Menu")
 	_compact_button(more_button)
 	more_button.pressed.connect(_hud_more_action)
@@ -8214,6 +8220,8 @@ func _update_hud_subject() -> void:
 
 func _update_hud(note: String = "") -> void:
 	plot_caption_dirty = true
+	if is_instance_valid(layout_library_button):
+		layout_library_button.hide()
 	if is_instance_valid(layout_redo_button):
 		layout_redo_button.hide()
 	message.autowrap_mode = TextServer.AUTOWRAP_OFF
@@ -8473,6 +8481,7 @@ func _update_hud(note: String = "") -> void:
 		building_manage_button.show()
 		layout_redo_button.disabled = layout_redo.is_empty()
 		layout_redo_button.show()
+		layout_library_button.show()
 		build_button.disabled = true
 		workshop.disabled = true
 		forecast_button.disabled = true
