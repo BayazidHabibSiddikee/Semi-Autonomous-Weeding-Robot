@@ -64,6 +64,8 @@ try {
   }
   const final=await getCareer();
   if(!final || final.rank_floor<3)throw Error(`Fresh farm stopped before level 3: ${JSON.stringify(final&&{rank_floor:final.rank_floor,sales:final.sales,coins:final.coins})}`);
+  const openPlots=(final.plots??[]).filter(plot=>plot!=='locked').length;
+  if(!actionLog.some(action=>action.startsWith('Expand')))throw Error('Fresh farm did not expand its field.');
   console.log(JSON.stringify({result:'passed',level:final.rank_floor,sales:final.sales,coins:final.coins,
-    expansions:final.yard_expansions??0,actions:actionLog.length,actionLog},null,2));
+    openPlots,actions:actionLog.length,actionLog},null,2));
 } finally {socket?.close();browser.kill();server.close();await delay(250);await rm(profile,{recursive:true,force:true}).catch(()=>{});}
