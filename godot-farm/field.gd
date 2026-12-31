@@ -3233,6 +3233,39 @@ func _end_layout_mode() -> void:
 	layout_history.clear()
 	_update_hud("Layout saved.")
 
+func _remember_layout_move(slot: int, kind: String, position: Vector2, rotation: int) -> void:
+	layout_history.append({"slot":slot,"kind":kind,"position":position,"rotation":rotation})
+	if layout_history.size() > LAYOUT_HISTORY_LIMIT:
+		layout_history.pop_front()
+
+## A tap rotates a building in Arrange; a drag moves it on release.
+func _rotate_layout_building(slot: int) -> void:
+	var index := career.slot_building(slot)
+	if index < 0:
+		return
+	var building: Dictionary = career.buildings[index]
+	var position := career.building_position(slot)
+	var rotation := int(building.rotation)
+	var next := (rotation+1)%4
+	if not career.yard_position_valid(position,next,slot):
+		_update_hud("No room to rotate here. Drag the building to make space.")
+		return
+	var note: String = career.place_building(str(building.kind),slot,next,true,slot,[],"",position)
+	if note == "Building moved.":
+		_remember_layout_move(slot,str(building.kind),position,rotation)
+		career.save_game()
+		_refresh("Building rotated.")
+	else:
+		_update_hud(note)
+
+func _finish_layout_drag() -> void:
+	if not layout_editing or not build_moving or not dragging_building or build_kind.is_empty():
+		return
+	if career.yard_position_valid(build_position,build_rotation,build_source_slot) and not build_confirm.disabled:
+		_confirm_placement(false)
+	else:
+		_end_placement("That spot is blocked. Building returned to its original position.")
+
 func _undo_layout_move() -> void:
 	if not layout_editing or layout_history.is_empty() or not build_kind.is_empty():
 		return
@@ -8225,7 +8258,7 @@ func _update_hud(note: String = "") -> void:
 		return
 	if layout_editing:
 		instruction.text = "Arrange farm"
-		message.text = "Drag a building to move it, or tap to rotate. Confirm to save."
+		message.text = "Drag to move · tap to rotate · Undo reverses changes."
 		action.text = "Done arranging"
 		action.disabled = false
 		seeds_button.hide()
@@ -10077,9 +10110,8 @@ func _select_world_point(point_in_view: Vector2) -> void:
 		return
 	if layout_editing and build_kind.is_empty():
 		var slot := _building_at_screen(point_in_view)
-		var index := career.slot_building(slot) if slot >= 0 else -1
-		if index >= 0:
-			_start_placement(str(career.buildings[index].kind),true,slot)
+		if slot >= 0:
+			_rotate_layout_building(slot)
 		return
 	var origin := camera.project_ray_origin(point_in_view)
 	var direction := camera.project_ray_normal(point_in_view)
@@ -17232,9 +17264,7 @@ func _confirm_placement(repeat: bool) -> void:
 		build_notice.text = note
 		return
 	if layout_editing and build_moving and note == "Building moved." and (old_position != build_position or old_rotation != build_rotation):
-		layout_history.append({"slot":build_source_slot,"kind":kind,"position":old_position,"rotation":old_rotation})
-		if layout_history.size() > LAYOUT_HISTORY_LIMIT:
-			layout_history.pop_front()
+		_remember_layout_move(build_source_slot,kind,old_position,old_rotation)
 	if not build_moving:
 		_feedback_burst(_yard_world(build_position),"build","Queued" if note.ends_with("added to construction queue.") else "Started")
 	career.save_game()
@@ -23436,6 +23466,7 @@ func _input(event: InputEvent) -> void:
 			if yard_drag_touch == touch.index:
 				_finish_yard_drag()
 			if preview_touch == touch.index:
+				_finish_layout_drag()
 				preview_touch = -1
 				dragging_building = false
 			if building_touch == touch.index:
@@ -23468,6 +23499,7 @@ func _input(event: InputEvent) -> void:
 func _clear_pointer() -> void:
 	if yard_drag_mouse:
 		_finish_yard_drag()
+	_finish_layout_drag()
 	dragging_preview = false
 	pointer_down = false
 	pointer_build_slot = -1
