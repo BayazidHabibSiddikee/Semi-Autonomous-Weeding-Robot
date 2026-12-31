@@ -12522,6 +12522,32 @@ func _building_setups(kind: String) -> Array:
 		setups.append({"name":"Full","parts":full})
 	return setups
 
+## Give each setup a compact picture of the actual fittings it contains.
+func _add_setup_icons(parent: Container, kind: String, parts: Array, choice: Button) -> void:
+	var icons := HBoxContainer.new()
+	icons.alignment = BoxContainer.ALIGNMENT_CENTER
+	icons.add_theme_constant_override("separation",2)
+	parent.add_child(icons)
+	if parts.is_empty():
+		var base := TextureRect.new()
+		base.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+		base.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		base.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		base.custom_minimum_size = Vector2(38,38)
+		_picture_selects(base,choice)
+		icons.add_child(base)
+	for module in parts:
+		if not FITTING_ICONS.has(module):
+			continue
+		var icon := TextureRect.new()
+		icon.texture = FITTING_ICONS[module]
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.custom_minimum_size = Vector2(28,38)
+		icon.tooltip_text = str(Career.BUILD_MODULES[kind][module].name)
+		_picture_selects(icon,choice)
+		icons.add_child(icon)
+
 ## Apply a configuration to the preview only; placement charges the final quote.
 func _apply_tray_setup(kind: String, parts: Array, content: Container) -> void:
 	if kind != tray_build_choice or not is_instance_valid(content) or not career.valid_build_modules(kind,parts):
@@ -13086,7 +13112,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		tray_library_button.text = "Plans" if portrait else "My designs"
 		tray_library_button.visible = not tray_compact
 	if is_instance_valid(build_tray_panel):
-		var base_height := (430 if portrait else (680 if tray_look_open else 590)) if tray_design_open else (160 if tray_compact else (305 if portrait else 400))
+		var base_height := (430 if portrait else (540 if tray_parts_open else 385)) if tray_design_open else (160 if tray_compact else (305 if portrait else 400))
 		if not tray_design_open and not tray_compact:
 			base_height = 310 if portrait else 300
 		if portrait and not tray_design_open and not tray_compact:
@@ -13096,7 +13122,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
 	if not tray_build_choice in available:
 		tray_build_choice = available[0]
-	if portrait and tray_design_open:
+	if tray_design_open:
 		_fill_touch_build_design(content,focus_fitting)
 		return
 	if tray_compact and not tray_design_open:
@@ -13405,8 +13431,8 @@ func _fill_touch_build_design(content: Container, focus_fitting: String) -> void
 	content.add_child(heading)
 	if first_workshop:
 		content.add_child(_catalog_label("Choose a mixer for faster batches, a packing bench for cheaper branded jars, or solar to reduce upkeep."))
-	_add_tray_actions(content,kind,career.building_quote(kind,plan.modules))
 	if tray_parts_open:
+		_add_tray_actions(content,kind,career.building_quote(kind,plan.modules),true)
 		var mode := _button("Simple design")
 		_compact_button(mode)
 		mode.pressed.connect(func() -> void:
@@ -13431,66 +13457,34 @@ func _fill_touch_build_design(content: Container, focus_fitting: String) -> void
 	prompt.add_theme_font_size_override("font_size",16)
 	content.add_child(prompt)
 	var presets := HBoxContainer.new()
-	presets.add_theme_constant_override("separation",4)
+	presets.add_theme_constant_override("separation",6)
 	content.add_child(presets)
 	for setup in _building_setups(kind):
 		var parts: Array = setup.parts
-		var price := career.building_quote(kind,parts)
-		var choice := _button("%s\n%d coins" % [str(setup.name),price])
-		_compact_button(choice)
-		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		if _same_build_fittings(tray_fittings,parts):
-			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
-		choice.pressed.connect(_apply_tray_setup.bind(kind,parts,content))
-		presets.add_child(choice)
-	# One tap fits or removes a part on the live farm preview. Keep mount
-	# arrangement in the optional editor.
-	var fittings := HBoxContainer.new()
-	fittings.add_theme_constant_override("separation",4)
-	content.add_child(fittings)
-	for fitting in Career.BUILD_MODULES[kind]:
-		var part: Dictionary = Career.BUILD_MODULES[kind][fitting]
 		var tile := VBoxContainer.new()
 		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tile.add_theme_constant_override("separation",1)
-		fittings.add_child(tile)
-		var fitted: bool = fitting in tray_fittings
-		var toggle := _button("✓" if fitted else "+")
-		_compact_button(toggle)
-		_fitting_icon(toggle,str(fitting))
-		toggle.add_theme_constant_override("icon_max_width",28)
-		toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		toggle.accessibility_name = "%s · %d coins" % [str(part.name),int(part.cost)]
-		toggle.tooltip_text = str(part.effect)
-		toggle.disabled = not fitted and tray_fittings.size() >= career.build_module_limit(kind)
-		if fitted:
-			toggle.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
-		toggle.pressed.connect(_toggle_tray_fitting.bind(kind,str(fitting),content))
-		tile.add_child(toggle)
-		if str(fitting) == focus_fitting and not Input.get_connected_joypads().is_empty():
-			toggle.grab_focus.call_deferred()
-		# Inspect the effect without changing the design, even when all mounts are full.
-		var caption := _button("%s\n+%d" % [str(part.name),int(part.cost)])
-		caption.add_theme_font_size_override("font_size",13)
-		caption.custom_minimum_size.y = 38
-		caption.tooltip_text = "Inspect %s" % str(part.name)
-		if fitting == tray_inspected_fitting:
-			caption.add_theme_stylebox_override("normal",_style(Color("#dce7c7"),8))
-		caption.pressed.connect(func() -> void:
-			tray_inspected_fitting = str(fitting)
-			_fill_mobile_build_choices.call_deferred(content)
-		)
-		tile.add_child(caption)
-	var inspected: Dictionary = Career.BUILD_MODULES[kind][tray_inspected_fitting]
-	var impact_text := "%s · %s\n%s" % [str(inspected.name),"Fitted" if tray_inspected_fitting in tray_fittings else "Available",str(inspected.effect)]
-	var impact := _catalog_label(impact_text)
+		tile.add_theme_constant_override("separation",2)
+		presets.add_child(tile)
+		var choice := _button("%s\n%d coins" % [str(setup.name),career.building_quote(kind,parts)])
+		_compact_button(choice)
+		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		choice.add_theme_font_size_override("font_size",15)
+		if _same_build_fittings(tray_fittings,parts):
+			choice.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+		choice.tooltip_text = career.building_design_impact(kind,parts)
+		choice.pressed.connect(_apply_tray_setup.bind(kind,parts,content))
+		_add_setup_icons(tile,kind,parts,choice)
+		tile.add_child(choice)
+	var impact := _catalog_label(career.building_design_impact(kind,tray_fittings))
 	impact.add_theme_font_size_override("font_size",15)
+	impact.add_theme_color_override("font_color",Color("#365c38"))
 	content.add_child(impact)
+	_add_tray_actions(content,kind,career.building_quote(kind,plan.modules),true)
 	var tools := HBoxContainer.new()
 	content.add_child(tools)
 	var look := _button("Name & look")
 	var save := _button("Save design")
-	var arrange := _button("Arrange parts")
+	var arrange := _button("Edit parts")
 	for button in [look,arrange,save]:
 		_compact_button(button)
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -13794,6 +13788,8 @@ func _add_tray_actions(content: Container, kind: String, cost: int, simple: bool
 	else:
 		place.pressed.connect(_recover_tray_placement.bind(blocker,content))
 	actions.add_child(place)
+	if simple and tray_design_open:
+		return
 	if tray_can_place and career.level() >= 2 and _first_free_build_slot() >= 0:
 		var spot := _button("Spot" if portrait else "Next spot")
 		spot.accessibility_name = "Next clear spot"
@@ -15425,27 +15421,66 @@ func _fill_build_editor(focus_text: String = "") -> void:
 	_clear(overlay_body)
 	overlay_body.add_child(_catalog_label("%s · Spot %d · Preview changes on the farm" % [Career.BUILDINGS[kind].name,custom_slot+1]))
 	var setups := HBoxContainer.new()
-	setups.add_theme_constant_override("separation",4)
+	setups.add_theme_constant_override("separation",8)
 	overlay_body.add_child(setups)
+	var preset_selected := false
 	for setup in _building_setups(kind):
 		var parts_for_setup: Array = setup.parts
 		var price: Dictionary = career.customization_quote(custom_slot,parts_for_setup,custom_paint)
 		var net := int(price.get("cost",0))-int(price.get("refund",0))
+		var selected_setup := _same_build_fittings(custom_modules,parts_for_setup)
+		preset_selected = preset_selected or selected_setup
+		var tile := PanelContainer.new()
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var tile_style := _style(Color("#d4e3b5") if selected_setup else Color("#e5e9d6"),12)
+		tile_style.content_margin_left = 4
+		tile_style.content_margin_right = 4
+		tile_style.content_margin_top = 4
+		tile_style.content_margin_bottom = 4
+		tile.add_theme_stylebox_override("panel",tile_style)
+		var tile_body := VBoxContainer.new()
+		tile_body.add_theme_constant_override("separation",3)
+		tile.add_child(tile_body)
+		setups.add_child(tile)
+		var icons := HBoxContainer.new()
+		icons.alignment = BoxContainer.ALIGNMENT_CENTER
+		icons.add_theme_constant_override("separation",3)
+		tile_body.add_child(icons)
 		var pick := _button("%s\n%s" % [str(setup.name),("%d coins" % net if net >= 0 else "%d refund" % -net)])
 		_compact_button(pick)
 		pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pick.add_theme_font_size_override("font_size",14)
-		if _same_build_fittings(custom_modules,parts_for_setup):
+		if selected_setup:
 			pick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+		if parts_for_setup.is_empty():
+			var basic := TextureRect.new()
+			basic.texture = load("res://assets/build-%s.png" % kind) as Texture2D
+			basic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			basic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			basic.custom_minimum_size = Vector2(38,38)
+			_picture_selects(basic,pick)
+			icons.add_child(basic)
+		for module in parts_for_setup:
+			if not FITTING_ICONS.has(module):
+				continue
+			var icon := TextureRect.new()
+			icon.texture = FITTING_ICONS[module]
+			icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			icon.custom_minimum_size = Vector2(32,38)
+			icon.tooltip_text = str(Career.BUILD_MODULES[kind][module].name)
+			_picture_selects(icon,pick)
+			icons.add_child(icon)
 		pick.pressed.connect(func() -> void:
 			custom_modules = parts_for_setup.duplicate()
 			_fill_build_editor()
 		)
-		setups.add_child(pick)
+		tile_body.add_child(pick)
 	var fitted_names: Array[String] = []
 	for module in custom_modules:
 		fitted_names.append(str(Career.BUILD_MODULES[kind][module].name))
-	overlay_body.add_child(_catalog_label("Fittings: " + (", ".join(fitted_names) if not fitted_names.is_empty() else "Basic")))
+	if not preset_selected:
+		overlay_body.add_child(_catalog_label("Custom fittings: " + (", ".join(fitted_names) if not fitted_names.is_empty() else "Basic")))
 	for module in custom_modules:
 		var effect := _catalog_label(str(Career.BUILD_MODULES[kind][module].effect))
 		effect.add_theme_font_size_override("font_size",14)
