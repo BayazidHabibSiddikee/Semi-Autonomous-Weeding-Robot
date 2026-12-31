@@ -108,14 +108,16 @@ export default function BuildingDesigner({kinds,coins,farmLevel,suggested,sugges
     <section className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
       <p className="text-xs text-[#536444]">{ft('Pick a design or choose individual parts below.')}</p>
       <div className="grid gap-3">
-        <BuildingPresets kind={draft.kind} parts={draft.modules} coins={coins} disabled={disabled}
+        <BuildingPresets kind={draft.kind} parts={draft.modules} coins={coins} disabled={disabled} compact
           onSelect={modules=>setDraft({...draft,modules})}/>
         <details><summary className="cursor-pointer text-sm font-bold">{ft('Choose individual parts')} · {draft.modules.length}/{buildPartLimit(draft.kind)}</summary>
         <div className="mt-2"><BuildingPartPicker kind={draft.kind} parts={draft.modules} disabled={disabled}
           onToggle={id=>setDraft(d=>d?{...d,modules:d.modules.includes(id)?d.modules.filter(m=>m!==id):[...d.modules,id]}:d)}/>
         </div></details>
-        <BuildingMounts kind={draft.kind} parts={draft.modules} disabled={disabled}
-          onChange={modules=>setDraft(d=>d?{...d,modules}:d)}/>
+        {draft.modules.length>1 && <details><summary className="cursor-pointer text-sm font-bold">{ft('Arrange fittings')}</summary>
+          <div className="mt-2"><BuildingMounts kind={draft.kind} parts={draft.modules} disabled={disabled}
+            onChange={modules=>setDraft(d=>d?{...d,modules}:d)}/></div>
+        </details>}
       </div>
     </section>
     {career && <div role="status" className="rounded-xl bg-[#dce8bc] p-3 text-sm">

@@ -71,6 +71,8 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
   const [step,setStep]=useState<Step>(starter?'edit':'choose');
   const [mixExpanded,setMixExpanded]=useState(false);
   const [quickPicksOpen,setQuickPicksOpen]=useState(false);
+  const [quickIngredientsOpen,setQuickIngredientsOpen]=useState(false);
+  const [quickPackagingOpen,setQuickPackagingOpen]=useState(false);
   const [customizing,setCustomizing]=useState(!!initialRecipe);
   const [name,setName]=useState(starter?.name ?? career.blend_name ?? 'Farm blend');
   const [nameEdited,setNameEdited]=useState(!!initialRecipe);
@@ -209,7 +211,12 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
           <p className="text-sm">{describe(mix,ft)}</p>
         </div>
       </div>
-      <fieldset className="grid gap-2">
+      <button type="button" className={control+' flex items-center justify-between text-left'}
+        aria-expanded={quickIngredientsOpen} aria-controls="quick-ingredients"
+        onClick={()=>setQuickIngredientsOpen(v=>!v)}>
+        {ft('Customize ingredients')} · {mix.reduce((a,b)=>a+b,0)}/6 <span aria-hidden="true">{quickIngredientsOpen?'−':'＋'}</span>
+      </button>
+      {quickIngredientsOpen && <fieldset id="quick-ingredients" className="grid gap-2">
         <legend className="mb-1 text-sm font-black">{ft('Ingredients')} · {mix.reduce((a,b)=>a+b,0)}/6</legend>
         <div className="grid grid-cols-3 gap-2">{CROPS.map((crop,i)=><div key={crop}
           className={'grid min-w-0 justify-items-center gap-1 rounded-xl border-2 p-1.5 '+
@@ -226,7 +233,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
               onClick={()=>change(i,1)}>+</button>
           </div>
         </div>)}</div>
-      </fieldset>
+      </fieldset>}
       {quickPicks.length>0 && <button type="button" className={control+' flex items-center justify-between text-left'}
         aria-expanded={quickPicksOpen} aria-controls="product-suggestions" onClick={()=>setQuickPicksOpen(v=>!v)}>
         {ft('Suggested products')} <span aria-hidden="true">{quickPicksOpen?'−':'＋'}</span>
@@ -246,7 +253,12 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
           </button>;
         })}</div>
       </fieldset>}
-      <fieldset className="grid gap-2 rounded-xl bg-[#e0e8c8] p-2">
+      <button type="button" className={control+' flex items-center justify-between text-left'}
+        aria-expanded={quickPackagingOpen} aria-controls="quick-packaging"
+        onClick={()=>setQuickPackagingOpen(v=>!v)}>
+        {ft('Packaging')} · {ft(pack==='standard'?'Standard jar':'Branded jar')} <span aria-hidden="true">{quickPackagingOpen?'−':'＋'}</span>
+      </button>
+      {quickPackagingOpen && <fieldset id="quick-packaging" className="grid gap-2 rounded-xl bg-[#e0e8c8] p-2">
         <legend className="px-1 text-sm font-black">{ft('Packaging')}</legend>
         <div className="grid grid-cols-2 gap-2">{(['standard','branded'] as const).map(p=>{
           const price=blendQuote(career,mix,p,process);
@@ -264,7 +276,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
               (label===id?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
             onClick={()=>setLabel(id)}><span className="h-5 w-5 rounded-full" style={{backgroundColor:spec.color}} aria-hidden="true"/>{ft(spec.name)}</button>)}
         </div>}
-      </fieldset>
+      </fieldset>}
       {quote && <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#e0e8c8] p-3">
         <div><p className="text-xs">{ft('Processing fee')}</p><strong>{quote.fee} {ft('coins')}</strong></div>
         <div><p className="text-xs">{ft('Sale payout per batch')}</p><strong>{quote.net} {ft('coins')}</strong></div>
