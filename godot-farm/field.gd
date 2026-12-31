@@ -131,6 +131,7 @@ var tray_drag_point := Vector2.ZERO
 var tray_drag_valid := false
 var region_picker_open := false
 var region_preview := "Bangladesh"
+var region_confirm_button: Button
 var panel_close_button: Button
 var palette_drag_kind := ""
 var palette_drag_pointer := -1
@@ -2943,7 +2944,7 @@ func _create_hud() -> void:
 				_open_tray_palette()
 	)
 	buttons.add_child(building_manage_button)
-	more_button = _button("More")
+	more_button = _button("Menu")
 	_compact_button(more_button)
 	more_button.pressed.connect(_hud_more_action)
 	buttons.add_child(more_button)
@@ -7987,8 +7988,8 @@ func _update_hud(note: String = "") -> void:
 		level_progress.offset_right = 235 if rank == 1 else -20
 	else:
 		# Fit the header to the controls available at the current level.
-		top_panel.offset_right = 350 if rank == 1 else 560
-		level_progress.offset_right = 336 if rank == 1 else 546
+		top_panel.offset_right = 405 if rank == 1 else 560
+		level_progress.offset_right = 391 if rank == 1 else 546
 	# Introduce the construction and studio controls after the first crop sales.
 	# Studio remains reachable from the farm menu and the guide.
 	build_button.visible = rank >= 2
@@ -8131,7 +8132,7 @@ func _update_hud(note: String = "") -> void:
 	build_button.disabled = busy or not build_kind.is_empty()
 	build_button.tooltip_text = "Build in the yard · %d/%d builders free" % [career.builders_available(),career.builder_capacity()]
 	more_button.disabled = busy or not build_kind.is_empty()
-	more_button.text = "Cancel" if plot_group_mode else ("Close" if selected_yard_slot >= 0 or selected_building_slot >= 0 or (manual_plot_selection and career.level() >= 2) else "More")
+	more_button.text = "Cancel" if plot_group_mode else ("Close" if selected_yard_slot >= 0 or selected_building_slot >= 0 or (manual_plot_selection and career.level() >= 2) else "Menu")
 	# On phones the tools panel already has a Done button. Give the building
 	# name the space otherwise occupied by a second close control.
 	more_button.visible = not layout_editing and not (portrait and selected_building_slot >= 0 and building_tools_open)
@@ -18258,24 +18259,32 @@ func _open_office() -> void:
 
 ## Choose the economy before the first crop is planted. Rates are game values.
 func _open_region_picker() -> void:
-	if not _open_panel("Farm region"):
+	if not _open_panel("Choose farm region" if not career.region_chosen else "Farm region"):
 		return
 	var scroll := overlay_body.get_parent() as ScrollContainer
 	if scroll != null:
 		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	region_picker_open = true
 	region_preview = career.region
-	overlay.anchor_top = 0.12
-	overlay.anchor_bottom = 0.92 if portrait else 0.88
+	overlay.anchor_top = 0.16 if portrait else 0.20
+	overlay.anchor_bottom = 0.84 if portrait else 0.80
 	panel_close_button.visible = true
+	region_confirm_button = _button("Farm in %s" % region_preview)
+	region_confirm_button.custom_minimum_size.y = 58 if portrait else 48
+	region_confirm_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	region_confirm_button.pressed.connect(func() -> void:
+		if career.choose_region(region_preview):
+			career.save_game()
+			_close_workshop()
+			_refresh("Farm region set to %s." % career.region)
+	)
+	(overlay.get_child(0) as VBoxContainer).add_child(region_confirm_button)
 	_fill_region_picker()
 
 ## Compare regional rates before committing the choice.
 func _fill_region_picker() -> void:
 	_clear(overlay_body)
-	if not career.region_chosen:
-		_add_farm_start_path()
-	overlay_body.add_child(_catalog_label("Choose a country before planting. Tap to compare its rates."))
+	overlay_body.add_child(_catalog_label("Choose a country to set your farm's prices and taxes."))
 	var choices := VBoxContainer.new()
 	choices.add_theme_constant_override("separation",5)
 	overlay_body.add_child(choices)
@@ -18298,28 +18307,11 @@ func _fill_region_picker() -> void:
 		if region_preview == region_name:
 			choice.grab_focus()
 	var rates: Dictionary = career.rules.regions[Career.REGIONS.find(region_preview)]
-	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel",_style(Color("#dce7c7"),12))
-	overlay_body.add_child(card)
-	var details := VBoxContainer.new()
-	card.add_child(details)
-	var rate_title := _catalog_label("%s · %d coins per crate" % [region_preview,int(rates.crate)])
-	rate_title.add_theme_font_size_override("font_size",21)
-	details.add_child(rate_title)
-	var rate_detail := _catalog_label("%d%% sales tax\nPer 0.25 ha: %d daily, %d monthly" % [int(rates.tax),int(rates.daily),int(rates.monthly)])
-	rate_detail.add_theme_font_size_override("font_size",16 if portrait else 18)
-	details.add_child(rate_detail)
-	overlay_body.add_child(_catalog_label("Game rates. Monthly fees apply every 30 days. Region locks after you start farm work."))
-	var confirm := _button("Farm in %s" % region_preview)
-	confirm.custom_minimum_size.y = 58 if portrait else 48
-	confirm.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-	confirm.pressed.connect(func() -> void:
-		if career.choose_region(region_preview):
-			career.save_game()
-			_close_workshop()
-			_refresh("Farm region set to %s." % career.region)
-	)
-	overlay_body.add_child(confirm)
+	var rate_detail := _catalog_label("Per 0.25 ha: %d coins daily · %d monthly. Region locks when farm work starts." % [int(rates.daily),int(rates.monthly)])
+	rate_detail.add_theme_font_size_override("font_size",15 if portrait else 17)
+	overlay_body.add_child(rate_detail)
+	if is_instance_valid(region_confirm_button):
+		region_confirm_button.text = "Farm in %s" % region_preview
 
 ## Introduce the play loop with the same art used by the farm and workshop.
 func _add_farm_start_path() -> void:
