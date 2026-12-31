@@ -13471,7 +13471,7 @@ func _change_placement_kind(kind: String) -> void:
 	var slot := build_slot
 	var point := build_position
 	_end_placement()
-	_start_placement(kind,false,-1,slot,_starter_build_plan(kind),point,true,false)
+	_start_placement(kind,false,-1,slot,_starter_build_plan(kind),point,false,false)
 
 func _open_build_catalog_hub() -> void:
 	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay):
@@ -16303,6 +16303,8 @@ func _start_placement(kind: String, moving: bool, source_slot: int = -1, target_
 				var short_names := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo","nursery":"Nursery"}
 				var type_button := _button(str(short_names[other]))
 				_compact_button(type_button)
+				type_button.icon = load("res://assets/build-%s.png" % other) as Texture2D
+				type_button.add_theme_constant_override("icon_max_width",30)
 				type_button.toggle_mode = true
 				type_button.button_group = type_group
 				type_button.button_pressed = other == kind
@@ -16528,14 +16530,14 @@ func _build_quick_setups(parent: Container, kind: String) -> void:
 		build_quick_row.add_child(choice)
 		build_quick_choices.append({"parts":parts,"hint":choice.tooltip_text})
 		build_quick_buttons.append(choice)
-	var custom := _button("Parts")
+	var custom := _button("Types" if career.level() >= 3 else "Parts")
 	_compact_button(custom)
 	custom.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	custom.tooltip_text = "Choose individual fittings, arrange mounts, or change the finish"
+	custom.tooltip_text = "Choose another building on the map" if career.level() >= 3 else "Choose individual fittings, arrange mounts, or change the finish"
 	custom.pressed.connect(func() -> void:
 		_set_placement_custom(true)
-		_select_placement_section(0)
-		placement_parts_open = true
+		_select_placement_section(2 if career.level() >= 3 else 0)
+		placement_parts_open = career.level() < 3
 		placement_mount_editing = false
 		_sync_placement_parts()
 		_fit_placement_drawer()
