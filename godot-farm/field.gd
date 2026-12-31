@@ -12756,6 +12756,63 @@ func _fill_touch_build_details(content: Container, display: Container, focus_fit
 			)
 			colors.add_child(swatch)
 
+## Offer a few distinct clear spots, preferring useful service connections.
+## Search only when requested; dragging continues to use the normal placement path.
+func _suggest_next_tray_spot(kind: String, content: Container) -> void:
+	if kind != tray_build_choice or not tray_can_place:
+		return
+	var slot := _first_free_build_slot()
+	if slot < 0:
+		return
+	var preferred: Vector2 = career.yard_center(slot)
+	var current: Vector2 = preferred
+	var site := _tray_build_site(kind)
+	if not site.is_empty():
+		current = site.point
+	elif tray_preview_position is Vector2:
+		current = tray_preview_position
+	var candidates: Array[Dictionary] = []
+	for x in range(19):
+		for z in range(-1,9):
+			var point := career.snap_yard(Vector2(-4.5+float(x)*Career.YARD_GRID,-6.25-float(z)*Career.YARD_GRID))
+			if not career.yard_position_valid(point,tray_rotation):
+				continue
+			var linked := career.yard_link_neighbor(kind,point) >= 0
+			if kind in ["workshop","silo"]:
+				linked = linked or career.logistics_neighbor(kind,point) >= 0
+			var score := point.distance_squared_to(preferred) - (100.0 if linked else 0.0)
+			candidates.append({"point":point,"score":score})
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a.score) < float(b.score)
+	)
+	var spots: Array[Vector2] = []
+	for candidate in candidates:
+		var point: Vector2 = candidate.point
+		var distinct := true
+		for existing in spots:
+			if point.distance_squared_to(existing) < 2.25:
+				distinct = false
+				break
+		if distinct:
+			spots.append(point)
+			if spots.size() >= 6:
+				break
+	if spots.is_empty():
+		tray_position_note = "No clear spot in the unlocked yard."
+	elif spots.size() == 1 and current.distance_squared_to(spots[0]) < 2.25:
+		tray_position_note = "Only one clear spot is available."
+	else:
+		var next := 0
+		for i in range(spots.size()):
+			if current.distance_squared_to(spots[i]) < 2.25:
+				next = (i+1)%spots.size()
+				break
+		tray_preview_position = spots[next]
+		tray_position_note = "Spot %d/%d · Place when ready." % [next+1,spots.size()]
+		_update_tray_build_preview(true)
+	if is_instance_valid(content):
+		_fill_mobile_build_choices(content)
+
 func _add_tray_actions(content: Container, kind: String, cost: int) -> void:
 	var actions := HBoxContainer.new()
 	content.add_child(actions)
@@ -12786,6 +12843,12 @@ func _add_tray_actions(content: Container, kind: String, cost: int) -> void:
 	else:
 		place.pressed.connect(_recover_tray_placement.bind(blocker,content))
 	actions.add_child(place)
+	if tray_can_place and career.level() >= 2 and _first_free_build_slot() >= 0:
+		var spot := _button("Next spot")
+		_compact_button(spot)
+		spot.tooltip_text = "Preview another clear yard location without spending coins"
+		spot.pressed.connect(_suggest_next_tray_spot.bind(kind,content))
+		actions.add_child(spot)
 	if not portrait or tray_design_open:
 		var turn := _button("↻" if portrait else "Rotate ↻")
 		_compact_button(turn)
