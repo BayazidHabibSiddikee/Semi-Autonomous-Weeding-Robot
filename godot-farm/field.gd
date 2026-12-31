@@ -284,6 +284,7 @@ var workshop_create_quick: Button
 var building_move_button: Button
 var building_rotate_button: Button
 var layout_editing := false
+var layout_from_overview := false
 var layout_history: Array = []
 var yard_layout_draft: Dictionary = {}
 var yard_layout_ghosts: Array[Node3D] = []
@@ -3223,6 +3224,11 @@ func _move_tray_drag_preview(screen: Vector2) -> void:
 func _begin_layout_mode() -> void:
 	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty() or career.buildings.is_empty():
 		return
+	layout_from_overview = overview_active
+	if overview_active:
+		# Keep the wide map framing while buildings are arranged.
+		overview_active = false
+		_apply_farm_camera()
 	layout_editing = true
 	layout_history.clear()
 	_reset_yard_selection()
@@ -3231,6 +3237,11 @@ func _begin_layout_mode() -> void:
 func _end_layout_mode() -> void:
 	layout_editing = false
 	layout_history.clear()
+	if layout_from_overview:
+		layout_from_overview = false
+		farm_focus = previous_view_focus
+		farm_zoom = previous_view_zoom
+		_toggle_farm_overview()
 	_update_hud("Layout saved.")
 
 func _remember_layout_move(slot: int, kind: String, position: Vector2, rotation: int) -> void:
@@ -3930,6 +3941,8 @@ func _fill_farm_menu() -> void:
 	_farm_menu_tile(grid,"Goals · Lv %d" % career.level(),preload("res://assets/ui-goals.svg"),_open_goals)
 	_farm_menu_tile(grid,"Market",HUD_COIN,_open_market)
 	_farm_menu_tile(grid,"Farm map",preload("res://assets/ui-map.svg"),_toggle_farm_overview)
+	if not career.buildings.is_empty():
+		_farm_menu_tile(grid,"Arrange farm",preload("res://assets/ui-tools.svg"),_begin_layout_mode)
 	var next_land := _next_locked()
 	if next_land >= 0 and career.sales > 0 and career.level() >= Career.PLOT_LEVELS[next_land]:
 		_farm_menu_tile(grid,"Expand land · %d" % Career.PLOT_COSTS[next_land],preload("res://assets/ui-map.svg"),_preview_next_land)
@@ -6713,7 +6726,9 @@ func _complete_crop_delivery() -> void:
 	_refresh(note)
 
 func _hud_more_action() -> void:
-	if rover_target_id > 0:
+	if overview_active:
+		_open_farm_map_list()
+	elif rover_target_id > 0:
 		_end_rover_target()
 	elif upgrade_preview_slot >= 0:
 		_clear_upgrade_preview()
@@ -8326,12 +8341,13 @@ func _update_hud(note: String = "") -> void:
 		return
 	if overview_active:
 		instruction.text = "Farm map"
-		message.text = "Tap a numbered plot or open the list."
+		message.text = "Arrange buildings or open the list of farm places." if not career.buildings.is_empty() else "Tap a numbered plot or open the list."
 		message.show()
 		hud_subject_icon.hide()
 		lesson_button.hide()
-		more_button.hide()
-		action.text = "Farm list"
+		more_button.visible = not career.buildings.is_empty()
+		more_button.text = "List"
+		action.text = "Arrange farm" if not career.buildings.is_empty() else "Farm list"
 		return
 	if upgrade_preview_slot >= 0 and selected_building_slot == upgrade_preview_slot:
 		var index := career.slot_building(upgrade_preview_slot)
@@ -8835,7 +8851,10 @@ func _act(single_plot: bool = false) -> void:
 	single_plot = single_plot or manual_plot_selection
 	plot_quick_requested = false
 	if overview_active and not is_instance_valid(overlay):
-		_open_farm_map_list()
+		if career.buildings.is_empty():
+			_open_farm_map_list()
+		else:
+			_begin_layout_mode()
 		return
 	if farm_working:
 		_finish_farm_work()
