@@ -5199,22 +5199,9 @@ func _fill_simple_product() -> void:
 		var value := _catalog_label("%s ~%d · %s%d vs raw" % ["Buyer" if buyer_match else "Sale",int(sale.net),"+" if gain >= 0 else "−",absi(gain)])
 		value.add_theme_color_override("font_color",Color("#365c38") if gain >= 0 else Color("#a54832"))
 		info.add_child(value)
-	# Start with a small set of recipes from the player's actual harvest.
-	# Editing exposes the same crate controls used by the full designer.
-	if blend_mix_open:
-		_add_blend_cards()
-	else:
-		if _quick_blend_ideas().is_empty():
-			overlay_body.add_child(_catalog_label("Harvest two crates to get recipe ideas."))
-		else:
-			_add_simple_recipe_choices()
-	var edit_mix := _button("Done editing mix" if blend_mix_open else "Edit my mix")
-	edit_mix.tooltip_text = "Add or remove crop crates from the product"
-	edit_mix.pressed.connect(func() -> void:
-		blend_mix_open = not blend_mix_open
-		_fill_blend_workshop()
-	)
-	overlay_body.add_child(edit_mix)
+	# Put the actual building controls on the bench. Recipes remain available
+	# from the header; players can change any ingredient without another panel.
+	_add_blend_cards()
 	_add_blend_buyer_shortcut()
 	if _blend_draft_units() >= 2 and _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty():
 		overlay_body.add_child(_catalog_label("Add a second crop type or open Finish & label to choose Mill / dry."))
