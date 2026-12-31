@@ -58,6 +58,20 @@ jobs:
             esac
             grep -F "$expected" "$log" > /dev/null
           done
+      - name: Export web game pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          engine="$RUNNER_TEMP/godot/Godot_v4.7-stable_linux.x86_64"
+          "$engine" --headless --path godot-farm --export-pack Web "$RUNNER_TEMP/agrifarma-web.pck" > "$RUNNER_TEMP/export.log" 2>&1 || { tail -80 "$RUNNER_TEMP/export.log"; exit 1; }
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/export.log"; then exit 1; fi
+          test -s "$RUNNER_TEMP/agrifarma-web.pck"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agrifarma-web-pack
+          path: ${{ runner.temp }}/agrifarma-web.pck
+          if-no-files-found: error
+          retention-days: 7
       - name: Capture game screens on hosted display
         shell: bash
         run: |

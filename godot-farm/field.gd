@@ -18980,7 +18980,7 @@ func _open_workshop(show_landing: bool = true, start_hand_build: bool = false) -
 	if start_hand_build and guided_attach_button.visible and not guided_attach_button.disabled:
 		guided_attach_button.grab_focus()
 		return
-	var first := _find_page_button(workshop_controls,"Make crop products") if studio_landing else null
+	var first := workshop_controls.find_child("StudioRecommendedAction",true,false) as Button if studio_landing else null
 	if first == null:
 		first = _find_page_button(workshop_controls,"Design a rover")
 	if first == null:
@@ -20212,6 +20212,7 @@ func _build_design_library() -> void:
 	details.add_child(edit_row)
 	var name_edit := LineEdit.new()
 	name_edit.placeholder_text = "Design name"
+	name_edit.add_theme_color_override("font_placeholder_color",Color("#52664e"))
 	name_edit.max_length = 32
 	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_edit.add_theme_stylebox_override("normal",_style(Color("#fff9e8"),10))
@@ -20277,7 +20278,7 @@ func _build_model_preview(parent: Container) -> void:
 	var world := WorldEnvironment.new()
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color("#dce5c5")
+	env.background_color = Color("#f5f0dc")
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("#e5ebdc")
 	env.ambient_light_energy = 0.65
@@ -20719,6 +20720,8 @@ func _fill_workshop() -> void:
 		var target := _find_page_button(studio_intro,previous_text)
 		if target == null:
 			target = _find_page_button(workshop_controls,previous_text)
+		if target == null and quick_hub and career.assembly.is_empty() and not studio_landing:
+			target = _find_page_button(workshop_controls,["Water","Harvest","Seed"][quick_tool_choice])
 		if target == null:
 			target = _find_page_button(workshop_controls,"")
 		if target != null:
@@ -21159,6 +21162,8 @@ func _fill_studio_landing() -> void:
 			info.add_child(_catalog_label("Next level · " + str(project.title)))
 		info.add_child(_catalog_label("Mix harvest into products you can sell." if kind == "crop" else "Build a machine for watering, harvesting or sowing."))
 		var action_button := _button("Make crop products" if kind == "crop" else "Design a rover")
+		if kind == suggested:
+			action_button.name = "StudioRecommendedAction"
 		action_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 		card_actions.add_child(action_button)
 		action_button.clip_text = portrait
@@ -21726,6 +21731,7 @@ func _fill_rover_design_steps() -> void:
 	var cost := career.starter_rover_cost(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 	var name_edit := LineEdit.new()
 	name_edit.placeholder_text = "Name your rover (optional)"
+	name_edit.add_theme_color_override("font_placeholder_color",Color("#52664e"))
 	name_edit.max_length = 32
 	name_edit.text = quick_kit_name
 	name_edit.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),10))
