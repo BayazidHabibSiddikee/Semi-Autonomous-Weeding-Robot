@@ -12860,7 +12860,27 @@ func _fill_tray_palette(content: Container) -> void:
 	scroll.add_child(grid)
 	var names := {"workshop":"Workshop","irrigation":"Irrigation","harvest":"Harvester","silo":"Silo","nursery":"Nursery"}
 	var uses := {"workshop":"Make products","irrigation":"Water plots","harvest":"Harvest crops","silo":"Sell bonus","nursery":"Seed savings"}
+	# Put useful, affordable choices first. Keep locked buildings ordered by
+	# unlock level and retain the catalog order when priorities match.
+	var kinds: Array[String] = []
 	for kind in Career.BUILD_KINDS:
+		kinds.append(str(kind))
+	kinds.sort_custom(func(a: String, b: String) -> bool:
+		var a_level := int(Career.BUILDINGS[a].level)
+		var b_level := int(Career.BUILDINGS[b].level)
+		var a_open := career.level() >= a_level
+		var b_open := career.level() >= b_level
+		if a_open != b_open:
+			return a_open
+		if not a_open and a_level != b_level:
+			return a_level < b_level
+		if a_open and _building_priority(a) != _building_priority(b):
+			return _building_priority(a) > _building_priority(b)
+		return Career.BUILD_KINDS.find(a) < Career.BUILD_KINDS.find(b)
+	)
+	var recommended := _recommended_building()
+	var show_recommended: bool = not career.has_building(recommended) and not _building_in_progress(recommended) and career.coins >= int(Career.BUILDINGS[recommended].cost)
+	for kind in kinds:
 		var spec: Dictionary = Career.BUILDINGS[kind]
 		var unlocked := career.level() >= int(spec.level)
 		if not unlocked and not tray_locked_open:
@@ -12885,7 +12905,8 @@ func _fill_tray_palette(content: Container) -> void:
 		else:
 			picture.modulate = Color(0.65,0.65,0.65,0.8)
 		row.add_child(picture)
-		var card := _button("%s · %s\n%s" % [names[kind],"%d coins" % int(spec.cost) if unlocked else "Lv %d" % int(spec.level),uses[kind]])
+		var suggested: bool = show_recommended and unlocked and kind == recommended
+		var card := _button("%s%s · %s\n%s" % ["★ " if suggested else "",names[kind],"%d coins" % int(spec.cost) if unlocked else "Lv %d" % int(spec.level),uses[kind]])
 		_compact_button(card)
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		card.alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -12893,7 +12914,9 @@ func _fill_tray_palette(content: Container) -> void:
 		card.custom_minimum_size.y = 52
 		card.disabled = not unlocked
 		card.accessibility_name = "%s · %s" % [str(spec.name),str(spec.effect)]
-		card.tooltip_text = str(spec.effect)
+		card.tooltip_text = ("Suggested · " + _building_suggestion_reason(kind) if suggested else str(spec.effect))
+		if unlocked and career.coins < int(spec.cost):
+			card.tooltip_text += " · Need %d more coins" % (int(spec.cost)-career.coins)
 		if kind == tray_build_choice and unlocked:
 			card.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
 		card.pressed.connect(_pick_tray_palette.bind(str(kind)))
