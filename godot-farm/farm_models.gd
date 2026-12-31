@@ -595,6 +595,38 @@ static func tuft_mesh(palette: Dictionary = {}) -> ArrayMesh:
 	mesh.surface_set_material(0,mat)
 	return mesh
 
+## Low clover rosettes add a second, broader leaf shape along the path.
+## Vertex colors shade the folded leaves without extra materials or textures.
+static func clover_mesh() -> ArrayMesh:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(3):
+		var angle := float(i)*TAU/3.0+0.24
+		var outward := Vector3(cos(angle),0,sin(angle))
+		var side := Vector3(-sin(angle),0,cos(angle))
+		var base := outward*0.012+Vector3.UP*0.018
+		var mid := outward*0.056+Vector3.UP*(0.061+0.008*float(i%2))
+		var tip := outward*0.094+Vector3.UP*0.050
+		var left := mid-side*0.032-Vector3.UP*0.009
+		var right := mid+side*0.032-Vector3.UP*0.009
+		var root_color := Color("#496331")
+		var edge_color := Color("#4e7136") if i != 1 else Color("#5f7c3d")
+		var vein_color := Color("#738c47")
+		for vertex in [[base,root_color],[left,edge_color],[mid,vein_color],
+				[base,root_color],[mid,vein_color],[right,edge_color],
+				[left,edge_color],[tip,edge_color],[mid,vein_color],
+				[mid,vein_color],[tip,edge_color],[right,edge_color]]:
+			tool.set_color(vertex[1])
+			tool.add_vertex(vertex[0])
+	tool.generate_normals()
+	var mesh := tool.commit()
+	var mat := material(Color.WHITE,0.94)
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mesh.surface_set_material(0,mat)
+	return mesh
+
 static func flower_mesh(petal_color: Color) -> ArrayMesh:
 	var result := ArrayMesh.new()
 	var stem := SurfaceTool.new()

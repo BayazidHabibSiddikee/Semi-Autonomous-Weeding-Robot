@@ -1647,6 +1647,31 @@ func _scatter_land() -> void:
 				flowers.append(Transform3D(basis,Vector3(at.x,-0.11,at.y)))
 		_instances(Models.flower_mesh(Color("#e8bf58") if tone == 0 else Color("#d98761")),flowers,null,false)
 	_scatter_field_verges(random)
+	_scatter_clover_verges()
+
+## Small patches follow the road shoulders and the outside of the first beds.
+## A single instanced mesh keeps the extra scenery inexpensive on phones.
+func _scatter_clover_verges() -> void:
+	var random := RandomNumberGenerator.new()
+	random.seed = 83125
+	var plants: Array[Transform3D] = []
+	var centers: Array[Vector2] = []
+	for side in [-1.0,1.0]:
+		for patch in range(12):
+			centers.append(Vector2(random.randf_range(-7.4,6.8),4.1+float(side)*random.randf_range(1.08,1.38)))
+	for plot in range(6):
+		var at: Vector3 = PLOT_POS[plot]
+		for side in [-1.0,1.0]:
+			for patch in range(2):
+				centers.append(Vector2(at.x+random.randf_range(-1.1,1.1),at.z+float(side)*1.49))
+	for center in centers:
+		for leaf in range(3 if compact_rendering else 5):
+			var offset := Vector2(random.randf_range(-0.19,0.19),random.randf_range(-0.10,0.10))
+			var at: Vector2 = center+offset
+			var scale_value := random.randf_range(0.72,1.22)
+			var basis := Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3.ONE*scale_value)
+			plants.append(Transform3D(basis,Vector3(at.x,-0.11,at.y)))
+	_instances(Models.clover_mesh(),plants,null,false)
 
 ## Short, broken grass along bed edges and stones on the track shoulders.
 ## Both are batched; the working surfaces and placement area stay clear.
