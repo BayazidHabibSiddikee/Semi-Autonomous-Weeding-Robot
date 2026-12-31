@@ -3640,7 +3640,7 @@ func _preview_yard_choice(kind: String, customize: bool = false) -> void:
 func _open_yard_build_picker() -> void:
 	if selected_yard_slot < 0:
 		return
-	_open_build_catalog(-1,-1,true,_selected_yard_point(),true)
+	_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point())
 
 ## Choose a saved design directly from the selected building spot.
 func _open_yard_designs() -> void:
@@ -8826,17 +8826,16 @@ func _update_hud(note: String = "") -> void:
 			var spec: Dictionary = Career.BUILDINGS[choice]
 			var plan := _starter_build_plan(choice)
 			var cost := career.building_quote(choice,plan.modules)
-			action.text = "Place · %d coins" % cost if career.coins >= cost else "Adjust design · %d coins" % cost
-			action.tooltip_text = "Start construction at the selected spot"
+			action.text = "Choose building"
+			action.tooltip_text = "Browse buildings for this spot"
 			action.disabled = busy
-			var fitting := str(Career.BUILD_MODULES[choice][plan.modules[0]].name) if not plan.modules.is_empty() else "Basic"
-			message.text = "%s · %s" % [str(spec.name),fitting]
+			message.text = "Suggested: %s · %d coins" % [str(spec.name),cost]
 			building_design_button.text = "Design"
-			building_design_button.tooltip_text = "Change fittings and paint before placing"
+			building_design_button.tooltip_text = "Customize the suggested building before placing"
 			building_design_button.show()
 			building_manage_button.text = "Types"
 			building_manage_button.tooltip_text = "Choose a different building type"
-			building_manage_button.visible = career.level() >= 3
+			building_manage_button.visible = false
 		return
 	if career.can_level_up():
 		action.text = "Level up · %d" % (career.level()+1)
@@ -9511,14 +9510,8 @@ func _act(single_plot: bool = false) -> void:
 				_select_yard_slot(selected_yard_slot,true,point)
 			else:
 				message.text = "No clear space remains in the yard. Expand the yard or move a building."
-		elif not yard_suggested_kind.is_empty():
-			var plan := _starter_build_plan(yard_suggested_kind)
-			if career.coins >= career.building_quote(yard_suggested_kind,plan.modules):
-				_place_yard_plan(plan)
-			else:
-				_preview_yard_choice(yard_suggested_kind,true)
 		else:
-			_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point())
+			_open_yard_build_picker()
 		return
 	if career.can_level_up():
 		_level_up()
