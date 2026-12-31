@@ -534,7 +534,7 @@ static func tree_mesh() -> ArrayMesh:
 		var angle := i * TAU / 6.0
 		_segment(wood,Vector3(0,0.75+i*0.09,0),Vector3(cos(angle)*0.63,1.65,sin(angle)*0.63),0.065)
 	wood.commit(result)
-	result.surface_set_material(0,material(Color("#634632"),0.98))
+	result.surface_set_material(0,surface(material(Color("#73523a"),0.98),"bark-albedo.png","bark-normal.png",0.8))
 	var random := RandomNumberGenerator.new()
 	random.seed = 1182
 	var cluster := SphereMesh.new()
@@ -736,7 +736,7 @@ static func orchard_tree_mesh(palette: Dictionary) -> ArrayMesh:
 		_segment(trunk,Vector3(0.03,0.72+float(i%3)*0.10,0),fork,0.061)
 		_segment(trunk,fork,outward*0.74+Vector3.UP*1.65,0.035)
 	trunk.commit(result)
-	result.surface_set_material(0,material(Color(str(palette.get("bark","#694b34"))),0.96))
+	result.surface_set_material(0,surface(material(Color(str(palette.get("bark","#694b34"))),0.96),"bark-albedo.png","bark-normal.png",float(palette.get("bark_relief",80))/100.0))
 	# Small overlapping masses support the leaves without a solid ball silhouette.
 	var crowns: Array[Vector3] = []
 	for i in range(15):

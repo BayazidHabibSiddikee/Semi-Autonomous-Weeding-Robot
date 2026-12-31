@@ -18,7 +18,9 @@ void fragment() {
 	// Broad patches break up the small repeating grass tile.
 	float patch = texture(meadow_variation, world_position.xz / 31.0).r;
 	float small_patch = texture(meadow_variation, vec2(world_position.x - world_position.z, world_position.x + world_position.z) / 8.7).r;
-	vec3 patch_tint = mix(vec3(0.60, 0.76, 0.59), vec3(1.28, 1.16, 0.91), patch);
+	// Damp hollows stay cool; exposed high spots dry to a warmer straw tone.
+	float moisture = smoothstep(0.26, 0.74, patch);
+	vec3 patch_tint = mix(vec3(0.61, 0.75, 0.62), vec3(1.30, 1.16, 0.90), moisture);
 	patch_tint *= mix(vec3(0.86, 0.91, 0.85), vec3(1.12, 1.08, 1.02), small_patch);
 	// A second, rotated sample breaks up the tile grid in the open pasture.
 	vec2 alternate_uv = vec2(-detail_uv.y, detail_uv.x) * 0.83 + vec2(0.31, 0.67);

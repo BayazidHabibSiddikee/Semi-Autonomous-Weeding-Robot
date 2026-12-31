@@ -82,6 +82,31 @@ def mineral_surface():
     png(OUT / "mineral-albedo.png", pixels)
 
 
+def bark_surface():
+    """Seamless vertical fissures for the shared tree trunk material."""
+    rng = random.Random(952)
+    layers = [noise_grid(rng, n) for n in (4, 16, 64)]
+    heights = []
+    for y in range(SIZE):
+        for x in range(SIZE):
+            broad, grain, grit = (noise(layer, x, y) for layer in layers)
+            ridge = math.sin(math.tau * 23 * x / SIZE + 3.4*broad + 0.8*grain)
+            split = max(0.0, (ridge - 0.42) / 0.58) ** 2
+            heights.append(0.55 + 0.12*grain + 0.06*grit - 0.35*split)
+    albedo, normal = [], []
+    for y in range(SIZE):
+        for x in range(SIZE):
+            h = heights[y*SIZE+x]
+            value = max(0, min(255, round(168 + 115*h)))
+            albedo.extend((value, value, value))
+            dx = heights[y*SIZE+(x-1)%SIZE] - heights[y*SIZE+(x+1)%SIZE]
+            dy = heights[((y-1)%SIZE)*SIZE+x] - heights[((y+1)%SIZE)*SIZE+x]
+            length = math.sqrt(dx*dx + dy*dy + 1)
+            normal.extend(round(127.5 + 127.5*v/length) for v in (dx, dy, 1))
+    png(OUT / "bark-albedo.png", albedo)
+    png(OUT / "bark-normal.png", normal)
+
+
 def main():
     rng = random.Random(731)
     grids = [noise_grid(rng, n) for n in (4, 16, 64, 128)]
@@ -99,6 +124,7 @@ def main():
     meadow_variation()
     painted_roof()
     mineral_surface()
+    bark_surface()
 
 
 if __name__ == "__main__":
