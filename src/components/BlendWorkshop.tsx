@@ -81,7 +81,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
   const [label,setLabel]=useState<BlendLabel>(starter?.label ?? cleanBlendLabel(career.blend_label));
   const [notice,setNotice]=useState('');
   const [queued,setQueued]=useState<{name:string;mix:number[];pack:BlendPack;label:BlendLabel;process:BlendProcess;count:number}|null>(null);
-  const [receipt,setReceipt]=useState('');
+  const [receipt,setReceipt]=useState<{name:string;mix:number[];pack:BlendPack;label:BlendLabel;count:number;stored:number;net:number;buyer:boolean}|null>(null);
   const jobIndex=queued?(career.blend_jobs??[]).reduce((found,job,i)=>
     job.lot.name===queued.name && job.count===queued.count && job.lot.pack===queued.pack && (job.lot.process??'fresh')===queued.process &&
     JSON.stringify(job.lot.mix)===JSON.stringify(queued.mix)?i:found,-1):-1;
@@ -125,8 +125,12 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
    const seconds=queuedJob?Math.max(0,Math.ceil((queuedJob.ready_at*1000-now)/1000)):0;
    const payout=queuedJob?blendBatchSettlement(career,queuedJob.lot.gross,queuedJob.count).net:0;
    const collect=(sellNow:boolean,toBuyer=false)=>{
+    if(!queuedJob) return;
+    const net=toBuyer?blendRequestSale(career,queuedJob.lot).net:sellNow?payout:0;
+    const stored=toBuyer?queuedJob.count-1:sellNow?0:queuedJob.count;
     if(jobIndex>=0 && onAction({type:'blendCollect',index:jobIndex,sellNow,toBuyer})) {
-     setReceipt(sellNow || toBuyer?'Product sold.':'Product collected to storage.');setQueued(null);
+     setReceipt({name:queuedJob.lot.name,mix:[...queuedJob.lot.mix],pack:queuedJob.lot.pack??'standard',
+       label:cleanBlendLabel(queuedJob.lot.label),count:queuedJob.count,stored,net,buyer:toBuyer});setQueued(null);
     }
    };
    return <section className="grid gap-3" aria-label={ft('Production order')}>
@@ -155,6 +159,25 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
     {onDone && <button className={control} onClick={onDone}>{ft('Return to farm')}</button>}
    </section>;
   }
+  if(receipt) return <section className="grid gap-3" aria-label={ft('Production receipt')}>
+    <div className="flex items-center gap-3 rounded-2xl bg-[#dce8bc] p-3" role="status">
+      <BlendPreview mix={receipt.mix} pack={receipt.pack} label={receipt.label} name={receipt.name} className="h-24 w-20 shrink-0"/>
+      <div className="min-w-0"><p className="text-sm font-bold">{ft(receipt.net?'Product sold':'Collected to storage')}</p>
+        <h3 className="text-xl font-black">{receipt.name}</h3>
+        {receipt.net>0 && <p className="text-lg font-black">+{receipt.net} {ft('coins')}</p>}
+        {receipt.stored>0 && <p className="text-sm">{receipt.stored} {ft('batches in storage')}</p>}
+        {receipt.buyer && <p className="text-sm">{ft('Delivered to buyer')}</p>}
+      </div>
+    </div>
+    {onDone && <button type="button" className={primary} onClick={onDone}>{ft('Return to farm')}</button>}
+    {onMade && <button type="button" className={control} onClick={onMade}>{ft('Open products')}</button>}
+    <button type="button" className={control} onClick={()=>{
+      setReceipt(null);
+      const next=quickStart?quickRecipe(career):null;
+      if(next) choose(next.name,next.mix,next.pack,next.label,false,next.process);
+      else {setPage('make');setStep('choose');}
+    }}>{ft('Make another product')}</button>
+  </section>;
   if(quickStart && page==='make' && step==='choose' && !quickRecipe(career)) {
     const full=(career.blend_jobs?.length??0)>=3;
     return <section className="grid gap-3 rounded-2xl bg-[#dce8bc] p-3 text-[#203829]">
@@ -223,6 +246,25 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
           </button>;
         })}</div>
       </fieldset>}
+      <fieldset className="grid gap-2 rounded-xl bg-[#e0e8c8] p-2">
+        <legend className="px-1 text-sm font-black">{ft('Packaging')}</legend>
+        <div className="grid grid-cols-2 gap-2">{(['standard','branded'] as const).map(p=>{
+          const price=blendQuote(career,mix,p,process);
+          return <button key={p} type="button" aria-pressed={pack===p}
+            className={'flex min-h-12 items-center gap-2 rounded-xl border-2 p-2 text-left text-sm font-bold '+
+              (pack===p?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
+            onClick={()=>setPack(p)}><BlendPreview mix={mix} pack={p} label={label} className="h-11 w-10 shrink-0"/>
+            <span>{ft(p==='standard'?'Standard jar':'Branded jar')}
+              {price && <span className="block text-xs font-normal">{price.fee} → {price.net} {ft('coins')}</span>}</span>
+          </button>;
+        })}</div>
+        {pack==='branded' && <div className="flex flex-wrap gap-2" aria-label={ft('Label color')}>
+          {(Object.entries(BLEND_LABELS) as [BlendLabel,typeof BLEND_LABELS[BlendLabel]][]).map(([id,spec])=><button key={id}
+            type="button" aria-pressed={label===id} className={'flex min-h-11 items-center gap-1 rounded-lg border-2 px-2 text-sm font-bold '+
+              (label===id?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
+            onClick={()=>setLabel(id)}><span className="h-5 w-5 rounded-full" style={{backgroundColor:spec.color}} aria-hidden="true"/>{ft(spec.name)}</button>)}
+        </div>}
+      </fieldset>
       {quote && <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#e0e8c8] p-3">
         <div><p className="text-xs">{ft('Processing fee')}</p><strong>{quote.fee} {ft('coins')}</strong></div>
         <div><p className="text-xs">{ft('Sale payout per batch')}</p><strong>{quote.net} {ft('coins')}</strong></div>
@@ -238,7 +280,7 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
       {quote && career.coins<quote.fee && <p className="text-sm">{ft('Not enough coins for processing.')}</p>}
       {full && <p className="text-sm">{ft('Collect a production order first.')}</p>}
       <button type="button" className={control} onClick={()=>{setCustomizing(true);setMixExpanded(false);}}>
-        {ft('Packaging')} · {ft('Processing and batch options')}
+        {ft('Processing and batch options')}
       </button>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={control} onClick={()=>setPage('stock')}>{ft('Finished batches')} · {lots.length}</button>
@@ -252,10 +294,6 @@ export default function BlendWorkshop({career,disabled,onAction,onMade,onDone,in
   }
   return <div className="grid gap-3">
     {showOrders && <ProductionOrders career={career} disabled={disabled} onAction={onAction}/>}
-    {receipt && <div className="grid gap-2 rounded-xl bg-[#dce8bc] p-3">
-      <p role="status" className="font-bold">{ft(receipt)}</p>
-      {onMade && <button className={control} onClick={onMade}>{ft('Open products')}</button>}
-    </div>}
     <nav className="flex flex-wrap gap-1" aria-label="Workshop sections">
       {(['make','stock','recipes'] as const).filter(p=>!quickStart || page!=='make' || p!=='make').map(p=><button key={p}
         className={quickStart?'min-h-9 rounded-lg bg-[#e5e9d6] px-2 text-xs font-bold '+(page===p?'!bg-[#edc45e]':''):(page===p?primary:control)+' flex-1'}

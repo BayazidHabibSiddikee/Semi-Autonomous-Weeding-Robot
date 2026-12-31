@@ -1248,6 +1248,13 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   // Offer the first playable recipe before selling its ingredients as raw crops.
   const makeFirstProduct=!!firstProduct && !guidePrimary && !manualPlot && !readyLevel && !deliveryReady(c) &&
     !c.plots.includes('ripe') && !c.plots.includes('planted');
+  const readyProductIndex=(c.blend_jobs??[]).findIndex(job=>job.ready_at<=Date.now()/1000);
+  const readyProduct=readyProductIndex>=0?c.blend_jobs?.[readyProductIndex]:undefined;
+  const collectProduct=!!readyProduct && !guidePrimary && !manualPlot && !readyLevel && !deliveryReady(c) &&
+    !c.plots.includes('ripe') && !c.plots.includes('planted');
+  const buyerReady=!!readyProduct && readyProduct.count===1 && matchesBlendRequest(c,readyProduct.lot);
+  const productPayout=readyProduct?(buyerReady?blendRequestSale(c,readyProduct.lot).net:
+    blendBatchSettlement(c,readyProduct.lot.gross,readyProduct.count).net):0;
   const dayForecast=forecastCropDay(view);
   const finishedBuilding=finishedSlots.map(slot=>view.buildings.find(b=>b.slot===slot && b.level>0)).find(b=>!!b);
   function tapPlot(i:number) {
@@ -1633,10 +1640,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         </select>
         </label>
       </details>}
-      {!selectedBuilding && !buildPoint && !guidePrimary && !sheet && !placement && !brush && <ReadyProduction career={view}
-        disabled={save.conflict || !save.available} onOrders={()=>setSheet('products')} onCollect={index=>act({type:'blendCollect',index,sellNow:true})}
-        onBuyer={index=>{if(act({type:'blendCollect',index,toBuyer:true})) setSheet('products');}}
-        onStore={index=>{if(act({type:'blendCollect',index})) setSheet('products');}}/>}
       {!buildPoint && !placement && !brush && view.buildings.some(b=>(b.days_left??0)>0) && <section aria-label="Construction projects" className="grid gap-1 rounded-xl bg-[#dce8bc] p-2">
         <h2 className="text-sm font-black">Building projects</h2>
         <div className="flex gap-2 overflow-x-auto">
@@ -2006,15 +2009,27 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             className={'h-1 flex-1 rounded-full '+(i<=guide?'bg-[#bd9340]':'bg-[#d2d8ba]')}/>)}</div>
         </div>}
         <div className="flex items-center gap-2">
-          <h2 className="min-w-0 flex-1 text-base font-black leading-tight sm:text-xl">{ft(makeFirstProduct?'Make your first product':guidePrimary?guideTitle??'':marketAction?'Farm market':dispatch || batchWork || tendPrimary?'Farm work':`Plot ${selected+1} · ${nice(state)}`)}</h2>
-          <button data-gamepad-initial-focus className={primary+' shrink-0 text-sm sm:text-base'} disabled={dispatch?save.conflict || !save.available:guidePrimary?save.conflict || !save.available:disabled || (state==='locked' && nextLocked<0 && !marketAction)}
-            onClick={()=>{if(makeFirstProduct){setNotice('');setSheet('blends');return;}
+          <h2 className="min-w-0 flex-1 text-base font-black leading-tight sm:text-xl">{collectProduct?readyProduct?.lot.name:ft(makeFirstProduct?'Make your first product':guidePrimary?guideTitle??'':marketAction?'Farm market':dispatch || batchWork || tendPrimary?'Farm work':`Plot ${selected+1} · ${nice(state)}`)}</h2>
+          <button data-gamepad-initial-focus className={primary+' shrink-0 text-sm sm:text-base'} disabled={collectProduct || makeFirstProduct || dispatch || guidePrimary?save.conflict || !save.available:disabled || (state==='locked' && nextLocked<0 && !marketAction)}
+            onClick={()=>{if(collectProduct && readyProduct) {act(buyerReady?{type:'blendCollect',index:readyProductIndex,toBuyer:true}:
+                {type:'blendCollect',index:readyProductIndex,sellNow:true});return;}
+              if(makeFirstProduct){setNotice('');setSheet('blends');return;}
               if(guidePrimary){if(guideAction) act(guideAction); else showGuideStep();return;}
               if(dispatch && currentWork) {act({type:'roverWork',id:dispatch.id,work:currentWork});return;}
               if(productAction){setSheet('market');setNotice('');return;}
               if(state==='locked' && selected!==nextLocked && !marketAction){setSelected(nextLocked);setNotice('');return;}
-              act(stranded?{type:'recover'}:action);}}>{ft(makeFirstProduct?'Design product':guidePrimary?guideButton:dispatch?'Send a rover':stranded?'Claim supplies · +12':actionText)}</button>
+              act(stranded?{type:'recover'}:action);}}>{collectProduct?`${ft(buyerReady?'Deliver to buyer':'Collect and sell')} · +${productPayout}`:
+                ft(makeFirstProduct?'Design product':guidePrimary?guideButton:dispatch?'Send a rover':stranded?'Claim supplies · +12':actionText)}</button>
         </div>
+        {collectProduct && readyProduct && <div className="mt-1 flex items-center gap-2 text-sm">
+          <BlendPreview mix={readyProduct.lot.mix} pack={readyProduct.lot.pack} label={readyProduct.lot.label} name={readyProduct.lot.name} className="h-10 w-10 shrink-0"/>
+          <span className="flex-1">{readyProduct.count} {ft('batches ready')}</span>
+          <button className="font-bold underline" onClick={()=>setSheet('products')}>{ft('Review')}</button>
+        </div>}
+        {!collectProduct && !guidePrimary && !!c.blend_jobs?.length && <button type="button"
+          className="mt-1 min-h-9 text-sm font-bold text-[#536444] underline" onClick={()=>setSheet('products')}>
+          {ft('Production orders')} · {c.blend_jobs.length}
+        </button>}
         {makeFirstProduct && firstProduct && <div className="mt-1 flex items-center gap-2 text-sm text-[#536444]">
           <BlendPreview mix={firstProduct.mix} className="h-9 w-8 shrink-0"/>
           <span>{firstProduct.mix.map((n,i)=>n?`${n} ${ft(CROPS[i])}`:'').filter(Boolean).join(' + ')} · {firstProduct.fee} {ft('coins to process')}</span>

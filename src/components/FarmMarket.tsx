@@ -53,7 +53,7 @@ export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,onD
       <button className={tab} onClick={()=>setSection('workshop')}>{ft('Make a product')}</button>
     </>}
     {section==='workshop' && (workshop ? <>
-      <BlendWorkshop career={career} disabled={disabled} onAction={onAction} quickStart initialRecipe={initialRecipe} showOrders={studio} onDone={onDone} onMade={studio?undefined:()=>setSection('products')}/>
+      <BlendWorkshop career={career} disabled={disabled} onAction={onAction} quickStart initialRecipe={initialRecipe} showOrders={studio} onDone={onDone} onMade={()=>setSection('products')}/>
       {!studio && <ProductionOrders career={career} disabled={disabled} onAction={onAction}/>}
     </> : <div className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
       <h3 className="text-xl font-black">{ft('Produce workshop')}</h3>
