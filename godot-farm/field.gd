@@ -105,6 +105,7 @@ var yard_chosen_kind := ""
 var tray_build_choice := ""
 var tray_compact := false
 var tray_palette_open := false
+var tray_locked_open := false
 var tray_palette_button: Button
 var tray_drafts: Dictionary = {}
 var tray_fold_button: Button
@@ -11870,7 +11871,9 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "", design_
 	tray_build_choice = ""
 	tray_drafts.clear()
 	tray_compact = false
-	tray_palette_open = false
+	var recovering := not tray_recovery_plan.is_empty()
+	tray_palette_open = not designs and preferred_kind.is_empty() and initial_parts.is_empty() and not recovering and career.level() >= 3
+	tray_locked_open = false
 	tray_palette_button = null
 	tray_fittings.clear()
 	tray_mount_selected = -1
@@ -11914,7 +11917,7 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "", design_
 	hud.add_child(build_tray)
 	var panel := PanelContainer.new()
 	build_tray_panel = panel
-	tray_can_place = not designs
+	tray_can_place = not designs and not tray_palette_open
 	if not designs and tray_build_choice.is_empty():
 		if Career.BUILDINGS.has(preferred_kind) and career.level() >= int(Career.BUILDINGS[preferred_kind].level):
 			tray_build_choice = preferred_kind
@@ -12498,6 +12501,7 @@ func _open_tray_palette() -> void:
 	if not is_instance_valid(tray_mobile_content):
 		return
 	tray_palette_open = true
+	tray_locked_open = false
 	tray_can_place = false
 	tray_compact = false
 	tray_design_open = false
@@ -12517,9 +12521,13 @@ func _pick_tray_palette(kind: String) -> void:
 
 func _fill_tray_palette(content: Container) -> void:
 	content.add_child(_catalog_label("Choose a building · drag its picture to the yard"))
+	var locked_count := 0
+	for kind in Career.BUILD_KINDS:
+		if career.level() < int(Career.BUILDINGS[kind].level):
+			locked_count += 1
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.custom_minimum_size.y = minf(330.0,get_viewport().get_visible_rect().size.y * 0.44) if portrait else 270.0
+	scroll.custom_minimum_size.y = minf(270.0 if tray_locked_open else 160.0,get_viewport().get_visible_rect().size.y * 0.44) if portrait else 190.0
 	content.add_child(scroll)
 	var grid := GridContainer.new()
 	grid.columns = 2 if portrait else 3
@@ -12532,6 +12540,8 @@ func _fill_tray_palette(content: Container) -> void:
 	for kind in Career.BUILD_KINDS:
 		var spec: Dictionary = Career.BUILDINGS[kind]
 		var unlocked := career.level() >= int(spec.level)
+		if not unlocked and not tray_locked_open:
+			continue
 		var tile := PanelContainer.new()
 		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tile.add_theme_stylebox_override("panel",_style(Color("#dce7c7") if kind == tray_build_choice and unlocked else Color("#e5e9d6"),12))
@@ -12565,6 +12575,14 @@ func _fill_tray_palette(content: Container) -> void:
 			card.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
 		card.pressed.connect(_pick_tray_palette.bind(str(kind)))
 		row.add_child(card)
+	if locked_count > 0:
+		var upcoming := _button("Hide locked buildings" if tray_locked_open else "Upcoming buildings · %d" % locked_count)
+		_compact_button(upcoming)
+		upcoming.pressed.connect(func() -> void:
+			tray_locked_open = not tray_locked_open
+			_fill_mobile_build_choices.call_deferred(content)
+		)
+		content.add_child(upcoming)
 
 func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!") -> void:
 	_clear(content)
@@ -12612,7 +12630,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 		if is_instance_valid(tray_fold_button):
 			tray_fold_button.hide()
 		if is_instance_valid(build_tray_panel):
-			var palette_height := minf(475.0,get_viewport().get_visible_rect().size.y * 0.66) if portrait else 410.0
+			var palette_height := minf(475.0 if tray_locked_open else 340.0,get_viewport().get_visible_rect().size.y * 0.66) if portrait else 350.0
 			build_tray_panel.offset_top = -palette_height - (60 if can_undo else 0)
 		_fill_tray_palette(content)
 		return
