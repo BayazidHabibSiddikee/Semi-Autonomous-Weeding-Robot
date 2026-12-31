@@ -35,19 +35,26 @@ function requiredParts(parts:RoverPart[]):Record<Category,boolean> {
     drive:new Set(parts.filter(p=>p.category==='drive').map(p=>p.z)).size>=2,
     sensor:parts.some(p=>p.category==='sensor'),tool:parts.some(p=>p.category==='tool')};
 }
-// Fill only missing essentials, preserving the player's design and showing the new cost before purchase.
-function completeRequired(parts:RoverPart[]):RoverPart[]|null {
+function addRequired(parts:RoverPart[],category:Category,choice=0):RoverPart[]|null {
   const next=[...parts];
   const cells=Array.from({length:15},(_,i)=>({x:i%5,z:Math.floor(i/5)}))
     .sort((a,b)=>(Math.abs(a.x-2)+Math.abs(a.z-1))-(Math.abs(b.x-2)+Math.abs(b.z-1)));
+  while(!requiredParts(next)[category]) {
+    const wheelRows=new Set(next.filter(p=>p.category==='drive').map(p=>p.z));
+    const cell=cells.find(c=>(category!=='drive' || !wheelRows.has(c.z)) &&
+      !placementIssue(next,{category,choice,...c}));
+    if(!cell || next.length>=45) return null;
+    next.push({category,choice,...cell});
+  }
+  return next;
+}
+// Fill only missing essentials, preserving the player's design.
+function completeRequired(parts:RoverPart[]):RoverPart[]|null {
+  let next=parts;
   for(const category of CATEGORIES) {
-    while(!requiredParts(next)[category]) {
-      const wheelRows=new Set(next.filter(p=>p.category==='drive').map(p=>p.z));
-      const cell=cells.find(c=>(category!=='drive' || !wheelRows.has(c.z)) &&
-        !placementIssue(next,{category,choice:0,...c}));
-      if(!cell || next.length>=45) return null;
-      next.push({category,choice:0,...cell});
-    }
+    const filled=addRequired(next,category);
+    if(!filled) return null;
+    next=filled;
   }
   return next;
 }
@@ -249,7 +256,24 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
             maxLength={32} value={name} onChange={e=>setName(e.target.value)}/>
         </label>
       </details>
-      <button type="button" className={btn} onClick={()=>setCustomizing(true)}>{ft('Customize parts')}</button>
+      <section className="grid gap-2" aria-label={ft('Your rover parts')}>
+        <h4 className="font-black">{ft('Your rover parts')}</h4>
+        <div className="grid grid-cols-2 gap-2">{CATEGORIES.map((k,index)=>{
+          const installed=parts.filter(p=>p.category===k), spec=installed[0] && ROVER_PARTS[k][installed[0].choice];
+          const complete=requiredParts(parts)[k];
+          return <button key={k} type="button" className="flex min-h-16 min-w-0 items-center gap-2 rounded-xl border-2 border-[#b9c99c] bg-[#e0e8c8] p-2 text-left"
+            onClick={()=>{setStep(index);setGuided(true);setPath('parts');setMessage('');}}>
+            <svg viewBox="-30 -30 60 52" className="h-11 w-11 shrink-0 rounded-lg bg-[#cbdab4]" aria-hidden="true">
+              <PartArt part={{category:k,choice:installed[0]?.choice??0,x:2,z:1}}/>
+            </svg>
+            <span className="min-w-0"><strong className="block text-sm">{ft(CATEGORY_LABELS[k])}</strong>
+              <span className="block text-xs">{complete && spec?ft(spec.name):ft('Missing')} {k==='drive' && complete?`×${installed.length}`:''}</span>
+              <span className="block text-xs font-bold text-[#36543a]">{ft('Change')} →</span></span>
+          </button>;
+        })}</div>
+        <button type="button" className="justify-self-start text-sm font-bold text-[#36543a] underline"
+          onClick={()=>setCustomizing(true)}>{ft('More part options')}</button>
+      </section>
       {!ready && <section className="grid gap-2 rounded-xl bg-[#f4e4bb] p-3">
         <p role="status">{ft('Add a frame, wheels on both sides, a sensor and a farm tool.')}</p>
         {completeRequired(parts) && <button className={btn} onClick={()=>{const next=completeRequired(parts);if(next) setParts(next);}}>
@@ -405,6 +429,10 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
     const completion=!ready && CATEGORIES.some(k=>!essentials[k]) ? completeRequired(parts) : null;
     return <div className="grid gap-3">
       {draftWarning}
+      <button type="button" className={btn+' justify-self-start'}
+        onClick={()=>{setPath('choose');setCustomizing(false);setMessage('');}}>
+        ← {ft('Simple build')}
+      </button>
       <div className="flex gap-1" aria-label={step<4?`Step ${step+1} of 4`:'Review rover'}>
         {CATEGORIES.map((k,i)=><span key={k} className={`h-2 flex-1 rounded-full ${i<=step?'bg-[#78984d]':'bg-[#d2d9c0]'}`}/>)}
       </div>
@@ -429,12 +457,19 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
         }}>Remove last frame</button>}
         {message && <p role="status" className="text-sm">{message}</p>}
         <div className="grid gap-2">
-          {ROVER_PARTS[current].map((spec,i)=><button key={spec.name} type="button" aria-pressed={selectedChoice===i}
-            className={`flex min-h-12 items-center gap-2 rounded-xl border-2 p-3 text-left font-bold ${selectedChoice===i?'border-[#527648] bg-[#e0e8c8]':'border-[#c3d0ab] bg-[#fff8e2]'}`}
-            onClick={()=>setParts(old=>current==='tool'?setPrimaryTool(old,i):old.map(p=>p.category===current?{...p,choice:i}:p))}>
+          {ROVER_PARTS[current].map((spec,i)=>{
+            const changed=current==='tool'?setPrimaryTool(parts,i):parts.map(p=>p.category===current?{...p,choice:i}:p);
+            const candidate=essentials[current]?changed:addRequired(changed,current,i);
+            const selected=essentials[current] && selectedChoice===i;
+            return <button key={spec.name} type="button" aria-pressed={selected} disabled={!candidate}
+            className={`flex min-h-12 items-center gap-2 rounded-xl border-2 p-3 text-left font-bold disabled:opacity-45 ${selected?'border-[#527648] bg-[#e0e8c8]':'border-[#c3d0ab] bg-[#fff8e2]'}`}
+            onClick={()=>{if(candidate) setParts(candidate);}}>
+            <svg viewBox="-30 -30 60 52" className="h-12 w-12 shrink-0 rounded-lg bg-[#cbdab4]" aria-hidden="true">
+              <PartArt part={{category:current,choice:i,x:2,z:1}}/>
+            </svg>
             <span className="mr-auto">{ft(spec.name)}<span className="block text-xs font-normal">{ft(partNotes[current][i])}</span></span>
-            <span className="text-sm">{ft(`${spec.cost*(current==='drive'?parts.filter(p=>p.category==='drive').length:1)} coins`)}</span>
-          </button>)}
+            {candidate && <span className="text-right text-sm">{ft('Total')}<span className="block">{Math.max(0,partCost(candidate)-credit)} {ft('coins')}</span></span>}
+          </button>;})}
         </div>
       </> : <>
         <h3 className="text-xl font-black">{ft('Review your rover')}</h3>
@@ -463,7 +498,7 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
         {(step>0 || initialEditId===undefined) && <button className={btn} onClick={()=>{
           if(path==='review' || step===0) setPath('choose'); else setStep(step-1);
         }}>{ft('Back')}</button>}
-        {current ? <button className={active+' flex-1'} onClick={()=>{setStep(step+1);setMessage('');}}>{ft('Next')}</button> :
+        {current ? <button className={active+' flex-1'} disabled={!essentials[current]} onClick={()=>{setStep(step+1);setMessage('');}}>{ft('Next')}</button> :
           <button className={active+' flex-1'} disabled={disabled || !ready || overloaded || !name.trim() || cost>coins+credit}
             onClick={saveAndProgram}>{ft('Save & program')} · {ft(`${Math.max(0,cost-credit)} coins`)}</button>}
       </div>
