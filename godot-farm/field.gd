@@ -3974,6 +3974,16 @@ func _fill_farm_menu() -> void:
 		var detail := _catalog_label(str(goal.detail))
 		detail.add_theme_font_size_override("font_size",15)
 		overlay_body.add_child(detail)
+	var repeat := _home_repeat_offer()
+	if not repeat.is_empty():
+		var quick_make := _button(str(repeat.title))
+		quick_make.clip_text = true
+		quick_make.tooltip_text = "Start one batch of this saved recipe."
+		quick_make.pressed.connect(func() -> void:
+			_close_workshop()
+			_repeat_home_product(str(repeat.title))
+		)
+		overlay_body.add_child(quick_make)
 	var grid := GridContainer.new()
 	grid.columns = 2 if portrait else 3
 	grid.add_theme_constant_override("h_separation",8)
@@ -7933,6 +7943,38 @@ func _sell_home_products() -> void:
 	career.save_game()
 	_refresh(note)
 
+## Find the most recent saved recipe that can actually enter a workshop queue.
+func _home_repeat_offer() -> Dictionary:
+	if not career.has_building("workshop"):
+		return {}
+	for index in range(career.blend_recipes.size()-1,-1,-1):
+		var recipe: Dictionary = career.blend_recipes[index]
+		for building in career.buildings:
+			if str(building.kind) != "workshop" or int(building.get("level",0)) <= 0:
+				continue
+			var slot := int(building.slot)
+			if career.blend_batch_limit(recipe.mix,str(recipe.pack),str(recipe.process),slot) < 1:
+				continue
+			var quote := career.blend_quote(recipe.mix,str(recipe.pack),str(recipe.process),slot)
+			return {"title":"Make %s · %d coins" % [str(recipe.name),int(quote.fee)],
+				"recipe":recipe,"slot":slot,"seconds":int(quote.seconds)}
+	return {}
+
+## The displayed price is checked again before reserving ingredients and coins.
+func _repeat_home_product(expected_title: String = "") -> void:
+	if driving or farm_working or is_instance_valid(overlay) or not build_kind.is_empty():
+		return
+	var offer := _home_repeat_offer()
+	var displayed := action.text if expected_title.is_empty() else expected_title
+	if offer.is_empty() or displayed != str(offer.title):
+		_refresh("Product availability changed.")
+		return
+	var recipe: Dictionary = offer.recipe
+	var note: String = career.queue_blend_run(str(recipe.name),recipe.mix,str(recipe.pack),
+		str(recipe.label),str(recipe.process),1,int(offer.slot))
+	career.save_game()
+	_refresh(note)
+
 func _product_hud_action() -> String:
 	if not career.has_building("workshop") or selected_yard_slot >= 0 or selected_building_slot >= 0 or plot_group_mode or driving or farm_working or layout_editing or not pending_hint.is_empty():
 		return ""
@@ -8728,8 +8770,14 @@ func _update_farm_home() -> void:
 			single_plot_button.show()
 			single_plot_button.disabled = false
 	elif _product_hud_action() == "make":
-		farm_home_action = "product"
-		action.text = "Make a product"
+		var repeat := _home_repeat_offer()
+		if not repeat.is_empty():
+			farm_home_action = "repeat_product"
+			action.text = str(repeat.title)
+			detail = "Reuse your saved recipe · ready in %ds." % int(repeat.seconds)
+		else:
+			farm_home_action = "product"
+			action.text = "Make a product"
 	elif career.crates > 0:
 		farm_home_action = "market"
 		action.text = "Crop market · %d crates" % career.crates
@@ -8923,6 +8971,7 @@ func _act(single_plot: bool = false) -> void:
 			"product": _open_blend_workshop()
 			"batches": _open_workshop_batches()
 			"sell_products": _sell_home_products()
+			"repeat_product": _repeat_home_product()
 			"build": _open_build_hub()
 			"grow":
 				var growing := career.plots.find("watered")
