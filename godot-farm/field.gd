@@ -14568,7 +14568,10 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 	else:
 		overlay_body.add_child(_catalog_label(_builder_status() + " · 1 min per new building"))
 	var grid := GridContainer.new()
-	grid.columns = 2 if from_landing else (1 if portrait else 2)
+	# On wider touch screens, show two illustrated choices side by side.
+	# Narrow phones keep the horizontal cards so the actions remain legible.
+	var touch_grid := portrait and get_viewport().get_visible_rect().size.x >= 480
+	grid.columns = 2 if from_landing or touch_grid or not portrait else 1
 	grid.add_theme_constant_override("h_separation",10)
 	grid.add_theme_constant_override("v_separation",10)
 	overlay_body.add_child(grid)
@@ -14586,10 +14589,12 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 		kinds.push_front(recommended)
 	for kind in kinds:
 		var spec: Dictionary = Career.BUILDINGS[kind]
+		var starter := _starter_build_plan(str(kind))
+		var price := career.building_quote(str(kind),starter.modules)
 		var slot := catalog_target if catalog_target >= 0 else _first_free_build_slot()
 		var point := _catalog_build_position(slot)
 		var room := slot >= 0 and career.slot_building(slot) < 0 and career.yard_position_valid(point,0)
-		var available: bool = career.level() >= int(spec.level) and career.coins >= int(spec.cost) and room
+		var available: bool = career.level() >= int(spec.level) and career.coins >= price and room
 		# Players can inspect and customize a placement before they can afford it.
 		var previewable: bool = career.level() >= int(spec.level) and room
 		var tile := PanelContainer.new()
@@ -14613,12 +14618,12 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 						return
 					_quick_build_catalog(str(kind),slot,point)
 			)
-		var column: Container = HBoxContainer.new() if portrait and not from_landing else VBoxContainer.new()
+		var column: Container = HBoxContainer.new() if portrait and not from_landing and not touch_grid else VBoxContainer.new()
 		column.add_theme_constant_override("separation",4)
 		tile.add_child(column)
 		var thumb := TextureRect.new()
 		thumb.texture = load("res://assets/build-%s.png" % kind) as Texture2D
-		thumb.custom_minimum_size = Vector2(76,76) if portrait and not from_landing else Vector2(0,68 if portrait else 88)
+		thumb.custom_minimum_size = Vector2(76,76) if portrait and not from_landing and not touch_grid else Vector2(0,68 if portrait else 88)
 		thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -14640,21 +14645,24 @@ func _fill_build_picker(from_landing: bool = false) -> void:
 				effect.text = reason + " · " + str(spec.effect)
 		effect.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		info.add_child(effect)
+		if not from_landing and not starter.modules.is_empty():
+			var fitting := str(starter.modules[0])
+			info.add_child(_catalog_label("Includes · %s" % Career.BUILD_MODULES[kind][fitting].name))
 		if from_landing:
 			var owned: int = career.building_count(str(kind))
 			if owned > 0:
 				info.add_child(_catalog_label("Owned · %d" % owned))
 		if not available:
-			info.add_child(_catalog_label("%d coins · Level %d" % [int(spec.cost),int(spec.level)]))
-		var build := _button(("View · %d" if from_landing else "Choose spot · %d") % int(spec.cost))
+			info.add_child(_catalog_label("%d coins · Level %d" % [price,int(spec.level)]))
+		var build := _button(("View · %d" if from_landing else "Preview · %d") % price)
 		build.disabled = not previewable
-		build.tooltip_text = "Preview placement for %d coins" % int(spec.cost)
+		build.tooltip_text = "Preview placement for %d coins" % price
 		if career.level() < int(spec.level):
 			build.text = "Level %d" % int(spec.level)
 		elif not room:
 			build.text = "Yard full"
-		elif career.coins < int(spec.cost):
-			build.text = "Preview · need %d more" % (int(spec.cost)-career.coins)
+		elif career.coins < price:
+			build.text = "Preview · need %d more" % (price-career.coins)
 		elif career.builders_available() == 0:
 			build.text = "Preview · queue"
 		else:
@@ -14719,7 +14727,7 @@ func _quick_build_catalog(kind: String, slot: int, point: Vector2) -> void:
 	if slot < 0 or not career.yard_position_valid(point,0):
 		return
 	_close_workshop()
-	_start_placement(kind,false,-1,slot,{},point,false)
+	_start_placement(kind,false,-1,slot,_starter_build_plan(kind),point,false)
 
 ## Open the placement editor for manual positioning and customization.
 func _preview_catalog_building(kind: String) -> void:
@@ -14731,7 +14739,7 @@ func _preview_catalog_building(kind: String) -> void:
 	var slot := catalog_target
 	var position: Variant = catalog_position
 	_close_workshop()
-	_start_placement(kind,false,-1,slot,{},position,true)
+	_start_placement(kind,false,-1,slot,_starter_build_plan(kind),position,true)
 
 func _fill_build_landing() -> void:
 	if catalog_hub and not catalog_hub_catalog:
