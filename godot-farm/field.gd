@@ -5293,7 +5293,7 @@ func _fill_simple_product() -> void:
 		layout.add_child(blend_pinned_preview)
 		layout.move_child(blend_pinned_preview,1)
 		bench = blend_pinned_preview
-	var header := HBoxContainer.new()
+	var header := HFlowContainer.new()
 	bench.add_child(header)
 	var title := _catalog_label("Product bench")
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -5308,6 +5308,16 @@ func _fill_simple_product() -> void:
 		_fill_blend_workshop()
 	)
 	header.add_child(recipes)
+	if not career.blend_recipes.is_empty():
+		var library := _button("My products")
+		_compact_button(library)
+		library.tooltip_text = "Open your saved product designs"
+		library.pressed.connect(func() -> void:
+			blend_library_open = true
+			blend_notice = ""
+			_fill_blend_workshop()
+		)
+		header.add_child(library)
 	var batches := _button("Batches · %d" % (career.blend_jobs.size()+career.blend_lots.size()))
 	_compact_button(batches)
 	batches.visible = not career.blend_jobs.is_empty() or not career.blend_lots.is_empty()
@@ -6334,6 +6344,7 @@ func _open_product_variant(lot: Dictionary) -> void:
 	blend_choices_open = false
 	blend_design_open = false
 	blend_mix_open = true
+	simple_mix_editor_open = true
 	blend_process_custom = true
 	blend_customize_open = false
 	blend_quick_finish_open = false
@@ -6614,6 +6625,7 @@ func _fill_blend_library() -> void:
 			blend_draft_label = career.clean_blend_label(recipe.get("label","forest"))
 			blend_library_open = false
 			blend_mix_open = true
+			simple_mix_editor_open = true
 			blend_process_custom = true
 			blend_notice = "Recipe loaded for editing."
 			_fill_blend_workshop()
@@ -10739,6 +10751,7 @@ func _open_display_product(design: Dictionary) -> void:
 			blend_draft_pack = str(product.pack)
 			blend_draft_label = str(product.label)
 			blend_draft_process = str(product.process)
+			simple_mix_editor_open = true
 			_fill_blend_workshop()
 	)
 	overlay_body.add_child(edit)
