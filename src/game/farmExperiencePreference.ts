@@ -7,17 +7,9 @@ export function preferredFarmExperience(): FarmExperience {
     const saved = window.localStorage.getItem(STORAGE_KEY);
     if (saved === '3d' || saved === 'light') return saved;
   } catch { /* Storage can be unavailable in private browsing. */ }
-  // Touch devices can report desktop-class memory while still having a tight
-  // browser GPU budget. Keep first launch light; players can opt into 3D.
-  const device = window.navigator as Navigator & {
-    deviceMemory?: number;
-    connection?: { saveData?: boolean };
-  };
-  const memory = device.deviceMemory;
-  if (device.connection?.saveData || (memory !== undefined && memory < 4)) return 'light';
-  if (window.matchMedia('(pointer: coarse)').matches) return 'light';
-  const desktop = window.matchMedia('(pointer: fine) and (hover: hover)').matches;
-  return desktop || (memory !== undefined && memory >= 4) ? '3d' : 'light';
+  // Start on the lightweight farm on every device. The 3D runtime is loaded
+  // only after the player chooses it; remember that choice on this device.
+  return 'light';
 }
 
 export function rememberFarmExperience(mode: FarmExperience): void {
