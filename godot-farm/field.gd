@@ -537,6 +537,7 @@ var blend_customize_open := false
 var blend_quick_finish_open := false
 var blend_finish_anchor: Control
 var blend_mix_open := false
+var simple_mix_editor_open := false
 var blend_design_open := false
 var blend_process_custom := false
 var blend_choices_open := false
@@ -4409,6 +4410,7 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 	blend_customize_open = false
 	blend_quick_finish_open = false
 	blend_mix_open = false
+	simple_mix_editor_open = false
 	blend_design_open = false
 	blend_choices_open = false
 	blend_ideas_inline = false
@@ -5103,6 +5105,7 @@ func _compact_button(button: Button) -> void:
 ## Choose from recipes that can be made with unreserved harvest.
 func _select_recipe_idea(mix: Array, process: String, pack: String, keep_name: bool = false) -> void:
 	blend_ideas_inline = false
+	simple_mix_editor_open = false
 	if mix != blend_draft_mix or process != blend_draft_process:
 		_remember_blend_mix()
 	blend_draft_mix = mix.duplicate()
@@ -5244,6 +5247,7 @@ func _fill_recipe_choices() -> void:
 
 ## Start a fresh draft without spending ingredients or coins.
 func _start_custom_mix() -> void:
+	simple_mix_editor_open = true
 	if _blend_draft_units() > 0:
 		_remember_blend_mix()
 	blend_batches_open = false
@@ -5364,9 +5368,19 @@ func _fill_simple_product() -> void:
 		var value := _catalog_label("%s ~%d · %s%d vs raw" % ["Buyer" if buyer_match else "Sale",int(sale.net),"+" if gain >= 0 else "−",absi(gain)])
 		value.add_theme_color_override("font_color",Color("#365c38") if gain >= 0 else Color("#a54832"))
 		info.add_child(value)
-	# Put the actual building controls on the bench. Recipes remain available
-	# from the header; players can change any ingredient without another panel.
-	_add_blend_cards()
+	# Start with a few usable products. The ingredient editor stays on this
+	# bench for players who want to make their own recipe.
+	if not simple_mix_editor_open:
+		_add_simple_recipe_choices()
+	var edit_mix := _button("Done editing ingredients" if simple_mix_editor_open else "Edit ingredients")
+	edit_mix.tooltip_text = "Adjust each crop in your own recipe"
+	edit_mix.pressed.connect(func() -> void:
+		simple_mix_editor_open = not simple_mix_editor_open
+		_fill_blend_workshop()
+	)
+	overlay_body.add_child(edit_mix)
+	if simple_mix_editor_open:
+		_add_blend_cards()
 	_add_blend_buyer_shortcut()
 	if _blend_draft_units() >= 2 and _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty():
 		overlay_body.add_child(_catalog_label("Add a second crop type or open Finish & label to choose Mill / dry."))
