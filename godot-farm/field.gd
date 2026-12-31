@@ -9236,17 +9236,16 @@ func _preview_building_at(screen: Vector2, use_drag_offset: bool = false) -> voi
 func _home_zoom() -> float:
 	if career.level() == 1:
 		var size := get_window().size
-		# Frame the first bed closely enough to see its crop and tap the soil.
-		return 0.44 if size.x < size.y else START_ZOOM
+		# Include the starter shelter beside the bed on the first phone view.
+		return 0.68 if size.x < size.y else START_ZOOM
 	var size := get_window().size
 	return 0.85 if size.x < size.y else HOME_ZOOM
 
 func _home_focus() -> Vector3:
 	if career.level() == 1:
 		var size := get_window().size
-		# Reserve the bottom of the screen for the action card. Place the
-		# starter bed above it, within the comfortable touch area.
-		return Vector3(-2.4,0,-1.5) if size.x < size.y else START_HOME
+		# Frame the starter shelter and bed together above the action card.
+		return Vector3(-5.05,0,-2.4) if size.x < size.y else START_HOME
 	var size := get_window().size
 	# Center the active beds and workshop yard in the narrow phone view.
 	return Vector3(0,0,-2.7) if size.x < size.y else FARM_HOME
