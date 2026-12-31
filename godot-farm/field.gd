@@ -17226,11 +17226,9 @@ func _select_placement_section(index: int) -> void:
 		placement_tabs[i].set_pressed_no_signal(i == index)
 	_fit_placement_drawer()
 
-## Offer priced configurations while the model remains on the map.
-## The full design drawer still handles individual fittings and paint.
+## Fit individual parts directly on the map. The design drawer handles
+## mounting positions, paint and saved plans.
 func _build_quick_setups(parent: Container, kind: String) -> void:
-	# Keep the common designs visible together. The Design drawer contains
-	# every fitting and arrangement for players making a custom structure.
 	build_quick_row = HBoxContainer.new()
 	build_quick_row.add_theme_constant_override("separation",6)
 	parent.add_child(build_quick_row)
@@ -17239,52 +17237,26 @@ func _build_quick_setups(parent: Container, kind: String) -> void:
 	build_quick_hint.clip_text = true
 	build_quick_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	parent.add_child(build_quick_hint)
-	var preferred: Array = _starter_build_plan(kind).modules
-	if preferred.is_empty():
-		preferred = [str(Career.BUILD_MODULES[kind].keys()[0])]
-	var options: Array[Dictionary] = [{"name":"Basic","modules":[]},{"name":"Fitted","modules":preferred}]
-	var full: Array = Career.BUILD_MODULES[kind].keys()
-	if full.size() > preferred.size() and full.size() <= career.build_module_limit(kind):
-		options.append({"name":"Full","modules":full})
-	for option in options:
-		var parts: Array = option.modules
-		var cost: int = career.building_quote(kind,parts)
-		var choice := _button("%s · %d" % [option.name,cost])
+	for key in Career.BUILD_MODULES[kind]:
+		var module := str(key)
+		var spec: Dictionary = Career.BUILD_MODULES[kind][module]
+		var choice := _button(str(spec.name))
 		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		choice.icon = FITTING_ICONS[parts[0]] if not parts.is_empty() else load("res://assets/build-%s.png" % kind) as Texture2D
+		choice.icon = FITTING_ICONS[module]
 		choice.add_theme_constant_override("icon_max_width",28)
 		_compact_button(choice)
 		choice.toggle_mode = true
 		choice.add_theme_stylebox_override("pressed",_style(Color("#edc45e"),12))
 		choice.add_theme_color_override("font_pressed_color",Color("#203829"))
-		var effects: Array[String] = []
-		for part in parts:
-			effects.append(str(Career.BUILD_MODULES[kind][part].effect))
-		choice.tooltip_text = str(Career.BUILDINGS[kind].effect) if parts.is_empty() else " ".join(effects)
-		choice.pressed.connect(func() -> void:
-			if build_parts != parts:
-				_remember_placement_fittings()
-				build_parts = parts.duplicate()
-				placement_mount_editing = false
-				_sync_placement_parts()
+		choice.tooltip_text = "%s · %d coins" % [str(spec.effect),int(spec.cost)]
+		choice.toggled.connect(func(enabled: bool) -> void:
+			placement_mount_editing = false
+			_set_placement_part(enabled,module)
 			_sync_quick_setups()
 		)
 		build_quick_row.add_child(choice)
-		build_quick_choices.append({"parts":parts,"hint":choice.tooltip_text})
+		build_quick_choices.append({"module":module})
 		build_quick_buttons.append(choice)
-	var custom := _button("Types" if career.level() >= 3 else "Parts")
-	_compact_button(custom)
-	custom.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	custom.tooltip_text = "Choose another building on the map" if career.level() >= 3 else "Choose individual fittings, arrange mounts, or change the finish"
-	custom.pressed.connect(func() -> void:
-		_set_placement_custom(true)
-		_select_placement_section(2 if career.level() >= 3 else 0)
-		placement_parts_open = career.level() < 3
-		placement_mount_editing = false
-		_sync_placement_parts()
-		_fit_placement_drawer()
-	)
-	build_quick_row.add_child(custom)
 	_sync_quick_setups()
 
 func _sync_quick_setups() -> void:
@@ -17292,18 +17264,15 @@ func _sync_quick_setups() -> void:
 		return
 	for i in range(build_quick_buttons.size()):
 		if is_instance_valid(build_quick_buttons[i]):
-			var selected: bool = build_quick_choices[i].parts == build_parts
+			var selected: bool = str(build_quick_choices[i].module) in build_parts
 			build_quick_buttons[i].set_pressed_no_signal(selected)
+			build_quick_buttons[i].disabled = not selected and build_parts.size() >= career.build_module_limit(build_kind)
 	if is_instance_valid(build_quick_hint):
 		var benefits: Array[String] = []
 		for part in build_parts:
 			benefits.append(str(BUILD_PART_BENEFITS.get(part,part)))
 		var benefit := " · ".join(benefits) if not benefits.is_empty() else "Basic building"
-		var custom := not build_parts.is_empty()
-		for option in build_quick_choices:
-			if option.parts == build_parts:
-				custom = false
-		build_quick_hint.text = "%s%s · %d coins" % ["Custom · " if custom else "",benefit,career.building_quote(build_kind,build_parts)]
+		build_quick_hint.text = "%s · %d coins" % [benefit,career.building_quote(build_kind,build_parts)]
 		build_quick_hint.tooltip_text = career.building_design_impact(build_kind,build_parts)
 
 ## Keep a rotated preview near its current spot when the footprint changes.
