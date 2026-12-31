@@ -3903,6 +3903,8 @@ func _fill_farm_menu() -> void:
 	var weather_icon := HUD_RAIN if career.weather_for_day(career.day) == Career.RAIN else HUD_SUN
 	_farm_menu_tile(grid,"Day %d" % career.day,weather_icon,_open_forecast)
 	_farm_menu_tile(grid,"Farm office",preload("res://assets/ui-office.svg"),_open_office)
+	if career.can_choose_region() and (portrait or not region_button.visible):
+		_farm_menu_tile(grid,"Choose region",preload("res://assets/ui-map.svg"),_open_region_picker)
 	if career.level() >= 2:
 		_farm_menu_tile(grid,"Seeds",preload("res://assets/crop-tomato.png"),_open_seed_picker)
 	_farm_menu_tile(grid,"More tools",preload("res://assets/ui-tools.svg"),_open_more.bind(true))
@@ -8003,11 +8005,11 @@ func _update_hud(note: String = "") -> void:
 	var daily_mark := " •" if career.claimable_daily_count() > 0 or career.career_milestone_ready() else ""
 	heading.icon = HUD_BRAND if career.level() == 1 or not portrait else null
 	heading.add_theme_constant_override("icon_max_width",26)
-	heading.text = (("AgriFarma" if career.level() == 1 else "Lv %d · D%d" % [career.level(),career.day]) + daily_mark + " ›") if portrait else (("AgriFarma · Lv %d · Day %d" % [career.level(),career.day]) + daily_mark + " ›")
+	heading.text = (("AgriFarma" if career.level() == 1 else "Lv %d" % career.level()) + daily_mark + " ›") if portrait else (("AgriFarma · Lv %d · Day %d" % [career.level(),career.day]) + daily_mark + " ›")
 	_update_day_progress()
 	var rank: int = career.level()
 	if is_instance_valid(region_button):
-		region_button.visible = career.can_choose_region() and not driving and not farm_working and not plot_group_mode and selected_yard_slot < 0 and selected_building_slot < 0 and build_kind.is_empty()
+		region_button.visible = career.can_choose_region() and (not portrait or rank == 1) and not driving and not farm_working and not plot_group_mode and selected_yard_slot < 0 and selected_building_slot < 0 and build_kind.is_empty()
 		region_button.tooltip_text = "Farm region · %s · change prices and taxes before planting" % career.region
 	if portrait:
 		# Leave room for the region choice before the first planting.
