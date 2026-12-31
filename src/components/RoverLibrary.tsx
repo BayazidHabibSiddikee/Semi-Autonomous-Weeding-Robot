@@ -8,13 +8,13 @@ import RoverPreview from './RoverPreview';
 const button='min-h-11 rounded-xl bg-[#e5e9d6] px-3 py-2 font-bold text-[#203829] disabled:opacity-45';
 const primary=button+' !bg-[#edc45e]';
 
-export default function RoverLibrary({career,disabled,onNew,onEdit,onProgram,onDelete,onProduce,onCollect}:{
-  career:FarmCareer;disabled:boolean;onNew:()=>void;onEdit:(id:number,copy:boolean)=>void;
+export default function RoverLibrary({career,disabled,initialId,onNew,onEdit,onProgram,onDelete,onProduce,onCollect}:{
+  career:FarmCareer;disabled:boolean;initialId?:number;onNew:()=>void;onEdit:(id:number,copy:boolean)=>void;
   onProgram:(id:number)=>void;onDelete:(id:number)=>boolean;onProduce:(id:number,quantity:number)=>boolean;onCollect:()=>boolean;
 }) {
   const ft=useFarmText();
   const designs=career.designs.filter(d=>layoutReady(d.assembly.filter(isRoverPart)) && d.assembly.every(isRoverPart));
-  const [selected,setSelected]=useState(()=>career.active_design_id);
+  const [selected,setSelected]=useState(()=>initialId??career.active_design_id);
   const [confirm,setConfirm]=useState(false);
   const design=designs.find(d=>d.id===selected)??designs[0];
   const full=career.designs.length>=12;

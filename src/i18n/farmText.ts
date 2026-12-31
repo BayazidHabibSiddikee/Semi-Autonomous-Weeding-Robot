@@ -2,6 +2,9 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'Rover sale':'রোভার বিক্রি','Rover production':'রোভার উৎপাদন',
+  'Produce for sale':'বিক্রির জন্য তৈরি করুন','Collect rover sale':'রোভার বিক্রির অর্থ নিন',
+  'Review design':'নকশা দেখুন',
   'Tap the highlighted plot or use the button.':'চিহ্নিত জমিতে চাপ দিন অথবা বোতাম ব্যবহার করুন।',
   'Shared service route · saves 1 upkeep coin per day':'যৌথ সেবা পথ · প্রতিদিন রক্ষণাবেক্ষণে ১ কয়েন সাশ্রয়',
   'Transfer route linked · saves 1 coin per processed crate':'পরিবহন পথ যুক্ত · প্রতি বাক্স প্রক্রিয়াকরণে ১ কয়েন সাশ্রয়',

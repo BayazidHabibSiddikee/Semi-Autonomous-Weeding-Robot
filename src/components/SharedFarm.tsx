@@ -44,7 +44,7 @@ import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, yard
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
 import { buildingImpact, applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS, regionRates, canChooseRegion, careerStep, CAREER_STEPS, blendBatchSettlement,
-  readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, tendQuote, roverCanWork, roverWorkQuote, farmExpenses, landUnits, matchesBlendRequest, blendRequestSale,
+  readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, tendQuote, roverCanWork, roverWorkQuote, farmExpenses, landUnits, matchesBlendRequest, blendRequestSale, activeRoverOrder, roverProductionQuote,
   type BlendRecipe, type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
 const button = 'min-h-11 rounded-xl bg-[#e5e9d6] px-4 py-2 font-bold text-[#203829] disabled:opacity-45';
@@ -964,6 +964,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [levelReveal,setLevelReveal]=useState<number|null>(null);
   const [roverSource,setRoverSource]=useState<{id:number;copy:boolean}|null>(null);
   const [programId,setProgramId]=useState<number|undefined>();
+  const [libraryId,setLibraryId]=useState<number|undefined>();
+  const [readyRoverId,setReadyRoverId]=useState<number|null>(null);
+  const [roverSaleReceipt,setRoverSaleReceipt]=useState<{name:string;price:number}|null>(null);
   const [placement,setPlacement]=useState<Placement|null>(null);
   const [designHistory,setDesignHistory]=useState<DesignHistory>({past:[],future:[]});
   const [placementDesign,setPlacementDesign]=useState(false);
@@ -998,6 +1001,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   useEffect(()=>()=>{buildingDrag.current=null;},[]);
   const mainPanel=useRef<HTMLElement>(null);
   const c=save.data;
+  const roverOrder=activeRoverOrder(c);
+  const readyRover=c.designs.find(d=>d.id===readyRoverId);
+  const readyRoverQuote=readyRover?roverProductionQuote(c,readyRover.id):null;
   useEffect(()=>{
     if(!feedback) return;
     const timer=window.setTimeout(()=>setFeedback(null),1500);
@@ -1041,13 +1047,14 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       return [remaining%60000 || 60000];
     }).concat((c.blend_jobs??[]).flatMap(job=>{
       const remaining=job.ready_at*1000-now;return remaining>0?[remaining]:[];
-    }));
+    })).concat(roverOrder && roverOrder.ready_at*1000>now
+      ?[((roverOrder.ready_at*1000-now)%60000)||60000]:[]);
     if(!waits.length) return;
     const timer=window.setTimeout(()=>setTick(n=>n+1),Math.min(60000,...waits)+30);
     const resume=()=>{if(document.visibilityState==='visible') setTick(n=>n+1);};
     document.addEventListener('visibilitychange',resume);
     return ()=>{window.clearTimeout(timer);document.removeEventListener('visibilitychange',resume);};
-  },[c.buildings,c.blend_jobs,tick]);
+  },[c.buildings,c.blend_jobs,roverOrder?.ready_at,tick]);
   useEffect(()=>{
     if(sheet && !dialog.current?.open) dialog.current?.showModal();
     if(!sheet && dialog.current?.open) dialog.current?.close();
@@ -1096,9 +1103,14 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     setEditingPlan({...plan,modules:[...plan.modules]});setBuildTarget(plan.kind);
     setBuildingSlot(null);setBuildPoint(null);setNotice('');setSheet('target');
   }
+  function collectRoverSale() {
+    if(!roverOrder || !act({type:'roverCollect'})) return false;
+    setRoverSaleReceipt({name:roverOrder.name,price:roverOrder.price});
+    return true;
+  }
   function openRover() {
     if(guideStage(c)===6 && !save.conflict && save.available) act({type:'guideStudio'});
-    setNotice('');setRoverSource(null);
+    setNotice('');setRoverSource(null);setLibraryId(undefined);
     if(c.designs.some(d=>d.assembly.every(isRoverPart) && layoutReady(d.assembly.filter(isRoverPart)))) setSheet('library');
     else {
       const draft=c.designs.find(d=>d.assembly.length>0 && d.assembly.every(isRoverPart) && !layoutIssue(d.assembly));
@@ -1506,6 +1518,30 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <span className="hidden sm:inline">{ft('Menu')}</span>
         </button>
       </header>
+      {!sheet && !placement && !brush && !buildPoint && buildingSlot===null && (roverOrder || roverSaleReceipt || (readyRover && readyRoverQuote)) &&
+        <section aria-label={ft('Rover production')} className="flex flex-wrap items-center gap-2 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829]">
+          <div className="min-w-0 flex-1" role="status">
+            <p className="text-xs font-bold text-[#536444]">{ft(roverOrder?'Rover production':roverSaleReceipt?'Rover sale':'Rover deployed')}</p>
+            <p className="font-black">{roverOrder?.name??roverSaleReceipt?.name??readyRover?.name}</p>
+            {roverOrder ? <p className="text-sm">{roverOrder.quantity} × · +{roverOrder.price} {ft('coins')}</p>:
+              roverSaleReceipt ? <p className="text-sm">+{roverSaleReceipt.price} {ft('coins')}</p>:
+              readyRoverQuote && <p className="text-sm">{ft('Produce for sale')} · {readyRoverQuote.cost} → {readyRoverQuote.price} {ft('coins')}</p>}
+          </div>
+          {roverOrder ? <button className={primary} disabled={save.conflict || !save.available || roverOrder.ready_at>Date.now()/1000}
+            onClick={collectRoverSale}>
+            {roverOrder.ready_at>Date.now()/1000
+              ?`${ft('In production')} · ${Math.max(1,Math.ceil((roverOrder.ready_at-Date.now()/1000)/60))}m`
+              :ft('Collect rover sale')}
+          </button> : roverSaleReceipt ? <button className={button} onClick={()=>setRoverSaleReceipt(null)}>{ft('Dismiss')}</button> :
+            readyRover && readyRoverQuote && <>
+              <button className={primary} disabled={save.conflict || !save.available || c.coins<readyRoverQuote.cost}
+                onClick={()=>{if(act({type:'roverProduce',id:readyRover.id,quantity:1})) {setReadyRoverId(null);setRoverSaleReceipt(null);}}}>
+                {ft('Start production')} · {readyRoverQuote.cost} {ft('coins')}
+              </button>
+              <button className={button} onClick={()=>{setLibraryId(readyRover.id);setSheet('library');}}>{ft('Review design')}</button>
+              <button className="min-h-10 px-2 font-bold" aria-label={ft('Dismiss')} onClick={()=>setReadyRoverId(null)}>×</button>
+            </>}
+        </section>}
       {careerGoal && (!guideVisible || guide>=6) && !sheet && !placement && !brush && !buildPoint && buildingSlot===null && !levelReveal &&
         <section className="flex items-center gap-2 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829]" aria-label={ft('Career goal')}>
           <div className="min-w-0 flex-1">
@@ -2557,10 +2593,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             </div>
           </div>
         </div>}
-        {sheet==='library' && <RoverLibrary career={c} disabled={save.conflict || !save.available}
+        {sheet==='library' && <RoverLibrary career={c} initialId={libraryId} disabled={save.conflict || !save.available}
           onNew={()=>startRover()} onEdit={startRover} onProgram={openProgram}
-          onProduce={(id,quantity)=>act({type:'roverProduce',id,quantity})}
-          onCollect={()=>act({type:'roverCollect'})}
+          onProduce={(id,quantity)=>{const ok=act({type:'roverProduce',id,quantity});if(ok) {setReadyRoverId(null);setRoverSaleReceipt(null);}return ok;}}
+          onCollect={()=>{const ok=collectRoverSale();if(ok) setSheet(null);return ok;}}
           onDelete={id=>act({type:'designDelete',id})}/>}
         {sheet==='rover' && <RoverAssembler
           initialName={editable?.name ?? (sourceDesign ? `${sourceDesign.name.slice(0,27)} copy` : 'My rover')}
@@ -2575,11 +2611,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           onBench={(id,blocks,controller,jobOrder)=>act({type:'bench',id,blocks,controller,jobOrder})}
           onCommission={(id,blocks,controller,jobOrder)=>{
             const ok=act({type:'commission',id,blocks,controller,jobOrder});
-            if(ok) {setSheet(null);window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));}
+            if(ok) {setReadyRoverId(id);setRoverSaleReceipt(null);setSheet(null);window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));}
             return ok;
           }}
           onEdit={startRover}
-          onFleet={(type,id)=>{if(act({type,id})) {setSheet(null);window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));}}} onOpen3D={onPlay3D}/>}
+          onFleet={(type,id)=>{if(act({type,id})) {if(type==='deploy') {setReadyRoverId(id);setRoverSaleReceipt(null);}
+            setSheet(null);window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));}}} onOpen3D={onPlay3D}/>}
         {notice && <p className="mt-3 rounded-lg bg-[#e0e8c8] p-2" role="status">{ft(notice)}</p>}
       </dialog>
     </div>
