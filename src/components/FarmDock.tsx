@@ -16,7 +16,7 @@ function Icon({id}:{id:Destination}) {
 export default function FarmDock({onSelect,crates,products=0,level=1}:{onSelect:(id:Destination)=>void;crates:number;products?:number;level?:number}) {
   const ft=useFarmText();
   const destinations=items.filter(item=>level>=2 || item.id==='farm' || item.id==='market');
-  return <nav aria-label="Farm actions" className={'sticky bottom-0 z-10 mt-auto grid gap-1 rounded-2xl border border-[#78945f] bg-[#243c30] p-1 text-[#fff1c6] shadow-lg '+(level>=2?'grid-cols-4':'grid-cols-2')}
+  return <nav aria-label="Farm actions" className={'grid gap-1 rounded-2xl border border-[#78945f] bg-[#243c30] p-1 text-[#fff1c6] shadow-lg '+(level>=2?'grid-cols-4':'grid-cols-2')}
     style={{paddingBottom:'max(4px, env(safe-area-inset-bottom))'}}>
     {destinations.map(item=><button key={item.id} type="button" onClick={()=>onSelect(item.id)}
       aria-current={item.id==='farm'?'page':undefined}
