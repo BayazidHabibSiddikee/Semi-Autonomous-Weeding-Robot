@@ -111,6 +111,16 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
   const [draftStorage,setDraftStorage]=useState(true);
   const committed=useRef(false);
   const [path,setPath]=useState<'choose'|'review'|'parts'>(initialEditId===undefined?'choose':'parts');
+  const [customizing,setCustomizing]=useState(false);
+  const editorHeading=useRef<HTMLHeadingElement>(null);
+  const lastCustomizing=useRef(false);
+  useEffect(()=>{
+    if(lastCustomizing.current!==customizing) {
+      lastCustomizing.current=customizing;
+      editorHeading.current?.focus();
+      editorHeading.current?.scrollIntoView({block:'nearest'});
+    }
+  },[customizing]);
   const [name,setName]=useState(initialName);
   const [assembly,setAssembly]=useState<{parts:RoverPart[];history:RoverPart[][];future:RoverPart[][]}>(
     ()=>({parts:structuredClone(initialParts),history:[],future:[]}));
@@ -204,6 +214,61 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
     <button type="button" className={btn} onClick={()=>{clearRoverDraft(initialEditId);setDraftChoice('editing');}}>{ft('Start fresh')}</button>
   </section>;
   const draftWarning=!draftStorage && <p role="status" className="rounded-lg bg-[#f4e4bb] p-2 text-sm">{ft('Draft storage is unavailable on this device.')}</p>;
+  if(path==='choose' && !customizing) {
+    const tool=parts.find(p=>p.category==='tool')?.choice;
+    const total=Math.max(0,cost-credit);
+    const affordable=buildStyles.map(style=>styleParts(parts,style))
+      .filter(p=>partCost(p)<=coins+credit && !roverProfile(p,'steady').overloaded)
+      .sort((a,b)=>partCost(a)-partCost(b))[0];
+    return <section className="grid gap-3" aria-label={ft('Build a rover')}>
+      {draftWarning}
+      <div>
+        <h3 ref={editorHeading} tabIndex={-1} className="text-xl font-black">{ft('Build a rover')}</h3>
+        <p className="text-sm">{ft('Choose its job, then build and program it.')}</p>
+      </div>
+      <Preview parts={parts}/>
+      <fieldset className="grid gap-2">
+        <legend className="mb-1 font-black">{ft('Rover job')}</legend>
+        <div className="grid grid-cols-3 gap-2">
+          {['Water crops','Harvest crops','Plant seeds'].map((job,i)=>
+            <button key={job} type="button" disabled={tool===undefined} aria-pressed={tool===i}
+              className={'grid min-h-20 justify-items-center gap-1 rounded-xl border-2 p-2 text-center text-sm font-bold '+
+                (tool===i?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
+              onClick={()=>setParts(old=>setPrimaryTool(old,i))}>
+              <svg viewBox="-30 -30 60 52" className="h-10 w-12" aria-hidden="true">
+                <PartArt part={{category:'tool',choice:i,x:2,z:1}}/>
+              </svg>
+              {ft(job)}
+            </button>)}
+        </div>
+      </fieldset>
+      <details className="rounded-xl bg-[#e0e8c8] p-3">
+        <summary className="cursor-pointer font-bold">{ft('Rover name')}</summary>
+        <label className="mt-2 grid gap-1 text-sm font-bold">{ft('Rover name')}
+          <input className="min-h-11 rounded-lg border border-[#a9bb8f] bg-white px-3 text-base"
+            maxLength={32} value={name} onChange={e=>setName(e.target.value)}/>
+        </label>
+      </details>
+      <button type="button" className={btn} onClick={()=>setCustomizing(true)}>{ft('Customize parts')}</button>
+      {!ready && <section className="grid gap-2 rounded-xl bg-[#f4e4bb] p-3">
+        <p role="status">{ft('Add a frame, wheels on both sides, a sensor and a farm tool.')}</p>
+        {completeRequired(parts) && <button className={btn} onClick={()=>{const next=completeRequired(parts);if(next) setParts(next);}}>
+          {ft('Add missing essentials')}</button>}
+        <button className={btn} onClick={()=>{setStep(0);setGuided(false);setPath('parts');}}>{ft('Arrange parts manually')}</button>
+      </section>}
+      {overloaded && <RoverLoad parts={parts} onFix={setParts}/>}
+      {total>coins && <div className="grid gap-2 rounded-xl bg-[#f4e4bb] p-3">
+        <p role="status" className="text-sm">{ft('Sell crops to earn more coins.')} · {total-coins} {ft('coins')}</p>
+        {affordable && <button className={btn} onClick={()=>setParts(affordable)}>{ft('Use affordable design')} · {Math.max(0,partCost(affordable)-credit)} {ft('coins')}</button>}
+      </div>}
+      <div className="sticky bottom-0 grid gap-2 rounded-xl bg-[#f5f0dc] p-2 shadow-md">
+        <p className="text-sm font-bold">{name || ft('My rover')} · {total} {ft('coins')}</p>
+        {!name.trim() && <p role="status" className="text-sm">{ft('Enter a rover name first.')}</p>}
+        <button type="button" className={active} disabled={disabled || !ready || overloaded || !name.trim() || total>coins}
+          onClick={saveAndProgram}>{ft('Build & program')} · {total} {ft('coins')}</button>
+      </div>
+    </section>;
+  }
   if(path==='choose') {
     const selected=parts.find(p=>p.category==='tool')?.choice??0;
     const profile=roverProfile(parts,'steady');
@@ -213,6 +278,8 @@ export default function RoverAssembler({initialName,initialParts,initialEditId,s
       .sort((a,b)=>partCost(a.parts)-partCost(b.parts));
     return <div className="grid gap-3">
       {draftWarning}
+      <h3 ref={editorHeading} tabIndex={-1} className="text-xl font-black">{ft('Customize rover')}</h3>
+      <button type="button" className={btn+' justify-self-start'} onClick={()=>setCustomizing(false)}>← {ft('Simple build')}</button>
       <div className="sticky top-0 z-10 rounded-xl bg-[#f5f0dc] pb-1">
         <Preview parts={parts}/>
       </div>
