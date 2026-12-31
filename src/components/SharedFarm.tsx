@@ -1639,7 +1639,15 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               </button>
             </article>;
           })}</div>
-          {active && <><BuildingPresets kind={active} parts={parts} coins={c.coins} compact
+          {active && <>
+          <button type="button" className={primary+' sticky bottom-0 z-10 shadow-md'} disabled={save.conflict || !save.available || full || c.coins<total}
+            onClick={()=>buildAt(active,buildPoint!,{paint:'original',modules:parts,rotation:0,name:''})}>
+            {ft(full?'Yard full':buildersAvailable(view)>0?'Build here':'Queue here')} · {total} {ft('coins')}
+          </button>
+          <details className="rounded-xl bg-[#e0e8c8] p-2">
+          <summary className="cursor-pointer text-sm font-bold">{ft('Customize')} {parts.length>0 && `· ${parts.length}`}</summary>
+          <div className="mt-2 grid gap-2">
+          <BuildingPresets kind={active} parts={parts} coins={c.coins} compact
             disabled={save.conflict || !save.available} onSelect={modules=>setYardQuickParts(old=>({...old,[active]:modules}))}/>
           <details className="rounded-xl bg-[#e0e8c8] p-2"><summary className="cursor-pointer text-sm font-bold">{ft('Choose individual parts')}</summary>
           <BuildingPartPicker kind={active} parts={parts} compact
@@ -1648,15 +1656,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               const next=current.includes(id)?current.filter(p=>p!==id):[...current,id];
               return validModules(active,next)?{...old,[active]:next}:old;
             })}/></details>
-          <button type="button" className={primary+' sticky bottom-0 z-10 shadow-md'} disabled={save.conflict || !save.available || full || c.coins<total}
-            onClick={()=>buildAt(active,buildPoint!,{paint:'original',modules:parts,rotation:0,name:''})}>
-            {ft(full?'Yard full':buildersAvailable(view)>0?'Build here':'Queue here')} · {total} {ft('coins')}
-          </button>
           <button type="button" className="min-h-10 text-sm font-bold text-[#36543a] underline"
             disabled={save.conflict || !save.available || full}
             onClick={()=>beginPlacement({kind:active,paint:'original',modules:parts,rotation:0},'',buildPoint!,true)}>
             {ft('Name, move or customize')}
-          </button></>}
+          </button>
+          </div></details></>}
           </>;
         })()}
         {(Object.keys(BUILDINGS) as BuildingKind[]).filter(kind=>level(c)>=BUILDINGS[kind].level).length>1 &&
@@ -1752,16 +1757,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             </svg>
             <h2 className="min-w-0 flex-1 text-lg font-black">{ft(moving?'Move':'Place')} {ft(BUILDINGS[placement.kind].name)}</h2>
             <button data-placement-confirm className={primary} disabled={!canConfirm} onClick={()=>confirm()}>{ft(moving?'Confirm move':`${freeBuilders?'Build':'Queue build'} · ${cost} coins`)}</button></div>
-          {!moving && !placementDesign && <div className="rounded-xl bg-[#e0e8c8] p-2">
-            <BuildingPresets kind={placement.kind} parts={placement.modules} paint={placement.paint} coins={c.coins}
-              compact disabled={save.conflict || !save.available}
-              onSelect={modules=>updatePlacementDesign({modules})}/>
-            <p role="status" className="mt-1 text-xs font-bold text-[#536444]">
-              {buildingImpact(c,placement.kind,placement.modules).join(' · ') || ft(BUILD_EFFECTS[placement.kind][0])}
-            </p>
-            {designHistory.past.length>0 && <button type="button" className="mt-1 min-h-10 rounded-lg bg-[#f5f0dc] px-2 text-xs font-bold"
-              onClick={()=>stepDesign(false)}>{ft('Undo design')}</button>}
-          </div>}
+          {!moving && !placementDesign && <p className="text-sm text-[#536444]">
+            {placement.modules.length
+              ? buildingImpact(c,placement.kind,placement.modules).join(' · ') || ft('No additional fitting bonuses')
+              : ft(BUILD_EFFECTS[placement.kind][0])}
+          </p>}
           {placementOptions && !moving && <div className="flex flex-wrap gap-2">
             <button type="button" className={button} aria-expanded={placementTypesOpen}
               aria-controls="placement-building-types" onClick={()=>{setPlacementTypesOpen(v=>!v);setPlacementDesign(false);}}>{ft('Change building')}</button>
@@ -1797,7 +1797,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             </button>}
             <button data-placement-options type="button" className={button} aria-expanded={placementOptions}
               onClick={()=>{setPlacementOptions(v=>!v);setPlacementDesign(false);setPlacementTypesOpen(false);}}>{ft('Options')}</button>
-            {!moving && copyPoint && <button className={button} disabled={!canConfirm} onClick={()=>confirm(true)}
+            {placementOptions && !moving && copyPoint && <button className={button} disabled={!canConfirm} onClick={()=>confirm(true)}
               title={ft('Start this building and preview another copy.')}>{ft('Build + copy')}</button>}</div>
           {placementOptions && <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs font-bold text-[#536444]">
             <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rotate-45 bg-[#a2c46b]" aria-hidden="true"/>{ft('Clear spot')}</span>
@@ -1805,13 +1805,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rotate-45 bg-[#d6a23d]" aria-hidden="true"/>{ft('Linked spot')}</span>}
             <span>{ft('Rotate to update markers.')}</span>
           </p>}
-          {partner && (placementOptions || (route && valid) ||
-            view.buildings.some(b=>b.kind===partner && b.level>0)) && <p role="status"
+          {partner && (placementOptions || (route && valid)) && <p role="status"
             className={'rounded-lg p-2 text-sm font-bold '+(route && valid?'bg-[#dce8bc]':'bg-[#e0e8c8]')}>
             {route && valid ? ft(service?'Shared service route · each independent pair saves 1 upkeep coin per day.':'Transfer route linked · saves 1 coin per crate in processing.') :
               ft(`Place near a ${BUILDINGS[partner as BuildingKind].name.toLowerCase()} to save ${service?'upkeep':'processing'} coins.`)}
           </p>}
-          {(!route || !valid) && partner &&
+          {placementOptions && (!route || !valid) && partner &&
             view.buildings.some(b=>b.kind===partner && b.level>0) &&
             <button className={button+' justify-self-start'} onClick={()=>{
               const point=linkedYard(view.buildings,placement.kind,Number(c.yard_expansions??0)>0,
