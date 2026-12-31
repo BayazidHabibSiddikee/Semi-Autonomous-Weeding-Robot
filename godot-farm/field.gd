@@ -3609,7 +3609,7 @@ func _use_level_notice(rank: int = -1) -> void:
 				_focus_next_task()
 				_refresh()
 			"Projects": _open_build_projects()
-			_: _preview_new_building(kind)
+			_: _open_build_hub(false,kind,true)
 	else:
 		var next := _next_locked()
 		if next >= 0 and career.level() >= Career.PLOT_LEVELS[next]:
@@ -4421,7 +4421,7 @@ func _scroll_to_blend_finish() -> void:
 
 func _add_blend_ingredients(compact: bool = false) -> void:
 	if compact and portrait:
-		_add_portrait_blend_cards()
+		_add_blend_cards()
 		return
 	if compact:
 		var heading := HBoxContainer.new()
@@ -4553,7 +4553,7 @@ func _add_blend_ingredients(compact: bool = false) -> void:
 		overlay_body.add_child(_catalog_label("More crops unlock at level %d." % next_unlock))
 
 ## The phone bench keeps the whole recipe visible in a row of touch cards.
-func _add_portrait_blend_cards() -> void:
+func _add_blend_cards() -> void:
 	var heading := HBoxContainer.new()
 	overlay_body.add_child(heading)
 	var count := _catalog_label("Mix · %d/%d" % [_blend_draft_units(),Career.MAX_BLEND_UNITS])
@@ -5190,19 +5190,9 @@ func _fill_simple_product() -> void:
 		var value := _catalog_label("%s ~%d · %s%d vs raw" % ["Buyer" if buyer_match else "Sale",int(sale.net),"+" if gain >= 0 else "−",absi(gain)])
 		value.add_theme_color_override("font_color",Color("#365c38") if gain >= 0 else Color("#a54832"))
 		info.add_child(value)
-	# On phones, the crop cards are the primary design controls. The jar
-	# and sale estimate stay pinned above them as ingredients change.
-	if portrait:
-		_add_portrait_blend_cards()
-		_add_inline_blend_finish()
-	else:
-		var edit_mix := _button("Done editing mix" if blend_mix_open else "Edit ingredients")
-		edit_mix.tooltip_text = "Change the amount of each crop in your product"
-		edit_mix.pressed.connect(func() -> void:
-			blend_mix_open = not blend_mix_open
-			_fill_blend_workshop()
-		)
-		overlay_body.add_child(edit_mix)
+	# Use the same direct ingredient and finish controls on desktop and touch.
+	_add_blend_cards()
+	_add_inline_blend_finish()
 	if blend_ideas_inline:
 		if _quick_blend_ideas().is_empty():
 			overlay_body.add_child(_catalog_label("Harvest two crates to unlock recipe ideas."))
@@ -5215,8 +5205,6 @@ func _fill_simple_product() -> void:
 			_fill_blend_workshop()
 		)
 		overlay_body.add_child(library)
-	if blend_mix_open and not portrait:
-		_add_blend_ingredients(true)
 	_add_blend_buyer_shortcut()
 	if _blend_draft_units() >= 2 and _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty():
 		overlay_body.add_child(_catalog_label("Add a second crop type or open Finish & label to choose Mill / dry."))
@@ -5231,7 +5219,7 @@ func _fill_simple_product() -> void:
 			_scroll_to_blend_finish()
 	)
 	options.add_child(finish)
-	if (blend_mix_open and not portrait) or blend_quick_finish_open:
+	if blend_quick_finish_open:
 		var save := _button("Update recipe" if _saved_blend_index(blend_draft_name) >= 0 else "Save recipe")
 		save.disabled = blend_draft_name.strip_edges().is_empty() or product_quote.is_empty()
 		save.tooltip_text = "Keep this named mix in your recipe library. No crops or coins are spent."
@@ -18028,14 +18016,14 @@ func _go_to_farm_goal(action_id: String) -> void:
 			if kind.is_empty():
 				_open_build_hub()
 			else:
-				_preview_new_building(kind)
+				_open_build_hub(false,kind,true)
 		"land":
 			var slot := _next_locked()
 			if slot >= 0:
 				_select_plot(slot)
 				_refresh()
 		"workshop":
-			_preview_new_building("workshop")
+			_open_first_workshop()
 		"blend": _open_blend_workshop()
 		"batches":
 			_open_blend_workshop()
@@ -18215,11 +18203,11 @@ func _show_lesson_action() -> void:
 				_focus_next_task()
 				_refresh("Sell crops to fund your workshop.")
 		else:
-			_preview_new_building("workshop")
+			_open_first_workshop()
 		return
 	if step in [7,8]:
 		if not career.has_building("workshop"):
-			_preview_new_building("workshop")
+			_open_crop_creation()
 		elif step == 8 and (not career.blend_jobs.is_empty() or not career.blend_lots.is_empty()):
 			_open_workshop_batches()
 		elif step == 7 and career.suggest_blend_mix("standard","fresh",false).is_empty() and career.suggest_blend_mix("standard","dried",false).is_empty():
