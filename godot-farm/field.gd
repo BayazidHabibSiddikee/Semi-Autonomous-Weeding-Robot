@@ -13056,30 +13056,24 @@ func _place_tray_preview(kind: String, content: Container) -> void:
 	_feedback_burst(_yard_world(point),"build","Queued" if note.ends_with("added to construction queue.") else "Started")
 	tray_last_project_slot = int(site.slot)
 	career.save_game()
-	tray_preview_position = null
-	# Keep the same design in hand while another affordable site is available.
-	# The next ghost is only a preview; each placement still needs a tap.
+	# Show the finished placement before offering another copy. Keep a valid
+	# next site ready for players who explicitly choose to build again.
 	var next_slot := _first_free_build_slot()
 	var next_point := career.available_yard_position(point+Vector2(2.5,0),int(plan.rotation))
 	var repeat := next_slot >= 0 and career.coins >= career.building_quote(kind,plan.modules) and career.yard_position_valid(next_point,int(plan.rotation))
-	tray_reviewing_project = not repeat
-	tray_can_place = repeat
-	if repeat:
-		tray_preview_position = next_point
-		tray_position_note = "Placed · Choose the next spot."
+	tray_reviewing_project = true
+	tray_can_place = false
+	tray_preview_position = next_point if repeat else null
+	tray_position_note = ""
 	if is_instance_valid(tray_fold_button):
-		tray_fold_button.text = "Map" if repeat else "View"
-	if not repeat:
-		tray_compact = false
+		tray_fold_button.text = "View"
+	tray_compact = false
 	tray_design_open = false
 	tray_look_open = false
 	_clear_tray_build_preview()
 	_clear_yard_selection()
 	_refresh(note)
-	if repeat:
-		_update_tray_build_preview(true)
-	else:
-		_reveal_farm_area(_yard_world(point),career.yard_half_size(int(plan.rotation)),2.0)
+	_reveal_farm_area(_yard_world(point),career.yard_half_size(int(plan.rotation)),2.0)
 	if is_instance_valid(content):
 		_fill_mobile_build_choices(content)
 
@@ -13107,6 +13101,13 @@ func _fill_tray_project_receipt(content: Container, slot: int) -> void:
 	var status := _catalog_label("%s · %s" % [title,phase])
 	status.add_theme_font_size_override("font_size",22)
 	content.add_child(status)
+	var fittings := career.building_modules(building)
+	var detail := "%d coins spent" % int(building.get("project_paid",0))
+	if not fittings.is_empty():
+		detail += " · " + career.building_design_impact(str(building.kind),fittings)
+	var description := _catalog_label(detail)
+	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	content.add_child(description)
 	var progress := ProgressBar.new()
 	progress.show_percentage = false
 	progress.custom_minimum_size.y = 12
@@ -13114,8 +13115,9 @@ func _fill_tray_project_receipt(content: Container, slot: int) -> void:
 	content.add_child(progress)
 	var actions := HBoxContainer.new()
 	content.add_child(actions)
-	var view := _button("View on farm")
+	var view := _button("Done")
 	view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	view.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	view.pressed.connect(func() -> void:
 		_close_build_tray()
 		_select_building(slot,true)
@@ -13123,7 +13125,10 @@ func _fill_tray_project_receipt(content: Container, slot: int) -> void:
 	actions.add_child(view)
 	var another := _button("Build another")
 	another.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	another.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	var cost := career.building_quote(tray_build_choice,tray_fittings)
+	another.disabled = not tray_preview_position is Vector2
+	if another.disabled:
+		another.text = "Need coins" if career.coins < cost else "Yard full"
 	another.pressed.connect(_resume_tray_build.bind(content))
 	actions.add_child(another)
 	if int(building.level) == 0 and int(building.get("days_left",0)) > 0:
