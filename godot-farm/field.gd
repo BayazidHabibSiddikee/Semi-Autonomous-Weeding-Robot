@@ -5390,30 +5390,20 @@ func _fill_simple_product() -> void:
 		layout.move_child(blend_pinned_preview,1)
 		bench = blend_pinned_preview
 	var header := HFlowContainer.new()
-	bench.add_child(header)
+	overlay_body.add_child(header)
 	var title := _catalog_label("Product bench")
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_size_override("font_size",22)
 	header.add_child(title)
-	var recipes := _button("Recipes")
-	_compact_button(recipes)
-	recipes.tooltip_text = "Browse available and saved recipes"
-	recipes.pressed.connect(func() -> void:
-		blend_choices_open = true
+	var library := _button("Product shelf")
+	_compact_button(library)
+	library.tooltip_text = "Browse ideas and saved products"
+	library.pressed.connect(func() -> void:
+		blend_library_open = true
 		blend_notice = ""
 		_fill_blend_workshop()
 	)
-	header.add_child(recipes)
-	if not career.blend_recipes.is_empty():
-		var library := _button("My products")
-		_compact_button(library)
-		library.tooltip_text = "Open your saved product designs"
-		library.pressed.connect(func() -> void:
-			blend_library_open = true
-			blend_notice = ""
-			_fill_blend_workshop()
-		)
-		header.add_child(library)
+	header.add_child(library)
 	var batches := _button("Batches · %d" % (career.blend_jobs.size()+career.blend_lots.size()))
 	_compact_button(batches)
 	batches.visible = not career.blend_jobs.is_empty() or not career.blend_lots.is_empty()
@@ -5480,9 +5470,9 @@ func _fill_simple_product() -> void:
 	# header; New mix clears the draft without spending anything.
 	if _blend_draft_units() == 0:
 		overlay_body.add_child(_catalog_label("Tap + on a crop to add it to your jar. Use at least two crates."))
+	else:
+		overlay_body.add_child(_catalog_label("Mix your crops · tap + or − to change the recipe."))
 	_add_blend_cards()
-	if not blend_quick_finish_open and _blend_draft_units() >= 2:
-		_add_inline_blend_finish()
 	_add_blend_buyer_shortcut()
 	if _blend_draft_units() >= 2 and _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty():
 		overlay_body.add_child(_catalog_label("Add a second crop type or open Finish & label to choose Mill / dry."))
@@ -6646,6 +6636,14 @@ func _fill_blend_library() -> void:
 	create.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	create.pressed.connect(_start_custom_mix)
 	overlay_body.add_child(create)
+	var ideas := _button("Browse recipe ideas")
+	ideas.pressed.connect(func() -> void:
+		blend_library_open = false
+		blend_choices_open = true
+		blend_notice = ""
+		_fill_blend_workshop()
+	)
+	overlay_body.add_child(ideas)
 	_add_blend_repeat_status()
 	if not blend_notice.is_empty():
 		overlay_body.add_child(_catalog_label(blend_notice))
