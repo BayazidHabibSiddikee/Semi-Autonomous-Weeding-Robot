@@ -5620,15 +5620,28 @@ func _fill_simple_product() -> void:
 	# needed for the current step.
 	if blend_product_step == 0:
 		if units == 0:
-			var suggestion := _best_available_blend_idea()
-			if not suggestion.is_empty():
-				var quote := _blend_quote(suggestion.mix,blend_draft_pack,str(suggestion.process))
-				var start := _button("Start with %s · %d coins" % [str(suggestion.title),int(quote.fee)])
-				start.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
-				start.tooltip_text = "Load this mix for editing. No crops or coins are spent yet."
-				start.pressed.connect(_select_recipe_idea.bind(suggestion.mix,str(suggestion.process),blend_draft_pack))
-				overlay_body.add_child(start)
-			overlay_body.add_child(_catalog_label("Or tap + to add crops from your harvest." if not suggestion.is_empty() else "Tap + to add crops from your harvest."))
+			var starting_ideas: Array[Dictionary] = []
+			for idea in _quick_blend_ideas():
+				var estimate := _blend_quote(idea.mix,blend_draft_pack,str(idea.process))
+				if not estimate.is_empty() and int(estimate.fee) <= career.coins:
+					starting_ideas.append(idea)
+			if not starting_ideas.is_empty():
+				overlay_body.add_child(_catalog_label("Start with a mix, or add your own crops"))
+				var starts := HBoxContainer.new()
+				starts.add_theme_constant_override("separation",6)
+				overlay_body.add_child(starts)
+				for i in range(mini(2,starting_ideas.size())):
+					var idea: Dictionary = starting_ideas[i]
+					var quote := _blend_quote(idea.mix,blend_draft_pack,str(idea.process))
+					var start := _button("%s\nCost %d · sell ~%d" % [str(idea.title),int(quote.fee),int(quote.sale.net)])
+					start.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					start.add_theme_font_size_override("font_size",15)
+					start.add_theme_stylebox_override("normal",_style(Color("#edc45e") if i == 0 else Color("#e5e9d6"),12))
+					start.tooltip_text = "Load this mix for editing. No crops or coins are spent yet."
+					start.pressed.connect(_select_recipe_idea.bind(idea.mix,str(idea.process),blend_draft_pack))
+					starts.add_child(start)
+			else:
+				overlay_body.add_child(_catalog_label("Tap + to add crops from your harvest."))
 		elif units == 1:
 			overlay_body.add_child(_catalog_label("Add one more crate to continue."))
 		_add_blend_cards()
