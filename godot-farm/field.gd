@@ -13359,7 +13359,7 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	if is_instance_valid(build_tray_panel):
 		var base_height := (430 if portrait else (540 if tray_parts_open else 385)) if tray_design_open else (160 if tray_compact else (305 if portrait else 400))
 		if not tray_design_open and not tray_compact:
-			base_height = 300 if portrait else 260
+			base_height = 365 if portrait else 320
 			if is_instance_valid(tray_projects_button):
 				base_height += 44
 		build_tray_panel.offset_top = -base_height - (60 if can_undo else 0)
@@ -13963,6 +13963,28 @@ func _fill_quick_build_card(content: Container) -> void:
 	effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	effect.add_theme_font_size_override("font_size",15)
 	copy.add_child(effect)
+	# Keep the first useful fitting choice on the placement card. The player can
+	# still open Design to arrange individual parts or make a custom setup.
+	var setups := HBoxContainer.new()
+	setups.add_theme_constant_override("separation",6)
+	content.add_child(setups)
+	var choices := _building_setups(kind)
+	for i in range(mini(2,choices.size())):
+		var setup: Dictionary = choices[i]
+		var parts: Array = setup.parts
+		if not career.valid_build_modules(kind,parts):
+			continue
+		var selected := _same_build_fittings(tray_fittings,parts)
+		var option := _button("%s · %d" % [str(setup.name),career.building_quote(kind,parts)])
+		_compact_button(option)
+		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		option.add_theme_font_size_override("font_size",15)
+		option.tooltip_text = career.building_design_impact(kind,parts)
+		option.accessibility_name = "%s fittings, %d coins%s" % [str(setup.name),career.building_quote(kind,parts),", selected" if selected else ""]
+		if selected:
+			option.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+		option.pressed.connect(_apply_tray_setup.bind(kind,parts,content))
+		setups.add_child(option)
 	var site := _tray_build_site(kind)
 	var partner := career.yard_link_partner(kind)
 	var linked_option := not partner.is_empty() and career.building_level(partner) > 0
