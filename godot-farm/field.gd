@@ -12300,18 +12300,25 @@ func _fill_mobile_build_choices(content: Container, focus_fitting: String = "!")
 	var description := _catalog_label(effect)
 	description.add_theme_font_size_override("font_size",16)
 	info.add_child(description)
-	# Keep the first view focused on the building. Individual fittings live in
-	# Customize; a priced preset gives new players a one-tap starting point.
+	# Offer complete designs before placement; individual fittings remain
+	# available in Customize. Selecting a kit only changes the preview.
 	if not tray_design_open:
-		var recommended: Array = _building_setups(kind)[1].parts
-		if career.valid_build_modules(kind,recommended) and not _same_build_fittings(tray_fittings,recommended):
-			var kit_cost := career.building_quote(kind,recommended)
-			var kit := _button("Recommended kit · %d coins" % kit_cost)
+		var kits := HBoxContainer.new()
+		kits.add_theme_constant_override("separation",4)
+		content.add_child(kits)
+		for setup in _building_setups(kind):
+			var parts: Array = setup.parts
+			if not career.valid_build_modules(kind,parts):
+				continue
+			var kit_cost := career.building_quote(kind,parts)
+			var kit := _button("%s · %d" % [str(setup.name),kit_cost])
 			_compact_button(kit)
-			kit.tooltip_text = career.building_design_impact(kind,recommended)
-			kit.disabled = kit_cost > career.coins
-			kit.pressed.connect(_apply_tray_setup.bind(kind,recommended,content))
-			content.add_child(kit)
+			kit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			kit.tooltip_text = career.building_design_impact(kind,parts)
+			if _same_build_fittings(tray_fittings,parts):
+				kit.add_theme_stylebox_override("normal",_style(Color("#edc45e"),10))
+			kit.pressed.connect(_apply_tray_setup.bind(kind,parts,content))
+			kits.add_child(kit)
 	var position_row := HBoxContainer.new()
 	content.add_child(position_row)
 	position_row.visible = not portrait or tray_design_open or tray_preview_position is Vector2

@@ -1583,39 +1583,16 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             </svg>
             <h2 className="min-w-0 flex-1 text-lg font-black">{ft(moving?'Move':'Place')} {ft(BUILDINGS[placement.kind].name)}</h2>
             <button data-placement-confirm className={primary} disabled={!canConfirm} onClick={()=>confirm()}>{ft(moving?'Confirm move':`Build · ${cost} coins`)}</button></div>
-          {!moving && !placementDesign && (()=>{
-            const specs=BUILD_MODULES[placement.kind];
-            const choices=[{name:'Basic',id:null,detail:BUILD_EFFECTS[placement.kind][0]},
-              ...Object.entries(specs).map(([id,spec])=>({name:spec.name,id,detail:spec.effect}))];
-            return <fieldset className="grid gap-1 rounded-xl bg-[#e0e8c8] p-2">
-              <legend className="px-1 text-sm font-black">{ft('Choose fittings')}</legend>
-              <p className="text-xs text-[#536444]">{ft('Tap fittings to add or remove them. You can combine parts.')}</p>
-              <div className="flex snap-x gap-2 overflow-x-auto pb-1">{choices.map(choice=>{
-                const active=choice.id===null?placement.modules.length===0:placement.modules.includes(choice.id);
-                const price=choice.id===null?BUILDINGS[placement.kind].cost:specs[choice.id].cost;
-                const modules=choice.id===null?[]:active?placement.modules.filter(m=>m!==choice.id):[...placement.modules,choice.id];
-                return <button key={choice.name} type="button" aria-pressed={active} title={ft(choice.detail)}
-                  disabled={save.conflict || !save.available || !validModules(placement.kind,modules)}
-                  className={'grid w-28 shrink-0 snap-start content-start gap-1 rounded-xl border-2 p-2 text-left '+
-                    (active?'border-[#527648] bg-[#d4e5b5]':'border-[#c3d0ab] bg-[#fff8e2]')}
-                  onClick={()=>{if(!active || choice.id!==null) updatePlacementDesign({modules});}}>
-                  <svg viewBox="-48 -55 96 85" className="h-14 w-full rounded-lg bg-[#dce8bc]" aria-hidden="true">
-                    <BuildingArt kind={placement.kind} paint={placement.paint} modules={choice.id===null?[]:[choice.id]}/>
-                  </svg>
-                  <span className="min-w-0"><strong className="block text-sm">{ft(choice.name)}</strong>
-                    <span className="block text-xs">{choice.id!==null?'+':''}{price} {ft('coins')}{active?' ✓':''}</span></span>
-                </button>;
-              })}</div>
-              <div className="flex items-center gap-2">
-                <p role="status" className="min-w-0 flex-1 text-xs text-[#536444]">
-                  {placement.modules.length===0?ft(BUILD_EFFECTS[placement.kind][0]):
-                    placement.modules.map(m=>ft(BUILD_MODULES[placement.kind][m]?.effect??'')).join(' ')}
-                </p>
-                {designHistory.past.length>0 && <button type="button" className="min-h-10 rounded-lg bg-[#f5f0dc] px-2 text-xs font-bold"
-                  onClick={()=>stepDesign(false)}>{ft('Undo design')}</button>}
-              </div>
-            </fieldset>;
-          })()}
+          {!moving && !placementDesign && <div className="rounded-xl bg-[#e0e8c8] p-2">
+            <BuildingPresets kind={placement.kind} parts={placement.modules} paint={placement.paint} coins={c.coins}
+              compact disabled={save.conflict || !save.available}
+              onSelect={modules=>updatePlacementDesign({modules})}/>
+            <p role="status" className="mt-1 text-xs font-bold text-[#536444]">
+              {buildingImpact(c,placement.kind,placement.modules).join(' · ') || ft(BUILD_EFFECTS[placement.kind][0])}
+            </p>
+            {designHistory.past.length>0 && <button type="button" className="mt-1 min-h-10 rounded-lg bg-[#f5f0dc] px-2 text-xs font-bold"
+              onClick={()=>stepDesign(false)}>{ft('Undo design')}</button>}
+          </div>}
           {placementOptions && !moving && <div className="flex flex-wrap gap-2">
             <button type="button" className={button} aria-expanded={placementTypesOpen}
               aria-controls="placement-building-types" onClick={()=>{setPlacementTypesOpen(v=>!v);setPlacementDesign(false);}}>{ft('Change building')}</button>
@@ -1651,7 +1628,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             </button>}
             <button data-placement-options type="button" className={button} aria-expanded={placementOptions}
               onClick={()=>{setPlacementOptions(v=>!v);setPlacementDesign(false);setPlacementTypesOpen(false);}}>{ft('Options')}</button>
-            {placementOptions && !moving && copyPoint && <button className={button} disabled={!canConfirm} onClick={()=>confirm(true)}
+            {!moving && copyPoint && <button className={button} disabled={!canConfirm} onClick={()=>confirm(true)}
               title={ft('Start this building and preview another copy.')}>{ft('Build + copy')}</button>}</div>
           {placementOptions && <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs font-bold text-[#536444]">
             <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rotate-45 bg-[#a2c46b]" aria-hidden="true"/>{ft('Clear spot')}</span>
