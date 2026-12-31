@@ -177,7 +177,8 @@ static func seedling_mesh() -> ArrayMesh:
 	stem.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_segment(stem,Vector3.ZERO,Vector3(0,0.13,0),0.012)
 	stem.commit(result)
-	result.surface_set_material(0,material(Color("#7f9b48"),0.9))
+	var stem_color := crop_color("tomato_stem","#637e3c").lerp(Color("#a3b85b"),0.35)
+	result.surface_set_material(0,material(stem_color,0.9))
 	var leaf := SurfaceTool.new()
 	leaf.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for side in [-1.0,1.0]:
@@ -200,7 +201,8 @@ static func seedling_mesh() -> ArrayMesh:
 			right = r
 	leaf.generate_normals()
 	leaf.commit(result)
-	var green := material(Color("#75a344"),0.88)
+	var leaf_color := crop_color("tomato_leaf","#416d35").lerp(Color("#a3b85b"),0.42)
+	var green := material(leaf_color,crop_roughness("leaf_roughness",0.88))
 	green.cull_mode = BaseMaterial3D.CULL_DISABLED
 	result.surface_set_material(1,green)
 	return result
@@ -231,7 +233,7 @@ static func bean_seedling_mesh() -> ArrayMesh:
 		_triangle(leaves,mid,tip,right)
 	leaves.generate_normals()
 	leaves.commit(result)
-	var green := material(crop_color("bean_leaf","#487039"),0.90)
+	var green := material(crop_color("bean_leaf","#487039"),crop_roughness("leaf_roughness",0.90))
 	green.cull_mode = BaseMaterial3D.CULL_DISABLED
 	result.surface_set_material(1,green)
 	return result
