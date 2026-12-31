@@ -9283,13 +9283,21 @@ func _update_farm_home() -> void:
 	var work := int(shift.harvest)+int(shift.water)+int(shift.seeds.size())
 	var detail := ""
 	var needs_workshop := not career.has_building("workshop") and not _building_in_progress("workshop")
+	var level_goal: Dictionary = {}
+	if rank < Career.LEVEL_SALES.size() and career.sales >= int(Career.LEVEL_SALES[rank]):
+		var requirement: Dictionary = career.next_level_project()
+		if not requirement.is_empty():
+			level_goal = _level_project_goal(str(requirement.id))
+	# A field or seed destination asks the player to earn resources. Keep the
+	# actual farm action on the main button until that requirement is affordable.
+	var needs_field_work := not level_goal.is_empty() and str(level_goal.action) in ["field","seeds"]
 	# Offer the next level as soon as its requirements are met.
 	if career.can_level_up():
 		farm_home_action = "level"
 		action.text = "Level up · Lv %d" % (rank+1)
 		detail = "Your sales and farm goals are complete. Unlock the next level."
-	elif rank < Career.LEVEL_SALES.size() and career.sales >= int(Career.LEVEL_SALES[rank]) and not career.next_level_project().is_empty():
-		var goal := _level_project_goal(str(career.next_level_project().id))
+	elif not level_goal.is_empty() and not needs_field_work:
+		var goal := level_goal
 		farm_home_action = "goal"
 		farm_home_goal_id = str(goal.action)
 		instruction.text = "Level %d goal" % (rank+1)
@@ -9406,6 +9414,10 @@ func _update_farm_home() -> void:
 		single_plot_button.tooltip_text = "Harvest %d · Water %d · Plant %d" % [shift.harvest,shift.water,shift.seeds.size()]
 		single_plot_button.disabled = false
 		single_plot_button.show()
+	if needs_field_work:
+		home_goal_action = ""
+		lesson_button.hide()
+		detail = ("Level %d: %s" % [rank+1,str(level_goal.detail)]) + (" · " + detail if not detail.is_empty() else "")
 	# Goals remain available from the farm title and menu. Only ready
 	# milestones and useful next actions need a second button here.
 	# Product work remains one tap away while the main action handles crops.
