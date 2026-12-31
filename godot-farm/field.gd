@@ -7540,7 +7540,7 @@ func _process(delta: float) -> void:
 		project_poll = 0.0
 		_update_day_progress()
 		_update_live_day_caption()
-		if quick_sale and sale_preview_index < 0 and is_instance_valid(rover_sale_status) and not rover_sale_status.is_queued_for_deletion() and not career.production_order.is_empty():
+		if ((quick_sale and sale_preview_index < 0) or studio_landing) and is_instance_valid(rover_sale_status) and not rover_sale_status.is_queued_for_deletion() and not career.production_order.is_empty():
 			_update_rover_sale_status()
 		if is_instance_valid(action) and action.text == "View production" and selected_building_slot >= 0:
 			var seconds := _next_workshop_seconds()
@@ -19884,6 +19884,8 @@ func _render_workshop() -> void:
 
 ## A short studio landing page keeps crop products and robots one tap away.
 func _fill_studio_landing() -> void:
+	rover_sale_status = null
+	rover_sale_collect = null
 	var project: Dictionary = career.next_level_project()
 	var suggested := "rover" if str(project.get("id","")) == "rover" else "crop"
 	var title := Label.new()
@@ -20040,6 +20042,7 @@ func _fill_studio_landing() -> void:
 					quick_hub = false
 				_fill_workshop()
 			)
+			_add_rover_production_shortcut(card_actions)
 			# Starting a new design preserves the current one. Go straight to
 			# the job picker instead of opening another product menu.
 			var secondary := HFlowContainer.new()
@@ -20092,6 +20095,42 @@ func _fill_studio_landing() -> void:
 			_open_buyer_contracts()
 		)
 		workshop_controls.add_child(buyers)
+
+## Offer the next production step on the studio card itself.
+func _add_rover_production_shortcut(parent: Container) -> void:
+	if not career.production_order.is_empty():
+		var order: Dictionary = career.production_order
+		parent.add_child(_catalog_label("%d × %s · sale %d coins" % [int(order.get("quantity",1)),str(order.name),int(order.price)]))
+		rover_sale_status = _catalog_label("")
+		parent.add_child(rover_sale_status)
+		var collect := _button("Collect sale · +%d" % int(order.price))
+		rover_sale_collect = collect
+		collect.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		collect.pressed.connect(func() -> void:
+			var note: String = career.collect_production()
+			career.save_game()
+			_refresh(note)
+			_fill_workshop()
+			_workshop_note(note)
+		)
+		parent.add_child(collect)
+		_update_rover_sale_status()
+		return
+	var quote: Dictionary = career.production_quote()
+	if quote.is_empty():
+		return
+	parent.add_child(_catalog_label("Verified · sell for %d coins · tax %d" % [int(quote.price),int(quote.tax)]))
+	var produce := _button("Produce a copy · %d coins" % int(quote.cost))
+	produce.disabled = career.coins < int(quote.cost)
+	produce.tooltip_text = "Fabricate one copy in 20 seconds, then collect the sale."
+	produce.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	produce.pressed.connect(func() -> void:
+		var note: String = career.order_production()
+		career.save_game()
+		_fill_workshop()
+		_workshop_note(note)
+	)
+	parent.add_child(produce)
 
 ## Show the player's named products at the studio entrance.
 func _add_studio_product_shelf() -> void:
