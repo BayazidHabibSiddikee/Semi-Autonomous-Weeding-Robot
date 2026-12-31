@@ -7518,10 +7518,9 @@ func _sync_world_action_layout() -> void:
 	if is_instance_valid(building_manage_button) and building_manage_button.get_parent() != manage_parent:
 		building_manage_button.reparent(manage_parent)
 		changed = true
-	# On phones, copying a selected structure belongs beside its name.
-	# The placement preview shows the full cost before any coins are spent.
+	# Keep copying beside the building's main action on narrow screens too.
 	if is_instance_valid(building_copy_quick):
-		var copy_parent: Node = instruction.get_parent() if portrait and selected_building_slot >= 0 else button_row
+		var copy_parent: Node = button_row
 		if building_copy_quick.get_parent() != copy_parent:
 			building_copy_quick.reparent(copy_parent)
 			changed = true
@@ -8674,6 +8673,14 @@ func _update_hud(note: String = "") -> void:
 			var kind := str(building.kind)
 			var current := int(building.level)
 			var pending := int(building.get("days_left",0)) > 0
+			# Reuse the actual fitted design directly from the selected building.
+			# Copy opens a movable preview; construction still requires confirmation.
+			if not busy and not layout_editing and is_instance_valid(building_copy_quick):
+				var copy_info := _building_copy_info(selected_building_slot)
+				if bool(copy_info.get("clear",false)):
+					building_copy_quick.text = "Copy · %d" % int(copy_info.cost)
+					building_copy_quick.tooltip_text = "Preview another %s with the same fittings, paint and rotation" % str(Career.BUILDINGS[kind].name)
+					building_copy_quick.show()
 			var title := str(building.get("name",""))
 			var short_titles := {"workshop":"Workshop","irrigation":"Water","harvest":"Harvest","silo":"Silo","nursery":"Nursery"}
 			var default_title := str(short_titles.get(kind,Career.BUILDINGS[kind].name)) if portrait else str(Career.BUILDINGS[kind].name)
