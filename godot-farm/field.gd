@@ -3994,6 +3994,8 @@ func _fill_farm_menu() -> void:
 	_farm_menu_tile(grid,"Farm map",preload("res://assets/ui-map.svg"),_toggle_farm_overview)
 	if not career.buildings.is_empty():
 		_farm_menu_tile(grid,"Arrange farm",preload("res://assets/ui-tools.svg"),_begin_layout_mode)
+	if not _upgrade_candidates().is_empty():
+		_farm_menu_tile(grid,"Upgrades",preload("res://assets/ui-tools.svg"),_open_upgrade_board)
 	var next_land := _next_locked()
 	if next_land >= 0 and career.sales > 0 and career.level() >= Career.PLOT_LEVELS[next_land]:
 		_farm_menu_tile(grid,"Expand land · %d" % Career.PLOT_COSTS[next_land],preload("res://assets/ui-map.svg"),_preview_next_land)
@@ -8841,6 +8843,71 @@ func _tend_farm(include_empty: bool = true) -> void:
 	_show_changes(previous,coins_before,crates_before)
 
 ## Upgrades use the same construction rules as the building menu.
+## List upgrades unlocked by the current farm level, including ones still
+## waiting on coins. Affordable projects appear first.
+func _upgrade_candidates() -> Array[Dictionary]:
+	var candidates: Array[Dictionary] = []
+	for building in career.buildings:
+		var current := int(building.get("level",0))
+		if current < 1 or current >= 3 or int(building.get("days_left",0)) > 0 or career.level() < current+2:
+			continue
+		var slot := int(building.slot)
+		var kind := str(building.kind)
+		candidates.append({"slot":slot,"kind":kind,"level":current,
+			"cost":career.upgrade_cost(kind,slot)})
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if int(a.cost) == int(b.cost):
+			return int(a.slot) < int(b.slot)
+		return int(a.cost) < int(b.cost)
+	)
+	return candidates
+
+## Preview an upgrade on the actual farm before committing any coins.
+func _open_upgrade_board() -> void:
+	if not _open_panel("Building upgrades"):
+		return
+	overlay_body.add_child(_catalog_label("Choose a building to preview its next level."))
+	var candidates := _upgrade_candidates()
+	if candidates.is_empty():
+		overlay_body.add_child(_catalog_label("No upgrades unlocked yet. Raise your farm level or finish construction."))
+	for candidate in candidates:
+		var kind := str(candidate.kind)
+		var current := int(candidate.level)
+		var slot := int(candidate.slot)
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel",_style(Color("#e5e9d6"),12))
+		overlay_body.add_child(card)
+		var column := VBoxContainer.new()
+		card.add_child(column)
+		var row := HBoxContainer.new()
+		column.add_child(row)
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/build-%s-level-%d.png" % [kind,current+1]) as Texture2D
+		picture.custom_minimum_size = Vector2(76,64)
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		row.add_child(picture)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(info)
+		info.add_child(_catalog_label("%s · Lv %d → %d" % [str(Career.BUILDINGS[kind].name),current,current+1]))
+		var effect := _catalog_label(career.building_effect(kind,current+1))
+		effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		info.add_child(effect)
+		var preview := _button("Preview · %d coins · %ds" % [int(candidate.cost),int(Career.BUILD_DAYS[current+1])*Career.BUILD_SECONDS_PER_DAY])
+		preview.pressed.connect(func() -> void:
+			_close_workshop()
+			_select_building(slot,true)
+			_upgrade_selected_building()
+		)
+		column.add_child(preview)
+	var back := _button("Back to farm menu")
+	back.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_more()
+	)
+	overlay_body.add_child(back)
+
 func _building_upgrade_ready(index: int) -> bool:
 	if index < 0 or index >= career.buildings.size():
 		return false
