@@ -1565,8 +1565,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               </button>
             </article>;
           })}</div>
-          {active && <BuildingPresets kind={active} parts={parts} coins={c.coins} compact
-            disabled={save.conflict || !save.available} onSelect={next=>setYardQuickParts(old=>({...old,[active]:next}))}/>}
+          {active && <BuildingPartPicker kind={active} parts={parts} compact
+            disabled={save.conflict || !save.available} onToggle={id=>setYardQuickParts(old=>{
+              const current=old[active]??[];
+              const next=current.includes(id)?current.filter(p=>p!==id):[...current,id];
+              return validModules(active,next)?{...old,[active]:next}:old;
+            })}/>}
           </>;
         })()}
         {(Object.keys(BUILDINGS) as BuildingKind[]).filter(kind=>level(c)>=BUILDINGS[kind].level).length>1 &&
