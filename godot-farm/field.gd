@@ -20880,6 +20880,11 @@ func _fill_finished_machine(help: Label) -> void:
 		help.text = "Test this draft, then update the farm machine. The previous version stays on the farm."
 	else:
 		help.text = "Run a drive test before using or selling this design."
+	# Choose the job schedule while the machine is still a draft. These
+	# controls update the same program used by the drive test and farm work.
+	if not verified and not quick_options and not needs_behavior and not bool(profile.overloaded) and bool(profile.stable):
+		_add_work_schedule_choices(workshop_controls)
+		workshop_controls.add_child(_catalog_label("Changing the schedule requires a new drive test."))
 	var field_action := false
 	if verified and not quick_options:
 		field_action = _add_rover_field_action(workshop_controls,true)
@@ -22649,7 +22654,7 @@ func _fill_snap_controls() -> void:
 		var note: String = _edit_rover(Callable(career,"place").bind(part_category,part_choice,slot.x,slot.y))
 		career.save_game()
 		_draw_rover_preview()
-		if note == "Part attached.":
+		if note in ["Part attached.","Wheels attached."]:
 			part_category = career.suggested_category()
 			part_choice = 0
 			guided_index = 0
