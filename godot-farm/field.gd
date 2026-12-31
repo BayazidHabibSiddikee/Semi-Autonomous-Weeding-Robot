@@ -14228,6 +14228,7 @@ func _add_tray_build_switcher(content: Container) -> void:
 	var strip := ScrollContainer.new()
 	strip.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	strip.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	strip.follow_focus = true
 	strip.custom_minimum_size.y = 108
 	content.add_child(strip)
 	var row := HBoxContainer.new()
@@ -14268,7 +14269,13 @@ func _add_tray_build_switcher(content: Container) -> void:
 		choice.pressed.connect(_select_mobile_build_choice.bind(str(kind),content))
 		tile.add_child(choice)
 		if selected_kind:
-			strip.ensure_control_visible.call_deferred(tile)
+			_reveal_building_strip(strip,tile)
+
+## Wait for the new tiles to be laid out before revealing the selection.
+func _reveal_building_strip(strip: ScrollContainer, tile: Control) -> void:
+	await get_tree().process_frame
+	if is_instance_valid(strip) and is_instance_valid(tile) and tile.is_inside_tree():
+		strip.ensure_control_visible(tile)
 
 func _select_mobile_build_choice(kind: String, content: Container) -> void:
 	if not is_instance_valid(content):
