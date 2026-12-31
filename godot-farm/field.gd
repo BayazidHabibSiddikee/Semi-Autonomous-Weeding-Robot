@@ -18828,7 +18828,7 @@ func _open_workshop(show_landing: bool = true, start_hand_build: bool = false) -
 	var footer := HBoxContainer.new()
 	layout.add_child(footer)
 	hand_build_button = _button("Build by hand")
-	hand_build_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hand_build_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER if portrait else Control.SIZE_EXPAND_FILL
 	hand_build_button.tooltip_text = "Start with an empty design and place each part yourself."
 	hand_build_button.pressed.connect(_begin_rover_assembly)
 	footer.add_child(hand_build_button)
@@ -18837,6 +18837,8 @@ func _open_workshop(show_landing: bool = true, start_hand_build: bool = false) -
 	kit_build_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	kit_build_button.pressed.connect(_kit_primary_action)
 	footer.add_child(kit_build_button)
+	if portrait:
+		footer.move_child(kit_build_button,0)
 	guided_attach_button = _button("Attach part")
 	guided_attach_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	guided_attach_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
@@ -20706,14 +20708,14 @@ func _render_workshop() -> void:
 			var parts: Array = career.starter_blueprint(quick_tool_choice,int(quick_part_choices.frame),int(quick_part_choices.drive),int(quick_part_choices.sensor),quick_kit_extra_tools)
 			var profile: Dictionary = career.rover_profile(parts,career.controller)
 			if career.coins < cost:
-				kit_build_button.text = "Market · need %d coins" % (cost-career.coins) if career.crates > 0 else "Return to farm · need %d coins" % (cost-career.coins)
+				kit_build_button.text = ("Market · need %d" if career.crates > 0 else "Earn %d more coins") % (cost-career.coins) if portrait else (("Market · need %d coins" if career.crates > 0 else "Return to farm · need %d coins") % (cost-career.coins))
 				kit_build_button.disabled = false
 			else:
 				kit_build_button.text = "Build rover · %d coins" % cost
 				kit_build_button.disabled = bool(profile.overloaded) or not bool(profile.stable)
 	if is_instance_valid(hand_build_button):
 		hand_build_button.visible = picking_product and career.assembly.is_empty()
-		hand_build_button.text = "Place parts myself"
+		hand_build_button.text = "By hand" if portrait else "Place parts myself"
 		hand_build_button.add_theme_stylebox_override("normal",_style(Color("#e5e9d6"),12))
 		if is_instance_valid(kit_build_button):
 			kit_build_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
@@ -20763,7 +20765,7 @@ func _render_workshop() -> void:
 		studio_intro.visible = guided_build or (picking_product and not portrait)
 	if is_instance_valid(preview_picture):
 		preview_picture.visible = not landing and not (quick_sale and career.assembly.is_empty() and career.production_order.is_empty() and sale_preview_index < 0)
-		preview_picture.custom_minimum_size.y = 120 if program_editing else (140 if quick_sale else (175 if portrait and guided_build else (180 if portrait and picking_product else 200)))
+		preview_picture.custom_minimum_size.y = 120 if program_editing else (140 if quick_sale else (175 if portrait and guided_build else (132 if portrait and picking_product and career.assembly.is_empty() else (180 if portrait and picking_product else 200))))
 	if is_instance_valid(preview_caption):
 		preview_caption.visible = is_instance_valid(preview_picture) and preview_picture.visible
 		preview_caption.text = "Drag sideways to rotate" if quick_hub or program_editing else "Drag to rotate · Tap a spot to select"
@@ -21418,13 +21420,15 @@ func _add_kit_styles(parent: Container) -> void:
 
 ## Keep the job picker short until the player wants to change hardware.
 func _add_kit_customization(parent: Container) -> void:
-	var summary := HBoxContainer.new()
+	var summary: Container = VBoxContainer.new() if portrait else HBoxContainer.new()
 	parent.add_child(summary)
 	var names := {"frame":["Timber","Steel"],"drive":["Small","Wide","Low drag"],"sensor":["Camera","Lidar"]}
 	var description := _catalog_label("%s frame · %s wheels · %s" % [
 		names.frame[int(quick_part_choices.frame)],names.drive[int(quick_part_choices.drive)],
 		names.sensor[int(quick_part_choices.sensor)]])
 	description.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if portrait:
+		description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	summary.add_child(description)
 	var customize := _button("Done" if quick_kit_parts_open else "Customize parts")
 	customize.pressed.connect(func() -> void:
@@ -21579,7 +21583,8 @@ func _fill_machine_hub() -> void:
 
 ## Preview a complete, editable design before buying any components.
 func _fill_rover_design_steps() -> void:
-	workshop_controls.add_child(_catalog_label("Choose a farm job"))
+	if not portrait:
+		workshop_controls.add_child(_catalog_label("Choose a farm job"))
 	var jobs := ["Water","Harvest","Seed"]
 	var images := ["water","harvest","seed"]
 	var demand := career.rover_job_demand()
@@ -21601,6 +21606,9 @@ func _fill_rover_design_steps() -> void:
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		stack.add_child(picture)
 		var pick := _button(jobs[i])
+		if portrait:
+			_compact_button(pick)
+			pick.clip_text = true
 		pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pick.pressed.connect(func() -> void:
 			quick_tool_choice = i
