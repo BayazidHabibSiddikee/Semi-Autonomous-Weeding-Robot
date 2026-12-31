@@ -2864,8 +2864,8 @@ func _create_hud() -> void:
 	single_plot_button.pressed.connect(func() -> void:
 		if plot_group_mode:
 			_toggle_group_plot(selected)
-		elif farm_home_action == "tend" and single_plot_button.text.begins_with("Skip empty"):
-			_tend_farm(false)
+		elif farm_home_action in ["harvest","water","plant"] and single_plot_button.text.begins_with("Tend all"):
+			_tend_farm()
 		elif manual_plot_selection and single_plot_button.text.begins_with("Tend"):
 			_tend_farm()
 		else:
@@ -7498,7 +7498,7 @@ func _fit_farm_hud() -> void:
 func _update_hud_details() -> void:
 	if not is_instance_valid(message) or not is_instance_valid(hud_details_button):
 		return
-	var contextual := selected_yard_slot >= 0 or selected_building_slot >= 0 or layout_editing or plot_group_mode or driving or farm_working or farm_home_action == "tend" or not pending_hint.is_empty()
+	var contextual := selected_yard_slot >= 0 or selected_building_slot >= 0 or layout_editing or plot_group_mode or driving or farm_working or farm_home_action in ["harvest","water","plant"] or not pending_hint.is_empty()
 	var notice := Time.get_ticks_msec() < hud_notice_until
 	var beginner := career.level() == 1 and not career.lesson_hidden and career.lesson_step < LESSON_TITLES.size()
 	if is_instance_valid(reset_view_button):
@@ -8987,14 +8987,28 @@ func _update_farm_home() -> void:
 	var detail := ""
 	var needs_workshop := not career.has_building("workshop") and not _building_in_progress("workshop")
 	if work > 0:
-		farm_home_action = "tend"
-		action.text = "Tend farm · %d seed coins" % int(shift.cost) if int(shift.cost) > 0 else "Tend farm"
-		detail = "Harvest %d · Water %d · Plant %d" % [shift.harvest,shift.water,shift.seeds.size()]
+		if int(shift.harvest) > 0:
+			farm_home_action = "harvest"
+			action.text = "Harvest %d plots" % int(shift.harvest)
+			var ripe_indices: Array[int] = []
+			for index in range(career.plots.size()):
+				if career.plots[index] == "ripe":
+					ripe_indices.append(index)
+			var replant_cost: int = career.harvest_replant_cost(ripe_indices,career.coins)
+			if replant_cost > 0:
+				action.text += " · replant %d coins" % replant_cost
+		elif int(shift.water) > 0:
+			farm_home_action = "water"
+			action.text = "Water %d plots" % int(shift.water)
+		else:
+			farm_home_action = "plant"
+			action.text = "Plant %d plots · %d coins" % [shift.seeds.size(),int(shift.plant_cost)]
+		detail = "Ready · Harvest %d · Water %d · Plant %d" % [shift.harvest,shift.water,shift.seeds.size()]
 		_offer_home_goal(rank,needs_workshop)
-		if not shift.seeds.is_empty() and int(shift.harvest)+int(shift.water) > 0:
-			var existing := career.tend_plan(false)
-			single_plot_button.text = "Skip empty · %d" % int(existing.cost) if int(existing.cost) > 0 else "Skip empty plots"
-			single_plot_button.tooltip_text = "Harvest %d and water %d. Skip new planting; automatic replanting still applies. Cost: %d coins." % [existing.harvest,existing.water,existing.cost]
+		var kinds := int(int(shift.harvest) > 0)+int(int(shift.water) > 0)+int(not shift.seeds.is_empty())
+		if kinds > 1:
+			single_plot_button.text = "Tend all · %d" % int(shift.cost) if int(shift.cost) > 0 else "Tend all"
+			single_plot_button.tooltip_text = "Harvest %d, water %d, plant %d · %d seed coins" % [shift.harvest,shift.water,shift.seeds.size(),shift.cost]
 			single_plot_button.show()
 			single_plot_button.disabled = false
 	elif career.can_level_up():
@@ -9115,6 +9129,26 @@ func _tend_farm(include_empty: bool = true) -> void:
 	var coins_before := career.coins
 	var crates_before := career.crates
 	var note := career.tend_farm(include_empty)
+	career.save_game()
+	_focus_next_task(true)
+	_refresh(note)
+	_show_changes(previous,coins_before,crates_before)
+
+## Run only the job named on the farm's main button.
+func _work_home_plots(job: String) -> void:
+	var previous: Array = career.plots.duplicate()
+	var coins_before := career.coins
+	var crates_before := career.crates
+	var note := ""
+	if job == "harvest" or job == "water":
+		note = career.work_plots("ripe" if job == "harvest" else "planted")
+	elif job == "plant":
+		var plan: Dictionary = career.tend_plan()
+		for index in plan.seeds:
+			career.plant(int(index))
+		note = "Planted %d plots." % plan.seeds.size()
+	else:
+		return
 	career.save_game()
 	_focus_next_task(true)
 	_refresh(note)
@@ -9311,6 +9345,7 @@ func _act(single_plot: bool = false) -> void:
 				career.save_game()
 				_refresh(note)
 			"tend": _tend_farm()
+			"harvest","water","plant": _work_home_plots(farm_home_action)
 			"workshop": _open_first_workshop()
 			"market": _open_market()
 			"product": _open_blend_workshop()
