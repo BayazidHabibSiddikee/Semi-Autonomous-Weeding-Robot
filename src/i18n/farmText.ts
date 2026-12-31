@@ -2,6 +2,7 @@ import type { PlayerLanguage } from './playerText';
 import { usePlayerLanguage } from './PlayerLanguage';
 
 const roverBn:Record<string,string>={
+  'My creations':'আমার তৈরি জিনিস','All creations':'সব তৈরি জিনিস','Open design':'নকশা খুলুন',
   'Rover sale':'রোভার বিক্রি','Rover production':'রোভার উৎপাদন',
   'Produce for sale':'বিক্রির জন্য তৈরি করুন','Collect rover sale':'রোভার বিক্রির অর্থ নিন',
   'Review design':'নকশা দেখুন',

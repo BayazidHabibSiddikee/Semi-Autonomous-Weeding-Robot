@@ -75,6 +75,22 @@ export function RoverTrackPreview({parts,progress}:{parts:RoverPart[];progress:n
   </svg>;
 }
 
+/** Static thumbnail of a saved assembly, fitted to its actual part bounds. */
+export function RoverThumbnail({parts,className}:{parts:RoverPart[];className?:string}) {
+  const ordered=[...parts].sort((a,b)=>(a.x+a.z)-(b.x+b.z) ||
+    ['frame','drive','sensor','tool'].indexOf(a.category)-['frame','drive','sensor','tool'].indexOf(b.category));
+  const points=ordered.map(p=>({p,at:project(p.x,p.z,0)}));
+  const left=Math.min(140,...points.map(({at})=>at[0]-26));
+  const top=Math.min(60,...points.map(({at})=>at[1]-28));
+  const right=Math.max(180,...points.map(({at})=>at[0]+26));
+  const bottom=Math.max(105,...points.map(({at})=>at[1]+23));
+  return <svg viewBox={`${left} ${top} ${right-left} ${bottom-top}`} className={className} aria-hidden="true">
+    {points.map(({p,at})=><g key={`${p.category}-${p.x}-${p.z}`} transform={`translate(${at[0]} ${at[1]})`}>
+      <PartArt part={p}/>
+    </g>)}
+  </svg>;
+}
+
 export default function RoverPreview({parts,onCell,selectedCell,available,editing=false}:{parts:RoverPart[];
   onCell?:(x:number,z:number)=>void;selectedCell?:{x:number;z:number};available?:(x:number,z:number)=>boolean;editing?:boolean;
 }) {

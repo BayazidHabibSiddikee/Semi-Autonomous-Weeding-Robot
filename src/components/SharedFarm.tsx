@@ -2329,7 +2329,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           onWorkshop={()=>beginPlacement({kind:'workshop',paint:'original',modules:[],rotation:0})} onProgress={()=>setSheet('path')}
           onBuilding={slot=>{setBuildingSlot(slot);setSheet(null);setNotice('');
             window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));}}
-          onProducts={()=>setSheet('blends')} onRovers={openRover} onRepeat={()=>
+          onProducts={()=>setSheet('blends')} onRovers={()=>startRover()}
+          onRoverDesign={id=>{setLibraryId(id);setNotice('');setSheet('library');}}
+          onProduceRover={id=>{const ok=act({type:'roverProduce',id,quantity:1});
+            if(ok) {setReadyRoverId(null);setRoverSaleReceipt(null);}return ok;}} onRepeat={()=>
             !!c.blend_mix && !!c.blend_name && act({type:'blendQueue',name:c.blend_name,mix:c.blend_mix,
               pack:c.blend_pack,label:c.blend_label,process:c.blend_process})}
           onProduce={recipe=>act({type:'blendQueue',...recipe})}
