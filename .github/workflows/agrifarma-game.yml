@@ -58,3 +58,25 @@ jobs:
             esac
             grep -F "$expected" "$log" > /dev/null
           done
+      - name: Capture game screens on hosted display
+        shell: bash
+        run: |
+          set -euo pipefail
+          export AGRI_CAPTURE_DIR="$RUNNER_TEMP/agrifarma-screens"
+          export LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2
+          mkdir -p "$AGRI_CAPTURE_DIR"
+          engine="$RUNNER_TEMP/godot/Godot_v4.7-stable_linux.x86_64"
+          for layout in landscape portrait; do
+            export AGRI_CAPTURE_LABEL="$layout"
+            if [ "$layout" = landscape ]; then size=1024x640; else size=460x800; fi
+            log="$RUNNER_TEMP/capture-$layout.log"
+            timeout 180 xvfb-run -a -s "-screen 0 1280x1024x24" "$engine" --path godot-farm --rendering-method gl_compatibility --audio-driver Dummy --resolution "$size" --script res://tests/capture_game_screens.gd > "$log" 2>&1 || { tail -80 "$log"; exit 1; }
+            if grep -E 'SCRIPT ERROR:|^ERROR:' "$log"; then exit 1; fi
+            grep -F 'CAPTURE OK:' "$log"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agrifarma-game-screens
+          path: ${{ runner.temp }}/agrifarma-screens/*.png
+          if-no-files-found: error
+          retention-days: 7
