@@ -588,6 +588,8 @@ var guided_index := 0
 var guided_category := ""
 var guided_position_options := false
 var socket_tap_place := true
+var guided_free_build := false
+var guided_free_category := "frame"
 var rover_drag_pointer := -1
 var rover_drag_start := Vector2.ZERO
 var rover_drag_category := ""
@@ -17804,6 +17806,8 @@ func _open_workshop(show_landing: bool = true, start_hand_build: bool = false) -
 	guided_index = 0
 	guided_category = ""
 	guided_position_options = false
+	guided_free_build = false
+	guided_free_category = "frame"
 	removing = false
 	var layout := overlay.get_child(0) as VBoxContainer
 	panel_is_workshop = true
@@ -19161,7 +19165,7 @@ func _snap_position(slot: Vector2i) -> Vector3:
 
 ## Finished machines can be edited directly from their 3D preview.
 func _can_pick_finished_rover_part() -> bool:
-	if not quick_builder or not guided or quick_hub or quick_rover_picker or quick_customizing or quick_sale or quick_extra_tools or quick_duplicate_mode or quick_contracts or program_editing or not career.ready_rover():
+	if guided_free_build or not quick_builder or not guided or quick_hub or quick_rover_picker or quick_customizing or quick_sale or quick_extra_tools or quick_duplicate_mode or quick_contracts or program_editing or not career.ready_rover():
 		return false
 	for part in career.assembly:
 		if part.category == "tool":
@@ -20275,6 +20279,8 @@ func _begin_rover_assembly() -> void:
 	if not career.assembly.is_empty():
 		return
 	quick_hub = false
+	guided_free_build = false
+	guided_free_category = "frame"
 	quick_kit_options = false
 	guided_index = 0
 	_fill_workshop()
@@ -21191,6 +21197,23 @@ func _edit_guided_stage(category: String) -> void:
 		_fill_workshop()
 		return
 
+## Switch between the assembly checklist and an unrestricted part palette.
+func _set_free_build(enabled: bool) -> void:
+	guided_free_build = enabled
+	guided_index = 0
+	guided_category = ""
+	guided_position_options = false
+	if enabled:
+		guided_free_category = "frame" if career.ready_rover() else career.suggested_category()
+	_fill_workshop()
+
+func _select_free_category(category: String) -> void:
+	guided_free_category = category
+	guided_index = 0
+	guided_category = ""
+	guided_position_options = false
+	_fill_workshop()
+
 func _fill_quick_builder() -> void:
 	guide_status.hide()
 	if quick_extra_tools:
@@ -21210,7 +21233,9 @@ func _fill_quick_builder() -> void:
 	var category := career.suggested_category()
 	if ready:
 		category = "tool"
-	var finished := ready and has_tool
+	if guided_free_build:
+		category = guided_free_category
+	var finished := ready and has_tool and not guided_free_build
 	part_category = category
 	part_choice = quick_tool_choice if category == "tool" else int(quick_part_choices[category])
 	guided_slots.clear()
@@ -21222,7 +21247,9 @@ func _fill_quick_builder() -> void:
 	guided_index = clampi(guided_index,0,maxi(0,guided_slots.size()-1))
 	_refresh_model_preview()
 	var title := Label.new()
-	if finished:
+	if guided_free_build:
+		title.text = "Free build"
+	elif finished:
 		title.text = career.design_name(career.active_design_id) + (" · Verified" if career.can_deploy() else " · Test machine")
 	elif category == "frame":
 		title.text = "1 / 4 · Add a frame"
@@ -21235,7 +21262,14 @@ func _fill_quick_builder() -> void:
 	title.add_theme_font_size_override("font_size",22)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	var step_parent: Container = studio_intro if is_instance_valid(studio_intro) and studio_intro.visible else workshop_controls
-	step_parent.add_child(title)
+	var heading := HBoxContainer.new()
+	step_parent.add_child(heading)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.add_child(title)
+	var mode := _button("Guided" if guided_free_build else "Free build")
+	mode.tooltip_text = "Switch between the checklist and choosing any part category."
+	mode.pressed.connect(_set_free_build.bind(not guided_free_build))
+	heading.add_child(mode)
 	var steps := HBoxContainer.new()
 	steps.add_theme_constant_override("separation",4)
 	steps.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -21252,7 +21286,7 @@ func _fill_quick_builder() -> void:
 		var chip := _button(("✓ " if fitted else "") + step_names[i])
 		chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		chip.add_theme_font_size_override("font_size",13 if portrait else 16)
-		var chip_style := _style(Color("#c5ddad") if fitted else (Color("#edc45e") if i == step_index else Color("#e1e5d2")),8)
+		var chip_style := _style(Color("#edc45e") if guided_free_build and i == step_index else (Color("#c5ddad") if fitted else (Color("#edc45e") if i == step_index else Color("#e1e5d2"))),8)
 		chip_style.content_margin_left = 3
 		chip_style.content_margin_right = 3
 		chip_style.content_margin_top = 4
@@ -21260,15 +21294,26 @@ func _fill_quick_builder() -> void:
 		chip.add_theme_stylebox_override("normal",chip_style)
 		chip.add_theme_stylebox_override("disabled",chip_style)
 		chip.add_theme_color_override("font_disabled_color",Color("#536444"))
-		chip.disabled = not fitted
-		chip.tooltip_text = "Change fitted %s" % step_names[i] if fitted else "Complete earlier steps to add %s" % step_names[i]
-		if fitted:
+		chip.disabled = not fitted and not guided_free_build
+		if guided_free_build:
+			chip.tooltip_text = "Choose %s to add" % step_names[i]
+			chip.pressed.connect(_select_free_category.bind(stage))
+		elif fitted:
+			chip.tooltip_text = "Change fitted %s" % step_names[i]
 			chip.pressed.connect(_edit_guided_stage.bind(stage))
+		else:
+			chip.tooltip_text = "Complete earlier steps to add %s" % step_names[i]
 		steps.add_child(chip)
+	if guided_free_build and ready and has_tool:
+		var finish := _button("Finish design · test rover")
+		finish.pressed.connect(_set_free_build.bind(false))
+		step_parent.add_child(finish)
 	var help := Label.new()
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.add_theme_color_override("font_color",Color("#536444"))
 	help.text = "Run a drive test to verify the design." if finished else ("Drag a part to a socket, or tap a socket and attach below." if socket_tap_place else "Choose a part below. Its suggested position is shown on the rover.")
+	if guided_free_build:
+		help.text = "Choose any category and part. Tap a socket to place it, or drag the part onto the rover."
 	workshop_controls.add_child(help)
 	if career.assembly.is_empty():
 		help.text = "Attach the selected frame to start your rover." if not socket_tap_place else "Attach the frame, or tap a socket on the model."
@@ -21326,7 +21371,7 @@ func _fill_quick_builder() -> void:
 			back.pressed.connect(_close_workshop)
 			workshop_controls.add_child(back)
 		elif guided_slots.is_empty():
-			help.text = "No free position for this part. Open the advanced editor to adjust your frame."
+			help.text = "No free position for this part. Add a frame extension or change a fitted part."
 		if guided_slots.size() > 1 and not socket_tap_place:
 			var spot := _button("Use suggested position" if guided_position_options else "Choose position")
 			spot.pressed.connect(func() -> void:
