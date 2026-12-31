@@ -4868,7 +4868,7 @@ func _add_blend_cards() -> void:
 			_refresh_blend_draft()
 		)
 		heading.add_child(clear)
-	var cards := HBoxContainer.new()
+	var cards: Container = VBoxContainer.new() if portrait else HBoxContainer.new()
 	cards.add_theme_constant_override("separation",6)
 	overlay_body.add_child(cards)
 	var images := ["tomato","beans","rice"]
@@ -4886,27 +4886,31 @@ func _add_blend_cards() -> void:
 		tile_style.content_margin_right = 5
 		tile.add_theme_stylebox_override("panel",tile_style)
 		cards.add_child(tile)
-		var column := VBoxContainer.new()
+		var column: Container = HBoxContainer.new() if portrait else VBoxContainer.new()
 		column.add_theme_constant_override("separation",3)
 		tile.add_child(column)
 		var picture := TextureRect.new()
 		picture.texture = load("res://assets/crop-%s.png" % images[crop]) as Texture2D
 		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		picture.custom_minimum_size.y = 48
+		picture.custom_minimum_size = Vector2(52,52) if portrait else Vector2(0,48)
 		column.add_child(picture)
+		var captions: Container = VBoxContainer.new() if portrait else column
+		if portrait:
+			captions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			column.add_child(captions)
 		var caption := Label.new()
-		caption.text = "%s · %d" % [Career.CROP_NAMES[crop],career.blend_available(crop)]
-		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		caption.add_theme_font_size_override("font_size",13)
+		caption.text = "%s · %d available" % [Career.CROP_NAMES[crop],career.blend_available(crop)] if portrait else "%s · %d" % [Career.CROP_NAMES[crop],career.blend_available(crop)]
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if portrait else HORIZONTAL_ALIGNMENT_CENTER
+		caption.add_theme_font_size_override("font_size",16 if portrait else 13)
 		caption.add_theme_color_override("font_color",Color("#203829"))
-		column.add_child(caption)
+		captions.add_child(caption)
 		var amount := Label.new()
 		amount.text = "%d in mix" % int(blend_draft_mix[crop])
-		amount.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		amount.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if portrait else HORIZONTAL_ALIGNMENT_CENTER
 		amount.add_theme_font_size_override("font_size",14)
 		amount.add_theme_color_override("font_color",Color("#36503c"))
-		column.add_child(amount)
+		captions.add_child(amount)
 		var controls := HBoxContainer.new()
 		controls.add_theme_constant_override("separation",3)
 		column.add_child(controls)
@@ -4914,8 +4918,10 @@ func _add_blend_cards() -> void:
 		_compact_button(less)
 		_compact_blend_card_button(less)
 		less.name = "BlendRemove%d" % crop
-		less.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		less.size_flags_horizontal = Control.SIZE_SHRINK_CENTER if portrait else Control.SIZE_EXPAND_FILL
 		less.custom_minimum_size.y = 44
+		if portrait:
+			less.custom_minimum_size.x = 44
 		less.disabled = int(blend_draft_mix[crop]) == 0
 		less.tooltip_text = "Remove %s" % Career.CROP_NAMES[crop]
 		less.pressed.connect(func() -> void:
@@ -4932,8 +4938,10 @@ func _add_blend_cards() -> void:
 		_compact_button(more)
 		_compact_blend_card_button(more)
 		more.name = "BlendAdd%d" % crop
-		more.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		more.size_flags_horizontal = Control.SIZE_SHRINK_CENTER if portrait else Control.SIZE_EXPAND_FILL
 		more.custom_minimum_size.y = 44
+		if portrait:
+			more.custom_minimum_size.x = 44
 		more.tooltip_text = "%s %s" % ["Grow" if grow else "Add",Career.CROP_NAMES[crop]]
 		if grow:
 			more.pressed.connect(_plan_blend_crop.bind(crop))
