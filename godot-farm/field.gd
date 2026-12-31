@@ -2955,7 +2955,7 @@ func _create_hud() -> void:
 				building_extra_open = false
 				_update_hud()
 		elif selected_yard_slot >= 0:
-			_open_build_hub(false,_selected_yard_kind(),true)
+			_open_build_hub(false,_selected_yard_kind())
 			if is_instance_valid(tray_mobile_content):
 				_open_tray_palette()
 	)
@@ -3990,7 +3990,7 @@ func _open_first_workshop() -> void:
 		return
 	if overview_active:
 		_toggle_farm_overview()
-	_open_build_hub(false,"workshop",true)
+	_open_build_hub(false,"workshop")
 
 func _open_more(all_tools: bool = false) -> void:
 	if plot_group_mode:
@@ -11660,7 +11660,7 @@ func _open_crop_creation() -> void:
 	_open_first_workshop()
 
 ## The build tray keeps the farm visible and opens placement in one tap.
-func _open_build_hub(designs: bool = false, preferred_kind: String = "", design_first: bool = false) -> void:
+func _open_build_hub(designs: bool = false, preferred_kind: String = "", design_first: bool = false, initial_parts: Array = []) -> void:
 	if driving or farm_working or not pending_hint.is_empty() or not build_kind.is_empty() or is_instance_valid(overlay) or is_instance_valid(build_tray):
 		return
 	tray_build_choice = ""
@@ -11682,7 +11682,7 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "", design_
 	tray_parts_open = false
 	tray_last_project_slot = -1
 	tray_reviewing_project = false
-	if not designs and not tray_recovery_plan.is_empty():
+	if not designs and initial_parts.is_empty() and not tray_recovery_plan.is_empty():
 		tray_build_choice = str(tray_recovery_plan.kind)
 		for fitting in tray_recovery_plan.modules:
 			tray_fittings.append(str(fitting))
@@ -11690,6 +11690,9 @@ func _open_build_hub(designs: bool = false, preferred_kind: String = "", design_
 		tray_build_name = str(tray_recovery_plan.name)
 		tray_rotation = int(tray_recovery_plan.rotation)
 		tray_recovery_plan.clear()
+	if not designs and Career.BUILDINGS.has(preferred_kind) and career.valid_build_modules(preferred_kind,initial_parts) and not initial_parts.is_empty():
+		tray_build_choice = preferred_kind
+		tray_fittings.assign(initial_parts)
 	if selected_yard_slot >= 0 and selected_yard_slot < career.open_build_slots():
 		# Keep the marked spot above the tray on narrow screens.
 		var world := _yard_world(_selected_yard_point())
@@ -18067,6 +18070,7 @@ func _level_project_goal(id: String) -> Dictionary:
 		if _first_free_build_slot() < 0:
 			return {"action":"yard_expand" if career.yard_expansions < Career.YARD_EXPANSION_COSTS.size() else "build","button":"Make room in yard","detail":"Open a building spot for a design with a fitting."}
 		var best := ""
+		var best_fitting := ""
 		var price := 2147483647
 		for kind in Career.BUILD_KINDS:
 			if career.level() < int(Career.BUILDINGS[kind].level):
@@ -18075,10 +18079,12 @@ func _level_project_goal(id: String) -> Dictionary:
 				var cost: int = career.building_quote(kind,[fitting])
 				if cost < price:
 					best = str(kind)
+					best_fitting = str(fitting)
 					price = cost
 		if career.coins < price:
 			return {"action":"market" if career.crates > 0 else "field","button":"Earn building coins","detail":"Earn %d more coins for a building and fitting." % (price-career.coins)}
-		return {"action":"place:" + best,"button":"Place custom building","detail":"Choose a fitting in the placement preview, then build."}
+		return {"action":"place:%s:%s" % [best,best_fitting],"button":"Place custom building",
+			"detail":"Preview %s with %s · %d coins." % [str(Career.BUILDINGS[best].name),str(Career.BUILD_MODULES[best][best_fitting].name),price]}
 	if id == "upgrade":
 		var best_slot := -1
 		var price := 2147483647
@@ -18249,9 +18255,13 @@ func _go_to_farm_goal(action_id: String) -> void:
 		_upgrade_selected_building()
 		return
 	if action_id.begins_with("place:"):
-		var kind := action_id.trim_prefix("place:")
+		var parts := action_id.split(":")
+		var kind := str(parts[1])
+		if parts.size() > 2 and Career.BUILDINGS.has(kind) and Career.BUILD_MODULES[kind].has(parts[2]) and _first_free_build_slot() >= 0:
+			_open_build_hub(false,kind,false,[str(parts[2])])
+			return
 		if Career.BUILDINGS.has(kind) and _first_free_build_slot() >= 0:
-			_open_build_hub(false,kind,true)
+			_open_build_hub(false,kind)
 		else:
 			_preview_new_building(kind)
 		return
@@ -18276,7 +18286,7 @@ func _go_to_farm_goal(action_id: String) -> void:
 			if kind.is_empty():
 				_open_build_hub()
 			else:
-				_open_build_hub(false,kind,true)
+				_open_build_hub(false,kind)
 		"land":
 			var slot := _next_locked()
 			if slot >= 0:
