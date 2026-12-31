@@ -760,6 +760,7 @@ var project_detail_slot := -1
 var project_detail_label: Label
 var project_detail_bar: ProgressBar
 var project_detail_rush: Button
+var project_detail_help: Button
 var project_cancel_confirm := false
 var level_notice: PanelContainer
 var level_notice_label: Button
@@ -7390,6 +7391,30 @@ func _confirm_selected_project_finish() -> void:
 	confirm.popup_centered()
 
 ## Keep a construction tap focused on this project and its next benefit.
+## Apply a single free contribution and keep the map and project clock in sync.
+func _help_project_at(slot: int) -> void:
+	var index := career.slot_building(slot)
+	if index < 0:
+		return
+	var pending: Array[int] = []
+	for building in career.buildings:
+		if int(building.get("days_left",0)) > 0:
+			pending.append(int(building.slot))
+	var note: String = career.help_project(slot)
+	if note.begins_with("Helped") or note.ends_with(" is ready."):
+		_feedback_burst(_yard_world(career.building_position(slot)),"build","Helped")
+	var finished: Array[int] = []
+	for candidate in pending:
+		var after := career.slot_building(candidate)
+		if after >= 0 and int(career.buildings[after].get("days_left",0)) == 0:
+			finished.append(candidate)
+	if not finished.is_empty():
+		_queue_project_notice(finished,true)
+	career.save_game()
+	_refresh(note)
+	if project_detail_slot == slot and is_instance_valid(overlay):
+		_fill_project_detail()
+
 func _open_project_detail(slot: int) -> void:
 	if career.slot_building(slot) < 0 or not _open_panel("Construction"):
 		return
@@ -7402,6 +7427,7 @@ func _fill_project_detail() -> void:
 		return
 	_clear(overlay_body)
 	project_detail_rush = null
+	project_detail_help = null
 	var index := career.slot_building(project_detail_slot)
 	if index < 0:
 		overlay_body.add_child(_catalog_label("This project is no longer available."))
@@ -7435,6 +7461,12 @@ func _fill_project_detail() -> void:
 	project_detail_bar.add_theme_stylebox_override("background",_style(Color("#d2d8ba"),8))
 	project_detail_bar.add_theme_stylebox_override("fill",_style(Color("#edc45e"),8))
 	overlay_body.add_child(project_detail_bar)
+	var help_seconds := career.project_help_seconds(project_detail_slot)
+	if help_seconds > 0:
+		project_detail_help = _button("Help build · free · save %ds" % help_seconds)
+		project_detail_help.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		project_detail_help.pressed.connect(func() -> void: _help_project_at(project_detail_slot))
+		overlay_body.add_child(project_detail_help)
 	var wait := _button("Back to farm")
 	wait.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	wait.pressed.connect(_close_workshop)
@@ -7523,6 +7555,10 @@ func _update_project_detail() -> void:
 	if is_instance_valid(project_detail_label) and is_instance_valid(project_detail_bar):
 		project_detail_label.text = _project_tag_text(project_detail_slot)
 		project_detail_bar.value = career.project_progress(building)*100.0
+	if is_instance_valid(project_detail_help):
+		var seconds := career.project_help_seconds(project_detail_slot)
+		project_detail_help.visible = seconds > 0
+		project_detail_help.text = "Help build · free · save %ds" % seconds
 	if is_instance_valid(project_detail_rush):
 		_update_rush_button(project_detail_rush,project_detail_slot)
 
@@ -8934,7 +8970,10 @@ func _update_hud(note: String = "") -> void:
 				building_manage_button.visible = true
 			else:
 				if pending:
-					action.text = "Project details"
+					var help_seconds := career.project_help_seconds(selected_building_slot)
+					action.text = "Help build · free" if help_seconds > 0 else "Project details"
+					if help_seconds > 0:
+						message.text += " · Help saves %ds" % help_seconds
 					building_manage_button.text = "Move site"
 					building_manage_button.tooltip_text = "Move this project for free, keeping its progress"
 					building_manage_button.visible = true
@@ -9652,7 +9691,10 @@ func _act(single_plot: bool = false) -> void:
 			else:
 				_open_blend_workshop()
 		elif int(building.get("days_left",0)) > 0:
-			_open_project_detail(selected_building_slot)
+			if career.project_help_seconds(selected_building_slot) > 0:
+				_help_project_at(selected_building_slot)
+			else:
+				_open_project_detail(selected_building_slot)
 		elif can_use_building:
 			_open_build_customization(selected_building_slot)
 		else:
@@ -24409,6 +24451,7 @@ func _close_workshop() -> void:
 	project_detail_label = null
 	project_detail_bar = null
 	project_detail_rush = null
+	project_detail_help = null
 	blend_panel_open = false
 	blend_job_labels.clear()
 	_close_build_editor()

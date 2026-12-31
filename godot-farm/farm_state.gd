@@ -2713,6 +2713,7 @@ func _start_project(index: int, target: int, paid: int) -> void:
 	buildings[index].pending_level = target
 	buildings[index].days_left = BUILD_DAYS[target]
 	buildings[index].project_paid = paid
+	buildings[index].erase("player_helped")
 	buildings[index].ready_at = Time.get_unix_time_from_system() + BUILD_DAYS[target]*BUILD_SECONDS_PER_DAY
 
 ## A shared FIFO order covers both new sites and upgrades of older buildings.
@@ -2767,6 +2768,7 @@ func _complete_project(building: Dictionary) -> void:
 	building.days_left = 0
 	building.project_paid = 0
 	building.erase("ready_at")
+	building.erase("player_helped")
 	_remember_transfer_route()
 
 func project_seconds(slot: int, now: float = -1.0) -> int:
@@ -2778,6 +2780,31 @@ func project_seconds(slot: int, now: float = -1.0) -> int:
 	if now < 0:
 		now = Time.get_unix_time_from_system()
 	return maxi(0,ceili(float(buildings[index].get("ready_at",now))-now))
+
+## Each active project accepts one free contribution from the player.
+func project_help_seconds(slot: int, now: float = -1.0) -> int:
+	var index := slot_building(slot)
+	if index < 0:
+		return 0
+	var building: Dictionary = buildings[index]
+	if int(building.get("days_left",0)) <= 0 or bool(building.get("queued",false)) or bool(building.get("player_helped",false)):
+		return 0
+	return mini(15,project_seconds(slot,now))
+
+func help_project(slot: int, now: float = -1.0) -> String:
+	if now < 0:
+		now = Time.get_unix_time_from_system()
+	var seconds := project_help_seconds(slot,now)
+	if seconds <= 0:
+		return "This project cannot be helped right now."
+	var index := slot_building(slot)
+	var building: Dictionary = buildings[index]
+	building.player_helped = true
+	building.ready_at = maxf(now,float(building.get("ready_at",now))-seconds)
+	sync_projects(now)
+	if int(building.get("days_left",0)) == 0:
+		return "%s is ready." % BUILDINGS[str(building.kind)].name
+	return "Helped construction · %d seconds saved." % seconds
 
 func project_rush_cost(slot: int, now: float = -1.0) -> int:
 	return ceili(float(project_seconds(slot,now))/RUSH_SECONDS) * RUSH_COINS
@@ -2851,6 +2878,7 @@ func cancel_project(slot: int) -> String:
 		buildings[index].erase("ready_at")
 		buildings[index].erase("queued")
 		buildings[index].erase("queue_order")
+		buildings[index].erase("player_helped")
 	_start_waiting_projects()
 	return "Project canceled. Refunded %d coins." % refund
 
@@ -4714,6 +4742,8 @@ func _load_game_paths(paths: Array) -> bool:
 					var base: int = BUILDINGS[item.kind].cost
 					record.pending_level = target
 					record.days_left = clampi(int(item.days_left),1,BUILD_DAYS[target])
+					if bool(item.get("player_helped",false)):
+						record.player_helped = true
 					record.project_paid = building_quote(str(item.kind),record.get("modules",[])) if target == 1 else (base if target == 3 else ceili(float(base)/2.0))
 					if bool(item.get("queued",false)):
 						record.queued = true
