@@ -1,0 +1,60 @@
+name: AgriFarma game checks
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [agrifarma-release, main]
+    paths:
+      - 'godot-farm/**'
+      - '.github/workflows/agrifarma-game.yml'
+  pull_request:
+    paths:
+      - 'godot-farm/**'
+      - '.github/workflows/agrifarma-game.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agrifarma-game-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  headless:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/godot.zip" https://github.com/godotengine/godot-builds/releases/download/4.7-stable/Godot_v4.7-stable_linux.x86_64.zip
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
+          chmod +x "$RUNNER_TEMP/godot/Godot_v4.7-stable_linux.x86_64"
+      - name: Import game resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/godot/Godot_v4.7-stable_linux.x86_64" --headless --editor --path godot-farm --import > "$RUNNER_TEMP/import.log" 2>&1 || { tail -80 "$RUNNER_TEMP/import.log"; exit 1; }
+      - name: Check career and design flows
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$RUNNER_TEMP/agrifarma-data"
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/agrifarma-runtime"
+          mkdir -p "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          engine="$RUNNER_TEMP/godot/Godot_v4.7-stable_linux.x86_64"
+          for check in agri-career-flow-review agri-product-probe agri-rover-probe; do
+            log="$RUNNER_TEMP/$check.log"
+            "$engine" --headless --audio-driver Dummy --path godot-farm --script "res://tests/$check.gd" > "$log" 2>&1 || { cat "$log"; exit 1; }
+            cat "$log"
+            if grep -E 'SCRIPT ERROR:|^ERROR:' "$log"; then exit 1; fi
+            case "$check" in
+              agri-career-flow-review) expected='FLOW OK:' ;;
+              agri-product-probe) expected='PRODUCT OK:' ;;
+              agri-rover-probe) expected='ROVER OK:' ;;
+            esac
+            grep -F "$expected" "$log" > /dev/null
+          done
