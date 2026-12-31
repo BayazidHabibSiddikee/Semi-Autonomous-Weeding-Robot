@@ -551,6 +551,8 @@ var blend_draft_process := "fresh"
 var blend_run_count := 1
 var blend_options_open := false
 var blend_customize_open := false
+var blend_product_step := 0
+var blend_bench_tools_open := false
 var blend_quick_finish_open := false
 var blend_finish_anchor: Control
 var blend_mix_open := false
@@ -4547,6 +4549,8 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 	(overlay.get_child(0) as VBoxContainer).add_child(blend_footer)
 	blend_from_studio = from_studio
 	blend_panel_open = true
+	blend_product_step = 0
+	blend_bench_tools_open = false
 	blend_workshop_slot = career.production_workshop(selected_building_slot)
 	blend_notice = ""
 	blend_library_open = false
@@ -4582,7 +4586,7 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 		blend_draft_name = "Farm blend"
 		blend_draft_process = "dried"
 		blend_name_custom = false
-		blend_ideas_inline = not _quick_blend_ideas().is_empty()
+		blend_ideas_inline = false
 	elif current_quote.is_empty() or not bool(current_quote.get("available",false)) or blend_draft_name == "Farm blend":
 		# Start with a small recipe so the player can add their own ingredients.
 		var suggested: Array = []
@@ -5124,6 +5128,7 @@ func _add_quick_blend_finish() -> void:
 		var name_text := "Fresh blend" if process == "fresh" else "Mill / dry"
 		var cost_text := "\n%d coins" % int(quote.fee) if not quote.is_empty() else ("\nNeeds 2 crop types" if process == "fresh" else "\nAdd 2 crates")
 		var option := _button(name_text + cost_text)
+		option.disabled = quote.is_empty()
 		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		option.tooltip_text = "Fresh blends use two crop types." if process == "fresh" else "Mill one crop type or dry a blend."
 		if blend_draft_process == process:
@@ -5270,6 +5275,8 @@ func _compact_button(button: Button) -> void:
 ## Choose from recipes that can be made with unreserved harvest.
 func _select_recipe_idea(mix: Array, process: String, pack: String, keep_name: bool = false) -> void:
 	blend_ideas_inline = false
+	blend_product_step = 0
+	blend_quick_finish_open = false
 	simple_mix_editor_open = true
 	if mix != blend_draft_mix or process != blend_draft_process:
 		_remember_blend_mix()
@@ -5412,6 +5419,7 @@ func _fill_recipe_choices() -> void:
 
 ## Start a fresh draft without spending ingredients or coins.
 func _start_custom_mix() -> void:
+	blend_product_step = 0
 	blend_ideas_inline = false
 	simple_mix_editor_open = true
 	if _blend_draft_units() > 0:
@@ -5455,9 +5463,12 @@ func _fill_simple_product() -> void:
 		overlay_body.add_child(title)
 		overlay_body.add_child(_catalog_label("Choose a starting mix from your harvest, then change its ingredients and name."))
 		_add_simple_recipe_choices()
-		var custom := _button("Mix my own")
-		custom.pressed.connect(_start_custom_mix)
-		overlay_body.add_child(custom)
+		var back := _button("‹ Back to mix")
+		back.pressed.connect(func() -> void:
+			blend_ideas_inline = false
+			_fill_blend_workshop()
+		)
+		overlay_body.add_child(back)
 		return
 	var bench: Container = overlay_body
 	if portrait:
@@ -5471,17 +5482,41 @@ func _fill_simple_product() -> void:
 		bench = blend_pinned_preview
 	var header := HFlowContainer.new()
 	overlay_body.add_child(header)
-	var title := _catalog_label("Product bench")
+	var title := _catalog_label("1 · Mix ingredients" if blend_product_step == 0 else "2 · Finish product")
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_size_override("font_size",22)
 	header.add_child(title)
+	var tools := _button("Tools ▴" if blend_bench_tools_open else "Tools ▾")
+	tools.visible = blend_product_step == 0
+	_compact_button(tools)
+	tools.pressed.connect(func() -> void:
+		blend_bench_tools_open = not blend_bench_tools_open
+		_fill_blend_workshop()
+	)
+	header.add_child(tools)
+	var back_to_mix := _button("‹ Mix")
+	back_to_mix.visible = blend_product_step == 1
+	back_to_mix.pressed.connect(func() -> void:
+		blend_product_step = 0
+		blend_quick_finish_open = false
+		_fill_blend_workshop()
+	)
+	header.add_child(back_to_mix)
 	var new_mix := _button("New mix")
-	new_mix.visible = units > 0
+	new_mix.visible = units > 0 and blend_product_step == 0 and blend_bench_tools_open
 	_compact_button(new_mix)
 	new_mix.tooltip_text = "Start your own recipe without spending crops or coins"
 	new_mix.pressed.connect(_start_custom_mix)
 	header.add_child(new_mix)
+	var ideas := _button("Starting mixes")
+	ideas.visible = blend_product_step == 0 and blend_bench_tools_open and not _quick_blend_ideas().is_empty()
+	ideas.pressed.connect(func() -> void:
+		blend_ideas_inline = true
+		_fill_blend_workshop()
+	)
+	header.add_child(ideas)
 	var library := _button("Product shelf")
+	library.visible = blend_product_step == 0 and blend_bench_tools_open
 	_compact_button(library)
 	library.tooltip_text = "Browse ideas and saved products"
 	library.pressed.connect(func() -> void:
@@ -5492,7 +5527,7 @@ func _fill_simple_product() -> void:
 	header.add_child(library)
 	var batches := _button("Batches · %d" % (career.blend_jobs.size()+career.blend_lots.size()))
 	_compact_button(batches)
-	batches.visible = not career.blend_jobs.is_empty() or not career.blend_lots.is_empty()
+	batches.visible = blend_product_step == 0 and blend_bench_tools_open and (not career.blend_jobs.is_empty() or not career.blend_lots.is_empty())
 	batches.pressed.connect(func() -> void:
 		blend_batches_open = true
 		blend_notice = ""
@@ -5533,13 +5568,15 @@ func _fill_simple_product() -> void:
 			if is_instance_valid(action):
 				action.disabled = value.strip_edges().is_empty()
 	)
-	if units > 0:
+	if units > 0 and blend_product_step == 1:
 		info.add_child(product_title)
 	else:
-		var empty_title := _catalog_label("Your new product")
+		product_title.free()
+		var empty_title := _catalog_label(blend_draft_name if units > 0 else "Your new product")
 		empty_title.add_theme_font_size_override("font_size",20)
 		info.add_child(empty_title)
-		info.add_child(_catalog_label("Add crops to fill the jar."))
+		if units == 0:
+			info.add_child(_catalog_label("Add crops to fill the jar."))
 	var portions: Array[String] = []
 	for crop in range(Career.CROP_NAMES.size()):
 		if int(blend_draft_mix[crop]) > 0:
@@ -5558,50 +5595,47 @@ func _fill_simple_product() -> void:
 		var value := _catalog_label("%s ~%d · %s%d vs raw" % ["Buyer" if buyer_match else "Sale",int(sale.net),"+" if gain >= 0 else "−",absi(gain)])
 		value.add_theme_color_override("font_color",Color("#365c38") if gain >= 0 else Color("#a54832"))
 		info.add_child(value)
-	# The bench opens with an editable mix. Recipes can be loaded from the
-	# header; New mix clears the draft without spending anything.
-	if units == 0:
-		overlay_body.add_child(_catalog_label("Choose crops · tap + to add a crate"))
-	elif units == 1:
-		overlay_body.add_child(_catalog_label("Add one more crate to make a product."))
-	else:
-		overlay_body.add_child(_catalog_label("Adjust the mix or name your product above."))
-	_add_blend_cards()
-	_add_blend_buyer_shortcut()
-	if _blend_draft_units() >= 2 and _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process).is_empty():
-		overlay_body.add_child(_catalog_label("Add a second crop type or open Finish & label to choose Mill / dry."))
-	var options := HBoxContainer.new()
-	overlay_body.add_child(options)
-	var finish := _button("Hide options" if blend_quick_finish_open else "Finish & options")
-	options.visible = units >= 2
-	finish.tooltip_text = "Change the name, packaging, processing and batch count"
-	finish.pressed.connect(func() -> void:
-		blend_quick_finish_open = not blend_quick_finish_open
-		_fill_blend_workshop()
-		if blend_quick_finish_open:
-			_scroll_to_blend_finish()
+	# Mixing and finishing share the live jar, but expose only the controls
+	# needed for the current step.
+	if blend_product_step == 0:
+		if units == 0:
+			overlay_body.add_child(_catalog_label("Tap + to add crops from your harvest."))
+		elif units == 1:
+			overlay_body.add_child(_catalog_label("Add one more crate to continue."))
+		_add_blend_cards()
+		_add_blend_buyer_shortcut()
+		if is_instance_valid(blend_footer):
+			var next := _button("Next · Finish product")
+			next.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+			var mix_quote := _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process)
+			next.disabled = mix_quote.is_empty() or not bool(mix_quote.get("available",false))
+			next.pressed.connect(func() -> void:
+				blend_product_step = 1
+				blend_quick_finish_open = true
+				_fill_blend_workshop()
+			)
+			blend_footer.add_child(next)
+		return
+	overlay_body.add_child(_catalog_label("Name your product above, then choose processing and packaging."))
+	_add_quick_blend_finish()
+	var save := _button("Update recipe" if _saved_blend_index(blend_draft_name) >= 0 else "Save recipe")
+	save.name = "SaveProductRecipe"
+	save.disabled = blend_draft_name.strip_edges().is_empty()
+	product_title.text_changed.connect(func(value: String) -> void:
+		save.disabled = value.strip_edges().is_empty()
+		save.text = "Update recipe" if _saved_blend_index(value) >= 0 else "Save recipe"
 	)
-	options.add_child(finish)
-	if blend_quick_finish_open:
-		var save := _button("Update recipe" if _saved_blend_index(blend_draft_name) >= 0 else "Save recipe")
-		save.disabled = blend_draft_name.strip_edges().is_empty() or product_quote.is_empty()
-		save.tooltip_text = "Keep this named mix in your recipe library. No crops or coins are spent."
-		save.pressed.connect(_save_blend_design)
-		options.add_child(save)
-		product_title.text_changed.connect(func(value: String) -> void:
-			save.text = "Update recipe" if _saved_blend_index(value) >= 0 else "Save recipe"
-			save.disabled = value.strip_edges().is_empty() or product_quote.is_empty()
-		)
-	if blend_quick_finish_open and units >= 2:
-		_add_quick_blend_finish()
-		var advanced := _button("More settings")
-		advanced.pressed.connect(func() -> void:
-			blend_design_open = true
-			blend_mix_open = false
-			blend_quick_finish_open = false
-			_fill_blend_workshop()
-		)
-		overlay_body.add_child(advanced)
+	save.tooltip_text = "Save this design without spending crops or coins."
+	save.pressed.connect(_save_blend_design)
+	overlay_body.add_child(save)
+	var advanced := _button("Advanced settings")
+	advanced.pressed.connect(func() -> void:
+		blend_design_open = true
+		blend_mix_open = false
+		blend_quick_finish_open = false
+		_fill_blend_workshop()
+	)
+	overlay_body.add_child(advanced)
 	var quote: Dictionary = _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process)
 	if blend_quick_finish_open and units >= 2:
 		_add_product_market_preview(quote)
@@ -5669,8 +5703,8 @@ func _add_simple_recipe_choices() -> void:
 	if ideas.is_empty():
 		return
 	overlay_body.add_child(_catalog_label("Starting mixes · choose one to edit"))
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("h_separation",6)
+	var row: Container = VBoxContainer.new() if portrait else HBoxContainer.new()
+	row.add_theme_constant_override("separation",6)
 	overlay_body.add_child(row)
 	for i in range(mini(2,ideas.size())):
 		var idea: Dictionary = ideas[i]
