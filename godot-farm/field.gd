@@ -7237,15 +7237,13 @@ func _sync_world_action_layout() -> void:
 		if next_plot_button.get_parent() != select_parent:
 			next_plot_button.reparent(select_parent)
 			changed = true
-	# Keep upgrades reachable from the selected building, including on phones.
-	# Move the button into the tools tray only while that tray is open.
+	# A selected building exposes its upgrade beside its everyday action.
+	# The tools tray may be closed, so it cannot host this shortcut.
 	if is_instance_valid(building_tools_row) and is_instance_valid(building_upgrade_button):
 		var in_tools := selected_building_slot >= 0
-		var upgrade_parent: Node = building_tools_row if in_tools else button_row
+		var upgrade_parent: Node = button_row
 		if building_upgrade_button.get_parent() != upgrade_parent:
 			building_upgrade_button.reparent(upgrade_parent)
-			if upgrade_parent == building_tools_row:
-				building_tools_row.move_child(building_upgrade_button,0)
 			changed = true
 		var repeat_parent: Node = building_tools_row if in_tools and workshop_create_quick.text in ["Auto repeat","Repeat on"] else button_row
 		if workshop_create_quick.get_parent() != repeat_parent:
@@ -8366,7 +8364,7 @@ func _update_hud(note: String = "") -> void:
 			# repeat recipes remain one tap away; fittings live in Options.
 			if not pending and current > 0 and kind == "workshop" and building_design_button.text != "Fittings" and not action.text.begins_with("Customize"):
 				building_design_button.show()
-			if not pending and current > 0 and current < 3 and not building_primary_upgrade:
+			if not pending and current > 0 and current < 3 and career.level() >= current+2 and not building_primary_upgrade:
 				var cost := career.upgrade_cost(kind,selected_building_slot)
 				building_upgrade_button.text = "Preview upgrade · %d" % cost
 				building_upgrade_button.tooltip_text = "Preview level %d for %d coins" % [current+1,cost]
@@ -8391,30 +8389,13 @@ func _update_hud(note: String = "") -> void:
 		if not choice.is_empty():
 			yard_suggested_kind = choice
 			var spec: Dictionary = Career.BUILDINGS[choice]
-			var starter := _starter_build_plan(yard_suggested_kind)
-			var total: int = career.building_quote(yard_suggested_kind,starter.modules)
-			# The selected footprint already shows the exact starting design.
-			# The explicit Build action commits it; Edit parts opens the editor.
-			action.text = "%s %s · %d" % ["Queue" if career.builders_available() == 0 else "Build",spec.name,total]
-			if career.coins < total:
-				action.text = "Earn %d more coins" % (total-career.coins)
-			action.tooltip_text = "Start the displayed design at the selected spot"
+			action.text = "Design %s" % str(spec.name)
+			action.tooltip_text = "Choose fittings and review the price on this spot"
 			action.disabled = busy
-			message.text = str(spec.effect)
-			if not starter.modules.is_empty():
-				var fitting: Dictionary = Career.BUILD_MODULES[yard_suggested_kind][starter.modules[0]]
-				message.text = "Includes %s · +%d coins" % [str(fitting.name),int(fitting.cost)]
-			if career.builders_available() == 0:
-				message.text += " · Queues for next builder"
-			elif career.coins < career.building_quote(yard_suggested_kind,starter.modules):
-				message.text += " · Save more coins to place"
+			message.text = "%s · From %d coins" % [str(spec.effect),career.building_quote(choice,[])]
 			building_manage_button.text = "Catalog" if yard_palette_expanded else ("Browse" if portrait else "Other buildings")
 			building_manage_button.tooltip_text = "Browse buildings, saved designs and yard tools" if yard_palette_expanded else "Show building choices on the farm"
 			building_manage_button.visible = true
-			# Enter the fitting editor directly from the selected footprint.
-			building_design_button.text = "Edit parts"
-			building_design_button.tooltip_text = "Choose fittings and finish before placing this building"
-			building_design_button.visible = not busy
 		return
 	if career.can_level_up():
 		action.text = "Level up · %d" % (career.level()+1)
@@ -8876,17 +8857,7 @@ func _act(single_plot: bool = false) -> void:
 			else:
 				message.text = "No clear space remains in the yard. Expand the yard or move a building."
 		elif not yard_suggested_kind.is_empty():
-			var plan := _starter_build_plan(yard_suggested_kind)
-			var total := career.building_quote(yard_suggested_kind,plan.modules)
-			if career.coins < total:
-				if career.crates > 0:
-					_open_market()
-				else:
-					_clear_yard_selection()
-					_focus_next_task()
-					_refresh("Earn coins by harvesting and selling crops.")
-			else:
-				_place_yard_plan(plan)
+			_open_build_hub(false,yard_suggested_kind,true)
 		else:
 			_open_build_catalog(-1,selected_yard_slot,true,_selected_yard_point())
 		return
