@@ -4529,7 +4529,14 @@ func _open_blend_workshop(from_studio: bool = false) -> void:
 	blend_process_custom = career.blend_process == "dried" and _blend_crop_types() >= 2
 	blend_draft_label = career.blend_label
 	var current_quote: Dictionary = _blend_quote(blend_draft_mix,blend_draft_pack,blend_draft_process)
-	if current_quote.is_empty() or not bool(current_quote.get("available",false)) or blend_draft_name == "Farm blend":
+	if not career.first_blend_started and career.blend_recipes.is_empty():
+		# Let the player make the first recipe. A suggestion remains available
+		# on the bench, but no ingredients are chosen for them.
+		blend_draft_mix = [0,0,0]
+		blend_draft_name = "Farm blend"
+		blend_draft_process = "dried"
+		blend_name_custom = false
+	elif current_quote.is_empty() or not bool(current_quote.get("available",false)) or blend_draft_name == "Farm blend":
 		# Start with a small recipe so the player can add their own ingredients.
 		var suggested: Array = []
 		for idea in _quick_blend_ideas():
@@ -4852,13 +4859,10 @@ func _add_blend_cards() -> void:
 	)
 	heading.add_child(suggest)
 	if _blend_draft_units() > 0:
-		var clear := _button("New mix" if simple_mix_editor_open and not blend_design_open else "Clear")
+		var clear := _button("Clear")
 		_compact_button(clear)
 		clear.tooltip_text = "Start a new mix without spending crops or coins"
 		clear.pressed.connect(func() -> void:
-			if simple_mix_editor_open and not blend_design_open:
-				_start_custom_mix()
-				return
 			_remember_blend_mix()
 			blend_draft_mix = [0,0,0]
 			blend_process_custom = false
@@ -5412,6 +5416,11 @@ func _fill_simple_product() -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_size_override("font_size",22)
 	header.add_child(title)
+	var new_mix := _button("New mix")
+	_compact_button(new_mix)
+	new_mix.tooltip_text = "Start your own recipe without spending crops or coins"
+	new_mix.pressed.connect(_start_custom_mix)
+	header.add_child(new_mix)
 	var library := _button("Product shelf")
 	_compact_button(library)
 	library.tooltip_text = "Browse ideas and saved products"
@@ -5486,7 +5495,7 @@ func _fill_simple_product() -> void:
 	# The bench opens with an editable mix. Recipes can be loaded from the
 	# header; New mix clears the draft without spending anything.
 	if _blend_draft_units() == 0:
-		overlay_body.add_child(_catalog_label("Tap + on a crop to add it to your jar. Use at least two crates."))
+		overlay_body.add_child(_catalog_label("1. Add at least 2 crates · 2. Name your product · 3. Make it"))
 	else:
 		overlay_body.add_child(_catalog_label("Mix your crops · tap + or − to change the recipe."))
 	_add_blend_cards()
@@ -9386,6 +9395,7 @@ func _act(single_plot: bool = false) -> void:
 			"harvest","water","plant": _work_home_plots(farm_home_action)
 			"workshop": _open_first_workshop()
 			"market": _open_market()
+			"sell_crops": _quick_sell_crops()
 			"product": _open_blend_workshop()
 			"batches": _open_workshop_batches()
 			"sell_products": _sell_home_products()
@@ -18998,7 +19008,6 @@ func _go_to_farm_goal(action_id: String) -> void:
 				_open_yard_layouts(slots[0])
 		"level": _level_up()
 		"market": _open_market()
-		"sell_crops": _quick_sell_crops()
 		"build": _open_build_hub()
 		"construct":
 			var kind := _next_expansion_kind()
