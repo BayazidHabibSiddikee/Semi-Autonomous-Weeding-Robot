@@ -112,6 +112,13 @@ try {
   for(let i=0;i<760;i++) {await delay(100);career=await getCareer();if((career.buildings??[]).some(b=>b.kind==='workshop'&&b.level>0))break;}
   if(!(career.buildings??[]).some(b=>b.kind==='workshop'&&b.level>0&&b.awaiting_collection))throw Error('Workshop did not complete in 76 seconds.');
   await reloadFarm();
+  const readyControl=await ev(`(()=>{const b=[...document.querySelectorAll('button')].find(x=>x.innerText.trim()==='Collect & make products');
+    if(!b)return null;const r=b.getBoundingClientRect(),top=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+    return {visible:r.width>0 && r.height>0 && r.top>=0 && r.bottom<=innerHeight && (top===b || b.contains(top))};})()`);
+  if(!readyControl?.visible)throw Error('Completed building collection was not visible on the farm.');
+  await mkdir(resolve('artifacts/farm-review'),{recursive:true});
+  const readyShot=await send('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false});
+  await writeFile(resolve('artifacts/farm-review/building-ready.png'),Buffer.from(readyShot.data,'base64'));
   if(!await tapPrefix('Collect & make products'))throw Error('Completed workshop could not be collected after reload.');
   career=await getCareer();
   if(career.buildings.some(b=>b.kind==='workshop'&&b.awaiting_collection))throw Error('Workshop collection did not persist.');

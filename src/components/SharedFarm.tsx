@@ -750,6 +750,12 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
           fontSize="11" fontWeight="bold" fill="#fff1c6" stroke="#243c30" strokeWidth="3" paintOrder="stroke"
           pointerEvents="none">L{b.level+1}</text>}
         {building && !b.queued && <ConstructionArt progress={progress} remaining={remaining} upgrade={b.level>0}/>}
+        {b.awaiting_collection && !building && <g transform="translate(28 -43)" pointerEvents="none" aria-hidden="true">
+          <g className="farm-building-ready">
+            <circle r="11" fill="#edc45e" stroke="#354630" strokeWidth="2"/>
+            <path d="M-5 0 l4 4 6 -8" fill="none" stroke="#354630" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
+          </g>
+        </g>}
         {b.queued && <g pointerEvents="none"><rect x="-24" y="-12" width="48" height="21" rx="6" fill="#edc45e" stroke="#354630" strokeWidth="2"/>
           <text y="2" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#203829">{ft('Queued')}</text></g>}
         {!useful && jobs.length>0 && <g transform="translate(29 -42)" pointerEvents="none" aria-hidden="true">
@@ -1344,6 +1350,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const dayForecast=forecastCropDay(view);
   const finishedBuildings=view.buildings.filter(b=>b.awaiting_collection && b.level>0 && !(b.days_left??0));
   const finishedBuilding=finishedBuildings[0];
+  function collectFinishedBuilding(building:NonNullable<typeof finishedBuilding>) {
+    const workshop=building.kind==='workshop';
+    if(!act({type:'collectBuilding',slot:building.slot})) return;
+    setBuildingSlot(workshop?null:building.slot);setBuildPoint(null);setSheet(workshop?'blends':null);
+    if(!workshop) window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));
+  }
   function tapPlot(i:number) {
     setBuildPoint(null);
     // During the guided harvest the highlighted plot performs the same action
@@ -1501,7 +1513,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     if(hudPanel.current) observer.observe(hudPanel.current);
     measure();
     return ()=>observer.disconnect();
-  },[showFarmDock,showFarmHud,selectedBuilding?.slot,choosingYardSpot]);
+  },[showFarmDock,showFarmHud,selectedBuilding?.slot,finishedBuilding?.slot,sheet,choosingYardSpot]);
   return <main ref={mainPanel} className="min-h-0 flex-1 overflow-auto bg-[#e8edd7] p-2 sm:p-4"
     style={{paddingBottom:'calc(var(--farm-dock-height, 0px) + var(--farm-hud-height, 0px) + 12px)',
       scrollPaddingBottom:'calc(var(--farm-dock-height, 0px) + var(--farm-hud-height, 0px) + 12px)'}}>
@@ -1591,23 +1603,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button type="button" className={primary+' !px-2 text-sm'} disabled={save.conflict || !save.available}
             title={ft(careerGoal.detail)} onClick={openCareerGoal}>{ft(careerGoalLabel)} →</button>
         </section>}
-      {finishedBuilding && <section aria-label={ft('Building ready')} className="flex flex-wrap items-center gap-2 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829]">
-        <svg viewBox="-45 -52 90 82" className="h-16 w-16 shrink-0 rounded-lg bg-[#c2d6a3]" aria-hidden="true">
-          <BuildingArt kind={finishedBuilding.kind} paint={finishedBuilding.paint} modules={finishedBuilding.modules} level={finishedBuilding.level}/>
-        </svg>
-        <div role="status" className="min-w-0 flex-1">
-          <p className="text-xs font-bold text-[#536444]">{ft('Building ready')} · Lv {finishedBuilding.level}
-            {finishedBuildings.length>1 && <> · {finishedBuildings.length} {ft('buildings ready')}</>}</p>
-          <p className="font-black">{finishedBuilding.name || ft(BUILDINGS[finishedBuilding.kind].name)}</p>
-          <p className="text-sm">{ft(BUILD_EFFECTS[finishedBuilding.kind][finishedBuilding.level-1])}</p>
-        </div>
-        <button type="button" className={primary} onClick={()=>{
-          const workshop=finishedBuilding.kind==='workshop';
-          if(!act({type:'collectBuilding',slot:finishedBuilding.slot})) return;
-          setBuildingSlot(workshop?null:finishedBuilding.slot);setBuildPoint(null);setSheet(workshop?'blends':null);
-          if(!workshop) window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));
-        }}>{ft(finishedBuilding.kind==='workshop'?'Collect & make products':'Collect & view')}</button>
-      </section>}
       {save.conflict && <section role="alert" className={panel}>
         <p className="font-bold">Two farm saves changed independently. Choose which to keep.</p>
         <p className="text-sm">Lightweight: day {c.day}, {c.coins} coins · 3D: {otherSave.day ? `day ${otherSave.day}, ${otherSave.coins} coins` : 'unavailable'}</p>
@@ -2022,6 +2017,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button data-gamepad-back className={button} aria-label={ft('Close')} onClick={()=>setBuildingSlot(null)}>×</button>
         </div>
         {selectedBuilding.level>0 && <p className="mt-1 text-sm">{ft(BUILD_EFFECTS[selectedBuilding.kind][selectedBuilding.level-1])}</p>}
+        {selectedBuilding.awaiting_collection && !(selectedBuilding.days_left??0) && !previewUpgrade &&
+          <button type="button" className={primary+' mt-2'} disabled={save.conflict || !save.available}
+            onClick={()=>collectFinishedBuilding(selectedBuilding)}>
+            {ft(selectedBuilding.kind==='workshop'?'Collect & make products':'Collect & view')}
+          </button>}
         {buildingOptionsOpen && yardPartnerKind(selectedBuilding.kind) && <p className="mt-1 text-sm font-bold text-[#36543a]">
           {selectedLink ? ft(selectedBuilding.kind==='irrigation' || selectedBuilding.kind==='harvest'
             ?'Shared service route · each independent pair saves 1 upkeep coin per day.':'Transfer route linked · saves 1 coin per crate in processing.') :
@@ -2137,7 +2137,23 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </div>
         </details>}
         {notice && <p className="mt-1 text-sm" role="status">{ft(notice)}</p>}
-      </section> : buildPoint ? null :
+      </section> : buildPoint ? null : finishedBuilding && !sheet ? <section
+        ref={el=>{actionPanel.current=el;hudPanel.current=el;}} aria-label={ft('Building ready')}
+        className="fixed inset-x-2 z-[19] mx-auto flex max-h-[35dvh] max-w-[900px] flex-wrap items-center gap-2 overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#dce8bc] p-3 text-[#203829] shadow-lg sm:inset-x-4"
+        style={{bottom:'calc(var(--farm-dock-height, 64px) + 4px)'}}>
+        <svg viewBox="-45 -52 90 82" className="h-14 w-16 shrink-0 rounded-lg bg-[#c2d6a3]" aria-hidden="true">
+          <BuildingArt kind={finishedBuilding.kind} paint={finishedBuilding.paint} modules={finishedBuilding.modules} level={finishedBuilding.level}/>
+        </svg>
+        <div role="status" className="min-w-0 flex-1">
+          <p className="text-xs font-bold text-[#536444]">{ft('Building ready')} · Lv {finishedBuilding.level}
+            {finishedBuildings.length>1 && <> · {finishedBuildings.length} {ft('buildings ready')}</>}</p>
+          <p className="font-black">{finishedBuilding.name || ft(BUILDINGS[finishedBuilding.kind].name)}</p>
+        </div>
+        <button type="button" className={primary} disabled={save.conflict || !save.available}
+          onClick={()=>collectFinishedBuilding(finishedBuilding)}>
+          {ft(finishedBuilding.kind==='workshop'?'Collect & make products':'Collect & view')}
+        </button>
+      </section> :
       <section ref={el=>{actionPanel.current=el;hudPanel.current=el;}}
         className="fixed inset-x-2 z-[19] mx-auto max-h-[35dvh] max-w-[900px] min-w-0 overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg sm:inset-x-4"
         style={{bottom:'calc(var(--farm-dock-height, 64px) + 4px)'}} aria-label="Current farm action">

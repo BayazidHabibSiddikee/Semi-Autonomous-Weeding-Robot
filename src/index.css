@@ -325,6 +325,8 @@
   }
   .farm-plot-change { transform-box: fill-box; transform-origin: center; animation: farm-plot-settle 260ms ease-out; }
   .farm-coin-change { animation: farm-coin-pop 280ms ease-out; }
+  .farm-building-ready { transform-box: fill-box; transform-origin: center; animation: farm-ready-pop 480ms ease-out; }
+  @keyframes farm-ready-pop { 0% { transform: scale(.55); opacity: .5; } 65% { transform: scale(1.18); } 100% { transform: scale(1); opacity: 1; } }
   @keyframes farm-plot-settle { from { transform: scale(.94); opacity: .7; } to { transform: scale(1); opacity: 1; } }
   @keyframes farm-coin-pop { 45% { transform: scale(1.08); } }
 }

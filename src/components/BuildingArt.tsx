@@ -68,11 +68,23 @@ export default function BuildingArt({kind,paint='original',modules=[],level=1,st
       <feColorMatrix type="matrix" values={rgb.map(c=>`${c*1.5*.2126} ${c*1.5*.7152} ${c*1.5*.0722} 0 0`).join(' ')+' 0 0 0 1 0'}/>
     </filter></defs>}
     <ellipse cy="18" rx={width * .48} ry="9" fill="#384b30" opacity=".28"/>
+    {level>=2 && <g pointerEvents="none" stroke="#53604b" strokeWidth="1.2" strokeLinejoin="round">
+      <path d={`M${-width*.52} 15 L0 5 ${width*.52} 15 0 26Z`} fill={level>=3?'#aeb4a0':'#aa9c77'}/>
+      <path d={`M${-width*.52} 15v3L0 29 0 26Z`} fill="#797657"/>
+      <path d={`M0 26L${width*.52} 15v3L0 29Z`} fill="#62674f"/>
+      {level>=3 && <path d={`M${-width*.4} 18l6-3 M${width*.3} 20l-5-3 M-7 24l-4-3 M8 24l4-4`}
+        fill="none" stroke="#e4d29a" strokeWidth="2"/>}
+    </g>}
     <image href={art} x={-width / 2} y={22 - height} width={width} height={height}
       preserveAspectRatio="xMidYMax meet" style={{ filter: custom?`url(#${filterId})`:finishes[paint] ?? 'none' }} pointerEvents="none"/>
     {modules.slice(0,3).map((m,i)=><g key={m} transform={m==='solar'?`translate(${i?8:0} ${28-height}) scale(.8)`:
       `translate(${i===2?0:i===1?width*.38:-width*.38} ${i===2?20:i===1?12:4}) scale(${i===2?'.65':'.85'})`}><ModuleMark module={m}/></g>)}
     <UpgradeFittings kind={kind} level={level}/>
+    {level>=3 && <g pointerEvents="none" stroke="#46563e" strokeWidth="1.2" strokeLinejoin="round">
+      <path d={`M${width*.47} 15v-21`} fill="none" strokeWidth="2.5"/>
+      <path d={`M${width*.47} -6l9 2-3 4 3 3-9-2Z`} fill="#e6b951"/>
+      <circle cx={width*.47} cy="-7" r="1.8" fill="#f4d77d"/>
+    </g>}
     {kind==='workshop' && stock && stock.length>0 && <g pointerEvents="none">
       <path d="M-20 16l18 8 17-8-18-8Z" fill="#c49b61" stroke="#705133" strokeWidth="1.5"/>
       <path d="M-20 16v5l18 8 17-8v-5l-17 8Z" fill="#92683c" stroke="#705133" strokeWidth="1.5"/>

@@ -33,7 +33,7 @@ concurrency:
 jobs:
   browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -42,19 +42,20 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
-      - name: Check types and build web app
+      - name: Prepare WebAssembly target
+        run: rustup target add wasm32-unknown-unknown
+      - name: Build production web app
         run: |
-          npm exec tsc -- --noEmit
-          npm exec vite -- build
-      - name: Check farm economy and recovery
-        run: npm exec vitest -- run tests/farmCareerEconomy.test.ts --maxWorkers=1 --no-file-parallelism
+          npm run build
+      - name: Run full regression suite
+        run: npm test -- --maxWorkers=1 --no-file-parallelism
       - name: Test rendered farm at desktop and mobile sizes
         shell: bash
         run: |
           set -euo pipefail
           export CHROMIUM_PATH="$(command -v google-chrome || command -v chromium)"
           rm -rf artifacts/farm-review
-          node scripts/capture-farm-review.mjs dist
+          npm run test:village-loop
           node scripts/test-fresh-farm-progression.mjs dist
       - uses: actions/upload-artifact@v4
         if: always()
