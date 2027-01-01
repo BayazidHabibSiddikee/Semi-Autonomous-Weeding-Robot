@@ -1,0 +1,60 @@
+{
+  "result": "passed",
+  "constructionDrag": {
+    "beforeSpot": "-4.5,-6.25",
+    "nextSpot": "-4.5,-6.75",
+    "draggedSpot": "-4.5,-6.25"
+  },
+  "level": 3,
+  "sales": 12,
+  "coins": 105,
+  "openPlots": 2,
+  "workshopLevel": 1,
+  "productsSold": 1,
+  "customProductName": "Sunrise Blend",
+  "deployedRovers": 1,
+  "roverWateredPlots": 2,
+  "roverFuelConsumed": 2,
+  "roverEnergyConsumed": 22,
+  "roverEnergyRemaining": 78,
+  "actions": 32,
+  "browserMetrics": {
+    "portrait": {
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "resources": 1294199,
+      "resourceCount": 27,
+      "jsHeapUsed": 7115408,
+      "jsHeapTotal": 9799608,
+      "frameSamples": 60,
+      "averageFps": 60,
+      "p95FrameMs": 16.7,
+      "horizontalOverflow": false
+    },
+    "landscape": {
+      "viewport": {
+        "width": 844,
+        "height": 390
+      },
+      "horizontalOverflow": false
+    }
+  },
+  "tool": {
+    "name": "Meadow Fork",
+    "head": "Fork",
+    "handle": "Ash",
+    "cost": 24,
+    "payout": 32,
+    "coinsAfterSale": 113,
+    "orderAndSaleReloaded": true
+  },
+  "refining": {
+    "workshopLevel": 2,
+    "originalGross": 76,
+    "refinedGross": 99,
+    "processingFee": 4,
+    "salePersisted": true
+  }
+}

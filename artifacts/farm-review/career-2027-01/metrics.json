@@ -1,0 +1,101 @@
+{
+  "reports": [
+    {
+      "device": "desktop",
+      "title": "AgriFarma | 3D Farming & Robotics Game",
+      "viewport": [
+        1440,
+        1000
+      ],
+      "scrollWidth": 1440,
+      "layoutOverflow": false,
+      "loadMs": 358,
+      "domContentLoadedMs": 357,
+      "transferBytes": 1174866,
+      "heapBytes": 5070677,
+      "longTasks": [
+        90,
+        51,
+        99
+      ],
+      "buttons": [
+        "Farm",
+        "Build",
+        "Create",
+        "Market",
+        "Goals"
+      ],
+      "chromiumProcessGroupRssBytes": 1722314752
+    },
+    {
+      "device": "mobile-portrait",
+      "title": "AgriFarma | 3D Farming & Robotics Game",
+      "viewport": [
+        390,
+        844
+      ],
+      "scrollWidth": 390,
+      "layoutOverflow": false,
+      "loadMs": 97,
+      "domContentLoadedMs": 95,
+      "transferBytes": 2312294,
+      "heapBytes": 10165643,
+      "longTasks": [],
+      "buttons": [
+        "Farm",
+        "Build",
+        "Create",
+        "Market",
+        "Goals"
+      ],
+      "chromiumProcessGroupRssBytes": 2221035520,
+      "touchPan": {
+        "frames": 55,
+        "distinctViews": 34,
+        "p95Ms": 16.7,
+        "fps": 60
+      },
+      "touchPinch": {
+        "beforeWidth": 232.80422973632812,
+        "afterWidth": 176
+      }
+    },
+    {
+      "device": "mobile-landscape",
+      "title": "AgriFarma | 3D Farming & Robotics Game",
+      "viewport": [
+        844,
+        390
+      ],
+      "scrollWidth": 844,
+      "layoutOverflow": false,
+      "loadMs": 97,
+      "domContentLoadedMs": 95,
+      "transferBytes": 2920301,
+      "heapBytes": 5308209,
+      "longTasks": [],
+      "buttons": [
+        "Farm",
+        "Build",
+        "Create",
+        "Market",
+        "Goals"
+      ],
+      "chromiumProcessGroupRssBytes": 2227036160,
+      "touchPan": {
+        "frames": 52,
+        "distinctViews": 30,
+        "p95Ms": 16.7,
+        "fps": 60
+      }
+    }
+  ],
+  "cropReloadPassed": true,
+  "offlinePlayPassed": true,
+  "actions": [
+    "Build",
+    "Create",
+    "Market",
+    "Goals"
+  ]
+}
