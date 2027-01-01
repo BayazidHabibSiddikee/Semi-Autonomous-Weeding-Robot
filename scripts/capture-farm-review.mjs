@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
-import { homedir } from 'node:os';
+import { tmpdir } from 'node:os';
 
 const root = resolve(process.argv[2] ?? 'dist');
 const output = resolve(process.argv[3] ?? 'artifacts/farm-review');
@@ -21,9 +21,12 @@ const server = createServer(async (req, res) => {
 await mkdir(output, { recursive: true });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const url = `http://127.0.0.1:${server.address().port}`;
-const profile = await mkdtemp(join(homedir(), '.agrifarma-review-'));
+const profile = await mkdtemp(join(tmpdir(), 'agrifarma-review-'));
 const browser = spawn(process.env.CHROMIUM_PATH ?? 'chromium', ['--headless','--no-sandbox','--disable-dev-shm-usage',
-  '--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'], { stdio:'ignore', detached:process.platform!=='win32' });
+  '--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'], { stdio:['ignore','ignore','pipe'], detached:process.platform!=='win32' });
+let browserError='';
+browser.stderr.on('data',data=>{browserError=(browserError+data.toString()).slice(-4000);});
+browser.on('error',error=>{browserError=error.message;});
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 // Linux process group RSS includes Chromium's renderer and GPU processes.
 // Shared pages can be counted more than once; this is an upper-bound indicator.
@@ -46,8 +49,11 @@ async function browserRssBytes() {
 let socket;
 try {
   let port;
-  for (let i=0;i<100;i++) { try { port=(await readFile(join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0]; break; } catch { await delay(100); } }
-  if (!port) throw new Error('Chromium did not start its debugging endpoint.');
+  for (let i=0;i<450;i++) { try { port=(await readFile(join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0]; if(port) break; } catch { /* Wait for Chromium. */ }
+    if(browser.exitCode!==null || !browser.pid) break;
+    await delay(100);
+  }
+  if (!port) throw new Error('Chromium did not start its debugging endpoint: '+browserError);
   const target = await (await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`, { method:'PUT' })).json();
   socket = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve,reject) => { socket.onopen=resolve; socket.onerror=reject; });
