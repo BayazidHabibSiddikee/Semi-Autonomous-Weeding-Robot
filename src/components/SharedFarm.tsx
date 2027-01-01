@@ -904,6 +904,8 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
           {next.collected>0 && <span>{next.collected} {ft('plots collected by harvest buildings')}</span>}
           {next.needsWater>0 && <span>{next.needsWater} {ft('plots will need water')}</span>}
           {career.fleet_ids.length>0 && <span>{ft('Rover work runs after this forecast.')}</span>}
+          {!!(career.blend_jobs?.length || career.tool_order || activeRoverOrder(career)) &&
+            <span>{ft('Advancing the day finishes workshop orders. Upkeep still applies.')}</span>}
         </div>
       </section>;
     })()}
@@ -1487,11 +1489,17 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         break;
       }
       case 'rover': openStudio();break;
+      case 'workshopUpgrade': openWorkshopGoal();break;
+      case 'refine':
+      case 'refinedSale': setSheet('products');break;
+      case 'roverWork': setSheet('work');break;
     }
   }
   const careerGoalLabel=careerGoal?.ready?`Claim +${careerGoal.reward} coins`:
     careerGoal?.id==='level'?(readyLevel?'Level up':c.crates>0?'Open crop market':'Return to farm'):careerGoal?.id==='workshop'?'Open workshop':
-    careerGoal?.id==='custom'?'Add fittings':careerGoal?.id==='product'?'Open product step':'Open robot studio';
+    careerGoal?.id==='custom'?'Add fittings':careerGoal?.id==='product'?'Open product step':
+      careerGoal?.id==='workshopUpgrade'?'Open workshop':careerGoal?.id==='refine' || careerGoal?.id==='refinedSale'?'Open products':
+      careerGoal?.id==='roverWork'?'Open farm work':'Open robot studio';
   let otherSave: Partial<FarmCareer> = {};
   if(save.conflict && save.snapshot) {try {otherSave=JSON.parse(save.snapshot) as Partial<FarmCareer>;} catch { /* Keep the comparison unavailable. */ }}
   const sourceDesign=roverSource ? c.designs.find(d=>d.id===roverSource.id) : undefined;

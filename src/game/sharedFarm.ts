@@ -37,15 +37,19 @@ export type BlendPack = 'standard'|'branded';
 export type BlendProcess = 'fresh'|'dried';
 export const BLEND_PACKS:BlendPack[]=['standard','branded'];
 export type BlendRecipe = { name: string; mix: number[]; pack?:BlendPack; label?:BlendLabel; process?:BlendProcess };
-export type BlendLot = BlendRecipe & { units: number; gross: number; fee: number; day: number };
+export type BlendLot = BlendRecipe & { units: number; gross: number; fee: number; day: number; refined?:boolean };
 export type BlendJob = { lot:BlendLot; count:number; ready_at:number };
-export type CareerEvent = 'workshop'|'custom'|'product'|'rover';
+export type CareerEvent = 'workshop'|'custom'|'product'|'rover'|'workshopUpgrade'|'refine'|'refinedSale'|'roverWork';
 export const CAREER_STEPS = [
   {id:'level',title:'Grow your farm',detail:'Sell crops and reach farm level 2.',reward:12},
   {id:'workshop',title:'Open a produce workshop',detail:'Build a workshop in your yard and let construction finish.',reward:20},
   {id:'custom',title:'Build your own structure',detail:'Design a building with at least one fitted part and place it in the yard.',reward:20},
   {id:'product',title:'Sell your own product',detail:'Make a product in the workshop and sell a batch.',reward:30},
   {id:'rover',title:'Deploy your own rover',detail:'Assemble a rover, drive it in the studio and deploy it to the farm.',reward:40},
+  {id:'workshopUpgrade',title:'Upgrade the workshop',detail:'Upgrade a produce workshop to level 2 to unlock batch refining and lower processing fees.',reward:45},
+  {id:'refine',title:'Refine a finished batch',detail:'Store a fresh product, then refine it in the market into a higher value dried batch.',reward:35},
+  {id:'refinedSale',title:'Sell a refined batch',detail:'Collect the refined batch and sell it through the market.',reward:40},
+  {id:'roverWork',title:'Put your rover to work',detail:'Send a deployed rover to plant, water or harvest a plot. The farm shows fuel and battery costs first.',reward:45},
 ] as const;
 export const TOOL_HEADS=['Rake','Spade','Fork'] as const;
 export const TOOL_HANDLES=['Bamboo','Ash'] as const;
@@ -130,12 +134,13 @@ export const level = (c: FarmCareer) => Math.max(1, Math.min(7, c.rank_floor));
 export function careerProgress(c:FarmCareer) {
   const stored=c.career_milestones;
   const events:Partial<Record<CareerEvent,boolean>>={};
-  for(const key of ['workshop','custom','product','rover'] as const)
+  for(const key of ['workshop','custom','product','rover','workshopUpgrade','refine','refinedSale','roverWork'] as const)
     if(stored?.events?.[key]) events[key]=true;
   if(c.buildings.some(b=>b.kind==='workshop' && b.level>0)) events.workshop=true;
   if(c.buildings.some(b=>(b.modules?.length??0)>0 || (typeof b.module==='string' && !!b.module))) events.custom=true;
   if((c.product_batches_sold??0)>0 || (Array.isArray(c.product_receipts) && c.product_receipts.length>0)) events.product=true;
   if(c.fleet_ids.length>0) events.rover=true;
+  if(c.buildings.some(b=>b.kind==='workshop' && b.level>=2)) events.workshopUpgrade=true;
   return {claimed:Math.max(0,Math.min(CAREER_STEPS.length,Math.floor(Number(stored?.claimed)||0))),events};
 }
 export function careerStep(c:FarmCareer) {
@@ -367,6 +372,15 @@ export function blendBatchSeconds(c:FarmCareer,units:number,process:BlendProcess
   const seconds=15+units*5+(process==='dried'?10+units*3:0);
   return c.buildings.some(b=>b.level>0 && b.modules?.includes('mixer'))?Math.ceil(seconds*.75):seconds;
 }
+/** Refine a stored batch once. Its original sale value is preserved across the second stage. */
+export function refineQuote(c:FarmCareer,lot:BlendLot) {
+  if(buildingLevel(c,'workshop')<2 || lot.refined || (lot.process??'fresh')!=='fresh' ||
+    !Number.isSafeInteger(lot.units) || lot.units<2 || lot.units>6 || !Number.isSafeInteger(lot.gross) || lot.gross<=0) return null;
+  const fee=lot.units*2, gross=Math.ceil(lot.gross*1.3), seconds=10+lot.units*4;
+  const before=blendSettlement(c,lot.gross).net, after=blendSettlement(c,gross).net;
+  return {fee,gross,seconds,before,after,extra:after-before-fee,
+    available:c.coins>=fee && (c.blend_jobs?.length??0)<3};
+}
 /** Find the available recipe with the greatest value over selling its crops raw. */
 export function suggestBlend(c:FarmCareer,pack:BlendPack='standard') {
   let best:{mix:number[];process:BlendProcess;quote:NonNullable<ReturnType<typeof blendQuote>>}|null=null;
@@ -442,6 +456,7 @@ export type FarmAction = {type:'makeTool';design:ToolDesign} | {type:'sellTool'}
   { type: 'deploy' | 'recall'; id: number } | { type: 'roverWork'; id: number; work: FarmWork; indices?:number[] } |
   { type: 'blendMake' | 'blendQueue'; name: string; mix: number[]; count?:number; pack?:BlendPack; label?:BlendLabel; process?:BlendProcess; sellNow?:boolean } |
   { type:'blendCollect'; index:number; sellNow?:boolean; toBuyer?:boolean } |
+  { type:'blendRefine'; index:number } |
   { type: 'blendRecipe'; name: string; mix: number[]; pack?:BlendPack; label?:BlendLabel; process?:BlendProcess; previousName?:string } | { type:'blendSellAll' } |
   { type: 'blendSell' | 'blendDelete' | 'blendDeliver'; index: number } |
   { type: 'day' | 'sell' | 'level' | 'recover' } | { type: 'crop'; crop: number; index?: number } |
@@ -499,7 +514,10 @@ export function roverProductionQuote(c:FarmCareer,id:number) {
   const rover=checkedRover(c.designs.find(d=>d.id===id));
   if(!rover) return null;
   const parts=partCost(rover.assembly), cost=parts+Math.max(4,Math.ceil(parts*0.25));
-  const margin=Math.max(8,Math.min(24,Math.round(roverProfile(rover.assembly,rover.controller).acceleration*4)));
+  // Buyers value usable attachments and all-weather sensing as well as speed.
+  const tools=new Set(rover.assembly.filter(p=>p.category==='tool').map(p=>p.choice)).size;
+  const lidar=rover.assembly.some(p=>p.category==='sensor' && p.choice===1);
+  const margin=Math.max(8,Math.min(30,Math.round(roverProfile(rover.assembly,rover.controller).acceleration*4)+tools*2+(lidar?3:0)));
   const rate=regionRates(c.region).tax/100;
   const gross=Math.ceil((cost+margin)/(1-rate)), tax=Math.ceil(gross*rate);
   return {cost,price:gross-tax,tax};
@@ -537,8 +555,11 @@ export function roverWorkQuote(c:FarmCareer,id:number,work:FarmWork,selected?:nu
   const drives=blocks.filter(b=>b==='drive').length;
   const distance=3.5*(drives+1); // Include the return to the yard.
   const traction=w===1?1.15:w===2?1.35:1;
-  const joules=profile.resistance*distance*traction+0.5*profile.mass*profile.speed**2*(drives+1);
-  const seconds=distance/profile.speed+blocks.filter(b=>b!=='drive' && b!=='stop').length*.6;
+  // Virtual task loads distinguish the nozzle, claw and hopper. Lidar costs
+  // more to scan but can work in rain when the camera cannot.
+  const taskLoad={water:2,harvest:7,plant:4}[work], scanLoad=lidar?2:0.5;
+  const joules=profile.resistance*distance*traction+0.5*profile.mass*profile.speed**2*(drives+1)+taskLoad+scanLoad;
+  const seconds=distance/profile.speed+blocks.filter(b=>b!=='drive' && b!=='stop').length*.6+taskLoad*.2;
   const indices:number[]=[];
   let seedCost=0,fuelCost=0,energyCost=0;
   for(const index of workPlan(c,work,selected).indices) {
@@ -599,7 +620,11 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
   const fail = (message: string) => ({ data: source, message, changed: false });
   let message = '';
   const lesson = (step: number) => { if (c.lesson_step === step) c.lesson_step = step+1; };
-  const productSale = (count:number) => { c.product_batches_sold=Math.max(0,Number(c.product_batches_sold)||0)+count; };
+  const markCareer=(event:CareerEvent)=>{const progress=careerProgress(c);progress.events[event]=true;c.career_milestones=progress;};
+  const productSale = (count:number,refined=false) => {
+    c.product_batches_sold=Math.max(0,Number(c.product_batches_sold)||0)+count;
+    if(refined) markCareer('refinedSale');
+  };
   const i = 'index' in action ? (action.index ?? -1) : -1;
   if ('index' in action && (!Number.isInteger(i) || i < 0 || i >= 12)) return fail('Choose a valid item.');
   switch (action.type) {
@@ -765,6 +790,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
         if(!result.changed) return fail(result.message);
         Object.assign(c,result.data);
       }
+      markCareer('roverWork');
       message=`Rover completed ${plan.indices.length} plots · ${plan.energyCost} battery units · ${plan.fuelCost} coins fuel.`; break;
     }
     case 'bench': {
@@ -855,6 +881,16 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       }
       break;
     }
+    case 'blendRefine': {
+      const lot=c.blend_lots?.[i], quote=lot && refineQuote(c,lot);
+      if(!lot || !quote || !quote.available) return fail('Refining requires a fresh batch, a level 2 workshop, coins and a free queue slot.');
+      const jobs=c.blend_jobs??[], start=Math.max(Date.now()/1000,...jobs.map(j=>j.ready_at));
+      c.coins-=quote.fee;
+      c.blend_lots!.splice(i,1);
+      c.blend_jobs=[...jobs,{lot:{...lot,mix:[...lot.mix],process:'dried',refined:true,gross:quote.gross,fee:lot.fee+quote.fee},count:1,ready_at:start+quote.seconds}];
+      markCareer('refine');
+      message=`Refining ${lot.name} · ${quote.seconds}s of processing.`;break;
+    }
     case 'blendCollect': {
       const jobs=c.blend_jobs??[], job=jobs[i];
       if(!job || !Number.isSafeInteger(job.count) || job.count<1 || job.count>12 || !Number.isFinite(job.ready_at))
@@ -868,12 +904,12 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
         c.coins+=sale.net;c.debt-=sale.repayment;c.sales+=job.lot.units;
         c.blend_request_day=c.day;
         c.blend_lots=[...(c.blend_lots??[]),...Array.from({length:storageCount},()=>({...job.lot,mix:[...job.lot.mix]}))];
-        productSale(1);lesson(4);
+        productSale(1,!!job.lot.refined);lesson(4);
         message=`Delivered ${job.lot.name} to buyer · +${sale.net} coins.`;
       } else if(action.sellNow) {
         const sale=blendBatchSettlement(c,job.lot.gross,job.count);
         c.coins+=sale.net;c.debt-=sale.repayment;c.sales+=job.lot.units*job.count;
-        productSale(job.count);lesson(4);message=`Sold ${job.count} × ${job.lot.name} · +${sale.net} coins.`;
+        productSale(job.count,!!job.lot.refined);lesson(4);message=`Sold ${job.count} × ${job.lot.name} · +${sale.net} coins.`;
       } else {
         c.blend_lots=[...(c.blend_lots??[]),...Array.from({length:job.count},()=>({...job.lot,mix:[...job.lot.mix]}))];
         message=`Collected ${job.count} × ${job.lot.name}.`;
@@ -888,14 +924,14 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       const quote=action.type==='blendDeliver'?blendRequestSale(c,lot):blendSettlement(c,lot.gross);
       c.coins+=quote.net; c.debt-=quote.repayment; c.sales+=lot.units;
       if(action.type==='blendDeliver') c.blend_request_day=c.day;
-      c.blend_lots?.splice(i,1); productSale(1);lesson(4); message=`${action.type==='blendDeliver'?'Delivered':'Sold'} ${lot.name} · +${quote.net} coins.`; break;
+      c.blend_lots?.splice(i,1); productSale(1,!!lot.refined);lesson(4); message=`${action.type==='blendDeliver'?'Delivered':'Sold'} ${lot.name} · +${quote.net} coins.`; break;
     }
     case 'blendSellAll': {
       const lots=c.blend_lots??[];
       if(!lots.length) return fail('No finished batches to sell.');
       const quote=blendStockSettlement(c);
       c.coins+=quote.net;c.debt-=quote.repayment;c.sales+=lots.reduce((n,lot)=>n+lot.units,0);
-      c.blend_lots=[];productSale(lots.length);lesson(4);message=`Sold ${lots.length} batches · +${quote.net} coins.`;break;
+      c.blend_lots=[];productSale(lots.length,lots.some(lot=>lot.refined));lesson(4);message=`Sold ${lots.length} batches · +${quote.net} coins.`;break;
     }
     case 'blendDelete':
       if (!c.blend_recipes?.[i]) return fail('Recipe not found.');
@@ -1020,6 +1056,13 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
         if (!b.days_left) { b.level = b.pending_level ?? b.level; b.pending_level = 0; b.project_paid = 0; delete b.ready_at; }
       }
       finishProjects(c,Date.now()/1000);
+      // A farm day also gives workshops time to finish. Players can keep
+      // farming instead of waiting on a real-time countdown.
+      const now=Date.now();
+      if(c.blend_jobs) c.blend_jobs=c.blend_jobs.map(job=>({...job,ready_at:Math.min(job.ready_at,now/1000)}));
+      const roverOrder=activeRoverOrder(c);
+      if(roverOrder) c.production_order={...roverOrder,ready_at:Math.min(roverOrder.ready_at,now/1000)};
+      if(c.tool_order) c.tool_order={...c.tool_order,readyAt:Math.min(c.tool_order.readyAt,now)};
       c.fleet_energy={...(c.fleet_energy??{})};
       for(const {id} of c.designs) if(c.fleet_energy[String(id)]!==undefined)
         c.fleet_energy[String(id)]=Math.min(ROVER_BATTERY_CAPACITY,roverEnergy(c,id)+ROVER_DAILY_RECHARGE);
@@ -1039,6 +1082,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       }
       message = `Day advanced · ${cost} coins upkeep.`+
         (automated ? ` Rovers worked ${automated} plots · ${fuel} fuel coins.` : '')+
+        ((c.blend_jobs?.length || roverOrder || c.tool_order) ? ' Workshop orders are ready to collect.' : '')+
         (c.fleet_ids.length ? ` Rover batteries recharge up to ${ROVER_DAILY_RECHARGE} units each farm day.` : '');
       break;
     }

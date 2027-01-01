@@ -1,6 +1,6 @@
 import ToolBench from './ToolBench';
 import { useState } from 'react';
-import { BUILDINGS, blendSettlement, blendStockSettlement, blendRequestSale, matchesBlendRequest, buildingLevel, CROPS, level, type BlendRecipe, type FarmAction, type FarmCareer } from '../game/sharedFarm';
+import { BUILDINGS, blendSettlement, blendStockSettlement, blendRequestSale, matchesBlendRequest, buildingLevel, refineQuote, CROPS, level, type BlendRecipe, type FarmAction, type FarmCareer } from '../game/sharedFarm';
 import CropMarket from './CropMarket';
 import CropOrders from './CropOrders';
 import BlendWorkshop from './BlendWorkshop';
@@ -40,15 +40,21 @@ export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,onD
       <ProductionOrders career={career} disabled={disabled} onAction={onAction}/>
       <h3 className="text-xl font-black">{ft('Finished products')}</h3>
       {!lots.length && <p className="rounded-xl bg-[#e0e8c8] p-3">{ft('Your finished batches will appear here.')}</p>}
-      {[...lots.entries()].sort((a,b)=>Number(matchesBlendRequest(career,b[1]))-Number(matchesBlendRequest(career,a[1]))).map(([i,lot])=>{const quote=blendSettlement(career,lot.gross);return <article key={`${lot.name}-${lot.day}-${i}`} className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
+      {[...lots.entries()].sort((a,b)=>Number(matchesBlendRequest(career,b[1]))-Number(matchesBlendRequest(career,a[1]))).map(([i,lot])=>{const quote=blendSettlement(career,lot.gross), refine=refineQuote(career,lot);return <article key={`${lot.name}-${lot.day}-${i}`} className="grid gap-2 rounded-xl bg-[#e0e8c8] p-3">
         <div className="flex items-center gap-2"><BlendPreview mix={lot.mix} pack={lot.pack} label={lot.label} name={lot.name} className="h-16 w-16 shrink-0"/>
           <div><h4 className="font-black">{lot.name}</h4>
-          <p className="text-sm">{lot.mix.map((n,k)=>n?`${n} ${CROPS[k]}`:'').filter(Boolean).join(' · ')} · {ft(lot.pack==='branded'?'Branded jar':'Standard jar')} · Day {lot.day}</p></div></div>
+          <p className="text-sm">{lot.mix.map((n,k)=>n?`${n} ${CROPS[k]}`:'').filter(Boolean).join(' · ')} · {ft(lot.pack==='branded'?'Branded jar':'Standard jar')} · {ft(lot.refined?'Refined':lot.process==='dried'?'Dried':'Fresh')} · Day {lot.day}</p></div></div>
         <p className="text-xs">Gross {lot.gross} · Tax {quote.tax} · Debt {quote.repayment} coins</p>
         {matchesBlendRequest(career,lot) && <button className={tab+' !bg-[#edc45e] disabled:opacity-40'} disabled={disabled}
           onClick={()=>onAction({type:'blendDeliver',index:i})}>{ft('Deliver to buyer')} · +{blendRequestSale(career,lot).net} {ft('coins')}</button>}
         <button className={tab+(matchesBlendRequest(career,lot)?'':' !bg-[#edc45e]')+' disabled:opacity-40'} disabled={disabled} onClick={()=>onAction({type:'blendSell',index:i})}>
           {ft(`Sell · +${quote.net} coins`)}</button>
+        {refine ? <div className="grid gap-1 rounded-lg bg-[#f5f0dc] p-2">
+          <p className="text-sm">{ft('Second stage: dry and refine')} · {refine.seconds}s · {ft('extra net')} {refine.extra>=0?'+':''}{refine.extra} {ft('coins')}</p>
+          <button className={tab+' disabled:opacity-40'} disabled={disabled || !refine.available}
+            onClick={()=>onAction({type:'blendRefine',index:i})}>{ft('Refine batch')} · {refine.fee} {ft('coins')}</button>
+          {!refine.available && <p className="text-xs">{ft('Requires processing coins and a free production slot.')}</p>}
+        </div> : !lot.refined && (lot.process??'fresh')==='fresh' && <p className="text-xs text-[#536444]">{ft('Refining unlocks at workshop level 2.')}</p>}
       </article>;})}
       {lots.length>1 && <button className={tab+' disabled:opacity-40'} disabled={disabled}
         onClick={()=>onAction({type:'blendSellAll'})}>{ft(`Sell all ${lots.length} batches · +${blendStockSettlement(career).net} coins`)}</button>}

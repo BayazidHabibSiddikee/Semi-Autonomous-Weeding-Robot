@@ -37,12 +37,21 @@ export default function FarmPath({career,disabled,onLevel,onPlot,onMarket,onDay,
       case 'custom': onDesign();break;
       case 'product': onProducts();break;
       case 'rover': onStudio();break;
+      case 'workshopUpgrade': onWorkshop();break;
+      case 'refine':
+      case 'refinedSale': onProducts();break;
+      case 'roverWork': {
+        const plot=career.plots.findIndex(p=>['ripe','planted','empty'].includes(p));
+        if(plot>=0) onPlot(plot); else onStudio();break;
+      }
     }
   }
   const milestoneAction=milestone?.ready?`Claim +${milestone.reward} coins`:
     milestone?.id==='level'?(ready?'Level up':career.crates>0?'Open crop market':'Show next action'):
     milestone?.id==='workshop'?(career.buildings.some(b=>b.kind==='workshop')?'View workshop':'Build workshop'):
-    milestone?.id==='custom'?'Add fittings':milestone?.id==='product'?'Open product step':'Open robot studio';
+    milestone?.id==='custom'?'Add fittings':milestone?.id==='product'?'Open product step':
+    milestone?.id==='workshopUpgrade'?'Open workshop':milestone?.id==='refine' || milestone?.id==='refinedSale'?'Open products':
+    milestone?.id==='roverWork'?'Show farm work':'Open robot studio';
   const ripe=career.plots.indexOf('ripe'), planted=career.plots.indexOf('planted');
   const growing=career.plots.indexOf('watered'), empty=career.plots.indexOf('empty');
   const task=ready?{title:'Level up',detail:'Your crop sales meet the next level requirement.',label:`Level up to ${rank+1}`,run:onLevel}:

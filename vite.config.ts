@@ -70,6 +70,15 @@ export default defineConfig({
             key === 'src/components/SharedFarm.tsx' || /(?:^|\/)SharedFarm-[^/]+\.js$/.test(chunk.file));
           if (!farm) throw new Error('Missing playable farm chunk in web manifest');
           visit(farm[0]);
+          // Cache the playable workspaces for first use offline. Engineering labs
+          // and their large runtimes remain on demand.
+          for (const name of ['FarmMarket','FarmStudio','FarmPath','BuildingDesigner','YardDecorEditor',
+            'RoverAssembler','RoverProgrammer','RoverLibrary']) {
+            const entry=Object.entries(manifest).find(([key,chunk])=>key===`src/components/${name}.tsx` ||
+              new RegExp(`(?:^|/)${name}-[^/]+\\.js$`).test(chunk.file));
+            if(!entry) throw new Error(`Missing offline farm workspace: ${name}`);
+            visit(entry[0]);
+          }
           return { manifest: entries.filter(({ url }) => !url.startsWith('assets/') || files.has(url)) };
         }],
         navigateFallbackDenylist: [/^\/farm-game\//],

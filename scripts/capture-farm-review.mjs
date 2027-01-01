@@ -62,6 +62,15 @@ try {
   socket.onmessage=event=>{const msg=JSON.parse(event.data),entry=pending.get(msg.id);if(!entry)return;pending.delete(msg.id);msg.error?entry.reject(new Error(msg.error.message)):entry.resolve(msg.result);};
   const send=(method,params={})=>new Promise((resolve,reject)=>{const id=++nextId;pending.set(id,{resolve,reject});socket.send(JSON.stringify({id,method,params}));});
   const evaluate=async expression=>{const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw new Error(r.exceptionDetails.text);return r.result.value;};
+  const reloadFarm=async()=>{
+    const previous=await evaluate('performance.timeOrigin');
+    await send('Page.reload');
+    for(let i=0;i<200;i++) {
+      try {if(await evaluate(`performance.timeOrigin!==${previous} && !!document.querySelector("nav[aria-label='Farm actions']")`)) return;} catch { /* Navigation in progress. */ }
+      await delay(100);
+    }
+    throw Error('Farm did not reload.');
+  };
   await send('Page.enable'); await send('Runtime.enable');
   await send('Page.addScriptToEvaluateOnNewDocument',{source:`window.__farmLongTasks=[];new PerformanceObserver(list=>window.__farmLongTasks.push(...list.getEntries().map(e=>e.duration))).observe({type:'longtask',buffered:true});`});
   await send('Page.navigate',{url});
@@ -69,6 +78,7 @@ try {
   if(!await evaluate("!!document.querySelector(\"nav[aria-label='Farm actions']\")")) throw new Error('Farm actions did not render.');
   const reports=[];
   let cropReloadPassed=false;
+  let offlinePlayPassed=false;
   for(const device of [{name:'desktop',width:1440,height:1000,mobile:false},
     {name:'mobile-portrait',width:390,height:844,mobile:true},
     {name:'mobile-landscape',width:844,height:390,mobile:true}]) {
@@ -90,10 +100,27 @@ try {
       for(let i=0;i<30;i++){if(await evaluate("JSON.parse(localStorage.getItem('agrifarma-career-pending-v1')||'{}').data?.plots?.includes('planted')"))break;await delay(100);}
       if(!await evaluate("JSON.parse(localStorage.getItem('agrifarma-career-pending-v1')||'{}').data?.plots?.includes('planted')"))
         throw new Error('Starter crop did not save.');
-      await send('Page.reload');
-      for(let i=0;i<100;i++){if(await evaluate("!!document.querySelector(\"nav[aria-label='Farm actions']\") && JSON.parse(localStorage.getItem('agrifarma-career-pending-v1')||'{}').data?.plots?.includes('planted')"))break;await delay(100);}
+      await evaluate(`Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(Error('Service worker not ready')),30000))])`);
+      await send('Network.enable');
+      await send('Network.setCacheDisabled',{cacheDisabled:true});
+      await send('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
+      await reloadFarm();
       cropReloadPassed=await evaluate("JSON.parse(localStorage.getItem('agrifarma-career-pending-v1')||'{}').data?.plots?.includes('planted')===true");
       if(!cropReloadPassed) throw new Error('Starter crop did not persist after reload.');
+      if(await evaluate('navigator.onLine')) throw new Error('Browser did not enter offline mode.');
+      const watered=await evaluate("(()=>{const b=[...document.querySelectorAll('button')].find(x=>x.innerText.trim().startsWith('Water crop'));if(!b)return false;b.click();return true})()");
+      if(!watered) throw new Error('Offline crop action was missing.');
+      await reloadFarm();
+      if(!await evaluate("JSON.parse(localStorage.getItem('agrifarma-career-pending-v1')||'{}').data?.plots?.includes('watered')")) throw Error('Offline crop save did not persist.');
+      await evaluate("document.querySelector(\"nav[aria-label='Farm actions'] button:nth-child(3)\").click()");
+      for(let i=0;i<100;i++){if(await evaluate("!![...document.querySelectorAll('button')].find(b=>b.innerText.trim().startsWith('Design a rover'))"))break;await delay(100);}
+      await evaluate("[...document.querySelectorAll('button')].find(b=>b.innerText.trim().startsWith('Design a rover'))?.click()");
+      for(let i=0;i<100;i++){if(await evaluate("!!document.querySelector('dialog[open]') && document.querySelector('dialog[open]').innerText.includes('Rover')"))break;await delay(100);}
+      offlinePlayPassed=await evaluate("!!document.querySelector('dialog[open]') && document.querySelector('dialog[open]').innerText.includes('Rover')");
+      if(!offlinePlayPassed) throw Error('Rover workspace could not open offline.');
+      await evaluate("document.querySelector('dialog[open] [data-gamepad-back]')?.click()");
+      await send('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+      await send('Network.setCacheDisabled',{cacheDisabled:false});
       await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true}).then(r=>writeFile(join(output,'desktop-crop-saved.png'),Buffer.from(r.data,'base64')));
     }
     for(const [label,expected,file] of [['Build','Choose a building','build'],['Create','Farm simulation','create'],['Market','Farm market','market'],['Goals','Farm path','goals']]) {
@@ -143,6 +170,6 @@ try {
       reports.at(-1).touchPan=pan;
     }
   }
-  await writeFile(join(output,'metrics.json'),JSON.stringify({reports,cropReloadPassed,actions:['Build','Create','Market','Goals']},null,2)+'\n');
+  await writeFile(join(output,'metrics.json'),JSON.stringify({reports,cropReloadPassed,offlinePlayPassed,actions:['Build','Create','Market','Goals']},null,2)+'\n');
   console.log(JSON.stringify({output,reports,cropReloadPassed,actions:['Build','Create','Market','Goals']},null,2));
 } finally { socket?.close(); if(browser.pid && process.platform!=='win32')try{process.kill(-browser.pid,'SIGKILL');}catch{} browser.kill(); server.close(); await delay(250); await rm(profile,{recursive:true,force:true}).catch(()=>{}); }
