@@ -47,7 +47,13 @@ export const CAREER_STEPS = [
   {id:'product',title:'Sell your own product',detail:'Make a product in the workshop and sell a batch.',reward:30},
   {id:'rover',title:'Deploy your own rover',detail:'Assemble a rover, drive it in the studio and deploy it to the farm.',reward:40},
 ] as const;
+export const TOOL_HEADS=['Rake','Spade','Fork'] as const;
+export const TOOL_HANDLES=['Bamboo','Ash'] as const;
+export type ToolDesign={name:string;head:typeof TOOL_HEADS[number];handle:typeof TOOL_HANDLES[number]};
 export type FarmCareer = {
+  tool_design?:ToolDesign;
+  tool_order?:{design:ToolDesign;day:number;readyAt:number};
+  tools_sold?:number;
   version: number; rank_floor: number; coins: number; day: number; sales: number;
   crates: number; runs: number; plots: string[]; buildings: Building[]; designs: Design[];
   active_design_id: number; next_design_id: number; deployed_design_id: number;
@@ -406,7 +412,21 @@ export function finishProjects(c: FarmCareer, now = Date.now()/1000) {
   startWaitingProjects(c,now);
   c.career_milestones=careerProgress(c);
 }
-export type FarmAction = { type: 'plant' | 'water' | 'harvest' | 'expand' | 'cropDefault'; index: number } |
+export function toolQuote(c:FarmCareer,design:ToolDesign,day=c.day) {
+  const index=TOOL_HEADS.indexOf(design.head);
+  const wanted=TOOL_HEADS[(day-1+REGIONS.indexOf(c.region))%TOOL_HEADS.length];
+  const reinforced=design.handle==='Ash';
+  const cost=[10,14,16][index]+(reinforced?8:4);
+  const gross=cost+7+(reinforced?3:0)+(wanted===design.head?6:0);
+  const seconds=Math.ceil((12+index*2+(reinforced?4:0))/Math.max(1,buildingLevel(c,'workshop')));
+  return {cost,gross,wanted,seconds,...blendSettlement(c,gross)};
+}
+function validTool(d:ToolDesign) {
+  return typeof d?.name==='string' && !!d.name.trim() && d.name.length<=24 &&
+    TOOL_HEADS.includes(d.head) && TOOL_HANDLES.includes(d.handle);
+}
+export type FarmAction = {type:'makeTool';design:ToolDesign} | {type:'sellTool'} |
+  { type: 'plant' | 'water' | 'harvest' | 'expand' | 'cropDefault'; index: number } |
   { type:'hireBuilder' } |
   { type:'careerClaim' } |
   { type:'tend' } | { type:'buildingWork'; slot:number } |
@@ -583,6 +603,27 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
   const i = 'index' in action ? (action.index ?? -1) : -1;
   if ('index' in action && (!Number.isInteger(i) || i < 0 || i >= 12)) return fail('Choose a valid item.');
   switch (action.type) {
+    case 'makeTool': {
+      if(!buildingLevel(c,'workshop') || c.tool_order || !validTool(action.design))
+        return fail('Choose a named tool and an available workshop.');
+      const {cost,seconds}=toolQuote(c,action.design);
+      if(c.coins<cost) return fail('Not enough coins for parts.');
+      c.coins-=cost;
+      const {name,head,handle}=action.design;
+      c.tool_design={name:name.trim(),head,handle};
+      c.tool_order={design:{...c.tool_design},day:c.day,readyAt:Date.now()+seconds*1000};
+      message='Tool production started.'; break;
+    }
+    case 'sellTool': {
+      const order=c.tool_order;
+      if(!order || !validTool(order.design) || !Number.isSafeInteger(order.day) || order.day<1 || order.day>c.day ||
+         !Number.isFinite(order.readyAt) || order.readyAt>Date.now()) return fail('No finished tool to sell.');
+      const {net,repayment}=toolQuote(c,order.design,order.day);
+      c.coins+=net;c.debt-=repayment;
+      c.tools_sold=(c.tools_sold??0)+1;
+      message=`Sold ${order.design.name} · +${net} coins.`;
+      delete c.tool_order; break;
+    }
     case 'hireBuilder': {
       const quote=nextBuilderQuote(c);
       if(!quote || !quote.available) return fail('Builder unavailable. Check the farm level and coins.');
@@ -674,13 +715,13 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
     case 'recall':
       if (!c.fleet_ids.includes(action.id)) return fail('Rover is not deployed.');
       c.fleet_ids=c.fleet_ids.filter(id=>id!==action.id); delete c.fleet_snapshots[String(action.id)];
-      if(c.fleet_energy) delete c.fleet_energy[String(action.id)];
       c.deployed_design_id=c.fleet_ids[0]??0; message='Rover returned to the studio.'; break;
     case 'designDelete': {
       const index=c.designs.findIndex(d=>d.id===action.id), design=c.designs[index];
       if(!design || !design.assembly.length || c.fleet_ids.includes(action.id) || c.fleet_snapshots[String(action.id)])
         return fail('Recall the rover before removing its design.');
       const refund=partCost(design.assembly.filter(isRoverPart));
+      if(c.fleet_energy) delete c.fleet_energy[String(action.id)];
       c.coins+=refund; c.designs.splice(index,1);
       if(!c.designs.length) c.designs.push({id:action.id,name:'Rover 1',assembly:[],controller:'steady'});
       if(c.active_design_id===action.id) c.active_design_id=c.designs[0].id;
@@ -980,7 +1021,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       }
       finishProjects(c,Date.now()/1000);
       c.fleet_energy={...(c.fleet_energy??{})};
-      for(const id of c.fleet_ids)
+      for(const {id} of c.designs) if(c.fleet_energy[String(id)]!==undefined)
         c.fleet_energy[String(id)]=Math.min(ROVER_BATTERY_CAPACITY,roverEnergy(c,id)+ROVER_DAILY_RECHARGE);
       // Jobs use the plots ready at the start of dispatch, even if priorities change.
       const eligible={harvest:workPlan(c,'harvest').indices,water:workPlan(c,'water').indices,plant:workPlan(c,'plant').indices};

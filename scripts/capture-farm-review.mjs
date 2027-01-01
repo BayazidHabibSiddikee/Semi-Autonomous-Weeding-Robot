@@ -56,6 +56,7 @@ try {
     }
     await delay(2200);
     const baseline=await evaluate(`(()=>{const n=performance.getEntriesByType('navigation')[0];return {title:document.title,viewport:[innerWidth,innerHeight],scrollWidth:document.documentElement.scrollWidth,layoutOverflow:document.documentElement.scrollWidth>innerWidth,loadMs:Math.round(n?.loadEventEnd||0),domContentLoadedMs:Math.round(n?.domContentLoadedEventEnd||0),transferBytes:performance.getEntriesByType('resource').reduce((s,r)=>s+(r.transferSize||0),0),heapBytes:performance.memory?.usedJSHeapSize??null,longTasks:window.__farmLongTasks??[],buttons:[...document.querySelectorAll(\"nav[aria-label='Farm actions'] button\")].map(b=>b.innerText.trim())}})()`);
+    if(baseline.layoutOverflow) throw Error(device.name+' horizontal overflow');
     reports.push({device:device.name,...baseline});
     await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true}).then(r=>writeFile(join(output,`${device.name}-farm.png`),Buffer.from(r.data,'base64')));
     if(device.name==='desktop') {
@@ -70,7 +71,7 @@ try {
       if(!cropReloadPassed) throw new Error('Starter crop did not persist after reload.');
       await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true}).then(r=>writeFile(join(output,'desktop-crop-saved.png'),Buffer.from(r.data,'base64')));
     }
-    for(const [label,expected,file] of [['Build','Choose a building','build'],['Create','Create products','create'],['Market','Farm market','market'],['Goals','Farm path','goals']]) {
+    for(const [label,expected,file] of [['Build','Choose a building','build'],['Create','Farm simulation','create'],['Market','Farm market','market'],['Goals','Farm path','goals']]) {
       const clicked=await evaluate(`(()=>{const n=document.querySelector(\"nav[aria-label='Farm actions']\");const b=[...n.querySelectorAll('button')].find(x=>x.innerText.trim()==${JSON.stringify(label)});if(!b)return false;b.click();return true})()`);
       if(!clicked) throw new Error(`${device.name}: ${label} action is missing.`);
       await delay(250);
@@ -81,6 +82,40 @@ try {
       await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true}).then(r=>writeFile(join(output,`${device.name}-${file}.png`),Buffer.from(r.data,'base64')));
       await evaluate("document.querySelector('[data-gamepad-back]')?.click() || document.querySelector('dialog[open] button')?.click() || document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
       await delay(150);
+    }
+    if(device.mobile) {
+      const origin=await evaluate(`(()=>{
+        const map=document.querySelector('svg[aria-label="Farm map"]');
+        map.scrollIntoView({block:'center'});
+        document.querySelector('button[aria-label="Zoom in"]').click();
+        const r=map.getBoundingClientRect();
+        return {x:r.left+r.width/2,y:Math.max(90,Math.min(innerHeight-100,r.top+r.height/2))};
+      })()`);
+      await delay(300);
+      await evaluate(`(()=>{
+        const map=document.querySelector('svg[aria-label="Farm map"]');
+        window.panSample={times:[],views:new Set(),active:true};
+        function frame(t){
+          const sample=window.panSample;
+          sample.times.push(t);
+          sample.views.add(map.getAttribute('viewBox'));
+          if(sample.active)requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+      })()`);
+      const touch=(type,x)=>send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y:origin.y,id:1}]});
+      await touch('touchStart',origin.x);
+      for(let i=1;i<=48;i++) await touch('touchMove',origin.x+72*Math.sin(i*Math.PI/24));
+      await touch('touchEnd');
+      const pan=await evaluate(`(()=>{
+        const s=window.panSample;s.active=false;
+        const deltas=s.times.slice(1).map((t,i)=>t-s.times[i]).sort((a,b)=>a-b);
+        return {frames:deltas.length,distinctViews:s.views.size,
+          p95Ms:Number(deltas[Math.ceil(deltas.length*.95)-1]?.toFixed(1)),
+          fps:Math.round(1000*deltas.length/(s.times.at(-1)-s.times[0]))};
+      })()`);
+      if(pan.distinctViews<5 || !pan.frames)throw Error('Touch pan failed '+JSON.stringify(pan));
+      reports.at(-1).touchPan=pan;
     }
   }
   await writeFile(join(output,'metrics.json'),JSON.stringify({reports,cropReloadPassed,actions:['Build','Create','Market','Goals']},null,2)+'\n');

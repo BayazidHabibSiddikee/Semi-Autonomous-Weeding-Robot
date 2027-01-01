@@ -38,6 +38,13 @@ describe('virtual rover battery',()=>{
     expect(roverEnergy(next.data,1)).toBeGreaterThan(0);
   });
 
+  it('preserves charge through recall and redeployment',()=>{
+    const docked=applyFarmAction(farmWithWaterRover(8),{type:'recall',id:1});
+    const back=applyFarmAction(docked.data,{type:'deploy',id:1});
+    expect(back.changed).toBe(true);
+    expect(roverEnergy(back.data,1)).toBe(8);
+  });
+
   it('treats older saves without battery data as fully charged',()=>{
     const legacy=farmWithWaterRover();delete legacy.fleet_energy;
     expect(roverEnergy(legacy,1)).toBe(ROVER_BATTERY_CAPACITY);

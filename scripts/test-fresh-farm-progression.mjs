@@ -141,16 +141,49 @@ try {
     customProductName:career.blend_name,deployedRovers:career.fleet_ids.length,roverWateredPlots:career.plots.filter(p=>p==='watered').length,
     roverFuelConsumed,roverEnergyConsumed,roverEnergyRemaining:energyAfter,actions:actionLog.length,
     browserMetrics:{portrait:portraitMetrics,landscape:landscapeMetrics}};
-  await writeFile(join(evidenceDir,'fresh-journey-metrics.json'),JSON.stringify(evidence,null,2)+'\n');
-  await send('Page.reload');
-  for(let i=0;i<120;i++){if(await ev("!!document.querySelector(\"nav[aria-label='Farm actions']\")"))break;await delay(100);}
-  const reloaded=await getCareer();
+
+  const reloaded=await reloadFarm();
   if(reloaded.rank_floor!==career.rank_floor||reloaded.sales!==career.sales||reloaded.coins!==career.coins||
     reloaded.product_batches_sold!==career.product_batches_sold||reloaded.blend_name!=='Sunrise Blend'||
     reloaded.fleet_ids.length!==career.fleet_ids.length||reloaded.fleet_energy?.[String(roverId)]!==energyAfter)
     throw Error(`Farm save changed after reload: ${JSON.stringify({before:evidence,after:{level:reloaded.rank_floor,sales:reloaded.sales,
       coins:reloaded.coins,productsSold:reloaded.product_batches_sold,blend_name:reloaded.blend_name,rovers:reloaded.fleet_ids.length}})}`);
-  console.log(JSON.stringify({result:'passed',level:career.rank_floor,sales:career.sales,coins:career.coins,
+  if(portraitMetrics.horizontalOverflow || landscapeMetrics.horizontalOverflow) throw Error('Farm overflow');
+  async function reloadFarm() {
+    const previous=await ev('performance.timeOrigin');
+    await send('Page.reload');
+    for(let i=0;i<120;i++){
+      await delay(100);
+      if(await ev(`performance.timeOrigin!==${previous} && !!document.querySelector("nav[aria-label='Farm actions']")`))return getCareer();
+    }
+    throw Error('Farm failed to reload');
+  }
+  for(const label of ['Create','Design a tool','Fork','Ash']){
+    if(!await tapPrefix(label,label!=='Create'))throw Error('Missing tool control '+label);
+  }
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  await delay(350);
+  await ev("document.querySelector('dialog[open] input')?.scrollIntoView({block:'center'})");
+  await saveShot('tool-design.png');
+  if(!await tapPrefix('Make tool',true))throw Error('Tool production blocked');
+  const started=await getCareer();
+  const order=started.tool_order;
+  if(order?.design.head!=='Fork'||order.design.handle!=='Ash'||started.coins!==career.coins-24)
+    throw Error('Tool accounting failed '+JSON.stringify(order));
+  const restored=await reloadFarm();
+  if(JSON.stringify(restored.tool_order)!==JSON.stringify(order)||restored.coins!==started.coins)throw Error('Lost workshop order');
+  await delay(Math.max(0,order.readyAt-Date.now())+350);
+  const market=await ev("document.querySelectorAll('nav[aria-label=\"Farm actions\"] button')[3].innerText.trim().split(/\\s+/).join(' ')");
+  if(!await tapPrefix(market))throw Error('Market missing');
+  await saveShot('tool-market.png');
+  const sale=await tapPrefix('Sell tool',true);
+  const payout=Number(sale && sale.match(/[+](\d+)/)?.[1]);
+  const sold=await reloadFarm();
+  if(!payout||sold.tool_order||sold.tools_sold!==1||sold.coins!==started.coins+payout||sold.tool_design?.name!==order.design.name)
+    throw Error('Tool sale failed '+JSON.stringify({sale,coins:sold.coins}));
+  evidence.tool={...order.design,cost:24,payout,coinsAfterSale:sold.coins,orderAndSaleReloaded:true};
+  await writeFile(join(evidenceDir,'fresh-journey-metrics.json'),JSON.stringify(evidence,null,2)+'\n');
+  console.log(JSON.stringify({result:'passed',tool:evidence.tool,level:career.rank_floor,sales:career.sales,coins:career.coins,
     openPlots,workshopLevel:career.buildings.find(b=>b.kind==='workshop')?.level,
     productsSold:career.product_batches_sold,deployedRovers:career.fleet_ids.length,roverEnergyConsumed,
     roverEnergyRemaining:energyAfter,actions:actionLog.length,actionLog},null,2));

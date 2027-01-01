@@ -137,6 +137,8 @@ const MAX_FLEET := 3
 var fleet_ids: Array = []
 # Tested copies keep farm machines independent of workshop edits.
 var fleet_snapshots: Dictionary = {}
+# Preserve browser workshop and battery records during 3D save round trips.
+var browser_records: Dictionary = {}
 ## Results of the most recent day transition, keyed by the deployed design.
 var last_rover_shift: Dictionary = {}
 var hint_keys: Array = []
@@ -4247,6 +4249,7 @@ func save_game() -> bool:
 	if not can_choose_region():
 		region_chosen = true
 	var data := {"version":6,"rank_floor":rank_floor,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"fleet_snapshots":fleet_snapshots,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
+	data.merge(browser_records)
 	data["career_milestones"] = {"claimed":career_claimed,"events":career_events}
 	data["live_days"] = live_days
 	data["auto_replant"] = auto_replant
@@ -4679,6 +4682,10 @@ func _load_game_paths(paths: Array) -> bool:
 		deployed_design_id = int(data.get("deployed_design_id",0))
 		fleet_ids = []
 		fleet_snapshots = {}
+		browser_records = {}
+		for key in ["fleet_energy", "tool_design", "tool_order", "tools_sold"]:
+			if data.has(key):
+				browser_records[key] = data[key]
 		var stored_fleet: Variant = data.get("fleet_ids",[deployed_design_id])
 		var stored_snapshots: Variant = data.get("fleet_snapshots",{})
 		if stored_fleet is Array:

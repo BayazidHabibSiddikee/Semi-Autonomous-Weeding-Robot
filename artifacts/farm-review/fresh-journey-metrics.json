@@ -19,10 +19,10 @@
         "width": 390,
         "height": 844
       },
-      "resources": 1377670,
+      "resources": 1383234,
       "resourceCount": 26,
-      "jsHeapUsed": 6505382,
-      "jsHeapTotal": 9278342,
+      "jsHeapUsed": 6527571,
+      "jsHeapTotal": 9283599,
       "frameSamples": 60,
       "averageFps": 60,
       "p95FrameMs": 16.7,
@@ -35,5 +35,14 @@
       },
       "horizontalOverflow": false
     }
+  },
+  "tool": {
+    "name": "Meadow Fork",
+    "head": "Fork",
+    "handle": "Ash",
+    "cost": 24,
+    "payout": 32,
+    "coinsAfterSale": 90,
+    "orderAndSaleReloaded": true
   }
 }

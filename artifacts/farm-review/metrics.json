@@ -1,0 +1,91 @@
+{
+  "reports": [
+    {
+      "device": "desktop",
+      "title": "AgriFarma | 3D Farming & Robotics Game",
+      "viewport": [
+        1440,
+        1000
+      ],
+      "scrollWidth": 1440,
+      "layoutOverflow": false,
+      "loadMs": 830,
+      "domContentLoadedMs": 828,
+      "transferBytes": 1285236,
+      "heapBytes": 4505453,
+      "longTasks": [
+        53
+      ],
+      "buttons": [
+        "Farm",
+        "Build",
+        "Create",
+        "Market",
+        "Goals"
+      ]
+    },
+    {
+      "device": "mobile-portrait",
+      "title": "AgriFarma | 3D Farming & Robotics Game",
+      "viewport": [
+        390,
+        844
+      ],
+      "scrollWidth": 390,
+      "layoutOverflow": false,
+      "loadMs": 260,
+      "domContentLoadedMs": 258,
+      "transferBytes": 2421366,
+      "heapBytes": 6235234,
+      "longTasks": [],
+      "buttons": [
+        "Farm",
+        "Build",
+        "Create",
+        "Market",
+        "Goals"
+      ],
+      "touchPan": {
+        "frames": 53,
+        "distinctViews": 35,
+        "p95Ms": 16.8,
+        "fps": 60
+      }
+    },
+    {
+      "device": "mobile-landscape",
+      "title": "AgriFarma | 3D Farming & Robotics Game",
+      "viewport": [
+        844,
+        390
+      ],
+      "scrollWidth": 844,
+      "layoutOverflow": false,
+      "loadMs": 260,
+      "domContentLoadedMs": 258,
+      "transferBytes": 2965188,
+      "heapBytes": 5113949,
+      "longTasks": [],
+      "buttons": [
+        "Farm",
+        "Build",
+        "Create",
+        "Market",
+        "Goals"
+      ],
+      "touchPan": {
+        "frames": 52,
+        "distinctViews": 29,
+        "p95Ms": 16.7,
+        "fps": 60
+      }
+    }
+  ],
+  "cropReloadPassed": true,
+  "actions": [
+    "Build",
+    "Create",
+    "Market",
+    "Goals"
+  ]
+}

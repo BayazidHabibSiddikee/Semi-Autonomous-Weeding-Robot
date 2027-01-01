@@ -1,3 +1,4 @@
+import ToolBench from './ToolBench';
 import { useState } from 'react';
 import { BUILDINGS, blendSettlement, blendStockSettlement, blendRequestSale, matchesBlendRequest, buildingLevel, CROPS, level, type BlendRecipe, type FarmAction, type FarmCareer } from '../game/sharedFarm';
 import CropMarket from './CropMarket';
@@ -25,6 +26,7 @@ export default function FarmMarket({career,disabled,onAction,onBuildWorkshop,onD
       {([['crops','Crops'],['products',`Products · ${lots.length}`],['workshop','Make']] as const).map(([id,label])=><button key={id}
         className={tab+(section===id?' !bg-[#edc45e]':'')} aria-pressed={section===id} onClick={()=>setSection(id)}>{ft(label)}</button>)}
     </nav>}
+    {!studio && <ToolBench market career={career} disabled={disabled} onAction={onAction}/>}
     {section!=='crops' && (!studio || !workshop) && <FirstProductGuide career={career} onFarm={onDone} onSeeds={onSeeds}
       onBuild={section==='products' && !disabled?onBuildWorkshop:undefined}
       onMake={section==='products'?()=>setSection('workshop'):undefined}

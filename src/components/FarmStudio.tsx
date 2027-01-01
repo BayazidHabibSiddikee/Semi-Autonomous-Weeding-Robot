@@ -1,3 +1,5 @@
+import type {FarmAction} from '../game/sharedFarm';
+import ToolBench from './ToolBench';
 import { useState } from 'react';
 import { BUILDINGS, blendQuote, buildingLevel, level, type BlendRecipe, type FarmCareer } from '../game/sharedFarm';
 import { useFarmText } from '../i18n/farmText';
@@ -5,8 +7,8 @@ import BlendPreview from './BlendPreview';
 import CreationShelf from './CreationShelf';
 
 /** One entry point for player made goods and machines. */
-export default function FarmStudio({career,onProducts,onWorkshop,onBuilding,onProgress,onRovers,onRoverDesign,onProduceRover,onRepeat,onProduce,onEditProduct,disabled}: {
-  career:FarmCareer;onProducts:()=>void;onWorkshop:()=>void;onBuilding:(slot:number)=>void;onProgress:()=>void;
+export default function FarmStudio({career,onAction,onProducts,onWorkshop,onBuilding,onProgress,onRovers,onRoverDesign,onProduceRover,onRepeat,onProduce,onEditProduct,disabled}: {
+  career:FarmCareer;onAction:(a:FarmAction)=>boolean;onProducts:()=>void;onWorkshop:()=>void;onBuilding:(slot:number)=>void;onProgress:()=>void;
   onRovers:()=>void;onRoverDesign:(id:number)=>void;onProduceRover:(id:number)=>boolean;onRepeat:()=>boolean;onProduce:(recipe:BlendRecipe)=>boolean;onEditProduct:(recipe:BlendRecipe)=>void;disabled:boolean;
 }) {
   const ft=useFarmText();
@@ -19,7 +21,7 @@ export default function FarmStudio({career,onProducts,onWorkshop,onBuilding,onPr
     ?blendQuote(career,career.blend_mix,career.blend_pack,career.blend_process):null;
   const canRepeat=!disabled && !!quote?.available && career.coins>=quote.fee && (career.blend_jobs?.length??0)<3;
   return <div className="grid gap-3">
-    <p className="text-sm">{ft('Create products and machines for your farm.')}</p>
+    <p className="text-sm">{ft('Farm simulation · Designs cannot control real equipment.')}</p>
     <button type="button" onClick={()=>workshop?onProducts():pending?onBuilding(pending.slot):level(career)<required?onProgress():onWorkshop()}
       className="flex min-h-20 items-center gap-3 rounded-2xl border-2 border-[#a9bd83] bg-[#e0e8c8] p-3 text-left text-[#203829]">
       <BlendPreview mix={[1,1,0]} pack="branded" className="h-16 w-16 shrink-0"/>
@@ -51,6 +53,7 @@ export default function FarmStudio({career,onProducts,onWorkshop,onBuilding,onPr
         <span className="block text-sm">{ft(designs>=12?'Design library is full.':'Choose a job and assemble your rover.')}</span></span>
       <span aria-hidden="true" className="text-xl">›</span>
     </button>
+    {workshop && <ToolBench career={career} disabled={disabled} onAction={onAction}/>}
     <CreationShelf career={career} disabled={disabled} onProduce={onProduce} onEditProduct={onEditProduct}
       onRover={onRoverDesign} onProduceRover={onProduceRover}/>
   </div>;

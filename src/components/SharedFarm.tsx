@@ -1049,12 +1049,13 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       const remaining=job.ready_at*1000-now;return remaining>0?[remaining]:[];
     })).concat(roverOrder && roverOrder.ready_at*1000>now
       ?[((roverOrder.ready_at*1000-now)%60000)||60000]:[]);
+    if(c.tool_order && c.tool_order.readyAt>now) waits.push(c.tool_order.readyAt-now);
     if(!waits.length) return;
     const timer=window.setTimeout(()=>setTick(n=>n+1),Math.min(60000,...waits)+30);
     const resume=()=>{if(document.visibilityState==='visible') setTick(n=>n+1);};
     document.addEventListener('visibilitychange',resume);
     return ()=>{window.clearTimeout(timer);document.removeEventListener('visibilitychange',resume);};
-  },[c.buildings,c.blend_jobs,roverOrder?.ready_at,tick]);
+  },[c.buildings,c.blend_jobs,c.tool_order,roverOrder?.ready_at,tick]);
   useEffect(()=>{
     if(sheet && !dialog.current?.open) dialog.current?.showModal();
     if(!sheet && dialog.current?.open) dialog.current?.close();
@@ -1283,7 +1284,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     c.crates>0 && !holdingDelivery(c) ? {type:'sell'} as const :
     (c.blend_lots?.length??0)>0 && (c.crates===0 || holdingDelivery(c)) ? 'products' : null;
   const globalLabel=globalAction==='products'?'Sell products':globalAction?.type==='level'?`Level up · ${level(c)+1}`:
-    globalAction?.type==='deliver'?'Deliver crop order':globalAction?.type==='sell'?`Sell ${c.crates} crates · +${q.net} coins`:'';
+    globalAction?.type==='deliver'?'Deliver crop order':globalAction?.type==='sell'?`Sell ${c.crates} ${c.crates===1?"crate":"crates"} · +${q.net} coins`:'';
   const readyPlot=state==='ripe' || state==='planted';
   if(!manualPlot && globalAction && (readyLevel || deliveryReady(c) || !readyPlot)) {
     if(globalAction==='products') productAction=true; else action=globalAction;
@@ -2226,7 +2227,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           (!guidePrimary && level(c)>=2 && brushWorks.length>0) || (!guidePrimary && globalAction)) && <button type="button" className="mt-2 min-h-10 text-sm font-bold text-[#536444] underline"
           onClick={()=>setSheet('work')}>{ft('Farm options')}</button>}
       </section>}
-      {showFarmDock && <div ref={dockPanel} className="fixed inset-x-2 bottom-0 z-20 mx-auto max-w-[900px] sm:inset-x-4"><FarmDock crates={c.crates} products={(c.blend_lots?.length??0)+(c.blend_jobs??[]).filter(j=>j.ready_at<=Date.now()/1000).length} onSelect={destination=>{
+      {showFarmDock && <div ref={dockPanel} className="fixed inset-x-2 bottom-0 z-20 mx-auto max-w-[900px] sm:inset-x-4"><FarmDock crates={c.crates} products={Number(!!c.tool_order && c.tool_order.readyAt<=Date.now())+(c.blend_lots?.length??0)+(c.blend_jobs??[]).filter(j=>j.ready_at<=Date.now()/1000).length} onSelect={destination=>{
         setNotice('');setHint('');setBuildPoint(null);
         if(destination==='farm') {setBuildingSlot(null);setManualPlot(false);mainPanel.current?.scrollTo({top:0});}
         else if(destination==='build') {
@@ -2330,7 +2331,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </details>
           <button className={button} onClick={onLegacy}>Previous lightweight village</button>
         </div>}
-        {sheet==='studio' && <FarmStudio career={view} disabled={save.conflict || !save.available}
+        {sheet==='studio' && <FarmStudio onAction={act} career={view} disabled={save.conflict || !save.available}
           onWorkshop={()=>beginPlacement({kind:'workshop',paint:'original',modules:[],rotation:0})} onProgress={()=>setSheet('path')}
           onBuilding={slot=>{setBuildingSlot(slot);setSheet(null);setNotice('');
             window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start'}));}}
