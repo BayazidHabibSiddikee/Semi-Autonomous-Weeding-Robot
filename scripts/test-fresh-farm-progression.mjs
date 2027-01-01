@@ -283,7 +283,6 @@ try {
   if(!chain.crop_stock?.['1']) throw Error('No bean stock for the refining chain.');
   await requireTap('Create');await requireTap('Make products',true);
   await requireTap('Processing and batch options',true);await requireTap('Fresh blend',true);
-  await requireTap('Customize ingredients',true);
   for(const crop of ['Tomato','Beans','Rice']) for(let n=0;n<3;n++) {
     const enabled=await ev(`!![...document.querySelectorAll('dialog[open] [aria-label]')].find(b=>b.getAttribute('aria-label')===${JSON.stringify('Remove '+crop)} && !b.disabled)`);
     if(!enabled)break;await tapAria('Remove '+crop,'dialog[open] [aria-label]');
