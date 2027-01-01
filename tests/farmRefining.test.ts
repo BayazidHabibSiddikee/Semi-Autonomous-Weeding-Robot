@@ -57,6 +57,15 @@ describe('farm production chains and saves',()=>{
     expect(readShared().data.plots[0]).toBe('planted');
   });
 
+  it('makes construction collectible when a farm day completes it',()=>{
+    const farm:FarmCareer={...freshFarm(),rank_floor:3,coins:100,buildings:[
+      {kind:'workshop',slot:0,rotation:0,level:1,pending_level:2,days_left:1,ready_at:Date.now()/1000+600,paint:'original'}]};
+    const day=applyFarmAction(farm,{type:'day'});
+    expect(day.data.buildings[0]).toMatchObject({level:2,awaiting_collection:true});
+    const restored=JSON.parse(JSON.stringify(day.data)) as FarmCareer;
+    expect(applyFarmAction(restored,{type:'collectBuilding',slot:0}).changed).toBe(true);
+  });
+
   it('finishes queued work by advancing a farm day without paying to skip',()=>{
     const farm:FarmCareer={...freshFarm(),rank_floor:3,coins:100,buildings:[
       {kind:'workshop',slot:0,rotation:0,level:1,paint:'original'}],crates:2,crop_stock:{'0':1,'1':1}};

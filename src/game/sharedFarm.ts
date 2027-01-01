@@ -1053,7 +1053,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       }
       for (const b of c.buildings) if ((b.days_left ?? 0) > 0 && !b.queued) {
         b.days_left = (b.days_left ?? 0)-1; b.ready_at = (b.ready_at ?? Date.now()/1000)-60;
-        if (!b.days_left) { b.level = b.pending_level ?? b.level; b.pending_level = 0; b.project_paid = 0; delete b.ready_at; }
+        if (!b.days_left) { b.level = b.pending_level ?? b.level; b.pending_level = 0; b.project_paid = 0; delete b.ready_at; b.awaiting_collection=true; }
       }
       finishProjects(c,Date.now()/1000);
       // A farm day also gives workshops time to finish. Players can keep
