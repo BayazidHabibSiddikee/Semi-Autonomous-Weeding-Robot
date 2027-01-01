@@ -2139,9 +2139,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         {notice && <p className="mt-1 text-sm" role="status">{ft(notice)}</p>}
       </section> : buildPoint ? null : finishedBuilding && !sheet ? <section
         ref={el=>{actionPanel.current=el;hudPanel.current=el;}} aria-label={ft('Building ready')}
-        className="fixed inset-x-2 z-[19] mx-auto flex max-h-[35dvh] max-w-[900px] flex-wrap items-center gap-2 overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#dce8bc] p-3 text-[#203829] shadow-lg sm:inset-x-4"
+        className="fixed inset-x-2 z-[19] mx-auto grid max-h-[35dvh] max-w-[900px] grid-cols-[3rem_minmax(0,1fr)] items-center gap-2 overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#dce8bc] p-3 text-[#203829] shadow-lg sm:inset-x-4 sm:flex"
         style={{bottom:'calc(var(--farm-dock-height, 64px) + 4px)'}}>
-        <svg viewBox="-45 -52 90 82" className="h-14 w-16 shrink-0 rounded-lg bg-[#c2d6a3]" aria-hidden="true">
+        <svg viewBox="-45 -52 90 82" className="h-12 w-12 shrink-0 rounded-lg bg-[#c2d6a3] sm:h-14 sm:w-16" aria-hidden="true">
           <BuildingArt kind={finishedBuilding.kind} paint={finishedBuilding.paint} modules={finishedBuilding.modules} level={finishedBuilding.level}/>
         </svg>
         <div role="status" className="min-w-0 flex-1">
@@ -2149,7 +2149,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             {finishedBuildings.length>1 && <> · {finishedBuildings.length} {ft('buildings ready')}</>}</p>
           <p className="font-black">{finishedBuilding.name || ft(BUILDINGS[finishedBuilding.kind].name)}</p>
         </div>
-        <button type="button" className={primary} disabled={save.conflict || !save.available}
+        <button type="button" className={primary+' col-span-2 sm:ml-auto'} disabled={save.conflict || !save.available}
           onClick={()=>collectFinishedBuilding(finishedBuilding)}>
           {ft(finishedBuilding.kind==='workshop'?'Collect & make products':'Collect & view')}
         </button>
