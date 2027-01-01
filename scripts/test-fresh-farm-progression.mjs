@@ -26,7 +26,7 @@ try {
   for(let i=0;i<120;i++){if(await ev("!!document.querySelector(\"nav[aria-label='Farm actions']\")"))break;await delay(100);}
   const getCareer=()=>ev("(()=>{const p=JSON.parse(localStorage.getItem('agrifarma-career-pending-v1')||'null');return p?.data??null})()");
   async function tapPrefix(prefix,insideMarket=false) {
-    const targetRect=await ev(`(()=>{const scope=${insideMarket?"document.querySelector('dialog[open]')":"document"};const b=[...scope.querySelectorAll('button')].find(x=>!x.disabled&&x.innerText.trim().replace(/\\s+/g,' ').startsWith(${JSON.stringify(prefix)}));if(!b)return null;b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2,text:b.innerText.trim().replace(/\\s+/g,' ')}})()`);
+    const targetRect=await ev(`(()=>{const scope=${insideMarket?"document.querySelector('dialog[open]')":"document"};const b=[...scope.querySelectorAll('button')].find(x=>!x.disabled&&x.getClientRects().length&&!x.closest('details:not([open])')&&x.innerText.trim().replace(/\\s+/g,' ').startsWith(${JSON.stringify(prefix)}));if(!b)return null;b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2,text:b.innerText.trim().replace(/\\s+/g,' ')}})()`);
     if(!targetRect)return false;
     await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:targetRect.x,y:targetRect.y,id:1}]});
     await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
@@ -114,7 +114,9 @@ try {
     if(!action)throw Error(`Could not gather ingredients: ${JSON.stringify({crates:career.crates,plots})}`);
     actionLog.push(action);await delay(200);career=await getCareer();
   }
-  if(Number(career.crates??0)<2)throw Error('The workshop could not gather two product ingredients.');
+  if(Number(career.crates??0)<2)throw Error('The workshop could not gather two product ingredients: '+JSON.stringify({
+    crates:career.crates,plots:career.plots,growth:career.growth_left,coins:career.coins,day:career.day,
+    recentActions:actionLog.slice(-25),buttons:await ev("[...document.querySelectorAll('button')].filter(b=>!b.disabled).map(b=>b.innerText.trim().replace(/\\s+/g,' ')).slice(-25)") }));
   const designProduct=await tapPrefix('Design product');
   if(!designProduct)throw Error('Farm did not offer its first product design action.');
   const productInput=await ev("(()=>{const i=[...document.querySelectorAll('input')].find(x=>x.closest('label')?.innerText.includes('Product name'));if(!i)return false;i.focus();i.select();return true})()");

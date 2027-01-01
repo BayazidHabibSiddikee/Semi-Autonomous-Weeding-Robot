@@ -348,8 +348,8 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
   const width=compact?440:620,height=compact?450:350;
   const starterFarm=career.plots.filter(p=>p!=='locked').length<=2 && career.buildings.length===0;
   const starterView=compact && starterFarm;
-  const homeZoom=starterView?1.35:compact && level(career)<=2?1.1:1;
-  const homeView=()=>homeZoom>1 ? cameraAt(homeZoom,starterView?165:210,starterView?150:215,width,height) : homeCamera(width,height);
+  const homeZoom=starterView?1.75:compact && level(career)<=2?1.1:1;
+  const homeView=()=>homeZoom>1 ? cameraAt(homeZoom,starterView?140:210,starterView?160:215,width,height) : homeCamera(width,height);
   const projectYard=(p:[number,number]):[number,number]=>{
     const [x,y]=yardMapPosition(p); return compact ? [160+(x-200)*.73,y+5] : [x,y];
   };
@@ -1280,8 +1280,13 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const seedCost = seedQuote(c,selected)?.cost ?? Infinity;
   let action:FarmAction={type:'day'};
   let actionText='Advance day';
+  // Keep the first ingredient when the workshop can make a first product
+  // after one more harvest. The market remains available for a manual sale.
+  const reserveFirstIngredient=buildingLevel(c,'workshop')>0 && !c.first_blend_started &&
+    c.crates===1 && !holdingDelivery(c) && (c.plots.some(p=>['planted','watered','ripe'].includes(p)) ||
+      c.plots.some((p,i)=>p==='empty' && (seedQuote(c,i)?.cost??Infinity)<=c.coins));
   const globalAction = readyLevel ? {type:'level'} as const : deliveryReady(c) ? {type:'deliver'} as const :
-    c.crates>0 && !holdingDelivery(c) ? {type:'sell'} as const :
+    c.crates>0 && !holdingDelivery(c) && !reserveFirstIngredient ? {type:'sell'} as const :
     (c.blend_lots?.length??0)>0 && (c.crates===0 || holdingDelivery(c)) ? 'products' : null;
   const globalLabel=globalAction==='products'?'Sell products':globalAction?.type==='level'?`Level up · ${level(c)+1}`:
     globalAction?.type==='deliver'?'Deliver crop order':globalAction?.type==='sell'?`Sell ${c.crates} ${c.crates===1?"crate":"crates"} · +${q.net} coins`:'';
@@ -2174,6 +2179,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           className="mt-1 min-h-9 text-sm font-bold text-[#536444] underline" onClick={()=>setSheet('products')}>
           {ft('Production orders')} · {c.blend_jobs.length}
         </button>}
+        {reserveFirstIngredient && !manualPlot && !guidePrimary && <p className="mt-1 text-xs text-[#536444]">
+          {ft('Keep this crate for your first product. Harvest one more to start production.')}
+        </p>}
         {makeFirstProduct && firstProduct && <div className="mt-1 flex items-center gap-2 text-sm text-[#536444]">
           <BlendPreview mix={firstProduct.mix} className="h-9 w-8 shrink-0"/>
           <span>{firstProduct.mix.map((n,i)=>n?`${n} ${ft(CROPS[i])}`:'').filter(Boolean).join(' + ')} · {firstProduct.fee} {ft('coins to process')}</span>
