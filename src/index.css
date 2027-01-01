@@ -56,6 +56,10 @@ main:has(.farm-screen):has(section[data-farm-panel="ready"]) section[data-farm-p
     left: auto !important; right: 8px; top: 70px; bottom: calc(var(--farm-dock-height, 52px) + 8px);
     width: min(29vw, 330px); max-width: none; max-height: none; padding: 10px;
   }
+  main:has(.farm-screen) section[data-farm-panel="ready"] {
+    display: grid; grid-template-columns: 3.5rem minmax(0, 1fr); align-content: start;
+  }
+  main:has(.farm-screen) section[data-farm-panel="ready"] > button { grid-column: 1 / -1; }
   main:has(.farm-screen) section[data-farm-panel="action"] > div:first-of-type { align-items: stretch; flex-direction: column; }
   main:has(.farm-screen) [aria-label="Farm actions"] { max-width: none; }
 }
