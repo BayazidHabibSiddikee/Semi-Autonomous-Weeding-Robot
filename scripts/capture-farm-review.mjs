@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
-import { tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 
 const root = resolve(process.argv[2] ?? 'dist');
 const output = resolve(process.argv[3] ?? 'artifacts/farm-review');
@@ -21,39 +21,15 @@ const server = createServer(async (req, res) => {
 await mkdir(output, { recursive: true });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const url = `http://127.0.0.1:${server.address().port}`;
-const profile = await mkdtemp(join(tmpdir(), 'agrifarma-review-'));
-const browser = spawn(process.env.CHROMIUM_PATH ?? 'chromium', ['--headless','--no-sandbox','--disable-dev-shm-usage',
-  '--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'], { stdio:['ignore','ignore','pipe'], detached:process.platform!=='win32' });
-let browserError='';
-browser.stderr.on('data',data=>{browserError=(browserError+data.toString()).slice(-4000);});
-browser.on('error',error=>{browserError=error.message;});
+const profile = await mkdtemp(join(homedir(), '.agrifarma-review-'));
+const browser = spawn(process.env.CHROMIUM_PATH ?? 'chromium', ['--headless','--mute-audio','--no-sandbox','--disable-dev-shm-usage',
+  '--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'], { stdio:'ignore', detached:process.platform!=='win32' });
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-// Linux process group RSS includes Chromium's renderer and GPU processes.
-// Shared pages can be counted more than once; this is an upper-bound indicator.
-async function browserRssBytes() {
-  if(process.platform!=='linux' || !browser.pid) return null;
-  try {
-    const entries=await readdir('/proc');
-    const sizes=await Promise.all(entries.filter(p=>/^\d+$/.test(p)).map(async pid=>{
-      try {
-        const stat=await readFile('/proc/'+pid+'/stat','utf8');
-        const fields=stat.slice(stat.lastIndexOf(')')+2).split(' ');
-        if(Number(fields[2])!==browser.pid) return 0;
-        const status=await readFile('/proc/'+pid+'/status','utf8');
-        return Number(status.match(/^VmRSS:\s+(\d+) kB/m)?.[1]??0)*1024;
-      } catch {return 0;}
-    }));
-    return sizes.reduce((a,b)=>a+b,0)||null;
-  } catch {return null;}
-}
 let socket;
 try {
   let port;
-  for (let i=0;i<450;i++) { try { port=(await readFile(join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0]; if(port) break; } catch { /* Wait for Chromium. */ }
-    if(browser.exitCode!==null || !browser.pid) break;
-    await delay(100);
-  }
-  if (!port) throw new Error('Chromium did not start its debugging endpoint: '+browserError);
+  for (let i=0;i<100;i++) { try { port=(await readFile(join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0]; break; } catch { await delay(100); } }
+  if (!port) throw new Error('Chromium did not start its debugging endpoint.');
   const target = await (await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`, { method:'PUT' })).json();
   socket = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve,reject) => { socket.onopen=resolve; socket.onerror=reject; });
@@ -80,7 +56,6 @@ try {
     }
     await delay(2200);
     const baseline=await evaluate(`(()=>{const n=performance.getEntriesByType('navigation')[0];return {title:document.title,viewport:[innerWidth,innerHeight],scrollWidth:document.documentElement.scrollWidth,layoutOverflow:document.documentElement.scrollWidth>innerWidth,loadMs:Math.round(n?.loadEventEnd||0),domContentLoadedMs:Math.round(n?.domContentLoadedEventEnd||0),transferBytes:performance.getEntriesByType('resource').reduce((s,r)=>s+(r.transferSize||0),0),heapBytes:performance.memory?.usedJSHeapSize??null,longTasks:window.__farmLongTasks??[],buttons:[...document.querySelectorAll(\"nav[aria-label='Farm actions'] button\")].map(b=>b.innerText.trim())}})()`);
-    baseline.chromiumProcessGroupRssBytes=await browserRssBytes();
     if(baseline.layoutOverflow) throw Error(device.name+' horizontal overflow');
     reports.push({device:device.name,...baseline});
     await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true}).then(r=>writeFile(join(output,`${device.name}-farm.png`),Buffer.from(r.data,'base64')));

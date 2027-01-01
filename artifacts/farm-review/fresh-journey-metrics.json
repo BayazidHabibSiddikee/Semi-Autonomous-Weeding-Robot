@@ -1,13 +1,8 @@
 {
   "result": "passed",
-  "constructionDrag": {
-    "beforeSpot": "-4.5,-6.25",
-    "nextSpot": "-4.5,-6.75",
-    "draggedSpot": "-4.5,-6.25"
-  },
   "level": 3,
-  "sales": 12,
-  "coins": 105,
+  "sales": 11,
+  "coins": 82,
   "openPlots": 2,
   "workshopLevel": 1,
   "productsSold": 1,
@@ -24,13 +19,13 @@
         "width": 390,
         "height": 844
       },
-      "resources": 1289174,
-      "resourceCount": 27,
-      "jsHeapUsed": 7113803,
-      "jsHeapTotal": 9277463,
+      "resources": 1384238,
+      "resourceCount": 26,
+      "jsHeapUsed": 6536881,
+      "jsHeapTotal": 10070093,
       "frameSamples": 60,
       "averageFps": 60,
-      "p95FrameMs": 16.8,
+      "p95FrameMs": 16.7,
       "horizontalOverflow": false
     },
     "landscape": {
@@ -47,7 +42,7 @@
     "handle": "Ash",
     "cost": 24,
     "payout": 32,
-    "coinsAfterSale": 113,
+    "coinsAfterSale": 90,
     "orderAndSaleReloaded": true
   }
 }

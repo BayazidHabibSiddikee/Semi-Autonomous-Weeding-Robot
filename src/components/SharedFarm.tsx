@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import barnArt from '../assets/farm-barn.webp';
 import treeArt from '../assets/flora-tree.webp';
 import shrubArt from '../assets/flora-shrub.webp';
@@ -12,6 +12,9 @@ import tilledSoil from '../assets/farm-tilled-soil.webp';
 import grassTexture from '../assets/farm-meadow-texture.webp';
 import gravelTexture from '../assets/farm-gravel-texture.webp';
 import { isRewardedHintAdConfigured, requestOneHintReward } from '../services/rewardedHintAdService';
+import RoverAssembler from './RoverAssembler';
+import RoverProgrammer from './RoverProgrammer';
+import RoverLibrary from './RoverLibrary';
 import BuildingArt from './BuildingArt';
 import BlendPreview from './BlendPreview';
 import ConstructionArt from './ConstructionArt';
@@ -25,29 +28,24 @@ import BuildingPresets from './BuildingPresets';
 import BuildingMounts from './BuildingMounts';
 import BuildingRetrofit from './BuildingRetrofit';
 import YardDecorArt from './YardDecorArt';
+import YardDecorEditor from './YardDecorEditor';
+import BuildingDesigner from './BuildingDesigner';
 import { BUILD_MODULES, recentBuildDesigns, validModules, type BuildPlan } from '../game/buildingCatalog';
 import YardDesignShelf from './YardDesignShelf';
+import FarmMarket from './FarmMarket';
+import FarmPath from './FarmPath';
 import PlotExpansionPreview from './PlotExpansionPreview';
 import FarmDock from './FarmDock';
+import FarmStudio from './FarmStudio';
 import { firstProductStage, readyProductIdea } from '../game/productJourney';
 import { useDeadlineClock } from '../game/useDeadlineClock';
 import { FarmGamepadNavigator } from './FarmGamepadNavigator';
 import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, yardPositions, nearestYard, nextYardSpot, linkedYard, snapYard, snapClearYard, yardPartnerNeighbor, yardPartnerKind, fieldServiceRoutes, yardActiveLinks, placementRouteBenefit, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
-import { buildingLevel, buildingImpact, applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS, regionRates, canChooseRegion, careerStep, CAREER_STEPS, blendBatchSettlement, ROVER_BATTERY_CAPACITY, roverEnergy,
+import { buildingImpact, applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS, regionRates, canChooseRegion, careerStep, CAREER_STEPS, blendBatchSettlement, ROVER_BATTERY_CAPACITY, roverEnergy,
   readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, tendQuote, roverCanWork, roverWorkQuote, farmExpenses, landUnits, matchesBlendRequest, blendRequestSale, activeRoverOrder, roverProductionQuote,
   type BlendRecipe, type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
-
-// Load specialized workspaces only when the player opens them.
-const RoverAssembler=lazy(()=>import('./RoverAssembler'));
-const RoverProgrammer=lazy(()=>import('./RoverProgrammer'));
-const RoverLibrary=lazy(()=>import('./RoverLibrary'));
-const YardDecorEditor=lazy(()=>import('./YardDecorEditor'));
-const BuildingDesigner=lazy(()=>import('./BuildingDesigner'));
-const FarmMarket=lazy(()=>import('./FarmMarket'));
-const FarmPath=lazy(()=>import('./FarmPath'));
-const FarmStudio=lazy(()=>import('./FarmStudio'));
 
 const button = 'min-h-11 rounded-xl bg-[#e5e9d6] px-4 py-2 font-bold text-[#203829] disabled:opacity-45';
 const primary = button + ' !bg-[#edc45e]';
@@ -350,8 +348,8 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
   const width=compact?440:620,height=compact?450:350;
   const starterFarm=career.plots.filter(p=>p!=='locked').length<=2 && career.buildings.length===0;
   const starterView=compact && starterFarm;
-  const homeZoom=starterView?1.75:compact && level(career)<=2?1.1:1;
-  const homeView=()=>homeZoom>1 ? cameraAt(homeZoom,starterView?140:210,starterView?160:215,width,height) : homeCamera(width,height);
+  const homeZoom=starterView?1.35:compact && level(career)<=2?1.1:1;
+  const homeView=()=>homeZoom>1 ? cameraAt(homeZoom,starterView?165:210,starterView?150:215,width,height) : homeCamera(width,height);
   const projectYard=(p:[number,number]):[number,number]=>{
     const [x,y]=yardMapPosition(p); return compact ? [160+(x-200)*.73,y+5] : [x,y];
   };
@@ -750,12 +748,6 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
           fontSize="11" fontWeight="bold" fill="#fff1c6" stroke="#243c30" strokeWidth="3" paintOrder="stroke"
           pointerEvents="none">L{b.level+1}</text>}
         {building && !b.queued && <ConstructionArt progress={progress} remaining={remaining} upgrade={b.level>0}/>}
-        {b.awaiting_collection && !building && <g transform="translate(28 -43)" pointerEvents="none" aria-hidden="true">
-          <g className="farm-building-ready">
-            <circle r="11" fill="#edc45e" stroke="#354630" strokeWidth="2"/>
-            <path d="M-5 0 l4 4 6 -8" fill="none" stroke="#354630" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
-          </g>
-        </g>}
         {b.queued && <g pointerEvents="none"><rect x="-24" y="-12" width="48" height="21" rx="6" fill="#edc45e" stroke="#354630" strokeWidth="2"/>
           <text y="2" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#203829">{ft('Queued')}</text></g>}
         {!useful && jobs.length>0 && <g transform="translate(29 -42)" pointerEvents="none" aria-hidden="true">
@@ -985,6 +977,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [planFeedback,setPlanFeedback]=useState('');
   const [notice,setNotice]=useState('');
   const [feedback,setFeedback]=useState<MapFeedback|null>(null);
+  const [finishedSlots,setFinishedSlots]=useState<number[]>([]);
   const feedbackSerial=useRef(0);
   const [showInvestment,setShowInvestment]=useState(false);
   const [hint,setHint]=useState('');
@@ -1037,6 +1030,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     setSave(readShared());
     if(!completed.length) return;
     setNotice(`${BUILDINGS[completed[0].kind].name} is ready.`);
+    setFinishedSlots(slots=>Array.from(new Set(slots.concat(completed.map(b=>b.slot)))));
     setFeedback({serial:++feedbackSerial.current,plots:[],buildings:completed.map(b=>({slot:b.slot,label:'Ready'}))});
   },[c,view,save]);
   useEffect(()=>{
@@ -1089,6 +1083,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       const before=c.buildings.find(x=>x.slot===b.slot);
       return before && (before.days_left??0)>0 && (b.days_left??0)===0 && b.level>before.level;
     });
+    if(completed.length) setFinishedSlots(slots=>Array.from(new Set([...slots,...completed.map(b=>b.slot)])));
     const earned=result.data.coins-c.coins;
     const rewardKind=action.type.startsWith('blend')?'workshop':
       ['sell','marketSell','deliver'].includes(action.type)?'silo':null;
@@ -1285,13 +1280,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const seedCost = seedQuote(c,selected)?.cost ?? Infinity;
   let action:FarmAction={type:'day'};
   let actionText='Advance day';
-  // Keep the first ingredient when the workshop can make a first product
-  // after one more harvest. The market remains available for a manual sale.
-  const reserveFirstIngredient=buildingLevel(c,'workshop')>0 && !c.first_blend_started &&
-    c.crates===1 && !holdingDelivery(c) && (c.plots.some(p=>['planted','watered','ripe'].includes(p)) ||
-      c.plots.some((p,i)=>p==='empty' && (seedQuote(c,i)?.cost??Infinity)<=c.coins));
   const globalAction = readyLevel ? {type:'level'} as const : deliveryReady(c) ? {type:'deliver'} as const :
-    c.crates>0 && !holdingDelivery(c) && !reserveFirstIngredient ? {type:'sell'} as const :
+    c.crates>0 && !holdingDelivery(c) ? {type:'sell'} as const :
     (c.blend_lots?.length??0)>0 && (c.crates===0 || holdingDelivery(c)) ? 'products' : null;
   const globalLabel=globalAction==='products'?'Sell products':globalAction?.type==='level'?`Level up · ${level(c)+1}`:
     globalAction?.type==='deliver'?'Deliver crop order':globalAction?.type==='sell'?`Sell ${c.crates} ${c.crates===1?"crate":"crates"} · +${q.net} coins`:'';
@@ -1348,14 +1338,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const productPayout=readyProduct?(buyerReady?blendRequestSale(c,readyProduct.lot).net:
     blendBatchSettlement(c,readyProduct.lot.gross,readyProduct.count).net):0;
   const dayForecast=forecastCropDay(view);
-  const finishedBuildings=view.buildings.filter(b=>b.awaiting_collection && b.level>0 && !(b.days_left??0));
-  const finishedBuilding=finishedBuildings[0];
-  function collectFinishedBuilding(building:NonNullable<typeof finishedBuilding>) {
-    const workshop=building.kind==='workshop';
-    if(!act({type:'collectBuilding',slot:building.slot})) return;
-    setBuildingSlot(workshop?null:building.slot);setBuildPoint(null);setSheet(workshop?'blends':null);
-    if(!workshop) window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));
-  }
+  const finishedBuilding=finishedSlots.map(slot=>view.buildings.find(b=>b.slot===slot && b.level>0)).find(b=>!!b);
   function tapPlot(i:number) {
     setBuildPoint(null);
     // During the guided harvest the highlighted plot performs the same action
@@ -1513,12 +1496,12 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     if(hudPanel.current) observer.observe(hudPanel.current);
     measure();
     return ()=>observer.disconnect();
-  },[showFarmDock,showFarmHud,selectedBuilding?.slot,finishedBuilding?.slot,sheet,choosingYardSpot]);
+  },[showFarmDock,showFarmHud,selectedBuilding?.slot,choosingYardSpot]);
   return <main ref={mainPanel} className="min-h-0 flex-1 overflow-auto bg-[#e8edd7] p-2 sm:p-4"
     style={{paddingBottom:'calc(var(--farm-dock-height, 0px) + var(--farm-hud-height, 0px) + 12px)',
       scrollPaddingBottom:'calc(var(--farm-dock-height, 0px) + var(--farm-hud-height, 0px) + 12px)'}}>
     <FarmGamepadNavigator root={mainPanel} onPlacementMove={movePlacement}/>
-    <div className="mx-auto flex min-h-full max-w-[900px] flex-col gap-3">
+    <div className="farm-screen mx-auto flex min-h-full max-w-[900px] flex-col gap-3">
       <header className="flex items-center gap-1.5 rounded-2xl bg-[#243c30] p-2 text-[#fff1c6] sm:gap-2 sm:p-3">
         <div className="mr-auto"><h1 className="text-xl font-black leading-tight">AgriFarma</h1>
           <button className="block text-left text-xs font-bold" onClick={()=>{setNotice('');setSheet('path');}} aria-label={`Level ${rank}, day ${c.day}. Open farm path`}>
@@ -1536,39 +1519,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <span className="hidden sm:inline">{ft('Menu')}</span>
         </button>
       </header>
-      <div ref={mapPanel} className="min-w-0"><FarmMap career={view} selected={mapSelected}
-        showPlotSelection={!buildPoint && !placement && !brush && buildingSlot===null && (!guidePrimary || guidePlot>=0)} guiding={guidePrimary && guide<5}
-        selectedYard={buildPoint} yardPreview={buildPoint && yardPreviewKind
-          ?{kind:yardPreviewKind,modules:yardQuickParts[yardPreviewKind]??[]}:undefined}
-        placement={placement} dragPreview={dragPreview} brush={brush} brushPan={brushPan}
-        onRover={openProgram}
-        onMoveBuilding={beginMove}
-        workDisabled={save.conflict || !save.available}
-        onPlotWork={(index,type)=>{if(!save.conflict && save.available) {setHint('');act({type,index});}}}
-        onSeeds={()=>{setNotice('');setSheet('seeds');}}
-        onMarket={()=>{setNotice('');setSheet('market');}}
-        feedback={feedback}
-        onBrushPlot={brushPlot}
-        onPlacementPoint={position=>{setNotice('');setPlacement(p=>p?{...p,position:snapClearYard(
-          position,view.buildings,Number(c.yard_expansions??0)>0,p.rotation,p.movingSlot??-1,c.yard_decor)}:p);}}
-        onPlot={i=>{if(brush) {if(!brushPan) brushPlot(i);} else if(!save.conflict && save.available) tapPlot(i);}}
-        selectedBuildingSlot={buildingSlot} previewUpgrade={previewUpgrade}
-        onBuilding={slot=>{if(!brush && !placement){setNotice('');setBuildPoint(null);setPreviewUpgrade(false);setBuildingSlot(slot);setSheet(null);}}}
-        onBuildingQuick={(slot,work)=>{
-          if(brush || placement || save.conflict || !save.available) return;
-          setNotice('');setBuildPoint(null);setBuildingSlot(null);setPreviewUpgrade(false);
-          if(work==='water' || work==='harvest') {act({type:'buildingWork',slot});return;}
-          if(work==='sell') {
-            if(holdingDelivery(c)) setSheet('market'); else act({type:'sell'});
-            return;
-          }
-          setBuildingSlot(slot);setSheet(null);
-          window.requestAnimationFrame(()=>actionPanel.current?.scrollIntoView({block:'nearest'}));
-        }}
-        onYard={point=>{if(!save.conflict && save.available && !brush && !placement){
-          if(!buildPoint) {setYardCatalogOpen(false);setYardQuickKind(null);setYardQuickParts({});}
-          setBuildPoint(point);setBuildingSlot(null);setSheet(null);setNotice('');
-        }}}/></div>
       {!sheet && !placement && !brush && !buildPoint && buildingSlot===null && (roverOrder || roverSaleReceipt || (readyRover && readyRoverQuote)) &&
         <section aria-label={ft('Rover production')} className="flex flex-wrap items-center gap-2 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829]">
           <div className="min-w-0 flex-1" role="status">
@@ -1603,6 +1553,25 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button type="button" className={primary+' !px-2 text-sm'} disabled={save.conflict || !save.available}
             title={ft(careerGoal.detail)} onClick={openCareerGoal}>{ft(careerGoalLabel)} →</button>
         </section>}
+      {finishedBuilding && <section aria-label={ft('Building ready')} className="flex flex-wrap items-center gap-2 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829]">
+        <svg viewBox="-45 -52 90 82" className="h-16 w-16 shrink-0 rounded-lg bg-[#c2d6a3]" aria-hidden="true">
+          <BuildingArt kind={finishedBuilding.kind} paint={finishedBuilding.paint} modules={finishedBuilding.modules} level={finishedBuilding.level}/>
+        </svg>
+        <div role="status" className="min-w-0 flex-1">
+          <p className="text-xs font-bold text-[#536444]">{ft('Building ready')} · Lv {finishedBuilding.level}
+            {finishedSlots.length>1 && <> · {finishedSlots.length} {ft('buildings ready')}</>}</p>
+          <p className="font-black">{finishedBuilding.name || ft(BUILDINGS[finishedBuilding.kind].name)}</p>
+          <p className="text-sm">{ft(BUILD_EFFECTS[finishedBuilding.kind][finishedBuilding.level-1])}</p>
+        </div>
+        <button type="button" className={primary} onClick={()=>{
+          const workshop=finishedBuilding.kind==='workshop';
+          setBuildingSlot(workshop?null:finishedBuilding.slot);setBuildPoint(null);setSheet(workshop?'blends':null);
+          setFinishedSlots(slots=>slots.filter(slot=>slot!==finishedBuilding.slot));
+          if(!workshop) window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));
+        }}>{ft(finishedBuilding.kind==='workshop'?'Make products':'View building')}</button>
+        <button type="button" className="min-h-11 px-2 font-bold" aria-label={ft('Dismiss')}
+          onClick={()=>setFinishedSlots(slots=>slots.filter(slot=>slot!==finishedBuilding.slot))}>×</button>
+      </section>}
       {save.conflict && <section role="alert" className={panel}>
         <p className="font-bold">Two farm saves changed independently. Choose which to keep.</p>
         <p className="text-sm">Lightweight: day {c.day}, {c.coins} coins · 3D: {otherSave.day ? `day ${otherSave.day}, ${otherSave.coins} coins` : 'unavailable'}</p>
@@ -1647,7 +1616,39 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <p>Your previous lightweight village is available in its original save.</p>
         <button className={button} onClick={onLegacy}>Open previous village</button>
       </section>}
-
+      <div ref={mapPanel} className="farm-map-area min-w-0"><FarmMap career={view} selected={mapSelected}
+        showPlotSelection={!buildPoint && !placement && !brush && buildingSlot===null && (!guidePrimary || guidePlot>=0)} guiding={guidePrimary && guide<5}
+        selectedYard={buildPoint} yardPreview={buildPoint && yardPreviewKind
+          ?{kind:yardPreviewKind,modules:yardQuickParts[yardPreviewKind]??[]}:undefined}
+        placement={placement} dragPreview={dragPreview} brush={brush} brushPan={brushPan}
+        onRover={openProgram}
+        onMoveBuilding={beginMove}
+        workDisabled={save.conflict || !save.available}
+        onPlotWork={(index,type)=>{if(!save.conflict && save.available) {setHint('');act({type,index});}}}
+        onSeeds={()=>{setNotice('');setSheet('seeds');}}
+        onMarket={()=>{setNotice('');setSheet('market');}}
+        feedback={feedback}
+        onBrushPlot={brushPlot}
+        onPlacementPoint={position=>{setNotice('');setPlacement(p=>p?{...p,position:snapClearYard(
+          position,view.buildings,Number(c.yard_expansions??0)>0,p.rotation,p.movingSlot??-1,c.yard_decor)}:p);}}
+        onPlot={i=>{if(brush) {if(!brushPan) brushPlot(i);} else if(!save.conflict && save.available) tapPlot(i);}}
+        selectedBuildingSlot={buildingSlot} previewUpgrade={previewUpgrade}
+        onBuilding={slot=>{if(!brush && !placement){setNotice('');setBuildPoint(null);setPreviewUpgrade(false);setBuildingSlot(slot);setSheet(null);}}}
+        onBuildingQuick={(slot,work)=>{
+          if(brush || placement || save.conflict || !save.available) return;
+          setNotice('');setBuildPoint(null);setBuildingSlot(null);setPreviewUpgrade(false);
+          if(work==='water' || work==='harvest') {act({type:'buildingWork',slot});return;}
+          if(work==='sell') {
+            if(holdingDelivery(c)) setSheet('market'); else act({type:'sell'});
+            return;
+          }
+          setBuildingSlot(slot);setSheet(null);
+          window.requestAnimationFrame(()=>actionPanel.current?.scrollIntoView({block:'nearest'}));
+        }}
+        onYard={point=>{if(!save.conflict && save.available && !brush && !placement){
+          if(!buildPoint) {setYardCatalogOpen(false);setYardQuickKind(null);setYardQuickParts({});}
+          setBuildPoint(point);setBuildingSlot(null);setSheet(null);setNotice('');
+        }}}/></div>
       {buildPoint && !sheet && !placement && !brush && <section ref={hudPanel} aria-label={ft('Build on selected spot')}
         style={{bottom:'calc(var(--farm-dock-height, 64px) + 4px)'}}
         className="fixed inset-x-2 z-[19] mx-auto grid max-h-[52dvh] max-w-[900px] gap-2 overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-md sm:inset-x-4">
@@ -2017,11 +2018,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button data-gamepad-back className={button} aria-label={ft('Close')} onClick={()=>setBuildingSlot(null)}>×</button>
         </div>
         {selectedBuilding.level>0 && <p className="mt-1 text-sm">{ft(BUILD_EFFECTS[selectedBuilding.kind][selectedBuilding.level-1])}</p>}
-        {selectedBuilding.awaiting_collection && !(selectedBuilding.days_left??0) && !previewUpgrade &&
-          <button type="button" className={primary+' mt-2'} disabled={save.conflict || !save.available}
-            onClick={()=>collectFinishedBuilding(selectedBuilding)}>
-            {ft(selectedBuilding.kind==='workshop'?'Collect & make products':'Collect & view')}
-          </button>}
         {buildingOptionsOpen && yardPartnerKind(selectedBuilding.kind) && <p className="mt-1 text-sm font-bold text-[#36543a]">
           {selectedLink ? ft(selectedBuilding.kind==='irrigation' || selectedBuilding.kind==='harvest'
             ?'Shared service route · each independent pair saves 1 upkeep coin per day.':'Transfer route linked · saves 1 coin per crate in processing.') :
@@ -2137,23 +2133,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </div>
         </details>}
         {notice && <p className="mt-1 text-sm" role="status">{ft(notice)}</p>}
-      </section> : buildPoint ? null : finishedBuilding && !sheet ? <section
-        ref={el=>{actionPanel.current=el;hudPanel.current=el;}} aria-label={ft('Building ready')}
-        className="fixed inset-x-2 z-[19] mx-auto grid max-h-[35dvh] max-w-[900px] grid-cols-[3rem_minmax(0,1fr)] items-center gap-2 overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#dce8bc] p-3 text-[#203829] shadow-lg sm:inset-x-4 sm:flex"
-        style={{bottom:'calc(var(--farm-dock-height, 64px) + 4px)'}}>
-        <svg viewBox="-45 -52 90 82" className="h-12 w-12 shrink-0 rounded-lg bg-[#c2d6a3] sm:h-14 sm:w-16" aria-hidden="true">
-          <BuildingArt kind={finishedBuilding.kind} paint={finishedBuilding.paint} modules={finishedBuilding.modules} level={finishedBuilding.level}/>
-        </svg>
-        <div role="status" className="min-w-0 flex-1">
-          <p className="text-xs font-bold text-[#536444]">{ft('Building ready')} · Lv {finishedBuilding.level}
-            {finishedBuildings.length>1 && <> · {finishedBuildings.length} {ft('buildings ready')}</>}</p>
-          <p className="font-black">{finishedBuilding.name || ft(BUILDINGS[finishedBuilding.kind].name)}</p>
-        </div>
-        <button type="button" className={primary+' col-span-2 sm:ml-auto'} disabled={save.conflict || !save.available}
-          onClick={()=>collectFinishedBuilding(finishedBuilding)}>
-          {ft(finishedBuilding.kind==='workshop'?'Collect & make products':'Collect & view')}
-        </button>
-      </section> :
+      </section> : buildPoint ? null :
       <section ref={el=>{actionPanel.current=el;hudPanel.current=el;}}
         className="fixed inset-x-2 z-[19] mx-auto max-h-[35dvh] max-w-[900px] min-w-0 overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg sm:inset-x-4"
         style={{bottom:'calc(var(--farm-dock-height, 64px) + 4px)'}} aria-label="Current farm action">
@@ -2193,9 +2173,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           className="mt-1 min-h-9 text-sm font-bold text-[#536444] underline" onClick={()=>setSheet('products')}>
           {ft('Production orders')} · {c.blend_jobs.length}
         </button>}
-        {reserveFirstIngredient && !manualPlot && !guidePrimary && <p className="mt-1 text-xs text-[#536444]">
-          {ft('Keep this crate for your first product. Harvest one more to start production.')}
-        </p>}
         {makeFirstProduct && firstProduct && <div className="mt-1 flex items-center gap-2 text-sm text-[#536444]">
           <BlendPreview mix={firstProduct.mix} className="h-9 w-8 shrink-0"/>
           <span>{firstProduct.mix.map((n,i)=>n?`${n} ${ft(CROPS[i])}`:'').filter(Boolean).join(' + ')} · {firstProduct.fee} {ft('coins to process')}</span>
@@ -2279,7 +2256,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           :'m-auto max-h-[85vh] w-[min(94vw,540px)] rounded-2xl p-5 backdrop:bg-black/50')}>
         <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{ft(sheet==='decor'?'Decorate yard':sheet==='region'?'Choose your farm region':sheet==='target'?BUILDINGS[buildTarget].name:sheet==='studio'?'Studio':sheet==='build'?'Farm buildings':sheet==='workshop'?'Produce workshop':sheet==='customize'?'Customize building':sheet==='seeds'?'Choose seeds':sheet==='rover'?'Design a rover':sheet==='library'?'Robot studio':sheet==='program'?'Rover behavior':sheet==='blends'?'Make products':sheet==='products'?'Finished products':sheet==='market'?'Farm market':sheet==='path'?'Farm path':sheet==='guide'?'Farm guide':sheet==='work'?'Farm options':sheet==='office'?'Farm office':'Farm menu')}</h2>
           <button data-gamepad-back className={button} onClick={()=>setSheet(null)}>{ft('Close')}</button></div>
-        <Suspense fallback={<p role="status" className="p-3">Loading workspace…</p>}>
         {sheet==='decor' && <YardDecorEditor career={view} disabled={save.conflict || !save.available} onAction={act}/>}
         {sheet==='region' && <div className="grid gap-2">
           <p className="text-sm">{ft('Choose where to farm. Compare crop prices and running costs before planting.')}</p>
@@ -2650,7 +2626,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           onEdit={startRover}
           onFleet={(type,id)=>{if(act({type,id})) {if(type==='deploy') {setReadyRoverId(id);setRoverSaleReceipt(null);}
             setSheet(null);window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));}}} onOpen3D={onPlay3D}/>}
-        </Suspense>
         {notice && <p className="mt-3 rounded-lg bg-[#e0e8c8] p-2" role="status">{ft(notice)}</p>}
       </dialog>
     </div>

@@ -2,23 +2,19 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
-import { tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 
 const root=resolve(process.argv[2]??'dist');
 const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.wasm':'application/wasm','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.webmanifest':'application/manifest+json'};
 const server=createServer(async(req,res)=>{try{const pathname=new URL(req.url,'http://localhost').pathname;const file=resolve(root,'.'+(pathname==='/'?'/index.html':decodeURIComponent(pathname)));if(!file.startsWith(root+'/'))throw Error();res.writeHead(200,{'Content-Type':mime[extname(file)]??'application/octet-stream'}).end(await readFile(file));}catch{res.writeHead(404).end();}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
-const url='http://127.0.0.1:'+server.address().port, profile=await mkdtemp(join(tmpdir(),'agrifarma-fresh-'));
-const browser=spawn(process.env.CHROMIUM_PATH??'chromium',['--headless','--no-sandbox','--disable-dev-shm-usage','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],{stdio:['ignore','ignore','pipe'],detached:process.platform!=='win32'});
-let browserError='';
-browser.stderr.on('data',data=>{browserError=(browserError+data.toString()).slice(-4000);});
-browser.on('error',error=>{browserError=error.message;});
+const url='http://127.0.0.1:'+server.address().port, profile=await mkdtemp(join(homedir(),'.agrifarma-fresh-'));
+const browser=spawn(process.env.CHROMIUM_PATH??'chromium',['--headless','--mute-audio','--no-sandbox','--disable-dev-shm-usage','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],{stdio:'ignore',detached:process.platform!=='win32'});
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 let socket;
 try {
-  let port;for(let i=0;i<450;i++){try{port=(await readFile(join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0];if(port)break;}catch{/* Wait for Chromium. */}
-    if(browser.exitCode!==null||!browser.pid)break;await delay(100);}
-  if(!port)throw Error('Chromium did not start: '+browserError);
+  let port;for(let i=0;i<100;i++){try{port=(await readFile(join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0];break;}catch{await delay(100);}}
+  if(!port)throw Error('Chromium did not start.');
   const target=await(await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`,{method:'PUT'})).json();
   socket=new WebSocket(target.webSocketDebuggerUrl);await new Promise((r,j)=>{socket.onopen=r;socket.onerror=j;});
   let id=0;const pending=new Map();socket.onmessage=e=>{const m=JSON.parse(e.data),p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(m.error):p.resolve(m.result);}};
@@ -30,9 +26,7 @@ try {
   for(let i=0;i<120;i++){if(await ev("!!document.querySelector(\"nav[aria-label='Farm actions']\")"))break;await delay(100);}
   const getCareer=()=>ev("(()=>{const p=JSON.parse(localStorage.getItem('agrifarma-career-pending-v1')||'null');return p?.data??null})()");
   async function tapPrefix(prefix,insideMarket=false) {
-    const isDock=['Farm','Build','Create','Market','Goals'].includes(prefix) && !insideMarket;
-    const scopeExpression=insideMarket?"document.querySelector('dialog[open]')":isDock?`document.querySelector('nav[aria-label="Farm actions"]')`:"document";
-    const targetRect=await ev(`(()=>{const scope=${scopeExpression};if(!scope)return null;const b=[...scope.querySelectorAll('button')].find(x=>!x.disabled&&x.getClientRects().length&&!x.closest('details:not([open])')&&x.innerText.trim().replace(/\\s+/g,' ').startsWith(${JSON.stringify(prefix)}));if(!b)return null;b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2,text:b.innerText.trim().replace(/\\s+/g,' ')}})()`);
+    const targetRect=await ev(`(()=>{const scope=${insideMarket?"document.querySelector('dialog[open]')":"document"};const b=[...scope.querySelectorAll('button')].find(x=>!x.disabled&&x.innerText.trim().replace(/\\s+/g,' ').startsWith(${JSON.stringify(prefix)}));if(!b)return null;b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2,text:b.innerText.trim().replace(/\\s+/g,' ')}})()`);
     if(!targetRect)return false;
     await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:targetRect.x,y:targetRect.y,id:1}]});
     await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
@@ -73,55 +67,12 @@ try {
   const openPlots=(final.plots??[]).filter(plot=>plot!=='locked').length;
   if(!actionLog.some(action=>action.startsWith('Expand')))throw Error('Fresh farm did not expand its field.');
   const build=await tapPrefix('Build');
-  async function tapSummary(text) {
-    const point=await ev(`(()=>{const s=[...document.querySelectorAll('summary')].find(x=>x.innerText.trim().startsWith(${JSON.stringify(text)}));if(!s)return null;s.scrollIntoView({block:'center'});const r=s.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);
-    if(!point)return false;
-    await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...point,id:1}]});
-    await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await delay(200);return true;
-  }
-  const customize=await tapSummary('Customize');
-  const preview=await tapPrefix('Name, move or customize');
-  if(!build||!customize||!preview)throw Error('The level 3 workshop placement preview was not available.');
-  await tapPrefix('Options');
-  const previewPosition=()=>ev(`(()=>{const g=document.querySelector('[data-placement-preview]');return g?.getAttribute('data-position')??null})()`);
-  const beforeSpot=await previewPosition();
-  if(!await tapPrefix('Next spot'))throw Error('Alternate construction spot was unavailable.');
-  const nextSpot=await previewPosition();
-  if(!beforeSpot||beforeSpot===nextSpot)throw Error('Next spot did not change the preview.');
-  const dragPoints=await ev(`(()=>{const map=document.querySelector('svg[aria-label="Farm map"]');
-    map.scrollIntoView({block:'center'});const g=map.querySelector('[data-placement-preview] > g');
-    const m=map.getScreenCTM(), t=g.transform.baseVal.consolidate().matrix;
-    const [x,z]=${JSON.stringify(beforeSpot)}.split(',').map(Number);
-    const rawX=240+(x+4.5)*32-(z+6.25)*8, rawY=117+(z+6.25)*11;
-    const compact=map.dataset.compact==='true';
-    const target=new DOMPoint(compact?160+(rawX-200)*.73:rawX,compact?rawY+5:rawY).matrixTransform(m);
-    const start=new DOMPoint(t.e,t.f).matrixTransform(m);
-    return {start:{x:start.x,y:start.y},end:{x:target.x,y:target.y}};
-  })()`);
-  await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...dragPoints.start,id:1}]});
-  for(let i=1;i<=12;i++)await send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{
-    x:dragPoints.start.x+(dragPoints.end.x-dragPoints.start.x)*i/12,
-    y:dragPoints.start.y+(dragPoints.end.y-dragPoints.start.y)*i/12,id:1}]});
-  await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await delay(200);
-  const draggedSpot=await previewPosition();
-  if(!draggedSpot||draggedSpot===nextSpot)throw Error('Touch drag did not move the workshop preview.');
-  const placed=await ev(`(()=>{const b=document.querySelector('[data-placement-confirm]');if(!b||b.disabled)return false;b.scrollIntoView({block:'center'});b.click();return true})()`);
-  if(!placed)throw Error('Workshop placement could not be confirmed.');
+  const placed=await tapPrefix('Build here');
+  if(!build||!placed)throw Error('The level 3 workshop placement preview was not available.');
   let career=await getCareer();
   if(!(career.buildings??[]).some(b=>b.kind==='workshop'&&b.level===0))throw Error('Workshop construction did not start.');
   for(let i=0;i<760;i++) {await delay(100);career=await getCareer();if((career.buildings??[]).some(b=>b.kind==='workshop'&&b.level>0))break;}
-  if(!(career.buildings??[]).some(b=>b.kind==='workshop'&&b.level>0&&b.awaiting_collection))throw Error('Workshop did not complete in 76 seconds.');
-  await reloadFarm();
-  const readyControl=await ev(`(()=>{const b=[...document.querySelectorAll('button')].find(x=>x.innerText.trim()==='Collect & make products');
-    if(!b)return null;const r=b.getBoundingClientRect(),top=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
-    return {visible:r.width>0 && r.height>0 && r.top>=0 && r.bottom<=innerHeight && (top===b || b.contains(top))};})()`);
-  if(!readyControl?.visible)throw Error('Completed building collection was not visible on the farm.');
-  await mkdir(resolve('artifacts/farm-review'),{recursive:true});
-  const readyShot=await send('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false});
-  await writeFile(resolve('artifacts/farm-review/building-ready.png'),Buffer.from(readyShot.data,'base64'));
-  if(!await tapPrefix('Collect & make products'))throw Error('Completed workshop could not be collected after reload.');
-  career=await getCareer();
-  if(career.buildings.some(b=>b.kind==='workshop'&&b.awaiting_collection))throw Error('Workshop collection did not persist.');
+  if(!(career.buildings??[]).some(b=>b.kind==='workshop'&&b.level>0))throw Error('Workshop did not complete in 76 seconds.');
   await tapPrefix('Close',true);await tapPrefix('Farm');await delay(250);
   for(let turn=0;turn<20&&Number(career.crates??0)<2;turn++) {
     const plots=career.plots??[];
@@ -131,9 +82,7 @@ try {
     if(!action)throw Error(`Could not gather ingredients: ${JSON.stringify({crates:career.crates,plots})}`);
     actionLog.push(action);await delay(200);career=await getCareer();
   }
-  if(Number(career.crates??0)<2)throw Error('The workshop could not gather two product ingredients: '+JSON.stringify({
-    crates:career.crates,plots:career.plots,growth:career.growth_left,coins:career.coins,day:career.day,
-    recentActions:actionLog.slice(-25),buttons:await ev("[...document.querySelectorAll('button')].filter(b=>!b.disabled).map(b=>b.innerText.trim().replace(/\\s+/g,' ')).slice(-25)") }));
+  if(Number(career.crates??0)<2)throw Error('The workshop could not gather two product ingredients.');
   const designProduct=await tapPrefix('Design product');
   if(!designProduct)throw Error('Farm did not offer its first product design action.');
   const productInput=await ev("(()=>{const i=[...document.querySelectorAll('input')].find(x=>x.closest('label')?.innerText.includes('Product name'));if(!i)return false;i.focus();i.select();return true})()");
@@ -163,19 +112,9 @@ try {
   if(!(roverCareer.fleet_ids??[]).length)await tapPrefix('Deploy to farm',true);
   career=await getCareer();
   if(!(career.fleet_ids??[]).length)throw Error(`Rover was not deployed: ${JSON.stringify({design:career.designs?.[0],buttons:await ev("[...document.querySelectorAll('button')].filter(b=>!b.disabled).map(b=>b.innerText.trim().replace(/\\s+/g,' ')).slice(-20)")})}`);
-  if(await ev("!!document.querySelector('dialog[open])") ) await tapPrefix('Close',true);
   await tapPrefix('Farm');
-  career=await getCareer();
-  if(career.crates>0) {
-    const sold=await tapPrefix('Sell ');
-    if(!sold)throw Error('Raw crop sale was unavailable before rover work.');
-    career=await getCareer();
-  }
   const planted=await tapPrefix('Plant ');
-  if(!planted)throw Error('Could not plant a field for the deployed rover to tend: '+JSON.stringify({
-    plots:career.plots,coins:career.coins,dialog:await ev("document.querySelector('dialog[open]')?.innerText??null"),
-    buttons:await ev("[...document.querySelectorAll('button')].filter(b=>!b.disabled&&b.getClientRects().length).map(b=>b.innerText.trim()).slice(-25)")}));
-
+  if(!planted)throw Error('Could not plant a field for the deployed rover to tend.');
   career=await getCareer();
   const fuelBefore=career.coins, roverId=career.fleet_ids[0];
   const energyBefore=career.fleet_energy?.[String(roverId)]??100;
@@ -197,7 +136,7 @@ try {
   await send('Emulation.setDeviceMetricsOverride',{width:844,height:390,deviceScaleFactor:1,mobile:true});await delay(250);
   const landscapeMetrics=await ev("(()=>({viewport:{width:innerWidth,height:innerHeight},horizontalOverflow:document.documentElement.scrollWidth>innerWidth}))()");
   await saveShot('fresh-journey-mobile-landscape.png');
-  const evidence={result:'passed',constructionDrag:{beforeSpot,nextSpot,draggedSpot},level:career.rank_floor,sales:career.sales,coins:career.coins,openPlots,
+  const evidence={result:'passed',level:career.rank_floor,sales:career.sales,coins:career.coins,openPlots,
     workshopLevel:career.buildings.find(b=>b.kind==='workshop')?.level,productsSold:career.product_batches_sold,
     customProductName:career.blend_name,deployedRovers:career.fleet_ids.length,roverWateredPlots:career.plots.filter(p=>p==='watered').length,
     roverFuelConsumed,roverEnergyConsumed,roverEnergyRemaining:energyAfter,actions:actionLog.length,
