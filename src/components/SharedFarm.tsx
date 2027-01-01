@@ -1562,7 +1562,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button type="button" className={primary+' !px-2 text-sm'} disabled={save.conflict || !save.available}
             title={ft(careerGoal.detail)} onClick={openCareerGoal}>{ft(careerGoalLabel)} →</button>
         </section>}
-      {finishedBuilding && <section aria-label={ft('Building ready')} className="flex flex-wrap items-center gap-2 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829]">
+      {finishedBuilding && <section aria-label={ft('Building ready')} className="fixed inset-x-2 z-[19] mx-auto flex max-h-[35dvh] max-w-[900px] flex-wrap items-center gap-2 overflow-y-auto rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829] shadow-lg sm:inset-x-4" style={{bottom:'calc(var(--farm-dock-height, 64px) + 4px)'}}>
         <svg viewBox="-45 -52 90 82" className="h-16 w-16 shrink-0 rounded-lg bg-[#c2d6a3]" aria-hidden="true">
           <BuildingArt kind={finishedBuilding.kind} paint={finishedBuilding.paint} modules={finishedBuilding.modules} level={finishedBuilding.level}/>
         </svg>

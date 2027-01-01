@@ -23,6 +23,8 @@
   }
 }
 
+main:has(.farm-screen):has(section[aria-label="Building ready"]) section[aria-label="Current farm action"] { display: none; }
+
 /* Give the farm map the broad side of a phone held in landscape. */
 @media (orientation: landscape) and (max-height: 540px) {
   main:has(.farm-screen) { padding: 6px 8px 0 !important; overflow: hidden !important; }
