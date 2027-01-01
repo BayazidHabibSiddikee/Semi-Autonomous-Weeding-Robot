@@ -1562,7 +1562,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button type="button" className={primary+' !px-2 text-sm'} disabled={save.conflict || !save.available}
             title={ft(careerGoal.detail)} onClick={openCareerGoal}>{ft(careerGoalLabel)} →</button>
         </section>}
-      {finishedBuilding && <section aria-label={ft('Building ready')} className="fixed inset-x-2 z-[19] mx-auto flex max-h-[35dvh] max-w-[900px] flex-wrap items-center gap-2 overflow-y-auto rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829] shadow-lg sm:inset-x-4" style={{bottom:'calc(var(--farm-dock-height, 64px) + 4px)'}}>
+      {finishedBuilding && <section aria-label={ft('Building ready')} data-farm-panel="ready" className="fixed inset-x-2 z-[19] mx-auto flex max-h-[35dvh] max-w-[900px] flex-wrap items-center gap-2 overflow-y-auto rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829] shadow-lg sm:inset-x-4" style={{bottom:'calc(var(--farm-dock-height, 64px) + 4px)'}}>
         <svg viewBox="-45 -52 90 82" className="h-16 w-16 shrink-0 rounded-lg bg-[#c2d6a3]" aria-hidden="true">
           <BuildingArt kind={finishedBuilding.kind} paint={finishedBuilding.paint} modules={finishedBuilding.modules} level={finishedBuilding.level}/>
         </svg>
@@ -1656,7 +1656,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           if(!buildPoint) {setYardCatalogOpen(false);setYardQuickKind(null);setYardQuickParts({});}
           setBuildPoint(point);setBuildingSlot(null);setSheet(null);setNotice('');
         }}}/></div>
-      {buildPoint && !sheet && !placement && !brush && <section ref={hudPanel} aria-label={ft('Build on selected spot')}
+      {buildPoint && !sheet && !placement && !brush && <section ref={hudPanel} aria-label={ft('Build on selected spot')} data-farm-panel="build"
         style={{bottom:'calc(var(--farm-dock-height, 64px) + 4px)'}}
         className="fixed inset-x-2 z-[19] mx-auto grid max-h-[52dvh] max-w-[900px] gap-2 overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-md sm:inset-x-4">
         <div className="flex items-center justify-between gap-2"><div><h2 className="font-black">{ft('Choose a building')}</h2>
@@ -1848,7 +1848,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           setPlacement({...placement,kind,...draft,modules:[...draft.modules]});
           setPlanName(draft.name??'');setPlanFeedback('');setNotice('');
         }
-        return <section data-gamepad-placement className={'sticky bottom-2 z-[9] grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg '+(placementOptions || placementDesign?'max-h-[55dvh] overflow-y-auto':'')} aria-label="Place building on farm">
+        return <section data-gamepad-placement className={'sticky bottom-2 z-[9] grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg '+(placementOptions || placementDesign?'max-h-[55dvh] overflow-y-auto':'')} aria-label="Place building on farm" data-farm-panel="place">
           <div className="sticky top-0 z-10 flex items-center gap-2 rounded-xl bg-[#f5f0dc]">
             <svg viewBox="-45 -52 90 82" className="h-14 w-14 shrink-0 rounded-lg bg-[#dce8bc]" aria-hidden="true">
               <BuildingArt kind={placement.kind} paint={placement.paint} modules={placement.modules}/>
@@ -1990,7 +1990,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         const plan=workPlan(c,brush.work,brush.indices);
         const cost=brush.work==='plant'?brush.indices.reduce((sum,i)=>sum+(seedQuote(c,i)?.cost??0),0):0;
         const available=c.plots.flatMap((p,i)=>p===brushState[brush.work]?[i]:[]);
-        return <section className="grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg" aria-label="Select farm plots">
+        return <section className="grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg" aria-label="Select farm plots" data-farm-panel="plots">
           <h2 className="text-lg font-black">{ft('Choose plots')}</h2>
           <div className="flex gap-1">{(['plant','water','harvest'] as FarmWork[]).map(work=><button key={work}
             data-gamepad-initial-focus={brush.work===work?'':undefined} aria-pressed={brush.work===work}
@@ -2010,7 +2010,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           {cost>c.coins && <p role="status" className="text-sm">{ft('Not enough coins for selected plots.')}</p>}
           <button data-gamepad-back className="justify-self-start text-sm font-bold underline" onClick={()=>setBrush(null)}>{ft('Cancel')}</button>
         </section>;
-      })() : selectedBuilding ? <section ref={el=>{actionPanel.current=el;hudPanel.current=el;}} aria-label="Selected building"
+      })() : selectedBuilding ? <section ref={el=>{actionPanel.current=el;hudPanel.current=el;}} aria-label="Selected building" data-farm-panel="selected"
         className="fixed inset-x-2 z-[19] mx-auto max-h-[48dvh] max-w-[900px] overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg sm:inset-x-4"
         style={{bottom:'calc(var(--farm-dock-height, 64px) + 4px)'}}>
         <div className="flex items-center gap-3">
@@ -2143,7 +2143,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       </section> : buildPoint ? null :
       <section ref={el=>{actionPanel.current=el;hudPanel.current=el;}}
         className="fixed inset-x-2 z-[19] mx-auto max-h-[35dvh] max-w-[900px] min-w-0 overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg sm:inset-x-4"
-        style={{bottom:'calc(var(--farm-dock-height, 64px) + 4px)'}} aria-label="Current farm action">
+        style={{bottom:'calc(var(--farm-dock-height, 64px) + 4px)'}} aria-label="Current farm action" data-farm-panel="action">
         {guidePrimary && guide<5 && <div className="mb-2 grid gap-1">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-bold text-[#536444]">{ft('First harvest')} · {guide+1}/5
