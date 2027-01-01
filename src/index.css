@@ -23,6 +23,37 @@
   }
 }
 
+/* Give the farm map the broad side of a phone held in landscape. */
+@media (orientation: landscape) and (max-height: 540px) {
+  main:has(.farm-screen) { padding: 6px 8px 0 !important; overflow: hidden !important; }
+  .farm-screen {
+    width: 100%; max-width: none; height: 100%; min-height: 0;
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 29vw);
+    grid-template-rows: auto minmax(0, 1fr); gap: 7px;
+  }
+  .farm-screen > header { grid-column: 1 / -1; padding: 5px 10px; }
+  .farm-screen > header h1 { font-size: 17px; }
+  .farm-map-area { grid-column: 1; grid-row: 2; min-height: 0; align-self: stretch; }
+  .farm-map-area > section { height: 100%; max-height: none; }
+  .farm-map-area svg[aria-label="Farm map"] { height: 100% !important; max-height: calc(100dvh - 61px); }
+  main:has(.farm-screen) > .farm-screen > section:not([aria-label="Current farm action"]):not([aria-label="Selected building"]):not([aria-label="Building ready"]) { display: none; }
+  main:has(.farm-screen) section[aria-label="Building ready"],
+  main:has(.farm-screen) section[aria-label="Selected building"] {
+    position: fixed; left: auto; right: 8px; top: 45px;
+    bottom: calc(var(--farm-dock-height, 52px) + 8px);
+    width: min(29vw, 330px); max-width: none; max-height: none;
+    overflow-y: auto; align-content: start;
+  }
+  main:has(.farm-screen):has(section[aria-label="Building ready"]) section[aria-label="Current farm action"],
+  main:has(.farm-screen):has(section[aria-label="Selected building"]) section[aria-label="Current farm action"] { display: none; }
+  main:has(.farm-screen) section[aria-label="Current farm action"] {
+    left: auto !important; right: 8px; top: 45px; bottom: calc(var(--farm-dock-height, 52px) + 8px);
+    width: min(29vw, 330px); max-width: none; max-height: none; padding: 10px;
+  }
+  main:has(.farm-screen) section[aria-label="Current farm action"] > div:first-of-type { align-items: stretch; flex-direction: column; }
+  main:has(.farm-screen) [aria-label="Farm actions"] { max-width: none; }
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
