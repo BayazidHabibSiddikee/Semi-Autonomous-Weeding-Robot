@@ -287,15 +287,14 @@ try {
   await requireTap('Beans',true);
   for(let n=0;n<16;n++) {
     chain=await getCareer();if(chain.crop_stock?.['1']>0)break;
-    if(chain.plots.includes('ripe')) await requireTap('Harvest');
-    else if(chain.plots.includes('planted')) await requireTap('Water ');
-    else if(chain.plots.includes('watered')) await advance();
-    else {
-      await requireTap('Farm options');await requireTap('Choose plots',true);
-      await requireTap('Plant');await requireTap('Select all');
-      const count=chain.plots.filter(p=>p==='empty').length;
-      await requireTap('Plant '+count+' plots');
-    }
+    const work=chain.plots.includes('ripe')?'Harvest':chain.plots.includes('planted')?'Water':
+      chain.plots.includes('watered')?null:'Plant';
+    if(!work) {await advance();continue;}
+    await requireTap('Farm options');await requireTap('Choose plots',true);
+    await requireTap(work);await requireTap('Select all');
+    const state={Plant:'empty',Water:'planted',Harvest:'ripe'}[work];
+    const count=chain.plots.filter(p=>p===state).length;
+    await requireTap(work+' '+count+' plots');
   }
   if(!chain.crop_stock?.['1']) throw Error('No bean stock for the refining chain.');
   await requireTap('Create');await requireTap('Make products',true);
