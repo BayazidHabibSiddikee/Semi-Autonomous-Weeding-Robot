@@ -9,7 +9,7 @@ const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json
 const server=createServer(async(req,res)=>{try{const pathname=new URL(req.url,'http://localhost').pathname;const file=resolve(root,'.'+(pathname==='/'?'/index.html':decodeURIComponent(pathname)));if(!file.startsWith(root+'/'))throw Error();res.writeHead(200,{'Content-Type':mime[extname(file)]??'application/octet-stream'}).end(await readFile(file));}catch{res.writeHead(404).end();}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const url='http://127.0.0.1:'+server.address().port, profile=await mkdtemp(join(homedir(),'.agrifarma-fresh-'));
-const browser=spawn(process.env.CHROMIUM_PATH??'chromium',['--headless','--no-sandbox','--disable-dev-shm-usage','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],{stdio:'ignore'});
+const browser=spawn(process.env.CHROMIUM_PATH??'chromium',['--headless','--no-sandbox','--disable-dev-shm-usage','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],{stdio:'ignore',detached:process.platform!=='win32'});
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 let socket;
 try {
@@ -112,6 +112,15 @@ try {
   if(!(roverCareer.fleet_ids??[]).length)await tapPrefix('Deploy to farm',true);
   career=await getCareer();
   if(!(career.fleet_ids??[]).length)throw Error(`Rover was not deployed: ${JSON.stringify({design:career.designs?.[0],buttons:await ev("[...document.querySelectorAll('button')].filter(b=>!b.disabled).map(b=>b.innerText.trim().replace(/\\s+/g,' ')).slice(-20)")})}`);
+  await tapPrefix('Farm');
+  const planted=await tapPrefix('Plant ');
+  if(!planted)throw Error('Could not plant a field for the deployed rover to tend.');
+  career=await getCareer();
+  const fuelBefore=career.coins;
+  const roverTask=await tapPrefix('Send a rover');
+  career=await getCareer();
+  if(!roverTask||!career.plots.includes('watered')||career.coins>=fuelBefore)
+    throw Error(`Deployed rover did not water the field or consume fuel: ${JSON.stringify({roverTask,plots:career.plots,coins:career.coins,fuelBefore})}`);
   await delay(200);
   const evidenceDir=resolve('artifacts/farm-review');await mkdir(evidenceDir,{recursive:true});
   async function saveShot(name) {
@@ -137,4 +146,4 @@ try {
   console.log(JSON.stringify({result:'passed',level:career.rank_floor,sales:career.sales,coins:career.coins,
     openPlots,workshopLevel:career.buildings.find(b=>b.kind==='workshop')?.level,
     productsSold:career.product_batches_sold,deployedRovers:career.fleet_ids.length,actions:actionLog.length,actionLog},null,2));
-} finally {socket?.close();browser.kill();server.close();await delay(250);await rm(profile,{recursive:true,force:true}).catch(()=>{});}
+} finally {socket?.close();if(browser.pid && process.platform!=='win32')try{process.kill(-browser.pid,'SIGKILL');}catch{}browser.kill();server.close();await delay(250);await rm(profile,{recursive:true,force:true}).catch(()=>{});}
