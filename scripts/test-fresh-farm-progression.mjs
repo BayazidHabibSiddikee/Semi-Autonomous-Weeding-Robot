@@ -14,7 +14,7 @@ let browserError='';
 browser.stderr.on('data',data=>{browserError=(browserError+data.toString()).slice(-4000);});
 browser.on('error',error=>{browserError=error.message;});
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
-let socket;
+let socket, captureFailure;
 try {
   let port;for(let i=0;i<450;i++){try{port=(await readFile(join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0];if(port)break;}catch{/* Wait for Chromium. */}
     if(browser.exitCode!==null||!browser.pid)break;await delay(100);}
@@ -24,6 +24,13 @@ try {
   let id=0;const pending=new Map();socket.onmessage=e=>{const m=JSON.parse(e.data),p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(m.error):p.resolve(m.result);}};
   const send=(method,params={})=>new Promise((resolve,reject)=>{const n=++id;pending.set(n,{resolve,reject});socket.send(JSON.stringify({id:n,method,params}));});
   const ev=async expression=>(await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true})).result.value;
+  captureFailure=async()=>{
+    const dir=resolve('artifacts/farm-review');await mkdir(dir,{recursive:true});
+    const shot=await send('Page.captureScreenshot',{format:'png',fromSurface:true});
+    await writeFile(join(dir,'journey-failure.png'),Buffer.from(shot.data,'base64'));
+    console.error('Journey UI:',JSON.stringify(await ev("({dialog:document.querySelector('dialog[open]')?.innerText?.slice(0,1200)??null,buttons:[...document.querySelectorAll('button')].filter(b=>b.getClientRects().length&&!b.disabled).map(b=>b.innerText.trim()).filter(Boolean).slice(-30)})")));
+  };
+
   await send('Page.enable');await send('Runtime.enable');
   await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await send('Page.navigate',{url});
@@ -317,4 +324,4 @@ try {
     openPlots,workshopLevel:career.buildings.find(b=>b.kind==='workshop')?.level,
     productsSold:career.product_batches_sold,deployedRovers:career.fleet_ids.length,roverEnergyConsumed,
     roverEnergyRemaining:energyAfter,actions:actionLog.length,actionLog},null,2));
-} finally {socket?.close();if(browser.pid && process.platform!=='win32')try{process.kill(-browser.pid,'SIGKILL');}catch{}browser.kill();server.close();await delay(250);await rm(profile,{recursive:true,force:true}).catch(()=>{});}
+} catch(error) {try{await captureFailure?.();}catch{} throw error;} finally {socket?.close();if(browser.pid && process.platform!=='win32')try{process.kill(-browser.pid,'SIGKILL');}catch{}browser.kill();server.close();await delay(250);await rm(profile,{recursive:true,force:true}).catch(()=>{});}
