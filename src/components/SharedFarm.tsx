@@ -1562,7 +1562,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button type="button" className={primary+' !px-2 text-sm'} disabled={save.conflict || !save.available}
             title={ft(careerGoal.detail)} onClick={openCareerGoal}>{ft(careerGoalLabel)} →</button>
         </section>}
-      {finishedBuilding && <section aria-label={ft('Building ready')} data-farm-panel="ready" className="fixed inset-x-2 z-[19] mx-auto flex max-h-[35dvh] max-w-[900px] flex-wrap items-center gap-2 overflow-y-auto rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829] shadow-lg sm:inset-x-4" style={{bottom:'calc(var(--farm-dock-height, 64px) + 4px)'}}>
+      {finishedBuilding && <section aria-label={ft('Building ready')} data-farm-panel="ready" className="fixed inset-x-2 z-[19] mx-auto grid max-h-[40dvh] max-w-[900px] grid-cols-[3.5rem_minmax(0,1fr)] items-center gap-2 overflow-y-auto rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829] shadow-lg sm:inset-x-4 sm:flex" style={{bottom:'calc(var(--farm-dock-height, 64px) + 4px)'}}>
         <svg viewBox="-45 -52 90 82" className="h-16 w-16 shrink-0 rounded-lg bg-[#c2d6a3]" aria-hidden="true">
           <BuildingArt kind={finishedBuilding.kind} paint={finishedBuilding.paint} modules={finishedBuilding.modules} level={finishedBuilding.level}/>
         </svg>
@@ -1572,7 +1572,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <p className="font-black">{finishedBuilding.name || ft(BUILDINGS[finishedBuilding.kind].name)}</p>
           <p className="text-sm">{ft(BUILD_EFFECTS[finishedBuilding.kind][finishedBuilding.level-1])}</p>
         </div>
-        <button type="button" className={primary} onClick={()=>{
+        <button type="button" className={primary+' col-span-2 sm:ml-auto'} onClick={()=>{
           if(!act({type:'collectBuilding',slot:finishedBuilding.slot})) return;
           const workshop=finishedBuilding.kind==='workshop';
           setBuildingSlot(workshop?null:finishedBuilding.slot);setBuildPoint(null);setSheet(workshop?'blends':null);
