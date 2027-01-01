@@ -24,10 +24,10 @@
         "width": 390,
         "height": 844
       },
-      "resources": 1287147,
+      "resources": 1289174,
       "resourceCount": 27,
-      "jsHeapUsed": 7093949,
-      "jsHeapTotal": 9536809,
+      "jsHeapUsed": 7113803,
+      "jsHeapTotal": 9277463,
       "frameSamples": 60,
       "averageFps": 60,
       "p95FrameMs": 16.8,

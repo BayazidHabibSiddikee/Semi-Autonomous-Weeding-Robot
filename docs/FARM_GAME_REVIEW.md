@@ -1,19 +1,20 @@
 # Farm game review
 
-The playable web farm was checked at commit `4bf6e700858868ea337dbea16c30426be23424e0` on [GitHub Actions](https://github.com/BayazidHabibSiddikee/Semi-Autonomous-Weeding-Robot/actions/runs/53141710749). The separate [Godot checks](https://github.com/BayazidHabibSiddikee/Semi-Autonomous-Weeding-Robot/actions/runs/53141600700) passed at `53054931`; the subsequent change only affects the web manifest and browser workflow.
+The playable web farm at `0347f482935273238542a641ca0216ce9d542449` passed the [hosted build and browser checks](https://github.com/BayazidHabibSiddikee/Semi-Autonomous-Weeding-Robot/actions/runs/53176359012). The full production build includes the TypeScript and WebAssembly builds. The regression suite passed 168 tests in 41 files. The separate [Godot checks and web pack export](https://github.com/BayazidHabibSiddikee/Semi-Autonomous-Weeding-Robot/actions/runs/53141600700) passed before these UI-only changes.
 
-## Evidence
+## Screenshots and results
 
 - [Desktop farm](../artifacts/farm-review/desktop-farm.png)
 - [Portrait farm](../artifacts/farm-review/mobile-portrait-farm.png) and [landscape farm](../artifacts/farm-review/mobile-landscape-farm.png)
+- [Ready building and collection control](../artifacts/farm-review/building-ready.png)
 - [Fresh journey in portrait](../artifacts/farm-review/fresh-journey-mobile-portrait.png) and [landscape](../artifacts/farm-review/fresh-journey-mobile-landscape.png)
 - [Tool design](../artifacts/farm-review/tool-design.png) and [tool market](../artifacts/farm-review/tool-market.png)
 - [Browser measurements](../artifacts/farm-review/metrics.json) and [journey results](../artifacts/farm-review/fresh-journey-metrics.json)
 
-The automated Chromium journey used touch events to reach level 3, drag a workshop into position, collect it after reloading, sell a custom product, build and deploy a rover, and water two plots. It also checked rover fuel and battery use, tool production and sale, and save persistence. Separate checks cover regional economy and recovery. The web build, type check, Godot career checks and Godot web pack export passed.
+The automated Chromium touch journey reached level 3, expanded land, dragged a workshop into place, reloaded and collected it, sold a custom product, built and deployed a rover, and watered two plots. It checked fuel and battery consumption, tool production and sale, and save persistence. The collection control was verified visible without scrolling. The journey ended with 12 crop sales, 105 coins and two open plots before the tool sale.
 
 ## Measurements and limits
 
-The hosted Chromium portrait journey at 390 × 844 recorded 60 FPS over 60 frames, 16.8 ms p95 frame time, about 7.1 MB of used JS heap and 1.29 MB of encoded resources after the journey. Portrait and 844 × 390 landscape had no horizontal overflow. The separate desktop capture used 1440 × 1000. Touch panning sampled about 60 FPS on the hosted runner.
+The hosted portrait journey at 390 × 844 sampled 60 FPS over 60 frames, 16.8 ms p95 frame time, about 7.1 MB used JavaScript heap and 1.29 MB encoded resources after the journey. Desktop at 1440 × 1000 and landscape at 844 × 390 also rendered without horizontal overflow. Touch panning sampled about 60 FPS in both mobile layouts.
 
-These are desktop Chromium emulation measurements, not measurements on an Android device. The reported Chromium process-group RSS is a sum across processes and can double-count shared memory; it is not the game's RAM use. Actual device memory, thermal behavior, and slow connections still need device testing. The browser journey exercises the lightweight farm; the Godot checks cover headless flows, web pack export and hosted display captures, not an interactive Android browser session. Simulated rover behavior is gameplay simulation, not validation of real hardware.
+These are desktop Chromium emulation measurements. The process-group RSS sums Chromium processes and may double-count shared pages; it is not the game's RAM usage. Physical phone memory, thermal behavior, slow connections and unaided human play still need device testing. The interactive browser journey covers the lightweight farm, not the optional Godot 3D runtime. Rover behavior is a gameplay simulation and does not validate real hardware.
