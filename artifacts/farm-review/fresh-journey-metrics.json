@@ -1,0 +1,21 @@
+{
+  "result": "passed",
+  "level": 3,
+  "sales": 11,
+  "coins": 96,
+  "openPlots": 2,
+  "workshopLevel": 1,
+  "productsSold": 1,
+  "deployedRovers": 1,
+  "actions": 32,
+  "browserMetrics": {
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "resources": 1376473,
+    "resourceCount": 26,
+    "jsHeapUsed": 7452298,
+    "jsHeapTotal": 9278126
+  }
+}

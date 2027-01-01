@@ -20,7 +20,7 @@ export function roverSignature(parts:RoverPart[],mode:Controller,blocks:Block[])
 }
 // Same mass and traction model as the 3D farm. This is a 1D estimate, not a physics certification.
 export function roverProfile(parts:RoverPart[],mode:Controller) {
-  const masses={frame:[12,20],drive:[4,7],sensor:[1,2],tool:[2,3]};
+  const masses={frame:[12,20],drive:[4,7],sensor:[1,2],tool:[2,3,3]};
   let mass=0,frame=0,capacity=0,wheels=0,torque=0,grip=0,rolling=0;
   for(const p of parts.filter(isRoverPart)) {
     const m=masses[p.category][p.choice]; mass+=m;

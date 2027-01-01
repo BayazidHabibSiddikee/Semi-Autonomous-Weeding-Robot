@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 
@@ -66,6 +66,75 @@ try {
   if(!final || final.rank_floor<3)throw Error(`Fresh farm stopped before level 3: ${JSON.stringify(final&&{rank_floor:final.rank_floor,sales:final.sales,coins:final.coins})}`);
   const openPlots=(final.plots??[]).filter(plot=>plot!=='locked').length;
   if(!actionLog.some(action=>action.startsWith('Expand')))throw Error('Fresh farm did not expand its field.');
-  console.log(JSON.stringify({result:'passed',level:final.rank_floor,sales:final.sales,coins:final.coins,
-    openPlots,actions:actionLog.length,actionLog},null,2));
+  const build=await tapPrefix('Build');
+  const placed=await tapPrefix('Build here');
+  if(!build||!placed)throw Error('The level 3 workshop placement preview was not available.');
+  let career=await getCareer();
+  if(!(career.buildings??[]).some(b=>b.kind==='workshop'&&b.level===0))throw Error('Workshop construction did not start.');
+  for(let i=0;i<760;i++) {await delay(100);career=await getCareer();if((career.buildings??[]).some(b=>b.kind==='workshop'&&b.level>0))break;}
+  if(!(career.buildings??[]).some(b=>b.kind==='workshop'&&b.level>0))throw Error('Workshop did not complete in 76 seconds.');
+  await tapPrefix('Close',true);await tapPrefix('Farm');await delay(250);
+  for(let turn=0;turn<20&&Number(career.crates??0)<2;turn++) {
+    const plots=career.plots??[];
+    const action=plots.includes('ripe')?await tapPrefix('Harvest'):
+      plots.includes('planted')?await tapPrefix('Water '):
+      plots.includes('watered')?await tapPrefix('Advance day'):await tapPrefix('Plant ');
+    if(!action)throw Error(`Could not gather ingredients: ${JSON.stringify({crates:career.crates,plots})}`);
+    actionLog.push(action);await delay(200);career=await getCareer();
+  }
+  if(Number(career.crates??0)<2)throw Error('The workshop could not gather two product ingredients.');
+  const designProduct=await tapPrefix('Design product');
+  if(!designProduct)throw Error('Farm did not offer its first product design action.');
+  const productInput=await ev("(()=>{const i=[...document.querySelectorAll('input')].find(x=>x.closest('label')?.innerText.includes('Product name'));if(!i)return false;i.focus();i.select();return true})()");
+  if(!productInput)throw Error('Product name field was missing from the starter design editor.');
+  await send('Input.insertText',{text:'Sunrise Blend'});
+  if(await ev("[...document.querySelectorAll('input')].find(x=>x.closest('label')?.innerText.includes('Product name'))?.value")!=='Sunrise Blend')
+    throw Error('Product name could not be edited in the quick-start editor.');
+  const production=await tapPrefix('Start production',true);
+  if(!production)throw Error(`First product could not be queued: ${JSON.stringify(await ev("[...document.querySelectorAll('button')].filter(b=>!b.disabled).map(b=>b.innerText.trim().replace(/\\s+/g,' ')).slice(0,25)"))}`);
+  for(let i=0;i<1000;i++) {await delay(100);career=await getCareer();if((career.blend_jobs??[]).some(j=>j.ready_at<=Date.now()/1000))break;}
+  if(!(career.blend_jobs??[]).some(j=>j.ready_at<=Date.now()/1000))throw Error(`First product production did not complete: ${JSON.stringify({jobs:career.blend_jobs,now:Date.now()/1000})}`);
+  const soldProduct=await tapPrefix('Collect and sell');
+  career=await getCareer();
+  if(!soldProduct||Number(career.product_batches_sold??0)<1||career.blend_name!=='Sunrise Blend')
+    throw Error(`Custom product sale or name did not persist: ${JSON.stringify({soldProduct,blend_name:career.blend_name,product_batches_sold:career.product_batches_sold})}`);
+  await tapPrefix('Close',true);await tapPrefix('Create');
+  const rover=await tapPrefix('Design a rover');
+  const roverJob=await tapPrefix('Water crops');
+  const roverBuild=await tapPrefix('Build & program');
+  if(!rover||!roverJob||!roverBuild)throw Error(`The editable starter rover was not buildable: ${JSON.stringify({rover,roverJob,roverBuild,coins:career.coins,buttons:await ev("[...document.querySelectorAll('button')].filter(b=>!b.disabled).map(b=>b.innerText.trim().replace(/\\s+/g,' ')).slice(-25)")})}`);
+  const check=await tapPrefix('Check & deploy',true);
+  if(!check)throw Error('The starter rover functional check could not be run.');
+  let roverCareer=await getCareer();
+  for(let i=0;i<100;i++) {await delay(100);roverCareer=await getCareer();if((roverCareer.designs??[]).some(d=>d.verification_method==='bench'))break;}
+  if(!(roverCareer.designs??[]).some(d=>d.verification_method==='bench'))
+    throw Error(`Rover functional check did not pass: ${await ev("document.querySelector('dialog[open]')?.innerText")}`);
+  if(!(roverCareer.fleet_ids??[]).length)await tapPrefix('Deploy to farm',true);
+  career=await getCareer();
+  if(!(career.fleet_ids??[]).length)throw Error(`Rover was not deployed: ${JSON.stringify({design:career.designs?.[0],buttons:await ev("[...document.querySelectorAll('button')].filter(b=>!b.disabled).map(b=>b.innerText.trim().replace(/\\s+/g,' ')).slice(-20)")})}`);
+  await delay(200);
+  const evidenceDir=resolve('artifacts/farm-review');await mkdir(evidenceDir,{recursive:true});
+  async function saveShot(name) {
+    const shot=await send('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false});
+    await writeFile(join(evidenceDir,name),Buffer.from(shot.data,'base64'));
+  }
+  await saveShot('fresh-journey-mobile-portrait.png');
+  const browserMetrics=await ev("(()=>{const p=performance;return {viewport:{width:innerWidth,height:innerHeight},resources:p.getEntriesByType('resource').reduce((a,e)=>a+(e.encodedBodySize||0),0),resourceCount:p.getEntriesByType('resource').length,jsHeapUsed:p.memory?.usedJSHeapSize??null,jsHeapTotal:p.memory?.totalJSHeapSize??null}})()");
+  await send('Emulation.setDeviceMetricsOverride',{width:844,height:390,deviceScaleFactor:1,mobile:true});await delay(250);
+  await saveShot('fresh-journey-mobile-landscape.png');
+  const evidence={result:'passed',level:career.rank_floor,sales:career.sales,coins:career.coins,openPlots,
+    workshopLevel:career.buildings.find(b=>b.kind==='workshop')?.level,productsSold:career.product_batches_sold,
+    deployedRovers:career.fleet_ids.length,actions:actionLog.length,browserMetrics};
+  await writeFile(join(evidenceDir,'fresh-journey-metrics.json'),JSON.stringify(evidence,null,2)+'\n');
+  await send('Page.reload');
+  for(let i=0;i<120;i++){if(await ev("!!document.querySelector(\"nav[aria-label='Farm actions']\")"))break;await delay(100);}
+  const reloaded=await getCareer();
+  if(reloaded.rank_floor!==career.rank_floor||reloaded.sales!==career.sales||reloaded.coins!==career.coins||
+    reloaded.product_batches_sold!==career.product_batches_sold||reloaded.blend_name!=='Sunrise Blend'||
+    reloaded.fleet_ids.length!==career.fleet_ids.length)
+    throw Error(`Farm save changed after reload: ${JSON.stringify({before:evidence,after:{level:reloaded.rank_floor,sales:reloaded.sales,
+      coins:reloaded.coins,productsSold:reloaded.product_batches_sold,blend_name:reloaded.blend_name,rovers:reloaded.fleet_ids.length}})}`);
+  console.log(JSON.stringify({result:'passed',level:career.rank_floor,sales:career.sales,coins:career.coins,
+    openPlots,workshopLevel:career.buildings.find(b=>b.kind==='workshop')?.level,
+    productsSold:career.product_batches_sold,deployedRovers:career.fleet_ids.length,actions:actionLog.length,actionLog},null,2));
 } finally {socket?.close();browser.kill();server.close();await delay(250);await rm(profile,{recursive:true,force:true}).catch(()=>{});}
