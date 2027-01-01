@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 
@@ -25,6 +25,24 @@ const profile = await mkdtemp(join(homedir(), '.agrifarma-review-'));
 const browser = spawn(process.env.CHROMIUM_PATH ?? 'chromium', ['--headless','--no-sandbox','--disable-dev-shm-usage',
   '--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'], { stdio:'ignore', detached:process.platform!=='win32' });
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+// Linux process group RSS includes Chromium's renderer and GPU processes.
+// Shared pages can be counted more than once; this is an upper-bound indicator.
+async function browserRssBytes() {
+  if(process.platform!=='linux' || !browser.pid) return null;
+  try {
+    const entries=await readdir('/proc');
+    const sizes=await Promise.all(entries.filter(p=>/^\d+$/.test(p)).map(async pid=>{
+      try {
+        const stat=await readFile('/proc/'+pid+'/stat','utf8');
+        const fields=stat.slice(stat.lastIndexOf(')')+2).split(' ');
+        if(Number(fields[2])!==browser.pid) return 0;
+        const status=await readFile('/proc/'+pid+'/status','utf8');
+        return Number(status.match(/^VmRSS:\s+(\d+) kB/m)?.[1]??0)*1024;
+      } catch {return 0;}
+    }));
+    return sizes.reduce((a,b)=>a+b,0)||null;
+  } catch {return null;}
+}
 let socket;
 try {
   let port;
@@ -56,6 +74,7 @@ try {
     }
     await delay(2200);
     const baseline=await evaluate(`(()=>{const n=performance.getEntriesByType('navigation')[0];return {title:document.title,viewport:[innerWidth,innerHeight],scrollWidth:document.documentElement.scrollWidth,layoutOverflow:document.documentElement.scrollWidth>innerWidth,loadMs:Math.round(n?.loadEventEnd||0),domContentLoadedMs:Math.round(n?.domContentLoadedEventEnd||0),transferBytes:performance.getEntriesByType('resource').reduce((s,r)=>s+(r.transferSize||0),0),heapBytes:performance.memory?.usedJSHeapSize??null,longTasks:window.__farmLongTasks??[],buttons:[...document.querySelectorAll(\"nav[aria-label='Farm actions'] button\")].map(b=>b.innerText.trim())}})()`);
+    baseline.chromiumProcessGroupRssBytes=await browserRssBytes();
     if(baseline.layoutOverflow) throw Error(device.name+' horizontal overflow');
     reports.push({device:device.name,...baseline});
     await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true}).then(r=>writeFile(join(output,`${device.name}-farm.png`),Buffer.from(r.data,'base64')));

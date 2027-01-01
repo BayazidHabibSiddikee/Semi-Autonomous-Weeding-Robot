@@ -67,8 +67,40 @@ try {
   const openPlots=(final.plots??[]).filter(plot=>plot!=='locked').length;
   if(!actionLog.some(action=>action.startsWith('Expand')))throw Error('Fresh farm did not expand its field.');
   const build=await tapPrefix('Build');
-  const placed=await tapPrefix('Build here');
-  if(!build||!placed)throw Error('The level 3 workshop placement preview was not available.');
+  async function tapSummary(text) {
+    const point=await ev(`(()=>{const s=[...document.querySelectorAll('summary')].find(x=>x.innerText.trim().startsWith(${JSON.stringify(text)}));if(!s)return null;s.scrollIntoView({block:'center'});const r=s.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+    if(!point)return false;
+    await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...point,id:1}]});
+    await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await delay(200);return true;
+  }
+  const customize=await tapSummary('Customize');
+  const preview=await tapPrefix('Name, move or customize');
+  if(!build||!customize||!preview)throw Error('The level 3 workshop placement preview was not available.');
+  await tapPrefix('Options');
+  const previewPosition=()=>ev(`(()=>{const g=document.querySelector('[data-placement-preview]');return g?.getAttribute('data-position')??null})()`);
+  const beforeSpot=await previewPosition();
+  if(!await tapPrefix('Next spot'))throw Error('Alternate construction spot was unavailable.');
+  const nextSpot=await previewPosition();
+  if(!beforeSpot||beforeSpot===nextSpot)throw Error('Next spot did not change the preview.');
+  const dragPoints=await ev(`(()=>{const map=document.querySelector('svg[aria-label="Farm map"]');
+    map.scrollIntoView({block:'center'});const g=map.querySelector('[data-placement-preview] > g');
+    const m=map.getScreenCTM(), t=g.transform.baseVal.consolidate().matrix;
+    const [x,z]=${JSON.stringify(beforeSpot)}.split(',').map(Number);
+    const rawX=240+(x+4.5)*32-(z+6.25)*8, rawY=117+(z+6.25)*11;
+    const compact=map.dataset.compact==='true';
+    const target=new DOMPoint(compact?160+(rawX-200)*.73:rawX,compact?rawY+5:rawY).matrixTransform(m);
+    const start=new DOMPoint(t.e,t.f).matrixTransform(m);
+    return {start:{x:start.x,y:start.y},end:{x:target.x,y:target.y}};
+  })()`);
+  await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...dragPoints.start,id:1}]});
+  for(let i=1;i<=12;i++)await send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{
+    x:dragPoints.start.x+(dragPoints.end.x-dragPoints.start.x)*i/12,
+    y:dragPoints.start.y+(dragPoints.end.y-dragPoints.start.y)*i/12,id:1}]});
+  await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await delay(200);
+  const draggedSpot=await previewPosition();
+  if(!draggedSpot||draggedSpot===nextSpot)throw Error('Touch drag did not move the workshop preview.');
+  const placed=await ev(`(()=>{const b=document.querySelector('[data-placement-confirm]');if(!b||b.disabled)return false;b.scrollIntoView({block:'center'});b.click();return true})()`);
+  if(!placed)throw Error('Workshop placement could not be confirmed.');
   let career=await getCareer();
   if(!(career.buildings??[]).some(b=>b.kind==='workshop'&&b.level===0))throw Error('Workshop construction did not start.');
   for(let i=0;i<760;i++) {await delay(100);career=await getCareer();if((career.buildings??[]).some(b=>b.kind==='workshop'&&b.level>0))break;}
@@ -136,7 +168,7 @@ try {
   await send('Emulation.setDeviceMetricsOverride',{width:844,height:390,deviceScaleFactor:1,mobile:true});await delay(250);
   const landscapeMetrics=await ev("(()=>({viewport:{width:innerWidth,height:innerHeight},horizontalOverflow:document.documentElement.scrollWidth>innerWidth}))()");
   await saveShot('fresh-journey-mobile-landscape.png');
-  const evidence={result:'passed',level:career.rank_floor,sales:career.sales,coins:career.coins,openPlots,
+  const evidence={result:'passed',constructionDrag:{beforeSpot,nextSpot,draggedSpot},level:career.rank_floor,sales:career.sales,coins:career.coins,openPlots,
     workshopLevel:career.buildings.find(b=>b.kind==='workshop')?.level,productsSold:career.product_batches_sold,
     customProductName:career.blend_name,deployedRovers:career.fleet_ids.length,roverWateredPlots:career.plots.filter(p=>p==='watered').length,
     roverFuelConsumed,roverEnergyConsumed,roverEnergyRemaining:energyAfter,actions:actionLog.length,
