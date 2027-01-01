@@ -42,7 +42,7 @@
   main:has(.farm-screen) section[aria-label="Build on selected spot"],
   main:has(.farm-screen) section[aria-label="Place building on farm"],
   main:has(.farm-screen) section[aria-label="Select farm plots"] {
-    position: fixed; left: auto; right: 8px; top: 45px; bottom: calc(var(--farm-dock-height, 52px) + 8px);
+    position: fixed; left: auto; right: 8px; top: 70px; bottom: calc(var(--farm-dock-height, 52px) + 8px);
     bottom: calc(var(--farm-dock-height, 52px) + 8px);
     width: min(29vw, 330px); max-width: none; max-height: none;
     overflow-y: auto; align-content: start;
@@ -50,7 +50,7 @@
   main:has(.farm-screen):has(section[aria-label="Building ready"]) section[aria-label="Current farm action"],
   main:has(.farm-screen):has(section[aria-label="Selected building"]) section[aria-label="Current farm action"] { display: none; }
   main:has(.farm-screen) section[aria-label="Current farm action"] {
-    left: auto !important; right: 8px; top: 45px; bottom: calc(var(--farm-dock-height, 52px) + 8px);
+    left: auto !important; right: 8px; top: 70px; bottom: calc(var(--farm-dock-height, 52px) + 8px);
     width: min(29vw, 330px); max-width: none; max-height: none; padding: 10px;
   }
   main:has(.farm-screen) section[aria-label="Current farm action"] > div:first-of-type { align-items: stretch; flex-direction: column; }
