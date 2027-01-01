@@ -264,7 +264,7 @@ try {
   await advance();await advance();
   let chain=await getCareer();
   if(chain.buildings.find(b=>b.kind==='workshop')?.level!==2) throw Error('Workshop upgrade did not finish.');
-  await requireTap('Make products');await requireTap('Close',true);await requireTap('Farm');
+  await requireTap('Collect & make products');await requireTap('Close',true);await requireTap('Farm');
   for(let n=0;n<8;n++) {
     chain=await getCareer();if(chain.crop_stock?.['0']>0)break;
     if(chain.plots.includes('ripe')) await requireTap('Harvest');else await advance();
