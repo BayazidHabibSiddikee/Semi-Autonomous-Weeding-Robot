@@ -2254,6 +2254,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         else openStudio();
       }}/></div>}
       <dialog ref={dialog} onClose={()=>{
+        // A previous close event can arrive after another workspace opened.
+        if(dialog.current?.open) return;
         // Closing the dialog after selecting a building must retain that selection.
         if(sheet) {setSheet(null);setBuildingSlot(null);}
         setBuildPoint(null);setEditDraft(null);
