@@ -23,7 +23,8 @@
   }
 }
 
-main:has(.farm-screen):has(section[data-farm-panel="ready"]) section[data-farm-panel="action"] { display: none; }
+main:has(.farm-screen):has(section[data-farm-panel="ready"]) section[data-farm-panel="action"],
+main:has(.farm-screen):has(section[data-farm-panel="ready"]) section[data-farm-panel="selected"] { display: none; }
 
 /* Give the farm map the broad side of a phone held in landscape. */
 @media (orientation: landscape) and (max-height: 540px) {
