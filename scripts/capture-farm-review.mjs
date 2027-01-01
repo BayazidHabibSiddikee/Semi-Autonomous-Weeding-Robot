@@ -168,6 +168,17 @@ try {
       })()`);
       if(pan.distinctViews<5 || !pan.frames)throw Error('Touch pan failed '+JSON.stringify(pan));
       reports.at(-1).touchPan=pan;
+      if(device.name==='mobile-portrait') {
+        const before=await evaluate("document.querySelector('svg[aria-label=\"Farm map\"]').viewBox.baseVal.width");
+        const pinch=(type,spread)=>send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[
+          {x:origin.x-spread,y:origin.y,id:1},{x:origin.x+spread,y:origin.y,id:2}]});
+        await pinch('touchStart',24);
+        for(let i=1;i<=8;i++) await pinch('touchMove',24+i*3);
+        await pinch('touchEnd',48);await delay(150);
+        const after=await evaluate("document.querySelector('svg[aria-label=\"Farm map\"]').viewBox.baseVal.width");
+        if(!(after<before)) throw Error(`Two-finger zoom did not enlarge the farm: ${before} → ${after}`);
+        reports.at(-1).touchPinch={beforeWidth:before,afterWidth:after};
+      }
     }
   }
   await writeFile(join(output,'metrics.json'),JSON.stringify({reports,cropReloadPassed,offlinePlayPassed,actions:['Build','Create','Market','Goals']},null,2)+'\n');

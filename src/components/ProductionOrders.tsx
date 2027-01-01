@@ -31,8 +31,8 @@ export default function ProductionOrders({career,disabled,onAction}:{
           {buyer && job.count>1 && <p className="text-xs">{ft('Remaining batches go to storage.')}</p>}
           <button className={'min-h-11 rounded-xl px-3 font-bold '+(buyer?'bg-[#f5f0dc]':'bg-[#edc45e]')} disabled={disabled}
             onClick={()=>onAction({type:'blendCollect',index,sellNow:true})}>{ft('Collect and sell')} · +{payout} {ft('coins')}</button>
-          {!buyer && <button className="min-h-11 rounded-xl bg-[#f5f0dc] px-3 font-bold" disabled={disabled || (career.blend_lots?.length??0)+job.count>12}
-            onClick={()=>onAction({type:'blendCollect',index})}>{ft('Collect to storage')}</button>}
+          <button className="min-h-11 rounded-xl bg-[#f5f0dc] px-3 font-bold" disabled={disabled || (career.blend_lots?.length??0)+job.count>12}
+            onClick={()=>onAction({type:'blendCollect',index})}>{ft('Collect to storage')}</button>
         </div>}
       </article>;
     })}

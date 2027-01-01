@@ -94,7 +94,8 @@ function Interactive({x,y,label,description,onClick,onFocus,onHold,pressed,child
     onPointerMove={onHold?e=>{const h=hold.current;if(h && Math.hypot(e.clientX-h.x,e.clientY-h.y)>8) cancelHold();}:undefined}
     onPointerUp={cancelHold} onPointerCancel={cancelHold} onPointerLeave={cancelHold}
     onContextMenu={onHold?e=>e.preventDefault():undefined}
-    onClick={onClick} onFocus={onFocus} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onClick();}}}
+    onClick={onClick} onFocus={e=>{if(e.currentTarget.matches(':focus-visible')) onFocus?.();}}
+    onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onClick();}}}
     style={{cursor:'pointer'}}>{children}</g>;
 }
 function PlotActionMark({work,label,cost,onAction,disabled}:{work:FarmWork;label:string;cost?:number;onAction:()=>void;disabled:boolean}) {
@@ -885,7 +886,7 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
     })}
     </svg>
     {!placing && !brush && <button type="button" aria-label={ft('Weather forecast')} aria-expanded={forecastOpen} aria-controls="farm-forecast" onClick={()=>setForecastOpen(v=>!v)}
-      className="absolute left-2 top-2 flex min-h-9 items-center gap-1 rounded-xl bg-[#243c30]/95 px-2 py-1 text-xs font-bold text-[#fff1c6]">
+      className="absolute left-2 top-2 flex min-h-11 items-center gap-1 rounded-xl bg-[#243c30]/95 px-2 py-1 text-xs font-bold text-[#fff1c6]">
       <span aria-hidden="true">{conditions===1?'☂':conditions===2?'☀':'☼'}</span>
       {ft(conditions===1?'Rain':conditions===2?'Hot and dry':'Clear weather')} ▾
     </button>}
@@ -910,14 +911,14 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
       </section>;
     })()}
     <div className="absolute right-2 top-2 flex items-center rounded-xl bg-[#243c30] p-0.5 text-[#fff1c6] shadow-md" aria-label="Farm view controls">
-      <button className="min-h-9 min-w-9 rounded-lg font-black disabled:opacity-40" aria-label="Zoom out" disabled={zoom<=1} onClick={()=>zoomBy(1/1.4)}>−</button>
-      <button className="min-h-9 min-w-10 rounded-lg" aria-label={ft('Show whole farm')} title={ft('Show whole farm')}
+      <button className="min-h-11 min-w-11 rounded-lg font-black disabled:opacity-40" aria-label="Zoom out" disabled={zoom<=1} onClick={()=>zoomBy(1/1.4)}>−</button>
+      <button className="min-h-11 min-w-11 rounded-lg" aria-label={ft('Show whole farm')} title={ft('Show whole farm')}
         onClick={()=>setCamera(homeCamera(width,height))}>
         <svg viewBox="0 0 24 24" className="mx-auto h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
           <path d="M9 4H4v5 M15 4h5v5 M4 15v5h5 M20 15v5h-5"/>
         </svg>
       </button>
-      <button className="min-h-9 min-w-9 rounded-lg font-black disabled:opacity-40" aria-label="Zoom in" disabled={zoom>=2.5} onClick={()=>zoomBy(1.4)}>+</button>
+      <button className="min-h-11 min-w-11 rounded-lg font-black disabled:opacity-40" aria-label="Zoom in" disabled={zoom>=2.5} onClick={()=>zoomBy(1.4)}>+</button>
     </div>
     {placing && <button type="button"
       className={'absolute left-2 top-2 min-h-9 rounded-xl px-3 text-xs font-bold shadow-md '+

@@ -243,6 +243,71 @@ try {
   if(!payout||sold.tool_order||sold.tools_sold!==1||sold.coins!==started.coins+payout||sold.tool_design?.name!==order.design.name)
     throw Error('Tool sale failed '+JSON.stringify({sale,coins:sold.coins}));
   evidence.tool={...order.design,cost:24,payout,coinsAfterSale:sold.coins,orderAndSaleReloaded:true};
+  // Continue the same farm into a second production stage through the UI.
+  async function tapAria(label,selector='[aria-label]') {
+    const point=await ev(`(()=>{const e=[...document.querySelectorAll(${JSON.stringify(selector)})].find(x=>x.getAttribute('aria-label')?.startsWith(${JSON.stringify(label)}) && !x.disabled);
+      if(!e)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+    if(!point) throw Error('Missing control: '+label);
+    await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...point,id:1}]});
+    await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await delay(200);
+  }
+  async function requireTap(label,dialog=false) {
+    if(!await tapPrefix(label,dialog)) throw Error('Missing career control: '+label);
+  }
+  async function advance() {
+    await tapAria('Menu','header [aria-label]');await requireTap('Farm office',true);
+    await requireTap('Advance day',true);await requireTap('Close',true);
+  }
+  await requireTap('Farm');
+  await tapAria('Produce workshop','svg g[role="button"][aria-label]');
+  await requireTap('Preview upgrade');await requireTap('Start upgrade');
+  await advance();await advance();
+  let chain=await getCareer();
+  if(chain.buildings.find(b=>b.kind==='workshop')?.level!==2) throw Error('Workshop upgrade did not finish.');
+  await requireTap('Collect & make products');await requireTap('Close',true);await requireTap('Farm');
+  for(let n=0;n<8;n++) {
+    chain=await getCareer();if(chain.crop_stock?.['0']>0)break;
+    if(chain.plots.includes('ripe')) await requireTap('Harvest');else await advance();
+  }
+  if(!chain.crop_stock?.['0']) throw Error('No tomato stock for the refining chain.');
+  await requireTap('Seeds');
+  if(await ev("!![...document.querySelectorAll('dialog[open] button')].find(b=>b.innerText.trim()==='Whole farm')")) await requireTap('Whole farm',true);
+  await requireTap('Beans',true);
+  for(let n=0;n<16;n++) {
+    chain=await getCareer();if(chain.crop_stock?.['1']>0)break;
+    if(chain.plots.includes('ripe')) await requireTap('Harvest');
+    else if(chain.plots.includes('planted')) await requireTap('Water ');
+    else if(chain.plots.includes('watered')) await advance();
+    else await requireTap('Plant ');
+  }
+  if(!chain.crop_stock?.['1']) throw Error('No bean stock for the refining chain.');
+  await requireTap('Create');await requireTap('Make products',true);
+  await requireTap('Processing and batch options',true);await requireTap('Fresh blend',true);
+  await requireTap('Customize ingredients',true);
+  for(const crop of ['Tomato','Beans','Rice']) for(let n=0;n<3;n++) {
+    const enabled=await ev(`!![...document.querySelectorAll('dialog[open] [aria-label]')].find(b=>b.getAttribute('aria-label')===${JSON.stringify('Remove '+crop)} && !b.disabled)`);
+    if(!enabled)break;await tapAria('Remove '+crop,'dialog[open] [aria-label]');
+  }
+  await tapAria('Add Tomato','dialog[open] [aria-label]');await tapAria('Add Beans','dialog[open] [aria-label]');
+  await requireTap('Start production',true);await requireTap('Close',true);await advance();
+  await requireTap('Market');await requireTap('Products',true);await requireTap('Collect to storage',true);
+  chain=await getCareer();const freshLot=chain.blend_lots?.find(l=>!l.refined && l.process==='fresh');
+  if(!freshLot) throw Error('Fresh batch was not stored.');
+  await ev("[...document.querySelectorAll('dialog[open] button')].find(b=>b.innerText.startsWith('Refine batch'))?.scrollIntoView({block:'center'})");
+  await saveShot('refining-market.png');
+  await requireTap('Refine batch',true);
+  const queuedRefine=await getCareer();
+  if(!queuedRefine.blend_jobs?.some(j=>j.lot.refined)) throw Error('Refinement was not queued.');
+  await requireTap('Close',true);await advance();
+  await requireTap('Market');await requireTap('Products',true);await requireTap('Collect to storage',true);
+  const refined=await getCareer();const refinedLot=refined.blend_lots?.find(l=>l.refined);
+  if(!refinedLot) throw Error('Refined batch was not collected.');
+  await requireTap('Sell ·',true);
+  const chainSaved=await reloadFarm();
+  if(chainSaved.blend_lots?.some(l=>l.refined) || !chainSaved.career_milestones?.events?.refinedSale)
+    throw Error('Refined sale did not persist.');
+  evidence.refining={workshopLevel:2,originalGross:freshLot.gross,refinedGross:refinedLot.gross,
+    processingFee:refinedLot.fee-freshLot.fee,salePersisted:true};
   await writeFile(join(evidenceDir,'fresh-journey-metrics.json'),JSON.stringify(evidence,null,2)+'\n');
   console.log(JSON.stringify({result:'passed',tool:evidence.tool,level:career.rank_floor,sales:career.sales,coins:career.coins,
     openPlots,workshopLevel:career.buildings.find(b=>b.kind==='workshop')?.level,
