@@ -39,7 +39,7 @@ try {
   async function tapPrefix(prefix,insideMarket=false) {
     const isDock=['Farm','Build','Create','Market','Goals'].includes(prefix) && !insideMarket;
     const scopeExpression=insideMarket?"document.querySelector('dialog[open]')":isDock?`document.querySelector('nav[aria-label="Farm actions"]')`:"document";
-    const targetRect=await ev(`(()=>{const scope=${scopeExpression};if(!scope)return null;const b=[...scope.querySelectorAll('button')].find(x=>!x.disabled&&x.getClientRects().length&&!x.closest('details:not([open])')&&x.innerText.trim().replace(/\\s+/g,' ').startsWith(${JSON.stringify(prefix)}));if(!b)return null;b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2,text:b.innerText.trim().replace(/\\s+/g,' ')}})()`);
+    const targetRect=await ev(`(()=>{const scope=${scopeExpression};if(!scope)return null;const b=[...scope.querySelectorAll('button')].find(x=>!x.disabled&&x.getClientRects().length&&!x.closest('details:not([open])')&&(${isDock}?x.innerText.trim().split(/\\s+/).at(-1)===${JSON.stringify(prefix)}:x.innerText.trim().replace(/\\s+/g,' ').startsWith(${JSON.stringify(prefix)})));if(!b)return null;b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2,text:b.innerText.trim().replace(/\\s+/g,' ')}})()`);
     if(!targetRect)return false;
     await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:targetRect.x,y:targetRect.y,id:1}]});
     await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
