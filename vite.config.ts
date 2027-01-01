@@ -65,7 +65,11 @@ export default defineConfig({
             for (const dependency of chunk.imports ?? []) visit(dependency);
           };
           visit('index.html');
-          visit('src/components/SharedFarm.tsx');
+          // Rollup may emit the farm as a shared chunk when its workspaces are split.
+          const farm = Object.entries(manifest).find(([key, chunk]) =>
+            key === 'src/components/SharedFarm.tsx' || /(?:^|\/)SharedFarm-[^/]+\.js$/.test(chunk.file));
+          if (!farm) throw new Error('Missing playable farm chunk in web manifest');
+          visit(farm[0]);
           return { manifest: entries.filter(({ url }) => !url.startsWith('assets/') || files.has(url)) };
         }],
         navigateFallbackDenylist: [/^\/farm-game\//],
