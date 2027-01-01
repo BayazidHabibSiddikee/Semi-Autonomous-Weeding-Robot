@@ -152,9 +152,13 @@ try {
   if(!(roverCareer.fleet_ids??[]).length)await tapPrefix('Deploy to farm',true);
   career=await getCareer();
   if(!(career.fleet_ids??[]).length)throw Error(`Rover was not deployed: ${JSON.stringify({design:career.designs?.[0],buttons:await ev("[...document.querySelectorAll('button')].filter(b=>!b.disabled).map(b=>b.innerText.trim().replace(/\\s+/g,' ')).slice(-20)")})}`);
+  if(await ev("!!document.querySelector('dialog[open])") ) await tapPrefix('Close',true);
   await tapPrefix('Farm');
   const planted=await tapPrefix('Plant ');
-  if(!planted)throw Error('Could not plant a field for the deployed rover to tend.');
+  if(!planted)throw Error('Could not plant a field for the deployed rover to tend: '+JSON.stringify({
+    plots:career.plots,coins:career.coins,dialog:await ev("document.querySelector('dialog[open]')?.innerText??null"),
+    buttons:await ev("[...document.querySelectorAll('button')].filter(b=>!b.disabled&&b.getClientRects().length).map(b=>b.innerText.trim()).slice(-25)")}));
+
   career=await getCareer();
   const fuelBefore=career.coins, roverId=career.fleet_ids[0];
   const energyBefore=career.fleet_energy?.[String(roverId)]??100;
