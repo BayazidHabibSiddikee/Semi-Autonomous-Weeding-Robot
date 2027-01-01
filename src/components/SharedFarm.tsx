@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import barnArt from '../assets/farm-barn.webp';
 import treeArt from '../assets/flora-tree.webp';
 import shrubArt from '../assets/flora-shrub.webp';
@@ -12,9 +12,6 @@ import tilledSoil from '../assets/farm-tilled-soil.webp';
 import grassTexture from '../assets/farm-meadow-texture.webp';
 import gravelTexture from '../assets/farm-gravel-texture.webp';
 import { isRewardedHintAdConfigured, requestOneHintReward } from '../services/rewardedHintAdService';
-import RoverAssembler from './RoverAssembler';
-import RoverProgrammer from './RoverProgrammer';
-import RoverLibrary from './RoverLibrary';
 import BuildingArt from './BuildingArt';
 import BlendPreview from './BlendPreview';
 import ConstructionArt from './ConstructionArt';
@@ -28,15 +25,10 @@ import BuildingPresets from './BuildingPresets';
 import BuildingMounts from './BuildingMounts';
 import BuildingRetrofit from './BuildingRetrofit';
 import YardDecorArt from './YardDecorArt';
-import YardDecorEditor from './YardDecorEditor';
-import BuildingDesigner from './BuildingDesigner';
 import { BUILD_MODULES, recentBuildDesigns, validModules, type BuildPlan } from '../game/buildingCatalog';
 import YardDesignShelf from './YardDesignShelf';
-import FarmMarket from './FarmMarket';
-import FarmPath from './FarmPath';
 import PlotExpansionPreview from './PlotExpansionPreview';
 import FarmDock from './FarmDock';
-import FarmStudio from './FarmStudio';
 import { firstProductStage, readyProductIdea } from '../game/productJourney';
 import { useDeadlineClock } from '../game/useDeadlineClock';
 import { FarmGamepadNavigator } from './FarmGamepadNavigator';
@@ -46,6 +38,16 @@ import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/ro
 import { buildingLevel, buildingImpact, applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS, regionRates, canChooseRegion, careerStep, CAREER_STEPS, blendBatchSettlement, ROVER_BATTERY_CAPACITY, roverEnergy,
   readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, tendQuote, roverCanWork, roverWorkQuote, farmExpenses, landUnits, matchesBlendRequest, blendRequestSale, activeRoverOrder, roverProductionQuote,
   type BlendRecipe, type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
+
+// Load specialized workspaces only when the player opens them.
+const RoverAssembler=lazy(()=>import('./RoverAssembler'));
+const RoverProgrammer=lazy(()=>import('./RoverProgrammer'));
+const RoverLibrary=lazy(()=>import('./RoverLibrary'));
+const YardDecorEditor=lazy(()=>import('./YardDecorEditor'));
+const BuildingDesigner=lazy(()=>import('./BuildingDesigner'));
+const FarmMarket=lazy(()=>import('./FarmMarket'));
+const FarmPath=lazy(()=>import('./FarmPath'));
+const FarmStudio=lazy(()=>import('./FarmStudio'));
 
 const button = 'min-h-11 rounded-xl bg-[#e5e9d6] px-4 py-2 font-bold text-[#203829] disabled:opacity-45';
 const primary = button + ' !bg-[#edc45e]';
@@ -2261,6 +2263,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           :'m-auto max-h-[85vh] w-[min(94vw,540px)] rounded-2xl p-5 backdrop:bg-black/50')}>
         <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{ft(sheet==='decor'?'Decorate yard':sheet==='region'?'Choose your farm region':sheet==='target'?BUILDINGS[buildTarget].name:sheet==='studio'?'Studio':sheet==='build'?'Farm buildings':sheet==='workshop'?'Produce workshop':sheet==='customize'?'Customize building':sheet==='seeds'?'Choose seeds':sheet==='rover'?'Design a rover':sheet==='library'?'Robot studio':sheet==='program'?'Rover behavior':sheet==='blends'?'Make products':sheet==='products'?'Finished products':sheet==='market'?'Farm market':sheet==='path'?'Farm path':sheet==='guide'?'Farm guide':sheet==='work'?'Farm options':sheet==='office'?'Farm office':'Farm menu')}</h2>
           <button data-gamepad-back className={button} onClick={()=>setSheet(null)}>{ft('Close')}</button></div>
+        <Suspense fallback={<p role="status" className="p-3">Loading workspace…</p>}>
         {sheet==='decor' && <YardDecorEditor career={view} disabled={save.conflict || !save.available} onAction={act}/>}
         {sheet==='region' && <div className="grid gap-2">
           <p className="text-sm">{ft('Choose where to farm. Compare crop prices and running costs before planting.')}</p>
@@ -2631,6 +2634,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           onEdit={startRover}
           onFleet={(type,id)=>{if(act({type,id})) {if(type==='deploy') {setReadyRoverId(id);setRoverSaleReceipt(null);}
             setSheet(null);window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));}}} onOpen3D={onPlay3D}/>}
+        </Suspense>
         {notice && <p className="mt-3 rounded-lg bg-[#e0e8c8] p-2" role="status">{ft(notice)}</p>}
       </dialog>
     </div>
