@@ -977,7 +977,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [planFeedback,setPlanFeedback]=useState('');
   const [notice,setNotice]=useState('');
   const [feedback,setFeedback]=useState<MapFeedback|null>(null);
-  const [finishedSlots,setFinishedSlots]=useState<number[]>([]);
   const feedbackSerial=useRef(0);
   const [showInvestment,setShowInvestment]=useState(false);
   const [hint,setHint]=useState('');
@@ -1030,7 +1029,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     setSave(readShared());
     if(!completed.length) return;
     setNotice(`${BUILDINGS[completed[0].kind].name} is ready.`);
-    setFinishedSlots(slots=>Array.from(new Set(slots.concat(completed.map(b=>b.slot)))));
     setFeedback({serial:++feedbackSerial.current,plots:[],buildings:completed.map(b=>({slot:b.slot,label:'Ready'}))});
   },[c,view,save]);
   useEffect(()=>{
@@ -1083,7 +1081,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       const before=c.buildings.find(x=>x.slot===b.slot);
       return before && (before.days_left??0)>0 && (b.days_left??0)===0 && b.level>before.level;
     });
-    if(completed.length) setFinishedSlots(slots=>Array.from(new Set([...slots,...completed.map(b=>b.slot)])));
     const earned=result.data.coins-c.coins;
     const rewardKind=action.type.startsWith('blend')?'workshop':
       ['sell','marketSell','deliver'].includes(action.type)?'silo':null;
@@ -1343,7 +1340,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const productPayout=readyProduct?(buyerReady?blendRequestSale(c,readyProduct.lot).net:
     blendBatchSettlement(c,readyProduct.lot.gross,readyProduct.count).net):0;
   const dayForecast=forecastCropDay(view);
-  const finishedBuilding=finishedSlots.map(slot=>view.buildings.find(b=>b.slot===slot && b.level>0)).find(b=>!!b);
+  const finishedBuildings=view.buildings.filter(b=>b.awaiting_collection && b.level>0 && !(b.days_left??0));
+  const finishedBuilding=finishedBuildings[0];
   function tapPlot(i:number) {
     setBuildPoint(null);
     // During the guided harvest the highlighted plot performs the same action
@@ -1597,18 +1595,16 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         </svg>
         <div role="status" className="min-w-0 flex-1">
           <p className="text-xs font-bold text-[#536444]">{ft('Building ready')} · Lv {finishedBuilding.level}
-            {finishedSlots.length>1 && <> · {finishedSlots.length} {ft('buildings ready')}</>}</p>
+            {finishedBuildings.length>1 && <> · {finishedBuildings.length} {ft('buildings ready')}</>}</p>
           <p className="font-black">{finishedBuilding.name || ft(BUILDINGS[finishedBuilding.kind].name)}</p>
           <p className="text-sm">{ft(BUILD_EFFECTS[finishedBuilding.kind][finishedBuilding.level-1])}</p>
         </div>
         <button type="button" className={primary} onClick={()=>{
           const workshop=finishedBuilding.kind==='workshop';
+          if(!act({type:'collectBuilding',slot:finishedBuilding.slot})) return;
           setBuildingSlot(workshop?null:finishedBuilding.slot);setBuildPoint(null);setSheet(workshop?'blends':null);
-          setFinishedSlots(slots=>slots.filter(slot=>slot!==finishedBuilding.slot));
           if(!workshop) window.requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'nearest'}));
-        }}>{ft(finishedBuilding.kind==='workshop'?'Make products':'View building')}</button>
-        <button type="button" className="min-h-11 px-2 font-bold" aria-label={ft('Dismiss')}
-          onClick={()=>setFinishedSlots(slots=>slots.filter(slot=>slot!==finishedBuilding.slot))}>×</button>
+        }}>{ft(finishedBuilding.kind==='workshop'?'Collect & make products':'Collect & view')}</button>
       </section>}
       {save.conflict && <section role="alert" className={panel}>
         <p className="font-bold">Two farm saves changed independently. Choose which to keep.</p>

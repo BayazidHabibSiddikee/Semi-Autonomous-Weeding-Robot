@@ -26,7 +26,9 @@ try {
   for(let i=0;i<120;i++){if(await ev("!!document.querySelector(\"nav[aria-label='Farm actions']\")"))break;await delay(100);}
   const getCareer=()=>ev("(()=>{const p=JSON.parse(localStorage.getItem('agrifarma-career-pending-v1')||'null');return p?.data??null})()");
   async function tapPrefix(prefix,insideMarket=false) {
-    const targetRect=await ev(`(()=>{const scope=${insideMarket?"document.querySelector('dialog[open]')":"document"};const b=[...scope.querySelectorAll('button')].find(x=>!x.disabled&&x.getClientRects().length&&!x.closest('details:not([open])')&&x.innerText.trim().replace(/\\s+/g,' ').startsWith(${JSON.stringify(prefix)}));if(!b)return null;b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2,text:b.innerText.trim().replace(/\\s+/g,' ')}})()`);
+    const isDock=['Farm','Build','Create','Market','Goals'].includes(prefix) && !insideMarket;
+    const scopeExpression=insideMarket?"document.querySelector('dialog[open]')":isDock?`document.querySelector('nav[aria-label="Farm actions"]')`:"document";
+    const targetRect=await ev(`(()=>{const scope=${scopeExpression};if(!scope)return null;const b=[...scope.querySelectorAll('button')].find(x=>!x.disabled&&x.getClientRects().length&&!x.closest('details:not([open])')&&x.innerText.trim().replace(/\\s+/g,' ').startsWith(${JSON.stringify(prefix)}));if(!b)return null;b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2,text:b.innerText.trim().replace(/\\s+/g,' ')}})()`);
     if(!targetRect)return false;
     await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:targetRect.x,y:targetRect.y,id:1}]});
     await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
@@ -104,7 +106,11 @@ try {
   let career=await getCareer();
   if(!(career.buildings??[]).some(b=>b.kind==='workshop'&&b.level===0))throw Error('Workshop construction did not start.');
   for(let i=0;i<760;i++) {await delay(100);career=await getCareer();if((career.buildings??[]).some(b=>b.kind==='workshop'&&b.level>0))break;}
-  if(!(career.buildings??[]).some(b=>b.kind==='workshop'&&b.level>0))throw Error('Workshop did not complete in 76 seconds.');
+  if(!(career.buildings??[]).some(b=>b.kind==='workshop'&&b.level>0&&b.awaiting_collection))throw Error('Workshop did not complete in 76 seconds.');
+  await reloadFarm();
+  if(!await tapPrefix('Collect & make products'))throw Error('Completed workshop could not be collected after reload.');
+  career=await getCareer();
+  if(career.buildings.some(b=>b.kind==='workshop'&&b.awaiting_collection))throw Error('Workshop collection did not persist.');
   await tapPrefix('Close',true);await tapPrefix('Farm');await delay(250);
   for(let turn=0;turn<20&&Number(career.crates??0)<2;turn++) {
     const plots=career.plots??[];

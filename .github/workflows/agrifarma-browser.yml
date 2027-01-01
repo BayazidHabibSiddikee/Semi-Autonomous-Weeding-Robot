@@ -5,6 +5,7 @@ on:
     branches: [agrifarma-release, agrifarma-ux-review]
     paths:
       - 'src/**'
+      - 'tests/**'
       - 'scripts/**'
       - 'public/**'
       - 'package.json'
@@ -13,6 +14,7 @@ on:
   pull_request:
     paths:
       - 'src/**'
+      - 'tests/**'
       - 'scripts/**'
       - 'public/**'
       - 'package.json'
@@ -42,6 +44,8 @@ jobs:
         run: |
           npm exec tsc -- --noEmit
           npm exec vite -- build
+      - name: Check farm economy and recovery
+        run: npm exec vitest -- run tests/farmCareerEconomy.test.ts --maxWorkers=1 --no-file-parallelism
       - name: Test rendered farm at desktop and mobile sizes
         shell: bash
         run: |

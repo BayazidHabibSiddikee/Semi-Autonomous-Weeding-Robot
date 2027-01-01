@@ -30,7 +30,7 @@ export type Building = {
   kind: BuildingKind; slot: number; rotation: number; level: number; paint: string;
   name?: string;
   position?: number[]; modules?: string[]; pending_level?: number; days_left?: number;
-  ready_at?: number; project_paid?: number; queued?:boolean; queue_order?:number; [key: string]: unknown;
+  ready_at?: number; project_paid?: number; queued?:boolean; queue_order?:number; awaiting_collection?:boolean; [key: string]: unknown;
 };
 type Design = { id: number; name: string; assembly: unknown[]; controller: string; [key: string]: unknown };
 export type BlendPack = 'standard'|'branded';
@@ -406,7 +406,7 @@ function scheduleProject(c:FarmCareer,b:Building,target:number,paid:number,now=D
 export function finishProjects(c: FarmCareer, now = Date.now()/1000) {
   for (const b of c.buildings) if ((b.days_left ?? 0) > 0 && !b.queued && b.ready_at !== undefined) {
     if (b.ready_at <= now) {
-      b.level = b.pending_level ?? b.level; b.pending_level = 0; b.days_left = 0; b.project_paid = 0; delete b.ready_at;
+      b.level = b.pending_level ?? b.level; b.pending_level = 0; b.days_left = 0; b.project_paid = 0; delete b.ready_at; b.awaiting_collection=true;
     } else b.days_left = Math.min(b.days_left ?? 0,Math.ceil((b.ready_at-now)/60));
   }
   startWaitingProjects(c,now);
@@ -427,7 +427,7 @@ function validTool(d:ToolDesign) {
 }
 export type FarmAction = {type:'makeTool';design:ToolDesign} | {type:'sellTool'} |
   { type: 'plant' | 'water' | 'harvest' | 'expand' | 'cropDefault'; index: number } |
-  { type:'hireBuilder' } |
+  { type:'collectBuilding'; slot:number } | { type:'hireBuilder' } |
   { type:'careerClaim' } |
   { type:'tend' } | { type:'buildingWork'; slot:number } |
   { type: 'work'; work: FarmWork; indices?:number[] } |
@@ -1109,6 +1109,12 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       scheduleProject(c,b,b.level+1,cost);
       message = b.queued?'Upgrade added to construction queue.':'Upgrade started.'; break;
     }
+    case 'collectBuilding': {
+      const b=c.buildings.find(x=>x.slot===action.slot);
+      if(!b || !b.awaiting_collection || (b.days_left??0)>0) return fail('No completed construction to collect.');
+      delete b.awaiting_collection;
+      message=`${b.name || BUILDINGS[b.kind].name} collected.`;break;
+    }
     case 'projectRush': {
       const b=c.buildings.find(x=>x.slot===action.slot), quote=b && projectQuote(b);
       if(!b || !quote || !Number.isSafeInteger(action.approved) || quote.rush>action.approved)
@@ -1116,7 +1122,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       if(b.queued) return fail('This project is waiting for a builder.');
       if(c.coins<quote.rush) return fail('Not enough coins to finish now.');
       c.coins-=quote.rush; b.level=b.pending_level??b.level; b.pending_level=0;
-      b.days_left=0; b.project_paid=0; delete b.ready_at;
+      b.days_left=0; b.project_paid=0; delete b.ready_at; b.awaiting_collection=true;
       startWaitingProjects(c,Date.now()/1000);
       message='Construction finished.'; break;
     }
