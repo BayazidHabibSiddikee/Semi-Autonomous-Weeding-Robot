@@ -290,11 +290,21 @@ try {
     const work=chain.plots.includes('ripe')?'Harvest':chain.plots.includes('planted')?'Water':
       chain.plots.includes('watered')?null:'Plant';
     if(!work) {await advance();continue;}
-    await requireTap('Farm options');await requireTap('Choose plots',true);
-    await requireTap(work);await requireTap('Select all');
     const state={Plant:'empty',Water:'planted',Harvest:'ripe'}[work];
     const count=chain.plots.filter(p=>p===state).length;
-    await requireTap(work+' '+count+' plots');
+    const canSelect= ['empty','planted','ripe'].some(s=>chain.plots.filter(p=>p===s).length>=2);
+    if(canSelect) {
+      await requireTap('Farm options');await requireTap('Choose plots',true);
+      await requireTap(work);await requireTap('Select all');
+      await requireTap(work+' '+count+' plots');
+    } else {
+      const index=chain.plots.indexOf(state), label='Plot '+(index+1)+': '+state;
+      await tapAria(label,'svg g[role="button"][aria-label]');
+      if(work==='Plant') await tapAria(label,'svg g[role="button"][aria-label]');
+      else if((await getCareer()).plots[index]===state) {
+        await requireTap('Work manually');await requireTap(work+' ');
+      }
+    }
   }
   if(!chain.crop_stock?.['1']) throw Error('No bean stock for the refining chain.');
   await requireTap('Create');await requireTap('Make products',true);
