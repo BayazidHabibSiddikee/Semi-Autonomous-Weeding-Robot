@@ -1,0 +1,59 @@
+name: AgriFarma browser journeys
+on:
+  workflow_dispatch:
+  push:
+    branches: [agrifarma-release, agrifarma-ux-review]
+    paths:
+      - 'src/**'
+      - 'scripts/**'
+      - 'public/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/agrifarma-browser.yml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'scripts/**'
+      - 'public/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/agrifarma-browser.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: farm-browser-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Check types and build web app
+        run: |
+          npm exec tsc -- --noEmit
+          npm exec vite -- build
+      - name: Test rendered farm at desktop and mobile sizes
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM_PATH="$(command -v google-chrome || command -v chromium)"
+          rm -rf artifacts/farm-review
+          node scripts/capture-farm-review.mjs dist
+          node scripts/test-fresh-farm-progression.mjs dist
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: farm-browser-evidence
+          path: artifacts/farm-review/
+          if-no-files-found: warn
+          retention-days: 7

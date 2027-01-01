@@ -1519,6 +1519,39 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <span className="hidden sm:inline">{ft('Menu')}</span>
         </button>
       </header>
+      <div ref={mapPanel} className="min-w-0"><FarmMap career={view} selected={mapSelected}
+        showPlotSelection={!buildPoint && !placement && !brush && buildingSlot===null && (!guidePrimary || guidePlot>=0)} guiding={guidePrimary && guide<5}
+        selectedYard={buildPoint} yardPreview={buildPoint && yardPreviewKind
+          ?{kind:yardPreviewKind,modules:yardQuickParts[yardPreviewKind]??[]}:undefined}
+        placement={placement} dragPreview={dragPreview} brush={brush} brushPan={brushPan}
+        onRover={openProgram}
+        onMoveBuilding={beginMove}
+        workDisabled={save.conflict || !save.available}
+        onPlotWork={(index,type)=>{if(!save.conflict && save.available) {setHint('');act({type,index});}}}
+        onSeeds={()=>{setNotice('');setSheet('seeds');}}
+        onMarket={()=>{setNotice('');setSheet('market');}}
+        feedback={feedback}
+        onBrushPlot={brushPlot}
+        onPlacementPoint={position=>{setNotice('');setPlacement(p=>p?{...p,position:snapClearYard(
+          position,view.buildings,Number(c.yard_expansions??0)>0,p.rotation,p.movingSlot??-1,c.yard_decor)}:p);}}
+        onPlot={i=>{if(brush) {if(!brushPan) brushPlot(i);} else if(!save.conflict && save.available) tapPlot(i);}}
+        selectedBuildingSlot={buildingSlot} previewUpgrade={previewUpgrade}
+        onBuilding={slot=>{if(!brush && !placement){setNotice('');setBuildPoint(null);setPreviewUpgrade(false);setBuildingSlot(slot);setSheet(null);}}}
+        onBuildingQuick={(slot,work)=>{
+          if(brush || placement || save.conflict || !save.available) return;
+          setNotice('');setBuildPoint(null);setBuildingSlot(null);setPreviewUpgrade(false);
+          if(work==='water' || work==='harvest') {act({type:'buildingWork',slot});return;}
+          if(work==='sell') {
+            if(holdingDelivery(c)) setSheet('market'); else act({type:'sell'});
+            return;
+          }
+          setBuildingSlot(slot);setSheet(null);
+          window.requestAnimationFrame(()=>actionPanel.current?.scrollIntoView({block:'nearest'}));
+        }}
+        onYard={point=>{if(!save.conflict && save.available && !brush && !placement){
+          if(!buildPoint) {setYardCatalogOpen(false);setYardQuickKind(null);setYardQuickParts({});}
+          setBuildPoint(point);setBuildingSlot(null);setSheet(null);setNotice('');
+        }}}/></div>
       {!sheet && !placement && !brush && !buildPoint && buildingSlot===null && (roverOrder || roverSaleReceipt || (readyRover && readyRoverQuote)) &&
         <section aria-label={ft('Rover production')} className="flex flex-wrap items-center gap-2 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829]">
           <div className="min-w-0 flex-1" role="status">
@@ -1616,39 +1649,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         <p>Your previous lightweight village is available in its original save.</p>
         <button className={button} onClick={onLegacy}>Open previous village</button>
       </section>}
-      <div ref={mapPanel} className="min-w-0"><FarmMap career={view} selected={mapSelected}
-        showPlotSelection={!buildPoint && !placement && !brush && buildingSlot===null && (!guidePrimary || guidePlot>=0)} guiding={guidePrimary && guide<5}
-        selectedYard={buildPoint} yardPreview={buildPoint && yardPreviewKind
-          ?{kind:yardPreviewKind,modules:yardQuickParts[yardPreviewKind]??[]}:undefined}
-        placement={placement} dragPreview={dragPreview} brush={brush} brushPan={brushPan}
-        onRover={openProgram}
-        onMoveBuilding={beginMove}
-        workDisabled={save.conflict || !save.available}
-        onPlotWork={(index,type)=>{if(!save.conflict && save.available) {setHint('');act({type,index});}}}
-        onSeeds={()=>{setNotice('');setSheet('seeds');}}
-        onMarket={()=>{setNotice('');setSheet('market');}}
-        feedback={feedback}
-        onBrushPlot={brushPlot}
-        onPlacementPoint={position=>{setNotice('');setPlacement(p=>p?{...p,position:snapClearYard(
-          position,view.buildings,Number(c.yard_expansions??0)>0,p.rotation,p.movingSlot??-1,c.yard_decor)}:p);}}
-        onPlot={i=>{if(brush) {if(!brushPan) brushPlot(i);} else if(!save.conflict && save.available) tapPlot(i);}}
-        selectedBuildingSlot={buildingSlot} previewUpgrade={previewUpgrade}
-        onBuilding={slot=>{if(!brush && !placement){setNotice('');setBuildPoint(null);setPreviewUpgrade(false);setBuildingSlot(slot);setSheet(null);}}}
-        onBuildingQuick={(slot,work)=>{
-          if(brush || placement || save.conflict || !save.available) return;
-          setNotice('');setBuildPoint(null);setBuildingSlot(null);setPreviewUpgrade(false);
-          if(work==='water' || work==='harvest') {act({type:'buildingWork',slot});return;}
-          if(work==='sell') {
-            if(holdingDelivery(c)) setSheet('market'); else act({type:'sell'});
-            return;
-          }
-          setBuildingSlot(slot);setSheet(null);
-          window.requestAnimationFrame(()=>actionPanel.current?.scrollIntoView({block:'nearest'}));
-        }}
-        onYard={point=>{if(!save.conflict && save.available && !brush && !placement){
-          if(!buildPoint) {setYardCatalogOpen(false);setYardQuickKind(null);setYardQuickParts({});}
-          setBuildPoint(point);setBuildingSlot(null);setSheet(null);setNotice('');
-        }}}/></div>
+
       {buildPoint && !sheet && !placement && !brush && <section ref={hudPanel} aria-label={ft('Build on selected spot')}
         style={{bottom:'calc(var(--farm-dock-height, 64px) + 4px)'}}
         className="fixed inset-x-2 z-[19] mx-auto grid max-h-[52dvh] max-w-[900px] gap-2 overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-md sm:inset-x-4">
