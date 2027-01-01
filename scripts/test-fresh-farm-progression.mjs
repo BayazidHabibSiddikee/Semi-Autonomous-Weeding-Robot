@@ -121,6 +121,7 @@ try {
   career=await getCareer();
   if(!roverTask||!career.plots.includes('watered')||career.coins>=fuelBefore)
     throw Error(`Deployed rover did not water the field or consume fuel: ${JSON.stringify({roverTask,plots:career.plots,coins:career.coins,fuelBefore})}`);
+  const roverFuelConsumed=fuelBefore-career.coins;
   await delay(200);
   const evidenceDir=resolve('artifacts/farm-review');await mkdir(evidenceDir,{recursive:true});
   async function saveShot(name) {
@@ -133,7 +134,8 @@ try {
   await saveShot('fresh-journey-mobile-landscape.png');
   const evidence={result:'passed',level:career.rank_floor,sales:career.sales,coins:career.coins,openPlots,
     workshopLevel:career.buildings.find(b=>b.kind==='workshop')?.level,productsSold:career.product_batches_sold,
-    deployedRovers:career.fleet_ids.length,actions:actionLog.length,browserMetrics};
+    customProductName:career.blend_name,deployedRovers:career.fleet_ids.length,roverWateredPlots:career.plots.filter(p=>p==='watered').length,
+    roverFuelConsumed,actions:actionLog.length,browserMetrics};
   await writeFile(join(evidenceDir,'fresh-journey-metrics.json'),JSON.stringify(evidence,null,2)+'\n');
   await send('Page.reload');
   for(let i=0;i<120;i++){if(await ev("!!document.querySelector(\"nav[aria-label='Farm actions']\")"))break;await delay(100);}

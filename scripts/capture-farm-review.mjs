@@ -23,7 +23,7 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const url = `http://127.0.0.1:${server.address().port}`;
 const profile = await mkdtemp(join(homedir(), '.agrifarma-review-'));
 const browser = spawn(process.env.CHROMIUM_PATH ?? 'chromium', ['--headless','--no-sandbox','--disable-dev-shm-usage',
-  '--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'], { stdio:'ignore' });
+  '--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'], { stdio:'ignore', detached:process.platform!=='win32' });
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 let socket;
 try {
@@ -85,4 +85,4 @@ try {
   }
   await writeFile(join(output,'metrics.json'),JSON.stringify({reports,cropReloadPassed,actions:['Build','Create','Market','Goals']},null,2)+'\n');
   console.log(JSON.stringify({output,reports,cropReloadPassed,actions:['Build','Create','Market','Goals']},null,2));
-} finally { socket?.close(); browser.kill(); server.close(); await delay(250); await rm(profile,{recursive:true,force:true}).catch(()=>{}); }
+} finally { socket?.close(); if(browser.pid && process.platform!=='win32')try{process.kill(-browser.pid,'SIGKILL');}catch{} browser.kill(); server.close(); await delay(250); await rm(profile,{recursive:true,force:true}).catch(()=>{}); }

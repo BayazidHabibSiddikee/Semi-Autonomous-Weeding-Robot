@@ -6,7 +6,10 @@
   "openPlots": 2,
   "workshopLevel": 1,
   "productsSold": 1,
+  "customProductName": "Sunrise Blend",
   "deployedRovers": 1,
+  "roverWateredPlots": 2,
+  "roverFuelConsumed": 2,
   "actions": 32,
   "browserMetrics": {
     "viewport": {
@@ -15,7 +18,7 @@
     },
     "resources": 1376473,
     "resourceCount": 26,
-    "jsHeapUsed": 6473889,
-    "jsHeapTotal": 9014869
+    "jsHeapUsed": 6479369,
+    "jsHeapTotal": 9277009
   }
 }
