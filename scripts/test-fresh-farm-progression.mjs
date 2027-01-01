@@ -131,14 +131,16 @@ try {
     const shot=await send('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false});
     await writeFile(join(evidenceDir,name),Buffer.from(shot.data,'base64'));
   }
+  const portraitMetrics=await ev("(()=>new Promise(resolve=>{const p=performance,frames=[];let last;function sample(now){if(last!==undefined)frames.push(now-last);last=now;if(frames.length<60){requestAnimationFrame(sample);return;}const sorted=[...frames].sort((a,b)=>a-b),mean=frames.reduce((a,b)=>a+b,0)/frames.length;resolve({viewport:{width:innerWidth,height:innerHeight},resources:p.getEntriesByType('resource').reduce((a,e)=>a+(e.encodedBodySize||0),0),resourceCount:p.getEntriesByType('resource').length,jsHeapUsed:p.memory?.usedJSHeapSize??null,jsHeapTotal:p.memory?.totalJSHeapSize??null,frameSamples:frames.length,averageFps:Math.round(1000/mean),p95FrameMs:Number(sorted[Math.ceil(sorted.length*.95)-1].toFixed(1)),horizontalOverflow:document.documentElement.scrollWidth>innerWidth});}requestAnimationFrame(sample);}))()");
   await saveShot('fresh-journey-mobile-portrait.png');
-  const browserMetrics=await ev("(()=>{const p=performance;return {viewport:{width:innerWidth,height:innerHeight},resources:p.getEntriesByType('resource').reduce((a,e)=>a+(e.encodedBodySize||0),0),resourceCount:p.getEntriesByType('resource').length,jsHeapUsed:p.memory?.usedJSHeapSize??null,jsHeapTotal:p.memory?.totalJSHeapSize??null}})()");
   await send('Emulation.setDeviceMetricsOverride',{width:844,height:390,deviceScaleFactor:1,mobile:true});await delay(250);
+  const landscapeMetrics=await ev("(()=>({viewport:{width:innerWidth,height:innerHeight},horizontalOverflow:document.documentElement.scrollWidth>innerWidth}))()");
   await saveShot('fresh-journey-mobile-landscape.png');
   const evidence={result:'passed',level:career.rank_floor,sales:career.sales,coins:career.coins,openPlots,
     workshopLevel:career.buildings.find(b=>b.kind==='workshop')?.level,productsSold:career.product_batches_sold,
     customProductName:career.blend_name,deployedRovers:career.fleet_ids.length,roverWateredPlots:career.plots.filter(p=>p==='watered').length,
-    roverFuelConsumed,roverEnergyConsumed,roverEnergyRemaining:energyAfter,actions:actionLog.length,browserMetrics};
+    roverFuelConsumed,roverEnergyConsumed,roverEnergyRemaining:energyAfter,actions:actionLog.length,
+    browserMetrics:{portrait:portraitMetrics,landscape:landscapeMetrics}};
   await writeFile(join(evidenceDir,'fresh-journey-metrics.json'),JSON.stringify(evidence,null,2)+'\n');
   await send('Page.reload');
   for(let i=0;i<120;i++){if(await ev("!!document.querySelector(\"nav[aria-label='Farm actions']\")"))break;await delay(100);}

@@ -14,13 +14,26 @@
   "roverEnergyRemaining": 79,
   "actions": 32,
   "browserMetrics": {
-    "viewport": {
-      "width": 390,
-      "height": 844
+    "portrait": {
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "resources": 1377670,
+      "resourceCount": 26,
+      "jsHeapUsed": 6505382,
+      "jsHeapTotal": 9278342,
+      "frameSamples": 60,
+      "averageFps": 60,
+      "p95FrameMs": 16.7,
+      "horizontalOverflow": false
     },
-    "resources": 1377670,
-    "resourceCount": 26,
-    "jsHeapUsed": 6485579,
-    "jsHeapTotal": 9540483
+    "landscape": {
+      "viewport": {
+        "width": 844,
+        "height": 390
+      },
+      "horizontalOverflow": false
+    }
   }
 }
