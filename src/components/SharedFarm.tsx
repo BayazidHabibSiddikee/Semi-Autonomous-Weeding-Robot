@@ -43,7 +43,7 @@ import { FarmGamepadNavigator } from './FarmGamepadNavigator';
 import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, yardPositions, nearestYard, nextYardSpot, linkedYard, snapYard, snapClearYard, yardPartnerNeighbor, yardPartnerKind, fieldServiceRoutes, yardActiveLinks, placementRouteBenefit, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
-import { buildingImpact, applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS, regionRates, canChooseRegion, careerStep, CAREER_STEPS, blendBatchSettlement,
+import { buildingImpact, applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS, regionRates, canChooseRegion, careerStep, CAREER_STEPS, blendBatchSettlement, ROVER_BATTERY_CAPACITY, roverEnergy,
   readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, tendQuote, roverCanWork, roverWorkQuote, farmExpenses, landUnits, matchesBlendRequest, blendRequestSale, activeRoverOrder, roverProductionQuote,
   type BlendRecipe, type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
@@ -2196,7 +2196,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             {dayForecast.needsWater>0 && <> · {dayForecast.needsWater} {ft('plots need water')}</>}
           </p>}
         {dispatch && <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-[#536444]">{c.designs.find(d=>d.id===dispatch.id)?.name ?? 'Rover'} · {ft(nice(currentWork!))} · {dispatch.quote.indices.length} {ft('plots')} · {dispatch.quote.fuelCost} {ft('fuel coins')}{dispatch.quote.seedCost>0 && <> · {dispatch.quote.seedCost} {ft('seed coins')}</>}</span>
+          <span className="text-[#536444]">{c.designs.find(d=>d.id===dispatch.id)?.name ?? 'Rover'} · {ft(nice(currentWork!))} · {dispatch.quote.indices.length} {ft('plots')} · {ft('Simulation battery')} {roverEnergy(c,dispatch.id)}/{ROVER_BATTERY_CAPACITY} · {dispatch.quote.energyCost} {ft('battery units')} · {dispatch.quote.fuelCost} {ft('fuel coins')}{dispatch.quote.seedCost>0 && <> · {dispatch.quote.seedCost} {ft('seed coins')}</>}</span>
           <button className="font-bold underline" disabled={disabled} onClick={()=>act(action)}>{ft('Work manually')}</button>
         </div>}
         {tendPrimary && <p className="mt-1 text-xs text-[#536444]">{shift.jobs.map(j=>
@@ -2306,7 +2306,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
                   <button className={button+' w-full'} disabled={save.conflict || !save.available || !quote.indices.length}
                     onClick={()=>workAct({type:'roverWork',id,work})}>
                     {c.designs.find(d=>d.id===id)?.name ?? 'Rover'} · {nice(work)}</button>
-                  <p className="mt-1 text-xs">{quote.reason || `${quote.indices.length} plots · ${quote.fuelCost} fuel coins${quote.seedCost?` · ${quote.seedCost} seed coins`:''} · ~${quote.seconds}s route`}</p>
+                  <p className="mt-1 text-xs">{ft('Simulation battery')} · {roverEnergy(c,id)}/{ROVER_BATTERY_CAPACITY} {ft('battery units')} · {quote.reason || `${quote.indices.length} plots · ${quote.energyCost} battery units · ${quote.fuelCost} fuel coins${quote.seedCost?` · ${quote.seedCost} seed coins`:''} · ~${quote.seconds}s route`}</p>
                 </div>; }))}</div>
               {!c.fleet_ids.some(id=>(['plant','water','harvest'] as FarmWork[]).some(w=>roverCanWork(c,id,w) && workPlan(c,w).indices.length>0)) &&
                 <p className="mt-2 text-sm">No matching plots are ready.</p>}

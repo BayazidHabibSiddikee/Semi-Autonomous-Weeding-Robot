@@ -10,15 +10,17 @@
   "deployedRovers": 1,
   "roverWateredPlots": 2,
   "roverFuelConsumed": 2,
+  "roverEnergyConsumed": 21,
+  "roverEnergyRemaining": 79,
   "actions": 32,
   "browserMetrics": {
     "viewport": {
       "width": 390,
       "height": 844
     },
-    "resources": 1376473,
+    "resources": 1377670,
     "resourceCount": 26,
-    "jsHeapUsed": 6479369,
-    "jsHeapTotal": 9277009
+    "jsHeapUsed": 6485579,
+    "jsHeapTotal": 9540483
   }
 }

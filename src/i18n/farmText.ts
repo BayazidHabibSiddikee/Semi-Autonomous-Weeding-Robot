@@ -181,6 +181,7 @@ const bn:Record<string,string>={
   'Farm buildings':'খামারের ভবন','Customize building':'ভবন সাজান','Customize':'সাজান',
   'Design & place':'নকশা করে স্থাপন করুন',
   'Send a rover':'রোভার পাঠান','Work manually':'নিজে কাজ করুন','plots':'জমির খণ্ড','fuel coins':'জ্বালানির কয়েন','seed coins':'বীজের কয়েন',
+  'Simulation battery':'সিমুলেশনের ব্যাটারি','battery units':'ব্যাটারি ইউনিট',
   'Manage building':'ভবন পরিচালনা করুন','Upgrade':'উন্নত করুন','Level':'স্তর','Under construction':'নির্মাণ চলছে',
   'Building name':'ভবনের নাম','Save name':'নাম সংরক্ষণ করুন',
   'Estimated payout':'আনুমানিক প্রাপ্তি',

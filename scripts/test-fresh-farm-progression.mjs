@@ -116,12 +116,15 @@ try {
   const planted=await tapPrefix('Plant ');
   if(!planted)throw Error('Could not plant a field for the deployed rover to tend.');
   career=await getCareer();
-  const fuelBefore=career.coins;
+  const fuelBefore=career.coins, roverId=career.fleet_ids[0];
+  const energyBefore=career.fleet_energy?.[String(roverId)]??100;
   const roverTask=await tapPrefix('Send a rover');
   career=await getCareer();
-  if(!roverTask||!career.plots.includes('watered')||career.coins>=fuelBefore)
-    throw Error(`Deployed rover did not water the field or consume fuel: ${JSON.stringify({roverTask,plots:career.plots,coins:career.coins,fuelBefore})}`);
+  const energyAfter=career.fleet_energy?.[String(roverId)]??100;
+  if(!roverTask||!career.plots.includes('watered')||career.coins>=fuelBefore||energyAfter>=energyBefore)
+    throw Error(`Deployed rover did not water the field and consume fuel and battery energy: ${JSON.stringify({roverTask,plots:career.plots,coins:career.coins,fuelBefore,energyBefore,energyAfter})}`);
   const roverFuelConsumed=fuelBefore-career.coins;
+  const roverEnergyConsumed=energyBefore-energyAfter;
   await delay(200);
   const evidenceDir=resolve('artifacts/farm-review');await mkdir(evidenceDir,{recursive:true});
   async function saveShot(name) {
@@ -135,17 +138,18 @@ try {
   const evidence={result:'passed',level:career.rank_floor,sales:career.sales,coins:career.coins,openPlots,
     workshopLevel:career.buildings.find(b=>b.kind==='workshop')?.level,productsSold:career.product_batches_sold,
     customProductName:career.blend_name,deployedRovers:career.fleet_ids.length,roverWateredPlots:career.plots.filter(p=>p==='watered').length,
-    roverFuelConsumed,actions:actionLog.length,browserMetrics};
+    roverFuelConsumed,roverEnergyConsumed,roverEnergyRemaining:energyAfter,actions:actionLog.length,browserMetrics};
   await writeFile(join(evidenceDir,'fresh-journey-metrics.json'),JSON.stringify(evidence,null,2)+'\n');
   await send('Page.reload');
   for(let i=0;i<120;i++){if(await ev("!!document.querySelector(\"nav[aria-label='Farm actions']\")"))break;await delay(100);}
   const reloaded=await getCareer();
   if(reloaded.rank_floor!==career.rank_floor||reloaded.sales!==career.sales||reloaded.coins!==career.coins||
     reloaded.product_batches_sold!==career.product_batches_sold||reloaded.blend_name!=='Sunrise Blend'||
-    reloaded.fleet_ids.length!==career.fleet_ids.length)
+    reloaded.fleet_ids.length!==career.fleet_ids.length||reloaded.fleet_energy?.[String(roverId)]!==energyAfter)
     throw Error(`Farm save changed after reload: ${JSON.stringify({before:evidence,after:{level:reloaded.rank_floor,sales:reloaded.sales,
       coins:reloaded.coins,productsSold:reloaded.product_batches_sold,blend_name:reloaded.blend_name,rovers:reloaded.fleet_ids.length}})}`);
   console.log(JSON.stringify({result:'passed',level:career.rank_floor,sales:career.sales,coins:career.coins,
     openPlots,workshopLevel:career.buildings.find(b=>b.kind==='workshop')?.level,
-    productsSold:career.product_batches_sold,deployedRovers:career.fleet_ids.length,actions:actionLog.length,actionLog},null,2));
+    productsSold:career.product_batches_sold,deployedRovers:career.fleet_ids.length,roverEnergyConsumed,
+    roverEnergyRemaining:energyAfter,actions:actionLog.length,actionLog},null,2));
 } finally {socket?.close();if(browser.pid && process.platform!=='win32')try{process.kill(-browser.pid,'SIGKILL');}catch{}browser.kill();server.close();await delay(250);await rm(profile,{recursive:true,force:true}).catch(()=>{});}

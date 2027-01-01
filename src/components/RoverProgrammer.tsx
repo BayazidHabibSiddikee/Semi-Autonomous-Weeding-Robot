@@ -131,7 +131,7 @@ function Editor({design,disabled,verified,deployed,fleetFull,onSave,onBench,onCo
     </details>
     <p className="text-xs">{blocks.map(b=>BLOCK_NAMES[b]).join(' → ')}</p>
     <p className="text-sm">{blocks.includes('work')
-      ?'Daily work is enabled in the lightweight farm. Dispatch uses fuel coins and needs adequate visibility.'
+      ?'Daily work is enabled in the farm simulation. Rover tasks use virtual battery units and route fuel coins; the battery recharges each farm day.'
       :'Daily work is off. You can send this rover manually from the farm.'}</p>
     </div></details>
     {!valid && <p role="status">Drive before Scan, put Work after Scan, and finish with one Stop.</p>}

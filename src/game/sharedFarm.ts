@@ -17,6 +17,8 @@ export const CROPS = ['Tomato', 'Beans', 'Rice'];
 export const LEVELS = [0, 3, 7, 15, 31, 63, 127];
 export const PLOT_LEVELS = [1, 1, 2, 2, 3, 4, 5, 6, 7, 7, 7, 7];
 export const PLOT_COSTS = [0, 35, 55, 80, 110, 145, 190, 250, 330, 410, 500, 600, 720];
+export const ROVER_BATTERY_CAPACITY = 100;
+export const ROVER_DAILY_RECHARGE = 24;
 export const BUILDINGS = {
   irrigation: { name: 'Irrigation station', cost: 60, level: 3, effect: 'Water crops automatically after upgrades.' },
   harvest: { name: 'Harvest shed', cost: 95, level: 4, effect: 'Collect ripe crops after upgrades.' },
@@ -50,6 +52,7 @@ export type FarmCareer = {
   crates: number; runs: number; plots: string[]; buildings: Building[]; designs: Design[];
   active_design_id: number; next_design_id: number; deployed_design_id: number;
   fleet_ids: number[]; fleet_snapshots: Record<string, unknown>; region: string; debt: number;
+  fleet_energy?: Record<string,number>;
   selected_crop: number; plot_crops: number[]; plot_seed_choices?: Record<string,number>; growth_left: number[]; crop_stock: Record<string, number>;
   blend_recipes?: BlendRecipe[]; blend_lots?: BlendLot[]; blend_jobs?:BlendJob[]; blend_name?: string; blend_mix?: number[]; blend_pack?:BlendPack; blend_label?:BlendLabel;
   blend_request_day?:number;
@@ -453,6 +456,11 @@ function checkedRover(value: unknown) {
 export function deployedRover(c:FarmCareer,id:number) {
   return c.fleet_ids.includes(id) ? checkedRover(c.fleet_snapshots[String(id)]) : null;
 }
+/** Old saves without a battery record start with a full virtual battery. */
+export function roverEnergy(c:FarmCareer,id:number):number {
+  const value=c.fleet_energy?.[String(id)];
+  return Number.isFinite(value)?Math.max(0,Math.min(ROVER_BATTERY_CAPACITY,Math.floor(value!))):ROVER_BATTERY_CAPACITY;
+}
 export type RoverProductionOrder = {
   name:string; price:number; ready_at:number; cost:number; tax:number; quantity:number;
   design:{assembly:RoverPart[];controller:Controller;program:Block[];paint:string};
@@ -500,7 +508,7 @@ export function workPlan(c: FarmCareer, work: FarmWork, selected?:number[]): { i
 /** Estimate one out-and-back route per plot using the deployed design and its saved program. */
 export function roverWorkQuote(c:FarmCareer,id:number,work:FarmWork,selected?:number[]) {
   const rover=deployedRover(c,id);
-  const empty={indices:[] as number[],seedCost:0,fuelCost:0,seconds:0,reason:''};
+  const empty={indices:[] as number[],seedCost:0,fuelCost:0,energyCost:0,seconds:0,reason:''};
   if(!rover || !roverCanWork(c,id,work)) return {...empty,reason:'Deploy a rover with the matching tool.'};
   const lidar=rover.assembly.some(p=>p.category==='sensor' && p.choice===1);
   const w=weather(c), clarity=w===1 ? (lidar ? .92 : .65) : w===2 ? (lidar ? .97 : .90) : 1;
@@ -512,15 +520,18 @@ export function roverWorkQuote(c:FarmCareer,id:number,work:FarmWork,selected?:nu
   const joules=profile.resistance*distance*traction+0.5*profile.mass*profile.speed**2*(drives+1);
   const seconds=distance/profile.speed+blocks.filter(b=>b!=='drive' && b!=='stop').length*.6;
   const indices:number[]=[];
-  let seedCost=0,fuelCost=0;
+  let seedCost=0,fuelCost=0,energyCost=0;
   for(const index of workPlan(c,work,selected).indices) {
     const nextSeed=work==='plant' ? rules.crops[cropForPlot(c,index)].seed*rules.yield_units[index] : 0;
     const nextFuel=Math.ceil(joules*(indices.length+1)/250);
-    if(seedCost+nextSeed+nextFuel>c.coins) continue;
-    indices.push(index);seedCost+=nextSeed;fuelCost=nextFuel;
+    const nextEnergy=Math.max(1,Math.ceil(joules*(indices.length+1)/12));
+    if(seedCost+nextSeed+nextFuel>c.coins || nextEnergy>roverEnergy(c,id)) continue;
+    indices.push(index);seedCost+=nextSeed;fuelCost=nextFuel;energyCost=nextEnergy;
   }
+  const reason=indices.length?'':roverEnergy(c,id)<Math.max(1,Math.ceil(joules/12))
+    ?'Battery is empty. Advance a farm day to recharge.':'No affordable plots are ready for this rover.';
   return {indices,seedCost,fuelCost,seconds:Math.ceil(seconds*indices.length),
-    reason:indices.length?'':'No affordable plots are ready for this rover.'};
+    energyCost,reason};
 }
 /** Compare a finished design with the current farm using the same rules as play. */
 export function buildingImpact(c:FarmCareer,kind:BuildingKind,modules:string[],slot?:number):string[] {
@@ -653,6 +664,9 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       if (!c.fleet_ids.includes(action.id) && c.fleet_ids.length>=3) return fail('The farm already has three rovers.');
       const updating=c.fleet_ids.includes(action.id);
       if (!updating) c.fleet_ids.push(action.id);
+      c.fleet_energy={...(c.fleet_energy??{})};
+      if(!updating && c.fleet_energy[String(action.id)]===undefined)
+        c.fleet_energy[String(action.id)]=ROVER_BATTERY_CAPACITY;
       c.fleet_snapshots[String(action.id)]={...rover,paint:design.paint??'slate'};
       c.active_design_id=action.id; c.deployed_design_id=c.fleet_ids[0];
       message=updating?'Rover updated.':'Rover deployed to the farm.'; break;
@@ -660,6 +674,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
     case 'recall':
       if (!c.fleet_ids.includes(action.id)) return fail('Rover is not deployed.');
       c.fleet_ids=c.fleet_ids.filter(id=>id!==action.id); delete c.fleet_snapshots[String(action.id)];
+      if(c.fleet_energy) delete c.fleet_energy[String(action.id)];
       c.deployed_design_id=c.fleet_ids[0]??0; message='Rover returned to the studio.'; break;
     case 'designDelete': {
       const index=c.designs.findIndex(d=>d.id===action.id), design=c.designs[index];
@@ -703,12 +718,13 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       const plan=roverWorkQuote(c,action.id,action.work,action.indices);
       if (!plan.indices.length) return fail(plan.reason);
       c.coins-=plan.fuelCost;
+      c.fleet_energy={...(c.fleet_energy??{}),[String(action.id)]:roverEnergy(c,action.id)-plan.energyCost};
       for(const index of plan.indices) {
         const result=applyFarmAction(c,{type:action.work,index});
         if(!result.changed) return fail(result.message);
         Object.assign(c,result.data);
       }
-      message=`Rover completed ${plan.indices.length} plots · ${plan.fuelCost} coins fuel.`; break;
+      message=`Rover completed ${plan.indices.length} plots · ${plan.energyCost} battery units · ${plan.fuelCost} coins fuel.`; break;
     }
     case 'bench': {
       const design=c.designs.find(d=>d.id===action.id);
@@ -963,6 +979,9 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
         if (!b.days_left) { b.level = b.pending_level ?? b.level; b.pending_level = 0; b.project_paid = 0; delete b.ready_at; }
       }
       finishProjects(c,Date.now()/1000);
+      c.fleet_energy={...(c.fleet_energy??{})};
+      for(const id of c.fleet_ids)
+        c.fleet_energy[String(id)]=Math.min(ROVER_BATTERY_CAPACITY,roverEnergy(c,id)+ROVER_DAILY_RECHARGE);
       // Jobs use the plots ready at the start of dispatch, even if priorities change.
       const eligible={harvest:workPlan(c,'harvest').indices,water:workPlan(c,'water').indices,plant:workPlan(c,'plant').indices};
       let automated=0, fuel=0;
@@ -978,7 +997,8 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
         }
       }
       message = `Day advanced · ${cost} coins upkeep.`+
-        (automated ? ` Rovers worked ${automated} plots · ${fuel} fuel coins.` : '');
+        (automated ? ` Rovers worked ${automated} plots · ${fuel} fuel coins.` : '')+
+        (c.fleet_ids.length ? ` Rover batteries recharge up to ${ROVER_DAILY_RECHARGE} units each farm day.` : '');
       break;
     }
     case 'yard': {
