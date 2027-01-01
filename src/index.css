@@ -36,10 +36,13 @@
   .farm-map-area { grid-column: 1; grid-row: 2; min-height: 0; align-self: stretch; }
   .farm-map-area > section { height: 100%; max-height: none; }
   .farm-map-area svg[aria-label="Farm map"] { height: 100% !important; max-height: calc(100dvh - 61px); }
-  main:has(.farm-screen) > .farm-screen > section:not([aria-label="Current farm action"]):not([aria-label="Selected building"]):not([aria-label="Building ready"]) { display: none; }
+  main:has(.farm-screen) > .farm-screen > section:not([aria-label="Current farm action"]):not([aria-label="Selected building"]):not([aria-label="Building ready"]):not([aria-label="Build on selected spot"]):not([aria-label="Place building on farm"]):not([aria-label="Select farm plots"]) { display: none; }
   main:has(.farm-screen) section[aria-label="Building ready"],
-  main:has(.farm-screen) section[aria-label="Selected building"] {
-    position: fixed; left: auto; right: 8px; top: 45px;
+  main:has(.farm-screen) section[aria-label="Selected building"],
+  main:has(.farm-screen) section[aria-label="Build on selected spot"],
+  main:has(.farm-screen) section[aria-label="Place building on farm"],
+  main:has(.farm-screen) section[aria-label="Select farm plots"] {
+    position: fixed; left: auto; right: 8px; top: 45px; bottom: calc(var(--farm-dock-height, 52px) + 8px);
     bottom: calc(var(--farm-dock-height, 52px) + 8px);
     width: min(29vw, 330px); max-width: none; max-height: none;
     overflow-y: auto; align-content: start;
