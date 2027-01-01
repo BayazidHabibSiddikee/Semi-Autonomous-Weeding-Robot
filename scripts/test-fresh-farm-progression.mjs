@@ -290,7 +290,12 @@ try {
     if(chain.plots.includes('ripe')) await requireTap('Harvest');
     else if(chain.plots.includes('planted')) await requireTap('Water ');
     else if(chain.plots.includes('watered')) await advance();
-    else await requireTap('Plant ');
+    else {
+      await requireTap('Farm options');await requireTap('Choose plots',true);
+      await requireTap('Plant');await requireTap('Select all');
+      const count=chain.plots.filter(p=>p==='empty').length;
+      await requireTap('Plant '+count+' plots');
+    }
   }
   if(!chain.crop_stock?.['1']) throw Error('No bean stock for the refining chain.');
   await requireTap('Create');await requireTap('Make products',true);
