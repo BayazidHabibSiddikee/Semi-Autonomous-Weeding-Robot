@@ -154,6 +154,12 @@ try {
   if(!(career.fleet_ids??[]).length)throw Error(`Rover was not deployed: ${JSON.stringify({design:career.designs?.[0],buttons:await ev("[...document.querySelectorAll('button')].filter(b=>!b.disabled).map(b=>b.innerText.trim().replace(/\\s+/g,' ')).slice(-20)")})}`);
   if(await ev("!!document.querySelector('dialog[open])") ) await tapPrefix('Close',true);
   await tapPrefix('Farm');
+  career=await getCareer();
+  if(career.crates>0) {
+    const sold=await tapPrefix('Sell ');
+    if(!sold)throw Error('Raw crop sale was unavailable before rover work.');
+    career=await getCareer();
+  }
   const planted=await tapPrefix('Plant ');
   if(!planted)throw Error('Could not plant a field for the deployed rover to tend: '+JSON.stringify({
     plots:career.plots,coins:career.coins,dialog:await ev("document.querySelector('dialog[open]')?.innerText??null"),
