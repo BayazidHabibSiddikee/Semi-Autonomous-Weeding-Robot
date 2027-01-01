@@ -9,12 +9,12 @@
       ],
       "scrollWidth": 1440,
       "layoutOverflow": false,
-      "loadMs": 830,
-      "domContentLoadedMs": 828,
-      "transferBytes": 1285236,
-      "heapBytes": 4505453,
+      "loadMs": 206,
+      "domContentLoadedMs": 205,
+      "transferBytes": 1168581,
+      "heapBytes": 4601817,
       "longTasks": [
-        53
+        85
       ],
       "buttons": [
         "Farm",
@@ -22,7 +22,8 @@
         "Create",
         "Market",
         "Goals"
-      ]
+      ],
+      "chromiumProcessGroupRssBytes": 1722929152
     },
     {
       "device": "mobile-portrait",
@@ -33,10 +34,10 @@
       ],
       "scrollWidth": 390,
       "layoutOverflow": false,
-      "loadMs": 260,
-      "domContentLoadedMs": 258,
-      "transferBytes": 2421366,
-      "heapBytes": 6235234,
+      "loadMs": 52,
+      "domContentLoadedMs": 50,
+      "transferBytes": 2306009,
+      "heapBytes": 9650098,
       "longTasks": [],
       "buttons": [
         "Farm",
@@ -45,9 +46,10 @@
         "Market",
         "Goals"
       ],
+      "chromiumProcessGroupRssBytes": 2205786112,
       "touchPan": {
         "frames": 53,
-        "distinctViews": 35,
+        "distinctViews": 40,
         "p95Ms": 16.8,
         "fps": 60
       }
@@ -61,10 +63,10 @@
       ],
       "scrollWidth": 844,
       "layoutOverflow": false,
-      "loadMs": 260,
-      "domContentLoadedMs": 258,
-      "transferBytes": 2965188,
-      "heapBytes": 5113949,
+      "loadMs": 52,
+      "domContentLoadedMs": 50,
+      "transferBytes": 2912934,
+      "heapBytes": 7488571,
       "longTasks": [],
       "buttons": [
         "Farm",
@@ -73,6 +75,7 @@
         "Market",
         "Goals"
       ],
+      "chromiumProcessGroupRssBytes": 2226978816,
       "touchPan": {
         "frames": 52,
         "distinctViews": 29,
