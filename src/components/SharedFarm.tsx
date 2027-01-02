@@ -35,7 +35,7 @@ import { FarmGamepadNavigator } from './FarmGamepadNavigator';
 import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, yardPositions, nearestYard, nextYardSpot, linkedYard, snapYard, snapClearYard, yardPartnerNeighbor, yardPartnerKind, fieldServiceRoutes, yardActiveLinks, placementRouteBenefit, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
-import { buildingImpact, applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS, regionRates, canChooseRegion, careerStep, CAREER_STEPS, blendBatchSettlement, ROVER_BATTERY_CAPACITY, roverEnergy,
+import { buildingImpact, applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, needsStarterSeeds, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS, regionRates, canChooseRegion, careerStep, CAREER_STEPS, blendBatchSettlement, ROVER_BATTERY_CAPACITY, roverEnergy,
   readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, tendQuote, roverCanWork, roverWorkQuote, farmExpenses, landUnits, matchesBlendRequest, blendRequestSale, activeRoverOrder, roverProductionQuote,
   type BlendRecipe, type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
@@ -1240,7 +1240,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     else if(guideWatered>=0) {guideAction={type:'day'};guideTitle='Advance the day';guideButton='Advance day';}
     else if(affordable>=0) {guideAction={type:'plant',index:affordable};guideTitle='Plant your first crop';
       guideButton=`Plant ${CROPS[cropForPlot(c,affordable)]} · ${seedQuote(c,affordable)?.cost} coins`;}
-    else if(c.coins<5 && !c.crates && !c.plots.some(p=>['planted','watered','ripe'].includes(p))) {
+    else if(needsStarterSeeds(c)) {
       guideAction={type:'recover'};guideTitle='Claim supplies';guideButton='Claim supplies · +12';
     }
   }
@@ -1318,7 +1318,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     .map(id=>({id,quote:roverWorkQuote(c,id,currentWork)}))
     .filter(({quote})=>quote.indices.includes(selected))
     .sort((a,b)=>b.quote.indices.length-a.quote.indices.length || a.quote.fuelCost-b.quote.fuelCost)[0] : undefined;
-  const stranded=c.coins<5 && c.crates===0 && !(c.blend_lots?.length) && !readyLevel && !c.plots.some(p=>['planted','watered','ripe'].includes(p));
+  const stranded=!(c.blend_lots?.length) && !readyLevel && needsStarterSeeds(c);
   const tasks=(['harvest','water','plant'] as FarmWork[]).map(work=>({work,...workPlan(c,work)})).filter(t=>t.indices.length>=2 && t.work!==batchWork);
   const marketAction=productAction || ['level','sell','deliver'].includes(action.type);
   // Offer the first playable recipe before selling its ingredients as raw crops.
@@ -1410,6 +1410,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         irrigation:c.plots.filter(p=>p==='planted').length*3,
         harvest:c.plots.filter(p=>p==='ripe').length*4,
         silo:c.crates>0?5:1,
+        nursery:Math.min(6,c.plots.filter(p=>p!=='locked').length),
         workshop:new Set(Object.entries(c.crop_stock).filter(([,n])=>n>0).map(([id])=>id)).size>=2?7:3,
       };
       return {kind,spec,score:(level(c)>=spec.level?100:0)+(c.coins>=spec.cost?50:0)+
@@ -1423,6 +1424,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     irrigation:c.plots.includes('planted')?'Water your planted crops together.':'Water several plots with one action.',
     harvest:c.plots.includes('ripe')?'Collect your ripe crops together.':'Collect ripe plots with one action.',
     silo:'Increase the price of crops you sell.',
+    nursery:'Save on every seed unit, including rover planting.',
     workshop:'Turn crops into products you can name and sell.',
   } as Record<BuildingKind,string>)[suggestedBuilding] : undefined;
   const selectedUpgrade=selectedBuilding ? upgradeQuote(view,selectedBuilding) : null;

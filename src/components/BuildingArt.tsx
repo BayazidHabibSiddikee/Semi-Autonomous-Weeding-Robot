@@ -5,11 +5,16 @@ import irrigationArt from '../assets/building-irrigation.webp';
 import harvestArt from '../assets/building-harvest.webp';
 import siloArt from '../assets/building-silo.webp';
 import workshopArt from '../assets/building-workshop.webp';
+import nurseryArt from '../../godot-farm/assets/build-nursery.png';
+import nurseryLevel2 from '../../godot-farm/assets/build-nursery-level-2.png';
+import nurseryLevel3 from '../../godot-farm/assets/build-nursery-level-3.png';
+import seedPress from '../../godot-farm/assets/fitting-seed_press.svg';
 
 const structures: Record<BuildingKind, { art: string; width: number; height: number }> = {
   irrigation: { art: irrigationArt, width: 48, height: 61 },
   harvest: { art: harvestArt, width: 67, height: 56 },
   silo: { art: siloArt, width: 39, height: 68 },
+  nursery: { art: nurseryArt, width: 73, height: 65 },
   workshop: { art: workshopArt, width: 67, height: 61 },
 };
 const finishes: Record<string, string> = {
@@ -18,6 +23,7 @@ const finishes: Record<string, string> = {
 };
 
 export function ModuleMark({module}: {module:string}) {
+  if(module==='seed_press') return <image href={seedPress} x="-16" y="-16" width="32" height="32" pointerEvents="none"/>;
   if(module==='mixer') return <g stroke="#455b54" strokeWidth="1.5" strokeLinejoin="round">
     <path d="M-13 6 L0 0 13 5 0 12Z" fill="#899b8e"/><path d="M-8 -5 L-8 5 Q0 12 8 5 V-5Z" fill="#6d9294"/>
     <ellipse cy="-5" rx="8" ry="4" fill="#b8cebd"/><path d="M0 -5 V-13 L8 -16 12 -13 5 -10 V-5Z" fill="#d2ab58"/>
@@ -36,7 +42,7 @@ export function ModuleMark({module}: {module:string}) {
     <path d="M-5 -6 l10 0 M0 -9 v6" stroke="#57665d" strokeWidth="2"/></g>;
 }
 function UpgradeFittings({kind,level}:{kind:BuildingKind;level:number}) {
-  if(level<2) return null;
+  if(level<2 || kind==='nursery') return null;
   const steel='#879a91', edge='#43584c', brass='#d2a951';
   return <g stroke={edge} strokeWidth="1" strokeLinejoin="round" pointerEvents="none">
     {kind==='irrigation' ? <g>
@@ -59,7 +65,8 @@ function UpgradeFittings({kind,level}:{kind:BuildingKind;level:number}) {
   </g>;
 }
 export default function BuildingArt({kind,paint='original',modules=[],level=1,stock}: {kind:BuildingKind;paint?:string;modules?:string[];level?:number;stock?:BlendLot[]}) {
-  const { art, width, height } = structures[kind];
+  const { art:baseArt, width, height } = structures[kind];
+  const art=kind==='nursery' && level>=2 ? (level===2 ? nurseryLevel2 : nurseryLevel3) : baseArt;
   const filterId=`paint-${useId().replace(/[^a-zA-Z0-9_-]/g,'')}`;
   const custom=/^#[0-9a-f]{6}$/i.test(paint);
   const rgb=custom?[1,3,5].map(i=>parseInt(paint.slice(i,i+2),16)/255):[];

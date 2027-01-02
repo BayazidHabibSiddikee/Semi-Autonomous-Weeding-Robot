@@ -24,6 +24,7 @@ export const BUILDINGS = {
   irrigation: { name: 'Irrigation station', cost: 60, level: 3, effect: 'Water crops automatically after upgrades.' },
   harvest: { name: 'Harvest shed', cost: 95, level: 4, effect: 'Collect ripe crops after upgrades.' },
   silo: { name: 'Grain silo', cost: 75, level: 5, effect: 'Increase crop sale prices.' },
+  nursery: { name: 'Seed nursery', cost: 85, level: 5, effect: 'Reduce seed costs for every plot.' },
   workshop: { name: 'Produce workshop', cost: 60, level: 2, effect: 'Make and sell crop blends.' },
 } as const;
 export type BuildingKind = keyof typeof BUILDINGS;
@@ -156,6 +157,9 @@ export function careerProgress(c:FarmCareer) {
   if((c.product_batches_sold??0)>0 || (Array.isArray(c.product_receipts) && c.product_receipts.length>0)) events.product=true;
   if(c.fleet_ids.length>0) events.rover=true;
   if(c.buildings.some(b=>b.kind==='workshop' && b.level>=2)) events.workshopUpgrade=true;
+  if(c.buildings.some(b=>b.level>=2)) events.upgrade=true;
+  if((c.yard_expansions??0)>0) events.yard_expansion=true;
+  if(workshopLinked(c.buildings)) events.transfer=true;
   return {claimed:Math.max(0,Math.min(CAREER_STEPS.length,Math.floor(Number(stored?.claimed)||0))),events};
 }
 export function careerStep(c:FarmCareer) {
@@ -183,6 +187,7 @@ export const BUILD_EFFECTS:Record<BuildingKind,string[]>={
   irrigation:['Water all planted plots.','Water planted plots when advancing the day.','Water new seeds immediately.'],
   harvest:['Harvest all ripe plots.','Collect ripe crops when advancing the day.','Earn one extra crate per harvested plot.'],
   silo:['Add 10% to crop sales.','Add 15% to crop sales.','Add 20% to crop sales.'],
+  nursery:[1,2,3].map(n=>`Save ${n} coin${n===1?'':'s'} per seed unit. Minimum price 1 coin.`),
   workshop:['Make custom crop blends.','Reduce processing fees to 2 coins per crate.','Increase blend sale markup to 35%.'],
 };
 export function upgradeQuote(c:FarmCareer,b:Building) {
@@ -201,10 +206,20 @@ export function cropForPlot(c:FarmCareer,index:number):number {
   const crop=c.plot_seed_choices?.[String(index)] ?? c.selected_crop;
   return Number.isInteger(crop) && rules.crops[crop] && level(c)>=rules.crops[crop].level ? crop : c.selected_crop;
 }
+/** Only the highest nursery level counts. Completed presses stack up to the farm cap. */
+export function seedDiscount(c:FarmCareer):number {
+  const presses=c.buildings.filter(b=>b.kind==='nursery' && b.level>0 &&
+    (b.modules?.includes('seed_press') ?? b.module==='seed_press')).length;
+  return Math.min(rules.nursery.discount_cap,buildingLevel(c,'nursery')+rules.nursery.press_saving*presses);
+}
 export function seedQuote(c:FarmCareer,index:number,crop=cropForPlot(c,index)) {
   const rule=rules.crops[crop];
   return rule && Number.isInteger(index) && index>=0 && index<rules.yield_units.length
-    ? {cost:rule.seed*rules.yield_units[index],days:rule.days,level:rule.level} : null;
+    ? {cost:Math.max(1,rule.seed-seedDiscount(c))*rules.yield_units[index],days:rule.days,level:rule.level} : null;
+}
+export function needsStarterSeeds(c:FarmCareer):boolean {
+  return !c.crates && !c.plots.some(p=>['planted','watered','ripe'].includes(p)) &&
+    !workPlan(c,'plant').indices.length;
 }
 export function upkeep(c: FarmCareer, routes=fieldServiceRoutes(c.buildings)): number {
   const rate = rules.regions[REGIONS.indexOf(c.region)];
@@ -552,7 +567,7 @@ export function workPlan(c: FarmCareer, work: FarmWork, selected?:number[]): { i
   for(let i=0;i<c.plots.length;i++) {
     if(selected && !selected.includes(i)) continue;
     if(c.plots[i]!==wanted) continue;
-    const price=work==='plant' ? (rules.crops[cropForPlot(c,i)]?.seed ?? Infinity)*rules.yield_units[i] : 0;
+    const price=work==='plant' ? (seedQuote(c,i)?.cost ?? Infinity) : 0;
     if(cost+price>c.coins) continue;
     indices.push(i); cost+=price;
   }
@@ -582,7 +597,7 @@ export function roverWorkQuote(c:FarmCareer,id:number,work:FarmWork,selected?:nu
   const indices:number[]=[];
   let seedCost=0,fuelCost=0,energyCost=0;
   for(const index of workPlan(c,work,selected).indices) {
-    const nextSeed=work==='plant' ? rules.crops[cropForPlot(c,index)].seed*rules.yield_units[index] : 0;
+    const nextSeed=work==='plant' ? (seedQuote(c,index)?.cost ?? Infinity) : 0;
     const nextFuel=Math.ceil(joules*(indices.length+1)/250);
     const nextEnergy=Math.max(1,Math.ceil(joules*(indices.length+1)/12));
     if(seedCost+nextSeed+nextFuel>c.coins || nextEnergy>roverEnergy(c,id)) continue;
@@ -606,6 +621,11 @@ export function buildingImpact(c:FarmCareer,kind:BuildingKind,modules:string[],s
     return Number(sheds.some(b=>b.level>=3))+Math.max(0,sheds.length-1)+Math.min(3,parts);
   };
   const effects:string[]=[];
+  if(kind==='nursery') {
+    const before=seedDiscount(c), after=seedDiscount(next);
+    effects.push(after===before?'No further seed discount':`Seed savings per unit · ${before} → ${after} coins`);
+    effects.push(CROPS.map((name,i)=>`${name} ${seedQuote(next,0,i)?.cost}`).join(' · ')+' per unit');
+  }
   const harvest=harvestBonus(next)-harvestBonus(c);
   if(harvest) effects.push(`${harvest>0?'+':''}${harvest} crate per harvested plot`);
   const sale=Math.round((saleBonus(next)-saleBonus(c))*100);
@@ -1016,7 +1036,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       if (!REGIONS.includes(action.region) || !canChooseRegion(c)) return fail('Choose a region before starting work.');
       c.region = action.region; c.region_chosen = true; message = 'Region updated.'; break;
     case 'recover':
-      if (c.coins >= 5 || c.crates > 0 || c.plots.some(p=>['planted','watered','ripe'].includes(p))) return fail('Starter supplies are only available when you cannot continue.');
+      if (!needsStarterSeeds(c)) return fail('Starter supplies are only available when you cannot continue.');
       c.coins += 12; message = 'Cooperative starter grant: 12 coins.'; break;
     case 'cropDefault':
       if(c.plots[i]!=='empty') return fail('Choose an empty plot.');
@@ -1032,7 +1052,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       }
       message='Seeds selected.'; break;
     case 'plant': {
-      const cropId=cropForPlot(c,i), crop=rules.crops[cropId], cost=crop.seed * rules.yield_units[i];
+      const cropId=cropForPlot(c,i), crop=rules.crops[cropId], cost=seedQuote(c,i,cropId)?.cost ?? Infinity;
       if (c.plots[i] !== 'empty' || c.coins < cost) return fail('Not enough coins for seeds.');
       c.coins -= cost; c.plot_crops[i] = cropId; c.growth_left[i] = crop.days;
       c.plots[i] = buildingLevel(c,'irrigation') >= 3 ? 'watered' : 'planted'; lesson(0);

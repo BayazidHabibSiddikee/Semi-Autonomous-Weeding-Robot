@@ -5,6 +5,8 @@ export const BUILD_MODULES:Record<BuildingKind,Record<string,ModuleSpec>>={
   irrigation:{solar:{name:'Solar panel',cost:25,effect:'Reduce daily upkeep.'},tank:{name:'Water tank',cost:35,effect:'Add a crate to each harvest.'}},
   harvest:{conveyor:{name:'Conveyor',cost:30,effect:'Add a crate to each harvest.'},sorter:{name:'Sorter',cost:40,effect:'Add 3% to crop sales.'}},
   silo:{dryer:{name:'Drying fan',cost:35,effect:'Add 3% to crop sales.'},solar:{name:'Solar panel',cost:25,effect:'Reduce daily upkeep.'}},
+  nursery:{seed_press:{name:'Seed press',cost:30,effect:'Save 1 more coin per seed unit, up to 4 coins total.'},
+    solar:{name:'Solar panel',cost:25,effect:'Reduce daily upkeep.'}},
   workshop:{solar:{name:'Solar panel',cost:25,effect:'Reduce daily upkeep.'},
     mixer:{name:'Powered mixer',cost:40,effect:'Cut production time by 25%. One mixer bonus per farm.'},
     packer:{name:'Packing bench',cost:35,effect:'Save 2 coins on branded packaging. One bench bonus per farm.'}},
