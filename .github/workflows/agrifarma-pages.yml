@@ -1,6 +1,8 @@
 name: AgriFarma Pages release candidate
 on:
   workflow_dispatch:
+  push:
+    branches: [agrifarma-production]
 permissions:
   contents: read
 concurrency:
