@@ -32,6 +32,9 @@ try {
   };
 
   await send('Page.enable');await send('Runtime.enable');
+  // This journey exercises the lightweight farm. The immersive Godot entry and
+  // its hint bridge are covered by test-farm-3d-rewards.mjs.
+  await send('Page.addScriptToEvaluateOnNewDocument',{source:"localStorage.setItem('agrifarma-farm-experience','light')"});
   await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await send('Page.navigate',{url});
   for(let i=0;i<120;i++){if(await ev("!!document.querySelector(\"nav[aria-label='Farm actions']\")"))break;await delay(100);}
